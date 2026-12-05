@@ -1,0 +1,289 @@
+// velt/lang/string (internal): white-box tests of builder.velt and builder_push.velt (#2196 track
+// K, S4 step 3), run by `velt test std/`: the form a builder starts in for each hint, a template's
+// part adopted as its builder (or refused), the pushes of literal text, words and bytes with what
+// they record of the text (units, lone surrogates), text written into the builder's memory and
+// committed, and the finish that makes a short heap result inline.
+import { describe, expect, it } from "velt/test";
+import {
+  addressLoad,
+  addressStore,
+  strByteLen,
+  strDataAddress,
+  strLen,
+  strWord0,
+  strWord1,
+  strWord2,
+} from "velt/lang/intrinsics";
+import type { Mut } from "velt/lang/intrinsics/modes";
+import { loneField } from "velt/lang/string/buffer_alloc";
+import { adoptBuilder, commitBuilder, finishBuilder, newBuilder } from "velt/lang/string/builder";
+import { countUnits, pushByte, pushText, pushU8s, pushWords } from "velt/lang/string/builder_push";
+import { HEADER } from "velt/lang/string/prefix";
+import { INLINE, INLINE_LONE, INLINE_WIDE } from "velt/lang/string/value_bits";
+
+/** `n` copies of `piece`, appended one by one (a heap string past 23 bytes). */
+function built(piece: string, n: i64): string {
+  let s = "";
+  for (let i: i64 = 0; i < n; i++) {
+    s += piece;
+  }
+  return s;
+}
+
+/** The bytes of `s` as literal text is pushed: its address and its `w1` (units above bytes). */
+function pushLiteral(b: Mut<string>, s: string): void {
+  const w1 = ((strLen(s) as u64) << 32) | (strByteLen(s) as u64);
+  pushText(b, strDataAddress(s) as u64, w1);
+}
+
+/** The bytes of `s` pushed with their units unknown (0 above the byte count). */
+function pushUncounted(b: Mut<string>, s: string): void {
+  pushText(b, strDataAddress(s) as u64, strByteLen(s) as u64);
+}
+
+/** The UTF-8 bytes of `s` in a `u8[]`. */
+function bytesOf(s: string): u8[] {
+  const n = strByteLen(s);
+  const out: u8[] = [];
+  for (let i: usize = 0; i < n; i++) {
+    // SAFETY: byte `i` of `s`'s text.
+    out.push(unsafe { addressLoad<u8>(strDataAddress(s) + i) });
+  }
+  return out;
+}
+
+/** The words of `s`'s ASCII bytes (at most 24): byte `i` in bits `8 * (i % 8)` of word `i / 8`. */
+function wordsOf(s: string): u64[] {
+  const w: u64[] = [0, 0, 0];
+  for (let i: usize = 0; i < (s.length as usize); i++) {
+    const k = i / 8;
+    w[k] = w[k] | ((s.charCodeAt(i as i64) as u64) << (((i % 8) * 8) as u64));
+  }
+  return w;
+}
+
+describe("newBuilder", () => {
+  it("starts inline for a hint of at most 23 and as a buffer of the hint above", () => {
+    for (const cap of [0, 1, 23] as u64[]) {
+      const b = newBuilder(cap);
+      expect((strWord2(b) & INLINE) != 0).toBe(true);
+      expect(b).toBe("");
+    }
+    const h = newBuilder(24);
+    expect(strWord2(h)).toBe(24);
+    expect(strWord1(h)).toBe(0);
+    const big = newBuilder(1000);
+    expect(strWord2(big)).toBe(1000);
+  });
+
+  it("clamps a hint past the longest string", () => {
+    const b = newBuilder(0xffffffffff);
+    expect(strWord2(b)).toBe(0x7fffffff);
+  });
+});
+
+describe("pushes", () => {
+  it("appends literal text, words and bytes, inline and then in a buffer", () => {
+    let b = newBuilder(0);
+    pushLiteral(b, "ab");
+    pushByte(b, 0x2c);
+    const w = wordsOf("cdefghijklmnopqrstuv");
+    pushWords(b, w[0], w[1], w[2], 20);
+    expect(finishBuilder(b)).toBe("ab,cdefghijklmnopqrstuv");
+    let c = newBuilder(64);
+    const at = strWord0(c);
+    pushLiteral(c, "0123456789");
+    const all = wordsOf("abcdefghijklmnopqrstuvwx");
+    pushWords(c, all[0], all[1], all[2], 24);
+    pushByte(c, 0x21);
+    expect(strWord0(c)).toBe(at);
+    expect(finishBuilder(c)).toBe("0123456789abcdefghijklmnopqrstuvwx!");
+  });
+
+  it("pushes words of every length from 0 to 24", () => {
+    const text = "abcdefghijklmnopqrstuvwx";
+    const w = wordsOf(text);
+    for (let n: u64 = 0; n <= 24; n++) {
+      let b = newBuilder(0);
+      pushWords(b, w[0], w[1], w[2], n);
+      expect(finishBuilder(b)).toBe(text.slice(0, n as i64));
+    }
+  });
+
+  it("records the units of literal text and counts uncounted text", () => {
+    let b = newBuilder(64);
+    pushLiteral(b, "abc");
+    pushLiteral(b, "日本");
+    expect(strWord1(b) >> 32).toBe(5);
+    pushUncounted(b, "😀é");
+    expect(strWord1(b) >> 32).toBe(8);
+    expect(loneField(strWord0(b) as usize)).toBe(0);
+    expect(finishBuilder(b)).toBe("abc日本😀é");
+  });
+
+  it("keeps the lone count of text known to have none, and counts it when not known", () => {
+    let b = newBuilder(64);
+    pushLiteral(b, "x".repeat(30) + "é");
+    expect(loneField(strWord0(b) as usize)).toBe(0);
+    const hi = String.fromCharCode(0xd83d);
+    pushUncounted(b, hi);
+    expect(loneField(strWord0(b) as usize)).toBe(1);
+    const lo = String.fromCharCode(0xde00);
+    pushUncounted(b, lo);
+    // The halves join into one code point: no lone surrogate left.
+    expect(loneField(strWord0(b) as usize)).toBe(0);
+    const s = finishBuilder(b);
+    expect(s.length).toBe(33);
+    expect(s.codePointAt(31)).toBe(0x1f600);
+  });
+
+  it("pushes a u8[]'s bytes with known, wide and unknown units", () => {
+    let b = newBuilder(0);
+    const ascii = bytesOf("plain");
+    pushU8s(b, ascii, 5, 5);
+    const wide = bytesOf("ñandú");
+    pushU8s(b, wide, 7, 5);
+    pushU8s(b, bytesOf("€"), 3, 0xffffffffffffffff);
+    const s = finishBuilder(b);
+    expect(s).toBe("plainñandú€");
+    expect(s.length).toBe(11);
+  });
+
+  it("pushes a UTF-8 sequence a byte at a time", () => {
+    let b = newBuilder(0);
+    for (const x of bytesOf("a€😀b")) {
+      pushByte(b, x);
+    }
+    const s = finishBuilder(b);
+    expect(s).toBe("a€😀b");
+    expect(s.length).toBe(5);
+  });
+
+  it("appends text that lies in the builder's own buffer", () => {
+    let b = newBuilder(32);
+    pushLiteral(b, "0123456789abcdefghijklmnopqrstuv");
+    // Full: the push grows the buffer under the text it reads.
+    pushText(b, strWord0(b), ((10 as u64) << 32) | 10);
+    expect(finishBuilder(b)).toBe("0123456789abcdefghijklmnopqrstuv0123456789");
+  });
+
+  it("counts the units of WTF-8 by its lead bytes", () => {
+    const s = "a€😀é";
+    expect(countUnits(strDataAddress(s), 10)).toBe(5);
+    expect(countUnits(strDataAddress(s), 0)).toBe(0);
+  });
+});
+
+describe("finishBuilder", () => {
+  it("moves the result out and leaves the builder empty", () => {
+    let b = newBuilder(100);
+    const at = strWord0(b);
+    pushLiteral(b, "x".repeat(40));
+    const s = finishBuilder(b);
+    expect(strWord0(s)).toBe(at);
+    expect(b).toBe("");
+    expect(strWord2(b)).toBe(0);
+  });
+
+  it("makes a heap result of at most 23 ASCII bytes or 22 other ones inline", () => {
+    let b = newBuilder(100);
+    pushLiteral(b, "x".repeat(23));
+    const s = finishBuilder(b);
+    expect((strWord2(s) & INLINE) != 0).toBe(true);
+    expect(s).toBe("x".repeat(23));
+    let c = newBuilder(100);
+    pushLiteral(c, "x".repeat(24));
+    expect(strWord2(finishBuilder(c))).toBe(100);
+    let w = newBuilder(100);
+    pushLiteral(w, "é".repeat(11));
+    const t = finishBuilder(w);
+    expect(strWord2(t) & (INLINE | INLINE_WIDE)).toBe(INLINE | INLINE_WIDE);
+    expect((strWord2(t) & INLINE_LONE) == 0).toBe(true);
+    expect(t).toBe("é".repeat(11));
+  });
+
+  it("flags a short result's lone surrogates when it goes inline", () => {
+    let b = newBuilder(100);
+    pushUncounted(b, "ab" + String.fromCharCode(0xd800));
+    const s = finishBuilder(b);
+    expect((strWord2(s) & INLINE_LONE) != 0).toBe(true);
+    expect(s.length).toBe(3);
+  });
+});
+
+describe("adoptBuilder", () => {
+  it("takes a unique heap part as the builder, the head moved in front", () => {
+    let part = built("ab", 20);
+    const at = strWord0(part);
+    let out = "";
+    expect(adoptBuilder(part, "<<", 0, out)).toBe(true);
+    expect(part).toBe("");
+    expect(strWord0(out)).toBe(at);
+    expect(out).toBe("<<" + "ab".repeat(20));
+    expect(finishBuilder(out)).toBe("<<" + "ab".repeat(20));
+  });
+
+  it("grows the part to the hint and keeps its units", () => {
+    let part = built("é", 20);
+    let out = "";
+    expect(adoptBuilder(part, "€", 200, out)).toBe(true);
+    expect(strWord2(out)).toBe(200);
+    expect(out.length).toBe(21);
+    expect(out).toBe("€" + "é".repeat(20));
+  });
+
+  it("refuses a shared, static or inline part, and a wide head for an ASCII part", () => {
+    let shared = built("ab", 20);
+    const keep = shared;
+    let out = "";
+    expect(adoptBuilder(shared, "x", 0, out)).toBe(false);
+    expect(keep).toBe(shared);
+    let st = "a static string, longer than twenty-three bytes";
+    expect(adoptBuilder(st, "x", 0, out)).toBe(false);
+    let inl = "short";
+    expect(adoptBuilder(inl, "x", 0, out)).toBe(false);
+    let ascii = built("ab", 20);
+    expect(adoptBuilder(ascii, "é", 0, out)).toBe(false);
+    expect(ascii).toBe("ab".repeat(20));
+  });
+
+  it("refuses a head that may hold a lone surrogate, and a buffer with a breadcrumb table", () => {
+    let part = built("é", 20);
+    let out = "";
+    expect(adoptBuilder(part, String.fromCharCode(0xdc00), 0, out)).toBe(false);
+    const data = strWord0(part) as usize;
+    // SAFETY: the unique buffer's `crumbs` field, set as a table would and put back below.
+    unsafe {
+      addressStore<u64>(data - HEADER, 1);
+    }
+    expect(adoptBuilder(part, "x", 0, out)).toBe(false);
+    // SAFETY: as above.
+    unsafe {
+      addressStore<u64>(data - HEADER, 0);
+    }
+    expect(part).toBe("é".repeat(20));
+  });
+});
+
+describe("commitBuilder", () => {
+  it("makes text written after the builder's own part of it, moving ASCII behind a header", () => {
+    let b = newBuilder(64);
+    pushLiteral(b, "ab");
+    const at = strWord0(b) as usize;
+    // SAFETY: the unique buffer's room after its 2 bytes of text.
+    unsafe {
+      addressStore<u8>(at + 2, 0x63);
+    }
+    commitBuilder(b, 1, true);
+    expect(strWord0(b) as usize).toBe(at);
+    // SAFETY: as above, after 3 bytes: "é" as UTF-8.
+    unsafe {
+      addressStore<u8>(at + 3, 0xc3);
+      addressStore<u8>(at + 4, 0xa9);
+    }
+    commitBuilder(b, 2, false);
+    expect(strWord1(b) >> 32).toBe(4);
+    expect(loneField(strWord0(b) as usize)).toBe(0);
+    expect(finishBuilder(b)).toBe("abcé");
+  });
+});

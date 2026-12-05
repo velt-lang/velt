@@ -178,6 +178,23 @@ function appendAny(s: Mut<string>, t: string, inl: bool, n: usize, units: usize)
 }
 
 /**
+ * Appends the `n` bytes of canonical WTF-8 at `at` (`units` code units, `lone` lone surrogates,
+ * `LONE_UNKNOWN` when not known) to `s`, as `s += t` would a piece of that text: a low surrogate
+ * starting it joins a high one ending `s`. The builder's pushes of text that is not a string
+ * (builder_push.velt). The bytes may lie in `s`'s buffer.
+ */
+export function appendBytes(s: Mut<string>, at: usize, n: usize, units: usize, lone: u64): void {
+  if (n == 0) {
+    return;
+  }
+  if (lone != 0 && units != n && startsWithLow(at, n) && joinsEnd(s)) {
+    appendJoined(s, at, n, units, lone);
+    return;
+  }
+  appendText(s, at, n, units, lone);
+}
+
+/**
  * Appends the `n` bytes at `at` (`units` code units, `lone` lone surrogates, joining nothing) to
  * `s`: in place when there is room, else through `appendSlow`.
  */

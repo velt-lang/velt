@@ -510,15 +510,21 @@ impl Interp<'_> {
     }
 }
 
-/// The hook extern `symbol` stands for when it is std's `strClone`, `strDrop`, `strAppend` or
-/// `strConcat`, or an instance.
+/// The hook extern `symbol` stands for when it is one of std's str_core hooks (a string's copy,
+/// drop, append and concatenation, and the builder's), or an instance.
 fn str_core_hook(symbol: &str) -> Option<&'static str> {
-    static NAMES: std::sync::LazyLock<[(String, &str); 4]> = std::sync::LazyLock::new(|| {
+    static NAMES: std::sync::LazyLock<[(String, &str); 10]> = std::sync::LazyLock::new(|| {
         [
             ("strClone", "velt_hook_str_clone"),
             ("strDrop", "velt_hook_str_drop"),
             ("strAppend", "velt_hook_str_append"),
             ("strConcat", "velt_hook_str_concat"),
+            ("strbufNew", "velt_hook_strbuf_new"),
+            ("strbufAdopt", "velt_hook_strbuf_adopt"),
+            ("strbufFinish", "velt_hook_strbuf_finish"),
+            ("strPushText", "velt_hook_str_push_text"),
+            ("strPushWords", "velt_hook_str_push_words"),
+            ("strPushByte", "velt_hook_str_push_byte"),
         ]
         .map(|(item, hook)| {
             let name = format!("std/lang/hooks/str_core::{item}");

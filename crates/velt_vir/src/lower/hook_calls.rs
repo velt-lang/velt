@@ -585,6 +585,20 @@ impl<R> Call<R> {
         }
     }
 
+    /// [`Call::emit_to`] for an aggregate result whose destination's address the caller has
+    /// already (a builder's, which its pushes take too): no second address of it.
+    #[inline]
+    pub(super) fn emit_at(self, lw: &mut FnLower<'_, '_>, dest: Operand) {
+        debug_assert!(
+            matches!(self.ret(lw).1, Ty::Agg(_)),
+            "ICE: `emit_at` of a hook whose result is no aggregate"
+        );
+        let f = Target::of(lw, self.def, self.targs);
+        let mut argv = self.argv;
+        argv.push(dest);
+        f.call(lw, argv, None);
+    }
+
     /// The call as glue calls std (`call_std_hook`): its owned result, which the caller moves
     /// on; an error it throws is uncaught.
     #[inline]

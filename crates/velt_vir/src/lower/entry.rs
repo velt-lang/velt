@@ -313,7 +313,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         const STR: Ty = Ty::Agg(crate::vir::STR_AGG);
         let text = self.temp(STR);
         let tp = self.addr(Place::local(text));
-        self.call_rt(Rt::StrbufFinish, vec![buf, tp.clone()], None);
+        self.strbuf_finish_at(buf, tp.clone());
         self.write_str(&cint(2, Ty::U32), tp.clone());
         self.str_drop_at(tp);
     }
