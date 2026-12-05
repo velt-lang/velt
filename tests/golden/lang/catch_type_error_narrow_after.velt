@@ -1,6 +1,8 @@
 // A `catch` that takes a conversion's `TypeError` (#4446) and assigns an outer variable: the code
 // after the `try` reads it as either path leaves it, not as the `catch` narrows it (tsc refuses
-// both reads too, TS18047).
+// both reads too, TS18047). The same for a variable the `try` assigns a value outside the
+// narrowing it had before (#4457): the `catch` may be entered after it, so the `catch` and the
+// code after the `try` read the union.
 function show(e: unknown): void {
   console.log((e as Error).message);
 }
@@ -27,5 +29,46 @@ function filled(v: any, n: boolean): void {
   console.log(s.length);
 }
 
+function nulledInTry(v: any): void {
+  let s: string | null = "a";
+  try {
+    s = null;
+    console.log(`x ${v}`);
+    s = "b";
+  } catch (e) {
+    console.log(s.length);
+  }
+  console.log(s.length);
+}
+
+function nulledInBranch(v: any, c: boolean): void {
+  let s: string | null = "a";
+  try {
+    if (c) {
+      s = null;
+    }
+    console.log(`x ${v}`);
+  } catch (e) {
+    show(e);
+  }
+  console.log(s.length);
+}
+
+function otherMember(v: any): void {
+  let x: string | number = 1;
+  try {
+    x = "s";
+    console.log(`x ${v}`);
+    x = 2;
+  } catch (e) {
+    show(e);
+  }
+  const n: number = x;
+  console.log(n);
+}
+
 nulled(1);
 filled(1, true);
+nulledInTry(1);
+nulledInBranch(1, true);
+otherMember(1);

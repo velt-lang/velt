@@ -1,2 +1,6 @@
-catch_type_error_narrow_after.velt:16:15: error: value of type `string | null` may be null
-catch_type_error_narrow_after.velt:27:15: error: value of type `string | null` may be null
+catch_type_error_narrow_after.velt:18:15: error: value of type `string | null` may be null
+catch_type_error_narrow_after.velt:29:15: error: value of type `string | null` may be null
+catch_type_error_narrow_after.velt:39:17: error: value of type `string | null` may be null
+catch_type_error_narrow_after.velt:41:15: error: value of type `string | null` may be null
+catch_type_error_narrow_after.velt:54:15: error: value of type `string | null` may be null
+catch_type_error_narrow_after.velt:66:21: error: mismatched types
