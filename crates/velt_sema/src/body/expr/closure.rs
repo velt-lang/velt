@@ -26,7 +26,7 @@ use crate::body::stmt::void_op;
 use crate::body::{FnCx, Frame, LocalKind, Want};
 use crate::collect::fn_placeholder;
 use crate::defs::{BodyState, DefInfo, FnKind, ParamSig};
-use crate::hir::{self, Def, DefId, ExprKind as H, LocalId, PassMode, StmtKind as S, TyId};
+use crate::hir::{self, Def, DefId, ExprKind as H, LocalId, PassMode, StmtKind as S, TyId, TyKind};
 
 /// What [`FnCx::trial_frames`] saves.
 pub(crate) struct TrialFrames {
@@ -513,9 +513,20 @@ impl FnCx<'_, '_> {
                     Some(r) if r == self.cx.ty.unit && void_op(e).is_some() => {
                         self.expr_stmt(void_op(e).unwrap_or(e))
                     }
-                    Some(r) => self.returned(e, r),
+                    Some(r) => {
+                        // A result of `void | undefined` from context takes no length: the `push`
+                        // calls in it give nothing, as in an inferred result. (A `void` result
+                        // drops whatever the body gives.)
+                        let unit = self.cx.ty.unit;
+                        if matches!(self.cx.ty.kind(r), TyKind::Option(x, _) if *x == unit) {
+                            self.inferred_result(e);
+                        }
+                        self.returned(e, r)
+                    }
                     // `() => a` of a constant of widening literals: so is a call's result.
                     None => {
+                        // `(s) => log.push(s)` gives nothing: no function's type comes from `push`.
+                        self.inferred_result(e);
                         let h = self.expr(e, None, Want::Move);
                         self.f.widening_result = self.fresh_depth(e);
                         h
