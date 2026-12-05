@@ -185,7 +185,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     }
 
     /// `out |= x << at; at += 4`.
-    fn or_nibble(&mut self, out: vir::Local, at: vir::Local, x: Operand) {
+    pub(super) fn or_nibble(&mut self, out: vir::Local, at: vir::Local, x: Operand) {
         let atv = Operand::Copy(Place::local(at));
         let shifted = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Shl, x, atv.clone()));
         let o = Operand::Copy(Place::local(out));

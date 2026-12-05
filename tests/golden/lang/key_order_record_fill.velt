@@ -1,0 +1,50 @@
+// An object built from a record in a generic body (`{} as Pick<T, K>`, `{} as Partial<T>`
+// filled through `r[k] = o[k]`) lists its keys in the order they were set, as in Node, in any
+// order the type allows, also for a type whose literals list its keys in another order than its
+// declaration (#1593).
+// Node twin: key_order_record_fill.mjs.
+interface User {
+  id: number;
+  name: string;
+  email: string;
+}
+
+interface R {
+  a: number;
+  b: string;
+  c?: boolean;
+}
+
+function pick<T, K extends keyof T>(o: T, ks: K[]): Pick<T, K> {
+  const r = {} as Pick<T, K>;
+  for (const k of ks) r[k] = o[k];
+  return r;
+}
+
+function part<T>(o: T, ks: (keyof T)[]): Partial<T> {
+  const r = {} as Partial<T>;
+  for (const k of ks) r[k] = o[k];
+  return r;
+}
+
+function main() {
+  const u: User = { id: 1, name: "n", email: "e" };
+  const lit: Pick<User, "id" | "name"> = { name: "m", id: 2 };
+  const p = pick(u, ["id", "name"]);
+  const q = pick(u, ["name", "id"]);
+  console.log(p, q, lit);
+  console.log(Object.keys(p).join(","), Object.keys(q).join(","), JSON.stringify([p, q, lit]));
+  const y: R = { a: 2, b: "2", c: true };
+  const rl: Partial<R> = { b: "x", a: 1 };
+  const ab = part(y, ["a", "b"]);
+  const ba = part(y, ["b", "a"]);
+  const ca = part(y, ["c", "a"]);
+  const none = part(y, []);
+  console.log(ab, ba, ca, none, rl);
+  for (const x of [ab, ba, ca, none, rl]) {
+    console.log(Object.keys(x).join(","), JSON.stringify(x));
+  }
+  // A key set later on the built object goes last.
+  ba.c = false;
+  console.log(ba, Object.keys(ba).join(","));
+}

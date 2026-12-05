@@ -199,25 +199,9 @@ impl FnLower<'_, '_> {
         }
         self.record_fill = filling;
         self.proxy_routes = routes;
-        // The record's keys must come in the order `ty`'s objects list theirs: the type's
-        // (merged from the program's literals, key_order.rs), or the declaration's when each
-        // object carries its own (the word below).
-        let listed = match self.cx.per_object(d) {
-            true => None,
-            false => self.cx.key_order(d),
-        };
-        let listed = listed
-            .filter(|o| o.len() == names.len() && o.iter().all(|&i| (i as usize) < names.len()))
-            .unwrap_or_else(|| (0..names.len() as u32).collect());
-        let (keys, has): (Vec<String>, Vec<Operand>) = listed
-            .iter()
-            .map(|&i| (names[i as usize].clone(), present[i as usize].clone()))
-            .unzip();
-        self.record_fill_order(&data, rec, &keys, &has);
+        let word = self.record_fill_order(&data, (rec, ty), &names, &present);
         ops.extend(flags);
-        // The record's keys are the fields' in order (`record_fill_order`): the declaration
-        // order, when `ty`'s objects carry their own (key_order_word.rs).
-        ops.extend(self.order_operand(ty, None));
+        ops.extend(word);
         self.drop_glue(p.clone(), from);
         let v = self.filled_object(ty, ops);
         self.assign(out.clone(), Rvalue::Use(v));
@@ -225,27 +209,29 @@ impl FnLower<'_, '_> {
         self.switch_to(no);
     }
 
-    /// The record `data` holds (of type `rec`) has a key the object type with fields `names` (in
-    /// the order its objects list them) lacks, or its keys in another order: Velt's object has
-    /// its type's fields in their order,
-    /// where JavaScript's object would have the record's (docs/internals/design/deferred-types.md
-    /// "Values of deferred types in a generic body"), so it is a `TypeError`. The record's keys
-    /// (`[RECORD_KEY_NAMES]`, in JavaScript's order) must be the names of the fields it holds
-    /// (`present`), in order.
+    /// Checks the keys of the record `data` holds (of type `rec`, `[RECORD_KEY_NAMES]` in
+    /// JavaScript's order) against the object type `ty` with fields `names`, the record holding
+    /// those `present`, and gives the word of `ty`'s objects when they carry their own order.
+    /// A key `ty` lacks is a `TypeError` (docs/internals/design/deferred-types.md "Values of
+    /// deferred types in a generic body"). When `ty`'s objects carry their own order (sema makes
+    /// every type a record fill converts to one that can, `velt_sema::key_order`), the object
+    /// takes the record's order, as Node's object keeps the order the keys were set in, and the
+    /// fields the record lacks come after them in declaration order. Otherwise the object has
+    /// its type's fields in declaration order, so keys in another order are a `TypeError` too.
     fn record_fill_order(
         &mut self,
         data: &Operand,
-        rec: TyId,
+        (rec, ty): (TyId, TyId),
         names: &[String],
         present: &[Operand],
-    ) {
+    ) -> Option<Operand> {
         let key_names = self.plain_adt(rec).and_then(|(d, _)| {
             self.dyn_members_of(d).into_iter().find(|m| {
                 m.name == velt_common::std_key!(record_key_names) && m.kind == DynMemberKind::Method
             })
         });
         let Some(r) = key_names.and_then(|m| self.ready(rec, &m)) else {
-            return;
+            return self.order_operand(ty, None);
         };
         let dl = self.temp(Ty::Ptr);
         self.assign(Place::local(dl), Rvalue::Use(data.clone()));
@@ -257,14 +243,43 @@ impl FnLower<'_, '_> {
         self.assign(keys.clone(), Rvalue::Use(keys_v));
         // A program that shares `string[]`s boxes them (`Cx::boxed`).
         let arr = self.content(&keys, keys_ty);
-        let str_ = self.cx.str_ty();
         let len = self.rvalue_temp(
             Ty::U64,
             Rvalue::Use(Operand::Copy(proj(&arr, Proj::Field(1)))),
         );
+        let bad = self.new_block();
+        let word = match self.cx.order_slot(ty) {
+            Some(_) => Some(self.record_keys_word(&arr, len, names, bad)),
+            None => {
+                self.record_keys_declared(&arr, len, names, present, bad);
+                None
+            }
+        };
+        let ok = self.new_block();
+        self.goto(ok);
+        self.switch_to(bad);
+        self.panic_msg(
+            "TypeError: an object built with `{} as` a type has its keys in another order than the type's fields, or keys the type lacks",
+        );
+        self.terminate(crate::vir::Terminator::Unreachable);
+        self.switch_to(ok);
+        self.drop_glue(keys, keys_ty);
+        word
+    }
+
+    /// The keys `arr` (`len` of them) are the names of the fields the record holds (`present`),
+    /// in declaration order; else to `bad`.
+    fn record_keys_declared(
+        &mut self,
+        arr: &Place,
+        len: Operand,
+        names: &[String],
+        present: &[Operand],
+        bad: crate::vir::BlockId,
+    ) {
+        let str_ = self.cx.str_ty();
         let j = Place::local(self.temp(Ty::U64));
         self.assign(j.clone(), Rvalue::Use(cint(0, Ty::U64)));
-        let bad = self.new_block();
         for (name, has) in names.iter().zip(present) {
             let (check, next) = (self.new_block(), self.new_block());
             self.branch(has.clone(), check, next);
@@ -275,13 +290,8 @@ impl FnLower<'_, '_> {
             let at = self.new_block();
             self.branch(more, at, bad);
             self.switch_to(at);
-            let key = self.elem_place(&arr, jv.clone(), str_);
-            let lit = self.str_lit(name);
-            let (ka, la) = (
-                self.addr(key),
-                self.operand_addr(lit, Ty::Agg(crate::vir::STR_AGG)),
-            );
-            let same = self.str_eq(ka, la);
+            let key = self.elem_place(arr, jv.clone(), str_);
+            let same = self.record_key_is(key, name);
             let step = self.new_block();
             self.branch(same, step, bad);
             self.switch_to(step);
@@ -293,13 +303,76 @@ impl FnLower<'_, '_> {
         let all = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, Operand::Copy(j), len));
         let ok = self.new_block();
         self.branch(all, ok, bad);
-        self.switch_to(bad);
-        self.panic_msg(
-            "TypeError: an object built with `{} as` a type has its keys in another order than the type's fields, or keys the type lacks",
-        );
-        self.terminate(crate::vir::Terminator::Unreachable);
         self.switch_to(ok);
-        self.drop_glue(keys, keys_ty);
+    }
+
+    /// The key order word of an object of fields `names` whose keys are set in the order of
+    /// `arr` (`len` keys, each the name of a field, else to `bad`), then the fields it lacks in
+    /// declaration order (key_order_word.rs).
+    fn record_keys_word(
+        &mut self,
+        arr: &Place,
+        len: Operand,
+        names: &[String],
+        bad: crate::vir::BlockId,
+    ) -> Operand {
+        let str_ = self.cx.str_ty();
+        // `out` gathers nibbles from bit 4 on, `at` is the next one's shift, `seen` the fields
+        // placed.
+        let (out, at, seen) = (self.temp(Ty::U64), self.temp(Ty::U64), self.temp(Ty::U64));
+        self.assign(Place::local(out), Rvalue::Use(cint(0, Ty::U64)));
+        self.assign(Place::local(at), Rvalue::Use(cint(4, Ty::U64)));
+        self.assign(Place::local(seen), Rvalue::Use(cint(0, Ty::U64)));
+        let j = self.temp(Ty::U64);
+        self.assign(Place::local(j), Rvalue::Use(cint(0, Ty::U64)));
+        self.count_loop(j, len, |lw, jv| {
+            let key = lw.elem_place(arr, jv, str_);
+            let next = lw.new_block();
+            for (i, name) in names.iter().enumerate() {
+                let same = lw.record_key_is(key.clone(), name);
+                let (hit, miss) = (lw.new_block(), lw.new_block());
+                lw.branch(same, hit, miss);
+                lw.switch_to(hit);
+                lw.or_nibble(out, at, cint(i as i128, Ty::U64));
+                let sv = Operand::Copy(Place::local(seen));
+                let bit = cint(1i128 << i, Ty::U64);
+                let s = lw.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::BitOr, sv, bit));
+                lw.assign(Place::local(seen), Rvalue::Use(s));
+                lw.goto(next);
+                lw.switch_to(miss);
+            }
+            // A key the type lacks.
+            lw.goto(bad);
+            lw.switch_to(next);
+        });
+        for i in 0..names.len() {
+            let sv = Operand::Copy(Place::local(seen));
+            let m = self.rvalue_temp(
+                Ty::U64,
+                Rvalue::Binary(BinOp::BitAnd, sv, cint(1i128 << i, Ty::U64)),
+            );
+            let missing =
+                self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, m, cint(0, Ty::U64)));
+            let (add, next) = (self.new_block(), self.new_block());
+            self.branch(missing, add, next);
+            self.switch_to(add);
+            self.or_nibble(out, at, cint(i as i128, Ty::U64));
+            self.goto(next);
+            self.switch_to(next);
+        }
+        let n = cint(names.len() as i128, Ty::U64);
+        let o = Operand::Copy(Place::local(out));
+        self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::BitOr, o, n))
+    }
+
+    /// Is the string at `key` `name`?
+    fn record_key_is(&mut self, key: Place, name: &str) -> Operand {
+        let lit = self.str_lit(name);
+        let (ka, la) = (
+            self.addr(key),
+            self.operand_addr(lit, Ty::Agg(crate::vir::STR_AGG)),
+        );
+        self.str_eq(ka, la)
     }
 }
 
