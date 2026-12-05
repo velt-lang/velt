@@ -1,0 +1,10 @@
+// `[any, any]` a tuple view type (an `any` converted to it) while a call through `any` passes
+// its arguments in a buffer of two `any` values: the buffer stays inline (#3055).
+const src: [number, number] = [1, 2];
+const pair: any = src;
+const [a, b] = pair as [any, any];
+function g(x: number, y: number): number {
+  return x + y + a + b;
+}
+const f: any = g;
+console.log(f(1, 2));

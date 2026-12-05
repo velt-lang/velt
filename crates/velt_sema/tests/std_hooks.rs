@@ -424,7 +424,7 @@ fn every_hook_resolves_with_its_signature() {
 /// Lazy std checks the lowered hooks of the values a program has: lowering calls them
 /// (`velt_common` `hook_sig.rs`). This program holds an `any`, arrays and functions, and has no
 /// class object, no reference to a host value, no `**`, no `catchUnwind`, no weak collection, no
-/// `RwLock` and
+/// `RwLock`, no tuple converted to or from `any` and
 /// no `get message()` on an error class, which the unchecked hooks wait for. Its `any` may hold a float, so the float writers are
 /// checked (`TextFloat`).
 #[test]
@@ -449,6 +449,13 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             "share_off",
             "share_off_id",
             "share_off_arm",
+            // Tuple views: an `any` converted to or from a type holding a tuple in the program's
+            // code (`Construct::TupleView`).
+            "tuple_view_new",
+            "tuple_view_at",
+            "tuple_view_keeps",
+            "tuple_view_set",
+            "tuple_views_live",
             // An error's `message` through `any` where a class declares `get message()`
             // (`Construct::ErrorMessage`).
             "error_message",

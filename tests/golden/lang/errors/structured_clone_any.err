@@ -1,0 +1,7 @@
+structured_clone_any.velt:5:19
+error: `structuredClone` cannot copy a value of type `any` (inside `{ x: any; y: f64 }`)
+  = note: what it holds is known only at run time, and JS throws a `DataCloneError` for some values (a function, a promise) and copies a class instance as a plain object; give it a type that says what it holds
+structured_clone_any.velt:7:19
+error: `structuredClone` cannot copy a value of type `any` (inside `[any, f64]`)
+structured_clone_any.velt:9:19
+error: `structuredClone` cannot copy a value of type `unknown`
