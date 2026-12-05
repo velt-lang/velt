@@ -9,7 +9,7 @@ use velt_common::{Diagnostic, Severity, Span};
 
 use super::case::{respell, Case, DirNames};
 use super::locate::Target;
-use super::{file_key, shown_path, Loader};
+use super::{shown_path, Loader};
 
 /// How an import's messages name files: relative to the importer's directory `dir` for relative
 /// and path alias imports, in full otherwise.
@@ -37,7 +37,7 @@ pub(super) fn first_existing(
 
 /// Whether `file` is on disk under exactly this name (the part below `base`, case included).
 pub(super) fn on_disk_exactly(dir_names: &DirNames, file: &Path, base: &Path) -> bool {
-    vpm::probe::is_file(file) && !matches!(dir_names.case_of(file, base), Case::Differs(_))
+    dir_names.is_file(file) && !matches!(dir_names.case_of(file, base), Case::Differs(_))
 }
 
 impl Loader<'_, '_> {
@@ -81,11 +81,11 @@ impl Loader<'_, '_> {
     /// Whether `file` exists under exactly this name (the part below `base`, case included), on
     /// disk or in the overlay.
     fn exists_exactly(&self, file: &Path, base: &Path) -> bool {
-        if vpm::probe::is_file(file) {
-            return on_disk_exactly(&self.dir_names, file, base);
+        if self.dir_names.is_file(file) {
+            return !matches!(self.dir_names.case_of(file, base), Case::Differs(_));
         }
         // A file only in the overlay: its key is the path as the editor spells it.
-        !self.overlay.is_empty() && self.overlay.contains_key(&file_key(file))
+        !self.overlay.is_empty() && self.overlay.contains_key(&self.keys.of(file))
     }
 
     /// Report that no candidate of `target` exists: as a difference in case when one exists
@@ -154,7 +154,7 @@ impl Loader<'_, '_> {
         if !folder
             .first()
             .and_then(|f| f.parent())
-            .is_some_and(Path::is_dir)
+            .is_some_and(|d| self.dir_names.is_dir(d))
         {
             return;
         }

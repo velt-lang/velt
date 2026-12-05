@@ -438,7 +438,7 @@ impl FnLower<'_, '_> {
         let a = ty::Any::arg(self.addr(a.clone()));
         let b = ty::Any::arg(self.addr(b.clone()));
         let at = ty::Str::arg(self.addr(at));
-        hooks::any_loose_eq(self, a, b, at).emit_owned(self)
+        hooks::any_loose_eq(self, a, b, at).emit_fault(self)
     }
 
     /// Is `tag` a boolean, number or string?

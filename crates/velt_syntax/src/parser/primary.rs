@@ -158,12 +158,16 @@ impl<'a> Parser<'a> {
     }
 
     /// `super` is contextual (not in the keyword list); it is only meaningful as `super(args)` or
-    /// `super.method`, so anything else is reported here rather than as an unknown name later.
+    /// `super.method` (or `super[Symbol.split]`, a symbol-keyed method), so anything else is
+    /// reported here rather than as an unknown name later.
     fn parse_super(&mut self) -> ExprKind {
         let span = self.cur_span();
         self.bump();
-        if !matches!(self.peek(), Tok::LParen | Tok::Dot) {
-            self.error("`super` must be followed by `(...)` or `.name`", span);
+        if !matches!(self.peek(), Tok::LParen | Tok::Dot | Tok::LBracket) {
+            self.error(
+                "`super` must be followed by `(...)`, `.name` or `[key]`",
+                span,
+            );
         }
         ExprKind::Super
     }
@@ -455,9 +459,10 @@ impl<'a> Parser<'a> {
         let is_generator = self.nth(off) == Tok::Star;
         let at_name = |p: &mut Self, k: usize| {
             // `[Symbol.name](…)`: a method; `[Symbol.name]: v` is a property.
-            (p.nth(k) == Tok::LBracket
-                && p.nth_word(k + 1, "Symbol")
-                && matches!(p.nth(k + 5), Tok::LParen | Tok::Lt))
+            (p.nth(k) == Tok::LBracket && {
+                let w = p.symbol_word_len(k + 1);
+                w > 0 && matches!(p.nth(k + 4 + w), Tok::LParen | Tok::Lt)
+            })
                 || (p.nth(k) == Tok::LBracket
                     && p.nth(k + 1) == Tok::Ident
                     && p.nth(k + 2) == Tok::RBracket

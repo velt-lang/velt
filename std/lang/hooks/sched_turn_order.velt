@@ -14,7 +14,9 @@
 // This orders one worker's queues only. A later turn's run on another worker, while the turn's work
 // runs here, is not held (#4280 review: holding the other workers cost a server's throughput far
 // more than the order is worth, #4288): a report may come after such a run's output, or its claim
-// may count. Turn work deeper than `SCAN` runs in its place. Late, never early.
+// may count. Turn work deeper than `SCAN` runs in its place. Late, never early. A later turn's run
+// on a worker whose decision waits only for a move of the monitor's waits for that move, a few
+// steps (sched_node_handed.velt `afterMoves`, #4429).
 
 import { inline, noInline } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
@@ -26,12 +28,48 @@ const SCAN: usize = 64;
 
 /**
  * Worker `e` acknowledged a flip (sched_turn_ack.velt `ack`, its queue locked): its next pops take
- * the slow path, and its slot's task waits for it (its run count at the limit, so the slot's
- * lock-free take, sched_queue.velt `popNextOwn`, leaves it while the queues hold tasks).
+ * the slow path, and its slot's task waits for it. Its run count goes past the limit (`nextRuns`,
+ * sched_queue.velt `NEXT_RUNS`), so the slot's lock-free take (`popNextOwn`) leaves the task while
+ * the queues hold tasks, but keeps what it was (`slotRuns`): after the turn's work, the slow path
+ * takes the slot's task where it would have, ahead of the input. A later turn's task woken first
+ * there runs before those woken after it, as in Node (#4429).
  */
 export function deciding(e: usize, nextRuns: usize): void {
   m.st(e + t.E_QSLOW, 1);
-  m.st(e + t.E_NEXT_RUNS, nextRuns);
+  const runs = m.ld(e + t.E_NEXT_RUNS);
+  if (runs < nextRuns) {
+    m.st(e + t.E_NEXT_RUNS, nextRuns + 1 + runs);
+  }
+}
+
+/** The slot's run count `runs` (`E_NEXT_RUNS`) as it was before `deciding` marked it. */
+@inline("always")
+export function slotRuns(runs: usize, nextRuns: usize): usize {
+  return runs > nextRuns ? runs - nextRuns - 1 : runs;
+}
+
+/**
+ * Puts task `k`, a later turn's just taken from worker `e`'s queues, back at the front of the
+ * input queue (its queue locked), which the next pop takes first after the turn's work
+ * (sched_run.velt `deferred`): ahead of the tasks queued after it. The input's count since the
+ * second queue's last turn (sched_queue.velt `TRICKLE`) goes back too, so that a task taken from
+ * the input does not let one of the second queue's run first. A task taken from the slot or the
+ * second queue added nothing to the count; the step back then lets at most one more input task run
+ * before the second queue's turn.
+ */
+export function sentBack(e: usize, k: usize): void {
+  const head = m.ld(e + t.E_IHEAD);
+  m.st(k + t.T_NEXT, head);
+  m.st(e + t.E_IHEAD, k);
+  if (head === 0) {
+    m.st(e + t.E_ITAIL, k);
+  }
+  t.bump(e + t.E_ILEN, 1);
+  const since = m.ld(e + t.E_SINCE_REST);
+  if (since !== 0) {
+    m.st(e + t.E_SINCE_REST, since - 1);
+  }
+  m.st(e + t.E_QSLOW, 1);
 }
 
 /**

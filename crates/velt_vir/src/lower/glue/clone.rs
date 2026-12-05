@@ -352,10 +352,11 @@ impl FnLower<'_, '_> {
         let slot = self.cx.promise_slot(ty);
         let vt = self.cx.ty(slot);
         let size = self.cx.size_align(vt).0;
-        // The executor in Velt shares its nodes with a hub in Velt (sched_share.velt, #2854),
-        // which calls the share glue with `statePoll`'s signature; a program that runs nothing on
-        // the executor shares only the runtime's promises, with the runtime's hub.
-        let std = self.sched_share_live();
+        // The executor in Velt shares its nodes with a hub in Velt (sched_share.velt, #2854), and
+        // a program that runs nothing on the executor shares with the off-task hub
+        // (share_off.velt, #2196 J); both call the share glue with `statePoll`'s signature. A
+        // WebAssembly target shares with its runtime's hub (velt_rt_wasm task/shared.rs).
+        let std = self.std_sched();
         let share = match (self.cx.needs_drop(slot), std) {
             (true, false) => cfunc(self.cx.func(Work::Glue(Glue::ShareSlot, slot))),
             (true, true) => cfunc(self.cx.func(Work::Glue(Glue::SharePoll, slot))),

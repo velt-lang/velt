@@ -770,6 +770,20 @@ pub enum Intrinsic {
     /// in JS order (array or string indexes, a record's keys, an object's fields); a `TypeError`
     /// for `null` / `undefined` or a value not supported yet. Sets `Program::dyn_members`.
     AnyKeys,
+    /// `(x: borrow T, keys: string[]) -> string[]`: `Object.keys(x)` of a value of the struct or
+    /// object type `def`, `keys` being its keys in declaration order (array indices first, a
+    /// present test for each optional one). The program's object literals may write the type's
+    /// keys in another order, known once every body is checked (`Program::key_orders`):
+    /// lowering builds the list from `x`'s fields in that order then, else it is `keys`.
+    /// Additive (#1593).
+    KeysInOrder(super::DefId),
+    /// `(x: borrow T) -> u64`: the key order word of `x`, a value of a struct or object type,
+    /// as generated code reads it (`__keyOrder(x)`, velt_sema `generated::key_order_word`): the
+    /// number of fields in bits 0..4, the field index of the `k`-th key in bits `4 + 4k`. A type
+    /// whose objects carry no order of their own answers its declaration order. Additive
+    /// (#1593).
+    KeyOrderWord,
+    KeyOrderSet, // `(x: borrow T, w: u64)`: generated code's `__setKeyOrder` (hir_encodings.md).
     /// `(x: borrow any) -> i64`: the `typeof` tag of the value held, as a number (0 `undefined`, 1
     /// `null`, 2 boolean, 3 number, 4 string, 5 symbol, 6 function, 7 object), read from its
     /// descriptor without a call. Additive (#924, operators through `any`).

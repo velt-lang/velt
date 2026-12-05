@@ -35,6 +35,7 @@ use velt_syntax::ast::{self, ExprKind as E, ItemKind as I, StmtKind as S};
 use crate::SourceModule;
 
 mod graph;
+mod held;
 mod reports;
 pub(crate) mod scan;
 
@@ -90,6 +91,10 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Rewritten> {
         for i in &mut items {
             rw.item(i, &FxHashSet::default());
         }
+        // A declaration made a closure constant keeps its name (`f.name`), as its literal's.
+        let mut fn_names = m.ast.fn_names.clone();
+        fn_names.append(&mut rw.named);
+        fn_names.sort_by_key(|(s, _)| (s.lo, s.hi));
         let m = SourceModule {
             path: m.path.clone(),
             is_std: m.is_std,
@@ -99,7 +104,7 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Rewritten> {
                 items,
                 span: m.ast.span,
                 jsx_import_source: m.ast.jsx_import_source.clone(),
-                fn_names: m.ast.fn_names.clone(),
+                fn_names,
             },
             imports: m.imports.clone(),
             jsx_runtime: m.jsx_runtime.clone(),
@@ -128,6 +133,8 @@ struct Rw {
     diags: Vec<Diagnostic>,
     kept: FxHashSet<Span>,
     groups: Vec<ClosureGroup>,
+    /// The literals of the declarations made closure constants, with their names.
+    named: Vec<(Span, String)>,
 }
 
 /// A nested function declaration of a block that may become a closure constant.
@@ -143,6 +150,9 @@ struct Cand {
     encloses: bool,
     /// The span of its first decorator: a closure constant takes none.
     decorated: Option<Span>,
+    /// Does a parameter have an initializer (`m = 3`, `m?`, `{ a = 1 }`)? A closure constant
+    /// drops them, so one held only for its identity stays a declaration, as before.
+    inits: bool,
 }
 
 /// The entry of `locals` standing for class `name` declared in an enclosing function (no
@@ -292,14 +302,15 @@ impl Rw {
     /// Rewrite the capturing nested functions of `stmts`; the names of those rewritten.
     fn convert(&mut self, stmts: &mut Vec<ast::Stmt>, locals: &FxHashSet<String>) -> Vec<String> {
         let mut cands: Vec<Cand> = vec![];
+        // The names the nested functions staying declarations use: a held one they use stays a
+        // declaration too, as they couldn't see a closure constant (`held::mark`).
+        let mut pinned: FxHashSet<String> = FxHashSet::default();
         for (at, s) in stmts.iter().enumerate() {
             let S::Item(item) = &s.kind else { continue };
             let I::Function(f) = &item.kind else { continue };
-            if !f.sig.generics.is_empty() || !f.overloads.is_empty() {
-                continue;
-            }
             let sc = scan_fn(f);
-            if sc.this {
+            if !f.sig.generics.is_empty() || !f.overloads.is_empty() || sc.this {
+                pinned.extend(sc.refs.into_iter().filter(|n| !sc.binds.contains(n)));
                 continue;
             }
             let encloses = sc
@@ -319,6 +330,7 @@ impl Rw {
                 free,
                 encloses,
                 decorated: f.sig.decorators.first().map(|d| d.span),
+                inits: scan::param_inits(&f.sig.params),
             });
         }
         // Those capturing a local, then those using one of those (a closure constant).
@@ -326,24 +338,8 @@ impl Rw {
             .iter()
             .map(|c| c.encloses || c.free.iter().any(|n| locals.contains(n)))
             .collect();
-        loop {
-            let names: FxHashSet<&str> = cands
-                .iter()
-                .zip(&conv)
-                .filter(|(_, &v)| v)
-                .map(|(c, _)| c.name.name.as_str())
-                .collect();
-            let mut changed = false;
-            for (i, c) in cands.iter().enumerate() {
-                if !conv[i] && c.free.iter().any(|n| names.contains(n.as_str())) {
-                    conv[i] = true;
-                    changed = true;
-                }
-            }
-            if !changed {
-                break;
-            }
-        }
+        // And those the block holds as values, with the ones using them (`held`).
+        held::mark(stmts, &cands, &scan::held_in(stmts), &pinned, &mut conv);
         let idx: Vec<usize> = (0..cands.len()).filter(|&i| conv[i]).collect();
         if idx.is_empty() {
             return vec![];
@@ -525,6 +521,7 @@ impl Rw {
         let mut made: FxHashMap<usize, ast::Stmt> = FxHashMap::default();
         for (&at, &a) in &moved {
             let s = old[at].take().expect("ICE: statement taken twice");
+            self.named.push((item_span(&s), cands[a].name.name.clone()));
             made.insert(a, closure_const(s, group_of.contains_key(&a)));
         }
         for (j, s) in old.into_iter().enumerate() {

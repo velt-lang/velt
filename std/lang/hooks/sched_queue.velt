@@ -22,9 +22,11 @@
 // `interval`), and a fair pass counts the queue when it starts.
 
 import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
+import * as fd from "./sched_feeds";
 import * as gb from "./sched_gather";
 import * as hr from "./sched_node_handed";
 import * as m from "./sched_mem";
+import * as sf from "./sched_spawn_first";
 import * as t from "./sched_task";
 import * as ta from "./sched_turn_ack";
 import * as to from "./sched_turn_order";
@@ -101,12 +103,13 @@ export function pushIo(e: usize, k: usize): void {
  * holds that slot: `k` then joins the input behind it, so tasks one poll wakes in turn run in
  * turn, as Node runs the reactions of promises settled in turn (#2968; the later wake took the
  * slot, and ran first). Both are marked BATCHED: until their poll ends, a task woken in a batch
- * queues its own wakes behind the input too (sched_task.velt). Only with other threads at the
- * queues (`E_MODE` not 0), where the slot keeps a wake on the waker's worker: one thread queues a
- * woken task at the end of the second queue, in the order of the wakes (sched_task.velt
- * `schedule`). With the slot, 64 callers making requests of 4 owner tasks
- * (bench/async/pingpong_pinned.velt) took a step of each owner per request instead of one per
- * batch (1.71G instructions against 1.34G).
+ * queues its own wakes behind the input too (sched_task.velt). The task running is marked FEEDS:
+ * until the input runs dry, its later polls' wakes queue behind the earlier ones as well
+ * (sched_feeds.velt, #4488). Only with other threads at the queues (`E_MODE` not 0), where the
+ * slot keeps a wake on the waker's worker: one thread queues a woken task at the end of the
+ * second queue, in the order of the wakes (sched_task.velt `schedule`). With the slot, 64
+ * callers making requests of 4 owner tasks (bench/async/pingpong_pinned.velt) took a step of each
+ * owner per request instead of one per batch (1.71G instructions against 1.34G).
  *
  * From worker `e`'s own thread (`mode`: its `E_MODE`), without the queue lock: only this thread
  * fills the slot, and another takes its task only with a swap (sched_take.velt `takeHalf`), so a
@@ -117,26 +120,25 @@ export function pushIo(e: usize, k: usize): void {
 @inline("always")
 export function pushNext(e: usize, k: usize, mode: u32): void {
   const before = m.loadRelaxed(e + t.E_NEXT);
+  const cur = m.ld(e + t.E_CURRENT);
   if (before !== 0) {
     // (A rescue may have taken `before` meanwhile: its mark is then only an extra wait.)
     m.or32(before + t.T_FLAGS, t.BATCHED);
     m.or32(k + t.T_FLAGS, t.BATCHED);
-    lock(e, mode);
-    pushIo(e, k);
-    unlock(e, mode);
+  } else if (
+    cur === 0 || (m.ld32(cur + t.T_FLAGS) & (t.BATCHED | t.FEEDS)) === 0 || !fd.behind(e, cur)
+  ) {
+    m.swap(e + t.E_NEXT, k);
+    m.st(e + t.E_QSLOW, 1);
     return;
   }
-  const cur = m.ld(e + t.E_CURRENT);
-  if (cur !== 0 && (m.ld32(cur + t.T_FLAGS) & t.BATCHED) !== 0) {
-    // Woken in a batch, the task running sends its own wake behind the batch's others (a caller
-    // answered with others reaches its owner after theirs, so the owner takes them in one turn).
-    lock(e, mode);
-    pushIo(e, k);
-    unlock(e, mode);
-    return;
-  }
-  m.swap(e + t.E_NEXT, k);
-  m.st(e + t.E_QSLOW, 1);
+  // Behind the task woken before it; or woken in a batch, the task running sends its own wake
+  // behind the batch's others (a caller answered with others reaches its owner after theirs, so
+  // the owner takes them in one turn); or the running task's earlier wakes wait on the input.
+  fd.feeds(cur);
+  lock(e, mode);
+  pushIo(e, k);
+  unlock(e, mode);
 }
 
 /**
@@ -276,7 +278,7 @@ function popSlow(e: usize, mode: u32): usize {
   const next = m.ld(e + t.E_NEXT);
   if (next !== 0) {
     m.st(e + t.E_NEXT, 0);
-    const runs = m.ld(e + t.E_NEXT_RUNS);
+    const runs = to.slotRuns(m.ld(e + t.E_NEXT_RUNS), NEXT_RUNS);
     if (runs < NEXT_RUNS) {
       m.st(e + t.E_NEXT_RUNS, runs + 1);
       return next;
@@ -322,20 +324,9 @@ export function tick(e: usize, mode: u32): void {
   if (due === 0) {
     m.st(e + t.E_FAIR_DUE, now + FAIR);
   } else if (now >= due) {
-    m.st(e + t.E_FAIR_LEFT, mode !== 0 ? m.ld(e + t.E_RLEN) : countRest(e));
+    m.st(e + t.E_FAIR_LEFT, mode !== 0 ? m.ld(e + t.E_RLEN) : sf.countRest(e));
     m.st(e + t.E_QSLOW, 1);
   }
-}
-
-/** The tasks in worker `e`'s second queue, counted (one worker: it keeps no count). */
-function countRest(e: usize): usize {
-  let n: usize = 0;
-  let k = m.ld(e + t.E_HEAD);
-  while (k !== 0) {
-    n++;
-    k = m.ld(k + t.T_NEXT);
-  }
-  return n;
 }
 
 /** Tasks queued on worker `e` (its queue locked; with other threads at the executor). */
@@ -390,6 +381,10 @@ export function takeInbox(e: usize): void {
   if (rev === 0) {
     return;
   }
+  if (m.ld(e + t.E_SPAWNED) !== 0) {
+    // After the tasks spawned before it (#4455).
+    sf.spawnsFirst(e);
+  }
   // The run of takes that each found the worker with nothing else queued (sched_gather.velt).
   m.st(e + t.E_IDLE_RUN, ownEmpty(e) ? m.ld(e + t.E_IDLE_RUN) + 1 : 0);
   const g = m.ld(e + t.E_MAIN);
@@ -439,7 +434,7 @@ export function recount(e: usize): void {
     k = m.ld(k + t.T_NEXT);
   }
   m.st(e + t.E_ILEN, n);
-  m.st(e + t.E_RLEN, countRest(e));
+  m.st(e + t.E_RLEN, sf.countRest(e));
   m.st(e + t.E_QSLOW, 1);
 }
 

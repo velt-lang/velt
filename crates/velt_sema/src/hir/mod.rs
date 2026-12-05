@@ -337,6 +337,19 @@ pub struct Program {
     /// The functions C calls (`@export("c_name")`), in the order sema checked them. Empty in a
     /// program without. Additive.
     pub c_exports: Vec<CExport>,
+    /// The orders the object literals of struct and object types write their keys in, each
+    /// `(type, field indices in written order)` once (std's literals as the program's), sorted. A
+    /// spread into a literal of the type is written as `u32::MAX`: the keys it adds have no
+    /// order of their own there. Lowering lists a type's keys in the order these agree on
+    /// (`Intrinsic::KeysInOrder`, `console.log`), as JavaScript lists an object's keys in the
+    /// order they were added (#1593). Additive.
+    pub key_orders: Vec<(DefId, Vec<u32>)>,
+    /// The object literals of struct and object types that write their keys in an order other
+    /// than their declaration's or leave one out: `(the literal's span, field indices in written
+    /// order)`, sorted.
+    /// A literal of a type whose objects each carry their own key order (velt_sema `key_order`)
+    /// stores the order it writes (#1593). Additive.
+    pub literal_orders: Vec<(Span, Vec<u32>)>,
 }
 
 impl Program {

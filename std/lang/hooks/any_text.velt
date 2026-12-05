@@ -39,7 +39,7 @@ export function anyConcatText(v: any, at: string): string {
  */
 export function anyConcatPlain(v: any, at: string): string {
   if (typeof v === "symbol") {
-    panic(`TypeError: Cannot convert a Symbol value to a string at ${at}`);
+    throw new TypeError("Cannot convert a Symbol value to a string");
   }
   if (
     typeof v === "object" &&
@@ -63,10 +63,10 @@ export function anyConcatPlain(v: any, at: string): string {
 export function anyPrimText(r: any, at: string): string {
   const t = typeof r;
   if ((t === "object" && r !== null) || t === "function") {
-    panic(`TypeError: Cannot convert object to primitive value at ${at}`);
+    throw new TypeError("Cannot convert object to primitive value");
   }
   if (t === "symbol") {
-    panic(`TypeError: Cannot convert a Symbol value to a string at ${at}`);
+    throw new TypeError("Cannot convert a Symbol value to a string");
   }
   return anyText(r, at);
 }
@@ -151,7 +151,7 @@ export function anyText(v: any, at: string): string {
     if (anyOwnFn(v, "valueOf")) {
       return anyPrimText(v.valueOf(), at);
     }
-    panic(`TypeError: Cannot convert object to primitive value at ${at}`);
+    throw new TypeError("Cannot convert object to primitive value");
   }
   return Object.prototype.toString.call(v);
 }
@@ -166,7 +166,7 @@ export function anyRecordText(r: any, at: string): string {
     if (anyOwnFn(r, "valueOf")) {
       return anyPrimText(r.valueOf(), at);
     }
-    panic(`TypeError: Cannot convert object to primitive value at ${at}`);
+    throw new TypeError("Cannot convert object to primitive value");
   }
   return anyText(r, at);
 }
@@ -174,7 +174,7 @@ export function anyRecordText(r: any, at: string): string {
 /** `r + ""` of an `any` holding a record, as `anyRecordText` for the `"default"` hint. */
 export function anyRecordConcat(r: any, at: string): string {
   if (!anyOwnFn(r, "valueOf") && !anyOwnFn(r, "toString") && anyNullProto(r)) {
-    panic(`TypeError: Cannot convert object to primitive value at ${at}`);
+    throw new TypeError("Cannot convert object to primitive value");
   }
   return anyConcatPlain(r, at);
 }
@@ -234,7 +234,7 @@ export function anyJoinSeen(v: any, sep: string, seen: any[], at: string): strin
     }
     if (typeof x === "symbol") {
       // `join` converts each element with `ToString`, which throws for a symbol.
-      panic(`TypeError: Cannot convert a Symbol value to a string at ${at}`);
+      throw new TypeError("Cannot convert a Symbol value to a string");
     }
     out += String(x);
   }

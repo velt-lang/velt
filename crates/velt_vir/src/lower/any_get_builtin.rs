@@ -37,6 +37,13 @@ fn builtin_names(kind: &TyKind) -> Option<(&'static [&'static str], bool)> {
     })
 }
 
+/// The largest array index, 2^32 - 2: a canonical key above it is no element of an array.
+pub(in crate::lower) const ARRAY_INDEX_MAX: u64 = 4_294_967_294;
+
+/// The largest integer index of a typed array, 2^53 - 1 (JavaScript's `CanonicalNumericIndexString`
+/// up to the safe integers): std's typed arrays can hold more than 2^32 elements.
+pub(in crate::lower) const TYPED_INDEX_MAX: u64 = 9_007_199_254_740_991;
+
 impl FnLower<'_, '_> {
     /// For a `ty` that [`builtin_names`] knows: `ST_UNSUPPORTED` for the keys it lists (and
     /// `Object.prototype`'s, and an element index), else `undefined` into `out`. `false`, with
@@ -84,6 +91,45 @@ impl FnLower<'_, '_> {
         let TyKind::Array(elem) = self.cx.kind(ty) else {
             return;
         };
+        self.index_key(key, out, ARRAY_INDEX_MAX, |lw, idx, undef| {
+            let vp = lw.any_value_place(data, ty);
+            let arr = lw.content(&vp, ty);
+            let len = Operand::Copy(proj(&arr, Proj::Field(1)));
+            let inside = lw.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Lt, idx.clone(), len));
+            let read = lw.new_block();
+            lw.branch(inside, read, undef);
+            lw.switch_to(read);
+            if lw.cx.any_boxable(elem) {
+                let ep = lw.elem_place(&arr, idx, elem);
+                let x = lw.share_value(Operand::Copy(ep), elem);
+                lw.any_box_into(x, elem, out);
+                lw.ret_status(ST_OK);
+            } else if lw.union_like(elem) {
+                // A union element (`[1, "two"]` as `any`): the member it holds.
+                let ep = lw.elem_place(&arr, idx, elem);
+                let x = lw.share_value(Operand::Copy(ep), elem);
+                let any = lw.cx.any_ty();
+                lw.any_into(x, elem, any, out);
+                lw.ret_status(ST_OK);
+            } else {
+                lw.ret_status(ST_UNSUPPORTED);
+            }
+        });
+    }
+
+    /// `x[key]` with a key that starts with a digit: for a canonical index (decimal digits without
+    /// a leading `0`, at most `max`: [`ARRAY_INDEX_MAX`] for an array, [`TYPED_INDEX_MAX`] for a
+    /// typed array) `read(idx, undef)` reads it, ending its block or going to `undef`
+    /// (`undefined`, as for any other key of that kind: no member name starts with a digit);
+    /// continues in the block for another key.
+    pub(in crate::lower) fn index_key(
+        &mut self,
+        key: vir::Local,
+        out: &Place,
+        max: u64,
+        read: impl FnOnce(&mut Self, Operand, vir::BlockId),
+    ) {
+        let max_digits = max.to_string().len() as i128;
         let k = Operand::Copy(Place::local(key));
         let c = self.str_lead_bytes(&k, 1);
         let off = Rvalue::Binary(BinOp::Sub, c.clone(), cint(b'0' as i128, Ty::I64));
@@ -97,10 +143,10 @@ impl FnLower<'_, '_> {
         let p = proj(&Place::local(key), Proj::Deref(Ty::Agg(STR_AGG)));
         let n = self.str_bytes(&p);
         let text = self.str_data(&p);
-        // At most 10 digits, and no leading `0` but in "0" itself.
+        // At most `max`'s digits, and no leading `0` but in "0" itself.
         let long = self.rvalue_temp(
             Ty::Bool,
-            Rvalue::Binary(BinOp::Gt, n.clone(), cint(10, Ty::U64)),
+            Rvalue::Binary(BinOp::Gt, n.clone(), cint(max_digits, Ty::U64)),
         );
         let fits = self.new_block();
         self.branch(long, undef, fits);
@@ -152,33 +198,12 @@ impl FnLower<'_, '_> {
         let idx = Operand::Copy(Place::local(v));
         let big = self.rvalue_temp(
             Ty::Bool,
-            Rvalue::Binary(BinOp::Gt, idx.clone(), cint(4_294_967_294, Ty::U64)),
+            Rvalue::Binary(BinOp::Gt, idx.clone(), cint(max as i128, Ty::U64)),
         );
         let small = self.new_block();
         self.branch(big, undef, small);
         self.switch_to(small);
-        let vp = self.any_value_place(data, ty);
-        let arr = self.content(&vp, ty);
-        let len = Operand::Copy(proj(&arr, Proj::Field(1)));
-        let inside = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Lt, idx.clone(), len));
-        let read = self.new_block();
-        self.branch(inside, read, undef);
-        self.switch_to(read);
-        if self.cx.any_boxable(elem) {
-            let ep = self.elem_place(&arr, idx, elem);
-            let x = self.share_value(Operand::Copy(ep), elem);
-            self.any_box_into(x, elem, out);
-            self.ret_status(ST_OK);
-        } else if self.union_like(elem) {
-            // A union element (`[1, "two"]` as `any`): the member it holds.
-            let ep = self.elem_place(&arr, idx, elem);
-            let x = self.share_value(Operand::Copy(ep), elem);
-            let any = self.cx.any_ty();
-            self.any_into(x, elem, any, out);
-            self.ret_status(ST_OK);
-        } else {
-            self.ret_status(ST_UNSUPPORTED);
-        }
+        read(self, idx, undef);
         self.switch_to(undef);
         self.any_nothing_into(Nothing::Undefined, out);
         self.ret_status(ST_OK);

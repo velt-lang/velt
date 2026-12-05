@@ -1,0 +1,29 @@
+// A widening in a generic body is matched at the types its instantiations make (#3038): a
+// function hidden into `() => string` is no `() => number` or `() => boolean` passed there.
+const opt: () => string = (x?: string) => x ?? "none";
+console.log(opt());
+
+function lift<T>(f: () => T): (x: number) => T {
+  return f;
+}
+const fs: (() => number)[] = [() => 1, () => 2];
+for (const g of fs) console.log(lift(g)(0));
+
+function apply<T>(f: () => T): T[] {
+  return [1, 2].map(f);
+}
+const ns: (() => number)[] = [() => 3];
+const bs: (() => boolean)[] = [() => true];
+for (const n of ns) console.log(apply(n).join(","));
+for (const b of bs) console.log(apply(b).join(","));
+
+class Box<T> {
+  f: () => T;
+  constructor(f: () => T) {
+    this.f = f;
+  }
+  all(): T[] {
+    return [1, 2].map(this.f);
+  }
+}
+for (const g of fs) console.log(new Box<number>(g).all().join(","));

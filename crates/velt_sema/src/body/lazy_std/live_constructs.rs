@@ -122,6 +122,8 @@ pub(crate) struct Assumed {
     pub(in super::super) tasks: bool,
     /// Module state that those passes reached ([`super::live::Live::module_state`]).
     pub(in super::super) module_state: bool,
+    /// A promise type that those passes reached ([`super::live::Live::has_promises`]).
+    pub(in super::super) promises: bool,
     /// Hooks (`HOOKS` indexes) that a `hookCall` reached by those passes calls: their modules are
     /// demanded when the call is checked ([`super::hook_stubs`]).
     pub(in super::super) hooks: Vec<usize>,
@@ -150,11 +152,13 @@ pub(crate) fn too_late(cx: &mut Ctx, assumed: &mut Assumed) -> bool {
         || assumed.constructs | late.constructs != assumed.constructs
         || late.record_conversion && !assumed.record_conversion
         || late.tasks && !assumed.tasks
-        || late.module_state && !assumed.module_state;
+        || late.module_state && !assumed.module_state
+        || late.promises && !assumed.promises;
     assumed.constructs |= late.constructs;
     assumed.record_conversion |= late.record_conversion;
     assumed.tasks |= late.tasks;
     assumed.module_state |= late.module_state;
+    assumed.promises |= late.promises;
     assumed.defs.extend(new_defs);
     for h in late.hooks {
         if !assumed.hooks.contains(&h) {
@@ -587,6 +591,7 @@ pub(super) fn demanded_for(present: ConstructSet) -> ConstructSet {
         | Construct::CharCode.bit()
         | Construct::DynamicNumber.bit()
         | Construct::DeepEq.bit()
+        | Construct::StrOrder.bit()
         | Construct::RwLock.bit();
     let (text, write) = (Construct::TextFloat.bit(), Construct::WriteFloat.bit());
     let own = alone | text | write;
@@ -646,6 +651,24 @@ pub(super) fn eq_bit(ty: &crate::types::Types, e: &hir::ExprKind) -> ConstructSe
     match ty.kind(operand) {
         TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Str => 0,
         _ => Construct::DeepEq.bit(),
+    }
+}
+
+/// [`Construct::StrOrder`] if `e` is `<`, `<=`, `>` or `>=` on operands that may be strings
+/// (anything but a number or a boolean; a type parameter may be one), else nothing.
+pub(super) fn order_bit(ty: &crate::types::Types, e: &hir::ExprKind) -> ConstructSet {
+    use hir::{BinOp, ExprKind as E};
+    let E::Binary {
+        op: BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq,
+        lhs,
+        ..
+    } = e
+    else {
+        return 0;
+    };
+    match ty.kind(lhs.ty) {
+        TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool => 0,
+        _ => Construct::StrOrder.bit(),
     }
 }
 
@@ -746,6 +769,6 @@ pub(super) fn note_program_code(
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     Assumed {
-        frozen, constructs, defs, record_conversion, tasks, hooks, module_state,
+        frozen, constructs, defs, record_conversion, tasks, hooks, module_state, promises,
     }
 }

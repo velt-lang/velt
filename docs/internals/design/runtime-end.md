@@ -32,7 +32,7 @@ Counted on `main` from the sources: each `#[no_mangle] extern "C"` function, whi
 places outside the defining crate that name the symbol: the crates that emit or declare calls, and
 the std files that declare or call it.
 
-### `velt_rt`: 58 exported functions
+### `velt_rt`: 57 exported functions
 
 | Area | Symbols | Callers | Leaves with |
 |---|---|---|---|
@@ -40,15 +40,14 @@ the std files that declare or call it.
 | Latch and shared promises | `velt_rt_latch_new`, `_free`, `_open`, `_wait`, `velt_rt_fut_id`, `velt_rt_fut_share` | velt_vir, velt_common; std: `lang/hooks/sched*.velt`, `lang/promise/block.velt`, `prelude/async_generator.velt`, `sync/output.velt` | G1 ([#4048](https://github.com/velt-lang/velt/issues/4048)), J ([#4059](https://github.com/velt-lang/velt/issues/4059), [#4060](https://github.com/velt-lang/velt/issues/4060)) |
 | Top-level await's mark, cell checks | `velt_rt_tla_at`, `velt_rt_cell_new`, `_use`, `_give`, `_copy`, `_free` | velt_vir (lowering's cell checks), velt_sema; std: `lang/hooks/sched_cells.velt`, `process.velt`, `sched_end.velt` | G2 ([#4067](https://github.com/velt-lang/velt/issues/4067)) |
 | Live views | `velt_rt_view_get`, `_put`, `_remove`, `velt_rt_array_view_get`, `_put`, `_remove`, `_cold` | velt_vir | D3 ([#4027](https://github.com/velt-lang/velt/issues/4027)) |
-| Panic and throw location | `velt_rt_panic`, `velt_rt_exit`, `velt_rt_set_throw_loc`, `velt_rt_clear_throw_loc`, `velt_rt_throw_loc`, `velt_rt_uncaught_report` | velt_vir, velt_opt, velt_codegen_cl (`velt_rt_exit`); std: `lang/hooks/unwind*.velt`, `sched_node_loc.velt`, `sched_exit.velt`, `test/rt.velt` | I2 ([#4134](https://github.com/velt-lang/velt/issues/4134)), then I1 |
+| Panic and throw location | `velt_rt_exit`; on WebAssembly velt_rt_wasm's `velt_rt_set_throw_loc` and `velt_rt_throw_loc` | velt_codegen_cl (`velt_rt_exit`); std: `velt_rt_exit` in 15 files (`lang/hooks/unwind*.velt`, `sched_exit.velt`, `panic.velt`, …), the slot in `lang/hooks/thrown_at_wasm.velt` | I2 ([#4134](https://github.com/velt-lang/velt/issues/4134)) and I1 ([#4260](https://github.com/velt-lang/velt/pull/4260)) done; the WebAssembly slot goes with velt_rt_wasm's executor ([#3905](https://github.com/velt-lang/velt/issues/3905)) |
 | Strings | `velt_rt_str_concat`, `_append`, `_join`, `_from_bool`, `_clone`, `_own`, `_drop`, `_cmp`, `velt_rt_str_byte_slice` | velt_vir, velt_opt, velt_codegen_llvm (inline fast paths of `concat`, `drop`, `cmp`, `byte_slice`); std: `prelude/array_join.velt`, `prelude/compare.velt`, `lang/string/case*.velt`, and `velt_rt_str_byte_slice` in 22 files | K: S3, S4, S5 ([string-core.md](string-core.md)) |
 | The builder | `velt_rt_strbuf_new`, `_adopt`, `_commit`, `_push_str`, `_push_bytes`, `_push_words`, `_push_u8s`, `_push_bool`, `_push_byte`, `_push_inspect_str`, `_push_inspect_key`, `_finish`, `_drop` | velt_vir, velt_opt, velt_sema (`_push_words`); std: 31 files that build text (JSON, case, regex, `StringBuilder`, inspect) | K: S2 with S4 |
 | Memory | `velt_rt_alloc`, `velt_rt_realloc`, `velt_rt_free` | velt_vir, velt_opt (`heap_calls` makes release builds call std's `lang/hooks/heap.velt`), velt_codegen_llvm (allocator attributes), velt_sema, veltc (`driver/heap_hooks.rs`) | L |
-| Thread yield | `velt_rt_thread_yield` | std: `sync/backoff.velt` (declared in `sync/rt.velt`) | none yet: M1 below |
 | Entry and statics | `velt_rt_start`, `velt_rt_statics` | `velt_rt_start`: velt_codegen_cl (`entry.rs`, the entry object of shared-runtime builds). `velt_rt_statics`: velt_vir (`lower/rt.rs`, `static_atomic.rs`: `velt_main`'s first call), veltc, velt_common; std: `lang/hooks/process_statics.velt` | M2, M3 below |
 
 The stdout writer, G1 and J remove 11 of these together. G2, D3, I, K and L remove 44 more. That
-leaves `velt_rt_thread_yield`, `velt_rt_start` and `velt_rt_statics`, which are this note's.
+leaves `velt_rt_start` and `velt_rt_statics`, which are this note's.
 
 Besides its exports, velt_rt holds what no other track names:
 
@@ -83,7 +82,7 @@ features would be unified across the workspace and strip `main` from the static 
 
 Both go when `crates/velt_rt/src` has nothing left to build.
 
-### `velt_rt_wasm`: 144 exported functions of its own
+### `velt_rt_wasm`: 143 exported functions of its own
 
 `velt_rt_wasm` also compiles 13 of velt_rt's files in by `#[path]`: the string core, the builder,
 memory, views, top-level await, statics, handles, results, byte arrays, inspect, `freed.rs` and
@@ -92,7 +91,7 @@ string arrays. Their exports leave with the native tracks above. Its own files:
 | File | Exports | Leaves with |
 |---|---:|---|
 | `task/` (local 15, abort 8, spawn 7, mod 6, order 5, latch 4, identity 3, executor 3, all 3, race 2, shared, boxed, block_on 1 each) | 59 | the executor in Velt on WebAssembly ([#3905](https://github.com/velt-lang/velt/issues/3905)) |
-| `shared.rs` (atomics, `Mutex` and `RwLock` words, lock modes; also `velt_rt_thread_yield` and `velt_rt_statics`) | 20 | C on WebAssembly ([#4079](https://github.com/velt-lang/velt/issues/4079)); the last two with M1 and M2 |
+| `shared.rs` (atomics, `Mutex` and `RwLock` words, lock modes; also `velt_rt_statics`) | 19 | C on WebAssembly ([#4079](https://github.com/velt-lang/velt/issues/4079)); the last with M2 |
 | `fs/` | 20 | F2 ([#4095](https://github.com/velt-lang/velt/issues/4095)) |
 | `panic.rs` (as velt_rt's, plus `velt_rt_catch_arm`, `_take`, `_settled`, `_message`, `_free`) | 11 | I |
 | `net.rs` (TCP stubs that fail with `ENOTSUP` or `EBADF`) | 10 | none yet: std's `net` returns the same errors on wasm targets without a call (M5) |
@@ -278,7 +277,7 @@ debug and release; within 3 percent).
 | M4 the JIT on its library | M3, every prebuilt module's statics defined by the library | `velt_rt_host`, `abi_symbols.rs`, `build.rs`'s table; `velt` exports mimalloc | the start of `velt dev` cold and warm and one reload, for hello and app10k, on Linux and macOS, against compiling the modules in; the library's size per key |
 | M5 the crates | every track, M1 to M4, the wasm executor, F1, F2 | `velt_rt`, `velt_rt_shared`, `velt_text`, velt_link `shared.rs` and `runtime_profile.rs`, `velt_rt_wasm` (its boundary to std); the `velt_rt_` names left in std | the link time of debug builds of hello and app10k on three OSes (wall clock, best of N, interleaved), `velt`'s binary size and the toolchain's size on disk, against the shared runtime |
 
-M1 stands alone and can go first.
+M1 is done: `Backoff` yields through std's `#thread-yield` (std/sync/yield_*.velt).
 
 ## Alternatives considered
 

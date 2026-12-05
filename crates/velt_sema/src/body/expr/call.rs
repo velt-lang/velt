@@ -43,6 +43,12 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.generated_member(callee, type_args, args, span) {
             return h;
         }
+        if let Some(h) = self.generated_key_order(callee, args, span) {
+            return h;
+        }
+        if let Some(h) = self.generated_set_key_order(callee, args, span) {
+            return h;
+        }
         if let Some(callee) = self.without_namespace(callee) {
             return self.call(&callee, type_args, args, false, exp, span);
         }
@@ -379,7 +385,10 @@ impl FnCx<'_, '_> {
         let ck = self.check_call(&c, slots, args, exp, span);
         self.void_task = None;
         self.task_callback = None;
-        if name == "structuredClone" && Some(d) == self.cx.prelude_fn(name) {
+        // `globalThis.structuredClone` past a local of that name too (its name is the hidden
+        // global's).
+        let global = crate::global_this::global_spelling(name);
+        if global == "structuredClone" && Some(d) == self.cx.prelude_fn(global) {
             if let Some(a) = ck.args.first() {
                 self.check_structured_clone(a.ty, a.span);
             }
@@ -449,8 +458,9 @@ impl FnCx<'_, '_> {
                 rest,
             } => (params, ret, throws, rest),
             TyKind::Error | TyKind::Never => {
+                // The arguments are checked, and never evaluated: the callee gives no function.
                 self.check_args_loose(args);
-                return self.error_expr(span);
+                return self.bottom_operand(vec![], f, span);
             }
             _ => {
                 let f = match self.call_fn_union(f, args, span) {
@@ -561,8 +571,20 @@ impl FnCx<'_, '_> {
             let f = self.cx.fn_info(*c);
             !f.is_async && !f.is_generator
         });
+        // A wrapper's hidden local holding a named function (`FnCx::fn_consts`): the call is a
+        // call of that function, whose own errors are known.
+        let named = match &f.kind {
+            H::Local(l, _) => self.f.fn_consts.get(l).cloned(),
+            _ => None,
+        };
+        let named = named.filter(|(d, _)| {
+            let f = self.cx.fn_info(*d);
+            !f.is_async && !f.is_generator
+        });
         if let Some(c) = sync {
             self.throw_src(crate::defs::ThrowSrc::Call(c, vec![], span));
+        } else if let Some((d, args)) = named {
+            self.throw_src(crate::defs::ThrowSrc::Call(d, args, span));
         } else if !self.cx.scopes[self.module].is_std && !self.std_fn_value(&f) {
             let site = self.site_of_value(&f);
             self.throw_src(crate::defs::ThrowSrc::Indirect(f.ty, site, span));

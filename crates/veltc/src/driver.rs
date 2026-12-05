@@ -38,7 +38,8 @@ pub use warm::{compile_for_jit_warm, copy_files};
 pub(crate) mod stamp;
 mod std_cache;
 pub(crate) use std_cache::{
-    prebuilt_library_files, prebuilt_link_library, prebuilt_ship, prebuilt_warm,
+    prebuilt_library_files, prebuilt_link_library, prebuilt_say_link, prebuilt_ship, prebuilt_warm,
+    PREBUILT_SAY,
 };
 mod timings;
 
@@ -596,6 +597,9 @@ fn lower_checked(
     // What runs before std's start-up check of the CPU is compiled for the baseline CPU, and
     // the std cache never serves it compiled for `--cpu` (`velt_vir::start_up`).
     velt_vir::start_up::mark_baseline(&mut program);
+    if dest == VirFor::Link {
+        std_cache::prebuilt_export_calls_out(sess, &mut program);
+    }
     // The std cache (#1728), around the optimizer. A generator host stays whole:
     // `check_generator_host` looks through its code.
     let std_use = match dest == VirFor::Link && !sess.generator_build {
@@ -683,6 +687,24 @@ pub fn compile_for_jit(
     opts: &BuildOptions,
 ) -> Result<vir::Program, BuildError> {
     on_pipeline_thread(|| compile_to_vir_linking(sess, opts, VirFor::Jit))
+}
+
+/// [`compile_for_jit`] with what module resolution looked at, as a stamped build notes it: the
+/// inputs of a generator host the JIT runs (`velt __generate-host`), for the program's stamp.
+pub fn compile_for_jit_noted(
+    sess: &mut Session,
+    opts: &BuildOptions,
+) -> (Result<vir::Program, BuildError>, vpm::probe::Seen) {
+    let mut seen = vpm::probe::Seen::default();
+    let program = on_pipeline_thread(|| {
+        let (program, noted) = vpm::probe::record(|| {
+            stamp::note_project(opts);
+            compile_to_vir_linking(sess, opts, VirFor::Jit)
+        });
+        seen = noted;
+        program
+    });
+    (program, seen)
 }
 
 /// Parse + sema only (`velt check`), on a large-stack thread: every diagnostic the front end

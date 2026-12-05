@@ -113,7 +113,8 @@ the crate. The same inputs give the same modules, diagnostics and order for ever
   division by zero, `panic()`, and standard-library helpers such as `unwrap()`/`assert*` report
   their caller; a location in a standard-library file reads `std/<path below the std root>`, the
   same on every machine, while debug info keeps the path as loaded), and an uncaught error reports
-  the location of its `throw` (`velt_rt_set_throw_loc`/`velt_rt_throw_loc`, rt_abi.md).
+  the location of its `throw` (std's `setThrownAt`/`thrownAt`, std/lang/hooks/uncaught.velt;
+  rt_abi.md "Control").
 - `velt_opt` keeps `locs` aligned with every statement it moves, splits or deletes; inlined code
   keeps the callee's locations.
 - Backends emit debug info exactly when the VIR has locations: the driver keeps them for debug
@@ -324,8 +325,7 @@ the crate. The same inputs give the same modules, diagnostics and order for ever
 - A callee only borrows a `Ptr` argument for the duration of the call: it carries the
   argument's address, or one computed from it, out of the call only through a `Ptr` result,
   never by storing it in memory (module state, memory it was given, an aggregate it returns
-  through its out-pointer). `velt_rt_set_throw_loc` keeps its pointer, which is always a
-  static string's. The Cranelift backend relies on this to share stack slots
+  through its out-pointer). The Cranelift backend relies on this to share stack slots
   (`velt_codegen_cl` `function/slots`): a local whose address a call receives is live up to the
   call, or up to the last use of a `Ptr` the call returns.
 - A function's out-pointer (its last param, which lowering names `ret.out`) points to memory
@@ -381,6 +381,23 @@ the crate. The same inputs give the same modules, diagnostics and order for ever
   it `cold` (`cold noinline` with `Never`, or where it would be `noinline` for its size).
   Cranelift ignores it. `Function::new` sets `false`; lowering sets it from the decorators;
   `velt_opt` keeps it on clones.
+- `vir::Function::inline_calls: Vec<FuncId>` (#4304): a call-site hint, the functions whose
+  direct calls in this body a backend should inline. Lowering sets it on the poll function of an
+  async function for the polls of an inline `Promise.all`'s children (`async_fn/all_child.rs`
+  `poll_unless_done`): each child is polled at its element and at the join, two call sites where
+  there was one, which put the child over LLVM's once-called bonus. `Function::new` sets it
+  empty; `velt_opt` keeps it on clones, adds a function's hints to each caller its inliner
+  splices it into (the calls it brings are the same join's), drops once inlining is done every
+  hint of a callee that functions hint for more than one join (`inline::hints::settle`: two
+  functions that each join it, or copies of both in one), renumbers it in `dead_funcs`, and
+  at the end of `optimize` (`inline::hints::check`) keeps a hint only for a callee other than
+  the function itself that only functions hinting it call (only the hinting function, where no
+  inlining ran), whose address is not taken, with internal linkage, not `Never`, and no larger
+  than the inliner's once-called limit. The LLVM backend's inlining model
+  (`inlining::Caps`) marks each hinted call that fits the caller's size limit `alwaysinline` at
+  the call site and counts its size into the caller; one that doesn't fit is `noinline` like any
+  other kept call. The std object cache's fingerprint includes the hints. Cranelift ignores
+  them.
 
 ## Debug variables (additive VIR extension)
 - `vir::Program::debug_types: Vec<DebugTy>` and `vir::LocalDecl::debug: Option<LocalDebug>`

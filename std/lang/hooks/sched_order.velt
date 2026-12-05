@@ -53,6 +53,7 @@ import * as mv from "./sched_order_move";
 import * as ow from "./sched_order_wait";
 import * as sl from "./sched_sleep";
 import * as t from "./sched_task";
+import * as tf from "./sched_turn_fresh";
 import * as wk from "./sched_wake";
 
 /** A turn's future: its timer after the header. */
@@ -417,11 +418,11 @@ function stepAlone(wb: usize, b: usize, k: usize, how: u32, all: bool, now: u64)
 }
 
 /**
- * The waker `w` (owned) of a timer's turn the order granted (`step`, `stepAlone`): woken as input,
- * a later turn than the poll that granted it (sched_turn_fresh.velt), on any thread.
+ * The waker `w` (owned) of a timer's turn the order granted (`step`, `stepAlone`), on any thread
+ * (sched_turn_fresh.velt `grantWake`).
  */
 export function wakeGranted(w: usize): void {
-  t.wakeAsInput(w, true);
+  tf.grantWake(w);
 }
 
 /** The poll of task `k` that took the last turn ended (its microtasks too): the loop moves on. */

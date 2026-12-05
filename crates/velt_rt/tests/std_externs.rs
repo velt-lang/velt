@@ -82,6 +82,8 @@ fn velt_class(ty: &str) -> String {
         // The address of a symbol record (rt_abi.md "Symbols").
         "symbol" => "ptr".to_string(),
         "" | "void" | "never" => "void".to_string(),
+        // A C pointer, null or not, is one scalar pointer.
+        t if t.starts_with("Ptr<") => "ptr".to_string(),
         _ => "agg".to_string(),
     }
 }
@@ -330,15 +332,20 @@ fn mismatches(defs: &BTreeMap<String, Vec<(Sig, PathBuf)>>, required: bool) -> V
 /// std/task/signal_rt.velt
 /// (`#task-signal`'s default variant: native builds keep abort signals in std),
 /// std/host/rt.velt (`#host-rt`'s default variant: a native program has no JS host,
-/// std/host/rt_native.velt), and std/task/rt.velt (the workers of `#task-workers`' and
+/// std/host/rt_native.velt), std/task/rt.velt (the workers of `#task-workers`' and
 /// `#net-tcp`'s default variants: native builds ask the executor in Velt,
-/// worker_index_sched.velt and std/net/tcp_sched.velt) (#2196).
+/// worker_index_sched.velt and std/net/tcp_sched.velt), std/lang/hooks/out_rt.velt
+/// (`#stdout-sys`' default variant: native builds write stdout and stderr from std,
+/// out_native.velt) and std/lang/hooks/thrown_at_wasm.velt (`#thrown-at`'s: native builds keep
+/// the last throw's location in std, thrown_at_native.velt) (#2196).
 const WASM_ONLY_BINDINGS: &[&str] = &[
     "std/fs/rt.velt",
     "std/host/rt.velt",
     "std/task/rt.velt",
     "std/task/signal_rt.velt",
+    "std/lang/hooks/out_rt.velt",
     "std/process/tty_wasm.velt",
+    "std/lang/hooks/thrown_at_wasm.velt",
 ];
 
 /// The externs std declares that only the executor in Velt serves on native targets (velt_common
@@ -358,6 +365,11 @@ const EXECUTOR_ONLY: &[&str] = &[
     "velt_rt_keep_alive_acquire",
     "velt_rt_keep_alive_release",
     "velt_rt_timer_unref_due",
+    // `new Promise`'s and the async generator queue's latches, since velt_rt's went (#2196).
+    "velt_rt_latch_new",
+    "velt_rt_latch_free",
+    "velt_rt_latch_open",
+    "velt_rt_latch_wait",
 ];
 
 /// `#net-tcp`'s default variant (std/imports.velt), which only WebAssembly builds compile: native
@@ -554,8 +566,8 @@ fn the_parsers_see_the_whole_abi() {
     );
     // A floor that shows the parser reads the sources, not the size of the ABI: velt_rt shrinks
     // as std takes its functions over (#2196, #2563): 199 when this was written, 148 on
-    // 2026-11-28. Lower it again when the runtime crosses it; it must stay above what a parser
-    // that misreads the files would find (none or a handful).
+    // 2026-11-28, 49 with the stdout writer in std. Lower it again when the runtime crosses it; it
+    // must stay above what a parser that misreads the files would find (none or a handful).
     let defs = rust_definitions(&runtime_sources("velt_rt"));
-    assert!(defs.len() > 50, "found only {} definitions", defs.len());
+    assert!(defs.len() > 30, "found only {} definitions", defs.len());
 }

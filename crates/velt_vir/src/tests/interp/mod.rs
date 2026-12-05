@@ -74,7 +74,8 @@ struct Interp<'p> {
     steps: u64,
     frees: usize,
     allocations: usize,
-    /// `velt_rt_set_throw_loc`'s slot (address of a static string, 0 = none).
+    /// The throw location's slot (`velt_test_set_thrown_at`, the builder's stub of std's
+    /// `setThrownAt`: address of a static string, 0 = none).
     throw_loc: u64,
     /// Emulated async runtime (async_rt.rs, net.rs).
     exec: async_rt::Exec,
@@ -236,6 +237,10 @@ impl Interp<'_> {
 
     /// Execute a function; `Err(code)` propagates a process exit (panic / `process.exit`).
     fn call_fn(&mut self, fi: usize, args: Vec<V>) -> Result<V, i32> {
+        let p = self.p;
+        if let Some(v) = self.stdout_hook(&p.funcs[fi].symbol, &args) {
+            return Ok(v);
+        }
         let f = &self.p.funcs[fi];
         let frame_start = self.stack.len();
         let mut slots = vec![];

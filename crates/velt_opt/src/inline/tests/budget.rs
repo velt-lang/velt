@@ -190,8 +190,51 @@ fn wants_of(p: &Program) -> Vec<u64> {
         set_aside: vec![],
         set_aside_total: 0,
         cycles: FxHashMap::default(),
+        brought: FxHashMap::default(),
+        hint_origins: FxHashMap::default(),
+        made_direct: FxHashMap::default(),
     };
     wants(p, &mut state, &budget, &sccs)
+}
+
+/// A call the round before made direct through a known vtable (`Budget::made_direct`: an
+/// object's drop glue, what `heap_sroa` needs inlined to replace the object) is inlined however
+/// little of the budget the glue visited first or last left. Charged, the object stayed on the
+/// heap when it came after glue that spent the rest (a loop's `DataView`), and was replaced when
+/// it came before.
+#[test]
+fn a_call_made_direct_through_a_known_vtable_is_inlined_whatever_is_left() {
+    for hog_first in [false, true] {
+        for made_direct in [false, true] {
+            let mut pb = ProgramBuilder::new();
+            let small = pb.add(adder("small", 35, Linkage::Internal));
+            let drop = pb.add(adder("_Gobjdrop_3Obj", 35, Linkage::Internal));
+            let hog = |pb: &mut ProgramBuilder| {
+                pb.add(caller_named("_Gdrop_3Hog", &[small], 200, Linkage::Export))
+            };
+            if hog_first {
+                hog(&mut pb);
+            }
+            let main = pb.add(looping_caller(&[drop]));
+            if !hog_first {
+                hog(&mut pb);
+            }
+            pb.add(caller_named("other", &[drop], 1, Linkage::Export));
+            let mut p = pb.finish();
+            let mut budget = Budget::for_program(&p);
+            // The rounds before spent all but a little.
+            budget.remaining = 20;
+            if made_direct {
+                budget.made_direct.insert(main, vec![drop]);
+            }
+            run(&mut p, &mut budget, crate::Served::default());
+            assert_valid(&p);
+            let kept = calls_to(&p.funcs[main.0 as usize], drop);
+            let at = format!("hog_first {hog_first}, made_direct {made_direct}");
+            assert_eq!(kept, if made_direct { 0 } else { 2 }, "{at}");
+            assert!(budget.made_direct.is_empty(), "taken by the round: {at}");
+        }
+    }
 }
 
 /// `step` (named `name`) calls the small `helper` `times` times, `main` calls `step` twice in a

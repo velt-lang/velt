@@ -62,7 +62,11 @@ impl FnCx<'_, '_> {
         if !left && !(self.is_bigint(rt) && self.is_number_ty(lt)) {
             return Err(Box::new((l, r)));
         }
-        let Some(d) = self.cx.prelude_fn("bigIntCompareNumber") else {
+        use velt_common::std_hooks::{hook_index, HOOKS};
+        let Some(d) = self
+            .cx
+            .hook_fn(&HOOKS[hook_index::big_int_compare_number], span)
+        else {
             return Err(Box::new((l, r)));
         };
         let f64 = self.cx.ty.f64;
@@ -125,7 +129,9 @@ impl FnCx<'_, '_> {
             ("bigIntOfString", ty.str_)
         } else if t == ty.bool_ {
             ("bigIntOfBoolean", ty.bool_)
-        } else if ty.is_numeric(t) || ty.is_storage_float(t) {
+        } else if ty.is_numeric(t) || ty.is_storage_float(t) || t == ty.never {
+            // `BigInt(f())` of an `f()` that never returns takes the number path: the call is
+            // evaluated, and the conversion is never reached (#4476).
             ("bigIntOfNumber", ty.f64)
         } else {
             if t != self.cx.ty.error {

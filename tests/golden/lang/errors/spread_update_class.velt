@@ -1,0 +1,17 @@
+// A class instance is never stored back as an object literal (`cs[0] = { ...cs[0], ... }`):
+// the literal is not an instance of the class, so the store of one field (#4337, for declared
+// structs only) never sees a class element.
+
+class Impl {
+  key: string;
+  value: number;
+  constructor(key: string, value: number) {
+    this.key = key;
+    this.value = value;
+  }
+}
+
+const v = 5;
+const cs: Impl[] = [new Impl("class", 1)];
+cs[0] = { ...cs[0], value: v };
+console.log(cs[0].value);

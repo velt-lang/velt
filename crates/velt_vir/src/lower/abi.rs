@@ -27,6 +27,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             locals: vec![],
             blocks: vec![],
             half_locals: Default::default(),
+            inline_calls: vec![],
             block_locs: vec![],
             loc: None,
             caller_loc: None,
@@ -74,6 +75,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             scope_ends: FxHashMap::default(),
             asyncx: None,
             lazy_call: false,
+            view_widen: false,
             retain_hops: false,
             pending_borrows: vec![],
             share_binds: false,
@@ -112,6 +114,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             uncaught_glue: false,
             record_fill: 0,
             pads: Default::default(),
+            never_clean: Default::default(),
+            never_clean_added: Vec::new(),
         };
         lw.mode = lw.cx.cur_mode;
         lw.own_captures = lw.cx.cur_own;
@@ -149,6 +153,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Work::RcOverflow => Self::build_rc_overflow(cx),
             Work::ArrayAppend(t) => Self::build_array_append(cx, *t),
             Work::ArrayOwnerDrop => Self::build_array_owner_drop(cx),
+            Work::KeyOrderMove => Self::build_key_order_move(cx),
             Work::Main => Self::build_main(cx),
             Work::SyncMainRoot => Self::build_sync_main_root(cx),
             Work::MainFinish => Self::build_main_finish(cx),

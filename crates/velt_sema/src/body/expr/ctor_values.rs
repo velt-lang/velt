@@ -124,14 +124,16 @@ impl FnCx<'_, '_> {
             .map(|t| self.cx.ty.core(t).unwrap_or(t))
             .filter(|t| self.cx.ctor_sig(*t).is_some());
         let Some(target) = target else {
+            // `globalThis.Map` where a local `Map` hides it shows `Map` (`GLOBAL_READ`).
+            let shown = crate::global_this::global_spelling(&id.name);
             self.cx.error(
                 Diagnostic::error(
-                    format!("class `{}` used as a value needs a construct signature type", id.name),
+                    format!("class `{shown}` used as a value needs a construct signature type"),
                     span,
                 )
                 .with_note(format!(
                     "Velt passes a class as a value where a construct signature is expected: `const C: new (x: T) => {class} = {};` (#943)",
-                    id.name
+                    shown
                 )),
             );
             return Some(self.error_expr(span));
@@ -595,7 +597,7 @@ impl FnCx<'_, '_> {
     ) -> hir::Expr {
         if self.cx.ty.is_bottom(v.ty) {
             self.check_args_loose(args);
-            return self.error_expr(span);
+            return self.bottom_operand(vec![], v, span);
         }
         let core = self.cx.ty.core(v.ty).unwrap_or(v.ty);
         if self.cx.ctor_sig(core).is_none() {

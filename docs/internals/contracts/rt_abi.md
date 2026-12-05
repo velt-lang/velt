@@ -87,8 +87,10 @@ Three forms, told apart by **byte 23** (the top byte of `w2`) and `w2`:
 
   For every heap string the buffer's first byte is `ptr - ((w2 >> 31) & (2^30 - 1))` (0 for a
   plain one, whose capacity is below 2^31), and its count is the 8 bytes before that.
-- **Which pieces share.** Exactly one runtime function returns a slice of a heap string:
-  `velt_rt_str_byte_slice`, with which std cuts the results of `slice`, `substring`, `charAt`,
+- **Which pieces share.** Exactly one function returns a slice of a heap string: std's
+  `byteSlice` (std/lang/string/byte_slice.velt, which writes the slice's words with its copy of
+  the bits above, std/lang/string/value_bits.velt; the runtime reads them to release one), with
+  which std cuts the results of `slice`, `substring`, `charAt`,
   `at` and `s[i]` (std/prelude/string.velt, std/lang/string/positions.velt, #2816), of `trim`,
   `trimStart`, `trimEnd`, and of `split` when its separator is not empty and cannot match half of
   a surrogate pair (std/lang/string/). It returns a slice when the piece is too
@@ -208,8 +210,9 @@ Three forms, told apart by **byte 23** (the top byte of `w2`) and `w2`:
   Release runtimes compile the counters out; to count optimized code, link a release-built
   program against the debug runtime (`VELT_RT_LIB` naming `<target>/debug/libvelt_rt.a`, or
   `velt_rt.lib` on Windows).
-- `VELT_STDOUT_STATS=1` with a **debug** runtime prints `stdout stats: writes=<n>` to stderr at
-  exit: how many times buffered stdout was written to the OS. Tests check buffering with it
+- `VELT_STDOUT_STATS=1` prints `stdout stats: writes=<n>` to stderr at exit, in any build of a
+  native program: how many times buffered stdout was written to the OS. std's writer prints it in
+  `flushForExit` (std/lang/hooks/out_native.velt), not the runtime. Tests check buffering with it
   (piped output goes out in blocks: far fewer writes than lines) instead of timing a program.
 
 | Symbol | Signature | Notes |
@@ -220,7 +223,6 @@ Three forms, told apart by **byte 23** (the top byte of `w2`) and `w2`:
 | `velt_rt_str_clone` | `(const VeltStr* s, VeltStr* out)` | a copy: bitwise, plus count +1 for heap strings (never a deep copy); generated code calls it for heap strings only (`(int64_t)w2 > 0`) and copies the three words of any other |
 | `velt_rt_str_own` | `(const VeltStr* s, VeltStr* out)` | like `str_clone`, but a static-form string (which may borrow memory, e.g. a JSON key pointing into the parsed text) is copied into an inline or heap string |
 | `velt_rt_str_drop` | `(VeltStr* s)` | count −1 for heap strings (frees at 0), then zeroes `*s`; generated code calls it for heap strings only and zeroes any other itself |
-| `velt_rt_str_cmp` | `(const VeltStr* a, const VeltStr* b) -> int32_t` | -1 / 0 / 1 in UTF-16 code-unit order (`<`, `sort()`): `memcmp` for two ASCII strings, else byte order corrected where it differs from code-unit order (design/strings.md "The ordering rule") |
 
 A number has no text here: an integer's is std's `intText` / `uintText` (velt/lang/hooks/number_text), a float's std's `numberText` / `floatText` over velt/lang/number/format (std/lang/hooks/number_shortest's `shortestText` where the printer isn't loaded).
 
@@ -264,30 +266,25 @@ stores, whole stores, fills and copies, as its header lists.
 lives in a counted *cell* (`LocalDef::boxed`), which must never be used by two tasks: the
 transfer glue gives a value crossing to another task cells of its own, and sema rejects the
 shapes that would share one. Debug programs built by a debug compiler (as every debug
-golden run is; `LowerOptions::cell_checks`) also report each cell to the debug runtime, which
-records its owning **task** (its task id) in a side table keyed by the cell's address. The
+golden run is; `LowerOptions::cell_checks`) also report each cell to the executor in Velt's
+check (std/lang/hooks/sched_cells.velt), which records its owning **task** (its task id) in a side
+table keyed by the cell's address. The
 owner is a task, not an OS thread: a task (with its local promises) may resume on another worker,
 which is not a race. The first use by a task other than the owner prints ``velt debug-cells:
 captured variable `<name>` was used by two tasks: …`` (both tasks and their threads, and the fix:
-`shared(...)`) to stderr and aborts. A cell made outside any task is claimed by the first task
-that uses it; uses outside any task (runtime clean-up, an HTTP request's set-up) are not
-checked. A cell reached through module state (a closure stored in a module-level variable) is
-the exception: a use by another task while that task holds the module lock (below) makes the
-cell *guarded*, and from then on every use must hold the module lock; one that does not prints
-``velt debug-cells: captured variable `<name>` is shared through module state, and task …
-used it without the module lock`` and aborts. Release builds emit none of these calls and the
-cell layout is the same; the release runtime keeps the symbols as empty functions (and so does
-the WebAssembly runtime, which has one thread). Implemented in std/lang/hooks/sched_cells.velt
-under the executor in Velt, and in `velt_rt` `cell_owner.rs` for the runtime's own tasks, which
-have no module lock (no cell is guarded there).
-
-| Symbol | Signature | Emitted |
-|---|---|---|
-| `velt_rt_cell_new` | `(void* cell, const VeltStr* name)` | a new cell of variable `name`: owned by the current task (unowned outside a task) |
-| `velt_rt_cell_use` | `(void* cell)` | before each count change of a cell, and on entry to a closure that assigns the captured variable: claims an unowned cell, aborts if another task owns it |
-| `velt_rt_cell_give` | `(void* cell)` | the transfer glue moves the only reference to another task: unowned until the receiver uses it |
-| `velt_rt_cell_copy` | `(void* cell, void* from)` | the transfer glue's fresh copy of the shared cell `from`: unowned |
-| `velt_rt_cell_free` | `(void* cell)` | before the cell's last reference frees it |
+`shared(...)`) to stderr and aborts. A cell made outside any task is claimed by the
+first task that uses it; uses outside any task are not checked. A cell reached through module
+state (a closure stored in a module-level variable) is the exception: a use by another task while
+that task holds the module lock (below) makes the cell *guarded*, and from then on every use must
+hold the module lock; one that does not prints ``velt debug-cells: captured variable `<name>` is
+shared through module state, and task … used it without the module lock`` and aborts.
+Lowering calls the check's hooks directly (`schedCellNew`, `schedCellUse`, `schedCellGive`,
+`schedCellCopy`, `schedCellFree`; velt_vir `lower/cells.rs`): a new cell, each count change and
+each entry to a closure that assigns the captured variable, the transfer glue's hand-over of the
+only reference and its fresh copy of a shared cell, and the last reference's free. A program that
+runs nothing on the executor (it doesn't load it) has no task to tell apart and reports nothing,
+nor does a WebAssembly program (one thread); release builds report nothing either, and the cell
+layout is the same. The runtimes have no cell entries.
 
 ## Weak references
 std's weak core (`std/lang/hooks/weak*.velt`) does this work. Lowering (`velt_vir`
@@ -807,8 +804,8 @@ read-modify-write calls an `__aarch64_*` helper (libgcc's or compiler-rt's, the 
 `velt_rt` included) that uses LSE when the CPU has it; `max` and `min` have no helper and stay
 LL/SC loops, as in Rust. Cranelift's atomics are all sequentially consistent, which is correct
 for every ordering. On wasm without threads they are plain loads and stores.
-`velt_rt_thread_yield()` (a real runtime function, rt_abi_async.md §9) is what `velt/sync`'s
-`Backoff` (std/sync/backoff.velt) yields with.
+`velt/sync`'s `Backoff` (std/sync/backoff.velt) yields the thread with std's `#thread-yield`:
+`sched_yield`, on Windows `SwitchToThread`, and nothing on WebAssembly's one thread.
 
 ## Thread-local values
 
@@ -1096,9 +1093,11 @@ into a plain array in place. `velt_rt_array_view_remove` takes the view's view o
 header holds `object | 1`. So the view's own box never reaches the runtime, and the backend
 need not assume that a call may change a box of a view type.
 
-A view's header is told apart by bit 0 of its data pointer, so an array the runtime hands to
-generated code never has an odd data pointer: an empty one has an even dangling pointer
-(`velt_rt::bytes::empty_data`, not Rust's `NonNull::dangling()`, which is 1 for bytes).
+A view's header is told apart by bit 0 of its data pointer **and** a length and capacity of 0
+(`len | cap == 0`): an array with elements, or one with a capacity, is never a view, whatever
+its data pointer. So an empty array the runtime hands to generated code never has an odd data
+pointer: it has an even dangling pointer (`velt_rt::bytes::empty_data`, not Rust's
+`NonNull::dangling()`, which is 1 for bytes).
 
 `velt_rt_array_view_cold()` does nothing. The test before a loop versioned for a box
 (`lower/view_unswitch.rs`) calls it when the box is a view, on the way into the loop's
@@ -1154,15 +1153,24 @@ process, behind its own lock, which never yields the core (a source generator ma
 given back as the table empties). Its entries take `Ptr<u8>`, pointer-sized on every target.
 
 ## Output
-`stream`: 1 = stdout (buffered, flushed at exit / before any stderr write / on `velt_rt_flush`),
-2 = stderr.
+Standard output and standard error are std's (std/lang/hooks/stdout.velt, #2196): lowering calls
+its hooks `writeStr(stream, s)`, `writeBool(stream, v)` and `writeByte(stream, b)` (`stream`: 1 =
+stdout, buffered; 2 = stderr, written after what stdout holds), `initOutput()` first thing in
+`velt_main`, and `flushForExit()` before every exit Velt code reaches: each return of
+`velt_main`, `velt_rt_exit` (`process.exit`, an uncaught error's exit) and a panic's end. On a
+native target the writer is std's own (out_native.velt) and velt_rt has no output functions; an
+exit the runtime takes by itself (a fatal runtime error) flushes through the end of the process,
+where `registerExitFlush()` (called at `velt_main`'s start, the dev JIT's too) registered std's
+flush (rt_abi_async.md §10), after the runtime's message. On WebAssembly the hooks
+call velt_rt_wasm's writer (out_rt.velt):
 
 | Symbol | Signature |
 |---|---|
-| `velt_rt_write_str` | `(uint32_t stream, const VeltStr* s)` |
-| `velt_rt_write_bool` | `(uint32_t stream, uint8_t v)` |
-| `velt_rt_write_byte` | `(uint32_t stream, uint8_t b)` — used for `' '` and `'\n'` |
-| `velt_rt_flush` | `(void)` |
+| `velt_rt_write_str` | `(uint32_t stream, const VeltStr* s)` — WebAssembly only |
+| `velt_rt_write_bool` | `(uint32_t stream, uint8_t v)` — WebAssembly only |
+| `velt_rt_write_byte` | `(uint32_t stream, uint8_t b)` — `' '` and `'\n'`; WebAssembly only |
+| `velt_rt_flush` | `(void)` — WebAssembly only |
+| `velt_rt_stdout_write_bytes` | `(const VeltBytes* b)` — `stdout.write(bytes)`; WebAssembly only |
 
 `console.log(a, b)` lowers to
 `write_<a>(1, a); write_byte(1, ' '); write_<b>(1, b); write_byte(1, '\n')`, except that a number
@@ -1187,7 +1195,7 @@ functions into a call of std's hook for it (std/lang/hooks/heap.velt: `heapAlloc
 `mi_realloc`, `mi_realloc_aligned`, `mi_free`, in the runtime's archive) with the same contract: a
 size of 0 gives `align` back and its free does nothing, an alignment of 8 or less takes the plain
 function, and growth past the array length limit or a request mimalloc refuses stops the program
-with the runtime's message and exit code (through `velt_rt_write_str` and `velt_rt_exit`, not a
+with the runtime's message and exit code (through `flushForExit`, `writeStr` and `velt_rt_exit`, not a
 panic a `catchVeltPanic` could catch or that could unwind through a `nounwind` call). Array growth
 calls `velt_rt_realloc` for an empty buffer too (an old size of 0 allocates). The runtime's Rust
 uses mimalloc too (its global allocator), so blocks move both ways.
@@ -1252,13 +1260,37 @@ message). Allocation sites are not recorded. The first violation prints `velt de
 ## Control
 | Symbol | Signature | Notes |
 |---|---|---|
-| `velt_rt_panic` | `(const VeltStr* msg) -> noreturn` | flush stdout, print `panic: <msg>\n` to stderr, exit 101; inside a promise that catches panics, unwind to it instead (`extern "C-unwind"`, rt_abi_async.md §1.5) |
 | `velt_rt_exit` | `(int32_t code) -> noreturn` | flush stdout, exit |
-| `velt_rt_uncaught_report` | `(void)` | called before an `Uncaught …` report is written (the report then ends the process): returns on the first thread to report (and on it again); any other thread waits until the process ends, so one report is printed |
-| `velt_rt_set_throw_loc` | `(const VeltStr* loc)` | per-thread slot: where the error being thrown comes from (static ` at <path>:<line>:<col>` string, or null) |
-| `velt_rt_throw_loc` | `(void) -> const VeltStr*` | the slot's value (null if never set); appended to `Uncaught …` reports |
 
-Division by zero: lowering emits a check that calls `velt_rt_panic` with message `division by zero`.
+Where the last error was thrown on a thread and the report of an uncaught error are std's
+(std/lang/hooks/uncaught.velt). At each `throw` compiled code calls `setThrownAt(loc)` with a
+static ` at <path>:<line>:<col>` string's address, or null; `velt dev` leaves that argument out of
+a function's fingerprint, so `loc` is the call's own operand. A report starts with
+`uncaughtReport()`, which returns on the first thread to report (and on it again) and makes any
+other thread wait until the process ends, so one report is printed; it appends the string at
+`thrownAt()` (null: none) and is written whole by `uncaughtWrite(text)`: a bounded flush of stdout,
+then stderr straight to the OS, as a panic's line. The slot is a `ThreadLocal` natively. On
+WebAssembly (`#thrown-at`) it is velt_rt_wasm's (`velt_rt_set_throw_loc(const VeltStr*)`,
+`velt_rt_throw_loc() -> const VeltStr*`), whose executor reads it.
+
+A panic (`panic(msg)`, and every check lowering emits: an index out of range, a division by zero,
+a failed cast) calls std's `panicExit(msg, flush)` (std/lang/hooks/panic.velt): it flushes stdout
+(`flush` is false only in the writer's own code; the flush waits about two seconds at most for a
+thread that holds the writer's lock), writes `panic: <msg>\n` to stderr straight to the OS, past
+the writer's lock and buffers (stream 3, `STDERR_NOW`, std/lang/hooks/stdout.velt: another thread
+blocked in a stdout write may hold the lock), and ends the process with `velt_rt_exit(101)`; a
+panic while that runs on the same thread exits with 101 at once. A member key naming a symbol
+shows as `Symbol(desc)`, as Node's messages do, without its U+FFFF: lowering leaves it out of a
+message known when compiling (`panic_lit`), std's `panicKeyText` out of a key known at run time.
+Since the end is `velt_rt_exit`'s, a panic ends as any exit does: with `VELT_RC_STATS=1` the
+debug runtime prints its `rc stats:` line, and its quarantine check runs.
+In a program that calls `catchUnwind` the panic
+calls `panicRaise` (docs/internals/design/unwinding.md) first, which calls `panicExit` where no
+catch is running; with a catch running it writes the line the same way, after a flush that waits
+for another thread's write about two seconds at most (`flushBounded`). The runtimes have no panic entry; their own failures (a Rust panic inside them,
+an allocation they cannot make) print the same way and exit 101 from Rust.
+
+Division by zero: lowering emits a check that panics with message `division by zero`.
 With source locations (`lower_with`), compiler-emitted panic messages end in
 ` at <path>:<line>:<col>` (e.g. `division by zero at examples/foo.velt:12:7`).
 
@@ -1295,5 +1327,6 @@ Declared in std (Velt signatures; `u8[]`/`string` are passed as in rt_abi_async.
   the math operations `velt_rt_math_umulh(a: u64, b: u64): u64` (high 64 bits of the product),
   `velt_rt_math_f64_bits(x: f64): u64` and `velt_rt_math_bits_f64(b: u64): f64` (IEEE 754 bit
   casts, `x.toBits()` / `f64.fromBits(b)`; no runtime functions, "Math operations").
-- Binary stdio: `velt_rt_stdout_write_bytes(bytes: u8[])` (synchronous, ordered with
-  `console.log`). Standard input is std code (rt_abi_async.md §14.4).
+- Binary stdio: std's `stdoutWriteBytes(bytes: u8[])` (std/lang/hooks/stdout.velt; synchronous,
+  ordered with `console.log`; velt_rt_wasm's `velt_rt_stdout_write_bytes` on WebAssembly).
+  Standard input is std code (rt_abi_async.md §14.4).

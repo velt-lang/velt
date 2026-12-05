@@ -44,14 +44,25 @@ impl FnCx<'_, '_> {
             return (l, r);
         }
         let to = l.ty;
-        match self.try_coerce(r, to) {
+        let events = self.cx.fn_hiding.len();
+        let both = match self.try_coerce(r, to) {
             Ok(r) => (l, r),
             Err(r) => {
                 let to = r.ty;
                 let l = self.try_coerce(l, to).unwrap_or_else(|l| l);
                 (l, r)
             }
+        };
+        // Nothing calls a function converted to be compared: a widening here passes no
+        // arguments (`crate::fn_hiding`).
+        if funcs {
+            let mut k = 0;
+            self.cx.fn_hiding.retain(|e| {
+                k += 1;
+                k <= events || !matches!(e, crate::fn_hiding::Event::Widen { .. })
+            });
         }
+        both
     }
 
     /// Is `v` a record type with `string` keys and `any` values (what `x as Record<string, any>`

@@ -1,1 +1,2 @@
-TypeError: Cannot convert a Symbol value to a number
+Uncaught TypeError: Cannot convert a Symbol value to a number
+any_operator_symbol.velt:5:13

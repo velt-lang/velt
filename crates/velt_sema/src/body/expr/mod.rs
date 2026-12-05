@@ -13,6 +13,7 @@ mod any_text;
 mod arg_order;
 mod args;
 mod array_ctor;
+mod array_elems;
 mod arrow_defaults;
 mod asserted_rmw;
 mod assign;
@@ -25,6 +26,7 @@ mod atomic;
 mod bigint_call;
 mod bound_values;
 mod catch_any;
+pub(crate) mod catch_kept;
 mod lit_members;
 mod never_write;
 mod raw_memory;
@@ -49,6 +51,7 @@ mod cast_member;
 mod chain;
 mod class_bound;
 mod closure;
+mod closure_captures;
 mod closure_members;
 mod closure_sig;
 mod coerce;
@@ -154,10 +157,12 @@ mod json_callbacks;
 mod json_layout;
 pub(crate) mod jsx;
 mod key_index;
+mod key_order_sites;
 mod late_let_update;
 mod lit;
 mod literal_iface;
 mod literal_keys;
+mod literal_reserved_keys;
 mod literal_this;
 mod literal_this_result;
 mod species;
@@ -179,7 +184,9 @@ mod mixed_array;
 mod names;
 mod namespaces;
 mod narrowing_casts;
+mod never_fns;
 mod never_null;
+mod never_operand;
 mod nothing_slot;
 mod num_array;
 mod number_records;
@@ -211,6 +218,7 @@ mod param_member;
 mod per_use;
 mod primitive_statics;
 mod process;
+mod promise_array;
 mod promise_new;
 mod promise_same;
 mod promise_then;
@@ -219,6 +227,7 @@ mod prop_values;
 pub(crate) mod proxy;
 pub(crate) mod proxy_method_values;
 mod push_items;
+mod push_rule;
 mod record;
 mod record_call;
 mod record_compound;
@@ -229,6 +238,7 @@ mod record_props;
 mod record_view;
 mod record_view_cast;
 mod regex_args;
+mod regex_overrides;
 mod regexp_match_reads;
 mod rest_forms;
 mod rest_shapes;
@@ -243,6 +253,7 @@ mod spread_array;
 mod spread_cond;
 mod spread_optional;
 mod spread_param;
+mod spread_posts;
 pub(crate) mod static_copy;
 mod struct_lit_removed;
 mod structured_clone;
@@ -264,6 +275,7 @@ mod throws_mismatch;
 mod top_level_await;
 pub(super) mod trial_memo;
 mod truthiness;
+mod truthiness_errors;
 mod tuple_text;
 mod type_tests;
 mod typeof_member;
@@ -284,7 +296,7 @@ use velt_common::Span;
 use velt_syntax::ast;
 
 use super::{FnCx, Want};
-use crate::hir::{self, TyId};
+use crate::hir::{self, TyId, TyKind};
 pub(crate) use args::deferred;
 pub(crate) use async_defaults::set_throw_srcs;
 pub(crate) use atomic::static_atomic_init;
@@ -300,9 +312,6 @@ impl FnCx<'_, '_> {
             Some(h) => h,
             None => self.expr(e, Some(exp), want),
         };
-        if self.in_place_misuse(e, &h, exp) {
-            return self.error_expr(e.span);
-        }
         self.coerce(h, exp)
     }
 
@@ -327,8 +336,6 @@ impl FnCx<'_, '_> {
         let h = self.seeded_trap_value(h);
         let temps = std::mem::replace(&mut self.call_temps, outer);
         let h = self.with_lets(temps, h);
-        // `Object.keys(r).sort()`: the temporary array it sorted (`in_place_chain`).
-        let h = self.in_place_value(e, h);
         // `s.add(x)`: the receiver it hands back, read as `want` says (`hand_back`).
         let h = self.hand_back_want(h, want);
         // An integer from the standard library is a number in user code (`numbers`).
@@ -364,6 +371,24 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.literal_typed(e, exp) {
             return h;
         }
+        // A `push` whose type is joined with others' (a `?:` branch, an element of an array
+        // literal with no number element type, through the literals written there), an awaited
+        // one, and one where `void` is expected (`mb?.push(1)` too, whose call sees no expected
+        // type) give nothing.
+        let typed = exp.is_some_and(|t| {
+            matches!(self.cx.ty.kind(t), TyKind::Tuple(_))
+                || self
+                    .cx
+                    .ty
+                    .array_elem(t)
+                    .is_some_and(|x| self.cx.ty.is_numeric(x))
+        });
+        let mut pushes = vec![];
+        push_rule::void_push_operands(e, typed, &mut pushes);
+        if self.expects_nothing(exp) {
+            push_rule::push_calls(e, &mut pushes);
+        }
+        self.void_pushes.extend(pushes);
         if let Some(h) = self.short_circuit(e, exp, want) {
             return h;
         }
@@ -386,7 +411,7 @@ impl FnCx<'_, '_> {
             A::This => self.this_expr(want, span),
             A::Super => {
                 self.cx.err(
-                    "`super` can only be used as `super(...)` in a constructor or `super.method(...)`",
+                    "`super` can only be used as `super(...)` in a constructor, `super.method(...)` or `super[Symbol.split](...)`",
                     span,
                 );
                 self.error_expr(span)

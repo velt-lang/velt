@@ -127,8 +127,11 @@ impl FnCx<'_, '_> {
             return self.promise_resolve(arg, type_args.first().copied(), hint, span);
         }
         if type_args.is_empty() {
+            // An expected `Promise<T>` whose `T` is still unknown (a generic parameter no
+            // argument fixed yet, `settle(Promise.reject(e))`) says nothing: `never`, which the
+            // call then infers for `T`, as `tsc` does (#4362).
             type_args.push(match hint.map(|h| self.cx.ty.kind(h)) {
-                Some(&TyKind::Promise(t, _)) => t,
+                Some(&TyKind::Promise(t, _)) if !self.cx.ty.has_error(t) => t,
                 _ => self.cx.ty.never,
             });
         }
