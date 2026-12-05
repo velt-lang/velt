@@ -98,6 +98,32 @@ macro_rules! with_string_hooks {
             /// `a + b` as one new string of its size (an empty operand: the other one, shared).
             str_concat => lang_hooks_str_core, "strConcat", sig((&string, &string) -> string),
                 lowered, replaces("velt_rt_str_concat"), bench("string_methods"), prebuilt;
+            // The builder (S4 step 3, std/lang/string/builder.velt): template literals, chains of
+            // `+` and the glue of printing and `JSON.stringify` build into a string in place; a
+            // piece that is a string is `str_append`, a drop is `str_drop`.
+            /// A new builder with room for the hint: inline up to 23 bytes, else a heap buffer.
+            strbuf_new => lang_hooks_str_core, "strbufNew", sig((u64) -> string), lowered,
+                bench("string_methods"), prebuilt;
+            /// A template's longest part as its builder, `head` in front, when its buffer is the
+            /// part's alone (rt_abi_async.md §12.1): written to the last argument, true.
+            strbuf_adopt => lang_hooks_str_core, "strbufAdopt",
+                sig((&mut string, &string, u64, &mut string) -> bool), lowered,
+                bench("string_methods"), prebuilt;
+            /// The built string, moved out (a short one made inline); the builder is left empty.
+            strbuf_finish => lang_hooks_str_core, "strbufFinish", sig((&mut string) -> string),
+                lowered, bench("string_methods"), prebuilt;
+            /// Literal text appended: its address, and its byte count with its units above (ASCII
+            /// when the two agree; other text is counted).
+            str_push_text => lang_hooks_str_core, "strPushText",
+                sig((&mut string, u64, u64) -> void), lowered, bench("string_methods"), prebuilt;
+            /// Up to 24 bytes of ASCII held in three words appended (`strbufPushAsciiWords`' slow
+            /// path).
+            str_push_words => lang_hooks_str_core, "strPushWords",
+                sig((&mut string, u64, u64, u64, u64) -> void), lowered,
+                replaces("velt_rt_strbuf_push_words"), bench("string_methods"), prebuilt;
+            /// One byte appended (generated glue's punctuation).
+            str_push_byte => lang_hooks_str_core, "strPushByte", sig((&mut string, u8) -> void),
+                lowered, bench("string_methods"), prebuilt;
 
             // velt/lang/hooks/str_key: a string's `==` and its hash as a `Map`/`Set` key (#2196),
             // which lowering calls for every string comparison and key, so they load with the

@@ -1,7 +1,10 @@
 //! `VeltStrBuf`: a growable string builder with the `VeltStr` layout (`velt_rt_strbuf_*`).
 //!
-//! The compiler uses it for template literals, chains of `+`, and generated `JSON.stringify` /
-//! print glue, so building a string of `n` parts costs O(total length) instead of O(n²).
+//! std code builds its text with it, so building a string of `n` parts costs O(total length)
+//! instead of O(n²). The compiler's builder (template literals, chains of `+`, the glue of
+//! `JSON.stringify` and printing) is std's (std/lang/string/builder.velt, #2196 track K S4 step
+//! 3); `strbuf_push_words` and `strbuf_push_bool`, which only it called, are the runtime's own
+//! now, for its tests.
 //! Because the layout is `VeltStr`'s, `finish` is a move (no copy). A builder starts inline and
 //! only allocates once the text passes 23 bytes, so short template literals never touch the heap.
 //! Any string can be appended to (`s += x`): in place when it is inline with room or the only
@@ -86,17 +89,9 @@ pub unsafe extern "C" fn velt_rt_strbuf_push_bytes(buf: *mut VeltStrBuf, ptr: *c
 }
 
 /// Append the first `n` (at most 24) bytes of the words `w0`, `w1`, `w2`, ASCII text, byte `i` in
-/// bits `8 * (i % 8)` of word `i / 8`: the slow path of std's `strbufPushAsciiWords` (#1982),
-/// which takes the words by value so that the compiled caller needs no stack for them and can
-/// make this a tail call.
-#[no_mangle]
-pub unsafe extern "C" fn velt_rt_strbuf_push_words(
-    buf: *mut VeltStrBuf,
-    w0: u64,
-    w1: u64,
-    w2: u64,
-    n: u64,
-) {
+/// bits `8 * (i % 8)` of word `i / 8`. The runtime's own, for its tests: the slow path of
+/// `strbufPushAsciiWords` is std's `strPushWords` (std/lang/string/builder_push.velt).
+pub unsafe fn strbuf_push_words(buf: *mut VeltStrBuf, w0: u64, w1: u64, w2: u64, n: u64) {
     let mut bytes = [0u8; 24];
     bytes[..8].copy_from_slice(&w0.to_le_bytes());
     bytes[8..16].copy_from_slice(&w1.to_le_bytes());
@@ -145,9 +140,8 @@ unsafe fn push_ascii(buf: *mut VeltStrBuf, text: &[u8]) {
     (*buf).push_ascii(text);
 }
 
-/// Append `true` / `false`.
-#[no_mangle]
-pub unsafe extern "C" fn velt_rt_strbuf_push_bool(buf: *mut VeltStrBuf, v: u8) {
+/// Append `true` / `false`. The runtime's own, for its tests: lowering pushes the literal.
+pub unsafe fn strbuf_push_bool(buf: *mut VeltStrBuf, v: u8) {
     push_ascii(buf, if v != 0 { b"true" } else { b"false" });
 }
 
@@ -220,7 +214,7 @@ mod tests {
                 let mut b = new_buf(cap);
                 unsafe {
                     velt_rt_strbuf_push_bytes(&mut b, b"id=".as_ptr(), 3 | (3 << 32));
-                    velt_rt_strbuf_push_words(&mut b, word(0), word(1), word(2), n);
+                    strbuf_push_words(&mut b, word(0), word(1), word(2), n);
                 }
                 let want = format!("id={}", std::str::from_utf8(&text[..n as usize]).unwrap());
                 assert_eq!(finish(b), want, "n {n}, cap {cap}");
@@ -234,7 +228,7 @@ mod tests {
         let name = VeltStr::from_static("wörld".as_bytes());
         unsafe {
             velt_rt_strbuf_push_bytes(&mut b, b"x=-42 ".as_ptr(), 6);
-            velt_rt_strbuf_push_bool(&mut b, 1);
+            strbuf_push_bool(&mut b, 1);
             velt_rt_strbuf_push_str(&mut b, &name);
             velt_rt_strbuf_push_bytes(&mut b, std::ptr::null(), 0);
         }

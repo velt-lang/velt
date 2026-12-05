@@ -96,11 +96,21 @@ pub(crate) fn is_drop_symbol(symbol: &str) -> bool {
     symbol == entry || instance_of(symbol, mangled)
 }
 
-/// std's `strAppend` and `strConcat` (std/lang/string/append.velt, S4 step 2), by the same two
-/// symbols each: they allocate, grow and free string buffers only, never a counted object, and
-/// run no code of the program.
-static APPEND_SYMBOLS: LazyLock<[(String, String); 2]> = LazyLock::new(|| {
-    ["str_append", "str_concat"].map(|name| {
+/// std's `strAppend` and `strConcat` (std/lang/string/append.velt, S4 step 2) and the builder's
+/// hooks (std/lang/string/builder.velt, step 3), by the same two symbols each: they allocate,
+/// grow and free string buffers only, never a counted object, and run no code of the program.
+static APPEND_SYMBOLS: LazyLock<[(String, String); 8]> = LazyLock::new(|| {
+    [
+        "str_append",
+        "str_concat",
+        "strbuf_new",
+        "strbuf_adopt",
+        "strbuf_finish",
+        "str_push_text",
+        "str_push_words",
+        "str_push_byte",
+    ]
+    .map(|name| {
         let hook = (velt_common::std_hooks::HOOKS.iter()).find(|h| h.name == name);
         let hook = hook.expect("ICE: a string core hook missing from the table");
         let entry = format!("{}{name}", prebuilt::PREFIX);
@@ -108,7 +118,7 @@ static APPEND_SYMBOLS: LazyLock<[(String, String); 2]> = LazyLock::new(|| {
     })
 });
 
-/// Is `symbol` std's `strAppend` or `strConcat`, prebuilt or compiled in?
+/// Is `symbol` std's `strAppend`, `strConcat` or a builder hook, prebuilt or compiled in?
 pub(crate) fn is_append_symbol(symbol: &str) -> bool {
     (APPEND_SYMBOLS.iter()).any(|(entry, mangled)| symbol == entry || instance_of(symbol, mangled))
 }

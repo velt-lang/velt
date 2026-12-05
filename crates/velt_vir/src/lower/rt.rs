@@ -91,19 +91,10 @@ pub(super) enum Rt {
     RwLockWrite,
     RwLockWriteUnlock,
     MutexUnlock,
-    // M4: string builder and JSON pull reader (rt_abi_async.md §12)
-    StrbufNew,
-    /// A template literal's builder made from a fresh part's buffer (`build_sized`).
-    StrbufAdopt,
-    StrbufPushStr,
-    StrbufPushBytes,
-    StrbufPushWords,
-    StrbufPushBool,
-    StrbufPushByte,
+    // The string builder's last runtime pushes (rt_abi_async.md §12; the builder itself is
+    // std's, strbuf.rs).
     StrbufPushInspectStr,
     StrbufPushInspectKey,
-    StrbufFinish,
-    StrbufDrop,
 }
 
 impl Rt {
@@ -212,21 +203,8 @@ impl Rt {
         use Ty::*;
         let f = |s, params, ret| (s, params, ret, false);
         match self {
-            Rt::StrbufNew => f("velt_rt_strbuf_new", vec![U64, Ptr], Unit),
-            Rt::StrbufAdopt => f("velt_rt_strbuf_adopt", vec![Ptr, Ptr, U64, Ptr], U8),
-            Rt::StrbufPushStr => f("velt_rt_strbuf_push_str", vec![Ptr, Ptr], Unit),
-            Rt::StrbufPushBytes => f("velt_rt_strbuf_push_bytes", vec![Ptr, Ptr, U64], Unit),
-            Rt::StrbufPushWords => f(
-                "velt_rt_strbuf_push_words",
-                vec![Ptr, U64, U64, U64, U64],
-                Unit,
-            ),
-            Rt::StrbufPushBool => f("velt_rt_strbuf_push_bool", vec![Ptr, Bool], Unit),
-            Rt::StrbufPushByte => f("velt_rt_strbuf_push_byte", vec![Ptr, U8], Unit),
             Rt::StrbufPushInspectStr => f("velt_rt_strbuf_push_inspect_str", vec![Ptr, Ptr], Unit),
             Rt::StrbufPushInspectKey => f("velt_rt_strbuf_push_inspect_key", vec![Ptr, Ptr], Unit),
-            Rt::StrbufFinish => f("velt_rt_strbuf_finish", vec![Ptr, Ptr], Unit),
-            Rt::StrbufDrop => f("velt_rt_strbuf_drop", vec![Ptr], Unit),
             other => crate::lower::ice(format_args!("no signature for {other:?}")),
         }
     }

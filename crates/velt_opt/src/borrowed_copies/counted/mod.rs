@@ -82,7 +82,7 @@ fn string_core(symbol: &str) -> bool {
 /// code reads (`velt_vir::math::effects`): allocation, and the string functions, which free
 /// only string buffers (never a counted object) and run no code of the program (an error's
 /// message built for a throw: `corrupt(\`page ${n}\`)`).
-const NO_FREE: [&str; 13] = [
+const NO_FREE: [&str; 12] = [
     "velt_rt_alloc",
     "velt_rt_realloc",
     // A string's own copy (std's `byteSlice` of a long ASCII piece): allocates or shares only.
@@ -92,7 +92,6 @@ const NO_FREE: [&str; 13] = [
     "velt_rt_strbuf_new",
     "velt_rt_strbuf_push_str",
     "velt_rt_strbuf_push_bytes",
-    "velt_rt_strbuf_push_words",
     // A byte array's bytes appended (`utf8Slice`, std/lang/bytes/range_text.velt): only read.
     "velt_rt_strbuf_push_u8s",
     "velt_rt_strbuf_push_byte",

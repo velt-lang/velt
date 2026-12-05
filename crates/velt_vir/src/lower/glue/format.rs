@@ -258,7 +258,7 @@ impl FnLower<'_, '_> {
             self.push_text(&buf, "[Function: ");
             let name = self.field_place(&place, ty, 0);
             let a = self.addr(name);
-            self.call_rt(Rt::StrbufPushStr, vec![buf.clone(), a], None);
+            self.push_str(&buf, a);
             self.push_text(&buf, "]");
             return self.terminate(Terminator::Return(unit()));
         }
@@ -626,7 +626,7 @@ impl FnLower<'_, '_> {
                 let first = self.cx.env_header(def);
                 let printed = proj(&proj(&env, Proj::Deref(Ty::Agg(ea))), Proj::Field(first));
                 let a = self.addr(printed);
-                self.call_rt(Rt::StrbufPushStr, vec![buf.clone(), a], None);
+                self.push_str(buf, a);
             }
         }
     }

@@ -7,8 +7,20 @@ use crate::hir::DefId;
 
 use super::{demanded, hook_stubs};
 
-/// The hooks of a string's copy, drop, append and concatenation.
-const STRING_CORE: [&str; 4] = ["str_clone", "str_drop", "str_append", "str_concat"];
+/// The hooks of a string's copy, drop, append and concatenation, and of the builder lowering
+/// uses for templates and glue (S4 step 3).
+const STRING_CORE: [&str; 10] = [
+    "str_clone",
+    "str_drop",
+    "str_append",
+    "str_concat",
+    "strbuf_new",
+    "strbuf_adopt",
+    "strbuf_finish",
+    "str_push_text",
+    "str_push_words",
+    "str_push_byte",
+];
 
 /// Declares std's copy and drop of a string the first time: lowering calls them for every copy
 /// and drop of a heap string. Where the build links their module's object, each is declared and
