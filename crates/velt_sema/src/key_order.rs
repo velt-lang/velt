@@ -137,45 +137,149 @@ pub fn key_orders(
     eligible: impl Fn(DefId) -> bool,
 ) -> KeyOrders {
     let mut sites: FxHashMap<DefId, Vec<&[u32]>> = FxHashMap::default();
-    let mut spreads: Vec<(DefId, &[u32])> = vec![];
+    let mut plans: FxHashMap<DefId, Vec<&[u32]>> = FxHashMap::default();
     for (d, order) in entries {
         match order.first() {
-            Some(&SPREAD_SOURCE) => spreads.push((*d, &order[1..])),
+            Some(&SPREAD_PLAN) => plans.entry(*d).or_default().push(&order[1..]),
             _ => sites.entry(*d).or_default().push(order),
         }
     }
-    if sites.is_empty() && spreads.is_empty() {
+    if sites.is_empty() && plans.is_empty() {
         return KeyOrders::default();
     }
-    let (mut orders, mut per_object) = (FxHashMap::default(), FxHashSet::default());
-    for (d, written) in &sites {
-        let n = fields(*d);
-        match merged(n, written) {
+    let mut out = KeyOrders::default();
+    // What `merge` gives type `d`.
+    let settle = |out: &mut KeyOrders, d: DefId, merge: Merge| {
+        out.orders.remove(&d);
+        match merge {
             Merge::Order(order) => {
-                orders.insert(*d, order);
+                out.orders.insert(d, order);
             }
-            Merge::Varies if n <= MAX_PER_OBJECT_KEYS && eligible(*d) => {
-                per_object.insert(*d);
+            Merge::Varies if fields(d) <= MAX_PER_OBJECT_KEYS && eligible(d) => {
+                out.per_object.insert(d);
             }
             Merge::Varies | Merge::Declared => {}
         }
+    };
+    for (d, written) in &sites {
+        settle(&mut out, *d, merged(fields(*d), written));
     }
-    // A spread's result lists the keys it took from a source in the source's order.
-    let mut derived: FxHashMap<DefId, Vec<Vec<u32>>> = FxHashMap::default();
-    for (r, spread) in spreads {
-        if let Some(order) = spread_order(fields(r), spread, &orders) {
-            derived.entry(r).or_default().push(order);
+    // A spread's result lists its keys in the order the spread adds them (`plan_order`): its
+    // sources' orders, which may come from other spreads, so again until nothing changes. A
+    // result with a source whose objects carry their own order carries its own too.
+    let mut results: Vec<DefId> = plans.keys().copied().collect();
+    results.sort_unstable();
+    for _ in 0..=results.len() {
+        let mut changed = false;
+        for &r in &results {
+            if out.per_object(r) {
+                continue;
+            }
+            let n = fields(r);
+            let rp = &plans[&r];
+            let from_own = rp
+                .iter()
+                .any(|p| plan_sources(p).any(|s| out.per_object(s)));
+            let merge = match from_own {
+                true => Merge::Varies,
+                false => {
+                    let expanded: Vec<Vec<u32>> = rp
+                        .iter()
+                        .map(|p| plan_order(n, p, &out.orders, &fields))
+                        .collect();
+                    let mut written: Vec<&[u32]> = expanded.iter().map(Vec::as_slice).collect();
+                    written.extend(sites.get(&r).into_iter().flatten().copied());
+                    merged(n, &written)
+                }
+            };
+            let before = (out.orders.get(&r).cloned(), out.per_object(r));
+            settle(&mut out, r, merge);
+            changed |= before != (out.orders.get(&r).cloned(), out.per_object(r));
+        }
+        if !changed {
+            break;
         }
     }
-    for (r, orders_of_r) in derived {
-        let mut written: Vec<&[u32]> = orders_of_r.iter().map(Vec::as_slice).collect();
-        written.extend(sites.get(&r).into_iter().flatten().copied());
-        match merged(fields(r), &written) {
-            Merge::Order(order) => orders.insert(r, order),
-            _ => orders.remove(&r),
-        };
+    out
+}
+
+/// The first element of a spread's entry in `hir::Program::key_orders` (and, after the result
+/// type, in `hir::Program::literal_orders`, where lowering builds a per-object result's word):
+/// the keys the spread literal adds, in order, each a field index of the result, or
+/// [`PLAN_SOURCE`], a source type, a count and that many `(index in the result, index in the
+/// source)` pairs: a source's keys, added in the order its object lists them.
+pub const SPREAD_PLAN: u32 = u32::MAX - 2;
+
+/// A source in a [`SPREAD_PLAN`].
+pub const PLAN_SOURCE: u32 = u32::MAX - 3;
+
+/// The parts of a spread plan (after [`SPREAD_PLAN`]): a key, or a source with its pairs.
+pub enum PlanPart<'p> {
+    Key(u32),
+    Source(DefId, &'p [[u32; 2]]),
+}
+
+/// The parts of `plan` (after [`SPREAD_PLAN`]); a malformed rest ends them.
+pub fn plan_parts(mut plan: &[u32]) -> impl Iterator<Item = PlanPart<'_>> {
+    std::iter::from_fn(move || match plan {
+        [] => None,
+        [m, source, count, rest @ ..] if *m == PLAN_SOURCE => {
+            let n = (*count as usize).min(rest.len() / 2);
+            let (pairs, _) = rest[..2 * n].as_chunks::<2>();
+            plan = &rest[2 * n..];
+            Some(PlanPart::Source(DefId(*source), pairs))
+        }
+        [m, ..] if *m == PLAN_SOURCE => None,
+        [i, rest @ ..] => {
+            plan = rest;
+            Some(PlanPart::Key(*i))
+        }
+    })
+}
+
+/// The source types of `plan`.
+fn plan_sources(plan: &[u32]) -> impl Iterator<Item = DefId> + '_ {
+    plan_parts(plan).filter_map(|p| match p {
+        PlanPart::Source(d, _) => Some(d),
+        PlanPart::Key(_) => None,
+    })
+}
+
+/// The order of the `n` keys of a spread's result (`plan`), its sources listing theirs in their
+/// type's order (`orders`, else the declaration's): each key where the spread adds it first (a
+/// key added again keeps its place, as in JavaScript), the keys it never adds last in
+/// declaration order.
+fn plan_order(
+    n: usize,
+    plan: &[u32],
+    orders: &FxHashMap<DefId, Vec<u32>>,
+    fields: &impl Fn(DefId) -> usize,
+) -> Vec<u32> {
+    let mut placed = vec![false; n];
+    let mut out = Vec::with_capacity(n);
+    let mut put = |i: u32, out: &mut Vec<u32>| {
+        if (i as usize) < n && !placed[i as usize] {
+            placed[i as usize] = true;
+            out.push(i);
+        }
+    };
+    for part in plan_parts(plan) {
+        match part {
+            PlanPart::Key(i) => put(i, &mut out),
+            PlanPart::Source(d, pairs) => {
+                let declared: Vec<u32> = (0..fields(d) as u32).collect();
+                for j in orders.get(&d).unwrap_or(&declared) {
+                    for p in pairs.iter().filter(|p| p[1] == *j) {
+                        put(p[0], &mut out);
+                    }
+                }
+            }
+        }
     }
-    KeyOrders { orders, per_object }
+    for i in 0..n as u32 {
+        put(i, &mut out);
+    }
+    out
 }
 
 /// What the orders of a type's literals and writes ([`merged`]) give.
@@ -187,39 +291,6 @@ enum Merge {
     Declared,
     /// An order of each object's own: literals that disagree, or an optional field assigned.
     Varies,
-}
-
-/// The first element of a spread's entry in `hir::Program::key_orders`.
-const SPREAD_SOURCE: u32 = u32::MAX - 1;
-
-/// The order of the `n` keys of a spread's result, `spread` being `[source, (index in the
-/// result, index in the source)...]`: the result's declaration order, with the keys taken from
-/// the source in the source's order (`orders`, else its declaration order).
-fn spread_order(n: usize, spread: &[u32], orders: &FxHashMap<DefId, Vec<u32>>) -> Option<Vec<u32>> {
-    let (&source, pairs) = spread.split_first()?;
-    let source_order = orders.get(&DefId(source));
-    let rank = |j: u32| {
-        source_order.map_or(j as usize, |o| {
-            o.iter().position(|&i| i == j).unwrap_or(j as usize)
-        })
-    };
-    let mut taken: Vec<(u32, u32)> = pairs
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|p| (p[0], p[1]))
-        .collect();
-    if taken.iter().any(|&(k, _)| k as usize >= n) {
-        return None;
-    }
-    let mut at: Vec<u32> = taken.iter().map(|&(k, _)| k).collect();
-    at.sort_unstable();
-    taken.sort_by_key(|&(_, j)| rank(j));
-    let mut order: Vec<u32> = (0..n as u32).collect();
-    for (slot, (k, _)) in at.into_iter().zip(taken) {
-        order[slot as usize] = k;
-    }
-    Some(order)
 }
 
 /// The order of `n` fields that every one of `written` (field indices in a literal's order)
