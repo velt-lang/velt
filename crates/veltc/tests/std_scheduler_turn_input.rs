@@ -131,9 +131,9 @@ fn a_task_the_rejecting_turn_spawns_runs_before_a_later_turns_claim() {
 /// (sched_debug.velt) has them give their results in the order they started. A worker held back
 /// after its `yieldNow` (a loaded machine) lets a read end before the turn starts, and its task
 /// then runs ahead of the turn, in Node as well: the program says so (`A ended first`), and such a
-/// run is checked against that order (`A ended first`, `caught`, `B`, `C`). And the monitor's
-/// moves are off (`VELT_RESCUE=0`): moving a stalled worker's tasks can reorder its wakes on its
-/// own (#4454).
+/// run is checked against that order (`A ended first`, `caught`, `B`, `C`). The monitor's moves
+/// are on: the tasks a move of a stalled worker's queues leaves to it go back ahead of those woken
+/// meanwhile (#4454, sched_rescue_back.velt).
 #[test]
 fn a_later_turns_task_sent_back_keeps_its_place() {
     if !cfg!(unix) || !has_threads() {
@@ -174,7 +174,7 @@ fn a_later_turns_task_in_the_slot_keeps_its_place() {
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
-/// Runs `exe` 5 times at each of `threads` workers, the monitor's moves off, under `window`
+/// Runs `exe` 5 times at each of `threads` workers, the monitor's moves on, under `window`
 /// (`VELT_SCHED_HANDLE_PAUSE`), and adds each run not in the order [`in_order`] takes to `bad`.
 fn order_runs(
     exe: &Path,
@@ -188,7 +188,7 @@ fn order_runs(
             let mut c = command(exe);
             c.env("VELT_THREADS", threads)
                 .env("VELT_RC_STATS", "1")
-                .env("VELT_RESCUE", "0")
+                .env_remove("VELT_RESCUE")
                 .env("TMPDIR", dir)
                 .env_remove("VELT_SCHEDULER");
             match window {

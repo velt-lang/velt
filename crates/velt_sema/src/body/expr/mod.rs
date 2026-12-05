@@ -26,6 +26,7 @@ mod atomic;
 mod bigint_call;
 mod bound_values;
 mod catch_any;
+pub(crate) mod catch_kept;
 mod lit_members;
 mod never_write;
 mod raw_memory;
@@ -50,6 +51,7 @@ mod cast_member;
 mod chain;
 mod class_bound;
 mod closure;
+mod closure_captures;
 mod closure_members;
 mod closure_sig;
 mod coerce;
@@ -185,6 +187,7 @@ mod namespaces;
 mod narrowing_casts;
 mod never_fns;
 mod never_null;
+mod never_operand;
 mod nothing_slot;
 mod num_array;
 mod number_records;
@@ -225,6 +228,7 @@ mod prop_values;
 pub(crate) mod proxy;
 pub(crate) mod proxy_method_values;
 mod push_items;
+mod push_rule;
 mod record;
 mod record_call;
 mod record_compound;
@@ -293,7 +297,7 @@ use velt_common::Span;
 use velt_syntax::ast;
 
 use super::{FnCx, Want};
-use crate::hir::{self, TyId};
+use crate::hir::{self, TyId, TyKind};
 pub(crate) use args::deferred;
 pub(crate) use async_defaults::set_throw_srcs;
 pub(crate) use atomic::static_atomic_init;
@@ -368,6 +372,24 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.literal_typed(e, exp) {
             return h;
         }
+        // A `push` whose type is joined with others' (a `?:` branch, an element of an array
+        // literal with no number element type, through the literals written there), an awaited
+        // one, and one where `void` is expected (`mb?.push(1)` too, whose call sees no expected
+        // type) give nothing.
+        let typed = exp.is_some_and(|t| {
+            matches!(self.cx.ty.kind(t), TyKind::Tuple(_))
+                || self
+                    .cx
+                    .ty
+                    .array_elem(t)
+                    .is_some_and(|x| self.cx.ty.is_numeric(x))
+        });
+        let mut pushes = vec![];
+        push_rule::void_push_operands(e, typed, &mut pushes);
+        if self.expects_nothing(exp) {
+            push_rule::push_calls(e, &mut pushes);
+        }
+        self.void_pushes.extend(pushes);
         if let Some(h) = self.short_circuit(e, exp, want) {
             return h;
         }

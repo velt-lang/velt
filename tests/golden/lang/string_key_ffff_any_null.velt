@@ -1,0 +1,11 @@
+// Reading a member of `null` through `any` with a string key made at run time that holds U+FFFF
+// stops with Node's TypeError, which shows the key as it is: only a symbol's key, U+FFFF first,
+// loses it (std/lang/hooks/panic.velt `panicKeyText`). Expected output from node.
+function read(x: unknown, k: string): unknown {
+  return (x as any)[k];
+}
+function main() {
+  const k = "a" + "￿" + "b";
+  console.log(read({}, k));
+  console.log(read(null, k));
+}

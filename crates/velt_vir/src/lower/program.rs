@@ -98,7 +98,7 @@ impl<'h> Cx<'h> {
             fn_writes: None,
             prelude_error: None,
             prelude_type_error: None,
-            tla_marks: None,
+            tla_mark: None,
             static_map: FxHashMap::default(),
             tables: FxHashMap::default(),
             funcs: vec![],
@@ -295,6 +295,7 @@ impl<'h> Cx<'h> {
                 | Work::RcOverflow
                 | Work::ArrayAppend(_)
                 | Work::ArrayOwnerDrop
+                | Work::KeyOrderMove
                 | Work::Oob(_)
         ) || !self.has_lock_set();
         let work = self.generated_instance(work);

@@ -1,0 +1,44 @@
+// An object built from a record in a generic body (`{} as Pick<T, K>`, `{} as Partial<T>` filled
+// through `r[k] = o[k]`; docs/internals/design/deferred-types.md "Values of deferred types in a
+// generic body") of a type whose objects carry their own key order (#1593), or of a type whose
+// literals list its keys in another order than its declaration: the keys set in the order the
+// type's objects list theirs keep it, as in Node.
+// Node twin: key_order_per_object_record.mjs.
+interface P {
+  a: number;
+  b: string;
+  c?: boolean;
+}
+
+function part<T>(o: T, ks: (keyof T)[]): Partial<T> {
+  const r = {} as Partial<T>;
+  for (const k of ks) r[k] = o[k];
+  return r;
+}
+
+function pick<T, K extends keyof T>(o: T, ks: K[]): Pick<T, K> {
+  const r = {} as Pick<T, K>;
+  for (const k of ks) r[k] = o[k];
+  return r;
+}
+
+function main() {
+  const x: P = { b: "1", a: 1 };
+  const y: P = { a: 2, b: "2", c: true };
+  // `Pick<P, "a" | "b">`'s objects each carry their own order: these two disagree.
+  const k2: Pick<P, "a" | "b"> = { b: "6", a: 6 };
+  const k3: Pick<P, "a" | "b"> = { a: 7, b: "7" };
+  const k = pick(y, ["a", "b"]);
+  console.log(k, Object.keys(k).join(","), JSON.stringify(k));
+  const kb = pick(x, ["b"]);
+  console.log(kb, Object.keys(kb).join(","));
+  console.log(k2, k3, JSON.stringify([k2, k3, k]));
+  // `Partial<P>`'s literals list `b` before `a`: its objects list b, a, c.
+  const p2: Partial<P> = { b: "4", a: 4 };
+  const p3: Partial<P> = { a: 5, c: false };
+  const p = part(y, ["b", "a"]);
+  console.log(p, Object.keys(p).join(","), JSON.stringify(p));
+  const pc = part(y, ["a", "c"]);
+  console.log(pc, Object.keys(pc).join(","), JSON.stringify(pc));
+  console.log(p2, p3, Object.keys(p2).join(","), Object.keys(p3).join(","));
+}

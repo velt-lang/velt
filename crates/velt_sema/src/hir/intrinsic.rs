@@ -777,6 +777,13 @@ pub enum Intrinsic {
     /// lowering builds the list from `x`'s fields in that order then, else it is `keys`.
     /// Additive (#1593).
     KeysInOrder(super::DefId),
+    /// `(x: borrow T) -> u64`: the key order word of `x`, a value of a struct or object type,
+    /// as generated code reads it (`__keyOrder(x)`, velt_sema `generated::key_order_word`): the
+    /// number of fields in bits 0..4, the field index of the `k`-th key in bits `4 + 4k`. A type
+    /// whose objects carry no order of their own answers its declaration order. Additive
+    /// (#1593).
+    KeyOrderWord,
+    KeyOrderSet, // `(x: borrow T, w: u64)`: generated code's `__setKeyOrder` (hir_encodings.md).
     /// `(x: borrow any) -> i64`: the `typeof` tag of the value held, as a number (0 `undefined`, 1
     /// `null`, 2 boolean, 3 number, 4 string, 5 symbol, 6 function, 7 object), read from its
     /// descriptor without a call. Additive (#924, operators through `any`).

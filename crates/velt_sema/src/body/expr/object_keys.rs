@@ -199,7 +199,7 @@ impl FnCx<'_, '_> {
         let obj = self.expr(arg, None, Want::Borrow);
         let obj = self.read_shared(obj);
         if self.cx.ty.is_bottom(obj.ty) {
-            return Some(self.error_expr(span));
+            return Some(self.bottom_operand(vec![], obj, span));
         }
         Some(if keys {
             let mark = self.cx.diags.len();

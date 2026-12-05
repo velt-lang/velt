@@ -426,8 +426,8 @@ impl Emitter<'_> {
         Some(format!("@{name}"))
     }
 
-    /// The inline helper (`strings.rs`) to call instead of a runtime string function with a
-    /// fast path, defining it in the module.
+    /// The inline helper (`strings.rs`, `string_compare.rs`) to call instead of a runtime or std
+    /// string function with a fast path, defining it in the module.
     fn string_fast_path(
         &mut self,
         callee: &Callee,
@@ -437,15 +437,7 @@ impl Emitter<'_> {
     ) -> Option<String> {
         let symbol = match callee {
             Callee::Extern(id) => &self.program.externs.get(id.0 as usize)?.symbol,
-            Callee::Func(id) => {
-                let symbol = &self.program.func(*id).symbol;
-                let (name, defs) =
-                    strings::hook_fast_path(symbol, params, ret, self.wide_pointer_slots)?;
-                for d in defs {
-                    self.intrinsics.need(d);
-                }
-                return Some(name.to_string());
-            }
+            Callee::Func(id) => &self.program.func(*id).symbol,
             Callee::Ptr { .. } => return None,
         };
         if let Some((name, def)) =
@@ -454,7 +446,12 @@ impl Emitter<'_> {
             self.intrinsics.need(def);
             return Some(name.to_string());
         }
-        let (name, defs) = strings::fast_path(symbol, params, ret)?;
+        let (name, defs) = match callee {
+            Callee::Func(_) => {
+                strings::hook_fast_path(symbol, params, ret, self.wide_pointer_slots)?
+            }
+            _ => strings::fast_path(symbol, params, ret)?,
+        };
         for d in defs {
             self.intrinsics.need(d);
         }

@@ -199,11 +199,13 @@ impl FnLower<'_, '_> {
             TyKind::Adt(t, _) => t,
             _ => d,
         };
-        if self.cx.key_order(d).is_none() {
+        // Each object's own order: its word (key_order_word.rs).
+        let own = self.cx.per_object(d);
+        if self.cx.key_order(d).is_none() && !own {
             return self.expr(names);
         }
         // Every key always present: one list per type, the constant `names` reordered.
-        if let Some(names) = self.reordered_names(d, names) {
+        if let Some(names) = (!own).then(|| self.reordered_names(d, names)).flatten() {
             return self.expr(&names);
         }
         let xp = self.place_expr(x);
@@ -285,7 +287,13 @@ impl FnLower<'_, '_> {
         let keys = self.listed_keys(d, std_prefix);
         let str_ = self.cx.str_ty();
         let sa = self.cx.intern(TyKind::Array(str_));
-        let v = self.array_lit(&[], sa);
+        // An object with its own key order pushes its keys in a loop: room for all of them.
+        let v = match self.cx.order_slot(ty) {
+            Some(_) if !keys.is_empty() => {
+                self.with_capacity(cint(keys.len() as i128, Ty::U64), sa)
+            }
+            _ => self.array_lit(&[], sa),
+        };
         let svt = self.cx.ty(sa);
         let ap = Place::local(self.copy_to_temp(v, svt));
         let arr = self.content(&ap, sa);
@@ -303,8 +311,29 @@ impl FnLower<'_, '_> {
                 lw.push_value(&arr, str_, Operand::Copy(Place::local(s)));
             });
         }
-        for (name, i, optional) in &keys {
-            let index = (std_prefix + i) as u32;
+        // In the object's own order when its type's is each object's own (key_order_word.rs).
+        let items: Vec<(u32, (u32, String, bool))> = (keys.into_iter())
+            .map(|(name, i, optional)| {
+                let index = (std_prefix + i) as u32;
+                (index, (index, name, optional))
+            })
+            .collect();
+        self.each_key_in_order(vp, ty, &items, |lw, (index, name, optional)| {
+            lw.push_field_key(vp, ty, (*index, name, *optional), (&arr, str_));
+        });
+        ap
+    }
+
+    /// Pushes key `name` of field `index` of the value at `vp` (of `ty`) onto `arr` (of
+    /// `string`s, `str_`), unless the field is `optional` and absent.
+    fn push_field_key(
+        &mut self,
+        vp: &Place,
+        ty: TyId,
+        (index, name, optional): (u32, &str, bool),
+        (arr, str_): (&Place, TyId),
+    ) {
+        {
             let skip = optional.then(|| {
                 let fp = self.field_place(vp, ty, index);
                 let present = match self.cx.presence_slot(ty, index) {
@@ -331,13 +360,12 @@ impl FnLower<'_, '_> {
                 no
             });
             let lit = self.str_lit(name);
-            self.push_value(&arr, str_, lit);
+            self.push_value(arr, str_, lit);
             if let Some(no) = skip {
                 self.goto(no);
                 self.switch_to(no);
             }
         }
-        ap
     }
 
     /// The number of fields of class `d` that its nearest standard library base class

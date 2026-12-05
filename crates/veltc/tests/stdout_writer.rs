@@ -402,3 +402,99 @@ fn queued(fd: i32) -> usize {
     assert_eq!(unsafe { libc::ioctl(fd, libc::FIONREAD, &mut n) }, 0);
     n as usize
 }
+
+/// A task on another worker blocks in a stdout write that holds the writer's shared lock (4 MiB
+/// into a pipe nobody reads), then `main` panics: the flush before the panic waits about two
+/// seconds for the lock, and the panic's line goes straight to stderr, never through the lock.
+/// With the argument `caught` the panic is caught (`panicRaise`'s flush is bounded the same way)
+/// and `main` exits with code 7. With the argument `thrown` it throws an error nothing catches, whose
+/// report goes out the same way (`uncaughtWrite`). With one worker the task would block `main`'s thread too, so
+/// `main` panics at once. The loop gives the task time to take the lock: if it hasn't yet, the
+/// test passes without testing much, never fails (the shared buffer stays empty, so `main`
+/// writes nothing to the full pipe).
+const BLOCKED: &str = r#"import { catchPanic, workerCount } from "velt/task";
+
+async function flood(started: Shared<Atomic<bool>>): Promise<void> {
+  const big = "x".repeat(1 << 22);
+  started.store(true);
+  console.log(big);
+}
+
+async function panics(): Promise<void> {
+  await yieldNow();
+  panic("caught panics true");
+}
+
+async function main() {
+  const caught = process.argv.length > 2 && process.argv[2] == "caught";
+  const thrown = process.argv.length > 2 && process.argv[2] == "thrown";
+  if (workerCount() > 1) {
+    const started = shared(new Atomic<bool>(false));
+    const p = spawn(flood(started), { worker: 1 });
+    while (!started.load()) {}
+    let acc = 0;
+    for (let i = 0; i < 20000000; i++) {
+      acc += i % 3;
+    }
+    if (caught) {
+      try {
+        await catchPanic(() => panics());
+      } catch (e) {
+        process.exit(7);
+      }
+    }
+    if (thrown) {
+      throw new Error(`main throws ${acc > 0}`);
+    }
+    panic(`main panics ${acc > 0}`);
+    await p;
+  }
+  if (caught) {
+    try {
+      await catchPanic(() => panics());
+    } catch (e) {
+      process.exit(7);
+    }
+  }
+  if (thrown) {
+    throw new Error("main throws true");
+  }
+  panic("main panics true");
+}
+"#;
+
+#[test]
+fn a_panic_is_not_held_up_by_a_thread_blocked_in_a_write() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+    let dir = test_dir::TestDir::new();
+    let exe = build(dir.path(), "blocked", BLOCKED);
+    for (how, code, line) in [
+        ("", 101, "panic: main panics true"),
+        ("caught", 7, "panic: caught panics true"),
+        ("thrown", 1, "Uncaught Error: main throws true at "),
+    ] {
+        let mut child = command(&exe)
+            .arg(how)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // stdout stays open and unread until the child is gone.
+        let _stdout = child.stdout.take();
+        let mut stderr = child.stderr.take().unwrap();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut err = String::new();
+            let _ = stderr.read_to_string(&mut err);
+            let _ = tx.send(err);
+        });
+        let Ok(err) = rx.recv_timeout(Duration::from_secs(60)) else {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("{how:?}: the program never ended (a minute)");
+        };
+        assert_eq!(child.wait().unwrap().code(), Some(code), "{how:?}: {err}");
+        assert!(err.contains(line), "{how:?}: {err}");
+    }
+}
