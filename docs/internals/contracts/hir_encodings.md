@@ -1978,6 +1978,8 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   original's data pointer and the view type, so two conversions of one value give one box. A
   view converts to `any` as its `target`. It drops its elements, the view object and its table
   entry. It deep-copies or transfers as a plain tuple of its elements brought up to date. A
+  loop that tests view words runs a copy without the tests while no `TupleView` is alive
+  (`tupleViewsLive`, a count std keeps; velt_vir `lower/view_unswitch.rs`). A
   program with no such conversion has no tuple view types, and its VIR is unchanged.
 - Object conversions (#650, #651; sema `body/expr/object_copy.rs`): an object type converted to
   another object type whose fields it has (in another order, or only some of them) is an

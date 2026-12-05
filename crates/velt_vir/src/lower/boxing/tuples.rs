@@ -35,7 +35,7 @@ const LEAF_RT_FAMILIES: &[&str] = &["velt_rt_write_", "velt_rt_str", "velt_rt_ma
 
 /// Can a call of runtime function `e` run code of the program? Only through a pointer to it,
 /// or by running drop glue queued earlier.
-fn calls_back(e: &ExternFn) -> bool {
+pub(in crate::lower) fn calls_back(e: &ExternFn) -> bool {
     let s = e.symbol.as_str();
     let leaf = LEAF_RT.contains(&s)
         || LEAF_RT_FAMILIES.iter().any(|p| s.starts_with(p)) && !s.contains("drop");

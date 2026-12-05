@@ -177,10 +177,11 @@ impl Cx<'_> {
     /// depends on, and which counted-types sets hold it.
     pub(super) fn answers(&mut self, t: TyId) -> Answers {
         let mut bits = self.bits(t);
-        let sets = self
-            .boxing
-            .ty_sets()
-            .iter()
+        // A program without tuple views answers as before they existed (tuple_view.rs): its
+        // shared instances keep their names.
+        let tuples = &self.boxing.tuple_views;
+        let sets = (self.boxing.ty_sets().iter())
+            .filter(|s| !(std::ptr::eq(**s, tuples) && tuples.is_empty()))
             .map(|s| s.contains(&t))
             .collect();
         let mut lay = self.lay(t);

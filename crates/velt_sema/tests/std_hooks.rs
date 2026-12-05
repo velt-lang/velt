@@ -453,6 +453,7 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             "tuple_view_at",
             "tuple_view_keeps",
             "tuple_view_set",
+            "tuple_views_live",
             // An error's `message` through `any` where a class declares `get message()`
             // (`Construct::ErrorMessage`).
             "error_message",
