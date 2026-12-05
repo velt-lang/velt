@@ -198,6 +198,7 @@ table! {
     lang_string_case => "lang/string/case",
     lang_string_collate => "lang/string/collate",
     lang_string_fill => "lang/string/fill",
+    lang_string_join => "lang/string/join",
     lang_string_positions => "lang/string/positions",
     lang_string_replace => "lang/string/replace",
     lang_string_search => "lang/string/search",

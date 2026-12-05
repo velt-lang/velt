@@ -1,0 +1,40 @@
+// `Array<string>.join` and a boolean's text (#2196 track K S3b): joins of a few short pieces
+// (inline results), of many (a buffer of exactly their size), of text that is not ASCII (a
+// header), with an empty and a long separator, and template strings and concatenations that hold
+// booleans. Prints a checksum, so runs can be compared.
+
+const WORDS = ["alpha", "be", "gamma", "délta", "ε", "zeta-zeta-zeta", "", "中文", "x", "yy"];
+
+function mix(sum: i64, x: i64): i64 {
+  return (sum * 31 + x) % 1000000007;
+}
+
+function main() {
+  let sum: i64 = 0;
+  const few: string[] = [];
+  const many: string[] = [];
+  for (let i = 0; i < 64; i++) {
+    many.push(WORDS[i % 10] + i.toString());
+  }
+  for (let i = 0; i < 200000; i++) {
+    few.length = 0;
+    few.push(WORDS[i % 10]);
+    few.push(WORDS[(i + 3) % 10]);
+    few.push(WORDS[(i + 7) % 10]);
+    const a = few.join(",");
+    sum = mix(sum, a.length as i64);
+    const b = few.join("");
+    sum = mix(sum, b.charCodeAt(0));
+    if (i % 20 == 0) {
+      const c = many.join(" | ");
+      sum = mix(sum, c.length as i64);
+      sum = mix(sum, c.charCodeAt(i % 200));
+    }
+    const on = i % 3 == 0;
+    const t = `${on}:${i % 2 == 0}`;
+    sum = mix(sum, t.length as i64);
+    const u = "flag " + on;
+    sum = mix(sum, u.charCodeAt(5));
+  }
+  console.log(sum);
+}

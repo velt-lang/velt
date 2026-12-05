@@ -98,6 +98,10 @@ macro_rules! with_string_hooks {
             /// `a + b` as one new string of its size (an empty operand: the other one, shared).
             str_concat => lang_hooks_str_core, "strConcat", sig((&string, &string) -> string),
                 lowered, replaces("velt_rt_str_concat"), bench("string_methods"), prebuilt;
+            /// A copy of a string that owns its text (S3b): std's slices and case mapping call it
+            /// by role, so the prelude reaches text_parts.velt only through the prebuilt object.
+            str_own => lang_hooks_str_core, "strOwn", sig((&string) -> string),
+                replaces("velt_rt_str_own"), bench("string_methods"), prebuilt;
 
             // velt/lang/hooks/str_key: a string's `==` and its hash as a `Map`/`Set` key (#2196),
             // which lowering calls for every string comparison and key, so they load with the
@@ -109,6 +113,12 @@ macro_rules! with_string_hooks {
             /// The hash a string key is stored under (`Map`, `Set`, `Record` keys).
             str_hash => lang_hooks_str_key, "strHash", sig((&string) -> u64), lowered,
                 replaces("velt_rt_str_hash"), bench("map_get_utf8");
+
+            // velt/lang/string/join: `Array<string>.join` (#2196 track K S3b), which the prelude
+            // calls by role, so a program loads the joiner only when live code joins strings.
+            /// `parts.join(sep)` on strings: one new string of exactly the pieces' size.
+            string_join => lang_string_join, "joinParts", sig((&[string], &string) -> string),
+                replaces("velt_rt_str_join"), bench("string_join");
 
             // velt/lang/bytes/range_text: a byte range as a string (#2196), which the prelude's
             // `utf8Slice` calls by role, so a program loads the decoder only when live code calls it.

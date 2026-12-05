@@ -2,7 +2,6 @@
 //! (`clone`: a count increment, never a deep copy), drop and comparison.
 
 use super::{write_out, VeltStr};
-use crate::str_array::VeltStrArray;
 use std::cmp::Ordering;
 
 /// `a + b` (an empty operand: the other one, shared). The runtime's own, for its tests: programs
@@ -42,31 +41,8 @@ pub unsafe fn str_append(s: *mut VeltStr, t: *const VeltStr) {
     (*s).push_str(&*t);
 }
 
-/// `parts.join(sep)`: one allocation of the right form (`str/join.rs`).
-#[no_mangle]
-pub unsafe extern "C" fn velt_rt_str_join(
-    parts: *const VeltStrArray,
-    sep: *const VeltStr,
-    out: *mut VeltStr,
-) {
-    let a = &*parts;
-    let parts = if a.len == 0 {
-        &[][..]
-    } else {
-        std::slice::from_raw_parts(a.ptr, a.len as usize)
-    };
-    write_out(out, VeltStr::join(parts, &*sep));
-}
-
-// No number to string here: a number's text is std's (velt/lang/hooks/number_text, #2197,
-// #2196).
-
-#[no_mangle]
-pub unsafe extern "C" fn velt_rt_str_from_bool(v: u8, out: *mut VeltStr) {
-    // Static literals: no allocation, drop is a no-op.
-    let s: &'static [u8] = if v != 0 { b"true" } else { b"false" };
-    write_out(out, VeltStr::from_static(s));
-}
+// No number or boolean to string here: a number's text is std's (velt/lang/hooks/number_text,
+// #2197, #2196), and lowering writes a boolean's as one of two static literals.
 
 /// A copy of `s`: the same bytes for static and inline strings, a count increment for heap ones.
 /// The runtime's own, for its callers and tests: programs copy a string with std's `strClone`
@@ -76,20 +52,6 @@ pub unsafe extern "C" fn velt_rt_str_from_bool(v: u8, out: *mut VeltStr) {
 /// `s` must be a valid string and `out` writable.
 pub unsafe fn str_clone(s: *const VeltStr, out: *mut VeltStr) {
     write_out(out, (*s).share());
-}
-
-/// A copy of `s` that owns its bytes: a borrowed string (the static form, e.g. a JSON object key
-/// that points into the text being parsed) is copied; inline and heap strings as in
-/// `str_clone`. For a value kept after the memory it may borrow from is freed.
-#[no_mangle]
-pub unsafe extern "C" fn velt_rt_str_own(s: *const VeltStr, out: *mut VeltStr) {
-    let s = &*s;
-    let owned = if s.is_static() {
-        VeltStr::owned_counted(s.as_bytes(), s.summary())
-    } else {
-        s.share()
-    };
-    write_out(out, owned);
 }
 
 /// Release `*s` (the last reference to a heap buffer frees it), then zero `*s`. The runtime's
@@ -147,31 +109,6 @@ mod tests {
             std::mem::size_of::<VeltStr>(),
             3 * std::mem::size_of::<u64>()
         );
-    }
-
-    #[test]
-    fn owned_copies_outlive_what_they_borrowed() {
-        for src in ["key1", LONG] {
-            let buf = src.as_bytes().to_vec();
-            let view = unsafe { VeltStr::borrowed(buf.as_ptr(), buf.len()) };
-            let mut owned = MaybeUninit::<VeltStr>::uninit();
-            unsafe { velt_rt_str_own(&view, owned.as_mut_ptr()) };
-            let mut owned = unsafe { owned.assume_init() };
-            drop(buf);
-            assert!(!owned.is_static());
-            assert_eq!(text(&owned), src);
-            unsafe { str_drop(&mut owned) };
-        }
-        // Inline and heap strings are shared, as by `str_clone`.
-        let mut h = VeltStr::from_bytes(LONG.as_bytes());
-        let mut copy = MaybeUninit::<VeltStr>::uninit();
-        unsafe { velt_rt_str_own(&h, copy.as_mut_ptr()) };
-        let mut copy = unsafe { copy.assume_init() };
-        assert_eq!(copy.ptr(), h.ptr());
-        unsafe {
-            str_drop(&mut copy);
-            str_drop(&mut h);
-        }
     }
 
     #[test]
@@ -303,13 +240,6 @@ mod tests {
             whole.release();
             h.release();
         }
-    }
-
-    #[test]
-    fn from_bools() {
-        let t = call(|o| unsafe { velt_rt_str_from_bool(1, o) });
-        let f = call(|o| unsafe { velt_rt_str_from_bool(0, o) });
-        assert_eq!((text(&t), t.is_static(), text(&f)), ("true", true, "false"));
     }
 
     #[test]

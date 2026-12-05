@@ -14,6 +14,7 @@
 import {
   arraySetLen,
   arrayWithCapacity,
+  hookCall,
   strAsciiWords,
   strByteLen,
   strLen,
@@ -22,8 +23,6 @@ import {
 } from "velt/lang/intrinsics";
 import { lowerWide, upperWide } from "velt/lang/string/case_wide";
 
-/** `s` itself, or its copy when it borrows its bytes (a key that points into text being parsed). */
-declare function velt_rt_str_own(s: string): string;
 declare function velt_rt_strbuf_new(cap: u64, out: string);
 declare function velt_rt_strbuf_push_u8s(buf: string, bytes: u8[], len: u64, units: u64);
 declare function velt_rt_strbuf_finish(buf: string, out: string);
@@ -77,7 +76,7 @@ export function hasLetter(s: string, n: usize, first: u8): bool {
 function withCase(s: string, first: u8): string {
   const n = strByteLen(s);
   if (!hasLetter(s, n, first)) {
-    return velt_rt_str_own(s);
+    return hookCall("str_own", s);
   }
   if (n <= 23) {
     const head = velt_simd_u8x16_as_u64x2(mapped(block(s, 0, n), first));

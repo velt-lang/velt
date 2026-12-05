@@ -1,0 +1,136 @@
+// velt/lang/string (internal): `Array<string>.join(sep)` (#2196 track K, S3b). Every piece is
+// known up front, so the result's byte length, unit count and lone surrogates are summed from the
+// pieces' words first, and the text is written once into a string of its form: inline when it
+// fits, else a buffer of exactly its size, with a header exactly when it is not ASCII. Where a
+// low surrogate starts a piece or the separator, a seam may join the halves of a pair, so the
+// pieces are appended one by one instead (append.velt joins them).
+
+import {
+  addressCopy,
+  addressLoad,
+  strByteLen,
+  strDataAddress,
+  strFromWords,
+  strLen,
+  noInline,
+} from "velt/lang/intrinsics";
+import {
+  addLone,
+  allocBuffer,
+  LONE_UNKNOWN,
+  setLoneField,
+  stringTooLong,
+} from "velt/lang/string/buffer_alloc";
+import { fitsInline, loneOf, startsWithLow } from "velt/lang/string/text_parts";
+import { INLINE, INLINE_LONE, INLINE_WIDE, MAX_LEN } from "velt/lang/string/value_bits";
+
+/** `parts.join(sep)`: a new string; one part is that string itself (another reference). */
+export function joinParts(parts: string[], sep: string): string {
+  const k = parts.length as u64;
+  if (k == 0) {
+    return "";
+  }
+  if (k == 1) {
+    return parts[0];
+  }
+  // Sums in 64 bits, which no number of pieces below the length limit can overflow.
+  const gaps = k - 1;
+  const ns = strByteLen(sep) as u64;
+  let len = ns * gaps;
+  let units = (strLen(sep) as u64) * gaps;
+  const ls = loneOf(sep);
+  let lone: u64 = ls == LONE_UNKNOWN ? ls : ls * gaps;
+  let low = startsWithLow(strDataAddress(sep), ns as usize);
+  for (const p of parts) {
+    const n = strByteLen(p);
+    const u = strLen(p);
+    len += n as u64;
+    units += u as u64;
+    // An ASCII piece (as many units as bytes) has no lone surrogate and starts with none.
+    if (u != n) {
+      lone = addLone(lone, loneOf(p));
+      if (!low && startsWithLow(strDataAddress(p), n)) {
+        low = true;
+      }
+    }
+  }
+  if (len > MAX_LEN) {
+    stringTooLong();
+  }
+  if (low) {
+    return joinAppending(parts, sep);
+  }
+  const n = len as usize;
+  const u = units as usize;
+  if (fitsInline(n, u)) {
+    return joinInline(parts, sep, n, u, lone);
+  }
+  const data = allocBuffer(n, u != n);
+  writeJoined(data, parts, sep);
+  if (u != n) {
+    setLoneField(data, lone);
+  }
+  // SAFETY: the new buffer's only reference, handed to the string: `n` bytes of canonical WTF-8
+  // (no seam joins: no piece starts with a low surrogate), `u` units, capacity `n`, a header
+  // when it is not ASCII.
+  return unsafe { strFromWords(data as u64, ((u as u64) << 32) | (n as u64), n as u64) };
+}
+
+/** The pieces of `parts`, `sep` between each two, written from `at`, which has room for them. */
+function writeJoined(at: usize, parts: string[], sep: string): void {
+  const ns = strByteLen(sep);
+  const sat = strDataAddress(sep);
+  let to = at;
+  let first = true;
+  for (const p of parts) {
+    // SAFETY: the destination is the caller's new memory, apart from every piece it reads, with
+    // room for the whole text.
+    unsafe {
+      if (!first) {
+        addressCopy(to, sat, ns);
+        to += ns;
+      }
+      const n = strByteLen(p);
+      addressCopy(to, strDataAddress(p), n);
+      to += n;
+    }
+    first = false;
+  }
+}
+
+/** `joinParts`' inline string: its bytes written into a value of its own, then its tag. */
+function joinInline(parts: string[], sep: string, len: usize, units: usize, lone: u64): string {
+  // An empty inline string, whose 24 bytes are this function's own to write the text into.
+  // SAFETY: the inline form of "" (rt_abi.md "Strings"), which holds no buffer.
+  const scratch = unsafe { strFromWords(0, 0, INLINE) };
+  const at = strDataAddress(scratch);
+  writeJoined(at, parts, sep);
+  // SAFETY: word 0 of `scratch`'s 24 bytes, the text just written into its first `len`.
+  const w0 = unsafe { addressLoad<u64>(at) };
+  // SAFETY: word 1 of them.
+  const w1 = unsafe { addressLoad<u64>(at + 8) };
+  // SAFETY: word 2 of them.
+  const w2 = unsafe { addressLoad<u64>(at + 16) };
+  let tag = INLINE | ((len as u64) << 56);
+  if (units != len) {
+    tag |= INLINE_WIDE | ((units as u64) << 48) | (lone != 0 ? INLINE_LONE : 0);
+  }
+  // SAFETY: an inline value (no buffer): `len` bytes of canonical WTF-8, the rest 0, its unit
+  // count in byte 22 when not ASCII (past the text, so 0) and its tag in byte 23.
+  return unsafe { strFromWords(w0, w1, (w2 & 0x00ffffffffffffff) | tag) };
+}
+
+/** `joinParts` where a seam may join a pair: the pieces appended one by one. */
+@noInline
+function joinAppending(parts: string[], sep: string): string {
+  let s = "";
+  let first = true;
+  for (const p of parts) {
+    if (!first) {
+      s += sep;
+    }
+    s += p;
+    first = false;
+  }
+  return s;
+}

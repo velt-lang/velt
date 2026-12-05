@@ -1,0 +1,34 @@
+// `Array<string>.join` written by std (#2196 track K S3b): pieces and separators with lone
+// surrogates, the halves of a pair split across a seam (joined into one code point, as by `+`),
+// inline and buffer results. Each line: length, first code point, the UTF-16 units, the code
+// points. Expected output is Node's (array_join_seams.mjs).
+function show(s: string): string {
+  let out = "";
+  for (let i = 0; i < s.length; i++) {
+    out += s.charCodeAt(i).toString(16) + " ";
+  }
+  return `${s.length} ${s.codePointAt(0)} ${out}`;
+}
+
+function main() {
+  const hi = String.fromCharCode(0xd83d);
+  const lo = String.fromCharCode(0xde00);
+  const cases: string[][] = [
+    [],
+    ["one"],
+    ["a", "b", "c"],
+    [hi, lo],
+    ["x" + hi, lo + "y"],
+    [hi, hi, lo],
+    ["日本", "語", "😀"],
+    ["long piece number one, past the inline size", "and two", "🎉"],
+  ];
+  const seps = [",", "", hi, lo, "--" + lo];
+  for (const c of cases) {
+    for (const sep of seps) {
+      const j = c.join(sep);
+      console.log(show(j), [...j].length);
+    }
+  }
+}
+main();

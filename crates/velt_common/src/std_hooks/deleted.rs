@@ -39,6 +39,12 @@ pub const DELETED: &[&str] = &[
     // std/lang/string/append.velt).
     "velt_rt_str_append",
     "velt_rt_str_concat",
+    // #2196 track K S3b: a boolean's text (two static literals lowering writes) and a string's own
+    // copy (std/lang/string/text_parts.velt `owned`), which only std called.
+    "velt_rt_str_from_bool",
+    "velt_rt_str_own",
+    // #2196 track K S3b: `Array<string>.join` (std/lang/string/join.velt), which only std called.
+    "velt_rt_str_join",
     // #2196: a string's `==` and its hash as a key (the `str_equals` and `str_hash` hooks,
     // std/lang/hooks/str_key.velt).
     "velt_rt_str_eq",

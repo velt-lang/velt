@@ -716,7 +716,7 @@ mod tests {
             "a runtime function `velt_std_sqlite_open`"
         );
         for inside in [
-            "velt_rt_str_join",
+            "velt_rt_strbuf_new",
             "velt_rt_timer_new",
             "velt_rt_json_parse",
             "velt_rt_alloc",
