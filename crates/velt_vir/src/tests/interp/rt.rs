@@ -182,8 +182,8 @@ impl Interp<'_> {
                 }
                 self.write_bytes(a[0], &[0; 24]);
             }
-            "velt_rt_str_cmp" => {
-                // Code-unit order, as the runtime's (#377 phase 2b).
+            "velt_test_str_cmp" => {
+                // Code-unit order, as std's `strCompare` (#377 phase 2b).
                 let (x, y) = (self.str_text(a[0]), self.str_text(a[1]));
                 return Ok(x.encode_utf16().cmp(y.encode_utf16()) as i32 as u32 as u64);
             }
@@ -225,9 +225,8 @@ impl Interp<'_> {
                 self.write_bytes(at, b"1\0");
                 return Ok(at);
             }
-            "velt_rt_uncaught_report" => {}
-            "velt_rt_set_throw_loc" => self.throw_loc = a[0],
-            "velt_rt_throw_loc" => return Ok(self.throw_loc),
+            "velt_test_set_thrown_at" => self.throw_loc = a[0],
+            "velt_test_thrown_at" => return Ok(self.throw_loc),
             "velt_rt_alloc" => {
                 assert!(
                     a[1].is_power_of_two() && a[1] <= 8,

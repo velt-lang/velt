@@ -161,7 +161,7 @@ non-ASCII static string for a literal and remembers its positions for good.
 | `==`, hash | bytes | bytes (canonical WTF-8) |
 | `+`, template literals | unit counts add | plus a join check when both parts have lone surrogates |
 
-**The ordering rule** (`crates/velt_rt/src/str/order.rs` `cmp_utf16`). Byte order is code-point
+**The ordering rule** (std/lang/hooks/str_order.velt `strCompare`). Byte order is code-point
 order, which differs from code-unit order between U+E000–U+FFFF and supplementary characters, and
 between lone surrogates and supplementary characters (`"\uDC00" > "\u{10000}"` is `true` in
 Node). With `memcmp` as the fast path:
@@ -174,9 +174,9 @@ Node). With `memcmp` as the fast path:
    a lone high surrogate), compare the pair's low surrogate with the other side's next first
    unit, or with the end of the string. In canonical form one extra comparison suffices.
 
-The rule is checked against a `Vec<u16>` reference model of the string operations
-(`crates/velt_rt/tests/abi/utf16_model.rs`); the VIR interpreter's string comparison uses the same
-rule.
+The rule is checked against a model that compares the strings' code units one by one, on random
+strings of every alphabet (std/lang/hooks/str_order.test.velt); the VIR interpreter's string
+comparison orders by code units too.
 
 ### Boundaries
 
