@@ -1,0 +1,141 @@
+// check: only with VELT_THREADS=1
+// check: also with VELT_THREADS=1 VELT_RESCUE=1
+// check: also with VELT_THREADS=2 VELT_RESCUE=0
+// check: also with VELT_THREADS=4 VELT_RESCUE=0
+// check: also with VELT_THREADS=8 VELT_RESCUE=0
+// Node timers run between rounds of yields, never between two yielders of one round (issue
+// #4459): Node runs the `setImmediate` callbacks queued before its check phase began, then the
+// timers due, then the next round. Each phase spawns yielders on worker 0, one of them spinning
+// 8 ms per step, and a timer comes due during a round: its callback runs after that round or the
+// one before it (a busy machine may end a round later than its spin), at a round's boundary.
+// - `setTimeout` beside three yielders: granted on another thread with several workers (the
+//   order's waiter) or by the monitor, its task's wake waits for the round's look;
+// - a pinned task's `sleep`;
+// - two timers, 0 and 14 ms: the second still runs after the round it came due in (a fair pass
+//   of the second queue, whose wait no look ended, once ran a round ahead of it);
+// - one 14 ms timer.
+// All tasks stay on worker 0 (task_yield_after_due_timer.velt says why).
+// Node twin: task_timer_between_yield_rounds.mjs.
+function spin(ms: number): void {
+  const end = performance.now() + ms;
+  while (performance.now() < end) {}
+}
+
+let log: string[] = [];
+
+async function yielder(name: string, n: number, spinMs: number): Promise<void> {
+  for (let i = 0; i < n; i++) {
+    await yieldNow();
+    log.push(`${name}${i}`);
+    if (spinMs > 0) {
+      spin(spinMs);
+    }
+  }
+}
+
+async function sleeper(): Promise<void> {
+  await sleep(12);
+  log.push("S");
+}
+
+/**
+ * Whether timer `name` ran once, after `size` steps times a whole number of rounds (at a round's
+ * boundary), and after `latest` rounds at most.
+ */
+function between(name: string, size: number, latest: number): boolean {
+  let steps = 0;
+  let at = -1;
+  for (const s of log) {
+    if (s === name) {
+      if (at >= 0) {
+        return false;
+      }
+      at = steps;
+    } else if (!s.startsWith("T") && s !== "S") {
+      steps++;
+    }
+  }
+  return at >= 0 && at % size === 0 && at <= latest * size;
+}
+
+async function phases(): Promise<void> {
+  const runs = 3;
+  let one = 0;
+  let slept = 0;
+  let two = 0;
+  let alone = 0;
+  for (let r = 0; r < runs; r++) {
+    // timing: the timer is due 12 ms on, `a` spins 8 ms per round: due during round 1 at the
+    // earliest, so it runs after round 0 or 1 (round 1 ends 16 ms on at the earliest).
+    log = [];
+    await yieldNow();
+    setTimeout(() => {
+      log.push("T");
+    }, 12);
+    const a1 = spawn(yielder("a", 4, 8), { worker: 0 });
+    const b1 = spawn(yielder("b", 4, 0), { worker: 0 });
+    const c1 = spawn(yielder("c", 4, 0), { worker: 0 });
+    await a1;
+    await b1;
+    await c1;
+    await sleep(20);
+    if (between("T", 3, 2)) {
+      one++;
+    }
+    log = [];
+    await yieldNow();
+    const s = spawn(sleeper(), { worker: 0 });
+    const a2 = spawn(yielder("a", 4, 8), { worker: 0 });
+    const b2 = spawn(yielder("b", 4, 0), { worker: 0 });
+    const c2 = spawn(yielder("c", 4, 0), { worker: 0 });
+    await a2;
+    await b2;
+    await c2;
+    await s;
+    if (between("S", 3, 2)) {
+      slept++;
+    }
+    // timing: `T14` is due 14 ms on, after a 3 ms spin and rounds of 8 ms: by the end of round 1
+    // (19 ms on at the earliest).
+    log = [];
+    await yieldNow();
+    setTimeout(() => {
+      log.push("T0");
+    }, 0);
+    setTimeout(() => {
+      log.push("T14");
+    }, 14);
+    const g3 = spawn(yielder("g", 4, 0), { worker: 0 });
+    const p3 = spawn(yielder("p", 4, 8), { worker: 0 });
+    spin(3);
+    await g3;
+    await p3;
+    await sleep(10);
+    if (log[0] === "T0" && between("T14", 2, 2)) {
+      two++;
+    }
+    log = [];
+    await yieldNow();
+    setTimeout(() => {
+      log.push("T14");
+    }, 14);
+    const g4 = spawn(yielder("g", 4, 0), { worker: 0 });
+    const p4 = spawn(yielder("p", 4, 8), { worker: 0 });
+    spin(3);
+    await g4;
+    await p4;
+    await sleep(10);
+    if (between("T14", 2, 2)) {
+      alone++;
+    }
+  }
+  console.log(`setTimeout between rounds: ${one} of ${runs}`);
+  console.log(`sleep between rounds: ${slept} of ${runs}`);
+  console.log(`two timers between rounds: ${two} of ${runs}`);
+  console.log(`one timer between rounds: ${alone} of ${runs}`);
+}
+
+/** The phases, pinned to worker 0. */
+async function main(): Promise<void> {
+  await spawn(phases(), { worker: 0 });
+}

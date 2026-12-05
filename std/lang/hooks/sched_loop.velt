@@ -238,7 +238,13 @@ function fromInbox(e: usize): usize {
   return q.pop(e, 0);
 }
 
-/** `turn` with other threads at the executor (`mode`: its `E_MODE`). */
+/**
+ * `turn` with other threads at the executor (`mode`: its `E_MODE`). While a round of yields is
+ * marked, the inbox waits for the round's look (sched_tick.velt `ioTick` takes it), unless nothing
+ * else is queued: a Node timer's turn granted on another thread (the order's waiter, the monitor)
+ * wakes its task through the inbox, and it runs after the round, not between two of its yields
+ * (sched_yield_round.velt).
+ */
 @noInline
 function turnShared(e: usize, mode: u32): void {
   // Worker 0 asked to leave the shared mode the rescue gave it (sched_relax.velt), or an exit due
@@ -267,10 +273,15 @@ function turnShared(e: usize, mode: u32): void {
     }
     q.lock(e, mode);
   }
-  if (m.load(e + t.E_INBOX) !== 0) {
+  if (m.load(e + t.E_INBOX) !== 0 && !yr.marked(e)) {
     q.takeInbox(e);
   }
-  const k = q.pop(e, mode);
+  let k = q.pop(e, mode);
+  if (k === 0 && m.load(e + t.E_INBOX) !== 0) {
+    // A round held the inbox back, and nothing else is queued.
+    q.takeInbox(e);
+    k = q.pop(e, mode);
+  }
   let watched = false;
   if (k !== 0 && (mode & t.M_MONITOR) !== 0) {
     watched = before(e, k);

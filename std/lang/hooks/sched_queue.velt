@@ -220,6 +220,8 @@ export function popIo(e: usize): usize {
     m.st(e + t.E_IHEAD, next);
     if (next === 0) {
       m.st(e + t.E_ITAIL, 0);
+      // The input ran out: the second queue runs next, and the fair pass's wait (`tick`) ends.
+      m.st(e + t.E_FAIR_DUE, 0);
     }
     m.st(e + t.E_ILEN, m.ld(e + t.E_ILEN) - 1);
   }
