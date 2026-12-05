@@ -17,9 +17,14 @@ const IO_BLOCK: usize = 256;
 describe("a round of yields (#4459)", () => {
   it("starts with the first task that yields while the worker is armed", () => {
     const e = m.zeroed(t.E_SIZE);
+    const iob = m.zeroed(IO_BLOCK);
     const a = m.zeroed(TASK);
     const b = m.zeroed(TASK);
+    const c = m.zeroed(TASK);
     try {
+      m.st(e + t.E_IO, iob);
+      // Another task queued: the yields are not alone in their round.
+      m.st(e + t.E_HEAD, c);
       // Not armed: no round.
       yr.yielded(e, a);
       expect(m.ld(e + t.E_YROUND)).toBe(0);
@@ -43,6 +48,43 @@ describe("a round of yields (#4459)", () => {
     } finally {
       m.st(e + t.E_TIMERS, 0);
       m.release(e, t.E_SIZE);
+      m.release(iob, IO_BLOCK);
+      m.release(a, TASK);
+      m.release(b, TASK);
+      m.release(c, TASK);
+    }
+  });
+
+  it("marks a lone yield's round when its look would find something", () => {
+    const e = m.zeroed(t.E_SIZE);
+    const iob = m.zeroed(IO_BLOCK);
+    const a = m.zeroed(TASK);
+    const b = m.zeroed(TASK);
+    try {
+      m.st(e + t.E_IO, iob);
+      m.st(e + t.E_TICK, 9);
+      // Nothing else queued, a write due: the look after this poll sends it.
+      m.st(iob + io.IO_DUE, 1);
+      m.st(e + t.E_YROUND, t.YROUND_ARMED);
+      yr.yielded(e, a);
+      expect(m.ld(e + t.E_YROUND)).toBe(a);
+      m.st(iob + io.IO_DUE, 0);
+      // A task woken from another thread waits in the inbox for the look.
+      m.st(e + t.E_TICK, 9);
+      m.st(e + t.E_YROUND, t.YROUND_ARMED);
+      m.st(e + t.E_INBOX, b);
+      yr.yielded(e, a);
+      expect(m.ld(e + t.E_YROUND)).toBe(a);
+      expect(m.ld(e + t.E_TICK)).toBe(1);
+      m.st(e + t.E_INBOX, 0);
+      // A task waiting to run again (`E_AGAIN`): not alone in the round, marked.
+      m.st(e + t.E_YROUND, t.YROUND_ARMED);
+      m.st(e + t.E_AGAIN, b);
+      yr.yielded(e, a);
+      expect(m.ld(e + t.E_YROUND)).toBe(a);
+    } finally {
+      m.release(e, t.E_SIZE);
+      m.release(iob, IO_BLOCK);
       m.release(a, TASK);
       m.release(b, TASK);
     }

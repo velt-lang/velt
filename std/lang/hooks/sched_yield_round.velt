@@ -12,7 +12,9 @@
 // countdown of sched_loop.velt `ioCountdown` stays at 1 and asks `lookNow` after each poll, its
 // count kept aside), and the timers' wakes, input, run before it. A round of several yielders
 // gets one look, after its last poll; a lone yielder one after each of its polls, as Node's loop
-// turns once per round. A task another thread wakes during a round (a Node timer's turn granted on
+// turns once per round. A yield with nothing else queued is the whole round: its yield's end makes
+// the look's tests, and a look that would find nothing leaves the round unmarked (sched_park.velt
+// `loneRoundIdle`). A task another thread wakes during a round (a Node timer's turn granted on
 // the order's waiter or by the monitor) waits in the inbox for that look (sched_loop.velt
 // `turnShared`), as the timers the look fires; a lazy worker 0 that takes on the shared mode after
 // a poll still counts that poll toward the look (sched_loop.velt `adopted`). Every look arms the
@@ -26,6 +28,7 @@ import { inline } from "velt/lang/intrinsics";
 import * as io from "./sched_io";
 import * as m from "./sched_mem";
 import * as pk from "./sched_park";
+import * as q from "./sched_queue";
 import * as t from "./sched_task";
 import * as tw from "./sched_turn_work";
 
@@ -58,6 +61,11 @@ export function endedIn(e: usize, k: usize, was: u32): void {
  */
 @inline("always")
 function mark(e: usize, k: usize): void {
+  if (q.ownEmpty(e) && m.ld(e + t.E_AGAIN) === 0 && pk.loneRoundIdle(e)) {
+    // Nothing else queued: `k` alone is the round, and its look would find nothing
+    // (sched_park.velt).
+    return;
+  }
   m.st(e + t.E_YROUND, k);
   m.st(e + t.E_YTICK, m.ld(e + t.E_TICK));
   m.st(e + t.E_TICK, 1);

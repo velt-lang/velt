@@ -1,0 +1,14 @@
+// 200,000 awaited yields of `main` while a timer is pending, not due during the loop: each yield
+// is a round, whose look at the timers finds nothing to fire (sched_park.velt `roundIdle`).
+async function main() {
+  const id = setTimeout(() => {
+    console.log("late");
+  }, 600000);
+  let n = 0;
+  for (let i = 0; i < 200000; i++) {
+    await yieldNow();
+    n++;
+  }
+  clearTimeout(id);
+  console.log(n);
+}
