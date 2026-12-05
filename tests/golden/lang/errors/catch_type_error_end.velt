@@ -1,5 +1,6 @@
-// A `try` that always returns, whose `catch` takes a conversion's `TypeError` (#4446) and goes
-// on: the function's end is reached, so it must return there, as tsc requires (TS2366).
+// A `try` that always returns, whose `catch` takes a conversion's `TypeError` (#4446), or what a
+// call through `any` throws, and goes on: the function's end is reached, so it must return there,
+// as tsc requires (TS2366).
 function bad(): any {
   return {
     toString() {
@@ -21,4 +22,19 @@ function fromLoop(): f64 {
   }
 }
 
+const inc: any = (n: number) => n + 1;
+
+function fromAnyCall(): number {
+  try {
+    while (true) {
+      inc(1);
+      return 1;
+    }
+  } catch (e) {
+    const m = e.message;
+    console.log("caught", m);
+  }
+}
+
 console.log(fromLoop());
+console.log(fromAnyCall());
