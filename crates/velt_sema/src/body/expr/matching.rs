@@ -68,6 +68,19 @@ impl FnCx<'_, '_> {
             };
             return self.negated(e, !is_eq, span);
         }
+        // A `void` result (a field `{ k: log() }.k`, an element `[log()][0]`) is `undefined`
+        // at run time, as in JavaScript: `=== undefined` and `== null` hold, `=== null` doesn't.
+        if s.ty == self.cx.ty.unit {
+            let holds = !(strict && word == "null");
+            // So is an element past the end (`xs[5]`): the array and the index are evaluated,
+            // the element isn't read.
+            if let Some((stmts, cond, _)) = self.element_test(other) {
+                let c = self.expr(&cond, Some(self.cx.ty.bool_), Want::Move);
+                let e = self.constant_test(c, holds == is_eq, span);
+                return self.with_temps_value(stmts, e);
+            }
+            return self.constant_test(s, holds == is_eq, span);
+        }
         if self.never_nullish(s.ty) {
             if self.may_hold_nothing(s.ty) {
                 let b = self.cx.ty.bool_;
@@ -684,6 +697,12 @@ impl FnCx<'_, '_> {
         if let Some(ty) = joined {
             return (v, d, ty);
         }
+        let iterator = self.is_iterator_value(v.ty);
+        let (v, d) = self.iterator_join(v, d);
+        let payload = match iterator && v.ty != payload {
+            true => v.ty,
+            false => payload,
+        };
         // Each conversion is tried on a copy: a failed one may give back a changed value (a
         // literal no longer written as one), which then no longer converts to `exp` (#3370).
         let d = match self.try_coerce(d.clone(), payload) {

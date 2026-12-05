@@ -122,10 +122,38 @@ impl Interp<'_> {
         self.write_bytes(out + 16, &(bytes.len().max(1) as u64).to_le_bytes());
     }
 
+    /// A call of std's stdout hooks (std/lang/hooks/stdout.velt), which the interpreter does
+    /// itself instead of running std's writer (its buffers and OS calls): the writers print to
+    /// the interpreter's streams, the flushes have nothing to do. `None` for any other function.
+    pub(super) fn stdout_hook(&mut self, symbol: &str, args: &[super::V]) -> Option<super::V> {
+        let name = symbol.strip_prefix("_V3stdP4langP5hooksP6stdoutN")?;
+        let name = name.trim_start_matches(|c: char| c.is_ascii_digit());
+        match name {
+            "writeStr" => {
+                let s = self.str_text(args[1].s());
+                self.out(args[0].s(), &s);
+            }
+            "writeBool" => {
+                let v = if args[1].s() & 1 == 1 {
+                    "true"
+                } else {
+                    "false"
+                };
+                self.out(args[0].s(), v);
+            }
+            "writeByte" => self.out(args[0].s(), &((args[1].s() as u8) as char).to_string()),
+            "flushOutput" | "flushBounded" | "publishOutput" | "flushIdle" | "initOutput"
+            | "registerExitFlush" | "flushForExit" => {}
+            _ => return None,
+        }
+        Some(super::V::S(0))
+    }
+
     fn out(&mut self, stream: u64, s: &str) {
         match stream {
             1 => self.stdout.push_str(s),
-            2 => self.stderr.push_str(s),
+            // 3: `STDERR_NOW`, stderr past the writer.
+            2 | 3 => self.stderr.push_str(s),
             _ => panic!("interp: bad stream {stream}"),
         }
     }
@@ -137,13 +165,6 @@ impl Interp<'_> {
                 let mut b = self.str_bytes(a[0]);
                 b.extend(self.str_bytes(a[1]));
                 self.new_str(a[2], &b);
-            }
-            // Bytes `start..end` of a string (std's line breaking replaces a builder's tail); the
-            // piece's unit count (`a[3]`) is the runtime's to keep.
-            "velt_rt_str_byte_slice" => {
-                let b = self.str_bytes(a[0]);
-                let (start, end) = (a[1] as usize, (a[2] as usize).min(b.len()));
-                self.new_str(a[4], &b[start.min(end)..end]);
             }
             "velt_test_str_from_f64" => self.new_str(a[1], js_num(f64::from_bits(a[0])).as_bytes()),
             "velt_test_str_from_bool" => {
@@ -166,7 +187,8 @@ impl Interp<'_> {
                 let (x, y) = (self.str_text(a[0]), self.str_text(a[1]));
                 return Ok(x.encode_utf16().cmp(y.encode_utf16()) as i32 as u32 as u64);
             }
-            "velt_rt_write_str" => {
+            // The writers of hand-built programs (builder.rs `stream_writers`).
+            "velt_test_write_str" => {
                 let s = self.str_text(a[1]);
                 self.out(a[0], &s);
             }
@@ -178,10 +200,9 @@ impl Interp<'_> {
                 let n = inspect_num(f64::from_bits(a[1]));
                 self.out(a[0], &format!("{n}{}", a[2] as u8 as char))
             }
-            "velt_rt_write_bool" => self.out(a[0], if a[1] & 1 == 1 { "true" } else { "false" }),
-            "velt_rt_write_byte" => self.out(a[0], &((a[1] as u8) as char).to_string()),
-            "velt_rt_flush" => {}
-            "velt_rt_panic" => {
+            "velt_test_write_bool" => self.out(a[0], if a[1] & 1 == 1 { "true" } else { "false" }),
+            "velt_test_write_byte" => self.out(a[0], &((a[1] as u8) as char).to_string()),
+            "velt_test_panic" => {
                 let msg = self.str_text(a[0]);
                 self.stderr.push_str(&format!("panic: {msg}\n"));
                 return Err(101);
@@ -204,9 +225,8 @@ impl Interp<'_> {
                 self.write_bytes(at, b"1\0");
                 return Ok(at);
             }
-            "velt_rt_uncaught_report" => {}
-            "velt_rt_set_throw_loc" => self.throw_loc = a[0],
-            "velt_rt_throw_loc" => return Ok(self.throw_loc),
+            "velt_test_set_thrown_at" => self.throw_loc = a[0],
+            "velt_test_thrown_at" => return Ok(self.throw_loc),
             "velt_rt_alloc" => {
                 assert!(
                     a[1].is_power_of_two() && a[1] <= 8,

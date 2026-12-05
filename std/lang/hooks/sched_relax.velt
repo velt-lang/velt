@@ -42,6 +42,8 @@ import * as st from "./sched_stats";
 import * as tq from "./sched_take";
 import * as t from "./sched_task";
 import * as wk from "./sched_wake";
+import * as ta from "./sched_turn_ack";
+import * as tt from "./sched_turn_transit";
 
 /**
  * Ticks the spares stay idle, worker 0 not stalled in a poll, before the monitor takes the rescue
@@ -309,23 +311,27 @@ function keeps(e: usize): bool {
  * Retired spare `e` hands what reached it (its inbox, offers, queue) to worker 0 (`g`), their home
  * from now on, in the order they came.
  */
-function handOn(e: usize, g: usize): void {
+export function handOn(e: usize, g: usize): void {
+  // The turn's work (sched_turn_ack.velt).
+  const moving = ta.leaving();
   const mode = m.ld32(e + t.E_MODE);
   q.lock(e, mode);
   let k = tq.takeAll(e);
   q.unlock(e, mode);
   k = q.reverse(k);
-  k = chain(q.reverse(m.takeStack(e + t.E_OFFER)), k);
-  k = chain(q.reverse(m.takeStack(e + t.E_INBOX)), k);
+  k = chain(q.reverse(tt.takeAway(e, t.E_OFFER)), k);
+  k = chain(q.reverse(tt.takeAway(e, t.E_INBOX)), k);
   if (k === 0) {
     return;
   }
   while (k !== 0) {
     const next = m.ld(k + t.T_NEXT);
     m.st(k + t.T_HOME, g);
+    ta.carried(moving, k, g);
     m.pushStack(g + t.E_INBOX, k, t.T_NEXT);
     k = next;
   }
+  ta.landed(moving);
   wk.unpark(g);
 }
 

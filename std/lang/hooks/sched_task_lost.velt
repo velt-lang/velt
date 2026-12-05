@@ -187,7 +187,7 @@ function parksHeld(k: usize): bool {
 @inline("always")
 function counts(k: usize): bool {
   const l = m.ld(k + t.T_LISTED);
-  if (l === 0 || l !== m.ld(k + t.T_LOCALS)) {
+  if (l !== m.ld(k + t.T_LOCALS) || (l === 0 && !t.has(k, t.AWAITS_AWAY))) {
     return false;
   }
   // The slot's word before the count: the handle's drop gives its reference back before it
@@ -408,4 +408,19 @@ export function stillLost(k: usize): bool {
     m.load(k + t.T_WOKEN) === 0 &&
     m.ld32(k + t.T_WORD) === 0
   );
+}
+
+/**
+ * The last poll of task `k` (flag `CANCEL`), with the module lock held when it is touched: its
+ * root is dropped if it is still parked for ever (`stillLost`). Otherwise its park's verdict
+ * went stale meanwhile, and it is polled as any other (false; sched_run.velt `runOther`).
+ */
+@noInline
+export function lastPoll(k: usize): bool {
+  if (stillLost(k)) {
+    cancel(k);
+    return true;
+  }
+  t.flags(k, 0, t.CANCEL);
+  return false;
 }

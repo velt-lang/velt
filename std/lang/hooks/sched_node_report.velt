@@ -4,7 +4,7 @@
 // callback threw. A spawned task's result whose handle a poll drops waits there too
 // (sched_join.velt `keepDrop`).
 
-import { inline, noInline, stateDrop } from "velt/lang/intrinsics";
+import { inline, noInline, stateDrop, stdUsed } from "velt/lang/intrinsics";
 import * as jn from "./sched_join";
 import * as m from "./sched_mem";
 import * as nd from "./sched_node";
@@ -12,6 +12,8 @@ import * as aw from "./sched_node_await";
 import * as loc from "./sched_node_loc";
 import * as t from "./sched_task";
 import * as al from "./sched_share_alias";
+import * as sw from "./sched_share_watch";
+import * as hr from "./sched_node_handed";
 import * as tr from "./sched_node_transfer";
 
 /**
@@ -20,6 +22,21 @@ import * as tr from "./sched_node_transfer";
  * debug runtime's counters on, the exit gives that reference back (sched_exit.velt `giveBack`).
  */
 export const REPORTING = new ThreadLocal<u64>(0);
+/**
+ * While a handled node's result glue runs on this thread (`dropNow`): the glue's `schedQuiet`
+ * answers yes, and a rejection is dropped without its report. A node gets `HANDLED` without the
+ * quiet glue when its owner dropped it while awaiting it (sched_node_drop.velt `dropStarted`,
+ * #4247). Saved and restored around the call, so a drop inside the glue keeps its own answer.
+ */
+export const QUIET = new ThreadLocal<bool>(false);
+
+/**
+ * The lowered hook `schedQuiet`: asked by an unclaimed rejection's
+ * glue before it reports, whether to drop it quietly instead (`QUIET`).
+ */
+export function schedQuiet(): bool {
+  return QUIET.get();
+}
 
 /**
  * Drops node `n`'s result, which nobody claims. A promise that can reject is reported (by its
@@ -46,7 +63,23 @@ export function dropResult(n: usize): void {
     dropNow(n, thrown);
     return;
   }
-  if ((fl & (WATCHED | tr.HANDED_OVER)) === WATCHED) {
+  if (hr.leftListed(n)) {
+    // Decided at the turn's end (sched_node_handed.velt), which drops or reports it.
+    return;
+  }
+  if (
+    stdUsed("handedRejections") &&
+    rejecting &&
+    (m.load32(n + nd.N_FLAGS) & (tr.HANDED_OVER | al.ALIASED)) === (tr.HANDED_OVER | al.ALIASED) &&
+    (m.ld32(n + nd.N_HEAD + 16) & 0xff) !== 0
+  ) {
+    // A proxy's share (sched_share_hand.velt) its holder dropped: a copy of the promise may still
+    // be claimed on another task in this turn, so the turn's end decides (sched_node_handed.velt).
+    m.or32(n + nd.N_FLAGS, nd.DETACHED);
+    hr.list(n);
+    return;
+  }
+  if ((m.load32(n + nd.N_FLAGS) & (WATCHED | tr.HANDED_OVER)) === WATCHED) {
     // Watched since it finished, by its owner on its own task: already on the list, which drops
     // it as its owner's gone (and reports it unless someone handled it). A node handed over
     // since is the receiver's to drop and report, as any handed-over promise (`unclaimed`).
@@ -60,14 +93,24 @@ export function dropResult(n: usize): void {
     m.st(task + t.T_UNHANDLED, n);
     return;
   }
+  if (!hr.mayDrop(n)) {
+    return;
+  }
   dropNow(n, 0);
 }
 
 /** `dropResult` off the workers: a watched node is left to its task's list, as on a worker. */
 @noInline
 function offWorker(n: usize): void {
+  if (hr.leftListed(n)) {
+    // Decided at the turn's end (sched_node_handed.velt), which drops or reports it.
+    return;
+  }
   if ((m.load32(n + nd.N_FLAGS) & (WATCHED | tr.HANDED_OVER)) === WATCHED) {
     m.or32(n + nd.N_FLAGS, nd.DETACHED);
+    return;
+  }
+  if (!hr.mayDrop(n)) {
     return;
   }
   dropNow(n, 0);
@@ -89,11 +132,19 @@ export const WATCHED: u32 = 32768;
  */
 export function watch(n: usize, task: usize): void {
   const fl = m.load32(n + nd.N_FLAGS);
-  if ((fl & (nd.REJECTING | tr.HANDED_OVER | nd.PANICKED | HANDLED)) !== nd.REJECTING) {
+  if ((fl & (nd.REJECTING | nd.PANICKED | HANDLED)) !== nd.REJECTING) {
     return;
   }
   if ((m.ld32(n + nd.N_HEAD + 16) & 0xff) === 0) {
     // Fulfilled: the tag byte of its `Result` is 0.
+    return;
+  }
+  if ((fl & tr.HANDED_OVER) !== 0) {
+    // Its owner is on another task, which may claim it later in this turn: decided at the turn's
+    // end (sched_node_handed.velt).
+    if (stdUsed("handedRejections")) {
+      hr.list(n);
+    }
     return;
   }
   m.or32(n + nd.N_FLAGS, WATCHED);
@@ -127,13 +178,16 @@ function dropNow(n: usize, thrown: usize): void {
     // An error in it is reported where it was thrown (`thrown`, above 1, for an error a callback
     // threw: `dropResult`); this thread's own location stays.
     const fl = m.load32(n + nd.N_FLAGS);
-    const moved = (fl & loc.LOC) !== 0 || thrown > 1;
+    const moved = (fl & (loc.LOC | loc.NOLOC)) !== 0 || thrown > 1;
     const own = moved ? loc.current() : 0;
     loc.claim(fl, n + nd.N_POLL);
     if (thrown > 1) {
       loc.restore(thrown);
     }
     const rejecting = (fl & nd.REJECTING) !== 0;
+    if (rejecting && (fl & HANDLED) !== 0) {
+      return dropQuiet(n, rdrop, moved ? own : 0, moved);
+    }
     if (rejecting) {
       REPORTING.set(n as u64);
     }
@@ -147,6 +201,27 @@ function dropNow(n: usize, thrown: usize): void {
     if (moved) {
       loc.restore(own);
     }
+  }
+}
+
+/**
+ * `dropNow` of handled node `n`'s rejection: its glue `rdrop` asked to drop it quietly. A panic
+ * in the glue (an error's `[Symbol.dispose]()`) can't leave `QUIET` set: a result is dropped
+ * outside any catching poll (a task's run, a checkpoint, a combinator's step), where a panic ends
+ * the process, and a synchronous dispose can't call `catchPanic`. A catch around result drops
+ * would have to restore it, as `drop_queue.velt` `dropRecover` restores the drop state.
+ */
+@noInline
+function dropQuiet(n: usize, rdrop: usize, own: usize, moved: bool): void {
+  const was = QUIET.get();
+  QUIET.set(true);
+  // SAFETY: the slot holds the finished result, `rdrop` its drop glue.
+  unsafe {
+    stateDrop(rdrop, n + nd.N_HEAD + 16);
+  }
+  QUIET.set(was);
+  if (moved) {
+    loc.restore(own);
   }
 }
 
@@ -174,6 +249,9 @@ export function report(task: usize): void {
       m.st(at, 0);
       if ((rev & jn.KEPT) !== 0) {
         jn.dropKept(rev & ~jn.KEPT);
+      } else if ((m.load32(rev + nd.N_FLAGS) & sw.HUB_WATCHED) !== 0) {
+        sw.checked(rev);
+        nd.release(rev);
       } else {
         const watched = (m.and32(rev + nd.N_FLAGS, ~WATCHED) & WATCHED) !== 0;
         if (!watched || unclaimed(rev)) {
@@ -186,6 +264,27 @@ export function report(task: usize): void {
       rev = next;
     }
   }
+}
+
+/**
+ * Reports listed handed-over node `n`'s rejection nobody claimed by the turn's end, or drops a
+ * claimed one's quietly (sched_node_handed.velt).
+ */
+export function reportHanded(n: usize): void {
+  dropNow(n, 0);
+}
+
+/**
+ * Reports watched shared node `n`'s rejection, which no holder claimed by its task's checkpoint
+ * (sched_share_watch.velt `checked`). The slot's bytes are the hub's copy, dropped only by a
+ * report, which ends the process: a converted promise whose promise someone handled (its drop
+ * would be the quiet one) has nothing to report, and the hub keeps its result.
+ */
+export function reportShared(n: usize): void {
+  if (al.handledElsewhere(n)) {
+    return;
+  }
+  dropNow(n, 0);
 }
 
 /** Where entry `n` of a task's list of rejections (`report`) links to the next. */

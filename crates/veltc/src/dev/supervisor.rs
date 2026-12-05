@@ -27,8 +27,8 @@ use crate::cli::{DevArgs, DevMode, Emit};
 use crate::commands::{build_options, failure_code, report};
 use crate::driver::{self, Artifact, BuildError, OutputPaths, Session};
 
-use velt_rt_host::dev::handover::reload::{request_reload, Reloaded};
-use velt_rt_host::dev::handover::Stream;
+use crate::dev::handover::reload::{request_reload, Reloaded};
+use crate::dev::handover::Stream;
 
 use super::child::{Launch, Running};
 use super::host::QUIET_ENV;
@@ -133,7 +133,7 @@ impl Supervisor {
         let (tx, reports) = std::sync::mpsc::channel();
         let dev_socket = Handover::start(tx)?;
         let env = vec![(
-            velt_rt_host::dev::SOCKET_ENV.into(),
+            crate::dev::SOCKET_ENV.into(),
             dev_socket.name().to_os_string(),
         )];
         interrupt::install();
@@ -201,23 +201,25 @@ impl Supervisor {
                 self.watcher
                     .set(files.into_iter().chain(manifest), &snapshot);
                 let verb = if first { "started" } else { "reloaded" };
-                eprintln!("velt dev: {verb} in {ms} ms");
+                crate::style::line(format_args!("velt dev: {verb} in {ms} ms"));
             }
             Outcome::Swapped(functions, files) => {
                 self.watcher
                     .set(files.into_iter().chain(manifest), &snapshot);
                 let plural = if functions == 1 { "" } else { "s" };
-                eprintln!("velt dev: hot-swapped {functions} function{plural} in {ms} ms");
+                crate::style::line(format_args!(
+                    "velt dev: hot-swapped {functions} function{plural} in {ms} ms"
+                ));
             }
             Outcome::Restarted(reason, files) => {
                 self.watcher
                     .set(files.into_iter().chain(manifest), &snapshot);
-                eprintln!("velt dev: restarted ({reason}) in {ms} ms");
+                crate::style::line(format_args!("velt dev: restarted ({reason}) in {ms} ms"));
             }
             Outcome::Recovered(what, files) => {
                 self.watcher
                     .set(files.into_iter().chain(manifest), &snapshot);
-                eprintln!("velt dev: {what}; restarted it in {ms} ms");
+                crate::style::line(format_args!("velt dev: {what}; restarted it in {ms} ms"));
             }
             Outcome::Failed(files) => {
                 self.watcher
@@ -227,7 +229,9 @@ impl Supervisor {
                 } else {
                     ""
                 };
-                eprintln!("velt dev: build failed{still}; waiting for changes");
+                crate::style::line(format_args!(
+                    "velt dev: build failed{still}; waiting for changes"
+                ));
             }
         }
     }
@@ -284,7 +288,7 @@ impl Supervisor {
                 match self.rebuild_jit(spare) {
                     Outcome::Replaced(files) => Outcome::Recovered(what, files),
                     other => {
-                        eprintln!("velt dev: {what}");
+                        crate::style::line(format_args!("velt dev: {what}"));
                         other
                     }
                 }
@@ -351,7 +355,7 @@ impl Supervisor {
                 Ok(built) if built.ok => {
                     self.stop_running();
                     // A host that cannot receive `go` has died; its exit is reported later.
-                    let _ = velt_rt_host::dev::handover::reply_go(&built.stream);
+                    let _ = crate::dev::handover::reply_go(&built.stream);
                     self.running = Some(candidate);
                     self.started = Some(Instant::now());
                     self.channel = Some(built.stream);
@@ -370,9 +374,9 @@ impl Supervisor {
                         if quiet {
                             return self.rebuild_jit(None);
                         }
-                        eprintln!(
+                        crate::style::line(format_args!(
                             "velt dev: the new version exited with code {code} before it was ready"
-                        );
+                        ));
                         return Outcome::Failed(vec![]);
                     }
                 }
@@ -488,7 +492,9 @@ impl Supervisor {
                 }
                 let ran = self.started.take().map(|t| t.elapsed());
                 if code != PANIC_EXIT {
-                    eprintln!("velt dev: program exited with code {code}; waiting for changes");
+                    crate::style::line(format_args!(
+                        "velt dev: program exited with code {code}; waiting for changes"
+                    ));
                     continue;
                 }
                 let (quick, delay) = after_panic(ran, self.quick_panics);
@@ -496,11 +502,11 @@ impl Supervisor {
                 if delay.is_zero() {
                     return Wake::Ended(code);
                 }
-                eprintln!(
+                crate::style::line(format_args!(
                     "velt dev: program exited with code {code} {} ms after it started; restarting in {} s (or on a change)",
                     ran.unwrap_or_default().as_millis(),
                     delay.as_secs()
-                );
+                ));
                 restart = Some((Instant::now() + delay, code));
             }
         }

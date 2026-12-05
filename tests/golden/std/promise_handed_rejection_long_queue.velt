@@ -1,0 +1,40 @@
+// check: only with VELT_THREADS=1
+// (One worker: a claim in the same turn on another worker is sometimes reported, #4293.)
+// A moved promise whose claimer is spawned behind 200 ready tasks, twenty times (#4147 review):
+// the claim is in the rejection's turn, as in Node, however long the queue, so nothing is
+// reported. The turn ends only when its work has run (sched_turn_work.velt).
+class Boom extends Error {}
+
+async function rejectsSoon(): Promise<number> throws Boom {
+  await Promise.resolve(0);
+  throw new Boom("soon");
+}
+
+async function work(): Promise<void> {
+  await Promise.resolve(0);
+  await Promise.resolve(0);
+}
+
+let caught = 0;
+
+async function claim(q: Promise<number>): Promise<void> {
+  try {
+    await q;
+  } catch (e) {
+    caught += 1;
+  }
+}
+
+async function main(): Promise<void> {
+  for (let r = 0; r < 20; r++) {
+    const p = rejectsSoon();
+    for (let i = 0; i < 200; i++) {
+      void spawn(work());
+    }
+    const c = spawn(claim(p));
+    await c;
+  }
+  console.log("done", caught);
+}
+
+await main();

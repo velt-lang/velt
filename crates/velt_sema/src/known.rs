@@ -9,6 +9,8 @@ use crate::ctx::{Ctx, Item};
 use crate::defs::DefInfo;
 use crate::hir::{self, AdtKind, DefId, IntTy, TyId, TyKind};
 use crate::type_reach::Look;
+use velt_common::std_hooks::Hook;
+use velt_common::Span;
 
 /// The method of the prelude's `Comparable<T>`; `a < b` on a bounded `T` calls it.
 pub(crate) const COMPARE_TO: &str = "compareTo";
@@ -113,6 +115,33 @@ impl Ctx<'_> {
         }
     }
 
+    /// The function of table row `hook` (velt_common `std_hooks`) a call sema writes calls, its
+    /// module demanded where the check can load: `None` where it cannot be had. A check with a
+    /// loader that lacks it reports an internal error (#2197: a hook the compiler calls is always
+    /// there); only a check without one (the editor's, `velt check --perf`) does without it, and
+    /// the caller then leaves the construct as it was written.
+    pub(crate) fn hook_fn(&mut self, hook: &'static Hook, span: Span) -> Option<DefId> {
+        let qualified = hook.qualified();
+        if self.loads.is_some() && self.std_def(&qualified).is_none() {
+            self.demand_std(&hook.module());
+        }
+        match self.std_def(&qualified) {
+            Some(Item::Def(d)) if self.try_fn(d).is_some() => Some(d),
+            _ => {
+                // A refused demand throws this check away: the next has the module up front.
+                if self.loads.is_some() && !self.load_refused() {
+                    let msg = format!(
+                        "ICE: std's `{}` ({}) is not loaded, which the compiler calls",
+                        hook.item,
+                        hook.module()
+                    );
+                    self.error(velt_common::Diagnostic::error(msg, span));
+                }
+                None
+            }
+        }
+    }
+
     /// Does the private field `private_to`/`name` hold data that JSON may skip? Only the
     /// prelude `Error`'s `#name` (behind `e.name`) and `#stack` (behind `e.stack`): they are no
     /// runtime handles, so error classes keep their JSON form (written without them, as Node
@@ -137,8 +166,9 @@ impl Ctx<'_> {
         }
     }
 
-    /// Is `t` the prelude's `IteratorResult<T>`, `{ value: T; done: false } | { done: true }`
-    /// (or an object union of that shape)? Its `value` can be read without narrowing
+    /// Is `t` an iterator result whose finished member has no `value`, `{ value: T; done: false }
+    /// | { done: true }` (an object union of that shape; the prelude's `IteratorResult<T>` has
+    /// the `value` in both)? Its `value` can be read without narrowing
     /// (`body/expr/discriminated.rs`).
     pub fn is_iterator_result(&mut self, t: TyId) -> bool {
         let Some(ms) = self.union_members(t) else {

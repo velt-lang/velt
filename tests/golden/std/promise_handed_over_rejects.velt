@@ -1,0 +1,50 @@
+// check: no leaks
+// check: also with VELT_THREADS=1
+// A started promise handed to another task before its first sleep ends, which rejects later and
+// is caught there, while the task it belongs to waits for good (#4148 review): the promise's
+// reference to its task goes on the other task's poll, and with one worker that release wakes
+// the task (sched_node_lost.velt `taskRefAway`), so its park looks again and finds it parked for
+// ever. Before, with one worker, the task was never looked at again and stayed.
+class Boom extends Error {}
+
+function never(): Promise<number> {
+  return new Promise<number>((_res) => {});
+}
+
+async function later(): Promise<number> throws Boom {
+  await sleep(2);
+  throw new Boom("x");
+}
+
+async function one(p: Promise<number>): Promise<number> {
+  return await p;
+}
+
+let caught = 0;
+
+async function catches(p: Promise<number>): Promise<void> {
+  try {
+    await p;
+  } catch (e) {
+    caught += 1;
+  }
+}
+
+async function task(i: number): Promise<number> {
+  const p = one(later());
+  void spawn(catches(p));
+  return await never();
+}
+
+async function main(): Promise<void> {
+  for (let i = 0; i < 10; i++) {
+    void spawn(task(i));
+  }
+  for (let k = 0; k < 200 && caught < 10; k++) {
+    await sleep(1);
+  }
+  console.log("caught", caught);
+}
+
+await main();
+// timing: the promises reject after a sleep, and main waits until every task caught its one.

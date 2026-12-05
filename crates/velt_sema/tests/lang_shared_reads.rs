@@ -5,7 +5,7 @@
 mod common;
 
 use common::hir_walk::{calls, func};
-use common::programs::{err_src, ok_src};
+use common::programs::{err_src, load_src, ok_src};
 use velt_sema::hir::{Callee, Intrinsic};
 
 fn shared_reads(src: &str, f: &str) -> usize {
@@ -302,6 +302,44 @@ fn rwlock_read_callbacks_cannot_modify_the_value() {
     );
 }
 
+/// Whether a program reads a `shared` somewhere says nothing about its `read` callbacks, in its
+/// own code or in std's (a promise's): a write through what a method returned is found when it
+/// runs, one through the parameter itself here.
+#[test]
+fn a_shared_read_elsewhere_changes_no_read_callback() {
+    let classes = "class Item { nums: i64[] = []; } class St { m: Map<string, Item> = new Map<string, Item>(); one: Item = new Item(); }";
+    let shared_read = "class Cfg { n: i64 = 1; } function cfg(): i64 { const c = shared(new Cfg()); return c.n; }";
+    let promise = "async function cfg(): Promise<i64> { return await new Promise<i64>((resolve) => { resolve(1); }); }";
+    let rest = [
+        "",
+        shared_read,
+        promise,
+        "class Cfg { n: i64 = 1; } function cfg(c: shared<Cfg>): i64 { const f = () => c.n; return f(); }",
+    ];
+    let reads = [
+        "s.m.get(\"a\")!.nums.push(1);",
+        "const i = s.m.get(\"a\")!; i.nums.push(1);",
+        "for (const [k, i] of s.m) { i.nums.push(1); }",
+        "s.m.forEach((i) => { i.nums.push(1); });",
+        "const g = () => { s.m.get(\"a\")!.nums.push(1); }; g();",
+    ];
+    for read in reads {
+        let program = |other: &str| {
+            let l = load_src(&format!("{classes} function main() {{ const rw = shared(new RwLock<St>(new St())); rw.read((s) => {{ {read} }}); }} {other}"));
+            l.render(&l.check().1)
+        };
+        let alone = program("");
+        for other in rest {
+            assert_eq!(program(other), alone, "{other}: {read}");
+        }
+    }
+    for other in rest {
+        let r = err_src(&format!("{classes} {other} function main() {{ const rw = shared(new RwLock<St>(new St())); rw.read((s) => {{ s.one.nums.push(1); }}); }}"));
+        assert!(r.contains("modifies the locked value"), "{other}: {r}");
+        ok_src(&format!("{classes} {other} function main() {{ const rw = shared(new RwLock<St>(new St())); rw.read((s) => {{ s.m.get(\"a\")!.nums.push(1); }}); }}"));
+    }
+}
+
 #[test]
 fn a_function_changing_map_entries_it_loops_over_is_an_error() {
     // A map loop's bindings are not bound into the map, so this is the loop's own evidence
@@ -447,7 +485,7 @@ fn new_containers_hold_parts_and_writes_through_results_are_refused() {
     // A new container or literal holds parts: its own slots may change.
     ok_src(&format!(
         "{defs} function f(st: Store): number {{ const m = new Map<string, Item>(st.m); m.set(\"z\", new Item()); m.delete(\"a\"); return m.size; }}
-         function top(m: Map<string, number>): number {{ const es = m.entries(); es.sort((a, b) => b[1] - a[1]); return es.length; }}
+         function top(m: Map<string, number>): number {{ const es = [...m.entries()]; es.sort((a, b) => b[1] - a[1]); return es.length; }}
          function main() {{ const s = shared(new Store()); console.log(f(s), top(s.nums));
            const c = {{ ...s.items[0] }}; c.v = 50;
            const x = s.items[0]; const o = {{ name: x.name, tags: x.tags, n: 0 }}; o.n = 5;
@@ -485,7 +523,8 @@ fn parts_out_of_holders_and_inline_containers_cannot_be_changed() {
         "s.items.slice()[0].v = 50;",
         "const xs = s.items; xs.slice()[0].v = 50;",
         "[s.items[0]][0].v = 50;",
-        "s.m.values()[0].v = 50;",
+        "const r = s.m.values().next(); if (!r.done) { r.value.v = 50; }",
+        "const it = s.m.values(); for (const x of it) { x.v = 50; }",
         "const a = [s.items[0]]; const q = a[0]; q.v = 50;",
         "const b = new Bx(); b.it = s.items[0]; const q = b.it; q.v = 50;",
         "const b = new H2(); b.xs = s.items; const q = b.xs; q.push(new Item());",

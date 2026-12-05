@@ -1,5 +1,6 @@
 // velt/lang/hooks (internal): the compiler's hooks for strings (std-layout.md §10b).
 
+import { byteSlice } from "velt/lang/string/byte_slice";
 import {
   arrayWithCapacity,
   strAsciiWords,
@@ -7,8 +8,6 @@ import {
   strByteLen,
   strLen,
 } from "velt/lang/intrinsics";
-
-declare function velt_rt_str_byte_slice(s: string, start: u64, end: u64, units: u64): string;
 
 /**
  * The text of a boolean, which lowering calls for `String(b)`, `${b}`, `b.toString()` and
@@ -39,7 +38,7 @@ export function stringCodePoints(s: string): string[] {
     const len: usize = b < 0xe0 ? 2 : b < 0xf0 ? 3 : 4;
     // One code point: two units for four bytes (a pair), else one; the runtime counts nothing.
     const units: u64 = len == 4 ? 2 : 1;
-    out.push(velt_rt_str_byte_slice(s, i as u64, (i + len) as u64, units));
+    out.push(byteSlice(s, i as u64, (i + len) as u64, units));
     i += len;
   }
   return out;

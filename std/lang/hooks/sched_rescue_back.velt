@@ -1,0 +1,71 @@
+// velt/lang/hooks (internal): the tasks the monitor took off a worker and gives back (pinned or
+// anchored ones a rescue may not move, fresh ones no sleeping worker takes: sched_monitor.velt
+// `rescueOf` and `startFresh`, sched_monitor_lazy.velt `lazyRescue`) go back to its inbox in the
+// order they came, ahead of the tasks woken there since the take (#4454); and the moves' one-task
+// hand-overs to another worker or back.
+
+import * as m from "./sched_mem";
+import * as t from "./sched_task";
+import * as ta from "./sched_turn_ack";
+import * as tt from "./sched_turn_transit";
+import * as wk from "./sched_wake";
+
+/**
+ * Returns chain `k` (taken from worker `w`, newest first, as the inbox stack holds tasks, linked
+ * through `T_NEXT`) to its inbox, and wakes `w` (`moving`: sched_turn_ack.velt `handTo`'s).
+ * Pushed one at a time, a task woken meanwhile would come first: the worker takes its inbox in the
+ * order of the pushes, and would run I/O callbacks in another order than their I/O ended. So the
+ * chain goes on in one compare-and-swap, onto an empty inbox; the tasks found there instead are
+ * taken and go on after it, in the same swap. That covers what is still in the inbox at the swap
+ * only: when `w` takes its own inbox between the monitor's take and the swap (its poll ended just
+ * then, or this thread lost its core between the two), it runs what was woken meanwhile ahead of
+ * the chain.
+ * The tasks taken back here go through `takeAway` on this thread, which marks those not queued
+ * fresh as the old turns' work while a decision waits, whatever `w` acknowledged
+ * (sched_turn_transit.velt `takingOnce`'s `MARKS | OFF`), and they travel with this move's
+ * `moving` token, not one of their own, as `rescueOf`'s own take of the inbox does: a decision
+ * may only come later for it, never too soon.
+ */
+export function sendBackAll(w: usize, k: usize, moving: usize): void {
+  if (k === 0) {
+    return;
+  }
+  carriedAll(w, k, moving);
+  let head = k;
+  while (m.cas(w + t.E_INBOX, 0, head) !== 0) {
+    const late = tt.takeAway(w, t.E_INBOX);
+    if (late === 0) {
+      continue;
+    }
+    carriedAll(w, late, moving);
+    let last = late;
+    while (m.ld(last + t.T_NEXT) !== 0) {
+      last = m.ld(last + t.T_NEXT);
+    }
+    m.st(last + t.T_NEXT, head);
+    head = late;
+  }
+  wk.unpark(w);
+}
+
+/** Makes worker `h` the home of task `k` (`moving`: sched_turn_ack.velt), queued there and woken. */
+export function handOver(h: usize, k: usize, moving: usize): void {
+  m.st(k + t.T_HOME, h);
+  ta.handTo(h, k, moving);
+  wk.unpark(h);
+}
+
+/** Returns task `k`, taken from worker `w`, to its inbox and wakes it (`moving` as `handOver`'s). */
+export function sendBack(w: usize, k: usize, moving: usize): void {
+  ta.handTo(w, k, moving);
+  wk.unpark(w);
+}
+
+/** Each task of chain `k`, taken for worker `w`, is to be queued there (`moving` as above). */
+function carriedAll(w: usize, k: usize, moving: usize): void {
+  let at = k;
+  while (at !== 0) {
+    ta.carried(moving, at, w);
+    at = m.ld(at + t.T_NEXT);
+  }
+}

@@ -1,0 +1,95 @@
+// velt/process (internal): the variables of a C environment table (`char **environ`: pointers
+// to NUL-terminated "name=value" strings, then a null pointer), for env_posix.velt's `envPairs`
+// on macOS, Linux and WASI. Apart from the C library's environment calls, so its tests run on
+// every OS (env_table.test.velt).
+
+import { Ptr } from "velt/ffi/ptr";
+import { addressLoad, arraySetLen, arrayWithCapacity } from "velt/lang/intrinsics";
+
+declare c("c") function memcpy$envtable(dst: u8[], src: Ptr<u8> | null, n: usize): Ptr<u8>;
+
+/**
+ * The pointer at `at`, an entry of the table, `width` bytes wide (`usize` is 8 bytes on every
+ * target, so a 4-byte one is read as such).
+ *
+ * Unsafe: `at` must be an entry of the table, in place while it is read.
+ */
+unsafe function entryAt(at: usize, width: usize): usize {
+  if (width === 4) {
+    // SAFETY: the caller's.
+    return unsafe { addressLoad<u32>(at) } as usize;
+  }
+  // SAFETY: the caller's.
+  return unsafe { addressLoad<usize>(at) };
+}
+
+/**
+ * The bytes before the NUL of the C string at `at`, and the offset of its first "=" (0 when it
+ * has none, or when the "=" is its first byte: an entry whose name would be empty is left out),
+ * in one pass. Bytes, not the decoded text: "=" is one byte in UTF-8, and no other character's
+ * bytes contain it.
+ *
+ * Unsafe: `at` must point at a NUL-terminated string, in place while it is read.
+ */
+unsafe function measure(at: usize): [usize, usize] {
+  let k: usize = 0;
+  let eq: usize = 0;
+  let seen = false;
+  while (true) {
+    // SAFETY: the caller's; `k` stays at or before the NUL.
+    const b = unsafe { addressLoad<u8>(at + k) };
+    if (b === 0) {
+      return [k, eq];
+    }
+    if (b === 61 && !seen) {
+      seen = true;
+      eq = k;
+    }
+    k++;
+  }
+}
+
+/**
+ * Every variable as `[name, value, name, value, …]`, in the order of the table at `table` (the
+ * address of its first entry; 0 for none), entries without "=" or with an empty name left out.
+ * `width`: the bytes of a pointer (8, or 4 on wasm32). Each entry is copied into one buffer,
+ * reused for the next, and its name and value are decoded from the copy: two strings per
+ * variable, no search of the text.
+ *
+ * Unsafe: `table` must be such a table, its entries in place until this returns.
+ */
+export unsafe function tablePairs(table: usize, width: usize): string[] {
+  const out: string[] = [];
+  if (table === 0) {
+    return out;
+  }
+  let room: usize = 256;
+  let buf = arrayWithCapacity<u8>(room);
+  let i: usize = 0;
+  while (true) {
+    // SAFETY: an entry of the NULL-terminated table (the caller's).
+    const entry = unsafe { entryAt(table + width * i, width) };
+    if (entry === 0) {
+      break;
+    }
+    // SAFETY: each entry is a NUL-terminated "name=value" at `entry`, which is not 0.
+    const [n, eq] = unsafe { measure(entry) };
+    if (room < n) {
+      room = 2 * n;
+      buf = arrayWithCapacity<u8>(room);
+    }
+    arraySetLen(buf, n);
+    if (n > 0) {
+      // SAFETY: `buf` holds `n` bytes, the entry's, which stay in place (the caller's).
+      unsafe {
+        memcpy$envtable(buf, Ptr.orNull<u8>(entry), n);
+      }
+    }
+    if (eq > 0) {
+      out.push(buf.utf8Slice(0, eq as i64));
+      out.push(buf.utf8Slice((eq + 1) as i64, n as i64));
+    }
+    i++;
+  }
+  return out;
+}

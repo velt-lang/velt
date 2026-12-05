@@ -299,6 +299,19 @@ impl FnLower<'_, '_> {
             Nothing::Undefined
         };
         let t = self.cx.intern(TyKind::Option(b, n));
+        if n == Nothing::Undefined {
+            // One immortal box for every `undefined` (`Cx::undefined_box`): no allocation, and
+            // its drop frees nothing.
+            let imp = self.cx.hir.any_impl.unwrap_or(0);
+            let data = Operand::Const(Const::Static(self.cx.undefined_box()), Ty::Ptr);
+            let desc = self.vtable_addr(VtableKey::Impl(imp, t));
+            let any = self.cx.any_ty();
+            let Ty::Agg(a) = self.cx.ty(any) else {
+                ice("an `any` is an aggregate")
+            };
+            self.assign(out.clone(), Rvalue::Aggregate(a, vec![data, desc]));
+            return;
+        }
         let none = self.none_value(t);
         self.any_box_raw(none, t, out);
     }
@@ -442,7 +455,13 @@ impl FnLower<'_, '_> {
 
     /// Stop with `before` + the string at address `key` + `after`.
     pub(super) fn panic_with_key(&mut self, before: &str, key: &Operand, after: &str) {
+        use super::hook_calls::{self as hooks, ty, HookTy};
         let s = Ty::Agg(STR_AGG);
+        // A symbol's key loses its U+FFFF, as a message known when compiling does
+        // (std/lang/hooks/panic.velt `panicKeyText`). The process ends: the text is never freed.
+        let shown = self.temp(s);
+        hooks::panic_key_text(self, ty::Str::arg(key.clone())).emit_to(self, Place::local(shown));
+        let key = &self.addr(Place::local(shown));
         let a = self.str_lit(before);
         let a = self.operand_addr(a, s);
         let ab = self.temp(s);
@@ -453,7 +472,7 @@ impl FnLower<'_, '_> {
         let all = self.temp(s);
         let allp = self.addr(Place::local(all));
         self.call_rt(Rt::StrConcat, vec![abp, c, allp.clone()], None);
-        self.call_rt(Rt::Panic, vec![allp], None);
+        self.panic_call(allp);
     }
 
     /// `AnyGet`: `o[k]` with a string key, or an `any` key read by its `typeof`.

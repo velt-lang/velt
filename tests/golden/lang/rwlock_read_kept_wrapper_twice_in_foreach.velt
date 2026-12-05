@@ -1,0 +1,74 @@
+// check: no leaks
+// A `forEach` (or `map`) callback in a `read` keeps two wrappers of a closure it made, which
+// reaches the caller's array through the callbacks, in the caller's containers: pushed there,
+// through a variable, or written to a field of a captured object. Both wrappers share one env
+// and see the same array after the `read`, as in JavaScript (#3126).
+class Box {
+  f: () => number = () => 0;
+}
+
+function pushed(v: number[], fs: (() => number)[]): number {
+  const lock = new RwLock<{ items: number[] }>({ items: [1] });
+  let n = 0;
+  lock.read((x) => {
+    [1].forEach((k) => {
+      const mine: number[] = [];
+      const take = () => {
+        mine.push(v[0] + k);
+        return mine.length + v.length;
+      };
+      fs.push(() => take());
+      fs.push(() => take() * 2);
+      n += take();
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+function viaVariable(v: number[], fs: (() => number)[]): number {
+  const lock = new RwLock<{ items: number[] }>({ items: [1] });
+  let n = 0;
+  lock.read((x) => {
+    const lens = [1, 2].map((k) => {
+      const take = () => v.length + k;
+      const g = () => take() * 10;
+      const r = take();
+      fs.push(g);
+      fs.push(take);
+      return r;
+    });
+    n += lens[0] + lens[1] + x.items.length;
+  });
+  return n;
+}
+
+function inField(v: number[], b: Box, c: Box): number {
+  const lock = new RwLock<{ items: number[] }>({ items: [1] });
+  let n = 0;
+  lock.read((x) => {
+    [1].forEach((k) => {
+      const take = () => v[0] + v.length + k;
+      b.f = () => take();
+      c.f = () => take() + 100;
+      n += take();
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+function main() {
+  for (let i = 0; i < 2; i++) {
+    const fs: (() => number)[] = [];
+    const b = new Box();
+    const c = new Box();
+    let n = pushed([3, 4], fs) + viaVariable([5, 6, 7], fs) + inField([8], b, c);
+    for (const f of fs) {
+      n += f();
+    }
+    n += b.f() + c.f();
+    console.log(n, fs.length);
+  }
+}
+main();

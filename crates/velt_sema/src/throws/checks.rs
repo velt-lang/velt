@@ -198,6 +198,14 @@ fn clause_violation(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>, clau
     if kind != FnKind::Closure && cx.any_call_report(span, m, allowed) {
         return;
     }
+    // A `ReferenceError` of a `const` read before its declaration: checked again with those
+    // reads stopping the program instead (`tdz_stops`).
+    if cx.is_reference_error(m) {
+        let decls = cx.fn_sites.tdz_thrown.clone();
+        if cx.seed_tdz_stops(&decls) {
+            return;
+        }
+    }
     let at = site_of(cx, d, m);
     let mn = cx.display(m);
     let f = cx.fn_info(d);
@@ -205,9 +213,9 @@ fn clause_violation(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>, clau
         let used_as = closure_type(cx, d, allowed);
         // A function type written without `throws` throws what is stored into it: the program
         // is checked again with this one's errors (`fn_types`), which drops this report.
-        let site = cx.closure_site_for(d, used_as);
-        let matched =
-            own_final(cx, d).is_some_and(|own| cx.seed_fn_sites(used_as, own, site, None));
+        let sites = cx.closure_sites_for(d, used_as);
+        let site = sites.first().copied();
+        let matched = own_final(cx, d).is_some_and(|own| seed_sites(cx, used_as, own, &sites));
         // A std trap's type in the app's stage of a check by units keeps the error type std's
         // unit resolved it to; this round's seeds for its site already hold what the closure
         // throws, which is the round a whole-program check drops this report in.
@@ -270,7 +278,7 @@ fn clause_violation(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>, clau
             at,
         )
         .with_label(clause, "declared here")
-        .with_note(format!("add `{mn}` to the `throws` clause, or catch it"))
+        .with_note(crate::body::using::clause_note(cx, m, &mn))
     };
     cx.error(d);
 }
@@ -294,11 +302,30 @@ pub(super) fn seed_stored(cx: &mut Ctx, fns: &[DefId]) -> bool {
         let own = own_final(cx, d);
         if let (Some(own), Some(_)) = (own, cx.error_outside(decl.ty, own)) {
             let used_as = closure_type(cx, d, decl.ty);
-            let site = cx.closure_site_for(d, used_as);
-            cx.seed_fn_sites(used_as, own, site, None);
+            let sites = cx.closure_sites_for(d, used_as);
+            seed_sites(cx, used_as, own, &sites);
         }
     }
     cx.fn_sites.added > before
+}
+
+/// Add `own`, what a closure of type `used_as` throws, to `sites`, those it throws into
+/// (`Ctx::closure_sites_for`), or with none known to the sites `used_as` matches
+/// (`Ctx::seed_fn_sites`). True when a site takes them.
+fn seed_sites(cx: &mut Ctx, used_as: TyId, own: TyId, sites: &[Span]) -> bool {
+    // What the call of a function returning a generator throws goes to the call's site of a
+    // function type written without `throws` (#4470).
+    if let Some(call) = cx.call_var_site(used_as) {
+        return cx.seed_fn_sites(used_as, own, Some(call), None);
+    }
+    if sites.is_empty() {
+        return cx.seed_fn_sites(used_as, own, None, None);
+    }
+    let mut seeded = false;
+    for &s in sites {
+        seeded |= cx.seed_fn_sites(used_as, own, Some(s), None);
+    }
+    seeded
 }
 
 /// The function type closure `d` has (with the errors it may throw).

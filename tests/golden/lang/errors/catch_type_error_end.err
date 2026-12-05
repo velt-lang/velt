@@ -1,0 +1,4 @@
+catch_type_error_end.velt:12:10: error: function `fromLoop` must return a value of type `f64` on every path
+  = note: expected f64, found void
+catch_type_error_end.velt:27:10: error: function `fromAnyCall` must return a value of type `f64` on every path
+  = note: expected f64, found void

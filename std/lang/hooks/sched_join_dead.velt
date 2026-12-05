@@ -39,6 +39,8 @@ import * as ls from "./sched_share_listed";
 import * as wt from "./sched_share_wait";
 import * as dr from "./sched_share_drive";
 import * as t from "./sched_task";
+import * as wp from "./sched_wake_pause";
+import * as tr from "./sched_node_transfer";
 import * as lt from "./sched_task_lost";
 
 /** The clones of join `j`'s records, which may wake it: its references but its own. */
@@ -68,12 +70,21 @@ export function quiet(j: usize): void {
 
 /**
  * Started node `n`, holding its owner's and its task's references only, takes `cw` as its awaiter
- * (sched_node_await.velt `awaitNode`): when that is a join's record, in a task `spawned`, the
- * join may be one nothing can wake (marked: `quiet` looks at its poll's end).
+ * (sched_node_await.velt `awaitNode`): when that is a join's record and `n` a promise of the task
+ * the join's awaiter is (`joinOf`, as a dead child is), in a task `spawned`, the join may be one
+ * nothing can wake (marked: `quiet` looks at its poll's end). The owner read the node unfinished
+ * before its count, and the node may have finished on its task since and let go of it (task 0,
+ * sched_node_done.velt `letGo`, #4414): its finish takes the record and wakes it. Another task,
+ * which the node may let go of, end and free meanwhile (#4420), is only compared, never read: the
+ * awaiter's task is the one polling the join here.
  */
 @noInline
 export function awaits(n: usize, cw: usize): void {
-  if (m.ld(cw) === t.main() + t.E_ALL_VT && spawned(m.ld(n + nd.N_TASK))) {
+  if (m.ld(cw) !== t.main() + t.E_ALL_VT) {
+    return;
+  }
+  const task = m.ld(n + nd.N_TASK);
+  if (task !== 0 && lost.joinOf(cw, task) && spawned(task)) {
     hide(cw, n);
     m.st(m.ld(cw + all.C_JOIN) + all.J_MAYBE, MAYBE);
   }
@@ -135,12 +146,22 @@ function kidState(c: usize, f: usize): u32 {
   if (n === 0) {
     return NONE;
   }
+  return deadTask(c, n) !== 0 ? DEAD : LIVE;
+}
+
+/**
+ * The task of node `n`, child `c`'s holder (`holderOf`), when the child is dead (module docs),
+ * else 0. Read once, after the flags and the count: the join may run on another thread than the
+ * node's task, which may finish the node in between and let go of the task (task 0,
+ * sched_node_done.velt `letGo`, #4414); that finish takes the record and wakes the join.
+ */
+function deadTask(c: usize, n: usize): usize {
   const fl = m.load32(n + nd.N_FLAGS);
-  const dead =
-    (fl & (nd.STARTED | BUSY)) === nd.STARTED &&
-    m.load(n + nd.N_REFS) - held(fl) === 2 &&
-    lost.joinOf(c, m.ld(n + nd.N_TASK));
-  return dead ? DEAD : LIVE;
+  if ((fl & (nd.STARTED | BUSY)) !== nd.STARTED || m.load(n + nd.N_REFS) - held(fl) !== 2) {
+    return 0;
+  }
+  const task = m.ld(n + nd.N_TASK);
+  return task !== 0 && lost.joinOf(c, task) ? task : 0;
 }
 
 /** A child's record (sched_all.velt): the started promise it holds (`hide`), or 0. */
@@ -239,9 +260,10 @@ export function check(j: usize): void {
   }
   for (let i: usize = 0; i < n && dying !== 0; i++) {
     const c = all.kid(j, i);
-    const f = m.ld(c + all.C_FUT);
-    if (kidState(c, f) === DEAD) {
-      list(holderOf(c, f));
+    const n = holderOf(c, m.ld(c + all.C_FUT));
+    const task = n !== 0 ? deadTask(c, n) : 0;
+    if (task !== 0) {
+      list(n, task);
     }
   }
   const a = m.swap(j + all.J_WAKER, 0);
@@ -256,9 +278,8 @@ export function check(j: usize): void {
   }
 }
 
-/** Dead child `n` counts as owner-only on its task, once. */
-function list(n: usize): void {
-  const task = m.ld(n + nd.N_TASK);
+/** Dead child `n` counts as owner-only on its task `task` (`deadTask`), once. */
+function list(n: usize, task: usize): void {
   if ((m.load32(n + nd.N_FLAGS) & lt.LISTED) !== 0 || t.has(task, t.ROOT)) {
     return;
   }
@@ -309,11 +330,24 @@ export function release(n: usize): void {
     dr.idle(n);
   }
   const kid = ranKid(n);
+  const task = m.ld(n + nd.N_TASK);
+  if (kid === AWAY) {
+    // Held open in tests (sched_wake_pause.velt `VELT_SCHED_RELEASE_PAUSE`).
+    wp.beforeRelease(n + aw.N_AWAITER);
+  }
   nd.release(n);
-  if (kid) {
+  if (kid === AWAY) {
+    // Decided while the run's reference was held (`ranKid`): `awayIdle` reads only the waker its
+    // swap made its own (#4108).
+    lost.awayIdle(task, n);
+  } else if (kid !== 0) {
     after(n);
   }
 }
+
+/** `ranKid`'s verdicts: nothing to look at, `after`'s look, or `awayIdle`'s. */
+const AFTER: u32 = 1;
+const AWAY: u32 = 2;
 
 /**
  * A run of started node `n` by its task, with the one reference its caller holds for it (module
@@ -323,20 +357,26 @@ export function release(n: usize): void {
  * Asked only in a task `spawned`: one load and compare on the way out of every such run.
  */
 @inline("always")
-function ranKid(n: usize): bool {
+function ranKid(n: usize): u32 {
   if (m.load(n + nd.N_REFS) !== 3) {
-    return false;
+    return 0;
   }
   const fl = m.load32(n + nd.N_FLAGS);
   if ((fl & (nd.STARTED | BUSY)) !== nd.STARTED) {
-    return false;
+    return 0;
+  }
+  if ((fl & (tr.HANDED_OVER | sh.HUB_HERE | nd.DETACHED)) === tr.HANDED_OVER) {
+    // Its owner is on another task, which may store or take its waker in the word at any time
+    // (sched_node_await.velt `awaitNode`): only `awayIdle`'s swap reads it, after the run's
+    // reference goes, whatever the word holds now (#4108).
+    return AWAY;
   }
   const w = m.load(n + aw.N_AWAITER);
   if (w === 0 || (fl & sh.HUB_HERE) !== 0) {
-    return true;
+    return AFTER;
   }
   const vt = m.ld(w) - t.main();
-  return vt === t.E_ALL_VT || vt === t.E_NODE_VT;
+  return vt === t.E_ALL_VT || vt === t.E_NODE_VT ? AFTER : 0;
 }
 
 /**
@@ -360,6 +400,12 @@ export function waited(n: usize): void {
 @noInline
 function after(n: usize): void {
   const fl = m.load32(n + nd.N_FLAGS);
+  if ((fl & (tr.HANDED_OVER | sh.HUB_HERE | nd.DETACHED)) === tr.HANDED_OVER) {
+    // Handed over, and a promise below gave its waker back (`chained`, its count down first as
+    // `release`'s): its word is only swapped, as at the end of a run of its own (#4108).
+    lost.awayIdle(m.ld(n + nd.N_TASK), n);
+    return;
+  }
   if ((fl & sh.HUB_HERE) !== 0) {
     // sched_share_listed.velt `relist`, written out: a join's look may come back here.
     if ((fl & lt.LISTED) === 0 && m.load(n + nd.N_REFS) === 2) {

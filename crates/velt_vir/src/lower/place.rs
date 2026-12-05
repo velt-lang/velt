@@ -43,7 +43,13 @@ impl FnLower<'_, '_> {
         }
     }
 
-    pub(super) fn field_expr(&mut self, base: &hir::Expr, index: u32, mode: UseMode) -> Operand {
+    /// `base.index` as a value, its slot not tested (`unset_reads.rs` `field_expr` tests it).
+    pub(super) fn field_expr_untested(
+        &mut self,
+        base: &hir::Expr,
+        index: u32,
+        mode: UseMode,
+    ) -> Operand {
         let bty = self.sub(base.ty);
         let write = std::mem::take(&mut self.owner_write);
         if self.cx.proxiable(bty) {
@@ -263,7 +269,7 @@ impl FnLower<'_, '_> {
         };
         let msg = self.narrowed_read_error(inner, word);
         let a = self.panic_text(&msg);
-        self.call_rt(super::rt::Rt::Panic, vec![a], None);
+        self.panic_call(a);
         self.switch_to(ok);
     }
 
@@ -284,7 +290,7 @@ impl FnLower<'_, '_> {
         self.switch_to(fail);
         let msg = self.narrowed_read_error(inner, "a value of another type");
         let a = self.panic_text(&msg);
-        self.call_rt(super::rt::Rt::Panic, vec![a], None);
+        self.panic_call(a);
         self.switch_to(ok);
     }
 
@@ -406,11 +412,22 @@ impl FnLower<'_, '_> {
             K::Field { base, index, .. } => {
                 let bty = self.sub(base.ty);
                 self.cx.note_tuple_write(bty);
+                if self.unset_tested_base(base) {
+                    let member = self.unset_field_name(bty, *index);
+                    self.note_unset_use(base, super::unset_reads::UnsetUse::Member(member));
+                }
                 let bp = self.place_expr_with(base, pre);
                 if !self.captured_root(base) {
                     self.target_barrier(&bp, bty);
                 }
                 let fp = self.field_place(&bp, bty, *index);
+                // A read the place is formed through (a store's target isn't one).
+                if self.unset_exempt.take_if(|s| *s == e.span).is_none()
+                    && self.unset_tested(bty, *index)
+                {
+                    let msg = self.unset_message(base, bty, *index);
+                    self.test_unset(fp.clone(), &msg);
+                }
                 self.weak_on_the_way(fp, bty, *index)
             }
             K::Index { base, index, .. } => {
@@ -459,6 +476,9 @@ impl FnLower<'_, '_> {
         if let Some((d, c)) = self.c_global_of(place) {
             return self.c_global_assign(d, &c, value);
         }
+        if let Some((field, v)) = self.spread_update(place, value) {
+            return self.assign_expr(&field, v);
+        }
         if let hir::ExprKind::Field { base, index, .. } = &place.kind {
             let bty = self.sub(base.ty);
             if self.cx.proxiable(bty) && !self.is_unit_field(bty, *index) {
@@ -485,7 +505,7 @@ impl FnLower<'_, '_> {
         };
         // Into the caller's container in a `read` callback: counted as the caller counts.
         let v = match self.captured_root(place) {
-            true => self.keep_for_caller(value),
+            true => self.keep_stored(value),
             false => self.consume(value),
         };
         if self.dead() {
@@ -511,6 +531,7 @@ impl FnLower<'_, '_> {
                 return done;
             }
         }
+        self.unset_exempt = Some(place.span);
         let p = self.place_expr_with(place, &mut pre);
         self.held_targets.truncate(held);
         let v = match self.cx.needs_drop(ty) {
@@ -621,7 +642,10 @@ impl FnLower<'_, '_> {
         if mode != super::LkMode::Plain && outside {
             self.mode = super::LkMode::Deferred;
         }
-        self.store_assigned_in(flag, p, v, ty, shared, drops);
+        let undefined = drops && self.starts_undefined(place);
+        let order = self.order_before_assign(place, &p);
+        self.store_assigned_in(flag, p, v, ty, shared, (drops, undefined));
+        self.order_written(order);
         self.mode = mode;
     }
 
@@ -632,7 +656,7 @@ impl FnLower<'_, '_> {
         v: Operand,
         ty: TyId,
         shared: bool,
-        drops: bool,
+        (drops, undefined): (bool, bool),
     ) {
         if shared && drops {
             // Other owners see the place: store first, then drop the old value (its `dispose`
@@ -640,9 +664,15 @@ impl FnLower<'_, '_> {
             let vt = self.cx.ty(ty);
             let old = self.copy_to_temp(Operand::Copy(p.clone()), vt);
             self.store(p, v);
-            self.drop_glue(Place::local(old), ty);
+            match undefined {
+                true => self.drop_unless_undefined(Place::local(old), ty),
+                false => self.drop_glue(Place::local(old), ty),
+            }
         } else if drops {
-            self.drop_glue(p.clone(), ty);
+            match undefined {
+                true => self.drop_unless_undefined(p.clone(), ty),
+                false => self.drop_glue(p.clone(), ty),
+            }
             self.store(p, v);
         } else {
             self.store(p, v);
@@ -651,21 +681,6 @@ impl FnLower<'_, '_> {
         if let Some(fp) = flag {
             self.assign(fp, Rvalue::Use(FnLower::ctrue()));
         }
-    }
-
-    /// The presence flag of the `presence` field the HIR `place` (at VIR place `p`) names.
-    pub(super) fn presence_place(&mut self, place: &hir::Expr, p: &Place) -> Option<Place> {
-        let hir::ExprKind::Field { base, index, .. } = &place.kind else {
-            return None;
-        };
-        let bt = self.sub(base.ty);
-        let slot = self.cx.presence_slot(bt, *index)?;
-        let mut fp = p.clone();
-        match fp.proj.last_mut() {
-            Some(Proj::Field(f)) => *f = slot,
-            _ => ice("presence of a field place without a field projection"),
-        }
-        Some(fp)
     }
 
     /// Assigning a field that was moved out of a local re-initializes it (nothing to drop).

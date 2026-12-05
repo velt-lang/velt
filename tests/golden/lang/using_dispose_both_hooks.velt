@@ -1,0 +1,40 @@
+// check: no leaks
+// `await using` of a class with both `[Symbol.asyncDispose]()` and `[Symbol.dispose]()` (#3902): only the
+// async hook runs, as in TS, also when it rejects and when the value may be `null`.
+class Both {
+  id: number;
+  constructor(id: number) {
+    this.id = id;
+  }
+  async [Symbol.asyncDispose](): Promise<void> {
+    console.log(`both ${this.id}: async`);
+    if (this.id < 0) {
+      throw new Error(`async ${-this.id}`);
+    }
+  }
+  [Symbol.dispose]() {
+    console.log(`both ${this.id}: sync`);
+  }
+}
+
+async function plain(id: number): Promise<number> {
+  await using b = new Both(id);
+  console.log(`body ${b.id}`);
+  return b.id * 10;
+}
+
+async function maybe(id: number | null): Promise<void> {
+  await using b = id == null ? null : new Both(id);
+  console.log(`maybe body`);
+}
+
+async function main() {
+  console.log(await plain(1));
+  try {
+    await plain(-2);
+  } catch (e) {
+    console.log(`caught ${(e as Error).message}`);
+  }
+  await maybe(3);
+  await maybe(null);
+}

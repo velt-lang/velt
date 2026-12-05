@@ -8,6 +8,17 @@ use std::path::Path;
 
 use velt_syntax::ast;
 
+/// Leaves out of std module `module` the import of `SuppressedError` the parser adds to a module
+/// with a `using` declaration (velt_syntax `is_suppressed_error_import`): std's hooks don't throw,
+/// so their cleanup never names it, and loading it would let every program's `Error`s hold `any`s
+/// (std/lang/suppressed_error).
+pub(super) fn no_suppressed_error(module: &mut ast::Module) {
+    module.items.retain(|i| {
+        !matches!(&i.kind, ast::ItemKind::Import(imp)
+            if velt_syntax::is_suppressed_error_import(imp))
+    });
+}
+
 /// Fills in the fields of `module`'s `import.meta` constant, if it has one, for the file `path`
 /// (the program's root module if `main`).
 pub(super) fn fill(module: &mut ast::Module, path: &Path, main: bool) {

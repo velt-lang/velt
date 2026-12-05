@@ -1,0 +1,83 @@
+// requires: symlinks
+// requires: unix
+// check: no leaks
+// velt/process's `chdir` as a POSIX OS resolves a path, component by component, also under WASI
+// (where std changes to wasi-libc's `realpath` of the path, std/process/cwd_wasi.velt): ".." after
+// a link is the parent of the link's target, whether in one path (`link/..`) or after changing
+// into the link; a path continuing from there; `cwd()` spelled as the OS's `getcwd` gives it (the
+// link resolved, no ".."), however many relative changes follow; a path through the link that
+// names nothing fails and leaves the directory where it was; and a missing directory or a file
+// before "..", and "", are refused (ENOENT, ENOTDIR, ENOENT). Not on Windows, which resolves ".."
+// in the path's text before it looks (Node there too). (Node: the same with `process.chdir`,
+// `process.cwd()` and node:fs.)
+import { chdir, cwd } from "velt/process";
+import { existsSync, mkdirSync, removeSync, symlinkSync, writeFileSync } from "velt/fs";
+
+let top = "";
+
+/** `cwd()` relative to the test's directory. */
+function here(): string {
+  const c = cwd();
+  return c === top ? "<T>" : c.startsWith(`${top}/`) ? `<T>/${c.slice(top.length + 1)}` : c;
+}
+
+/** `chdir(p)`, which must fail as on a POSIX OS: the error's code, and the directory unchanged. */
+function refused(p: string) {
+  const before = cwd();
+  try {
+    chdir(p);
+    console.log("no error", here());
+  } catch (e) {
+    const code = (e as any).code;
+    const message = (e as Error).message;
+    console.log(code, message.endsWith(`, chdir '${before}' -> '${p}'`), cwd() === before);
+  }
+}
+
+function main() {
+  const start = cwd();
+  const root = `velt-chdir-links-${Date.now()}`;
+  mkdirSync(`${root}/other/deep`, { recursive: true });
+  writeFileSync(`${root}/other/marker_other`, "x");
+  mkdirSync(`${root}/pd`);
+  symlinkSync("other/deep", `${root}/link`);
+  chdir(root);
+  top = cwd();
+
+  chdir("link/..");
+  console.log(here(), existsSync("marker_other"), existsSync("pd"));
+  chdir(top);
+  chdir("link");
+  console.log(here());
+  chdir("..");
+  console.log(here(), existsSync("marker_other"), existsSync("pd"));
+  chdir(top);
+  chdir("link");
+  chdir("../deep");
+  console.log(here(), existsSync("../marker_other"), existsSync("../../pd"));
+  chdir("../../pd");
+  console.log(here());
+  chdir(top);
+  try {
+    chdir("link/../missing");
+    console.log("no error");
+  } catch (e) {
+    console.log((e as any).code, here());
+  }
+  // Relative changes after a link don't lengthen the directory's spelling.
+  chdir("link/..");
+  for (let i = 0; i < 600; i++) {
+    chdir("deep");
+    chdir("..");
+  }
+  console.log(here());
+  chdir(top);
+  writeFileSync("pd/file", "x");
+  refused("missing/../pd");
+  refused("pd/file/..");
+  refused("");
+
+  chdir(start);
+  removeSync(root, { recursive: true });
+  console.log(cwd() === start);
+}

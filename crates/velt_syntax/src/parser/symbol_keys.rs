@@ -11,13 +11,55 @@ use crate::ast::*;
 use crate::lexer::Tok;
 
 impl<'a> Parser<'a> {
-    /// Is the cursor at `[Symbol.<name>]`?
+    /// The number of tokens naming the global `Symbol` starting `n` tokens after the cursor:
+    /// `Symbol` (1) or `globalThis.Symbol` (3), which names it past a local `Symbol` too; or 0.
+    /// `globalThis` names the global object only in a module that declares no value of that
+    /// name: one that does is parsed again with [`Self::global_this_keys`] off
+    /// ([`Self::global_this_declared`]), where the key is the expression it reads.
+    pub(super) fn symbol_word_len(&mut self, n: usize) -> usize {
+        if self.nth_word(n, "Symbol") {
+            1
+        } else if self.global_this_keys
+            && self.nth_word(n, "globalThis")
+            && self.nth(n + 1) == Tok::Dot
+            && self.nth_word(n + 2, "Symbol")
+        {
+            self.spelled_global_this = true;
+            3
+        } else {
+            0
+        }
+    }
+
+    /// Did this parse read a key `[globalThis.Symbol.<name>]` as the well-known symbol in
+    /// `module`, which declares a value named `globalThis` (a parameter, a local, a destructured
+    /// `{ globalThis }`, an import)? Then the module is parsed again with the keys off, so each
+    /// one reads the expression, as it does where the name is bound (#4384). The parser doesn't
+    /// know scopes, so this asks [`crate::scope`], which resolves names as JavaScript does.
+    pub(crate) fn global_this_declared(&self, module: &Module) -> bool {
+        self.spelled_global_this && crate::scope::declares(module, "globalThis")
+    }
+
+    /// The number of tokens of `[Symbol.<name>]` (or `[globalThis.Symbol.<name>]`) starting `n`
+    /// tokens after the cursor, or 0.
+    fn well_known_key_len(&mut self, n: usize) -> usize {
+        if self.nth(n) != Tok::LBracket {
+            return 0;
+        }
+        let w = self.symbol_word_len(n + 1);
+        match w > 0
+            && self.nth(n + 1 + w) == Tok::Dot
+            && Self::is_name(self.nth(n + 2 + w))
+            && self.nth(n + 3 + w) == Tok::RBracket
+        {
+            true => w + 4,
+            false => 0,
+        }
+    }
+
+    /// Is the cursor at `[Symbol.<name>]` (or `[globalThis.Symbol.<name>]`)?
     pub(super) fn at_well_known_key(&mut self) -> bool {
-        self.peek() == Tok::LBracket
-            && self.nth_word(1, "Symbol")
-            && self.nth(2) == Tok::Dot
-            && Self::is_name(self.nth(3))
-            && self.nth(4) == Tok::RBracket
+        self.well_known_key_len(0) > 0
     }
 
     /// Is the cursor at a symbol key of a declaration: `[Symbol.<name>]` or `[NAME]`?
@@ -25,18 +67,16 @@ impl<'a> Parser<'a> {
         self.symbol_key_len(0) > 0
     }
 
-    /// The number of tokens of the symbol key (`[Symbol.<name>]`: 5, `[NAME]`: 3) starting `n`
-    /// tokens after the cursor, or 0 if there is none.
+    /// The number of tokens of the symbol key (`[Symbol.<name>]`: 5,
+    /// `[globalThis.Symbol.<name>]`: 7, `[NAME]`: 3) starting `n` tokens after the cursor, or 0
+    /// if there is none.
     pub(super) fn symbol_key_len(&mut self, n: usize) -> usize {
         if self.nth(n) != Tok::LBracket {
             return 0;
         }
-        if self.nth_word(n + 1, "Symbol")
-            && self.nth(n + 2) == Tok::Dot
-            && Self::is_name(self.nth(n + 3))
-            && self.nth(n + 4) == Tok::RBracket
-        {
-            return 5;
+        match self.well_known_key_len(n) {
+            0 => {}
+            len => return len,
         }
         match self.nth(n + 1) == Tok::Ident && self.nth(n + 2) == Tok::RBracket {
             true => 3,
@@ -173,7 +213,8 @@ impl<'a> Parser<'a> {
         );
     }
 
-    /// `[Symbol.<name>]` for a well-known symbol, or `[NAME]` (the caller checked
+    /// `[Symbol.<name>]` (or `[globalThis.Symbol.<name>]`) for a well-known symbol, or `[NAME]`
+    /// (the caller checked
     /// [`Self::at_symbol_key`]).
     pub(super) fn parse_symbol_key(&mut self) -> PResult<Ident> {
         let lo = self.cur_lo();
@@ -189,7 +230,9 @@ impl<'a> Parser<'a> {
                 span: key.span,
             });
         }
-        self.bump(); // Symbol
+        for _ in 0..self.symbol_word_len(0) {
+            self.bump(); // Symbol, or globalThis . Symbol
+        }
         self.bump(); // .
         let key = self.take_ident();
         self.bump(); // ]
@@ -212,12 +255,13 @@ impl<'a> Parser<'a> {
 
     /// At a computed key that makes a symbol in place: `[Symbol("x")]`, `[Symbol.for("q")]`?
     pub(super) fn at_inline_symbol_key(&mut self) -> bool {
+        let w = self.symbol_word_len(1);
         self.at(Tok::LBracket)
-            && self.nth_word(1, "Symbol")
-            && (self.nth(2) == Tok::LParen
-                || (self.nth(2) == Tok::Dot
-                    && self.nth(3) == Tok::Kw(crate::lexer::Kw::For)
-                    && self.nth(4) == Tok::LParen))
+            && w > 0
+            && (self.nth(1 + w) == Tok::LParen
+                || (self.nth(1 + w) == Tok::Dot
+                    && self.nth(2 + w) == Tok::Kw(crate::lexer::Kw::For)
+                    && self.nth(3 + w) == Tok::LParen))
     }
 
     /// Reports the key [`Self::at_inline_symbol_key`] found: a member named by a symbol needs
@@ -240,19 +284,20 @@ impl<'a> Parser<'a> {
     /// `[Symbol.for("nodejs.util.inspect.custom")]()`), which is the same symbol wherever it is
     /// written?
     fn at_registered_symbol_key(&mut self) -> bool {
+        let w = self.symbol_word_len(1);
         self.at_inline_symbol_key()
-            && self.nth(2) == Tok::Dot
-            && matches!(self.nth(5), Tok::Str(_))
-            && self.nth(6) == Tok::RParen
-            && self.nth(7) == Tok::RBracket
+            && self.nth(1 + w) == Tok::Dot
+            && matches!(self.nth(4 + w), Tok::Str(_))
+            && self.nth(5 + w) == Tok::RParen
+            && self.nth(6 + w) == Tok::RBracket
     }
 
     /// `[Symbol.for("key")]` ([`Self::at_registered_symbol_key`]) as the member name
     /// `[Symbol.for("key")]`, which sema names as it names the registered symbol `key`.
     fn parse_registered_symbol_key(&mut self) -> Ident {
         let lo = self.cur_lo();
-        for _ in 0..5 {
-            self.bump(); // [ Symbol . for (
+        for _ in 0..4 + self.symbol_word_len(1) {
+            self.bump(); // [ Symbol . for (, or [ globalThis . Symbol . for (
         }
         let key = match self.peek() {
             Tok::Str(idx) => self.payload_text(idx),

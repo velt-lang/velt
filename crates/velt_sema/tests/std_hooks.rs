@@ -21,7 +21,9 @@ use velt_sema::hir::{Def, DefId, FloatTy, IntTy, Nothing, PassMode, Program, TyI
 /// executor in Velt) and what std calls of it by role (velt/lang/hooks/sched_blocking, its pool;
 /// velt/process/child/child_reactor, its child processes; velt/net/dns/lookup_sched, its
 /// resolver) are loaded only for a native build, and its debug cell check
-/// (velt/lang/hooks/sched_cells) only by a debug compiler's.
+/// (velt/lang/hooks/sched_cells) only by a debug compiler's. Its `main` uses a closure as a value,
+/// as every program that calls an iterator helper does ([`ITERATION`]): without one, std's helper
+/// modules checked up front fail the exclusive-access check (#4399).
 const LOADS_ALL: &str = "import \"velt/lang/this_fn\";\nimport \"velt/lang/record/reflect\";\n\
     import \"velt/lang/hooks/any_record\";\nimport \"velt/lang/hooks/number_text\";\n\
     import \"velt/lang/hooks/number_float\";\nimport \"velt/host\";\n\
@@ -30,6 +32,7 @@ const LOADS_ALL: &str = "import \"velt/lang/this_fn\";\nimport \"velt/lang/recor
     import \"velt/ffi/ptr\";\nimport \"velt/ffi/str_bytes\";\nimport \"velt/ffi/c_string\";\n\
     import \"velt/ffi/export\";\n\
     import \"velt/lang/hooks/locale_compare\";\nimport \"velt/lang/hooks/sched\";\n\
+    import \"velt/lang/hooks/locale_case\";\n\
     import \"velt/lang/hooks/clock\";\n\
     import \"velt/lang/hooks/sched_blocking\";\n\
     import \"velt/lang/hooks/sched_cells\";\n\
@@ -38,7 +41,26 @@ const LOADS_ALL: &str = "import \"velt/lang/this_fn\";\nimport \"velt/lang/recor
     import \"velt/lang/hooks/json_replace\";\n\
     function main() {\n  const p = new Proxy({}, {});\n  const s = new Set<number>();\n  \
     const b = new Uint8Array(1);\n  const r = new RegExp(\"a\");\n  \
-    const j = JSON.parse<i64>(\"1\");\n  const v: JsonValue = JsonValue.of(1);\n}\n";
+    const j = JSON.parse<i64>(\"1\");\n  const v: JsonValue = JsonValue.of(1);\n  \
+    const f = (x: number) => x;\n}\n";
+
+/// The modules of the iterator helpers and of loops and spreads through `any`, which a check
+/// serves on demand (`velt_sema::iteration_module`) and this test's loader does not: imported
+/// for the checks with every std body, which compare their rows.
+const ITERATION: &str = "import \"velt/lang/map/iterator_helpers\";\n\
+    import \"velt/lang/map/iterator_helpers_throwing\";\nimport \"velt/lang/map/iterator_slices\";\n\
+    import \"velt/lang/hooks/any_walk\";\nimport \"velt/lang/hooks/any_values\";\n";
+
+/// The prelude modules the driver's loader adds for what a program uses (a `Function` replacer
+/// of `JSON.stringify`, a `BigInt`) and this test's loader does not.
+const PRELUDE_ON_USE: &str =
+    "import \"velt/prelude/json/this_walk\";\nimport \"velt/prelude/bigint/convert\";\n";
+
+/// [`LOADS_ALL`] with [`ITERATION`]'s and [`PRELUDE_ON_USE`]'s modules, for a check with every
+/// std body.
+fn loads_every_hook() -> Loaded {
+    load_src(&format!("{ITERATION}{PRELUDE_ON_USE}{LOADS_ALL}"))
+}
 
 /// Check `l` with every std body (`velt check --std`), requiring success.
 fn check_eager(l: &Loaded) -> Program {
@@ -256,6 +278,8 @@ fn same(p: &Program, t: TyId, env: Option<&Env>, want: &T, why: &mut String) -> 
             }
             None => false,
         },
+        // `Ptr<T>` is a type kind of its own (`ffi_ptr_type`).
+        (T::Named("Ptr", [w]), TyKind::Ptr(e)) => same(p, *e, env, w, why),
         (T::Named(n, ws), TyKind::Adt(d, args) | TyKind::Dyn(d, args)) => {
             union_members(p, *d).is_none() && short_name(p, *d) == *n && all(p, args, env, ws, why)
         }
@@ -389,7 +413,7 @@ fn wrong_hooks(p: &Program) -> Vec<String> {
 
 #[test]
 fn every_hook_resolves_with_its_signature() {
-    let wrong = wrong_hooks(&check_eager(&load_src(LOADS_ALL)));
+    let wrong = wrong_hooks(&check_eager(&loads_every_hook()));
     assert!(
         wrong.is_empty(),
         "velt_common std_hooks.rs:\n{}",
@@ -399,7 +423,8 @@ fn every_hook_resolves_with_its_signature() {
 
 /// Lazy std checks the lowered hooks of the values a program has: lowering calls them
 /// (`velt_common` `hook_sig.rs`). This program holds an `any`, arrays and functions, and has no
-/// class object, no reference to a host value, no `**`, no `catchUnwind`, no weak collection and
+/// class object, no reference to a host value, no `**`, no `catchUnwind`, no weak collection, no
+/// `RwLock` and
 /// no `get message()` on an error class, which the unchecked hooks wait for. Its `any` may hold a float, so the float writers are
 /// checked (`TextFloat`).
 #[test]
@@ -419,12 +444,31 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             "pow_f64",
             "pow_i64",
             "panic_raise",
+            // The off-task hub (share_off.velt): a promise without the executor, or a function C
+            // calls.
+            "share_off",
+            "share_off_id",
+            "share_off_arm",
             // An error's `message` through `any` where a class declares `get message()`
             // (`Construct::ErrorMessage`).
             "error_message",
             "host_ref_handle",
             "class_object",
             "class_object_statics",
+            "rw_read",
+            "rw_read_unlock",
+            "rw_write",
+            "rw_write_unlock",
+            "lk_mode",
+            "lk_write",
+            "lk_leave",
+            "lk_leave_to",
+            "lk_keep_made",
+            "lk_share_made",
+            "lk_kept_again",
+            "lk_kept_before",
+            "free_after_reads",
+            "xfer_keep_shared",
             // A `Mutex`'s count, lowered in a `velt dev` build only (`Construct::MutexHeld`).
             "mutex_held_locked",
             "mutex_held_unlocked",
@@ -476,7 +520,7 @@ fn a_weak_collection_has_lazy_std_check_the_weak_core() {
 /// and a `throws` there (inferred from its body) differs from its entry.
 #[test]
 fn a_throws_on_a_hook_no_code_reaches_differs() {
-    let mut l = load_src(LOADS_ALL);
+    let mut l = loads_every_hook();
     edit_module(&mut l, "std/lang/hooks/process", |src| {
         let old = "s: string): bool {\n";
         assert!(src.contains(old), "processWrite's signature moved");
@@ -583,4 +627,84 @@ fn a_generic_union_is_compared_with_its_type_arguments() {
     };
     assert_eq!(why, "`A` is `B` there");
     assert_eq!(show(&p, x, None), shown);
+}
+
+/// The rendered diagnostics of `src` checked with a loader (that serves nothing more), with each
+/// `(module, "function name(")` of `renamed` renamed in std first.
+fn check_renamed(src: &str, renamed: &[(&str, &str)]) -> String {
+    let mut l = load_src(src);
+    for (module, item) in renamed {
+        edit_module(&mut l, module, |src| {
+            assert!(src.contains(item), "`{item}` moved");
+            src.replace(item, &item.replace('(', "Renamed("))
+        });
+    }
+    let none = |_: &[String]| None;
+    let kept = velt_sema::StdLoads::default();
+    let loads = velt_sema::Loads {
+        run: &none,
+        kept: &kept,
+        prebuilt: None,
+    };
+    let opts = velt_sema::CheckOptions::default();
+    let gen = Default::default();
+    let (_, d) =
+        velt_sema::check_generating(&l.modules, l.root, opts, &gen, &[], None, Some(loads));
+    l.render(&d)
+}
+
+/// A walk through `any` whose module is loaded without its hook is an internal error, as a
+/// missing iterator helper is, not a loop that runs no step or a spread that gives the `any`
+/// back (#2197): `anyWalk` and `anyValues` renamed in std, a check with a loader.
+#[test]
+fn a_walk_through_any_missing_from_its_module_is_an_ice() {
+    let src = format!(
+        "{ITERATION}function main() {{\n  const a: any = [1, 2, 3];\n  let n = 0;\n  \
+         for (const x of a) {{\n    n += 1;\n  }}\n  const b: any[] = [...a];\n  \
+         console.log(n, b.length);\n}}\n"
+    );
+    let err = check_renamed(
+        &src,
+        &[
+            ("std/lang/hooks/any_walk", "function anyWalk("),
+            ("std/lang/hooks/any_values", "function anyValues("),
+        ],
+    );
+    for hook in ["anyWalk", "anyValues"] {
+        assert!(
+            err.contains(&format!("ICE: std's `{hook}`")),
+            "no internal error for the missing `{hook}`:\n{err}"
+        );
+    }
+}
+
+/// A prelude function sema calls by role (a row of `prelude_hooks.rs`) missing from its module
+/// is an internal error, not a program that builds without it and fails at run time (a replacer
+/// returning `any`) or a user error (`BigInt(10) < 11`'s mismatched types): `jsonReplacerOfAny`,
+/// `bigIntCompareNumber` and `consoleNumber` renamed in std.
+#[test]
+fn a_prelude_function_sema_calls_missing_is_an_ice() {
+    let src = format!(
+        "{ITERATION}{PRELUDE_ON_USE}import \"velt/lang/hooks/json_replace\";\n\
+         function main() {{\n  const o = {{ f: 1 }};\n  \
+         console.log(JSON.stringify(o, (k: string, v: any): any => k == \"f\" ? 99 : v));\n  \
+         console.log(BigInt(10) < 11);\n  const v: any = 3;\n  console.log(\"%d!\", v);\n}}\n"
+    );
+    let err = check_renamed(
+        &src,
+        &[
+            ("std/prelude/json/layout", "function jsonReplacerOfAny("),
+            (
+                "std/prelude/bigint/convert",
+                "function bigIntCompareNumber(",
+            ),
+            ("std/prelude/console_format", "function consoleNumber("),
+        ],
+    );
+    for hook in ["jsonReplacerOfAny", "bigIntCompareNumber", "consoleNumber"] {
+        assert!(
+            err.contains(&format!("ICE: std's `{hook}`")),
+            "no internal error for the missing `{hook}`:\n{err}"
+        );
+    }
 }

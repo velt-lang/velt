@@ -1,0 +1,53 @@
+// check: no leaks
+// A `forEach` callback in a `read` stores a wrapper of a closure it made and calls again, which
+// puts into an array of its own only values of types no lock's value can hold: a caller's array
+// of strings beside a lock of numbers, or numbers.
+// Allowed, and the same closure in both places, as in JavaScript (#3126; the refused shape:
+// errors/rwlock_read_kept_wrapper_changes_callbacks_array).
+function strings(v: string[], fs: (() => number)[]): number {
+  const lock = new RwLock<{ items: number[] }>({ items: [1] });
+  let n = 0;
+  lock.read((x) => {
+    [1, 2].forEach((k) => {
+      const mine: string[][] = [];
+      const take = () => {
+        mine.push(v);
+        return mine.length;
+      };
+      fs.push(() => take());
+      n += take();
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+function numbers(v: number[], fs: (() => number)[]): number {
+  const lock = new RwLock<{ items: number[] }>({ items: [1] });
+  let n = 0;
+  lock.read((x) => {
+    [1, 2].forEach((k) => {
+      const mine: number[] = [];
+      const take = () => {
+        mine.push(v[0] + k);
+        return mine.length;
+      };
+      fs.push(() => take());
+      n += take();
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+function main() {
+  for (let i = 0; i < 2; i++) {
+    const fs: (() => number)[] = [];
+    let n = strings(["a", "b"], fs) + numbers([5], fs);
+    for (const f of fs) {
+      n += f();
+    }
+    console.log(n, fs.length);
+  }
+}
+main();

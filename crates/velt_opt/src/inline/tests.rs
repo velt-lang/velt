@@ -168,6 +168,9 @@ fn budget_caps_growth() {
         set_aside: vec![],
         set_aside_total: 0,
         cycles: FxHashMap::default(),
+        brought: FxHashMap::default(),
+        hint_origins: FxHashMap::default(),
+        made_direct: FxHashMap::default(),
     };
     run(&mut p, &mut budget, crate::Served::default());
     assert_valid(&p);
@@ -367,92 +370,6 @@ fn a_large_callee_an_inlined_body_brings_into_a_loop_stays_a_call() {
     );
 }
 
-#[test]
-fn a_nested_call_passing_a_static_keeps_the_loop_limit() {
-    // As above, but `outer` passes `leaf` a static (a literal key): its copy in the loop is
-    // inlined, since the callee folds what it tests of the key.
-    nested_call_passing_a_static(Key::Direct);
-}
-
-#[test]
-fn a_nested_call_passing_a_local_holding_a_static_keeps_the_loop_limit() {
-    // The static is stored in a local first, which the call passes.
-    nested_call_passing_a_static(Key::Local);
-}
-
-#[test]
-fn a_nested_call_passing_the_address_of_a_local_holding_a_static_keeps_the_loop_limit() {
-    // An `any` key's shape: the static is the second half of a pair in a local, and the call
-    // passes the pair's address.
-    nested_call_passing_a_static(Key::Address);
-}
-
-/// How `outer` passes the static to `leaf` in [`nested_call_passing_a_static`].
-#[derive(Clone, Copy)]
-enum Key {
-    Direct,
-    Local,
-    Address,
-}
-
-/// `leaf(x, key)`, past `NESTED_LOOP_COST` and under `LOOP_COST`, called twice by `outer` with a
-/// static passed as `how` says; the loop's copy of `outer` must have both calls inlined.
-fn nested_call_passing_a_static(how: Key) {
-    let mut pb = ProgramBuilder::new();
-    let key = pb.stat(b"key", 1);
-    let pair = pb.agg("pair", 16, 8, &[(Ty::I64, 0), (Ty::Ptr, 8)]);
-    let mut fb = FuncBuilder::new("leaf", &[Ty::I64, Ty::Ptr], Ty::I64, Linkage::Internal);
-    let x = fb.param(0);
-    let b = fb.block();
-    for _ in 0..NESTED_LOOP_COST + 50 {
-        fb.assign(b, x, bin(BinOp::Add, copy_local(x), int(1, Ty::I64)));
-    }
-    fb.ret(b, copy_local(x));
-    let leaf = pb.add(fb.finish());
-    let mut fb = FuncBuilder::new("outer", &[Ty::I64], Ty::I64, Linkage::Internal);
-    let acc = fb.param(0);
-    let mut at = fb.block();
-    let stat = Operand::Const(Const::Static(key), Ty::Ptr);
-    let arg = match how {
-        Key::Direct => stat,
-        Key::Local => {
-            let k = fb.local(Ty::Ptr);
-            fb.assign(at, k, Rvalue::Use(stat));
-            copy_local(k)
-        }
-        Key::Address => {
-            let pr = fb.local(Ty::Agg(pair));
-            fb.push(at, Stmt::Assign(field(pr, 1), Rvalue::Use(stat)));
-            let a = fb.local(Ty::Ptr);
-            fb.assign(at, a, Rvalue::AddrOf(velt_vir::vir::Place::local(pr)));
-            copy_local(a)
-        }
-    };
-    // Two calls, so `leaf` is not called once (that rule would take it into `outer` first).
-    for _ in 0..2 {
-        at = fb.call(
-            at,
-            Callee::Func(leaf),
-            vec![copy_local(acc), arg.clone()],
-            Some(acc),
-        );
-    }
-    fb.ret(at, copy_local(acc));
-    let outer = pb.add(fb.finish());
-    pb.add(caller_named("other", &[outer], 1, Linkage::Export));
-    let looping = pb.add(looping_caller(&[outer]));
-    let mut p = pb.finish();
-    inline(&mut p);
-    let main = &p.funcs[looping.0 as usize];
-    assert_eq!(
-        calls_to(&p.funcs[outer.0 as usize], leaf),
-        2,
-        "outer keeps its calls"
-    );
-    assert_eq!(calls_to(main, outer), 0, "the loop's own call");
-    assert_eq!(calls_to(main, leaf), 0, "the nested calls passing a static");
-}
-
 /// `caller` with another name and linkage, taking one `i64`.
 fn caller_named(name: &str, callees: &[FuncId], times: usize, linkage: Linkage) -> Function {
     let mut fb = FuncBuilder::new(name, &[Ty::I64], Ty::I64, linkage);
@@ -591,20 +508,37 @@ fn debug_builds_inline_std_forwarders_only() {
     assert!(helpers[pair.0 as usize]);
 }
 
-/// A callee between `SMALL_COST` and `LEAF_COST`: `adds` additions, then (`math`) the square
-/// root of the result as a math statement (`Rvalue::Intrinsic`).
-fn math_callee(math: bool) -> Program {
+/// What [`math_callee`]'s `f` computes besides its additions.
+#[derive(PartialEq)]
+enum Op {
+    Nothing,
+    Sqrt,
+    /// A number key's truncation (`Intrinsic::TruncI64`), no math operation.
+    Trunc,
+}
+
+/// A callee between `SMALL_COST` and `LEAF_COST`: 60 additions, then `op` on the result.
+fn math_callee(op: Op) -> Program {
     let mut pb = ProgramBuilder::new();
     pb.ext("velt_rt_math_sqrt", &[Ty::F64], Ty::F64, false);
     let mut fb = FuncBuilder::new("f", &[Ty::F64], Ty::F64, Linkage::Internal);
     let x = fb.param(0);
+    let i = fb.local(Ty::I64);
     let b = fb.block();
     for _ in 0..60 {
         fb.assign(b, x, bin(BinOp::Add, copy_local(x), float(1.0, Ty::F64)));
     }
-    if math {
-        let sqrt = velt_vir::vir::Intrinsic::Math(velt_vir::math::MathOp::Sqrt);
-        fb.assign(b, x, Rvalue::Intrinsic(sqrt, vec![copy_local(x)]));
+    match op {
+        Op::Nothing => {}
+        Op::Sqrt => {
+            let sqrt = velt_vir::vir::Intrinsic::Math(velt_vir::math::MathOp::Sqrt);
+            fb.assign(b, x, Rvalue::Intrinsic(sqrt, vec![copy_local(x)]));
+        }
+        Op::Trunc => {
+            let trunc = velt_vir::vir::Intrinsic::TruncI64 { f32: false };
+            fb.assign(b, i, Rvalue::Intrinsic(trunc, vec![copy_local(x)]));
+            fb.assign(b, x, Rvalue::Cast(copy_local(i), Ty::F64));
+        }
     }
     fb.ret(b, copy_local(x));
     let f = pb.add(fb.finish());
@@ -622,13 +556,18 @@ fn math_callee(math: bool) -> Program {
 #[test]
 fn math_statements_keep_a_callee_from_being_a_leaf() {
     // Without math, `f` is a leaf of cost above `SMALL_COST`: inlined at both calls.
-    let mut p = math_callee(false);
+    let mut p = math_callee(Op::Nothing);
     inline(&mut p);
     assert_eq!(calls_to(&p.funcs[1], FuncId(0)), 0);
     // A math operation counts as the call it was lowered from: `f` stays a call.
-    let mut p = math_callee(true);
+    let mut p = math_callee(Op::Sqrt);
     inline(&mut p);
     assert_eq!(calls_to(&p.funcs[1], FuncId(0)), 2);
+    // A number key's truncation was a cast before it was an intrinsic (#4315), never a call:
+    // `f` stays a leaf.
+    let mut p = math_callee(Op::Trunc);
+    inline(&mut p);
+    assert_eq!(calls_to(&p.funcs[1], FuncId(0)), 0);
 }
 
 #[test]
@@ -755,6 +694,10 @@ fn a_callee_called_once_is_inlined_whatever_its_cleanup_pads_add() {
 }
 
 mod budget;
+mod consts;
+mod hints;
+mod nested_static;
+mod rounds;
 
 #[test]
 fn a_rare_callee_is_inlined_only_where_trivial() {

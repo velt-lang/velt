@@ -21,27 +21,31 @@
 //! The callbacks are found by [`callbacks`]; one whose body is not found ([`opaque`]) is
 //! accepted when no function it may be crosses the lock ([`candidates`]). The standard
 //! library's own callbacks keep identity through stores: they move values out of the lock
-//! deliberately (std/prelude/promise.velt `takeSettlement`).
+//! deliberately.
 
 mod callbacks;
 mod candidates;
+mod dispatch;
+mod handles;
 mod kept;
 mod later;
 mod moves;
 mod opaque;
 mod promises;
 mod read_only;
+mod read_parts;
 mod regions;
 mod stores;
 mod summary;
 mod values;
+mod wrapped;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_common::{Diagnostic, Span};
 
 use crate::ctx::Ctx;
-use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, FnDef, TyKind};
+use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, FnDef, TyId, TyKind};
 use crate::visit::{self, VisitMut};
 
 /// Values crossing the lock whose types `crate::weak_threads` checks for weak collections: the
@@ -57,7 +61,10 @@ pub(crate) fn check_locked(cx: &mut Ctx) -> WeakCrossings {
     if found.callbacks.is_empty() && found.named.is_empty() && found.opaque.is_empty() {
         return vec![];
     }
-    let summaries = summary::Summaries::compute(cx);
+    // An opaque callback's candidates may ask about any function: any named function with its
+    // parameter types, even one never used as a value (`mutex_with_opaque_candidate`).
+    let asked = found.opaque.is_empty().then(|| summary::asked(cx, &found));
+    let summaries = summary::Summaries::compute(cx, asked);
     // Before the callbacks are rewritten: a candidate is checked as written. Only programs with
     // an opaque callback pay for the candidates.
     if !found.opaque.is_empty() {
@@ -79,6 +86,7 @@ pub(crate) fn check_locked(cx: &mut Ctx) -> WeakCrossings {
             named_callback(cx, &summaries, g, span);
         }
     }
+    let lock_tys = program_lock_types(cx, &reads);
     let mut done = FxHashSet::default();
     let mut reported = FxHashSet::default();
     let mut weak = vec![];
@@ -98,12 +106,38 @@ pub(crate) fn check_locked(cx: &mut Ctx) -> WeakCrossings {
             &summaries,
             &mut res,
             (c, direct),
-            (mutex_literals.contains(&c), reads.get(&c).copied()),
+            (
+                mutex_literals.contains(&c),
+                reads.get(&c).copied(),
+                &lock_tys,
+            ),
             &mut reported,
             &mut weak,
         );
     }
     weak
+}
+
+/// The value of a `read` callback `c`'s lock: its first parameter after the captures.
+fn read_value(cx: &Ctx, c: DefId) -> Option<TyId> {
+    let Some(Def::Fn(f)) = &cx.defs[c.0 as usize] else {
+        return None;
+    };
+    f.params.get(f.captures.len()).map(|p| p.ty)
+}
+
+/// The types every `read` callback's value may hold (`regions::lock_types`): read mode counts
+/// them all its own way, whichever lock a callback holds (VIR's lock set is the program's).
+fn program_lock_types(cx: &mut Ctx, reads: &FxHashMap<DefId, bool>) -> FxHashSet<TyId> {
+    let mut out = FxHashSet::default();
+    let mut cs: Vec<DefId> = reads.keys().copied().collect();
+    cs.sort_by_key(|c| c.0);
+    for c in cs {
+        if let Some(t) = read_value(cx, c) {
+            regions::lock_types(cx, t, &mut out);
+        }
+    }
+    out
 }
 
 /// The `read` callbacks among `reads` (callback, the function its `read` call is in), each with
@@ -254,7 +288,16 @@ struct Crossings {
     inward: Vec<(crate::hir::LocalId, Span, bool)>,
     stored_fns: Vec<(DefId, Span)>,
     made_stored: Vec<(DefId, crate::hir::LocalId, Span)>,
+    kept: wrapped::Kept,
 }
+
+/// What callback `c` moves into the lock, whether it is a `read` callback (nested in another),
+/// and the types any `read` callback's value may hold (`program_lock_types`).
+type Taking<'a> = (
+    &'a FxHashSet<crate::hir::LocalId>,
+    Option<bool>,
+    &'a FxHashSet<TyId>,
+);
 
 /// Run the checks of callback `c` on its `bodies` (`take_bodies`), rewriting them.
 fn crossings(
@@ -264,7 +307,7 @@ fn crossings(
     bodies: &mut [(DefId, FnDef)],
     resolved: FxHashSet<Span>,
     named: FxHashMap<Span, Vec<DefId>>,
-    (moved, read): (&FxHashSet<crate::hir::LocalId>, Option<bool>),
+    (moved, read, all_lock_tys): Taking,
 ) -> Crossings {
     let mut r = regions::Regions::new(c, bodies, moved);
     r.read = read;
@@ -322,6 +365,13 @@ fn crossings(
         inward,
         stored_fns,
         made_stored: std::mem::take(&mut r.made_stored),
+        kept: wrapped::Kept {
+            stored: std::mem::take(&mut r.stored_literals),
+            made_fns: std::mem::take(&mut r.made_fns),
+            alias: r.alias.clone(),
+            lock_tys: all_lock_tys.clone(),
+            callback: c,
+        },
     }
 }
 
@@ -333,7 +383,7 @@ fn check_callback(
     s: &summary::Summaries,
     res: &mut values::Resolver,
     (c, direct): (DefId, bool),
-    (at_mutex, read): (bool, Option<bool>),
+    (at_mutex, read, lock_tys): (bool, Option<bool>, &FxHashSet<TyId>),
     reported: &mut FxHashSet<Span>,
     weak: &mut WeakCrossings,
 ) {
@@ -344,7 +394,15 @@ fn check_callback(
     };
     let (mut bodies, resolved, named) = take_bodies(cx, res, c);
     weak_across(cx, (c, direct), &bodies, reported, weak);
-    let found = crossings(cx, s, c, &mut bodies, resolved, named, (&moved, read));
+    let found = crossings(
+        cx,
+        s,
+        c,
+        &mut bodies,
+        resolved,
+        named,
+        (&moved, read, lock_tys),
+    );
     for (d, f) in bodies {
         cx.defs[d.0 as usize] = Some(Def::Fn(f));
     }
@@ -374,33 +432,8 @@ fn check_callback(
         unfixable_error(cx, u);
     }
     later_uses(cx, res, c, found.inward, reported);
-    made_copied(cx, found.made_stored, reported);
-}
-
-/// Report a closure a `read` callback made that it gives the caller's containers while still
-/// holding it (`stores::note_made`): they get a copy of what it captures, where JavaScript
-/// shares the closure.
-fn made_copied(
-    cx: &mut Ctx,
-    stored: Vec<(DefId, crate::hir::LocalId, Span)>,
-    reported: &mut FxHashSet<Span>,
-) {
-    for (d, l, at) in stored {
-        if !reported.insert(at) {
-            continue;
-        }
-        let name = match &cx.defs[d.0 as usize] {
-            Some(Def::Fn(body)) => body.body.locals[l.0 as usize].name.clone(),
-            _ => continue,
-        };
-        cx.error(
-            Diagnostic::error(
-                format!("this gives the caller's containers a copy of `{name}`, which the `read` callback made and still uses, where JavaScript would share it"),
-                at,
-            )
-            .with_note(format!("the copy would not see what the callback changes through `{name}` afterwards; store a closure as its last use in the callback (it then stays the same closure), move an object's items in the callback itself, or make it outside the `read`")),
-        );
-    }
+    wrapped::made_copied(cx, found.made_stored, reported);
+    wrapped::wrapped_changers(cx, &found.kept, reported);
 }
 
 /// A weak collection used across the lock (docs/internals/design/weak-refs.md "Threads and
@@ -578,12 +611,12 @@ fn results(f: &FnDef) -> Vec<Expr> {
 }
 
 /// The results of a `read` callback `c` nested in another that hold a part of the value it
-/// reads (`stores::read_part`): JavaScript gives the outer callback that part itself.
+/// reads (`read_parts::read_part`): JavaScript gives the outer callback that part itself.
 fn read_results(cx: &mut Ctx, r: &regions::Regions, c: DefId, f: &FnDef) -> Vec<stores::Unfixable> {
     let mut out = vec![];
     for e in results(f) {
         let bits = r.mentions(cx, c, &e);
-        if stores::read_part(cx, r, c, &e, (regions::OUT, bits)) {
+        if read_parts::read_part(cx, r, c, &e, (regions::OUT, bits)) {
             let kind = stores::Cross::ReadPart { returned: true };
             out.push(stores::Unfixable { span: e.span, kind });
             continue;

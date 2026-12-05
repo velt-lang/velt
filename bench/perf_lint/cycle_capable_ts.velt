@@ -1,0 +1,29 @@
+// perf/cycle-capable, the TypeScript form: a tree whose nodes refer to their parent. Each tree
+// the loop lets go of is a cycle (parent <-> child), which counting never frees.
+class TreeNode {
+  name: string;
+  parent: TreeNode | null = null;
+  children: TreeNode[] = [];
+  constructor(name: string) {
+    this.name = name;
+  }
+}
+
+function tree(i: number): TreeNode {
+  const root = new TreeNode(`root ${i}`);
+  for (let k = 0; k < 10; k++) {
+    const kid = new TreeNode(`kid ${k}`);
+    kid.parent = root;
+    root.children.push(kid);
+  }
+  return root;
+}
+
+function main() {
+  let names = 0;
+  for (let i = 0; i < 10000; i++) {
+    const t = tree(i);
+    names += t.children.length;
+  }
+  console.log(names);
+}

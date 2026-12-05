@@ -52,6 +52,16 @@ impl Consumable {
         matches!(self.src, Source::Fresh(_))
     }
 
+    /// A fresh array `h` (a call's result) as a source, which a spread takes as it is.
+    pub(super) fn fresh(h: hir::Expr, elem: TyId) -> Consumable {
+        let span = h.span;
+        Consumable {
+            src: Source::Fresh(h),
+            elem,
+            span,
+        }
+    }
+
     /// The new array of a fresh source (`is_fresh`).
     pub(super) fn into_fresh(self) -> hir::Expr {
         match self.src {
@@ -72,6 +82,125 @@ impl FnCx<'_, '_> {
                 || self.cx.class_of(t).is_some() && self.method_exists(t, "entries"))
     }
 
+    /// What is left of a `Map`'s or a `Set`'s iterator `h` (or of a map or set itself, which
+    /// iterate as `entries()` and `values()`), as an array through its `toArray()`: one pass over
+    /// the map, no `next()` per value. For consumers that take every value and run nothing
+    /// between them (a spread, `Array.from` without a callback, an array argument), so the
+    /// array is what `next()` would give one by one. `Err(h)`, unchanged, for any other value,
+    /// and while a class in the program overrides a method the consumer would call instead.
+    pub(in crate::body) fn drained(&mut self, h: hir::Expr) -> Result<hir::Expr, hir::Expr> {
+        let span = h.span;
+        let via = if self.is_prelude_map(h.ty) {
+            Some("entries")
+        } else if self.is_std_set(h.ty) && !self.overridden(h.ty, ast::SYMBOL_ITERATOR) {
+            Some("values")
+        } else {
+            None
+        };
+        if let Some(m) = via {
+            if self.overridden(h.ty, m) {
+                return Err(h);
+            }
+        } else if !self.is_iterator_value(h.ty) {
+            return Err(h);
+        }
+        let it = match via {
+            Some(m) => match self.method_call_hir(h, m, span) {
+                Some(it) => it,
+                None => return Ok(self.error_expr(span)),
+            },
+            None => h,
+        };
+        let lasting = [ast::SYMBOL_ITERATOR, "next", "toArray"];
+        if lasting.iter().any(|m| self.overridden(it.ty, m)) {
+            return Err(it);
+        }
+        Ok(self
+            .method_call_hir(it, "toArray", span)
+            .unwrap_or_else(|| self.error_expr(span)))
+    }
+
+    /// Two values a conditional, `??`, `||` or `&&` may give, where one is a std iterator (a
+    /// `Map`'s or a `Set`'s, or a helper) and the other an array or another kind of iterator of the
+    /// same values (`m?.keys() ?? []`, `b ? m.keys() : s.values()`): both as `IteratorHelper`s
+    /// that read them live (`joined_helper`), so the join is one, as stored, looped or spread, as
+    /// JavaScript's union of the two is. Both unchanged otherwise.
+    pub(in crate::body) fn iterator_join(
+        &mut self,
+        a: hir::Expr,
+        b: hir::Expr,
+    ) -> (hir::Expr, hir::Expr) {
+        let (ia, ib) = (self.is_iterator_value(a.ty), self.is_iterator_value(b.ty));
+        if !(ia || ib) || a.ty == b.ty {
+            return (a, b);
+        }
+        let Some(elem) = self.joined_elem(&[a.ty, b.ty]) else {
+            return (a, b);
+        };
+        let a = self.joined_helper(a, elem);
+        let b = self.joined_helper(b, elem);
+        (a, b)
+    }
+
+    /// The values the iterators and arrays of `tys` give, when they give the same (an empty
+    /// array literal's `never` gives any): `None` when one is neither or they differ.
+    fn joined_elem(&self, tys: &[TyId]) -> Option<TyId> {
+        let never = self.cx.ty.never;
+        let mut elem = None;
+        for &t in tys {
+            let e = match self.is_iterator_value(t) {
+                true => self.std_iterator_elem(t),
+                false => self.cx.ty.array_elem(t)?,
+            };
+            match elem {
+                _ if e == never => {}
+                None => elem = Some(e),
+                Some(x) if x == e => {}
+                Some(_) => return None,
+            }
+        }
+        elem.or(Some(never))
+    }
+
+    /// `[m.keys(), s.values()]`: elements that are std iterators of different kinds, each as an
+    /// `IteratorHelper` reading it live (`iterator_join`), when they give the same values. `None`
+    /// (nothing changed) otherwise.
+    pub(in crate::body) fn iterator_elems(
+        &mut self,
+        out: &mut [Option<hir::Expr>],
+    ) -> Option<TyId> {
+        let tys: Vec<TyId> = out.iter().flatten().map(|h| h.ty).collect();
+        let first = *tys.first()?;
+        if tys.iter().all(|&t| t == first) || !tys.iter().all(|&t| self.is_iterator_value(t)) {
+            return None;
+        }
+        let elem = self.joined_elem(&tys)?;
+        let mut ty = None;
+        for slot in out.iter_mut() {
+            if let Some(h) = slot.take() {
+                let h = self.joined_helper(h, elem);
+                ty = ty.or(Some(h.ty));
+                *slot = Some(h);
+            }
+        }
+        ty
+    }
+
+    /// The `T` of a `MapIterator<T>`, `SetIterator<T>` or `IteratorHelper<T, E>`.
+    pub(in crate::body) fn std_iterator_elem(&self, t: TyId) -> TyId {
+        match self.cx.ty.kind(t) {
+            TyKind::Adt(_, args) if !args.is_empty() => args[0],
+            _ => self.cx.ty.error,
+        }
+    }
+
+    /// Is `t` the prelude's `MapIterator<T>` or `SetIterator<T>`?
+    pub(in crate::body) fn is_std_iterator(&self, t: TyId) -> bool {
+        matches!(self.cx.ty.kind(t), TyKind::Adt(d, _)
+            if Some(*d) == self.cx.prelude_adt("MapIterator")
+                || Some(*d) == self.cx.prelude_adt("SetIterator"))
+    }
+
     /// `src` as a source of values, or `None` when `for...of` cannot iterate it (nothing is
     /// reported then, unless the iterable itself is ill-formed).
     pub(super) fn consumable(&mut self, src: hir::Expr) -> Option<Consumable> {
@@ -89,7 +218,12 @@ impl FnCx<'_, '_> {
         }
         let (src, fresh) =
             if self.cx.class_of(src.ty).is_some() && self.method_exists(src.ty, "entries") {
-                (self.entries_of(src, span), true)
+                let entries = self.entries_of(src, span);
+                // A `Map`'s `entries()` is an iterator (a `MapIterator`), another class's may be.
+                if self.is_iterable(entries.ty) {
+                    return self.consumable(entries);
+                }
+                (entries, true)
             } else if src.ty == self.cx.ty.str_ {
                 (self.chars_of(src, span), true)
             } else {
@@ -215,7 +349,14 @@ impl FnCx<'_, '_> {
     /// An argument of `new Map(...)` / `new Set(...)` (`T[]` parameter `param`) that is a
     /// non-array iterable: its values as an array.
     pub(super) fn collected_arg(&mut self, h: hir::Expr, param: TyId) -> hir::Expr {
-        if self.cx.ty.array_elem(param).is_none() || !self.is_consumable(h.ty) {
+        if self.cx.ty.array_elem(param).is_none() {
+            return h;
+        }
+        let h = match self.drained(h) {
+            Ok(values) => return values,
+            Err(h) => h,
+        };
+        if !self.is_consumable(h.ty) {
             return h;
         }
         let span = h.span;
@@ -233,13 +374,32 @@ impl FnCx<'_, '_> {
         f: Option<&Expr>,
         span: Span,
     ) -> Option<hir::Expr> {
-        let h = self.expr(src, None, Want::Borrow);
-        let ty = h.ty;
+        let mut h = self.expr(src, None, Want::Borrow);
+        if self.cx.ty.is_bottom(h.ty) {
+            // `Array.from(boom(), f)`: `f` is checked, and never evaluated.
+            if let Some(f) = f {
+                self.expr(f, None, Want::Borrow);
+            }
+            return Some(self.bottom_operand(vec![], h, span));
+        }
+        // `Array.from(a, boom())`: `a`, then the callback, which never comes.
+        if let Some(f) = f.filter(|f| as_arrow(f).is_none()) {
+            if self.trial_type(f) == Some(self.cx.ty.never) {
+                let fh = self.expr(f, None, Want::Borrow);
+                return Some(self.bottom_operand(vec![h], fh, span));
+            }
+        }
+        if f.is_none() {
+            h = match self.drained(h) {
+                Ok(values) => return Some(values),
+                Err(h) => h,
+            };
+        }
         let Some(c) = self.consumable(h) else {
             if let Some(f) = f {
                 self.expr(f, None, Want::Borrow);
             }
-            return self.cx.ty.is_bottom(ty).then(|| self.error_expr(span));
+            return None;
         };
         let Some(f) = f else {
             return Some(self.collect(c, None));
@@ -269,7 +429,7 @@ impl FnCx<'_, '_> {
         };
         let ret = match self.cx.ty.kind(fh.ty) {
             TyKind::FnPtr { ret, .. } => *ret,
-            _ if self.cx.ty.is_bottom(fh.ty) => return self.error_expr(span),
+            _ if self.cx.ty.is_bottom(fh.ty) => return self.bottom_operand(vec![], fh, span),
             _ => {
                 let tn = self.cx.display(fh.ty);
                 self.cx.err(
@@ -328,11 +488,6 @@ impl Synth {
             span,
             at: Span::new(span.file, span.lo, span.lo),
         }
-    }
-
-    /// The hidden name of an index.
-    pub(super) fn index_name(&self) -> String {
-        self.index.clone()
     }
 
     pub(super) fn expr(&self, kind: E) -> Expr {

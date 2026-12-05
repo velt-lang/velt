@@ -168,8 +168,12 @@ impl<'a> Printer<'a> {
                     .default
                     .as_ref()
                     .is_some_and(|d| d.span == param.ty.span);
+                // A default the function applies itself has the parser's `| undefined`
+                // (zero-width), which `ty_optional` leaves out.
                 let mut doc = if inferred {
                     cat![mods, name]
+                } else if param.default.is_some() {
+                    cat![mods, name, ": ", p.ty_optional(&param.ty)]
                 } else {
                     cat![mods, name, ": ", p.ty(&param.ty)]
                 };
@@ -257,7 +261,9 @@ impl<'a> Printer<'a> {
                     return cat![name, "?", ty];
                 }
                 let dots = if param.rest { "..." } else { "" };
+                // A default the arrow applies itself has the parser's `| undefined` (zero-width).
                 let ty = match &param.ty {
+                    Some(ty) if param.default.is_some() => cat![": ", p.ty_optional(ty)],
                     Some(ty) => cat![": ", p.ty(ty)],
                     None => nil(),
                 };

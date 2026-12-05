@@ -178,8 +178,10 @@ and std's JSON generator writes such a class but does not decode it.
 
 A generated module is checked in the scope of the module that declares the generated function:
 that module's imports and top-level declarations, exported or not, are visible, as if the
-generated code were appended to it. A generated module cannot import. It is never a std module,
-so it has no compiler intrinsics. Besides `__construct`, generated code may use three names that
+generated code were appended to it. A generated module cannot import. It is never a std module:
+it reaches a compiler intrinsic only through a std declaring module that imports it (velt/lang/equal's
+code tests a field a constructor may leave unset with `fieldLeftUnset`), so a package's generated
+code has none. Besides `__construct`, generated code may use three names that
 resolve only in generated modules:
 
 | Name | Meaning |
@@ -187,6 +189,7 @@ resolve only in generated modules:
 | `__type<"<instance>", <index>>` | A type handle: the type at position `index` of the walk from the type arguments of the demanded instance with that fingerprint (`generated/handles.rs`). `Output.typeName` returns these, so generated code can name any type a request reaches, including types Velt syntax cannot write (a type declared inside a function, an object type with a symbol key, an intersection). |
 | `__arm(v, i)` | Whether the union `v` holds its model member `i`; narrowing understands it, so a generator can tell apart members no JavaScript test distinguishes (`i32 \| f64`). |
 | `__member<E>(i)` | Member `i` of enum `E` (`generated/member.rs`). |
+| `__keyOrder(v)` | The key order word of the struct or object value `v` whose type's objects each list their keys in an order of their own (the model's `Type.perObject`): the number of fields in bits 0..4, the index in `Type.fields` of the `k`-th key in bits `4 + 4k` (`generated/key_order_word.rs`). |
 
 Generated code may also set a readonly field of a value it is building (a `const` it initialized
 with an object or struct literal in the same function), as a constructor sets `this`'s. A
@@ -250,16 +253,21 @@ the first check has not loaded the module yet, so the program is checked from sc
 Generator work is cached in the build cache (`crates/veltc/src/generate/cache.rs`):
 
 - **Output** (kind `generated`): what a host wrote for a round's input, keyed by the compiler's
-  identity, the host program and the input (the requests and their model). The files the host's
-  build read (the generators and what they import) are recorded as build-stamp entries, so a
-  changed generator misses the cache.
-- **Offers** (kind `generated-offer`): per program root, the generated modules its last build
-  used, each instance with a fingerprint (`Model::fingerprint`: the model reachable from its
-  type arguments, renumbered from them, without positions, and the function's signature). The
-  first check is offered them; when they cover the demand, the program is checked once and no
-  generator runs. An offered module whose instances are no longer demanded is dropped, never
-  reported.
-- The generators' files are part of the program's build stamp.
+  identity, the std tree in use (`$VELT_STD` or the one beside the compiler, resolved), the host
+  program and the input (the requests and their model). The files the host's build read (the
+  generators and what they import) are recorded as build-stamp entries, so a changed generator
+  misses the cache. A build that switches to another std tree misses it too: the recorded files
+  are the other tree's, unchanged, so the key carries the tree (#4209).
+- **Offers** (kind `generated-offer`): per program root and std tree, the generated modules its
+  last build used, each instance with a fingerprint (`Model::fingerprint`: the model reachable
+  from its type arguments, renumbered from them, without positions, and the function's
+  signature). The first check is offered them; when they cover the demand, the program is
+  checked once and no generator runs. An offered module whose instances are no longer demanded
+  is dropped, never reported.
+- The generators' files are part of the program's build stamp: the entries of the host's stamp,
+  or, for a host the JIT runs (no build cache), what its build read, which `velt
+  __generate-host` writes to a file the compiler names (`VELT_GENERATE_INPUTS`) before the
+  host's `main` runs (#4321).
 
 The steady state (an edit that changes no type a generator sees) costs one check and no
 generator run.

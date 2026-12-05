@@ -1,9 +1,9 @@
-// JS idioms that Velt spells differently get an error with the fix (`xs.length = 0` compiles):
-// using the result of an in-place array method on a variable (`toSorted`/`toReversed` for
-// `sort` and `reverse`; for `fill`, the variable; on a temporary it is the array; other types'
-// `sort` get no array hint), a `catch` that changes a promise's value type, and the `process` members that are not
-// values, can only be called, or can't be assigned or deleted, and changing `process.argv` in
-// place (each read is a new array).
+// JS idioms that Velt spells differently get an error with the fix (`xs.length = 0` compiles,
+// and so do the results of an array's `sort`, `reverse` and `fill`, which return the array as in
+// JavaScript, #3760): the result of a class's own `sort` that returns nothing, and the
+// `process` members that are not values, can only be called, or can't be assigned or deleted,
+// and changing `process.argv` in place (each read is a new array); a `catch` that keeps the
+// value type compiles.
 class Deck {
   sort() {}
 }
@@ -21,7 +21,7 @@ async function main() {
   const zeros = xs.slice().fill(0);
   const deck = new Deck();
   const shuffled = deck.sort();
-  const count = await fetchCount().catch(() => "none");
+  const count = await fetchCount().catch(() => 0);
   const out = process.stdout;
   const names = Object.keys(process.env);
   process.env.HOME = "/tmp";

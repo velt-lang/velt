@@ -312,6 +312,7 @@ fn adt_def(cx: &mut Ctx, d: DefId, memo: &mut FxHashMap<DefId, Vec<Option<hir::E
         .collect();
     let declared_struct = a.kind == AdtKind::Struct && a.decl.is_some() && !cx.place_struct(d);
     let c_struct = a.decl.is_some_and(|t| t.c_struct);
+    let c_type = a.decl.is_some_and(|t| t.c_type);
     let (name, kind, base, ctor, vtable, span) = (
         a.qual_name.clone(),
         a.kind,
@@ -337,6 +338,7 @@ fn adt_def(cx: &mut Ctx, d: DefId, memo: &mut FxHashMap<DefId, Vec<Option<hir::E
         is_copy: cx.is_copy(st),
         declared_struct,
         c_struct,
+        c_type,
         private_fields,
         opaque,
         base,

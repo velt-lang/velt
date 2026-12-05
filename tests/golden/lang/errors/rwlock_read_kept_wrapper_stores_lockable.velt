@@ -1,0 +1,204 @@
+// A closure a `read` callback's code made and calls again after storing a wrapper of it in the
+// caller's containers (`fs.push(() => take())`, then `take()`), which stores into a variable of
+// the code's own (`mine`) a value of a type some lock's value can hold: an error (#3126), keyed on
+// where the store goes, however it is spelled: a call on a part of `mine` (`mine.a.push(v)`), a
+// variable of the value (`const w = v`), an index or field assignment, an array or object literal
+// holding it, `unshift`, a part of a caller's value (`vs[0]`), a `let` of a part of `mine`, a
+// generic closure (`T` may be a lock's type), and also an array the code made (`[k]`), which is
+// right but of a lock's type all the same (the rule looks at the type). The stored closure would hold what the later call
+// put there uncounted (a write after free). Stored values of types no lock holds stay allowed
+// (rwlock_read_kept_wrapper_fills_own_array).
+
+function field(v: number[], fs: (() => number)[]): number {
+  const lock = new RwLock<{ items: number[] }>({ items: [1] });
+  let n = 0;
+  lock.read((x) => {
+    [1, 2].forEach((k) => {
+      const mine: { a: number[][] } = { a: [] };
+      const take = () => {
+        mine.a.push(v);
+        return mine.a.length;
+      };
+      fs.push(() => take());
+      n += take();
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+function alias(v: number[], fs: (() => number)[]): number {
+  const lock = new RwLock<{ items: number[] }>({ items: [1] });
+  let n = 0;
+  lock.read((x) => {
+    [1, 2].forEach((k) => {
+      const mine: number[][] = [];
+      const take = () => {
+        const w = v;
+        mine.push(w);
+        return mine.length;
+      };
+      fs.push(() => take());
+      n += take();
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+function index(v: number[], fs: (() => number)[]): number {
+  const lock = new RwLock<{ items: number[] }>({ items: [1] });
+  let n = 0;
+  lock.read((x) => {
+    [1, 2].forEach((k) => {
+      const mine: number[][] = [];
+      const take = () => {
+        mine[mine.length] = v;
+        return mine.length;
+      };
+      fs.push(() => take());
+      n += take();
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+function arrayLit(v: number[], fs: (() => number)[]): number {
+  const lock = new RwLock<{ items: number[] }>({ items: [1] });
+  let n = 0;
+  lock.read((x) => {
+    [1, 2].forEach((k) => {
+      const mine: number[][][] = [];
+      const take = () => {
+        mine.push([v]);
+        return mine.length;
+      };
+      fs.push(() => take());
+      n += take();
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+function objectLit(v: number[], fs: (() => number)[]): number {
+  const lock = new RwLock<{ items: number[] }>({ items: [1] });
+  let n = 0;
+  lock.read((x) => {
+    [1, 2].forEach((k) => {
+      const mine: { a: number[] }[] = [];
+      const take = () => {
+        mine.push({ a: v });
+        return mine.length;
+      };
+      fs.push(() => take());
+      n += take();
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+function unshift(v: number[], fs: (() => number)[]): number {
+  const lock = new RwLock<{ items: number[] }>({ items: [1] });
+  let n = 0;
+  lock.read((x) => {
+    [1, 2].forEach((k) => {
+      const mine: number[][] = [];
+      const take = () => {
+        mine.unshift(v);
+        return mine.length;
+      };
+      fs.push(() => take());
+      n += take();
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+function element(vs: number[][], fs: (() => number)[]): number {
+  const lock = new RwLock<{ items: number[] }>({ items: [1] });
+  let n = 0;
+  lock.read((x) => {
+    [1, 2].forEach((k) => {
+      const mine: number[][] = [];
+      const take = () => {
+        mine.push(vs[0]);
+        return mine.length;
+      };
+      fs.push(() => take());
+      n += take();
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+function letPart(v: number[], fs: (() => number)[]): number {
+  const lock = new RwLock<{ items: number[] }>({ items: [1] });
+  let n = 0;
+  lock.read((x) => {
+    [1, 2].forEach((k) => {
+      const mine: { a: number[][] } = { a: [] };
+      const take = () => {
+        const a = mine.a;
+        a.push(v);
+        return a.length;
+      };
+      fs.push(() => take());
+      n += take();
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+function generic<T>(v: T, fs: (() => number)[]): number {
+  const lock = new RwLock<{ items: number[] }>({ items: [1] });
+  let n = 0;
+  lock.read((x) => {
+    [1, 2].forEach((k) => {
+      const mine: T[] = [];
+      const take = () => {
+        mine.push(v);
+        return mine.length;
+      };
+      fs.push(() => take());
+      n += take();
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+function made(fs: (() => number)[]): number {
+  const lock = new RwLock<{ items: number[] }>({ items: [1] });
+  let n = 0;
+  lock.read((x) => {
+    [1, 2].forEach((k) => {
+      const mine: number[][] = [];
+      const take = () => {
+        mine.push([k]);
+        return mine.length;
+      };
+      fs.push(() => take());
+      n += take();
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+function main() {
+  const fs: (() => number)[] = [];
+  let n = field([1], fs) + alias([1], fs) + index([1], fs) + arrayLit([1], fs);
+  n += objectLit([1], fs) + unshift([1], fs) + element([[1]], fs) + letPart([1], fs);
+  n += generic<number[]>([1], fs) + made(fs);
+  for (const f of fs) {
+    n += f();
+  }
+  console.log(n, fs.length);
+}
+main();

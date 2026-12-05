@@ -7,6 +7,7 @@
 
 import { inline, noInline } from "velt/lang/intrinsics";
 import * as pr from "./process";
+import * as dbg from "./sched_debug";
 import * as ex from "./sched_exit";
 import * as m from "./sched_mem";
 import * as mon from "./sched_monitor";
@@ -18,6 +19,7 @@ import * as sp from "./sched_spread";
 import * as tq from "./sched_take";
 import * as t from "./sched_task";
 import * as tick from "./sched_tick";
+import * as tw from "./sched_turn_work";
 import * as wk from "./sched_wake";
 
 /**
@@ -152,18 +154,23 @@ function joinPending(e: usize): void {
 }
 
 /**
- * Worker 0 takes on the shared mode the monitor gave its queue during a stall: its queue lock
- * (the monitor may hold it, moving tasks), its queues counted, its progress and output published.
+ * Worker 0 takes on the shared mode the monitor gave its queue during a stall: what it printed
+ * published, then its queue lock (the monitor may hold it, moving tasks), its queues counted, its
+ * progress published.
  */
 @noInline
 function adopt(e: usize): void {
+  // What it printed while lazy (`PANY_PRINTED`), first: once the queue is unlocked below with the
+  // tasks it queued (`main` after its `await`, the spawns), a spare may take one and print before
+  // this thread runs on. Published at the end, a line `main` printed in the poll the rescue made
+  // shared came out after what the moved task printed next, or `main` itself on a spare (#4184).
+  pr.setLazyWorker(0);
+  wk.publishPrinted(e);
   const mode = m.ld32(e + t.E_MODE);
   q.lock(e, mode);
   // Not lazy any more before the stack is joined: a rescue that puts tasks back on it after the
   // join sees that and sends them to the inbox (sched_monitor.velt `lazyRescue`).
   m.swap(e + t.E_LAZY, 0);
-  // What it printed while lazy (`PANY_PRINTED`) is published below with the rest.
-  pr.setLazyWorker(0);
   m.st(e + t.E_PANY, 0);
   if (m.ld(e + t.E_PWAKE) !== 0) {
     joinWoken(e);
@@ -176,8 +183,9 @@ function adopt(e: usize): void {
   }
   q.recount(e);
   q.unlock(e, mode);
+  // A test holds worker 0 here, its tasks takeable (`VELT_SCHED_HANDLE_PAUSE=adopt`).
+  dbg.handlePause(4);
   m.st(e + t.E_PROGRESS, m.load(e + t.E_TICKS));
-  wk.publishPrinted(e);
 }
 
 /**
@@ -385,6 +393,8 @@ function counted(e: usize, mode: u32): void {
  */
 @noInline
 function idle(e: usize, mode: u32): void {
+  // Holds nothing now (sched_turn_work.velt).
+  tw.looking(e);
   if ((mode & t.M_SPREAD) !== 0) {
     if (sp.steal(e) || sp.borrow(e)) {
       pk.tookWork(e);

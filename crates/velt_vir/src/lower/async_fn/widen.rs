@@ -30,7 +30,12 @@ impl Cx<'_> {
             return a;
         }
         let slot = self.promise_slot(to);
-        let st = self.ty(slot);
+        // A `Promise<never>` widened to a `Promise<void>` (`[note, stop]`) has no result: a
+        // placeholder byte keeps the fields where the poll and drop functions look (#4357).
+        let st = match self.ty(slot) {
+            Ty::Unit => Ty::U8,
+            st => st,
+        };
         let a = self.new_agg("promise widen".into(), &[st, Ty::Ptr, Ty::U8]);
         self.lay.widen_boxes.insert(to, a);
         a
@@ -41,12 +46,38 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// `p` (a promise of type `p.ty`) as a promise of type `ty` (see module docs); `start`: the
     /// result is used as a value (not awaited or spawned right away), so `p` starts now.
     pub(super) fn promise_widen(&mut self, p: &hir::Expr, ty: TyId, start: bool) -> Operand {
+        let view = std::mem::take(&mut self.view_widen);
         let (from, to) = (self.sub(p.ty), self.sub(ty));
         let fut = self.held_promise(p);
         if self.dead() {
             return unit();
         }
+        if view && self.std_sched() && self.cx.promise_error(from).is_some() {
+            return self.widen_view(fut, from, to);
+        }
         self.widen_fut(fut, from, to, start)
+    }
+
+    /// The owned promise `fut` of type `from`, an operand's before a later one that awaits
+    /// (all_early.rs `converted_early`), in a wrapper of promise type `to` that awaits a view of
+    /// it: `fut` starts (reporting a rejection nobody claims, as a stored promise does) and is
+    /// shared, the wrapper taking a view (`velt_rt_fut_views`), whose take claims nothing, as
+    /// `PromiseSame`'s does (same.rs). A rejection nobody claimed by the checkpoint is the shared
+    /// promise's to report (sched_share_watch.velt); the literal, the call or the combinator
+    /// that takes the wrapper claims it (sched_share_alias.velt `claimed`). The wrapper stays
+    /// lazy: started, its take would wait a microtask step for a promise that settled already,
+    /// and a combinator would see another input first.
+    fn widen_view(&mut self, fut: Operand, from: TyId, to: TyId) -> Operand {
+        let own = self.copy_to_temp(fut, Ty::Ptr);
+        let own = Operand::Copy(Place::local(own));
+        let drop = self.unclaimed_drop_fn(from);
+        self.call_rt(Rt::FutStartRejecting, vec![own.clone(), drop], None);
+        self.call_rt(Rt::FutViews, vec![cint(1, Ty::U8)], None);
+        let view = self.share_value(own.clone(), from);
+        self.call_rt(Rt::FutViews, vec![cint(0, Ty::U8)], None);
+        let view = self.copy_to_temp(view, Ty::Ptr);
+        self.fut_drop_call(vec![own]);
+        self.widen_fut(Operand::Copy(Place::local(view)), from, to, false)
     }
 
     /// The owned promise `fut` of type `from` in a wrapper of promise type `to` (module docs);
@@ -218,9 +249,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
             if !never {
                 ice("widened promise without an error type");
             }
+            // A `Promise<void>` has no slot to fill (its placeholder byte, `widen_agg`).
             let vt = self.cx.ty(to_slot);
-            let zero = self.zero_value(vt);
-            self.assign(out.clone(), Rvalue::Use(zero));
+            if vt != Ty::Unit {
+                let zero = self.zero_value(vt);
+                self.assign(out.clone(), Rvalue::Use(zero));
+            }
             return;
         };
         let t1 = match self.cx.kind(from) {

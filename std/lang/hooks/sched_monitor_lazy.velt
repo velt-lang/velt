@@ -4,15 +4,19 @@
 // the monitor finds one of its polls stalled; then the monitor makes its queue shared, turns the
 // locks on and moves tasks to a spare while that poll runs.
 
+import * as dbg from "./sched_debug";
 import * as lk from "./sched_lock";
 import * as m from "./sched_mem";
 import * as mon from "./sched_monitor";
 import * as q from "./sched_queue";
+import * as rb from "./sched_rescue_back";
 import * as r from "#reactor";
 import * as rx from "./sched_relax";
 import * as st from "./sched_stats";
 import * as tq from "./sched_take";
 import * as t from "./sched_task";
+import * as ta from "./sched_turn_ack";
+import * as tt from "./sched_turn_transit";
 
 /**
  * A lazy worker 0's poll that spawned more than `FAN_OUT` tasks and has nothing else waiting
@@ -167,26 +171,29 @@ function lazyRescue(g: usize, now: usize): void {
   }
   // In no queue until they reach one again: counted, so the end of the program waits for them.
   m.inc(g + t.E_MOVING);
+  // The turn's work (sched_turn_ack.velt).
+  const moving = ta.leaving();
   let k = tq.takeLazy(g, t.E_IHEAD, t.E_ITAIL, 0);
   k = tq.takeLazy(g, t.E_HEAD, t.E_TAIL, k);
   m.store32(g + t.E_QLOCK, 0);
   // Oldest first: what woke from other threads, what the poll woke, the queues, what it spawned.
   k = q.reverse(k);
-  k = before(q.reverse(m.takeStack(g + t.E_PIO)), k);
-  k = before(q.reverse(m.takeStack(g + t.E_INBOX)), k);
-  k = before(k, halfOfStack(g + t.E_PREST));
+  k = before(q.reverse(tt.takeAway(g, t.E_PIO)), k);
+  k = before(q.reverse(tt.takeAway(g, t.E_INBOX)), k);
+  k = before(k, tt.away(tt.taking(g), halfOfStack(g + t.E_PREST)));
   if (m.load(g + t.E_LAZY) === 0) {
     // The worker took the shared mode on meanwhile (`adopt`) and may have joined its stack before
     // the newer half went back on it: those go to its inbox, which it reads in any mode. (It
     // clears `E_LAZY` before it takes the stack, both ordered with the push back above.)
-    let late = q.reverse(m.takeStack(g + t.E_PREST));
+    let late = q.reverse(tt.takeAway(g, t.E_PREST));
     while (late !== 0) {
       const next = m.ld(late + t.T_NEXT);
-      mon.sendBack(g, late);
+      rb.sendBack(g, late, moving);
       late = next;
     }
   }
   if (k === 0) {
+    ta.landed(moving);
     m.dec(g + t.E_MOVING);
     return;
   }
@@ -197,15 +204,24 @@ function lazyRescue(g: usize, now: usize): void {
   if (helper !== 0) {
     st.rescued();
   }
+  dbg.handlePause(7);
+  // Those that stay go back at once, in order, ahead of what woke meanwhile and of the newer half
+  // of the spawned stack sent back above (sched_rescue_back.velt): `back` is newest first.
+  let back: usize = 0;
   while (k !== 0) {
     const next = m.ld(k + t.T_NEXT);
     if (helper !== 0 && t.movable(k)) {
-      mon.handOver(helper, k);
+      rb.handOver(helper, k, moving);
     } else {
-      mon.sendBack(g, k);
+      m.st(k + t.T_NEXT, back);
+      back = k;
     }
     k = next;
   }
+  rb.sendBackAll(g, back, moving);
+  // A test's window (sched_debug.velt `landing`): the tasks queued again, the move not over.
+  dbg.landingPause();
+  ta.landed(moving);
   m.dec(g + t.E_MOVING);
 }
 

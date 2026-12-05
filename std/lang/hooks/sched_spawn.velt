@@ -12,6 +12,7 @@ import * as mk from "./sched_make";
 import * as m from "./sched_mem";
 import * as nc from "./sched_node_catch";
 import * as t from "./sched_task";
+import * as tw from "./sched_turn_work";
 import * as wk from "./sched_wake";
 import * as workers from "./sched_workers";
 
@@ -93,6 +94,8 @@ function spawnOn(
   nc.spawned(e, k);
   mk.home(e, k);
   mk.liveUp(m.ld(e + t.E_MAIN), e);
+  // Work of the spawning poll's turn (sched_turn_work.velt).
+  tw.spawned(w, k);
   wk.scheduleNew(w, k);
   return k + t.T_JOIN;
 }
@@ -124,6 +127,8 @@ export function schedSpawnFut(f: usize, rsize: u64, rdrop: usize, rejects: bool)
   nc.spawned(e, k);
   mk.home(e, k);
   mk.liveUp(m.ld(e + t.E_MAIN), e);
+  // Work of the spawning poll's turn (sched_turn_work.velt).
+  tw.spawned(w, k);
   wk.scheduleNew(w, k);
   return k + t.T_JOIN;
 }

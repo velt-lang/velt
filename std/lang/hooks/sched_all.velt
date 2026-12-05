@@ -23,7 +23,8 @@
 //   the unfinished children are given up in array order (dropped: a started promise runs on, as
 //   with the runtime's `give_up`).
 // - Dropped before it completes, the join drops its unfinished children in array order and the
-//   finished results (`rdrop`). Clones of the children's wakers keep the allocation alive: the
+//   finished results (`rdrop`); dropped after it completed but before its poll handed the results
+//   on (in Node's reaction step), the results it holds (sched_all_drop.velt). Clones of the children's wakers keep the allocation alive: the
 //   join's reference count holds one for the join and one per clone.
 // Made on a thread that isn't a worker (a C library's, calling an exported function), it is the
 // same join: only its awaiter polls it, on a worker (sched_foreign.velt).
@@ -38,6 +39,7 @@ import {
   noInline,
   stateDrop,
 } from "velt/lang/intrinsics";
+import * as dr from "./sched_all_drop";
 import * as jd from "./sched_join_dead";
 import * as m from "./sched_mem";
 import * as micro from "./sched_micro";
@@ -94,12 +96,14 @@ export const C_DONE: usize = 40;
 export const C_SIZE: usize = 56;
 
 /**
- * The join's states: running; complete (every result is the awaiter's, or the rejection in slot
- * 0 is); dropped.
+ * The join's states: running; complete (the results, or the rejection in slot 0, wait in the
+ * caller's buffer for the awaiter's poll that takes them, after Node's reaction step); handed (its
+ * poll gave 1: they are the awaiter's); dropped.
  */
 export const RUNNING: usize = 0;
 export const COMPLETE: usize = 1;
 export const DROPPED: usize = 2;
+export const HANDED: usize = 3;
 
 /**
  * `velt_rt_all*`'s job: a join over the `n` futures at `futs` (theirs now; the pointer array stays
@@ -119,7 +123,7 @@ export function schedAll(
   const e = t.here();
   const j = core(futs, n, J_KIDS + n * C_SIZE, e);
   m.st(j, fnAddress(joinPoll));
-  m.st(j + 8, fnAddress(joinDrop));
+  m.st(j + 8, fnAddress(dr.joinDrop));
   m.st(j + J_SIZE, size);
   m.st(j + J_RESULTS, results);
   m.st(j + J_RDROP, rdrop);
@@ -189,8 +193,17 @@ export function kid(j: usize, i: usize): usize {
   return j + J_KIDS + i * C_SIZE;
 }
 
-/** The poll of join `j`: 1 once it settled. */
+/** The poll of join `j`: 1 once it settled, when its results become the awaiter's. */
 function joinPoll(j: usize, cx: usize): u32 {
+  const r = pollJoin(j, cx);
+  if (r === 1) {
+    m.st(j + J_STATE, HANDED);
+  }
+  return r;
+}
+
+/** [`joinPoll`] until the results are handed on. */
+function pollJoin(j: usize, cx: usize): u32 {
   if (m.ld(j + J_STATE) !== RUNNING) {
     return st.settledPoll(j, cx);
   }
@@ -310,7 +323,7 @@ function rejectWith(j: usize, i: usize): void {
 }
 
 /** The unfinished children of join `j`, given up (dropped) in array order. */
-function giveUpAll(j: usize): void {
+export function giveUpAll(j: usize): void {
   const n = m.ld(j + J_N);
   for (let k: usize = 0; k < n; k++) {
     const c = kid(j, k);
@@ -323,30 +336,6 @@ function giveUpAll(j: usize): void {
       }
     }
   }
-}
-
-/** The drop of join `j`: unfinished children and finished results go, then its reference. */
-function joinDrop(j: usize): void {
-  if (m.ld(j + J_STATE) === RUNNING) {
-    giveUpAll(j);
-    const rdrop = m.ld(j + J_RDROP);
-    if (rdrop !== 0) {
-      const size = m.ld(j + J_SIZE);
-      const results = m.ld(j + J_RESULTS);
-      const n = m.ld(j + J_N);
-      for (let k: usize = 0; k < n; k++) {
-        if (m.ld(kid(j, k) + C_DONE) !== 0) {
-          // SAFETY: slot `k` holds child `k`'s result; the join was dropped before handing it on.
-          unsafe {
-            stateDrop(rdrop, results + k * size);
-          }
-        }
-      }
-    }
-  }
-  m.st(j + J_STATE, DROPPED);
-  dropAwaiter(j, m.swap(j + J_WAKER, 0));
-  release(j);
 }
 
 /** Join `j`'s awaiter is the one with waker `w` (borrowed): a clone kept, the old one dropped. */

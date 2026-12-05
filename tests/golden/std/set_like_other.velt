@@ -1,7 +1,7 @@
 // The set algebra takes any `ReadonlySetLike` of the set's element type, as ES2025's methods take
 // any value with `size`, `has` and `keys` (#3820): a `Map` (its keys) or an object with the three
-// members, of which it reads `size` once and first, then `has` or `keys` as Node does. (Velt's
-// `keys()` returns an array, where the twin's returns an iterator.)
+// members, of which it reads `size` once and first, then `has` or `keys` as Node does. `keys()`
+// returns an iterator, as in the twin.
 
 const a = new Set<number>([1, 2, 3]);
 const m = new Map<number, string>([
@@ -26,9 +26,9 @@ class Like implements ReadonlySetLike<number> {
     log.push(`has(${value})`);
     return this.xs.includes(value);
   }
-  keys(): number[] {
+  keys(): Iterator<number> {
     log.push("keys");
-    return this.xs;
+    return this.xs[Symbol.iterator]();
   }
 }
 
@@ -59,8 +59,8 @@ const lit = {
   has(x: number): boolean {
     return x == 3 || x == 8;
   },
-  keys(): number[] {
-    return [3, 8];
+  keys(): Iterator<number> {
+    return [3, 8][Symbol.iterator]();
   },
 };
 console.log([...a.union(lit)].join(","), [...a.difference(lit)].join(","), a.isSupersetOf(lit));

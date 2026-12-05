@@ -158,7 +158,7 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   `Intrinsic::ErrorText` (`errorText(e)`, `e` borrowed, any type) is what an
   uncaught report writes for `e` between `Uncaught ` and the location; `Intrinsic::ThrowLoc`
   (`throwLoc()`) is that location, ` at <path>:<line>:<col>` of the last `throw`
-  on the thread (`velt_rt_throw_loc`), or `""` (also when lowering emits no locations);
+  on the thread (std's `thrownAt`), or `""` (also when lowering emits no locations);
   `Intrinsic::Inspect` (`inspect(x)`, borrowed) is `x` as Node's `util.inspect`
   writes it. Each yields an owned string.
 - Catching a Velt panic that unwinds (std only, unsafe; std/lang/intrinsics/unwind.velt,
@@ -698,6 +698,20 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
 - `Intrinsic::Attempt` (`attempt(f)`): see `hir/intrinsic.rs`; lowering calls `f` with the Result
   ABI and converts `Ok(v)` / `Err(e)` into the call's type by widening (`T | E`), or `null` / the
   error for `E | null`.
+- `using x = e; rest` of a class value with a `[Symbol.dispose]()` hook (outside generators) is
+  desugared by sema (`body/using.rs`, #3902): `rest` is a `Try` whose `catch` keeps the error
+  leaving it (rethrown with its own type, or wrapped with the hook's as a `SuppressedError`, of
+  std/lang/suppressed_error, which the parser imports as `__SuppressedError` into a module outside
+  std with a `using` declaration) and whose `finally` disposes when nothing was caught. The
+  cleanup is `if (isUnique(x)) { try { x[Symbol.dispose]() } finally { dropDisposed(x) } }`:
+  the hook is an ordinary method call (`Direct` or `Virtual`), so its error is the enclosing
+  code's, then `Intrinsic::DropDisposed` (additive), which drops the object without the hook and
+  leaves `x` `null` (the `catch` and the `finally` each hold a cleanup, so it borrows `x`). An
+  object another reference holds keeps its hook for its last drop (the drop glue, whose error is
+  uncaught), except one of a class whose hook may keep `this` (lowering's `keeps_this`): there
+  `isUnique` lowers to `true`, so the hook runs at the scope's end, and `dropDisposed` leaves the
+  object another reference holds with a drop that doesn't run the hook again. `await using` has
+  the same shape around `await x[Symbol.asyncDispose]()`.
 - Uncaught errors in `main` (or a detached task) print `Uncaught `, the error's text (what
   `Intrinsic::ErrorText` gives: `Bad [Error]: bad 3` for an error class, a string raw, another
   value as `console.log` shows it) and the throw's location to stderr, and exit 1.
@@ -740,6 +754,29 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   `Intrinsic::ModuleStateUsed()` (std only, additive, #2744): a constant `bool`, whether the
   program has module state (`Program::module_state`) or writes through `any` (a function's
   properties are module state), so that its tasks may take the module lock.
+  `Intrinsic::ArrayZeroed(n)` (std only, additive, #2196 track K): `arrayZeroed<T>(n: usize)`,
+  `T` a number type: an owned array of `n` zero elements, length and capacity `n`, which
+  generated code grows and frees as any array. Past the length limit it stops as
+  `ArrayWithCapacity` does. In a build whose generated code allocates through std's heap hooks
+  its buffer is std's zeroed allocation (the lowered hook `heapAllocZeroed`, mimalloc's
+  `mi_zalloc`, whose fresh pages need no write); elsewhere the runtime's allocation and a
+  `MemSet`. `Buffer.alloc` and every typed array's buffer are made with it.
+  `Intrinsic::StrFromWords(w0, w1, w2)` (std only, unsafe, additive, #2196 track K):
+  `strFromWords(w0: u64, w1: u64, w2: u64)`, the owned string whose value is the three words, in
+  any form (rt_abi.md "Strings"): a heap or slice form takes over one reference to its buffer,
+  which its drop gives back. Lowering assigns the words to a fresh owned temporary; no call.
+  `Intrinsic::StrStoreWords(s, w0, w1, w2)` (std only, unsafe, additive, #2196 track K):
+  `strStoreWords(s: Mut<string>, w0, w1, w2)`, the words stored as `s`'s value in place, the old
+  value not dropped (the caller gave its reference back or moved it into the words). The words
+  are evaluated first and `s`'s place taken last, as for `StrbufPushAsciiWords`; no call. std's
+  string core makes and updates heap strings with these two (a builder's length after a copy,
+  its buffer after growth).
+  `Intrinsic::FieldLeftUnset(f)` (std only, additive, #4226): `fieldLeftUnset(x.f)`, `f` a field
+  read (sema refuses anything else): a `bool`, whether the field is one a constructor may leave
+  unset (`Program::unset_fields`, as lowering tests its reads) and its slot holds nothing (its
+  first word is zero, as `Intrinsic::FieldUnset` tests it). The field is not read. For every other
+  field it is a constant `false` and nothing is emitted. The code velt/lang/equal generates
+  compares such fields with it, so `deepEqual` and `toEqual` read an unset field as `undefined`.
   `Intrinsic::FrameAddress()` (std only, additive, #4040): a `usize`, an address in the calling
   function's stack frame (in its caller's when inlined). Lowering takes a fresh local, stores 0
   in it and casts its `AddrOf` to the result, so the local lives in memory in that frame; no
@@ -797,6 +834,19 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   type is shared as one counted object, others may be shared by copying their fields. A fact of
   the whole program, so it is a table of the program, not a flag on the definition: a
   definition's checked form doesn't depend on what other code does (#2943).
+- `Program::unset_fields` (additive, #4082): the class fields `(class, field index)` that may
+  hold nothing when read, because a constructor lets `this` escape its straight-line code (a
+  closure made there, a method called on it, `this` handed on) before assigning them, or is a
+  base constructor that does so while a subclass's own fields are unassigned. Only fields of a
+  class instance, `Map`, function, interface value whose data pointer is never 0 once set (an
+  interface, `object` or `Function`; #4273), `any` or `unknown` (#4285) or type parameter; each
+  subclass's entry is listed too.
+  Lowering tests the slot (its first word is zero, as `Intrinsic::FieldUnset` does; for an
+  `any` or `unknown` its descriptor word, as its first word may hold a primitive) at every
+  read of such a field, each place formed through it and each destructuring of it, but not at
+  a store to it, and stops with the `TypeError` JavaScript throws there; an `any` or `unknown`
+  slot that holds nothing is given `undefined` instead, which the read goes on with; a type
+  parameter's field only where it is instantiated with one of those types.
 - `Program::freezable` (additive, #2623): the object types (without type parameters) whose values
   may be frozen at run time: a type `Object.freeze` is given a value of that the program writes,
   or whose values reach `Object.isFrozen`, closed over the types sharing its storage (the same
@@ -885,6 +935,12 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   `Intrinsic::SameValue` (`Object.is`) by SameValue, and `Intrinsic::KeyEq`,
   `Intrinsic::IncludesEq` and `Intrinsic::Hash` by SameValueZero, also when an `any` holds it.
   It is Copy when its fields are (they always are).
+- `AdtDef::c_type` (additive): the type is declared with `declare c type` (design/c-ffi.md,
+  a type that exists only behind `Ptr<T>`). Its kind is `Class`, but it is never an object
+  with a class header: it gets no class id (`velt_vir` `class_test.rs`), no arm in a dispatch
+  over the program's classes (sema's `dynamic_class_match`) and no case in a subclass
+  dispatch, so a C binding std loads (a `timespec` in a clock module) changes no program's
+  class ids or dispatches, whether std is read up front or on demand (#4125).
 - `AdtDef::to_string`, `to_json`, `inspect` (additive): a class's `toString()`, `toJSON()` and
   `[util.inspect.custom]()` methods, own or inherited (sema's `hooks.rs`), as functions glue can
   call: instance methods with no type parameters of their own, neither async nor generators, that
@@ -2005,6 +2061,28 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
 - `Program::record_fills` (additive): the program builds an object type known per
   instantiation with `{} as D` ("Spreads and conversions in generic bodies"): lowering's `AnyTo`
   of a record to an object type then builds the object from the record's entries.
+- `Intrinsic::KeysInOrder(d)(x, names)` (additive, #1593), `(borrow T, string[]) -> string[]`:
+  `Object.keys(x)` of a value of the struct or object type `d`, `names` being its keys in
+  declaration order (array indices first, an optional key tested for presence). Lowering lists
+  the keys in the order the program's literals write them (`Program::key_orders`), each object's
+  own order when its type's objects carry one, else `names` as given.
+- `Program::key_orders` (additive, #1593): `(type, field indices in the order a literal writes
+  them)` per literal of a struct or object type of two keys or more; `[u32::MAX]` for an
+  assignment of an optional field, `[u32::MAX, u32::MAX]` for a spread into the type,
+  `[u32::MAX - 1, source, (index, index in the source)...]` for the keys a spread takes from a
+  source. Lowering (velt_sema `key_order`) merges them into one order per type, or decides that
+  each object of the type carries its own (literals that disagree, an optional field assigned;
+  not a class, a declared `struct` or a C struct, at most 15 fields): such an object stores a
+  `u64` after its presence flags, the number of fields in bits 0..4 and the field index of the
+  `k`-th key in bits `4 + 4k`, every field once; an absent field keeps its place, a write that
+  makes it present moves it last.
+- `Program::literal_orders` (additive, #1593): `(span, field indices in written order)` of the
+  literals that write their keys out of declaration order or leave one out, sorted by span: the
+  word such a literal of a type whose objects carry their own order stores (the keys it leaves
+  out after the others).
+- `Intrinsic::KeyOrderWord(x)` (additive, #1593), `(borrow T) -> u64`: generated code's
+  `__keyOrder(x)` (docs/internals/design/source-generators.md), the word of `x` described under
+  `Program::key_orders`; the declaration order for a type whose objects carry none.
 
 ## Functions with properties (issue #921)
 

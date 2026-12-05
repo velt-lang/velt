@@ -79,6 +79,12 @@ macro_rules! with_string_hooks {
             string_char_code_at => lang_string_positions, "charCodeAtWide", sig((&string, i64) -> i64),
                 lowered, constructs(CharCode), replaces("velt_rt_str_char_code_at"),
                 bench("string_methods"), prebuilt;
+            /// `s.charCodeAt(i)` stepping from the unit `at` read at position `p` before:
+            /// `unit << 32 | position`, or all ones out of range. velt_opt's `char_cursor` calls it
+            /// in place of `string_char_code_at` in a loop, which keeps `at` and `p` (#4099).
+            string_char_code_at_from => lang_string_positions, "charCodeAtFrom",
+                sig((&string, i64, i64, u64) -> u64), lowered, constructs(CharCode),
+                bench("string_methods"), prebuilt;
             /// `s.slice(start, end)` of a string that is not ASCII (the prelude's `sliceOf` and
             /// `charAt` past their inline ASCII paths; `substring` and `at` through them).
             string_slice => lang_string_positions, "sliceWide", sig((&string, i64, i64) -> string),
@@ -118,10 +124,7 @@ macro_rules! with_string_hooks {
             process_arg_count => lang_hooks_process_argv, "argCount", sig((u32) -> u64), prebuilt;
             /// Argument `i` of the list `process_arg_count` counts; "" past the last.
             process_arg_at => lang_hooks_process_argv, "argAt", sig((u32, u64) -> string), prebuilt;
-            /// Before std changes one of velt's two variables on WebAssembly: the first read of the
-            /// arguments, which takes them from the environment without its lock, done.
-            process_args_ready => lang_hooks_process_argv, "argsReady", sig(() -> void), prebuilt;
-            /// Around a change of the environment by std on a native target (`step`): before a
+            /// Around a change of the environment by std (`step`; not under a JS host): before a
             /// change of any other variable no first read of the arguments runs (0) until after
             /// it (1); before a change of one of velt's two variables (4, with bit 1 for
             /// `VELT_ARGV` set, 2 for `VELT_SCRIPT`) their values, the strings, kept for the

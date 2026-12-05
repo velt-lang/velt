@@ -35,7 +35,9 @@ function handBack(flags: u32, due: bool): [bool, bool, bool] {
     // A sleep due on the task: its due list is where it would carry the others.
     m.st(k + t.T_TIMERS, k);
   }
-  const gave = give(e, g, k);
+  // No turn's checks on (sched_turn_ack.velt `leaving` gives 0): the token only marks what a
+  // move carries, never the decision (sched_turn_moves.test.velt covers it with the checks on).
+  const gave = give(e, g, k, 0);
   const home = m.ld(k + t.T_HOME) === g;
   const inbox = m.ld(g + t.E_INBOX) === k;
   m.release(k, TASK);

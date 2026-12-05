@@ -14,7 +14,7 @@ fn std_diagnostics(src: &str) -> String {
 }
 
 const IMPORTS: &str =
-    "import { addressArray, arrayByteLength, arrayDataAddress, arrayReadAddress, addressAtomicCas,
+    "import { addressArray, arrayByteLength, fieldLeftUnset, arrayZeroed, arrayDataAddress, arrayReadAddress, addressAtomicCas,
   addressAtomicLoad, addressAtomicRmw, addressAtomicStore, addressCall, addressCall3,
   addressCallWord, addressLoad, addressStore, atomicAddress, fnAddress, futDrop,
   futPoll, promiseAt, slotPut, slotTake, stateDrop, statePoll }
@@ -370,4 +370,43 @@ fn a_string_s_data_address_needs_the_string_in_a_variable() {
          function at(s: string): usize {{ return strDataAddress(s) + (strWord0(s) as usize); }}
          function main() {{ const s = \"x\".repeat(40); console.log(at(s), strDataAddress(s)); }}"
     ));
+}
+
+#[test]
+fn zeroed_arrays_are_of_numbers() {
+    std_ok(
+        "function zeros<T>(n: usize): T[] { return arrayZeroed<T>(n); }
+         function main() {
+           const xs = arrayZeroed<u8>(4);
+           const ys = arrayZeroed<f64>(2);
+           const zs = zeros<i32>(3);
+           console.log(xs.length, ys.length, zs.length, arrayZeroed<bool>(1)[0]);
+         }",
+    );
+    let e = std_err("function main() { console.log(arrayZeroed<string>(2).length); }");
+    assert!(
+        e.contains("`arrayZeroed` makes an array of zero numbers"),
+        "{e}"
+    );
+    assert!(
+        e.contains("its element type must be a number type or `bool`, found string"),
+        "{e}"
+    );
+}
+
+#[test]
+fn a_field_left_unset_is_asked_of_a_field_read() {
+    std_ok(
+        "class Box { v: number; constructor(v: number) { this.v = v; } }
+         class A { box: Box; constructor() { this.box = new Box(1); } }
+         function main() { const a = new A(); console.log(fieldLeftUnset(a.box)); }",
+    );
+    let e = std_err(
+        "class Box { v: number; constructor(v: number) { this.v = v; } }
+         function main() { const b = new Box(1); console.log(fieldLeftUnset(b)); }",
+    );
+    assert!(
+        e.contains("`fieldLeftUnset` takes a field read (`x.f`)"),
+        "{e}"
+    );
 }

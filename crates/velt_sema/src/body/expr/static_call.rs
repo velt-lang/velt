@@ -60,7 +60,10 @@ impl FnCx<'_, '_> {
             // performance.velt): the clock itself, which never touches the module state that
             // holds the global's marks.
             Some(item)
-                if (id.name.as_str(), prop.name.as_str()) == ("performance", "now")
+                if (
+                    crate::global_this::global_spelling(&id.name),
+                    prop.name.as_str(),
+                ) == ("performance", "now")
                     && self.cx.prelude.get("performance") == Some(&item) =>
             {
                 self.namespace_builtin(id, prop, args, exp, span)
@@ -75,13 +78,19 @@ impl FnCx<'_, '_> {
                 let d = self.companion_class(&id.name, item)?;
                 Some(self.static_call(d, prop, type_args, args, exp, span))
             }
-            None if (id.name.as_str(), prop.name.as_str()) == ("Promise", "withResolvers") => {
+            None if (
+                crate::global_this::global_spelling(&id.name),
+                prop.name.as_str(),
+            ) == ("Promise", "withResolvers") =>
+            {
                 Some(self.promise_with_resolvers(type_args, args, exp, span))
             }
-            None if id.name == "Promise" && matches!(prop.name.as_str(), "resolve" | "reject") => {
+            None if crate::global_this::global_spelling(&id.name) == "Promise"
+                && matches!(prop.name.as_str(), "resolve" | "reject") =>
+            {
                 Some(self.promise_settled(&prop.name, type_args, args, exp, span))
             }
-            None if id.name == "Promise"
+            None if crate::global_this::global_spelling(&id.name) == "Promise"
                 && matches!(prop.name.as_str(), "all" | "race")
                 && matches!(type_args.len(), 1 | 2) =>
             {
@@ -174,6 +183,7 @@ impl FnCx<'_, '_> {
             *slot = Some(a);
         }
         self.explicit_type_args(&mut slots, own, type_args, (&c.defaults, &c.params), span);
+        self.guard_async_defaults = self.async_fn(def);
         let ck = self.check_call(&c, slots, args, exp, span);
         self.def_call(def, ck, span)
     }
@@ -194,7 +204,8 @@ impl FnCx<'_, '_> {
             callee: Callee::Def(def, ck.type_args),
             args: ck.args,
         };
-        self.mk(kind, ck.ret, span)
+        let call = self.mk(kind, ck.ret, span);
+        self.guarded_call(call, ck.guard)
     }
 
     /// `JSON.parse(text, options?)` of std's `JSON` (class `d`) with no type arguments: a call of

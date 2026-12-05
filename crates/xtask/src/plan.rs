@@ -704,9 +704,12 @@ fn changes_toolchain(path: &str) -> bool {
     path == "rust-toolchain.toml" || path.starts_with(".cargo/")
 }
 
-/// Whether `path` builds WebAssembly: `wasm` in its path, or [`WASM_TOO`].
+/// Whether `path` builds WebAssembly: `wasm` or `wasi` in its path, a std file of a JS host
+/// (`std/**/js.velt`, `std/**/*_js.velt`: `#name`s' `js` variants), or [`WASM_TOO`].
 fn is_wasm(path: &str) -> bool {
-    path.to_ascii_lowercase().contains("wasm") || WASM_TOO.contains(&path)
+    let p = path.to_ascii_lowercase();
+    let js = p.starts_with("std/") && (p.ends_with("/js.velt") || p.ends_with("_js.velt"));
+    p.contains("wasm") || p.contains("wasi") || js || WASM_TOO.contains(&path)
 }
 
 /// The `VELT_GOLDEN` substring that selects the goldens a changed file belongs to.

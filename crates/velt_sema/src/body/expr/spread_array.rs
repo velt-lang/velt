@@ -62,6 +62,8 @@ impl FnCx<'_, '_> {
         // (`Unbound`).
         let mut pending: Vec<(usize, Effects)> = vec![];
         let mut bind = vec![false; elems.len()];
+        // The first spread of a value that never comes (`...boom()`).
+        let mut never_src: Option<usize> = None;
         for (i, e) in elems.iter().enumerate() {
             let ast::ExprKind::Spread(inner) = &e.kind else {
                 if !in_place {
@@ -89,10 +91,19 @@ impl FnCx<'_, '_> {
             // `[...x]` of an `any`: an array, converted as `x as any[]` is (what `for...of`
             // through `any` iterates). Another value is a `TypeError` (#924).
             if self.cx.dynamic(h.ty) == Some(crate::any::Dynamic::Any) {
+                h = self.any_iterator_values(h);
                 let elems = self.cx.ty.array(h.ty);
                 h = match self.try_coerce(h, elems) {
                     Ok(h) | Err(h) => h,
                 };
+            }
+            // `[...boom()]`: a source that never gives a value is evaluated where it is pushed,
+            // and nothing after it runs (never_operand.rs).
+            if h.ty == self.cx.ty.never {
+                never_src.get_or_insert(i);
+                sources.push(Some(Src::Late(h, self.cx.ty.never)));
+                in_place = true;
+                continue;
             }
             // `g(...args)` with `args: A` into a rest of `unknown` (`spread_param`).
             if self.cx.ty.array_elem(h.ty).is_none() {
@@ -117,7 +128,12 @@ impl FnCx<'_, '_> {
                 }
             }
             let et = self.cx.ty.array_elem(h.ty).expect("ICE: spread array");
-            elem.get_or_insert(et);
+            // Sources of promises join (`[...rejected, ...resolved]`, `promise_array`).
+            elem = match elem {
+                Some(cur) if exp_elem.is_none() => Some(self.join_promises(cur, et).unwrap_or(cur)),
+                Some(cur) => Some(cur),
+                None => Some(et),
+            };
             if is_place(&h) {
                 place_read = true;
             }
@@ -150,7 +166,10 @@ impl FnCx<'_, '_> {
             sources.push(Some(Src::Array(src, et)));
         }
         let Some(elem) = elem else {
-            return self.error_expr(span);
+            return match never_src.map(|i| (i, sources[i].take())) {
+                Some((i, Some(Src::Late(h, _)))) => self.spread_never(elems, i, h, span),
+                _ => self.error_expr(span),
+            };
         };
         let mut plain: Vec<Option<hir::Expr>> = elems.iter().map(|_| None).collect();
         let elem = match exp_elem {
@@ -171,7 +190,8 @@ impl FnCx<'_, '_> {
             let fits = match is_array {
                 // An `any` element converts at run time, as a value does.
                 true => {
-                    self.spread_fits(et, elem)
+                    et == self.cx.ty.never
+                        || self.spread_fits(et, elem)
                         || self.cx.dynamic(et) == Some(crate::any::Dynamic::Any)
                 }
                 false => {
@@ -303,6 +323,13 @@ impl FnCx<'_, '_> {
     /// A spread source that is not an array: an iterable (`[...gen()]`), else an error.
     fn spread_iterable(&mut self, h: hir::Expr, inner: &ast::Expr) -> Option<Consumable> {
         let h = self.unbrand(h);
+        let h = match self.drained(h) {
+            Ok(values) => {
+                let elem = self.cx.ty.array_elem(values.ty)?;
+                return Some(Consumable::fresh(values, elem));
+            }
+            Err(h) => h,
+        };
         let ty = h.ty;
         if self.is_consumable(ty) {
             return self.consumable(h);

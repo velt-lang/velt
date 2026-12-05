@@ -1,0 +1,128 @@
+// velt/lang/hooks (internal): a worker's order while a decision of handed-over rejections waits
+// (sched_turn_work.velt, #4244). Node runs the turn's continuations before any I/O callback, timer
+// or `setImmediate`, and reports a rejection nobody handled in between. Here a task queued by no
+// turn (`S_FRESH`: input, a timer, a yield) may be ahead of the turn's own work in a worker's
+// queues, and its run, a later turn's, would come first: a claim it makes then counts, and what it
+// prints comes before the report.
+//
+// So while a decision waits and an unclaimed rejection is listed (sched_node_handed.velt
+// `unclaimed`), the worker's acknowledgement of the flip sends its next pops to the slow path
+// (`deciding`), which takes the turn's work first (`oldFirst`: a task marked `TURN`, from the slot,
+// then the input queue, then the second, each looked at up to `SCAN` tasks deep). A rejection every
+// holder claimed in time has nothing to order: its decision may still wait, but no pop pays.
+//
+// This orders one worker's queues only. A later turn's run on another worker, while the turn's work
+// runs here, is not held (#4280 review: holding the other workers cost a server's throughput far
+// more than the order is worth, #4288): a report may come after such a run's output, or its claim
+// may count. Turn work deeper than `SCAN` runs in its place. Late, never early. A later turn's run
+// on a worker whose decision waits only for a move of the monitor's waits for that move, a few
+// steps (sched_node_handed.velt `afterMoves`, #4429).
+
+import { inline, noInline } from "velt/lang/intrinsics";
+import * as m from "./sched_mem";
+import * as t from "./sched_task";
+import * as tw from "./sched_turn_work";
+
+/** How deep `oldFirst` looks into each queue: the turn's work is near the front. */
+const SCAN: usize = 64;
+
+/**
+ * Worker `e` acknowledged a flip (sched_turn_ack.velt `ack`, its queue locked): its next pops take
+ * the slow path, and its slot's task waits for it. Its run count goes past the limit (`nextRuns`,
+ * sched_queue.velt `NEXT_RUNS`), so the slot's lock-free take (`popNextOwn`) leaves the task while
+ * the queues hold tasks, but keeps what it was (`slotRuns`): after the turn's work, the slow path
+ * takes the slot's task where it would have, ahead of the input. A later turn's task woken first
+ * there runs before those woken after it, as in Node (#4429).
+ */
+export function deciding(e: usize, nextRuns: usize): void {
+  m.st(e + t.E_QSLOW, 1);
+  const runs = m.ld(e + t.E_NEXT_RUNS);
+  if (runs < nextRuns) {
+    m.st(e + t.E_NEXT_RUNS, nextRuns + 1 + runs);
+  }
+}
+
+/** The slot's run count `runs` (`E_NEXT_RUNS`) as it was before `deciding` marked it. */
+@inline("always")
+export function slotRuns(runs: usize, nextRuns: usize): usize {
+  return runs > nextRuns ? runs - nextRuns - 1 : runs;
+}
+
+/**
+ * Puts task `k`, a later turn's just taken from worker `e`'s queues, back at the front of the
+ * input queue (its queue locked), which the next pop takes first after the turn's work
+ * (sched_run.velt `deferred`): ahead of the tasks queued after it. The input's count since the
+ * second queue's last turn (sched_queue.velt `TRICKLE`) goes back too, so that a task taken from
+ * the input does not let one of the second queue's run first. A task taken from the slot or the
+ * second queue added nothing to the count; the step back then lets at most one more input task run
+ * before the second queue's turn.
+ */
+export function sentBack(e: usize, k: usize): void {
+  const head = m.ld(e + t.E_IHEAD);
+  m.st(k + t.T_NEXT, head);
+  m.st(e + t.E_IHEAD, k);
+  if (head === 0) {
+    m.st(e + t.E_ITAIL, k);
+  }
+  t.bump(e + t.E_ILEN, 1);
+  const since = m.ld(e + t.E_SINCE_REST);
+  if (since !== 0) {
+    m.st(e + t.E_SINCE_REST, since - 1);
+  }
+  m.st(e + t.E_QSLOW, 1);
+}
+
+/**
+ * The turn's work queued on worker `e` (its queue locked; `mode`: its `E_MODE`), taken out of its
+ * queue (0: none found).
+ */
+@noInline
+export function oldFirst(e: usize, mode: u32): usize {
+  const next = m.ld(e + t.E_NEXT);
+  if (next !== 0 && marked(next)) {
+    m.st(e + t.E_NEXT, 0);
+    return next;
+  }
+  const k = takeMarked(e, t.E_IHEAD, t.E_ITAIL);
+  if (k !== 0) {
+    m.st(e + t.E_ILEN, m.ld(e + t.E_ILEN) - 1);
+    return k;
+  }
+  const r = takeMarked(e, t.E_HEAD, t.E_TAIL);
+  if (r !== 0 && mode !== 0) {
+    m.st(e + t.E_RLEN, m.ld(e + t.E_RLEN) - 1);
+  }
+  return r;
+}
+
+/** Is task `k` the turn's work (`TURN`)? */
+@inline("always")
+function marked(k: usize): bool {
+  return (m.load32(k + t.T_SKIPPED) & tw.TURN) !== 0;
+}
+
+/** The first marked task of worker `e`'s queue at `head` (its tail at `tail`), unlinked. */
+function takeMarked(e: usize, head: usize, tail: usize): usize {
+  let prev: usize = 0;
+  let k = m.ld(e + head);
+  let seen: usize = 0;
+  while (k !== 0 && seen < SCAN) {
+    const next = m.ld(k + t.T_NEXT);
+    if (marked(k)) {
+      if (prev === 0) {
+        m.st(e + head, next);
+      } else {
+        m.st(prev + t.T_NEXT, next);
+      }
+      if (next === 0) {
+        m.st(e + tail, prev);
+      }
+      m.st(k + t.T_NEXT, 0);
+      return k;
+    }
+    prev = k;
+    k = next;
+    seen++;
+  }
+  return 0;
+}

@@ -36,10 +36,13 @@ mod hook_stubs;
 mod live;
 mod number_text;
 mod record_conversions;
+mod share_off;
 
 use record_conversions::holds_string_record;
 
 pub(crate) use hook_stubs::{declared as declared_hook, stub as hook_stub};
+
+pub use live::{ANY_BIGINT, ANY_COLLECTIONS};
 
 pub(crate) use live::{
     assume, demanded as hooks_demanded, finish as finish_live, live_defs, prepare_walk,
@@ -130,6 +133,7 @@ pub(crate) fn is_helper(qualified: &str) -> bool {
                 && h.constructs.is_empty()
                 && !SCHED_HOOKS.contains(&qualified)
                 && !MODULE_HOOKS.contains(&qualified)
+                && !share_off::SHARE_OFF_HOOKS.contains(&qualified)
         }))
         || HELPER_NAMES.contains(&name)
         || velt_common::std_hooks::any_methods::is_any_method(name)
@@ -210,6 +214,8 @@ pub(crate) struct Lazy {
     sched_hooks: bool,
     /// Have [`MODULE_HOOKS`] been reached?
     module_hooks: bool,
+    /// Have [`share_off::SHARE_OFF_HOOKS`] been reached?
+    share_off_hooks: bool,
     /// [`cpu_hook`] has demanded std/lang/hooks/cpu.
     cpu_hook: bool,
     /// The program's code converts a value that may hold a float to text: std's float printing
@@ -220,10 +226,10 @@ pub(crate) struct Lazy {
     dyn_held: FxHashSet<TyId>,
     dyn_generic: bool,
     /// Live types found unable to reach themselves (`live_constructs.rs` `may_cycle`), while
-    /// the live classes, `dyn_held`, `dyn_generic` and the live instantiations of generic
-    /// subclasses are `cycle_seen`; and whether one can, so the cycle hooks are reached.
+    /// the live classes, `dyn_held`, `dyn_generic`, the live instantiations of generic
+    /// subclasses and the implementations of interfaces are `cycle_seen`; and whether one can, so the cycle hooks are reached.
     cycle_closed: FxHashSet<TyId>,
-    cycle_seen: (usize, usize, bool, usize),
+    cycle_seen: ((usize, usize), bool, (usize, usize)),
     cycles: bool,
     /// Per live type `may_cycle` asked about: whether `console.log` takes it (`printable`).
     printable: FxHashMap<TyId, bool>,
@@ -259,12 +265,13 @@ impl Lazy {
             record_hooks: false,
             sched_hooks: false,
             module_hooks: false,
+            share_off_hooks: false,
             cpu_hook: false,
             float_text: false,
             dyn_held: FxHashSet::default(),
             dyn_generic: false,
             cycle_closed: FxHashSet::default(),
-            cycle_seen: (0, 0, false, 0),
+            cycle_seen: ((0, 0), false, (0, 0)),
             cycles: false,
             printable: FxHashMap::default(),
             live: live::Live::new(),
@@ -439,6 +446,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
         );
         sched_hooks(cx, &mut found);
         module_hooks(cx, &mut found);
+        share_off::share_off_hooks(cx, &mut found);
         cpu_hook(cx, &mut found);
         let mut checked = false;
         for d in found {
@@ -498,6 +506,7 @@ pub(crate) const SCHED_HOOKS: &[&str] = &[
     velt_common::std_hook!(sched_timer_free),
     velt_common::std_hook!(sched_uncaught_now),
     velt_common::std_hook!(sched_exit),
+    velt_common::std_hook!(sched_quiet),
     velt_common::std_hook!(sched_module_state),
     velt_common::std_hook!(sched_module_block),
     velt_common::std_hook!(sched_module_ready),
@@ -521,6 +530,7 @@ const SCHED_CELL_HOOKS: &[&str] = &[
 /// program does again: none is live yet.
 pub(super) fn units_restart(cx: &mut Ctx) {
     (cx.lazy.record_hooks, cx.lazy.sched_hooks) = (false, false);
+    cx.lazy.share_off_hooks = false;
 }
 
 /// Adds [`SCHED_HOOKS`] to `found` the first time, on a native target (`Lazy::native_executor`)
@@ -631,6 +641,17 @@ fn check_found(cx: &mut Ctx, d: DefId) -> bool {
         false => super::ensure_body(cx, d),
     }
     true
+}
+
+/// The program's own code converts to a record ([`record_hooks_needed`]): its hooks' module is
+/// loaded now, while the walk goes on, as with std up front. A dispatch over every class that a
+/// body checked later writes (the text glue's `Object.prototype.toString.call`,
+/// `FnCx::dynamic_class_match`) lists the classes loaded by then: loaded only after the walk, the
+/// module's classes would be missing from it. [`reach`] marks and checks the hooks.
+pub(super) fn demand_record_module(cx: &mut Ctx) {
+    if !cx.lazy.record_hooks && !cx.lazy.live.finishing && record_hooks_needed(cx) {
+        cx.demand_std(velt_common::std_module!(lang_hooks_any_record));
+    }
 }
 
 /// Does the program need [`RECORD_HOOKS`]: an explicit conversion of an `any` to a type holding
@@ -744,6 +765,7 @@ crate::units::codec::structs! {
         on, check_all, native_executor, jit, modules, subclasses, user_record, generic_any,
         record_conversion, record_hooks, sched_hooks, cpu_hook, float_text, dyn_held,
         dyn_generic, cycle_closed, cycle_seen, cycles, live, stubs, printable, module_hooks,
+        share_off_hooks,
         units_live_memo, units_live_constructs,
     }
     Mode {

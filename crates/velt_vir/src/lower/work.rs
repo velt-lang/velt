@@ -49,6 +49,12 @@ pub(super) enum Work {
     /// A `read` callback literal that code outside read mode calls: `Read`, and what it
     /// captured is that code's, never a store's object (`FnLower::own_captures`).
     ReadOwn(Box<Work>),
+    /// The code of a closure a `ReadOwn` callback makes that may run after the callback
+    /// returns (it is stored, closure.rs `closure_value`): its `Checked` code, whose entry asks
+    /// the thread's mode at each call and, in read mode, runs the closure as `ReadOwn` at an
+    /// unknown depth instead (`LkMode::Deferred` counting, its stores into the caller's containers made
+    /// outside every read), which knows what it captured is the caller's (#3126).
+    ByMode(Box<Work>),
     /// `Work` changing the caller's containers inside a `read` callback (`LkMode::Deferred`).
     Deferred(Box<Work>),
     /// A function instance whose params in the mask (bit `i`: `params[i]`, captures first)
@@ -74,6 +80,9 @@ pub(super) enum Work {
     /// call it don't call through a pointer themselves (a release build's std cache keeps such
     /// callers in the program).
     ArrayOwnerDrop,
+    /// `(w: u64, i: u64) -> u64`: key order word `w` with field index `i` moved last
+    /// (key_order_word.rs).
+    KeyOrderMove,
     /// The exported `velt_main() -> i32` entry (entry.rs).
     Main,
     /// `(state: ptr, cx: ptr) -> u32`: the task root that runs a synchronous `main` which reaches
@@ -101,6 +110,8 @@ pub(super) enum Work {
     /// so it can be started (async_fn/kept.rs).
     RaceBoxPoll(TyId),
     RaceBoxDrop(TyId),
+    /// Poll of a boxed promise made settled: its state is its result (async_fn/all.rs).
+    SettledPoll,
     /// Poll / drop of the wrapper widening a `Promise<T, E1>` into a `Promise<T, E2>`
     /// (async_fn/widen.rs).
     WidenPoll(TyId, TyId),

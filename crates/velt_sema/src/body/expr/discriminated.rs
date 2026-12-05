@@ -238,8 +238,13 @@ impl FnCx<'_, '_> {
         else {
             return Err(None);
         };
-        if self.not_a_value(object) {
+        // A link of an optional chain (`x?.a.kind`) is checked with its chain.
+        if self.not_a_value(object) || super::optional_chain::in_optional_chain(object) {
             return Err(None);
+        }
+        // `x.constructor.name == "B"`: the name read is checked as anywhere else (#4139).
+        if let Some(h) = self.ctor_name_read(object, prop, e.span) {
+            return Err(Some(h));
         }
         let obj = self.expr(object, None, Want::Borrow);
         let Some(values) = self.cx.discriminant_values(obj.ty, &prop.name) else {

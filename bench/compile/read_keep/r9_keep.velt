@@ -1,0 +1,18 @@
+function main() {
+  const lock = new RwLock<{ items: number[] }>({ items: [1, 2, 3] });
+  let fs: (() => number)[] = [];
+  let n = 0;
+  for (let i = 0; i < 20000; i++) {
+    lock.read((x) => {
+      [1].forEach((k) => {
+        fs.push(() => k + i);
+      });
+      n += x.items.length;
+    });
+    n += fs[0]();
+    fs = [];
+  }
+  console.log(n);
+}
+
+main();

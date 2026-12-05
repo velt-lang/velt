@@ -19,7 +19,7 @@ impl Emitter<'_> {
         match t {
             Terminator::Goto(target) => {
                 let block = self.block(*target)?;
-                self.line(format!("br label {block}"));
+                self.line(format_args!("br label {block}"));
             }
             Terminator::Branch { cond, then, els } => self.branch(cond, *then, *els)?,
             Terminator::Switch {
@@ -35,7 +35,7 @@ impl Emitter<'_> {
                 next,
                 unwind,
             } => self.call(callee, args, dest.as_ref(), *next, *unwind)?,
-            Terminator::Unreachable => self.line("unreachable".into()),
+            Terminator::Unreachable => self.line("unreachable"),
         }
         Ok(())
     }
@@ -46,8 +46,8 @@ impl Emitter<'_> {
             bail!("branch condition must be Bool, found {ty:?}");
         }
         let (then, els) = (self.block(then)?, self.block(els)?);
-        let bit = self.inst(format!("icmp ne i8 {c}, 0"));
-        self.line(format!("br i1 {bit}, label {then}, label {els}"));
+        let bit = self.inst(format_args!("icmp ne i8 {c}, 0"));
+        self.line(format_args!("br i1 {bit}, label {then}, label {els}"));
         Ok(())
     }
 
@@ -62,7 +62,7 @@ impl Emitter<'_> {
             bail!("switch on non-integer type {ty:?}")
         };
         let v = if ty == Ty::Ptr {
-            self.inst(format!("ptrtoint ptr {v} to i64"))
+            self.inst(format_args!("ptrtoint ptr {v} to i64"))
         } else {
             v
         };
@@ -79,21 +79,21 @@ impl Emitter<'_> {
             arms.push_str(&format!(" {t} {key}, label {}", self.block(*target)?));
         }
         let default = self.block(default)?;
-        self.line(format!("switch {t} {v}, label {default} [{arms} ]"));
+        self.line(format_args!("switch {t} {v}, label {default} [{arms} ]"));
         Ok(())
     }
 
     fn ret(&mut self, op: &Operand) -> CodegenResult<()> {
         let ret = self.function.ret;
         if ret == Ty::Unit {
-            self.line("ret void".into());
+            self.line("ret void");
             return Ok(());
         }
         let (v, ty) = self.scalar(op)?;
         if ty != ret {
             bail!("returning {ty:?} from a function returning {ret:?}");
         }
-        self.line(format!("ret {} {v}", scalar_type(ret)));
+        self.line(format_args!("ret {} {v}", scalar_type(ret)));
         Ok(())
     }
 
@@ -149,7 +149,11 @@ impl Emitter<'_> {
             (Some(atomic), _) => Some(self.atomic(atomic, &params, ret, &raw)?),
             // A load or store of the thread-local value (tls.rs).
             (None, Some(tls)) => Some(self.tls(tls, &params, ret, &raw)?),
-            (None, None) => None,
+            // A WebAssembly instruction (wasm.rs).
+            (None, None) => match self.wasm_call(callee) {
+                Some(call) => Some(self.wasm(call, &params, ret)?),
+                None => None,
+            },
         };
         if let Some(result) = inline {
             if let (Some(dest), Some(result)) = (dest, result) {
@@ -163,7 +167,7 @@ impl Emitter<'_> {
                 self.write(loc, Val::Scalar(result))?;
             }
             let next = self.block(next)?;
-            self.line(format!("br label {next}"));
+            self.line(format_args!("br label {next}"));
             return Ok(());
         }
         if self.own_extension_check(callee) {
@@ -176,7 +180,7 @@ impl Emitter<'_> {
                 self.write(loc, Val::Scalar("1".into()))?;
             }
             let next = self.block(next)?;
-            self.line(format!("br label {next}"));
+            self.line(format_args!("br label {next}"));
             return Ok(());
         }
         let target = match self.simd_helper(callee, &params, ret) {
@@ -202,6 +206,9 @@ impl Emitter<'_> {
         let kept = self.kept_calls.binary_search(&self.block).is_ok();
         if kept || self.enters_gated(callee) {
             text.push_str(" noinline");
+        } else if self.hinted_calls.binary_search(&self.block).is_ok() {
+            // `vir::Function::inline_calls`, where it fits (`inlining::Caps::hinted`).
+            text.push_str(" alwaysinline");
         }
         // A call with an unwind edge: an `invoke` landing at the pad's landing block (mod.rs
         // `landing_blocks`). In a function C calls (which has no such edges, mod.rs `unwinds`),
@@ -234,7 +241,7 @@ impl Emitter<'_> {
                 // The words into the destination's fields.
                 let ty = crate::c_struct::words_type(words);
                 for i in 0..words.len() {
-                    let word = self.inst(format!("extractvalue {ty} {result}, {i}"));
+                    let word = self.inst(format_args!("extractvalue {ty} {result}, {i}"));
                     let mut field = dest.clone();
                     field.proj.push(velt_vir::vir::Proj::Field(i as u32));
                     let loc = self.place(&field)?;
@@ -252,7 +259,7 @@ impl Emitter<'_> {
             }
         }
         let next = self.block(next)?;
-        self.line(format!("br label {next}"));
+        self.line(format_args!("br label {next}"));
         Ok(())
     }
 
@@ -268,12 +275,14 @@ impl Emitter<'_> {
             return false;
         }
         if self.unwinds && super::has_unwind_edges(self.function) {
-            let e = self.inst("load ptr, ptr %velt.exn, align 8".into());
-            let v = self.inst(format!("insertvalue {{ ptr, i32 }} poison, ptr {e}, 0"));
-            let v = self.inst(format!("insertvalue {{ ptr, i32 }} {v}, i32 0, 1"));
-            self.line(format!("resume {{ ptr, i32 }} {v}"));
+            let e = self.inst("load ptr, ptr %velt.exn, align 8");
+            let v = self.inst(format_args!(
+                "insertvalue {{ ptr, i32 }} poison, ptr {e}, 0"
+            ));
+            let v = self.inst(format_args!("insertvalue {{ ptr, i32 }} {v}, i32 0, 1"));
+            self.line(format_args!("resume {{ ptr, i32 }} {v}"));
         } else {
-            self.line("unreachable".into());
+            self.line("unreachable");
         }
         true
     }

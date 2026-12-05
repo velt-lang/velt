@@ -22,7 +22,8 @@ pub(super) fn resume_extern(externs: &[ExternFn]) -> Option<ExternId> {
 /// The caller must end that block with a direct call to `callee` with matching arity.
 /// `resume` is the program's `velt_eh_resume` ([`resume_extern`]): when the call has an unwind
 /// edge, the inlined body unwinds to it too (its calls that may unwind and have no edge get the
-/// call's, and its resumes jump to the call's pad).
+/// call's, and its resumes jump to the call's pad). Not the calls in its own pads: a panic during
+/// a cleanup aborts (docs/internals/design/unwinding.md).
 pub(super) fn inline_call(
     aggs: &[AggLayout],
     caller: &mut Function,
@@ -73,7 +74,8 @@ pub(super) fn inline_call(
     }
 
     if let Some(pad) = unwind {
-        for block in &mut body.blocks {
+        let pads = super::pad_blocks(callee);
+        for (b, block) in body.blocks.iter_mut().enumerate() {
             if let Terminator::Call {
                 callee: c,
                 unwind: u,
@@ -82,7 +84,10 @@ pub(super) fn inline_call(
             {
                 if matches!(c, Callee::Extern(id) if Some(*id) == resume) {
                     block.term = Terminator::Goto(pad);
-                } else if u.is_none() && velt_vir::eh::may_unwind(c) {
+                } else if u.is_none()
+                    && velt_vir::eh::may_unwind(c)
+                    && !pads.as_ref().is_some_and(|p| p[b])
+                {
                     *u = Some(pad);
                 }
             }
@@ -227,19 +232,21 @@ mod tests {
     }
 
     /// A call with an unwind edge (vir.rs invariant 14) inlines into it: the body's calls without
-    /// an edge get the call's pad, its own pads stay, and its resumes jump to the call's pad.
+    /// an edge get the call's pad, its own pads stay (a call in one gets no edge: a panic during a
+    /// cleanup aborts), and its resumes jump to the call's pad.
     #[test]
     fn an_inlined_body_unwinds_to_the_calls_pad() {
         let (k, resume) = (Callee::Func(FuncId(2)), ExternId(0));
         let r = || Callee::Extern(resume);
-        // g: k(); k() unwind bb3; return; bb3: resume.
+        // g: k(); k() unwind bb3; return; bb3: k(); resume.
         let g = function(
             "g",
             vec![
                 call(k.clone(), 1, None),
                 call(k.clone(), 2, Some(3)),
                 Terminator::Return(Operand::Const(velt_vir::vir::Const::Unit, Ty::Unit)),
-                call(r(), 4, None),
+                call(k.clone(), 4, None),
+                call(r(), 5, None),
                 Terminator::Unreachable,
             ],
         );
@@ -257,7 +264,8 @@ mod tests {
         assert_eq!(f.blocks[0].term, Terminator::Goto(BlockId(4)));
         assert_eq!(f.blocks[4].term, call(k.clone(), 5, Some(2)));
         assert_eq!(f.blocks[5].term, call(k.clone(), 6, Some(7)));
-        assert_eq!(f.blocks[7].term, Terminator::Goto(BlockId(2)));
+        assert_eq!(f.blocks[7].term, call(k.clone(), 8, None));
+        assert_eq!(f.blocks[8].term, Terminator::Goto(BlockId(2)));
         // Without an edge the body stays as it is.
         let mut f = function(
             "f",
@@ -268,6 +276,6 @@ mod tests {
         );
         inline_call(&[], &mut f, 0, &g, Some(resume));
         assert_eq!(f.blocks[2].term, call(k.clone(), 3, None));
-        assert_eq!(f.blocks[5].term, call(r(), 6, None));
+        assert_eq!(f.blocks[6].term, call(r(), 7, None));
     }
 }

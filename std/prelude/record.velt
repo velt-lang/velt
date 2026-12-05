@@ -34,7 +34,7 @@ import {
   recordViewSet,
   recordViewSync,
 } from "velt/lang/intrinsics";
-import { mapKeyNames } from "velt/lang/map/live";
+import { mapEntries, mapKeyNames, mapKeys, mapValues } from "velt/lang/map/live";
 import { mapCopyFrom } from "velt/lang/map/table";
 import {
   RECORD_AT,
@@ -172,7 +172,7 @@ export class Record<K, V> {
     if (!this.unordered) {
       return [];
     }
-    const keys = this.entries.keys();
+    const keys = mapKeys(this.entries);
     const rank: i64[] = [];
     let sorted = true;
     let last: i64 = -1;
@@ -338,7 +338,7 @@ export class Record<K, V> {
     if (at.length == 0) {
       return mapKeyNames(this.entries);
     }
-    const keys = this.entries.keys();
+    const keys = mapKeys(this.entries);
     const out: string[] = [];
     for (const i of at) {
       out.push(`${keys[i]}`);
@@ -349,7 +349,7 @@ export class Record<K, V> {
   /** `Object.values(r)` (the compiler calls it). */
   [RECORD_VALUES](): V[] {
     recordViewSync(this);
-    const values = this.entries.values();
+    const values = mapValues(this.entries);
     if (!this.unordered) {
       return values;
     }
@@ -367,7 +367,7 @@ export class Record<K, V> {
   /** `Object.entries(r)` (the compiler calls it). */
   [RECORD_ENTRIES](): [K, V][] {
     recordViewSync(this);
-    const entries = this.entries.entries();
+    const entries = mapEntries(this.entries);
     if (!this.unordered) {
       return entries;
     }

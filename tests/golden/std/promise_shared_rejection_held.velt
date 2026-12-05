@@ -1,0 +1,13 @@
+// A shared promise `main` holds three copies of, rejecting while `main` sleeps, is reported at
+// the turn it rejects in, as in Node, not at the holders' drop after the sleep (#4126).
+class Boom extends Error {}
+async function rejects(): Promise<number> throws Boom { await sleep(1); throw new Boom("held"); }
+async function main(): Promise<void> {
+  const p = rejects();
+  const q = p.clone();
+  const r = p.clone();
+  await sleep(20);
+  console.log("not reached");
+}
+await main();
+// timing: what is tested is that the report comes at the rejection's turn, before main's sleep ends.

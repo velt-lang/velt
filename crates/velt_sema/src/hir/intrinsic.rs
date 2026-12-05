@@ -35,10 +35,12 @@ pub enum Intrinsic {
     Exit,
     /// `panic(msg: string)` → Never.
     Panic,
-    // M2. Those std calls are declared in std/lang/intrinsics (`@intrinsic declare function`, named
-    // in `velt_sema::intrinsic_decls`); some are user-visible too.
+    // M2: std calls declared in std/lang/intrinsics (`velt_sema::intrinsic_decls`), some public.
     /// `(cap: usize) -> T[]`
     ArrayWithCapacity,
+    /// std only (#2196 track K): `arrayZeroed<T>(n: usize) -> T[]`, `T` a number type: `n` zero
+    /// elements (length and capacity `n`), zeroed by the allocator where it can be. Additive.
+    ArrayZeroed,
     /// `xs.length` (user-visible) `-> usize`
     ArrayLen,
     /// `xs.push(x)` (user-visible), `x` Owned
@@ -52,10 +54,9 @@ pub enum Intrinsic {
     /// `(xs (modified), len: usize)` drop elements past `len`
     ArrayTruncate,
     /// std only: `(dst (modified), d: usize, src: borrow T[], s: usize, n: usize)` — the bits of
-    /// `src[s..s + n)` written to `dst[d..d + n)` (both ranges bounds-checked; `dst` and `src` are
-    /// different arrays): what `dst` held there is not dropped, nothing is shared, and `src` keeps
-    /// stale copies. A raw move for algorithms that keep every element owned exactly once
-    /// themselves (the stable sort's scratch buffer, std/lang/sort/stable.velt).
+    /// `src[s..s + n)` written to `dst[d..d + n)` (both bounds-checked, different arrays): nothing
+    /// dropped or shared, `src` keeps stale copies. A raw move for algorithms keeping each element
+    /// owned once themselves (the stable sort's scratch buffer, std/lang/sort/stable.velt).
     ArrayMove,
     /// std only: `(dst (modified), d: usize, src: borrow u8[], s: usize, n: usize)` — the bytes
     /// `src[s..s + n * size)` written as the bits of `dst[d..d + n)`, `size` the byte size of
@@ -106,12 +107,11 @@ pub enum Intrinsic {
     /// the bits of two elements, nothing copied or dropped, also between two inner arrays, which
     /// one call may not otherwise change both of. Additive.
     ArraySwapNested,
-    /// `xs.subarray(begin, end)` (docs/internals/design/c-ffi.md "A position in an array") as a C
-    /// or host function's buffer argument: `(xs: u8[] (borrowed, modified if the function writes
-    /// it), begin, end) -> u8[]`, bytes `begin..end` of `xs` by JS's `subarray` positions (negative
-    /// counts from the end, clamped to the array; `i64`, or `usize` when never negative). A
-    /// borrowed view: lowering passes those bytes' address and length, no copy, no object. Sema
-    /// makes it only there (`system_args.rs`); lowering meets it only there. Additive (#1718).
+    /// `xs.subarray(begin, end)` (design/c-ffi.md "A position in an array") as a C or host
+    /// function buffer argument: `(xs: u8[] (borrowed, modified if written), begin, end) -> u8[]`,
+    /// bytes `begin..end` by JS's `subarray` positions (negative from the end, clamped; `i64`, or
+    /// `usize` when never negative), a borrowed view: lowering passes their address and length.
+    /// Sema makes it only there (`system_args.rs`), no copy, no object. Additive (#1718).
     Subarray,
     /// `(i64) -> i64`, the value itself: the `compareTo` call of an ordering operator on a type
     /// parameter (`a < b` with `T extends Comparable<T>`, sema's `compare_via`), marked so that
@@ -186,11 +186,10 @@ pub enum Intrinsic {
     /// does a `T` own anything dropping it releases (strings, arrays, objects, closures with a heap
     /// environment)? If not, a bit copy is an independent value. The value is not evaluated.
     NeedsDrop,
-    /// std only (std/lang/intrinsics/task.velt): `moduleStateUsed() -> bool`, a constant: does the
-    /// program have module state (`Program::module_state`) or functions that may have properties
-    /// through `any` (module state too), so that its tasks may take the process-wide module lock
-    /// (rt_abi.md "Module state")? velt/net's `TcpListener.workers()` spreads a server's
-    /// connections over the workers only without it (#2744), until #2726 replaces it.
+    /// std only (std/lang/intrinsics/task.velt): `moduleStateUsed() -> bool`, a constant: has the
+    /// program module state (`Program::module_state`) or functions that may have properties through
+    /// `any`, so its tasks may take the module lock (rt_abi.md "Module state")? velt/net's
+    /// `TcpListener.workers()` spreads connections over the workers only without it (#2744, #2726).
     ModuleStateUsed,
     /// std only (std/prelude/array.velt): `mayAlias<T>(value: borrow T) -> bool`, a constant: can a
     /// value of type `T` that a call borrows be reached through another reference while the call
@@ -199,18 +198,19 @@ pub enum Intrinsic {
     MayAlias,
     /// std only: `isUnique<T>(value: borrow T) -> bool` (hir_encodings.md "Sharing").
     IsUnique,
+    /// `(x: borrow T)`, `x` a `Local` of a class with a `[Symbol.dispose]()` hook (or `T | null`),
+    /// after a `using` cleanup ran the hook (sema `body/using.rs`): drops the object without the
+    /// hook and leaves `x` `null` (hir_encodings.md, `using`). Additive (#3902).
+    DropDisposed,
     /// Every read of a `weak` local (hir_encodings.md `LocalDef::weak`; additive, #3119).
     WeakRead,
     /// std only (std/prelude/map.velt): `holdsNull<T>(probe: borrow T) -> bool`, a constant: is
-    /// `null` a value of `T` (is `T` an option, `X | null`, once substituted)? Then a generic `T |
-    /// null` is `T` itself and its `null` is a `T`. The probe is not evaluated.
+    /// `null` a value of `T` once substituted (a generic `T | null` is `T`)? Probe not evaluated.
     HoldsNull,
-    /// std only: `isExactClass<T>(value: borrow T) -> bool`, `T` a class: is `value` an object of
-    /// `T` itself, not of a class that extends it? A constant `true` (the value is not evaluated)
-    /// when no class of the program extends `T`, so the code a subclass needs is lowered only
-    /// then; else one compare of the object's class id (class_test.rs). A built-in keeps its
-    /// own code path for its own objects and calls a subclass's overrides, as JavaScript's
-    /// specification says, only for a subclass's (std/text/regex/regexp.velt). Additive.
+    /// std only: `isExactClass<T>(value: borrow T) -> bool`, `T` a class: is `value` of `T` itself,
+    /// not of a subclass? `true` (value not evaluated) when no class extends `T`, else one class id
+    /// compare (class_test.rs). A built-in keeps its own path for its own objects and calls a
+    /// subclass's overrides only for a subclass's, as JavaScript says (regexp.velt). Additive.
     IsExactClass,
     /// std only (std/prelude/map.velt): `nullAs<T>() -> T`, `null` as a nullable `T` (`HoldsNull`).
     /// Any other `T` stops the program (internal error): std reaches it only behind `HoldsNull`.
@@ -245,12 +245,17 @@ pub enum Intrinsic {
     /// condition of the text of a `T` value in a string `+`, which asks a class instance for its
     /// `valueOf()` first. The probe is not evaluated.
     HoldsDynamicOrClass,
-    /// std only (std/lang/sort/stable.velt): `fnCapturesNothing<F>(f: borrow F) -> bool` for a
-    /// function value: true when its env is null, which only closures without captures and named
-    /// functions have (a program comparing function values gives every closure one: false there).
-    /// Such a function reaches no variable of its caller. Lowered to `f.env == null`, which
-    /// velt_opt folds to a constant where it is known (const_fields after specialization).
+    /// std only (std/lang/sort/stable.velt): `fnCapturesNothing<F>(f: borrow F) -> bool`: is the
+    /// function value's env null (closures without captures and named functions; none in a program
+    /// comparing function values)? Then it reaches no variable of its caller. Lowered to `f.env ==
+    /// null`, which velt_opt folds to a constant where known (const_fields after specialization).
     FnCapturesNothing,
+    /// Compiler-internal (#4082): `(field: place of a class's field) -> bool`, whether the field
+    /// still holds no value (the slot's first word is zero): a field of a type without an empty
+    /// value (a class instance, a `Map`, a function), read in a method a constructor calls before
+    /// it assigns the field (`ctor_reads.rs`). The field is not read.
+    FieldUnset,
+    FieldLeftUnset, // std only (#4226): `FieldUnset` of a field in `Program::unset_fields`.
     /// `f.length` of a function value: an `f64`, looked up by its code (`hir::Program::fn_shapes`,
     /// hir_encodings.md "Function values"). Additive.
     FnLength,
@@ -296,13 +301,11 @@ pub enum Intrinsic {
     /// `"path:line:col"` (the site of a `new Promise`, std/prelude/promise.velt).
     SourceLocation,
     /// Compiler-internal (std: `symbolStatic(id, desc, described)`): `(id: i64 literal, desc:
-    /// string literal, described: bool literal) -> symbol`, the address of a read-only symbol
-    /// record made at compile time (rt_abi.md "Symbols"): one record per `id` in a program,
-    /// whatever the call site, so every evaluation gives the same symbol. Ids below 64 are the
-    /// well-known symbols (`Symbol.iterator`, std/lang/symbol/index.velt), ids from 64 module
-    /// constants initialized with `Symbol()` / `Symbol("d")`, ids from 2^40 the registry symbols of
-    /// those with `Symbol.for("k")` (`desc` is the key), listed in [`Intrinsic::SymbolRegistry`]'s
-    /// table. With `described` false, no description (`desc` is `""`).
+    /// string literal, described: bool literal) -> symbol`, the address of a read-only record made
+    /// at compile time (rt_abi.md "Symbols"), one per `id` in a program: every evaluation gives the
+    /// same symbol. Ids below 64 are well-known (`Symbol.iterator`), from 64 module constants of
+    /// `Symbol()` / `Symbol("d")`, from 2^40 registry symbols of `Symbol.for("k")` (`desc` is the
+    /// key; [`Intrinsic::SymbolRegistry`]). With `described` false, no description (`desc` `""`).
     SymbolStatic,
     /// Compiler-internal (std: `symbolRegistry()`): `() -> symbol`, the address of the program's
     /// null-ended table of registry records (`SymbolStatic`, ids from 2^40) std's registry reads.
@@ -312,11 +315,10 @@ pub enum Intrinsic {
     SymbolAddress,
     SymbolAt,
     StrAt,
-    /// Compiler-internal (no source syntax): `ToString` of a template literal part whose type
-    /// mentions a type parameter (`${x}` with `x: T`), except that a symbol once substituted
-    /// (`symbol`, or a union's or `T | null`'s active member holding one, a run-time test) stops
-    /// with JS's `TypeError: Cannot convert a Symbol value to a string`, as JS's `ToString` throws
-    /// (`String(x)`, a `ToString`, writes `Symbol(d)`; sema rejects the direct cases).
+    /// Compiler-internal (no source syntax): `ToString` of a template part whose type mentions a
+    /// type parameter (`${x}`, `x: T`), except that a symbol once substituted (`symbol`, or the
+    /// active member of a union or `T | null`: a run-time test) stops with JS's `TypeError: Cannot
+    /// convert a Symbol value to a string` (`String(x)` gives `Symbol(d)`; sema rejects the rest).
     TemplateToString,
     /// Compiler-internal (no source syntax): `p: Promise<T, E1>` as a `Promise<T, E2>` whose errors
     /// include `E1`'s (implicit conversion, `coerce.rs`): a lazy wrapper widening the rejection.
@@ -349,11 +351,10 @@ pub enum Intrinsic {
     /// `rw.read(f)` on `RwLock<T>` or `shared<RwLock<T>>`: `MutexWith` with the lock taken shared,
     /// readers at once (velt_rt's read mode); sema rejects a callback that modifies it.
     LockRead,
-    /// `a.load(order)` on an `Atomic<T>` (docs/internals/design/atomics.md; T an integer or
-    /// `bool`): `(a: borrow Atomic<T>, order: u8) -> T`. Every `Atomic*` ordering argument is an
-    /// integer literal: 0 relaxed, 1 acquire, 2 release, 3 acqrel, 4 seqcst (sema checks the
-    /// operation may have it). The receiver is a place, read and changed in place (a local, an
-    /// object, an array or a `shared` box); nothing else reads or writes an `Atomic`. Additive.
+    /// `a.load(order)` on an `Atomic<T>` (design/atomics.md; `T` an integer or `bool`): `(a: borrow
+    /// Atomic<T>, order: u8) -> T`. Every `Atomic*` ordering is an integer literal: 0 relaxed, 1
+    /// acquire, 2 release, 3 acqrel, 4 seqcst (sema checks the operation allows it). The receiver,
+    /// a place (local, object, array, `shared` box), is the only access to an `Atomic`. Additive.
     AtomicLoad,
     /// `a.store(v, order)`: `(a: borrow Atomic<T>, v: T, order: u8)`. Additive.
     AtomicStore,
@@ -378,11 +379,10 @@ pub enum Intrinsic {
     /// `tl.set(v)`: `(tl: borrow ThreadLocal<T>, v: T)`, this thread's value becomes `v`; the
     /// receiver as for `ThreadLocalGet`. Additive.
     ThreadLocalSet,
-    /// std only (velt/async_context): `contextFrame<F>() -> F | null`, `F` a class: the frame of
-    /// the current async context (hir_encodings.md "Async context"), another reference to it, or
-    /// `null` for the empty context. A program that lowers one (`run` reads the frame it extends)
-    /// gives every async function's state the frame current where it is made, and polls it in that
-    /// frame (hir_encodings.md "Async context"). Additive.
+    /// std only (velt/async_context): `contextFrame<F>() -> F | null`, `F` a class: another
+    /// reference to the current async context's frame, or `null` for the empty context. A program
+    /// lowering one gives every async function's state the frame current where it is made, and
+    /// polls it in that frame (hir_encodings.md "Async context"). Additive.
     ContextFrame,
     /// std only: `contextEnter<F>(f: borrow F | null) -> u64`: `f` becomes the current frame (not
     /// counted: the caller keeps it alive until the matching `ContextLeave`), and the word of the
@@ -515,6 +515,8 @@ pub enum Intrinsic {
     /// std only: `(ptr: u64, w1: u64)` → string: the static form `{ptr, w1, 0}`, made only from a
     /// sub-range of a static string (std/lang/intrinsics/string.velt says why). Additive.
     StrBorrowedWords,
+    StrFromWords, // std only, unsafe: `strFromWords`, the string of three words (hir_encodings.md).
+    StrStoreWords, // std only, unsafe: `strStoreWords`, three words stored as a string in place.
     /// std only: `(buf: Mut<string>, w0: u64, w1: u64, w2: u64, len: usize)`: appends the first
     /// `len` (at most 24) bytes of the words, ASCII, to the builder `buf` (which the call writes):
     /// stored after its text when its plain heap buffer has room for 24 more bytes, shifted in and
@@ -566,10 +568,9 @@ pub enum Intrinsic {
     /// `yield` evaluates to (a copy of) `value`; a generator that has not started ignores it.
     GeneratorResumeWith,
     /// std only: `generatorThrow<T, E, N>(g: Generator<T, E, N> (modified), error: any (borrowed)):
-    /// u32`, throws `E`: `throw(error)`: resume the body with `error` thrown at the paused `yield`.
-    /// 1: the body caught it and yielded again (value in the slot); 0: caught and finished; 3:
-    /// nothing caught it (it is closed, as by `return()`, or had not started or was finished), and
-    /// the caller throws it. An error the body throws after catching is thrown here.
+    /// u32`, throws `E`: resumes the body with `error` thrown at the paused `yield`. 1: caught and
+    /// yielded again (value in the slot); 0: caught and finished; 3: not caught (closed as by
+    /// `return()`, or not started or finished): the caller throws it. A later throw throws here.
     GeneratorThrow,
     /// Compiler-internal: `(g: Generator<T, E, N> (modified)): bool`, throws `E` — one step of
     /// `yield* g` in a generator that takes `next(value)` or may be thrown into (after a first
@@ -626,9 +627,8 @@ pub enum Intrinsic {
     /// std only: `weakRefDrop(r: u32)` — a `WeakRef` slot's drop.
     WeakRefDrop,
 
-    // Record views (#379; std/prelude/record.velt, velt_vir lower/record_view.rs): a record an
-    // `any` is converted to with `any` values is a view of the object the `any` holds. Each is
-    // nothing for a plain record, and no code at all in a record type no conversion makes a view.
+    // Record views (#379; std/prelude/record.velt, lower/record_view.rs): a record converted from
+    // an `any` with `any` values views its object; no code where no conversion makes a view.
     /// std only: `recordViewSync<K, V>(r: borrow Record<K, V>)` — a view's mirror rebuilt from
     /// its source, in the source's order.
     RecordViewSync,
@@ -658,10 +658,9 @@ pub enum Intrinsic {
     // The dynamic `any` / `unknown` (#924; hir_encodings.md "any and unknown"). Its operand is a
     // `TyKind::Dyn` of the prelude's `any` or `unknown`, built by `ToDyn` with `Program::any_impl`.
     /// `(x: owned any) -> T` (`Expr::ty`): the value `x` holds, checked: another type stops with a
-    /// `TypeError` naming the expected and found types. `T` is a concrete type, a class (instances
-    /// of it or a subclass), `U | null` (`null`, `undefined` give `null`) or `any` / `unknown` (the
-    /// same value). An optional second operand `text: string` (a compile-time literal) starts the
-    /// `TypeError` (`TypeError: <text>: the value is not …`; hir_encodings.md "any and unknown").
+    /// `TypeError` naming the expected and found types. `T`: a concrete type, a class or subclass,
+    /// `U | null` (`null`, `undefined` give `null`), `any` or `unknown`. An optional literal `text:
+    /// string` starts the `TypeError` (`TypeError: <text>: …`; hir_encodings.md "any and unknown").
     AnyTo,
     /// `(x: borrow any) -> T | undefined` (`Expr::ty`, an option of the function type `T`), made by
     /// sema only: the function `x` holds (a new reference to it) when it is of exactly type `T`,
@@ -696,10 +695,9 @@ pub enum Intrinsic {
     /// holds (`text` as for `AnyCall`).
     AnyApply,
     /// `(f: borrow any, this: borrow any, text: string, args: owned any...) -> any`: `AnyApply`
-    /// with `this` for a function expression taking `this` (std/lang/this_fn's `ThisFn`), the
-    /// member call `o[k](args)` of a member `f` already read from `o` (`this` = `o`); any other
-    /// value is called as by `AnyApply`, a proxy through its own apply. A program with
-    /// such functions only (velt_sema this_fn_call.rs). Additive (#3931).
+    /// with `this` for a function expression taking `this` (std/lang/this_fn's `ThisFn`): a member
+    /// call `o[k](args)` of `f` read from `o` (`this` = `o`); other values as by `AnyApply`, a
+    /// proxy through its apply. Only with such functions (sema this_fn_call.rs). Additive (#3931).
     AnyApplyThis,
     /// `(x: borrow any, key: borrow string | any, v: owned any) -> void`: `x.key = v` / `x[key] =
     /// v` (an `any` key holding a number: as `AnySetIndex`): `v` converted to the member's type as
@@ -724,11 +722,10 @@ pub enum Intrinsic {
     AnyPromise,
     /// `(x: borrow T) -> bool`: `x instanceof Promise`, by its table if dynamic. Additive.
     AnyIsPromise,
-    /// std only: `(name: string literal) -> bool`, a constant: can the program call the array
-    /// method `name` through `any`, so that its generic algorithm on a proxy can run
-    /// (velt/lang/proxy/array)? True when `name` is called by name, a method by a computed name, or
-    /// the program can hold a method under another name (also what a `call`, `apply` or `bind` of
-    /// one needs; `Program::array_methods_open`; hir_encodings.md "any and unknown").
+    /// std only: `(name: string literal) -> bool`, a constant: can the program call array method
+    /// `name` through `any`, so its generic algorithm on a proxy can run (velt/lang/proxy/array)?
+    /// True when `name` is called by name, a method by a computed name, or a method may be held
+    /// under another name (or `call`/`apply`/`bind`ed; `Program::array_methods_open`; #924).
     AnyMethodCalled,
     /// std only: `(x: borrow any) -> bool`: does `x` hold an `any[]` itself (not a view, a proxy or
     /// another array)? A comparison of its descriptor.
@@ -774,6 +771,19 @@ pub enum Intrinsic {
     /// in JS order (array or string indexes, a record's keys, an object's fields); a `TypeError`
     /// for `null` / `undefined` or a value not supported yet. Sets `Program::dyn_members`.
     AnyKeys,
+    /// `(x: borrow T, keys: string[]) -> string[]`: `Object.keys(x)` of a value of the struct or
+    /// object type `def`, `keys` being its keys in declaration order (array indices first, a
+    /// present test for each optional one). The program's object literals may write the type's
+    /// keys in another order, known once every body is checked (`Program::key_orders`):
+    /// lowering builds the list from `x`'s fields in that order then, else it is `keys`.
+    /// Additive (#1593).
+    KeysInOrder(super::DefId),
+    /// `(x: borrow T) -> u64`: the key order word of `x`, a value of a struct or object type,
+    /// as generated code reads it (`__keyOrder(x)`, velt_sema `generated::key_order_word`): the
+    /// number of fields in bits 0..4, the field index of the `k`-th key in bits `4 + 4k`. A type
+    /// whose objects carry no order of their own answers its declaration order. Additive
+    /// (#1593).
+    KeyOrderWord,
     /// `(x: borrow any) -> i64`: the `typeof` tag of the value held, as a number (0 `undefined`, 1
     /// `null`, 2 boolean, 3 number, 4 string, 5 symbol, 6 function, 7 object), read from its
     /// descriptor without a call. Additive (#924, operators through `any`).

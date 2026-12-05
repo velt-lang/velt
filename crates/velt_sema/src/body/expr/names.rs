@@ -91,6 +91,10 @@ impl FnCx<'_, '_> {
         }
         if payload.is_none() && member.is_none() {
             let mode = self.use_mode(ty, want);
+            if mode == UseMode::Move && self.shares_in_catch(ty) {
+                let e = self.mk(H::Local(l, UseMode::Borrow), ty, span);
+                return self.intrinsic(hir::Intrinsic::Share, vec![e], ty, span);
+            }
             let e = self.mk(H::Local(l, mode), ty, span);
             return self.downcast_narrowed(l, e);
         }
@@ -332,7 +336,7 @@ impl FnCx<'_, '_> {
             );
             return self.error_expr(id.span);
         }
-        match id.name.as_str() {
+        match crate::global_this::global_spelling(&id.name) {
             "console" | "process" | "panic" | "Math" | "spawn" | "sleep" | "yieldNow"
             | "Promise" | "performance" | "Date" => {
                 self.cx.err(
@@ -365,6 +369,9 @@ impl FnCx<'_, '_> {
     pub(crate) fn unknown_name(&mut self, id: &ast::Ident) {
         if id.name.starts_with(crate::global_this::PREFIX) {
             return; // a property of `globalThis` no site gives a type: reported by the rewrite
+        }
+        if self.hidden_global_unsupported(id) {
+            return;
         }
         if self.unknown_namespace_member(&id.name, id.span) {
             return;
@@ -409,7 +416,13 @@ impl FnCx<'_, '_> {
                 .is_some_and(|d| self.cx.kept_nested.contains(&self.cx.fn_info(d).name_span))
     }
 
-    fn def_value(&mut self, d: DefId, id: &ast::Ident, exp: Option<TyId>, want: Want) -> hir::Expr {
+    pub(super) fn def_value(
+        &mut self,
+        d: DefId,
+        id: &ast::Ident,
+        exp: Option<TyId>,
+        want: Want,
+    ) -> hir::Expr {
         let span = id.span;
         match &self.cx.info[d.0 as usize] {
             DefInfo::Fn(_) => {
@@ -614,6 +627,30 @@ impl FnCx<'_, '_> {
         self.fn_ref_slots(d, &id.name, slots, exp, span)
     }
 
+    /// The function named function `d` is as a value, with its result and whether it is async:
+    /// `d`'s entry that fills in its defaults (`any_defaults::value_entry`), or `d`. An async
+    /// function's entry returns the promise its call does, and is no async function itself.
+    pub(crate) fn fn_value_def(&mut self, d: DefId, span: Span) -> (DefId, TyId, bool) {
+        let ret = crate::body::returns::ret_of(self.cx, d, span);
+        let is_async = self.cx.fn_info(d).is_async;
+        let promise = match is_async {
+            true => self.async_call_ret(d, ret),
+            // A generator's errors are its result's `E`, as `fn_value_type` gives them.
+            false if self.is_generator_fn(d) => {
+                let at = self.cx.fn_info(d).name_span;
+                let never = self.cx.ty.never;
+                let e = crate::body::returns::throws_now(self.cx, d, &[], at).unwrap_or(never);
+                self.cx.with_generator_error(ret, e)
+            }
+            false => ret,
+        };
+        let entry = crate::any_defaults::value_entry(self.cx, d, promise);
+        match entry == d {
+            true => (d, ret, is_async),
+            false => (entry, promise, false),
+        }
+    }
+
     /// Function `d` (named `name` in messages) used as a value: the type arguments in `slots`,
     /// the others from `exp`.
     pub(crate) fn fn_ref_slots(
@@ -625,13 +662,12 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> hir::Expr {
         self.reject_unsafe_value(d, name, span);
-        let f = self.cx.fn_info(d);
-        let (params, is_async) = (
-            f.params.iter().map(|p| p.ty).collect::<Vec<_>>(),
-            f.is_async,
-        );
-        let ret = crate::body::returns::ret_of(self.cx, d, span);
-        let fn_ty = self.fn_value_type(d, params, ret, is_async);
+        let (entry, ret, is_async) = self.fn_value_def(d, span);
+        let params = (self.cx.fn_info(entry).params.iter())
+            .map(|p| p.ty)
+            .collect::<Vec<_>>();
+        // What the value throws: the function's errors and its defaults' (the entry's).
+        let fn_ty = self.fn_value_type(entry, params, ret, is_async);
         if let Some(e) = self.hint(exp) {
             self.cx.match_ty(fn_ty, e, &mut slots);
             // Called through an `any`, each call passes `any`s: the type parameters are `any`.
@@ -654,8 +690,8 @@ impl FnCx<'_, '_> {
         }
         let ty = self.cx.subst(fn_ty, &args);
         let ty = self.fn_value_errors(d, &args, ty, exp, span);
-        self.cx.fn_values.push((d, args.clone(), span));
-        self.mk(H::FnRef(d, args), ty, span)
+        self.cx.fn_values.push((entry, args.clone(), span));
+        self.mk(H::FnRef(entry, args), ty, span)
     }
 
     /// The function type of named function `d` used as a value, with what it is known to throw

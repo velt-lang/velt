@@ -1,0 +1,13 @@
+// `globalThis.structuredClone` past a local of that name refuses what `structuredClone` refuses:
+// an instance of a class, which Node copies as a plain object (#1605).
+class P {
+  x = 1;
+}
+function a(structuredClone: number): number {
+  const c = globalThis.structuredClone(new P());
+  console.log(c);
+  return structuredClone;
+}
+function main() {
+  a(1);
+}

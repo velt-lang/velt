@@ -1,0 +1,77 @@
+// check: no leaks
+// A closure that a `read` callback makes changes the caller's array (#3126), as the callback
+// itself may: one a call borrows (`forEach`, and a function of the program that calls it in a
+// `read` of another lock of its own), one another closure of the callback calls, and one made in
+// a `read` callback nested in another. Each pops or shifts out the caller's elements and drops
+// them, so every block is freed. Node, with `read(f)` as `f(value)`, prints the same.
+type Other = RwLock<{ items: number[][] }>;
+
+function viaRead(other: Other, f: (k: number) => void): void {
+  other.read((y) => {
+    f(y.items.length);
+  });
+}
+
+function viaPlain(f: (k: number) => void): void {
+  f(3);
+  f(4);
+}
+
+function borrowed(): void {
+  const lock = new RwLock<{ items: number[] }>({ items: [1, 2, 3] });
+  const other: Other = new RwLock<{ items: number[][] }>({ items: [[7], [8]] });
+  const out: number[][][] = [[[1]], [[2]]];
+  let n = 0;
+  for (let i = 0; i < 4; i++) {
+    lock.read((x) => {
+      [1, 2].forEach((k) => {
+        out.push([[k]]);
+        n += out.shift()!.length;
+      });
+      viaRead(other, (k) => {
+        out.push([[k]]);
+        n += out.shift()!.length;
+      });
+      viaPlain((k) => {
+        out.unshift([[k], [k]]);
+        n += out.pop()!.length;
+      });
+      n += x.items.length;
+    });
+  }
+  console.log("borrowed", n, JSON.stringify(out));
+}
+
+function calledByAnother(): void {
+  const lock = new RwLock<{ items: number[] }>({ items: [1, 2, 3] });
+  const out: number[][][] = [[[1]], [[2]], [[3]], [[4]], [[5]], [[6]], [[7]], [[8]], [[9]]];
+  let n = 0;
+  for (let i = 0; i < 4; i++) {
+    lock.read((x) => {
+      const take = () => out.pop()!.length;
+      const twice = () => take() + take();
+      n += twice() + x.items.length;
+    });
+  }
+  console.log("called by another", n, out.length);
+}
+
+function nested(): void {
+  const a = new RwLock<{ items: number[] }>({ items: [1, 2, 3] });
+  const b = new RwLock<{ items: number[] }>({ items: [4, 5] });
+  const out: number[][][] = [[[1]], [[2]], [[3]], [[4]], [[5]]];
+  let n = 0;
+  for (let i = 0; i < 4; i++) {
+    a.read((x) => {
+      b.read((y) => {
+        const take = () => out.pop()!.length;
+        n += take() + x.items.length + y.items.length;
+      });
+    });
+  }
+  console.log("nested", n, out.length);
+}
+
+borrowed();
+calledByAnother();
+nested();

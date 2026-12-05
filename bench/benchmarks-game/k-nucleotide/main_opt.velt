@@ -77,7 +77,7 @@ function toFixed3(x: f64): string {
 function printFrequencies(seq: u8[], length: usize) {
   const counts = frequencies(seq, length);
   const total = seq.length - (length as number) + 1;
-  const entries = counts.entries();
+  const entries = [...counts.entries()];
   // Ties in ascending k-nucleotide order: the codes are not alphabetical (T before G), so compare
   // the letters.
   entries.sort(

@@ -40,14 +40,20 @@
 //! hashes). Only thread-local values: their static atomics would be copies, and stay refused.
 //!
 //! Std's process statics (a `process_static` entry, #2779) are the exception to the first rule:
-//! every program defines their words and hands the runtime their addresses (`velt_vir`
-//! `static_atomic.rs`), so the program's word is the one the runtime bumps. An object reaching
-//! one keeps no copy: it imports the program's word under [`static_symbol`], which every
-//! program exports, and its manifest lists each (`static` lines), which a program linking it
-//! defines.
+//! the program defines their words, and hands the runtime the address of the one it reads
+//! (`velt_vir` `static_atomic.rs`), so the program's word is the one the runtime bumps. An object
+//! reaching one keeps no copy: it imports the program's word under [`static_symbol`], and its
+//! manifest lists each (`static` lines), which a program linking it defines where its own code
+//! reaches none (veltc `std_cache/prebuilt.rs`).
+//!
+//! **Calls out.** State that belongs to the program, such as the buffers of stdout and stderr,
+//! stays in the program: an object reaches it only through the hooks of [`calls_out`], which its
+//! world declares instead of compiling (`veltc` `prebuilt_object.rs`), so the object holds a
+//! call of the hook's symbol and the program that links it defines that function, exported. An
+//! object may call nothing else outside itself but the runtime.
 
 use super::{Hook, HOOKS};
-use crate::hook_sig::{Mode, Sig, T};
+use crate::hook_sig::{FnSig, Mode, Sig, T};
 
 /// What every prebuilt hook's symbol starts with.
 pub const PREFIX: &str = "velt_hook_";
@@ -120,6 +126,45 @@ const PRIVATE: &[(&str, &[&str])] = &[
     ),
     // The command-line arguments, read once and kept (#2196): `argList` reaches them by role.
     ("lang_hooks_process_argv", &["std/lang/hooks/process_argv"]),
+    // std's writer of stdout and stderr (#2196): its buffers, its lock and its counts, which the
+    // program reaches through its entries alone (std/lang/hooks/out_hooked.velt).
+    (
+        "lang_hooks_out_native",
+        &[
+            "std/lang/hooks/out_native",
+            "std/lang/hooks/stdout_buffer",
+            "std/lang/hooks/stdout_shared",
+            "std/lang/hooks/stdout_block",
+            "std/lang/hooks/stdout_lock",
+            "std/lang/hooks/out_atexit",
+            "std/lang/hooks/out_posix",
+            "std/lang/hooks/out_darwin",
+            "std/lang/hooks/out_linux",
+            "std/lang/hooks/out_win32",
+            "std/lang/hooks/out_exit_win32",
+        ],
+    ),
+    // A `Mutex`'s waiting: the parked threads' table, and on Windows the constant words a sleep
+    // compares with; an `RwLock`'s reads, writes and read mode, whose writers' lock parks there
+    // too, with every thread's reader slots and the key or index whose call gives a thread's back
+    // when it ends (#2196 C3, #4086).
+    (
+        "lang_hooks_mutex_slow",
+        &[
+            "std/lang/hooks/mutex_slow",
+            "std/lang/hooks/park_table",
+            "std/lang/hooks/word_wait_win32",
+            "std/lang/hooks/rw_lock",
+            "std/lang/hooks/rw_read",
+            "std/lang/hooks/rw_write",
+            "std/lang/hooks/rw_reader",
+            "std/lang/hooks/rw_end",
+            "std/lang/hooks/read_mode",
+            "std/lang/hooks/thread_end_darwin",
+            "std/lang/hooks/thread_end_linux",
+            "std/lang/hooks/thread_end_win32",
+        ],
+    ),
 ];
 
 /// Per prebuilt module (its table entry): the std modules whose thread-local values its object
@@ -128,6 +173,18 @@ const THREAD_SHARED: &[(&str, &[&str])] = &[
     // `charCodeAt`'s translation (#2816): the per-thread cache of the last translations, an entry
     // valid under `STR_EPOCH` alone (rt_abi.md "Breadcrumbs").
     ("lang_string_positions", &["std/lang/string/positions"]),
+    // A `Mutex`'s waiting on Linux and an `RwLock`'s waiting writers and readers everywhere read
+    // the clock (`#clock`): the thread's buffer for it; and each thread's record of `RwLock`
+    // readers, which the executor and the blocking pool read.
+    (
+        "lang_hooks_mutex_slow",
+        &[
+            "std/lang/hooks/clock_darwin",
+            "std/lang/hooks/clock_linux",
+            "std/lang/hooks/clock_win32",
+            "std/lang/hooks/rw_self",
+        ],
+    ),
 ];
 
 /// The modules whose thread-local values the object of prebuilt module `module_entry` uses as the
@@ -136,6 +193,20 @@ pub fn thread_shared(module_entry: &str) -> &'static [&'static str] {
     (THREAD_SHARED.iter())
         .find(|(m, _)| *m == module_entry)
         .map_or(&[], |(_, list)| list)
+}
+
+/// The hooks an object may call in the program that links it (module docs, "Calls out"): the
+/// writer of stdout and stderr (#2196), whose buffers are the program's state, which the number
+/// writers, the allocator's and the panics' reports reach; and the end of a panic, whose mark of
+/// a thread that is already ending the process is the program's. Each is a lowered hook no
+/// construct lists, of a module every program loads, so every program defines it.
+const CALLS_OUT: &[&str] = &["write_str", "write_byte", "flush_for_exit", "panic_exit"];
+
+/// The hooks of [`CALLS_OUT`]: in an object's world each is a declaration, called under the
+/// hook's own symbol (`velt_vir` `mangle` of [`Hook::qualified`]), which every program that links
+/// an object defines and exports.
+pub fn calls_out() -> impl Iterator<Item = &'static Hook> {
+    HOOKS.iter().filter(|h| CALLS_OUT.contains(&h.name))
 }
 
 /// The private modules of prebuilt module `module_entry` (module docs, "State"): none for a module
@@ -158,6 +229,11 @@ pub const fn scalar(sig: &Sig) -> bool {
     let Sig::Fn(f) = sig else {
         return false;
     };
+    scalar_params(f) && (number(&f.ret) || matches!(f.ret, T::Str | T::Void))
+}
+
+/// [`scalar`] whatever the result.
+const fn scalar_params(f: &FnSig) -> bool {
     if f.generics != 0 || f.is_async || f.throws.is_some() {
         return false;
     }
@@ -174,7 +250,7 @@ pub const fn scalar(sig: &Sig) -> bool {
         }
         i += 1;
     }
-    number(&f.ret) || matches!(f.ret, T::Str | T::Void)
+    true
 }
 
 /// Is `t` a number type or `bool`, which cross by value?
@@ -314,6 +390,30 @@ mod tests {
             );
         }
         assert_eq!(of_symbol("velt_hook_f64_to_string"), None);
+    }
+
+    /// Each hook an object may call out to crosses as a prebuilt hook's entry does (the end of a
+    /// panic, which never returns, gives back nothing, as `void`), is no prebuilt hook itself, and
+    /// is live in every program that loads its module: lowered, listed by no construct (`velt_sema`
+    /// `live_roots.rs` `seed_hooks`).
+    #[test]
+    fn calls_out_are_always_live_hooks_that_cross() {
+        assert_eq!(calls_out().count(), CALLS_OUT.len(), "{CALLS_OUT:?}");
+        for h in calls_out() {
+            let ends = matches!(&h.sig, Sig::Fn(f) if f.ret == T::Never && scalar_params(f));
+            assert!(scalar(&h.sig) || ends, "{}", h.name);
+            assert!(
+                !h.prebuilt && h.lowered && h.constructs.is_empty(),
+                "{}",
+                h.name
+            );
+            assert!(
+                !super::super::ON_DEMAND_MODULES.contains(&h.module().as_str()),
+                "{}: {} is loaded on demand",
+                h.name,
+                h.module()
+            );
+        }
     }
 
     /// A module's private list names the module itself, and only modules of prebuilt hooks.

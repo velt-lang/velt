@@ -1,0 +1,128 @@
+// Prelude: `SetIterator<T>`, what a `Set`'s `values()`, `keys()` and `entries()` return
+// (velt/collections; a global, as `SetIterator` is in TypeScript).
+
+import {
+  INSPECT,
+  MAP_ADVANCE,
+  MAP_CURSOR,
+  MAP_KEY_AT,
+  MAP_STEP,
+  MAP_VALUE_AT,
+} from "velt/lang/hooks/keys";
+import { cursorCopy, MapCursor } from "velt/lang/map/cursor";
+import { IteratorShown, MapWalk } from "velt/lang/map/walk";
+import { iteratorDone } from "velt/lang/iterator/done";
+
+/**
+ * A set's iterator (TS's `SetIterator<T>`): `values()`, `keys()` and `[Symbol.iterator]()` give
+ * a `SetIterator<T>`, `entries()` a `SetIterator<[T, T]>`. It walks the set live, as JS does: it
+ * reads the set as it is at each `next()`, so an element added while it runs is visited and one
+ * deleted before it is reached is not. It holds the set's map (another reference, not a copy);
+ * once it reported `done` it stays done. Like JS's, it has no `return()`: a loop left early
+ * leaves it where it was. Only a set makes one.
+ */
+export class SetIterator<T> implements IterableIterator<T>, IteratorObject<T> {
+  private walk: MapWalk<T>;
+  private at: MapCursor;
+  private finished: bool = false;
+
+  /** An iterator reading `walk` from `at` (std only: a set's methods make these). */
+  constructor(walk: MapWalk<T>, at: MapCursor) {
+    this.walk = walk;
+    this.at = at;
+  }
+
+  /** The next element (or `[element, element]` pair), or a `done` result past the end. */
+  next(): IteratorResult<T> {
+    if (this.finished) {
+      return iteratorDone();
+    }
+    if (!this.walk.advance(this.at)) {
+      this.finished = true;
+      return iteratorDone();
+    }
+    return { value: this.walk.read(this.at), done: false };
+  }
+
+  /**
+   * The values it has left, as an array, leaving it done (ES2025's `Iterator.prototype.toArray`).
+   * A spread or `Array.from` of the iterator takes its values this way, in one pass.
+   */
+  toArray(): T[] {
+    if (this.finished) {
+      return [];
+    }
+    this.finished = true;
+    return this.walk.rest(this.at);
+  }
+
+  /** The iterator itself. */
+  [Symbol.iterator](): Iterator<T> {
+    return this;
+  }
+
+  /** `"[object Set Iterator]"`, as `Object.prototype.toString` writes JS's set iterators. */
+  toString(): string {
+    return "[object Set Iterator]";
+  }
+
+  // A `for...of` over an iterator held in a place walks it through these, as one over a map
+  // does (`velt_sema` `for_map.rs`): its own cursor, so the loop moves the iterator.
+
+  /** The iterator's cursor (the same object: moving it moves the iterator). */
+  [MAP_CURSOR](): MapCursor {
+    return this.at;
+  }
+
+  /** Moves `c` (the iterator's cursor) to the next value; false once done. */
+  [MAP_ADVANCE](c: MapCursor): bool {
+    if (this.finished) {
+      return false;
+    }
+    if (!this.walk.advance(c)) {
+      this.finished = true;
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * One step of a loop over the iterator that walks its set directly (`velt_sema`
+   * `for_map.rs`): `more` is whether the set's `[MAP_ADVANCE]` moved the iterator's cursor
+   * to another value. False once the iterator is done (also when the loop body's `next()` finished
+   * it), which leaves it done, as `[MAP_ADVANCE]` does.
+   */
+  [MAP_STEP](more: bool): bool {
+    if (this.finished) {
+      return false;
+    }
+    if (!more) {
+      this.finished = true;
+    }
+    return more;
+  }
+
+  /**
+   * The value at `c` as an `any`, boxed here where its type is known: what a loop through `any`
+   * reads (std/lang/hooks/any_walk.velt), for values of any type.
+   */
+  [MAP_VALUE_AT](c: MapCursor): any {
+    const v: any = this[MAP_KEY_AT](c);
+    return v;
+  }
+
+  /** The value `c` is at. */
+  [MAP_KEY_AT](c: MapCursor): T {
+    return this.walk.read(c);
+  }
+
+  /**
+   * How `console.log` shows it, as Node does (`[Map Iterator] { 1, 2 }`, `[Map Entries] { … }`):
+   * what is left to visit, without moving it (velt_vir's format glue prints it).
+   */
+  [INSPECT](): IteratorShown<T> {
+    const items = this.finished ? [] : this.walk.rest(cursorCopy(this.at));
+    const shown: IteratorShown<T> = { pairs: this.walk.pairs(), items: items };
+    return shown;
+  }
+}

@@ -1,0 +1,91 @@
+// Reading a function's `const` before its declaration ran throws Node's `ReferenceError`,
+// which a `catch` takes (#4408): a closure written before the `const`, a closure in the
+// constant's own initializer, a closure nested in such a closure, a `finally`, an `await`.
+
+function forward(): string {
+  const f = (a: number, b: number): number => g(a) + b;
+  try {
+    f(1, 2);
+  } catch {
+    return "threw";
+  }
+  const g = (n: number): number => n * 2;
+  return "ran " + f(1, 2);
+}
+
+function forwardAfter(): string {
+  const f = (a: number): number => g(a);
+  const g = (n: number): number => n * 2;
+  try {
+    return "ran " + f(4);
+  } catch {
+    return "threw";
+  }
+}
+
+function make(f: () => number): number {
+  return f();
+}
+
+function ownInitializer(): string {
+  try {
+    const x: number = make(() => x + 1);
+    return "ran " + x;
+  } catch (e) {
+    if (e instanceof ReferenceError) {
+      return "caught " + e.name + ": " + e.message;
+    }
+    return "other";
+  }
+}
+
+function nested(): string {
+  const outer = (): number => {
+    const inner = (): number => later + 1;
+    return inner();
+  };
+  let seen = "none";
+  try {
+    seen = "ran " + outer();
+  } catch (e) {
+    seen = e instanceof ReferenceError ? "caught " + e.message : "other";
+  } finally {
+    seen = seen + " (finally)";
+  }
+  const later = 41;
+  return seen + ", then " + outer();
+}
+
+function rethrown(): string {
+  const early = (): number => late * 2;
+  try {
+    try {
+      early();
+    } finally {
+      console.log("inner finally");
+    }
+  } catch (e) {
+    return e instanceof ReferenceError ? "outer caught " + e.message : "other";
+  }
+  const late = 2;
+  return "ran " + early();
+}
+
+console.log(forward());
+console.log(forwardAfter());
+console.log(ownInitializer());
+console.log(nested());
+console.log(rethrown());
+
+// An async closure: the rejection reaches the `catch` around the `await`.
+async function awaited(): Promise<string> {
+  const f = async (): Promise<number> => g + 1;
+  try {
+    await f();
+  } catch (e) {
+    return e instanceof ReferenceError ? "caught " + e.message : "other";
+  }
+  const g = 1;
+  return "ran " + (await f());
+}
+awaited().then((s) => console.log(s));

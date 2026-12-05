@@ -1,0 +1,106 @@
+// The promise check does not tell an object's fields apart: a promise with any part of an object
+// holding the locked value counts as one with the value (#4363). So a `with` callback whose `new`
+// stores the value into `this` and starts a promise only with another field of `this` is refused,
+// as the method doing the same (`s.init(v)`) is: directly, through a method, with a fresh argument
+// stored beside the value, in a generic class, and in a subclass whose `super(o)` stores the value.
+// Telling the fields apart is #4456.
+class Item {
+  n: i64 = 0;
+}
+
+async function bump(o: Item): Promise<i64> {
+  await yieldNow();
+  o.n += 1;
+  return o.n;
+}
+
+function asyncCaller(o: Item) {
+  const p = bump(o);
+}
+
+class Direct {
+  o: Item;
+  own: Item = new Item();
+  constructor(o: Item) {
+    this.o = o;
+    const p = bump(this.own);
+  }
+}
+
+class ViaMethod {
+  o: Item;
+  own: Item = new Item();
+  constructor(o: Item) {
+    this.o = o;
+    this.go();
+  }
+  go() {
+    asyncCaller(this.own);
+  }
+}
+
+class Beside {
+  o: Item;
+  f: Item;
+  constructor(o: Item, f: Item) {
+    this.o = o;
+    this.f = f;
+    asyncCaller(this.f);
+  }
+}
+
+class G<T> {
+  t: T;
+  own: Item = new Item();
+  constructor(t: T) {
+    this.t = t;
+    const p = bump(this.own);
+  }
+}
+
+class Base {
+  o: Item;
+  constructor(o: Item) {
+    this.o = o;
+  }
+}
+
+class Sub extends Base {
+  own: Item = new Item();
+  constructor(o: Item) {
+    super(o);
+    const p = bump(this.own);
+  }
+}
+
+class Twin {
+  o: Item = new Item();
+  own: Item = new Item();
+  init(o: Item) {
+    this.o = o;
+    const p = bump(this.own);
+  }
+}
+
+function main() {
+  const m = shared(new Mutex<Item>(new Item()));
+  m.with((v) => {
+    const s = new Direct(v);
+  });
+  m.with((v) => {
+    const s = new ViaMethod(v);
+  });
+  m.with((v) => {
+    const s = new Beside(v, new Item());
+  });
+  m.with((v) => {
+    const s = new G<Item>(v);
+  });
+  m.with((v) => {
+    const s = new Sub(v);
+  });
+  m.with((v) => {
+    const s = new Twin();
+    s.init(v);
+  });
+}

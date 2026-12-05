@@ -106,20 +106,37 @@ impl<'a> Parser<'a> {
     /// `import.meta`. Its span is empty, at the start of the file: it is not in the source
     /// (`crate::is_synthesized_import`).
     pub(super) fn import_meta_import(&self) -> Item {
+        self.hidden_import("ImportMeta", IMPORT_META_CLASS, IMPORT_META_MODULE)
+    }
+
+    /// `import { SuppressedError as __SuppressedError } from "velt/lang/suppressed_error"`, the
+    /// class the cleanup of a `using` declaration throws when the block it leaves threw too
+    /// (velt_sema `body/using.rs`). As [`Self::import_meta_import`], not in the source; the
+    /// loader leaves it out of a std module, whose hooks don't throw.
+    pub(super) fn suppressed_error_import(&self) -> Item {
+        self.hidden_import(
+            "SuppressedError",
+            SUPPRESSED_ERROR_CLASS,
+            SUPPRESSED_ERROR_MODULE,
+        )
+    }
+
+    /// `import { name as alias } from "from"`, with an empty span at the start of the file.
+    fn hidden_import(&self, name: &str, alias: &str, from: &str) -> Item {
         let span = Span::new(self.file, 0, 0);
         let import = Import {
             names: vec![ImportName {
                 name: Ident {
-                    name: "ImportMeta".into(),
+                    name: name.into(),
                     span,
                 },
                 alias: Some(Ident {
-                    name: IMPORT_META_CLASS.into(),
+                    name: alias.into(),
                     span,
                 }),
                 type_only: false,
             }],
-            from: IMPORT_META_MODULE.into(),
+            from: from.into(),
             from_span: span,
             namespace: None,
             all: false,

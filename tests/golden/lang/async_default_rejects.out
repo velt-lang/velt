@@ -1,0 +1,37 @@
+f() rejected boom
+f(undefined) rejected boom
+f(4) ok 4
+g(1) ok 3
+g(1, 2) ok 3
+arg default
+body
+order ok 1
+arg first
+arg default
+body
+order(arg) ok 2
+k(bad()) threw bad argument
+nl null 3
+nl() rejected boom
+a.m() ok 1020
+a.q() ok 20
+new A().q() ok 3
+A.s() rejected boom
+C.m() rejected boom
+i.m(5) ok 5
+Co.r() rejected boom
+ab.r(6) ok 6
+fe() rejected boom
+arrow() rejected boom
+fv() rejected boom
+bound() rejected boom
+call rejected boom
+apply rejected boom
+gen threw boom
+await in try boom
+arg awaited
+arg default
+body
+awaited order 2
+arg k
+await k rejected boom

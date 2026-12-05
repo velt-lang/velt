@@ -124,6 +124,11 @@ pub(crate) struct Parser<'a> {
     /// The names computed keys `[NAME]` mention (`parse_symbol_key`): a script keeps a top-level
     /// `const` of such a name at module level, where sema can resolve the key (`kept_vars`).
     computed_keys: BTreeSet<String>,
+    /// Is `[globalThis.Symbol.<name>]` the well-known symbol's key (`symbol_keys.rs`)? Off when
+    /// the module declares `globalThis` and is parsed again (`crate::parse_global_this`).
+    pub(crate) global_this_keys: bool,
+    /// Did a key read `globalThis.Symbol.<name>` as the well-known symbol?
+    spelled_global_this: bool,
     /// In the head of a `for` loop before its first `;`, outside the places `allow_in` covers:
     /// `in` there is the loop's (`for (k in o)`), not the operator (`"k" in o`), as in
     /// JavaScript's grammar (`[~In]`).
@@ -141,6 +146,8 @@ pub(crate) struct Parser<'a> {
     after_decorators: u32,
     /// Where the module first mentions `import.meta` (`import_meta`).
     import_meta: Option<Span>,
+    /// The module has a `using` or `await using` declaration (`suppressed_error_import`).
+    using_decl: bool,
     /// The modules named by `import("m")` types: (namespace name, specifier, its span).
     import_types: Vec<(String, String, Span)>,
     /// The `this: T` parameter of the parameter list parsed last (`parse_this_param`): its span
@@ -211,6 +218,8 @@ impl<'a> Parser<'a> {
             stmt_start: 0,
             depth_scan: asi::DepthScan::default(),
             computed_keys: BTreeSet::new(),
+            global_this_keys: true,
+            spelled_global_this: false,
             no_in: false,
             ambient: None,
             define_at: None,
@@ -218,6 +227,7 @@ impl<'a> Parser<'a> {
             decorated_params: false,
             after_decorators: 0,
             import_meta: None,
+            using_decl: false,
             import_types: vec![],
         }
     }

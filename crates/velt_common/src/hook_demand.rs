@@ -124,11 +124,16 @@ pub enum Construct {
     /// value): std's order of strings (std/lang/hooks/str_order.velt), which only a program that
     /// compares some loads. The prelude's `compareTo` reaches it by role (`hookCall`).
     StrOrder,
+    /// `new RwLock(x)` or an `RwLock`'s `read` (#2196 C3): lowering locks and unlocks it with
+    /// std's code (std/lang/hooks/rw_read.velt, rw_write.velt) on a native target, and the
+    /// functions that count or write the types a value in it reaches ask std's read mode
+    /// (read_mode.velt). A program without one has no such types and loads none of it.
+    RwLock,
 }
 
 impl Construct {
     /// Every construct, in bit order ([`ConstructSet`]).
-    pub const ALL: [Construct; 21] = [
+    pub const ALL: [Construct; 22] = [
         Construct::TextInt,
         Construct::TextUint,
         Construct::Format,
@@ -150,6 +155,7 @@ impl Construct {
         Construct::DynamicNumber,
         Construct::DeepEq,
         Construct::StrOrder,
+        Construct::RwLock,
     ];
 
     /// The construct as the ICE names it.
@@ -178,6 +184,7 @@ impl Construct {
             Construct::DynamicNumber => "DynamicNumber (Number(s) of a string held as any)",
             Construct::DeepEq => "DeepEq (== on operands that may be aggregates)",
             Construct::StrOrder => "StrOrder (an ordering of operands that may be strings)",
+            Construct::RwLock => "RwLock (new RwLock or an RwLock's read)",
         }
     }
 

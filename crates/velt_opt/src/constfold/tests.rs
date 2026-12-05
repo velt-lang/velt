@@ -257,6 +257,48 @@ fn math_operations_that_could_differ_from_running_stay() {
     }
 }
 
+/// `f() { x = <v>; r = trunc_i64(x); return r }` (`F32` when `f32`), folded.
+fn fold_trunc(v: f64, f32: bool) -> Function {
+    let ty = if f32 { Ty::F32 } else { Ty::F64 };
+    let mut fb = FuncBuilder::export("f", &[], Ty::I64);
+    let (x, r) = (fb.local(ty), fb.local(Ty::I64));
+    let b = fb.block();
+    fb.assign(b, x, Rvalue::Use(Operand::Const(Const::Float(v), ty)));
+    let trunc = Intrinsic::TruncI64 { f32 };
+    fb.assign(b, r, Rvalue::Intrinsic(trunc, vec![copy_local(x)]));
+    fb.ret(b, copy_local(r));
+    fold(fb.finish())
+}
+
+#[test]
+fn trunc_i64_folds_only_in_range() {
+    let two63 = 9_223_372_036_854_775_808.0;
+    for (v, want) in [
+        (-2.75, -2),
+        (-two63, i64::MIN),
+        (two63 - 1024.0, i64::MAX - 1023),
+    ] {
+        for f32 in [false, true] {
+            if f32 && f64::from(v as f32) != v {
+                continue;
+            }
+            let f = fold_trunc(v, f32);
+            assert_eq!(
+                folded_result(&f),
+                Some(Const::Int(want.into())),
+                "{v} {f32}"
+            );
+        }
+    }
+    // Out of range and `NaN` the value is the target's.
+    for v in [two63, -two63 * 2.0, 1e300, f64::INFINITY, f64::NAN] {
+        for f32 in [false, true] {
+            let f = fold_trunc(v, f32);
+            assert_eq!(folded_result(&f), None, "{v} {f32}");
+        }
+    }
+}
+
 #[test]
 fn intrinsics_on_constants_fold_through_locals() {
     // x = 16.0; r = math.sqrt(x); y = math.clz32(1); return r

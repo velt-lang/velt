@@ -1,0 +1,10 @@
+release 1 after 1 uses
+11
+release 1 after 2 uses
+12
+release 1 after 3 uses
+caught bad -3
+two 1 2
+release 2 after 0 uses
+release 1 after 3 uses
+pool 2 made 2

@@ -20,6 +20,11 @@
 //! links the object loads ([`own_state`]), and the blocks of module state in module_blocks.velt's
 //! own object; and std's process statics, whose words the object imports from the program
 //! ([`import_process_statics`]), which defines them and hands the runtime their addresses.
+//!
+//! The writer of stdout and stderr is the program's state too, which nearly every world reaches:
+//! its hooks (`prebuilt::calls_out`) are declared in the world, not compiled ([`declare_calls_out`]),
+//! so the object calls the program's, and nothing else outside the object
+//! ([`calls_nothing_else`]).
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -101,6 +106,7 @@ pub(super) fn build(
         // checks and counts every block: driver/heap_hooks.rs), so it keeps the runtime's
         // allocator.
         heap_hooks: false,
+        cycle_sites: false,
     };
     let mut program = velt_vir::lower_checked(&hir, &lower).map_err(|d| {
         let shown: Vec<String> = d.iter().map(|d| d.render(&sess.sm)).collect();
@@ -111,6 +117,7 @@ pub(super) fn build(
     program.funcs.iter_mut().for_each(|f| f.locs.clear());
     let entries = entry_points(&mut program, &hooks)?;
     import_process_statics(&mut program);
+    let calls = declare_calls_out(&mut program)?;
     velt_opt::optimize(&mut program, velt_opt::OptLevel::Speed);
     // The entry stays declared (`dead_funcs` drops a declaration nothing calls).
     if !program.funcs.iter().any(|f| f.symbol == "velt_main") {
@@ -118,6 +125,8 @@ pub(super) fn build(
         program.funcs.push(main);
     }
     shares_nothing(&program, &own, &own_tls)?;
+    calls_nothing_else(&program, &calls)?;
+    calls_out_are_externs(&program, &calls)?;
     holds_no_module_state(&program, prebuilt::private(module_entry))?;
     let tls = thread_locals(&program);
     let statics = process_statics(&program);
@@ -217,11 +226,7 @@ fn entry_points(program: &mut vir::Program, hooks: &[usize]) -> Result<Vec<Strin
         f.symbol = prebuilt::symbol(h);
         f.linkage = Linkage::Export;
         // Its callers are any program's: no whole-program facts about its pointers.
-        for a in &mut f.param_attrs {
-            a.noalias = false;
-            a.readonly = false;
-            a.frozen = false;
-        }
+        unknown_callers(f);
         entries.push(super::prebuilt::entry_line(&f.symbol, &f.params, f.ret));
         is_entry[at] = true;
     }
@@ -231,6 +236,105 @@ fn entry_points(program: &mut vir::Program, hooks: &[usize]) -> Result<Vec<Strin
         }
     }
     Ok(entries)
+}
+
+/// Make each hook of `prebuilt::calls_out` that the world lowered a declaration (`Import`) under
+/// its own symbol, so that the object calls the program's (`prebuilt.rs` "Calls out") and its
+/// state stays there: their symbols. Before the optimizer, which then inlines none of it.
+///
+/// Each call of one is a call of an extern of the same symbol and signature, which a backend
+/// declares with default visibility, where it declares an imported function `hidden` (one
+/// executable): a shared library of the objects (`velt dev`'s, `prebuilt_jit.rs`) leaves the
+/// symbol to the loader, which finds `velt`'s forward to the running program (src/dev/
+/// calls_out.rs). A program's link resolves it to the program's exported definition as before.
+pub(super) fn declare_calls_out(program: &mut vir::Program) -> Result<Vec<String>, String> {
+    let mut calls = vec![];
+    for h in prebuilt::calls_out() {
+        let symbol = velt_vir::mangle::mangle(&h.qualified());
+        let Some(at) = (program.funcs.iter()).position(|f| f.symbol == symbol) else {
+            continue;
+        };
+        let f = &mut program.funcs[at];
+        let Sig::Fn(sig) = &h.sig else {
+            return Err(format!("`{}` is no function", h.name));
+        };
+        if !crosses(sig, &f.params, f.ret) {
+            return Err(format!(
+                "`{}` was lowered as {:?} -> {:?}",
+                h.name, f.params, f.ret
+            ));
+        }
+        f.blocks.clear();
+        f.locs.clear();
+        f.locals.truncate(f.params.len());
+        f.linkage = Linkage::Import;
+        unknown_callers(f);
+        let extern_fn = vir::ExternFn {
+            symbol: symbol.clone(),
+            params: f.params.clone(),
+            ret: f.ret,
+            // The end of a panic (`panic_exit`): its callers' blocks end where it is called.
+            noreturn: sig.ret == T::Never,
+            host: None,
+            c_decl: None,
+            variadic: false,
+            c_abi: None,
+        };
+        let id = vir::ExternId(program.externs.len() as u32);
+        program.externs.push(extern_fn);
+        let hook = vir::FuncId(at as u32);
+        for b in program.funcs.iter_mut().flat_map(|f| f.blocks.iter_mut()) {
+            if let Terminator::Call { callee, .. } = &mut b.term {
+                if matches!(callee, Callee::Func(id) if *id == hook) {
+                    *callee = Callee::Extern(id);
+                }
+            }
+        }
+        calls.push(symbol);
+    }
+    Ok(calls)
+}
+
+/// `Err` where a hook of `calls` ([`declare_calls_out`]) is still a function of the optimized
+/// `program`: something but a call reaches it, which only a hidden declaration could serve.
+fn calls_out_are_externs(program: &vir::Program, calls: &[String]) -> Result<(), String> {
+    match (program.funcs.iter()).find(|f| calls.contains(&f.symbol)) {
+        Some(f) => Err(format!("`{}` is reached other than by a call", f.symbol)),
+        None => Ok(()),
+    }
+}
+
+/// No facts about `f`'s pointers from its callers or its body: the other side of the call is
+/// another unit's.
+pub(super) fn unknown_callers(f: &mut vir::Function) {
+    for a in &mut f.param_attrs {
+        a.noalias = false;
+        a.readonly = false;
+        a.frozen = false;
+    }
+}
+
+/// `Err` where the object's code calls a function defined outside it but the program's hooks of
+/// `calls` ([`declare_calls_out`]) and `velt_main`, which the program defines.
+fn calls_nothing_else(program: &vir::Program, calls: &[String]) -> Result<(), String> {
+    let called = |at: usize| {
+        (program.funcs.iter().filter(|f| !f.blocks.is_empty())).any(|f| {
+            (f.blocks.iter()).any(|b| match &b.term {
+                Terminator::Call {
+                    callee: Callee::Func(id),
+                    ..
+                } => id.0 as usize == at,
+                _ => false,
+            })
+        })
+    };
+    let outside = (program.funcs.iter().enumerate()).find(|(at, f)| {
+        f.blocks.is_empty() && f.symbol != "velt_main" && !calls.contains(&f.symbol) && called(*at)
+    });
+    match outside {
+        Some((_, f)) => Err(format!("its code calls `{}`, defined outside it", f.symbol)),
+        None => Ok(()),
+    }
 }
 
 /// Was a hook of signature `sig` lowered as `prebuilt.rs` says it crosses: each number or `bool`
@@ -251,7 +355,7 @@ fn crosses(sig: &velt_common::hook_sig::FnSig, params: &[Ty], ret: Ty) -> bool {
     });
     let result = match sig.ret {
         T::Str => params.last() == Some(&Ty::Ptr) && ret == Ty::Unit,
-        T::Void => ret == Ty::Unit,
+        T::Void | T::Never => ret == Ty::Unit,
         _ => scalar(&sig.ret, ret),
     };
     each && result

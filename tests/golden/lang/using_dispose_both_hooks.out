@@ -1,0 +1,9 @@
+body 1
+both 1: async
+10
+body -2
+both -2: async
+caught async 2
+maybe body
+both 3: async
+maybe body

@@ -4,14 +4,16 @@
 // after it (`turned`, sched_queue.velt `tick`). The worker loop that counts down to it is
 // sched_loop.velt.
 
-import { inline, noInline } from "velt/lang/intrinsics";
+import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import * as end from "./sched_end";
 import * as io from "./sched_io";
 import * as w from "./sched_io_write";
 import * as m from "./sched_mem";
+import * as hr from "./sched_node_handed";
 import * as pk from "./sched_park";
 import * as q from "./sched_queue";
 import * as mv from "./sched_sleep_move";
+import * as sf from "./sched_spawn_first";
 import * as sp from "./sched_spread";
 import * as t from "./sched_task";
 
@@ -73,6 +75,9 @@ function looksFor(e: usize): bool {
  */
 @noInline
 function ioTick(e: usize, b: usize): void {
+  if (stdUsed("handedRejections")) {
+    hr.boundary();
+  }
   if (m.load(e + t.E_SLEEP_ASKS) !== 0) {
     mv.serve(e);
   }
@@ -104,6 +109,13 @@ function ioTick(e: usize, b: usize): void {
     }
   }
   m.st32(e + t.E_DISPATCH, 0);
+  if (m.ld(e + t.E_SPAWNED) !== 0 && m.ld(e + t.E_IHEAD) !== 0) {
+    // What the turn woke runs after the tasks spawned before it (#4455).
+    const mode = m.ld32(e + t.E_MODE);
+    q.lock(e, mode);
+    sf.spawnsFirst(e);
+    q.unlock(e, mode);
+  }
   tickTurned(e);
 }
 

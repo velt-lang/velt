@@ -1,0 +1,23 @@
+m micro 0
+y yield 0
+n micro 0
+m yield 0
+n yield 0
+y yield 1
+m micro 1
+m yield 1
+n done
+y yield 2
+m done
+y done
+a micro 0
+b yield 0
+c micro 0
+a yield 0
+c yield 0
+b yield 1
+a done
+c micro 1
+c yield 1
+b done
+c done

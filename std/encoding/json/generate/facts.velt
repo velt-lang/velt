@@ -38,11 +38,27 @@ export function isIndex(name: string): bool {
   return Number(name) < 4294967295;
 }
 
+/**
+ * The fields of `t` in the order its objects' keys are added (`Type.keyOrder`: the order the
+ * program's literals write them in), those an extension adds last.
+ */
+function listed(t: Type): Field[] {
+  const out: Field[] = [];
+  for (const i of t.keyOrder) {
+    out.push(t.fields[i]);
+  }
+  const n = t.fields.length as i64;
+  for (let i = t.keyOrder.length as i64; i < n; i++) {
+    out.push(t.fields[i]);
+  }
+  return out;
+}
+
 /** The fields of `t` in the order JavaScript writes an object's keys: indexes, ascending, first. */
 export function keyOrder(t: Type): Field[] {
   const idx: Field[] = [];
   const rest: Field[] = [];
-  for (const f of t.fields) {
+  for (const f of listed(t)) {
     if (isIndex(f.name)) {
       idx.push(f);
     } else {
@@ -106,21 +122,28 @@ export function hiddenKey(f: Field): bool {
   );
 }
 
-/** Is the field left out of every object: an ES private field, a symbol key or a function? */
+/**
+ * Is the field left out of every object: an ES private field, a symbol key, a function, or a
+ * `never` member (it holds no value, so it is written as an `undefined` is: not at all, as
+ * `console.log` leaves it out; #3121)?
+ */
 export function hidden(model: Model, f: Field): bool {
   if (hiddenKey(f)) {
     return true;
   }
-  let t = model.type(f.type);
+  const t = model.type(f.type);
   if (t.kind == "option") {
-    t = model.type(t.args[0]);
+    // An option of `never` is the type `null`, and holds it. An optional `never` member
+    // (`n?: never`) is always absent, which JSON leaves out as any absent optional member.
+    return model.type(t.args[0]).kind == "function";
   }
-  return t.kind == "function";
+  return t.kind == "function" || t.kind == "never";
 }
 
 /**
- * Is `t` a collection whose entries are no properties, which JavaScript writes as `{}`: a
- * `Map`, a `Set`, a `WeakMap` or a `WeakSet`?
+ * Is `t` a type whose state is no properties, which JavaScript writes as `{}`: a `Map`, a
+ * `Set`, a `WeakMap`, a `WeakSet`, an `ArrayBuffer` or a `DataView` (their bytes are no own
+ * properties either)?
  */
 export function writesEmpty(t: Type): bool {
   const k = t.kind;
@@ -129,7 +152,10 @@ export function writesEmpty(t: Type): bool {
   }
   const q = t.qualifiedName;
   const weak = q == "std/prelude/weak::WeakMap" || q == "std/prelude/weak_set::WeakSet";
-  return k == "opaque" && weak;
+  const bytes =
+    q == "std/lang/typed_array/core::ArrayBuffer" ||
+    q == "std/lang/typed_array/data_view::DataView";
+  return k == "opaque" && (weak || bytes);
 }
 
 /**
@@ -152,6 +178,22 @@ export function extendsCollection(model: Model, t: Type): bool {
 /** Is field `f` of `t` a collection's private state, which a subclass of one leaves out? */
 export function collectionState(model: Model, t: Type, f: Field): bool {
   return f.stdPrivate && extendsCollection(model, t);
+}
+
+/**
+ * Does class `t` extend `Date`? Its instances are dates to a replacer's view too: their
+ * `toJSON` is `Date`'s signature, so it gives their text.
+ */
+export function extendsDate(model: Model, t: Type): bool {
+  let b = t.base;
+  for (let n = 0; b >= 0 && n < 64; n++) {
+    const bt = model.type(b);
+    if (bt.kind == "date") {
+      return true;
+    }
+    b = bt.base;
+  }
+  return false;
 }
 
 /** The `toJSON` method of `t`, if it has one a generator can call. */

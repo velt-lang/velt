@@ -12,29 +12,29 @@ macro_rules! with_any_hooks {
             // any_text.velt: the text of an `any` (`velt_sema` `any_text.rs`); lowering keeps one
             // instance of each and passes the call site (`velt_vir` `track_caller.rs`).
             /// `String(v)` and `${v}` of an `any`: sema writes the dispatch over the program's classes.
-            any_string => lang_hooks_any_text, "anyString", sig((&any, &string) -> string), lowered;
+            any_string => lang_hooks_any_text, "anyString", sig((&any, &string) -> string throws TypeError), lowered;
             /// `v + ""` / `s += v` of an `any` (hint `"default"`): sema writes the class dispatch.
-            any_concat_text => lang_hooks_any_text, "anyConcatText", sig((&any, &string) -> string), lowered;
+            any_concat_text => lang_hooks_any_text, "anyConcatText", sig((&any, &string) -> string throws TypeError), lowered;
             /// `any_concat_text` of a value no class method of the program writes.
-            any_concat_plain => lang_hooks_any_text, "anyConcatPlain", sig((move any, &string) -> string), lowered;
+            any_concat_plain => lang_hooks_any_text, "anyConcatPlain", sig((move any, &string) -> string throws TypeError), lowered;
             /// The text of what a `toString()`, `valueOf()` or `[Symbol.toPrimitive]` returned.
-            any_prim_text => lang_hooks_any_text, "anyPrimText", sig((move any, &string) -> string), lowered;
+            any_prim_text => lang_hooks_any_text, "anyPrimText", sig((move any, &string) -> string throws TypeError), lowered;
             /// `any_prim_text` of a primitive, `null` for an object (`ToPrimitive` tries the next method).
-            any_prim_try => lang_hooks_any_text, "anyPrimTry", sig((move any, &string) -> or_null(string)), lowered;
+            any_prim_try => lang_hooks_any_text, "anyPrimTry", sig((move any, &string) -> or_null(string) throws TypeError), lowered;
             /// `String(p)` of a proxy through `any`, which reports that it is not supported yet.
             any_text_unsupported => lang_hooks_any_text, "anyTextUnsupported", sig((&string, &string) -> string), lowered;
             /// `String(v)` of an `any` holding no class instance with `toString()` or `[Symbol.toPrimitive]`.
-            any_text => lang_hooks_any_text, "anyText", sig((move any, &string) -> string), lowered;
+            any_text => lang_hooks_any_text, "anyText", sig((move any, &string) -> string throws TypeError), lowered;
             /// `String(r)` of an `any` holding a record, where `Object.create(null)` is called.
-            any_record_text => lang_hooks_any_text, "anyRecordText", sig((move any, &string) -> string);
+            any_record_text => lang_hooks_any_text, "anyRecordText", sig((move any, &string) -> string throws TypeError);
             /// `r + ""` of an `any` holding a record, where `Object.create(null)` is called.
-            any_record_concat => lang_hooks_any_text, "anyRecordConcat", sig((move any, &string) -> string);
+            any_record_concat => lang_hooks_any_text, "anyRecordConcat", sig((move any, &string) -> string throws TypeError);
             /// `xs.join(sep)` and `String(xs)` of an array of `any`, `unknown` or `object` values.
-            any_join => lang_hooks_any_text, "anyJoin", sig((move any, &string, &string) -> string), lowered;
+            any_join => lang_hooks_any_text, "anyJoin", sig((move any, &string, &string) -> string throws TypeError), lowered;
             /// `xs.join(sep)` of an `any` `xs` (`velt_sema` `dynamic_member.rs`).
-            any_join_method => lang_hooks_any_text, "anyJoinMethod", sig((move any, move any, &string) -> any);
+            any_join_method => lang_hooks_any_text, "anyJoinMethod", sig((move any, move any, &string) -> any throws TypeError);
             /// `xs.join()` of an `any` `xs`, with no argument written.
-            any_join_none => lang_hooks_any_text, "anyJoinNone", sig((move any, &string) -> any);
+            any_join_none => lang_hooks_any_text, "anyJoinNone", sig((move any, &string) -> any throws TypeError);
             /// The list of `f.apply(self, list)` read at the call (`velt_sema` `dynamic_member.rs`).
             any_apply_list => lang_hooks_any_ops, "anyApplyList", sig((&any, move any) -> any throws union(TypeError, RangeError));
             /// A typed array as that list, in a program that has them.
@@ -47,7 +47,7 @@ macro_rules! with_any_hooks {
             /// The same in a program with `Proxy`, where reading the list can run traps.
             proxy_apply_list => lang_proxy_traps, "proxyApplyList", sig((&any, move any) -> any throws union(TypeError, RangeError));
             /// `any_join` with the arrays being joined around it, so a cycle prints as empty text.
-            any_join_seen => lang_hooks_any_text, "anyJoinSeen", sig((move any, &string, &mut [any], &string) -> string), lowered;
+            any_join_seen => lang_hooks_any_text, "anyJoinSeen", sig((move any, &string, &mut [any], &string) -> string throws TypeError), lowered;
 
             // any_record.velt: an `any` holding another object converted to a record (`velt_vir`
             // `any_to_record.rs`), loaded for a program that mentions `Record`
@@ -89,35 +89,35 @@ macro_rules! with_any_hooks {
 
             // any_ops.velt: operators on `any` values holding objects (`ToPrimitive` first).
             /// `ToPrimitive(v, hint)` of an `any` holding an object or a function.
-            any_primitive => lang_hooks_any_ops, "anyPrimitive", sig((&any, &string, &string) -> any), lowered;
+            any_primitive => lang_hooks_any_ops, "anyPrimitive", sig((&any, &string, &string) -> any throws TypeError), lowered;
             /// `ToPrimitive(v, hint)` of an object no class method of the program answers (`any_prim.rs`).
-            any_primitive_plain => lang_hooks_any_ops, "anyPrimitivePlain", sig((move any, &string, &string) -> any), lowered;
+            any_primitive_plain => lang_hooks_any_ops, "anyPrimitivePlain", sig((move any, &string, &string) -> any throws TypeError), lowered;
             /// What a `valueOf()`, `toString()` or `[Symbol.toPrimitive]` returned, checked a primitive.
-            any_prim_keep => lang_hooks_any_ops, "anyPrimKeep", sig((move any, &string) -> any), lowered;
+            any_prim_keep => lang_hooks_any_ops, "anyPrimKeep", sig((move any, &string) -> any throws TypeError), lowered;
             /// A method's result when it is a primitive, else the next method's (`velt_sema` `any_prim.rs`).
             any_prim_then => lang_hooks_any_ops, "anyPrimThen", sig((move any, &Fn(() -> any)) -> any);
             /// `ToNumber` of an object an `any` holds, for `-`, `*`, `<`, `+x` (`dynamic_arith.rs`).
-            any_object_number => lang_hooks_any_ops, "anyObjectNumber", sig((&any, &string) -> f64);
+            any_object_number => lang_hooks_any_ops, "anyObjectNumber", sig((&any, &string) -> f64 throws TypeError);
             /// `anyObjectNumber` of one operand of a binary `-`, `*`, `/`, ... beside the other, which tells a bigint's two errors apart (`dynamic_arith.rs`).
-            any_operand_number => lang_hooks_any_ops, "anyOperandNumber", sig((&any, &any, &string) -> f64);
+            any_operand_number => lang_hooks_any_ops, "anyOperandNumber", sig((&any, &any, &string) -> f64 throws TypeError);
             /// `Number(v)` of an object or a bigint an `any` holds: `anyObjectNumber`, a bigint converted (`conversions.rs`).
-            any_number_of => lang_hooks_any_ops, "anyNumberOf", sig((&any, &string) -> f64);
+            any_number_of => lang_hooks_any_ops, "anyNumberOf", sig((&any, &string) -> f64 throws TypeError);
             /// The `any` operand of an arithmetic operator whose other operand is a bigint, checked to hold one (`ops.rs`).
             any_big_operand => lang_hooks_any_ops, "anyBigOperand", sig((move any) -> any);
             /// `a + b` of dynamic values one of which holds a string or an object (`dynamic_arith.rs`).
-            any_add => lang_hooks_any_ops, "anyAdd", sig((move any, move any, &string) -> any);
+            any_add => lang_hooks_any_ops, "anyAdd", sig((move any, move any, &string) -> any throws TypeError);
             /// `<`, `>`, `<=`, `>=` of dynamic values one of which holds an object (`dynamic_relational.rs`).
-            any_relational => lang_hooks_any_ops, "anyRelational", sig((move any, move any, i64, &string) -> bool);
+            any_relational => lang_hooks_any_ops, "anyRelational", sig((move any, move any, i64, &string) -> bool throws TypeError);
             /// `a == b` of an object and a primitive (`velt_vir` `any_eq.rs`).
-            any_loose_eq => lang_hooks_any_ops, "anyLooseEq", sig((&any, &any, &string) -> bool), lowered;
+            any_loose_eq => lang_hooks_any_ops, "anyLooseEq", sig((&any, &any, &string) -> bool throws TypeError), lowered;
 
             // class_object.velt: classes as values, and `x.constructor` of an `any`.
             /// The rest element type of a class object's function type, read by `velt_vir` `glue/format.rs`.
             class_marker => lang_hooks_class_object, "ClassMarker", class, lowered;
             /// A class used as a value (`velt_sema` `ctor_objects.rs`; printed by `glue/format.rs`).
-            class_object => lang_hooks_class_object, "classObject", sig((&string, &string) -> FnRest(([ClassMarker(string)]) -> any)), lowered;
+            class_object => lang_hooks_class_object, "classObject", sig((&string, &string, &string) -> FnRest(([ClassMarker(string)]) -> any)), lowered;
             /// `class_object` of a class with static fields or accessors.
-            class_object_statics => lang_hooks_class_object, "classObjectStatics", sig((&string, &string) -> FnRest(([ClassMarker(bool)]) -> any)), lowered;
+            class_object_statics => lang_hooks_class_object, "classObjectStatics", sig((&string, &string, &string) -> FnRest(([ClassMarker(bool)]) -> any)), lowered;
             /// A call of a class object through `any`: Node's `TypeError` (`velt_vir` `any_not_fn.rs`).
             class_call_error => lang_hooks_class_object, "classCallError", sig((&any) -> void throws TypeError), lowered;
             /// `v.constructor` of an `any` holding no class instance (`velt_sema` `ctor_objects.rs`).

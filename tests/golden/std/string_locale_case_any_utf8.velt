@@ -1,0 +1,9 @@
+// `toLocaleUpperCase` called through `any` with a tag whose text after its first singleton is
+// not ASCII: Node's RangeError, which names the tag by its UTF-8 bytes read as Latin-1, reported
+// as a panic as for any other method called through `any` (std/lang/hooks/locale_case.velt,
+// #4083).
+function main() {
+  const s: any = "title";
+  console.log(s.toLocaleUpperCase("tr-x-i"));
+  console.log(s.toLocaleUpperCase("tr-x-ı"));
+}

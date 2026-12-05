@@ -1,0 +1,40 @@
+// velt/lang/hooks (internal): the call at a thread's end that gives its `RwLock` record back
+// (rw_reader.velt, #4086), on the targets where a C library or Windows calls a function then
+// (`#thread-end`). An exported C function, so only those targets load this file: a WebAssembly
+// module has no C callers (rw_end_none.velt there).
+
+import { Ptr, export as cExport } from "velt/ffi";
+import { exportedAddress } from "velt/lang/intrinsics";
+import * as te from "#thread-end";
+import * as m from "./mem_raw";
+import { releaseRecord, setEndCell, setSelfRecord } from "./rw_self";
+
+/**
+ * Asks for `threadEnd` with end cell `cell` when this thread ends: whether it will be called
+ * (if not, the caller keeps the cell).
+ */
+export function watch(cell: usize): bool {
+  // SAFETY: an `@export`ed `void f(void*)`, what the C library calls at the thread's end.
+  const end = unsafe { exportedAddress(threadEnd) };
+  return te.watch(cell, end);
+}
+
+/**
+ * A thread ends with end cell `cell` (`watch`): its record, if it has one still, goes back, and
+ * the cell is freed. The C library (or Windows) calls it, with no module state reached. Code can
+ * still run on the thread after it (another key's destructor, a C library's cleanup calling an
+ * exported function), so the thread is left with no record and no cell: a read there makes a
+ * record of its own and asks for the call again, instead of using the block given back, which
+ * another thread may claim meanwhile.
+ */
+@cExport("std_rw_thread_end")
+export function threadEnd(cell: Ptr<u8> | null): void {
+  const c = m.addr(cell);
+  const r = m.ld(c);
+  setSelfRecord(0);
+  setEndCell(0);
+  if (r !== 0) {
+    releaseRecord(r);
+  }
+  m.lastingRelease(c);
+}

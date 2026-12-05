@@ -17,7 +17,7 @@
 // native target lacks. Only a park reads any of this, nothing per poll.
 // Tasks that wait only for each other (a promise nobody settles, a channel nobody sends on) can
 // never be woken then. With `main` still running, the program ends as the runtime's
-// `exit_unfinished`: a top-level `await` waiting (the last `velt_rt_tla_at`) writes Node's warning
+// `exit_unfinished`: a top-level `await` waiting (the last `schedTlaAt`) writes Node's warning
 // and exits with 13, anything else exits with 0 (stdout flushed). After `main`, the tasks left
 // are given up and the program's normal end follows (sched.velt `schedFinish`).
 //
@@ -37,12 +37,14 @@ import {
   slotTake,
   stdUsed,
 } from "velt/lang/intrinsics";
+import * as dbg from "./sched_debug";
 import * as give from "./sched_order_give";
 import * as io from "./sched_io";
 import * as tb from "./sched_io_table";
 import * as wt from "./sched_io_wait";
 import * as mk from "./sched_make";
 import * as alive from "./sched_order_alive";
+import * as hr from "./sched_node_handed";
 import * as m from "./sched_mem";
 import * as q from "./sched_queue";
 import * as sl from "./sched_sleep";
@@ -183,6 +185,10 @@ function busy(g: usize, self: usize, asking: bool): bool {
   if (m.load(g + t.E_KEEP) !== 0 || m.load(g + t.E_MOVING) !== 0) {
     return true;
   }
+  if (!asking) {
+    // A test holds worker 0 here (`VELT_SCHED_HANDLE_PAUSE=end`).
+    dbg.handlePause(dbg.END_WINDOW);
+  }
   // The waits before the queues (`ioWaits`); a pass that began alive (sched_order_alive.velt).
   if (ioWaits(g) || (stdUsed("nodeTimers") && alive.passWaits())) {
     return true;
@@ -204,10 +210,18 @@ function busy(g: usize, self: usize, asking: bool): bool {
  * itself (its thread's start, a park that found work: sched_wake.velt `awake`), and a worker
  * going idle unparks worker 0, so the scan counts only when no worker was woken meanwhile and
  * worker 0 is still parked.
+ * The whole look is made twice. `busy` reads the references (a blocking job's) and the linked waits
+ * before the workers, so a worker awake at that read may queue a job or link a wait and have its
+ * park word up by the time it is looked at, before it unparks worker 0 (`parkable` writes out
+ * what it printed first): the first look then misses what its task waits for, and the program
+ * ended under a pending `readLine` (#4237). The second look reads them after every worker was
+ * seen idle. A job that ended or a wait that was woken since then queued its task before it left
+ * the counts, and the workers' queues and the count of wakes, read after, tell.
  */
 function quiet(e: usize): bool {
   const before = unparks(e);
-  if (busy(e, e, false)) {
+  // Twice: the references and the waits again, now that every worker was seen idle.
+  if (busy(e, e, false) || busy(e, e, false)) {
     return false;
   }
   return m.load32(e + t.E_PARK) === 1 && unparks(e) === before;
@@ -299,10 +313,20 @@ function askAgain(e: usize): u32 {
   return asked;
 }
 
+/**
+ * The program ends, every worker idle (sched.velt `schedFinish`, `unfinished`): a handed-over
+ * rejection still listed is reported (sched_node_handed.velt), as Node reports it before it exits;
+ * then the send buffers of the streams left open go, as the runtime's did.
+ */
+export function ended(): void {
+  hr.atExit();
+  tb.releaseBuffers();
+}
+
 /** `main` can never finish: the runtime's `exit_unfinished` (module docs). */
 function unfinished(e: usize): never {
-  // Every worker is idle: the send buffers of the streams left open go, as at a normal end.
-  tb.releaseBuffers();
+  // Before Node's warning, as at a normal end.
+  ended();
   if (m.ld(e + t.E_TLA_SET) === 0) {
     process.exit(0);
   }

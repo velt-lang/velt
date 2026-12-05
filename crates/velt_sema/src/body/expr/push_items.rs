@@ -23,7 +23,7 @@ use velt_syntax::ast;
 use crate::body::places::{is_path, is_place, place_root, set_place_mode};
 use crate::body::LocalKind;
 use crate::body::{FnCx, Want};
-use crate::hir::{self, BinOp, ExprKind as H, Intrinsic, StmtKind as S, TyId, UseMode};
+use crate::hir::{self, BinOp, ExprKind as H, Intrinsic, StmtKind as S, TyId, TyKind, UseMode};
 
 /// One argument of `push`, evaluated.
 enum Item {
@@ -40,6 +40,7 @@ impl FnCx<'_, '_> {
         &mut self,
         mut recv: hir::Expr,
         args: &[ast::Expr],
+        exp: Option<TyId>,
         span: Span,
     ) -> hir::Expr {
         let unit = self.cx.ty.unit;
@@ -72,12 +73,44 @@ impl FnCx<'_, '_> {
             };
             stmts.push(stmt);
         }
-        let block = hir::Block {
-            stmts,
-            value: None,
-            span,
+        let (value, ty) = match self.push_dropped(exp, span) {
+            true => (None, unit),
+            false => {
+                let usize_ = self.cx.ty.usize;
+                set_place_mode(&mut recv, UseMode::Borrow);
+                let len = self.intrinsic(Intrinsic::ArrayLen, vec![recv], usize_, span);
+                (Some(Box::new(len)), usize_)
+            }
         };
-        self.mk(H::Block(block), unit, span)
+        let block = hir::Block { stmts, value, span };
+        self.mk(H::Block(block), ty, span)
+    }
+
+    /// Is the new length the `push` call at `span` gives dropped: an expression statement, where
+    /// `void` is expected (`exp`; `void | undefined` too, a declared function's inferred result
+    /// checked again), a function's inferred result or an operand that is not in place
+    /// (`void_pushes`)?
+    pub(super) fn push_dropped(&self, exp: Option<TyId>, span: Span) -> bool {
+        self.discard_at == Some(span)
+            || self.expects_nothing(exp)
+            || self.void_pushes.contains(&span)
+    }
+
+    /// Is `exp` `void`, or `void | undefined`?
+    pub(super) fn expects_nothing(&self, exp: Option<TyId>) -> bool {
+        let unit = self.cx.ty.unit;
+        exp.is_some_and(|t| {
+            t == unit || matches!(self.cx.ty.kind(t), TyKind::Option(inner, _) if *inner == unit)
+        })
+    }
+
+    /// `e` is a function's inferred result: an inferred result never comes from `push`, so the
+    /// `push` calls in `e`, outside the functions written in it (`push_rule::inferred_result_pushes`),
+    /// give nothing, and a function's type is the one it had before `push` gave its length.
+    pub(crate) fn inferred_result(&mut self, e: &ast::Expr) {
+        let mut calls = vec![];
+        super::push_rule::inferred_result_pushes(e, &mut calls);
+        self.void_pushes.extend(calls);
     }
 
     /// A plain item, converted to the element type; bound to a temporary unless it is a
@@ -119,6 +152,10 @@ impl FnCx<'_, '_> {
         stmts: &mut Vec<hir::Stmt>,
     ) -> Option<Item> {
         let h = self.payload_expr(inner, None, Want::Borrow);
+        // A `Map`'s or a `Set`'s iterator (or a map or set itself): the values it has left.
+        let h = match self.drained(h) {
+            Ok(values) | Err(values) => values,
+        };
         let Some(et) = self.cx.ty.array_elem(h.ty) else {
             if !self.cx.ty.is_bottom(h.ty) {
                 let t = self.cx.display(h.ty);

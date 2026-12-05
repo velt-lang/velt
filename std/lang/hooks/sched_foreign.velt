@@ -43,6 +43,8 @@ import * as pt from "./program_thread";
 import * as sl from "./sched_sleep";
 import * as sp from "./sched_spread";
 import * as t from "./sched_task";
+import * as tf from "./sched_turn_fresh";
+import * as tw from "./sched_turn_work";
 import * as wk from "./sched_wake";
 import * as workers from "./sched_workers";
 
@@ -65,6 +67,8 @@ export function post(job: usize, ctx: usize): void {
 function made(g: usize, job: usize, ctx: usize): usize {
   // The executor's reference only: no handle.
   const k = mk.task(g, fnAddress(jobPoll), 0, 0, 0, 16, 1);
+  // Queued by no turn of the program's (sched_turn_work.velt `S_FRESH`).
+  tf.freshTask(k);
   const at = m.ld(k + t.T_ROOT);
   m.st(at, job);
   m.st(at + 8, ctx);
@@ -356,6 +360,7 @@ export function spawn(
 ): usize {
   const g = workers.pending();
   const k = mk.task(g, poll, drop, rsize, rdrop, size, 2, align);
+  tf.freshTask(k);
   m.st(k + t.T_TRANSFER, transfer);
   m.copy(m.ld(k + t.T_ROOT), state, size as usize);
   return handOver(g, k, rejects ? t.J_REJECTS : 0);
@@ -365,6 +370,7 @@ export function spawn(
 export function spawnFut(f: usize, rsize: u64, rdrop: usize, rejects: bool): usize {
   const g = workers.pending();
   const k = mk.task(g, fnAddress(fr.futRootPoll), 0, rsize, rdrop, 16 + ((rsize + 15) & ~15), 2);
+  tf.freshTask(k);
   const at = m.ld(k + t.T_ROOT);
   m.st(at, f);
   m.st(at + 8, rsize as usize);

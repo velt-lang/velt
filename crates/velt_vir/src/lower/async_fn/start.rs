@@ -116,6 +116,16 @@ impl FnLower<'_, '_> {
         }
         let ev = lw.cx.view(slot, 1);
         let ep = proj(&proj(&rp, Proj::Cast(ev)), Proj::Field(1));
+        // The executor in Velt may say the rejection was handled after all (an awaiter dropped
+        // while it waited, #4247): then it is dropped as the quiet glue drops it.
+        if let Some(quiet) = lw.sched_quiet() {
+            let (quiet_bb, loud_bb) = (lw.new_block(), lw.new_block());
+            lw.branch(quiet, quiet_bb, loud_bb);
+            lw.switch_to(quiet_bb);
+            lw.drop_glue(ep.clone(), err);
+            lw.terminate(Terminator::Return(unit()));
+            lw.switch_to(loud_bb);
+        }
         lw.report_uncaught(&ep, err);
         lw.drop_glue(ep, err);
         lw.exit_uncaught();

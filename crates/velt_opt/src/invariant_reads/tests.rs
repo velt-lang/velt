@@ -38,6 +38,18 @@ enum Extra {
     Flag,
     /// The body runs only on even iterations (`i % 2 == 0`): a counter's test.
     Counter,
+    /// `Counter`, with the comparison kept in a `bool` of the block before the branch's.
+    KeptCounter,
+    /// The same, where the `bool` is also assigned in front of the loops.
+    KeptTwice,
+    /// The type test's result kept in a `bool` of the block before the branch's.
+    KeptTypeTest,
+    /// `KeptCounter`, with the `bool`'s address taken in front of the loops (nothing writes
+    /// through it: a write would make the loop not quiet).
+    KeptAddressed,
+    /// The kept `bool` is `g = !g`, read before it is assigned (invalid VIR: the walk back
+    /// from the branch goes round the statement).
+    KeptSelf,
     /// `*(ptradd (*bytes).data, 0) = i`: a store of a scalar element, as `xs[0] = i`.
     ElementStore,
     /// `*(ptradd bytes, 8) = i`: a store through a pointer computed from the header itself,
@@ -212,14 +224,22 @@ fn program(extra: Extra) -> (Program, Aggs) {
     // (the next iteration) or, for `TypeTestExit`, out of the inner loop.
     let guard = matches!(
         extra,
-        Extra::TypeTest | Extra::TypeTestExit | Extra::Flag | Extra::Counter
+        Extra::TypeTest
+            | Extra::TypeTestExit
+            | Extra::Flag
+            | Extra::Counter
+            | Extra::KeptCounter
+            | Extra::KeptTwice
+            | Extra::KeptTypeTest
+            | Extra::KeptAddressed
+            | Extra::KeptSelf
     );
     if guard {
         let (test, skip) = (fb.block(), fb.block());
         fb.branch(inner, c, test, latch);
         let g = fb.local(Ty::Bool);
         match extra {
-            Extra::TypeTest | Extra::TypeTestExit => {
+            Extra::TypeTest | Extra::TypeTestExit | Extra::KeptTypeTest => {
                 let word = Place {
                     local: pc,
                     proj: vec![Proj::Deref(Ty::U64)],
@@ -227,6 +247,7 @@ fn program(extra: Extra) -> (Program, Aggs) {
                 fb.assign(test, g, bin(BinOp::Eq, copy_place(word), int(1, Ty::U64)));
             }
             Extra::Flag => fb.assign(test, g, Rvalue::Unary(UnOp::Not, copy_local(null_bytes))),
+            Extra::KeptSelf => fb.assign(test, g, Rvalue::Unary(UnOp::Not, copy_local(g))),
             _ => {
                 let m = fb.local(Ty::U64);
                 fb.assign(test, m, bin(BinOp::Rem, copy_local(i), int(2, Ty::U64)));
@@ -238,7 +259,26 @@ fn program(extra: Extra) -> (Program, Aggs) {
         } else {
             skip
         };
-        fb.branch(test, g, body, other);
+        let kept = matches!(
+            extra,
+            Extra::KeptCounter
+                | Extra::KeptTwice
+                | Extra::KeptTypeTest
+                | Extra::KeptAddressed
+                | Extra::KeptSelf
+        );
+        let branch = if kept { fb.block() } else { test };
+        if kept {
+            fb.goto(test, branch);
+        }
+        if extra == Extra::KeptTwice {
+            fb.assign(start, g, Rvalue::Use(copy_local(null_bytes)));
+        }
+        if extra == Extra::KeptAddressed {
+            let pg = fb.local(Ty::Ptr);
+            fb.assign(start, pg, Rvalue::AddrOf(Place::local(g)));
+        }
+        fb.branch(branch, g, body, other);
         fb.assign(skip, i, bin(BinOp::Add, copy_local(i), int(1, Ty::U64)));
         fb.goto(skip, inner);
     } else {
@@ -320,7 +360,12 @@ fn program(extra: Extra) -> (Program, Aggs) {
         | Extra::TypeTest
         | Extra::TypeTestExit
         | Extra::Flag
-        | Extra::Counter => {}
+        | Extra::Counter
+        | Extra::KeptCounter
+        | Extra::KeptTwice
+        | Extra::KeptTypeTest
+        | Extra::KeptAddressed
+        | Extra::KeptSelf => {}
     }
     fb.assign(tail, i, bin(BinOp::Add, copy_local(i), int(1, Ty::U64)));
     fb.goto(tail, inner);
@@ -566,6 +611,54 @@ fn a_counter_s_test_in_the_loop_still_lets_the_reads_out() {
     assert!(optimize(&mut after));
     assert_eq!(reads_in_loops(&after.funcs[1]), 0);
     same_behaviour(&before, &after);
+}
+
+#[test]
+fn a_counter_s_test_kept_in_a_bool_still_lets_the_reads_out() {
+    // `const right = i % 2 == 0`, tested in another block: the same comparison.
+    let (before, _) = program(Extra::KeptCounter);
+    assert_eq!(run_main(&before, 4, 3, false), Ok(3 * 2 * (7 + 3)));
+    let mut after = before.clone();
+    assert!(optimize(&mut after));
+    assert_eq!(reads_in_loops(&after.funcs[1]), 0);
+    same_behaviour(&before, &after);
+}
+
+#[test]
+fn a_kept_bool_that_may_be_another_test_keeps_the_reads() {
+    // Assigned in front of the loops too (what a type test found, say), and a type test.
+    // A `bool` whose address is taken may be written through the pointer, so its statement
+    // does not tell its value: the loop that assigns it is not quiet.
+    for (extra, reads) in [
+        (Extra::KeptTwice, 2),
+        (Extra::KeptTypeTest, 3),
+        (Extra::KeptAddressed, 2),
+    ] {
+        let (before, _) = program(extra);
+        let mut after = before.clone();
+        assert!(!optimize(&mut after));
+        assert_eq!(reads_in_loops(&after.funcs[1]), reads);
+        same_behaviour(&before, &after);
+    }
+}
+
+#[test]
+fn a_kept_bool_that_reads_itself_ends_the_walk() {
+    // `g = !g` with `g` assigned nowhere else: the walk back from the branch comes to the
+    // same statement again. Only VIR reading `g` before assigning it has that (`assert_valid`
+    // refuses it, so the pass runs on its own here, on a thread a cycle can't hold up).
+    let (mut p, _) = program(Extra::KeptSelf);
+    let (aggs, externs) = (p.aggs.clone(), p.externs.clone());
+    let mut main = p.funcs.pop().expect("main");
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let changed = run(&aggs, &Kinds::of(&aggs, &externs), &mut main);
+        let _ = tx.send(changed);
+    });
+    let changed = rx
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .expect("the walk back from the branch ends");
+    assert!(!changed);
 }
 
 #[test]

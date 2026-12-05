@@ -25,13 +25,13 @@ pub(super) const OUT: u8 = 2;
 /// the lock, so a part of it may go into the value as it is, but not into the outside state.
 pub(super) const MOVED: u8 = 4;
 
-type Key = (DefId, LocalId);
+pub(super) type Key = (DefId, LocalId);
 
 /// The regions of the locals of a callback and its closures.
 pub(super) struct Regions {
     bits: FxHashMap<Key, u8>,
     /// A closure's capture local → the captured variable (in the creating body).
-    alias: FxHashMap<Key, Key>,
+    pub(super) alias: FxHashMap<Key, Key>,
     /// The callback's parameter and captures: storing into them is a store across the boundary
     /// (assigning any other local only rebinds it).
     homes: FxHashSet<Key>,
@@ -63,6 +63,11 @@ pub(super) struct Regions {
     /// Variables of a `read` callback's bodies holding a closure it made, stored into the
     /// caller's containers while still used (body, variable, store; `super::made_copied`).
     pub(super) made_stored: Vec<(DefId, LocalId, Span)>,
+    /// Closure literals a `read` callback's bodies store into the caller's containers (body,
+    /// closure, store; `super::wrapped_changers`).
+    pub(super) stored_literals: Vec<(DefId, DefId, Span)>,
+    /// Variables of the bodies declared with a closure literal → that closure.
+    pub(super) made_fns: FxHashMap<Key, DefId>,
     /// Variables declared with a new object (`const h = new Holder()`, an object literal).
     pub(super) made_locals: FxHashSet<Key>,
     /// Variables bound to a place rooted in another variable of the bodies (`const d = c`,
@@ -97,6 +102,8 @@ impl Regions {
             lock_opaque: false,
             local_tys: FxHashMap::default(),
             made_stored: vec![],
+            stored_literals: vec![],
+            made_fns: FxHashMap::default(),
             made_locals: FxHashSet::default(),
             roots: FxHashMap::default(),
             call_locals: FxHashSet::default(),
@@ -377,16 +384,28 @@ impl TypeFacts {
     }
 
     /// Learn the facts about the types in function `d`'s body.
-    pub(super) fn learn(&mut self, cx: &mut Ctx, d: DefId) {
+    /// A `new` is walked as the call of its constructor (`Dispatch::as_ctor_call`), with the
+    /// unit type for the call's and the new object as an argument in front of the others.
+    pub(super) fn learn(&mut self, cx: &mut Ctx, dispatch: &super::dispatch::Dispatch, d: DefId) {
         let (mut all, mut calls, mut args) = (vec![], vec![], vec![]);
         let Some(Def::Fn(f)) = cx.defs.get(d.0 as usize).and_then(|x| x.as_ref()) else {
             return;
         };
         crate::visit_ref::exprs(&f.body.block, &mut |e| {
             all.push(e.ty);
-            if let E::Call { args: xs, .. } = &e.kind {
-                calls.push(e.ty);
-                args.extend(xs.iter().map(|x| x.ty));
+            match &e.kind {
+                E::Call { args: xs, .. } => {
+                    calls.push(e.ty);
+                    args.extend(xs.iter().map(|x| x.ty));
+                }
+                E::New { args: xs, .. } => {
+                    if let Some((unit, made)) = dispatch.ctor_call_types(e.span) {
+                        calls.push(unit);
+                        args.push(made);
+                        args.extend(xs.iter().map(|x| x.ty));
+                    }
+                }
+                _ => {}
             }
         });
         for t in all {
@@ -436,7 +455,7 @@ impl Facts for TypeFacts {
 /// class's subclasses with the fields they add, and the types in a function type's signature,
 /// count too. Returns whether one of them may hide a value of any type (an interface or `any`,
 /// a type parameter, a closure's own type, a `shared` value, a generic subclass): then any type
-/// may be a part of the value (`stores::read_part`).
+/// may be a part of the value (`read_parts::read_part`).
 pub(super) fn lock_types(cx: &mut Ctx, t: TyId, out: &mut FxHashSet<TyId>) -> bool {
     if out.contains(&t) {
         return false;

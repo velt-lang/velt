@@ -425,6 +425,11 @@ pub const CHAR_CODE_AT_ENTRY: &str = "velt_hook_string_char_code_at";
 /// `strCompare` ([`STR_COMPARE`]): [`Effects::ReadOnly`], as that function's code is.
 pub const STR_COMPARE_ENTRY: &str = "velt_hook_str_compare";
 
+/// The entry point of `charCodeAt` stepping from a unit it read before (the
+/// `string_char_code_at_from` hook, which velt_opt's `char_cursor` calls in loops in place of
+/// [`CHAR_CODE_AT_ENTRY`]): [`Effects::ReadCaching`], as [`CHAR_CODE_AT_ENTRY`].
+pub const CHAR_CODE_AT_FROM_ENTRY: &str = "velt_hook_string_char_code_at_from";
+
 /// std's `==` on strings (std/lang/hooks/str_key.velt, the `str_equals` hook), by its qualified
 /// name ([`crate::mangle::mangle`] gives its symbol): a function that only reads, which the
 /// optimizer and the LLVM backend know by name.
@@ -445,7 +450,7 @@ pub fn effects(symbol: &str) -> Effects {
     if MathOp::of_symbol(symbol).is_some() {
         return Effects::None;
     }
-    if symbol == CHAR_CODE_AT_ENTRY {
+    if symbol == CHAR_CODE_AT_ENTRY || symbol == CHAR_CODE_AT_FROM_ENTRY {
         return Effects::ReadCaching;
     }
     if symbol == STR_COMPARE_ENTRY {
@@ -585,9 +590,11 @@ mod tests {
         assert!(Effects::ReadOnly.writes_nothing_visible());
         assert!(Effects::ReadCaching.writes_nothing_visible());
         assert_eq!(effects(CHAR_CODE_AT_ENTRY), Effects::ReadCaching);
+        assert_eq!(effects(CHAR_CODE_AT_FROM_ENTRY), Effects::ReadCaching);
         assert_eq!(effects(STR_COMPARE_ENTRY), Effects::ReadOnly);
         for (name, entry) in [
             ("string_char_code_at", CHAR_CODE_AT_ENTRY),
+            ("string_char_code_at_from", CHAR_CODE_AT_FROM_ENTRY),
             ("str_compare", STR_COMPARE_ENTRY),
         ] {
             let hook = (velt_common::std_hooks::HOOKS.iter())

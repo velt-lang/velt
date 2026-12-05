@@ -35,6 +35,7 @@ pub(crate) const TS_GLOBALS: &[&str] = &[
     "IteratorResult",
     "JSON",
     "Map",
+    "MapIterator",
     "Math",
     "NaN",
     "Number",
@@ -52,6 +53,7 @@ pub(crate) const TS_GLOBALS: &[&str] = &[
     "ReadonlyMap",
     // TypeScript's `ReadonlySetLike<T>`, which `Set`'s `union` and the others take.
     "ReadonlySetLike",
+    "SetIterator",
     // TypeScript's `Record<K, V>` is a type: as one it means the same.
     "Record",
     "String",
@@ -207,6 +209,9 @@ pub(crate) const VELT_GLOBALS: &[VeltOnly] = &[
     ("promiseCatchNever", "use `p.catch(…)`"),
     ("promiseCatchNeverAsync", "use `p.catch(…)`"),
     ("promiseCatchVoidAsync", "use `p.catch(…)`"),
+    ("promiseCatchOtherAsync", "use `p.catch(…)`"),
+    ("promiseVoidCatch", "use `p.catch(…)`"),
+    ("promiseVoidCatchAsync", "use `p.catch(…)`"),
     ("promiseFinally", "use `p.finally(…)`"),
     ("promiseFinallyAsync", "use `p.finally(…)`"),
     ("promiseFinallyAsyncThrows", "use `p.finally(…)`"),
@@ -216,6 +221,7 @@ pub(crate) const VELT_GLOBALS: &[VeltOnly] = &[
     ("promiseReject", "use `Promise.reject(…)`"),
     ("promiseResolve", "use `Promise.resolve(…)`"),
     ("promiseResolveVoid", "use `Promise.resolve()`"),
+    ("promiseConvert", "use `p.then(…)`"),
     ("promiseThen", "use `p.then(…)`"),
     ("promiseThenAsync", "use `p.then(…)`"),
     ("promiseThenAsyncThrows", "use `p.then(…)`"),
@@ -311,6 +317,21 @@ pub(crate) const TS_MEMBERS: &[(&str, &[&str])] = &[
     ("Iterator", &["next", "return"]),
     ("ArrayIterator", &["next"]),
     ("StringIterator", &["next"]),
+    // ES2025's iterator helpers (`IteratorObject<T>`); `toString` is `Object.prototype.toString`'s.
+    (
+        "MapIterator",
+        &[
+            "drop", "every", "filter", "find", "flatMap", "forEach", "map", "next", "reduce",
+            "some", "take", "toArray", "toString",
+        ],
+    ),
+    (
+        "SetIterator",
+        &[
+            "drop", "every", "filter", "find", "flatMap", "forEach", "map", "next", "reduce",
+            "some", "take", "toArray", "toString",
+        ],
+    ),
     (
         "Date",
         &[
@@ -432,6 +453,7 @@ pub(crate) const TS_MEMBERS: &[(&str, &[&str])] = &[
             "charAt",
             "charCodeAt",
             "codePointAt",
+            "concat",
             "endsWith",
             "includes",
             "indexOf",
@@ -599,6 +621,7 @@ pub(crate) const VELT_MEMBERS: &[(&str, &[VeltOnly])] = &[
             ("setAt", JSON_VALUE),
             ("stringify", JSON_VALUE),
             ("toJSON", JSON_VALUE),
+            ("toString", JSON_VALUE),
         ],
     ),
     (

@@ -43,6 +43,13 @@ use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{DefId, TyId, TyKind};
 
+/// The `stdUsed` name of "the program can hold a bigint as `any`": the `any` table of velt/math's
+/// `BigInt` is built, which every way a bigint gets into an `any` does. Lowering notes it (velt_vir
+/// `bigint_eq.rs`). Without it, the `any` operators carry nothing for bigints
+/// (std/lang/hooks/any_ops.velt, #4233).
+pub const ANY_BIGINT: &str = "anyBigint";
+pub use collections::ANY_COLLECTIONS;
+
 /// The live set of one check.
 #[derive(Clone, Default)]
 pub(crate) struct Live {
@@ -118,9 +125,18 @@ pub(crate) struct Live {
     /// The program has module state (a live stored global): on a native target lowering calls
     /// module_blocks.velt's hooks for it ([`super::module_hooks`], #2196 9c).
     pub(super) module_state: bool,
+    /// The program's own live code holds a promise (a type its code uses holds one: a local, a
+    /// class it makes, an object literal), or an earlier round found that too late
+    /// ([`Live::has_promises`]).
+    pub(super) promises: bool,
     /// A check by units walked this set
     /// ([`walk_units_program`]): the hooks are those its constructs demand.
     pub(super) units: bool,
+    /// The names of the `noteStdUse(name)` calls in live code: std's `if (stdUsed(name) …)`
+    /// blocks are walked from then on ([`walk::std_guard`]).
+    std_noted: FxHashSet<String>,
+    /// Live definitions with such a block whose name isn't noted yet, walked again once it is.
+    std_guarded: Vec<(String, DefId)>,
     /// With [`Live::units`], the modules lazy std would have loaded so far
     /// ([`walk_units_program`]; empty: every module). A std unit has every module's extensions
     /// and implementations, lazy std only those of the modules it loaded: the others' methods
@@ -159,6 +175,8 @@ enum Gate {
 /// What walking live code found.
 #[derive(Default)]
 struct Walk {
+    /// A function of the program's own holds a promise ([`Live::promises`]).
+    promises: bool,
     refs: Vec<DefId>,
     types: Vec<TyId>,
     /// Operands converted to text (`ToString`, `TemplateToString`).
@@ -198,6 +216,10 @@ struct Walk {
     module_state: bool,
     /// Calls of `hookCall`'s stubs not bound yet, `(caller, stub)` (`hook_stubs.rs`).
     stub_calls: Vec<(DefId, DefId)>,
+    /// The names of its `noteStdUse(name)` calls.
+    std_noted: Vec<String>,
+    /// Its definitions with an `if (stdUsed(name) …)` block it left out, not noted when walked.
+    std_guarded: Vec<(String, DefId)>,
     /// The last type added to `types` (a body repeats the same type many times in a row).
     last_type: Option<TyId>,
 }
@@ -244,6 +266,7 @@ pub(crate) fn assume(cx: &mut Ctx, assumed: &Assumed) {
     cx.lazy.record_conversion = assumed.record_conversion;
     cx.lazy.live.tasks = assumed.tasks;
     cx.lazy.live.module_state = assumed.module_state;
+    cx.lazy.live.promises = assumed.promises;
     cx.lazy.stubs.demand_at_check(&assumed.hooks);
 }
 
@@ -335,8 +358,10 @@ fn walk_set(cx: &mut Ctx) {
                 seed(cx);
             }
             bigint_root(cx);
+            collections::collections_root(cx);
             assumed_live(cx);
             open(cx);
+            super::hook_stubs::check_loaded_declared(cx);
             if cx.lazy.live.todo.is_empty() {
                 break;
             }
@@ -356,7 +381,9 @@ fn walk_set(cx: &mut Ctx) {
             roots::forget_own_atomic(cx, d, &mut w.types, start.0);
             super::hook_stubs::demand_hook_calls(cx, d);
             if program_code(cx, d) {
+                w.promises = w.promises || super::share_off::holds_promise(cx, &w.types[start.0..]);
                 constructs::note_program_code(cx, &w, start);
+                super::demand_record_module(cx);
                 let thrown = w.thrown[thrown..].to_vec();
                 constructs::note_prints(cx, thrown.into_iter().map(|t| (t, false)));
             }
@@ -366,6 +393,31 @@ fn walk_set(cx: &mut Ctx) {
     }
     // Not checked: a hook waiting, or a definition with no code yet. Walked once it has.
     cx.lazy.live.todo.extend(pending);
+}
+
+/// Record the `noteStdUse` names a walk found, and the definitions whose `if (stdUsed(name) …)`
+/// blocks it left out: such a definition is walked again, whole, once live code notes its name
+/// (lowering compiles the block only then, `velt_vir` `std_used`; what lowering notes is in code
+/// it builds, which is live, so it never compiles a block this left out).
+fn note_std_uses(cx: &mut Ctx, noted: Vec<String>, guarded: Vec<(String, DefId)>) {
+    let live = &mut cx.lazy.live;
+    let mut new = false;
+    for n in noted {
+        new |= live.std_noted.insert(n);
+    }
+    live.std_guarded.extend(guarded);
+    if new
+        || live
+            .std_guarded
+            .iter()
+            .any(|(n, _)| live.std_noted.contains(n))
+    {
+        let (now, still): (Vec<_>, Vec<_>) = std::mem::take(&mut live.std_guarded)
+            .into_iter()
+            .partition(|(n, _)| live.std_noted.contains(n));
+        live.std_guarded = still;
+        live.todo.extend(now.into_iter().map(|(_, d)| d));
+    }
 }
 
 /// The definitions [`assume`]d that exist by now live: a class with its methods. Each is found by
@@ -406,8 +458,10 @@ fn add_walk(cx: &mut Ctx, w: Walk) {
     }
     cx.lazy.live.kinds |= w.kinds;
     cx.lazy.live.tasks |= w.tasks;
+    cx.lazy.live.promises |= w.promises;
     cx.lazy.live.module_state |= w.module_state;
     cx.lazy.live.ifaces.extend(w.ifaces);
+    note_std_uses(cx, w.std_noted, w.std_guarded);
     class_methods::note_texts(cx, &w.texts);
     let bound = match w.stub_calls.is_empty() {
         true => FxHashMap::default(),
@@ -527,10 +581,18 @@ pub(super) fn mark(cx: &mut Ctx, d: DefId) -> bool {
 /// velt/math's `BigInt` is live once it is loaded, which a program naming the type `bigint`
 /// does (#1088): a type holding it (`type Primitive = string | bigint`) gets its drop and
 /// printing glue, which call its methods, though no live code needs to have a value of it.
+/// Such a program may hold one as `any`, which lowering notes itself ([`ANY_BIGINT`], no
+/// `noteStdUse` in live code): std's blocks guarded with it are live too.
 fn bigint_root(cx: &mut Ctx) {
     let t = cx.bigint_type();
-    if cx.is_bigint_ty(t) && !cx.lazy.live.types.contains(&t) {
+    if !cx.is_bigint_ty(t) {
+        return;
+    }
+    if !cx.lazy.live.types.contains(&t) {
         live_types(cx, vec![t]);
+    }
+    if !cx.lazy.live.std_noted.contains(ANY_BIGINT) {
+        note_std_uses(cx, vec![ANY_BIGINT.to_string()], vec![]);
     }
 }
 
@@ -566,6 +628,10 @@ fn live_types_of(cx: &mut Ctx, mut todo: Vec<TyId>, mut adts: Vec<DefId>) {
                 TyKind::Dyn(..) => format_bit(cx, t),
                 // A rejected promise not handled is reported with its error.
                 TyKind::Promise(_, e) | TyKind::Result(_, e) => format_bit(cx, *e),
+                // An `RwLock` live code holds, made there or not (a field, a parameter, a
+                // generic's argument): its `write` lowers as a `Mutex`'s `with` does, and its
+                // reads, writes and read mode call std's hooks (live_walk.rs).
+                TyKind::Adt(d, _) if Some(*d) == cx.rwlock_ty() => Construct::RwLock.bit(),
                 _ => 0,
             };
             cx.lazy.live.present |= bit;
@@ -629,32 +695,6 @@ pub(super) fn loaded_for(cx: &Ctx, m: DefId, owner: Option<DefId>) -> bool {
     owner_module == Some(module) || loaded.get(module).copied().unwrap_or(true)
 }
 
-/// The methods and constructors of every class and struct, by owner.
-fn methods<'a>(cx: &'a mut Ctx) -> &'a FxHashMap<DefId, Vec<DefId>> {
-    if cx.lazy.live.methods.is_none() {
-        let mut by = FxHashMap::default();
-        add_methods(cx, &mut by, 0);
-        cx.lazy.live.methods = Some(by);
-    }
-    cx.lazy
-        .live
-        .methods
-        .as_ref()
-        .expect("ICE: methods by owner")
-}
-
-/// Add the methods and constructors of the definitions from `from` on to `by`, by owner, in
-/// definition order.
-fn add_methods(cx: &Ctx, by: &mut FxHashMap<DefId, Vec<DefId>>, from: usize) {
-    for i in from..cx.info.len() {
-        if let DefInfo::Fn(f) = &cx.info[i] {
-            if let Some(o) = f.owner {
-                by.entry(o).or_default().push(DefId(i as u32));
-            }
-        }
-    }
-}
-
 /// The field defaults and redefined initializers of live class or struct `d` (its constructor
 /// runs them). Whether std's or the program's, their text conversions count for the float hooks.
 fn defaults(cx: &mut Ctx, d: DefId) {
@@ -677,18 +717,25 @@ fn defaults(cx: &mut Ctx, d: DefId) {
 /// them through a bound or a table). An interface is live where live code holds a value of it or
 /// calls its methods on a type parameter's value; every one is once live code holds an `any`,
 /// whose tables reach them. A type parameter's implementation (`impl<T> any for T`) is for every
-/// type.
+/// type. An interface adapter's (`iface_adapt`) is once live code holds an `any` and the
+/// interface: lowering wraps what an `any` converted to the interface holds in one, a type no
+/// code names (#4216: `x as Iterable<any>` in std code).
 fn live_impls(cx: &mut Ctx) {
     let mut marked = vec![];
     let live = &cx.lazy.live;
+    let adapters: FxHashSet<usize> = (cx.iface_adapters.values())
+        .map(|a| a.impl_index as usize)
+        .collect();
     for (k, imp) in cx.impls.iter().enumerate() {
         if live.impls.contains(&k)
             || !(live.kinds & DYNAMIC != 0 || live.ifaces.contains(&imp.iface))
         {
             continue;
         }
+        let adapted =
+            adapters.contains(&k) && live.kinds & DYNAMIC != 0 && live.ifaces.contains(&imp.iface);
         let (for_live_type, owner) = match cx.ty.kind(imp.ty) {
-            TyKind::Adt(d, _) => (live.adts.contains(d), Some(*d)),
+            TyKind::Adt(d, _) => (adapted || live.adts.contains(d), Some(*d)),
             k => match kind_bit(k) {
                 0 => (true, None),
                 bit => (live.kinds & bit != 0, None),
@@ -710,6 +757,8 @@ fn live_impls(cx: &mut Ctx) {
 
 #[path = "live_again.rs"]
 mod again;
+#[path = "live_collections.rs"]
+mod collections;
 #[path = "live_constructs.rs"]
 mod constructs;
 pub(crate) use again::reach_again;

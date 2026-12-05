@@ -139,7 +139,9 @@ impl FnCheck<'_> {
         }
         // Backends call the runtime function where they have no inline code (`pow`, ToInt32's
         // cold path), so it must be declared.
-        let Intrinsic::Math(op) = i;
+        let Intrinsic::Math(op) = i else {
+            return Ok(ret);
+        };
         if !self.p.externs.iter().any(|e| e.symbol == op.symbol()) {
             return Err(format!(
                 "intrinsic {} without its runtime function {} declared",

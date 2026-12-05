@@ -1,0 +1,96 @@
+// velt/lang/hooks (internal): where the last error was thrown on this thread, and the one report
+// of an uncaught error (#2196). Compiled code records the location of each `throw`
+// (`setThrownAt`, a static ` at <path>:<line>:<col>` string, or 0) and appends it to an
+// `Uncaught …` report (`thrownAt`). A task's error can be read on another thread than the one
+// that threw it, so the executor carries the location with a finished task or started promise to
+// whoever takes the result (sched_node_loc.velt). The slot is "the last throw on this thread", not
+// part of the error value (#356). process.velt imports this module, so every program loads it.
+
+import { Ptr } from "velt/ffi/ptr";
+import { setSlot, slot } from "#thrown-at";
+import { waitForever } from "#uncaught-wait";
+import { inline, noInline } from "velt/lang/intrinsics";
+import { flushBounded, STDERR_NOW, writeStrCold } from "./stdout";
+
+/**
+ * Makes `loc` (a static string's address, null for none) this thread's location. Not inlined:
+ * `velt dev` leaves the argument of a call of it out of a function's fingerprint (velt_vir
+ * `fingerprint.rs`), so moving a line restarts nothing.
+ */
+@noInline
+export function setThrownAt(loc: Ptr<u8> | null): void {
+  setSlot(Ptr.addressOf(loc));
+}
+
+/** This thread's location (null: none). */
+export function thrownAt(): Ptr<u8> | null {
+  // SAFETY: a static string's address, or 0.
+  return unsafe { Ptr.orNull<u8>(slot()) };
+}
+
+/** Makes the location at address `loc` (0: none) this thread's: one `throwAddress` gave. */
+export function setThrowAddress(loc: usize): void {
+  setSlot(loc);
+}
+
+/** This thread's location as an address (0: none), to keep or to put back. */
+@inline("always")
+export function throwAddress(): usize {
+  return slot();
+}
+
+/** Forgets this thread's location (a test case starts with none). */
+export function clearThrownAt(): void {
+  setSlot(0);
+}
+
+/** The mark of the thread reporting an uncaught error (`uncaughtReport`); 0: none yet. */
+const REPORTER = new Atomic<u64>(0);
+/** The last mark handed to a thread. */
+const MARKS = new Atomic<u64>(0);
+/** This thread's mark (0 until it reports). */
+const MARK = new ThreadLocal<u64>(0);
+
+/** This thread's mark, taken the first time. */
+function mark(): u64 {
+  const mine = MARK.get();
+  if (mine != 0) {
+    return mine;
+  }
+  let last = MARKS.load("relaxed");
+  while (true) {
+    const seen = MARKS.compareExchange(last, last + 1, "relaxed", "relaxed");
+    if (seen == last) {
+      MARK.set(last + 1);
+      return last + 1;
+    }
+    last = seen;
+  }
+}
+
+/**
+ * An uncaught error is about to be reported (`Uncaught …`), which ends the process: as in Node,
+ * only the first one is. Tasks on other workers may fail at the same time (two spawned tasks that
+ * reject, a task and `main`): their reports would follow the first before the process is gone, so
+ * a thread that comes second waits here until the reporting thread ends the process. The
+ * reporting thread itself goes on (an error reported while dropping the first one's values ends
+ * the process the same way).
+ */
+export function uncaughtReport(): void {
+  const me = mark();
+  const first = REPORTER.compareExchange(0, me, "acqrel", "acquire");
+  if (first != 0 && first != me) {
+    waitForever();
+  }
+}
+
+/**
+ * Writes `text`, a whole `Uncaught …` report, to stderr after what stdout holds. The flush is
+ * bounded and the write goes straight to the OS: another thread blocked in a stdout write may hold
+ * the writer's lock, as in a panic's end (panic.velt).
+ */
+@noInline
+export function uncaughtWrite(text: string): void {
+  flushBounded();
+  writeStrCold(STDERR_NOW, text);
+}

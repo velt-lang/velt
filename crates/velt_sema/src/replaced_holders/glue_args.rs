@@ -67,6 +67,8 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::AnyTypeof
         | I::AnyIsArray
         | I::AnyKeys
+        | I::KeysInOrder(_)
+        | I::KeyOrderWord
         | I::AnyTruthy
         | I::AnyTag
         | I::AnyUnboundMethod
@@ -100,6 +102,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::Exit
         | I::Panic
         | I::ArrayWithCapacity
+        | I::ArrayZeroed
         | I::ArrayLen
         | I::ArrayPush
         | I::ArrayPop
@@ -149,6 +152,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::ModuleStateUsed
         | I::MayAlias
         | I::IsUnique
+        | I::DropDisposed
         | I::WeakRead
         | I::Freeze
         | I::IsFrozen
@@ -168,6 +172,8 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::HoldsDynamic
         | I::HoldsDynamicOrClass
         | I::FnCapturesNothing
+        | I::FieldUnset
+        | I::FieldLeftUnset
         | I::FnLength
         | I::FnName
         | I::ClosureSibling(_)
@@ -194,8 +200,10 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::StrByteAt
         | I::StrAsciiWords
         | I::StrBorrowedWords
+        | I::StrFromWords
         | I::StrbufPushAsciiWords
         | I::StrbufPushAsciiWord
+        | I::StrStoreWords
         | I::StrLoadU8x16
         | I::StrLoadPartialU8x16
         | I::ArrayDataPtr

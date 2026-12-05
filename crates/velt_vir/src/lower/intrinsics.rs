@@ -280,6 +280,19 @@ impl FnLower<'_, '_> {
                 let (ptr, w1) = (self.expr(ptr), self.expr(w1));
                 self.str_borrowed_words(ptr, w1, ty)
             }
+            (I::StrFromWords, [w0, w1, w2]) => {
+                let words = [self.expr(w0), self.expr(w1), self.expr(w2)];
+                self.str_from_words(words, ty)
+            }
+            (I::StrStoreWords, [s, w0, w1, w2]) => {
+                // The words first: `s`'s place is taken last, so nothing runs between taking it
+                // and the stores.
+                let words = [self.expr(w0), self.expr(w1), self.expr(w2)];
+                let v = self.projection_base(s, BoxHold::No);
+                let p = self.operand_place(v, Ty::Agg(STR_AGG));
+                self.str_store_words(&p, words);
+                unit()
+            }
             (I::StrbufPushAsciiWord, [buf, w, len]) => {
                 let w = self.expr(w);
                 let len = self.expr_as_u64(len);
@@ -317,7 +330,11 @@ impl FnLower<'_, '_> {
                 unit()
             }
             (I::Panic, [a]) => {
-                let v = self.expr(a);
+                // A literal message shows a symbol key as Node does (`panic_lit`).
+                let v = match &a.kind {
+                    hir::ExprKind::Lit(hir::Lit::Str(s)) => self.panic_lit(s),
+                    _ => self.expr(a),
+                };
                 let mut p = self.operand_addr(v, STR);
                 let tracked = self.panic_loc() == Some(super::srcloc::ARG_LOC);
                 if tracked || !self.panic_suffix().is_empty() {
@@ -327,11 +344,12 @@ impl FnLower<'_, '_> {
                     let msg = self.concat(p, at, str_ty);
                     p = self.operand_addr(msg, STR);
                 }
-                self.call_rt(Rt::Panic, vec![p], None);
+                self.panic_call(p);
                 unit()
             }
             (
                 I::ArrayWithCapacity
+                | I::ArrayZeroed
                 | I::ArrayLen
                 | I::ArrayPush
                 | I::ArrayPop
@@ -393,6 +411,16 @@ impl FnLower<'_, '_> {
                 Operand::Const(crate::vir::Const::Bool(self.needs_drop(a.ty)), Ty::Bool)
             }
             (I::IsUnique, [a]) => self.is_unique(a),
+            (I::DropDisposed, [a]) => {
+                let p = self.place_expr(a);
+                if !self.dead() {
+                    let t = self.sub(a.ty);
+                    self.drop_disposed(&p, t);
+                    // Left null, so the local's own drop at the end of its scope finds nothing.
+                    self.assign(p, Rvalue::Use(super::cint(0, crate::vir::Ty::Ptr)));
+                }
+                super::unit()
+            }
             (I::Freeze, [a]) => self.freeze_object(a),
             (I::IsFrozen, [a]) => self.is_frozen(a),
             (I::MayAlias, [a]) => {
@@ -416,6 +444,8 @@ impl FnLower<'_, '_> {
                 self.zero_value(vt)
             }
             (I::FnCapturesNothing, [f]) => self.fn_captures_nothing(f),
+            (I::FieldUnset, [f]) => self.field_unset(f),
+            (I::FieldLeftUnset, [f]) => self.field_left_unset(f),
             (I::FnLength, [f]) => self.fn_length(f),
             (I::FnName, [f]) => self.fn_name(f),
             (I::SimdShuffle(simd, mask), [a, b]) => self.simd_shuffle(simd, &mask, a, b),
@@ -501,6 +531,8 @@ impl FnLower<'_, '_> {
             }
             (I::AnyIsArray, [a]) => self.any_is_array(a),
             (I::AnyKeys, [o]) => self.any_keys(o, ty),
+            (I::KeysInOrder(d), [x, names]) => self.keys_in_order(d, x, names),
+            (I::KeyOrderWord, [x]) => self.key_order_word(x),
             (I::AnyTruthy, [a]) => self.any_truthy(a),
             (I::AnyTag, [a]) => self.any_tag_value(a),
             (I::AnyUnboundMethod, [a]) => self.any_unbound_method(a),

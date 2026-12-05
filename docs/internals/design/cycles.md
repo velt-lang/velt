@@ -239,10 +239,11 @@ the lowering of a class's `weak` field and of a function's `weak` variable whose
 (`velt_vir` `weak_fields`), also captured by a closure (`weak_captures`: the capture holds the slot
 with a reference of its own, and a function value that captured one stays on its task), and of a
 module's `let` (`weak_globals`: its module state slot holds the slot, used by one task at a time
-under the module lock). Other `weak` references (object type and interface members, interface,
-array and map targets, a field declared with `?`) are reported as not implemented yet,
+under the module lock), and the `perf/cycle-capable` lint below. Other `weak` references (object
+type and interface members, interface, array and map targets, a field declared with `?`) are
+reported as not implemented yet,
 and so are a transfer or a `clone()` of a value with a `weak` field and a destructuring of one.
-They, the collector, the lint and `clone()` of cyclic graphs are accepted design, described here.
+They, the collector and `clone()` of cyclic graphs are accepted design, described here.
 
 ### The collector
 
@@ -410,11 +411,92 @@ button.onClick(() => self?.refresh());
 
 ### The lint
 
-A `velt_lint` rule, `perf/cycle-capable`, at the `hint` level, reports each cycle-capable type of
-the program and its packages (never std's) once, at the field or capture that closes its cycle,
-with a fix-it to `weak` where the field is nullable and of an object type. It is a lint rather
-than a sema warning so that `// velt-allow(perf/cycle-capable): reason` acknowledges an intended
-cycle.
+A `velt_lint` rule, `perf/cycle-capable`, at the `hint` level (implemented), reports each cyclic
+component of the ownership graph once, naming the program's classes in it (never std's), at the
+field or capture of the package that closes a cycle, with an edit to `weak` on a back reference
+that a person applies (no `--fix` mode does).
+A finding marks a type the collector will trace at its collections; until the collector is built
+it is a leak, since counting alone frees no cycle. It is a lint rather than a sema warning so that
+`// velt-allow(perf/cycle-capable): reason` acknowledges an intended cycle.
+
+- **Evidence.** It needs the lowered program (the counted types, the closures built at each
+  function type, the implementation tables), so it is an evidence rule, run by `velt check
+  --perf` in the build that `perf/number-double` makes: the driver lowers with
+  `velt_vir::lower_with_cycle_sites`, which keeps the final pass's context and reads, for each
+  cycle-capable entry (`boxing/cycles_lint.rs`), its component, a shortest cycle through it, and
+  every edge out of it that stays in the component as the source writes it: a class's strong field
+  (at the class that declares it) or a closure's strong capture of a variable the source writes
+  (not a compiler-made `#…` local). Other edges (array elements, a subclass, an interface value's
+  implementations) are not written as such. veltc turns them into `velt_lint::cycle_capable`
+  records by path and byte offset; a class is found by its declaration's place, and named as
+  declared (the analysis qualifies the names of other modules' classes).
+- **Whose it is.** A component with a class declared in the package is reported in the package
+  (and in its dependencies with `--deps`). One without (a dependency's signals and their
+  reactions, a std server and the closure that closes it, a std map holding a closure that reads
+  it) is not the package's to fix, even where a closure of the package captures one of its
+  values: only with `--deps`, in the dependency, as a note; never in std. A component of closures
+  alone, with no class on its cycles, is the package's when one of its captures written there
+  closes a cycle where its variable is declared (`CycleEdge::Capture::closes`, from
+  `velt_sema::closure_sites`), and it is placed at such a capture. A capture closes when its
+  variable is a local `const` or `let`, not a parameter, and either it holds a function value and
+  a closure put in it captures, itself or through other locals holding closures, a local that
+  holds the capturing closure; or it holds another value (an array, an object) that the capturing
+  closure, or a local holding it, is put into (its initializer, `x.f = c`, `x[i] = c`,
+  `x.push(c)`). So two arrows that call each other (also when one captures a parameter as well),
+  `hs.push(h)` with `h` reading `hs`, and `o.f = () => o.n` are reported. A capture of a parameter
+  (a middleware's `next`, `compose(fs)`'s array), a test's `afterAll(async () => { await stop();
+  })` of the `let stop` a `beforeAll` sets, or an emitter's `emit` reading the listeners `on` adds
+  to only shares a type with the closure. Its finding notes that nested `function` declarations
+  call each other without holding one another when each closing capture holds a function value;
+  otherwise it keeps the `weak` advice.
+- **Placement.** Of the reported edges of a component, the first back link (below, with or
+  without its fix), else the first capture, else the first other field, else the declaration of a
+  class in the component; for the package's own component, a place in the package before one in
+  a dependency, with `--deps` too.
+- **The edit.** `weak` is offered on a field `D.f` only when it is a *back link*, shown by the program
+  (`velt_sema::back_links`, read only when the lint asks):
+  - its type is `C | null` for a class `C` that holds `D` through another field of the same
+    component (an array, a map's values or a set of `D`; std's `Map` and `Set` are classes of
+    the graph, by their value and member arguments), and `D` has no other strong field of that
+    type (a sibling `next` beside `parent`: which one points back, the types do not tell);
+  - every write `x.f = y` of a value other than `null` is paired with `y` putting `x` into
+    another field of its, its holding, with std's own add, as the statement right before or after
+    it in the same block (`y.children.push(x)`, `y.items.set(k, x)` of a `Map`, `y.members.add(x)`
+    of a `Set`, `y.kids[i] = x`, where the index, the key and any other argument is a literal, a
+    variable or a field read of one; nothing runs between the two, so neither variable is
+    assigned in between, and the add's other operands run nothing that could assign `x` before
+    the add reads it); and there is such a write. A write of anything else
+    (`n.f = n.f ?? new D()`, `p.sub = new D()`, `x.f ??= y`), one apart from the add (in another
+    function, under a condition the add is not under, with a reassignment of either variable
+    between), one beside an add with an operand that calls something (`y.kids[swap()] = x`,
+    `y.items.set(swap(), x)`: a closure there can reassign `x`), or one beside a method of the
+    program's own named `push`, makes the field no back link: it may be the only strong reference to its target (a trie's
+    `param`, a nested document, a list's `next`, an owner's `pet`), and a `weak` one would free
+    what the program still reads. Such a field gets no edit and no note about one.
+  - Even a back link's target may be kept by nothing but its children's links: a function that
+    builds a tree and returns a leaf, a closure or an async call that keeps a child, children of
+    loop-local parents. Made `weak`, the link reads `null` there where Node reads the parent.
+    Whether the holder outlives every child is a fact of the whole program that the compiler
+    does not know, so the edit is `Manual` (velt_common `Applicability`): shown with a note
+    saying so, and applied by no `velt check --fix` mode.
+
+  A back link still gets no fix, and a note saying why, where `weak` would not check as the
+  program stands: a test narrows a read of it (`if (this.parent !== null) this.parent.path()`: a
+  `weak` field's reads are not narrowed), it is destructured (not implemented for a `weak` field
+  yet), or a value of its class (or of a subclass, also behind an interface or base-class value)
+  goes to another task, into a lock or into a copy (`hir::Program::weak_crossed`, which the
+  thread and copy checks fill as they check those crossings). These are facts of the checked
+  program: no second check runs.
+
+  The fix is offered only where `weak` goes before the type as written: `C | null` with `C` the
+  class's name or an alias of it, not an alias of the union (`type Link = C | null`), `(C |
+  null)`, `null | C` or `C | undefined`; and the field is neither optional nor out of line. The
+  edit inserts `weak ` before the type. Once a tree's `parent` is `weak`, `children` still
+  closes a cycle (a node may be among its own children) and is reported without a fix.
+- Only counted types are cycle-capable: objects that are never shared form no cycle, and the rule
+  says nothing about them. Nor does it report a cycle through dynamic values only
+  (`m.set("self", m)` on a `Map<string, any>`, `arr.push(arr)` on an `any[]`): there is no class
+  to place it at.
 
 ### `clone()` of cyclic graphs
 
@@ -456,5 +538,4 @@ panics. `weak T` is Velt syntax; it parses in `.ts` files, and `--ts-compat` rep
   closure captures, object type and interface members, interface, array and map targets,
   destructuring, transfers and `clone()`;
 - `clone()` of cyclic graphs, which recurses until the stack overflows on a cycle
-  ([#508](https://github.com/velt-lang/velt/issues/508));
-- the `perf/cycle-capable` lint.
+  ([#508](https://github.com/velt-lang/velt/issues/508)).

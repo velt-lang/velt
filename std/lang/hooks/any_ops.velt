@@ -10,6 +10,7 @@ import {
   anyPromise,
   anyToPrimitive,
   share,
+  stdUsed,
 } from "velt/lang/intrinsics";
 import { anyBigAdd, anyBigCompare, anyBigLooseEq, anyBigNumber, TO_NUMBER } from "./any_bigint";
 import { anyJoin, anyOwnFn, anyPrimText, anyText } from "./any_text";
@@ -82,7 +83,9 @@ function anyApplyOther(f: any, list: any): any {
  * to `anyPrimitivePlain`.
  */
 export function anyPrimitive(v: any, hint: string, at: string): any {
-  if (v instanceof Date) {
+  // Only a program that makes a `Date` (its constructor notes the use) can hold one: this block
+  // is compiled, and live, only there, so `Date`'s zone names stay out of the others (#4204).
+  if (stdUsed("Date") && v instanceof Date) {
     if (hint === "number") {
       return (v as Date).getTime();
     }
@@ -127,7 +130,7 @@ export function anyPrimitivePlain(v: any, hint: string, at: string): any {
     if (hint === "string" && anyOwnFn(v, "valueOf")) {
       return anyPrimKeep(v.valueOf(), at);
     }
-    panic(`TypeError: Cannot convert object to primitive value at ${at}`);
+    throw new TypeError("Cannot convert object to primitive value");
   }
   return anyText(v, at);
 }
@@ -135,7 +138,7 @@ export function anyPrimitivePlain(v: any, hint: string, at: string): any {
 /** What a `valueOf()`, `toString()` or `[Symbol.toPrimitive]` returned, which must be a primitive. */
 export function anyPrimKeep(r: any, at: string): any {
   if (anyHoldsObject(r)) {
-    panic(`TypeError: Cannot convert object to primitive value at ${at}`);
+    throw new TypeError("Cannot convert object to primitive value");
   }
   return r;
 }
@@ -148,13 +151,20 @@ export function anyPrimThen(r: any, next: () => any): any {
   return r;
 }
 
+/** Node's `TypeError` for `ToNumber` of a symbol. */
+const SYMBOL_NUMBER = "Cannot convert a Symbol value to a number";
+
 /**
- * `ToNumber` of an object or a function an `any` holds, for an operator on it (`-`, `*`, `<`,
- * `+x`): `ToPrimitive` with hint `"number"`, then `ToNumber` (`[5]` is 5, `[]` 0, `{}` NaN, a
- * `Date` its time, an object its `valueOf()`).
+ * `ToNumber` of an object, a function or a symbol an `any` holds, for an operator on it (`-`,
+ * `*`, `<`, `+x`): `ToPrimitive` with hint `"number"`, then `ToNumber` (`[5]` is 5, `[]` 0, `{}`
+ * NaN, a `Date` its time, an object its `valueOf()`); a symbol throws Node's `TypeError`, which a
+ * `catch` of the caller's takes (velt_common `std_hooks::text_faults`, #4376).
  */
 export function anyObjectNumber(v: any, at: string): number {
-  if (typeof v === "bigint") {
+  if (typeof v === "symbol") {
+    throw new TypeError(SYMBOL_NUMBER);
+  }
+  if (stdUsed("anyBigint") && typeof v === "bigint") {
     panic(TO_NUMBER);
   }
   return +anyPrimitive(v, "number", at);
@@ -162,14 +172,24 @@ export function anyObjectNumber(v: any, at: string): number {
 
 /**
  * `Number(v)` of an object, a function or a bigint an `any` holds: `anyObjectNumber`, but a
- * bigint gives its nearest number (`Number(2n)` is 2), as JavaScript's `Number` converts it.
+ * bigint, also one an object's `ToPrimitive` gives, is its nearest number (`Number(2n)` is 2), as
+ * JavaScript's `Number` converts it.
  */
 export function anyNumberOf(v: any, at: string): number {
-  if (typeof v === "bigint") {
-    const n: number = v.toNumber();
-    return n;
+  if (stdUsed("anyBigint")) {
+    return anyNumberOfBig(v, at);
   }
   return anyObjectNumber(v, at);
+}
+
+/** `anyNumberOf` in a program that can hold a bigint as `any`. */
+function anyNumberOfBig(v: any, at: string): number {
+  const p = anyHoldsObject(v) ? anyPrimitive(v, "number", at) : share(v);
+  if (typeof p === "bigint") {
+    const n: number = p.toNumber();
+    return n;
+  }
+  return +p;
 }
 
 /**
@@ -178,7 +198,10 @@ export function anyNumberOf(v: any, at: string): number {
  * (`anyBigNumber`).
  */
 export function anyOperandNumber(v: any, other: any, at: string): number {
-  if (typeof v === "bigint") {
+  if (typeof v === "symbol") {
+    throw new TypeError(SYMBOL_NUMBER);
+  }
+  if (stdUsed("anyBigint") && typeof v === "bigint") {
     anyBigNumber(other);
   }
   return +anyPrimitive(v, "number", at);
@@ -212,7 +235,7 @@ export function anyAdd(a: any, b: any, at: string): any {
   if (typeof pa === "string" || typeof pb === "string") {
     return anyPrimText(pa, at) + anyPrimText(pb, at);
   }
-  if (typeof pa === "bigint" || typeof pb === "bigint") {
+  if (stdUsed("anyBigint") && (typeof pa === "bigint" || typeof pb === "bigint")) {
     return anyBigAdd(pa, pb);
   }
   return +pa + +pb;
@@ -229,7 +252,7 @@ export function anyRelational(a: any, b: any, op: i64, at: string): boolean {
   const pb = anyHoldsObject(b) ? anyPrimitive(b, "number", at) : b;
   let lt = false;
   let gt = false;
-  if (typeof pa === "bigint" || typeof pb === "bigint") {
+  if (stdUsed("anyBigint") && (typeof pa === "bigint" || typeof pb === "bigint")) {
     const c = anyBigCompare(pa, pb);
     lt = c < 0;
     gt = c > 0;
@@ -259,8 +282,12 @@ export function anyRelational(a: any, b: any, op: i64, at: string): boolean {
  * `[1, 2] == "1,2"`, an object by its `valueOf()`).
  */
 export function anyLooseEq(a: any, b: any, at: string): boolean {
-  const big = typeof a === "bigint" || typeof b === "bigint";
-  if (big && !anyHoldsObject(a) && !anyHoldsObject(b)) {
+  if (
+    stdUsed("anyBigint") &&
+    (typeof a === "bigint" || typeof b === "bigint") &&
+    !anyHoldsObject(a) &&
+    !anyHoldsObject(b)
+  ) {
     // Shares of the values, which the comparison takes (`a` and `b` are borrowed).
     return anyBigLooseEq(share(a), share(b));
   }

@@ -4,20 +4,20 @@
 // layouts are sched_task.velt's.
 
 import { export as cExport } from "velt/ffi";
-import { inline, noInline } from "velt/lang/intrinsics";
+import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import { clearStdoutWritten, stdoutWrittenSince } from "./process";
+import { flushIdle, publishOutput } from "./stdout";
 import * as io from "./sched_io";
 import * as lk from "./sched_lock";
 import * as m from "./sched_mem";
 import * as nc from "./sched_node_catch";
 import * as q from "./sched_queue";
 import * as tk from "./sched_task";
+import * as tf from "./sched_turn_fresh";
+import * as tw from "./sched_turn_work";
 import * as wa from "./sched_wake_away";
 import * as wp from "./sched_wake_pause";
 import * as yl from "./sched_yield_list";
-
-declare function velt_rt_flush(): void;
-declare c("c") function velt_rt_latch_open$rt(l: u64): void;
 
 @cExport("std_sched_waker_clone")
 export function wakerClone(w: usize): usize {
@@ -121,7 +121,10 @@ export function wake(t: usize): void {
   let s = m.load32(t + tk.T_STATE);
   while (true) {
     if (s === tk.IDLE) {
-      const was = m.cas32(t + tk.T_STATE, tk.IDLE, tk.SCHEDULED);
+      // Marked as the waking run's turn's work before the state changes, so the poll this wake
+      // brings about takes the mark (sched_turn_work.velt); the other cases look after.
+      tw.woken(t);
+      const was = m.cas32(t + tk.T_STATE, tk.IDLE, tf.wokenState());
       if (was === tk.IDLE) {
         schedule(t);
         wp.afterWake();
@@ -129,13 +132,27 @@ export function wake(t: usize): void {
       }
       s = was;
     } else if (s === tk.RUNNING) {
-      const was = m.cas32(t + tk.T_STATE, tk.RUNNING, tk.NOTIFIED);
+      const was = m.cas32(t + tk.T_STATE, tk.RUNNING, tk.NOTIFIED | tf.notifiedCause(t));
       if (was === tk.RUNNING) {
+        // After the change (sched_turn_work.velt).
+        tw.wokeOn(t);
         wp.afterWake();
         return;
       }
       s = was;
     } else {
+      // A state queued by no turn or a yielded root (sched_turn_work.velt `merged`; `IDLE`,
+      // `SCHEDULED`, `RUNNING`, `NOTIFIED` and `DONE` are below `YIELDED`): a task's wake's run may
+      // be the turn's. The state, again, when it changed meanwhile. A fresh wake leaves it.
+      if (stdUsed("handedRejections") && s >= tk.YIELDED && !tf.freshWake()) {
+        const now = tf.merged(t, s);
+        if (now !== s) {
+          s = now;
+          continue;
+        }
+      }
+      // Queued, due to run again or done already: as above.
+      tw.wokeOn(t);
       return;
     }
   }
@@ -207,7 +224,7 @@ export function schedule(t: usize): void {
   const w = tk.here();
   if (w !== 0 && m.ld32(w + tk.E_SOLO) !== 0) {
     // The only thread at the executor (its home): input during a reactor turn, else the second queue.
-    if (m.ld32(w + tk.E_DISPATCH) === tk.D_INPUT) {
+    if ((m.ld32(w + tk.E_DISPATCH) & tk.D_INPUT) !== 0) {
       q.pushIo(w, t);
     } else {
       q.pushRest(w, t, 0);
@@ -234,12 +251,17 @@ export function schedule(t: usize): void {
       pend(w, t, d);
       return;
     }
-    if (d === 0 && mode !== 0) {
-      q.pushNext(w, t, mode);
-      return;
+    if (mode !== 0) {
+      // Shared, from the start or by a rescue in the middle of this poll: what this thread printed
+      // first, or a worker that takes the task (a rescue takes the slot's too) prints ahead of it.
+      publishPrinted(w);
+      if (d === 0) {
+        q.pushNext(w, t, mode);
+        return;
+      }
     }
     q.lock(w, mode);
-    if (d === tk.D_INPUT) {
+    if ((d & tk.D_INPUT) !== 0) {
       q.pushIo(w, t);
     } else {
       q.pushRest(w, t, mode);
@@ -259,6 +281,8 @@ export function schedule(t: usize): void {
     // from retiring (#3060).
     m.ld(w + tk.E_INDEX) < m.ld(g + tk.E_COUNT)
   ) {
+    // Taken from there as well: see above.
+    publishPrinted(w);
     q.pushNext(w, t, m.load32Relaxed(w + tk.E_MODE));
     return;
   }
@@ -275,6 +299,7 @@ export function scheduleNew(w: usize, t: usize): void {
     // The only thread at the executor: no lock, its spawns counted (sched_tick.velt `interval`).
     q.pushRest(w, t, 0);
     tk.bump(w + tk.E_RLEN, 1);
+    m.st(w + tk.E_SPAWNED, 1);
     return;
   }
   const h = m.ld(t + tk.T_HOME);
@@ -299,6 +324,7 @@ export function scheduleNew(w: usize, t: usize): void {
         pendStacked(h, t);
       }
       tk.bump(h + tk.E_RLEN, 1);
+      m.st(h + tk.E_SPAWNED, 1);
       return;
     }
     if (mode !== 0) {
@@ -312,6 +338,8 @@ export function scheduleNew(w: usize, t: usize): void {
       // One worker's count of tasks spawned not yet run (sched_tick.velt `interval`).
       tk.bump(h + tk.E_RLEN, 1);
     }
+    // Input taken from now on comes after it (sched_queue.velt `spawnsFirst`).
+    m.st(h + tk.E_SPAWNED, 1);
     return;
   }
   toInbox(h, t);
@@ -330,7 +358,7 @@ function pend(w: usize, t: usize, d: u32): void {
   }
   // Woken past the first: not part of a fan-out (sched_monitor_lazy.velt `fanOutOnly`).
   m.st(w + tk.E_PANY, m.ld(w + tk.E_PANY) | tk.PANY_MORE | tk.PANY_WOKE);
-  pendOn(w, t, d === tk.D_INPUT ? tk.E_PIO : tk.E_PREST);
+  pendOn(w, t, (d & tk.D_INPUT) !== 0 ? tk.E_PIO : tk.E_PREST);
 }
 
 /**
@@ -371,20 +399,18 @@ export function toInbox(h: usize, t: usize): void {
     publishPrinted(w);
   }
   m.pushStack(h + tk.E_INBOX, t, tk.T_NEXT);
+  // After the push: a flip since the spawn's or wake's look (sched_turn_work.velt).
+  tw.pushedAway(w);
   unpark(h);
 }
 
 /**
- * Publishes what this thread printed into the runtime's shared buffer, ahead of what any other
- * thread prints from now on (the runtime's `publish_before_handoff`, reached through the opening
- * of a latch that is open already); worker `w` is this thread's.
+ * Publishes what this thread printed into stdout's shared buffer, ahead of what any other thread
+ * prints from now on (std/lang/hooks/stdout_buffer.velt); worker `w` is this thread's.
  */
 @inline("always")
 export function publish(w: usize): void {
-  // SAFETY: the worker's latch handle, open, never freed.
-  unsafe {
-    velt_rt_latch_open$rt(m.ld(w + tk.E_LATCH) as u64);
-  }
+  publishOutput();
 }
 
 /**
@@ -399,7 +425,9 @@ export function publish(w: usize): void {
  * that printed nothing costs a thread-local load. A lazy worker 0 publishes after a poll that
  * printed (sched_task.velt `PANY_PRINTED`, read by the look after it, sched_loop.velt `alone`) and
  * before it queues a task where the monitor may take it during the poll (`pendOn`), so no task the
- * rescue moves prints before what was printed ahead of it on worker 0 (#2977).
+ * rescue moves prints before what was printed ahead of it on worker 0 (#2977). A shared worker
+ * publishes before a wake too (`schedule`): the poll may go on, stalled, while a rescue moves the
+ * woken task (#4184).
  */
 @inline("always")
 export function publishPolled(w: usize): void {
@@ -408,8 +436,8 @@ export function publishPolled(w: usize): void {
 
 /**
  * `publish` at the points where work this thread made may be seen by another worker next: a poll's
- * end (`publishPolled`), a spawn, a wake sent to another worker's inbox, a task's end on another
- * worker than worker 0. Only a thread that wrote to stdout since its last publish has anything to
+ * end (`publishPolled`), a spawn, a wake (queued here or sent to another worker's inbox), a task's
+ * end on another worker than worker 0. Only a thread that wrote to stdout since its last publish has anything to
  * publish: every write of stdout from compiled code sets this thread's mark first (process.velt
  * `stdoutWritten`), so a thread that wrote nothing pays one thread-local load and a branch, not the
  * runtime's call (#2786). A mark left set by a publish that did not clear it (the runtime's) costs
@@ -429,10 +457,10 @@ function publishMarked(w: usize): void {
   publish(w);
 }
 
-/** Writes out what this thread printed (stdout is buffered per thread by the runtime). */
+/** Writes out what this thread and the shared buffer hold: the worker is about to wait. */
 @noInline
 export function handOffOutput(): void {
-  velt_rt_flush();
+  flushIdle();
 }
 
 /**

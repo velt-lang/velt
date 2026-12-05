@@ -24,10 +24,17 @@ mod work_dir;
 /// The command-line arguments on both WebAssembly targets.
 #[path = "wasm_goldens/args.rs"]
 mod args;
+/// The environment and working directory under a JS host, `process.memoryUsage()` on both.
+#[path = "wasm_goldens/env.rs"]
+mod env;
+/// The std goldens run on wasm32-wasip1.
+#[path = "wasm_goldens/wasi_std.rs"]
+mod wasi_std;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use wasi_std::{WASI_DIRS, WASI_STD, WASI_STD_NOT_ON_WINDOWS_HOSTS};
 use wasm_tools::{build_runtime, copy_dir, for_node, missing_tools, root};
 
 /// Goldens that cannot run on WebAssembly: the runtime has no sockets (nor `velt/http`), and a
@@ -59,6 +66,10 @@ const UNSUPPORTED: &[&str] = &[
     "promise_identity_defer_twice",
     "promise_identity_rejection",
     "promise_widen_compare",
+    // The same: its `callbacks` case puts a second waiter (`p.then`) on an async function's
+    // promise that the conversion awaits, and wasm runs that waiter after the later steps
+    // (`xc xd`), with or without the conversion.
+    "promise_convert_order",
     // The combinators of the executor in Velt settle in the microtask Node runs for their
     // deciding input, and a promise `resolve` settled resumes its one waiter in the microtask
     // `resolve` queued; wasm's executor is still the runtime's, which keeps the steps it had.
@@ -69,11 +80,15 @@ const UNSUPPORTED: &[&str] = &[
     "promise_shared_resolve_ticks",
     // wasm's race is still the runtime's (#3077).
     "promise_race_inline_children_order",
+    // A race's loser that rejects after the winner is handled by the race in the executor in
+    // Velt; wasm's executor is still the runtime's, which reports it as uncaught (#3905).
+    "async_never_arrow_race",
     // A combinator handles the later rejections of shared and converted inputs in the executor
     // in Velt (#4158); wasm's executor is still the runtime's, which reports them.
     "promise_all_shared_later_rejection",
     "promise_all_shared_spawned_rejection",
     "promise_all_converted_later_rejection",
+    "await_all_frame", // wasm's executor takes one step less than Node here, main too (#3905)
     // The executor in Velt gives up a promise nobody can settle and nobody holds; wasm's is
     // still the runtime's, which keeps it parked (#3247).
     "promise_abandoned_freed",
@@ -244,83 +259,6 @@ fn run_all(
 
 /// How many test functions share the wasm32-wasip1 goldens.
 const SHARDS: usize = 8;
-
-/// The wasm32-wasip1 goldens: every file with an `.out` in these directories,
-const WASI_DIRS: &[&str] = &["m1", "m2", "m3", "m4", "lang"];
-/// and these of `std/`: the SIMD programs, whose vectors are WebAssembly `v128` values there,
-/// the std code written with them, `random` (its seed is WASI's, through wasi-libc),
-/// `crypto`, `crypto_random_int` and `uuid` (the OS's random bytes are WASI's too,
-/// std/lang/random/os_wasi.velt), `clock_reads` (the clocks are WASI's too),
-/// `fs_mapped_file_portable`, `fs_mapped_counted_portable` and `fs_mapped_copy_targets` (a
-/// `MappedFile` is memory of its own there), `fs_rename_copy`, `fs_links_errors`, `fs_symlinks`
-/// and `fs_copy_mode` (renaming, copying with Node's modes, and links are wasi-libc's calls,
-/// std/fs/paths/wasi.velt, with Node's errors from WASI's errno numbers; the links not on
-/// Windows hosts, [`WASI_STD_NOT_ON_WINDOWS_HOSTS`]), and two ephemeron caches, whose trials call between std's weak core and the
-/// compiler's glue.
-const WASI_STD: &[&str] = &[
-    "bytes_search",
-    "clock_reads",
-    "crypto",
-    "crypto_random_int",
-    "fs_copy_mode",
-    "fs_links_errors",
-    "fs_mapped_copy_targets",
-    "fs_mapped_counted_portable",
-    "fs_mapped_file_getters",
-    "fs_mapped_file_portable",
-    "fs_rename_copy",
-    "fs_symlinks",
-    "half_dot",
-    "half_dot_bf16_lengths",
-    "half_dot_bf16_lengths_short",
-    "half_dot_lengths",
-    "half_dot_lengths_short",
-    "random",
-    "simd_aes",
-    "simd_any",
-    "simd_dot",
-    "simd_dot_i8_lengths",
-    "simd_dot_i8_lengths_short",
-    "simd_floats",
-    "simd_generic",
-    "simd_half_arith",
-    "simd_half_convert",
-    "simd_half_dot",
-    "simd_half_fits_pair",
-    "simd_half_index_range",
-    "simd_half_lane_range",
-    "simd_half_load_range",
-    "simd_half_narrow_nan",
-    "simd_half_sweep",
-    "simd_half_fma",
-    "simd_half_types",
-    "simd_ints",
-    "simd_lane_range",
-    "simd_load_range",
-    "simd_mul_add",
-    "simd_names",
-    "simd_positions",
-    "simd_sha",
-    "simd_shuffle",
-    "simd_store_range",
-    "simd_values",
-    "typed_arrays_basic",
-    "typed_arrays_edges",
-    "utf8_valid",
-    "uuid",
-    // The weak core in std calls trace glue, which calls the core's `visit` back: an indirect
-    // call whose signature must match on wasm32 (#3145).
-    "weakmap_ephemeron",
-    "weakmap_nested",
-];
-
-/// The ones of [`WASI_STD`] left out where the host is Windows: wasmtime's `path_symlink` there
-/// picks a file or a directory link by reading the target's metadata relative to the preopened
-/// directory instead of the link's directory, so a relative target next to the link
-/// (`symlink("a.txt", "dir/link")`) and a dangling one are `ENOENT`, and a target that happens
-/// to exist at the preopen's root is linked as given. std passes the target as it is; Windows'
-/// native goldens run both.
-const WASI_STD_NOT_ON_WINDOWS_HOSTS: &[&str] = &["fs_links_errors", "fs_symlinks"];
 
 /// The files of shard `shard`: every `SHARDS`-th one of the sorted list, so each shard gets a
 /// mix of directories and about the same number of files.

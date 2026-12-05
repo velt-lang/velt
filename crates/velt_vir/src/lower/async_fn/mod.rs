@@ -23,6 +23,9 @@
 //! intrinsics are in tasks.rs, shared-state intrinsics in sync.rs.
 
 mod all;
+mod all_child;
+pub(in crate::lower) mod all_early;
+mod all_frame;
 mod all_settle;
 pub(crate) mod await_order;
 mod context;
@@ -110,6 +113,10 @@ pub(super) struct AsyncCx {
     inputs: Vec<Local>,
     /// The context frame the state holds and the word it replaced at entry (context.rs).
     ctx: Option<context::PollCtx>,
+    /// A slot method of an object literal that awaits the promise of the function in its field
+    /// (sema's `await_forwarded`): in JS the literal's method is that function, so its `await`
+    /// takes no step (#3277).
+    forwarder: bool,
 }
 
 impl Cx<'_> {
@@ -213,10 +220,19 @@ impl<'c, 'h> FnLower<'c, 'h> {
         };
         self.ret_ty = Some(self.sub(result));
         self.throws = self.cx.fn_throws(f, &targs);
+        self.entry_no_steps = self.cx.entry_no_steps && self.cx.hir.entry == Some(def);
         self.out_ptr = Some(state);
         let start = self.new_block();
         self.live[start.0 as usize] = true;
+        // The methods of an object literal's struct (named `<I> literal`) are its slots: what the
+        // literal writes are function values in its fields.
+        let forwarder = !f.is_generator
+            && f.self_ty.is_some_and(|t| match self.cx.kind(t) {
+                TyKind::Adt(d, _) => self.cx.adt_def(d).name.ends_with(" literal"),
+                _ => false,
+            });
         self.asyncx = Some(AsyncCx {
+            forwarder,
             state,
             cx,
             cases: vec![(0, start)],
@@ -342,7 +358,14 @@ impl<'c, 'h> FnLower<'c, 'h> {
     }
 
     /// The `cx` param of the poll function.
+    ///
+    /// While an inline `Promise.all` has children started, an `await` of a later element polls
+    /// with a copy, as they do: yields made with the task's own cx are taken to have none beside
+    /// them (sched_yield.velt `rootYield`), so the children's would take this one's turns.
     fn poll_cx(&mut self) -> Operand {
+        if self.joins.iter().any(|j| !j.is_empty()) {
+            return self.child_cx();
+        }
         Operand::Copy(Place::local(self.actx().cx))
     }
 

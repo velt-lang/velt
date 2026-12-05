@@ -35,6 +35,14 @@ changes what a program sees; each is measured against its base by cachegrind (ro
   mapping copies a borrowed string itself. `velt_rt_str_from_bool`, `_join` and `_own` are gone.
 - **`u8[]` to strings and back** (#4072, step S1's first part): std/lang/bytes/utf8_text.velt;
   `velt_rt_bytes_from_str` and `velt_rt_bytes_to_str` are gone.
+- **The string of one code unit** (step S5a): `String.fromCharCode` and the lone halves std cuts
+  from a pair. One unit is always inline, so std writes its words (std/lang/string/unit_string.velt,
+  with `strFromWords`); `velt_rt_str_from_char_code` is gone.
+- **The cut of a byte range** (step S5b): std/lang/string/byte_slice.velt `byteSlice` decides a
+  piece's form and writes the static and slice forms (std/lang/string/value_bits.velt); a slice's
+  reference is the runtime's retain moved into its words (`strStoreWords`), and a copy is an empty
+  builder's first text. `velt_rt_str_byte_slice` is gone; the runtime still releases slices, and
+  the breadcrumb table's free and the epoch bump stay in that release until S4.
 
 ## Steps
 
@@ -45,7 +53,7 @@ changes what a program sees; each is measured against its base by cachegrind (ro
 | S2 | the builder (strbuf.rs) as std's StringBuilder's hooks | the `velt_rt_strbuf_*` (13; 11 once #3998 lands) | strings.velt, string_methods*, json rows, template rows of bench/typical, number text rows |
 | S3 | concat, append (push.rs; the order went with #4222; join, `from_bool` and `own` with S3a) | `velt_rt_str_concat`, `_append` | strings.velt, string_methods*, template rows |
 | S4 | the buffer (heap.rs, stats.rs, invariants.rs): alloc, retain, release, grow, the header move | `velt_rt_str_clone`, `_drop` | every row: clone and drop are the hottest calls; hello and medium build cost |
-| S5 | slices and characters (slice.rs, str_ops/slice.rs; case mapping went with #4080), the table's free and the epoch (crumbs.rs, recent.rs) | `velt_rt_str_byte_slice`, `_from_char_code` | strings_utf16, string_methods_wide, split/trim rows, regex rows |
+| S5 | slices (slice.rs, str_ops/slice.rs; case mapping went with #4080, `fromCharCode` with S5a, the cut with S5b); the table's free and the epoch (crumbs.rs, recent.rs) go with S4's release | `velt_rt_str_byte_slice` (S5b) | strings_utf16, string_methods_wide, split/trim rows, regex rows |
 
 After S5 velt_rt has no string code, and velt_rt_wasm drops its `#[path]` copies of str/,
 strbuf.rs, bytes.rs and str_array.rs in the steps that delete them.
@@ -69,9 +77,9 @@ strbuf.rs, bytes.rs and str_array.rs in the steps that delete them.
 ## Open items
 
 - **Debug-only counters.** `VELT_RC_STATS` and the invariant checks are compiled into a debug
-  runtime only (`cfg(debug_assertions)`). std has no build-profile condition (`std/imports.velt`
-  selects by target only); S4 needs one (a `debug` condition for builds without `--release`) or
-  a run-time check of the variable at start, which costs a load and a branch per count change.
+  runtime only (`cfg(debug_assertions)`). std's copy of them is compiled in under std's own
+  `debug-runtime` condition, which a build has when the program links a debug runtime, with
+  `--release` too (std-layout.md §5 "Conditional imports"): release programs pay nothing.
 - **`lone` when unknown on wasm32.** The runtime stores `usize::MAX` as a `u64`, which is
   `0xFFFF_FFFF` on wasm32, where rt_abi.md says all ones. std's buffer code (S4) stores and reads
   all ones of the `u64` on every target.

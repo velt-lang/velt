@@ -70,15 +70,25 @@ mod decorator_hooks;
 #[macro_use]
 mod drop_hooks;
 #[macro_use]
+mod prelude_hooks;
+#[macro_use]
+pub mod iter_hooks;
+#[macro_use]
 mod promise_hooks;
 #[macro_use]
 mod tls_hooks;
 #[macro_use]
 mod any_hooks;
+#[macro_use]
+mod stdout_hooks;
 pub use module_hooks::BLOCKS_MODULE_ENTRY;
 
+/// The off-task hub's module (std/lang/hooks/share_off.velt): its hooks are live only once the
+/// program holds a promise (velt_sema `lazy_std` `share_off_hooks`), wherever std is loaded.
+pub const SHARE_OFF_MODULE_ENTRY: &str = "lang_hooks_share_off";
+
 // The table: these rows, then each `*_hooks.rs` file's (the `with_*_hooks!` chain), to `hooks!`.
-with_any_hooks! {
+with_stdout_hooks! {
     // array.velt: array constructors.
     /// `new Array<T>(n).fill(v)` (`velt_sema` `array_ctor.rs`).
     array_filled => lang_hooks_array, "arrayFilled", sig(<A>(f64, &A) -> [A]);
@@ -232,6 +242,9 @@ with_any_hooks! {
     /// `str/recent.rs`): bumped by the runtime when a string buffer it may have remembered is
     /// freed or moved.
     str_epoch => lang_hooks_process_statics, "STR_EPOCH", process_static, lowered;
+    /// The performance counter's frequency on Windows (clock_win32.velt), which the Mutex hooks'
+    /// object reads with the program: not in the runtime's table.
+    clock_frequency => lang_hooks_process_statics, "CLOCK_FREQUENCY", process_static, lowered;
 
     // inspect_cycles.velt: `<ref *1>` and `[Circular *1]`, checked only where a live type can hold
     // itself (velt_sema `live_constructs.rs`); lowering tracks no cycle where they are unchecked.
@@ -276,6 +289,9 @@ with_any_hooks! {
     process_write => lang_hooks_process, "processWrite", sig((u32, &string) -> bool);
     /// `process.env.NAME` / `process.env[name]`.
     process_env => lang_hooks_process, "processEnv", sig((&string) -> or_undefined(string));
+    /// The variable `name` as the OS's environment module gives it (`#env-sys`), by role from
+    /// `processEnv`, so that the module loads only where live code reads a variable.
+    process_env_read => lang_hooks_process_env, "envRead", sig((&string) -> or_undefined(string));
     /// `process.argv`.
     process_argv => lang_hooks_process, "processArgv", sig(() -> [string]);
     /// `process.pid`.
@@ -300,8 +316,8 @@ with_any_hooks! {
     clock_start => lang_hooks_clock, "clockStart", sig(() -> void), lowered, constructs(Clock);
 
     // mutex.velt: a `Mutex`'s lock (#2196), inline on a native target: a compare-and-swap of its
-    // lock word, the runtime's parking only when the lock is taken or a thread waits. Not a
-    // `replaces`: a wasm build keeps velt_rt_wasm's `velt_rt_mutex_lock` and executor.
+    // lock word, the waiting (`mutex_lock_slow`) only when the lock is taken or a thread waits. Not
+    // a `replaces`: a wasm build keeps velt_rt_wasm's `velt_rt_mutex_lock` and executor.
     /// `m.with(f)`'s lock of the word at the address.
     mutex_lock => lang_hooks_mutex, "mutexLock", sig((usize) -> void), lowered,
         bench("mutex_with"), constructs(Mutex);
@@ -311,9 +327,32 @@ with_any_hooks! {
 
     // unwind.velt: the panic path in std (docs/internals/design/unwinding.md), in a program that
     // calls `catchUnwind`; its module is loaded on demand.
-    /// Every panic (`velt_rt_panic`'s job when a catch is active): `(message)`. It raises Velt's
-    /// exception when a `catchUnwind` is active on the thread, and calls `velt_rt_panic` otherwise.
+    /// Every panic of such a program: `(message)`. It raises Velt's exception when a
+    /// `catchUnwind` is active on the thread, and calls `panicExit` otherwise.
     panic_raise => lang_hooks_unwind, "panicRaise", sig((&string) -> never), lowered, constructs(CatchUnwind);
+    // panic.velt: the end of every other panic (#2196); process.velt imports the module, so
+    // every program loads it.
+    /// `(message, flush)`: stdout flushed unless the panic is the writer's own, `panic: <message>`
+    /// to stderr, exit code 101 (`velt_vir` `lower/cfg.rs` `panic_exit`).
+    panic_exit => lang_hooks_panic, "panicExit", sig((&string, bool) -> never), lowered,
+        replaces("velt_rt_panic");
+    /// `(key)`: a member key known only at run time as a panic's message shows it, a symbol's
+    /// without its U+FFFF (`velt_vir` `lower/any_member.rs` `panic_with_key`).
+    panic_key_text => lang_hooks_panic, "panicKeyText", sig((&string) -> string), lowered;
+    // uncaught.velt: where the last error was thrown on this thread and the report of an uncaught
+    // error (#2196); process.velt imports the module, so every program loads it. The first two
+    // name no extern they replace: they wrap velt_rt_wasm's on WebAssembly (`#thrown-at`).
+    /// `(loc)`: at a `throw`, its location (a static string's address, or null) becomes the
+    /// thread's (`velt_vir` `lower/errors.rs`).
+    set_thrown_at => lang_hooks_uncaught, "setThrownAt", sig((or_null(Ptr(u8))) -> void), lowered;
+    /// The thread's location (null: none), which an `Uncaught …` report appends.
+    thrown_at => lang_hooks_uncaught, "thrownAt", sig(() -> or_null(Ptr(u8))), lowered;
+    /// Before an `Uncaught …` report: returns on the first thread to report, and on it again;
+    /// another thread waits there until the process ends.
+    uncaught_report => lang_hooks_uncaught, "uncaughtReport", sig(() -> void), lowered,
+        replaces("velt_rt_uncaught_report");
+    /// An `Uncaught …` report's text to stderr, after what stdout holds and past the writer's lock.
+    uncaught_write => lang_hooks_uncaught, "uncaughtWrite", sig((&string) -> void), lowered;
     // heap.velt: a release build's allocator, mimalloc through `declare c` (#2196). velt_opt's
     // last step (`heap_calls`) turns the runtime allocator calls lowering emits into these.
     /// `velt_rt_alloc`'s job: `(size, align)`, the block's address.
@@ -323,6 +362,9 @@ with_any_hooks! {
     heap_realloc => lang_hooks_heap, "heapRealloc", sig((u64, u64, u64, u64) -> u64), lowered;
     /// `velt_rt_free`'s: `(p, size, align)`.
     heap_free => lang_hooks_heap, "heapFree", sig((u64, u64, u64) -> void), lowered;
+    /// The buffer of `arrayZeroed` (`Buffer.alloc`, typed arrays): `(size, align)`, the address of
+    /// `size` zero bytes from mimalloc's zeroed allocation. Lowering calls it itself.
+    heap_alloc_zeroed => lang_hooks_heap, "heapAllocZeroed", sig((u64, u64) -> u64), lowered;
     /// cpu.velt, after the statics (`entry.rs`, #3222): the CPU word, the `--cpu` check.
     cpu_start => lang_hooks_cpu, "cpuStart", sig(() -> void), lowered, replaces("velt_rt_check_cpu");
     // sched.velt: the executor in Velt (#2649), with `VELT_SCHEDULER=std` ([`std_scheduler`]).
@@ -356,6 +398,14 @@ with_any_hooks! {
     /// `velt_rt_fut_alias`'s: `(w, inner, quiet)`; `velt_rt_fut_views`' `(on)` (#2854).
     sched_fut_alias => lang_hooks_sched_share_alias, "schedFutAlias", sig((usize, usize, usize) -> void), lowered;
     sched_fut_views => lang_hooks_sched_share_alias, "schedFutViews", sig((u8) -> void), lowered;
+    /// `velt_rt_fut_share`'s in a program that runs nothing on the executor: `(f, result_size,
+    /// share_poll, result_drop)`, another holder in the off-task hub (#2196 J).
+    share_off => lang_hooks_share_off, "shareOff", sig((usize, u64, usize, usize) -> usize), lowered;
+    /// `velt_rt_fut_id`'s there: `(f)`, the promise's identity (#2196 J).
+    share_off_id => lang_hooks_share_off, "shareOffId", sig((usize) -> u64), lowered;
+    /// `velt_main`'s, in a program with a function C calls: the executor's link to the off-task
+    /// hub, for a share on a C library's own thread (#2196 J).
+    share_off_arm => lang_hooks_share_off, "shareOffArm", sig(() -> void), lowered;
     /// The wrapper of a converted promise takes the promise it wraps, `(fut, quiet_drop)`, and
     /// gives it back unpolled, `(fut, report_drop)`; whether a combinator handled the boxed promise
     /// whose state is at `(state)` (velt_vir `async_fn/widen.rs`, #4158).
@@ -385,7 +435,8 @@ with_any_hooks! {
     sched_latch_open => lang_hooks_sched, "schedLatchOpen", sig((u64) -> void), lowered;
     sched_latch_wait => lang_hooks_sched, "schedLatchWait", sig((u64) -> usize), lowered;
     /// The process lifetime's: `velt_rt_keep_alive_acquire`'s and `_release`'s (a ref'd timer),
-    /// `velt_rt_timer_unref_due`'s (a heap future), `velt_rt_tla_at`'s (the top-level `await`).
+    /// `velt_rt_timer_unref_due`'s (a heap future), and where the top-level `await` waits (lowering's
+    /// `velt_rt_tla_at` natively; velt_vir `async_fn/suspend.rs`).
     sched_keep_alive_acquire => lang_hooks_sched, "schedKeepAliveAcquire", sig(() -> void), lowered;
     sched_keep_alive_release => lang_hooks_sched, "schedKeepAliveRelease", sig(() -> void), lowered;
     sched_unref_due => lang_hooks_sched, "schedUnrefDue", sig(() -> usize), lowered;
@@ -408,8 +459,8 @@ with_any_hooks! {
     /// polled, 0 outside a task.
     sched_task_id => lang_hooks_sched, "schedTaskId", sig(() -> u64), lowered;
     // sched_cells.velt: the debug cell check under the executor in Velt (debug builds).
-    /// `velt_rt_cell_new`'s (`(cell, name)`), `_use`'s, `_give`'s (`(cell)`), `_copy`'s
-    /// (`(cell, from)`) and `_free`'s.
+    /// A new cell (`(cell, name)`), a use, a hand-over to another task (`(cell)`), a fresh copy
+    /// for another task (`(cell, from)`) and a free (velt_vir `lower/cells.rs`).
     sched_cell_new => lang_hooks_sched_cells, "schedCellNew", sig((usize, &string) -> void), lowered;
     sched_cell_use => lang_hooks_sched_cells, "schedCellUse", sig((usize) -> void), lowered;
     sched_cell_give => lang_hooks_sched_cells, "schedCellGive", sig((usize) -> void), lowered;
@@ -444,6 +495,9 @@ with_any_hooks! {
     sched_child_output => process_child_reactor, "velt_rt_child_output", sig(async (move CommandSpec, move string) -> IoResult(RawOutput));
     /// The exit after an uncaught error's report (`velt_rt_exit(code)` there): `(code)`.
     sched_exit => lang_hooks_sched, "schedExit", sig((i32) -> never), lowered;
+    /// Whether an unclaimed rejection being dropped now goes quietly (`_Gunclaimed_` asks before
+    /// it reports): its promise was handled, as by an awaiter dropped while it waited (#4247).
+    sched_quiet => lang_hooks_sched_node_report, "schedQuiet", sig(() -> bool), lowered;
     /// Module state's `velt_rt_module_state` (`(desc, slot)`), `_block` and `_ready` (workers).
     sched_module_state => lang_hooks_sched, "schedModuleState", sig((usize, u64) -> usize), lowered;
     sched_module_block => lang_hooks_sched, "schedModuleBlock", sig((usize) -> usize), lowered;
@@ -539,6 +593,9 @@ with_any_hooks! {
 
     // proxy.velt: the operations on `any` that ask a proxy, used once a program has loaded `Proxy`
     // (std/prelude/global/proxy.velt).
+    /// `deepEqual` / `toEqual` of a pair where one side is a proxy, through its traps (#4274;
+    /// std/lang/hooks/proxy_equal.velt), from std/lang/equal/generated.velt's `equalDynamic`.
+    deep_eq_proxy => lang_hooks_proxy_equal, "deepEqProxy", sig((&any, &any, bool) -> bool);
     /// `delete o.k` / `delete o[k]` of an `any`: a proxy's `deleteProperty` trap (`proxy.rs`).
     any_delete_proxy => lang_hooks_proxy, "anyDeleteProxy", sig((&any, move any) -> bool);
     /// `delete o[KEY]` of an `any` with a symbol constant `KEY` (`velt_sema` `proxy.rs`).
@@ -630,6 +687,8 @@ with_any_hooks! {
     match_all_reg_exp => text_regex_string_methods, "matchAllRegExp", sig((&string, &RegExp) -> [RegExpMatch]);
     /// `s.search(re)`.
     search_reg_exp => text_regex_string_methods, "searchRegExp", sig((&string, &RegExp) -> i64);
+    /// `s.search(re)` with a regex whose class may declare its own `[Symbol.search]`.
+    search_reg_exp_value => text_regex_string_methods, "searchRegExpValue", sig((&string, &RegExp) -> f64);
     /// `s.split(re, limit)`.
     split_reg_exp => text_regex_string_methods, "splitRegExp", sig((&string, &RegExp, or_undefined(f64)) -> [string]);
 
@@ -698,7 +757,9 @@ mod lookup;
 pub use lookup::{find, is_lowered};
 mod on_demand;
 pub mod prebuilt;
+mod text_faults;
 pub use on_demand::*;
+pub use text_faults::{is_text_fault, TEXT_FAULTS};
 
 #[cfg(test)]
 #[path = "std_hooks_tests.rs"]

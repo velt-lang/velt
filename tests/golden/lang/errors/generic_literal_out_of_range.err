@@ -1,0 +1,4 @@
+generic_literal_out_of_range.velt:8:30
+expected f64, found u64
+generic_literal_out_of_range.velt:9:30
+expected f64, found i64

@@ -162,6 +162,69 @@ impl FnCx<'_, '_> {
         !self.cx.scopes[self.module].is_std || TEXT_FNS.iter().any(|f| self.fn_name.ends_with(f))
     }
 
+    /// A class instance of type `t` that user code puts in an `any`: std may write it as
+    /// `String(x)` does (`s.concat(x)`), calling its `toString()` through `any`, so the classes'
+    /// methods are callable through `any` where user code calls `concat` too
+    /// ([`Self::note_concat`]; as user code's `String(x)` of an `any` makes them).
+    pub(crate) fn note_held_text(&mut self, t: TyId) {
+        let TyKind::Adt(c, _) = *self.cx.ty.kind(t) else {
+            return;
+        };
+        if self
+            .cx
+            .adt(c)
+            .is_some_and(|a| a.kind == hir::AdtKind::Class)
+            && self.text_method(c, Hint::String).is_some()
+        {
+            self.cx.note_text_use(true);
+        }
+    }
+
+    /// A `concat` call on a receiver of type `t`: one on a string or an `any` in user code may
+    /// write a class instance held in an `any` ([`Self::note_held_text`]).
+    pub(crate) fn note_concat(&mut self, t: TyId) {
+        if !self.cx.scopes[self.module].is_std
+            && (self.cx.widened(t) == self.cx.ty.str_ || self.cx.dynamic(t).is_some())
+        {
+            self.cx.note_text_use(false);
+        }
+    }
+
+    /// `s.concat(a, b)` of a string `s` (`object`) and values that are strings, numbers or
+    /// booleans: checked as `s + a + b`, which writes each as `concat` does, without putting it
+    /// in an `any` first. `None` for any other call.
+    pub(crate) fn concat_as_plus(
+        &mut self,
+        object: &ast::Expr,
+        args: &[ast::Expr],
+        exp: Option<TyId>,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        let text = |s: &mut Self, e: &ast::Expr| s.trial_type(e).map(|t| s.cx.widened(t));
+        if args.is_empty() || text(self, object)? != self.cx.ty.str_ {
+            return None;
+        }
+        for a in args {
+            if matches!(a.kind, ast::ExprKind::Spread(_)) {
+                return None;
+            }
+            let t = text(self, a)?;
+            if t != self.cx.ty.str_ && t != self.cx.ty.bool_ && !self.cx.ty.is_numeric(t) {
+                return None;
+            }
+        }
+        let mut e = object.clone();
+        for a in args {
+            let kind = ast::ExprKind::Binary {
+                op: ast::BinaryOp::Add,
+                lhs: Box::new(e),
+                rhs: Box::new(a.clone()),
+            };
+            e = synth(kind, span);
+        }
+        Some(self.expr(&e, exp, Want::Move))
+    }
+
     /// The text of the dynamic value `h` (an `any`) as `String(h)` writes it.
     pub(crate) fn dynamic_text(&mut self, h: hir::Expr, span: Span) -> hir::Expr {
         self.dynamic_text_as(h, span, Hint::String)

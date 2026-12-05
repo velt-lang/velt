@@ -1,0 +1,12 @@
+// A shared promise that rejects while no holder waits is reported once the microtasks are
+// drained, as in Node: a holder that awaits it after a sleep is too late (#4126).
+class Boom extends Error {}
+async function rejects(): Promise<number> throws Boom { await sleep(1); throw new Boom("late"); }
+async function main(): Promise<void> {
+  const p = rejects();
+  const q = p.clone();
+  await sleep(20);
+  try { await q; } catch (e) { console.log("late caught"); }
+}
+await main();
+// timing: what is tested is that a holder awaiting after a sleep comes after the rejection's turn.

@@ -1,0 +1,156 @@
+// velt/lang/map (internal): `take` and `drop` of a `MapIterator`, a `SetIterator` or an
+// `IteratorHelper`, and the arms of a join of such an iterator with an array (`b ? m.keys() :
+// []`), each a helper that reads its source live on its cursor (std/lang/map/iterator_helpers.velt
+// has the rest; `velt_sema` `iter_helpers.rs` calls these).
+
+import { IteratorHelper } from "velt/lang/map/iterator_helper";
+import { MAP_ADVANCE, MAP_CURSOR, MAP_KEY_AT } from "velt/lang/hooks/keys";
+
+/**
+ * A count of `take` or `drop` as JavaScript reads it (ToIntegerOrInfinity): truncated toward
+ * zero; NaN or below zero is Node's `RangeError`, a panic as std's other argument `RangeError`s
+ * are (`String.repeat`).
+ */
+function helperCount(n: number): number {
+  if (Number.isNaN(n)) {
+    return panic(`RangeError: ${n} must be positive`);
+  }
+  const t = Math.trunc(n);
+  if (t < 0) {
+    return panic(`RangeError: ${n} must be positive`);
+  }
+  return t;
+}
+
+/** `src.take(n)`: the first `n` values; the source is closed once the limit is reached. */
+export function iterTake<T>(src: IteratorHelper<T>, n: number): IteratorHelper<T> {
+  const c = src[MAP_CURSOR]();
+  let left = helperCount(n);
+  return new IteratorHelper<T>(
+    () => {
+      if (left <= 0) {
+        src.return();
+        return false;
+      }
+      if (left != Infinity) {
+        left--;
+      }
+      return src[MAP_ADVANCE](c);
+    },
+    () => src[MAP_KEY_AT](c),
+    () => {
+      src.return();
+    },
+  );
+}
+
+/** `src.drop(n)`: the values after the first `n`. */
+export function iterDrop<T>(src: IteratorHelper<T>, n: number): IteratorHelper<T> {
+  const c = src[MAP_CURSOR]();
+  let skip = helperCount(n);
+  return new IteratorHelper<T>(
+    () => {
+      while (skip > 0) {
+        if (skip != Infinity) {
+          skip--;
+        }
+        if (!src[MAP_ADVANCE](c)) {
+          return false;
+        }
+      }
+      return src[MAP_ADVANCE](c);
+    },
+    () => src[MAP_KEY_AT](c),
+    () => {
+      src.return();
+    },
+  );
+}
+
+/** `src.take(n)` of a helper that throws `E`. */
+export function iterTakeE<T, E>(src: IteratorHelper<T, E>, n: number): IteratorHelper<T, E> {
+  const c = src[MAP_CURSOR]();
+  let left = helperCount(n);
+  return new IteratorHelper<T, E>(
+    () => {
+      if (left <= 0) {
+        src.return();
+        return false;
+      }
+      if (left != Infinity) {
+        left--;
+      }
+      return src[MAP_ADVANCE](c);
+    },
+    () => src[MAP_KEY_AT](c),
+    () => {
+      src.return();
+    },
+  );
+}
+
+/** `src.drop(n)` of a helper that throws `E`. */
+export function iterDropE<T, E>(src: IteratorHelper<T, E>, n: number): IteratorHelper<T, E> {
+  const c = src[MAP_CURSOR]();
+  let skip = helperCount(n);
+  return new IteratorHelper<T, E>(
+    () => {
+      while (skip > 0) {
+        if (skip != Infinity) {
+          skip--;
+        }
+        if (!src[MAP_ADVANCE](c)) {
+          return false;
+        }
+      }
+      return src[MAP_ADVANCE](c);
+    },
+    () => src[MAP_KEY_AT](c),
+    () => {
+      src.return();
+    },
+  );
+}
+
+/**
+ * A map's iterator `src` as a helper (what the helpers read, and a join's arm) that reads it live
+ * and, as it has no `return()`, stays open when a loop over it is left early.
+ */
+export function joinOpen<T>(src: MapIterator<T>): IteratorHelper<T> {
+  const c = src[MAP_CURSOR]();
+  return new IteratorHelper<T>(() => src[MAP_ADVANCE](c), () => src[MAP_KEY_AT](c), null);
+}
+
+/** A set's iterator `src` as a helper, as `joinOpen` makes a map's. */
+export function joinOpenSet<T>(src: SetIterator<T>): IteratorHelper<T> {
+  const c = src[MAP_CURSOR]();
+  return new IteratorHelper<T>(() => src[MAP_ADVANCE](c), () => src[MAP_KEY_AT](c), null);
+}
+
+/** The helper `src` (one that throws) as a join's arm: closing it closes `src`. */
+export function joinIter<T, E>(src: IteratorHelper<T, E>): IteratorHelper<T, E> {
+  const c = src[MAP_CURSOR]();
+  return new IteratorHelper<T, E>(
+    () => src[MAP_ADVANCE](c),
+    () => src[MAP_KEY_AT](c),
+    () => {
+      src.return();
+    },
+  );
+}
+
+/** The array `a` as a helper, read by index as JavaScript's array iterator reads it. */
+export function joinArray<T>(a: T[]): IteratorHelper<T> {
+  let at: usize = 0;
+  return new IteratorHelper<T>(
+    () => {
+      if (at >= a.length) {
+        return false;
+      }
+      at++;
+      return true;
+    },
+    () => a[at - 1],
+    null,
+  );
+}

@@ -5,16 +5,16 @@
 // could not: the model of `velt/generate`, `__arm` for a union's members, and in the code it
 // writes `===`, `Object.is`, velt/reflect and the helpers of generated.velt.
 //
-// What it compares: numbers (SameValueZero; `toEqual`: `Object.is`), booleans, strings, enums
-// and literal types by value; arrays, tuples, options, object values and structs by content;
-// a union by its active member (two number members by their numbers, exactly); `Map` and
-// `Record` by their entries in any order (`Map`'s private `deepEquals`, with the access of the
-// collection's type); a `JsonValue` by its JSON content (an object's members in any order);
-// class instances, `Set`, `Date`, `shared` cells, interface, function and promise values by
-// identity. An optional field left out differs from one set to `undefined`. `toEqual` compares class instances by the fields of their own
-// class (an `instanceof` chain, most derived first: objects of two classes differ), a `Set` by
-// its members, a `Date` by its time, and an interface value or a std type whose state is
-// private by what its dynamic type lists (`equalDynamic`). A type whose values can hold
+// What it compares: numbers (`Object.is`), booleans, strings, enums and literal types by value;
+// arrays, tuples, options, object values and structs by content; a union by its active member
+// (two number members by their numbers, exactly); `Map` and `Record` by their entries in any
+// order (`Map`'s private `deepEquals`, with the access of the collection's type), a `Set` by its
+// members; a `JsonValue` by its JSON content (an object's members in any order); class instances
+// by the fields of their own class (an `instanceof` chain, most derived first: objects of two
+// classes differ), a `Date` by its time, a typed array by its elements, a bigint by its value;
+// `shared` cells, function and promise values by identity. An optional field left out differs
+// from one set to `undefined`. An interface value, a std type whose state is private and an
+// `any` compare by what their dynamic type lists (`equalDynamic`). A type whose values can hold
 // themselves is compared under the cycle guard (`beginPair`, std/lang/hooks/deep_eq.velt): for
 // `deepEqual` by Node 22's rule (a pair whose objects are both on the way already is equal, so
 // rings of two lengths are), for `toEqual` by Vitest's (the same pair met again is equal, an
@@ -25,11 +25,15 @@ import {
   byFields,
   canHoldItself,
   extendsClass,
+  inlineable,
+  mayBeLeftUnset,
   member,
   numberClass,
   numbersEqual,
+  opaqueKind,
   presence,
   unreadable,
+  unsetOr,
 } from "velt/lang/equal/generate/facts";
 
 /** Lines of code, written apart from the `Output` that names the instances they call. */
@@ -57,10 +61,8 @@ function compare(out: Output, model: Model, id: i64, x: string, y: string, deep:
   const k = t.kind;
   const d = deep ? "true" : "false";
   if (k == "number") {
-    if (!t.repr.startsWith("f")) {
-      return `${x} == ${y}`;
-    }
-    return deep ? `Object.is(${x}, ${y})` : `(${x} == ${y} || (${x} != ${x} && ${y} != ${y}))`;
+    // `Object.is`: `NaN` equals itself, `0` doesn't equal `-0`.
+    return t.repr.startsWith("f") ? `Object.is(${x}, ${y})` : `${x} == ${y}`;
   }
   if (k == "string" || k == "boolean" || k == "enum") {
     return `${x} == ${y}`;
@@ -72,19 +74,19 @@ function compare(out: Output, model: Model, id: i64, x: string, y: string, deep:
     return `${x} === ${y}`;
   }
   if (k == "any" || k == "unknown") {
-    return deep ? `${x} === ${y}` : `sameValueZeroAny(${x}, ${y})`;
+    return `equalDynamic(${x}, ${y}, ${d})`;
   }
   if (k == "interface") {
-    return deep ? `equalDynamic(${x} as any, ${y} as any, true)` : `${x} === ${y}`;
+    return `equalDynamic(${x} as any, ${y} as any, ${d})`;
   }
-  if (!deep && (k == "class" || k == "set" || k == "date")) {
+  if (opaqueKind(t) == "bigint") {
     return `${x} === ${y}`;
   }
   if (k == "opaque" && t.qualifiedName == "std/prelude/json/json_value::JsonValue") {
     // Its private `deepEquals`, with the access of its type.
     return `${x}.deepEquals(${y}, ${d})`;
   }
-  if (k == "opaque") {
+  if (k == "opaque" && opaqueKind(t) != "typed") {
     return `equalOpaque(${x}, ${y}, ${d})`;
   }
   // A small object or struct of plain values is compared in place, field by field, as the glue
@@ -108,7 +110,7 @@ function compare(out: Output, model: Model, id: i64, x: string, y: string, deep:
  * or "" when a field is optional (its comparison needs statements) or `t` has none of them.
  */
 function fieldsExpr(out: Output, model: Model, t: Type, a: string, b: string, deep: bool): string {
-  if (!byFields(t, deep)) {
+  if (!byFields(t)) {
     return "";
   }
   const parts: string[] = [];
@@ -121,25 +123,10 @@ function fieldsExpr(out: Output, model: Model, t: Type, a: string, b: string, de
     }
     const xa = member(out, model, fld, a);
     const xb = member(out, model, fld, b);
-    parts.push(compare(out, model, fld.type, xa, xb, deep));
+    const c = compare(out, model, fld.type, xa, xb, deep);
+    parts.push(mayBeLeftUnset(model, t, fld) ? unsetOr(xa, xb, c) : c);
   }
   return parts.length == 0 ? "true" : `(${parts.join(" && ")})`;
-}
-
-/** Is `t` an object or struct of a few plain fields (numbers, strings, booleans, enums)? */
-function inlineable(model: Model, t: Type): bool {
-  if (!(t.kind == "object" || t.kind == "struct") || t.fields.length > 8) {
-    return false;
-  }
-  for (const fld of t.fields) {
-    const ft = model.type(fld.type);
-    const plain =
-      ft.kind == "number" || ft.kind == "string" || ft.kind == "boolean" || ft.kind == "enum";
-    if (!plain || fld.optional || unreadable(fld) || fld.isGetter) {
-      return false;
-    }
-  }
-  return true;
 }
 
 /**
@@ -196,6 +183,8 @@ function fields(
       w.line(`if (${fb} ${empty}) { return false; }`);
       require(w, compare(out, model, f.type, fa, fb, deep));
       w.line(`}`);
+    } else if (mayBeLeftUnset(model, t, f)) {
+      require(w, unsetOr(xa, xb, compare(out, model, f.type, xa, xb, deep)));
     } else {
       require(w, compare(out, model, f.type, xa, xb, deep));
     }
@@ -238,7 +227,7 @@ function union(
           continue;
         }
         const y = tj.kind == "literal" ? tj.literal : b;
-        const eq = numbersEqual(classes[i], x, classes[j], y, deep);
+        const eq = numbersEqual(classes[i], x, classes[j], y);
         w.line(`if (__arm(${b}, ${j})) { return ${eq}; }`);
       }
     }
@@ -282,7 +271,19 @@ function content(
   } else if (k == "set") {
     w.line(`return ${a}.items.deepEquals(${b}.items, ${d});`);
   } else if (k == "date") {
-    w.line(`return Object.is(${a}.getTime(), ${b}.getTime());`);
+    // Node compares the times with `===` (an invalid `Date` equals none), Vitest with `Object.is`.
+    if (deep) {
+      w.line(`return Object.is(${a}.getTime(), ${b}.getTime());`);
+    } else {
+      w.line(`return ${a}.getTime() === ${b}.getTime();`);
+    }
+  } else if (opaqueKind(t) == "typed") {
+    w.line(`const n = ${a}.length;`);
+    w.line(`if (n != ${b}.length) { return false; }`);
+    w.line(`for (let i = 0; i < n; i++) {`);
+    w.line(`if (!Object.is(${a}[i], ${b}[i])) { return false; }`);
+    w.line(`}`);
+    w.line(`return true;`);
   } else {
     fields(w, out, model, t, a, b, deep);
     w.line(`return true;`);
@@ -290,10 +291,19 @@ function content(
 }
 
 /**
- * In `toEqual`, a class value is compared as its own class: an `instanceof` chain over the
- * classes that extend `t`, most derived first; objects of two classes differ.
+ * A class value is compared as its own class: an `instanceof` chain over the classes that extend
+ * `t`, most derived first; objects of two classes differ (in Node, two prototypes).
  */
-function dispatch(w: Lines, out: Output, model: Model, t: Type, a: string, b: string): void {
+function dispatch(
+  w: Lines,
+  out: Output,
+  model: Model,
+  t: Type,
+  ab: [string, string],
+  deep: bool,
+): void {
+  const a = ab[0];
+  const b = ab[1];
   const chain: i64[] = [];
   for (let i = (t.subclasses.length as i64) - 1; i >= 0; i--) {
     chain.push(t.subclasses[i]);
@@ -306,7 +316,7 @@ function dispatch(w: Lines, out: Output, model: Model, t: Type, a: string, b: st
         test += ` && !(${b} instanceof ${model.type(chain[q]).spelling})`;
       }
     }
-    const f = out.instance("equalByFields", [s.id]);
+    const f = out.instance(fnOf(deep), [s.id]);
     const call = `${f}(${a}, ${b})`;
     w.line(`if (${a} instanceof ${s.spelling}) { return ${test} && ${call}; }`);
   }
@@ -337,18 +347,20 @@ function body(req: InstanceRequest, out: Output, deep: bool): void {
       k == "tuple" ||
       k == "map" ||
       k == "record" ||
-      byFields(t, deep) ||
-      (deep && (k == "set" || k == "date"))
+      byFields(t) ||
+      k == "set" ||
+      k == "date" ||
+      opaqueKind(t) == "typed"
     )
   ) {
     const c = compare(out, model, id, a, b, deep);
     w.line(`return ${c};`);
   } else {
-    if (deep && k == "class") {
+    if (k == "class") {
       w.line(`if (${a} === ${b}) { return true; }`);
-      dispatch(w, out, model, t, a, b);
+      dispatch(w, out, model, t, [a, b], deep);
     }
-    if (!canHoldItself(model, t, deep)) {
+    if (!canHoldItself(model, t)) {
       content(w, out, model, t, a, b, deep);
     } else {
       // Under the cycle guard. Fields compare as one expression in place (a helper would be

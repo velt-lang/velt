@@ -11,3 +11,10 @@
  * stale.
  */
 export const STR_EPOCH = new Atomic<u64>(0);
+
+/**
+ * The performance counter's frequency on Windows (std/lang/hooks/clock_win32.velt), fixed at boot,
+ * once read; 0 until then. A process static so that the Mutex hooks' prebuilt object, whose
+ * `RwLock` waits read the clock, and the program keep one word (`velt_common` `std_hooks.rs`).
+ */
+export const CLOCK_FREQUENCY = new Atomic<u64>(0);

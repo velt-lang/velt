@@ -402,6 +402,8 @@ impl FnLower<'_, '_> {
                 self.goto(join);
                 continue;
             };
+            // An optional key that becomes present goes last (key_order_word.rs).
+            let order = self.order_before_write(&fp, oty, *k);
             if !self.cx.is_unit(fi) {
                 self.drop_glue(fp.clone(), fi);
                 self.assign(fp.clone(), Rvalue::Use(stored));
@@ -415,6 +417,7 @@ impl FnLower<'_, '_> {
                     self.assign(flag, Rvalue::Use(t));
                 }
             }
+            self.order_written(order);
             self.goto(join);
         }
         self.switch_to(join);

@@ -1,0 +1,60 @@
+// An argument that never returns (`boom()`, a `never` variable) before others in a printed line:
+// the line is never written, and the arguments after it are not evaluated. Printing them asked
+// std's number, boolean and float hooks to take the placeholder value of the dead position, an
+// internal compiler error, and `Number()` of a `never` value was an error value (#4476).
+// Plain TypeScript: Node prints the same.
+let acc = 0;
+function boom(): never {
+  acc++;
+  throw new Error("boom " + acc);
+}
+function show(w: string, e: unknown): void {
+  console.log(w, (e as Error).message, acc);
+}
+
+function numberAfter(): void {
+  try { console.log(boom(), acc); } catch (e) { show("number", e); }
+}
+function boolAfter(): void {
+  try { console.log("x", boom(), true, acc > 0); } catch (e) { show("bool", e); }
+}
+function integerAfter(): void {
+  try { console.log(boom(), acc as number, 7); } catch (e) { show("integer", e); }
+}
+function templateAfter(): void {
+  try { console.log(`${boom()} ${acc}`); } catch (e) { show("template", e); }
+}
+function formatted(): void {
+  try { console.log("%d %d", boom(), acc); } catch (e) { show("format", e); }
+  try { console.log("%d", boom()); } catch (e) { show("format one", e); }
+  try { console.log("%s %i %f", acc, boom(), acc); } catch (e) { show("format later", e); }
+}
+function converted(): void {
+  try { console.log(Number(boom())); } catch (e) { show("Number", e); }
+  try { const n = Number(boom()) + 1; console.log(n); } catch (e) { show("Number sum", e); }
+}
+function* lines(): Generator<number> {
+  yield 1;
+  console.log(boom(), acc, false);
+  yield 2;
+}
+function generator(): void {
+  try {
+    for (const v of lines()) console.log("yield", v);
+  } catch (e) {
+    show("generator", e);
+  }
+}
+function neverVariable(e: never): void {
+  console.log("never", e, acc, 1.5, true);
+}
+
+numberAfter();
+boolAfter();
+integerAfter();
+templateAfter();
+formatted();
+converted();
+generator();
+if (acc < 0) neverVariable(boom());
+console.log("end", acc);
