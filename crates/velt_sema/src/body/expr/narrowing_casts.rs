@@ -633,8 +633,17 @@ impl FnCx<'_, '_> {
         if from.len() != to.len() || from == to {
             return Err(h);
         }
-        // A tuple held in a variable or a field is one value: once its elements are checked
-        // (borrowed), the result is its view (tuple_view_cast.rs), not a copy.
+        // An existing tuple is one value, as in Node: the result is its view
+        // (tuple_view_cast.rs), not a copy. One held in a variable or a field has its elements
+        // checked first (borrowed); any other (an element, a call's result) is evaluated once,
+        // and the view's conversion checks its elements. Only a tuple literal is built anew.
+        let h = match !is_path(&h) && !matches!(h.kind, H::Tuple(_)) {
+            true => match self.tuple_assertion_view(h, target) {
+                Ok(v) => return Ok(v),
+                Err(h) => h,
+            },
+            false => h,
+        };
         let view = match is_path(&h) {
             true => self.tuple_assertion_view(h.clone(), target).ok(),
             false => None,
