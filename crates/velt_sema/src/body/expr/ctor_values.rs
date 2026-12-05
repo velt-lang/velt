@@ -597,7 +597,7 @@ impl FnCx<'_, '_> {
     ) -> hir::Expr {
         if self.cx.ty.is_bottom(v.ty) {
             self.check_args_loose(args);
-            return self.error_expr(span);
+            return self.bottom_operand(vec![], v, span);
         }
         let core = self.cx.ty.core(v.ty).unwrap_or(v.ty);
         if self.cx.ctor_sig(core).is_none() {
