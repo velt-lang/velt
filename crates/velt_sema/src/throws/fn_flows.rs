@@ -81,7 +81,12 @@ impl Ctx<'_> {
         }
         if let Some(have) = have {
             let site = self.target_site(to);
-            self.seed_fn_sites(to, have, site, Some(from));
+            // Stored into the site written for `to` (not one of the same shape, which a std
+            // parameter such as a sort's comparator matches without taking the errors).
+            let known = site.or_else(|| self.var_site(to)).is_some();
+            if self.seed_fn_sites(to, have, site, Some(from)) && known {
+                self.fn_sites.fn_value_seeded = Some(from);
+            }
         }
         Some(false)
     }

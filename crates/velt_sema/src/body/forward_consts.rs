@@ -489,7 +489,7 @@ impl FnCx<'_, '_> {
             };
             let ty = match &v.ty {
                 Some(t) => self.resolve(t),
-                None => self.forward_trial_ty(&stmts[i..f.decl], name, init),
+                None => self.forward_trial_ty((stmts, forward), (i, f.decl), name, init),
             };
             let kind = match v.kind {
                 ast::VarKind::Let => LocalKind::Let,
@@ -520,11 +520,16 @@ impl FnCx<'_, '_> {
     }
 
     /// The type of the initializer `init` of `name`, checked as a trial (rolled back) after the
-    /// statements `between` it and its first use, with `name` of the error type; computed once
-    /// per declaration (a trial inside another trial reuses it).
+    /// statements from its first use (`first`) to its declaration (`decl`) of the block `stmts`,
+    /// with `name` of the error type; computed once per declaration (a trial inside another
+    /// trial reuses it). The block's other variables used before their declaration (`forward`)
+    /// are declared in the trial where the block declares them, so a closure reading one with a
+    /// ready flag throws its `ReferenceError` here too, and the type says so: a closure calling
+    /// it then throws it as well (`const a = () => b(); const b = () => k; … const k = 1;`).
     fn forward_trial_ty(
         &mut self,
-        between: &[ast::Stmt],
+        (stmts, forward): (&[ast::Stmt], &[Forward]),
+        (first, decl): (usize, usize),
         name: &ast::Ident,
         init: &ast::Expr,
     ) -> TyId {
@@ -537,8 +542,14 @@ impl FnCx<'_, '_> {
         self.push_scope();
         self.declare_local(name, err, LocalKind::Const);
         let mut scratch = vec![];
-        for s in between {
-            self.stmt(s, &mut scratch);
+        for j in first..decl {
+            if j > first {
+                self.forward_declare(stmts, forward, j, &mut scratch);
+            }
+            self.stmt(&stmts[j], &mut scratch);
+        }
+        if decl > first {
+            self.forward_declare(stmts, forward, decl, &mut scratch);
         }
         let h = self.expr(init, None, Want::Move);
         let incomplete = self.incomplete_ty(h.ty, 0);
