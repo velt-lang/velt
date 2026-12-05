@@ -1,6 +1,7 @@
 //! The words of std's process statics (std/lang/hooks/process_statics.velt, velt_common
-//! `std_hooks/prebuilt.rs` "State") in a `velt dev` host: `velt` defines one per process static,
-//! under its symbol (`velt_process_<name>`), and exports it as it exports the runtime's symbols
+//! `std_hooks/prebuilt.rs` "State") in a `velt dev` host: `velt` defines one per process static
+//! a native program shares (`prebuilt::shares_static`; the WebAssembly executor's are ordinary
+//! static atomics natively), under its symbol (`velt_process_<name>`), and exports it as it exports the runtime's symbols
 //! (veltc `build.rs`). The JIT session takes them for the program's words (velt_codegen_cl
 //! `dev/mod.rs`, `static_atomic_words`), and std's hook library (`std_cache/prebuilt_jit.rs`)
 //! imports them from `velt`, so the program and every library a reload loads use one word per
@@ -50,11 +51,13 @@ mod tests {
     use velt_common::hook_sig::Sig;
     use velt_common::std_hooks::{prebuilt, HOOKS};
 
-    /// `velt` defines a word for every process static of std, and no other.
+    /// `velt` defines a word for every process static of std a native program shares under its
+    /// symbol, and no other: the ones only the executor's object on WebAssembly shares
+    /// (`prebuilt::shares_static`) are ordinary static atomics natively, and `velt dev` is native.
     #[test]
     fn the_host_defines_every_process_static() {
         let mut std: Vec<String> = (HOOKS.iter())
-            .filter(|h| matches!(h.sig, Sig::ProcessStatic))
+            .filter(|h| matches!(h.sig, Sig::ProcessStatic) && prebuilt::shares_static(h, false))
             .map(prebuilt::static_symbol)
             .collect();
         let mut host: Vec<String> = words().iter().map(|(s, _)| s.to_string()).collect();

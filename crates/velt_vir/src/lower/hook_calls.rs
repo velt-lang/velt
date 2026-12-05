@@ -459,8 +459,10 @@ impl<R> Call<R> {
             );
             argv.push(match how {
                 How::As(op) => {
+                    // At a dead position (after an argument that never returns) an operand is
+                    // `expr`'s placeholder and the call emits nothing (#4476).
                     debug_assert!(
-                        operand_fits(lw, &op, p.ty, &targs),
+                        lw.dead() || operand_fits(lw, &op, p.ty, &targs),
                         "ICE: an argument of `{}` is not of its parameter's type (the marker \
                          and the operand of a hook call disagree)",
                         lw.cx.fn_def(def).name

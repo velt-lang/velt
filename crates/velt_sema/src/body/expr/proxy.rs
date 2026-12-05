@@ -569,8 +569,11 @@ impl FnCx<'_, '_> {
             self.unknown_use_error(rhs.span);
             return Some(self.error_expr(span));
         }
-        if self.cx.ty.is_bottom(k.ty) || self.cx.ty.is_bottom(obj.ty) {
-            return Some(self.error_expr(span));
+        if self.cx.ty.is_bottom(k.ty) {
+            return Some(self.bottom_operand(vec![], k, span));
+        }
+        if self.cx.ty.is_bottom(obj.ty) {
+            return Some(self.bottom_operand(vec![k], obj, span));
         }
         crate::body::places::set_place_mode(&mut obj, hir::UseMode::Borrow);
         Some(self.any_has(obj, k, lhs.span, span))
@@ -594,8 +597,11 @@ impl FnCx<'_, '_> {
             None => self.expr(lhs, None, crate::body::Want::Borrow),
         };
         let obj = self.expr(rhs, None, crate::body::Want::Borrow);
-        if self.cx.ty.is_bottom(k.ty) || self.cx.ty.is_bottom(obj.ty) {
-            return Some(self.error_expr(span));
+        if self.cx.ty.is_bottom(k.ty) {
+            return Some(self.bottom_operand(vec![], k, span));
+        }
+        if self.cx.ty.is_bottom(obj.ty) {
+            return Some(self.bottom_operand(vec![k], obj, span));
         }
         let obj = match self.generic_as_any(obj) {
             Ok(boxed) => boxed,
