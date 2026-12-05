@@ -1,4 +1,5 @@
-//! Emitting calls to the runtime string builder (`velt_rt_strbuf_*`, rt_abi_async.md §12.1),
+//! Emitting calls to std's string builder (the `strbuf_*` and `str_push_*` hooks,
+//! std/lang/string/builder.velt, rt_abi_async.md §12.1),
 //! shared by `JSON.stringify`, the format glue behind `console.log`/`${x}` and template literals.
 //! A builder has the `VeltStr` layout, so a filled builder local *is* the owned result string.
 
@@ -22,8 +23,7 @@ impl FnLower<'_, '_> {
     pub(super) fn new_strbuf(&mut self, cap: u64) -> (vir::Local, Operand) {
         let buf = self.temp(Ty::Agg(STR_AGG));
         let bp = self.addr(Place::local(buf));
-        let args = vec![cint(cap as i128, Ty::U64), bp.clone()];
-        self.call_rt(Rt::StrbufNew, args, None);
+        self.strbuf_new_at(cint(cap as i128, Ty::U64), bp.clone());
         (buf, bp)
     }
 
@@ -31,43 +31,67 @@ impl FnLower<'_, '_> {
     pub(super) fn new_strbuf_sized(&mut self, cap: Operand) -> (vir::Local, Operand) {
         let buf = self.temp(Ty::Agg(STR_AGG));
         let bp = self.addr(Place::local(buf));
-        self.call_rt(Rt::StrbufNew, vec![cap, bp.clone()], None);
+        self.strbuf_new_at(cap, bp.clone());
         (buf, bp)
+    }
+
+    /// std's `strbufNew(cap)` into the builder at `bp`.
+    pub(super) fn strbuf_new_at(&mut self, cap: Operand, bp: Operand) {
+        hooks::strbuf_new(self, ty::U64::arg(cap)).emit_at(self, bp);
+    }
+
+    /// std's `strbufFinish(buf)`: the built string moved to the address `out`, the builder left
+    /// empty.
+    pub(super) fn strbuf_finish_at(&mut self, buf: Operand, out: Operand) {
+        hooks::strbuf_finish(self, ty::Str::arg(buf)).emit_at(self, out);
+    }
+
+    /// std's `strPushByte(buf, b)`.
+    fn push_byte_call(&mut self, buf: Operand, b: Operand) {
+        hooks::str_push_byte(self, ty::Str::arg(buf), ty::U8::arg(b)).emit(self);
+    }
+
+    /// std's `strPushText(buf, at, w1)`: `w1` the text's byte count, its units above.
+    pub(super) fn push_text_call(&mut self, buf: Operand, at: Operand, w1: Operand) {
+        let at = self.rvalue_temp(Ty::U64, Rvalue::Cast(at, Ty::U64));
+        hooks::str_push_text(self, ty::Str::arg(buf), ty::U64::arg(at), ty::U64::arg(w1))
+            .emit(self);
+    }
+
+    /// std's `strPushWords(buf, w0, w1, w2, n)`.
+    fn push_words_call(&mut self, buf: Operand, w: [Operand; 3], n: Operand) {
+        let [w0, w1, w2] = w.map(ty::U64::arg);
+        hooks::str_push_words(self, ty::Str::arg(buf), w0, w1, w2, ty::U64::arg(n)).emit(self);
     }
 
     /// Append static text to the builder at `buf` (one byte, or a static chunk).
     pub(super) fn push_text(&mut self, buf: &Operand, text: &str) {
         match text.as_bytes() {
             [] => {}
-            [b] => self.call_rt(
-                Rt::StrbufPushByte,
-                vec![buf.clone(), cint(*b as i128, Ty::U8)],
-                None,
-            ),
+            [b] => self.push_byte_call(buf.clone(), cint(*b as i128, Ty::U8)),
             bytes => {
                 let sid = self.cx.static_bytes(bytes.to_vec(), 1);
                 let p = Operand::Const(Const::Static(sid), Ty::Ptr);
                 // The length argument carries the unit count too (rt_abi_async.md §12.1).
                 let w1 = super::strings::str_w1(text);
-                let args = vec![buf.clone(), p, cint(w1 as i128, Ty::U64)];
-                self.call_rt(Rt::StrbufPushBytes, args, None);
+                self.push_text_call(buf.clone(), p, cint(w1 as i128, Ty::U64));
             }
         }
     }
 
     /// Append `n` ASCII bytes, which `write` stores at the pointer it is given, to the builder
-    /// at `buf`: the builder's fast path (`VeltStr::push_ascii`) inline, `slow_path` (the runtime
+    /// at `buf`: the builder's fast path (`VeltStr::push_ascii`) inline, `slow_path` (the hook
     /// call) when it fails. The fast path: a plain heap string (not inline, not a slice: bits 62
     /// and 63 of `w2` clear, `w2` its capacity) with room for the bytes; they go after the text
     /// and `w1` gains `n` bytes and `n` units (#1677).
     ///
     /// It does not check that the buffer has no other reference, as `push_ascii` does. For
-    /// `JSON.stringify`'s builder there is none: it is fresh (`velt_rt_strbuf_new`), and no code
+    /// `JSON.stringify`'s builder there is none: it is fresh (`strbufNew`), and no code
     /// but its glue (and the Velt writers it is handed to, which only append) sees it before
     /// `finish` makes it a string. A `StringBuilder`'s buffer may be shared (`toString()`), and
     /// writing after its text is still safe: every other holder of the buffer is a string whose
     /// length ends at or before the builder's, and appends in place only once it is the only
-    /// holder (the runtime checks the count), when the builder no longer has the buffer. So the
+    /// holder (the append checks the count), when the builder no longer has the buffer. So the
     /// bytes after the builder's text are the builder's.
     fn push_ascii_inline(
         &mut self,
@@ -171,7 +195,7 @@ impl FnLower<'_, '_> {
     /// (which says why the bytes after a builder's text are its own), with room for all 24
     /// bytes: the words are copied there whole and the length grows by `len`. Otherwise an
     /// inline builder that still fits gets the words OR'd in, and any other calls
-    /// `velt_rt_strbuf_push_words` with them by value.
+    /// `strPushWords` with them by value.
     pub(super) fn strbuf_push_ascii_words(&mut self, buf: Operand, w: [Operand; 3], n: Operand) {
         let words = self.temp(Ty::Agg(STR_AGG));
         for (i, v) in w.into_iter().enumerate() {
@@ -234,8 +258,7 @@ impl FnLower<'_, '_> {
         self.switch_to(call);
         // The words by value: no stack for them, so the call can be the caller's tail call.
         let word = |i: u32| Operand::Copy(proj(&Place::local(words), Proj::Field(i)));
-        let args = vec![buf, word(0), word(1), word(2), n];
-        self.call_rt(Rt::StrbufPushWords, args, None);
+        self.push_words_call(buf, [word(0), word(1), word(2)], n);
         self.goto(done);
         self.switch_to(done);
     }
@@ -246,7 +269,7 @@ impl FnLower<'_, '_> {
     /// of the builder itself and byte 23 raised by `len`: the store ends by byte 22, and the
     /// word's bytes past `len` are 0, as the builder's bytes past its text are. A plain heap
     /// builder with room for 8 more bytes gets the word stored after its text and its length
-    /// grown. Anything else calls `velt_rt_strbuf_push_words`. Short templates start inline
+    /// grown. Anything else calls `strPushWords`. Short templates start inline
     /// (`` `w${i}` ``, `` `user ${i}` ``), so their path is the first and needs no shifts.
     pub(super) fn strbuf_push_ascii_word(&mut self, buf: Operand, w: Operand, n: Operand) {
         let w = self.copy_to_temp(w, Ty::U64);
@@ -318,7 +341,7 @@ impl FnLower<'_, '_> {
         self.goto(done);
         self.switch_to(call);
         let zero = || cint(0, Ty::U64);
-        self.call_rt(Rt::StrbufPushWords, vec![buf, w, zero(), zero(), n], None);
+        self.push_words_call(buf, [w, zero(), zero()], n);
         self.goto(done);
         self.switch_to(done);
     }
@@ -432,12 +455,12 @@ impl FnLower<'_, '_> {
                     };
                     lw.assign(at, Rvalue::Use(byte));
                 },
-                |lw| lw.call_rt(Rt::StrbufPushByte, vec![slow_buf, b2], None),
+                |lw| lw.push_byte_call(slow_buf, b2),
             );
         } else {
             let sid = self.cx.static_bytes(bytes.to_vec(), 1);
             let p = Operand::Const(Const::Static(sid), Ty::Ptr);
-            let args = vec![buf.clone(), p.clone(), w1];
+            let (b3, p3) = (buf.clone(), p.clone());
             self.push_ascii_inline(
                 &buf,
                 n,
@@ -448,7 +471,7 @@ impl FnLower<'_, '_> {
                         size: n,
                     })
                 },
-                |lw| lw.call_rt(Rt::StrbufPushBytes, args, None),
+                |lw| lw.push_text_call(b3, p3, w1),
             );
         }
         Some(super::unit())
@@ -500,7 +523,7 @@ impl FnLower<'_, '_> {
     /// quotes, signs and points): the byte stored after the text of a plain heap builder with
     /// room, and its length raised by one byte and one unit, without a call
     /// ([`Self::push_ascii_inline`] says why the bytes after a builder's text are its own); any
-    /// other builder, and any other byte, calls the runtime. std passes this extern
+    /// other builder, and any other byte, calls `strPushByte`. std passes this extern
     /// only builders. `None`: not such a call.
     fn strbuf_push_byte_inline(
         &mut self,
@@ -522,9 +545,8 @@ impl FnLower<'_, '_> {
         if self.dead() {
             return Some(super::unit());
         }
-        let call = |lw: &mut Self, b: &Operand, byte: &Operand| {
-            lw.call_rt(Rt::StrbufPushByte, vec![b.clone(), byte.clone()], None)
-        };
+        let call =
+            |lw: &mut Self, b: &Operand, byte: &Operand| lw.push_byte_call(b.clone(), byte.clone());
         // Only a constant ASCII byte (the writers' punctuation): a byte known only at run time is
         // cold code (the start-up CPU check's names, the inspect hooks' digits), which the call
         // keeps small.
@@ -550,7 +572,7 @@ impl FnLower<'_, '_> {
 
     /// Append the string at address `s` to the builder at `buf`.
     pub(super) fn push_str(&mut self, buf: &Operand, s: Operand) {
-        self.call_rt(Rt::StrbufPushStr, vec![buf.clone(), s], None);
+        hooks::str_append(self, ty::Str::arg(buf.clone()), ty::Str::arg(s)).emit(self);
     }
 
     /// Append `Symbol(<description>)` for the symbol `s`, as `String(s)` and `console.log` write

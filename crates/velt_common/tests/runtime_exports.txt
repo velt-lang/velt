@@ -28,7 +28,6 @@ velt_rt velt_rt_strbuf_push_inspect_key
 velt_rt velt_rt_strbuf_push_inspect_str
 velt_rt velt_rt_strbuf_push_str
 velt_rt velt_rt_strbuf_push_u8s
-velt_rt velt_rt_strbuf_push_words
 velt_rt velt_rt_throw_loc
 velt_rt velt_rt_uncaught_report
 velt_rt velt_rt_view_get

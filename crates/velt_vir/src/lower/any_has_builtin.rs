@@ -7,7 +7,6 @@ use velt_sema::hir::{self, DefId, TyId, TyKind};
 
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::operand::proj;
-use super::rt::Rt;
 use super::{cint, FnLower};
 use crate::vir::{self, BinOp, BlockId, Operand, Place, Proj, Rvalue, Terminator, Ty, STR_AGG};
 
@@ -390,7 +389,7 @@ impl FnLower<'_, '_> {
         value(self, &bp);
         let text = self.temp(Ty::Agg(STR_AGG));
         let tp = self.addr(Place::local(text));
-        self.call_rt(Rt::StrbufFinish, vec![bp, tp.clone()], None);
+        self.strbuf_finish_at(bp, tp.clone());
         self.panic_call(tp);
         self.terminate(Terminator::Unreachable);
     }
@@ -482,6 +481,6 @@ impl FnLower<'_, '_> {
         let at = self.rvalue_temp(Ty::Ptr, at);
         let hi = self.u64_op(BinOp::Shl, units, cint(32, Ty::U64));
         let w1 = self.u64_op(BinOp::BitOr, hi, bytes);
-        self.call_rt(Rt::StrbufPushBytes, vec![bp.clone(), at, w1], None);
+        self.push_text_call(bp.clone(), at, w1);
     }
 }

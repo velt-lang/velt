@@ -39,6 +39,10 @@ pub const DELETED: &[&str] = &[
     // std/lang/string/append.velt).
     "velt_rt_str_append",
     "velt_rt_str_concat",
+    // #2196 track K S4 step 3: lowering's builder is std's (the `strbuf_*` and `str_push_*`
+    // hooks, std/lang/string/builder.velt): the words of short ASCII text. std's own builder calls
+    // move next.
+    "velt_rt_strbuf_push_words",
     // #2196: a string's `==` and its hash as a key (the `str_equals` and `str_hash` hooks,
     // std/lang/hooks/str_key.velt).
     "velt_rt_str_eq",

@@ -1,0 +1,135 @@
+// velt/lang/string (internal): the builder's appends of text that is not a string (#2196 track K,
+// S4 step 3): literal text lowering pushes from static data, up to 24 bytes of ASCII held in
+// words, one byte, and the bytes std code builds in a `u8[]`. Each records what it knows of the
+// text (its UTF-16 units, and no lone surrogates in ASCII or in text of a known count), so later
+// slices of the result count nothing; text known by its bytes alone is counted here. A string
+// piece is append.velt's `append`, as `s += t`.
+
+import {
+  addressLoad,
+  arrayReadAddress,
+  noInline,
+  strDataAddress,
+  strFromWords,
+} from "velt/lang/intrinsics";
+import type { Mut } from "velt/lang/intrinsics/modes";
+import { append, appendBytes } from "velt/lang/string/append";
+import { LONE_UNKNOWN } from "velt/lang/string/buffer_alloc";
+import { countLone } from "velt/lang/string/text_parts";
+import { INLINE } from "velt/lang/string/value_bits";
+
+/** UTF-16 code units of the `n` bytes of WTF-8 at `at`: one per lead byte, two for a 4-byte one. */
+export function countUnits(at: usize, n: usize): usize {
+  let units: usize = 0;
+  for (let i: usize = 0; i < n; i++) {
+    // SAFETY: byte `i` of the caller's `n`.
+    const b = unsafe { addressLoad<u8>(at + i) };
+    if ((b & 0xc0) != 0x80) {
+      units += 1;
+    }
+    if (b >= 0xf0) {
+      units += 1;
+    }
+  }
+  return units;
+}
+
+/**
+ * Appends the text at `at` to `buf`: canonical WTF-8 of `len & 0xffffffff` bytes; when `len`'s
+ * high half equals that, it is the unit count of ASCII text, which needs no scan, and any other
+ * high half has the text counted. Lowering's literal text (static data) and std's raw text.
+ */
+export function pushText(buf: Mut<string>, at: u64, len: u64): void {
+  const n = (len & 0xffffffff) as usize;
+  if ((len >> 32) as usize == n) {
+    appendBytes(buf, at as usize, n, n, 0);
+    return;
+  }
+  pushCounted(buf, at as usize, n);
+}
+
+/** Appends the `n` bytes at `at`, whose units and lone surrogates are counted here. */
+@noInline
+function pushCounted(buf: Mut<string>, at: usize, n: usize): void {
+  const units = countUnits(at, n);
+  appendBytes(buf, at, n, units, units == n ? 0 : countLone(at, n));
+}
+
+/** `w` with only its first `k` bytes (0 to 8) kept, the rest 0. */
+function firstBytes(w: u64, k: usize): u64 {
+  if (k >= 8) {
+    return w;
+  }
+  return w & ((1 << ((k * 8) as u64)) - 1);
+}
+
+/**
+ * Appends the first `n` (at most 24) bytes of the words `w0`, `w1`, `w2`, ASCII text with byte `i`
+ * in bits `8 * (i % 8)` of word `i / 8`: the slow path of lowering's `strbufPushAsciiWords`, whose
+ * words come by value, so the caller needs no stack for them. The text is an inline string of its
+ * own, which `append` writes with its inline and heap fast paths; 24 bytes go as 16 and 8.
+ */
+export function pushWords(buf: Mut<string>, w0: u64, w1: u64, w2: u64, n: u64): void {
+  const k = (n > 24 ? 24 : n) as usize;
+  if (k == 24) {
+    pushInline(buf, w0, w1, 0, 16);
+    pushInline(buf, w2, 0, 0, 8);
+    return;
+  }
+  if (k == 0) {
+    return;
+  }
+  pushInline(
+    buf,
+    firstBytes(w0, k),
+    k > 8 ? firstBytes(w1, k - 8) : 0,
+    k > 16 ? firstBytes(w2, k - 16) : 0,
+    k,
+  );
+}
+
+/** Appends the inline ASCII string of the `k` (1 to 23) bytes in `w0`, `w1`, `w2`, 0 past them. */
+function pushInline(buf: Mut<string>, w0: u64, w1: u64, w2: u64, k: usize): void {
+  // SAFETY: an inline value (no buffer): `k` bytes of ASCII, the rest 0, and its tag in byte 23.
+  const t = unsafe { strFromWords(w0, w1, w2 | INLINE | ((k as u64) << 56)) };
+  append(buf, t);
+}
+
+/**
+ * Appends one byte: ASCII punctuation in generated glue, or a byte of a UTF-8 sequence std code
+ * writes a byte at a time (a lead byte counts its units, a continuation none; `ED`, which may
+ * start a surrogate, leaves the lone count unknown).
+ */
+export function pushByte(buf: Mut<string>, b: u8): void {
+  if (b < 0x80) {
+    pushInline(buf, b as u64, 0, 0, 1);
+    return;
+  }
+  pushWideByte(buf, b);
+}
+
+/** `pushByte` of a byte that is not ASCII. */
+@noInline
+function pushWideByte(buf: Mut<string>, b: u8): void {
+  // SAFETY: an inline value holding the byte, read only for its address below.
+  const t = unsafe { strFromWords(b as u64, 0, INLINE | (1 << 56)) };
+  const units: usize = (b & 0xc0) == 0x80 ? 0 : b >= 0xf0 ? 2 : 1;
+  appendBytes(buf, strDataAddress(t), 1, units, b == 0xed ? LONE_UNKNOWN : 0);
+}
+
+/**
+ * Appends the first `len` bytes of `bytes`: canonical WTF-8 text std code built in a byte array
+ * (the JSON writer's escaped strings, number text). `units` is their UTF-16 length: `len` for
+ * ASCII, another count for text with no lone surrogates (the escaper knows it, so nothing is
+ * counted), and `u64::MAX` when unknown (counted here).
+ */
+export function pushU8s(buf: Mut<string>, bytes: u8[], len: u64, units: u64): void {
+  // SAFETY: the array's memory, only read before anything else touches the array.
+  const at = unsafe { arrayReadAddress(bytes) };
+  const n = len as usize;
+  if (units == 0xffffffffffffffff) {
+    pushCounted(buf, at, n);
+    return;
+  }
+  appendBytes(buf, at, n, units as usize, 0);
+}
