@@ -150,6 +150,7 @@ mod js_string;
 mod json;
 mod key_any;
 mod key_order;
+mod key_order_word;
 mod keys;
 mod kinds;
 mod layout;
@@ -387,8 +388,8 @@ struct Cx<'h> {
     prelude_error: Option<Option<hir::DefId>>,
     /// The prelude's `TypeError` class, once looked up (any_not_fn.rs).
     prelude_type_error: Option<Option<hir::DefId>>,
-    /// The prelude's top-level `await` mark and what it forwards to (async_fn/suspend.rs).
-    tla_marks: Option<[Option<hir::DefId>; 2]>,
+    /// The prelude's top-level `await` mark (async_fn/suspend.rs).
+    tla_mark: Option<Option<hir::DefId>>,
     static_map: FxHashMap<(Vec<u8>, u32), StaticId>,
     /// Each module constant table's stored elements (`table_read`): data and length, else `None`.
     tables: FxHashMap<hir::DefId, Option<(StaticId, usize)>>,
@@ -689,7 +690,7 @@ struct FnLower<'c, 'h> {
     /// read through a proxy (`call_def` takes it).
     super_call: bool,
     /// The location of the top-level `await` lowered last (velt_sema's `top_level_await.rs`
-    /// marks each with `topLevelAwaitAt(site)`): a suspension from here on tells the runtime it
+    /// marks each with `topLevelAwaitAt(site)`): a suspension from here on tells the executor it
     /// waits there (`velt_rt_tla_at`, async_fn/suspend.rs), only when it really suspends.
     tla_site: Option<velt_common::Span>,
     /// Building `Glue::Same`: objects inside the compared values compare by identity (same.rs).

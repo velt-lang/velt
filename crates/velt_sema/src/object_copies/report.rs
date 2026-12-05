@@ -122,6 +122,18 @@ pub(super) fn look_words(
 
 pub(super) fn with_notes(cx: &mut Ctx, d: Diagnostic, c: &Copy) -> Diagnostic {
     let (from, to) = (cx.display(c.from), cx.display(c.to));
+    let first = format!(
+        "TypeScript allows this and passes the same object; Velt's object types have fixed layouts, so the `{to}` made from a `{from}` value is a new object with the same field values"
+    );
+    // A callable object's call (`callables::CALL_FIELD`) can't be written in an object literal.
+    if c.fields
+        .iter()
+        .any(|f| crate::callables::is_hidden_field(f))
+    {
+        return d
+            .with_note(first)
+            .with_note(format!("declare the parameter or variable as `{from}`"));
+    }
     let src = c.source.as_deref().unwrap_or("x");
     // A symbol key as written: `[KEY]: x[KEY]`.
     let fields: Vec<String> = (c.fields.iter())
@@ -135,10 +147,7 @@ pub(super) fn with_notes(cx: &mut Ctx, d: Diagnostic, c: &Copy) -> Diagnostic {
         // An element of a converted array, or another value without a name.
         None => format!("`(x) => ({{ {} }})` with `.map`", fields.join(", ")),
     };
-    d.with_note(format!(
-        "TypeScript allows this and passes the same object; Velt's object types have fixed layouts, so the `{to}` made from a `{from}` value is a new object with the same field values"
-    ))
-    .with_note(format!(
+    d.with_note(first).with_note(format!(
         "build the new object explicitly, {fields} (a new object in TypeScript too), or declare the parameter or variable as `{from}`"
     ))
 }

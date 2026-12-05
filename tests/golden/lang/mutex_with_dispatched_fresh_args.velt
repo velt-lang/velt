@@ -1,0 +1,112 @@
+// `with` callbacks whose interface, generic or constructor calls start promises only with fresh
+// values, not the locked one, compile and run (#4363): a captured interface receiver given a
+// fresh object, also after copying a number from the value, a generic function doing the same,
+// and a constructor that only modifies the value or starts a promise with a fresh object. A
+// literal storing a parameter's function under `send` may hold only functions of `send`'s type:
+// `twoP`, of another, does not run through `snd.send(v)`.
+
+// An item can hold another, so a call could store one argument into another.
+class Item {
+  n: i64 = 0;
+  next: Item | null = null;
+}
+
+async function bump(o: Item): Promise<i64> {
+  await yieldNow();
+  o.n += 1;
+  return o.n;
+}
+
+function asyncCaller(o: Item) {
+  const p = bump(o);
+}
+
+interface Firer {
+  fire(o: Item): void;
+}
+class F implements Firer {
+  fire(o: Item) {
+    const p = bump(o);
+  }
+}
+class Quiet implements Firer {
+  fire(o: Item) {
+    o.n += 1;
+  }
+}
+
+function go<T extends Firer>(t: T) {
+  const w = new Item();
+  t.fire(w);
+}
+
+class Touch {
+  constructor(o: Item) {
+    o.n += 1;
+  }
+}
+
+class Starter {
+  constructor(f: Firer, o: Item) {
+    f.fire(o);
+  }
+}
+
+interface Sender {
+  send(o: Item): void;
+}
+
+class QuietSender implements Sender {
+  send(o: Item) {
+    o.n += 1;
+  }
+}
+
+function mkSender(c: (o: Item) => void): Sender {
+  return { send: c };
+}
+
+function quietFn(o: Item) {
+  o.n += 1;
+}
+
+function twoP(o: Item, k: i64) {
+  const p = bump(o);
+}
+
+async function main() {
+  const m = shared(new Mutex<Item>(new Item()));
+  const f: Firer = new F();
+  const q: Firer = new Quiet();
+  m.with((v) => {
+    const w = new Item();
+    f.fire(w);
+  });
+  m.with((v) => {
+    const w = new Item();
+    w.n = v.n;
+    f.fire(w);
+    w.n += 1;
+  });
+  m.with((v) => {
+    v.n += 1;
+    const w = new Item();
+    q.fire(w);
+  });
+  m.with((v) => {
+    v.n += 1;
+    go(f);
+  });
+  const z = mkSender(quietFn);
+  const t2 = twoP;
+  t2(new Item(), 1);
+  const snd: Sender = new QuietSender();
+  m.with((v) => snd.send(v));
+  m.with((v) => {
+    const t = new Touch(v);
+    const s = new Starter(f, new Item());
+  });
+  await yieldNow();
+  await yieldNow();
+  m.with((v) => console.log("n", v.n));
+}

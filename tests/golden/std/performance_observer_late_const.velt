@@ -1,0 +1,13 @@
+// A forward closure reading a later `const` used as a `PerformanceObserver` callback, whose
+// type allows no `ReferenceError`, compiles and runs as in Node once the `const` is set (#4408).
+function main(): void {
+  const f = (list: PerformanceObserverEntryList, o: PerformanceObserver): void => {
+    console.log("cb " + tag + " " + list.getEntries().length);
+    o.disconnect();
+  };
+  const obs = new PerformanceObserver(f);
+  obs.observe({ type: "mark" });
+  const tag = "T";
+  performance.mark("m1");
+}
+main();

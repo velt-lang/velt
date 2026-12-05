@@ -1,0 +1,16 @@
+// A closure calling a closure that reads a later `const`,
+// stored into a `Map` (`m.set("a", () => b())`) before the reader, run before the
+// `const` is set: the read stops the program with the `ReferenceError` (#4408), as before,
+// instead of reading the unset `const`.
+function main(): void {
+  const m = new Map<string, () => number>();
+  m.set("a", (): number => b());
+  const b = (): number => k.v;
+  const g = m.get("a");
+  if (g != null) {
+    console.log(g());
+  }
+  const k = { v: 1 };
+}
+
+main();

@@ -80,6 +80,9 @@ pub(super) enum Work {
     /// call it don't call through a pointer themselves (a release build's std cache keeps such
     /// callers in the program).
     ArrayOwnerDrop,
+    /// `(w: u64, i: u64) -> u64`: key order word `w` with field index `i` moved last
+    /// (key_order_word.rs).
+    KeyOrderMove,
     /// The exported `velt_main() -> i32` entry (entry.rs).
     Main,
     /// `(state: ptr, cx: ptr) -> u32`: the task root that runs a synchronous `main` which reaches

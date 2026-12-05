@@ -40,7 +40,7 @@
 // home's reactor. Only the thread polling a task changes its flags; the join slot is guarded by a
 // lock bit in its own word (`T_JOIN_STATE`), so a handle may be polled and dropped on any thread.
 
-import { inline, stdUsed } from "velt/lang/intrinsics";
+import { inline, noInline, noteStdUse } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
 
 /** Worker 0's block, which holds what is process-wide (0 until the executor starts). */
@@ -360,7 +360,12 @@ export const E_TURN_FLIP_RACED: usize = 1120;
  * (`landed`) or its last acknowledgement, plus 2 (0: none): sched_turn_transit.velt `taking`.
  */
 export const E_TURN_TOOK: usize = 1136;
-export const E_SIZE: usize = 1144;
+/**
+ * Whether a poll on this worker spawned a task on it since input was last taken (1; 0: none):
+ * the input taken next runs behind the second queue (sched_queue.velt `spawnsFirst`).
+ */
+export const E_SPAWNED: usize = 1144;
+export const E_SIZE: usize = 1152;
 /** The spawns of a lazy worker 0's poll that go on `E_PREST`, which the monitor may take. */
 export const PEND_STACKED: usize = 64;
 /** `E_LAZY`'s states. */
@@ -380,9 +385,15 @@ export const M_SPREAD: u32 = 4;
  * (A shared worker's poll leaves it there too while its queues are empty: sched_run.velt `again`.)
  */
 export const M_LAZY: u32 = 8;
-/** `E_DISPATCH`: wakes are input (a reactor turn, timers), or output (room to write). */
+/**
+ * `E_DISPATCH`: wakes are input (a reactor turn, timers), or output (room to write); `D_GRANT`, a
+ * timer's turn granted with handed rejections (sched_order.velt `wakeGranted`), is input
+ * (`D_INPUT` set) to every check but the queue a running task's poll end takes: Node runs timers in
+ * a phase of their own, not as I/O (sched_turn_fresh.velt `N_TIMED`).
+ */
 export const D_INPUT: u32 = 1;
 export const D_OUTPUT: u32 = 2;
+export const D_GRANT: u32 = 5;
 
 /** A task's fields. */
 export const T_REFS: usize = 8;
@@ -647,27 +658,23 @@ export function here(): usize {
 /**
  * Wakes waker `w` (`owned`: giving its reference) as input (`D_INPUT`), as a reactor turn's wakes
  * are: a blocking pool's result, found by a poll on this thread (std/sync/hand_off.velt), is an
- * I/O event, so the run it brings is a new turn's (sched_turn_work.velt `woken`), as in Node.
+ * I/O event, so the run it brings is a new turn's (sched_turn_work.velt `woken`), as in Node, and
+ * the poll's end queues the task whose promise it woke on the input, in every program
+ * (sched_turn_fresh.velt `wokenAgain`, #4453).
  */
-@inline("always")
+@noInline
 export function wakeAsInput(w: usize, owned: bool): void {
-  // Only the turn's work of handed rejections tells input apart; others wake as before.
-  if (!stdUsed("handedRejections")) {
-    if (owned) {
-      m.wakeOwned(w);
-    } else {
-      m.wakeByRef(w);
-    }
-    return;
-  }
-  wakeInputSlow(w, owned);
+  // A promise woken during its task's poll may be woken by input (sched_node_wake.velt).
+  noteStdUse("inputInPoll");
+  wakeAs(w, owned, D_INPUT);
 }
 
-function wakeInputSlow(w: usize, owned: bool): void {
+/** Wakes waker `w` (`owned`: giving its reference) with wakes from this thread `kind` (`D_*`). */
+export function wakeAs(w: usize, owned: bool, kind: u32): void {
   const e = here();
   const d = e !== 0 ? m.ld32(e + E_DISPATCH) : 0;
   if (e !== 0) {
-    m.st32(e + E_DISPATCH, D_INPUT);
+    m.st32(e + E_DISPATCH, kind);
   }
   if (owned) {
     m.wakeOwned(w);
