@@ -9,7 +9,6 @@ use super::transfer::NO_TRANSFER;
 use crate::lower::cells::CellCheck;
 use crate::lower::closure::closure_name;
 use crate::lower::operand::proj;
-use crate::lower::rt::Rt;
 use crate::lower::rw_calls::LockCall;
 use crate::lower::{cfunc, cint, Cx, FnLower, Work};
 use crate::vir::{BinOp, Function, Operand, Place, Proj, Rvalue, Terminator, Ty};
