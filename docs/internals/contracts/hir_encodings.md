@@ -1957,7 +1957,11 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   `dynamic_tuple_view`: a place, or a call whose callee returns a type parameter, each element
   type converting to the target's; a union with one tuple member takes it as that member) as
   `AnyTo(U, t as any)`, so a write through either name is seen through the other, as in Node. A
-  call's fresh result is rebuilt as before (a new tuple). In a program with tuple view types,
+  variable or field path of a tuple type asserted with `as` to a tuple type whose elements are
+  narrower or wider (`v as [St, string]` of a `v: [object, string]`, `body/expr/narrowing_casts.rs`
+  `tuple_assertion`) has its elements checked as the assertion checks them, then is the same
+  `AnyTo(U, v as any)`. A call's fresh result is rebuilt as before (a new tuple), and so is a
+  fresh tuple asserted. In a program with tuple view types,
   the tuple types such an `AnyTo` reads from, and every tuple type converted to `any`, are boxed
   too (VIR fact `tuple_view_sources`), so the `any` holds the tuple itself: a write through a
   view reaches a tuple original whichever way its `any` came, and so does `AnySetIndex` of an
