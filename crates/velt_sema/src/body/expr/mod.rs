@@ -234,6 +234,7 @@ mod record_props;
 mod record_view;
 mod record_view_cast;
 mod regex_args;
+mod regex_overrides;
 mod regexp_match_reads;
 mod rest_forms;
 mod rest_shapes;
@@ -307,9 +308,6 @@ impl FnCx<'_, '_> {
             Some(h) => h,
             None => self.expr(e, Some(exp), want),
         };
-        if self.in_place_misuse(e, &h, exp) {
-            return self.error_expr(e.span);
-        }
         self.coerce(h, exp)
     }
 
@@ -334,8 +332,6 @@ impl FnCx<'_, '_> {
         let h = self.seeded_trap_value(h);
         let temps = std::mem::replace(&mut self.call_temps, outer);
         let h = self.with_lets(temps, h);
-        // `Object.keys(r).sort()`: the temporary array it sorted (`in_place_chain`).
-        let h = self.in_place_value(e, h);
         // `s.add(x)`: the receiver it hands back, read as `want` says (`hand_back`).
         let h = self.hand_back_want(h, want);
         // An integer from the standard library is a number in user code (`numbers`).
@@ -393,7 +389,7 @@ impl FnCx<'_, '_> {
             A::This => self.this_expr(want, span),
             A::Super => {
                 self.cx.err(
-                    "`super` can only be used as `super(...)` in a constructor or `super.method(...)`",
+                    "`super` can only be used as `super(...)` in a constructor, `super.method(...)` or `super[Symbol.split](...)`",
                     span,
                 );
                 self.error_expr(span)

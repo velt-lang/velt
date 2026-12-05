@@ -1,0 +1,28 @@
+// A `new` in a `with` callback whose constructor stores the locked value into a box made outside
+// the callback stores a copy, as a call by name does (#4363): changing the box afterwards leaves
+// the locked value as it was.
+class Item {
+  n: i64 = 0;
+}
+
+class Box {
+  item: Item | null = null;
+}
+
+class Boxing {
+  constructor(o: Item, b: Box) {
+    b.item = o;
+  }
+}
+
+function main() {
+  const m = shared(new Mutex<Item>(new Item()));
+  const outer = new Box();
+  m.with((v) => {
+    const x = new Boxing(v, outer);
+  });
+  if (outer.item != null) {
+    outer.item.n = 42;
+  }
+  m.with((v) => console.log("n", v.n));
+}

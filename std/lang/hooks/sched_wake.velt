@@ -299,6 +299,7 @@ export function scheduleNew(w: usize, t: usize): void {
     // The only thread at the executor: no lock, its spawns counted (sched_tick.velt `interval`).
     q.pushRest(w, t, 0);
     tk.bump(w + tk.E_RLEN, 1);
+    m.st(w + tk.E_SPAWNED, 1);
     return;
   }
   const h = m.ld(t + tk.T_HOME);
@@ -323,6 +324,7 @@ export function scheduleNew(w: usize, t: usize): void {
         pendStacked(h, t);
       }
       tk.bump(h + tk.E_RLEN, 1);
+      m.st(h + tk.E_SPAWNED, 1);
       return;
     }
     if (mode !== 0) {
@@ -336,6 +338,8 @@ export function scheduleNew(w: usize, t: usize): void {
       // One worker's count of tasks spawned not yet run (sched_tick.velt `interval`).
       tk.bump(h + tk.E_RLEN, 1);
     }
+    // Input taken from now on comes after it (sched_queue.velt `spawnsFirst`).
+    m.st(h + tk.E_SPAWNED, 1);
     return;
   }
   toInbox(h, t);

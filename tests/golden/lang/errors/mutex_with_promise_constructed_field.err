@@ -1,0 +1,12 @@
+mutex_with_promise_constructed_field.velt:88:15
+mutex_with_promise_constructed_field.velt:91:15
+mutex_with_promise_constructed_field.velt:94:15
+mutex_with_promise_constructed_field.velt:97:15
+mutex_with_promise_constructed_field.velt:100:15
+mutex_with_promise_constructed_field.velt:104:5
+error: `Direct.constructor` starts a promise with the locked value, which would run after `with` releases the lock
+error: `ViaMethod.constructor` starts a promise with the locked value, which would run after `with` releases the lock
+error: `Beside.constructor` starts a promise with the locked value, which would run after `with` releases the lock
+error: `G.constructor` starts a promise with the locked value, which would run after `with` releases the lock
+error: `Sub.constructor` starts a promise with the locked value, which would run after `with` releases the lock
+error: `Twin.init` starts a promise with the locked value, which would run after `with` releases the lock

@@ -31,3 +31,28 @@ fn an_error_in_a_helper_callback_is_reported_without_the_helpers_module() {
     );
     assert!(r.contains("nope"), "{r}");
 }
+
+/// std's iterator helper modules checked with every std body (`velt check --std`), in a program
+/// whose own code makes `fn_value` (no function used as a value, or one): the exclusive check of
+/// std's bodies is the same either way (#4399).
+fn check_helpers_eagerly(fn_value: &str) -> String {
+    let l = common::programs::load_src(&format!(
+        "import \"velt/lang/map/iterator_helpers\";\n\
+         import \"velt/lang/map/iterator_helpers_throwing\";\n\
+         import \"velt/lang/map/iterator_slices\";\n\
+         function main() {{\n  {fn_value}\n}}\n"
+    ));
+    let opts = velt_sema::CheckOptions {
+        eager_std: true,
+        ..Default::default()
+    };
+    let (_, d) = velt_sema::check_with(&l.modules, l.root, opts);
+    let errors: Vec<_> = d.iter().filter(|d| d.is_error()).cloned().collect();
+    errors.iter().map(|d| d.render(&l.sm) + "\n").collect()
+}
+
+#[test]
+fn std_helpers_pass_the_exclusive_check_whatever_the_program_holds() {
+    assert_eq!(check_helpers_eagerly("console.log(1);"), "");
+    assert_eq!(check_helpers_eagerly("const f = (x: number) => x;"), "");
+}

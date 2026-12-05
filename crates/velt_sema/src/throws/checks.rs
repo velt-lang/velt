@@ -198,6 +198,14 @@ fn clause_violation(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>, clau
     if kind != FnKind::Closure && cx.any_call_report(span, m, allowed) {
         return;
     }
+    // A `ReferenceError` of a `const` read before its declaration: checked again with those
+    // reads stopping the program instead (`tdz_stops`).
+    if cx.is_reference_error(m) {
+        let decls = cx.fn_sites.tdz_thrown.clone();
+        if cx.seed_tdz_stops(&decls) {
+            return;
+        }
+    }
     let at = site_of(cx, d, m);
     let mn = cx.display(m);
     let f = cx.fn_info(d);

@@ -1,0 +1,2 @@
+fewer_param_copy_callable_eq.velt:8:35: error: a value of type `A` converts to `B` by copying its fields, and this program compares `B` values with `===` or `!==`: two copies of one object are not `===`
+  = note: declare the parameter or variable as `A`

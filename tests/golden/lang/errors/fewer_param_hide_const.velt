@@ -1,0 +1,56 @@
+// A `const` holding a function converted to a type listing fewer parameters (an optional one, a
+// rest parameter, a method value, a bound method), widened back (#3038): the `const` holds a
+// wrapper of the function, which a call through the wider type reaches with its argument.
+function h(x?: number): number {
+  return x ?? -1;
+}
+function hh(...xs: number[]): number {
+  return xs.length;
+}
+class C {
+  f(x?: number): number {
+    return x ?? -1;
+  }
+}
+const c = new C();
+
+const f1: () => number = h;
+const g1: (x: number) => number = f1;
+console.log(g1(5));
+
+const f2: () => number = (...xs: number[]) => xs.length;
+const g2: (x: number) => number = f2;
+console.log(g2(5));
+
+const f3: () => number = c.f;
+const g3: (x: number) => number = f3;
+console.log(g3(5));
+
+const f4: () => number = c.f.bind(c);
+const g4: (x: number) => number = f4;
+console.log(g4(5));
+
+const a5 = (x?: number): number => x ?? -1;
+const f5: () => number = a5;
+const g5: (x: number) => number = f5;
+console.log(g5(5));
+
+const k6: (x?: number) => number = (x?: number) => x ?? -1;
+const f6: () => number = k6;
+const g6: (x: number) => number = f6;
+console.log(g6(5));
+
+const f7: () => number = hh;
+const g7: (x: number) => number = f7;
+console.log(g7(5));
+
+const f8: () => number = h;
+console.log([5].map(f8).join());
+
+// The same in a closure's body.
+const inClosure = (): number => {
+  const f9: () => number = h;
+  const g9: (x: number) => number = f9;
+  return g9(5);
+};
+console.log(inClosure());
