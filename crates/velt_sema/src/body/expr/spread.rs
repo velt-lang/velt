@@ -322,6 +322,15 @@ impl FnCx<'_, '_> {
             Err(h) => h,
         };
         let Some((d, args)) = self.adt_of(h.ty) else {
+            // `{ ...boom() }`: evaluated where the spread is, and nothing after it runs
+            // (never_operand.rs).
+            if h.ty == self.cx.ty.never {
+                lets.push(hir::Stmt {
+                    span: h.span,
+                    kind: hir::StmtKind::Expr(h),
+                });
+                return vec![];
+            }
             if !self.cx.ty.is_bottom(h.ty) {
                 let tn = self.cx.display(h.ty);
                 self.cx.error(

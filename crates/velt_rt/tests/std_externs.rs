@@ -82,6 +82,8 @@ fn velt_class(ty: &str) -> String {
         // The address of a symbol record (rt_abi.md "Symbols").
         "symbol" => "ptr".to_string(),
         "" | "void" | "never" => "void".to_string(),
+        // A C pointer, null or not, is one scalar pointer.
+        t if t.starts_with("Ptr<") => "ptr".to_string(),
         _ => "agg".to_string(),
     }
 }
@@ -332,9 +334,10 @@ fn mismatches(defs: &BTreeMap<String, Vec<(Sig, PathBuf)>>, required: bool) -> V
 /// std/host/rt.velt (`#host-rt`'s default variant: a native program has no JS host,
 /// std/host/rt_native.velt), std/task/rt.velt (the workers of `#task-workers`' and
 /// `#net-tcp`'s default variants: native builds ask the executor in Velt,
-/// worker_index_sched.velt and std/net/tcp_sched.velt) and std/lang/hooks/out_rt.velt
+/// worker_index_sched.velt and std/net/tcp_sched.velt), std/lang/hooks/out_rt.velt
 /// (`#stdout-sys`' default variant: native builds write stdout and stderr from std,
-/// out_native.velt) (#2196).
+/// out_native.velt) and std/lang/hooks/thrown_at_wasm.velt (`#thrown-at`'s: native builds keep
+/// the last throw's location in std, thrown_at_native.velt) (#2196).
 const WASM_ONLY_BINDINGS: &[&str] = &[
     "std/fs/rt.velt",
     "std/fs/rt_sync.velt",
@@ -343,6 +346,7 @@ const WASM_ONLY_BINDINGS: &[&str] = &[
     "std/task/signal_rt.velt",
     "std/lang/hooks/out_rt.velt",
     "std/process/tty_wasm.velt",
+    "std/lang/hooks/thrown_at_wasm.velt",
 ];
 
 /// The externs std declares that only the executor in Velt serves on native targets (velt_common
