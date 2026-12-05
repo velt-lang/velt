@@ -249,7 +249,7 @@ impl Collector<'_, '_> {
 }
 
 /// The closure a module-level `const` is initialized with (`const poke = (o) => …`).
-fn global_closure(cx: &Ctx, g: crate::hir::DefId) -> Option<crate::hir::DefId> {
+pub(super) fn global_closure(cx: &Ctx, g: crate::hir::DefId) -> Option<crate::hir::DefId> {
     let crate::defs::DefInfo::Global(info) = &cx.info[g.0 as usize] else {
         return None;
     };

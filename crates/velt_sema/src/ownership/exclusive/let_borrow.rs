@@ -11,13 +11,17 @@
 use velt_common::{Diagnostic, Span};
 
 use crate::hir::{
-    Block, Callee, Expr, ExprKind as E, LocalDef, PatKind, Stmt, StmtKind as S, TyKind, UseMode,
+    Block, Callee, Def, DefId, Expr, ExprKind as E, LocalDef, PassMode, PatKind, Stmt,
+    StmtKind as S, TyKind, UseMode,
 };
 use crate::visit::{self, VisitMut};
 
+use super::intrinsic_code::{runs_program_code, Code};
 use super::iteration::contains;
+use super::stores::{primitive, Path, Stores};
 use super::this_alias;
-use super::uses::{Access, Collector, Place, Use};
+use super::uses::{Access, Collector, Place, Proj, Use};
+use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Check every by-reference `const` in function body `body` (nested blocks included).
 pub(super) fn check_body(
@@ -128,7 +132,52 @@ fn check_let(
     }
     let mut value = value;
     col.nested_stmts(rest, value.as_deref_mut(), &mut uses);
-    let changes = |u: &Use| u.access != Access::Shared && contains(&u.place, &place);
+    // The arguments that are places, read (`S(q)` gives `q` to a `q: T` it only reads), are
+    // uses too: the call may replace below them all the same.
+    let (arg_stores, reads, hook_reads) = call_arg_stores(col, rest, value.as_deref_mut());
+    uses.extend(reads);
+    // A change through another param that may be the same value as the place's root (`f(a, a)`
+    // of `f(w, q)`, with `const x = w.c; KK(q)`) changes the place too, unless the call replaces
+    // nothing on the way to it (`stores.rs`: `touch(q)` with `q.c.s = "b"`).
+    let group = |l| col.params.get(&l);
+    let beside = |u: &Use| {
+        let as_root = Place {
+            root: place.root,
+            proj: u.place.proj.clone(),
+        };
+        u.place.root != place.root
+            && group(u.place.root).is_some_and(|g| group(place.root) == Some(g))
+            && contains(&as_root, &place)
+            && arg_stores
+                .get(&u.span)
+                .is_none_or(|paths| replaces_on_the_way(paths, &as_root, &place))
+    };
+    // An argument the call only reads changes the place when the call may replace something on
+    // the way to it all the same: through a conversion or method its param's type does not
+    // name (`S<T>(q)` with `${q}` running a `toString` that replaces `q.c`), or as `stores.rs`
+    // records. A conversion, a print or a callee running code not known here (not given the
+    // value as `any`) may run only the hooks of the objects on the way from the argument to the
+    // place (`const wins = p.batchWindows; p.innerSlot(..)` keeps the reference: a `Pool` has
+    // none).
+    let read_replaced = |u: &Use| {
+        let Some(paths) = arg_stores.get(&u.span) else {
+            return false;
+        };
+        if hook_reads.contains(&u.span) && !hooks_on_the_way(col, init, u.place.proj.len()) {
+            return false;
+        }
+        let as_root = Place {
+            root: place.root,
+            proj: u.place.proj.clone(),
+        };
+        let same = u.place.root == place.root
+            || group(u.place.root).is_some_and(|g| group(place.root) == Some(g));
+        same && replaces_on_the_way(paths, &as_root, &place)
+    };
+    let changes = |u: &Use| match u.access {
+        Access::Shared => read_replaced(u),
+        _ => contains(&u.place, &place) || beside(u),
+    };
     let by_value = !uses.iter().any(changes);
     if let Some(u) = changed_by_function_value(col, rest, value, &place) {
         uses.push(u);
@@ -137,6 +186,185 @@ fn check_let(
     let name = &locals[l.0 as usize].name;
     let d = changed_while_borrowed(&hit.text, hit.access, hit.span, name, &text, at);
     Some((d, by_value))
+}
+
+/// May a conversion of one of the objects on the way from an argument `depth` steps below the
+/// root to the place `init` reads (the argument included, the place not) run a hook of the
+/// program (`runs_code::converts_with_hooks`)? True when a step is not seen (an alias).
+fn hooks_on_the_way(col: &Collector, init: &Expr, depth: usize) -> bool {
+    let mut e = init;
+    loop {
+        let base = match &e.kind {
+            E::Field { base, .. }
+            | E::Index { base, .. }
+            | E::UnwrapSome(base, _)
+            | E::UnwrapVariant { expr: base, .. }
+            | E::Downcast(base)
+            | E::Upcast(base) => base,
+            // The root: every object from it down was looked at.
+            _ => return col.place_of(e).is_none_or(|(p, _)| p.proj.len() > depth),
+        };
+        let Some((p, _)) = col.place_of(base) else {
+            return true;
+        };
+        if p.proj.len() < depth {
+            return false;
+        }
+        if super::runs_code::converts_with_hooks(col.cx, base.ty) {
+            return true;
+        }
+        e = base;
+    }
+}
+
+/// Does a call that may replace `paths` below its argument at `arg` replace a place on the way
+/// to `part` (or `part` itself)?
+fn replaces_on_the_way(paths: &[Path], arg: &Place, part: &Place) -> bool {
+    paths.iter().any(|s| {
+        let mut at = arg.clone();
+        at.proj.extend(s);
+        contains(&at, part)
+    })
+}
+
+/// For each argument of a call in `rest` and `value` whose callees are known (`stores.rs`),
+/// where it is: the paths the call may replace below it; and those arguments that are places,
+/// as reads.
+fn call_arg_stores(
+    col: &Collector,
+    rest: &mut [Stmt],
+    value: Option<&mut Expr>,
+) -> (FxHashMap<Span, Vec<Path>>, Vec<Use>, FxHashSet<Span>) {
+    /// The collector; where each argument is, with the paths the call may replace below it; the
+    /// read uses; and those of them that may only convert or print the value (through hooks).
+    struct Args<'c, 'a, 'm>(
+        &'c Collector<'a, 'm>,
+        FxHashMap<Span, Vec<Path>>,
+        Vec<Use>,
+        FxHashSet<Span>,
+    );
+    impl Args<'_, '_, '_> {
+        /// Argument `x` (unwrapped), which the call may replace `paths` below.
+        fn record(&mut self, x: &Expr, paths: Vec<Path>) {
+            if let Some((place, _)) = self.0.place_of(x) {
+                self.2.push(Use {
+                    place,
+                    access: Access::Shared,
+                    span: x.span,
+                    text: self.0.text(x),
+                    captured: false,
+                    capture: None,
+                    identity: false,
+                    inside: false,
+                });
+            }
+            self.1.insert(x.span, paths);
+        }
+    }
+    impl VisitMut for Args<'_, '_, '_> {
+        fn expr(&mut self, e: &mut Expr) {
+            let stores = self.0.stores;
+            // `new C(..)` calls `C`'s constructor (none: field initializers, which see no
+            // argument).
+            let (known, runs, args) = match &e.kind {
+                E::New { def, args, .. } => {
+                    let ctor = self.0.cx.adt(*def).and_then(|a| a.ctor);
+                    let known = ctor.and_then(|c| stores.of_fn(c)).map(<[Path]>::to_vec);
+                    (
+                        known,
+                        ctor.is_some_and(|c| Stores::runs_code_fn(self.0.cx, c)),
+                        args,
+                    )
+                }
+                E::Call { callee, args } => {
+                    let runs = match callee {
+                        Callee::Intrinsic(_) => false,
+                        _ => stores.runs_code(self.0.cx, callee, args),
+                    };
+                    (None, runs, args)
+                }
+                _ => return,
+            };
+            let known = match &e.kind {
+                E::New { .. } => known,
+                E::Call {
+                    callee: Callee::Intrinsic(i),
+                    ..
+                } => {
+                    // One that may run a method of the program on an argument may replace
+                    // anything below it: a conversion or print only through the hooks of the
+                    // objects on the way (`hooks_on_the_way`), a call of code it is given or an
+                    // operation on an `any` through anything (`intrinsic_code.rs`).
+                    for a in args {
+                        if super::stores::runs_methods(self.0.cx, *i, a) {
+                            let hooks = runs_program_code(*i) == Code::Hooks;
+                            if hooks && !matches!(self.0.cx.ty.kind(a.ty), TyKind::Dyn(..)) {
+                                self.3.insert(a.span);
+                            }
+                            self.record(a, vec![vec![]]);
+                        }
+                    }
+                    return;
+                }
+                E::Call { callee, .. } => stores.of_call(self.0.cx, callee, args),
+                _ => return,
+            };
+            // A function not known here that may run code not known where it is called
+            // (`runs_code.rs`: a conversion of a type parameter's value, `${q}` with `q: T`, in it
+            // or in anything it calls, generic or not) may convert what it is given, which may
+            // replace anything below it through the hooks on the way. Given a value as `any`,
+            // `unknown` or an interface, it may call any of its methods. One that runs no such
+            // code changes what it is given only where it takes it `BorrowMut`.
+            for a in args {
+                let mut x = a;
+                let mut at = vec![x.span];
+                let mut dyn_ = matches!(x.kind, E::ToDyn { .. });
+                // Through the conversions to the param's type: a supertype, `| null`, `any`, a
+                // union (`wrap(q)` with `wrap(q: A2 | B2)`).
+                loop {
+                    x = match &x.kind {
+                        E::Upcast(y) | E::WrapSome(y) | E::ToDyn { expr: y, .. } | E::Cast(y) => y,
+                        E::Variant { args, .. } if args.len() == 1 => &args[0],
+                        _ => break,
+                    };
+                    at.push(x.span);
+                    dyn_ |= matches!(x.kind, E::ToDyn { .. });
+                }
+                // A known callee that changes an argument takes it `BorrowMut`, a use of its
+                // own; only one that may run code not known here makes a read a use. The read use
+                // of a value given as `any`, `unknown` or an interface is defensive: such a value
+                // is moved or shared into it today, so no program reaches it.
+                let (paths, read) = match &known {
+                    Some(p) => (p.clone(), false),
+                    None if runs || dyn_ => (vec![vec![]], !primitive(self.0.cx, x.ty)),
+                    None => continue,
+                };
+                at.pop();
+                for s in at {
+                    self.1.insert(s, paths.clone());
+                }
+                match read {
+                    true => {
+                        if !dyn_ {
+                            self.3.insert(x.span);
+                        }
+                        self.record(x, paths)
+                    }
+                    false => {
+                        self.1.insert(x.span, paths);
+                    }
+                }
+            }
+        }
+    }
+    let mut v = Args(col, FxHashMap::default(), vec![], FxHashSet::default());
+    for s in rest {
+        visit::stmt(s, &mut v);
+    }
+    if let Some(e) = value {
+        visit::expr(e, &mut v);
+    }
+    (v.1, v.2, v.3)
 }
 
 /// The receiver of `init` when it is an `Atomic`'s `load` (bound by reference only for an
@@ -223,6 +451,7 @@ fn changed_by_function_value(
         place,
         equal: false,
         hit: None,
+        call_stores: None,
     };
     for s in rest {
         visit::stmt(s, &mut v);
@@ -281,6 +510,7 @@ pub(super) fn handed_to_function_value(
         place,
         equal,
         hit: None,
+        call_stores: None,
     };
     visit::block(body, &mut v);
     v.hit
@@ -291,6 +521,9 @@ struct ValueCalls<'c, 'a, 'm> {
     place: &'c Place,
     equal: bool,
     hit: Option<Use>,
+    /// What the call being looked at may replace below its arguments, when its callees are known
+    /// (`stores.rs`): a part of another param it replaces nothing on the way to stays put.
+    call_stores: Option<Vec<Path>>,
 }
 
 impl ValueCalls<'_, '_, '_> {
@@ -312,14 +545,60 @@ impl ValueCalls<'_, '_, '_> {
         let Some((p, _)) = self.col.place_of(x) else {
             return;
         };
-        let owner =
-            (self.equal || p.proj.len() < self.place.proj.len()) && contains(&p, self.place);
+        let col = self.col;
+        self.owner(p, a.span, || col.text(x));
+    }
+
+    /// The captures of closure `def`, written (`e`) or run (a held closure's call) at `span`,
+    /// that the closure may hand to a function value: `const h = () => KK(q); const x = w.c;
+    /// h();` runs `KK(q)`.
+    fn captures(&mut self, def: DefId, span: Span) {
+        let col = self.col;
+        let Some(Def::Fn(c)) = &col.cx.defs[def.0 as usize] else {
+            return;
+        };
+        let bits = col.value_params.of_args(def, c.params.len());
+        for (k, cap) in c.captures.iter().enumerate().take(64) {
+            let held = matches!(cap.mode, PassMode::BorrowMut | PassMode::Owned);
+            if held || bits >> k & 1 == 1 {
+                let outer = cap.outer;
+                let text = || col.locals[outer.0 as usize].name.clone();
+                self.owner(col.root(outer), span, text);
+            }
+        }
+    }
+
+    /// `p`, used at `span`, when it is what owns the place.
+    fn owner(&mut self, p: Place, span: Span, text: impl FnOnce() -> String) {
+        // Another param that may be the same value as the one the place is in (`f(a, a)` of
+        // `f(w, q)`, with `const x = w.c; KK(q)` or `const x = w.xs[0]; KX(q.xs)`) may own it
+        // too: its part is taken as the same part of the place's root.
+        let group = |l| self.col.params.get(&l);
+        let beside = p.root != self.place.root
+            && group(p.root).is_some_and(|g| group(self.place.root) == Some(g));
+        let at = match beside {
+            true => Place {
+                root: self.place.root,
+                proj: p.proj.clone(),
+            },
+            false => p.clone(),
+        };
+        let mut owner =
+            (self.equal || at.proj.len() < self.place.proj.len()) && contains(&at, self.place);
+        if let (true, Some(paths)) = (beside, &self.call_stores) {
+            // What the loop binds is an element of the place.
+            let mut part = self.place.clone();
+            if self.equal {
+                part.proj.push(Proj::Index);
+            }
+            owner &= replaces_on_the_way(paths, &at, &part);
+        }
         if owner && self.hit.is_none() {
             self.hit = Some(Use {
                 place: p,
                 access: Access::Unique,
-                span: a.span,
-                text: self.col.text(x),
+                span,
+                text: text(),
                 captured: false,
                 capture: None,
                 identity: false,
@@ -335,9 +614,20 @@ impl VisitMut for ValueCalls<'_, '_, '_> {
             let bits = self.col.value_params.of_new(*def, args.len());
             return self.arguments(args, bits);
         }
+        if let E::Closure(def) = e.kind {
+            return self.captures(def, e.span);
+        }
         let E::Call { callee, args } = &e.kind else {
             return;
         };
+        let stores = self.col.stores;
+        self.call_stores = match self.col.held_call(callee) {
+            Some(d) => stores.of_fn(d).map(<[Path]>::to_vec),
+            None => stores.of_call(self.col.cx, callee, args),
+        };
+        if let Some(def) = self.col.held_call(callee) {
+            self.captures(def, e.span);
+        }
         match callee {
             Callee::Indirect(_) => args.iter().for_each(|a| self.argument(a)),
             Callee::Def(d, _) => {
@@ -351,5 +641,6 @@ impl VisitMut for ValueCalls<'_, '_, '_> {
             }
             _ => {}
         }
+        self.call_stores = None;
     }
 }
