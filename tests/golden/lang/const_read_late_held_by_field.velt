@@ -1,7 +1,7 @@
 // A closure calling a closure that reads a later `const`,
 // stored into a field (`o.f = () => b()`) before the reader, run before the
-// `const` is set: the read stops the program with the `ReferenceError` (#4408), as before,
-// instead of reading the unset `const`.
+// `const` is set: the read throws the `ReferenceError` (#4408), uncaught here, which ends the
+// program as in Node (#4487), instead of reading the unset `const`.
 class Holder {
   f: () => number = () => 0;
 }
