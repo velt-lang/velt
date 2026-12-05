@@ -8,8 +8,9 @@
 // So a spawn on a worker's own queue marks the worker with the task (sched_task.velt `E_SPAWNED`,
 // one store), and input taken while the mark is set (the inbox's take, sched_queue.velt
 // `takeInbox`; a reactor turn that woke tasks, sched_tick.velt `ioTick`), or already queued when the
-// spawning poll ends (`polled`), starts a fair pass over the second queue up to the marked task:
-// the spawned tasks, and what was queued before them, run before that input. Older second-queue
+// spawning poll ends (`markPoll`, `joined`), starts a fair pass over the second queue up to the
+// marked task: the spawned tasks, and what was queued before them, run before that input. The
+// poll's end pays nothing for this unless the poll spawned with input queued. Older second-queue
 // tasks come first too, as Node's continuations queued before them would; tasks queued behind the
 // last spawn (a yield's, which Node runs after the timers and I/O) do not. A pass that is under way
 // already covers them. The mark goes when the marked task leaves the second queue (sched_queue.velt
@@ -41,12 +42,70 @@ export function spawnsFirst(e: usize): void {
 }
 
 /**
- * A poll on worker `e` (`mode`: its `E_MODE` at the poll's start) ends: when it spawned on the
- * worker (`E_SPAWNED`) and the worker is not a lazy worker 0, `spawnedInPoll`.
+ * Worker `e`'s queue (locked) holds input and a spawn of the poll running waits (a spawn with input
+ * queued, or input queued during a poll that spawned): the task polled is marked (`SPAWN_FIRST`),
+ * and its poll's end, which reads its flags anyway, takes the slow path there (sched_run.velt
+ * `runEnd` → `polledSpawned`). A poll that spawns nothing with input queued pays nothing.
  */
 @inline("always")
-export function polled(e: usize, mode: u32): void {
-  if (m.ld(e + t.E_SPAWNED) !== 0 && mode !== t.M_LAZY) {
+export function markPoll(e: usize): void {
+  const cur = m.ld(e + t.E_CURRENT);
+  if (cur !== 0) {
+    m.or32(cur + t.T_FLAGS, t.SPAWN_FIRST);
+  }
+}
+
+/**
+ * Task `k`, just spawned on this thread, was queued on its worker `e` (its queue locked when
+ * shared): the mark input waits for (`E_SPAWNED`); with input queued already, the poll's end
+ * starts the pass (`markPoll`). (A lazy worker 0's spawns are checked when they join: `joined`.)
+ */
+@inline("always")
+export function spawned(e: usize, k: usize): void {
+  m.st(e + t.E_SPAWNED, k);
+  if (m.ld(e + t.E_IHEAD) !== 0) {
+    markPoll(e);
+  }
+}
+
+/**
+ * Input was queued on worker `e` (locked) by the poll running (sched_queue.velt `pushNext`'s
+ * batch): when a spawn waits, the poll's end starts the spawns' pass (`markPoll`).
+ */
+@inline("always")
+export function inputInPoll(e: usize): void {
+  if (m.ld(e + t.E_SPAWNED) !== 0) {
+    markPoll(e);
+  }
+}
+
+/**
+ * The first poll of task `k` (`MARKED`) on worker `e` begins: it left the second queue, and input
+ * waits for it no more. Only this thread stores a task as the mark, and a take on another thread
+ * finds this one in no queue: the relaxed load and store race with nothing that changes it.
+ */
+@inline("always")
+export function started(e: usize, k: usize): void {
+  m.and32(k + t.T_FLAGS, ~t.MARKED);
+  if (m.loadRelaxed(e + t.E_SPAWNED) === k) {
+    m.storeRelaxed(e + t.E_SPAWNED, 0);
+  }
+}
+
+/** The poll of task `k` on worker `e`, marked by `markPoll`, ends: `spawnedInPoll`. */
+@noInline
+export function polledSpawned(e: usize, k: usize): void {
+  m.and32(k + t.T_FLAGS, ~t.SPAWN_FIRST);
+  spawnedInPoll(e);
+}
+
+/**
+ * Lazy worker 0 `e` joined what its last poll queued to its queues (sched_loop.velt `joinAll`, the
+ * path of every poll that spawned): when a spawn waits, `spawnedInPoll`.
+ */
+@inline("always")
+export function joined(e: usize): void {
+  if (m.ld(e + t.E_SPAWNED) !== 0) {
     spawnedInPoll(e);
   }
 }

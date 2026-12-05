@@ -2,6 +2,7 @@
 // reaches it (sched_yield_round.velt, #4459). Hand-made task and worker blocks stand in for the
 // polls and the worker; a nonzero `E_TIMERS` stands in for a sleep (it is never followed here).
 import { describe, expect, it } from "velt/test";
+import * as io from "velt/lang/hooks/sched_io";
 import * as m from "velt/lang/hooks/sched_mem";
 import * as pk from "velt/lang/hooks/sched_park";
 import * as t from "velt/lang/hooks/sched_task";
@@ -10,24 +11,33 @@ import * as yr from "velt/lang/hooks/sched_yield_round";
 /** Bytes of a hand-made task block: past every field these read or write. */
 const TASK: usize = 256;
 
+/** Bytes of a hand-made I/O block: past its due lists. */
+const IO_BLOCK: usize = 256;
+
 describe("a round of yields (#4459)", () => {
-  it("starts with the first task that yields while timers are set", () => {
+  it("starts with the first task that yields while the worker is armed", () => {
     const e = m.zeroed(t.E_SIZE);
     const a = m.zeroed(TASK);
     const b = m.zeroed(TASK);
     try {
+      // Not armed: no round.
       yr.yielded(e, a);
-      // No timer: no round (the program's Node timer order may be set by another test).
-      expect(m.ld(e + t.E_YROUND)).toBe(pk.timersAny(e) ? a : 0);
-      m.st(e + t.E_YROUND, 0);
-      m.st(e + t.E_TIMERS, 1);
+      expect(m.ld(e + t.E_YROUND)).toBe(0);
+      expect(yr.marked(e)).toBe(false);
+      m.st(e + t.E_YROUND, t.YROUND_ARMED);
+      expect(yr.marked(e)).toBe(false);
+      m.st(e + t.E_TICK, 9);
       yr.yielded(e, a);
       yr.yielded(e, b);
       expect(m.ld(e + t.E_YROUND)).toBe(a);
+      expect(yr.marked(e)).toBe(true);
+      // The countdown asks after each poll from now on; its count waits aside.
+      expect(m.ld(e + t.E_TICK)).toBe(1);
+      expect(m.ld(e + t.E_YTICK)).toBe(9);
       // Only a yield's end counts.
-      m.st(e + t.E_YROUND, 0);
+      m.st(e + t.E_YROUND, t.YROUND_ARMED);
       yr.endedIn(e, b, t.NOTIFIED);
-      expect(m.ld(e + t.E_YROUND)).toBe(0);
+      expect(m.ld(e + t.E_YROUND)).toBe(t.YROUND_ARMED);
       yr.endedIn(e, b, t.YIELDED);
       expect(m.ld(e + t.E_YROUND)).toBe(b);
     } finally {
@@ -35,6 +45,29 @@ describe("a round of yields (#4459)", () => {
       m.release(e, t.E_SIZE);
       m.release(a, TASK);
       m.release(b, TASK);
+    }
+  });
+
+  it("arms the worker at each look while timers are set", () => {
+    const e = m.zeroed(t.E_SIZE);
+    const a = m.zeroed(TASK);
+    try {
+      m.st(e + t.E_YROUND, a);
+      yr.looked(e);
+      // No sleep: armed only when the program's Node timer order is set (by another test).
+      expect(m.ld(e + t.E_YROUND)).toBe(pk.timersAny(e) ? t.YROUND_ARMED : 0);
+      m.st(e + t.E_TIMERS, 1);
+      m.st(e + t.E_YROUND, a);
+      yr.looked(e);
+      expect(m.ld(e + t.E_YROUND)).toBe(t.YROUND_ARMED);
+      // Timers made for another thread's worker leave it for that worker's next look.
+      m.st(e + t.E_YROUND, 0);
+      t.timersMade(e);
+      expect(m.ld(e + t.E_YROUND)).toBe(0);
+    } finally {
+      m.st(e + t.E_TIMERS, 0);
+      m.release(e, t.E_SIZE);
+      m.release(a, TASK);
     }
   });
 
@@ -46,17 +79,51 @@ describe("a round of yields (#4459)", () => {
       m.st(e + t.E_YROUND, a);
       // b first: the round's look waits.
       m.st(e + t.E_HEAD, b);
-      expect(yr.roundDue(e, 7)).toBe(7);
+      expect(yr.due(e)).toBe(false);
       m.st(e + t.E_HEAD, a);
-      expect(yr.roundDue(e, 7)).toBe(0);
+      expect(yr.due(e)).toBe(true);
       // A lone yielder runs again from `E_AGAIN`, the queue empty.
       m.st(e + t.E_HEAD, 0);
       m.st(e + t.E_AGAIN, a);
-      expect(yr.roundDue(e, 7)).toBe(0);
+      expect(yr.due(e)).toBe(true);
     } finally {
       m.release(e, t.E_SIZE);
       m.release(a, TASK);
       m.release(b, TASK);
     }
   });
+
+  it(
+    "asks after each poll while the round is not reached, and looks once its count runs out",
+    () => {
+      const e = m.zeroed(t.E_SIZE);
+      const iob = m.zeroed(IO_BLOCK);
+      const a = m.zeroed(TASK);
+      const b = m.zeroed(TASK);
+      try {
+        m.st(e + t.E_IO, iob);
+        m.st(e + t.E_HEAD, b);
+        m.st(e + t.E_YROUND, a);
+        m.st(e + t.E_YTICK, 2);
+        expect(yr.lookNow(e)).toBe(false);
+        expect(m.ld(e + t.E_TICK)).toBe(1);
+        expect(m.ld(e + t.E_YTICK)).toBe(1);
+        // The I/O interval ran out: the look comes, round or not.
+        expect(yr.lookNow(e)).toBe(true);
+        // A write due comes at once too (it set the countdown to 1, which it was already).
+        m.st(e + t.E_YTICK, 5);
+        m.st(iob + io.IO_DUE, 1);
+        expect(yr.lookNow(e)).toBe(true);
+        m.st(iob + io.IO_DUE, 0);
+        // The round reached.
+        m.st(e + t.E_HEAD, a);
+        expect(yr.lookNow(e)).toBe(true);
+      } finally {
+        m.release(e, t.E_SIZE);
+        m.release(iob, IO_BLOCK);
+        m.release(a, TASK);
+        m.release(b, TASK);
+      }
+    },
+  );
 });

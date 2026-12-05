@@ -5,6 +5,7 @@
 // tasks stay, except anchored ones an offer carries with their sleeps (`carry`,
 // sched_sleep_carry.velt).
 
+import { inline } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
 import * as q from "./sched_queue";
 import * as t from "./sched_task";
@@ -14,12 +15,16 @@ import * as tt from "./sched_turn_transit";
  * Takes up to `n` tasks from the front of a queue (`head` the offset of its head: input or
  * second), oldest first, as a chain through `T_NEXT`; those that may not move (pinned, anchored;
  * with `carry`, an offer's, only pinned ones and those anchored for good or with a sleep due) stay
- * where they were, in their order. The queue is locked.
+ * where they were, in their order. The queue is locked. The second queue's tasks taken leave the
+ * fair pass (`passLeft`).
  */
 function take(e: usize, head: usize, n: usize, into: usize, carry: bool): usize {
   const io = head === t.E_IHEAD;
   const tail = io ? t.E_ITAIL : t.E_TAIL;
   const len = io ? t.E_ILEN : t.E_RLEN;
+  // The fair pass's tasks: the first `pass` of the second queue.
+  const pass = io ? 0 : m.ld(e + t.E_FAIR_LEFT);
+  let inPass: usize = 0;
   let chain = into;
   let taken: usize = 0;
   // Those that stay, in their order: spliced back in front of the first task not looked at.
@@ -34,6 +39,9 @@ function take(e: usize, head: usize, n: usize, into: usize, carry: bool): usize 
       m.st(k + t.T_NEXT, chain);
       chain = k;
       taken++;
+      if (i < pass) {
+        inPass++;
+      }
     } else {
       if (keepFirst === 0) {
         keepFirst = k;
@@ -62,7 +70,22 @@ function take(e: usize, head: usize, n: usize, into: usize, carry: bool): usize 
     }
   }
   m.st(e + len, m.ld(e + len) - taken);
+  passLeft(e, pass, inPass);
   return chain;
+}
+
+/**
+ * `taken` of the first `pass` tasks of worker `e`'s second queue (its fair pass) left the queue:
+ * the pass covers the others, which the tasks that stay keep in front (a pinned task spawned
+ * before input still runs first: sched_spawn_first.velt). Counted by the tasks taken from within
+ * the pass, not by the share asked for: a take that skips the pass's pinned tasks and takes those
+ * behind them ended the pass before them.
+ */
+@inline("always")
+function passLeft(e: usize, pass: usize, taken: usize): void {
+  if (taken !== 0) {
+    m.st(e + t.E_FAIR_LEFT, pass - taken);
+  }
 }
 
 /**
@@ -78,7 +101,7 @@ export function takeHalfInput(e: usize): usize {
 /**
  * Takes the half that has waited longest from each queue (to offer to a helper), rounded down,
  * or rounded up (`up`: from a stalled worker, whose slot joins the input first); a chain newest
- * first. The second queue's share leaves the fair pass.
+ * first. The second queue's tasks taken leave the fair pass.
  */
 export function takeHalf(e: usize, up: bool, carry: bool): usize {
   // Before the take (sched_turn_transit.velt).
@@ -100,8 +123,6 @@ export function takeHalf(e: usize, up: bool, carry: bool): usize {
   const ni = m.ld(e + t.E_ILEN);
   const nr = m.ld(e + t.E_RLEN);
   const rest = up ? (nr + 1) / 2 : nr / 2;
-  const left = m.ld(e + t.E_FAIR_LEFT);
-  m.st(e + t.E_FAIR_LEFT, left > rest ? left - rest : 0);
   const chain = take(e, t.E_IHEAD, up ? (ni + 1) / 2 : ni / 2, 0, carry);
   return tt.away(token, take(e, t.E_HEAD, rest, chain, carry));
 }
@@ -128,6 +149,8 @@ export function freshBehind(e: usize): usize {
 export function takeFresh(e: usize, within: usize, max: usize): usize {
   // Before the take (sched_turn_transit.velt).
   const token = tt.taking(e);
+  const pass = m.ld(e + t.E_FAIR_LEFT);
+  let inPass: usize = 0;
   let chain: usize = 0;
   let taken: usize = 0;
   let prev: usize = 0;
@@ -149,14 +172,16 @@ export function takeFresh(e: usize, within: usize, max: usize): usize {
       m.st(k + t.T_NEXT, chain);
       chain = k;
       taken++;
+      if (i < pass) {
+        inPass++;
+      }
     } else {
       prev = k;
     }
     k = next;
     i++;
   }
-  const left = m.ld(e + t.E_FAIR_LEFT);
-  m.st(e + t.E_FAIR_LEFT, left > taken ? left - taken : 0);
+  passLeft(e, pass, inPass);
   return tt.away(token, chain);
 }
 
@@ -244,5 +269,7 @@ export function takeAll(e: usize): usize {
   }
   m.st(e + t.E_RLEN, 0);
   m.st(e + t.E_FAIR_LEFT, 0);
+  // No spawn left to wait for (sched_queue.velt `left`).
+  m.st(e + t.E_SPAWNED, 0);
   return tt.away(token, chain);
 }

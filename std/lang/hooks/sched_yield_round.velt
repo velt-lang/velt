@@ -5,18 +5,22 @@
 // timers into the input) came every `IO_INTERVAL` polls: a yield resumed before the timers due when
 // it yielded.
 //
-// So the first task that yields while timers are set marks the worker with itself
-// (sched_task.velt `E_YROUND`): it and the yields behind it are the next round. When the second
-// queue reaches it (it is at the head, or waits to run again at once: `E_AGAIN`), the look comes
-// right after that poll (`roundDue`, through sched_loop.velt `ioCountdown`, as for a
-// `writeLater`), and the timers' wakes, input, run before it. A round of several yielders gets one
-// look, after its last poll; a lone yielder one after each of its polls, as Node's loop turns once
-// per round. Every look clears the mark (sched_tick.velt `ioDue`): the timers due were looked at,
-// and a task that left the second queue another way (taken, queued on the input, done) holds it
-// for an I/O interval at most. Nothing changes while no timer is set; each poll's end reads one
-// word.
+// So while timers are set the worker is armed (sched_task.velt `E_YROUND` = `YROUND_ARMED`), and
+// the first task that yields then marks it with itself: it and the yields behind it are the next
+// round. When the second queue reaches it (it is at the head, or waits to run again at once:
+// `E_AGAIN`), the look comes right after that poll (`due`: while a round is marked, the I/O
+// countdown of sched_loop.velt `ioCountdown` stays at 1 and asks `lookNow` after each poll, its
+// count kept aside), and the timers' wakes, input, run before it. A round of several yielders
+// gets one look, after its last poll; a lone yielder one after each of its polls, as Node's loop
+// turns once per round. Every look arms the worker again while timers are set (`looked`, from
+// sched_tick.velt `ioDue`): the timers due were looked at, and a task that left the second queue
+// another way (taken, queued on the input, done) holds the mark for an I/O interval at most. The
+// first timer arms its worker at once (sched_task.velt `timersMade`); a worker whose thread made
+// none is armed by its next look. Nothing changes while no timer is set: a yield's end reads one
+// word, and the other polls nothing.
 
 import { inline } from "velt/lang/intrinsics";
+import * as io from "./sched_io";
 import * as m from "./sched_mem";
 import * as pk from "./sched_park";
 import * as t from "./sched_task";
@@ -24,29 +28,75 @@ import * as tw from "./sched_turn_work";
 
 /**
  * Task `k` on worker `e` yielded, and its poll ends (before it is queued again): it starts the
- * next round while timers are set and no round is marked.
+ * next round while the worker is armed (timers set, no round marked).
  */
 @inline("always")
 export function yielded(e: usize, k: usize): void {
-  if (m.ld(e + t.E_YROUND) === 0 && pk.timersAny(e)) {
-    m.st(e + t.E_YROUND, k);
-  }
-}
-
-/** The poll of task `k` on worker `e` ended in state `was`: when its root yielded, `yielded`. */
-@inline("always")
-export function endedIn(e: usize, k: usize, was: u32): void {
-  if ((was & ~tw.S_FRESH) === t.YIELDED) {
-    yielded(e, k);
+  if (m.ld(e + t.E_YROUND) === t.YROUND_ARMED) {
+    mark(e, k);
   }
 }
 
 /**
- * The I/O countdown `n` after a poll on worker `e` with a round marked: 0, the look now, when the
- * second queue reached the round's first task, which then runs after the timers due.
+ * The poll of task `k` on worker `e` ended in state `was`: when its root yielded, `yielded`. The
+ * worker's word first: with no timer set, one load.
  */
 @inline("always")
-export function roundDue(e: usize, n: usize): usize {
+export function endedIn(e: usize, k: usize, was: u32): void {
+  if (m.ld(e + t.E_YROUND) === t.YROUND_ARMED && (was & ~tw.S_FRESH) === t.YIELDED) {
+    mark(e, k);
+  }
+}
+
+/**
+ * Task `k` starts the next round on worker `e`: the I/O countdown (`E_TICK`) is 1 from now on, so
+ * each poll's end asks `lookNow`, and its count waits in `E_YTICK`. A poll pays nothing for the
+ * rounds while none is marked.
+ */
+@inline("always")
+function mark(e: usize, k: usize): void {
+  m.st(e + t.E_YROUND, k);
+  m.st(e + t.E_YTICK, m.ld(e + t.E_TICK));
+  m.st(e + t.E_TICK, 1);
+}
+
+/** Is a round marked on worker `e`? */
+@inline("always")
+export function marked(e: usize): bool {
+  return m.ld(e + t.E_YROUND) > t.YROUND_ARMED;
+}
+
+/**
+ * After a poll on worker `e` with a round marked: has the second queue reached the round's first
+ * task? Then the look comes now (sched_tick.velt `ioDue`), and it runs after the timers due.
+ */
+@inline("always")
+export function due(e: usize): bool {
   const r = m.ld(e + t.E_YROUND);
-  return m.loadRelaxed(e + t.E_HEAD) === r || m.ld(e + t.E_AGAIN) === r ? 0 : n;
+  return m.loadRelaxed(e + t.E_HEAD) === r || m.ld(e + t.E_AGAIN) === r;
+}
+
+/**
+ * The I/O countdown of worker `e` reached 0 with a round marked (sched_loop.velt `ioCountdown`):
+ * whether the look comes now. It does when the second queue reached the round (`due`), when a
+ * write is due (sched_io.velt `due` sets the countdown to 1, which it is already) or when the
+ * polls kept in `E_YTICK` ran out; else the countdown asks again after the next poll.
+ */
+export function lookNow(e: usize): bool {
+  if (due(e) || io.anyDue(m.ld(e + t.E_IO))) {
+    return true;
+  }
+  const n = m.ld(e + t.E_YTICK) - 1;
+  if (n === 0) {
+    return true;
+  }
+  m.st(e + t.E_YTICK, n);
+  m.st(e + t.E_TICK, 1);
+  return false;
+}
+
+/** Worker `e` looks at its timers now: the next yield starts the next round while any are set. */
+@inline("always")
+export function looked(e: usize): void {
+  m.st(e + t.E_YROUND, pk.timersAny(e) ? t.YROUND_ARMED : 0);
 }

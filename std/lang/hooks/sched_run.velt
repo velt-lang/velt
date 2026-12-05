@@ -83,8 +83,13 @@ export function run(e: usize, k: usize, mode: u32): void {
   }
   // One test on the straight path: the root polled, nothing else (a task whose root catches
   // panics, sched_node_catch.velt `T_CATCHES`, that made stored yields, or whose root's turn was
-  // placed in the last poll, `ROOT_ALONE`, polls it in `runOther`).
-  if ((fl & (t.LOCALS | t.ROOT_DONE | t.TOUCHED | nc.T_CATCHES | t.FRESH | t.ROOT_ALONE)) === 0) {
+  // placed in the last poll, `ROOT_ALONE`, polls it in `runOther`). The first poll of a spawn
+  // input waits for (`MARKED`) drops the mark first.
+  const off = t.LOCALS | t.ROOT_DONE | t.TOUCHED | nc.T_CATCHES | t.FRESH | t.ROOT_ALONE;
+  if ((fl & (off | t.MARKED)) === 0) {
+    pollRunning(e, k);
+  } else if ((fl & off) === 0) {
+    sf.started(e, k);
     pollRunning(e, k);
   } else if (
     stdUsed("yields") &&
@@ -121,7 +126,6 @@ function ended(e: usize, k: usize, mode: u32, yields: bool): void {
     jn.polledFlags(e, k, mode);
   }
   m.st(e + t.E_CURRENT, 0);
-  sf.polled(e, mode);
   // A lazy worker 0's look after the poll (sched_loop.velt `alone`) reads `E_MODE` after this, and
   // the monitor stores `E_MODE`, then reads `E_CURRENT` (sched_monitor_lazy.velt `lazyDuties`):
   // each side must see the other's write. Every path from here to the look passes a
@@ -129,12 +133,12 @@ function ended(e: usize, k: usize, mode: u32, yields: bool): void {
   // `runEnd` and `finish`, a wake's state CAS), the fence that pair needs; a release store would
   // not do (a store then a load may pass each other on x86-64 and arm64).
   const end = m.ld32(k + t.T_FLAGS);
-  if (yields && (end & (t.YIELDS | t.HOLDS | t.TOUCHED)) === t.YIELDS) {
+  if (yields && (end & (t.YIELDS | t.HOLDS | t.TOUCHED | t.SPAWN_FIRST)) === t.YIELDS) {
     // A later turn (sched_turn_work.velt).
     tf.yields(k);
     yr.yielded(e, k);
     ri.requeue(e, k, mode);
-  } else if ((end & (t.LOCALS | t.ROOT_DONE | t.HOLDS | t.TOUCHED)) !== 0) {
+  } else if ((end & (t.LOCALS | t.ROOT_DONE | t.HOLDS | t.TOUCHED | t.SPAWN_FIRST)) !== 0) {
     runEnd(e, k, mode);
   } else {
     const was = m.cas32(k + t.T_STATE, t.RUNNING, t.IDLE);
@@ -165,6 +169,10 @@ function ended(e: usize, k: usize, mode: u32, yields: bool): void {
  */
 @noInline
 function runOther(e: usize, k: usize, fl: u32): void {
+  if ((fl & t.MARKED) !== 0) {
+    // Input waits for it no more (sched_spawn_first.velt).
+    sf.started(e, k);
+  }
   // The stamp + 1 of the root's turn this poll has with no record (0: none).
   let rootTurn: usize = 0;
   if (stdUsed("yields")) {
@@ -304,10 +312,15 @@ function leftLocals(k: usize): void {
 
 /**
  * The end of a poll of task `k`, which drives promises, whose root is done, which took a Node
- * timer's turn (the loop moves on now: sched_order.velt), or which holds the module lock.
+ * timer's turn (the loop moves on now: sched_order.velt), which holds the module lock, or which
+ * spawned with input queued (`SPAWN_FIRST`).
  */
 @noInline
 function runEnd(e: usize, k: usize, mode: u32): void {
+  if (t.has(k, t.SPAWN_FIRST)) {
+    // It spawned with input queued (sched_spawn_first.velt `markPoll`).
+    sf.polledSpawned(e, k);
+  }
   if (t.has(k, t.TOUCHED)) {
     mod.leave();
   }

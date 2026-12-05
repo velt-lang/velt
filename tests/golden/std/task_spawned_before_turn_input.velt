@@ -6,7 +6,8 @@
 // (issue #4459): two sleeps are due in one turn, and the first one's continuation spawns `x`. Node
 // starts `x` in that continuation, before the second timer's callback: `a x b`. Here both wakes
 // are on the input when `a` runs, and the end of its poll starts the spawned task ahead of `b`.
-// All tasks stay on worker 0, where `main` runs (as in task_spawned_before_timer_input.velt).
+// All tasks stay on worker 0, the spinning one too: a task not pinned may move to another worker
+// at an `await` (as in task_spawned_before_timer_input.velt).
 // Node twin: task_spawned_before_turn_input.mjs.
 function spin(ms: number): void {
   const end = performance.now() + ms;
@@ -33,7 +34,7 @@ async function b(i: number): Promise<void> {
   order.push(`b${i}`);
 }
 
-async function main(): Promise<void> {
+async function phases(): Promise<void> {
   let first = 0;
   const rounds = 60;
   for (let i = 0; i < rounds; i++) {
@@ -53,4 +54,9 @@ async function main(): Promise<void> {
     }
   }
   console.log(`spawned first in ${first} of ${rounds}`);
+}
+
+/** The rounds, pinned to worker 0 with the tasks they spawn (module docs). */
+async function main(): Promise<void> {
+  await spawn(phases(), { worker: 0 });
 }

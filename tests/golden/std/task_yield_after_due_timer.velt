@@ -4,7 +4,10 @@
 // `yieldNow()` resumes after the timers due when it yields, as Node's `setImmediate` runs after the
 // timers phase (issue #4459): each round spawns `started`, spins 8 ms past `timed`'s 3 ms sleep,
 // then yields. Node runs `started`, then the timer's continuation, then the yielder: `s t m`. The
-// spawned task still starts first, before the timer's wake. All tasks stay on worker 0.
+// spawned task still starts first, before the timer's wake. All tasks stay on worker 0, the
+// yielder too: a task not pinned may move to another worker at an `await` (a helper takes it
+// while worker 0 spins), and its yields then run in that worker's rounds, not after worker 0's
+// timers.
 // Node twin: task_yield_after_due_timer.mjs.
 function spin(ms: number): void {
   const end = performance.now() + ms;
@@ -52,7 +55,7 @@ async function inTask(rounds: number): Promise<number> {
   return n;
 }
 
-async function main(): Promise<void> {
+async function phases(): Promise<void> {
   let inOrder = 0;
   const rounds = 60;
   for (let i = 0; i < rounds; i++) {
@@ -134,4 +137,9 @@ async function main(): Promise<void> {
   // The yielder a spawned task, `main` waiting for it: its rounds too run after the timers.
   const w = await spawn(inTask(rounds), { worker: 0 });
   console.log(`in a spawned task: timer before the yield in ${w} of ${rounds}`);
+}
+
+/** The phases, pinned to worker 0 (module docs). */
+async function main(): Promise<void> {
+  await spawn(phases(), { worker: 0 });
 }

@@ -1,6 +1,6 @@
 // velt/lang/hooks (tests): input waits for the second queue up to the last spawned task
-// (sched_spawn_first.velt `spawnsFirst`, `polled`; sched_queue.velt `left`, #4459). Hand-made task
-// and worker blocks stand in for the polls and the worker.
+// (sched_spawn_first.velt `spawnsFirst`, `markPoll`, `joined`; sched_queue.velt `left`, #4459).
+// Hand-made task and worker blocks stand in for the polls and the worker.
 import { describe, expect, it } from "velt/test";
 import * as m from "velt/lang/hooks/sched_mem";
 import * as q from "velt/lang/hooks/sched_queue";
@@ -98,16 +98,30 @@ describe("input after a spawn (#4459)", () => {
     }
   });
 
-  it("forgets the spawn once its task leaves the second queue, and only then", () => {
+  it("forgets the spawn at its first poll or when a take moves it, and only then", () => {
     const ks = tasks(2);
     const e = worker([ks[0], ks[1]], 0);
     try {
+      m.st32(ks[1] + t.T_FLAGS, t.MARKED);
       m.st(e + t.E_SPAWNED, ks[1]);
       q.lock(e, t.M_SHARED);
       expect(q.popRest(e, t.M_SHARED)).toBe(ks[0]);
+      q.unlock(e, t.M_SHARED);
+      sf.started(e, ks[0]);
       expect(m.ld(e + t.E_SPAWNED)).toBe(ks[1]);
+      // A pop alone keeps it: the poll that starts the task drops it.
+      q.lock(e, t.M_SHARED);
       expect(q.popRest(e, t.M_SHARED)).toBe(ks[1]);
       q.unlock(e, t.M_SHARED);
+      expect(m.ld(e + t.E_SPAWNED)).toBe(ks[1]);
+      sf.started(e, ks[1]);
+      expect(m.ld(e + t.E_SPAWNED)).toBe(0);
+      expect(t.has(ks[1], t.MARKED)).toBe(false);
+      // A take of another task keeps it; a take of the task drops it.
+      m.st(e + t.E_SPAWNED, ks[0]);
+      q.left(e, ks[1]);
+      expect(m.ld(e + t.E_SPAWNED)).toBe(ks[0]);
+      q.left(e, ks[0]);
       expect(m.ld(e + t.E_SPAWNED)).toBe(0);
     } finally {
       free(e, ks);
@@ -130,32 +144,53 @@ describe("input after a spawn (#4459)", () => {
     }
   });
 
-  it("runs the spawns before input already queued when the spawning poll ends", () => {
-    const ks = tasks(3);
+  it("marks the poll that spawned with input queued; its end runs the spawns first", () => {
+    const ks = tasks(4);
+    // a, the spawned b; x is input; p is the task polled.
     const e = worker([ks[0], ks[1]], ks[2]);
     try {
-      m.st(e + t.E_SPAWNED, ks[0]);
-      sf.polled(e, t.M_SHARED);
-      expect(m.ld(e + t.E_FAIR_LEFT)).toBe(1);
+      m.st(e + t.E_CURRENT, ks[3]);
+      m.st(e + t.E_SPAWNED, ks[1]);
+      sf.markPoll(e);
+      expect(t.has(ks[3], t.SPAWN_FIRST)).toBe(true);
+      sf.polledSpawned(e, ks[3]);
+      expect(t.has(ks[3], t.SPAWN_FIRST)).toBe(false);
+      expect(m.ld(e + t.E_FAIR_LEFT)).toBe(2);
       expect(m.ld(e + t.E_SPAWNED)).toBe(0);
     } finally {
       free(e, ks);
     }
   });
 
-  it("leaves the mark for the input to come when none is queued, and on a lazy worker 0", () => {
-    const ks = tasks(3);
-    const e = worker([ks[0]], 0);
-    const lazy = worker([ks[1]], ks[2]);
+  it("marks nothing between polls", () => {
+    const ks = tasks(2);
+    const e = worker([ks[0]], ks[1]);
     try {
       m.st(e + t.E_SPAWNED, ks[0]);
-      sf.polled(e, t.M_SHARED);
-      expect(m.ld(e + t.E_SPAWNED)).toBe(ks[0]);
+      sf.markPoll(e);
+      expect(t.has(ks[0], t.SPAWN_FIRST)).toBe(false);
+      expect(t.has(ks[1], t.SPAWN_FIRST)).toBe(false);
+    } finally {
+      free(e, ks);
+    }
+  });
+
+  it("runs a lazy worker 0's joined spawns before input queued, and keeps the mark without", () => {
+    const ks = tasks(3);
+    const lazy = worker([ks[0]], ks[1]);
+    const e = worker([ks[2]], 0);
+    try {
+      sf.joined(lazy);
+      expect(m.ld(lazy + t.E_FAIR_LEFT)).toBe(0);
+      m.st(lazy + t.E_SPAWNED, ks[0]);
+      sf.joined(lazy);
+      expect(m.ld(lazy + t.E_FAIR_LEFT)).toBe(1);
+      expect(m.ld(lazy + t.E_SPAWNED)).toBe(0);
+      // No input: the mark stays for the input to come.
+      m.st(e + t.E_SPAWNED, ks[2]);
+      sf.joined(e);
+      expect(m.ld(e + t.E_SPAWNED)).toBe(ks[2]);
       expect(m.ld(e + t.E_FAIR_LEFT)).toBe(0);
-      // A lazy worker 0's spawns join its queue at the look after the poll, which calls it then.
-      m.st(lazy + t.E_SPAWNED, ks[1]);
-      sf.polled(lazy, t.M_LAZY);
-      expect(m.ld(lazy + t.E_SPAWNED)).toBe(ks[1]);
     } finally {
       m.release(lazy, t.E_SIZE);
       free(e, ks);

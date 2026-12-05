@@ -124,6 +124,7 @@ export function pushNext(e: usize, k: usize, mode: u32): void {
     m.or32(k + t.T_FLAGS, t.BATCHED);
     lock(e, mode);
     pushIo(e, k);
+    sf.inputInPoll(e);
     unlock(e, mode);
     return;
   }
@@ -133,6 +134,7 @@ export function pushNext(e: usize, k: usize, mode: u32): void {
     // answered with others reaches its owner after theirs, so the owner takes them in one turn).
     lock(e, mode);
     pushIo(e, k);
+    sf.inputInPoll(e);
     unlock(e, mode);
     return;
   }
@@ -193,14 +195,14 @@ export function popRest(e: usize, mode: u32): usize {
     if (mode !== 0) {
       m.st(e + t.E_RLEN, m.ld(e + t.E_RLEN) - 1);
     }
-    left(e, k);
   }
   return k;
 }
 
 /**
- * Task `k` left worker `e`'s second queue (to run, or taken by another worker; the queue locked):
- * when it is the last task spawned, input taken later waits for no spawn (sched_spawn_first.velt).
+ * Task `k` left worker `e`'s second queue, taken by another worker or to run out of turn (the
+ * queue locked): when it is the last task spawned, input taken later waits for no spawn
+ * (sched_spawn_first.velt). A task popped to run drops the mark at its first poll (`started`).
  */
 @inline("always")
 export function left(e: usize, k: usize): void {

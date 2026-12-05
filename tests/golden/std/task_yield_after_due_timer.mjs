@@ -49,7 +49,7 @@ async function inTask(rounds) {
   return n;
 }
 
-async function main() {
+async function phases() {
   let inOrder = 0;
   const rounds = 60;
   for (let i = 0; i < rounds; i++) {
@@ -123,6 +123,10 @@ async function main() {
   console.log(`a promise woken beside the yield: ${beside} of ${rounds}`);
   const w = await spawn(inTask(rounds));
   console.log(`in a spawned task: timer before the yield in ${w} of ${rounds}`);
+}
+
+async function main() {
+  await spawn(phases());
 }
 
 main();

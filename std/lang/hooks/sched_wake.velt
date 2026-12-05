@@ -12,6 +12,7 @@ import * as lk from "./sched_lock";
 import * as m from "./sched_mem";
 import * as nc from "./sched_node_catch";
 import * as q from "./sched_queue";
+import * as sf from "./sched_spawn_first";
 import * as tk from "./sched_task";
 import * as tf from "./sched_turn_fresh";
 import * as tw from "./sched_turn_work";
@@ -291,7 +292,9 @@ export function schedule(t: usize): void {
 
 /**
  * Queues task `t`, just spawned on this thread (`w`: its worker block, `tk.here()`): behind the
- * input on its home, or on its home's inbox.
+ * input on its home, or on its home's inbox. On its home it is the mark input waits for, stored
+ * under the queue's lock so that a take of the task finds it (sched_spawn_first.velt `spawned`;
+ * its first poll drops it: sched_task.velt `MARKED`).
  */
 @inline("always")
 export function scheduleNew(w: usize, t: usize): void {
@@ -299,7 +302,7 @@ export function scheduleNew(w: usize, t: usize): void {
     // The only thread at the executor: no lock, its spawns counted (sched_tick.velt `interval`).
     q.pushRest(w, t, 0);
     tk.bump(w + tk.E_RLEN, 1);
-    m.st(w + tk.E_SPAWNED, t);
+    sf.spawned(w, t);
     return;
   }
   const h = m.ld(t + tk.T_HOME);
@@ -333,9 +336,7 @@ export function scheduleNew(w: usize, t: usize): void {
     }
     q.lock(h, mode);
     q.pushRest(h, t, mode);
-    // Input taken from now on comes after it (sched_spawn_first.velt `spawnsFirst`); under the
-    // lock, so a take of the task finds the mark (sched_queue.velt `left`).
-    m.st(h + tk.E_SPAWNED, t);
+    sf.spawned(h, t);
     q.unlock(h, mode);
     if (mode === 0) {
       // One worker's count of tasks spawned not yet run (sched_tick.velt `interval`).

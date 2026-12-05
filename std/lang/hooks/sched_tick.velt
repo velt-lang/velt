@@ -16,6 +16,7 @@ import * as mv from "./sched_sleep_move";
 import * as sf from "./sched_spawn_first";
 import * as sp from "./sched_spread";
 import * as t from "./sched_task";
+import * as yr from "./sched_yield_round";
 
 /** Task polls between two looks at the reactor of a busy worker (the runtime's). */
 const IO_INTERVAL: usize = 61;
@@ -31,8 +32,8 @@ export function ioDue(e: usize, mode: u32): void {
     m.st(e + t.E_LOOKS, m.ld(e + t.E_LOOKS) + 1);
   }
   m.st(e + t.E_TICK, interval(e, mode));
-  // The timers due are looked at now: the next yield starts the next round (sched_yield_round).
-  m.st(e + t.E_YROUND, 0);
+  // The timers due are looked at now: the next yield starts the next round.
+  yr.looked(e);
   ioTick(e, m.ld(e + t.E_IO));
 }
 

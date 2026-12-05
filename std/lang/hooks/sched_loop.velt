@@ -104,6 +104,8 @@ function joinAll(e: usize): void {
   // took nothing from it), so the test covers `E_PLIST` too.
   if ((m.loadRelaxed(e + t.E_PIO) | m.loadRelaxed(e + t.E_PREST)) !== 0) {
     joinPending(e);
+    // The poll's spawns joined the second queue: input queued before runs after them.
+    sf.joined(e);
   }
 }
 
@@ -215,8 +217,6 @@ export function turnLazy(e: usize): bool {
   if (!alone(e)) {
     return false;
   }
-  // The poll's spawns joined the second queue (`alone`): input queued before runs after them.
-  sf.polled(e, 0);
   ioCountdown(e, 0);
   // The task woken during its poll (`E_AGAIN`) queues behind what is queued; with nothing queued it
   // stays there and runs next, without a push and a pop.
@@ -337,17 +337,17 @@ function runLocal(e: usize, mode: u32, first: usize): void {
 /**
  * One word for the I/O, counting down: it reaches 0 every `IO_INTERVAL` polls of a busy worker,
  * or after this one when the poll queued bytes with `writeLater` (sched_io.velt `due` set it to 1)
- * or the second queue reached a round of yields (sched_yield_round.velt `roundDue`).
- * Whether it reached 0 (the I/O ran).
+ * or the second queue reached a round of yields (a marked round keeps it at 1:
+ * sched_yield_round.velt `lookNow`). Whether the I/O ran.
  */
 @inline("always")
 function ioCountdown(e: usize, mode: u32): bool {
-  let n = m.ld(e + t.E_TICK) - 1;
-  if (m.ld(e + t.E_YROUND) !== 0) {
-    n = yr.roundDue(e, n);
-  }
+  const n = m.ld(e + t.E_TICK) - 1;
   m.st(e + t.E_TICK, n);
   if (n === 0) {
+    if (yr.marked(e) && !yr.lookNow(e)) {
+      return false;
+    }
     tick.ioDue(e, mode);
     return true;
   }

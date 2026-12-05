@@ -367,11 +367,21 @@ export const E_TURN_TOOK: usize = 1136;
  */
 export const E_SPAWNED: usize = 1144;
 /**
- * The first task of the next round of yields on this worker (0: none), while timers are set: the
- * I/O tick comes when the second queue reaches it (sched_spawn_first.velt `yielded`, `roundDue`).
+ * The first task of the next round of yields on this worker; `YROUND_ARMED` while timers are set
+ * and no round is marked (the next yield starts one); 0 while no timer is set. The I/O tick comes
+ * when the second queue reaches the round (sched_yield_round.velt `yielded`, `due`). Written
+ * by the worker's own thread alone.
  */
 export const E_YROUND: usize = 1152;
-export const E_SIZE: usize = 1160;
+/** `E_YROUND`: timers are set, no round marked yet. */
+export const YROUND_ARMED: usize = 1;
+/**
+ * While a round is marked (`E_YROUND`): the polls left until the I/O tick, which `E_TICK` (1, so
+ * that each poll's countdown asks whether the round is reached) does not count then
+ * (sched_yield_round.velt `lookNow`).
+ */
+export const E_YTICK: usize = 1160;
+export const E_SIZE: usize = 1168;
 /** The spawns of a lazy worker 0's poll that go on `E_PREST`, which the monitor may take. */
 export const PEND_STACKED: usize = 64;
 /** `E_LAZY`'s states. */
@@ -583,6 +593,19 @@ export const LINKED: u32 = 4194304;
  * (sched_task_lost.velt `counts`). Set with `LOST`, on the task's thread.
  */
 export const AWAITS_AWAY: u32 = 16777216;
+/**
+ * Its poll spawned on its worker with input queued there: the poll's end starts a fair pass over
+ * the spawns first (sched_spawn_first.velt `markPoll`). Set with an atomic or, on the task's
+ * thread; cleared at that end.
+ */
+export const SPAWN_FIRST: u32 = 33554432;
+/**
+ * Not polled yet: a spawn may be its worker's mark (`E_SPAWNED`, sched_wake.velt `scheduleNew`),
+ * and its first poll leaves `run`'s straight path to drop the mark if it still is
+ * (sched_spawn_first.velt `started`), so popping a task reads no mark. Set when the task is made
+ * (sched_make.velt `task`, in the store of its flags); cleared by that poll.
+ */
+export const MARKED: u32 = 536870912;
 
 /**
  * The join slot's word (`T_JOIN_STATE`): its lock (guards `T_JOINER`), the root is done (the
@@ -659,6 +682,18 @@ export function onWorker(): bool {
 @inline("always")
 export function here(): usize {
   return WORKER.get() as usize;
+}
+
+/**
+ * Timers were made for worker `e` (its first sleep) or for all (Node's timer order): when `e` is
+ * this thread's worker, its next yield starts a round of yields (`E_YROUND`) at once. Another
+ * worker starts its rounds after its next look at the reactor (sched_tick.velt `ioDue`), which
+ * comes within `IO_INTERVAL` polls.
+ */
+export function timersMade(e: usize): void {
+  if (e !== 0 && e === here() && m.ld(e + E_YROUND) === 0) {
+    m.st(e + E_YROUND, YROUND_ARMED);
+  }
 }
 
 /**

@@ -114,6 +114,7 @@ export function block(e: usize): usize {
 function open(e: usize): usize {
   const b = m.lastingZeroed(TM_SIZE);
   m.st(e + t.E_TIMERS, b);
+  t.timersMade(e);
   return b;
 }
 

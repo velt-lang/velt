@@ -28,7 +28,7 @@ async function b(i) {
   order.push(`b${i}`);
 }
 
-async function main() {
+async function phases() {
   let first = 0;
   const rounds = 60;
   for (let i = 0; i < rounds; i++) {
@@ -48,6 +48,10 @@ async function main() {
     }
   }
   console.log(`spawned first in ${first} of ${rounds}`);
+}
+
+async function main() {
+  await spawn(phases());
 }
 
 main();
