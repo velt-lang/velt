@@ -1,8 +1,8 @@
 // A tuple held elsewhere asserted with `as` to a tuple type whose elements are narrower (#3055):
 // the one value, viewed, as in Node, where a cast is no conversion: a write through the result
 // reaches the original. A view returned from a function, a view held in a local, a plain
-// tuple of unions and a tuple with an `any` element (checked first) all narrow to a view; a
-// fresh tuple is still built.
+// tuple of unions, a tuple with an `any` element (checked first), an element of an array and
+// a call's result all narrow to a view; a fresh tuple is still built.
 class St {
   checked = false;
 }
@@ -44,6 +44,19 @@ function main(): void {
   const dn = d as [number, string];
   dn[0] = 9;
   console.log(d[0], dn[0]);
+
+  // An element and a call's result are viewed too, evaluated once.
+  const arr: [object, string][] = [pair];
+  const el = arr[0] as [St, string];
+  el[1] = "elem";
+  console.log(pair[1]);
+  const cr = widen(pair) as [St, string];
+  cr[1] = "call";
+  console.log(pair[1]);
+  const ns: [number | string, string][] = [pn];
+  const ne = ns[0] as [number, string];
+  ne[0] = 11;
+  console.log(pn[0]);
 
   const fresh = [2, "z"] as [number | string, string];
   fresh[0] = "s";

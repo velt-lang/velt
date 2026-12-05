@@ -39,6 +39,18 @@ const dn = d;
 dn[0] = 9;
 console.log(d[0], dn[0]);
 
+const arr = [pair];
+const el = arr[0];
+el[1] = "elem";
+console.log(pair[1]);
+const cr = widen(pair);
+cr[1] = "call";
+console.log(pair[1]);
+const ns = [pn];
+const ne = ns[0];
+ne[0] = 11;
+console.log(pn[0]);
+
 const fresh = [2, "z"];
 fresh[0] = "s";
 console.log(fresh[0], fresh[1]);
