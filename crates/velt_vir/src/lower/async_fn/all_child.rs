@@ -7,7 +7,6 @@ use super::all::Child;
 use super::all_early::OnErr;
 use crate::lower::cleanup::Awaited;
 use crate::lower::operand::proj;
-use crate::lower::rt::Rt;
 use crate::lower::{cint, FnLower, Work};
 use crate::vir::{self, BinOp, Local, Operand, Place, Proj, Rvalue, Ty};
 
@@ -67,7 +66,11 @@ impl FnLower<'_, '_> {
             self.branch(is_err, save_bb, next);
             self.switch_to(save_bb);
             if let Some(loc) = loc {
-                self.call_rt(Rt::ThrowLoc, vec![], Some(Place::local(loc)));
+                let at = self.thrown_at();
+                self.assign(
+                    Place::local(loc),
+                    Rvalue::Use(Operand::Copy(Place::local(at))),
+                );
             }
             if let (Some(early), Child::Heap(f)) = (early, c) {
                 self.reject_early(*f, rv, done, early);

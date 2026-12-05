@@ -1,0 +1,12 @@
+number boom 1 1
+bool boom 2 2
+integer boom 3 3
+template boom 4 4
+format boom 5 5
+format one boom 6 6
+format later boom 7 7
+Number boom 8 8
+Number sum boom 9 9
+yield 1
+generator boom 10 10
+end 10

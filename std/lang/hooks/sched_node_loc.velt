@@ -1,6 +1,6 @@
 // velt/lang/hooks (internal): where a started promise of the executor in Velt threw its error
 // (sched_node.velt; the runtime's task/local/node/loc.rs). Compiled code records the location of
-// a `throw` per thread (`velt_rt_set_throw_loc`), and a started node finishes on the worker of the
+// a `throw` per thread (uncaught.velt), and a started node finishes on the worker of the
 // task that drives it, while its owner may claim the result on another worker or in another task
 // (`spawn(use(p))`): a node that finishes with an error keeps the location its thread recorded,
 // and whoever claims or reports the result makes it that thread's location again.
@@ -9,14 +9,9 @@
 // reads once the state has finished; a flag says it is there. A node that throws nothing pays a
 // flag test when it finishes.
 
-import { Ptr } from "velt/ffi";
 import { inline } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
-
-// The runtime's slot of the last `throw` on this thread (panic.rs); a pointer is `Ptr`, as in
-// compiled code's declarations of these symbols.
-declare c("c") function velt_rt_throw_loc$loc(): Ptr<u8> | null;
-declare c("c") function velt_rt_set_throw_loc$loc(loc: Ptr<u8> | null): void;
+import { setThrowAddress, throwAddress } from "./uncaught";
 
 /** A node's flag (sched_node.velt): the word at `at` holds where its error was thrown. */
 export const LOC: u32 = 1024;
@@ -38,8 +33,7 @@ export function keep(flags: usize, slot: usize, at: usize): void {
   if ((m.ld32(slot) & 0xff) === 0) {
     return;
   }
-  // SAFETY: the runtime's thread-local slot, read on this thread.
-  const loc = m.addr(unsafe { velt_rt_throw_loc$loc() });
+  const loc = throwAddress();
   if (loc === 0) {
     m.or32(flags, NOLOC);
     return;
@@ -85,14 +79,10 @@ export function claim(fl: u32, at: usize): void {
 
 /** This thread's location now (0: none), to put back with `restore` after a report. */
 export function current(): usize {
-  // SAFETY: the runtime's thread-local slot, read on this thread.
-  return m.addr(unsafe { velt_rt_throw_loc$loc() });
+  return throwAddress();
 }
 
 /** Makes `loc` (0: none) this thread's location. */
 export function restore(loc: usize): void {
-  // SAFETY: `loc` is a location compiled code recorded (a static string) or 0, for NULL.
-  unsafe {
-    velt_rt_set_throw_loc$loc(m.ptrTo<u8>(loc));
-  }
+  setThrowAddress(loc);
 }
