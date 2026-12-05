@@ -69,9 +69,8 @@ pub enum Intrinsic {
     /// generic code hands a number array's memory to C (velt/fs's `readSync`). Additive.
     ArrayDataAddress,
     /// std only, unsafe: `arrayReadAddress<T>(xs) -> usize`, `ArrayDataAddress` for memory that is
-    /// only read: it does not count as a change of `xs` (an array an `RwLock` holds, in a `read`
-    /// callback: velt/fs's `writeSync`). Its elements may also be strings, read in place
-    /// (std/lang/string/join.velt). Additive.
+    /// only read: it is no change of `xs` (an array an `RwLock` holds, in a `read` callback:
+    /// velt/fs's `writeSync`; strings read in place: std/lang/string/join.velt). Additive.
     ArrayReadAddress,
     /// std only: `arrayBytesWritten<T>(xs (modified))`, said after bytes were written at
     /// `ArrayDataAddress`'s address: a view (velt_vir array_view.rs) writes its mirror back to the
