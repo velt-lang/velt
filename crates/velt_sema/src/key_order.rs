@@ -253,7 +253,12 @@ pub fn plan_parts(mut plan: &[u32]) -> impl Iterator<Item = PlanPart<'_>> {
             let (pairs, _) = rest[..2 * n].as_chunks::<2>();
             plan = &rest[2 * n..];
             let (def, local) = (DefId(*source), *local);
-            Some(PlanPart::Source { def, local, path, pairs })
+            Some(PlanPart::Source {
+                def,
+                local,
+                path,
+                pairs,
+            })
         }
         [m, ..] if *m == PLAN_SOURCE => None,
         [i, rest @ ..] => {
@@ -428,7 +433,12 @@ mod tests {
             plan_parts(p)
                 .map(|part| match part {
                     PlanPart::Key(i) => format!("k{i}"),
-                    PlanPart::Source { def, local, path, pairs } => {
+                    PlanPart::Source {
+                        def,
+                        local,
+                        path,
+                        pairs,
+                    } => {
                         format!("s{}@{local}{path:?}:{pairs:?}", def.0)
                     }
                 })
@@ -479,7 +489,11 @@ mod tests {
         let ko = key_orders(&entries, |_| 2, |_| true);
         assert_eq!(ko.of(DefId(3)), Some(&[1, 0][..]));
         // A result that disagrees with its type's own literal varies.
-        let entries = vec![(DefId(1), vec![1, 0]), (DefId(2), copy(1)), (DefId(2), vec![0, 1])];
+        let entries = vec![
+            (DefId(1), vec![1, 0]),
+            (DefId(2), copy(1)),
+            (DefId(2), vec![0, 1]),
+        ];
         let ko = key_orders(&entries, |_| 2, |_| true);
         assert!(ko.per_object(DefId(2)));
     }
