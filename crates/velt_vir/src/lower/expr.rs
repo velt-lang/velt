@@ -231,7 +231,7 @@ impl FnLower<'_, '_> {
                 converted: c @ (hir::Conversion::Copy | hir::Conversion::ProxyOnly),
                 ..
             } => self.converted_lit(e.ty, fields, *c == hir::Conversion::ProxyOnly),
-            K::AdtLit { fields, .. } => self.adt_lit(e.ty, fields),
+            K::AdtLit { fields, .. } => self.adt_lit(e.ty, fields, Some(e.span)),
             K::Variant { variant, args, .. } => self.variant(e.ty, *variant, args),
             K::ArrayLit(es) => self.array_lit(es, e.ty),
             // Evaluated as the `ArrayLit` it stands for (a module constant read where it is not

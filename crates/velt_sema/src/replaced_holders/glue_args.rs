@@ -68,6 +68,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::AnyIsArray
         | I::AnyKeys
         | I::KeysInOrder(_)
+        | I::KeyOrderWord
         | I::AnyTruthy
         | I::AnyTag
         | I::AnyUnboundMethod

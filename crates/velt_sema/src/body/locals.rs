@@ -391,6 +391,21 @@ impl FnCx<'_, '_> {
         None
     }
 
+    /// The class of the value the visible `const` local `name` holds, when it was initialized
+    /// with `new C(…)` (see `Frame::new_consts`), looking through captures, without recording a
+    /// use.
+    pub(super) fn peek_new_const(&self, name: &str) -> Option<TyId> {
+        let frames = std::iter::once(&self.f).chain(self.outer.iter().rev());
+        for f in frames {
+            if let Some(l) = frame_lookup(f, name) {
+                if f.kinds[l.0 as usize] != super::LocalKind::Capture {
+                    return f.new_consts.get(&l).copied();
+                }
+            }
+        }
+        None
+    }
+
     /// The frame declaring the visible local `name`, and the local's id there (no capture is
     /// made).
     pub(super) fn peek_local(&self, name: &str) -> Option<(&Frame, LocalId)> {
@@ -664,6 +679,13 @@ impl FnCx<'_, '_> {
 
     /// The local was reassigned: its narrowing no longer holds.
     pub fn unnarrow(&mut self, l: LocalId) {
+        self.widened_in_try(l);
+        self.unnarrow_assigned(l);
+    }
+
+    /// [`unnarrow`](Self::unnarrow) for an assignment of a value it is narrowed to next, which
+    /// may keep the narrowing a `try` body started with (`expr::catch_kept`).
+    pub fn unnarrow_assigned(&mut self, l: LocalId) {
         let fields = self.field_tokens_of(l);
         for s in &mut self.f.scopes {
             // A field path of `l` names a field of the old object: its facts go too.

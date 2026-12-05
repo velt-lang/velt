@@ -1,0 +1,25 @@
+{"keep":1} 0
+{"keep":1} 0
+{"keep":1} 0 {"g":2} 1
+{"keep":0} 1 {"lit":{"g":2}} 2
+{"keep":"k","inner":{"keep":"nk"}} k@keep,nk@keep
+{
+  "keep": "k",
+  "inner": {
+    "keep": "nk"
+  }
+} k@keep,nk@keep
+[{"keep":"ik"},"e"] ik@keep,e@1
+{"b":"rb"} rb@b
+{} 
+{"drop":"d"} d@drop
+{
+-"keep": "k"
+} k@keep
+{"keep":"{\"keep\":1,\"other\":\"no\"}"} no@other
+{"a":1} value,keys,toJSON
+{"b":"ob"} ob@b
+{"r":{"keep":"rk"}} rk@keep
+{"w":"{\"p\":\"p\",\"q\":\"q\"}"} rk@keep,p@p,q@q
+{"w":"{\"p\":\"p\",\"q\":\"q\"}"} p@p,q@q
+{"g":"{\"p\":\"gp\",\"q\":\"gq\"}"} gp@p,gq@q

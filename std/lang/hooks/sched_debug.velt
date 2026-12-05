@@ -97,6 +97,10 @@ function debugMain(arg: Ptr<u8> | null): Ptr<u8> | null {
  * - `landing` (10): sched_monitor.velt `rescueOf` and sched_monitor_lazy.velt `lazyRescue`, a
  *   stalled worker's tasks queued again and the move not over (`E_MOVING`): a decision that waits
  *   meanwhile waits for it (#4429); and `give`'s window too.
+ * - `flipped` (11): `landing`'s windows, and sched_node_handed.velt `list` after its flip, held
+ *   until a move of the monitor's that began after the flip is under way (at most a second): the
+ *   listing worker's boundary then acknowledges the flip while that move holds the decision, and
+ *   a later turn's task the move sends back to it runs next (#4429).
  *
  * Without the counters it is never on; each window then costs one relaxed load.
  * crates/veltc/tests/std_scheduler_handle_drop.rs, std_scheduler_rescue.rs and
@@ -109,6 +113,81 @@ export const END_WINDOW: u64 = 5;
 
 /** The window `landing`. */
 export const LANDING: u64 = 10;
+
+/** The window `flipped`, which holds `landing`'s too. */
+export const FLIPPED: u64 = 11;
+
+/**
+ * The window `ordered`: the blocking pool's jobs give their results in the order they were
+ * submitted, each once its waiter has parked (sched_blocking.velt `run`), so that a test's reads
+ * end in the order it started them whatever the load, and none during its own task's poll (#4453).
+ */
+export const ORDERED: u64 = 12;
+
+/** Under `ordered`: the jobs submitted, and those that gave their result. */
+const SUBMITS = new Atomic<usize>(0);
+const GIVES = new Atomic<usize>(0);
+
+/** A pool job's place among the jobs submitted, from 1, under the window `ordered` (else 0). */
+@inline("always")
+export function jobPlace(): usize {
+  return HANDLE_PAUSE.load("relaxed") === ORDERED ? SUBMITS.add(1) + 1 : 0;
+}
+
+/** Have the jobs submitted before the one at `place` (from 1) given their results? */
+export function jobsBeforeGave(place: usize): bool {
+  return GIVES.load() >= place - 1;
+}
+
+/** A job with a place (`jobPlace`) gave its result. */
+export function jobGave(): void {
+  GIVES.add(1);
+}
+
+/** Is the window `landing` on (`flipped` holds it too)? */
+@inline("always")
+export function landingHeld(): bool {
+  const v = HANDLE_PAUSE.load("relaxed");
+  return v === LANDING || v === FLIPPED;
+}
+
+/** `landing`'s 50 ms, as `handlePause`. */
+@inline("always")
+export function landingPause(): void {
+  if (landingHeld()) {
+    handlePaused();
+  }
+}
+
+/**
+ * The window `flipped`, after a listing's flip (sched_node_handed.velt `list`): until the move
+ * under way ends, if any, and the next one has sent a task back to this worker, at most a second.
+ */
+@inline("always")
+export function holdFlipped(g: usize): void {
+  if (HANDLE_PAUSE.load("relaxed") === FLIPPED) {
+    flippedHeld(g);
+  }
+}
+
+@noInline
+function flippedHeld(g: usize): void {
+  const until = sl() + 1000000000;
+  while (m.load(g + t.E_MOVING) !== 0 && sl() < until) {
+    m.yieldCore();
+  }
+  // The move under way: until it has sent a task back to this worker (`sendBack`).
+  const w = t.here();
+  while (
+    (m.load(g + t.E_MOVING) === 0 || (w !== 0 && m.load(w + t.E_INBOX) === 0)) && sl() < until
+  ) {
+    m.yieldCore();
+  }
+  if (w !== 0) {
+    // The poll's end looks at its I/O (sched_tick.velt `ioTick`), a boundary, before the inbox.
+    m.st(w + t.E_TICK, 1);
+  }
+}
 
 /** Turns the handle pause on when the environment asks for it (counted runs only). */
 export function handlePauseSetup(): void {
@@ -133,6 +212,10 @@ export function handlePauseSetup(): void {
     HANDLE_PAUSE.store(9, "relaxed");
   } else if (v === "landing") {
     HANDLE_PAUSE.store(LANDING, "relaxed");
+  } else if (v === "flipped") {
+    HANDLE_PAUSE.store(FLIPPED, "relaxed");
+  } else if (v === "ordered") {
+    HANDLE_PAUSE.store(ORDERED, "relaxed");
   }
 }
 
