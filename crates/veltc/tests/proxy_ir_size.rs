@@ -4,6 +4,11 @@
 //! on a brand only when such a read exists (`stdUsed`), and a member of any class only when its name
 //! is called (`Cx::any_called`). One `new Proxy` took a program from 59 to 318,901 lines of release
 //! IR before; the budget below keeps the IR from growing back unnoticed.
+//!
+//! The budgets are set from the counts this test gets as CI runs it (`cargo test`, a debug
+//! `velt`), the higher of Linux and Windows, plus headroom. A release `velt` counts more: it
+//! compiles std for the release runtime it is installed beside (the heap hooks, about 1,900
+//! lines on Linux), so `cargo test --release` is not the reference.
 
 mod no_window;
 mod test_dir;
@@ -63,7 +68,7 @@ const READ: &str = "const p = new Proxy({ a: 1 } as any, {});\nconsole.log(p.a a
 /// A real need can raise the budget; a new dependency of `Proxy` on the array algorithms or on `sort`
 /// can't get past it, nor can the executor (about 180,000 lines), which a program that runs no
 /// task never reaches.
-const READ_BUDGET: usize = 72_000;
+const READ_BUDGET: usize = 72_300;
 
 #[test]
 fn one_proxy_stays_within_its_budget() {
@@ -90,8 +95,11 @@ const PRINTS_ANY: &str = "const a: any = { a: 1 };\nconsole.log(a.a);\n";
 /// About 2,100 more since a string's byte slice is std's (#2196): the layout's pieces
 /// (inspect_layout's `replaceTail`, inspect_layout_parse's entries) are cut by `byteSlice`, with
 /// the same `countUnits` and SIMD helpers as [`READ_BUDGET`]'s. About 7,400 more on Windows
-/// since std writes stdout and stderr (#2196): the writer, as for `READ`.
-const PRINTS_ANY_BUDGET: usize = 55_600;
+/// since std writes stdout and stderr (#2196): the writer, as for `READ`. About 540 more since
+/// the end of a panic is std's (#2196): a member read through `any` can panic, as for `READ`
+/// (std/lang/hooks/panic's `panicKeyText` 391 lines, `panicExit` 152, on Windows): 55,882 on
+/// Windows then.
+const PRINTS_ANY_BUDGET: usize = 56_300;
 
 #[test]
 fn printing_an_any_stays_within_its_budget() {
