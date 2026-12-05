@@ -84,6 +84,7 @@ mod literal_patterns;
 mod locals;
 mod loops;
 pub(crate) mod moved_const;
+mod must_return;
 pub(crate) mod narrow;
 mod narrow_falsy;
 mod narrow_generic;
