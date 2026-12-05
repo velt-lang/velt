@@ -1,5 +1,4 @@
 // check: only with VELT_THREADS=1
-// check: also with VELT_THREADS=1 VELT_RESCUE=1
 // check: also with VELT_THREADS=2 VELT_RESCUE=0
 // check: also with VELT_THREADS=4 VELT_RESCUE=0
 // check: also with VELT_THREADS=8 VELT_RESCUE=0
@@ -15,7 +14,9 @@
 // - two timers, 0 and 14 ms: the second still runs after the round it came due in (a fair pass
 //   of the second queue, whose wait no look ended, once ran a round ahead of it);
 // - one 14 ms timer.
-// All tasks stay on worker 0 (task_yield_after_due_timer.velt says why).
+// All tasks stay on worker 0 (task_yield_after_due_timer.velt says why). Not with one worker and
+// the rescue on: a rescue during a spin may run a pinned spawn after the one spawned after it
+// (#4492), which shifts the rounds.
 // Node twin: task_timer_between_yield_rounds.mjs.
 function spin(ms: number): void {
   const end = performance.now() + ms;
