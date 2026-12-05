@@ -27,7 +27,7 @@
 // A pending sleep keeps the process alive (sched_end.velt `busy`).
 
 import { fnAddress, inline, noInline } from "velt/lang/intrinsics";
-import { sinceOriginNs } from "./clock";
+import { sinceOriginNs, sinceOriginNsAt } from "./clock";
 import * as m from "./sched_mem";
 import * as nd from "./sched_node";
 import * as mv from "./sched_sleep_move";
@@ -100,6 +100,15 @@ export const GONE: usize = 6;
 /** The clock timers count by: nanoseconds since the process started (`performance.now()`). */
 export function clock(): u64 {
   return sinceOriginNs();
+}
+
+/**
+ * `clock`, read on worker `e`'s own thread into its block (`E_CLOCK`): no thread-local buffer to
+ * find, for the look of each round of yields while a timer is set (sched_park.velt `roundIdle`).
+ */
+@inline("always")
+export function clockAt(e: usize): u64 {
+  return sinceOriginNsAt(e + t.E_CLOCK);
 }
 
 /** Executor `e`'s timer block, made on first use. */

@@ -47,14 +47,28 @@ export function monotonicNs(): u64 {
   if (p === 0) {
     return 0;
   }
+  return counterAt(p);
+}
+
+/**
+ * The performance counter in nanoseconds, read into `p` (8 bytes, 8-aligned, the caller's for this
+ * call): no thread's buffer to find (the executor's worker block holds one: sched_sleep.velt
+ * `clockAt`).
+ */
+export function monotonicNsAt(p: usize): u64 {
+  return counterAt(p);
+}
+
+/** The performance counter in nanoseconds, read into `p` (a `LARGE_INTEGER` the caller holds). */
+function counterAt(p: usize): u64 {
   let f = CLOCK_FREQUENCY.load("relaxed");
   if (f === 0) {
-    // SAFETY: this thread's buffer holds a LARGE_INTEGER; the call succeeds on every Windows
-    // since XP.
+    // SAFETY: `p` holds a LARGE_INTEGER that only this call uses; the call succeeds on every
+    // Windows since XP.
     unsafe {
       QueryPerformanceFrequency$clock(Ptr.orNull<LARGE_INTEGER>(p));
     }
-    // SAFETY: inside the buffer, which the call filled.
+    // SAFETY: inside the LARGE_INTEGER, which the call filled.
     f = unsafe { addressLoad<u64>(p) };
     CLOCK_FREQUENCY.store(f, "relaxed");
   }

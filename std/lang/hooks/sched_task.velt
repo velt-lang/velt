@@ -381,7 +381,12 @@ export const YROUND_ARMED: usize = 1;
  * (sched_yield_round.velt `lookNow`).
  */
 export const E_YTICK: usize = 1160;
-export const E_SIZE: usize = 1168;
+/**
+ * 16 bytes the worker's own thread reads the clock into (sched_sleep.velt `clockAt`): a
+ * `struct timespec` on Linux and macOS, with no thread-local buffer to find.
+ */
+export const E_CLOCK: usize = 1168;
+export const E_SIZE: usize = 1184;
 /** The spawns of a lazy worker 0's poll that go on `E_PREST`, which the monitor may take. */
 export const PEND_STACKED: usize = 64;
 /** `E_LAZY`'s states. */

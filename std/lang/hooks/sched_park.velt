@@ -233,7 +233,7 @@ export function roundIdle(e: usize): bool {
       at = w;
     }
   }
-  if (at === 0 || at === ws.NONE_WAITS || sl.clock() >= at) {
+  if (at === 0 || at === ws.NONE_WAITS || sl.clockAt(e) >= at) {
     return false;
   }
   m.st(e + t.E_YROUND, t.YROUND_ARMED);

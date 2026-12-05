@@ -5,7 +5,7 @@
 // the process; an entry that doesn't (a test runner) stamps it on the first read. No executor
 // module is imported here.
 
-import { monotonicNs, realtimeNs } from "#clock";
+import { monotonicNs, monotonicNsAt, realtimeNs } from "#clock";
 
 /** `performance.now()`'s origin on the monotonic clock, in nanoseconds; 0 until stamped. */
 const ORIGIN = new Atomic<u64>(0);
@@ -38,6 +38,20 @@ export function sinceOriginNs(): u64 {
     origin = ORIGIN.load("relaxed");
   }
   const now = monotonicNs();
+  return now > origin ? now - origin : 0;
+}
+
+/**
+ * `sinceOriginNs`, the clock read into `p` (16 bytes, 8-aligned, the caller's for this call: the
+ * executor's worker block, sched_sleep.velt `clockAt`), with no thread's buffer to find.
+ */
+export function sinceOriginNsAt(p: usize): u64 {
+  let origin = ORIGIN.load("relaxed");
+  if (origin === 0) {
+    clockStart();
+    origin = ORIGIN.load("relaxed");
+  }
+  const now = monotonicNsAt(p);
   return now > origin ? now - origin : 0;
 }
 
