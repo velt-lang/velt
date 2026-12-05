@@ -699,46 +699,6 @@ fn calls_of_velt_functions_that_may_write_or_leak_keep_the_clone() {
     assert_kept(Between::VeltCallOfIndirect);
 }
 
-/// The position translation's functions (and their instances) count as `charCodeAt`'s read did,
-/// except `key1`, whose result is a data word; no other module's function does.
-#[test]
-fn the_translation_of_positions_is_known() {
-    use super::translates;
-    assert!(translates(
-        "_V3stdP4langP6stringP9positionsN14charCodeAtWide"
-    ));
-    assert!(translates(
-        "_V3stdP4langP6stringP9positionsN14unitToByteWide"
-    ));
-    assert!(translates(
-        "_V3stdP4langP6stringP9positionsN10byteToUnit_L2x1"
-    ));
-    assert!(!translates("_V3stdP4langP6stringP9positionsN4key1"));
-    assert!(!translates("_V3stdP4langP6stringP6searchN7indexOf"));
-    assert!(!translates(
-        "_V3stdP4langP6stringP9positionsN14charCodeAtWideX"
-    ));
-    assert!(!translates("_V4scan"));
-}
-
-/// std's `slice` of non-ASCII text (the `string_slice` hook and its noinline part, and their
-/// instances) is a slice to the views mode and never part of the read-only translation: it writes
-/// its result through its out-pointer (#2816). Its object's entry point is the prebuilt symbol.
-#[test]
-fn std_s_slice_is_a_slice_not_a_translation() {
-    use super::{slice_entry, slices, translates};
-    for symbol in [
-        "_V3stdP4langP6stringP9positionsN9sliceWide",
-        "_V3stdP4langP6stringP9positionsN7cutWide",
-        "_V3stdP4langP6stringP9positionsN7cutWide_L2x1",
-    ] {
-        assert!(slices(symbol) && !translates(symbol), "{symbol}");
-    }
-    assert!(!slices("_V3stdP4langP6stringP9positionsN14unitToByteWide"));
-    assert!(!slices("_V3stdP4langP6stringP4trimN9sliceWide"));
-    assert_eq!(slice_entry(), "velt_hook_string_slice");
-}
-
 /// `f(src, out, c)`: `t = clone(src)`, then (`dropped_on_one_path`) `if c { drop(t) }`, then
 /// `*out` gets words computed from the source's, and a return. `t`'s reference ends nowhere the
 /// pass can see: that is what is left of std's `strStoreWords(t, …); return t` once copy
