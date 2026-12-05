@@ -7,7 +7,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::uses::Proj;
 use crate::ctx::Ctx;
 use crate::hir::{
-    Callee, Def, DefId, Expr, ExprKind as E, FnDef, LocalId, StmtKind as S, TyKind, UseMode,
+    Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, LocalId, StmtKind as S, TyKind,
+    UseMode,
 };
 use crate::visit_ref::{self, Visit};
 
@@ -22,6 +23,8 @@ pub(super) struct Stores {
     of: FxHashMap<DefId, Vec<Path>>,
     /// The methods a virtual call of each class's slot may run (the class's and its subclasses').
     virtuals: FxHashMap<(DefId, u32), Vec<DefId>>,
+    /// The functions that may run code not known where they are called (`runs_code.rs`).
+    runs_code: FxHashSet<DefId>,
 }
 
 /// More paths than this, or a longer path, is cut to a shorter one (which covers more).
@@ -46,9 +49,17 @@ impl Stores {
         self.of.get(&d).map(|p| p.as_slice())
     }
 
+    /// May a call with `callee` run code not known where it is written (`runs_code.rs`)?
+    pub fn runs_code(&self, cx: &Ctx, callee: &Callee, args: &[Expr]) -> bool {
+        match self.callees(cx, callee, args) {
+            Some(cs) => cs.iter().any(|d| self.runs_code.contains(d)),
+            None => true,
+        }
+    }
+
     /// The functions a call may run: a known function or closure, or each method a virtual
     /// call may choose.
-    fn callees(&self, cx: &Ctx, callee: &Callee, args: &[Expr]) -> Option<Vec<DefId>> {
+    pub(super) fn callees(&self, cx: &Ctx, callee: &Callee, args: &[Expr]) -> Option<Vec<DefId>> {
         match callee {
             Callee::Def(d, _) => Some(vec![*d]),
             Callee::Indirect(c) => match c.kind {
@@ -70,6 +81,7 @@ pub(super) fn param_stores(cx: &mut Ctx) -> Stores {
     let mut stores = Stores {
         of: FxHashMap::default(),
         virtuals: virtuals(cx),
+        runs_code: FxHashSet::default(),
     };
     let mut calls: FxHashMap<DefId, Vec<Call>> = FxHashMap::default();
     for i in 0..cx.defs.len() {
@@ -139,6 +151,7 @@ pub(super) fn param_stores(cx: &mut Ctx) -> Stores {
             }
         }
     }
+    stores.runs_code = super::runs_code::runs_code(cx, &stores);
     stores
 }
 
@@ -191,6 +204,37 @@ fn virtuals(cx: &Ctx) -> FxHashMap<(DefId, u32), Vec<DefId>> {
         }
     }
     out
+}
+
+/// May intrinsic `i` run a method of the program on its argument `a`: a conversion to text or a
+/// loose comparison of a value that may be an object (its `toString` or `valueOf`), or any
+/// operation on an `any` or `unknown` (its getters, methods and conversions)?
+pub(super) fn runs_methods(cx: &Ctx, i: Intrinsic, a: &Expr) -> bool {
+    if primitive(cx, a.ty) {
+        return false;
+    }
+    let converts = matches!(
+        i,
+        Intrinsic::ToString | Intrinsic::TemplateToString | Intrinsic::LooseEq
+    );
+    converts || matches!(cx.ty.kind(a.ty), TyKind::Dyn(..))
+}
+
+/// Can a value of type `t` hold no object (a number, a boolean, a string, ...)?
+pub(super) fn primitive(cx: &Ctx, t: crate::hir::TyId) -> bool {
+    matches!(
+        cx.ty.kind(t),
+        TyKind::Int(_)
+            | TyKind::Float(_)
+            | TyKind::Bool
+            | TyKind::Str
+            | TyKind::Unit
+            | TyKind::Never
+            | TyKind::Literal(_)
+            | TyKind::Symbol
+            | TyKind::Simd(_)
+            | TyKind::Ptr(_)
+    )
 }
 
 /// Is `e` a place (a local, or a part of one)?
@@ -348,9 +392,15 @@ fn scan(cx: &mut Ctx, stores: &Stores, f: &FnDef) -> Option<(Vec<Path>, Vec<Call
                 } => self.replaced(e),
                 E::Await(_) | E::New { .. } => self.known = false,
                 E::Call { callee, args } => {
-                    if let Callee::Intrinsic(_) = callee {
-                        // Given only numbers and strings, an intrinsic changes no object; one
-                        // that changes its argument takes it `BorrowMut` (above).
+                    if let Callee::Intrinsic(i) = callee {
+                        // An intrinsic changes no object itself; one that changes its argument
+                        // takes it `BorrowMut` (above). One that may run a method of the program
+                        // on an argument (`${q}` with `q: T`, `String(q)`, `q == r`, any
+                        // operation on an `any`) runs code not known here: the function may
+                        // replace anything, and its callers treat it as unknown.
+                        if args.iter().any(|a| runs_methods(self.cx, *i, a)) {
+                            self.known = false;
+                        }
                         return;
                     }
                     let Some(callees) = self.stores.callees(self.cx, callee, args) else {

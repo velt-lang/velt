@@ -32,6 +32,7 @@ mod groups;
 mod iteration;
 mod let_borrow;
 mod method_setter;
+mod runs_code;
 mod share_value_reads;
 mod stores;
 mod this_alias;
