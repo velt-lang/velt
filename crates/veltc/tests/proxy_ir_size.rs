@@ -67,11 +67,13 @@ const READ: &str = "const p = new Proxy({ a: 1 } as any, {});\nconsole.log(p.a a
 /// call (goldens `lang/any_index_null_error`, `any_fraction_key_null`): 71,835 on Windows then.
 /// Fewer since an `any` table's format entry is made only where something formats a dynamic
 /// value (velt_vir `glue/demand.rs`): the program formats none, so it has no format glue for what
-/// its `any` values hold.
+/// its `any` values hold. About 1,800 more since the table of live views is std's (#2196):
+/// std/lang/hooks/views' `viewPut` and `viewRemove`, which the runtime held before: 73,220 on
+/// Windows then.
 /// A real need can raise the budget; a new dependency of `Proxy` on the array algorithms or on `sort`
 /// can't get past it, nor can the executor (about 180,000 lines), which a program that runs no
 /// task never reaches.
-const READ_BUDGET: usize = 72_300;
+const READ_BUDGET: usize = 73_700;
 
 #[test]
 fn one_proxy_stays_within_its_budget() {
