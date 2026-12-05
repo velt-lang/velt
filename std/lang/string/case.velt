@@ -38,7 +38,7 @@ declare function velt_simd_u64x2_lane(v: u64x2, index: u64): u64;
 declare function velt_simd_mask8x16_any(m: mask8x16): bool;
 
 /** The lanes of `v` that hold one of the 26 letters from `first` on. */
-function letters(v: u8x16, first: u8): mask8x16 {
+export function letters(v: u8x16, first: u8): mask8x16 {
   return velt_simd_u8x16_lt(
     velt_simd_u8x16_sub(v, velt_simd_u8x16_splat(first)),
     velt_simd_u8x16_splat(26),
@@ -46,7 +46,7 @@ function letters(v: u8x16, first: u8): mask8x16 {
 }
 
 /** `v` with the letters from `first` on in the other case. */
-function mapped(v: u8x16, first: u8): u8x16 {
+export function mapped(v: u8x16, first: u8): u8x16 {
   return velt_simd_u8x16_select(
     letters(v, first),
     velt_simd_u8x16_xor(v, velt_simd_u8x16_splat(0x20)),
@@ -55,14 +55,14 @@ function mapped(v: u8x16, first: u8): u8x16 {
 }
 
 /** The 16 bytes of `s` (`n` bytes) at `at`, or those up to its end with zeros after them. */
-function block(s: string, at: usize, n: usize): u8x16 {
+export function block(s: string, at: usize, n: usize): u8x16 {
   return at + 16 <= n
     ? strLoadU8x16(s, at as u64)
     : strLoadPartialU8x16(s, at as u64, (n - at) as u64);
 }
 
 /** Does the ASCII `s` (`n` bytes) hold one of the 26 letters from `first` on? */
-function hasLetter(s: string, n: usize, first: u8): bool {
+export function hasLetter(s: string, n: usize, first: u8): bool {
   let i: usize = 0;
   while (i < n) {
     if (velt_simd_mask8x16_any(letters(block(s, i, n), first))) {

@@ -16,6 +16,7 @@
 
 mod codec;
 mod rounds;
+mod site_match;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -70,7 +71,7 @@ pub(crate) struct FnTypeSeeds {
     /// The sites closures were created for, by the closures' spans, found through the
     /// variable of the function type each was checked against: a check without variables
     /// knows them only from here. Closures made at one span (a signature's adapters) each pick
-    /// the one their type is an instance of (`Ctx::closure_site_for`, #3033; unit-tested in
+    /// the one their type is an instance of (`Ctx::closure_sites_for`, #3033; unit-tested in
     /// `fn_flows`, an end-to-end golden waits on #3038: #3042).
     pub(super) closure_targets: FxHashMap<Span, Vec<Span>>,
     /// The names of interface methods the program writes as properties (`crate::iface_method_writes`):
@@ -98,6 +99,9 @@ pub(crate) struct FnTypeSeeds {
     /// A check that found the flag while bodies were checked, and the program converting no
     /// throwing function after all: this one finds it after inference only (`Ctx::any_calls_now`).
     pub(super) no_early: bool,
+    /// The late `const`s (by name span) whose reads before the assignment stop the program, as
+    /// an uncaught error does, instead of throwing (`throws::tdz_stops`).
+    pub(crate) tdz_stops: FxHashSet<Span>,
 }
 
 /// Where a check stands on `FnTypeSeeds::any_calls_throw` before inference ends, when its
@@ -149,6 +153,12 @@ pub(crate) struct FnSites {
     /// check, by span, that sort as before: one found to throw `any` is added to the seeds'
     /// `any_sorts` ([`Ctx::any_sort_found`]).
     pub(crate) sort_cmps: FxHashSet<Span>,
+    /// The late `const`s (by name span) a read of which throws its `ReferenceError` in this
+    /// check (`throws::tdz_stops`).
+    pub(crate) tdz_thrown: FxHashSet<Span>,
+    /// `ReferenceError`, when this check stopped reads of more late `const`s: the next check
+    /// infers its sets without what those reads threw (`throws::tdz_stops`).
+    pub(super) tdz_strip: Option<DefId>,
     /// Where this check stands on the flag before inference ends (`throws::any_calls`).
     pub(crate) any_now: AnyNow,
     /// Structural matches of a converted value's errors (its type, the sites, the errors),
@@ -601,55 +611,6 @@ impl Ctx<'_> {
         let e = self.error_union(&members);
         self.fn_sites.indirect.insert(t, e);
         e
-    }
-
-    /// Can a value of `used` have been typed by site type `g`: equal, with `g`'s type
-    /// parameters (and deferred types) matching anything, and error types ignored. A part of
-    /// `used` that is a reported type error matches nothing: it would match every site.
-    pub(super) fn site_matches(&self, g: TyId, used: TyId, depth: u32) -> bool {
-        if g == used {
-            return true;
-        }
-        if depth > 32 {
-            return false;
-        }
-        let m = |a: TyId, b: TyId| self.site_matches(a, b, depth + 1);
-        let all =
-            |a: &[TyId], b: &[TyId]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| m(*x, *y));
-        match (self.ty.kind(g), self.ty.kind(used)) {
-            (_, TyKind::Error) => false,
-            (TyKind::Param(_) | TyKind::Op(..) | TyKind::Error, _) => true,
-            (
-                TyKind::FnPtr {
-                    params: p,
-                    ret: r,
-                    rest: pr,
-                    ..
-                },
-                TyKind::FnPtr {
-                    params: q,
-                    ret: s,
-                    rest: qr,
-                    ..
-                },
-            ) => pr == qr && all(p, q) && m(*r, *s),
-            (TyKind::Promise(a, _), TyKind::Promise(b, _)) => m(*a, *b),
-            (TyKind::Adt(..), TyKind::Adt(..))
-                if self.generator_site_matches(g, used, m).is_some() =>
-            {
-                self.generator_site_matches(g, used, m) == Some(true)
-            }
-            (TyKind::Adt(d, xs), TyKind::Adt(e, ys)) | (TyKind::Dyn(d, xs), TyKind::Dyn(e, ys)) => {
-                d == e && all(xs, ys)
-            }
-            (TyKind::Array(a), TyKind::Array(b))
-            | (TyKind::Shared(a), TyKind::Shared(b))
-            | (TyKind::Ptr(a), TyKind::Ptr(b)) => m(*a, *b),
-            (TyKind::Option(a, n), TyKind::Option(b, o)) => n == o && m(*a, *b),
-            (TyKind::Map(a, x), TyKind::Map(b, y)) => m(*a, *b) && m(*x, *y),
-            (TyKind::Tuple(xs), TyKind::Tuple(ys)) => all(xs, ys),
-            _ => false,
-        }
     }
 
     /// `t` as a [`Portable`] type kept in an inferred error set: as in JavaScript any thrown

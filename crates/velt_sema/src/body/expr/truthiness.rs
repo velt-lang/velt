@@ -13,7 +13,7 @@
 //! `null` for `||`) joined with the right side's, a union when they differ. On a nullable object
 //! `a || b` is `a ?? b`, and `a && b` is `b` (as `B | null`) when `a` is not null, else `null`.
 
-use velt_common::{Diagnostic, Span};
+use velt_common::Span;
 use velt_syntax::ast;
 
 use crate::body::narrow::Fact;
@@ -318,7 +318,7 @@ impl FnCx<'_, '_> {
 
     /// `{ h; value }`; just `value` when evaluating `h` has no effect.
     fn after_effects(&mut self, h: hir::Expr, value: hir::Expr) -> hir::Expr {
-        if crate::body::places::is_place(&h) || matches!(h.kind, H::Lit(_)) {
+        if crate::ctor_reads::folds_away(self.cx, &h) || matches!(h.kind, H::Lit(_)) {
             return value;
         }
         let span = h.span;
@@ -327,23 +327,6 @@ impl FnCx<'_, '_> {
             span,
         }];
         self.with_temps_value(stmts, value)
-    }
-
-    /// "an expression of type `T` cannot be tested for truthiness", with what to write instead.
-    fn report_condition(&mut self, h: &hir::Expr) {
-        let found = self.cx.display(h.ty);
-        let t = self.cx.ty.core(h.ty).unwrap_or(h.ty);
-        let note = match self.cx.ty.kind(t) {
-            TyKind::Unit => "a `void` value is never a condition",
-            TyKind::Simd(_) => "test a mask with `.any()` or `.all()`: `a.eq(b).all()`",
-            _ => "compare explicitly, e.g. with `===`",
-        };
-        let d = Diagnostic::error(
-            format!("an expression of type `{found}` cannot be tested for truthiness"),
-            h.span,
-        )
-        .with_note(note);
-        self.cx.error(d);
     }
 
     /// `!operand`.
@@ -414,6 +397,12 @@ impl FnCx<'_, '_> {
             return self.logic_op(is_and, l, r, span);
         }
         let l = renullable_object(self, l);
+        if !is_and && self.cx.ty.opt_payload(l.ty) == Some(self.cx.ty.never) {
+            // `r || x` with `r` always `null` / `undefined` (a variable holding a `void`
+            // result): `x`, after `r`. (`r && x` is `r`'s nothing, below.)
+            let r = self.scoped(&facts, |s| s.expr(rhs, exp, Want::Move));
+            return self.after_effects(l, r);
+        }
         let test = self.test_of(l.ty);
         if let Test::Option(p) = test {
             if self.test_of(p) == Test::Object {

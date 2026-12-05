@@ -1,7 +1,7 @@
 // velt/lang/hooks (internal): the test of prebuilt hook modules (velt_common
 // `std_hooks/prebuilt.rs`): two hooks that take and return only numbers, a `bool` and strings,
-// with an `u8[]` inside, whose layout a program's other code decides, and one reading a process
-// static, whose word is the program's. No std code calls them; veltc's
+// with an `u8[]` inside, whose layout a program's other code decides (one of them may panic), and
+// one reading a process static, whose word is the program's. No std code calls them; veltc's
 // test `prebuilt_hooks.rs` does, by role, from a std of its own. Loaded only on demand
 // (`ON_DEMAND_MODULES`).
 
@@ -33,6 +33,10 @@ export function probeText(x: f64, digits: i64): string {
  * negated where `negate` is true.
  */
 export function probeValue(s: string, start: usize, end: usize, negate: bool): f64 {
+  // A panic: a hook that may panic is still one entry point, which reports its own site.
+  if (end > s.length as usize) {
+    panic("probeValue: the end is past the string");
+  }
   const digits: u8[] = [];
   for (let i = start; i < end; i++) {
     const c = strByteAt(s, i as u64);

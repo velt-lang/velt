@@ -42,6 +42,14 @@
 //! along are not counted), so a program whose own functions' wants fit is inlined as first come,
 //! first served would only as far as the estimate is right.
 //!
+//! A call that `heap_sroa`'s known vtables made direct in the round before (`devirt`: the drop or
+//! a getter of an object that would be replaced but for that call, `Budget::made_direct`) is
+//! inlined up to `LOOP_COST` without charging the budget. Inlining it is what lets the next round
+//! replace the object, so whether that happens must not hang on what the code visited before
+//! spent: the glue of a std that grew by a few functions took the last of the budget and kept a
+//! loop's `DataView` on the heap. Only the calls through those objects' vtables qualify, at most
+//! one or two per object.
+//!
 //! Functions that never return normally (panic helpers, and `never` functions that throw) are
 //! never inlined: their calls are cold. A `@cold` function (`Function::rare`), whose calls are
 //! rare but return, is inlined only where it is trivial (`TRIVIAL_COST`), as LLVM's inliner
@@ -71,6 +79,7 @@
 //! travelling by pointer.
 
 mod helpers;
+pub(crate) mod hints;
 mod splice;
 
 use helpers::GENERATED_STD;
@@ -78,7 +87,7 @@ pub(crate) use helpers::{run_helpers, run_helpers_into, run_helpers_where, std_f
 
 use rustc_hash::FxHashMap;
 use velt_vir::vir::{
-    Callee, Const, FuncId, Function, Inline, Operand, Program, Rvalue, Stmt, Terminator,
+    Callee, Const, FuncId, Function, Inline, Intrinsic, Operand, Program, Rvalue, Stmt, Terminator,
 };
 
 use crate::callgraph::{direct_calls, CallGraph};
@@ -127,10 +136,10 @@ pub(crate) fn cost(func: &Function) -> u64 {
     (stmts + func.blocks.len()) as u64
 }
 
-/// [`cost`] without `func`'s cleanup pads (vir.rs invariant 14: the blocks only an unwind edge
-/// reaches, which run only while a panic unwinds through the frame); a function without unwind
-/// edges (every function of a program that doesn't catch) has its [`cost`].
-pub(crate) fn hot_cost(func: &Function) -> u64 {
+/// `func`'s cleanup pads (vir.rs invariant 14): per block, whether only an unwind edge reaches it
+/// and so it runs only while a panic unwinds through the frame. `None` without unwind edges (every
+/// function of a program that doesn't catch).
+pub(crate) fn pad_blocks(func: &Function) -> Option<Vec<bool>> {
     let unwind = |t: &Terminator| match t {
         Terminator::Call {
             unwind: Some(u), ..
@@ -139,7 +148,7 @@ pub(crate) fn hot_cost(func: &Function) -> u64 {
     };
     let pads: Vec<usize> = func.blocks.iter().filter_map(|b| unwind(&b.term)).collect();
     if pads.is_empty() {
-        return cost(func);
+        return None;
     }
     // The blocks the entry reaches through normal edges; then, from the pads, those it doesn't.
     let n = func.blocks.len();
@@ -167,6 +176,15 @@ pub(crate) fn hot_cost(func: &Function) -> u64 {
             );
         }
     }
+    Some(pad)
+}
+
+/// [`cost`] without `func`'s cleanup pads ([`pad_blocks`]); a function without unwind edges has
+/// its [`cost`].
+pub(crate) fn hot_cost(func: &Function) -> u64 {
+    let Some(pad) = pad_blocks(func) else {
+        return cost(func);
+    };
     let hot = (func.blocks.iter().zip(&pad)).filter(|(_, p)| !**p);
     let stmts: usize = (hot.clone())
         .map(|(b, _)| b.stmts.iter().filter(|s| !matches!(s, Stmt::Nop)).count())
@@ -184,6 +202,13 @@ pub(crate) struct Budget {
     /// Per caller, recursive functions it has a copy of (inlined into it, directly or within
     /// another callee's body): their cycles are not inlined into it again (module docs).
     cycles: FxHashMap<FuncId, Vec<FuncId>>,
+    /// Per hinting function and hinted callee, the functions whose lowering set the hints it
+    /// carries (`hints::settle`): only hints that inlining brought into a function have one.
+    pub(crate) hint_origins: FxHashMap<(FuncId, FuncId), Vec<FuncId>>,
+    /// Per caller, the callees of calls the round before made direct through the known vtables of
+    /// objects it would replace but for them (`heap_sroa::devirt`): the next round inlines them
+    /// without charging the budget (module docs). Taken by that round.
+    pub(crate) made_direct: FxHashMap<FuncId, Vec<FuncId>>,
 }
 
 impl Budget {
@@ -195,6 +220,8 @@ impl Budget {
             set_aside: vec![],
             set_aside_total: 0,
             cycles: FxHashMap::default(),
+            hint_origins: FxHashMap::default(),
+            made_direct: FxHashMap::default(),
         }
     }
 
@@ -257,6 +284,7 @@ fn level(wants: &[u64], pool: u64) -> Option<u64> {
 /// `served` names too, but their bodies get no pass after it (`crate::optimize_served`).
 pub(crate) fn run(program: &mut Program, budget: &mut Budget, served: crate::Served) -> bool {
     let (mut state, sccs) = round(program);
+    state.made_direct = std::mem::take(&mut budget.made_direct);
     let wants = wants(program, &mut state, budget, &sccs);
     budget.share(wants);
     let mut changed = false;
@@ -307,6 +335,7 @@ fn round(program: &Program) -> (State, Vec<Vec<FuncId>>) {
         scc_of,
         call_sites: graph.call_sites.clone(),
         address_taken: graph.address_taken,
+        made_direct: FxHashMap::default(),
     };
     (state, sccs)
 }
@@ -323,6 +352,8 @@ struct State {
     /// Live count of direct call sites per function, updated as bodies are copied.
     call_sites: Vec<u32>,
     address_taken: Vec<bool>,
+    /// This round's [`Budget::made_direct`].
+    made_direct: FxHashMap<FuncId, Vec<FuncId>>,
 }
 
 /// How a call site gets inlined (decides whether the budget is charged).
@@ -394,6 +425,12 @@ fn decide(
     if site.caller_cost + size > CALLER_LIMIT {
         return None;
     }
+    // A call the round before made direct through a known vtable (an object's drop, a getter):
+    // inlined, the object can be replaced, whatever the rest of the program spent (module docs).
+    let made_direct = (state.made_direct.get(&site.caller)).is_some_and(|c| c.contains(&callee));
+    if made_direct && !recursive && size <= LOOP_COST {
+        return Some(Decision::Free);
+    }
     let once = target.linkage == velt_vir::vir::Linkage::Internal
         && !recursive
         && state.call_sites[ci] == 1
@@ -423,7 +460,7 @@ fn decide(
 
 /// Whether `func` calls nothing but functions that never return (its checks' reports).
 ///
-/// A math operation (`Rvalue::Intrinsic`) counts as the call of its runtime function it was
+/// A math operation (`Intrinsic::Math`) counts as the call of its runtime function it was
 /// lowered from before #1981, so this decides as it did then: taken as a leaf, a function like
 /// `energy` in `bench/nbody.velt`, which divides by a `Math.sqrt`, is inlined into the caller
 /// that holds the hot loop, which then runs 1% more instructions. Whether functions doing math
@@ -436,7 +473,7 @@ fn is_leaf(program: &Program, func: &Function) -> bool {
 /// [`wants`], a call its visit inlines, of a callee that is a leaf by then.
 fn leaf_unless(program: &Program, func: &Function, goes: impl Fn(usize) -> bool) -> bool {
     let math = (func.blocks.iter().flat_map(|b| &b.stmts))
-        .any(|s| matches!(s, Stmt::Assign(_, Rvalue::Intrinsic(..))));
+        .any(|s| matches!(s, Stmt::Assign(_, Rvalue::Intrinsic(Intrinsic::Math(_), _))));
     !math
         && func.blocks.iter().enumerate().all(|(bi, b)| match &b.term {
             Terminator::Call { callee, .. } => match callee {
@@ -566,6 +603,15 @@ fn inline_into(
         }
         let resume = splice::resume_extern(&program.externs);
         splice::inline_call(&program.aggs, &mut program.funcs[fi], here, &body, resume);
+        // The callee's call-site hints come with its calls, and what they stand for
+        // (`hints::settle`).
+        for &g in &body.inline_calls {
+            let had = program.funcs[fi].inline_calls.contains(&g);
+            budget.carry_hint(caller, callee, g, had);
+            if !had {
+                program.funcs[fi].inline_calls.push(g);
+            }
+        }
         let grown = program.funcs[fi].blocks.len();
         in_loop.resize(grown, in_loop[here]);
         scan.resize(grown, in_loop[here]);

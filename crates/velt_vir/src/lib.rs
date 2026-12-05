@@ -261,9 +261,9 @@ pub struct LowerOptions<'a> {
     /// (`unwrap`, `assert`, …) report the call site instead of their own location.
     pub std_root: Option<&'a Path>,
     /// Debug builds against a debug runtime: report the creation, count changes and transfers
-    /// of captured variables' cells, and calls of closures assigning them, to the runtime
-    /// (`velt_rt_cell_*`, rt_abi.md "Counted objects"), which aborts when two tasks use one
-    /// cell (#916). Off, the generated code is unchanged.
+    /// of captured variables' cells, and calls of closures assigning them, to the executor in
+    /// Velt's check (std/lang/hooks/sched_cells.velt, rt_abi.md "Counted objects"), which stops
+    /// the program when two tasks use one cell (#916). Off, the generated code is unchanged.
     pub cell_checks: bool,
     /// Describe source variables for debuggers (`Program::debug_types`, `LocalDecl::debug`;
     /// vir/debug.rs). Needs `source_map`. Off, the program is the same without them.
@@ -325,12 +325,41 @@ pub enum CycleEdge {
         class: String,
         class_span: velt_common::Span,
         field: String,
+        /// The field is a back link (`velt_sema::back_links`: its type is `C | null`, `C` holds
+        /// the field's class through another field, and every write of it is paired with that
+        /// holding), it is neither optional nor out of line, and nothing the program does with
+        /// it stops `weak C | null` from checking.
+        weak_fix: bool,
+        /// A back link that cannot be `weak` as the program stands: why, for the finding.
+        no_fix: Option<NoWeak>,
     },
     /// A strong capture of a closure.
     Capture {
         closure_span: velt_common::Span,
         var: String,
+        /// The capture can close a cycle in the function that declares the variable (through
+        /// the closures between, for a capture of a capture): the variable is a local `const` or
+        /// `let` there, not a parameter (whose value is the caller's). When it holds a function
+        /// value, a closure put in it captures, itself or through other locals holding closures,
+        /// a local that holds this closure; otherwise (an array, an object) this closure, or a
+        /// local holding it, is put into its value (`velt_sema::closure_sites`).
+        closes: bool,
+        /// The captured variable holds a function value (`T | null` of one too): two closures
+        /// held by such locals hold each other.
+        function: bool,
     },
+}
+
+/// Why a back link cannot be `weak` as the program stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NoWeak {
+    /// A test narrows a read of it here, which a `weak` field's does not.
+    Narrowed(velt_common::Span),
+    /// It is destructured here, not implemented for a `weak` field.
+    Destructured(velt_common::Span),
+    /// A value of its class crosses to another task, a lock or a copy, which a class with a
+    /// `weak` field cannot.
+    Crossed,
 }
 
 /// [`lower_checked`], also returning the program's cycle-capable entries with the cycles that

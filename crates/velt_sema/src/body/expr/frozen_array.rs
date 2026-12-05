@@ -10,10 +10,12 @@
 //! |---|---|
 //! | `xs[i] = v` (also `+=`, `??=`, `++`) | after `v`, before the store (`frozen_write.rs`'s guard) |
 //! | `xs.length = n` | the same |
-//! | `xs.push(…)`, `pop`, `shift`, `unshift`, `splice`, `fill`, `copyWithin`, `sort`, `reverse` | `IsFrozen(xs) ? (the arguments, then the error) : xs.m(…)` |
+//! | `xs.push(…)`, `pop`, `shift`, `unshift`, `splice` | `IsFrozen(xs) ? (the arguments, then the error) : xs.m(…)` |
+//! | `xs.fill(…)`, `copyWithin`, `sort`, `reverse` (they hand back the array) | `{ if (IsFrozen(xs)) (the arguments, then the error where Node writes) else xs.m(…); xs }` |
 //!
-//! The array is named by a plain path (`xs`, `this.items`): another receiver or an index with
-//! effects is refused, as for frozen objects. An array of a type parameter's elements is tested
+//! The array is named by a plain path (`xs`, `this.items`), or for a method by the path that
+//! starts calls handing the array back (`xs.reverse().fill(0)`): another receiver or an index
+//! with effects is refused, as for frozen objects. An array of a type parameter's elements is tested
 //! in every program that freezes an array (lowering's test is `false` for an instance whose array
 //! type is never frozen). A conversion of such an array to `any` is refused: a write through
 //! `any` would not test the mark.
@@ -85,25 +87,38 @@ impl FnCx<'_, '_> {
         self.intrinsic(Intrinsic::Freeze, vec![h], t, span)
     }
 
-    /// Is the array named by `object` (of type `t`) one this round tests, named by a path that
-    /// can be read again? A receiver that isn't is an error (module docs).
-    fn frozen_array_receiver(&mut self, object: &ast::Expr, t: TyId) -> bool {
+    /// The path naming the array `object` (of type `t`) when this round tests it, which can be
+    /// read again: `object` itself, or for a method's receiver (`chain`) the start of the calls
+    /// that hand it back (`xs.reverse().fill(0)` writes `xs`, [`hand_back_root`]). A receiver
+    /// that is neither is an error (module docs).
+    fn frozen_array_receiver<'e>(
+        &mut self,
+        object: &'e ast::Expr,
+        t: TyId,
+        chain: bool,
+    ) -> Option<&'e ast::Expr> {
         // The standard library writes the arrays it makes; a program's array reaches its writes
         // only through the methods tested at the program's call.
         if self.cx.scopes[self.module].is_std || !self.cx.frozen_array_checked(t) {
-            return false;
+            return None;
         }
-        if is_plain_path(object) || pure_path(object) {
-            return true;
-        }
-        // A new array (`[…].push(x)`), or the copy `sort_probe` sorts: never frozen.
-        if object.id == ast::NodeId(u32::MAX)
+        let path = if chain {
+            hand_back_root(object)
+        } else {
+            object
+        };
+        if is_plain_path(path) || pure_path(path) {
+            if std::ptr::eq(path, object) || self.same_array(path, t) {
+                return Some(path);
+            }
+        } else if path.id == ast::NodeId(u32::MAX)
             || matches!(
-                strip(object).kind,
+                strip(path).kind,
                 ast::ExprKind::Array(_) | ast::ExprKind::NumArray(_)
             )
         {
-            return false;
+            // A new array (`[…].push(x)`), or the copy `sort_probe` sorts: never frozen.
+            return None;
         }
         let shown = self.cx.display(t);
         self.cx.error(
@@ -113,7 +128,15 @@ impl FnCx<'_, '_> {
             )
             .with_note("the write is checked against the array's frozen mark (`Object.freeze`): hold the array in a variable first"),
         );
-        false
+        None
+    }
+
+    /// Is `path`, the start of a chain of calls handing back their receiver, an array of type
+    /// `t`: the calls are the array's own (a class's `sort()` may give back another array)?
+    fn same_array(&mut self, path: &ast::Expr, t: TyId) -> bool {
+        let h = self.expr(path, None, Want::Borrow);
+        let ty = &self.cx.ty;
+        ty.opt_payload(h.ty).unwrap_or(h.ty) == ty.opt_payload(t).unwrap_or(t)
     }
 
     /// `object.length` as a number, for the error (module docs).
@@ -209,7 +232,7 @@ impl FnCx<'_, '_> {
         index: Option<&ast::Expr>,
         span: Span,
     ) {
-        if !self.frozen_array_receiver(object, t) {
+        if self.frozen_array_receiver(object, t, false).is_none() {
             return;
         }
         if let Some(i) = index {
@@ -267,9 +290,10 @@ impl FnCx<'_, '_> {
             }
             return call;
         }
-        if !self.frozen_array_receiver(object, recv_ty) {
+        // The array the chain starts from, which the calls before this one handed back.
+        let Some(object) = self.frozen_array_receiver(object, recv_ty, true) else {
             return call;
-        }
+        };
         self.cx
             .demand_std(velt_common::std_module!(lang_hooks_frozen));
         let (bool_, f64_, ret) = (self.cx.ty.bool_, self.cx.ty.f64, call.ty);
@@ -355,6 +379,10 @@ impl FnCx<'_, '_> {
                     kind: hir::StmtKind::Expr(check),
                     span,
                 });
+                if self.is_hand_back(&call) {
+                    let then = self.with_lets(lets, self.unit_expr(span));
+                    return frozen_hand_back(call, cond, then, unit);
+                }
                 // What the method returns where it writes nothing: the array (nothing where
                 // its result isn't used).
                 match ret == self.cx.ty.unit {
@@ -460,6 +488,85 @@ impl FnCx<'_, '_> {
             span,
         }
     }
+}
+
+/// The block of a call that hands back its receiver (`hand_back.rs`, `{ xs.sort(); xs }`), with
+/// the frozen array's test around the call inside it (`{ if (IsFrozen(xs)) then else
+/// xs.sort(); xs }`): the block keeps its shape, so a chain (`xs.sort().join()`) still runs its
+/// statements first and borrows the receiver (`split_hand_back`), and either way the block gives
+/// the receiver, which is what the method returns where it writes nothing.
+fn frozen_hand_back(
+    mut call: hir::Expr,
+    cond: hir::Expr,
+    then: hir::Expr,
+    unit: TyId,
+) -> hir::Expr {
+    let H::Block(b) = &mut call.kind else {
+        unreachable!("ICE: a hand-back call is a block");
+    };
+    let Some(last) = b.stmts.last_mut() else {
+        unreachable!("ICE: a hand-back call's block runs the call");
+    };
+    let hir::StmtKind::Expr(inner) = &mut last.kind else {
+        unreachable!("ICE: a hand-back call's block ends with the call");
+    };
+    let span = inner.span;
+    let placeholder = hir::Expr {
+        kind: H::Lit(hir::Lit::Unit),
+        ty: unit,
+        span,
+    };
+    let mut els = std::mem::replace(inner, placeholder);
+    // A call that keeps its own result (`hand_back_call` with no method): a statement.
+    if els.ty != unit {
+        let block = hir::Block {
+            stmts: vec![hir::Stmt {
+                kind: hir::StmtKind::Expr(els),
+                span,
+            }],
+            value: None,
+            span,
+        };
+        els = hir::Expr {
+            kind: H::Block(block),
+            ty: unit,
+            span,
+        };
+    }
+    *inner = hir::Expr {
+        kind: H::If {
+            cond: Box::new(cond),
+            then: Box::new(then),
+            els: Box::new(els),
+        },
+        ty: unit,
+        span,
+    };
+    call
+}
+
+/// `object` past the calls of `sort`, `reverse`, `fill` and `copyWithin` whose result it is
+/// (`xs.reverse()` in `xs.reverse().fill(0)`): each hands back its receiver (`hand_back.rs`), so
+/// a method called on the result writes the array the chain starts from.
+fn hand_back_root(object: &ast::Expr) -> &ast::Expr {
+    if let ast::ExprKind::Call {
+        callee,
+        optional: false,
+        ..
+    } = &strip(object).kind
+    {
+        if let ast::ExprKind::Member {
+            object: inner,
+            prop,
+            optional: false,
+        } = &strip(callee).kind
+        {
+            if MUTATORS.iter().any(|m| m.1 && m.0 == prop.name) {
+                return hand_back_root(inner);
+            }
+        }
+    }
+    object
 }
 
 /// Can an index be read again for the error: no call or assignment in it?

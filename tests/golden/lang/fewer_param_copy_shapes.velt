@@ -1,0 +1,65 @@
+// More shapes of a copy whose function field takes fewer parameters (#3038): a method, an
+// optional field (present and absent), a nullable one (a function and `null`), an async
+// function, a generic object type, and a function taking some of the parameters.
+type M1 = { k: string; f(): number };
+type M2 = { k: string; f(x: string): number };
+
+type Opt1 = { f?: () => number; k: string };
+type Opt2 = { f?: (x: string) => number; k: string };
+
+type Nul1 = { f: (() => number) | null };
+type Nul2 = { f: ((x: string) => number) | null };
+
+type As1 = { f: () => Promise<number> };
+type As2 = { f: (x: string) => Promise<number> };
+
+type G1<T> = { get: () => T; tag: string };
+type G2<T> = { get: (key: string, n: number) => T; tag: string };
+
+type Two1 = { f: (a: number) => number };
+type Two2 = { f: (a: number, b: number, c: string) => number };
+
+function m(o: M1): M2 {
+  return o;
+}
+
+function opt(o: Opt1): Opt2 {
+  return o;
+}
+
+function nul(o: Nul1): Nul2 {
+  return o;
+}
+
+function gen<T>(o: G1<T>): G2<T> {
+  return o;
+}
+
+async function main() {
+  const withThis: M1 = {
+    k: "abc",
+    f() {
+      return 3;
+    },
+  };
+  console.log("method " + m(withThis).f("zz"));
+  const o1 = opt({ f: () => 4, k: "o" });
+  console.log("optional " + (o1.f ? o1.f("x") : -1));
+  const o2 = opt({ k: "none" });
+  console.log("optional absent " + (o2.f ? o2.f("x") : -1) + " " + o2.k);
+  const n1 = nul({ f: () => 5 });
+  console.log("nullable " + (n1.f !== null ? n1.f("y") : -1));
+  const n2 = nul({ f: null });
+  console.log("nullable null " + (n2.f === null));
+  const a: As2 = { f: async () => 6 };
+  console.log("async " + (await a.f("q")));
+  const g = gen<string>({ get: () => "got", tag: "t" });
+  console.log("generic " + g.get("k", 1) + " " + g.tag);
+  const t: Two2 = { f: (a: number) => a * 2 };
+  console.log("first parameter " + t.f(21, 0, "s"));
+  const src: Two1 = { f: (a: number) => a + 1 };
+  const t2: Two2 = src;
+  console.log("variable " + t2.f(1, 2, "x"));
+}
+
+main();

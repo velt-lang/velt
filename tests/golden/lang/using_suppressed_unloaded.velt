@@ -1,0 +1,29 @@
+// A program without `using` doesn't load `SuppressedError` (#3902): its `any` fields would make
+// dropping any `Error` count as running any class's hooks, and the `Error` made under `with` here
+// would then reach `Asks.toJSON`, which calls a function value.
+let calls = 0;
+
+class Asks {
+  f: () => number;
+  constructor(f: () => number) {
+    this.f = f;
+  }
+  toJSON(): number {
+    return this.f();
+  }
+}
+
+class CodeError extends Error {
+  code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+function main() {
+  const book: shared<Mutex<number>> = shared(new Mutex(7));
+  const e = book.with((n) => new CodeError(`E${n}`, "failed"));
+  console.log(e.code, e.message);
+  console.log(JSON.stringify(new Asks(() => ++calls)));
+}

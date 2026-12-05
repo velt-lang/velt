@@ -72,7 +72,10 @@ impl FnCx<'_, '_> {
         }
         if inner == sty && self.cx.union_def(sty).is_none() {
             let tag = self.str_lit(self.cx.typeof_tag(sty), span);
-            if is_place(&s) && !self.read_through_view(&s) {
+            if is_place(&s)
+                && !self.read_through_view(&s)
+                && !crate::ctor_reads::kept_field_read(self.cx, &s)
+            {
                 return tag;
             }
             let stmt = hir::Stmt {
@@ -463,7 +466,10 @@ impl FnCx<'_, '_> {
         if path.len() == 1 && self.env.params.contains(&path[0].name) {
             return None;
         }
-        match self.cx.lookup_path_at(self.module, path, ty.span)? {
+        // `x instanceof globalThis.C`: the global class `C` (#4369).
+        let item = (self.cx.lookup_path_at(self.module, path, ty.span))
+            .or_else(|| self.cx.global_this_type(self.module, path));
+        match item? {
             Item::Def(d)
                 if self
                     .cx

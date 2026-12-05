@@ -3,8 +3,8 @@
 //! written in Velt (#2649) can make one without Rust.
 //! Compiled into velt_rt_wasm too (`#[path]`).
 //!
-//! * **Rust executors** (velt_rt_wasm's, and the ABI tests' fake driver) pass `raw_cx`'s
-//!   [`RustCx`]: the header sits in the same stack value, with the table `RUST_VT` and the
+//! * **Rust executors** (velt_rt_wasm's) pass a [`RustCx`] made with [`RustCx::new`] (velt_rt_wasm's
+//!   `task::raw_cx`): the header sits in the same stack value, with the table `RUST_VT` and the
 //!   executor's `&mut Context` after it. A runtime leaf recognizes the table and uses that
 //!   `Context` as it is ([`with_context`]): nothing built. Called from C, the table's `clone`
 //!   returns a boxed header owning a clone of the Rust `Waker` (table `RUST_OWNED_VT`).

@@ -22,6 +22,21 @@ import * as tr from "./sched_node_transfer";
  * debug runtime's counters on, the exit gives that reference back (sched_exit.velt `giveBack`).
  */
 export const REPORTING = new ThreadLocal<u64>(0);
+/**
+ * While a handled node's result glue runs on this thread (`dropNow`): the glue's `schedQuiet`
+ * answers yes, and a rejection is dropped without its report. A node gets `HANDLED` without the
+ * quiet glue when its owner dropped it while awaiting it (sched_node_drop.velt `dropStarted`,
+ * #4247). Saved and restored around the call, so a drop inside the glue keeps its own answer.
+ */
+export const QUIET = new ThreadLocal<bool>(false);
+
+/**
+ * The lowered hook `schedQuiet`: asked by an unclaimed rejection's
+ * glue before it reports, whether to drop it quietly instead (`QUIET`).
+ */
+export function schedQuiet(): bool {
+  return QUIET.get();
+}
 
 /**
  * Drops node `n`'s result, which nobody claims. A promise that can reject is reported (by its
@@ -163,13 +178,16 @@ function dropNow(n: usize, thrown: usize): void {
     // An error in it is reported where it was thrown (`thrown`, above 1, for an error a callback
     // threw: `dropResult`); this thread's own location stays.
     const fl = m.load32(n + nd.N_FLAGS);
-    const moved = (fl & loc.LOC) !== 0 || thrown > 1;
+    const moved = (fl & (loc.LOC | loc.NOLOC)) !== 0 || thrown > 1;
     const own = moved ? loc.current() : 0;
     loc.claim(fl, n + nd.N_POLL);
     if (thrown > 1) {
       loc.restore(thrown);
     }
     const rejecting = (fl & nd.REJECTING) !== 0;
+    if (rejecting && (fl & HANDLED) !== 0) {
+      return dropQuiet(n, rdrop, moved ? own : 0, moved);
+    }
     if (rejecting) {
       REPORTING.set(n as u64);
     }
@@ -183,6 +201,27 @@ function dropNow(n: usize, thrown: usize): void {
     if (moved) {
       loc.restore(own);
     }
+  }
+}
+
+/**
+ * `dropNow` of handled node `n`'s rejection: its glue `rdrop` asked to drop it quietly. A panic
+ * in the glue (an error's `[Symbol.dispose]()`) can't leave `QUIET` set: a result is dropped
+ * outside any catching poll (a task's run, a checkpoint, a combinator's step), where a panic ends
+ * the process, and a synchronous dispose can't call `catchPanic`. A catch around result drops
+ * would have to restore it, as `drop_queue.velt` `dropRecover` restores the drop state.
+ */
+@noInline
+function dropQuiet(n: usize, rdrop: usize, own: usize, moved: bool): void {
+  const was = QUIET.get();
+  QUIET.set(true);
+  // SAFETY: the slot holds the finished result, `rdrop` its drop glue.
+  unsafe {
+    stateDrop(rdrop, n + nd.N_HEAD + 16);
+  }
+  QUIET.set(was);
+  if (moved) {
+    loc.restore(own);
   }
 }
 
@@ -237,9 +276,14 @@ export function reportHanded(n: usize): void {
 
 /**
  * Reports watched shared node `n`'s rejection, which no holder claimed by its task's checkpoint
- * (sched_share_watch.velt `checked`).
+ * (sched_share_watch.velt `checked`). The slot's bytes are the hub's copy, dropped only by a
+ * report, which ends the process: a converted promise whose promise someone handled (its drop
+ * would be the quiet one) has nothing to report, and the hub keeps its result.
  */
 export function reportShared(n: usize): void {
+  if (al.handledElsewhere(n)) {
+    return;
+  }
   dropNow(n, 0);
 }
 

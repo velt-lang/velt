@@ -148,6 +148,7 @@ mod intrinsics;
 mod js_string;
 mod json;
 mod key_any;
+mod key_order;
 mod keys;
 mod kinds;
 mod layout;
@@ -182,16 +183,19 @@ mod replaceable;
 mod rest_tuple_params;
 mod ret_abi;
 mod rt;
+mod rw_calls;
 mod same;
 mod sequence;
 mod shape;
 mod share;
 mod simd;
 mod spread_object;
+mod spread_update;
 mod srcloc;
 mod stabilize;
 mod static_atomic;
 mod std_defs;
+mod stdout;
 mod stmt;
 mod str_data;
 mod strbuf;
@@ -209,6 +213,8 @@ mod transfer;
 mod transfer_map;
 mod truthy;
 mod type_kinds;
+#[cfg(test)]
+pub(crate) use type_kinds::keeps_queries;
 mod type_tests;
 mod types;
 mod unset_reads;
@@ -279,6 +285,12 @@ struct Cx<'h> {
     view_fn: Option<Option<DefId>>,
     /// The standard library's functions by qualified name, built on the first lookup of the
     /// JSON glue (json/reader.rs `json_std_fn`): one map, not a scan of every def per call.
+    /// The roots of the class hierarchies whose dispose hooks may keep `this`
+    /// (`type_kinds::keeping_roots`), found on first use.
+    keeps_roots: std::cell::OnceCell<rustc_hash::FxHashSet<velt_sema::hir::DefId>>,
+    /// Each class hierarchy's `Disposed`-table link slot (`Cx::disposed_link_slot`), by root;
+    /// none for one with a generic class. Found in one pass on first use.
+    link_slots: std::cell::OnceCell<FxHashMap<DefId, Option<i128>>>,
     std_fns: std::cell::OnceCell<FxHashMap<&'h str, DefId>>,
     /// The first function or class of each name and their modules, built on the first lookup
     /// of a std definition (std_defs.rs): one map, not a scan of every def per call (7% of a
@@ -331,6 +343,10 @@ struct Cx<'h> {
     /// Lower no `await` steps (async_fn/await_order.rs): the program was lowered once and
     /// nothing in it can make a task's await word non-0.
     no_await_steps: bool,
+    /// Lower no `await` steps in the entry's poll function (await_order.rs
+    /// `entry_takes_no_steps`): only an inline `Promise.all` can raise the word, and the entry
+    /// is only ever its task's root.
+    entry_no_steps: bool,
     /// This pass only finds the counted types (`lower_program`): functions leave out the work
     /// that finds none, the versions of their view loops (view_unswitch.rs).
     facts_only: bool,
@@ -362,14 +378,16 @@ struct Cx<'h> {
     reassigned_slots: Option<FxHashSet<hir::DefId>>,
     /// The fields of object types some code assigns, once asked (index_order.rs).
     assigned_fields: Option<index_order::AssignedFields>,
+    /// The types whose keys are listed in another order than declared, once asked (key_order.rs).
+    key_orders: Option<key_order::KeyOrders>,
     /// What each function may store, with what it calls, once asked (write_effects.rs).
     fn_writes: Option<write_effects::FnWrites>,
     /// The prelude's `Error` class, once looked up (js_string.rs).
     prelude_error: Option<Option<hir::DefId>>,
     /// The prelude's `TypeError` class, once looked up (any_not_fn.rs).
     prelude_type_error: Option<Option<hir::DefId>>,
-    /// The prelude's top-level `await` mark and what it forwards to (async_fn/suspend.rs).
-    tla_marks: Option<[Option<hir::DefId>; 2]>,
+    /// The prelude's top-level `await` mark (async_fn/suspend.rs).
+    tla_mark: Option<Option<hir::DefId>>,
     static_map: FxHashMap<(Vec<u8>, u32), StaticId>,
     /// Each module constant table's stored elements (`table_read`): data and length, else `None`.
     tables: FxHashMap<hir::DefId, Option<(StaticId, usize)>>,
@@ -522,6 +540,8 @@ struct FnLower<'c, 'h> {
     /// The locals that hold an `f16`/`bf16` value (its bits), recorded in debug builds of the
     /// compiler for the check that no arithmetic, comparison or switch reads them (`half.rs`).
     half_locals: rustc_hash::FxHashSet<u32>,
+    /// The callees this function's calls should inline (`vir::Function::inline_calls`).
+    inline_calls: Vec<vir::FuncId>,
     /// Source locations parallel to `blocks`: per statement, and of the terminator.
     block_locs: Vec<(Vec<Option<SrcLoc>>, Option<SrcLoc>)>,
     /// Location recorded for statements emitted now (srcloc.rs).
@@ -635,6 +655,9 @@ struct FnLower<'c, 'h> {
     /// The next call lowered is awaited or spawned right away: its promise is not started
     /// (async_fn/start.rs).
     lazy_call: bool,
+    /// The next promise conversion lowered is an operand's before a later one that awaits: its
+    /// wrapper awaits a view of the promise (async_fn/widen.rs, all_early.rs `converted_early`).
+    view_widen: bool,
     /// While lowering a stabilized borrow (stabilize.rs): every counted object a place
     /// projection goes through is retained until the end of the statement.
     retain_hops: bool,
@@ -665,7 +688,7 @@ struct FnLower<'c, 'h> {
     /// read through a proxy (`call_def` takes it).
     super_call: bool,
     /// The location of the top-level `await` lowered last (velt_sema's `top_level_await.rs`
-    /// marks each with `topLevelAwaitAt(site)`): a suspension from here on tells the runtime it
+    /// marks each with `topLevelAwaitAt(site)`): a suspension from here on tells the executor it
     /// waits there (`velt_rt_tla_at`, async_fn/suspend.rs), only when it really suspends.
     tla_site: Option<velt_common::Span>,
     /// Building `Glue::Same`: objects inside the compared values compare by identity (same.rs).
@@ -708,6 +731,13 @@ struct FnLower<'c, 'h> {
     /// (epoch_sections.rs), unless it is one of `velt/sync/epoch`'s own (`epoch_exempt`).
     ref_loads: bool,
     epoch_exempt: bool,
+    /// The entry's poll function, lowered without `await` steps (`Cx::entry_no_steps`).
+    entry_no_steps: bool,
+    /// The inline `Promise.all`s whose elements are being evaluated, outermost first.
+    joins: Vec<async_fn::all_early::Started>,
+    /// The drops being emitted are those of a pad of `poll_started_first`'s polls, which cancel
+    /// the started children (`DropEntry::Run`).
+    cancelling: bool,
     /// Lowering a method of the prelude's `Reflect`, where a proxy's reads reach their target:
     /// a read `any` cannot do yet names #823 (any_member.rs `any_get_str`).
     in_reflect: bool,

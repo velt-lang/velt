@@ -26,10 +26,10 @@ fn counted_header(align: u32) -> i128 {
     COUNT.max(i128::from(align))
 }
 
-/// The `LOCAL` bit of a lock-set object's count word (velt_rt `read_mode`), and its count
+/// The `LOCAL` bit of a lock-set object's count word (std's read_mode.velt), and its count
 /// without it.
 pub(super) const LOCAL: i128 = 1 << 62;
-/// The `STORED` bit (velt_rt `read_mode::STORED`): a reader's object stored outside every read.
+/// The `STORED` bit (std's read_mode.velt): a reader's object stored outside every read.
 pub(super) const STORED: i128 = 1 << 61;
 const COUNT_MASK: i128 = LOCAL - 1;
 
@@ -50,6 +50,14 @@ impl FnLower<'_, '_> {
         let t = self.sub(x.ty);
         let kind = self.cx.share_kind(t);
         let counted = kind == ShareKind::Object && self.cx.counted(t);
+        // A class whose dispose hook may keep `this` (glue/dispose_keeps.rs): true, as only a
+        // `using` cleanup asks (sema body/expr/dispose_call.rs), whose hook then runs at the
+        // scope's end as in JavaScript, and its `dropDisposed` keeps the object another
+        // reference holds (giving it the table whose drop runs no hook) or frees it.
+        if self.disposes_kept(t) {
+            let _ = self.expr(x);
+            return Operand::Const(crate::vir::Const::Bool(true), Ty::Bool);
+        }
         if kind != ShareKind::Object || self.cx.lock_counted(t) || !counted {
             // Evaluated for its effects only.
             let _ = self.expr(x);
@@ -132,7 +140,7 @@ impl FnLower<'_, '_> {
         let (ask, known) = (self.new_block(), self.new_block());
         self.branch(unknown, ask, known);
         self.switch_to(ask);
-        self.call_rt(Rt::LkMode, vec![], Some(Place::local(m)));
+        self.rw_call(Rt::LkMode, vec![], Some(Place::local(m)));
         self.goto(known);
         self.switch_to(known);
         mv
@@ -176,7 +184,7 @@ impl FnLower<'_, '_> {
     }
 
     /// One more reference to the (non-null) counted object `p` of type `ty`. In read mode only
-    /// a reader's own objects are counted (velt_rt `read_mode`).
+    /// a reader's own objects are counted (std's read_mode.velt).
     pub(super) fn retain_of(&mut self, p: Operand, ty: TyId) {
         if !self.cx.lock_counted(ty) {
             return self.retain(p);
@@ -252,7 +260,7 @@ impl FnLower<'_, '_> {
             // Its count stays 1: the drop glue releases it after the reads.
             true => {
                 let glue = self.cx.func(Work::Glue(Glue::Drop, ty));
-                self.call_rt(Rt::FreeAfterReads, vec![freed, cfunc(glue)], None);
+                self.rw_call(Rt::FreeAfterReads, vec![freed, cfunc(glue)], None);
             }
             false => last(self),
         }
@@ -345,7 +353,7 @@ impl FnLower<'_, '_> {
                     lw.branch(mine, ok, stop);
                     lw.switch_to(stop);
                     let c = lw.count_addr(p);
-                    lw.call_rt(Rt::LkWrite, vec![c], None);
+                    lw.rw_call(Rt::LkWrite, vec![c], None);
                     lw.goto(ok);
                     lw.switch_to(ok);
                 },
@@ -355,7 +363,7 @@ impl FnLower<'_, '_> {
 
     /// The object of type `ty` at `p` leaves a `read` callback (transferred out of it): no longer
     /// the reader's own, unless the thread stays in read mode (the result of a `read` nested in
-    /// another, which the outer reader made: velt_rt `velt_rt_lk_leave`, which is told the kind of
+    /// another, which the outer reader made: `velt_rt_lk_leave`, which is told the kind of
     /// transfer under way, std's `xferKeeps`).
     pub(super) fn leave_read(&mut self, p: Operand, ty: TyId) {
         if !self.cx.lock_counted(ty) {
@@ -387,7 +395,7 @@ impl FnLower<'_, '_> {
                 let keeps = lw.temp(Ty::U8);
                 lw.xfer_keeps(Place::local(keeps));
                 let keeps = Operand::Copy(Place::local(keeps));
-                lw.call_rt(Rt::LkLeave, vec![c, p, glue, keeps], None);
+                lw.rw_call(Rt::LkLeave, vec![c, p, glue, keeps], None);
                 lw.goto(done);
                 lw.switch_to(done);
             },

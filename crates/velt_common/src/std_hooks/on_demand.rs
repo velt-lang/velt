@@ -70,8 +70,12 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     // A `number` stored into an integer array's element (#3182), demanded where sema finds one.
     "std/lang/hooks/int_store",
     "std/lang/hooks/number_shortest",
+    // std's writer on a native target (#2196), which std/lang/hooks/out_hooked.velt calls by role.
+    "std/lang/hooks/out_native",
     // The blocks of module state (#2196 9c): a native program with module state.
     "std/lang/hooks/module_blocks",
+    // The off-task hub of shared promises (#2196 J): a native program with a promise in live code.
+    "std/lang/hooks/share_off",
     // The weak core (#3145), demanded by a weak collection's intrinsic (`Construct::Weak`).
     "std/lang/hooks/weak",
     // The table of function properties (#2196), demanded by a write through `any`
@@ -79,6 +83,8 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     "std/lang/hooks/fn_props",
     // The inline `Mutex` lock (#2196), demanded by a `Mutex`'s `with` (`Construct::Mutex`).
     "std/lang/hooks/mutex",
+    // Its waiting, which mutex.velt calls by role, and its checked lock.
+    "std/lang/hooks/mutex_slow",
     // The errors of a write to a frozen object (#2623), demanded by sema's test of the mark.
     "std/lang/hooks/frozen",
     // The transfer map (#3584), demanded by a construct that can start a transfer

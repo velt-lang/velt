@@ -27,12 +27,10 @@
 
 #[path = "../../velt_rt/src/bytes.rs"]
 pub mod bytes;
-pub mod cell_owner;
 pub mod entry;
 #[path = "../../velt_rt/src/freed.rs"]
 pub mod freed;
 pub mod fs;
-#[path = "../../velt_rt/src/handle.rs"]
 pub mod handle;
 pub mod host;
 #[cfg(any(test, all(target_family = "wasm", target_os = "unknown")))]
@@ -61,7 +59,6 @@ pub mod str_ops;
 #[path = "../../velt_rt/src/strbuf.rs"]
 pub mod strbuf;
 pub mod task;
-#[path = "../../velt_rt/src/top_level_await.rs"]
 pub mod top_level_await;
 #[path = "../../velt_rt/src/view.rs"]
 pub mod view;

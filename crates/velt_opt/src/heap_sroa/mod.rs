@@ -40,6 +40,12 @@
 //! allocations (an error object a hot loop carries a pointer for) stays on the heap, where a copy
 //! is a pointer's and not the object's.
 //!
+//! **Late** (`run_late`). Once the rounds are done, a function with an allocation that stayed on
+//! the heap is looked at again without the copies that mean nothing: those whose result nothing
+//! reads (`dead_copies`; a copy into a local that escapes on another path only, the payload of an
+//! inlined callee's `Result`, joins the two) and those that only name an object (`names`). The
+//! function is left as it was when that replaces nothing.
+//!
 //! **Value semantics.** After the rewrite each local of a web carries its own copy of the
 //! object (`w_obj`), and `a = b` copies it. That equals the reference semantics as long as
 //! every write through one local is seen by the other locals that still read the same object.
@@ -60,12 +66,14 @@
 
 mod aliases;
 mod cost;
+mod dead_copies;
 mod devirt;
 mod flow;
+mod names;
 mod rewrite;
 mod webs;
 
-use velt_vir::vir::{AggLayout, ExternId, Function, Program, Ty};
+use velt_vir::vir::{AggLayout, ExternId, Function, Local, Program, Ty};
 
 /// The runtime allocator's externs, as lowering declares them (rt_abi.md).
 #[derive(Clone, Copy, Debug)]
@@ -114,7 +122,7 @@ pub(crate) fn run(aggs: &[AggLayout], allocator: Option<Allocator>, func: &mut F
     let Some(allocator) = allocator else {
         return Done::default();
     };
-    let Some(mut webs) = webs::scan(aggs, allocator, func) else {
+    let Some(mut webs) = webs::scan(aggs, allocator, func).webs else {
         return Done::default();
     };
     let vtables = devirt::run(allocator, func, &webs);
@@ -132,6 +140,48 @@ pub(crate) fn run(aggs: &[AggLayout], allocator: Option<Allocator>, func: &mut F
         rewrite::apply(aggs, allocator, func, &webs, &updates);
     }
     Done { replaced, vtables }
+}
+
+/// One more look, once the rounds are done (and the appends inlined, calls the object was passed
+/// to until then): objects kept on the heap by copies of their pointer that mean nothing. The
+/// copies go in a copy of `func`, which replaces it when objects could be replaced then.
+pub(crate) fn run_late(
+    aggs: &[AggLayout],
+    allocator: Option<Allocator>,
+    func: &mut Function,
+) -> bool {
+    let Some(a) = allocator else { return false };
+    let scan = webs::scan(aggs, a, func);
+    let joined = dead_copies::any(func, &scan.blocked);
+    if !joined && scan.webs.is_none() {
+        return false;
+    }
+    let mut trial = func.clone();
+    if joined {
+        // `enum_sroa`'s payload locals are copies of the object until here.
+        crate::copyprop::run(&mut trial);
+        let blocked = webs::scan(aggs, a, &trial).blocked;
+        dead_copies::remove(&mut trial, &blocked);
+    }
+    let Some(webs) = webs::scan(aggs, a, &trial).webs else {
+        return false;
+    };
+    // The names of a counted object that never change are the object (copies of it to `cost`).
+    let counted = self::counted(&trial, &webs);
+    names::forward(&mut trial, &counted);
+    let replaced = run(aggs, allocator, &mut trial).replaced;
+    if replaced {
+        *func = trial;
+    }
+    replaced
+}
+
+/// The locals of the counted webs.
+fn counted(func: &Function, webs: &webs::Webs) -> Vec<Local> {
+    (0..func.locals.len() as u32)
+        .map(Local)
+        .filter(|&l| webs.obj(l).is_some() && webs.counted(l))
+        .collect()
 }
 
 #[cfg(test)]

@@ -15,18 +15,27 @@ import * as wp from "./sched_wake_pause";
 @noInline
 export function dropPaused(n: usize, fl: u32): void {
   wp.taskRead();
-  dropStarted(n, fl, aw.ownSide(n, fl));
+  const own = aw.ownSide(n, fl);
+  if (!own) {
+    // Held for a finish that lets go of its task (sched_wake_pause.velt `VELT_SCHED_DROP_PAUSE`).
+    wp.beforeDrop(n);
+  }
+  dropStarted(n, fl, own);
 }
 
 /**
  * `nodeDrop` of started node `n` (flags `fl`, read before): on its task's thread (`own`), or not.
+ * An owner that drops the promise while it awaits it (its waker is the awaiter's, #4247: under
+ * `catchPanic`, a frame a sibling's panic drops while the promise drives itself) handled it, as
+ * Node's `await` attaches a handler: the promise runs on and its result goes quietly
+ * (`rp.HANDLED`), as it does without the panic, where the drop gives it up.
  */
 @inline("always")
 export function dropStarted(n: usize, fl: u32, own: bool): void {
   if (!own) {
     // The finish may run on another worker meanwhile (sched_node_await.velt): the one that comes
     // second drops the result. DELIVERED is the owner's own (this thread's).
-    const prev = m.or32(n + nd.N_FLAGS, nd.DETACHED);
+    const prev = m.or32(n + nd.N_FLAGS, gone(n));
     if ((prev & (nd.FINISHED | nd.DELIVERED)) === nd.FINISHED) {
       rp.dropResult(n);
     }
@@ -37,7 +46,7 @@ export function dropStarted(n: usize, fl: u32, own: bool): void {
     lost.droppedAway(n);
     return;
   } else if ((fl & nd.FINISHED) === 0) {
-    nd.setFlags(n, nd.DETACHED);
+    nd.setFlags(n, gone(n));
     if (m.load(n + nd.N_REFS) === 2 || lost.isProxy(n)) {
       return lost.dropPending(n);
     }
@@ -45,6 +54,12 @@ export function dropStarted(n: usize, fl: u32, own: bool): void {
     rp.dropResult(n);
   }
   dropDone(n);
+}
+
+/** The flags of unfinished node `n` its owner drops: `HANDLED` too while the owner awaits it. */
+@inline("always")
+function gone(n: usize): u32 {
+  return m.load(n + aw.N_AWAITER) !== 0 ? nd.DETACHED | rp.HANDLED : nd.DETACHED;
 }
 
 /** The end of a drop on the node's side: its awaiter's waker and the owner's reference go. */

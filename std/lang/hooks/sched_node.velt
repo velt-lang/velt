@@ -176,7 +176,7 @@ function pollNode(f: usize, cx: usize, claim: bool): u32 {
     // SAFETY: a lazy node's state, polled by its owner with its own cx.
     const r = unsafe { statePoll(m.ld(n + N_POLL), f + 16, cx) };
     if (r === 1) {
-      tr.finish(n, 0, FINISHED);
+      al.lazyDone(n, claim);
     }
     return r;
   }

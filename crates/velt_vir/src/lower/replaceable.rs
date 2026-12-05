@@ -529,6 +529,7 @@ fn runs_nothing(i: hir::Intrinsic) -> bool {
                 | I::ArrayReserve
                 | I::ArrayDataPtr
                 | I::StrbufPushAsciiWord
+                | I::StrStoreWords
                 | I::StrbufPushAsciiWords
         )
 }

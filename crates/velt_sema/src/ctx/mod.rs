@@ -20,36 +20,6 @@ mod slots;
 
 pub(crate) use def_table::DefTable;
 
-impl Ctx<'_> {
-    /// Freeze every definition there is now: a finished unit's (`crate::units`).
-    pub(crate) fn freeze_defs(&mut self) {
-        self.defs.freeze();
-        self.info.freeze();
-        self.def_spans.freeze();
-    }
-
-    /// Is `d` a finished unit's definition (`crate::units`), which nothing writes any more?
-    pub(crate) fn is_frozen(&self, d: DefId) -> bool {
-        self.info.is_frozen(d.0 as usize)
-    }
-
-    /// The checked functions of the unit being checked (from [`Ctx::unit_base`] on): what a
-    /// pass over function bodies after the bodies' check goes through.
-    pub(crate) fn unit_fns(&self) -> Vec<DefId> {
-        (self.fn_defs.iter().copied())
-            .filter(|d| d.0 >= self.unit_base)
-            .filter(|d| self.fn_info(*d).state == crate::defs::BodyState::Done)
-            .collect()
-    }
-
-    /// Lift the freeze: the passes that still run over every unit at once.
-    pub(crate) fn thaw_defs(&mut self) {
-        self.defs.thaw();
-        self.info.thaw();
-        self.def_spans.thaw();
-    }
-}
-
 /// A name visible at module level.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Item {
@@ -250,6 +220,8 @@ pub(crate) struct Ctx<'m> {
     /// lowering counts them from its first pass (`hir::Program::counted_objects`).
     pub counted_objects: Vec<TyId>,
     pub assigned_objects: FxHashSet<DefId>, // `hir::Program::assigned_objects` (finalize.rs)
+    pub weak_crossed: FxHashSet<DefId>,     // `hir::Program::weak_crossed` (known_weak.rs)
+    pub crossing_seen: FxHashSet<TyId>,     // the types `Ctx::note_crossing` walked
     pub unset_fields: FxHashSet<(DefId, u32)>, // `hir::Program::unset_fields` (ctor_reads)
     /// The method calls on `this` constructors make with fields not yet assigned (ctor_reads.rs).
     pub ctor_this_calls: Vec<crate::ctor_reads::ThisCall>,
@@ -326,6 +298,9 @@ pub(crate) struct Ctx<'m> {
     pub fn_defs: Vec<DefId>,
     /// Named functions used as values (`FnRef`) with type arguments, checked after ownership.
     pub fn_values: Vec<(DefId, Vec<TyId>, Span)>,
+    /// The entry each function with defaults its callers fill in is used through as a value
+    /// (`any_defaults::value_entry`), one per function.
+    pub value_entries: FxHashMap<DefId, DefId>,
     /// Declarations of the `for…of` bindings over a value read out of a `shared` (or what a
     /// method of one returns): the ownership pass refuses changing them
     /// (`ownership::finish::frozen_bindings`).
@@ -335,7 +310,7 @@ pub(crate) struct Ctx<'m> {
     /// loop's bindings are not bound into its source, `ownership::evidence`).
     pub loop_roots: FxHashMap<Span, LocalId>,
     /// Some body reads a `shared` like its `T` (`Intrinsic::SharedRead`): only then does the
-    /// ownership pass track `FnInfo::modified_params`.
+    /// ownership pass check what bodies change of values read out of one.
     pub frozen_reads: bool,
     /// Gated functions found so far (`body::gated`), for `hir::Program::cpu_targets`.
     pub cpu_targets: FxHashMap<DefId, crate::hir::CpuTargets>,
@@ -385,6 +360,9 @@ pub(crate) struct Ctx<'m> {
     pub decorator_uses: FxHashMap<crate::hir::DecoratorTarget, Vec<crate::hir::Decorator>>,
     /// The functions C calls (`@export`, `crate::decorators::export`) checked so far.
     pub c_exports: Vec<crate::hir::CExport>,
+    /// The order each object literal of a struct or object type checked so far writes its keys
+    /// in (`hir::Program::key_orders`, #1593).
+    pub key_orders: Vec<(DefId, Vec<u32>)>,
     /// For each item nested in a method (or constructor) of a class or struct: that type. Its
     /// body is inside the type's body, for `private` and `#x` (TypeScript).
     pub enclosing_class: FxHashMap<DefId, DefId>,
@@ -500,6 +478,8 @@ pub(crate) struct Ctx<'m> {
     pub borrow_pass_errors: bool,
     /// Widened call results whose callees must return fresh values (`crate::fresh_returns`).
     pub fresh_checks: Vec<crate::fresh_returns::FreshCheck>,
+    /// Functions hidden into types listing fewer parameters, and widenings (`crate::fn_hiding`).
+    pub fn_hiding: Vec<crate::fn_hiding::Event>,
     /// Objects converted by copying their fields, and telling writes (`crate::object_copies`).
     pub object_copies: crate::object_copies::Copies,
     /// What bodies do that lets a program hold an array method under another name.

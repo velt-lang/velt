@@ -213,6 +213,8 @@ function lazyRescue(g: usize, now: usize): void {
     }
     k = next;
   }
+  // A test's window (sched_debug.velt `landing`): the tasks queued again, the move not over.
+  dbg.landingPause();
   ta.landed(moving);
   m.dec(g + t.E_MOVING);
 }

@@ -1,0 +1,47 @@
+// `catchPanic` of a panic inside an `RwLock`'s `write` callback (#4086): as with a `Mutex`, the
+// lock stays held (nothing here takes it again), and the thread goes on: another `RwLock`'s reads
+// and writes and new tasks work.
+import { catchPanic, PanicError } from "velt/task";
+
+class S {
+  n: i64 = 0;
+}
+
+async function writePanics(st: shared<RwLock<S>>): Promise<number> {
+  await yieldNow();
+  st.write((s) => {
+    s.n += 1;
+    if (s.n > 0) {
+      panic("in write");
+    }
+  });
+  return 0;
+}
+
+async function caught(run: () => Promise<number>): Promise<string> {
+  try {
+    await catchPanic(run);
+    return "no panic";
+  } catch (e) {
+    return e instanceof PanicError ? "PanicError" : "other";
+  }
+}
+
+async function use(other: shared<RwLock<S>>): Promise<i64> {
+  await yieldNow();
+  other.write((s) => {
+    s.n += 5;
+  });
+  return other.read((s) => s.n);
+}
+
+async function main() {
+  const st = shared(new RwLock<S>(new S()));
+  const other = shared(new RwLock<S>(new S()));
+  console.log("write", await caught(() => writePanics(st)));
+  other.write((s) => {
+    s.n += 1;
+  });
+  console.log("other", other.read((s) => s.n));
+  console.log("task", await spawn(use(other)));
+}

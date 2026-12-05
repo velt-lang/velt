@@ -160,6 +160,8 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     // string.velt
     ("strAsciiWords", Op(I::StrAsciiWords)),
     ("strBorrowedWords", Op(I::StrBorrowedWords)),
+    ("strFromWords", Op(I::StrFromWords)),
+    ("strStoreWords", Op(I::StrStoreWords)),
     ("strByteAt", Op(I::StrByteAt)),
     ("strByteLen", Op(I::StrByteLen)),
     ("strCharCodeAt", Op(I::StrCharCodeAt)),
@@ -189,6 +191,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("contextLeave", Op(I::ContextLeave)),
     // types.velt
     ("fnCapturesNothing", Op(I::FnCapturesNothing)),
+    ("fieldLeftUnset", Op(I::FieldLeftUnset)),
     ("holdsNull", Op(I::HoldsNull)),
     ("isExactClass", Op(I::IsExactClass)),
     ("speciesNew", SpeciesNew),

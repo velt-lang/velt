@@ -1,6 +1,6 @@
 //! Where a value a `read` callback stores goes, for what it made (rt_abi_async.md §9.1). The
 //! transfer glue moves an object the reader made out of the callback and clears its `LOCAL`
-//! bit unless the frame it goes to still runs in read mode (velt_rt `velt_rt_lk_leave`). A
+//! bit unless the frame it goes to still runs in read mode (`velt_rt_lk_leave`). A
 //! callback's result goes to the code that called `read`, one callback out: by default the bit
 //! stays when the thread is still in read mode after this callback (a nested `read`'s result,
 //! the outer reader's own). A value sema transferred into a container (`Intrinsic::Transfer`)
@@ -20,7 +20,7 @@ use super::rt::Rt;
 use super::{cfunc, cint, FnLower, LkMode, Work};
 use crate::vir::{BinOp, Callee, FuncId, Local, Operand, Place, Rvalue, Terminator, Ty};
 
-/// A frame outside every read (velt_rt `velt_rt_lk_leave_to`).
+/// A frame outside every read (`velt_rt_lk_leave_to`).
 const OUTSIDE: u64 = u64::MAX;
 
 impl FnLower<'_, '_> {
@@ -44,11 +44,11 @@ impl FnLower<'_, '_> {
         }
         let was = self.temp(Ty::U64);
         let to = vec![cint(i128::from(levels), Ty::U64)];
-        self.call_rt(Rt::LkLeaveTo, to, Some(Place::local(was)));
+        self.rw_call(Rt::LkLeaveTo, to, Some(Place::local(was)));
         let v = self.share_stored(v, ty, share);
         let back = vec![Operand::Copy(Place::local(was))];
         let ignored = self.temp(Ty::U64);
-        self.call_rt(Rt::LkLeaveTo, back, Some(Place::local(ignored)));
+        self.rw_call(Rt::LkLeaveTo, back, Some(Place::local(ignored)));
         v
     }
 
@@ -249,11 +249,11 @@ impl FnLower<'_, '_> {
         }
         let was = self.temp(Ty::U64);
         let to = vec![cint(i128::from(OUTSIDE), Ty::U64)];
-        self.call_rt(Rt::LkLeaveTo, to, Some(Place::local(was)));
+        self.rw_call(Rt::LkLeaveTo, to, Some(Place::local(was)));
         f(self);
         let back = vec![Operand::Copy(Place::local(was))];
         let ignored = self.temp(Ty::U64);
-        self.call_rt(Rt::LkLeaveTo, back, Some(Place::local(ignored)));
+        self.rw_call(Rt::LkLeaveTo, back, Some(Place::local(ignored)));
     }
 
     /// Are the arguments `xs` of a call whose result a `read` callback stores into the caller's

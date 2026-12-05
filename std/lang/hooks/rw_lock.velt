@@ -1,0 +1,255 @@
+// velt/lang/hooks (internal): the reader-writer lock an `RwLock`'s writers take turns on, and its
+// readers too while its bias is revoked (rw_read.velt): parking_lot's `RawRwLock`, which the
+// runtime's `RwLock` used, on the parked threads' table (park_table.velt).
+//
+// The lock is a `u64`: `WRITER` while a writer holds it or waits for its readers to leave, the
+// readers that hold it in units of `ONE_READER`, `PARKED` while threads may be parked on its
+// address waiting for `WRITER` to go, and `WRITER_PARKED` while the writer that set `WRITER` is
+// parked on the address plus one, waiting for the last reader. A writer that set `WRITER` holds
+// new readers back, so writers don't starve; a read nested in another read on its thread (of
+// another lock: rw_read.velt, `lockSharedNested`) goes past it while readers hold the lock, or
+// readers nesting reads of two locks in opposite orders would wait for each other's writers.
+//
+// A thread that finds the lock taken spins a little, then parks; an exclusive unlock with threads
+// parked wakes all of them, and they try again.
+
+import {
+  addressAtomicCas,
+  addressAtomicLoad,
+  addressAtomicRmw,
+  addressAtomicStore,
+  atomicSpinHint,
+  inline,
+  noInline,
+} from "velt/lang/intrinsics";
+import { finishUnpark, finishUnparkAll, parkMasked, takeAll, takeFirst } from "./park_table";
+
+export const PARKED: u64 = 1;
+export const WRITER_PARKED: u64 = 2;
+export const WRITER: u64 = 8;
+export const ONE_READER: u64 = 16;
+const READERS: u64 = ~(ONE_READER - 1);
+
+/** Rounds of spinning (2, 4, 8… pauses, 64 at most) before parking. */
+export const SPINS: u32 = 10;
+
+function load(p: usize): u64 {
+  // SAFETY: a lock word, alive while a thread locks or unlocks it, changed only atomically.
+  return unsafe { addressAtomicLoad<u64>(p, "relaxed") };
+}
+
+/** Makes the word at `p` `to` if it is `from`; whether it did. */
+function cas(p: usize, from: u64, to: u64): bool {
+  // SAFETY: as `load`.
+  return unsafe { addressAtomicCas<u64>(p, from, to, "acqrel", "relaxed") } === from;
+}
+
+/** Spins round `i` of a wait (`i` < `SPINS`). */
+function spin(i: u32): void {
+  for (let k: u32 = 0; k < (2 as u32) << (i < 5 ? i : 5); k++) {
+    atomicSpinHint();
+  }
+}
+
+/** Can a reader take the lock in state `s`? A nested read also while readers hold it. */
+function readable(s: u64, nested: bool): bool {
+  return (s & WRITER) === 0 || (nested && (s & READERS) !== 0);
+}
+
+/** Takes the lock at `p` shared if it can at once. */
+export function tryLockShared(p: usize): bool {
+  return tryShared(p, false);
+}
+
+/** As `tryLockShared`, for a read nested in another read on this thread. */
+export function tryLockSharedNested(p: usize): bool {
+  return tryShared(p, true);
+}
+
+function tryShared(p: usize, nested: bool): bool {
+  let s = load(p);
+  while (readable(s, nested)) {
+    // SAFETY: as `load`.
+    const was = unsafe { addressAtomicCas<u64>(p, s, s + ONE_READER, "acquire", "relaxed") };
+    if (was === s) {
+      return true;
+    }
+    s = was;
+  }
+  return false;
+}
+
+/**
+ * Takes the lock at `p` exclusively if it can at once: no reader and no writer holds it. Threads
+ * parked on it (`PARKED`, which a parked thread leaves until an exclusive unlock wakes it) don't
+ * stop it.
+ */
+export function tryLockExclusive(p: usize): bool {
+  const s = load(p) & PARKED;
+  // SAFETY: as `load`.
+  return unsafe { addressAtomicCas<u64>(p, s, s | WRITER, "acquire", "relaxed") } === s;
+}
+
+/** Takes the lock at `p` shared, waiting while a writer holds it or waits for its readers. */
+export function lockShared(p: usize): void {
+  if (!tryShared(p, false)) {
+    lockSharedSlow(p, false);
+  }
+}
+
+/** As `lockShared`, for a read nested in another read on this thread. */
+export function lockSharedNested(p: usize): void {
+  if (!tryShared(p, true)) {
+    lockSharedSlow(p, true);
+  }
+}
+
+/** What a waiting reader does after a failed try (`sharedStep`). */
+export const RETRY: u32 = 0;
+export const SPUN: u32 = 1;
+export const PARK: u32 = 2;
+
+/**
+ * A waiting reader's step after its try failed, at spin round `spins`: `RETRY` when the lock is
+ * readable again (taken rather than marked: `PARKED` on a lock nobody waits for would stay until
+ * the next exclusive unlock) or the mark lost a race, `SPUN` after a round of spinning, `PARK`
+ * once `PARKED` is set.
+ */
+@inline("always")
+export function sharedStep(p: usize, nested: bool, spins: u32): u32 {
+  const s = load(p);
+  if (readable(s, nested)) {
+    return RETRY;
+  }
+  if ((s & PARKED) === 0) {
+    if (spins < SPINS) {
+      spin(spins);
+      return SPUN;
+    }
+    if (!cas(p, s, s | PARKED)) {
+      return RETRY;
+    }
+  }
+  return PARK;
+}
+
+@noInline
+function lockSharedSlow(p: usize, nested: bool): void {
+  let spins: u32 = 0;
+  while (true) {
+    if (tryShared(p, nested)) {
+      return;
+    }
+    const step = sharedStep(p, nested, spins);
+    if (step === SPUN) {
+      spins++;
+      continue;
+    }
+    if (step === RETRY) {
+      continue;
+    }
+    // Parked while the lock is still unreadable with threads parked: a writer holding it or
+    // waiting for readers (with no readers, for a nested read).
+    const want = WRITER | PARKED;
+    if (nested) {
+      parkMasked(p, p, WRITER | PARKED | READERS, want);
+    } else {
+      parkMasked(p, p, WRITER | PARKED, want);
+    }
+    spins = 0;
+  }
+}
+
+/** Takes the lock at `p` exclusively. */
+export function lockExclusive(p: usize): void {
+  if (!tryLockExclusive(p)) {
+    lockExclusiveSlow(p);
+  }
+}
+
+@noInline
+function lockExclusiveSlow(p: usize): void {
+  // First `WRITER`, which holds new readers back, then the readers' leaving.
+  let spins: u32 = 0;
+  while (true) {
+    const s = load(p);
+    if ((s & WRITER) === 0) {
+      if (cas(p, s, s | WRITER)) {
+        break;
+      }
+      continue;
+    }
+    if ((s & PARKED) === 0) {
+      if (spins < SPINS) {
+        spin(spins);
+        spins++;
+        continue;
+      }
+      if (!cas(p, s, s | PARKED)) {
+        continue;
+      }
+    }
+    parkMasked(p, p, WRITER | PARKED, WRITER | PARKED);
+    spins = 0;
+  }
+  spins = 0;
+  while (true) {
+    // Acquire: after the last reader's reads (its unlock releases).
+    // SAFETY: as `load`.
+    const s = unsafe { addressAtomicLoad<u64>(p, "acquire") };
+    if ((s & READERS) === 0) {
+      return;
+    }
+    if ((s & WRITER_PARKED) === 0) {
+      if (spins < SPINS) {
+        spin(spins);
+        spins++;
+        continue;
+      }
+      if (!cas(p, s, s | WRITER_PARKED)) {
+        continue;
+      }
+    }
+    // The last reader's unlock clears `WRITER_PARKED` with this queue locked, then wakes it.
+    parkMasked(p + 1, p, WRITER_PARKED, WRITER_PARKED);
+    spins = 0;
+  }
+}
+
+/** Ends a shared hold of the lock at `p`. */
+export function unlockShared(p: usize): void {
+  // SAFETY: as `load`.
+  const was = unsafe { addressAtomicRmw<u64>(p, "sub", ONE_READER, "release") };
+  // The last reader, with the writer that waits for it parked.
+  if ((was & (READERS | WRITER_PARKED)) === (ONE_READER | WRITER_PARKED)) {
+    wakeWriter(p);
+  }
+}
+
+@noInline
+function wakeWriter(p: usize): void {
+  const n = takeFirst(p + 1);
+  // SAFETY: as `load`. With the writer's queue locked, so its park sees the bit gone or is woken.
+  unsafe {
+    addressAtomicRmw<u64>(p, "and", ~WRITER_PARKED, "relaxed");
+  }
+  finishUnpark(p + 1, n, 0);
+}
+
+/** Ends this thread's exclusive hold of the lock at `p`. */
+export function unlockExclusive(p: usize): void {
+  if (!cas(p, WRITER, 0)) {
+    unlockExclusiveSlow(p);
+  }
+}
+
+@noInline
+function unlockExclusiveSlow(p: usize): void {
+  const n = takeAll(p);
+  // SAFETY: as `load`; held exclusively by this thread, so no reader and no writer's readers'
+  // wait: what is left is `PARKED`, which goes with the threads woken (the queue locked).
+  unsafe {
+    addressAtomicStore<u64>(p, 0, "release");
+  }
+  finishUnparkAll(p, n);
+}

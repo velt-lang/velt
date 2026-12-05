@@ -14,11 +14,7 @@ pub(super) enum Rt {
     StrClone,
     StrDrop,
     StrCmp,
-    /// `charCodeAt` on a non-ASCII string (ASCII is read inline).
-    WriteStr,
     TlaAt,
-    WriteBool,
-    WriteByte,
     Panic,
     Exit,
     /// An uncaught error is reported next: only the first thread to report goes on.
@@ -35,12 +31,6 @@ pub(super) enum Rt {
     Round,
     Trunc,
     FAbs,
-    /// The debug runtime's cell owner check (`LowerOptions::cell_checks`, cells.rs).
-    CellNew,
-    CellUse,
-    CellGive,
-    CellCopy,
-    CellFree,
     // M3: futures and tasks (rt_abi_async.md §1, §2, §8, §9)
     FutPeek,
     /// Another holder of a promise (shared promises, #212).
@@ -89,7 +79,6 @@ pub(super) enum Rt {
     SpawnTransfer,
     SpawnFut,
     SpawnTarget,
-    MutexInit,
     MutexLock,
     MutexLockChecked,
     RwLockInit,
@@ -137,10 +126,7 @@ impl Rt {
             Rt::StrClone => ("velt_rt_str_clone", vec![Ptr, Ptr], Unit, false),
             Rt::StrDrop => ("velt_rt_str_drop", vec![Ptr], Unit, false),
             Rt::StrCmp => ("velt_rt_str_cmp", vec![Ptr, Ptr], I32, false),
-            Rt::WriteStr => ("velt_rt_write_str", vec![U32, Ptr], Unit, false),
             Rt::TlaAt => ("velt_rt_tla_at", vec![Ptr], Unit, false),
-            Rt::WriteBool => ("velt_rt_write_bool", vec![U32, Bool], Unit, false),
-            Rt::WriteByte => ("velt_rt_write_byte", vec![U32, U8], Unit, false),
             Rt::Panic => ("velt_rt_panic", vec![Ptr], Unit, true),
             Rt::Exit => ("velt_rt_exit", vec![I32], Unit, true),
             Rt::UncaughtReport => ("velt_rt_uncaught_report", vec![], Unit, false),
@@ -155,11 +141,6 @@ impl Rt {
             Rt::Round => math(MathOp::Round),
             Rt::Trunc => math(MathOp::Trunc),
             Rt::FAbs => math(MathOp::Abs),
-            Rt::CellNew => ("velt_rt_cell_new", vec![Ptr, Ptr], Unit, false),
-            Rt::CellUse => ("velt_rt_cell_use", vec![Ptr], Unit, false),
-            Rt::CellGive => ("velt_rt_cell_give", vec![Ptr], Unit, false),
-            Rt::CellCopy => ("velt_rt_cell_copy", vec![Ptr, Ptr], Unit, false),
-            Rt::CellFree => ("velt_rt_cell_free", vec![Ptr], Unit, false),
             _ => self.sig_m3(),
         }
     }
@@ -215,7 +196,6 @@ impl Rt {
             ),
             Rt::SpawnFut => f("velt_rt_spawn_fut", vec![Ptr, U64, Ptr], Ptr),
             Rt::SpawnTarget => f("velt_rt_spawn_target", vec![I64], Unit),
-            Rt::MutexInit => f("velt_rt_mutex_init", vec![Ptr], Unit),
             Rt::MutexLock => f("velt_rt_mutex_lock", vec![Ptr], Unit),
             Rt::MutexLockChecked => f("velt_rt_mutex_lock_checked", vec![Ptr], Unit),
             Rt::MutexUnlock => f("velt_rt_mutex_unlock", vec![Ptr], Unit),

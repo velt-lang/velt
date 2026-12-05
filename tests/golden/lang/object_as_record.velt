@@ -1,0 +1,74 @@
+// An `object` where a `Record<string, any>` is expected, as TypeScript allows (#3055): the record
+// is the object itself, so a write through it reaches the object. A fresh tuple converts element
+// by element; an element stays the same value.
+const state = { checked: true, n: 1 };
+const o: object = state;
+const r: Record<string, any> = o;
+console.log(r["checked"], r.n);
+r.n = 7;
+console.log(state.n);
+function keys(x: Record<string, any>): string {
+  return Object.keys(x).join(",");
+}
+console.log(keys(o));
+class Point {
+  x = 1;
+  y = 2;
+}
+const p: object = new Point();
+const rp: Record<string, any> = p;
+console.log(rp["x"] + rp["y"]);
+rp["x"] = 10;
+console.log((p as Point).x);
+function asRecord(x: object): Record<string, any> {
+  return x;
+}
+console.log(asRecord(state)["checked"]);
+let later: Record<string, any> = {};
+later = o;
+console.log(later.n);
+const maybe: object | null = Math.random() < 2 ? state : null;
+const mr: Record<string, any> | null = maybe;
+console.log(mr === null ? "none" : mr["n"]);
+console.log(r === (o as Record<string, any>));
+
+// Fresh tuples: a literal and a call's result.
+function pairOf(x: object, k: string): [object, string] {
+  return [x, k];
+}
+function read(t: [Record<string, any>, string]): unknown {
+  return t[0][t[1]];
+}
+console.log(read(pairOf(o, "checked")));
+const lit: [Record<string, any>, string] = [o, "n"];
+console.log(lit[0][lit[1]]);
+lit[0]["n"] = 9;
+console.log(state.n);
+class Base {
+  name(): string {
+    return "base";
+  }
+}
+class Sub extends Base {
+  override name(): string {
+    return "sub";
+  }
+}
+function subPair(): [Sub, number] {
+  return [new Sub(), 1];
+}
+const bp: [Base, number] = subPair();
+console.log(bp[0].name(), bp[1]);
+function numPair(): [number, string] {
+  return [3, "x"];
+}
+const up: [number | string, string] = numPair();
+up[0] = "now a string";
+console.log(up[0], up[1]);
+const opt: [number | null, string] = numPair();
+console.log(opt[0], opt.length);
+// The copy the shared-tuple error suggests: a new tuple of the same elements.
+const shared: [object, string] = [state, "checked"];
+const copied: [Record<string, any>, string] = [shared[0], shared[1]];
+copied[0]["checked"] = false;
+console.log(state.checked, shared[0] === copied[0]);

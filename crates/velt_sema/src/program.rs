@@ -97,6 +97,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         unset_fields,
         freezable,
         changes_held,
+        weak_crossed,
         glue_bodies,
         null_proto_records,
         record_fills,
@@ -131,6 +132,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         generated,
         decorators,
         c_exports,
+        key_orders,
         fn_wrappers,
     } = p;
     let n = types.len() as u32;
@@ -147,6 +149,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("unset_fields", set(unset_fields)),
         ("freezable", set(freezable)),
         ("changes_held", set(changes_held)),
+        ("weak_crossed", set(weak_crossed)),
         ("glue_bodies", set(glue_bodies)),
         ("null_proto_records", one(null_proto_records)),
         ("record_fills", one(record_fills)),
@@ -177,6 +180,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("generated", set(generated)),
         ("decorators", set(decorators)),
         ("c_exports", one(c_exports)),
+        ("key_orders", one(key_orders)),
         ("fn_wrappers", set(fn_wrappers)),
     ]
 }
@@ -212,6 +216,7 @@ fn build(
         assigned_objects,
         unset_fields,
         changes_held,
+        weak_crossed,
         glue_bodies,
         objects,
         any,
@@ -241,6 +246,7 @@ fn build(
         unset_fields: unset_fields.into_iter().collect(),
         freezable: objects.freezable.iter().copied().collect(),
         changes_held: changes_held.into_iter().collect(),
+        weak_crossed: weak_crossed.into_iter().collect(),
         glue_bodies: glue_bodies.into_iter().collect(),
         fn_shapes: fn_shapes.into_iter().collect(),
         null_proto_records: objects.null_proto_records,
@@ -276,6 +282,12 @@ fn build(
         generated: generated.into_iter().collect(),
         decorators: std::mem::take(&mut cx.decorator_uses).into_iter().collect(),
         c_exports: std::mem::take(&mut cx.c_exports),
+        key_orders: {
+            let mut k = std::mem::take(&mut cx.key_orders);
+            k.sort_unstable();
+            k.dedup();
+            k
+        },
     };
     (program, diags)
 }

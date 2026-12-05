@@ -107,6 +107,8 @@ pub(super) enum Work {
     /// so it can be started (async_fn/kept.rs).
     RaceBoxPoll(TyId),
     RaceBoxDrop(TyId),
+    /// Poll of a boxed promise made settled: its state is its result (async_fn/all.rs).
+    SettledPoll,
     /// Poll / drop of the wrapper widening a `Promise<T, E1>` into a `Promise<T, E2>`
     /// (async_fn/widen.rs).
     WidenPoll(TyId, TyId),

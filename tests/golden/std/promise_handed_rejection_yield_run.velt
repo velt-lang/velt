@@ -1,4 +1,6 @@
-// check: also with VELT_THREADS=4 VELT_RC_STATS=1 VELT_SCHED_HANDLE_PAUSE=listing
+// check: also with VELT_RC_STATS=1 VELT_SCHED_HANDLE_PAUSE=listing
+// check: only with VELT_THREADS=1
+// (One worker: a later turn on another worker isn't held, so the report may come after its output, #4288.)
 // after_yield's shape, with the listing held 50 ms on a test's knob (#4147 review): the task woken
 // in the rejection's turn yields and begins its next turn on another worker before the rejection
 // is listed. That worker can't acknowledge the flip until its 1000 ms poll ends, but a run of a

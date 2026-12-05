@@ -1,7 +1,7 @@
 // velt/lang/hooks (internal): the roles of a shared promise of the executor in Velt going away
 // (sched_share.velt): a holder dropped or handed over gives up its role, and the last one drops
 // the settled result, or, when nobody took it, gives it back to the node, whose own drop reports a
-// rejection nobody handled (as the runtime's task/shared.rs `release` does). The hub is freed
+// rejection nobody handled (as the off-task hub's `release` does, share_off.velt). The hub is freed
 // then, its node dropped as its owner drops it, unless the original handed to another task is
 // still held there (whichever of the two goes second frees it).
 
@@ -75,6 +75,11 @@ export function release(h: usize, f: usize): void {
   }
   const i = wt.waiterIndex(h, f);
   if (i < m.ld(h + sh.H_WLEN)) {
+    // Dropped while it awaits the promise (#4247): that await handled it, as a combinator's
+    // handling does (`handledHolder`), so a rejection nobody takes now goes quietly.
+    if (sh.isOrig(h, f) || m.ld(f - sh.FRONT) === 0) {
+      m.or32(h + sh.H_FLAGS, sh.CLAIMED);
+    }
     wt.removeWaiter(h, i);
     if (i === 0 && (m.load32(h + sh.H_FLAGS) & (sh.AWAY | sh.DONE)) === sh.AWAY) {
       // The next waiter is woken by the node's finish now.

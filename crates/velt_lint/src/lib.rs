@@ -102,6 +102,9 @@ fn fix_note(fix: &Fix) -> String {
     let flag = match fix.applicability {
         velt_common::Applicability::Safe => "--fix",
         velt_common::Applicability::Review => "--fix=review",
+        velt_common::Applicability::Manual => {
+            return format!("by hand: {} (no `velt check --fix` writes it)", fix.title);
+        }
     };
     format!("fix: {} (`velt check {flag}`)", fix.title)
 }

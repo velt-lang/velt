@@ -115,12 +115,15 @@ impl Cx<'_> {
 
     /// The type arguments of `t` when it is an instance of `pat`, a generic type whose type
     /// arguments are among its implementation's `generics` parameters (`G<T0, …>`; an object
-    /// literal's struct in a generic function may name some of them only, in another order).
+    /// literal's struct in a generic function may name some of them only, in another order), or
+    /// an array `T0[]` (the prelude's `extend<T> Array<T>` makes arrays `Iterable<T>`, #4284).
     fn identity_instance(&mut self, pat: TyId, generics: u32, t: TyId) -> Option<Vec<TyId>> {
-        let (TyKind::Adt(d, params), TyKind::Adt(e, args)) = (self.kind(pat), self.kind(t)) else {
-            return None;
+        let (params, args) = match (self.kind(pat), self.kind(t)) {
+            (TyKind::Adt(d, params), TyKind::Adt(e, args)) if d == e => (params, args),
+            (TyKind::Array(p), TyKind::Array(a)) => (vec![p], vec![a]),
+            _ => return None,
         };
-        if d != e || params.len() != args.len() {
+        if params.len() != args.len() {
             return None;
         }
         let top = params.iter().filter_map(|p| match self.kind(*p) {

@@ -150,11 +150,17 @@ impl FnCx<'_, '_> {
         if sig.required > n && !want.rest && undefined_args == 0 {
             return None;
         }
+        // A function whose value fills in its defaults (`any_defaults::value_entry`) takes
+        // `undefined` for them as it is: the value itself, the same function wherever it is taken.
+        let entry_fills = |s: &mut Self| match s.named_plain_fn(arg) {
+            Some(hir::FnWrapped::Fn(e, _)) => crate::any_defaults::value_target(s.cx, e) != e,
+            _ => false,
+        };
         if sig.shape() == want
             && !drops_result
             && !widens_result
             && !becomes_task
-            && !self.defaults_take_undefined(&sig, &want_tys)
+            && (!self.defaults_take_undefined(&sig, &want_tys) || entry_fills(self))
         {
             return None;
         }
@@ -181,6 +187,18 @@ impl FnCx<'_, '_> {
             Wrap::Call
         };
         let callee = self.callback_callee(arg);
+        // `crate::fn_hiding`: parameters the wrapper passes nothing, or a value's type passed
+        // more arguments than it lists (a declared function's own parameters are its type's).
+        let own = sig.shape();
+        if !want.rest && (own.rest || own.fixed > want.fixed) {
+            self.cx.note_hide(expected, arg.span, own.rest);
+        }
+        // What the value is, followed by the pass (`exact_fn`): the closure a `const` names may
+        // be one it holds a wrapper of.
+        if let Callee::Value(v, _) = &callee {
+            let exact = self.exact_fn(v);
+            self.cx.note_fn_widen(v.ty, expected, arg.span, exact);
+        }
         Some(self.wrap(callee, want, &args, wrap, Some(exp)))
     }
 
@@ -260,6 +278,9 @@ impl FnCx<'_, '_> {
             let local = self.declare_local(&name, v.ty, LocalKind::Const);
             if let Some(c) = closure {
                 self.f.closure_consts.insert(local, c);
+            }
+            if let H::FnRef(d, args) = &v.kind {
+                self.f.fn_consts.insert(local, (*d, args.clone()));
             }
             (local, v)
         });

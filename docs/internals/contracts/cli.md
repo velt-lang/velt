@@ -348,9 +348,9 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   package) is an error diagnostic with `location: null`. `-v` prints stage timings to stderr.
   Every JSON diagnostic also has `"code"` (the lint rule, such as `perf/<rule>` or
   `ts-compat/<rule>`; `null` for the check's own diagnostics), `"fixes"` (each `{"title",
-  "applicability": "safe"|"review", "edits": [{"location", "replacement"}]}`; empty for none) and
-  `"fix"` (the first fix when it is one edit, as `{"location", "replacement", "title"}`, else
-  `null`).
+  "applicability": "safe"|"review"|"manual", "edits": [{"location", "replacement"}]}`; empty for
+  none; a `manual` one no `--fix` mode applies) and `"fix"` (the first fix that is not `manual`,
+  when it is one edit, as `{"location", "replacement", "title"}`, else `null`).
   `--target <triple>` checks for that target (the `#name` variants it selects, the C functions it
   has; default the host). `--no-generators` runs no source generator; code that needs one is an
   error (also for `build`, `run` and `dev`).
@@ -483,7 +483,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   marker (the root too when it is then empty); layout `v5/<kind>/` (keys are BLAKE3 hashes)
   with kinds `cl` (Cranelift compiled functions, Cranelift's incremental-cache key with the
   Cranelift version), `stdfn` (the std cache below: objects of single std functions, file
-  entries), `stdhook` (prebuilt hook modules, below), `llvm`
+  entries), `stdhook` (prebuilt hook modules, below), `stdhooklib` (their library for `velt
+  dev`, below), `llvm`
   (unit objects, keyed by clang's path, size, time, reported version (for zig's clang, zig's
   version with it) and arguments, whether it is zig's, the host triple and the IR),
   `std-ast` (std files' parses, `velt_syntax::encode_module`, keyed by the compiler identity,
@@ -624,6 +625,30 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   prebuilt hooks: <module>: no object` (`<module>` its specifier, `velt/lang/hooks/…`), a fill
   that failed as ``velt: prebuilt hooks: no object of `<entry>`: <why>``, and after optimization
   `velt: prebuilt hooks: <n> objects linked` when the program still calls into any.
+  `velt dev`'s JIT looks objects up as a debug build does (`std_cache/prebuilt_jit.rs`), and fills
+  none. At its check's first lookup it opens the shared library of the objects of every module
+  whose manifest has no `static` and no `tls` line (`RTLD_NOW`, its symbols local), stored in the
+  build cache (kind `stdhooklib`) under BLAKE3 over `velt prebuilt hook library 1` and each such
+  module's table entry and object key; a found module is one the library holds, and the program
+  calls `velt_hook_<entry>` there. A library the cache lacks is linked by a detached process (its
+  own process group, no inherited streams; started once per key per host), the internal
+  `velt cache hook-library --target <t> --key <hex> <object>...`, while that check compiles the
+  modules in. On Unix its niceness is the host's plus 10, at most 19 (`nice`). It holds the
+  lock file `<cache>/warm/hooks/<hex>.lock` while it links (a second
+  one waits, then finds the library stored), removes link directories older than ten minutes
+  (`$TMPDIR/velt-hook-lib-*`), links in a new private one (velt_link `link_hook_library`: the
+  bundled lld on Linux, else the system's `cc` with `-nostartfiles`; `-undefined dynamic_lookup`
+  on macOS) and stores the library. A host that exits, restarts or is killed doesn't stop it.
+  When it ends, a thread of the host's opens the library, so the reload that takes it opens no
+  file. While the host runs, `-v` prints
+  `velt: std's prebuilt hook library is linked and open` (or why not), and a reload that finds
+  it open prints `velt: std's prebuilt hook library is open already`. The next start opens it.
+  The library calls the runtime inside `velt`,
+  which exports the `velt_rt_*` symbols dynamically (veltc `build.rs`). The std files of the
+  library's modules are watched as the program's are, so an edit of one reloads. No build cache,
+  no library yet, a link that fails or a library that doesn't open: every module is a miss, and
+  `-v` prints ``velt: std's prebuilt hook modules are compiled in: <why>``. Windows links no
+  library (`velt.exe` exports nothing; #4281).
 - The launcher (crates/velt_launcher, binary `velt-launcher`, installed as
   `<root>/bin/velt[.exe]`; `<root>` is the launcher's grandparent directory, else it exits 1).
   A first argument `+<toolchain>` is removed and selects that toolchain (reason `+<toolchain>`);

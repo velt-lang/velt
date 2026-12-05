@@ -128,7 +128,8 @@ fn optional_default(
 
 /// Default `e` of parameter `optional` (written `x?: T`) or not, of type `ty`, of a method
 /// of the interface an object literal with no expected type implements
-/// (`expr/literal_iface.rs`): checked as an interface method's.
+/// (`expr/literal_iface.rs`): checked as an interface method's. One the method applies itself
+/// (`in_callee`: its parameter takes `undefined`, as an arrow's) is checked as an arrow's.
 pub(crate) fn literal_method_default(
     cx: &mut Ctx,
     module: usize,
@@ -136,7 +137,7 @@ pub(crate) fn literal_method_default(
     ty: TyId,
     fn_name: &str,
 ) -> crate::hir::Expr {
-    match optional {
+    match optional || in_callee(cx, e, ty) {
         true => optional_default(cx, module, &[], e, ty),
         false => check_default(cx, module, &[], (fn_name, None, None), e, ty),
     }

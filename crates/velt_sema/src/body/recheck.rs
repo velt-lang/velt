@@ -22,6 +22,7 @@ pub(crate) struct Lens {
     diags: usize,
     throw_checks: usize,
     fresh_checks: usize,
+    fn_hiding: usize,
     object_copies: [usize; 8],
     fn_values: usize,
     fn_defs: usize,
@@ -40,6 +41,7 @@ impl Lens {
             diags: cx.diags.len(),
             throw_checks: cx.throw_checks.len(),
             fresh_checks: cx.fresh_checks.len(),
+            fn_hiding: cx.fn_hiding.len(),
             object_copies: cx.object_copies.mark(),
             fn_values: cx.fn_values.len(),
             fn_defs: cx.fn_defs.len(),
@@ -141,6 +143,7 @@ impl Mark {
         cx.diags.truncate(m.diags);
         cx.throw_checks.truncate(m.throw_checks);
         cx.fresh_checks.truncate(m.fresh_checks);
+        cx.fn_hiding.truncate(m.fn_hiding);
         cx.object_copies.rollback(m.object_copies);
         cx.fn_values.truncate(m.fn_values);
         let fns = cx.fn_defs.split_off(m.fn_defs);
@@ -222,6 +225,7 @@ impl Mark {
             m.fresh_checks,
             &ranges(|l| l.fresh_checks),
         );
+        keep_ranges(&mut cx.fn_hiding, m.fn_hiding, &ranges(|l| l.fn_hiding));
         let copies = &mut cx.object_copies;
         let start = m.object_copies;
         keep_ranges(
@@ -309,6 +313,8 @@ fn keep_impl_fns(cx: &mut Ctx, fns: Vec<DefId>) -> Vec<DefId> {
 /// body and captures are emptied so that passes over every definition (move checking) find
 /// nothing in it. (A function without a body would be an extern declaration.)
 fn drop_orphan(cx: &mut Ctx, d: DefId) {
+    // A function's value entry made in the rolled-back check is made again at its next use.
+    cx.value_entries.retain(|_, e| *e != d);
     if let Some(Def::Fn(f)) = &mut cx.defs[d.0 as usize] {
         f.body.block.stmts.clear();
         f.body.block.value = None;
@@ -465,6 +471,7 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
     drop_own(&mut cx.diags, &own(&|l| l.diags));
     drop_own(&mut cx.throw_checks, &own(&|l| l.throw_checks));
     drop_own(&mut cx.fresh_checks, &own(&|l| l.fresh_checks));
+    drop_own(&mut cx.fn_hiding, &own(&|l| l.fn_hiding));
     let copies = |i: usize| own(&move |l: &Lens| l.object_copies[i]);
     let c = &mut cx.object_copies;
     drop_own(&mut c.copies, &copies(0));
@@ -550,6 +557,7 @@ mod tests {
             diags: 0,
             throw_checks: 0,
             fresh_checks: 0,
+            fn_hiding: 0,
             object_copies: [0; 8],
             fn_values: 0,
             fn_defs: 0,

@@ -13,6 +13,7 @@ mod any_text;
 mod arg_order;
 mod args;
 mod array_ctor;
+mod array_elems;
 mod arrow_defaults;
 mod asserted_rmw;
 mod assign;
@@ -154,10 +155,12 @@ mod json_callbacks;
 mod json_layout;
 pub(crate) mod jsx;
 mod key_index;
+mod key_order_sites;
 mod late_let_update;
 mod lit;
 mod literal_iface;
 mod literal_keys;
+mod literal_reserved_keys;
 mod literal_this;
 mod literal_this_result;
 mod species;
@@ -179,6 +182,7 @@ mod mixed_array;
 mod names;
 mod namespaces;
 mod narrowing_casts;
+mod never_fns;
 mod never_null;
 mod nothing_slot;
 mod num_array;
@@ -211,6 +215,7 @@ mod param_member;
 mod per_use;
 mod primitive_statics;
 mod process;
+mod promise_array;
 mod promise_new;
 mod promise_same;
 mod promise_then;
@@ -230,6 +235,7 @@ mod record_props;
 mod record_view;
 mod record_view_cast;
 mod regex_args;
+mod regex_overrides;
 mod regexp_match_reads;
 mod rest_forms;
 mod rest_shapes;
@@ -244,6 +250,7 @@ mod spread_array;
 mod spread_cond;
 mod spread_optional;
 mod spread_param;
+mod spread_posts;
 pub(crate) mod static_copy;
 mod struct_lit_removed;
 mod structured_clone;
@@ -265,6 +272,7 @@ mod throws_mismatch;
 mod top_level_await;
 pub(super) mod trial_memo;
 mod truthiness;
+mod truthiness_errors;
 mod tuple_text;
 mod type_tests;
 mod typeof_member;
@@ -301,9 +309,6 @@ impl FnCx<'_, '_> {
             Some(h) => h,
             None => self.expr(e, Some(exp), want),
         };
-        if self.in_place_misuse(e, &h, exp) {
-            return self.error_expr(e.span);
-        }
         self.coerce(h, exp)
     }
 
@@ -328,8 +333,6 @@ impl FnCx<'_, '_> {
         let h = self.seeded_trap_value(h);
         let temps = std::mem::replace(&mut self.call_temps, outer);
         let h = self.with_lets(temps, h);
-        // `Object.keys(r).sort()`: the temporary array it sorted (`in_place_chain`).
-        let h = self.in_place_value(e, h);
         // `s.add(x)`: the receiver it hands back, read as `want` says (`hand_back`).
         let h = self.hand_back_want(h, want);
         // An integer from the standard library is a number in user code (`numbers`).
@@ -405,7 +408,7 @@ impl FnCx<'_, '_> {
             A::This => self.this_expr(want, span),
             A::Super => {
                 self.cx.err(
-                    "`super` can only be used as `super(...)` in a constructor or `super.method(...)`",
+                    "`super` can only be used as `super(...)` in a constructor, `super.method(...)` or `super[Symbol.split](...)`",
                     span,
                 );
                 self.error_expr(span)

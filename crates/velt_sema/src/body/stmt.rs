@@ -73,10 +73,9 @@ impl FnCx<'_, '_> {
                 if let Some(src) = super::for_map_held::loop_only_source(v, &stmts[i + 1..]) {
                     self.f.loop_only_iters.insert(src);
                 }
-                if v.kind == ast::VarKind::AwaitUsing {
-                    // The rest of the block runs in a `try` whose `finally` awaits the cleanup.
-                    self.await_using(v, s.span, &stmts[i + 1..], out);
-                    return;
+                if matches!(v.kind, ast::VarKind::Using | ast::VarKind::AwaitUsing) {
+                    // The rest of the block runs in a `try` whose `finally` disposes (using.rs).
+                    return self.using_decl(v, s.span, &stmts[i + 1..], out);
                 }
                 // `const f = fn as T; f.a = …;`: the cast may take the writes (#921).
                 if let Some(pending) = super::expr::callable_writes(v, &stmts[i + 1..]) {
@@ -123,6 +122,7 @@ impl FnCx<'_, '_> {
                 // `assertIsT(x);` (`asserts v is T`) narrows `x` after it (`predicates.rs`).
                 let facts = self.assertion_facts(e);
                 let h = self.expr_stmt(e);
+                self.f.loose_never_call |= self.loose_never_stmt(e, &h);
                 Self::push(out, S::Expr(h), span);
                 if let Some(p) = facts {
                     self.assertion_checked(p, span, out);
@@ -566,16 +566,19 @@ impl FnCx<'_, '_> {
             }
             init => (ty, init),
         };
+        // `const r = log("x")`: `undefined`, as in TypeScript (void_local.rs).
+        let (ty, init) = match init {
+            Some(h) if ty == self.cx.ty.unit && ann.is_none() => {
+                let h = self.void_as_undefined(h);
+                (h.ty, Some(h))
+            }
+            init => (ty, init),
+        };
         if ty == self.cx.ty.unit {
-            let mut d = Diagnostic::error(
+            self.cx.error(Diagnostic::error(
                 format!("variable `{}` cannot have type `void`", name.name),
                 name.span,
-            );
-            let note = v.init.as_ref().zip(init.as_ref());
-            if let Some(note) = note.and_then(|(e, h)| self.in_place_note(e, h)) {
-                d = d.with_note(note);
-            }
-            self.cx.error(d);
+            ));
         }
         let kind = match v.kind {
             ast::VarKind::Const | ast::VarKind::Let if alias.is_some() => LocalKind::Using,
@@ -621,6 +624,9 @@ impl FnCx<'_, '_> {
         if let (LocalKind::Const, Some(e), Some(h)) = (kind, &v.init, &init) {
             if let Some(shape) = self.regex_const_shape(e, h.ty) {
                 self.f.regex_consts.insert(local, shape);
+            }
+            if let Some(t) = self.new_const_class(e, h.ty) {
+                self.f.new_consts.insert(local, t);
             }
         }
         if let (None, Some(h)) = (ann, &init) {

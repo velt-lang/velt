@@ -47,12 +47,14 @@ mod assigned_fields;
 mod ast_walk;
 mod atomic_copies;
 mod augment_scope;
+pub mod back_links;
 mod body;
 mod brands;
 mod c_memory;
 mod call_sigs;
 mod callables;
 mod check_work;
+pub mod closure_sites;
 mod collect;
 mod copy_flow;
 mod copy_types;
@@ -73,6 +75,7 @@ mod expansive_types;
 mod ffi_ptr;
 mod finalize;
 mod flow;
+mod fn_hiding;
 mod fn_types;
 mod freezable;
 mod fresh_returns;
@@ -89,6 +92,7 @@ mod hasher_tests;
 mod holds_promise;
 mod hook_calls;
 mod hooks;
+pub mod key_order;
 pub mod transfer_starts;
 pub mod value_params;
 #[doc(hidden)]
@@ -192,7 +196,13 @@ mod written_types;
 
 use velt_common::{Diagnostic, Diagnostics, Span};
 
-pub use body::lazy_std::ANY_BIGINT;
+pub use body::lazy_std::{ANY_BIGINT, ANY_COLLECTIONS};
+
+/// The names of Node's globals `globalThis.<name>` reads (for tests).
+#[doc(hidden)]
+pub fn node_global_names() -> impl Iterator<Item = &'static str> {
+    body::expr::NODE_GLOBALS.iter().map(|(n, _)| *n)
+}
 pub use check_work::{check_work, CheckWork};
 pub use dispatch::{instantiation_work, InstantiationWork};
 pub use generating::{check_generating, check_generating_kept, Checked};

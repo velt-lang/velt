@@ -44,6 +44,9 @@ keys! {
     inspect => "INSPECT", "nodejs.util.inspect.custom", registered;
     // Typed arrays: the kind a class's elements are (a subclass may override it).
     typed_array_kind => "TYPED_ARRAY_KIND", "velt.typedArray.kind", registered;
+    // Typed arrays: element `i` as a number, which `any` reflection lists (`velt_vir`
+    // `any_reflect_typed.rs`).
+    typed_array_get => "TYPED_ARRAY_GET", "typedArrayGet";
     // Arrays: `xs[i]` that reads `undefined` past the end, as JS (`velt_sema` `indexers.rs`).
     array_get => "ARRAY_GET", "arrayGet";
     // `xs.reduce(f)` without an initial value (`velt_sema` `method_call.rs`).

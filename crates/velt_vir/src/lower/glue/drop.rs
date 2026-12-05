@@ -172,6 +172,57 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// `dropDisposed(x)` (hir `Intrinsic::DropDisposed`) of the class object at `place` (or
+    /// `null`): dropped as `drop_expand` drops it, without the `[Symbol.dispose]()` hook a
+    /// `using` cleanup called just before. Its count is released: it was the only reference,
+    /// except for a class whose hook may keep `this` (`isUnique` is true for one, rc.rs), where
+    /// the hook may have stored `this` or another reference holds the object; then it lives on
+    /// with its class's `Disposed` table, and its last drop frees it without running the hook
+    /// again (glue/dispose_keeps.rs).
+    pub(in crate::lower) fn drop_disposed(&mut self, place: &Place, ty: TyId) {
+        let ty = match self.cx.kind(ty) {
+            TyKind::Option(e, _) if self.cx.ty(ty) == Ty::Ptr => e,
+            _ => ty,
+        };
+        let TyKind::Adt(d, _) = self.cx.kind(ty) else {
+            ice("dropDisposed of a value that is not a class object")
+        };
+        if !self.cx.is_class(ty) || self.cx.ty(ty) != Ty::Ptr {
+            ice("dropDisposed of a value that is not a class object");
+        }
+        let obj = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place.clone())));
+        let done = self.new_block();
+        let nn = self.non_null(obj.clone());
+        self.when(nn, done);
+        let o = obj.clone();
+        let free = move |lw: &mut Self| {
+            if lw.cx.has_header(d) {
+                let vt = lw.obj_vtable(o.clone(), ty);
+                let f = lw.dispatch(vt, super::vtable::SLOT_DROP_DISPOSED);
+                lw.call_entry(f, vec![o], vec![Ty::Ptr], Ty::Unit);
+            } else {
+                lw.call_glue(Glue::ObjDropDisposed, ty, vec![o]);
+            }
+        };
+        // The glue of a class whose hook may keep `this` sees its count (glue/dispose_keeps.rs),
+        // or this code does it in place for a class with no subclass, or whose tables link to
+        // their `Disposed` tables (`Cx::disposed_link_slot`).
+        if self.disposes_kept(ty) && !self.cx.has_subclasses(d) {
+            self.kept_or_free_exact(obj, ty);
+        } else if self.disposes_kept(ty) {
+            if !self.kept_or_free_classes(obj.clone(), ty) {
+                free(self);
+            }
+        } else if self.cx.counted(ty) {
+            let weak = self.cx.weak_capable(ty);
+            self.release_of(obj, ty, weak, free);
+        } else {
+            free(self);
+        }
+        self.goto(done);
+        self.switch_to(done);
+    }
+
     /// Drop the inline value of a boxed array / object type (`dispose()` first).
     pub(super) fn drop_inline(&mut self, v: &Place, ty: TyId) {
         if let TyKind::Array(e) = self.cx.kind(ty) {
@@ -334,6 +385,9 @@ impl FnLower<'_, '_> {
     /// The object drop of class `ty`: a loop over its self fields (drop_chain.rs) or one
     /// field after the other, each bracketed for the runtime when it can nest (drop_depth.rs).
     pub(super) fn obj_drop_body(&mut self, obj: vir::Local, ty: TyId) {
+        if self.disposes_kept(ty) {
+            return self.kept_obj_drop_body(obj, ty);
+        }
         if let Some(chain) = self.cx.drop_chain(ty) {
             self.obj_drop_chain_body(obj, ty, chain);
         } else {
@@ -358,6 +412,33 @@ impl FnLower<'_, '_> {
             self.pads.popped.truncate(held);
             self.object_free(Operand::Copy(p), ty);
         }
+        self.terminate(Terminator::Return(unit()));
+    }
+
+    /// `Glue::ObjDropDisposed`: [`Self::obj_drop_body`] without the hook, which a `using`
+    /// cleanup called (`drop_disposed`): the fields one after the other, then the memory.
+    pub(super) fn obj_drop_disposed_body(&mut self, obj: vir::Local, ty: TyId) {
+        // A hook that may have kept the object (glue/dispose_keeps.rs).
+        if self.disposes_kept(ty) {
+            self.kept_or_free(obj, ty);
+        }
+        let p = Place::local(obj);
+        let held = self.pads.popped.len();
+        self.pads
+            .popped
+            .push(DropEntry::Disposing(p.clone(), ty, 0));
+        let tys = self.cx.adt_field_tys(ty);
+        for (i, t) in tys.into_iter().enumerate() {
+            let rest = DropEntry::Disposing(p.clone(), ty, i as u32 + 1);
+            *self
+                .pads
+                .popped
+                .last_mut()
+                .unwrap_or_else(|| ice("no pad entry")) = rest;
+            self.drop_field(&p, ty, i as u32, t, None);
+        }
+        self.pads.popped.truncate(held);
+        self.object_free(Operand::Copy(p), ty);
         self.terminate(Terminator::Return(unit()));
     }
 
@@ -405,9 +486,29 @@ impl FnLower<'_, '_> {
             });
         } else {
             let vt = self.cx.ty(ty);
+            // The immortal `undefined` (`Cx::undefined_box`) is never freed.
+            let undefined = (self.cx.kind(ty).clone(), self.cx.intern(TyKind::Bool));
+            let skip = match undefined {
+                (TyKind::Option(b, n), bool_)
+                    if b == bool_ && n == velt_sema::hir::Nothing::Undefined =>
+                {
+                    let s = Operand::Const(vir::Const::Static(self.cx.undefined_box()), Ty::Ptr);
+                    let d = Operand::Copy(Place::local(data));
+                    let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(vir::BinOp::Eq, d, s));
+                    let (done, free) = (self.new_block(), self.new_block());
+                    self.branch(is, done, free);
+                    self.switch_to(free);
+                    Some(done)
+                }
+                _ => None,
+            };
             let p = self.deref_param(data, ty);
             self.drop_glue(p, ty);
             self.free(Operand::Copy(Place::local(data)), vt);
+            if let Some(done) = skip {
+                self.goto(done);
+                self.switch_to(done);
+            }
         }
         self.terminate(Terminator::Return(unit()));
     }

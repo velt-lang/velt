@@ -1,0 +1,38 @@
+// An awaited promise that never gives a value (`await stop()`, `stop` declared `Promise<never>`)
+// as one side of a join that gives a value: `?:` (either arm, nested), `??`, `||`, `&&`, and the
+// join as a call's argument. Its side only rejects or ends the program, so the other side alone
+// gives the value; the join's result took the `await`'s missing value and failed VIR
+// verification (#4357). A rejecting one is caught like any rejection.
+// Plain TypeScript: Node prints the same and exits with 5.
+async function stop(s: string): Promise<never> { console.log("stop " + s); process.exit(5); }
+async function fail(s: string): Promise<never> { throw new Error("fail " + s); }
+
+function show(n: number, s: string): string {
+  return `${n}:${s}`;
+}
+
+async function main() {
+  const ok = Number("1") == 1;
+  const v: string | null = ok ? "v" : null;
+  const a: number = ok ? 3 : await stop("a");
+  const b = !ok ? await stop("b") : "b";
+  const c = v ?? await stop("c");
+  const d = v || await stop("d");
+  const e = !ok && await stop("e") ? 1 : 2;
+  console.log(a, b, c, d, typeof e);
+  const n = ok ? (v != null ? 4 : await stop("n1")) : await stop("n2");
+  console.log(n);
+  console.log(show(ok ? 5 : await stop("arg"), v ?? await stop("arg2")));
+  const w = ok ? 6 : await fail("w");
+  console.log(w);
+  try {
+    const x = !ok ? 7 : await fail("x");
+    console.log("not reached", x);
+  } catch (err) {
+    console.log((err as Error).message);
+  }
+  const z: number = !ok ? 8 : await stop("end");
+  console.log("not reached", z);
+}
+
+main();

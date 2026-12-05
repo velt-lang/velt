@@ -1,18 +1,19 @@
 //! `perf/cycle-capable` (docs/internals/design/cycles.md "The lint"): a type whose values can
 //! be part of a reference cycle, which counting never frees. An evidence rule: the compiler's
 //! cycle analysis gives the records (veltc turns `velt_vir::CycleSite`s into them), and this
-//! places each at the field or capture of the package that closes the cycle, once per place.
+//! places each at the field or capture of the package that closes the cycle, once per place,
+//! with a fix-it to `weak` where that compiles today.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use velt_common::{Diagnostic, FileId, SourceMap, Span};
+use velt_common::{Applicability, Diagnostic, FileId, Fix, SourceMap, Span};
 use velt_sema::SourceModule;
 use velt_syntax::ast;
 use velt_syntax::visit::{walk_module, Visit};
 
 use crate::perf::file_profiles;
-use crate::{Finding, Levels, Profile, Profiles};
+use crate::{Finding, Levels, Profile, ProfiledFix, Profiles};
 
 pub const CYCLE_CAPABLE: &str = "perf/cycle-capable";
 
@@ -31,9 +32,20 @@ pub enum Edge {
         class: At,
         name: String,
         field: String,
+        /// The field is a back link, and `weak` before its type checks (`velt_vir::CycleEdge`).
+        weak_fix: bool,
+        /// A back link that cannot be `weak` as the program stands: why (`no fix: …`).
+        no_fix: Option<String>,
     },
     /// The closure at `closure` captures `var`.
-    Capture { closure: At, var: String },
+    Capture {
+        closure: At,
+        var: String,
+        /// The capture can close a cycle where `var` is declared (`velt_vir::CycleEdge::Capture`).
+        closes: bool,
+        /// `var` holds a function value.
+        function: bool,
+    },
 }
 
 /// A cycle-capable entry of the program.
@@ -55,6 +67,10 @@ pub struct CycleCapable {
 /// Where a component is reported in the loaded program.
 struct Place {
     span: Span,
+    /// The span of the field's type, for the fix.
+    fix_ty: Option<Span>,
+    /// Why a back link placed here gets no fix.
+    no_fix: Option<String>,
     what: String,
     /// The entry whose cycle passes here.
     item: usize,
@@ -111,9 +127,9 @@ pub fn cycle_capable(
     out
 }
 
-/// Where a component is reported: a capture, else a field, else a class's declaration, the first
-/// in the entries' cycles in a reported file (not std's; a dependency's with `deps`); else
-/// nowhere.
+/// Where a component is reported: a field that can be made `weak`, else a capture, else another
+/// field, else a class's declaration, the first in the entries' cycles in a reported file (not
+/// std's; a dependency's with `deps`); else nowhere.
 fn place(
     items: &[CycleCapable],
     group: &[usize],
@@ -123,17 +139,35 @@ fn place(
     deps: bool,
 ) -> Option<Place> {
     let module_of = |file: FileId| modules.iter().find(|m| m.file == file);
+    let in_package = |(f, at): (FileId, u32)| {
+        module_of(f).is_some_and(|m| !m.is_std)
+            && of_span(Span::new(f, at, at)) != Profile::Dependency
+    };
     // A component with no class of the package (a dependency's signals and their reactions, a
     // std server and the closure that closes it) is not the package's to fix, even where one of
     // its closures captures a value of it: with `deps` it goes to the dependency, else nowhere.
-    let own = group.iter().any(|&i| {
-        let decl = items[i].decl.as_ref().and_then(|d| resolve(d, sm));
-        items[i].entry.starts_with("class ")
-            && decl.is_some_and(|(f, at)| {
-                module_of(f).is_some_and(|m| !m.is_std)
-                    && of_span(Span::new(f, at, at)) != Profile::Dependency
+    // A component of closures alone is the package's when one of its captures written there
+    // closes a cycle where its variable is declared (two arrows that call each other, an array
+    // or an object holding the closure that captures it), and it is placed at such a capture: a
+    // capture of a parameter (a middleware's `next`, `compose(fs)`'s array), or of a local
+    // nothing puts this closure back into, only shares a type with the closure.
+    let class_items = group
+        .iter()
+        .filter(|&&i| items[i].entry.starts_with("class "));
+    let own = if class_items.clone().next().is_some() {
+        class_items.into_iter().any(|&i| {
+            (items[i].decl.as_ref())
+                .and_then(|d| resolve(d, sm))
+                .is_some_and(in_package)
+        })
+    } else {
+        closures_alone(items, group)
+            && closing(items, group).any(|e| match e {
+                Edge::Capture { closure, .. } => resolve(closure, sm).is_some_and(in_package),
+                Edge::Field { .. } => false,
             })
-    });
+    };
+    let alone = closures_alone(items, group);
     let reported = |m: &SourceModule, s: Span| {
         let dep = of_span(s) == Profile::Dependency;
         !m.is_std && if own { deps || !dep } else { deps && dep }
@@ -156,30 +190,54 @@ fn place(
         let item = &items[i];
         for e in written(&item.edges) {
             match e {
-                Edge::Field { class, name, field } => {
+                Edge::Field {
+                    class,
+                    name,
+                    field,
+                    weak_fix,
+                    no_fix,
+                } => {
                     let Some((file, at)) = resolve(class, sm) else {
                         continue;
                     };
                     let Some(module) = module_of(file) else {
                         continue;
                     };
-                    let Some(span) = find_field(module, at, name, field) else {
+                    let Some((span, ty)) = find_field(module, at, name, field) else {
                         continue;
                     };
                     if !reported(module, span) {
                         continue;
                     }
+                    let fix_ty = ty.filter(|_| *weak_fix);
+                    // A back link, with or without its fix, is where the cycle is closed.
+                    let rank = if fix_ty.is_some() || no_fix.is_some() {
+                        0
+                    } else {
+                        2
+                    };
                     let what = format!("its field `{field}`");
                     offer(
-                        2,
+                        rank,
                         Place {
                             span,
+                            fix_ty,
+                            no_fix: no_fix.clone(),
                             what,
                             item: i,
                         },
                     );
                 }
-                Edge::Capture { closure, var } => {
+                Edge::Capture {
+                    closure,
+                    var,
+                    closes,
+                    ..
+                } => {
+                    // Of closures alone, only a capture that closes the cycle is where it is.
+                    if alone && !closes {
+                        continue;
+                    }
                     let Some((file, at)) = resolve(closure, sm) else {
                         continue;
                     };
@@ -195,6 +253,8 @@ fn place(
                         1,
                         Place {
                             span,
+                            fix_ty: None,
+                            no_fix: None,
                             what,
                             item: i,
                         },
@@ -215,6 +275,8 @@ fn place(
                 3,
                 Place {
                     span,
+                    fix_ty: None,
+                    no_fix: None,
                     what,
                     item: i,
                 },
@@ -261,19 +323,58 @@ fn finding(
     if cycle.is_empty() {
         cycle = items[place.item].cycle.iter().map(|n| display(n)).collect();
     }
-    let notes = vec![
+    let mut notes = vec![
         format!("the cycle: {}", cycle.join(" -> ")),
         "counting alone cannot free a cycle: until the cycle collector (#3119) lands, the \
          objects of a cycle the program lets go of stay allocated (Node frees them); with it, \
          every object of these types is traced at its collections, which a `weak` back \
          reference avoids"
             .to_string(),
-        "a back reference that should not keep its target alive can be a `weak T | null` \
-         field, or a closure can capture a `weak` local (`const self: weak C | null = this`, \
-         read as `const t = self; if (t !== null) …`); \
-         `// velt-allow(perf/cycle-capable): why` acknowledges an intended cycle"
-            .to_string(),
     ];
+    let mut fixes = vec![];
+    match place.fix_ty {
+        Some(ty) => {
+            notes.push(
+                "a `weak` field does not keep its target alive, and reads `null` once it is gone: \
+                 an object reached only through it (a node kept only by a child's `parent`) is freed, \
+                 so it is right only while something else keeps the holder for as long as each of \
+                 its children is used (a child returned or kept after its holder is dropped reads \
+                 `null`), which the compiler cannot prove"
+                    .into(),
+            );
+            // Whether the holder outlives its children is a fact of the whole program: the
+            // edit is only ever applied by hand.
+            fixes.push(ProfiledFix {
+                fix: Fix::replace(
+                    "make the field `weak`".to_string(),
+                    Span::new(ty.file, ty.lo, ty.lo),
+                    "weak ",
+                    Applicability::Manual,
+                ),
+                portable: false,
+            });
+        }
+        None => notes.extend(place.no_fix.as_ref().map(|why| format!("no fix: {why}"))),
+    }
+    let mut closes = closing(items, group).peekable();
+    let calls = closes.peek().is_some()
+        && closes.all(|e| matches!(e, Edge::Capture { function: true, .. }));
+    if closures_alone(items, group) && calls {
+        notes.push(
+            "closures that call each other through the `const`s that hold them keep each other \
+             alive; nested `function` declarations call each other without holding one another; \
+             `// velt-allow(perf/cycle-capable): why` acknowledges an intended cycle"
+                .into(),
+        );
+    } else if place.fix_ty.is_none() {
+        notes.push(
+            "a back reference that should not keep its target alive can be a `weak T | null` \
+             field, or a closure can capture a `weak` local (`const self: weak C | null = this`, \
+             read as `const t = self; if (t !== null) …`); \
+             `// velt-allow(perf/cycle-capable): why` acknowledges an intended cycle"
+                .into(),
+        );
+    }
     Finding {
         code: CYCLE_CAPABLE,
         span: place.span,
@@ -283,8 +384,27 @@ fn finding(
             place.what
         ),
         notes,
-        fixes: vec![],
+        fixes,
     }
+}
+
+/// Is the component `group` one of closures alone: no class among its entries nor on their
+/// cycles, and no written edge a field?
+fn closures_alone(items: &[CycleCapable], group: &[usize]) -> bool {
+    group.iter().all(|&i| {
+        let item = &items[i];
+        !item.entry.starts_with("class ")
+            && !item.cycle.iter().any(|n| n.starts_with("class "))
+            && written(&item.edges).all(|e| matches!(e, Edge::Capture { .. }))
+    })
+}
+
+/// The written captures of `group` that close a cycle where their variable is declared
+/// (`Edge::Capture::closes`).
+fn closing<'a>(items: &'a [CycleCapable], group: &'a [usize]) -> impl Iterator<Item = &'a Edge> {
+    (group.iter())
+        .flat_map(|&i| written(&items[i].edges))
+        .filter(|e| matches!(e, Edge::Capture { closes: true, .. }))
 }
 
 /// The loaded file and offset of `at`.
@@ -335,14 +455,19 @@ fn class_name_at(module: &SourceModule, at: u32) -> Option<Span> {
     class_at(module, at, None).map(|t| t.name.span)
 }
 
-/// The name of the field `field` declared in the body of class `name` at `at`.
-fn find_field(module: &SourceModule, at: u32, name: &str, field: &str) -> Option<Span> {
+/// The field `field` declared in the body of class `name` at `at`: its name and its type.
+fn find_field(
+    module: &SourceModule,
+    at: u32,
+    name: &str,
+    field: &str,
+) -> Option<(Span, Option<Span>)> {
     let t = class_at(module, at, Some(short(name)))?;
     let f = t
         .fields
         .iter()
         .find(|f| f.name.name == field && !f.is_static)?;
-    Some(f.name.span)
+    Some((f.name.span, written_weakable(&f.ty).then_some(f.ty.span)))
 }
 
 /// The edges the source writes: not a capture of a compiler-made local (`#adapted0`, the
@@ -357,6 +482,29 @@ fn written(edges: &[Edge]) -> impl Iterator<Item = &Edge> {
 /// (`a::Node`, `std/prelude/map::Map`).
 fn short(name: &str) -> &str {
     name.rsplit("::").next().unwrap_or(name)
+}
+
+/// Is the written type `C | null`, `C` a type name, where `weak C | null` parses and checks? Not
+/// an alias (`type Link = C | null`), `null | C`, nor `C | undefined`.
+fn written_weakable(ty: &ast::TypeExpr) -> bool {
+    let ast::TypeExprKind::Union(parts) = &ty.kind else {
+        return false;
+    };
+    fn name(t: &ast::TypeExpr) -> Option<&str> {
+        match &t.kind {
+            ast::TypeExprKind::Named { path, .. } if path.len() == 1 => Some(path[0].name.as_str()),
+            _ => None,
+        }
+    }
+    match &parts[..] {
+        [c, n] => {
+            // Written as is: `(C | null)` parses as the union, and `weak (C | null)` does not check.
+            c.span.lo == ty.span.lo
+                && matches!(n.kind, ast::TypeExprKind::Null)
+                && name(c).is_some_and(|c| c != "undefined")
+        }
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -376,19 +524,53 @@ mod tests {
             Edge::Capture {
                 closure: at(1),
                 var: "#adapted0".into(),
+                closes: false,
+                function: false,
             },
             Edge::Capture {
                 closure: at(2),
                 var: "b".into(),
+                closes: true,
+                function: true,
             },
             Edge::Field {
                 class: at(3),
                 name: "Btn".into(),
                 field: "onClick".into(),
+                weak_fix: false,
+                no_fix: None,
             },
         ];
         let kept: Vec<&Edge> = written(&edges).collect();
         assert_eq!(kept, vec![&edges[1], &edges[2]]);
+    }
+
+    /// The type of field `p` of class `A` in `src`.
+    fn field_ty(src: &str) -> ast::TypeExpr {
+        let (m, _) = velt_syntax::parse_file(FileId(0), src);
+        let t = (m.items.iter())
+            .find_map(|i| match &i.kind {
+                ast::ItemKind::Class(t) => Some(t),
+                _ => None,
+            })
+            .unwrap();
+        t.fields
+            .iter()
+            .find(|f| f.name.name == "p")
+            .unwrap()
+            .ty
+            .clone()
+    }
+
+    #[test]
+    fn weak_goes_only_before_c_or_null_as_written() {
+        let ok = |ty: &str| written_weakable(&field_ty(&format!("class A {{ p: {ty} = null; }}")));
+        assert!(ok("A | null"));
+        assert!(!ok("(A | null)"));
+        assert!(!ok("null | A"));
+        assert!(!ok("A | undefined"));
+        assert!(!ok("A | B | null"));
+        assert!(!ok("Up"));
     }
 
     #[test]

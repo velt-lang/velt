@@ -79,6 +79,150 @@ pub(crate) fn default_entry(cx: &mut Ctx, def: DefId, called: bool) -> DefId {
     entry
 }
 
+/// The function a named function `def` is as a value (`const f: any = plain`, #4069): `def`
+/// itself, or one entry per function (`Ctx::value_entries`, so the value is the same function
+/// wherever it is taken) whose defaulted parameters are `T | undefined`, which calls `def` with
+/// each default where its argument is `undefined`, as [`default_entry`] does for a method.
+/// Its type is TypeScript's for the function (`(x?: number) => string`), so a call through the
+/// value that leaves the argument out, typed or through `any`, gets the default; a direct call
+/// still calls `def`. A static method is one too (it has no receiver). An async function's
+/// entry returns its promise (`ret`: the promise type); the defaults are filled in before it
+/// starts, as a typed call's are (#4084). So does a generator's (`ret`: the generator with its
+/// errors), before the generator object exists, as in JavaScript (#4449).
+pub(crate) fn value_entry(cx: &mut Ctx, def: DefId, ret: TyId) -> DefId {
+    if let Some(&e) = cx.value_entries.get(&def) {
+        return e;
+    }
+    // Its defaults may not be checked yet: a module constant's initializer is checked early.
+    crate::body::defaults::param_defaults(cx, def);
+    let filled = filled_params(cx, def);
+    let f = cx.fn_info(def);
+    let plain = f.this.is_none();
+    // An async function's errors reject its promise and a generator's are its result's: the
+    // call throws none of them.
+    let errors_in_result = f.is_async || f.is_generator || f.is_async_gen;
+    if filled.is_empty() || !plain {
+        return def;
+    }
+    // `f#value`: the function's own name to `hir::declared_fn_name` (its `name` as a value), and
+    // its span, which keys its `length` (`hir::Program::fn_shapes`).
+    let (name, span, module) = (format!("{}#value", f.name), f.span, f.module);
+    let (generics, fparams, rest) = (f.generics.clone(), f.params.clone(), f.rest);
+    let (params, defaults) = entry_params(cx, fparams, &filled);
+    let mut info = crate::collect::fn_placeholder(
+        name.clone(),
+        span,
+        span,
+        module,
+        crate::defs::FnKind::Free,
+        None,
+    );
+    let targs: Vec<TyId> = (0..generics.len() as u32).map(|i| cx.ty.param(i)).collect();
+    info.generics = generics;
+    info.rest = rest;
+    info.params = params.clone();
+    info.ret = ret;
+    info.fixed_modes = true;
+    info.state = crate::defs::BodyState::Done;
+    info.local_kinds = params
+        .iter()
+        .map(|_| crate::body::LocalKind::Param)
+        .collect();
+    info.throw_srcs = match errors_in_result {
+        true => vec![],
+        false => vec![crate::defs::ThrowSrc::Call(def, targs.clone(), span)],
+    };
+    let entry = cx.alloc_def(span, crate::defs::DefInfo::Fn(Box::new(info)));
+    let read = |i: usize, p: &ParamSig| hir::Expr {
+        kind: H::Local(
+            LocalId(i as u32),
+            match p.mode {
+                PassMode::Owned => hir::UseMode::Move,
+                PassMode::Copy => hir::UseMode::Copy,
+                PassMode::BorrowMut => hir::UseMode::BorrowMut,
+                PassMode::Borrow => hir::UseMode::Borrow,
+            },
+        ),
+        ty: p.ty,
+        span,
+    };
+    let call = hir::Expr {
+        kind: H::Call {
+            callee: hir::Callee::Def(def, targs),
+            args: params.iter().enumerate().map(|(i, p)| read(i, p)).collect(),
+        },
+        ty: ret,
+        span,
+    };
+    let unit = cx.ty.unit;
+    let stmt = match ret == unit {
+        true => hir::StmtKind::Expr(call),
+        false => hir::StmtKind::Return(Some(call)),
+    };
+    let locals = (params.iter())
+        .map(|p| hir::LocalDef {
+            name: p.name.clone(),
+            ty: p.ty,
+            mutable: false,
+            boxed: false,
+            weak: false,
+            span,
+        })
+        .collect();
+    cx.defs[entry.0 as usize] = Some(Def::Fn(hir::FnDef {
+        name,
+        generics: targs_len(cx, entry),
+        params: (params.iter().enumerate())
+            .map(|(i, p)| hir::Param {
+                local: LocalId(i as u32),
+                ty: p.ty,
+                mode: p.mode,
+            })
+            .collect(),
+        ret,
+        is_async: false,
+        is_generator: false,
+        self_ty: None,
+        captures: vec![],
+        shares_captures: false,
+        body: hir::Body {
+            locals,
+            block: hir::Block {
+                stmts: vec![hir::Stmt { kind: stmt, span }],
+                value: None,
+                span,
+            },
+        },
+        throws: None,
+        span,
+    }));
+    fill_defaults(cx, entry, 0, &filled, defaults);
+    cx.value_entries.insert(def, entry);
+    entry
+}
+
+/// The function `d` is the value of: `d` itself, or the function of a [`value_entry`].
+pub(crate) fn value_target(cx: &Ctx, d: DefId) -> DefId {
+    (cx.value_entries.iter())
+        .find(|(_, &e)| e == d)
+        .map_or(d, |(&f, _)| f)
+}
+
+fn targs_len(cx: &Ctx, d: DefId) -> u32 {
+    cx.fn_info(d).generics.len() as u32
+}
+
+/// The parameter types of function `def` as a value whose calls fill in its defaults: those of
+/// its [`value_entry`] (a defaulted parameter takes `undefined`), the generator wrappers'
+/// too (`FnCx::generator_value`).
+pub(crate) fn value_param_types(cx: &mut Ctx, def: DefId) -> Vec<TyId> {
+    crate::body::defaults::param_defaults(cx, def);
+    let filled = filled_params(cx, def);
+    let params = cx.fn_info(def).params.clone();
+    let (params, _) = entry_params(cx, params, &filled);
+    params.iter().map(|p| p.ty).collect()
+}
+
 /// The parameters of `def` whose defaults its callers fill in (module docs): not one of a
 /// type that takes `undefined` as it is, whose default the function applies itself, and not a
 /// rest parameter, whose "default" is its empty array, which the call packs (`any_rest`).
@@ -123,7 +267,9 @@ fn takes_undefined(cx: &Ctx, t: TyId) -> bool {
 /// In synthesized function `entry`, whose body calls `callee(this, p1, …)` (`first`: the
 /// arguments before the parameters, the receiver of a method) in its last call statement, the
 /// arguments of parameters `filled` become `p === undefined ? default : p` (`defaults`, per
-/// parameter), and the entry throws what the defaults throw.
+/// parameter), each in a local of its own before the call (`let a = …; callee(this, p1, a)`,
+/// so that no argument is moved while an earlier one is borrowed), and the entry throws what
+/// the defaults throw.
 fn fill_defaults(
     cx: &mut Ctx,
     entry: DefId,
@@ -135,21 +281,24 @@ fn fill_defaults(
         panic!("ICE: fill_defaults on a synthesized method");
     };
     let span = f.span;
-    let call = (f.body.block.stmts.iter_mut().rev())
-        .find_map(|s| match &mut s.kind {
-            hir::StmtKind::Return(Some(c)) | hir::StmtKind::Expr(c)
-                if matches!(c.kind, H::Call { .. }) =>
-            {
-                Some(c)
-            }
-            _ => None,
-        })
+    let is_call = |s: &hir::Stmt| match &s.kind {
+        hir::StmtKind::Return(Some(c)) | hir::StmtKind::Expr(c) => {
+            matches!(c.kind, H::Call { .. })
+        }
+        _ => false,
+    };
+    let at = (f.body.block.stmts.iter())
+        .rposition(is_call)
         .expect("ICE: a synthesized method calls its target");
-    let mut throws = vec![];
-    let call_args = match &mut call.kind {
-        H::Call { args, .. } => std::mem::take(args),
+    let call_args = match &mut f.body.block.stmts[at].kind {
+        hir::StmtKind::Return(Some(c)) | hir::StmtKind::Expr(c) => match &mut c.kind {
+            H::Call { args, .. } => std::mem::take(args),
+            _ => panic!("ICE: a synthesized method ends in its call"),
+        },
         _ => panic!("ICE: a synthesized method ends in its call"),
     };
+    let mut throws = vec![];
+    let mut lets = vec![];
     let mut args = vec![];
     for (k, a) in call_args.into_iter().enumerate() {
         // Parameter `i` is argument `i + first`.
@@ -220,18 +369,40 @@ fn fill_defaults(
                 body: read(given, inner),
             },
         ];
-        args.push(hir::Expr {
+        let value = hir::Expr {
             kind: H::Match {
                 scrutinee: Box::new(read(p, opt)),
                 arms,
             },
             ty: inner,
             span,
+        };
+        let arg = LocalId(f.body.locals.len() as u32);
+        f.body.locals.push(hir::LocalDef {
+            name: "<arg>".into(),
+            ty: inner,
+            mutable: false,
+            boxed: false,
+            weak: false,
+            span,
         });
+        lets.push(hir::Stmt {
+            kind: hir::StmtKind::Let {
+                local: arg,
+                init: Some(value),
+            },
+            span,
+        });
+        args.push(read(arg, inner));
     }
-    if let H::Call { args: slot, .. } = &mut call.kind {
-        *slot = args;
+    if let hir::StmtKind::Return(Some(c)) | hir::StmtKind::Expr(c) =
+        &mut f.body.block.stmts[at].kind
+    {
+        if let H::Call { args: slot, .. } = &mut c.kind {
+            *slot = args;
+        }
     }
+    f.body.block.stmts.splice(at..at, lets);
     let info = cx.fn_info_mut(entry);
     for &i in filled {
         info.params[i].mode = PassMode::Owned;

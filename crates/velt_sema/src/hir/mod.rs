@@ -205,6 +205,10 @@ pub struct Program {
     /// on it (velt_vir glue/many.rs). A fact of the whole program (it follows the program's
     /// fields), kept out of the definitions (#2943).
     pub changes_held: HashSet<DefId>,
+    /// The classes and interfaces whose values a value crossing to another task, a lock or a
+    /// copy may hold (`crate::weak_threads`): a `weak` field in one of them would not check. For
+    /// the `perf/cycle-capable` lint's fix (velt_vir `CycleEdge::Field`); nothing lowers by it.
+    pub weak_crossed: HashSet<DefId>,
     /// The library functions (std's, a package's) whose checked bodies sema writes for this
     /// program: a dispatch over the program's classes (`String(x)`, `x + ""`, `x.constructor`,
     /// `Object.prototype.toString` of an `any`; velt_sema `dynamic_class_match_where`). They are
@@ -333,6 +337,13 @@ pub struct Program {
     /// The functions C calls (`@export("c_name")`), in the order sema checked them. Empty in a
     /// program without. Additive.
     pub c_exports: Vec<CExport>,
+    /// The orders the object literals of struct and object types write their keys in, each
+    /// `(type, field indices in written order)` once (std's literals as the program's), sorted. A
+    /// spread into a literal of the type is written as `u32::MAX`: the keys it adds have no
+    /// order of their own there. Lowering lists a type's keys in the order these agree on
+    /// (`Intrinsic::KeysInOrder`, `console.log`), as JavaScript lists an object's keys in the
+    /// order they were added (#1593). Additive.
+    pub key_orders: Vec<(DefId, Vec<u32>)>,
 }
 
 impl Program {
@@ -471,6 +482,11 @@ pub struct AdtDef {
     /// `declare c struct` (c-ffi.md "C structs"): a Copy value with C's layout and no identity,
     /// never counted or boxed, compared by content. Additive.
     pub c_struct: bool,
+    /// `declare c type` (design/c-ffi.md): a type only C knows, used behind `Ptr<T>`.
+    /// Never a Velt object with a class header, so it has no class id and no arm in a dispatch
+    /// over classes: which C bindings std has loaded doesn't change a program's classes (#4125).
+    /// Kind `Class`. Additive.
+    pub c_type: bool,
     /// Some field (own or inherited) is `private` or an ES private field (`#x`, whose name keeps
     /// the `#`). `JSON.parse` cannot build such a type: decoding does not run the constructor,
     /// and could forge the runtime handles std types keep in private fields.

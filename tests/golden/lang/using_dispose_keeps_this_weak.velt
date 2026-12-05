@@ -1,0 +1,71 @@
+// check: no leaks
+// A hook that keeps `this`, in a class a `WeakRef` reaches (weak-capable: its count word may have
+// `RC_WEAK`, which only its release reads): `using` runs the hook while the object still has its
+// reference, a pool takes the object back and gives it out again, and when the pool lets it go
+// its last drop frees it without running the hook again, as Node runs it once per `using`; a
+// hook that only makes a `WeakRef` of `this` (weakly held when the hook returns) frees it
+// (velt_vir glue/dispose_keeps.rs, #4085 item 3).
+class W {
+  id: number;
+  uses = 0;
+  constructor(id: number) {
+    this.id = id;
+  }
+  [Symbol.dispose]() {
+    this.uses++;
+    console.log(`W dispose ${this.id} ${this.uses}`);
+    if (this.uses < 3) {
+      wpool.push(this);
+    }
+  }
+}
+let wpool: W[] = [];
+let next = 1;
+
+function work(): number {
+  const c = wpool.pop();
+  using w = c != null ? c : new W(next++);
+  return w.id;
+}
+
+class V {
+  id: number;
+  constructor(id: number) {
+    this.id = id;
+  }
+  [Symbol.dispose]() {
+    console.log(`V dispose ${this.id}`);
+    vrefs.push(new WeakRef(this));
+    if (this.id == 0) {
+      vkept.push(this);
+    }
+  }
+}
+let vrefs: WeakRef<V>[] = [];
+let vkept: V[] = [];
+
+function weakSelf(id: number): number {
+  using v = new V(id);
+  return v.id;
+}
+
+function main() {
+  console.log(`v ${weakSelf(1) + weakSelf(2)} refs ${vrefs.length}`);
+  vrefs = [];
+  const probe = new W(100);
+  const ref = new WeakRef(probe);
+  let s = 0;
+  for (let i = 0; i < 7; i++) {
+    s += work();
+  }
+  console.log(`s ${s} pool ${wpool.length} probe ${ref.deref()!.id}`);
+  wpool = [];
+  console.log("cleared");
+  for (let i = 0; i < 2; i++) {
+    s += work();
+  }
+  console.log(`s ${s} pool ${wpool.length}`);
+  wpool = [];
+  using last = probe;
+}
+main();

@@ -296,7 +296,9 @@ impl FnCx<'_, '_> {
         // A record view's source (`velt_vir` `record_view.rs`) is held only by the view's
         // record, and the state of `console.log`'s line breaking only by its own functions,
         // never in a dynamic value: listed, they would make the dispatch depend on whether
-        // their hook modules are loaded.
+        // their hook modules are loaded. Nor is an opaque C type (`declare c type`), which has
+        // no values, only pointers to them: std's writer declares `timespec` in a module a
+        // program reads on demand (std/lang/hooks/out_linux.velt).
         let held_by_std: Vec<DefId> = NEVER_DYNAMIC
             .iter()
             .filter_map(|name| match self.cx.std_def(name) {
@@ -308,10 +310,12 @@ impl FnCx<'_, '_> {
             .map(DefId)
             .filter(|&d| {
                 !held_by_std.contains(&d)
-                    && self
-                        .cx
-                        .adt(d)
-                        .is_some_and(|a| a.kind == AdtKind::Class && !is_internal(&a.name))
+                    && self.cx.adt(d).is_some_and(|a| {
+                        // A `declare c type` is never an object (#4125).
+                        a.kind == AdtKind::Class
+                            && !is_internal(&a.name)
+                            && !a.decl.is_some_and(|t| t.c_type)
+                    })
             })
             .collect::<Vec<_>>()
             .into_iter()

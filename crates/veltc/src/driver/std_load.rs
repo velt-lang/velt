@@ -25,6 +25,7 @@ pub(super) fn load_options<'a>(
         std_root_as_std: generator_build,
         target: Some(opts.target()),
         host_condition: opts.host.as_ref().map(|h| h.config.condition.clone()),
+        debug_runtime: super::debug_runtime::debug_runtime(scope.jit),
         check_variants: opts.check_variants,
         extra_roots: &scope.extra_roots,
         std_ast_cache: crate::build_cache::std_ast_cache(),

@@ -4,6 +4,7 @@
 //! when it panics. An internal error (`panic("ICE: …")`, std's own bug) does not count: it
 //! reports where it is, and neither does a branch lowering leaves out (`if (!isExactClass(this))`
 //! of a class nothing in the program extends: code only a subclass's object reaches, #3817).
+//! A prebuilt hook, an object's entry point, never tracks its caller (`prebuilt_hook`).
 //! A small one (at most `COPY_LIMIT` HIR nodes) gets an instance per direct
 //! call site (`Work::Tracked`), whose location is a compile-time constant; copies that small
 //! cost little and are inlined anyway. A larger one has one instance that takes the location
@@ -65,7 +66,8 @@ impl Cx<'_> {
                     && !f.is_async
                     && !f.is_generator
                     && f.captures.is_empty()
-                    && !untracked(&f.name) =>
+                    && !untracked(&f.name)
+                    && !prebuilt_hook(&f.name) =>
             {
                 let mut exact = |t: hir::TyId| match self.kind(t) {
                     hir::TyKind::Adt(d, _) if self.adt_def(d).kind == hir::AdtKind::Class => {
@@ -124,6 +126,25 @@ const UNTRACKED: [&str; 12] = [
 /// Is the function named `name` (its full name) one of [`UNTRACKED`]?
 fn untracked(name: &str) -> bool {
     UNTRACKED.contains(&name)
+}
+
+/// Is the function named `name` (its full name) a prebuilt hook (velt_common
+/// `std_hooks/prebuilt.rs`)? Such a hook is its object's entry point, whose signature the table
+/// fixes: no instance of it can take a call site, and a program that links the object calls that
+/// one function from every site. So it does not track its caller, and its panics report where
+/// they are, whether the program links the object or loads the module (where its world calls
+/// it, `prebuilt_object.rs`, an instance per site would leave the entry point unlowered).
+fn prebuilt_hook(name: &str) -> bool {
+    static PREBUILT: std::sync::OnceLock<std::collections::HashSet<String>> =
+        std::sync::OnceLock::new();
+    PREBUILT
+        .get_or_init(|| {
+            (velt_common::std_hooks::HOOKS.iter())
+                .filter(|h| h.prebuilt)
+                .map(velt_common::std_hooks::Hook::qualified)
+                .collect()
+        })
+        .contains(name)
 }
 
 impl Cx<'_> {

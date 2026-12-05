@@ -178,8 +178,10 @@ and std's JSON generator writes such a class but does not decode it.
 
 A generated module is checked in the scope of the module that declares the generated function:
 that module's imports and top-level declarations, exported or not, are visible, as if the
-generated code were appended to it. A generated module cannot import. It is never a std module,
-so it has no compiler intrinsics. Besides `__construct`, generated code may use three names that
+generated code were appended to it. A generated module cannot import. It is never a std module:
+it reaches a compiler intrinsic only through a std declaring module that imports it (velt/lang/equal's
+code tests a field a constructor may leave unset with `fieldLeftUnset`), so a package's generated
+code has none. Besides `__construct`, generated code may use three names that
 resolve only in generated modules:
 
 | Name | Meaning |
@@ -261,7 +263,10 @@ Generator work is cached in the build cache (`crates/veltc/src/generate/cache.rs
   signature). The first check is offered them; when they cover the demand, the program is
   checked once and no generator runs. An offered module whose instances are no longer demanded
   is dropped, never reported.
-- The generators' files are part of the program's build stamp.
+- The generators' files are part of the program's build stamp: the entries of the host's stamp,
+  or, for a host the JIT runs (no build cache), what its build read, which `velt
+  __generate-host` writes to a file the compiler names (`VELT_GENERATE_INPUTS`) before the
+  host's `main` runs (#4321).
 
 The steady state (an edit that changes no type a generator sees) costs one check and no
 generator run.

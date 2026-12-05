@@ -1,0 +1,66 @@
+// A local that starts null and takes an element a loop finds (`found = b; break;`) holds a
+// reference of its own or borrows the array's; its release never gives back the array's (the
+// old value of `found`, null, said that nothing was held: velt_opt `borrowed_copies/counted`).
+
+class Bound {
+  col: number;
+  value: string;
+  constructor(col: number, value: string) {
+    this.col = col;
+    this.value = value;
+  }
+}
+
+class Access {
+  eq: string[] = [];
+}
+
+function choose(bounds: Bound[], cols: number[]): Access {
+  const acc = new Access();
+  for (let k = 0; k < cols.length; k++) {
+    let found: Bound | null = null;
+    for (const b of bounds) {
+      if (b.col === cols[k]) {
+        found = b;
+        break;
+      }
+    }
+    if (found == null) {
+      break;
+    }
+    acc.eq.push(found!.value);
+  }
+  return acc;
+}
+
+function last(bounds: Bound[], col: number): number {
+  let found: Bound | null = null;
+  for (const b of bounds) {
+    if (b.col === col) {
+      found = b;
+    }
+  }
+  return found == null ? -1 : found!.value.length;
+}
+
+// Objects of a `Bound`'s size, which take the place of one freed too early.
+function others(n: number): Bound[] {
+  const out: Bound[] = [];
+  for (let i = 0; i < n; i++) {
+    out.push(new Bound(1000 + i, "other " + i));
+  }
+  return out;
+}
+
+const bounds: Bound[] = [];
+for (let i = 0; i < 4; i++) {
+  bounds.push(new Bound(i, "value " + i));
+}
+for (const cols of [[2], [2, 0], [7], [0, 1, 2, 3], [3, 9]]) {
+  console.log(choose(bounds, cols).eq.join(", "), others(8).length);
+}
+bounds.push(new Bound(1, "the second one"));
+console.log(last(bounds, 1), last(bounds, 8), last(bounds, 3), others(8).length);
+for (const b of bounds) {
+  console.log(b.col, b.value);
+}

@@ -1,0 +1,8 @@
+// A namespace import named like a global (`import * as Math`) hides the global for its name,
+// and `globalThis.Math` still reads the global (#1605).
+import * as Math from "./_global_this_namespace_import/m";
+function main() {
+  console.log(globalThis.Math.max(1, 2), Math.v, Math.max(1, 2));
+  const f = (): number => globalThis.Math.min(3, 4);
+  console.log(f());
+}

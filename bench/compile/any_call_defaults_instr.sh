@@ -3,7 +3,8 @@
 # hello and a generated 10,000-line application (scale/app.py), and the programs they build
 # running a loop of typed calls of a method with a default, and a loop of calls of it through
 # `any` (passing the argument, which both compilers run, and leaving it out, which only a
-# compiler with #4069 runs). Linux only (valgrind).
+# compiler with #4069 runs), and the same loops calling a function with a default through its
+# value (typed, passing every argument, and through `any`). Linux only (valgrind).
 #
 #   bench/compile/any_call_defaults_instr.sh BASE_TREE HEAD_TREE [WORK]
 #
@@ -37,6 +38,23 @@ EOF
 loop "$work/typed_calls.velt" P 2000000 "t + i"
 loop "$work/any_calls_given.velt" any 300000 "t + i, 2"
 loop "$work/any_calls.velt" any 300000 "t + i"
+fn_loop() { # <out> <value type> <iterations> <first call's arguments>: the same through a function
+  cat > "$1" <<EOF
+function step(x: number, scale: number = 2): number {
+  return (x * scale + 3) % 1000003;
+}
+const f: $2 = step;
+let t = 0;
+for (let i = 0; i < $3; i++) {
+  t = f($4);
+  t = f(t, 3);
+}
+console.log(t);
+EOF
+}
+fn_loop "$work/fn_value_calls.velt" "(x: number, scale: number) => number" 2000000 "t + i, 2"
+fn_loop "$work/fn_any_calls_given.velt" any 300000 "t + i, 2"
+fn_loop "$work/fn_any_calls.velt" any 300000 "t + i"
 cg() {
   valgrind --tool=cachegrind --cache-sim=no --cachegrind-out-file=/dev/null "$@" 2>&1 >/dev/null |
     sed -n 's/.*I *refs: *//p' | tr -d , | awk '{s+=$1} END {print s+0}'
@@ -61,14 +79,14 @@ for p in hello app10k; do
   done
 done
 cd "$work" || exit 1
-for p in typed_calls any_calls_given any_calls; do
+for p in typed_calls any_calls_given any_calls fn_value_calls fn_any_calls_given fn_any_calls; do
   for side in base head; do
     tree=$base
     [ $side = head ] && tree=$head
     velt "$tree" build --release $p.velt -o "$work/$p.$side" > /dev/null 2>&1
     "$work/$p.$side" > "$work/$p.$side.out" 2>&1
   done
-  # A base that stops on the default (`any_calls`) has no row.
+  # A base that stops on the default (`any_calls`, `fn_any_calls`) has no row.
   b=0
   grep -q panic "$work/$p.base.out" || b=$(cg "$work/$p.base")
   row "run $p" "$b" "$(cg "$work/$p.head")"

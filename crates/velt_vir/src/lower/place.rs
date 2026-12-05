@@ -476,6 +476,9 @@ impl FnLower<'_, '_> {
         if let Some((d, c)) = self.c_global_of(place) {
             return self.c_global_assign(d, &c, value);
         }
+        if let Some((field, v)) = self.spread_update(place, value) {
+            return self.assign_expr(&field, v);
+        }
         if let hir::ExprKind::Field { base, index, .. } = &place.kind {
             let bty = self.sub(base.ty);
             if self.cx.proxiable(bty) && !self.is_unit_field(bty, *index) {
@@ -639,7 +642,8 @@ impl FnLower<'_, '_> {
         if mode != super::LkMode::Plain && outside {
             self.mode = super::LkMode::Deferred;
         }
-        self.store_assigned_in(flag, p, v, ty, shared, drops);
+        let undefined = drops && self.starts_undefined(place);
+        self.store_assigned_in(flag, p, v, ty, shared, (drops, undefined));
         self.mode = mode;
     }
 
@@ -650,7 +654,7 @@ impl FnLower<'_, '_> {
         v: Operand,
         ty: TyId,
         shared: bool,
-        drops: bool,
+        (drops, undefined): (bool, bool),
     ) {
         if shared && drops {
             // Other owners see the place: store first, then drop the old value (its `dispose`
@@ -658,9 +662,15 @@ impl FnLower<'_, '_> {
             let vt = self.cx.ty(ty);
             let old = self.copy_to_temp(Operand::Copy(p.clone()), vt);
             self.store(p, v);
-            self.drop_glue(Place::local(old), ty);
+            match undefined {
+                true => self.drop_unless_undefined(Place::local(old), ty),
+                false => self.drop_glue(Place::local(old), ty),
+            }
         } else if drops {
-            self.drop_glue(p.clone(), ty);
+            match undefined {
+                true => self.drop_unless_undefined(p.clone(), ty),
+                false => self.drop_glue(p.clone(), ty),
+            }
             self.store(p, v);
         } else {
             self.store(p, v);

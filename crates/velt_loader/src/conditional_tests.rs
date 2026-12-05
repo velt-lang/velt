@@ -225,7 +225,7 @@ fn variants_that_agree_pass_through_layout_classes_and_re_exports() {
 
 /// A std root whose `imports.velt` maps `#t` to internal files of `velt/x`, which `velt/x`
 /// imports.
-fn std_with_imports(t: &Tree, imports: &str) -> PathBuf {
+pub(super) fn std_with_imports(t: &Tree, imports: &str) -> PathBuf {
     t.write("std/imports.velt", imports);
     t.write("std/x/index.velt", "export { t } from \"./api\";\n");
     t.write(
@@ -243,7 +243,7 @@ fn std_with_imports(t: &Tree, imports: &str) -> PathBuf {
     t.path("std")
 }
 
-const STD_IMPORTS: &str = "import type { Imports } from \"velt/package\";\n\nexport const imports: Imports = {\n  \"#t\": { js: \"./x/t/js.velt\", default: \"./x/t/native.velt\" },\n};\n";
+pub(super) const STD_IMPORTS: &str = "import type { Imports } from \"velt/package\";\n\nexport const imports: Imports = {\n  \"#t\": { js: \"./x/t/js.velt\", default: \"./x/t/native.velt\" },\n};\n";
 
 #[test]
 fn std_has_conditional_imports_of_its_own() {
@@ -333,7 +333,6 @@ fn std_variants_are_internal_files_and_its_map_is_checked() {
         d[0].render(&sm)
     );
 }
-
 /// An npm package's `#name` resolves through its own `package.json` `imports`, as in Node, never
 /// through the map of the Velt package around it.
 #[test]
@@ -779,3 +778,6 @@ fn a_missing_variant_is_one_error() {
     let (_, d, _) = load(&root, check(&g));
     assert_eq!(d.len(), 1, "{:?}", messages(&d));
 }
+
+#[path = "conditional_runtime_tests.rs"]
+mod runtime;

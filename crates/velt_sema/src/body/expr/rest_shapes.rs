@@ -96,6 +96,10 @@ impl FnCx<'_, '_> {
             // Reported by `closure_rest`.
             return None;
         }
+        // The rest parameter takes only the arguments `fn_ty` lists (`crate::fn_hiding`).
+        if !want.rest {
+            self.cx.note_hide(fn_ty, e.span, true);
+        }
         // The arguments the arrow's rest parameter takes.
         let taken = &want_tys[own_fixed..want.fixed];
         // One that may be left out would be an `undefined` in the array, where Node's array is

@@ -13,6 +13,7 @@
 //! | KeySame   | `(a: ptr, b: ptr) -> bool`         | Same with floats compared by SameValueZero: `Map` keys (same.rs) |
 //! | Hash      | `(p: ptr) -> u64`                  | FxHash-style combine                     |
 //! | ObjDrop   | `(obj: ptr)`                       | drop a class object's fields and free it |
+//! | ObjDropDisposed | `(obj: ptr)`                 | the same without its `[Symbol.dispose]()` hook, which ran already (`using`) |
 //! | QueuedDrop | `(b: ptr)`                        | drop the value in heap box `b` and free it, or the boxed value `b` (drop_depth.rs) |
 //! | ObjClone  | `(obj: ptr) -> ptr`                | deep copy of a class object              |
 //! | ObjFormat | `(buf: ptr, obj: ptr, depth: u32)` | append `Name { field: value, … }`        |
@@ -38,6 +39,7 @@
 
 mod clone;
 mod demand;
+mod dispose_keeps;
 mod drop;
 mod drop_chain;
 mod drop_depth;
@@ -52,6 +54,7 @@ mod format_map;
 mod format_object;
 mod format_promise;
 mod generic_slots;
+mod hash_words;
 mod literals;
 mod many;
 mod rc;
@@ -110,6 +113,8 @@ pub(crate) enum Glue {
     /// `(p) -> u64`: a `struct` value's hash, agreeing with `BitsEq`.
     BitsHash,
     ObjDrop,
+    /// `(obj)`: `ObjDrop` without the dispose hook, which a `using` cleanup called (drop.rs).
+    ObjDropDisposed,
     QueuedDrop,
     ObjClone,
     ObjFormat,
@@ -221,6 +226,7 @@ impl Glue {
             Glue::BitsEq => "bitseq",
             Glue::BitsHash => "bitshash",
             Glue::ObjDrop => "objdrop",
+            Glue::ObjDropDisposed => "objdropdisposed",
             Glue::QueuedDrop => "queueddrop",
             Glue::ObjClone => "objclone",
             Glue::ObjFormat => "objformat",
@@ -285,6 +291,7 @@ impl Glue {
         match self {
             Glue::Drop
             | Glue::ObjDrop
+            | Glue::ObjDropDisposed
             | Glue::QueuedDrop
             | Glue::DynDrop
             | Glue::Transfer
@@ -360,6 +367,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::BitsEq => lw.bits_eq_body(args[0], args[1], ty),
             Glue::BitsHash => lw.bits_hash_body(args[0], ty),
             Glue::ObjDrop => lw.obj_drop_body(args[0], ty),
+            Glue::ObjDropDisposed => lw.obj_drop_disposed_body(args[0], ty),
             Glue::QueuedDrop => lw.queued_drop_body(args[0], ty),
             Glue::ObjClone => lw.obj_clone_body(args[0], ty),
             Glue::ObjFormat => lw.obj_format_body(a(0), args[1], a(2), ty),
