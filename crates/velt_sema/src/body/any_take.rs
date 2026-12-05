@@ -23,7 +23,8 @@
 //! ```
 //!
 //! The bindings are assigned hidden variables declared before the `try`, so they stay in the
-//! declaration's scope; a destructuring assignment assigns its places instead
+//! declaration's scope (where a default may read one before it, `[a, b = a]`, each is also
+//! declared in the `try` once assigned); a destructuring assignment assigns its places instead
 //! (`expr/assign_pattern.rs`, [`super::frame`]'s `any_places`). The `try` has no `finally`, so
 //! the pattern is allowed in a generator; one whose body throws nothing has no handler
 //! (`using_tries`). A hole reads a value from a generator too. Only a program that may hold a
@@ -46,6 +47,11 @@ struct Take {
     base: usize,
     /// The names the declaration binds, each with the hidden variable assigned in its turn.
     bound: Vec<(ast::Ident, String)>,
+    /// The declaration's kind, and whether a default may read a binding before it (the pattern
+    /// has one): each binding is then declared in the `try` too, after its hidden variable is
+    /// assigned, so a later default (or a closure in it) reads it by its name.
+    kind: VarKind,
+    defaults: bool,
 }
 
 impl Take {
@@ -128,6 +134,28 @@ impl Take {
     }
 }
 
+/// The pattern binding the name `x`.
+fn binding(x: &ast::Ident) -> ast::Pattern {
+    ast::Pattern {
+        id: ast::NodeId(u32::MAX),
+        kind: P::Ident(x.clone()),
+        span: x.span,
+    }
+}
+
+/// Has `p` a default other than `undefined` (which a destructuring assignment's places have,
+/// applying their own) anywhere?
+fn has_default(p: &ast::Pattern) -> bool {
+    match &p.kind {
+        P::Default { pattern, value } => {
+            !matches!(value.kind, E::Lit(ast::Lit::Undefined)) || has_default(pattern)
+        }
+        P::Array { elems, .. } => elems.iter().any(has_default),
+        P::Object { fields, .. } => fields.iter().any(|(_, p)| has_default(p)),
+        P::Ident(_) | P::Wildcard => false,
+    }
+}
+
 /// Does `p` have a `...rest` of an array pattern anywhere?
 fn has_array_rest(p: &ast::Pattern) -> bool {
     match &p.kind {
@@ -169,6 +197,8 @@ impl FnCx<'_, '_> {
             n: 0,
             base,
             bound: vec![],
+            kind,
+            defaults: has_default(pattern),
         };
         let take = t.fresh("take");
         self.hidden_local(t.syn.ident(&take), call, false, out);
@@ -182,12 +212,7 @@ impl FnCx<'_, '_> {
         }
         t.guarded(&take, body, &mut stmts);
         for (name, h) in &t.bound {
-            let pattern = ast::Pattern {
-                id: ast::NodeId(u32::MAX),
-                kind: P::Ident(name.clone()),
-                span: name.span,
-            };
-            stmts.push(t.decl(kind, pattern, None, t.syn.name(h)));
+            stmts.push(t.decl(kind, binding(name), None, t.syn.name(h)));
         }
         // Each `try` here: no handler where its body throws nothing.
         self.f.using_tries.push(t.syn.at);
@@ -251,6 +276,9 @@ impl FnCx<'_, '_> {
                     let h = t.fresh("bound");
                     t.bound.push((x.clone(), h.clone()));
                     out.push(t.assign(t.syn.name(&h), src));
+                    if t.defaults {
+                        out.push(t.decl(t.kind, binding(x), None, t.syn.name(&h)));
+                    }
                 }
             },
             P::Wildcard => out.push(t.syn.expr_stmt(src)),
@@ -283,8 +311,15 @@ impl FnCx<'_, '_> {
                 let of = t.syn.method(t.syn.name(take), "of", vec![t.syn.name(&v)]);
                 out.push(t.decl(VarKind::Const, t.syn.ident_pat(&inner), None, of));
                 let mut body = vec![];
+                let before = t.bound.len();
                 self.take_elems(t, &inner, elems, &mut body);
                 t.guarded(&inner, body, out);
+                // Its bindings, declared in its `try`, again for the defaults after it.
+                if t.defaults {
+                    for (x, h) in t.bound[before..].to_vec() {
+                        out.push(t.decl(t.kind, binding(&x), None, t.syn.name(&h)));
+                    }
+                }
             }
             P::Object { fields, rest } => {
                 let o = t.fresh("object");
