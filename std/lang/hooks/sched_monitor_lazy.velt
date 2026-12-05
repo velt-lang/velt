@@ -12,6 +12,7 @@ import * as q from "./sched_queue";
 import * as rb from "./sched_rescue_back";
 import * as r from "#reactor";
 import * as rx from "./sched_relax";
+import * as sf from "./sched_spawn_first";
 import * as st from "./sched_stats";
 import * as tq from "./sched_take";
 import * as t from "./sched_task";
@@ -205,11 +206,26 @@ function lazyRescue(g: usize, now: usize): void {
     st.rescued();
   }
   dbg.handlePause(7);
-  // Those that stay go back at once, in order, ahead of what woke meanwhile and of the newer half
-  // of the spawned stack sent back above (sched_rescue_back.velt): `back` is newest first.
+  handOverAll(g, k, helper, moving);
+  // A test's window (sched_debug.velt `landing`): the tasks queued again, the move not over.
+  dbg.landingPause();
+  ta.landed(moving);
+  m.dec(g + t.E_MOVING);
+}
+
+/**
+ * `lazyRescue`'s hand-over of chain `k`, taken off lazy worker 0 `g`: each task goes to `helper`
+ * when it may move (0: no helper); those that stay go back to `g`'s inbox at once, in order, ahead
+ * of what woke meanwhile and of the newer half of the spawned stack sent back before
+ * (sched_rescue_back.velt; `moving`: the turn's work token). None stays `g`'s mark of its last
+ * spawn (sched_spawn_first.velt `movedAway`).
+ */
+export function handOverAll(g: usize, k: usize, helper: usize, moving: usize): void {
+  // `back` is newest first.
   let back: usize = 0;
   while (k !== 0) {
     const next = m.ld(k + t.T_NEXT);
+    sf.movedAway(g, k);
     if (helper !== 0 && t.movable(k)) {
       rb.handOver(helper, k, moving);
     } else {
@@ -219,10 +235,6 @@ function lazyRescue(g: usize, now: usize): void {
     k = next;
   }
   rb.sendBackAll(g, back, moving);
-  // A test's window (sched_debug.velt `landing`): the tasks queued again, the move not over.
-  dbg.landingPause();
-  ta.landed(moving);
-  m.dec(g + t.E_MOVING);
 }
 
 /**

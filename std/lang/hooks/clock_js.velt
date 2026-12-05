@@ -10,6 +10,11 @@ export function monotonicNs(): u64 {
   return (now() * 1000000.0) as u64;
 }
 
+/** `monotonicNs`: a JS host's clock needs no memory of the caller's (`p`, unused). */
+export function monotonicNsAt(p: usize): u64 {
+  return monotonicNs();
+}
+
 /** The wall clock in nanoseconds since the Unix epoch. */
 export function realtimeNs(): i64 {
   return (date() as i64) * 1000000;

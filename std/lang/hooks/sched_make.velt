@@ -36,7 +36,8 @@ export function task(
   m.st(k, m.ld(e + t.E_MAIN) + t.E_VT);
   m.st(k + t.T_REFS, refs as usize);
   m.st32(k + t.T_STATE, t.SCHEDULED);
-  m.st32(k + t.T_FLAGS, 0);
+  // Its first poll drops the spawn mark it may become (sched_task.velt `MARKED`).
+  m.st32(k + t.T_FLAGS, t.MARKED);
   m.st(k + t.T_NEXT, 0);
   m.st(k + t.T_POLL, poll);
   m.st(k + t.T_DROP, drop);
