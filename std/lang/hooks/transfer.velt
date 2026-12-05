@@ -23,7 +23,7 @@
 //
 // The state is this thread's: a transfer runs on one thread, with no await in between. The
 // runtime never reads it: generated code asks `xferKeeps` and hands the answer to read mode
-// (velt_rt `velt_rt_lk_leave`). A thread keeps its transfer's block for the next one; the blocks
+// (read_mode.velt `lkLeave`). A thread keeps its transfer's block for the next one; the blocks
 // are the C library's, outside the leak counters (`#xfer-mem`).
 
 import { addressLoad, addressStore, noInline, stateDrop } from "velt/lang/intrinsics";

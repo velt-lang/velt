@@ -4,13 +4,14 @@
 //! count is plain (non-atomic): counted objects never cross threads (semantics.md "Threads").
 //! Inline code only — no runtime calls on the hot paths — except for the lock set
 //! (boxing/locks.rs), whose objects readers of an `RwLock` share: their count operations go
-//! through `velt_rt_lk_*`, which leave the shared ones alone in a `read` callback (the `_of`
+//! through read_mode.velt's `lk*` hooks, which leave the shared ones alone in a `read` callback (the `_of`
 //! variants, given the object's type).
 
 use super::boxing::ShareKind;
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::operand::proj;
 use super::rt::Rt;
+use super::rw_calls::Lock;
 use super::{cfunc, cint, ice, FnLower, Glue, LkMode, Work};
 use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Ty};
 use velt_sema::hir::TyId;
@@ -117,7 +118,7 @@ impl FnLower<'_, '_> {
         )
     }
 
-    /// This function's read mode: `velt_rt_lk_mode()`, asked the first time a lock-set object is
+    /// This function's read mode: `lkMode()`, asked the first time a lock-set object is
     /// counted or written, then kept in a local (2 until asked). A thread enters or leaves read
     /// mode only around a `read` callback, which is a function of its own.
     pub(super) fn lk_mode(&mut self) -> Operand {
@@ -140,7 +141,7 @@ impl FnLower<'_, '_> {
         let (ask, known) = (self.new_block(), self.new_block());
         self.branch(unknown, ask, known);
         self.switch_to(ask);
-        self.rw_call(Rt::LkMode, vec![], Some(Place::local(m)));
+        self.rw_call(Lock::LkMode, vec![], Some(Place::local(m)));
         self.goto(known);
         self.switch_to(known);
         mv
@@ -260,7 +261,7 @@ impl FnLower<'_, '_> {
             // Its count stays 1: the drop glue releases it after the reads.
             true => {
                 let glue = self.cx.func(Work::Glue(Glue::Drop, ty));
-                self.rw_call(Rt::FreeAfterReads, vec![freed, cfunc(glue)], None);
+                self.rw_call(Lock::FreeAfterReads, vec![freed, cfunc(glue)], None);
             }
             false => last(self),
         }
@@ -353,7 +354,7 @@ impl FnLower<'_, '_> {
                     lw.branch(mine, ok, stop);
                     lw.switch_to(stop);
                     let c = lw.count_addr(p);
-                    lw.rw_call(Rt::LkWrite, vec![c], None);
+                    lw.rw_call(Lock::LkWrite, vec![c], None);
                     lw.goto(ok);
                     lw.switch_to(ok);
                 },
@@ -363,7 +364,7 @@ impl FnLower<'_, '_> {
 
     /// The object of type `ty` at `p` leaves a `read` callback (transferred out of it): no longer
     /// the reader's own, unless the thread stays in read mode (the result of a `read` nested in
-    /// another, which the outer reader made: `velt_rt_lk_leave`, which is told the kind of
+    /// another, which the outer reader made: `lkLeave`, which is told the kind of
     /// transfer under way, std's `xferKeeps`).
     pub(super) fn leave_read(&mut self, p: Operand, ty: TyId) {
         if !self.cx.lock_counted(ty) {
@@ -395,7 +396,7 @@ impl FnLower<'_, '_> {
                 let keeps = lw.temp(Ty::U8);
                 lw.xfer_keeps(Place::local(keeps));
                 let keeps = Operand::Copy(Place::local(keeps));
-                lw.rw_call(Rt::LkLeave, vec![c, p, glue, keeps], None);
+                lw.rw_call(Lock::LkLeave, vec![c, p, glue, keeps], None);
                 lw.goto(done);
                 lw.switch_to(done);
             },

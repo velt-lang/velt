@@ -9,6 +9,7 @@ use super::transfer::NO_TRANSFER;
 use crate::lower::closure::closure_name;
 use crate::lower::operand::proj;
 use crate::lower::rt::Rt;
+use crate::lower::rw_calls::Lock;
 use crate::lower::{cfunc, cint, Cx, FnLower, Work};
 use crate::vir::{BinOp, Function, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
@@ -312,10 +313,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }
             lw.switch_to(after);
             // Once per env in these reads: a second closure kept with it (`fs.push(() => take())`
-            // twice) finds the caller's objects counted already (`velt_rt_lk_kept_again`).
+            // twice) finds the caller's objects counted already (read_mode.velt `lkKeptAgain`).
             let again = lw.temp(Ty::U8);
             let ev = Operand::Copy(Place::local(env));
-            lw.rw_call(Rt::LkKeptAgain, vec![ev], Some(Place::local(again)));
+            lw.rw_call(Lock::LkKeptAgain, vec![ev], Some(Place::local(again)));
             let seen = Rvalue::Binary(
                 BinOp::Eq,
                 Operand::Copy(Place::local(again)),

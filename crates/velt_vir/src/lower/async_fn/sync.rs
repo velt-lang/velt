@@ -18,10 +18,10 @@
 use velt_sema::hir::{self, IntTy, Intrinsic, TyId, TyKind};
 
 use crate::atomic::{AtomicCall, Order, Rmw};
-use crate::lower::hook_calls::{self as hooks, ty, Construct, HookTy};
+use crate::lower::hook_calls::{self as hooks, Construct};
 use crate::lower::module_state::Access;
 use crate::lower::operand::proj;
-use crate::lower::rt::Rt;
+use crate::lower::rw_calls::Lock;
 use crate::lower::{cint, ice, FnLower};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
 
@@ -284,7 +284,6 @@ impl FnLower<'_, '_> {
         self.assign(Place::local(m), Rvalue::Aggregate(a, fields));
         // A `Mutex`'s lock word is unlocked at 0, as its zero value made it.
         if self.cx.type_name(ty) == "RwLock" {
-            let lock = self.addr(proj(&Place::local(m), Proj::Field(0)));
             let offsets: Vec<u32> = self.cx.aggs[a.0 as usize].fields[..words]
                 .iter()
                 .map(|f| f.1)
@@ -294,11 +293,8 @@ impl FnLower<'_, '_> {
             }
             let vty = self.lock_value_ty(ty);
             self.cx.note_lock_value(vty);
-            // Natively std's lock words are unlocked and biased at 0 too (rw_read.velt); a wasm
-            // build's runtime initializes its own (#4079).
-            if !self.std_sched() {
-                self.call_rt(Rt::RwLockInit, vec![lock], None);
-            }
+            // std's lock words are unlocked and biased at 0 too (rw_read.velt), as the zero value
+            // made them.
         }
         self.owned_result(Some(m), ty)
     }
@@ -332,11 +328,11 @@ impl FnLower<'_, '_> {
             // Code that may run in a `read` callback, where a `with` stops the program (std's
             // `mutexLockChecked`); code only run outside one locks as before.
             (false, _) if self.mode != crate::lower::LkMode::Plain => {
-                (Rt::MutexLockChecked, Rt::MutexUnlock)
+                (Lock::MutexLockChecked, Lock::MutexUnlock)
             }
-            (false, _) => (Rt::MutexLock, Rt::MutexUnlock),
-            (true, true) => (Rt::RwLockRead, Rt::RwLockReadUnlock),
-            (true, false) => (Rt::RwLockWrite, Rt::RwLockWriteUnlock),
+            (false, _) => (Lock::MutexLock, Lock::MutexUnlock),
+            (true, true) => (Lock::RwLockRead, Lock::RwLockReadUnlock),
+            (true, false) => (Lock::RwLockWrite, Lock::RwLockWriteUnlock),
         };
         let lock = self.field_place(&mplace, mutex, 0);
         let lock = self.addr(lock);
@@ -432,7 +428,7 @@ impl FnLower<'_, '_> {
                 Some(Operand::Copy(Place::local(h)))
             }
             false => {
-                self.mutex_lock_call(lock_fn, lock.clone());
+                self.rw_call(lock_fn, vec![lock.clone()], None);
                 self.count_held(true);
                 None
             }
@@ -487,41 +483,11 @@ impl FnLower<'_, '_> {
         }
         let mut unlock_args = vec![lock];
         unlock_args.extend(how);
-        match unlock_fn {
-            Rt::MutexUnlock if self.inline_mutex() => {
-                let [lock] = <[Operand; 1]>::try_from(unlock_args)
-                    .unwrap_or_else(|_| ice("a Mutex's unlock takes its lock word alone"));
-                let p = ty::USize::arg(self.as_usize(lock));
-                hooks::mutex_unlock(self, Construct::Mutex, p).emit(self);
-            }
-            Rt::RwLockReadUnlock | Rt::RwLockWriteUnlock => {
-                self.rw_call(unlock_fn, unlock_args, None)
-            }
-            _ => self.call_rt(unlock_fn, unlock_args, None),
-        }
+        self.rw_call(unlock_fn, unlock_args, None);
         if let Some(took) = module_took {
             self.module_lock(Access::WithEnd, vec![Operand::Copy(took)], None);
         }
         r
-    }
-
-    /// A `Mutex`'s lock of the word at `lock` (`lock_fn`: plain, or checked in code that may run
-    /// in a `read` callback). Natively the plain one is std's compare-and-swap
-    /// (std/lang/hooks/mutex.velt), whose slow path waits when the lock is held, and the checked
-    /// one std's `mutexLockChecked` (mutex_slow.velt), which refuses it in read mode first; so on
-    /// WebAssembly, where the slow path stops the program (one thread).
-    fn mutex_lock_call(&mut self, lock_fn: Rt, lock: Operand) {
-        match lock_fn {
-            Rt::MutexLock if self.inline_mutex() => {
-                let p = ty::USize::arg(self.as_usize(lock));
-                hooks::mutex_lock(self, Construct::Mutex, p).emit(self);
-            }
-            Rt::MutexLockChecked if self.inline_mutex() => {
-                let p = ty::USize::arg(self.as_usize(lock));
-                hooks::mutex_lock_checked(self, Construct::Mutex, p).emit(self);
-            }
-            _ => self.call_rt(lock_fn, vec![lock], None),
-        }
     }
 
     /// Under `velt dev` (`LowerOptions::jit`): the `Mutex` a `with` holds counted for the
@@ -539,15 +505,7 @@ impl FnLower<'_, '_> {
         };
     }
 
-    /// Does a `Mutex` lock inline with std's hooks? Where the executor in Velt runs (every target),
-    /// when sema demanded them (`Construct::Mutex`): a program sema did not walk (a hand-built
-    /// one) calls the runtime.
-    fn inline_mutex(&self) -> bool {
-        let lock = velt_common::std_hooks::hook_index::mutex_lock;
-        self.std_sched() && self.cx.hir.hooks_demanded.contains(lock)
-    }
-
-    /// This thread's `RwLock` reader state for `velt_rt_rwlock_read` (0: it looks it up), kept
+    /// This thread's `RwLock` reader state for `rwRead` (0: it looks it up), kept
     /// from the last read's result. Reset on every entry, a poll's too: a task may continue on
     /// another thread after an `await`.
     fn rw_reader(&mut self) -> crate::vir::Local {
