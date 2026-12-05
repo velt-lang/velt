@@ -122,6 +122,7 @@ impl FnCx<'_, '_> {
                 // `assertIsT(x);` (`asserts v is T`) narrows `x` after it (`predicates.rs`).
                 let facts = self.assertion_facts(e);
                 let h = self.expr_stmt(e);
+                self.f.loose_never_call |= self.loose_never_stmt(e, &h);
                 Self::push(out, S::Expr(h), span);
                 if let Some(p) = facts {
                     self.assertion_checked(p, span, out);
@@ -565,27 +566,19 @@ impl FnCx<'_, '_> {
             }
             init => (ty, init),
         };
-        let note = (ty == self.cx.ty.unit)
-            .then(|| v.init.as_ref().zip(init.as_ref()))
-            .flatten()
-            .and_then(|(e, h)| self.in_place_note(e, h));
         // `const r = log("x")`: `undefined`, as in TypeScript (void_local.rs).
         let (ty, init) = match init {
-            Some(h) if ty == self.cx.ty.unit && ann.is_none() && note.is_none() => {
+            Some(h) if ty == self.cx.ty.unit && ann.is_none() => {
                 let h = self.void_as_undefined(h);
                 (h.ty, Some(h))
             }
             init => (ty, init),
         };
         if ty == self.cx.ty.unit {
-            let mut d = Diagnostic::error(
+            self.cx.error(Diagnostic::error(
                 format!("variable `{}` cannot have type `void`", name.name),
                 name.span,
-            );
-            if let Some(note) = note {
-                d = d.with_note(note);
-            }
-            self.cx.error(d);
+            ));
         }
         let kind = match v.kind {
             ast::VarKind::Const | ast::VarKind::Let if alias.is_some() => LocalKind::Using,
@@ -631,6 +624,9 @@ impl FnCx<'_, '_> {
         if let (LocalKind::Const, Some(e), Some(h)) = (kind, &v.init, &init) {
             if let Some(shape) = self.regex_const_shape(e, h.ty) {
                 self.f.regex_consts.insert(local, shape);
+            }
+            if let Some(t) = self.new_const_class(e, h.ty) {
+                self.f.new_consts.insert(local, t);
             }
         }
         if let (None, Some(h)) = (ann, &init) {

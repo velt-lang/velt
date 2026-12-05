@@ -271,6 +271,7 @@ impl FnCx<'_, '_> {
             std_callback.is_some() && ret.is_none() && ret_ty == Some(self.cx.ty.bool_);
         frame.trap_key = self.trap_key_of(e);
         frame.any_calls_kept = declared_err.is_some_and(|t| self.allows_no_any(t));
+        frame.tdz_kept = declared_err.is_some_and(|t| self.allows_no_reference_error(t));
         let saved = std::mem::replace(&mut self.f, frame);
         self.outer.push(saved);
         if let Some((g, m, _)) = member {
@@ -384,6 +385,10 @@ impl FnCx<'_, '_> {
             self.cx.fn_sites.rest_closures.insert(def);
         }
         let fn_ty = self.closure_type(ptys.clone(), rest, body_ret, err, is_async);
+        // Defaulted parameters past the expected type's: hidden in it (`crate::fn_hiding`).
+        if n_params < params.len() {
+            self.cx.note_hidden(fn_ty, span, Some(def), false);
+        }
         let ret = if is_async {
             self.cx.ty.promise(body_ret)
         } else {
@@ -554,7 +559,14 @@ impl FnCx<'_, '_> {
                     Some(r) => r,
                     None => self.finish_inferred_ret(&mut block),
                 };
-                self.check_returns("closure", ret, span, &mut block, from_context);
+                self.check_returns(
+                    "closure",
+                    ret,
+                    span,
+                    &mut block,
+                    from_context,
+                    !from_context,
+                );
                 self.wrap_adopted(&mut block);
                 block
             }

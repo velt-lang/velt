@@ -66,6 +66,10 @@ const UNSUPPORTED: &[&str] = &[
     "promise_identity_defer_twice",
     "promise_identity_rejection",
     "promise_widen_compare",
+    // The same: its `callbacks` case puts a second waiter (`p.then`) on an async function's
+    // promise that the conversion awaits, and wasm runs that waiter after the later steps
+    // (`xc xd`), with or without the conversion.
+    "promise_convert_order",
     // The combinators of the executor in Velt settle in the microtask Node runs for their
     // deciding input, and a promise `resolve` settled resumes its one waiter in the microtask
     // `resolve` queued; wasm's executor is still the runtime's, which keeps the steps it had.
@@ -76,6 +80,9 @@ const UNSUPPORTED: &[&str] = &[
     "promise_shared_resolve_ticks",
     // wasm's race is still the runtime's (#3077).
     "promise_race_inline_children_order",
+    // A race's loser that rejects after the winner is handled by the race in the executor in
+    // Velt; wasm's executor is still the runtime's, which reports it as uncaught (#3905).
+    "async_never_arrow_race",
     // A combinator handles the later rejections of shared and converted inputs in the executor
     // in Velt (#4158); wasm's executor is still the runtime's, which reports them.
     "promise_all_shared_later_rejection",
