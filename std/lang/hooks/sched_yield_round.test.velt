@@ -86,6 +86,10 @@ describe("a round of yields (#4459)", () => {
       m.st(e + t.E_HEAD, 0);
       m.st(e + t.E_AGAIN, a);
       expect(yr.due(e)).toBe(true);
+      // With others queued it queues behind them (a lazy worker 0 sets `E_AGAIN` for every
+      // yield): the round's look waits for the queue to reach it.
+      m.st(e + t.E_HEAD, b);
+      expect(yr.due(e)).toBe(false);
     } finally {
       m.release(e, t.E_SIZE);
       m.release(a, TASK);

@@ -163,6 +163,27 @@ describe("input after a spawn (#4459)", () => {
     }
   });
 
+  it("ends the fair pass's wait when the input runs out", () => {
+    const ks = tasks(3);
+    const e = worker([ks[0]], ks[1]);
+    try {
+      m.st(e + t.E_FAIR_DUE, 5);
+      expect(q.popIo(e)).toBe(ks[1]);
+      expect(m.ld(e + t.E_FAIR_DUE)).toBe(0);
+      // Input left: the wait goes on.
+      m.st(ks[2] + t.T_NEXT, 0);
+      m.st(e + t.E_IHEAD, ks[2]);
+      m.st(e + t.E_ITAIL, ks[2]);
+      m.st(e + t.E_ILEN, 1);
+      q.pushIo(e, ks[1]);
+      m.st(e + t.E_FAIR_DUE, 5);
+      expect(q.popIo(e)).toBe(ks[2]);
+      expect(m.ld(e + t.E_FAIR_DUE)).toBe(5);
+    } finally {
+      free(e, ks);
+    }
+  });
+
   it("marks the poll that spawned with input queued; its end runs the spawns first", () => {
     const ks = tasks(4);
     // a, the spawned b; x is input; p is the task polled.
