@@ -17,6 +17,7 @@ import {
 import { flushForExit, STDERR_NOW, writeStrCold } from "./stdout";
 
 declare function velt_rt_exit(code: i32): never;
+declare function velt_rt_str_own(s: string): string;
 
 /**
  * Whether this thread is ending the process for a panic: a panic while it does (in the flush, or
@@ -37,11 +38,11 @@ export function panicLine(msg: string): string {
  * U+FFFF there. A string key keeps a U+FFFF of its own, as Node shows it: only one at the start
  * names a symbol.
  *
- * The text is a borrowed view of `key` (`strBorrowedWords`), not a copy: the caller copies it at
- * once into the message while `key` is alive, and never frees it. Every program that reads a
- * member of an `any` has such checks, so this is small (no copy, no loop: the units are `key`'s
- * less the U+FFFF's one) and one function, not inlined into each. Read with intrinsics: every
- * program loads this module, so it uses none of std's string methods.
+ * The text is a copy of a view of `key` (`strBorrowedWords`) without the U+FFFF: not the view
+ * itself, since a short key's bytes are inline in the parameter, which ends with the call. Every
+ * program that reads a member of an `any` has such checks, so this is small (one copy, no loop:
+ * the units are `key`'s less the U+FFFF's one) and one function, not inlined into each. Read with
+ * intrinsics: every program loads this module, so it uses none of std's string methods.
  */
 @noInline
 export function panicKeyText(key: string): string {
@@ -52,7 +53,9 @@ export function panicKeyText(key: string): string {
   // The U+FFFF is 3 bytes and 1 UTF-16 unit.
   const skip: u64 = symbol ? 3 : 0;
   const units = (strLen(key) as u64) - (symbol ? 1 : 0);
-  return strBorrowedWords((at as u64) + skip, (units << 32) | (n - skip));
+  // A copy, made here while `key` is alive: a short key's bytes are inline in `key` itself, this
+  // function's parameter, so a view of them would outlive them.
+  return velt_rt_str_own(strBorrowedWords((at as u64) + skip, (units << 32) | (n - skip)));
 }
 
 /** The byte at address `at`, one of `panicKeyText`'s key's. */

@@ -57,10 +57,13 @@ const READ: &str = "const p = new Proxy({ a: 1 } as any, {});\nconsole.log(p.a a
 /// 450 more since the end of a panic is std's (#2196): a member read of `undefined` or `null`
 /// through `any` (`Reflect.get` has 16) can panic, which reaches std/lang/hooks/panic's
 /// `panicExit` (about 150) and `panicKeyText` (about 350, the key without a symbol's U+FFFF),
-/// where a runtime call took one line: 71,797 on Windows then. A real need can raise the budget; a new dependency of `Proxy` on the array algorithms or on `sort`
+/// where a runtime call took one line. About 40 more since `panicKeyText` returns a copy of the
+/// key's text, not a view of it: a short key's bytes are inline in its parameter, gone after the
+/// call (goldens `lang/any_index_null_error`, `any_fraction_key_null`): 71,835 on Windows then.
+/// A real need can raise the budget; a new dependency of `Proxy` on the array algorithms or on `sort`
 /// can't get past it, nor can the executor (about 180,000 lines), which a program that runs no
 /// task never reaches.
-const READ_BUDGET: usize = 71_800;
+const READ_BUDGET: usize = 72_000;
 
 #[test]
 fn one_proxy_stays_within_its_budget() {
