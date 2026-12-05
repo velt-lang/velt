@@ -39,7 +39,7 @@ use crate::hir::{self, TyId, TyKind};
 
 /// How many types the search looks at, at most: a program past it counts as converting a
 /// throwing function (a call through `any` throws `any`, which is always sound).
-const MAX_TYPES: usize = 1 << 14;
+pub(super) const MAX_TYPES: usize = 1 << 14;
 
 impl FnCx<'_, '_> {
     /// Call `i` through an `any` (`AnyApply`, `AnyApplyThis` or `AnyCall`): in a user module of a program that
@@ -473,7 +473,7 @@ fn defaults_throw(cx: &mut Ctx, m: hir::DefId, now: bool) -> bool {
 
 /// Is `d` a class or struct of the standard library (not an object type, `AdtKind::Anon`, nor a
 /// union)?
-fn std_class(cx: &Ctx, d: hir::DefId) -> bool {
+pub(super) fn std_class(cx: &Ctx, d: hir::DefId) -> bool {
     let class = cx
         .adt(d)
         .is_some_and(|a| !matches!(a.kind, hir::AdtKind::Anon));
@@ -481,7 +481,7 @@ fn std_class(cx: &Ctx, d: hir::DefId) -> bool {
 }
 
 /// `t` with the type arguments `args` of its definition, when it has any.
-fn subst(cx: &mut Ctx, t: TyId, args: &[TyId]) -> TyId {
+pub(super) fn subst(cx: &mut Ctx, t: TyId, args: &[TyId]) -> TyId {
     match args.is_empty() {
         true => t,
         false => cx.subst(t, args),

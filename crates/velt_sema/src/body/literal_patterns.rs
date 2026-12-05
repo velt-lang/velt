@@ -195,13 +195,19 @@ impl FnCx<'_, '_> {
 
     /// `const <taken> = anyTake(tmp, n)` into `out` (std/lang/hooks/any_values.velt): the name
     /// of the hidden local to read an array pattern's `n` elements from; `None` where the hook's
-    /// module can't be loaded (a check without a loader).
+    /// module can't be loaded (a check without a loader) or the program holds no generator as
+    /// `any`.
     fn any_taken(&mut self, tmp: &Expr, n: usize, out: &mut Vec<hir::Stmt>) -> Option<Expr> {
         use velt_common::std_hooks::{hook_index as ix, HOOKS};
         let span = tmp.span;
         let hook = &HOOKS[ix::any_take];
         if !self.cx.scopes[self.module].is_std {
             self.cx.method_facts.any_iterated = true;
+        }
+        // A program that holds no generator as `any` reads the pattern by index (module docs of
+        // `throws/any_generators.rs`).
+        if !self.cx.any_patterns_take() {
+            return None;
         }
         let d = self.cx.hook_fn(hook, span)?;
         let count = mk(
@@ -234,8 +240,9 @@ impl FnCx<'_, '_> {
                     self.unsupported_rest(kind, r, msg, out);
                 }
                 // A generator held as `any` gives its next values through `next()` and is then
-                // closed (`anyTake`), as JavaScript's destructuring does (#4466).
-                let taken = match dynamic && !elems.is_empty() {
+                // closed (`anyTake`), as JavaScript's destructuring does (#4466); an empty
+                // pattern takes nothing and closes it.
+                let taken = match dynamic {
                     true => self.any_taken(tmp, elems.len(), out),
                     false => None,
                 };

@@ -13,6 +13,11 @@ function* closing() {
   }
 }
 
+function take(h) {
+  const [a, b] = h;
+  console.log("take", a, b);
+}
+
 function main() {
   const h = nums(3);
   const [x, y] = h;
@@ -27,6 +32,13 @@ function main() {
   const arr = [7, 8, 9];
   const [m, n] = arr;
   console.log(m, n);
+  const e = closing();
+  e.next();
+  const [] = e;
+  console.log("marker");
+  console.log("after", e.next().done);
+  take([5, 6]);
+  take(closing());
 }
 
 main();

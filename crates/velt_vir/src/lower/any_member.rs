@@ -191,6 +191,7 @@ impl Cx<'_> {
                 // type with the arguments in (`variant_tys`).
                 hir::Def::Enum(e) => {
                     e.is_union
+                        && (args.is_empty() || self.generic_union_boxed())
                         && e.variants.iter().all(|v| match v.payload.as_slice() {
                             [p] => {
                                 let p = match self.raw_kind(*p) {

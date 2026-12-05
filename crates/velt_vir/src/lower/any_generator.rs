@@ -1,10 +1,10 @@
 //! A generator held as `any` (#4466): what its methods called through `any` (any_glue.rs's call
-//! slot) don't support yet.
+//! slot) don't support yet, and what a program that holds none as `any` leaves out.
 
 use velt_sema::hir::DefId;
 
 use super::any_member::ST_UNSUPPORTED;
-use super::{cint, FnLower};
+use super::{cint, Cx, FnLower};
 use crate::vir::{self, BinOp, Operand, Place, Rvalue, Ty};
 
 impl FnLower<'_, '_> {
@@ -44,5 +44,17 @@ impl FnLower<'_, '_> {
             velt_common::std_item!(prelude_async_generator, "AsyncGenerator"),
         ];
         generator.contains(&self.cx.adt_def(d).name.as_str())
+    }
+}
+
+impl Cx<'_> {
+    /// Is a generic union (`IteratorResult<T>`, what every std iterator's `next()` returns, or the
+    /// program's `Maybe<T>`) boxed for `any`? Only where a call through `any` may return one: the
+    /// program calls a method through `any` by name (`Program::any_call_names`), or may hold a
+    /// generator as `any` (`Program::any_generators`: std's hooks call its `next()` on the
+    /// program's behalf). Elsewhere its instances would only add glue, as in a program whose
+    /// proxies open every method but call none by name.
+    pub(super) fn generic_union_boxed(&self) -> bool {
+        self.hir.any_generators || !self.hir.any_call_names.is_empty()
     }
 }
