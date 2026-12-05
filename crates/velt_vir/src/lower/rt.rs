@@ -93,7 +93,6 @@ pub(super) enum Rt {
     MutexUnlock,
     // The string builder's last runtime pushes (rt_abi_async.md §12; the builder itself is
     // std's, strbuf.rs).
-    StrbufPushBool,
     StrbufPushInspectStr,
     StrbufPushInspectKey,
 }
@@ -204,7 +203,6 @@ impl Rt {
         use Ty::*;
         let f = |s, params, ret| (s, params, ret, false);
         match self {
-            Rt::StrbufPushBool => f("velt_rt_strbuf_push_bool", vec![Ptr, Bool], Unit),
             Rt::StrbufPushInspectStr => f("velt_rt_strbuf_push_inspect_str", vec![Ptr, Ptr], Unit),
             Rt::StrbufPushInspectKey => f("velt_rt_strbuf_push_inspect_key", vec![Ptr, Ptr], Unit),
             other => crate::lower::ice(format_args!("no signature for {other:?}")),

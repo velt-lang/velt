@@ -3,7 +3,8 @@
 //! std code builds its text with it, so building a string of `n` parts costs O(total length)
 //! instead of O(n²). The compiler's builder (template literals, chains of `+`, the glue of
 //! `JSON.stringify` and printing) is std's (std/lang/string/builder.velt, #2196 track K S4 step
-//! 3); `strbuf_push_words`, which only it called, is the runtime's own now, for its tests.
+//! 3); `strbuf_push_words` and `strbuf_push_bool`, which only it called, are the runtime's own
+//! now, for its tests.
 //! Because the layout is `VeltStr`'s, `finish` is a move (no copy). A builder starts inline and
 //! only allocates once the text passes 23 bytes, so short template literals never touch the heap.
 //! Any string can be appended to (`s += x`): in place when it is inline with room or the only
@@ -139,9 +140,8 @@ unsafe fn push_ascii(buf: *mut VeltStrBuf, text: &[u8]) {
     (*buf).push_ascii(text);
 }
 
-/// Append `true` / `false`.
-#[no_mangle]
-pub unsafe extern "C" fn velt_rt_strbuf_push_bool(buf: *mut VeltStrBuf, v: u8) {
+/// Append `true` / `false`. The runtime's own, for its tests: lowering pushes the literal.
+pub unsafe fn strbuf_push_bool(buf: *mut VeltStrBuf, v: u8) {
     push_ascii(buf, if v != 0 { b"true" } else { b"false" });
 }
 
@@ -228,7 +228,7 @@ mod tests {
         let name = VeltStr::from_static("wörld".as_bytes());
         unsafe {
             velt_rt_strbuf_push_bytes(&mut b, b"x=-42 ".as_ptr(), 6);
-            velt_rt_strbuf_push_bool(&mut b, 1);
+            strbuf_push_bool(&mut b, 1);
             velt_rt_strbuf_push_str(&mut b, &name);
             velt_rt_strbuf_push_bytes(&mut b, std::ptr::null(), 0);
         }

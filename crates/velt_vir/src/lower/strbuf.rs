@@ -7,7 +7,6 @@ use velt_sema::hir::{TyId, TyKind};
 
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::operand::proj;
-use super::rt::Rt;
 use super::{cint, FnLower};
 use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Stmt, Ty, STR_AGG};
 
@@ -617,7 +616,18 @@ impl FnLower<'_, '_> {
                     }
                 }
             }
-            TyKind::Bool => self.call_rt(Rt::StrbufPushBool, vec![b, v], None),
+            // One of two literals: no call to format a boolean.
+            TyKind::Bool => {
+                let (yes, no, done) = (self.new_block(), self.new_block(), self.new_block());
+                self.branch(v, yes, no);
+                self.switch_to(yes);
+                self.push_text(&b, "true");
+                self.goto(done);
+                self.switch_to(no);
+                self.push_text(&b, "false");
+                self.goto(done);
+                self.switch_to(done);
+            }
             // std's integer printing, which every program has (#2197).
             TyKind::Int(it) if !it.is_signed() => {
                 let v = self.cast_to(v, from, Ty::U64);
