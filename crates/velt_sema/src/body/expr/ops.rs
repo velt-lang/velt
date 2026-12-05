@@ -114,6 +114,10 @@ impl FnCx<'_, '_> {
         let pick = |s: &mut Self, first: &hir::Expr| {
             if s.cx.ty.is_bottom(first.ty) {
                 hint
+            } else if first.ty == s.cx.ty.str_ {
+                // `"s" + xs.reduce(f, 0)` converts what the other operand is: a string gives it
+                // no type to infer (#4506).
+                None
             } else if s.cx.ty.is_storage_float(first.ty) {
                 storage_hint
             } else {
@@ -217,11 +221,12 @@ impl FnCx<'_, '_> {
             }
             _ => {}
         }
+        // A `string` result gives the operands no type: `+` converts what each is
+        // (`const s: string = xs.reduce(f, 0) + "!"`, #4506).
         let hint = if is_comparison(op) {
             None
         } else {
-            self.hint(exp)
-                .filter(|t| self.cx.ty.is_numeric(*t) || *t == self.cx.ty.str_)
+            self.hint(exp).filter(|t| self.cx.ty.is_numeric(*t))
         };
         let lit_eq = matches!(op, B::Eq | B::NotEq)
             .then(|| {

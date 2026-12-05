@@ -1,0 +1,24 @@
+// A generic call as an operand of a string `+` (`"s" + xs.reduce(f, 0)`): the string gives the
+// call no type to infer, so its type parameters come from its arguments, as in TypeScript
+// (#4506).
+function first<T>(xs: T[]): T {
+  return xs[0];
+}
+
+function main(): void {
+  const add = (x: number, y: number): number => x + y;
+  console.log("ran" + [1, 2].reduce(add, 0));
+  console.log([1, 2].reduce(add, 0) + "!");
+  const s: string = "sum " + [1, 2, 3].reduce(add, 0);
+  console.log(s);
+  const t: string = [1, 2, 3].reduce(add, 10) + " total";
+  console.log(t);
+  let u = "u";
+  u += [4, 5].reduce(add, 0);
+  console.log(u);
+  console.log("first " + first([7, 8]) + " " + first(["a", "b"]));
+  console.log("joined " + [1, 2].reduce((acc: string, x: number): string => acc + x, ""));
+  const n: number = 1 + [1, 2].reduce(add, 0);
+  console.log(n);
+}
+main();
