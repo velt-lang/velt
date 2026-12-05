@@ -16,6 +16,8 @@ import {
   noInline,
 } from "velt/lang/intrinsics";
 import { writeStr } from "./stdout";
+// The end of a panic (`panicExit`), which every program may reach: loaded with this module.
+import "./panic";
 
 /**
  * Whether this thread wrote to standard output since a hand-off last published its output
