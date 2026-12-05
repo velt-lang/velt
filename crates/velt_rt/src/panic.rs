@@ -1,11 +1,7 @@
-//! Panics and process exit: `velt_rt_panic`, `velt_rt_exit`, plus the hook that turns internal
-//! Rust panics into the same `panic: <msg>` / exit 101 behavior. Internal Rust panics never unwind
-//! across the C ABI: the hook installed by [`install_hook`] exits the process before unwinding
-//! starts.
-//!
-//! A Velt panic (`velt_rt_panic`) ends the process too. `catchPanic` (`velt/task`, #2008) is the
-//! executor in Velt's (std/task/catch_sched.velt): its unwinding passes through runtime
-//! functions, which are `extern "C-unwind"` for it.
+//! Process exit (`velt_rt_exit`) and the runtime's own failures: the hook that turns internal Rust
+//! panics into `panic: <msg>` with exit code 101, as a Velt panic ends (std/lang/hooks/panic.velt
+//! `panicExit`, which generated code calls). Internal Rust panics never unwind across the C ABI:
+//! the hook installed by [`install_hook`] exits the process before unwinding starts.
 //!
 //! Also the per-thread "where was the last error thrown" slot (`velt_rt_set_throw_loc` /
 //! `velt_rt_throw_loc`) that compiled code fills at each `throw` and reads when it reports an
@@ -33,15 +29,7 @@ pub const PANIC_EXIT_CODE: i32 = 101;
 pub fn panic_message(msg: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(msg.len() + 8);
     out.extend_from_slice(b"panic: ");
-    // A member key naming a symbol the program made is U+FFFF and `Symbol(desc)` (the
-    // compiler's spelling, UTF-8 `EF BF BF` first): the message shows `Symbol(desc)`, as
-    // Node's does.
-    let mut rest = msg;
-    while let Some(i) = rest.windows(3).position(|w| w == [0xef, 0xbf, 0xbf]) {
-        out.extend_from_slice(&rest[..i]);
-        rest = &rest[i + 3..];
-    }
-    out.extend_from_slice(rest);
+    out.extend_from_slice(msg);
     out.push(b'\n');
     out
 }
@@ -76,16 +64,6 @@ pub fn install_hook() {
         };
         die(msg.as_bytes())
     }));
-}
-
-#[no_mangle]
-pub unsafe extern "C-unwind" fn velt_rt_panic(msg: *const VeltStr) -> ! {
-    let text = if msg.is_null() {
-        Vec::new()
-    } else {
-        (*msg).text_lossy().into_owned().into_bytes()
-    };
-    die(&text)
 }
 
 thread_local! {
@@ -152,7 +130,7 @@ fn reset_uncaught_report() {
 }
 
 /// Ends the process with `code`. Compiled code flushed stdout first (std's `flushForExit`, which
-/// also reports `VELT_STDOUT_STATS`); so did it before `velt_rt_panic`.
+/// also reports `VELT_STDOUT_STATS`), as a panic's end does (std/lang/hooks/panic.velt).
 #[no_mangle]
 pub extern "C" fn velt_rt_exit(code: i32) -> ! {
     crate::str::stats::report();

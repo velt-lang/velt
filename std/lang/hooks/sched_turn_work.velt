@@ -223,7 +223,7 @@ function wokenSlow(k: usize): void {
   }
   const g = gate();
   m.st(w + t.E_TURN_SEEN, g);
-  if (m.ld32(w + t.E_DISPATCH) !== t.D_INPUT && runOld(w, g)) {
+  if ((m.ld32(w + t.E_DISPATCH) & t.D_INPUT) === 0 && runOld(w, g)) {
     mark(w, k);
   }
 }
@@ -275,7 +275,7 @@ function wokeOnSlow(k: usize): void {
     return;
   }
   const g = gate();
-  if (m.ld32(w + t.E_DISPATCH) === t.D_INPUT || !runOld(w, g)) {
+  if ((m.ld32(w + t.E_DISPATCH) & t.D_INPUT) !== 0 || !runOld(w, g)) {
     return;
   }
   mark(w, k);

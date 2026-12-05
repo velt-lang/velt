@@ -16,8 +16,22 @@ impl FnCx<'_, '_> {
     /// non-null, or to the union member assigned. A narrowed checked copy (`st.b = b` with
     /// `const b = st.b`) narrows a field path or a module variable, whose reads are checked, to
     /// non-null (`checked_copies`). A value that never comes (`pc = document.createElement("div")`,
-    /// a cast of one too) narrows to what its type says, as under `tsc`.
+    /// a cast of one too) narrows to what its type says, as under `tsc`. A local assigned in a
+    /// `try` body may keep the narrowing the body started with (`expr::catch_kept`).
     pub(crate) fn narrow_after_assign(
+        &mut self,
+        place: &hir::Expr,
+        target: &ast::Expr,
+        value: &ast::Expr,
+        v: &hir::Expr,
+    ) {
+        self.narrow_assigned(place, target, value, v);
+        if let H::Local(l, _) = place.kind {
+            self.assigned_in_try(l);
+        }
+    }
+
+    fn narrow_assigned(
         &mut self,
         place: &hir::Expr,
         target: &ast::Expr,

@@ -151,6 +151,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Work::RcOverflow => Self::build_rc_overflow(cx),
             Work::ArrayAppend(t) => Self::build_array_append(cx, *t),
             Work::ArrayOwnerDrop => Self::build_array_owner_drop(cx),
+            Work::KeyOrderMove => Self::build_key_order_move(cx),
             Work::Main => Self::build_main(cx),
             Work::SyncMainRoot => Self::build_sync_main_root(cx),
             Work::MainFinish => Self::build_main_finish(cx),

@@ -14,7 +14,6 @@ pub(super) enum Rt {
     StrClone,
     StrDrop,
     TlaAt,
-    Panic,
     Exit,
     /// An uncaught error is reported next: only the first thread to report goes on.
     UncaughtReport,
@@ -30,12 +29,6 @@ pub(super) enum Rt {
     Round,
     Trunc,
     FAbs,
-    /// The debug runtime's cell owner check (`LowerOptions::cell_checks`, cells.rs).
-    CellNew,
-    CellUse,
-    CellGive,
-    CellCopy,
-    CellFree,
     // M3: futures and tasks (rt_abi_async.md §1, §2, §8, §9)
     FutPeek,
     /// Another holder of a promise (shared promises, #212).
@@ -131,7 +124,6 @@ impl Rt {
             Rt::StrClone => ("velt_rt_str_clone", vec![Ptr, Ptr], Unit, false),
             Rt::StrDrop => ("velt_rt_str_drop", vec![Ptr], Unit, false),
             Rt::TlaAt => ("velt_rt_tla_at", vec![Ptr], Unit, false),
-            Rt::Panic => ("velt_rt_panic", vec![Ptr], Unit, true),
             Rt::Exit => ("velt_rt_exit", vec![I32], Unit, true),
             Rt::UncaughtReport => ("velt_rt_uncaught_report", vec![], Unit, false),
             Rt::SetThrowLoc => ("velt_rt_set_throw_loc", vec![Ptr], Unit, false),
@@ -145,11 +137,6 @@ impl Rt {
             Rt::Round => math(MathOp::Round),
             Rt::Trunc => math(MathOp::Trunc),
             Rt::FAbs => math(MathOp::Abs),
-            Rt::CellNew => ("velt_rt_cell_new", vec![Ptr, Ptr], Unit, false),
-            Rt::CellUse => ("velt_rt_cell_use", vec![Ptr], Unit, false),
-            Rt::CellGive => ("velt_rt_cell_give", vec![Ptr], Unit, false),
-            Rt::CellCopy => ("velt_rt_cell_copy", vec![Ptr, Ptr], Unit, false),
-            Rt::CellFree => ("velt_rt_cell_free", vec![Ptr], Unit, false),
             _ => self.sig_m3(),
         }
     }
