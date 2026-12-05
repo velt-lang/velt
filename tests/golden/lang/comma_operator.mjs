@@ -194,6 +194,12 @@ function main()       {
   console.log([...gen()], [...yields()]);
   let undef = (note("undef"), undefined);
   console.log(undef, (undef = undefined, 4));
+  // A `push` that is the last operand gives nothing as an inferred result, as before `push`
+  // gave its length: joined with an arrow giving a string, both drop their values.
+  const grows = [(s) => (s.length, xs.push(7)), (s) => s + "!"];
+  grows[0]("p");
+  grows[1]("q");
+  console.log(xs.length);
   console.log(seen.join(" "));
 }
 

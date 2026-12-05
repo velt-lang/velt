@@ -29,6 +29,7 @@ null str string true -2 6
 Error: thrown
 [ 1, 2, 3 ] [ 0, 1, 2 ]
 undefined 4
+5
 1 2 3 4 ret a b default arrow while while do do switch case of in ifield sfield mfield idefault decl ys recv idx recv pt recv arrow text field and and2 then throw y1 undef
 3
 later1 later2 later3
