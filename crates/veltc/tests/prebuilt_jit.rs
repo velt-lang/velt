@@ -390,8 +390,10 @@ fn velt_dev_calls_the_objects_in_a_library_on_the_runtime_of_velt() {
     // Blocks and heap strings balance together (`rc_stats::balance`).
     let balance = rc_stats::balance(with);
     assert!(balance.is_some_and(|(a, f)| a == f), "{with}");
+    // The case, replace and fill objects' results, three a round for 100 rounds, are the
+    // runtime's heap strings; the program's own concatenations are std's blocks.
     assert!(
-        counter(with, "alloc").parse::<u64>().unwrap() >= 400,
+        counter(with, "alloc").parse::<u64>().unwrap() >= 300,
         "{with}"
     );
 }

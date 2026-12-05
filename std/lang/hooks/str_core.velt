@@ -18,7 +18,7 @@ import {
 import type { Mut } from "velt/lang/intrinsics/modes";
 import { append } from "velt/lang/string/append";
 import { adoptBuilder, finishBuilder, newBuilder } from "velt/lang/string/builder";
-import { pushByte, pushText, pushWords } from "velt/lang/string/builder_push";
+import { pushByte, pushLiteral, pushWords } from "velt/lang/string/builder_push";
 import { concat } from "velt/lang/string/concat";
 import { free, gaveLast, release, retain } from "velt/lang/string/buffer_count";
 import { COUNT } from "velt/lang/string/prefix";
@@ -114,10 +114,10 @@ export function strbufFinish(buf: Mut<string>): string {
   return finishBuilder(buf);
 }
 
-/** Literal text appended to a builder (std/lang/string/builder_push.velt `pushText`). */
+/** Literal text appended to a builder (std/lang/string/builder_push.velt `pushLiteral`). */
 @noInline
 export function strPushText(buf: Mut<string>, at: u64, len: u64): void {
-  pushText(buf, at, len);
+  pushLiteral(buf, at, len);
 }
 
 /** Up to 24 bytes of ASCII, held in words, appended to a builder (`pushWords`). */
