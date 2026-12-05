@@ -37,14 +37,13 @@ impl FnLower<'_, '_> {
     }
 
     /// Are cells checked (the executor in Velt's table, sched_cells.velt)? Only where it runs the
-    /// program and sema loaded the table: a program without tasks doesn't load the executor
-    /// (velt_sema `lazy_std` `sched_hooks`, #2649 P3(a)), and with no task to tell apart it has
-    /// nothing to check.
+    /// program and sema loaded the table or declared its hooks from the executor's object: a
+    /// program without tasks doesn't load the executor (velt_sema `lazy_std` `sched_hooks`,
+    /// #2649 P3(a)), and with no task to tell apart it has nothing to check.
     pub(super) fn std_cells(&self) -> bool {
+        let name = velt_common::std_hook!(sched_cell_new);
         self.std_sched()
-            && (self.cx)
-                .std_hook_if_loaded(velt_common::std_hook!(sched_cell_new))
-                .is_some()
+            && (self.cx.std_hook_if_loaded(name).is_some() || self.cx.std_hook_callable(name))
     }
 
     /// Did sema check the executor's hook `name` (the program runs something on the executor)?
@@ -92,7 +91,7 @@ impl FnLower<'_, '_> {
     }
 
     fn sched_hook_live(&self, name: &str) -> bool {
-        self.cx.std_hook_live(name).is_some()
+        self.cx.std_hook_callable(name)
     }
 
     /// Does module state go to module_blocks.velt's hooks: a native program that sema found with

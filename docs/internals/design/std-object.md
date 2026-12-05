@@ -34,7 +34,7 @@ replaces.
 | Release with `VELT_STD_OBJECT=1` | Every function the cache serves, compiling and storing misses |
 | Debug (either backend, with or without `-g`) | Every function the cache holds (`serve.rs`); a miss stays in the program |
 | `--emit obj`, `--emit vir`, `--emit llvm`, `--report numbers`, `--host` | Off: the output must be self-contained, or reads std's code |
-| WebAssembly | Off (no objects to link); a release build with `VELT_STD_OBJECT=1` uses it |
+| WebAssembly | Off (it links only the executor's prebuilt object, below); a release build with `VELT_STD_OBJECT=1` uses it |
 | `velt check`, `velt fmt`, `velt lsp`, `velt doc` | Never build or read objects (they stop before code generation); `velt check` looks up prebuilt hook objects as a debug build would |
 
 `VELT_STD_OBJECT=0` compiles all of std in the program everywhere, for debugging std itself and
@@ -191,7 +191,10 @@ it reaches, into one object (`std_cache/prebuilt.rs`, `prebuilt_object.rs`):
   zero-extended byte); a `&string` as the address of the caller's string, borrowed; a `string`
   result through a trailing out-pointer the callee fills (the runtime string externs'
   convention). Nothing a program decides reaches the object's code, which is compiled in a world
-  of its own: a root calling each hook once, everything internal but the entry points. Its key
+  of its own: a root calling each hook once, everything internal but the entry points. A fact of
+  the program its code reads (`stdUsed`, which other std code turns on with `noteStdUse`: the
+  executor's Node timer order) is on in that world (`prebuilt::facts_on`): the general path, right
+  for every program; compiled off, the object would hang a program with a timer. Its key
   names the compiler, LLVM's optimization flag, the target, the CPU (the default one for debug
   builds), the std root and the module; a manifest under it lists the std files the world loaded
   (hash, size, time), which a build checks and which go into the program's build stamp. Refused:
@@ -241,7 +244,21 @@ it reaches, into one object (`std_cache/prebuilt.rs`, `prebuilt_object.rs`):
   cannot be pinned is a miss.
 - **Filled** by `velt cache warm`, which compiles every prebuilt module's object for the default
   CPU and for `native`, and by `VELT_PREBUILT_HOOKS=fill` after a build that missed.
-  `VELT_PREBUILT_HOOKS=0` turns prebuilt objects off. WebAssembly loads the module.
+  `VELT_PREBUILT_HOOKS=0` turns prebuilt objects off. `velt cache warm` also fills the object
+  WebAssembly builds link (below), for wasm32-wasip1.
+- **WebAssembly** links one object: the executor in Velt's (`prebuilt::EXECUTOR`), which serves
+  the hooks of its modules and of module_blocks.velt together (`prebuilt::object_of`), so that a
+  program holds one copy of the executor's state and of the blocks of module state. Every other
+  module is loaded as before. The object compiles once per toolchain and target (6-9 s) and takes
+  some 24,000 lines of std out of every async program's check and compile (#3905: async wasm
+  builds take about what they took with the runtime's executor). Its private modules are imported
+  by some std modules outside them (`AbortSignal`'s, the sockets'): a program that loads one loads
+  the executor too and calls none of the object (such a module loads before any hook is declared;
+  one loaded after would be an ICE, `hook_stubs::late_conflicts`). The object is compiled as a
+  release build, also for debug programs: their executor runs without the checks a debug build
+  of std has (its debug cell checks are lowered in the program and still run, through the
+  object's hooks). `performance.now()`'s origin is a process static there only
+  (`prebuilt::shares_static`): natively it stays the program's internal static.
 - **Under `velt dev`** (`prebuilt_jit.rs`): the JIT looks the objects up as a debug build does and
   links those of the modules that keep no state of the program's (no `static` or `tls` line) into
   one shared library per std state, stored in the build cache, which the host opens and the
