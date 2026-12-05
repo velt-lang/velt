@@ -564,6 +564,18 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// The reach of the receiver `args[0]` of a method chosen at run time (a virtual or interface
+    /// call): which method runs is not known, so one may write through another argument that may
+    /// hold the receiver's container. `a.y.len(a)`, where an override of `len` replaces `a.y`
+    /// through `a` while `this` still points at the old `a.y`.
+    pub(super) fn dispatched_recv_reach(&mut self, args: &[hir::Expr]) -> ArgReach {
+        let sibling = is_part(&args[0]) && self.sibling_container(args, 0);
+        ArgReach {
+            sibling,
+            ..ArgReach::default()
+        }
+    }
+
     /// Does an argument beside `args[i]` hold something a part of `args[i]` could lie in: `r` in
     /// `f(r, r.s)`, `xs` in `f(xs, xs[0])`, `rs` in `g(rs, rs0.s)` with `rs0` an element of it, or a
     /// param that may be the same object as the one `w.s` is read from? A callee that changes its
