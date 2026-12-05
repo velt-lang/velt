@@ -356,7 +356,7 @@ impl FnCx<'_, '_> {
                 None => self.expr(e, None, crate::body::Want::Borrow),
             };
             if self.cx.ty.is_bottom(h.ty) {
-                return Some(self.error_expr(span));
+                return Some(self.bottom_operand(vec![], h, span));
             }
             let h = self.unbrand(h);
             // Both operands become `any`, so what they hold compares by SameValue below (an

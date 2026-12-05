@@ -14,6 +14,10 @@ impl FnLower<'_, '_> {
     pub(super) fn consume(&mut self, e: &hir::Expr) -> Operand {
         use hir::ExprKind as K;
         let read = std::mem::take(&mut self.read_copy);
+        // An operand of type `never` (never_operand.rs): nothing is consumed.
+        if !self.dead() && self.never_operand(e) {
+            return unit();
+        }
         if let K::Upcast(inner) = &e.kind {
             let (from, to) = (self.sub(inner.ty), self.sub(e.ty));
             // An interface upcast builds a new interface value, and an object type as one with
@@ -153,7 +157,12 @@ impl FnLower<'_, '_> {
         }
         let prev = self.enter_span(e.span);
         let site = self.enter_site(e.span);
-        let v = self.expr_at(e);
+        // An operand of type `never` ends the expression (never_operand.rs).
+        let v = if self.never_operand(e) {
+            unit()
+        } else {
+            self.expr_at(e)
+        };
         self.note_alloc_site(e);
         self.restore_loc(prev);
         self.cx.user_site = site;

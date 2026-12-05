@@ -124,7 +124,7 @@ impl FnCx<'_, '_> {
         let t = self.expr(target, None, Want::Borrow);
         if self.cx.ty.is_bottom(t.ty) {
             self.check_args_loose(sources);
-            return self.error_expr(span);
+            return self.bottom_operand(vec![], t, span);
         }
         // Writes into a module constant go to the one object the module state keeps
         // (`crate::kept_consts::keep`), as `K.n = 1` does.

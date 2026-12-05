@@ -159,7 +159,7 @@ impl FnCx<'_, '_> {
             }
         }
         if self.cx.ty.is_bottom(v.ty) {
-            return (self.error_expr(span), false);
+            return (self.bottom_operand(vec![], v, span), false);
         }
         let v = match value_ty {
             Some(t) => self.coerce(v, t),
@@ -254,7 +254,7 @@ impl FnCx<'_, '_> {
         };
         let v = self.expr(value, Some(exp), Want::Move);
         if self.cx.ty.is_bottom(v.ty) {
-            return self.error_expr(span);
+            return self.bottom_operand(vec![], v, span);
         }
         // `(x as Record<K, V>)[k] ??= v` checks `v` as a `V` (`any_record_cast.rs`).
         let v = match value_ty {

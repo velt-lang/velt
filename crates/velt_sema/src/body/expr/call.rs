@@ -452,8 +452,9 @@ impl FnCx<'_, '_> {
                 rest,
             } => (params, ret, throws, rest),
             TyKind::Error | TyKind::Never => {
+                // The arguments are checked, and never evaluated: the callee gives no function.
                 self.check_args_loose(args);
-                return self.error_expr(span);
+                return self.bottom_operand(vec![], f, span);
             }
             _ => {
                 let f = match self.call_fn_union(f, args, span) {

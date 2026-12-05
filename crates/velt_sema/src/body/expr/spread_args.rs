@@ -108,6 +108,15 @@ impl FnCx<'_, '_> {
                 out.push(a.clone());
                 continue;
             };
+            // `f(...boom())`: a spread that never gives a value stands for the parameters left,
+            // each `boom()`; the first never returns, so the others are never evaluated
+            // (never_operand.rs). A rest parameter takes it as an array (`spread_array`).
+            if !c.rest && self.trial_expr(inner).ty == self.cx.ty.never {
+                let later = args[k + 1..].iter().filter(|a| !is_spread(a)).count();
+                let need = (c.params.len()).saturating_sub(out.len() + later).max(1);
+                out.extend(std::iter::repeat_n((**inner).clone(), need));
+                continue;
+            }
             let after = if !callee_pure {
                 Some(CALLEE_EFFECTS)
             } else if !earlier_pure {
