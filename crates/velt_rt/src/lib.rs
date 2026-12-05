@@ -17,7 +17,6 @@ pub mod bytes;
 pub mod debug_alloc;
 pub mod entry;
 pub mod freed;
-pub mod inspect;
 pub mod mem;
 pub mod panic;
 pub mod result;
