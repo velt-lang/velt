@@ -2,9 +2,10 @@
 //! `any` (#2197): std/lang/map/iterator_helpers.velt (`iterator_helpers_throwing.velt`,
 //! `iterator_slices.velt`), whose functions sema calls for `it.map(f)` & co. on a `Map`'s or a
 //! `Set`'s iterator or an `IteratorHelper` (`velt_sema` `iter_helpers.rs`), and
-//! std/lang/hooks/any_walk.velt and any_values.velt, which a `for...of` and a spread of an `any`
-//! call (`velt_sema` `for_any.rs`). A program loads their modules only where its code makes such a
-//! call (`Ctx::demand_std`). Sema finds each through its row ([`helper`]), not by a name it
+//! std/lang/hooks/any_walk.velt, any_values.velt and any_generators.velt, which a `for...of`, a
+//! spread and an array pattern of an `any` call (`velt_sema` `for_any.rs`, `any_take.rs`). A
+//! program loads their modules only where its code makes such a call (`Ctx::demand_std`). Sema
+//! finds each through its row ([`helper`]), not by a name it
 //! builds, so a helper renamed or changed in std fails `velt_sema`'s test of the table. Kept apart
 //! from the rest of the table ([`super`]), which [`with_iter_hooks`] gives on, with these rows
 //! after it, to `with_prelude_hooks!`.
@@ -72,15 +73,19 @@ macro_rules! with_iter_hooks {
             join_iter => lang_map_iterator_slices, "joinIter", sig(<A, B>(move IteratorHelper(A, B)) -> IteratorHelper(A, B));
             /// An array as a join's arm.
             join_array => lang_map_iterator_slices, "joinArray", sig(<A>(move [A]) -> IteratorHelper(A, never));
-            // any_walk.velt, any_values.velt: loops and spreads through `any`.
+            // any_walk.velt, any_values.velt, any_generators.velt: loops, spreads and patterns
+            // through `any`.
             /// `for (x of v)` of an `any` `v`: the walk the loop steps (`helper`: `v` may be an
             /// `IteratorHelper`, whose class is loaded).
             any_walk => lang_hooks_any_walk, "anyWalk", sig((move any, bool) -> AnyWalk);
             /// `[...v]` of an `any` `v`: an iterator's values left, as an array, or `v` itself.
             any_walk_values => lang_hooks_any_values, "anyValues", sig((move any, bool) -> any);
+            /// `[...v]` of an `any` `v` in a program that may hold a generator as `any`: a
+            /// generator's values too, from its `next()`.
+            any_gen_values => lang_hooks_any_generators, "anyGenValues", sig((move any, bool) -> any);
             /// `const [a, b] = v` of an `any` `v`: the reads of the pattern's elements, one at a
             /// time from a generator (closed after the last), by index from anything else.
-            any_take => lang_hooks_any_values, "anyTake", sig((move any) -> AnyTake);
+            any_take => lang_hooks_any_generators, "anyTake", sig((move any) -> AnyTake);
         }
     };
 }
