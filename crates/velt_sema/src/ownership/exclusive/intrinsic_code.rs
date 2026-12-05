@@ -285,6 +285,12 @@ pub(super) fn runs_program_code(i: I) -> Code {
         | I::AnyReflectName
         | I::AnyIsArray
         | I::SimdShuffle(..)
+        // `Object.keys` of a struct or object value in the order its literals wrote the keys:
+        // read from its fields (no getter, no hook); and the order word that generated code reads
+        // and writes, an integer (#1593).
+        | I::KeysInOrder(_)
+        | I::KeyOrderWord
+        | I::KeyOrderSet
         => Code::None,
     }
 }
