@@ -1,0 +1,31 @@
+// Functions taking more parameters than their type lists, never widened back to a type taking
+// more (#3038): they run as in Node.
+class Counter {
+  n = 0;
+  bump(by?: number): void {
+    this.n += by ?? 1;
+  }
+}
+
+function tick(label?: string): void {
+  console.log("tick " + (label ?? "none"));
+}
+
+function run(f: () => void): void {
+  f();
+}
+
+function each(xs: number[], f: (x: number) => void): void {
+  for (const x of xs) f(x);
+}
+
+const onClick: () => void = (e?: string) => console.log("click " + (e ?? "no event"));
+run(onClick);
+run(tick);
+const c = new Counter();
+run(() => c.bump());
+each([1, 2], (x: number, scale: number = 10) => console.log("scaled " + x * scale));
+each([3], (x: number, ...more: number[]) => console.log("rest " + x + " " + more.length));
+const bump: () => void = c.bump.bind(c);
+bump();
+console.log("count " + c.n);

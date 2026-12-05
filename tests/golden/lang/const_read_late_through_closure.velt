@@ -1,0 +1,11 @@
+// A closure that calls another closure reading a later `const`, run before the `const` is set:
+// the read stops the program with the `ReferenceError` (#4408), as before, instead of reading the
+// unset `const` (it printed 0).
+function main(): void {
+  const a = (): number => b();
+  const b = (): number => k.v;
+  console.log(a());
+  const k = { v: 1 };
+}
+
+main();
