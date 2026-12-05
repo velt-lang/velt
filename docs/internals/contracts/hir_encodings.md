@@ -2083,6 +2083,12 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
 - `Intrinsic::KeyOrderWord(x)` (additive, #1593), `(borrow T) -> u64`: generated code's
   `__keyOrder(x)` (docs/internals/design/source-generators.md), the word of `x` described under
   `Program::key_orders`; the declaration order for a type whose objects carry none.
+- `Intrinsic::KeyOrderSet(x, w)` (additive, #1593), `(borrow T, u64) -> void`: generated code's
+  `__setKeyOrder(x, w)`, which stores `w` as the word of `x` (encoded as `KeyOrderWord` gives
+  it); nothing for a type whose objects carry none. `JSON.parse<T>`'s reader sets the order of
+  the keys of the text. The types the reader builds carry a word: sema notes a
+  `[u32::MAX; 3]` entry in `Program::key_orders` (`key_order::PARSED`) for each object and
+  struct type `T` holds, before the generators' models are made.
 
 ## Functions with properties (issue #921)
 

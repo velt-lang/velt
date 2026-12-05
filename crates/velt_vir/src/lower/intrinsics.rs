@@ -533,6 +533,7 @@ impl FnLower<'_, '_> {
             (I::AnyKeys, [o]) => self.any_keys(o, ty),
             (I::KeysInOrder(d), [x, names]) => self.keys_in_order(d, x, names),
             (I::KeyOrderWord, [x]) => self.key_order_word(x),
+            (I::KeyOrderSet, [x, w]) => self.key_order_set(x, w),
             (I::AnyTruthy, [a]) => self.any_truthy(a),
             (I::AnyTag, [a]) => self.any_tag_value(a),
             (I::AnyUnboundMethod, [a]) => self.any_unbound_method(a),
