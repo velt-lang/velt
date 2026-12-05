@@ -506,8 +506,9 @@ impl FnCx<'_, '_> {
             let mut stmts = Vec::new();
             self.hoist_indices(&mut place, &mut stmts);
             // `s += n`: the number is appended as `String(n)` writes it (#740), and a narrowed
-            // value as it is (`checked_copies`).
-            let v = self.as_is_expr(value, Some(lty), Want::Borrow);
+            // value as it is (`checked_copies`). The string gives `x` no type to infer, as for
+            // `s + x` (`s += xs.reduce(f, 0)`, #4506).
+            let v = self.as_is_expr(value, None, Want::Borrow);
             // `s += a` with an `any` `a` appends `String(a)`, as `s + a` does (not a checked
             // conversion to `string`).
             let v = match self.any_to_source(v) {

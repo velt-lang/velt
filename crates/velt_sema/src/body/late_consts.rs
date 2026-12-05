@@ -343,6 +343,7 @@ impl FnCx<'_, '_> {
             if let Some(d) = decl {
                 self.tdz_thrown.insert(d);
                 self.cx.fn_sites.tdz_thrown.insert(d);
+                self.cx.fn_sites.tdz_reads.insert(span, d);
             }
             self.throw_reference_error(msg, span)
         };

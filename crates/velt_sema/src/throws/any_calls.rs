@@ -154,16 +154,28 @@ impl Ctx<'_> {
     /// allow: when `m` is `any` (it calls what calls through `any`), the program is checked
     /// again with the call sorting as an `any[]`'s comparators that may throw do, which sends
     /// the error to the caller (`body/expr/in_place_chain.rs`), and this check's report is
-    /// dropped. True when so.
+    /// dropped. True when so. So when `m` is the `ReferenceError` of a `const` read before its
+    /// declaration: a `catch` around the sort takes it, as in JavaScript (#4505), where
+    /// stopping the reads (`throws::tdz_stops`) would end the program.
     pub(crate) fn any_sort_found(&mut self, span: Span, m: TyId) -> bool {
-        let any = self.any_type();
+        if !self.sort_error(m) {
+            return false;
+        }
         let sites = &mut self.fn_sites;
-        if any != Some(m) || sites.is_last() || !sites.sort_cmps.contains(&span) {
+        if sites.is_last() || !sites.sort_cmps.contains(&span) {
             return false;
         }
         sites.found.any_sorts.insert(span);
         sites.grew = true;
         true
+    }
+
+    /// Does a typed sort's comparator that throws `m` sort as an `any[]`'s comparators that
+    /// may throw do ([`Ctx::any_sort_found`])? `any`, or the `ReferenceError` of a `const` read
+    /// before its declaration in this check.
+    pub(crate) fn sort_error(&mut self, m: TyId) -> bool {
+        self.any_type() == Some(m)
+            || (!self.fn_sites.tdz_thrown.is_empty() && self.is_reference_error(m))
     }
 
     /// The error type `t` inferred for function `d`, or nothing when `d` is a method glue calls,
