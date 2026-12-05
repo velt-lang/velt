@@ -158,7 +158,7 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   `Intrinsic::ErrorText` (`errorText(e)`, `e` borrowed, any type) is what an
   uncaught report writes for `e` between `Uncaught ` and the location; `Intrinsic::ThrowLoc`
   (`throwLoc()`) is that location, ` at <path>:<line>:<col>` of the last `throw`
-  on the thread (`velt_rt_throw_loc`), or `""` (also when lowering emits no locations);
+  on the thread (std's `thrownAt`), or `""` (also when lowering emits no locations);
   `Intrinsic::Inspect` (`inspect(x)`, borrowed) is `x` as Node's `util.inspect`
   writes it. Each yields an owned string.
 - Catching a Velt panic that unwinds (std only, unsafe; std/lang/intrinsics/unwind.velt,
@@ -2061,6 +2061,28 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
 - `Program::record_fills` (additive): the program builds an object type known per
   instantiation with `{} as D` ("Spreads and conversions in generic bodies"): lowering's `AnyTo`
   of a record to an object type then builds the object from the record's entries.
+- `Intrinsic::KeysInOrder(d)(x, names)` (additive, #1593), `(borrow T, string[]) -> string[]`:
+  `Object.keys(x)` of a value of the struct or object type `d`, `names` being its keys in
+  declaration order (array indices first, an optional key tested for presence). Lowering lists
+  the keys in the order the program's literals write them (`Program::key_orders`), each object's
+  own order when its type's objects carry one, else `names` as given.
+- `Program::key_orders` (additive, #1593): `(type, field indices in the order a literal writes
+  them)` per literal of a struct or object type of two keys or more; `[u32::MAX]` for an
+  assignment of an optional field, `[u32::MAX, u32::MAX]` for a spread into the type,
+  `[u32::MAX - 1, source, (index, index in the source)...]` for the keys a spread takes from a
+  source. Lowering (velt_sema `key_order`) merges them into one order per type, or decides that
+  each object of the type carries its own (literals that disagree, an optional field assigned;
+  not a class, a declared `struct` or a C struct, at most 15 fields): such an object stores a
+  `u64` after its presence flags, the number of fields in bits 0..4 and the field index of the
+  `k`-th key in bits `4 + 4k`, every field once; an absent field keeps its place, a write that
+  makes it present moves it last.
+- `Program::literal_orders` (additive, #1593): `(span, field indices in written order)` of the
+  literals that write their keys out of declaration order or leave one out, sorted by span: the
+  word such a literal of a type whose objects carry their own order stores (the keys it leaves
+  out after the others).
+- `Intrinsic::KeyOrderWord(x)` (additive, #1593), `(borrow T) -> u64`: generated code's
+  `__keyOrder(x)` (docs/internals/design/source-generators.md), the word of `x` described under
+  `Program::key_orders`; the declaration order for a type whose objects carry none.
 
 ## Functions with properties (issue #921)
 

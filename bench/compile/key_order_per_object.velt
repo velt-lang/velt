@@ -1,0 +1,52 @@
+// Per-object key order (#1593): objects of types whose literals disagree on the order of their
+// keys (`Two`, and `Num`, all numbers), or whose optional key is assigned later (`Late`), each
+// carry their own order: `Object.keys`, `for...in`, `console.log`, `JSON.stringify` and the
+// field reads and writes of such objects. On a compiler without per-object orders the same
+// program lists one order per type. Run rows of bench/compile/hooks_ab.sh.
+interface Two {
+  id: number;
+  name: string;
+}
+
+interface Num {
+  x: number;
+  y: number;
+  z: number;
+}
+
+interface Late {
+  a: number;
+  note?: string;
+  b: number;
+}
+
+function two(i: number): Two {
+  return i % 2 == 0 ? { id: i, name: "a" } : { name: "b", id: i };
+}
+
+function num(i: number): Num {
+  return i % 3 == 0 ? { x: i, y: 1, z: 2 } : { z: i, x: 1, y: 2 };
+}
+
+function main() {
+  let n = 0;
+  let s = 0;
+  for (let i = 0; i < 200000; i++) {
+    const t = two(i);
+    const v = num(i);
+    const l: Late = { a: i, b: 1 };
+    if (i % 4 == 0) {
+      l.note = "n";
+    }
+    s += v.x + v.y * v.z + l.a + t.id;
+    n += Object.keys(t).length + Object.keys(v).length + Object.keys(l).length;
+    for (const key in l) {
+      n += key.length;
+    }
+    n += JSON.stringify(t).length + JSON.stringify(l).length;
+    if (i % 1000 === 0) {
+      console.log(t, v, l);
+    }
+  }
+  console.log(n, s);
+}

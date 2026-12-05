@@ -245,4 +245,11 @@ pub const DELETED: &[&str] = &[
     // #2196 M1: the thread yield of `velt/sync`'s `Backoff` (std's `#thread-yield`,
     // std/sync/yield_*.velt), which only std called.
     "velt_rt_thread_yield",
+    // #2196: the end of a panic (std/lang/hooks/panic.velt `panicExit`); the runtime's own
+    // failures end the same way from Rust.
+    "velt_rt_panic",
+    // #2196: the one report of an uncaught error (std/lang/hooks/uncaught.velt `uncaughtReport`)
+    // and the location a test case starts without (`clearThrownAt`, which only std called).
+    "velt_rt_uncaught_report",
+    "velt_rt_clear_throw_loc",
 ];

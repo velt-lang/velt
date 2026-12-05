@@ -89,7 +89,7 @@ impl FnCx<'_, '_> {
         };
         let s = self.expr(v, None, Want::Borrow);
         if self.cx.ty.is_bottom(s.ty) {
-            return self.error_expr(span);
+            return self.bottom_operand(vec![], s, span);
         }
         let Some(proto_ty) = self.prototype_ty(span) else {
             return self.error_expr(span);

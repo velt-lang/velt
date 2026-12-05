@@ -572,6 +572,13 @@ export const CARRIED: u32 = 524288;
  */
 export const BATCHED: u32 = 65536;
 /**
+ * Its wakes went to the input queue (sched_queue.velt `pushNext`: behind a task woken before, or
+ * woken itself in a batch): until the input runs dry, the tasks its later polls wake queue behind
+ * them too, not in the run-next slot, so they run in the order it woke them (#4488). Set and
+ * cleared on its home worker's thread, with an atomic or and and (other threads mark `BATCHED`).
+ */
+export const FEEDS: u32 = 33554432;
+/**
  * Its root finished (or panicked under a catch) in this poll with the join slot's locks on: the
  * slot ends at the poll's end, after its microtasks and the publish of its output
  * (sched_join.velt `polledFlags`).
@@ -603,7 +610,7 @@ export const AWAITS_AWAY: u32 = 16777216;
  * the spawns first (sched_spawn_first.velt `markPoll`). Set with an atomic or, on the task's
  * thread; cleared at that end.
  */
-export const SPAWN_FIRST: u32 = 33554432;
+export const SPAWN_FIRST: u32 = 67108864;
 /**
  * Not polled yet: a spawn may be its worker's mark (`E_SPAWNED`, sched_wake.velt `scheduleNew`),
  * and its first poll leaves `run`'s straight path to drop the mark if it still is

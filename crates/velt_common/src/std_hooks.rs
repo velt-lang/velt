@@ -327,9 +327,32 @@ with_stdout_hooks! {
 
     // unwind.velt: the panic path in std (docs/internals/design/unwinding.md), in a program that
     // calls `catchUnwind`; its module is loaded on demand.
-    /// Every panic (`velt_rt_panic`'s job when a catch is active): `(message)`. It raises Velt's
-    /// exception when a `catchUnwind` is active on the thread, and calls `velt_rt_panic` otherwise.
+    /// Every panic of such a program: `(message)`. It raises Velt's exception when a
+    /// `catchUnwind` is active on the thread, and calls `panicExit` otherwise.
     panic_raise => lang_hooks_unwind, "panicRaise", sig((&string) -> never), lowered, constructs(CatchUnwind);
+    // panic.velt: the end of every other panic (#2196); process.velt imports the module, so
+    // every program loads it.
+    /// `(message, flush)`: stdout flushed unless the panic is the writer's own, `panic: <message>`
+    /// to stderr, exit code 101 (`velt_vir` `lower/cfg.rs` `panic_exit`).
+    panic_exit => lang_hooks_panic, "panicExit", sig((&string, bool) -> never), lowered,
+        replaces("velt_rt_panic");
+    /// `(key)`: a member key known only at run time as a panic's message shows it, a symbol's
+    /// without its U+FFFF (`velt_vir` `lower/any_member.rs` `panic_with_key`).
+    panic_key_text => lang_hooks_panic, "panicKeyText", sig((&string) -> string), lowered;
+    // uncaught.velt: where the last error was thrown on this thread and the report of an uncaught
+    // error (#2196); process.velt imports the module, so every program loads it. The first two
+    // name no extern they replace: they wrap velt_rt_wasm's on WebAssembly (`#thrown-at`).
+    /// `(loc)`: at a `throw`, its location (a static string's address, or null) becomes the
+    /// thread's (`velt_vir` `lower/errors.rs`).
+    set_thrown_at => lang_hooks_uncaught, "setThrownAt", sig((or_null(Ptr(u8))) -> void), lowered;
+    /// The thread's location (null: none), which an `Uncaught …` report appends.
+    thrown_at => lang_hooks_uncaught, "thrownAt", sig(() -> or_null(Ptr(u8))), lowered;
+    /// Before an `Uncaught …` report: returns on the first thread to report, and on it again;
+    /// another thread waits there until the process ends.
+    uncaught_report => lang_hooks_uncaught, "uncaughtReport", sig(() -> void), lowered,
+        replaces("velt_rt_uncaught_report");
+    /// An `Uncaught …` report's text to stderr, after what stdout holds and past the writer's lock.
+    uncaught_write => lang_hooks_uncaught, "uncaughtWrite", sig((&string) -> void), lowered;
     // heap.velt: a release build's allocator, mimalloc through `declare c` (#2196). velt_opt's
     // last step (`heap_calls`) turns the runtime allocator calls lowering emits into these.
     /// `velt_rt_alloc`'s job: `(size, align)`, the block's address.

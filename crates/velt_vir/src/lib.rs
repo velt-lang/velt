@@ -59,7 +59,7 @@
 //!
 //! # Other lowering conventions
 //! * Integer `/` and `%` check the divisor for zero (branch to a per-function block that calls
-//!   `velt_rt_panic("division by zero")`); signed `x / -1` is lowered as wrapping negation and
+//!   std's `panicExit("division by zero")`); signed `x / -1` is lowered as wrapping negation and
 //!   `x % -1` as `0`, so backends never see the `MIN / -1` trap. Float `%` is emitted as
 //!   `BinOp::Rem` on floats with C `fmod` semantics (codegen calls libm `fmod`/`fmodf`).
 //! * `**` calls std's `powI64` hook on integers and its `powF64` hook on floats (operands widened
@@ -127,8 +127,9 @@
 //! bounds (the `Oob` helper takes the suffix as a third argument), `panic(msg)`, and panics
 //! inside caller-tracking standard-library functions such as `unwrap()` (which report their
 //! call site; `lower/track_caller.rs`). `throw`, `?` in a throwing function and `JSON.parse`
-//! failures call `velt_rt_set_throw_loc(" at …")`, and an `Uncaught …` report appends
-//! `velt_rt_throw_loc()`. Plain `lower` emits none of this (no locations, empty suffixes).
+//! failures call std's `setThrownAt(" at …")` (std/lang/hooks/uncaught.velt), and an
+//! `Uncaught …` report appends `thrownAt()`. Plain `lower` emits none of this (no locations,
+//! empty suffixes).
 //!
 //! # JSON (`lower/json.rs`)
 //! `JSON.parse<T>` and `JSON.stringify` are Velt code source generators write per type
