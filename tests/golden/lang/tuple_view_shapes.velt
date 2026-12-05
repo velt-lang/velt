@@ -1,0 +1,48 @@
+// Tuple views of other shapes: a nested tuple, a nullable target, a tuple in a union, a
+// tuple from a call, and a generic identity call.
+function setInner(t: [[number | string, string], string]): void {
+  t[0][0] = 9;
+  t[1] = "out";
+}
+
+function maybe(t: [number | string, string] | null): string {
+  if (t) {
+    t[1] = t[1] + "?";
+    return String(t[0]);
+  }
+  return "none";
+}
+
+function viaUnion(t: [number | string, string] | number): string {
+  if (typeof t === "number") {
+    return "n" + t;
+  }
+  t[0] = 8;
+  return t[1];
+}
+
+function make(): [number, string] {
+  return [3, "c"];
+}
+
+function id<T>(x: T): T {
+  return x;
+}
+
+function show(t: [number | string, string]): string {
+  return t[0] + "-" + t[1];
+}
+
+function main(): void {
+  const nested: [[number, string], string] = [[1, "a"], "b"];
+  setInner(nested);
+  console.log(nested[0][0], nested[0][1], nested[1]);
+  const p: [number, string] = [2, "x"];
+  console.log(maybe(p), p[1], maybe(null));
+  const q: [number, string] = [4, "w"];
+  console.log(viaUnion(q), q[0], viaUnion(5));
+  console.log(show(make()));
+  const r: [number, string] = [6, "z"];
+  console.log(show(id(r)));
+  console.log(JSON.stringify(nested), JSON.stringify(q));
+}

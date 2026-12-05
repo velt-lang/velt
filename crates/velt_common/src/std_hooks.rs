@@ -556,6 +556,18 @@ with_stdout_hooks! {
     /// `sort(cmp)` of a view: the mirror sorted by the stable sort and written back.
     array_view_sort => lang_hooks_array_view, "arrayViewSort", sig(<A, B>(&mut ArrayView(A), &Fn((A, A) -> B), &Fn((B) -> bool)) -> void), lowered;
 
+    // tuple_view.velt: a tuple viewed as a tuple of other element types (`velt_vir` `tuple_view.rs`).
+    /// One tuple view's state: the original.
+    tuple_view => lang_hooks_tuple_view, "TupleView", class, lowered, constructs(TupleView);
+    /// A view of the array or tuple an `any` holds.
+    tuple_view_new => lang_hooks_tuple_view, "tupleViewNew", sig((move any) -> TupleView), lowered, constructs(TupleView);
+    /// Element `i` of a view's original.
+    tuple_view_at => lang_hooks_tuple_view, "tupleViewAt", sig((&TupleView, usize) -> any), lowered, constructs(TupleView);
+    /// Whether the mirror's element stays for the original's (the same value).
+    tuple_view_keeps => lang_hooks_tuple_view, "tupleViewKeeps", sig(<A>(move A, &any) -> bool), lowered, constructs(TupleView);
+    /// After a write of element `i` of a view: that element written to the original.
+    tuple_view_set => lang_hooks_tuple_view, "tupleViewSet", sig((&TupleView, usize, move any) -> void), lowered, constructs(TupleView);
+
     // record.velt: `k in r` for a key known only at run time, and `===` on prototypes.
     /// `a === b` on prototypes (`velt_sema` `object_prototypes.rs`).
     prototype_same => lang_hooks_record, "prototypeSame", sig((&or_null(ObjectPrototype), &or_null(ObjectPrototype)) -> bool);
