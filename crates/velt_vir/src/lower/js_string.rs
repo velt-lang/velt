@@ -87,6 +87,15 @@ impl FnLower<'_, '_> {
         if self.push_to_string(buf, place, ty) {
             return;
         }
+        if self.push_sub_to_string(buf, place, ty, |lw| lw.push_object_tag(buf, place, ty)) {
+            return;
+        }
+        self.push_object_tag(buf, place, ty);
+    }
+
+    /// JS's `Object.prototype.toString` of the object at `place` (of type `ty`):
+    /// `[object Object]`, `[object Map]`, ...
+    fn push_object_tag(&mut self, buf: &Operand, place: &Place, ty: TyId) {
         let std = match self.cx.kind(ty) {
             TyKind::Adt(d, _) => self
                 .cx
