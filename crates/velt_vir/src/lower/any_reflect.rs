@@ -53,6 +53,10 @@ pub(super) const OP_HOOK: i128 = 4;
 /// passes it: JSON keys are what a program writes, and this one starts with U+0001).
 const SIZE_KEY: &str = "\u{1}size";
 
+/// The `stdUsed` name std/lang/equal/by_name.velt notes where it asks a `Map` or `Record` held as
+/// `any` for `SIZE_KEY` (comparing maps by name that list an entry `""` holding `undefined`).
+const NAMED_SIZE: &str = "namedSize";
+
 /// `OP_COUNT`'s answer for a value whose entries cannot be listed.
 const UNLISTED: i128 = -1;
 
@@ -260,12 +264,13 @@ impl FnLower<'_, '_> {
             }
             return self.ret_u64(0);
         }
-        // Only a program that compares sets or keyed maps asks (velt_sema `ANY_COLLECTIONS`).
-        let asked = self.cx.std_used(velt_sema::ANY_COLLECTIONS);
+        // Only a program that compares sets or keyed maps (velt_sema `ANY_COLLECTIONS`), or maps
+        // by name that list an entry `""` holding `undefined` (`NAMED_SIZE`), asks.
+        let asked = self.cx.std_used(velt_sema::ANY_COLLECTIONS) || self.cx.std_used(NAMED_SIZE);
         if let (Entries::Map { record, map, .. }, true) = (&entries, asked) {
             // A `Map` or `Record` with string keys asked for `SIZE_KEY`: its live entries' count,
             // which tells a live entry of the key `""` holding `undefined` from a deleted one (both
-            // list as `""`; std/lang/equal/collections.velt).
+            // list as `""`; std/lang/equal/collections.velt and by_name.velt).
             let other = self.on_key(text, SIZE_KEY);
             let (mp, map) = self.reflect_map(data, ty, *record, *map);
             let n = Operand::Copy(self.field_place(&mp, map, MAP_SIZE));
@@ -449,9 +454,29 @@ impl FnLower<'_, '_> {
             Entries::Fields(d, fields) => {
                 let blocks: Vec<vir::BlockId> = fields.iter().map(|_| self.new_block()).collect();
                 let none = self.new_block();
-                let cases = (blocks.iter().enumerate())
-                    .map(|(k, b)| (k as i128, *b))
-                    .collect();
+                // An object with its own key order: entry `i` is the field its word lists there
+                // (key_order_word.rs); else the type's `i`-th.
+                let own = match self.cx.order_slot(ty) {
+                    Some(_) => {
+                        let tv = self.any_value_place(data, ty);
+                        self.listed_field_at(&tv, ty, fields, i.clone())
+                    }
+                    None => None,
+                };
+                let (i, cases) = match own {
+                    Some(f) => (
+                        f,
+                        (fields.iter().zip(&blocks))
+                            .map(|(&f, b)| (i128::from(f), *b))
+                            .collect(),
+                    ),
+                    None => (
+                        i,
+                        (blocks.iter().enumerate())
+                            .map(|(k, b)| (k as i128, *b))
+                            .collect(),
+                    ),
+                };
                 self.terminate(Terminator::Switch {
                     value: i,
                     cases,

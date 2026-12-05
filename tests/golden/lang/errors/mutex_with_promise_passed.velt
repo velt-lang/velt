@@ -1,0 +1,54 @@
+// A named function passed as a value beside the locked value is given it, as a closure passed there is
+// (#4363): one that starts a promise with what it is given makes that promise with the locked value,
+// which would run after the lock is released, also through a function that passes it on. One
+// that does not is allowed. So is a function held inside an argument: in an array, an object or
+// a conditional.
+class Item {
+  n: i64 = 0;
+}
+
+async function bump(o: Item): Promise<i64> {
+  await yieldNow();
+  o.n += 1;
+  return o.n;
+}
+
+function asyncCaller(o: Item) {
+  const p = bump(o);
+}
+
+function quiet(o: Item) {
+  o.n += 1;
+}
+
+function twice(o: Item, f: (o: Item) => void) {
+  f(o);
+  f(o);
+}
+
+function all(o: Item, fs: ((o: Item) => void)[]) {
+  for (const f of fs) {
+    f(o);
+  }
+}
+
+function run(o: Item, c: { cb: (o: Item) => void }) {
+  c.cb(o);
+}
+
+function viaTwice(o: Item) {
+  twice(o, asyncCaller);
+}
+
+function main() {
+  const m = shared(new Mutex<Item>(new Item()));
+  m.with((v) => twice(v, asyncCaller));
+  m.with((v) => viaTwice(v));
+  m.with((v) => all(v, [asyncCaller]));
+  m.with((v) => run(v, { cb: asyncCaller }));
+  const k = m.with((v) => v.n);
+  m.with((v) => twice(v, k > 0 ? quiet : asyncCaller));
+  m.with((v) => all(v, [quiet]));
+  m.with((v) => twice(v, quiet));
+  console.log(m.with((v) => v.n));
+}

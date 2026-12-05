@@ -180,6 +180,22 @@ export function collectionState(model: Model, t: Type, f: Field): bool {
   return f.stdPrivate && extendsCollection(model, t);
 }
 
+/**
+ * Does class `t` extend `Date`? Its instances are dates to a replacer's view too: their
+ * `toJSON` is `Date`'s signature, so it gives their text.
+ */
+export function extendsDate(model: Model, t: Type): bool {
+  let b = t.base;
+  for (let n = 0; b >= 0 && n < 64; n++) {
+    const bt = model.type(b);
+    if (bt.kind == "date") {
+      return true;
+    }
+    b = bt.base;
+  }
+  return false;
+}
+
 /** The `toJSON` method of `t`, if it has one a generator can call. */
 export function toJsonMethod(t: Type): i64 {
   for (let i: i64 = 0; i < (t.methods.length as i64); i++) {

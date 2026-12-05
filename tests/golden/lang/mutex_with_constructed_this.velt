@@ -1,0 +1,110 @@
+// A `new` in a `with` callback makes an object holding what its constructor stores into `this`
+// (#4363). Stored with the locked value into a box made outside the callback (directly, and
+// through `super`), it stores a copy, as a call by name does: changing the box afterwards leaves
+// the locked value as it was. The new object holds nothing else, so these are allowed: a
+// constructor changing its argument that starts a promise with its own field, one storing the
+// value that starts a promise with a fresh object, a fresh object stored beside the value that
+// the callback then starts a promise with, and one keeping an object from outside the callback
+// that changes the value without keeping it (which changes the locked value itself).
+class Item {
+  n: i64 = 0;
+}
+
+async function bump(o: Item): Promise<i64> {
+  await yieldNow();
+  o.n += 1;
+  return o.n;
+}
+
+class Holder {
+  o: Item;
+  constructor(o: Item, b: HBox) {
+    this.o = o;
+    b.s = this;
+  }
+}
+
+class SubHolder extends Holder {
+  constructor(o: Item, b: HBox) {
+    super(o, b);
+  }
+}
+
+class HBox {
+  s: Holder | null = null;
+}
+
+// Changes its argument, keeps only its own field.
+class Own {
+  own: Item = new Item();
+  constructor(o: Item) {
+    o.n += 1;
+    const p = bump(this.own);
+  }
+}
+
+// Stores the value, starts a promise with a fresh object only.
+class FreshPromise {
+  o: Item;
+  constructor(o: Item) {
+    this.o = o;
+    const p = bump(new Item());
+  }
+}
+
+// Stores the value and a fresh object side by side: neither goes into the other.
+class Both {
+  o: Item;
+  f: Item;
+  constructor(o: Item, f: Item) {
+    this.o = o;
+    this.f = f;
+  }
+}
+
+// Keeps an object from outside the callback and changes the value without keeping it.
+class Counted {
+  a: Item[];
+  constructor(a: Item[], o: Item) {
+    this.a = a;
+    o.n += 1;
+  }
+}
+
+async function main() {
+  const m = shared(new Mutex<Item>(new Item()));
+  const outer = new HBox();
+  m.with((v) => {
+    const h = new Holder(v, outer);
+  });
+  if (outer.s != null) {
+    outer.s.o.n = 42;
+  }
+  m.with((v) => console.log("n", v.n));
+  const sub = new HBox();
+  m.with((v) => {
+    const h = new SubHolder(v, sub);
+  });
+  if (sub.s != null) {
+    sub.s.o.n = 7;
+  }
+  m.with((v) => console.log("n", v.n));
+  m.with((v) => {
+    const s = new Own(v);
+  });
+  m.with((v) => {
+    const s = new FreshPromise(v);
+  });
+  const f = new Item();
+  m.with((v) => {
+    const s = new Both(v, f);
+    const p = bump(f);
+  });
+  const kept: Item[] = [];
+  m.with((v) => {
+    const c = new Counted(kept, v);
+  });
+  await yieldNow();
+  await yieldNow();
+  console.log("n", m.with((v) => v.n), "f", f.n);
+}

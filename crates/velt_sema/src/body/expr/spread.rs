@@ -188,7 +188,12 @@ impl FnCx<'_, '_> {
                 // in `object_lit`.
                 if let (true, TyKind::Adt(d, _)) = (first.is_empty(), self.cx.ty.kind(lit.ty)) {
                     let d = *d;
-                    self.note_literal_order(d, names.len(), (0..names.len() as u32).collect());
+                    self.note_literal_order(
+                        d,
+                        names.len(),
+                        (0..names.len() as u32).collect(),
+                        None,
+                    );
                 }
                 lit
             }
@@ -486,11 +491,7 @@ impl FnCx<'_, '_> {
     ) -> hir::Expr {
         let a = self.cx.adt(d).expect("ICE: struct");
         let (sname, fields, kind) = (a.name.clone(), a.fields.clone(), a.kind);
-        // The keys a spread adds come in its source's order: the type keeps its declaration
-        // order (`hir::Program::key_orders`, #1593).
-        if fields.len() > 1 {
-            self.cx.key_orders.push((d, vec![u32::MAX]));
-        }
+        self.note_spread_fill(d, fields.len());
         let mut values: Vec<Option<hir::Expr>> = fields.iter().map(|_| None).collect();
         let mut posts = vec![];
         for (name, v) in entries {

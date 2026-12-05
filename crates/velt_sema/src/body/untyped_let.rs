@@ -33,15 +33,6 @@ impl FnCx<'_, '_> {
         }
         let v = self.expr(value, None, Want::Move);
         // `x = log("s")`: `undefined`, as `let x = log("s")` (void_local.rs).
-        if v.ty == self.cx.ty.unit {
-            if let Some(note) = self.in_place_note(value, &v) {
-                let name = self.f.locals[l.0 as usize].name.clone();
-                let d =
-                    Diagnostic::error(format!("variable `{name}` cannot have type `void`"), v.span);
-                self.cx.error(d.with_note(note));
-                return Some(v);
-            }
-        }
         let v = match v.ty == self.cx.ty.unit {
             true => self.void_as_undefined(v),
             false => v,

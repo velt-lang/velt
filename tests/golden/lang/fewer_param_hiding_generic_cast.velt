@@ -1,0 +1,22 @@
+// A generic body converting a dynamic value to `() => T`, and a `() => X` of another type passed
+// to `then`, which calls it with one argument (#3038): no instantiation of the generic body
+// makes a `() => X`.
+type Src<T> = T | (() => T);
+
+function read<T>(source: Src<T>): T {
+  return typeof source === "function" ? (source as () => T)() : source;
+}
+
+type Dispose = () => Promise<void> | undefined;
+
+function run(dispose: Dispose): void {
+  void Promise.resolve()
+    .then(dispose)
+    .catch((e: unknown) => console.log("error " + String(e)));
+}
+
+console.log(read(() => 4), read(5));
+run(() => {
+  console.log("disposed");
+  return undefined;
+});

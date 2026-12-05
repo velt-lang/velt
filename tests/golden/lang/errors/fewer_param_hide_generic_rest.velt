@@ -1,0 +1,9 @@
+// A generic body hides a function taking a rest parameter into `() => T`, instantiated at
+// `number`; widened by a `void` parameter, Node's rest array would hold `undefined` (#3038).
+function fix<T>(f: (...xs: unknown[]) => T): () => T {
+  return f;
+}
+
+const h = fix<number>((...xs: unknown[]) => xs.length);
+const w: (x: void) => number = h;
+console.log(w(console.log("call")));

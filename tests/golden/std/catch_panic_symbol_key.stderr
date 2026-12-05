@@ -1,0 +1,2 @@
+panic: TypeError: Cannot read properties of null (reading 'Symbol(sigx:vnode)')
+panic: TypeError: Cannot read properties of null (reading 'Symbol(sigx:elm)')

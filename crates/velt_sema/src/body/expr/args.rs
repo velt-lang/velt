@@ -537,13 +537,6 @@ impl FnCx<'_, '_> {
                 },
             };
             self.set_target(outer_target);
-            // `f(xs.sort())` where `f` takes an array: the fix, not just a type mismatch.
-            let h = match self.cx.ty.array_elem(expected).is_some()
-                && self.in_place_misuse(&args[i], &h, expected)
-            {
-                true => self.error_expr(h.span),
-                false => h,
-            };
             self.std_callback = None;
             let h = match collect {
                 true => self.collected_arg(h, p.ty),
@@ -562,6 +555,11 @@ impl FnCx<'_, '_> {
                 self.never_fn_slot(p.ty, h.ty, slots);
             }
             out[i] = Some(h);
+        }
+        for (p, h) in c.params.iter().zip(&out) {
+            if let Some(h) = h {
+                self.never_promise_slot(p.ty, h.ty, slots);
+            }
         }
         out.into_iter()
             .map(|h| h.expect("ICE: arg checked"))
