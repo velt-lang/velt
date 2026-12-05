@@ -48,15 +48,21 @@ impl FnCx<'_, '_> {
         h: hir::Expr,
         target: TyId,
     ) -> Result<hir::Expr, hir::Expr> {
-        if h.ty == target
-            || self.cx.has_type_params(h.ty)
-            || self.cx.has_type_params(target)
-            || self.cx.holds_lock(h.ty)
-            || !self.asserts_as(h.ty, target)
-        {
+        if !self.views_by_assertion(h.ty, target) {
             return Err(h);
         }
         self.tuple_view_through_any(h, target)
+    }
+
+    /// Is a tuple of type `from` asserted to `target` its view ([`Self::tuple_assertion_view`]),
+    /// when an `any` can hold it?
+    pub(super) fn views_by_assertion(&mut self, from: TyId, target: TyId) -> bool {
+        from != target
+            && !self.cx.has_type_params(from)
+            && !self.cx.has_type_params(target)
+            && !self.cx.holds_lock(from)
+            && self.asserts_as(from, target)
+            && self.any_ty().is_some()
     }
 
     /// `AnyTo(tup, h as any)`: the view of the tuple `h` as the tuple type `tup`.
