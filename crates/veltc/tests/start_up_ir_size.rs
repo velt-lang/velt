@@ -28,8 +28,9 @@ mod test_dir;
 /// (`publish`, +187) and the Windows writes noting how far a call got (`osWrite`, +69). 11,715
 /// there with a panic's end in std rather than the runtime (std/lang/hooks/panic.velt
 /// `panicExit`, 152), which the report of `VELT_STDOUT_STATS` reached through the check of its
-/// division by a variable; 11,511 with that report dividing by 10 only (9,102 to 9,328 on the
-/// other targets).
+/// division by a variable; 11,511 with that report dividing by 10 only, and 11,496 since the
+/// inlined stderr writers no longer tell stream 2 from 3 themselves (9,173 to 9,326 on the other
+/// targets).
 const HELLO_BUDGET: usize = 11_600;
 
 #[test]

@@ -7,15 +7,17 @@
 // from Rust (velt_rt `panic.rs`).
 
 import {
+  addressLoad,
   noInline,
   strBorrowedWords,
-  strByteAt,
   strByteLen,
+  strLen,
   strDataAddress,
 } from "velt/lang/intrinsics";
 import { flushForExit, STDERR_NOW, writeStrCold } from "./stdout";
 
 declare function velt_rt_exit(code: i32): never;
+declare function velt_rt_str_own(s: string): string;
 
 /**
  * Whether this thread is ending the process for a panic: a panic while it does (in the flush, or
@@ -33,47 +35,33 @@ export function panicLine(msg: string): string {
  * U+FFFF and `Symbol(desc)` (the compiler's spelling, UTF-8 `EF BF BF` first), and the message
  * shows `Symbol(desc)`, as Node's does. Lowering calls this for a key known only at run time
  * (`velt_vir` `lower/any_member.rs` `panic_with_key`); a message known when compiling loses its
- * U+FFFF there. Only a program with such a check builds this loop. Read byte by byte with
+ * U+FFFF there. A string key keeps a U+FFFF of its own, as Node shows it: only one at the start
+ * names a symbol.
+ *
+ * The text is a copy of a view of `key` (`strBorrowedWords`) without the U+FFFF: not the view
+ * itself, since a short key's bytes are inline in the parameter, which ends with the call. Every
+ * program that reads a member of an `any` has such checks, so this is small (one copy, no loop:
+ * the units are `key`'s less the U+FFFF's one) and one function, not inlined into each. Read with
  * intrinsics: every program loads this module, so it uses none of std's string methods.
  */
+@noInline
 export function panicKeyText(key: string): string {
   const n = strByteLen(key) as u64;
-  let text = "";
-  let from: u64 = 0;
-  // The length of bytes `from` to `i` in UTF-16 units: one per character, two for one of four
-  // bytes.
-  let units: u64 = 0;
-  let i: u64 = 0;
-  while (i < n) {
-    const b = strByteAt(key, i);
-    if (b == 0xef && i + 2 < n && strByteAt(key, i + 1) == 0xbf && strByteAt(key, i + 2) == 0xbf) {
-      text = text + bytesOf(key, from, i, units);
-      i += 3;
-      from = i;
-      units = 0;
-    } else {
-      if ((b & 0xc0) != 0x80) {
-        units += 1;
-      }
-      if (b >= 0xf0) {
-        units += 1;
-      }
-      i += 1;
-    }
-  }
-  if (from == 0) {
-    // A copy: the key stays the caller's (the hook borrows it).
-    return text + key;
-  }
-  return text + bytesOf(key, from, n, units);
+  const at = strDataAddress(key);
+  // `EF BF BF` first, read byte by byte: a string's text has no alignment (a literal's).
+  const symbol = n >= 3 && byteAt(at) == 0xef && byteAt(at + 1) == 0xbf && byteAt(at + 2) == 0xbf;
+  // The U+FFFF is 3 bytes and 1 UTF-16 unit.
+  const skip: u64 = symbol ? 3 : 0;
+  const units = (strLen(key) as u64) - (symbol ? 1 : 0);
+  // A copy, made here while `key` is alive: a short key's bytes are inline in `key` itself, this
+  // function's parameter, so a view of them would outlive them.
+  return velt_rt_str_own(strBorrowedWords((at as u64) + skip, (units << 32) | (n - skip)));
 }
 
-/**
- * Bytes `from` to `to` of `s` (whole characters, `units` UTF-16 units) as a borrowed string,
- * which the caller copies at once (a concatenation) while `s` is alive and unchanged.
- */
-function bytesOf(s: string, from: u64, to: u64, units: u64): string {
-  return strBorrowedWords((strDataAddress(s) as u64) + from, (units << 32) | (to - from));
+/** The byte at address `at`, one of `panicKeyText`'s key's. */
+function byteAt(at: usize): u8 {
+  // SAFETY: the caller reads only the first 3 bytes of a key of at least 3, which it holds.
+  return unsafe { addressLoad<u8>(at) };
 }
 
 /**
