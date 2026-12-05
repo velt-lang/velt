@@ -4,7 +4,6 @@
 
 use velt_sema::hir::{self, LocalId, TyId, UseMode};
 
-use super::rt::Rt;
 use super::{cint, ice, unit, FnLower, Glue, ScopeKind, Work};
 use crate::vir::{self, Const, Operand, Place, Rvalue, Ty};
 
@@ -138,7 +137,7 @@ impl FnLower<'_, '_> {
         let out = self.temp(vt);
         let dst = self.addr(Place::local(out));
         match self.cx.kind(ty) {
-            hir::TyKind::Str => self.call_rt(Rt::StrClone, vec![src, dst], None),
+            hir::TyKind::Str => self.str_clone_at(src, dst),
             _ => {
                 let f = self.cx.func_direct(Work::Glue(Glue::Clone, ty), self.mode);
                 self.call(vir::Callee::Func(f), vec![src, dst], None, false);

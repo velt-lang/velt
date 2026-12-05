@@ -287,6 +287,29 @@ impl PB {
         self.add_fn(f.build(body));
     }
 
+    /// A string's copy and drop (std/lang/hooks/str_core.velt) as a build that links their
+    /// prebuilt object declares them (velt_sema `hook_stubs::declared`): externs named by their
+    /// prebuilt symbols, which the interpreter runs.
+    fn str_core_hooks(&mut self) {
+        let t = self.t;
+        for (name, ret) in [("str_clone", t.str), ("str_drop", t.unit)] {
+            let hook = (velt_common::std_hooks::HOOKS.iter()).find(|h| h.name == name);
+            let symbol = velt_common::std_hooks::prebuilt::symbol(hook.expect("str_core hook"));
+            let ext = self.declare();
+            self.defs[ext.0 as usize] = Some(Def::ExternFn(ExternFnDef {
+                name: symbol.clone(),
+                symbol,
+                params: vec![t.str],
+                ret,
+                is_async: false,
+                host: None,
+                c: None,
+                is_decorator: false,
+                span: SP,
+            }));
+        }
+    }
+
     /// The cycle hooks of what `console.log` prints (std/lang/hooks/inspect_cycles.velt), which a
     /// hand-built program has no std for: the programs here print no cyclic graph and no
     /// container of more than 100 entries, so every object is printed (`inspectEnter` is true,
@@ -347,6 +370,7 @@ impl PB {
         self.float_hooks();
         self.inspect_hooks();
         self.str_key_hooks();
+        self.str_core_hooks();
         let unchecked = self.unchecked_fallbacks();
         // Sema demands the writers of a program that prints a number; a hand-built program says
         // so here, for the hooks it defines above.
@@ -364,6 +388,8 @@ impl PB {
             velt_common::std_hooks::hook_index::inspect_more,
             velt_common::std_hooks::hook_index::inspect_save,
             velt_common::std_hooks::hook_index::inspect_restore,
+            velt_common::std_hooks::hook_index::str_clone,
+            velt_common::std_hooks::hook_index::str_drop,
         ] {
             hooks_demanded.insert(i);
         }

@@ -37,6 +37,7 @@ mod live;
 mod number_text;
 mod record_conversions;
 mod share_off;
+mod string_core;
 
 use record_conversions::holds_string_record;
 
@@ -218,6 +219,8 @@ pub(crate) struct Lazy {
     share_off_hooks: bool,
     /// [`cpu_hook`] has demanded std/lang/hooks/cpu.
     cpu_hook: bool,
+    /// [`string_core`] has declared std's copy and drop of a string, or loaded their module.
+    string_core: bool,
     /// The program's code converts a value that may hold a float to text: std's float printing
     /// is reached (`velt_common::std_hooks::ON_DEMAND_FLOAT`).
     float_text: bool,
@@ -267,6 +270,7 @@ impl Lazy {
             module_hooks: false,
             share_off_hooks: false,
             cpu_hook: false,
+            string_core: false,
             float_text: false,
             dyn_held: FxHashSet::default(),
             dyn_generic: false,
@@ -448,6 +452,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
         module_hooks(cx, &mut found);
         share_off::share_off_hooks(cx, &mut found);
         cpu_hook(cx, &mut found);
+        string_core::string_core(cx, &mut found);
         let mut checked = false;
         for d in found {
             checked |= live::mark(cx, d);
@@ -763,7 +768,7 @@ mod tests;
 crate::units::codec::structs! {
     Lazy {
         on, check_all, native_executor, jit, modules, subclasses, user_record, generic_any,
-        record_conversion, record_hooks, sched_hooks, cpu_hook, float_text, dyn_held,
+        record_conversion, record_hooks, sched_hooks, cpu_hook, string_core, float_text, dyn_held,
         dyn_generic, cycle_closed, cycle_seen, cycles, live, stubs, printable, module_hooks,
         share_off_hooks,
         units_live_memo, units_live_constructs,

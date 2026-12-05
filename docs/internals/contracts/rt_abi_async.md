@@ -534,7 +534,7 @@ typedef struct { int32_t code; uint32_t _pad; VeltStr message; } VeltErr;   // 3
 ```
 - `code == 0`: success, `value` initialized (moved to the caller), `message` is empty static.
 - `code != 0`: failure, `value` bytes are zero and must not be read or dropped; `message` is an
-  owned string (drop with `velt_rt_str_drop`).
+  owned string (drop with std's `strDrop`, `velt_hook_str_drop`).
 - Sync functions write an `IoResult` (or a bare `VeltErr` status) to a trailing out-pointer and
   **return nothing** (§3.1); callers read `err.code` from the slot.
 - `IoError.code` (a string in Velt): std's `errorCodeName` (std/native/error.velt) names a code.
@@ -938,9 +938,9 @@ hold lone surrogates; forms in rt_abi.md "Strings").
 
 **Ownership conventions of this section.** Input strings are borrowed (`const VeltStr*`, caller
 keeps ownership). Every `VeltStr* out` receives a string the caller owns and drops with
-`velt_rt_str_drop` — but a result that is a sub-range of a **static/borrowed** input may itself
+std's `strDrop` — but a result that is a sub-range of a **static/borrowed** input may itself
 be borrowed from it (static form, same lifetime as the input, drop is a no-op), exactly as
-`velt_rt_str_clone` keeps static strings static. A result equal to a whole heap input shares it
+std's `strClone` keeps static strings static. A result equal to a whole heap input shares it
 (count +1); other results are fresh (inline when ≤ 23 bytes).
 
 ### 12.1 String builder

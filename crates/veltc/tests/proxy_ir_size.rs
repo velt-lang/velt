@@ -65,10 +65,15 @@ const READ: &str = "const p = new Proxy({ a: 1 } as any, {});\nconsole.log(p.a a
 /// where a runtime call took one line. About 40 more since `panicKeyText` returns a copy of the
 /// key's text, not a view of it: a short key's bytes are inline in its parameter, gone after the
 /// call (goldens `lang/any_index_null_error`, `any_fraction_key_null`): 71,835 on Windows then.
-/// A real need can raise the budget; a new dependency of `Proxy` on the array algorithms or on `sort`
+/// About 450 more (72,289 on Windows) since std copies and drops a heap string (#2196):
+/// lowering calls std/lang/hooks/str_core's `strClone` (73 lines) and `strDrop` (159, with
+/// `dropSlice`, 86, out of line) and velt/lang/string/buffer_count's `free` (182) where
+/// `velt.str_drop` (11) called the runtime. They are separate functions already; a real build
+/// links them prebuilt (velt/lang/hooks/str_core), but `--emit llvm` compiles them in. A real
+/// need can raise the budget; a new dependency of `Proxy` on the array algorithms or on `sort`
 /// can't get past it, nor can the executor (about 180,000 lines), which a program that runs no
 /// task never reaches.
-const READ_BUDGET: usize = 72_300;
+const READ_BUDGET: usize = 72_800;
 
 #[test]
 fn one_proxy_stays_within_its_budget() {
@@ -98,8 +103,9 @@ const PRINTS_ANY: &str = "const a: any = { a: 1 };\nconsole.log(a.a);\n";
 /// since std writes stdout and stderr (#2196): the writer, as for `READ`. About 540 more since
 /// the end of a panic is std's (#2196): a member read through `any` can panic, as for `READ`
 /// (std/lang/hooks/panic's `panicKeyText` 391 lines, `panicExit` 152, on Windows): 55,882 on
-/// Windows then.
-const PRINTS_ANY_BUDGET: usize = 56_300;
+/// Windows then. About 460 more (56,339 on Windows) since std copies and drops a heap string
+/// (#2196): str_core's `strClone` and `strDrop`, as for `READ`.
+const PRINTS_ANY_BUDGET: usize = 56_800;
 
 #[test]
 fn printing_an_any_stays_within_its_budget() {

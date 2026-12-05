@@ -30,8 +30,12 @@ mod test_dir;
 /// `panicExit`, 152), which the report of `VELT_STDOUT_STATS` reached through the check of its
 /// division by a variable; 11,511 with that report dividing by 10 only, and 11,496 since the
 /// inlined stderr writers no longer tell stream 2 from 3 themselves (9,173 to 9,326 on the other
-/// targets).
-const HELLO_BUDGET: usize = 11_600;
+/// targets). 11,897 there (9,497 to 9,723 elsewhere) since std drops a heap string (#2196): the
+/// drops of the writer and the start-up check call std/lang/hooks/str_core's `strDrop` (159
+/// lines, with `dropSlice`, 86, out of line) and velt/lang/string/buffer_count's `free` (182)
+/// where `velt.str_drop` (11) called the runtime. A real build links them prebuilt
+/// (velt/lang/hooks/str_core), but `--emit llvm` compiles them in.
+const HELLO_BUDGET: usize = 12_000;
 
 #[test]
 fn hello_world_with_the_start_up_check_stays_within_its_budget() {

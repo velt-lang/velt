@@ -189,10 +189,11 @@ fn a_prebuilt_hook_calls_its_object_and_loads_its_module_without_one() {
             ("object", FIRST_OUT)
         );
         // The probe's object, std's float printer's (`number_shortest`): the program writes
-        // the f64s `value` returns; and std's writer's (`out_native`).
+        // the f64s `value` returns; std's writer's (`out_native`); and the string core's
+        // (`str_core`), whose copy and drop every program's strings call.
         let err = text(&served.stderr);
         assert!(err.contains("number_shortest: object found"), "{err}");
-        assert!(err.contains("prebuilt hooks: 3 objects linked"), "{err}");
+        assert!(err.contains("prebuilt hooks: 4 objects linked"), "{err}");
         if mode == ["run"] {
             let check = velt(dir, "a.velt", FIRST, &["check"], &[]);
             assert_eq!(found(&check), "object");
@@ -462,6 +463,11 @@ const ALONE: &[(&str, &str, &str)] = &[
         "2.5\n",
     ),
     ("lang_hooks_out_native", "console.log(text);", "été\n"),
+    (
+        "lang_hooks_str_core",
+        "const kept = [text, text];\n  console.log(kept[1]);",
+        "été\n",
+    ),
     (
         "lang_hooks_process_argv",
         "console.log(args().length);",
