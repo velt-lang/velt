@@ -1,4 +1,4 @@
-//! Unsettled top-level `await`, as in Node: when the program's top-level statements wait at an
+//! Unsettled top-level `await` on WebAssembly, as in Node: when the program's top-level statements wait at an
 //! `await` that nothing can settle any more, Node writes `Warning: Detected unsettled top-level
 //! await at <file>:<line>` and exits with code 13.
 //!
@@ -7,7 +7,8 @@
 //! location each time it suspends there (velt_sema `top_level_await.rs`, velt_vir
 //! `async_fn/suspend.rs`), so the location stored last is the `await` that waits now. An `await`
 //! that goes straight on calls nothing, and the call is two atomic writes of a literal's static
-//! bytes: no lock, no allocation. Shared with velt_rt_wasm (`#[path]`).
+//! bytes: no lock, no allocation. A native program's top-level `await` is the executor in Velt's
+//! (std/lang/hooks/sched.velt `schedTlaAt`).
 
 use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
 
@@ -48,8 +49,7 @@ fn waiting_at() -> Option<&'static [u8]> {
 
 /// The program ends with `main` unfinished: if it waits at a top-level `await`, Node's warning
 /// (given to `warn`, which writes it to stderr in one write after what stdout holds) and exit
-/// code 13; else 0, as Node exits with an `async main`'s promise pending. Only velt_rt_wasm's
-/// executor gets here; a native program's top-level `await` is std's (sched.velt).
+/// code 13; else 0, as Node exits with an `async main`'s promise pending.
 pub fn unfinished_exit_code(warn: impl FnOnce(&[u8])) -> i32 {
     let Some(site) = waiting_at() else {
         return 0;

@@ -1,0 +1,5 @@
+// velt/lang/hooks (internal): `#uncaught-wait` on WebAssembly, which runs one thread: no other
+// thread reports an uncaught error first, so nothing waits (uncaught.velt).
+
+/** Never reached: the one thread is always the first to report. */
+export function waitForever(): void {}

@@ -1,0 +1,25 @@
+// check: no leaks
+// The length `push` and `unshift` return in a program that freezes arrays of the type: a number,
+// as elsewhere, and the error of a frozen array (#4232, array_push_length_frozen.mjs).
+function main() {
+  const frozen = [1];
+  Object.freeze(frozen);
+  const xs = [4];
+  console.log(xs.unshift(3) / 4, xs.push(3) / 2, xs.push(1, 2) / 2, xs.push() / 2);
+  const n = xs.push(3);
+  const at: usize = xs.push(3);
+  console.log(n / 4, at, typeof n, xs);
+  xs.push(9);
+  xs.unshift(8, 7);
+  try {
+    console.log(frozen.push(2));
+  } catch (e) {
+    console.log(String(e), frozen);
+  }
+  try {
+    console.log(frozen.unshift(2) + 1);
+  } catch (e) {
+    console.log(String(e), frozen);
+  }
+  console.log(xs, frozen);
+}

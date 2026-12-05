@@ -21,9 +21,9 @@
 // (macOS and Linux: the scheduler's modules don't link on Windows).
 import { describe, expect, it } from "velt/test";
 import * as m from "./sched_mem";
-import * as mon from "./sched_monitor";
 import * as q from "./sched_queue";
 import * as sr from "./sched_relax";
+import * as rb from "./sched_rescue_back";
 import * as sp from "./sched_spread";
 import * as tq from "./sched_take";
 import * as t from "./sched_task";
@@ -279,8 +279,8 @@ describe("velt/lang/hooks moves between workers", () => {
     m.st(src + t.E_TURN_ACK, g);
     const all = [task(), task()];
     const moving = ta.leaving();
-    mon.handOver(h, tt.away(tt.takingAt(src, 0), all[0]), moving);
-    mon.sendBack(h, tt.away(tt.takingAt(src, 0), all[1]), moving);
+    rb.handOver(h, tt.away(tt.takingAt(src, 0), all[0]), moving);
+    rb.sendBack(h, tt.away(tt.takingAt(src, 0), all[1]), moving);
     ta.landed(moving);
     expect(bits(all)).toBe("-m -m ");
     restore(s);

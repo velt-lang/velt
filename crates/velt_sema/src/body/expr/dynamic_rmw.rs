@@ -24,8 +24,10 @@ impl FnCx<'_, '_> {
         let mut stmts = Vec::new();
         self.hoist_indices(&mut place, &mut stmts);
         let cur = self.place_read(&place, Want::Borrow);
-        let Some((new, value)) = self.dynamic_rmw_value(cur, rmw, &mut stmts, span) else {
-            return self.error_expr(span);
+        let (new, value) = match self.dynamic_rmw_value(cur, rmw, &mut stmts, span) {
+            Ok(v) => v,
+            Err(Some(v)) => return self.bottom_after(stmts, v, span),
+            Err(None) => return self.error_expr(span),
         };
         let unit = self.cx.ty.unit;
         let kind = H::Assign {
@@ -106,20 +108,27 @@ impl FnCx<'_, '_> {
             ast::ExprKind::Member { prop, .. } => {
                 self.note_dynamic_write(&prop.name, prop.span);
                 let ty = self.cx.ty.str_;
-                Some(WriteKey::Str(self.mk(
+                Ok(WriteKey::Str(self.mk(
                     H::Lit(Lit::Str(prop.name.clone())),
                     ty,
                     prop.span,
                 )))
             }
             ast::ExprKind::Index { index, .. } => self.dynamic_write_key(index),
-            _ => None,
+            _ => Err(None),
         };
-        let Some(key) = key else {
-            if let DynRmw::Assign(_, value) = rmw {
-                self.expr(value, None, Want::Borrow);
+        let key = match key {
+            Ok(key) => key,
+            Err(never) => {
+                if let DynRmw::Assign(_, value) = rmw {
+                    self.expr(value, None, Want::Borrow);
+                }
+                return match never {
+                    // `o[boom()] += 1`: the receiver, then the key, which never comes.
+                    Some(k) => self.bottom_operand(vec![obj], k, span),
+                    None => self.error_expr(span),
+                };
             }
-            return self.error_expr(span);
         };
         let mut stmts = vec![];
         let obj = self.hoist_dynamic(obj, &mut stmts);
@@ -139,8 +148,10 @@ impl FnCx<'_, '_> {
             span,
         });
         let held = self.mk(H::Local(cur, UseMode::Borrow), any, span);
-        let Some((new, value)) = self.dynamic_rmw_value(held, rmw, &mut stmts, span) else {
-            return self.error_expr(span);
+        let (new, value) = match self.dynamic_rmw_value(held, rmw, &mut stmts, span) {
+            Ok(v) => v,
+            Err(Some(v)) => return self.bottom_after(stmts, v, span),
+            Err(None) => return self.error_expr(span),
         };
         let tmp = self.new_local("<assigned>", any, false, span, LocalKind::Temp);
         stmts.push(hir::Stmt {

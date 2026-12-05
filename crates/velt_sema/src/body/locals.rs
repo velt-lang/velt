@@ -679,6 +679,13 @@ impl FnCx<'_, '_> {
 
     /// The local was reassigned: its narrowing no longer holds.
     pub fn unnarrow(&mut self, l: LocalId) {
+        self.widened_in_try(l);
+        self.unnarrow_assigned(l);
+    }
+
+    /// [`unnarrow`](Self::unnarrow) for an assignment of a value it is narrowed to next, which
+    /// may keep the narrowing a `try` body started with (`expr::catch_kept`).
+    pub fn unnarrow_assigned(&mut self, l: LocalId) {
         let fields = self.field_tokens_of(l);
         for s in &mut self.f.scopes {
             // A field path of `l` names a field of the old object: its facts go too.

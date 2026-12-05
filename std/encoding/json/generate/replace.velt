@@ -19,7 +19,8 @@ import {
 } from "velt/encoding/json/generate/facts";
 import { stringifyProblem } from "velt/encoding/json/generate/check";
 import { plainJson } from "velt/encoding/json/generate/plain";
-import { entryRead, fieldRead, writtenFields } from "velt/encoding/json/generate/values";
+import { entryRead } from "velt/encoding/json/generate/entries";
+import { fieldRead, writtenFields } from "velt/encoding/json/generate/values";
 import { writeRawBody } from "velt/encoding/json/generate/write";
 
 /** The parameters of a generated walk function: value, key, view, replacer, depth. */

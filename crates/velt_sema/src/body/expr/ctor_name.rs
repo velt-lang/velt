@@ -95,7 +95,7 @@ impl FnCx<'_, '_> {
                 Receiver::Constant(name) => {
                     let s = self.expr(inner, None, Want::Borrow);
                     if self.cx.ty.is_bottom(s.ty) {
-                        return Some(self.error_expr(span));
+                        return Some(self.bottom_operand(vec![], s, span));
                     }
                     let stmt = hir::Stmt {
                         kind: hir::StmtKind::Expr(s),
@@ -113,7 +113,7 @@ impl FnCx<'_, '_> {
         };
         let s = self.expr(inner, None, Want::Borrow);
         if self.cx.ty.is_bottom(s.ty) {
-            return Some(self.error_expr(span));
+            return Some(self.bottom_operand(vec![], s, span));
         }
         Some(self.dynamic_ctor_name(s, span))
     }
@@ -221,7 +221,7 @@ impl FnCx<'_, '_> {
         }
         let s = self.expr(&as_object_expr(object), None, Want::Borrow);
         if self.cx.ty.is_bottom(s.ty) {
-            return Some(self.error_expr(span));
+            return Some(self.bottom_operand(vec![], s, span));
         }
         Some(match self.dynamic_constructor(s, span) {
             Ok(h) | Err(h) => h,
