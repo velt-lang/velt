@@ -3,6 +3,10 @@ function show(label, o) {
   console.log(label, o, Object.keys(o).join(","), JSON.stringify(o));
 }
 
+function made(n) {
+  return { b: "m", a: n };
+}
+
 function main() {
   const p1 = { a: 1, b: "x" };
   const p2 = { b: "y", a: 2 };
@@ -14,6 +18,14 @@ function main() {
   show("key again", { ...p2, a: 5 });
   show("two sources", { ...p1, ...p2 });
   show("reversed", { ...p2, ...p1 });
+  const p3 = { c: true, a: 0, b: "z" };
+  show("optional first", { ...p3, ...p1 });
+  show("optional last", { ...p1, ...p3 });
+  show("from a call", { ...made(7), c: false });
+  const h = { p: p2 };
+  show("from a field", { ...h.p });
+  const f = () => ({ ...p1, ...p2 });
+  show("in a closure", f());
   const anon = { ...p2, z: 1 };
   console.log("anon", anon, Object.keys(anon).join(","), JSON.stringify(anon));
   for (const k in { ...p2, c: true }) {

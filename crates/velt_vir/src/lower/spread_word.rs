@@ -64,7 +64,9 @@ impl FnLower<'_, '_> {
             match part {
                 PlanPart::Key(i) if i < n => self.place_key(words, cint(i.into(), Ty::U64), None),
                 PlanPart::Key(_) => {}
-                PlanPart::Source(d, pairs) => self.place_source(words, d, pairs, fields, n),
+                PlanPart::Source(d, local, pairs) => {
+                    self.place_source(words, (d, local), pairs, fields, n)
+                }
             }
         }
         for i in 0..n {
@@ -78,19 +80,21 @@ impl FnLower<'_, '_> {
     }
 
     /// The keys of a source of type `d` (`pairs`: index in the result, index in the source), in
-    /// the order its object lists them.
+    /// the order its object lists them; the source is variable `local` when sema knew it
+    /// (`key_order::NO_LOCAL` otherwise), else the base of a read of it in `fields`.
     fn place_source(
         &mut self,
         words: (vir::Local, vir::Local, vir::Local),
-        d: DefId,
+        (d, local): (DefId, u32),
         pairs: &[[u32; 2]],
         fields: &[hir::Expr],
         n: u32,
     ) {
         let pairs: Vec<[u32; 2]> = pairs.iter().copied().filter(|p| p[0] < n).collect();
-        let base = pairs
-            .iter()
-            .find_map(|p| self.source_read(fields.get(p[0] as usize)?, p[1]));
+        let var = self.source_local(local);
+        let base = var.as_ref().or_else(|| {
+            (pairs.iter()).find_map(|p| self.source_read(fields.get(p[0] as usize)?, p[1]))
+        });
         let Some(base) = base else {
             // Not found: its keys in its type's order, each as if present.
             for j in self.static_order(d) {
@@ -178,6 +182,19 @@ impl FnLower<'_, '_> {
                 }
             }
         }
+    }
+
+    /// A read of spread source variable `local` (`key_order::NO_LOCAL` when it is not one): two
+    /// sources of one type (`{ ...p1, ...p2 }`) are told apart by it, as the literal's fields
+    /// read only the last one's keys.
+    fn source_local(&self, local: u32) -> Option<hir::Expr> {
+        let info = self.info.get(local as usize)?;
+        let object = matches!(self.cx.kind(info.ty), TyKind::Adt(..));
+        (object && info.vir.is_some()).then(|| hir::Expr {
+            kind: H::Local(hir::LocalId(local), hir::UseMode::Borrow),
+            ty: info.ty,
+            span: velt_common::Span::default(),
+        })
     }
 
     /// The field indices of `d` in the order its objects list their keys when they share one

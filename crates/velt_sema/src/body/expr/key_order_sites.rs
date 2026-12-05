@@ -16,14 +16,15 @@ use crate::hir::{self, AdtKind, DefId, ExprKind as H, Intrinsic, TyId, TyKind};
 pub(crate) enum PlanItem {
     /// A key written (`k: v`, `k`).
     Key(String),
-    /// A source's keys, with the index of the source field each reads.
-    Source(DefId, Vec<(String, u32)>),
+    /// A source's keys, with the index of the source field each reads, and the variable it
+    /// is when it is one (`hir::LocalId`).
+    Source(DefId, Option<u32>, Vec<(String, u32)>),
 }
 
 impl FnCx<'_, '_> {
     /// The struct or object type field `h` reads (a spread's read of its source), as
-    /// `(type, field index)`.
-    pub(super) fn source_field(&self, h: &hir::Expr) -> Option<(DefId, u32)> {
+    /// `(type, field index, the variable read when the base is one)`.
+    pub(super) fn source_field(&self, h: &hir::Expr) -> Option<(DefId, u32, Option<u32>)> {
         let h = match &h.kind {
             // A borrowed field is shared (`field_read`).
             H::Call {
@@ -39,25 +40,31 @@ impl FnCx<'_, '_> {
             return None;
         };
         let a = self.cx.adt(*d)?;
-        (a.kind != AdtKind::Class).then_some((*d, *index))
+        let local = match &base.kind {
+            H::Local(id, _) => Some(id.0),
+            _ => None,
+        };
+        (a.kind != AdtKind::Class).then_some((*d, *index, local))
     }
 
-    /// The plan's sources a spread's `fields` (key, value, source) read: per source type, its
-    /// keys and the index of the source field each reads.
+    /// The plan's parts a spread's `fields` (key, value, source) give: per source, its keys and
+    /// the index of the source field each reads, and its variable when it is one; a key whose
+    /// value is not such a read (a class's field, a source that may be `undefined`) in its
+    /// place, in the order the spread gives the keys.
     pub(super) fn plan_sources<T>(&self, fields: &[(String, hir::Expr, T)]) -> Vec<PlanItem> {
-        let mut out: Vec<(DefId, Vec<(String, u32)>)> = vec![];
+        let mut out: Vec<PlanItem> = vec![];
         for (n, h, _) in fields {
-            let Some((d, j)) = self.source_field(h) else {
+            let Some((d, j, local)) = self.source_field(h) else {
+                out.push(PlanItem::Key(n.clone()));
                 continue;
             };
-            match out.iter_mut().find(|(s, _)| *s == d) {
-                Some((_, keys)) => keys.push((n.clone(), j)),
-                None => out.push((d, vec![(n.clone(), j)])),
+            let same = |p: &&mut PlanItem| matches!(p, PlanItem::Source(s, l, _) if *s == d && *l == local);
+            match out.iter_mut().find(same) {
+                Some(PlanItem::Source(_, _, keys)) => keys.push((n.clone(), j)),
+                _ => out.push(PlanItem::Source(d, local, vec![(n.clone(), j)])),
             }
         }
-        out.into_iter()
-            .map(|(d, k)| PlanItem::Source(d, k))
-            .collect()
+        out
     }
 
     /// The order the keys of `{ ...a, k: v }` (of type `ty`, at `span`) are added in, its
@@ -67,7 +74,7 @@ impl FnCx<'_, '_> {
     /// is each object's own when a source's is), and the same for the literal at `span`, from
     /// which lowering builds the word of an object that carries its own.
     pub(super) fn note_spread_plan(&mut self, ty: TyId, plan: &[PlanItem], span: Span) {
-        use crate::key_order::{PLAN_SOURCE, SPREAD_PLAN};
+        use crate::key_order::{NO_LOCAL, PLAN_SOURCE, SPREAD_PLAN};
         if self.in_generated_code() {
             return;
         }
@@ -86,13 +93,14 @@ impl FnCx<'_, '_> {
         for item in plan {
             match item {
                 PlanItem::Key(n) => out.extend(at(n)),
-                PlanItem::Source(d, keys) => {
+                PlanItem::Source(d, local, keys) => {
                     let pairs: Vec<u32> = (keys.iter())
                         .filter_map(|(n, j)| Some([at(n)?, *j]))
                         .flatten()
                         .collect();
                     if !pairs.is_empty() {
-                        out.extend([PLAN_SOURCE, d.0, pairs.len() as u32 / 2]);
+                        let local = local.unwrap_or(NO_LOCAL);
+                        out.extend([PLAN_SOURCE, d.0, local, pairs.len() as u32 / 2]);
                         out.extend(pairs);
                     }
                 }
