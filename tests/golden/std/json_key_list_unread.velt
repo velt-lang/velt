@@ -1,0 +1,126 @@
+// `JSON.stringify(value, keys)` with a key list (an array replacer) never reads a member the
+// list leaves out, as in Node (#3767): its `toJSON` is not called and an object literal's getter
+// does not run, at every level (a class's fields, a nested object, a record's entries, a
+// `toJSON`'s result), with a gap, an empty list, one only known at run time, and through `any`.
+// A `toJSON` that calls `JSON.stringify` or `writeJson` itself writes without the list, and the
+// value and the list are evaluated before any `toJSON` runs. The Node twin is
+// json_key_list_unread.mjs (its `writeJson` is a `JSON.stringify`).
+
+import { writeJson } from "velt/encoding/json";
+import { StringBuilder } from "velt/text";
+
+let calls = 0;
+class Data {
+  v = 3;
+  toJSON(): Record<string, number> {
+    calls++;
+    return { data: this.v };
+  }
+}
+console.log(JSON.stringify({ keep: 1, data: new Data() }, ["keep"]), calls);
+console.log(JSON.stringify({ keep: 1, data: new Data() } as any, ["keep"]), calls);
+let gets = 0;
+const lit = {
+  keep: 1,
+  get g(): number {
+    gets++;
+    return 2;
+  },
+};
+console.log(JSON.stringify(lit, ["keep"]), gets, JSON.stringify(lit, ["g"]), gets);
+console.log(JSON.stringify({ lit, keep: 0 }, ["keep"]), gets, JSON.stringify({ lit }, ["lit", "g"]), gets);
+const log: string[] = [];
+class T {
+  n: string;
+  constructor(n: string) {
+    this.n = n;
+  }
+  toJSON(key: string): string {
+    log.push(`${this.n}@${key}`);
+    return this.n;
+  }
+}
+class Inner {
+  keep = new T("ik");
+  drop = new T("id");
+}
+const o = { keep: new T("k"), drop: new T("d"), inner: { keep: new T("nk"), drop: new T("nd") } };
+console.log(JSON.stringify(o, ["keep", "inner"]), log.join(","));
+log.length = 0;
+console.log(JSON.stringify(o, ["keep", "inner"], 2), log.join(","));
+log.length = 0;
+console.log(JSON.stringify([new Inner(), new T("e")], ["keep"]), log.join(","));
+log.length = 0;
+const r: Record<string, T> = { a: new T("ra"), b: new T("rb") };
+console.log(JSON.stringify(r, ["b"]), log.join(","));
+log.length = 0;
+console.log(JSON.stringify({ x: new T("x"), y: new T("y") }, []), log.join(","));
+log.length = 0;
+console.log(JSON.stringify(o as any, ["drop"]), log.join(","));
+log.length = 0;
+const keys: any = ["keep"];
+console.log(JSON.stringify(o, keys, "-"), log.join(","));
+log.length = 0;
+// A toJSON that calls JSON.stringify itself: no list applies there.
+class Nest {
+  inner: { keep: number; other: T } = { keep: 1, other: new T("no") };
+  toJSON(): string {
+    return JSON.stringify(this.inner);
+  }
+}
+console.log(JSON.stringify({ keep: new Nest(), other: 3 }, ["keep"]), log.join(","));
+log.length = 0;
+// Arguments first, then the toJSON calls.
+const order: string[] = [];
+class Ord {
+  toJSON(): number {
+    order.push("toJSON");
+    return 1;
+  }
+}
+function value(): { a: Ord } {
+  order.push("value");
+  return { a: new Ord() };
+}
+function list(): string[] {
+  order.push("keys");
+  return ["a"];
+}
+console.log(JSON.stringify(value(), list()), order.join(","));
+// An optional member and one that may be undefined.
+class Opt {
+  a?: T = new T("oa");
+  b: T | undefined = new T("ob");
+}
+console.log(JSON.stringify(new Opt(), ["b"]), log.join(","));
+log.length = 0;
+// What a `toJSON` returns is written with the list too.
+class Res {
+  toJSON(): { keep: T; drop: T } {
+    return { keep: new T("rk"), drop: new T("rd") };
+  }
+}
+console.log(JSON.stringify({ r: new Res(), drop: new Res() }, ["r", "keep"]), log.join(","));
+// A `toJSON` that writes with `writeJson`: no list applies there either.
+class Writes {
+  toJSON(): string {
+    const w = new StringBuilder();
+    writeJson(w, { p: new T("p"), q: new T("q") });
+    return w.take();
+  }
+}
+console.log(JSON.stringify({ w: new Writes(), z: 1 }, ["w"]), log.join(","));
+log.length = 0;
+console.log(JSON.stringify({ w: new Writes(), z: 1 } as any, ["w"]), log.join(","));
+log.length = 0;
+// A getter that writes with `writeJson`: no list applies there.
+const writer = {
+  keep: 1,
+  get g(): string {
+    const w = new StringBuilder();
+    writeJson(w, { p: new T("gp"), q: new T("gq") });
+    return w.take();
+  },
+};
+console.log(JSON.stringify(writer, ["g"]), log.join(","));
+log.length = 0;

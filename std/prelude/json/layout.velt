@@ -1,12 +1,14 @@
-// Prelude, loaded on use: `JSON.stringify(value, replacer, space)` (the compiler calls these): `text`
-// is `JSON.stringify(value)`; `keys` the replacer array's JSON text, applied when `filter`; `gap`
-// the indent `jsonGapOfString` made of a string `space` (empty: no whitespace).
+// Prelude, loaded on use: `JSON.stringify(value, replacer, space)` (the compiler calls these, with
+// the arguments evaluated): the value's text laid out again with the replacer array's keys and
+// `space` (`jsonLaidOut`).
 
 import { JSON } from "velt/prelude/json/json";
 import { JsonValue } from "velt/prelude/json/json_value";
 import { TREE_BOOL, TREE_NUMBER, TREE_STRING } from "velt/encoding/json/tree";
 import { propertyList, relayout } from "velt/encoding/json/relayout";
-import { hookCall, noInline } from "velt/lang/intrinsics";
+import { hookCall, noInline, noteStdUse } from "velt/lang/intrinsics";
+import { writeJsonTop } from "velt/encoding/json/generated";
+import { jsonKeyListBegin, jsonKeyListEnd } from "velt/encoding/json/key_list";
 import { StringBuilder } from "velt/text/string_builder";
 import { replaceJsonResult } from "velt/encoding/json/any_replace";
 import { holdsJsonValue, jsonPresent, writeJsonResult } from "velt/encoding/json/any";
@@ -129,23 +131,61 @@ function scalarJson(r: any): JsonValue | null {
   return null;
 }
 
-function jsonRelayout(text: string, keys: string, filter: bool, gap: string): string {
-  // No keys (`""`, from `jsonAnyKeys`): the replacer filters nothing.
+// The text `JSON.stringify(value)` wrote laid out again with JS's property list (`keys`, the
+// replacer array's JSON text, applied when `filter`; `""` from `jsonAnyKeys` filters nothing)
+// and `space` (`jsonSpaceOfString`, `jsonSpaceOfNumber`).
+function jsonLaidOut(text: string, keys: string, filter: bool, space: [string, bool]): string {
   const filtered = filter && keys.length > 0;
-  if (!filtered && gap.length == 0) {
+  if (!filtered && !space[1]) {
     return text;
   }
-  return relayout(text, filtered ? propertyList(keys) : null, gap.length > 0, gap);
+  return relayout(text, filtered ? propertyList(keys) : null, space[1], space[0]);
+}
+
+// What the layout makes of a string `space`: its gap (`jsonGapOfString`), and whether lines
+// break (a gap is not empty).
+function jsonSpaceOfString(space: string): [string, bool] {
+  const gap = jsonGapOfString(space);
+  return [gap, gap.length > 0];
 }
 
 // The same for a number `space`: as in V8, any `space > 0` breaks lines, so one below 1 gives
 // line breaks with an empty indent.
-function jsonRelayoutNumber(text: string, keys: string, filter: bool, space: f64): string {
-  if (!(space > 0)) {
-    return jsonRelayout(text, keys, filter, "");
-  }
-  const filtered = filter && keys.length > 0;
-  return relayout(text, filtered ? propertyList(keys) : null, true, jsonGapOfNumber(space));
+function jsonSpaceOfNumber(space: f64): [string, bool] {
+  return [jsonGapOfNumber(space), space > 0];
+}
+
+// `JSON.stringify(value, replacer, space)`, called by the compiler with its arguments evaluated,
+// as JS reads them all before it writes the value, and so before any `toJSON` or replacer call.
+// With no replacer (`null`): the value's text laid out with `space`.
+function jsonStringifySpaced<T>(value: T, space: [string, bool]): string {
+  return jsonLaidOut(JSON.stringify<T>(value), "", false, space);
+}
+
+// With a replacer array (its JSON text, `""` for no filter): the value's text, written while the
+// list applies, so that a member it leaves out is not read (#3767), laid out with the list.
+function jsonStringifyListed<T>(value: T, keys: string, space: [string, bool]): string {
+  return jsonLaidOut(jsonListedText<T>(value, keys), keys, true, space);
+}
+
+// With a replacer function: its walk (`jsonStringifyReplaced`), laid out with `space`.
+function jsonStringifyReplacedSpaced<T>(
+  value: T,
+  replacer: JsonReplacer,
+  space: [string, bool],
+): string {
+  return jsonLaidOut(jsonStringifyReplaced<T>(value, replacer), "", false, space);
+}
+
+// `JSON.stringify(value)` written while the replacer array `keys` applies (velt/encoding/json/
+// key_list).
+function jsonListedText<T>(value: T, keys: string): string {
+  noteStdUse("jsonKeyList");
+  const w = new StringBuilder();
+  const prev = jsonKeyListBegin(keys.length > 0 ? propertyList(keys) : null);
+  writeJsonTop<T>(w, value);
+  jsonKeyListEnd(prev);
+  return w.take();
 }
 
 // A replacer array of strings as `propertyList` reads it.
