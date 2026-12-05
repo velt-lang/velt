@@ -1,0 +1,53 @@
+// velt/encoding/json (internal): the members of a record or a map written by the generated
+// writers (write.velt) and walked by the replacer's (replace.velt), entry by entry.
+
+import { Model, Output, Type } from "velt/generate";
+import { leftOut, presentTest, runsCode, writeValue } from "velt/encoding/json/generate/values";
+
+/**
+ * In a loop over a record's entries `[k, x]`, the code that skips an entry that is no member;
+ * returns the key's expression and the model type its value is written as.
+ */
+export function entryRead(out: Output, model: Model, kt: Type, vid: i64): [string, i64] {
+  const vt = model.type(vid);
+  // A key of a literal union or a string enum is its string.
+  const ks = kt.kind == "string" ? "k" : "`${k}`";
+  let wid = vid;
+  const test = presentTest(out, model, vt, "x");
+  if (test.length > 0) {
+    out.line(`if (!(${test})) { continue; }`);
+  } else if (vt.kind == "option" && vt.literal != "null") {
+    // A value holding `undefined` is left out, as JavaScript leaves out such a property (a
+    // `null` of a `V | null | undefined` is written).
+    out.line(`if (x === undefined) { continue; }`);
+    if (vt.literal == "undefined") {
+      wid = vt.args[0];
+    }
+  }
+  return [ks, wid];
+}
+
+/** The members of a record whose entries the loop's `k` and `x` hold (`raw`: `writeFields`'). */
+export function writeEntries(
+  out: Output,
+  model: Model,
+  kt: Type,
+  vid: i64,
+  iter: string,
+  raw: bool = false,
+): void {
+  out.line(`w.append("{");`);
+  out.line(`let first = true;`);
+  out.line(`for (const [k, x] of ${iter}) {`);
+  const [ks, wid] = entryRead(out, model, kt, vid);
+  if (!raw && runsCode(model, vid, [])) {
+    out.line(`if (${leftOut(ks)}) { continue; }`);
+  }
+  out.line(`if (!first) { w.append(","); }`);
+  out.line(`first = false;`);
+  out.line(`appendJsonString(w, ${ks});`);
+  out.line(`w.append(":");`);
+  writeValue(out, model, wid, "x", ks, raw);
+  out.line(`}`);
+  out.line(`w.append("}");`);
+}

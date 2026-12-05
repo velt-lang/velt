@@ -300,6 +300,30 @@ impl FnLower<'_, '_> {
         self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(wp)))
     }
 
+    /// `KeyOrderSet`: stores `w` as the key order word of `x` (module docs); nothing (`w`
+    /// evaluated) when `x`'s type's objects carry none.
+    pub(super) fn key_order_set(
+        &mut self,
+        x: &velt_sema::hir::Expr,
+        w: &velt_sema::hir::Expr,
+    ) -> Operand {
+        let unit = Operand::Const(crate::vir::Const::Unit, Ty::Unit);
+        let word = self.expr(w);
+        let t = self.sub(x.ty);
+        if self.dead() || self.cx.order_slot(t).is_none() {
+            return unit;
+        }
+        let xp = self.place_expr(x);
+        if self.dead() {
+            return unit;
+        }
+        let wp = self
+            .order_place(&xp, t)
+            .unwrap_or_else(|| super::ice("key order of a value"));
+        self.assign(wp, Rvalue::Use(word));
+        unit
+    }
+
     /// The field index (`u64`) of entry `k` of the object at `vp` (of `ty`) among the fields
     /// `listed` (field indices in JavaScript's key order for the type), when its type's order is
     /// each object's own: its array-index keys first, then its string keys in the order of its
