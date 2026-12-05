@@ -1,0 +1,13 @@
+p1 { a: 1, b: 'x' } a,b {"a":1,"b":"x"}
+p2 { b: 'y', a: 2 } b,a {"b":"y","a":2}
+copy { b: 'y', a: 2 } b,a {"b":"y","a":2}
+then a key { b: 'y', a: 2, c: true } b,a,c {"b":"y","a":2,"c":true}
+key first { c: false, a: 1, b: 'x' } c,a,b {"c":false,"a":1,"b":"x"}
+key again { b: 'y', a: 5 } b,a {"b":"y","a":5}
+two sources { a: 2, b: 'y' } a,b {"a":2,"b":"y"}
+reversed { b: 'x', a: 1 } b,a {"b":"x","a":1}
+anon { b: 'y', a: 2, z: 1 } b,a,z {"b":"y","a":2,"z":1}
+in b
+in a
+in c
+q { y: 1, x: 2 } { y: 1, x: 2 } y,x {"y":1,"x":2}

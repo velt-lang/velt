@@ -1,0 +1,229 @@
+//! The key order word of an object a spread literal builds (`{ ...a, k: v }`), when its type's
+//! objects each carry their own (velt_sema `key_order`, #1593): sema notes the literal's plan,
+//! the keys in the order the literal adds them (`key_order::SPREAD_PLAN`, in
+//! `Program::literal_orders`), and the word follows it at run time. A source's keys come in the
+//! order its object lists them (its word, or its type's order), each only when the source has
+//! it; a key added again keeps the place it was added at, as in JavaScript; the keys never added
+//! come last in declaration order. The sources are read before the literal's fields move them.
+
+use velt_sema::hir::{self, DefId, ExprKind as H, TyId, TyKind};
+use velt_sema::key_order::{plan_parts, PlanPart};
+
+use super::{cint, FnLower};
+use crate::vir::{self, BinOp, Operand, Place, Rvalue, Ty};
+
+/// Is `e` a place reading it twice reads the same (a variable or a field of one)?
+fn place(e: &hir::Expr) -> bool {
+    match &e.kind {
+        H::Local(..) => true,
+        H::Field { base, .. } => place(base),
+        _ => false,
+    }
+}
+
+impl FnLower<'_, '_> {
+    /// The read of field `j` of a spread source in `e`, the value of a spread literal's
+    /// field (a spread source's field, maybe shared, converted or under a presence test): its
+    /// base, when it is a place.
+    fn source_read<'e>(&mut self, e: &'e hir::Expr, j: u32) -> Option<&'e hir::Expr> {
+        match &e.kind {
+            H::Field { base, index, .. } => {
+                let bt = self.sub(base.ty);
+                // An object (the source's type, or the twin lowering gives a read-only one).
+                let object = matches!(self.cx.kind(bt), TyKind::Adt(..));
+                match *index == j && object && place(base) {
+                    true => Some(base),
+                    false => self.source_read(base, j),
+                }
+            }
+            H::Call { args, .. } => args.iter().find_map(|a| self.source_read(a, j)),
+            H::Cast(x) | H::WrapSome(x) | H::UnwrapSome(x, _) | H::Upcast(x) => {
+                self.source_read(x, j)
+            }
+            H::ToDyn { expr, .. } => self.source_read(expr, j),
+            H::If { cond, then, els } => (self.source_read(cond, j))
+                .or_else(|| self.source_read(then, j))
+                .or_else(|| self.source_read(els, j)),
+            H::Block(b) => b.value.as_deref().and_then(|v| self.source_read(v, j)),
+            _ => None,
+        }
+    }
+
+    /// The word of an object of `ty` the spread literal with plan `plan` (after the marker)
+    /// builds from `fields` (module docs), computed before the fields are consumed.
+    pub(super) fn spread_word(&mut self, plan: &[u32], fields: &[hir::Expr], ty: TyId) -> Operand {
+        let n = self.cx.adt_field_tys(ty).len() as u32;
+        // `out` gathers nibbles from bit 4 on, `at` is the next one's shift, `seen` the fields
+        // placed.
+        let (out, at, seen) = (self.temp(Ty::U64), self.temp(Ty::U64), self.temp(Ty::U64));
+        self.assign(Place::local(out), Rvalue::Use(cint(0, Ty::U64)));
+        self.assign(Place::local(at), Rvalue::Use(cint(4, Ty::U64)));
+        self.assign(Place::local(seen), Rvalue::Use(cint(0, Ty::U64)));
+        let words = (out, at, seen);
+        for part in plan_parts(plan) {
+            match part {
+                PlanPart::Key(i) if i < n => self.place_key(words, cint(i.into(), Ty::U64), None),
+                PlanPart::Key(_) => {}
+                PlanPart::Source(d, pairs) => self.place_source(words, d, pairs, fields, n),
+            }
+        }
+        for i in 0..n {
+            self.place_key(words, cint(i.into(), Ty::U64), None);
+        }
+        let o = Operand::Copy(Place::local(out));
+        self.rvalue_temp(
+            Ty::U64,
+            Rvalue::Binary(BinOp::BitOr, o, cint(n.into(), Ty::U64)),
+        )
+    }
+
+    /// The keys of a source of type `d` (`pairs`: index in the result, index in the source), in
+    /// the order its object lists them.
+    fn place_source(
+        &mut self,
+        words: (vir::Local, vir::Local, vir::Local),
+        d: DefId,
+        pairs: &[[u32; 2]],
+        fields: &[hir::Expr],
+        n: u32,
+    ) {
+        let pairs: Vec<[u32; 2]> = pairs.iter().copied().filter(|p| p[0] < n).collect();
+        let base = pairs
+            .iter()
+            .find_map(|p| self.source_read(fields.get(p[0] as usize)?, p[1]));
+        let Some(base) = base else {
+            // Not found: its keys in its type's order, each as if present.
+            for j in self.static_order(d) {
+                for p in pairs.iter().filter(|p| p[1] == j) {
+                    self.place_key(words, cint(p[0].into(), Ty::U64), None);
+                }
+            }
+            return;
+        };
+        let st = self.sub(base.ty);
+        let bp = self.place_expr(base);
+        if self.dead() {
+            return;
+        }
+        // Whether the source has each optional field it gives, read before the fields move.
+        let mut has: Vec<(u32, Option<Operand>)> = vec![];
+        for p in &pairs {
+            if has.iter().any(|(j, _)| *j == p[1]) {
+                continue;
+            }
+            let optional = matches!(self.cx.kind(st), TyKind::Adt(sd, _)
+                if self.cx.adt_def(sd).fields.get(p[1] as usize).is_some_and(|f| f.optional));
+            let present = match optional {
+                true => {
+                    let t = self.cx.member_ty(st, p[1]);
+                    let fp = self.field_place(&bp, st, p[1]);
+                    let v = self.field_present(&fp, st, p[1], t);
+                    Some(self.rvalue_temp(Ty::Bool, Rvalue::Use(v)))
+                }
+                false => None,
+            };
+            has.push((p[1], present));
+        }
+        match self.order_place(&bp, st) {
+            // Its own word: the keys in its order, at run time.
+            Some(wp) => {
+                let w = self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(wp)));
+                let rest = self.temp(Ty::U64);
+                self.assign(
+                    Place::local(rest),
+                    Rvalue::Binary(BinOp::UShr, w.clone(), cint(4, Ty::U64)),
+                );
+                let k = self.temp(Ty::U64);
+                self.assign(Place::local(k), Rvalue::Use(cint(0, Ty::U64)));
+                let count =
+                    self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::BitAnd, w, cint(15, Ty::U64)));
+                self.count_loop(k, count, |lw, _| {
+                    let r = Operand::Copy(Place::local(rest));
+                    let j = lw.rvalue_temp(
+                        Ty::U64,
+                        Rvalue::Binary(BinOp::BitAnd, r.clone(), cint(15, Ty::U64)),
+                    );
+                    let shifted =
+                        lw.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::UShr, r, cint(4, Ty::U64)));
+                    lw.assign(Place::local(rest), Rvalue::Use(shifted));
+                    for p in &pairs {
+                        let same = lw.rvalue_temp(
+                            Ty::Bool,
+                            Rvalue::Binary(BinOp::Eq, j.clone(), cint(p[1].into(), Ty::U64)),
+                        );
+                        let present = has
+                            .iter()
+                            .find(|(x, _)| *x == p[1])
+                            .and_then(|h| h.1.clone());
+                        let (hit, next) = (lw.new_block(), lw.new_block());
+                        lw.branch(same, hit, next);
+                        lw.switch_to(hit);
+                        lw.place_key(words, cint(p[0].into(), Ty::U64), present);
+                        lw.goto(next);
+                        lw.switch_to(next);
+                    }
+                });
+            }
+            // Its type's order.
+            None => {
+                let sd = match self.cx.kind(st) {
+                    TyKind::Adt(x, _) => x,
+                    _ => d,
+                };
+                for j in self.static_order(sd) {
+                    for p in pairs.iter().filter(|p| p[1] == j) {
+                        let present = has.iter().find(|(x, _)| *x == j).and_then(|h| h.1.clone());
+                        self.place_key(words, cint(p[0].into(), Ty::U64), present);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The field indices of `d` in the order its objects list their keys when they share one
+    /// order: the type's (key_order.rs), else the declaration's.
+    fn static_order(&mut self, d: DefId) -> Vec<u32> {
+        let n = match self.cx.hir.def(d) {
+            hir::Def::Adt(a) => a.fields.len() as u32,
+            _ => 0,
+        };
+        self.cx
+            .key_order(d)
+            .filter(|o| o.len() == n as usize)
+            .unwrap_or_else(|| (0..n).collect())
+    }
+
+    /// Field index `i` goes next in the word (`out`, `at`, `seen`) unless placed already, or
+    /// unless `present` says the key is not there.
+    fn place_key(
+        &mut self,
+        (out, at, seen): (vir::Local, vir::Local, vir::Local),
+        i: Operand,
+        present: Option<Operand>,
+    ) {
+        let done = self.new_block();
+        if let Some(p) = present {
+            let go = self.new_block();
+            self.branch(p, go, done);
+            self.switch_to(go);
+        }
+        let sv = Operand::Copy(Place::local(seen));
+        let bit = self.rvalue_temp(
+            Ty::U64,
+            Rvalue::Binary(BinOp::Shl, cint(1, Ty::U64), i.clone()),
+        );
+        let m = self.rvalue_temp(
+            Ty::U64,
+            Rvalue::Binary(BinOp::BitAnd, sv.clone(), bit.clone()),
+        );
+        let new = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, m, cint(0, Ty::U64)));
+        let add = self.new_block();
+        self.branch(new, add, done);
+        self.switch_to(add);
+        self.or_nibble(out, at, i);
+        let s = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::BitOr, sv, bit));
+        self.assign(Place::local(seen), Rvalue::Use(s));
+        self.goto(done);
+        self.switch_to(done);
+    }
+}

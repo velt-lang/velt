@@ -7,8 +7,18 @@
 //! lowering must merge the same ones (std's JSON reader builds a parsed object with a literal in
 //! declaration order and assigns its optional fields).
 
+use velt_common::Span;
+
 use crate::body::FnCx;
 use crate::hir::{self, AdtKind, DefId, ExprKind as H, Intrinsic, TyId, TyKind};
+
+/// A part of a spread literal, in order ([`FnCx::note_spread_plan`]).
+pub(crate) enum PlanItem {
+    /// A key written (`k: v`, `k`).
+    Key(String),
+    /// A source's keys, with the index of the source field each reads.
+    Source(DefId, Vec<(String, u32)>),
+}
 
 impl FnCx<'_, '_> {
     /// The struct or object type field `h` reads (a spread's read of its source), as
@@ -32,16 +42,32 @@ impl FnCx<'_, '_> {
         (a.kind != AdtKind::Class).then_some((*d, *index))
     }
 
-    /// The order the keys of `{ ...a, ... }` (of type `ty`, keys `names` in the order written)
-    /// come in: those a spread added first follow the order of their source's keys, which
-    /// lowering knows (`hir::Program::key_orders`, #1593): `[u32::MAX - 1, source, (index in
-    /// `ty`, index in the source)...]` per source.
-    pub(super) fn note_spread_order(
-        &mut self,
-        ty: TyId,
-        names: &[String],
-        first: &[(String, (DefId, u32))],
-    ) {
+    /// The plan's sources a spread's `fields` (key, value, source) read: per source type, its
+    /// keys and the index of the source field each reads.
+    pub(super) fn plan_sources<T>(&self, fields: &[(String, hir::Expr, T)]) -> Vec<PlanItem> {
+        let mut out: Vec<(DefId, Vec<(String, u32)>)> = vec![];
+        for (n, h, _) in fields {
+            let Some((d, j)) = self.source_field(h) else {
+                continue;
+            };
+            match out.iter_mut().find(|(s, _)| *s == d) {
+                Some((_, keys)) => keys.push((n.clone(), j)),
+                None => out.push((d, vec![(n.clone(), j)])),
+            }
+        }
+        out.into_iter()
+            .map(|(d, k)| PlanItem::Source(d, k))
+            .collect()
+    }
+
+    /// The order the keys of `{ ...a, k: v }` (of type `ty`, at `span`) are added in, its
+    /// `plan`: each source's keys in the order its object lists them, a key written in its
+    /// place, a key added again keeping the place it was added at, as in JavaScript (#1593). A
+    /// `crate::key_order::SPREAD_PLAN` entry for the type (whose order follows its sources', or
+    /// is each object's own when a source's is), and the same for the literal at `span`, from
+    /// which lowering builds the word of an object that carries its own.
+    pub(super) fn note_spread_plan(&mut self, ty: TyId, plan: &[PlanItem], span: Span) {
+        use crate::key_order::{PLAN_SOURCE, SPREAD_PLAN};
         if self.in_generated_code() {
             return;
         }
@@ -52,36 +78,28 @@ impl FnCx<'_, '_> {
         let Some(fields) = self.cx.adt(r).map(|a| a.fields.clone()) else {
             return;
         };
-        if fields.len() < 2 || first.is_empty() {
+        if fields.len() < 2 || self.cx.adt(r).is_some_and(|a| a.kind == AdtKind::Class) {
             return;
         }
-        let mut by_source: Vec<(DefId, Vec<u32>)> = vec![];
-        for name in names {
-            let Some((_, (d, j))) = first.iter().find(|(n, _)| n == name) else {
-                continue;
-            };
-            let Some(k) = fields.iter().position(|f| f.name == *name) else {
-                continue;
-            };
-            match by_source.iter_mut().find(|(s, _)| s == d) {
-                Some((_, pairs)) => pairs.extend([k as u32, *j]),
-                None => by_source.push((*d, vec![k as u32, *j])),
+        let at = |name: &str| fields.iter().position(|f| f.name == name).map(|i| i as u32);
+        let mut out = vec![SPREAD_PLAN];
+        for item in plan {
+            match item {
+                PlanItem::Key(n) => out.extend(at(n)),
+                PlanItem::Source(d, keys) => {
+                    let pairs: Vec<u32> = (keys.iter())
+                        .filter_map(|(n, j)| Some([at(n)?, *j]))
+                        .flatten()
+                        .collect();
+                    if !pairs.is_empty() {
+                        out.extend([PLAN_SOURCE, d.0, pairs.len() as u32 / 2]);
+                        out.extend(pairs);
+                    }
+                }
             }
         }
-        for (d, pairs) in by_source {
-            let mut order = vec![u32::MAX - 1, d.0];
-            order.extend(pairs);
-            self.cx.key_orders.push((r, order));
-        }
-    }
-
-    /// A spread into struct or object type `d` (`n` fields): the keys it adds come in its
-    /// source's order, so the type keeps its declaration order (`crate::key_order::SPREAD_FILL`).
-    pub(super) fn note_spread_fill(&mut self, d: DefId, n: usize) {
-        if n > 1 && !self.in_generated_code() {
-            let fill = crate::key_order::SPREAD_FILL.to_vec();
-            self.cx.key_orders.push((d, fill));
-        }
+        self.cx.literal_orders.push((span, out.clone()));
+        self.cx.key_orders.push((r, out));
     }
 
     /// An assignment of an optional field of a struct or object type (`b.p = 2`, a `delete`):
