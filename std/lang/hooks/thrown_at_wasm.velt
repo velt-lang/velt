@@ -1,0 +1,20 @@
+// velt/lang/hooks (internal): `#thrown-at` on WebAssembly: the slot of where the last error was
+// thrown (uncaught.velt), which is velt_rt_wasm's while its executor reads it.
+
+import { Ptr } from "velt/ffi/ptr";
+import { addr, ptr } from "./mem_raw";
+
+declare function velt_rt_set_throw_loc(loc: Ptr<u8> | null): void;
+declare function velt_rt_throw_loc(): Ptr<u8> | null;
+
+export function setSlot(loc: usize): void {
+  // SAFETY: a static string's address, or 0, which the runtime only keeps.
+  unsafe {
+    velt_rt_set_throw_loc(ptr(loc));
+  }
+}
+
+export function slot(): usize {
+  // SAFETY: no precondition.
+  return addr(unsafe { velt_rt_throw_loc() });
+}

@@ -278,6 +278,8 @@ fn same(p: &Program, t: TyId, env: Option<&Env>, want: &T, why: &mut String) -> 
             }
             None => false,
         },
+        // `Ptr<T>` is a type kind of its own (`ffi_ptr_type`).
+        (T::Named("Ptr", [w]), TyKind::Ptr(e)) => same(p, *e, env, w, why),
         (T::Named(n, ws), TyKind::Adt(d, args) | TyKind::Dyn(d, args)) => {
             union_members(p, *d).is_none() && short_name(p, *d) == *n && all(p, args, env, ws, why)
         }
