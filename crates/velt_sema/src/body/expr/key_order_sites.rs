@@ -73,7 +73,10 @@ impl FnCx<'_, '_> {
             }
         }
         let local = crate::key_order::NO_LOCAL;
-        SourceAt { local, path: vec![] }
+        SourceAt {
+            local,
+            path: vec![],
+        }
     }
 
     /// The plan's parts a spread's `fields` (key, value, source) give: per source, its keys and

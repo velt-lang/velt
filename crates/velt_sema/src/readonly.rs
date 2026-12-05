@@ -278,7 +278,12 @@ pub(crate) fn twin_orders(
                 for part in plan_parts(plan) {
                     match part {
                         PlanPart::Key(i) => o.extend(index(cx, *d, i, r)),
-                        PlanPart::Source { def: src, local, path, pairs } => {
+                        PlanPart::Source {
+                            def: src,
+                            local,
+                            path,
+                            pairs,
+                        } => {
                             let s = twin_of(src).unwrap_or(src);
                             let mapped: Vec<[u32; 2]> = (pairs.iter())
                                 .filter_map(|p| {

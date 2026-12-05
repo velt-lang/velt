@@ -53,8 +53,24 @@ impl FnLower<'_, '_> {
     /// builds from `fields` (module docs), computed before the fields are consumed.
     pub(super) fn spread_word(&mut self, plan: &[u32], fields: &[hir::Expr], ty: TyId) -> Operand {
         let n = self.cx.adt_field_tys(ty).len() as u32;
+        let mut parts = plan_parts(plan).peekable();
+        // A first source that gives every key, each in its own place and none optional
+        // (`{ ...t, k: v }` of `t`'s type): its word is the result's.
+        let mut first = None;
+        if let Some(PlanPart::Source {
+            def,
+            local,
+            path,
+            pairs,
+        }) = parts.peek()
+        {
+            first = self.source_base((*def, *local, path), pairs, fields, n);
+            if let Some(w) = first.as_ref().and_then(|f| self.whole_word(f, n)) {
+                return w;
+            }
+        }
         let words = self.word_start();
-        for part in plan_parts(plan) {
+        for part in parts {
             match part {
                 PlanPart::Key(i) if i < n => self.place_key(words, cint(i.into(), Ty::U64), None),
                 PlanPart::Key(_) => {}
@@ -64,29 +80,16 @@ impl FnLower<'_, '_> {
                     path,
                     pairs,
                 } => {
-                    let pairs: Vec<[u32; 2]> =
-                        pairs.iter().copied().filter(|p| p[0] < n).collect();
-                    let var = match self.source_local(local, path) {
-                        Some(e) if self.same_fields(e.ty, def) => Some(e),
-                        _ => None,
+                    let base = match first.take() {
+                        Some(f) => Some(f),
+                        None => self.source_base((def, local, path), pairs, fields, n),
                     };
-                    let base = var.as_ref().or_else(|| {
-                        (pairs.iter())
-                            .find_map(|p| self.source_read(fields.get(p[0] as usize)?, p[1]))
-                    });
                     match base {
-                        Some(base) => {
-                            let st = self.sub(base.ty);
-                            let bp = self.place_expr(base);
-                            if !self.dead() {
-                                let pairs = self.source_pairs(def, st, pairs);
-                                self.place_source(words, &bp, st, &pairs);
-                            }
-                        }
+                        Some((bp, st, pairs)) => self.place_source(words, &bp, st, &pairs),
                         // Not found: its keys in its type's order, each as if present.
                         None => {
                             for j in self.static_order(def) {
-                                for p in pairs.iter().filter(|p| p[1] == j) {
+                                for p in pairs.iter().filter(|p| p[1] == j && p[0] < n) {
                                     self.place_key(words, cint(p[0].into(), Ty::U64), None);
                                 }
                             }
@@ -96,6 +99,55 @@ impl FnLower<'_, '_> {
             }
         }
         self.word_end(words, n)
+    }
+
+    /// The place and type of a spread source of type `def` (at variable `local` and `path`,
+    /// else the base of a read of it in `fields`) and its `pairs` (index in the result, index
+    /// in the source) for that type, the result having `n` fields.
+    fn source_base(
+        &mut self,
+        (def, local, path): (DefId, u32, &[[u32; 2]]),
+        pairs: &[[u32; 2]],
+        fields: &[hir::Expr],
+        n: u32,
+    ) -> Option<(Place, TyId, Vec<[u32; 2]>)> {
+        let pairs: Vec<[u32; 2]> = pairs.iter().copied().filter(|p| p[0] < n).collect();
+        let var = match self.source_local(local, path) {
+            Some(e) if self.same_fields(e.ty, def) => Some(e),
+            _ => None,
+        };
+        let base = var.as_ref().or_else(|| {
+            (pairs.iter()).find_map(|p| self.source_read(fields.get(p[0] as usize)?, p[1]))
+        })?;
+        let st = self.sub(base.ty);
+        let bp = self.place_expr(base);
+        if self.dead() {
+            return None;
+        }
+        let pairs = self.source_pairs(def, st, pairs);
+        Some((bp, st, pairs))
+    }
+
+    /// The word of the source `(bp, st, pairs)` when it is the whole result's (`n` fields): it
+    /// gives every field at the same index, none optional, and carries a word.
+    fn whole_word(
+        &mut self,
+        (bp, st, pairs): &(Place, TyId, Vec<[u32; 2]>),
+        n: u32,
+    ) -> Option<Operand> {
+        let TyKind::Adt(sd, _) = self.cx.kind(*st) else {
+            return None;
+        };
+        let fields = &self.cx.adt_def(sd).fields;
+        let whole = fields.len() == n as usize
+            && pairs.len() == n as usize
+            && pairs.iter().all(|p| p[0] == p[1])
+            && fields.iter().all(|f| !f.optional);
+        if !whole {
+            return None;
+        }
+        let wp = self.order_place(bp, *st)?;
+        Some(self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(wp))))
     }
 
     /// The word of an object of `ty` a spread of values known per instantiation builds
@@ -137,9 +189,11 @@ impl FnLower<'_, '_> {
 
     /// The word, the `n` fields never placed after the others in declaration order.
     fn word_end(&mut self, words: (vir::Local, vir::Local, vir::Local), n: u32) -> Operand {
-        for i in 0..n {
-            self.place_key(words, cint(i.into(), Ty::U64), None);
-        }
+        let k = self.temp(Ty::U64);
+        self.assign(Place::local(k), Rvalue::Use(cint(0, Ty::U64)));
+        self.count_loop(k, cint(n.into(), Ty::U64), |lw, i| {
+            lw.place_key(words, i, None)
+        });
         let o = Operand::Copy(Place::local(words.0));
         self.rvalue_temp(
             Ty::U64,
@@ -214,8 +268,33 @@ impl FnLower<'_, '_> {
             has.push((p[1], present));
         }
         match self.order_place(bp, st) {
-            // Its own word: the keys in its order, at run time.
+            // Its own word: the keys in its order, at run time, in one loop: `map` holds the
+            // result's index of each source field (a nibble each, 15 for none), `mask` a bit for
+            // each field the source gives now.
             Some(wp) => {
+                let mut map = u64::MAX;
+                for p in pairs.iter().filter(|p| p[0] < 15 && p[1] < 15) {
+                    map &= !(15 << (4 * p[1]));
+                    map |= u64::from(p[0]) << (4 * p[1]);
+                }
+                let fixed = (has.iter())
+                    .filter(|(j, h)| h.is_none() && *j < 15)
+                    .fold(0u64, |m, (j, _)| m | (1 << j));
+                let mask = self.temp(Ty::U64);
+                self.assign(Place::local(mask), Rvalue::Use(cint(fixed.into(), Ty::U64)));
+                for (j, h) in &has {
+                    let Some(present) = h.clone().filter(|_| *j < 15) else {
+                        continue;
+                    };
+                    let bit = self.rvalue_temp(Ty::U64, Rvalue::Cast(present, Ty::U64));
+                    let bit = self.rvalue_temp(
+                        Ty::U64,
+                        Rvalue::Binary(BinOp::Shl, bit, cint((*j).into(), Ty::U64)),
+                    );
+                    let m = Operand::Copy(Place::local(mask));
+                    let m = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::BitOr, m, bit));
+                    self.assign(Place::local(mask), Rvalue::Use(m));
+                }
                 let w = self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(wp)));
                 let rest = self.temp(Ty::U64);
                 self.assign(
@@ -235,22 +314,26 @@ impl FnLower<'_, '_> {
                     let shifted =
                         lw.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::UShr, r, cint(4, Ty::U64)));
                     lw.assign(Place::local(rest), Rvalue::Use(shifted));
-                    for p in pairs {
-                        let same = lw.rvalue_temp(
-                            Ty::Bool,
-                            Rvalue::Binary(BinOp::Eq, j.clone(), cint(p[1].into(), Ty::U64)),
-                        );
-                        let present = has
-                            .iter()
-                            .find(|(x, _)| *x == p[1])
-                            .and_then(|h| h.1.clone());
-                        let (hit, next) = (lw.new_block(), lw.new_block());
-                        lw.branch(same, hit, next);
-                        lw.switch_to(hit);
-                        lw.place_key(words, cint(p[0].into(), Ty::U64), present);
-                        lw.goto(next);
-                        lw.switch_to(next);
-                    }
+                    let m = Operand::Copy(Place::local(mask));
+                    let bit = lw.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::UShr, m, j.clone()));
+                    let bit = lw.rvalue_temp(
+                        Ty::U64,
+                        Rvalue::Binary(BinOp::BitAnd, bit, cint(1, Ty::U64)),
+                    );
+                    let given =
+                        lw.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, bit, cint(0, Ty::U64)));
+                    let (hit, next) = (lw.new_block(), lw.new_block());
+                    lw.branch(given, hit, next);
+                    lw.switch_to(hit);
+                    let shift =
+                        lw.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Shl, j, cint(2, Ty::U64)));
+                    let at = cint(i128::from(map), Ty::U64);
+                    let i = lw.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::UShr, at, shift));
+                    let i = lw
+                        .rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::BitAnd, i, cint(15, Ty::U64)));
+                    lw.place_key(words, i, None);
+                    lw.goto(next);
+                    lw.switch_to(next);
                 });
             }
             // Its type's order.
