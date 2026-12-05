@@ -116,21 +116,28 @@ impl FnCx<'_, '_> {
     /// as an `any`'s member does, so a caller's `catch` takes a trap's error as in JavaScript
     /// (#4396). Nothing in a program that makes no proxy, or whose traps throw nothing.
     ///
-    /// Only where the error goes: to a `try` of this body, or to the callers of a function that
-    /// is no closure. What a closure throws must fit the function type it is used as, which a
-    /// callback's (a `then` handler, a `sort` comparator) doesn't allow, so a read in one would
-    /// turn a program that compiles into one that doesn't. There a trap's error ends the process
-    /// as uncaught, as before (velt_vir `trap_error_goes` keeps the glue). Neither in code a
-    /// generator wrote (a JSON writer of the type), whose declaration lists what it throws.
+    /// What a closure throws must fit the function type it is checked against, which a
+    /// callback's (a `then` handler, a `sort` comparator) doesn't allow: in one, the read throws
+    /// only to a `catch` of its body (`Frame::proxy_kept`), as a call through `any` does.
+    /// Elsewhere the trap's error ends the process as uncaught, as before (velt_vir
+    /// `trap_error_goes` keeps the glue). Neither in code a generator wrote (a JSON writer of the
+    /// type), whose declaration lists what it throws.
+    ///
+    /// These errors are never a compile error: a check that counted them and reports errors
+    /// (a function reading a field passed where a function type allows no throw) checks the
+    /// program again without them (`Ctx::without_proxy_fields`).
     pub(crate) fn proxy_field_src(&mut self, t: hir::TyId, write: bool, span: Span) {
         let m = self.module;
-        if self.cx.scopes[m].is_std || self.cx.is_generated_module(m) || !self.may_be_typed_proxy(t)
-        {
+        if self.cx.fn_sites.seeds.proxy_fields_off || self.cx.scopes[m].is_std {
             return;
         }
-        if self.f.tries.is_empty() && !self.outer.is_empty() {
+        if self.f.proxy_kept && self.f.catch_depth == 0 {
             return;
         }
+        if self.cx.is_generated_module(m) || !self.may_be_typed_proxy(t) {
+            return;
+        }
+        self.cx.fn_sites.proxy_fields = true;
         if write {
             self.proxy_trap_src(hir::Intrinsic::AnySet, span);
         }

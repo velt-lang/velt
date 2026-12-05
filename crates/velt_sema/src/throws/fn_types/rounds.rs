@@ -29,20 +29,32 @@ impl FnSites {
 
 impl FnTypeSeeds {
     /// The seeds of a check that starts over without `any_calls_throw`
-    /// (`Ctx::without_any_calls`).
-    pub(in crate::throws) fn without_any_calls() -> Self {
+    /// (`Ctx::without_any_calls`), keeping `proxy_fields_off`.
+    pub(in crate::throws) fn without_any_calls(proxy_fields_off: bool) -> Self {
         FnTypeSeeds {
             any_calls_off: true,
+            proxy_fields_off,
             ..Default::default()
         }
     }
 
     /// The seeds of a check that starts over finding the flag of calls through `any` after
     /// inference only (`any_calls::note`): what the checks so far found may rest on the types
-    /// committed with it while bodies were checked.
-    pub(in crate::throws) fn without_early() -> Self {
+    /// committed with it while bodies were checked. Keeps `proxy_fields_off`.
+    pub(in crate::throws) fn without_early(proxy_fields_off: bool) -> Self {
         FnTypeSeeds {
             no_early: true,
+            proxy_fields_off,
+            ..Default::default()
+        }
+    }
+
+    /// The seeds of a check that starts over with a typed proxy's field reads throwing nothing
+    /// (`Ctx::without_proxy_fields`), keeping `any_calls_off`.
+    pub(in crate::throws) fn without_proxy_fields(any_calls_off: bool) -> Self {
+        FnTypeSeeds {
+            proxy_fields_off: true,
+            any_calls_off,
             ..Default::default()
         }
     }

@@ -21,6 +21,15 @@ async function main() {
   const xs = [state, state];
   xs.sort((a, b) => a.priority - b.priority);
   console.log(xs.length);
+  let cleaned = 0;
+  xs.sort((a, b) => {
+    try {
+      return a.priority - b.priority;
+    } finally {
+      cleaned++;
+    }
+  });
+  console.log(cleaned > 0);
   failing = "name";
   const f = () => {
     try {
@@ -30,6 +39,12 @@ async function main() {
     }
   };
   console.log(f());
+  const g = () => state.name;
+  try {
+    console.log(g());
+  } catch (e) {
+    console.log("caught free", e instanceof SigxError);
+  }
 }
 
 main();

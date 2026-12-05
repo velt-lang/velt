@@ -271,6 +271,7 @@ impl FnCx<'_, '_> {
             std_callback.is_some() && ret.is_none() && ret_ty == Some(self.cx.ty.bool_);
         frame.trap_key = self.trap_key_of(e);
         frame.any_calls_kept = declared_err.is_some_and(|t| self.allows_no_any(t));
+        frame.proxy_kept = exp_throws.is_some() && throws.is_none();
         frame.tdz_kept = declared_err.is_some_and(|t| self.allows_no_reference_error(t));
         let saved = std::mem::replace(&mut self.f, frame);
         self.outer.push(saved);
