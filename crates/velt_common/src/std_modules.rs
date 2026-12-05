@@ -171,6 +171,7 @@ table! {
     lang_hooks_syntax => "lang/hooks/syntax",
     lang_hooks_transfer => "lang/hooks/transfer",
     lang_hooks_tuple_elements => "lang/hooks/tuple_elements",
+    lang_hooks_uncaught => "lang/hooks/uncaught",
     lang_hooks_unwind => "lang/hooks/unwind",
     lang_hooks_views => "lang/hooks/views",
     lang_hooks_weak => "lang/hooks/weak",

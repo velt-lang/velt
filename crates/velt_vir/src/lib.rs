@@ -128,8 +128,9 @@
 //! bounds (the `Oob` helper takes the suffix as a third argument), `panic(msg)`, and panics
 //! inside caller-tracking standard-library functions such as `unwrap()` (which report their
 //! call site; `lower/track_caller.rs`). `throw`, `?` in a throwing function and `JSON.parse`
-//! failures call `velt_rt_set_throw_loc(" at …")`, and an `Uncaught …` report appends
-//! `velt_rt_throw_loc()`. Plain `lower` emits none of this (no locations, empty suffixes).
+//! failures call std's `setThrownAt(" at …")` (std/lang/hooks/uncaught.velt), and an
+//! `Uncaught …` report appends `thrownAt()`. Plain `lower` emits none of this (no locations,
+//! empty suffixes).
 //!
 //! # JSON (`lower/json.rs`)
 //! `JSON.parse<T>` and `JSON.stringify` are Velt code source generators write per type

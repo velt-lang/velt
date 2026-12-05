@@ -1,0 +1,24 @@
+// A promise that never rejects (its error type is `never`) with a `.catch` callback that prints
+// the error and a number: the callback's variable is `never`, so the print after it is dead, and
+// asking std's number writer to print the dead position's placeholder was an internal compiler
+// error (#4476). The same with a `.then` and a call through `any` in the async function's `try`.
+// Plain TypeScript: Node prints the same.
+const nf: any = 5;
+let acc = 0;
+async function plain(n: number): Promise<number> {
+  return n + 1;
+}
+async function viaAny(n: number): Promise<number> {
+  let k = 0;
+  try { acc = 5; nf(); }
+  catch (e) { k = 20; }
+  return k + n;
+}
+async function main(): Promise<void> {
+  await plain(1).then((v) => console.log("r", v, acc)).catch((e) => console.log("u", (e as Error).message, acc));
+  await plain(2).catch((e) => console.log(e, acc, true));
+  await plain(3).catch((e) => console.log(`${e} ${acc}`));
+  await viaAny(0).then((v) => console.log("r", v, acc)).catch((e) => console.log("u", (e as Error).message, acc));
+  console.log("end", acc);
+}
+main();

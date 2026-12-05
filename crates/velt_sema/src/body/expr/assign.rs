@@ -719,11 +719,11 @@ impl FnCx<'_, '_> {
             return self.with_temps(stmts, ca);
         }
         if !self.cx.ty.is_numeric(lty) {
-            if !self.cx.ty.is_bottom(lty) {
-                let tn = self.cx.display(lty);
-                self.cx
-                    .err(format!("cannot apply `{opname}` to type `{tn}`"), span);
-            }
+            let Some(tn) = (!self.cx.ty.is_bottom(lty)).then(|| self.cx.display(lty)) else {
+                return self.bottom_place(&place, span);
+            };
+            self.cx
+                .err(format!("cannot apply `{opname}` to type `{tn}`"), span);
             return self.error_expr(span);
         }
         let one = if self.cx.ty.is_float(lty) {
