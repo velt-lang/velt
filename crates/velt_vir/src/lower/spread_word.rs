@@ -66,7 +66,10 @@ impl FnLower<'_, '_> {
                 } => {
                     let pairs: Vec<[u32; 2]> =
                         pairs.iter().copied().filter(|p| p[0] < n).collect();
-                    let var = self.source_local(local, path);
+                    let var = match self.source_local(local, path) {
+                        Some(e) if self.same_fields(e.ty, def) => Some(e),
+                        _ => None,
+                    };
                     let base = var.as_ref().or_else(|| {
                         (pairs.iter())
                             .find_map(|p| self.source_read(fields.get(p[0] as usize)?, p[1]))
@@ -142,6 +145,21 @@ impl FnLower<'_, '_> {
             Ty::U64,
             Rvalue::Binary(BinOp::BitOr, o, cint(n.into(), Ty::U64)),
         )
+    }
+
+    /// Is `t` source type `d`, or its read-only twin (the same field names)?
+    fn same_fields(&mut self, t: TyId, d: DefId) -> bool {
+        let t = self.sub(t);
+        let TyKind::Adt(sd, _) = self.cx.kind(t) else {
+            return false;
+        };
+        let hir::Def::Adt(a) = self.cx.hir.def(d) else {
+            return false;
+        };
+        let fields = &self.cx.adt_def(sd).fields;
+        sd == d
+            || (fields.len() == a.fields.len()
+                && (a.fields.iter()).all(|f| fields.iter().any(|g| g.name == f.name)))
     }
 
     /// `pairs` (index in the result, index in a source of type `d`) for the source's type at
