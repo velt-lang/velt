@@ -17,8 +17,12 @@ impl FnCx<'_, '_> {
         self.cx.seed_promise_site(found.ty, expected);
         // A function value whose errors take a `ReferenceError` of a `const` read before its
         // declaration: checked again with those reads stopping the program instead
-        // (`throws::tdz_stops`), which drops this report when that was the cause.
-        if self.cx.holds_fn(found.ty) {
+        // (`throws::tdz_stops`), which drops this report when that was the cause. Not when the
+        // value's errors were added to the site it is stored into (`fn_throws_differ`): the next
+        // check takes them there, and a `catch` around a call through the site takes the
+        // `ReferenceError`, as in JavaScript.
+        let seeded = self.cx.fn_sites.fn_value_seeded == Some(found.ty);
+        if self.cx.holds_fn(found.ty) && !seeded {
             let decls = match self.tdz_thrown.is_empty() {
                 false => self.tdz_thrown.clone(),
                 true => self.cx.fn_sites.tdz_thrown.clone(),
