@@ -16,11 +16,6 @@ pub(super) enum Rt {
     StrCmp,
     TlaAt,
     Exit,
-    /// An uncaught error is reported next: only the first thread to report goes on.
-    UncaughtReport,
-    /// Source location bookkeeping for uncaught-error reports (`lower_with` only).
-    SetThrowLoc,
-    ThrowLoc,
     Alloc,
     Realloc,
     Free,
@@ -127,9 +122,6 @@ impl Rt {
             Rt::StrCmp => ("velt_rt_str_cmp", vec![Ptr, Ptr], I32, false),
             Rt::TlaAt => ("velt_rt_tla_at", vec![Ptr], Unit, false),
             Rt::Exit => ("velt_rt_exit", vec![I32], Unit, true),
-            Rt::UncaughtReport => ("velt_rt_uncaught_report", vec![], Unit, false),
-            Rt::SetThrowLoc => ("velt_rt_set_throw_loc", vec![Ptr], Unit, false),
-            Rt::ThrowLoc => ("velt_rt_throw_loc", vec![], Ptr, false),
             Rt::Alloc => ("velt_rt_alloc", vec![U64, U64], Ptr, false),
             Rt::Realloc => ("velt_rt_realloc", vec![Ptr, U64, U64, U64], Ptr, false),
             Rt::Free => ("velt_rt_free", vec![Ptr, U64, U64], Unit, false),

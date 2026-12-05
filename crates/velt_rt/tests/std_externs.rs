@@ -82,6 +82,8 @@ fn velt_class(ty: &str) -> String {
         // The address of a symbol record (rt_abi.md "Symbols").
         "symbol" => "ptr".to_string(),
         "" | "void" | "never" => "void".to_string(),
+        // A C pointer, null or not, is one scalar pointer.
+        t if t.starts_with("Ptr<") => "ptr".to_string(),
         _ => "agg".to_string(),
     }
 }
@@ -328,9 +330,11 @@ fn mismatches(defs: &BTreeMap<String, Vec<(Sig, PathBuf)>>, required: bool) -> V
 /// native build uses rt_sched.velt), std/process/tty_wasm.velt (`#tty`'s default variant: native
 /// builds ask the OS from std), std/host/rt.velt (`#host-rt`'s default variant: a native program
 /// has no JS host, std/host/rt_native.velt), std/lang/hooks/out_rt.velt (`#stdout-sys`' default
-/// variant: native builds write stdout and stderr from std, out_hooked.velt), and the JS host's
-/// executor files, std/lang/hooks/os_js.velt (`#sched-os`' JS host variant, which writes a debug
-/// view's line through the runtime's stderr, as out_rt.velt does) and
+/// variant: native builds write stdout and stderr from std, out_hooked.velt),
+/// std/lang/hooks/thrown_at_wasm.velt (`#thrown-at`'s: native builds keep the last throw's
+/// location in std, thrown_at_native.velt), and the JS host's executor files,
+/// std/lang/hooks/os_js.velt (`#sched-os`' JS host variant, which writes a debug view's line
+/// through the runtime's stderr, as out_rt.velt does) and
 /// std/lang/hooks/sched_host.velt (the turns the host drives, which flush the runtime's output
 /// before they hand back to the host) (#2196).
 const WASM_ONLY_BINDINGS: &[&str] = &[
@@ -340,6 +344,7 @@ const WASM_ONLY_BINDINGS: &[&str] = &[
     "std/lang/hooks/os_js.velt",
     "std/lang/hooks/sched_host.velt",
     "std/process/tty_wasm.velt",
+    "std/lang/hooks/thrown_at_wasm.velt",
 ];
 
 /// The externs std declares that only the executor in Velt serves, and no runtime defines (velt_rt's

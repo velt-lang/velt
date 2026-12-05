@@ -114,6 +114,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             uncaught_glue: false,
             record_fill: 0,
             pads: Default::default(),
+            never_clean: Default::default(),
+            never_clean_added: Vec::new(),
         };
         lw.mode = lw.cx.cur_mode;
         lw.own_captures = lw.cx.cur_own;

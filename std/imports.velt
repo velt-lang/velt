@@ -90,7 +90,11 @@ export const imports: Imports = {
   /** stdout and stderr's writer; `#stdout-os`: its OS calls, `#out-libc`: per C library. */
   "#stdout-sys": { native: "./lang/hooks/out_hooked.velt", default: "./lang/hooks/out_rt.velt" },
   "#stdout-os": { win32: "./lang/hooks/out_win32.velt", default: "./lang/hooks/out_posix.velt" },
-  "#out-libc": { darwin: "./lang/hooks/out_darwin.velt", linux: "./lang/hooks/out_linux.velt" },
+  "#out-libc": {
+    darwin: "./lang/hooks/out_darwin.velt",
+    linux: "./lang/hooks/out_linux.velt",
+    wasm: "./lang/hooks/out_none.velt",
+  },
   /**
    * The memory of the symbol records made at run time: `Symbol.for`'s one at a time
    * (std/lang/symbol/registry.velt) and `Symbol()`'s in 4 KiB chunks (record.velt). The C
@@ -431,6 +435,25 @@ export const imports: Imports = {
     win32: "./lang/hooks/pid_win32.velt",
     native: "./lang/hooks/pid_posix.velt",
     default: "./lang/hooks/pid_none.velt",
+  },
+  /**
+   * Where this thread's last error was thrown (std/lang/hooks/uncaught.velt): std's slot on native
+   * targets, velt_rt_wasm's on WebAssembly, whose executor reads it.
+   */
+  "#thrown-at": {
+    wasm: "./lang/hooks/thrown_at_wasm.velt",
+    default: "./lang/hooks/thrown_at_native.velt",
+  },
+  /**
+   * The wait of a thread that comes second to report an uncaught error (std/lang/hooks/
+   * uncaught.velt): `pause` on macOS and Linux, `Sleep(INFINITE)` on Windows, none on
+   * WebAssembly's one thread. Modules that import nothing: every program loads the variant.
+   */
+  "#uncaught-wait": {
+    darwin: "./lang/hooks/uncaught_posix.velt",
+    linux: "./lang/hooks/uncaught_posix.velt",
+    win32: "./lang/hooks/uncaught_win32.velt",
+    default: "./lang/hooks/uncaught_none.velt",
   },
   /**
    * velt/os's facts about the machine (`platform`, `availableParallelism`, `hostname`, `tmpdir`):

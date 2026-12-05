@@ -1,0 +1,32 @@
+// velt/lang/hooks (internal): a task's wakes across its polls, in the order it woke them
+// (sched_queue.velt `pushNext`, #4488). The first wake of a poll takes the run-next slot and the
+// others queue on the input behind it; a task whose wakes went to the input is marked `FEEDS`
+// (sched_task.velt), and until the input runs dry its later polls' wakes queue behind them too.
+// Without the mark, a task that settles promises another worker resolved, in several polls, woke
+// the first of a later poll's into the slot, ahead of an earlier poll's still queued.
+
+import { inline, noInline } from "velt/lang/intrinsics";
+import * as m from "./sched_mem";
+import * as t from "./sched_task";
+
+/** Task `cur` (0: none), running, sends a wake to the input: its later wakes follow it there. */
+@inline("always")
+export function feeds(cur: usize): void {
+  if (cur !== 0 && (m.ld32(cur + t.T_FLAGS) & t.FEEDS) === 0) {
+    m.or32(cur + t.T_FLAGS, t.FEEDS);
+  }
+}
+
+/**
+ * Does a wake by task `cur` (running on worker `e`, marked `BATCHED` or `FEEDS`) queue behind the
+ * input? Woken in a batch, always; else while the input holds tasks, which may be its earlier
+ * wakes. Once the input ran dry, its wakes take the slot again (the mark goes).
+ */
+@noInline
+export function behind(e: usize, cur: usize): bool {
+  if ((m.ld32(cur + t.T_FLAGS) & t.BATCHED) !== 0 || m.loadRelaxed(e + t.E_IHEAD) !== 0) {
+    return true;
+  }
+  m.and32(cur + t.T_FLAGS, ~t.FEEDS);
+  return false;
+}
