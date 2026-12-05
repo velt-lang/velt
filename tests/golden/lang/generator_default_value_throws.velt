@@ -1,0 +1,28 @@
+// A generator function with a default, read as a value, keeps the errors its body throws in
+// its result (issue #4449): iterating the generator in a `try` catches them, as a direct call
+// does. Node twin: generator_default_value_throws.mjs.
+class Oops extends Error {}
+
+function* boom(n: number, step: number = 1): Generator<number> {
+  for (let i = 0; i < n; i += step) {
+    if (i == 2) throw new Oops("at " + i);
+    yield i;
+  }
+}
+
+function main(): void {
+  const b = boom;
+  try {
+    for (const v of b(5)) console.log(v);
+  } catch (e) {
+    console.log("caught " + (e instanceof Oops) + " " + (e as Error).message);
+  }
+  const f: (n: number, step?: number) => Generator<number> = boom;
+  try {
+    for (const v of f(5, undefined)) console.log(v);
+  } catch (e) {
+    console.log("caught typed " + (e as Error).message);
+  }
+}
+
+main();

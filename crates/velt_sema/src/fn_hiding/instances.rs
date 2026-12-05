@@ -1,0 +1,119 @@
+//! The concrete types a hide or a boxed function in a generic body stands for (`super::check`).
+//!
+//! A generic body is checked once, so a function hidden into a type mentioning its type
+//! parameters (`source as () => T` in `watch<T>`) is hidden into each instantiation of that
+//! type the program makes, and a function of such a type converted to a dynamic one is one of
+//! each. They are found as `record_keys::check_instantiations` finds key types:
+//! each function's open hide types are carried to the functions that call it, the closures and
+//! methods that run it, substituted with the type arguments of each call, until they mention no
+//! type parameter.
+
+use rustc_hash::{FxHashMap, FxHashSet};
+
+use crate::ctx::Ctx;
+use crate::dispatch::{Dispatch, Rounds};
+use crate::hir::{Def, DefId, TyId, TyKind};
+
+/// Instantiations visited before giving up: every hide then stands for any of its arity.
+const WORK_LIMIT: u64 = 1_000_000;
+
+/// Open types one item may be carried as before it is given up on (`of`).
+const OPEN_LIMIT: usize = 64;
+
+/// Per item (a type and the body it is made in, `Ctx::checking`), the concrete types its
+/// instantiations make of it, or `None` when they can't all be followed (it then matches as its
+/// type with its parameters standing for any type). Only those of types mentioning a type
+/// parameter are computed.
+pub(super) fn of(cx: &mut Ctx, items: &[(TyId, Option<DefId>)]) -> Vec<Option<Vec<TyId>>> {
+    let mut out: Vec<Option<Vec<TyId>>> = vec![Some(vec![]); items.len()];
+    let mut uses = crate::inst_sites::collect(cx, false);
+    let mut dispatch = Dispatch::default();
+    for (_, u) in &mut uses {
+        for (t, span) in u.types.clone() {
+            for (m, args) in dispatch.targets(cx, t) {
+                u.dyn_calls.push((m, args, span));
+            }
+        }
+    }
+    let units: FxHashSet<DefId> = uses.iter().map(|(d, _)| *d).collect();
+    let mut needs: FxHashMap<DefId, Vec<(TyId, usize)>> = FxHashMap::default();
+    for (k, &(ty, within)) in items.iter().enumerate() {
+        match within {
+            Some(g) if has_param(cx, ty) && units.contains(&g) => {
+                needs.entry(g).or_default().push((ty, k));
+            }
+            _ => out[k] = None,
+        }
+    }
+    let reads = (uses.iter().enumerate()).flat_map(|(i, (_, u))| u.reads().map(move |d| (i, d)));
+    let mut rounds = Rounds::new(uses.len(), reads);
+    // A method call through a type parameter (`inst_sites::ParamCall`) runs a method only known
+    // per instantiation: an item reaching a method may be made so at types not followed.
+    let param_calls = uses.iter().any(|(_, u)| !u.param_calls.is_empty());
+    let is_method = |cx: &Ctx, d: DefId| matches!(cx.defs.get(d.0 as usize), Some(Some(Def::Fn(f))) if f.self_ty.is_some());
+    let mut open = vec![0usize; items.len()];
+    for (g, ns) in &needs {
+        for &(_, k) in ns {
+            open[k] += 1;
+            if param_calls && is_method(cx, *g) {
+                out[k] = None;
+            }
+        }
+    }
+    let mut work = 0u64;
+    while let Some(i) = rounds.pop() {
+        let (f, u) = &uses[i];
+        let calls = (u.calls.iter().chain(&u.dyn_calls)).map(|(d, a, _)| (*d, a.clone()));
+        let sites: Vec<(DefId, Vec<TyId>)> = calls
+            .chain(u.closures.iter().map(|c| (*c, vec![])))
+            .collect();
+        let mut grew = false;
+        for (d, args) in sites {
+            let Some(ns) = needs.get(&d).cloned() else {
+                continue;
+            };
+            for (t, k) in ns {
+                // Given up on (`None`): its type stands for any of its arity anyway.
+                let Some(v) = &mut out[k] else {
+                    continue;
+                };
+                work += 1;
+                let s = cx.subst(t, &args);
+                if !has_param(cx, s) {
+                    if !v.contains(&s) {
+                        v.push(s);
+                    }
+                    continue;
+                }
+                let n = needs.entry(*f).or_default();
+                if n.contains(&(s, k)) {
+                    continue;
+                }
+                n.push((s, k));
+                grew = true;
+                open[k] += 1;
+                // Types the carrying makes ever larger (a body mentioning its own type
+                // wrapped, `{ value: T }`), or a method reached as above: given up on.
+                if open[k] > OPEN_LIMIT || (param_calls && is_method(cx, *f)) {
+                    out[k] = None;
+                }
+            }
+        }
+        if work > WORK_LIMIT {
+            return vec![None; items.len()];
+        }
+        if grew {
+            rounds.changed(*f);
+        }
+    }
+    out
+}
+
+/// Does `t` mention a type parameter? (A type computed from one, `Op`, with concrete arguments
+/// is concrete: `super::may_be_same` lets it stand for any type.)
+pub(super) fn has_param(cx: &Ctx, t: TyId) -> bool {
+    let mut found = false;
+    cx.ty
+        .visit(t, &mut |k| found |= matches!(k, TyKind::Param(_)));
+    found
+}

@@ -1,0 +1,41 @@
+// A tuple something else holds, where a tuple of other element types is expected: converting it
+// would copy it, and a write through one name would miss the other (#3055).
+const o: object = { k: 1 };
+const pair: [object, string] = [o, "k"];
+const pr: [Record<string, any>, string] = pair;
+pr[1] = "j";
+console.log(pair[1]);
+
+type Processor = (binding: [Record<string, any>, string]) => boolean;
+function run(p: Processor, t: [object, string]): boolean {
+  return p(t);
+}
+console.log(run((b) => b[0][b[1]] === 1, pair));
+
+class Holder {
+  pair: [object, string] = [o, "k"];
+  get(): [object, string] {
+    return this.pair;
+  }
+}
+const held: [Record<string, any>, string] = new Holder().get();
+console.log(held[1]);
+
+class Animal {}
+class Dog extends Animal {}
+const dogs: [Dog, number] = [new Dog(), 1];
+const animals: [Animal, number] = dogs;
+console.log(animals[1]);
+
+// A nullable local narrowed to its tuple, as in sigx's jsx-runtime.ts: the error names it.
+function narrowed(b: unknown, p: Processor): boolean {
+  let tuple: [object, string] | null = null;
+  if (Array.isArray(b)) {
+    tuple = b as [object, string];
+  }
+  if (tuple) {
+    return p(tuple);
+  }
+  return false;
+}
+console.log(narrowed([o, "k"], (b) => b[1] === "k"));

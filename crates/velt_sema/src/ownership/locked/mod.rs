@@ -25,6 +25,7 @@
 
 mod callbacks;
 mod candidates;
+mod dispatch;
 mod handles;
 mod kept;
 mod later;
@@ -32,6 +33,7 @@ mod moves;
 mod opaque;
 mod promises;
 mod read_only;
+mod read_parts;
 mod regions;
 mod stores;
 mod summary;
@@ -609,12 +611,12 @@ fn results(f: &FnDef) -> Vec<Expr> {
 }
 
 /// The results of a `read` callback `c` nested in another that hold a part of the value it
-/// reads (`stores::read_part`): JavaScript gives the outer callback that part itself.
+/// reads (`read_parts::read_part`): JavaScript gives the outer callback that part itself.
 fn read_results(cx: &mut Ctx, r: &regions::Regions, c: DefId, f: &FnDef) -> Vec<stores::Unfixable> {
     let mut out = vec![];
     for e in results(f) {
         let bits = r.mentions(cx, c, &e);
-        if stores::read_part(cx, r, c, &e, (regions::OUT, bits)) {
+        if read_parts::read_part(cx, r, c, &e, (regions::OUT, bits)) {
             let kind = stores::Cross::ReadPart { returned: true };
             out.push(stores::Unfixable { span: e.span, kind });
             continue;

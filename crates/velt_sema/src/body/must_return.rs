@@ -1,0 +1,81 @@
+//! "must return a value on every path" (`FnCx::check_returns`): a function whose result is
+//! written or inferred and whose end is reachable returns `undefined` there, or is an error.
+
+use velt_common::{Diagnostic, Span};
+use velt_syntax::ast;
+
+use super::{FnCx, Want};
+use crate::hir;
+
+impl FnCx<'_, '_> {
+    /// "must return a value on every path" for non-void functions. A function whose result may
+    /// be `undefined` returns it at the end, as in TypeScript (issue #930). `written`: the
+    /// function writes its result type; only then are its paths ended as TypeScript's TS2366
+    /// sees them (an inferred result is checked against Velt's own reachability, #4382).
+    pub fn check_returns(
+        &mut self,
+        name: &str,
+        ret: hir::TyId,
+        span: Span,
+        block: &mut hir::Block,
+        from_context: bool,
+        written: bool,
+    ) {
+        if self.never_end_reachable(name, ret, span, block) {
+            return;
+        }
+        let ends = if written {
+            crate::flow::block_ends_tsc(block, &self.cx.ty, &self.f.locals)
+        } else {
+            crate::flow::block_diverges(block, &self.cx.ty)
+        };
+        if ret != self.cx.ty.unit && !self.cx.ty.is_bottom(ret) && !ends {
+            if self
+                .cx
+                .ty
+                .nothing_of(ret)
+                .is_some_and(|n| n.has_undefined())
+            {
+                let end = Span::new(block.span.file, block.span.hi, block.span.hi);
+                let value = self.mk(hir::ExprKind::Lit(hir::Lit::Null), ret, end);
+                block.stmts.push(hir::Stmt {
+                    kind: hir::StmtKind::Return(Some(value)),
+                    span: end,
+                });
+                return;
+            }
+            // A function declared to return `any`, or an arrow typed by its context to return
+            // `any` or `unknown` (sigx's `WatchCallback` returns `any`), returns `undefined` at
+            // its end, as in TypeScript; a function declared `unknown` must return (TS2355).
+            let dynamic = match self.cx.dynamic(ret) {
+                Some(crate::any::Dynamic::Any) => true,
+                Some(crate::any::Dynamic::Unknown) => from_context,
+                _ => false,
+            };
+            if dynamic {
+                let end = Span::new(block.span.file, block.span.hi, block.span.hi);
+                let undefined = ast::Expr {
+                    id: ast::NodeId(u32::MAX),
+                    kind: ast::ExprKind::Lit(ast::Lit::Undefined),
+                    span: end,
+                };
+                let value = self.expr(&undefined, Some(ret), Want::Move);
+                let value = self.coerce(value, ret);
+                block.stmts.push(hir::Stmt {
+                    kind: hir::StmtKind::Return(Some(value)),
+                    span: end,
+                });
+                return;
+            }
+            let rty = self.cx.display(ret);
+            let short = name.rsplit("::").next().unwrap_or(name);
+            self.cx.error(
+                Diagnostic::error(
+                    format!("function `{short}` must return a value of type `{rty}` on every path"),
+                    span,
+                )
+                .with_note(format!("expected {rty}, found void")),
+            );
+        }
+    }
+}
