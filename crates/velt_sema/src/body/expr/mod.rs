@@ -57,6 +57,7 @@ mod coerce_generic;
 mod coerce_mismatch;
 mod coerce_vars;
 mod comparable_cast;
+mod concat_sub_value_of;
 mod console_format;
 mod constraints;
 mod construct;

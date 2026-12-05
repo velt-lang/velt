@@ -76,7 +76,7 @@ impl FnLower<'_, '_> {
     }
 
     /// Does the class `s` extend `d` (through any number of bases)?
-    pub(in crate::lower) fn extends(&self, s: DefId, d: DefId) -> bool {
+    fn extends(&self, s: DefId, d: DefId) -> bool {
         let mut cur = self.cx.adt_def(s).base;
         while let Some(b) = cur {
             match self.cx.kind(b) {

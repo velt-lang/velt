@@ -118,12 +118,15 @@ impl FnLower<'_, '_> {
         if !self.cx.has_subclasses(d) || !self.cx.has_header(d) || self.cx.proxiable(ty) {
             return false;
         }
-        (0..self.cx.hir.defs.len()).any(|i| {
-            let c = DefId(i as u32);
-            matches!(self.cx.hir.def(c), hir::Def::Adt(a)
-                if a.kind == AdtKind::Class && a.to_string.is_some())
-                && self.extends(c, d)
-        })
+        if self.cx.lay.to_string_bases.is_none() {
+            let bases = self.cx.to_string_bases();
+            self.cx.lay.to_string_bases = Some(bases);
+        }
+        self.cx
+            .lay
+            .to_string_bases
+            .as_ref()
+            .is_some_and(|b| b.contains(&d))
     }
 
     /// `String(x)` of the class object at `place` (of type `ty`, without a `toString()`) when a
@@ -163,5 +166,31 @@ impl FnLower<'_, '_> {
             ice("String(x) glue of a class without a toString()");
         }
         self.terminate(vir::Terminator::Return(super::unit()));
+    }
+}
+
+impl super::Cx<'_> {
+    /// The classes some class of the program extending them declares a `toString()` in, the
+    /// classes whose `String(x)` may dispatch to a subclass's (`SLOT_TO_STRING`).
+    fn to_string_bases(&self) -> rustc_hash::FxHashSet<DefId> {
+        let mut bases = rustc_hash::FxHashSet::default();
+        for def in &self.hir.defs {
+            let hir::Def::Adt(a) = def else { continue };
+            if a.kind != AdtKind::Class || a.to_string.is_none() {
+                continue;
+            }
+            let mut cur = a.base;
+            // Bounded like the other walks up a class's bases.
+            for _ in 0..64 {
+                let Some(TyKind::Adt(b, _)) = cur.map(|t| self.kind(t)) else {
+                    break;
+                };
+                if !bases.insert(b) {
+                    break;
+                }
+                cur = self.adt_def(b).base;
+            }
+        }
+        bases
     }
 }
