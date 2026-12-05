@@ -109,11 +109,6 @@ impl FnCx<'_, '_> {
         if depth > MAX_DEPTH {
             return None;
         }
-        // An `any` or `unknown` holds what the program put there: its copy is the copy of that
-        // value (glue/clone.rs `clone_dyn`), so nothing is known to be uncloneable here.
-        if self.cx.dynamic(t).is_some() {
-            return None;
-        }
         let parts: Vec<TyId> = match self.cx.ty.kind(t).clone() {
             TyKind::FnPtr { .. } | TyKind::Closure(_) => return Some((Uncloneable::Function, t)),
             TyKind::Promise(..) => return Some((Uncloneable::Promise, t)),

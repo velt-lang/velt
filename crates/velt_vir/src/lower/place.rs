@@ -417,8 +417,14 @@ impl FnLower<'_, '_> {
                     self.note_unset_use(base, super::unset_reads::UnsetUse::Member(member));
                 }
                 let bp = self.place_expr_with(base, pre);
+                let mark = self.view_writes_mark();
                 if !self.captured_root(base) {
                     self.target_barrier(&bp, bty);
+                    // A tuple view writes back only the element written: the others may be
+                    // stale in its mirror (written since through the original or another view).
+                    if self.cx.tuple_view(bty) {
+                        self.view_write_at(mark, bty, super::cint(i128::from(*index), Ty::U64));
+                    }
                 }
                 let fp = self.field_place(&bp, bty, *index);
                 // A read the place is formed through (a store's target isn't one).

@@ -700,8 +700,7 @@ impl FnLower<'_, '_> {
             }
             None if vals.is_empty() => (cint(0, Ty::Ptr), cint(0, Ty::U64)),
             None => {
-                let tup = self.cx.intern(TyKind::Tuple(vec![ty; vals.len()]));
-                let tvt = self.cx.ty(tup);
+                let tvt = self.cx.any_args_ty(vals.len());
                 let buf = Place::local(self.temp(tvt));
                 for (k, v) in vals.into_iter().enumerate() {
                     self.assign(proj(&buf, Proj::Field(k as u32)), Rvalue::Use(v));

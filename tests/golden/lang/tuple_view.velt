@@ -47,9 +47,13 @@ function main(): void {
     console.log(s.size);
     // printing shows the original
     console.log(view);
-    // a deep copy is a plain tuple of the same values
-    const copy = structuredClone(view);
+    // a deep copy of a view is a plain tuple of the same values (a type without `any`:
+    // `structuredClone` refuses one with it, which may hold a function)
+    const nums: [number, string] = [1, "a"];
+    const nv: [number | string, string] = nums;
+    const copy = structuredClone(nv);
     copy[1] = "other";
-    console.log(view[1], copy[1], copy[0].name);
+    copy[0] = "x";
+    console.log(nv[1], copy[1], copy[0], nums[0]);
   }
 }

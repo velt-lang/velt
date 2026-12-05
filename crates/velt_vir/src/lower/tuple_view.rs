@@ -113,6 +113,21 @@ impl Cx<'_> {
             .extend(self.facts.tuple_view_sources.iter().copied());
     }
 
+    /// The inline buffer of `n` `any` values that a dynamic call passes its arguments in: the
+    /// layout of the tuple type `[any; n]`, or a layout of its own when that type is a boxed
+    /// view type (`x as [any, any]` in the program), so field `k` is always argument `k`.
+    pub(super) fn any_args_ty(&mut self, n: usize) -> Ty {
+        let any = self.any_ty();
+        let tup = self.intern(TyKind::Tuple(vec![any; n]));
+        match self.ty(tup) {
+            Ty::Agg(a) if !self.boxed(tup) => Ty::Agg(a),
+            _ => {
+                let avt = self.ty(any);
+                Ty::Agg(self.new_agg(format!("[any; {n}] arguments"), &vec![avt; n]))
+            }
+        }
+    }
+
     /// The VIR fields before the elements of a value of the tuple type `t`: the view word.
     pub(super) fn tuple_view_base(&self, t: TyId) -> u32 {
         u32::from(self.tuple_view(t))

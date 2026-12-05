@@ -274,6 +274,12 @@ impl FnLower<'_, '_> {
             }
         }
         self.cx.note_dyn_identity(ty, cty);
+        // A tuple put into an `any` may be viewed later from wherever the `any` goes: in a
+        // program with tuple views its type is boxed, so the `any` holds the tuple itself and a
+        // view's writes reach it (tuple_view.rs; nothing changes in a program without one).
+        if matches!(self.cx.kind(cty), TyKind::Tuple(_)) && self.cx.is_any_impl(impl_index) {
+            self.cx.note_tuple_view_source(cty);
+        }
         // A type parameter (or a deferred `T[K]`) converted to `any` / `unknown` (issue #1241)
         // instantiated with a type sema would have unpacked (an option, a union, a literal type).
         let unpack = self.cx.is_any_impl(impl_index)

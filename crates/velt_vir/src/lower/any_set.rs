@@ -386,8 +386,12 @@ impl FnLower<'_, '_> {
         if self.is_proxy(ty) {
             return self.proxy_set_body(data, ProxyKey::Num(i), v, ty);
         }
+        // A tuple boxed in a program with tuple views: the `any` holds the tuple itself, so the
+        // write reaches it, as in Node. Elsewhere the `any` holds a copy: refused below.
         if let TyKind::Tuple(elems) = self.cx.kind(ty) {
-            return self.any_set_tuple_index(data, i, v, ty, &elems);
+            if !self.cx.boxing.tuple_views.is_empty() && self.cx.boxed(ty) {
+                return self.any_set_tuple_index(data, i, v, ty, &elems);
+            }
         }
         let TyKind::Array(elem) = self.cx.kind(ty) else {
             // A number key names no field of a fixed shape; other values come later.
