@@ -1,0 +1,63 @@
+// check: also with VELT_SCHED_LEAD=0
+// An accept loop on each worker, all on one listener (#4535): each connection wakes one loop, the
+// loops take turns, and a loop back for more while others wait hands the next connection on and
+// waits behind them. Connections opened one after another and a burst of them are all answered,
+// by more than one loop, and closing the listener ends every loop. (Which loops varies: one busy
+// or without a core at its turn is passed over. The turns themselves: std_unix/net/
+// fd_accept.test.velt.)
+import { connect, listen, TcpListener } from "velt/net";
+import { currentWorker, workerCount } from "velt/task";
+
+const seen: i64[] = [];
+
+async function acceptLoop(server: TcpListener): Promise<void> {
+  while (true) {
+    try {
+      const conn = await server.accept();
+      seen.push(currentWorker());
+      await conn.write("y");
+      conn.close();
+    } catch (e) {
+      return;
+    }
+  }
+}
+
+async function one(port: number): Promise<bool> {
+  const c = await connect(`127.0.0.1:${port}`);
+  const reply = await c.readString();
+  c.close();
+  return reply == "y";
+}
+
+async function main() {
+  const server = await listen("127.0.0.1:0");
+  const n: i64 = workerCount();
+  const loops: Promise<void>[] = [];
+  for (let w: i64 = 0; w < n; w++) {
+    loops.push(spawn(acceptLoop(server), { worker: w }));
+  }
+  let answered = 0;
+  for (let i: i64 = 0; i < 2 * n; i++) {
+    if (await one(server.port)) {
+      answered++;
+    }
+  }
+  const burst: Promise<bool>[] = [];
+  for (let i: i64 = 0; i < 2 * n; i++) {
+    burst.push(spawn(one(server.port)));
+  }
+  for (const b of burst) {
+    if (await b) {
+      answered++;
+    }
+  }
+  console.log(`every connection answered: ${answered == ((4 * n) as number)}`);
+  const hit = new Set<i64>(seen);
+  console.log(`more than one loop took them: ${n == 1 || hit.size > 1}`);
+  server.close();
+  for (const l of loops) {
+    await l;
+  }
+  console.log(`every loop ended: ${seen.length == ((4 * n) as number)}`);
+}

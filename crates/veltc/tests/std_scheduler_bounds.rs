@@ -149,8 +149,8 @@ fn a_latch_with_many_waiters_frees_its_waker_buffer_by_size() {
 /// Mac). The fix has two halves. A parked worker counts itself awake as soon as its reactor's
 /// wait returns, before it delivers events or fires timers (sched_io.velt `park`): that covers a
 /// delivery and a worker's own sleep. A wait leaves the count of linked waits only after its wake,
-/// and the scan reads that count before the queues (sched_io_wait.velt `wakeAll`, `expire`,
-/// sched_end.velt `busy`): that covers a delivery too, and the waits a worker expires on its way
+/// and the scan reads that count before the queues (sched_io_wake.velt `wakeAll`,
+/// sched_io_wait.velt `expire`, sched_end.velt `busy`): that covers a delivery too, and the waits a worker expires on its way
 /// to park, with its park word up.
 ///
 /// Made deterministic with copies of std that pause: 200 ms before a delivery's wakes and 400 ms

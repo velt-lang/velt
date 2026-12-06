@@ -126,10 +126,11 @@ function waits(w: usize): bool {
  * Is a wait linked into a source? Each worker counts the waits its thread linked less those it
  * unlinked (a wait may leave on another worker than the one it joined on): the sum over the
  * workers. Read before the workers' queues: a wait woken leaves the count only after its task is
- * queued (sched_io_wait.velt `wakeAll`, `expire`), and a worker expiring waits before it parks
- * still has its park word up, so a count read after the queues could miss a wait whose task was
- * not queued yet when they were read (the program ended with `main` waiting on that task). The
- * count's stores are releases, its loads here acquire them (`m.load`). `e` is worker 0's block.
+ * queued (sched_io_wake.velt `wakeAll`, sched_io_wait.velt `expire`), and a worker expiring waits
+ * before it parks still has its park word up, so a count read after the queues could miss a wait
+ * whose task was not queued yet when they were read (the program ended with `main` waiting on
+ * that task). The count's stores are releases, its loads here acquire them (`m.load`). `e` is
+ * worker 0's block.
  */
 export function ioWaits(e: usize): bool {
   const ws = m.ld(e + t.E_WORKERS);

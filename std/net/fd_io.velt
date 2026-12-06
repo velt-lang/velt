@@ -19,6 +19,7 @@ import * as io from "velt/lang/hooks/sched_io";
 import * as m from "velt/lang/hooks/sched_mem";
 import * as tb from "velt/lang/hooks/sched_io_table";
 import * as t from "velt/lang/hooks/sched_task";
+import * as ww from "velt/lang/hooks/sched_io_wake";
 import * as wt from "velt/lang/hooks/sched_io_wait";
 import * as wr from "velt/lang/hooks/sched_io_write";
 import { aborted, closed, failed, ok, osError, value } from "velt/net/fd_socket";
@@ -407,7 +408,7 @@ export function abort(h: u64): void {
   unsafe {
     shutdown$net(m.ld(s + io.S_FD) as i32, 2);
   }
-  wt.wakeAll(s);
+  ww.wakeAll(s);
   tb.leave(s);
   peerGone(peer);
 }
@@ -424,7 +425,7 @@ export function close(h: u64): void {
   }
   const peer = pairPeer(s);
   tb.forget(h);
-  wt.wakeAll(s);
+  ww.wakeAll(s);
   wr.endSource(s, true);
   tb.leave(s);
   peerGone(peer);

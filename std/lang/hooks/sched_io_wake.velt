@@ -1,0 +1,159 @@
+// velt/lang/hooks (internal): waking the waiters of a source of the executor in Velt
+// (std/lang/hooks/sched.velt), all of them or one. One for a listener's new connection (#4535):
+// its accept loops take turns by their task's home worker; a loop back for more while others wait
+// hands the next connection on and waits behind them (`BEHIND`); a woken loop dropped before it
+// polls hands its wake on (`handOn`). The waiters are sched_io_wait.velt's.
+
+import * as io from "./sched_io";
+import * as m from "./sched_mem";
+import * as tb from "./sched_io_table";
+import * as t from "./sched_task";
+import * as wt from "./sched_io_wait";
+import * as wo from "./sched_wake_output";
+
+/**
+ * Wakes every waiter of source `s` (locked); each polls again and waits again when it must. The
+ * waits leave the count after their tasks are queued: the end's scan (sched_end.velt `busy`)
+ * reads the count first, so a count without them means their tasks are seen queued (or their
+ * workers' wakes counted), whichever thread delivers (a parked worker also counts itself awake
+ * before it delivers: sched_io.velt `park`; the stall monitor's thread turns a busy worker's
+ * reactor while the others are parked).
+ */
+export function wakeAll(s: usize): void {
+  let w = m.ld(s + io.S_WAITERS);
+  if (w === 0) {
+    return;
+  }
+  m.st(s + io.S_WAITERS, 0);
+  let n: isize = 0;
+  while (w !== 0) {
+    const next = m.ld(w + wt.W_NEXT);
+    if (m.ld(w + wt.W_IDLE) === 0) {
+      n++;
+    }
+    m.st(w + wt.W_LINKED, 0);
+    m.st(w + wt.W_PREV, 0);
+    m.st(w + wt.W_NEXT, 0);
+    if (m.ld32(w + wt.W_KIND) === io.K_READ) {
+      // A wait `BEHIND` the others is an ordinary one now.
+      m.st(w + wt.W_ARG, 0);
+    }
+    const k = m.ld(w + wt.W_WAKER);
+    if (k !== 0) {
+      m.st(w + wt.W_WAKER, 0);
+      if (m.ld32(w + wt.W_KIND) !== io.K_READ) {
+        // Room to write: output, which waits behind input (sched_task.velt `asOutput`).
+        wo.wakeOutput(k);
+      } else {
+        m.wakeOwned(k);
+      }
+    }
+    w = next;
+  }
+  wt.waiting(-n);
+}
+
+/**
+ * The index of the running task's home worker (0 off the workers): not this thread's, as the lead
+ * or an added thread runs tasks of others.
+ */
+export function homeIndex(): usize {
+  const here = t.here();
+  const k = here === 0 ? 0 : m.ld(here + t.E_CURRENT);
+  const home = k === 0 ? here : m.ld(k + t.T_HOME);
+  return home === 0 ? 0 : m.ld(home + t.E_INDEX);
+}
+
+/**
+ * The running task, woken last for source `s` (locked), found nothing (another waiter took what
+ * it was woken for, or the readiness was old): its worker's turn comes next again.
+ */
+export function turnBack(s: usize): void {
+  const me = homeIndex();
+  if (m.ld(s + io.S_TURN) === me) {
+    m.st(s + io.S_TURN, (me - 1) & 0xffff);
+  }
+}
+
+/**
+ * Wakes one waiter of source `s` (locked), if any, and leaves the others waiting: a listener's
+ * new connection, which one accept takes (sched_io.velt `ready`; with an accept loop on each
+ * worker, waking all woke every worker for each connection). The workers take turns: the waiter
+ * whose task's home is the worker next after the one woken last (`S_TURN`), and of those of one
+ * worker the one that waited longest. (Longest alone would not do: a loop that waits again after
+ * its connection is older than one that only started waiting, which then never gets a turn.)
+ * Dropped before it polls, it hands the wake on (`waitDrop`).
+ */
+export function wakeOne(s: usize): void {
+  wakeTurn(s, false);
+}
+
+/**
+ * `wakeOne` of the waits `BEHIND` the others only, if there are any: an accept that was woken
+ * took a connection, and a loop that handed the next one on to it waits behind, while the woken
+ * one may not come back for more (std/net/fd_accept.velt `accept`).
+ */
+export function wakeBehind(s: usize): void {
+  wakeTurn(s, true);
+}
+
+function wakeTurn(s: usize, behindOnly: bool): void {
+  let at = m.ld(s + io.S_WAITERS);
+  const last = m.ld(s + io.S_TURN);
+  let w: usize = 0;
+  let best: usize = 0;
+  // Newest first: `<=` leaves the oldest of a worker's.
+  while (at !== 0) {
+    // How far after the last worker woken (indices wrap at 2^16, more than any count of workers).
+    const d = (m.ld(at + wt.W_WORKER) - last - 1) & 0xffff;
+    const behind =
+      m.ld32(at + wt.W_KIND) === io.K_READ && m.ld(at + wt.W_ARG) === (BEHIND as usize);
+    if ((w === 0 || d <= best) && (behind || !behindOnly)) {
+      w = at;
+      best = d;
+    }
+    at = m.ld(at + wt.W_NEXT);
+  }
+  if (w === 0) {
+    return;
+  }
+  m.st(s + io.S_TURN, m.ld(w + wt.W_WORKER));
+  if (wt.detach(w)) {
+    wt.waiting(-1);
+  }
+  m.st(w + wt.W_PREV, 0);
+  m.st(w + wt.W_NEXT, 0);
+  m.st(w + wt.W_HANDED, 1);
+  const k = m.ld(w + wt.W_WAKER);
+  if (k !== 0) {
+    m.st(w + wt.W_WAKER, 0);
+    m.wakeOwned(k);
+  }
+}
+
+/**
+ * `arg` of a `K_READ` wait that goes behind the waiters there are: until a wake (`wakeOne`,
+ * `wakeAll`) ends it, its polls wait even while the source is readable (not when it failed or
+ * hung up). A listener's accept loop hands the next connection on so (std/net/fd_accept.velt
+ * `accept`).
+ */
+export const BEHIND: u64 = 1;
+
+/**
+ * Waiter `f`, dropped (unlinked): woken alone and never polled (`wakeOne`), it hands the wake to
+ * the next waiter while its source is still ready, so nobody sleeps on a connection nobody takes.
+ */
+export function handOn(f: usize): void {
+  const s = m.ld(f + wt.W_SRC);
+  if (s === 0) {
+    return;
+  }
+  tb.lock(s);
+  if (m.ld(f + wt.W_HANDED) !== 0) {
+    m.st(f + wt.W_HANDED, 0);
+    if (wt.satisfied(s, m.ld32(f + wt.W_KIND), m.ld(f + wt.W_ARG))) {
+      wakeOne(s);
+    }
+  }
+  tb.unlock(s);
+}

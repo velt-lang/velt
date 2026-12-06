@@ -1,8 +1,8 @@
 // velt/net (internal): opening sockets on the reactor of the executor in Velt (#2649 step 2,
-// std/net/tcp_sched.velt): `connect` (each address of the name in turn, non-blocking), `listen`,
-// `accept`, the bound port and the peer's address, and the results and errors they report as the
-// runtime's functions do (`IoResult`, `IoStatus`; codes of std/native/error.velt, messages as
-// Rust's "… (os error N)").
+// std/net/tcp_sched.velt): `connect` (each address of the name in turn, non-blocking), `listen`
+// (accepting: std/net/fd_accept.velt), the bound port and the peer's address, and the results
+// and errors they report as the runtime's functions do (`IoResult`, `IoStatus`; codes of
+// std/native/error.velt, messages as Rust's "… (os error N)").
 //
 // Names are resolved by std/net/fd_addr.velt (`resolve`: a numeric address on the worker, a name
 // on the executor's blocking pool).
@@ -28,7 +28,6 @@ import {
 } from "#net-calls";
 import * as r from "#reactor";
 import * as sys from "#net-sys";
-import * as bd from "velt/lang/hooks/sched_budget";
 import * as io from "velt/lang/hooks/sched_io";
 import * as m from "velt/lang/hooks/sched_mem";
 import * as tb from "velt/lang/hooks/sched_io_table";
@@ -282,49 +281,7 @@ export async function listenOn(addr: string): Promise<IoResult<u64>> {
     }
     return failed(st, 0);
   }
-  return adopt(fd, io.F_LISTENER, io.READ);
-}
-
-/**
- * The next connection of listener `l`: its stream's handle. Once the poll's budget is spent
- * (std/lang/hooks/sched_budget.velt) its wait yields, and the accept comes in the task's next turn.
- */
-export async function accept(l: u64): Promise<IoResult<u64>> {
-  while (true) {
-    const s = tb.enter(l);
-    if (s === 0) {
-      return failed(closed(), 0);
-    }
-    // A listener's only error: its reactor could not poll it (sched_io.velt `rearm`).
-    const se = m.ld32(s + io.S_ERR) as i32;
-    if (se !== 0) {
-      tb.leave(s);
-      return failed(osError(se), 0);
-    }
-    if (!bd.spend()) {
-      tb.leave(s);
-      // SAFETY: `waitFor` makes a heap future, given up to the promise.
-      await unsafe { promiseAt<void>(wt.waitFor(l, io.K_READ, 0, 0)) };
-      continue;
-    }
-    const fd = r.accept(m.ld(s + io.S_FD) as i32, 0, 0);
-    if (fd >= 0) {
-      tb.leave(s);
-      setOn(fd, IPPROTO_TCP, TCP_NODELAY);
-      return adopt(fd, 0, io.READ | io.WRITE);
-    }
-    const e = r.errno();
-    if (e === r.EAGAIN) {
-      io.notReady(s, io.READ);
-    }
-    tb.leave(s);
-    if (e === r.EAGAIN) {
-      // SAFETY: `waitFor` makes a heap future, given up to the promise.
-      await unsafe { promiseAt<void>(wt.waitFor(l, io.K_READ, 0, 0)) };
-    } else if (e !== r.EINTR && sys.codeOf(e) !== 8) {
-      return failed(osError(e), 0);
-    }
-  }
+  return adopt(fd, io.F_LISTENER | io.F_ACCEPTS, io.READ);
 }
 
 /** The port listener `l` is bound to (0 once closed). */
@@ -345,15 +302,6 @@ export function portOf(l: u64): u32 {
   const port = ((m.ld32(sa) >> 16) & 0xffff) as u32;
   m.release(sa, SA_SIZE + 8);
   return ((port & 0xff) << 8) | (port >> 8);
-}
-
-/** Closes listener `l` (nothing more to accept); again does nothing. */
-export function closeListener(l: u64): void {
-  const s = tb.enter(l);
-  if (s !== 0) {
-    discard(l, s);
-    tb.leave(s);
-  }
 }
 
 /** The peer's "ip:port" of stream `h` ("" once closed, and for a `streamPair` end). */

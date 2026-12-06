@@ -20,27 +20,27 @@ import * as bd from "./sched_budget";
 import * as io from "./sched_io";
 import * as m from "./sched_mem";
 import * as tb from "./sched_io_table";
+import * as ww from "./sched_io_wake";
 import * as sp from "./sched_spread";
 import * as t from "./sched_task";
-import * as wo from "./sched_wake_output";
 
 // A waiter: its source's handle, what it waits for, its place in the source's list, its waker,
 // the source it is linked into (0: none), its deadline (monotonic nanoseconds, 0: none), its
 // place in the timer list, whether it is there, whether its deadline passed.
 const W_SOURCE: usize = 16;
-const W_KIND: usize = 24;
-const W_ARG: usize = 32;
-const W_PREV: usize = 40;
-const W_NEXT: usize = 48;
-const W_WAKER: usize = 56;
-const W_LINKED: usize = 64;
+export const W_KIND: usize = 24;
+export const W_ARG: usize = 32;
+export const W_PREV: usize = 40;
+export const W_NEXT: usize = 48;
+export const W_WAKER: usize = 56;
+export const W_LINKED: usize = 64;
 const W_DEADLINE: usize = 72;
 const W_TNEXT: usize = 80;
 const W_TPREV: usize = 88;
 const W_TIMED: usize = 96;
 const W_EXPIRED: usize = 104;
 /** The source it was linked into last (0: never), whose lock guards its links and waker. */
-const W_SRC: usize = 112;
+export const W_SRC: usize = 112;
 /**
  * A heap future that ends the wait too once it completes (an abort signal's wait, `waitAlso`), 0:
  * none; the waiter owns it.
@@ -50,46 +50,15 @@ const W_ALSO: usize = 120;
  * 1: an idle wait (`waitIdle`), not counted with the linked waits, so it keeps the process alive no
  * more than an `unref()`'d Node socket does; 0: counted.
  */
-const W_IDLE: usize = 128;
-const W_SIZE: usize = 136;
-
+export const W_IDLE: usize = 128;
 /**
- * Wakes every waiter of source `s` (locked); each polls again and waits again when it must. The
- * waits leave the count after their tasks are queued: the end's scan (sched_end.velt `busy`)
- * reads the count first, so a count without them means their tasks are seen queued (or their
- * workers' wakes counted), whichever thread delivers (a parked worker also counts itself awake
- * before it delivers: sched_io.velt `park`; the stall monitor's thread turns a busy worker's
- * reactor while the others are parked).
+ * 1: woken alone (`wakeOne`) and not polled since (under its source's lock): dropped so, it hands
+ * the wake to the next waiter.
  */
-export function wakeAll(s: usize): void {
-  let w = m.ld(s + io.S_WAITERS);
-  if (w === 0) {
-    return;
-  }
-  m.st(s + io.S_WAITERS, 0);
-  let n: isize = 0;
-  while (w !== 0) {
-    const next = m.ld(w + W_NEXT);
-    if (m.ld(w + W_IDLE) === 0) {
-      n++;
-    }
-    m.st(w + W_LINKED, 0);
-    m.st(w + W_PREV, 0);
-    m.st(w + W_NEXT, 0);
-    const k = m.ld(w + W_WAKER);
-    if (k !== 0) {
-      m.st(w + W_WAKER, 0);
-      if (m.ld32(w + W_KIND) !== io.K_READ) {
-        // Room to write: output, which waits behind input (sched_task.velt `asOutput`).
-        wo.wakeOutput(k);
-      } else {
-        m.wakeOwned(k);
-      }
-    }
-    w = next;
-  }
-  waiting(-n);
-}
+export const W_HANDED: usize = 136;
+/** The index of the waiting task's home worker when linked (`wakeOne` goes round the workers). */
+export const W_WORKER: usize = 144;
+const W_SIZE: usize = 152;
 
 /**
  * A wait on the source of `handle` for `kind` with `arg`, until `deadline` (monotonic
@@ -118,6 +87,8 @@ export function waitFor(handle: u64, kind: u32, arg: u64, deadline: u64): usize 
   m.st(f + W_SRC, 0);
   m.st(f + W_ALSO, 0);
   m.st(f + W_IDLE, 0);
+  m.st(f + W_HANDED, 0);
+  m.st(f + W_WORKER, 0);
   return f;
 }
 
@@ -187,6 +158,14 @@ function dropAlso(f: usize): void {
 }
 
 /** Does `s` satisfy a wait for `kind` with `arg`? An error or abort ends every wait. */
+function broken(s: usize): bool {
+  return (
+    m.ld32(s + io.S_ERR) !== 0 ||
+    (m.ld32(s + io.S_FLAGS) & io.F_ABORTED) !== 0 ||
+    (m.ld32(s + io.S_READY) & (io.HUP | io.ERR)) !== 0
+  );
+}
+
 export function satisfied(s: usize, kind: u32, arg: usize): bool {
   if (m.ld32(s + io.S_ERR) !== 0 || (m.ld32(s + io.S_FLAGS) & io.F_ABORTED) !== 0) {
     return true;
@@ -213,10 +192,18 @@ export function waitPoll(f: usize, cx: usize): u32 {
     return 1;
   }
   const kind = m.ld32(f + W_KIND);
-  if (satisfied(s, kind, m.ld(f + W_ARG)) || expired(f)) {
+  const spent = kind === io.K_READ && bd.spent();
+  // Whatever a lone wake was for, this poll sees it, unless it puts the completion off (a spent
+  // budget: still handed until its next poll).
+  if (!spent) {
+    m.st(f + W_HANDED, 0);
+  }
+  // A wait behind the others (`BEHIND`), not woken yet: it waits though the source is readable.
+  const behind = kind === io.K_READ && m.ld(f + W_ARG) === (ww.BEHIND as usize);
+  if ((behind ? broken(s) : satisfied(s, kind, m.ld(f + W_ARG))) || expired(f)) {
     unlinkLocked(f);
     tb.leave(s);
-    if (kind === io.K_READ && bd.spent()) {
+    if (spent) {
       // Readable, but the poll's budget is spent (sched_budget.velt): the task runs again
       // behind what is queued, and this wait completes in its next poll.
       m.wakeByRef(m.ld(cx + 8));
@@ -226,6 +213,7 @@ export function waitPoll(f: usize, cx: usize): u32 {
     dropAlso(f);
     return 1;
   }
+  m.st(f + W_HANDED, 0);
   const w = m.ld(cx + 8);
   const old = m.ld(f + W_WAKER);
   if (old !== w) {
@@ -244,6 +232,7 @@ export function waitPoll(f: usize, cx: usize): u32 {
     m.st(s + io.S_WAITERS, f);
     m.st(f + W_LINKED, s);
     m.st(f + W_SRC, s);
+    m.st(f + W_WORKER, ww.homeIndex());
     if (m.ld(f + W_IDLE) === 0) {
       waiting(1);
     }
@@ -285,7 +274,7 @@ function unlinkLocked(f: usize): void {
  * `unlinkLocked` without the count: whether `f` was linked and counted (the caller counts it out;
  * an idle wait is not counted).
  */
-function detach(f: usize): bool {
+export function detach(f: usize): bool {
   const s = m.ld(f + W_LINKED);
   if (s === 0) {
     return false;
@@ -301,6 +290,10 @@ function detach(f: usize): bool {
     m.st(next + W_PREV, prev);
   }
   m.st(f + W_LINKED, 0);
+  if (m.ld32(f + W_KIND) === io.K_READ) {
+    // Woken: a wait `BEHIND` the others is an ordinary one now.
+    m.st(f + W_ARG, 0);
+  }
   return m.ld(f + W_IDLE) === 0;
 }
 
@@ -309,13 +302,14 @@ function detach(f: usize): bool {
  * writes. A release: the end's scan that reads the count also sees the tasks queued before.
  */
 @inline("always")
-function waiting(d: isize): void {
+export function waiting(d: isize): void {
   const b = io.io();
   m.storeRelease(b + io.IO_WAITING, ((m.ld(b + io.IO_WAITING) as isize) + d) as usize);
 }
 
 export function waitDrop(f: usize): void {
   unlink(f);
+  ww.handOn(f);
   untime(f);
   // Unlinked: nothing else reaches its waker now.
   const k = m.ld(f + W_WAKER);
