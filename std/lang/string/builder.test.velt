@@ -210,6 +210,44 @@ describe("pushes", () => {
     }
   });
 
+  it("keeps a surrogate pushed a byte at a time across the move out of an inline builder", () => {
+    // Its bytes land on either side of the move for some `k`: the move recounts the text before
+    // the byte, which ends in part of a character, so the byte itself must record it.
+    for (let k: i64 = 14; k < 40; k++) {
+      let b = newBuilder(0);
+      pushKnown(b, "x".repeat(k));
+      pushByte(b, 0xed);
+      pushByte(b, 0xa0);
+      pushByte(b, 0x80);
+      expect(strLen(b)).toBe((k + 1) as usize);
+      const w2 = strWord2(b);
+      if ((w2 & INLINE) != 0) {
+        expect((w2 & INLINE_LONE) != 0).toBe(true);
+      } else {
+        expect(loneField(strWord0(b) as usize) != 0).toBe(true);
+      }
+      const s = finishBuilder(b);
+      expect(s.charCodeAt(k)).toBe(0xd800);
+    }
+  });
+
+  it("pushes a 4-byte character a byte at a time, its second unit with its second byte", () => {
+    // Inline, into a buffer with a hint after ASCII or after a header's text, and across the
+    // move out of an inline builder: a buffer with a header never looks ASCII again.
+    for (const head of ["ab", "é", "x".repeat(21), "x".repeat(22), "x".repeat(23)]) {
+      for (const hint of [0, 100] as u64[]) {
+        let b = newBuilder(hint);
+        pushKnown(b, head);
+        for (const x of bytesOf("😀")) {
+          pushByte(b, x);
+        }
+        pushByte(b, 0x21);
+        expect(strLen(b)).toBe(strLen(head) + 3);
+        expect(finishBuilder(b)).toBe(head + "😀!");
+      }
+    }
+  });
+
   it("pushes ASCII bytes in place inline, into a buffer with room, and past both", () => {
     // Inline up to 23 bytes, then a buffer that grows, each length and unit count right.
     let b = newBuilder(0);
