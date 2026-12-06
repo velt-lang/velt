@@ -1,9 +1,10 @@
-// velt/lang/hooks (internal): standard output and standard error on native targets (`#stdout-sys`'
-// native variant, std/imports.velt): std's writer (out_native.velt), reached through its prebuilt
-// entries by role (`hookCall`, velt_common `std_hooks/stdout_hooks.rs`). A build that links the
-// writer's prebuilt object calls the object and neither loads nor compiles the writer
-// (docs/internals/design/std-object.md "Prebuilt hook modules"); one that doesn't loads it as for
-// any hook, and its code is inlined here.
+// velt/lang/hooks (internal): standard output and standard error on native targets and WASI
+// (`#stdout-sys`' native and WASI variant, std/imports.velt): std's writer (out_native.velt),
+// reached through its prebuilt entries by role (`hookCall`, velt_common
+// `std_hooks/stdout_hooks.rs`). A build that links the writer's prebuilt object calls the object
+// and neither loads nor compiles the writer (docs/internals/design/std-object.md "Prebuilt hook
+// modules"); one that doesn't (every WASI build) loads it as for any hook, and its code is inlined
+// here.
 
 import { arrayDataAddress, hookCall, inline } from "velt/lang/intrinsics";
 

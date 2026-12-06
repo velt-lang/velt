@@ -1,8 +1,8 @@
-// velt/lang/hooks (internal): standard output and standard error on native targets: std's writer,
-// a prebuilt hook module (velt_common `std_hooks/stdout_hooks.rs`) that out_hooked.velt
-// (`#stdout-sys`' native variant) calls by role, whose state is in its private modules (this one,
-// stdout_buffer.velt, stdout_shared.velt, stdout_block.velt and `#stdout-os`'): a build that links its object neither
-// loads nor compiles it. stdout is buffered (stdout_buffer.velt: per thread, then shared, then the
+// velt/lang/hooks (internal): standard output and standard error on native targets and WASI:
+// std's writer, a prebuilt hook module (velt_common `std_hooks/stdout_hooks.rs`) that
+// out_hooked.velt (`#stdout-sys`' native and WASI variant) calls by role, whose state is in its
+// private modules (this one, stdout_buffer.velt, stdout_shared.velt, stdout_block.velt and
+// `#stdout-os`'): a build that links its object neither loads nor compiles it. stdout is buffered (stdout_buffer.velt: per thread, then shared, then the
 // OS); stderr is not: each write goes out at once, after everything stdout holds, so the two
 // interleave as the program wrote them.
 //

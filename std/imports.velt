@@ -77,9 +77,21 @@ export const imports: Imports = {
    * `SwitchToThread` and the performance counter.
    */
   "#sched-os": { win32: "./lang/hooks/os_win32.velt", default: "./lang/hooks/os_posix.velt" },
-  /** stdout and stderr's writer; `#stdout-os`: its OS calls, `#out-libc`: per C library. */
-  "#stdout-sys": { native: "./lang/hooks/out_hooked.velt", default: "./lang/hooks/out_rt.velt" },
-  "#stdout-os": { win32: "./lang/hooks/out_win32.velt", default: "./lang/hooks/out_posix.velt" },
+  /**
+   * stdout and stderr's writer: std's on native targets and WASI, a JS host's runtime's
+   * (out_rt.velt) until its executor is std's; `#stdout-os`: its OS calls, `#out-libc`: per C
+   * library.
+   */
+  "#stdout-sys": {
+    native: "./lang/hooks/out_hooked.velt",
+    wasi: "./lang/hooks/out_hooked.velt",
+    default: "./lang/hooks/out_rt.velt",
+  },
+  "#stdout-os": {
+    win32: "./lang/hooks/out_win32.velt",
+    wasi: "./lang/hooks/out_wasi.velt",
+    default: "./lang/hooks/out_posix.velt",
+  },
   "#out-libc": {
     darwin: "./lang/hooks/out_darwin.velt",
     linux: "./lang/hooks/out_linux.velt",

@@ -27,6 +27,9 @@ mod args;
 /// The environment and working directory under a JS host, `process.memoryUsage()` on both.
 #[path = "wasm_goldens/env.rs"]
 mod env;
+/// Standard output under WASI: std's writer.
+#[path = "wasm_goldens/stdout.rs"]
+mod stdout;
 /// The std goldens run on wasm32-wasip1.
 #[path = "wasm_goldens/wasi_std.rs"]
 mod wasi_std;
