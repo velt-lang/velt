@@ -489,8 +489,9 @@ impl FnLower<'_, '_> {
     }
 
     /// `strAppend(buf, "text")` in std code (std/lang/hooks/inspect.velt): the literal's bytes
-    /// appended as lowering appends its own constant text, without making a string of them first.
-    /// `None`: not such a call.
+    /// appended as lowering appends its own constant text, without making a string of them first;
+    /// `strAppend(buf, t)` of any other piece as lowering's own append of a string. `None`: not
+    /// such a call.
     fn strbuf_push_literal(
         &mut self,
         name: &str,
@@ -502,13 +503,28 @@ impl FnLower<'_, '_> {
         let [buf, s] = args else {
             return None;
         };
+        use velt_sema::hir::PassMode;
         let velt_sema::hir::ExprKind::Lit(velt_sema::hir::Lit::Str(text)) = &s.kind else {
-            return None;
+            // Any other piece: the hook's call, both strings by their address as lowering's own
+            // appends pass them (`push_str`), not the copy a call of a Velt function may make
+            // of a borrowed argument while it changes the builder.
+            let argv = self.lower_args(
+                args,
+                &[PassMode::Borrow, PassMode::Borrow],
+                super::call::Stabilize::No,
+                None,
+                0,
+            );
+            let [b, t] = <[Operand; 2]>::try_from(argv).ok()?;
+            if !self.dead() {
+                self.push_str(&b, t);
+            }
+            return Some(super::unit());
         };
         let text = text.clone();
         let argv = self.lower_args(
             std::slice::from_ref(buf),
-            &[velt_sema::hir::PassMode::Borrow],
+            &[PassMode::Borrow],
             super::call::Stabilize::No,
             None,
             0,

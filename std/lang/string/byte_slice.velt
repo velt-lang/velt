@@ -30,7 +30,9 @@ import {
   strWord2,
 } from "velt/lang/intrinsics";
 import type { Ptr } from "velt/ffi/ptr";
-import { pushText } from "velt/lang/string/builder_push";
+import { appendBytes } from "velt/lang/string/append";
+import { LONE_UNKNOWN } from "velt/lang/string/buffer_alloc";
+import { loneOf } from "velt/lang/string/text_parts";
 import { countUnits } from "velt/lang/string/unit_count";
 import {
   FIELD,
@@ -101,7 +103,7 @@ export function byteSlice(s: string, start: u64, end: u64, units: u64): string {
   if (n <= INLINE_MAX_WIDE || (n == INLINE_MAX && asciiPiece)) {
     return inlined(s, start, end, units, asciiPiece);
   }
-  return copied(s, start, n, asciiPiece);
+  return copied(s, start, n, units, asciiPiece);
 }
 
 /** Sixteen bytes of `s` from `at`, those at and past `end` 0. */
@@ -183,13 +185,14 @@ function sliced(s: string, start: u64, n: u64, u: u64, w2: u64, cap: u64, ascii:
 /**
  * A copy of the `n` bytes (too many to be inline) from byte `start` of `s`, in a buffer of
  * exactly its size. ASCII text: the runtime's copy of a borrowed view of the bytes, which needs no
- * count. Other text: the first text of an empty builder, which counts its units and lone
- * surrogates. Inlined into `byteSlice`, its one caller: LLVM's estimate left it out of line once
+ * count. Other text: the first text of an empty string, with its units (`units`, the caller's,
+ * or counted 16 bytes at a time) and lone surrogates (none when `s` has none, else counted).
+ * Inlined into `byteSlice`, its one caller: LLVM's estimate left it out of line once
  * `byteSlice`'s copies and drops called std's hooks (#2196 S4), which cost a debug build's
  * `slice` of a long string a call frame per piece.
  */
 @inline("always")
-function copied(s: string, start: u64, n: u64, ascii: bool): string {
+function copied(s: string, start: u64, n: u64, units: u64, ascii: bool): string {
   const at = strDataAddress(s) + (start as usize);
   if (ascii) {
     // SAFETY: the view of bytes `start..start + n` of `s` (ASCII, `n` units) lives only for the
@@ -197,9 +200,11 @@ function copied(s: string, start: u64, n: u64, ascii: bool): string {
     const view = unsafe { strBorrowedWords(at as u64, (n << 32) | n) };
     return velt_rt_str_own(view);
   }
+  const u = units != UNCOUNTED ? units : countUnits(s, start as usize, (start + n) as usize) as u64;
+  const lone = loneOf(s) == 0 ? 0 : LONE_UNKNOWN;
   let out = "";
   // Bytes `start..start + n` of `s`, which the caller borrows and nothing changes while the
   // append below reads them into `out`, a new string.
-  pushText(out, at as u64, n);
+  appendBytes(out, at, n as usize, u as usize, lone);
   return out;
 }

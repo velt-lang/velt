@@ -35,6 +35,11 @@ impl Interp<'_> {
                 };
                 self.buf_push(a[0], &s);
             }
+            // std's `appendBytes(s, at, n, units, lone)`: the `n` bytes at `at`.
+            "velt_test_append_bytes" => {
+                let s = self.read_bytes(a[1], a[2] as usize);
+                self.buf_push(a[0], &s);
+            }
             "velt_test_strbuf_push_u8s" => {
                 // The first `len` bytes of a `u8[]` (`{ ptr, len, cap }`): std's line breaking
                 // builds its text this way.

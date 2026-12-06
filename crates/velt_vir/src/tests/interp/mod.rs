@@ -518,7 +518,7 @@ impl Interp<'_> {
 /// appends of text that is not a string (std/lang/string/builder_push.velt), which grow a buffer
 /// by the real runtime's layout, not this heap model's.
 fn inspect_quote_hook(symbol: &str) -> Option<&'static str> {
-    static NAMES: std::sync::LazyLock<[(String, &str); 4]> = std::sync::LazyLock::new(|| {
+    static NAMES: std::sync::LazyLock<[(String, &str); 5]> = std::sync::LazyLock::new(|| {
         [
             (
                 velt_common::std_hook!(inspect_string),
@@ -535,6 +535,10 @@ fn inspect_quote_hook(symbol: &str) -> Option<&'static str> {
             (
                 "std/lang/string/builder_push::pushText",
                 "velt_hook_str_push_text",
+            ),
+            (
+                "std/lang/string/append::appendBytes",
+                "velt_test_append_bytes",
             ),
         ]
         .map(|(name, hook)| (crate::mangle::mangle(name), hook))
