@@ -111,7 +111,38 @@ export const S_FREE: usize = 128;
  */
 export const S_TASK: usize = 136;
 export const SHARED: usize = 1;
-export const S_SIZE: usize = 144;
+/**
+ * A listener's accepts in flight (std/net/fd_accept.velt `accept`: each runs its system call
+ * without the lock), and the count of events delivered to the source (`ready`), by which such an
+ * accept that found nothing tells whether an event came meanwhile.
+ */
+export const S_ACCEPTS: usize = 144;
+export const S_TICK: usize = 152;
+/**
+ * The slot's registrations so far (32 bits, kept when the source is freed): part of its events'
+ * tag (`tagOf`), so an event of a socket closed after a wait collected it is not delivered to the
+ * next socket registered in the slot (`deliverOne`).
+ */
+export const S_EPOCH: usize = 160;
+export const S_SIZE: usize = 168;
+
+/**
+ * Source `s`'s tag in its reactor: its slot + 1 in the low 32 bits (never 0, the reactor's own
+ * wake), its epoch in the high 32.
+ */
+@inline("always")
+export function tagOf(s: usize): usize {
+  return (m.ld(s + S_SLOT) + 1) | (m.ld(s + S_EPOCH) << 32);
+}
+
+/**
+ * The tag source `s` (taken, locked) registers with in a reactor next, a socket or a process of
+ * its own: its epoch moved on, so the events of the slot's earlier ones are not its.
+ */
+export function newTag(s: usize): usize {
+  m.st(s + S_EPOCH, (m.ld(s + S_EPOCH) + 1) & 0xffffffff);
+  return tagOf(s);
+}
 
 /** Readiness bits (the reactor's). */
 export const READ: u32 = 1;
@@ -261,16 +292,32 @@ function wait(b: usize, timeoutMs: i64, parkWord: usize, wakes: usize): void {
 function deliver(rb: usize, n: usize): bool {
   let woken = false;
   for (let i: usize = 0; i < n; i++) {
-    const s = r.source(rb, i);
-    if (s !== 0) {
-      tb.lock(s);
-      ready(s, r.bits(rb, i));
-      tb.unlock(s);
+    const tag = r.source(rb, i);
+    if (tag !== 0) {
+      deliverOne(tag, r.bits(rb, i));
     } else {
       woken = true;
     }
   }
   return woken;
+}
+
+/** Delivers an event of the source tagged `tag` (`tagOf`) for `bits`, unless it is stale. */
+export function deliverOne(tag: usize, bits: u32): void {
+  const s = tb.sourceAt((tag & 0xffffffff) - 1);
+  tb.lock(s);
+  // Not the event of a socket closed since the wait collected it, whose slot may hold a new
+  // socket now: another thread may close a socket of this reactor while this one delivers (the
+  // stall monitor's `turnFor`, while the stalled worker closes one of its sockets; a socket used
+  // from another worker). Freed slots are
+  // reused first, so the next socket often takes the same slot at once. A stale event would need
+  // the epoch to come round, 2^32 registrations of this one slot (each a socket opened,
+  // registered and closed: three system calls or more) between this reactor's wait and this
+  // line: hours of this thread stalled inside one delivery.
+  if (tagOf(s) === tag) {
+    ready(s, bits);
+  }
+  tb.unlock(s);
 }
 
 /**
@@ -297,6 +344,7 @@ export function turnFor(b: usize): void {
  */
 export function ready(s: usize, bits: u32): void {
   m.st32(s + S_READY, m.ld32(s + S_READY) | bits);
+  m.st(s + S_TICK, m.ld(s + S_TICK) + 1);
   if ((bits & (WRITE | ERR | HUP)) !== 0 && m.ld(s + S_LEN) !== 0) {
     due(s);
   }
@@ -359,7 +407,7 @@ export function register(fd: i32, flags: u32, ready: u32): usize {
   m.st32(s + S_FLAGS, flags);
   const b = io();
   m.st(s + S_IOB, b);
-  const e = r.add(m.ld(b + IO_REACTOR), fd, s);
+  const e = r.add(m.ld(b + IO_REACTOR), fd, newTag(s));
   if (e !== 0) {
     tb.bump(s);
     tb.unlock(s);
@@ -398,6 +446,8 @@ export function free(s: usize): void {
   m.st32(s + S_CARRY_LEN, 0);
   m.st(s + S_IOB, 0);
   m.st(s + S_TASK, 0);
+  m.st(s + S_ACCEPTS, 0);
+  m.st(s + S_TICK, 0);
   tb.give(s);
 }
 
@@ -420,7 +470,7 @@ export function notReady(s: usize, bit: u32): void {
  */
 @noInline
 function rearm(s: usize, bit: u32): void {
-  const e = r.rearm(m.ld(m.ld(s + S_IOB) + IO_REACTOR), m.ld(s + S_FD) as i32, s, bit);
+  const e = r.rearm(m.ld(m.ld(s + S_IOB) + IO_REACTOR), m.ld(s + S_FD) as i32, tagOf(s), bit);
   if (e !== 0 && m.ld32(s + S_ERR) === 0) {
     m.st32(s + S_ERR, e as u32);
   }
