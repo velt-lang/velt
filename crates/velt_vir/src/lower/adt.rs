@@ -42,6 +42,12 @@ impl FnLower<'_, '_> {
                 return self.build_agg(ty, vec![b]);
             }
         }
+        // A spread literal of a type whose objects each carry their own key order: its word,
+        // from its sources', read before the fields move them (spread_word.rs).
+        let plan = at
+            .and_then(|at| self.cx.spread_plan(at))
+            .filter(|_| self.cx.order_slot(ty).is_some());
+        let spread = plan.map(|p| self.spread_word(&p, fields, ty));
         // A `presence` field given `FieldAbsent` is `null` with its flag clear; any other value
         // sets the flag (the flags are stored after the fields, `Cx::presence_slot`).
         let mut ops = self.consume_each(fields);
@@ -59,7 +65,7 @@ impl FnLower<'_, '_> {
         }
         // The order this literal writes its keys in, when each object of its type has its own.
         let written = at.and_then(|at| self.cx.literal_order(at));
-        if let Some(w) = self.order_operand(ty, written.as_deref()) {
+        if let Some(w) = spread.or_else(|| self.order_operand(ty, written.as_deref())) {
             ops.push(w);
         }
         self.build_agg(ty, ops)

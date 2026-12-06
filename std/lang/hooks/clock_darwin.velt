@@ -58,7 +58,7 @@ export function monotonicNs(): u64 {
 /**
  * The monotonic clock in nanoseconds, read into `p` (16 bytes, 8-aligned, the caller's for this
  * call): no thread's buffer to find (the executor's worker block holds one: sched_clock_at.velt
- * `clockAt`).
+ * `clockBefore`).
  */
 export function monotonicNsAt(p: usize): u64 {
   return readAt(UPTIME_RAW, p) as u64;

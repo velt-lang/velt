@@ -184,7 +184,7 @@ function lazyRescue(g: usize, now: usize): void {
   k = before(k, tt.away(tt.taking(g), halfOfStack(g + t.E_PREST)));
   if (m.load(g + t.E_LAZY) === 0) {
     // The worker took the shared mode on meanwhile (`adopt`) and may have joined its stack before
-    // the newer half went back on it: those go to its inbox, which it reads in any mode. (It
+    // the rest went back on it: those go to its inbox, which it reads in any mode. (It
     // clears `E_LAZY` before it takes the stack, both ordered with the push back above.)
     let late = q.reverse(tt.takeAway(g, t.E_PREST));
     while (late !== 0) {
@@ -216,7 +216,7 @@ function lazyRescue(g: usize, now: usize): void {
 /**
  * `lazyRescue`'s hand-over of chain `k`, taken off lazy worker 0 `g`: each task goes to `helper`
  * when it may move (0: no helper); those that stay go back to `g`'s inbox at once, in order, ahead
- * of what woke meanwhile and of the newer half of the spawned stack sent back before
+ * of what woke meanwhile and of the spawns that went back on the stack and were sent back before
  * (sched_rescue_back.velt; `moving`: the turn's work token). None stays `g`'s mark of its last
  * spawn (sched_spawn_first.velt `movedAway`).
  */
@@ -238,10 +238,13 @@ export function handOverAll(g: usize, k: usize, helper: usize, moving: usize): v
 }
 
 /**
- * The older half (rounded up) of the stack at `head` (what a lazy worker 0's poll spawned), oldest
- * first; the newer half goes back on the stack, under what the poll pushed meanwhile.
+ * The tasks that may move of the older half (rounded up) of the stack at `head` (what a lazy
+ * worker 0's poll spawned), oldest first. The others go back on the stack in their order, under
+ * what the poll pushed meanwhile: a pinned spawn keeps its place ahead of the spawns after it, and
+ * the worker joins them to its queue in the order they were spawned (#4492). Sent back through
+ * the inbox, a pinned spawn ran after the poll's later spawns and after the task that yielded.
  */
-function halfOfStack(head: usize): usize {
+export function halfOfStack(head: usize): usize {
   const all = q.reverse(m.takeStack(head));
   let n: usize = 0;
   let k = all;
@@ -249,21 +252,56 @@ function halfOfStack(head: usize): usize {
     n++;
     k = m.ld(k + t.T_NEXT);
   }
-  if (n < 2) {
-    return all;
-  }
-  let last = all;
-  for (let i: usize = 1; i < (n + 1) / 2; i++) {
-    last = m.ld(last + t.T_NEXT);
-  }
-  k = m.ld(last + t.T_NEXT);
-  m.st(last + t.T_NEXT, 0);
+  let want = (n + 1) / 2;
+  // `taken` oldest first; `back` newest first, as the stack holds tasks.
+  let taken: usize = 0;
+  let takenLast: usize = 0;
+  let back: usize = 0;
+  k = all;
   while (k !== 0) {
     const next = m.ld(k + t.T_NEXT);
-    m.pushStack(head, k, t.T_NEXT);
+    if (want > 0 && t.movable(k)) {
+      m.st(k + t.T_NEXT, 0);
+      if (taken === 0) {
+        taken = k;
+      } else {
+        m.st(takenLast + t.T_NEXT, k);
+      }
+      takenLast = k;
+    } else {
+      m.st(k + t.T_NEXT, back);
+      back = k;
+    }
+    if (want > 0) {
+      want--;
+    }
     k = next;
   }
-  return all;
+  putBack(head, back);
+  return taken;
+}
+
+/**
+ * Puts chain `k` (newest first) back on the stack at `head` in one compare-and-swap, onto an empty
+ * stack: what the poll pushed since the take is newer, and goes on top of it in the same swap.
+ */
+export function putBack(head: usize, k: usize): void {
+  if (k === 0) {
+    return;
+  }
+  let top = k;
+  while (m.cas(head, 0, top) !== 0) {
+    const late = m.takeStack(head);
+    if (late === 0) {
+      continue;
+    }
+    let last = late;
+    while (m.ld(last + t.T_NEXT) !== 0) {
+      last = m.ld(last + t.T_NEXT);
+    }
+    m.st(last + t.T_NEXT, top);
+    top = late;
+  }
 }
 
 /** Chain `a` followed by chain `b` (both linked through `T_NEXT`). */

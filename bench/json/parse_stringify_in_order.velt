@@ -1,0 +1,31 @@
+// parse_stringify.velt with every object's keys in declaration order: `JSON.parse<Item[]>` of 100k
+// objects (about 8 MB), written back with `JSON.stringify`, 4 times. Each object takes the
+// straight writer; parse_stringify.velt's objects in another order go through the writer of
+// per-object key orders (#1593, #4503).
+interface Item {
+  id: number;
+  name: string;
+  score: number;
+  active: boolean;
+  tags: string[];
+}
+
+function doc(n: number): string {
+  const parts: string[] = [];
+  for (let i = 0; i < n; i++) {
+    const tail = `"score":${i % 1000}.5,"active":${i % 2 == 0},"tags":["t${i % 7}","x"]`;
+    parts.push(`{"id":${i},"name":"user ${i}",${tail}}`);
+  }
+  return `[${parts.join(",")}]`;
+}
+
+function main() {
+  const text = doc(100000);
+  let same = 0;
+  for (let round = 0; round < 4; round++) {
+    const items = JSON.parse<Item[]>(text);
+    const back = JSON.stringify(items);
+    same += back == text ? 1 : 0;
+  }
+  console.log(text.length, same);
+}
