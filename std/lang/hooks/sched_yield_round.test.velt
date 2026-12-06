@@ -17,6 +17,66 @@ const TASK: usize = 256;
 /** Bytes of a hand-made I/O block: past its due lists. */
 const IO_BLOCK: usize = 256;
 
+/**
+ * A lone yield on a worker whose first sleep is a minute away, armed, with what `set` puts
+ * there: the round is marked (and the countdown set to 1) only for what `set` adds. Without it
+ * the look would find nothing and the round is left unmarked (sched_park.velt `quietNow`), so
+ * each case below fails when the test of its condition is left out. Returns whether the round
+ * was marked; `quiet` is false where this program's Node timer order or handed promises decide
+ * every look on their own.
+ */
+function loneYield(set: (e: usize, iob: usize, b: usize) => void): bool {
+  const e = m.zeroed(t.E_SIZE);
+  const iob = m.zeroed(IO_BLOCK);
+  const tb = m.zeroed(sl.TM_SIZE);
+  const f = m.zeroed(TASK);
+  const a = m.zeroed(TASK);
+  const b = m.zeroed(TASK);
+  try {
+    m.st(e + t.E_IO, iob);
+    m.st(e + t.E_TIMERS, tb);
+    m.st(tb + sl.TM_FIRST, f);
+    m.st(f + sl.S_DEADLINE, (sl.clock() + 60000000000) as usize);
+    // Nothing added: the look would find nothing, no round.
+    m.st(e + t.E_TICK, 9);
+    m.st(e + t.E_YROUND, t.YROUND_ARMED);
+    yr.yielded(e, a);
+    if (quiet()) {
+      expect(m.ld(e + t.E_YROUND)).toBe(t.YROUND_ARMED);
+      expect(m.ld(e + t.E_TICK)).toBe(9);
+    }
+    set(e, iob, b);
+    yr.yielded(e, a);
+    const marked = m.ld(e + t.E_YROUND) === a;
+    if (marked) {
+      expect(m.ld(e + t.E_TICK)).toBe(1);
+      expect(m.ld(e + t.E_YTICK)).toBe(9);
+    }
+    return marked;
+  } finally {
+    m.st(e + t.E_TIMERS, 0);
+    m.st(e + t.E_INBOX, 0);
+    m.release(e, t.E_SIZE);
+    m.release(iob, IO_BLOCK);
+    m.release(tb, sl.TM_SIZE);
+    m.release(f, TASK);
+    m.release(a, TASK);
+    m.release(b, TASK);
+  }
+}
+
+/**
+ * Does a look find nothing with only a sleep a minute away set: no handed-over promise asks for
+ * each look, and Node's timer order (another test's) waits for nothing before then.
+ */
+function quiet(): bool {
+  if (stdUsed("handedRejections")) {
+    return false;
+  }
+  const order = ws.waitsFor();
+  return order !== 0 && order > sl.clock() + 30000000000;
+}
+
 describe("a round of yields (#4459)", () => {
   it("starts with the first task that yields while the worker is armed", () => {
     const e = m.zeroed(t.E_SIZE);
@@ -58,39 +118,19 @@ describe("a round of yields (#4459)", () => {
     }
   });
 
-  it("marks a lone yield's round when its look would find something", () => {
-    const e = m.zeroed(t.E_SIZE);
-    const iob = m.zeroed(IO_BLOCK);
-    const a = m.zeroed(TASK);
-    const b = m.zeroed(TASK);
-    try {
-      m.st(e + t.E_IO, iob);
-      m.st(e + t.E_TICK, 9);
-      // Nothing else queued, a write due: the look after this poll sends it.
-      m.st(iob + io.IO_DUE, 1);
-      m.st(e + t.E_YROUND, t.YROUND_ARMED);
-      yr.yielded(e, a);
-      expect(m.ld(e + t.E_YROUND)).toBe(a);
-      m.st(iob + io.IO_DUE, 0);
-      // A task woken from another thread waits in the inbox for the look.
-      m.st(e + t.E_TICK, 9);
-      m.st(e + t.E_YROUND, t.YROUND_ARMED);
-      m.st(e + t.E_INBOX, b);
-      yr.yielded(e, a);
-      expect(m.ld(e + t.E_YROUND)).toBe(a);
-      expect(m.ld(e + t.E_TICK)).toBe(1);
-      m.st(e + t.E_INBOX, 0);
-      // A task waiting to run again (`E_AGAIN`): not alone in the round, marked.
-      m.st(e + t.E_YROUND, t.YROUND_ARMED);
-      m.st(e + t.E_AGAIN, b);
-      yr.yielded(e, a);
-      expect(m.ld(e + t.E_YROUND)).toBe(a);
-    } finally {
-      m.release(e, t.E_SIZE);
-      m.release(iob, IO_BLOCK);
-      m.release(a, TASK);
-      m.release(b, TASK);
-    }
+  it("marks a lone yield's round when a task waits to run again (E_AGAIN)", () => {
+    // Not alone in the round: the look comes after the other task's poll.
+    expect(loneYield((e: usize, iob: usize, b: usize) => m.st(e + t.E_AGAIN, b))).toBe(true);
+  });
+
+  it("marks a lone yield's round when a task woken from another thread waits in the inbox", () => {
+    // The inbox waits for the look (sched_loop.velt `turnShared`).
+    expect(loneYield((e: usize, iob: usize, b: usize) => m.st(e + t.E_INBOX, b))).toBe(true);
+  });
+
+  it("marks a lone yield's round when a write is due", () => {
+    // The look after this poll sends it.
+    expect(loneYield((e: usize, iob: usize, b: usize) => m.st(iob + io.IO_DUE, 1))).toBe(true);
   });
 
   it("leaves a lone yield's round unmarked until its sleep's deadline (#4510)", () => {
