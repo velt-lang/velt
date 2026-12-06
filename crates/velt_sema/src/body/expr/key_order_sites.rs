@@ -20,10 +20,11 @@ pub(crate) enum PlanItem {
     Source(DefId, SourceAt, Vec<(String, u32)>),
 }
 
-/// Where a spread's source is, when it is a variable or a field of one (`h.p.q`): the
-/// variable (`hir::LocalId`, `key_order::NO_LOCAL` otherwise) and the fields read from it, each
-/// `(type, field index)`, so lowering reads the source's own order even when a later source
-/// of its type gives every key (`{ ...h.p, ...h.q }`).
+/// Where a spread's source is, when it is a place (`h.p.q`, `xs[i].k`): the variable
+/// (`hir::LocalId`, `key_order::NO_LOCAL` otherwise) and the steps from it, each
+/// `(type, field index)` or `(key_order::STEP_INDEX, index variable)`, so lowering reads the
+/// source's own order even when a later source of its type gives every key
+/// (`{ ...xs[0], ...xs[1] }`). Calls, awaits and module bindings are read into a variable first.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct SourceAt {
     pub local: u32,
@@ -54,6 +55,7 @@ impl FnCx<'_, '_> {
 
     /// Where the place `e` is ([`SourceAt`]).
     fn source_at(&self, e: &hir::Expr) -> SourceAt {
+        use crate::key_order::STEP_INDEX;
         let mut path = vec![];
         let mut e = e;
         loop {
@@ -69,6 +71,13 @@ impl FnCx<'_, '_> {
                     }
                     _ => break,
                 },
+                H::Index { base, index, .. } => match (&index.kind, self.cx.ty.kind(base.ty)) {
+                    (H::Local(i, _), TyKind::Array(_)) => {
+                        path.push([STEP_INDEX, i.0]);
+                        e = base;
+                    }
+                    _ => break,
+                },
                 _ => break,
             }
         }
@@ -77,6 +86,31 @@ impl FnCx<'_, '_> {
             local,
             path: vec![],
         }
+    }
+
+    /// The place `e` a spread reads its source from, each index not a variable evaluated once,
+    /// in order, into a temporary in `lets` (`{ ...xs[f()] }` calls `f` once, as JavaScript
+    /// does), so the source is a variable or constant and steps lowering can read again
+    /// ([`SourceAt`]).
+    pub(super) fn pin_indices(&mut self, e: hir::Expr, lets: &mut Vec<hir::Stmt>) -> hir::Expr {
+        let hir::Expr { kind, ty, span } = e;
+        let kind = match kind {
+            H::Field { base, index, mode } => H::Field {
+                base: Box::new(self.pin_indices(*base, lets)),
+                index,
+                mode,
+            },
+            H::Index { base, index, mode } => {
+                let base = Box::new(self.pin_indices(*base, lets));
+                let index = match index.kind {
+                    H::Local(..) => index,
+                    _ => Box::new(self.temp("<index>", *index, lets)),
+                };
+                H::Index { base, index, mode }
+            }
+            kind => kind,
+        };
+        hir::Expr { kind, ty, span }
     }
 
     /// The plan's parts a spread's `fields` (key, value, source) give: per source, its keys and

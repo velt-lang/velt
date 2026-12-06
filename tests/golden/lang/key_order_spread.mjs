@@ -20,6 +20,17 @@ function keys(o) {
   return Object.keys(o).join(",") + " " + JSON.stringify(o);
 }
 
+const G = { b: "g", a: 0 };
+
+let M = { b: "m", a: 8 };
+
+let calls = 0;
+
+function at(i) {
+  calls++;
+  return i;
+}
+
 function main() {
   const p1 = { a: 1, b: "x" };
   const p2 = { b: "y", a: 2 };
@@ -54,6 +65,26 @@ function main() {
   console.log("anon", anon, Object.keys(anon).join(","), JSON.stringify(anon));
   for (const k in { ...p2, c: true }) {
     console.log("in", k);
+  }
+  const arr = [p2, p1, p3];
+  const ws = [{ k: p2 }];
+  const i = 2;
+  show("element", { ...arr[0], c: true });
+  show("element at a variable", { ...arr[i] });
+  show("two elements", { ...arr[0], ...arr[2] });
+  show("field of an element", { ...ws[0].k });
+  show("element at an expression", { ...arr[i - 2] });
+  show("element at a call", { ...arr[at(0)], ...arr[at(1)] });
+  console.log("index calls", calls);
+  show("constant", { ...G, ...p1 });
+  show("module let", { ...M, ...p1 });
+  M = { a: 7, b: "n" };
+  show("module let again", { ...M, c: true });
+  const e = { ...arr[0] };
+  e.c = false;
+  show("element then a write", e);
+  for (const k in { ...arr[2] }) {
+    console.log("element in", k);
   }
   const q = { y: 1, x: 2 };
   const q2 = { ...q };

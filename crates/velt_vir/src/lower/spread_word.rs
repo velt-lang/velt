@@ -351,44 +351,65 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// The source at variable `local` (`key_order::NO_LOCAL` when it is none) and the fields
-    /// `path` reads from it, each `(type, field index)` as sema saw it and found here by name:
-    /// two sources of one type (`{ ...p1, ...p2 }`) are told apart by it, as the literal's
-    /// fields read only the last one's keys.
+    /// The source at variable `local` (`key_order::NO_LOCAL` when it is none) and the steps
+    /// `path` takes from it (sema's `SourceAt`): a
+    /// field as sema saw it, found here by name, or an array element at the index in a variable.
+    /// Two sources of one type (`{ ...p1, ...p2 }`, `{ ...xs[0], ...xs[1] }`) are told apart by
+    /// it, as the literal's fields read only the last one's keys.
     fn source_local(&mut self, local: u32, path: &[[u32; 2]]) -> Option<hir::Expr> {
-        let info = self.info.get(local as usize)?;
-        info.vir?;
-        let ty = info.ty;
-        let mut e = hir::Expr {
-            kind: H::Local(hir::LocalId(local), hir::UseMode::Borrow),
-            ty,
-            span: velt_common::Span::default(),
-        };
+        use velt_sema::key_order::STEP_INDEX;
+        let mut e = self.local_read(local)?;
         for &[d, j] in path {
-            let hir::Def::Adt(a) = self.cx.hir.def(DefId(d)) else {
-                return None;
-            };
-            let name = a.fields.get(j as usize)?.name.clone();
             let bt = self.sub(e.ty);
-            let TyKind::Adt(bd, _) = self.cx.kind(bt) else {
-                return None;
+            let (kind, ty) = match d {
+                STEP_INDEX => {
+                    let TyKind::Array(elem) = self.cx.kind(bt) else {
+                        return None;
+                    };
+                    let index = Box::new(self.local_read(j)?);
+                    let base = Box::new(e);
+                    let mode = hir::UseMode::Borrow;
+                    (H::Index { base, index, mode }, elem)
+                }
+                _ => {
+                    let hir::Def::Adt(a) = self.cx.hir.def(DefId(d)) else {
+                        return None;
+                    };
+                    let name = a.fields.get(j as usize)?.name.clone();
+                    let TyKind::Adt(bd, _) = self.cx.kind(bt) else {
+                        return None;
+                    };
+                    let fields = &self.cx.adt_def(bd).fields;
+                    let k = fields.iter().position(|f| f.name == *name)? as u32;
+                    let ty = self.cx.member_ty(bt, k);
+                    let mode = hir::UseMode::Borrow;
+                    let kind = H::Field {
+                        base: Box::new(e),
+                        index: k,
+                        mode,
+                    };
+                    (kind, ty)
+                }
             };
-            let fields = &self.cx.adt_def(bd).fields;
-            let k = fields.iter().position(|f| f.name == *name)? as u32;
-            let ty = self.cx.member_ty(bt, k);
-            let kind = H::Field {
-                base: Box::new(e),
-                index: k,
-                mode: hir::UseMode::Borrow,
-            };
-            e = hir::Expr {
-                kind,
-                ty,
-                span: velt_common::Span::default(),
-            };
+            e = self.synthetic(kind, ty);
         }
         let t = self.sub(e.ty);
         matches!(self.cx.kind(t), TyKind::Adt(..)).then_some(e)
+    }
+
+    /// A read of variable `local`, when it has storage.
+    fn local_read(&mut self, local: u32) -> Option<hir::Expr> {
+        let info = self.info.get(local as usize)?;
+        info.vir?;
+        let ty = info.ty;
+        let kind = H::Local(hir::LocalId(local), hir::UseMode::Borrow);
+        Some(self.synthetic(kind, ty))
+    }
+
+    /// An expression lowering makes, of type `ty`.
+    fn synthetic(&self, kind: H, ty: TyId) -> hir::Expr {
+        let span = velt_common::Span::default();
+        hir::Expr { kind, ty, span }
     }
 
     /// The field indices of `d` in the order its objects list their keys when they share one

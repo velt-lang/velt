@@ -326,7 +326,10 @@ impl FnCx<'_, '_> {
         let is_class = self.is_class_def(d);
         let (mut base, moves) = match &h.kind {
             H::Local(..) => (h, !is_class),
-            _ if is_place(&h) => (h, false),
+            // A module binding is read once, as JavaScript does (a `const` is evaluated at each
+            // read), and its fields borrowed from that.
+            H::Global(_) => (self.temp("<spread>", h, lets), false),
+            _ if is_place(&h) => (self.pin_indices(h, lets), false),
             _ => (self.temp("<spread>", h, lets), !is_class),
         };
         set_place_mode(&mut base, UseMode::Borrow);

@@ -2075,8 +2075,13 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   assignment of an optional field; for a spread literal (`{ ...a, k: v }`) its plan,
   `[u32::MAX - 2, part...]` (`key_order::SPREAD_PLAN`), the parts in the order the literal adds
   them: a field index of the result for a key written, or `u32::MAX - 3` (`PLAN_SOURCE`), the
-  source type, the source's `LocalId` (`u32::MAX` when the source is not a variable), a count
-  and that many `(index in the result, index in the source)` pairs for a source's keys.
+  source type, the variable the source is or is read from (its `LocalId`, `u32::MAX` when
+  none), the number of steps from it to the source and that many pairs (a field
+  `(type, field index)` or an array element `(u32::MAX, index variable)`), a count and that
+  many `(index in the result, index in the source)` pairs for a source's keys. Sema reads a
+  spread source that is a call, an `await` or a module binding into a temporary, and an index
+  of one that is not a variable into a temporary too, each once, so every source is such a
+  path.
   Lowering (velt_sema `key_order`) merges them into one order per type (a plan expanded with
   its sources' orders, a key added again keeping its first place), or decides that each object
   of the type carries its own (literals that disagree, an optional field assigned, a spread of
