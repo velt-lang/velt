@@ -457,3 +457,29 @@ console.log(arr[0], "x", "y");
 const tenBig = 10n;
 const bf = "%s %d %i";
 console.log(bf, tenBig, tenBig, tenBig);
+
+// numbers, strings, booleans, nullables and unions of them for every specifier, and left over
+function nothingNumber() {
+  return undefined;
+}
+
+function textOrNumber(s) {
+  return s ? "t\n'q'" : -0;
+}
+
+const noNum = nothingNumber();
+const noText = maybe(null);
+console.log(fmt("%s|%d|%i|%f|%j|%o|%O|%c|"), noNum, noNum, noNum, noNum, noNum, noNum, noNum, noNum);
+console.log(fmt("%s|%d|%i|%f|%j|%o|%O|%c|"), noText, noText, noText, noText, noText, noText, noText, noText);
+for (const s of [true, false]) {
+  const u = textOrNumber(s);
+  console.log(fmt("%s|%d|%i|%f|%j|%o|%O|%c|"), u, u, u, u, u, u, u, u);
+  console.log(fmt("%s:"), u, u, noNum, noText, 7, true, "end");
+}
+
+// integers
+const k = -5;
+const u = 200;
+console.log(fmt("%s|%d|%i|%f|%j|%o|%O|%c|"), k, k, k, k, k, k, k, k);
+console.log(fmt("%s|%d|%i|%f|%j|%o|%O|%c|"), u, u, u, u, u, u, u, u);
+console.log(fmt("%d:"), k, u);

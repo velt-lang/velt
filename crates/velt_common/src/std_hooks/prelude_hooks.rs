@@ -26,9 +26,12 @@ macro_rules! with_prelude_hooks {
             console_formats => prelude_console_format, "consoleFormats", sig((&string) -> bool);
             /// The line of such a format string and its arguments as `any`.
             console_format_line => prelude_console_format, "consoleFormatLine", sig((&string, &[any]) -> string);
-            /// The two for a first argument that may hold a string (`any`, `string | null`).
+            /// The line when the arguments are all numbers, strings, booleans, `null`, `undefined`.
+            console_format_scalars => prelude_console_format, "consoleFormatScalars", sig((&string, &[any]) -> string);
+            /// `consoleFormats` of a first argument that may hold a string (`any`, `string | null`),
+            /// and the string it holds when it does.
             console_formats_any => prelude_console_format, "consoleFormatsAny", sig((&any) -> bool);
-            console_format_line_any => prelude_console_format, "consoleFormatLineAny", sig((&any, &[any]) -> string);
+            console_format_string => prelude_console_format, "consoleFormatString", sig((&any) -> string);
             /// `%j` of a typed value: its `JSON.stringify`.
             json_text => prelude_json, "jsonText", sig(<A>(&A) -> string);
             /// `%j` of an `any`: `undefined` where `JSON.stringify` gives it.

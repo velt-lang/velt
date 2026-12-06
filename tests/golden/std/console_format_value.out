@@ -142,4 +142,13 @@ a=5
 b=5
 a=x y
 10n 10n 10n
+undefined|NaN|NaN|NaN|undefined|undefined|undefined||
+null|0|NaN|NaN|null|null|null||
+t
+'q'|NaN|NaN|NaN|"t\n'q'"|"t\n'q'"|"t\n'q'"||
+t
+'q': t
+'q' undefined null 7 true end
+-0|-0|0|0|0|-0|-0||
+-0: -0 undefined null 7 true end
 await=4

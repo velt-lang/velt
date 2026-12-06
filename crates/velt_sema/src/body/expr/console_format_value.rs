@@ -138,6 +138,28 @@ impl FnCx<'_, '_> {
         may
     }
 
+    /// Is a value of `t` a number, a string, a boolean, `null` or `undefined`, whatever it
+    /// holds (a nullable or a union of those)?
+    fn is_scalar(&mut self, t: TyId) -> bool {
+        let t = self.cx.widened(t);
+        match self.cx.ty.kind(t).clone() {
+            TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Str => true,
+            TyKind::Option(e, _) => self.is_scalar(e),
+            TyKind::Adt(d, args) => match self.cx.enum_info(d) {
+                Some(e) if e.is_union => {
+                    let members: Vec<TyId> =
+                        e.variants.iter().flat_map(|v| v.payload.clone()).collect();
+                    members.into_iter().all(|m| {
+                        let m = self.cx.subst(m, &args);
+                        self.is_scalar(m)
+                    })
+                }
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
     /// Argument `h` as it is held: the literal, or its temporary read.
     fn held_value(&mut self, h: &Held) -> hir::Expr {
         match h {
@@ -170,27 +192,37 @@ impl FnCx<'_, '_> {
                 hooks::console_formats_any(ty::Any::of(h)).emit(self, bool_, span)
             }
         };
-        // `consoleFormatLine(f, [args as any])`.
+        // `consoleFormatLine(f, [args as any])`; `consoleFormatScalars` when every argument is a
+        // number, a string, a boolean, `null` or `undefined`, which needs none of the code that
+        // inspects objects.
         let mut list = vec![];
+        let mut scalars = true;
         for h in held {
             let v = self.held_value(h);
+            scalars &= self.is_scalar(v.ty);
             let v = self.share_if_place(v);
             list.push(self.coerce(v, any));
         }
         let list_ty = self.cx.ty.array(any);
         let list = self.mk(H::ArrayLit(list), list_ty, span);
-        // std's conversions call the `toString()` and the other methods of the classes the
-        // arguments hold through `any`.
-        self.note_dyn_members();
+        if !scalars {
+            // std's conversions call the `toString()` and the other methods of the classes the
+            // arguments hold through `any`.
+            self.note_dyn_members();
+        }
         let h = self.printed_expr(f);
-        let list = ty::Array::<ty::Any>::of(list);
-        let line = match string {
-            true => hooks::console_format_line(ty::Str::of(h), list).emit(self, str_, span),
+        let h = match string {
+            true => h,
             false => {
                 let h = self.share_if_place(h);
                 let h = self.coerce(h, any);
-                hooks::console_format_line_any(ty::Any::of(h), list).emit(self, str_, span)
+                hooks::console_format_string(ty::Any::of(h)).emit(self, str_, span)
             }
+        };
+        let (text, list) = (ty::Str::of(h), ty::Array::<ty::Any>::of(list));
+        let line = match scalars {
+            true => hooks::console_format_scalars(text, list).emit(self, str_, span),
+            false => hooks::console_format_line(text, list).emit(self, str_, span),
         };
         let then = self.intrinsic(intr, vec![line], unit, span);
         // Else as without specifiers.

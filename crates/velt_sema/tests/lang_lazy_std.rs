@@ -858,6 +858,12 @@ fn line_breaking_is_checked_once_a_container_may_be_printed_at_the_top_level() {
         ("const a: any = [1, [2]];\n  console.log(String(a), `${a}`);", false),
         ("const h: \"AM\" | \"PM\" = \"AM\";\n  const n: number | null = 1;\n  console.log(`${h}${n}`, h, n);", false),
         ("console.log(new Date(0).toLocaleTimeString());", false),
+        // A format string known only as the program runs (#4542): std inspects what its
+        // arguments may hold, so only arguments that may hold an object need the layout.
+        ("const f = \"%d\";\n  console.log(f, 1, \"s\", true);", false),
+        ("const f = \"%s\";\n  const n: number | null = 1;\n  console.log(f, n);", false),
+        ("const f = \"%s\";\n  console.log(f, new P());", true),
+        ("const f: any = \"%s\";\n  console.log(f, [1]);", true),
     ] {
         let src = format!("{class}function main() {{\n  {body}\n}}\n");
         assert_eq!(checked(&ok_src(&src)), wanted, "{src}");
