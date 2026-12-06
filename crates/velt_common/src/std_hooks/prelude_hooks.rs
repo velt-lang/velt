@@ -32,6 +32,8 @@ macro_rules! with_prelude_hooks {
             console_format_scalars => lang_hooks_console_format_scalars, "consoleFormatScalars", sig((&string, &[any]) -> string);
             /// The line when the arguments are all of type `number`, an integer, `boolean`, `string`.
             console_format_typed => lang_hooks_console_format_typed, "consoleFormatTyped", sig((&string, &[u8], &[f64], &[string]) -> string);
+            /// `consoleFormatTyped` when no argument is a `string`: without a string's conversions.
+            console_format_numeric => lang_hooks_console_format_typed, "consoleFormatNumeric", sig((&string, &[u8], &[f64], &[string]) -> string);
             /// `consoleFormats` of a first argument that may hold a string (`any`, `string | null`),
             /// and the string it holds when it does.
             console_formats_any => lang_hooks_console_format_value, "consoleFormatsAny", sig((&any) -> bool);

@@ -284,7 +284,15 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> hir::Expr {
         let (str_, f64) = (self.cx.ty.str_, self.cx.ty.f64);
-        self.cx.hook_fn(&HOOKS[ix::console_format_typed], span);
+        // Without a string argument, std's line leaves a string's conversions out (they parse
+        // numbers), so a program checks them only for a line that may need them.
+        let texts = kinds.contains(&TYPED_STR);
+        let hook = if texts {
+            ix::console_format_typed
+        } else {
+            ix::console_format_numeric
+        };
+        self.cx.hook_fn(&HOOKS[hook], span);
         let (mut nums, mut strs) = (vec![], vec![]);
         for (h, &k) in held.iter().zip(kinds) {
             let v = self.held_value(h);
@@ -301,13 +309,16 @@ impl FnCx<'_, '_> {
             let at = self.cx.ty.array(t);
             self.mk(H::ArrayLit(xs), at, span)
         });
-        hooks::console_format_typed(
-            ty::Str::of(text),
-            ty::Array::<ty::U8>::of(codes),
+        let (text, codes) = (ty::Str::of(text), ty::Array::<ty::U8>::of(codes));
+        let (nums, strs) = (
             ty::Array::<ty::F64>::of(nums),
             ty::Array::<ty::Str>::of(strs),
-        )
-        .emit(self, str_, span)
+        );
+        if texts {
+            hooks::console_format_typed(text, codes, nums, strs).emit(self, str_, span)
+        } else {
+            hooks::console_format_numeric(text, codes, nums, strs).emit(self, str_, span)
+        }
     }
 
     /// The kind std's `consoleFormatTyped` takes a value of `t` as, when it takes one.

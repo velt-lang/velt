@@ -32,7 +32,40 @@ const BOOL: u8 = 2;
  * `strs` (any other).
  */
 export function consoleFormatTyped(f: string, kinds: u8[], nums: f64[], strs: string[]): string {
-  // Where each argument's value is: its index in `nums` or in `strs`.
+  const slots = slotsOf(kinds);
+  let b = "";
+  velt_rt_strbuf_new(64, b);
+  const plan = formatPlan(f, kinds.length as u64);
+  for (let p = 0; p + 2 < plan.length; p += 3) {
+    if (!typedStep(b, f, plan, p, kinds, nums, strs, slots)) {
+      const s = strs[slots[plan[p + 1] as i64]];
+      textArg(b, plan[p] as u8, s);
+    }
+  }
+  let out = "";
+  velt_rt_strbuf_finish(b, out);
+  return out;
+}
+
+/**
+ * `consoleFormatTyped` of arguments none of which is a string: without the conversions of a
+ * string (`%d %i %f` parse it, `%j` quotes it), which a program without such a line never checks.
+ */
+export function consoleFormatNumeric(f: string, kinds: u8[], nums: f64[], strs: string[]): string {
+  const slots = slotsOf(kinds);
+  let b = "";
+  velt_rt_strbuf_new(64, b);
+  const plan = formatPlan(f, kinds.length as u64);
+  for (let p = 0; p + 2 < plan.length; p += 3) {
+    typedStep(b, f, plan, p, kinds, nums, strs, slots);
+  }
+  let out = "";
+  velt_rt_strbuf_finish(b, out);
+  return out;
+}
+
+/** Where each argument's value is: its index in `nums` (a `NUM`) or in `strs`. */
+function slotsOf(kinds: u8[]): i64[] {
   const slots: i64[] = [];
   let ns: i64 = 0;
   let ss: i64 = 0;
@@ -45,40 +78,45 @@ export function consoleFormatTyped(f: string, kinds: u8[], nums: f64[], strs: st
       ss += 1;
     }
   }
-  let b = "";
-  velt_rt_strbuf_new(64, b);
-  const plan = formatPlan(f, kinds.length as u64);
-  for (let p = 0; p + 2 < plan.length; p += 3) {
-    const step = plan[p];
-    const from = plan[p + 1];
-    const to = plan[p + 2];
-    if (step == TEXT) {
-      pushPiece(b, f, from, to);
-      continue;
-    }
-    const k = from as i64;
-    const kind = kinds[k];
-    const n = kind == NUM ? nums[slots[k]] : 0;
-    const s = kind == NUM ? "" : strs[slots[k]];
-    if (step == LEFT) {
-      velt_rt_strbuf_push_str(b, " ");
-      // A string as it is; the others as their text.
-      const text = kind == NUM ? numberText(n) : s;
-      velt_rt_strbuf_push_str(b, text);
-    } else {
-      typedArg(b, step as u8, kind, n, s);
-    }
-  }
-  let out = "";
-  velt_rt_strbuf_finish(b, out);
-  return out;
+  return slots;
 }
 
-/** Appends an argument of kind `kind` (its number `n` or text `s`) as specifier `c` writes it. */
-function typedArg(b: string, c: u8, kind: u8, n: f64, s: string): void {
+/**
+ * Appends step `p` of `plan` (`formatPlan`'s): a piece of `f`, an argument no specifier took, or
+ * one a specifier took. `false`, appending nothing, for a string a specifier other than `%s` and
+ * `%c` took: the caller's (`textArg`).
+ */
+function typedStep(
+  b: string,
+  f: string,
+  plan: u64[],
+  p: usize,
+  kinds: u8[],
+  nums: f64[],
+  strs: string[],
+  slots: i64[],
+): boolean {
+  const step = plan[p];
+  const from = plan[p + 1];
+  if (step == TEXT) {
+    pushPiece(b, f, from, plan[p + 2]);
+    return true;
+  }
+  const k = from as i64;
+  const kind = kinds[k];
+  const n = kind == NUM ? nums[slots[k]] : 0;
+  const s = kind == NUM ? "" : strs[slots[k]];
+  if (step == LEFT) {
+    velt_rt_strbuf_push_str(b, " ");
+    // A string as it is; the others as their text.
+    const text = kind == NUM ? numberText(n) : s;
+    velt_rt_strbuf_push_str(b, text);
+    return true;
+  }
+  const c = step as u8;
   if (c == 99) {
     // `%c` takes its argument and writes nothing.
-    return;
+    return true;
   }
   if (kind == NUM) {
     let text = "";
@@ -93,19 +131,28 @@ function typedArg(b: string, c: u8, kind: u8, n: f64, s: string): void {
       text = numberText(n);
     }
     velt_rt_strbuf_push_str(b, text);
-    return;
+    return true;
   }
   if (kind == INT) {
     // An integer is its own value for every specifier.
     velt_rt_strbuf_push_str(b, s);
-    return;
+    return true;
   }
   if (kind == BOOL) {
     // `Number(true)` is 1; `parseInt("true")` and `parseFloat("true")` are NaN.
     const text = c == 100 ? (s == "true" ? "1" : "0") : c == 105 || c == 102 ? "NaN" : s;
     velt_rt_strbuf_push_str(b, text);
-    return;
+    return true;
   }
+  if (c == 115) {
+    velt_rt_strbuf_push_str(b, s);
+    return true;
+  }
+  return false;
+}
+
+/** Appends a string argument `s` as specifier `c` (`%d %i %f %j %o %O`) writes it. */
+function textArg(b: string, c: u8, s: string): void {
   if (c == 106) {
     jsonString(b, s);
     return;

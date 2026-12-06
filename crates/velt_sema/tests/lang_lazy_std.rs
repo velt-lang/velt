@@ -957,4 +957,10 @@ fn a_constant_format_string_is_formatted_when_compiling() {
     assert!(!loaded(constant), "{constant}");
     let param = "function show(f: string) {\n  console.log(f, 1);\n}\nfunction main() {\n  show(\"n=%d\");\n}\n";
     assert!(loaded(param), "{param}");
+    // A string's conversions (`%d` parses it) are checked only for a line with a string argument.
+    let text = "std/lang/hooks/console_format_typed::textArg";
+    let texts = |src: &str| !unchecked(&ok_src(src)).contains(&text.to_string());
+    assert!(!texts(param), "{text} is checked: {param}");
+    let string = "function show(f: string) {\n  console.log(f, 1, \"s\");\n}\nfunction main() {\n  show(\"%d %d\");\n}\n";
+    assert!(texts(string), "{text} is not checked: {string}");
 }
