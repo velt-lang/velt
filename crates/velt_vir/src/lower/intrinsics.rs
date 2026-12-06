@@ -674,7 +674,7 @@ impl FnLower<'_, '_> {
     fn finish_text(&mut self, buf: Operand, ty: TyId) -> Operand {
         let text = self.temp(Ty::Agg(STR_AGG));
         let tp = self.addr(Place::local(text));
-        self.call_rt(Rt::StrbufFinish, vec![buf, tp], None);
+        self.strbuf_finish_at(buf, tp);
         self.own_temp(text, ty);
         Operand::Copy(Place::local(text))
     }

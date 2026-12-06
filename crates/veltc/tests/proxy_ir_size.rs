@@ -75,10 +75,14 @@ const READ: &str = "const p = new Proxy({ a: 1 } as any, {});\nconsole.log(p.a a
 /// lines, concat.velt's work inlined into it), which builds its result with text_parts'
 /// `joinedText` (620) and `loneOf` (530). Its one cold path, the join of a surrogate pair across
 /// the two pieces, out of line is no fewer lines (+93 in all), and these are prebuilt in a real
-/// build as above. A real need can raise the budget; a new dependency of `Proxy` on the array
+/// build as above. About 10,800 more (86,215 on Windows, 82,218 on Linux) since lowering's
+/// string builder is std's (#2196): the templates of the messages push through str_core's
+/// builder hooks and velt/lang/string/builder_push, and a string piece through `strAppend`
+/// (append.velt, about 7,200 lines), where the runtime's builder took one line a push; prebuilt
+/// in a real build. A real need can raise the budget; a new dependency of `Proxy` on the array
 /// algorithms or on `sort` can't get past it, nor can the executor (about 180,000 lines), which
 /// a program that runs no task never reaches.
-const READ_BUDGET: usize = 75_700;
+const READ_BUDGET: usize = 86_500;
 
 #[test]
 fn one_proxy_stays_within_its_budget() {
@@ -112,7 +116,9 @@ const PRINTS_ANY: &str = "const a: any = { a: 1 };\nconsole.log(a.a);\n";
 /// (#2196): str_core's `strClone` and `strDrop`, as for `READ`. About 2,900 more (59,234 on
 /// Windows) since a string's `a + b` is std's (#2196): `strConcat`, `joinedText` and `loneOf`, as
 /// for `READ`, called by messages inlined into its main function and an index out of bounds.
-const PRINTS_ANY_BUDGET: usize = 59_700;
+/// About 10,200 more (69,593 on Windows, 66,839 on Linux) since lowering's string builder is
+/// std's (#2196): the builder hooks and `strAppend`, as for `READ`.
+const PRINTS_ANY_BUDGET: usize = 69_900;
 
 #[test]
 fn printing_an_any_stays_within_its_budget() {
