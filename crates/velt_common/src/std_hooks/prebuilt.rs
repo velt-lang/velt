@@ -430,15 +430,23 @@ pub fn of_object(object: &str, wasm: bool) -> impl Iterator<Item = (usize, &'sta
         .filter(move |(_, h)| h.prebuilt && object_of(h.module_entry, wasm) == object)
 }
 
-/// Whether builds for WebAssembly (`wasm`) or not link object `object`: on WebAssembly the
-/// executor's only, whose programs load every other module's code as before; natively every
-/// object but those of the executor's modules, whose state a program shares with its own code.
+/// Whether builds for WebAssembly (`wasm`) or not link object `object`: every object but those of
+/// the executor's modules, whose state a program shares with its own code natively; on
+/// WebAssembly the executor's one object ([`EXECUTOR`]) instead, and none of
+/// [`NATIVE_ONLY`]'s.
 pub fn for_target(object: &str, wasm: bool) -> bool {
     match wasm {
-        true => object == EXECUTOR,
+        true => {
+            object == EXECUTOR
+                || !EXECUTOR_MODULES.contains(&object) && !NATIVE_ONLY.contains(&object)
+        }
         false => !EXECUTOR_MODULES.contains(&object),
     }
 }
+
+/// The objects no WebAssembly build links: modules whose hooks a WebAssembly program never
+/// reaches there, so the object would serve nothing.
+const NATIVE_ONLY: &[&str] = &[];
 
 /// Can a hook of signature `sig` be prebuilt: a function, neither generic, `async` nor
 /// throwing, whose parameters are numbers and `bool`s (by value) and `&string`s, and whose
