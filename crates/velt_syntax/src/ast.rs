@@ -692,8 +692,7 @@ pub enum ExprKind {
         optional: bool,
     },
     /// `obj[index]`, `obj[index, more…]` (an operator indexer with several keys,
-    /// `m[Symbol.index](i, j)`).
-    /// `optional` for `obj?.[index]`.
+    /// `m[Symbol.index](i, j)`). `optional` for `obj?.[index]`.
     Index {
         object: Box<Expr>,
         index: Box<Expr>,

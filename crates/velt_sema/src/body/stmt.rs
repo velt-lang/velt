@@ -235,7 +235,9 @@ impl FnCx<'_, '_> {
             ast::ExprKind::Paren(inner)
                 if matches!(
                     inner.kind,
-                    ast::ExprKind::Update { .. } | ast::ExprKind::Assign { .. } | ast::ExprKind::Comma(_)
+                    ast::ExprKind::Update { .. }
+                        | ast::ExprKind::Assign { .. }
+                        | ast::ExprKind::Comma(_)
                 ) =>
             {
                 self.expr_stmt(inner)
