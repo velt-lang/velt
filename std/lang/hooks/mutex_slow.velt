@@ -89,9 +89,20 @@ export function mutexLockSlow(p: usize): void {
   }
 }
 
-/** Unlocks the `Mutex` whose lock word is at `p`, held by this thread, with threads parked. */
+/**
+ * Unlocks the `Mutex` whose lock word is at `p`, held by this thread, with threads parked. Where
+ * the program has one thread (WebAssembly) none is ever parked and `mutexUnlock` never comes here:
+ * it unlocks, without the parked threads' table, which such a program then doesn't link.
+ */
 @noInline
 export function mutexUnlockSlow(p: usize): void {
+  if (!THREADS) {
+    // SAFETY: the lock word, held by this thread, the only one.
+    unsafe {
+      addressAtomicStore<u64>(p, 0, "release");
+    }
+    return;
+  }
   const n = takeFirst(p);
   const left = n !== 0 && hasMore(n) ? PARKED : 0;
   const hand = n !== 0 && fairDue(p);
