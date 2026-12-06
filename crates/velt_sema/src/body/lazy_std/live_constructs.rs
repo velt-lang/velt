@@ -124,6 +124,9 @@ pub(crate) struct Assumed {
     pub(in super::super) module_state: bool,
     /// A promise type that those passes reached ([`super::live::Live::has_promises`]).
     pub(in super::super) promises: bool,
+    /// A host function that a string or a `u8[]` crosses, reached by those passes: the module of
+    /// the glue's conversions (std/host/rt.velt) is loaded from the start.
+    pub(in super::super) host_text: bool,
     /// Hooks (`HOOKS` indexes) that a `hookCall` reached by those passes calls: their modules are
     /// demanded when the call is checked ([`super::hook_stubs`]).
     pub(in super::super) hooks: Vec<usize>,
@@ -153,8 +156,10 @@ pub(crate) fn too_late(cx: &mut Ctx, assumed: &mut Assumed) -> bool {
         || late.record_conversion && !assumed.record_conversion
         || late.tasks && !assumed.tasks
         || late.module_state && !assumed.module_state
-        || late.promises && !assumed.promises;
+        || late.promises && !assumed.promises
+        || late.host_text && !assumed.host_text;
     assumed.constructs |= late.constructs;
+    assumed.host_text |= late.host_text;
     assumed.record_conversion |= late.record_conversion;
     assumed.tasks |= late.tasks;
     assumed.module_state |= late.module_state;
@@ -775,5 +780,6 @@ pub(super) fn note_program_code(
 crate::units::codec::structs! {
     Assumed {
         frozen, constructs, defs, record_conversion, tasks, hooks, module_state, promises,
+        host_text,
     }
 }

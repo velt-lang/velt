@@ -129,6 +129,8 @@ pub(crate) struct Live {
     /// class it makes, an object literal), or an earlier round found that too late
     /// ([`Live::has_promises`]).
     pub(super) promises: bool,
+    /// A round before reached a [`Walk::host_text`] function too late (`Assumed::host_text`).
+    pub(super) host_text: bool,
     /// A check by units walked this set
     /// ([`walk_units_program`]): the hooks are those its constructs demand.
     pub(super) units: bool,
@@ -270,6 +272,7 @@ pub(crate) fn assume(cx: &mut Ctx, assumed: &Assumed) {
     cx.lazy.live.tasks = assumed.tasks;
     cx.lazy.live.module_state = assumed.module_state;
     cx.lazy.live.promises = assumed.promises;
+    cx.lazy.live.host_text = assumed.host_text;
     cx.lazy.stubs.demand_at_check(&assumed.hooks);
 }
 
@@ -494,9 +497,15 @@ fn add_walk(cx: &mut Ctx, w: Walk) {
         live_classes(cx, settled);
     }
     // The glue's conversions of strings and byte arrays (std/host/rt.velt, `#host-rt`'s variant
-    // on a JS host, which only there declares them): module exports once their module is loaded.
-    if w.host_text {
-        cx.demand_std(velt_common::std_module!(host_host_ref));
+    // on a JS host): module exports once their module is loaded; the next round loads one that
+    // only what the passes after the check made reached.
+    if (w.host_text || cx.lazy.live.host_text) && cx.wasm32 {
+        let path = velt_common::std_module!(host_host_ref);
+        if !cx.lazy.live.finishing {
+            cx.demand_std(path);
+        } else if crate::collect::exports::std_module(cx, path).is_none() {
+            cx.lazy.live.late.host_text = true;
+        }
     }
 }
 
