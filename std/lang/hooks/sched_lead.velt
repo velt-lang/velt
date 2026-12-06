@@ -19,8 +19,9 @@
 //   timed to the order's time like a reactor wait.
 // - Nobody may be in the outer reactor while workers run (the one that was is running what it
 //   found): their own I/O ticks look at their reactors, the next to park takes the lock, and the
-//   stall monitor's tick looks at the outer reactor while it is free (`watch`), waking a sleeper
-//   whose reactor has events.
+//   stall monitor's tick looks at the outer reactor while it is free (`watchOuter`), waking a
+//   sleeper whose reactor has events. With every worker asleep on its word, the monitor wakes one
+//   to wait there before it sleeps itself (`unled`).
 // Only on an OS whose reactors nest (`r.NESTS`: Linux, macOS), with several workers, unless
 // `VELT_SCHED_LEAD=0`. Spares the rescue starts sleep in their own reactors.
 
@@ -231,23 +232,42 @@ function watchOuter(): void {
     }
   }
   LOCK.store(0, "release");
-  // A worker that parked meanwhile found the lock taken and sleeps on its word. With every
-  // worker asleep, nobody would wait in the outer reactor: one wakes, and parks again in it.
-  // (Its park word went up before it tried the lock, so this reads it up.)
-  const g = t.main();
-  const count = m.load(g + t.E_COUNT);
-  for (let i: usize = 0; i < count; i++) {
-    if (m.load32(t.worker(i) + t.E_PARK) !== 1) {
-      return;
-    }
+}
+
+/**
+ * The stall monitor, every worker of executor `g` parked, before it sleeps too: whether nobody
+ * waits in the outer reactor, so one worker asleep on its word was woken to wait there (the
+ * monitor ticks on instead: a worker runs). A worker that parked while the outer reactor's lock
+ * was taken (by the tick's `watchOuter`, or by a worker that waited there and runs what it found)
+ * sleeps on its word; with every other one asleep, nobody would deliver the next event of any
+ * reactor, a listener's connections among them, until a timer. The monitor reads the lock after it saw every park word up: a worker that took it is
+ * in the outer reactor or ran (its word down), and the tick's own release is this thread's.
+ * (A check after the tick's release read the words before that store was seen, on x86, and missed
+ * a worker that parked meanwhile: every worker slept 4-5 s at a time with connections waiting.)
+ */
+export function unled(g: usize): bool {
+  return wakeIdle(g, OUTER.load("acquire") as usize, LOCK.load("seqcst") !== 0);
+}
+
+/**
+ * `unled`'s choice, of executor `g` (its workers parked), outer reactor `outer` (0: none) and its
+ * lock taken or not: wakes the first worker asleep on its word when nobody waits in the outer
+ * reactor; whether it did.
+ */
+export function wakeIdle(g: usize, outer: usize, locked: bool): bool {
+  if (outer === 0 || locked) {
+    return false;
   }
-  for (let i: usize = 0; i < count; i++) {
-    const w = t.worker(i);
-    if (m.load32(w + t.E_SLEEP_KIND) === SLEEP_WORD) {
+  const n = m.load(g + t.E_COUNT);
+  const ws = m.ld(g + t.E_WORKERS);
+  for (let i: usize = 0; i < n; i++) {
+    const w = m.ld(ws + 8 * i);
+    if (m.load32(w + t.E_PARK) === 1 && m.load32(w + t.E_SLEEP_KIND) === SLEEP_WORD) {
       unpark(w);
-      return;
+      return true;
     }
   }
+  return false;
 }
 
 /**

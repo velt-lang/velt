@@ -92,7 +92,7 @@ function monitorMain(arg: Ptr<u8> | null): Ptr<u8> | null {
   // Worker 0's lazy poll is watched closely (sched_monitor_lazy.velt `lazyDuties`).
   let close = false;
   while (true) {
-    if (allParked(g)) {
+    if (allParked(g) && !ld.unled(g)) {
       if (m.ld(g + t.E_RESCUE) !== 0 && m.ld(g + t.E_STAY) === 0 && rx.idleDuties(g)) {
         // Spares asked to retire: their answers come within a tick.
         nap(g, TICK);
