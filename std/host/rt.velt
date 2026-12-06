@@ -12,6 +12,7 @@
 import { export as cExport } from "velt/ffi";
 import { readBytes, readUtf8 } from "velt/ffi/read";
 import {
+  addressLoad,
   ptrFromAddress,
   rawAlloc,
   rawFree,
@@ -34,10 +35,18 @@ export function hostClone(handle: u32): u32 {
   return clone(handle);
 }
 
-/** The address of the bytes of the string at `s` (a host function's argument, kept for the call). */
+/**
+ * The address of the bytes of the string at `s` (a host function's argument, kept for the call):
+ * `s` itself for an inline string (byte 23 at least 0x80, rt_abi.md "Strings"), whose bytes a
+ * copy of it would hold in this function's frame instead.
+ */
 @cExport("velt_host_str_ptr")
 function hostStrPtr(s: usize): usize {
   // SAFETY: the glue passes the address of the string argument of the call it is in.
+  if (unsafe { addressLoad<u8>(s + 23) } >= 0x80) {
+    return s;
+  }
+  // SAFETY: as above; a heap string's bytes are its buffer's, alive with the argument.
   const text = unsafe { strAt(s) };
   return strDataAddress(text);
 }
