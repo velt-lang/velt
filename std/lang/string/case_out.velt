@@ -38,8 +38,8 @@ import {
   width,
 } from "velt/lang/string/case_wide";
 import { pushU8s } from "velt/lang/string/builder_push";
+import { ownedText } from "velt/lang/string/owned";
 
-declare function velt_rt_str_own(s: string): string;
 declare function velt_simd_u8x16_splat(x: u8): u8x16;
 declare function velt_simd_u8x16_store(v: u8x16, to: u8[], at: u64);
 declare function velt_simd_u8x16_sub(a: u8x16, b: u8x16): u8x16;
@@ -68,7 +68,7 @@ export function lowerOut(s: string): string {
 function withCaseOut(s: string, first: u8): string {
   const n = strByteLen(s);
   if (!hasLetter(s, n, first)) {
-    return velt_rt_str_own(s);
+    return ownedText(s);
   }
   if (n <= 23) {
     const head = velt_simd_u8x16_as_u64x2(mapped(block(s, 0, n), first));

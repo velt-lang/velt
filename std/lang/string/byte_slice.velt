@@ -47,6 +47,7 @@ import {
   SLICE_HEADER,
   SLICE_MAX_CAP,
 } from "velt/lang/string/value_bits";
+import { ownedText } from "velt/lang/string/owned";
 
 declare function velt_simd_u8x16_splat(x: u8): u8x16;
 declare function velt_simd_u8x16_eq(a: u8x16, b: u8x16): mask8x16;
@@ -55,8 +56,8 @@ declare function velt_simd_u8x16_lt(a: u8x16, b: u8x16): mask8x16;
 declare function velt_simd_u8x16_as_u64x2(v: u8x16): u64x2;
 declare function velt_simd_u64x2_lane(v: u64x2, index: u64): u64;
 declare function velt_simd_mask8x16_bitmask(m: mask8x16): u64;
+
 /** A heap copy of a static string, of its size, with the counts its words give. */
-declare function velt_rt_str_own(s: string): string;
 
 /** The `units` of a caller that doesn't know the piece's UTF-16 length: `byteSlice` counts it. */
 export const UNCOUNTED: u64 = 0xffffffffffffffff;
@@ -184,10 +185,10 @@ function sliced(s: string, start: u64, n: u64, u: u64, w2: u64, cap: u64, ascii:
 
 /**
  * A copy of the `n` bytes (too many to be inline) from byte `start` of `s`, in a buffer of
- * exactly its size. ASCII text: the runtime's copy of a borrowed view of the bytes, which needs no
- * count. Other text: the first text of an empty string, with its units (`units`, the caller's,
- * or counted 16 bytes at a time) and lone surrogates (none when `s` has none, else counted).
- * Inlined into `byteSlice`, its one caller: LLVM's estimate left it out of line once
+ * exactly its size. ASCII text: an owned copy (owned.velt) of a borrowed view of the bytes,
+ * which needs no count. Other text: the first text of an empty string, with its units (`units`,
+ * the caller's, or counted 16 bytes at a time) and lone surrogates (none when `s` has none, else
+ * counted). Inlined into `byteSlice`, its one caller: LLVM's estimate left it out of line once
  * `byteSlice`'s copies and drops called std's hooks (#2196 S4), which cost a debug build's
  * `slice` of a long string a call frame per piece.
  */
@@ -198,7 +199,7 @@ function copied(s: string, start: u64, n: u64, units: u64, ascii: bool): string 
     // SAFETY: the view of bytes `start..start + n` of `s` (ASCII, `n` units) lives only for the
     // call below, while the caller borrows `s` and nothing changes it.
     const view = unsafe { strBorrowedWords(at as u64, (n << 32) | n) };
-    return velt_rt_str_own(view);
+    return ownedText(view);
   }
   const u = units != UNCOUNTED ? units : countUnits(s, start as usize, (start + n) as usize) as u64;
   const lone = loneOf(s) == 0 ? 0 : LONE_UNKNOWN;

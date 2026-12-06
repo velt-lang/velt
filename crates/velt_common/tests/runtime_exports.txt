@@ -15,7 +15,6 @@ velt_rt velt_rt_statics
 velt_rt velt_rt_str_cmp
 velt_rt velt_rt_str_from_bool
 velt_rt velt_rt_str_join
-velt_rt velt_rt_str_own
 velt_rt velt_rt_throw_loc
 velt_rt velt_rt_uncaught_report
 velt_rt velt_rt_view_get

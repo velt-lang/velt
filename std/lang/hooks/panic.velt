@@ -15,9 +15,9 @@ import {
   strDataAddress,
 } from "velt/lang/intrinsics";
 import { flushForExit, STDERR_NOW, writeStrCold } from "./stdout";
+import { ownedText } from "velt/lang/string/owned";
 
 declare function velt_rt_exit(code: i32): never;
-declare function velt_rt_str_own(s: string): string;
 
 /**
  * Whether this thread is ending the process for a panic: a panic while it does (in the flush, or
@@ -55,7 +55,7 @@ export function panicKeyText(key: string): string {
   const units = (strLen(key) as u64) - (symbol ? 1 : 0);
   // A copy, made here while `key` is alive: a short key's bytes are inline in `key` itself, this
   // function's parameter, so a view of them would outlive them.
-  return velt_rt_str_own(strBorrowedWords((at as u64) + skip, (units << 32) | (n - skip)));
+  return ownedText(strBorrowedWords((at as u64) + skip, (units << 32) | (n - skip)));
 }
 
 /** The byte at address `at`, one of `panicKeyText`'s key's. */

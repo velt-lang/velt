@@ -58,6 +58,9 @@ pub const DELETED: &[&str] = &[
     "velt_rt_strbuf_push_inspect_key",
     "velt_rt_strbuf_finish",
     "velt_rt_strbuf_drop",
+    // #2196 track K: a string that owns its bytes (std/lang/string/owned.velt `ownedText`), which
+    // only std called.
+    "velt_rt_str_own",
     // #2196: a string's `==` and its hash as a key (the `str_equals` and `str_hash` hooks,
     // std/lang/hooks/str_key.velt).
     "velt_rt_str_eq",
