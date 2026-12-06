@@ -1,0 +1,14 @@
+first: ab
+client: go
+after a short read: cd
+full: ef
+rest: gh
+client: go
+echo: <m0>
+echo: <m1>
+echo: <m2>
+second: x
+round trip: ping
+bytes with the end: ab
+then: <end>
+end: <end>

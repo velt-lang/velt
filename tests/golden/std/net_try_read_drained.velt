@@ -1,0 +1,75 @@
+// check: no leaks
+// `tryRead` after a read that drained the socket: it answers 0 (nothing yet) without asking the
+// socket until an event says more came, and the bytes sent after that read are not lost: the
+// event that announces them makes the stream readable again, so `readable()` ends and the next
+// `tryRead` finds them. Each step waits for the other side's answer, not for time.
+import { connect, listen, TcpStream } from "velt/net";
+
+// Reads what has arrived, waiting with `readable()` while `tryRead` finds nothing.
+async function readSome(conn: TcpStream, size: number): Promise<string> {
+  const buf: u8[] = Buffer.alloc(size);
+  while (true) {
+    const n = conn.tryRead(buf);
+    if (n == null) {
+      return "<end>";
+    }
+    if (n > 0) {
+      return new TextDecoder().decode(buf.slice(0, n as i64));
+    }
+    await conn.readable();
+  }
+}
+
+async function main() {
+  const server = await listen("127.0.0.1:0");
+  const accepting = spawn(server.accept());
+  const client = await connect(`127.0.0.1:${server.port}`);
+  const conn = await accepting;
+
+  // A short read (2 bytes into 64) clears the readiness; the next bytes come after it.
+  await client.write("ab");
+  console.log("first:", await readSome(conn, 64));
+  await conn.write("go");
+  console.log("client:", await readSome(client, 64));
+  await client.write("cd");
+  console.log("after a short read:", await readSome(conn, 64));
+
+  // A read that fills its buffer leaves the readiness up: the rest comes with the next read.
+  await client.write("efgh");
+  console.log("full:", await readSome(conn, 2));
+  console.log("rest:", await readSome(conn, 64));
+  await conn.write("go");
+  console.log("client:", await readSome(client, 64));
+
+  // Several sends after a drained read, one answer each way between them.
+  for (let i = 0; i < 3; i++) {
+    await client.write(`m${i}`);
+    const got = await readSome(conn, 64);
+    await conn.write(`<${got}>`);
+    console.log("echo:", await readSome(client, 64));
+  }
+
+  // Bytes and the end in one event, then a short read: the read takes the bytes and clears only
+  // the readiness to read, so the end still reaches the next `tryRead`. A second connection,
+  // drained once; its bytes and end are sent before a round trip on the first, whose wait turns
+  // the reactor once and collects both together.
+  const accepting2 = spawn(server.accept());
+  const client2 = await connect(`127.0.0.1:${server.port}`);
+  const conn2 = await accepting2;
+  await client2.write("x");
+  console.log("second:", await readSome(conn2, 64));
+  await client2.write("ab");
+  client2.shutdown();
+  await client.write("ping");
+  console.log("round trip:", await readSome(conn, 64));
+  console.log("bytes with the end:", await readSome(conn2, 64));
+  console.log("then:", await readSome(conn2, 64));
+  client2.close();
+  conn2.close();
+
+  // The end of the stream after a drained read.
+  client.shutdown();
+  console.log("end:", await readSome(conn, 64));
+  client.close();
+  conn.close();
+}

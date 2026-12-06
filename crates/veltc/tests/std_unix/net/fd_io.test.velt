@@ -1,0 +1,54 @@
+// velt/net (tests): a short read clears its socket's readiness under the source's lock
+// (fd_io.velt `tryReadInto`), so an edge delivered as soon as the lock is free (another thread
+// turning the reactor, sched_io.velt `deliverOne`) sets it again: the bytes it announces are read.
+// The edge is delivered by hand at that point (fd_ready.velt `edgeAfterShortReads`), one thread.
+// Run from a copy of std by crates/veltc/tests/std_scheduler_read_ready.rs (macOS and Linux).
+import { describe, expect, it } from "velt/test";
+import * as io from "velt/lang/hooks/sched_io";
+import * as tb from "velt/lang/hooks/sched_io_table";
+import * as wt from "velt/lang/hooks/sched_io_wait";
+import * as fa from "./fd_accept";
+import * as fio from "./fd_io";
+import * as fr from "./fd_ready";
+import * as fs from "./fd_socket";
+
+/** A connected pair on the loopback: [the connecting end, the accepted end]. */
+async function pair(): Promise<u64[]> {
+  const l = await fs.listenOn("127.0.0.1:0");
+  expect(l.code).toBe(0);
+  const accepting = spawn(fa.accept(l.value));
+  const c = await fs.connect(`127.0.0.1:${fs.portOf(l.value)}`);
+  expect(c.code).toBe(0);
+  const a = await accepting;
+  expect(a.code).toBe(0);
+  fa.closeListener(l.value);
+  return [c.value, a.value];
+}
+
+/** Whether the source of handle `h` is readable as far as its readiness tells. */
+function readable(h: u64): bool {
+  const s = tb.lookup(h);
+  return wt.satisfied(s, io.K_READ, 0);
+}
+
+describe("velt/net a short read's clear of the readiness", () => {
+  it("comes before its lock is free, so an edge right after it sets the readiness again", async () => {
+    const p = await pair();
+    const buf: u8[] = Buffer.alloc(64);
+    // Without an edge: a short read clears it, and tryRead answers nothing yet.
+    expect((await fio.writeText(p[0], "ab")).code).toBe(0);
+    expect((await fio.readable(p[1])).code).toBe(0);
+    expect(fio.tryReadInto(p[1], buf, 0, 64).value).toBe(2);
+    expect(readable(p[1])).toBe(false);
+    // An edge as soon as the short read let go of the lock: the readiness is up again.
+    expect((await fio.writeText(p[0], "cd")).code).toBe(0);
+    expect((await fio.readable(p[1])).code).toBe(0);
+    fr.edgeAfterShortReads(true);
+    const n = fio.tryReadInto(p[1], buf, 0, 64).value;
+    fr.edgeAfterShortReads(false);
+    expect(n).toBe(2);
+    expect(readable(p[1])).toBe(true);
+    fio.close(p[0]);
+    fio.close(p[1]);
+  });
+});

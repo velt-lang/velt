@@ -1,6 +1,8 @@
 // velt/net (internal): whether a socket of the executor in Velt's reactor has input now, for
-// `readable` and `readableWithin` (std/net/fd_io.velt).
+// `readable` and `readableWithin` (std/net/fd_io.velt); and a knob for tests of `tryReadInto`'s
+// order (`edgeAfterShortReads`).
 
+import { inline } from "velt/lang/intrinsics";
 import { recv$net } from "#net-calls";
 import * as r from "#reactor";
 import * as io from "velt/lang/hooks/sched_io";
@@ -40,5 +42,27 @@ export function readReady(s: usize): bool {
       return false;
     }
     return true;
+  }
+}
+
+/**
+ * For tests only (`edgeAfterShortReads`): 1 delivers a readable edge right after a short read lets
+ * go of its source's lock, where another thread's delivery of an edge that came after the read
+ * may land: it must find the readiness cleared already, so it sets it again.
+ */
+const EDGE_AFTER_SHORT = new Atomic<u64>(0);
+
+/** For tests only: `tryReadInto` delivers a readable edge after each short read (`on`) or not. */
+export function edgeAfterShortReads(on: bool): void {
+  EDGE_AFTER_SHORT.store(on ? 1 : 0, "relaxed");
+}
+
+/** After a read of `n` bytes of `len` from source `s`, its lock let go (`edgeAfterShortReads`). */
+@inline("always")
+export function afterRead(s: usize, n: isize, len: usize): void {
+  // A short read that took bytes (not the end), as the clear. The slot is read without its lock:
+  // the test reads on one thread, where nothing frees it meanwhile.
+  if (EDGE_AFTER_SHORT.load("relaxed") !== 0 && n > 0 && (n as usize) < len) {
+    io.deliverOne(io.tagOf(s), io.READ);
   }
 }
