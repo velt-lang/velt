@@ -184,7 +184,7 @@ function main()       {
   console.log(c.next(), c.next(), c.n);
   const nested = ((1, 2), (3, (4, 5)));
   console.log(nested, a ? (b, 1) : (b, 2), (a, 0) || (b, 7));
-  i > 0 && (note("and"), note("and2"));
+  i > 0 && (note("and"), note("and2"), true);
   i > 0 ? (note("then"), i++) : (note("else"), i--);
   try {
     thrown(2);
