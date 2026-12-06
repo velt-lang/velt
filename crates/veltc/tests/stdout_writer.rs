@@ -266,16 +266,15 @@ fn a_lock_s_stop_does_not_wait_for_a_stuck_write() {
     }
 }
 
-/// An exit the runtime takes by itself: a `join` of more text than a string holds, of pieces that
-/// share one buffer.
+/// An exit the runtime takes by itself: an allocation it cannot make. A typed array of 2^47 - 1
+/// bytes, the most std passes on to the runtime's allocator, cannot fit in a 47-bit address space
+/// on any target, so the allocation fails (std/lang/typed_array/core.velt `bufferLength`; a
+/// string too long is std's own stop since `join` is std's).
 const RUNTIME_EXIT: &str = r#"function main() {
-  const piece = "ab".repeat(1 << 23);
-  const parts: string[] = [];
-  for (let i = 0; i < 130; i++) {
-    parts.push(piece);
-  }
+  const piece = new Uint8Array(1 << 20);
   console.log("before");
-  console.log(parts.join("").length);
+  const bytes = new Uint8Array(piece.length * 134217728 - 1);
+  console.log(bytes.length);
 }
 "#;
 
@@ -287,7 +286,10 @@ fn a_runtime_exit_s_message_comes_before_the_stdout_flushed_after_it() {
     let dir = test_dir::TestDir::new();
     let exe = build(dir.path(), "runtime_exit", RUNTIME_EXIT);
     let out = one_pipe(&exe);
-    assert_eq!(out, "panic: string too long\nbefore\n");
+    assert_eq!(
+        out,
+        "panic: memory allocation of 140737488355327 bytes failed\nbefore\n"
+    );
 }
 
 /// About 1.2 MB: lines, then a large byte array (written past the buffers), then two lines. That

@@ -296,10 +296,11 @@ impl PB {
         self.add_fn(f.build(body));
     }
 
-    /// A string's `==`, key hash and order (velt_common `std_hooks.rs` `str_equals`, `str_hash`,
-    /// `str_compare`), which a hand-built program has no std for: each forwards to an extern the
-    /// interpreter compares or hashes the bytes with (`velt_test_str_eq`, `velt_test_str_hash`,
-    /// `velt_test_str_cmp`). Tests of the hooks
+    /// A string's `==`, key hash and order and a boolean's text (velt_common `std_hooks.rs`
+    /// `str_equals`, `str_hash`, `str_compare`, `bool_text`), which a hand-built program has no
+    /// std for: each forwards to an extern the interpreter compares, hashes or writes the bytes
+    /// with (`velt_test_str_eq`, `velt_test_str_hash`, `velt_test_str_cmp`,
+    /// `velt_test_str_from_bool`). Tests of the hooks
     /// themselves load the real std (std/lang/hooks/str_key.test.velt, str_order.test.velt).
     fn str_key_hooks(&mut self) {
         let t = self.t;
@@ -336,6 +337,12 @@ impl PB {
         let a = f.param("a", t.str, PassMode::Borrow);
         let b = f.param("b", t.str, PassMode::Borrow);
         let body = vec![ret(Some(call(cmp, vec![f.bw(a), f.bw(b)], i32)))];
+        self.add_fn(f.build(body));
+        // A boolean's text (`bool_text`, std/lang/hooks/string.velt).
+        let text = extern_fn(self, "velt_test_str_from_bool", vec![t.bool], t.str);
+        let mut f = FB::new(velt_common::std_hook!(bool_text), t.str);
+        let b = f.param("b", t.bool, PassMode::Copy);
+        let body = vec![ret(Some(call(text, vec![f.cp(b)], t.str)))];
         self.add_fn(f.build(body));
     }
 
