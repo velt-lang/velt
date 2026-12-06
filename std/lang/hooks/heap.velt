@@ -242,7 +242,7 @@ function digit(d: u64): string {
 function arrayTooLong(): never {
   flushForExit();
   writeStrCold(
-    2,
+    STDERR_NOW,
     "panic: RangeError: Invalid array length: an array holds at most 2^52 - 1 elements, and its elements at most 2^52 - 1 bytes\n",
   );
   velt_rt_exit(101);

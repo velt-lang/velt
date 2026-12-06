@@ -10,6 +10,15 @@ import {
 } from "velt/lang/intrinsics";
 
 /**
+ * The text of a boolean, which lowering calls for `String(b)`, `${b}`, `b.toString()` and
+ * `"a" + b` (velt_vir `stringify.rs`): a literal, a static string, so nothing is allocated and
+ * its drop does nothing.
+ */
+export function boolText(b: bool): string {
+  return b ? "true" : "false";
+}
+
+/**
  * The characters of `s` (code points, a surrogate pair as one string, a lone surrogate as one),
  * as JS's string iterator: what `for (const c of s)` iterates (velt_sema `loops.rs`). Each is a
  * range of the string's WTF-8 bytes from one lead byte to the next; an ASCII character is its

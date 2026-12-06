@@ -1,0 +1,147 @@
+// The end of a request head (`Parser.next`, `headEnd` in src/http1/parser.velt) against a
+// byte-at-a-time search for CR LF CR LF: heads read in pieces of every size (the search goes
+// on from where it stopped), heads whose end falls at each place in a 16-byte block, pipelined
+// heads, bare LF line ends (not an end), and the bytes left in the buffer past what was read
+// (stale CR and LF there must not end a head).
+import { Parser } from "../src/http1/parser";
+import { Head } from "../src/http1/head";
+import { describe, expect, it } from "velt/test";
+
+const CR: u8 = 13;
+const LF: u8 = 10;
+
+/// The index past the first CR LF CR LF in `b[start..end)`, or -1.
+function reference(b: u8[], start: i64, end: i64): i64 {
+  for (let i = start + 3; i < end; i++) {
+    if (b[i - 3] == CR && b[i - 2] == LF && b[i - 1] == CR && b[i] == LF) {
+      return i + 1;
+    }
+  }
+  return -1;
+}
+
+/// The bytes of ASCII text `s`.
+function bytesOf(s: string): u8[] {
+  const out: u8[] = [];
+  for (let i = 0; i < s.length; i++) {
+    out.push(s.charCodeAt(i) as u8);
+  }
+  return out;
+}
+
+/// A parser whose buffer holds `data`, none of it read yet, and stale CR LF pairs after it.
+function loaded(data: u8[]): Parser {
+  const p = new Parser(1 << 20, 1 << 20, 100);
+  for (let i = 0; i < (p.buf.length as i64); i++) {
+    p.buf[i] = i % 2 == 0 ? CR : LF;
+  }
+  for (let i = 0; i < (data.length as i64); i++) {
+    p.buf[i] = data[i];
+  }
+  return p;
+}
+
+/// Reads `data` into a parser `step` bytes at a time, asking for the next head after each
+/// read: the read lengths at which each head was complete, and where the parser went on from.
+function feed(data: u8[], step: i64): string {
+  const p = loaded(data);
+  const n = data.length as i64;
+  const out: string[] = [];
+  const head = new Head();
+  let read = 0;
+  while (read < n) {
+    read = read + step < n ? read + step : n;
+    p.end = read;
+    while (p.next(head)) {
+      out.push(`${read}:${p.pos}`);
+      p.release();
+    }
+  }
+  return out.join(" ");
+}
+
+/// What `feed` gives, from the byte-at-a-time search: each head ends where `reference` finds
+/// the end at the first read that holds it.
+function expected(data: u8[], step: i64): string {
+  const n = data.length as i64;
+  const out: string[] = [];
+  let pos = 0;
+  let read = 0;
+  while (read < n) {
+    read = read + step < n ? read + step : n;
+    while (true) {
+      // Empty lines before a request are skipped, as `Parser.next` does.
+      while (pos + 1 < read && data[pos] == CR && data[pos + 1] == LF) {
+        pos += 2;
+      }
+      const end = reference(data, pos, read);
+      if (end < 0) {
+        break;
+      }
+      pos = end;
+      out.push(`${read}:${pos}`);
+    }
+  }
+  return out.join(" ");
+}
+
+/// A GET head whose `X-Pad` value is `pad` bytes long.
+function get(path: string, pad: i64): string {
+  return `GET ${path} HTTP/1.1\r\nHost: x\r\nX-Pad: ${"p".repeat(pad as number)}\r\n\r\n`;
+}
+
+describe("the end of a request head", () => {
+  it("is found at each place in a block, read in pieces of every size", () => {
+    let checked = 0;
+    for (let pad = 0; pad < 40; pad++) {
+      const data = bytesOf(get("/a", pad));
+      for (let step = 1; step <= (data.length as i64); step++) {
+        expect(feed(data, step)).toBe(expected(data, step));
+        checked++;
+      }
+    }
+    expect(checked > 1000).toBe(true);
+  });
+
+  it("is found for each of pipelined heads", () => {
+    for (let pad = 0; pad < 20; pad++) {
+      const text = get("/1", pad) + get("/2", 19 - pad) + "\r\n" + get("/3", pad * 2);
+      const data = bytesOf(text);
+      for (const step of [1, 3, 7, 16, 17, 64, 1000] as i64[]) {
+        const got = feed(data, step);
+        expect(got).toBe(expected(data, step));
+        expect(got.split(" ").length).toBe(3);
+      }
+    }
+  });
+
+  it("is not a bare LF line end, nor a CR LF LF", () => {
+    for (const text of [
+      "GET / HTTP/1.1\nHost: x\n\n",
+      "GET / HTTP/1.1\r\nHost: x\r\n\n",
+      "GET / HTTP/1.1\r\nHost: x\n\r\n",
+    ]) {
+      const data = bytesOf(text);
+      for (const step of [1, 2, 16, 100] as i64[]) {
+        expect(feed(data, step)).toBe("");
+        expect(expected(data, step)).toBe("");
+      }
+    }
+  });
+
+  it("is not made of stale bytes past what was read", () => {
+    // The buffer past the data holds CR LF pairs: a head cut right after its last header's
+    // CR LF must wait for the rest.
+    const data = bytesOf(get("/s", 5));
+    const n = data.length as i64;
+    for (let cut = 1; cut < n; cut++) {
+      const p = loaded(data);
+      p.end = cut;
+      expect(p.next(new Head())).toBe(false);
+    }
+    const p = loaded(data);
+    p.end = n;
+    expect(p.next(new Head())).toBe(true);
+    expect(p.pos).toBe(n);
+  });
+});

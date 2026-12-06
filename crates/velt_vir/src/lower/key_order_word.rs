@@ -64,6 +64,16 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let hir::ExprKind::Field { base, index, .. } = &place.kind else {
             return None;
         };
+        // A spread literal's own writes: its word already places the keys (spread_word.rs).
+        if let hir::ExprKind::Local(l, _) = base.kind {
+            let name = (self.info.get(l.0 as usize))
+                .and_then(|i| i.vir)
+                .and_then(|v| self.locals.get(v.0 as usize))
+                .and_then(|d| d.name.as_deref());
+            if name == Some(velt_sema::key_order::SPREAD_RESULT) {
+                return None;
+            }
+        }
         let bt = self.sub(base.ty);
         self.order_before_write(p, bt, *index)
     }
@@ -216,17 +226,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let TyKind::Adt(d, _) = self.cx.kind(ty) else {
             return;
         };
-        // 0: an array index, 1: a string key, 2: a symbol key.
-        let group = |lw: &Self, i: u32| {
-            let name = &lw.cx.adt_def(d).fields[i as usize].name;
-            let prop = lw.field_prop(d, name).unwrap_or_else(|| name.clone());
-            match velt_sema::property_order::array_index(&prop) {
-                Some(_) => 0,
-                None if velt_sema::property_order::symbol_key(&prop).is_some() => 2,
-                None => 1,
-            }
-        };
-        let groups: Vec<u8> = items.iter().map(|(i, _)| group(self, *i)).collect();
+        let groups: Vec<u8> = items.iter().map(|(i, _)| self.key_group(d, *i)).collect();
         for ((_, t), _) in items.iter().zip(&groups).filter(|(_, g)| **g == 0) {
             body(self, t);
         }
@@ -239,6 +239,18 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         for ((_, t), _) in items.iter().zip(&groups).filter(|(_, g)| **g == 2) {
             body(self, t);
+        }
+    }
+
+    /// Where field `i` of `d` comes among an object's keys: 0 for an array index (first, in the
+    /// type's order), 1 for a string key (in the object's word), 2 for a symbol key (last).
+    pub(super) fn key_group(&self, d: hir::DefId, i: u32) -> u8 {
+        let name = &self.cx.adt_def(d).fields[i as usize].name;
+        let prop = self.field_prop(d, name).unwrap_or_else(|| name.clone());
+        match velt_sema::property_order::array_index(&prop) {
+            Some(_) => 0,
+            None if velt_sema::property_order::symbol_key(&prop).is_some() => 2,
+            None => 1,
         }
     }
 
@@ -298,6 +310,30 @@ impl FnLower<'_, '_> {
             .order_place(&xp, t)
             .unwrap_or_else(|| super::ice("key order of a value"));
         self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(wp)))
+    }
+
+    /// `KeyOrderSet`: stores `w` as the key order word of `x` (module docs); nothing (`w`
+    /// evaluated) when `x`'s type's objects carry none.
+    pub(super) fn key_order_set(
+        &mut self,
+        x: &velt_sema::hir::Expr,
+        w: &velt_sema::hir::Expr,
+    ) -> Operand {
+        let unit = Operand::Const(crate::vir::Const::Unit, Ty::Unit);
+        let word = self.expr(w);
+        let t = self.sub(x.ty);
+        if self.dead() || self.cx.order_slot(t).is_none() {
+            return unit;
+        }
+        let xp = self.place_expr(x);
+        if self.dead() {
+            return unit;
+        }
+        let wp = self
+            .order_place(&xp, t)
+            .unwrap_or_else(|| super::ice("key order of a value"));
+        self.assign(wp, Rvalue::Use(word));
+        unit
     }
 
     /// The field index (`u64`) of entry `k` of the object at `vp` (of `ty`) among the fields

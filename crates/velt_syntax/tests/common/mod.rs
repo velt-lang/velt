@@ -436,6 +436,10 @@ pub fn sx(e: &Expr) -> String {
         ExprKind::Cast { expr, ty: t } => format!("(as {} {})", sx(expr), ty(t)),
         ExprKind::InstanceOf { expr, ty: t } => format!("(instanceof {} {})", sx(expr), ty(t)),
         ExprKind::Paren(e) => format!("(paren {})", sx(e)),
+        ExprKind::Comma(es) => {
+            let es: Vec<String> = es.iter().map(sx).collect();
+            format!("(comma {})", es.join(" "))
+        }
         ExprKind::NonNull(e) => format!("(! {})", sx(e)),
         ExprKind::Jsx(el) => jsx(el),
     }

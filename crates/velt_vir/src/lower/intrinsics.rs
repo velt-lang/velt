@@ -36,11 +36,28 @@ impl FnLower<'_, '_> {
             (I::AddressCopy, [d, s, n]) => self.address_copy(d, s, n),
             (I::AddressArray, [a, n]) => {
                 // `{ data: address, len, cap: 0 }`: a buffer the array does not own, as a
-                // constant table's (lower/array).
+                // constant table's (lower/array). Empty, its address has bit 0 cleared: an odd
+                // one with length and capacity 0 would read as a view's tagged object
+                // (array_view.rs `view_test`); nothing reads an empty array's bytes.
                 let addr = self.expr(a);
-                let data = self.rvalue_temp(Ty::Ptr, Rvalue::Cast(addr, Ty::Ptr));
+                let addr = self.rvalue_temp(Ty::U64, Rvalue::Cast(addr, Ty::U64));
                 let (len, lt) = (self.expr(n), self.vty(n.ty));
                 let len = self.cast_to(len, lt, Ty::U64);
+                let zero = super::cint(0, Ty::U64);
+                let empty = self.rvalue_temp(
+                    Ty::Bool,
+                    Rvalue::Binary(crate::vir::BinOp::Eq, len.clone(), zero),
+                );
+                let low = self.rvalue_temp(Ty::U64, Rvalue::Cast(empty, Ty::U64));
+                let keep = self.rvalue_temp(
+                    Ty::U64,
+                    Rvalue::Binary(crate::vir::BinOp::BitXor, low, super::cint(-1, Ty::U64)),
+                );
+                let addr = self.rvalue_temp(
+                    Ty::U64,
+                    Rvalue::Binary(crate::vir::BinOp::BitAnd, addr, keep),
+                );
+                let data = self.rvalue_temp(Ty::Ptr, Rvalue::Cast(addr, Ty::Ptr));
                 let ty = self.sub(ty);
                 self.array_value(ty, data, len, super::cint(0, Ty::U64))
             }
@@ -535,6 +552,7 @@ impl FnLower<'_, '_> {
             (I::AnyKeys, [o]) => self.any_keys(o, ty),
             (I::KeysInOrder(d), [x, names]) => self.keys_in_order(d, x, names),
             (I::KeyOrderWord, [x]) => self.key_order_word(x),
+            (I::KeyOrderSet, [x, w]) => self.key_order_set(x, w),
             (I::AnyTruthy, [a]) => self.any_truthy(a),
             (I::AnyTag, [a]) => self.any_tag_value(a),
             (I::AnyUnboundMethod, [a]) => self.any_unbound_method(a),

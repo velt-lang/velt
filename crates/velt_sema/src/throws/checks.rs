@@ -199,9 +199,9 @@ fn clause_violation(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>, clau
         return;
     }
     // A `ReferenceError` of a `const` read before its declaration: checked again with those
-    // reads stopping the program instead (`tdz_stops`).
+    // reads stopping the program instead (`tdz_stops`): those `d` reaches.
     if cx.is_reference_error(m) {
-        let decls = cx.fn_sites.tdz_thrown.clone();
+        let decls = cx.tdz_decls_of(d);
         if cx.seed_tdz_stops(&decls) {
             return;
         }
