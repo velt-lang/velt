@@ -122,6 +122,8 @@ unit_fields! {
         // bodies, never by a later unit's (whose passes look at their unit's functions,
         // `Ctx::unit_fns`). A unit is saved once std is a check of its own, after those passes.
         thread_local_uses, throw_checks, loop_roots, closure_defs, rec,
+        // Found again over every function by each check's `ownership::exclusive` pass.
+        runs_code, hooked_classes,
     ],
     memo: [
         marked_aliases, ext_lookup, impl_index, ext_memo, ext_exists_memo, ext_memo_impls,
