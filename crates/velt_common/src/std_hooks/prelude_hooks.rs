@@ -22,6 +22,13 @@ macro_rules! with_prelude_hooks {
             console_integer => prelude_console_format, "consoleInteger", sig((f64) -> f64);
             /// `%f` of a number: `parseFloat(String(n))`.
             console_float => prelude_console_format, "consoleFloat", sig((f64) -> f64);
+            /// Does a format string known only as the program runs format its line (#4542)?
+            console_formats => prelude_console_format, "consoleFormats", sig((&string) -> bool);
+            /// The line of such a format string and its arguments as `any`.
+            console_format_line => prelude_console_format, "consoleFormatLine", sig((&string, &[any]) -> string);
+            /// The two for a first argument that may hold a string (`any`, `string | null`).
+            console_formats_any => prelude_console_format, "consoleFormatsAny", sig((&any) -> bool);
+            console_format_line_any => prelude_console_format, "consoleFormatLineAny", sig((&any, &[any]) -> string);
             /// `%j` of a typed value: its `JSON.stringify`.
             json_text => prelude_json, "jsonText", sig(<A>(&A) -> string);
             /// `%j` of an `any`: `undefined` where `JSON.stringify` gives it.

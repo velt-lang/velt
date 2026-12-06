@@ -60,6 +60,7 @@ mod coerce_mismatch;
 mod coerce_vars;
 mod comparable_cast;
 mod console_format;
+mod console_format_value;
 mod constraints;
 mod construct;
 mod conversions;

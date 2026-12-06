@@ -2,7 +2,9 @@
 // (#3662), as Node's `util.format` writes them (`formatWithOptionsInternal` in
 // lib/internal/util/inspect.js): `%s` and `%d` of an `any` (`consoleString`, `consoleNumber`),
 // `%i` and `%f` of a number (`consoleInteger`, `consoleFloat`). The compiler splits the literal
-// and converts the other arguments itself (velt_sema `console_format.rs`).
+// and converts the other arguments itself (velt_sema `console_format.rs`). A format string known
+// only as the program runs (`console.log(fmt, x)`, #4542) is split here, its arguments as `any`
+// (`consoleFormats`, `consoleFormatLine`).
 
 import { anyString } from "velt/lang/hooks/any_text";
 import {
@@ -12,9 +14,145 @@ import {
   strByteAt,
   strByteLen,
 } from "velt/lang/intrinsics";
+import { byteSlice, UNCOUNTED } from "velt/lang/string/byte_slice";
 
 declare function velt_rt_strbuf_new(cap: u64, out: string);
 declare function velt_rt_strbuf_finish(buf: string, out: string);
+declare function velt_rt_strbuf_push_str(buf: string, s: string);
+
+/** Is `c` a specifier that takes an argument (`%s %d %i %f %j %o %O %c`)? */
+function takesArg(c: u8): boolean {
+  // s d i f j o O c
+  return c == 115 || c == 100 || c == 105 || c == 102 || c == 106 || c == 111 || c == 79 ||
+    c == 99;
+}
+
+/**
+ * Does `f`, followed by at least one more argument, format the line as Node's `util.format`
+ * reads it: has it a `%%` or a specifier that takes an argument? (velt_sema's `split` is not
+ * `None`.) Without one, the line is printed as without specifiers.
+ */
+function consoleFormats(f: string): boolean {
+  const n = strByteLen(f) as u64;
+  let i: u64 = 0;
+  while (i + 1 < n) {
+    if (strByteAt(f, i) == 37) {
+      const c = strByteAt(f, i + 1);
+      if (c == 37 || takesArg(c)) {
+        return true;
+      }
+      i += 1;
+    }
+    i += 1;
+  }
+  return false;
+}
+
+/** `consoleFormats` of a first argument that may be a string: `false` when it is not one. */
+function consoleFormatsAny(f: any): boolean {
+  return typeof f === "string" && consoleFormats(f as string);
+}
+
+/** `consoleFormatLine` of a first argument `consoleFormatsAny` found a string. */
+function consoleFormatLineAny(f: any, args: any[]): string {
+  return consoleFormatLine(f as string, args);
+}
+
+/**
+ * The line `console.log(f, ...args)` prints when `consoleFormats(f)`: `f` split as velt_sema's
+ * `split` splits a literal, each argument a specifier takes converted for it, and the arguments
+ * no specifier took after it, each after a space (a string as it is, anything else inspected).
+ */
+function consoleFormatLine(f: string, args: any[]): string {
+  let b = "";
+  velt_rt_strbuf_new(64, b);
+  const n = strByteLen(f) as u64;
+  const count = args.length;
+  let used = 0;
+  let last: u64 = 0;
+  let i: u64 = 0;
+  while (i + 1 < n) {
+    if (strByteAt(f, i) == 37) {
+      i += 1;
+      const c = strByteAt(f, i);
+      if (c == 37) {
+        // One `%`: the text up to and with the first.
+        const text = byteSlice(f, last, i, UNCOUNTED);
+        velt_rt_strbuf_push_str(b, text);
+        last = i + 1;
+      } else if (used < count && takesArg(c)) {
+        if (last != i - 1) {
+          const text = byteSlice(f, last, i - 1, UNCOUNTED);
+          velt_rt_strbuf_push_str(b, text);
+        }
+        formatArg(b, c, args[used]);
+        used += 1;
+        last = i + 1;
+      }
+    }
+    i += 1;
+  }
+  if (last < n) {
+    const text = byteSlice(f, last, n, UNCOUNTED);
+    velt_rt_strbuf_push_str(b, text);
+  }
+  for (let k = used; k < count; k++) {
+    velt_rt_strbuf_push_str(b, " ");
+    const v = args[k];
+    if (typeof v === "string") {
+      velt_rt_strbuf_push_str(b, v as string);
+    } else {
+      inspectTop(b, v);
+    }
+  }
+  let s = "";
+  velt_rt_strbuf_finish(b, s);
+  return s;
+}
+
+/** Appends argument `v` as specifier `c` converts it to the builder `b`. */
+function formatArg(b: string, c: u8, v: any): void {
+  let text = "";
+  const t = typeof v;
+  if (c == 115) {
+    text = t === "bigint" ? anyString(v, "") + "n" : consoleString(v);
+  } else if (c == 100) {
+    text = t === "bigint" ? anyString(v, "") + "n" : numberText(consoleNumber(v));
+  } else if (c == 105) {
+    if (t === "bigint") {
+      text = anyString(v, "") + "n";
+    } else if (t === "symbol") {
+      text = "NaN";
+    } else if (t === "number") {
+      text = numberText(consoleInteger(v as number));
+    } else {
+      text = numberText(parseInt(anyString(v, "")));
+    }
+  } else if (c == 102) {
+    if (t === "symbol") {
+      text = "NaN";
+    } else if (t === "number") {
+      text = numberText(consoleFloat(v as number));
+    } else {
+      text = numberText(parseFloat(anyString(v, "")));
+    }
+  } else if (c == 106) {
+    text = hookCall("json_any", v);
+  } else if (c == 111 || c == 79) {
+    inspectTop(b, v);
+    return;
+  }
+  // `%c` takes its argument and writes nothing.
+  velt_rt_strbuf_push_str(b, text);
+}
+
+/** Appends `v` as `console.log` prints it inside a container (a string quoted), at depth 0. */
+function inspectTop(b: string, v: any): void {
+  const start = strByteLen(b) as u64;
+  inspectNested(b, v, 0);
+  // Broken across lines as Node breaks a `console.log` argument.
+  hookCall("inspect_layout", b, start);
+}
 
 /** A number as Node's `%s` writes it: `String(n)`, but `-0` for negative zero. */
 function numberText(n: number): string {
