@@ -1,0 +1,328 @@
+// velt/lang/hooks (internal): one idle worker waits for every worker's I/O (#4535), as tokio's
+// worker that holds the I/O driver does, while the other idle workers sleep on their park words.
+//
+// - Each worker keeps its own reactor (sched_io.velt): its sockets stay registered there and its
+//   tasks keep their home. Every worker's reactor is nested in one more, the outer one (`OUTER`:
+//   `r.nest`, an epoll in an epoll, a kqueue in a kqueue), which reports a worker's tag once when
+//   its reactor has events and not again until it is rearmed.
+// - A worker with nothing to run that takes the outer reactor's lock (`LOCK`) waits in it
+//   (`SLEEP_OUTER`); one that can't sleeps on its park word (`SLEEP_WORD`, a futex or ulock wait,
+//   until its first deadline). `unpark` (sched_wake.velt) wakes each the way it sleeps.
+// - The worker in the outer reactor delivers each reported reactor (`turn`) and rearms it. Of a
+//   worker asleep on its word, the tasks woken that may run elsewhere run here (`E_LEAD_FOR`,
+//   sched_wake.velt `schedule`), up to `LEND_MAX` per turn: the sleeper is not woken for them.
+//   The rest, and pinned and anchored ones, go to its inbox, which wakes it. With `WAKE_HELPER`
+//   tasks queued after its turn, it wakes a sleeper, which borrows half (sched_spread.velt
+//   `borrow`). Not while tasks stay on their worker (`E_STAY`).
+// - Any parking worker may hold the role of the worker that waits for Node's timers
+//   (sched_order_wait.velt `wait`, before this park), one asleep on its word too: its word wait is
+//   timed to the order's time like a reactor wait.
+// - Nobody may be in the outer reactor while workers run (the one that was is running what it
+//   found): their own I/O ticks look at their reactors, the next to park takes the lock, and the
+//   stall monitor's tick looks at the outer reactor while it is free (`watchOuter`), waking a
+//   sleeper whose reactor has events. With every worker asleep on its word, the monitor wakes one
+//   to wait there before it sleeps itself (`unled`).
+// Only on an OS whose reactors nest (`r.NESTS`: Linux, macOS), with several workers, unless
+// `VELT_SCHED_LEAD=0`. Spares the rescue starts sleep in their own reactors.
+
+import { noInline } from "velt/lang/intrinsics";
+import * as r from "#reactor";
+import * as io from "./sched_io";
+import * as m from "./sched_mem";
+import * as ow from "./sched_order_wait";
+import * as q from "./sched_queue";
+import * as sp from "./sched_spread";
+import * as t from "./sched_task";
+import * as wk from "./sched_wake";
+
+/** `E_SLEEP_KIND`s: in its own reactor, in the outer one, on its park word. */
+const SLEEP_OWN: u32 = 0;
+const SLEEP_OUTER: u32 = 1;
+export const SLEEP_WORD: u32 = 2;
+
+/** The outer reactor (0: none, each worker waits in its own). */
+const OUTER = new Atomic<u64>(0);
+/** The outer reactor's lock: 1 while a worker waits in it or delivers what it found. */
+const LOCK = new Atomic<u32>(0);
+
+/**
+ * Tasks queued on the worker that waited, from which it wakes a sleeper to borrow. Fewer wakes
+ * more sleepers for less (4: CPU per request near tokio's at 4 workers); more lets the requests
+ * wait behind each other (16: a p99 above axum's). Measured on `bench/http/techempower` (#4535).
+ */
+export const WAKE_HELPER: usize = 4 * sp.BORROW_MIN;
+/**
+ * The most tasks of a sleeping worker one turn of its reactor runs here (`takes`); the rest go
+ * home and wake it. A connection's task run here makes its calls off its socket's worker, and
+ * more than this made the worker that waits for all the bottleneck: lending them all was 5% below
+ * not lending at 12 workers, 2 matched not lending at 4 and 12 with 8-11% fewer context switches
+ * (keep-alive `bench/http/techempower`, #4522).
+ */
+export const LEND_MAX: usize = 2;
+/** The longest a sleep on the park word lasts at once (microseconds; a timer may be further). */
+const WORD_MAX_US: i64 = 1000000000;
+
+/**
+ * Nests the reactors of executor `g`'s first `n` workers in an outer one, before their threads
+ * start: whether it did (else each waits in its own).
+ */
+export function setUp(g: usize, n: usize): bool {
+  if (!r.NESTS || n < 2) {
+    return false;
+  }
+  const outer = r.open();
+  if (outer === 0) {
+    return false;
+  }
+  for (let i: usize = 0; i < n; i++) {
+    const w = t.worker(i);
+    if (r.nest(outer, m.ld(m.ld(w + t.E_IO) + io.IO_REACTOR), w) !== 0) {
+      // Those nested so far stay so, unused: nobody waits in the outer reactor.
+      return false;
+    }
+  }
+  for (let i: usize = 0; i < n; i++) {
+    m.store32(t.worker(i) + t.E_SLEEP_KIND, SLEEP_WORD);
+  }
+  OUTER.store(outer as u64, "release");
+  return true;
+}
+
+/** Does worker `e` sleep as this module says (not in its own reactor)? */
+export function on(e: usize): bool {
+  return m.ld32(e + t.E_SLEEP_KIND) !== SLEEP_OWN;
+}
+
+/**
+ * Worker `e` (its park word up, nothing queued, I/O block `b`) sleeps until `timeoutMs` at most
+ * (-1: no limit): in the outer reactor if it is free, else on its park word. Awake before it
+ * delivers anything, as sched_io.velt `park`.
+ */
+@noInline
+export function park(e: usize, b: usize, timeoutMs: i64): void {
+  const ms = io.waitMs(b, timeoutMs);
+  if (LOCK.compareExchange(0, 1, "acquire", "acquire") === 0) {
+    m.store32(e + t.E_SLEEP_KIND, SLEEP_OUTER);
+    lead(e, ms);
+    LOCK.store(0, "release");
+  } else {
+    m.store32(e + t.E_SLEEP_KIND, SLEEP_WORD);
+    // Read after the kind (`unpark` reads the kind after taking the word down): either a wake
+    // took it down already, or the waker wakes the word.
+    if (ms !== 0 && m.load32(e + t.E_PARK) === 1) {
+      if (ms < 0) {
+        r.wordWait(e + t.E_PARK, 1);
+      } else {
+        const us = ms * 1000 > WORD_MAX_US ? WORD_MAX_US : ms * 1000;
+        r.wordWaitFor(e + t.E_PARK, 1, us as u32);
+      }
+    }
+    wk.awake(e);
+    // What came for it meanwhile (the worker in the outer reactor delivers it only while it
+    // sleeps).
+    io.look(b);
+  }
+  io.expired(b);
+}
+
+/**
+ * Worker `e` waits in the outer reactor (its lock taken) until `ms` at most and delivers each
+ * reactor it reports.
+ */
+function lead(e: usize, ms: i64): void {
+  const outer = OUTER.load("acquire") as usize;
+  // Read after the kind, as for the park word.
+  const n = m.load32(e + t.E_PARK) === 1 ? r.wait(outer, ms) : 0;
+  wk.awake(e);
+  for (let i: usize = 0; i < n; i++) {
+    const w = r.source(outer, i);
+    if (w !== 0) {
+      turn(e, w, outer);
+    }
+  }
+  if (n !== 0) {
+    helped(e, t.main());
+  }
+}
+
+/**
+ * After worker `e`'s turns (executor `g`): its queue's length published (`E_QUEUED`, which
+ * borrowers read: it was 0 since `e` went idle, and is published again only every `HELP` polls),
+ * and one worker asleep on its word woken to borrow when `e` took `WAKE_HELPER` tasks or more.
+ */
+@noInline
+export function helped(e: usize, g: usize): void {
+  const mode = m.load32Relaxed(e + t.E_MODE);
+  q.lock(e, mode);
+  const queued = q.len(e);
+  q.unlock(e, mode);
+  m.swap(e + t.E_QUEUED, queued);
+  // Not while tasks stay on their worker: a helper would borrow nothing (sched_spread.velt).
+  if (queued >= WAKE_HELPER && m.ld(g + t.E_STAY) === 0) {
+    wakeSleeper(e, g);
+  }
+}
+
+/**
+ * Worker `e` delivers the events of worker `w`'s reactor, which the outer one reported, and
+ * rearms it. While `w` sleeps on its word, its tasks that may run elsewhere are queued here.
+ */
+export function turn(e: usize, w: usize, outer: usize): void {
+  const b = m.ld(w + t.E_IO);
+  const rb = m.ld(b + io.IO_REACTOR);
+  m.spinLock(b + io.IO_RLOCK);
+  // Not while tasks stay on their worker (sched_spread.velt `stay`): no task runs off its home.
+  const lends = w !== e && m.load32(w + t.E_PARK) === 1 && m.ld(t.main() + t.E_STAY) === 0;
+  if (lends) {
+    m.st(e + t.E_LEAD_FOR, w);
+    m.st(e + t.E_LENT, 0);
+  }
+  const woken = io.deliver(rb, r.wait(rb, 0));
+  m.st(e + t.E_LEAD_FOR, 0);
+  r.rearmNest(outer, rb, w);
+  m.store32(b + io.IO_RLOCK, 0);
+  if (woken && w !== e) {
+    // A wake posted to its reactor: it was meant for `w`.
+    unpark(w);
+  }
+}
+
+/**
+ * Wakes one worker of executor `g` asleep on its park word (other than `e`), to borrow from the
+ * busy ones.
+ */
+function wakeSleeper(e: usize, g: usize): void {
+  const n = m.load(g + t.E_COUNT);
+  const ws = m.ld(g + t.E_WORKERS);
+  const me = m.ld(e + t.E_INDEX);
+  for (let j: usize = 1; j < n; j++) {
+    const w = m.ld(ws + 8 * ((me + j) % n));
+    if (m.load32(w + t.E_PARK) === 1 && m.load32(w + t.E_SLEEP_KIND) === SLEEP_WORD) {
+      unpark(w);
+      return;
+    }
+  }
+}
+
+/**
+ * The stall monitor's tick (`now`: the clock): sleeping workers are woken for what nobody waits
+ * for, Node's timers once near (sched_order_wait.velt `watch`) and the events of their reactors
+ * (`watchOuter`).
+ */
+export function tick(now: u64): void {
+  ow.watch(now);
+  watchOuter();
+}
+
+/**
+ * With nobody in the outer reactor (every worker that could be is running), the workers asleep
+ * on their words whose reactors have events are woken to deliver them.
+ */
+function watchOuter(): void {
+  const outer = OUTER.load("acquire") as usize;
+  if (outer === 0 || LOCK.compareExchange(0, 1, "acquire", "acquire") !== 0) {
+    return;
+  }
+  const n = r.wait(outer, 0);
+  for (let i: usize = 0; i < n; i++) {
+    const w = r.source(outer, i);
+    if (w !== 0) {
+      unpark(w);
+      r.rearmNest(outer, m.ld(m.ld(w + t.E_IO) + io.IO_REACTOR), w);
+    }
+  }
+  LOCK.store(0, "release");
+}
+
+/**
+ * The stall monitor, every worker of executor `g` parked, before it sleeps too: whether nobody
+ * waits in the outer reactor, so one worker asleep on its word was woken to wait there (the
+ * monitor ticks on instead: a worker runs). A worker that parked while the outer reactor's lock
+ * was taken (by the tick's `watchOuter`, or by a worker that waited there and runs what it found)
+ * sleeps on its word; with every other one asleep, nobody would deliver the next event of any
+ * reactor, a listener's connections among them, until a timer. The monitor reads the lock after it saw every park word up: a worker that took it is
+ * in the outer reactor or ran (its word down), and the tick's own release is this thread's.
+ * (A check after the tick's release read the words before that store was seen, on x86, and missed
+ * a worker that parked meanwhile: every worker slept 4-5 s at a time with connections waiting.)
+ */
+export function unled(g: usize): bool {
+  return wakeIdle(g, OUTER.load("acquire") as usize, LOCK.load("seqcst") !== 0);
+}
+
+/**
+ * `unled`'s choice, of executor `g` (its workers parked), outer reactor `outer` (0: none) and its
+ * lock taken or not: wakes the first worker asleep on its word when nobody waits in the outer
+ * reactor; whether it did.
+ */
+export function wakeIdle(g: usize, outer: usize, locked: bool): bool {
+  if (outer === 0 || locked) {
+    return false;
+  }
+  const n = m.load(g + t.E_COUNT);
+  const ws = m.ld(g + t.E_WORKERS);
+  for (let i: usize = 0; i < n; i++) {
+    const w = m.ld(ws + 8 * i);
+    if (m.load32(w + t.E_PARK) === 1 && m.load32(w + t.E_SLEEP_KIND) === SLEEP_WORD) {
+      unpark(w);
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Wakes worker `w` if it sleeps (its park word is up), in a reactor or on its word; one that
+ * spins before its park (`PARK_SPIN`, sched_spin.velt) only has its word taken down, which ends
+ * the spin with no system call: it looks again at whatever this wake is for (a task on its inbox,
+ * the last task's end, an exit), as a parked worker does.
+ */
+export function unpark(w: usize): void {
+  const p = m.load32(w + t.E_PARK);
+  if (p !== 1) {
+    if (p === t.PARK_SPIN) {
+      m.cas32(w + t.E_PARK, t.PARK_SPIN, 0);
+    }
+    return;
+  }
+  wakeParked(w);
+}
+
+/**
+ * `unpark` of worker `w`, whose park word was up: out of line, so a waker that finds the worker
+ * awake (the usual case: its caller inlines `unpark`) carries only the look at the word.
+ */
+@noInline
+function wakeParked(w: usize): void {
+  // Counted before the wake, so a scan that reads the count after it sees the wake.
+  m.incOrdered(w + t.E_UNPARKS);
+  if (m.cas32(w + t.E_PARK, 1, 0) === 1) {
+    // Woken is not stalled: the monitor counts from now.
+    m.st(w + t.E_PROGRESS, m.load(t.main() + t.E_TICKS));
+    // How it sleeps, read after the word went down (`park` stores it before its last look at
+    // the word).
+    if (m.load32(w + t.E_SLEEP_KIND) === SLEEP_WORD) {
+      r.wordWake(w + t.E_PARK);
+    } else {
+      io.wake(m.ld(w + t.E_IO));
+    }
+  }
+}
+
+/**
+ * Worker `w` delivers the reactor of worker `h`, asleep on its park word (`turn`): task `k`,
+ * woken there, homed there and free to run elsewhere, is input here and keeps its home, as a
+ * borrow (sched_spread.velt), up to `LEND_MAX` per turn. Whether it took it.
+ */
+@noInline
+export function takes(w: usize, h: usize, k: usize): bool {
+  const lent = m.ld(w + t.E_LENT);
+  if (h !== m.ld(w + t.E_LEAD_FOR) || !t.movable(k) || lent >= LEND_MAX) {
+    return false;
+  }
+  m.st(w + t.E_LENT, lent + 1);
+  const mode = m.load32Relaxed(w + t.E_MODE);
+  q.lock(w, mode);
+  q.pushIo(w, k);
+  q.unlock(w, mode);
+  return true;
+}
