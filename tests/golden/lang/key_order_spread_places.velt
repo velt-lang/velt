@@ -1,0 +1,133 @@
+// A spread whose source is reached from something other than a variable lists the source's keys
+// in the order its object lists them (#1593), and evaluates that start once, as Node does: an
+// element of a module `let` (at a call's index, an `await`'s, `j--`, in a grid, in a module
+// initializer), a field or element of a call's result, a non-null assertion of a call, and an
+// element of a map's entry. Node twin: key_order_spread_places.mjs.
+interface P {
+  a: number;
+  b: string;
+}
+
+interface Pair {
+  x: P;
+  y: P;
+}
+
+interface Holder {
+  items: P[];
+}
+
+interface R {
+  a: number;
+  b: number;
+  c?: boolean;
+}
+
+interface W {
+  k: R;
+}
+
+const R1: R = { b: 1, a: 2 };
+
+const R3: R = { c: false, b: 5, a: 6 };
+
+function rs(): R[] {
+  calls++;
+  return [R1, R3];
+}
+
+function w(): W {
+  calls++;
+  return { k: R3 };
+}
+
+function ws(): W[] {
+  calls++;
+  return [{ k: R3 }];
+}
+
+function showR(label: string, o: R): void {
+  console.log(label, Object.keys(o).join(","), JSON.stringify(o), calls);
+}
+
+let calls = 0;
+
+function p(i: number): P {
+  return i % 2 == 0 ? { a: i, b: "e" + i } : { b: "o" + i, a: i };
+}
+
+let XS: P[] = [p(0), p(1)];
+
+let ONE: P = p(3);
+
+let GRID: P[][] = [[p(0), p(1)], [p(2), p(3)]];
+
+let TOP: P = { ...XS[1], a: 20 };
+
+function pair(): Pair {
+  calls++;
+  return { x: p(0), y: p(1) };
+}
+
+function list(): P[] {
+  calls++;
+  return [p(0), p(1), p(2)];
+}
+
+function holder(): Holder {
+  calls++;
+  return { items: [p(4), p(5)] };
+}
+
+function maybe(i: number): P | undefined {
+  calls++;
+  return i > 0 ? p(i) : undefined;
+}
+
+function at(i: number): number {
+  calls++;
+  return i;
+}
+
+function show(label: string, o: P): void {
+  console.log(label, Object.keys(o).join(","), JSON.stringify(o), calls);
+}
+
+async function idx(i: number): Promise<number> {
+  calls++;
+  return i;
+}
+
+async function later(): Promise<void> {
+  show("module element at an await", { ...XS[await idx(1)], a: 30 });
+}
+
+function main() {
+  show("module initializer", TOP);
+  show("module element 0", { ...XS[0] });
+  show("module element 1", { ...XS[1] });
+  show("module binding", { ...ONE });
+  show("module element, key after", { ...XS[1], a: 10 });
+  show("module element at a call", { ...XS[at(1)] });
+  show("call field", { ...pair().y });
+  show("call field, key after", { ...pair().y, b: "k" });
+  show("call element", { ...list()[1] });
+  show("call element, then another", { ...list()[1], ...list()[0] });
+  show("call field element", { ...holder().items[1] });
+  show("non-null call", { ...maybe(1)! });
+  show("non-null call, key after", { ...maybe(3)!, a: 0 });
+  show("module grid", { ...GRID[at(1)][at(1)] });
+  let j = 1;
+  show("module elements at j--", { ...XS[j--], ...XS[j--] });
+  const m = new Map<string, P[]>();
+  m.set("k", [p(0), p(1)]);
+  show("map get element", { ...m.get("k")![1] });
+  showR("call element, optional key", { ...rs()[1] });
+  showR("call field, optional key", { ...w().k });
+  showR("call element field", { ...ws()[0].k });
+  showR("two call elements", { ...rs()[0], ...rs()[1] });
+  XS[0] = { b: "n", a: 7 };
+  show("module element written", { ...XS[0] });
+  console.log(calls);
+  void later();
+}

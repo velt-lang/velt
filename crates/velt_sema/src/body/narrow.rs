@@ -38,6 +38,11 @@ impl FnCx<'_, '_> {
         }
         match &cond.kind {
             ast::ExprKind::Paren(inner) => self.narrowing(inner),
+            // `(x = f(), x !== null)`: what the last operand says, read after the others.
+            ast::ExprKind::Comma(items) => match items.last() {
+                Some(last) => self.narrowing(last),
+                None => (vec![], vec![]),
+            },
             ast::ExprKind::Unary {
                 op: ast::UnaryOp::Not,
                 expr,

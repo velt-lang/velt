@@ -8,8 +8,9 @@
 // through its worker's inbox; while a timer is set, a round of yields with nothing due leaves its
 // look out, but not while the inbox holds a task: a lone worker takes its inbox only at a look
 // or when its queues run out. `yielder` spins 2 ms per yield and lets `waiter` start a `stat`
-// after its fifth; `waiter` resumes within 10 yields (the pool's thread may start first; a skipped
-// look made it wait for the I/O interval, about 55).
+// after its fifth; `waiter` resumes within 40 yields (the pool's thread may start first, and on a
+// loaded machine the thread's start and the `stat` take a few spins: 12-24 seen on Windows CI,
+// #4537; a skipped look made it wait for the I/O interval, about 55).
 // Node twin: task_pool_result_during_yields.mjs.
 import { stat } from "velt/fs";
 
@@ -57,7 +58,7 @@ async function main(): Promise<void> {
   clearTimeout(id);
   const after = resumedAt - startedAt;
   console.log(
-    resumedAt >= 0 && after <= 10
+    resumedAt >= 0 && after <= 40
       ? "resumed a few yields after the call"
       : `resumed ${after} yields after the call`,
   );
