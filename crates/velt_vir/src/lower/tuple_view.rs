@@ -25,6 +25,9 @@
 //! table first (keyed by the original's data pointer and the view type), so two conversions of
 //! one value to `U` are one value (`===`, `Set` keys).
 //!
+//! **Loops.** A view word test is noted for loop versioning (view_unswitch.rs): a loop with such
+//! tests runs a copy without them while no `TupleView` is alive, which std counts.
+//!
 //! A program without such a conversion has no view types and compiles as before.
 
 use velt_sema::hir::{self, TyId, TyKind};
@@ -40,6 +43,7 @@ use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Ty};
 
 const VIEW_CLASS: &str = velt_common::std_hook!(tuple_view);
 const VIEW_NEW: &str = velt_common::std_hook!(tuple_view_new);
+const VIEWS_LIVE: &str = velt_common::std_hook!(tuple_views_live);
 
 impl Cx<'_> {
     /// May a value of the tuple type `t` be a view?
@@ -106,6 +110,39 @@ impl Cx<'_> {
         !std && !glue_for_std && matches!(self.raw_kind(t), TyKind::Tuple(_))
     }
 
+    /// Does a drop of a value of `t` run no code of the program's: no class (a `[Symbol.dispose]`
+    /// may be anywhere below one), function value, interface or dynamic value, only strings,
+    /// numbers and the tuples, arrays, options and plain object types of them (a tuple view's
+    /// object, which its drop releases, runs none either)?
+    pub(super) fn drop_runs_no_code(&mut self, t: TyId) -> bool {
+        self.drop_runs_no_code_in(t, &mut vec![])
+    }
+
+    fn drop_runs_no_code_in(&mut self, t: TyId, seen: &mut Vec<TyId>) -> bool {
+        let t = self.ph_rep(t);
+        if !self.needs_drop(t) || seen.contains(&t) {
+            return true;
+        }
+        seen.push(t);
+        match self.kind(t) {
+            TyKind::Str => true,
+            TyKind::Array(e) if !self.array_view(t) => self.drop_runs_no_code_in(e, seen),
+            TyKind::Tuple(_) | TyKind::Option(..) | TyKind::Result(..) => {
+                let parts = self.part_types(t);
+                parts
+                    .into_iter()
+                    .all(|p| self.drop_runs_no_code_in(p, seen))
+            }
+            TyKind::Adt(d, _) if !self.is_class(t) && self.dispose_of(d).is_none() => {
+                let parts = self.part_types(t);
+                parts
+                    .into_iter()
+                    .all(|p| self.drop_runs_no_code_in(p, seen))
+            }
+            _ => false,
+        }
+    }
+
     /// The view types implied by this pass's facts: the targets, each boxed, and the types of
     /// the tuples they view, boxed so that the `any` a view holds is the tuple itself.
     pub(super) fn close_tuple_views(&mut self, next: &mut Boxing) {
@@ -161,6 +198,12 @@ impl FnLower<'_, '_> {
         if self.cx.tuple_view(bty) {
             self.view_write_at(mark, bty, cint(i128::from(index), Ty::U64));
         }
+    }
+
+    /// The instance of `tupleViewsLive` (view_unswitch.rs).
+    pub(super) fn tuple_views_live_fn(&mut self) -> vir::FuncId {
+        let d = self.cx.std_hook(VIEWS_LIVE);
+        self.cx.func_for_direct(d, vec![], self.mode)
     }
 
     /// The type `TupleView`.
@@ -312,6 +355,7 @@ impl FnLower<'_, '_> {
             return hdr;
         }
         let (is, v) = self.tuple_view_word(&hdr);
+        self.note_tuple_view_test(&is);
         let (yes, join) = (self.new_block(), self.new_block());
         self.branch(is, yes, join);
         self.switch_to(yes);
@@ -377,6 +421,7 @@ impl FnLower<'_, '_> {
         let pp = self.operand_place(bx, Ty::Ptr);
         let hdr = proj(&pp, Proj::Deref(payload));
         let (is, v) = self.tuple_view_word(&hdr);
+        self.note_tuple_view_test(&is);
         let (yes, join) = (self.new_block(), self.new_block());
         self.branch(is, yes, join);
         self.switch_to(yes);
@@ -422,6 +467,7 @@ impl FnLower<'_, '_> {
         self.assign(Place::local(tb), Rvalue::Use(table));
         let pp = self.operand_place(Operand::Copy(bx.clone()), Ty::Ptr);
         let (is, v) = self.tuple_view_word(&proj(&pp, Proj::Deref(payload)));
+        self.note_tuple_view_test(&is);
         let (yes, join) = (self.new_block(), self.new_block());
         self.branch(is, yes, join);
         self.switch_to(yes);
@@ -459,10 +505,31 @@ impl FnLower<'_, '_> {
     /// In the drop of the inline value `hdr` of the view type `t`: a view leaves the runtime's
     /// table and releases its view object.
     pub(super) fn tuple_view_drop(&mut self, hdr: &Place, t: TyId) {
-        let (is, v) = self.tuple_view_word(hdr);
+        // Out of line (`Glue::ViewDrop`), so that the drop of a plain tuple stays as small as in
+        // a program without views.
+        let w = self.rvalue_temp(
+            Ty::Ptr,
+            Rvalue::Use(Operand::Copy(proj(hdr, Proj::Field(0)))),
+        );
+        let is = self.proxy_tagged(w);
         let (yes, join) = (self.new_block(), self.new_block());
         self.branch(is, yes, join);
         self.switch_to(yes);
+        let at = self.addr(hdr.clone());
+        self.call_glue(super::Glue::ViewDrop, t, vec![at]);
+        self.goto(join);
+        self.switch_to(join);
+    }
+
+    /// The body of `Glue::ViewDrop` for the tuple view type `t`: the view whose inline value
+    /// `p` points at leaves the runtime's table, and its view object is released.
+    pub(super) fn tuple_view_drop_body(&mut self, p: vir::Local, t: TyId) {
+        let payload = self.cx.payload_ty(t);
+        let hdr = Place {
+            local: p,
+            proj: vec![Proj::Deref(payload)],
+        };
+        let (_, v) = self.tuple_view_word(&hdr);
         let target = self.tuple_view_target(&v);
         let data = Operand::Copy(proj(&target, Proj::Field(0)));
         let key = self.cx.view_key(t);
@@ -470,7 +537,6 @@ impl FnLower<'_, '_> {
         let cls = self.tuple_view_class();
         let vp = Place::local(self.copy_to_temp(v, Ty::Ptr));
         self.drop_glue(vp, cls);
-        self.goto(join);
-        self.switch_to(join);
+        self.terminate(vir::Terminator::Return(super::unit()));
     }
 }

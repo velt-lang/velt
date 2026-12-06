@@ -30,7 +30,7 @@
 //! | WeakBoxTrace | `(box: ptr, visit: ptr, ctx: ptr)` | Trace of a boxed weak map value       |
 //! | ProxyGet / ProxySet | `(proxy: ptr, key: ptr, v: ptr)` | a field of type `ty` through a typed proxy's `get` / `set` trap (proxy_typed.rs) |
 //! | JsText    | `(p: ptr, buf: ptr)`               | append `String(*p)` of an array that may hold itself (template/js_list.rs) |
-//! | ViewDrop  | `(p: ptr)`                         | release the array view whose header is at `p` (array_view.rs) |
+//! | ViewDrop  | `(p: ptr)`                         | release the array or tuple view whose header is at `p` (array_view.rs, tuple_view.rs) |
 //! | MirrorDrop | `(p: ptr)`                        | Drop of an array that is not a view: a view's mirror (array_view.rs) |
 //!
 //! Class objects in a hierarchy with a vtable are dropped/cloned/formatted/transferred through

@@ -30,6 +30,22 @@
 //!   it is false in the copy, and an access past its length is a plain array's, which is only
 //!   the out-of-bounds error, as in a program without views.
 //!
+//! Tuple views (tuple_view.rs) are versioned too, on another fact: a tuple's view word holds a
+//! counted reference to its `TupleView` object, so while no such object is alive
+//! (`tupleViewsLive`, a count std keeps in a static atomic) no tuple is a view.
+//! - A test before the loop enters the copy only while none is alive, and in the copy every test
+//!   of a tuple's view word is false.
+//! - A call in the copy that may run code may make a view (a conversion from `any` is a call of
+//!   std's `tupleViewNew`): after it the copy goes on only while none is alive, else in the
+//!   original at the same point, as a test that leaves does. A runtime function that calls no
+//!   code back, a quiet function and the drop of a value whose drop runs no code are no such
+//!   calls (`may_make_tuple_view`). A view made on another thread is no value this loop reads:
+//!   a value reaches another thread transferred (a view goes as a plain tuple) or in a
+//!   `shared`, which the loop reads through calls.
+//! - In such a version a local whose address only goes straight into its block's call (`&t`
+//!   handed to drop glue) is the copy's own, as the other locals are, so that velt_opt pairs the
+//!   copy's retains and releases (borrowed_copies) as in a program without views.
+//!
 //! The backend should compile the copy as it would the loop of a program without views: the
 //! copy's blocks are in the order the backend's own loop versioning leaves a copy in (reverse
 //! postorder), and the way from the test before the loop into the original calls
@@ -63,6 +79,12 @@ pub(super) struct ViewLoops {
     /// The loops lowered: their header (the block entered from before the loop) and the
     /// range of blocks made while lowering them.
     loops: Vec<(BlockId, u32, u32)>,
+    /// The view word tests of tuple views (tuple_view.rs): false in a copy entered while no
+    /// tuple view is alive (module docs, "Tuple views").
+    tuples: FxHashSet<Local>,
+    /// The drop glue called directly whose drop runs no code (`Cx::drop_runs_no_code`): a
+    /// call of it makes no tuple view.
+    pub(super) silent: FxHashSet<vir::FuncId>,
 }
 
 impl FnLower<'_, '_> {
@@ -104,7 +126,7 @@ impl FnLower<'_, '_> {
         def: velt_sema::hir::DefId,
         by_arg: bool,
     ) {
-        if !self.cx.boxing.array_views.is_empty() {
+        if !self.cx.boxing.array_views.is_empty() || !self.cx.boxing.tuple_views.is_empty() {
             self.view_loops.quiet.insert(f, (def, by_arg));
         }
     }
@@ -119,9 +141,27 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// The test `is` reads a tuple view's word (tuple_view.rs). A branch on it must go to its
+    /// first target for a view.
+    pub(super) fn note_tuple_view_test(&mut self, is: &Operand) {
+        if let Operand::Copy(Place { local, proj }) = is {
+            if proj.is_empty() {
+                self.view_loops.tuples.insert(*local);
+            }
+        }
+    }
+
+    /// The drop glue `f` of `ty` is called directly: in a program with tuple views, a call of
+    /// it makes none when the drop runs no code.
+    pub(super) fn note_drop_call(&mut self, f: vir::FuncId, ty: velt_sema::hir::TyId) {
+        if !self.cx.boxing.tuple_views.is_empty() && self.cx.drop_runs_no_code(ty) {
+            self.view_loops.silent.insert(f);
+        }
+    }
+
     /// Are there loops [`Self::version_view_loops`] would version?
     pub(super) fn has_view_loops(&self) -> bool {
-        !self.view_loops.tests.is_empty()
+        !self.view_loops.tests.is_empty() || !self.view_loops.tuples.is_empty()
     }
 
     /// The first block of a loop about to be lowered (for [`Self::note_loop`]).
@@ -131,7 +171,7 @@ impl FnLower<'_, '_> {
 
     /// A loop with header `header` was lowered into the blocks from `first` on.
     pub(super) fn note_loop(&mut self, header: BlockId, first: u32) {
-        if !self.cx.boxing.array_views.is_empty() {
+        if !self.cx.boxing.array_views.is_empty() || !self.cx.boxing.tuple_views.is_empty() {
             let end = self.blocks.len() as u32;
             self.view_loops.loops.push((header, first, end));
         }
@@ -140,7 +180,7 @@ impl FnLower<'_, '_> {
     /// Version the loops of the module docs, outermost first; a loop inside one versioned for
     /// a box is not versioned for it again.
     pub(super) fn version_view_loops(&mut self, params: usize) {
-        if self.view_loops.tests.is_empty() {
+        if !self.has_view_loops() {
             return;
         }
         let versions = self.view_loop_versions();
@@ -161,6 +201,7 @@ impl FnLower<'_, '_> {
         // The blocks using each test (the copies made below are in no loop's range).
         let mut tested: FxHashSet<Local> = self.view_loops.tests.iter().map(|x| x.0).collect();
         tested.extend(self.view_loops.slows.iter().copied());
+        tested.extend(self.view_loops.tuples.iter().copied());
         let uses = self.test_uses(&tested);
         let mut handled: FxHashSet<Local> = FxHashSet::default();
         for (h, first, end) in loops {
@@ -178,9 +219,14 @@ impl FnLower<'_, '_> {
                 .filter(|(t, _)| !handled.contains(t) && used_here(t))
                 .copied()
                 .collect();
-            if here.is_empty() {
+            let tuples: FxHashSet<Local> = (self.view_loops.tuples.iter())
+                .filter(|t| !handled.contains(t) && used_here(t))
+                .copied()
+                .collect();
+            if here.is_empty() && tuples.is_empty() {
                 continue;
             }
+            handled.extend(tuples.iter().copied());
             let mut seen = FxHashSet::default();
             let boxes: Vec<(Local, Ty)> = here
                 .iter()
@@ -207,6 +253,7 @@ impl FnLower<'_, '_> {
                 plain,
                 leave,
                 slows,
+                tuples,
             };
             out.push(Version {
                 h,
@@ -352,6 +399,7 @@ impl FnLower<'_, '_> {
             plain,
             leave,
             slows,
+            tuples,
         } = tests;
         let inside: FxHashSet<BlockId> = region.iter().copied().collect();
         let copies = self.blocks.len();
@@ -378,6 +426,14 @@ impl FnLower<'_, '_> {
                 _ => None,
             })
             .collect();
+        // In a version for tuple views, a local whose address only goes straight into its
+        // block's call (`&t` to drop glue) is the copy's own, so that velt_opt sees each loop's
+        // borrowed copies on their own (borrowed_copies): no pointer to it is live where the
+        // copy goes on in the original.
+        if !tuples.is_empty() {
+            let lent = self.lent_to_calls(region);
+            outside.retain(|l| !lent.contains(l));
+        }
         outside.extend(self.poll_inputs());
         for (i, (stmts, term)) in self.blocks.iter_mut().enumerate().take(copies) {
             if self.live[i] && !inside.contains(&BlockId(i as u32)) {
@@ -412,7 +468,7 @@ impl FnLower<'_, '_> {
         // Where the copy goes on in the original, the original's locals take the values of the
         // copy's that are live there (and assigned on every way there).
         let proven = self.plain_headers(h, region, tests, params);
-        let hand = match leave.is_empty() && slows.is_empty() {
+        let hand = match leave.is_empty() && slows.is_empty() && tuples.is_empty() {
             true => HandOver::default(),
             false => HandOver::of(&self.blocks, h, region, fresh.keys().copied()),
         };
@@ -440,11 +496,34 @@ impl FnLower<'_, '_> {
                 edge
             };
             let term = match term {
-                // A test of one of `boxes`, or of a header known plain, is false in the copy.
+                // A test of one of `boxes`, or of a header known plain, is false in the copy, and
+                // so is a tuple view's while none is alive.
                 Some(Terminator::Branch { cond, els, .. })
-                    if named(plain, &cond) || proven.tests.contains(&b) =>
+                    if named(plain, &cond) || proven.tests.contains(&b) || named(tuples, &cond) =>
                 {
                     Some(Terminator::Goto(els))
+                }
+                // A call that may run code may make a tuple view: the copy goes on after it only
+                // while none is alive, else in the original.
+                Some(Terminator::Call {
+                    callee,
+                    args,
+                    dest,
+                    next,
+                    unwind,
+                }) if !tuples.is_empty() && self.may_make_tuple_view(&callee) => {
+                    let check = self.new_block();
+                    self.live[check.0 as usize] = true;
+                    let back = hand_over(self, next);
+                    let on = map.get(&next).copied().unwrap_or(next);
+                    self.tuple_views_live_check(check, locs.1, back, on);
+                    Some(Terminator::Call {
+                        callee,
+                        args,
+                        dest,
+                        next: check,
+                        unwind,
+                    })
                 }
                 Some(Terminator::Branch { cond, then, els }) if named(leave, &cond) => {
                     let then = hand_over(self, then);
@@ -482,6 +561,18 @@ impl FnLower<'_, '_> {
         self.live[entry.0 as usize] = true;
         self.loc = self.block_locs[h.0 as usize].1;
         let mut at = entry;
+        if !tuples.is_empty() {
+            // The copy runs only while no tuple view is alive.
+            let next = self.new_block();
+            let cold = self.new_block();
+            self.tuple_views_live_check(at, self.loc, cold, next);
+            self.live[cold.0 as usize] = true;
+            self.live[next.0 as usize] = true;
+            self.switch_to(cold);
+            self.call_rt(Rt::ArrayViewCold, vec![], None);
+            self.goto(h);
+            at = next;
+        }
         for (l, t) in boxes {
             self.switch_to(at);
             let bx = Operand::Copy(Place::local(*l));
@@ -508,12 +599,86 @@ impl FnLower<'_, '_> {
     }
 }
 
+impl FnLower<'_, '_> {
+    /// The locals of the loop `region` whose address is taken only into a temporary that is
+    /// used once, as an argument of its block's call.
+    fn lent_to_calls(&self, region: &[BlockId]) -> FxHashSet<Local> {
+        let mut uses: FxHashMap<Local, usize> = FxHashMap::default();
+        let mut count = |l: &mut Local| *uses.entry(*l).or_default() += 1;
+        for (stmts, term) in &self.blocks {
+            let (mut stmts, mut term) = (stmts.clone(), term.clone());
+            stmts.iter_mut().for_each(|s| stmt_locals(s, &mut count));
+            term.iter_mut().for_each(|t| term_locals(t, &mut count));
+        }
+        let mut lent = FxHashSet::default();
+        let mut not = FxHashSet::default();
+        for &b in region {
+            let (stmts, term) = &self.blocks[b.0 as usize];
+            let args: Vec<&Operand> = match term {
+                Some(Terminator::Call { args, .. }) => args.iter().collect(),
+                _ => vec![],
+            };
+            for s in stmts {
+                if let vir::Stmt::Assign(t, Rvalue::AddrOf(p)) = s {
+                    if matches!(p.proj.first(), Some(Proj::Deref(_))) {
+                        continue;
+                    }
+                    // The temporary: assigned here, and read once, by the call.
+                    let once = t.proj.is_empty()
+                        && uses.get(&t.local) == Some(&2)
+                        && args.iter().any(|a| is_local(a, t.local));
+                    match once {
+                        true => lent.insert(p.local),
+                        false => not.insert(p.local),
+                    };
+                }
+            }
+        }
+        lent.retain(|l| !not.contains(l));
+        lent
+    }
+
+    /// May a call of `callee` in a loop's copy make a tuple view: may it run code? A runtime
+    /// function that calls no code back, a quiet function (quiet.rs) and the drop of a value
+    /// whose drop runs no code cannot.
+    fn may_make_tuple_view(&self, callee: &vir::Callee) -> bool {
+        match callee {
+            vir::Callee::Extern(e) => {
+                // A string's runtime functions (`velt_rt_str_drop` too) call nothing back.
+                let e = &self.cx.externs[e.0 as usize];
+                super::boxing::calls_back(e) && !e.symbol.starts_with("velt_rt_str")
+            }
+            vir::Callee::Func(g) => {
+                !self.view_loops.quiet.contains_key(g) && !self.view_loops.silent.contains(g)
+            }
+            _ => true,
+        }
+    }
+
+    /// At the block `at` (location `loc`): on to `live` when a tuple view is alive
+    /// (`tupleViewsLive`), else to `none`.
+    fn tuple_views_live_check(
+        &mut self,
+        at: BlockId,
+        loc: Option<vir::SrcLoc>,
+        live: BlockId,
+        none: BlockId,
+    ) {
+        self.switch_to(at);
+        self.loc = loc;
+        let r = Place::local(self.temp(Ty::Bool));
+        super::hook_calls::tuple_views_live(self, super::hook_calls::Construct::TupleView)
+            .emit_to(self, r.clone());
+        self.branch(Operand::Copy(r), live, none);
+    }
+}
+
 /// A loop to version: its header, its blocks, the boxes tested before it, and its tests.
 pub(super) struct Version {
     h: BlockId,
     region: Vec<BlockId>,
     pub(super) boxes: Vec<(Local, Ty)>,
-    tests: Tests,
+    pub(super) tests: Tests,
 }
 
 /// The tests in a loop's copy: false there (`plain`), going on in the original when true
@@ -522,6 +687,8 @@ pub(super) struct Tests {
     pub(super) plain: FxHashSet<Local>,
     pub(super) leave: FxHashSet<Local>,
     pub(super) slows: FxHashSet<Local>,
+    /// Tuple view word tests: false in the copy, which runs while no tuple view is alive.
+    pub(super) tuples: FxHashSet<Local>,
 }
 
 fn is_local(o: &Operand, l: Local) -> bool {
