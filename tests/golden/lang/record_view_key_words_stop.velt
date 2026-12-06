@@ -1,0 +1,14 @@
+// A key built at run time that shares its length and first eight bytes with a field
+// (`field_alphb`, `field_alpha`), written through a view of a class instance: it is no field, so
+// the write stops the program with Node's `TypeError` naming it (#4472; record_view_key_words),
+// the field keeping its value. Node twin: record_view_key_words_stop.mjs (the instance sealed).
+class P {
+  field_alpha = 0;
+}
+const x: any = new P();
+const r = x as Record<string, any>;
+const head = "field_alp";
+r[head + "ha"] = 1;
+console.log(x.field_alpha);
+r[head + "hb"] = 3;
+console.log("not reached");
