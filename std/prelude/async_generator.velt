@@ -6,6 +6,7 @@ import {
   asyncGeneratorReturn,
   asyncGeneratorValue,
 } from "velt/lang/intrinsics";
+import { GENERATOR_RETURN_VALUE } from "velt/lang/hooks/keys";
 import { iteratorDone } from "velt/lang/iterator/done";
 
 /**
@@ -61,6 +62,13 @@ export class AsyncGenerator<T, E = never> implements AsyncIterator<T, E>, AsyncI
     } finally {
       this.passTurn(mine);
     }
+  }
+
+  // `return(value)` called through `any` (the compiler calls this for it): closes the generator
+  // as `return()` does and resolves to a result finished with `value`, as JavaScript does.
+  async [GENERATOR_RETURN_VALUE](value: any): Promise<{ value: any; done: boolean }> {
+    await this.return();
+    return { value: value, done: true };
   }
 
   /** An async generator is its own iterator. */
