@@ -281,7 +281,7 @@ export async function listenOn(addr: string): Promise<IoResult<u64>> {
     }
     return failed(st, 0);
   }
-  return adopt(fd, io.F_LISTENER | io.F_ACCEPTS, io.READ);
+  return adopt(fd, io.F_LISTENER, io.READ);
 }
 
 /** The port listener `l` is bound to (0 once closed). */

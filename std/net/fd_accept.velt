@@ -1,7 +1,7 @@
 // velt/net (internal): accepting on a listener of the reactor of the executor in Velt, and closing
 // it (std/net/tcp_sched.velt). The accept's system call runs without the listener's lock, so the
-// accept loops of several workers on one listener hold it only for a moment; the loops take the
-// connections in turn (std/lang/hooks/sched_io_wake.velt `wakeOne`).
+// accept tasks of several workers on one listener (and the reactor delivering its events) hold it
+// only for a moment.
 
 import { IoResult } from "velt/native/result";
 import { promiseAt } from "velt/lang/intrinsics";
@@ -23,7 +23,6 @@ const TCP_NODELAY: i32 = 1;
  * (std/lang/hooks/sched_budget.velt) its wait yields, and the accept comes in the task's next turn.
  */
 export async function accept(l: u64): Promise<IoResult<u64>> {
-  let waited = false;
   while (true) {
     const s = tb.enter(l);
     if (s === 0) {
@@ -39,25 +38,11 @@ export async function accept(l: u64): Promise<IoResult<u64>> {
       tb.leave(s);
       // SAFETY: `waitFor` makes a heap future, given up to the promise.
       await unsafe { promiseAt<void>(wt.waitFor(l, io.K_READ, 0, 0)) };
-      waited = true;
       continue;
     }
-    if (!waited && m.ld(s + io.S_WAITERS) !== 0 && wt.satisfied(s, io.K_READ, 0)) {
-      // An accept loop back for more while others wait: the next connection is the next one's
-      // in turn (sched_io_wake.velt `wakeOne`), and this one waits behind them. Taking every
-      // connection of a burst itself, it would home them all on its worker while the others
-      // still woke.
-      ww.wakeOne(s);
-      tb.leave(s);
-      // SAFETY: `waitFor` makes a heap future, given up to the promise.
-      await unsafe { promiseAt<void>(wt.waitFor(l, io.K_READ, ww.BEHIND, 0)) };
-      waited = true;
-      continue;
-    }
-    // The system call runs without the lock, so the accept loops of several workers on one
-    // listener (and the reactor delivering its events) hold it only for a moment. Counted in
-    // flight meanwhile (`S_ACCEPTS`): a close leaves the descriptor to the last one out
-    // (`closeListener`), so it can't become another socket's under the call.
+    // The system call runs without the lock. Counted in flight meanwhile (`S_ACCEPTS`): a close
+    // leaves the descriptor to the last one out (`closeListener`), so it can't become another
+    // socket's under the call.
     const lfd = m.ld(s + io.S_FD) as i32;
     const tick = m.ld(s + io.S_TICK);
     m.st(s + io.S_ACCEPTS, m.ld(s + io.S_ACCEPTS) + 1);
@@ -73,26 +58,11 @@ export async function accept(l: u64): Promise<IoResult<u64>> {
       return failed(closed(), 0);
     }
     if (fd >= 0) {
-      // A connection with no wait first: more than one came at once, and each event wakes one
-      // waiter (sched_io_wake.velt `wakeOne`): another takes the rest alongside. Woken for it: a
-      // loop that handed it on waits behind, and this task may not come back for the next one
-      // (`wakeBehind`).
-      if (m.ld(s + io.S_WAITERS) !== 0) {
-        if (waited) {
-          ww.wakeBehind(s);
-        } else {
-          ww.wakeOne(s);
-        }
-      }
       tb.unlock(s);
       setOn(fd, IPPROTO_TCP, TCP_NODELAY);
       return adopt(fd, 0, io.READ | io.WRITE);
     }
     const fresh = e === r.EAGAIN && foundNothing(s, tick);
-    if (e === r.EAGAIN && !fresh && waited) {
-      // Woken for nothing (another loop took it, or the readiness was old): not a turn.
-      ww.turnBack(s);
-    }
     tb.unlock(s);
     if (e === r.EAGAIN && fresh) {
       continue;
@@ -100,7 +70,6 @@ export async function accept(l: u64): Promise<IoResult<u64>> {
     if (e === r.EAGAIN) {
       // SAFETY: `waitFor` makes a heap future, given up to the promise.
       await unsafe { promiseAt<void>(wt.waitFor(l, io.K_READ, 0, 0)) };
-      waited = true;
     } else if (e !== r.EINTR && sys.codeOf(e) !== 8) {
       return failed(osError(e), 0);
     }

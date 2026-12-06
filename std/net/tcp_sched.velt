@@ -62,7 +62,7 @@ export async function velt_rt_tcp_listen(addr: string): Promise<IoResult<u64>> {
   if (handed.code !== 0) {
     return handed;
   }
-  return fs.adopt(handed.value as i32, io.F_LISTENER | io.F_ACCEPTS, io.READ);
+  return fs.adopt(handed.value as i32, io.F_LISTENER, io.READ);
 }
 
 /**
