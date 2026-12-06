@@ -125,6 +125,9 @@ impl FnCx<'_, '_> {
             return;
         }
         let hidden = Hidden::new(stmts, forward, i);
+        // A link whose type can't be inferred is not kept: the trial around it reports it, as
+        // without the pre-pass, so its report here is dropped (once each, in source order).
+        let diags = self.cx.diags.len();
         for k in order {
             let f = &forward[k];
             let S::Var(v) = &stmts[f.decl].kind else {
@@ -140,6 +143,7 @@ impl FnCx<'_, '_> {
             }
             self.forward_trial_ty((stmts, forward), (f.first, f.decl), name, init);
         }
+        self.cx.diags.truncate(diags);
     }
 }
 
