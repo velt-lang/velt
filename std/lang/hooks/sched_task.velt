@@ -394,10 +394,9 @@ export const E_LEAD_FOR: usize = 1184;
 /**
  * How the worker sleeps while its park word is up (sched_lead.velt): 0 in its own reactor (one
  * worker, a spare, an OS whose reactors don't nest), 1 in the reactor of every worker's reactors,
- * `SLEEP_WORD` on its park word. `unpark` wakes it by that.
+ * 2 on its park word. `unpark` wakes it by that.
  */
 export const E_SLEEP_KIND: usize = 1192;
-export const SLEEP_WORD: u32 = 2;
 export const E_SIZE: usize = 1200;
 /** The spawns of a lazy worker 0's poll that go on `E_PREST`, which the monitor may take. */
 export const PEND_STACKED: usize = 64;

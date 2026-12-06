@@ -30,17 +30,22 @@ import * as sp from "./sched_spread";
 import * as t from "./sched_task";
 import * as wk from "./sched_wake";
 
-/** `E_SLEEP_KIND`s: in its own reactor, in the outer one (`SLEEP_WORD`: on its park word). */
+/** `E_SLEEP_KIND`s: in its own reactor, in the outer one, on its park word. */
 const SLEEP_OWN: u32 = 0;
 const SLEEP_OUTER: u32 = 1;
+const SLEEP_WORD: u32 = 2;
 
 /** The outer reactor (0: none, each worker waits in its own). */
 const OUTER = new Atomic<u64>(0);
 /** The outer reactor's lock: 1 while a worker waits in it or delivers what it found. */
 const LOCK = new Atomic<u32>(0);
 
-/** Input queued on the worker that waited, from which it wakes a sleeper to borrow. */
-const WAKE_HELPER: usize = 2 * sp.BORROW_MIN;
+/**
+ * Tasks queued on the worker that waited, from which it wakes a sleeper to borrow. Fewer wakes
+ * more sleepers for less (4: CPU per request near tokio's at 4 workers); more lets the requests
+ * wait behind each other (16: a p99 above axum's). Measured on `bench/http/techempower` (#4535).
+ */
+const WAKE_HELPER: usize = 4 * sp.BORROW_MIN;
 /** The longest a sleep on the park word lasts at once (microseconds; a timer may be further). */
 const WORD_MAX_US: i64 = 1000000000;
 
@@ -64,7 +69,7 @@ export function setUp(g: usize, n: usize): bool {
     }
   }
   for (let i: usize = 0; i < n; i++) {
-    m.store32(t.worker(i) + t.E_SLEEP_KIND, t.SLEEP_WORD);
+    m.store32(t.worker(i) + t.E_SLEEP_KIND, SLEEP_WORD);
   }
   OUTER.store(outer as u64, "release");
   return true;
@@ -88,7 +93,7 @@ export function park(e: usize, b: usize, timeoutMs: i64): void {
     lead(e, ms);
     LOCK.store(0, "release");
   } else {
-    m.store32(e + t.E_SLEEP_KIND, t.SLEEP_WORD);
+    m.store32(e + t.E_SLEEP_KIND, SLEEP_WORD);
     // Read after the kind (`unpark` reads the kind after taking the word down): either a wake
     // took it down already, or the waker wakes the word.
     if (ms !== 0 && m.load32(e + t.E_PARK) === 1) {
@@ -122,7 +127,24 @@ function lead(e: usize, ms: i64): void {
       turn(e, w, outer);
     }
   }
-  if (m.load(e + t.E_QUEUED) >= WAKE_HELPER) {
+  if (n !== 0) {
+    helped(e);
+  }
+}
+
+/**
+ * After worker `e`'s turns: its queue's length published (`E_QUEUED`, which borrowers read: it
+ * was 0 since `e` went idle, and is published again only every `HELP` polls), and one worker
+ * asleep on its word woken to borrow when `e` took `WAKE_HELPER` tasks or more.
+ */
+@noInline
+export function helped(e: usize): void {
+  const mode = m.load32Relaxed(e + t.E_MODE);
+  q.lock(e, mode);
+  const queued = q.len(e);
+  q.unlock(e, mode);
+  m.swap(e + t.E_QUEUED, queued);
+  if (queued >= WAKE_HELPER) {
     wakeSleeper(e);
   }
 }
@@ -156,7 +178,7 @@ function wakeSleeper(e: usize): void {
   const me = m.ld(e + t.E_INDEX);
   for (let j: usize = 1; j < n; j++) {
     const w = t.worker((me + j) % n);
-    if (m.load32(w + t.E_PARK) === 1 && m.load32(w + t.E_SLEEP_KIND) === t.SLEEP_WORD) {
+    if (m.load32(w + t.E_PARK) === 1 && m.load32(w + t.E_SLEEP_KIND) === SLEEP_WORD) {
       unpark(w);
       return;
     }
@@ -203,7 +225,7 @@ function watchOuter(): void {
   }
   for (let i: usize = 0; i < count; i++) {
     const w = t.worker(i);
-    if (m.load32(w + t.E_SLEEP_KIND) === t.SLEEP_WORD) {
+    if (m.load32(w + t.E_SLEEP_KIND) === SLEEP_WORD) {
       unpark(w);
       return;
     }
@@ -231,7 +253,7 @@ export function unpark(w: usize): void {
     m.st(w + t.E_PROGRESS, m.load(t.main() + t.E_TICKS));
     // How it sleeps, read after the word went down (`park` stores it before its last look at
     // the word).
-    if (m.load32(w + t.E_SLEEP_KIND) === t.SLEEP_WORD) {
+    if (m.load32(w + t.E_SLEEP_KIND) === SLEEP_WORD) {
       r.wordWake(w + t.E_PARK);
     } else {
       io.wake(m.ld(w + t.E_IO));
