@@ -1,0 +1,41 @@
+// `const [f, g] = [() => …, () => …]` (#4418): closures destructured from one array literal
+// use each other's names, as two `const` declarations do, and each name has its own closure's
+// type. Also with `let` (and a name assigned again), three closures, function expressions and
+// at module level. Node twin: destructure_closure_array.mjs.
+function run(): number {
+  const [f, g] = [
+    (x: number): number => (x <= 0 ? 0 : g(x - 1) + 1),
+    (n: number): number => (n <= 0 ? 0 : f(n - 1) + 1),
+  ];
+  return f(5);
+}
+
+function kinds(): string {
+  const [num, str] = [() => 1, () => "s"];
+  return typeof num() + " " + typeof str();
+}
+
+function three(): string {
+  let [a, b, c] = [
+    function (k: number): string {
+      return k > 0 ? b(k - 1) : "a";
+    },
+    (k: number): string => (k > 0 ? c(k - 1) : "b"),
+    (k: number): string => (k > 0 ? a(k - 1) : "c"),
+  ];
+  const r = a(4);
+  a = (k: number): string => "replaced " + k;
+  return r + " " + c(1);
+}
+
+const [even, odd] = [
+  (n: number): boolean => (n == 0 ? true : odd(n - 1)),
+  (n: number): boolean => (n == 0 ? false : even(n - 1)),
+];
+
+function main() {
+  console.log(run());
+  console.log(kinds());
+  console.log(three());
+  console.log(even(10), odd(7));
+}

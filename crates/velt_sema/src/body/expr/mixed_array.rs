@@ -41,14 +41,29 @@ impl FnCx<'_, '_> {
         elem: TyId,
         span: Span,
     ) -> hir::Expr {
-        let mut hs = vec![];
-        let mut tys = vec![];
-        let mut mixed = false;
+        let mut checked = vec![];
         for (i, e) in elems.iter().enumerate() {
             let h = match out[i].take() {
                 Some(h) => h,
                 None => self.mixed_elem(e, elem),
             };
+            checked.push(h);
+        }
+        // An `any` element makes the literal an `any[]` (TypeScript's best common type): the
+        // other elements are boxed, none is cast to the first one's type (#4427).
+        let any = checked
+            .iter()
+            .map(|h| h.ty)
+            .find(|&t| t != elem && self.cx.dynamic(t) == Some(crate::any::Dynamic::Any));
+        if let Some(any) = any {
+            let hs = checked.into_iter().map(|h| self.coerce(h, any)).collect();
+            let ty = self.cx.ty.array(any);
+            return self.mk(H::ArrayLit(hs), ty, span);
+        }
+        let mut hs = vec![];
+        let mut tys = vec![];
+        let mut mixed = false;
+        for h in checked {
             tys.push(self.cx.widened(h.ty));
             match self.try_coerce(h, elem) {
                 Ok(h) => hs.push(h),

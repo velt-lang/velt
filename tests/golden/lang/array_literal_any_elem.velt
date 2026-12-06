@@ -1,0 +1,33 @@
+// An array literal with an element of type `any` and no type from context is an `any[]` (#4427),
+// TypeScript's best common type: no element is cast to the type of the first one, so an `any`
+// holding a number, a string, `null` or an object joins, prints and grows as in Node. Node twin:
+// array_literal_any_elem.mjs.
+function f(v: any): string {
+  const a = ["x", v, "y"];
+  return a.join("|");
+}
+
+function g(v: any): number {
+  const a = [1, v, 3];
+  a.push("four");
+  return a.length;
+}
+
+function h(v: any, w: any): string {
+  const a = [true, v, w];
+  return JSON.stringify(a);
+}
+
+function main() {
+  console.log(f(1));
+  console.log(f("s"));
+  console.log(f(null));
+  console.log(g({ k: 1 }));
+  console.log(h(2, "z"));
+  const b = [v1(), "q"];
+  console.log(b.length, typeof b[0]);
+}
+
+function v1(): any {
+  return 5;
+}
