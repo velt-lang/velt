@@ -1,0 +1,199 @@
+// velt/lang/hooks (tests): what an idle worker of several does, on worker blocks built by hand
+// (#4521): the spin's budget grows only when a task came (sched_spin.velt `settle`, `woke`), a
+// worker going idle leaves worker 0 asleep while another worker is awake (sched_park.velt
+// `othersUp`), and a worker that runs tasks wakes another to wait for Node's timers only once
+// their time is near (sched_order_wait.velt `near`). Run from a copy of std by
+// crates/veltc/tests/std_scheduler_idle.rs (macOS and Linux: the scheduler's modules don't link on
+// Windows).
+import { describe, expect, it } from "velt/test";
+import * as io from "./sched_io";
+import * as m from "./sched_mem";
+import * as l from "./sched_order_list";
+import * as ow from "./sched_order_wait";
+import * as pk from "./sched_park";
+import * as sl from "./sched_sleep";
+import * as sn from "./sched_spin";
+import * as t from "./sched_task";
+
+/** sched_spin.velt's budgets (nanoseconds) and its word for spinning off. */
+const MAX: usize = 50000;
+const MIN: usize = 2000;
+const OFF: usize = 1;
+
+/** A worker block with nothing queued and its spin budget at `budget`. */
+function idleWorker(budget: usize): usize {
+  const e = m.zeroed(t.E_SIZE);
+  m.st(e + t.E_SPIN, budget);
+  return e;
+}
+
+describe("velt/lang/hooks spin budget", () => {
+  it("halves the budget when a wake that brought nothing ended the spin, and looks again", () => {
+    const e = idleWorker(20000);
+    expect(sn.settle(e, 20000, true)).toBe(true);
+    expect(m.ld(e + t.E_SPIN)).toBe(10000);
+    m.release(e, t.E_SIZE);
+  });
+
+  it("doubles it up to the most when a task on the inbox ended the spin", () => {
+    const e = idleWorker(20000);
+    // A task's address stands in: only whether the inbox is empty is read.
+    m.st(e + t.E_INBOX, e);
+    expect(sn.settle(e, 20000, true)).toBe(true);
+    expect(m.ld(e + t.E_SPIN)).toBe(40000);
+    expect(sn.settle(e, 40000, true)).toBe(true);
+    expect(m.ld(e + t.E_SPIN)).toBe(MAX);
+    m.release(e, t.E_SIZE);
+  });
+
+  it("doubles it when a sleep's request ended the spin", () => {
+    const e = idleWorker(4000);
+    m.st(e + t.E_SLEEP_ASKS, e);
+    expect(sn.settle(e, 4000, true)).toBe(true);
+    expect(m.ld(e + t.E_SPIN)).toBe(8000);
+    m.release(e, t.E_SIZE);
+  });
+
+  it("turns spinning off when wakes that bring nothing keep ending the spins", () => {
+    const e = idleWorker(MAX);
+    let budget = MAX;
+    let spins = 0;
+    while (budget !== OFF && spins < 20) {
+      sn.settle(e, budget, true);
+      budget = m.ld(e + t.E_SPIN);
+      spins++;
+    }
+    expect(budget).toBe(OFF);
+    expect(spins < 6).toBe(true);
+    expect(sn.off(e)).toBe(true);
+    m.release(e, t.E_SIZE);
+  });
+
+  it("turns it back on after a short park only when a task came from another thread", () => {
+    const e = idleWorker(OFF);
+    // A park its own socket ended a moment later: still off.
+    sn.woke(e, sl.clock() as usize);
+    expect(m.ld(e + t.E_SPIN)).toBe(OFF);
+    // A task on its inbox: on again.
+    m.st(e + t.E_INBOX, e);
+    sn.woke(e, sl.clock() as usize);
+    expect(m.ld(e + t.E_SPIN)).toBe(MIN);
+    m.release(e, t.E_SIZE);
+  });
+});
+
+/** The bytes of a hand-built I/O block: up to its count of linked waits. */
+const IO_BLOCK: usize = io.IO_WAITING + 8;
+
+/**
+ * Worker 0's block `g` with `count` workers asked for and `spares` more, all started and asleep,
+ * each with an I/O block and no wait linked.
+ */
+function workers(count: usize, spares: usize): usize {
+  const g = m.zeroed(t.E_SIZE);
+  const ws = m.zeroed(8 * (count + spares));
+  m.st(g + t.E_WORKERS, ws);
+  m.st(g + t.E_COUNT, count);
+  m.st(g + t.E_STARTED, count + spares);
+  m.st(ws, g);
+  m.st32(g + t.E_PARK, 1);
+  m.st(g + t.E_IO, m.zeroed(IO_BLOCK));
+  for (let i: usize = 1; i < count + spares; i++) {
+    const w = m.zeroed(t.E_SIZE);
+    m.st32(w + t.E_PARK, 1);
+    m.st(w + t.E_IO, m.zeroed(IO_BLOCK));
+    m.st(ws + 8 * i, w);
+  }
+  return g;
+}
+
+/** Worker `i` of `g`'s. */
+function nth(g: usize, i: usize): usize {
+  return m.ld(m.ld(g + t.E_WORKERS) + 8 * i);
+}
+
+/** Gives back `g`'s blocks (`n`: workers and spares). */
+function freeWorkers(g: usize, n: usize): void {
+  const ws = m.ld(g + t.E_WORKERS);
+  for (let i: usize = 0; i < n; i++) {
+    const w = m.ld(ws + 8 * i);
+    m.release(m.ld(w + t.E_IO), IO_BLOCK);
+    if (i !== 0) {
+      m.release(w, t.E_SIZE);
+    }
+  }
+  m.release(ws, 8 * n);
+  m.release(g, t.E_SIZE);
+}
+
+describe("velt/lang/hooks the last worker to go idle", () => {
+  it("tells worker 0 when every other worker sleeps", () => {
+    const g = workers(4, 0);
+    expect(pk.othersUp(nth(g, 1), g)).toBe(false);
+    freeWorkers(g, 4);
+  });
+
+  it("leaves worker 0 asleep while another worker runs or spins", () => {
+    const g = workers(4, 0);
+    m.st32(nth(g, 3) + t.E_PARK, 0);
+    expect(pk.othersUp(nth(g, 1), g)).toBe(true);
+    m.st32(nth(g, 3) + t.E_PARK, t.PARK_SPIN);
+    expect(pk.othersUp(nth(g, 1), g)).toBe(true);
+    // Not its own word, nor worker 0's: worker 0 awake looks itself when it parks.
+    expect(pk.othersUp(nth(g, 3), g)).toBe(false);
+    m.st32(nth(g, 3) + t.E_PARK, 1);
+    m.st32(g + t.E_PARK, 0);
+    expect(pk.othersUp(nth(g, 1), g)).toBe(false);
+    freeWorkers(g, 4);
+  });
+
+  it("does not count on an awake spare, which may retire without telling worker 0", () => {
+    const g = workers(2, 2);
+    m.st32(nth(g, 3) + t.E_PARK, 0);
+    expect(pk.othersUp(nth(g, 1), g)).toBe(false);
+    expect(pk.tellsMain(nth(g, 1), g)).toBe(true);
+    freeWorkers(g, 4);
+  });
+
+  it("leaves worker 0 asleep while a wait is linked into a source on any worker", () => {
+    const g = workers(4, 0);
+    expect(pk.tellsMain(nth(g, 1), g)).toBe(true);
+    // A connection's read waits on worker 2: worker 0's look would find it, and the task its
+    // unlink wakes parks a worker again later.
+    m.st(m.ld(nth(g, 2) + t.E_IO) + io.IO_WAITING, 1);
+    expect(pk.tellsMain(nth(g, 1), g)).toBe(false);
+    m.st(m.ld(nth(g, 2) + t.E_IO) + io.IO_WAITING, 0);
+    // Worker 0's own count too.
+    m.st(m.ld(g + t.E_IO) + io.IO_WAITING, 1);
+    expect(pk.tellsMain(nth(g, 1), g)).toBe(false);
+    m.st(m.ld(g + t.E_IO) + io.IO_WAITING, 0);
+    expect(pk.tellsMain(nth(g, 1), g)).toBe(true);
+    freeWorkers(g, 4);
+  });
+});
+
+/** An order block (sched_order_list.velt) big enough for the words `near` reads. */
+function orderBlock(): usize {
+  return m.zeroed((l.O_WAKE_AT > l.O_WAITER ? l.O_WAKE_AT : l.O_WAITER) + 8);
+}
+
+describe("velt/lang/hooks a waiter for Node's timers", () => {
+  it("is wanted at once only when their time is near and no worker waits for it", () => {
+    const b = orderBlock();
+    const now = sl.clock() as u64;
+    // No time to wait for.
+    expect(ow.near(b, now)).toBe(false);
+    // 50 ms off: an awake worker's I/O ticks look at it, the next park claims the role.
+    m.st(b + l.O_WAKE_AT, (now + 50000000) as usize);
+    expect(ow.near(b, now)).toBe(false);
+    // Due within a millisecond, or past: a sleeping worker wakes to wait for it.
+    m.st(b + l.O_WAKE_AT, (now + 1000000) as usize);
+    expect(ow.near(b, now)).toBe(true);
+    m.st(b + l.O_WAKE_AT, (now - 1000) as usize);
+    expect(ow.near(b, now)).toBe(true);
+    // A worker waits for it already.
+    m.st(b + l.O_WAITER, b);
+    expect(ow.near(b, now)).toBe(false);
+    m.release(b, (l.O_WAKE_AT > l.O_WAITER ? l.O_WAKE_AT : l.O_WAITER) + 8);
+  });
+});

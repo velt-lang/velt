@@ -7,6 +7,7 @@ import * as dbg from "./sched_debug";
 import * as end from "./sched_end";
 import * as ex from "./sched_exit";
 import * as io from "./sched_io";
+import * as ld from "./sched_lead";
 import * as w from "./sched_io_write";
 import * as m from "./sched_mem";
 import * as hr from "./sched_node_handed";
@@ -57,8 +58,41 @@ function parkable(e: usize): bool {
     }
     return end.mayPark(e);
   }
-  wk.unpark(g);
+  // Worker 0's look (sched_end.velt `quiet`) is only worth a wake when it may find the end: not
+  // while another worker is awake (it tells worker 0 itself when it parks), nor while a wait is
+  // linked into a source (the look's first test, `busy`). A wait's unlink queues the task it
+  // wakes, whose worker parks after it ran, here again. Under load every park of a worker woke
+  // worker 0 (a system call and a context switch each, #4521). The park words are read first: one
+  // seen up was stored after what that worker did before its park (an unlink among it), so the
+  // count read after them sees that too.
+  if (tellsMain(e, g)) {
+    wk.unpark(g);
+  }
   return true;
+}
+
+/** Does worker `e`, going idle, wake worker 0 `g` to look whether the program ends (`parkable`)? */
+export function tellsMain(e: usize, g: usize): bool {
+  return !othersUp(e, g) && !end.ioWaits(g);
+}
+
+/**
+ * Is a worker other than `e` and worker 0 `g` awake (its park word not up), one that tells worker
+ * 0 itself once it parks (`parkable`)? Each worker stores its park word before it reads the
+ * others' here, all sequentially consistent, so of two workers going idle at once at least one
+ * sees the other's up. Only the workers asked for (not the monitor's spares: a retiring spare
+ * parks in its own loop, sched_relax.velt, not through here; an awake one only costs a wake).
+ */
+export function othersUp(e: usize, g: usize): bool {
+  const ws = m.ld(g + t.E_WORKERS);
+  const n = m.ld(g + t.E_COUNT);
+  for (let i: usize = 1; i < n; i++) {
+    const w = m.ld(ws + 8 * i);
+    if (w !== e && m.load32(w + t.E_PARK) !== 1) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -142,11 +176,15 @@ export function park(e: usize): void {
   }
   const timed = spins && sn.off(e);
   const at = timed ? (sl.clock() as usize) : 0;
-  const unparks = timed ? m.load(e + t.E_UNPARKS) : 0;
-  io.park(b, timeout, e + t.E_PARK, e + t.E_UNPARKS);
+  if (ld.on(e)) {
+    ld.park(e, b, timeout);
+  } else {
+    io.park(b, timeout, e + t.E_PARK, e + t.E_UNPARKS);
+  }
   m.store32(e + t.E_PARK, 0);
-  if (timed && m.load(e + t.E_UNPARKS) !== unparks) {
-    // Another worker woke it (its own timers and sockets don't turn the spin back on).
+  if (timed) {
+    // A task from another worker may turn the spin back on (not its own timers and sockets; the
+    // wait counts every way out of it in `E_UNPARKS`, so that count can't tell).
     sn.woke(e, at);
   }
   ex.takeExit(e);

@@ -209,6 +209,15 @@ export function park(b: usize, timeoutMs: i64, parkWord: usize, wakes: usize): v
   if (m.ld(b + IO_REACTOR) === 0) {
     panic("the executor's reactor did not open: it has nothing to wait in");
   }
+  wait(b, waitMs(b, timeoutMs), parkWord, wakes);
+  expired(b);
+}
+
+/**
+ * How long a park of I/O block `b` may wait (ms; -1: any): until the first deadline of a wait or
+ * `timeoutMs` (the timers', -1: none), 0 when waits expired now.
+ */
+export function waitMs(b: usize, timeoutMs: i64): i64 {
   const first = m.ld(b + IO_TIMERS);
   let ms = wt.expire(b);
   if (timeoutMs >= 0 && (ms < 0 || timeoutMs < ms)) {
@@ -219,7 +228,12 @@ export function park(b: usize, timeoutMs: i64, parkWord: usize, wakes: usize): v
     // looks (it would sleep on with them queued until the next event).
     ms = 0;
   }
-  wait(b, ms, parkWord, wakes);
+  return ms;
+}
+
+/** After a park's wait: the waits of `b` whose deadline passed expire. */
+@inline("always")
+export function expired(b: usize): void {
   if (m.ld(b + IO_TIMERS) !== 0) {
     wt.expire(b);
   }
@@ -258,7 +272,7 @@ function wait(b: usize, timeoutMs: i64, parkWord: usize, wakes: usize): void {
 }
 
 /** Delivers the `n` events the last wait of reactor `rb` found: whether one was the wake. */
-function deliver(rb: usize, n: usize): bool {
+export function deliver(rb: usize, n: usize): bool {
   let woken = false;
   for (let i: usize = 0; i < n; i++) {
     const s = r.source(rb, i);
