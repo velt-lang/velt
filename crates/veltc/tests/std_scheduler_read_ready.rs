@@ -21,9 +21,15 @@ mod test_dir;
 #[test]
 fn fd_io_white_box_tests_pass() {
     runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
-    std_unix::velt_test_in_std_copy(
+    // An edge after each short read of 3 bytes (std/net/fd_ready.velt, 0 there).
+    std_unix::velt_test_in_patched_std_copy(
         "net/fd_io.test.velt",
         include_str!("std_unix/net/fd_io.test.velt"),
+        &[(
+            "net/fd_ready.velt",
+            "const EDGE_AFTER_SHORT_READ_OF: isize = 0;",
+            "const EDGE_AFTER_SHORT_READ_OF: isize = 3;",
+        )],
     );
 }
 

@@ -13,12 +13,26 @@ use crate::{no_window, test_dir};
 
 /// Runs `velt test` on the test file `rel` (a path inside std, as `net/x.test.velt`) with the
 /// text `src`, from a copy of the repository's std that has it at `rel`; panics with the report
-/// unless at least one test ran and all passed, in both builds.
+/// unless at least one test ran and all passed, in both builds. (Not every test binary that
+/// includes this module calls it.)
+#[allow(dead_code)]
 pub fn velt_test_in_std_copy(rel: &str, src: &str) {
+    velt_test_in_patched_std_copy(rel, src, &[]);
+}
+
+/// `velt_test_in_std_copy` with `patches` made in the copy first: each `(file, from, to)` replaces
+/// the text `from`, which must be in std's `file`, with `to` (a test-only constant turned on).
+pub fn velt_test_in_patched_std_copy(rel: &str, src: &str, patches: &[(&str, &str, &str)]) {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let tmp = test_dir::TestDir::new();
     let std_dir = tmp.path().join("std");
     copy_dir(&manifest.join("../../std"), &std_dir);
+    for (path, from, to) in patches {
+        let at = std_dir.join(path);
+        let text = std::fs::read_to_string(&at).unwrap();
+        assert!(text.contains(from), "{path} no longer has `{from}`");
+        std::fs::write(&at, text.replacen(from, to, 1)).unwrap();
+    }
     let file = std_dir.join(rel);
     std::fs::write(&file, src).unwrap();
     for release in [false, true] {
