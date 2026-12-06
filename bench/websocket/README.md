@@ -49,8 +49,9 @@ export SERVER_CPUS=0,1,2,3 CLIENT_CPUS=4,5,10,11 CLIENT_THREADS=4 ECHO_CONNS=100
 bench/websocket/vm/bench_vm.py --threads 1,4,d --repeat 3 scale echo4k pipe bcast conns
 ```
 
-The Velt servers take their worker count from `VELT_THREADS` (`d`: unset, which is the cores
-the server is pinned to), rust-raw from `TOKIO_WORKER_THREADS`; Bun and Node run on one core.
+The Velt servers take their worker count from `VELT_THREADS` (`d`: unset, the executor's default
+count, run on all of `SERVER_CPUS`), rust-raw from `TOKIO_WORKER_THREADS`; Bun and Node run on one
+core.
 Measured results go on the issue that tracks server performance, not into this directory.
 
 ## Scenarios

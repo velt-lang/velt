@@ -6,7 +6,7 @@ cores (taskset), CPU time / context switches / memory read from /proc.
       suites: scale echo4k pipe bcast fixed conns (default: all)
       --servers a,b    servers to run (default: each suite's own list); see server()
       --threads 1,2,4  worker counts for the multi-threaded servers (default 1,2,4,8); `d` runs
-                       velt without VELT_THREADS (the available parallelism: the pinned cores)
+                       velt without VELT_THREADS (the executor's default count) on all SERVER_CPUS
       --repeat N       run every row N times, the servers interleaved (default 1)
       --secs S         seconds per run (default 8, env SECS)
 
