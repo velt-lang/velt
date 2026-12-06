@@ -326,10 +326,10 @@ with_stdout_hooks! {
     /// `performance.now()`'s time origin, stamped by `velt_main` first thing (velt_vir `entry.rs`).
     clock_start => lang_hooks_clock, "clockStart", sig(() -> void), lowered, constructs(Clock);
 
-    // mutex.velt: a `Mutex`'s lock (#2196), inline where the executor in Velt runs (native targets
-    // and WASI): a compare-and-swap of its lock word, the waiting (`mutex_lock_slow`) only when the
-    // lock is taken or a thread waits; on WASI's one thread that slow path stops the program. Not a
-    // `replaces`: a JS host keeps velt_rt_wasm's `velt_rt_mutex_lock` and executor.
+    // mutex.velt: a `Mutex`'s lock (#2196), inline on every target (the executor in Velt runs them
+    // all): a compare-and-swap of its lock word, the waiting (`mutex_lock_slow`) only when the lock
+    // is taken or a thread waits; on WebAssembly's one thread that slow path stops the program.
+    // Not a `replaces`: a program sema did not walk calls the runtime's `velt_rt_mutex_lock`.
     /// `m.with(f)`'s lock of the word at the address.
     mutex_lock => lang_hooks_mutex, "mutexLock", sig((usize) -> void), lowered,
         bench("mutex_with"), constructs(Mutex);
@@ -390,6 +390,11 @@ with_stdout_hooks! {
     sched_export_exit => lang_hooks_sched, "schedExportExit", sig(() -> void), lowered, prebuilt;
     /// `velt_rt_block_on`'s job: `(poll, state)`.
     sched_block_on => lang_hooks_sched, "schedBlockOn", sig((usize, usize, u64) -> void), lowered, prebuilt;
+    /// `velt_rt_host_main`'s on a JS host (sched_host.velt): `(poll, state, size, finish, stay)`;
+    /// the turns the host drives run the root.
+    sched_host_main => lang_hooks_sched_host, "schedHostMain", sig((usize, usize, u64, usize, u64) -> void), lowered, prebuilt;
+    /// `velt_rt_host_promise`'s on a JS host: `(id)`, the leaf of the glue's promise `id`.
+    sched_host_promise => lang_hooks_sched_host, "schedHostPromise", sig((u32) -> usize), lowered, prebuilt;
     /// `velt_rt_spawn`'s: `(poll, drop, state, size, align, result_size, result_drop, transfer)`,
     /// then whether the result is a `Result` (the root can reject); the handle.
     sched_spawn => lang_hooks_sched_spawn, "schedSpawn", sig((usize, usize, usize, u64, u64, u64, usize, usize, bool) -> usize), lowered, prebuilt;
