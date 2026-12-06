@@ -27,7 +27,7 @@ impl FnCx<'_, '_> {
         };
         let h = self.expr(arg, None, Want::Borrow);
         if self.cx.ty.is_bottom(h.ty) {
-            return self.error_expr(span);
+            return self.bottom_operand(vec![], h, span);
         }
         let bool_ = self.cx.ty.bool_;
         let t = h.ty;

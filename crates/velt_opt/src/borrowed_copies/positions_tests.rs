@@ -2,8 +2,9 @@
 //! module's source: every function the pass takes for the read-only translation returns a number,
 //! a `bool` or nothing, and every name in `SLICE_ITEMS` is a function there that returns a string.
 //! A function renamed or added there fails this test instead of silently joining the translation.
+//! The symbols of the functions (and their instances) are checked by name too.
 
-use super::{translates, SLICE_ITEMS};
+use super::{slice_entry, slices, translates, SLICE_ITEMS};
 
 /// positions.velt's functions as `(name, result type)`, from their one-line signatures.
 fn functions() -> Vec<(String, String)> {
@@ -65,4 +66,42 @@ fn the_pass_classifies_every_function_of_positions_velt() {
             r => panic!("positions.velt's `{name}` returns `{r}`: classify it in borrowed_copies"),
         }
     }
+}
+
+/// The position translation's functions (and their instances) count as `charCodeAt`'s read did,
+/// except `key1`, whose result is a data word; no other module's function does.
+#[test]
+fn the_translation_of_positions_is_known() {
+    assert!(translates(
+        "_V3stdP4langP6stringP9positionsN14charCodeAtWide"
+    ));
+    assert!(translates(
+        "_V3stdP4langP6stringP9positionsN14unitToByteWide"
+    ));
+    assert!(translates(
+        "_V3stdP4langP6stringP9positionsN10byteToUnit_L2x1"
+    ));
+    assert!(!translates("_V3stdP4langP6stringP9positionsN4key1"));
+    assert!(!translates("_V3stdP4langP6stringP6searchN7indexOf"));
+    assert!(!translates(
+        "_V3stdP4langP6stringP9positionsN14charCodeAtWideX"
+    ));
+    assert!(!translates("_V4scan"));
+}
+
+/// std's `slice` of non-ASCII text (the `string_slice` hook and its noinline part, and their
+/// instances) is a slice to the views mode and never part of the read-only translation: it writes
+/// its result through its out-pointer (#2816). Its object's entry point is the prebuilt symbol.
+#[test]
+fn std_s_slice_is_a_slice_not_a_translation() {
+    for symbol in [
+        "_V3stdP4langP6stringP9positionsN9sliceWide",
+        "_V3stdP4langP6stringP9positionsN7cutWide",
+        "_V3stdP4langP6stringP9positionsN7cutWide_L2x1",
+    ] {
+        assert!(slices(symbol) && !translates(symbol), "{symbol}");
+    }
+    assert!(!slices("_V3stdP4langP6stringP9positionsN14unitToByteWide"));
+    assert!(!slices("_V3stdP4langP6stringP4trimN9sliceWide"));
+    assert_eq!(slice_entry(), "velt_hook_string_slice");
 }

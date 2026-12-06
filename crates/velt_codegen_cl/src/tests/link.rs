@@ -43,7 +43,7 @@ fn out(b: &[u8]) { std::io::stdout().write_all(b).unwrap(); }
 #[no_mangle] pub extern "C" fn velt_test_str_from_i64(_v: i64, _o: *mut VeltStr) {}
 #[no_mangle] pub extern "C" fn velt_rt_str_concat(_a: *const VeltStr, _b: *const VeltStr, _o: *mut VeltStr) {}
 #[no_mangle] pub extern "C" fn velt_hook_str_drop(_s: *mut VeltStr) {}
-#[no_mangle] pub extern "C" fn velt_rt_str_cmp(a: *const VeltStr, b: *const VeltStr) -> i32 {
+#[no_mangle] pub extern "C" fn velt_test_str_cmp(a: *const VeltStr, b: *const VeltStr) -> i32 {
     unsafe { bytes(a).cmp(bytes(b)) as i32 }
 }
 // Defined here for programs that import them (`imported_functions_are_called_in_another_object`).

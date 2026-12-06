@@ -303,7 +303,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     fn report_uncaught_with(&mut self, error_text: impl FnOnce(&mut Self, &Operand)) {
         // Only the first uncaught error is reported: another thread failing at the same time
         // waits for the process to end.
-        self.call_rt(Rt::UncaughtReport, vec![], None);
+        hooks::uncaught_report(self).emit(self);
         // Built whole and written in one write, so no other thread's output lands inside it.
         let (_, buf) = self.new_strbuf(0);
         self.push_text(&buf, "Uncaught ");
@@ -314,7 +314,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let text = self.temp(STR);
         let tp = self.addr(Place::local(text));
         self.call_rt(Rt::StrbufFinish, vec![buf, tp.clone()], None);
-        self.write_str(&cint(2, Ty::U32), tp.clone());
+        // Past the writer's lock: a thread blocked in a stdout write may hold it.
+        hooks::uncaught_write(self, ty::Str::arg(tp.clone())).emit(self);
         self.str_drop_at(tp);
     }
 
@@ -491,8 +492,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if self.cx.locs.is_none() {
             return;
         }
-        let p = self.temp(Ty::Ptr);
-        self.call_rt(Rt::ThrowLoc, vec![], Some(Place::local(p)));
+        let p = self.thrown_at();
         let known = self.rvalue_temp(
             Ty::Bool,
             Rvalue::Binary(BinOp::Ne, Operand::Copy(Place::local(p)), cint(0, Ty::Ptr)),

@@ -33,6 +33,10 @@ macro_rules! with_string_hooks {
             /// `s.replaceAll(from, (match, offset, string) => …)` with a string pattern.
             replace_all_string_calling => lang_hooks_string, "replaceAllCalling",
                 sig(<A>(&mut string, &mut string, &Fn((string, f64, string) -> string throws A)) -> string throws A);
+            /// `String(b)`, `${b}`, `b.toString()` and `"a" + b` of a boolean: the literal `"true"`
+            /// or `"false"` (static, nothing allocated), which lowering calls (`stringify.rs`).
+            bool_text => lang_hooks_string, "boolText", sig((bool) -> string), lowered,
+                replaces("velt_rt_str_from_bool"), bench("string_join");
 
             // velt/lang/string/trim and fill: the methods that return part of a string or build one
             // (#2198), called by role as the searches are.
@@ -45,6 +49,11 @@ macro_rules! with_string_hooks {
             /// `s.trimEnd()`.
             string_trim_end => lang_string_trim, "trimEnd", sig((&string) -> string),
                 replaces("velt_rt_str_trim_end"), bench("string_methods"), prebuilt;
+            /// `parts.join(sep)` of the `count` strings at `parts` (the elements of an array of
+            /// strings, which the prelude's `join` passes by their address: an array does not
+            /// cross into a prebuilt object), at least two.
+            string_join => lang_string_join, "joinAt", sig((usize, usize, &string) -> string),
+                replaces("velt_rt_str_join"), bench("string_join"), prebuilt;
             /// `s.split(sep, limit)` with a string separator; `limit` after JavaScript's `ToUint32`.
             string_split => lang_string_split, "split", sig((&string, &string, u32) -> [string]),
                 replaces("velt_rt_str_split"), bench("string_methods");
@@ -102,6 +111,14 @@ macro_rules! with_string_hooks {
             /// The hash a string key is stored under (`Map`, `Set`, `Record` keys).
             str_hash => lang_hooks_str_key, "strHash", sig((&string) -> u64), lowered,
                 replaces("velt_rt_str_hash"), bench("map_get_utf8");
+
+            // velt/lang/hooks/str_order: the order of strings (#2196), which lowering calls for a
+            // comparison (`StrOrder`) and the prelude's `compareTo` by role.
+            /// `a < b` and the other orderings of strings, `compareTo`: -1, 0 or 1 in UTF-16
+            /// code-unit order.
+            str_compare => lang_hooks_str_order, "strCompare", sig((&string, &string) -> i32),
+                lowered, constructs(StrOrder), replaces("velt_rt_str_cmp"), bench("string_order"),
+                prebuilt;
 
             // velt/lang/bytes/range_text: a byte range as a string (#2196), which the prelude's
             // `utf8Slice` calls by role, so a program loads the decoder only when live code calls it.

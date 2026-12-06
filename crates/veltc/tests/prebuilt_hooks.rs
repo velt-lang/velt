@@ -474,6 +474,11 @@ const ALONE: &[(&str, &str, &str)] = &[
         "0\n",
     ),
     (
+        "lang_hooks_str_order",
+        "console.log(text < \"z\", text > \"e\");",
+        "false true\n",
+    ),
+    (
         "lang_hooks_weak",
         "const k = { a: 1 };\n  const w = new WeakMap<object, number>();\n  w.set(k, 7);\n  \
          console.log(w.get(k));",
@@ -488,6 +493,11 @@ const ALONE: &[(&str, &str, &str)] = &[
         "lang_string_fill",
         "console.log(text.padStart(5, \"-\"));",
         "--été\n",
+    ),
+    (
+        "lang_string_join",
+        "console.log([text, text].join(\"-\"));",
+        "été-été\n",
     ),
     (
         "lang_string_positions",

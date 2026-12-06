@@ -12,5 +12,5 @@ expected 1 at $.t[0]
 expected one of 0, 7 at $.e
 x 7 Map(2) { 'a' => null, 'b' => 0 }
 Opt { x: 1 } {"x":1} { x: 1 } {"x":1} false
-Opt { a: 's', b: null, x: 1 } {"a":"s","b":null,"x":1} { a: 's', 'q r': 2, x: 1 } {"a":"s","q r":2,"x":1} true
+Opt { a: 's', b: null, x: 1 } {"a":"s","b":null,"x":1} { x: 1, a: 's', 'q r': 2 } {"x":1,"a":"s","q r":2} true
 Opt { b: 3, x: 1 } {"b":3,"x":1} { x: 1 } {"x":1} false
