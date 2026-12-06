@@ -10,9 +10,8 @@
 //!   `repr(C)` types put a pointer only where an 8-byte field follows, so on wasm32 each pointer
 //!   occupies the first half of its 8-byte VIR slot (see `velt_codegen_llvm`'s
 //!   `Target::wide_pointer_slots`): identical layouts, identical behavior.
-//! - **own**: `platform` (host services per target), `host` (what host functions and `HostRef`
-//!   need of the JS glue), `host_turn` (the exit code of a program that hands no root to the
-//!   turns a JS host drives, std's), `entry`, `io`,
+//! - **own**: `platform` (host services per target), `host_turn` (the exit code of a program that
+//!   hands no root to the turns a JS host drives, std's), `entry`, `io`,
 //!   `panic` and `shared`. Every function has exactly the signature
 //!   `std/*.velt` declares (WebAssembly links only exact matches;
 //!   crates/velt_rt/tests/std_externs.rs checks both runtimes).
@@ -31,7 +30,6 @@ pub mod entry;
 #[path = "../../velt_rt/src/freed.rs"]
 pub mod freed;
 pub mod handle;
-pub mod host;
 #[cfg(any(test, all(target_family = "wasm", target_os = "unknown")))]
 pub mod host_turn;
 #[path = "../../velt_rt/src/inspect.rs"]

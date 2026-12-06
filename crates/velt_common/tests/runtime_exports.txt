@@ -34,16 +34,9 @@ velt_rt velt_rt_view_get
 velt_rt velt_rt_view_put
 velt_rt velt_rt_view_remove
 velt_rt_wasm __main_void
-velt_rt_wasm velt_host_alloc
-velt_rt_wasm velt_host_bytes_new
-velt_rt_wasm velt_host_str_len
-velt_rt_wasm velt_host_str_new
-velt_rt_wasm velt_host_str_ptr
 velt_rt_wasm velt_rt_exit
 velt_rt_wasm velt_rt_flush
 velt_rt_wasm velt_rt_free_after_reads
-velt_rt_wasm velt_rt_host_clone
-velt_rt_wasm velt_rt_host_release
 velt_rt_wasm velt_rt_isatty
 velt_rt_wasm velt_rt_lk_keep_made
 velt_rt_wasm velt_rt_lk_kept_again

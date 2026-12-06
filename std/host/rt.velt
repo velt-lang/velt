@@ -1,16 +1,101 @@
-// velt/host (internal): the runtime functions behind `HostRef` (rt_abi.md "Host values") off
-// native targets (`#host-rt`): WebAssembly's runtime keeps the JS glue's table of values. Native
-// programs have no JS host (host/rt_native.velt).
+// velt/host (internal): `HostRef`'s release and clone on a JS host (`#host-rt`'s `js` variant),
+// through the glue's table of values (crates/velt_rt_wasm/js/velt_web.mjs, its `velt:refs`
+// module), and the module exports the glue converts host functions' values with (rt_abi.md "Host
+// values", velt_vir `vir/host.rs`): the bytes of a string argument, a buffer for a string or
+// `u8[]` result, and the value made of it. Elsewhere no host function can make a `HostRef`
+// (host/rt_native.velt).
+//
+// The exports are built once this module is loaded: by a `HostRef`, or by a live host function
+// whose values include a string or a `u8[]` (velt_sema `lazy_std`), the only ones the glue calls
+// them for.
 
-declare function velt_rt_host_release(handle: u32): void;
-declare function velt_rt_host_clone(handle: u32): u32;
+import { export as cExport } from "velt/ffi";
+import { readBytes, readUtf8 } from "velt/ffi/read";
+import {
+  ptrFromAddress,
+  rawAlloc,
+  rawFree,
+  slotStore,
+  strAt,
+  strByteLen,
+  strDataAddress,
+} from "velt/lang/intrinsics";
+
+declare host("velt:refs") function release(slot: u32): void;
+declare host("velt:refs") function clone(slot: u32): u32;
 
 /** Tells the host to forget the value in slot `handle` of its table. */
 export function hostRelease(handle: u32): void {
-  velt_rt_host_release(handle);
+  release(handle);
 }
 
 /** A new slot of the host's table holding the value of slot `handle`. */
 export function hostClone(handle: u32): u32 {
-  return velt_rt_host_clone(handle);
+  return clone(handle);
+}
+
+/** The address of the bytes of the string at `s` (a host function's argument, kept for the call). */
+@cExport("velt_host_str_ptr")
+function hostStrPtr(s: usize): usize {
+  // SAFETY: the glue passes the address of the string argument of the call it is in.
+  const text = unsafe { strAt(s) };
+  return strDataAddress(text);
+}
+
+/** The length in bytes of the string at `s`. */
+@cExport("velt_host_str_len")
+function hostStrLen(s: usize): usize {
+  // SAFETY: as `hostStrPtr`.
+  const text = unsafe { strAt(s) };
+  return strByteLen(text);
+}
+
+/** The bytes a buffer of `len` takes: one at least, so that every buffer is a block of its own. */
+function blockSize(len: usize): usize {
+  return len > 0 ? len : 1;
+}
+
+/**
+ * A buffer of `len` bytes for the glue to write a result into, which `hostStrNew` or
+ * `hostBytesNew` then takes.
+ */
+@cExport("velt_host_alloc")
+function hostAlloc(len: usize): usize {
+  return rawAlloc(blockSize(len));
+}
+
+/**
+ * Writes to `out` the string of the UTF-8 text in the buffer `p` (`len` bytes, from `hostAlloc`)
+ * and frees the buffer: a host function's string result. Bytes that are not UTF-8 become U+FFFD.
+ */
+@cExport("velt_host_str_new")
+function hostStrNew(out: usize, p: usize, len: usize): void {
+  // SAFETY: the glue wrote `len` bytes into the buffer `hostAlloc(len)` gave it.
+  const s = unsafe { readUtf8(ptrFromAddress<u8>(p), len) };
+  // SAFETY: `p` is that buffer, taken once.
+  unsafe {
+    rawFree(p, blockSize(len));
+  }
+  // SAFETY: `out` is the call's out-parameter for the string, which holds none yet.
+  unsafe {
+    slotStore<string>(out, s);
+  }
+}
+
+/**
+ * Writes to `out` the byte array of the buffer `p` (`len` bytes, from `hostAlloc`) and frees the
+ * buffer: a host function's `u8[]` result.
+ */
+@cExport("velt_host_bytes_new")
+function hostBytesNew(out: usize, p: usize, len: usize): void {
+  // SAFETY: as `hostStrNew`.
+  const bytes = unsafe { readBytes(ptrFromAddress<u8>(p), len) };
+  // SAFETY: as `hostStrNew`.
+  unsafe {
+    rawFree(p, blockSize(len));
+  }
+  // SAFETY: `out` is the call's out-parameter for the array, which holds none yet.
+  unsafe {
+    slotStore<u8[]>(out, bytes);
+  }
 }

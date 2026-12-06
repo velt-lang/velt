@@ -206,6 +206,9 @@ struct Walk {
     generators: [bool; 2],
     /// An async host function: lowering awaits its call's `HostSettled` (`velt_vir` `host.rs`).
     async_host: bool,
+    /// A host function a string or a `u8[]` crosses: the JS glue converts those with std's module
+    /// exports (std/host/rt.velt), which its module builds once loaded.
+    host_text: bool,
     /// A call of `catchUnwind` ([`Construct::CatchUnwind`]), `**` on floats (`PowFloat`) or on
     /// integers (`PowInt`), a clock (`Clock`), a weak collection's intrinsic (`Weak`).
     constructs: ConstructSet,
@@ -489,6 +492,11 @@ fn add_walk(cx: &mut Ctx, w: Walk) {
     if w.async_host {
         let settled = hook_class(cx, hook_index::host_settled);
         live_classes(cx, settled);
+    }
+    // The glue's conversions of strings and byte arrays (std/host/rt.velt, `#host-rt`'s variant
+    // on a JS host, which only there declares them): module exports once their module is loaded.
+    if w.host_text {
+        cx.demand_std(velt_common::std_module!(host_host_ref));
     }
 }
 
