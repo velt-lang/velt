@@ -150,8 +150,16 @@ fn text(bytes: &[u8]) -> String {
 /// looked up (any of the executor's modules), then how many objects were linked.
 fn linked(o: &Output) -> bool {
     let err = text(&o.stderr);
+    // The executor's object, named by whichever of its modules the build reached first: other
+    // modules' objects (std's number printers') are linked too.
     let found = err.lines().any(|l| {
-        l.starts_with("velt: prebuilt hooks: std/lang/hooks/") && l.ends_with(": object found")
+        let module = l.strip_prefix("velt: prebuilt hooks: std/lang/hooks/");
+        let module = module.and_then(|m| m.strip_suffix(": object found"));
+        module.is_some_and(|m| {
+            ["sched", "program_thread", "module_blocks"]
+                .iter()
+                .any(|e| m.starts_with(e))
+        })
     });
     found && err.contains("objects linked")
 }
