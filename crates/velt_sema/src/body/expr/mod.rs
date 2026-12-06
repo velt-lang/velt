@@ -172,6 +172,7 @@ pub(crate) use literal_this::{is_arrow, stored_method_error, StoredWhy};
 mod literal_types;
 mod literal_union_cast;
 mod literal_union_compare;
+mod logical_stmt;
 mod matching;
 mod math_minmax;
 pub(crate) mod member;

@@ -1,0 +1,97 @@
+// `a && f();`, `a || f();` and `a ?? f();` as statements, where `f` returns `void` (#4532):
+// the call runs when the left side says so, as `if (a) f();`, `if (!a) f();` and
+// `if (a == null) f();`. Also in an arrow's body, after an `await`, in chains, in parentheses,
+// with a right side that is an assignment or returns a value, and with the left side narrowing
+// the right one. Node twin: logical_void_stmt.mjs.
+let calls = 0;
+
+function note(s: string): void {
+  calls++;
+  console.log(s);
+}
+
+function count(s: string): number {
+  calls++;
+  console.log(s);
+  return s.length;
+}
+
+function maybe(i: number): string | undefined {
+  return i > 0 ? "v" + i : undefined;
+}
+
+function yes(s: string): boolean {
+  console.log("test " + s);
+  return true;
+}
+
+function no(s: string): boolean {
+  console.log("test " + s);
+  return false;
+}
+
+async function later(b: boolean): Promise<boolean> {
+  return b;
+}
+
+function each(xs: number[], f: (x: number) => void): void {
+  for (const x of xs) {
+    f(x);
+  }
+}
+
+async function run(): Promise<void> {
+  (await later(true)) && note("after await, and");
+  (await later(false)) || note("after await, or");
+  const flag = await later(true);
+  flag && note("flag set");
+  flag || note("never");
+}
+
+function main() {
+  let i = 1;
+  i > 0 && note("and");
+  i > 0 || note("or (not printed)");
+  i < 0 || note("or");
+  i < 0 && note("and (not printed)");
+  // A value's truthiness, not only a boolean's.
+  const s = "text";
+  const empty = "";
+  s && note("non-empty string");
+  empty && note("empty string (not printed)");
+  empty || note("empty string, or");
+  i && note("non-zero number");
+  // `??`: the right side when the left one is null or undefined.
+  const m: string | undefined = maybe(0);
+  const k: string | undefined = maybe(2);
+  m ?? note("nullish");
+  k ?? note("not nullish (not printed)");
+  const n: number | null = i > 5 ? i : null;
+  n ?? note("null number");
+  // The left side narrows the right one.
+  k && note("narrowed " + k.length);
+  m != undefined && note("never " + m.length);
+  // Chains and parentheses.
+  yes("a") && yes("b") && note("both");
+  no("c") || no("d") || note("neither");
+  yes("e") || note("short-circuited (not printed)");
+  no("f") && note("short-circuited (not printed)");
+  (i > 0 && note("in parentheses"));
+  i > 0 && (i < 10 && note("nested"));
+  // A right side that is an assignment, an update or a value that is dropped.
+  let set = 0;
+  i > 0 && (set = 5);
+  i < 0 || set++;
+  i > 0 && count("value dropped");
+  console.log(set);
+  // In an arrow's body and in a loop.
+  each([1, 2, 3], (x) => x % 2 == 1 && note("odd " + x));
+  each([1, 2, 3], (x) => x % 2 == 1 || note("even " + x));
+  each([0, 1], (x) => {
+    x > 0 && note("block body " + x);
+  });
+  for (let j = 0; j < 3; j++) {
+    j == 1 || note("loop " + j);
+  }
+  run().then(() => console.log("calls", calls));
+}
