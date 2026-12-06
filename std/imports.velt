@@ -178,6 +178,14 @@ export const imports: Imports = {
     default: "./lang/hooks/thread_none.velt",
   },
   /**
+   * A panic's line on stderr (std/lang/hooks/panic.velt): one write where threads run, three on
+   * WebAssembly's one thread, which build no string.
+   */
+  "#panic-line": {
+    native: "./lang/hooks/panic_line.velt",
+    default: "./lang/hooks/panic_line_one.velt",
+  },
+  /**
    * A C function called when a thread ends (std/lang/hooks/rw_end.velt: a thread's `RwLock`
    * record goes back): a `pthread_key_create` key's destructor on macOS and Linux, an `FlsAlloc`
    * callback on Windows; elsewhere none.
