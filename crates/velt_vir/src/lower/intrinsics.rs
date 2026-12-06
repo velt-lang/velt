@@ -110,7 +110,7 @@ impl FnLower<'_, '_> {
             (I::GeneratorValue, [g]) => self.gen_value(g),
             (I::GeneratorReturn, [g]) => self.gen_return(g),
             (I::AsyncGeneratorValue, [g]) => self.gen_value(g),
-            (I::AsyncGeneratorDispose, [g]) => self.gen_return(g),
+            (I::AsyncGeneratorDispose, [g]) => self.gen_dispose(g),
             (I::AsyncGeneratorResume | I::AsyncGeneratorReturn, _) => {
                 crate::lower::ice("async generator resume/return outside `await`")
             }

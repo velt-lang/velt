@@ -13,11 +13,13 @@ use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
 impl FnLower<'_, '_> {
     /// In a call slot, before member `name` of class `d` (the `any`'s value, of type `ty` at
     /// `data`) is called with the `argc` arguments at `argv`: a generator's `return(v)` finishes
-    /// with `v` as its value in JavaScript, which Velt's typed `return()` can't take (#4497). One
-    /// passed through `any` goes to the class's `[GENERATOR_RETURN_VALUE](v)` (std/prelude/iter.velt,
+    /// with `v` as its value in JavaScript, which Velt's typed `return()` can't take (#4497). It
+    /// goes to the class's `[GENERATOR_RETURN_VALUE](v)` (std/prelude/iter.velt,
     /// async_generator.velt), which closes the generator as `return()` does and gives
-    /// `{ value: v, done: true }` (a promise of it for an async generator), into `out`.
-    /// Continues where no argument came.
+    /// `{ value: v, done: true }` (a promise of it for an async generator), into `out`. A
+    /// `Generator`'s `return()` without a value goes there too: it throws JavaScript's
+    /// `TypeError` where the body calls its own `return` (typed `return()` stops the process).
+    /// An `AsyncGenerator`'s continues to its `return()` where no argument came.
     pub(super) fn generator_return_value(
         &mut self,
         name: &str,
@@ -28,16 +30,22 @@ impl FnLower<'_, '_> {
         if name != "return" || !self.is_generator_class(d) {
             return;
         }
+        let sync = self.cx.adt_def(d).name == velt_common::std_item!(prelude_iter, "Generator");
         let (some, none) = (self.new_block(), self.new_block());
-        let given = self.rvalue_temp(
-            Ty::Bool,
-            Rvalue::Binary(
-                BinOp::Ne,
-                Operand::Copy(Place::local(argc)),
-                cint(0, Ty::U64),
-            ),
-        );
-        self.branch(given, some, none);
+        match sync {
+            true => self.goto(some),
+            false => {
+                let given = self.rvalue_temp(
+                    Ty::Bool,
+                    Rvalue::Binary(
+                        BinOp::Ne,
+                        Operand::Copy(Place::local(argc)),
+                        cint(0, Ty::U64),
+                    ),
+                );
+                self.branch(given, some, none);
+            }
+        }
         self.switch_to(some);
         match self.generator_return_member(ty, d) {
             Some(r) => {
@@ -49,7 +57,15 @@ impl FnLower<'_, '_> {
                     .collect();
                 let args = self.any_params(argv, argc, &params);
                 let this = self.any_this(data, ty);
-                self.any_invoke(&r, this, args, out);
+                match self.slot_catches(r.throws) {
+                    Some(e) => {
+                        let v = self.call_catching(e, out, vec![], |s| {
+                            s.invoke_ready(&r, this, args)
+                        });
+                        self.any_box_result(v, &r, out);
+                    }
+                    None => self.any_invoke(&r, this, args, out),
+                }
                 self.ret_status(ST_OK);
             }
             None => {
@@ -82,7 +98,7 @@ impl FnLower<'_, '_> {
             owner,
             rest: false,
         };
-        self.ready(ty, &m)
+        self.ready_with(ty, &m, true)
     }
 
     /// Is `d` std's `Generator` or `AsyncGenerator` class?

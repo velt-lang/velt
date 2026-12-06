@@ -203,17 +203,27 @@ export class Generator<T, E = never, N = never> implements Iterator<T, E>, Itera
    * its `using` values. Returns a finished result.
    */
   return(): IteratorResult<T> {
-    generatorReturn(this);
+    if (generatorReturn(this) == RETURN_RUNNING) {
+      panic("generator is already running");
+    }
     return iteratorDone();
   }
 
-  // `return(value)` called through `any` (the compiler calls this for it): closes the generator
-  // as `return()` does and finishes with `value`, as JavaScript does. Typed code can't pass a
-  // value yet: the result type has no room for it (#4497). Its result is an object type, not
-  // `any`: the call slot boxes it, so a program that calls no `return(v)` through `any` has no
+  // `return(value)` called through `any`, with a value or without (the compiler calls this for
+  // it): closes the generator as `return()` does and finishes with `value`, or with `undefined`
+  // when a `return` in a `finally` ended the close, as JavaScript does. A generator whose body
+  // is running (it called its own `return`) throws JavaScript's `TypeError`. Typed code can't
+  // pass a value yet: the result type has no room for it (#4497). Its result is an object type,
+  // not `any`: the call slot boxes it, so a program that calls no `return` through `any` has no
   // conversion to `any` from here.
-  [GENERATOR_RETURN_VALUE](value: any): { value: any; done: boolean } {
-    generatorReturn(this);
+  [GENERATOR_RETURN_VALUE](value: any): { value: any; done: boolean } throws TypeError {
+    const r = generatorReturn(this);
+    if (r == RETURN_RUNNING) {
+      throw new TypeError("Generator is already running");
+    }
+    if (r == RETURN_RETURNED) {
+      return { value: undefined, done: true };
+    }
     return { value: value, done: true };
   }
 
@@ -224,9 +234,15 @@ export class Generator<T, E = never, N = never> implements Iterator<T, E>, Itera
 
   /** `using` support: closes the generator, like `return()`. */
   [Symbol.dispose](): void {
-    generatorReturn(this);
+    if (generatorReturn(this) == RETURN_RUNNING) {
+      panic("generator is already running");
+    }
   }
 }
+
+/** `generatorReturn`'s results: closed, ended by a `return` in a `finally`, or running. */
+const RETURN_RETURNED: u32 = 1;
+const RETURN_RUNNING: u32 = 2;
 
 // A generator as one of a wider error type (`Generator<T, E>` where a `Generator<T, F>` is
 // expected, `F` allowing every `E`): its results are laid out by the error type, so the compiler

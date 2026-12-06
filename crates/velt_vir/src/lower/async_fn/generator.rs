@@ -33,6 +33,14 @@ use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
 pub(super) const GEN_DONE: i128 = 0;
 pub(super) const GEN_YIELDED: i128 = 1;
 pub(super) const GEN_THREW: i128 = 2;
+/// The close path ended at a `return` in a `finally` it ran (`AsyncCx::closing`): only a close
+/// reports it ([`FnLower::gen_return`], [`FnLower::agen_close`]); the drops ignore it.
+pub(super) const GEN_RETURNED: i128 = 3;
+/// [`FnLower::gen_return`]'s results: closed, ended by a `return` in a `finally`, or not closed
+/// because the generator is running (the caller throws "Generator is already running").
+const RETURN_CLOSED: i128 = 0;
+const RETURN_RETURNED: i128 = 1;
+const RETURN_RUNNING: i128 = 2;
 /// Tag of a generator whose body is running: resuming or closing it from inside (`next()` or
 /// `return()` through a reference it holds to itself) panics, as JS throws "Generator is already
 /// running". A call keeps its receiver alive (stabilize.rs), so the body cannot drop the last
@@ -47,6 +55,8 @@ pub(super) const TABLE_RESUME: i128 = 0;
 pub(super) const TABLE_CLOSE: i128 = 8;
 pub(super) const TABLE_FREE: i128 = 16;
 pub(super) const TABLE_CLOSE_START: i128 = 24;
+/// A sync generator's return function ([`Work::GenReturn`]), after the trace slot.
+pub(super) const TABLE_RETURN: i128 = 40;
 
 /// A local holding a generator's state inline (`GeneratorEmbed`).
 #[derive(Clone, Debug)]
@@ -191,7 +201,9 @@ impl FnLower<'_, '_> {
         self.switch_to(d);
         self.set_tag(GEN_RUNNING);
         let before = self.actx().next_tag;
+        self.actx().closing = true;
         self.emit_drops_from(0);
+        self.actx().closing = false;
         if !self.dead() {
             self.finish_poll();
         }
@@ -305,8 +317,10 @@ impl FnLower<'_, '_> {
     }
 
     /// `await AsyncGeneratorReturn(g)`: request the close (`CLOSE_BIT`, a no-op once done),
-    /// then poll `g` until its cleanup finished.
-    pub(in crate::lower) fn agen_close(&mut self, g: &hir::Expr) -> Operand {
+    /// then poll `g` until its cleanup finished. With `flag` (the call's type is
+    /// `Promise<bool>`, std's `[GENERATOR_RETURN_VALUE]`), true when a `return` in a `finally`
+    /// ended the close.
+    pub(in crate::lower) fn agen_close(&mut self, g: &hir::Expr, flag: bool) -> Operand {
         if self.dead() {
             return unit();
         }
@@ -334,8 +348,15 @@ impl FnLower<'_, '_> {
         let gr = self.gen_ref(g);
         let cx = self.poll_cx();
         let r = self.gen_step(&gr, cx);
-        self.after_poll(k, r, |_| {});
-        unit()
+        let r = Operand::Copy(Place::local(self.copy_to_temp(r, Ty::U32)));
+        self.after_poll(k, r.clone(), |_| {});
+        if !flag {
+            return unit();
+        }
+        self.rvalue_temp(
+            Ty::Bool,
+            Rvalue::Binary(BinOp::Eq, r, cint(GEN_RETURNED + 1, Ty::U32)),
+        )
     }
 
     /// The outcome of a resume of `g` that returned `r` (`shift`: 1 for an async generator's
@@ -404,8 +425,31 @@ impl FnLower<'_, '_> {
         self.own_value(Operand::Copy(slot), t)
     }
 
-    /// `GeneratorReturn(g)`: close `g` (module docs).
+    /// `GeneratorReturn(g)`: close `g` (module docs) through its return function
+    /// ([`Work::GenReturn`]): [`RETURN_CLOSED`], [`RETURN_RETURNED`] (a `return` in a `finally`
+    /// ended the close), or [`RETURN_RUNNING`] without closing a generator whose body is running
+    /// (its own `return()` through a reference it holds), where its drop would panic.
     pub(in crate::lower) fn gen_return(&mut self, g: &hir::Expr) -> Operand {
+        let gr = self.gen_ref(g);
+        let state = self.gen_state(&gr);
+        let r = match &gr {
+            GenRef::Inline { gen, .. } => {
+                let f = self.cx.func(Work::GenReturn(gen.def, gen.targs.clone()));
+                let r = self.temp(Ty::U32);
+                let callee = vir::Callee::Func(f);
+                self.call(callee, vec![state], Some(Place::local(r)), false);
+                Operand::Copy(Place::local(r))
+            }
+            GenRef::Boxed { obj, .. } => {
+                let f = self.gen_table_entry(obj.clone(), TABLE_RETURN);
+                self.call_entry(f, vec![state], vec![Ty::Ptr], Ty::U32)
+            }
+        };
+        Operand::Copy(Place::local(self.copy_to_temp(r, Ty::U32)))
+    }
+
+    /// `AsyncGeneratorDispose(g)`: close `g` without awaiting, as its drop does (module docs).
+    pub(in crate::lower) fn gen_dispose(&mut self, g: &hir::Expr) -> Operand {
         let gr = self.gen_ref(g);
         let state = self.gen_state(&gr);
         match &gr {
@@ -419,6 +463,66 @@ impl FnLower<'_, '_> {
             }
         }
         unit()
+    }
+
+    /// [`Work::GenReturn`]: `f$return(state) -> u32`. A running body (tag `GEN_RUNNING`) is left
+    /// as it is: [`RETURN_RUNNING`]. Otherwise as the drop, `DROP_BIT` and a resume, which runs
+    /// the close path (a no-op once done): [`RETURN_RETURNED`] when it ended with
+    /// [`GEN_RETURNED`], else [`RETURN_CLOSED`].
+    pub(in crate::lower) fn build_gen_return(
+        cx: &mut Cx<'_>,
+        def: DefId,
+        targs: &[TyId],
+    ) -> vir::Function {
+        let info = cx
+            .async_info(def, targs)
+            .unwrap_or_else(|| crate::lower::ice("generator state layout unavailable"));
+        let name = cx.fn_def(def).name.clone();
+        let mut lw = FnLower::bare(cx, targs.to_vec());
+        let st = lw.new_local(Ty::Ptr, Some("state".into()));
+        let tag = Place {
+            local: st,
+            proj: vec![Proj::Deref(Ty::Agg(info.state)), Proj::Field(0)],
+        };
+        let t = lw.rvalue_temp(Ty::U32, Rvalue::Use(Operand::Copy(tag.clone())));
+        let running = lw.rvalue_temp(
+            Ty::Bool,
+            Rvalue::Binary(BinOp::Eq, t.clone(), cint(GEN_RUNNING, Ty::U32)),
+        );
+        let (yes, no) = (lw.new_block(), lw.new_block());
+        lw.branch(running, yes, no);
+        lw.switch_to(yes);
+        lw.terminate(Terminator::Return(cint(RETURN_RUNNING, Ty::U32)));
+        lw.switch_to(no);
+        let closing = lw.rvalue_temp(
+            Ty::U32,
+            Rvalue::Binary(BinOp::BitOr, t, cint(DROP_BIT, Ty::U32)),
+        );
+        lw.assign(tag, Rvalue::Use(closing));
+        let r = lw.temp(Ty::U32);
+        let args = vec![Operand::Copy(Place::local(st)), cint(0, Ty::Ptr)];
+        lw.call(
+            vir::Callee::Func(info.poll),
+            args,
+            Some(Place::local(r)),
+            false,
+        );
+        let returned = lw.rvalue_temp(
+            Ty::Bool,
+            Rvalue::Binary(
+                BinOp::Eq,
+                Operand::Copy(Place::local(r)),
+                cint(GEN_RETURNED, Ty::U32),
+            ),
+        );
+        let (ret, closed) = (lw.new_block(), lw.new_block());
+        lw.branch(returned, ret, closed);
+        lw.switch_to(ret);
+        lw.terminate(Terminator::Return(cint(RETURN_RETURNED, Ty::U32)));
+        lw.switch_to(closed);
+        lw.terminate(Terminator::Return(cint(RETURN_CLOSED, Ty::U32)));
+        let sym = format!("{}$return", lw.cx.instance_symbol(&name, targs));
+        lw.finish(sym, vec![Ty::Ptr], Ty::U32)
     }
 
     /// `let <generator> = GeneratorEmbed(gen(args))`: build the state in the local itself.
