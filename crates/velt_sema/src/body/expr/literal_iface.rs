@@ -167,6 +167,12 @@ impl FnCx<'_, '_> {
 
     /// `JSON.stringify(x, …)` of a value `x` holding one of a literal's own interface: of `x as any`
     /// (`literal_iface_as_any`). `None` for other calls.
+    ///
+    /// `x` is tried first, and that trial's answer is remembered (`trial_memo.rs`): tried anew
+    /// before each check of the call, an argument nested `n` calls deep was checked 2^n times
+    /// (#4528). Inside a remembered trial, where only types are read, `JSON.stringify(x)` is a
+    /// `string` once `x`'s answer is known, without `x` being checked again for the call, so each
+    /// level is tried once and checked once.
     pub(super) fn json_literal_iface(
         &mut self,
         callee: &ast::Expr,
@@ -196,7 +202,12 @@ impl FnCx<'_, '_> {
         if matches!(first.kind, ast::ExprKind::Cast { .. }) || self.is_local_name(&o.name) {
             return None;
         }
-        let t = self.trial_type(first)?;
+        let t = self.remembered_type(first)?;
+        if self.memo_trials > 0 && args.len() == 1 && self.is_prelude_json(o) {
+            let mut h = self.error_expr(span);
+            h.ty = self.cx.ty.str_;
+            return Some(h);
+        }
         if !self.holds_literal_iface(t, 0) {
             return None;
         }
@@ -249,13 +260,15 @@ impl FnCx<'_, '_> {
                 Written::Set(a) => (Some(a), false, true),
                 Written::Value(Some(v)) if takes_this(v) => (Some(v), false, false),
                 Written::Value(v) => {
-                    // A field: its value's type, checked on trial (the literal checks it again).
+                    // A field: its value's type, on a remembered trial (the literal checks it
+                    // again; tried anew per check of a literal around it, a field nested `n`
+                    // literals deep was tried 2^n times, #4528).
                     let h = match v {
-                        Some(v) => self.trial_type(v),
+                        Some(v) => self.remembered_type(v),
                         None => {
                             let e =
                                 super::setters::synth(ast::ExprKind::Ident(key.clone()), key.span);
-                            self.trial_type(&e)
+                            self.remembered_type(&e)
                         }
                     };
                     let Some(ty) = h else {

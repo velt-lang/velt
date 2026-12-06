@@ -2,9 +2,12 @@
 // reaches it (sched_yield_round.velt, #4459). Hand-made task and worker blocks stand in for the
 // polls and the worker; a nonzero `E_TIMERS` stands in for a sleep (it is never followed here).
 import { describe, expect, it } from "velt/test";
+import { stdUsed } from "velt/lang/intrinsics";
 import * as io from "velt/lang/hooks/sched_io";
 import * as m from "velt/lang/hooks/sched_mem";
 import * as pk from "velt/lang/hooks/sched_park";
+import * as sl from "velt/lang/hooks/sched_sleep";
+import * as ws from "velt/lang/hooks/sched_order_waits";
 import * as t from "velt/lang/hooks/sched_task";
 import * as yr from "velt/lang/hooks/sched_yield_round";
 
@@ -14,12 +17,77 @@ const TASK: usize = 256;
 /** Bytes of a hand-made I/O block: past its due lists. */
 const IO_BLOCK: usize = 256;
 
+/**
+ * A lone yield on a worker whose first sleep is a minute away, armed, with what `set` puts
+ * there: the round is marked (and the countdown set to 1) only for what `set` adds. Without it
+ * the look would find nothing and the round is left unmarked (sched_park.velt `quietNow`), so
+ * each case below fails when the test of its condition is left out. Returns whether the round
+ * was marked; `quiet` is false where this program's Node timer order or handed promises decide
+ * every look on their own.
+ */
+function loneYield(set: (e: usize, iob: usize, b: usize) => void): bool {
+  const e = m.zeroed(t.E_SIZE);
+  const iob = m.zeroed(IO_BLOCK);
+  const tb = m.zeroed(sl.TM_SIZE);
+  const f = m.zeroed(TASK);
+  const a = m.zeroed(TASK);
+  const b = m.zeroed(TASK);
+  try {
+    m.st(e + t.E_IO, iob);
+    m.st(e + t.E_TIMERS, tb);
+    m.st(tb + sl.TM_FIRST, f);
+    m.st(f + sl.S_DEADLINE, (sl.clock() + 60000000000) as usize);
+    // Nothing added: the look would find nothing, no round.
+    m.st(e + t.E_TICK, 9);
+    m.st(e + t.E_YROUND, t.YROUND_ARMED);
+    yr.yielded(e, a);
+    if (quiet()) {
+      expect(m.ld(e + t.E_YROUND)).toBe(t.YROUND_ARMED);
+      expect(m.ld(e + t.E_TICK)).toBe(9);
+    }
+    set(e, iob, b);
+    yr.yielded(e, a);
+    const marked = m.ld(e + t.E_YROUND) === a;
+    if (marked) {
+      expect(m.ld(e + t.E_TICK)).toBe(1);
+      expect(m.ld(e + t.E_YTICK)).toBe(9);
+    }
+    return marked;
+  } finally {
+    m.st(e + t.E_TIMERS, 0);
+    m.st(e + t.E_INBOX, 0);
+    m.release(e, t.E_SIZE);
+    m.release(iob, IO_BLOCK);
+    m.release(tb, sl.TM_SIZE);
+    m.release(f, TASK);
+    m.release(a, TASK);
+    m.release(b, TASK);
+  }
+}
+
+/**
+ * Does a look find nothing with only a sleep a minute away set: no handed-over promise asks for
+ * each look, and Node's timer order (another test's) waits for nothing before then.
+ */
+function quiet(): bool {
+  if (stdUsed("handedRejections")) {
+    return false;
+  }
+  const order = ws.waitsFor();
+  return order !== 0 && order > sl.clock() + 30000000000;
+}
+
 describe("a round of yields (#4459)", () => {
   it("starts with the first task that yields while the worker is armed", () => {
     const e = m.zeroed(t.E_SIZE);
+    const iob = m.zeroed(IO_BLOCK);
     const a = m.zeroed(TASK);
     const b = m.zeroed(TASK);
+    const c = m.zeroed(TASK);
     try {
+      m.st(e + t.E_IO, iob);
+      // Another task queued: the yields are not alone in their round.
+      m.st(e + t.E_HEAD, c);
       // Not armed: no round.
       yr.yielded(e, a);
       expect(m.ld(e + t.E_YROUND)).toBe(0);
@@ -43,8 +111,64 @@ describe("a round of yields (#4459)", () => {
     } finally {
       m.st(e + t.E_TIMERS, 0);
       m.release(e, t.E_SIZE);
+      m.release(iob, IO_BLOCK);
       m.release(a, TASK);
       m.release(b, TASK);
+      m.release(c, TASK);
+    }
+  });
+
+  it("marks a lone yield's round when a task waits to run again (E_AGAIN)", () => {
+    // Not alone in the round: the look comes after the other task's poll.
+    expect(loneYield((e: usize, iob: usize, b: usize) => m.st(e + t.E_AGAIN, b))).toBe(true);
+  });
+
+  it("marks a lone yield's round when a task woken from another thread waits in the inbox", () => {
+    // The inbox waits for the look (sched_loop.velt `turnShared`).
+    expect(loneYield((e: usize, iob: usize, b: usize) => m.st(e + t.E_INBOX, b))).toBe(true);
+  });
+
+  it("marks a lone yield's round when a write is due", () => {
+    // The look after this poll sends it.
+    expect(loneYield((e: usize, iob: usize, b: usize) => m.st(iob + io.IO_DUE, 1))).toBe(true);
+  });
+
+  it("leaves a lone yield's round unmarked until its sleep's deadline (#4510)", () => {
+    const e = m.zeroed(t.E_SIZE);
+    const iob = m.zeroed(IO_BLOCK);
+    const tb = m.zeroed(sl.TM_SIZE);
+    const f = m.zeroed(TASK);
+    const a = m.zeroed(TASK);
+    try {
+      m.st(e + t.E_IO, iob);
+      m.st(e + t.E_TIMERS, tb);
+      m.st(tb + sl.TM_FIRST, f);
+      // The deadline decides only while the order waits for nothing before it (a Node timer
+      // another test set) and no handed-over promise asks for each look (several test files in
+      // one program: sched_park.velt `quietNow`).
+      const order = ws.waitsFor();
+      const decides = order !== 0 && !stdUsed("handedRejections");
+      // The first sleep's deadline a minute away: the look would find nothing, no round.
+      m.st(f + sl.S_DEADLINE, (sl.clock() + 60000000000) as usize);
+      m.st(e + t.E_YROUND, t.YROUND_ARMED);
+      yr.yielded(e, a);
+      if (decides && order > sl.clock()) {
+        expect(m.ld(e + t.E_YROUND)).toBe(t.YROUND_ARMED);
+      }
+      // Its deadline passed: the look after the poll fires it, the round is marked.
+      m.st(f + sl.S_DEADLINE, sl.clock() as usize);
+      m.st(e + t.E_TICK, 9);
+      m.st(e + t.E_YROUND, t.YROUND_ARMED);
+      yr.yielded(e, a);
+      expect(m.ld(e + t.E_YROUND)).toBe(a);
+      expect(m.ld(e + t.E_TICK)).toBe(1);
+    } finally {
+      m.st(e + t.E_TIMERS, 0);
+      m.release(e, t.E_SIZE);
+      m.release(iob, IO_BLOCK);
+      m.release(tb, sl.TM_SIZE);
+      m.release(f, TASK);
+      m.release(a, TASK);
     }
   });
 

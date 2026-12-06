@@ -1,0 +1,21 @@
+// Three tasks on worker 0 yielding 70,000 times each, in rounds, while a timer is pending, not due
+// during the loop: one look at the timers per round of three yields.
+async function y(k: number): Promise<number> {
+  let n = 0;
+  for (let i = 0; i < 70000; i++) {
+    await yieldNow();
+    n += k;
+  }
+  return n;
+}
+
+async function main() {
+  const id = setTimeout(() => {
+    console.log("late");
+  }, 600000);
+  const a = spawn(y(1), { worker: 0 });
+  const b = spawn(y(2), { worker: 0 });
+  const c = spawn(y(3), { worker: 0 });
+  console.log((await a) + (await b) + (await c));
+  clearTimeout(id);
+}

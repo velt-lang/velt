@@ -85,7 +85,7 @@ impl FnCx<'_, '_> {
         let fix = "to index an element of an element, write `a[i][j]`";
         let comma =
             "in TypeScript `a[x, j]` is the comma operator: it evaluates `x` and reads `a[j]`; \
-                     Velt has no comma operator, so evaluate `x` first and write `a[j]`";
+                     in Velt the commas in an index separate its keys, so write `a[(x, j)]`";
         if !self.has_indexer(t) {
             self.check_keys(keys);
             self.cx.error(

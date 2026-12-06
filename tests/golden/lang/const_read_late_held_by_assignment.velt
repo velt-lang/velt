@@ -1,6 +1,6 @@
 // A closure calling a closure that reads a later `const`,
 // assigned to a variable declared earlier (`h = () => b()`) before the reader, run before the
-// `const` is set: the read stops the program with the `ReferenceError` (#4408), as before,
+// `const` is set: the read throws the `ReferenceError`, uncaught, as in Node (exit 1, #4505),
 // instead of reading the unset `const`.
 function main(): void {
   let h = (): number => 0;

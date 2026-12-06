@@ -250,7 +250,7 @@ pub(crate) fn emit_unit_capped(
     if let Some(debug) = debug {
         out.push_str(&debug.finish(target));
     }
-    if unit_defines_main(program, unit) {
+    if unit_writes_host_manifest(program, unit) {
         out.push_str(&host_manifest(program));
     }
     Ok(out)
@@ -288,6 +288,20 @@ fn unit_defines_main(program: &vir::Program, unit: &Unit) -> bool {
         .position(|f| f.symbol == "velt_main")
         .unwrap_or(0);
     unit.defines.contains(&main) || program.funcs.is_empty()
+}
+
+/// Does `unit` write the custom section of the host functions ([`host_manifest`])? The unit that
+/// defines `velt_main`, or, in an object that only imports it (a prebuilt std object, velt_common
+/// `std_hooks/prebuilt.rs`), the unit of its first function: the linker joins the object's lines
+/// to the program's.
+fn unit_writes_host_manifest(program: &vir::Program, unit: &Unit) -> bool {
+    let imported =
+        (program.funcs.iter()).any(|f| f.symbol == "velt_main" && f.linkage == Linkage::Import);
+    let first = (program.funcs.iter()).position(|f| f.linkage != Linkage::Import);
+    match imported {
+        true => first.is_some_and(|i| unit.defines.contains(&i)),
+        false => unit_defines_main(program, unit),
+    }
 }
 
 /// `decl` (an intrinsic's declaration or a helper's definition) with `features`, explicit target
