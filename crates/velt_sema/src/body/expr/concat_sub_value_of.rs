@@ -60,8 +60,10 @@ impl FnCx<'_, '_> {
     }
 
     /// Does class `d` (its own methods or inherited ones) convert to a primitive by a hook:
-    /// `Some(true)` by a `valueOf()` returning one (callable without arguments), `Some(false)`
-    /// by another `valueOf()` or a `[Symbol.toPrimitive]`, `None` by neither.
+    /// `Some(true)` by a `valueOf()` callable without arguments that returns one, or that
+    /// returns a type mentioning a type parameter (`valueOf(): T`, a primitive for some
+    /// instantiations: lowering's entries decide per instantiation), `Some(false)` by another
+    /// `valueOf()` or a `[Symbol.toPrimitive]`, `None` by neither.
     fn primitive_hooks(&mut self, d: DefId) -> Option<bool> {
         let n = self.cx.adt(d).map_or(0, |a| a.generics.len());
         let params: Vec<TyId> = (0..n as u32).map(|i| self.cx.ty.param(i)).collect();
@@ -72,7 +74,7 @@ impl FnCx<'_, '_> {
             return Some(false);
         }
         match self.callable_method(d, &params, "valueOf")? {
-            (ret, 0) => Some(self.primitive_ty(ret)),
+            (ret, 0) => Some(self.primitive_ty(ret) || self.cx.has_type_params(ret)),
             _ => Some(false),
         }
     }

@@ -1278,11 +1278,12 @@ one (`FieldDef::presence`), else that it does not hold its nothing. `Symbol.iter
 `ToString`, except that a `symbol` (once substituted, also as the active member of a union or
 `T | null`, tested at run time) panics with JS's `TypeError`.
 
-`Intrinsic::ConcatToString` (codec tag 245) is `ToString` of a class value, or a class or
+`Intrinsic::ConcatToString` (codec tag 247) is `ToString` of a class value, or a class or
 `null`, that is an operand of a string `+` or `+=`. It asks for the primitive with the hint
 `"default"`, so the object's own `valueOf()` runs first, then its `toString()`, as in JS. Sema
 emits it only where the operand's class has no `valueOf()` and some subclass declares one that
-returns a primitive; every other operand is a plain `ToString`. Lowering writes it as
+returns a primitive or a type parameter of its class (lowering decides per instantiation);
+every other operand is a plain `ToString`. Lowering writes it as
 `ToString` writes the value, except that an object goes through its class table's `String(x)`
 entry with that hint (`velt_vir` `hooks.rs`). Each instantiation of a generic subclass has its
 own entry.
