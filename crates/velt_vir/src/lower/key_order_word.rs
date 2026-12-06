@@ -226,17 +226,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let TyKind::Adt(d, _) = self.cx.kind(ty) else {
             return;
         };
-        // 0: an array index, 1: a string key, 2: a symbol key.
-        let group = |lw: &Self, i: u32| {
-            let name = &lw.cx.adt_def(d).fields[i as usize].name;
-            let prop = lw.field_prop(d, name).unwrap_or_else(|| name.clone());
-            match velt_sema::property_order::array_index(&prop) {
-                Some(_) => 0,
-                None if velt_sema::property_order::symbol_key(&prop).is_some() => 2,
-                None => 1,
-            }
-        };
-        let groups: Vec<u8> = items.iter().map(|(i, _)| group(self, *i)).collect();
+        let groups: Vec<u8> = items.iter().map(|(i, _)| self.key_group(d, *i)).collect();
         for ((_, t), _) in items.iter().zip(&groups).filter(|(_, g)| **g == 0) {
             body(self, t);
         }
@@ -249,6 +239,18 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         for ((_, t), _) in items.iter().zip(&groups).filter(|(_, g)| **g == 2) {
             body(self, t);
+        }
+    }
+
+    /// Where field `i` of `d` comes among an object's keys: 0 for an array index (first, in the
+    /// type's order), 1 for a string key (in the object's word), 2 for a symbol key (last).
+    pub(super) fn key_group(&self, d: hir::DefId, i: u32) -> u8 {
+        let name = &self.cx.adt_def(d).fields[i as usize].name;
+        let prop = self.field_prop(d, name).unwrap_or_else(|| name.clone());
+        match velt_sema::property_order::array_index(&prop) {
+            Some(_) => 0,
+            None if velt_sema::property_order::symbol_key(&prop).is_some() => 2,
+            None => 1,
         }
     }
 
