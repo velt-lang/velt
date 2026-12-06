@@ -166,6 +166,7 @@ function turn(e: usize, w: usize, outer: usize): void {
   const lends = w !== e && m.load32(w + t.E_PARK) === 1 && m.ld(t.main() + t.E_STAY) === 0;
   if (lends) {
     m.st(e + t.E_LEAD_FOR, w);
+    m.st(e + t.E_LENT, 0);
   }
   const woken = io.deliver(rb, r.wait(rb, 0));
   m.st(e + t.E_LEAD_FOR, 0);
@@ -286,9 +287,10 @@ function wakeParked(w: usize): void {
  */
 @noInline
 export function takes(w: usize, h: usize, k: usize): bool {
-  if (h !== m.ld(w + t.E_LEAD_FOR) || !t.movable(k)) {
+  if (h !== m.ld(w + t.E_LEAD_FOR) || !t.movable(k) || m.ld(w + t.E_LENT) >= 2) {
     return false;
   }
+  m.st(w + t.E_LENT, m.ld(w + t.E_LENT) + 1);
   const mode = m.load32Relaxed(w + t.E_MODE);
   q.lock(w, mode);
   q.pushIo(w, k);
