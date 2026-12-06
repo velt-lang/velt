@@ -6,7 +6,7 @@
 
 import { Ptr } from "velt/ffi/ptr";
 import { timespec } from "./c_timespec";
-import { addressLoad } from "velt/lang/intrinsics";
+import { addressLoad, inline } from "velt/lang/intrinsics";
 
 declare c("c") function clock_gettime$clock(clock: i32, ts: Ptr<timespec> | null): i32;
 declare c("c") function calloc$clock(n: usize, size: usize): Ptr<u8> | null;
@@ -30,11 +30,20 @@ function clockNs(clock: i32): i64 {
     p = Ptr.addressOf(block);
     BUFFER.set(p as u64);
   }
-  // SAFETY: this thread's buffer holds a `struct timespec`, which only this call uses.
+  return readAt(clock, p);
+}
+
+/**
+ * Clock `clock` in nanoseconds, read into `p`: a `struct timespec` (16 bytes, 8-aligned) that
+ * the caller holds for this call alone.
+ */
+@inline("always")
+function readAt(clock: i32, p: usize): i64 {
+  // SAFETY: `p` holds a `struct timespec` that only this call uses (the caller's promise).
   unsafe {
     clock_gettime$clock(clock, Ptr.orNull<timespec>(p));
   }
-  // SAFETY: inside the buffer, which clock_gettime filled.
+  // SAFETY: inside the struct, which clock_gettime filled.
   const secs = unsafe { addressLoad<i64>(p) };
   // SAFETY: as above.
   const nanos = unsafe { addressLoad<i64>(p + 8) };
@@ -44,6 +53,15 @@ function clockNs(clock: i32): i64 {
 /** The monotonic clock in nanoseconds. */
 export function monotonicNs(): u64 {
   return clockNs(UPTIME_RAW) as u64;
+}
+
+/**
+ * The monotonic clock in nanoseconds, read into `p` (16 bytes, 8-aligned, the caller's for this
+ * call): no thread's buffer to find (the executor's worker block holds one: sched_clock_at.velt
+ * `clockAt`).
+ */
+export function monotonicNsAt(p: usize): u64 {
+  return readAt(UPTIME_RAW, p) as u64;
 }
 
 /** The wall clock in nanoseconds since the Unix epoch. */
