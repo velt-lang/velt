@@ -1,0 +1,51 @@
+// Through `any` (issue #4466): `next()` of a `Map`'s, a `Set`'s and an array's iterator, a method
+// returning a generic union (`Maybe<T>`, `T[] | number`), and a spread of an iterator helper
+// whose callback throws, caught by the `try` around it. Node twin: any_iterator_next_union.mjs.
+class Oops extends Error {}
+
+type Maybe<T> = { ok: T } | string;
+
+class Box {
+  get(n: number): Maybe<number> {
+    return n > 0 ? { ok: n } : "none";
+  }
+  list(n: number): number[] | number {
+    return n > 1 ? [n, n] : n;
+  }
+}
+
+function main(): void {
+  const m = new Map<string, number>([
+    ["a", 1],
+    ["b", 2],
+  ]);
+  const mi: any = m.values();
+  console.log(mi.next().value, mi.next().value, mi.next().done);
+  const s = new Set<string>(["x"]);
+  const si: any = s.values();
+  console.log(si.next().value, si.next().done);
+  const ai: any = [5, 6][Symbol.iterator]();
+  console.log(ai.next().value, ai.next().value, ai.next().done);
+  const b: any = new Box();
+  console.log(b.get(3).ok, b.get(0));
+  console.log(b.list(2), b.list(1));
+  const it: any = new Map<string, number>([
+    ["p", 1],
+    ["q", 2],
+    ["r", 3],
+  ])
+    .values()
+    .map((x: number): number => {
+      if (x == 2) {
+        throw new Oops("helper " + x);
+      }
+      return x;
+    });
+  try {
+    console.log([...it]);
+  } catch (e) {
+    console.log("caught " + (e instanceof Oops) + " " + (e as Error).message);
+  }
+}
+
+main();
