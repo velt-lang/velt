@@ -55,14 +55,14 @@ fn table_covers_the_documented_abi() {
         .collect();
     // That the tables were read at all, not how big the native ABI is: it shrinks as std takes
     // it over (#2196).
-    assert!(documented.len() > 20, "found only {documented:?}");
+    assert!(documented.len() > 5, "found only {documented:?}");
     // A few rows of both tables: a parse that drops rows misses one (when std takes one over,
     // name another).
     for known in [
         "velt_rt_exit",
         "velt_rt_alloc",
         "velt_rt_realloc",
-        "velt_rt_view_get",
+        "velt_rt_str_cmp",
     ] {
         assert!(
             documented.contains(known),

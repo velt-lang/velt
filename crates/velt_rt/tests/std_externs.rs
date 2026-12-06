@@ -562,8 +562,9 @@ fn the_parsers_see_the_whole_abi() {
     );
     // A floor that shows the parser reads the sources, not the size of the ABI: velt_rt shrinks
     // as std takes its functions over (#2196, #2563): 199 when this was written, 148 on
-    // 2026-11-28, 49 with the stdout writer in std. Lower it again when the runtime crosses it; it
-    // must stay above what a parser that misreads the files would find (none or a handful).
+    // 2026-11-28, 49 with the stdout writer in std, 22 with std's own builder calls on std's
+    // builder. Lower it again when the runtime crosses it; it must stay above what a parser that
+    // misreads the files would find (none or a handful).
     let defs = rust_definitions(&runtime_sources("velt_rt"));
-    assert!(defs.len() > 30, "found only {} definitions", defs.len());
+    assert!(defs.len() > 15, "found only {} definitions", defs.len());
 }
