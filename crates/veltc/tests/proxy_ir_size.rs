@@ -119,7 +119,7 @@ const PRINTS_ANY: &str = "const a: any = { a: 1 };\nconsole.log(a.a);\n";
 /// panic, as for `READ` (std/lang/hooks/panic's `panicKeyText` 391 lines, `panicExit` 152, on
 /// Windows): 55,882 on Windows then, 59,450 with the quoting (57,404 on Linux). About 460 more
 /// since std copies and drops a heap string (#2196): str_core's `strClone` and `strDrop`, as for
-/// `READ`.
+/// `READ`: 59,733 on Windows.
 const PRINTS_ANY_BUDGET: usize = 60_300;
 
 #[test]
