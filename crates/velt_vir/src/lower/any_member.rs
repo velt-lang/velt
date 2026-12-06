@@ -364,6 +364,10 @@ impl FnLower<'_, '_> {
             true => self.view_any_parts(data, table, t),
             false => (data, table),
         };
+        let (data, table) = match self.cx.tuple_view(t) {
+            true => self.tuple_view_any_parts(data, table, t),
+            false => (data, table),
+        };
         let (data, table) = match self.cx.record_view(t) {
             true => self.record_view_any_parts(data, table, own, t),
             false => (data, table),
@@ -716,8 +720,7 @@ impl FnLower<'_, '_> {
             }
             None if vals.is_empty() => (cint(0, Ty::Ptr), cint(0, Ty::U64)),
             None => {
-                let tup = self.cx.intern(TyKind::Tuple(vec![ty; vals.len()]));
-                let tvt = self.cx.ty(tup);
+                let tvt = self.cx.any_args_ty(vals.len());
                 let buf = Place::local(self.temp(tvt));
                 for (k, v) in vals.into_iter().enumerate() {
                     self.assign(proj(&buf, Proj::Field(k as u32)), Rvalue::Use(v));

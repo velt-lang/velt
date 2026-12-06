@@ -81,7 +81,7 @@ impl Cx<'_> {
     /// The number the runtime's table of array views keys the view type `t` by: one per type, in
     /// the order lowering meets them, so that the VIR does not depend on how sema numbers types
     /// (std modules loaded up front or during the check: lazy-std.md "Loading on demand").
-    fn view_key(&mut self, t: TyId) -> Operand {
+    pub(super) fn view_key(&mut self, t: TyId) -> Operand {
         cint(
             self.number_of(super::program::Numbered::Type, t.0) as i128,
             Ty::U64,
@@ -190,11 +190,10 @@ impl FnLower<'_, '_> {
         self.proxy_hot_place(v, cls, i as u32)
     }
 
-    /// Is the header at `hdr` a view's (bit 0 of its data pointer)?
+    /// Is the header at `hdr` a view's?
     pub(super) fn view_tagged(&mut self, hdr: &Place) -> Operand {
-        let is = self.proxy_tagged(Operand::Copy(proj(hdr, Proj::Field(0))));
-        self.note_view_test(hdr, &is);
-        is
+        let d = Operand::Copy(proj(hdr, Proj::Field(0)));
+        self.view_test(hdr, d)
     }
 
     /// The view object of the header at `hdr` when it is a view: `(is_view, untagged)`.
@@ -203,9 +202,26 @@ impl FnLower<'_, '_> {
             Ty::Ptr,
             Rvalue::Use(Operand::Copy(proj(hdr, Proj::Field(0)))),
         );
-        let is = self.proxy_tagged(d.clone());
-        self.note_view_test(hdr, &is);
+        let is = self.view_test(hdr, d.clone());
         (is, self.proxy_untag(d))
+    }
+
+    /// Whether the header at `hdr`, whose data pointer is `d`, is a view's: a view's header is
+    /// its tagged view object (bit 0 set) with length and capacity 0 (`array_view_new`). Bit 0
+    /// alone is not enough: an array over memory it doesn't own (`addressArray`, a constant
+    /// table) starts where that memory does, at an odd address for a string's bytes (an inline
+    /// string's, a literal's the linker packs byte by byte), and has elements; an empty one at an
+    /// odd address has its bit 0 cleared where it is made (`addressArray`'s lowering), and an
+    /// owned one has a capacity (`addressArrayOwned`'s owner).
+    fn view_test(&mut self, hdr: &Place, d: Operand) -> Operand {
+        let tagged = self.proxy_tagged(d);
+        let len = Operand::Copy(proj(hdr, Proj::Field(1)));
+        let cap = Operand::Copy(proj(hdr, Proj::Field(2)));
+        let both = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::BitOr, len, cap));
+        let empty = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, both, cint(0, Ty::U64)));
+        let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitAnd, tagged, empty));
+        self.note_view_test(hdr, &is);
+        is
     }
 
     /// In `AnyTo` to the view type `ty`, of the `any` at `p` (owned) holding no `ty`: when it
@@ -384,7 +400,8 @@ impl FnLower<'_, '_> {
     /// About to write into the counted object of type `ty` whose pointer `p` holds, as part of
     /// an assignment target (rc.rs `write_barrier`, the lock set; a view's write-back).
     pub(super) fn target_barrier(&mut self, p: &Place, ty: TyId) {
-        if self.cx.array_view(ty) && !self.read_target && !self.dead() {
+        let view = self.cx.array_view(ty) || self.cx.tuple_view(ty);
+        if view && !self.read_target && !self.dead() {
             let bx = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(p.clone())));
             if let Some(w) = &mut self.view_writes {
                 w.push((bx, ty, None));
@@ -397,7 +414,7 @@ impl FnLower<'_, '_> {
 
     /// `f` (an assignment), with the views its target goes through written back after it.
     pub(super) fn with_view_writes(&mut self, f: impl FnOnce(&mut Self) -> Operand) -> Operand {
-        if self.cx.boxing.array_views.is_empty() {
+        if self.cx.boxing.array_views.is_empty() && self.cx.boxing.tuple_views.is_empty() {
             return f(self);
         }
         let outer = self.view_writes.replace(vec![]);
@@ -408,7 +425,10 @@ impl FnLower<'_, '_> {
                 Some(i) => ViewFlush::Slots(vec![i]),
                 None => ViewFlush::All,
             };
-            self.view_flush(bx, t, what);
+            match self.cx.tuple_view(t) {
+                true => self.tuple_view_flush(bx, t, &what),
+                false => self.view_flush(bx, t, what),
+            }
         }
         r
     }
@@ -483,6 +503,9 @@ impl FnLower<'_, '_> {
     /// drops its mirror by `Glue::MirrorDrop` (`drop_field`), not by the view type's drop, so
     /// that drop (which calls this) is not recursive and is inlined as a plain array's is.
     pub(super) fn view_drop_body(&mut self, p: vir::Local, t: TyId) {
+        if self.cx.tuple_view(t) {
+            return self.tuple_view_drop_body(p, t);
+        }
         let e = self.elem_ty(t);
         let payload = self.cx.payload_ty(t);
         let arr = Place {

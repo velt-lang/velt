@@ -506,10 +506,11 @@ impl FnLower<'_, '_> {
     }
 
     /// A `Mutex`'s lock of the word at `lock` (`lock_fn`: plain, or checked in code that may run
-    /// in a `read` callback). On a native target the plain one is std's compare-and-swap
+    /// in a `read` callback). Natively the plain one is std's compare-and-swap
     /// (std/lang/hooks/mutex.velt), whose slow path waits when the lock is held, and the checked
-    /// one std's `mutexLockChecked` (mutex_slow.velt), which refuses it in read mode first. A wasm
-    /// build keeps the runtime's lock and executor (velt_rt_wasm).
+    /// one std's `mutexLockChecked` (mutex_slow.velt), which refuses it in read mode first; so on
+    /// WASI, where the slow path stops the program (one thread). A JS host keeps the runtime's lock
+    /// and executor (velt_rt_wasm).
     fn mutex_lock_call(&mut self, lock_fn: Rt, lock: Operand) {
         match lock_fn {
             Rt::MutexLock if self.inline_mutex() => {
@@ -539,8 +540,9 @@ impl FnLower<'_, '_> {
         };
     }
 
-    /// Does a `Mutex` lock inline with std's hooks? On a native target, when sema demanded them
-    /// (`Construct::Mutex`): a program sema did not walk (a hand-built one) calls the runtime.
+    /// Does a `Mutex` lock inline with std's hooks? Where the executor in Velt runs (native, WASI),
+    /// when sema demanded them (`Construct::Mutex`): a program sema did not walk (a hand-built
+    /// one) calls the runtime.
     fn inline_mutex(&self) -> bool {
         let lock = velt_common::std_hooks::hook_index::mutex_lock;
         self.std_sched() && self.cx.hir.hooks_demanded.contains(lock)

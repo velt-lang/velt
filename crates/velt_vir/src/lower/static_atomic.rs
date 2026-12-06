@@ -71,8 +71,12 @@ impl FnLower<'_, '_> {
             let w = literal_word(&init, vt, half, bits);
             let bytes = w.to_le_bytes()[..(bits / 8) as usize].to_vec();
             // A process static's word is the program's under its symbol, which the objects of
-            // prebuilt hook modules import (velt_common `std_hooks/prebuilt.rs`, "State").
-            let symbol = prebuilt::process_static(&name).map(prebuilt::static_symbol);
+            // prebuilt hook modules import (velt_common `std_hooks/prebuilt.rs`, "State"); natively
+            // not the ones only the executor's object on WebAssembly reads (`shares_static`).
+            let wasm = super::c_call::wasm32(&self.cx.target);
+            let symbol = (prebuilt::process_static(&name))
+                .filter(|h| prebuilt::shares_static(h, wasm))
+                .map(prebuilt::static_symbol);
             let linkage = match symbol {
                 Some(_) => Linkage::Export,
                 None => Linkage::Internal,
@@ -105,6 +109,19 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// only a static atomic the code uses needs it, whatever else std defines.
     pub(super) fn register_statics(&mut self) {
         const SIZE: u64 = 24;
+        // On WebAssembly, the process statics the runtime's table doesn't name: each word the
+        // program has (its global checked) is defined and exported, whether or not the program's
+        // own code reads it, for the executor's object. Natively the link defines those a linked
+        // object imports and the program's code doesn't reach (veltc `std_cache/prebuilt.rs`).
+        let wasm = super::c_call::wasm32(&self.cx.target);
+        for h in velt_common::std_hooks::HOOKS.iter().filter(|_| wasm) {
+            let process = matches!(h.sig, velt_common::hook_sig::Sig::ProcessStatic);
+            if process && h.name != "str_epoch" {
+                if let Some(d) = self.cx.global_def(&h.qualified()) {
+                    self.static_atomic_data(d);
+                }
+            }
+        }
         let drop = !self.cx.reference_statics().is_empty();
         let epoch = self
             .cx

@@ -1,0 +1,15 @@
+// check: no leaks
+// As `part_replaced_to_string` (#2537), with `JSON.stringify(q)` running the `toJSON` of an
+// object below `q`, which replaces its part `c`. Output checked against Node.
+function heap(a: string) { return a + "-".repeat(40); }
+function junk() { return heap("xxxxxxxxxxxxxxxxxxxxxxxxx").length; }
+class I2 { s: string = heap("a"); }
+class In {
+  c: I2 = new I2(); xs: I2[] = [new I2(), new I2()];
+  toJSON(): string { this.c = this.xs[0]; junk(); return "a"; }
+}
+class A3 { inner: In = new In(); }
+function S<T>(q: T): number { return JSON.stringify(q).length; }
+function same(w: A3) { const x = w.inner.c; S(w); junk(); return x.s.length; }
+function t() { const f = new A3(); console.log(same(f)); }
+t();

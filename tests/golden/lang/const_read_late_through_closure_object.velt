@@ -1,5 +1,5 @@
 // The same through a closure taking an argument, with an object `const` and one of a class (it
-// crashed reading them unset): the read stops the program with the `ReferenceError` (#4408).
+// crashed reading them unset): the `catch` takes the read's `ReferenceError`, as in Node (#4487).
 class P {
   v: number;
   constructor(v: number) {

@@ -6,6 +6,7 @@ use super::*;
 use crate::interp::{Interp, RecordingHost};
 use crate::testkit::builder::*;
 use crate::testkit::validate::assert_valid;
+use velt_vir::math::STR_COMPARE_ENTRY;
 use velt_vir::vir::{BinOp, BlockId, Callee, Const, Linkage, Place, Program, Proj, Stmt};
 
 /// What follows the drop (and what comes before it, for the cases that need it).
@@ -56,7 +57,7 @@ pub(super) enum After {
     PointerToUnknownExtern,
     /// `a = (*fp)(p)` through a function pointer before the drop; after it, `*(a as ptr)`.
     IndirectCall,
-    /// `q = velt_rt_str_cmp(p)`, declared here returning a pointer (a runtime function that
+    /// `q = velt_hook_str_compare(p)`, declared here returning a pointer (a runtime function that
     /// writes nothing, so it keeps no argument), before the drop; after it, `*q`.
     PointerResult,
 }
@@ -79,7 +80,7 @@ fn build(after: After) -> Program {
     let hold = (after == After::PointerToUnknownExtern)
         .then(|| pb.ext("hold", &[Ty::Ptr], Ty::Unit, false));
     let cmp = (after == After::PointerResult)
-        .then(|| pb.ext("velt_rt_str_cmp", &[Ty::Ptr], Ty::Ptr, false));
+        .then(|| pb.ext(STR_COMPARE_ENTRY, &[Ty::Ptr], Ty::Ptr, false));
     // `addr(p)`: `p` as an integer; `keep(p, out)`: `*out = p`.
     let addr = {
         let mut g = FuncBuilder::new("addr", &[Ty::Ptr], Ty::U64, Linkage::Internal);

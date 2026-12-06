@@ -1,8 +1,0 @@
-tuple_shared_widening.velt:11:12: error: cannot use `t` (`[object, string]`) as `[Record<string, any>, string]`
-tuple_shared_widening.velt:37:14: error: cannot use `tuple` (`[object, string]`) as `[Record<string, any>, string]`
-tuple_shared_widening.velt:5:43: error: cannot use `pair` (`[object, string]`) as `[Record<string, any>, string]`
-tuple_shared_widening.velt:27:35: error: cannot use `dogs` (`[Dog, f64]`) as `[Animal, f64]`
-tuple_shared_widening.velt:21:45: error: cannot use the `[object, string]` that `Holder.get` returns as `[Record<string, any>, string]`
-= note: convert a copy instead: `[pair[0], pair[1]]` (a new `[Record<string, any>, string]`)
-= note: convert a copy instead: `[tuple[0], tuple[1]]` (a new `[Record<string, any>, string]`)
-= note: create a new `[Record<string, any>, string]` from its elements instead

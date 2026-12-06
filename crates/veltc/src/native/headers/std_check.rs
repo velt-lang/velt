@@ -131,7 +131,6 @@ const CHECKED: &[&str] = &[
     "lang/hooks/pid_win32.velt",
     "lang/hooks/reactor_epoll.velt",
     "lang/hooks/reactor_kqueue.velt",
-    "lang/hooks/sched_cells.velt",
     "lang/hooks/sched_io_write.velt",
     "lang/hooks/stdout_block.velt",
     "lang/hooks/stdout_buffer.velt",

@@ -62,6 +62,7 @@ pub mod ty {
         ArrayView,
         RecordViewSource,
         TupleElements,
+        TupleView,
         BufferView,
         CString,
         ClassMarker,
