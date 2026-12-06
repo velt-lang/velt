@@ -60,7 +60,9 @@ export function edgeAfterShortReads(on: bool): void {
 /** After a read of `n` bytes of `len` from source `s`, its lock let go (`edgeAfterShortReads`). */
 @inline("always")
 export function afterRead(s: usize, n: isize, len: usize): void {
-  if (EDGE_AFTER_SHORT.load("relaxed") !== 0 && (n as usize) < len) {
+  // A short read that took bytes (not the end), as the clear. The slot is read without its lock:
+  // the test reads on one thread, where nothing frees it meanwhile.
+  if (EDGE_AFTER_SHORT.load("relaxed") !== 0 && n > 0 && (n as usize) < len) {
     io.deliverOne(io.tagOf(s), io.READ);
   }
 }

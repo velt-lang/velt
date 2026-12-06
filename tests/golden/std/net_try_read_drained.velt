@@ -49,6 +49,24 @@ async function main() {
     console.log("echo:", await readSome(client, 64));
   }
 
+  // Bytes and the end in one event, then a short read: the read takes the bytes and clears only
+  // the readiness to read, so the end still reaches the next `tryRead`. A second connection,
+  // drained once; its bytes and end are sent before a round trip on the first, whose wait turns
+  // the reactor once and collects both together.
+  const accepting2 = spawn(server.accept());
+  const client2 = await connect(`127.0.0.1:${server.port}`);
+  const conn2 = await accepting2;
+  await client2.write("x");
+  console.log("second:", await readSome(conn2, 64));
+  await client2.write("ab");
+  client2.shutdown();
+  await client.write("ping");
+  console.log("round trip:", await readSome(conn, 64));
+  console.log("bytes with the end:", await readSome(conn2, 64));
+  console.log("then:", await readSome(conn2, 64));
+  client2.close();
+  conn2.close();
+
   // The end of the stream after a drained read.
   client.shutdown();
   console.log("end:", await readSome(conn, 64));
