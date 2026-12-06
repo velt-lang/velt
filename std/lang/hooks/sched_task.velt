@@ -397,7 +397,9 @@ export const E_LEAD_FOR: usize = 1184;
  * 2 on its park word. `unpark` wakes it by that.
  */
 export const E_SLEEP_KIND: usize = 1192;
-export const E_SIZE: usize = 1200;
+/** Tasks lent in the current turn (sched_lead.velt `takes`). */
+export const E_LENT: usize = 1200;
+export const E_SIZE: usize = 1208;
 /** The spawns of a lazy worker 0's poll that go on `E_PREST`, which the monitor may take. */
 export const PEND_STACKED: usize = 64;
 /** `E_LAZY`'s states. */
