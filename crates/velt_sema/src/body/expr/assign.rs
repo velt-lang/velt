@@ -505,9 +505,9 @@ impl FnCx<'_, '_> {
             let mut place = place;
             let mut stmts = Vec::new();
             self.hoist_indices(&mut place, &mut stmts);
-            // `s += n`: the number is appended as `String(n)` writes it (#740), and a narrowed
-            // value as it is (`checked_copies`).
-            let v = self.as_is_expr(value, Some(lty), Want::Borrow);
+            // `s += n`: the number is appended as `String(n)` writes it (#740), a narrowed value
+            // as it is (`checked_copies`); `n` typed as in `s + n` (`concat_side`, #4506).
+            let v = self.as_is_concat_side(value);
             // `s += a` with an `any` `a` appends `String(a)`, as `s + a` does (not a checked
             // conversion to `string`).
             let v = match self.any_to_source(v) {

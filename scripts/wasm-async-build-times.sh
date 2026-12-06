@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build times of async wasm32-wasip1 programs, several checkouts side by side (the prebuilt
+# Build times of async WebAssembly programs, several checkouts side by side (the prebuilt
 # executor on WebAssembly: velt_common std_hooks/prebuilt.rs EXECUTOR).
 #
 #   scripts/wasm-async-build-times.sh <name>=<checkout>:<target dir>[:fill] ...
@@ -8,11 +8,13 @@
 # own, emptied first. "cold" is the first build (for a side marked `fill` also the one-time fill
 # of the executor's object, VELT_PREBUILT_HOOKS=fill); then 5 interleaved warm rounds. Prints
 # the wall time of `velt build` in ms, its exit code, and whether the program's output under
-# wasmtime is the golden's .out (SAME). Debug, then --release. Programs: $GOLDENS. Work: $WORK.
+# wasmtime is the golden's .out (SAME; on a JS host, $WASM_TARGET=wasm32-unknown-unknown, not
+# checked: SKIP). Debug, then --release. Programs: $GOLDENS. Work: $WORK.
 set -u
 GOLDENS=${GOLDENS:-"lang/async_closure_resource_captures m3/async_basic m3/promise_then_timer_order m1/hello"}
 WORK=${WORK:-$PWD/target/wasm-async-build-times}
 ROUNDS=${ROUNDS:-5}
+WASM_TARGET=${WASM_TARGET:-wasm32-wasip1}
 mkdir -p "$WORK"
 declare -A TREE TARGET FILL
 NAMES=()
@@ -28,10 +30,11 @@ one() { # name mode golden fill
   cp "$T/tests/golden/$g.velt" p.velt
   local s; s=$(date +%s%N)
   env ${4:+VELT_PREBUILT_HOOKS=fill} VELT_BUILD_CACHE="$WORK/cache-$n" VELT_STD="$T/std" \
-    timeout 600 "${TARGET[$n]}/debug/velt" build --target wasm32-wasip1 $mode p.velt > b.txt 2>&1
+    timeout 600 "${TARGET[$n]}/debug/velt" build --target "$WASM_TARGET" $mode p.velt > b.txt 2>&1
   local rc=$? t; t=$(ms "$s")
   local w ok=DIFF; w=$(find . -name '*.wasm' | head -1)
-  timeout 120 wasmtime run --dir=. "$w" > run.txt 2>&1 && diff -q run.txt "$T/tests/golden/$g.out" > /dev/null && ok=SAME
+  if [ "$WASM_TARGET" = wasm32-unknown-unknown ]; then ok=SKIP
+  else timeout 120 wasmtime run --dir=. "$w" > run.txt 2>&1 && diff -q run.txt "$T/tests/golden/$g.out" > /dev/null && ok=SAME; fi
   echo "$t $rc $ok"
 }
 for mode in "" "--release"; do

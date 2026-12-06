@@ -27,6 +27,7 @@ mod bigint_call;
 mod bound_values;
 mod catch_any;
 pub(crate) mod catch_kept;
+pub(super) mod concat_hint;
 mod lit_members;
 mod never_write;
 mod raw_memory;
@@ -438,6 +439,7 @@ impl FnCx<'_, '_> {
             }
             A::Update { op, prefix, target } => self.update(*op, *prefix, target, true, span),
             A::Cond { cond, then, els } => self.ternary(cond, then, els, exp, span),
+            A::Comma(items) => self.comma(items, exp, want, span),
             // A member call that may pass its object to a function taking `this` (this_fn_call.rs).
             A::Call {
                 callee,

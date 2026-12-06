@@ -1,0 +1,39 @@
+p1 { a: 1, b: 'x' } a,b {"a":1,"b":"x"}
+p2 { b: 'y', a: 2 } b,a {"b":"y","a":2}
+copy { b: 'y', a: 2 } b,a {"b":"y","a":2}
+then a key { b: 'y', a: 2, c: true } b,a,c {"b":"y","a":2,"c":true}
+key first { c: false, a: 1, b: 'x' } c,a,b {"c":false,"a":1,"b":"x"}
+key again { b: 'y', a: 5 } b,a {"b":"y","a":5}
+two sources { a: 2, b: 'y' } a,b {"a":2,"b":"y"}
+reversed { b: 'x', a: 1 } b,a {"b":"x","a":1}
+optional first { c: true, a: 1, b: 'x' } c,a,b {"c":true,"a":1,"b":"x"}
+optional last { a: 0, b: 'z', c: true } a,b,c {"a":0,"b":"z","c":true}
+from a call { b: 'm', a: 7, c: false } b,a,c {"b":"m","a":7,"c":false}
+from a field { b: 'y', a: 2 } b,a {"b":"y","a":2}
+two fields { b: 'x', a: 1 } b,a {"b":"x","a":1}
+generic { b: 'y', a: 2 } b,a {"b":"y","a":2}
+absent first b,a {"b":2,"a":1}
+present first a,b {"a":1,"b":1}
+absent then key b,a {"b":1,"a":3}
+call after { b: 'v', a: 9 } b,a {"b":"v","a":9}
+call before { a: 5, b: 'w', c: true } a,b,c {"a":5,"b":"w","c":true}
+in a closure { a: 2, b: 'y' } a,b {"a":2,"b":"y"}
+anon { b: 'y', a: 2, z: 1 } b,a,z {"b":"y","a":2,"z":1}
+in b
+in a
+in c
+element { b: 'y', a: 2, c: true } b,a,c {"b":"y","a":2,"c":true}
+element at a variable { c: true, a: 0, b: 'z' } c,a,b {"c":true,"a":0,"b":"z"}
+two elements { b: 'z', a: 0, c: true } b,a,c {"b":"z","a":0,"c":true}
+field of an element { b: 'y', a: 2 } b,a {"b":"y","a":2}
+element at an expression { b: 'y', a: 2 } b,a {"b":"y","a":2}
+element at a call { b: 'x', a: 1 } b,a {"b":"x","a":1}
+index calls 2
+constant { b: 'x', a: 1 } b,a {"b":"x","a":1}
+module let { b: 'x', a: 1 } b,a {"b":"x","a":1}
+module let again { a: 7, b: 'n', c: true } a,b,c {"a":7,"b":"n","c":true}
+element then a write { b: 'y', a: 2, c: false } b,a,c {"b":"y","a":2,"c":false}
+element in c
+element in a
+element in b
+q { y: 1, x: 2 } { y: 1, x: 2 } y,x {"y":1,"x":2}

@@ -267,6 +267,7 @@ enums! {
         26 => Jsx(a),
         27 => Unsafe(a),
         28 => NumArray(a),
+        29 => Comma(a),
     }
     PatternKind {
         0 => Ident(a),
