@@ -1,0 +1,17 @@
+// Tuple views (#3055): reads and writes through a view in a loop, and through its original
+// (each read of the view brings the element up to date). A compiler without tuple views rejects
+// the conversion, so this row has no base.
+function main(): i32 {
+  const n = Number(process.argv[2] ?? "200000");
+  const o: object = { k: 1 };
+  const pair: [object, number] = [o, 0];
+  const view: [Record<string, any>, number] = pair;
+  let s = 0;
+  for (let i = 0; i < n; i++) {
+    view[1] = view[1] + 1;
+    pair[1] += 1;
+    s += view[1] + pair[1];
+  }
+  console.log(s, pair[1], view[0] === pair[0]);
+  return 0;
+}

@@ -37,6 +37,7 @@ mod live;
 mod number_text;
 mod record_conversions;
 mod share_off;
+mod tuple_conversions;
 
 use record_conversions::holds_string_record;
 

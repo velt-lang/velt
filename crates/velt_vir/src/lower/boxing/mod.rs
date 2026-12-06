@@ -171,6 +171,10 @@ pub(super) struct Boxing {
     /// Record views (#379, record_view.rs): the record types whose values may be views of an
     /// object an `any` held. Empty in a program that converts no `any` to such a record type.
     pub(super) record_views: FxHashSet<TyId>,
+    /// Tuple views (#3055, tuple_view.rs): the boxed tuple types whose box may hold a
+    /// `TupleView` after the elements. Empty in a program that converts no `any` (nor a
+    /// tuple of other element types) to a tuple type.
+    pub(super) tuple_views: FxHashSet<TyId>,
     /// Frozen arrays (#3513, frozen_mark.rs): the array types `Object.freeze` is given a value
     /// of, counted, whose count word may carry the frozen mark. Empty in a program that freezes
     /// no array.
@@ -188,7 +192,7 @@ pub(super) struct Boxing {
 
 impl Boxing {
     /// The sets of types (not of class hierarchies) the counted types are made of (shape/).
-    pub(super) fn ty_sets(&self) -> [&FxHashSet<TyId>; 13] {
+    pub(super) fn ty_sets(&self) -> [&FxHashSet<TyId>; 14] {
         [
             &self.boxes,
             &self.interior,
@@ -199,6 +203,7 @@ impl Boxing {
             &self.proxy_types,
             &self.array_views,
             &self.record_views,
+            &self.tuple_views,
             &self.frozen_arrays,
             &self.lock_values,
             &self.lock_boxes,
@@ -404,6 +409,10 @@ pub(super) struct Facts {
     /// Record types an `any` is converted to with `any` values in the program's own code
     /// (record_view.rs).
     pub(super) record_view_targets: FxHashSet<TyId>,
+    /// Tuple types an `any` is converted to in the program's own code (tuple_view.rs).
+    pub(super) tuple_view_targets: FxHashSet<TyId>,
+    /// Tuple types of the values converted to `any` and then to a view type (tuple_view.rs).
+    pub(super) tuple_view_sources: FxHashSet<TyId>,
     /// A share was lowered as a placeholder because its type was not counted yet: the output
     /// of this pass must not be used.
     pub(super) unmet: bool,
@@ -489,6 +498,7 @@ impl Cx<'_> {
         self.close_proxies(&mut next);
         self.close_array_views(&mut next);
         self.close_record_views(&mut next);
+        self.close_tuple_views(&mut next);
         let mut work: Vec<TyId> = self.facts.shares.iter().copied().collect();
         // A frozen array keeps its mark in its count word (frozen_mark.rs): it is counted.
         next.frozen_arrays
@@ -653,6 +663,7 @@ impl Boxing {
             proxy_traced,
             array_views,
             record_views,
+            tuple_views,
             frozen_arrays,
             lock_values,
             lock_roots,
