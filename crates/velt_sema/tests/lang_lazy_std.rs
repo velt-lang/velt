@@ -947,10 +947,11 @@ fn a_constant_format_string_is_formatted_when_compiling() {
     // run-time formatter (std/lang/hooks/console_format_value.velt).
     let runtime = "std/lang/hooks/console_format_value::consoleFormats";
     let loaded = |src: &str| {
-        ok_src(src)
-            .defs
+        let p = ok_src(src);
+        p.defs
             .iter()
             .any(|d| matches!(d, Def::Fn(x) if x.name == runtime))
+            && !unchecked(&p).contains(&runtime.to_string())
     };
     let constant = "const LINE = \"%s=%d\";\nfunction main() {\n  const f = \"n=%d\";\n  console.log(f, 1);\n  console.log(LINE, \"k\", 2);\n}\n";
     assert!(!loaded(constant), "{constant}");
