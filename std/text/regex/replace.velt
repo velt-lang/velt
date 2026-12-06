@@ -4,6 +4,7 @@
 import { byteSlice, UNCOUNTED } from "velt/lang/string/byte_slice";
 import {
   arrayTruncate,
+  hookCall,
   inline,
   ptrFromAddress,
   ptrToAddress,
@@ -19,7 +20,6 @@ import { Program } from "velt/text/regex/program";
 import { RegExpMatch } from "velt/text/regex/regexp_match";
 import { Search } from "velt/text/regex/search";
 import { pushText } from "velt/lang/string/builder_push";
-import { strAppend, strbufFinish, strbufNew } from "velt/lang/hooks/str_core";
 
 /** The text of capture group `g` of the match whose slots start at `slots[at]`, `""` when it
  * did not take part. */
@@ -153,7 +153,7 @@ export function replaceMatches(
   const textAt = strDataAddress(replacement);
   const textBytes = strByteLen(replacement);
   const textSize = counted(textBytes as u64, strLen(replacement) == textBytes);
-  let buf = strbufNew(len as u64);
+  let buf: string = hookCall("strbuf_new", len as u64);
   let last: usize = 0;
   for (let at: usize = 0; at < found.length; at += stride) {
     const start = found[at] as usize;
@@ -163,7 +163,7 @@ export function replaceMatches(
       const split = !ascii && (inPair(s, last, len) || inPair(s, start, len));
       if (start - last > MAX_PIECE || split) {
         const piece = textOf(s, last, start);
-        strAppend(buf, piece);
+        hookCall("str_append", buf, piece);
       } else {
         const at = strDataAddress(s) + last;
         const size = counted(n, ascii);
@@ -175,7 +175,7 @@ export function replaceMatches(
       }
     }
     if (plain && textBytes > MAX_PIECE) {
-      strAppend(buf, replacement);
+      hookCall("str_append", buf, replacement);
     } else if (plain && textBytes != 0) {
       // SAFETY: `replacement` is borrowed for the call and not changed; its bytes are whole
       // characters, only read by the append, into `buf`, which is not `replacement`.
@@ -186,7 +186,7 @@ export function replaceMatches(
       const kind = kinds[k];
       if (kind == TEXT) {
         const text = texts[k];
-        strAppend(buf, text);
+        hookCall("str_append", buf, text);
         continue;
       }
       // A range of the subject: a group's (unset: nothing), or before or after the match.
@@ -204,7 +204,7 @@ export function replaceMatches(
       const split = !ascii && (inPair(s, a, len) || inPair(s, b, len));
       if (b - a > MAX_PIECE || split) {
         const piece = textOf(s, a, b);
-        strAppend(buf, piece);
+        hookCall("str_append", buf, piece);
       } else {
         const at = strDataAddress(s) + a;
         const size = counted((b - a) as u64, ascii);
@@ -218,8 +218,8 @@ export function replaceMatches(
     last = found[at + 1] as usize;
   }
   const rest = textOf(s, last, len);
-  strAppend(buf, rest);
-  let out = strbufFinish(buf);
+  hookCall("str_append", buf, rest);
+  let out: string = hookCall("strbuf_finish", buf);
   return out;
 }
 

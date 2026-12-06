@@ -476,8 +476,9 @@ impl FnLower<'_, '_> {
         Some(super::unit())
     }
 
-    /// A call of a builder hook that std code makes by name (`strPushByte`, `strAppend`) and
-    /// lowering appends itself: a one-byte append ([`Self::strbuf_push_byte_inline`]) or a literal
+    /// A call of a builder hook that std code makes (`hookCall("str_push_byte", …)`,
+    /// `hookCall("str_append", …)`: the hook compiled in, by its qualified name, or its prebuilt
+    /// object's declared entry, by its symbol) and lowering appends itself: a one-byte append ([`Self::strbuf_push_byte_inline`]) or a literal
     /// one ([`Self::strbuf_push_literal`]). `None`: not such a call.
     pub(super) fn std_builder_call(
         &mut self,
@@ -497,7 +498,7 @@ impl FnLower<'_, '_> {
         name: &str,
         args: &[velt_sema::hir::Expr],
     ) -> Option<Operand> {
-        if name != velt_common::std_hook!(str_append) {
+        if name != velt_common::std_hook!(str_append) && name != "velt_hook_str_append" {
             return None;
         }
         let [buf, s] = args else {
@@ -544,7 +545,9 @@ impl FnLower<'_, '_> {
         name: &str,
         args: &[velt_sema::hir::Expr],
     ) -> Option<Operand> {
-        if name != velt_common::std_hook!(str_push_byte) || args.len() != 2 {
+        let byte_hook =
+            name == velt_common::std_hook!(str_push_byte) || name == "velt_hook_str_push_byte";
+        if !byte_hook || args.len() != 2 {
             return None;
         }
         use velt_sema::hir::PassMode;

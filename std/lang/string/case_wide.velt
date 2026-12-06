@@ -17,6 +17,7 @@ import {
   arrayDataAddress,
   arraySetLen,
   arrayWithCapacity,
+  hookCall,
   noInline,
   strByteAt,
   strByteLen,
@@ -42,7 +43,6 @@ import {
 } from "velt/lang/string/case_upper_table";
 import { codePoint3, codePoint4 } from "velt/lang/string/code_units";
 import { pushU8s } from "velt/lang/string/builder_push";
-import { strbufFinish, strbufNew } from "velt/lang/hooks/str_core";
 
 declare function velt_simd_u8x16_splat(x: u8): u8x16;
 declare function velt_simd_u8x16_store(v: u8x16, to: u8[], at: u64);
@@ -289,9 +289,9 @@ function mapWide(s: string, upper: bool, first: u8): string {
   }
   const len = at as u64;
   const counted = lone ? UNCOUNTED : units as u64;
-  let buf = strbufNew(len);
+  let buf: string = hookCall("strbuf_new", len);
   pushU8s(buf, bytes, len, counted);
-  let out = strbufFinish(buf);
+  let out: string = hookCall("strbuf_finish", buf);
   return out;
 }
 

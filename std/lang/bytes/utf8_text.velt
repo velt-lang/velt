@@ -5,10 +5,15 @@
 // (range_text.velt).
 
 import { scanValid, validRun } from "velt/encoding/utf8_run";
-import { arraySetLen, arrayWithCapacity, noInline, strByteLen } from "velt/lang/intrinsics";
+import {
+  arraySetLen,
+  arrayWithCapacity,
+  hookCall,
+  noInline,
+  strByteLen,
+} from "velt/lang/intrinsics";
 import { copyText } from "velt/lang/bytes/text";
 import { pushU8s } from "velt/lang/string/builder_push";
-import { strbufNew } from "velt/lang/hooks/str_core";
 
 /**
  * The bytes `s` keeps: `utf8Bytes` with a lone surrogate as its three WTF-8 bytes, for decoders
@@ -82,7 +87,7 @@ export function strictShortText(b: u8[]): string | null {
 /** The bytes `b`, valid UTF-8 of `units` UTF-16 units, as a string. */
 function countedText(b: u8[], units: u64): string {
   const n = b.length as u64;
-  let out = strbufNew(0);
+  let out: string = hookCall("strbuf_new", 0);
   pushU8s(out, b, n, units);
   return out;
 }

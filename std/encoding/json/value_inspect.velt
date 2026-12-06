@@ -9,7 +9,6 @@ import { JsonValue } from "velt/prelude/json/json_value";
 import { inspectMore } from "velt/lang/hooks/inspect";
 import { hookCall, strByteLen } from "velt/lang/intrinsics";
 import { pushInspectKey, pushInspectString } from "velt/lang/string/inspect_quote";
-import { strAppend } from "velt/lang/hooks/str_core";
 
 /** The array elements Node shows before `... n more items`. */
 const MAX_ARRAY_LENGTH: i64 = 100;
@@ -27,7 +26,7 @@ export function inspectJsonValue(buf: string, v: JsonValue, top: bool, depth: u3
   if (top) {
     const s = v.asString();
     if (s != null) {
-      strAppend(buf, s);
+      hookCall("str_append", buf, s);
       return;
     }
   }
@@ -44,22 +43,22 @@ export function inspectJsonValue(buf: string, v: JsonValue, top: bool, depth: u3
 // `v` at Node's depth `depth`, on one line.
 function inspectAt(buf: string, v: JsonValue, depth: u32): void {
   if (v.isNull()) {
-    strAppend(buf, "null");
+    hookCall("str_append", buf, "null");
     return;
   }
   const b = v.asBool();
   if (b != null) {
-    strAppend(buf, b ? "true" : "false");
+    hookCall("str_append", buf, b ? "true" : "false");
     return;
   }
   const n = v.asNumber();
   if (n != null) {
     // As Node prints the number: `-0`, `NaN`, `Infinity` (a value stored with `JsonValue.of`).
     if (n == 0 && 1 / n < 0) {
-      strAppend(buf, "-0");
+      hookCall("str_append", buf, "-0");
     } else {
       const text: string = hookCall("number_shortest", n);
-      strAppend(buf, text);
+      hookCall("str_append", buf, text);
     }
     return;
   }
@@ -71,19 +70,19 @@ function inspectAt(buf: string, v: JsonValue, depth: u32): void {
   const array = v.isArray();
   const len = v.len();
   if (len == 0) {
-    strAppend(buf, array ? "[]" : "{}");
+    hookCall("str_append", buf, array ? "[]" : "{}");
     return;
   }
   if (depth > DEPTH) {
-    strAppend(buf, array ? "[Array]" : "[Object]");
+    hookCall("str_append", buf, array ? "[Array]" : "[Object]");
     return;
   }
   if (array) {
-    strAppend(buf, "[ ");
+    hookCall("str_append", buf, "[ ");
     const shown = len < MAX_ARRAY_LENGTH ? len : MAX_ARRAY_LENGTH;
     for (let i: i64 = 0; i < shown; i++) {
       if (i > 0) {
-        strAppend(buf, ", ");
+        hookCall("str_append", buf, ", ");
       }
       const e = v.at(i)!;
       inspectAt(buf, e, depth + 1);
@@ -91,21 +90,21 @@ function inspectAt(buf: string, v: JsonValue, depth: u32): void {
     if (len > shown) {
       inspectMore(buf, (len - shown) as u64);
     }
-    strAppend(buf, " ]");
+    hookCall("str_append", buf, " ]");
     return;
   }
-  strAppend(buf, "{ ");
+  hookCall("str_append", buf, "{ ");
   const keys = v.keys();
   for (let i: usize = 0; i < keys.length; i++) {
     if (i > 0) {
-      strAppend(buf, ", ");
+      hookCall("str_append", buf, ", ");
     }
     pushInspectKey(buf, keys[i]);
-    strAppend(buf, ": ");
+    hookCall("str_append", buf, ": ");
     const m = v.at(i as i64)!;
     inspectAt(buf, m, depth + 1);
   }
-  strAppend(buf, " }");
+  hookCall("str_append", buf, " }");
 }
 
 /**

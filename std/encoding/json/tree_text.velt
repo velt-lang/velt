@@ -29,13 +29,13 @@ import { OUT_CAP, OUT_ROOM, putLiteral, putNumber } from "velt/encoding/json/tap
 import {
   arraySetLen,
   arrayWithCapacity,
+  hookCall,
   inline,
   noInline,
   strByteLen,
   strLoadPartialU8x16,
 } from "velt/lang/intrinsics";
 import { pushU8s } from "velt/lang/string/builder_push";
-import { strbufFinish, strbufNew } from "velt/lang/hooks/str_core";
 
 declare function velt_simd_u8x16_splat(x: u8): u8x16;
 declare function velt_simd_u8x16_eq(a: u8x16, b: u8x16): mask8x16;
@@ -112,9 +112,9 @@ function treeNode(t: TapeRef, v: u32): JsonTree {
 /** `JSON.stringify` of a tree. */
 @noInline
 export function treeStringify(tree: JsonTree): string {
-  let buf = strbufNew(64);
+  let buf: string = hookCall("strbuf_new", 64);
   writeTree(buf, tree);
-  let out = strbufFinish(buf);
+  let out: string = hookCall("strbuf_finish", buf);
   return out;
 }
 

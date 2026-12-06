@@ -5,6 +5,7 @@
 import {
   arraySetLen,
   arrayWithCapacity,
+  hookCall,
   inline,
   noInline,
   share,
@@ -15,7 +16,6 @@ import {
   strLoadU8x16,
 } from "velt/lang/intrinsics";
 import { pushU8s } from "velt/lang/string/builder_push";
-import { strbufFinish, strbufNew } from "velt/lang/hooks/str_core";
 
 declare function velt_simd_u8x16_splat(x: u8): u8x16;
 declare function velt_simd_u8x16_or(a: u8x16, b: u8x16): u8x16;
@@ -128,9 +128,9 @@ function escapeFrom(s: string, first: usize, n: usize, hexApos: bool): string {
   // ASCII stays ASCII, which the builder needn't scan; otherwise the text may hold a lone surrogate.
   const units = strLen(s) == n ? (o as u64) : UNITS_UNKNOWN;
   const len = o as u64;
-  let out = strbufNew(len);
+  let out: string = hookCall("strbuf_new", len);
   pushU8s(out, buf, len, units);
-  let text = strbufFinish(out);
+  let text: string = hookCall("strbuf_finish", out);
   return text;
 }
 

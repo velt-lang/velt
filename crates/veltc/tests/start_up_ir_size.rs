@@ -41,8 +41,13 @@ mod test_dir;
 /// append.velt's `appendText` and `appendSlow`; on Linux and macOS the end of a panic's line
 /// (std/lang/hooks/panic.velt `panicLine`) pushes a string piece, which is `strAppend` and what
 /// it reaches (append.velt, about 7,200 lines, concat.velt and text_parts, about 1,700) where
-/// the runtime's push of a string took one line. All of it is prebuilt in a real build.
-const HELLO_BUDGET: usize = 21_500;
+/// the runtime's push of a string took one line. All of it is prebuilt in a real build. 23,947
+/// on Windows (21,532 on x86-64 Linux, 21,305 to 21,382 on arm64) since std's own builder calls
+/// are std's builder (#2196 S4 step 3b): the start-up check builds its message with
+/// `strbufNew`, `strAppend` and `strbufFinish`, where the runtime's builder took a call each, and
+/// so Windows reaches append.velt as the other targets' end of a panic's line did already.
+/// Prebuilt in a real build.
+const HELLO_BUDGET: usize = 24_200;
 
 #[test]
 fn hello_world_with_the_start_up_check_stays_within_its_budget() {

@@ -14,6 +14,7 @@
 import {
   arraySetLen,
   arrayWithCapacity,
+  hookCall,
   strAsciiWords,
   strByteLen,
   strLen,
@@ -22,7 +23,6 @@ import {
 } from "velt/lang/intrinsics";
 import { lowerWide, upperWide } from "velt/lang/string/case_wide";
 import { pushU8s } from "velt/lang/string/builder_push";
-import { strbufFinish, strbufNew } from "velt/lang/hooks/str_core";
 
 /** `s` itself, or its copy when it borrows its bytes (a key that points into text being parsed). */
 declare function velt_rt_str_own(s: string): string;
@@ -96,9 +96,9 @@ function withCase(s: string, first: u8): string {
     velt_simd_u8x16_store(mapped(block(s, i, n), first), bytes, i as u64);
     i += 16;
   }
-  let buf = strbufNew(n as u64);
+  let buf: string = hookCall("strbuf_new", n as u64);
   pushU8s(buf, bytes, n as u64, n as u64);
-  let out = strbufFinish(buf);
+  let out: string = hookCall("strbuf_finish", buf);
   return out;
 }
 

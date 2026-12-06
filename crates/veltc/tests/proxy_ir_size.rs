@@ -79,10 +79,15 @@ const READ: &str = "const p = new Proxy({ a: 1 } as any, {});\nconsole.log(p.a a
 /// string builder is std's (#2196): the templates of the messages push through str_core's
 /// builder hooks and velt/lang/string/builder_push, and a string piece through `strAppend`
 /// (append.velt, about 7,200 lines), where the runtime's builder took one line a push; prebuilt
-/// in a real build. A real need can raise the budget; a new dependency of `Proxy` on the array
-/// algorithms or on `sort` can't get past it, nor can the executor (about 180,000 lines), which
-/// a program that runs no task never reaches.
-const READ_BUDGET: usize = 86_500;
+/// in a real build. About 9,500 more (91,707 on Linux) since std's own builder calls are std's
+/// builder (#2196 S4 step 3b): the messages' and the inspect hooks' pushes of bytes reach
+/// builder_push's `pushU8s` and append.velt's `appendBytes`, and a string in a container is
+/// quoted by std/lang/hooks/inspect's `inspectString` and `inspectKey` (std/lang/string/inspect_quote.velt),
+/// where the runtime's externs took one line a push; prebuilt in a real build. A real need can
+/// raise the budget; a new dependency of `Proxy` on the array algorithms or on `sort` can't get
+/// past it, nor can the executor (about 180,000 lines), which a program that runs no task never
+/// reaches.
+const READ_BUDGET: usize = 96_000;
 
 #[test]
 fn one_proxy_stays_within_its_budget() {
@@ -117,8 +122,9 @@ const PRINTS_ANY: &str = "const a: any = { a: 1 };\nconsole.log(a.a);\n";
 /// Windows) since a string's `a + b` is std's (#2196): `strConcat`, `joinedText` and `loneOf`, as
 /// for `READ`, called by messages inlined into its main function and an index out of bounds.
 /// About 10,200 more (69,593 on Windows, 66,839 on Linux) since lowering's string builder is
-/// std's (#2196): the builder hooks and `strAppend`, as for `READ`.
-const PRINTS_ANY_BUDGET: usize = 69_900;
+/// std's (#2196): the builder hooks and `strAppend`, as for `READ`. About 10,100 more (76,956 on
+/// Linux) since std's own builder calls are std's builder (#2196 S4 step 3b), as for `READ`.
+const PRINTS_ANY_BUDGET: usize = 80_000;
 
 #[test]
 fn printing_an_any_stays_within_its_budget() {

@@ -3,7 +3,6 @@
 
 import { hookCall, strbufPushAsciiWords } from "velt/lang/intrinsics";
 import { isWhole, pushI64, pushU64 } from "velt/lang/number/integer";
-import { strAppend, strPushByte } from "velt/lang/hooks/str_core";
 
 // `null`, as the words `strbufPushAsciiWords` takes.
 const NULL_TEXT: u64 = 0x6c6c756e;
@@ -75,7 +74,7 @@ export function writeF64(out: string, x: f64): void {
   // Any other double: std's shortest digits, by role (`number_shortest`: std's float printer,
   // velt/lang/number/format, is not compiled into every program that writes JSON).
   const text: string = hookCall("number_shortest", x);
-  strAppend(out, text);
+  hookCall("str_append", out, text);
 }
 
 // `m / 10^k` (`k` below 16), after a `-` when `neg` and `m` is not 0: the whole part, the point and
@@ -83,7 +82,7 @@ export function writeF64(out: string, x: f64): void {
 // follow the builder: CLAUDE.md "the string builder passed as a `string`").
 function writeDecimal(out: string, neg: bool, m: u64, k: usize) {
   if (neg && m != 0) {
-    strPushByte(out, 45);
+    hookCall("str_push_byte", out, 45);
   }
   if (k == 0) {
     pushU64(out, m);
@@ -92,7 +91,7 @@ function writeDecimal(out: string, neg: bool, m: u64, k: usize) {
   const p = POW10_U[k];
   const whole = m / p;
   pushU64(out, whole);
-  strPushByte(out, 46);
+  hookCall("str_push_byte", out, 46);
   const frac = m % p;
   // Leading zeros of the fraction: its digits are fewer than `k`.
   let width: usize = 1;
@@ -100,7 +99,7 @@ function writeDecimal(out: string, neg: bool, m: u64, k: usize) {
     width++;
   }
   for (let z = width; z < k; z++) {
-    strPushByte(out, 48);
+    hookCall("str_push_byte", out, 48);
   }
   pushU64(out, frac);
 }

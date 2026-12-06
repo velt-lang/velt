@@ -4,51 +4,50 @@
 // changing memory (velt_vir `writes_local`, velt_sema `may_change_memory`) made it hand the
 // runtime's builder externs a copy of the builder, and the append was lost: a literal union read
 // as a `string`, a `match`, was one (#3334).
+import { hookCall } from "velt/lang/intrinsics";
 import { describe, expect, it } from "velt/test";
-
-import { strAppend, strPushByte, strbufFinish, strbufNew } from "velt/lang/hooks/str_core";
 
 // `<`, then `what` as a literal union (`"a" | "b"`, inferred), then `>`.
 function wrapped(arm: bool): string {
-  let buf = strbufNew(64);
-  strAppend(buf, "<");
+  let buf: string = hookCall("strbuf_new", 64);
+  hookCall("str_append", buf, "<");
   const what = arm ? "a" : "b";
-  strAppend(buf, what);
-  strAppend(buf, ">");
-  return strbufFinish(buf);
+  hookCall("str_append", buf, what);
+  hookCall("str_append", buf, ">");
+  return hookCall("strbuf_finish", buf);
 }
 
 // The union picked before the builder exists.
 function picked(arm: bool): string {
   const what = arm ? "an arm64 CPU" : "an x86-64 CPU";
-  let buf = strbufNew(64);
-  strAppend(buf, what);
-  return strbufFinish(buf);
+  let buf: string = hookCall("strbuf_new", 64);
+  hookCall("str_append", buf, what);
+  return hookCall("strbuf_finish", buf);
 }
 
 type Level = "v2" | "v3" | "v4";
 
 // A declared literal union, narrowed by a test.
 function level(l: Level): string {
-  let buf = strbufNew(64);
+  let buf: string = hookCall("strbuf_new", 64);
   if (l != "v2") {
-    strAppend(buf, l);
+    hookCall("str_append", buf, l);
   }
-  return strbufFinish(buf);
+  return hookCall("strbuf_finish", buf);
 }
 
 // The builder passed on as a `string` parameter, with calls among the arguments after it.
 function digits(buf: string, n: i64): void {
-  strAppend(buf, String(n));
-  strPushByte(buf, (0x30 + n % 10) as u8);
+  hookCall("str_append", buf, String(n));
+  hookCall("str_push_byte", buf, (0x30 + n % 10) as u8);
 }
 
 function counted(n: i64): string {
-  let buf = strbufNew(0);
+  let buf: string = hookCall("strbuf_new", 0);
   for (let i: i64 = 0; i < n; i++) {
     digits(buf, i);
   }
-  return strbufFinish(buf);
+  return hookCall("strbuf_finish", buf);
 }
 
 describe("a literal union appended to the string builder", () => {

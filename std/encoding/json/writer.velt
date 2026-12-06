@@ -13,13 +13,13 @@
 import {
   arraySetLen,
   arrayWithCapacity,
+  hookCall,
   strByteAt,
   strByteLen,
   strLen,
   strLoadU8x16,
 } from "velt/lang/intrinsics";
 import { pushU8s } from "velt/lang/string/builder_push";
-import { strAppend, strPushByte } from "velt/lang/hooks/str_core";
 
 const QUOTE: u8 = 34;
 const BACKSLASH: u8 = 92;
@@ -52,9 +52,9 @@ export function writeString(out: string, s: string): void {
   const n = strByteLen(s);
   const i = nextEscape(s, 0, n);
   if (i == n) {
-    strPushByte(out, QUOTE);
-    strAppend(out, s);
-    strPushByte(out, QUOTE);
+    hookCall("str_push_byte", out, QUOTE);
+    hookCall("str_append", out, s);
+    hookCall("str_push_byte", out, QUOTE);
     return;
   }
   writeEscaped(out, s, i, n);

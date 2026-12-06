@@ -17,20 +17,20 @@ import {
   arrayDataAddress,
   arraySetLen,
   arrayWithCapacity,
+  hookCall,
   strAsciiWords,
-  strbufPushAsciiWords,
   strByteAt,
   strByteLen,
   strDataAddress,
   strLen,
   strLoadPartialU8x16,
   strLoadU8x16,
+  strbufPushAsciiWords,
 } from "velt/lang/intrinsics";
 import { codePoint4 } from "velt/lang/string/code_units";
 import { strIsWellFormed } from "velt/lang/string/well_formed";
 import { unitString } from "velt/lang/string/unit_string";
 import { pushU8s } from "velt/lang/string/builder_push";
-import { strAppend, strbufFinish, strbufNew } from "velt/lang/hooks/str_core";
 
 declare function velt_simd_u8x16_store(v: u8x16, to: u8[], at: u64);
 declare function velt_simd_u8x16_as_u64x2(v: u8x16): u64x2;
@@ -95,7 +95,7 @@ function copied(s: string, n: usize, times: usize, total: usize): string {
   // its `n` bytes; the view is only read, by the appends below, and does not outlive the call.
   const view: u8[] = unsafe { addressArray<u8>(strDataAddress(s), n) };
   const units = strLen(s) as u64;
-  let buf = strbufNew(total as u64);
+  let buf: string = hookCall("strbuf_new", total as u64);
   for (let k: usize = 0; k < times; k++) {
     pushU8s(buf, view, n as u64, units);
   }
@@ -136,7 +136,7 @@ function doubled(s: string, n: usize, times: usize, total: usize): string {
       have += more;
     }
   }
-  let buf = strbufNew(total as u64);
+  let buf: string = hookCall("strbuf_new", total as u64);
   pushU8s(buf, bytes, total as u64, (strLen(s) * times) as u64);
   return buf;
 }
@@ -190,9 +190,9 @@ export function repeat(s: string, count: i64): string {
 
 /** `times` copies of `s` (`total` bytes), each appended as the string it is. */
 function appended(s: string, times: usize, total: usize): string {
-  let buf = strbufNew(total as u64);
+  let buf: string = hookCall("strbuf_new", total as u64);
   for (let k: usize = 0; k < times; k++) {
-    strAppend(buf, s);
+    hookCall("str_append", buf, s);
   }
   return buf;
 }
@@ -263,7 +263,7 @@ function words(s: string, n: usize, total: usize): string {
     }
     return strAsciiWords(w0, w1, low(w2, total - 16), total);
   }
-  let buf = strbufNew(total as u64);
+  let buf: string = hookCall("strbuf_new", total as u64);
   let left = total;
   while (left >= chunk) {
     strbufPushAsciiWords(buf, w0, w1, w2, chunk);
@@ -281,7 +281,7 @@ function words(s: string, n: usize, total: usize): string {
  * stored inline into a builder of the result's size.
  */
 function blocks(s: string, n: usize, times: usize, total: usize): string {
-  let buf = strbufNew(total as u64);
+  let buf: string = hookCall("strbuf_new", total as u64);
   const rest = n & 15;
   const whole = n - rest;
   for (let k: usize = 0; k < times; k++) {
@@ -322,10 +322,10 @@ function pushPrefix(buf: string, fill: string, units: usize) {
     }
   }
   const whole = byteSlice(fill, 0, i as u64, UNCOUNTED);
-  strAppend(buf, whole);
+  hookCall("str_append", buf, whole);
   if (half >= 0) {
     const high = unitString(half);
-    strAppend(buf, high);
+    hookCall("str_append", buf, high);
   }
 }
 
@@ -338,7 +338,7 @@ function pushFill(buf: string, fill: string, missing: usize) {
   }
   const fu = strLen(fill);
   for (let k: usize = 0; k < missing / fu; k++) {
-    strAppend(buf, fill);
+    hookCall("str_append", buf, fill);
   }
   const rest = missing % fu;
   if (rest > 0) {
@@ -357,15 +357,15 @@ function pad(s: string, target: i64, fill: string, atStart: bool): string {
   const missing = (target - units) as usize;
   let buf = "";
   // Room for the string and every copy of the fill, the cut one counted whole.
-  buf = strbufNew((n + (missing / strLen(fill) + 1) * fb) as u64);
+  buf = hookCall("strbuf_new", (n + (missing / strLen(fill) + 1) * fb) as u64);
   if (!atStart) {
-    strAppend(buf, s);
+    hookCall("str_append", buf, s);
   }
   pushFill(buf, fill, missing);
   if (atStart) {
-    strAppend(buf, s);
+    hookCall("str_append", buf, s);
   }
-  let out = strbufFinish(buf);
+  let out: string = hookCall("strbuf_finish", buf);
   return out;
 }
 

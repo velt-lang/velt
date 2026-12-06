@@ -5,8 +5,7 @@
 // builder, so a value has no builder of its own. Sema checks them where live code may print one
 // (velt_common `std_hooks.rs`), so a program without arrays or objects does not pay for them.
 
-import { inspectNested, noInline } from "velt/lang/intrinsics";
-import { strAppend, strPushByte } from "velt/lang/hooks/str_core";
+import { hookCall, inspectNested, noInline } from "velt/lang/intrinsics";
 import { pushInspectKey, pushInspectString } from "velt/lang/string/inspect_quote";
 
 /**
@@ -15,7 +14,7 @@ import { pushInspectKey, pushInspectString } from "velt/lang/string/inspect_quot
  */
 export function openPlain(buf: string, cut: string, depth: u32): bool {
   if (depth > 2) {
-    strAppend(buf, cut);
+    hookCall("str_append", buf, cut);
     return false;
   }
   return true;
@@ -25,26 +24,26 @@ export function openPlain(buf: string, cut: string, depth: u32): bool {
 export function inspectArray<E>(buf: string, a: E[], depth: u32): void {
   const n = a.length;
   if (n == 0) {
-    strAppend(buf, "[]");
+    hookCall("str_append", buf, "[]");
     return;
   }
   if (depth > 2) {
-    strAppend(buf, "[Array]");
+    hookCall("str_append", buf, "[Array]");
     return;
   }
   const c = depth + 1;
-  strAppend(buf, "[ ");
+  hookCall("str_append", buf, "[ ");
   inspectElements(buf, a, c);
   if (n > 100) {
     const more = (n - 100) as u64;
     inspectMore(buf, more);
   }
-  strAppend(buf, " ]");
+  hookCall("str_append", buf, " ]");
 }
 
 /** Node's `, ... n more items` (`, ... 1 more item`) after the first 100 entries of a container. */
 export function inspectMore(buf: string, remaining: u64): void {
-  strAppend(buf, ", ... ");
+  hookCall("str_append", buf, ", ... ");
   // Its digits from the first, without compiling std's number printing into every program.
   let p: u64 = 1;
   while (remaining / p >= 10) {
@@ -52,13 +51,13 @@ export function inspectMore(buf: string, remaining: u64): void {
   }
   while (p > 0) {
     const digit = (48 + (remaining / p) % 10) as u8;
-    strPushByte(buf, digit);
+    hookCall("str_push_byte", buf, digit);
     p = p / 10;
   }
   if (remaining == 1) {
-    strAppend(buf, " more item");
+    hookCall("str_append", buf, " more item");
   } else {
-    strAppend(buf, " more items");
+    hookCall("str_append", buf, " more items");
   }
 }
 
@@ -75,7 +74,7 @@ function inspectElements<E>(buf: string, a: E[], c: u32): void {
       break;
     }
     if (i > 0) {
-      strAppend(buf, ", ");
+      hookCall("str_append", buf, ", ");
     }
     inspectNested(buf, x, c);
     i++;

@@ -8,10 +8,9 @@
 import { Scanner } from "velt/encoding/json/scan";
 import { utf8Substring } from "velt/encoding";
 import { StringBuilder } from "velt/text/string_builder";
-import { strByteAt, strByteLen } from "velt/lang/intrinsics";
+import { hookCall, strByteAt, strByteLen } from "velt/lang/intrinsics";
 import { jsonWriteDepth } from "velt/encoding/json/deep";
 import { writeString } from "velt/encoding/json/writer";
-import { strbufFinish, strbufNew } from "velt/lang/hooks/str_core";
 
 /**
  * The keys of a replacer array from its compact JSON text (`["a","b"]`), decoded, without
@@ -91,9 +90,9 @@ class Layout {
     this.filter = keys != null;
     if (keys != null) {
       for (const k of keys) {
-        let b = strbufNew(0);
+        let b: string = hookCall("strbuf_new", 0);
         writeString(b, k);
-        let q = strbufFinish(b);
+        let q: string = hookCall("strbuf_finish", b);
         this.quoted.push(q);
       }
     }

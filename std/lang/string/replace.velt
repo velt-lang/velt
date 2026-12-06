@@ -17,13 +17,19 @@
 // and only locals after it: an argument that is a call would make the compiler copy the builder.
 
 import { byteSlice, UNCOUNTED } from "velt/lang/string/byte_slice";
-import { addressArray, strByteAt, strByteLen, strDataAddress, strLen } from "velt/lang/intrinsics";
+import {
+  addressArray,
+  hookCall,
+  strByteAt,
+  strByteLen,
+  strDataAddress,
+  strLen,
+} from "velt/lang/intrinsics";
 import { findByte } from "velt/lang/string/byte_scan";
 import { isHalfNeedle, nextUnit, NO_START } from "velt/lang/string/code_units";
 import { halfFindPos, unitsAfter, unitsText } from "velt/lang/string/half_pos";
 import { findBytes } from "velt/lang/string/needle_scan";
 import { pushU8s } from "velt/lang/string/builder_push";
-import { strAppend, strbufFinish, strbufNew } from "velt/lang/hooks/str_core";
 
 /** `$`. */
 const DOLLAR: u8 = 0x24;
@@ -42,7 +48,7 @@ function pushRange(buf: string, t: string, a: usize, b: usize) {
   }
   const len = b - a;
   if (len == strByteLen(t)) {
-    strAppend(buf, t);
+    hookCall("str_append", buf, t);
     return;
   }
   const units: u64 = strLen(t) == strByteLen(t) ? len as u64 : UNITS_UNKNOWN;
@@ -61,7 +67,7 @@ function pushUnits(buf: string, s: string, a: u64, b: u64) {
     return;
   }
   const text = unitsText(s, a, b);
-  strAppend(buf, text);
+  hookCall("str_append", buf, text);
 }
 
 /**
@@ -148,7 +154,7 @@ function replaced(s: string, from: string, to: string, all: bool): string {
   }
   const tn = strByteLen(to);
   const first = findByte(to, DOLLAR, 0, tn);
-  let buf = strbufNew((n + tn) as u64);
+  let buf: string = hookCall("strbuf_new", (n + tn) as u64);
   let copied: u64 = 0;
   while (true) {
     pushUnits(buf, s, copied, p);
@@ -171,7 +177,7 @@ function replaced(s: string, from: string, to: string, all: bool): string {
     }
   }
   pushUnits(buf, s, copied, end);
-  let out = strbufFinish(buf);
+  let out: string = hookCall("strbuf_finish", buf);
   return out;
 }
 

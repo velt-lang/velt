@@ -13,13 +13,13 @@ import { Ptr } from "velt/ffi/ptr";
 import {
   addressLoad,
   addressStore,
+  hookCall,
   ptrFromAddress,
   strByteLen,
   strDataAddress,
   strLen,
 } from "velt/lang/intrinsics";
 import { pushText } from "velt/lang/string/builder_push";
-import { strbufFinish, strbufNew } from "velt/lang/hooks/str_core";
 
 declare c("c") function calloc$argv(n: usize, size: usize): Ptr<u8> | null;
 declare c("c") function memcpy$argv(
@@ -95,11 +95,11 @@ export function keptArg(at: usize, i: u64): string {
   // SAFETY: the argument's word, inside the block.
   const word = unsafe { addressLoad<u64>(from) };
   const len = (word & 0xffffffff) as usize;
-  let buf = strbufNew(len as u64);
+  let buf: string = hookCall("strbuf_new", len as u64);
   if (len > 0) {
     // The block's `len` bytes of well-formed UTF-8 after the word, only read.
     pushText(buf, (from + 8) as u64, word);
   }
-  let s = strbufFinish(buf);
+  let s: string = hookCall("strbuf_finish", buf);
   return s;
 }

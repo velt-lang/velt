@@ -20,6 +20,7 @@ import {
   arrayDataAddress,
   arraySetLen,
   arrayWithCapacity,
+  hookCall,
   noInline,
   strByteAt,
   strByteLen,
@@ -42,7 +43,6 @@ import { greekUpper } from "velt/lang/string/case_greek";
 import { decode, pushChar as pushCharInline, width } from "velt/lang/string/case_wide";
 import { CASE_DEFAULT, CASE_EL, CASE_TR, tagLanguage } from "velt/lang/string/locale_tag";
 import { pushU8s } from "velt/lang/string/builder_push";
-import { strbufFinish, strbufNew } from "velt/lang/hooks/str_core";
 
 /** Text whose UTF-16 length the builder counts. */
 const UNCOUNTED: u64 = 0xffffffffffffffff;
@@ -259,9 +259,9 @@ function prepared(s: string, upper: bool, tr: bool): string {
     }
   }
   const len = out.length as u64;
-  let buf = strbufNew(len);
+  let buf: string = hookCall("strbuf_new", len);
   pushU8s(buf, out, len, UNCOUNTED);
-  let text = strbufFinish(buf);
+  let text: string = hookCall("strbuf_finish", buf);
   return text;
 }
 
@@ -307,9 +307,9 @@ function preparedTr(s: string, upper: bool): string {
     i++;
   }
   const len = out.length as u64;
-  let buf = strbufNew(len);
+  let buf: string = hookCall("strbuf_new", len);
   pushU8s(buf, out, len, UNCOUNTED);
-  let text = strbufFinish(buf);
+  let text: string = hookCall("strbuf_finish", buf);
   return text;
 }
 
@@ -344,9 +344,9 @@ function asciiTr(s: string, upper: bool): string {
   }
   // Every character is one UTF-16 unit, `İ` and `ı` too.
   const len = at as u64;
-  let buf = strbufNew(len);
+  let buf: string = hookCall("strbuf_new", len);
   pushU8s(buf, out, len, n as u64);
-  let text = strbufFinish(buf);
+  let text: string = hookCall("strbuf_finish", buf);
   return text;
 }
 

@@ -1,8 +1,8 @@
 // velt/net/url (internal): what `console.log` and `util.inspect` print for a `URL` and a
 // `URLSearchParams`, as Node's custom inspects of the two write it (lib/internal/url.js).
 
+import { hookCall } from "velt/lang/intrinsics";
 import { pushInspectString } from "velt/lang/string/inspect_quote";
-import { strAppend, strbufFinish, strbufNew } from "velt/lang/hooks/str_core";
 
 /** Node's `breakLength`: a `URLSearchParams` whose pairs are longer is broken across lines. */
 const BREAK_LENGTH: i64 = 80;
@@ -16,7 +16,7 @@ const BREAK_LENGTH: i64 = 80;
  */
 function quoted(s: string, indent: i64): string {
   const n = s.length as i64;
-  let out = strbufNew((n as u64) + 2);
+  let out: string = hookCall("strbuf_new", (n as u64) + 2);
   if (n <= 16 || n + indent + 4 <= BREAK_LENGTH || s.indexOf("\n") < 0) {
     pushInspectString(out, s);
   } else {
@@ -26,14 +26,14 @@ function quoted(s: string, indent: i64): string {
       const at = s.indexOf("\n", from);
       const end = at < 0 ? n : at + 1;
       if (from > 0) {
-        strAppend(out, separator);
+        hookCall("str_append", out, separator);
       }
       const piece = s.slice(from, end);
       pushInspectString(out, piece);
       from = end;
     }
   }
-  let text = strbufFinish(out);
+  let text: string = hookCall("strbuf_finish", out);
   return text;
 }
 

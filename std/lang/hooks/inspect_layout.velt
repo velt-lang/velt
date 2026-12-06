@@ -7,7 +7,6 @@
 import { byteSlice, UNCOUNTED } from "velt/lang/string/byte_slice";
 import { hookCall, noInline, strByteLen } from "velt/lang/intrinsics";
 import type { Mut } from "velt/lang/intrinsics/modes";
-import { strAppend, strbufAdopt, strbufFinish } from "velt/lang/hooks/str_core";
 
 /** Lays out the value the builder `buf` holds from byte `start` on, as Node breaks it. */
 export function inspectLayout(buf: string, start: u64): void {
@@ -25,16 +24,17 @@ export function inspectLayout(buf: string, start: u64): void {
 function replaceTail(buf: string, start: u64, text: Mut<string>): void {
   if (start == 0) {
     // The old text goes; `buf` is left the empty string, which `adoptBuilder` may overwrite.
-    strbufFinish(buf);
+    const gone: string = hookCall("strbuf_finish", buf);
     const head = "";
     // `text` is the builder now when its buffer is its own (it is left empty), else it is copied.
-    if (!strbufAdopt(text, head, 0, buf)) {
-      strAppend(buf, text);
+    const adopted: bool = hookCall("strbuf_adopt", text, head, 0, buf);
+    if (!adopted) {
+      hookCall("str_append", buf, text);
     }
     return;
   }
-  let whole = strbufFinish(buf);
+  let whole: string = hookCall("strbuf_finish", buf);
   const head = byteSlice(whole, 0, start, UNCOUNTED);
-  strAppend(buf, head);
-  strAppend(buf, text);
+  hookCall("str_append", buf, head);
+  hookCall("str_append", buf, text);
 }

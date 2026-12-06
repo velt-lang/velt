@@ -9,8 +9,7 @@
 // and number printing live in every program), and no string conversion of the variables.
 
 import { Ptr } from "velt/ffi/ptr";
-import { addressLoad, noInline, strByteLen, strDataAddress } from "velt/lang/intrinsics";
-import { strAppend, strPushByte, strbufFinish, strbufNew } from "velt/lang/hooks/str_core";
+import { addressLoad, hookCall, noInline, strByteLen, strDataAddress } from "velt/lang/intrinsics";
 
 // Pointers, as std's other declarations of it have (std/process/env_posix.velt): lowering gives a C
 // function the types of the declaration it comes to first, so with other types here the code of
@@ -49,12 +48,12 @@ function pushNames(buf: string, mask: u32, arm: bool): void {
   while (i < len) {
     const on = ((mask >> b) & 1) != 0;
     if (on && !first) {
-      strAppend(buf, ", ");
+      hookCall("str_append", buf, ", ");
     }
     while (i < len && at(base + i) != 44) {
       if (on) {
         const c = at(base + i);
-        strPushByte(buf, c);
+        hookCall("str_push_byte", buf, c);
       }
       i++;
     }
@@ -76,36 +75,36 @@ export function missingMessage(required: u64, have: u64, arm: bool): string {
   if (missing == 0) {
     return "";
   }
-  let buf = strbufNew(192);
-  strAppend(buf, "this program was built for ");
+  let buf: string = hookCall("strbuf_new", 192);
+  hookCall("str_append", buf, "this program was built for ");
   // The x86-64 level the program was built for, exactly, and the highest one this CPU has.
   const level: u32 = arm ? 0 : need == 0x3f ? 2 : need == 0x3fff ? 3 : need == 0x7ffff ? 4 : 0;
   const fits: u32 =
     arm ? 0 : (0x7ffff & ~got) == 0 ? 4 : (0x3fff & ~got) == 0 ? 3 : (0x3f & ~got) == 0 ? 2 : 0;
   if (level != 0) {
     const digit = (48 + level) as u8;
-    strAppend(buf, "x86-64-v");
-    strPushByte(buf, digit);
-    strAppend(buf, " (");
+    hookCall("str_append", buf, "x86-64-v");
+    hookCall("str_push_byte", buf, digit);
+    hookCall("str_append", buf, " (");
     pushNames(buf, need, arm);
-    strAppend(buf, ")");
+    hookCall("str_append", buf, ")");
   } else {
     const what = arm ? "an arm64 CPU with " : "an x86-64 CPU with ";
-    strAppend(buf, what);
+    hookCall("str_append", buf, what);
     pushNames(buf, need, arm);
   }
-  strAppend(buf, "; this CPU lacks ");
+  hookCall("str_append", buf, "; this CPU lacks ");
   pushNames(buf, missing, arm);
-  strAppend(buf, "; rebuild it with `--cpu ");
+  hookCall("str_append", buf, "; rebuild it with `--cpu ");
   if (fits != 0) {
     const digit = (48 + fits) as u8;
-    strAppend(buf, "x86-64-v");
-    strPushByte(buf, digit);
+    hookCall("str_append", buf, "x86-64-v");
+    hookCall("str_push_byte", buf, digit);
   } else {
-    strAppend(buf, "baseline");
+    hookCall("str_append", buf, "baseline");
   }
-  strAppend(buf, "`");
-  let out = strbufFinish(buf);
+  hookCall("str_append", buf, "`");
+  let out: string = hookCall("strbuf_finish", buf);
   return out;
 }
 

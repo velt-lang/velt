@@ -33,7 +33,6 @@ import {
   wordText,
 } from "velt/encoding/json/tape";
 import { pushU8s } from "velt/lang/string/builder_push";
-import { strbufFinish, strbufNew } from "velt/lang/hooks/str_core";
 
 /**
  * `Tape.write`'s byte buffer: it goes to the builder once a round of the walk starts past
@@ -393,8 +392,8 @@ export function tapeTextAfterFlush(
 
 /** Value `v` as compact JSON text. */
 export function tapeStringify(t: shared<Tape>, v: u32): string {
-  let buf = strbufNew(0);
+  let buf: string = hookCall("strbuf_new", 0);
   writeTape(t, buf, v);
-  let out = strbufFinish(buf);
+  let out: string = hookCall("strbuf_finish", buf);
   return out;
 }
