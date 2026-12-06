@@ -33,13 +33,31 @@ pub(super) fn converts_with_hooks(cx: &Ctx, t: TyId) -> bool {
 /// The classes and structs whose conversion to text, a number or JSON may run a hook of the
 /// program (`toString`, `valueOf`, `[Symbol.toPrimitive]`, `toJSON`, the inspect hook): one
 /// declares it, or a base class or a subclass of it does (the object may be of any subclass).
-/// Kept in `Ctx::hooked_classes`, for [`converts_with_hooks`] and for lowering.
+/// Kept in `Ctx::hooked_classes`, for [`converts_with_hooks`].
 pub(super) fn hooked_classes(cx: &Ctx) -> FxHashSet<DefId> {
+    classes_with(cx, |_| true)
+}
+
+/// The classes and structs of [`hooked_classes`] whose hook may write the object: one whose
+/// `this` mutation inference made `BorrowMut` (a `toString` that assigns `this.c`), declared by
+/// the class, a base or a subclass. A function that may run such a hook may change a param of
+/// such a type that sema infers unchanged, so lowering marks it neither read-only nor frozen
+/// (`hir::Program::hook_writers`, velt_vir `param_attrs.rs`; #4475).
+pub(crate) fn hook_writers(cx: &Ctx) -> FxHashSet<DefId> {
+    classes_with(cx, |m| {
+        (cx.fn_info(m).this.as_ref()).is_some_and(|t| t.mode == crate::hir::PassMode::BorrowMut)
+    })
+}
+
+/// The classes and structs that declare a hook method `m` for which `counts(m)` holds, or have
+/// a base class or a subclass that does.
+fn classes_with(cx: &Ctx, counts: impl Fn(DefId) -> bool) -> FxHashSet<DefId> {
     let hooks = |d: DefId| {
         cx.adt(d).is_some_and(|a| {
             (crate::hooks::NAMES.iter())
                 .chain(&["valueOf", "[Symbol.toPrimitive]"])
-                .any(|m| a.methods.contains_key(*m))
+                .filter_map(|m| a.methods.get(*m))
+                .any(|m| counts(m.def))
         })
     };
     let base_of = |d: DefId| {

@@ -34,6 +34,7 @@ mod iteration;
 mod let_borrow;
 mod method_setter;
 mod runs_code;
+pub(crate) use runs_code::hook_writers;
 mod share_value_reads;
 mod stores;
 mod this_alias;

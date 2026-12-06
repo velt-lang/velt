@@ -466,6 +466,8 @@ impl PB {
             unset_fields: Default::default(),
             freezable: Default::default(),
             changes_held: Default::default(),
+            runs_code: Default::default(),
+            hook_writers: Default::default(),
             weak_crossed: Default::default(),
             key_orders: Default::default(),
             literal_orders: Default::default(),

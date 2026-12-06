@@ -205,6 +205,17 @@ pub struct Program {
     /// on it (velt_vir glue/many.rs). A fact of the whole program (it follows the program's
     /// fields), kept out of the definitions (#2943).
     pub changes_held: HashSet<DefId>,
+    /// The functions that may run code of the program not known where they are called (a
+    /// conversion of a value that may be an object, an operation on an `any`, a call of a
+    /// function value, an `await`, or a call of such a function), and the classes and structs
+    /// whose conversion to text, a number or JSON may run a hook of the program (`toString`,
+    /// `valueOf`, `[Symbol.toPrimitive]`, `toJSON`, the inspect hook) that writes the object
+    /// (its `this` inferred `BorrowMut`), declared by them, a base or a subclass
+    /// (`crate::ownership::exclusive` runs_code.rs). Such a function may change an object of
+    /// such a class it borrows through the hook, while sema infers the parameter unchanged:
+    /// lowering marks no such parameter read-only (velt_vir `param_attrs.rs`, #4475).
+    pub runs_code: HashSet<DefId>,
+    pub hook_writers: HashSet<DefId>,
     /// The classes and interfaces whose values a value crossing to another task, a lock or a
     /// copy may hold (`crate::weak_threads`): a `weak` field in one of them would not check. For
     /// the `perf/cycle-capable` lint's fix (velt_vir `CycleEdge::Field`); nothing lowers by it.

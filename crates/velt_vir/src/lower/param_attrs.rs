@@ -9,7 +9,11 @@
 //! - `Borrow` aggregate or class object → `readonly` (again only for unique types), unless the
 //!   value holds a `Mutex` inline
 //!   (`m.with(...)` writes its lock word through a shared borrow) or the body writes the param
-//!   (`LocalDef::mutable`: closure params, params handed to function values). Not `noalias`:
+//!   (`LocalDef::mutable`: closure params, params handed to function values), or the function
+//!   may run a hook of the program (`Program::runs_code`: `${q}` of a `q: T`, loose `==`,
+//!   `JSON.stringify`, `console.log`) and the value is or holds inline an object whose class
+//!   has one that writes it (`Program::hook_writers`, [`Cx::hook_may_write`]): a `toString` may
+//!   write its `this` while sema infers the param unchanged (#4475). Not `noalias`:
 //!   two `Borrow` params may point to the same value;
 //! - the same `Borrow` params → `frozen` also when the value holds an `Atomic` (but no `Mutex`
 //!   or `RwLock`): nothing writes the object during the call but `Atomic` methods, which change
@@ -172,5 +176,30 @@ impl Cx<'_> {
         self.part_types(ty)
             .into_iter()
             .any(|p| self.holds_mutex(p, depth + 1, atomic))
+    }
+
+    /// May a hook of the program (`toString`, `valueOf`, `toJSON`, the inspect hook; sema's
+    /// `Program::hook_writers`) write the bytes a param of type `ty` points to: is `ty` such a
+    /// class or struct, or does it hold such a struct inline? A class below the top is another
+    /// object, whose bytes the param's attributes don't describe.
+    pub(super) fn hook_may_write(&mut self, ty: TyId, depth: u32) -> bool {
+        if self.hir.hook_writers.is_empty() {
+            return false;
+        }
+        if depth > 32 {
+            return true;
+        }
+        if let TyKind::Adt(d, _) = self.kind(ty) {
+            let class = matches!(self.hir.def(d), hir::Def::Adt(a) if a.kind == AdtKind::Class);
+            if class && depth > 0 {
+                return false;
+            }
+            if self.hir.hook_writers.contains(&d) {
+                return true;
+            }
+        }
+        self.part_types(ty)
+            .into_iter()
+            .any(|p| self.hook_may_write(p, depth + 1))
     }
 }

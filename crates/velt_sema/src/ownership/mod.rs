@@ -18,6 +18,7 @@ mod closure_names;
 mod derived;
 mod evidence;
 mod exclusive;
+pub(crate) use exclusive::hook_writers;
 mod finish;
 mod fn_values;
 mod infer;

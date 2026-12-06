@@ -2232,6 +2232,15 @@ value is the C function's address as a `usize`.
   program puts a function in `shared(...)` (velt_sema `ownership/local_async/record.rs`): each
   call of one runs on a copy of what it captured, so a change would be lost, and the
   many-threads check panics on it (velt_vir `lower/glue/many.rs`).
+- `Program::runs_code` and `Program::hook_writers`: the functions that may run code of the
+  program not known where they are called (a conversion of a value that may be an object, an
+  operation on an `any`, a call of a function value, an `await`, or a call of such a function),
+  and the classes and structs whose conversion to text, a number or JSON may run a hook of the
+  program (`toString`, `valueOf`, `[Symbol.toPrimitive]`, `toJSON`, the inspect hook) that
+  writes the object (its `this` inferred `BorrowMut`), declared by the class, a base or a
+  subclass (velt_sema `ownership/exclusive/runs_code.rs`). Lowering marks no param of such a
+  function read-only or frozen when its value is or holds inline an object of such a class
+  (velt_vir `lower/param_attrs.rs`).
 - `Program::glue_bodies`: the library functions whose checked bodies sema writes per program,
   a dispatch over the program's classes (`String(x)`, `x + ""`, `x.constructor`,
   `Object.prototype.toString` of an `any`). They differ in every program, so a cache of checked

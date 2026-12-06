@@ -394,7 +394,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
                     true => None,
                     false => Some(p.mode),
                 };
-                let a = self.cx.param_attrs(mode, ty, shape, decl.mutable || by_ref);
+                // A function that may run a hook of the program (sema's `runs_code`: `${q}` of
+                // a `q: T`, loose `==`, `JSON.stringify`, `console.log`, ...) may write an object
+                // whose class has one, while sema infers the param unchanged (#4475).
+                let hooked = self.cx.hir.runs_code.contains(&def) && self.cx.hook_may_write(ty, 0);
+                let written = decl.mutable || by_ref || hooked;
+                let a = self.cx.param_attrs(mode, ty, shape, written);
                 if a.noalias || a.frozen {
                     self.cx.note_unique_param(attrs.len(), ty);
                 }
