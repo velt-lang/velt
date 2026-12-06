@@ -119,9 +119,9 @@ export const SHARED: usize = 1;
 export const S_ACCEPTS: usize = 144;
 export const S_TICK: usize = 152;
 /**
- * The slot's registrations so far (32 bits, kept when the source is freed): part of its events'
- * tag (`tagOf`), so an event of a socket closed after a wait collected it is not delivered to the
- * next socket registered in the slot (`deliverOne`).
+ * The slot's registrations and frees so far (32 bits, kept when the source is freed): part of its
+ * events' tag (`tagOf`), so an event of a socket closed after a wait collected it is not delivered
+ * to the slot once freed, nor to the next socket in it (`deliverOne`).
  */
 export const S_EPOCH: usize = 160;
 export const S_SIZE: usize = 168;
@@ -306,14 +306,14 @@ function deliver(rb: usize, n: usize): bool {
 export function deliverOne(tag: usize, bits: u32): void {
   const s = tb.sourceAt((tag & 0xffffffff) - 1);
   tb.lock(s);
-  // Not the event of a socket closed since the wait collected it, whose slot may hold a new
-  // socket now: another thread may close a socket of this reactor while this one delivers (the
+  // Not the event of a socket closed since the wait collected it: its slot is free now or holds a
+  // new socket. Another thread may close a socket of this reactor while this one delivers (the
   // stall monitor's `turnFor`, while the stalled worker closes one of its sockets; a socket used
-  // from another worker). Freed slots are
-  // reused first, so the next socket often takes the same slot at once. A stale event would need
-  // the epoch to come round, 2^32 registrations of this one slot (each a socket opened,
-  // registered and closed: three system calls or more) between this reactor's wait and this
-  // line: hours of this thread stalled inside one delivery.
+  // from another worker). Freed slots are reused first, so the next socket often takes the same
+  // slot at once. A stale event would need the epoch to come round, 2^31 sockets in this one slot
+  // (each moves it twice, registered and freed; each opened, registered and closed: three system
+  // calls or more) between this reactor's wait and this line: hours of this thread stalled inside
+  // one delivery.
   if (tagOf(s) === tag) {
     ready(s, bits);
   }
@@ -431,6 +431,9 @@ export function free(s: usize): void {
     m.release(buf, m.ld(s + S_CAP));
   }
   tb.bump(s);
+  // Its events collected before the close are dropped from now on (`deliverOne`): a source taken
+  // without a registration (a child process's record) gets none of them either.
+  newTag(s);
   m.st(s + S_FD, 0);
   m.st32(s + S_READY, 0);
   m.st32(s + S_FLAGS, 0);
