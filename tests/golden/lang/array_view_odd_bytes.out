@@ -1,0 +1,24 @@
+3 1 3
+20 8 160 abcd true
+20 30 600 abcd true
+20 100 2000 abcd true
+22 8 176 abcd true
+22 30 660 abcd true
+22 100 2200 abcd true
+47 8 376 xabc true
+47 30 1410 xabc true
+47 100 4700 xabc true
+46 8 368 abcd true
+46 30 1380 abcd true
+46 100 4600 abcd true
+20 8 160 abcd true
+20 30 600 abcd true
+20 100 2000 abcd true
+37 8 296 cdef true
+37 30 1110 cdef true
+37 100 3700 cdef true
+19 8 152 éabc true
+19 30 570 éabc true
+19 100 1900 éabc true
+9400 the window true
+1,7,3

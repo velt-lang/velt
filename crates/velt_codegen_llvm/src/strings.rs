@@ -11,7 +11,7 @@
 //!   the length is a constant (a literal operand). The helper never calls `strEquals`.
 //! - std's `strHash` (the same file): an inline string of at most 8 bytes (most `Map<string, V>`
 //!   keys) hashes from the first word of the value, masked to its length; other strings call it.
-//! - `velt_rt_str_cmp` against a one-byte literal: see `string_compare`.
+//! - std's `strCompare` against a one-byte literal: see `string_compare`.
 //!
 //! (`slice`'s one unit of an ASCII string, which was here, is std's own code now:
 //! std/prelude/string.velt, #2198.)

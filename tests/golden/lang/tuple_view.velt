@@ -1,0 +1,59 @@
+// A tuple converted to a tuple of other element types is a view of the one value (Node: one array).
+type Processor = (binding: [Record<string, any>, string]) => boolean;
+
+function check(p: Processor, b: [Record<string, any>, string]): boolean {
+  return p(b);
+}
+
+function setVia(t: [Record<string, any>, string], key: string, v: any): void {
+  t[0][key] = v;
+}
+
+function renameVia(t: [Record<string, any>, string], key: string): void {
+  t[1] = key;
+}
+
+function sameAsAny(a: unknown, b: unknown): boolean {
+  return a === b;
+}
+
+function main(): void {
+  const state = { checked: true, name: "box" };
+  let tuple: [object, string] | null = null;
+  const binding: unknown = [state, "checked"];
+  if (Array.isArray(binding) && binding.length === 2 && typeof binding[1] === "string") {
+    tuple = binding as [object, string];
+  }
+  if (tuple) {
+    // reads through the view
+    console.log(check((t) => t[0][t[1]] === true, tuple));
+    // a write of a field of the element reaches the original object
+    setVia(tuple, "checked", false);
+    console.log(state.checked);
+    // a write of an element through the view reaches the original tuple
+    renameVia(tuple, "name");
+    console.log(tuple[1]);
+    console.log(check((t) => t[0][t[1]] === "box", tuple));
+    // a write through the original is seen by the view
+    tuple[1] = "checked";
+    console.log(check((t) => t[1] === "checked", tuple));
+    // identity: the view converted to unknown is the original
+    const view: [Record<string, any>, string] = tuple;
+    console.log(sameAsAny(view, tuple));
+    console.log(sameAsAny(view, binding));
+    const s = new Set<unknown>();
+    s.add(tuple);
+    s.add(view);
+    console.log(s.size);
+    // printing shows the original
+    console.log(view);
+    // a deep copy of a view is a plain tuple of the same values (a type without `any`:
+    // `structuredClone` refuses one with it, which may hold a function)
+    const nums: [number, string] = [1, "a"];
+    const nv: [number | string, string] = nums;
+    const copy = structuredClone(nv);
+    copy[1] = "other";
+    copy[0] = "x";
+    console.log(nv[1], copy[1], copy[0], nums[0]);
+  }
+}

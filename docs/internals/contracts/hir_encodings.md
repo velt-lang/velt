@@ -1907,7 +1907,11 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   view's own header has length 0, so an `Index` read or target below the header's length, a
   `for...of` step below it and a `push` with room are a plain array's, with no test; past the length
   (a view always is), for `ArrayLen` when the header's length is 0, before a `push` grows the array,
-  and for every other access to the contents (`content`), bit 0 of `data` is tested. A view first
+  and for every other access to the contents (`content`), the header is tested: a view's is bit 0
+  of `data` set **and** `len | cap == 0` (bit 0 alone is not enough: an array over memory it
+  doesn't own, `addressArray`, starts wherever that memory does, at an odd address for a string's
+  bytes, and has elements; an empty one has bit 0 of its address cleared where it is made, and an
+  owned one, `addressArrayOwned`, has a capacity). A view first
   syncs the mirror as far as the access needs (`arrayViewSyncAt` for an `Index` or a `for...of`
   step, `arrayViewSyncLen` before a `push` / `pop` / `truncate`, `arrayViewSync` for the rest: an
   element still `===` the original's is kept, others are converted again; elements are converted in
@@ -1950,6 +1954,37 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   or a view sent to another task is a plain record (field 4 zero).
   Identity: the runtime's object view table (rt_abi.md "Views"), keyed by the source object's
   address with bit 0 set; the view's drop removes its entry and releases the source.
+- Tuple views (#3055, velt_vir `lower/tuple_view.rs`, std/lang/hooks/tuple_view.velt;
+  additive): the tuple types that `AnyTo` targets in the program's own code, and the tuple types
+  among their elements, are boxed *tuple view types*. Sema writes an existing tuple used where a
+  tuple of other element types is expected (`body/expr/tuple_view_cast.rs`
+  `dynamic_tuple_view`: a place, or a call whose callee returns a type parameter, each element
+  type converting to the target's; a union with one tuple member takes it as that member) as
+  `AnyTo(U, t as any)`, so a write through either name is seen through the other, as in Node. A
+  tuple asserted with `as` to a tuple type whose elements are narrower or wider
+  (`v as [St, string]` of a `v: [object, string]`, `body/expr/narrowing_casts.rs`
+  `tuple_assertion`) is the same `AnyTo(U, v as any)`, its elements checked first as the
+  assertion checks them (its message and location): any expression but a variable or field path
+  (an element, a call's result) is first evaluated once into a temporary. A tuple literal
+  asserted is rebuilt, and so is a call's fresh result used where the other tuple type is
+  expected (a new tuple, as before). In a program with tuple view types,
+  the tuple types such an `AnyTo` reads from, and every tuple type converted to `any`, are boxed
+  too (VIR fact `tuple_view_sources`), so the `any` holds the tuple itself: a write through a
+  view reaches a tuple original whichever way its `any` came, and so does `AnySetIndex` of an
+  element. In a program without them that write stops with a `TypeError` (the `any` holds a
+  copy). A view type's box has one word before the elements: 0 for a plain tuple, else the
+  hook object `TupleView` (`target`: the original as an `any`) tagged with bit 0. The elements
+  are the view's mirror. A read of element `i` of a view first brings it up to date
+  (`tupleViewAt`, converted unless `tupleViewKeeps` finds the same value). A write writes the
+  element, then that element only to the original (`tupleViewSet`, a `TypeError` when the
+  original cannot hold the value, as for array views): the mirror's other elements may be stale. Any other access to the contents brings every element up to date.
+  The runtime's table of array views (rt_abi.md "Views") holds tuple views too, keyed by the
+  original's data pointer and the view type, so two conversions of one value give one box. A
+  view converts to `any` as its `target`. It drops its elements, the view object and its table
+  entry. It deep-copies or transfers as a plain tuple of its elements brought up to date. A
+  loop that tests view words runs a copy without the tests while no `TupleView` is alive
+  (`tupleViewsLive`, a count std keeps; velt_vir `lower/view_unswitch.rs`). A
+  program with no such conversion has no tuple view types, and its VIR is unchanged.
 - Object conversions (#650, #651; sema `body/expr/object_copy.rs`): an object type converted to
   another object type whose fields it has (in another order, or only some of them) is an
   `AdtLit` of the expected type with `converted: Conversion::Copy`, whose fields each read the
@@ -2083,6 +2118,12 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
 - `Intrinsic::KeyOrderWord(x)` (additive, #1593), `(borrow T) -> u64`: generated code's
   `__keyOrder(x)` (docs/internals/design/source-generators.md), the word of `x` described under
   `Program::key_orders`; the declaration order for a type whose objects carry none.
+- `Intrinsic::KeyOrderSet(x, w)` (additive, #1593), `(borrow T, u64) -> void`: generated code's
+  `__setKeyOrder(x, w)`, which stores `w` as the word of `x` (encoded as `KeyOrderWord` gives
+  it); nothing for a type whose objects carry none. `JSON.parse<T>`'s reader sets the order of
+  the keys of the text. The types the reader builds carry a word: sema notes a
+  `[u32::MAX; 3]` entry in `Program::key_orders` (`key_order::PARSED`) for each object and
+  struct type `T` holds, before the generators' models are made.
 
 ## Functions with properties (issue #921)
 

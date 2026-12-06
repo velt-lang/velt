@@ -223,7 +223,6 @@ Three forms, told apart by **byte 23** (the top byte of `w2`) and `w2`:
 | `velt_rt_str_clone` | `(const VeltStr* s, VeltStr* out)` | a copy: bitwise, plus count +1 for heap strings (never a deep copy); generated code calls it for heap strings only (`(int64_t)w2 > 0`) and copies the three words of any other |
 | `velt_rt_str_own` | `(const VeltStr* s, VeltStr* out)` | like `str_clone`, but a static-form string (which may borrow memory, e.g. a JSON key pointing into the parsed text) is copied into an inline or heap string |
 | `velt_rt_str_drop` | `(VeltStr* s)` | count −1 for heap strings (frees at 0), then zeroes `*s`; generated code calls it for heap strings only and zeroes any other itself |
-| `velt_rt_str_cmp` | `(const VeltStr* a, const VeltStr* b) -> int32_t` | -1 / 0 / 1 in UTF-16 code-unit order (`<`, `sort()`): `memcmp` for two ASCII strings, else byte order corrected where it differs from code-unit order (design/strings.md "The ordering rule") |
 
 A number has no text here: an integer's is std's `intText` / `uintText` (velt/lang/hooks/number_text), a float's std's `numberText` / `floatText` over velt/lang/number/format (std/lang/hooks/number_shortest's `shortestText` where the printer isn't loaded).
 
@@ -1094,9 +1093,16 @@ into a plain array in place. `velt_rt_array_view_remove` takes the view's view o
 header holds `object | 1`. So the view's own box never reaches the runtime, and the backend
 need not assume that a call may change a box of a view type.
 
-A view's header is told apart by bit 0 of its data pointer, so an array the runtime hands to
-generated code never has an odd data pointer: an empty one has an even dangling pointer
-(`velt_rt::bytes::empty_data`, not Rust's `NonNull::dangling()`, which is 1 for bytes).
+Tuple views (velt_vir `lower/tuple_view.rs`, hir_encodings.md "Tuple views") use the same
+table, with the view's box as `view` and the tuple view type's number as `ty`. The box's first
+word is the tagged `TupleView` object (`object | 1`), as an array view's header is, so
+`velt_rt_array_view_remove` tells the entries apart the same way.
+
+A view's header is told apart by bit 0 of its data pointer **and** a length and capacity of 0
+(`len | cap == 0`): an array with elements, or one with a capacity, is never a view, whatever
+its data pointer. So an empty array the runtime hands to generated code never has an odd data
+pointer: it has an even dangling pointer (`velt_rt::bytes::empty_data`, not Rust's
+`NonNull::dangling()`, which is 1 for bytes).
 
 `velt_rt_array_view_cold()` does nothing. The test before a loop versioned for a box
 (`lower/view_unswitch.rs`) calls it when the box is a view, on the way into the loop's

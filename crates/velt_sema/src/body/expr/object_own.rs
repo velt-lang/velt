@@ -501,13 +501,15 @@ fn std_string_tag(s: &FnCx<'_, '_>, d: DefId, name: &str) -> Option<&'static str
 }
 
 /// The classes of std modules loaded on demand whose objects never reach an `any`, by their
-/// qualified names: a record view's source (std/lang/hooks/any_record.velt) and the layout of a
-/// value being printed (std/lang/hooks/inspect_layout_container.velt). A dispatch over the
-/// classes a dynamic value may hold leaves them out, so it is the same whether their modules
-/// were loaded when it was written or not.
-const NEVER_DYNAMIC: [&str; 2] = [
+/// qualified names: a record view's source (std/lang/hooks/any_record.velt), the layout of a
+/// value being printed (std/lang/hooks/inspect_layout_container.velt) and a tuple view's state
+/// (std/lang/hooks/tuple_view.velt; a view converts to `any` as the value it views). A dispatch
+/// over the classes a dynamic value may hold leaves them out, so it is the same whether their
+/// modules were loaded when it was written or not.
+const NEVER_DYNAMIC: [&str; 3] = [
     velt_common::std_hook!(record_view_source),
     velt_common::std_hooks::INSPECT_LAYOUT_STATE,
+    velt_common::std_hook!(tuple_view),
 ];
 
 /// A prelude class whose objects never reach an `any`: an array view's state
