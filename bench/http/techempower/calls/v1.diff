@@ -1,0 +1,40 @@
+diff --git a/std/lang/hooks/sched_io_table.velt b/std/lang/hooks/sched_io_table.velt
+index 4e458f93f1..cbd4ad7881 100644
+--- a/std/lang/hooks/sched_io_table.velt
++++ b/std/lang/hooks/sched_io_table.velt
+@@ -272,14 +272,33 @@ function follow(s: usize): void {
+       return;
+     }
+   }
+-  const hb = m.ld(m.ld(k + t.T_HOME) + t.E_IO);
++  if ((m.ld32(s + io.S_FLAGS) & io.F_LISTENER) !== 0) {
++    return;
++  }
++  let hb = m.ld(m.ld(k + t.T_HOME) + t.E_IO);
+   const ob = m.ld(s + io.S_IOB);
+-  if (ob === hb || (m.ld32(s + io.S_FLAGS) & io.F_LISTENER) !== 0) {
++  if (ob === hb && hb !== m.ld(e + t.E_IO) && settles(k, e)) {
++    // Run off its home (lent by the worker that waits for all, or borrowed): its home and its
++    // socket come here, so its next calls are on the thread whose reactor reports the socket.
++    m.st(k + t.T_HOME, e);
++    hb = m.ld(e + t.E_IO);
++  }
++  if (ob === hb) {
+     return;
+   }
+   moveTo(s, ob, hb);
+ }
+ 
++/**
++ * May task `k`, running on worker `e` off its home, make `e` its home? Not a task that may not
++ * move, nor while tasks stay on their worker, nor onto a spare the rescue started (it retires
++ * once idle). No wake queues a running task, so its home may change now.
++ */
++function settles(k: usize, e: usize): bool {
++  const g = t.main();
++  return t.movable(k) && m.ld(g + t.E_STAY) === 0 && m.ld(e + t.E_INDEX) < m.ld(g + t.E_COUNT);
++}
++
+ /**
+  * Task `k` (running) uses source `s`, which tasks take turns with: it makes the source's worker
+  * its home, so the source's events wake it there rather than across threads (a pool's
