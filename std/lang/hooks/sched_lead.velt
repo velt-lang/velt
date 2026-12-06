@@ -10,10 +10,10 @@
 //   until its first deadline). `unpark` (sched_wake.velt) wakes each the way it sleeps.
 // - The worker in the outer reactor delivers each reported reactor (`turn`) and rearms it. Of a
 //   worker asleep on its word, the tasks woken that may run elsewhere run here (`E_LEAD_FOR`,
-//   sched_wake.velt `schedule`): the sleeper is not woken for them. Pinned and anchored ones go to
-//   its inbox, which wakes it. With `WAKE_HELPER` tasks queued after its turn, it wakes a sleeper,
-//   which borrows half (sched_spread.velt `borrow`). Not while tasks stay on their worker
-//   (`E_STAY`).
+//   sched_wake.velt `schedule`), up to `LEND_MAX` per turn: the sleeper is not woken for them.
+//   The rest, and pinned and anchored ones, go to its inbox, which wakes it. With `WAKE_HELPER`
+//   tasks queued after its turn, it wakes a sleeper, which borrows half (sched_spread.velt
+//   `borrow`). Not while tasks stay on their worker (`E_STAY`).
 // - Any parking worker may hold the role of the worker that waits for Node's timers
 //   (sched_order_wait.velt `wait`, before this park), one asleep on its word too: its word wait is
 //   timed to the order's time like a reactor wait.
@@ -50,6 +50,14 @@ const LOCK = new Atomic<u32>(0);
  * wait behind each other (16: a p99 above axum's). Measured on `bench/http/techempower` (#4535).
  */
 export const WAKE_HELPER: usize = 4 * sp.BORROW_MIN;
+/**
+ * The most tasks of a sleeping worker one turn of its reactor runs here (`takes`); the rest go
+ * home and wake it. A connection's task run here makes its calls off its socket's worker, and
+ * more than this made the worker that waits for all the bottleneck: lending them all was 5% below
+ * not lending at 12 workers, 2 matched not lending at 4 and 12 with 8-11% fewer context switches
+ * (keep-alive `bench/http/techempower`, #4522).
+ */
+export const LEND_MAX: usize = 2;
 /** The longest a sleep on the park word lasts at once (microseconds; a timer may be further). */
 const WORD_MAX_US: i64 = 1000000000;
 
@@ -158,7 +166,7 @@ export function helped(e: usize, g: usize): void {
  * Worker `e` delivers the events of worker `w`'s reactor, which the outer one reported, and
  * rearms it. While `w` sleeps on its word, its tasks that may run elsewhere are queued here.
  */
-function turn(e: usize, w: usize, outer: usize): void {
+export function turn(e: usize, w: usize, outer: usize): void {
   const b = m.ld(w + t.E_IO);
   const rb = m.ld(b + io.IO_REACTOR);
   m.spinLock(b + io.IO_RLOCK);
@@ -166,6 +174,7 @@ function turn(e: usize, w: usize, outer: usize): void {
   const lends = w !== e && m.load32(w + t.E_PARK) === 1 && m.ld(t.main() + t.E_STAY) === 0;
   if (lends) {
     m.st(e + t.E_LEAD_FOR, w);
+    m.st(e + t.E_LENT, 0);
   }
   const woken = io.deliver(rb, r.wait(rb, 0));
   m.st(e + t.E_LEAD_FOR, 0);
@@ -282,13 +291,15 @@ function wakeParked(w: usize): void {
 /**
  * Worker `w` delivers the reactor of worker `h`, asleep on its park word (`turn`): task `k`,
  * woken there, homed there and free to run elsewhere, is input here and keeps its home, as a
- * borrow (sched_spread.velt). Whether it took it.
+ * borrow (sched_spread.velt), up to `LEND_MAX` per turn. Whether it took it.
  */
 @noInline
 export function takes(w: usize, h: usize, k: usize): bool {
-  if (h !== m.ld(w + t.E_LEAD_FOR) || !t.movable(k)) {
+  const lent = m.ld(w + t.E_LENT);
+  if (h !== m.ld(w + t.E_LEAD_FOR) || !t.movable(k) || lent >= LEND_MAX) {
     return false;
   }
+  m.st(w + t.E_LENT, lent + 1);
   const mode = m.load32Relaxed(w + t.E_MODE);
   q.lock(w, mode);
   q.pushIo(w, k);

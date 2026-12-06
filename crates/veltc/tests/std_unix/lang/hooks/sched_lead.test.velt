@@ -3,10 +3,12 @@
 // inner has an event, not again until rearmed, again at once when rearmed with the event still
 // there, and not once it was taken. On real reactors, one thread: the inner one's event is its
 // own wake. And the worker that waited for them publishes the length of its queue after its turn
-// (`helped`), on a worker block built by hand. Run from a copy of std by
+// (`helped`), and lends a sleeper's woken tasks up to `LEND_MAX` per turn (`takes`), on worker
+// blocks built by hand. Run from a copy of std by
 // crates/veltc/tests/std_scheduler_lead.rs (macOS and Linux).
 import { describe, expect, it } from "velt/test";
 import * as r from "#reactor";
+import * as io from "./sched_io";
 import * as ld from "./sched_lead";
 import * as m from "./sched_mem";
 import * as q from "./sched_queue";
@@ -122,5 +124,60 @@ describe("velt/lang/hooks the worker that waited for every worker's I/O", () => 
     m.release(sleeper, t.E_SIZE);
     m.release(ws, 16);
     m.release(g, t.E_SIZE);
+  });
+});
+
+/** The bytes of a hand-built I/O block (sched_io.velt `IO_SIZE`, rounded up). */
+const IO_BLOCK: usize = 128;
+
+describe("velt/lang/hooks the worker that waits for all lends a sleeper's tasks", () => {
+  it("up to LEND_MAX per turn; the rest go home", () => {
+    // Lending them all made the waiting worker the bottleneck at 12 workers (#4522).
+    const lead = m.zeroed(t.E_SIZE);
+    const home = m.zeroed(t.E_SIZE);
+    const other = m.zeroed(t.E_SIZE);
+    m.st(lead + t.E_LEAD_FOR, home);
+    const tasks: usize[] = [];
+    for (let i: usize = 0; i <= ld.LEND_MAX; i++) {
+      tasks.push(m.zeroed(TASK));
+    }
+    // Not a task of another worker than the one whose reactor it delivers.
+    expect(ld.takes(lead, other, tasks[0])).toBe(false);
+    for (let i: usize = 0; i < ld.LEND_MAX; i++) {
+      expect(ld.takes(lead, home, tasks[i as i64])).toBe(true);
+    }
+    expect(m.ld(lead + t.E_LENT)).toBe(ld.LEND_MAX);
+    // One more: it goes home (the caller queues it there, which wakes the sleeper).
+    expect(ld.takes(lead, home, tasks[ld.LEND_MAX as i64])).toBe(false);
+    for (const k of tasks) {
+      m.release(k, TASK);
+    }
+    m.release(lead, t.E_SIZE);
+    m.release(home, t.E_SIZE);
+    m.release(other, t.E_SIZE);
+  });
+
+  it("counts from 0 again in its next turn of a sleeper's reactor", () => {
+    const outer = r.open();
+    const lead = m.zeroed(t.E_SIZE);
+    const w = m.zeroed(t.E_SIZE);
+    const b = m.zeroed(IO_BLOCK);
+    const inner = r.open();
+    m.st(b + io.IO_REACTOR, inner);
+    m.st(w + t.E_IO, b);
+    expect(r.nest(outer, inner, w)).toBe(0);
+    m.st32(w + t.E_PARK, 1);
+    m.st32(w + t.E_SLEEP_KIND, ld.SLEEP_WORD);
+    // The last turn lent all it may.
+    m.st(lead + t.E_LENT, ld.LEND_MAX);
+    r.wake(inner);
+    ld.turn(lead, w, outer);
+    expect(m.ld(lead + t.E_LENT)).toBe(0);
+    expect(m.ld(lead + t.E_LEAD_FOR)).toBe(0);
+    // Its own wake was in it: the sleeper is woken.
+    expect(m.load(w + t.E_UNPARKS)).toBe(1);
+    m.release(b, IO_BLOCK);
+    m.release(w, t.E_SIZE);
+    m.release(lead, t.E_SIZE);
   });
 });
