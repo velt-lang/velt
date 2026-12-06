@@ -3,7 +3,8 @@
 //! ones marked `// requires: unix` or `// requires: windows` (`golden_marks::needs_an_os`), built
 //! with `--target wasm32-wasip1` (debug and `--release`) and run under wasmtime by
 //! `velt run`, must print exactly that output and exit with its `.code` (default 0). The M1, M2
-//! and M3 (async) goldens also run as browser modules (`wasm32-unknown-unknown`) through the JS
+//! and M3 (async) goldens and the `lang` ones of [`BROWSER_LANG`] also run as browser modules
+//! (`wasm32-unknown-unknown`) through the JS
 //! glue under node, in the turns it drives.
 //!
 //! Needs the rustup targets (`rustup target add wasm32-wasip1 wasm32-unknown-unknown`), LLVM's
@@ -18,9 +19,11 @@
 //! ones link the executor's prebuilt object, which they fill first, the odd ones compile it in
 //! (`executor_object`).
 
+mod browser_lists;
 mod executor_object;
 mod golden_marks;
 mod no_window;
+mod wasm_fs;
 mod wasm_tools;
 mod work_dir;
 
@@ -40,6 +43,7 @@ mod wasi_std;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use browser_lists::{BROWSER_LANG, NEEDS_FS};
 use golden_marks::needs_an_os;
 use wasi_std::{WASI_DIRS, WASI_STD, WASI_STD_NOT_ON_WINDOWS_HOSTS};
 use wasm_tools::{build_runtime, copy_dir, for_node, missing_tools, root};
@@ -54,64 +58,6 @@ const UNSUPPORTED: &[&str] = &[
     // WebAssembly stacks overflow.
     "deep_generator_frames",
 ];
-/// Goldens a JS host can't run yet: its programs still run on the runtime's executor, whose
-/// steps differ from Node's (https://veltlang.com/docs/reference/async/). wasm32-wasip1 runs the
-/// executor in Velt (#3905), which keeps Node's order, so WASI runs them all.
-const JS_HOST_ORDER: &[&str] = &[
-    // The runtime's race orders its losers' steps differently from Node (#3077).
-    "promise_race_array_mixed",
-    "promise_race_running_call",
-    "promise_race_inline_children_order",
-    // A shared promise settling resumes its waiters at the executor's next step instead of
-    // queueing them as microtasks, and a converted promise's rejection is reported as its own (no
-    // views, #1682).
-    "await_order_resolve",
-    "promise_shared_inflight",
-    "promise_shared_orphan",
-    "promise_shared_orphan_task",
-    "promise_shared_sync_main",
-    "promise_shared_sync_main_module",
-    "promise_identity_bounded",
-    "promise_identity_converted_rejects",
-    "promise_identity_defer",
-    "promise_identity_defer_rejects",
-    "promise_identity_defer_twice",
-    "promise_identity_rejection",
-    "promise_widen_compare",
-    // The same: its `callbacks` case puts a second waiter (`p.then`) on an async function's
-    // promise that the conversion awaits, and wasm runs that waiter after the later steps
-    // (`xc xd`), with or without the conversion.
-    "promise_convert_order",
-    // The combinators of the executor in Velt settle in the microtask Node runs for their
-    // deciding input, and a promise `resolve` settled resumes its one waiter in the microtask
-    // `resolve` queued; the runtime's keep the steps they had.
-    "promise_all_settled_resolver_ticks",
-    "promise_combinator_ticks_pending",
-    "promise_combinator_ticks_settled",
-    "promise_combinator_ticks_stored",
-    "promise_shared_resolve_ticks",
-    // A race's loser that rejects after the winner is handled by the race in the executor in
-    // Velt; a JS host's executor is still the runtime's, which reports it as uncaught (#3905).
-    "async_never_arrow_race",
-    // A combinator handles the later rejections of shared and converted inputs in the executor
-    // in Velt (#4158); a JS host's executor is still the runtime's, which reports them.
-    "promise_all_shared_later_rejection",
-    "promise_all_shared_spawned_rejection",
-    "promise_all_converted_later_rejection",
-    "await_all_frame", // the runtime's executor takes one step less than Node here (#3905)
-    // The executor in Velt gives up a promise nobody can settle and nobody holds; the runtime's
-    // keeps it parked (#3247), and a spawned task parked on one (#3126).
-    "promise_abandoned_freed",
-    "task_parked_freed",
-    // The runtime's `yieldNow()` wakes at once instead of taking its turn after the microtasks
-    // queued before it, as the executor in Velt does (#3307).
-    "yield_now_order",
-    "yield_now_immediates",
-    "yield_now_due_sleep",
-    "yield_now_turn_passed",
-];
-/// Goldens that need a file system (not available to browser modules).
-const NEEDS_FS: &[&str] = &["fs"];
 
 fn programs(root: &Path, dirs: &[&str], skip: &[&str], only: Option<&[&str]>) -> Vec<PathBuf> {
     // `VELT_GOLDEN` as in tests/golden.rs: substrings separated by `,`, any of them matches.
@@ -247,7 +193,7 @@ fn wasi_shard(shard: usize) {
         return;
     }
     let root = root();
-    executor_object::ready(&root);
+    executor_object::ready(&root, "wasm32-wasip1");
     let mut files = programs(&root, WASI_DIRS, UNSUPPORTED, None);
     let host_skip: &[&str] = if cfg!(windows) {
         WASI_STD_NOT_ON_WINDOWS_HOSTS
@@ -327,13 +273,30 @@ fn goldens_in_the_browser_glue() {
         return;
     }
     let root = root();
-    build_runtime(&root, "wasm32-unknown-unknown");
-    let skip: Vec<&str> = (UNSUPPORTED.iter().chain(JS_HOST_ORDER).chain(NEEDS_FS))
-        .copied()
-        .collect();
-    let files = programs(&root, &["m1", "m2", "m3"], &skip, None);
+    executor_object::ready(&root, "wasm32-unknown-unknown");
+    let skip: Vec<&str> = (UNSUPPORTED.iter().chain(NEEDS_FS)).copied().collect();
+    let mut files = programs(&root, &["m1", "m2", "m3"], &skip, None);
+    files.extend(programs(&root, &["lang"], &skip, Some(BROWSER_LANG)));
     let work = work_dir::work_dir(&root, "golden-work-web");
-    let failures = run_all(&files, "wasm32-unknown-unknown", &[None], &work, 4, &[]);
+    // Half the files link the executor's object (filled above), half compile the executor in, as
+    // the wasm32-wasip1 shards do (`executor_object::env`).
+    let mut failures = vec![];
+    for half in 0..2 {
+        let some: Vec<PathBuf> = (files.iter().enumerate())
+            .filter(|(i, _)| i % 2 == half)
+            .map(|(_, f)| f.clone())
+            .collect();
+        let dir = work.join(format!("half{half}"));
+        let env = executor_object::env(half);
+        failures.extend(run_all(
+            &some,
+            "wasm32-unknown-unknown",
+            &[None],
+            &dir,
+            4,
+            env,
+        ));
+    }
     let _ = std::fs::remove_dir_all(&work);
     println!(
         "browser goldens: {} files, {} failures",

@@ -1,12 +1,12 @@
-// velt/fs (internal): reading, writing and describing whole files on macOS and Linux (the default
-// variant of `#fs-whole`, std/imports.velt), over the C library's file descriptors
-// (`#fd-system`). The errors are Node's: a failed `open` names the path (`ENOENT: no such file or
-// directory, open 'x'`), a failed `read` or `write` doesn't, and reading a directory fails at the
+// velt/fs (internal): reading, writing and describing whole files on macOS, Linux and WASI (the
+// default variant of `#fs-whole`, std/imports.velt), over the C library's file descriptors
+// (`#fs-file-calls`). The errors are Node's: a failed `open` names the path (`ENOENT: no such
+// file or directory, open 'x'`), a failed `read` or `write` doesn't, and reading a directory fails at the
 // read (`EISDIR: illegal operation on a directory, read`). A call a signal interrupted is made
 // again. Each function takes the path as C bytes (checked on the caller's thread) and as
 // the text its error names.
 
-import { closeFd, fstatFd, lastError, statPath } from "#fd-system";
+import { closeFd, fstatFd, lastError, statPath } from "#fs-file-calls";
 import { openRetry, readFlags, readRetry, writeAll, writeFlags } from "velt/fs/whole/posix_calls";
 import { statsOf } from "velt/fs/fd/sync";
 import { osError } from "velt/fs/errors";
