@@ -11,6 +11,7 @@ import { TcpStream } from "velt/net";
 import { AbortSignal } from "velt/task";
 import { RequestSource } from "velt/net/http";
 import { HttpRequest } from "./request";
+import { Http1Request } from "./http1/request";
 import { HttpResponse } from "./response";
 import { BodyTooLarge } from "./errors";
 import { Peer } from "./serve_info";
@@ -19,16 +20,16 @@ import { Peer } from "./serve_info";
 export class Received implements RequestSource, Peer {
   private req: HttpRequest;
   private res: HttpResponse;
-  // `http://host` or `https://host`, from the `Host` header.
-  private origin: string;
+  // Received over TLS (`https://` URLs). The URL is made only when read (`url()`; the
+  // `Request` keeps it): a handler that does not read it pays nothing for it.
+  private secure: bool;
   private live: bool = true;
   private bodyLive: bool = true;
 
   constructor(req: HttpRequest, res: HttpResponse, secure: bool) {
     this.req = req;
     this.res = res;
-    const host = req.header("host") ?? "localhost";
-    this.origin = (secure ? "https://" : "http://") + host;
+    this.secure = secure;
   }
 
   /**
@@ -72,10 +73,15 @@ export class Received implements RequestSource, Peer {
     return this.req.method();
   }
 
-  /** The absolute URL (`http://host/path?query`), as in Deno and Bun. */
+  /** The absolute URL (`http://host/path?query`, host from `Host`), as in Deno and Bun. */
   url(): string {
     this.check();
-    return this.origin + this.req.target();
+    const req = this.req;
+    if (req instanceof Http1Request) {
+      return req.absoluteUrl(this.secure);
+    }
+    const host = req.header("host") ?? "localhost";
+    return (this.secure ? "https://" : "http://") + host + req.target();
   }
 
   /** The values of `name` joined with ", ", as `Headers.get` reads them. */
