@@ -69,7 +69,8 @@ pub mod ty {
         Map,
         Ptr,
         Record,
-        Set
+        Set,
+        TupleView
     );
     pub struct Array<E>(PhantomData<E>);
     pub struct OrNull<E>(PhantomData<E>);
@@ -278,6 +279,16 @@ impl Cx<'_> {
             .get(velt_common::std_hooks::prebuilt::symbol(hook).as_str())
             .copied()
     }
+
+    /// Can lowering call hook `name` (`std_hook!`): sema checked its function, or declared it as
+    /// its prebuilt object's entry point ([`Cx::hook_declared`]: the executor on WebAssembly,
+    /// whose modules are then not loaded)? A choice between a hook and the runtime's own entry
+    /// asks this, never only whether the function was checked: a program linking the object would
+    /// call the runtime's.
+    pub(super) fn std_hook_callable(&self, name: &str) -> bool {
+        self.std_hook_live(name).is_some()
+            || prebuilt_named(name).is_some_and(|h| self.hook_declared(h).is_some())
+    }
 }
 
 /// The function a hook call goes to: one instance per shape with its dictionary when the hook is
@@ -366,6 +377,8 @@ impl<R> Call<R> {
         args: [Passed; N],
     ) -> Self {
         let task = super::module_state::executor_task_hook(name);
+        // A task or timer hook, called from its module or from the executor's object alike.
+        lw.cx.sched_used |= task.is_some();
         let Some(def) = lw.cx.std_hook_if_loaded(name) else {
             // A prebuilt hook whose module the program doesn't load: sema declared it.
             if let Some(hook) = prebuilt_named(name) {
@@ -380,7 +393,6 @@ impl<R> Call<R> {
                 None => ice(format_args!("std hook `{name}` missing")),
             }
         };
-        lw.cx.sched_used |= task.is_some();
         Self::with(lw, def, targs, args)
     }
 

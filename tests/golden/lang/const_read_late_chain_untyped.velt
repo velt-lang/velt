@@ -1,0 +1,65 @@
+// Chains of closures written before what they call, with no type written on any link (#4487):
+// each link's type is inferred from the next one, the `ReferenceError` of a `const` read too
+// early is caught around the first call, and after the declaration the chain gives its value.
+// Node twin: const_read_late_chain_untyped.mjs.
+function numbers(): void {
+  const a = () => b();
+  const b = () => c();
+  const c = () => d();
+  const d = () => k;
+  try {
+    console.log(a());
+  } catch (e) {
+    console.log("early", e instanceof ReferenceError);
+  }
+  const k = 1;
+  console.log(a(), b(), d());
+}
+
+function strings(): void {
+  const first = () => "<" + second() + ">";
+  const second = () => third().toUpperCase();
+  const third = () => word;
+  try {
+    first();
+    console.log("not reached");
+  } catch (e) {
+    console.log("early", e instanceof ReferenceError);
+  }
+  const word = "velt";
+  console.log(first());
+}
+
+function withParams(): void {
+  const add = (x: number) => twice(x) + 1;
+  const twice = (x: number) => scale(x) * 2;
+  const scale = (x: number) => x * factor;
+  try {
+    add(1);
+  } catch (e) {
+    console.log("early", e instanceof ReferenceError);
+  }
+  const factor = 10;
+  console.log(add(1), add(2));
+}
+
+function inLoop(): void {
+  for (let i = 0; i < 2; i++) {
+    const a = () => b();
+    const b = () => n + i;
+    if (i === 1) {
+      try {
+        a();
+      } catch (e) {
+        console.log("early in", i);
+      }
+    }
+    const n = 100;
+    console.log(a());
+  }
+}
+
+numbers();
+strings();
+withParams();
+inLoop();

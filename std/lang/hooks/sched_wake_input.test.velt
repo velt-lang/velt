@@ -246,7 +246,7 @@ describe("a wake of a running task, in a program that hands no promises over (#4
       m.st(e + t.E_HEAD, spawned);
       m.st(e + t.E_TAIL, spawned);
       m.st(e + t.E_RLEN, 1);
-      m.st(e + t.E_SPAWNED, 1);
+      m.st(e + t.E_SPAWNED, spawned);
       ri.inputRequeue(e, k);
       expect(m.ld(e + t.E_IHEAD)).toBe(k);
       // A fair pass over the second queue as it stands runs the spawned task first.

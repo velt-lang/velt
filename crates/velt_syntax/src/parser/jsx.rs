@@ -230,11 +230,7 @@ impl Parser<'_> {
             return Ok(JsxChild::Expr { expr: None, span });
         }
         let spread = self.eat(Tok::DotDotDot);
-        let expr = if spread {
-            self.parse_assign()?
-        } else {
-            self.parse_expr()?
-        };
+        let expr = self.parse_assign()?;
         self.expect(Tok::RBrace)?;
         let span = self.span_from(lo);
         Ok(if spread {

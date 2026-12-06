@@ -517,6 +517,8 @@ impl FnCx<'_, '_> {
         // An array of another element type becomes a view, which reads the array through `any`
         // (array_view_cast.rs).
         self.note_array_view_target(exp);
+        // So does a tuple of other element types (tuple_view_cast.rs).
+        self.note_tuple_view_target(exp);
         let members = match self.cx.union_members(exp) {
             Some(ms) => Some(ms),
             None if self.cx.lit_value(exp).is_some() => Some(vec![exp]),

@@ -226,11 +226,17 @@ pub(crate) struct Ctx<'m> {
     /// The method calls on `this` constructors make with fields not yet assigned (ctor_reads.rs).
     pub ctor_this_calls: Vec<crate::ctor_reads::ThisCall>,
     pub changes_held: FxHashSet<DefId>, // `hir::Program::changes_held` (local_async/record.rs)
-    pub glue_bodies: FxHashSet<DefId>,  // `hir::Program::glue_bodies` (body/expr/object_own.rs)
+    /// The functions that may run code of the program not known where they are called, and the
+    /// classes whose conversion to text, a number or JSON may run a hook (`toString`, `valueOf`,
+    /// `[Symbol.toPrimitive]`, `toJSON`, inspect) of theirs, a base's or a subclass's: found by
+    /// `ownership::exclusive` (runs_code.rs) for it and for lowering.
+    pub runs_code: FxHashSet<DefId>,
+    pub hooked_classes: FxHashSet<DefId>,
+    pub glue_bodies: FxHashSet<DefId>, // `hir::Program::glue_bodies` (body/expr/object_own.rs)
     pub replaced_unions: FxHashSet<DefId>, // union defs readonly erasure replaced (union_layouts)
-    pub module_slots: Vec<DefId>,       // module state, in initialization order (module_state.rs)
+    pub module_slots: Vec<DefId>,      // module state, in initialization order (module_state.rs)
     pub lock_free_callbacks: FxHashSet<DefId>, // locked_props.rs
-    pub module_scripts: Vec<DefId>, // imported modules' top-level statements (module_scripts.rs)
+    pub module_scripts: Vec<DefId>,    // imported modules' top-level statements (module_scripts.rs)
     pub promoted_consts: FxHashSet<Span>, // `const`s kept in module state (module_chunks.rs)
     pub asserted_rmw: FxHashSet<Span>, // `e! op= v` / `e!++` whose read is `e!` (asserted_targets.rs)
     pub state_refused: Vec<DefId>, // module-level variables that can't be state (script_locals.rs)

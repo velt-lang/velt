@@ -56,6 +56,8 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     // `console.log`'s line breaking (#3508), where a value that isn't scalar is printed.
     "std/lang/hooks/inspect_layout",
     "std/lang/hooks/inspect_layout_text",
+    // A string quoted inside a container, by role from inspect.velt (prebuilt).
+    "std/lang/hooks/inspect_quote",
     "std/lang/hooks/pow",
     "std/lang/hooks/pow_int",
     "std/lang/hooks/prebuilt_probe",
@@ -70,6 +72,9 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     // The order of strings (#2196): an ordering of what may be strings (`Construct::StrOrder`), and
     // the prelude's `compareTo` by role.
     "std/lang/hooks/str_order",
+    // Tuple views (#3055), demanded where the program's code may make one
+    // (`Construct::TupleView`).
+    "std/lang/hooks/tuple_view",
     // A `number` stored into an integer array's element (#3182), demanded where sema finds one.
     "std/lang/hooks/int_store",
     "std/lang/hooks/number_shortest",

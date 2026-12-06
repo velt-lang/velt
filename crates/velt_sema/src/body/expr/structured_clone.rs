@@ -20,6 +20,9 @@ enum Uncloneable {
     Promise,
     /// A class declared outside std (also behind an interface type).
     Class(TyId),
+    /// A value held as `any` (`unknown`, `object`, `Function`): what it holds is known only at
+    /// run time.
+    Dynamic(TyId),
 }
 
 impl FnCx<'_, '_> {
@@ -89,6 +92,10 @@ impl FnCx<'_, '_> {
                     format!("JS copies a class instance as a plain object: the copy is not `instanceof {cn}` and has none of its methods; write `.clone()` for a deep copy that stays a `{cn}`"),
                 )
             }
+            Uncloneable::Dynamic(d) => (
+                format!("a value of type `{}`", self.cx.display(d)),
+                "what it holds is known only at run time, and JS throws a `DataCloneError` for some values (a function, a promise) and copies a class instance as a plain object; give it a type that says what it holds".to_string(),
+            ),
         };
         let inside = if at == t {
             String::new()
@@ -112,6 +119,9 @@ impl FnCx<'_, '_> {
         let parts: Vec<TyId> = match self.cx.ty.kind(t).clone() {
             TyKind::FnPtr { .. } | TyKind::Closure(_) => return Some((Uncloneable::Function, t)),
             TyKind::Promise(..) => return Some((Uncloneable::Promise, t)),
+            TyKind::Dyn(..) if self.cx.dynamic(t).is_some() => {
+                return Some((Uncloneable::Dynamic(t), t))
+            }
             TyKind::Dyn(..) => return Some((Uncloneable::Class(t), t)),
             TyKind::Adt(d, args) => match &self.cx.info[d.0 as usize] {
                 DefInfo::Adt(a) if a.kind == AdtKind::Class => {

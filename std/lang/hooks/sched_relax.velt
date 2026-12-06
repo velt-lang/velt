@@ -275,7 +275,7 @@ export function retiredLook(e: usize): void {
       // It waits without a time: when no worker waits for Node's timers (this one was the
       // waiter until its wake, or a worker woken to take that on was asked to retire since),
       // one that sleeps wakes to (#3060).
-      ow.handOff(e);
+      ow.handOffAsleep(e);
     }
     const b = m.ld(e + t.E_IO);
     m.st32(e + t.E_DISPATCH, t.D_INPUT);
