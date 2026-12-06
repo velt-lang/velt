@@ -224,6 +224,10 @@ impl FnCx<'_, '_> {
 
     /// Expression in statement position (value discarded).
     pub fn expr_stmt(&mut self, e: &ast::Expr) -> hir::Expr {
+        // `a && f();`: `if (a) f();` (`expr::logical_stmt`).
+        if let Some(h) = self.logical_stmt(e) {
+            return h;
+        }
         let unit = Some(self.cx.ty.unit);
         match &e.kind {
             ast::ExprKind::Update { .. } | ast::ExprKind::Assign { op: Some(_), .. }
