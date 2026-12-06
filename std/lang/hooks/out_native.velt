@@ -17,6 +17,7 @@
 import * as buf from "./stdout_buffer";
 import * as shared from "./stdout_shared";
 import { export as cExport } from "velt/ffi";
+import { Ptr } from "velt/ffi/ptr";
 import { endIsExit, osWrite, registerAtExit, registerThreadEnd } from "#stdout-os";
 import { envAddress } from "velt/lang/cpu/check";
 import {
@@ -200,7 +201,10 @@ export function registerExitFlush(): void {
  * publishes it.
  */
 @cExport("std_stdout_flush_at_exit")
-function flushAtExit(arg: usize): void {
+function flushAtExit(argPtr: Ptr<u8> | null): void {
+  // A pointer as C passes it (`void *`: 32 bits on WebAssembly, whose indirect call checks the
+  // type), the address it holds as the buffer's.
+  const arg = Ptr.addressOf(argPtr);
   if (arg === 0) {
     buf.flushForExit();
     return;
