@@ -14,10 +14,7 @@
 import { byteSlice, UNCOUNTED } from "velt/lang/string/byte_slice";
 import { addressLoad, addressStore, rawAlloc, rawFree, strByteLen } from "velt/lang/intrinsics";
 import { pushU64 } from "velt/lang/number/integer";
-
-declare function velt_rt_strbuf_push_str(buf: string, s: string);
-
-declare function velt_rt_strbuf_finish(buf: string, out: string);
+import { strAppend, strbufFinish } from "velt/lang/hooks/str_core";
 
 /** How many objects are being printed (at most three, `SLOTS`). */
 const DEPTH = new ThreadLocal<u64>(0);
@@ -125,9 +122,9 @@ function pushCircular(buf: string, id: u64): void {
     store(p + 8, len + 1);
     n = len + 1;
   }
-  velt_rt_strbuf_push_str(buf, "[Circular *");
+  strAppend(buf, "[Circular *");
   pushU64(buf, n as u64);
-  velt_rt_strbuf_push_str(buf, "]");
+  strAppend(buf, "]");
 }
 
 /**
@@ -210,7 +207,7 @@ export function inspectRestore(s: u64): void {
 export function openObject(buf: string, cut: string, id: u64, depth: u32): bool {
   if (depth > 2) {
     if (!inspectCircular(buf, id)) {
-      velt_rt_strbuf_push_str(buf, cut);
+      strAppend(buf, cut);
     }
     return false;
   }
@@ -278,14 +275,13 @@ export function inspectLeave(buf: string): void {
   } else if (i == 2) {
     start = AT2.get();
   }
-  let text = "";
-  velt_rt_strbuf_finish(buf, text);
+  let text = strbufFinish(buf);
   const len = strByteLen(text) as u64;
   const head = byteSlice(text, 0, start, UNCOUNTED);
   const tail = byteSlice(text, start, len, UNCOUNTED);
-  velt_rt_strbuf_push_str(buf, head);
-  velt_rt_strbuf_push_str(buf, "<ref *");
+  strAppend(buf, head);
+  strAppend(buf, "<ref *");
   pushU64(buf, n as u64);
-  velt_rt_strbuf_push_str(buf, "> ");
-  velt_rt_strbuf_push_str(buf, tail);
+  strAppend(buf, "> ");
+  strAppend(buf, tail);
 }

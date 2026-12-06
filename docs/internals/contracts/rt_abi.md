@@ -1304,8 +1304,8 @@ Declared in std (Velt signatures; `u8[]`/`string` are passed as in rt_abi_async.
   (`std/lang/bytes/range_text.velt`, which the prelude calls by role, `bytes_range_text`, so it
   loads only where live code calls it): ASCII of up to 23 bytes as an inline string
   (`StrAsciiWords`), longer text checked in Velt (`std/encoding/utf8_run.velt`) with its UTF-16
-  length counted and copied into the runtime's builder (`velt_rt_strbuf_new`, written in place and
-  `velt_rt_strbuf_commit`, or `velt_rt_strbuf_push_u8s` with the length), which is the string.
+  length counted and copied into std's builder (`strbufNew`, written in place and `commitBuilder`,
+  or `pushU8s` with the length), which is the string.
   Writing a string's bytes and comparing them (`write`, `utf8Equals`) is Velt code that reads the
   string's bytes in place (intrinsics `StrByteAt`, `StrLoadU8x16`, `StrLoadPartialU8x16`).
   After `const n = strByteLen(s)` with a local `s`, in a function that is not async, a generator,

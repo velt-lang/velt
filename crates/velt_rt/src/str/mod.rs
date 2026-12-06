@@ -25,9 +25,6 @@
 mod abi;
 mod crumbs;
 mod heap;
-
-/// The largest capacity a string can have (below 2 GiB).
-pub(crate) const MAX_CAPACITY: usize = heap::MAX_CAP;
 mod invariants;
 mod join;
 mod order;
@@ -43,15 +40,6 @@ pub mod wtf8;
 
 pub use abi::*;
 
-/// Attach an empty breadcrumb table to the non-ASCII heap string `s`, as std's first translation
-/// does; for the runtime's tests.
-///
-/// # Safety
-/// `s` must be a valid non-ASCII heap string (not a slice) without a table.
-#[cfg(test)]
-pub(crate) unsafe fn attach_crumbs_for_test(s: &VeltStr) {
-    crumbs::attach_for_test(s.ptr(), 4);
-}
 pub use order::cmp_utf16;
 pub use wtf8::{Summary, Wtf8};
 

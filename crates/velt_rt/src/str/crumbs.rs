@@ -60,24 +60,3 @@ unsafe fn free_chain(mut t: *mut Table) {
         t = prev;
     }
 }
-
-/// Attach an empty table with room for `cap` entries to the non-ASCII heap buffer at `data`, as
-/// std's first translation does (std/lang/string/crumbs.velt); for the runtime's tests.
-///
-/// # Safety
-/// `data` must be a live buffer with a header and no table.
-#[cfg(test)]
-pub(super) unsafe fn attach_for_test(data: *mut u8, cap: usize) {
-    let l = Table::layout(cap);
-    let t = crate::mem::velt_rt_alloc(l.size() as u64, TABLE_ALIGN) as *mut Table;
-    assert!(!t.is_null());
-    t.write(Table {
-        len: AtomicU64::new(0),
-        cap: cap as u64,
-        prev: 0,
-    });
-    heap::crumbs(data).store(
-        heap::field_of(t as *mut u8),
-        std::sync::atomic::Ordering::Release,
-    );
-}

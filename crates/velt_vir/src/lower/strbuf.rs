@@ -476,27 +476,27 @@ impl FnLower<'_, '_> {
         Some(super::unit())
     }
 
-    /// A call of a builder extern that std code makes and lowering appends itself: a one-byte
-    /// append ([`Self::strbuf_push_byte_inline`]) or a literal one ([`Self::strbuf_push_literal`]).
-    /// `None`: not such a call.
-    pub(super) fn strbuf_extern(
+    /// A call of a builder hook that std code makes by name (`strPushByte`, `strAppend`) and
+    /// lowering appends itself: a one-byte append ([`Self::strbuf_push_byte_inline`]) or a literal
+    /// one ([`Self::strbuf_push_literal`]). `None`: not such a call.
+    pub(super) fn std_builder_call(
         &mut self,
-        symbol: &str,
+        name: &str,
         args: &[velt_sema::hir::Expr],
     ) -> Option<Operand> {
-        self.strbuf_push_byte_inline(symbol, args)
-            .or_else(|| self.strbuf_push_literal(symbol, args))
+        self.strbuf_push_byte_inline(name, args)
+            .or_else(|| self.strbuf_push_literal(name, args))
     }
 
-    /// `velt_rt_strbuf_push_str(buf, "text")` in std code (std/lang/hooks/inspect.velt): the
-    /// literal's bytes appended as lowering appends its own constant text, without making a
-    /// string of them first. `None`: not such a call.
+    /// `strAppend(buf, "text")` in std code (std/lang/hooks/inspect.velt): the literal's bytes
+    /// appended as lowering appends its own constant text, without making a string of them first.
+    /// `None`: not such a call.
     fn strbuf_push_literal(
         &mut self,
-        symbol: &str,
+        name: &str,
         args: &[velt_sema::hir::Expr],
     ) -> Option<Operand> {
-        if symbol != "velt_rt_strbuf_push_str" {
+        if name != velt_common::std_hook!(str_append) {
             return None;
         }
         let [buf, s] = args else {
@@ -518,18 +518,17 @@ impl FnLower<'_, '_> {
         Some(super::unit())
     }
 
-    /// `velt_rt_strbuf_push_byte(buf, b)` in std code with a constant ASCII byte (the JSON writer's
+    /// `strPushByte(buf, b)` in std code with a constant ASCII byte (the JSON writer's
     /// quotes, signs and points): the byte stored after the text of a plain heap builder with
     /// room, and its length raised by one byte and one unit, without a call
     /// ([`Self::push_ascii_inline`] says why the bytes after a builder's text are its own); any
-    /// other builder, and any other byte, calls `strPushByte`. std passes this extern
-    /// only builders. `None`: not such a call.
+    /// other builder, and any other byte, calls `strPushByte`. `None`: not such a call.
     fn strbuf_push_byte_inline(
         &mut self,
-        symbol: &str,
+        name: &str,
         args: &[velt_sema::hir::Expr],
     ) -> Option<Operand> {
-        if symbol != "velt_rt_strbuf_push_byte" || args.len() != 2 {
+        if name != velt_common::std_hook!(str_push_byte) || args.len() != 2 {
             return None;
         }
         use velt_sema::hir::PassMode;

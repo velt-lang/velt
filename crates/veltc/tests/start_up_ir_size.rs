@@ -41,7 +41,7 @@ mod test_dir;
 /// append.velt's `appendText` and `appendSlow`; on Linux and macOS the end of a panic's line
 /// (std/lang/hooks/panic.velt `panicLine`) pushes a string piece, which is `strAppend` and what
 /// it reaches (append.velt, about 7,200 lines, concat.velt and text_parts, about 1,700) where
-/// `velt_rt_strbuf_push_str` took one line. All of it is prebuilt in a real build.
+/// the runtime's push of a string took one line. All of it is prebuilt in a real build.
 const HELLO_BUDGET: usize = 21_500;
 
 #[test]

@@ -30,6 +30,7 @@ import {
   strWord2,
 } from "velt/lang/intrinsics";
 import type { Ptr } from "velt/ffi/ptr";
+import { pushText } from "velt/lang/string/builder_push";
 import { countUnits } from "velt/lang/string/unit_count";
 import {
   FIELD,
@@ -45,7 +46,6 @@ import {
   SLICE_MAX_CAP,
 } from "velt/lang/string/value_bits";
 
-declare function velt_rt_strbuf_push_bytes(buf: string, bytes: Ptr<u8>, len: u64);
 declare function velt_simd_u8x16_splat(x: u8): u8x16;
 declare function velt_simd_u8x16_eq(a: u8x16, b: u8x16): mask8x16;
 declare function velt_simd_u8x16_and(a: u8x16, b: u8x16): u8x16;
@@ -198,9 +198,8 @@ function copied(s: string, start: u64, n: u64, ascii: bool): string {
     return velt_rt_str_own(view);
   }
   let out = "";
-  // SAFETY: bytes `start..start + n` of `s`, which the caller borrows and nothing changes while
-  // the append below reads them into `out`, a new string.
-  const bytes = unsafe { ptrFromAddress<u8>(at) };
-  velt_rt_strbuf_push_bytes(out, bytes, n);
+  // Bytes `start..start + n` of `s`, which the caller borrows and nothing changes while the
+  // append below reads them into `out`, a new string.
+  pushText(out, at as u64, n);
   return out;
 }

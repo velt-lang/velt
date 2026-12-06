@@ -22,7 +22,7 @@ enum Extra {
     AssignField,
     /// `l = s2`: the loop assigns the whole local.
     AssignWhole,
-    /// `velt_rt_strbuf_push_byte(&l, 1)`: a runtime function that may change it gets it.
+    /// `velt_hook_str_push_byte(&l, 1)`: an extern that may change it gets it.
     PassToExtern,
     /// `strClone(&l, &t)`: the clone only reads it.
     CloneFrom,
@@ -150,7 +150,7 @@ fn from() -> Function {
 fn program(extra: Extra, form: Form) -> Program {
     let mut pb = ProgramBuilder::new();
     let push = pb.ext(
-        "velt_rt_strbuf_push_byte",
+        "velt_hook_str_push_byte",
         &[Ty::Ptr, Ty::U8],
         Ty::Unit,
         false,

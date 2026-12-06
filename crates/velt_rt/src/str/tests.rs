@@ -248,27 +248,6 @@ fn concat_joins_halves() {
 }
 
 #[test]
-fn strbuf_pushes_carry_units() {
-    use crate::strbuf::*;
-    let mut b = Owned(VeltStr::empty());
-    unsafe {
-        velt_rt_strbuf_new(0, &mut b.0);
-        velt_rt_strbuf_push_bytes(&mut b.0, "-42€ ".as_ptr(), 7);
-        strbuf_push_bool(&mut b.0, 1);
-        let s = VeltStr::from_static("😀".as_bytes());
-        velt_rt_strbuf_push_byte(&mut b.0, b'"');
-        velt_rt_strbuf_push_str(&mut b.0, &s);
-        velt_rt_strbuf_push_byte(&mut b.0, b'"');
-        velt_rt_strbuf_push_str(&mut b.0, &s);
-        let p: *mut VeltStr = &mut b.0;
-        velt_rt_strbuf_push_str(p, p);
-    }
-    let text = "-42€ true\"😀\"😀";
-    assert_eq!(bytes(&b.0), text.repeat(2).as_bytes());
-    assert_eq!(b.0.units(), 2 * text.encode_utf16().count());
-}
-
-#[test]
 fn inline_strings_flag_lone_surrogates() {
     let lone_flag = |s: &VeltStr| raw(s)[23] & INLINE_LONE != 0;
     let plain = Owned(VeltStr::from_bytes("é日".as_bytes()));

@@ -259,31 +259,7 @@ fn staticlib_links_and_runs() {
     let expected: String = (0..20000).map(|i| format!("{i}\n")).collect();
     assert_eq!(text(&out.stdout), expected);
     assert_eq!(out.status.code(), Some(7));
-
-    let exe = build("json", JSON).unwrap();
-    let out = run(&exe);
-    assert_eq!(text(&out.stdout), "{\"name\":\"ann\",\"age\":30}\n");
 }
-
-/// The string builder from C, building a JSON object's text as generated code does.
-const JSON: &str = r#"
-void velt_rt_strbuf_new(uint64_t, VeltStr*);
-void velt_rt_strbuf_push_str(VeltStr*, const VeltStr*);
-void velt_rt_strbuf_push_byte(VeltStr*, uint8_t);
-void velt_rt_strbuf_finish(VeltStr*, VeltStr*);
-int32_t velt_main(void) {
-    VeltStr b, s, name = LIT("\"ann\""), p1 = LIT("{\"name\":"), p2 = LIT(",\"age\":");
-    velt_rt_strbuf_new(0, &b);
-    velt_rt_strbuf_push_str(&b, &p1);
-    velt_rt_strbuf_push_str(&b, &name);
-    velt_rt_strbuf_push_str(&b, &p2);
-    velt_rt_strbuf_push_byte(&b, '3'); velt_rt_strbuf_push_byte(&b, '0');
-    velt_rt_strbuf_push_byte(&b, '}');
-    velt_rt_strbuf_finish(&b, &s);
-    out_str(1, &s); out_byte(1, '\n');
-    return 0;
-}
-"#;
 
 #[path = "../../../tests/common/command.rs"]
 mod command;

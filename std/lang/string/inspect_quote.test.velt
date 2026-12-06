@@ -1,0 +1,69 @@
+// velt/lang/string (internal): inspect_quote.velt's quoting against what Node prints
+// (`node -e 'console.log([s])'`, and `console.log({[k]: 1})` for keys).
+import { describe, expect, it } from "velt/test";
+import { finishBuilder, newBuilder } from "velt/lang/string/builder";
+import { pushInspectKey, pushInspectString } from "velt/lang/string/inspect_quote";
+
+function q(s: string): string {
+  let buf = newBuilder(0);
+  pushInspectString(buf, s);
+  return finishBuilder(buf);
+}
+
+function key(s: string): string {
+  let buf = newBuilder(0);
+  pushInspectKey(buf, s);
+  return finishBuilder(buf);
+}
+
+describe("pushInspectString", () => {
+  it("picks Node's quote", () => {
+    expect(q("plain")).toBe("'plain'");
+    expect(q("single'q")).toBe("\"single'q\"");
+    expect(q("both'\"q")).toBe("`both'\"q`");
+    expect(q("all'\"`")).toBe("'all\\'\"`'");
+    expect(q("both'\"${x}")).toBe("'both\\'\"${x}'");
+    expect(q("")).toBe("''");
+  });
+  it("escapes like Node", () => {
+    expect(q("tab\there")).toBe("'tab\\there'");
+    expect(q("back\\slash")).toBe("'back\\\\slash'");
+    expect(q("a\nb\r\b\f")).toBe("'a\\nb\\r\\b\\f'");
+    expect(q("\u0001\u000b\u007f\u0085")).toBe("'\\x01\\x0B\\x7F\\x85'");
+    expect(q("\u009f\u00a0")).toBe("'\\x9F\u00a0'");
+    expect(q("é😀 text é")).toBe("'é😀 text é'");
+  });
+  it("escapes lone surrogates, and not a pair", () => {
+    expect(q(String.fromCharCode(0xd83d))).toBe("'\\ud83d'");
+    expect(q("a" + String.fromCharCode(0xde00) + "b")).toBe("'a\\ude00b'");
+    expect(q(String.fromCharCode(0xd83d, 0xde00))).toBe("'😀'");
+    expect(q(String.fromCharCode(0xd83d) + "\u0001")).toBe("'\\ud83d\\x01'");
+  });
+  it("appends to what the builder holds", () => {
+    let buf = newBuilder(0);
+    pushInspectString(buf, "é");
+    pushInspectString(buf, "x".repeat(40));
+    expect(finishBuilder(buf)).toBe("'é''" + "x".repeat(40) + "'");
+  });
+});
+
+describe("pushInspectKey", () => {
+  it("leaves identifiers bare", () => {
+    expect(key("a")).toBe("a");
+    expect(key("_x1")).toBe("_x1");
+    expect(key("A_9")).toBe("A_9");
+    expect(key("_")).toBe("_");
+  });
+  it("quotes the rest", () => {
+    expect(key("$")).toBe("'$'");
+    expect(key("$a")).toBe("'$a'");
+    expect(key("a b")).toBe("'a b'");
+    expect(key("1")).toBe("'1'");
+    expect(key("1a")).toBe("'1a'");
+    expect(key("é")).toBe("'é'");
+    expect(key("")).toBe("''");
+    expect(key("it's")).toBe("\"it's\"");
+    expect(key("a\nb")).toBe("'a\\nb'");
+    expect(key(String.fromCharCode(0xd800))).toBe("'\\ud800'");
+  });
+});

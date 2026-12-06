@@ -14,6 +14,8 @@ import {
   strLoadPartialU8x16,
   strLoadU8x16,
 } from "velt/lang/intrinsics";
+import { pushU8s } from "velt/lang/string/builder_push";
+import { strbufFinish, strbufNew } from "velt/lang/hooks/str_core";
 
 declare function velt_simd_u8x16_splat(x: u8): u8x16;
 declare function velt_simd_u8x16_or(a: u8x16, b: u8x16): u8x16;
@@ -26,9 +28,6 @@ declare function velt_simd_u64x2_splat(x: u64): u64x2;
 declare function velt_simd_u64x2_as_u8x16(v: u64x2): u8x16;
 declare function velt_simd_mask8x16_or(a: mask8x16, b: mask8x16): mask8x16;
 declare function velt_simd_mask8x16_any(m: mask8x16): bool;
-declare function velt_rt_strbuf_new(cap: u64, out: string);
-declare function velt_rt_strbuf_push_u8s(buf: string, bytes: u8[], len: u64, units: u64);
-declare function velt_rt_strbuf_finish(buf: string, out: string);
 
 const AMP: u8 = 0x26;
 const LT: u8 = 0x3c;
@@ -129,11 +128,9 @@ function escapeFrom(s: string, first: usize, n: usize, hexApos: bool): string {
   // ASCII stays ASCII, which the builder needn't scan; otherwise the text may hold a lone surrogate.
   const units = strLen(s) == n ? (o as u64) : UNITS_UNKNOWN;
   const len = o as u64;
-  let out = "";
-  velt_rt_strbuf_new(len, out);
-  velt_rt_strbuf_push_u8s(out, buf, len, units);
-  let text = "";
-  velt_rt_strbuf_finish(out, text);
+  let out = strbufNew(len);
+  pushU8s(out, buf, len, units);
+  let text = strbufFinish(out);
   return text;
 }
 

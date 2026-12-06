@@ -32,11 +32,8 @@ import {
   memberIn,
   wordText,
 } from "velt/encoding/json/tape";
-
-declare function velt_rt_strbuf_finish(buf: string, out: string);
-declare function velt_rt_strbuf_new(cap: u64, out: string);
-
-declare function velt_rt_strbuf_push_u8s(out: string, bytes: u8[], len: u64, units: u64);
+import { pushU8s } from "velt/lang/string/builder_push";
+import { strbufFinish, strbufNew } from "velt/lang/hooks/str_core";
 
 /**
  * `Tape.write`'s byte buffer: it goes to the builder once a round of the walk starts past
@@ -191,7 +188,7 @@ function writeFrom(
     if (n > OUT_CAP) {
       const len = n as u64;
       const units = len - extra;
-      velt_rt_strbuf_push_u8s(out, buf, len, units);
+      pushU8s(out, buf, len, units);
       n = 0;
       extra = 0;
     }
@@ -206,7 +203,7 @@ function writeFrom(
       if (r == NO_ROOM_AT) {
         const len = n as u64;
         const units = len - extra;
-        velt_rt_strbuf_push_u8s(out, buf, len, units);
+        pushU8s(out, buf, len, units);
         n = 0;
         extra = 0;
         r = tapeTextAfterFlush(decoded, out, buf, src, srcLen, w, p);
@@ -256,7 +253,7 @@ function writeFrom(
         if (n > OUT_CAP) {
           const len = n as u64;
           const units = len - extra;
-          velt_rt_strbuf_push_u8s(out, buf, len, units);
+          pushU8s(out, buf, len, units);
           n = 0;
           extra = 0;
         }
@@ -273,7 +270,7 @@ function writeFrom(
         const len = n as u64;
         const units = len - extra;
         if (len > 0) {
-          velt_rt_strbuf_push_u8s(out, buf, len, units);
+          pushU8s(out, buf, len, units);
         }
         return;
       }
@@ -282,7 +279,7 @@ function writeFrom(
       if (n > OUT_CAP) {
         const len = n as u64;
         const units = len - extra;
-        velt_rt_strbuf_push_u8s(out, buf, len, units);
+        pushU8s(out, buf, len, units);
         n = 0;
         extra = 0;
       }
@@ -313,7 +310,7 @@ function writeFrom(
       if (r == NO_ROOM_AT) {
         const len = n as u64;
         const units = len - extra;
-        velt_rt_strbuf_push_u8s(out, buf, len, units);
+        pushU8s(out, buf, len, units);
         n = 0;
         extra = 0;
         r = tapeTextAfterFlush(decoded, out, buf, src, srcLen, kw, kp);
@@ -396,10 +393,8 @@ export function tapeTextAfterFlush(
 
 /** Value `v` as compact JSON text. */
 export function tapeStringify(t: shared<Tape>, v: u32): string {
-  let buf = "";
-  velt_rt_strbuf_new(0, buf);
+  let buf = strbufNew(0);
   writeTape(t, buf, v);
-  let out = "";
-  velt_rt_strbuf_finish(buf, out);
+  let out = strbufFinish(buf);
   return out;
 }

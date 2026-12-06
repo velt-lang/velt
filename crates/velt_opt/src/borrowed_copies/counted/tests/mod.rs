@@ -48,8 +48,6 @@ enum Between {
     OwnExtern,
     /// A math operation (`f64.fromBits`), a statement.
     MathOperation,
-    /// A byte array's bytes (`data` itself) appended to a string builder.
-    BytesRangeExtern,
     /// A pointer into the object (`&(*v).len`) read through.
     InteriorPointer,
     /// That pointer stored into the object holding the source.
@@ -67,7 +65,6 @@ struct Kit {
     alloc: ExternId,
     panic: ExternId,
     concat: ExternId,
-    range: ExternId,
     own: ExternId,
     quiet: FuncId,
     freeing: FuncId,
@@ -95,8 +92,6 @@ fn kit() -> Kit {
         false,
     );
     pb.ext("velt_rt_math_bits_f64", &[Ty::U64], Ty::F64, false);
-    let range_params = [Ty::Ptr, Ty::Ptr, Ty::U64, Ty::U64];
-    let range = pb.ext("velt_rt_strbuf_push_u8s", &range_params, Ty::Unit, false);
     let own = pb.ext("velt_rt_str_own", &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
     // quiet(a) = a.len
     let mut fb = FuncBuilder::internal("quiet", &[Ty::Ptr], Ty::U64);
@@ -135,7 +130,6 @@ fn kit() -> Kit {
         alloc,
         panic,
         concat,
-        range,
         own,
         quiet,
         freeing,
@@ -225,15 +219,6 @@ fn program(between: Between) -> (Program, FuncId) {
             let f = fb.local(Ty::F64);
             let op = velt_vir::vir::Intrinsic::Math(velt_vir::math::MathOp::BitsF64);
             fb.assign(b, f, Rvalue::Intrinsic(op, vec![int(7, Ty::U64)]));
-        }
-        Between::BytesRangeExtern => {
-            let args = vec![
-                copy_local(this),
-                copy_local(v),
-                int(1, Ty::U64),
-                int(1, Ty::U64),
-            ];
-            b = call(&mut fb, b, Callee::Extern(k.range), args)
         }
         Between::InteriorPointer | Between::InteriorPointerEscapes => {
             let (ip, y) = (fb.local(Ty::Ptr), fb.local(Ty::U64));
@@ -390,7 +375,6 @@ fn a_copy_only_read_borrows() {
         Between::StringExtern,
         Between::OwnExtern,
         Between::MathOperation,
-        Between::BytesRangeExtern,
         Between::InteriorPointer,
     ] {
         assert!(borrowed(b), "{b:?}");

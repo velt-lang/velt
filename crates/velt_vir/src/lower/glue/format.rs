@@ -25,7 +25,6 @@ use super::{Glue, SLOT_FORMAT};
 use crate::lower::hook_calls::{self as hooks, ty, Construct, HookTy};
 use crate::lower::hooks::Hook;
 use crate::lower::operand::proj;
-use crate::lower::rt::Rt;
 use crate::lower::{cint, unit, FnLower};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
@@ -196,7 +195,8 @@ impl FnLower<'_, '_> {
             }
             TyKind::Str => {
                 let a = self.addr(place.clone());
-                self.call_rt(Rt::StrbufPushInspectStr, vec![buf.clone(), a], None);
+                let (b, s) = (ty::Str::arg(buf.clone()), ty::Str::arg(a));
+                hooks::inspect_string(self, Construct::Format, b, s).emit(self);
             }
             TyKind::Symbol => {
                 self.push_symbol(buf, Operand::Copy(place.clone()));
