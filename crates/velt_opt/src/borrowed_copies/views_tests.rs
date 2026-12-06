@@ -104,7 +104,7 @@ fn kit() -> Kit {
     wb.assign(b0, w, Rvalue::Use(copy_place(first)));
     wb.ret(b0, copy_local(w));
     let word_of = pb.add(wb.finish());
-    let other = pb.ext("velt_rt_str_own", &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
+    let other = pb.ext("velt_test_other", &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
     Kit {
         pb,
         obj,

@@ -91,7 +91,7 @@ fn kit() -> Kit {
         Ty::Unit,
         false,
     );
-    let other = pb.ext("velt_rt_str_own", &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
+    let other = pb.ext("velt_test_other", &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
     let alloc = pb.ext("velt_rt_alloc", &[Ty::U64, Ty::U64], Ty::Ptr, false);
     let panic = pb.ext("velt_test_panic", &[Ty::Ptr], Ty::Unit, true);
     let concat = pb.ext(
