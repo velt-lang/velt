@@ -36,6 +36,7 @@ pub(super) use cycles_keys::CycleKey;
 pub(super) use kinds::ShareKind;
 pub(super) use seed::without_seed;
 pub use seed::CountedSeed;
+pub(super) use tuples::calls_back;
 
 /// The counted types of one lowering pass.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

@@ -9,13 +9,30 @@
 
 import { anyZeroSign, needsDrop } from "velt/lang/intrinsics";
 
+/**
+ * How many `TupleView`s are alive, on every thread. A value is a view only while it holds one,
+ * so with none alive no value is: a loop with view tests runs a copy without them while this is
+ * 0, and checks it again after each call that may run code (velt_vir `view_unswitch.rs`).
+ */
+const LIVE = new Atomic<i64>(0);
+
 /** The state of one tuple view: the original. */
 export class TupleView {
   target: any;
 
   constructor(target: any) {
     this.target = target;
+    LIVE.add(1);
   }
+
+  [Symbol.dispose]() {
+    LIVE.sub(1);
+  }
+}
+
+/** Is any tuple view alive (`LIVE`)? */
+export function tupleViewsLive(): bool {
+  return LIVE.load("relaxed") != 0;
 }
 
 /** A view of the array or tuple `target` holds (moved in). */

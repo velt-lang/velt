@@ -579,6 +579,8 @@ with_stdout_hooks! {
     tuple_view_keeps => lang_hooks_tuple_view, "tupleViewKeeps", sig(<A>(move A, &any) -> bool), lowered, constructs(TupleView);
     /// After a write of element `i` of a view: that element written to the original.
     tuple_view_set => lang_hooks_tuple_view, "tupleViewSet", sig((&TupleView, usize, move any) -> void), lowered, constructs(TupleView);
+    /// Is any tuple view alive? Before a loop's copy without view tests, and after its calls.
+    tuple_views_live => lang_hooks_tuple_view, "tupleViewsLive", sig(() -> bool), lowered, constructs(TupleView);
 
     // record.velt: `k in r` for a key known only at run time, and `===` on prototypes.
     /// `a === b` on prototypes (`velt_sema` `object_prototypes.rs`).

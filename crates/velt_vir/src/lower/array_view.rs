@@ -503,6 +503,9 @@ impl FnLower<'_, '_> {
     /// drops its mirror by `Glue::MirrorDrop` (`drop_field`), not by the view type's drop, so
     /// that drop (which calls this) is not recursive and is inlined as a plain array's is.
     pub(super) fn view_drop_body(&mut self, p: vir::Local, t: TyId) {
+        if self.cx.tuple_view(t) {
+            return self.tuple_view_drop_body(p, t);
+        }
         let e = self.elem_ty(t);
         let payload = self.cx.payload_ty(t);
         let arr = Place {
