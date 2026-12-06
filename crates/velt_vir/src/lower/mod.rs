@@ -194,6 +194,7 @@ mod share;
 mod simd;
 mod spread_object;
 mod spread_update;
+mod spread_word;
 mod srcloc;
 mod stabilize;
 mod static_atomic;
