@@ -412,7 +412,7 @@ fn a_leaf_counts_as_small_up_to_the_leaf_limit() {
     // Called twice outside any loop: a leaf (no calls but of what never returns) up to
     // `LEAF_COST` is inlined, a callee of the same size that calls a runtime function is not.
     let mut pb = ProgramBuilder::new();
-    let ext = pb.ext("velt_rt_str_join", &[Ty::I64], Ty::Unit, false);
+    let ext = pb.ext("velt_rt_str_own", &[Ty::I64], Ty::Unit, false);
     let leaf = pb.add(adder("leaf", LEAF_COST as usize - 2, Linkage::Internal));
     let mut calling = adder("calling", LEAF_COST as usize - 4, Linkage::Internal);
     let last = calling.blocks.len() - 1;
