@@ -1,10 +1,10 @@
 //! Accepts on one listener from an accept loop on each worker: the accept's system call runs
 //! without the listener's lock (std/net/fd_accept.velt `accept`), and a close during it leaves the
 //! descriptor to the last accept out; and an event of a closed socket is not delivered to the next
-//! socket in its slot (std/lang/hooks/sched_io.velt `deliverOne`). The white-box test drives the
-//! calls in flight and the stale event by hand; the churn test makes many short connections over
-//! four accept loops, every one served, and then closes the listener while the loops wait, which
-//! ends every loop.
+//! socket in its slot (std/lang/hooks/sched_io.velt `deliverOne`). The white-box test (Unix) drives
+//! the calls in flight and the stale event by hand; the churn test makes many short connections
+//! over four accept loops, every one served, and then closes the listener while the loops wait,
+//! which ends every loop.
 
 use std::path::Path;
 use std::process::Stdio;
@@ -17,6 +17,7 @@ mod runtime_support;
 mod std_unix;
 mod test_dir;
 
+#[cfg(unix)]
 #[test]
 fn fd_accept_white_box_tests_pass() {
     runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
@@ -38,7 +39,7 @@ fn runs(
 ) -> Vec<String> {
     let file = dir.join(format!("{name}.velt"));
     std::fs::write(&file, src).unwrap();
-    let exe = dir.join(name);
+    let exe = dir.join(format!("{name}{}", if cfg!(windows) { ".exe" } else { "" }));
     let o = command(env!("CARGO_BIN_EXE_velt"))
         .arg("build")
         .arg(&file)
@@ -86,10 +87,10 @@ fn runs(
 
 /// 4,096 short connections, 64 at a time, accepted by a loop on each of four workers: each is
 /// answered, none fails or is left waiting; then the listener closes while the loops wait for the
-/// next connection, and each loop ends with "closed". Sockets close on other threads than the one
-/// delivering their reactor's events: an event of a closed socket delivered to the next socket in
-/// its slot (std/lang/hooks/sched_io.velt `deliverOne` without the epoch in the tag) can tell a
-/// connecting socket it is connected, and its write fails (ENOTCONN).
+/// next connection, and each loop ends with "closed". On every OS (Windows: AFD's delivery). It
+/// covers the accept path; it rarely meets a stale event (an event of a closed socket delivered to
+/// the next socket in its slot) and passes without the epoch in the tag: the white-box test
+/// ("drops an event of a closed socket ...") is that one's regression test.
 #[test]
 fn many_short_connections_over_an_accept_loop_on_each_worker_are_all_served() {
     runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));

@@ -3,8 +3,8 @@
 // last accept out (`acceptOut`), so it can't become another socket's under the call; and an
 // accept that found nothing keeps the readiness when an event came during its call
 // (`foundNothing`), so no connection is left waiting unannounced. An event of a closed socket is
-// not the next socket's in its slot (sched_io.velt `deliverOne`). The calls in flight and the
-// events are made by hand here (one thread). Run from a copy of std by
+// not the next socket's in its slot, nor the freed slot's (sched_io.velt `deliverOne`). The calls
+// in flight and the events are made by hand here (one thread). Run from a copy of std by
 // crates/veltc/tests/std_scheduler_accept.rs (macOS and Linux).
 import { describe, expect, it } from "velt/test";
 import * as r from "#reactor";
@@ -94,6 +94,18 @@ describe("velt/net an accept outside its listener's lock", () => {
     io.deliverOne(io.tagOf(s2), io.HUP);
     expect(m.ld32(s2 + io.S_READY) & io.HUP).toBe(io.HUP);
     fa.closeListener(l2);
+  });
+
+  it("drops an event of a closed socket while its slot is free", async () => {
+    // A source taken from the free list without a registration (a child process's record) would
+    // get it otherwise: the epoch moved only when the slot was registered again.
+    const l = await listener();
+    const s = tb.lookup(l);
+    const tag = io.tagOf(s);
+    fa.closeListener(l);
+    expect(tb.lookup(l)).toBe(0);
+    io.deliverOne(tag, io.READ | io.HUP);
+    expect(m.ld32(s + io.S_READY)).toBe(0);
   });
 
   it("counts an accept out of a listener still open", async () => {
