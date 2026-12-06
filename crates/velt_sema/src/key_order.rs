@@ -171,6 +171,7 @@ pub fn key_orders(
     // result with a source whose objects carry their own order carries its own too.
     let mut results: Vec<DefId> = plans.keys().copied().collect();
     results.sort_unstable();
+    let mut settled = false;
     for _ in 0..=results.len() {
         let mut changed = false;
         for &r in &results {
@@ -199,7 +200,15 @@ pub fn key_orders(
             changed |= before != (out.orders.get(&r).cloned(), out.per_object(r));
         }
         if !changed {
+            settled = true;
             break;
+        }
+    }
+    // Orders still changing after a round per result (spreads whose results copy each other):
+    // each object carries its own, right whatever the order would have settled at.
+    if !settled {
+        for &r in &results {
+            settle(&mut out, r, Merge::Varies);
         }
     }
     out
@@ -500,5 +509,27 @@ mod tests {
         ];
         let ko = key_orders(&entries, |_| 2, |_| true);
         assert!(ko.per_object(DefId(2)));
+    }
+
+    #[test]
+    fn spread_results_that_copy_each_other_settle() {
+        // 1 is built from `{ ...b }` of 2 and 2 from `{ ...a }` of 1: with no other literal both
+        // keep the declaration order; with a literal of 1 writing `b, a` every object lists
+        // `b, a` (each type orders so, or carries its own order, which the literal and the
+        // copies set so); a literal of 2 writing `a, b` against it makes both each object's own.
+        let copy = |from: u32| plan(&[PLAN_SOURCE, from, NO_LOCAL, 0, 2, 0, 0, 1, 1]);
+        let cycle = vec![(DefId(1), copy(2)), (DefId(2), copy(1))];
+        let ko = key_orders(&cycle, |_| 2, |_| true);
+        assert_eq!((ko.of(DefId(1)), ko.of(DefId(2))), (None, None));
+        assert!(!ko.per_object(DefId(1)) && !ko.per_object(DefId(2)));
+        let mut entries = cycle.clone();
+        entries.push((DefId(1), vec![1, 0]));
+        let ko = key_orders(&entries, |_| 2, |_| true);
+        for d in [DefId(1), DefId(2)] {
+            assert!(ko.per_object(d) || ko.of(d) == Some(&[1, 0][..]));
+        }
+        entries.push((DefId(2), vec![0, 1]));
+        let ko = key_orders(&entries, |_| 2, |_| true);
+        assert!(ko.per_object(DefId(1)) && ko.per_object(DefId(2)));
     }
 }
