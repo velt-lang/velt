@@ -40,7 +40,7 @@ the std files that declare or call it.
 | Latch and shared promises | `velt_rt_latch_new`, `_free`, `_open`, `_wait`, `velt_rt_fut_id`, `velt_rt_fut_share` | velt_vir, velt_common; std: `lang/hooks/sched*.velt`, `lang/promise/block.velt`, `prelude/async_generator.velt`, `sync/output.velt` | G1 ([#4048](https://github.com/velt-lang/velt/issues/4048)), J ([#4059](https://github.com/velt-lang/velt/issues/4059), [#4060](https://github.com/velt-lang/velt/issues/4060)) |
 | Top-level await's mark, cell checks | `velt_rt_tla_at`, `velt_rt_cell_new`, `_use`, `_give`, `_copy`, `_free` | velt_vir (lowering's cell checks), velt_sema; std: `lang/hooks/sched_cells.velt`, `process.velt`, `sched_end.velt` | G2 ([#4067](https://github.com/velt-lang/velt/issues/4067)) |
 | Live views | `velt_rt_view_get`, `_put`, `_remove`, `velt_rt_array_view_get`, `_put`, `_remove`, `_cold` | velt_vir | D3 ([#4027](https://github.com/velt-lang/velt/issues/4027)) |
-| Panic and throw location | `velt_rt_exit`; on WebAssembly velt_rt_wasm's `velt_rt_set_throw_loc` and `velt_rt_throw_loc` | velt_codegen_cl (`velt_rt_exit`); std: `velt_rt_exit` in 15 files (`lang/hooks/unwind*.velt`, `sched_exit.velt`, `panic.velt`, …), the slot in `lang/hooks/thrown_at_wasm.velt` | I2 ([#4134](https://github.com/velt-lang/velt/issues/4134)) and I1 ([#4260](https://github.com/velt-lang/velt/pull/4260)) done; the WebAssembly slot goes with velt_rt_wasm's executor ([#3905](https://github.com/velt-lang/velt/issues/3905)) |
+| Panic and throw location | `velt_rt_exit`; on WebAssembly velt_rt_wasm's `velt_rt_set_throw_loc` and `velt_rt_throw_loc` | velt_codegen_cl (`velt_rt_exit`); std: `velt_rt_exit` in 15 files (`lang/hooks/unwind*.velt`, `sched_exit.velt`, `panic.velt`, …), the slot in `lang/hooks/thrown_at_wasm.velt` | I2 ([#4134](https://github.com/velt-lang/velt/issues/4134)) and I1 ([#4260](https://github.com/velt-lang/velt/pull/4260)) done; the WebAssembly slot goes with velt_rt_wasm's executor ([#3905](https://github.com/velt-lang/velt/issues/3905)); `velt_rt_exit` itself stays for M3 (below) |
 | Strings | `velt_rt_str_concat`, `_append`, `_join`, `_from_bool`, `_clone`, `_own`, `_drop`, `_cmp`, `velt_rt_str_byte_slice` | velt_vir, velt_opt, velt_codegen_llvm (inline fast paths of `concat`, `drop`, `cmp`, `byte_slice`); std: `prelude/array_join.velt`, `prelude/compare.velt`, `lang/string/case*.velt`, and `velt_rt_str_byte_slice` in 22 files | K: S3, S4, S5 ([string-core.md](string-core.md)) |
 | The builder | `velt_rt_strbuf_new`, `_adopt`, `_commit`, `_push_str`, `_push_bytes`, `_push_words`, `_push_u8s`, `_push_bool`, `_push_byte`, `_push_inspect_str`, `_push_inspect_key`, `_finish`, `_drop` | velt_vir, velt_opt, velt_sema (`_push_words`); std: 31 files that build text (JSON, case, regex, `StringBuilder`, inspect) | K: S2 with S4 |
 | Memory | `velt_rt_alloc`, `velt_rt_realloc`, `velt_rt_free` | velt_vir, velt_opt (`heap_calls` makes release builds call std's `lang/hooks/heap.velt`), velt_codegen_llvm (allocator attributes), velt_sema, veltc (`driver/heap_hooks.rs`) | L |
@@ -48,6 +48,12 @@ the std files that declare or call it.
 
 The stdout writer, G1 and J remove 11 of these together. G2, D3, I, K and L remove 44 more. That
 leaves `velt_rt_start` and `velt_rt_statics`, which are this note's.
+
+On `main` at `03fde750`, 35 are left: the output, the latch and shared promises, top-level await's
+mark and the cell checks have gone. `velt_rt_exit` is still exported, though I is done: it runs the
+string counters' report and the debug allocator's quarantine check before `exit`. Once those are
+std's (K S4, L), what is left is `exit(code)`, and M3 replaces it with std's `processExit(code)`
+next to `processMain`.
 
 Besides its exports, velt_rt holds what no other track names:
 
@@ -175,10 +181,14 @@ symbols the program calls through `dlsym`. Without `velt_rt_host`, that library 
 runtime:
 
 1. **Every prebuilt module goes into the library**, not only the 9 that keep no state of the
-   program's. A module's process statics and thread-locals are defined by the library, and the
-   JIT program imports their addresses through `dlsym`, as it imports functions. The dynamic
-   loader cannot see symbols defined in JIT memory, so the direction is the reverse of an
-   executable's, where the program's object defines them. Thread-locals in a library opened at run
+   program's. The dynamic loader cannot see symbols defined in JIT memory, so neither the program
+   nor `velt` can leave a process static to the JIT. On `main`, `velt` defines the process statics
+   the library shares (veltc `dev/process_statics.rs`, `velt_process_*`), the JIT session takes
+   them for the program's words, and the library imports them from `velt`; `dev/calls_out.rs`
+   does the same for the hooks std's objects call out to. That keeps one word per process static
+   across reloads, which load a new library, so M4 keeps it: the words of each module it moves
+   into the library join veltc's list. A module's thread-locals are defined by the library, and
+   the JIT program imports their addresses through `dlsym`, as it imports functions. Thread-locals in a library opened at run
    time use the general-dynamic model on all three OSes. The library of each cache key grows with
    the modules it holds; its size per key is reported next to #4279's.
 2. **The allocator.** The JIT program, the library and `velt` must use one mimalloc, so a block
@@ -272,8 +282,8 @@ debug and release; within 3 percent).
 | Step | Needs | Deletes | Rows |
 |---|---|---|---|
 | M1 the thread yield | nothing | `velt_rt_thread_yield` (both crates): std calls `sched_yield` (POSIX) or `SwitchToThread` (Windows) through `declare c`, and nothing on WebAssembly's one thread | the contended lock benchmarks that reach `std/sync/backoff.velt` (bench/concurrent_map, bench/atomics, with `VELT_THREADS` above 1: at 1 they spin), on Linux; on Windows wall clock, interleaved. `cargo test -p veltc --test c_headers` checks the new C declarations |
-| M2 statics without a table | K S4 (the epoch bump), the counters in std | `velt_rt_statics` (both crates), `statics.rs`; `Rt::Statics` becomes the `processStatics` hook call | the position-cache rows (`STR_EPOCH`'s readers) and the exit path under `VELT_RC_STATS`; the leak-counter goldens for correctness |
-| M3 entry in std | the stdout writer, I, L, M2 | `main`, `velt_rt_start`, `entry.rs` (with `run_main`), the panic hook; every executable gets the entry object; `velt dev` calls `processMain` compiled into the program | hello's run instructions (start and exit), executable size, build cost of hello and app10k (debug and release), and the start of `velt dev` |
+| M2 statics without a table | K S4 to its end: step 3b (velt_rt's builder grows adopted strings and bumps the epoch through the table's pointer), S3a (`own`, `join`, `from_bool`), and `str/stats.rs`'s `settle`, `freeze` and `report` in std (`finish` calls the release only under them) | `velt_rt_statics` (both crates), `statics.rs`; `Rt::Statics` becomes the `processStatics` hook call | the position-cache rows (`STR_EPOCH`'s readers) and the exit path under `VELT_RC_STATS`; the leak-counter goldens for correctness |
+| M3 entry in std | the stdout writer, I, L (B2: the quarantine check and `claim_faults` in std), M2 | `main`, `velt_rt_start`, `entry.rs` (with `run_main`), the panic hook, `velt_rt_exit` (std's `processExit`); every executable gets the entry object; `velt dev` calls `processMain` compiled into the program | hello's run instructions (start and exit), executable size, build cost of hello and app10k (debug and release), and the start of `velt dev` |
 | M4 the JIT on its library | M3, every prebuilt module's statics defined by the library | `velt_rt_host`, `abi_symbols.rs`, `build.rs`'s table; `velt` exports mimalloc | the start of `velt dev` cold and warm and one reload, for hello and app10k, on Linux and macOS, against compiling the modules in; the library's size per key |
 | M5 the crates | every track, M1 to M4, the wasm executor, F1, F2 | `velt_rt`, `velt_rt_shared`, `velt_text`, velt_link `shared.rs` and `runtime_profile.rs`, `velt_rt_wasm` (its boundary to std); the `velt_rt_` names left in std | the link time of debug builds of hello and app10k on three OSes (wall clock, best of N, interleaved), `velt`'s binary size and the toolchain's size on disk, against the shared runtime |
 
