@@ -67,11 +67,54 @@ describe("velt/lang/hooks the worker that waited for every worker's I/O", () => 
       q.pushIo(w, k);
     }
     expect(m.load(w + t.E_QUEUED)).toBe(0);
-    ld.helped(w);
+    // An executor with no other worker: nobody to wake.
+    const g = m.zeroed(t.E_SIZE);
+    ld.helped(w, g);
     expect(m.load(w + t.E_QUEUED)).toBe(3);
     for (const k of tasks) {
       m.release(k, TASK);
     }
     m.release(w, t.E_SIZE);
+    m.release(g, t.E_SIZE);
+  });
+
+  it("wakes a worker asleep on its word once its turn queued WAKE_HELPER tasks", () => {
+    // An executor of two workers: 0 waited in the outer reactor, 1 sleeps on its word.
+    const g = m.zeroed(t.E_SIZE);
+    const ws = m.zeroed(16);
+    const lead = m.zeroed(t.E_SIZE);
+    const sleeper = m.zeroed(t.E_SIZE);
+    m.st(sleeper + t.E_INDEX, 1);
+    m.st(ws, lead);
+    m.st(ws + 8, sleeper);
+    m.st(g + t.E_WORKERS, ws);
+    m.st(g + t.E_COUNT, 2);
+    m.st32(sleeper + t.E_PARK, 1);
+    m.st32(sleeper + t.E_SLEEP_KIND, ld.SLEEP_WORD);
+    const tasks: usize[] = [];
+    for (let i: usize = 0; i + 1 < ld.WAKE_HELPER; i++) {
+      const k = m.zeroed(TASK);
+      tasks.push(k);
+      q.pushIo(lead, k);
+    }
+    // One fewer: they run soon enough here, and the sleeper sleeps on.
+    ld.helped(lead, g);
+    expect(m.load32(sleeper + t.E_PARK)).toBe(1);
+    expect(m.load(sleeper + t.E_UNPARKS)).toBe(0);
+    // `WAKE_HELPER`: its word goes down and it is woken, to borrow half.
+    const k = m.zeroed(TASK);
+    tasks.push(k);
+    q.pushIo(lead, k);
+    ld.helped(lead, g);
+    expect(m.load32(sleeper + t.E_PARK)).toBe(0);
+    expect(m.load(sleeper + t.E_UNPARKS)).toBe(1);
+    expect(m.load(lead + t.E_QUEUED)).toBe(ld.WAKE_HELPER);
+    for (const k of tasks) {
+      m.release(k, TASK);
+    }
+    m.release(lead, t.E_SIZE);
+    m.release(sleeper, t.E_SIZE);
+    m.release(ws, 16);
+    m.release(g, t.E_SIZE);
   });
 });

@@ -134,6 +134,20 @@ fn a_sleeping_workers_connection_runs_on_the_worker_that_waits_for_all() {
     }
 }
 
+/// In a program whose tasks stay on their worker (a declared function given a property through
+/// `any`: sched_spread.velt `stay`), a connection's task homed on worker 0, not pinned, answers
+/// 2000 requests of a client on worker 1: the worker in the outer reactor never runs it, as no
+/// borrow or offer does (with the outer reactor's worker taking it regardless: off home in 5 runs
+/// of 5).
+#[test]
+fn a_program_whose_tasks_stay_runs_none_on_the_worker_that_waits_for_all() {
+    runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
+    let dir = test_dir::TestDir::new();
+    for out in runs(dir.path(), "stay", SRC_STAY, "4", &[], 3) {
+        assert_eq!(out, "served 2000, off home none\n");
+    }
+}
+
 /// A task pinned to worker 1 serves a connection: when another worker delivers worker 1's events,
 /// the task goes to worker 1's inbox and wakes it, and never runs elsewhere.
 #[test]
@@ -539,5 +553,60 @@ async function main() {
   await s;
   c.close();
   console.log(late === 0 ? "served during the long polls" : `late ${late} of 20`);
+}
+"#;
+
+/// A connection served by a task homed on worker 0 in a program whose tasks stay on their worker.
+const SRC_STAY: &str = r#"import { connect, listen, TcpStream } from "velt/net";
+import { currentWorker } from "velt/task";
+
+// Requests the served task answered off its home worker.
+const OFF_HOME = new Atomic<i64>(0);
+const SERVED = new Atomic<i64>(0);
+
+function decl() {}
+
+async function handle(conn: TcpStream, home: i64) {
+  const buf = new Uint8Array(16);
+  while (true) {
+    const n = await conn.readInto(buf);
+    if (n == null) {
+      break;
+    }
+    SERVED.add(1);
+    if (currentWorker() !== home) {
+      OFF_HOME.add(1);
+    }
+    await conn.writeBytes(buf.subarray(0, n));
+  }
+  conn.close();
+}
+
+async function client(port: number) {
+  const c = await connect(`127.0.0.1:${port}`);
+  const buf = new Uint8Array(16);
+  const one = new Uint8Array([7]);
+  for (let i = 0; i < 2000; i++) {
+    await c.writeBytes(one);
+    const n = await c.readInto(buf);
+    if (n !== 1) {
+      console.log("short read", n);
+    }
+  }
+  c.shutdown();
+  c.close();
+}
+
+async function main() {
+  // A declared function given a property through `any`: tasks stay on their worker.
+  const f: any = decl;
+  f.x = 1;
+  const l = await listen("127.0.0.1:0");
+  const c = spawn(client(l.port), { worker: 1 });
+  const conn = await l.accept();
+  // Spawned here: homed on worker 0.
+  await spawn(handle(conn, currentWorker()));
+  await c;
+  console.log(`served ${SERVED.load()}, off home ${OFF_HOME.load() > 0 ? "some" : "none"}`);
 }
 "#;

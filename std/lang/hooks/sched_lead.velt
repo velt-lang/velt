@@ -11,8 +11,12 @@
 // - The worker in the outer reactor delivers each reported reactor (`turn`) and rearms it. Of a
 //   worker asleep on its word, the tasks woken that may run elsewhere run here (`E_LEAD_FOR`,
 //   sched_wake.velt `schedule`): the sleeper is not woken for them. Pinned and anchored ones go to
-//   its inbox, which wakes it. With more input than it runs soon, it wakes a sleeper, which
-//   borrows half (sched_spread.velt `borrow`).
+//   its inbox, which wakes it. With `WAKE_HELPER` tasks queued after its turn, it wakes a sleeper,
+//   which borrows half (sched_spread.velt `borrow`). Not while tasks stay on their worker
+//   (`E_STAY`).
+// - Any parking worker may hold the role of the worker that waits for Node's timers
+//   (sched_order_wait.velt `wait`, before this park), one asleep on its word too: its word wait is
+//   timed to the order's time like a reactor wait.
 // - Nobody may be in the outer reactor while workers run (the one that was is running what it
 //   found): their own I/O ticks look at their reactors, the next to park takes the lock, and the
 //   stall monitor's tick looks at the outer reactor while it is free (`watch`), waking a sleeper
@@ -33,7 +37,7 @@ import * as wk from "./sched_wake";
 /** `E_SLEEP_KIND`s: in its own reactor, in the outer one, on its park word. */
 const SLEEP_OWN: u32 = 0;
 const SLEEP_OUTER: u32 = 1;
-const SLEEP_WORD: u32 = 2;
+export const SLEEP_WORD: u32 = 2;
 
 /** The outer reactor (0: none, each worker waits in its own). */
 const OUTER = new Atomic<u64>(0);
@@ -45,7 +49,7 @@ const LOCK = new Atomic<u32>(0);
  * more sleepers for less (4: CPU per request near tokio's at 4 workers); more lets the requests
  * wait behind each other (16: a p99 above axum's). Measured on `bench/http/techempower` (#4535).
  */
-const WAKE_HELPER: usize = 4 * sp.BORROW_MIN;
+export const WAKE_HELPER: usize = 4 * sp.BORROW_MIN;
 /** The longest a sleep on the park word lasts at once (microseconds; a timer may be further). */
 const WORD_MAX_US: i64 = 1000000000;
 
@@ -128,24 +132,24 @@ function lead(e: usize, ms: i64): void {
     }
   }
   if (n !== 0) {
-    helped(e);
+    helped(e, t.main());
   }
 }
 
 /**
- * After worker `e`'s turns: its queue's length published (`E_QUEUED`, which borrowers read: it
- * was 0 since `e` went idle, and is published again only every `HELP` polls), and one worker
- * asleep on its word woken to borrow when `e` took `WAKE_HELPER` tasks or more.
+ * After worker `e`'s turns (executor `g`): its queue's length published (`E_QUEUED`, which
+ * borrowers read: it was 0 since `e` went idle, and is published again only every `HELP` polls),
+ * and one worker asleep on its word woken to borrow when `e` took `WAKE_HELPER` tasks or more.
  */
 @noInline
-export function helped(e: usize): void {
+export function helped(e: usize, g: usize): void {
   const mode = m.load32Relaxed(e + t.E_MODE);
   q.lock(e, mode);
   const queued = q.len(e);
   q.unlock(e, mode);
   m.swap(e + t.E_QUEUED, queued);
   if (queued >= WAKE_HELPER) {
-    wakeSleeper(e);
+    wakeSleeper(e, g);
   }
 }
 
@@ -157,7 +161,8 @@ function turn(e: usize, w: usize, outer: usize): void {
   const b = m.ld(w + t.E_IO);
   const rb = m.ld(b + io.IO_REACTOR);
   m.spinLock(b + io.IO_RLOCK);
-  const lends = w !== e && m.load32(w + t.E_PARK) === 1;
+  // Not while tasks stay on their worker (sched_spread.velt `stay`): no task runs off its home.
+  const lends = w !== e && m.load32(w + t.E_PARK) === 1 && m.ld(t.main() + t.E_STAY) === 0;
   if (lends) {
     m.st(e + t.E_LEAD_FOR, w);
   }
@@ -171,13 +176,16 @@ function turn(e: usize, w: usize, outer: usize): void {
   }
 }
 
-/** Wakes one worker asleep on its park word (other than `e`), to borrow from the busy ones. */
-function wakeSleeper(e: usize): void {
-  const g = t.main();
+/**
+ * Wakes one worker of executor `g` asleep on its park word (other than `e`), to borrow from the
+ * busy ones.
+ */
+function wakeSleeper(e: usize, g: usize): void {
   const n = m.load(g + t.E_COUNT);
+  const ws = m.ld(g + t.E_WORKERS);
   const me = m.ld(e + t.E_INDEX);
   for (let j: usize = 1; j < n; j++) {
-    const w = t.worker((me + j) % n);
+    const w = m.ld(ws + 8 * ((me + j) % n));
     if (m.load32(w + t.E_PARK) === 1 && m.load32(w + t.E_SLEEP_KIND) === SLEEP_WORD) {
       unpark(w);
       return;
@@ -233,10 +241,10 @@ function watchOuter(): void {
 }
 
 /**
- * Wakes worker `w` if it sleeps (its park word is up), in a reactor or on its word; one that spins before its
- * park (`PARK_SPIN`, sched_spin.velt) only has its word taken down, which ends the spin with no
- * system call: it looks again at whatever this wake is for (a task on its inbox, the last task's
- * end, an exit), as a parked worker does.
+ * Wakes worker `w` if it sleeps (its park word is up), in a reactor or on its word; one that
+ * spins before its park (`PARK_SPIN`, sched_spin.velt) only has its word taken down, which ends
+ * the spin with no system call: it looks again at whatever this wake is for (a task on its inbox,
+ * the last task's end, an exit), as a parked worker does.
  */
 export function unpark(w: usize): void {
   const p = m.load32(w + t.E_PARK);

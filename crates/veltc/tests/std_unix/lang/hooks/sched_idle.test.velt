@@ -1,15 +1,12 @@
 // velt/lang/hooks (tests): what an idle worker of several does, on worker blocks built by hand
 // (#4521): the spin's budget grows only when a task came (sched_spin.velt `settle`, `woke`), a
 // worker going idle leaves worker 0 asleep while another worker is awake (sched_park.velt
-// `othersUp`), and a worker that runs tasks wakes another to wait for Node's timers only once
-// their time is near (sched_order_wait.velt `near`). Run from a copy of std by
+// `othersUp`). Run from a copy of std by
 // crates/veltc/tests/std_scheduler_idle.rs (macOS and Linux: the scheduler's modules don't link on
 // Windows).
 import { describe, expect, it } from "velt/test";
 import * as io from "./sched_io";
 import * as m from "./sched_mem";
-import * as l from "./sched_order_list";
-import * as ow from "./sched_order_wait";
 import * as pk from "./sched_park";
 import * as sl from "./sched_sleep";
 import * as sn from "./sched_spin";
@@ -169,31 +166,5 @@ describe("velt/lang/hooks the last worker to go idle", () => {
     m.st(m.ld(g + t.E_IO) + io.IO_WAITING, 0);
     expect(pk.tellsMain(nth(g, 1), g)).toBe(true);
     freeWorkers(g, 4);
-  });
-});
-
-/** An order block (sched_order_list.velt) big enough for the words `near` reads. */
-function orderBlock(): usize {
-  return m.zeroed((l.O_WAKE_AT > l.O_WAITER ? l.O_WAKE_AT : l.O_WAITER) + 8);
-}
-
-describe("velt/lang/hooks a waiter for Node's timers", () => {
-  it("is wanted at once only when their time is near and no worker waits for it", () => {
-    const b = orderBlock();
-    const now = sl.clock() as u64;
-    // No time to wait for.
-    expect(ow.near(b, now)).toBe(false);
-    // 50 ms off: an awake worker's I/O ticks look at it, the next park claims the role.
-    m.st(b + l.O_WAKE_AT, (now + 50000000) as usize);
-    expect(ow.near(b, now)).toBe(false);
-    // Due within a millisecond, or past: a sleeping worker wakes to wait for it.
-    m.st(b + l.O_WAKE_AT, (now + 1000000) as usize);
-    expect(ow.near(b, now)).toBe(true);
-    m.st(b + l.O_WAKE_AT, (now - 1000) as usize);
-    expect(ow.near(b, now)).toBe(true);
-    // A worker waits for it already.
-    m.st(b + l.O_WAITER, b);
-    expect(ow.near(b, now)).toBe(false);
-    m.release(b, (l.O_WAKE_AT > l.O_WAITER ? l.O_WAKE_AT : l.O_WAITER) + 8);
   });
 });
