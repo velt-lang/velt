@@ -1091,6 +1091,11 @@ the view's view object (the `ArrayView`, untagged) and removes the entry if it i
 view: if the entry's box header holds `object | 1`. So the view's own box is never an argument,
 and the backend need not assume that a call may change a box of a view type.
 
+Tuple views (velt_vir `lower/tuple_view.rs`, hir_encodings.md "Tuple views") use the same
+table, with the view's box as `view` and the tuple view type's number as `ty`. The box's first
+word is the tagged `TupleView` object (`object | 1`), as an array view's header is, so
+`velt_rt_array_view_remove` tells the entries apart the same way.
+
 A view's header is told apart by bit 0 of its data pointer **and** a length and capacity of 0
 (`len | cap == 0`): an array with elements, or one with a capacity, is never a view, whatever
 its data pointer. So an empty array the runtime hands to generated code never has an odd data

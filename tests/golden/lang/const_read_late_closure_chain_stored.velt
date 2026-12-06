@@ -1,6 +1,6 @@
 // A chain of forward closures, one called in a `try` before the `const`s are set, stored in an
-// array of a function type without `throws`: it compiles (#4408), and the read before the
-// `const`s stops the program, as before.
+// array of a function type without `throws`: it compiles (#4408), the array's type takes the
+// `ReferenceError` of the read before the `const`s, and the `catch` takes it, as in Node (#4487).
 function main(): void {
   const c0 = (x: number): number => c1(x) + x + k0;
   const c1 = (x: number): number => c2(x) + x + k1;

@@ -79,8 +79,8 @@ impl FnLower<'_, '_> {
     }
 
     /// The call that marks the way into a versioned loop's original as rare (view_unswitch.rs).
-    pub(in crate::lower) fn view_cold(&mut self) {
-        _ = hooks::view_cold(self, Construct::View).emit(self);
+    pub(in crate::lower) fn view_cold(&mut self, c: Construct) {
+        _ = hooks::view_cold(self, c).emit(self);
     }
 
     /// The function [`FnLower::view_cold`] calls, asked for now so that it has the id it would

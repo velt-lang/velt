@@ -9,14 +9,16 @@
 //! That is the same function, because nothing a version does reaches another function:
 //! - Versioning reads the counted types (complete and the same then) and the function's own
 //!   blocks and locals, and adds blocks and locals of its own.
-//! - The one thing it adds to the program is the function std's `viewCold` (view_table.rs):
-//!   `finish` asks for it when the loops it chose will call it, so it gets the id it would have.
+//! - What it adds to the program is the function std's `viewCold` (view_table.rs), and for
+//!   tuple views the instance of `tupleViewsLive`: `finish` asks for them when the loops it chose
+//!   will call them, so they get the ids they would have.
 //! - The function's sections (epoch_sections.rs) are placed after versioning, as in `finish`;
 //!   the `pin` and `unpin` functions they call were asked for there, so they have their ids.
 //! - Other functions read a finished function only for its calls: the tuple-copy analysis
 //!   (boxing/tuples.rs `callee_writes`) follows the call graph of the functions built so far.
-//!   A version adds calls of nothing but `viewCold`, which calls nothing,
-//!   and keeps every call the loop had, so the analysis sees the same callees either way.
+//!   A version adds calls of nothing but `viewCold`, which calls nothing, and `tupleViewsLive`
+//!   (in the stand-in too), and keeps every call the loop had, so the analysis sees the same
+//!   callees either way.
 //!   Meanwhile the function stands in the program as just those calls (each block that ends in
 //!   one, and the calls its sections will make): its state is kept once, not also as a body.
 //! - Poll functions are always versioned in `finish`: their state layout (async_fn/spill) is
@@ -63,11 +65,15 @@ impl FnLower<'_, '_> {
         if versions.is_empty() {
             return None;
         }
-        // A loop versioned for a box calls `viewCold` (view_unswitch.rs `version`): asked for
-        // here, it has the id it would have had.
-        if versions.iter().any(|v| !v.boxes.is_empty()) {
+        // A loop versioned for a box or a tuple view calls `viewCold` (view_unswitch.rs
+        // `version`): asked for here, it has the id it would have had.
+        let tuples = versions.iter().any(|v| !v.tests.tuples.is_empty());
+        if tuples || versions.iter().any(|v| !v.boxes.is_empty()) {
             self.declare_view_cold();
         }
+        // A loop versioned for tuple views calls `tupleViewsLive` before it and after its calls
+        // that may run code: asked for here, as the version would, and among the calls below.
+        let live = tuples.then(|| self.tuple_views_live_fn());
         // The calls the function makes: those of its live blocks, and those its sections will
         // make (epoch_sections.rs, which asks for `unpin` and then `pin` whatever it places).
         let calls = |t: &Option<vir::Terminator>| matches!(t, Some(vir::Terminator::Call { .. }));
@@ -80,6 +86,18 @@ impl FnLower<'_, '_> {
                     .unwrap_or_else(|| ice("a call without its terminator")),
             })
             .collect();
+        if let Some(f) = live {
+            stands.push(BasicBlock {
+                stmts: vec![],
+                term: vir::Terminator::Call {
+                    callee: vir::Callee::Func(f),
+                    args: vec![],
+                    dest: None,
+                    next: BlockId(0),
+                    unwind: None,
+                },
+            });
+        }
         if self.ref_loads && !self.epoch_exempt {
             let returns = (self.blocks.iter().zip(&self.live))
                 .any(|((_, t), &live)| live && matches!(t, Some(vir::Terminator::Return(_))));

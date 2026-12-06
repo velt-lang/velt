@@ -482,6 +482,12 @@ impl FnLower<'_, '_> {
         if self.cx.mentions_ph(ty) {
             return self.shape_any_to(a, ty);
         }
+        // A tuple converted to a tuple type through `any` (sema's `dynamic_tuple_view`): its
+        // type is boxed, so the `any` holds the tuple itself, which the view writes back to.
+        if let (TyKind::Tuple(_), hir::ExprKind::ToDyn { expr, .. }) = (self.cx.kind(ty), &a.kind) {
+            let src = self.sub(expr.ty);
+            self.cx.note_tuple_view_source(src);
+        }
         if let Some(v) = self.unboxed_own(a, ty) {
             return v;
         }

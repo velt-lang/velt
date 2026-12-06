@@ -1,0 +1,28 @@
+// A tuple view made while a loop over tuples of its type runs (#3055): the loop runs a copy
+// without the view tests while no tuple view is alive, and after a call that may run code it
+// goes on in the loop with them if one is now. The view made by the call is read through
+// (the original's element written after it), as in Node, where it is the one array.
+function viewOf(x: any): [number, string] {
+  return x as [number, string];
+}
+
+function main(): void {
+  const orig: any[] = [1, "a"];
+  const items: [number, string][] = [[0, "x"], [0, "y"], [0, "z"]];
+  let out = "";
+  for (let i = 0; i < items.length; i++) {
+    if (i == 1) {
+      items[2] = viewOf(orig);
+      orig[0] = 42;
+    }
+    out += `${items[i][0]}${items[i][1]} `;
+  }
+  console.log(out);
+  // Every view gone again: the next loop runs without the tests, and still reads right.
+  items[2] = [7, "w"];
+  let sum = 0;
+  for (let i = 0; i < items.length; i++) {
+    sum += items[i][0];
+  }
+  console.log(sum);
+}

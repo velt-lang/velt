@@ -80,7 +80,7 @@ impl Cx<'_> {
     /// The number std's table of array views keys the view type `t` by: one per type, in
     /// the order lowering meets them, so that the VIR does not depend on how sema numbers types
     /// (std modules loaded up front or during the check: lazy-std.md "Loading on demand").
-    fn view_key(&mut self, t: TyId) -> Operand {
+    pub(super) fn view_key(&mut self, t: TyId) -> Operand {
         cint(
             self.number_of(super::program::Numbered::Type, t.0) as i128,
             Ty::U64,
@@ -395,7 +395,8 @@ impl FnLower<'_, '_> {
     /// About to write into the counted object of type `ty` whose pointer `p` holds, as part of
     /// an assignment target (rc.rs `write_barrier`, the lock set; a view's write-back).
     pub(super) fn target_barrier(&mut self, p: &Place, ty: TyId) {
-        if self.cx.array_view(ty) && !self.read_target && !self.dead() {
+        let view = self.cx.array_view(ty) || self.cx.tuple_view(ty);
+        if view && !self.read_target && !self.dead() {
             let bx = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(p.clone())));
             if let Some(w) = &mut self.view_writes {
                 w.push((bx, ty, None));
@@ -408,7 +409,7 @@ impl FnLower<'_, '_> {
 
     /// `f` (an assignment), with the views its target goes through written back after it.
     pub(super) fn with_view_writes(&mut self, f: impl FnOnce(&mut Self) -> Operand) -> Operand {
-        if self.cx.boxing.array_views.is_empty() {
+        if self.cx.boxing.array_views.is_empty() && self.cx.boxing.tuple_views.is_empty() {
             return f(self);
         }
         let outer = self.view_writes.replace(vec![]);
@@ -419,7 +420,10 @@ impl FnLower<'_, '_> {
                 Some(i) => ViewFlush::Slots(vec![i]),
                 None => ViewFlush::All,
             };
-            self.view_flush(bx, t, what);
+            match self.cx.tuple_view(t) {
+                true => self.tuple_view_flush(bx, t, &what),
+                false => self.view_flush(bx, t, what),
+            }
         }
         r
     }
@@ -494,6 +498,9 @@ impl FnLower<'_, '_> {
     /// drops its mirror by `Glue::MirrorDrop` (`drop_field`), not by the view type's drop, so
     /// that drop (which calls this) is not recursive and is inlined as a plain array's is.
     pub(super) fn view_drop_body(&mut self, p: vir::Local, t: TyId) {
+        if self.cx.tuple_view(t) {
+            return self.tuple_view_drop_body(p, t);
+        }
         let e = self.elem_ty(t);
         let payload = self.cx.payload_ty(t);
         let arr = Place {

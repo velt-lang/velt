@@ -1,0 +1,7 @@
+// A write of a tuple element through `any` in a program with no tuple view: the `any` holds a
+// copy of the tuple, so the write stops with a TypeError rather than miss the tuple (#3055).
+const t: [number, string] = [1, "s"];
+const a: any = t;
+console.log("before");
+a[0] = 5;
+console.log(t[0]);

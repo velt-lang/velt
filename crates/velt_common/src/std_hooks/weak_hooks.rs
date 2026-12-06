@@ -114,7 +114,7 @@ macro_rules! with_weak_hooks {
             /// Called on the way into a loop's original when a view is found
             /// (`view_unswitch.rs`): cold, so the plain array's copy is the hot loop.
             view_cold => lang_hooks_views, "viewCold", sig(() -> void), lowered,
-                constructs(View), replaces("velt_rt_array_view_cold");
+                constructs(View, TupleView), replaces("velt_rt_array_view_cold");
         }
     };
 }

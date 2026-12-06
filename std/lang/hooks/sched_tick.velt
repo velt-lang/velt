@@ -16,6 +16,7 @@ import * as mv from "./sched_sleep_move";
 import * as sf from "./sched_spawn_first";
 import * as sp from "./sched_spread";
 import * as t from "./sched_task";
+import * as yr from "./sched_yield_round";
 
 /** Task polls between two looks at the reactor of a busy worker (the runtime's). */
 const IO_INTERVAL: usize = 61;
@@ -23,15 +24,25 @@ const IO_INTERVAL: usize = 61;
 const FANOUT_IO_INTERVAL: usize = 4;
 const BACKLOG: usize = 256;
 
-/** The I/O tick reached 0: the polls until the next (`interval`), then the I/O. */
+/**
+ * The I/O tick reached 0: the polls until the next (`interval`), then the I/O; whether it ran (a
+ * round of yields whose look finds nothing to fire leaves it out).
+ */
 @noInline
-export function ioDue(e: usize, mode: u32): void {
+export function ioDue(e: usize, mode: u32): bool {
+  if (yr.marked(e) && pk.roundIdle(e)) {
+    // The round's look finds nothing to fire (sched_park.velt `roundIdle`).
+    return false;
+  }
   if (mode === 0) {
     // With the I/O tick, a lazy worker 0's progress (sched_monitor.velt `lazyDuties`).
     m.st(e + t.E_LOOKS, m.ld(e + t.E_LOOKS) + 1);
   }
   m.st(e + t.E_TICK, interval(e, mode));
+  // The timers due are looked at now: the next yield starts the next round.
+  yr.looked(e);
   ioTick(e, m.ld(e + t.E_IO));
+  return true;
 }
 
 /**
