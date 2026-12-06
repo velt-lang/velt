@@ -1890,7 +1890,7 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   `[PROXY_SET]` and check the value as the field's type. A tagged value whose `Proxy` is a view
   converts to `any` as the `any` it holds (`[PROXY_TARGET]()`, the view released), so the view
   is the object to every dynamic operation. The conversion gives the object's live view when it
-  has one (the runtime's table of views, rt_abi.md "Views", which `[PROXY_VIEW]`'s result
+  has one (std's table of views, rt_abi.md "Views", which `[PROXY_VIEW]`'s result
   enters and a view's drop leaves), so an object has at most one view at a time, and `===` and
   key hashes on a proxiable type compare the pointer, as on any object type. A weak key of such
   a type goes the way of an `object` key, by the `any` the value converts to (velt_vir
@@ -1929,7 +1929,7 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   `Index` target and a swap (`arrayViewFlushAt`), the new tail or length for `push` / `pop` /
   `truncate` (`arrayViewFlushFrom`), else all of it (`arrayViewFlush`). A call of
   `std/lang/sort/stable::stableSort` on a view sorts a copy of the mirror instead (`arrayViewSort`);
-  `ArrayMove` / `ArraySetLen` / `ArrayCopyBytes` on a view stop with a `TypeError`. The runtime's
+  `ArrayMove` / `ArraySetLen` / `ArrayCopyBytes` on a view stop with a `TypeError`. std's
   table of array views (rt_abi.md "Views") keeps one live view per (original, view type), so two
   conversions give one box. A view converts to `any` as its `target`, drops by leaving the table and
   releasing the view object, and deep-copies or transfers as a plain array of the mirror (a transfer
@@ -1952,7 +1952,7 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   `RecordViewGet` a zero value (behind that `false`) and the others no code at all. The glue that
   reads field 0 directly (formatting, `AnyReflect`, deep copy) syncs a view first, and a deep copy
   or a view sent to another task is a plain record (field 4 zero).
-  Identity: the runtime's object view table (rt_abi.md "Views"), keyed by the source object's
+  Identity: std's table of object views (rt_abi.md "Views"), keyed by the source object's
   address with bit 0 set; the view's drop removes its entry and releases the source.
 - Tuple views (#3055, velt_vir `lower/tuple_view.rs`, std/lang/hooks/tuple_view.velt;
   additive): the tuple types that `AnyTo` targets in the program's own code, and the tuple types

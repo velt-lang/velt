@@ -56,6 +56,8 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     // `console.log`'s line breaking (#3508), where a value that isn't scalar is printed.
     "std/lang/hooks/inspect_layout",
     "std/lang/hooks/inspect_layout_text",
+    // A string quoted inside a container, by role from inspect.velt (prebuilt).
+    "std/lang/hooks/inspect_quote",
     "std/lang/hooks/pow",
     "std/lang/hooks/pow_int",
     "std/lang/hooks/prebuilt_probe",
@@ -96,6 +98,9 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     // The transfer map (#3584), demanded by a construct that can start a transfer
     // (`Construct::Transfer`).
     "std/lang/hooks/transfer",
+    // The table of live views (#2196), demanded by a construct that may make a view
+    // (`Construct::View`).
+    "std/lang/hooks/views",
     // The count of held `Mutex`es (#3467), demanded by a `with` in a `velt dev` build
     // (`Construct::MutexHeld`); the executor's module lock imports it too.
     "std/lang/hooks/mutex_held",

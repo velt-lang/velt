@@ -1051,31 +1051,29 @@ in velt_web.mjs).
 
 ## Views
 
-```c
-uint8_t *velt_rt_view_get(const uint8_t *obj);
-void velt_rt_view_put(const uint8_t *obj, const uint8_t *view);
-void velt_rt_view_remove(const uint8_t *obj, const uint8_t *view);
-uint8_t *velt_rt_array_view_get(const uint8_t *arr, uint64_t ty);
-void velt_rt_array_view_put(const uint8_t *arr, uint64_t ty, const uint8_t *view);
-void velt_rt_array_view_remove(const uint8_t *arr, uint64_t ty, const uint8_t *object);
-void velt_rt_array_view_cold(void);
-```
+The live view of each object and array lives in std (std/lang/hooks/views.velt, #2196), which
+lowering calls through the hooks `viewGet`, `viewPut`, `viewRemove`, `arrayViewGet`,
+`arrayViewPut`, `arrayViewRemove` and `viewCold` (velt_common `std_hooks`, `Construct::View`:
+sema demands them where live code has the `Proxy` class, the record conversion hooks, or a
+conversion of an `any` in the program's own code; velt_vir `lower/view_table.rs`). A program that
+can make no view loads none of it; a conversion that makes one where they were not demanded is
+an internal compiler error.
 
-The live view of each object (velt_vir `lower/any_view.rs`): the `Proxy` that an `any` holding
-an object of another type becomes when it is converted to an object type, so that converting an
-object again while its view lives gives that view. `obj` is the data pointer of the `any`,
-`view` the untagged `Proxy` object. The table counts neither: the view holds the object, and the
-view's drop glue (before its fields drop) calls `velt_rt_view_remove`, so an entry lives exactly
-as long as its view and its address is not reused meanwhile.
+The object table (velt_vir `lower/any_view.rs`): the `Proxy` that an `any` holding an object of
+another type becomes when it is converted to an object type, so that converting an object again
+while its view lives gives that view. The key is the data pointer of the `any`, the value the
+untagged `Proxy` object. The table counts neither: the view holds the object, and the view's
+drop glue (before its fields drop) calls `viewRemove`, so an entry lives exactly as long as its
+view and its address is not reused meanwhile.
 
-`velt_rt_view_get(obj)` answers the view, not counted (the caller retains it), or null;
-`velt_rt_view_put(obj, view)` records a view just made, copied or transferred, unless `obj`
-has one already; `velt_rt_view_remove(obj, view)` forgets the entry if it is `view`'s. A view's
-transfer glue removes its entry before its `#target` may be replaced by a copy for another
-thread and puts it under the new `#target` afterwards; its clone glue puts the copy under the
-copied target. One table for the process, behind a lock (a task moves between
-worker threads at an `await`). Both runtimes provide them (`velt_rt/src/view.rs`, compiled into
-velt_rt_wasm too). Programs without views never call them.
+`viewGet(obj)` answers the view, not counted (the caller retains it), or 0; `viewPut(obj, view)`
+records a view just made, copied or transferred, unless `obj` has one already;
+`viewRemove(obj, view)` forgets the entry if it is `view`'s. A view's transfer glue removes its
+entry before its `#target` may be replaced by a copy for another thread and puts it under the new
+`#target` afterwards; its clone glue puts the copy under the copied target. One table for the
+process, behind a lock (a task moves between worker threads at an `await`): two address maps
+(std/lang/hooks/fn_props_map.velt) in static atomics' words, whose blocks are freed as they
+empty.
 
 Record views (velt_vir `lower/record_view.rs`) use the same object table: the live
 `Record<string, any>` view of the object an `any` held, keyed by that object's address with bit 0
@@ -1083,20 +1081,20 @@ set (`obj | 1`), which no `Proxy` entry (keyed by an object's address, always ev
 `view` is the record object, and its drop glue (`[Symbol.dispose]` time, before its fields drop)
 removes the entry before it releases the source.
 
-The `velt_rt_array_view_*` functions keep a second table the same way for array views (velt_vir
+The `arrayView*` hooks keep a second table the same way for array views (velt_vir
 `lower/array_view.rs`, hir_encodings.md "Array views"): from (`arr`, the data pointer of the
 `any` holding the original array; `ty`, a number the compiler gives the view type, unique
-within the program) to `view`, the view's box. A conversion asks it first and records the view
-it makes; the view's drop glue removes the entry, and so does a transfer that turns the view
-into a plain array in place. `velt_rt_array_view_remove` takes the view's view object (the
-`ArrayView`, untagged) and removes the entry if it is that object's view: if the entry's box
-header holds `object | 1`. So the view's own box never reaches the runtime, and the backend
-need not assume that a call may change a box of a view type.
+within the program) to `view`, the view's box: per array, a map of its views by `ty + 1`. A
+conversion asks it first and records the view it makes; the view's drop glue removes the entry,
+and so does a transfer that turns the view into a plain array in place. `arrayViewRemove` takes
+the view's view object (the `ArrayView`, untagged) and removes the entry if it is that object's
+view: if the entry's box header holds `object | 1`. So the view's own box is never an argument,
+and the backend need not assume that a call may change a box of a view type.
 
 Tuple views (velt_vir `lower/tuple_view.rs`, hir_encodings.md "Tuple views") use the same
 table, with the view's box as `view` and the tuple view type's number as `ty`. The box's first
 word is the tagged `TupleView` object (`object | 1`), as an array view's header is, so
-`velt_rt_array_view_remove` tells the entries apart the same way.
+`arrayViewRemove` tells the entries apart the same way.
 
 A view's header is told apart by bit 0 of its data pointer **and** a length and capacity of 0
 (`len | cap == 0`): an array with elements, or one with a capacity, is never a view, whatever
@@ -1104,10 +1102,12 @@ its data pointer. So an empty array the runtime hands to generated code never ha
 pointer: it has an even dangling pointer (`velt_rt::bytes::empty_data`, not Rust's
 `NonNull::dangling()`, which is 1 for bytes).
 
-`velt_rt_array_view_cold()` does nothing. The test before a loop versioned for a box
+`viewCold()` does nothing a program sees. The test before a loop versioned for a box
 (`lower/view_unswitch.rs`) calls it when the box is a view, on the way into the loop's
-original, and the LLVM backend declares it `cold` (and touching only memory compiled code
-never reads), so that it treats the loop's copy for a plain array as the one that runs.
+original. It is `@cold` and `@noInline`, so that the backend treats the loop's copy for a plain
+array as the one that runs. Its body is a compare-and-swap on a word of its own, an atomic
+read-modify-write that the optimizer keeps, so that neither the function nor its calls are
+deleted as without effects (a plain store to a word nothing reads would be).
 
 ## Function properties
 

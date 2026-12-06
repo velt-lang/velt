@@ -129,14 +129,14 @@ export const imports: Imports = {
    */
   "#xfer-mem": { js: "./lang/hooks/xfer_mem_js.velt", default: "./lang/hooks/xfer_mem_c.velt" },
   /**
-   * The C library calls of the weak core (std/lang/hooks/weak_mem.velt), apart from the
-   * executor's so a program without tasks loads none of it: memory, and `sched_yield` or on
-   * Windows `SwitchToThread` while its lock is contended.
+   * The C library calls of the weak core (std/lang/hooks/weak_mem.velt), not the executor's:
+   * memory, and `sched_yield` (Windows: `SwitchToThread`) while its lock is contended.
    */
   "#weak-os": {
     win32: "./lang/hooks/weak_os_win32.velt",
     default: "./lang/hooks/weak_os_posix.velt",
   },
+  "#views-os": { js: "./lang/hooks/views_os_js.velt", default: "./lang/hooks/views_os_c.velt" },
   /**
    * Letting another thread run, for `Backoff.snooze` (std/sync/backoff.velt) once spinning stops
    * paying off: `sched_yield`, on Windows `SwitchToThread`, and nothing on WebAssembly's one

@@ -1,10 +1,6 @@
 velt_rt VELT_RT_DEBUG_BUILD
 velt_rt main
 velt_rt velt_rt_alloc
-velt_rt velt_rt_array_view_cold
-velt_rt velt_rt_array_view_get
-velt_rt velt_rt_array_view_put
-velt_rt velt_rt_array_view_remove
 velt_rt velt_rt_exit
 velt_rt velt_rt_free
 velt_rt velt_rt_realloc
@@ -25,14 +21,9 @@ velt_rt velt_rt_strbuf_new
 velt_rt velt_rt_strbuf_push_bool
 velt_rt velt_rt_strbuf_push_byte
 velt_rt velt_rt_strbuf_push_bytes
-velt_rt velt_rt_strbuf_push_inspect_key
-velt_rt velt_rt_strbuf_push_inspect_str
 velt_rt velt_rt_strbuf_push_str
 velt_rt velt_rt_strbuf_push_u8s
 velt_rt velt_rt_strbuf_push_words
-velt_rt velt_rt_view_get
-velt_rt velt_rt_view_put
-velt_rt velt_rt_view_remove
 velt_rt_wasm __main_void
 velt_rt_wasm velt_host_alloc
 velt_rt_wasm velt_host_bytes_new

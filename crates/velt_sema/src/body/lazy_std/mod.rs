@@ -27,6 +27,8 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use velt_common::std_hooks::Construct;
+
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, DefInfo};
 use crate::hir::{self, DefId, ExprKind as E, TyId, TyKind};
@@ -429,6 +431,8 @@ pub(crate) fn reach(cx: &mut Ctx) {
             demanded::hooks(cx, RECORD_HOOKS, &mut hooks);
             if !hooks.is_empty() {
                 cx.lazy.record_hooks = true;
+                // A record view keeps its identity in std's table of views.
+                cx.lazy.live.present |= Construct::View.bit();
                 found.extend(hooks);
                 // They read the members of the object through `any` (std's own dynamic reads
                 // don't add the member slots, `FnCx::note_dyn_members`).

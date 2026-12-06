@@ -3,8 +3,8 @@
 //! ones marked `// requires: unix` or `// requires: windows` (`golden_marks::needs_an_os`), built
 //! with `--target wasm32-wasip1` (debug and `--release`) and run under wasmtime by
 //! `velt run`, must print exactly that output and exit with its `.code` (default 0). The M1, M2
-//! and M3 (async) goldens also run as browser modules (`wasm32-unknown-unknown`) through the JS
-//! glue under node, in the turns it drives.
+//! and M3 (async) goldens, and lang's views_table and views_table_async, also run as browser
+//! modules (`wasm32-unknown-unknown`) through the JS glue under node, in the turns it drives.
 //!
 //! Needs the rustup targets (`rustup target add wasm32-wasip1 wasm32-unknown-unknown`), LLVM's
 //! `opt`/`llc` (`rustup component add llvm-tools`), wasmtime and node; each part is skipped with
@@ -331,7 +331,14 @@ fn goldens_in_the_browser_glue() {
     let skip: Vec<&str> = (UNSUPPORTED.iter().chain(JS_HOST_ORDER).chain(NEEDS_FS))
         .copied()
         .collect();
-    let files = programs(&root, &["m1", "m2", "m3"], &skip, None);
+    let mut files = programs(&root, &["m1", "m2", "m3"], &skip, None);
+    // A program with views: the lock of std's table of views calls no C function here.
+    files.extend(programs(
+        &root,
+        &["lang"],
+        &[],
+        Some(&["views_table", "views_table_async"]),
+    ));
     let work = work_dir::work_dir(&root, "golden-work-web");
     let failures = run_all(&files, "wasm32-unknown-unknown", &[None], &work, 4, &[]);
     let _ = std::fs::remove_dir_all(&work);

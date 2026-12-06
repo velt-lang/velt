@@ -239,6 +239,18 @@ pub const DELETED: &[&str] = &[
     "velt_rt_process_chdir",
     "velt_rt_memory_rss",
     "velt_rt_memory_heap",
+    // #2196: a string and an object key quoted as Node's `util.inspect` writes them inside a
+    // container (std/lang/hooks/inspect.velt `inspectStr`, `inspectKey`).
+    "velt_rt_strbuf_push_inspect_str",
+    "velt_rt_strbuf_push_inspect_key",
+    // #2196: the table of live views of objects and arrays (std/lang/hooks/views.velt).
+    "velt_rt_view_get",
+    "velt_rt_view_put",
+    "velt_rt_view_remove",
+    "velt_rt_array_view_get",
+    "velt_rt_array_view_put",
+    "velt_rt_array_view_remove",
+    "velt_rt_array_view_cold",
     // #2196: a `Mutex`'s waiting (std/lang/hooks/mutex_slow.velt), and the lock word's
     // initialization, which lowering does.
     "velt_rt_mutex_init",
