@@ -73,7 +73,7 @@ export function afterRead(s: usize, n: isize, len: usize): void {
  * for the reactor's turn cost one worker 96% of its broadcasts. A test sets it in its copy of std
  * (crates/veltc/tests/std_scheduler_read_ready.rs).
  */
-export const DRAIN_WINDOW_NS: u64 = 5000;
+export const DRAIN_WINDOW_NS: u64 = 20000;
 
 /**
  * Source `s` (locked) found drained: readiness `bits` cleared, and the time noted for
