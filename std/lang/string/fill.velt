@@ -29,11 +29,9 @@ import {
 import { codePoint4 } from "velt/lang/string/code_units";
 import { strIsWellFormed } from "velt/lang/string/well_formed";
 import { unitString } from "velt/lang/string/unit_string";
+import { pushU8s } from "velt/lang/string/builder_push";
+import { strAppend, strbufFinish, strbufNew } from "velt/lang/hooks/str_core";
 
-declare function velt_rt_strbuf_new(cap: u64, out: string);
-declare function velt_rt_strbuf_push_str(buf: string, s: string);
-declare function velt_rt_strbuf_finish(buf: string, out: string);
-declare function velt_rt_strbuf_push_u8s(buf: string, bytes: u8[], len: u64, units: u64);
 declare function velt_simd_u8x16_store(v: u8x16, to: u8[], at: u64);
 declare function velt_simd_u8x16_as_u64x2(v: u8x16): u64x2;
 declare function velt_simd_u64x2_lane(v: u64x2, index: u64): u64;
@@ -97,10 +95,9 @@ function copied(s: string, n: usize, times: usize, total: usize): string {
   // its `n` bytes; the view is only read, by the appends below, and does not outlive the call.
   const view: u8[] = unsafe { addressArray<u8>(strDataAddress(s), n) };
   const units = strLen(s) as u64;
-  let buf = "";
-  velt_rt_strbuf_new(total as u64, buf);
+  let buf = strbufNew(total as u64);
   for (let k: usize = 0; k < times; k++) {
-    velt_rt_strbuf_push_u8s(buf, view, n as u64, units);
+    pushU8s(buf, view, n as u64, units);
   }
   return buf;
 }
@@ -139,9 +136,8 @@ function doubled(s: string, n: usize, times: usize, total: usize): string {
       have += more;
     }
   }
-  let buf = "";
-  velt_rt_strbuf_new(total as u64, buf);
-  velt_rt_strbuf_push_u8s(buf, bytes, total as u64, (strLen(s) * times) as u64);
+  let buf = strbufNew(total as u64);
+  pushU8s(buf, bytes, total as u64, (strLen(s) * times) as u64);
   return buf;
 }
 
@@ -194,10 +190,9 @@ export function repeat(s: string, count: i64): string {
 
 /** `times` copies of `s` (`total` bytes), each appended as the string it is. */
 function appended(s: string, times: usize, total: usize): string {
-  let buf = "";
-  velt_rt_strbuf_new(total as u64, buf);
+  let buf = strbufNew(total as u64);
   for (let k: usize = 0; k < times; k++) {
-    velt_rt_strbuf_push_str(buf, s);
+    strAppend(buf, s);
   }
   return buf;
 }
@@ -268,8 +263,7 @@ function words(s: string, n: usize, total: usize): string {
     }
     return strAsciiWords(w0, w1, low(w2, total - 16), total);
   }
-  let buf = "";
-  velt_rt_strbuf_new(total as u64, buf);
+  let buf = strbufNew(total as u64);
   let left = total;
   while (left >= chunk) {
     strbufPushAsciiWords(buf, w0, w1, w2, chunk);
@@ -287,8 +281,7 @@ function words(s: string, n: usize, total: usize): string {
  * stored inline into a builder of the result's size.
  */
 function blocks(s: string, n: usize, times: usize, total: usize): string {
-  let buf = "";
-  velt_rt_strbuf_new(total as u64, buf);
+  let buf = strbufNew(total as u64);
   const rest = n & 15;
   const whole = n - rest;
   for (let k: usize = 0; k < times; k++) {
@@ -329,10 +322,10 @@ function pushPrefix(buf: string, fill: string, units: usize) {
     }
   }
   const whole = byteSlice(fill, 0, i as u64, UNCOUNTED);
-  velt_rt_strbuf_push_str(buf, whole);
+  strAppend(buf, whole);
   if (half >= 0) {
     const high = unitString(half);
-    velt_rt_strbuf_push_str(buf, high);
+    strAppend(buf, high);
   }
 }
 
@@ -345,7 +338,7 @@ function pushFill(buf: string, fill: string, missing: usize) {
   }
   const fu = strLen(fill);
   for (let k: usize = 0; k < missing / fu; k++) {
-    velt_rt_strbuf_push_str(buf, fill);
+    strAppend(buf, fill);
   }
   const rest = missing % fu;
   if (rest > 0) {
@@ -364,16 +357,15 @@ function pad(s: string, target: i64, fill: string, atStart: bool): string {
   const missing = (target - units) as usize;
   let buf = "";
   // Room for the string and every copy of the fill, the cut one counted whole.
-  velt_rt_strbuf_new((n + (missing / strLen(fill) + 1) * fb) as u64, buf);
+  buf = strbufNew((n + (missing / strLen(fill) + 1) * fb) as u64);
   if (!atStart) {
-    velt_rt_strbuf_push_str(buf, s);
+    strAppend(buf, s);
   }
   pushFill(buf, fill, missing);
   if (atStart) {
-    velt_rt_strbuf_push_str(buf, s);
+    strAppend(buf, s);
   }
-  let out = "";
-  velt_rt_strbuf_finish(buf, out);
+  let out = strbufFinish(buf);
   return out;
 }
 

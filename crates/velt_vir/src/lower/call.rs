@@ -33,6 +33,9 @@ impl FnLower<'_, '_> {
                     if let Some(v) = self.builder_append_literal(&f.name, args) {
                         return v;
                     }
+                    if let Some(v) = self.std_builder_call(&f.name, args) {
+                        return v;
+                    }
                     // `join` of symbols in a `try` (template/symbol_join.rs).
                     if let Some(v) = self.symbol_join(&f.name, args, ty) {
                         return v;
@@ -225,9 +228,6 @@ impl FnLower<'_, '_> {
         if super::sched::EXTERNS.contains(&x.symbol.as_str()) && x.c.is_none() && self.std_sched() {
             let (symbol, ret) = (x.symbol.clone(), x.ret);
             return self.sched_extern(&symbol, args, ret);
-        }
-        if let Some(v) = self.strbuf_extern(&x.symbol, args) {
-            return v;
         }
         let foreign = x
             .params

@@ -962,10 +962,8 @@ a builder of its own and appended with std's `strAppend` (rt_abi.md), so a throw
 leaves `s` unchanged. When the text may change `s` (it reads `s`, or calls code that could reach
 it), lowering shares the old value before evaluating it and puts it back afterwards, which
 leaves the count at 1 again unless the text kept a copy. Every push ends in one append
-routine (std's `append`, std/lang/string/append.velt, for `s += t` and lowering's builder; the
-runtime's `VeltStr::push_wtf8` for std's own builder calls, rt_abi.md "Strings"), which keeps the
-string's
-UTF-16 unit count, lone-surrogate count and form up to date per append in O(1) (the appended
+routine (std's `append`, std/lang/string/append.velt, for `s += t` and every builder), which
+keeps the string's UTF-16 unit count, lone-surrogate count and form up to date per append in O(1) (the appended
 text's counts come from its value when it is a string, as in std's `strAppend`).
 Appended text lying in the target's own buffer (the target itself, a share, an uncounted copy or
 a static-form view of it) is copied out before the buffer grows, moves behind a header or has a
@@ -977,8 +975,8 @@ and the text fits (`(w1 as u32) + n <= w2`), it stores the bytes after the text 
 `n * 0x1_0000_0001` to `w1`; otherwise it calls std's `strPushByte` / `strPushText`. It
 does not check the buffer's count: that builder is fresh and no other code reaches it before
 `finish`. So the heap form's `w1`/`w2` layout is part of this contract. std's calls of
-`velt_rt_strbuf_push_byte` with a constant ASCII byte (the JSON writer's quotes, signs and points)
-take the same path, with `strPushByte` when it fails; a byte known only at run time (cold code: the
+`strPushByte` with a constant ASCII byte (the JSON writer's quotes, signs and points)
+take the same path, with the call when it fails; a byte known only at run time (cold code: the
 start-up CPU check, the inspect hooks' digits) keeps the call. std passes that function only
 builders, whose bytes after the text are theirs (a string `toString()` shared ends at or before
 the builder's text, and every other append checks the count).
@@ -1005,25 +1003,22 @@ buffer grows. An adopted string's head must not lie in its buffer.
 glue of printing and `JSON.stringify` call std's `strbufNew`, `strbufAdopt`, `strbufFinish`,
 `strPushText`, `strPushWords` and `strPushByte` (std/lang/hooks/str_core.velt, prebuilt;
 std/lang/string/builder.velt and builder_push.velt), `strAppend` for a string piece and
-`strDrop` for an abandoned builder. Each takes the arguments of the extern below that does the
-same work, the builder by its address, and gives a string result through the trailing
-out-pointer; the words go in as an inline string of their own. A boolean is one of the two
-literals. The externs below remain for std's own builder calls until those move to std's
-builder too.
+`strDrop` for an abandoned builder. Each takes the builder by its address and gives a string
+result through the trailing out-pointer; the words go in as an inline string of their own. A
+boolean is one of the two literals. std's own builder calls use the same functions (a builder is
+a `Mut<string>`, or a `string` parameter passed on to one), and these besides:
 
-| Symbol | Signature | Notes |
-|---|---|---|
-| `velt_rt_strbuf_new` | `(u64 cap, VeltStrBuf* out)` | `cap` = initial capacity hint (≤ 23: starts inline, else allocates up front) |
-| `velt_rt_strbuf_adopt` | `(VeltStr* part, const VeltStr* head, u64 cap, VeltStrBuf* out) -> u8` | a builder holding `head + *part` in `part`'s own buffer, grown to `cap` (clamped like `new`'s hint): 1 when `part` is the only reference to a heap buffer of its own (not a slice, literal or inline string) whose layout fits the result, and `head` has no lone surrogate; `*out` is then the builder and `*part` empty. Otherwise 0 and nothing changes. `head` must not lie in `part`'s buffer. Template literals use it for a long fresh part |
-| `velt_rt_strbuf_push_str` | `(VeltStrBuf* b, const VeltStr* s)` | `s` may be `b` itself or lie in its buffer |
-| `velt_rt_strbuf_push_bytes` | `(VeltStrBuf* b, const u8* p, u64 len)` | static text chunks of a template; `len == 0` ⇒ `p` unused. The low 32 bits of `len` are the byte count; the high 32 bits may carry the UTF-16 unit count (as a string's `w1`): equal to the byte count, the text is ASCII and is not scanned; 0 means unknown (counted) |
-| `velt_rt_strbuf_push_u8s` | `(VeltStrBuf* b, const VeltBytes* bytes, u64 len, u64 units)` | the first `len` bytes of a `u8[]` (canonical WTF-8 Velt code built, e.g. std/encoding/json/writer.velt); `units == len`: ASCII, not scanned; otherwise counted |
-| `velt_rt_strbuf_push_inspect_str` | `(VeltStrBuf* b, const VeltStr* s)` | a string as `console.log` shows it inside a container (node `util.inspect` quoting and escaping) |
-| `velt_rt_strbuf_push_inspect_key` | `(VeltStrBuf* b, const VeltStr* s)` | an object key as `console.log` shows it: bare if it matches `[A-Za-z_][A-Za-z0-9_]*` (node quotes `$`), else quoted like `push_inspect_str` |
-| `velt_rt_strbuf_push_byte` | `(VeltStrBuf* b, u8 c)` | punctuation in generated glue |
-| `velt_rt_strbuf_finish` | `(VeltStrBuf* b, VeltStr* out)` | moves the text to `*out`; `*b` becomes empty (reusable, nothing to free) |
-| `velt_rt_strbuf_commit` | `(VeltStrBuf* b, u64 n, u8 ascii)` | the `n` bytes written after the text, in the builder's spare room (a unique heap buffer), become part of it: UTF-8, ASCII when `ascii` is 1 (not counted then) |
-| `velt_rt_strbuf_drop` | `(VeltStrBuf* b)` | abandon an unfinished builder (exception path); zeroes it |
+| Function | Notes |
+|---|---|
+| `strbufNew(cap): string` | `cap` = initial capacity hint (≤ 23: starts inline, else allocates up front) |
+| `strbufAdopt(part, head, cap, out): bool` | a builder holding `head + part` in `part`'s own buffer, grown to `cap` (clamped like `strbufNew`'s hint): true when `part` is the only reference to a heap buffer of its own (not a slice, literal or inline string) whose layout fits the result, and `head` has no lone surrogate; `out` is then the builder and `part` empty. Otherwise false and nothing changes. `head` must not lie in `part`'s buffer. Template literals use it for a long fresh part; `part` must be the caller's own place (a `let`), not a copy |
+| `strAppend(b, s)` | `s` may be `b` itself or lie in its buffer |
+| `pushText(b, at, len)` (builder_push.velt) | the bytes at address `at`: the low 32 bits of `len` are the byte count; the high 32 bits equal to it say the text is ASCII (not scanned), anything else has it counted |
+| `pushU8s(b, bytes, len, units)` (builder_push.velt) | the first `len` bytes of a `u8[]` (canonical WTF-8 Velt code built, e.g. std/encoding/json/writer.velt); `units == len`: ASCII, not scanned; all ones: counted; otherwise the unit count of text with no lone surrogate |
+| `inspectString(b, s)`, `inspectKey(b, s)` (std/lang/hooks/inspect.velt, lowered) | a string as `console.log` shows it inside a container (Node's `util.inspect` quoting and escaping, std/lang/string/inspect_quote.velt), and an object key: bare if it matches `[A-Za-z_][A-Za-z0-9_]*` (Node quotes `$`), else quoted like a string |
+| `strPushByte(b, c)` | punctuation |
+| `strbufFinish(b): string` | moves the text out; `b` becomes empty (reusable, nothing to free) |
+| `commitBuilder(b, n, ascii)` (builder.velt) | the `n` bytes written after the text, in the builder's spare room (a unique heap buffer), become part of it: UTF-8, ASCII when `ascii` (not counted then) |
 
 ### 12.2 String methods
 

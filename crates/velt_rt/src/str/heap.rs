@@ -95,12 +95,6 @@ pub(super) fn table_of(field: u64) -> *mut u8 {
     }
 }
 
-/// The `crumbs` field value of table `t` (the runtime's tests attach one as std does).
-#[cfg(test)]
-pub(super) fn field_of(t: *mut u8) -> u64 {
-    t.expose_provenance() as u64
-}
-
 /// Note that a thread remembers a position in the non-ASCII buffer at `data`, so freeing it
 /// must bump the epoch (`recent.rs`): sets the `crumbs` field to [`REMEMBERED`] unless it has a
 /// table. std does this itself (std/lang/string/positions.velt); the runtime's tests do it here.

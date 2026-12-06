@@ -5,8 +5,7 @@
 
 import { ptrFromAddress, ptrRead, ptrToAddress, ptrWrite } from "velt/lang/intrinsics/address";
 import { strAsciiWords } from "velt/lang/intrinsics/string";
-
-declare function velt_rt_strbuf_push_str(buf: string, s: string);
+import { strAppend } from "velt/lang/hooks/str_core";
 
 /**
  * The address of a `T` in C memory (docs/internals/design/c-ffi.md): what a C function declared
@@ -91,5 +90,5 @@ export function ptrPush(buf: string, address: u64): void {
     shift -= 4;
   }
   text += ")";
-  velt_rt_strbuf_push_str(buf, text);
+  strAppend(buf, text);
 }

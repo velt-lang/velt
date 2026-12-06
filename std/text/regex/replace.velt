@@ -6,6 +6,7 @@ import {
   arrayTruncate,
   inline,
   ptrFromAddress,
+  ptrToAddress,
   strByteAt,
   strByteLen,
   strDataAddress,
@@ -15,15 +16,10 @@ import { findByte } from "velt/lang/string/byte_scan";
 import { after, find, findAll } from "velt/text/regex/find";
 import { inPair, textOf } from "velt/text/regex/offsets";
 import { Program } from "velt/text/regex/program";
-import {
-  velt_rt_strbuf_finish,
-  velt_rt_strbuf_new,
-  velt_rt_strbuf_push_bytes,
-  velt_rt_strbuf_push_str,
-} from "velt/text/regex/rt";
-
 import { RegExpMatch } from "velt/text/regex/regexp_match";
 import { Search } from "velt/text/regex/search";
+import { pushText } from "velt/lang/string/builder_push";
+import { strAppend, strbufFinish, strbufNew } from "velt/lang/hooks/str_core";
 
 /** The text of capture group `g` of the match whose slots start at `slots[at]`, `""` when it
  * did not take part. */
@@ -116,7 +112,7 @@ function parts(replacement: string, names: string[], kinds: i64[], texts: string
 /** The most bytes of a subject appended to a builder where they are. */
 const MAX_PIECE: usize = 1 << 30;
 
-/** The length word of a piece of `n` bytes for `velt_rt_strbuf_push_bytes`: the bytes in the
+/** The length word of a piece of `n` bytes for `pushText`: the bytes in the
  * low half, and in the high half its UTF-16 code units when the subject is ASCII (as many), 0
  * for the builder to count them. */
 @inline("always")
@@ -157,8 +153,7 @@ export function replaceMatches(
   const textAt = strDataAddress(replacement);
   const textBytes = strByteLen(replacement);
   const textSize = counted(textBytes as u64, strLen(replacement) == textBytes);
-  let buf = "";
-  velt_rt_strbuf_new(len as u64, buf);
+  let buf = strbufNew(len as u64);
   let last: usize = 0;
   for (let at: usize = 0; at < found.length; at += stride) {
     const start = found[at] as usize;
@@ -168,7 +163,7 @@ export function replaceMatches(
       const split = !ascii && (inPair(s, last, len) || inPair(s, start, len));
       if (start - last > MAX_PIECE || split) {
         const piece = textOf(s, last, start);
-        velt_rt_strbuf_push_str(buf, piece);
+        strAppend(buf, piece);
       } else {
         const at = strDataAddress(s) + last;
         const size = counted(n, ascii);
@@ -176,22 +171,22 @@ export function replaceMatches(
         // changes until it returns; the bytes are only read, by the append below, into `buf`,
         // which is not `s`, and they are whole characters (`split` above).
         const bytes = unsafe { ptrFromAddress<u8>(at) };
-        velt_rt_strbuf_push_bytes(buf, bytes, size);
+        pushText(buf, ptrToAddress(bytes) as u64, size);
       }
     }
     if (plain && textBytes > MAX_PIECE) {
-      velt_rt_strbuf_push_str(buf, replacement);
+      strAppend(buf, replacement);
     } else if (plain && textBytes != 0) {
       // SAFETY: `replacement` is borrowed for the call and not changed; its bytes are whole
       // characters, only read by the append, into `buf`, which is not `replacement`.
       const bytes = unsafe { ptrFromAddress<u8>(textAt) };
-      velt_rt_strbuf_push_bytes(buf, bytes, textSize);
+      pushText(buf, ptrToAddress(bytes) as u64, textSize);
     }
     for (let k: usize = 0; k < kinds.length; k++) {
       const kind = kinds[k];
       if (kind == TEXT) {
         const text = texts[k];
-        velt_rt_strbuf_push_str(buf, text);
+        strAppend(buf, text);
         continue;
       }
       // A range of the subject: a group's (unset: nothing), or before or after the match.
@@ -209,7 +204,7 @@ export function replaceMatches(
       const split = !ascii && (inPair(s, a, len) || inPair(s, b, len));
       if (b - a > MAX_PIECE || split) {
         const piece = textOf(s, a, b);
-        velt_rt_strbuf_push_str(buf, piece);
+        strAppend(buf, piece);
       } else {
         const at = strDataAddress(s) + a;
         const size = counted((b - a) as u64, ascii);
@@ -217,15 +212,14 @@ export function replaceMatches(
         // start or end), which this call borrows unchanged; the bytes are only read, by the
         // append below, into `buf`, which is not `s`, and they are whole characters (`split`).
         const bytes = unsafe { ptrFromAddress<u8>(at) };
-        velt_rt_strbuf_push_bytes(buf, bytes, size);
+        pushText(buf, ptrToAddress(bytes) as u64, size);
       }
     }
     last = found[at + 1] as usize;
   }
   const rest = textOf(s, last, len);
-  velt_rt_strbuf_push_str(buf, rest);
-  let out = "";
-  velt_rt_strbuf_finish(buf, out);
+  strAppend(buf, rest);
+  let out = strbufFinish(buf);
   return out;
 }
 

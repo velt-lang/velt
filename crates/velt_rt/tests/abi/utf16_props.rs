@@ -16,7 +16,6 @@
 use super::utf16_model::{self as model, show, wtf8_decode, wtf8_encode};
 use crate::str::{cmp_utf16, str_concat, str_drop, velt_rt_str_cmp, wtf8, VeltStr};
 use crate::str_ops::slice::*;
-use crate::strbuf::{velt_rt_strbuf_new, velt_rt_strbuf_push_str};
 use std::mem::MaybeUninit;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -230,7 +229,7 @@ fn check_one(rng: &mut Rng, alphabets: &[Alphabet]) -> Result<(), String> {
         }
     }
     unsafe {
-        match rng.below(6) {
+        match rng.below(5) {
             0 => diff(format!("{}.length", show(&s)), rt_length(rs), s.len()),
             1 => {
                 // A piece cut at whole code points with its unit count, as std's `sliceWide`
@@ -288,31 +287,13 @@ fn check_one(rng: &mut Rng, alphabets: &[Alphabet]) -> Result<(), String> {
                     joined.0.as_bytes().to_vec(),
                 )
             }
-            4 => {
+            _ => {
                 let got = out_str(|o| str_concat(rs, rn, o));
                 diff(
                     format!("{} + {}", show(&s), show(&n)),
                     got,
                     [s.clone(), n.clone()].concat(),
                 )
-            }
-            _ => {
-                // A builder fed several pieces, as template literals and `Array.join` use it.
-                let pieces: Vec<Vec<u16>> = (0..1 + rng.below(5))
-                    .map(|_| gen_needle(rng, &s, alphabets))
-                    .collect();
-                let mut buf = MaybeUninit::<VeltStr>::uninit();
-                velt_rt_strbuf_new(rng.below(40) as u64, buf.as_mut_ptr());
-                let mut buf = Rt(buf.assume_init());
-                for p in &pieces {
-                    let rp = to_rt(rng, p);
-                    velt_rt_strbuf_push_str(&mut buf.0, &rp.0);
-                }
-                let op = format!(
-                    "builder of {:?}",
-                    pieces.iter().map(|p| show(p)).collect::<Vec<_>>()
-                );
-                diff(op, units(&buf.0), pieces.concat())
             }
         }
     }
@@ -372,16 +353,6 @@ fn concatenation_matches_the_model_on_every_alphabet() {
             let got = out_str(|o| str_concat(&rs.0, &rn.0, o));
             if got != [s.clone(), n.clone()].concat() {
                 return Err(format!("concat {m}: {}", show(&got)));
-            }
-            let mut buf = MaybeUninit::<VeltStr>::uninit();
-            velt_rt_strbuf_new(rng.below(40) as u64, buf.as_mut_ptr());
-            let mut buf = Rt(buf.assume_init());
-            for p in [&s, &n, &s] {
-                let rp = to_rt(rng, p);
-                velt_rt_strbuf_push_str(&mut buf.0, &rp.0);
-            }
-            if units(&buf.0) != [s.clone(), n.clone(), s.clone()].concat() {
-                return Err(format!("builder {m}"));
             }
         }
         Ok(())

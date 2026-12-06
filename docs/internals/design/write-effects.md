@@ -290,7 +290,7 @@ std's summaries describe std's own code, but a std call may also run the program
 ### Externs
 
 - **`declare function` (runtime).** A function with a string or array parameter needs a reviewed
-  tag, even when the answer is "no effects": `velt_rt_strbuf_push_str(out: string, s)` and
+  tag, even when the answer is "no effects": `velt_rt_str_own(s, out: string)` and
   `velt_simd_u8x16_store(v, to: u8[], at)` change their argument in place. A `@writes buf` on a
   string parameter writes the place the string was read from, so `StringBuilder.append` on a
   captured builder is reported. Externs that take only scalars need no tag.

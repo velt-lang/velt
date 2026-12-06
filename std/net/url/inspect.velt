@@ -1,10 +1,8 @@
 // velt/net/url (internal): what `console.log` and `util.inspect` print for a `URL` and a
 // `URLSearchParams`, as Node's custom inspects of the two write it (lib/internal/url.js).
 
-declare function velt_rt_strbuf_new(cap: u64, out: string);
-declare function velt_rt_strbuf_push_str(buf: string, s: string);
-declare function velt_rt_strbuf_push_inspect_str(buf: string, s: string);
-declare function velt_rt_strbuf_finish(buf: string, out: string);
+import { pushInspectString } from "velt/lang/string/inspect_quote";
+import { strAppend, strbufFinish, strbufNew } from "velt/lang/hooks/str_core";
 
 /** Node's `breakLength`: a `URLSearchParams` whose pairs are longer is broken across lines. */
 const BREAK_LENGTH: i64 = 80;
@@ -18,10 +16,9 @@ const BREAK_LENGTH: i64 = 80;
  */
 function quoted(s: string, indent: i64): string {
   const n = s.length as i64;
-  let out = "";
-  velt_rt_strbuf_new((n as u64) + 2, out);
+  let out = strbufNew((n as u64) + 2);
   if (n <= 16 || n + indent + 4 <= BREAK_LENGTH || s.indexOf("\n") < 0) {
-    velt_rt_strbuf_push_inspect_str(out, s);
+    pushInspectString(out, s);
   } else {
     const separator = ` +\n${" ".repeat(indent + 2)}`;
     let from: i64 = 0;
@@ -29,15 +26,14 @@ function quoted(s: string, indent: i64): string {
       const at = s.indexOf("\n", from);
       const end = at < 0 ? n : at + 1;
       if (from > 0) {
-        velt_rt_strbuf_push_str(out, separator);
+        strAppend(out, separator);
       }
       const piece = s.slice(from, end);
-      velt_rt_strbuf_push_inspect_str(out, piece);
+      pushInspectString(out, piece);
       from = end;
     }
   }
-  let text = "";
-  velt_rt_strbuf_finish(out, text);
+  let text = strbufFinish(out);
   return text;
 }
 

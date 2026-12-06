@@ -250,6 +250,17 @@ impl PB {
             let body = vec![se(call(ext, vec![f.bm(buf), f.cp(x)], t.unit))];
             self.add_fn(f.build(body));
         }
+        // A string in a container and an object's key, quoted: bodiless, the interpreter runs
+        // them (`inspect_quote_hook`).
+        for hook in [
+            velt_common::std_hook!(inspect_string),
+            velt_common::std_hook!(inspect_key),
+        ] {
+            let mut f = FB::new(hook, t.unit);
+            f.param("buf", t.str, PassMode::BorrowMut);
+            f.param("s", t.str, PassMode::Borrow);
+            self.add_fn(f.build(vec![]));
+        }
     }
 
     /// A string's `==` and key hash (velt_common `std_hooks.rs` `str_equals`, `str_hash`), which a
@@ -412,6 +423,8 @@ impl PB {
             velt_common::std_hooks::hook_index::str_push_text,
             velt_common::std_hooks::hook_index::str_push_words,
             velt_common::std_hooks::hook_index::str_push_byte,
+            velt_common::std_hooks::hook_index::inspect_string,
+            velt_common::std_hooks::hook_index::inspect_key,
         ] {
             hooks_demanded.insert(i);
         }

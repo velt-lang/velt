@@ -17,7 +17,6 @@ pub mod bytes;
 pub mod debug_alloc;
 pub mod entry;
 pub mod freed;
-pub mod inspect;
 pub mod mem;
 pub mod panic;
 pub mod result;
@@ -25,7 +24,6 @@ pub mod statics;
 pub mod str;
 pub mod str_array;
 pub mod str_ops;
-pub mod strbuf;
 pub mod task;
 pub mod view;
 

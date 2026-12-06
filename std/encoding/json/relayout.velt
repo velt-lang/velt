@@ -11,9 +11,7 @@ import { StringBuilder } from "velt/text/string_builder";
 import { strByteAt, strByteLen } from "velt/lang/intrinsics";
 import { jsonWriteDepth } from "velt/encoding/json/deep";
 import { writeString } from "velt/encoding/json/writer";
-
-declare function velt_rt_strbuf_new(cap: u64, out: string);
-declare function velt_rt_strbuf_finish(buf: string, out: string);
+import { strbufFinish, strbufNew } from "velt/lang/hooks/str_core";
 
 /**
  * The keys of a replacer array from its compact JSON text (`["a","b"]`), decoded, without
@@ -93,11 +91,9 @@ class Layout {
     this.filter = keys != null;
     if (keys != null) {
       for (const k of keys) {
-        let b = "";
-        velt_rt_strbuf_new(0, b);
+        let b = strbufNew(0);
         writeString(b, k);
-        let q = "";
-        velt_rt_strbuf_finish(b, q);
+        let q = strbufFinish(b);
         this.quoted.push(q);
       }
     }

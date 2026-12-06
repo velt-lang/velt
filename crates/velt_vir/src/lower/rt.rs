@@ -91,10 +91,6 @@ pub(super) enum Rt {
     RwLockWrite,
     RwLockWriteUnlock,
     MutexUnlock,
-    // The string builder's last runtime pushes (rt_abi_async.md §12; the builder itself is
-    // std's, strbuf.rs).
-    StrbufPushInspectStr,
-    StrbufPushInspectKey,
 }
 
 impl Rt {
@@ -194,17 +190,6 @@ impl Rt {
             Rt::RwLockReadUnlock => f("velt_rt_rwlock_read_unlock", vec![Ptr, U64], Unit),
             Rt::RwLockWrite => f("velt_rt_rwlock_write", vec![Ptr, U64], U64),
             Rt::RwLockWriteUnlock => f("velt_rt_rwlock_write_unlock", vec![Ptr, U64], Unit),
-            _ => self.sig_json(),
-        }
-    }
-
-    /// Signatures of the string builder and JSON reader functions.
-    fn sig_json(self) -> (&'static str, Vec<Ty>, Ty, bool) {
-        use Ty::*;
-        let f = |s, params, ret| (s, params, ret, false);
-        match self {
-            Rt::StrbufPushInspectStr => f("velt_rt_strbuf_push_inspect_str", vec![Ptr, Ptr], Unit),
-            Rt::StrbufPushInspectKey => f("velt_rt_strbuf_push_inspect_key", vec![Ptr, Ptr], Unit),
             other => crate::lower::ice(format_args!("no signature for {other:?}")),
         }
     }

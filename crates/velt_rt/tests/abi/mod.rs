@@ -7,7 +7,6 @@
 pub(crate) mod command;
 mod js_table;
 mod strings;
-mod text_perf;
 mod utf16_model;
 mod utf16_producers;
 mod utf16_props;

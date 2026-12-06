@@ -280,6 +280,12 @@ with_stdout_hooks! {
     /// `, ... n more items` after the first 100 entries of an array, `Map` or `Set`.
     inspect_more => lang_hooks_inspect, "inspectMore", sig((&mut string, u64) -> void),
         lowered, constructs(Format, Dynamic), replaces("velt_rt_strbuf_inspect_more");
+    /// A string inside a container, quoted and escaped as Node shows it (`'a\\nb'`).
+    inspect_string => lang_hooks_inspect, "inspectString", sig((&mut string, &string) -> void),
+        lowered, constructs(Format, Dynamic), replaces("velt_rt_strbuf_push_inspect_str");
+    /// An object's key: bare when it is an identifier, else quoted as `inspect_string` quotes.
+    inspect_key => lang_hooks_inspect, "inspectKey", sig((&mut string, &string) -> void),
+        lowered, constructs(Format, Dynamic), replaces("velt_rt_strbuf_push_inspect_key");
     /// An array: `[ 1, 2 ]`, its first 100 elements, `[Array]` past the depth limit.
     inspect_array => lang_hooks_inspect, "inspectArray", sig(<A>(&mut string, &[A], u32) -> void),
         lowered, fallback, constructs(Format, Dynamic);
