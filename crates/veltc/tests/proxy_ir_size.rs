@@ -131,7 +131,7 @@ const PRINTS_ANY: &str = "const a: any = { a: 1 };\nconsole.log(a.a);\n";
 /// `READ`. About 2,900 more since a string's `a + b` is std's (#2196): `strConcat`, `joinedText`
 /// and `loneOf`, as for `READ`, called by messages inlined into its main function and an index
 /// out of bounds. About 10,200 more since lowering's string builder is std's (#2196): the
-/// builder hooks and `strAppend`, as for `READ`.
+/// builder hooks and `strAppend`, as for `READ`: 72,987 on Windows with all of the above.
 const PRINTS_ANY_BUDGET: usize = 73_500;
 
 #[test]
