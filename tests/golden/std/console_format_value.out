@@ -151,4 +151,7 @@ t
 'q' undefined null 7 true end
 -0|-0|0|0|0|-0|-0||
 -0: -0 undefined null 7 true end
+-5|-5|-5|-5|-5|-5|-5||
+200|200|200|200|200|200|200||
+-5: 200
 await=4

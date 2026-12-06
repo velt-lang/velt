@@ -9,8 +9,8 @@
 use velt_common::Span;
 use velt_syntax::ast;
 
-use crate::body::FnCx;
 use crate::any::Dynamic;
+use crate::body::FnCx;
 use crate::hir::{self, ExprKind as H, Intrinsic, TyId, TyKind};
 use crate::hook_calls::{self as hooks, ty, HookTy};
 
@@ -129,10 +129,7 @@ impl FnCx<'_, '_> {
                 }
                 _ => false,
             },
-            _ => matches!(
-                self.cx.dynamic(t),
-                Some(Dynamic::Any | Dynamic::Unknown)
-            ),
+            _ => matches!(self.cx.dynamic(t), Some(Dynamic::Any | Dynamic::Unknown)),
         };
         seen.pop();
         may
