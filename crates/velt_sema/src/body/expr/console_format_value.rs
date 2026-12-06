@@ -2,16 +2,18 @@
 //! `util.format` reads the specifiers of any string first argument, not just a literal one. The
 //! line is decided as the program runs: when std's `consoleFormats(fmt)` finds a specifier or a
 //! `%%`, std's `consoleFormatLine` writes it from the arguments as `any`
-//! (std/prelude/console_format.velt); else the line is printed as without specifiers, each
-//! argument as its type prints. The format string and every argument are evaluated once, in
-//! order, before either (into temporaries), as Node evaluates them before formatting.
+//! (std/lang/hooks/console_format_value.velt, loaded on demand); else the line is printed as
+//! without specifiers, each argument as its type prints. The format string and every argument
+//! are evaluated once, in order, before either (into temporaries), as Node evaluates them before
+//! formatting.
 
+use velt_common::std_hooks::{hook_index as ix, HOOKS};
 use velt_common::Span;
 use velt_syntax::ast;
 
 use crate::any::Dynamic;
 use crate::body::FnCx;
-use crate::hir::{self, ExprKind as H, Intrinsic, TyId, TyKind};
+use crate::hir::{self, ExprKind as H, IntTy, Intrinsic, TyId, TyKind};
 use crate::hook_calls::{self as hooks, ty, HookTy};
 
 /// An argument of a line formatted as the program runs, evaluated before the line is.
@@ -19,7 +21,17 @@ enum Held {
     /// A literal: its own value, in either branch.
     Lit(hir::Expr),
     /// The temporary holding it.
-    Temp(ast::Expr),
+    Temp(ast::Expr, TyId),
+}
+
+impl Held {
+    /// The argument's type.
+    fn ty(&self) -> TyId {
+        match self {
+            Held::Lit(v) => v.ty,
+            Held::Temp(_, t) => *t,
+        }
+    }
 }
 
 impl FnCx<'_, '_> {
@@ -98,9 +110,10 @@ impl FnCx<'_, '_> {
             return r;
         }
         let v = self.share_if_place(v);
+        let ty = v.ty;
         let name = format!("#arg{}", held.len());
         self.with_temp(&name, v, span, span, |lw, ident| {
-            held.push(Held::Temp(ident.clone()));
+            held.push(Held::Temp(ident.clone(), ty));
             let r = lw.format_value_held(intr, f, more, values, held, span);
             held.pop();
             r
@@ -161,7 +174,7 @@ impl FnCx<'_, '_> {
     fn held_value(&mut self, h: &Held) -> hir::Expr {
         match h {
             Held::Lit(v) => v.clone(),
-            Held::Temp(e) => self.printed_expr(e),
+            Held::Temp(e, _) => self.printed_expr(e),
         }
     }
 
@@ -178,6 +191,8 @@ impl FnCx<'_, '_> {
         let any = self
             .any_ty()
             .expect("ICE: console format: `any` checked before");
+        // std's side is loaded only by a program with such a line (velt_common `on_demand.rs`).
+        self.cx.hook_fn(&HOOKS[ix::console_formats], span);
         let h = self.printed_expr(f);
         let t = self.cx.widened(h.ty);
         let string = matches!(self.cx.ty.kind(t), TyKind::Str);
@@ -189,24 +204,6 @@ impl FnCx<'_, '_> {
                 hooks::console_formats_any(ty::Any::of(h)).emit(self, bool_, span)
             }
         };
-        // `consoleFormatLine(f, [args as any])`; `consoleFormatScalars` when every argument is a
-        // number, a string, a boolean, `null` or `undefined`, which needs none of the code that
-        // inspects objects.
-        let mut list = vec![];
-        let mut scalars = true;
-        for h in held {
-            let v = self.held_value(h);
-            scalars &= self.is_scalar(v.ty);
-            let v = self.share_if_place(v);
-            list.push(self.coerce(v, any));
-        }
-        let list_ty = self.cx.ty.array(any);
-        let list = self.mk(H::ArrayLit(list), list_ty, span);
-        if !scalars {
-            // std's conversions call the `toString()` and the other methods of the classes the
-            // arguments hold through `any`.
-            self.note_dyn_members();
-        }
         let h = self.printed_expr(f);
         let h = match string {
             true => h,
@@ -216,11 +213,7 @@ impl FnCx<'_, '_> {
                 hooks::console_format_string(ty::Any::of(h)).emit(self, str_, span)
             }
         };
-        let (text, list) = (ty::Str::of(h), ty::Array::<ty::Any>::of(list));
-        let line = match scalars {
-            true => hooks::console_format_scalars(text, list).emit(self, str_, span),
-            false => hooks::console_format_line(text, list).emit(self, str_, span),
-        };
+        let line = self.format_value_text(h, held, span);
         let then = self.intrinsic(intr, vec![line], unit, span);
         // Else as without specifiers.
         let h = self.printed_expr(f);
@@ -237,4 +230,101 @@ impl FnCx<'_, '_> {
         };
         self.mk(kind, unit, span)
     }
+
+    /// The text of the line of the format string `text` and the arguments `held`, which formats:
+    /// `consoleFormatTyped` when every argument is of type `number`, an integer, `boolean` or
+    /// `string` (no `any`), `consoleFormatScalars` when each is one of those or `null` or
+    /// `undefined` (no code that inspects objects), else `consoleFormatLine`.
+    fn format_value_text(&mut self, text: hir::Expr, held: &[Held], span: Span) -> hir::Expr {
+        let str_ = self.cx.ty.str_;
+        let kinds: Option<Vec<u8>> = held
+            .iter()
+            .map(|h| {
+                let t = h.ty();
+                self.typed_kind(t)
+            })
+            .collect();
+        if let Some(kinds) = kinds {
+            return self.format_typed(text, held, &kinds, span);
+        }
+        let any = self
+            .any_ty()
+            .expect("ICE: console format: `any` checked before");
+        let mut list = vec![];
+        let mut scalars = true;
+        for h in held {
+            let v = self.held_value(h);
+            scalars &= self.is_scalar(v.ty);
+            let v = self.share_if_place(v);
+            list.push(self.coerce(v, any));
+        }
+        let list_ty = self.cx.ty.array(any);
+        let list = self.mk(H::ArrayLit(list), list_ty, span);
+        if !scalars {
+            // std's conversions call the `toString()` and the other methods of the classes the
+            // arguments hold through `any`.
+            self.note_dyn_members();
+        }
+        let (text, list) = (ty::Str::of(text), ty::Array::<ty::Any>::of(list));
+        if scalars {
+            self.cx.hook_fn(&HOOKS[ix::console_format_scalars], span);
+            return hooks::console_format_scalars(text, list).emit(self, str_, span);
+        }
+        hooks::console_format_line(text, list).emit(self, str_, span)
+    }
+
+    /// `consoleFormatTyped(text, kinds, nums, strs)`: argument `k` of kind `kinds[k]`, a
+    /// `number` among `nums`, an integer, a boolean and a string among `strs` (the first two as
+    /// `String(x)` writes them).
+    fn format_typed(
+        &mut self,
+        text: hir::Expr,
+        held: &[Held],
+        kinds: &[u8],
+        span: Span,
+    ) -> hir::Expr {
+        let (str_, f64) = (self.cx.ty.str_, self.cx.ty.f64);
+        self.cx.hook_fn(&HOOKS[ix::console_format_typed], span);
+        let (mut nums, mut strs) = (vec![], vec![]);
+        for (h, &k) in held.iter().zip(kinds) {
+            let v = self.held_value(h);
+            match k {
+                TYPED_NUM => nums.push(self.coerce(v, f64)),
+                TYPED_STR => strs.push(v),
+                _ => strs.push(self.js_text(v, "a `console.log` argument")),
+            }
+        }
+        let codes = kinds.iter().map(|&k| self.u8_lit(k, span)).collect();
+        let u8_ = self.cx.ty.intern(TyKind::Int(IntTy::U8));
+        let arrays = [(codes, u8_), (nums, f64), (strs, str_)];
+        let [codes, nums, strs] = arrays.map(|(xs, t)| {
+            let at = self.cx.ty.array(t);
+            self.mk(H::ArrayLit(xs), at, span)
+        });
+        hooks::console_format_typed(
+            ty::Str::of(text),
+            ty::Array::<ty::U8>::of(codes),
+            ty::Array::<ty::F64>::of(nums),
+            ty::Array::<ty::Str>::of(strs),
+        )
+        .emit(self, str_, span)
+    }
+
+    /// The kind std's `consoleFormatTyped` takes a value of `t` as, when it takes one.
+    fn typed_kind(&mut self, t: TyId) -> Option<u8> {
+        let t = self.cx.widened(t);
+        match self.cx.ty.kind(t) {
+            TyKind::Float(_) => Some(TYPED_NUM),
+            TyKind::Int(_) => Some(TYPED_INT),
+            TyKind::Bool => Some(TYPED_BOOL),
+            TyKind::Str => Some(TYPED_STR),
+            _ => None,
+        }
+    }
 }
+
+/// The kinds of std/lang/hooks/console_format_typed.velt (`NUM`, `INT`, `BOOL`, a string).
+const TYPED_NUM: u8 = 0;
+const TYPED_INT: u8 = 1;
+const TYPED_BOOL: u8 = 2;
+const TYPED_STR: u8 = 3;

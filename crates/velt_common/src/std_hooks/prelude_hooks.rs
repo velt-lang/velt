@@ -7,7 +7,9 @@
 //! `bigint_call.rs`), so renaming or changing one in std fails `velt_sema`'s test of the table.
 //! The prelude's exported functions sema also calls (`promiseResolve`, `typeIs`, …) are API a
 //! program names itself, not rows. Kept apart from the rest of the table ([`super`]), which
-//! [`with_prelude_hooks`] gives on, with these rows after it, to `with_drop_hooks!`.
+//! [`with_prelude_hooks`] gives on, with these rows after it, to `with_drop_hooks!`. With them,
+//! the rows of a format string known only as the program runs (#4542), in the on-demand modules
+//! std/lang/hooks/console_format_value.velt and console_format_scalars.velt.
 
 /// `with_drop_hooks!` over the rows given, then these.
 macro_rules! with_prelude_hooks {
@@ -23,15 +25,17 @@ macro_rules! with_prelude_hooks {
             /// `%f` of a number: `parseFloat(String(n))`.
             console_float => prelude_console_format, "consoleFloat", sig((f64) -> f64);
             /// Does a format string known only as the program runs format its line (#4542)?
-            console_formats => prelude_console_format, "consoleFormats", sig((&string) -> bool);
+            console_formats => lang_hooks_console_format_value, "consoleFormats", sig((&string) -> bool);
             /// The line of such a format string and its arguments as `any`.
-            console_format_line => prelude_console_format, "consoleFormatLine", sig((&string, &[any]) -> string);
+            console_format_line => lang_hooks_console_format_value, "consoleFormatLine", sig((&string, &[any]) -> string);
             /// The line when the arguments are all numbers, strings, booleans, `null`, `undefined`.
-            console_format_scalars => prelude_console_format, "consoleFormatScalars", sig((&string, &[any]) -> string);
+            console_format_scalars => lang_hooks_console_format_scalars, "consoleFormatScalars", sig((&string, &[any]) -> string);
+            /// The line when the arguments are all of type `number`, an integer, `boolean`, `string`.
+            console_format_typed => lang_hooks_console_format_typed, "consoleFormatTyped", sig((&string, &[u8], &[f64], &[string]) -> string);
             /// `consoleFormats` of a first argument that may hold a string (`any`, `string | null`),
             /// and the string it holds when it does.
-            console_formats_any => prelude_console_format, "consoleFormatsAny", sig((&any) -> bool);
-            console_format_string => prelude_console_format, "consoleFormatString", sig((&any) -> string);
+            console_formats_any => lang_hooks_console_format_value, "consoleFormatsAny", sig((&any) -> bool);
+            console_format_string => lang_hooks_console_format_value, "consoleFormatString", sig((&any) -> string);
             /// `%j` of a typed value: its `JSON.stringify`.
             json_text => prelude_json, "jsonText", sig(<A>(&A) -> string);
             /// `%j` of an `any`: `undefined` where `JSON.stringify` gives it.

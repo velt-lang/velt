@@ -55,7 +55,7 @@ fn classes_vtables_and_dispatch() {
     // A Dog in an Animal[] literal is upcast.
     assert!(exprs(main)
         .iter()
-        .any(|e| matches!(&e.kind, E::ArrayLit(xs) if matches!(xs[1].kind, E::Upcast(_)))));
+        .any(|e| matches!(&e.kind, E::ArrayLit(xs) if xs.get(1).is_some_and(|x| matches!(x.kind, E::Upcast(_))))));
     // `const moved = c;` moves.
     assert!(uses_of(main, "c").contains(&UseMode::Move));
 }
