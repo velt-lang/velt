@@ -1,10 +1,11 @@
 // velt/lang/hooks (internal): standard output and standard error on native targets and WASI:
 // std's writer, a prebuilt hook module (velt_common `std_hooks/stdout_hooks.rs`) that
 // out_hooked.velt (`#stdout-sys`' native and WASI variant) calls by role, whose state is in its
-// private modules (this one, stdout_buffer.velt, stdout_shared.velt, stdout_block.velt and
-// `#stdout-os`'): a build that links its object neither loads nor compiles it. stdout is buffered (stdout_buffer.velt: per thread, then shared, then the
-// OS); stderr is not: each write goes out at once, after everything stdout holds, so the two
-// interleave as the program wrote them.
+// private modules (this one, `#stdout-buffer`'s, stdout_shared.velt, stdout_block.velt and
+// `#stdout-os`'): a build that links its object neither loads nor compiles it. stdout is buffered
+// (stdout_buffer.velt: per thread, then shared, then the OS; under WASI's one thread one buffer,
+// stdout_buffer_one.velt); stderr is not: each write goes out at once, after everything stdout
+// holds, so the two interleave as the program wrote them.
 //
 // Every exit that Velt code reaches flushes first: the end of `main`, `process.exit`, an uncaught
 // error, a panic (lowering calls `flushForExit` before them; std's own exits call it, `velt dev`'s
@@ -14,7 +15,7 @@
 // its stderr message comes before the flushed stdout there. The dev JIT registers it too: its
 // code stays mapped for the rest of the process.
 
-import * as buf from "./stdout_buffer";
+import * as buf from "#stdout-buffer";
 import * as shared from "./stdout_shared";
 import { export as cExport } from "velt/ffi";
 import { Ptr } from "velt/ffi/ptr";

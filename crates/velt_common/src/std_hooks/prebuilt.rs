@@ -143,6 +143,7 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/out_win32",
             "std/lang/hooks/out_exit_win32",
             "std/lang/hooks/out_wasi",
+            "std/lang/hooks/stdout_buffer_one",
         ],
     ),
     // A `Mutex`'s waiting: the parked threads' table, and on Windows the constant words a sleep

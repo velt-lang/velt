@@ -79,13 +79,17 @@ export const imports: Imports = {
   "#sched-os": { win32: "./lang/hooks/os_win32.velt", default: "./lang/hooks/os_posix.velt" },
   /**
    * stdout and stderr's writer: std's on native targets and WASI, a JS host's runtime's
-   * (out_rt.velt) until its executor is std's; `#stdout-os`: its OS calls, `#out-libc`: per C
-   * library.
+   * (out_rt.velt) until its executor is std's; `#stdout-buffer`: its buffers (one under WASI's
+   * one thread), `#stdout-os`: its OS calls, `#out-libc`: per C library.
    */
   "#stdout-sys": {
     native: "./lang/hooks/out_hooked.velt",
     wasi: "./lang/hooks/out_hooked.velt",
     default: "./lang/hooks/out_rt.velt",
+  },
+  "#stdout-buffer": {
+    wasi: "./lang/hooks/stdout_buffer_one.velt",
+    default: "./lang/hooks/stdout_buffer.velt",
   },
   "#stdout-os": {
     win32: "./lang/hooks/out_win32.velt",
