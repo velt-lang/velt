@@ -289,7 +289,16 @@ function wait(b: usize, timeoutMs: i64, parkWord: usize, wakes: usize): void {
   }
   const shared = tb.shared();
   if (shared) {
-    m.spinLock(b + IO_RLOCK);
+    if (parkWord === 0) {
+      // A look: the lock's holder (the worker that waits for all, sched_lead.velt `turn`, or the
+      // stall monitor) delivers this reactor's events now; spinning for it only to find none
+      // left cost the busy worker its time (#4522).
+      if (m.cas32(b + IO_RLOCK, 0, 1) !== 0) {
+        return;
+      }
+    } else {
+      m.spinLock(b + IO_RLOCK);
+    }
   }
   const n = r.wait(rb, timeoutMs);
   if (parkWord !== 0) {

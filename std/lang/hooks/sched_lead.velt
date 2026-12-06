@@ -100,6 +100,8 @@ export function on(e: usize): bool {
  */
 @noInline
 export function park(e: usize, b: usize, timeoutMs: i64): void {
+  // Its reactor left to it while it ran: reported again from now on (at once if events wait).
+  rearmLeft(e, OUTER.load("acquire") as usize);
   const ms = io.waitMs(b, timeoutMs);
   if (LOCK.compareExchange(0, 1, "acquire", "acquire") === 0) {
     m.store32(e + t.E_SLEEP_KIND, SLEEP_OUTER);
@@ -165,12 +167,20 @@ export function helped(e: usize, g: usize): void {
 
 /**
  * Worker `e` delivers the events of worker `w`'s reactor, which the outer one reported, and
- * rearms it. While `w` sleeps on its word, its tasks that may run elsewhere are queued here.
+ * rearms it. While `w` sleeps on its word, its tasks that may run elsewhere are queued here. A
+ * reactor of a running worker, or one whose lock is held, is left unarmed (`leave`) until that
+ * worker parks.
  */
 export function turn(e: usize, w: usize, outer: usize): void {
   const b = m.ld(w + t.E_IO);
   const rb = m.ld(b + io.IO_REACTOR);
-  m.spinLock(b + io.IO_RLOCK);
+  // Another worker running (its park word down; not one spinning before it parks) delivers its own
+  // events with its looks (sched_tick.velt `ioDue`): taking them here made the two spin on its
+  // sockets' locks (#4522). And a reactor whose lock is held is being delivered by its holder.
+  if ((w !== e && m.load32(w + t.E_PARK) === 0) || m.cas32(b + io.IO_RLOCK, 0, 1) !== 0) {
+    leave(w, outer);
+    return;
+  }
   // Not while tasks stay on their worker (sched_spread.velt `stay`): no task runs off its home.
   const lends = w !== e && m.load32(w + t.E_PARK) === 1 && m.ld(t.main() + t.E_STAY) === 0;
   if (lends) {
@@ -184,6 +194,27 @@ export function turn(e: usize, w: usize, outer: usize): void {
   if (woken && w !== e) {
     // A wake posted to its reactor: it was meant for `w`.
     unpark(w);
+  }
+}
+
+/**
+ * Worker `w`'s reactor, reported by the outer one, is left to `w` (`turn`): not rearmed in the
+ * outer one, so not reported again while `w` delivers its events itself, until `w` parks and
+ * rearms it (`park`, `rearmLeft`). If `w` parked meanwhile, it may have looked for the mark
+ * before it was set: rearmed here then. The swap and `w`'s store of its park word before its
+ * compare-and-swap order the two, and the compare-and-swap lets one of them rearm.
+ */
+export function leave(w: usize, outer: usize): void {
+  m.swap(w + t.E_NEST_OFF, 1);
+  if (m.load32(w + t.E_PARK) === 1) {
+    rearmLeft(w, outer);
+  }
+}
+
+/** Worker `w`'s reactor, if it was left to it (`leave`), rearmed in the outer one. */
+export function rearmLeft(w: usize, outer: usize): void {
+  if (m.cas(w + t.E_NEST_OFF, 1, 0) === 1) {
+    r.rearmNest(outer, m.ld(m.ld(w + t.E_IO) + io.IO_REACTOR), w);
   }
 }
 

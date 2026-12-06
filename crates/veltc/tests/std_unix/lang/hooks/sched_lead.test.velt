@@ -5,11 +5,14 @@
 // own wake. And the worker that waited for them publishes the length of its queue after its turn
 // (`helped`) and lends a sleeper's woken tasks up to `LEND_MAX` per turn (`takes`); the stall
 // monitor wakes a worker asleep on its word when every one is and nobody waits in the outer
-// reactor (`wakeIdle`). On worker blocks built by hand. Run from a copy of std by
+// reactor (`wakeIdle`); a running worker's reactor, or one whose lock is held, is left to it
+// until it parks (`turn`, `leave`, `rearmLeft`), and a look skips a reactor being delivered. On
+// worker blocks built by hand. Run from a copy of std by
 // crates/veltc/tests/std_scheduler_lead.rs (macOS and Linux).
 import { describe, expect, it } from "velt/test";
 import * as r from "#reactor";
 import * as io from "./sched_io";
+import * as tb from "./sched_io_table";
 import * as ld from "./sched_lead";
 import * as m from "./sched_mem";
 import * as q from "./sched_queue";
@@ -224,5 +227,139 @@ describe("velt/lang/hooks the monitor, every worker parked", () => {
     }
     m.release(ws, 24);
     m.release(g, t.E_SIZE);
+  });
+});
+
+/** How many events tagged `tag` a wait of `outer` (`ms`: its timeout) reports. */
+function reportedAs(outer: usize, tag: usize, ms: i64): i64 {
+  const n = r.wait(outer, ms);
+  let seen: i64 = 0;
+  for (let i: usize = 0; i < n; i++) {
+    if (r.source(outer, i) === tag) {
+      seen++;
+    }
+  }
+  return seen;
+}
+
+/** A worker block whose I/O block has reactor `inner`, nested in `outer` under the block's tag. */
+function workerWith(outer: usize, inner: usize): usize {
+  const w = m.zeroed(t.E_SIZE);
+  const b = m.zeroed(IO_BLOCK);
+  m.st(b + io.IO_REACTOR, inner);
+  m.st(w + t.E_IO, b);
+  expect(r.nest(outer, inner, w)).toBe(0);
+  return w;
+}
+
+function freeWorker(w: usize): void {
+  m.release(m.ld(w + t.E_IO), IO_BLOCK);
+  m.release(w, t.E_SIZE);
+}
+
+describe("velt/lang/hooks the worker that waits for all and a worker's own reactor", () => {
+  it("delivers a sleeping worker's reactor, wakes it for its wake and rearms it", () => {
+    const outer = r.open();
+    const lead = m.zeroed(t.E_SIZE);
+    const w = workerWith(outer, r.open());
+    m.st32(w + t.E_PARK, 1);
+    m.st32(w + t.E_SLEEP_KIND, ld.SLEEP_WORD);
+    r.wake(m.ld(m.ld(w + t.E_IO) + io.IO_REACTOR));
+    expect(reportedAs(outer, w, 0)).toBe(1);
+    ld.turn(lead, w, outer);
+    // The wake taken from its reactor, the worker woken, its reactor rearmed (nothing left).
+    expect(m.load(w + t.E_UNPARKS)).toBe(1);
+    expect(m.load32(w + t.E_PARK)).toBe(0);
+    expect(m.load(w + t.E_NEST_OFF)).toBe(0);
+    expect(r.wait(m.ld(m.ld(w + t.E_IO) + io.IO_REACTOR), 0)).toBe(0);
+    r.wake(m.ld(m.ld(w + t.E_IO) + io.IO_REACTOR));
+    expect(reportedAs(outer, w, 0)).toBe(1);
+    freeWorker(w);
+    m.release(lead, t.E_SIZE);
+  });
+
+  it("leaves a running worker's reactor to it until it parks", () => {
+    // Taking a running worker's events made the two spin on its sockets' locks (#4522).
+    const outer = r.open();
+    const lead = m.zeroed(t.E_SIZE);
+    const w = workerWith(outer, r.open());
+    const inner = m.ld(m.ld(w + t.E_IO) + io.IO_REACTOR);
+    r.wake(inner);
+    expect(reportedAs(outer, w, 0)).toBe(1);
+    ld.turn(lead, w, outer);
+    // Left: nothing taken, nobody woken, not rearmed, so not reported again while it runs.
+    expect(m.load(w + t.E_UNPARKS)).toBe(0);
+    expect(m.load(w + t.E_NEST_OFF)).toBe(1);
+    expect(reportedAs(outer, w, 0)).toBe(0);
+    // A worker that spins before its park runs too, for this.
+    m.st32(w + t.E_PARK, t.PARK_SPIN);
+    expect(reportedAs(outer, w, 0)).toBe(0);
+    // It parks: rearmed, reported at once with its event still there; once only.
+    m.st32(w + t.E_PARK, 1);
+    ld.rearmLeft(w, outer);
+    expect(m.load(w + t.E_NEST_OFF)).toBe(0);
+    expect(reportedAs(outer, w, 0)).toBe(1);
+    ld.rearmLeft(w, outer);
+    expect(reportedAs(outer, w, 0)).toBe(0);
+    expect(r.wait(inner, 0)).toBe(1);
+    freeWorker(w);
+    m.release(lead, t.E_SIZE);
+  });
+
+  it("rearms a left reactor itself when the worker parked before it was marked", () => {
+    // The worker's `rearmLeft` at its park found no mark yet: nobody else would rearm it.
+    const outer = r.open();
+    const w = workerWith(outer, r.open());
+    r.wake(m.ld(m.ld(w + t.E_IO) + io.IO_REACTOR));
+    expect(reportedAs(outer, w, 0)).toBe(1);
+    m.st32(w + t.E_PARK, 1);
+    ld.leave(w, outer);
+    expect(m.load(w + t.E_NEST_OFF)).toBe(0);
+    expect(reportedAs(outer, w, 0)).toBe(1);
+    freeWorker(w);
+  });
+
+  it("leaves a reactor whose lock is held to its holder", () => {
+    const outer = r.open();
+    const lead = m.zeroed(t.E_SIZE);
+    const w = workerWith(outer, r.open());
+    const b = m.ld(w + t.E_IO);
+    m.st32(w + t.E_PARK, 1);
+    m.st32(w + t.E_SLEEP_KIND, ld.SLEEP_WORD);
+    r.wake(m.ld(b + io.IO_REACTOR));
+    expect(reportedAs(outer, w, 0)).toBe(1);
+    m.store32(b + io.IO_RLOCK, 1);
+    ld.turn(lead, w, outer);
+    // Not delivered here, the lock still its holder's; the worker asleep, so rearmed already.
+    expect(m.load32(b + io.IO_RLOCK)).toBe(1);
+    expect(m.load(w + t.E_UNPARKS)).toBe(0);
+    expect(m.load(w + t.E_NEST_OFF)).toBe(0);
+    expect(reportedAs(outer, w, 0)).toBe(1);
+    m.store32(b + io.IO_RLOCK, 0);
+    ld.turn(lead, w, outer);
+    expect(m.load(w + t.E_UNPARKS)).toBe(1);
+    expect(m.load32(b + io.IO_RLOCK)).toBe(0);
+    freeWorker(w);
+    m.release(lead, t.E_SIZE);
+  });
+
+  it("has a busy worker's look skip its reactor while another thread delivers it", () => {
+    // Spinning for the lock only to find the events gone cost the busy worker its time (#4522).
+    tb.share();
+    const b = m.zeroed(IO_BLOCK);
+    const inner = r.open();
+    m.st(b + io.IO_REACTOR, inner);
+    r.wake(inner);
+    m.store32(b + io.IO_RLOCK, 1);
+    io.look(b);
+    expect(m.load32(b + io.IO_RLOCK)).toBe(1);
+    m.store32(b + io.IO_RLOCK, 0);
+    // The wake still there: the look took nothing. Without the holder, a look takes it.
+    expect(r.wait(inner, 0)).toBe(1);
+    r.wake(inner);
+    io.look(b);
+    expect(m.load32(b + io.IO_RLOCK)).toBe(0);
+    expect(r.wait(inner, 0)).toBe(0);
+    m.release(b, IO_BLOCK);
   });
 });
