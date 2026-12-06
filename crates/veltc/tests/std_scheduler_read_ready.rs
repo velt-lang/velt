@@ -2,8 +2,9 @@
 //! found the socket drained (std/net/fd_io.velt `tryReadInto`: a short read or EAGAIN cleared its
 //! readiness, under the source's lock). An edge after that read is delivered under the same lock
 //! (sched_io.velt `deliverOne`), on whichever thread turns the reactor, so it sets the readiness
-//! again after the clear and no bytes are left unread. Each program runs under a watchdog: a lost
-//! edge hangs it.
+//! again after the clear and no bytes are left unread. The white-box test (Unix) delivers an edge
+//! right after a short read lets go of the lock; each program runs under a watchdog: a lost edge
+//! hangs it.
 
 use std::path::Path;
 use std::process::Stdio;
@@ -13,7 +14,18 @@ use no_window::command;
 
 mod no_window;
 mod runtime_support;
+mod std_unix;
 mod test_dir;
+
+#[cfg(unix)]
+#[test]
+fn fd_io_white_box_tests_pass() {
+    runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
+    std_unix::velt_test_in_std_copy(
+        "net/fd_io.test.velt",
+        include_str!("std_unix/net/fd_io.test.velt"),
+    );
+}
 
 /// `src` built in `dir`, then run `runs` times with `threads` workers and `env`: each run's
 /// stdout, after it exited with 0 within a minute.
@@ -27,7 +39,7 @@ fn runs(
 ) -> Vec<String> {
     let file = dir.join(format!("{name}.velt"));
     std::fs::write(&file, src).unwrap();
-    let exe = dir.join(name);
+    let exe = dir.join(format!("{name}{}", if cfg!(windows) { ".exe" } else { "" }));
     let o = command(env!("CARGO_BIN_EXE_velt"))
         .arg("build")
         .arg(&file)
