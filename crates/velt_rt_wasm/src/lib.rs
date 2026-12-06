@@ -52,7 +52,6 @@ pub mod str_array;
 pub mod str_ops;
 #[path = "../../velt_rt/src/strbuf.rs"]
 pub mod strbuf;
-pub mod top_level_await;
 #[path = "../../velt_rt/src/view.rs"]
 pub mod view;
 

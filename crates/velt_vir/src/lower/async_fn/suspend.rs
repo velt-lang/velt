@@ -137,7 +137,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The top level suspends at the `await` marked last: `velt_rt_tla_at(site)` (the executor
-    /// in Velt's `schedTlaAt` natively, sched.rs; velt_rt_wasm's on WebAssembly), on the
+    /// in Velt's `schedTlaAt` on every target, sched.rs), on the
     /// suspending path only, so an `await` that goes straight on costs nothing.
     fn tla_suspends(&mut self) {
         if let Some(span) = self.tla_site {
