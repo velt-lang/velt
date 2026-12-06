@@ -17,7 +17,7 @@ fn err(rest: &str) -> String {
 }
 
 /// The program's own exports: not std's, which the program has too when it reads their modules
-/// (std's writer's `std_stdout_flush_at_exit`, std/lang/hooks/out_native.velt, read up front
+/// (std's writer's `std_stdout_flush_at_exit`, std/lang/hooks/out_exit_c.velt, read up front
 /// here).
 fn own_exports(p: &Program) -> Vec<&CExport> {
     (p.c_exports.iter())

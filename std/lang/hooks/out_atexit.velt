@@ -1,7 +1,6 @@
 // velt/lang/hooks (internal): the C library's registration of a function its `exit` runs, for
-// standard output's writer on macOS, Linux (out_posix.velt) and WASI (out_wasi.velt). Apart from
-// the writer's other C calls: no header declares it, and those are checked against theirs
-// (`velt native headers --std`).
+// standard output's writer on macOS and Linux (out_posix.velt). Apart from the writer's other C
+// calls: no header declares it, and those are checked against theirs (`velt native headers --std`).
 
 import { Ptr } from "velt/ffi/ptr";
 import { noInline } from "velt/lang/intrinsics";

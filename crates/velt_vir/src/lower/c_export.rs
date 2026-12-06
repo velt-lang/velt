@@ -28,7 +28,7 @@ use crate::vir::{Const, Function, Linkage, Operand, Rvalue, Terminator, Ty};
 const SCHED_EXPORTS: &str = "std_sched_";
 
 /// Std's exports that run no task code, so the executor holds nothing around their calls: the
-/// stdout writer's flush at the end of the process or of a thread (std/lang/hooks/out_native.velt
+/// stdout writer's flush at the end of the process or of a thread (std/lang/hooks/out_exit_c.velt
 /// `flushAtExit`) writes bytes and frees blocks. Every native program that prints registers it at
 /// its start, and the hold's release (sched_foreign.velt) reaches the whole executor.
 const UNHELD_EXPORTS: &[&str] = &["std_stdout_flush_at_exit"];
