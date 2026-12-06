@@ -27,8 +27,7 @@ declare function velt_rt_strbuf_push_inspect_str(buf: string, s: string);
 /** Is `c` a specifier that takes an argument (`%s %d %i %f %j %o %O %c`)? */
 function takesArg(c: u8): boolean {
   // s d i f j o O c
-  return c == 115 || c == 100 || c == 105 || c == 102 || c == 106 || c == 111 || c == 79 ||
-    c == 99;
+  return c == 115 || c == 100 || c == 105 || c == 102 || c == 106 || c == 111 || c == 79 || c == 99;
 }
 
 /**
@@ -168,7 +167,6 @@ function step(plan: u64[], kind: u64, from: u64, to: u64): void {
   plan.push(from);
   plan.push(to);
 }
-
 
 /** Appends argument `v`, which no specifier took, after a space: a string as is, else inspected. */
 function leftOver(b: string, v: any): void {
