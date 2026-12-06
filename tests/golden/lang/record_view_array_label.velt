@@ -1,0 +1,11 @@
+// A key written through a view of an array (#379) that is no element or `length` (here a label,
+// below an index past the end would be the same): Node adds it to the array; Velt's arrays have
+// no room for it, so the write stops the program with Node's `TypeError` (#4472). An element
+// written through the view reaches the array. Node twin: record_view_array_label.mjs (the array
+// sealed).
+const z: any = [1, 2];
+const rz = z as Record<string, unknown>;
+rz["0"] = 9;
+console.log(z[0], rz["0"]);
+rz.label = "l";
+console.log("not reached");
