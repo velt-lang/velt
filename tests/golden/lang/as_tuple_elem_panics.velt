@@ -1,0 +1,14 @@
+// A tuple asserted element by element is checked (#893), also when it is an element of an array, which
+// is then viewed rather than copied (#3055): an element of another type stops the program
+// at the assertion, with the assertion's message, where Node goes on with it.
+function mk(ok: boolean): [number | string, string] {
+  return ok ? [1, "k"] : ["s", "x"];
+}
+
+function main() {
+  const ts: [number | string, string][] = [[1, "k"], ["s", "x"]];
+  const good = ts[0] as [number, string];
+  console.log(good[1]);
+  const bad = ts[1] as [number, string];
+  console.log(bad[1]);
+}

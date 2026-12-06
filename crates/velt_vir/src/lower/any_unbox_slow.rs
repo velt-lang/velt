@@ -158,6 +158,10 @@ impl FnLower<'_, '_> {
             // An array of another element type: a view of it (array_view.rs).
             self.array_view_make(p, desc.clone(), ty, out, done);
         }
+        if self.cx.tuple_view(ty) {
+            // An array, or a tuple of other element types: a view of it (tuple_view.rs).
+            self.tuple_view_make(p, desc.clone(), ty, out, done);
+        }
         if !self.cx.proxiable(ty) {
             // An object of another object type, where no view can be made: a copy of its
             // members (any_object_fill.rs).

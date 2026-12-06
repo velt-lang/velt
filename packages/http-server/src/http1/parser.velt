@@ -118,23 +118,23 @@ export class Parser {
     const b = this.buf;
     let at = this.scanned > start ? this.scanned : start;
     while (at < this.end) {
-      // 16 bytes without an LF are skipped at once.
-      if (
-        !u8x16
-          .load(b, at as usize)
-          .eq(this.lf)
-          .any()
-      ) {
-        at += 16;
-        continue;
+      // The LFs among the next 16 bytes, a bit each; those past the data are left out (the
+      // slack after it holds older bytes). Only the bytes before each LF are looked at.
+      let lfs = u8x16
+        .load(b, at as usize)
+        .eq(this.lf)
+        .bitmask();
+      if (this.end - at < 16) {
+        lfs &= ((1 as u64) << ((this.end - at) as u64)) - 1;
       }
-      const stop = at + 16 < this.end ? at + 16 : this.end;
-      for (let i = at; i < stop; i++) {
-        if (b[i] == LF && i - 3 >= start && b[i - 1] == CR && b[i - 2] == LF && b[i - 3] == CR) {
+      while (lfs != 0) {
+        const i = at + (lfs.trailingZeros() as i64);
+        if (i - 3 >= start && b[i - 2] == LF && b[i - 1] == CR && b[i - 3] == CR) {
           return i + 1;
         }
+        lfs &= lfs - 1;
       }
-      at = stop;
+      at += 16;
     }
     // Searched up to the data's end; the last three bytes are searched again with more.
     this.scanned = this.end - 3 > start ? this.end - 3 : start;

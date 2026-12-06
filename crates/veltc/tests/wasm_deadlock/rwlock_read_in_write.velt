@@ -1,0 +1,14 @@
+// A `write` callback that reads its own `RwLock`: on WebAssembly's one thread the program stops.
+
+class R {
+  n: number = 0;
+}
+
+const rw = shared(new RwLock<R>(new R()));
+console.log("before");
+rw.write((r) => {
+  r.n += 1;
+  const n = rw.read((s) => s.n);
+  console.log(n);
+});
+console.log("not reached");

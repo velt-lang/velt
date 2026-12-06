@@ -1,0 +1,14 @@
+// A write through a tuple view writes back only the element written: the others in its mirror
+// may be stale, written since through the original or through another view (#3055).
+const p: [number, string] = [1, "a"];
+const v: [number | string, string] = p;
+p[1] = "b";
+v[0] = 2;
+console.log(p[0], p[1]);
+const w: [number | string, string | null] = p;
+v[1] = "c";
+w[0] = 4;
+console.log(p[0], p[1], v[1]);
+p[1] = "e";
+v[0] = 5;
+console.log(p[0], p[1]);

@@ -88,10 +88,12 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// The place `e` a spread reads its source from, each index not a variable evaluated once,
-    /// in order, into a temporary in `lets` (`{ ...xs[f()] }` calls `f` once, as JavaScript
-    /// does), so the source is a variable or constant and steps lowering can read again
-    /// ([`SourceAt`]).
+    /// The place `e` a spread reads its source from, as a variable and steps lowering can read
+    /// again ([`SourceAt`]): what the field and index steps start from, unless it is a variable
+    /// (a call, a module binding, an unwrapped or narrowed value), and each index that is not a
+    /// variable, are evaluated once, in order, into temporaries in `lets`, as JavaScript reads
+    /// them once (`{ ...f().p }` and `{ ...xs[f()] }` call `f` once, and the fields are read
+    /// from that one result).
     pub(super) fn pin_indices(&mut self, e: hir::Expr, lets: &mut Vec<hir::Stmt>) -> hir::Expr {
         let hir::Expr { kind, ty, span } = e;
         let kind = match kind {
@@ -108,7 +110,8 @@ impl FnCx<'_, '_> {
                 };
                 H::Index { base, index, mode }
             }
-            kind => kind,
+            H::Local(..) => kind,
+            kind => return self.temp("<spread>", hir::Expr { kind, ty, span }, lets),
         };
         hir::Expr { kind, ty, span }
     }
