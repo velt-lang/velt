@@ -29,6 +29,7 @@ import { processEnv } from "velt/lang/hooks/process";
 import * as io from "velt/lang/hooks/sched_io";
 import * as fio from "velt/net/fd_io";
 import * as pool from "velt/net/fd_pool";
+import * as fa from "velt/net/fd_accept";
 import * as fs from "velt/net/fd_socket";
 import { readableUntil } from "velt/net/fd_until";
 import * as handover from "#dev-handover";
@@ -88,7 +89,7 @@ export function velt_rt_tcp_listener_close(l: u64) {
   if (stdUsed("reactorTls") && isTls(l)) {
     tlsOps.closeListener(l);
   } else {
-    fs.closeListener(l);
+    fa.closeListener(l);
   }
 }
 
@@ -114,7 +115,7 @@ export function connectionsSpread(): bool {
 }
 
 export async function velt_rt_tcp_accept(l: u64): Promise<IoResult<u64>> {
-  return stdUsed("reactorTls") && isTls(l) ? await tlsOps.accept(l) : await fs.accept(l);
+  return stdUsed("reactorTls") && isTls(l) ? await tlsOps.accept(l) : await fa.accept(l);
 }
 
 export async function velt_rt_tcp_connect(addr: string): Promise<IoResult<u64>> {
@@ -301,7 +302,7 @@ export async function velt_rt_tcp_listen_tls(
   }
   const ours = await hookCall("sched_tls_listen", addr, cert, key, alpn, plain.value);
   if (ours.code !== 0) {
-    fs.closeListener(plain.value);
+    fa.closeListener(plain.value);
   }
   return ours;
 }
