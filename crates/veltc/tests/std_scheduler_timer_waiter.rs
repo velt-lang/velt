@@ -27,13 +27,77 @@ fn sched_order_wait_white_box_tests_pass() {
     );
 }
 
-/// Two workers. `main`'s timer of 200 ms wakes sleeping worker 1, which parks again as the worker
-/// that waits for Node's timers. A task pinned there sleeps 20 ms meanwhile while `main` waits for
-/// it, so worker 0 sleeps with no time. At 20 ms worker 1 wakes for that sleep, gives the role up
-/// and runs the task, which spins until the timer fired (2 s at most): with the time 180 ms off,
-/// it wakes nobody to take the role, and only the monitor's look, once the time is near, wakes
-/// worker 0 to wait for it (sched_order_wait.velt `watch`). Without it the timer fired only after
-/// the spin gave up (5 runs in 5). Five runs.
+/// A module the program below imports from a copy of std (`velt/zz_probe`): programs may not
+/// import the executor's own modules.
+const PROBE: &str = r#"
+import * as m from "velt/lang/hooks/sched_mem";
+import * as l from "velt/lang/hooks/sched_order_list";
+import * as t from "velt/lang/hooks/sched_task";
+
+/** Does worker `i` wait for the time of Node's timer order (`O_WAITER`)? */
+export function waitsForTimers(i: usize): bool {
+  const b = l.order();
+  return b !== 0 && m.load(b + l.O_WAITER) === t.worker(i);
+}
+"#;
+
+const LONG_POLL: &str = r#"
+import { waitsForTimers } from "velt/zz_probe";
+
+const FIRED = new Atomic<i64>(0);
+
+async function busyAfterSleep(): Promise<number> {
+  await sleep(50);
+  const s = Date.now();
+  while (FIRED.load() === 0 && Date.now() - s < 2000) {}
+  return Date.now() - s;
+}
+
+/** Keeps worker 0 running until worker 1 waits for the timer (1 s at most). */
+async function untilWorker1Waits(): Promise<bool> {
+  const s = Date.now();
+  while (!waitsForTimers(1) && Date.now() - s < 1000) {}
+  return waitsForTimers(1);
+}
+
+async function main() {
+  setTimeout(() => {
+    FIRED.store(1);
+  }, 250);
+  const busy = spawn(busyAfterSleep(), { worker: 1 });
+  const waits = await spawn(untilWorker1Waits(), { worker: 0 });
+  if (!waits) {
+    console.log("worker 1 never waited for the timer");
+    return;
+  }
+  const took = await busy;
+  console.log(took < 1000 ? "fired during the spin" : `late: ${took} ms`);
+}
+"#;
+
+/// Copies directory `from` into `to`.
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            copy_tree(&path, &to.join(entry.file_name()));
+        } else {
+            std::fs::copy(&path, to.join(entry.file_name())).unwrap();
+        }
+    }
+}
+
+/// Two workers. `main` sets a timer of 250 ms (its callback runs in `main`'s task, homed on worker
+/// 0) and a task pinned to worker 1 sleeps 50 ms, then spins until the timer fired (2 s at most).
+/// Worker 1 parks for the sleep and becomes the worker that waits for Node's timers; worker 0 parks
+/// only after that, so it sleeps with no time. (Worker 0 runs a task until worker 1 has the role,
+/// read in the order's block: whichever parks first takes it, and on some machines worker 0 parked
+/// first, waited for the time itself, and the case below never came.) At 50 ms worker 1 wakes for
+/// its sleep, gives the role up and spins: with the time 200 ms off it wakes nobody to take the
+/// role, and only the monitor's look, once the time is near, wakes worker 0 to wait for it
+/// (sched_order_wait.velt `watch`). Without the look the timer fired only after the spin gave up
+/// (5 runs in 5 on macOS and on Linux). Five runs.
 #[test]
 fn a_timer_comes_while_the_only_awake_worker_runs_a_long_poll() {
     if !cfg!(any(unix, windows)) {
@@ -41,25 +105,15 @@ fn a_timer_comes_while_the_only_awake_worker_runs_a_long_poll() {
     }
     runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     let dir = test_dir::TestDir::new();
-    let src = "const FIRED = new Atomic<i64>(0);
-
-async function busyAfterSleep(): Promise<number> {
-  await sleep(20);
-  const s = Date.now();
-  while (FIRED.load() === 0 && Date.now() - s < 2000) {}
-  return Date.now() - s;
-}
-
-async function main() {
-  setTimeout(() => {
-    FIRED.store(1);
-  }, 200);
-  const took = await spawn(busyAfterSleep(), { worker: 1 });
-  console.log(took < 1000 ? \"fired during the spin\" : `late: ${took} ms`);
-}
-";
+    let std_dir = dir.path().join("std");
+    copy_tree(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std"),
+        &std_dir,
+    );
+    std::fs::create_dir_all(std_dir.join("zz_probe")).unwrap();
+    std::fs::write(std_dir.join("zz_probe/index.velt"), PROBE).unwrap();
     let file = dir.path().join("long_poll.velt");
-    std::fs::write(&file, src).unwrap();
+    std::fs::write(&file, LONG_POLL).unwrap();
     let suffix = if cfg!(windows) { ".exe" } else { "" };
     let exe = dir.path().join(format!("long_poll{suffix}"));
     let o = command(env!("CARGO_BIN_EXE_velt"))
@@ -69,6 +123,8 @@ async function main() {
         .arg(&exe)
         .current_dir(dir.path())
         .env("VELT_SCHEDULER", "std")
+        .env("VELT_STD", &std_dir)
+        .env("VELT_HOME", dir.path().join("home"))
         .output()
         .unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
