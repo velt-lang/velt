@@ -21,5 +21,6 @@ function main() {
   console.log(u);
   const add = (x, y) => x + y;
   console.log("sum " + [1, 2].reduce(add, 0) + JSON.parse(text));
+  console.log("n " + [1, 2].reduce(add, ("m" + JSON.parse(JSON.stringify("o" + id("p" + JSON.parse(text))))).length));
 }
 main();
