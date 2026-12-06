@@ -287,10 +287,11 @@ impl FnLower<'_, '_> {
         let keys = self.listed_keys(d, std_prefix);
         let str_ = self.cx.str_ty();
         let sa = self.cx.intern(TyKind::Array(str_));
-        // An object with its own key order pushes its keys in a loop: room for all of them.
+        // An object with its own key order writes its keys in a loop: room for all of them, and
+        // for the one store past them that its string keys' loop may make (key_order_names.rs).
         let v = match self.cx.order_slot(ty) {
             Some(_) if !keys.is_empty() => {
-                self.with_capacity(cint(keys.len() as i128, Ty::U64), sa)
+                self.with_capacity(cint(keys.len() as i128 + 1, Ty::U64), sa)
             }
             _ => self.array_lit(&[], sa),
         };
@@ -311,16 +312,32 @@ impl FnLower<'_, '_> {
                 lw.push_value(&arr, str_, Operand::Copy(Place::local(s)));
             });
         }
-        // In the object's own order when its type's is each object's own (key_order_word.rs).
-        let items: Vec<(u32, (u32, String, bool))> = (keys.into_iter())
-            .map(|(name, i, optional)| {
-                let index = (std_prefix + i) as u32;
-                (index, (index, name, optional))
-            })
+        let items: Vec<(u32, String, bool)> = (keys.into_iter())
+            .map(|(name, i, optional)| ((std_prefix + i) as u32, name, optional))
             .collect();
-        self.each_key_in_order(vp, ty, &items, |lw, (index, name, optional)| {
-            lw.push_field_key(vp, ty, (*index, name, *optional), (&arr, str_));
-        });
+        // In the object's own order when its type's is each object's own (key_order_word.rs):
+        // its string keys from a table, in one loop over its word (key_order_names.rs).
+        let Some(wp) = self.order_place(vp, ty) else {
+            for (index, name, optional) in &items {
+                self.push_field_key(vp, ty, (*index, name, *optional), (&arr, str_));
+            }
+            return ap;
+        };
+        let groups: Vec<u8> = items.iter().map(|k| self.key_group(d, k.0)).collect();
+        for g in 0..3 {
+            let of_group = (items.iter().zip(&groups)).filter(|(_, &kg)| kg == g);
+            match g {
+                1 => {
+                    let words: Vec<&(u32, String, bool)> = of_group.map(|(k, _)| k).collect();
+                    self.push_word_keys(&wp, vp, ty, &words, (&arr, str_));
+                }
+                _ => {
+                    for ((index, name, optional), _) in of_group {
+                        self.push_field_key(vp, ty, (*index, name, *optional), (&arr, str_));
+                    }
+                }
+            }
+        }
         ap
     }
 
