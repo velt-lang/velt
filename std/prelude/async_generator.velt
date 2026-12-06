@@ -66,7 +66,7 @@ export class AsyncGenerator<T, E = never> implements AsyncIterator<T, E>, AsyncI
 
   // `return(value)` called through `any` (the compiler calls this for it): closes the generator
   // as `return()` does and resolves to a result finished with `value`, as JavaScript does.
-  async [GENERATOR_RETURN_VALUE](value: any): Promise<any> {
+  async [GENERATOR_RETURN_VALUE](value: any): Promise<{ value: any; done: boolean }> {
     await this.return();
     return { value: value, done: true };
   }

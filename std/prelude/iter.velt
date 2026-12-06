@@ -209,8 +209,10 @@ export class Generator<T, E = never, N = never> implements Iterator<T, E>, Itera
 
   // `return(value)` called through `any` (the compiler calls this for it): closes the generator
   // as `return()` does and finishes with `value`, as JavaScript does. Typed code can't pass a
-  // value yet: the result type has no room for it (#4497).
-  [GENERATOR_RETURN_VALUE](value: any): any {
+  // value yet: the result type has no room for it (#4497). Its result is an object type, not
+  // `any`: the call slot boxes it, so a program that calls no `return(v)` through `any` has no
+  // conversion to `any` from here.
+  [GENERATOR_RETURN_VALUE](value: any): { value: any; done: boolean } {
     generatorReturn(this);
     return { value: value, done: true };
   }
