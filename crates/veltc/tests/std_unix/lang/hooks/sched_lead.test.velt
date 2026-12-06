@@ -3,8 +3,9 @@
 // inner has an event, not again until rearmed, again at once when rearmed with the event still
 // there, and not once it was taken. On real reactors, one thread: the inner one's event is its
 // own wake. And the worker that waited for them publishes the length of its queue after its turn
-// (`helped`), and lends a sleeper's woken tasks up to `LEND_MAX` per turn (`takes`), on worker
-// blocks built by hand. Run from a copy of std by
+// (`helped`) and lends a sleeper's woken tasks up to `LEND_MAX` per turn (`takes`); the stall
+// monitor wakes a worker asleep on its word when every one is and nobody waits in the outer
+// reactor (`wakeIdle`). On worker blocks built by hand. Run from a copy of std by
 // crates/veltc/tests/std_scheduler_lead.rs (macOS and Linux).
 import { describe, expect, it } from "velt/test";
 import * as r from "#reactor";
@@ -179,5 +180,49 @@ describe("velt/lang/hooks the worker that waits for all lends a sleeper's tasks"
     m.release(b, IO_BLOCK);
     m.release(w, t.E_SIZE);
     m.release(lead, t.E_SIZE);
+  });
+});
+
+describe("velt/lang/hooks the monitor, every worker parked", () => {
+  it("wakes one asleep on its word when nobody waits in the outer reactor", () => {
+    // A worker that parked while the tick held the outer reactor's lock sleeps on its word; with
+    // the others asleep there too, nobody delivered a listener's connections for 4-5 s (#4540).
+    const g = m.zeroed(t.E_SIZE);
+    const ws = m.zeroed(24);
+    const own = m.zeroed(t.E_SIZE);
+    const a = m.zeroed(t.E_SIZE);
+    const b = m.zeroed(t.E_SIZE);
+    m.st(ws, own);
+    m.st(ws + 8, a);
+    m.st(ws + 16, b);
+    m.st(g + t.E_WORKERS, ws);
+    m.st(g + t.E_COUNT, 3);
+    for (const w of [own, a, b]) {
+      m.st32(w + t.E_PARK, 1);
+    }
+    // Worker 0 sleeps in its own reactor: not this module's; 1 and 2 on their words.
+    m.st32(a + t.E_SLEEP_KIND, ld.SLEEP_WORD);
+    m.st32(b + t.E_SLEEP_KIND, ld.SLEEP_WORD);
+    const outer = r.open();
+    // With no outer reactor, or its lock taken (a worker waits there, or runs what it found and
+    // has its word down), nobody is woken.
+    expect(ld.wakeIdle(g, 0, false)).toBe(false);
+    expect(ld.wakeIdle(g, outer, true)).toBe(false);
+    expect(m.load(a + t.E_UNPARKS) + m.load(b + t.E_UNPARKS)).toBe(0);
+    // Free: the first asleep on its word wakes, the others sleep on.
+    expect(ld.wakeIdle(g, outer, false)).toBe(true);
+    expect(m.load32(a + t.E_PARK)).toBe(0);
+    expect(m.load(a + t.E_UNPARKS)).toBe(1);
+    expect(m.load32(b + t.E_PARK)).toBe(1);
+    expect(m.load(b + t.E_UNPARKS)).toBe(0);
+    expect(m.load32(own + t.E_PARK)).toBe(1);
+    // Nobody asleep on a word: nothing to wake.
+    m.st32(b + t.E_PARK, 0);
+    expect(ld.wakeIdle(g, outer, false)).toBe(false);
+    for (const w of [own, a, b]) {
+      m.release(w, t.E_SIZE);
+    }
+    m.release(ws, 24);
+    m.release(g, t.E_SIZE);
   });
 });
