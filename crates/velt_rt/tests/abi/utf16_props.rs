@@ -15,7 +15,6 @@
 
 use super::utf16_model::{self as model, show, wtf8_decode, wtf8_encode};
 use crate::str::{velt_rt_str_concat, velt_rt_str_drop, wtf8, VeltStr};
-use crate::str_ops::slice::*;
 use crate::strbuf::{velt_rt_strbuf_new, velt_rt_strbuf_push_str};
 use std::mem::MaybeUninit;
 
@@ -233,8 +232,8 @@ fn check_one(rng: &mut Rng, alphabets: &[Alphabet]) -> Result<(), String> {
         match rng.below(5) {
             0 => diff(format!("{}.length", show(&s)), rt_length(rs), s.len()),
             1 => {
-                // A piece cut at whole code points with its unit count, as std's `sliceWide`
-                // cuts one (std/lang/string/positions.velt): the model's slice, no count.
+                // A piece cut at whole code points, in the form std's `byteSlice` gives it
+                // (std/lang/string/byte_slice.velt): the model's slice and its units.
                 let (a, b) = (gen_pos(rng, s.len()), gen_pos(rng, s.len()));
                 let clamp = |i: i64| i.clamp(0, s.len() as i64) as usize;
                 let (ua, ub) = (clamp(a), clamp(b).max(clamp(a)));
@@ -243,10 +242,7 @@ fn check_one(rng: &mut Rng, alphabets: &[Alphabet]) -> Result<(), String> {
                     return Ok(());
                 }
                 let (piece, units) = {
-                    let mut out = MaybeUninit::<VeltStr>::uninit();
-                    let (from, to, n) = (pa.0 as u64, pb.0 as u64, (ub - ua) as u64);
-                    byte_slice(rs, from, to, n, out.as_mut_ptr());
-                    let mut t = out.assume_init();
+                    let mut t = rs.substring(pa.0, pb.0);
                     let got = (wtf8_decode(t.as_bytes()), t.units());
                     velt_rt_str_drop(&mut t);
                     got

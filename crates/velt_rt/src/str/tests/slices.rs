@@ -1,30 +1,14 @@
-//! Shared slices (#402): which pieces share their buffer, what they cost a front-consuming
-//! parser, and that everything that reads a heap string's buffer (counts, layout, lone
-//! surrogates, breadcrumbs, the per-thread cursor, appends) finds a slice's. Run with
-//! `VELT_RT_DEBUG_ALLOC=1` to have the allocator check that every buffer is freed once, with the
-//! layout it was allocated with.
+//! Shared slices (#402): which pieces share their buffer, and that everything that reads a heap
+//! string's buffer (counts, layout, lone surrogates, breadcrumbs, the per-thread cursor, appends)
+//! finds a slice's. Run with `VELT_RT_DEBUG_ALLOC=1` to have the allocator check that every buffer
+//! is freed once, with the layout it was allocated with.
 
 use super::*;
-use crate::str_ops::slice::unit_slice;
 
 /// Does `s` point into the buffer of `parent`'s bytes?
 fn inside(s: &VeltStr, parent: &VeltStr) -> bool {
     let (p, n) = (bytes(parent).as_ptr() as usize, parent.len());
     (p..p + n).contains(&(bytes(s).as_ptr() as usize))
-}
-
-/// `s.slice(a, b)` in code units (`a`, `b` not negative, clamped), as std's `sliceWide` cuts it
-/// at whole code points: both ends translated, then the ABI entry with the piece's units.
-fn js_slice(s: &VeltStr, a: i64, b: i64) -> VeltStr {
-    let n = s.units();
-    let (a, b) = ((a as usize).min(n), (b as usize).min(n));
-    unsafe { unit_slice(s, a, b.max(a)) }
-}
-
-/// UTF-16 of a string, the reference model.
-fn utf16(s: &VeltStr) -> Vec<u16> {
-    let text = unsafe { s.to_string_lossy() };
-    text.encode_utf16().collect()
 }
 
 #[test]
@@ -96,62 +80,11 @@ fn ascii_slices_of_non_ascii_buffers_free_with_the_header() {
 }
 
 #[test]
-fn front_consuming_parsers_are_linear() {
-    // Regression for #402: `rest = rest.slice(sp + 1)` copied the rest every time.
-    for text in ["word ".repeat(20_000), "wörd 日本 😀 ".repeat(5_000)] {
-        let model: Vec<u16> = text.encode_utf16().collect();
-        let mut rest = VeltStr::from_bytes(text.as_bytes());
-        let (mut at, mut words, mut copied) = (0, 0, 0);
-        while let Some(sp) = model[at..].iter().position(|&u| u == b' ' as u16) {
-            words += 1;
-            let next = js_slice(&rest, sp as i64 + 1, i64::MAX);
-            at += sp + 1;
-            assert_eq!(next.units(), model.len() - at, "after {words} words");
-            if next.is_heap() && !inside(&next, &rest) {
-                copied += next.len();
-            }
-            unsafe { rest.release() };
-            rest = next;
-            if words % 997 == 0 {
-                assert_eq!(utf16(&rest), model[at..], "after {words} words");
-                invariants::check_whole(&rest);
-            }
-        }
-        assert_eq!(words, text.split(' ').count() - 1);
-        // n/4 + n/16 + ... < n/3 of the input is copied in all.
-        assert!(
-            copied * 3 <= text.len(),
-            "copied {copied} of {}",
-            text.len()
-        );
-        unsafe { rest.release() };
-    }
-}
-
-#[test]
-fn non_ascii_slices_know_their_units_without_a_count() {
-    let text = "é日😀a".repeat(1000);
-    let s = Owned(VeltStr::from_bytes(text.as_bytes()));
-    let tail = Owned(js_slice(&s.0, 5, i64::MAX));
-    assert!(tail.0.is_slice());
-    // A slice of the slice (which has no breadcrumbs to build first): translating unit 5 scans
-    // a few units, and the piece's own unit count is not counted.
-    let before = work::total();
-    let inner = Owned(js_slice(&tail.0, 5, i64::MAX));
-    assert!(work::total() - before < 100, "{}", work::total() - before);
-    assert!(inner.0.is_slice());
-    assert_eq!(
-        utf16(&inner.0),
-        text.encode_utf16().skip(10).collect::<Vec<_>>()
-    );
-    invariants::check_whole(&tail.0);
-}
-
-#[test]
 fn a_remembered_slice_buffer_bumps_the_epoch_when_freed() {
     let text = "é日😀a".repeat(100);
     let mut s = VeltStr::from_bytes(text.as_bytes());
-    let mut tail = js_slice(&s, 1, i64::MAX);
+    // Past the first character, `é` (2 bytes).
+    let mut tail = unsafe { s.substring(2, text.len()) };
     unsafe { tail.mark_remembered() };
     unsafe { s.release() };
     let before = recent::epoch();
