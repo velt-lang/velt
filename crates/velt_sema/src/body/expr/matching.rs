@@ -514,6 +514,10 @@ impl FnCx<'_, '_> {
             self.expr(rhs, exp, Want::Move);
             return s;
         }
+        // A `void` result is `undefined`: the left side runs, the value is the right side's.
+        if s.ty == self.cx.ty.unit {
+            return self.always_nullish(s, rhs, exp, span);
+        }
         if self.param_shaped(s.ty) {
             return self.param_nullish(s, rhs, span);
         }
