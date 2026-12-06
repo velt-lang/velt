@@ -104,6 +104,7 @@ toJSON calls 2
 info 2
 debug %%
 n=5
+j={"a":[1,"x"]} 'q'
 a=x b=[1,{"k":"v"}]
 no specifiers x [ 1, { k: 'v' } ]
 p=2

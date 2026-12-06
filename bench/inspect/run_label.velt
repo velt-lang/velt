@@ -1,8 +1,12 @@
-// `console.log(label, i)` with a label held in a variable (#4542): the format string is read as
-// the program runs, and a line without specifiers prints its arguments as their types do.
+// `console.log(label, i)` with a label known only as the program runs, a parameter (#4542): the
+// format string is read as the program runs, and a line without specifiers prints its arguments
+// as their types do. (A constant's label is formatted when compiling.)
+function show(label: string, i: number): void {
+  console.log(label, i);
+}
+
 function main(): void {
-  const label = "item";
   for (let i = 0; i < 20000; i++) {
-    console.log(label, i);
+    show("item", i);
   }
 }

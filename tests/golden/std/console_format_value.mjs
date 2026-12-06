@@ -350,6 +350,8 @@ console.debug(fmt("debug %%"));
 // #4542: format strings in a constant, a variable, a parameter, a template and a literal type
 const fConst = "n=%d";
 console.log(fConst, 5);
+const fJson = "j=%j %o";
+console.log(fJson, { a: [1, "x"] }, "q");
 let fVar = "a=%s b=%j";
 console.log(fVar, "x", [1, { k: "v" }]);
 fVar = "no specifiers";

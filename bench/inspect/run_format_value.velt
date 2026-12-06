@@ -1,9 +1,11 @@
-// `console.log(fmt, i, s)` with a format string held in a variable (#4542): std splits it as the
-// program runs and writes its arguments as `any`.
+// `console.log(fmt, i, s)` with a format string known only as the program runs, a parameter
+// (#4542): std splits it as the program runs and writes a number and a string without `any`.
+function show(fmt: string, i: number, s: string): void {
+  console.log(fmt, i, s);
+}
+
 function main(): void {
-  const fmt = "item %d of %s";
-  const s = "a list";
   for (let i = 0; i < 20000; i++) {
-    console.log(fmt, i, s);
+    show("item %d of %s", i, "a list");
   }
 }

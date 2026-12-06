@@ -860,9 +860,18 @@ fn line_breaking_is_checked_once_a_container_may_be_printed_at_the_top_level() {
         ("console.log(new Date(0).toLocaleTimeString());", false),
         // A format string known only as the program runs (#4542): std inspects what its
         // arguments may hold, so only arguments that may hold an object need the layout.
-        ("const f = \"%d\";\n  console.log(f, 1, \"s\", true);", false),
-        ("const f = \"%s\";\n  const n: number | null = 1;\n  console.log(f, n);", false),
-        ("const f = \"%s\";\n  console.log(f, new P());", true),
+        (
+            "const g = (f: string): void => console.log(f, 1, \"s\", true);\n  g(\"%d\");",
+            false,
+        ),
+        (
+            "const n: number | null = 1;\n  const g = (f: string): void => console.log(f, n);\n  g(\"%s\");",
+            false,
+        ),
+        (
+            "const g = (f: string): void => console.log(f, new P());\n  g(\"%s\");",
+            true,
+        ),
         ("const f: any = \"%s\";\n  console.log(f, [1]);", true),
     ] {
         let src = format!("{class}function main() {{\n  {body}\n}}\n");
@@ -929,4 +938,22 @@ fn the_epoch_reclaimer_is_checked_only_for_an_atomic_that_holds_a_reference() {
             assert!(checked(&p, f), "{f} is not checked: {src}");
         }
     }
+}
+
+#[test]
+fn a_constant_format_string_is_formatted_when_compiling() {
+    // `console.log(f, x)` (#4542): a variable of a string literal type holds its text, which sema
+    // splits when compiling, as a literal's; only a string known as the program runs loads std's
+    // run-time formatter (std/lang/hooks/console_format_value.velt).
+    let runtime = "std/lang/hooks/console_format_value::consoleFormats";
+    let loaded = |src: &str| {
+        ok_src(src)
+            .defs
+            .iter()
+            .any(|d| matches!(d, Def::Fn(x) if x.name == runtime))
+    };
+    let constant = "const LINE = \"%s=%d\";\nfunction main() {\n  const f = \"n=%d\";\n  console.log(f, 1);\n  console.log(LINE, \"k\", 2);\n}\n";
+    assert!(!loaded(constant), "{constant}");
+    let param = "function show(f: string) {\n  console.log(f, 1);\n}\nfunction main() {\n  show(\"n=%d\");\n}\n";
+    assert!(loaded(param), "{param}");
 }
