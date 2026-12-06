@@ -173,6 +173,12 @@ the crate. The same inputs give the same modules, diagnostics and order for ever
   local `LocalDef::weak` and a lowered `weak` module `let` `GlobalDef::weak`, their reads
   `Intrinsic::WeakRead` (hir_encodings.md).
 
+## Comma operator (additive AST extension, #4232)
+- `ExprKind::Comma(Vec<Expr>)`: `a, b, …` with at least two operands, where the grammar has an
+  `Expression` (statements, parentheses, conditions, templates); arguments, elements and
+  initializers take an assignment expression, and in `a[i, j]` the commas separate keys. The AST
+  encoding's version (`AST_FORMAT`) is `0x12` with it (variant 29). Sema lowers it to a HIR `Block`.
+
 ## Host functions (additive AST, HIR and VIR extension, #1735)
 - Decorators (`ast.rs`, https://github.com/velt-lang/velt/issues/2203): `Decorator { expr, span }`
   on `FnSig`, `Param`, `Field`, `TypeDecl` and `EnumDecl` (`decorators`, empty without any), and
