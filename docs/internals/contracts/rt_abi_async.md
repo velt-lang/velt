@@ -1034,15 +1034,12 @@ the pair; number parsing and `localeCompare` read each as U+FFFD. "Omitted" JS a
 passed as the value given in Notes.
 
 The searches, `split`, `trim` / `trimStart` / `trimEnd`, `replace` / `replaceAll`, `repeat`,
-`padStart` / `padEnd`, the code points of `for (const c of s)` and the case mapping (which keeps
-lone surrogates, #2196) are Velt code (std/lang/string/, std/lang/hooks/string.velt; #2198), with
-these rules, and so is the cut of a byte range they return pieces with (`byteSlice`,
-std/lang/string/byte_slice.velt, #2196; rt_abi.md "Which pieces share"); the runtime keeps the
-functions below.
-
-| Symbol | Signature | Notes |
-|---|---|---|
-| `velt_rt_str_join` | `(const VeltStrArray* parts, const VeltStr* sep, VeltStr* out)` | `parts.join(sep)`: sums the pieces' lengths and unit counts, then writes the result once (inline, or a heap buffer of exactly its size) |
+`padStart` / `padEnd`, the code points of `for (const c of s)`, the case mapping (which keeps
+lone surrogates, #2196) and `Array<string>.join` (std/lang/string/join.velt, #2196: the lengths
+summed first, then the result written once at its size) are Velt code (std/lang/string/,
+std/lang/hooks/string.velt; #2198), with these rules, and so is the cut of a byte range they
+return pieces with (`byteSlice`, std/lang/string/byte_slice.velt, #2196; rt_abi.md "Which pieces
+share"); the runtime keeps none of them.
 
 ### 12.3 JSON pull reader (`JSON.parse<T>`)
 
