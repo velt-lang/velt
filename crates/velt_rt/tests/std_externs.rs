@@ -336,8 +336,10 @@ fn mismatches(defs: &BTreeMap<String, Vec<(Sig, PathBuf)>>, required: bool) -> V
 /// `#net-tcp`'s default variants: native builds ask the executor in Velt,
 /// worker_index_sched.velt and std/net/tcp_sched.velt), std/lang/hooks/out_rt.velt
 /// (`#stdout-sys`' default variant: native builds write stdout and stderr from std,
-/// out_native.velt) and std/lang/hooks/thrown_at_wasm.velt (`#thrown-at`'s: native builds keep
-/// the last throw's location in std, thrown_at_native.velt) (#2196).
+/// out_native.velt), std/lang/hooks/thrown_at_wasm.velt (`#thrown-at`'s: native builds keep
+/// the last throw's location in std, thrown_at_native.velt) and std/lang/hooks/os_js.velt
+/// (`#sched-os`' JS host variant, which writes a debug view's line through the runtime's stderr,
+/// as out_rt.velt does) (#2196).
 const WASM_ONLY_BINDINGS: &[&str] = &[
     "std/fs/rt.velt",
     "std/fs/rt_sync.velt",
@@ -345,6 +347,7 @@ const WASM_ONLY_BINDINGS: &[&str] = &[
     "std/task/rt.velt",
     "std/task/signal_rt.velt",
     "std/lang/hooks/out_rt.velt",
+    "std/lang/hooks/os_js.velt",
     "std/process/tty_wasm.velt",
     "std/lang/hooks/thrown_at_wasm.velt",
 ];
@@ -394,7 +397,7 @@ fn wasm_tcp_binding(paths: &[PathBuf]) -> bool {
 }
 
 /// Whether `name`, declared in `paths` and not defined by velt_rt, is a WebAssembly-only leaf:
-/// declared in one file of `WASM_ONLY_BINDINGS` and nowhere else, and defined by velt_rt_wasm (whose check
+/// declared in files of `WASM_ONLY_BINDINGS` and nowhere else, and defined by velt_rt_wasm (whose check
 /// below verifies its signature). A declaration velt_rt lacks in any other std file is a
 /// mistake, even when velt_rt_wasm has it.
 fn wasm_only_leaf(
@@ -402,16 +405,12 @@ fn wasm_only_leaf(
     paths: &[PathBuf],
     wasm: &BTreeMap<String, Vec<(Sig, PathBuf)>>,
 ) -> bool {
-    let in_one_file = |file: &str| {
-        let Ok(bindings) = repo().join(file).canonicalize() else {
-            return false;
-        };
-        !paths.is_empty()
-            && paths
-                .iter()
-                .all(|p| p.canonicalize().is_ok_and(|p| p == bindings))
-    };
-    WASM_ONLY_BINDINGS.iter().any(|f| in_one_file(f)) && wasm.contains_key(name)
+    let bindings: Vec<PathBuf> = WASM_ONLY_BINDINGS
+        .iter()
+        .filter_map(|f| repo().join(f).canonicalize().ok())
+        .collect();
+    let in_bindings = |p: &PathBuf| p.canonicalize().is_ok_and(|p| bindings.contains(&p));
+    !paths.is_empty() && paths.iter().all(in_bindings) && wasm.contains_key(name)
 }
 
 #[test]
@@ -441,9 +440,9 @@ fn std_declarations_match_velt_rt() {
     );
 }
 
-/// The exemption covers the files of `WASM_ONLY_BINDINGS` only: the same name declared in another
-/// std file (a native-only file declaring what velt_rt removed), alone or besides one of them, is
-/// not exempt, nor is a name velt_rt_wasm doesn't define.
+/// The exemption covers the files of `WASM_ONLY_BINDINGS` only, one or several of them: the same
+/// name declared in another std file (a native-only file declaring what velt_rt removed), alone or
+/// besides them, is not exempt, nor is a name velt_rt_wasm doesn't define.
 #[test]
 fn only_the_wasm_bindings_may_declare_what_velt_rt_lacks() {
     let wasm = rust_definitions(&runtime_sources("velt_rt_wasm"));
@@ -466,6 +465,13 @@ fn only_the_wasm_bindings_may_declare_what_velt_rt_lacks() {
         std::slice::from_ref(&tty),
         &wasm
     ));
+    // Declared in two of the bindings files (stdout's and the JS host's executor core).
+    let out = repo().join("std/lang/hooks/out_rt.velt");
+    let os_js = repo().join("std/lang/hooks/os_js.velt");
+    let both = [out, os_js];
+    assert!(wasm_only_leaf("velt_rt_write_byte", &both, &wasm));
+    let with_other = [both[0].clone(), both[1].clone(), other.clone()];
+    assert!(!wasm_only_leaf("velt_rt_write_byte", &with_other, &wasm));
     assert!(!wasm_only_leaf("velt_rt_isatty", &[tty, other], &wasm));
 }
 

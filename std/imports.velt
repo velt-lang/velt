@@ -73,11 +73,18 @@ export const imports: Imports = {
     default: "./lang/hooks/word_wait_none.velt",
   },
   /**
-   * The two OS calls the executor in Velt's core makes whatever its reactor (std/lang/hooks/
-   * sched_mem.velt, sched_io_wait.velt): `sched_yield` and `clock_gettime`, or on Windows
-   * `SwitchToThread` and the performance counter.
+   * The OS calls the executor in Velt's core makes whatever its reactor (std/lang/hooks/
+   * sched_mem.velt, sched_io_wait.velt, sched_cells.velt): `sched_yield`, `clock_gettime`, a write
+   * to stderr and `abort`, or on Windows `SwitchToThread` and the performance counter, or on a JS
+   * host (no C library) nothing to give the core to, the host's clock and the runtime's own.
    */
-  "#sched-os": { win32: "./lang/hooks/os_win32.velt", default: "./lang/hooks/os_posix.velt" },
+  "#sched-os": {
+    win32: "./lang/hooks/os_win32.velt",
+    js: "./lang/hooks/os_js.velt",
+    default: "./lang/hooks/os_posix.velt",
+  },
+  /** Blocks as long-lived as a thread: the C library's, or the runtime's on a JS host. */
+  "#mem-lasting": { js: "./lang/hooks/lasting_js.velt", default: "./lang/hooks/lasting_c.velt" },
   /** stdout and stderr's writer; `#stdout-os`: its OS calls, `#out-libc`: per C library. */
   "#stdout-sys": { native: "./lang/hooks/out_hooked.velt", default: "./lang/hooks/out_rt.velt" },
   "#stdout-os": { win32: "./lang/hooks/out_win32.velt", default: "./lang/hooks/out_posix.velt" },
@@ -265,9 +272,14 @@ export const imports: Imports = {
   },
   /**
    * The C library's socket functions those sockets call (std/net/fd_socket.velt, fd_io.velt,
-   * fd_addr.velt, std/lang/hooks/sched_io_write.velt), or Winsock's under the same names.
+   * fd_addr.velt, std/lang/hooks/sched_io_write.velt), or Winsock's under the same names, or on a
+   * JS host, which has neither, functions that fail as without sockets.
    */
-  "#net-calls": { win32: "./net/calls_win32.velt", default: "./net/calls_posix.velt" },
+  "#net-calls": {
+    win32: "./net/calls_win32.velt",
+    js: "./net/calls_js.velt",
+    default: "./net/calls_posix.velt",
+  },
   /**
    * `streamPair`'s two connected sockets (std/net/pair.velt): a `socketpair`, or on Windows,
    * which has none, a loopback connection.
