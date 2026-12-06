@@ -1,6 +1,6 @@
 // A closure calling a closure that reads a later class `const`, pushed into an array before
-// the reader and run in a `try` before the `const` is set: the read stops the program with
-// the `ReferenceError` (#4408), as before, instead of reading the unset object (a crash).
+// the reader and run in a `try` before the `const` is set: the `catch` takes the read's
+// `ReferenceError`, as in Node (#4487), instead of reading the unset object (a crash).
 class K {
   v: number;
   constructor(v: number) {

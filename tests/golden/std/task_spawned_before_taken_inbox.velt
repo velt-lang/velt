@@ -1,0 +1,72 @@
+// check: only with VELT_THREADS=4 VELT_RESCUE=0
+// check: also with VELT_THREADS=8 VELT_RESCUE=0
+// A task spawned in a poll starts before input that the same turn took from the inbox before
+// that poll, as in Node, where the spawned function starts in the poll itself (issue #4459). Two
+// tasks on worker 0, A and B, wait on channels that a task on worker 1 sends to while worker 0
+// runs a long poll; one take of the inbox queues both, and A spawns `x`: Node prints `A x B`.
+// The spawn's pass ahead of B survives a helper's take of the tasks behind it (which leaves the
+// pinned `x`): the rounds go on long enough for worker 0 to offer half of its queue. The
+// monitor's moves are off: the long poll is a stall to it.
+// Node twin: task_spawned_before_taken_inbox.mjs.
+import { Channel, channel } from "velt/sync";
+
+const READY = new Atomic<i64>(0);
+const order: string[] = [];
+const spawned: Promise<void>[] = [];
+
+function spin(ms: number): void {
+  const end = performance.now() + ms;
+  while (performance.now() < end) {}
+}
+
+async function x(i: number): Promise<void> {
+  order.push(`x${i}`);
+}
+
+async function ta(ch: Channel<i64>, i: number): Promise<void> {
+  await ch.receive();
+  order.push(`A${i}`);
+  spawned.push(spawn(x(i), { worker: 0 }));
+}
+
+async function tb(ch: Channel<i64>, i: number): Promise<void> {
+  await ch.receive();
+  order.push(`B${i}`);
+}
+
+async function waker(a: Channel<i64>, b: Channel<i64>): Promise<void> {
+  const end = performance.now() + 10000;
+  while (READY.load() === 0 && performance.now() < end) {}
+  a.trySend(1);
+  b.trySend(2);
+}
+
+async function main(): Promise<void> {
+  let good = 0;
+  const rounds = 40;
+  for (let i = 0; i < rounds; i++) {
+    READY.store(0);
+    const a = channel<i64>(1);
+    const b = channel<i64>(1);
+    const pa = spawn(ta(a, i), { worker: 0 });
+    const pb = spawn(tb(b, i), { worker: 0 });
+    await yieldNow();
+    const w = spawn(waker(a, b), { worker: 1 });
+    READY.store(1);
+    spin(5);
+    await w;
+    await pa;
+    await pb;
+    for (const s of spawned) {
+      await s;
+    }
+    spawned.length = 0;
+    const n = order.length;
+    if (order[n - 3] === `A${i}` && order[n - 2] === `x${i}` && order[n - 1] === `B${i}`) {
+      good++;
+    } else {
+      console.log(`round ${i}: ${order.slice(n - 3).join(" ")}`);
+    }
+  }
+  console.log(`spawned first in ${good} of ${rounds}`);
+}

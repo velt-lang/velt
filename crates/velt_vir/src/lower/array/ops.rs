@@ -524,7 +524,7 @@ impl FnLower<'_, '_> {
 
     /// Room for `n` more elements: when `len + n` exceeds the capacity, the buffer is
     /// allocated or reallocated to exactly `len + n` (one move of the elements, no doubling).
-    fn reserve(&mut self, arr: &Place, elem: TyId, n: Operand) {
+    pub(in crate::lower) fn reserve(&mut self, arr: &Place, elem: TyId, n: Operand) {
         let len = Self::arr_field(arr, 1);
         let need = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Add, len, n));
         let cap = self.rvalue_temp(Ty::U64, Rvalue::Use(Self::arr_field(arr, 2)));

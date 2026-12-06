@@ -20,6 +20,7 @@
 
 mod abi;
 mod adapters;
+mod address_thunk;
 mod adt;
 mod any;
 mod any_args;
@@ -150,6 +151,7 @@ mod js_string;
 mod json;
 mod key_any;
 mod key_order;
+mod key_order_names;
 mod key_order_word;
 mod keys;
 mod kinds;
@@ -193,6 +195,7 @@ mod share;
 mod simd;
 mod spread_object;
 mod spread_update;
+mod spread_word;
 mod srcloc;
 mod stabilize;
 mod static_atomic;
@@ -214,6 +217,7 @@ mod track_caller;
 mod transfer;
 mod transfer_map;
 mod truthy;
+mod tuple_view;
 mod type_kinds;
 #[cfg(test)]
 pub(crate) use type_kinds::keeps_queries;

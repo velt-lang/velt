@@ -20,6 +20,7 @@
 
 import { inline, noInline } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
+import * as q from "./sched_queue";
 import * as t from "./sched_task";
 import * as tw from "./sched_turn_work";
 
@@ -118,6 +119,7 @@ function takeMarked(e: usize, head: usize, tail: usize): usize {
         m.st(e + tail, prev);
       }
       m.st(k + t.T_NEXT, 0);
+      q.left(e, k);
       return k;
     }
     prev = k;

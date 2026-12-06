@@ -51,3 +51,11 @@ pub(super) fn define_tls(program: &mut vir::Program, tls: &[String]) {
         });
     }
 }
+
+/// Can a build for `target` link an object with thread-local values (`tls` manifest lines), the
+/// program defining their storage: where its debug backend has thread-local data
+/// (`velt_codegen_cl::has_thread_local_data`), and on WebAssembly, whose thread-local values are
+/// the program's globals. The cache's and a toolchain's objects answer alike.
+pub(super) fn shares_thread_locals(target: &str) -> bool {
+    velt_codegen_cl::has_thread_local_data(target) || velt_codegen_llvm::is_wasm(target)
+}

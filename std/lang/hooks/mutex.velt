@@ -1,12 +1,12 @@
-// velt/lang/hooks (internal): a `Mutex`'s lock (#2196), which lowering calls for `m.with(f)` on a
-// native target (velt_vir `async_fn/sync.rs`). The lock is the `Mutex`'s 8-byte lock
-// word (its bits: mutex_slow.velt). An uncontended lock or unlock is one
-// compare-and-swap here; the slow paths (mutex_slow.velt, by role, so that their prebuilt object
+// velt/lang/hooks (internal): a `Mutex`'s lock (#2196), which lowering calls for `m.with(f)` where
+// the executor in Velt runs (every target; velt_vir `async_fn/sync.rs`). The lock is
+// the `Mutex`'s 8-byte lock word (its bits: mutex_slow.velt). An uncontended lock or unlock is
+// one compare-and-swap here; the slow paths (mutex_slow.velt, by role, so that their prebuilt object
 // serves) run only when the lock is held (it spins a little, then the thread sleeps) or when
 // threads are asleep on it (the unlock wakes one). `with` callbacks never await and are short, so
 // a thread that holds the lock releases it soon on the thread that took it.
-// The lock counts no `Mutex`es for the module lock (sched_module.velt never read the count); a
-// wasm build keeps the runtime's lock, where lowering calls the runtime as before.
+// The lock counts no `Mutex`es for the module lock (sched_module.velt never read the count). With
+// one thread (WebAssembly) a held lock is the thread's own: the slow path stops the program.
 
 import { addressAtomicCas, hookCall, inline } from "velt/lang/intrinsics";
 

@@ -1,0 +1,28 @@
+// A generic call whose type comes from nothing but the string it is concatenated with
+// (`"k" + JSON.parse(text)`): the string types it, while a call that infers its type from its
+// arguments keeps that type (`"s" + xs.reduce(f, 0)`, concat_generic_call_operand) (#4506).
+function id<T>(x: T): T {
+  return x;
+}
+
+function main(): void {
+  const text = "\"q\"";
+  console.log("k" + JSON.parse(text));
+  let t = "k";
+  t += JSON.parse(text);
+  console.log(t);
+  const s: string = JSON.parse(text) + "!";
+  console.log(s);
+  console.log("a" + JSON.parse(text) + "b" + JSON.parse(text));
+  console.log("c " + (text.length > 1 ? JSON.parse(text) : "w"));
+  console.log("i " + id(JSON.parse(text)));
+  const z: string = id("x") + JSON.parse(text);
+  console.log(z);
+  let u = "u";
+  u += structuredClone("z");
+  console.log(u);
+  const add = (x: number, y: number): number => x + y;
+  console.log("sum " + [1, 2].reduce(add, 0) + JSON.parse(text));
+  console.log("n " + [1, 2].reduce(add, ("m" + JSON.parse(JSON.stringify("o" + id("p" + JSON.parse(text))))).length));
+}
+main();
