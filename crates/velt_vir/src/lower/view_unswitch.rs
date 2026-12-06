@@ -644,7 +644,7 @@ impl FnLower<'_, '_> {
     fn may_make_tuple_view(&self, callee: &vir::Callee) -> bool {
         match callee {
             vir::Callee::Extern(e) => {
-                // A string's runtime functions (`velt_rt_str_drop` too) call nothing back.
+                // A string's runtime functions call nothing back.
                 let e = &self.cx.externs[e.0 as usize];
                 super::boxing::calls_back(e) && !e.symbol.starts_with("velt_rt_str")
             }
