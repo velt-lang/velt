@@ -7,8 +7,8 @@
 //! evaluated before any is converted: when a conversion may run the program's code
 //! (`toString()`, `valueOf()`, `toJSON()`), the arguments are evaluated into temporaries first.
 //! velt_vir's console lowering splits the literal again and writes the pieces
-//! (`lower/console_format.rs`). A format string that is not a literal is printed as it is,
-//! followed by the other arguments: Node would read its specifiers.
+//! (`lower/console_format.rs`). A format string that is not a literal is read as the program
+//! runs (`console_format_value.rs`).
 
 use velt_common::std_hooks::{hook_index as ix, Hook, HOOKS};
 use velt_common::Span;
@@ -55,7 +55,8 @@ impl FnCx<'_, '_> {
         // What the lowering sees (console.rs asks `literal_text` of the same expression).
         let p = self.print_value(first, h);
         let Some(fmt) = literal_text(&p).map(str::to_string) else {
-            return Err(p);
+            // A string known only as the program runs (`console_format_value.rs`).
+            return self.console_format_value(intr, p, more, span);
         };
         let Some(parts) = split(&fmt, more.len()) else {
             return Err(p);

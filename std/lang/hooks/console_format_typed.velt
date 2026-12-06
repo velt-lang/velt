@@ -1,0 +1,172 @@
+// velt/lang/hooks (internal): `console.log(fmt, x)` with a format string known only as the
+// program runs (#4542) whose arguments are all of type `number`, an integer type, `boolean` or
+// `string`: sema passes each argument's kind (`NUM`, `INT`, `BOOL`, `STR`) and its value among
+// the numbers (`NUM`) or the texts (the others: an integer and a boolean as `String(x)` writes
+// them), so the line needs no `any` and none of the conversions of one.
+
+import { hookCall, strByteAt, strByteLen } from "velt/lang/intrinsics";
+import {
+  formatPlan,
+  LEFT,
+  numberText,
+  pushPiece,
+  TEXT,
+} from "velt/lang/hooks/console_format_value";
+
+declare function velt_rt_strbuf_new(cap: u64, out: string);
+declare function velt_rt_strbuf_finish(buf: string, out: string);
+declare function velt_rt_strbuf_push_str(buf: string, s: string);
+declare function velt_rt_strbuf_push_inspect_str(buf: string, s: string);
+declare function velt_rt_strbuf_push_byte(buf: string, byte: u8);
+
+/** An argument's kind: a `number`, its value in `nums`. */
+const NUM: u8 = 0;
+/** An argument's kind: an integer, its text in `strs`. */
+const INT: u8 = 1;
+/** An argument's kind: a `boolean`, `"true"` or `"false"` in `strs`. */
+const BOOL: u8 = 2;
+
+/**
+ * The line `console.log(f, ...args)` prints when `consoleFormats(f)`, argument `k` of kind
+ * `kinds[k]` (`NUM`, `INT`, `BOOL`, else a string), its value the next of `nums` (a `NUM`) or of
+ * `strs` (any other).
+ */
+export function consoleFormatTyped(f: string, kinds: u8[], nums: f64[], strs: string[]): string {
+  // Where each argument's value is: its index in `nums` or in `strs`.
+  const slots: i64[] = [];
+  let ns: i64 = 0;
+  let ss: i64 = 0;
+  for (const k of kinds) {
+    if (k == NUM) {
+      slots.push(ns);
+      ns += 1;
+    } else {
+      slots.push(ss);
+      ss += 1;
+    }
+  }
+  let b = "";
+  velt_rt_strbuf_new(64, b);
+  const plan = formatPlan(f, kinds.length as u64);
+  for (let p = 0; p + 2 < plan.length; p += 3) {
+    const step = plan[p];
+    const from = plan[p + 1];
+    const to = plan[p + 2];
+    if (step == TEXT) {
+      pushPiece(b, f, from, to);
+      continue;
+    }
+    const k = from as i64;
+    const kind = kinds[k];
+    const n = kind == NUM ? nums[slots[k]] : 0;
+    const s = kind == NUM ? "" : strs[slots[k]];
+    if (step == LEFT) {
+      velt_rt_strbuf_push_str(b, " ");
+      // A string as it is; the others as their text.
+      const text = kind == NUM ? numberText(n) : s;
+      velt_rt_strbuf_push_str(b, text);
+    } else {
+      typedArg(b, step as u8, kind, n, s);
+    }
+  }
+  let out = "";
+  velt_rt_strbuf_finish(b, out);
+  return out;
+}
+
+/** Appends an argument of kind `kind` (its number `n` or text `s`) as specifier `c` writes it. */
+function typedArg(b: string, c: u8, kind: u8, n: f64, s: string): void {
+  if (c == 99) {
+    // `%c` takes its argument and writes nothing.
+    return;
+  }
+  if (kind == NUM) {
+    let text = "";
+    if (c == 105) {
+      text = numberText(hookCall("console_integer", n));
+    } else if (c == 102) {
+      text = numberText(hookCall("console_float", n));
+    } else if (c == 106) {
+      // `null` for what JSON has no number for; `0` for `-0`.
+      text = n != n || n == Infinity || n == -Infinity ? "null" : n == 0 ? "0" : String(n);
+    } else {
+      text = numberText(n);
+    }
+    velt_rt_strbuf_push_str(b, text);
+    return;
+  }
+  if (kind == INT) {
+    // An integer is its own value for every specifier.
+    velt_rt_strbuf_push_str(b, s);
+    return;
+  }
+  if (kind == BOOL) {
+    // `Number(true)` is 1; `parseInt("true")` and `parseFloat("true")` are NaN.
+    const text = c == 100 ? (s == "true" ? "1" : "0") : c == 105 || c == 102 ? "NaN" : s;
+    velt_rt_strbuf_push_str(b, text);
+    return;
+  }
+  if (c == 106) {
+    jsonString(b, s);
+    return;
+  }
+  if (c == 111 || c == 79) {
+    velt_rt_strbuf_push_inspect_str(b, s);
+    return;
+  }
+  const text =
+    c == 100
+      ? numberText(Number(s))
+      : c == 105 ? numberText(parseInt(s)) : c == 102 ? numberText(parseFloat(s)) : s;
+  velt_rt_strbuf_push_str(b, text);
+}
+
+/**
+ * Appends `s` as `JSON.stringify` writes a string: quoted, `"` and `\` escaped, the control
+ * characters as `\b \f \n \r \t` or `\u00xx`, and a lone surrogate (3 bytes from 0xED 0xA0) as
+ * `\udxxx`.
+ */
+export function jsonString(b: string, s: string): void {
+  const n = strByteLen(s) as u64;
+  velt_rt_strbuf_push_byte(b, 34);
+  let i: u64 = 0;
+  while (i < n) {
+    const c = strByteAt(s, i);
+    if (c == 34 || c == 92) {
+      velt_rt_strbuf_push_byte(b, 92);
+      velt_rt_strbuf_push_byte(b, c);
+    } else if (c < 32) {
+      const short = c == 8 ? 98 : c == 12 ? 102 : c == 10 ? 110 : c == 13 ? 114 : c == 9 ? 116 : 0;
+      velt_rt_strbuf_push_byte(b, 92);
+      if (short != 0) {
+        velt_rt_strbuf_push_byte(b, short as u8);
+      } else {
+        unitEscape(b, c as u64);
+      }
+    } else if (c == 0xed && i + 2 < n && strByteAt(s, i + 1) >= 0xa0) {
+      const unit =
+        ((c as u64) & 0xf) << 12 |
+        ((strByteAt(s, i + 1) as u64) & 0x3f) << 6 |
+        ((strByteAt(s, i + 2) as u64) & 0x3f);
+      velt_rt_strbuf_push_byte(b, 92);
+      unitEscape(b, unit);
+      i += 2;
+    } else {
+      velt_rt_strbuf_push_byte(b, c);
+    }
+    i += 1;
+  }
+  velt_rt_strbuf_push_byte(b, 34);
+}
+
+/** Appends `u` and four lowercase hex digits of `unit` (after the `\` already written). */
+function unitEscape(b: string, unit: u64): void {
+  velt_rt_strbuf_push_byte(b, 117);
+  for (let shift: u64 = 12;; shift -= 4) {
+    const d = (unit >> shift) & 0xf;
+    velt_rt_strbuf_push_byte(b, (d < 10 ? 48 + d : 87 + d) as u8);
+    if (shift == 0) {
+      break;
+    }
+  }
+}

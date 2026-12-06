@@ -1,0 +1,9 @@
+// `console.log(fmt, i, s)` with a format string held in a variable (#4542): std splits it as the
+// program runs and writes its arguments as `any`.
+function main(): void {
+  const fmt = "item %d of %s";
+  const s = "a list";
+  for (let i = 0; i < 20000; i++) {
+    console.log(fmt, i, s);
+  }
+}

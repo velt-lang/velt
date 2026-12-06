@@ -75,6 +75,11 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     "std/lang/hooks/tuple_view",
     // A `number` stored into an integer array's element (#3182), demanded where sema finds one.
     "std/lang/hooks/int_store",
+    // `console.log(fmt, x)` with a format string known only as the program runs (#4542),
+    // demanded by sema where it writes such a line.
+    "std/lang/hooks/console_format_value",
+    "std/lang/hooks/console_format_scalars",
+    "std/lang/hooks/console_format_typed",
     "std/lang/hooks/number_shortest",
     // std's writer on a native target (#2196), which std/lang/hooks/out_hooked.velt calls by role.
     "std/lang/hooks/out_native",
