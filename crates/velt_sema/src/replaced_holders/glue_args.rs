@@ -55,7 +55,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         I::SlotTransfer => true,
         I::FnAddress | I::FrameAddress | I::SlotSize | I::SlotStore | I::PromiseAt | I::RawAlloc => false,
         I::SymbolAddress | I::SymbolAt => false,
-        I::RawFree => false,
+        I::RawFree | I::RawRealloc => false,
         // Shares the promise an `any` holds into a wrapper; formats and copies nothing.
         I::AnyPromise | I::AnyIsPromise => false,
         // Run no user code (what they drop is counted as drops; the function values they call
@@ -87,6 +87,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::AddressArray
         | I::AddressArrayOwned
         | I::AddressStore
+        | I::AddressCopy
         | I::AtomicAddress
         | I::AddressAtomicLoad
         | I::AddressAtomicStore

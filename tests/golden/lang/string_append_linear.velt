@@ -1,8 +1,8 @@
-// check: heap strings at most 64
+// check: heap blocks at most 64
 // check: no leaks
 // Appending to a string variable or field in a loop is amortized O(1) per append: the text goes
 // onto the end of the old value's buffer, which grows geometrically. Copying the string on every
-// append (quadratic) would allocate one heap string per iteration.
+// append (quadratic) would allocate one string buffer per iteration.
 
 class Html {
   out: string = "";

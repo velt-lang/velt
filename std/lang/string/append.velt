@@ -1,0 +1,340 @@
+// velt/lang/string (internal): `s += t` (#2196 track K, S4 step 2), the `str_append` hook's work
+// (std/lang/hooks/str_core.velt): an append writes in place when `s` is inline with room or holds
+// the only reference to a heap buffer of its kind with room, grows that buffer geometrically when
+// it is full (moving an ASCII buffer behind a header for its first other text), and otherwise
+// makes `s` a new string (`a + b` is concat.velt). A high surrogate ending the text and a low one
+// starting the piece join into the pair's code point (canonical WTF-8), so the result counts two
+// lone surrogates less.
+//
+// The piece is read where it is, so it may be `s` itself (`s += s`) or lie in `s`'s buffer: an
+// in-place write goes past `s`'s text, which is all a piece of the unique buffer can be, and a
+// buffer that would grow or move under the piece has it copied out first.
+
+import {
+  addressCopy,
+  addressStore,
+  noInline,
+  rawAlloc,
+  rawFree,
+  share,
+  strByteLen,
+  strDataAddress,
+  strFromWords,
+  strLen,
+  strStoreWords,
+  strWord0,
+  strWord1,
+  strWord2,
+} from "velt/lang/intrinsics";
+import type { Mut } from "velt/lang/intrinsics/modes";
+import {
+  addHeader,
+  addLone,
+  growBuffer,
+  grown,
+  isOnly,
+  LONE_UNKNOWN,
+  loneField,
+  loneLessOne,
+  setLoneField,
+} from "velt/lang/string/buffer_alloc";
+import { appendUnique, moveInto, writeUnique } from "velt/lang/string/append_write";
+import { joined } from "velt/lang/string/concat";
+import {
+  appendInline,
+  joinedPair,
+  joinedText,
+  joinsBuffer,
+  joinsEnd,
+  loneOf,
+  startsWithLow,
+  wideLone,
+} from "velt/lang/string/text_parts";
+import {
+  INLINE,
+  INLINE_LONE,
+  INLINE_MAX,
+  INLINE_MAX_WIDE,
+  INLINE_WIDE,
+  SLICE,
+} from "velt/lang/string/value_bits";
+
+/**
+ * `s += t`. The common case, a piece without lone surrogates (ASCII, or inline without the flag)
+ * going into the unique heap buffer of `s` with room, is written here with nothing called, so
+ * the hook needs no frame of its own; a static or heap piece that is not ASCII goes into such a
+ * buffer through `appendWide`, and the rest is `appendAny`. The piece's form is read once
+ * (rt_abi.md "Strings"): inline, its length and units in its tag and its text in its own bytes;
+ * static or heap (a slice too), its address, length and units in `w0` and `w1`.
+ */
+export function append(s: Mut<string>, t: string): void {
+  const tw2 = strWord2(t);
+  const tw1 = strWord1(t);
+  const inl = (tw2 & INLINE) != 0;
+  const n = inl ? ((tw2 >> 56) & 0x1f) as usize : (tw1 & 0xffffffff) as usize;
+  const units =
+    inl ? ((tw2 & INLINE_WIDE) == 0 ? n : ((tw2 >> 48) & 0xff) as usize) : (tw1 >> 32) as usize;
+  const w2 = strWord2(s);
+  // A plain heap string (`w2`, its capacity, from 1 to below the slice bit).
+  if (w2 != 0 && w2 < SLICE) {
+    const w1 = strWord1(s);
+    const len = (w1 & 0xffffffff) as usize;
+    const data = strWord0(s) as usize;
+    if (len + n <= (w2 as usize) && isOnly(data)) {
+      // An ASCII piece goes into a buffer of either kind.
+      if (units == n) {
+        writeUnique(s, data, len, w1, w2, inl ? strDataAddress(t) : strWord0(t) as usize, n, n);
+        return;
+      }
+      // Other text into a buffer with a header (an ASCII one moves first, `appendSlow`): a static
+      // or heap piece through `appendWide`, an inline one here unless it may hold lone
+      // surrogates (counted from its text, the long way).
+      if ((w1 >> 32) != (w1 & 0xffffffff)) {
+        if (!inl) {
+          appendWide(s, t, n, units);
+          return;
+        }
+        if ((tw2 & INLINE_LONE) == 0) {
+          writeUnique(s, data, len, w1, w2, strDataAddress(t), n, units);
+          return;
+        }
+      }
+    }
+  } else if ((w2 & INLINE) != 0 && (!inl || (tw2 & INLINE_LONE) == 0)) {
+    // An inline string with room (`appendText`'s inline case, without its call), for a piece
+    // that joins nothing: an inline one without the flag, or a static or heap one not starting
+    // with a low surrogate (one with lone surrogates sets the flag).
+    const len = ((w2 >> 56) & 0x1f) as usize;
+    const at = inl ? strDataAddress(t) : strWord0(t) as usize;
+    if ((w2 & INLINE_WIDE) == 0 && units == n) {
+      if (len + n <= (INLINE_MAX as usize)) {
+        appendInline(s, len, at, n, len + n, 0);
+        return;
+      }
+    } else if (len + n <= (INLINE_MAX_WIDE as usize)) {
+      const lone = units == n || inl ? 0 : wideLone(strWord0(t), tw2);
+      if (lone == 0 || !startsWithLow(at, n)) {
+        const had = (w2 & INLINE_WIDE) == 0 ? len : ((w2 >> 48) & 0xff) as usize;
+        const flag = (w2 & INLINE_LONE) | (lone != 0 ? INLINE_LONE : 0);
+        appendInline(s, len, at, n, had + units, flag | INLINE_WIDE);
+        return;
+      }
+    }
+  }
+  appendAny(s, t, inl, n, units);
+}
+
+/**
+ * `append` of a static or heap piece that is not ASCII (`n` bytes, `units` code units) into the
+ * unique heap buffer of `s`, which has a header and room: its lone surrogates read from its words
+ * and the join tested with nothing else called, then counted and copied in place, or joined.
+ */
+@noInline
+function appendWide(s: Mut<string>, t: string, n: usize, units: usize): void {
+  const data = strWord0(s) as usize;
+  const len = (strWord1(s) & 0xffffffff) as usize;
+  const at = strWord0(t) as usize;
+  const lone = wideLone(strWord0(t), strWord2(t));
+  if (lone != 0) {
+    if (joinsBuffer(data, len, at, n)) {
+      appendJoined(s, at, n, units, lone);
+      return;
+    }
+    // A plain store of an unknown count, as `appendUnique`.
+    setLoneField(data, lone == LONE_UNKNOWN ? lone : addLone(loneField(data), lone));
+  }
+  writeUnique(s, data, len, strWord1(s), strWord2(s), at, n, units);
+}
+
+/** `append` for every other case: `t` is `n` bytes, `units` code units, inline when `inl`. */
+@noInline
+function appendAny(s: Mut<string>, t: string, inl: bool, n: usize, units: usize): void {
+  if (n == 0) {
+    return;
+  }
+  // The empty static string (all words 0, as `let s = ""` starts) has nothing to give up: an
+  // inline or heap piece becomes it (another reference to a buffer), a static one, which may be a
+  // borrowed view that must not be kept (rt_abi.md "Strings"), is copied at its size.
+  if (strWord2(s) == 0 && strWord1(s) == 0) {
+    if (strWord2(t) != 0) {
+      moveInto(s, share(t));
+    } else {
+      const lone = units != n ? LONE_UNKNOWN : 0;
+      moveInto(s, joinedText(strWord0(t) as usize, n, 0, 0, 0, 0, units, lone, n));
+    }
+    return;
+  }
+  const at = inl ? strDataAddress(t) : strWord0(t) as usize;
+  if (units == n) {
+    appendText(s, at, n, units, 0);
+    return;
+  }
+  const lone = loneOf(t);
+  if (lone != 0 && startsWithLow(at, n) && joinsEnd(s)) {
+    appendJoined(s, at, n, units, lone);
+    return;
+  }
+  appendText(s, at, n, units, lone);
+}
+
+/**
+ * Appends the `n` bytes at `at` (`units` code units, `lone` lone surrogates, joining nothing) to
+ * `s`: in place when there is room, else through `appendSlow`.
+ */
+function appendText(s: Mut<string>, at: usize, n: usize, units: usize, lone: u64): void {
+  const w2 = strWord2(s);
+  if ((w2 & INLINE) == 0) {
+    // A plain heap string (`w2`, its capacity, from 1 to below the slice bit).
+    if (w2 != 0 && w2 < SLICE) {
+      const w1 = strWord1(s);
+      const len = (w1 & 0xffffffff) as usize;
+      const ascii = (w1 >> 32) == (w1 & 0xffffffff);
+      const data = strWord0(s) as usize;
+      // An ASCII buffer has no header: its first other text moves it (`appendSlow`).
+      if (len + n <= (w2 as usize) && (!ascii || units == n) && isOnly(data)) {
+        appendUnique(s, data, len, at, n, units, lone);
+        return;
+      }
+    }
+  } else {
+    const len = ((w2 >> 56) & 0x1f) as usize;
+    if ((w2 & INLINE_WIDE) == 0 && units == n) {
+      if (len + n <= (INLINE_MAX as usize)) {
+        appendInline(s, len, at, n, len + n, 0);
+        return;
+      }
+    } else if (len + n <= (INLINE_MAX_WIDE as usize)) {
+      const had = (w2 & INLINE_WIDE) == 0 ? len : ((w2 >> 48) & 0xff) as usize;
+      const flag = (w2 & INLINE_LONE) | (lone != 0 ? INLINE_LONE : 0);
+      appendInline(s, len, at, n, had + units, flag | INLINE_WIDE);
+      return;
+    }
+  }
+  appendSlow(s, at, n, units, lone);
+}
+
+/**
+ * `appendText` when the text must move: a unique heap buffer of the right kind that is full
+ * grows; an ASCII one getting its first other text moves behind a header; anything else (static,
+ * full inline, shared, a slice) becomes a new string, the old one given up after the copy.
+ */
+@noInline
+function appendSlow(s: Mut<string>, at: usize, n: usize, units: usize, lone: u64): void {
+  const w0 = strWord0(s);
+  const w1 = strWord1(s);
+  const w2 = strWord2(s);
+  const len = strByteLen(s);
+  const need = len + n;
+  const total = strLen(s) + units;
+  const header = total != need;
+  if ((w2 & INLINE) == 0 && w2 != 0 && w2 < SLICE && isOnly(w0 as usize)) {
+    const data = w0 as usize;
+    const cap = w2 as usize;
+    if (at >= data && at < data + cap) {
+      // The piece lies in the buffer that is about to grow or move: copy it out first.
+      const copy = rawAlloc(n);
+      // SAFETY: a fresh block of `n` bytes, apart from the piece; freed once below.
+      unsafe {
+        addressCopy(copy, at, n);
+      }
+      appendSlow(s, copy, n, units, lone);
+      // SAFETY: the block of `rawAlloc(n)` above, no longer read.
+      unsafe {
+        rawFree(copy, n);
+      }
+      return;
+    }
+    const ascii = (w1 >> 32) == (w1 & 0xffffffff);
+    let moved: usize = 0;
+    let newCap: usize = 0;
+    if (header != ascii) {
+      newCap = grown(cap, need);
+      moved = growBuffer(data, cap, newCap, header);
+    } else {
+      // An ASCII buffer keeps its size (a builder's hint) when the text fits.
+      newCap = need <= cap ? cap : grown(cap, need);
+      moved = addHeader(data, cap, len, newCap);
+    }
+    // SAFETY: the buffer's only reference, moved: same text, new address and capacity.
+    unsafe {
+      strStoreWords(s, moved as u64, w1, newCap as u64);
+    }
+    appendUnique(s, moved, len, at, n, units, lone);
+    return;
+  }
+  // The old value's reference, given up when this function returns, after the copy.
+  // SAFETY: `s`'s own words: the reference moves here, and `s` gets the new string's.
+  const old = unsafe { strFromWords(w0, w1, w2) };
+  // A string's first text gets a buffer of its size; text appended to other text twice the room.
+  const cap = len == 0 ? need : grown(need, need);
+  const r = joinedText(
+    strDataAddress(old),
+    len,
+    0,
+    0,
+    at,
+    n,
+    total,
+    addLone(loneOf(old), lone),
+    cap,
+  );
+  moveInto(s, r);
+}
+
+/**
+ * Appends the `n` bytes at `at`, which start with a low surrogate joining the high one that ends
+ * `s`: the pair takes one byte more than the high half and the low half one byte less, so the
+ * text is 2 bytes shorter, the units add as without a join and two lone surrogates go. A unique
+ * heap buffer joins in place, grown first when full, so a loop appending the halves one at a
+ * time stays linear; anything else becomes a new string.
+ */
+@noInline
+function appendJoined(s: Mut<string>, at: usize, n: usize, units: usize, lone: u64): void {
+  const w2 = strWord2(s);
+  // A heap string ending with a surrogate is not ASCII, so its buffer has a header.
+  if (w2 != 0 && w2 < SLICE && isOnly(strWord0(s) as usize)) {
+    let data = strWord0(s) as usize;
+    const cap = w2 as usize;
+    const len = (strWord1(s) & 0xffffffff) as usize;
+    const need = len + n - 2;
+    if (need > cap) {
+      if (at >= data && at < data + cap) {
+        // The piece lies in the buffer that is about to grow: copy it out first.
+        const copy = rawAlloc(n);
+        // SAFETY: a fresh block of `n` bytes, apart from the piece; freed once below.
+        unsafe {
+          addressCopy(copy, at, n);
+        }
+        appendJoined(s, copy, n, units, lone);
+        // SAFETY: the block of `rawAlloc(n)` above, no longer read.
+        unsafe {
+          rawFree(copy, n);
+        }
+        return;
+      }
+      const newCap = grown(cap, need);
+      data = growBuffer(data, cap, newCap, true);
+      // SAFETY: the buffer's only reference, moved: same text, new address and capacity.
+      unsafe {
+        strStoreWords(s, data as u64, strWord1(s), newCap as u64);
+      }
+    }
+    // The pair's bytes, read before anything is written: the piece may be `s`'s own text.
+    const pair = joinedPair(data + len - 3, at);
+    setLoneField(data, addLone(loneLessOne(loneField(data)), loneLessOne(lone)));
+    // The pair's last byte is the low half's last byte, so the piece goes on from its third
+    // byte, after the high half's 3 bytes, which become the pair's first 3.
+    appendUnique(s, data, len, at + 2, n - 2, units, 0);
+    // SAFETY: the high half's 3 bytes, in the caller's only reference, after the piece (which
+    // may have been read from them) is copied.
+    unsafe {
+      addressStore<u8>(data + len - 3, (pair & 0xff) as u8);
+      addressStore<u8>(data + len - 2, ((pair >> 8) & 0xff) as u8);
+      addressStore<u8>(data + len - 1, ((pair >> 16) & 0xff) as u8);
+    }
+    return;
+  }
+  // SAFETY: `s`'s own words: its reference moves here, given up after the copy below.
+  const old = unsafe { strFromWords(strWord0(s), strWord1(s), strWord2(s)) };
+  moveInto(s, joined(old, at, n, units, lone, true));
+}

@@ -124,11 +124,10 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// `velt_rt_str_concat(a, b, &out)`; `out` is an owned temporary.
+    /// std's `strConcat(a, b)` (std/lang/hooks/str_core.velt) into an owned temporary.
     pub(super) fn concat(&mut self, a: Operand, b: Operand, ty: TyId) -> Operand {
         let out = self.temp(Ty::Agg(crate::vir::STR_AGG));
-        let o = self.addr(Place::local(out));
-        self.call_rt(Rt::StrConcat, vec![a, b, o], None);
+        hooks::str_concat(self, ty::Str::arg(a), ty::Str::arg(b)).emit_to(self, Place::local(out));
         self.own_temp(out, ty);
         Operand::Copy(Place::local(out))
     }

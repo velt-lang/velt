@@ -1,9 +1,11 @@
-// velt/lang/hooks (internal): a string's copy and drop (#2196 track K, S4), which lowering calls
-// for every copy and drop of a heap string (velt_vir `lower/strings.rs`): the `str_clone` and
-// `str_drop` hooks, prebuilt (std/lang/string/buffer_count.velt does the counting). Only a heap
-// string, plain or a slice (`w2` above 0 as an `i64`), holds a reference; a static or inline one
-// is its words. `@noInline`: velt_opt knows both by name (`borrowed_copies`, `dropped_zeros`,
-// `char_cursor`, `map_probe`), and LLVM's `velt.str_drop` tests the form inline before its call.
+// velt/lang/hooks (internal): a string's copy, drop, append and concatenation (#2196 track K, S4),
+// which lowering calls for every copy and drop of a heap string (velt_vir `lower/strings.rs`), every
+// `s += t` it does in place and every `a + b`: the `str_clone`, `str_drop`, `str_append` and
+// `str_concat` hooks, prebuilt (std/lang/string/buffer_count.velt does the counting,
+// std/lang/string/append.velt the appends). Only a heap string, plain or a slice (`w2` above 0 as
+// an `i64`), holds a reference; a static or inline one is its words. `@noInline`: velt_opt knows
+// them by name (`borrowed_copies`, `dropped_zeros`, `char_cursor`, `map_probe`), and LLVM's
+// `velt.str_drop` tests the form inline before its call.
 
 import {
   noInline,
@@ -13,6 +15,9 @@ import {
   strWord1,
   strWord2,
 } from "velt/lang/intrinsics";
+import type { Mut } from "velt/lang/intrinsics/modes";
+import { append } from "velt/lang/string/append";
+import { concat } from "velt/lang/string/concat";
 import { free, gaveLast, release, retain } from "velt/lang/string/buffer_count";
 import { COUNT } from "velt/lang/string/prefix";
 import { FIELD, OFFSET_SHIFT, SLICE, SLICE_HEADER } from "velt/lang/string/value_bits";
@@ -72,4 +77,16 @@ export function strDrop(s: string): void {
 @noInline
 function dropSlice(w0: u64, w2: u64): void {
   release(bufferOf(w0, w2), (w2 & FIELD) as usize, (w2 & SLICE_HEADER) != 0);
+}
+
+/** `s += t` (std/lang/string/append.velt): in place when `s` can take the text. */
+@noInline
+export function strAppend(s: Mut<string>, t: string): void {
+  append(s, t);
+}
+
+/** `a + b` as one new string (std/lang/string/concat.velt). */
+@noInline
+export function strConcat(a: string, b: string): string {
+  return concat(a, b);
 }

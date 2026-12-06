@@ -387,8 +387,7 @@ pub enum Intrinsic {
     /// counted: the caller keeps it alive until the matching `ContextLeave`), and the word of the
     /// one it replaces is returned. Additive.
     ContextEnter,
-    /// std only: `contextLeave(prev: u64)`: the frame `prev` (`ContextEnter`'s result) is current
-    /// again. Additive.
+    /// std only: `contextLeave(prev: u64)`: `prev` (`ContextEnter`'s result) is current. Additive.
     ContextLeave,
 
     // M4 JSON (compile-time generated glue over the rt JSON reader)
@@ -401,6 +400,8 @@ pub enum Intrinsic {
     /// std only: `addressStore<T>(address: usize, v: T)`, `T` a number type or `bool` (sema checks
     /// it): `v` written at `address`, unchecked (intrinsics.md). Additive.
     AddressStore,
+    /// std only, unsafe: `addressCopy(dst, src, n: usize)`: a memcpy of `n` bytes. Additive.
+    AddressCopy,
     /// std only: `addressArray<T>(address: usize, length: usize) -> T[]`, `T` a number type or
     /// `bool` (sema checks it): an array over memory it does not own (`cap == 0`, velt_vir
     /// `lower/array`): dropping it frees nothing, a copy is an ordinary array. Unchecked, never
@@ -498,6 +499,9 @@ pub enum Intrinsic {
     RawAlloc,
     /// std only: `rawFree(p: usize, n: usize)`: `velt_rt_free` of a `rawAlloc(n)` result. Additive.
     RawFree,
+    /// std only, unsafe: `rawRealloc(p: usize, old: usize, n: usize) -> usize`: `velt_rt_realloc`
+    /// of a `rawAlloc(old)` result to `n` bytes: its new address (the old is freed). Additive.
+    RawRealloc,
     /// `(s, i: u64)` → u8: byte `i` of the UTF-8 bytes of `s`, unchecked (std checks the range
     /// against `StrByteLen`). The bytes are read where the string keeps them.
     StrByteAt,
@@ -746,8 +750,7 @@ pub enum Intrinsic {
     /// copied by value). A typed proxy's tag bit is cleared. Additive.
     Identity,
     /// `(x: borrow T) -> any`: `x` shared as `any`, boxed at run time like `ToDyn` (a typed proxy
-    /// as is), without the conversion's effect on `T`'s checks (velt/reflect `dynamicOf`).
-    /// Additive.
+    /// as is), without the conversion's effect on `T`'s checks (reflect's `dynamicOf`). Additive.
     ToAny,
     /// `(x: borrow any) -> string`: what the value `x` holds is, from its descriptor (velt/reflect
     /// `typeOf`): `"<kind>|<repr>|<name>|<hooks>"`, a static string (`any_reflect.rs`). Additive.
@@ -773,15 +776,13 @@ pub enum Intrinsic {
     /// `(x: borrow T, keys: string[]) -> string[]`: `Object.keys(x)` of a value of the struct or
     /// object type `def`, `keys` being its keys in declaration order (array indices first, a
     /// present test for each optional one). The program's object literals may write the type's
-    /// keys in another order, known once every body is checked (`Program::key_orders`):
-    /// lowering builds the list from `x`'s fields in that order then, else it is `keys`.
-    /// Additive (#1593).
+    /// keys in another order, known once every body is checked (`Program::key_orders`): lowering
+    /// builds the list from `x`'s fields in that order then, else it is `keys`. Additive (#1593).
     KeysInOrder(super::DefId),
     /// `(x: borrow T) -> u64`: the key order word of `x`, a value of a struct or object type,
     /// as generated code reads it (`__keyOrder(x)`, velt_sema `generated::key_order_word`): the
     /// number of fields in bits 0..4, the field index of the `k`-th key in bits `4 + 4k`. A type
-    /// whose objects carry no order of their own answers its declaration order. Additive
-    /// (#1593).
+    /// whose objects carry no order of their own answers its declaration order. Additive (#1593).
     KeyOrderWord,
     /// `(x: borrow any) -> i64`: the `typeof` tag of the value held, as a number (0 `undefined`, 1
     /// `null`, 2 boolean, 3 number, 4 string, 5 symbol, 6 function, 7 object), read from its
