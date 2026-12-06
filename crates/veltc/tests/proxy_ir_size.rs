@@ -126,7 +126,7 @@ const PRINTS_ANY: &str = "const a: any = { a: 1 };\nconsole.log(a.a);\n";
 /// since std copies and drops a heap string (#2196): str_core's `strClone` and `strDrop`, as for
 /// `READ`. About 2,900 more since a string's `a + b` is std's (#2196): `strConcat`, `joinedText`
 /// and `loneOf`, as for `READ`, called by messages inlined into its main function and an index
-/// out of bounds.
+/// out of bounds: 62,628 on Windows with all of the above.
 const PRINTS_ANY_BUDGET: usize = 63_300;
 
 #[test]
