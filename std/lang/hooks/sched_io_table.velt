@@ -138,6 +138,16 @@ export function give(s: usize): void {
   m.store32(tb + TB_LOCK, 0);
 }
 
+/**
+ * The source in slot `slot`, which a source was taken in before (sched_io.velt `deliver`: the
+ * slot of a reactor tag); no lock taken, and slots are never given up, only their sources reused.
+ */
+@inline("always")
+export function sourceAt(slot: usize): usize {
+  const tb = TABLE.load("relaxed") as usize;
+  return m.ld(m.ld(tb + TB_CHUNKS + 8 * (slot >> CHUNK_BITS)) + 8 * (slot & (CHUNK - 1)));
+}
+
 /** A handle for source `s`. */
 export function handleOf(s: usize): u64 {
   const gen = m.load32(s + io.S_GEN) as u64;
@@ -297,7 +307,7 @@ function join(k: usize, s: usize): void {
 @noInline
 function moveTo(s: usize, ob: usize, hb: usize): void {
   const fd = m.ld(s + io.S_FD) as i32;
-  if (r.add(m.ld(hb + io.IO_REACTOR), fd, s) !== 0) {
+  if (r.add(m.ld(hb + io.IO_REACTOR), fd, io.tagOf(s)) !== 0) {
     return;
   }
   r.del(m.ld(ob + io.IO_REACTOR), fd);
