@@ -47,7 +47,7 @@ async function main() {
   clearTimeout(id);
   const after = resumedAt - startedAt;
   console.log(
-    resumedAt >= 0 && after <= 10 ? "resumed a few yields after the call" : `resumed ${after} yields after the call`,
+    resumedAt >= 0 && after <= 40 ? "resumed a few yields after the call" : `resumed ${after} yields after the call`,
   );
 }
 

@@ -2103,18 +2103,32 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   own order when its type's objects carry one, else `names` as given.
 - `Program::key_orders` (additive, #1593): `(type, field indices in the order a literal writes
   them)` per literal of a struct or object type of two keys or more; `[u32::MAX]` for an
-  assignment of an optional field, `[u32::MAX, u32::MAX]` for a spread into the type,
-  `[u32::MAX - 1, source, (index, index in the source)...]` for the keys a spread takes from a
-  source. Lowering (velt_sema `key_order`) merges them into one order per type, or decides that
-  each object of the type carries its own (literals that disagree, an optional field assigned;
-  not a class, a declared `struct` or a C struct, at most 15 fields): such an object stores a
+  assignment of an optional field; for a spread literal (`{ ...a, k: v }`) its plan,
+  `[u32::MAX - 2, part...]` (`key_order::SPREAD_PLAN`), the parts in the order the literal adds
+  them: a field index of the result for a key written, or `u32::MAX - 3` (`PLAN_SOURCE`), the
+  source type, the variable the source is or is read from (its `LocalId`, `u32::MAX` when
+  none), the number of steps from it to the source and that many pairs (a field
+  `(type, field index)` or an array element `(u32::MAX, index variable)`), a count and that
+  many `(index in the result, index in the source)` pairs for a source's keys. Sema reads a
+  spread source that is a call, an `await` or a module binding into a temporary, and an index
+  of one that is not a variable into a temporary too, each once, so every source is such a
+  path.
+  Lowering (velt_sema `key_order`) merges them into one order per type (a plan expanded with
+  its sources' orders, a key added again keeping its first place), or decides that each object
+  of the type carries its own (literals that disagree, an optional field assigned, a spread of
+  a source whose objects carry their own; not a class, a declared `struct` or a C struct, at
+  most 15 fields): such an object stores a
   `u64` after its presence flags, the number of fields in bits 0..4 and the field index of the
   `k`-th key in bits `4 + 4k`, every field once; an absent field keeps its place, a write that
   makes it present moves it last.
 - `Program::literal_orders` (additive, #1593): `(span, field indices in written order)` of the
   literals that write their keys out of declaration order or leave one out, sorted by span: the
   word such a literal of a type whose objects carry their own order stores (the keys it leaves
-  out after the others).
+  out after the others); for a spread literal its plan (as in `Program::key_orders`), from which
+  lowering builds the word at run time out of its sources' words and the presence of their
+  optional fields, read before the literal moves them. The fields a spread literal sets after it
+  is built go to a temporary named `<spread result>` (`key_order::SPREAD_RESULT`), whose writes
+  leave the word alone.
 - `Intrinsic::KeyOrderWord(x)` (additive, #1593), `(borrow T) -> u64`: generated code's
   `__keyOrder(x)` (docs/internals/design/source-generators.md), the word of `x` described under
   `Program::key_orders`; the declaration order for a type whose objects carry none.

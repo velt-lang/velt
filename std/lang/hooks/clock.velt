@@ -6,6 +6,7 @@
 // module is imported here.
 
 import { monotonicNs, monotonicNsAt, realtimeNs } from "#clock";
+import { inline } from "velt/lang/intrinsics";
 import { CLOCK_ORIGIN } from "./process_statics";
 
 /** Stamps the time origin, once: `velt_main`'s first step in a program that reads a clock. */
@@ -40,17 +41,16 @@ export function sinceOriginNs(): u64 {
 }
 
 /**
- * `sinceOriginNs`, the clock read into `p` (16 bytes, 8-aligned, the caller's for this call: the
- * executor's worker block, sched_clock_at.velt `clockAt`), with no thread's buffer to find.
+ * Is the clock, read into `p` (16 bytes, 8-aligned, the caller's for this call: the executor's
+ * worker block, sched_clock_at.velt `clockBefore`), before `at` nanoseconds since the origin
+ * (`sinceOriginNs() < at`)? One compare on the monotonic clock, with `at` moved onto it: no
+ * thread's buffer to find, and no test for the origin. A clock at or before the origin is before
+ * any `at` above 0, as `sinceOriginNs` reads 0 there; with the origin not stamped yet, or an `at`
+ * that wraps past the clock's range, the clock reads as at or past `at`.
  */
-export function sinceOriginNsAt(p: usize): u64 {
-  let origin = CLOCK_ORIGIN.load("relaxed");
-  if (origin === 0) {
-    clockStart();
-    origin = CLOCK_ORIGIN.load("relaxed");
-  }
-  const now = monotonicNsAt(p);
-  return now > origin ? now - origin : 0;
+@inline("always")
+export function beforeSinceOriginAt(p: usize, at: u64): bool {
+  return monotonicNsAt(p) < CLOCK_ORIGIN.load("relaxed") + at;
 }
 
 /** `Date.now()`: whole milliseconds since the Unix epoch, rounded down (before it too). */
