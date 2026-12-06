@@ -1,24 +1,29 @@
-//! A generator held as `any` (#4466): what its methods called through `any` (any_glue.rs's call
-//! slot) don't support yet, and what a program that holds none as `any` leaves out.
+//! A generator held as `any` (#4466): its `return(v)` called through `any` (any_glue.rs's call
+//! slot), and what a program that holds none as `any` leaves out.
 
 use rustc_hash::FxHashSet;
-use velt_sema::hir::{self, DefId, TyId, TyKind};
+use velt_sema::hir::{self, DefId, DynMember, DynMemberKind, TyId, TyKind};
 
-use super::any_member::ST_UNSUPPORTED;
+use super::any_member::{ST_OK, ST_UNSUPPORTED};
+use super::any_ready::Ready;
 use super::operand::proj;
 use super::{cint, ice, Cx, FnLower};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
 
 impl FnLower<'_, '_> {
-    /// In a call slot, before member `name` of class `d` is called with the `argc` arguments at
-    /// `argv`: a generator's `return(v)` finishes with `v` as its value in JavaScript; Velt's
-    /// takes no value (typed code can't pass one), so one passed through `any` is not supported
-    /// yet (the caller's `TypeError`) rather than dropped. Continues where no argument came.
+    /// In a call slot, before member `name` of class `d` (the `any`'s value, of type `ty` at
+    /// `data`) is called with the `argc` arguments at `argv`: a generator's `return(v)` finishes
+    /// with `v` as its value in JavaScript, which Velt's typed `return()` can't take (#4497). One
+    /// passed through `any` goes to the class's `[GENERATOR_RETURN_VALUE](v)` (std/prelude/iter.velt,
+    /// async_generator.velt), which closes the generator as `return()` does and gives
+    /// `{ value: v, done: true }` (a promise of it for an async generator), into `out`.
+    /// Continues where no argument came.
     pub(super) fn generator_return_value(
         &mut self,
         name: &str,
-        d: DefId,
-        (argv, argc): (vir::Local, vir::Local),
+        (ty, d): (TyId, DefId),
+        (data, argv, argc): (vir::Local, vir::Local, vir::Local),
+        out: &Place,
     ) {
         if name != "return" || !self.is_generator_class(d) {
             return;
@@ -34,9 +39,50 @@ impl FnLower<'_, '_> {
         );
         self.branch(given, some, none);
         self.switch_to(some);
-        self.any_drop_args(argv, 0, argc);
-        self.ret_status(ST_UNSUPPORTED);
+        match self.generator_return_member(ty, d) {
+            Some(r) => {
+                let f = self.cx.fn_def(r.def);
+                let params: Vec<TyId> = f.params[1..].iter().map(|p| p.ty).collect();
+                let params: Vec<TyId> = params
+                    .into_iter()
+                    .map(|t| self.cx.subst(t, &r.targs))
+                    .collect();
+                let args = self.any_params(argv, argc, &params);
+                let this = self.any_this(data, ty);
+                self.any_invoke(&r, this, args, out);
+                self.ret_status(ST_OK);
+            }
+            None => {
+                self.any_drop_args(argv, 0, argc);
+                self.ret_status(ST_UNSUPPORTED);
+            }
+        }
         self.switch_to(none);
+    }
+
+    /// Generator class `d`'s `[GENERATOR_RETURN_VALUE](value)`, ready to call on a `ty`.
+    fn generator_return_member(&mut self, ty: TyId, d: DefId) -> Option<Ready> {
+        let (class, generics) = {
+            let a = self.cx.adt_def(d);
+            (a.name.clone(), a.generics)
+        };
+        let full = format!("{class}.{}", velt_common::std_key!(generator_return_value));
+        let i = self.cx.hir.defs.iter().position(|f| match f {
+            hir::Def::Fn(f) => f.name == full && f.self_ty.is_some(),
+            _ => false,
+        })?;
+        let args: Vec<TyId> = (0..generics)
+            .map(|k| self.cx.intern(TyKind::Param(k)))
+            .collect();
+        let owner = self.cx.intern(TyKind::Adt(d, args));
+        let m = DynMember {
+            name: full,
+            kind: DynMemberKind::Method,
+            def: DefId(i as u32),
+            owner,
+            rest: false,
+        };
+        self.ready(ty, &m)
     }
 
     /// Is `d` std's `Generator` or `AsyncGenerator` class?

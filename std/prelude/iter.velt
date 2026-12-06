@@ -15,7 +15,7 @@ import {
   generatorValue,
   share,
 } from "velt/lang/intrinsics";
-import { MAP_CURSOR } from "velt/lang/hooks/keys";
+import { GENERATOR_RETURN_VALUE, MAP_CURSOR } from "velt/lang/hooks/keys";
 import { entryWalk } from "velt/lang/map/walk";
 import { iteratorDone } from "velt/lang/iterator/done";
 
@@ -205,6 +205,14 @@ export class Generator<T, E = never, N = never> implements Iterator<T, E>, Itera
   return(): IteratorResult<T> {
     generatorReturn(this);
     return iteratorDone();
+  }
+
+  // `return(value)` called through `any` (the compiler calls this for it): closes the generator
+  // as `return()` does and finishes with `value`, as JavaScript does. Typed code can't pass a
+  // value yet: the result type has no room for it (#4497).
+  [GENERATOR_RETURN_VALUE](value: any): any {
+    generatorReturn(this);
+    return { value: value, done: true };
   }
 
   /** A generator is its own iterator. */
