@@ -1,0 +1,56 @@
+// A closure reading a `const` before its declaration, passed by name to a function whose
+// parameter is a function type written without `throws`: the parameter's type takes its
+// ReferenceError, so a `catch` around the call takes it, as in Node (#4487).
+function call(f: () => number): number {
+  return f();
+}
+
+function direct(): string {
+  const b = (): number => k;
+  try {
+    call(b);
+  } catch {
+    return "caught";
+  }
+  const k = 1;
+  return "ran" + call(b);
+}
+
+function wrapped(): string {
+  const b = (): number => k;
+  try {
+    call(() => b());
+  } catch {
+    return "caught";
+  }
+  const k = 2;
+  return "ran" + call(b);
+}
+
+function viaCall(): string {
+  const run = (f: () => number): number => f();
+  const a = (): number => run(b);
+  const b = (): number => k;
+  try {
+    a();
+  } catch {
+    return "caught";
+  }
+  const k = 2;
+  return "ran" + a();
+}
+
+function callResult(): string {
+  const call = (f: () => number): number => f();
+  const a = (): number => b();
+  const b = (): number => k;
+  try {
+    const r = call(a);
+    return "ran" + r;
+  } catch {
+    return "caught";
+  }
+  const k = 12;
+}
+
+console.log(direct(), wrapped(), viaCall(), callResult());
