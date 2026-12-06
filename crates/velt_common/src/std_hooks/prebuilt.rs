@@ -459,11 +459,12 @@ pub fn kept_exports(object: &str, host: bool) -> &'static [&'static str] {
     }
 }
 
-/// Whether builds for WebAssembly (`wasm`) or not link object `object`: every object but those of
-/// the executor's modules, whose state a program shares with its own code natively; on
-/// WebAssembly the executor's one object ([`EXECUTOR`]) instead, which serves module_blocks.velt
-/// and the JS host's modules too ([`object_of`]), and none of [`NATIVE_ONLY`]'s.
-pub fn for_target(object: &str, wasm: bool) -> bool {
+/// Whether builds for WebAssembly (`wasm`) or not, for a JS host (`host`, wasm32-unknown-unknown)
+/// or not, link object `object`: every object but those of the executor's modules, whose state a
+/// program shares with its own code natively; on WebAssembly the executor's one object
+/// ([`EXECUTOR`]) instead, which serves module_blocks.velt and the JS host's modules too
+/// ([`object_of`]), none of [`NATIVE_ONLY`]'s, and on a JS host none of [`C_CALLERS`]'.
+pub fn for_target(object: &str, wasm: bool, host: bool) -> bool {
     match wasm {
         true => {
             object == EXECUTOR
@@ -471,6 +472,7 @@ pub fn for_target(object: &str, wasm: bool) -> bool {
                     && !HOST_MODULES.contains(&object)
                     && object != BLOCKS_MODULE_ENTRY
                     && !NATIVE_ONLY.contains(&object)
+                    && !(host && C_CALLERS.contains(&object))
         }
         false => !EXECUTOR_MODULES.contains(&object) && !HOST_MODULES.contains(&object),
     }
@@ -482,6 +484,10 @@ pub fn for_target(object: &str, wasm: bool) -> bool {
 /// - a `Mutex`'s waiting, whose code reaches WASI's clock buffer, a thread-local value of a
 ///   module the program loads too (its copy would be state of its own).
 const NATIVE_ONLY: &[&str] = &["lang_hooks_out_native", "lang_hooks_mutex_slow"];
+
+/// The objects that call C functions (weak references' `calloc` and `sched_yield`): no JS host
+/// build links them, as it has no C library; nothing there reaches their hooks.
+const C_CALLERS: &[&str] = &["lang_hooks_weak"];
 
 /// Can a hook of signature `sig` be prebuilt: a function, neither generic, `async` nor
 /// throwing, whose parameters are numbers and `bool`s (by value) and `&string`s, and whose
@@ -690,15 +696,19 @@ mod tests {
         assert_eq!(object_of(BLOCKS_MODULE_ENTRY, true), EXECUTOR);
         assert_eq!(object_of(BLOCKS_MODULE_ENTRY, false), BLOCKS_MODULE_ENTRY);
         assert_eq!(object_of(spawn, false), spawn);
-        assert!(for_target(EXECUTOR, true) && !for_target(EXECUTOR, false));
-        assert!(!for_target(spawn, false) && !for_target(spawn, true));
-        assert!(for_target(BLOCKS_MODULE_ENTRY, false) && !for_target(BLOCKS_MODULE_ENTRY, true));
+        assert!(for_target(EXECUTOR, true, false) && !for_target(EXECUTOR, false, false));
+        assert!(!for_target(spawn, false, false) && !for_target(spawn, true, false));
+        assert!(for_target(BLOCKS_MODULE_ENTRY, false, false) && !for_target(BLOCKS_MODULE_ENTRY, true, false));
         // Any other module's object is linked on both, its own.
         let argv = "lang_hooks_process_argv";
-        assert!(for_target(argv, false) && for_target(argv, true));
+        assert!(for_target(argv, false, false) && for_target(argv, true, false));
+        assert!(for_target(argv, true, true));
+        for m in C_CALLERS {
+            assert!(for_target(m, true, false) && !for_target(m, true, true), "{m}");
+        }
         assert_eq!(object_of(argv, true), argv);
         for m in NATIVE_ONLY {
-            assert!(for_target(m, false) && !for_target(m, true), "{m}");
+            assert!(for_target(m, false, false) && !for_target(m, true, false), "{m}");
         }
         assert!(
             of_object(EXECUTOR, true, false).any(|(_, h)| h.module_entry == BLOCKS_MODULE_ENTRY)
@@ -720,7 +730,7 @@ mod tests {
     fn the_js_host_s_turns_are_in_the_executor_s_object_on_a_js_host_only() {
         let host = HOST_MODULES[0];
         assert_eq!(object_of(host, true), EXECUTOR);
-        assert!(!for_target(host, false) && !for_target(host, true));
+        assert!(!for_target(host, false, false) && !for_target(host, true, false));
         assert!(of_object(EXECUTOR, true, true).any(|(_, h)| h.module_entry == host));
         assert!(of_object(EXECUTOR, true, false).all(|(_, h)| h.module_entry != host));
         assert!(of_object(host, false, false).next().is_none());
