@@ -65,7 +65,8 @@ impl Cx<'_> {
             // (lower/sched.rs) and never takes their addresses: left out, not reported. std's
             // exports handed to the C library by address (`WASM_ADDRESS_EXPORTS`) are built by it.
             for e in self.hir.c_exports.iter().filter(|e| {
-                !e.name.starts_with("std_sched_") && !WASM_ADDRESS_EXPORTS.contains(&e.name.as_str())
+                !e.name.starts_with("std_sched_")
+                    && !WASM_ADDRESS_EXPORTS.contains(&e.name.as_str())
             }) {
                 self.c_clashes.push(
                     velt_common::Diagnostic::error(

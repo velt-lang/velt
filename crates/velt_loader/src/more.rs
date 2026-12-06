@@ -262,10 +262,9 @@ pub(crate) fn load_up_front(loader: &mut Loader, queue: &mut VecDeque<usize>) {
     // calls by role (`hookCall`, #2882).
     let conditions = super::conditional::load_conditions(loader.opts);
     let native = conditions.iter().any(|c| c == vpm::imports::STD_SCHEDULER);
-    // std's writer of stdout and stderr is a native target's (`#stdout-sys`' `native` variant
-    // calls it): a WebAssembly build's writer is the runtime's, and the writer's `@export` has no
-    // WebAssembly form.
-    let native_target = conditions.iter().any(|c| c == "native");
+    // std's writer of stdout and stderr is a native target's and WASI's (`#stdout-sys`' `native`
+    // and `wasi` variants call it): a JS host's writer is the runtime's.
+    let writer_target = conditions.iter().any(|c| c == "native" || c == "wasi");
     let writer = velt_common::std_module!(lang_hooks_out_native);
     // A debug compiler's cell check under it too (velt_sema `lazy_std` `sched_hooks`); none
     // when the caller serves them on demand still (`LoadOptions::demand_executor`).
@@ -274,7 +273,7 @@ pub(crate) fn load_up_front(loader: &mut Loader, queue: &mut VecDeque<usize>) {
         .filter(|_| native && !loader.opts.demand_executor)
         .filter(|m| *m != cells || cfg!(debug_assertions));
     let paths = (velt_common::std_hooks::ON_DEMAND_MODULES.iter().copied())
-        .filter(|p| native_target || *p != writer);
+        .filter(|p| writer_target || *p != writer);
     for path in paths.chain(sched) {
         let Some(spec) = specifier(path) else {
             continue;
