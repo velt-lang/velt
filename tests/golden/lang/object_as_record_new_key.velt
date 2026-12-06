@@ -1,11 +1,11 @@
 // An object passed where a `Record<string, any>` is expected is a view of that object, as
 // `o as Record<string, any>` makes (velt_vir lower/record_view.rs): a write of one of its
-// fields reaches the object. A key its type has no field for, or a deleted field, makes the
-// view a copy of the object from there on (std/lang/hooks/any_record.velt), as through the
-// cast (lang/record_view_new_key, lang/record_view_fixed_shape): the view sees the new key and
-// the object does not, nor any later write through that view. Node adds the key to the object,
-// and deletes it there, because a JavaScript object takes any key; a Velt object type has a
-// fixed set of fields (#4472). Each `put` and `drop` call makes its own view of `third`.
+// fields reaches the object, and a delete of a key it doesn't have deletes nothing. A key its
+// type has no field for stops the program with Node's `TypeError` for an object that takes no
+// new keys (#4472): Node adds the key to the object, because a JavaScript object takes any key;
+// a Velt object type has a fixed set of fields. Each `put` and `drop` call makes its own view of
+// `state`. The deleted field: object_as_record_delete. Node twin: object_as_record_new_key.mjs
+// (the object sealed, as Velt's is).
 function put(r: Record<string, any>, k: string, v: any): void {
   r[k] = v;
 }
@@ -19,23 +19,11 @@ function main(): void {
   const o: object = state;
   const r: Record<string, any> = o;
   r["n"] = 2;
-  console.log(state.n);
-  r["z"] = 5;
-  console.log(r["z"], Object.keys(r).join(","));
-  console.log(Object.keys(state).join(","), JSON.stringify(state));
   r["checked"] = false;
-  console.log(state.checked, r["checked"]);
-
-  const other = { a: 1, b: 2 };
-  const view: Record<string, any> = other as object;
-  delete view["b"];
-  console.log(Object.keys(view).join(","), JSON.stringify(other));
-
-  const third = { x: 1 };
-  put(third as object, "x", 7);
-  console.log(third.x);
-  put(third as object, "y", 8);
-  console.log(JSON.stringify(third));
-  drop(third as object, "x");
-  console.log(JSON.stringify(third));
+  console.log(state.n, state.checked, r["checked"]);
+  put(state as object, "n", 7);
+  drop(state as object, "nope");
+  console.log(JSON.stringify(state));
+  put(state as object, "y", 8);
+  console.log("not reached");
 }
