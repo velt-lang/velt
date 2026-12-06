@@ -232,19 +232,23 @@ pub(super) fn declared_lowered(cx: &mut Ctx, h: &velt_common::std_hooks::Hook) -
 }
 
 /// On WebAssembly, where the build links the executor's prebuilt object (velt_common
-/// `std_hooks/prebuilt.rs` `EXECUTOR`): every hook lowering may call of it, each declared as the
-/// object's entry point ([`declared_lowered`]), so the executor's modules are not loaded.
-/// False where any is not: the program loads the executor as without the object.
+/// `std_hooks/prebuilt.rs` `EXECUTOR`): every hook lowering may call of it declared as its entry
+/// point ([`declared_lowered`]), and no executor module loaded; else false.
 pub(super) fn executor_declared(cx: &mut Ctx) -> bool {
     if !cx.wasm32 {
         return false;
     }
-    let executor = velt_common::std_hooks::prebuilt::EXECUTOR;
-    let hooks: Vec<_> = velt_common::std_hooks::prebuilt::of_object(executor, true)
-        .filter(|(_, h)| h.lowered)
-        .map(|(_, h)| h)
+    use velt_common::std_hooks::prebuilt::{of_object, EXECUTOR, HOST_MODULES};
+    let hooks: Vec<_> = (of_object(EXECUTOR, true, true).map(|(_, h)| h))
+        .filter(|h| h.lowered)
         .collect();
-    hooks.into_iter().all(|h| declared_lowered(cx, h))
+    // A JS host's turns (`HOST_MODULES`): declared where the build links them, needed nowhere
+    // else (lowering calls them only for a JS host).
+    let mut all = true;
+    for h in hooks {
+        all &= declared_lowered(cx, h) || HOST_MODULES.contains(&h.module_entry);
+    }
+    all
 }
 
 /// The lowered prebuilt hooks declared for their constructs ([`declared_lowered`]) whose module

@@ -198,7 +198,11 @@ impl Finder {
         }
         let wasm = velt_codegen_llvm::is_wasm(&self.target);
         let object = prebuilt::object_of(h.module_entry, wasm);
-        if !prebuilt::for_target(object, wasm) {
+        // A JS host's turns are in the object for a JS host only (`prebuilt::HOST_MODULES`).
+        let host_only = prebuilt::HOST_MODULES.contains(&h.module_entry);
+        if !prebuilt::for_target(object, wasm)
+            || host_only && !super::prebuilt_object::js_host(&self.target)
+        {
             return false;
         }
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
@@ -634,7 +638,8 @@ pub(crate) fn linked_objects(
     let mut linked = Linked::default();
     for (module_entry, f) in found {
         let mut called = false;
-        for (_, h) in prebuilt::of_object(module_entry, wasm) {
+        // A JS host's turns too: a program calls them only on one (`prebuilt::HOST_MODULES`).
+        for (_, h) in prebuilt::of_object(module_entry, wasm, true) {
             let symbol = prebuilt::symbol(h);
             let Some(e) = program.externs.iter().find(|e| e.symbol == symbol) else {
                 continue;
@@ -782,7 +787,7 @@ pub(crate) use jit::{library_files, link_library, say_link, SAY};
 
 #[path = "prebuilt_defines.rs"]
 mod defines;
-use defines::{define_statics, define_tls};
+use defines::{define_statics, define_tls, shares_thread_locals};
 
 #[path = "prebuilt_jit.rs"]
 mod jit;
@@ -790,11 +795,3 @@ mod jit;
 #[cfg(test)]
 #[path = "prebuilt_tests.rs"]
 mod tests;
-
-/// Can a build for `target` link an object with thread-local values (`tls` manifest lines), the
-/// program defining their storage: where its debug backend has thread-local data
-/// (`velt_codegen_cl::has_thread_local_data`), and on WebAssembly, whose thread-local values are
-/// the program's globals. The cache's and a toolchain's objects answer alike.
-pub(super) fn shares_thread_locals(target: &str) -> bool {
-    velt_codegen_cl::has_thread_local_data(target) || velt_codegen_llvm::is_wasm(target)
-}
