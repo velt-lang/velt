@@ -1,0 +1,9 @@
+// velt/lang/hooks (internal): a panic's line on stderr where threads run (`#panic-line`, native
+// targets): `panic: <msg>` in one write, which another thread's output cannot split.
+
+import { STDERR_NOW, writeStrCold } from "./stdout";
+
+/** Writes `panic: <msg>` and a newline to stderr at once, in one write. */
+export function writePanicLine(msg: string): void {
+  writeStrCold(STDERR_NOW, "panic: " + msg + "\n");
+}

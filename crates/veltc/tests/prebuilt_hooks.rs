@@ -431,6 +431,11 @@ const ALONE: &[(&str, &str, &str)] = &[
         "[\n  100, 200, 300,\n  400, 500, 600,\n  700, 800\n]\n",
     ),
     (
+        "lang_hooks_inspect_quote",
+        "console.log([text]);",
+        "[ 'été' ]\n",
+    ),
+    (
         "lang_hooks_module_blocks",
         "count += 1;\n  console.log(count);",
         "4\n",
