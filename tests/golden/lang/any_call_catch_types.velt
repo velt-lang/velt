@@ -181,6 +181,8 @@ function endless(): number {
     const m = e.message;
     console.log(m);
   }
+  // The `catch` goes on: the function's end is reached (tsc requires this return too, TS2366).
+  return 0;
 }
 function breaks(): number {
   let x: number;

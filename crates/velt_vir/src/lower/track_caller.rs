@@ -4,6 +4,7 @@
 //! when it panics. An internal error (`panic("ICE: …")`, std's own bug) does not count: it
 //! reports where it is, and neither does a branch lowering leaves out (`if (!isExactClass(this))`
 //! of a class nothing in the program extends: code only a subclass's object reaches, #3817).
+//! A prebuilt hook, an object's entry point, never tracks its caller (`prebuilt_hook`).
 //! A small one (at most `COPY_LIMIT` HIR nodes) gets an instance per direct
 //! call site (`Work::Tracked`), whose location is a compile-time constant; copies that small
 //! cost little and are inlined anyway. A larger one has one instance that takes the location
@@ -65,7 +66,8 @@ impl Cx<'_> {
                     && !f.is_async
                     && !f.is_generator
                     && f.captures.is_empty()
-                    && !untracked(&f.name) =>
+                    && !untracked(&f.name)
+                    && !prebuilt_hook(&f.name, super::c_call::wasm32(&self.target)) =>
             {
                 let mut exact = |t: hir::TyId| match self.kind(t) {
                     hir::TyKind::Adt(d, _) if self.adt_def(d).kind == hir::AdtKind::Class => {
@@ -121,14 +123,52 @@ const UNTRACKED: [&str; 12] = [
     velt_common::std_hook!(any_prim_keep),
 ];
 
-/// Is the function named `name` (its full name) one of [`UNTRACKED`]?
+/// The record view hooks that stop a write or delete a fixed shape can't take (std/lang/hooks/
+/// any_record.velt, #4472): lowering calls them from std's `Record` methods (record_view.rs),
+/// where no call site of the program's is at hand, so their stops report none rather than a line
+/// of std's.
+const SITELESS: [&str; 3] = [
+    velt_common::std_hook!(record_view_try_set_one),
+    velt_common::std_hook!(record_view_delete_one),
+    velt_common::std_hook!(record_view_flush_check),
+];
+
+/// Is the function named `name` (its full name) one of [`UNTRACKED`] or [`SITELESS`]?
 fn untracked(name: &str) -> bool {
-    UNTRACKED.contains(&name)
+    UNTRACKED.contains(&name) || SITELESS.contains(&name)
+}
+
+/// Is the function named `name` (its full name) a prebuilt hook (velt_common
+/// `std_hooks/prebuilt.rs`)? Such a hook is its object's entry point, whose signature the table
+/// fixes: no instance of it can take a call site, and a program that links the object calls that
+/// one function from every site. So it does not track its caller, and its panics report where
+/// they are, whether the program links the object or loads the module (where its world calls
+/// it, `prebuilt_object.rs`, an instance per site would leave the entry point unlowered). The
+/// executor's hooks are entry points only on WebAssembly (`prebuilt::for_target`): natively, where
+/// no object serves them, they track their callers as other std functions do.
+fn prebuilt_hook(name: &str, wasm: bool) -> bool {
+    type Names = std::sync::OnceLock<std::collections::HashSet<String>>;
+    static WASM: Names = std::sync::OnceLock::new();
+    static NATIVE: Names = std::sync::OnceLock::new();
+    use velt_common::std_hooks::{prebuilt, Hook, HOOKS};
+    let names = match wasm {
+        true => &WASM,
+        false => &NATIVE,
+    };
+    let executor = |h: &Hook| prebuilt::object_of(h.module_entry, true) == prebuilt::EXECUTOR;
+    names
+        .get_or_init(|| {
+            (HOOKS.iter())
+                .filter(|h| h.prebuilt && (wasm || !executor(h)))
+                .map(Hook::qualified)
+                .collect()
+        })
+        .contains(name)
 }
 
 impl Cx<'_> {
-    /// Whether `def` is a standard-library function of [`UNTRACKED`], whose stops report the
-    /// call site passed to it (its panics get no ` at …` suffix).
+    /// Whether `def` is a standard-library function of [`UNTRACKED`] or [`SITELESS`], whose stops
+    /// report the call site passed to it, or none (its panics get no ` at …` suffix).
     pub(super) fn reports_own_site(&self, def: DefId) -> bool {
         match (self.hir.def(def), self.locs.as_ref()) {
             (hir::Def::Fn(f), Some(m)) => m.is_std(f.span) && untracked(&f.name),
@@ -283,5 +323,24 @@ fn is_ice(e: &hir::Expr) -> bool {
             args,
         } => args.first().is_some_and(is_ice),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// The record-view hooks' stops (Node's `TypeError` for a key a fixed shape has no room for)
+    /// print no ` at std/…` suffix: the goldens match stderr by substring, so they can't tell.
+    #[test]
+    fn record_view_stops_report_no_site() {
+        for hook in [
+            velt_common::std_hook!(record_view_try_set_one),
+            velt_common::std_hook!(record_view_delete_one),
+            velt_common::std_hook!(record_view_flush_check),
+        ] {
+            assert!(
+                super::untracked(hook),
+                "{hook} would report a line of std's"
+            );
+        }
     }
 }

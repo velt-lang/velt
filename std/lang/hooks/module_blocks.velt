@@ -24,9 +24,8 @@ import { addressLoad, addressStore, inline, noInline } from "velt/lang/intrinsic
 // `init`, `rest` and `drop` take the block and return nothing: called as `stateDrop` calls (a
 // pointer in, nothing out), which is their signature on every target (wasm32 checks it).
 import { stateDrop } from "velt/lang/intrinsics/future";
+import { flushForExit, STDERR_NOW, writeStrCold } from "./stdout";
 
-declare function velt_rt_write_str(stream: u32, s: string);
-declare function velt_rt_flush();
 declare function velt_rt_exit(code: i32): never;
 
 // The blocks' memory and the environment: the C library's, or the runtime's on a JS host.
@@ -72,8 +71,8 @@ function copyWords(dst: usize, src: usize, n: usize): void {
  */
 @noInline
 function stop(message: string): never {
-  velt_rt_flush();
-  velt_rt_write_str(2, message);
+  flushForExit();
+  writeStrCold(STDERR_NOW, message);
   velt_rt_exit(101);
 }
 
@@ -382,8 +381,8 @@ function newBlock(desc: usize): usize {
 @noInline
 function notReady(desc: usize, slot: u64): never {
   let at = ld(desc + DESC_NAMES);
-  velt_rt_flush();
-  velt_rt_write_str(2, "Uncaught ReferenceError: Cannot access '");
+  flushForExit();
+  writeStrCold(STDERR_NOW, "Uncaught ReferenceError: Cannot access '");
   if (at !== 0) {
     for (let i: u64 = 0; i < slot; i++) {
       while (byte(at) !== 0) {
@@ -393,11 +392,11 @@ function notReady(desc: usize, slot: u64): never {
     }
     // Names are identifiers: ASCII, one byte a write (the error ends the program).
     while (byte(at) !== 0) {
-      velt_rt_write_str(2, String.fromCharCode(byte(at) as number));
+      writeStrCold(STDERR_NOW, String.fromCharCode(byte(at) as number));
       at++;
     }
   }
-  velt_rt_write_str(2, "' before initialization\n");
+  writeStrCold(STDERR_NOW, "' before initialization\n");
   velt_rt_exit(1);
 }
 

@@ -41,10 +41,10 @@ pub(crate) fn param_defaults(cx: &mut Ctx, d: DefId) {
     let sig = fn_sig_ast(src);
     for (i, p) in sig.params.iter().enumerate() {
         let Some(e) = &p.default else { continue };
-        let ty = cx.fn_info(d).params[i].ty;
+        let (ty, at) = (cx.fn_info(d).params[i].ty, cx.fn_info(d).params[i].span);
         let h = match p.optional || (has_body && in_callee(cx, e, ty)) {
             true => optional_default(cx, module, &names, e, ty),
-            false => check_default(cx, module, &names, &name, owner, e, ty),
+            false => check_default(cx, module, &names, (&name, owner, Some(at)), e, ty),
         };
         cx.fn_info_mut(d).params[i].default = Some(h);
     }
@@ -54,8 +54,7 @@ fn check_default(
     cx: &mut Ctx,
     module: usize,
     names: &[String],
-    fn_name: &str,
-    owner: Option<DefId>,
+    (fn_name, owner, param): (&str, Option<DefId>, Option<velt_common::Span>),
     e: &ast::Expr,
     ty: TyId,
 ) -> crate::hir::Expr {
@@ -63,7 +62,10 @@ fn check_default(
     let mut fcx = detached(cx, module, names);
     fcx.fn_name = fn_name.to_string();
     fcx.owner = owner;
-    let h = fcx.expr_coerce(e, ty, Want::Move);
+    // Stored into its parameter as an argument is (`arg_site`): a promise's error type there
+    // takes what the default may reject with.
+    let site = param.and_then(|at| fcx.cx.decl_site(at, ty));
+    let h = fcx.stored_into(site, |fx| fx.expr_coerce(e, ty, Want::Move));
     // What the default may throw, which each call placing it throws too (`placed_default`).
     let throws = std::mem::take(&mut fcx.f.uncaught);
     cx.display_params = saved;
@@ -126,7 +128,8 @@ fn optional_default(
 
 /// Default `e` of parameter `optional` (written `x?: T`) or not, of type `ty`, of a method
 /// of the interface an object literal with no expected type implements
-/// (`expr/literal_iface.rs`): checked as an interface method's.
+/// (`expr/literal_iface.rs`): checked as an interface method's. One the method applies itself
+/// (`in_callee`: its parameter takes `undefined`, as an arrow's) is checked as an arrow's.
 pub(crate) fn literal_method_default(
     cx: &mut Ctx,
     module: usize,
@@ -134,9 +137,9 @@ pub(crate) fn literal_method_default(
     ty: TyId,
     fn_name: &str,
 ) -> crate::hir::Expr {
-    match optional {
+    match optional || in_callee(cx, e, ty) {
         true => optional_default(cx, module, &[], e, ty),
-        false => check_default(cx, module, &[], fn_name, None, e, ty),
+        false => check_default(cx, module, &[], (fn_name, None, None), e, ty),
     }
 }
 
@@ -187,7 +190,7 @@ pub(crate) fn arrow_defaults(
         };
         let h = match p.optional || (has_body && in_callee(cx, e, ty)) {
             true => optional_default(cx, module, &[], e, ty),
-            false => check_default(cx, module, &[], &name, None, e, ty),
+            false => check_default(cx, module, &[], (&name, None, None), e, ty),
         };
         cx.fn_info_mut(closure).params[i].default = Some(h);
     }
@@ -340,7 +343,7 @@ fn own_iface_defaults(cx: &mut Ctx, d: DefId) {
             let fname = format!("{qual}.{key}");
             let h = match p.optional {
                 true => optional_default(cx, module, &names, e, ty),
-                false => check_default(cx, module, &names, &fname, Some(d), e, ty),
+                false => check_default(cx, module, &names, (&fname, Some(d), None), e, ty),
             };
             iface_method_mut(cx, d, slot).params[k].default = Some(h);
         }

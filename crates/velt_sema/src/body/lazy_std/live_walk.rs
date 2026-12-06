@@ -50,7 +50,16 @@ pub(super) fn walk_def(cx: &mut Ctx, d: DefId, w: &mut Walk) -> bool {
                 w.constructs |= Construct::Transfer.bit();
             }
             w.tasks |= f.is_async;
-            crate::visit_ref::exprs(&f.body.block, &mut |e| visit(e, w));
+            let noted = &cx.lazy.live.std_noted;
+            let mut v = Guarded {
+                ty,
+                w,
+                d,
+                noted,
+                every: cx.lazy.jit,
+                skip: Default::default(),
+            };
+            crate::visit_ref::block(&f.body.block, &mut v);
             true
         }
         (None, DefInfo::Fn(_)) => false,
@@ -77,6 +86,64 @@ pub(super) fn walk_def(cx: &mut Ctx, d: DefId, w: &mut Walk) -> bool {
             true
         }
         _ => true,
+    }
+}
+
+/// The walk of a function's body: every expression, but the `then` block of an
+/// `if (stdUsed(name) …)` whose name live code hasn't noted yet ([`std_guard`]), which lowering
+/// leaves out too. Only the block's expressions are left out: the function's locals count, so
+/// std declares none in such a block.
+struct Guarded<'a> {
+    ty: &'a crate::types::Types,
+    w: &'a mut Walk,
+    d: DefId,
+    noted: &'a rustc_hash::FxHashSet<String>,
+    /// A `velt dev` build (`CheckOptions::jit`) walks every such block. Its lowering is seeded
+    /// with the running version's notes (velt_vir `lower/boxing/seed.rs`), so it compiles the
+    /// blocks of names this version no longer notes, and it must: the running version's values
+    /// are kept over a swap, and a `Date` held in module state still reaches `anyPrimitive`'s
+    /// test for one after the edit removed the last `new Date`.
+    every: bool,
+    skip: rustc_hash::FxHashSet<*const hir::Expr>,
+}
+
+impl crate::visit_ref::Visit for Guarded<'_> {
+    fn stmt(&mut self, s: &hir::Stmt) {
+        let hir::StmtKind::If { cond, then, .. } = &s.kind else {
+            return;
+        };
+        let Some(name) = std_guard(cond).filter(|n| !self.every && !self.noted.contains(*n)) else {
+            return;
+        };
+        self.w.std_guarded.push((name.to_string(), self.d));
+        let skip = &mut self.skip;
+        crate::visit_ref::exprs(then, &mut |e| _ = skip.insert(e as *const hir::Expr));
+    }
+
+    fn expr(&mut self, e: &hir::Expr) {
+        if self.skip.is_empty() || !self.skip.contains(&(e as *const hir::Expr)) {
+            walk_expr(self.ty, e, self.w);
+        }
+    }
+}
+
+/// The name of condition `cond` when it is `stdUsed(name)` or starts with `stdUsed(name) && …`:
+/// false, and its block left out by lowering, until a `noteStdUse(name)` is compiled.
+pub(super) fn std_guard(cond: &hir::Expr) -> Option<&str> {
+    match &cond.kind {
+        E::Call {
+            callee: Callee::Intrinsic(I::StdUsed),
+            args,
+        } => match args.first().map(|a| &a.kind) {
+            Some(E::Lit(hir::Lit::Str(n))) => Some(n),
+            _ => None,
+        },
+        E::Logical {
+            op: hir::LogicOp::And,
+            lhs,
+            ..
+        } => std_guard(lhs),
+        _ => None,
     }
 }
 
@@ -191,6 +258,14 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
             ..
         } => w.conversions.push(e.ty),
         E::Call {
+            callee: Callee::Intrinsic(I::NoteStdUse),
+            args,
+        } => {
+            if let Some(E::Lit(hir::Lit::Str(n))) = args.first().map(|a| &a.kind) {
+                w.std_noted.push(n.clone());
+            }
+        }
+        E::Call {
             callee:
                 Callee::Intrinsic(i @ (I::CatchUnwind | I::CatchUnwindAt | I::PerfNow | I::DateNow)),
             ..
@@ -226,6 +301,17 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
             callee: Callee::Intrinsic(i @ I::MutexWith),
             ..
         } => w.constructs |= Construct::Mutex.bit() | transfer_bit(*i),
+        // An `RwLock` made, or read: std's reads, writes and read mode (velt_vir
+        // `async_fn/sync.rs`, `rc.rs`). An `RwLock` written that live code never made (a field
+        // that stays null) is marked by its type (live.rs `live_types_of`).
+        E::Call {
+            callee: Callee::Intrinsic(I::RwLockNew),
+            ..
+        } => w.constructs |= Construct::RwLock.bit(),
+        E::Call {
+            callee: Callee::Intrinsic(i @ I::LockRead),
+            ..
+        } => w.constructs |= Construct::RwLock.bit() | transfer_bit(*i),
         // What can start a transfer of a value to another thread: std's transfer map
         // (`crate::transfer_starts`; velt_vir's `transfer_sites` test lists where lowering starts
         // one, with the intrinsic that covers it).
@@ -286,7 +372,11 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
         {
             w.constructs |= Construct::FnProps.bit()
         }
-        kind => w.constructs |= constructs::pow_bit(ty, kind),
+        kind => {
+            w.constructs |= constructs::pow_bit(ty, kind)
+                | constructs::eq_bit(ty, kind)
+                | constructs::order_bit(ty, kind)
+        }
     }
 }
 

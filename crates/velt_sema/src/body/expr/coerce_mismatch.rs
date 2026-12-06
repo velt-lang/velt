@@ -15,6 +15,21 @@ impl FnCx<'_, '_> {
         self.cx.seed_reject(found.ty, expected);
         self.cx.seed_reject_fn(found.ty, expected);
         self.cx.seed_promise_site(found.ty, expected);
+        // A function value whose errors take a `ReferenceError` of a `const` read before its
+        // declaration: checked again with those reads stopping the program instead
+        // (`throws::tdz_stops`), which drops this report when that was the cause.
+        if self.cx.holds_fn(found.ty) {
+            let decls = match self.tdz_thrown.is_empty() {
+                false => self.tdz_thrown.clone(),
+                true => self.cx.fn_sites.tdz_thrown.clone(),
+            };
+            self.cx.seed_tdz_stops(&decls);
+        }
+        // A typed sort's comparator whose type throws `any`: checked again, sorting as an
+        // `any[]`'s (`in_place_chain.rs`), which drops this report.
+        if self.any_sort_mismatch(found) {
+            return;
+        }
         if self.cx.dynamic(found.ty) == Some(crate::any::Dynamic::Unknown) {
             return self.unknown_use_error(found.span);
         }

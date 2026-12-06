@@ -147,6 +147,12 @@ impl FnCx<'_, '_> {
                 body,
                 is_await,
             } => {
+                // `for (const v of m.values().map(f))`: fused into a loop over the iterator.
+                if !*is_await
+                    && self.fused_helper_loop(*kind, pattern, iter, body, label, span, out)
+                {
+                    return;
+                }
                 if !*is_await
                     && (self.for_in_nullable(*kind, pattern, iter, body, label, span, out)
                         || self.for_in_proxy(*kind, pattern, iter, body, label, span, out))
@@ -368,13 +374,18 @@ impl FnCx<'_, '_> {
         }
         if self.cx.class_of(it.ty).is_some() && self.method_exists(it.ty, "entries") {
             it = self.entries_of(it, p.iter_span);
+            // A `Map`'s `entries()` is an iterator (a `MapIterator`), another class's may be.
+            if self.is_iterable(it.ty) {
+                return self.for_of_iterable(it, p, out);
+            }
         }
         if it.ty == self.cx.ty.str_ {
             it = self.chars_of(it, p.iter_span);
         }
         let elem = match self.cx.ty.array_elem(it.ty) {
             Some(e) => e,
-            None if self.cx.ty.is_bottom(it.ty) => self.cx.ty.error,
+            // `for (const x of boom())`: `x` is `never`, and the loop never runs.
+            None if self.cx.ty.is_bottom(it.ty) => it.ty,
             None => {
                 self.not_iterable(it.ty, p.iter_span, p.await_each);
                 self.cx.ty.error

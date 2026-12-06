@@ -44,10 +44,6 @@ const LOOKUP_PREFIX: &str = "_V3stdP7preludeP3mapN3MapM6lookup_";
 /// the first one with a write in between, which every farther one has too.
 const CANDIDATES: usize = 4;
 
-/// Runtime functions that only read memory: the string comparison a `lookup` inlined into the
-/// caller would make (its `==` is std's `strEquals`, [`Probes::read_only_fns`]).
-const READ_ONLY_EXTERNS: [&str; 1] = ["velt_rt_str_cmp"];
-
 /// Is `symbol` the std function of qualified name `name` (`velt_vir::math::STR_HASH`), or a clone
 /// of it?
 fn is_hook(symbol: &str, name: &str) -> bool {
@@ -66,10 +62,12 @@ pub(crate) struct Probes {
     lookups: FxHashMap<FuncId, Vec<Ty>>,
     /// std's `strHash` (and its clones): pure, may be reused.
     hash: FxHashSet<FuncId>,
-    /// Externs that write no memory.
-    read_only: FxHashSet<ExternId>,
-    /// std's `strEquals` (and its clones), which only reads the strings.
+    /// std's `strEquals` and `strCompare` (and their clones), which only read the strings: the
+    /// comparisons a `lookup` inlined into the caller would make.
     read_only_fns: FxHashSet<FuncId>,
+    /// The entry point of `strCompare` in its module's object, which a program that links the
+    /// object calls instead.
+    compare: Option<ExternId>,
     clone: Option<ExternId>,
     /// `velt_rt_alloc`: returns fresh memory, writes nothing a probe can read.
     alloc: Option<ExternId>,
@@ -103,8 +101,11 @@ impl Probes {
         Probes {
             lookups,
             hash: hooks(velt_vir::math::STR_HASH),
-            read_only: READ_ONLY_EXTERNS.iter().filter_map(|n| ext(n)).collect(),
-            read_only_fns: hooks(velt_vir::math::STR_EQUALS),
+            read_only_fns: hooks(velt_vir::math::STR_EQUALS)
+                .union(&hooks(velt_vir::math::STR_COMPARE))
+                .copied()
+                .collect(),
+            compare: ext(velt_vir::math::STR_COMPARE_ENTRY),
             clone: ext(STR_CLONE),
             alloc: ext("velt_rt_alloc"),
         }
@@ -126,7 +127,7 @@ impl Probes {
                     || self.hash.contains(f)
                     || self.read_only_fns.contains(f)
             }
-            Callee::Extern(e) => self.read_only.contains(e),
+            Callee::Extern(e) => self.compare == Some(*e),
             Callee::Ptr { .. } => false,
         }
     }

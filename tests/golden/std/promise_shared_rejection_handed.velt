@@ -1,0 +1,20 @@
+// check: no leaks
+// A shared promise that rejects with no holder waiting, while a copy of it was handed to another
+// task that claims it a microtask later: handled, as in Node, whose one microtask queue lets
+// that task claim it in the same turn. Such a hub is not watched (sched_share_watch.velt
+// `HANDED`, #4126).
+class Boom extends Error {}
+async function rejectsSoon(): Promise<number> throws Boom { await Promise.resolve(0); console.log("throwing"); throw new Boom("soon"); }
+async function claimer(q: Promise<number>): Promise<void> {
+  await Promise.resolve(0);
+  try { await q; } catch (e) { console.log("claimer caught"); }
+}
+async function main(): Promise<void> {
+  const p = rejectsSoon();
+  const j = spawn(claimer(p.clone()));
+  await j;
+  await sleep(10);
+  console.log("end");
+}
+await main();
+// timing: main sleeps after the claim only so that a report, if one came, would come first.

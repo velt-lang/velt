@@ -99,6 +99,10 @@ impl FnCx<'_, '_> {
         let fits = self.undefined_fits(exp, span);
         let s = self.link_object(object, fits, |s| s.test_operand(object, None, Want::Borrow));
         let s = self.flatten_chain(s);
+        // `r?.m()` / `r?.a.b` with `r` always `null` / `undefined`: reported as `r?.a` is.
+        if self.always_nothing(&s, None) {
+            return Some(self.error_expr(span));
+        }
         let nothing = fits && self.may_hold_nothing(s.ty);
         let s = match s.kind {
             H::UnwrapSome(base, _) if nothing => *base,

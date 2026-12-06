@@ -27,11 +27,25 @@ mod wasm_fs;
 mod wasm_tools;
 mod work_dir;
 
+/// The command-line arguments on both WebAssembly targets.
+#[path = "wasm_goldens/args.rs"]
+mod args;
+/// A lock taken again by its holder stops the program on WebAssembly.
+#[path = "wasm_goldens/deadlock.rs"]
+mod deadlock;
+/// The environment and working directory under a JS host, `process.memoryUsage()` on both.
+#[path = "wasm_goldens/env.rs"]
+mod env;
+/// The std goldens run on wasm32-wasip1.
+#[path = "wasm_goldens/wasi_std.rs"]
+mod wasi_std;
+
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use browser_lists::{BROWSER_LANG, NEEDS_FS};
 use golden_marks::needs_an_os;
+use wasi_std::{WASI_DIRS, WASI_STD, WASI_STD_NOT_ON_WINDOWS_HOSTS};
 use wasm_tools::{build_runtime, copy_dir, for_node, missing_tools, root};
 
 /// Goldens that cannot run on WebAssembly: the runtime has no sockets (nor `velt/http`), and the
@@ -161,104 +175,6 @@ fn run_all(
 /// How many test functions share the wasm32-wasip1 goldens.
 const SHARDS: usize = 8;
 
-/// The wasm32-wasip1 goldens: every file with an `.out` in these directories,
-const WASI_DIRS: &[&str] = &["m1", "m2", "m3", "m4", "lang"];
-/// and these of `std/`: the SIMD programs, whose vectors are WebAssembly `v128` values there,
-/// the std code written with them, `random` (its seed is WASI's, through wasi-libc),
-/// `crypto`, `crypto_random_int` and `uuid` (the OS's random bytes are WASI's too,
-/// std/lang/random/os_wasi.velt), `clock_reads` (the clocks are WASI's too),
-/// `fs_mapped_file_portable`, `fs_mapped_counted_portable` and `fs_mapped_copy_targets` (a
-/// `MappedFile` is memory of its own there), `fs_rename_copy`, `fs_links_errors`, `fs_symlinks`
-/// and `fs_copy_mode` (renaming, copying with Node's modes, and links are wasi-libc's calls,
-/// std/fs/paths/wasi.velt, with Node's errors from WASI's errno numbers; the links not on
-/// Windows hosts, [`WASI_STD_NOT_ON_WINDOWS_HOSTS`]), the whole files and directories of
-/// `fs_whole_files`, `fs_whole_paths`, `fs_tree`, `fs_dirents`, `fs_empty_path`, `fs_nul_path`,
-/// `fs_directory_errors` and `fs_directory_separator_errors` (wasi-libc's calls too,
-/// std/fs/fd/wasi.velt), and two ephemeron caches, whose trials call between std's weak core
-/// and the compiler's glue.
-const WASI_STD: &[&str] = &[
-    // The executor in Velt on WASI (#3905): `AbortSignal.timeout` on std's signals, and the
-    // program's end with their timers left.
-    "abort_signal_timeout_dropped",
-    "abort_signal_timeout_wait",
-    "bytes_search",
-    "clock_reads",
-    "crypto",
-    "crypto_random_int",
-    // Module blocks after the first: std calls their `init` through its address with the C
-    // signature of compiled code (#3905).
-    "events_dispatch",
-    "fs_copy_mode",
-    // Whole files and directories over wasi-libc (std/fs/fd/wasi.velt), with Node's errors.
-    "fs_directory_errors",
-    "fs_directory_separator_errors",
-    "fs_dirents",
-    "fs_empty_path",
-    "fs_links_errors",
-    "fs_mapped_copy_targets",
-    "fs_mapped_counted_portable",
-    "fs_mapped_file_getters",
-    "fs_mapped_file_portable",
-    "fs_nul_path",
-    "fs_rename_copy",
-    "fs_symlinks",
-    "fs_tree",
-    "fs_whole_files",
-    "fs_whole_paths",
-    "half_dot",
-    "half_dot_bf16_lengths",
-    "half_dot_bf16_lengths_short",
-    "half_dot_lengths",
-    "half_dot_lengths_short",
-    // velt/net on WASI fails without the runtime's leaves, whose `cx` std's executor lacks (#3920).
-    "net_connect_fails",
-    "random",
-    "simd_aes",
-    "simd_any",
-    "simd_dot",
-    "simd_dot_i8_lengths",
-    "simd_dot_i8_lengths_short",
-    "simd_floats",
-    "simd_generic",
-    "simd_half_arith",
-    "simd_half_convert",
-    "simd_half_dot",
-    "simd_half_fits_pair",
-    "simd_half_index_range",
-    "simd_half_lane_range",
-    "simd_half_load_range",
-    "simd_half_narrow_nan",
-    "simd_half_sweep",
-    "simd_half_fma",
-    "simd_half_types",
-    "simd_ints",
-    "simd_lane_range",
-    "simd_load_range",
-    "simd_mul_add",
-    "simd_names",
-    "simd_positions",
-    "simd_sha",
-    "simd_shuffle",
-    "simd_store_range",
-    "simd_values",
-    "typed_arrays_basic",
-    "typed_arrays_edges",
-    "utf8_valid",
-    "uuid",
-    // The weak core in std calls trace glue, which calls the core's `visit` back: an indirect
-    // call whose signature must match on wasm32 (#3145).
-    "weakmap_ephemeron",
-    "weakmap_nested",
-];
-
-/// The ones of [`WASI_STD`] left out where the host is Windows: wasmtime's `path_symlink` there
-/// picks a file or a directory link by reading the target's metadata relative to the preopened
-/// directory instead of the link's directory, so a relative target next to the link
-/// (`symlink("a.txt", "dir/link")`) and a dangling one are `ENOENT`, and a target that happens
-/// to exist at the preopen's root is linked as given. std passes the target as it is; Windows'
-/// native goldens run both.
-const WASI_STD_NOT_ON_WINDOWS_HOSTS: &[&str] = &["fs_links_errors", "fs_symlinks"];
-
 /// The files of shard `shard`: every `SHARDS`-th one of the sorted list, so each shard gets a
 /// mix of directories and about the same number of files.
 fn shard_of(files: &[PathBuf], shard: usize) -> Vec<PathBuf> {
@@ -362,7 +278,25 @@ fn goldens_in_the_browser_glue() {
     let mut files = programs(&root, &["m1", "m2", "m3"], &skip, None);
     files.extend(programs(&root, &["lang"], &skip, Some(BROWSER_LANG)));
     let work = work_dir::work_dir(&root, "golden-work-web");
-    let failures = run_all(&files, "wasm32-unknown-unknown", &[None], &work, 4, &[]);
+    // Half the files link the executor's object (filled above), half compile the executor in, as
+    // the wasm32-wasip1 shards do (`executor_object::env`).
+    let mut failures = vec![];
+    for half in 0..2 {
+        let some: Vec<PathBuf> = (files.iter().enumerate())
+            .filter(|(i, _)| i % 2 == half)
+            .map(|(_, f)| f.clone())
+            .collect();
+        let dir = work.join(format!("half{half}"));
+        let env = executor_object::env(half);
+        failures.extend(run_all(
+            &some,
+            "wasm32-unknown-unknown",
+            &[None],
+            &dir,
+            4,
+            env,
+        ));
+    }
     let _ = std::fs::remove_dir_all(&work);
     println!(
         "browser goldens: {} files, {} failures",

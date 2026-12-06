@@ -1,0 +1,12 @@
+union number 1
+union string x
+interface object
+interface object
+any number 1
+any string y
+any boolean true
+object object
+array object
+array object
+function function
+set interface object

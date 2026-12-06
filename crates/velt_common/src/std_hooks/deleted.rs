@@ -15,7 +15,8 @@ pub const DELETED: &[&str] = &[
     // (std/lang/hooks/cpu.velt, std/lang/cpu).
     "velt_rt_check_cpu",
     // #2196: byte arrays made and copied (std/lang/bytes/raw.velt), which only std called;
-    // `velt_rt_bytes_zeroed` stays for `Buffer.alloc` of 1 MiB or more.
+    // `Buffer.alloc` is the `arrayZeroed` intrinsic (track K S1).
+    "velt_rt_bytes_zeroed",
     "velt_rt_bytes_uninit",
     "velt_rt_bytes_set",
     "velt_rt_bytes_copy",
@@ -24,12 +25,24 @@ pub const DELETED: &[&str] = &[
     // #2196: a byte range as a string (the `bytes_range_text` hook, std/lang/bytes/range_text.velt).
     "velt_rt_bytes_range_to_str",
     "velt_rt_bytes_range_to_str_lossy",
+    // #2196: a string's UTF-8 bytes (std/lang/bytes/encodings.velt) and bytes as a string, strictly
+    // (std/lang/bytes/utf8_text.velt), which only std called.
+    "velt_rt_bytes_from_str",
+    "velt_rt_bytes_to_str",
     // #2196: a string's well-formedness (std/lang/string/well_formed.velt), which only std called.
     "velt_rt_str_is_well_formed",
     // #2196: a string's `==` and its hash as a key (the `str_equals` and `str_hash` hooks,
     // std/lang/hooks/str_key.velt).
     "velt_rt_str_eq",
     "velt_rt_str_hash",
+    // #2196: a string's order (the `str_compare` hook, std/lang/hooks/str_order.velt).
+    "velt_rt_str_cmp",
+    // #2196: `Number(s)` of a string held as `any` (the `str_to_number` hook,
+    // std/lang/hooks/string_number.velt), and deep equality's cycle guard (the `deep_eq_enter` and
+    // `deep_eq_leave` hooks, std/lang/hooks/deep_eq.velt).
+    "velt_rt_str_to_number",
+    "velt_rt_deep_eq_enter",
+    "velt_rt_deep_eq_leave",
     // #2196: standard input (std/process/stdin_buffer.velt over `#stdin-sys`), which only std
     // called.
     "velt_rt_stdin_read_line_sync",
@@ -176,6 +189,13 @@ pub const DELETED: &[&str] = &[
     "velt_rt_drop_state",
     "velt_rt_drop_queue",
     "velt_rt_drop_drain",
+    // #2196: the debug cell check's entries, empty in both runtimes since the executor in Velt
+    // checks cells (std/lang/hooks/sched_cells.velt); a program without the executor reports none.
+    "velt_rt_cell_new",
+    "velt_rt_cell_use",
+    "velt_rt_cell_give",
+    "velt_rt_cell_copy",
+    "velt_rt_cell_free",
     // #2196: the properties of function values and the identities of declared functions
     // (std/lang/hooks/fn_props.velt).
     "velt_rt_fnprop_get",
@@ -192,4 +212,46 @@ pub const DELETED: &[&str] = &[
     "velt_rt_strbuf_inspect_begin",
     "velt_rt_strbuf_inspect_atom",
     "velt_rt_strbuf_len",
+    // #2196: the command-line arguments and Node's `process.argv`, std's
+    // (std/process/args_read.velt, each OS's reader in `#args-sys`), with the runtime's capture of
+    // `main`'s `argv`.
+    "velt_rt_process_args",
+    "velt_rt_process_node_argv",
+    // #2196: `toUpperCase` and `toLowerCase` of text that is not ASCII
+    // (std/lang/string/case_wide.velt over generated tables).
+    "velt_rt_str_to_upper",
+    "velt_rt_str_to_lower",
+    // #2196 track K S5a: the string of one UTF-16 code unit, always inline
+    // (std/lang/string/unit_string.velt), which only std called.
+    "velt_rt_str_from_char_code",
+    // #2196 track K S5b: a byte range of a string as a string, shared or copied
+    // (std/lang/string/byte_slice.velt `byteSlice`), which only std called.
+    "velt_rt_str_byte_slice",
+    // #2196: a WebAssembly build's environment variables and working directory, std's
+    // (std/process/env_wasi.velt and cwd_wasi.velt over wasi-libc, env_js.velt over the JS host's
+    // `velt:env` and cwd_js.velt), and `process.memoryUsage()`'s figures, the linear memory's
+    // size through WebAssembly's `memory.size` (std/process/memory_wasm.velt, velt_vir `wasm`).
+    "velt_rt_env_get",
+    "velt_rt_env_set",
+    "velt_rt_env_remove",
+    "velt_rt_env_all",
+    "velt_rt_process_cwd",
+    "velt_rt_process_chdir",
+    "velt_rt_memory_rss",
+    "velt_rt_memory_heap",
+    // #2196: a `Mutex`'s waiting (std/lang/hooks/mutex_slow.velt), and the lock word's
+    // initialization, which lowering does.
+    "velt_rt_mutex_init",
+    "velt_rt_mutex_lock_slow",
+    "velt_rt_mutex_unlock_slow",
+    // #2196 M1: the thread yield of `velt/sync`'s `Backoff` (std's `#thread-yield`,
+    // std/sync/yield_*.velt), which only std called.
+    "velt_rt_thread_yield",
+    // #2196: the end of a panic (std/lang/hooks/panic.velt `panicExit`); the runtime's own
+    // failures end the same way from Rust.
+    "velt_rt_panic",
+    // #2196: the one report of an uncaught error (std/lang/hooks/uncaught.velt `uncaughtReport`)
+    // and the location a test case starts without (`clearThrownAt`, which only std called).
+    "velt_rt_uncaught_report",
+    "velt_rt_clear_throw_loc",
 ];

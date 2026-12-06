@@ -1,0 +1,12 @@
+// A default of an async function that throws, its rejection awaited and not caught: Node's
+// `Uncaught` report names the default's throw site (inside `boom`), as for a body's throw (#4084).
+function boom(): number {
+  throw new Error("boom");
+}
+async function f(x: number = boom()): Promise<number> {
+  return x;
+}
+async function main(): Promise<void> {
+  await f();
+}
+main();

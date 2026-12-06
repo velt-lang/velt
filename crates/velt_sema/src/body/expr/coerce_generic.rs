@@ -4,7 +4,7 @@
 use velt_syntax::ast;
 
 use crate::body::FnCx;
-use crate::hir::{self, TyId, TyKind};
+use crate::hir::{self, Nothing, TyId, TyKind};
 
 impl FnCx<'_, '_> {
     /// Is `h` a value of a type parameter bounded by an array type whose elements `exp`'s are
@@ -25,9 +25,10 @@ impl FnCx<'_, '_> {
                 .is_some_and(|b| elem(self.cx, b) == want)
     }
 
-    /// `Promise<A, E>` where `Promise<B, E>` is expected and `B` is `unknown` / `any`, or `void`
-    /// for an `A` that is `undefined` (TypeScript relates both; issue #1185):
-    /// `p.then((v) => v)` (or `p.then(() => {})` for `void`), a promise settling with the
+    /// `Promise<A, E>` where `Promise<B, E>` is expected and `B` is `unknown` / `any`, a union
+    /// holding every value of `A` (`Promise<number>` as `Promise<number | string>`, #4011), or
+    /// `void` for an `A` that is `undefined` (TypeScript relates them; issue #1185):
+    /// `p.then((v): B => v)` (or `p.then(() => {})` for `void`), a promise settling with the
     /// same value as `B` once `p` does, and rejecting as `p` does.
     pub(super) fn promise_retype(
         &mut self,
@@ -44,9 +45,10 @@ impl FnCx<'_, '_> {
             Some(crate::any::Dynamic::Any | crate::any::Dynamic::Unknown)
         );
         let to_void = b == self.cx.ty.unit && a == self.cx.ty.undefined();
+        let union = !dynamic && !to_void && a != b && self.value_widens(a, b, 0);
         // The `then` call keeps the rejections; its result widens to `f` when `f` allows them.
         let widens = e == f || self.cx.error_outside(Some(f), Some(e)).is_none();
-        if a == b || !widens || !(dynamic || to_void) || self.cx.ty.is_bottom(a) {
+        if a == b || !widens || !(dynamic || to_void || union) || self.cx.ty.is_bottom(a) {
             return Err(h);
         }
         // The `then` call converts nothing of its own; guard against meeting this again.
@@ -98,10 +100,12 @@ impl FnCx<'_, '_> {
             ),
         };
         // The callback's result is a `B` (`(v): unknown => v`), and so is the promise's value.
+        // A union is named for the callback alone (`TyEnv::locals`).
         let b_name = match self.cx.dynamic(b) {
             Some(crate::any::Dynamic::Any) => "any",
             Some(_) => "unknown",
-            None => "void",
+            None if to_void => "void",
+            None => VALUE_NAME,
         };
         let b_ty = ast::TypeExpr {
             kind: ast::TypeExprKind::Named {
@@ -121,11 +125,15 @@ impl FnCx<'_, '_> {
             body,
             is_async: false,
         });
-        self.with_temp("<promise>", h, span, span, |s, p| {
+        let named = b_name == VALUE_NAME;
+        if named {
+            self.env.locals.push((VALUE_NAME.into(), b));
+        }
+        let r = self.with_temp("<promise>", h, span, span, |s, p| {
             let then = syn(ast::ExprKind::Member {
                 object: Box::new(p.clone()),
                 prop: ast::Ident {
-                    name: "then".into(),
+                    name: super::promise_then::CONVERT_THEN.into(),
                     span,
                 },
                 optional: false,
@@ -151,6 +159,77 @@ impl FnCx<'_, '_> {
                 true => r,
                 false => s.coerce(r, exp),
             }
-        })
+        });
+        if named {
+            self.env.locals.pop();
+        }
+        r
+    }
+
+    /// The target of `p as Promise<B>` for a promise `p` that rejects with `E`: `Promise<B, E>`.
+    /// TypeScript's promise has no error type, so `Promise<B>` written in a cast keeps `p`'s, as
+    /// an annotation does (`const q: Promise<B> = p`); any other target as it is.
+    pub(super) fn cast_keeps_rejections(&mut self, inner: &hir::Expr, target: TyId) -> TyId {
+        // A union holding one promise type (`xs[0] as Promise<never>` for
+        // `xs = [Promise.reject(e), 1]`, a `f64 | Promise<never, Error>`): that member, its
+        // rejections kept, so the cast narrows to it (#4374). With promise members of other
+        // value types the cast stays refused, rather than stopping at run time on another member.
+        if let (Some(members), &TyKind::Promise(b, f)) =
+            (self.cx.union_members(inner.ty), self.cx.ty.kind(target))
+        {
+            let promises: Vec<TyId> = (members.iter().copied())
+                .filter(|&m| matches!(self.cx.ty.kind(m), TyKind::Promise(..)))
+                .collect();
+            if let (true, [only]) = (
+                f == self.cx.ty.never && !members.contains(&target),
+                &*promises,
+            ) {
+                if let TyKind::Promise(v, e) = *self.cx.ty.kind(*only) {
+                    if v == b && !self.cx.ty.is_bottom(e) {
+                        return *only;
+                    }
+                }
+            }
+        }
+        match (self.cx.ty.kind(inner.ty), self.cx.ty.kind(target)) {
+            (&TyKind::Promise(_, e), &TyKind::Promise(b, f))
+                if f == self.cx.ty.never && !self.cx.ty.is_bottom(e) =>
+            {
+                self.cx.ty.promise_rejecting(b, e)
+            }
+            _ => target,
+        }
+    }
+
+    /// Does every value of `a` belong to `b`, a union or a nullable type (`number` of `number |
+    /// string`, `string | null` of `string | number | null | undefined`)?
+    fn value_widens(&mut self, a: TyId, b: TyId, depth: u32) -> bool {
+        if a == b {
+            return true;
+        }
+        if depth > 4 {
+            return false;
+        }
+        if let TyKind::Option(bp, m) = *self.cx.ty.kind(b) {
+            if let TyKind::Option(ap, n) = *self.cx.ty.kind(a) {
+                // `null` alone is a nullable `never` (`Promise<null>`).
+                let none = ap == self.cx.ty.never;
+                return n.join(m) == m && (none || self.value_widens(ap, bp, depth + 1));
+            }
+            let (undefined, null) = (self.cx.ty.undefined(), self.cx.ty.null_alone());
+            return (a == undefined && m != Nothing::Null)
+                || (a == null && m != Nothing::Undefined)
+                || self.value_widens(a, bp, depth + 1);
+        }
+        let Some(bs) = self.cx.union_members(b) else {
+            return false;
+        };
+        match self.cx.union_members(a) {
+            Some(xs) => xs.iter().all(|x| bs.contains(x)),
+            None => bs.contains(&a),
+        }
     }
 }
+
+/// The name [`FnCx::promise_then`]'s callback gives its result type `B` when `B` is a union.
+const VALUE_NAME: &str = "<promise value>";

@@ -37,15 +37,18 @@ const READONLY_ATTRS: &str = "#4";
 /// Attribute group of runtime functions whose call marks the way it is on as rare.
 const COLD_ATTRS: &str = "#9";
 /// Attribute groups of the allocator functions (`runtime::Allocator`).
-const ALLOCATOR_ATTRS: [(Allocator, &str); 8] = [
+const ALLOCATOR_ATTRS: [(Allocator, &str); 11] = [
     (Allocator::Alloc, "#5"),
     (Allocator::Realloc, "#6"),
     (Allocator::Free, "#7"),
+    (Allocator::AllocWrapper, "#16"),
     (Allocator::MiMalloc, "#11"),
     (Allocator::MiMallocAligned, "#12"),
     (Allocator::MiRealloc, "#13"),
     (Allocator::MiReallocAligned, "#14"),
     (Allocator::MiFree, "#15"),
+    (Allocator::MiZalloc, "#17"),
+    (Allocator::MiZallocAligned, "#18"),
 ];
 
 /// Intrinsic declarations requested while translating functions (deduplicated, sorted).
@@ -175,7 +178,9 @@ pub(crate) fn emit_unit_capped(
             .funcs
             .get(i)
             .ok_or_else(|| format!("ICE: unit defines unknown function #{i}"))?;
-        let text = emit_function(
+        bodies.push('\n');
+        emit_function(
+            &mut bodies,
             (program, &names),
             (func, i),
             how,
@@ -186,8 +191,6 @@ pub(crate) fn emit_unit_capped(
             program_features.as_deref(),
         )
         .map_err(|e| format!("codegen: in function `{}`: {e}", func.symbol))?;
-        bodies.push('\n');
-        bodies.push_str(&text);
     }
     // A C function the program declares (`declare c`) may be one a helper declares too
     // (`memcmp`): one declaration of it.
@@ -250,6 +253,7 @@ pub(crate) fn emit_unit_capped(
     for (kind, group) in ALLOCATOR_ATTRS {
         let _ = writeln!(out, "attributes {group} = {{ {} }}", kind.function_attrs());
     }
+    out.push_str(&kept_wrappers(program, unit));
     if let Some(debug) = debug {
         out.push_str(&debug.finish(target));
     }
@@ -262,6 +266,28 @@ pub(crate) fn emit_unit_capped(
 /// Whether `unit` defines the program's entry, `velt_main` (or, in a program without one, its
 /// first function): exactly one unit does, and it defines the thread-local values too
 /// (function/tls.rs), which the other units declare.
+/// `@llvm.compiler.used` of the alloc wrapper the unit defines (`Allocator::AllocWrapper`), if it
+/// defines one. The wrapper is internal, and LLVM drops the unused result of an internal function
+/// (dead-argument elimination): when nothing the caller does with the block is left (the program
+/// exits first), the wrapper would return nothing, and the allocation in it, whose result is then
+/// unused, would be deleted with its out-of-memory stop. A function listed here keeps its
+/// signature (tests/golden/lang/array_alloc_runtime_exit_past_memory.velt).
+fn kept_wrappers(program: &vir::Program, unit: &Unit) -> String {
+    let kept: Vec<String> = (unit.defines.iter())
+        .map(|&i| &program.funcs[i])
+        .filter(|f| function_allocator(f) == Some(Allocator::AllocWrapper))
+        .map(|f| format!("ptr {}", global_name(&f.symbol)))
+        .collect();
+    if kept.is_empty() {
+        return String::new();
+    }
+    format!(
+        "@llvm.compiler.used = appending global [{} x ptr] [{}], section \"llvm.metadata\"\n",
+        kept.len(),
+        kept.join(", ")
+    )
+}
+
 fn unit_defines_main(program: &vir::Program, unit: &Unit) -> bool {
     let main = program
         .funcs
@@ -316,7 +342,8 @@ fn with_target_features<'a>(decl: &'a str, features: Option<&str>) -> std::borro
 }
 
 /// One `declare` per distinct extern symbol not defined in this module, except the atomic
-/// operations, which are instructions (function/atomic.rs) with no function behind them.
+/// operations and WebAssembly's instructions, which are instructions (function/atomic.rs,
+/// function/wasm.rs) with no function behind them.
 fn extern_declarations(program: &vir::Program) -> CodegenResult<String> {
     let defined: FxHashSet<&str> = program.funcs.iter().map(|f| f.symbol.as_str()).collect();
     let mut declared = FxHashSet::default();
@@ -329,6 +356,7 @@ fn extern_declarations(program: &vir::Program) -> CodegenResult<String> {
             continue;
         }
         if velt_vir::tls::TlsCall::of_symbol(&e.symbol).is_some()
+            || velt_vir::wasm::WasmCall::of_symbol(&e.symbol).is_some()
             || velt_vir::eh::is_backend_defined(&e.symbol)
         {
             continue;

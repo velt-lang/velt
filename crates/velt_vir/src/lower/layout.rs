@@ -363,7 +363,10 @@ impl Cx<'_> {
         for i in 0..self.hir.defs.len() {
             let id = DefId(i as u32);
             if let hir::Def::Adt(a) = self.hir.def(id) {
-                if a.kind == AdtKind::Class && (a.base.is_some() || !a.vtable.is_empty()) {
+                // A class whose dispose hook may keep `this` switches its object's table when it
+                // does (glue/dispose_keeps.rs).
+                let keeps = self.keeps_this(id);
+                if a.kind == AdtKind::Class && (a.base.is_some() || !a.vtable.is_empty() || keeps) {
                     roots.insert(self.class_root(id));
                 }
             }

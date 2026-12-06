@@ -1,0 +1,12 @@
+bigint_global_errors.velt:8:13: error: cannot convert to or from JSON: `{ big: BigInt }` contains a bigint
+  = note: JavaScript's `JSON.stringify` throws on a bigint (`TypeError: Do not know how to serialize a BigInt`); write its text instead (`String(b)`)
+
+bigint_global_errors.velt:9:13: error: cannot convert to or from JSON: a bigint
+  = note: JavaScript's `JSON.stringify` throws on a bigint (`TypeError: Do not know how to serialize a BigInt`); write its text instead (`String(b)`)
+
+bigint_global_errors.velt:5:18: error: argument of type `f64[]` is not assignable to parameter of type `string | number | bigint | boolean` (TypeScript's TS2345)
+
+bigint_global_errors.velt:6:11: error: function `BigInt` takes 1 argument but 0 arguments were supplied
+
+bigint_global_errors.velt:7:19: error: mismatched types
+  = note: expected BigInt, found f64

@@ -1,0 +1,8 @@
+// `toLocaleUpperCase` called through `any` with a list whose first element is no string: Node's
+// TypeError, which a method called through `any` reports as a panic (std/lang/hooks/locale_case.velt,
+// #4083; std/lang/hooks/any_methods.velt's convention).
+function main() {
+  const s: any = "title";
+  console.log(s.toLocaleUpperCase(["tr"]));
+  console.log(s.toLocaleUpperCase([5]));
+}

@@ -1,0 +1,23 @@
+// A Promise executor whose call through `any` throws, in a program that converts a throwing
+// function to `any`: it compiles (#3916), and the error ends the program as uncaught where it
+// leaves the executor, as before the program's calls through `any` could throw. Node rejects
+// the promise there, which the `catch` takes (`caught neg -4`).
+function check(x: number): number {
+  if (x < 0) throw new RangeError("neg " + x);
+  return x;
+}
+const table: any = { check, show: (): string => "shown" };
+function helper(x: number): number {
+  return table.check(x) as number;
+}
+
+async function main(): Promise<void> {
+  try {
+    const v = await new Promise<number>((res) => res(helper(-4)));
+    console.log(v);
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+}
+
+main();

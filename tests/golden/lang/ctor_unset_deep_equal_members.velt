@@ -1,0 +1,122 @@
+// `deepEqual` and `toEqual` of classes whose constructors let `this` escape before assigning
+// their fields, by the kind of member compared (#4226): a field beside a getter, a field that
+// overrides a base getter, a class with an overridden method, a generic class's field holding a
+// class, and function, readonly, optional and ES private fields. Every program
+// compiles. An unset field reads `undefined`, compared as Node compares it, and set objects as
+// before. Node's output: the twin is ctor_unset_deep_equal_members.mjs.
+import { expect } from "velt/test";
+
+class Box {
+  v: number;
+  constructor(v: number) {
+    this.v = v;
+  }
+}
+
+/**
+ * At an escape of an object `x` under construction: makes a second one of its class while `x`
+ * is unset (`make`), and at that one's escape compares the two unset objects with each other and
+ * with `done`, a set one.
+ */
+let outer: object | null = null;
+let probing = false;
+
+function compare<T>(label: string, x: T, done: T, make: () => T): void {
+  if (!probing) {
+    return;
+  }
+  if (outer === null) {
+    outer = x as object;
+    make();
+    outer = null;
+    return;
+  }
+  const o = outer as T;
+  console.log(label, "unset, unset:", deepEqual(o, x), "unset, set:", deepEqual(x, done));
+  expect(x).toEqual(o);
+  expect(x).not.toEqual(done);
+  probing = false;
+  make();
+  probing = true;
+}
+
+class G {
+  box: Box;
+  get child(): Box {
+    return this.box;
+  }
+  constructor(done: G | null) {
+    if (done !== null) {
+      compare("getter", this, done, () => new G(done));
+    }
+    this.box = new Box(1);
+  }
+}
+class Base1 {
+  get item(): Box {
+    return new Box(0);
+  }
+}
+class Sub1 extends Base1 {
+  item: Box = new Box(2);
+}
+class M {
+  box: Box;
+  constructor(done: M | null) {
+    if (done !== null) {
+      compare("override", this, done, () => new M2(done));
+    }
+    this.box = new Box(3);
+  }
+  f(): number {
+    return 1;
+  }
+}
+class M2 extends M {
+  override f(): number {
+    return 2;
+  }
+}
+class Holder<T> {
+  item: T;
+  constructor(item: T, done: Holder<T> | null) {
+    if (done !== null) {
+      compare("generic", this, done, () => new Holder<T>(item, done));
+    }
+    this.item = item;
+  }
+}
+class Mixed {
+  fn: () => number;
+  readonly fixed: Box;
+  opt?: Box;
+  #secret: Box;
+  constructor(n: number, done: Mixed | null) {
+    if (done !== null) {
+      compare("mixed", this, done, () => new Mixed(n, done));
+    }
+    this.fn = () => n;
+    this.fixed = new Box(n);
+    this.opt = n > 1 ? new Box(n) : undefined;
+    this.#secret = new Box(n);
+  }
+}
+
+// Set objects compare as before.
+const g = new G(null);
+console.log("getter:", deepEqual(g, new G(null)));
+expect(g).toEqual(new G(null));
+console.log("field over getter:", deepEqual(new Sub1(), new Sub1()));
+const m = new M2(null);
+console.log("override:", deepEqual(m, new M2(null)), deepEqual<M>(new M(null), m));
+const h = new Holder<Box>(new Box(4), null);
+console.log("generic:", deepEqual(h, new Holder<Box>(new Box(4), null)), deepEqual(h, new Holder<Box>(new Box(5), null)));
+const x = new Mixed(2, null);
+console.log("mixed:", deepEqual(x, x), deepEqual(x, new Mixed(3, null)));
+
+// Each object made while another of its class is under construction.
+probing = true;
+new G(g);
+new M2(m);
+new Holder<Box>(new Box(4), h);
+new Mixed(2, x);

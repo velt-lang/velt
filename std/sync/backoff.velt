@@ -1,6 +1,6 @@
 // velt/sync (internal): `Backoff`, waiting for another thread in a loop.
 
-import { velt_rt_thread_yield } from "velt/sync/rt";
+import { yieldThread } from "#thread-yield";
 
 /**
  * Waiting for another thread in a loop, twice as long each round: `snooze()` spins
@@ -33,7 +33,7 @@ export class Backoff {
     if (this.round < SPIN_ROUNDS) {
       this.spin();
     } else {
-      velt_rt_thread_yield();
+      yieldThread();
     }
   }
 

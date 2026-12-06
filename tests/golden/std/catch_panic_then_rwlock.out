@@ -1,0 +1,6 @@
+spawned: body
+spawned: task 1
+spawned: read 0
+awaited: body
+awaited: call 1
+awaited: read 2

@@ -1,0 +1,386 @@
+// velt/lang/hooks (internal): the turn's work (sched_turn_work.velt, #4147), the part a decision
+// needs: a worker's acknowledgement of a flip (`ack`), the moves of tasks between workers
+// (`leaving`, `carried`, `landed`) with their check under the debug counters (`checkStamp`), the
+// flip and the decision (`flip`, `drained`).
+
+import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
+import * as m from "./sched_mem";
+import * as hr from "./sched_node_handed";
+import * as q from "./sched_queue";
+import * as t from "./sched_task";
+import * as tt from "./sched_turn_transit";
+import * as tf from "./sched_turn_fresh";
+import * as to from "./sched_turn_order";
+import * as tw from "./sched_turn_work";
+import * as wk from "./sched_wake";
+
+/**
+ * `T_SKIPPED`'s bits 8 to 15, with debug counters on: the worker that holds the task (its index
+ * plus one) at the flip in `EPOCH`, the bits from 16 up.
+ */
+const HOLDER: u32 = 0xff00;
+const EPOCH: u32 = 0xffff0000;
+
+/**
+ * Has worker `w`, which has not acknowledged the flip, no old work: nothing queued, and in a run
+ * of a task a yield queued (a later turn), or out of work and looking? Its queues first, then
+ * `E_CURRENT`, then `E_TURN`, against its runs' starts: a run stores `E_TURN`, then `E_CURRENT` (a
+ * release); a run's end clears `E_CURRENT` and passes a sequentially consistent operation before
+ * the next pop (sched_run.velt `ended`). A worker that takes tasks for another is no longer
+ * looking (sched_turn_transit.velt `taking`), and what it took from one that had not acknowledged
+ * is marked.
+ */
+export function inLaterTurn(w: usize): bool {
+  if (!idle(w) || m.load(w + t.E_AGAIN) !== 0) {
+    return false;
+  }
+  const cur = m.load(w + t.E_CURRENT);
+  const at = m.load(w + t.E_TURN);
+  if (cur === 0) {
+    return at === tw.LOOKING;
+  }
+  return tw.freshRun(at) && (m.load32(cur + t.T_SKIPPED) & tw.WOKE) === 0;
+}
+
+/**
+ * Tasks are about to be taken from a worker's queues, inbox or offer, to be queued on another
+ * worker or where they were again: the token for `carried` and `landed`, the gate before the take.
+ * The take primitives mark what they take as a decision needs (sched_turn_transit.velt `taking`);
+ * these three check the move under the debug counters (`carried`) and flip again after a flip
+ * during it (`landed`). A site that skips them delays a decision at worst
+ * (sched_turn_transit.velt).
+ */
+@inline("always")
+export function leaving(): usize {
+  if (!stdUsed("handedRejections")) {
+    return 0;
+  }
+  return tw.gate();
+}
+
+/** Task `k`, taken after `leaving` gave `token`, is to be queued on worker `dst`. */
+@inline("always")
+export function carried(token: usize, k: usize, dst: usize): void {
+  // The checks are on (sched_turn_transit.velt).
+  if (stdUsed("handedRejections") && (token & tw.CHECKS) !== 0) {
+    carriedSlow(token, k, dst);
+  }
+}
+
+@noInline
+function carriedSlow(token: usize, k: usize, dst: usize): void {
+  tt.landedHere(k);
+  if ((token & 1) !== 0) {
+    stamp(k, token, dst);
+  }
+}
+
+/**
+ * The monitor takes tasks off worker queues (sched_monitor.velt): counted in no queue meanwhile
+ * (`E_MOVING`, which holds every decision back), and `leaving`'s token, as from no worker's own.
+ * A later turn's run waits for `rescueEnds` (sched_node_handed.velt `afterMoves`): nothing in
+ * between may wait for a worker.
+ */
+export function rescueStarts(g: usize): usize {
+  // Before its takes' look at the gate (sched_turn_transit.velt `takingOff`), against the flip's.
+  m.incOrdered(g + t.E_MOVING);
+  return leaving();
+}
+
+/** The monitor's tasks `rescueStarts` gave `token` for are queued again. */
+export function rescueEnds(g: usize, token: usize): void {
+  landed(token);
+  m.dec(g + t.E_MOVING);
+}
+
+/** Task `k`, taken after `leaving` gave `token`, goes on worker `h`'s inbox (`carried`). */
+export function handTo(h: usize, k: usize, token: usize): void {
+  carried(token, k, h);
+  m.pushStack(h + t.E_INBOX, k, t.T_NEXT);
+}
+
+/**
+ * The tasks `leaving` gave `token` for are queued: a flip meanwhile flips again. The move is over
+ * (sched_turn_transit.velt `taking`).
+ */
+@inline("always")
+export function landed(token: usize): void {
+  if (stdUsed("handedRejections")) {
+    stayed();
+    if (tw.gate() !== token) {
+      landedLate();
+    }
+  }
+}
+
+@noInline
+function landedLate(): void {
+  if (tw.waiting()) {
+    m.inc(t.main() + t.E_TURN_RACED);
+  }
+}
+
+/**
+ * The tasks this thread took went back where they came from, or to its own offer, where its
+ * acknowledgement marks them: the move is over, and no flip during it matters.
+ */
+@inline("always")
+export function stayed(): void {
+  if (stdUsed("handedRejections")) {
+    const w = t.here();
+    if (w !== 0) {
+      m.st(w + t.E_TURN_TOOK, 0);
+    }
+  }
+}
+
+/** Worker `w` is at a boundary (a park, an I/O tick): it acknowledges a flip it has not. */
+@inline("always")
+export function boundary(w: usize): void {
+  if (tw.waiting()) {
+    tw.flushOld(w);
+    const g = tw.gate();
+    if (m.ld(w + t.E_TURN_ACK) !== g) {
+      ack(w, g);
+    }
+  }
+}
+
+/**
+ * Worker `w`, on its own thread between runs, acknowledges flip `g`: every task it holds (its
+ * inbox, taken into its queues first, its two queues, its offer, its next slot, the task its last
+ * run woke, a lazy worker 0's lists) is old work, marked. Whether it holds old work its pops now
+ * take first (`to.deciding`).
+ */
+@noInline
+export function ack(w: usize, g: usize): bool {
+  const took = m.ld(w + t.E_TURN_TOOK);
+  if (took !== 0) {
+    // A move of this thread's that no `landed` ended: begun before this flip, it may have queued
+    // old work on a worker that acknowledged the flip already, so the decision flips again
+    // (before this acknowledgement's store, which the decision reads first).
+    m.st(w + t.E_TURN_TOOK, 0);
+    if ((took & ~2) !== g) {
+      m.inc(t.main() + t.E_TURN_RACED);
+    }
+  }
+  const mode = m.ld32(w + t.E_MODE);
+  const debug = wk.counting();
+  q.lock(w, mode);
+  q.takeInbox(w);
+  let held = markList(w, m.ld(w + t.E_IHEAD), g, debug);
+  held = markList(w, m.ld(w + t.E_HEAD), g, debug) || held;
+  held = markOne(w, m.ld(w + t.E_NEXT), g, debug) || held;
+  held = markOne(w, m.ld(w + t.E_AGAIN), g, debug) || held;
+  held = markOne(w, m.ld(w + t.E_PWAKE), g, debug) || held;
+  held = markList(w, m.ld(w + t.E_PLIST), g, debug) || held;
+  // The monitor may take these two meanwhile (and marks what it moves): not stamped.
+  held = markList(w, m.load(w + t.E_PIO), g, false) || held;
+  held = markList(w, m.load(w + t.E_PREST), g, false) || held;
+  const ordered = hr.unclaimed();
+  if (ordered) {
+    // Its pops take the turn's work first until the decision (sched_turn_order.velt).
+    to.deciding(w, q.NEXT_RUNS);
+  }
+  q.unlock(w, mode);
+  // Its offer, which others take without the lock: taken whole, marked, and offered again in its
+  // order (the newest on top).
+  let k = q.reverse(m.takeStack(w + t.E_OFFER));
+  held = markList(w, k, g, debug) || held;
+  while (k !== 0) {
+    const next = m.ld(k + t.T_NEXT);
+    m.pushStack(w + t.E_OFFER, k, t.T_NEXT);
+    k = next;
+  }
+  // Between runs: what runs here until the next run is a new turn's.
+  m.st(w + t.E_TURN, 0);
+  m.storeRelease(w + t.E_TURN_ACK, g);
+  return held && ordered;
+}
+
+/** Marks the tasks of list `k`; whether one of them is old work. */
+function markList(w: usize, k: usize, g: usize, debug: bool): bool {
+  let held = false;
+  let at = k;
+  while (at !== 0) {
+    held = markOne(w, at, g, debug) || held;
+    at = m.ld(at + t.T_NEXT);
+  }
+  return held;
+}
+
+function markOne(w: usize, k: usize, g: usize, debug: bool): bool {
+  if (k === 0) {
+    return false;
+  }
+  const old = markQueued(w, k);
+  if (debug) {
+    stamp(k, g, w);
+  }
+  return old;
+}
+
+/**
+ * Marks queued task `k` on worker `w`'s count, unless a yield queued it: a later turn. Whether it
+ * is old work (marked now or before).
+ */
+function markQueued(w: usize, k: usize): bool {
+  // A wake since the yield clears the bit (sched_wake.velt `wake`).
+  if (!tf.freshQueued(k, m.load32(k + t.T_STATE))) {
+    tw.mark(w, k);
+    return true;
+  }
+  return (m.load32(k + t.T_SKIPPED) & tw.TURN) !== 0;
+}
+
+/** `HOLDER` of worker `w`. */
+function holder(w: usize): u32 {
+  return (((m.ld(w + t.E_INDEX) + 1) & 0xff) << 8) as u32;
+}
+
+/** With debug counters on: task `k`, at gate `g`, is held by worker `w`. */
+function stamp(k: usize, g: usize, w: usize): void {
+  const s = ((((g / tw.GATE_STEP) & 0xffff) << 16) as u32) | holder(w);
+  let old = m.load32(k + t.T_SKIPPED);
+  while (true) {
+    const was = m.cas32(k + t.T_SKIPPED, old, (old & ~(EPOCH | HOLDER)) | s);
+    if (was === old) {
+      return;
+    }
+    old = was;
+  }
+}
+
+/**
+ * With debug counters on: task `k` starts on worker `w` at gate `g`. A stamp of this flip names
+ * the worker that held it at its ack, or that `carried` queued it on: another worker means it
+ * moved between workers without `leaving` and `carried`, maybe unmarked.
+ */
+export function checkStamp(w: usize, k: usize, g: usize): void {
+  const s = m.load32(k + t.T_SKIPPED);
+  if ((s & HOLDER) === 0) {
+    return;
+  }
+  if (
+    (s & EPOCH) === ((((g / tw.GATE_STEP) & 0xffff) << 16) as u32) && (s & HOLDER) !== holder(w)
+  ) {
+    panic("ICE: a task moved between workers without sched_turn_work.velt `carried`");
+  }
+  m.and32(k + t.T_SKIPPED, ~HOLDER);
+}
+
+/**
+ * Under the list's lock (sched_node_handed.velt), with entries listed: new turns from now on are
+ * later than the entries listed so far (up to the last number), which wait for the old turns'
+ * work to run.
+ */
+export function flip(g: usize): void {
+  m.swap(g + t.E_TURN_FLIP_RACED, m.load(g + t.E_TURN_RACED));
+  m.swap(g + t.E_TURN_FLIP, m.ld(g + t.E_HR_SEQ));
+  tw.setGate((tw.gate() & ~1) + tw.GATE_STEP + 1);
+}
+
+/**
+ * Under the list's lock: the last number listed before the flip, once the old turns' work has all
+ * run (0: not yet, or no flip). A flip is made first when none waits and `pending` (entries
+ * listed); another when a push or a move raced the last one.
+ */
+export function drained(g: usize, pending: bool, self: usize = 0): usize {
+  if (m.ld(g + t.E_TURN_FLIP) === 0) {
+    if (!pending) {
+      return 0;
+    }
+    flip(g);
+  }
+  const now = tw.gate();
+  if (!looked(g, now, self) || !counted(g)) {
+    return 0;
+  }
+  return decided(g, now);
+}
+
+/**
+ * Under the list's lock, at gate `now`: has every worker acknowledged the flip or no old work,
+ * with no move of the monitor's under way and no push or move that raced the flip (which flips
+ * again)? Exported, as `counted` and `decided` are, so that the white-box tests reach a take
+ * between the parts.
+ */
+export function looked(g: usize, now: usize, self: usize = 0): bool {
+  const all = m.load(g + t.E_STARTED);
+  for (let i: usize = 0; i < all; i++) {
+    const w = workerOf(g, i);
+    if (
+      m.load(w + t.E_TURN_ACK) !== now &&
+      !(m.load32(w + t.E_PARK) !== 0 && idle(w)) &&
+      !inLaterTurn(w) &&
+      !(w === self && startsLaterTurn(w))
+    ) {
+      return false;
+    }
+  }
+  // Tasks the monitor took before the flip are in no queue and unmarked (one taken since is
+  // marked: sched_turn_transit.velt `takingOff`). Before `E_TURN_RACED`: the move's end counts
+  // there (`landed`) before its `E_MOVING` goes.
+  if (m.load(g + t.E_MOVING) !== 0) {
+    return false;
+  }
+  if (m.load(g + t.E_TURN_RACED) !== m.ld(g + t.E_TURN_FLIP_RACED)) {
+    flip(g);
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Under the list's lock: are the ends, summed first, equal to the marks summed after them? From
+ * before the sums until the decision's end (`decided`, or here when they differ), a take's
+ * reservation waits (`tw.deciding`, sched_turn_transit.velt `takingOnce`): one made before this
+ * store is in the sum of the marks, and one made after it waits until the gate is stored.
+ */
+export function counted(g: usize): bool {
+  tw.decidingStarts();
+  const all = m.load(g + t.E_STARTED);
+  let ends = m.load(g + t.E_TURN_X);
+  for (let i: usize = 0; i < all; i++) {
+    ends += m.load(workerOf(g, i) + t.E_TURN_E);
+  }
+  let marks = m.load(g + t.E_TURN_XM);
+  for (let i: usize = 0; i < all; i++) {
+    marks += m.load(workerOf(g, i) + t.E_TURN_M);
+  }
+  if (ends !== marks) {
+    tw.decidingEnds();
+    return false;
+  }
+  return true;
+}
+
+/** Under the list's lock, after `counted` found the sums equal: the decision, at gate `now`. */
+export function decided(g: usize, now: usize): usize {
+  const upTo = m.ld(g + t.E_TURN_FLIP);
+  m.st(g + t.E_TURN_FLIP, 0);
+  tw.setGate(now - 1);
+  tw.decidingEnds();
+  return upTo;
+}
+
+/**
+ * Worker `w`, deciding on its own thread before a run (sched_node_handed.velt `beforeRun`): is
+ * that run a later turn's (`FRESH_RUN`, stored for it just now, before its `E_CURRENT`), with
+ * nothing queued? Then it holds no old work, as `inLaterTurn` finds once the run is under way: a
+ * flip that came after its acknowledgement does not hold the decision for that run's length.
+ */
+export function startsLaterTurn(w: usize): bool {
+  return (w !== 0 && tw.freshRun(m.ld(w + t.E_TURN)) && idle(w) && m.load(w + t.E_AGAIN) === 0);
+}
+
+/** Worker `i` of the executor whose block is `g` (sched_task.velt `worker`). */
+function workerOf(g: usize, i: usize): usize {
+  return m.ld(m.ld(g + t.E_WORKERS) + 8 * i);
+}
+
+/** Has parked worker `w` nothing to run or offer? */
+function idle(w: usize): bool {
+  const a = m.load(w + t.E_INBOX) | m.load(w + t.E_HEAD) | m.load(w + t.E_IHEAD);
+  return (a | m.load(w + t.E_NEXT) | m.load(w + t.E_OFFER)) === 0;
+}

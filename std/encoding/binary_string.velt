@@ -9,15 +9,16 @@
 
 import { DOMException } from "velt/lang/dom_exception";
 import { base64Encode, PAD } from "velt/encoding/base64";
-import { velt_rt_bytes_from_str, velt_rt_bytes_to_str } from "velt/encoding/rt";
 import { arraySetLen, arrayTruncate, arrayWithCapacity } from "velt/lang/intrinsics";
+import { utf8Bytes } from "velt/lang/bytes/encodings";
+import { storedBytes, strictText } from "velt/lang/bytes/utf8_text";
 
 /**
  * The Base64 (standard alphabet, `=` padded) of `data`, whose code units are bytes, as Node's
  * `btoa`. Throws a `DOMException` named `InvalidCharacterError` if a code unit is above 0xFF.
  */
 export function btoa(data: string): string {
-  const text = velt_rt_bytes_from_str(data);
+  const text = utf8Bytes(data);
   // ASCII text (as many bytes as code units) is its own Latin-1 bytes.
   if (text.length == data.length) {
     return base64Encode(text);
@@ -52,7 +53,7 @@ export function btoa(data: string): string {
  * that cannot come from whole bytes.
  */
 export function atob(data: string): string {
-  const text = velt_rt_bytes_from_str(data);
+  const text = storedBytes(data);
   const n = text.length;
   const table = classTable();
   // Each decoded byte from 0x80 up takes two bytes of UTF-8; cut to what is written.
@@ -118,11 +119,11 @@ export function atob(data: string): string {
     throw invalidCharacter("Invalid character");
   }
   arrayTruncate(out, o);
-  const r = velt_rt_bytes_to_str(out);
-  if (r.code != 0) {
+  const r = strictText(out);
+  if (r == null) {
     panic("ICE: atob produced invalid UTF-8");
   }
-  return r.value;
+  return r;
 }
 
 // Writes byte `b` (0..255) as the UTF-8 of code point `b` at `out[o]`; returns the end.

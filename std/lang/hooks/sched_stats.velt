@@ -2,7 +2,7 @@
 // (sched_monitor.velt, #2649), counted for a measurement to show: `VELT_RESCUE_STATS=1` (any value
 // but `0`) prints at the program's normal end (sched.velt `schedFinish`), to standard error,
 //
-//     rescue stats: rescues=R spares=S locks-on=L asked-carrying=A
+//     rescue stats: rescues=R spares=S locks-on=L asked-carrying=A relaxes=X idle-stalled=I
 //
 // R the rescues that handed tasks to another worker (a stalled worker's, a lazy worker 0's), S
 // the spare threads started, L the times the monitor turned the locks of a lazy worker 0 on
@@ -10,20 +10,28 @@
 // due of the sleeps a retiring spare carried home last (sched_sleep_carry.velt `carryHome`), less
 // those taken back before it (`tookBack`): worker 0 relaxes before it polls the task that sleep
 // wakes, so in std_scheduler_rescue.rs the next rescue turns the locks on again however long each
-// step took. A run whose line says `rescues=0 spares=0 locks-on=0` ran as if there were no
-// monitor. Only the monitor thread counts, and a spare's answer to a request to retire (nothing
-// on a poll's path); the variables are read once, at the end.
+// step took. X the times worker 0 relaxed (sched_relax.velt `relax`), which a program may also
+// read while it runs (`relaxCount`): std_scheduler_rescue.rs's programs wait on it for worker 0
+// lazy again, not on the clock. I the times the monitor took worker 0 for stalled, and so took a
+// request to relax or the spares' calm back, while worker 0 ran no poll (`tookForStalled`): none,
+// for awake in no poll it relaxes before its next poll however long the OS takes to run it
+// (sched_relax.velt `stuck`, #3134). A run whose line says `rescues=0 spares=0 locks-on=0` ran as
+// if there were no monitor. Only the monitor thread counts, a spare's answer to a request to
+// retire and worker 0's relax (nothing on a poll's path); the variables are read at the end, but
+// for `relaxCount`.
 
 import { processEnv } from "./process";
+import { writeStrCold } from "./stdout";
 
 // The runtime's write to a stream: process.velt's `processWrite` may throw (for standard
 // output, which this never writes to), and `schedFinish`, which reports, throws nothing.
-declare function velt_rt_write_str(stream: u32, s: string);
 
 const RESCUES = new Atomic<u64>(0);
 const SPARES = new Atomic<u64>(0);
 const LOCKS_ON = new Atomic<u64>(0);
 const ASKED_CARRYING = new Atomic<u64>(0);
+const RELAXES = new Atomic<u64>(0);
+const IDLE_STALLED = new Atomic<u64>(0);
 /** The first deadline of the sleeps carried home last (sched_sleep.velt `clock`, nanoseconds). */
 const CARRIED_UNTIL = new Atomic<u64>(0);
 
@@ -65,6 +73,26 @@ export function tookBack(now: u64): void {
   }
 }
 
+/** Worker 0 left the shared mode a rescue gave it: it is lazy again. */
+export function relaxed(): void {
+  RELAXES.add(1);
+}
+
+/**
+ * The monitor took worker 0 for stalled, polling `cur` (0: no poll), and took back the request to
+ * relax or the spares' calm for it: counted when it ran no poll (module docs).
+ */
+export function tookForStalled(cur: usize): void {
+  if (cur === 0) {
+    IDLE_STALLED.add(1);
+  }
+}
+
+/** The times worker 0 relaxed so far (module docs). */
+export function relaxCount(): u64 {
+  return RELAXES.load();
+}
+
 /** Prints the counts to standard error when `VELT_RESCUE_STATS` asks for them (module docs). */
 export function report(): void {
   const v = processEnv("VELT_RESCUE_STATS");
@@ -72,5 +100,7 @@ export function report(): void {
     return;
   }
   const counts = `rescues=${RESCUES.load()} spares=${SPARES.load()} locks-on=${LOCKS_ON.load()}`;
-  velt_rt_write_str(2, `rescue stats: ${counts} asked-carrying=${ASKED_CARRYING.load()}\n`);
+  const carrying = `asked-carrying=${ASKED_CARRYING.load()}`;
+  const relax = `relaxes=${RELAXES.load()} idle-stalled=${IDLE_STALLED.load()}`;
+  writeStrCold(2, `rescue stats: ${counts} ${carrying} ${relax}\n`);
 }

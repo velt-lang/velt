@@ -43,6 +43,12 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.generated_member(callee, type_args, args, span) {
             return h;
         }
+        if let Some(h) = self.generated_key_order(callee, args, span) {
+            return h;
+        }
+        if let Some(h) = self.generated_set_key_order(callee, args, span) {
+            return h;
+        }
         if let Some(callee) = self.without_namespace(callee) {
             return self.call(&callee, type_args, args, false, exp, span);
         }
@@ -192,6 +198,7 @@ impl FnCx<'_, '_> {
                 DefInfo::Adt(_) if self.cx.prelude_adt("String") == Some(d) => {
                     self.string_call(args, span)
                 }
+                DefInfo::Adt(_) if self.is_bigint_class(d) => self.bigint_call(id, args, span),
                 DefInfo::Adt(_) if self.is_class_def(d) => {
                     self.cx.error(
                         Diagnostic::error(format!("`{}` is a class", id.name), id.span)
@@ -340,7 +347,7 @@ impl FnCx<'_, '_> {
         }
     }
 
-    pub(super) fn fn_call(
+    pub(in crate::body) fn fn_call(
         &mut self,
         d: DefId,
         name: &str,
@@ -374,10 +381,14 @@ impl FnCx<'_, '_> {
         self.std_callback_arg(d, args);
         self.system_args = self.cx.fn_info(d).has_buffer_params();
         self.c_args = self.cx.fn_info(d).c.is_some();
+        self.guard_async_defaults = self.async_fn(d);
         let ck = self.check_call(&c, slots, args, exp, span);
         self.void_task = None;
         self.task_callback = None;
-        if name == "structuredClone" && Some(d) == self.cx.prelude_fn(name) {
+        // `globalThis.structuredClone` past a local of that name too (its name is the hidden
+        // global's).
+        let global = crate::global_this::global_spelling(name);
+        if global == "structuredClone" && Some(d) == self.cx.prelude_fn(global) {
             if let Some(a) = ck.args.first() {
                 self.check_structured_clone(a.ty, a.span);
             }
@@ -388,7 +399,8 @@ impl FnCx<'_, '_> {
             callee: Callee::Def(d, ck.type_args),
             args: ck.args,
         };
-        self.mk(kind, ck.ret, span)
+        let call = self.mk(kind, ck.ret, span);
+        self.guarded_call(call, ck.guard)
     }
 
     /// Call through a function value (`TyKind::FnPtr`).
@@ -446,8 +458,9 @@ impl FnCx<'_, '_> {
                 rest,
             } => (params, ret, throws, rest),
             TyKind::Error | TyKind::Never => {
+                // The arguments are checked, and never evaluated: the callee gives no function.
                 self.check_args_loose(args);
-                return self.error_expr(span);
+                return self.bottom_operand(vec![], f, span);
             }
             _ => {
                 let f = match self.call_fn_union(f, args, span) {
@@ -543,7 +556,8 @@ impl FnCx<'_, '_> {
             defaults: vec![],
         };
         let noted = self.note_value_args(&f, args);
-        let ck = self.check_call(&c, vec![], args, None, span);
+        self.guard_async_defaults = closure.is_some_and(|d| self.async_fn(d));
+        let mut ck = self.check_call(&c, vec![], args, None, span);
         let kept = self.cx.fn_sites.value_args.len() - noted;
         self.cx.fn_sites.value_args.truncate(kept);
         if throws != self.cx.ty.never {
@@ -557,19 +571,33 @@ impl FnCx<'_, '_> {
             let f = self.cx.fn_info(*c);
             !f.is_async && !f.is_generator
         });
+        // A wrapper's hidden local holding a named function (`FnCx::fn_consts`): the call is a
+        // call of that function, whose own errors are known.
+        let named = match &f.kind {
+            H::Local(l, _) => self.f.fn_consts.get(l).cloned(),
+            _ => None,
+        };
+        let named = named.filter(|(d, _)| {
+            let f = self.cx.fn_info(*d);
+            !f.is_async && !f.is_generator
+        });
         if let Some(c) = sync {
             self.throw_src(crate::defs::ThrowSrc::Call(c, vec![], span));
+        } else if let Some((d, args)) = named {
+            self.throw_src(crate::defs::ThrowSrc::Call(d, args, span));
         } else if !self.cx.scopes[self.module].is_std && !self.std_fn_value(&f) {
             let site = self.site_of_value(&f);
             self.throw_src(crate::defs::ThrowSrc::Indirect(f.ty, site, span));
         }
         let mut f = f;
         set_place_mode(&mut f, UseMode::Borrow);
+        let guard = ck.guard.take();
         let kind = H::Call {
             callee: Callee::Indirect(Box::new(f)),
             args: ck.args,
         };
-        self.mk(kind, ck.ret, span)
+        let call = self.mk(kind, ck.ret, span);
+        self.guarded_call(call, guard)
     }
 
     #[allow(clippy::too_many_arguments)] // mirrors `obj.prop<T>(args)` plus the checking context
@@ -595,6 +623,11 @@ impl FnCx<'_, '_> {
         }
         if let Some(h) = self.array_fill_new(object, prop, args, exp, span) {
             return h;
+        }
+        if prop.name == "concat" && !optional {
+            if let Some(h) = self.concat_as_plus(object, args, exp, span) {
+                return h;
+            }
         }
         if optional {
             return self.chain_with(exp, object, span, |s, recv| {
@@ -623,6 +656,9 @@ impl FnCx<'_, '_> {
             }
         };
         let recv = self.record_present_member(recv, &prop.name);
+        if prop.name == "concat" {
+            self.note_concat(recv.ty);
+        }
         if self.record_internal_call(&recv, prop) {
             self.check_args_loose(args);
             return self.error_expr(span);
@@ -634,8 +670,11 @@ impl FnCx<'_, '_> {
         let recv = self.nullable_helper_receiver(recv, &prop.name);
         let r = self.in_place_receiver(object, recv);
         self.exempt_cast_receiver(object, &r.recv);
+        let recv_ty = r.recv.ty;
         let call = self.method_call_on(r.recv, prop, type_args, args, exp, span);
         self.clear_cast_receiver();
+        // A method writing a frozen array tests its mark first (`frozen_array.rs`).
+        let call = self.frozen_array_call(object, recv_ty, prop, args, call, span);
         self.after_receiver(r.before, call)
     }
 }

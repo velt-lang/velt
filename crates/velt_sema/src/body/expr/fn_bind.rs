@@ -80,7 +80,10 @@ impl FnCx<'_, '_> {
         // be optional, `(a?: number) => string`).
         let direct = defaults.iter().any(|d| *d) && names_fn_item(f);
         let fty = match (direct, expected) {
-            (true, None) => self.undefined_for_defaults(fty, &defaults),
+            (true, None) => {
+                let t = self.undefined_for_defaults(fty, &defaults);
+                self.bound_async_type(f, t)
+            }
             _ => fty,
         };
         let TyKind::FnPtr { params, rest, .. } = self.cx.ty.kind(fty).clone() else {

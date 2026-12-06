@@ -114,19 +114,21 @@ folding. The debug runtime recounts every produced string and checks its canonic
 (`crates/velt_rt/src/str/invariants.rs`).
 
 **Breadcrumbs.** For random access into long non-ASCII text (Swift's `String` uses the same
-technique for its UTF-16 view, `crates/velt_rt/src/str/crumbs.rs`): a table of the byte offset of
+technique for its UTF-16 view; std/lang/string/crumbs.velt builds and reads it, and the runtime
+frees it with the buffer, `crates/velt_rt/src/str/crumbs.rs`): a table of the byte offset of
 every 64th code unit, built on the first position translation in a heap string of more than 64
 units, published with a compare-and-swap because strings cross threads, and freed with the
 buffer. A lookup is one table load plus a forward scan of at most 63 units; the table costs about
 1/16 of the text's size, and only for non-ASCII strings that are indexed.
 
 **Sequential indexing.** Breadcrumbs alone would make `for (i < s.length) s.charCodeAt(i)` over
-non-ASCII text many times slower than Node. The runtime therefore remembers each thread's last
-two translations of long non-ASCII strings (`crates/velt_rt/src/str/recent.rs`), keyed by
+non-ASCII text many times slower than Node. std therefore remembers each thread's last
+two translations of long non-ASCII strings (std/lang/string/positions.velt), keyed by
 address, `w1` and form, and a translation near a remembered one steps from it; a one-unit step
 decodes one character. Keeping this with the thread rather than in the string avoids bouncing
 the count's cache line between cores reading one string. Freeing or growing a heap buffer that
-has breadcrumbs bumps a global epoch that forgets the heap entries, so a new string at the same
+has breadcrumbs bumps a global epoch (the runtime's free and move, `crates/velt_rt/src/str/
+recent.rs`, bump std's `STR_EPOCH`) that forgets the heap entries, so a new string at the same
 address is never taken for the old one. A long non-ASCII static string points at a literal, which
 is never freed, so its entries never expire, and a forward step of any length in it is taken
 unless the end is closer, so a forward loop with gaps (a regex `exec` loop) stays linear. Every
@@ -159,7 +161,7 @@ non-ASCII static string for a literal and remembers its positions for good.
 | `==`, hash | bytes | bytes (canonical WTF-8) |
 | `+`, template literals | unit counts add | plus a join check when both parts have lone surrogates |
 
-**The ordering rule** (`crates/velt_rt/src/str/order.rs` `cmp_utf16`). Byte order is code-point
+**The ordering rule** (std/lang/hooks/str_order.velt `strCompare`). Byte order is code-point
 order, which differs from code-unit order between U+E000–U+FFFF and supplementary characters, and
 between lone surrogates and supplementary characters (`"\uDC00" > "\u{10000}"` is `true` in
 Node). With `memcmp` as the fast path:
@@ -172,9 +174,9 @@ Node). With `memcmp` as the fast path:
    a lone high surrogate), compare the pair's low surrogate with the other side's next first
    unit, or with the end of the string. In canonical form one extra comparison suffices.
 
-The rule is checked against a `Vec<u16>` reference model of the string operations
-(`crates/velt_rt/tests/abi/utf16_model.rs`); the VIR interpreter's string comparison uses the same
-rule.
+The rule is checked against a model that compares the strings' code units one by one, on random
+strings of every alphabet (std/lang/hooks/str_order.test.velt); the VIR interpreter's string
+comparison orders by code units too.
 
 ### Boundaries
 

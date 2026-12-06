@@ -1,0 +1,46 @@
+// A `Map`'s or a `Set`'s iterator held in an `any`, of values of every type (an interface, a
+// union, `any`, an object, an array, a function), iterated by `for...of` in a program that uses no
+// member of an `any` itself: the loop reads the iterator through its own keys (#3842).
+interface Shape {
+  area(): number;
+}
+class Sq implements Shape {
+  side: number;
+  constructor(s: number) {
+    this.side = s;
+  }
+  area(): number {
+    return this.side * this.side;
+  }
+}
+function main() {
+  const u: any = new Map<number, string | number>([[0, 1], [1, "x"]]).values();
+  for (const x of u) {
+    console.log("union", typeof x, x);
+  }
+  const shapes: any = new Map<string, Shape>([["a", new Sq(2)], ["b", new Sq(3)]]).values();
+  for (const v of shapes) {
+    console.log("interface", typeof v);
+  }
+  const anys: any = new Map<number, any>([[0, 1], [1, "y"], [2, true]]).values();
+  for (const v of anys) {
+    console.log("any", typeof v, v);
+  }
+  const objs: any = new Map<number, object>([[0, { a: 1 }]]).values();
+  for (const v of objs) {
+    console.log("object", typeof v);
+  }
+  const arrs: any = new Map<number, number[]>([[0, [1, 2]], [1, [3]]]).values();
+  for (const v of arrs) {
+    console.log("array", typeof v);
+  }
+  const fns: any = new Map<number, () => number>([[0, () => 7]]).values();
+  for (const f of fns) {
+    console.log("function", typeof f);
+  }
+  const set: any = new Set<Shape>([new Sq(4)]).values();
+  for (const v of set) {
+    console.log("set interface", typeof v);
+  }
+}
+main();

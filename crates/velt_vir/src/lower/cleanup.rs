@@ -170,6 +170,7 @@ impl FnLower<'_, '_> {
         let b = self.new_block();
         self.live[b.0 as usize] = true;
         self.switch_to(b);
+        self.context_unwound();
         self.mark_unwound();
         self.goto(resume);
         self.pads.machine_resume = Some(b);
@@ -214,6 +215,8 @@ impl FnLower<'_, '_> {
             DropEntry::ConsumedArray { arr, next, elem } => {
                 format!("C{arr}:{}:{}", next.0, elem.0)
             }
+            // `own_run` registers one run per key local, made once, so the local names it.
+            DropEntry::Run(key, ..) => format!("X{}:{}", key.0, self.cancelling),
         }
     }
 }

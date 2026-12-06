@@ -48,14 +48,20 @@
 //! is declared).
 //!
 //! Std's process statics (a `process_static` entry, #2779) are the exception to the first rule:
-//! every program defines their words and hands the runtime their addresses (`velt_vir`
-//! `static_atomic.rs`), so the program's word is the one the runtime bumps. An object reaching
-//! one keeps no copy: it imports the program's word under [`static_symbol`], which every
-//! program exports, and its manifest lists each (`static` lines), which a program linking it
-//! defines.
+//! the program defines their words, and hands the runtime the address of the one it reads
+//! (`velt_vir` `static_atomic.rs`), so the program's word is the one the runtime bumps. An object
+//! reaching one keeps no copy: it imports the program's word under [`static_symbol`], and its
+//! manifest lists each (`static` lines), which a program linking it defines where its own code
+//! reaches none (veltc `std_cache/prebuilt.rs`).
+//!
+//! **Calls out.** State that belongs to the program, such as the buffers of stdout and stderr,
+//! stays in the program: an object reaches it only through the hooks of [`calls_out`], which its
+//! world declares instead of compiling (`veltc` `prebuilt_object.rs`), so the object holds a
+//! call of the hook's symbol and the program that links it defines that function, exported. An
+//! object may call nothing else outside itself but the runtime.
 
 use super::{Hook, BLOCKS_MODULE_ENTRY, HOOKS};
-use crate::hook_sig::{Mode, Sig, T};
+use crate::hook_sig::{FnSig, Mode, Sig, T};
 
 /// What every prebuilt hook's symbol starts with.
 pub const PREFIX: &str = "velt_hook_";
@@ -86,9 +92,10 @@ pub fn process_static(qualified: &str) -> Option<&'static Hook> {
 }
 
 /// The process statics only the executor's object shares with the program, on WebAssembly
-/// ([`EXECUTOR`]): `performance.now()`'s origin, which its timers count from. Natively each is an
-/// ordinary static atomic of the program's, under no symbol.
-const WASM_STATICS: &[&str] = &["clock_origin"];
+/// ([`EXECUTOR`]): `performance.now()`'s origin, which its timers count from, the environment's
+/// lock and own-variable bits, which its debug switches read with, and the off-task hub's link.
+/// Natively each is an ordinary static atomic of the program's, under no symbol.
+const WASM_STATICS: &[&str] = &["clock_origin", "env_lock", "env_own", "share_off_link"];
 
 /// Is process static `h` the program's word under its symbol ([`static_symbol`]) in a build for
 /// WebAssembly (`wasm`) or not: every one on WebAssembly, natively those the runtime or a native
@@ -113,21 +120,23 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/weak",
             "std/lang/hooks/weak_graph",
             "std/lang/hooks/weak_maps",
-            "std/lang/hooks/weak_mem",
-            "std/lang/hooks/weak_os_posix",
-            "std/lang/hooks/weak_os_win32",
+            // Not weak_mem.velt nor its C calls (`#weak-os`): they keep no state (the lock they
+            // take is at an address the core passes), and function properties (fn_props_*.velt)
+            // read words with them too.
             "std/lang/hooks/weak_records",
             "std/lang/hooks/weak_refs",
             "std/lang/hooks/weak_trial",
         ],
     ),
     // `console.log`'s line breaking (#3508): the custom inspect pieces of the value being printed,
-    // which lowering reports and the layout reads through the hooks alone.
+    // which lowering reports and the layout reads through the hooks alone, and the layout kept
+    // for the next value (#3986).
     (
         "lang_hooks_inspect_layout_text",
         &[
             "std/lang/hooks/inspect_layout_text",
             "std/lang/hooks/inspect_layout_atoms",
+            "std/lang/hooks/inspect_layout_cache",
         ],
     ),
     // The blocks of module state and their table (#2196 9c): the executor's module lock
@@ -150,6 +159,7 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/program_thread",
             "std/lang/hooks/sched",
             "std/lang/hooks/sched_all",
+            "std/lang/hooks/sched_all_drop",
             "std/lang/hooks/sched_all_step",
             "std/lang/hooks/sched_blocking",
             "std/lang/hooks/sched_budget",
@@ -169,6 +179,7 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/sched_io_wait",
             "std/lang/hooks/sched_io_write",
             "std/lang/hooks/sched_join",
+            "std/lang/hooks/sched_join_dead",
             "std/lang/hooks/sched_latch",
             "std/lang/hooks/sched_lock",
             "std/lang/hooks/sched_loop",
@@ -185,6 +196,7 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/sched_node_done",
             "std/lang/hooks/sched_node_drop",
             "std/lang/hooks/sched_node_ext",
+            "std/lang/hooks/sched_node_handed",
             "std/lang/hooks/sched_node_loc",
             "std/lang/hooks/sched_node_lost",
             "std/lang/hooks/sched_node_report",
@@ -209,12 +221,15 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/sched_share",
             "std/lang/hooks/sched_share_alias",
             "std/lang/hooks/sched_share_away",
+            "std/lang/hooks/sched_share_drive",
             "std/lang/hooks/sched_share_drop",
             "std/lang/hooks/sched_share_hand",
             "std/lang/hooks/sched_share_leaf",
             "std/lang/hooks/sched_share_listed",
             "std/lang/hooks/sched_share_settle",
+            "std/lang/hooks/sched_share_sweep",
             "std/lang/hooks/sched_share_wait",
+            "std/lang/hooks/sched_share_watch",
             "std/lang/hooks/sched_signal",
             "std/lang/hooks/sched_signal_none",
             "std/lang/hooks/sched_sleep",
@@ -231,6 +246,11 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/sched_task_lost",
             "std/lang/hooks/sched_tick",
             "std/lang/hooks/sched_timers",
+            "std/lang/hooks/sched_turn_ack",
+            "std/lang/hooks/sched_turn_fresh",
+            "std/lang/hooks/sched_turn_order",
+            "std/lang/hooks/sched_turn_transit",
+            "std/lang/hooks/sched_turn_work",
             "std/lang/hooks/sched_wake",
             "std/lang/hooks/sched_wake_away",
             "std/lang/hooks/sched_wake_pause",
@@ -238,6 +258,47 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/sched_yield",
             "std/lang/hooks/sched_yield_list",
             "std/lang/hooks/sched_yield_turn",
+        ],
+    ),
+    // The command-line arguments, read once and kept (#2196): `argList` reaches them by role.
+    ("lang_hooks_process_argv", &["std/lang/hooks/process_argv"]),
+    // std's writer of stdout and stderr (#2196): its buffers, its lock and its counts, which the
+    // program reaches through its entries alone (std/lang/hooks/out_hooked.velt).
+    (
+        "lang_hooks_out_native",
+        &[
+            "std/lang/hooks/out_native",
+            "std/lang/hooks/stdout_buffer",
+            "std/lang/hooks/stdout_shared",
+            "std/lang/hooks/stdout_block",
+            "std/lang/hooks/stdout_lock",
+            "std/lang/hooks/out_atexit",
+            "std/lang/hooks/out_posix",
+            "std/lang/hooks/out_darwin",
+            "std/lang/hooks/out_linux",
+            "std/lang/hooks/out_win32",
+            "std/lang/hooks/out_exit_win32",
+        ],
+    ),
+    // A `Mutex`'s waiting: the parked threads' table, and on Windows the constant words a sleep
+    // compares with; an `RwLock`'s reads, writes and read mode, whose writers' lock parks there
+    // too, with every thread's reader slots and the key or index whose call gives a thread's back
+    // when it ends (#2196 C3, #4086).
+    (
+        "lang_hooks_mutex_slow",
+        &[
+            "std/lang/hooks/mutex_slow",
+            "std/lang/hooks/park_table",
+            "std/lang/hooks/word_wait_win32",
+            "std/lang/hooks/rw_lock",
+            "std/lang/hooks/rw_read",
+            "std/lang/hooks/rw_write",
+            "std/lang/hooks/rw_reader",
+            "std/lang/hooks/rw_end",
+            "std/lang/hooks/read_mode",
+            "std/lang/hooks/thread_end_darwin",
+            "std/lang/hooks/thread_end_linux",
+            "std/lang/hooks/thread_end_win32",
         ],
     ),
 ];
@@ -249,13 +310,30 @@ const THREAD_SHARED: &[(&str, &[&str])] = &[
     // valid under `STR_EPOCH` alone (rt_abi.md "Breadcrumbs").
     ("lang_string_positions", &["std/lang/string/positions"]),
     // The executor on WebAssembly prints, translates string positions and reads the clock as the
-    // program does: the console's per-thread marks, the translation cache, WASI's clock buffer.
+    // program does: the console's per-thread marks, the translation cache, WASI's clock buffer;
+    // the thread's record of `RwLock` readers, which the executor reads too (a pool thread
+    // gives it back at its end, sched_blocking.velt); and the end of a panic's mark of a thread
+    // already ending the process (panic.velt `EXITING`), as the program's own panics read it.
     (
         EXECUTOR,
         &[
             "std/lang/hooks/clock_wasi",
+            "std/lang/hooks/panic",
             "std/lang/hooks/process",
+            "std/lang/hooks/rw_self",
             "std/lang/string/positions",
+        ],
+    ),
+    // A `Mutex`'s waiting on Linux and an `RwLock`'s waiting writers and readers everywhere read
+    // the clock (`#clock`): the thread's buffer for it; and each thread's record of `RwLock`
+    // readers, which the executor and the blocking pool read.
+    (
+        "lang_hooks_mutex_slow",
+        &[
+            "std/lang/hooks/clock_darwin",
+            "std/lang/hooks/clock_linux",
+            "std/lang/hooks/clock_win32",
+            "std/lang/hooks/rw_self",
         ],
     ),
 ];
@@ -286,6 +364,20 @@ pub fn thread_shared(module_entry: &str) -> &'static [&'static str] {
         .map_or(&[], |(_, list)| list)
 }
 
+/// The hooks an object may call in the program that links it (module docs, "Calls out"): the
+/// writer of stdout and stderr (#2196), whose buffers are the program's state, which the number
+/// writers, the allocator's and the panics' reports reach; and the end of a panic, whose mark of
+/// a thread that is already ending the process is the program's. Each is a lowered hook no
+/// construct lists, of a module every program loads, so every program defines it.
+const CALLS_OUT: &[&str] = &["write_str", "write_byte", "flush_for_exit", "panic_exit"];
+
+/// The hooks of [`CALLS_OUT`]: in an object's world each is a declaration, called under the
+/// hook's own symbol (`velt_vir` `mangle` of [`Hook::qualified`]), which every program that links
+/// an object defines and exports.
+pub fn calls_out() -> impl Iterator<Item = &'static Hook> {
+    HOOKS.iter().filter(|h| CALLS_OUT.contains(&h.name))
+}
+
 /// The private modules of prebuilt module `module_entry` (module docs, "State"): none for a module
 /// without state of its own.
 pub fn private(module_entry: &str) -> &'static [&'static str] {
@@ -306,6 +398,7 @@ const EXECUTOR_MODULES: &[&str] = &[
     "lang_hooks_program_thread",
     "lang_hooks_sched_all",
     "lang_hooks_sched_cells",
+    "lang_hooks_sched_node_report",
     "lang_hooks_sched_node_transfer",
     "lang_hooks_sched_race",
     "lang_hooks_sched_share",
@@ -382,6 +475,11 @@ pub const fn scalar(sig: &Sig) -> bool {
     let Sig::Fn(f) = sig else {
         return false;
     };
+    scalar_params(f) && (number(&f.ret) || matches!(f.ret, T::Str | T::Void | T::Never))
+}
+
+/// [`scalar`] whatever the result.
+const fn scalar_params(f: &FnSig) -> bool {
     if f.generics != 0 || f.is_async || f.throws.is_some() {
         return false;
     }
@@ -398,7 +496,7 @@ pub const fn scalar(sig: &Sig) -> bool {
         }
         i += 1;
     }
-    number(&f.ret) || matches!(f.ret, T::Str | T::Void | T::Never)
+    true
 }
 
 /// Is `t` a number type or `bool`, which cross by value?
@@ -541,6 +639,30 @@ mod tests {
             );
         }
         assert_eq!(of_symbol("velt_hook_f64_to_string"), None);
+    }
+
+    /// Each hook an object may call out to crosses as a prebuilt hook's entry does (the end of a
+    /// panic, which never returns, gives back nothing, as `void`), is no prebuilt hook itself, and
+    /// is live in every program that loads its module: lowered, listed by no construct (`velt_sema`
+    /// `live_roots.rs` `seed_hooks`).
+    #[test]
+    fn calls_out_are_always_live_hooks_that_cross() {
+        assert_eq!(calls_out().count(), CALLS_OUT.len(), "{CALLS_OUT:?}");
+        for h in calls_out() {
+            let ends = matches!(&h.sig, Sig::Fn(f) if f.ret == T::Never && scalar_params(f));
+            assert!(scalar(&h.sig) || ends, "{}", h.name);
+            assert!(
+                !h.prebuilt && h.lowered && h.constructs.is_empty(),
+                "{}",
+                h.name
+            );
+            assert!(
+                !super::super::ON_DEMAND_MODULES.contains(&h.module().as_str()),
+                "{}: {} is loaded on demand",
+                h.name,
+                h.module()
+            );
+        }
     }
 
     /// On WebAssembly one object serves the executor's modules and module_blocks.velt; natively

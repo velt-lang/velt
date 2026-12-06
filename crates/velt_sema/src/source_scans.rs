@@ -20,7 +20,7 @@ pub(crate) fn calls_object_create_null(module: &velt_syntax::ast::Module) -> boo
                 arg = inner;
             }
             if prop.name == "create"
-                && matches!(&object.kind, E::Ident(o) if o.name == "Object")
+                && matches!(&object.kind, E::Ident(o) if crate::global_this::global_spelling(&o.name) == "Object")
                 && matches!(arg.kind, E::Lit(ast::Lit::Null))
             {
                 self.0 = true;
@@ -42,6 +42,14 @@ pub(crate) fn reads_constructor(module: &velt_syntax::ast::Module) -> bool {
         fn expr(&mut self, e: &'a ast::Expr) {
             if matches!(&e.kind, E::Member { prop, .. } if prop.name == "constructor") {
                 self.0 = true;
+            }
+            // `new x.constructor(…)`, whose `x.constructor` is written as a type's path.
+            if let E::New { class, .. } = &e.kind {
+                if matches!(&class.kind, ast::TypeExprKind::Named { path, .. }
+                    if path.len() > 1 && path.last().is_some_and(|p| p.name == "constructor"))
+                {
+                    self.0 = true;
+                }
             }
         }
     }

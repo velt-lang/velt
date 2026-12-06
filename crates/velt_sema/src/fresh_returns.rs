@@ -40,7 +40,7 @@ pub(crate) fn fresh_callees(h: &Expr) -> Option<Vec<DefId>> {
         },
         // A new object is fresh when its constructor keeps `this` to itself (`ctor_fresh`).
         E::New { def, .. } => Some(vec![*def]),
-        E::ArrayLit(_) | E::ConstArray(_) | E::AdtLit { .. } => Some(vec![]),
+        E::ArrayLit(_) | E::ConstArray(_) | E::AdtLit { .. } | E::Tuple(_) => Some(vec![]),
         E::Await(x) => fresh_callees(x),
         // A conversion keeps the value: a new one converted to an interface or `any` is new.
         E::ToDyn { expr: x, .. } | E::Upcast(x) => fresh_callees(x),
@@ -62,7 +62,10 @@ pub(crate) fn fresh_value(cx: &Ctx, h: &Expr) -> bool {
 
 /// Builtins whose result is a new value.
 fn fresh_intrinsic(i: Intrinsic) -> bool {
-    matches!(i, Intrinsic::ArrayWithCapacity | Intrinsic::Clone)
+    matches!(
+        i,
+        Intrinsic::ArrayWithCapacity | Intrinsic::ArrayZeroed | Intrinsic::Clone
+    )
 }
 
 /// Report the widened call results whose callees may return a value something else references.
@@ -96,6 +99,9 @@ fn report(cx: &mut Ctx, d: DefId, c: &FreshCheck) {
             "convert a copy instead: `(…).map((x): {} => x)` (a new `{to}`)",
             cx.display(el)
         ),
+        None if matches!(cx.ty.kind(c.to), TyKind::Tuple(_)) => {
+            format!("create a new `{to}` from its elements instead")
+        }
         None => format!("create a new `{to}` from its fields instead"),
     };
     cx.error(

@@ -1,5 +1,6 @@
-//! Panics and exit (rt_abi.md "Control"): `velt_rt_panic`, `velt_rt_exit`, the throw-location
-//! slot, and the hook that reports internal Rust panics as `panic: <msg>` with exit code 101.
+//! Exit (rt_abi.md "Control"): `velt_rt_exit`, the throw-location slot, and the hook that reports
+//! internal Rust panics as `panic: <msg>` with exit code 101, as a Velt panic ends
+//! (std/lang/hooks/panic.velt `panicExit`).
 //! Same messages and codes as velt_rt, routed through [`crate::platform`].
 
 use std::cell::Cell;
@@ -48,26 +49,15 @@ pub fn install_hook() {
     }));
 }
 
-/// `panic(msg)` and compiler-emitted checks: flush stdout, print `panic: <msg>`, exit 101.
-#[no_mangle]
-pub unsafe extern "C" fn velt_rt_panic(msg: *const VeltStr) -> ! {
-    if msg.is_null() {
-        die(b"")
-    }
-    die((*msg).text_lossy().as_bytes())
-}
-
-/// An uncaught error is about to be reported: one thread, so nothing can report at the same
-/// time (velt_rt `velt_rt_uncaught_report`).
-#[no_mangle]
-pub extern "C" fn velt_rt_uncaught_report() {}
-
 /// `process.exit(code)`: flush stdout and stop.
 #[no_mangle]
 pub extern "C" fn velt_rt_exit(code: i32) -> ! {
     io::flush_stdout();
     platform::exit(code)
 }
+
+// std's slot on WebAssembly (std/lang/hooks/thrown_at_wasm.velt) while this crate's executor reads
+// it (task/local.rs `velt_rt_uncaught_now`); it goes with that executor (#2196, #3905).
 
 thread_local! {
     /// Location suffix (` at <path>:<line>:<col>`, a static string) of the last `throw`.
@@ -80,48 +70,11 @@ pub extern "C" fn velt_rt_set_throw_loc(loc: *const VeltStr) {
     THROW_LOC.with(|c| c.set(loc));
 }
 
-/// Forget the throw location (`velt/test`, before each test).
-#[no_mangle]
-pub extern "C" fn velt_rt_clear_throw_loc() {
-    velt_rt_set_throw_loc(std::ptr::null());
-}
-
 /// The location recorded by the last [`velt_rt_set_throw_loc`] (null if none).
 #[no_mangle]
 pub extern "C" fn velt_rt_throw_loc() -> *const VeltStr {
     THROW_LOC.with(|c| c.get())
 }
-
-// `catchPanic` (`velt/task`, #2008): WebAssembly does not unwind, so no promise catches a panic
-// here; a panic ends the program as before. `velt_rt_catch_take` reports that no promise took
-// the arming, so std's `catchPanic` only awaits the body's promise and never calls the other
-// functions.
-
-/// Arms nothing: no promise catches panics in WebAssembly.
-#[no_mangle]
-pub extern "C" fn velt_rt_catch_arm() {}
-
-/// No promise took the arming (0).
-#[no_mangle]
-pub extern "C" fn velt_rt_catch_take() -> u64 {
-    0
-}
-
-/// Never called (`velt_rt_catch_take` returns 0).
-#[no_mangle]
-pub extern "C" fn velt_rt_catch_settled(_h: u64) -> *mut u8 {
-    fatal("velt_rt_catch_settled: no promise catches panics in WebAssembly")
-}
-
-/// Never called (`velt_rt_catch_take` returns 0).
-#[no_mangle]
-pub extern "C" fn velt_rt_catch_message(_h: u64, _out: *mut VeltStr) {
-    fatal("velt_rt_catch_message: no promise catches panics in WebAssembly")
-}
-
-/// Never called with a handle (`velt_rt_catch_take` returns 0).
-#[no_mangle]
-pub extern "C" fn velt_rt_catch_free(_h: u64) {}
 
 #[cfg(test)]
 mod tests {

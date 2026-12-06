@@ -44,18 +44,21 @@ pub(crate) mod closure_group;
 mod const_borrow;
 mod consume;
 mod ctor;
+mod ctor_first_write;
 pub(crate) mod defaults;
 mod discriminant_facts;
 mod driver;
 mod eq_local_facts;
 pub(crate) mod expr;
 mod field_narrow;
-mod for_any;
+pub(crate) mod for_any;
 mod for_await;
+mod for_helpers;
 mod for_in_nullable;
 pub(crate) mod for_in_proxy;
 mod for_iter;
 mod for_map;
+mod for_map_held;
 mod forward_consts;
 mod frame;
 mod gated;
@@ -64,6 +67,7 @@ mod generators;
 mod global_narrow;
 mod index_keys;
 mod inline_markers;
+pub(crate) mod iter_helpers;
 mod key_narrow;
 mod late_consts;
 pub(crate) mod lazy_std;
@@ -80,9 +84,11 @@ mod literal_patterns;
 mod locals;
 mod loops;
 pub(crate) mod moved_const;
+mod must_return;
 pub(crate) mod narrow;
 mod narrow_falsy;
 mod narrow_generic;
+mod narrow_join;
 mod nested_pattern;
 mod object_rest;
 mod param_patterns;
@@ -98,6 +104,8 @@ pub(crate) mod recheck;
 pub(crate) mod recursion;
 pub(crate) mod returns;
 mod stmt;
+mod stored_all;
+mod this_patterns;
 pub(crate) use readonly_arrays::is_readonly_array;
 pub(crate) use readonly_arrays::{is_readonly_type, NUMBER_RECORD};
 pub(crate) use stmt::closure_def;
@@ -105,7 +113,8 @@ pub(crate) mod switch;
 mod unsafe_code;
 pub(crate) use unsafe_code::unsafe_fn;
 mod untyped_let;
-mod using;
+pub(crate) mod using;
+mod void_local;
 mod written_type;
 mod yield_infer;
 
@@ -350,6 +359,13 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The call about to be checked is `new Map(...)` / `new Set(...)`: an iterable argument
     /// for its array parameter is collected into an array (`consume.rs`).
     pub collect_iterable_args: bool,
+    /// The call about to be checked is of an async function: its defaults that may throw
+    /// reject the call's promise (`expr/async_defaults.rs`).
+    pub guard_async_defaults: bool,
+    /// The span of the operand of the `await` being checked, and of a guarded call there whose
+    /// held arguments `await_expr` puts first (`expr/async_defaults.rs`).
+    pub awaited_call: Option<Span>,
+    pub split_await: Option<Span>,
     /// The call about to be checked is a weak operation of the prelude's `WeakMap`, `WeakSet`
     /// or `WeakRef`: its first argument is a weak key (`dynamic.rs` `weak_key_coerce`).
     pub weak_key_args: bool,
@@ -469,6 +485,14 @@ pub(crate) struct FnCx<'a, 'm> {
     /// `const r = this` (or a `this`-returning call on `this`): `r` is `this` itself, which a
     /// method returning `this` may return (`expr/this_type.rs`).
     pub this_aliases: rustc_hash::FxHashSet<hir::LocalId>,
+    /// Arrows returning `this` (`expr/this_closures.rs`): their calls are `this`.
+    pub this_closures: rustc_hash::FxHashSet<hir::DefId>,
+    /// `o as this` checked to be `this` at run time (`expr/this_type.rs`), by span.
+    pub this_asserted: rustc_hash::FxHashSet<Span>,
+    /// `o as this` of another value, as written and not checked (`expr/this_type.rs`), by
+    /// span, and the `const`s holding one: checked where the method returns them.
+    pub this_cast_spans: rustc_hash::FxHashSet<Span>,
+    pub this_cast_consts: rustc_hash::FxHashSet<hir::LocalId>,
     /// `this` cast to another type (`this as A`, `r as A` of such a `const`), by span: typed as
     /// the class, so not `this` (`expr/this_type.rs`).
     pub this_casts: rustc_hash::FxHashSet<Span>,
@@ -477,6 +501,10 @@ pub(crate) struct FnCx<'a, 'm> {
     pub this_defaulted: rustc_hash::FxHashSet<Span>,
     /// The expression statement being checked, whose value is discarded (`expr_stmt`).
     pub discard_at: Option<Span>,
+    /// `push` calls that give nothing, as before `push` gave its length: any in a function's
+    /// inferred result, a branch of a `?:`, an element or value of a literal, an optional one
+    /// where `void` is expected, an awaited one (`expr/push_rule.rs`).
+    pub void_pushes: rustc_hash::FxHashSet<Span>,
     /// The member of a recursive closure group whose arrow is about to be checked: group,
     /// member and its definition.
     pub pending_member: Option<(usize, usize, DefId)>,
@@ -486,6 +514,9 @@ pub(crate) struct FnCx<'a, 'm> {
     pub adapting: bool,
     /// The spans of the arrays `pack_rest` builds of a call's rest arguments (`expr/spread_param.rs`).
     pub rest_packs: rustc_hash::FxHashSet<Span>,
+    /// The late `const`s (by name span) whose reads in this body throw their `ReferenceError`
+    /// (`throws::tdz_stops`).
+    pub tdz_thrown: rustc_hash::FxHashSet<Span>,
 }
 
 impl<'a, 'm> FnCx<'a, 'm> {
@@ -545,6 +576,9 @@ impl<'a, 'm> FnCx<'a, 'm> {
             detached: false,
             immediate_hint: None,
             collect_iterable_args: false,
+            guard_async_defaults: false,
+            awaited_call: None,
+            split_await: None,
             weak_key_args: false,
             species_ctor: false,
             asserted_target: false,
@@ -575,12 +609,18 @@ impl<'a, 'm> FnCx<'a, 'm> {
             this_calls: Default::default(),
             handed_back: Default::default(),
             this_aliases: Default::default(),
+            this_closures: Default::default(),
+            this_asserted: Default::default(),
+            this_cast_spans: Default::default(),
+            this_cast_consts: Default::default(),
             this_casts: Default::default(),
             this_defaulted: Default::default(),
             discard_at: None,
+            void_pushes: Default::default(),
             pending_member: None,
             adapting: false,
             rest_packs: Default::default(),
+            tdz_thrown: Default::default(),
         }
     }
 

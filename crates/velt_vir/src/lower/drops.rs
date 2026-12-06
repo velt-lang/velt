@@ -50,6 +50,9 @@ impl FnLower<'_, '_> {
     pub(super) fn emit_drops_from(&mut self, depth: usize) {
         let kept = self.pad_kept(depth);
         for i in (depth..self.scopes.len()).rev() {
+            if self.left_by_edge(i) {
+                continue;
+            }
             self.emit_scope_drops(i);
             self.run_finally(i);
         }
@@ -58,6 +61,9 @@ impl FnLower<'_, '_> {
 
     /// The drops of every scope, innermost first, without `finally` blocks: the cleanup of an
     /// async function cancelled at a suspension point (dropping a future never runs user code).
+    /// What it registered with [`own_run`](Self::own_run) runs as on any exit: the children an
+    /// inline `Promise.all` started before an element that awaits go on as its stored promises
+    /// do, and a rejection of theirs nobody takes is reported.
     pub(super) fn emit_cancel_drops(&mut self) {
         let kept = self.pad_kept(0);
         for i in (0..self.scopes.len()).rev() {
@@ -69,7 +75,10 @@ impl FnLower<'_, '_> {
     /// The drops of scope `i` on an exit edge, innermost first; its pads keep only the entries
     /// not dropped yet.
     fn emit_scope_drops(&mut self, i: usize) {
-        let drops = self.scopes[i].drops.clone();
+        // Not what an exit edge being emitted has dropped already (a cancellation while a
+        // `finally` or a disposal on that edge awaits).
+        let mut drops = self.scopes[i].drops.clone();
+        drops.truncate(self.scopes[i].pad_keep);
         for (j, d) in drops.iter().enumerate().rev() {
             let s = &mut self.scopes[i];
             s.pad_keep = s.pad_keep.min(j);
@@ -99,20 +108,28 @@ impl FnLower<'_, '_> {
             return;
         };
         let Some(b) = fin.take() else { return };
+        // The edge has left the scopes from `i` on (their drops are emitted): an error thrown in
+        // the block goes past them, to a `catch` outside the `try` (`left_by_edge`).
+        self.finally_left.push((i, self.scopes.len()));
         self.finally_body(&b);
+        self.finally_left.pop();
         self.scopes[i].kind = ScopeKind::Finally(Some(b));
     }
 
-    /// Lower a `finally` block: only the scopes it pushes itself enclose the code in it
-    /// (`finally_floor`; the `try`s around it are left on this edge).
+    /// Has the exit edge whose `finally` block is being lowered left scope `j` (`run_finally`)?
+    /// Code in the block is outside it: no error goes to its `catch`, and no edge drops it again.
+    pub(super) fn left_by_edge(&self, j: usize) -> bool {
+        (self.finally_left.iter()).any(|&(lo, hi)| (lo..hi).contains(&j))
+    }
+
+    /// Lower a `finally` block (on an early exit, the scopes the edge leaves don't enclose the
+    /// code in it: `left_by_edge`).
     fn finally_body(&mut self, b: &velt_sema::hir::Block) {
-        let floor = std::mem::replace(&mut self.finally_floor, self.scopes.len());
         // On an early exit the scopes it leaves are still open, and quiet code ended there
         // (str_data.rs): this code wasn't checked, so it knows no string's pointer.
         let known = std::mem::take(&mut self.str_datas);
         self.block(b);
         self.str_datas = known;
-        self.finally_floor = floor;
     }
 
     fn innermost(&mut self) -> &mut Scope {
@@ -214,6 +231,44 @@ impl FnLower<'_, '_> {
         false
     }
 
+    /// Register `run` in the innermost scope, as what releases something on every exit from it
+    /// (an unwind included) until [`take_run`](Self::take_run) with the same `key`.
+    /// The pads of the polls a resume gives the children an inline `Promise.all` started
+    /// (`poll_started_first`) run `cancel` instead: one of them may be the child that panicked.
+    pub(super) fn own_run(
+        &mut self,
+        key: vir::Local,
+        run: super::cleanup::Awaited,
+        cancel: super::cleanup::Awaited,
+    ) {
+        if !self.dead() {
+            let entry = DropEntry::Run(key, run, cancel);
+            self.innermost().drops.push(entry);
+        }
+    }
+
+    /// Remove the entry [`own_run`](Self::own_run) registered with `key`: what it releases has
+    /// another owner now.
+    pub(super) fn take_run(&mut self, key: vir::Local) {
+        for s in self.scopes.iter_mut().rev() {
+            if let Some(pos) =
+                (s.drops.iter()).position(|d| matches!(d, DropEntry::Run(k, ..) if *k == key))
+            {
+                s.drops.remove(pos);
+                return;
+            }
+        }
+    }
+
+    /// Is the entry [`own_run`](Self::own_run) registered with `key` still owed (not taken, and
+    /// not dropped on the exit edge being emitted)?
+    pub(super) fn owes_run(&self, key: vir::Local) -> bool {
+        self.scopes.iter().any(|s| {
+            (s.drops.iter().take(s.pad_keep))
+                .any(|d| matches!(d, DropEntry::Run(k, ..) if *k == key))
+        })
+    }
+
     pub(super) fn drop_entry(&mut self, d: &DropEntry) {
         if self.dead() {
             return;
@@ -234,6 +289,8 @@ impl FnLower<'_, '_> {
             DropEntry::Local(id) => self.drop_local(*id),
             DropEntry::Rest(p, ty, pat) => self.drop_rest(p.clone(), *ty, pat),
             DropEntry::ConsumedArray { arr, next, elem } => self.drop_consumed(arr, *next, *elem),
+            DropEntry::Run(_, _, cancel) if self.cancelling => cancel(self),
+            DropEntry::Run(_, run, _) => run(self),
         }
     }
 
@@ -250,8 +307,16 @@ impl FnLower<'_, '_> {
         let moved = info.moved_fields.clone();
         let gen = info.gen.clone();
         let place = self.local_place(id);
+        // What the caller made, held by a variable of a `read` callback (stmt.rs `let_stmt`):
+        // released by the counts outside read mode and freed after the reads.
+        let caller_made = self.mode == super::LkMode::Read && self.caller_bound.contains(&id);
         let drop_whole = |lw: &mut Self, place: Place| match &gen {
             Some(g) => lw.drop_gen_local(place, g),
+            None if caller_made => {
+                let mode = std::mem::replace(&mut lw.mode, super::LkMode::Deferred);
+                lw.drop_glue(place, ty);
+                lw.mode = mode;
+            }
             None => lw.drop_glue(place, ty),
         };
         if let Some(flag) = flag {

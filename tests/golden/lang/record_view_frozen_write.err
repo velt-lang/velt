@@ -1,0 +1,1 @@
+record_view_frozen_write.velt:5:31: error: an `Object.freeze` result converted to a dynamic type, in a program that assigns field `f`, is not supported yet

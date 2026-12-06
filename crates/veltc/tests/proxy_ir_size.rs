@@ -4,6 +4,11 @@
 //! on a brand only when such a read exists (`stdUsed`), and a member of any class only when its name
 //! is called (`Cx::any_called`). One `new Proxy` took a program from 59 to 318,901 lines of release
 //! IR before; the budget below keeps the IR from growing back unnoticed.
+//!
+//! The budgets are set from the counts this test gets as CI runs it (`cargo test`, a debug
+//! `velt`), the higher of Linux and Windows, plus headroom. A release `velt` counts more: it
+//! compiles std for the release runtime it is installed beside (the heap hooks, about 1,900
+//! lines on Linux), so `cargo test --release` is not the reference.
 
 mod no_window;
 mod test_dir;
@@ -46,9 +51,24 @@ const READ: &str = "const p = new Proxy({ a: 1 } as any, {});\nconsole.log(p.a a
 /// since a proxy of a function is callable (#3978): the proxy's apply slot, its `call` / `apply`
 /// / `bind` keys and the walk to the `apply` trap or the target (velt/lang/proxy/calls, about
 /// 3,100 lines), which a program with a proxy can reach whenever it calls a value held as `any`
-/// (the proxy's own member calls do). A real need can raise the budget; a new dependency of
-/// `Proxy` on the array algorithms or on `sort` can't get past it.
-const READ_BUDGET: usize = 60_500;
+/// (the proxy's own member calls do). About 2,100 more since a string's byte slice is std's
+/// (#2196): the same string reads of `Reflect.get` (and `cutWide` of velt/lang/string/positions)
+/// cut their piece with velt/lang/string/byte_slice's `byteSlice` (about 1,600 lines), which
+/// counts the piece's units with unit_count's `countUnits` (about 360) and the SIMD helpers both
+/// use (about 130), where a runtime call took one line. About 9,000 more on Windows since std
+/// writes stdout and stderr (#2196): the writer moved from the runtime into the program
+/// (std/lang/hooks/out_native, stdout_buffer, stdout_block and the OS's file, out_win32 there,
+/// about 9,200 lines there and fewer elsewhere), and a number's text goes to it inlined. About
+/// 450 more since the end of a panic is std's (#2196): a member read of `undefined` or `null`
+/// through `any` (`Reflect.get` has 16) can panic, which reaches std/lang/hooks/panic's
+/// `panicExit` (about 150) and `panicKeyText` (about 350, the key without a symbol's U+FFFF),
+/// where a runtime call took one line. About 40 more since `panicKeyText` returns a copy of the
+/// key's text, not a view of it: a short key's bytes are inline in its parameter, gone after the
+/// call (goldens `lang/any_index_null_error`, `any_fraction_key_null`): 71,835 on Windows then.
+/// A real need can raise the budget; a new dependency of `Proxy` on the array algorithms or on `sort`
+/// can't get past it, nor can the executor (about 180,000 lines), which a program that runs no
+/// task never reaches.
+const READ_BUDGET: usize = 72_300;
 
 #[test]
 fn one_proxy_stays_within_its_budget() {
@@ -69,8 +89,17 @@ const PRINTS_ANY: &str = "const a: any = { a: 1 };\nconsole.log(a.a);\n";
 /// inspect_layout_pieces and inspect_layout. A real build links it prebuilt
 /// (velt/lang/hooks/inspect_layout_text), but `--emit llvm` compiles it in. A program that
 /// prints only numbers, strings and booleans has none of it
-/// ([`one_proxy_stays_within_its_budget`]).
-const PRINTS_ANY_BUDGET: usize = 45_000;
+/// ([`one_proxy_stays_within_its_budget`]). About 1,000 more since the layout is kept between
+/// values (#3986: `Layout.reuse` and `release`, inspect_layout_cache's `giveLayout` and
+/// `firstSlot`, in place of the constructor), which saves its allocations for every value printed.
+/// About 2,100 more since a string's byte slice is std's (#2196): the layout's pieces
+/// (inspect_layout's `replaceTail`, inspect_layout_parse's entries) are cut by `byteSlice`, with
+/// the same `countUnits` and SIMD helpers as [`READ_BUDGET`]'s. About 7,400 more on Windows
+/// since std writes stdout and stderr (#2196): the writer, as for `READ`. About 540 more since
+/// the end of a panic is std's (#2196): a member read through `any` can panic, as for `READ`
+/// (std/lang/hooks/panic's `panicKeyText` 391 lines, `panicExit` 152, on Windows): 55,882 on
+/// Windows then.
+const PRINTS_ANY_BUDGET: usize = 56_300;
 
 #[test]
 fn printing_an_any_stays_within_its_budget() {
@@ -107,6 +136,43 @@ fn string_equality_is_the_backends_helper_in_release() {
         ir.contains("@velt.str_eq"),
         "`==` of two strings without the helper"
     );
+}
+
+/// A string held as `any` converts to a number with std's `Number(s)` (velt/lang/number/parse,
+/// about 9,000 lines of release IR with the parsing it reaches), through its `any` table's
+/// `ToNumber` entry. The entry is made only where a string held as `any` may be converted:
+/// `x == null` and `===` of two `any`s convert nothing (#2196).
+#[test]
+fn number_parsing_only_where_an_any_string_may_be_converted() {
+    for (what, src) in [
+        ("one `new Proxy`", READ),
+        ("printing an `any`", PRINTS_ANY),
+        (
+            "`==` with `null` and `===` of two `any`s",
+            "const a: any = \"1\";\nconst b: any = 2;\nconsole.log(a == null, a === b);\n",
+        ),
+    ] {
+        assert!(
+            !release_ir(src).contains("number__parse"),
+            "number parsing for {what}"
+        );
+    }
+    for (what, src) in [
+        ("`a * 2`", "const a: any = \"12\";\nconsole.log(a * 2);\n"),
+        (
+            "`a == 12`",
+            "const a: any = \"12\";\nconst b: any = 12;\nconsole.log(a == b);\n",
+        ),
+        (
+            "`Number(a)`",
+            "const a: any = \"12\";\nconsole.log(Number(a));\n",
+        ),
+    ] {
+        assert!(
+            release_ir(src).contains("number__parse"),
+            "no number parsing for {what}"
+        );
+    }
 }
 
 #[test]

@@ -1,0 +1,72 @@
+// A module constant holding a function whose result type is not the `any` or `unknown` the
+// constant's function type returns (#4021): an async arrow, a function returning a promise, a
+// named async function, a constant holding one, a function expression, an arrow declared to
+// return a number, and the same in an object literal, a class field and an array. Each is
+// wrapped where it is used, and its promise is the `any` the caller awaits; the converted
+// value is the same function (`===`), as in Node. The Node twin is
+// module_const_fn_as_any.mjs.
+class Boom extends Error {}
+
+async function plusA(x: number): Promise<number> {
+  return x + 2;
+}
+
+function twice(x: number): number {
+  return x * 2;
+}
+
+const named: (x: number) => any = plusA;
+const typed: (x: number) => Promise<number> = async (x: number) => x + 1;
+const viaConst: (x: number) => any = typed;
+const arrow: (x: number) => any = async (x: number) => x + 1;
+const declared: (x: number) => any = async (x: number): Promise<number> => x + 10;
+const resolved: (x: number) => any = (x: number): Promise<number> => Promise.resolve(x + 20);
+const toUnknown: (x: number) => unknown = async (x: number) => x + 30;
+const expr: (x: number) => any = async function (x: number) {
+  return x + 40;
+};
+const throwing: (x: number) => any = async (x: number) => {
+  throw new Boom("boom " + String(x));
+};
+const noArgs: () => any = async () => 60;
+const nothing: (x: number) => any = async (x: number): Promise<void> => {};
+const sync: (x: number) => any = (x: number): number => x * 3;
+const syncNamed: (x: number) => any = twice;
+
+interface Holder {
+  f: (x: number) => any;
+  g: (x: number) => unknown;
+}
+
+const holder: Holder = { f: async (x: number) => x + 70, g: plusA };
+
+class Box {
+  f: (x: number) => any = async (x: number) => x + 80;
+  g: (x: number) => any = plusA;
+}
+
+const list: ((x: number) => any)[] = [async (x: number) => x + 90, plusA];
+
+async function run(): Promise<void> {
+  console.log(await named(1), await viaConst(1), await arrow(1), await declared(1));
+  console.log(await resolved(1), await toUnknown(1), await expr(1), await noArgs());
+  console.log(await nothing(1), sync(2), syncNamed(3));
+  try {
+    await throwing(5);
+  } catch (e) {
+    console.log("caught", e instanceof Boom, (e as Error).message);
+  }
+  const pending = throwing(6);
+  console.log("not awaited yet");
+  try {
+    await pending;
+  } catch (e) {
+    console.log("caught later", (e as Error).message);
+  }
+  console.log(await holder.f(1), await holder.g(1), await new Box().f(1), await new Box().g(1));
+  console.log(await list[0](1), await list[1](1));
+  console.log(typeof arrow, typeof arrow(1));
+  console.log(viaConst === typed, named === plusA, syncNamed === twice);
+}
+
+run();

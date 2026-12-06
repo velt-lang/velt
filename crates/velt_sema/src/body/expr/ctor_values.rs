@@ -65,7 +65,7 @@ fn class_type(name: &str, span: Span) -> ast::TypeExpr {
 }
 
 /// `root.members…` as an expression.
-fn member_chain(root: &ast::Ident, members: &[ast::Ident]) -> ast::Expr {
+pub(super) fn member_chain(root: &ast::Ident, members: &[ast::Ident]) -> ast::Expr {
     let mut e = name_expr(&root.name, root.span);
     for m in members {
         let span = e.span.to(m.span);
@@ -124,14 +124,16 @@ impl FnCx<'_, '_> {
             .map(|t| self.cx.ty.core(t).unwrap_or(t))
             .filter(|t| self.cx.ctor_sig(*t).is_some());
         let Some(target) = target else {
+            // `globalThis.Map` where a local `Map` hides it shows `Map` (`GLOBAL_READ`).
+            let shown = crate::global_this::global_spelling(&id.name);
             self.cx.error(
                 Diagnostic::error(
-                    format!("class `{}` used as a value needs a construct signature type", id.name),
+                    format!("class `{shown}` used as a value needs a construct signature type"),
                     span,
                 )
                 .with_note(format!(
                     "Velt passes a class as a value where a construct signature is expected: `const C: new (x: T) => {class} = {};` (#943)",
-                    id.name
+                    shown
                 )),
             );
             return Some(self.error_expr(span));
@@ -472,7 +474,7 @@ impl FnCx<'_, '_> {
     }
 
     /// The type of module constant `name` (`None`: it names no constant).
-    fn constant_ty(&mut self, name: &ast::Ident) -> Option<TyId> {
+    pub(super) fn constant_ty(&mut self, name: &ast::Ident) -> Option<TyId> {
         match self.cx.lookup_item_at(self.module, &name.name, name.span)? {
             Item::Def(d) if matches!(self.cx.info[d.0 as usize], DefInfo::Global(_)) => {
                 crate::body::driver::ensure_global(self.cx, d);
@@ -512,7 +514,11 @@ impl FnCx<'_, '_> {
     }
 
     /// The type of `root.members…` ([`Self::value_path`]), read without checking it.
-    fn value_path_ty(&mut self, root: &ast::Ident, members: &[ast::Ident]) -> Option<TyId> {
+    pub(super) fn value_path_ty(
+        &mut self,
+        root: &ast::Ident,
+        members: &[ast::Ident],
+    ) -> Option<TyId> {
         let (mut t, rest) = match self.peek_local_ty(&root.name) {
             Some(t) => (t, members),
             None => match self.constant_ty(root) {
@@ -530,6 +536,11 @@ impl FnCx<'_, '_> {
             },
         };
         for m in rest {
+            // An `any` part way (`holder.inner.k.constructor` of a field `k: any`): the rest of
+            // the path is read through it (#4071).
+            if self.cx.dynamic(t).is_some() {
+                return Some(t);
+            }
             t = self.field_of(t, &m.name)?.1;
         }
         Some(t)
@@ -542,6 +553,10 @@ impl FnCx<'_, '_> {
         args: &[ast::Expr],
         span: Span,
     ) -> Option<hir::Expr> {
+        if let Some(e) = self.dynamic_ctor_named(class) {
+            let hidden = self.hidden_class(class);
+            return Some(self.new_through_any(&e, args, hidden, span));
+        }
         let c = self.ctor_value_named(class)?;
         let v = self.expr(&c, None, Want::Borrow);
         if self.cx.is_abstract_ctor(v.ty) {
@@ -582,7 +597,7 @@ impl FnCx<'_, '_> {
     ) -> hir::Expr {
         if self.cx.ty.is_bottom(v.ty) {
             self.check_args_loose(args);
-            return self.error_expr(span);
+            return self.bottom_operand(vec![], v, span);
         }
         let core = self.cx.ty.core(v.ty).unwrap_or(v.ty);
         if self.cx.ctor_sig(core).is_none() {

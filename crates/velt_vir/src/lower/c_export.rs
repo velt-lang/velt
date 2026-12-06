@@ -27,6 +27,12 @@ use crate::vir::{Const, Function, Linkage, Operand, Rvalue, Terminator, Ty};
 /// calls into when a program runs on it.
 const SCHED_EXPORTS: &str = "std_sched_";
 
+/// Std's exports that run no task code, so the executor holds nothing around their calls: the
+/// stdout writer's flush at the end of the process or of a thread (std/lang/hooks/out_native.velt
+/// `flushAtExit`) writes bytes and frees blocks. Every native program that prints registers it at
+/// its start, and the hold's release (sched_foreign.velt) reaches the whole executor.
+const UNHELD_EXPORTS: &[&str] = &["std_stdout_flush_at_exit"];
+
 /// The exports of the modules std calls by role (`hookCall`, #2882), which a program loads only
 /// when live code calls them, as std loaded on demand does (the blocking pool's thread function).
 /// Not seeded with the executor's: what starts their threads takes their address
@@ -41,6 +47,12 @@ const HOST_LEAF_EXPORTS: &[&str] = &["std_sched_host_poll", "std_sched_host_drop
 /// The turns a JS host calls (sched_host.velt, the glue's `velt_turn()` and `velt_settle(id)`):
 /// module exports of a JS host's program that runs on the executor in Velt, and nowhere else.
 const HOST_TURN_EXPORTS: &[&str] = &["velt_turn", "velt_settle"];
+
+/// std's exports that only std's own code hands to C, by their address (`exportedAddress`, which
+/// builds them): a thread's end call giving its `RwLock` record back (rw_end.velt `threadEnd`,
+/// which a thread's first read asks for). Not seeded, so a program loaded with std up front,
+/// where rw_end.velt is loaded whatever it calls, builds the same functions as on demand.
+const ADDRESS_EXPORTS: &[&str] = &["std_rw_thread_end"];
 
 impl Cx<'_> {
     /// Queues the C function of every `@export` of the program (on WebAssembly, reports each).
@@ -77,7 +89,10 @@ impl Cx<'_> {
         // (`Cx::drain`): one that doesn't leaves them out, as when std is loaded on demand.
         for i in 0..self.hir.c_exports.len() {
             let name = self.hir.c_exports[i].name.as_str();
-            if !name.starts_with(SCHED_EXPORTS) && !HOST_TURN_EXPORTS.contains(&name) {
+            if !name.starts_with(SCHED_EXPORTS)
+                && !HOST_TURN_EXPORTS.contains(&name)
+                && !ADDRESS_EXPORTS.contains(&name)
+            {
                 self.func(Work::CExport(i as u32));
             }
         }
@@ -179,8 +194,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         lw.push_scope(super::ScopeKind::Block);
         // Around the call, the executor in Velt holds the tasks a C library's thread starts, so
         // the call's synchronous run comes first (sched.rs `sched_export_call`). Not for its own
-        // exports, which are the executor's.
-        let held = !e.name.starts_with(SCHED_EXPORTS);
+        // exports, which are the executor's, nor for std's that start no tasks.
+        let held = !e.name.starts_with(SCHED_EXPORTS) && !UNHELD_EXPORTS.contains(&e.name.as_str());
         if held {
             lw.sched_export_call(true);
         }

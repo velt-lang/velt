@@ -27,6 +27,7 @@
 mod builtins;
 mod ops;
 mod spread_param;
+mod zeroed;
 
 /// The top bit of `cap`: the buffer is not the array's, and the rest of `cap` is the address of
 /// its owner's block (`addressArrayOwned`). A capacity is never that large ([`crate::MAX_ARRAY_LEN`]).
@@ -278,25 +279,33 @@ impl FnLower<'_, '_> {
             Ty::Bool,
             Rvalue::Binary(BinOp::Gt, signed.clone(), cint(0, Ty::I64)),
         );
-        let (other_bb, free_bb, join) = (self.new_block(), self.new_block(), self.new_block());
-        self.branch(own, free_bb, other_bb);
-        self.switch_to(other_bb);
-        let owned = self.rvalue_temp(
-            Ty::Bool,
-            Rvalue::Binary(BinOp::Lt, signed, cint(0, Ty::I64)),
-        );
-        let release_bb = self.new_block();
-        self.branch(owned, release_bb, join);
-        self.switch_to(release_bb);
-        // The block's first word is the function to call with it.
-        let block = self.rvalue_temp(
-            Ty::U64,
-            Rvalue::Binary(BinOp::BitXor, cap.clone(), cint(OWNER as i128, Ty::U64)),
-        );
-        let block = self.rvalue_temp(Ty::Ptr, Rvalue::Cast(block, Ty::Ptr));
-        let f = self.cx.func(Work::ArrayOwnerDrop);
-        self.call(vir::Callee::Func(f), vec![block], None, false);
-        self.goto(join);
+        let (free_bb, join) = (self.new_block(), self.new_block());
+        // A program that makes no array with an owner (`Boxing::array_owners`) has no negative
+        // capacity: its drops free a buffer of their own and do nothing else, which LLVM can
+        // pair with the allocation and delete when the array never escapes (#4107).
+        if self.cx.boxing.array_owners {
+            let other_bb = self.new_block();
+            self.branch(own, free_bb, other_bb);
+            self.switch_to(other_bb);
+            let owned = self.rvalue_temp(
+                Ty::Bool,
+                Rvalue::Binary(BinOp::Lt, signed, cint(0, Ty::I64)),
+            );
+            let release_bb = self.new_block();
+            self.branch(owned, release_bb, join);
+            self.switch_to(release_bb);
+            // The block's first word is the function to call with it.
+            let block = self.rvalue_temp(
+                Ty::U64,
+                Rvalue::Binary(BinOp::BitXor, cap.clone(), cint(OWNER as i128, Ty::U64)),
+            );
+            let block = self.rvalue_temp(Ty::Ptr, Rvalue::Cast(block, Ty::Ptr));
+            let f = self.cx.func(Work::ArrayOwnerDrop);
+            self.call(vir::Callee::Func(f), vec![block], None, false);
+            self.goto(join);
+        } else {
+            self.branch(own, free_bb, join);
+        }
         self.switch_to(free_bb);
         let size = self.rvalue_temp(
             Ty::U64,
@@ -331,6 +340,17 @@ impl FnLower<'_, '_> {
             let (d, s) = (self.addr(dp), self.addr(sp));
             self.mem_copy_dyn(d, s, bytes, false);
             return;
+        }
+        // An uncounted object type that is not a class is copied when shared (`share_object`):
+        // noting it would count every value of the type (each `u64[]`, for a `u64[][]`).
+        let copied = self.cx.share_kind(elem) == super::boxing::ShareKind::Object
+            && !self.cx.is_class(elem)
+            && !self.cx.counted(elem);
+        if share && !copied {
+            // A class of elements (or in them) shared only here is counted too (else `ICE: a
+            // shared type was not counted`, `const [, ...r] = a.xs` with `a` replaced while `r`
+            // lives).
+            self.cx.note_share(elem);
         }
         let k = self.temp(Ty::U64);
         self.assign(Place::local(k), Rvalue::Use(cint(0, Ty::U64)));

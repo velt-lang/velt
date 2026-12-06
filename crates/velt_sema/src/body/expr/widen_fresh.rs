@@ -5,6 +5,8 @@
 //! nothing else holds yet, and builds the wider value instead of reinterpreting it (an interface
 //! value or a union is laid out differently from a `C`):
 //! - an array is consumed into a new array, each element converted;
+//! - a tuple becomes a new tuple of shares of its elements, each converted as a single value is
+//!   (an element stays the same value: a class instance, an `object` viewed as a record);
 //! - an object type or a generic class without base class, subclasses or drop hook becomes a new
 //!   object whose fields are shares of the old one's, each converted;
 //! - elements of an object type convert to an object type with some of their fields, or the
@@ -58,6 +60,11 @@ impl FnCx<'_, '_> {
         if to == self.cx.ty.str_ && self.is_string_enum(from) {
             return true;
         }
+        // An `object` where a `Record<string, any>` is expected (`coerce_dynamic`, #3055).
+        if self.cx.dynamic(from) == Some(crate::any::Dynamic::Object) && self.string_any_record(to)
+        {
+            return true;
+        }
         if let TyKind::Dyn(iface, args) = self.cx.ty.kind(to).clone() {
             return self
                 .cx
@@ -88,9 +95,19 @@ impl FnCx<'_, '_> {
         let both = (self.cx.ty.kind(from).clone(), self.cx.ty.kind(to).clone());
         match both {
             (TyKind::Array(a), TyKind::Array(b)) => {
-                self.converts_to(a, b) || self.widens(a, b) || self.copies_to(a, b)
+                // Promises convert one by one (`[[Promise.reject(e)], [p]]`, `promise_array`).
+                self.converts_to(a, b)
+                    || self.widens(a, b)
+                    || self.copies_to(a, b)
+                    || self.widens_promise(a, b)
             }
             (TyKind::Adt(..), TyKind::Adt(..)) => self.widened_fields(from, to).is_some(),
+            // A tuple is an array in JavaScript: a fresh one is rebuilt from shares of its
+            // elements, each converted as a single value is (`[object, string]` →
+            // `[Record<string, any>, string]`, #3055), so an element is still the same value.
+            (TyKind::Tuple(xs), TyKind::Tuple(ys)) if xs.len() == ys.len() => {
+                (xs.into_iter().zip(ys)).all(|(a, b)| self.converts_to(a, b))
+            }
             _ => false,
         }
     }
@@ -117,7 +134,9 @@ impl FnCx<'_, '_> {
         let mut out = vec![];
         for t in tys {
             let (f, g) = (self.cx.subst(t, &xs), self.cx.subst(t, &ys));
-            if !self.converts_to(f, g) {
+            // A promise field takes the errors of the others (`[new Box(p), new Box(q)]`,
+            // `promise_array`).
+            if !(self.converts_to(f, g) || self.widens_promise(f, g)) {
                 return None;
             }
             out.push((f, g));
@@ -251,8 +270,39 @@ impl FnCx<'_, '_> {
     fn widen_owned(&mut self, h: hir::Expr, exp: TyId) -> hir::Expr {
         match self.cx.ty.kind(exp).clone() {
             TyKind::Array(b) => self.widen_array(h, exp, b),
+            TyKind::Tuple(ys) => self.widen_tuple(h, exp, ys),
             _ => self.widen_object(h, exp),
         }
+    }
+
+    /// `{ let src = h; [<src[0]>, <src[1]>, …] }`: each element shared out of the fresh tuple
+    /// and converted.
+    fn widen_tuple(&mut self, h: hir::Expr, exp: TyId, to: Vec<TyId>) -> hir::Expr {
+        let span = h.span;
+        let TyKind::Tuple(from) = self.cx.ty.kind(h.ty).clone() else {
+            panic!("ICE: widen_tuple of a non-tuple");
+        };
+        let mut lets = vec![];
+        let src = self.let_temp("<widen>", h, false, &mut lets);
+        let src_ty = self.local_ty(src);
+        let mut values = vec![];
+        for (i, (f, t)) in from.into_iter().zip(to).enumerate() {
+            let base = self.mk(H::Local(src, UseMode::Borrow), src_ty, span);
+            let copy = self.cx.is_copy(f);
+            let mode = if copy { UseMode::Copy } else { UseMode::Borrow };
+            let kind = H::Field {
+                base: Box::new(base),
+                index: i as u32,
+                mode,
+            };
+            let mut v = self.mk(kind, f, span);
+            if !copy {
+                v = self.intrinsic(Intrinsic::Share, vec![v], f, span);
+            }
+            values.push(self.coerce(v, t));
+        }
+        let tuple = self.mk(H::Tuple(values), exp, span);
+        self.with_lets(lets, tuple)
     }
 
     /// `{ let src = h; let out = with_capacity(src.length); for (e of src) out.push(<e>); out }`
@@ -425,6 +475,11 @@ impl FnCx<'_, '_> {
     pub(super) fn place_text(&self, h: &hir::Expr) -> Option<String> {
         match &h.kind {
             H::Local(l, _) => Some(self.f.locals[l.0 as usize].name.clone()),
+            // A nullable or union local narrowed to one of its types (`let t: [A, B] | null`
+            // after `if (t)`) reads as itself.
+            H::UnwrapSome(inner, _) | H::UnwrapVariant { expr: inner, .. } => {
+                self.place_text(inner)
+            }
             H::Field { base, index, .. } => {
                 let TyKind::Adt(d, _) = self.cx.ty.kind(base.ty) else {
                     return None;
@@ -436,9 +491,104 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// A tuple or array literal (`[a, b]`, also nested: `[[a, b], c]`, `[[a, b], [c, d]]`)
+    /// where another tuple or array type is expected: it is fresh, so each element converts on
+    /// its own, as the literal checked against that type would. `[Promise.resolve(1), p]` is a
+    /// `[Promise<number, Error>, Promise<T, Error>]` whose error types the parameter's other
+    /// callers gave it. The places match as [`Self::join_promises`] joins them. A conditional
+    /// whose branches are such literals (`c ? [p] : [Promise.reject(e)]`) converts branch by
+    /// branch.
+    pub(super) fn literal_to(&mut self, h: hir::Expr, exp: TyId) -> Result<hir::Expr, hir::Expr> {
+        if h.ty == exp || !self.shaped_literal(&h, exp) || !self.literal_converts(&h, exp, 0) {
+            return Err(h);
+        }
+        Ok(self.literal_converted(h, exp))
+    }
+
+    /// Is `h` a literal of `exp`'s shape (a tuple literal for a tuple type, an array literal for
+    /// an array type), or a conditional of such literals? Only those convert by their parts:
+    /// anything else is coerced as a whole, which would come back here (`[a, d]` where a union
+    /// is expected).
+    fn shaped_literal(&self, h: &hir::Expr, exp: TyId) -> bool {
+        match (&h.kind, self.cx.ty.kind(exp)) {
+            (H::Tuple(_), TyKind::Tuple(_)) | (H::ArrayLit(_), TyKind::Array(_)) => true,
+            (H::If { then, els, .. }, _) => {
+                self.shaped_literal(then, exp) && self.shaped_literal(els, exp)
+            }
+            _ => false,
+        }
+    }
+
+    /// Does literal `h` convert to `exp` element by element ([`Self::literal_to`])?
+    fn literal_converts(&mut self, h: &hir::Expr, exp: TyId, depth: u32) -> bool {
+        let f = h.ty;
+        if f == exp || self.converts_to(f, exp) || self.widens_promise(f, exp) {
+            return true;
+        }
+        if depth > 8 {
+            return false;
+        }
+        match (&h.kind, self.cx.ty.kind(exp).clone()) {
+            (H::Tuple(es), TyKind::Tuple(ts)) if es.len() == ts.len() => {
+                (es.iter().zip(ts)).all(|(e, t)| self.literal_converts(e, t, depth + 1))
+            }
+            (H::ArrayLit(es), TyKind::Array(t)) => {
+                es.iter().all(|e| self.literal_converts(e, t, depth + 1))
+            }
+            (H::If { then, els, .. }, _) => {
+                self.literal_converts(then, exp, depth + 1)
+                    && self.literal_converts(els, exp, depth + 1)
+            }
+            _ => false,
+        }
+    }
+
+    /// `h` converted to `exp`, which [`Self::literal_converts`] said it does: a literal is
+    /// rebuilt from its elements, each converted; anything else is coerced.
+    fn literal_converted(&mut self, h: hir::Expr, exp: TyId) -> hir::Expr {
+        let span = h.span;
+        match (h.kind, self.cx.ty.kind(exp).clone()) {
+            (H::Tuple(es), TyKind::Tuple(ts)) if h.ty != exp => {
+                let hs = (es.into_iter().zip(ts))
+                    .map(|(e, t)| self.literal_converted(e, t))
+                    .collect();
+                self.mk(H::Tuple(hs), exp, span)
+            }
+            (H::ArrayLit(es), TyKind::Array(t)) if h.ty != exp => {
+                let hs = es
+                    .into_iter()
+                    .map(|e| self.literal_converted(e, t))
+                    .collect();
+                self.mk(H::ArrayLit(hs), exp, span)
+            }
+            (H::If { cond, then, els }, _) if h.ty != exp => {
+                let then = Box::new(self.literal_converted(*then, exp));
+                let els = Box::new(self.literal_converted(*els, exp));
+                self.mk(H::If { cond, then, els }, exp, span)
+            }
+            (kind, _) => {
+                let h = hir::Expr { kind, ..h };
+                self.coerce(h, exp)
+            }
+        }
+    }
+
     fn widening_fix(&mut self, found: &hir::Expr, expected: TyId, array: bool) -> String {
         let e = self.cx.display(expected);
         let name = self.place_text(found);
+        if let TyKind::Tuple(ts) = self.cx.ty.kind(expected).clone() {
+            return match name {
+                Some(name) => {
+                    let elems: Vec<String> =
+                        (0..ts.len()).map(|i| format!("{name}[{i}]")).collect();
+                    format!(
+                        "convert a copy instead: `[{}]` (a new `{e}`)",
+                        elems.join(", ")
+                    )
+                }
+                None => format!("create a new `{e}` from its elements instead"),
+            };
+        }
         match (self.cx.ty.array_elem(expected).filter(|_| array), name) {
             (Some(el), Some(name)) => {
                 let el = self.cx.display(el);

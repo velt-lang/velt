@@ -1,0 +1,39 @@
+// A generic module function given by name where a function type is expected, with its type
+// arguments inferred from that type (#4021's conversions of module constants keep it): a field
+// initializer of a generic class (packages/web's `notFoundRoute: Route<V> = notFoundDefault`),
+// a module constant and a local.
+class Ctx<V> {
+  vars: V;
+  constructor(vars: V) {
+    this.vars = vars;
+  }
+}
+
+type Route<V> = (c: Ctx<V>) => Promise<string>;
+
+async function fallback<V>(c: Ctx<V>): Promise<string> {
+  return `fallback ${c.vars}`;
+}
+
+function label<V>(c: Ctx<V>): string {
+  return `label ${c.vars}`;
+}
+
+class App<V> {
+  private notFound: Route<V> = fallback;
+  private name: (c: Ctx<V>) => string = label;
+
+  async run(c: Ctx<V>): Promise<string> {
+    return `${await this.notFound(c)} / ${this.name(c)}`;
+  }
+}
+
+const numbers: Route<number> = fallback;
+
+async function main() {
+  console.log(await new App<number>().run(new Ctx<number>(1)));
+  console.log(await new App<string>().run(new Ctx<string>("s")));
+  console.log(await numbers(new Ctx<number>(2)));
+  const local: Route<boolean> = fallback;
+  console.log(await local(new Ctx<boolean>(true)));
+}

@@ -9,6 +9,7 @@ import { Scanner } from "velt/encoding/json/scan";
 import { utf8Substring } from "velt/encoding";
 import { StringBuilder } from "velt/text/string_builder";
 import { strByteAt, strByteLen } from "velt/lang/intrinsics";
+import { jsonWriteDepth } from "velt/encoding/json/deep";
 import { writeString } from "velt/encoding/json/writer";
 
 declare function velt_rt_strbuf_new(cap: u64, out: string);
@@ -167,6 +168,7 @@ class Layout {
   }
 
   array(out: StringBuilder, depth: i64): void {
+    jsonWriteDepth();
     this.pos++;
     if (this.cur() == 93) {
       this.pos++;
@@ -189,6 +191,7 @@ class Layout {
   }
 
   object(out: StringBuilder, depth: i64): void {
+    jsonWriteDepth();
     if (!this.filter) {
       this.objectInPlace(out, depth);
       return;

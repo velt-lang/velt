@@ -1,0 +1,32 @@
+// A `Map` field a constructor let escape unset, read through `any` (#4082): `x.m.size` stops
+// with Node's TypeError. Node's output: the TypeScript twin is ctor_unset_any_map.mjs.
+class Box {
+  v: number;
+  constructor(v: number) {
+    this.v = v;
+  }
+}
+
+function probe(a: A): void {
+  const x: any = a;
+  console.log(x.m.size);
+  console.log(x.f());
+}
+
+class A {
+  m: Map<string, number>;
+  f: () => number;
+  constructor(set: boolean) {
+    if (set) {
+      this.m = new Map();
+      this.f = () => 7;
+    }
+    probe(this);
+    this.m = new Map();
+    this.f = () => 1;
+  }
+}
+
+new A(true);
+new A(false);
+console.log("not reached");

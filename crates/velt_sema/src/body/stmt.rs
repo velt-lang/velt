@@ -70,13 +70,15 @@ impl FnCx<'_, '_> {
                 self.forward_declare(stmts, &forward, i, out);
             }
             if let ast::StmtKind::Var(v) = &s.kind {
-                if v.kind == ast::VarKind::AwaitUsing {
-                    // The rest of the block runs in a `try` whose `finally` awaits the cleanup.
-                    self.await_using(v, s.span, &stmts[i + 1..], out);
-                    return;
+                if let Some(src) = super::for_map_held::loop_only_source(v, &stmts[i + 1..]) {
+                    self.f.loop_only_iters.insert(src);
+                }
+                if matches!(v.kind, ast::VarKind::Using | ast::VarKind::AwaitUsing) {
+                    // The rest of the block runs in a `try` whose `finally` disposes (using.rs).
+                    return self.using_decl(v, s.span, &stmts[i + 1..], out);
                 }
                 // `const f = fn as T; f.a = …;`: the cast may take the writes (#921).
-                if let Some(pending) = callable_writes(v, &stmts[i + 1..]) {
+                if let Some(pending) = super::expr::callable_writes(v, &stmts[i + 1..]) {
                     let outer = self.f.callable_writes.replace(pending);
                     self.stmt(s, out);
                     let done = std::mem::replace(&mut self.f.callable_writes, outer);
@@ -120,6 +122,7 @@ impl FnCx<'_, '_> {
                 // `assertIsT(x);` (`asserts v is T`) narrows `x` after it (`predicates.rs`).
                 let facts = self.assertion_facts(e);
                 let h = self.expr_stmt(e);
+                self.f.loose_never_call |= self.loose_never_stmt(e, &h);
                 Self::push(out, S::Expr(h), span);
                 if let Some(p) = facts {
                     self.assertion_checked(p, span, out);
@@ -351,6 +354,11 @@ impl FnCx<'_, '_> {
                 self.cx.note_written_type(name.span, t.span);
             }
             self.decl_keeping_arms(v, name, ann, span, out);
+            if v.init.is_none() {
+                if let Some(l) = self.declared_local(&name.name) {
+                    self.f.unset_lets.insert(l);
+                }
+            }
             self.note_std_const(v, name, out);
             // `const f = () => …`: a function with no `this` of its own (`literal_this.rs`).
             if v.kind == ast::VarKind::Const && v.init.as_ref().is_some_and(super::expr::is_arrow) {
@@ -370,6 +378,7 @@ impl FnCx<'_, '_> {
         // `const { a } = K!`: a part of a module constant evaluated at each use, taken over.
         let root = self.per_use_init_root(e);
         self.pattern_decl(v, e, ann, span, out);
+        self.note_this_array_pattern(v);
         self.per_use_destructured(root, &v.pattern);
     }
 
@@ -549,8 +558,7 @@ impl FnCx<'_, '_> {
                 self.cx.ty.error
             }
         };
-        // `let f = () => {}`: assigning `f` a closure that throws makes it throw
-        // (`throws::fn_types`).
+        // `let f = () => {}`: assigning a throwing closure makes `f` throw (`throws::fn_types`).
         let (ty, init) = match init {
             Some(h) if ann.is_none() && v.kind == ast::VarKind::Let => {
                 let site = self.cx.untyped_let_site(ty, name.span, self.module);
@@ -563,16 +571,19 @@ impl FnCx<'_, '_> {
             }
             init => (ty, init),
         };
+        // `const r = log("x")`: `undefined`, as in TypeScript (void_local.rs).
+        let (ty, init) = match init {
+            Some(h) if ty == self.cx.ty.unit && ann.is_none() => {
+                let h = self.void_as_undefined(h);
+                (h.ty, Some(h))
+            }
+            init => (ty, init),
+        };
         if ty == self.cx.ty.unit {
-            let mut d = Diagnostic::error(
+            self.cx.error(Diagnostic::error(
                 format!("variable `{}` cannot have type `void`", name.name),
                 name.span,
-            );
-            let note = v.init.as_ref().zip(init.as_ref());
-            if let Some(note) = note.and_then(|(e, h)| self.in_place_note(e, h)) {
-                d = d.with_note(note);
-            }
-            self.cx.error(d);
+            ));
         }
         let kind = match v.kind {
             ast::VarKind::Const | ast::VarKind::Let if alias.is_some() => LocalKind::Using,
@@ -597,6 +608,9 @@ impl FnCx<'_, '_> {
             self.note_readonly_init(local, e, h);
         }
         self.note_as_const_array(local, v.init.as_ref());
+        if let (LocalKind::Const, Some(e), Some(h)) = (kind, &v.init, &init) {
+            self.note_held_iter(local, e, h);
+        }
         if v.kind == ast::VarKind::AwaitUsing {
             self.f.await_using.insert(local);
         }
@@ -616,13 +630,16 @@ impl FnCx<'_, '_> {
             if let Some(shape) = self.regex_const_shape(e, h.ty) {
                 self.f.regex_consts.insert(local, shape);
             }
+            if let Some(t) = self.new_const_class(e, h.ty) {
+                self.f.new_consts.insert(local, t);
+            }
         }
         if let (None, Some(h)) = (ann, &init) {
             self.literal_decl(local, &name.name, h);
         }
         // A closure, or a method value (`const f = o.greet`, a block ending in its closure).
         if let (LocalKind::Const, Some(d)) = (kind, init.as_ref().and_then(closure_def)) {
-            self.f.closure_consts.insert(local, d);
+            self.note_closure_const(local, d, v.init.as_ref());
         }
         let root = v.init.as_ref().and_then(super::expr::read_root);
         if let (LocalKind::Const, Some(o)) = (kind, root.filter(|o| o.name != name.name)) {
@@ -725,7 +742,7 @@ impl FnCx<'_, '_> {
                 Self::push(out, S::Return(Some(h)), span);
             }
             Some(e) => {
-                let h = self.returned(e, ret);
+                let h = self.returned_checked(e, ret);
                 if std::mem::take(&mut self.f.adopt_stmt) {
                     // A promise to adopt: stored, then the scopes are left (`async_returned`).
                     Self::push(out, S::Expr(h), span);
@@ -775,26 +792,4 @@ pub(crate) fn closure_def(h: &hir::Expr) -> Option<crate::hir::DefId> {
         hir::ExprKind::Block(b) => b.value.as_deref().and_then(closure_def),
         _ => None,
     }
-}
-
-/// The property writes after declaration `v` (`const f = <cast>;`) that a cast of a function
-/// to a callable object type may take (`expr::callables`), or `None`.
-fn callable_writes(v: &ast::VarDecl, rest: &[ast::Stmt]) -> Option<super::expr::PendingWrites> {
-    let ast::PatternKind::Ident(name) = &v.pattern.kind else {
-        return None;
-    };
-    let init = v.init.as_ref()?;
-    let mut e = init;
-    while let ast::ExprKind::Paren(x) = &e.kind {
-        e = x;
-    }
-    if !matches!(e.kind, ast::ExprKind::Cast { .. }) {
-        return None;
-    }
-    let writes = super::expr::property_writes(&name.name, rest);
-    (!writes.is_empty()).then(|| super::expr::PendingWrites {
-        cast: e.span,
-        writes,
-        used: vec![],
-    })
 }

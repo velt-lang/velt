@@ -19,6 +19,24 @@ use crate::hir::{TyId, TyKind};
 const MAX_DEPTH: u32 = 16;
 
 impl FnCx<'_, '_> {
+    /// Can writing a value of type `t` as a list meet a symbol (an element, a nested list's, an
+    /// optional or a union member)? Its `ToString` throws Node's `TypeError` (#4376).
+    pub(crate) fn list_meets_symbol(&mut self, t: TyId, depth: u32) -> bool {
+        if depth > MAX_DEPTH {
+            return false;
+        }
+        let symbol = self.cx.ty.intern(TyKind::Symbol);
+        if t == symbol || self.cx.brand_base(t) == Some(symbol) {
+            return true;
+        }
+        match *self.cx.ty.kind(t) {
+            TyKind::Array(e) | TyKind::Option(e, _) => self.list_meets_symbol(e, depth + 1),
+            _ => (self.cx.union_members(t).unwrap_or_default())
+                .into_iter()
+                .any(|m| self.list_meets_symbol(m, depth + 1)),
+        }
+    }
+
     /// Report an error if a value of type `t` is (or holds) an array that `what` (`a template
     /// literal`, `` `join` ``) cannot write as JS does; true if it reported one.
     pub(crate) fn reject_js_list(&mut self, t: TyId, what: &str, span: Span) -> bool {

@@ -1,0 +1,54 @@
+// A constant whose initializer calls a forward closure (`const r = a();`, `const r = call(() =>
+// a());`) runs it before the `const` it reads is declared: Node's `ReferenceError`, which a
+// `catch` takes, around the block or in the caller (#4464). After the declaration it runs.
+// Node twin: const_read_late_call_result_caught.mjs.
+
+function call(f: () => number): number {
+  return f() + 1;
+}
+
+function direct(): string {
+  try {
+    const a = (): number => k * 2;
+    const r = a();
+    const k = 20;
+    return "ran " + r;
+  } catch (e) {
+    return e instanceof ReferenceError ? "caught " + e.message : "other";
+  }
+}
+
+function viaArrow(): string {
+  try {
+    const a = (): number => k * 2;
+    const r = call(() => a());
+    const k = 20;
+    return "ran " + r;
+  } catch (e) {
+    return e instanceof ReferenceError ? "caught " + e.message : "other";
+  }
+}
+
+function directCaller(): string {
+  const a = (): number => k * 2;
+  const r = a();
+  const k = 20;
+  return "ran " + r;
+}
+
+
+function after(): string {
+  const a = (): number => k * 2;
+  const k = 20;
+  const r = call(() => a());
+  return "ran " + r;
+}
+
+console.log(direct());
+console.log(viaArrow());
+try {
+  console.log(directCaller());
+} catch (e) {
+  console.log(e instanceof ReferenceError ? "caller caught " + e.message : "other");
+}
+console.log(after());

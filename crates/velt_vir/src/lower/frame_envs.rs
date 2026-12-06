@@ -24,14 +24,26 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_sema::hir::{self, Callee, DefId, Expr, ExprKind as E, Intrinsic, LocalId, StmtKind as S};
 
+/// What [`scan`] finds in a body.
+pub(super) struct Found {
+    /// The closures that get a frame environment.
+    pub frame: FxHashSet<DefId>,
+    /// The `Intrinsic::ClosureSibling` locals of a group member's body that are only ever
+    /// called (with the member they hold).
+    pub siblings: FxHashMap<LocalId, DefId>,
+    /// The closures only ever called while this body runs, whatever their environment: the
+    /// frame ones, and a closure literal's local whose every use here is a call and that only
+    /// such closures capture (`const take = …; const twice = () => take() + take()`), which
+    /// call it only while they run here. A `read` callback's closures of these run in read
+    /// mode as part of it (closure.rs `inner`).
+    pub called_here: FxHashSet<DefId>,
+}
+
 /// The closures of `f`'s body that get a frame environment, and the
 /// `Intrinsic::ClosureSibling` locals of a group member's body that are only ever called
 /// (with the member they hold): such a call goes straight to that member's code with the
 /// running closure's env (callee.rs `call_indirect`), and the local is never made.
-pub(super) fn scan(
-    hir: &hir::Program,
-    f: &hir::FnDef,
-) -> (FxHashSet<DefId>, FxHashMap<LocalId, DefId>) {
+pub(super) fn scan(hir: &hir::Program, f: &hir::FnDef) -> Found {
     let mut s = Scan {
         hir,
         lets: FxHashMap::default(),
@@ -39,11 +51,12 @@ pub(super) fn scan(
         uses: FxHashMap::default(),
         calls: FxHashMap::default(),
         captured: FxHashSet::default(),
+        capturers: FxHashMap::default(),
         immediate: FxHashSet::default(),
     };
     s.block(&f.body.block);
-    let mut out = s.immediate;
-    for (local, def) in s.lets {
+    let mut out = s.immediate.clone();
+    for (&local, &def) in &s.lets {
         // A member of a recursive closure group shares its env with the members it makes.
         if matches!(hir.def(def), hir::Def::Fn(c) if group_member(c)) {
             continue;
@@ -54,6 +67,7 @@ pub(super) fn scan(
             out.insert(def);
         }
     }
+    let called_here = s.called_here(&out);
     let only_called = |l: &LocalId| {
         s.uses.get(l).copied().unwrap_or(0) == s.calls.get(l).copied().unwrap_or(0)
             && !s.captured.contains(l)
@@ -64,7 +78,11 @@ pub(super) fn scan(
         .filter(|(l, _)| only_called(l))
         .map(|(l, d)| (*l, *d))
         .collect();
-    (out, siblings)
+    Found {
+        frame: out,
+        siblings,
+        called_here,
+    }
 }
 
 /// Is closure `f` a member of a recursive closure group (its body starts with the
@@ -98,11 +116,39 @@ struct Scan<'h> {
     calls: FxHashMap<LocalId, usize>,
     /// Locals some closure captures.
     captured: FxHashSet<LocalId>,
+    /// Per captured local: the closures capturing it.
+    capturers: FxHashMap<LocalId, Vec<DefId>>,
     /// Immediately called closures.
     immediate: FxHashSet<DefId>,
 }
 
 impl Scan<'_> {
+    /// `frame` and the closures only ever called while the body runs (`Found::called_here`):
+    /// a literal's local whose every use is a call, captured only by closures of the set.
+    fn called_here(&self, frame: &FxHashSet<DefId>) -> FxHashSet<DefId> {
+        let mut set = frame.clone();
+        loop {
+            let before = set.len();
+            for (local, &def) in &self.lets {
+                if set.contains(&def) {
+                    continue;
+                }
+                if matches!(self.hir.def(def), hir::Def::Fn(c) if group_member(c)) {
+                    continue;
+                }
+                let uses = self.uses.get(local).copied().unwrap_or(0);
+                let calls = self.calls.get(local).copied().unwrap_or(0);
+                let by = self.capturers.get(local).map_or(&[][..], |v| &v[..]);
+                if uses == calls && by.iter().all(|d| set.contains(d)) {
+                    set.insert(def);
+                }
+            }
+            if set.len() == before {
+                return set;
+            }
+        }
+    }
+
     /// Neither async nor a generator: calling it runs it to completion.
     fn plain(&self, d: DefId) -> bool {
         matches!(self.hir.def(d), hir::Def::Fn(c) if !c.is_async && !c.is_generator)
@@ -181,6 +227,9 @@ impl Scan<'_> {
             E::Closure(d) => {
                 if let hir::Def::Fn(c) = self.hir.def(*d) {
                     self.captured.extend(c.captures.iter().map(|cap| cap.outer));
+                    for cap in &c.captures {
+                        self.capturers.entry(cap.outer).or_default().push(*d);
+                    }
                 }
             }
             E::Call {

@@ -1,0 +1,72 @@
+pending
+  freed p.a
+  freed keep p
+  freed p.a
+  freed rkeep p
+  caught true
+  freed p.b
+  freed p.b
+one child done
+  freed d.a
+  freed keep d
+  freed d.a
+  freed rkeep d
+  caught true
+  freed d.b
+  freed d.b
+settled, in its step
+  freed s.a
+  freed s.b
+  freed keep s
+  freed s.a
+  freed s.b
+  freed rkeep s
+  caught true
+settled, sibling after 0
+  freed k0.a
+  freed k0.b
+  freed rkeep k0
+  freed k0.a
+  freed k0.b
+  freed keep k0
+  caught true
+settled, sibling after 1
+  freed k1.a
+  freed k1.b
+  freed keep k1
+  freed k1.a
+  freed k1.b
+  freed rkeep k1
+  caught true
+settled, sibling after 2
+  freed k2.a
+  freed k2.b
+  freed keep k2
+  freed k2.a
+  freed k2.b
+  freed rkeep k2
+  caught true
+settled, sibling after 3
+  freed k3.a
+  freed k3.b
+  freed keep k3
+  freed k3.a
+  freed k3.b
+  freed rkeep k3
+  caught true
+settled, sibling after 4
+  freed k4.a
+  freed k4.b
+  freed keep k4
+  freed k4.a
+  freed k4.b
+  freed rkeep k4
+  caught true
+settled, sibling after 5
+  freed k5.a
+  freed k5.b
+  freed keep k5
+  freed k5.a
+  freed k5.b
+  freed rkeep k5
+  caught true

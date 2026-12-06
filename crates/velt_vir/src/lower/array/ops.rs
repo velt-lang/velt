@@ -20,10 +20,13 @@ impl FnLower<'_, '_> {
         ty: TyId,
     ) -> Operand {
         use hir::Intrinsic as I;
-        if i == I::ArrayWithCapacity {
+        if i == I::ArrayWithCapacity || i == I::ArrayZeroed {
             let cap = self.expr(&args[0]);
             let cty = self.vty(args[0].ty);
             let cap = self.cast_to(cap, cty, Ty::U64);
+            if i == I::ArrayZeroed {
+                return self.zeroed(cap, ty);
+            }
             return self.with_capacity(cap, ty);
         }
         if i == I::ArrayMove {
@@ -73,21 +76,31 @@ impl FnLower<'_, '_> {
         if i == I::ArraySetLen {
             self.view_unsupported(&arr, aty, "sorting with a comparison function");
         }
+        // `const n = xs.push(x)`: the length after the push, of the array pushed to.
+        let len = i == I::ArrayPush && !self.cx.is_unit(ty);
         if !caller && self.cx.array_view(aty) {
             // Each operation on a view syncs and writes back what it needs (array_view_ops.rs).
-            return self.view_array_op(i, &args[1..], &arr, aty, ty);
+            let r = self.view_array_op(i, &args[1..], &arr, aty, ty);
+            return match len {
+                true => self.view_len(&arr, aty),
+                false => r,
+            };
         }
         let ptr = Operand::Copy(arr.clone());
         let arr = self.content(&arr, aty);
-        if caller && !reads && self.cx.lock_counted(aty) && !self.captured_root(&args[0]) {
+        let r = if caller && !reads && self.cx.lock_counted(aty) && !self.captured_root(&args[0]) {
             // Reached through a call (`mk(out).kids`, `rw.read((s2) => s2.items)`): it may be
             // an array the reader made, not the caller's.
-            return self.caller_or_own_op(i, &args[1..], ptr, &arr, aty, ty);
+            self.caller_or_own_op(i, &args[1..], ptr, &arr, aty, ty)
+        } else if caller {
+            self.caller_array_op(i, &args[1..], &arr, aty, ty)
+        } else {
+            self.array_op(i, &args[1..], &arr, aty, ty)
+        };
+        match len {
+            true => self.rvalue_temp(Ty::U64, Rvalue::Use(Self::arr_field(&arr, 1))),
+            false => r,
         }
-        if caller {
-            return self.caller_array_op(i, &args[1..], &arr, aty, ty);
-        }
-        self.array_op(i, &args[1..], &arr, aty, ty)
     }
 
     /// An array intrinsic on the caller's array in a `read` callback (caller_stores.rs): it
@@ -102,7 +115,7 @@ impl FnLower<'_, '_> {
     ) -> Operand {
         let outer = self.mode;
         if let (hir::Intrinsic::ArrayPush, [x]) = (i, rest) {
-            let v = self.keep_for_caller(x);
+            let v = self.keep_stored(x);
             self.mode = LkMode::Deferred;
             let elem = self.elem_ty(aty);
             self.push_value(arr, elem, v);

@@ -1,6 +1,8 @@
 // A key written through a view of an object (#379, velt_vir lower/record_view.rs) that the
-// object's type has no field for: Node adds it, Velt stops with a `TypeError`, since an object
-// type has a fixed set of fields (a documented difference). Writes of its own fields reach it.
+// object's type has no field for: Node adds it to the object; a Velt object type has a fixed set
+// of fields, so the write stops the program with Node's `TypeError` for an object that takes no
+// new keys (#4472, std/lang/hooks/any_record.velt). Writes of its own fields reach the object.
+// Node twin: record_view_new_key.mjs (the object sealed, as Velt's is).
 function main(): void {
   const o = { x: 1, y: 2 };
   const held: any = o;

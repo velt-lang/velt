@@ -49,6 +49,12 @@ pub(super) enum Work {
     /// A `read` callback literal that code outside read mode calls: `Read`, and what it
     /// captured is that code's, never a store's object (`FnLower::own_captures`).
     ReadOwn(Box<Work>),
+    /// The code of a closure a `ReadOwn` callback makes that may run after the callback
+    /// returns (it is stored, closure.rs `closure_value`): its `Checked` code, whose entry asks
+    /// the thread's mode at each call and, in read mode, runs the closure as `ReadOwn` at an
+    /// unknown depth instead (`LkMode::Deferred` counting, its stores into the caller's containers made
+    /// outside every read), which knows what it captured is the caller's (#3126).
+    ByMode(Box<Work>),
     /// `Work` changing the caller's containers inside a `read` callback (`LkMode::Deferred`).
     Deferred(Box<Work>),
     /// A function instance whose params in the mask (bit `i`: `params[i]`, captures first)
@@ -62,11 +68,21 @@ pub(super) enum Work {
     /// `()`: the panic of an array that would grow past `MAX_ARRAY_LEN` (never returns, so its
     /// calls stay cold and small).
     ArrayTooLong,
+    /// `()`: the panic of a `Shared<T>` reference count past `isize::MAX` (glue/rc.rs).
+    RcOverflow,
+    /// `(arr: ptr, v: elem)`: push `v` onto the array of type `TyId` at `arr`, the write at an
+    /// array's length (`xs[xs.length] = v`, #1526). Out of line and `rare`, so a loop that
+    /// stores elements keeps one compare and one call on the path that appends, not the push's
+    /// capacity test, growth and stores (place.rs `assign_at_length`).
+    ArrayAppend(TyId),
     /// `(block: ptr)`: the call of the function in the first word of `block`, the owner of an
     /// array's buffer (`addressArrayOwned`, lower/array), never inlined: the array drops that
     /// call it don't call through a pointer themselves (a release build's std cache keeps such
     /// callers in the program).
     ArrayOwnerDrop,
+    /// `(w: u64, i: u64) -> u64`: key order word `w` with field index `i` moved last
+    /// (key_order_word.rs).
+    KeyOrderMove,
     /// The exported `velt_main() -> i32` entry (entry.rs).
     Main,
     /// `(state: ptr, cx: ptr) -> u32`: the task root that runs a synchronous `main` which reaches
@@ -94,6 +110,8 @@ pub(super) enum Work {
     /// so it can be started (async_fn/kept.rs).
     RaceBoxPoll(TyId),
     RaceBoxDrop(TyId),
+    /// Poll of a boxed promise made settled: its state is its result (async_fn/all.rs).
+    SettledPoll,
     /// Poll / drop of the wrapper widening a `Promise<T, E1>` into a `Promise<T, E2>`
     /// (async_fn/widen.rs).
     WidenPoll(TyId, TyId),

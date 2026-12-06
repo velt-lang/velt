@@ -65,6 +65,9 @@ pub(crate) struct Stubs {
     /// loaded when it was checked without being live (the editor's analysis, or a check without
     /// a load callback): demanded once it is live ([`demand_hook_calls`]).
     pub(super) hook_calls: FxHashMap<DefId, Vec<usize>>,
+    /// Lowered prebuilt hooks declared for their constructs ([`declared_lowered`]) whose module
+    /// was not loaded then: checked once it is ([`check_loaded_declared`]).
+    lowered_declared: Vec<usize>,
 }
 
 impl Stubs {
@@ -221,7 +224,49 @@ pub(super) fn declared_lowered(cx: &mut Ctx, h: &velt_common::std_hooks::Hook) -
         return false;
     };
     // Its module, would it be loaded: the prelude's, whose names its signature's types are.
-    declared(cx, index, 0).is_some()
+    let declared = declared(cx, index, 0).is_some();
+    if declared && !cx.lazy.stubs.lowered_declared.contains(&index) {
+        cx.lazy.stubs.lowered_declared.push(index);
+    }
+    declared
+}
+
+/// On WebAssembly, where the build links the executor's prebuilt object (velt_common
+/// `std_hooks/prebuilt.rs` `EXECUTOR`): every hook lowering may call of it declared as its entry
+/// point ([`declared_lowered`]), and no executor module loaded; else false.
+pub(super) fn executor_declared(cx: &mut Ctx) -> bool {
+    if !cx.wasm32 {
+        return false;
+    }
+    use velt_common::std_hooks::prebuilt::{of_object, EXECUTOR, HOST_MODULES};
+    let hooks: Vec<_> = (of_object(EXECUTOR, true, true).map(|(_, h)| h))
+        .filter(|h| h.lowered)
+        .collect();
+    // A JS host's turns (`HOST_MODULES`): declared where the build links them, needed nowhere
+    // else (lowering calls them only for a JS host).
+    let mut all = true;
+    for h in hooks {
+        all &= declared_lowered(cx, h) || HOST_MODULES.contains(&h.module_entry);
+    }
+    all
+}
+
+/// The lowered prebuilt hooks declared for their constructs ([`declared_lowered`]) whose module
+/// live code loaded since (async code loads std/lang/string/positions, `charCodeAt`'s): lowering
+/// calls a loaded hook's own function (`velt_vir` `hook_calls.rs`), so each is marked live and
+/// checked, as it would have been had its module been loaded first (#4215). Whether any was.
+/// One live only once the passes have run is a late definition, as any (`check_found`).
+pub(super) fn check_loaded_declared(cx: &mut Ctx) -> bool {
+    let mut marked = false;
+    let mut still = vec![];
+    for index in std::mem::take(&mut cx.lazy.stubs.lowered_declared) {
+        match cx.std_def(&HOOKS[index].qualified()) {
+            Some(Item::Def(d)) => marked |= super::live::mark(cx, d),
+            _ => still.push(index),
+        }
+    }
+    cx.lazy.stubs.lowered_declared = still;
+    marked
 }
 
 /// The stub's signature: the table's, with its passing modes fixed.
@@ -501,6 +546,6 @@ fn rebind(cx: &mut Ctx, caller: DefId) {
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     Stubs {
-        by_hook, hooks, first_call, at_check, declared, hook_calls,
+        by_hook, hooks, first_call, at_check, declared, hook_calls, lowered_declared,
     }
 }

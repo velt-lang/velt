@@ -110,7 +110,7 @@ match JavaScript.
   observe (the promise was dropped unawaited) is reported when it happens, like an unhandled
   rejection (`Uncaught X: msg`, exit code 1).
 - `new Promise((resolve, reject) => …)` compiles to the prelude's `promiseNew`: a settle-once
-  slot in `shared<Mutex<…>>` plus a runtime latch; `resolve` and `reject` are heap closures over
+  slot in `shared<Mutex<…>>` plus a latch; `resolve` and `reject` are heap closures over
   it, which sema lets a literal executor keep (`FnInfo::keeps_fn_params`). A promise abandoned
   unsettled never settles, and a direct `await` of it is reported with the `new Promise` site
   (`Intrinsic::SourceLocation`). `Promise.withResolvers<T, E>()` is the prelude's
@@ -164,7 +164,8 @@ that may run on other threads.
 
 - **Shared values** (`Ctx::is_shared_value`): everything that is not Copy (strings, objects,
   arrays, maps, closures, interface values, promises). Object literals are objects and never
-  Copy. A share of a promise is another holder of the same future (`velt_rt_fut_share`,
+  Copy. A share of a promise is another holder of the same future (std's `schedShare`, or its
+  off-task hub's `shareOff` where no task is current;
   [rt_abi_async.md §1.2](../contracts/rt_abi_async.md)).
 - **Soft moves** (`crates/velt_sema/src/ownership/soft.rs`): a move stays a move where the
   place is dead and becomes a share where it is used again or cannot be moved from. By-value
@@ -201,7 +202,7 @@ passes, so type ids stay valid). A program without shares lowers once. `ShareKin
 | object literal type that is assigned somewhere (`Program::assigned_objects`), has `[Symbol.dispose]` or holds a `Mutex` | count + 1 | boxed like arrays (a pointer to the fields) |
 | other object literal types, `T \| null`, unions, tuples | part-wise share (`Glue::Share`) | parts as needed; an object type compared by identity is boxed instead |
 | function value | environment count + 1 (heap environments are always counted; a frame environment is copied to the heap) | — |
-| interface value | the data's share entry in the vtable (`SLOT_SHARE`) | — |
+| interface value | the data's share entry in the vtable (`SLOT_SHARE`): count + 1 of a counted object, or of the heap box holding a primitive or a value that is never changed in place (`lower/any_borrowed.rs`) | — |
 | `shared<T>` | its own atomic count | — |
 
 Hashing an object type or an array as a `Map` key counts it, so its pointer is the object

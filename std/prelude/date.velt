@@ -16,7 +16,7 @@ import { pad, offsetString, isoString, httpString } from "velt/time/format";
 import { parseIso, parseHttp } from "velt/time/parse";
 import { INSPECT } from "velt/lang/hooks/keys";
 import { dateNow } from "velt/lang/hooks/clock";
-import { hookCall } from "velt/lang/intrinsics";
+import { hookCall, noteStdUse } from "velt/lang/intrinsics";
 import { localOffset, localToUtc } from "velt/time/local";
 import { fromFields, fullYear, isLocalForm, timeClip } from "velt/time/date_value";
 
@@ -51,6 +51,9 @@ export class Date implements Comparable<Date> {
     seconds: number = 0,
     ms: number = 0,
   ) {
+    // A program that makes no `Date` can hold none in an `any`: `anyPrimitive` tests for one only
+    // where this is compiled (`stdUsed("Date")`), so the zone names stay out of other programs.
+    noteStdUse("Date");
     if (month != null) {
       const y = typeof value === "number" ? value : 0.0 / 0.0;
       this.t = fromFields(false, [fullYear(y), month, day, hours, minutes, seconds, ms]);
@@ -398,12 +401,17 @@ export class Date implements Comparable<Date> {
   }
 
   /**
-   * The ISO string, or null for an invalid date: what JS's `JSON.stringify` writes for a date.
-   * `JSON.stringify` writes a date (and a subclass of `Date`) as this, as JS does.
+   * The ISO string, or null when the date's `valueOf()` isn't finite: what JS's
+   * `JSON.stringify` writes for a date. `JSON.stringify` writes a date (and a subclass of
+   * `Date`) as this, as JS does.
    */
   toJSON(): string | null {
-    // Through `toISOString()`, which a subclass may override, as JS's `toJSON` calls it.
-    return this.t != this.t ? null : this.toISOString();
+    // As JS's `toJSON`: the time through `valueOf()` (ToPrimitive), then `toISOString()`, both of
+    // which a subclass may override. A finite `valueOf()` of an invalid date reaches the base
+    // `toISOString()`, which stops the program with JS's `RangeError: Invalid time value` (JS
+    // throws it; a `toJSON` cannot throw in Velt).
+    const tv = this.valueOf();
+    return tv - tv == 0 ? this.toISOString() : null;
   }
 
   /** `Mon, 15 Jan 2024 09:30:00 GMT`. */

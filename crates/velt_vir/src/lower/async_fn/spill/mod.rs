@@ -53,11 +53,37 @@ pub(super) fn spill(
 /// not share bytes.
 fn analyse(f: &Function, inputs: &[Local]) -> (Bits, Interference) {
     let susp = suspension(f, inputs);
-    let needed = suspended_locals(f, &susp);
+    let mut needed = suspended_locals(f, &susp);
+    let fresh = fresh_each_poll(f);
+    needed.minus(&fresh);
     let pts = pts::points_to(f);
     let spilled = close_over_pointers(needed, &pts);
-    let interf = overlap::interference(f, &pts, &spilled, &susp);
+    let mut interf = overlap::interference(f, &pts, &spilled, &susp);
+    // One a spilled pointer may still reach keeps its field, which the dispatch block writes at
+    // every resume, while any other spilled local may hold its value: it shares bytes with none.
+    for l in fresh.iter().filter(|&l| spilled.get(l)) {
+        interf.conflict_all(l);
+    }
     (spilled, interf)
+}
+
+/// The locals the dispatch block (block 0) assigns: set anew at every poll, before the switch
+/// to the resume point (a function's cached lookups, sync.rs `rw_reader`, rc.rs `lk_mode`), so
+/// no value of theirs survives a suspension. The semantic CFG resumes past that block, where
+/// they seem written before a suspension and read after it: spilled, their writes at every poll
+/// would land on the bytes of locals held across the suspension, such as an awaited child's
+/// state.
+fn fresh_each_poll(f: &Function) -> Bits {
+    let mut out = Bits::new(f.locals.len());
+    for s in &f.blocks[0].stmts {
+        if let Stmt::Assign(p, _) = s {
+            let l = p.local.0 as usize;
+            if p.proj.is_empty() && l >= PARAMS && l < f.locals.len() {
+                out.set(l);
+            }
+        }
+    }
+    out
 }
 
 /// The suspension edges (suspending block → resume/cancel block) and start blocks of the

@@ -1,0 +1,51 @@
+// A `using` declaration whose `[Symbol.dispose]()` keeps `this` (#3902): a pool's hook puts the
+// object back, and the next `using` takes it out again. The hook takes `this` by value, so the
+// cleanup passes it a share and the object lives on in the pool; each hook runs once.
+class Conn {
+  id: number;
+  uses = 0;
+  constructor(id: number) {
+    this.id = id;
+  }
+  [Symbol.dispose]() {
+    console.log(`release ${this.id} after ${this.uses} uses`);
+    pool.push(this);
+  }
+}
+
+const pool: Conn[] = [];
+let made = 0;
+
+function take(): Conn {
+  const c = pool.pop();
+  if (c != null) {
+    return c;
+  }
+  made++;
+  return new Conn(made);
+}
+
+function work(n: number): number {
+  using c = take();
+  c.uses++;
+  if (n < 0) {
+    throw new Error(`bad ${n}`);
+  }
+  return c.id * 10 + n;
+}
+
+function main() {
+  console.log(work(1));
+  console.log(work(2));
+  try {
+    work(-3);
+  } catch (e) {
+    console.log(`caught ${(e as Error).message}`);
+  }
+  {
+    using a = take();
+    using b = take();
+    console.log(`two ${a.id} ${b.id}`);
+  }
+  console.log(`pool ${pool.length} made ${made}`);
+}

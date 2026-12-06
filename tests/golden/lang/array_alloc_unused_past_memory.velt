@@ -1,0 +1,10 @@
+// An array buffer larger than memory (2^51 + 64 bytes) of a constant size, which nothing reads
+// after `fill` writes it: the allocator's error all the same. A release build may delete an
+// allocation nothing uses only when it can't fail; a size this large can, so its call stays
+// (std/lang/hooks/heap.velt `heapAlloc`). Node stops at JS's 2^32 - 1 elements
+// (`RangeError: Invalid array length`).
+function main() {
+  console.log("before");
+  const xs = new Array<number>(281474976710664).fill(0);
+  console.log(xs.length);
+}

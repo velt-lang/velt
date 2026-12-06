@@ -22,6 +22,7 @@ pub mod release;
 pub mod requirement;
 pub mod signature;
 pub mod zig;
+mod zig_download;
 
 pub use layout::{Root, Toolchain};
 pub use requirement::Requirement;

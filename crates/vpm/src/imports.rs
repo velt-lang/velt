@@ -50,6 +50,25 @@ pub fn with_std_scheduler(mut conditions: Vec<String>, on: bool) -> Vec<String> 
     conditions
 }
 
+/// The condition of a build that links a debug runtime (#2196 track K): only the standard
+/// library's map names it, for the string core's debug-only work (the `VELT_RC_STATS` counters and
+/// the invariant checks a debug runtime compiles in), and the loader adds it
+/// ([`with_debug_runtime`]). Not a platform, nor the build's optimization: `velt build --release`
+/// that links a debug runtime has it, as that runtime counts and checks.
+pub const DEBUG_RUNTIME: &str = "debug-runtime";
+
+/// The conditions only the standard library's map names.
+pub const STD_ONLY: &[&str] = &[STD_SCHEDULER, DEBUG_RUNTIME];
+
+/// `conditions`, with [`DEBUG_RUNTIME`] before [`DEFAULT`] when `on`.
+pub fn with_debug_runtime(mut conditions: Vec<String>, on: bool) -> Vec<String> {
+    if on {
+        let at = conditions.len().saturating_sub(1);
+        conditions.insert(at, DEBUG_RUNTIME.to_string());
+    }
+    conditions
+}
+
 /// One file of a `#name` entry, under one condition.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Variant {
@@ -170,10 +189,10 @@ fn condition_spelling(name: &str) -> bool {
 /// Check a variant's condition: a built-in one, or, when `hosts` (a package's map, not std's), a
 /// host package's (any name spelled as one).
 pub(crate) fn check_condition(condition: &str, hosts: bool) -> Result<(), String> {
-    if !hosts && condition == STD_SCHEDULER {
+    if !hosts && STD_ONLY.contains(&condition) {
         return Ok(());
     }
-    if hosts && condition == STD_SCHEDULER {
+    if hosts && STD_ONLY.contains(&condition) {
         return Err(format!(
             "`{condition}` is the standard library's own condition: a package names the built-in \
              ones ({}) or a host package's",
@@ -200,7 +219,7 @@ pub(crate) fn check_condition(condition: &str, hosts: bool) -> Result<(), String
 /// Check the condition a host package gives its builds (`crate::host`): spelled as one, and not
 /// a built-in one, which the target sets.
 pub(crate) fn check_host_condition(condition: &str) -> Result<(), String> {
-    if CONDITIONS.contains(&condition) || condition == STD_SCHEDULER {
+    if CONDITIONS.contains(&condition) || STD_ONLY.contains(&condition) {
         return Err(format!(
             "`{condition}` is a built-in condition, which the target sets: name the host's own"
         ));
@@ -275,6 +294,24 @@ mod tests {
         assert!(check_host_condition(STD_SCHEDULER).is_err());
     }
 
+    #[test]
+    fn the_debug_runtime_condition_is_std_only_on_every_target() {
+        for triple in [
+            "x86_64-unknown-linux-gnu",
+            "wasm32-wasip1",
+            "wasm32-unknown-unknown",
+        ] {
+            let base = conditions(triple, None);
+            let with = with_debug_runtime(base.clone(), true);
+            assert_eq!(with[with.len() - 2], DEBUG_RUNTIME, "{triple}");
+            assert_eq!(with.last().map(String::as_str), Some(DEFAULT));
+            assert_eq!(with_debug_runtime(base.clone(), false), base);
+        }
+        assert!(check_condition(DEBUG_RUNTIME, false).is_ok());
+        assert!(check_condition(DEBUG_RUNTIME, true)
+            .is_err_and(|e| e.contains("the standard library's own condition")));
+        assert!(check_host_condition(DEBUG_RUNTIME).is_err());
+    }
     #[test]
     fn conditions_per_target() {
         assert_eq!(

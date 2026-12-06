@@ -10,7 +10,6 @@ use std::rc::Rc;
 use velt_sema::hir::{self, LocalId, TyId, TyKind};
 
 use super::operand::proj;
-use super::rt::Rt;
 use super::{cint, ice, unit, FnLower, ScopeKind};
 use crate::vir::{self, Operand, Place, Proj, Rvalue, Ty};
 
@@ -20,11 +19,8 @@ impl FnLower<'_, '_> {
         if self.dead() {
             return;
         }
-        let handler = self
-            .scopes
-            .iter()
-            .enumerate()
-            .rev()
+        let handler = (self.scopes.iter().enumerate().rev())
+            .filter(|(i, _)| !self.left_by_edge(*i))
             .find_map(|(i, s)| match s.kind {
                 ScopeKind::Try { handler, slot, ty } => Some(Some((i, handler, slot, ty))),
                 ScopeKind::Uncaught => Some(None),
@@ -38,6 +34,23 @@ impl FnLower<'_, '_> {
             self.store(Place::local(slot), err);
             self.emit_drops_from(depth + 1);
             self.goto(handler);
+            return;
+        }
+        // An `any` a call through `any` threw, leaving a function whose error type does not hold
+        // it (a method glue calls, which cannot throw: velt_sema `Ctx::kept_errors`; a clause
+        // that leaves it out: `any_call_report`): an error of a class the type holds goes on
+        // as one (the callee's own `throw`, in a union with the `any`), any other is reported
+        // as uncaught, as in a program whose calls through `any` throw nothing.
+        let leaves_any = self.cx.hir.any_calls_throw && from == self.cx.any_ty();
+        let (err, from) = match leaves_any {
+            true => match self.throws.map(|t| (t, self.takes_error(t, from))) {
+                Some((_, true)) => (err, from),
+                Some((t, false)) => (self.any_error_into(err, t), t),
+                None => return self.uncaught_error(err, from),
+            },
+            false => (err, from),
+        };
+        if self.dead() {
             return;
         }
         let Some(to) = self.throws else {
@@ -57,12 +70,20 @@ impl FnLower<'_, '_> {
 
     /// An error that leaves a module state initializer (`ScopeKind::Uncaught`): print
     /// `Uncaught …` and end the process with 1.
-    fn uncaught_error(&mut self, err: Operand, from: TyId) {
+    pub(super) fn uncaught_error(&mut self, err: Operand, from: TyId) {
         let vt = self.cx.ty(from);
         let p = match vt {
             Ty::Unit => Place::local(self.temp(Ty::U8)),
             _ => Place::local(self.copy_to_temp(err, vt)),
         };
+        // A frozen write's error: the report is out of line (frozen_mark.rs `frozen_fault`).
+        if self.uncaught_glue {
+            let at = self.addr(p);
+            let f = self
+                .cx
+                .func(super::Work::Glue(super::glue::Glue::Uncaught, from));
+            return self.call(vir::Callee::Func(f), vec![at], None, true);
+        }
         self.report_uncaught(&p, from);
         if vt != Ty::Unit {
             self.drop_glue(p, from);
@@ -101,13 +122,38 @@ impl FnLower<'_, '_> {
             }
             return unit();
         }
-        self.record_throw_loc();
+        if !self.hands_on_error(inner) {
+            self.record_throw_loc();
+        }
         self.route_error(v, from);
         unit()
     }
 
+    /// Is `inner` (a `throw`'s operand) the error a call's guard caught from a default of an
+    /// async function (velt_sema `async_defaults.rs`, the local `<default error>`)? Its `throw`
+    /// hands that error on to the call's promise: the location the default's own throw recorded
+    /// stays, so an uncaught report names it, as it names a body's throw.
+    fn hands_on_error(&self, inner: &hir::Expr) -> bool {
+        // The value thrown, or a share of it (a capture the closure only reads).
+        let inner = match &inner.kind {
+            hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::Share),
+                args,
+            } if args.len() == 1 => &args[0],
+            _ => inner,
+        };
+        let hir::ExprKind::Local(l, _) = inner.kind else {
+            return false;
+        };
+        let name = (self.info.get(l.0 as usize))
+            .and_then(|i| i.vir)
+            .and_then(|v| self.locals.get(v.0 as usize))
+            .and_then(|d| d.name.as_deref());
+        name == Some("<default error>")
+    }
+
     /// Remember where the error being thrown now came from, for an `Uncaught …` report
-    /// (`velt_rt_set_throw_loc`; only when lowering with source locations). A throw inside the
+    /// (std's `setThrownAt`; only when lowering with source locations). A throw inside the
     /// standard library clears the location instead: the user code that called into the
     /// standard library fills in its call site ([`FnLower::fill_throw_loc`]).
     pub(super) fn record_throw_loc(&mut self) {
@@ -120,7 +166,23 @@ impl FnLower<'_, '_> {
         } else {
             self.panic_at()
         };
-        self.call_rt(Rt::SetThrowLoc, vec![at], None);
+        self.set_thrown_at(at);
+    }
+
+    /// The thread's throw location (std/lang/hooks/uncaught.velt `thrownAt`): a `Ptr` local
+    /// holding a static string's address, or null for none.
+    pub(super) fn thrown_at(&mut self) -> vir::Local {
+        let p = self.temp(Ty::Ptr);
+        super::hook_calls::thrown_at(self).emit_to(self, Place::local(p));
+        p
+    }
+
+    /// Makes `at` (a static string's address, or null) the thread's throw location (std's
+    /// `setThrownAt`). `at` is the call's own operand: `velt dev`'s fingerprint leaves out a
+    /// call's argument, not a temporary computed before it (fingerprint.rs).
+    fn set_thrown_at(&mut self, at: Operand) {
+        use super::hook_calls::{self as hooks, ty, HookTy};
+        hooks::set_thrown_at(self, ty::OrNull::<ty::Ptr>::arg(at)).emit(self);
     }
 
     /// Before the `finally` blocks of scopes `depth..` run on the way out of an error: the
@@ -137,18 +199,55 @@ impl FnLower<'_, '_> {
         if !runs_finally {
             return None;
         }
-        let p = self.temp(Ty::Ptr);
-        self.call_rt(Rt::ThrowLoc, vec![], Some(Place::local(p)));
-        Some(p)
+        Some(self.thrown_at())
     }
 
     /// After the `finally` blocks: put back the location [`FnLower::save_throw_loc`] saved.
     fn restore_throw_loc(&mut self, saved: Option<vir::Local>) {
         if let Some(p) = saved {
             if !self.dead() {
-                self.call_rt(Rt::SetThrowLoc, vec![Operand::Copy(Place::local(p))], None);
+                self.set_thrown_at(Operand::Copy(Place::local(p)));
             }
         }
+    }
+
+    /// Where the error just claimed from a promise was thrown (its claim made it this thread's
+    /// location), held in a local for [`FnLower::raise_held_loc`] while the error waits to be
+    /// raised: other code may throw on this thread meanwhile, or the task go on on another one.
+    /// `None` without source locations.
+    pub(super) fn hold_throw_loc(&mut self) -> Option<vir::Local> {
+        if self.cx.locs.is_none() || self.dead() {
+            return None;
+        }
+        Some(self.thrown_at())
+    }
+
+    /// Before raising the error whose location [`FnLower::hold_throw_loc`] held: that location
+    /// again, or this site's when it held none (as [`FnLower::record_throw_loc`]).
+    pub(super) fn raise_held_loc(&mut self, held: Option<vir::Local>) {
+        let Some(p) = held else {
+            return self.record_throw_loc();
+        };
+        if self.dead() {
+            return;
+        }
+        let none = self.rvalue_temp(
+            Ty::Bool,
+            Rvalue::Binary(
+                vir::BinOp::Eq,
+                Operand::Copy(Place::local(p)),
+                cint(0, Ty::Ptr),
+            ),
+        );
+        let (site, kept, done) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(none, site, kept);
+        self.switch_to(site);
+        self.record_throw_loc();
+        self.goto(done);
+        self.switch_to(kept);
+        self.set_thrown_at(Operand::Copy(Place::local(p)));
+        self.goto(done);
+        self.switch_to(done);
     }
 
     /// On the error path of a call in user code: if the error came out of the standard library
@@ -161,8 +260,7 @@ impl FnLower<'_, '_> {
         if !tracked && self.panic_suffix().is_empty() {
             return;
         }
-        let p = self.temp(Ty::Ptr);
-        self.call_rt(Rt::ThrowLoc, vec![], Some(Place::local(p)));
+        let p = self.thrown_at();
         let unset = self.rvalue_temp(
             Ty::Bool,
             Rvalue::Binary(
@@ -175,7 +273,7 @@ impl FnLower<'_, '_> {
         self.branch(unset, set_bb, done);
         self.switch_to(set_bb);
         let at = self.panic_at();
-        self.call_rt(Rt::SetThrowLoc, vec![at], None);
+        self.set_thrown_at(at);
         self.goto(done);
         self.switch_to(done);
     }

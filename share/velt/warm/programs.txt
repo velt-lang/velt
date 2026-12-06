@@ -34,6 +34,12 @@
 ../../../bench/stdport/string_methods.velt
 # String keys' hash in Velt (#2196): `Map.getUtf8` and `Map.get` of string keys.
 ../../../bench/stdport/map_get_utf8.velt
+# The order of strings in Velt (#2196): `<`, `compareTo` and `sort()`.
+../../../bench/stdport/string_order.velt
+# `Number(s)` of a string held as `any` (#2196): velt/lang/number/parse's `toNumber`.
+../../../bench/stdport/parse_float.velt
+# Deep equality's cycle guard in Velt (#2196).
+../../../bench/stdport/deep_equal.velt
 # The transfer map in Velt (#3584): a graph copied for each of 2,000 tasks.
 ../../../bench/stdport/transfer_graph.velt
 #

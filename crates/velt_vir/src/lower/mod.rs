@@ -46,6 +46,7 @@ mod any_member;
 mod any_not_fn;
 mod any_number;
 mod any_object_fill;
+mod any_own;
 mod any_promise_cast;
 mod any_proxy;
 mod any_ready;
@@ -54,7 +55,9 @@ mod any_reflect;
 mod any_rest;
 mod any_set;
 mod any_set_site;
+mod any_threw;
 mod any_to_record;
+mod any_try_set;
 mod any_tuple;
 mod any_unbox_slow;
 mod any_view;
@@ -64,11 +67,13 @@ mod array_view;
 mod array_view_index;
 mod array_view_ops;
 mod assign_target;
+mod async_context;
 mod async_fn;
 mod atomic;
 mod atomic_ref;
 mod atomic_str;
 mod attempt;
+mod bigint_eq;
 mod bits;
 mod boxes;
 mod boxing;
@@ -79,7 +84,7 @@ mod passes;
 pub use boxing::CountedSeed;
 pub use kept::{Delta, KeptLowering, Refused};
 use passes::lower_program_kept;
-pub(crate) use passes::{lower_program, lower_program_seeded};
+pub(crate) use passes::{lower_program, lower_program_cycle_sites, lower_program_seeded};
 mod c_call;
 mod c_export;
 pub(crate) mod c_global;
@@ -116,9 +121,11 @@ mod for_of;
 mod for_of_shared;
 mod foreign;
 mod frame_envs;
+mod keep_pretest;
 mod lent_variant;
 mod lower_profile;
 mod moved_args;
+mod never_operand;
 mod ptr_memory;
 mod raw_memory;
 mod sched;
@@ -143,6 +150,8 @@ mod intrinsics;
 mod js_string;
 mod json;
 mod key_any;
+mod key_order;
+mod key_order_word;
 mod keys;
 mod kinds;
 mod layout;
@@ -177,16 +186,19 @@ mod replaceable;
 mod rest_tuple_params;
 mod ret_abi;
 mod rt;
+mod rw_calls;
 mod same;
 mod sequence;
 mod shape;
 mod share;
 mod simd;
 mod spread_object;
+mod spread_update;
 mod srcloc;
 mod stabilize;
 mod static_atomic;
 mod std_defs;
+mod stdout;
 mod stmt;
 mod str_data;
 mod strbuf;
@@ -195,6 +207,7 @@ mod strings;
 mod symbols;
 mod system_views;
 mod tables;
+mod takes_out;
 mod template;
 mod this_fn;
 mod thread_local;
@@ -203,8 +216,11 @@ mod transfer;
 mod transfer_map;
 mod truthy;
 mod type_kinds;
+#[cfg(test)]
+pub(crate) use type_kinds::keeps_queries;
 mod type_tests;
 mod types;
+mod unset_reads;
 mod upcast;
 mod view_options;
 mod view_unswitch;
@@ -272,6 +288,12 @@ struct Cx<'h> {
     view_fn: Option<Option<DefId>>,
     /// The standard library's functions by qualified name, built on the first lookup of the
     /// JSON glue (json/reader.rs `json_std_fn`): one map, not a scan of every def per call.
+    /// The roots of the class hierarchies whose dispose hooks may keep `this`
+    /// (`type_kinds::keeping_roots`), found on first use.
+    keeps_roots: std::cell::OnceCell<rustc_hash::FxHashSet<velt_sema::hir::DefId>>,
+    /// Each class hierarchy's `Disposed`-table link slot (`Cx::disposed_link_slot`), by root;
+    /// none for one with a generic class. Found in one pass on first use.
+    link_slots: std::cell::OnceCell<FxHashMap<DefId, Option<i128>>>,
     std_fns: std::cell::OnceCell<FxHashMap<&'h str, DefId>>,
     /// The first function or class of each name and their modules, built on the first lookup
     /// of a std definition (std_defs.rs): one map, not a scan of every def per call (7% of a
@@ -324,6 +346,10 @@ struct Cx<'h> {
     /// Lower no `await` steps (async_fn/await_order.rs): the program was lowered once and
     /// nothing in it can make a task's await word non-0.
     no_await_steps: bool,
+    /// Lower no `await` steps in the entry's poll function (await_order.rs
+    /// `entry_takes_no_steps`): only an inline `Promise.all` can raise the word, and the entry
+    /// is only ever its task's root.
+    entry_no_steps: bool,
     /// This pass only finds the counted types (`lower_program`): functions leave out the work
     /// that finds none, the versions of their view loops (view_unswitch.rs).
     facts_only: bool,
@@ -355,14 +381,16 @@ struct Cx<'h> {
     reassigned_slots: Option<FxHashSet<hir::DefId>>,
     /// The fields of object types some code assigns, once asked (index_order.rs).
     assigned_fields: Option<index_order::AssignedFields>,
+    /// The types whose keys are listed in another order than declared, once asked (key_order.rs).
+    key_orders: Option<key_order::KeyOrders>,
     /// What each function may store, with what it calls, once asked (write_effects.rs).
     fn_writes: Option<write_effects::FnWrites>,
     /// The prelude's `Error` class, once looked up (js_string.rs).
     prelude_error: Option<Option<hir::DefId>>,
     /// The prelude's `TypeError` class, once looked up (any_not_fn.rs).
     prelude_type_error: Option<Option<hir::DefId>>,
-    /// The prelude's top-level `await` mark and what it forwards to (async_fn/suspend.rs).
-    tla_marks: Option<[Option<hir::DefId>; 2]>,
+    /// The prelude's top-level `await` mark (async_fn/suspend.rs).
+    tla_mark: Option<Option<hir::DefId>>,
     static_map: FxHashMap<(Vec<u8>, u32), StaticId>,
     /// Each module constant table's stored elements (`table_read`): data and length, else `None`.
     tables: FxHashMap<hir::DefId, Option<(StaticId, usize)>>,
@@ -472,6 +500,8 @@ struct Cx<'h> {
     /// Whether the function being built is a `Work::ReadOwn`, and one in a `Work::Deferred`.
     cur_own: bool,
     cur_own_deep: bool,
+    /// For a `Work::ByMode` being built: the instance its entry calls in read mode.
+    by_mode_target: Option<FuncId>,
     /// Each closure literal's function, and whether it is a `read` callback in read mode.
     closure_parents: FxHashMap<DefId, (Option<DefId>, bool)>,
     /// Functions whose instances made an option of an option with another nothing (`T | null`
@@ -513,6 +543,8 @@ struct FnLower<'c, 'h> {
     /// The locals that hold an `f16`/`bf16` value (its bits), recorded in debug builds of the
     /// compiler for the check that no arithmetic, comparison or switch reads them (`half.rs`).
     half_locals: rustc_hash::FxHashSet<u32>,
+    /// The callees this function's calls should inline (`vir::Function::inline_calls`).
+    inline_calls: Vec<vir::FuncId>,
     /// Source locations parallel to `blocks`: per statement, and of the terminator.
     block_locs: Vec<(Vec<Option<SrcLoc>>, Option<SrcLoc>)>,
     /// Location recorded for statements emitted now (srcloc.rs).
@@ -549,6 +581,11 @@ struct FnLower<'c, 'h> {
     /// The `BoxHold` the projection being lowered hands to the projection site lowered next
     /// (async_fn/sync.rs `projection_base`), which takes it.
     proj_hold: Option<async_fn::BoxHold>,
+    /// The use of the field read lowered next, by its span, for the message of its slot test
+    /// (unset_reads.rs).
+    unset_use: Option<(velt_common::Span, u32, unset_reads::UnsetUse)>,
+    /// The span of the store target lowered next: its slot isn't tested (unset_reads.rs).
+    unset_exempt: Option<velt_common::Span>,
     /// The locals this function's code may change (frozen.rs `changed_locals`), once asked.
     changed: Option<FxHashSet<LocalId>>,
     /// Function params of a `Work::Frozen` instance given closure literals: their code
@@ -579,6 +616,12 @@ struct FnLower<'c, 'h> {
     str_datas: Vec<(LocalId, Operand, usize)>,
     /// This function's read mode, once asked (rc.rs `lk_mode`).
     lk_mode: Option<Local>,
+    /// Whether this body's own code depends on the read mode: it counts or writes a lock-set
+    /// object (rc.rs `lk_split`).
+    lk_needed: bool,
+    /// A `Work::ByMode` instance's entry test (leave_levels.rs `by_mode_entry`): the block that
+    /// asks, and the plain body's first block.
+    by_mode_branch: Option<(BlockId, BlockId)>,
     /// This thread's `RwLock` reader state, once a `read` returned it (async_fn/sync.rs).
     rw_reader: Option<Local>,
     /// Whether this function runs in read mode (`Work::Checked`, `Work::Read`).
@@ -615,6 +658,9 @@ struct FnLower<'c, 'h> {
     /// The next call lowered is awaited or spawned right away: its promise is not started
     /// (async_fn/start.rs).
     lazy_call: bool,
+    /// The next promise conversion lowered is an operand's before a later one that awaits: its
+    /// wrapper awaits a view of the promise (async_fn/widen.rs, all_early.rs `converted_early`).
+    view_widen: bool,
     /// While lowering a stabilized borrow (stabilize.rs): every counted object a place
     /// projection goes through is retained until the end of the statement.
     retain_hops: bool,
@@ -645,7 +691,7 @@ struct FnLower<'c, 'h> {
     /// read through a proxy (`call_def` takes it).
     super_call: bool,
     /// The location of the top-level `await` lowered last (velt_sema's `top_level_await.rs`
-    /// marks each with `topLevelAwaitAt(site)`): a suspension from here on tells the runtime it
+    /// marks each with `topLevelAwaitAt(site)`): a suspension from here on tells the executor it
     /// waits there (`velt_rt_tla_at`, async_fn/suspend.rs), only when it really suspends.
     tla_site: Option<velt_common::Span>,
     /// Building `Glue::Same`: objects inside the compared values compare by identity (same.rs).
@@ -676,30 +722,57 @@ struct FnLower<'c, 'h> {
     /// `Intrinsic::ClosureSibling` locals only ever called: calls go straight to the member
     /// (frame_envs.rs).
     direct_siblings: FxHashMap<LocalId, DefId>,
+    /// Closures of this body only ever called while it runs, the frame ones among them
+    /// (frame_envs.rs `Found::called_here`).
+    called_here: FxHashSet<DefId>,
+    /// Variables of a `read` callback bound to what a captured variable of the caller holds and
+    /// never assigned: dropped by the counts outside read mode (stmt.rs `let_stmt`).
+    caller_bound: FxHashSet<LocalId>,
     /// The env param of the closure being lowered (`Intrinsic::ClosureSibling`).
     self_env: Option<Local>,
     /// This function loads an `Atomic` of a `shared` value, so it runs in an epoch section
     /// (epoch_sections.rs), unless it is one of `velt/sync/epoch`'s own (`epoch_exempt`).
     ref_loads: bool,
     epoch_exempt: bool,
+    /// The entry's poll function, lowered without `await` steps (`Cx::entry_no_steps`).
+    entry_no_steps: bool,
+    /// The inline `Promise.all`s whose elements are being evaluated, outermost first.
+    joins: Vec<async_fn::all_early::Started>,
+    /// The drops being emitted are those of a pad of `poll_started_first`'s polls, which cancel
+    /// the started children (`DropEntry::Run`).
+    cancelling: bool,
     /// Lowering a method of the prelude's `Reflect`, where a proxy's reads reach their target:
     /// a read `any` cannot do yet names #823 (any_member.rs `any_get_str`).
     in_reflect: bool,
     /// The body of a function of a user module or of std/proxy: its operations on `any` throw
     /// what a proxy's trap throws, as velt_sema counts them (proxy_throws.rs).
     proxy_routes: bool,
-    /// While a `finally` block is lowered, the number of scopes outside it: a `try` among them
-    /// does not enclose its code (any_not_fn.rs).
-    finally_floor: usize,
+    /// The body of a function of a user module or of a standard library module that calls
+    /// through `any` on its caller's behalf (`ANY_CALL_MODULES`): its calls through `any` throw
+    /// what the callee throws, as velt_sema counts them (any_threw.rs).
+    any_call_routes: bool,
+    /// Lowering the call of a slot that catches the callee's error (any_threw.rs
+    /// `call_catching`): a `Proxy` method's error goes to its scope (`finish_ready_call`).
+    slot_catch: bool,
+    /// While the `finally` blocks of early-exit edges are lowered, the scopes each edge has left
+    /// (`lo..hi`, drops.rs `run_finally`): none of them encloses the block's code.
+    finally_left: Vec<(usize, usize)>,
     /// The held bases of the assignment target being formed, by the address of their HIR
     /// expression (index_order.rs `target_base`).
     held_targets: Vec<(usize, Operand)>,
     /// The body of a function of a user module (not the standard library's).
     user_body: bool,
+    /// An uncaught error is reported by a call of `Glue::Uncaught` (frozen_mark.rs).
+    uncaught_glue: bool,
     /// How many objects are being built from a record's or object's members around this
     /// conversion (`any_record_fill`, `any_object_fill`): a member is filled the same way up to
     /// `any_record::FILL_DEPTH` deep, so a type that contains itself ends.
     record_fill: u32,
     /// The cleanup pads of this function (cleanup.rs).
     pads: cleanup::Pads,
+    /// The operands of the expressions being lowered that are known not to diverge, by the
+    /// address of their HIR expression, and the order they were added in, to remove them when
+    /// their expression is done (never_operand.rs): each operand is looked through once.
+    never_clean: rustc_hash::FxHashSet<usize>,
+    never_clean_added: Vec<usize>,
 }

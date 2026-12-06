@@ -12,18 +12,21 @@
 //! - `interrupt`: Ctrl-C, SIGTERM and friends let the supervisor stop the program and wait for
 //!   it before exiting; on Windows `job` also ties programs to the supervisor.
 
+mod calls_out;
 mod child;
 mod edits;
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod fault;
 #[cfg(unix)]
 mod fault_unix;
+pub mod handover;
 mod host;
 mod interrupt;
 #[cfg(windows)]
 pub(crate) mod job;
 mod listeners;
 mod native;
+pub(crate) mod process_statics;
 mod supervisor;
 mod swap;
 mod versions;
@@ -35,6 +38,9 @@ use crate::cli::DevArgs;
 use crate::commands::test::Outcome;
 
 pub use host::host_command;
+
+/// Names the supervisor's dev channel (handover), in the environment of the programs it starts.
+pub const SOCKET_ENV: &str = "VELT_DEV_SOCKET";
 
 /// `velt dev` (supervisor modes). Runs until interrupted.
 pub fn dev_command(args: DevArgs) -> ExitCode {
@@ -57,7 +63,7 @@ pub fn test_watch(mut run: impl FnMut() -> Result<Outcome, String>) -> ! {
             // Nothing was read (e.g. a bad path); keep watching what worked before.
             Err(msg) => crate::style::error(&msg),
         }
-        eprintln!("velt test: waiting for changes");
+        crate::style::line(format_args!("velt test: waiting for changes"));
         while watcher.poll().is_none() {
             std::thread::sleep(watch::POLL);
         }

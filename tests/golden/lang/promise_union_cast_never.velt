@@ -1,0 +1,32 @@
+// An element of an array holding rejected promises and numbers, cast to `Promise<never>`, is the
+// rejected promise: awaiting it throws its error (#4374). It used to fail with "cannot cast
+// `f64 | Promise<never, Error>` as `Promise<never>`". The Node twin is
+// promise_union_cast_never.mjs.
+async function main() {
+  const e = new Error("x");
+  const xs = [Promise.reject(e), 1];
+  try {
+    await (xs[0] as Promise<never>);
+  } catch (err) {
+    console.log("a", (err as Error).message);
+  }
+  const ys = [1, Promise.reject(new Error("y")), Promise.reject(new Error("z"))];
+  for (const y of ys) {
+    if (typeof y == "number") {
+      console.log("n", y);
+      continue;
+    }
+    try {
+      await (y as Promise<never>);
+    } catch (err) {
+      console.log("c", (err as Error).message);
+    }
+  }
+  const zs = [Promise.resolve(2), 3];
+  console.log("r", await (zs[0] as Promise<number>));
+  const q = Promise.reject(e) as Promise<never>;
+  q.catch(() => {});
+  console.log(typeof xs[1]);
+}
+
+main();

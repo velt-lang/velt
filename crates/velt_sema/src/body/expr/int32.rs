@@ -168,7 +168,10 @@ impl FnCx<'_, '_> {
             "clz32" => 1,
             _ => return None,
         };
-        if m.name != "Math" || args.len() != arity || self.is_local_name("Math") {
+        if crate::global_this::global_spelling(&m.name) != "Math"
+            || args.len() != arity
+            || self.is_local_name(&m.name)
+        {
             return None;
         }
         let math = self.cx.prelude_adt("Math")?;

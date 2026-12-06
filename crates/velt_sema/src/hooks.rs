@@ -37,6 +37,30 @@ pub const NAMES: [&str; 3] = [TO_JSON, TO_STRING, INSPECT];
 /// Class `d<args>`'s hook method `name` (its adapter, if it has one) and its result type
 /// (substituted with `args`), if it has one.
 pub(crate) fn hook(cx: &mut Ctx, d: DefId, args: &[TyId], name: &str) -> Option<(DefId, TyId)> {
+    hook_of(cx, d, args, name, false)
+}
+
+/// [`hook`], for the model of the source generators (`generated/model.rs`), which is taken while
+/// bodies are checked, before [`check_shapes`] makes adapters: also a `toJSON(key: string, …)`
+/// whose other parameters all have defaults, as its adapter will be. Generated code calls such a
+/// method as a program does, `v.toJSON(key)`, with the defaults for the rest, as JS calls it.
+pub(crate) fn model_hook(
+    cx: &mut Ctx,
+    d: DefId,
+    args: &[TyId],
+    name: &str,
+) -> Option<(DefId, TyId)> {
+    hook_of(cx, d, args, name, true)
+}
+
+/// [`hook`] (`defaulted`: [`model_hook`]).
+fn hook_of(
+    cx: &mut Ctx,
+    d: DefId,
+    args: &[TyId],
+    name: &str,
+    defaulted: bool,
+) -> Option<(DefId, TyId)> {
     if cx.adt(d)?.kind != AdtKind::Class {
         return None;
     }
@@ -50,8 +74,14 @@ pub(crate) fn hook(cx: &mut Ctx, d: DefId, args: &[TyId], name: &str) -> Option<
     let owner_generics = cx.adt(*owner)?.generics.len();
     let m = found.def();
     let m = cx.hook_adapters.get(&m).copied().unwrap_or(m);
+    if defaulted && name == TO_JSON {
+        crate::body::param_defaults(cx, m);
+    }
     let f = cx.fn_info(m);
-    let key = name == TO_JSON && f.params.len() == 1 && f.params[0].ty == cx.ty.str_;
+    let key = name == TO_JSON
+        && f.params.first().is_some_and(|p| p.ty == cx.ty.str_)
+        && (f.params.len() == 1
+            || (defaulted && f.params[1..].iter().all(|p| p.default.is_some())));
     if (!f.params.is_empty() && !key)
         || f.is_async
         || f.is_generator
@@ -102,6 +132,23 @@ fn hook_methods(cx: &Ctx) -> Vec<(DefId, DefId, &'static str)> {
         }
     }
     out
+}
+
+/// Is `def` a method that cannot throw since glue calls it: a class's own `toString` or
+/// `toJSON` instance method ([`check_throws`]), or the `get message()` of a class extending
+/// `Error` (`error_message::check_throws`)? What a call through `any` throws doesn't leave it
+/// (`Ctx::kept_errors`).
+pub(crate) fn cannot_throw(cx: &Ctx, def: DefId) -> bool {
+    let Some(owner) = cx.fn_info(def).owner else {
+        return false;
+    };
+    let Some(a) = cx.adt(owner).filter(|a| a.kind == AdtKind::Class) else {
+        return false;
+    };
+    [TO_STRING, TO_JSON, crate::error_message::KEY]
+        .iter()
+        .filter_map(|n| a.methods.get(*n))
+        .any(|m| m.def == def && !m.is_static)
 }
 
 /// Is `f` a class's own `toString` / `toJSON` method, or the adapter glue calls one through?

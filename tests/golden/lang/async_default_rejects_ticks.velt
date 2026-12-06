@@ -1,0 +1,66 @@
+// A default of an async function that throws rejects the call's promise one tick later, as
+// in Node, also where the call is awaited at once; such a promise is a Promise<number> like
+// any other: stored, reassigned, and the default of another function's parameter (#4084).
+function boom(): number {
+  throw new Error("boom");
+}
+async function f(x: number = boom()): Promise<number> {
+  return x;
+}
+async function bodyThrows(x: number): Promise<number> {
+  throw new Error("body");
+}
+async function inner(): Promise<number> {
+  throw new Error("inner");
+}
+async function main(): Promise<void> {
+  Promise.resolve().then(() => console.log("tick A"));
+  try {
+    await f();
+  } catch (e) {
+    console.log("caught default", (e as Error).message);
+  }
+  Promise.resolve().then(() => console.log("tick B"));
+  try {
+    await bodyThrows(1);
+  } catch (e) {
+    console.log("caught body", (e as Error).message);
+  }
+  const p = f();
+  p.catch((e: Error) => console.log("p.catch", e.message));
+  try {
+    await inner();
+  } catch (e) {
+    console.log("inner rejected", (e as Error).message);
+  }
+  console.log("ok", await f(5));
+}
+
+function boom2(): number {
+  throw new Error("boom");
+}
+async function f2(x: number = boom2()): Promise<number> {
+  return x;
+}
+async function g(p: Promise<number> = f2()): Promise<number> {
+  return await p;
+}
+async function g3(p: Promise<number> = f2()): Promise<number> {
+  return await p;
+}
+async function more(): Promise<void> {
+  let p = f2(1);
+  p = f2();
+  p.catch((e: Error) => console.log("p rejected", e.message));
+  console.log(await g(f2(1)));
+  try {
+    await g();
+  } catch (e) {
+    console.log("rej", (e as Error).message);
+  }
+}
+
+main()
+  .then(() => more())
+  .then(() => g3())
+  .catch((e: Error) => console.log("g3() rejected", e.message));

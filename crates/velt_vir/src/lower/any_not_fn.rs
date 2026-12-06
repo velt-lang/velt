@@ -55,6 +55,22 @@ impl FnLower<'_, '_> {
         true
     }
 
+    /// `throw new TypeError(msg)` as a runtime fault (frozen_mark.rs `frozen_fault`): to the
+    /// `catch` of this function that takes it, else Node's `Uncaught TypeError: …` report. Ends
+    /// the block. The report is written from the message: a program whose own code makes no
+    /// `TypeError` has its class's constructor unchecked.
+    pub(super) fn fault_type_error(&mut self, msg: &str) {
+        if self.dead() || self.throw_type_error(msg) {
+            return;
+        }
+        self.record_throw_loc();
+        self.report_uncaught_text(&format!("TypeError: {msg}"));
+        self.exit_uncaught();
+        if !self.dead() {
+            self.terminate(Terminator::Unreachable);
+        }
+    }
+
     /// The prelude's `TypeError` class and type, when the innermost `catch` of this function
     /// can hold one as it is typed. A module state initializer's scope, or none, stops the
     /// search: the error would leave the function, which it never does (module docs). So does
@@ -63,10 +79,11 @@ impl FnLower<'_, '_> {
         if self.dead() || !self.user_body {
             return None;
         }
-        // A `finally` block is lowered on each edge out of its `try`, with the scopes of the
-        // `try`s it leaves still in place: only those it pushes enclose its code.
-        let inside = self.scopes.get(self.finally_floor..).unwrap_or_default();
-        let to = inside.iter().rev().find_map(|s| match &s.kind {
+        // A `finally` block is lowered on each edge out of its `try`, with the scopes the edge
+        // leaves still in place: they don't enclose its code (`left_by_edge`).
+        let scopes = self.scopes.iter().enumerate().rev();
+        let mut inside = scopes.filter(|(i, _)| !self.left_by_edge(*i));
+        let to = inside.find_map(|(_, s)| match &s.kind {
             ScopeKind::Try { ty, .. } => Some(Some(*ty)),
             ScopeKind::Uncaught | ScopeKind::CatchesNothing => Some(None),
             _ => None,

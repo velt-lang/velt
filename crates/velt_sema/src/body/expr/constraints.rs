@@ -330,6 +330,8 @@ impl FnCx<'_, '_> {
         let mut out = vec![];
         let met = self.never_slots(slots, sites);
         let slots = met.as_deref().unwrap_or(slots);
+        let result_only = self.result_only_slots(c, slots, span);
+        let slots = result_only.as_deref().unwrap_or(slots);
         if !quiet {
             self.report_uninferred(c, slots, span);
         }
@@ -426,18 +428,56 @@ impl FnCx<'_, '_> {
     }
 
     /// The slots no argument fixed whose argument is a `never` (a browser global's member, a
-    /// `throw`): `never`, as `tsc` infers it (`parent.appendChild(document.createComment(""))`).
-    fn never_slots(&self, slots: &[Option<TyId>], sites: &[ArgSite]) -> Option<Vec<Option<TyId>>> {
+    /// `throw`), also inside the parameter's type (`T` of `Promise<T>` from
+    /// `Promise.reject(e)`, of `T[]` from a `never[]`, #4362): `never`, as `tsc` infers it
+    /// (`parent.appendChild(document.createComment(""))`).
+    pub(super) fn never_slots(
+        &self,
+        slots: &[Option<TyId>],
+        sites: &[ArgSite],
+    ) -> Option<Vec<Option<TyId>>> {
         let never = self.cx.ty.never;
         let mut out: Option<Vec<Option<TyId>>> = None;
+        let mut found = vec![];
         for &(p, a, _) in sites {
-            if let (true, Some(k)) = (a == never, self.slot_param(p)) {
-                if slots.get(k) == Some(&None) {
-                    out.get_or_insert_with(|| slots.to_vec())[k] = Some(never);
-                }
+            self.never_at(p, a, &mut found);
+        }
+        for k in found {
+            if slots.get(k) == Some(&None) {
+                out.get_or_insert_with(|| slots.to_vec())[k] = Some(never);
             }
         }
         out
+    }
+
+    /// The slots of `p` (a parameter's type) where `a` (its argument's type) has `never`, through
+    /// promises, arrays, tuples, a generic class's arguments, a function's result and an optional
+    /// parameter's type.
+    pub(super) fn never_at(&self, p: TyId, a: TyId, found: &mut Vec<usize>) {
+        if a == self.cx.ty.never {
+            found.extend(self.slot_param(p));
+            return;
+        }
+        let both = |found: &mut Vec<usize>, ps: &[TyId], as_: &[TyId]| {
+            if ps.len() == as_.len() {
+                for (p, a) in ps.iter().zip(as_) {
+                    self.never_at(*p, *a, found);
+                }
+            }
+        };
+        // An optional parameter's type (`q?: Promise<T>`).
+        let p = self.cx.ty.opt_payload(p).unwrap_or(p);
+        match (self.cx.ty.kind(p), self.cx.ty.kind(a)) {
+            (&TyKind::Promise(p, _), &TyKind::Promise(a, _))
+            | (&TyKind::Array(p), &TyKind::Array(a))
+            // A callback's result (`f: () => Promise<T>`).
+            | (&TyKind::FnPtr { ret: p, .. }, &TyKind::FnPtr { ret: a, .. }) => {
+                self.never_at(p, a, found)
+            }
+            (TyKind::Tuple(ps), TyKind::Tuple(as_)) => both(found, ps, as_),
+            (TyKind::Adt(d, ps), TyKind::Adt(d2, as_)) if d == d2 => both(found, ps, as_),
+            _ => {}
+        }
     }
 
     /// The slot of a parameter of type `T` or `T | undefined` (`t?: T`).
@@ -545,5 +585,40 @@ fn has_literal(e: &ast::Expr) -> bool {
         }),
         ast::ExprKind::Paren(inner) => has_literal(inner),
         _ => crate::body::narrow::literal_of(e).is_some(),
+    }
+}
+
+impl FnCx<'_, '_> {
+    /// The slots of `c` that no parameter mentions, so only the result does (`function u<T>():
+    /// T[]`), and that nothing fixed (no expected type, no type argument): what TypeScript
+    /// infers for them, the default, then the constraint, then `unknown` (#4013;
+    /// `nothing_inferred`). `None` when there is none to fill.
+    fn result_only_slots(
+        &mut self,
+        c: &Callable,
+        slots: &[Option<TyId>],
+        span: Span,
+    ) -> Option<Vec<Option<TyId>>> {
+        // A JSON decoder's type is what the data is checked against: it is written (`uninferred_note`).
+        if c.what == "method `json`" || c.what == "`JSON.parse`" {
+            return None;
+        }
+        let mut named = vec![];
+        for p in &c.params {
+            crate::types::collect_params(&self.cx.ty, p.ty, &mut named);
+        }
+        let open: Vec<usize> = (0..slots.len())
+            .filter(|&k| slots[k].is_none() && !named.contains(&(k as u32)))
+            .collect();
+        if open.is_empty() {
+            return None;
+        }
+        let mut out = slots.to_vec();
+        for k in open {
+            if let Some(t) = self.nothing_inferred(c, k, &out, span) {
+                out[k] = Some(t);
+            }
+        }
+        Some(out)
     }
 }

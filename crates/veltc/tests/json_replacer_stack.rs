@@ -6,6 +6,11 @@
 //! and the golden overflowed Windows' stack in `--release`. Linux: the golden, built
 //! `--release`, runs within a stack of `BUDGET_KB` (it needs about 7,200 KB; 7,800 with the
 //! inlining).
+//!
+//! And the walks' stack check (std/lang/hooks/stack.velt, #4040): with a stack far smaller than
+//! the depth count needs, tests/golden/std/json_walk_stack.velt still prints its `.out`, each
+//! walk cut by a catchable `RangeError` where the stack the thread was given (its `RLIMIT_STACK`)
+//! is nearly out, not by a crash.
 
 #![cfg(target_os = "linux")]
 
@@ -15,10 +20,24 @@ mod test_dir;
 /// The stack the golden may take, in KB: a margin of about 4% over what it needs.
 const BUDGET_KB: u32 = 7500;
 
+/// The stack `json_walk_stack` runs in, in KB: about a quarter of what its deepest walks need.
+const SMALL_KB: u32 = 2048;
+
 #[test]
 fn a_replacers_endless_walk_fits_its_stack_budget() {
+    run_within("json_replacer_nested_calls", BUDGET_KB);
+}
+
+#[test]
+fn deep_walks_stop_where_a_small_stack_ends() {
+    run_within("json_walk_stack", SMALL_KB);
+}
+
+/// Builds golden `name` (tests/golden/std) `--release` and runs it with a stack of `kb` KB: it
+/// must print its `.out` and exit 0.
+fn run_within(name: &str, kb: u32) {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let golden = root.join("tests/golden/std/json_replacer_nested_calls");
+    let golden = root.join("tests/golden/std").join(name);
     let dir = test_dir::TestDir::new();
     let exe = dir.path().join("walk");
     let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
@@ -36,14 +55,14 @@ fn a_replacers_endless_walk_fits_its_stack_budget() {
     // The soft limit of the stack, lowered for the program alone.
     let run = no_window::command("sh")
         .arg("-c")
-        .arg(format!("ulimit -s {BUDGET_KB} && exec \"$0\""))
+        .arg(format!("ulimit -s {kb} && exec \"$0\""))
         .arg(&exe)
         .output()
         .unwrap();
     let want = std::fs::read_to_string(golden.with_extension("out")).unwrap();
     assert!(
         run.status.success() && String::from_utf8_lossy(&run.stdout) == want,
-        "the golden needs more than {BUDGET_KB} KB of stack ({:?}): {}",
+        "{name} needs more than {kb} KB of stack ({:?}): {}",
         run.status,
         String::from_utf8_lossy(&run.stderr)
     );

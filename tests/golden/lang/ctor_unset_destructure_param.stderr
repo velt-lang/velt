@@ -1,0 +1,2 @@
+TypeError: A.box is read before the constructor assigns it at
+ctor_unset_destructure_param.velt:10:15

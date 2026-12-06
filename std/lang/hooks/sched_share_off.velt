@@ -1,0 +1,71 @@
+// velt/lang/hooks (internal): the executor's side of the off-task hub (share_off.velt, #2196
+// J): a share of the executor in Velt (sched_share.velt) where no task is current, or of a holder
+// of that hub, goes to the hub through the addresses `velt_main` armed (share_off_link.velt) in a
+// program with a function C calls. A program without one has no such share and loads none of
+// the hub.
+
+import { addressCall, noInline } from "velt/lang/intrinsics";
+import * as m from "./sched_mem";
+import * as link from "./share_off_link";
+import { SHARE_OFF_LINK } from "./process_statics";
+
+/**
+ * A promise shared where no task can hold it in a program that exports no function to C: no
+ * thread but the program's runs Velt code, and it shares on a task.
+ */
+@noInline
+function refuseOffTask(): void {
+  panic("ICE: a promise is shared outside any task in a program that exports no function to C");
+}
+
+/** `shareOff` of the off-task hub (share_off_link.velt), which the share of `p` goes to. */
+@noInline
+export function offShare(p: usize, size: u64, share: usize, rdrop: usize): usize {
+  const l = SHARE_OFF_LINK.load("acquire") as usize;
+  if (l === 0) {
+    refuseOffTask();
+  }
+  const a = m.alloc(32);
+  m.st(a, p);
+  m.st(a + 8, size as usize);
+  m.st(a + 16, share);
+  m.st(a + 24, rdrop);
+  // SAFETY: the hub's `shareAt`, which takes the block of the four arguments.
+  const g = unsafe { addressCall(m.ld(l + link.L_SHARE), a) };
+  m.release(a, 32);
+  return g;
+}
+
+/** Is `f` a holder of the off-task hub (an original or a handle)? */
+export function isOffHolder(f: usize): bool {
+  const l = SHARE_OFF_LINK.load("acquire") as usize;
+  if (l === 0) {
+    return false;
+  }
+  const poll = m.ld(f);
+  return poll === m.ld(l + link.L_HANDLE) || poll === m.ld(l + link.L_ORIG);
+}
+
+/** `velt_rt_fut_transfer` of `f`, a holder of the off-task hub, with transfer glue `glue`. */
+@noInline
+export function offTransfer(f: usize, glue: usize): void {
+  const l = SHARE_OFF_LINK.load("acquire") as usize;
+  const a = m.alloc(16);
+  m.st(a, f);
+  m.st(a + 8, glue);
+  // SAFETY: the hub's `transferAt`, which takes the block of the two arguments.
+  unsafe {
+    addressCall(m.ld(l + link.L_TRANSFER), a);
+  }
+  m.release(a, 16);
+}
+
+/** The identity of `g`: its original's for a handle of the off-task hub, else its own. */
+export function offId(g: usize): u64 {
+  const l = SHARE_OFF_LINK.load("acquire") as usize;
+  if (l === 0 || m.ld(g) !== m.ld(l + link.L_HANDLE)) {
+    return g as u64;
+  }
+  // SAFETY: the hub's `shareOffId`, with a holder of it.
+  return unsafe { addressCall(m.ld(l + link.L_ID), g) } as u64;
+}

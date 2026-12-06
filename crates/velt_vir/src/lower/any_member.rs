@@ -17,7 +17,9 @@
 //! dropped). The status is `ST_OK` (`*out` written), `ST_UNSUPPORTED` (a member this phase
 //! cannot reach yet), `ST_NOT_FN` (the member is not a function) or `ST_CLASS_CALL` (a class
 //! object called without `new`, its message in `*out`: any_not_fn.rs); the caller turns the
-//! last three into a `TypeError`. The slots exist only when `Program::dyn_members` is set.
+//! last three into a `TypeError`. A call slot also returns `ST_THREW` (the function threw, its
+//! error boxed in `*out`) in a program whose calls through `any` throw (any_threw.rs). The slots
+//! exist only when `Program::dyn_members` is set.
 
 use velt_sema::hir::{self, Nothing, TyId, TyKind};
 
@@ -53,6 +55,8 @@ pub(super) const ST_OK: i128 = 0;
 pub(super) const ST_UNSUPPORTED: i128 = 1;
 pub(super) const ST_NOT_FN: i128 = 2;
 pub(super) const ST_CLASS_CALL: i128 = 3;
+/// The function called threw: `*out` holds its error, boxed (any_threw.rs).
+pub(super) const ST_THREW: i128 = 4;
 
 impl Cx<'_> {
     /// The type `any`.
@@ -295,6 +299,19 @@ impl FnLower<'_, '_> {
             Nothing::Undefined
         };
         let t = self.cx.intern(TyKind::Option(b, n));
+        if n == Nothing::Undefined {
+            // One immortal box for every `undefined` (`Cx::undefined_box`): no allocation, and
+            // its drop frees nothing.
+            let imp = self.cx.hir.any_impl.unwrap_or(0);
+            let data = Operand::Const(Const::Static(self.cx.undefined_box()), Ty::Ptr);
+            let desc = self.vtable_addr(VtableKey::Impl(imp, t));
+            let any = self.cx.any_ty();
+            let Ty::Agg(a) = self.cx.ty(any) else {
+                ice("an `any` is an aggregate")
+            };
+            self.assign(out.clone(), Rvalue::Aggregate(a, vec![data, desc]));
+            return;
+        }
         let none = self.none_value(t);
         self.any_box_raw(none, t, out);
     }
@@ -438,7 +455,13 @@ impl FnLower<'_, '_> {
 
     /// Stop with `before` + the string at address `key` + `after`.
     pub(super) fn panic_with_key(&mut self, before: &str, key: &Operand, after: &str) {
+        use super::hook_calls::{self as hooks, ty, HookTy};
         let s = Ty::Agg(STR_AGG);
+        // A symbol's key loses its U+FFFF, as a message known when compiling does
+        // (std/lang/hooks/panic.velt `panicKeyText`). The process ends: the text is never freed.
+        let shown = self.temp(s);
+        hooks::panic_key_text(self, ty::Str::arg(key.clone())).emit_to(self, Place::local(shown));
+        let key = &self.addr(Place::local(shown));
         let a = self.str_lit(before);
         let a = self.operand_addr(a, s);
         let ab = self.temp(s);
@@ -449,49 +472,7 @@ impl FnLower<'_, '_> {
         let all = self.temp(s);
         let allp = self.addr(Place::local(all));
         self.call_rt(Rt::StrConcat, vec![abp, c, allp.clone()], None);
-        self.call_rt(Rt::Panic, vec![allp], None);
-    }
-
-    /// After a slot call: a `TypeError` for a status other than `ST_OK`. `not_fn`: the callee's
-    /// text for `ST_NOT_FN`, and whether the error is thrown where a `catch` of this function
-    /// takes it (a call through `any` in user code, any_not_fn.rs) rather than a panic.
-    pub(super) fn any_status_check(
-        &mut self,
-        st: Operand,
-        unsupported: (&str, Option<&Operand>, &str),
-        not_fn: Option<(&str, bool)>,
-    ) {
-        let ok = self.rvalue_temp(
-            Ty::Bool,
-            Rvalue::Binary(BinOp::Eq, st.clone(), cint(ST_OK, Ty::U8)),
-        );
-        let (good, bad) = (self.new_block(), self.new_block());
-        self.branch(ok, good, bad);
-        self.switch_to(bad);
-        if let Some((text, thrown)) = not_fn {
-            let nf = self.rvalue_temp(
-                Ty::Bool,
-                Rvalue::Binary(BinOp::Eq, st, cint(ST_NOT_FN, Ty::U8)),
-            );
-            let (yes, no) = (self.new_block(), self.new_block());
-            self.branch(nf, yes, no);
-            self.switch_to(yes);
-            match thrown {
-                true => self.not_fn_error(text),
-                false => {
-                    self.panic_msg(&format!("TypeError: {text} is not a function"));
-                    self.terminate(Terminator::Unreachable);
-                }
-            }
-            self.switch_to(no);
-        }
-        let (before, key, after) = unsupported;
-        match key {
-            Some(k) => self.panic_with_key(before, k, after),
-            None => self.panic_msg(&format!("{before}{after}")),
-        }
-        self.terminate(Terminator::Unreachable);
-        self.switch_to(good);
+        self.panic_call(allp);
     }
 
     /// `AnyGet`: `o[k]` with a string key, or an `any` key read by its `typeof`.
@@ -590,7 +571,7 @@ impl FnLower<'_, '_> {
         } else {
             "' through `any` is not supported for this value yet (#924)"
         };
-        self.any_status_check(st, ("TypeError: reading '", Some(&key), tail), None);
+        self.any_status_check(st, ("TypeError: reading '", Some(&key), tail), None, None);
         self.proxy_join(done);
     }
 
@@ -625,6 +606,7 @@ impl FnLower<'_, '_> {
                 None,
                 "",
             ),
+            None,
             None,
         );
         self.proxy_join(done);
@@ -731,18 +713,15 @@ impl FnLower<'_, '_> {
         };
         let out = self.temp(avt);
         let oa = self.addr(Place::local(out));
-        // `f(args)` of a proxy whose `apply` trap may throw: the trap called directly, so its
-        // error reaches the caller's `catch` (proxy_apply.rs).
-        let routed = match (&ka, this.is_none()) {
-            (None, true) => self.proxy_apply_route((&data, &desc), (&argv, &argc, &oa)),
-            _ => None,
+        // `f(args)` / `o[k](args)` of a proxy whose `apply` trap may throw: the trap called
+        // directly (with `o` as `this`), so its error reaches the caller's `catch` (proxy_apply.rs).
+        let routed = match &ka {
+            None => self.proxy_apply_route((&data, &desc, this.as_ref()), (&argv, &argc, &oa)),
+            Some(_) => None,
         };
         let st = match &ka {
-            Some(ka) => {
-                let a = vec![data, ka.clone(), argv, argc, oa];
-                let p = vec![Ty::Ptr, Ty::Ptr, Ty::Ptr, Ty::U64, Ty::Ptr];
-                self.any_slot(desc, SLOT_CALL, a, p)
-            }
+            // The slot call; a proxy member whose trap may throw is called here (proxy_apply.rs).
+            Some(ka) => self.member_call_slot((&data, &desc, ka), (&argv, &argc, out)),
             None => {
                 let via_this = match this {
                     Some(t) => {
@@ -771,8 +750,9 @@ impl FnLower<'_, '_> {
         self.class_call_check(&st, Place::local(out), ty);
         let what = "TypeError: calling '";
         let tail = "' through `any` is not supported for this value yet (#924)";
+        let threw = Some((&Place::local(out), true));
         match &ka {
-            Some(k) => self.any_status_check(st, (what, Some(k), tail), Some((&text, true))),
+            Some(k) => self.any_status_check(st, (what, Some(k), tail), Some((&text, true)), threw),
             None => self.any_status_check(
                 st,
                 (
@@ -781,6 +761,7 @@ impl FnLower<'_, '_> {
                     "",
                 ),
                 Some((&text, true)),
+                threw,
             ),
         }
         self.own_value(Operand::Copy(Place::local(out)), ty)

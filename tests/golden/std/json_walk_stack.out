@@ -1,0 +1,34 @@
+main any chain 100 written
+main any chain 1000 ok
+main class chain 1000 ok
+main any chain 3000 ok
+main class chain 3000 ok
+main any chain 4090 ok
+main class chain 4090 ok
+main any chain 5000 RangeError
+main class chain 5000 RangeError
+main any chain 100000 RangeError
+main class chain 100000 RangeError
+main toJSON loop written
+main two-object cycle TypeError
+main nested 4000 in 4000 ok
+main nested 3000 in 1000, no replacer ok
+main reviver 4000 in 4000 ok
+main after written
+worker any chain 100 written
+worker any chain 1000 ok
+worker class chain 1000 ok
+worker any chain 3000 ok
+worker class chain 3000 ok
+worker any chain 4090 ok
+worker class chain 4090 ok
+worker any chain 5000 RangeError
+worker class chain 5000 RangeError
+worker any chain 100000 RangeError
+worker class chain 100000 RangeError
+worker toJSON loop written
+worker two-object cycle TypeError
+worker nested 4000 in 4000 ok
+worker nested 3000 in 1000, no replacer ok
+worker reviver 4000 in 4000 ok
+worker after written

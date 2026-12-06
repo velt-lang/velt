@@ -26,7 +26,8 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> hir::Expr {
-        let name = id.name.as_str();
+        // `globalThis.X(…)` where a local `X` hides the global (`global_this::GLOBAL_READ`).
+        let name = crate::global_this::global_spelling(&id.name);
         match name {
             super::overload_arg::OVERLOAD_ARG => self.overload_arg(type_args, args, span),
             "panic" => self.simple_intrinsic(Intrinsic::Panic, "`panic`", args, exp, span),
@@ -72,7 +73,8 @@ impl FnCx<'_, '_> {
                     self.check_args_loose(args);
                     return h;
                 }
-                if !self.unknown_namespace_member(name, id.span)
+                if !self.hidden_global_unsupported(id)
+                    && !self.unknown_namespace_member(name, id.span)
                     && !self.fn_expr_self_ref(name, id.span)
                 {
                     let msg = format!("cannot find `{name}` in this scope");
@@ -97,6 +99,115 @@ impl FnCx<'_, '_> {
         let slots = vec![None; c.slot_names.len()];
         let ck = self.check_call(&c, slots, args, exp, span);
         self.intrinsic(i, ck.args, ck.ret, span)
+    }
+
+    /// The error type of the promises of `args`, one array literal of promises with no spread
+    /// (`never` when none rejects); `None` for anything else, left to inference.
+    fn literal_promise_errors(&mut self, args: &[ast::Expr], span: Span) -> Option<TyId> {
+        let [ast::Expr {
+            kind: ast::ExprKind::Array(items),
+            ..
+        }] = args
+        else {
+            return None;
+        };
+        let never = self.cx.ty.never;
+        let mut errors = vec![];
+        for e in items {
+            if matches!(e.kind, ast::ExprKind::Spread(_)) {
+                return None;
+            }
+            let p = self.trial_type(e)?;
+            let e = self.cx.ty.promise_error(p)?;
+            if e != never && !errors.contains(&e) {
+                errors.push(e);
+            }
+        }
+        Some(match errors.as_slice() {
+            [] => never,
+            [e] => *e,
+            _ => self.cx.union_of(&errors, false, span),
+        })
+    }
+
+    /// `Promise.all<T>(ps)` / `Promise.race<T>(ps)` (or `<T, E>`) with `T` written, where `T` was
+    /// left to be inferred and lost: each promise is checked as a `Promise<T>`. One that would be
+    /// converted to it (a `Promise<number>` in `Promise.all<number | string>([…])`) is refused:
+    /// a converted promise settles a step after its own (#4011 item 1), so another promise could
+    /// settle or reject first where Node has this one first (`refuse_converted`).
+    pub(super) fn promise_combinator_typed(
+        &mut self,
+        prop: &ast::Ident,
+        type_args: &[ast::TypeExpr],
+        args: &[ast::Expr],
+        exp: Option<TyId>,
+        span: Span,
+    ) -> hir::Expr {
+        let (i, what) = match prop.name.as_str() {
+            "all" => (Intrinsic::PromiseAll, "`Promise.all`"),
+            _ => (Intrinsic::PromiseRace, "`Promise.race`"),
+        };
+        let mut c = self.intrinsic_sig(i, span);
+        c.what = what.to_string();
+        let mut slots = vec![None; c.slot_names.len()];
+        for (slot, t) in slots.iter_mut().zip(type_args) {
+            *slot = Some(self.resolve(t));
+        }
+        // `E` left out: the error type of the promises of an array literal, so that its elements
+        // are checked as promises of one type (else they are an array of a union of them).
+        if slots[1].is_none() {
+            slots[1] = self.literal_promise_errors(args, span);
+        }
+        if let Some(t) = slots[0] {
+            let e = slots[1].unwrap_or(self.cx.ty.never);
+            if self.refuse_converted(what, args, t, e) {
+                return self.error_expr(span);
+            }
+        }
+        let ck = self.check_call(&c, slots, args, exp, span);
+        self.intrinsic(i, ck.args, ck.ret, span)
+    }
+
+    /// Reports each promise of the array literal `args` that is no `Promise<t>` and would be
+    /// converted to one (`promise_combinator_typed`); whether there was one. The elements are
+    /// checked then, each as a promise of `t`.
+    fn refuse_converted(&mut self, what: &str, args: &[ast::Expr], t: TyId, e: TyId) -> bool {
+        let [ast::Expr {
+            kind: ast::ExprKind::Array(items),
+            ..
+        }] = args
+        else {
+            return false;
+        };
+        let pt = self.cx.ty.promise_rejecting(t, e);
+        let mut refused = false;
+        for item in items {
+            let Some(p) = self.trial_with(|lw| lw.expr(item, Some(pt), Want::Move).ty) else {
+                continue;
+            };
+            let Some(v) = self.cx.ty.promise_payload(p) else {
+                continue;
+            };
+            if v == t || self.cx.ty.is_bottom(v) {
+                continue;
+            }
+            let (shown, want) = (self.cx.display(p), self.cx.display(pt));
+            self.cx.error(
+                Diagnostic::error(
+                    format!("{what} with its type argument would convert this `{shown}` to a `{want}`, which is not supported yet"),
+                    item.span,
+                )
+                .with_note("a converted promise settles a step after its own, so another promise could settle or reject first where Node has this one first (#4011)")
+                .with_note("make the promise with that type (`async function f(): Promise<A | B>`), or leave out the type argument when the promises have one type"),
+            );
+            refused = true;
+        }
+        if refused {
+            for item in items {
+                self.expr(item, Some(pt), Want::Move);
+            }
+        }
+        refused
     }
 
     /// The prelude's [`PROCESS_EXIT`] when this code is a program's own (not std's) and the
@@ -140,7 +251,17 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> Option<hir::Expr> {
-        let simple = match (ns.name.as_str(), prop.name.as_str()) {
+        // `Promise.all(ps)` and the others take any iterable, as in TypeScript: a `Map`'s or a
+        // `Set`'s iterator (or a generator) is collected into the array they take.
+        if crate::global_this::global_spelling(&ns.name) == "Promise"
+            && matches!(prop.name.as_str(), "all" | "race" | "allSettled" | "any")
+        {
+            self.collect_iterable_args = true;
+        }
+        let simple = match (
+            crate::global_this::global_spelling(&ns.name),
+            prop.name.as_str(),
+        ) {
             // A program's own exit goes through the prelude, which tells the leak counters'
             // report that live frames keep what they hold (std/prelude/process.velt
             // `processExit`); std's exits, and a program without that prelude, are the intrinsic.
@@ -174,10 +295,17 @@ impl FnCx<'_, '_> {
         if let Some((i, what)) = simple {
             return Some(self.simple_intrinsic(i, what, args, exp, span));
         }
-        if (ns.name.as_str(), prop.name.as_str()) == ("Array", "from") {
+        if (
+            crate::global_this::global_spelling(&ns.name),
+            prop.name.as_str(),
+        ) == ("Array", "from")
+        {
             return Some(self.array_from(args, exp, span));
         }
-        let intr = match (ns.name.as_str(), prop.name.as_str()) {
+        let intr = match (
+            crate::global_this::global_spelling(&ns.name),
+            prop.name.as_str(),
+        ) {
             // Node writes `log`, `info` and `debug` to stdout, `error` and `warn` to stderr.
             ("console", "log" | "info" | "debug") => Intrinsic::Print,
             ("console", "error" | "warn") => Intrinsic::PrintErr,
@@ -222,7 +350,7 @@ impl FnCx<'_, '_> {
     /// the lowering's inspect calls it, as for a value inside a container: `%o`, `%O`).
     pub(super) fn print_value_with(
         &mut self,
-        a: &ast::Expr,
+        _a: &ast::Expr,
         h: hir::Expr,
         inspect_hook: bool,
     ) -> hir::Expr {
@@ -261,9 +389,6 @@ impl FnCx<'_, '_> {
         if !self.printable(h.ty) {
             let tn = self.cx.display(h.ty);
             let mut d = Diagnostic::error(format!("cannot print a value of type `{tn}`"), h.span);
-            if let Some(note) = self.in_place_note(a, &h) {
-                d = d.with_note(note);
-            }
             if matches!(self.cx.ty.kind(h.ty), TyKind::Simd(_)) {
                 d = d.with_note("print its lanes (`v.lane(0)`), or a mask's `bitmask()`");
             }
@@ -341,7 +466,7 @@ impl FnCx<'_, '_> {
                 .iter()
                 .any(|a| matches!(a.kind, ast::ExprKind::Spread(_)));
         if b == BuiltinMethod::Push && many && self.cx.ty.array_elem(recv.ty).is_some() {
-            return self.push_items(recv, args, span);
+            return self.push_items(recv, args, exp, span);
         }
         if b == BuiltinMethod::ToString && !args.is_empty() && self.cx.ty.is_numeric(recv.ty) {
             return self.number_to_string_radix(recv, args, exp, span);
@@ -397,7 +522,12 @@ impl FnCx<'_, '_> {
         }
         let mut all = vec![recv];
         all.extend(ck.args);
-        self.intrinsic(i, all, ck.ret, span)
+        // The new length, where it is used: a dropped one is no code at all.
+        let ret = match i == Intrinsic::ArrayPush && !self.push_dropped(exp, span) {
+            true => self.cx.ty.usize,
+            false => ck.ret,
+        };
+        self.intrinsic(i, all, ret, span)
     }
     /// `n.toString(radix)` on a number: a call of std's hook `f64ToString`, `i64ToString`
     /// or `u64ToString` (by the receiver's type), with the receiver converted to its parameter.

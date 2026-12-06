@@ -1,0 +1,354 @@
+// velt/lang/hooks (internal): the hub of a promise shared where no task is current (#2196 track
+// J, #3782): on a C library's own thread (an exported function it calls), on the program's thread
+// before the executor started, and every share of a program that runs nothing on the executor
+// (lowering calls `shareOff` there in place of the executor's `schedShare`). The share is
+// synchronous: no task takes it over, and any thread may hold, await and drop the holders, so
+// the hub is behind a lock. It imports nothing of the executor: a program that runs nothing on
+// it loads this file and its table alone.
+//
+// The first share turns the future into a shared one in place: its header's poll and drop
+// become `origPoll` / `origDrop`, and its own entries move to the hub, found by the future's
+// address (share_off_table.velt). The original pointer stays its first holder's (and the
+// promise's identity); every other holder gets a handle of its own, `[hub][0][header][result
+// slot]` with the header `handlePoll` / `handleDrop`, so each holder awaits, and is dropped, as
+// one future. The two polls differ in what they do, so no linker folds them into one.
+//
+// The first waiter drives the original future with its own `cx` (no lock held while it runs).
+// When the original settles there, its result moves into the hub with where it was thrown, that
+// waiter goes on, and the others are woken in the order they started waiting. Each holder that
+// goes on gets a share of the result in its own slot (the same object for an object result), as
+// a JS promise settles once and every awaiter sees the same value. Once a holder is handed to a
+// task (`shareOffTransfer`, the executor's `velt_rt_fut_transfer`), holders may await on several
+// threads: from then on each gets the share made its own by the result's transfer glue (a copy of
+// a counted object), under the lock, as the executor's hand-over does for its holders (#160). Dropping a holder never
+// cancels the promise; a waiting holder that is dropped wakes the others, so none waits for a
+// driver that went away. The last holder drops the settled result, reporting an unhandled
+// rejection with where it was thrown, or gives the original back its entries and drops it.
+//
+// A panic that unwinds out of the driver's poll (under `catchPanic`) leaves the others waiting,
+// as for the executor's lazy node driven by its first waiter (sched_share.velt `pollHolder`).
+//
+// The hub: `[orig][poll][drop][size][share][rdrop][lock: u32, flags: u32][holders][result]
+// [loc][waiters][wlen][wcap][transfer glue]`, the waiters `(holder, waker)` pairs in the order
+// they started (share_off_waiters.velt).
+
+import {
+  addressAtomicCas,
+  addressAtomicStore,
+  fnAddress,
+  futDrop,
+  statePoll,
+  stateDrop,
+} from "velt/lang/intrinsics";
+import * as m from "./mem_raw";
+import * as link from "./share_off_link";
+import { SHARE_OFF_LINK } from "./process_statics";
+import * as table from "./share_off_table";
+import * as wt from "./share_off_waiters";
+import * as os from "#weak-os";
+import { setThrowAddress, throwAddress } from "./uncaught";
+
+const O_ORIG: usize = 0;
+const O_POLL: usize = 8;
+const O_DROP: usize = 16;
+const O_SIZE: usize = 24;
+const O_SHARE: usize = 32;
+const O_RDROP: usize = 40;
+const O_LOCK: usize = 48;
+const O_FLAGS: usize = 52;
+const O_HOLDERS: usize = 56;
+const O_RESULT: usize = 64;
+const O_LOC: usize = 72;
+const O_WAITERS: usize = 80;
+const O_WLEN: usize = 88;
+const O_WCAP: usize = 96;
+const O_GLUE: usize = 104;
+const O_BYTES: usize = 112;
+
+/** The hub's flag: the original settled, its result is at `O_RESULT`. */
+const DONE: u32 = 1;
+
+/** Bytes in front of a handle's header: its hub, then a word kept 0. */
+const FRONT: usize = 16;
+
+/**
+ * Another holder of promise `p` (0: none), a handle of its own: `velt_rt_fut_share`'s job where
+ * no task is current. `size` is the result's size, `share` its `SharePoll` glue (`(src, dst)`,
+ * 0: copied as it is), `rdrop` its drop glue (0: nothing to drop).
+ */
+export function shareOff(p: usize, size: u64, share: usize, rdrop: usize): usize {
+  if (p === 0) {
+    return 0;
+  }
+  const poll = m.ld(p);
+  if (poll === fnAddress(handlePoll)) {
+    return newHandle(m.ld(p - FRONT));
+  }
+  if (poll === fnAddress(origPoll)) {
+    return newHandle(table.find(p));
+  }
+  const h = m.zeroed(O_BYTES);
+  m.st(h + O_ORIG, p);
+  m.st(h + O_POLL, poll);
+  m.st(h + O_DROP, m.ld(p + 8));
+  m.st(h + O_SIZE, size as usize);
+  m.st(h + O_SHARE, share);
+  m.st(h + O_RDROP, rdrop);
+  m.st(h + O_HOLDERS, 1);
+  table.add(p, h);
+  m.st(p, fnAddress(origPoll));
+  m.st(p + 8, fnAddress(origDrop));
+  return newHandle(h);
+}
+
+/**
+ * Arms the executor's link to this hub (share_off_link.velt): `velt_main`'s first steps in a
+ * program with a function C calls, which may share a promise on a C library's own thread.
+ */
+export function shareOffArm(): void {
+  if (SHARE_OFF_LINK.load("acquire") !== 0) {
+    return;
+  }
+  // The C library's: it lives as long as the process, outside the leak counters.
+  const b = m.lastingZeroed(link.L_BYTES);
+  m.st(b + link.L_SHARE, fnAddress(shareAt));
+  m.st(b + link.L_ID, fnAddress(shareOffId));
+  m.st(b + link.L_HANDLE, fnAddress(handlePoll));
+  m.st(b + link.L_ORIG, fnAddress(origPoll));
+  m.st(b + link.L_TRANSFER, fnAddress(transferAt));
+  SHARE_OFF_LINK.store(b as u64, "release");
+}
+
+/** [`shareOff`] of the block of its arguments at `a`, as the link calls it. */
+function shareAt(a: usize): usize {
+  return shareOff(m.ld(a), m.ld(a + 8) as u64, m.ld(a + 16), m.ld(a + 24));
+}
+
+/**
+ * Holder `f` of this hub is handed to a task (`velt_rt_fut_transfer`): `glue`, the result's
+ * transfer glue (0: the result holds nothing counted), makes every holder's share its own from
+ * now on (`deliver`). Holders that got the result before were on the thread the promise was
+ * shared on, where it stays theirs.
+ */
+export function shareOffTransfer(f: usize, glue: usize): void {
+  if (glue === 0) {
+    return;
+  }
+  const h = m.ld(f) === fnAddress(handlePoll) ? m.ld(f - FRONT) : table.find(f);
+  lock(h);
+  m.st(h + O_GLUE, glue);
+  unlock(h);
+}
+
+/** [`shareOffTransfer`] of the block of its arguments at `a`, as the link calls it. */
+function transferAt(a: usize): usize {
+  shareOffTransfer(m.ld(a), m.ld(a + 8));
+  return 0;
+}
+
+/** `velt_rt_fut_id` of a holder of this hub, or of any other promise (its own address). */
+export function shareOffId(f: usize): u64 {
+  if (f !== 0 && m.ld(f) === fnAddress(handlePoll)) {
+    return m.ld(m.ld(f - FRONT) + O_ORIG) as u64;
+  }
+  return f as u64;
+}
+
+/** A new holder of the promise of hub `h`: a handle of its own. */
+function newHandle(h: usize): usize {
+  lock(h);
+  m.st(h + O_HOLDERS, m.ld(h + O_HOLDERS) + 1);
+  unlock(h);
+  const base = m.alloc(FRONT + 16 + m.ld(h + O_SIZE));
+  m.st(base, h);
+  m.st(base + 8, 0);
+  const g = base + FRONT;
+  m.st(g, fnAddress(handlePoll));
+  m.st(g + 8, fnAddress(handleDrop));
+  return g;
+}
+
+/** Takes hub `h`'s lock: spins a while, then gives the core away between attempts. */
+function lock(h: usize): void {
+  let spins: u32 = 0;
+  // SAFETY: the lock word of a live hub.
+  while (unsafe { addressAtomicCas<u32>(h + O_LOCK, 0, 1, "acquire", "relaxed") } !== 0) {
+    spins++;
+    if (spins > 64) {
+      os.yieldCore();
+    }
+  }
+}
+
+function unlock(h: usize): void {
+  // SAFETY: as `lock`.
+  unsafe {
+    addressAtomicStore<u32>(h + O_LOCK, 0, "release");
+  }
+}
+
+/** The poll of the original future (C calls it through the header). */
+export function origPoll(f: usize, cx: usize): u32 {
+  return pollHolder(table.find(f), f, cx);
+}
+
+/** The poll of a handle (C calls it through the header). */
+export function handlePoll(f: usize, cx: usize): u32 {
+  return pollHolder(m.ld(f - FRONT), f, cx);
+}
+
+/** The drop of the original future. */
+export function origDrop(f: usize): void {
+  release(table.find(f), f);
+}
+
+/** The drop of a handle: it also frees its own block. */
+export function handleDrop(f: usize): void {
+  const h = m.ld(f - FRONT);
+  const size = m.ld(h + O_SIZE);
+  release(h, f);
+  m.release(f - FRONT, FRONT + 16 + size);
+}
+
+/** Polls holder `f` of the promise of hub `h` with `cx`. */
+function pollHolder(h: usize, f: usize, cx: usize): u32 {
+  lock(h);
+  if ((m.ld32(h + O_FLAGS) & DONE) === 0) {
+    const was = m.ld(h + O_WLEN);
+    const old = wt.wait(h + O_WAITERS, f, m.ld(cx + 8));
+    const first = was === 0 || m.ld(m.ld(h + O_WAITERS)) === f;
+    unlock(h);
+    if (old !== 0) {
+      wt.wakerDrop(old);
+    }
+    if (!first) {
+      return 0;
+    }
+    // The first waiter drives the original future through its own entries, no lock held: it runs
+    // compiled code.
+    const orig = m.ld(h + O_ORIG);
+    // SAFETY: the original's poll, which the share moved here, with its own future and `cx`.
+    if (unsafe { statePoll(m.ld(h + O_POLL), orig, cx) } !== 1) {
+      return 0;
+    }
+    lock(h);
+    if ((m.ld32(h + O_FLAGS) & DONE) === 0) {
+      keepResult(h, orig);
+      // This waiter goes on now; the others are woken in the order they started waiting.
+      const mine = wt.removeWaiter(h + O_WAITERS, wt.index(h + O_WAITERS, f));
+      const others = wt.takeWaiters(h + O_WAITERS);
+      unlock(h);
+      wt.wakerDrop(mine);
+      wt.wakeTaken(others);
+      return deliver(h, f);
+    }
+  }
+  const i = wt.index(h + O_WAITERS, f);
+  const w = i < m.ld(h + O_WLEN) ? wt.removeWaiter(h + O_WAITERS, i) : 0;
+  unlock(h);
+  if (w !== 0) {
+    wt.wakerDrop(w);
+  }
+  return deliver(h, f);
+}
+
+/** The original of hub `h` (locked) settled on this thread: its result and location move in. */
+function keepResult(h: usize, orig: usize): void {
+  m.st(h + O_LOC, throwAddress());
+  const size = m.ld(h + O_SIZE);
+  const result = m.alloc(size === 0 ? 8 : size);
+  m.copy(result, orig + 16, size);
+  m.st(h + O_RESULT, result);
+  m.st32(h + O_FLAGS, m.ld32(h + O_FLAGS) | DONE);
+}
+
+/**
+ * Holder `f` of the settled promise of hub `h` goes on: a share of the result in its slot (its
+ * own once a holder was handed to a task), and where it was thrown as this thread's. Ready.
+ */
+function deliver(h: usize, f: usize): u32 {
+  const loc = m.ld(h + O_LOC);
+  if (loc !== 0) {
+    setThrowAddress(loc);
+  }
+  const share = m.ld(h + O_SHARE);
+  lock(h);
+  const glue = m.ld(h + O_GLUE);
+  if (glue === 0) {
+    unlock(h);
+  }
+  if (share !== 0) {
+    // SAFETY: a `SharePoll` glue of the result type: another reference to the result into the slot.
+    unsafe {
+      statePoll(share, m.ld(h + O_RESULT), f + 16);
+    }
+  } else {
+    m.copy(f + 16, m.ld(h + O_RESULT), m.ld(h + O_SIZE));
+  }
+  if (glue !== 0) {
+    // Holders may be on other threads: the share becomes this holder's own (a counted object is
+    // copied, the share given back), with the lock held, so no other holder counts references to
+    // the hub's result at the same time.
+    // SAFETY: the result type's transfer glue (`(slot) -> void`), on the share in the slot.
+    unsafe {
+      stateDrop(glue, f + 16);
+    }
+    unlock(h);
+  }
+  return 1;
+}
+
+/** Holder `f` of the promise of hub `h` is dropped. */
+function release(h: usize, f: usize): void {
+  lock(h);
+  const holders = m.ld(h + O_HOLDERS) - 1;
+  m.st(h + O_HOLDERS, holders);
+  const done = (m.ld32(h + O_FLAGS) & DONE) !== 0;
+  if (holders > 0) {
+    const i = wt.index(h + O_WAITERS, f);
+    if (i === m.ld(h + O_WLEN)) {
+      unlock(h);
+      return;
+    }
+    const w = wt.removeWaiter(h + O_WAITERS, i);
+    // The first waiter drives the promise: the others are woken, the new first drives. Any other
+    // waiter leaves the list alone, so no two holders drive the original at once.
+    const others = done || i !== 0 ? 0 : wt.takeWaiters(h + O_WAITERS);
+    unlock(h);
+    wt.wakerDrop(w);
+    wt.wakeTaken(others);
+    return;
+  }
+  unlock(h);
+  const orig = m.ld(h + O_ORIG);
+  table.remove(orig);
+  const result = m.ld(h + O_RESULT);
+  if (done) {
+    const rdrop = m.ld(h + O_RDROP);
+    if (rdrop !== 0) {
+      // An unhandled rejection is reported with where it was thrown.
+      const own = throwAddress();
+      const loc = m.ld(h + O_LOC);
+      if (loc !== 0) {
+        setThrowAddress(loc);
+      }
+      // SAFETY: the result type's drop glue, with the settled result nothing else holds.
+      unsafe {
+        stateDrop(rdrop, result);
+      }
+      setThrowAddress(own);
+    }
+    const size = m.ld(h + O_SIZE);
+    m.release(result, size === 0 ? 8 : size);
+  }
+  m.st(orig, m.ld(h + O_POLL));
+  m.st(orig + 8, m.ld(h + O_DROP));
+  if (m.ld(h + O_WCAP) !== 0) {
+    m.release(m.ld(h + O_WAITERS), 16 * m.ld(h + O_WCAP));
+  }
+  m.release(h, O_BYTES);
+  // SAFETY: the original future, its entries given back, which the last holder drops.
+  unsafe {
+    futDrop(orig);
+  }
+}

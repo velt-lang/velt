@@ -103,7 +103,8 @@ served, generic, caller-tracking and frozen instances included, except:
 - **never served**: in a release build, the functions `select::NEVER_SERVED` names. It is a
   tool for std's authors, beside `@noInline`: a `@noInline` function whose callers, inlined into
   the program, pass it constants LLVM specializes it for (`fixedText`, which `toFixed(2)` calls
-  with a constant `digits`). Each entry says why, and a test fails on a name std no longer
+  with a constant `digits`), or one the optimizer calls in the program's loops and has the
+  backend inline there (`charCodeAtFrom`, velt_opt's `char_cursor`). Each entry says why, and a test fails on a name std no longer
   defines. Constants std itself passes are better fixed in std, with an `@inline` body under
   `@noInline` entry points.
 
@@ -199,7 +200,7 @@ it reaches, into one object (`std_cache/prebuilt.rs`, `prebuilt_object.rs`):
   (hash, size, time), which a build checks and which go into the program's build stamp. Refused:
   an entry not lowered as the convention says, and code sharing state with the program (module
   state, thread-local values, static atomics, named statics) outside the module's private
-  modules.
+  modules, and calls of functions outside the object but the writer's (below).
 - **State of its own.** A module may keep thread-local values and static atomics in its *private*
   modules (`prebuilt::private`: modules nothing else imports, such as the weak core's
   `weak*.velt`, and module_blocks.velt, whose blocks of module state are refused in every other
@@ -211,6 +212,32 @@ it reaches, into one object (`std_cache/prebuilt.rs`, `prebuilt_object.rs`):
   storage an object can share, an object with thread-local values is a miss. An entry point must
   not take its caller's location (`track_caller.rs`), so such a module's code has no panic but its
   internal errors'.
+- **Calls out to the program's writer.** The buffers of stdout and stderr (std/lang/hooks/
+  stdout.velt and its writer, #2196) are the program's state, and nearly every world reaches
+  them: the number writers print through them, the allocator's and the panics' reports write to
+  stderr, and every exit flushes first. A copy in the object would be a second buffer, so the
+  world does not compile the writer: the hooks of `prebuilt::calls_out` (`writeStr`, `writeByte`,
+  `flushForExit`, an explicit list in velt_common `std_hooks/prebuilt.rs`) become declarations
+  under their own symbols (the mangled qualified name) before the world is optimized
+  (`prebuilt_object.rs` `declare_calls_out`), so the object holds only a call of each and none
+  of the writer's thread-local values or static atomics, and `shares_nothing` refuses as before.
+  An object calls nothing else outside itself but the runtime (`calls_nothing_else`). Each of
+  those hooks crosses as an entry point does, and is lowered on every native target whatever
+  the program calls (`velt_vir` `lower/stdout.rs` `seed_calls_out`); a build that may link an
+  object exports them before its optimizer runs, with no facts about their pointers from the
+  program's calls (`prebuilt.rs` `export_calls_out`), and one linking an object without them
+  is an internal compiler error. The program's own calls may still inline them.
+- **The writer itself.** Behind those hooks, std's writer on a native target is a prebuilt
+  module of its own (std/lang/hooks/out_native.velt, its entries `out_write_str` and the rest in
+  velt_common `std_hooks/stdout_hooks.rs`): its buffers, lock and counts are its private
+  modules' (stdout_buffer.velt, stdout_shared.velt, stdout_block.velt, `#stdout-os`' and `#out-libc`'s), and stdout.velt's hooks reach
+  it through out_hooked.velt's `hookCall`s alone. Every program has stdout.velt's few lines; a
+  build that links the writer's object neither loads nor compiles the writer, which otherwise
+  every program would, and the program defines the object's thread-local values as for any
+  object. The writer reads no state of std's outside them: `errno` in place, not velt/os/rt's
+  slot; whether stdout is a terminal from the OS, kept in its own atomic, not velt/process/tty's
+  cache; and the OS's clock, not `#clock`, whose buffer is a thread-local value (the exit flush's
+  wait for its lock is timed).
 - **Pinned.** Once sema has called the entry points the build must link the object, so a build
   hard-links (or copies) the object it finds into a temporary directory it holds until it is done;
   another build's garbage collection or `velt clean --cache` cannot fail it. An object that
@@ -232,6 +259,14 @@ it reaches, into one object (`std_cache/prebuilt.rs`, `prebuilt_object.rs`):
   of std has (its debug cell checks are lowered in the program and still run, through the
   object's hooks). `performance.now()`'s origin is a process static there only
   (`prebuilt::shares_static`): natively it stays the program's internal static.
+- **Under `velt dev`** (`prebuilt_jit.rs`): the JIT looks the objects up as a debug build does and
+  links those of the modules that keep no state of the program's (no `static` or `tls` line) into
+  one shared library per std state, stored in the build cache, which the host opens and the
+  program calls into; the library calls the runtime inside `velt`, which exports `velt_rt_*`.
+  A start that finds no library links it in the background and compiles the modules in, so no
+  start waits for a linker; the next start or reload opens it. Their std files are watched.
+  Anything that fails compiles the modules in (`-v` says why); Windows always does for now
+  (#4281).
 - **Carried by the toolchain.** A cached object's key names the machine (the compiler
   executable's size and time, the absolute std root, each file's size and time), so it cannot be
   handed to another one, and a build before the warm-up, without clang, in CI or with the cache

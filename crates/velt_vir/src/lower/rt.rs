@@ -13,19 +13,8 @@ pub(super) enum Rt {
     StrFromBool,
     StrClone,
     StrDrop,
-    StrCmp,
-    /// `charCodeAt` on a non-ASCII string (ASCII is read inline).
-    WriteStr,
     TlaAt,
-    WriteBool,
-    WriteByte,
-    Panic,
     Exit,
-    /// An uncaught error is reported next: only the first thread to report goes on.
-    UncaughtReport,
-    /// Source location bookkeeping for uncaught-error reports (`lower_with` only).
-    SetThrowLoc,
-    ThrowLoc,
     Alloc,
     Realloc,
     Free,
@@ -35,14 +24,6 @@ pub(super) enum Rt {
     Round,
     Trunc,
     FAbs,
-    RcInc,
-    RcDec,
-    /// The debug runtime's cell owner check (`LowerOptions::cell_checks`, cells.rs).
-    CellNew,
-    CellUse,
-    CellGive,
-    CellCopy,
-    CellFree,
     // M3: futures and tasks (rt_abi_async.md §1, §2, §8, §9)
     FutPeek,
     /// Another holder of a promise (shared promises, #212).
@@ -91,13 +72,10 @@ pub(super) enum Rt {
     SpawnTransfer,
     SpawnFut,
     SpawnTarget,
-    MutexInit,
     MutexLock,
     MutexLockChecked,
     RwLockInit,
     LkMode,
-    DeepEqEnter,
-    DeepEqLeave,
     LkWrite,
     LkLeave,
     LkLeaveTo,
@@ -112,8 +90,6 @@ pub(super) enum Rt {
     RwLockWriteUnlock,
     MutexUnlock,
     // M4: string builder and JSON pull reader (rt_abi_async.md §12)
-    /// JavaScript's `Number(s)` of a string (`any` == conversions, any.rs).
-    StrToNumber,
     StrbufNew,
     /// A template literal's builder made from a fresh part's buffer (`build_sized`).
     StrbufAdopt,
@@ -142,16 +118,8 @@ impl Rt {
             Rt::StrFromBool => ("velt_rt_str_from_bool", vec![Bool, Ptr], Unit, false),
             Rt::StrClone => ("velt_rt_str_clone", vec![Ptr, Ptr], Unit, false),
             Rt::StrDrop => ("velt_rt_str_drop", vec![Ptr], Unit, false),
-            Rt::StrCmp => ("velt_rt_str_cmp", vec![Ptr, Ptr], I32, false),
-            Rt::WriteStr => ("velt_rt_write_str", vec![U32, Ptr], Unit, false),
             Rt::TlaAt => ("velt_rt_tla_at", vec![Ptr], Unit, false),
-            Rt::WriteBool => ("velt_rt_write_bool", vec![U32, Bool], Unit, false),
-            Rt::WriteByte => ("velt_rt_write_byte", vec![U32, U8], Unit, false),
-            Rt::Panic => ("velt_rt_panic", vec![Ptr], Unit, true),
             Rt::Exit => ("velt_rt_exit", vec![I32], Unit, true),
-            Rt::UncaughtReport => ("velt_rt_uncaught_report", vec![], Unit, false),
-            Rt::SetThrowLoc => ("velt_rt_set_throw_loc", vec![Ptr], Unit, false),
-            Rt::ThrowLoc => ("velt_rt_throw_loc", vec![], Ptr, false),
             Rt::Alloc => ("velt_rt_alloc", vec![U64, U64], Ptr, false),
             Rt::Realloc => ("velt_rt_realloc", vec![Ptr, U64, U64, U64], Ptr, false),
             Rt::Free => ("velt_rt_free", vec![Ptr, U64, U64], Unit, false),
@@ -161,13 +129,6 @@ impl Rt {
             Rt::Round => math(MathOp::Round),
             Rt::Trunc => math(MathOp::Trunc),
             Rt::FAbs => math(MathOp::Abs),
-            Rt::RcInc => ("velt_rt_rc_inc", vec![Ptr], Unit, false),
-            Rt::RcDec => ("velt_rt_rc_dec", vec![Ptr], U8, false),
-            Rt::CellNew => ("velt_rt_cell_new", vec![Ptr, Ptr], Unit, false),
-            Rt::CellUse => ("velt_rt_cell_use", vec![Ptr], Unit, false),
-            Rt::CellGive => ("velt_rt_cell_give", vec![Ptr], Unit, false),
-            Rt::CellCopy => ("velt_rt_cell_copy", vec![Ptr, Ptr], Unit, false),
-            Rt::CellFree => ("velt_rt_cell_free", vec![Ptr], Unit, false),
             _ => self.sig_m3(),
         }
     }
@@ -223,14 +184,11 @@ impl Rt {
             ),
             Rt::SpawnFut => f("velt_rt_spawn_fut", vec![Ptr, U64, Ptr], Ptr),
             Rt::SpawnTarget => f("velt_rt_spawn_target", vec![I64], Unit),
-            Rt::MutexInit => f("velt_rt_mutex_init", vec![Ptr], Unit),
             Rt::MutexLock => f("velt_rt_mutex_lock", vec![Ptr], Unit),
             Rt::MutexLockChecked => f("velt_rt_mutex_lock_checked", vec![Ptr], Unit),
             Rt::MutexUnlock => f("velt_rt_mutex_unlock", vec![Ptr], Unit),
             Rt::RwLockInit => f("velt_rt_rwlock_init", vec![Ptr], Unit),
             Rt::LkMode => f("velt_rt_lk_mode", vec![], U8),
-            Rt::DeepEqEnter => f("velt_rt_deep_eq_enter", vec![U64, U64], U8),
-            Rt::DeepEqLeave => f("velt_rt_deep_eq_leave", vec![], Unit),
             Rt::LkWrite => f("velt_rt_lk_write", vec![Ptr], Unit),
             Rt::LkLeave => f("velt_rt_lk_leave", vec![Ptr, Ptr, Ptr, U8], Unit),
             Rt::LkLeaveTo => f("velt_rt_lk_leave_to", vec![U64], U64),
@@ -252,7 +210,6 @@ impl Rt {
         use Ty::*;
         let f = |s, params, ret| (s, params, ret, false);
         match self {
-            Rt::StrToNumber => f("velt_rt_str_to_number", vec![Ptr], F64),
             Rt::StrbufNew => f("velt_rt_strbuf_new", vec![U64, Ptr], Unit),
             Rt::StrbufAdopt => f("velt_rt_strbuf_adopt", vec![Ptr, Ptr, U64, Ptr], U8),
             Rt::StrbufPushStr => f("velt_rt_strbuf_push_str", vec![Ptr, Ptr], Unit),

@@ -1,4 +1,4 @@
-//! The lock set (velt_rt `read_mode`): the counted types a value inside an `RwLock<T>` can
+//! The lock set (std's read_mode.velt): the counted types a value inside an `RwLock<T>` can
 //! reach. Code that may run in a `read` callback counts and writes their objects by read mode's
 //! rules (rc.rs), which leave the objects other readers read (the store) uncounted and
 //! unwritten, so readers on many threads share them without copies or atomics. An `RwLock<T>` whose `T` can
@@ -147,7 +147,9 @@ impl Cx<'_> {
                 }
                 TyKind::Array(e) => {
                     if self.counted_in(b, t) {
-                        if b.weak.contains(&t) {
+                        // A frozen array's mark (frozen_mark.rs) shares no count word with
+                        // read mode.
+                        if b.weak.contains(&t) || b.frozen_arrays.contains(&t) {
                             return false;
                         }
                         boxes.insert(t);

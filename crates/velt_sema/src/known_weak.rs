@@ -44,6 +44,52 @@ impl Ctx<'_> {
         self.holds_weak_in(t, None, Weak::Either, &mut rustc_hash::FxHashSet::default())
     }
 
+    /// A value of type `t` crosses to another task, a lock or a copy: the classes and interfaces
+    /// it may hold by its written type go into `weak_crossed` (`hir::Program::weak_crossed`):
+    /// `crate::weak_threads` calls it for every crossing it checks, and then for the types behind
+    /// interface and base-class values that cross.
+    pub(crate) fn note_crossing(&mut self, t: TyId) {
+        let mut todo = vec![t];
+        while let Some(t) = todo.pop() {
+            if !self.crossing_seen.insert(t) {
+                continue;
+            }
+            match self.ty.kind(t).clone() {
+                TyKind::Shared(_) | TyKind::FnPtr { .. } => {}
+                TyKind::Dyn(d, args) => {
+                    self.weak_crossed.insert(d);
+                    todo.extend(args);
+                }
+                // A growing type stops here, as in `holds_weak_in`.
+                // A class's base classes cross with it: a field it inherits is the base's, which
+                // the lint asks about (velt_vir `cycles_lint.rs` keys a field by the class that
+                // declares it).
+                TyKind::Adt(d, args) if self.ty.args_too_deep(&args) && self.expansive(d) => {
+                    let mut cur = Some(d);
+                    for _ in 0..64 {
+                        let Some(c) = cur else { break };
+                        self.weak_crossed.insert(c);
+                        let base = self.adt(c).and_then(|a| a.base);
+                        cur = base.and_then(|b| self.class_of(b)).map(|(b, _)| b);
+                    }
+                }
+                TyKind::Adt(d, args) => {
+                    self.weak_crossed.insert(d);
+                    todo.extend(self.base_of(t));
+                    let tys: Vec<TyId> = match &self.info[d.0 as usize] {
+                        DefInfo::Adt(a) => a.fields.iter().map(|f| f.ty).collect(),
+                        DefInfo::Enum(e) => (e.variants.iter())
+                            .flat_map(|v| v.payload.iter().copied())
+                            .collect(),
+                        _ => vec![],
+                    };
+                    todo.extend(tys.into_iter().map(|f| self.subst(f, &args)));
+                }
+                k => todo.extend(crate::types::contents(&k)),
+            }
+        }
+    }
+
     /// [`holds_weak`](Self::holds_weak) for a `weak` field only, not a weak collection: what the
     /// error for copying such a value names.
     pub(crate) fn holds_weak_field_only(&mut self, t: TyId) -> bool {

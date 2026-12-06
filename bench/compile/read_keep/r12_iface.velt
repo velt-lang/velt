@@ -1,0 +1,42 @@
+interface Src {
+  get(): number[];
+}
+
+class Arr implements Src {
+  a: number[];
+  constructor(a: number[]) {
+    this.a = a;
+  }
+  get(): number[] {
+    return this.a;
+  }
+}
+
+class Held implements Src {
+  h: number[] = [1];
+  get(): number[] {
+    return this.h;
+  }
+}
+
+function main() {
+  const lock = new RwLock<{ items: number[]; held: Held }>({ items: [1, 2, 3], held: new Held() });
+  const s: Src = new Arr([4, 5]);
+  let fs: (() => number)[] = [];
+  let n = 0;
+  for (let i = 0; i < 20000; i++) {
+    lock.read((x) => {
+      [1].forEach((k) => {
+        const take = () => s.get()[0] + k;
+        fs.push(() => take());
+        n += take();
+      });
+      n += x.items.length;
+    });
+    n += fs[0]();
+    fs = [];
+  }
+  console.log(n);
+}
+
+main();

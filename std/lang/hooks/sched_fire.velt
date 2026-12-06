@@ -6,6 +6,7 @@
 // (#3241).
 
 import { inline, noInline } from "velt/lang/intrinsics";
+import * as jd from "./sched_join_dead";
 import * as m from "./sched_mem";
 import * as micro from "./sched_micro";
 import * as node from "./sched_node";
@@ -162,11 +163,15 @@ function resume(
     if (yieldTurn) {
       tn.turnOver(k);
     }
-    return between(e, k, m.load32(k + t.T_STATE) === t.NOTIFIED);
+    return between(e, k, t.notified(m.load32(k + t.T_STATE)));
   }
   if (own) {
     node.run(k, w, false, 1);
-    node.release(w);
+    if (jd.spawned(k) && jd.lone(w)) {
+      jd.release(w);
+    } else {
+      node.release(w);
+    }
   } else {
     m.wakeOwned(w);
   }
@@ -194,7 +199,7 @@ function between(e: usize, k: usize, woken: bool): bool {
   if (s === t.YIELDED) {
     return true;
   }
-  if (!woken && s === t.NOTIFIED && !t.has(k, t.ROOT_DONE)) {
+  if (!woken && t.notified(s) && !t.has(k, t.ROOT_DONE)) {
     return rootWoke(e, k);
   }
   return woken;
@@ -213,7 +218,12 @@ function runWoken(e: usize, k: usize): void {
   while (n !== 0) {
     const nx = wn.nextWoken(n);
     node.run(k, n, true, 1);
-    node.release(n);
+    // As sched_run.velt `runWoken` (sched_join_dead.velt).
+    if (jd.spawned(k) && jd.lone(n)) {
+      jd.release(n);
+    } else {
+      node.release(n);
+    }
     run.drain(e, k);
     n = nx;
   }
@@ -227,5 +237,5 @@ function rootWoke(e: usize, k: usize): bool {
   if (reacts(k)) {
     run.drain(e, k);
   }
-  return m.load32(k + t.T_STATE) === t.NOTIFIED;
+  return t.notified(m.load32(k + t.T_STATE));
 }

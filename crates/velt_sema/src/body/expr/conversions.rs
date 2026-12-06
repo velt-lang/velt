@@ -81,8 +81,13 @@ impl FnCx<'_, '_> {
                 Err(h) => self.mk(H::Cast(Box::new(h)), f64, span),
             };
         }
-        if ty.is_bottom(t) || t == ty.error {
+        if t == ty.error {
             return self.error_expr(span);
+        }
+        // `Number(f())` of an `f()` that never returns: the call is evaluated, and the
+        // conversion is never reached (#4476).
+        if t == ty.never {
+            return self.coerce(h, f64);
         }
         // Anything else (an `any`, an `unknown`, `undefined`, a type parameter, an object) takes
         // JavaScript's `ToNumber`, as `+x` converts an `any`.
@@ -90,7 +95,7 @@ impl FnCx<'_, '_> {
             return self.error_expr(span);
         };
         let h = self.coerce(h, any);
-        self.dynamic_unary(ast::UnaryOp::Plus, h, span)
+        self.dynamic_number(h, span)
     }
 
     /// `Boolean(x)`: whether `x` is truthy (`Boolean()` is `false`).

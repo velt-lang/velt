@@ -12,6 +12,7 @@
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
+use super::eval_effects::Effects;
 use crate::body::places::is_place;
 use crate::body::{FnCx, Want};
 use crate::ctx::{Ctx, Item};
@@ -54,7 +55,7 @@ impl FnCx<'_, '_> {
             return s;
         }
         if self.cx.ty.is_bottom(sty) {
-            return self.error_expr(span);
+            return self.bottom_operand(vec![], s, span);
         }
         if self.cx.dynamic(sty).is_some() {
             return self.intrinsic(hir::Intrinsic::AnyTypeof, vec![s], str_, span);
@@ -72,7 +73,10 @@ impl FnCx<'_, '_> {
         }
         if inner == sty && self.cx.union_def(sty).is_none() {
             let tag = self.str_lit(self.cx.typeof_tag(sty), span);
-            if is_place(&s) && !self.read_through_view(&s) {
+            if is_place(&s)
+                && !self.read_through_view(&s)
+                && !crate::ctor_reads::kept_field_read(self.cx, &s)
+            {
                 return tag;
             }
             let stmt = hir::Stmt {
@@ -167,12 +171,6 @@ impl FnCx<'_, '_> {
             let test = self.type_test(s, &|_: &Ctx, _: TyId| false, &undef, span);
             return self.negated(test.expr, negate, span);
         }
-        if tag == "bigint" {
-            // No value is a `bigint` yet (#1088): always false, as for the types TypeScript
-            // allows here.
-            let test = self.type_test(s, &|_: &Ctx, _: TyId| false, &|_| false, span);
-            return self.negated(test.expr, negate, span);
-        }
         if !TYPEOF_TAGS.contains(&tag) {
             let tags: Vec<String> = TYPEOF_TAGS.iter().map(|t| format!("\"{t}\"")).collect();
             self.cx.error(
@@ -199,7 +197,10 @@ impl FnCx<'_, '_> {
     pub(crate) fn private_in(&mut self, lhs: &ast::Expr, rhs: &ast::Expr, span: Span) -> hir::Expr {
         let class = self.brand_class(lhs, true);
         let s = self.expr(rhs, None, Want::Borrow);
-        let Some(class) = class.filter(|_| !self.cx.ty.is_bottom(s.ty)) else {
+        if self.cx.ty.is_bottom(s.ty) {
+            return self.bottom_operand(vec![], s, span);
+        }
+        let Some(class) = class else {
             return self.error_expr(span);
         };
         if self.cx.ty.opt_payload(s.ty).is_some() {
@@ -350,6 +351,11 @@ impl FnCx<'_, '_> {
                 let plain = self.cx.plain_type(sty);
                 plain == self.cx.ty.never
             };
+        // One with effects, a call that never returns (`boom() instanceof C`), is evaluated,
+        // and the test never made (never_operand.rs).
+        if sty == self.cx.ty.never && self.hir_effects(&s) == Effects::Writes {
+            return self.bottom_operand(vec![], s, span);
+        }
         if never {
             self.cx.assume_empty_in(sty);
             let b = self.cx.ty.bool_;
@@ -393,7 +399,7 @@ impl FnCx<'_, '_> {
     /// always one, anything else never).
     fn promise_test(&mut self, s: hir::Expr, span: Span) -> hir::Expr {
         if self.cx.ty.is_bottom(s.ty) {
-            return self.error_expr(span);
+            return self.bottom_operand(vec![], s, span);
         }
         // An `any`, `unknown` or `object` holds a promise when its table is a promise's (#924).
         if self.cx.dynamic(s.ty).is_some() {
@@ -469,7 +475,10 @@ impl FnCx<'_, '_> {
         if path.len() == 1 && self.env.params.contains(&path[0].name) {
             return None;
         }
-        match self.cx.lookup_path_at(self.module, path, ty.span)? {
+        // `x instanceof globalThis.C`: the global class `C` (#4369).
+        let item = (self.cx.lookup_path_at(self.module, path, ty.span))
+            .or_else(|| self.cx.global_this_type(self.module, path));
+        match item? {
             Item::Def(d)
                 if self
                     .cx

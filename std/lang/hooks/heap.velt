@@ -16,6 +16,7 @@
 
 import { Ptr } from "velt/ffi";
 import { inline, noInline } from "velt/lang/intrinsics";
+import { flushForExit, STDERR_NOW, writeStrCold } from "./stdout";
 
 // Not checked against a header (native/headers/std_check.rs lists no file of mimalloc's): the C
 // library's headers don't declare them, mimalloc.h does, which the runtime's build has.
@@ -28,10 +29,10 @@ declare c("c") function mi_realloc_aligned(
   alignment: usize,
 ): Ptr<u8> | null;
 declare c("c") function mi_free(p: Ptr<u8> | null): void;
+declare c("c") function mi_zalloc(size: usize): Ptr<u8> | null;
+declare c("c") function mi_zalloc_aligned(size: usize, alignment: usize): Ptr<u8> | null;
 
 declare function velt_rt_exit(code: i32): never;
-declare function velt_rt_flush(): void;
-declare function velt_rt_write_str(stream: u32, s: string);
 
 /** The alignment of every `mi_malloc` block. */
 const MIN_ALIGN: u64 = 8;
@@ -41,6 +42,14 @@ const MIN_ALIGN: u64 = 8;
  * `MAX_ARRAY_LEN`): 2^52 - 1.
  */
 const MAX_ARRAY_BYTES: u64 = 4503599627370495;
+
+/**
+ * The most bytes of an allocation LLVM may delete with its null check when nothing uses the
+ * block (velt_codegen_llvm's `Allocator`): 1 MiB, which mimalloc gives unless the process is out
+ * of memory as a whole. A larger size can be refused, and the program must stop then, whether
+ * or not the block is used, so it is allocated out of line (`allocLarge`).
+ */
+const REMOVABLE_BYTES: u64 = 1048576;
 
 /** Address `a` as a C pointer argument; 0 passes `NULL`. */
 @inline("always")
@@ -67,6 +76,26 @@ export function heapAlloc(size: u64, align: u64): u64 {
   if (size == 0) {
     return align;
   }
+  if (size > REMOVABLE_BYTES) {
+    return allocLarge(size, align);
+  }
+  return allocChecked(size, align);
+}
+
+/**
+ * `heapAlloc` of a size that mimalloc may refuse, out of line: generated code calls it as a
+ * function that isn't an allocator, so LLVM keeps the call and its check even when nothing uses
+ * the block (tests/golden/lang/array_alloc_past_memory.velt). A constant size folds to one of
+ * the two calls.
+ */
+@noInline
+function allocLarge(size: u64, align: u64): u64 {
+  return allocChecked(size, align);
+}
+
+/** mimalloc's block of `size` bytes (not 0) aligned to `align`; stops the program on `NULL`. */
+@inline("always")
+function allocChecked(size: u64, align: u64): u64 {
   let p: u64;
   if (align <= MIN_ALIGN) {
     // SAFETY: a plain allocation; the result is checked.
@@ -74,6 +103,30 @@ export function heapAlloc(size: u64, align: u64): u64 {
   } else {
     // SAFETY: as above; `align` is a power of two.
     p = addr(unsafe { mi_malloc_aligned(size as usize, align as usize) });
+  }
+  if (p == 0) {
+    outOfMemory(size);
+  }
+  return p;
+}
+
+/**
+ * `size` zero bytes aligned to `align` (a power of two): the buffer of an `arrayZeroed` of more
+ * than 1 MiB, which lowering asks for itself in a build with these hooks (smaller ones are an
+ * allocation and a memset). mimalloc's zeroed allocation: memory fresh from the system is already
+ * zero, so the block's pages stay untouched until written. Out of line, so its call and its check
+ * stay whatever the caller does with the block: a request larger than memory stops the program
+ * (tests/golden/lang/buffer_alloc_unused_past_memory.velt).
+ */
+@noInline
+export function heapAllocZeroed(size: u64, align: u64): u64 {
+  let p: u64;
+  if (align <= MIN_ALIGN) {
+    // SAFETY: a plain allocation; the result is checked.
+    p = addr(unsafe { mi_zalloc(size as usize) });
+  } else {
+    // SAFETY: as above; `align` is a power of two.
+    p = addr(unsafe { mi_zalloc_aligned(size as usize, align as usize) });
   }
   if (p == 0) {
     outOfMemory(size);
@@ -134,17 +187,17 @@ export function heapFree(p: u64, size: u64, align: u64): void {
  */
 @noInline
 export function outOfMemory(size: u64): never {
-  velt_rt_flush();
-  velt_rt_write_str(2, "panic: memory allocation of " + decimal(size) + " bytes failed\n");
+  flushForExit();
+  writeStrCold(STDERR_NOW, "panic: memory allocation of " + decimal(size) + " bytes failed\n");
   velt_rt_exit(101);
 }
 
 /**
  * `n` in decimal, by hand: a template, or a digit read from an array (its bounds check), would
  * load the number printing hooks into every program that is checked, as this module is
- * (velt_lsp's `demand` tests).
+ * (velt_lsp's `demand` tests). The stdout writer's `VELT_STDOUT_STATS` line uses it too.
  */
-function decimal(n: u64): string {
+export function decimal(n: u64): string {
   let s = digit(n % 10);
   let rest = n / 10;
   while (rest > 0) {
@@ -187,9 +240,9 @@ function digit(d: u64): string {
  */
 @noInline
 function arrayTooLong(): never {
-  velt_rt_flush();
-  velt_rt_write_str(
-    2,
+  flushForExit();
+  writeStrCold(
+    STDERR_NOW,
     "panic: RangeError: Invalid array length: an array holds at most 2^52 - 1 elements, and its elements at most 2^52 - 1 bytes\n",
   );
   velt_rt_exit(101);

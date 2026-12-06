@@ -4,8 +4,8 @@
 // (sched_host.velt), which run the same steps in calls of the host instead of one loop.
 
 import { inline } from "velt/lang/intrinsics";
+import * as end from "./sched_end";
 import * as fg from "./sched_foreign";
-import * as tb from "./sched_io_table";
 import * as m from "./sched_mem";
 import * as mod from "./sched_module";
 import * as mk from "./sched_make";
@@ -81,8 +81,9 @@ export function soloLive(e: usize): bool {
 export function finishTail(e: usize): void {
   wk.settleWakes();
   mv.settle(e);
-  // Streams dropped unclosed stay open to the end, as the runtime's: their buffers go now.
-  tb.releaseBuffers();
+  // Streams dropped unclosed stay open to the end, as the runtime's: their buffers go now, after
+  // the handed-over rejections still listed are decided (sched_end.velt `ended`).
+  end.ended();
   if (wk.counting()) {
     // The block counters see what module state holds as freed (velt_rt entry.rs `finish` then
     // drops the function properties and statics); otherwise it is kept to the end, as in Node.

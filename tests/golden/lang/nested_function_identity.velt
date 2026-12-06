@@ -1,0 +1,93 @@
+// A nested function declaration is a new function value each time its enclosing function runs,
+// as in JS (#1582), while one run sees one value: returned, stored, in an object, hoisted, a
+// generator, async, in a method, in a generic function and recursive. Each keeps its name
+// (`f.name`). One only called or passed to a call stays one function (nothing can tell).
+function outer() {
+  function inner() {
+    return 1;
+  }
+  return inner;
+}
+function many() {
+  function a() {
+    return 2;
+  }
+  const xs = [a, a];
+  return xs[0] === xs[1];
+}
+function viaCall() {
+  function b() {
+    return 3;
+  }
+  function dbl(x: number): number {
+    return x * 2;
+  }
+  return b() + b() + [1, 2].map(dbl)[1];
+}
+function later() {
+  return c;
+  function c() {
+    return 4;
+  }
+}
+function obj() {
+  function d() {
+    return 5;
+  }
+  return { d };
+}
+function top() {
+  return 6;
+}
+function gen() {
+  function* g(): Generator<number> {
+    yield 7;
+  }
+  return g;
+}
+function asy() {
+  async function a(): Promise<number> {
+    return 8;
+  }
+  return a;
+}
+class K {
+  m() {
+    function h() {
+      return 9;
+    }
+    return h;
+  }
+}
+function gn<T>(x: T) {
+  function id() {
+    return 10;
+  }
+  return id;
+}
+function rec() {
+  function fact(n: number): number {
+    return n <= 1 ? 1 : n * fact(n - 1);
+  }
+  return fact;
+}
+function main() {
+  console.log(outer() === outer(), outer().name, gen().name);
+  function local() {
+    return 11;
+  }
+  const h = local;
+  console.log(local.name, h.name, h === local);
+  const f = outer();
+  console.log(f === f, f());
+  console.log(many(), viaCall());
+  console.log(later() === later(), later()());
+  console.log(obj().d === obj().d, obj().d());
+  console.log(top === top);
+  console.log(gen()().next().value, gen() === gen());
+  const k = new K();
+  console.log(k.m() === k.m(), k.m()());
+  console.log(gn(1) === gn(2), gn("a")());
+  console.log(rec()(5), rec() === rec());
+  asy()().then((v) => console.log(v, asy() === asy()));
+}

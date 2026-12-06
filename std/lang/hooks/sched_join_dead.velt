@@ -1,0 +1,454 @@
+// velt/lang/hooks (internal): a join nothing can wake (sched_all.velt, sched_race.velt; #3126).
+//
+// A task whose root waits on `Promise.all`, a race, `Promise.allSettled` or `Promise.any` over
+// promises nobody can settle is parked for ever, and should be freed as one that awaits such a
+// promise directly is (sched_task_lost.velt). Two references kept it: the join holds a clone of its
+// awaiter's waker (the task's), and a started promise of the task that the join waits on holds
+// the join's record as its awaiter, so it never counted as owner-only.
+//
+// A child is dead with the join when nothing but the join can reach it and nothing can wake it:
+// a started promise of the task the join's awaiter is (sched_node_lost.velt `joinOf`), suspended
+// and not among its task's woken nodes (nor yielding, catching or dropped), holding its owner's and
+// its task's references only (no leaf holds its waker), with the join's record as its awaiter.
+// When every clone of the join's records that may wake the join is such a child's awaiter
+// (`liveClones`: a hub listed as one nothing can wake holds its clones without
+// references, sched_share_listed.velt `held`), nothing can
+// wake the join either: its dead children are listed owner-only, as an adoption poll lists a
+// promise nothing else can wake (sched_node_lost.velt `ownerOnly`), and the join gives up its
+// awaiter's waker (its next poll keeps one again). Nothing runs any differently: only the counts
+// the task's park reads change. A listed child stays as it is: only its finish or its drop (the
+// join's, when its awaiter drops the join) changes it, and both take it off the list.
+//
+// Looked at when a poll of the join ends pending (`quiet`), when a run of a child of its own
+// leaves it suspended with the join's record as its awaiter (`ranKid`: woken, a microtask's, a
+// timer's turn: sched_run.velt, sched_fire.velt; a `resolve` runs only a `new Promise`'s function
+// in place, which finishes there: sched_latch.velt `settleNow`), when a join its awaiter waits
+// in gives up its waker (`check`: joins over joins), and when a hub holding a clone of its
+// records is listed (`heldIn`): each may have taken away the last thing that could wake it. The
+// end of a run of a shared promise lists its hub, as a wait of its holders would (`after`): its
+// holders, a join's children say, may have waited before it had no waker left.
+
+import { fnAddress, inline, noInline } from "velt/lang/intrinsics";
+import * as all from "./sched_all";
+import * as m from "./sched_mem";
+import * as nd from "./sched_node";
+import * as aw from "./sched_node_await";
+import * as lost from "./sched_node_lost";
+import * as sh from "./sched_share";
+import * as ls from "./sched_share_listed";
+import * as wt from "./sched_share_wait";
+import * as dr from "./sched_share_drive";
+import * as t from "./sched_task";
+import * as wp from "./sched_wake_pause";
+import * as tr from "./sched_node_transfer";
+import * as lt from "./sched_task_lost";
+
+/** The clones of join `j`'s records, which may wake it: its references but its own. */
+@inline("always")
+export function liveClones(j: usize): usize {
+  return m.load(j + all.J_REFS) - 1;
+}
+
+/** A join's `J_MAYBE`: a child may be dead (`look`, `awaits` mark it); none is. */
+const MAYBE: usize = 1;
+const NONE_DEAD: usize = 0;
+
+/**
+ * Join `j`'s poll ends pending: is it one nothing can wake (module docs)? Looked at only while a
+ * child may be dead (a child becomes dead as it takes the join's record as its awaiter, in a run
+ * of its own or in a hub's listing, each of which marks the join: `awaits`, `look`), and when its
+ * children could account for every clone of its records that may wake it, one each (a dead child
+ * holds its record as its awaiter): otherwise something else can wake it.
+ */
+@inline("always")
+export function quiet(j: usize): void {
+  // Two clones a child at most: its own, and its entry in a lazy promise's hub it drives (`drives`).
+  if (m.ld(j + all.J_MAYBE) !== NONE_DEAD && liveClones(j) <= 2 * m.ld(j + all.J_LEFT)) {
+    check(j);
+  }
+}
+
+/**
+ * Started node `n`, holding its owner's and its task's references only, takes `cw` as its awaiter
+ * (sched_node_await.velt `awaitNode`): when that is a join's record and `n` a promise of the task
+ * the join's awaiter is (`joinOf`, as a dead child is), in a task `spawned`, the join may be one
+ * nothing can wake (marked: `quiet` looks at its poll's end). The owner read the node unfinished
+ * before its count, and the node may have finished on its task since and let go of it (task 0,
+ * sched_node_done.velt `letGo`, #4414): its finish takes the record and wakes it. Another task,
+ * which the node may let go of, end and free meanwhile (#4420), is only compared, never read: the
+ * awaiter's task is the one polling the join here.
+ */
+@noInline
+export function awaits(n: usize, cw: usize): void {
+  if (m.ld(cw) !== t.main() + t.E_ALL_VT) {
+    return;
+  }
+  const task = m.ld(n + nd.N_TASK);
+  if (task !== 0 && lost.joinOf(cw, task) && spawned(task)) {
+    hide(cw, n);
+    m.st(m.ld(cw + all.C_JOIN) + all.J_MAYBE, MAYBE);
+  }
+}
+
+/** A started node's flags while it may wake by itself, or is gone or given up. */
+const BUSY: u32 =
+  nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.YIELDING | nd.CATCHES | nd.PANICKED | nd.DETACHED;
+/** `kidState`: the child holds no clone of its record. */
+const NONE: u32 = 0;
+/** `kidState`: the child is dead (module docs). */
+const DEAD: u32 = 1;
+/** `kidState`: the child holds a clone of its record and is not dead: it may wake the join. */
+const LIVE: u32 = 2;
+
+/**
+ * The started promise that holds the clone of child `c`'s record (a join's) as its awaiter: the
+ * child's own promise `f`, else the one the record holds (`hide`), else 0.
+ */
+function holderOf(c: usize, f: usize): usize {
+  if (f === 0) {
+    return 0;
+  }
+  if (m.ld(f) === fnAddress(nd.nodePoll)) {
+    const n = nd.nodeOf(f);
+    if (m.load(n + aw.N_AWAITER) === c) {
+      return n;
+    }
+  }
+  const h = m.ld(c + C_HOLD);
+  return h !== 0 && m.load(h + aw.N_AWAITER) === c ? h : 0;
+}
+
+/**
+ * Is child `c`'s promise `f` a holder of a lazy shared promise (sched_share.velt: a copy of an
+ * array of them, as `Promise.allSettled` makes, of widened ones), the first waiting there, so
+ * that its poll drives that promise with `c`'s waker, and its entry in the hub holds a clone of
+ * it as well? That clone is woken only when the promise settles, which only that poll can bring
+ * about: it is dead with the child (1), when the child's other clone is (`kidState`).
+ */
+function drives(c: usize, f: usize): usize {
+  if (m.ld(f) !== fnAddress(sh.holderPoll)) {
+    return 0;
+  }
+  const h = m.ld(f - 8);
+  if (h === 0 || m.ld(h + sh.H_WLEN) === 0) {
+    return 0;
+  }
+  if ((m.load32(m.ld(h + sh.H_NODE) + nd.N_FLAGS) & nd.STARTED) !== 0) {
+    return 0;
+  }
+  const at = wt.entry(h, 0);
+  return m.ld(at) === f && m.ld(at + 8) === c ? 1 : 0;
+}
+
+/** Child `c` (record) of a join, its promise `f`: is it dead (module docs)? */
+function kidState(c: usize, f: usize): u32 {
+  const n = holderOf(c, f);
+  if (n === 0) {
+    return NONE;
+  }
+  return deadTask(c, n) !== 0 ? DEAD : LIVE;
+}
+
+/**
+ * The task of node `n`, child `c`'s holder (`holderOf`), when the child is dead (module docs),
+ * else 0. Read once, after the flags and the count: the join may run on another thread than the
+ * node's task, which may finish the node in between and let go of the task (task 0,
+ * sched_node_done.velt `letGo`, #4414); that finish takes the record and wakes the join.
+ */
+function deadTask(c: usize, n: usize): usize {
+  const fl = m.load32(n + nd.N_FLAGS);
+  if ((fl & (nd.STARTED | BUSY)) !== nd.STARTED || m.load(n + nd.N_REFS) - held(fl) !== 2) {
+    return 0;
+  }
+  const task = m.ld(n + nd.N_TASK);
+  return task !== 0 && lost.joinOf(c, task) ? task : 0;
+}
+
+/** A child's record (sched_all.velt): the started promise it holds (`hide`), or 0. */
+export const C_HOLD: usize = 48;
+
+/**
+ * A node's flag: a join's record holds a reference to it (`hide`), which the counts of its own
+ * references leave out.
+ */
+export const HELD: u32 = 4194304;
+
+/** The reference a join's record holds to a node with flags `fl`: 1 or 0 (`HELD`). */
+@inline("always")
+export function held(fl: u32): usize {
+  return (fl & HELD) !== 0 ? 1 : 0;
+}
+
+/**
+ * Started node `n` takes the clone of child `c`'s record as its awaiter while the child's own
+ * promise is another: a promise of a different type (a `Promise<T>` in an array of
+ * `Promise<T, E>`s), boxed by the compiler in a lazy wrapper the join polls, which awaits `n`
+ * inside it. The join can see `n` only through the record then, which holds a reference to it for
+ * as long as the child is the join's: `n` has no waker, so it never settles and the child is
+ * never polled again; the child leaves the join only given up or dropped with it (`unhold`, before
+ * its drop drops `n` in turn: sched_all.velt and sched_race.velt `giveUpAll`).
+ */
+@noInline
+function hide(c: usize, n: usize): void {
+  const f = m.ld(c + all.C_FUT);
+  if (f === 0 || (m.ld(f) === fnAddress(nd.nodePoll) && nd.nodeOf(f) === n)) {
+    return;
+  }
+  const old = m.ld(c + C_HOLD);
+  if (old === n) {
+    return;
+  }
+  if (old !== 0) {
+    dropHold(c, old);
+  }
+  m.inc(n + nd.N_REFS);
+  nd.setFlags(n, HELD);
+  m.st(c + C_HOLD, n);
+}
+
+/** Child `c` of a join is given up (`giveUpAll`): its promise is the join's no more, nor its hold. */
+@inline("always")
+export function leave(c: usize): void {
+  m.st(c + all.C_FUT, 0);
+  unhold(c);
+}
+
+/** Child `c` of a join is no longer the join's: the reference its record holds goes (`hide`). */
+@inline("always")
+function unhold(c: usize): void {
+  const h = m.ld(c + C_HOLD);
+  if (h !== 0) {
+    dropHold(c, h);
+  }
+}
+
+@noInline
+function dropHold(c: usize, h: usize): void {
+  m.st(c + C_HOLD, 0);
+  m.and32(h + nd.N_FLAGS, ~HELD);
+  nd.release(h);
+}
+
+/**
+ * Can nothing wake join `j` (module docs)? Then its dead children are listed and it keeps no
+ * waker of its awaiter.
+ */
+@noInline
+export function check(j: usize): void {
+  const n = m.ld(j + all.J_N);
+  const from = m.ld(j + all.J_LOOK);
+  let dying: usize = 0;
+  // From the child that could wake the join last time, round: the first that can still wake it
+  // ends the look, so a join polled for each of many children that finish in turn looks at few.
+  for (let s: usize = 0; s < n; s++) {
+    const i = from + s < n ? from + s : from + s - n;
+    const c = all.kid(j, i);
+    const k = kidState(c, m.ld(c + all.C_FUT));
+    if (k === LIVE) {
+      m.st(j + all.J_LOOK, i);
+      return;
+    }
+    if (k === DEAD) {
+      dying += 1 + drives(c, m.ld(c + all.C_FUT));
+    }
+  }
+  if (dying === 0) {
+    m.st(j + all.J_MAYBE, NONE_DEAD);
+  }
+  if (liveClones(j) !== dying) {
+    return;
+  }
+  for (let i: usize = 0; i < n && dying !== 0; i++) {
+    const c = all.kid(j, i);
+    const n = holderOf(c, m.ld(c + all.C_FUT));
+    const task = n !== 0 ? deadTask(c, n) : 0;
+    if (task !== 0) {
+      list(n, task);
+    }
+  }
+  const a = m.swap(j + all.J_WAKER, 0);
+  // The awaiter may be a promise of the task that this waker was the last one of, itself waiting
+  // in a join (an outer `Promise.all` over functions that each await one) or shared (the inputs of
+  // `Promise.allSettled` are): that one is looked at next, as at the end of a run of it (`after`).
+  // Still referenced by its owner and its task, it outlives the drop.
+  const outer = a !== 0 && m.ld(a) === t.main() + t.E_NODE_VT && m.load(a + nd.N_REFS) >= 3;
+  all.dropAwaiter(j, a);
+  if (outer) {
+    after(a);
+  }
+}
+
+/** Dead child `n` counts as owner-only on its task `task` (`deadTask`), once. */
+function list(n: usize, task: usize): void {
+  if ((m.load32(n + nd.N_FLAGS) & lt.LISTED) !== 0 || t.has(task, t.ROOT)) {
+    return;
+  }
+  nd.setFlags(n, lt.LISTED);
+  lt.list(task, n);
+}
+
+/**
+ * Is task `k` one its park may find parked for ever: not `main`'s root task (sched_task_lost.velt)?
+ * Only such a task's joins are looked at, as it is the park that counts what they list.
+ */
+@inline("always")
+export function spawned(k: usize): bool {
+  return !t.has(k, t.ROOT);
+}
+
+/**
+ * Has started node `n`, whose run its caller holds a reference for, its owner's, its task's and
+ * that reference only (no waker of it is left), or one more that may be its entry in a lazy
+ * promise's hub it drives (sched_share_drive.velt)? Then `release` gives that reference back.
+ */
+@inline("always")
+export function lone(n: usize): bool {
+  const refs = m.load(n + nd.N_REFS);
+  return refs === 3 || (refs === 4 && (m.load32(n + nd.N_FLAGS) & dr.DRIVES) !== 0);
+}
+
+/**
+ * The first run of started node `n` (flag `DRIVES`) left it with its owner's, its task's and one
+ * more reference (sched_node_lost.velt `started`): as `release` looks at the end of a later run.
+ */
+@noInline
+export function startedDriving(n: usize): void {
+  if ((m.load32(n + nd.N_FLAGS) & (nd.STARTED | BUSY)) === nd.STARTED && dr.idle(n)) {
+    after(n);
+  }
+}
+
+/**
+ * Gives back the reference to started node `n` (`lone`) of a task `spawned` that its caller held
+ * for a run of it, then looks at what the run may have left nothing to wake (`ranKid`, `after`).
+ */
+@noInline
+export function release(n: usize): void {
+  if (
+    m.load(n + nd.N_REFS) === 4 && (m.load32(n + nd.N_FLAGS) & (nd.STARTED | BUSY)) === nd.STARTED
+  ) {
+    dr.idle(n);
+  }
+  const kid = ranKid(n);
+  const task = m.ld(n + nd.N_TASK);
+  if (kid === AWAY) {
+    // Held open in tests (sched_wake_pause.velt `VELT_SCHED_RELEASE_PAUSE`).
+    wp.beforeRelease(n + aw.N_AWAITER);
+  }
+  nd.release(n);
+  if (kid === AWAY) {
+    // Decided while the run's reference was held (`ranKid`): `awayIdle` reads only the waker its
+    // swap made its own (#4108).
+    lost.awayIdle(task, n);
+  } else if (kid !== 0) {
+    after(n);
+  }
+}
+
+/** `ranKid`'s verdicts: nothing to look at, `after`'s look, or `awayIdle`'s. */
+const AFTER: u32 = 1;
+const AWAY: u32 = 2;
+
+/**
+ * A run of started node `n` by its task, with the one reference its caller holds for it (module
+ * docs), is over: is it suspended with its owner's, its task's and that reference only, and is its
+ * awaiter a join's record or none at all, or is it shared here (a holder of it may be a join's
+ * child waiting in its hub)? Then it is looked at once that reference is given back (`after`).
+ * Asked only in a task `spawned`: one load and compare on the way out of every such run.
+ */
+@inline("always")
+function ranKid(n: usize): u32 {
+  if (m.load(n + nd.N_REFS) !== 3) {
+    return 0;
+  }
+  const fl = m.load32(n + nd.N_FLAGS);
+  if ((fl & (nd.STARTED | BUSY)) !== nd.STARTED) {
+    return 0;
+  }
+  if ((fl & (tr.HANDED_OVER | sh.HUB_HERE | nd.DETACHED)) === tr.HANDED_OVER) {
+    // Its owner is on another task, which may store or take its waker in the word at any time
+    // (sched_node_await.velt `awaitNode`): only `awayIdle`'s swap reads it, after the run's
+    // reference goes, whatever the word holds now (#4108).
+    return AWAY;
+  }
+  const w = m.load(n + aw.N_AWAITER);
+  if (w === 0 || (fl & sh.HUB_HERE) !== 0) {
+    return AFTER;
+  }
+  const vt = m.ld(w) - t.main();
+  return vt === t.E_ALL_VT || vt === t.E_NODE_VT ? AFTER : 0;
+}
+
+/**
+ * Started node `n` lost a waker: its run is over (`after`), or it was listed waiting in a hub
+ * (sched_share_listed.velt `waiting`). When its awaiter is a join's record, that join may be one
+ * nothing can wake now.
+ */
+export function waited(n: usize): void {
+  const w = m.load(n + aw.N_AWAITER);
+  if (w !== 0 && m.ld(w) === t.main() + t.E_ALL_VT) {
+    hide(w, n);
+    look(m.ld(w + all.C_JOIN));
+  }
+}
+
+/**
+ * `ranKid` gave node `n`, whose run's reference is given back now: the join its record awaits, or
+ * the hub it is shared in, which its holders' waits list only while it has no waker (a holder
+ * that waited while it slept does not wait again: sched_share_listed.velt `relist`).
+ */
+@noInline
+function after(n: usize): void {
+  const fl = m.load32(n + nd.N_FLAGS);
+  if ((fl & (tr.HANDED_OVER | sh.HUB_HERE | nd.DETACHED)) === tr.HANDED_OVER) {
+    // Handed over, and a promise below gave its waker back (`chained`, its count down first as
+    // `release`'s): its word is only swapped, as at the end of a run of its own (#4108).
+    lost.awayIdle(m.ld(n + nd.N_TASK), n);
+    return;
+  }
+  if ((fl & sh.HUB_HERE) !== 0) {
+    // sched_share_listed.velt `relist`, written out: a join's look may come back here.
+    if ((fl & lt.LISTED) === 0 && m.load(n + nd.N_REFS) === 2) {
+      ls.relistSlow(n);
+    }
+    return;
+  }
+  if ((fl & nd.DETACHED) !== 0) {
+    // Its owner dropped it, and a promise below gave its waker back (`chained`): nothing but its
+    // task's reference may be left (sched_node_lost.velt `dropped`).
+    lost.dropped(m.ld(n + nd.N_TASK), n);
+    return;
+  }
+  const w = m.load(n + aw.N_AWAITER);
+  if (w === 0) {
+    // Nobody awaits it: only its owner's poll can run it (sched_node_lost.velt `lone`, #4068).
+    lost.lone(m.ld(n + nd.N_TASK), n);
+    return;
+  }
+  if (m.ld(w) === t.main() + t.E_NODE_VT) {
+    // A promise of the task awaits it, one adoption up a chain of them (sched_node.velt
+    // `pollNode`): it gives that one's waker back, which may have been its last (#4068).
+    const o = lost.chained(m.ld(n + nd.N_TASK), n);
+    if (o !== 0) {
+      after(o);
+    }
+    return;
+  }
+  waited(n);
+}
+
+/** Clone `w` of a join's record is held without a reference in a hub (sched_share_listed.velt). */
+export function heldIn(w: usize): void {
+  look(m.ld(w + all.C_JOIN));
+}
+
+/**
+ * A child of join `j` may be dead now (marked: `quiet`): looked at when it waits with no clone to
+ * spare.
+ */
+function look(j: usize): void {
+  m.st(j + all.J_MAYBE, MAYBE);
+  if (m.ld(j + all.J_STATE) === all.RUNNING && liveClones(j) <= m.ld(j + all.J_LEFT)) {
+    check(j);
+  }
+}

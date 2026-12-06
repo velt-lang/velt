@@ -6,12 +6,16 @@
 // As in Node, `undefined`, a function and a symbol are left out as an object member and written
 // as `null` as an array element; `JSON.stringify` of one itself is a `TypeError` (Velt's
 // returns a string). An object, an array, a tuple or a `shared` cell seen again while it is
-// being written is Node's `TypeError: Converting circular structure to JSON`.
+// being written is Node's `TypeError: Converting circular structure to JSON`, one nested deeper
+// than the stack has room for its `RangeError: Maximum call stack size exceeded`, and a bigint
+// its `TypeError: Do not know how to serialize a BigInt`, which stops the program.
 
 import { StringBuilder } from "velt/text/string_builder";
 import { appendJsonNumber, appendJsonString, appendJsonUint } from "velt/encoding/json/append";
+import { jsonWriteDepth, jsonWritersEnd } from "velt/encoding/json/deep";
 import { JsonValue } from "velt/prelude/json/json_value";
-import { anyIsPromise } from "velt/lang/intrinsics";
+import { anyIsPromise, stdUsed } from "velt/lang/intrinsics";
+import { jsonKeyLeftOut, jsonKeyListPause, jsonKeyListResume } from "velt/encoding/json/key_list";
 import {
   beginVisit,
   callToJSON,
@@ -43,7 +47,14 @@ export function unsupported(): never {
 }
 
 function circular(): never {
+  jsonWritersEnd();
   panic("TypeError: Converting circular structure to JSON");
+}
+
+/** A bigint has no JSON form (#1088): Node's `TypeError`, a stop as `circular()`'s is. */
+function bigintValue(): never {
+  jsonWritersEnd();
+  panic("TypeError: Do not know how to serialize a BigInt");
 }
 
 /**
@@ -54,6 +65,9 @@ export function writeJsonAny(w: StringBuilder, v: any, key: string): void {
   if (!jsonPresent(v)) {
     w.append("null");
     return;
+  }
+  if (stdUsed("anyBigint") && typeof v === "bigint") {
+    bigintValue();
   }
   const t = typeOf(v);
   const kind = t.kind;
@@ -66,7 +80,7 @@ export function writeJsonAny(w: StringBuilder, v: any, key: string): void {
   } else if (kind == "string") {
     appendJsonString(w, v as string);
   } else if (kind == "proxy") {
-    writeJsonAny(w, callToJSON(v, key), key);
+    writeJsonAny(w, hookResult(v, key), key);
   } else if (holdsJsonValue(v)) {
     // Its text, through its `toJSON()` hook: a `JsonValue` here (narrowed by `instanceof`)
     // would check all of its methods in every program that writes an `any`, where one holds
@@ -106,8 +120,9 @@ export function holdsJsonValue(v: any): bool {
   return v instanceof JsonValue;
 }
 
-/** Starts writing `v`, which is a cycle when it is being written already. */
+/** Starts writing `v`, which is a cycle when it is being written already (or too deep to write). */
 export function enter(v: any): void {
+  jsonWriteDepth();
   if (!beginVisit(identity(v))) {
     circular();
   }
@@ -126,7 +141,32 @@ function writeNumber(w: StringBuilder, v: any, repr: string): void {
 
 /** What a class instance's `toJSON(key)` returns, written ([`writeJsonResult`]). */
 function writeHooked(w: StringBuilder, v: any, key: string): void {
-  writeJsonResult(w, callToJSON(v, key), key);
+  writeJsonResult(w, hookResult(v, key), key);
+}
+
+/**
+ * What `callToJSON(v, key)` returns: a `toJSON` or a proxy's traps, the program's code, which
+ * runs without a `JSON.stringify` key list (velt/encoding/json/key_list).
+ */
+function hookResult(v: any, key: string): any {
+  if (stdUsed("jsonKeyList")) {
+    const list = jsonKeyListPause();
+    const r = callToJSON(v, key);
+    jsonKeyListResume(list);
+    return r;
+  }
+  return callToJSON(v, key);
+}
+
+/** `entryValue(v, i)`, which runs a getter: as `hookResult` runs a `toJSON`. */
+function memberValue(v: any, i: i64): any {
+  if (stdUsed("jsonKeyList")) {
+    const list = jsonKeyListPause();
+    const x = entryValue(v, i);
+    jsonKeyListResume(list);
+    return x;
+  }
+  return entryValue(v, i);
 }
 
 /**
@@ -171,12 +211,6 @@ function writeElements(w: StringBuilder, v: any): void {
 function writeMembers(w: StringBuilder, v: any, order: i64[] | null): void {
   const n = entryCount(v);
   if (n < 0) {
-    // std's `WeakMap` and `WeakSet` keep their entries out of sight: `{}`, as in Node.
-    const name = typeOf(v).name;
-    if (name == "WeakMap" || name == "WeakSet") {
-      w.append("{}");
-      return;
-    }
     unsupported();
   }
   w.append("{");
@@ -184,7 +218,11 @@ function writeMembers(w: StringBuilder, v: any, order: i64[] | null): void {
   const count = order == null ? n : (order.length as i64);
   for (let k: i64 = 0; k < count; k++) {
     const i = order == null ? k : order[k];
-    const x = entryValue(v, i);
+    // One a `JSON.stringify` key list leaves out is not read (a getter, a `toJSON`).
+    if (stdUsed("jsonKeyList") && jsonKeyLeftOut(entryName(v, i))) {
+      continue;
+    }
+    const x = memberValue(v, i);
     if (!jsonPresent(x)) {
       continue;
     }

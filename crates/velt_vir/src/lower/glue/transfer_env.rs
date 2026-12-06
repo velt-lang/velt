@@ -6,6 +6,7 @@
 use velt_sema::hir::{DefId, LocalId, PassMode, TyId};
 
 use super::transfer::NO_TRANSFER;
+use crate::lower::cells::CellCheck;
 use crate::lower::closure::closure_name;
 use crate::lower::operand::proj;
 use crate::lower::rt::Rt;
@@ -227,10 +228,116 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 lw.many_check(proj(&cp, Proj::Deref(vt)), ty);
             }
         });
+        let callers = callers_captures(lw.cx, def);
+        // In a transfer that keeps what code outside the reads holds (`unless_kept`), an env
+        // whose every capture it would keep stays as it is, also one other values share: a
+        // `read` callback's closure (`add`, capturing the caller's `out`) that a closure it
+        // stores calls (`kept.push(() => add())`). Its clone would copy what it captured, and
+        // the stored closure would change the copy (#3126).
+        let kept_whole = (caps.iter()).all(|&(field, mode, ty)| {
+            mode != PassMode::Owned
+                || !lw.cx.reaches_lock_set(ty)
+                || callers.contains(&field) && lw.callers_own_type(ty)
+        }) && (cells.iter())
+            .all(|&(field, ty)| callers.contains(&field) || !lw.cx.reaches_lock_set(ty));
+        if kept_whole {
+            let keeps = lw.temp(Ty::U8);
+            lw.xfer_keeps(Place::local(keeps));
+            let kept = Rvalue::Binary(
+                BinOp::Ne,
+                Operand::Copy(Place::local(keeps)),
+                cint(0, Ty::U8),
+            );
+            let kept = lw.rvalue_temp(Ty::Bool, kept);
+            let (stays, go) = (lw.new_block(), lw.new_block());
+            lw.branch(kept, stays, go);
+            lw.switch_to(stays);
+            lw.terminate(Terminator::Return(Operand::Copy(Place::local(env))));
+            lw.switch_to(go);
+        }
         let (unique, shared) = (lw.new_block(), lw.new_block());
         let one = lw.count_is_one(Operand::Copy(Place::local(env)));
         lw.branch(one, unique, shared);
         lw.switch_to(shared);
+        // A transfer that keeps (`unless_kept`) stays on this thread, and the reader still
+        // uses a shared env (a closure the callback calls and a closure it stores both hold
+        // `take`): it goes on as itself. What the reader made in it stays the reader's, counted
+        // by read mode's counts (`mine`, which `take` changes: a clone would give the stored
+        // closure a copy, and a move would stop the reader's next change, #3126); the caller's
+        // objects read mode holds uncounted get the caller's reference (`keep_callers`).
+        let cloning = lw.new_block();
+        let keeps = lw.temp(Ty::U8);
+        lw.xfer_keeps(Place::local(keeps));
+        let kept = Rvalue::Binary(
+            BinOp::Ne,
+            Operand::Copy(Place::local(keeps)),
+            cint(0, Ty::U8),
+        );
+        let kept = lw.rvalue_temp(Ty::Bool, kept);
+        let in_use = lw.new_block();
+        lw.branch(kept, in_use, cloning);
+        lw.switch_to(in_use);
+        let base = proj(&Place::local(env), Proj::Deref(Ty::Agg(ea)));
+        // Also a function value the reader made that it captured (`b = () => a()`, with `a`
+        // capturing the caller's `v`): it goes on as itself too, and what its env holds of the
+        // caller's is counted the same way, once (#3126).
+        let uncounted: Vec<(u32, TyId, bool)> = (caps.iter())
+            .filter(|&&(field, mode, ty)| {
+                mode == PassMode::Owned
+                    && lw.cx.reaches_lock_set(ty)
+                    && match callers.contains(&field) {
+                        true => !lw.callers_own_type(ty),
+                        false => lw.fn_value_type(ty),
+                    }
+            })
+            .map(|&(field, _, ty)| (field, ty, callers.contains(&field)))
+            .collect();
+        if !uncounted.is_empty() {
+            // When every one is the caller's and a test of its value finds it the caller's own
+            // (callers_own.rs `callers_value_own`), the env goes on as it is, as on the code outside
+            // the reads, without the record below.
+            let decided =
+                (uncounted.iter()).all(|&(_, ty, callers)| callers && lw.decided_inside(ty));
+            let after = lw.new_block();
+            if decided {
+                for &(field, ty, _) in &uncounted {
+                    let slot = proj(&base, Proj::Field(field));
+                    let own = lw.callers_value_own(&slot, ty);
+                    let next = lw.new_block();
+                    lw.branch(own, next, after);
+                    lw.switch_to(next);
+                }
+                lw.terminate(Terminator::Return(Operand::Copy(Place::local(env))));
+            } else {
+                lw.goto(after);
+            }
+            lw.switch_to(after);
+            // Once per env in these reads: a second closure kept with it (`fs.push(() => take())`
+            // twice) finds the caller's objects counted already (`velt_rt_lk_kept_again`).
+            let again = lw.temp(Ty::U8);
+            let ev = Operand::Copy(Place::local(env));
+            lw.rw_call(Rt::LkKeptAgain, vec![ev], Some(Place::local(again)));
+            let seen = Rvalue::Binary(
+                BinOp::Eq,
+                Operand::Copy(Place::local(again)),
+                cint(1, Ty::U8),
+            );
+            let seen = lw.rvalue_temp(Ty::Bool, seen);
+            let (done, first) = (lw.new_block(), lw.new_block());
+            lw.branch(seen, done, first);
+            lw.switch_to(first);
+            for (field, ty, callers) in uncounted {
+                let slot = proj(&base, Proj::Field(field));
+                match callers {
+                    true => lw.keep_callers_capture(slot, ty),
+                    false => lw.transfer_in_place(slot, ty),
+                }
+            }
+            lw.goto(done);
+            lw.switch_to(done);
+        }
+        lw.terminate(Terminator::Return(Operand::Copy(Place::local(env))));
+        lw.switch_to(cloning);
         if let Some(t) = uncopyable {
             // The function value is still used here (or held elsewhere), so the task would
             // need a copy of its environment.
@@ -255,14 +362,35 @@ impl<'c, 'h> FnLower<'c, 'h> {
         lw.goto(unique);
         lw.switch_to(unique);
         let base = proj(&Place::local(out), Proj::Deref(Ty::Agg(ea)));
-        let callers = callers_captures(lw.cx, def);
         for (field, mode, ty) in caps {
             if mode != PassMode::Owned {
                 continue;
             }
             let slot = proj(&base, Proj::Field(field));
-            match callers.contains(&field) && lw.callers_own_type(ty) {
+            // The caller's object as any object, or one that holds none of the lock set's: a
+            // kept closure shares it with the caller (`unless_kept`). A copy of a counted object
+            // outside the lock set (`out: N[]` beside an `RwLock<{ items: number[] }>`) would
+            // be changed in its place (`fs.push(() => out.push(new N()))` in a closure a `read`
+            // callback's call borrows, #3126).
+            let shares = lw.callers_own_type(ty) || !lw.cx.reaches_lock_set(ty);
+            match callers.contains(&field) && shares {
                 true => lw.unless_kept(|lw| lw.transfer_in_place(slot, ty)),
+                false if callers.contains(&field) => lw.kept_or_not(
+                    |lw| lw.keep_callers_capture(slot.clone(), ty),
+                    |lw| lw.transfer_in_place(slot.clone(), ty),
+                ),
+                // What the reader holds of the caller's otherwise (an element of its array a
+                // `forEach` callback takes, `ss.forEach((s) => fs.push(() => s.get()))`): an
+                // object of a class outside the lock set is counted as any object, so a kept
+                // closure shares it; an interface value or a record holding one is decided as
+                // the caller's capture is (`keep_callers_capture`).
+                false if lw.outside_object(ty) => {
+                    lw.unless_kept(|lw| lw.transfer_in_place(slot, ty))
+                }
+                false if lw.decided_inside(ty) => lw.kept_or_not(
+                    |lw| lw.keep_callers_capture(slot.clone(), ty),
+                    |lw| lw.transfer_in_place(slot.clone(), ty),
+                ),
                 false => lw.transfer_in_place(slot, ty),
             }
         }
@@ -356,6 +484,27 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.switch_to(done);
     }
 
+    /// `kept` in a transfer that keeps (`xferKeeps`), else `other`.
+    fn kept_or_not(&mut self, kept: impl FnOnce(&mut Self), other: impl FnOnce(&mut Self)) {
+        let keeps = self.temp(Ty::U8);
+        self.xfer_keeps(Place::local(keeps));
+        let k = Rvalue::Binary(
+            BinOp::Ne,
+            Operand::Copy(Place::local(keeps)),
+            cint(0, Ty::U8),
+        );
+        let k = self.rvalue_temp(Ty::Bool, k);
+        let (yes, no, done) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(k, yes, no);
+        self.switch_to(yes);
+        kept(self);
+        self.goto(done);
+        self.switch_to(no);
+        other(self);
+        self.goto(done);
+        self.switch_to(done);
+    }
+
     /// The cell pointer at `slot` (holding a `ty`), made this env's own: transferred in place
     /// when nothing else references it, else replaced by a new cell with a copy of the value.
     pub(super) fn own_cell(&mut self, slot: Place, ty: TyId) {
@@ -372,13 +521,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
             let fp = lw.operand_place(fresh.clone(), Ty::Ptr);
             let copy = lw.thread_copy(Operand::Copy(value.clone()), ty);
             lw.store(proj(&fp, Proj::Deref(vt)), copy);
-            lw.cell_check(Rt::CellCopy, vec![fresh.clone(), cell.clone()]);
+            lw.cell_check(CellCheck::Copy, vec![fresh.clone(), cell.clone()]);
             fresh
         });
         self.assign(slot, Rvalue::Use(new));
         self.goto(done);
         self.switch_to(unique);
-        self.cell_check(Rt::CellGive, vec![cell.clone()]);
+        self.cell_check(CellCheck::Give, vec![cell.clone()]);
         let cp = self.operand_place(cell, Ty::Ptr);
         self.transfer_in_place(proj(&cp, Proj::Deref(vt)), ty);
         self.goto(done);
@@ -390,7 +539,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
 /// read: `def` is written in a `read` callback that captured the variable, through each `read`
 /// callback around it, from code outside them (`Cx::closure_parents`). Only such a closure can
 /// be stored into that code's containers by a transfer that keeps what it holds.
-fn callers_captures(cx: &Cx<'_>, def: DefId) -> Vec<u32> {
+pub(in crate::lower) fn callers_captures(cx: &Cx<'_>, def: DefId) -> Vec<u32> {
     let f = cx.fn_def(def);
     let header = cx.env_header(def);
     let mut out = vec![];

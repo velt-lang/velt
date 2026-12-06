@@ -1,0 +1,33 @@
+// Member calls of `any` values in a program whose proxy `apply` trap may throw: there a call
+// `o.m(x)` reads the member and calls it in the calling body, so the trap's error reaches its
+// `catch` (#3999). The loop calls a plain object's function member, an object's method, and,
+// once, the throwing proxy.
+const traced: any = new Proxy((x: number) => x, {
+  apply(t: any, th: any, args: any[]): any {
+    if (args[0] < 0) {
+      throw new Error("negative");
+    }
+    return t(args[0]);
+  },
+});
+
+function main(): void {
+  const o: any = {
+    k: 0,
+    add(x: number) {
+      return x + 1;
+    },
+    f: (x: number) => x * 2,
+    t: traced,
+  };
+  let s = 0;
+  for (let i = 0; i < 200000; i++) {
+    s += o.f(i) + o.add(i);
+  }
+  try {
+    o.t(-1);
+  } catch (e) {
+    s += 1;
+  }
+  console.log(s);
+}

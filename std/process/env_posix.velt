@@ -1,20 +1,27 @@
-// velt/process (internal): the environment's variables on macOS and Linux, through the C library
-// (`#env-sys`' darwin and linux variants, std/process/env_darwin.velt and env_linux.velt, which
-// say where `environ` is). Nothing here throws, and it imports no error type: the executor reads
-// variables (`processEnv`) and loads this module with it. The working directory is `#cwd-sys`'.
+// velt/process (internal): the environment's variables on macOS, Linux and WASI, through the C
+// library (`#env-sys`' darwin, linux and wasi variants, std/process/env_darwin.velt,
+// env_linux.velt and env_wasi.velt, which say where `environ` is). Nothing here throws, and it
+// imports no error type: the executor reads variables (`processEnv`) and loads this module with
+// it. The working directory is `#cwd-sys`'.
 //
 // The C library's `getenv` takes no lock, and `setenv`/`unsetenv` may move the table it reads, so
 // velt/process takes one lock around every use of the environment: a variable read on one thread
-// while another sets one reads the old or the new table, never a freed one. (C code that reads
+// while another sets one reads the old or the new table, never a freed one. The one read without
+// it, of velt's variables when the program first reads its arguments (`getEnvOnce`), never runs
+// during a change: `setEnv` and `removeEnv` keep it out while they change the table
+// (`ARGS_HOLD`), and a change of one of velt's two variables keeps their values for it
+// (`ARGS_PIN`), so the arguments are the ones velt passed. (C code that reads
 // the environment outside velt/process, `localtime_r` reading `TZ` say, isn't covered, as for any
 // C library.)
 
-import { ptrFromAddress } from "velt/lang/intrinsics";
+import { hookCall, ptrFromAddress } from "velt/lang/intrinsics";
+import { ARGS_HOLD, ARGS_PIN, ARGS_RELEASE, ARGV_VAR, SCRIPT_VAR, passedName } from "./env_hidden";
+import { tablePairs } from "./env_table";
+import { ENV_LOCK } from "velt/lang/hooks/process_statics";
 import { Ptr } from "velt/ffi/ptr";
 import { readCString } from "velt/ffi/read";
 import { strBytesOf } from "velt/ffi/str_bytes";
 import {
-  addressLoad,
   arraySetLen,
   arrayWithCapacity,
   strByteAt,
@@ -50,17 +57,44 @@ function cBytes(s: string): u8[] {
   return bytes;
 }
 
-/** The environment's lock: 0 free, 1 held. */
-const LOCK = new Atomic<u32>(0);
-
+/** Takes the environment's lock (`ENV_LOCK`, a process static): 0 free, 1 held. */
 function lock() {
-  while (LOCK.compareExchange(0, 1, "acquire", "relaxed") !== 0) {
+  while (ENV_LOCK.compareExchange(0, 1, "acquire", "relaxed") !== 0) {
     // Another thread is reading or setting a variable, which takes microseconds.
   }
 }
 
 function unlock() {
-  LOCK.store(0, "release");
+  ENV_LOCK.store(0, "release");
+}
+
+/**
+ * Before a change of variable `name`: the program's first read of its arguments, which takes
+ * velt's variables without the lock (`getEnvOnce`), kept out until `afterChange` (by role:
+ * std/lang/hooks/process_argv.velt `argsChange`, `ARGS_HOLD`, perhaps a prebuilt object's,
+ * which can't share this lock). A change of one of velt's two variables keeps their values, read
+ * here, for that read instead (`ARGS_PIN`), which then takes nothing from the environment, so
+ * that the arguments are the ones velt passed; whether the read was kept out is the result.
+ * Neither reads the arguments.
+ */
+function beforeChange(name: string): bool {
+  if (passedName(name, false)) {
+    // Read here, under the lock, so that the hook module reads no variable for a change.
+    const argv = getEnv(ARGV_VAR);
+    const script = getEnv(SCRIPT_VAR);
+    const set: u32 = (argv === undefined ? 0 : 1) | (script === undefined ? 0 : 2);
+    hookCall("process_args_change", ARGS_PIN | set, argv ?? "", script ?? "");
+    return false;
+  }
+  hookCall("process_args_change", ARGS_HOLD, "", "");
+  return true;
+}
+
+/** After the change `beforeChange` kept the read out for (`held`): the read may run. */
+function afterChange(held: bool) {
+  if (held) {
+    hookCall("process_args_change", ARGS_RELEASE, "", "");
+  }
 }
 
 /** Whether `name` can name a variable: not empty, no "=" or NUL. */
@@ -94,6 +128,18 @@ export function getEnv(name: string): string | undefined {
   return value;
 }
 
+/**
+ * The variable whose NUL-terminated name is `name`, or undefined when it isn't set, read without
+ * the lock: only for the program's first read of its arguments (std/process/args_read.velt),
+ * which `setEnv` and `removeEnv` keep out while they change the table (`beforeChange`).
+ */
+export function getEnvOnce(name: readonly u8[]): string | undefined {
+  // SAFETY: a NUL-terminated name; no change of the table runs during the first read (above).
+  const at = unsafe { getenv(name) };
+  // SAFETY: getenv's value is a NUL-terminated string, in place while the lock is held.
+  return at === null ? undefined : unsafe { readCString(at) };
+}
+
 /** Sets the variable `name` to `value` (a name or value C can't hold changes nothing). */
 export function setEnv(name: string, value: string) {
   if (!validName(name) || hasByte(value, 0)) {
@@ -101,12 +147,14 @@ export function setEnv(name: string, value: string) {
   }
   const n = cBytes(name);
   const v = cBytes(value);
+  const held = beforeChange(name);
   lock();
   // SAFETY: NUL-terminated name and value; the lock keeps every other use of the table out.
   unsafe {
     setenv(n, v, 1);
   }
   unlock();
+  afterChange(held);
 }
 
 /** Removes the variable `name`. */
@@ -115,42 +163,25 @@ export function removeEnv(name: string) {
     return;
   }
   const n = cBytes(name);
+  const held = beforeChange(name);
   lock();
   // SAFETY: as `setEnv`.
   unsafe {
     unsetenv(n);
   }
   unlock();
+  afterChange(held);
 }
 
 /**
  * Every variable as `[name, value, name, value, …]`, in the order of the table at `table` (the
  * address of `environ`'s first entry, read under the lock by `environ`), entries without "=" or
- * with an empty name left out.
+ * with an empty name left out. `width`: the bytes of a pointer (8, or 4 on wasm32).
  */
-export function envPairs(environ: () => usize): string[] {
-  const out: string[] = [];
+export function envPairs(environ: () => usize, width: usize): string[] {
   lock();
-  const table = environ();
-  if (table !== 0) {
-    let i: usize = 0;
-    while (true) {
-      // SAFETY: an entry of the NULL-terminated table, which the lock keeps in place.
-      const entry = unsafe { addressLoad<usize>(table + 8 * i) };
-      if (entry === 0) {
-        break;
-      }
-      // SAFETY: each entry is a NUL-terminated "name=value", in place while the lock is held, at
-      // `entry`, which is not 0.
-      const text = unsafe { readCString(ptrFromAddress<u8>(entry)) };
-      const eq = text.indexOf("=");
-      if (eq > 0) {
-        out.push(text.slice(0, eq));
-        out.push(text.slice(eq + 1));
-      }
-      i++;
-    }
-  }
+  // SAFETY: `environ`'s table, NULL-terminated, kept in place by the lock until `unlock`.
+  const out = unsafe { tablePairs(environ(), width) };
   unlock();
   return out;
 }

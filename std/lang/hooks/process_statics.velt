@@ -6,11 +6,19 @@
 // runtime only uses it.
 
 /**
- * The epoch of the runtime's cache of the last position translation per thread (`velt_rt`
- * `str/recent.rs`): bumped when a string buffer the cache may remember is freed or moved, which
- * makes every remembered heap position stale.
+ * The epoch of std's cache of the last position translations per thread
+ * (std/lang/string/positions.velt): the runtime bumps it (`velt_rt` `str/recent.rs`) when it frees
+ * or moves a string buffer the cache may remember, which makes every remembered heap position
+ * stale.
  */
 export const STR_EPOCH = new Atomic<u64>(0);
+
+/**
+ * The performance counter's frequency on Windows (std/lang/hooks/clock_win32.velt), fixed at boot,
+ * once read; 0 until then. A process static so that the Mutex hooks' prebuilt object, whose
+ * `RwLock` waits read the clock, and the program keep one word (`velt_common` `std_hooks.rs`).
+ */
+export const CLOCK_FREQUENCY = new Atomic<u64>(0);
 
 /**
  * `performance.now()`'s origin on the monotonic clock, in nanoseconds; 0 until stamped
@@ -19,3 +27,24 @@ export const STR_EPOCH = new Atomic<u64>(0);
  * "State").
  */
 export const CLOCK_ORIGIN = new Atomic<u64>(0);
+
+/**
+ * The environment's lock (std/process/env_posix.velt): 0 free, 1 held. A process static so that
+ * the executor's object on WebAssembly, whose debug switches read variables (`processEnv`), and
+ * the program take one lock (velt_common `std_hooks/prebuilt.rs`, "State").
+ */
+export const ENV_LOCK = new Atomic<u32>(0);
+
+/**
+ * Which of velt's two variables the program has set or removed itself (std/process/env_hidden.velt
+ * `ownVar`): bit 1 `VELT_SCRIPT`, 2 `VELT_ARGV`. A process static for the reason `ENV_LOCK` is.
+ */
+export const ENV_OWN = new Atomic<u32>(0);
+
+/**
+ * The executor's link to the off-task hub (std/lang/hooks/share_off_link.velt): the address of
+ * its block of `L_*` words, 0 until `velt_main` arms it (share_off.velt `shareOffArm`), then for
+ * the life of the process. A process static so that the executor's object on WebAssembly and the
+ * program, which arms it, read one word (velt_common `std_hooks/prebuilt.rs`, "State").
+ */
+export const SHARE_OFF_LINK = new Atomic<u64>(0);

@@ -1,0 +1,2 @@
+fewer_param_copy_callable_write.velt:8:35: error: a value of type `A` converts to `B` by copying its fields, and this program assigns field `k`, which the other object would not see
+  = note: declare the parameter or variable as `A`

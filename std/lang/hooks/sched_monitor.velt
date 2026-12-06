@@ -40,12 +40,14 @@ import * as m from "./sched_mem";
 import * as lazy from "./sched_monitor_lazy";
 import * as rx from "./sched_relax";
 import * as q from "./sched_queue";
+import * as rb from "./sched_rescue_back";
 import * as sp from "./sched_spread";
 import * as st from "./sched_stats";
 import * as tq from "./sched_take";
 import * as t from "./sched_task";
 import * as workers from "./sched_workers";
-import * as wk from "./sched_wake";
+import * as ta from "./sched_turn_ack";
+import * as tt from "./sched_turn_transit";
 
 /** The monitor's tick (nanoseconds). */
 const TICK: usize = 1000000;
@@ -265,21 +267,25 @@ function startFresh(g: usize): usize {
       m.store32(w + t.E_QLOCK, 0);
       continue;
     }
-    m.inc(g + t.E_MOVING);
+    const moving = ta.rescueStarts(g);
     let k = q.reverse(tq.takeFresh(w, word & WATCHED, helpers));
     m.store32(w + t.E_QLOCK, 0);
+    // Those no sleeping worker takes go back at once, in order (sched_rescue_back.velt).
+    let back: usize = 0;
     while (k !== 0) {
       const next = m.ld(k + t.T_NEXT);
       const h = sp.sleepingHelper(w);
       if (h !== 0) {
-        handOver(h, k);
+        rb.handOver(h, k, moving);
       } else {
-        sendBack(w, k);
+        m.st(k + t.T_NEXT, back);
+        back = k;
       }
       moved++;
       k = next;
     }
-    m.dec(g + t.E_MOVING);
+    rb.sendBackAll(w, back, moving);
+    ta.rescueEnds(g, moving);
   }
   return moved;
 }
@@ -364,8 +370,8 @@ function rescueOf(g: usize, w: usize, now: usize): void {
   st.rescued();
   // In no queue until they reach one again: counted, so the end of the program waits for them.
   dbg.RESCUES.add(1, "relaxed");
-  m.inc(g + t.E_MOVING);
-  let k = q.reverse(m.takeStack(w + t.E_INBOX));
+  const moving = ta.rescueStarts(g);
+  let k = q.reverse(tt.takeAway(w, t.E_INBOX));
   if (q.tryLock(w)) {
     let half = q.reverse(tq.takeHalf(w, true, false));
     m.store32(w + t.E_QLOCK, 0);
@@ -380,17 +386,22 @@ function rescueOf(g: usize, w: usize, now: usize): void {
       m.st(last + t.T_NEXT, half);
     }
   }
+  // Those that may not move go back through the inbox with a wake (the worker may have parked
+  // since), all at once and in order (sched_rescue_back.velt): `back` is newest first.
+  let back: usize = 0;
   while (k !== 0) {
     const next = m.ld(k + t.T_NEXT);
     if (t.movable(k)) {
-      handOver(helper, k);
+      rb.handOver(helper, k, moving);
     } else {
-      // Back through the inbox with a wake: the worker may have parked since.
-      sendBack(w, k);
+      m.st(k + t.T_NEXT, back);
+      back = k;
     }
     k = next;
   }
-  m.dec(g + t.E_MOVING);
+  rb.sendBackAll(w, back, moving);
+  dbg.landingPause();
+  ta.rescueEnds(g, moving);
 }
 
 /**
@@ -441,17 +452,4 @@ export function startSpare(g: usize, now: usize): usize {
   }
   st.spareStarted();
   return w;
-}
-
-/** Makes worker `h` the home of task `k`, queues it in its inbox and wakes it. */
-export function handOver(h: usize, k: usize): void {
-  m.st(k + t.T_HOME, h);
-  m.pushStack(h + t.E_INBOX, k, t.T_NEXT);
-  wk.unpark(h);
-}
-
-/** Returns task `k`, taken from worker `w`, to its inbox and wakes it. */
-export function sendBack(w: usize, k: usize): void {
-  m.pushStack(w + t.E_INBOX, k, t.T_NEXT);
-  wk.unpark(w);
 }

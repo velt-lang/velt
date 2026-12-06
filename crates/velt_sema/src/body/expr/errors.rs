@@ -38,25 +38,48 @@ impl FnCx<'_, '_> {
         self.f.tries.push(vec![]);
         let catches = u32::from(catch.is_some());
         self.f.catch_depth += catches;
-        let any_calls = self.f.any_calls;
+        let (any_calls, faults) = (self.f.any_calls, self.f.frozen_faults);
         let (outer, before) = (self.f.locals.len(), self.narrow_state());
+        if catch.is_some() {
+            self.open_try_kept(outer, before.clone());
+        }
         let b = self.block(body);
+        if catch.is_some() {
+            self.close_try_kept();
+        }
         // A member read may meet a view of a nothing (`null!` in a `Foo` slot), whose
         // `TypeError` lowering throws to this `catch` as it does for a call through `any`.
-        let calls_any = self.f.any_calls != any_calls || super::catch_any::reads_member(body);
-        let calls_any = match calls_any {
+        let called_any = self.f.any_calls != any_calls;
+        let calls_any = called_any || super::catch_any::reads_member(body);
+        // A write of a frozen value raises its `TypeError` the same way (`emit_fault`); the
+        // writes it guards (a member's or an element's) don't make the `try` any less plain.
+        let faulted = self.f.frozen_faults != faults;
+        let fault_defs = (faulted && !called_any).then(|| self.frozen_fault_defs());
+        let plain = |cx: &mut Self| {
+            let closures = super::catch_any::plain_try(
+                &b,
+                outer,
+                cx.cx.ty.never,
+                fault_defs.as_deref(),
+                &|l| cx.late_local(l),
+            );
+            closures.is_some_and(|ds| ds.into_iter().all(|d| cx.keeps_outer(d)))
+        };
+        let calls_any = match calls_any || faulted {
             false => super::catch_any::AnyTry::No,
-            true if before == self.narrow_state()
-                && super::catch_any::plain_try(&b, outer, self.cx.ty.never) =>
-            {
+            true if super::catch_kept::only_lost(&before, &self.narrow_state()) && plain(self) => {
                 super::catch_any::AnyTry::Plain
             }
             true => super::catch_any::AnyTry::Changes,
         };
         self.f.catch_depth -= catches;
         let srcs = self.f.tries.pop().expect("ICE: try stack");
-        let calls_any = (calls_any, crate::flow::block_diverges(&b, &self.cx.ty));
-        let c = match catch {
+        // A `try` of a `using` declaration's desugaring (`body/using.rs`) whose body throws
+        // nothing has no handler: its dead `throw new SuppressedError(…)` would count as one of
+        // the function's errors.
+        let dead =
+            catch.is_some() && self.f.using_tries.contains(&span) && self.catches_nothing(&srcs);
+        let c = match catch.filter(|_| !dead) {
             Some((pat, blk)) => Some(self.catch_clause(srcs, pat.as_ref(), blk, calls_any, span)),
             None => {
                 srcs.into_iter().for_each(|s| self.throw_src(s));
@@ -79,7 +102,7 @@ impl FnCx<'_, '_> {
         srcs: Vec<ThrowSrc>,
         pat: Option<&ast::Pattern>,
         blk: &ast::Block,
-        calls_any: (super::catch_any::AnyTry, bool),
+        calls_any: super::catch_any::AnyTry,
         span: Span,
     ) -> (Option<LocalId>, hir::Block) {
         let ety = self.catch_type(srcs.clone(), span);
@@ -143,8 +166,15 @@ impl FnCx<'_, '_> {
         srcs.into_iter().for_each(|s| self.throw_src(s));
     }
 
+    /// Do `srcs` throw nothing, as known now?
+    fn catches_nothing(&mut self, srcs: &[ThrowSrc]) -> bool {
+        let t = crate::throws::srcs_now(self.cx, srcs);
+        let t = self.cx.assume_vars_known(t);
+        t.is_none_or(|t| t == self.cx.ty.never)
+    }
+
     /// The union of what `srcs` throw (`never` when nothing), re-checked after inference.
-    fn catch_type(&mut self, srcs: Vec<ThrowSrc>, span: Span) -> TyId {
+    pub(super) fn catch_type(&mut self, srcs: Vec<ThrowSrc>, span: Span) -> TyId {
         let t = crate::body::returns::srcs_now(self.cx, &srcs);
         // The error-set variables in it have the sets known now (`throws::var_known`).
         let t = self.cx.assume_vars_known(t);

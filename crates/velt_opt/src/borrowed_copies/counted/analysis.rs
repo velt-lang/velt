@@ -5,7 +5,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_vir::vir::{BinOp, BlockId, Local, Operand, Place, Proj, Rvalue, Stmt, Terminator, Ty};
 
 use super::{count_word, is_int, local_of, Cx, Family, Point, Release};
-use crate::visit::{rvalue_operands, stmt_operands, successors, term_operands};
+use crate::visit::{rvalue_operands, stmt_operands, term_operands};
 
 /// How the code at one point treats the family.
 #[derive(Default)]
@@ -20,17 +20,14 @@ impl Cx<'_> {
     /// The family whose increment is the store at `inc` through `r`'s count pointer.
     pub(super) fn family(&self, r: Local, inc: Point) -> Option<Family> {
         let mut members: FxHashSet<Local> = [r].into_iter().collect();
-        loop {
-            let before = members.len();
-            for s in self.func.blocks.iter().flat_map(|b| &b.stmts) {
-                if let Stmt::Assign(d, Rvalue::Use(op)) = s {
-                    if d.proj.is_empty() && local_of(op).is_some_and(|m| members.contains(&m)) {
-                        members.insert(d.local);
-                    }
+        let mut work = vec![r];
+        while let Some(m) = work.pop() {
+            let copied =
+                move |rv: &Rvalue| matches!(rv, Rvalue::Use(op) if local_of(op) == Some(m));
+            for d in self.index.assigned(self.func, m, copied) {
+                if members.insert(d) {
+                    work.push(d);
                 }
-            }
-            if members.len() == before {
-                break;
             }
         }
         let params = self.func.params.len();
@@ -44,8 +41,9 @@ impl Cx<'_> {
                 return None;
             }
         }
-        let counts: FxHashSet<Local> = (self.defs.keys())
-            .copied()
+        let offset = |rv: &Rvalue| matches!(rv, Rvalue::Binary(BinOp::PtrAdd, ..));
+        let counts: FxHashSet<Local> = (members.iter())
+            .flat_map(|&m| self.index.assigned(self.func, m, offset))
             .filter(|&q| self.count_base(q).is_some_and(|b| members.contains(&b)))
             .collect();
         let mut fam = Family {
@@ -65,12 +63,33 @@ impl Cx<'_> {
         if let Some(Rvalue::Use(op)) = self.rvalue_at(inc) {
             fam.count_stmts.insert(*self.defs.get(&local_of(op)?)?);
         }
-        for b in 0..self.func.blocks.len() {
+        for b in self.maybe_releases(&fam) {
             if let Some(r) = self.release(&mut fam, b) {
                 fam.releases.push(r);
             }
         }
         Some(fam)
+    }
+
+    /// The blocks that may be a release of `fam`, in order: those calling something with the
+    /// address of a member, and those branching on a comparison of a count word of a member.
+    fn maybe_releases(&self, fam: &Family) -> Vec<usize> {
+        let (index, func) = (self.index, self.func);
+        let mut blocks: Vec<usize> = (fam.glue_addrs.iter())
+            .flat_map(|&a| index.terms(func, a).map(|(b, _)| b))
+            .collect();
+        // `n = *q; t = eq n, 1; branch t`, or `t = eq *q, 1; branch t`.
+        let compares = |rv: &Rvalue| matches!(rv, Rvalue::Binary(BinOp::Eq, ..));
+        let branches = |t: Local| index.terms(func, t).map(|(b, _)| b);
+        for &q in &fam.counts {
+            blocks.extend(index.assigned(func, q, compares).flat_map(branches));
+            for n in index.assigned(func, q, |rv| matches!(rv, Rvalue::Use(_))) {
+                blocks.extend(index.assigned(func, n, compares).flat_map(branches));
+            }
+        }
+        blocks.sort_unstable();
+        blocks.dedup();
+        blocks
     }
 
     /// Whether `s` writes a member with the root's own load.
@@ -98,30 +117,36 @@ impl Cx<'_> {
     /// glue as its one argument (`None` when some address goes elsewhere).
     fn glue_addrs(&self, members: &FxHashSet<Local>) -> Option<FxHashSet<Local>> {
         let mut addrs = FxHashSet::default();
-        for s in self.func.blocks.iter().flat_map(|b| &b.stmts) {
-            let Stmt::Assign(d, Rvalue::AddrOf(p)) = s else {
-                continue;
-            };
-            if !members.contains(&p.local) || !p.proj.is_empty() {
+        for (d, p) in self.addresses(members) {
+            if !p.proj.is_empty() {
                 continue;
             }
             let reg = self.usage.is_register(d.local) && self.usage.get(d.local).defs == 1;
-            if !p.proj.is_empty() || !d.proj.is_empty() || !reg {
+            if !d.proj.is_empty() || !reg {
                 return None;
             }
             addrs.insert(d.local);
         }
-        let mut glue_reads: FxHashMap<Local, u32> = FxHashMap::default();
-        for b in &self.func.blocks {
-            if let Some(a) = self.glue_arg(&b.term).filter(|a| addrs.contains(a)) {
-                *glue_reads.entry(a).or_default() += 1;
-            }
-        }
-        let only_glue = addrs
-            .iter()
-            .all(|a| glue_reads.get(a).copied().unwrap_or(0) == self.usage.get(*a).reads);
-
+        let glue_reads = |a: Local| {
+            (self.index.terms(self.func, a))
+                .filter(|(_, t)| self.glue_arg(t) == Some(a))
+                .count()
+        };
+        let only_glue = (addrs.iter()).all(|&a| glue_reads(a) == self.usage.get(a).reads as usize);
         only_glue.then_some(addrs)
+    }
+
+    /// The addresses taken of `members` or of something behind them: `d = &p` for each.
+    fn addresses<'a>(
+        &'a self,
+        members: &'a FxHashSet<Local>,
+    ) -> impl Iterator<Item = (&'a Place, &'a Place)> + 'a {
+        (members.iter()).flat_map(move |&m| {
+            (self.index.stmts(self.func, m)).filter_map(move |(_, s)| match s {
+                Stmt::Assign(d, Rvalue::AddrOf(p)) if p.local == m => Some((d, p)),
+                _ => None,
+            })
+        })
     }
 
     /// The registers written once with the address of a part of a member's object
@@ -129,11 +154,8 @@ impl Cx<'_> {
     /// address goes into another kind of local).
     fn derived(&self, members: &FxHashSet<Local>) -> Option<FxHashSet<Local>> {
         let mut out = FxHashSet::default();
-        for s in self.func.blocks.iter().flat_map(|b| &b.stmts) {
-            let Stmt::Assign(d, Rvalue::AddrOf(p)) = s else {
-                continue;
-            };
-            if !members.contains(&p.local) || !matches!(p.proj.first(), Some(Proj::Deref(_))) {
+        for (d, p) in self.addresses(members) {
+            if !matches!(p.proj.first(), Some(Proj::Deref(_))) {
                 continue;
             }
             let reg = self.usage.is_register(d.local) && self.usage.get(d.local).defs == 1;
@@ -248,49 +270,56 @@ impl Cx<'_> {
         let mut w = Walk::default();
         let held = self.held(fam);
         let reads = |op: &Operand| matches!(op, Operand::Copy(p) if held.contains(&p.local));
-        for (b, block) in self.func.blocks.iter().enumerate() {
+        // Whatever names none of the family's locals does nothing to it.
+        let locals = (fam.members.iter())
+            .chain(&fam.counts)
+            .chain(&fam.derived)
+            .chain(&held);
+        for (b, si) in locals.flat_map(|&l| self.index.mentions(l)) {
             if !reach[b] {
                 continue;
             }
-            for (si, s) in block.stmts.iter().enumerate() {
-                self.stmt(fam, &mut w, (b, si), s);
-                let mut used = false;
-                stmt_operands(s, &mut |op| used |= reads(op));
-                if used {
-                    w.uses.insert((b, si));
+            let block = &self.func.blocks[b];
+            let mut used = false;
+            match block.stmts.get(si) {
+                Some(s) => {
+                    self.stmt(fam, &mut w, (b, si), s);
+                    stmt_operands(s, &mut |op| used |= reads(op));
                 }
+                None if fam.release_at(b).is_none() => {
+                    self.term(fam, &mut w, (b, si), &block.term);
+                    term_operands(&block.term, &mut |op| used |= reads(op));
+                }
+                None => {}
             }
-            if fam.release_at(b).is_none() {
-                self.term(fam, &mut w, (b, block.stmts.len()), &block.term);
-                let mut used = false;
-                term_operands(&block.term, &mut |op| used |= reads(op));
-                if used {
-                    w.uses.insert((b, block.stmts.len()));
-                }
+            if w.bail {
+                return None;
+            }
+            if used {
+                w.uses.insert((b, si));
             }
         }
-        (!w.bail).then_some(w.uses)
+        Some(w.uses)
     }
 
     /// The locals holding what the object holds, read out of it with no reference of their own
     /// (a loop's `const [o, n] of pairs`): the object keeps that alive, so using one uses the
     /// object. A value with an increment of its own needs nothing from it, borrowed or not.
     fn held(&self, fam: &Family) -> FxHashSet<Local> {
-        let stmts = || self.func.blocks.iter().flat_map(|b| &b.stmts);
-        let counted: FxHashSet<Local> = stmts().filter_map(|s| self.increment_root(s)).collect();
         let mut held: FxHashSet<Local> = FxHashSet::default();
         let through = |held: &FxHashSet<Local>, p: &Place| {
             held.contains(&p.local)
                 || matches!(p.proj.first(), Some(Proj::Deref(_)))
                     && (fam.members.contains(&p.local) || fam.derived.contains(&p.local))
         };
-        loop {
-            let before = held.len();
-            for s in stmts() {
+        let mut work: Vec<Local> = fam.members.iter().chain(&fam.derived).copied().collect();
+        while let Some(l) = work.pop() {
+            for (_, s) in self.index.stmts(self.func, l) {
                 let Stmt::Assign(d, rv) = s else { continue };
-                if fam.members.contains(&d.local)
+                if held.contains(&d.local)
+                    || fam.members.contains(&d.local)
                     || fam.counts.contains(&d.local)
-                    || counted.contains(&d.local)
+                    || self.counted.contains(&d.local)
                 {
                     continue;
                 }
@@ -307,12 +336,11 @@ impl Cx<'_> {
                 };
                 if found {
                     held.insert(d.local);
+                    work.push(d.local);
                 }
             }
-            if held.len() == before {
-                return held;
-            }
         }
+        held
     }
 
     /// The blocks reachable once each release of `cut` goes straight to its decrement.
@@ -321,20 +349,26 @@ impl Cx<'_> {
         let mut work = vec![0usize];
         while let Some(b) = work.pop() {
             if !std::mem::replace(&mut seen[b], true) {
-                work.extend(self.next_blocks(cut, b));
+                match cut.get(&b) {
+                    Some(dec) => work.push(dec.0 as usize),
+                    None => work.extend(self.index.successors(b)),
+                }
             }
         }
         seen
     }
 
-    /// The successors of block `b` once the releases of `cut` go straight to their decrements.
-    fn next_blocks(&self, cut: &Cut, b: usize) -> Vec<usize> {
-        match cut.get(&b) {
-            Some(dec) => vec![dec.0 as usize],
-            None => (successors(&self.func.blocks[b].term).iter())
-                .map(|s| s.0 as usize)
-                .collect(),
+    /// The predecessors of each block among the blocks `reach`, once the releases of `cut` go
+    /// straight to their decrements.
+    pub(super) fn preds(&self, cut: &Cut, reach: &[bool]) -> Vec<Vec<usize>> {
+        let mut preds = vec![vec![]; reach.len()];
+        for b in (0..reach.len()).filter(|&b| reach[b]) {
+            match cut.get(&b) {
+                Some(dec) => preds[dec.0 as usize].push(b),
+                None => self.index.successors(b).for_each(|s| preds[s].push(b)),
+            }
         }
+        preds
     }
 
     fn explained(&self, fam: &Family, at: Point) -> bool {
@@ -488,43 +522,49 @@ impl Cx<'_> {
         fam: &Family,
         cut: &Cut,
         reach: &[bool],
+        preds: &[Vec<usize>],
         uses: &FxHashSet<Point>,
     ) -> bool {
         let n = self.func.blocks.len();
-        let mut preds = vec![vec![]; n];
-        for b in (0..n).filter(|&b| reach[b]) {
-            for s in self.next_blocks(cut, b) {
-                preds[s].push(b);
+        // Per block with a use of the object, the increment, or a load the copy starts from
+        // (the root's, or its repeat for a nullable field, which the increment follows when the
+        // field is set): the first of them, and whether it is a use. Before the others the
+        // copy holds no object yet.
+        let mut first: FxHashMap<usize, (usize, bool)> = FxHashMap::default();
+        let starts = (fam.members.iter())
+            .flat_map(|&m| self.index.stmts(self.func, m))
+            .filter(|(_, s)| self.loads_member(fam, s))
+            .map(|(at, _)| at);
+        let points = (uses.iter().map(|&at| (at, true)))
+            .chain(starts.chain([fam.inc]).map(|at| (at, false)));
+        for ((b, si), used) in points {
+            let e = first.entry(b).or_insert((si, used));
+            // At one point, the start comes first.
+            if si < e.0 || si == e.0 && !used {
+                *e = (si, used);
             }
         }
         // Whether the object may be used after the start of each block (before its next
         // increment).
         let mut live_in = vec![false; n];
-        let mut work: Vec<usize> = (0..n).filter(|&b| reach[b]).collect();
+        let mut work: Vec<usize> = (first.iter())
+            .filter(|&(&b, &(_, used))| reach[b] && used)
+            .map(|(&b, _)| b)
+            .collect();
+        work.iter().for_each(|&b| live_in[b] = true);
         while let Some(b) = work.pop() {
-            let mut live = self.next_blocks(cut, b).iter().any(|&s| live_in[s]);
-            let block = &self.func.blocks[b];
-            live |= uses.contains(&(b, block.stmts.len()));
-            for si in (0..block.stmts.len()).rev() {
-                // Before the increment, or before the load the copy starts from (the root's, or
-                // its repeat for a nullable field, which the increment follows when the field
-                // is set), the copy holds no object yet.
-                if (b, si) == fam.inc || self.loads_member(fam, &block.stmts[si]) {
-                    live = false;
-                } else if uses.contains(&(b, si)) {
-                    live = true;
+            for &p in &preds[b] {
+                if !live_in[p] && !first.contains_key(&p) {
+                    live_in[p] = true;
+                    work.push(p);
                 }
-            }
-            if live && !live_in[b] {
-                live_in[b] = true;
-                work.extend(preds[b].iter().copied());
             }
         }
         // A release of a family borrowed with this one (a glue call) goes away too.
         // Only while the family holds the increment's reference does the object lose a count
         // it had: before and after, its count is what it was.
-        (0..n)
-            .filter(|&b| reach[b] && !cut.contains_key(&b) && fam.held_calls.contains(&b))
+        (fam.held_calls.iter().copied())
+            .filter(|&b| reach[b] && !cut.contains_key(&b))
             .all(|b| {
                 let block = &self.func.blocks[b];
                 let Terminator::Call {

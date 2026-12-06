@@ -1,0 +1,29 @@
+// The callback passed to `with` comes from an object's field, so it is opaque: it may be any
+// named function taking the locked type, such as `fire`, which is only ever called directly
+// (never used as a value, never called from a callback or a closure). Its summary is still
+// read: it starts a promise from the locked `Item`, which would run after the lock is released.
+class Item {
+  n: i64 = 0;
+}
+
+async function bump(o: Item): Promise<i64> {
+  await yieldNow();
+  o.n += 1;
+  return o.n;
+}
+
+function fire(o: Item) {
+  const p = bump(o);
+}
+
+class Holder {
+  cb: (v: Item) => void = (v: Item) => {};
+}
+
+function main() {
+  const m = shared(new Mutex<Item>(new Item()));
+  const h = new Holder();
+  m.with(h.cb);
+  fire(new Item());
+  console.log(m.with((v) => v.n));
+}

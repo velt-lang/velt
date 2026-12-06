@@ -300,6 +300,11 @@ impl FnCx<'_, '_> {
                 });
                 continue;
             }
+            // A class has one value per construct signature type (#1444): no copy of it whose
+            // constructor takes more parameters than its own (#3038).
+            if crate::fn_types::is_ctor_field(&g.name) && fewer_params(self.cx, fty, gty) {
+                return None;
+            }
             if !self.field_converts(fty, gty, g.optional && !f.optional, depth) {
                 return None;
             }
@@ -313,11 +318,22 @@ impl FnCx<'_, '_> {
     }
 
     /// Does an optional field of type `from` (`T | undefined`) convert to one of type `to` for
-    /// a copy, as its value would (`oldValue?: any` into `oldValue?: number`, #2145)?
+    /// a copy, as its value would (`oldValue?: any` into `oldValue?: number`, #2145, or `input?:
+    /// string` into `input?: unknown`, #3115)?
     fn optional_converts(&mut self, from: TyId, to: TyId, depth: u32) -> bool {
         match (self.cx.ty.kind(from).clone(), self.cx.ty.kind(to).clone()) {
             (TyKind::Option(f, n), TyKind::Option(t, m)) if n == m => {
                 self.field_converts(f, t, false, depth)
+            }
+            // `input?: string` into `input?: unknown` (or `any`): the present value boxed, as a
+            // required field's is (#3115).
+            (TyKind::Option(..), _)
+                if matches!(
+                    self.cx.dynamic(to),
+                    Some(crate::any::Dynamic::Any | crate::any::Dynamic::Unknown)
+                ) =>
+            {
+                self.field_converts(from, to, false, depth)
             }
             _ => false,
         }
@@ -355,13 +371,25 @@ impl FnCx<'_, '_> {
                 // (an iterator's `IteratorResult<[any, any]>` as `IteratorResult<any>`).
                 && (self.adapting || boxes_shared(self.cx, from, 0)))
             || any_converts(self.cx, from, to)
+            // A promise taking the errors of the elements it joined with (`[{ p:
+            // Promise.reject(e) }, { p: q }]`, `promise_array`).
+            || self.widens_promise(from, to)
             || self.copy_plan(from, to, depth + 1).is_some()
-            // A function whose parameters are wider, or a rest parameter for fixed ones (a
-            // callable object's `(...args: unknown[]): T` as `(p1: T1): T`), converted through a
-            // wrapper as a function value is (`fn_widen`). Not one taking fewer parameters: the
-            // copy's function would drop arguments the object's own function may read (a cast
-            // `((...args) => …) as { (): T }` keeps them in Node).
+            // A function whose parameters are wider, one taking fewer parameters (#3038), or a
+            // rest parameter for fixed ones (a callable object's `(...args: unknown[]): T` as
+            // `(p1: T1): T`), converted through a wrapper as a function value is (`fn_widen`).
+            // A function reading more arguments than its type lists can't hide behind fewer
+            // parameters: the cast `((...args) => …) as { (): T }` that would make one is
+            // refused (#2787). `object_copies` refuses what could tell the copy from the object.
             || self.fn_field_widens(from, to)
+    }
+}
+
+/// Are `from` and `to` function types, `from` taking fewer parameters?
+fn fewer_params(cx: &crate::ctx::Ctx, from: TyId, to: TyId) -> bool {
+    match (cx.ty.kind(from), cx.ty.kind(to)) {
+        (TyKind::FnPtr { params: f, .. }, TyKind::FnPtr { params: t, .. }) => f.len() < t.len(),
+        _ => false,
     }
 }
 
@@ -388,6 +416,9 @@ fn boxes_shared(cx: &mut crate::ctx::Ctx, t: TyId, depth: u32) -> bool {
     match cx.ty.kind(t) {
         TyKind::Tuple(_) => false,
         TyKind::Adt(d, _) => match cx.adt(*d) {
+            // An object literal type is held by reference as a class instance is (`const u:
+            // unknown = o.inner` sees a later `o.inner.deep = …`, #3992).
+            Some(a) if a.kind == crate::hir::AdtKind::Anon => true,
             Some(a) => a.kind == crate::hir::AdtKind::Class,
             // A union (an enum of members): each member.
             None => match cx.union_members(t) {

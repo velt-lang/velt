@@ -13,7 +13,7 @@
 //! - **own**: `platform` (host services per target), `host` (what host functions and `HostRef`
 //!   need of the JS glue), `host_turn` (the exit code of a program that hands no root to the
 //!   turns a JS host drives, std's), `entry`, `io`,
-//!   `memory_usage`, `panic`, `process` and `shared`. Every function has exactly the signature
+//!   `panic` and `shared`. Every function has exactly the signature
 //!   `std/*.velt` declares (WebAssembly links only exact matches;
 //!   crates/velt_rt/tests/std_externs.rs checks both runtimes).
 //!
@@ -27,13 +27,9 @@
 
 #[path = "../../velt_rt/src/bytes.rs"]
 pub mod bytes;
-pub mod cell_owner;
-#[path = "../../velt_rt/src/deep_eq.rs"]
-pub mod deep_eq;
 pub mod entry;
 #[path = "../../velt_rt/src/freed.rs"]
 pub mod freed;
-#[path = "../../velt_rt/src/handle.rs"]
 pub mod handle;
 pub mod host;
 #[cfg(any(test, all(target_family = "wasm", target_os = "unknown")))]
@@ -43,10 +39,8 @@ pub mod inspect;
 pub mod io;
 #[path = "../../velt_rt/src/mem.rs"]
 pub mod mem;
-pub mod memory_usage;
 pub mod panic;
 pub mod platform;
-pub mod process;
 #[path = "../../velt_rt/src/result.rs"]
 pub mod result;
 pub mod shared;
@@ -60,7 +54,6 @@ pub mod str_array;
 pub mod str_ops;
 #[path = "../../velt_rt/src/strbuf.rs"]
 pub mod strbuf;
-#[path = "../../velt_rt/src/top_level_await.rs"]
 pub mod top_level_await;
 #[path = "../../velt_rt/src/view.rs"]
 pub mod view;

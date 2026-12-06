@@ -21,6 +21,9 @@ pub(crate) struct Frame {
     pub locals: Vec<LocalDef>,
     /// The `const`s initialized with an arrow (`expr/literal_this.rs` `stored_value`).
     pub arrow_consts: rustc_hash::FxHashSet<LocalId>,
+    /// The `let`s declared without a value (`let x;`): read before an assignment they are
+    /// unassigned (`crate::moves`), which a `catch` of a `TypeError` may reach (`expr::catch_any`).
+    pub unset_lets: rustc_hash::FxHashSet<LocalId>,
     pub kinds: Vec<LocalKind>,
     pub scopes: Vec<Scope>,
     pub loops: Vec<LoopCx>,
@@ -45,10 +48,19 @@ pub(crate) struct Frame {
     /// is a promise callback): an end never reached and no `return` give `never`, as in
     /// TypeScript. Inferred for a type argument (`xs.map((x) => { throw e; })`) it stays `void`.
     pub never_end: bool,
+    /// An arrow without a written result type whose context expects a result that never
+    /// arrives (`never`, an `async` one's `Promise<never>`): its result is inferred from its
+    /// body instead, `never` (`Promise<never>`) only when its end is never reached (#4357).
+    pub never_ctx: bool,
+    /// A `never` expression statement TypeScript doesn't take as ending its path: a call through
+    /// a value (`const fail = (): never => …`, no written type on `fail`; conservatively also one
+    /// with a written type) or a parenthesized one (`(fail());`). An `async` arrow with one isn't
+    /// inferred `Promise<never>` (#4382).
+    pub loose_never_call: bool,
     /// Body of an `async` function / arrow: `await` is allowed.
     pub is_async: bool,
     /// The program's top-level statements (the root file's generated `async main`): its
-    /// `await`s tell the runtime where they wait (`expr/top_level_await.rs`); the top-level
+    /// `await`s tell the executor where they wait (`expr/top_level_await.rs`); the top-level
     /// `await`s whose operand is being checked (innermost last).
     pub top_level: bool,
     pub top_level_outer: Vec<Span>,
@@ -66,6 +78,17 @@ pub(crate) struct Frame {
     /// Nesting depth of the `try` blocks with a `catch` being checked: in a program that calls
     /// a generator's `throw()`, a `yield` in one may throw (`generators.rs`).
     pub catch_depth: u32,
+    /// The `try` bodies with a `catch` being checked: what each assignment in them does to the
+    /// narrowing of a variable declared outside them (`expr::catch_kept`).
+    pub try_kept: Vec<super::expr::catch_kept::TryKept>,
+    /// Body of a closure whose function type allows no `any` error (a comparator of a typed
+    /// `sort`, a callback stored as `(x: T) => void`): a call through `any` in it throws only
+    /// to a `catch` in it (`throws::any_calls`).
+    pub any_calls_kept: bool,
+    /// Body of a closure whose function type allows no `ReferenceError` (a callback stored as
+    /// `(x: T) => void`): a read of a `const` before its declaration ran stops the program
+    /// there, as an uncaught error would, unless a `catch` in the body takes it (`late_consts`).
+    pub tdz_kept: bool,
     /// Body of a named generator function expression: its name (not in scope there).
     pub fn_expr_name: Option<String>,
     /// Nesting depth of the `finally` blocks being checked (`yield` is not allowed in them).
@@ -99,6 +122,19 @@ pub(crate) struct Frame {
     /// The span of `m as C`, a downcast of a `using` local `m` that initializes a `const`
     /// (`stmt.rs` `using_alias`): the `const` is another name for `m`, which stays its own.
     pub using_alias: Option<Span>,
+    /// The cleanup of a `using` local (`using.rs` `sync_using`): the span of the
+    /// `x[Symbol.dispose]()` call its desugaring writes, which calls the hook as a method (its
+    /// error goes to the enclosing code) and then drops `x` without it (`dispose_call.rs`).
+    pub using_disposes: Vec<(Span, LocalId)>,
+    /// The span of the `x[Symbol.dispose]()` call an `await using` cleanup of a class with both
+    /// hooks writes after the async one (`using.rs` `async_then_drop`): the drop of `x` without
+    /// its sync hook, which TS does not run (`dispose_call.rs`).
+    pub using_drops: Vec<(Span, LocalId)>,
+    /// The spans of the `try` statements of `using` desugarings: one whose body throws nothing
+    /// gets no handler (`errors.rs` `try_stmt`).
+    pub using_tries: Vec<Span>,
+    /// Checking the hook call of such a cleanup: `[Symbol.dispose]()` is called as a method.
+    pub using_hook: bool,
     /// Marks of locals: [`READONLY`] for one declared with a read-only array or collection type,
     /// which the body may not write to (`readonly_arrays.rs`), [`NUMBER_RECORD`] for one declared
     /// with a number-keyed record type (`expr::number_records`).
@@ -130,9 +166,19 @@ pub(crate) struct Frame {
     /// `const c = [2, "y"] as const` (literals of different types): its elements, which an
     /// array pattern taking `c` apart reads as the literal (`literal_patterns`).
     pub as_const_tuples: FxHashMap<LocalId, Vec<velt_syntax::ast::Expr>>,
+    /// `const it = m.keys()` (`values()`, `entries()`, a set's) on a map that cannot change:
+    /// what a loop over `it` walks directly (`for_map.rs`).
+    pub held_iters: FxHashMap<LocalId, super::for_map_held::HeldIter>,
+    /// The sources of loops that are the only readers of their held iterator
+    /// (`for_map_held::loop_only_source`).
+    pub loop_only_iters: rustc_hash::FxHashSet<velt_common::Span>,
     /// `const f = (…) => …`: the closure each such local holds, whose parameter defaults a
     /// call `f(…)` fills in.
     pub closure_consts: rustc_hash::FxHashMap<LocalId, DefId>,
+    /// The hidden local of a wrapper (`adapt_fn`, `callback::wrap`) holding a named function, with
+    /// its type arguments: a call through it throws what a call of that function does, not what
+    /// any function of its type may (`ThrowSrc::Indirect`, #3041).
+    pub fn_consts: rustc_hash::FxHashMap<LocalId, (DefId, Vec<crate::hir::TyId>)>,
     /// `const g: G = id`: the named generic function each such local holds, instantiated where
     /// the local is used as a function of fixed types (`expr::generic_conversions`).
     pub named_fns: rustc_hash::FxHashMap<LocalId, DefId>,
@@ -162,6 +208,10 @@ pub(crate) struct Frame {
     /// How many calls through `any` this function's user code has made so far (a `try` whose
     /// body makes one may catch Node's `TypeError`, `expr::catch_any`).
     pub any_calls: u32,
+    /// How many writes of a frozen value's type this function's user code has made so far: each
+    /// may raise Node's `TypeError`, a runtime fault outside the typed throw sets that a `catch`
+    /// of the same function catches as it does a call through `any`'s (`expr::catch_any`).
+    pub frozen_faults: u32,
     pub uncaught: Vec<ThrowSrc>,
     /// `super(...)` is allowed here: a root-level statement of a constructor that is the call
     /// itself, before any other `super(...)` (`stmt` sets it; the call takes it).
@@ -171,6 +221,12 @@ pub(crate) struct Frame {
     /// constructor: root-level ones, and those in `if` / `else` branches that each call it
     /// once (`ctor::super_sites`).
     pub super_sites: Vec<Span>,
+    /// A constructor's `this.f ??= v` / `||=` targets that run before anything may assign `f`,
+    /// checked as `this.f = v` (`ctor_first_write`), and all of them: target and field.
+    pub first_writes: Vec<Span>,
+    pub logical_targets: Vec<(Span, String, bool)>,
+    /// The target whose logical assignment `ctor_logical` checks as written (no slot test).
+    pub logical_plain: Option<Span>,
     /// `super(...);` statements in branches already reported as one error (`ctor`).
     pub super_silent: Vec<Span>,
     /// A derived class's constructor before its `super(...)` call: `this` and `super.x` are
@@ -198,6 +254,13 @@ pub(crate) struct Frame {
     /// Where this function's own code last assigns each variable (`assign_ends`): closures
     /// created before that do not see the variable's narrowing.
     pub assign_ends: FxHashMap<String, u32>,
+    /// In a method returning `this`, the names its body assigns something other than `this`
+    /// (`assigned::assigned_but_this`): a `let` of `this` not among them holds `this`.
+    pub assigned_but_this: Option<rustc_hash::FxHashSet<String>>,
+    /// There, the names it uses only as the value of array patterns (`this_patterns`), and the
+    /// `const` arrays of `this` among them, with their lengths.
+    pub destructured_only: rustc_hash::FxHashSet<String>,
+    pub this_arrays: FxHashMap<LocalId, usize>,
     /// A callback of the JS API returning a number: an integer it returns converts
     /// (`returns::returned`).
     pub int_returns_number: bool,
@@ -220,6 +283,9 @@ pub(crate) struct Frame {
     /// `const re = /…/` (or `new RegExp` of literals, or another such local): the number of
     /// capturing groups and the flags of the regex each such local holds (`regex_args`).
     pub regex_consts: FxHashMap<LocalId, (usize, String)>,
+    /// `const re = new C(…)` (a regex literal is `new RegExp(…)`): the class `C` of the value
+    /// each such local holds, exactly, which no class below it can be (regex_overrides.rs).
+    pub new_consts: FxHashMap<LocalId, TyId>,
     /// `let x;` without a type or initializer, not assigned yet: where each is declared. The
     /// first assignment gives it its type (`untyped_let`).
     pub untyped_lets: FxHashMap<LocalId, Span>,
@@ -253,6 +319,7 @@ impl Frame {
             type_guards: vec![],
             locals: vec![],
             arrow_consts: Default::default(),
+            unset_lets: Default::default(),
             kinds: vec![],
             scopes: vec![Scope::default()],
             loops: vec![],
@@ -265,6 +332,8 @@ impl Frame {
             discards_value: false,
             asserted_ret: false,
             never_end: false,
+            never_ctx: false,
+            loose_never_call: false,
             is_async: false,
             top_level: false,
             top_level_outer: vec![],
@@ -272,6 +341,9 @@ impl Frame {
             infer_yields: None,
             next_ty: None,
             catch_depth: 0,
+            try_kept: vec![],
+            any_calls_kept: false,
+            tdz_kept: false,
             fn_expr_name: None,
             finally_depth: 0,
             adopted: vec![],
@@ -285,6 +357,10 @@ impl Frame {
             using_shares: vec![],
             await_using: Default::default(),
             using_alias: None,
+            using_disposes: vec![],
+            using_drops: vec![],
+            using_hook: false,
+            using_tries: vec![],
             local_marks: Default::default(),
             assign_hint: None,
             record_reads: Default::default(),
@@ -295,7 +371,10 @@ impl Frame {
             readonly_cast_recv: false,
             browser_locals: Default::default(),
             as_const_tuples: Default::default(),
+            held_iters: Default::default(),
+            loop_only_iters: Default::default(),
             closure_consts: Default::default(),
+            fn_consts: Default::default(),
             named_fns: Default::default(),
             callable_writes: None,
             assign_targets: vec![],
@@ -306,10 +385,14 @@ impl Frame {
             caught: vec![],
             chain_texts: vec![],
             any_calls: 0,
+            frozen_faults: 0,
             uncaught: vec![],
             super_ok: false,
             super_called: false,
             super_sites: vec![],
+            first_writes: vec![],
+            logical_targets: vec![],
+            logical_plain: None,
             super_silent: vec![],
             before_super: false,
             stmt_depth: 0,
@@ -321,6 +404,9 @@ impl Frame {
             closure_assigned: FxHashMap::default(),
             checked_copies: Default::default(),
             assign_ends: FxHashMap::default(),
+            assigned_but_this: None,
+            destructured_only: Default::default(),
+            this_arrays: FxHashMap::default(),
             int_returns_number: false,
             checked_predicates: FxHashMap::default(),
             truthy_returns: false,
@@ -330,6 +416,7 @@ impl Frame {
             widening_fn_locals: Default::default(),
             built_locals: Default::default(),
             regex_consts: FxHashMap::default(),
+            new_consts: FxHashMap::default(),
             untyped_lets: FxHashMap::default(),
             late_lets: Default::default(),
             destructured_discriminants: FxHashMap::default(),

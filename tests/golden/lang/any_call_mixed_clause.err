@@ -1,0 +1,1 @@
+any_call_mixed_clause.velt:12:5: error: `mixed` throws `TypeError`, which its `throws` clause does not allow

@@ -25,7 +25,13 @@
 //! - every path from the increment to a return passes a release that gives the increment's
 //!   reference back (a member's null test that finds it null counts): so no call took the
 //!   reference over, and no member was overwritten while holding it. Those releases are the
-//!   *paired* ones. A family may release more than it took: one whose root owns its object
+//!   *paired* ones. In a program that catches panics the same goes for a path that ends without
+//!   returning (a panic, an unwind continued): the frame's cleanup releases what it owns, so a
+//!   reference nothing gave back there went elsewhere (`held.f = f; panic(…)`, whose store is of
+//!   a value read beside the family's), and outlives the frame. (Where a panic unwinds without
+//!   pads, Windows x64, frames leak what they own, and this says nothing.) And in every program
+//!   at least one release must be paired: with none, the reference went elsewhere on every
+//!   path, whether it panics or loops for ever. A family may release more than it took: one whose root owns its object
 //!   (`for (const b of bytes())`: the loop's copy and the temporary are one register by now)
 //!   releases the owner's reference too, after the paired release. Such a release is the
 //!   family's *own*, and stays (`pairing.rs`, #2455);
@@ -50,6 +56,7 @@
 //! the freeing path is no longer reached and `simplify_cfg` removes it.
 
 mod glue;
+mod index;
 #[cfg(test)]
 mod tests;
 
@@ -67,17 +74,14 @@ use crate::locals::Usage;
 /// code reads (`velt_vir::math::effects`): allocation, and the string functions, which free
 /// only string buffers (never a counted object) and run no code of the program (an error's
 /// message built for a throw: `corrupt(\`page ${n}\`)`).
-const NO_FREE: [&str; 17] = [
+const NO_FREE: [&str; 14] = [
     "velt_rt_alloc",
     "velt_rt_realloc",
     "velt_rt_str_clone",
     "velt_rt_str_drop",
     "velt_rt_str_concat",
-    "velt_rt_str_byte_slice",
-    // A lone surrogate of a slice cut inside a pair (std/lang/string/positions.velt `cutWide`).
-    "velt_rt_str_from_char_code",
-    "velt_rt_set_throw_loc",
-    "velt_rt_throw_loc",
+    // A string's own copy (std's `byteSlice` of a long ASCII piece): allocates or shares only.
+    "velt_rt_str_own",
     "velt_rt_strbuf_new",
     "velt_rt_strbuf_push_str",
     "velt_rt_strbuf_push_bytes",
@@ -102,6 +106,9 @@ pub(crate) struct Frees {
     glue: Vec<bool>,
     /// `velt_rt_free`, which frees a counted object's block through its count pointer.
     free: Option<ExternId>,
+    /// Whether the program catches panics (it has cleanup pads, vir.rs invariant 14): what a
+    /// path that never returns left in memory is read again.
+    catches: bool,
 }
 
 impl Frees {
@@ -146,10 +153,18 @@ pub(crate) fn run(program: &mut Program) -> Vec<bool> {
                 || s == slice_entry
                 || velt_vir::math::effects(s).writes_nothing_visible()
                 || s.starts_with("velt_simd_")
-                || s.starts_with("velt_atomic_");
+                || s.starts_with("velt_atomic_")
+                // A thread-local value is a number: reading or writing one frees nothing.
+                || s.starts_with("velt_tls_");
             !safe
         })
         .collect();
+    // std's slot of where the last error was thrown: compiled into another unit, its functions
+    // have no body here.
+    let throw_slot = [
+        velt_vir::mangle::mangle(velt_common::std_hook!(set_thrown_at)),
+        velt_vir::mangle::mangle(velt_common::std_hook!(thrown_at)),
+    ];
     let n = program.funcs.len();
     // A call of a function that never returns frees nothing its caller uses after it, only
     // what it is handed (`Frees::may_free`). One imported from another unit (no body here) may
@@ -170,6 +185,7 @@ pub(crate) fn run(program: &mut Program) -> Vec<bool> {
         free: (program.externs.iter())
             .position(|e| e.symbol == "velt_rt_free")
             .map(|i| ExternId(i as u32)),
+        catches: (program.externs.iter()).any(|e| velt_vir::eh::is_resume(&e.symbol)),
     };
     let mut changed = vec![false; n];
     for scc in CallGraph::of(program).sccs_bottom_up() {
@@ -182,8 +198,14 @@ pub(crate) fn run(program: &mut Program) -> Vec<bool> {
             }
         }
         // Least fixed point over the component: optimistic, then whatever calls a freer frees.
+        // One imported from another unit may free, except std's `byteSlice` (its body is in std's
+        // object in a release build), which allocates or shares and frees nothing, and std's
+        // slot of the throw location (`throw_slot`).
         for &f in &scc {
-            frees.funcs[f.0 as usize] = program.funcs[f.0 as usize].blocks.is_empty();
+            let func = &program.funcs[f.0 as usize];
+            frees.funcs[f.0 as usize] = func.blocks.is_empty()
+                && !super::byte_slices(&func.symbol)
+                && !throw_slot.contains(&func.symbol);
         }
         loop {
             let mut grew = false;
@@ -204,28 +226,44 @@ pub(crate) fn run(program: &mut Program) -> Vec<bool> {
 
 /// Borrow every family of `func` that allows it; returns whether anything changed.
 fn borrow_all(frees: &Frees, func: &mut Function) -> bool {
+    let writes_count = |s: &Stmt| matches!(s, Stmt::Assign(d, _) if count_word(d).is_some());
+    if !(func.blocks.iter().flat_map(|b| &b.stmts)).any(writes_count) {
+        return false;
+    }
     let usage = Usage::of(func);
     let defs = single_defs(func, &usage);
-    let cx = Cx {
+    let index = index::Index::of(func);
+    let mut cx = Cx {
         frees,
         func,
         usage: &usage,
         defs: &defs,
+        index: &index,
+        counted: FxHashSet::default(),
     };
-    let mut claimed: FxHashSet<Local> = FxHashSet::default();
-    let mut found: Vec<(Family, FxHashSet<Point>)> = vec![];
+    let mut increments: Vec<(Local, Point)> = vec![];
     for (bi, block) in cx.func.blocks.iter().enumerate() {
         for (si, s) in block.stmts.iter().enumerate() {
-            let Some(mut family) = cx.increment_root(s).and_then(|r| cx.family(r, (bi, si))) else {
-                continue;
-            };
-            if family.members.iter().any(|m| claimed.contains(m)) {
-                continue;
-            }
-            if let Some(uses) = cx.paired(&mut family) {
-                claimed.extend(family.members.iter().copied());
-                found.push((family, uses));
-            }
+            increments.extend(cx.increment_root(s).map(|r| (r, (bi, si))));
+        }
+    }
+    cx.counted = increments.iter().map(|&(r, _)| r).collect();
+    let mut claimed: FxHashSet<Local> = FxHashSet::default();
+    let mut found: Vec<(Family, FxHashSet<Point>)> = vec![];
+    for (r, at) in increments {
+        // A root of a family found is in no other (its members are claimed).
+        if claimed.contains(&r) {
+            continue;
+        }
+        let Some(mut family) = cx.family(r, at) else {
+            continue;
+        };
+        if family.members.iter().any(|m| claimed.contains(m)) {
+            continue;
+        }
+        if let Some(uses) = cx.paired(&mut family) {
+            claimed.extend(family.members.iter().copied());
+            found.push((family, uses));
         }
     }
     // A family's freeing path may run inside another's live range (the same array shared by a
@@ -234,8 +272,9 @@ fn borrow_all(frees: &Frees, func: &mut Function) -> bool {
     loop {
         let cut = analysis::cut_of(found.iter().map(|(f, _)| f));
         let reach = cx.reachable(&cut);
+        let preds = cx.preds(&cut, &reach);
         let before = found.len();
-        found.retain(|(f, uses)| f.owned || cx.unfreed(f, &cut, &reach, uses));
+        found.retain(|(f, uses)| f.owned || cx.unfreed(f, &cut, &reach, &preds, uses));
         if found.len() == before {
             break;
         }
@@ -354,6 +393,9 @@ struct Cx<'a> {
     func: &'a Function,
     usage: &'a Usage,
     defs: &'a FxHashMap<Local, Point>,
+    index: &'a index::Index,
+    /// The roots of every increment of the function.
+    counted: FxHashSet<Local>,
 }
 
 /// `(*q as u64)`: the count word behind count pointer `q`.

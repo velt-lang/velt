@@ -94,8 +94,10 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         union_shapes,
         counted_objects,
         assigned_objects,
+        unset_fields,
         freezable,
         changes_held,
+        weak_crossed,
         glue_bodies,
         null_proto_records,
         record_fills,
@@ -112,6 +114,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         any_call_names,
         generator_throw,
         nothing_slots,
+        any_calls_throw,
         upcasts,
         upcast_impls,
         cpu_targets,
@@ -129,6 +132,8 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         generated,
         decorators,
         c_exports,
+        key_orders,
+        literal_orders,
         fn_wrappers,
     } = p;
     let n = types.len() as u32;
@@ -142,8 +147,10 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("union_shapes", set(union_shapes)),
         ("counted_objects", one(counted_objects)),
         ("assigned_objects", set(assigned_objects)),
+        ("unset_fields", set(unset_fields)),
         ("freezable", set(freezable)),
         ("changes_held", set(changes_held)),
+        ("weak_crossed", set(weak_crossed)),
         ("glue_bodies", set(glue_bodies)),
         ("null_proto_records", one(null_proto_records)),
         ("record_fills", one(record_fills)),
@@ -156,6 +163,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("array_methods_open", one(array_methods_open)),
         ("any_call_names", one(any_call_names)),
         ("generator_throw", one((generator_throw, nothing_slots))),
+        ("any_calls_throw", one(any_calls_throw)),
         ("upcasts", set(upcasts)),
         ("upcast_impls", set(upcast_impls)),
         ("cpu_targets", set(cpu_targets)),
@@ -173,6 +181,8 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("generated", set(generated)),
         ("decorators", set(decorators)),
         ("c_exports", one(c_exports)),
+        ("key_orders", one(key_orders)),
+        ("literal_orders", one(literal_orders)),
         ("fn_wrappers", set(fn_wrappers)),
     ]
 }
@@ -198,6 +208,7 @@ fn build(
     let extension_impls = collect::ext_impls::hir_bounds(&cx);
     let dyn_bounds = collect::ext_impls::dyn_bounds(&mut cx);
     let live = body::lazy_std::live_defs(&mut cx, &unchecked);
+    let any_calls_throw = cx.any_calls_flagged();
     let ctx::Ctx {
         ty,
         defs,
@@ -205,7 +216,9 @@ fn build(
         impls,
         counted_objects,
         assigned_objects,
+        unset_fields,
         changes_held,
+        weak_crossed,
         glue_bodies,
         objects,
         any,
@@ -232,8 +245,10 @@ fn build(
         union_shapes: union_shapes.into_iter().collect(),
         counted_objects,
         assigned_objects: assigned_objects.into_iter().collect(),
+        unset_fields: unset_fields.into_iter().collect(),
         freezable: objects.freezable.iter().copied().collect(),
         changes_held: changes_held.into_iter().collect(),
+        weak_crossed: weak_crossed.into_iter().collect(),
         glue_bodies: glue_bodies.into_iter().collect(),
         fn_shapes: fn_shapes.into_iter().collect(),
         null_proto_records: objects.null_proto_records,
@@ -249,6 +264,7 @@ fn build(
         any_call_names,
         generator_throw: gen_throw,
         nothing_slots: cx.nothing_slots,
+        any_calls_throw,
         super_calls: super_calls.into_iter().collect(),
         upcasts,
         upcast_impls,
@@ -268,6 +284,18 @@ fn build(
         generated: generated.into_iter().collect(),
         decorators: std::mem::take(&mut cx.decorator_uses).into_iter().collect(),
         c_exports: std::mem::take(&mut cx.c_exports),
+        key_orders: {
+            let mut k = std::mem::take(&mut cx.key_orders);
+            k.sort_unstable();
+            k.dedup();
+            k
+        },
+        literal_orders: {
+            let mut l = std::mem::take(&mut cx.literal_orders);
+            l.sort_unstable_by_key(|(s, _)| (s.file.0, s.lo, s.hi));
+            l.dedup();
+            l
+        },
     };
     (program, diags)
 }

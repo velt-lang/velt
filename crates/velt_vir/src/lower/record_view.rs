@@ -17,7 +17,7 @@
 //! | `r[k]`, `Object.hasOwn(r, k)` | the source's own entry `k`, through `any` |
 //! | `k in r` | `k in` the source, through `any`: what it inherits too (a class's methods) |
 //! | `Object.keys` / `values` / `entries`, `size`, the glue that reads field 0 | the mirror rebuilt from the source, in its order, then the mirror's |
-//! | `r[k] = v`, `delete r[k]` | written to the source, or deleted from it, through `any` |
+//! | `r[k] = v`, `delete r[k]` | written to the source, or deleted from it, through `any`; a key a fixed shape has no room for, or a field deleted, stops the program with Node's `TypeError` (#4472) |
 //! | a spread or `Object.assign` into it | the mirror's, then the spread's keys written to the source |
 //! | deep copy, transfer | a plain record of the mirror (field 4 none) |
 //!
@@ -28,12 +28,15 @@
 
 use velt_sema::hir::{self, DefId, Intrinsic, TyId, TyKind};
 
+use super::any_member::{SLOT_GET, ST_OK};
+use super::any_try_set::SLOT_TRY_SET;
 use super::boxing::Boxing;
+use super::glue::Glue;
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
 use super::rt::Rt;
-use super::{cint, unit, Cx, FnLower};
-use crate::vir::{BinOp, BlockId, Const, Operand, Place, Proj, Rvalue, Ty};
+use super::{cint, unit, Cx, FnLower, Work};
+use crate::vir::{BinOp, BlockId, Callee, Const, Operand, Place, Proj, Rvalue, Ty};
 
 /// Whether the program has record views at all (its calls: `hook_calls.rs`).
 const VIEW_NEW: &str = velt_common::std_hook!(record_view_new);
@@ -41,7 +44,6 @@ const VIEW_NEW: &str = velt_common::std_hook!(record_view_new);
 pub(super) const VIEW_SOURCE: &str = velt_common::std_hook!(record_view_source);
 /// The record field that holds a view's source (std/prelude/record.velt).
 const VIEW_FIELD: u32 = 4;
-
 impl Cx<'_> {
     /// May a value of the record type `t` be a view?
     pub(super) fn record_view(&self, t: TyId) -> bool {
@@ -168,8 +170,8 @@ impl FnLower<'_, '_> {
             | Intrinsic::RecordViewSet
             | Intrinsic::RecordViewDelete => {
                 let word = Operand::Copy(self.field_place(&r, rty, VIEW_FIELD));
-                let src = self.rvalue_temp(Ty::Ptr, Rvalue::Cast(word, Ty::Ptr));
-                let src = ty::RecordViewSource::arg(src);
+                let srcop = self.rvalue_temp(Ty::Ptr, Rvalue::Cast(word, Ty::Ptr));
+                let src = ty::RecordViewSource::arg(srcop.clone());
                 let kp = self.view_key_place(&args[1]);
                 match i {
                     Intrinsic::RecordViewGet => {
@@ -179,8 +181,14 @@ impl FnLower<'_, '_> {
                         let any = self.cx.any_ty();
                         let at = self.cx.ty(any);
                         let got = Place::local(self.temp(at));
+                        // The source's own read first (`AnyGet`: a field, a getter), else std's.
+                        let join = self.new_block();
+                        let slow = self.view_get_own(&srcop, &kp, &got, join);
+                        self.switch_to(slow);
                         let key = ty::Str::arg(self.addr(kp));
                         hooks::record_view_get_one(self, src, key).emit_to(self, got.clone());
+                        self.goto(join);
+                        self.switch_to(join);
                         if st == any {
                             return Operand::Copy(got);
                         }
@@ -205,12 +213,25 @@ impl FnLower<'_, '_> {
                         let v = self.expr(&args[2]);
                         let vp = self.record_place_agg(v, vt);
                         let v = self.addr(vp);
-                        let key = ty::Str::arg(self.addr(kp));
-                        hooks::record_view_set_one(self, src, key, ty::Any::moved(v))
-                            .emit_std(self);
+                        // The source's own write first: a field taking the value as it is.
+                        let join = self.new_block();
+                        let (slow, st) = self.view_try_own(&srcop, &kp, v.clone(), join);
+                        // The rest, out of line (`view_set_slow_body`).
+                        self.switch_to(slow);
+                        let status = match st {
+                            Some(st) => self.rvalue_temp(Ty::I32, Rvalue::Cast(st, Ty::I32)),
+                            None => cint(-1, Ty::I32),
+                        };
+                        let f = self.cx.func(Work::Glue(Glue::ViewSetSlow, rty));
+                        let key = self.addr(kp.clone());
+                        let args = vec![Operand::Copy(r.clone()), srcop.clone(), key, v, status];
+                        self.call(Callee::Func(f), args, None, false);
+                        self.goto(join);
+                        self.switch_to(join);
                         unit()
                     }
-                    // The hook keeps the key: a new reference to it.
+                    // The hook keeps the key: a new reference to it. A field of a fixed shape
+                    // stops the program there (std's `TypeError`, #4472).
                     _ => {
                         let key = ty::Str::shared(kp);
                         hooks::record_view_delete_one(self, src, key).emit_std(self);
@@ -223,6 +244,11 @@ impl FnLower<'_, '_> {
                 let op = self.record_place(other);
                 let keys = self.field_place(&op, rty, 0);
                 self.when_view(&r, rty, |lw, s, mirror| {
+                    // A key the source's fixed shape has no room for stops the program first
+                    // (std's `TypeError`, #4472).
+                    let src = ty::RecordViewSource::arg(s.clone());
+                    let ks = ty::Map::shared(keys.clone());
+                    hooks::record_view_flush_check(lw, src, ks).emit_std(lw);
                     let src = ty::RecordViewSource::arg(s);
                     let m = ty::Map::arg(Operand::Copy(mirror));
                     hooks::record_view_write_all(lw, src, m, ty::Map::shared(keys)).emit_std(lw);
@@ -234,6 +260,113 @@ impl FnLower<'_, '_> {
                 unit()
             }
         }
+    }
+
+    /// The source's own write (`Glue::AnyTrySet`, any_try_set.rs) of the `any` at address `v`
+    /// under the key at `kp`, through the view whose source is `src`: on to `done` where it took
+    /// the value; else the block returned, where `*v` is still the caller's, with the status.
+    fn view_try_own(
+        &mut self,
+        src: &Operand,
+        kp: &Place,
+        v: Operand,
+        done: BlockId,
+    ) -> (BlockId, Option<Operand>) {
+        let slow = self.new_block();
+        let Some(sty) = self.cx.view_source_ty() else {
+            self.goto(slow);
+            return (slow, None);
+        };
+        self.cx.note_any_try_set();
+        let sp = self.record_place(src.clone());
+        let target = self.field_place(&sp, sty, 0);
+        let data = Operand::Copy(proj(&target, Proj::Field(0)));
+        let desc = Operand::Copy(proj(&target, Proj::Field(1)));
+        let key = self.addr(kp.clone());
+        let args = vec![data, key, v];
+        let st = self.any_slot(desc, SLOT_TRY_SET, args, vec![Ty::Ptr; 3]);
+        let ok = Rvalue::Binary(BinOp::Eq, st.clone(), cint(ST_OK, Ty::U8));
+        let ok = self.rvalue_temp(Ty::Bool, ok);
+        self.branch(ok, done, slow);
+        (slow, Some(st))
+    }
+
+    /// `Glue::ViewSetSlow` for the view type `ty`: std's write (`recordViewTrySetOne`) of the
+    /// `any` at `v` under the key at `key` to the record `r` whose source is `src`, told what the
+    /// source's own write answered (`status`); where std says the source's member can't take it, the
+    /// view becomes the copy that took it (a key it has no room for stops the program in std).
+    pub(super) fn view_set_slow_body(&mut self, args: &[crate::vir::Local], ty: TyId) {
+        let &[r, src, key, v, status] = args else {
+            super::ice("the slow path of a view write with the wrong parameters")
+        };
+        self.push_scope(super::ScopeKind::Block);
+        let rp = Place::local(r);
+        let str_ = self.cx.str_ty();
+        let kp = self.deref_param(key, str_);
+        let srcop = Operand::Copy(Place::local(src));
+        let (vop, st) = (
+            Operand::Copy(Place::local(v)),
+            Operand::Copy(Place::local(status)),
+        );
+        let res = self.view_try_set(&rp, ty, &srcop, &kp, vop, st);
+        let (copy, done) = (self.new_block(), self.new_block());
+        let failed = self.view_result_is(&res, 0);
+        self.branch(failed, copy, done);
+        self.switch_to(copy);
+        self.record_view_unview(&rp, ty, false);
+        self.goto(done);
+        self.switch_to(done);
+        self.scopes.pop();
+        self.terminate(crate::vir::Terminator::Return(unit()));
+    }
+
+    /// The source's own read (`AnyGet`, slot 5) of the key at `kp` through the view whose source
+    /// is `src`, into the `any` at `got`: on to `done` where it answered; else the block returned.
+    fn view_get_own(&mut self, src: &Operand, kp: &Place, got: &Place, done: BlockId) -> BlockId {
+        let slow = self.new_block();
+        let Some(sty) = self.cx.view_source_ty() else {
+            self.goto(slow);
+            return slow;
+        };
+        let sp = self.record_place(src.clone());
+        let target = self.field_place(&sp, sty, 0);
+        let data = Operand::Copy(proj(&target, Proj::Field(0)));
+        let desc = Operand::Copy(proj(&target, Proj::Field(1)));
+        let key = self.addr(kp.clone());
+        let out = self.addr(got.clone());
+        let st = self.any_slot(desc, SLOT_GET, vec![data, key, out], vec![Ty::Ptr; 3]);
+        let ok = Rvalue::Binary(BinOp::Eq, st, cint(ST_OK, Ty::U8));
+        let ok = self.rvalue_temp(Ty::Bool, ok);
+        self.branch(ok, done, slow);
+        slow
+    }
+
+    /// `recordViewTrySetOne` of the value at `v` under the key at `kp` through the view of type
+    /// `rty` at `r` whose source is `src` (`status`: what the source's own write answered, or -1
+    /// where it wasn't tried): its result, at a place.
+    fn view_try_set(
+        &mut self,
+        r: &Place,
+        rty: TyId,
+        src: &Operand,
+        kp: &Place,
+        v: Operand,
+        status: Operand,
+    ) -> Place {
+        let key = ty::Str::arg(self.addr(kp.clone()));
+        let s = ty::RecordViewSource::arg(src.clone());
+        let mirror = ty::Map::arg(Operand::Copy(self.field_place(r, rty, 0)));
+        let out = Place::local(self.temp(Ty::I32));
+        let status = ty::I32::arg(status);
+        hooks::record_view_try_set_one(self, s, mirror, key, ty::Any::moved(v), status)
+            .emit_to(self, out.clone());
+        out
+    }
+
+    /// Whether the result of `view_try_set` at `res` is `n`.
+    fn view_result_is(&mut self, res: &Place, n: i128) -> Operand {
+        let got = Operand::Copy(res.clone());
+        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, got, cint(n, Ty::I32)))
     }
 
     /// The key operand of a keyed `recordView*` intrinsic, at a place.
@@ -413,6 +546,15 @@ impl FnLower<'_, '_> {
     /// entry leaves the runtime's table, its source is released and field 4 is 0. As in Node,
     /// where what a worker gets is a structured clone. (A shared one is copied: clone glue.)
     pub(super) fn record_view_detach(&mut self, r: &Place, ty: TyId) {
+        self.record_view_unview(r, ty, true);
+    }
+
+    /// The record of the view type `ty` at `r` made a plain record of its mirror, as
+    /// [`Self::record_view_detach`] makes it (`resync`: the mirror brought up to date first;
+    /// else it is already what the record holds): before a write or delete its source's fixed
+    /// shape can't take, it is the copy the conversion made before views (std/lang/hooks/
+    /// any_record.velt).
+    fn record_view_unview(&mut self, r: &Place, ty: TyId, resync: bool) {
         if !self.cx.record_view(ty) {
             return;
         }
@@ -422,7 +564,9 @@ impl FnLower<'_, '_> {
         let me = Operand::Copy(r.clone());
         let at = r.clone();
         self.when_view(r, ty, |lw, src, mirror| {
-            lw.view_resync(src.clone(), mirror, ty);
+            if resync {
+                lw.view_resync(src.clone(), mirror, ty);
+            }
             let sp = lw.record_place(src);
             let target = lw.field_place(&sp, sty, 0);
             let key = lw.record_view_key(&target);

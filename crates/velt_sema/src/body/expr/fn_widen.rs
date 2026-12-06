@@ -17,6 +17,7 @@ use super::callback::Wrap;
 use super::callback_wrap::{Arg, Plan, Shape};
 use crate::body::recheck::Mark;
 use crate::body::{FnCx, LocalKind};
+use crate::fn_hiding::Origin;
 use crate::hir::{self, ExprKind as H, LocalId, TyId, TyKind, UseMode};
 
 impl FnCx<'_, '_> {
@@ -83,8 +84,19 @@ impl FnCx<'_, '_> {
         let frames = self.trial_frames();
         let diags = self.cx.diags.len();
         let keep = h.clone();
+        let (from, span, exact) = (h.ty, h.span, self.exact_fn(&h));
         match self.adapt_fn(h, exp) {
-            Ok(w) if self.cx.diags.len() == diags && w.ty == exp => Ok(w),
+            Ok(w) if self.cx.diags.len() == diags && w.ty == exp => {
+                // A rest parameter taking only `exp`'s arguments hides the others; a function
+                // taking fewer parameters is widened (`crate::fn_hiding`).
+                if matches!(self.cx.ty.kind(from), TyKind::FnPtr { rest: true, .. })
+                    && matches!(self.cx.ty.kind(exp), TyKind::FnPtr { rest: false, .. })
+                {
+                    self.cx.note_hide(exp, span, true);
+                }
+                self.cx.note_fn_widen(from, exp, span, exact);
+                Ok(w)
+            }
             _ => {
                 mark.rollback(self.cx);
                 self.restore_trial_frames(frames);
@@ -206,12 +218,39 @@ impl FnCx<'_, '_> {
         ok
     }
 
+    /// What `h` is known to be (`crate::fn_hiding`): an arrow or a declared function, whose
+    /// type lists all its parameters; a local of the body being checked (not a closure's),
+    /// whose writes (and a parameter's arguments) the pass reads; or, in a closure, a `const`
+    /// holding a closure (which the pass doesn't take to be that closure when it is a wrapper).
+    pub(super) fn exact_fn(&self, h: &hir::Expr) -> Origin {
+        match &h.kind {
+            H::Closure(d) | H::FnRef(d, _) => Origin::Closure(*d),
+            H::Call {
+                callee: hir::Callee::Def(g, _),
+                ..
+            } => Origin::Returned(*g),
+            H::Local(l, _) => match (self.cx.checking.last(), self.f.closure_consts.get(l)) {
+                (Some(d), _) if self.outer.is_empty() => Origin::Local(*d, *l),
+                (_, Some(c)) => Origin::Closure(*c),
+                _ => Origin::Unknown,
+            },
+            _ => Origin::Unknown,
+        }
+    }
+
     /// Does a function field of type `from` convert to `to` for an object copy
-    /// (`object_copy`): a wrapper of the shapes [`Self::fn_widens`] takes (not one with fewer
-    /// parameters) whose conversions check, tried on a hidden local?
+    /// (`object_copy`): a wrapper of the shapes [`Self::fn_widens`] takes, one taking fewer
+    /// parameters included (the copy's function passes the first ones, as a function value's
+    /// wrapper does; #3038), whose conversions check, tried on a hidden local? Also a nullable
+    /// function (`(() => T) | null` as `((x: A) => T) | null`), which converts as such a value
+    /// does: `null` as it is, a function through the wrapper.
     pub(super) fn fn_field_widens(&mut self, from: TyId, to: TyId) -> bool {
+        let (f, t) = match (self.cx.ty.opt_payload(from), self.cx.ty.opt_payload(to)) {
+            (Some(f), Some(t)) => (f, t),
+            _ => (from, to),
+        };
         !self.frameless()
-            && self.fn_widens(from, to, false)
+            && self.fn_widens(f, t, true)
             && self.passed_converts(from, to, velt_common::Span::default())
     }
 
@@ -282,8 +321,9 @@ impl FnCx<'_, '_> {
     }
 
     /// Where no frame holds a hidden local: a module-level function or constant `arg` (named,
-    /// it captures nothing) whose parameter types are wider than `exp`'s, wrapped as `(p…) =>
-    /// f(p…)` calling it by name.
+    /// it captures nothing) whose parameter types are wider than `exp`'s, or whose result type
+    /// differs where `exp` returns `any` or `unknown` (a promise, a number, #4021), wrapped as
+    /// `(p…) => f(p…)` calling it by name.
     pub(super) fn frameless_named_widened(
         &mut self,
         arg: &ast::Expr,
@@ -294,7 +334,10 @@ impl FnCx<'_, '_> {
         }
         let fn_ty = self.cx.ty.core(exp).unwrap_or(exp);
         let TyKind::FnPtr {
-            params: want, rest, ..
+            params: want,
+            ret: want_ret,
+            rest,
+            ..
         } = self.cx.ty.kind(fn_ty).clone()
         else {
             return None;
@@ -302,8 +345,16 @@ impl FnCx<'_, '_> {
         if self.cx.ty.has_error(fn_ty) {
             return None;
         }
-        let (own, own_rest) = match self.named_fn_sig(arg, false) {
-            Some(sig) => (sig.params, sig.rest),
+        let top = matches!(
+            self.cx.dynamic(want_ret),
+            Some(crate::any::Dynamic::Any | crate::any::Dynamic::Unknown)
+        );
+        let sig = self.named_fn_sig(arg, top);
+        // A module constant (not a generic function, which has no signature here either: it is
+        // wrapped by name, its type arguments inferred from `exp` in the wrapper).
+        let constant = sig.is_none() && self.names_module_constant(arg);
+        let (own, own_rest, own_ret) = match sig {
+            Some(sig) => (sig.params, sig.rest, sig.ret),
             // A module-level constant holding a function: its type, read without a trace.
             None => {
                 let mark = Mark::here(self.cx);
@@ -312,7 +363,9 @@ impl FnCx<'_, '_> {
                 mark.rollback(self.cx);
                 self.restore_trial_frames(frames);
                 match self.cx.ty.kind(t) {
-                    TyKind::FnPtr { params, rest, .. } => (params.clone(), *rest),
+                    TyKind::FnPtr {
+                        params, rest, ret, ..
+                    } => (params.clone(), *rest, Some(*ret)),
                     _ => return None,
                 }
             }
@@ -320,12 +373,15 @@ impl FnCx<'_, '_> {
         let shape = Shape::of(want.len(), rest);
         // A function taking fewer parameters gets the first ones (#943).
         let fewer = !own_rest && own.len() < shape.fixed;
+        // Its result converts to `any` or `unknown` in the wrapper.
+        let result = top && own_ret.is_some_and(|r| r != want_ret && !self.cx.ty.has_error(r));
         if !fewer
             && (Shape::of(own.len(), own_rest) != shape
-                || !own
-                    .iter()
-                    .zip(&want)
-                    .any(|(&o, &w)| self.param_differs(o, w)))
+                || !result
+                    && !own
+                        .iter()
+                        .zip(&want)
+                        .any(|(&o, &w)| self.param_differs(o, w)))
         {
             return None;
         }
@@ -334,9 +390,78 @@ impl FnCx<'_, '_> {
             false => shape.same(),
         };
         let callee = super::callback::Callee::Named(arg.clone());
-        self.widen_trial(fn_ty, |s| {
+        let w = self.widen_trial(fn_ty, |s| {
             s.wrap(callee, shape, &plan, Wrap::Call, Some(exp))
-        })
+        })?;
+        if !constant {
+            return Some(w);
+        }
+        Some(self.wrapped_constant(arg, fn_ty, w))
+    }
+
+    /// Does `arg` name a module-level value that is no function declaration (a `const`)?
+    fn names_module_constant(&mut self, arg: &ast::Expr) -> bool {
+        let ast::ExprKind::Ident(id) = &arg.kind else {
+            return false;
+        };
+        if self.peek_local_ty(&id.name).is_some() {
+            return false;
+        }
+        // An imported name is its defining item's (`Item::Def`), also through a re-export.
+        match self.cx.lookup_item_at(self.module, &id.name, id.span) {
+            Some(crate::ctx::Item::Def(d)) => {
+                !matches!(self.cx.info[d.0 as usize], crate::defs::DefInfo::Fn(_))
+            }
+            _ => false,
+        }
+    }
+
+    /// A module constant `arg` converted to `exp`: `(() => arg)()`, the arrow typed `() => exp`,
+    /// so the conversion is made in its body, where a frame holds the hidden local, and the
+    /// value stands for the constant's function (`viaConst === typed`, as in Node, `hir::
+    /// Program::fn_wrappers`); `w`, the wrapper calling it by name, when the arrow doesn't
+    /// check. The constant is read where the value is made too, so a read before its
+    /// initializer runs is reported as for any other (`crate::module_state`, #4021).
+    fn wrapped_constant(&mut self, arg: &ast::Expr, exp: TyId, w: hir::Expr) -> hir::Expr {
+        let span = arg.span;
+        let thunk = ast::Expr {
+            id: ast::NodeId(u32::MAX),
+            kind: ast::ExprKind::Arrow {
+                type_params: vec![],
+                params: vec![],
+                ret: None,
+                throws: None,
+                body: ast::ArrowBody::Expr(Box::new(arg.clone())),
+                is_async: false,
+            },
+            span,
+        };
+        let thunk_ty = self.cx.ty.intern(TyKind::FnPtr {
+            params: vec![],
+            ret: exp,
+            throws: self.cx.ty.never,
+            rest: false,
+        });
+        let made = self.widen_trial(exp, |s| {
+            let c = s.closure(&thunk, Some(thunk_ty), false);
+            let call = H::Call {
+                callee: hir::Callee::Indirect(Box::new(c)),
+                args: vec![],
+            };
+            s.mk(call, exp, span)
+        });
+        let value = made.unwrap_or(w);
+        let read = self.expr(arg, None, crate::body::Want::Move);
+        let (ty, span) = (value.ty, value.span);
+        let block = hir::Block {
+            stmts: vec![hir::Stmt {
+                kind: hir::StmtKind::Expr(read),
+                span,
+            }],
+            value: Some(Box::new(value)),
+            span,
+        };
+        self.mk(H::Block(block), ty, span)
     }
 
     /// `make()` kept when it reports nothing and gives a `fn_ty`, else rolled back.
@@ -444,7 +569,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `t` itself when it is a function type, or the function of a callable object type.
-    fn call_type(&mut self, t: TyId) -> Option<TyId> {
+    pub(super) fn call_type(&mut self, t: TyId) -> Option<TyId> {
         if matches!(self.cx.ty.kind(t), TyKind::FnPtr { .. }) {
             return Some(t);
         }

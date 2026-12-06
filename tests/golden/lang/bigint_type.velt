@@ -1,7 +1,6 @@
-// `bigint` as a type before `BigInt` values exist (#1088): a union naming it is its other
-// members, a conditional type testing it never takes that branch, and a type bound naming it
-// still chooses overloads by the bound (`signal({...})` takes the object signature).
-// `typeof x === "bigint"` and `case "bigint"` are always false.
+// `bigint` as a type in programs that make no bigint (#1088): unions, conditional types and type
+// bounds naming it, which still choose overloads by the bound (`signal({...})` takes the object
+// signature), and `typeof x === "bigint"` / `case "bigint"` tests that narrow to it.
 // check: no leaks
 type Primitive = string | number | boolean | symbol | bigint | null | undefined;
 type Widen<T> = T extends boolean

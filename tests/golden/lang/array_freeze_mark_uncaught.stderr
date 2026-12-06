@@ -1,0 +1,2 @@
+Uncaught TypeError: Cannot add property 1, object is not extensible at
+array_freeze_mark_uncaught.velt:4:3

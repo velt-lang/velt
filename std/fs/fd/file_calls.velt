@@ -1,19 +1,75 @@
 // velt/fs (internal): the default variant of `#fs-file-calls` (std/imports.velt): the C library's
 // file and directory calls whole files and directories make (std/fs/whole/posix.velt,
 // posix_calls.velt, std/fs/tree/posix.velt), which are `#fd-system`'s on macOS and Linux. WASI
-// has its own (std/fs/fd/wasi.velt).
+// has its own (std/fs/fd/wasi.velt). Each is declared here with the signature wasi.velt's has, so
+// that the two variants export the same API (a re-export from `#fd-system` names a module, which
+// a check of the variants cannot compare with a function).
 
-export {
-  closeFd,
-  fstatFd,
-  lastError,
-  listDir,
-  makeDir,
-  openPath,
-  readInto,
-  removeDir,
-  removeTree,
-  statPath,
-  unlinkPath,
-  writeFrom,
+import { Stat } from "velt/fs/fd/system";
+import {
+  closeFd as fdClose,
+  fstatFd as fdFstat,
+  lastError as fdLastError,
+  listDir as fdListDir,
+  makeDir as fdMakeDir,
+  openPath as fdOpenPath,
+  readInto as fdReadInto,
+  removeDir as fdRemoveDir,
+  removeTree as fdRemoveTree,
+  statPath as fdStatPath,
+  unlinkPath as fdUnlinkPath,
+  writeFrom as fdWriteFrom,
 } from "#fd-system";
+
+export function lastError(): i32 {
+  return fdLastError();
+}
+
+export function openPath(path: readonly u8[], oflag: i32, mode: u32): i32 {
+  return fdOpenPath(path, oflag, mode);
+}
+
+export function closeFd(fd: i32): i32 {
+  return fdClose(fd);
+}
+
+export function unlinkPath(path: readonly u8[]): i32 {
+  return fdUnlinkPath(path);
+}
+
+export function readInto(fd: i32, bytes: u8[], start: usize, end: usize, at: i64): isize {
+  return fdReadInto(fd, bytes, start, end, at);
+}
+
+export function writeFrom(fd: i32, bytes: readonly u8[], start: usize, end: usize, at: i64): isize {
+  return fdWriteFrom(fd, bytes, start, end, at);
+}
+
+export function fstatFd(fd: i32): Stat | null {
+  return fdFstat(fd);
+}
+
+export function statPath(path: readonly u8[], follow: bool): Stat | null {
+  return fdStatPath(path, follow);
+}
+
+export function makeDir(path: readonly u8[], mode: u32): i32 {
+  return fdMakeDir(path, mode);
+}
+
+export function removeDir(path: readonly u8[]): i32 {
+  return fdRemoveDir(path);
+}
+
+export function listDir(
+  path: readonly u8[],
+  names: string[],
+  types: u8[],
+  unknown: ((child: readonly u8[]) => u8) | null,
+): i32 {
+  return fdListDir(path, names, types, unknown);
+}
+
+export function removeTree(path: readonly u8[]): i32 {
+  return fdRemoveTree(path);
+}

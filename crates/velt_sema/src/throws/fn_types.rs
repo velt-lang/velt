@@ -16,6 +16,7 @@
 
 mod codec;
 mod rounds;
+mod site_match;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -70,7 +71,7 @@ pub(crate) struct FnTypeSeeds {
     /// The sites closures were created for, by the closures' spans, found through the
     /// variable of the function type each was checked against: a check without variables
     /// knows them only from here. Closures made at one span (a signature's adapters) each pick
-    /// the one their type is an instance of (`Ctx::closure_site_for`, #3033; unit-tested in
+    /// the one their type is an instance of (`Ctx::closure_sites_for`, #3033; unit-tested in
     /// `fn_flows`, an end-to-end golden waits on #3038: #3042).
     pub(super) closure_targets: FxHashMap<Span, Vec<Span>>,
     /// The names of interface methods the program writes as properties (`crate::iface_method_writes`):
@@ -83,6 +84,49 @@ pub(crate) struct FnTypeSeeds {
     pub(super) proxy_sites: FxHashSet<Span>,
     /// Check without any variable, also for the traps (`FnSites::doubted`).
     exact: bool,
+    /// The program converts to `any` a function that throws (`throws::any_calls`): a call
+    /// through `any` in a user module throws `any`.
+    pub(crate) any_calls_throw: bool,
+    /// The comparators of a typed array's `sort` / `toSorted` that the previous check found to
+    /// throw `any` (calling what calls through `any`), by span: they sort as an `any[]`'s
+    /// comparators that may throw do (`body/expr/in_place_chain.rs`).
+    pub(crate) any_sorts: FxHashSet<Span>,
+    /// Where the checks before the program was flagged reported errors (`Ctx::any_call_report`).
+    pub(crate) base_reported: FxHashSet<Span>,
+    /// The program is checked as one that converts no throwing function to `any`, whatever it
+    /// converts (`Ctx::without_any_calls`).
+    pub(super) any_calls_off: bool,
+    /// A check that found the flag while bodies were checked, and the program converting no
+    /// throwing function after all: this one finds it after inference only (`Ctx::any_calls_now`).
+    pub(super) no_early: bool,
+    /// The late `const`s (by name span) whose reads before the assignment stop the program, as
+    /// an uncaught error does, instead of throwing (`throws::tdz_stops`).
+    pub(crate) tdz_stops: FxHashSet<Span>,
+}
+
+/// Where a check stands on `FnTypeSeeds::any_calls_throw` before inference ends, when its
+/// seeds don't set it (`throws::any_calls`, `Ctx::any_calls_now`).
+#[derive(Clone, Default)]
+pub(crate) struct AnyNow {
+    /// A body converted to `any` a function known to throw while bodies were checked: the
+    /// calls through `any` throw `any` from then on.
+    pub(crate) live: bool,
+    /// A type was committed while the calls through `any` threw nothing (not `live`): a
+    /// program found to convert a throwing function is checked again with the flag.
+    pub(crate) dead: bool,
+    /// The types user code converted to `any` so far, without type parameters.
+    pub(crate) held: Vec<TyId>,
+    /// How many of `held` the last look at them saw.
+    pub(crate) tried: usize,
+    /// Inference found the flag, and this check goes on with it: the inference and checks
+    /// after it run again with the calls through `any` throwing `any`.
+    pub(crate) flagged: bool,
+    /// [`Ctx::any_calls_now`] is looking at `held`: what the functions there throw counts their
+    /// calls through `any` as nothing.
+    pub(crate) deciding: bool,
+    /// With the flag `live`, the check without it reported an `any`, or found a method glue
+    /// calls throwing one: base's own, or the types committed with it (`any_calls::note`).
+    pub(crate) unclear: bool,
 }
 
 /// The sites of one check: the sets it applies and what it found.
@@ -103,6 +147,20 @@ pub(crate) struct FnSites {
     /// The function values (by type) converted in this check into a site its variable names
     /// (`seed_fn_sites`): what they throw has its destination.
     pub(super) var_values: FxHashSet<TyId>,
+    /// A user module calls through `any` (`throws::any_calls`).
+    pub(crate) any_calls: bool,
+    /// The comparators of typed arrays' `sort` / `toSorted` calls in user modules of this
+    /// check, by span, that sort as before: one found to throw `any` is added to the seeds'
+    /// `any_sorts` ([`Ctx::any_sort_found`]).
+    pub(crate) sort_cmps: FxHashSet<Span>,
+    /// The late `const`s (by name span) a read of which throws its `ReferenceError` in this
+    /// check (`throws::tdz_stops`).
+    pub(crate) tdz_thrown: FxHashSet<Span>,
+    /// `ReferenceError`, when this check stopped reads of more late `const`s: the next check
+    /// infers its sets without what those reads threw (`throws::tdz_stops`).
+    pub(super) tdz_strip: Option<DefId>,
+    /// Where this check stands on the flag before inference ends (`throws::any_calls`).
+    pub(crate) any_now: AnyNow,
     /// Structural matches of a converted value's errors (its type, the sites, the errors),
     /// added at the end of the check unless the value reached a site through its variable
     /// ([`Ctx::flush_structural`]).
@@ -205,71 +263,6 @@ pub(crate) struct FnSites {
     pub(crate) site_closures: super::var_known::SiteClosures,
 }
 
-impl FnSites {
-    /// The sites of a check with `seeds`; `last`: the program is not checked again whatever
-    /// this check finds.
-    pub fn new(seeds: FnTypeSeeds, last: bool) -> Self {
-        let allowed = std::env::var_os("VELT_NO_SITE_VARS").is_none_or(|v| v.is_empty());
-        let user_vars = seeds.sites.is_empty() && !seeds.no_vars && allowed;
-        let trap_vars = allowed && !seeds.exact && !seeds.proxy_sites.is_empty();
-        FnSites {
-            use_vars: user_vars || trap_vars,
-            user_vars,
-            found: seeds.clone(),
-            seeds,
-            last,
-            ..Default::default()
-        }
-    }
-
-    /// The sets to check the program with again, when this check added to them.
-    pub fn grown(&self) -> Option<FnTypeSeeds> {
-        (self.grew && !self.last).then(|| self.found.clone())
-    }
-
-    /// The variables could not express what this check found: check again with their solved
-    /// sets written in (`throws::vars`).
-    pub(super) fn fallback(&mut self) {
-        self.found.no_vars = true;
-        self.grew = true;
-        let quiet = std::mem::take(&mut self.quiet);
-        merge_seeds(&mut self.found, quiet, &self.flows);
-    }
-
-    /// The check with error-set variables reported errors (`reported`): the sets to check the
-    /// program with again without variables (as written, the sets found by checking again),
-    /// whose diagnostics are the program's (`throws::vars`). Only while some set is not empty
-    /// and the program is not checked again anyway ([`Ctx::checked_again`]).
-    fn doubted(&self, reported: bool) -> Option<FnTypeSeeds> {
-        (reported && self.shows_vars()).then(|| {
-            let mut s = self.found.clone();
-            merge_seeds(&mut s, self.quiet.clone(), &self.flows);
-            s.no_vars = true;
-            s.exact = true;
-            s
-        })
-    }
-
-    /// Does a diagnostic of this check show a variable as nothing where a check without
-    /// variables shows its set: has it variables (a check without any shows none), a set that
-    /// is not empty (or not solved), and is it not checked again anyway with the sets it found
-    /// (without the program's variables)?
-    fn shows_vars(&self) -> bool {
-        let none = self.vars.is_empty() || self.sets_empty == Some(true);
-        self.use_vars && !none && !self.again()
-    }
-
-    /// Is this the last check, whatever it finds?
-    pub fn is_last(&self) -> bool {
-        self.last
-    }
-
-    /// Will the program be checked again (the passes after throws inference can be skipped)?
-    pub fn again(&self) -> bool {
-        self.grew && !self.last
-    }
-}
-
 impl Ctx<'_> {
     /// The sets to check the program with again when this check reported diagnostics
     /// (`reported`) that may show a variable as nothing, where a check without variables shows
@@ -366,13 +359,30 @@ impl Ctx<'_> {
         let inferred = inferred && err.is_some() && !gets_var;
         let err = err.unwrap_or(never);
         let plain_ret = ret;
-        // A function returning a promise or a generator rejects with its errors there.
+        // A function returning a promise or a generator rejects with its errors there. A call of
+        // a generator function value throws only what its defaults throw, before the generator
+        // exists, as in JavaScript (#4470): written without `throws`, a function type returning
+        // a generator has a second site for those, at `call_site`, which only the functions
+        // stored into it whose calls throw fill (`seed_fn_sites`, through `var_site`).
+        let call = match self.rejection_error(ret) {
+            Some(_)
+                if throws_clause.is_none() && !matches!(self.ty.kind(ret), TyKind::Promise(..)) =>
+            {
+                let key = call_site(span);
+                match gets_var {
+                    true => self.site_var(key, env.module),
+                    false => self.site_error(key, env.module),
+                }
+            }
+            _ => None,
+        };
         let throws = match self.rejection_error(ret) {
             Some(e) if err != never => {
                 let e = self.join_errors(Some(e), Some(err)).unwrap_or(never);
                 ret = self.with_rejection_error(ret, e);
-                never
+                call.unwrap_or(never)
             }
+            Some(_) => call.unwrap_or(never),
             _ => err,
         };
         let t = self.ty.intern(TyKind::FnPtr {
@@ -412,6 +422,20 @@ impl Ctx<'_> {
     /// initializer's type `t`: a function type is a site too (it may be assigned a closure that
     /// throws), as if written there.
     pub(crate) fn untyped_let_site(&mut self, t: TyId, span: Span, module: usize) -> TyId {
+        // A promise that can't reject: it rejects with what the promises assigned to it later
+        // reject with (`let p = plain(1); p = f(2)`), as a `Promise<T>` written there would.
+        if let TyKind::Promise(v, e) = *self.ty.kind(t) {
+            if e != self.ty.never {
+                return t;
+            }
+            return match self.site_error(span, module) {
+                Some(err) => self.ty.promise_rejecting(v, err),
+                None => {
+                    self.record_fn_site(span, module, t);
+                    t
+                }
+            };
+        }
         let TyKind::FnPtr {
             params,
             mut ret,
@@ -606,55 +630,6 @@ impl Ctx<'_> {
         e
     }
 
-    /// Can a value of `used` have been typed by site type `g`: equal, with `g`'s type
-    /// parameters (and deferred types) matching anything, and error types ignored. A part of
-    /// `used` that is a reported type error matches nothing: it would match every site.
-    pub(super) fn site_matches(&self, g: TyId, used: TyId, depth: u32) -> bool {
-        if g == used {
-            return true;
-        }
-        if depth > 32 {
-            return false;
-        }
-        let m = |a: TyId, b: TyId| self.site_matches(a, b, depth + 1);
-        let all =
-            |a: &[TyId], b: &[TyId]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| m(*x, *y));
-        match (self.ty.kind(g), self.ty.kind(used)) {
-            (_, TyKind::Error) => false,
-            (TyKind::Param(_) | TyKind::Op(..) | TyKind::Error, _) => true,
-            (
-                TyKind::FnPtr {
-                    params: p,
-                    ret: r,
-                    rest: pr,
-                    ..
-                },
-                TyKind::FnPtr {
-                    params: q,
-                    ret: s,
-                    rest: qr,
-                    ..
-                },
-            ) => pr == qr && all(p, q) && m(*r, *s),
-            (TyKind::Promise(a, _), TyKind::Promise(b, _)) => m(*a, *b),
-            (TyKind::Adt(..), TyKind::Adt(..))
-                if self.generator_site_matches(g, used, m).is_some() =>
-            {
-                self.generator_site_matches(g, used, m) == Some(true)
-            }
-            (TyKind::Adt(d, xs), TyKind::Adt(e, ys)) | (TyKind::Dyn(d, xs), TyKind::Dyn(e, ys)) => {
-                d == e && all(xs, ys)
-            }
-            (TyKind::Array(a), TyKind::Array(b))
-            | (TyKind::Shared(a), TyKind::Shared(b))
-            | (TyKind::Ptr(a), TyKind::Ptr(b)) => m(*a, *b),
-            (TyKind::Option(a, n), TyKind::Option(b, o)) => n == o && m(*a, *b),
-            (TyKind::Map(a, x), TyKind::Map(b, y)) => m(*a, *b) && m(*x, *y),
-            (TyKind::Tuple(xs), TyKind::Tuple(ys)) => all(xs, ys),
-            _ => false,
-        }
-    }
-
     /// `t` as a [`Portable`] type kept in an inferred error set: as in JavaScript any thrown
     /// value (`null`, a string, a class, `Error | null`), but only a small type, since the sets
     /// reach every call through their sites.
@@ -781,4 +756,20 @@ fn promise_payload_written(t: &ast::TypeExpr) -> Option<&ast::TypeExpr> {
         }
         _ => None,
     }
+}
+
+/// The key of the second site of the function type written at `span` returning a generator:
+/// what its calls throw (the defaults of a generator function stored into it). The span with its
+/// ends swapped, which no source span is (a written type is never empty).
+pub(crate) fn call_site(span: Span) -> Span {
+    Span {
+        lo: span.hi,
+        hi: span.lo,
+        ..span
+    }
+}
+
+/// Is `s` a [`call_site`] key?
+pub(crate) fn is_call_site(s: Span) -> bool {
+    s.lo > s.hi
 }

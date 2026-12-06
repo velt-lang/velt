@@ -39,10 +39,11 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
             return ExitCode::from(1);
         }
     };
+    pass_program_args(&opts.input, args);
     let mut sess = Session::new();
     sess.show_details = args.build.timings;
     sess.verbose = args.build.verbose;
-    let symbols = velt_rt_host::abi_symbols::symbol_table();
+    let symbols = super::process_statics::symbol_table();
     let mut session = DevSession::new(&symbols);
     // Lowering's counted types, carried from each version to the next (dev-warm-front-end.md).
     sess.counted_seed = Some(velt_vir::CountedSeed::default());
@@ -60,11 +61,11 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
     }
     // The kept check of a build that loaded, for the reload loop; none is kept otherwise.
     let mut kept = sess.kept.take().filter(|_| loaded.is_ok());
-    if let Some(socket) = std::env::var_os(velt_rt_host::dev::SOCKET_ENV) {
+    if let Some(socket) = std::env::var_os(crate::dev::SOCKET_ENV) {
         let mut files: Vec<_> = sess.sm.files().map(|(_, f)| f.path.clone()).collect();
         files.extend(super::native::source_files(opts.packages.as_ref()));
-        let ready =
-            velt_rt_host::dev::handover::report_build(socket.as_ref(), loaded.is_ok(), &files);
+        files.extend(driver::prebuilt_library_files());
+        let ready = crate::dev::handover::report_build(socket.as_ref(), loaded.is_ok(), &files);
         match ready {
             Ok(Some(channel)) => {
                 let seed = sess.counted_seed.take();
@@ -73,7 +74,7 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
                     .then(|| super::edits::Snapshot::of_build(&sess, &opts.input));
                 let kept = kept.take();
                 if let (true, Some(k)) = (args.build.verbose, &kept) {
-                    eprintln!("velt dev: {}", super::swap::kept_report(k));
+                    crate::style::line(format_args!("velt dev: {}", super::swap::kept_report(k)));
                 }
                 let interfaces = sess.interfaces.take();
                 let kept_own = kept.as_ref().and(own.clone());
@@ -104,14 +105,20 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
     let Ok(loaded) = loaded else {
         return ExitCode::from(1);
     };
-    let mut argv = vec![opts.input.display().to_string()];
-    argv.extend(args.args.iter().map(|a| a.to_string_lossy().into_owned()));
-    velt_rt_host::process::set_args(argv);
-    // Node's `process.argv[1]`: the script (`argv[0]` is the running `velt`).
-    let script = vpm::relpath::absolute(&opts.input);
-    velt_rt_host::process::set_script(script.display().to_string());
     let code = velt_rt_host::entry::run_main(loaded.main());
     std::process::exit(code)
+}
+
+/// The program's arguments (`argv()`: the source file, then what follows it on the command
+/// line) and Node's `process.argv[1]` (the script; `argv[0]` is the running `velt`), in the
+/// variables std reads them from (std/process/args_read.velt): this process's own arguments are
+/// velt's. Set first, while this process has one thread.
+fn pass_program_args(input: &std::path::Path, args: &DevArgs) {
+    use crate::commands::{argv_env, ARGV_VAR, SCRIPT_VAR};
+    let mut argv = vec![input.display().to_string()];
+    argv.extend(args.args.iter().map(|a| a.to_string_lossy().into_owned()));
+    std::env::set_var(ARGV_VAR, argv_env(&argv));
+    std::env::set_var(SCRIPT_VAR, vpm::relpath::absolute(input));
 }
 
 /// Front end, then JIT; the JIT time is recorded as the `jit` stage, with its steps.
@@ -124,8 +131,8 @@ fn compile_and_load(
     super::native::load_c_libraries(opts, &sess.c_libs).map_err(BuildError::Failed)?;
     let start = Instant::now();
     let mut steps = vec![];
-    let loaded = session
-        .load_timed(&program, &mut steps)
+    // The hook library's calls out reach this version (`calls_out.rs`).
+    let loaded = super::calls_out::load(session, &program, &mut steps)
         .map_err(|e| BuildError::Failed(format!("code generation failed: {e}")));
     sess.timings.push(("jit", start.elapsed()));
     sess.record_details("jit", &steps);

@@ -1,0 +1,41 @@
+// Row (#4034 follow-up): loops over a held `Map` or `Set` iterator (`const it = m.keys(); for
+// (const k of it)`), over a function's `const` map and a module `const` one, keys, values,
+// entries and a set's values, 60 rounds over 4,000 entries. Count instructions (cachegrind) at
+// base and head (bench/iter/map_iterators_ab.sh).
+import { Set } from "velt/collections";
+
+const words = new Map<string, number>();
+for (let i = 0; i < 4000; i++) {
+  words.set(`w${i}`, i);
+}
+
+function rounds(): number {
+  const m = new Map<number, string>();
+  const s = new Set<number>();
+  for (let i = 0; i < 4000; i++) {
+    m.set(i * 7, `v${i}`);
+    s.add(i * 3);
+  }
+  let check = 0;
+  for (let round = 0; round < 60; round++) {
+    const ks = words.keys();
+    for (const k of ks) {
+      check += k.length;
+    }
+    const vs = m.values();
+    for (const v of vs) {
+      check += v.length;
+    }
+    const es = m.entries();
+    for (const [k, v] of es) {
+      check += k + v.length;
+    }
+    const xs = s.values();
+    for (const x of xs) {
+      check += x;
+    }
+  }
+  return check;
+}
+
+console.log(rounds());

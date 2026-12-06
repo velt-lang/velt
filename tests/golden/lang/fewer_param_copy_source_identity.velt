@@ -1,0 +1,24 @@
+// Identity on the original's type only is not refused for a copy whose function field takes
+// fewer parameters (#3038): a copy is a `P`, which doesn't convert back to an `O`, so `===`,
+// `Object.is` and a `Set<O>` see only original objects, as in Node.
+type O = { f: () => number; k: string };
+type P = { f: (x: string) => number; k: string };
+
+function widen(o: O): P {
+  return o;
+}
+
+const seen = new Set<O>();
+
+function remember(o: O): boolean {
+  const had = seen.has(o);
+  seen.add(o);
+  return had;
+}
+
+const o: O = { f: () => 1, k: "a" };
+const same: O = o;
+const p = widen(o);
+console.log(o === same, o !== same, Object.is(o, same));
+console.log(remember(o), remember(same), seen.size);
+console.log(p.f("x"), p.k);

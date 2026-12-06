@@ -1,0 +1,50 @@
+// check: no leaks
+// In a program that converts a throwing function to `any`, a call through `any` throws `any`
+// (#1938). The errors calls through `any` add are never a compile error (#3916): a function
+// whose written `throws` clause doesn't allow `any` compiles, as before, and the error reaches
+// the clause's type when it is of a class the clause allows (`strict`), as in Node. A `catch`
+// inside, or `throws any`, is fine.
+// Node twin: any_call_throws_clause_error.mjs.
+class MyErr extends Error {}
+
+const boom: any = (): number => {
+  throw new MyErr("boom");
+};
+const fine: any = (): number => 7;
+
+function strict(f: any): number throws MyErr {
+  return f();
+}
+
+function wide(f: any): number throws any {
+  return f();
+}
+
+function inside(f: any): number throws MyErr {
+  try {
+    return f();
+  } catch (e) {
+    throw new MyErr(`${e}`);
+  }
+}
+
+console.log(strict(fine), wide(fine), inside(fine));
+function report(e: unknown): void {
+  console.log("caught", e instanceof MyErr, (e as Error).message);
+}
+
+try {
+  console.log(strict(boom));
+} catch (e) {
+  report(e);
+}
+try {
+  console.log(wide(boom));
+} catch (e) {
+  report(e);
+}
+try {
+  console.log(inside(boom));
+} catch (e) {
+  report(e);
+}

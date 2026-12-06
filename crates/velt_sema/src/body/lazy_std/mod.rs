@@ -36,10 +36,16 @@ mod hook_stubs;
 mod live;
 mod number_text;
 mod record_conversions;
+mod sched_lists;
+mod share_off;
 
 use record_conversions::holds_string_record;
+use sched_lists::SCHED_CELL_HOOKS;
+pub(crate) use sched_lists::{HOST_HOOKS, SCHED_HOOKS};
 
 pub(crate) use hook_stubs::{declared as declared_hook, stub as hook_stub};
+
+pub use live::{ANY_BIGINT, ANY_COLLECTIONS};
 
 pub(crate) use live::{
     assume, demanded as hooks_demanded, finish as finish_live, live_defs, prepare_walk,
@@ -131,6 +137,7 @@ pub(crate) fn is_helper(qualified: &str) -> bool {
                 && !SCHED_HOOKS.contains(&qualified)
                 && !HOST_HOOKS.contains(&qualified)
                 && !MODULE_HOOKS.contains(&qualified)
+                && !share_off::SHARE_OFF_HOOKS.contains(&qualified)
         }))
         || HELPER_NAMES.contains(&name)
         || velt_common::std_hooks::any_methods::is_any_method(name)
@@ -154,6 +161,8 @@ pub(crate) const RECORD_HOOKS: &[&str] = &[
     velt_common::std_hook!(record_view_set_one),
     velt_common::std_hook!(record_view_delete_one),
     velt_common::std_hook!(record_view_write_all),
+    velt_common::std_hook!(record_view_try_set_one),
+    velt_common::std_hook!(record_view_flush_check),
 ];
 
 /// Which free functions of a module lowering looks up by name.
@@ -207,6 +216,8 @@ pub(crate) struct Lazy {
     sched_hooks: bool,
     /// Have [`MODULE_HOOKS`] been reached?
     module_hooks: bool,
+    /// Have [`share_off::SHARE_OFF_HOOKS`] been reached?
+    share_off_hooks: bool,
     /// [`cpu_hook`] has demanded std/lang/hooks/cpu.
     cpu_hook: bool,
     /// The program's code converts a value that may hold a float to text: std's float printing
@@ -217,10 +228,10 @@ pub(crate) struct Lazy {
     dyn_held: FxHashSet<TyId>,
     dyn_generic: bool,
     /// Live types found unable to reach themselves (`live_constructs.rs` `may_cycle`), while
-    /// the live classes, `dyn_held`, `dyn_generic` and the live instantiations of generic
-    /// subclasses are `cycle_seen`; and whether one can, so the cycle hooks are reached.
+    /// the live classes, `dyn_held`, `dyn_generic`, the live instantiations of generic
+    /// subclasses and the implementations of interfaces are `cycle_seen`; and whether one can, so the cycle hooks are reached.
     cycle_closed: FxHashSet<TyId>,
-    cycle_seen: (usize, usize, bool, usize),
+    cycle_seen: ((usize, usize), bool, (usize, usize)),
     cycles: bool,
     /// Per live type `may_cycle` asked about: whether `console.log` takes it (`printable`).
     printable: FxHashMap<TyId, bool>,
@@ -256,12 +267,13 @@ impl Lazy {
             record_hooks: false,
             sched_hooks: false,
             module_hooks: false,
+            share_off_hooks: false,
             cpu_hook: false,
             float_text: false,
             dyn_held: FxHashSet::default(),
             dyn_generic: false,
             cycle_closed: FxHashSet::default(),
-            cycle_seen: (0, 0, false, 0),
+            cycle_seen: ((0, 0), false, (0, 0)),
             cycles: false,
             printable: FxHashMap::default(),
             live: live::Live::new(),
@@ -436,6 +448,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
         );
         sched_hooks(cx, &mut found);
         module_hooks(cx, &mut found);
+        share_off::share_off_hooks(cx, &mut found);
         cpu_hook(cx, &mut found);
         let mut checked = false;
         for d in found {
@@ -449,83 +462,12 @@ pub(crate) fn reach(cx: &mut Ctx) {
     }
 }
 
-/// The executor in Velt's hooks (velt_common `std_hooks.rs`, `sched_*`), which lowering calls on a
-/// native target ([`sched_hooks`]).
-pub(crate) const SCHED_HOOKS: &[&str] = &[
-    velt_common::std_hook!(program_thread),
-    velt_common::std_hook!(sched_export_enter),
-    velt_common::std_hook!(sched_export_exit),
-    velt_common::std_hook!(sched_block_on),
-    velt_common::std_hook!(sched_spawn),
-    velt_common::std_hook!(sched_yield),
-    velt_common::std_hook!(sched_yield_fut),
-    velt_common::std_hook!(sched_yield_ready),
-    velt_common::std_hook!(sched_yield_drop),
-    velt_common::std_hook!(sched_finish),
-    velt_common::std_hook!(sched_box),
-    velt_common::std_hook!(sched_start),
-    velt_common::std_hook!(sched_detach),
-    velt_common::std_hook!(sched_transfer),
-    velt_common::std_hook!(sched_share),
-    velt_common::std_hook!(sched_fut_id),
-    velt_common::std_hook!(sched_fut_alias),
-    velt_common::std_hook!(sched_fut_views),
-    velt_common::std_hook!(sched_handled),
-    velt_common::std_hook!(sched_peek),
-    velt_common::std_hook!(sched_await_tick),
-    velt_common::std_hook!(sched_await_ready),
-    velt_common::std_hook!(sched_microtask),
-    velt_common::std_hook!(sched_latch_new),
-    velt_common::std_hook!(sched_latch_free),
-    velt_common::std_hook!(sched_latch_open),
-    velt_common::std_hook!(sched_latch_wait),
-    velt_common::std_hook!(sched_keep_alive_acquire),
-    velt_common::std_hook!(sched_keep_alive_release),
-    velt_common::std_hook!(sched_unref_due),
-    velt_common::std_hook!(sched_tla_at),
-    velt_common::std_hook!(sched_spawn_fut),
-    velt_common::std_hook!(sched_pinned),
-    velt_common::std_hook!(sched_sleep),
-    velt_common::std_hook!(sched_all),
-    velt_common::std_hook!(sched_race),
-    velt_common::std_hook!(sched_timer_new),
-    velt_common::std_hook!(sched_timer_turn),
-    velt_common::std_hook!(sched_timer_again),
-    velt_common::std_hook!(sched_timer_clear),
-    velt_common::std_hook!(sched_timer_free),
-    velt_common::std_hook!(sched_uncaught_now),
-    velt_common::std_hook!(sched_exit),
-    velt_common::std_hook!(sched_module_state),
-    velt_common::std_hook!(sched_module_block),
-    velt_common::std_hook!(sched_module_ready),
-    velt_common::std_hook!(sched_module_touch),
-    velt_common::std_hook!(sched_module_with),
-    velt_common::std_hook!(sched_module_with_end),
-    velt_common::std_hook!(sched_task_id),
-];
-
-/// The debug cell check's hooks under the executor in Velt (sched_cells.velt): only a debug
-/// compiler emits the checks (velt_vir `LowerOptions::cell_checks`), so only it loads them.
-const SCHED_CELL_HOOKS: &[&str] = &[
-    velt_common::std_hook!(sched_cell_new),
-    velt_common::std_hook!(sched_cell_use),
-    velt_common::std_hook!(sched_cell_give),
-    velt_common::std_hook!(sched_cell_copy),
-    velt_common::std_hook!(sched_cell_free),
-];
-
 /// A check by units starts the hooks that wait for what the
 /// program does again: none is live yet.
 pub(super) fn units_restart(cx: &mut Ctx) {
     (cx.lazy.record_hooks, cx.lazy.sched_hooks) = (false, false);
+    cx.lazy.share_off_hooks = false;
 }
-
-/// A JS host's turns on the executor in Velt (sched_host.velt), checked with [`SCHED_HOOKS`] on
-/// wasm32 only: lowering calls them only for a JS host.
-pub(crate) const HOST_HOOKS: &[&str] = &[
-    velt_common::std_hook!(sched_host_main),
-    velt_common::std_hook!(sched_host_promise),
-];
 
 /// Adds [`SCHED_HOOKS`] to `found` the first time, on a native target (`Lazy::native_executor`)
 /// when live code runs on it (`live::Live::tasks`: async code, or an extern the executor serves). A
@@ -543,7 +485,7 @@ fn sched_hooks(cx: &mut Ctx, found: &mut Vec<DefId>) {
         return;
     }
     cx.lazy.sched_hooks = true;
-    if executor_declared(cx) {
+    if hook_stubs::executor_declared(cx) {
         // The process statics the object imports from the program, which defines them
         // (velt_common `std_hooks/prebuilt.rs`, "State"): `performance.now()`'s origin.
         cx.demand_std(velt_common::std_module!(lang_hooks_process_statics));
@@ -568,26 +510,6 @@ fn sched_hooks(cx: &mut Ctx, found: &mut Vec<DefId>) {
         cx.demand_std(velt_common::std_module!(lang_hooks_sched_cells));
         demanded::hooks(cx, SCHED_CELL_HOOKS, found);
     }
-}
-
-/// On WebAssembly, where the build links the executor's prebuilt object (velt_common
-/// `std_hooks/prebuilt.rs` `EXECUTOR`): every hook lowering may call of it declared as its entry
-/// point (`hook_stubs::declared_lowered`), and no executor module loaded; else false.
-fn executor_declared(cx: &mut Ctx) -> bool {
-    if !cx.wasm32 {
-        return false;
-    }
-    use velt_common::std_hooks::prebuilt::{of_object, EXECUTOR, HOST_MODULES};
-    let hooks: Vec<_> = (of_object(EXECUTOR, true, true).map(|(_, h)| h))
-        .filter(|h| h.lowered)
-        .collect();
-    // A JS host's turns (`HOST_MODULES`): declared where the build links them, needed nowhere
-    // else (lowering calls them only for a JS host).
-    let mut all = true;
-    for h in hooks {
-        all &= hook_stubs::declared_lowered(cx, h) || HOST_MODULES.contains(&h.module_entry);
-    }
-    all
 }
 
 /// The hooks of module state in a program without the executor (module_blocks.velt): lowering
@@ -672,6 +594,17 @@ fn check_found(cx: &mut Ctx, d: DefId) -> bool {
         false => super::ensure_body(cx, d),
     }
     true
+}
+
+/// The program's own code converts to a record ([`record_hooks_needed`]): its hooks' module is
+/// loaded now, while the walk goes on, as with std up front. A dispatch over every class that a
+/// body checked later writes (the text glue's `Object.prototype.toString.call`,
+/// `FnCx::dynamic_class_match`) lists the classes loaded by then: loaded only after the walk, the
+/// module's classes would be missing from it. [`reach`] marks and checks the hooks.
+pub(super) fn demand_record_module(cx: &mut Ctx) {
+    if !cx.lazy.record_hooks && !cx.lazy.live.finishing && record_hooks_needed(cx) {
+        cx.demand_std(velt_common::std_module!(lang_hooks_any_record));
+    }
 }
 
 /// Does the program need [`RECORD_HOOKS`]: an explicit conversion of an `any` to a type holding
@@ -785,6 +718,7 @@ crate::units::codec::structs! {
         on, check_all, native_executor, jit, modules, subclasses, user_record, generic_any,
         record_conversion, record_hooks, sched_hooks, cpu_hook, float_text, dyn_held,
         dyn_generic, cycle_closed, cycle_seen, cycles, live, stubs, printable, module_hooks,
+        share_off_hooks,
         units_live_memo, units_live_constructs,
     }
     Mode {

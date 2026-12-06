@@ -27,12 +27,14 @@ impl FnCx<'_, '_> {
         };
         let h = self.expr(arg, None, Want::Borrow);
         if self.cx.ty.is_bottom(h.ty) {
-            return self.error_expr(span);
+            return self.bottom_operand(vec![], h, span);
         }
         let bool_ = self.cx.ty.bool_;
         let t = h.ty;
         let frozen_literal = matches!(self.cx.ty.kind(t), TyKind::Adt(d, _) if self.cx.objects.frozen_defs.contains(d));
-        let object = matches!(self.cx.ty.kind(t), TyKind::Adt(..)) && self.cx.is_object_type(t);
+        // An array's frozen mark (`frozen_array.rs`): `false` for a type never frozen.
+        let object = (matches!(self.cx.ty.kind(t), TyKind::Adt(..)) && self.cx.is_object_type(t))
+            || self.cx.ty.array_elem(t).is_some();
         let answer = match () {
             _ if frozen_literal => Some(true),
             _ if object => None,

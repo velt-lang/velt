@@ -60,6 +60,22 @@ impl FnCx<'_, '_> {
             let v = self.coerce_dynamic(h, symbol, checked_from_unknown)?;
             return Ok(self.checked_unique(v, d, exp));
         }
+        // A frozen array's writes through `any` would not test its mark (`frozen_array.rs`).
+        if to.is_some() && from.is_none() && self.reject_frozen_array_dynamic(&h, exp) {
+            return Ok(self.error_expr(h.span));
+        }
+        // An `any` (`unknown`, `object`) as a record of `unknown` values is a view of its object,
+        // as one of `any` values is (record_view_cast.rs): lowering sees `Record<string, any>`.
+        // Not in std, whose conversions make no views (velt_vir lower/record_view.rs).
+        if from.is_some() && to.is_none() && !self.cx.scopes[self.module].is_std {
+            if self.record_of_unknown(exp) {
+                self.cx.any_unknown_views = true;
+            }
+            // A record a write through which may reach an object (`Write::view`).
+            if self.record_of_dynamic(exp) {
+                self.cx.object_copies.dynamic_records = true;
+            }
+        }
         match (from, to) {
             (None, None) => Err(h),
             (None, Some(d)) if !self.takes_static(d, h.ty) => Err(h),
@@ -83,13 +99,27 @@ impl FnCx<'_, '_> {
                 Ok(self.unbox_dynamic(h, exp))
             }
             (Some(_), None) if self.dynamic_option(exp) => self.dynamic_to_dynamic_option(h, exp),
+            // An `object` where a `Record<string, any>` is expected, as TypeScript allows: the
+            // record views the object it holds, as `as Record<string, any>` makes it (#3055).
+            (Some(Dynamic::Object), None) if self.string_any_record(exp) => {
+                Ok(self.unbox_dynamic(h, exp))
+            }
             (Some(_), None) if !checked_from_unknown => Err(h),
             (Some(_), None) => Ok(self.unbox_dynamic(h, exp)),
         }
     }
 
-    /// An `any` / `unknown` where a `never` is expected (also a `bigint`, which is `never`,
-    /// #1088): no value converts.
+    /// Is `t` a `Record<string, any>` (a value of which TypeScript lets any `object` be)? Not
+    /// one with named members, which an `object` need not have.
+    pub(super) fn string_any_record(&self, t: TyId) -> bool {
+        self.cx.record_view(t).is_none()
+            && self.record_args(t).is_some_and(|(k, v)| {
+                k == self.cx.ty.str_ && self.cx.dynamic(v) == Some(Dynamic::Any)
+            })
+    }
+
+    /// An `any` / `unknown` where a `never` is expected (also a `bigint` where velt/math's
+    /// `BigInt` isn't loaded, #1088): no value converts.
     fn dynamic_to_never(&mut self, h: hir::Expr) -> hir::Expr {
         let f = self.cx.display(h.ty);
         let mut d = Diagnostic::error(format!("an `{f}` value cannot be a `never`"), h.span)
@@ -285,6 +315,10 @@ impl FnCx<'_, '_> {
             return Err(h);
         };
         self.cx.note_dyn_object_source(h.ty);
+        if !self.cx.scopes[self.module].is_std {
+            self.cx.note_any_held(h.ty);
+            self.note_held_text(h.ty);
+        }
         let mut h = h;
         self.force_move(&mut h);
         Ok(self.mk(
