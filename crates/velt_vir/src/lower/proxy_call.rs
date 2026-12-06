@@ -138,8 +138,7 @@ impl FnLower<'_, '_> {
         let buf = match params.is_empty() {
             true => cint(0, Ty::Ptr),
             false => {
-                let tup = self.cx.intern(TyKind::Tuple(vec![any; params.len()]));
-                let tvt = self.cx.ty(tup);
+                let tvt = self.cx.any_args_ty(params.len());
                 let buf = Place::local(self.temp(tvt));
                 for (k, (a, &p)) in argv.iter().zip(params).enumerate() {
                     let pv = match self.cx.ty(p) {

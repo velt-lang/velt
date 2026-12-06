@@ -20,9 +20,9 @@ import * as bd from "./sched_budget";
 import * as io from "./sched_io";
 import * as m from "./sched_mem";
 import * as tb from "./sched_io_table";
-import * as q from "./sched_queue";
 import * as sp from "./sched_spread";
 import * as t from "./sched_task";
+import * as wo from "./sched_wake_output";
 
 // A waiter: its source's handle, what it waits for, its place in the source's list, its waker,
 // the source it is linked into (0: none), its deadline (monotonic nanoseconds, 0: none), its
@@ -81,7 +81,7 @@ export function wakeAll(s: usize): void {
       m.st(w + W_WAKER, 0);
       if (m.ld32(w + W_KIND) !== io.K_READ) {
         // Room to write: output, which waits behind input (sched_task.velt `asOutput`).
-        q.wakeOutput(k);
+        wo.wakeOutput(k);
       } else {
         m.wakeOwned(k);
       }

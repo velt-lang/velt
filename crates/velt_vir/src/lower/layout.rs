@@ -218,7 +218,11 @@ impl Cx<'_> {
                 a
             }
             TyKind::Tuple(es) => {
-                let tys = self.stored_tys(es);
+                let mut tys = self.stored_tys(es);
+                // A tuple view type's word before the elements (tuple_view.rs).
+                if self.tuple_view(t) {
+                    tys.insert(0, Ty::Ptr);
+                }
                 self.new_agg("tuple".into(), &tys)
             }
             TyKind::Option(e, _) => {
@@ -245,7 +249,7 @@ impl Cx<'_> {
     /// vtable pointer, skipping `void` fields). Meaningless for a `void` field itself.
     pub(super) fn vir_field(&mut self, t: TyId, i: u32) -> u32 {
         let (tys, base) = match self.kind(t) {
-            TyKind::Tuple(es) => (es, 0),
+            TyKind::Tuple(es) => (es, self.tuple_view_base(t)),
             TyKind::Adt(..) if self.is_class(t) => {
                 let base = self.obj_field_base(t);
                 (self.adt_field_tys(t), base)

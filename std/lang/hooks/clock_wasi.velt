@@ -27,10 +27,27 @@ function clockNs(id: u32): u64 {
     p = Ptr.addressOf(block);
     BUFFER.set(p as u64);
   }
-  // SAFETY: this thread's buffer holds the u64 the call writes; only this call uses it.
+  return readAt(id, p);
+}
+
+/**
+ * Clock `id` in nanoseconds, read into `p` (8 bytes the caller holds for this call); 0 when it
+ * can't be read.
+ */
+function readAt(id: u32, p: usize): u64 {
+  // SAFETY: `p` holds the u64 the call writes; only this call uses it (the caller's promise).
   const rc = unsafe { __wasi_clock_time_get(id, 1, Ptr.orNull<u64>(p)) };
-  // SAFETY: inside the buffer, which the call filled when it returned 0.
+  // SAFETY: inside it, which the call filled when it returned 0.
   return rc === 0 ? unsafe { addressLoad<u64>(p) } : 0;
+}
+
+/**
+ * The monotonic clock in nanoseconds, read into `p` (8 bytes, 8-aligned, the caller's for this
+ * call): no thread's buffer to find (the executor's worker block holds one: sched_clock_at.velt
+ * `clockAt`).
+ */
+export function monotonicNsAt(p: usize): u64 {
+  return readAt(MONOTONIC, p);
 }
 
 /** The monotonic clock in nanoseconds. */
