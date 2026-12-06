@@ -148,7 +148,8 @@ export function helped(e: usize, g: usize): void {
   const queued = q.len(e);
   q.unlock(e, mode);
   m.swap(e + t.E_QUEUED, queued);
-  if (queued >= WAKE_HELPER) {
+  // Not while tasks stay on their worker: a helper would borrow nothing (sched_spread.velt).
+  if (queued >= WAKE_HELPER && m.ld(g + t.E_STAY) === 0) {
     wakeSleeper(e, g);
   }
 }
@@ -254,6 +255,15 @@ export function unpark(w: usize): void {
     }
     return;
   }
+  wakeParked(w);
+}
+
+/**
+ * `unpark` of worker `w`, whose park word was up: out of line, so a waker that finds the worker
+ * awake (the usual case: its caller inlines `unpark`) carries only the look at the word.
+ */
+@noInline
+function wakeParked(w: usize): void {
   // Counted before the wake, so a scan that reads the count after it sees the wake.
   m.incOrdered(w + t.E_UNPARKS);
   if (m.cas32(w + t.E_PARK, 1, 0) === 1) {

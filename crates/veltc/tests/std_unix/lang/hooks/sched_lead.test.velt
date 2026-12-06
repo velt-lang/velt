@@ -109,6 +109,12 @@ describe("velt/lang/hooks the worker that waited for every worker's I/O", () => 
     expect(m.load32(sleeper + t.E_PARK)).toBe(0);
     expect(m.load(sleeper + t.E_UNPARKS)).toBe(1);
     expect(m.load(lead + t.E_QUEUED)).toBe(ld.WAKE_HELPER);
+    // While tasks stay on their worker, a helper would borrow nothing: it sleeps on.
+    m.st32(sleeper + t.E_PARK, 1);
+    m.st(g + t.E_STAY, 1);
+    ld.helped(lead, g);
+    expect(m.load32(sleeper + t.E_PARK)).toBe(1);
+    expect(m.load(sleeper + t.E_UNPARKS)).toBe(1);
     for (const k of tasks) {
       m.release(k, TASK);
     }
