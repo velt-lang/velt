@@ -479,5 +479,5 @@ fn nested_parens_parse() {
         "(a, ".repeat(n),
         ")".repeat(n)
     );
-    assert!(!errors(&commas).is_empty());
+    parse_ok(&commas);
 }

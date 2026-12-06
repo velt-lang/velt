@@ -509,8 +509,7 @@ impl FnLower<'_, '_> {
     /// in a `read` callback). Natively the plain one is std's compare-and-swap
     /// (std/lang/hooks/mutex.velt), whose slow path waits when the lock is held, and the checked
     /// one std's `mutexLockChecked` (mutex_slow.velt), which refuses it in read mode first; so on
-    /// WASI, where the slow path stops the program (one thread). A JS host keeps the runtime's lock
-    /// and executor (velt_rt_wasm).
+    /// WebAssembly, where the slow path stops the program (one thread).
     fn mutex_lock_call(&mut self, lock_fn: Rt, lock: Operand) {
         match lock_fn {
             Rt::MutexLock if self.inline_mutex() => {
@@ -540,7 +539,7 @@ impl FnLower<'_, '_> {
         };
     }
 
-    /// Does a `Mutex` lock inline with std's hooks? Where the executor in Velt runs (native, WASI),
+    /// Does a `Mutex` lock inline with std's hooks? Where the executor in Velt runs (every target),
     /// when sema demanded them (`Construct::Mutex`): a program sema did not walk (a hand-built
     /// one) calls the runtime.
     fn inline_mutex(&self) -> bool {

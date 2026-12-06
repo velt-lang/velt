@@ -157,7 +157,7 @@ const HOOK_BUILDS: [(bool, Option<&str>); 2] = [(true, Some("native")), (false, 
 /// one link (velt_common `std_hooks/prebuilt.rs` `for_target`), among them the executor in
 /// Velt's (`EXECUTOR`), each one object for debug and release builds alike (the target's default
 /// CPU).
-const WASM_HOOK_TARGETS: &[&str] = &["wasm32-wasip1"];
+const WASM_HOOK_TARGETS: &[&str] = &["wasm32-wasip1", "wasm32-unknown-unknown"];
 
 /// Compile and store the object of every prebuilt hook module the cache lacks
 /// (`std_cache::prebuilt`), for each of [`HOOK_BUILDS`], and for each of [`WASM_HOOK_TARGETS`]

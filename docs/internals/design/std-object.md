@@ -245,7 +245,7 @@ it reaches, into one object (`std_cache/prebuilt.rs`, `prebuilt_object.rs`):
 - **Filled** by `velt cache warm`, which compiles every prebuilt module's object for the default
   CPU and for `native`, and by `VELT_PREBUILT_HOOKS=fill` after a build that missed.
   `VELT_PREBUILT_HOOKS=0` turns prebuilt objects off. `velt cache warm` also fills the objects
-  WebAssembly builds link (below), for wasm32-wasip1.
+  WebAssembly builds link (below), for wasm32-wasip1 and wasm32-unknown-unknown.
 - **WebAssembly** links the objects of every prebuilt module as native builds do, compiled for
   its target, except the executor's modules and module_blocks.velt: one object serves them
   together there, the executor in Velt's (`prebuilt::EXECUTOR`, `prebuilt::object_of`), so that a

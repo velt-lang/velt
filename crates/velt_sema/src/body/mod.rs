@@ -41,6 +41,7 @@ pub(crate) mod assigned;
 mod checked_copies;
 mod closure_assigned;
 pub(crate) mod closure_group;
+mod comma;
 mod const_borrow;
 mod consume;
 mod ctor;

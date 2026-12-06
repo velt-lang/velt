@@ -11,7 +11,8 @@ rust/              ws-bench-rust: MODE=raw (plain tokio-tungstenite) or MODE=hyp
                    upgrade, mutex-guarded halves); READ_BUF sets the read buffer
 load/              ws-load: tokio + tokio-tungstenite load generator (THREADS=4 by default)
 bench.py           starts each server fresh per scenario, samples RSS + CPU time, runs ws-load
-vm/                build.sh and bench_vm.py: the many-core runs on an Azure VM
+vm/                build.sh and bench_vm.py: the many-core runs, cores pinned (an Azure VM
+                   through run.sh, or any Linux machine)
 autobahn/          the Autobahn TestSuite configurations for the server and client codecs
 ```
 
@@ -22,7 +23,7 @@ connection on `/bcast`, the sender included), takes the port as `argv[1]` and li
 ## Running
 
 ```sh
-cargo build --release -p veltc -p velt_rt
+cargo build --release -p veltc -p velt_rt -p velt_rt_shared
 VELT_STD=std target/release/velt build --release bench/websocket/velt/server.velt \
   -o bench/websocket/.work/velt-server
 VELT_STD=std target/release/velt build --release bench/websocket/velt-raw/server.velt \
@@ -34,7 +35,24 @@ bench/websocket/bench.py                 # velt node bun rust-raw rust-hyper; QU
 SCENARIOS=echo-100,conns bench/websocket/bench.py velt bun
 ```
 
-Results go to `results/<timestamp>.jsonl`, one line per server and scenario.
+Results go to `results/<timestamp>.jsonl`, one line per server and scenario. `velt build
+--release` must not warn that it linked a debug build of the runtime: the numbers would be a
+debug runtime's.
+
+For runs with the server and the load generator on separate cores, and worker counts, use
+`vm/bench_vm.py` on any Linux machine (its header lists the options). On 6 cores + SMT
+(vCPUs 0-5, siblings 6-11), with the server on cores 0-3 and their siblings idle:
+
+```sh
+export BENCH=$PWD/bench/websocket WORK=<dir with velt-server, velt-raw-server>
+export SERVER_CPUS=0,1,2,3 CLIENT_CPUS=4,5,10,11 CLIENT_THREADS=4 ECHO_CONNS=100
+bench/websocket/vm/bench_vm.py --threads 1,4,d --repeat 3 scale echo4k pipe bcast conns
+```
+
+The Velt servers take their worker count from `VELT_THREADS` (`d`: unset, the executor's default
+count, run on all of `SERVER_CPUS`), rust-raw from `TOKIO_WORKER_THREADS`; Bun and Node run on one
+core.
+Measured results go on the issue that tracks server performance, not into this directory.
 
 ## Scenarios
 
@@ -59,9 +77,9 @@ never share a core. Raw rows: `vm/results-20261010-d48as_v5.jsonl` and, for `vel
 These runs predate the `http-server` package and the executor in Velt: `velt` is the server on
 the runtime's HTTP server with the WebSocket codec of the time (on the velt-raw design), and the
 two velt-raw rows ran on the runtime's two schedulers (tokio's work stealing, and a per-core
-prototype). Those schedulers are gone: `vm/bench_vm.py`'s `velt-raw-steal` and
-`velt-raw-per-core` still set `VELT_SCHEDULER`, which nothing reads any more, so both now run the
-executor in Velt.
+prototype, chosen with `VELT_SCHEDULER`). Both schedulers are gone: `vm/bench_vm.py` now runs a
+single `velt-raw`, on the executor in Velt, and the tables below cannot be reproduced as they
+stand.
 
 **One message in flight per connection (echo, 1000 connections), round trips/s:**
 
