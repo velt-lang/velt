@@ -1,0 +1,23 @@
+module initializer b,a {"b":"o1","a":20} 0
+module element 0 a,b {"a":0,"b":"e0"} 0
+module element 1 b,a {"b":"o1","a":1} 0
+module binding b,a {"b":"o3","a":3} 0
+module element, key after b,a {"b":"o1","a":10} 0
+module element at a call b,a {"b":"o1","a":1} 1
+call field b,a {"b":"o1","a":1} 2
+call field, key after b,a {"b":"k","a":1} 3
+call element b,a {"b":"o1","a":1} 4
+call element, then another b,a {"b":"e0","a":0} 6
+call field element b,a {"b":"o5","a":5} 7
+non-null call b,a {"b":"o1","a":1} 8
+non-null call, key after b,a {"b":"o3","a":0} 9
+module grid b,a {"b":"o3","a":3} 11
+module elements at j-- b,a {"b":"e0","a":0} 11
+map get element b,a {"b":"o1","a":1} 11
+call element, optional key c,b,a {"c":false,"b":5,"a":6} 12
+call field, optional key c,b,a {"c":false,"b":5,"a":6} 13
+call element field c,b,a {"c":false,"b":5,"a":6} 14
+two call elements b,a,c {"b":5,"a":6,"c":false} 16
+module element written b,a {"b":"n","a":7} 16
+16
+module element at an await b,a {"b":"o1","a":30} 17
