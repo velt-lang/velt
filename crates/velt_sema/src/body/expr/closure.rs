@@ -272,7 +272,12 @@ impl FnCx<'_, '_> {
             std_callback.is_some() && ret.is_none() && ret_ty == Some(self.cx.ty.bool_);
         frame.trap_key = self.trap_key_of(e);
         frame.any_calls_kept = declared_err.is_some_and(|t| self.allows_no_any(t));
-        frame.tdz_kept = declared_err.is_some_and(|t| self.allows_no_reference_error(t));
+        // A typed sort's comparator throws the error instead: the check that finds it has the
+        // sort take comparators that may throw (`Ctx::any_sort_found`, #4505).
+        let sorts = &self.cx.fn_sites;
+        let sort_cmp = !sorts.is_last() && sorts.sort_cmps.contains(&span);
+        frame.tdz_kept =
+            !sort_cmp && declared_err.is_some_and(|t| self.allows_no_reference_error(t));
         let saved = std::mem::replace(&mut self.f, frame);
         self.outer.push(saved);
         if let Some((g, m, _)) = member {
