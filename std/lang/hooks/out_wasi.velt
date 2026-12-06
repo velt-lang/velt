@@ -2,11 +2,13 @@
 // (`#stdout-os`): wasi-libc's `write` until every byte is out, again after `EINTR`; any other error
 // (a closed pipe, a full disk) drops the bytes, as `console.log` does in Node (WASI has no
 // `SIGPIPE` to end the program with). One thread: no thread keys, no sleeps at the writer's lock,
-// no thread ends to watch. No exit flush to register (`#stdout-exit`: out_exit_none.velt).
+// no thread ends to watch. The C library's `exit` runs the writer's exit flush (`registerAtExit`),
+// as on macOS and Linux: the runtime's own exits (a fatal error in its Rust) go through it.
 
 import { Ptr } from "velt/ffi/ptr";
 import { errno } from "velt/ffi/errno";
 
+export { registerAtExit } from "./out_atexit";
 export { wordWait, wordWake } from "./word_wait_none";
 
 declare c("c") function write$outw(fd: i32, buf: Ptr<u8> | null, n: usize): isize;
@@ -29,16 +31,7 @@ export function pauseMs(): u32 {
   return 1;
 }
 
-/**
- * No exit flush to register: WebAssembly's `#stdout-exit` (out_exit_none.velt) registers none, so
- * nothing calls this or `registerThreadEnd`; the variants of `#stdout-os` export the same names.
- */
-export function registerAtExit(f: usize): void {}
-
-/** One thread: no thread ends to watch. */
-export function registerThreadEnd(f: usize): void {}
-
-/** Only the native exit flush asks (out_exit_c.velt), which no WASI build has. */
+/** The process's end runs the flush itself (`exit`), never a thread's end. */
 export function endIsExit(): bool {
   return false;
 }
@@ -50,6 +43,9 @@ export function writeStarts(): void {}
 export function writeReached(): u32 {
   return 2;
 }
+
+/** One thread: no thread ends to watch. */
+export function registerThreadEnd(f: usize): void {}
 
 /** One thread: its buffer is given back at the process's end. */
 export function watchThreadExit(b: usize): void {}

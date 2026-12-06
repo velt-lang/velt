@@ -340,7 +340,7 @@ fn is_cpu_start(symbol: &str) -> bool {
 fn is_output_writer(symbol: &str) -> bool {
     /// The writer's files as their symbols name them, through the `N` before the item: the
     /// mangling doubles an underscore, and the length counts it doubled.
-    const FILES: [&str; 18] = [
+    const FILES: [&str; 16] = [
         "6stdoutN",
         "11out__nativeN",
         "11out__hookedN",
@@ -351,8 +351,6 @@ fn is_output_writer(symbol: &str) -> bool {
         "10out__win32N",
         "16out__exit__win32N",
         "9out__wasiN",
-        "12out__exit__cN",
-        "15out__exit__noneN",
         "14stdout__bufferN",
         "14stdout__sharedN",
         "13stdout__blockN",
@@ -758,8 +756,6 @@ mod tests {
             "out_win32",
             "out_exit_win32",
             "out_wasi",
-            "out_exit_c",
-            "out_exit_none",
             "stdout_buffer",
             "stdout_shared",
             "stdout_block",

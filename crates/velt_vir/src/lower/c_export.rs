@@ -28,7 +28,7 @@ use crate::vir::{Const, Function, Linkage, Operand, Rvalue, Terminator, Ty};
 const SCHED_EXPORTS: &str = "std_sched_";
 
 /// Std's exports that run no task code, so the executor holds nothing around their calls: the
-/// stdout writer's flush at the end of the process or of a thread (std/lang/hooks/out_exit_c.velt
+/// stdout writer's flush at the end of the process or of a thread (std/lang/hooks/out_native.velt
 /// `flushAtExit`) writes bytes and frees blocks. Every native program that prints registers it at
 /// its start, and the hold's release (sched_foreign.velt) reaches the whole executor.
 const UNHELD_EXPORTS: &[&str] = &["std_stdout_flush_at_exit"];
@@ -46,6 +46,13 @@ const BY_ROLE_EXPORTS: &[&str] = &["std_sched_blocking"];
 /// where rw_end.velt is loaded whatever it calls, builds the same functions as on demand.
 const ADDRESS_EXPORTS: &[&str] = &["std_rw_thread_end"];
 
+/// std's exports that std's own code hands to the C library by their address on WebAssembly too:
+/// the stdout writer's exit flush, which WASI's writer registers with wasi-libc's `exit`
+/// (std/lang/hooks/out_wasi.velt `registerAtExit`), the end of a program the runtime ends by
+/// itself (its executor's exit, a fatal error in its Rust). A function the module's table holds,
+/// not a module export: not seeded, not reported, built by its `exportedAddress`.
+const WASM_ADDRESS_EXPORTS: &[&str] = &["std_stdout_flush_at_exit"];
+
 impl Cx<'_> {
     /// Queues the C function of every `@export` of the program (on WebAssembly, reports each).
     pub(super) fn seed_c_exports(&mut self) {
@@ -55,13 +62,11 @@ impl Cx<'_> {
         if self.target.trim().starts_with("wasm") {
             // The executor in Velt's exports (std/lang/hooks/sched*.velt) are live whenever
             // `VELT_SCHEDULER=std` is set, but a WebAssembly build keeps the runtime's executor
-            // (lower/sched.rs) and never takes their addresses: left out, not reported.
-            for e in self
-                .hir
-                .c_exports
-                .iter()
-                .filter(|e| !e.name.starts_with("std_sched_"))
-            {
+            // (lower/sched.rs) and never takes their addresses: left out, not reported. std's
+            // exports handed to the C library by address (`WASM_ADDRESS_EXPORTS`) are built by it.
+            for e in self.hir.c_exports.iter().filter(|e| {
+                !e.name.starts_with("std_sched_") && !WASM_ADDRESS_EXPORTS.contains(&e.name.as_str())
+            }) {
                 self.c_clashes.push(
                     velt_common::Diagnostic::error(
                         format!("`@export(\"{}\")` has no WebAssembly form: a module has no C callers to link with", e.name),

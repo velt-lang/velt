@@ -92,14 +92,6 @@ export const imports: Imports = {
     wasi: "./lang/hooks/out_wasi.velt",
     default: "./lang/hooks/out_posix.velt",
   },
-  /**
-   * The writer's flush at an exit the runtime takes by itself (a C library's `exit`): none on
-   * WebAssembly, whose modules export no C functions.
-   */
-  "#stdout-exit": {
-    wasm: "./lang/hooks/out_exit_none.velt",
-    default: "./lang/hooks/out_exit_c.velt",
-  },
   "#out-libc": {
     darwin: "./lang/hooks/out_darwin.velt",
     linux: "./lang/hooks/out_linux.velt",

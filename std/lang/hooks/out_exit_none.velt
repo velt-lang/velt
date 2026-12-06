@@ -1,8 +1,0 @@
-// velt/lang/hooks (internal): standard output's flush at the end of the process on WebAssembly
-// (`#stdout-exit`): none. A module exports no C functions there, so the C library's `exit` has no
-// flush of std's to run; every exit that Velt code reaches flushes first (out_native.velt
-// `flushForExit`). Only a fatal error inside the runtime's Rust ends the program with what stdout
-// still buffers unwritten; its message on stderr says why.
-
-/** Nothing to register: see the file's comment. */
-export function registerExitFlush(): void {}
