@@ -6,7 +6,7 @@
 // waiter, or one sleeping worker when there is none (`nudge`); a worker that runs tasks instead
 // of parking passes the role on (`handOff`).
 
-import { inline, noInline } from "velt/lang/intrinsics";
+import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import * as lk from "./sched_lock";
 import * as l from "./sched_order_list";
 import * as m from "./sched_mem";
@@ -104,9 +104,21 @@ function waitFor(e: usize, timeout: i64): i64 {
 }
 
 /**
+ * How soon the order's time must be (nanoseconds) for a worker that runs tasks instead of parking
+ * to wake a sleeping one to wait for it (`handOff`), and for the monitor to do so at its tick
+ * (`watch`): two of the monitor's ticks (sched_monitor.velt `TICK`).
+ */
+const NEAR: u64 = 2000000;
+
+/**
  * Worker `e` runs tasks instead of parking (the waiter woken for them: `woke`; a worker that
- * stole tasks or found some at its park): when no worker waits for the order's time, one sleeping
- * worker wakes to wait for it.
+ * stole tasks or found some at its park): when no worker waits for the order's time and that time
+ * is near (`NEAR`), one sleeping worker wakes to wait for it. A time further off needs no waiter
+ * yet: an awake worker looks at the order at its I/O ticks (sched_order.velt `tick`), the next to
+ * park claims the role (`wait`), and while none parks the monitor wakes one once the time is near
+ * (`watch`), so that a long poll on every awake worker does not hold it up. Under load the waiter
+ * wakes for its sockets at nearly every request, and a sleeping worker woken each time to take the
+ * role over cost a system call and a context switch per request or so (#4521).
  */
 @inline("always")
 export function handOff(e: usize): void {
@@ -119,10 +131,59 @@ export function handOff(e: usize): void {
 @noInline
 function handOffOn(e: usize): void {
   const b = l.order();
+  if (b !== 0 && near(b, sl.clock())) {
+    const w = sp.sleepingHelper(e);
+    if (w !== 0) {
+      wk.unpark(w);
+    }
+  }
+}
+
+/**
+ * Worker `e` goes to sleep with no time of its own (a spare that retires, sched_relax.velt): when
+ * no worker waits for the order's time, however far off, one sleeping worker wakes to wait for it.
+ * Unlike `handOff`, nothing else would: with every worker asleep the monitor sleeps too (#3060).
+ */
+export function handOffAsleep(e: usize): void {
+  if ((lk.mode() & lk.LK_ON) === 0) {
+    return;
+  }
+  const b = l.order();
   if (b !== 0 && m.load(b + l.O_WAKE_AT) !== 0 && m.load(b + l.O_WAITER) === 0) {
     const w = sp.sleepingHelper(e);
     if (w !== 0) {
       wk.unpark(w);
     }
   }
+}
+
+/**
+ * The monitor's tick at `now` (`sl.clock`): with several workers, when no worker waits for the
+ * order's time and it is near, one sleeping worker wakes to (`handOff` left the role open while
+ * workers run tasks). A program without Node's timers carries none of this.
+ */
+@inline("always")
+export function watch(now: u64): void {
+  if (stdUsed("nodeTimers") && (lk.mode() & lk.LK_ON) !== 0) {
+    watchOn(now);
+  }
+}
+
+/** `watch` with Node's timers and several workers. */
+@noInline
+function watchOn(now: u64): void {
+  const b = l.order();
+  if (b !== 0 && near(b, now)) {
+    const w = sp.sleepingHelper(0);
+    if (w !== 0) {
+      wk.unpark(w);
+    }
+  }
+}
+
+/** Does order `b` wait for a time within `NEAR` of `now`, with no worker waiting for it? */
+@inline("always")
+export function near(b: usize, now: u64): bool {
+  const at = m.load(b + l.O_WAKE_AT) as u64;
+  return at !== 0 && at <= now + NEAR && m.load(b + l.O_WAITER) === 0;
 }
