@@ -4,7 +4,8 @@
 // a pinned Kubernetes pod), nor its cgroup's CPU quota, rounded up (`docker --cpus`, Kubernetes
 // limits): `cpu.max` of cgroup v2, `cpu.cfs_quota_us / cpu.cfs_period_us` of cgroup v1, of the
 // process's cgroup (`/proc/self/cgroup`) and each one above it, the smallest. As Rust's
-// `available_parallelism` and Go's GOMAXPROCS count them (#4562). Not velt/os's
+// `available_parallelism` and Go's GOMAXPROCS count them (#4562), except that Go raises a quota
+// below 2 to 2 and this gives 1 there, as Rust does (one worker runs no monitor thread). Not velt/os's
 // `availableParallelism()`, which gives Node's answer (libuv's outermost limit, rounded down,
 // no v1): a worker count wants the smallest limit, rounded up.
 //
@@ -86,8 +87,8 @@ function affinity(b: usize): usize {
 
 /**
  * The CPU quota of this process's cgroup and the ones above it, in cores rounded up (0: none),
- * read into block `b`: cgroup v2 when `/proc/self/cgroup` has its line (`0::<path>`), else v1's
- * `cpu` controller.
+ * read into block `b`, from the hierarchy that holds the CPU controller (`cq.hierarchy`: v1's
+ * `cpu` controller when `/proc/self/cgroup` names it, as on a hybrid host, else cgroup v2).
  */
 function groupQuota(b: usize): usize {
   const len = readFile(b, "/proc/self/cgroup", GROUPS, GROUPS_ROOM);
@@ -95,14 +96,14 @@ function groupQuota(b: usize): usize {
     return 0;
   }
   const at = b + GROUPS;
-  const v2 = cq.groupPath(at, len as usize, true);
-  if (v2 >= 0) {
-    return walk(b, "/sys/fs/cgroup", at, v2, true);
+  const h = cq.hierarchy(at, len as usize);
+  if (h === cq.V2_CPU) {
+    return walk(b, "/sys/fs/cgroup", at, cq.groupPath(at, len as usize, true), true);
   }
-  const v1 = cq.groupPath(at, len as usize, false);
-  if (v1 < 0) {
+  if (h !== cq.V1_CPU) {
     return 0;
   }
+  const v1 = cq.groupPath(at, len as usize, false);
   const q = walk(b, "/sys/fs/cgroup/cpu,cpuacct", at, v1, false);
   return q > 0 ? q : walk(b, "/sys/fs/cgroup/cpu", at, v1, false);
 }

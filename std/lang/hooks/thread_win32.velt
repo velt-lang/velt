@@ -37,7 +37,6 @@ declare c("c") function CreateThread(
 ): Ptr<void> | null;
 declare c("c") function CloseHandle(file: Ptr<void> | null): i32;
 declare c("c") function GetActiveProcessorCount(group: u16): u32;
-declare c("c") function GetActiveProcessorGroupCount(): u16;
 declare c("c") function GetCurrentProcess$cpu(): Ptr<void>;
 declare c("c") function GetProcessAffinityMask$cpu(
   process: Ptr<void>,
@@ -58,10 +57,13 @@ declare c("c") function free$cpu(p: Ptr<u8> | null): void;
 const JOB_CPU_RATE: i32 = 15;
 
 /**
- * The active cores this process may use (at least 1): those of its affinity mask (which covers
- * one processor group: with several, all of them), no more than a job object's hard CPU rate cap
- * allows, rounded up (#4562). As Rust's `available_parallelism` reads the mask; .NET reads the
- * cap too.
+ * The active cores this process may use (at least 1): those of its affinity mask, no more than its
+ * job object's CPU rate cap allows, rounded up (#4562). The mask is the processor group's the
+ * process runs in (Windows 10 keeps a process in one group, even with more than 64 processors);
+ * a process whose threads span several groups (Windows 11's default there) gets no mask, and
+ * every active processor counts. As Rust's `available_parallelism` reads the mask; .NET reads the
+ * cap too. The job read is the process's own: in a nested job, the cap of a job above it (whose
+ * share this job's rate is) is not seen, so the count can come out too high, never too low.
  */
 export function cores(): usize {
   // SAFETY: no precondition.
@@ -76,18 +78,16 @@ export function cores(): usize {
   // SAFETY: no precondition; the block holds both masks (16 bytes) and the job's rate control
   // (8) with its returned length (4), and is freed once, after its last read.
   unsafe {
-    if (GetActiveProcessorGroupCount() === 1) {
-      const self = GetCurrentProcess$cpu();
-      if (GetProcessAffinityMask$cpu(self, Ptr.orNull<u64>(b), Ptr.orNull<u64>(b + 8)) !== 0) {
-        let mask = m.ld(b);
-        let k: usize = 0;
-        while (mask !== 0) {
-          mask = mask & (mask - 1);
-          k++;
-        }
-        if (k > 0 && k < n) {
-          n = k;
-        }
+    const self = GetCurrentProcess$cpu();
+    if (GetProcessAffinityMask$cpu(self, Ptr.orNull<u64>(b), Ptr.orNull<u64>(b + 8)) !== 0) {
+      let mask = m.ld(b);
+      let k: usize = 0;
+      while (mask !== 0) {
+        mask = mask & (mask - 1);
+        k++;
+      }
+      if (k > 0 && k < n) {
+        n = k;
       }
     }
     // A null job: the one this process is in, if any.

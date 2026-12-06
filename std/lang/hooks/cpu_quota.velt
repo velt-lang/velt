@@ -13,6 +13,24 @@ const CPU_RATE_MIN_MAX: u32 = 0x10;
 /** A job's CPU rate of every processor, in hundredths of a percent. */
 const CPU_RATE_ALL: usize = 10000;
 
+/** `hierarchy`'s answers: no CPU controller found, v1's `cpu` controller, cgroup v2. */
+export const NO_CPU: u32 = 0;
+export const V1_CPU: u32 = 1;
+export const V2_CPU: u32 = 2;
+
+/**
+ * Which hierarchy holds the CPU controller, by the `/proc/self/cgroup` text of `len` bytes at
+ * `at`: v1's when a v1 line names `cpu`, else v2's when its line (`0::`) is there. A hybrid host
+ * (systemd's default on many distributions) has both lines with `cpu` bound to v1 and no v2
+ * `cpu.max`: v1 wins there, as Go's runtime and Rust's `available_parallelism` decide.
+ */
+export function hierarchy(at: usize, len: usize): u32 {
+  if (groupPath(at, len, false) >= 0) {
+    return V1_CPU;
+  }
+  return groupPath(at, len, true) >= 0 ? V2_CPU : NO_CPU;
+}
+
 /**
  * Where the cgroup path starts in the `/proc/self/cgroup` text of `len` bytes at `at`: v2's line
  * (`0::/path`) or the line of v1's `cpu` controller (`4:cpu,cpuacct:/path`). Its offset (the
@@ -112,14 +130,21 @@ export function byte(at: usize, i: usize): u8 {
 
 /**
  * The cores a job's CPU rate control (`flags` and the union after it: the rate, or the minimum and
- * maximum rates in its two halves) leaves of `all` processors, rounded up; 0 without a hard cap.
+ * maximum rates in its low and high halves) leaves of `all` processors, rounded up; 0 without a
+ * cap. A cap is a hard cap's rate, or a minimum and maximum's maximum (once a job reaches it in
+ * an interval, none of its threads runs until the next: Windows takes either flag, never both);
+ * a rate by weight caps nothing.
  */
 export function rateCores(flags: u32, rate: u32, all: usize): usize {
-  const on = CPU_RATE_ENABLE | CPU_RATE_HARD_CAP;
-  if ((flags & on) !== on || (flags & CPU_RATE_WEIGHT_BASED) !== 0) {
+  if ((flags & CPU_RATE_ENABLE) === 0 || (flags & CPU_RATE_WEIGHT_BASED) !== 0) {
     return 0;
   }
-  const r = ((flags & CPU_RATE_MIN_MAX) !== 0 ? rate >> 16 : rate) as usize;
+  let r: usize = 0;
+  if ((flags & CPU_RATE_MIN_MAX) !== 0) {
+    r = (rate >> 16) as usize;
+  } else if ((flags & CPU_RATE_HARD_CAP) !== 0) {
+    r = rate as usize;
+  }
   if (r === 0 || r >= CPU_RATE_ALL) {
     return 0;
   }

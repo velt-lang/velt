@@ -39,6 +39,14 @@ function pathIn(s: string, v2: boolean): string | null {
   return out;
 }
 
+/** The hierarchy `cq.hierarchy` picks for `/proc/self/cgroup` text `s`. */
+function hierarchyOf(s: string): u32 {
+  const b = text(s);
+  const h = cq.hierarchy(b, strByteLen(s));
+  free(b, s);
+  return h;
+}
+
 /** The cores of `cpu.max` text `s`. */
 function maxOf(s: string): usize {
   const b = text(s);
@@ -78,6 +86,17 @@ describe("velt/lang/hooks the default worker count's cgroup limits", () => {
     expect(cq.cores(-1, 100000)).toBe(0);
     expect(cq.cores(100000, 0)).toBe(0);
   });
+
+  it("reads the quota from v1's cpu controller when the process has one, else from v2", () => {
+    const hybrid = "12:cpu,cpuacct:/docker/abc\n4:memory:/docker/abc\n0::/init.scope\n";
+    expect(hierarchyOf(hybrid)).toBe(cq.V1_CPU);
+    expect(hierarchyOf("1:cpu:/c\n")).toBe(cq.V1_CPU);
+    // A hybrid host whose v1 hierarchies leave the cpu controller to v2.
+    expect(hierarchyOf("4:memory:/docker/abc\n0::/init.scope\n")).toBe(cq.V2_CPU);
+    expect(hierarchyOf("0::/\n")).toBe(cq.V2_CPU);
+    expect(hierarchyOf("3:cpuset:/a\n")).toBe(cq.NO_CPU);
+    expect(hierarchyOf("")).toBe(cq.NO_CPU);
+  });
 });
 
 describe("velt/lang/hooks the default worker count's Windows job cap", () => {
@@ -90,7 +109,10 @@ describe("velt/lang/hooks the default worker count's Windows job cap", () => {
     expect(cq.rateCores(0x7, 2500, 16)).toBe(0);
     expect(cq.rateCores(0x4, 2500, 16)).toBe(0);
     expect(cq.rateCores(0x5, 10000, 16)).toBe(0);
-    // Minimum and maximum rates: the maximum (the high half) caps.
-    expect(cq.rateCores(0x15, (5000 << 16) | 1000, 8)).toBe(4);
+    // Minimum and maximum rates (never together with a hard cap): the maximum, the high half, caps;
+    // the rate itself is then a weight, not a cap.
+    expect(cq.rateCores(0x11, (5000 << 16) | 1000, 8)).toBe(4);
+    expect(cq.rateCores(0x11, (10000 << 16) | 1000, 8)).toBe(0);
+    expect(cq.rateCores(0x10, (5000 << 16) | 1000, 8)).toBe(0);
   });
 });
