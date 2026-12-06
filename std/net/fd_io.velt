@@ -96,6 +96,13 @@ export function tryReadInto(h: u64, data: u8[], start: u64, end: u64): IoResult<
     tb.leave(s);
     return value(0);
   }
+  if (!wt.satisfied(s, io.K_READ, 0)) {
+    // Not readable since a read found it drained (a short read or EAGAIN cleared the bit, under
+    // this lock): nothing yet, with no system call. An edge after that read is delivered under
+    // this lock too, so it sets the bit again after the clear; `readable()` waits for it.
+    tb.leave(s);
+    return value(-1);
+  }
   if (!bd.spend()) {
     // The poll's budget is spent (sched_budget.velt): nothing yet, readiness kept for its next.
     tb.leave(s);
