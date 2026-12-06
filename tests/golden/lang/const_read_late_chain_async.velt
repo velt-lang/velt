@@ -1,0 +1,13 @@
+// A ReferenceError through a chain of closures written before the `const` they read, in an
+// async function: its promise rejects with it, and `.catch` takes it, as in Node (#4487).
+async function run(): Promise<string> {
+  const a = (): number => b();
+  const b = (): number => k;
+  a();
+  const k = 1;
+  return "ran" + a();
+}
+
+run()
+  .then((s) => console.log(s))
+  .catch((e) => console.log("caught", (e as Error).name));

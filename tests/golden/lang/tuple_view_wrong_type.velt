@@ -1,0 +1,13 @@
+// A value written through a tuple view that the original's element type cannot hold: Node
+// stores the string in the array; Velt's `[number, string]` has no room for it, so the write
+// throws the `TypeError` a write through an array view of a `number[]` throws.
+function rename(t: [number | string, string]): void {
+  t[0] = "s";
+}
+
+function main(): void {
+  const pair: [number, string] = [1, "a"];
+  console.log(pair[0]);
+  rename(pair);
+  console.log(pair[0]);
+}

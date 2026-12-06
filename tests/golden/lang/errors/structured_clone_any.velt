@@ -1,0 +1,10 @@
+// `structuredClone` refuses a value whose type holds `any` or `unknown`, in an object type or a
+// tuple type: what it holds is known only at run time.
+function main() {
+  const o: { x: any; y: number } = { x: 1, y: 2 };
+  structuredClone(o);
+  const t: [any, number] = [1, 2];
+  structuredClone(t);
+  const u: unknown = 1;
+  structuredClone(u);
+}

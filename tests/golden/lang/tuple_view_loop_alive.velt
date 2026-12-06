@@ -1,0 +1,21 @@
+// A tuple view alive when a loop over tuples of its type starts (#3055): the loop runs its copy
+// without view tests only while no tuple view is alive, so here it runs the original, and a
+// call-free loop reads and writes through the view, as in Node, where it is the one array.
+function viewOf(x: any): [number, string] {
+  return x as [number, string];
+}
+
+function main(): void {
+  const orig: any[] = [1, "e"];
+  const items: [number, string][] = [[0, "x"], [0, "y"], viewOf(orig)];
+  orig[0] = 42;
+  for (let i = 0; i < items.length; i++) {
+    items[i][0] = items[i][0] + 1;
+  }
+  orig[0] = 50;
+  let sum = 0;
+  for (let i = 0; i < items.length; i++) {
+    sum += items[i][0];
+  }
+  console.log(orig[0], sum);
+}

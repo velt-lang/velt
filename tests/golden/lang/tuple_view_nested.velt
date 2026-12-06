@@ -1,0 +1,34 @@
+// A nested tuple viewed through a tuple of other element types, alone in its program (no other
+// conversion makes the inner tuple type a view type): the element tuple types are view types too
+// (#3055), so writes through either side reach the other, as in Node.
+function setInner(t: [[number | string, string], string]): void {
+  t[0][0] = 9;
+  t[0][1] = t[0][1] + "!";
+  t[1] = "out";
+}
+
+function readInner(t: [[number | string, string], string]): string {
+  return t[0][0] + "/" + t[0][1];
+}
+
+// The inner tuple type the same on both sides: no element conversion makes it a view type, so the
+// outer view's own element types do (`nested_tuples`).
+function sameInner(): void {
+  const t: [[number, string], number] = [[1, "a"], 2];
+  const v: [[number, string], number | string] = t;
+  v[0][0] = 7;
+  v[1] = 3;
+  console.log(t[0][0], t[1], v[0][0]);
+  t[0][1] = "b";
+  console.log(v[0][1], v[0] === t[0]);
+}
+
+function main(): void {
+  const nested: [[number, string], string] = [[1, "a"], "b"];
+  setInner(nested);
+  console.log(nested[0][0], nested[0][1], nested[1]);
+  nested[0][0] = 5;
+  console.log(readInner(nested));
+  console.log(JSON.stringify(nested));
+  sameInner();
+}
