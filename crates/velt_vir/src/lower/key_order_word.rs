@@ -64,6 +64,16 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let hir::ExprKind::Field { base, index, .. } = &place.kind else {
             return None;
         };
+        // A spread literal's own writes: its word already places the keys (spread_word.rs).
+        if let hir::ExprKind::Local(l, _) = base.kind {
+            let name = (self.info.get(l.0 as usize))
+                .and_then(|i| i.vir)
+                .and_then(|v| self.locals.get(v.0 as usize))
+                .and_then(|d| d.name.as_deref());
+            if name == Some(velt_sema::key_order::SPREAD_RESULT) {
+                return None;
+            }
+        }
         let bt = self.sub(base.ty);
         self.order_before_write(p, bt, *index)
     }

@@ -103,6 +103,8 @@ pub(crate) fn hir_binop(op: ast::BinaryOp) -> Option<BinOp> {
 
 impl FnCx<'_, '_> {
     /// Check both operands, letting a typed operand decide the type of an untyped literal one.
+    /// A `string` hint (a `+` whose result is a string) and a string operand only type an
+    /// operand that has no type of its own (`concat_side`, #4506).
     pub(crate) fn operands(
         &mut self,
         lhs: &ast::Expr,
@@ -111,9 +113,12 @@ impl FnCx<'_, '_> {
         want: Want,
     ) -> (hir::Expr, hir::Expr) {
         let storage_hint = self.storage_literal_hint();
+        let str_ = self.cx.ty.str_;
         let pick = |s: &mut Self, first: &hir::Expr| {
             if s.cx.ty.is_bottom(first.ty) {
                 hint
+            } else if first.ty == str_ {
+                Some(str_)
             } else if s.cx.ty.is_storage_float(first.ty) {
                 storage_hint
             } else {
@@ -122,15 +127,19 @@ impl FnCx<'_, '_> {
                 s.primitive_bound(first.ty).or(Some(first.ty))
             }
         };
+        let side = |s: &mut Self, e: &ast::Expr, h: Option<TyId>| match h {
+            Some(t) if t == str_ => s.concat_side(e, want),
+            _ => s.expr(e, h, want),
+        };
         if untyped(lhs) && !untyped(rhs) {
-            let r = self.expr(rhs, hint, want);
+            let r = side(self, rhs, hint);
             let h = pick(self, &r);
-            let l = self.expr(lhs, h, want);
+            let l = side(self, lhs, h);
             (l, r)
         } else {
-            let l = self.expr(lhs, hint, want);
+            let l = side(self, lhs, hint);
             let h = pick(self, &l);
-            let r = self.expr(rhs, h, want);
+            let r = side(self, rhs, h);
             (l, r)
         }
     }
@@ -217,11 +226,13 @@ impl FnCx<'_, '_> {
             }
             _ => {}
         }
+        // A `string` result types only an operand with no type of its own: `+` converts what
+        // each is (`const s: string = xs.reduce(f, 0) + "!"`, `concat_side`, #4506).
         let hint = if is_comparison(op) {
             None
         } else {
-            self.hint(exp)
-                .filter(|t| self.cx.ty.is_numeric(*t) || *t == self.cx.ty.str_)
+            let str_ = (op == B::Add).then_some(self.cx.ty.str_);
+            (self.hint(exp)).filter(|t| self.cx.ty.is_numeric(*t) || Some(*t) == str_)
         };
         let lit_eq = matches!(op, B::Eq | B::NotEq)
             .then(|| {
