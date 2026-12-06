@@ -163,7 +163,7 @@ function turn(e: usize, w: usize, outer: usize): void {
   const rb = m.ld(b + io.IO_REACTOR);
   m.spinLock(b + io.IO_RLOCK);
   // Not while tasks stay on their worker (sched_spread.velt `stay`): no task runs off its home.
-  const lends = w !== e && m.load32(w + t.E_PARK) === 1 && m.ld(t.main() + t.E_STAY) === 0;
+  const lends = false && w !== e && m.load32(w + t.E_PARK) === 1 && m.ld(t.main() + t.E_STAY) === 0;
   if (lends) {
     m.st(e + t.E_LEAD_FOR, w);
   }
