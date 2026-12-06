@@ -101,8 +101,12 @@ string arrays. Their exports leave with the native tracks above. Its own files:
 | `host_turn.rs` (`velt_rt_host_main`, `velt_turn`, `velt_settle`), `host_promise.rs` (`velt_rt_host_promise`) | 4 | kept as std code: M5 |
 | `entry.rs` (`__main_void` for WASI's `_start`, `velt_start` for the JS glue) | 2 | kept as std code: M5 |
 
-WebAssembly allocates through Rust's global allocator: dlmalloc on `wasm32-unknown-unknown`, and
-wasi-libc's `malloc` on `wasm32-wasip1`. Track L moves that.
+velt_rt_wasm's Rust allocates through Rust's global allocator: dlmalloc (Rust's port) on
+`wasm32-unknown-unknown`, and wasi-libc's `malloc` on `wasm32-wasip1`. Generated code on
+`wasm32-wasip1` calls wasi-libc's `malloc` through std's heap hooks (`#heap-c`,
+std/lang/hooks/heap_wasi.velt); on `wasm32-unknown-unknown` it still calls the runtime's
+`velt_rt_alloc`. Track L moves the rest
+([design](https://github.com/velt-lang/velt/issues/2196#issuecomment-7458225180)).
 
 
 ### Names that keep the prefix

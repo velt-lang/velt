@@ -85,6 +85,11 @@ export const imports: Imports = {
     js: "./lang/hooks/os_js.velt",
     default: "./lang/hooks/os_posix.velt",
   },
+  /**
+   * The C allocator under generated code's allocations (std/lang/hooks/heap.velt): wasi-libc's
+   * `malloc` under WASI, mimalloc elsewhere (only native release builds call it there).
+   */
+  "#heap-c": { wasi: "./lang/hooks/heap_wasi.velt", default: "./lang/hooks/heap_mimalloc.velt" },
   /** Blocks as long-lived as a thread: the C library's, or the runtime's on a JS host. */
   "#mem-lasting": { js: "./lang/hooks/lasting_js.velt", default: "./lang/hooks/lasting_c.velt" },
   /** stdout and stderr's writer; `#stdout-os`: its OS calls, `#out-libc`: per C library. */
