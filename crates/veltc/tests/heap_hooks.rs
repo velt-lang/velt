@@ -24,7 +24,7 @@ mod wasm_tools;
 
 const PROBE: &str = r#"
 import { addressLoad, addressStore } from "velt/lang/intrinsics";
-import { heapAlloc, heapFree, heapRealloc } from "velt/lang/hooks/heap";
+import { heapAlloc, heapAllocZeroed, heapFree, heapRealloc } from "velt/lang/hooks/heap";
 import { catchVeltPanic } from "velt/task/unwind";
 
 /** `f` under `catchVeltPanic`: the panic's message, or null. */
@@ -58,6 +58,21 @@ export function last(): u64 {
 
 export function free(p: u64, size: u64, align: u64): void {
   heapFree(p, size, align);
+}
+
+export function allocZeroed(size: u64, align: u64): u64 {
+  return heapAllocZeroed(size, align);
+}
+
+/** Whether the `n` words from `p` are 0. */
+export function zeroed(p: u64, n: u64): boolean {
+  for (let i: u64 = 0; i < n; i++) {
+    // SAFETY: `p` holds at least `n` words.
+    if (unsafe { addressLoad<u64>((p + i * 8) as usize) } != 0) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /** Writes `n` words `i * 3 + 1` from `p`. */
@@ -357,6 +372,95 @@ fn past_wasm32_s_blocks_the_program_stops_with_the_runtimes_message_under_wasi()
                  its elements at most 2^52 - 1 bytes";
     let body = "realloc(8, 0, 8, 9223372036854775808);";
     stops_with(&dir, "wasi_past_limit", &args, body, limit);
+}
+
+/// The linear memory a wasm32-wasip1 program gets in [`frees_under_wasi`]: 256 MiB, so a block
+/// left unfreed on every turn runs out of it within a few turns, quickly and on a small machine.
+const WASI_MEMORY: &str = "max-memory-size=268435456";
+
+/// `main` (as `name`.velt) built for wasm32-wasip1 with the probe std, debug or `--release`, and
+/// run under wasmtime with [`WASI_MEMORY`].
+fn run_wasi_limited(dir: &test_dir::TestDir, name: &str, main: &str, release: bool) -> Output {
+    let file = format!("{name}.velt");
+    let module = format!("{name}-{release}.wasm");
+    std::fs::write(dir.path().join(&file), main).unwrap();
+    let mut build = no_window::command(env!("CARGO_BIN_EXE_velt"));
+    build.args(["build", "--target", "wasm32-wasip1", "-o", &module]);
+    if release {
+        build.arg("--release");
+    }
+    let built = build
+        .arg(&file)
+        .env("VELT_STD", dir.path().join("std"))
+        .env("VELT_BUILD_CACHE", "off")
+        .env_remove("VELT_HEAP_HOOKS")
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    text("build", &built);
+    no_window::command("wasmtime")
+        .args(["run", "-W", WASI_MEMORY])
+        .arg(dir.path().join(&module))
+        .current_dir(dir.path())
+        .output()
+        .unwrap()
+}
+
+/// Arrays grown and dropped: 100 of 8 MiB each, far more than the program's memory.
+const ARRAYS: &str = "function main() {\n  let total = 0;\n  for (let i = 0; i < 100; i++) {\n    \
+    const a: number[] = [];\n    for (let j = 0; j < 1000000; j++) {\n      a.push(j);\n    }\n    \
+    total += a.length;\n  }\n  console.log(total);\n}\n";
+
+/// A 64-aligned block grown from 64 bytes to 16 MiB and freed, 40 times (the old block of each
+/// growth is freed by the hook itself, past `realloc`'s alignment), and zeroed 64-aligned blocks
+/// in the place of filled ones just freed.
+const ALIGNED: &str = r#"
+import { alloc, allocZeroed, fill, filled, free, realloc, zeroed } from "velt/zz_probe";
+
+function main() {
+  let grown = true;
+  for (let i = 0; i < 40; i++) {
+    let size: u64 = 64;
+    let p = alloc(size, 64);
+    fill(p, 8);
+    while (size < 16777216) {
+      p = realloc(p, size, 64, size * 2);
+      size = size * 2;
+    }
+    grown = grown && filled(p, 8) && p % 64 == 0;
+    free(p, size, 64);
+  }
+  let clean = true;
+  const sizes: u64[] = [4096, 65536, 1048576, 2097152];
+  for (const size of sizes) {
+    const p = alloc(size, 64);
+    fill(p, size / 8);
+    free(p, size, 64);
+    const q = allocZeroed(size, 64);
+    clean = clean && zeroed(q, size / 8) && q % 64 == 0;
+    free(q, size, 64);
+  }
+  console.log(grown, clean);
+}
+"#;
+
+/// Under WASI every block freed goes back to wasi-libc: a program that drops far more than its
+/// memory holds runs to its end, debug and `--release`, through generated code's frees and array
+/// growth and through an over-aligned block's growth, which frees the old block itself. A
+/// zeroed over-aligned block is zero where a filled block was just freed.
+#[test]
+fn frees_under_wasi() {
+    if !wasi_ready() {
+        return;
+    }
+    let dir = test_dir::TestDir::new();
+    probe_std(&dir);
+    for release in [false, true] {
+        let out = run_wasi_limited(&dir, "arrays", ARRAYS, release);
+        assert_eq!(text("arrays", &out), "100000000\n", "release: {release}");
+        let out = run_wasi_limited(&dir, "aligned", ALIGNED, release);
+        assert_eq!(text("aligned", &out), "true true\n", "release: {release}");
+    }
 }
 
 /// What the VIR of `points.velt` calls: the runtime's allocator, or std's hooks in its place.
