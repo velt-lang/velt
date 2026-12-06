@@ -159,6 +159,10 @@ pub(crate) struct FnSites {
     /// `ReferenceError`, when this check stopped reads of more late `const`s: the next check
     /// infers its sets without what those reads threw (`throws::tdz_stops`).
     pub(super) tdz_strip: Option<DefId>,
+    /// The function type of the last value whose errors were added to the site it is stored
+    /// into (`Ctx::fn_throws_differ`): the next check takes them there, so its mismatch here
+    /// is no `ReferenceError` to stop (`body::expr::coerce_mismatch`).
+    pub(crate) fn_value_seeded: Option<TyId>,
     /// Where this check stands on the flag before inference ends (`throws::any_calls`).
     pub(crate) any_now: AnyNow,
     /// Structural matches of a converted value's errors (its type, the sites, the errors),

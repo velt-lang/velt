@@ -37,9 +37,9 @@ pub(super) struct Forward {
     /// The declaration's statement.
     pub decl: usize,
     /// The name as declared.
-    name: String,
+    pub name: String,
     /// The binding's span.
-    at: Span,
+    pub at: Span,
     /// May code run between `first` and the assignment (a ready flag is needed)?
     flag: bool,
 }
@@ -493,6 +493,10 @@ impl FnCx<'_, '_> {
         i: usize,
         out: &mut Vec<crate::hir::Stmt>,
     ) {
+        if !forward.iter().any(|f| f.first == i) {
+            return;
+        }
+        self.forward_prewarm(stmts, forward, i);
         for f in forward.iter().filter(|f| f.first == i) {
             let S::Var(v) = &stmts[f.decl].kind else {
                 continue;
@@ -503,7 +507,7 @@ impl FnCx<'_, '_> {
             };
             let ty = match &v.ty {
                 Some(t) => self.resolve(t),
-                None => self.forward_trial_ty(&stmts[i..f.decl], name, init),
+                None => self.forward_trial_ty((stmts, forward), (i, f.decl), name, init),
             };
             let kind = match v.kind {
                 ast::VarKind::Let => LocalKind::Let,
@@ -534,28 +538,44 @@ impl FnCx<'_, '_> {
     }
 
     /// The type of the initializer `init` of `name`, checked as a trial (rolled back) after the
-    /// statements `between` it and its first use, with `name` of the error type; computed once
-    /// per declaration (a trial inside another trial reuses it).
-    fn forward_trial_ty(
+    /// statements from its first use (`first`) to its declaration (`decl`) of the block `stmts`,
+    /// with `name` of the error type; computed once per declaration (a trial inside another
+    /// trial reuses it). The block's other variables used before their declaration (`forward`)
+    /// are declared in the trial where the block declares them, so a closure reading one with a
+    /// ready flag throws its `ReferenceError` here too, and the type says so: a closure calling
+    /// it then throws it as well (`const a = () => b(); const b = () => k; … const k = 1;`).
+    /// A type that read the stand-in of an enclosing trial is not kept (`forward_trials`).
+    pub(super) fn forward_trial_ty(
         &mut self,
-        between: &[ast::Stmt],
+        (stmts, forward): (&[ast::Stmt], &[Forward]),
+        (first, decl): (usize, usize),
         name: &ast::Ident,
         init: &ast::Expr,
     ) -> TyId {
-        if let Some(&t) = self.forward_tys.get(&name.span) {
+        if let Some(&t) = self.forward.tys.get(&name.span) {
             return t;
         }
         let mark = super::recheck::Mark::here(self.cx);
         let frames = self.trial_frames();
         let err = self.cx.ty.error;
         self.push_scope();
+        let trial = self.forward.push(name.span);
         self.declare_local(name, err, LocalKind::Const);
         let mut scratch = vec![];
-        for s in between {
-            self.stmt(s, &mut scratch);
+        for j in first..decl {
+            if j > first {
+                self.forward_declare(stmts, forward, j, &mut scratch);
+            }
+            self.forward.start();
+            self.stmt(&stmts[j], &mut scratch);
         }
+        if decl > first {
+            self.forward_declare(stmts, forward, decl, &mut scratch);
+        }
+        self.forward.start();
         let h = self.expr(init, None, Want::Move);
         let incomplete = self.incomplete_ty(h.ty, 0);
+        let outer = self.forward.pop(trial);
         mark.rollback(self.cx);
         self.restore_trial_frames(frames);
         if incomplete {
@@ -569,8 +589,8 @@ impl FnCx<'_, '_> {
                 )
                 .with_note(format!("write its type, e.g. `const {}: T = …`", name.name)),
             );
-        } else {
-            self.forward_tys.insert(name.span, h.ty);
+        } else if !outer {
+            self.forward.tys.insert(name.span, h.ty);
         }
         h.ty
     }
