@@ -282,9 +282,13 @@ impl FnLower<'_, '_> {
             _ if self.own_to_string(ty) => {
                 self.push_to_string(buf, place, ty);
             }
+            // An object of a subclass with a `toString()` of its own: that, else inspected.
             _ => {
                 let depth = Self::shallow_depth();
-                self.format_top_inspect_at(buf, place, ty, &depth);
+                let inspect = |lw: &mut Self| lw.format_top_inspect_at(buf, place, ty, &depth);
+                if !self.push_sub_to_string(buf, place, ty, inspect) {
+                    self.format_top_inspect_at(buf, place, ty, &depth);
+                }
             }
         }
     }
