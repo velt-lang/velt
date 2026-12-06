@@ -103,13 +103,13 @@ macro_rules! with_weak_hooks {
             /// `(arr, type)`: the array's live view of that type (its box), not counted, or 0
             /// (velt_vir `array_view.rs`).
             array_view_get => lang_hooks_views, "arrayViewGet", sig((usize, u64) -> usize),
-                lowered, constructs(View), replaces("velt_rt_array_view_get");
+                lowered, constructs(View, TupleView), replaces("velt_rt_array_view_get");
             /// `(arr, type, box)`: the array's live view of that type, unless it has one.
             array_view_put => lang_hooks_views, "arrayViewPut", sig((usize, u64, usize) -> void),
-                lowered, constructs(View), replaces("velt_rt_array_view_put");
+                lowered, constructs(View, TupleView), replaces("velt_rt_array_view_put");
             /// `(arr, type, object)`: the entry gone, if its box holds the view object `object`.
             array_view_remove => lang_hooks_views, "arrayViewRemove",
-                sig((usize, u64, usize) -> void), lowered, constructs(View),
+                sig((usize, u64, usize) -> void), lowered, constructs(View, TupleView),
                 replaces("velt_rt_array_view_remove");
             /// Called on the way into a loop's original when a view is found
             /// (`view_unswitch.rs`): cold, so the plain array's copy is the hot loop.

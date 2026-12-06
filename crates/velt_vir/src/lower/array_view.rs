@@ -255,7 +255,12 @@ impl FnLower<'_, '_> {
         let out = Place::local(self.temp(Ty::Ptr));
         let live = Place::local(self.temp(Ty::Ptr));
         let key = self.cx.view_key(ty);
-        self.array_view_get(data.clone(), key.clone(), live.clone());
+        self.array_view_get(
+            hooks::Construct::View,
+            data.clone(),
+            key.clone(),
+            live.clone(),
+        );
         let has = self.non_null(Operand::Copy(live.clone()));
         let (hit, miss, join) = (self.new_block(), self.new_block(), self.new_block());
         self.branch(has, hit, miss);
@@ -275,7 +280,7 @@ impl FnLower<'_, '_> {
         let hdr = self.rvalue_temp(Ty::Agg(a), Rvalue::Aggregate(a, parts));
         let bx = self.box_value(hdr, ty);
         let bx = self.rvalue_temp(Ty::Ptr, Rvalue::Use(bx));
-        self.array_view_put(data, key, bx.clone());
+        self.array_view_put(hooks::Construct::View, data, key, bx.clone());
         self.assign(out.clone(), Rvalue::Use(bx));
         self.goto(join);
         self.switch_to(join);
@@ -291,7 +296,7 @@ impl FnLower<'_, '_> {
         let target = self.view_field(v, e, "target");
         let data = Operand::Copy(proj(&target, Proj::Field(0)));
         let key = self.cx.view_key(t);
-        self.array_view_remove(data, key, v.clone());
+        self.array_view_remove(hooks::Construct::View, data, key, v.clone());
     }
 
     /// The header to operate on for the inline value `hdr` of the view type `t`: the header

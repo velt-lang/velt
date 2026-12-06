@@ -146,7 +146,7 @@ pub enum Construct {
 
 impl Construct {
     /// Every construct, in bit order ([`ConstructSet`]).
-    pub const ALL: [Construct; 23] = [
+    pub const ALL: [Construct; 24] = [
         Construct::TextInt,
         Construct::TextUint,
         Construct::Format,

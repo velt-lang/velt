@@ -48,9 +48,15 @@ impl FnLower<'_, '_> {
 
     /// Into `dest` (a pointer): the live view of type number `ty` of the array whose data is
     /// `arr` (its box), not counted, or null.
-    pub(in crate::lower) fn array_view_get(&mut self, arr: Operand, tyn: Operand, dest: Place) {
+    pub(in crate::lower) fn array_view_get(
+        &mut self,
+        c: Construct,
+        arr: Operand,
+        tyn: Operand,
+        dest: Place,
+    ) {
         let arr = ty::USize::arg(self.as_usize(arr));
-        let v = hooks::array_view_get(self, Construct::View, arr, ty::U64::arg(tyn));
+        let v = hooks::array_view_get(self, c, arr, ty::U64::arg(tyn));
         let v = v.emit(self).op();
         let v = self.cast_to(v, Ty::U64, Ty::Ptr);
         self.assign(dest, Rvalue::Use(v));
@@ -58,16 +64,23 @@ impl FnLower<'_, '_> {
 
     /// The box `view` is the live view of type number `ty` of the array whose data is `arr`,
     /// unless it has one of that type.
-    pub(in crate::lower) fn array_view_put(&mut self, arr: Operand, tyn: Operand, view: Operand) {
+    pub(in crate::lower) fn array_view_put(
+        &mut self,
+        c: Construct,
+        arr: Operand,
+        tyn: Operand,
+        view: Operand,
+    ) {
         let (arr, view) = (self.as_usize(arr), self.as_usize(view));
         let (arr, view) = (ty::USize::arg(arr), ty::USize::arg(view));
-        _ = hooks::array_view_put(self, Construct::View, arr, ty::U64::arg(tyn), view).emit(self);
+        _ = hooks::array_view_put(self, c, arr, ty::U64::arg(tyn), view).emit(self);
     }
 
     /// The entry of type number `ty` of the array whose data is `arr` goes, if its box holds
     /// the view object `object` (untagged).
     pub(in crate::lower) fn array_view_remove(
         &mut self,
+        c: Construct,
         arr: Operand,
         tyn: Operand,
         object: Operand,
@@ -75,7 +88,7 @@ impl FnLower<'_, '_> {
         let (arr, object) = (self.as_usize(arr), self.as_usize(object));
         let (arr, object) = (ty::USize::arg(arr), ty::USize::arg(object));
         let tyn = ty::U64::arg(tyn);
-        _ = hooks::array_view_remove(self, Construct::View, arr, tyn, object).emit(self);
+        _ = hooks::array_view_remove(self, c, arr, tyn, object).emit(self);
     }
 
     /// The call that marks the way into a versioned loop's original as rare (view_unswitch.rs).
