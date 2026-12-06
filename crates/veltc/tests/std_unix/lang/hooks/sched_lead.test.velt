@@ -1,0 +1,47 @@
+// velt/lang/hooks (tests): a reactor nested in another (sched_lead.velt, #4535; reactor_epoll.velt
+// and reactor_kqueue.velt `nest`, `rearmNest`): the outer one reports the inner's tag once when the
+// inner has an event, not again until rearmed, again at once when rearmed with the event still
+// there, and not once it was taken. On real reactors, one thread: the inner one's event is its
+// own wake. Run from a copy of std by crates/veltc/tests/std_scheduler_lead.rs (macOS and Linux).
+import { describe, expect, it } from "velt/test";
+import * as r from "#reactor";
+
+const TAG: usize = 77;
+
+/** How many events of `TAG` a wait of `outer` (`ms`: its timeout) reports. */
+function reported(outer: usize, ms: i64): i64 {
+  const n = r.wait(outer, ms);
+  let seen: i64 = 0;
+  for (let i: usize = 0; i < n; i++) {
+    if (r.source(outer, i) === TAG) {
+      seen++;
+    }
+  }
+  return seen;
+}
+
+describe("velt/lang/hooks a reactor nested in another", () => {
+  it("is reported once per event until rearmed", () => {
+    expect(r.NESTS).toBe(true);
+    const outer = r.open();
+    const inner = r.open();
+    expect(r.nest(outer, inner, TAG)).toBe(0);
+    // Nothing yet.
+    expect(reported(outer, 0)).toBe(0);
+    // The inner reactor's wake is an event of it: reported once.
+    r.wake(inner);
+    expect(reported(outer, 0)).toBe(1);
+    // Not again while not rearmed, though the inner one still has it.
+    expect(reported(outer, 0)).toBe(0);
+    // Rearmed with the event still there: at once.
+    expect(r.rearmNest(outer, inner, TAG)).toBe(0);
+    expect(reported(outer, 0)).toBe(1);
+    // Taken from the inner reactor, then rearmed: nothing.
+    r.wait(inner, 0);
+    expect(r.rearmNest(outer, inner, TAG)).toBe(0);
+    expect(reported(outer, 0)).toBe(0);
+    // A wait of the outer one ends with the inner's next event.
+    r.wake(inner);
+    expect(reported(outer, 5000)).toBe(1);
+  });
+});
