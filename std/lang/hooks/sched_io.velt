@@ -117,6 +117,11 @@ export const SHARED: usize = 1;
  * accept that found nothing tells whether an event came meanwhile.
  */
 export const S_ACCEPTS: usize = 144;
+/**
+ * The same word of a stream or pipe (no listener): when a read last found it drained, by
+ * sched_sleep.velt's `clock` (0: never; std/net/fd_io.velt `tryReadInto`).
+ */
+export const S_DRAINED: usize = 144;
 export const S_TICK: usize = 152;
 /**
  * The slot's registrations and frees so far (32 bits, kept when the source is freed): part of its

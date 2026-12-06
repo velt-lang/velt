@@ -21,15 +21,25 @@ mod test_dir;
 #[test]
 fn fd_io_white_box_tests_pass() {
     runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
-    // An edge after each short read of 3 bytes (std/net/fd_ready.velt, 0 there).
+    // An edge after each short read of 3 bytes (std/net/fd_ready.velt, 0 there), and a drain
+    // window of 20 ms (5 us there). One worker.
     std_unix::velt_test_in_patched_std_copy(
         "net/fd_io.test.velt",
         include_str!("std_unix/net/fd_io.test.velt"),
-        &[(
-            "net/fd_ready.velt",
-            "const EDGE_AFTER_SHORT_READ_OF: isize = 0;",
-            "const EDGE_AFTER_SHORT_READ_OF: isize = 3;",
-        )],
+        &[
+            (
+                "net/fd_ready.velt",
+                "const EDGE_AFTER_SHORT_READ_OF: isize = 0;",
+                "const EDGE_AFTER_SHORT_READ_OF: isize = 3;",
+            ),
+            (
+                "net/fd_ready.velt",
+                "const DRAIN_WINDOW_NS: u64 = 5000;",
+                "const DRAIN_WINDOW_NS: u64 = 20000000;",
+            ),
+        ],
+        // One worker: no other thread's reactor delivers the test's edges.
+        &[("VELT_THREADS", "1")],
     );
 }
 

@@ -17,12 +17,18 @@ use crate::{no_window, test_dir};
 /// includes this module calls it.)
 #[allow(dead_code)]
 pub fn velt_test_in_std_copy(rel: &str, src: &str) {
-    velt_test_in_patched_std_copy(rel, src, &[]);
+    velt_test_in_patched_std_copy(rel, src, &[], &[]);
 }
 
 /// `velt_test_in_std_copy` with `patches` made in the copy first: each `(file, from, to)` replaces
-/// the text `from`, which must be in std's `file`, with `to` (a test-only constant turned on).
-pub fn velt_test_in_patched_std_copy(rel: &str, src: &str, patches: &[(&str, &str, &str)]) {
+/// the text `from`, which must be in std's `file`, with `to` (a test-only constant turned on), and
+/// `velt test` run with the variables `env` too.
+pub fn velt_test_in_patched_std_copy(
+    rel: &str,
+    src: &str,
+    patches: &[(&str, &str, &str)],
+    env: &[(&str, &str)],
+) {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let tmp = test_dir::TestDir::new();
     let std_dir = tmp.path().join("std");
@@ -40,6 +46,9 @@ pub fn velt_test_in_patched_std_copy(rel: &str, src: &str, patches: &[(&str, &st
         std::fs::create_dir_all(&work).unwrap();
         let mut command = no_window::command(env!("CARGO_BIN_EXE_velt"));
         command.arg("test").arg(&file);
+        for (k, v) in env {
+            command.env(k, v);
+        }
         if release {
             command.arg("--release").env_remove("VELT_RC_STATS");
         } else {

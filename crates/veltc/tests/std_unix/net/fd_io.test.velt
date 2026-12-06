@@ -3,14 +3,20 @@
 // turning the reactor, sched_io.velt `deliverOne`) sets it again: the bytes it announces are read.
 // The edge is delivered by hand at that point, one thread: after a short read of 3 bytes, as
 // fd_ready.velt `EDGE_AFTER_SHORT_READ_OF` is in the copy of std this runs in.
+// Within `DRAIN_WINDOW_NS` of a drain (20 ms in that copy) tryRead answers nothing yet without a
+// read; after it, it reads: bytes that came meanwhile are read without waiting for an edge.
 // Run from a copy of std by crates/veltc/tests/std_scheduler_read_ready.rs (macOS and Linux).
 import { describe, expect, it } from "velt/test";
+import { recv$net } from "#net-calls";
 import * as io from "velt/lang/hooks/sched_io";
+import * as m from "velt/lang/hooks/sched_mem";
 import * as tb from "velt/lang/hooks/sched_io_table";
+import { clock } from "velt/lang/hooks/sched_sleep";
 import * as wt from "velt/lang/hooks/sched_io_wait";
 import * as fa from "./fd_accept";
 import * as fio from "./fd_io";
 import * as fs from "./fd_socket";
+import { DRAIN_WINDOW_NS } from "./fd_ready";
 
 /** A connected pair on the loopback: [the connecting end, the accepted end]. */
 async function pair(): Promise<u64[]> {
@@ -32,19 +38,75 @@ function readable(h: u64): bool {
 }
 
 describe("velt/net a short read's clear of the readiness", () => {
-  it("comes before its lock is free, so an edge right after it sets the readiness again", async () => {
+  it(
+    "comes before its lock is free, so an edge right after it sets the readiness again",
+    async () => {
+      const p = await pair();
+      const buf: u8[] = Buffer.alloc(64);
+      // Without an edge: a short read clears it, and tryRead answers nothing yet.
+      expect((await fio.writeText(p[0], "ab")).code).toBe(0);
+      expect((await fio.readable(p[1])).code).toBe(0);
+      expect(fio.tryReadInto(p[1], buf, 0, 64).value).toBe(2);
+      expect(readable(p[1])).toBe(false);
+      // An edge as soon as the short read of 3 let go of the lock: the readiness is up again.
+      expect((await fio.writeText(p[0], "cde")).code).toBe(0);
+      expect((await fio.readable(p[1])).code).toBe(0);
+      expect(fio.tryReadInto(p[1], buf, 0, 64).value).toBe(3);
+      expect(readable(p[1])).toBe(true);
+      fio.close(p[0]);
+      fio.close(p[1]);
+    },
+  );
+});
+
+/**
+ * Whether bytes wait in handle `h`'s socket, looked at until they do (10 s at most, a watchdog)
+ * by a peek, which leaves its readiness as it is.
+ */
+function arrived(h: u64): bool {
+  const s = tb.lookup(h);
+  const probe = m.alloc(16);
+  const start = clock();
+  let n: isize = -1;
+  while (n <= 0 && clock() - start < 10000000000) {
+    // SAFETY: one byte at `probe`; the descriptor is open. 2 is `MSG_PEEK`.
+    n = unsafe { recv$net(m.ld(s + io.S_FD) as i32, m.ptr(probe), 1, 2) };
+  }
+  m.release(probe, 16);
+  return n > 0;
+}
+
+/** Nanoseconds since the source of handle `h` was found drained. */
+function sinceDrained(h: u64): u64 {
+  return clock() - (m.ld(tb.lookup(h) + io.S_DRAINED) as u64);
+}
+
+describe("velt/net tryRead after a drained read", () => {
+  it("answers nothing yet without a read within the window, and reads after it", async () => {
+    // The clock counts from the program's start: far enough on for a drain two windows back.
+    while (clock() < 2 * DRAIN_WINDOW_NS) {}
     const p = await pair();
     const buf: u8[] = Buffer.alloc(64);
-    // Without an edge: a short read clears it, and tryRead answers nothing yet.
     expect((await fio.writeText(p[0], "ab")).code).toBe(0);
     expect((await fio.readable(p[1])).code).toBe(0);
     expect(fio.tryReadInto(p[1], buf, 0, 64).value).toBe(2);
+    // Bytes come with no edge delivered yet (one worker, and this task waits for nothing after
+    // them, so the reactor does not turn): within the window the read is not made.
+    expect((await fio.writeText(p[0], "cd")).code).toBe(0);
+    expect(arrived(p[1])).toBe(true);
+    const edge = readable(p[1]);
+    const early = fio.tryReadInto(p[1], buf, 0, 64).value;
+    if (!edge && sinceDrained(p[1]) < DRAIN_WINDOW_NS) {
+      expect(early).toBe(-1);
+    }
+    // After the window the read is made and finds them: the drain moved two windows back (a wait
+    // that long may see the reactor turn).
+    m.st(tb.lookup(p[1]) + io.S_DRAINED, (clock() - 2 * DRAIN_WINDOW_NS) as usize);
     expect(readable(p[1])).toBe(false);
-    // An edge as soon as the short read of 3 let go of the lock: the readiness is up again.
-    expect((await fio.writeText(p[0], "cde")).code).toBe(0);
-    expect((await fio.readable(p[1])).code).toBe(0);
-    expect(fio.tryReadInto(p[1], buf, 0, 64).value).toBe(3);
-    expect(readable(p[1])).toBe(true);
+    const late = early === -1 ? fio.tryReadInto(p[1], buf, 0, 64).value : early;
+    expect(late).toBe(2);
+    expect(buf[0]).toBe(99);
+    expect(buf[1]).toBe(100);
     fio.close(p[0]);
     fio.close(p[1]);
   });

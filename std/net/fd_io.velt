@@ -22,7 +22,7 @@ import * as t from "velt/lang/hooks/sched_task";
 import * as wt from "velt/lang/hooks/sched_io_wait";
 import * as wr from "velt/lang/hooks/sched_io_write";
 import { aborted, closed, failed, ok, osError, value } from "velt/net/fd_socket";
-import { afterRead, readReady } from "velt/net/fd_ready";
+import { afterRead, drainedNow, noteDrained, readReady } from "velt/net/fd_ready";
 import { pairPeer, peerGone } from "velt/net/fd_pair";
 import { incompleteTail } from "velt/net/fd_utf8";
 import * as wk from "velt/lang/hooks/sched_wake";
@@ -96,10 +96,10 @@ export function tryReadInto(h: u64, data: u8[], start: u64, end: u64): IoResult<
     tb.leave(s);
     return value(0);
   }
-  if (!wt.satisfied(s, io.K_READ, 0)) {
-    // Not readable since a read found it drained (a short read or EAGAIN cleared the bit, under
-    // this lock): nothing yet, with no system call. An edge after that read is delivered under
-    // this lock too, so it sets the bit again after the clear; `readable()` waits for it.
+  if (drainedNow(s)) {
+    // Found drained a moment ago, no edge since: nothing yet, with no system call (fd_ready.velt).
+    // An edge after that read is delivered under this lock too, so it sets the bit again after
+    // the clear; `readable()` waits for it.
     tb.leave(s);
     return value(-1);
   }
@@ -123,7 +123,7 @@ export function tryReadInto(h: u64, data: u8[], start: u64, end: u64): IoResult<
       // Fewer bytes than asked: the socket is drained, so the next read waits for the next edge
       // instead of finding out with a read that fails (EAGAIN). Under the source's lock, so an
       // edge after this read still sets the bit.
-      io.notReady(s, io.READ);
+      noteDrained(s, io.READ);
     }
     if (n >= 0) {
       tb.leave(s);
@@ -133,7 +133,7 @@ export function tryReadInto(h: u64, data: u8[], start: u64, end: u64): IoResult<
     const e = r.errno();
     if (e === r.EAGAIN) {
       // Nothing yet: whatever an event said (a hang-up of the other direction included).
-      io.notReady(s, io.READ | io.HUP | io.ERR);
+      noteDrained(s, io.READ | io.HUP | io.ERR);
       tb.leave(s);
       return value(-1);
     }
