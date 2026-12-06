@@ -290,11 +290,13 @@ impl<'h> Cx<'h> {
                 | Work::ModuleDrop
                 | Work::StaticsDrop
                 | Work::CExport(_)
+                | Work::AddressThunk(..)
                 | Work::ArrayGrow
                 | Work::ArrayTooLong
                 | Work::RcOverflow
                 | Work::ArrayAppend(_)
                 | Work::ArrayOwnerDrop
+                | Work::KeyOrderMove
                 | Work::Oob(_)
         ) || !self.has_lock_set();
         let work = self.generated_instance(work);

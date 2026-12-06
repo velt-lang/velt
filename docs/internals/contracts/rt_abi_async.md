@@ -22,7 +22,11 @@ executor's workers use the runtime's leaves (§5, §6, §14) through the C waker
 targets velt_rt has none of the promise functions: a promise shared outside any task (a C
 library's thread, the program's thread before the executor started) and every share in a program
 without the executor go to std's off-task hub (std/lang/hooks/share_off.velt, #3782, #2196 J).
-A WebAssembly program calls the functions of §1 and §2 directly (velt_rt_wasm's executor).
+A JS host's program (`wasm32-unknown-unknown`) calls the functions of §1 and §2 directly
+(velt_rt_wasm's executor). A `wasm32-wasip1` program runs on the executor in Velt, on its one
+thread, as a native one does (#3905); velt_rt_wasm's leaves take its own `cx` (4-byte words), so
+std's WASI variants run file operations as blocking-pool jobs (std/fs/rt_wasi.velt) and await no
+runtime leaf.
 
 ## 1. Awaitable protocol
 
@@ -324,7 +328,7 @@ that, it calls `velt.host_forget(id)`.
 
 ### 1.5 Promises that catch panics (`catchPanic`)
 
-`velt_rt_panic` (rt_abi.md) ends the process unless the thread is polling a started promise that
+A panic (std's `panicExit`, rt_abi.md "Control") ends the process unless the thread is polling a started promise that
 catches panics. Then it prints the message as usual and unwinds (a Rust unwind with a private
 payload) through the compiled frames to the runtime's poll of the nearest such promise. Compiled
 functions therefore have unwind tables and are not `nounwind` (LLVM; Cranelift always emits unwind
@@ -333,8 +337,7 @@ nothing in an unwound frame is dropped. In one that does, a call in a frame that
 cleanup pad (vir.rs invariant 14; docs/internals/design/unwinding.md "Cleanup in unwound frames"),
 and the frame's personality lands there only for Velt's own exception: this Rust unwind is a foreign
 class to it and passes those frames in both phases, so their pads don't run and what the frames own
-leaks. Every runtime function an unwind can pass through is `extern "C-unwind"`: `velt_rt_panic`,
-the task ABI (§1, §2: `PollFn`, `DropFn` and the functions that poll promises) and the futures
+leaks. Every runtime function an unwind can pass through is `extern "C-unwind"`: the task ABI (§1, §2: `PollFn`, `DropFn` and the functions that poll promises) and the futures
 behind it. The others stay `extern "C"`; a callback they run (drop, transfer, trace glue) runs no
 user code.
 

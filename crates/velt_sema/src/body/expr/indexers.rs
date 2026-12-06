@@ -337,7 +337,7 @@ impl FnCx<'_, '_> {
         let old_val = self.indexer_read_keys(recv.clone(), &keys, span);
         let old_ty = old_val.ty;
         if self.cx.ty.is_bottom(old_ty) {
-            return self.error_expr(span);
+            return self.bottom_operand(vec![], old_val, span);
         }
         let old = self.bind_temp(OLD, old_val, stmts);
         let mut computed = None;

@@ -20,6 +20,7 @@
 
 mod abi;
 mod adapters;
+mod address_thunk;
 mod adt;
 mod any;
 mod any_args;
@@ -124,6 +125,7 @@ mod keep_pretest;
 mod lent_variant;
 mod lower_profile;
 mod moved_args;
+mod never_operand;
 mod ptr_memory;
 mod raw_memory;
 mod sched;
@@ -149,6 +151,7 @@ mod js_string;
 mod json;
 mod key_any;
 mod key_order;
+mod key_order_word;
 mod keys;
 mod kinds;
 mod layout;
@@ -770,4 +773,9 @@ struct FnLower<'c, 'h> {
     record_fill: u32,
     /// The cleanup pads of this function (cleanup.rs).
     pads: cleanup::Pads,
+    /// The operands of the expressions being lowered that are known not to diverge, by the
+    /// address of their HIR expression, and the order they were added in, to remove them when
+    /// their expression is done (never_operand.rs): each operand is looked through once.
+    never_clean: rustc_hash::FxHashSet<usize>,
+    never_clean_added: Vec<usize>,
 }

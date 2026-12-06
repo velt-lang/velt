@@ -7,6 +7,7 @@ import {
   dynamicArms,
   hidden,
   isDynamic,
+  isIndex,
   jsonQuote,
   keyOrder,
   member,
@@ -19,7 +20,7 @@ import {
  * left out by the key list of a `JSON.stringify(value, keys)`, so that it is not read
  * (velt/encoding/json/key_list); compiled only in a program that passes one.
  */
-function leftOut(name: string): string {
+export function leftOut(name: string): string {
   return `stdUsed("jsonKeyList") && jsonKeyLeftOut(${name})`;
 }
 
@@ -238,6 +239,36 @@ export function writeFields(
   v: string,
   raw: bool = false,
 ): void {
+  if (t.perObject) {
+    // An object whose keys come in declaration order (most parsed texts, literals that write
+    // them so) takes the straight writer; the others loop over their word.
+    out.line(`if (__keyOrder(${v}) == ${declaredWord(t.fields.length as i64)}) {`);
+    writeInOrder(out, model, t, v, raw);
+    out.line(`} else {`);
+    writeOwnOrder(out, model, t, v, raw);
+    out.line(`}`);
+    return;
+  }
+  writeInOrder(out, model, t, v, raw);
+}
+
+/**
+ * The key order word (`__keyOrder`) of an object of `n` fields whose keys come in declaration
+ * order, as a hexadecimal literal: the count in the low 4 bits, field `k`'s index in bits
+ * `4 + 4k`.
+ */
+function declaredWord(n: i64): string {
+  const digits = "0123456789abcdef";
+  let s = "";
+  for (let p: i64 = n; p >= 0; p--) {
+    const x = p == 0 ? n : p - 1;
+    s = s + digits.charAt(x);
+  }
+  return `0x${s}`;
+}
+
+/** `writeFields` of a type whose objects list their keys in the type's order. */
+function writeInOrder(out: Output, model: Model, t: Type, v: string, raw: bool): void {
   const any = raw ? "writeJsonAnyRaw" : "writeJsonAny";
   // Constant text is gathered and appended as one literal before each value; after a member
   // that may be left out, a flag says whether a `,` is needed.
@@ -302,49 +333,80 @@ export function writeFields(
 }
 
 /**
- * In a loop over a record's entries `[k, x]`, the code that skips an entry that is no member;
- * returns the key's expression and the model type its value is written as.
+ * `writeFields` for a type whose objects each list their keys in an order of their own
+ * (`Type.perObject`): the array-index keys first, then a loop over the object's key order word
+ * (`__keyOrder`) with a case per field, then the fields an extension adds; a flag says whether a
+ * `,` is needed.
  */
-export function entryRead(out: Output, model: Model, kt: Type, vid: i64): [string, i64] {
-  const vt = model.type(vid);
-  // A key of a literal union or a string enum is its string.
-  const ks = kt.kind == "string" ? "k" : "`${k}`";
-  let wid = vid;
-  const test = presentTest(out, model, vt, "x");
-  if (test.length > 0) {
-    out.line(`if (!(${test})) { continue; }`);
-  } else if (vt.kind == "option" && vt.literal != "null") {
-    // A value holding `undefined` is left out, as JavaScript leaves out such a property (a
-    // `null` of a `V | null | undefined` is written).
-    out.line(`if (x === undefined) { continue; }`);
-    if (vt.literal == "undefined") {
-      wid = vt.args[0];
+function writeOwnOrder(out: Output, model: Model, t: Type, v: string, raw: bool): void {
+  out.line(`w.append("{");`);
+  out.line(`let sep = false;`);
+  const looped: Field[] = [];
+  const after: Field[] = [];
+  for (const f of writtenFields(model, t)) {
+    if (isIndex(f.name)) {
+      writeMember(out, model, f, v, raw);
+    } else if (f.via >= 0) {
+      after.push(f);
+    } else {
+      looped.push(f);
     }
   }
-  return [ks, wid];
+  if (looped.length > 0) {
+    // The word shifted along: the next key's field index is in its low 4 bits.
+    out.line(`const order = __keyOrder(${v});`);
+    out.line(`let rest = order >> 4;`);
+    out.line(`for (let k: u64 = order & 15; k > 0; k--) {`);
+    out.line(`const at = rest & 15;`);
+    out.line(`rest = rest >> 4;`);
+    out.line(`switch (at) {`);
+    for (const f of looped) {
+      out.line(`case ${fieldIndex(t, f)}: {`);
+      writeMember(out, model, f, v, raw);
+      out.line(`break;`);
+      out.line(`}`);
+    }
+    out.line(`}`);
+    out.line(`}`);
+  }
+  for (const f of after) {
+    writeMember(out, model, f, v, raw);
+  }
+  out.line(`w.append("}");`);
 }
 
-/** The members of a record whose entries the loop's `k` and `x` hold (`raw`: `writeFields`'). */
-export function writeEntries(
-  out: Output,
-  model: Model,
-  kt: Type,
-  vid: i64,
-  iter: string,
-  raw: bool = false,
-): void {
-  out.line(`w.append("{");`);
-  out.line(`let first = true;`);
-  out.line(`for (const [k, x] of ${iter}) {`);
-  const [ks, wid] = entryRead(out, model, kt, vid);
-  if (!raw && runsCode(model, vid, [])) {
-    out.line(`if (${leftOut(ks)}) { continue; }`);
+/** The index of field `f` in `t.fields`. */
+function fieldIndex(t: Type, f: Field): i64 {
+  const n = t.fields.length as i64;
+  for (let i: i64 = 0; i < n; i++) {
+    if (t.fields[i].name == f.name) {
+      return i;
+    }
   }
-  out.line(`if (!first) { w.append(","); }`);
-  out.line(`first = false;`);
-  out.line(`appendJsonString(w, ${ks});`);
-  out.line(`w.append(":");`);
-  writeValue(out, model, wid, "x", ks, raw);
-  out.line(`}`);
-  out.line(`w.append("}");`);
+  return -1;
+}
+
+/** Member `f` of the object in `v`, its key after a `,` when `sep` says a member was written. */
+function writeMember(out: Output, model: Model, f: Field, v: string, raw: bool): void {
+  const any = raw ? "writeJsonAnyRaw" : "writeJsonAny";
+  const name = out.literal(f.name);
+  const key = jsonQuote(f.name) + ":";
+  const k = out.literal(key);
+  const after = out.literal("," + key);
+  const [x, test, wid] = fieldRead(out, model, f, v);
+  if (test.length > 0) {
+    out.line(`if (${test}) {`);
+  }
+  out.line(`if (sep) { w.append(${after}); } else { w.append(${k}); }`);
+  out.line(`sep = true;`);
+  if (test.length == 0) {
+    writeValue(out, model, f.type, x, name, raw);
+  } else if (wid < 0) {
+    out.line(`${any}(w, ${x}, ${name});`);
+  } else {
+    writeValue(out, model, wid, x, name, raw);
+  }
+  if (test.length > 0) {
+    out.line(`}`);
+  }
 }

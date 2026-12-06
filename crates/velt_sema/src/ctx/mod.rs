@@ -229,6 +229,12 @@ pub(crate) struct Ctx<'m> {
     /// The classes that declare a `valueOf()` of their own, found when there were this many
     /// definitions (body/expr/concat_sub_value_of.rs).
     pub value_of_classes: (usize, Vec<DefId>),
+    /// The functions that may run code of the program not known where they are called, and the
+    /// classes whose conversion to text, a number or JSON may run a hook (`toString`, `valueOf`,
+    /// `[Symbol.toPrimitive]`, `toJSON`, inspect) of theirs, a base's or a subclass's: found by
+    /// `ownership::exclusive` (runs_code.rs) for it and for lowering.
+    pub runs_code: FxHashSet<DefId>,
+    pub hooked_classes: FxHashSet<DefId>,
     pub glue_bodies: FxHashSet<DefId>, // `hir::Program::glue_bodies` (body/expr/object_own.rs)
     pub replaced_unions: FxHashSet<DefId>, // union defs readonly erasure replaced (union_layouts)
     pub module_slots: Vec<DefId>,      // module state, in initialization order (module_state.rs)
@@ -366,6 +372,9 @@ pub(crate) struct Ctx<'m> {
     /// The order each object literal of a struct or object type checked so far writes its keys
     /// in (`hir::Program::key_orders`, #1593).
     pub key_orders: Vec<(DefId, Vec<u32>)>,
+    /// The literals checked so far that write their keys out of declaration order
+    /// (`hir::Program::literal_orders`, #1593).
+    pub literal_orders: Vec<(velt_common::Span, Vec<u32>)>,
     /// For each item nested in a method (or constructor) of a class or struct: that type. Its
     /// body is inside the type's body, for `private` and `#x` (TypeScript).
     pub enclosing_class: FxHashMap<DefId, DefId>,

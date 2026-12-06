@@ -611,8 +611,10 @@ enums! {
         242 => StrFromWords,
         243 => StrStoreWords,
         244 => KeysInOrder(a),
-        245 => ConcatToString,
-        // 246..=255 are the tags left (a `u8`).
+        245 => KeyOrderWord,
+        246 => KeyOrderSet,
+        247 => ConcatToString,
+        // 248..=255 are the tags left (a `u8`).
     }
 }
 

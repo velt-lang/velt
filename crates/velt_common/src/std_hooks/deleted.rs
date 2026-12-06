@@ -35,6 +35,8 @@ pub const DELETED: &[&str] = &[
     // std/lang/hooks/str_key.velt).
     "velt_rt_str_eq",
     "velt_rt_str_hash",
+    // #2196: a string's order (the `str_compare` hook, std/lang/hooks/str_order.velt).
+    "velt_rt_str_cmp",
     // #2196: `Number(s)` of a string held as `any` (the `str_to_number` hook,
     // std/lang/hooks/string_number.velt), and deep equality's cycle guard (the `deep_eq_enter` and
     // `deep_eq_leave` hooks, std/lang/hooks/deep_eq.velt).
@@ -245,4 +247,11 @@ pub const DELETED: &[&str] = &[
     // #2196 M1: the thread yield of `velt/sync`'s `Backoff` (std's `#thread-yield`,
     // std/sync/yield_*.velt), which only std called.
     "velt_rt_thread_yield",
+    // #2196: the end of a panic (std/lang/hooks/panic.velt `panicExit`); the runtime's own
+    // failures end the same way from Rust.
+    "velt_rt_panic",
+    // #2196: the one report of an uncaught error (std/lang/hooks/uncaught.velt `uncaughtReport`)
+    // and the location a test case starts without (`clearThrownAt`, which only std called).
+    "velt_rt_uncaught_report",
+    "velt_rt_clear_throw_loc",
 ];

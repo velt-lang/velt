@@ -1,7 +1,7 @@
 //! One call per function of each function that never returns (`cold_calls`).
 //!
 //! Every checked array access, division and throw helper call leaves a call that never
-//! returns behind (`_Goob_u64(len, i, at)`, `velt_rt_panic(msg)`, `corrupt("…")`), one per
+//! returns behind (`_Goob_u64(len, i, at)`, `panicExit(msg, flush)`, `corrupt("…")`), one per
 //! check, each with its own constants. In a small reader such as `readU32(data, at)` those calls
 //! are most of the code: LLVM's inliner counts every call (and its arguments) at full price
 //! whether or not it can ever run, so four bounds checks put a four-byte read over the

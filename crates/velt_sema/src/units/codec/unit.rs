@@ -98,7 +98,7 @@ unit_fields! {
         frozen_reads,
         cpu_targets, provisional_slots, literal_ifaces, literal_structs, iface_adapters,
         dyn_iface_targets, fn_views, fn_sites, promise_forwarders, nested, nested_locals,
-        decorator_uses, c_exports, key_orders, enclosing_class, static_this, static_copies,
+        decorator_uses, c_exports, key_orders, literal_orders, enclosing_class, static_this, static_copies,
         static_copy_of,
         generator_values, overload_sets, callback_wrappers, kept_fns, kept_consts, symbol_keys,
         held_borrows_used, object_copies, method_facts, super_calls, type_defaults, diags,
@@ -122,6 +122,8 @@ unit_fields! {
         // bodies, never by a later unit's (whose passes look at their unit's functions,
         // `Ctx::unit_fns`). A unit is saved once std is a check of its own, after those passes.
         thread_local_uses, throw_checks, loop_roots, closure_defs, rec,
+        // Found again over every function by each check's `ownership::exclusive` pass.
+        runs_code, hooked_classes,
     ],
     memo: [
         marked_aliases, ext_lookup, impl_index, ext_memo, ext_exists_memo, ext_memo_impls,

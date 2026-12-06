@@ -386,8 +386,15 @@ impl FnCx<'_, '_> {
         }
         if !open || !matches!(kind, KeyKind::Str | KeyKind::Converted) {
             let k = self.expr(lhs, None, Want::Borrow);
-            self.expr(rhs, None, Want::Borrow);
-            if !self.cx.ty.is_bottom(k.ty) && !self.cx.ty.is_bottom(target) {
+            let o = self.expr(rhs, None, Want::Borrow);
+            // A key or an object that never gives a value: evaluated, and the test never made.
+            if self.cx.ty.is_bottom(k.ty) {
+                return self.bottom_operand(vec![], k, span);
+            }
+            if self.cx.ty.is_bottom(o.ty) {
+                return self.bottom_operand(vec![k], o, span);
+            }
+            if !self.cx.ty.is_bottom(target) {
                 let msg = match kind {
                     KeyKind::Other => format!(
                         "the left operand of `in` must be a string, a number or a symbol, found `{}` (TypeScript's TS2322)",

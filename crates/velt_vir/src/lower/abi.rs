@@ -115,6 +115,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             uncaught_glue: false,
             record_fill: 0,
             pads: Default::default(),
+            never_clean: Default::default(),
+            never_clean_added: Vec::new(),
         };
         lw.mode = lw.cx.cur_mode;
         lw.own_captures = lw.cx.cur_own;
@@ -152,6 +154,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Work::RcOverflow => Self::build_rc_overflow(cx),
             Work::ArrayAppend(t) => Self::build_array_append(cx, *t),
             Work::ArrayOwnerDrop => Self::build_array_owner_drop(cx),
+            Work::KeyOrderMove => Self::build_key_order_move(cx),
             Work::Main => Self::build_main(cx),
             Work::SyncMainRoot => Self::build_sync_main_root(cx),
             Work::MainFinish => Self::build_main_finish(cx),
@@ -180,6 +183,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Work::StaticsDrop => Self::build_statics_drop(cx),
             Work::ModuleAccess(a) => Self::build_module_access(cx, *a),
             Work::CExport(i) => Self::build_c_export(cx, *i),
+            Work::AddressThunk(def, targs) => Self::build_address_thunk(cx, *def, targs),
         }
     }
 
