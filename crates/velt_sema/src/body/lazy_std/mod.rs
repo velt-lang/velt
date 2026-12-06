@@ -159,9 +159,7 @@ pub(crate) const RECORD_HOOKS: &[&str] = &[
     velt_common::std_hook!(record_view_delete_one),
     velt_common::std_hook!(record_view_write_all),
     velt_common::std_hook!(record_view_try_set_one),
-    velt_common::std_hook!(record_view_delete_copies),
-    velt_common::std_hook!(record_view_flush_copies),
-    velt_common::std_hook!(record_view_copy_delete),
+    velt_common::std_hook!(record_view_flush_check),
 ];
 
 /// Which free functions of a module lowering looks up by name.
@@ -550,6 +548,16 @@ fn sched_hooks(cx: &mut Ctx, found: &mut Vec<DefId>) {
         return;
     }
     cx.lazy.sched_hooks = true;
+    if hook_stubs::executor_declared(cx) {
+        // The process statics the object imports from the program, which defines them
+        // (velt_common `std_hooks/prebuilt.rs`, "State"): `performance.now()`'s origin.
+        cx.demand_std(velt_common::std_module!(lang_hooks_process_statics));
+        let origin = velt_common::std_hook!(clock_origin);
+        if let Some(crate::ctx::Item::Def(d)) = cx.std_def(origin) {
+            found.push(d);
+        }
+        return;
+    }
     cx.demand_std(velt_common::std_module!(lang_hooks_sched));
     cx.demand_std(velt_common::std_module!(lang_hooks_program_thread));
     cx.demand_std(velt_common::std_module!(lang_hooks_sched_spawn));

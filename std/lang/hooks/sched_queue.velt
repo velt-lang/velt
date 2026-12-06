@@ -138,6 +138,7 @@ export function pushNext(e: usize, k: usize, mode: u32): void {
   fd.feeds(cur);
   lock(e, mode);
   pushIo(e, k);
+  sf.inputInPoll(e);
   unlock(e, mode);
 }
 
@@ -188,12 +189,26 @@ export function popRest(e: usize, mode: u32): usize {
     m.st(e + t.E_HEAD, next);
     if (next === 0) {
       m.st(e + t.E_TAIL, 0);
+      // Every task it held ran: the fair pass's wait (`tick`) ends (#4459).
+      m.st(e + t.E_FAIR_DUE, 0);
     }
     if (mode !== 0) {
       m.st(e + t.E_RLEN, m.ld(e + t.E_RLEN) - 1);
     }
   }
   return k;
+}
+
+/**
+ * Task `k` left worker `e`'s second queue, taken by another worker or to run out of turn (the
+ * queue locked): when it is the last task spawned, input taken later waits for no spawn
+ * (sched_spawn_first.velt). A task popped to run drops the mark at its first poll (`started`).
+ */
+@inline("always")
+export function left(e: usize, k: usize): void {
+  if (k === m.ld(e + t.E_SPAWNED)) {
+    m.st(e + t.E_SPAWNED, 0);
+  }
 }
 
 /** Takes the first task of the input queue (0: none). */
@@ -205,6 +220,8 @@ export function popIo(e: usize): usize {
     m.st(e + t.E_IHEAD, next);
     if (next === 0) {
       m.st(e + t.E_ITAIL, 0);
+      // The input ran out: the second queue runs next, and the fair pass's wait (`tick`) ends.
+      m.st(e + t.E_FAIR_DUE, 0);
     }
     m.st(e + t.E_ILEN, m.ld(e + t.E_ILEN) - 1);
   }
@@ -308,8 +325,9 @@ function popSlow(e: usize, mode: u32): usize {
 
 /**
  * At each reactor turn (its time in `E_NOW`): the second queue's wait starts when the turn finds
- * both queues holding tasks, ends when it finds the second empty, and once it reached `FAIR` a
- * fair pass starts.
+ * both queues holding tasks, ends when the second empties (`popRest`) or the turn finds it empty,
+ * and once it reached `FAIR` a fair pass starts. (A wait the queue's emptying between two turns
+ * did not end gave a yield queued just now a pass ahead of the timers due: #4459.)
  */
 export function tick(e: usize, mode: u32): void {
   if (m.ld(e + t.E_HEAD) === 0) {
@@ -448,20 +466,4 @@ export function reverse(k: usize): usize {
     k = next;
   }
   return rev;
-}
-
-/**
- * Wakes waker `w` (giving its reference back) as output: a writer woken by room to write queues
- * behind input, as the work tasks make (above).
- */
-export function wakeOutput(w: usize): void {
-  const e = t.here();
-  if (e === 0) {
-    m.wakeOwned(w);
-    return;
-  }
-  const was = m.ld32(e + t.E_DISPATCH);
-  m.st32(e + t.E_DISPATCH, t.D_OUTPUT);
-  m.wakeOwned(w);
-  m.st32(e + t.E_DISPATCH, was);
 }

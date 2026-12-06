@@ -14,10 +14,17 @@ pub const WASI_DIRS: &[&str] = &["m1", "m2", "m3", "m4", "lang"];
 /// numbers; the links not on Windows hosts, [`WASI_STD_NOT_ON_WINDOWS_HOSTS`]), and two ephemeron
 /// caches, whose trials call between std's weak core and the compiler's glue.
 pub const WASI_STD: &[&str] = &[
+    // The executor in Velt on WASI (#3905): `AbortSignal.timeout` on std's signals, and the
+    // program's end with their timers left.
+    "abort_signal_timeout_dropped",
+    "abort_signal_timeout_wait",
     "bytes_search",
     "clock_reads",
     "crypto",
     "crypto_random_int",
+    // Module blocks after the first: std calls their `init` through its address with the C
+    // signature of compiled code (#3905).
+    "events_dispatch",
     "fs_copy_mode",
     "fs_links_errors",
     "fs_mapped_copy_targets",
@@ -31,6 +38,8 @@ pub const WASI_STD: &[&str] = &[
     "half_dot_bf16_lengths_short",
     "half_dot_lengths",
     "half_dot_lengths_short",
+    // velt/net on WASI fails without the runtime's leaves, whose `cx` std's executor lacks (#3920).
+    "net_connect_fails",
     "process_chdir_symlinks",
     "process_env_cwd_portable",
     "random",

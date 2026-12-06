@@ -335,12 +335,22 @@ fn differs(p: &Program, qualified: &str, sig: &Sig) -> Option<String> {
             return (!x.is_decorator).then(|| "not a `declare decorator function`".to_string())
         }
         (Def::Fn(f), Sig::Fn(s)) => (f, s),
-        // A process static: a module constant `new Atomic<u64>(literal)` (no module state slot).
+        // A process static: a module constant `new Atomic<u64>(literal)` (no module state slot);
+        // one only the executor's object on WebAssembly shares, which the runtime never reads,
+        // may be an `Atomic<u32>` (velt_common `prebuilt::shares_static`).
         (Def::Global(g), Sig::ProcessStatic) => {
-            let atomic_u64 = matches!(p.types.kind(g.ty), TyKind::Adt(_, args)
-                if args.len() == 1 && matches!(p.types.kind(args[0]), TyKind::Int(velt_sema::hir::IntTy::U64)));
-            return match (atomic_u64, g.is_slot) {
+            use velt_common::std_hooks::prebuilt;
+            let u32_too = prebuilt::process_static(qualified)
+                .is_some_and(|h| !prebuilt::shares_static(h, false));
+            let atomic = matches!(p.types.kind(g.ty), TyKind::Adt(_, args)
+            if args.len() == 1 && match p.types.kind(args[0]) {
+                TyKind::Int(velt_sema::hir::IntTy::U64) => true,
+                TyKind::Int(velt_sema::hir::IntTy::U32) => u32_too,
+                _ => false,
+            });
+            return match (atomic, g.is_slot) {
                 (true, false) => None,
+                (false, _) if u32_too => Some("not an `Atomic<u64>` or `Atomic<u32>`".to_string()),
                 (false, _) => Some("not an `Atomic<u64>`".to_string()),
                 (true, true) => Some("kept in the module state, not a static atomic".to_string()),
             };

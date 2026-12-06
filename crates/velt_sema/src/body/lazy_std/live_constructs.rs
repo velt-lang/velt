@@ -166,6 +166,11 @@ pub(crate) fn too_late(cx: &mut Ctx, assumed: &mut Assumed) -> bool {
             added = true;
         }
     }
+    // A private module of an object whose hooks were declared, loaded after them: the object's
+    // state would be in two copies. No program reaches it (its importers load up front).
+    if let Some(object) = super::super::hook_stubs::late_conflicts(cx).first() {
+        panic!("ICE: a private module of the prebuilt object `{object}` loaded after its hooks");
+    }
     let live: Vec<_> = cx.lazy.live.live.iter().copied().collect();
     let mut thrown: Vec<TyId> = (live.iter())
         // A finished unit's as the app's passes raised them (`units::raised`).
