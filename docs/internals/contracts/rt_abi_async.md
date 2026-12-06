@@ -935,7 +935,7 @@ st->h = velt_rt_spawn(add1After$poll, add1After$drop, &init, sizeof init, 8, siz
 
 ## 12. Strings & JSON
 
-Implemented in `crates/velt_rt` (`strbuf.rs`, `str_ops/`, `json/`), tested from Rust against
+Implemented in `crates/velt_rt` (`strbuf.rs`; the methods are std's, std/lang/string/), tested from Rust against
 node-generated tables in `crates/velt_rt/tests/abi/` and from C in
 `crates/velt_rt/tests/link_check.rs`. Strings are `VeltStr`s in canonical WTF-8 (UTF-8 that may
 hold lone surrogates; forms in rt_abi.md "Strings").

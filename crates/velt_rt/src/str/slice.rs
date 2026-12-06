@@ -204,34 +204,6 @@ impl VeltStr {
         }
     }
 
-    /// [`Self::substring`] of a non-ASCII string whose piece has `units` code units (the caller
-    /// translated its ends): nothing is counted before deciding to share, so a slice costs O(1).
-    ///
-    /// # Safety
-    /// As for [`Self::substring`]; `units` must be the piece's UTF-16 length.
-    #[inline(never)]
-    pub(crate) unsafe fn substring_units(&self, start: usize, end: usize, units: usize) -> VeltStr {
-        if start >= end {
-            return VeltStr::empty();
-        }
-        let piece = &self.as_bytes()[start..end];
-        if self.is_static() {
-            return VeltStr::borrowed_counted(piece.as_ptr(), piece.len(), units);
-        }
-        if start == 0 && end == self.len() {
-            return self.share();
-        }
-        if !fits_inline(piece.len(), units) && self.shares_piece(piece.len()) {
-            return self.slice_of(start, piece.len(), units);
-        }
-        let lone = if self.is_ascii() || !self.may_have_lone() {
-            0
-        } else {
-            wtf8::count_lone(piece)
-        };
-        VeltStr::owned_counted(piece, Summary { units, lone })
-    }
-
     /// Is a piece of `len` bytes of this string shared rather than copied (module docs)? Only a
     /// heap string's pieces too long to be inline get here.
     #[inline]

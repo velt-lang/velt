@@ -156,7 +156,7 @@ non-ASCII static string for a literal and remembers its positions for good.
 | `length` | inline load | the same |
 | `charCodeAt(i)`, `s[i]`, `at`, `charAt` | inline bounds check and byte load | position translation, then a decode; a 4-byte sequence gives its high or low surrogate |
 | `slice`, `substring` | byte offsets | translate both ends; an end between two halves of a pair re-encodes that half as a lone surrogate (a copy) |
-| `indexOf`, `includes`, `startsWith`, `split`, `replace`, … | byte search | byte search on WTF-8 (self-synchronizing), then translate the found offset; needles that start with a lone low surrogate or end with a lone high one, positions inside a pair and the empty needle take a code-unit path (`crates/velt_rt/src/str_ops/units.rs`) |
+| `indexOf`, `includes`, `startsWith`, `split`, `replace`, … | byte search | byte search on WTF-8 (self-synchronizing), then translate the found offset; needles that start with a lone low surrogate or end with a lone high one, positions inside a pair and the empty needle take a code-unit path (std/lang/string/code_units.velt, half_pos.velt) |
 | `<`, `sort()` | `memcmp` | the ordering rule below |
 | `==`, hash | bytes | bytes (canonical WTF-8) |
 | `+`, template literals | unit counts add | plus a join check when both parts have lone surrogates |

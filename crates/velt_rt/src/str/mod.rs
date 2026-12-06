@@ -37,7 +37,6 @@ mod slice;
 pub mod stats;
 #[cfg(test)]
 mod tests;
-pub(crate) mod work;
 pub mod wtf8;
 
 pub use abi::*;
