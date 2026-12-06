@@ -35,6 +35,47 @@ function each(xs, f) {
   }
 }
 
+class Cell {
+  v = 1;
+}
+
+let reads = 0;
+
+function num() {
+  reads++;
+  return 0;
+}
+
+function cell() {
+  reads++;
+  return new Cell();
+}
+
+function text() {
+  reads++;
+  return "";
+}
+
+function neverNull() {
+  num() ?? note("number (not printed)");
+  cell() ?? note("class (not printed)");
+  text() ?? note("empty string (not printed)");
+  const zero = 0;
+  zero ?? note("any zero (not printed)");
+  console.log("reads", reads);
+}
+
+function mixed(n, s, c) {
+  n ?? note("mixed number");
+  s ?? note("mixed string");
+  const inner = (k) => {
+    k ?? note("closure cell");
+    n ?? note("closure number");
+  };
+  inner(c ?? undefined);
+  c ?? note("mixed cell");
+}
+
 async function run() {
   (await later(true)) && note("after await, and");
   (await later(false)) || note("after await, or");
@@ -82,6 +123,9 @@ function main() {
   for (let j = 0; j < 3; j++) {
     j == 1 || note("loop " + j);
   }
+  neverNull();
+  mixed(null, "s", null);
+  mixed(4, undefined, new Cell());
   run().then(() => console.log("calls", calls));
 }
 

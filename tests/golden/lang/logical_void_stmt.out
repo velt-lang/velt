@@ -24,7 +24,13 @@ even 2
 block body 1
 loop 0
 loop 2
+reads 3
+mixed number
+closure cell
+closure number
+mixed cell
+mixed string
 after await, and
 after await, or
 flag set
-calls 22
+calls 27

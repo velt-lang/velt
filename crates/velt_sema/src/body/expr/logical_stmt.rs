@@ -37,27 +37,44 @@ impl FnCx<'_, '_> {
         rhs: &ast::Expr,
         span: Span,
     ) -> hir::Expr {
-        let made = |kind| ast::Expr {
-            id: ast::NodeId(u32::MAX),
-            kind,
-            span: lhs.span,
+        let (c, facts) = match op {
+            // `if (a)`: `a` is the condition, as written.
+            ast::BinaryOp::And => {
+                let (when_true, _) = self.narrowing(lhs);
+                let c = self.cond(lhs);
+                (self.primitive_guard(lhs, c), when_true)
+            }
+            // `if (!a)`: `a` tested, the test negated, the facts of `a` being falsy.
+            ast::BinaryOp::Or => {
+                let (_, when_false) = self.narrowing(lhs);
+                let c = self.cond(lhs);
+                let b = self.cx.ty.bool_;
+                let kind = H::Unary {
+                    op: hir::UnOp::Not,
+                    expr: Box::new(c),
+                };
+                (self.mk(kind, b, lhs.span), when_false)
+            }
+            // `if (a == null)`: the comparison `a == null` (also of an `any`, or of a value that
+            // is never null, which is `false` and evaluates `a`), made up for this statement: a
+            // node of its own (`NodeId(u32::MAX)`, which no table keyed by node keeps) at the
+            // statement's span, not the span of `a`.
+            _ => {
+                let made = |kind| ast::Expr {
+                    id: ast::NodeId(u32::MAX),
+                    kind,
+                    span,
+                };
+                let test = made(ast::ExprKind::Binary {
+                    op: ast::BinaryOp::Eq,
+                    lhs: Box::new(lhs.clone()),
+                    rhs: Box::new(made(ast::ExprKind::Lit(ast::Lit::Null))),
+                });
+                let (when_true, _) = self.narrowing(&test);
+                (self.cond(&test), when_true)
+            }
         };
-        let test = match op {
-            ast::BinaryOp::And => lhs.clone(),
-            ast::BinaryOp::Or => made(ast::ExprKind::Unary {
-                op: ast::UnaryOp::Not,
-                expr: Box::new(lhs.clone()),
-            }),
-            _ => made(ast::ExprKind::Binary {
-                op: ast::BinaryOp::Eq,
-                lhs: Box::new(lhs.clone()),
-                rhs: Box::new(made(ast::ExprKind::Lit(ast::Lit::Null))),
-            }),
-        };
-        let (when_true, _) = self.narrowing(&test);
-        let c = self.cond(&test);
-        let c = self.primitive_guard(&test, c);
-        let r = self.scoped(&when_true, |s| s.expr_stmt(rhs));
+        let r = self.scoped(&facts, |s| s.expr_stmt(rhs));
         let unit = self.cx.ty.unit;
         let run = hir::Stmt {
             kind: hir::StmtKind::Expr(r),
