@@ -6,7 +6,7 @@ use super::*;
 use crate::vir::{Callee, Terminator};
 
 /// The symbols `f` of `src` calls: functions and externs.
-fn calls(v: &vir::Program, f: &vir::Function) -> Vec<String> {
+pub(super) fn calls(v: &vir::Program, f: &vir::Function) -> Vec<String> {
     (f.blocks.iter())
         .filter_map(|b| match &b.term {
             Terminator::Call {
@@ -35,7 +35,7 @@ fn a_frozen_write_reports_its_uncaught_error_out_of_line() {
         "no frozen test in `f`: {calls:?}\n{v}"
     );
     assert!(
-        !calls.iter().any(|s| s.contains("uncaught_report")),
+        !calls.iter().any(|s| s.contains("uncaughtReport")),
         "`f` reports the error inline: {calls:?}"
     );
     let glue = calls.iter().filter(|s| s.starts_with("_Guncaught")).count();

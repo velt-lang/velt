@@ -366,3 +366,75 @@ fn programs_calling_by_role_build_the_same_with_std_up_front() {
         with("VELT_CHECK_ALL_STD");
     }
 }
+
+/// `velt build --target <target> --emit vir` of `src` with the variables `env` set.
+fn wasm_vir_with(src: &str, target: &str, env: &[(&str, &str)]) -> String {
+    let dir = test_dir::TestDir::new();
+    std::fs::write(dir.path().join("main.velt"), src).unwrap();
+    let o = command(env!("CARGO_BIN_EXE_velt"))
+        .args(["build", "main.velt", "--target", target, "--emit", "vir"])
+        .current_dir(dir.path())
+        .env_remove("VELT_EAGER_STD")
+        .env_remove("VELT_CHECK_ALL_STD")
+        .envs(env.iter().copied())
+        .output()
+        .unwrap();
+    assert!(
+        o.status.success(),
+        "{target} {env:?}: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+
+/// Both WebAssembly targets run their tasks on the executor in Velt (#3905): with std loaded up
+/// front, the executor's modules are loaded there too (velt_loader `load_up_front`), so a timer
+/// program builds and lowers as on demand instead of stopping on an ICE (`schedTimerNew` with no
+/// executor loaded), and on WASI builds with all of std checked.
+#[test]
+fn a_webassembly_timer_program_builds_the_same_with_std_up_front() {
+    let src = "function main() {\n  setTimeout(() => console.log(\"t\"), 1);\n}\n";
+    let fresh = [("VELT_BUILD_CACHE", "off"), ("VELT_BUILD_STAMP", "off")];
+    for target in ["wasm32-wasip1", "wasm32-unknown-unknown"] {
+        let with = |var: &'static str| {
+            let mut env = fresh.to_vec();
+            env.push((var, "1"));
+            wasm_vir_with(src, target, &env)
+        };
+        let on_demand = wasm_vir_with(src, target, &fresh);
+        assert!(
+            on_demand == with("VELT_EAGER_STD"),
+            "{target}: std up front gives another VIR"
+        );
+        // Laziness off checks all of std, so its VIR has more (as natively): it builds. Not on
+        // a JS host, whose weak core calls the C library it lacks (`#weak-os` has no JS-host
+        // variant: the weak-reference goldens fail there too), which checking all of std reaches.
+        if target == "wasm32-wasip1" {
+            with("VELT_CHECK_ALL_STD");
+        }
+    }
+}
+
+/// A std root spelled through a `..` (`VELT_STD`), with std up front: the executor's WASI files,
+/// whose C declarations only std may make, are std's (velt_vir `srcloc` compares a file the root
+/// doesn't prefix canonically), so the timer program builds.
+#[test]
+fn a_wasi_build_with_a_std_root_spelled_through_dot_dot_builds() {
+    let src = "function main() {\n  setTimeout(() => console.log(\"t\"), 1);\n}\n";
+    let std = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("std");
+    let std = std.to_string_lossy().into_owned();
+    for eager in ["0", "1"] {
+        let mut env = vec![
+            ("VELT_BUILD_CACHE", "off"),
+            ("VELT_BUILD_STAMP", "off"),
+            ("VELT_STD", std.as_str()),
+        ];
+        if eager == "1" {
+            env.push(("VELT_EAGER_STD", "1"));
+        }
+        wasm_vir_with(src, "wasm32-wasip1", &env);
+    }
+}

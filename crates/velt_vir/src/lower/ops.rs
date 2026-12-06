@@ -87,8 +87,8 @@ impl FnLower<'_, '_> {
         hooks::str_hash(self, ty::Str::arg(s)).emit(self).op()
     }
 
-    /// String `==`/`!=`: `str_eq`; `<`/…: `velt_rt_str_cmp(&a, &b) <op> 0`; `+` (from
-    /// `s += t`): concat.
+    /// String `==`/`!=`: `str_eq`; `<`/…: std's `strCompare(a, b) <op> 0` (the `str_compare`
+    /// hook); `+` (from `s += t`): concat.
     fn str_binop(&mut self, op: hir::BinOp, l: Operand, r: Operand, result_ty: TyId) -> Operand {
         let str_ty = Ty::Agg(crate::vir::STR_AGG);
         let a = self.operand_addr(l, str_ty);
@@ -105,12 +105,11 @@ impl FnLower<'_, '_> {
                 _ => self.rvalue_temp(Ty::Bool, Rvalue::Unary(vir::UnOp::Not, eq)),
             };
         }
-        let cmp = self.temp(Ty::I32);
-        self.call_rt(Rt::StrCmp, vec![a, b], Some(Place::local(cmp)));
-        self.rvalue_temp(
-            Ty::Bool,
-            Rvalue::Binary(vop, Operand::Copy(Place::local(cmp)), cint(0, Ty::I32)),
-        )
+        let order = hooks::Construct::StrOrder;
+        let cmp = hooks::str_compare(self, order, ty::Str::arg(a), ty::Str::arg(b))
+            .emit(self)
+            .op();
+        self.rvalue_temp(Ty::Bool, Rvalue::Binary(vop, cmp, cint(0, Ty::I32)))
     }
 
     /// `==`/`!=` on aggregates: structural equality glue.

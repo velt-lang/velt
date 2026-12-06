@@ -612,9 +612,10 @@ enums! {
         243 => StrStoreWords,
         244 => KeysInOrder(a),
         245 => KeyOrderWord,
-        246 => RawRealloc,
-        247 => AddressCopy,
-        // 248..=255 are the tags left (a `u8`).
+        246 => KeyOrderSet,
+        247 => RawRealloc,
+        248 => AddressCopy,
+        // 249..=255 are the tags left (a `u8`).
     }
 }
 

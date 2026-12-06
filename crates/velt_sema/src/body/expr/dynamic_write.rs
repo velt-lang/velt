@@ -95,10 +95,15 @@ impl FnCx<'_, '_> {
                 WriteKey::Str(self.mk(H::Lit(Lit::Str(prop.name.clone())), ty, prop.span))
             }
             ast::ExprKind::Index { index, .. } => match self.dynamic_write_key(index) {
-                Some(k) => k,
-                None => {
+                Ok(k) => k,
+                Err(never) => {
                     self.expr(value, None, Want::Borrow);
-                    return (self.error_expr(span), false);
+                    // `o[boom()] = v`: the receiver, then the key, which never comes.
+                    let h = match never {
+                        Some(k) => self.bottom_operand(vec![obj], k, span),
+                        None => self.error_expr(span),
+                    };
+                    return (h, false);
                 }
             },
             _ => return (self.error_expr(span), false),
@@ -159,7 +164,7 @@ impl FnCx<'_, '_> {
             }
         }
         if self.cx.ty.is_bottom(v.ty) {
-            return (self.error_expr(span), false);
+            return (self.bottom_operand(vec![], v, span), false);
         }
         let v = match value_ty {
             Some(t) => self.coerce(v, t),
@@ -254,7 +259,7 @@ impl FnCx<'_, '_> {
         };
         let v = self.expr(value, Some(exp), Want::Move);
         if self.cx.ty.is_bottom(v.ty) {
-            return self.error_expr(span);
+            return self.bottom_operand(vec![], v, span);
         }
         // `(x as Record<K, V>)[k] ??= v` checks `v` as a `V` (`any_record_cast.rs`).
         let v = match value_ty {
@@ -399,22 +404,26 @@ impl FnCx<'_, '_> {
     }
 
     /// The key of `x[index] = v` on an `any`: a string or `any` key names a member, a number
-    /// key an element (`None` after reporting an error).
-    pub(super) fn dynamic_write_key(&mut self, index: &ast::Expr) -> Option<WriteKey> {
+    /// key an element. `Err(Some(k))`: a key of a bottom type (`o[boom()] = v`), `Err(None)`
+    /// after reporting an error.
+    pub(super) fn dynamic_write_key(
+        &mut self,
+        index: &ast::Expr,
+    ) -> Result<WriteKey, Option<hir::Expr>> {
         // A symbol constant (`o[KEY] = v`) names the member it keys.
         if let Some(name) = self.symbol_key_of(index) {
             self.note_dynamic_write(&name, index.span);
             let str_ = self.cx.ty.str_;
             let k = self.mk(H::Lit(Lit::Str(name)), str_, index.span);
             if !self.uses_proxy() {
-                return Some(WriteKey::Str(k));
+                return Ok(WriteKey::Str(k));
             }
             let sym = self.expr(index, None, Want::Borrow);
-            return Some(WriteKey::Sym(k, sym));
+            return Ok(WriteKey::Sym(k, sym));
         }
         let k = self.expr(index, None, Want::Borrow);
         if self.cx.ty.is_bottom(k.ty) {
-            return None;
+            return Err(Some(k));
         }
         let str_ = self.cx.ty.str_;
         let f64_ = self.cx.ty.f64;
@@ -428,22 +437,22 @@ impl FnCx<'_, '_> {
         }
         if self.cx.dynamic(k.ty) == Some(Dynamic::Any) || kt == str_ {
             let k = if kt == str_ { self.coerce(k, str_) } else { k };
-            return Some(WriteKey::Str(k));
+            return Ok(WriteKey::Str(k));
         }
         if self.cx.ty.is_numeric(kt) {
-            return Some(WriteKey::Num(self.coerce_number(k, f64_)));
+            return Ok(WriteKey::Num(self.coerce_number(k, f64_)));
         }
         if self.string_or_symbol(k.ty) || (self.uses_proxy() && self.symbolic_key_type(k.ty)) {
-            let any = self.any_ty()?;
+            let any = self.any_ty().ok_or(None)?;
             let k = self.coerce(k, any);
             if self.uses_proxy() {
-                return Some(WriteKey::Keyed(k));
+                return Ok(WriteKey::Keyed(k));
             }
-            return Some(WriteKey::Str(k));
+            return Ok(WriteKey::Str(k));
         }
         // A key of a type parameter's keys (`r[k] = o[k]` with `K extends keyof T`): its string.
         let k = match self.generic_key_string(k, str_) {
-            Ok(s) => return Some(WriteKey::Str(s)),
+            Ok(s) => return Ok(WriteKey::Str(s)),
             Err(k) => k,
         };
         let tn = self.cx.display(k.ty);
@@ -454,7 +463,7 @@ impl FnCx<'_, '_> {
             )
             .with_note("use a `string` or `number` key"),
         );
-        None
+        Err(None)
     }
 
     /// A write through `any` to field `name` (empty: a key known only at run time, which may

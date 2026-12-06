@@ -69,8 +69,8 @@ pub enum Intrinsic {
     /// generic code hands a number array's memory to C (velt/fs's `readSync`). Additive.
     ArrayDataAddress,
     /// std only, unsafe: `arrayReadAddress<T>(xs) -> usize`, `ArrayDataAddress` for memory that is
-    /// only read: it does not count as a change of `xs` (an array an `RwLock` holds, in a `read`
-    /// callback: velt/fs's `writeSync`). Additive.
+    /// only read: it is no change of `xs` (an array an `RwLock` holds, in a `read` callback:
+    /// velt/fs's `writeSync`; strings read in place: std/lang/string/join.velt). Additive.
     ArrayReadAddress,
     /// std only: `arrayBytesWritten<T>(xs (modified))`, said after bytes were written at
     /// `ArrayDataAddress`'s address: a view (velt_vir array_view.rs) writes its mirror back to the
@@ -784,6 +784,7 @@ pub enum Intrinsic {
     /// number of fields in bits 0..4, the field index of the `k`-th key in bits `4 + 4k`. A type
     /// whose objects carry no order of their own answers its declaration order. Additive (#1593).
     KeyOrderWord,
+    KeyOrderSet, // `(x: borrow T, w: u64)`: generated code's `__setKeyOrder` (hir_encodings.md).
     /// `(x: borrow any) -> i64`: the `typeof` tag of the value held, as a number (0 `undefined`, 1
     /// `null`, 2 boolean, 3 number, 4 string, 5 symbol, 6 function, 7 object), read from its
     /// descriptor without a call. Additive (#924, operators through `any`).

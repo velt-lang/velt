@@ -412,9 +412,18 @@ fn load_modules(
     Ok(loaded)
 }
 
-/// Does the build's target run on the executor in Velt (any but a wasm target)?
+/// Does the build's target run on the executor in Velt? Native targets, WASI (on its one thread)
+/// and a JS host (in the turns the host drives, std/lang/hooks/sched_host.velt; #3905).
 pub(crate) fn native_executor(opts: &BuildOptions) -> bool {
-    !(opts.target.as_deref()).is_some_and(velt_codegen_llvm::is_wasm)
+    match opts.target.as_deref() {
+        Some(t) if velt_codegen_llvm::is_wasm(t) => {
+            matches!(
+                t.trim(),
+                "wasm32-wasip1" | "wasm32-wasi" | "wasm32-unknown-unknown"
+            )
+        }
+        _ => true,
+    }
 }
 
 /// The prebuilt hook modules' objects a check of the program may call (`std_cache::prebuilt`):
@@ -597,7 +606,8 @@ fn lower_checked(
     // What runs before std's start-up check of the CPU is compiled for the baseline CPU, and
     // the std cache never serves it compiled for `--cpu` (`velt_vir::start_up`).
     velt_vir::start_up::mark_baseline(&mut program);
-    if dest == VirFor::Link {
+    // A WebAssembly object calls the runtime's writer itself (`prebuilt_object::build`).
+    if dest == VirFor::Link && !velt_codegen_llvm::is_wasm(&target) {
         std_cache::prebuilt_export_calls_out(sess, &mut program);
     }
     // The std cache (#1728), around the optimizer. A generator host stays whole:

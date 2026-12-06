@@ -420,6 +420,11 @@ impl Effects {
 /// function's code is.
 pub const CHAR_CODE_AT_ENTRY: &str = "velt_hook_string_char_code_at";
 
+/// The entry point of the order of strings in the object of std/lang/hooks/str_order.velt (the
+/// `str_compare` hook), which a program that links the object calls in place of std's
+/// `strCompare` ([`STR_COMPARE`]): [`Effects::ReadOnly`], as that function's code is.
+pub const STR_COMPARE_ENTRY: &str = "velt_hook_str_compare";
+
 /// The entry point of `charCodeAt` stepping from a unit it read before (the
 /// `string_char_code_at_from` hook, which velt_opt's `char_cursor` calls in loops in place of
 /// [`CHAR_CODE_AT_ENTRY`]): [`Effects::ReadCaching`], as [`CHAR_CODE_AT_ENTRY`].
@@ -433,11 +438,12 @@ pub const STR_EQUALS: &str = velt_common::std_hook!(str_equals);
 /// std's hash of a string key (the same file, the `str_hash` hook), as [`STR_EQUALS`].
 pub const STR_HASH: &str = velt_common::std_hook!(str_hash);
 
+/// std's order of strings (std/lang/hooks/str_order.velt, the `str_compare` hook), as
+/// [`STR_EQUALS`].
+pub const STR_COMPARE: &str = velt_common::std_hook!(str_compare);
+
 /// The runtime functions besides the [`MathOp`]s whose effects are not [`Effects::Any`].
-const EFFECTS: [(&str, Effects); 2] = [
-    ("velt_rt_str_cmp", Effects::ReadOnly),
-    ("velt_rt_array_view_cold", Effects::Cold),
-];
+const EFFECTS: [(&str, Effects); 1] = [("velt_rt_array_view_cold", Effects::Cold)];
 
 /// What the runtime function `symbol` may do to memory.
 pub fn effects(symbol: &str) -> Effects {
@@ -446,6 +452,9 @@ pub fn effects(symbol: &str) -> Effects {
     }
     if symbol == CHAR_CODE_AT_ENTRY || symbol == CHAR_CODE_AT_FROM_ENTRY {
         return Effects::ReadCaching;
+    }
+    if symbol == STR_COMPARE_ENTRY {
+        return Effects::ReadOnly;
     }
     // The SIMD operations (`velt_simd_*`, std/simd), which backends expand inline: lane
     // arithmetic, comparisons, conversions and loads read at most memory; the stores write, and
@@ -568,7 +577,6 @@ mod tests {
         for op in MathOp::ALL {
             assert_eq!(effects(op.symbol()), Effects::None, "{op:?}");
         }
-        assert_eq!(effects("velt_rt_str_cmp"), Effects::ReadOnly);
         assert_eq!(effects("velt_rt_array_view_cold"), Effects::Cold);
         assert_eq!(effects("velt_simd_u8x16_eq"), Effects::ReadOnly);
         assert_eq!(effects("velt_simd_u8x16_load"), Effects::ReadOnly);
@@ -582,20 +590,17 @@ mod tests {
         assert!(Effects::ReadOnly.writes_nothing_visible());
         assert!(Effects::ReadCaching.writes_nothing_visible());
         assert_eq!(effects(CHAR_CODE_AT_ENTRY), Effects::ReadCaching);
-        let hook = (velt_common::std_hooks::HOOKS.iter())
-            .find(|h| h.name == "string_char_code_at")
-            .expect("the hook");
-        assert_eq!(
-            velt_common::std_hooks::prebuilt::symbol(hook),
-            CHAR_CODE_AT_ENTRY
-        );
         assert_eq!(effects(CHAR_CODE_AT_FROM_ENTRY), Effects::ReadCaching);
-        let hook = (velt_common::std_hooks::HOOKS.iter())
-            .find(|h| h.name == "string_char_code_at_from")
-            .expect("the hook");
-        assert_eq!(
-            velt_common::std_hooks::prebuilt::symbol(hook),
-            CHAR_CODE_AT_FROM_ENTRY
-        );
+        assert_eq!(effects(STR_COMPARE_ENTRY), Effects::ReadOnly);
+        for (name, entry) in [
+            ("string_char_code_at", CHAR_CODE_AT_ENTRY),
+            ("string_char_code_at_from", CHAR_CODE_AT_FROM_ENTRY),
+            ("str_compare", STR_COMPARE_ENTRY),
+        ] {
+            let hook = (velt_common::std_hooks::HOOKS.iter())
+                .find(|h| h.name == name)
+                .expect("the hook");
+            assert_eq!(velt_common::std_hooks::prebuilt::symbol(hook), entry);
+        }
     }
 }

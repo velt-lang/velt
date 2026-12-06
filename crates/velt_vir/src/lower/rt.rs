@@ -8,15 +8,8 @@ use crate::vir::Ty;
 /// A `velt_rt` function used by lowering.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Rt {
-    StrFromBool,
-    StrCmp,
     TlaAt,
     Exit,
-    /// An uncaught error is reported next: only the first thread to report goes on.
-    UncaughtReport,
-    /// Source location bookkeeping for uncaught-error reports (`lower_with` only).
-    SetThrowLoc,
-    ThrowLoc,
     Alloc,
     Realloc,
     Free,
@@ -100,8 +93,6 @@ pub(super) enum Rt {
     StrbufPushWords,
     StrbufPushBool,
     StrbufPushByte,
-    StrbufPushInspectStr,
-    StrbufPushInspectKey,
     StrbufFinish,
     StrbufDrop,
 }
@@ -115,13 +106,8 @@ impl Rt {
             (op.symbol(), params.to_vec(), ret, false)
         };
         match self {
-            Rt::StrFromBool => ("velt_rt_str_from_bool", vec![Bool, Ptr], Unit, false),
-            Rt::StrCmp => ("velt_rt_str_cmp", vec![Ptr, Ptr], I32, false),
             Rt::TlaAt => ("velt_rt_tla_at", vec![Ptr], Unit, false),
             Rt::Exit => ("velt_rt_exit", vec![I32], Unit, true),
-            Rt::UncaughtReport => ("velt_rt_uncaught_report", vec![], Unit, false),
-            Rt::SetThrowLoc => ("velt_rt_set_throw_loc", vec![Ptr], Unit, false),
-            Rt::ThrowLoc => ("velt_rt_throw_loc", vec![], Ptr, false),
             Rt::Alloc => ("velt_rt_alloc", vec![U64, U64], Ptr, false),
             Rt::Realloc => ("velt_rt_realloc", vec![Ptr, U64, U64, U64], Ptr, false),
             Rt::Free => ("velt_rt_free", vec![Ptr, U64, U64], Unit, false),
@@ -223,8 +209,6 @@ impl Rt {
             ),
             Rt::StrbufPushBool => f("velt_rt_strbuf_push_bool", vec![Ptr, Bool], Unit),
             Rt::StrbufPushByte => f("velt_rt_strbuf_push_byte", vec![Ptr, U8], Unit),
-            Rt::StrbufPushInspectStr => f("velt_rt_strbuf_push_inspect_str", vec![Ptr, Ptr], Unit),
-            Rt::StrbufPushInspectKey => f("velt_rt_strbuf_push_inspect_key", vec![Ptr, Ptr], Unit),
             Rt::StrbufFinish => f("velt_rt_strbuf_finish", vec![Ptr, Ptr], Unit),
             Rt::StrbufDrop => f("velt_rt_strbuf_drop", vec![Ptr], Unit),
             other => crate::lower::ice(format_args!("no signature for {other:?}")),

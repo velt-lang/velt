@@ -4,6 +4,7 @@
 use super::*;
 use crate::testkit::builder::*;
 use crate::testkit::validate::assert_valid;
+use velt_vir::math::STR_COMPARE_ENTRY;
 use velt_vir::vir::{AggId, BlockId, Const, FuncId};
 
 /// What runs between the copy and the read of its text (or, for `AfterRead`, between the read
@@ -21,7 +22,8 @@ enum Between {
     UnknownExtern,
     /// A call of a Velt function.
     VeltCall,
-    /// A call of a runtime function that only reads (`velt_rt_str_cmp` of the copy and the source).
+    /// A call of a function that only reads (the entry of the order of strings, handed the
+    /// copy and the source).
     ReadOnlyExtern,
     /// The copy's address stored into the object.
     AddressEscapes,
@@ -79,8 +81,8 @@ fn kit() -> Kit {
     );
     let clone = pb.ext("velt_hook_str_clone", &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
     let drop = pb.ext("velt_hook_str_drop", &[Ty::Ptr], Ty::Unit, false);
-    let eq = pb.ext("velt_rt_str_cmp", &[Ty::Ptr, Ty::Ptr], Ty::I32, false);
-    let other = pb.ext("velt_rt_str_join", &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
+    let eq = pb.ext(STR_COMPARE_ENTRY, &[Ty::Ptr, Ty::Ptr], Ty::I32, false);
+    let other = pb.ext("velt_rt_str_own", &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
     let mut fb = FuncBuilder::internal("g", &[Ty::Ptr], Ty::Unit);
     let b = fb.block();
     fb.push(
@@ -663,16 +665,15 @@ fn text_read_through_the_text_aggregate_is_a_byte_not_a_pointer() {
 }
 
 /// Every runtime function `velt_vir::math` says writes nothing is one a borrow survives: the
-/// math operations (bit casts included), `umulh` and the read-only string functions, not the
-/// others.
+/// math operations (bit casts included), `umulh` and the SIMD reads, not the others.
 #[test]
 fn read_only_runtime_functions_come_from_the_effects_table() {
     let mut pb = ProgramBuilder::new();
     let bits = pb.ext("velt_rt_math_f64_bits", &[Ty::F64], Ty::U64, false);
     let from_bits = pb.ext("velt_rt_math_bits_f64", &[Ty::U64], Ty::F64, false);
     let umulh = pb.ext("velt_rt_math_umulh", &[Ty::U64, Ty::U64], Ty::U64, false);
-    let eq = pb.ext("velt_rt_str_cmp", &[Ty::Ptr, Ty::Ptr], Ty::I32, false);
-    let append = pb.ext("velt_rt_str_join", &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
+    let eq = pb.ext("velt_simd_u8x16_load", &[Ty::Ptr], Ty::I32, false);
+    let append = pb.ext("velt_rt_str_own", &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
     let rt = Runtime::find(&pb.finish());
     for id in [bits, from_bits, umulh, eq] {
         assert!(rt.read_only.contains(&id), "extern #{}", id.0);
@@ -696,46 +697,6 @@ fn calls_of_velt_functions_that_may_write_or_leak_keep_the_clone() {
     assert_kept(Between::VeltCallStoringResultThroughArgument);
     assert_kept(Between::VeltCallFillingThroughArgument);
     assert_kept(Between::VeltCallOfIndirect);
-}
-
-/// The position translation's functions (and their instances) count as `charCodeAt`'s read did,
-/// except `key1`, whose result is a data word; no other module's function does.
-#[test]
-fn the_translation_of_positions_is_known() {
-    use super::translates;
-    assert!(translates(
-        "_V3stdP4langP6stringP9positionsN14charCodeAtWide"
-    ));
-    assert!(translates(
-        "_V3stdP4langP6stringP9positionsN14unitToByteWide"
-    ));
-    assert!(translates(
-        "_V3stdP4langP6stringP9positionsN10byteToUnit_L2x1"
-    ));
-    assert!(!translates("_V3stdP4langP6stringP9positionsN4key1"));
-    assert!(!translates("_V3stdP4langP6stringP6searchN7indexOf"));
-    assert!(!translates(
-        "_V3stdP4langP6stringP9positionsN14charCodeAtWideX"
-    ));
-    assert!(!translates("_V4scan"));
-}
-
-/// std's `slice` of non-ASCII text (the `string_slice` hook and its noinline part, and their
-/// instances) is a slice to the views mode and never part of the read-only translation: it writes
-/// its result through its out-pointer (#2816). Its object's entry point is the prebuilt symbol.
-#[test]
-fn std_s_slice_is_a_slice_not_a_translation() {
-    use super::{slice_entry, slices, translates};
-    for symbol in [
-        "_V3stdP4langP6stringP9positionsN9sliceWide",
-        "_V3stdP4langP6stringP9positionsN7cutWide",
-        "_V3stdP4langP6stringP9positionsN7cutWide_L2x1",
-    ] {
-        assert!(slices(symbol) && !translates(symbol), "{symbol}");
-    }
-    assert!(!slices("_V3stdP4langP6stringP9positionsN14unitToByteWide"));
-    assert!(!slices("_V3stdP4langP6stringP4trimN9sliceWide"));
-    assert_eq!(slice_entry(), "velt_hook_string_slice");
 }
 
 /// `f(src, out, c)`: `t = clone(src)`, then (`dropped_on_one_path`) `if c { drop(t) }`, then

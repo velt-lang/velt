@@ -1,0 +1,57 @@
+// check: only with VELT_THREADS=1 VELT_RESCUE=1
+// check: also with VELT_THREADS=1
+// check: also with VELT_THREADS=4 VELT_RESCUE=0
+// timing: what this checks is the order of tasks spawned by a poll that the stall monitor rescues.
+// Pinned spawns keep their place when the monitor rescues the poll that spawned them (issue
+// #4492). With one worker and the rescue on, the worker starts alone (lazy): a poll that sets a
+// timer (so its yield marks a round), spawns three pinned tasks and then computes for 30 ms is
+// found stalled (after 2 ms), and its queue becomes shared. Pinned tasks may not move: they stay
+// on the stack of the poll's spawns through each of the monitor's rescues of that poll, and the
+// worker joins them to its queue ahead of the task that yielded. Node runs the spawns first:
+// `s0 s1 s2 m`. Only the first rescue finds the worker lazy, so the first round is the one that
+// counts; the later ones check the same order with the worker's queue shared. With the rescue off
+// (or a busy machine keeping the monitor off its core) nothing moves: the same order. (A single
+// rescue late in a poll is what used to reorder the spawns, sched_monitor_lazy.test.velt; this
+// golden can't time one.)
+// Node twin: task_pinned_spawns_after_rescue.mjs.
+function spin(ms: number): void {
+  const end = performance.now() + ms;
+  while (performance.now() < end) {}
+}
+
+let log: string[] = [];
+
+async function started(i: number): Promise<void> {
+  log.push(`s${i}`);
+}
+
+async function round(): Promise<string> {
+  log = [];
+  // A timer set, never due here: the yield marks a round, which holds the inbox back.
+  const id = setTimeout(() => {
+    log.push("T");
+  }, 60000);
+  const all: Promise<void>[] = [];
+  for (let i = 0; i < 3; i++) {
+    all.push(spawn(started(i), { worker: 0 }));
+  }
+  spin(30);
+  await yieldNow();
+  log.push("m");
+  for (const p of all) {
+    await p;
+  }
+  clearTimeout(id);
+  return log.join(" ");
+}
+
+async function phases(): Promise<void> {
+  for (let r = 0; r < 3; r++) {
+    console.log(await round());
+  }
+}
+
+/** The phases, pinned to worker 0. */
+async function main(): Promise<void> {
+  await spawn(phases(), { worker: 0 });
+}
