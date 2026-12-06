@@ -397,7 +397,13 @@ export const E_LEAD_FOR: usize = 1184;
  * 2 on its park word. `unpark` wakes it by that.
  */
 export const E_SLEEP_KIND: usize = 1192;
-export const E_SIZE: usize = 1200;
+/**
+ * 1: the worker's reactor, reported by the reactor of every worker's reactors, was left to it
+ * (awake, or its reactor's lock held: sched_lead.velt `leave`) and is not rearmed there until it
+ * parks (`rearmLeft`).
+ */
+export const E_NEST_OFF: usize = 1200;
+export const E_SIZE: usize = 1208;
 /** The spawns of a lazy worker 0's poll that go on `E_PREST`, which the monitor may take. */
 export const PEND_STACKED: usize = 64;
 /** `E_LAZY`'s states. */
