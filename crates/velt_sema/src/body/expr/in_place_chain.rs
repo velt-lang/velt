@@ -77,11 +77,15 @@ impl FnCx<'_, '_> {
     /// sorts as before, at its cost. So does every sort in the standard library (`toSorted`
     /// passing its comparator on to `sort`), which a program's comparator types never reach
     /// (std's nullable `cmp` is no comparator found throwing `any`): the check is defensive.
+    /// A comparator found throwing the `ReferenceError` of a `const` read before its
+    /// declaration sorts so too, in any user module (#4505).
     fn typed_sort_name(&mut self, prop: &ast::Ident, cmp: &ast::Expr) -> Option<ast::Ident> {
-        if self.cx.scopes[self.module].is_std || !self.cx.any_calls_now() {
+        // Also in a program without calls through `any`: a comparator reading a `const` before
+        // its declaration throws its `ReferenceError` (`Ctx::any_sort_found`, #4505).
+        if self.cx.scopes[self.module].is_std {
             return None;
         }
-        if !self.throws_any_now(cmp) {
+        if !(self.cx.any_calls_now() && self.throws_any_now(cmp)) {
             let at = super::method_value::strip_parens(cmp).span;
             let held = self.held_closure_span(cmp);
             let seeds = &self.cx.fn_sites.seeds.any_sorts;
@@ -135,10 +139,12 @@ impl FnCx<'_, '_> {
             TyKind::Closure(d) => crate::throws::throws_now(self.cx, d, &[]),
             _ => None,
         };
-        let (Some(throws), Some(any)) = (throws, self.cx.any_type()) else {
+        let Some(throws) = throws else {
             return false;
         };
-        self.cx.error_members(throws).contains(&any) && self.cx.any_sort_found(found.span, any)
+        let members = self.cx.error_members(throws);
+        let m = members.into_iter().find(|m| self.cx.sort_error(*m));
+        m.is_some_and(|m| self.cx.any_sort_found(found.span, m))
     }
 
     /// Is comparator `cmp` a named function, or a variable holding a function, already known to

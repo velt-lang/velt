@@ -1,0 +1,7 @@
+caught true
+caught 1,2,3
+caught ccc,a,bb a,bb,ccc
+caught 3,2,1
+call caught, sort caught 0
+7
+caller caught true

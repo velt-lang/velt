@@ -260,3 +260,28 @@ fn is_unique_is_intrinsic_tag_220() {
     assert_eq!(w.out, [220]);
     round_trip("intrinsics", &[Intrinsic::IsUnique, Intrinsic::SymbolAt]);
 }
+
+/// `ConcatToString` (#4494) took 247, after `KeyOrderWord` (245) and `KeyOrderSet` (246): each
+/// encodes to its own tag and reads back as itself. A second intrinsic on one tag decodes as the
+/// first listed, so the later one's round trip fails here.
+#[test]
+fn concat_to_string_is_intrinsic_tag_247() {
+    use crate::hir::Intrinsic;
+    for (i, tag) in [
+        (Intrinsic::KeyOrderWord, 245),
+        (Intrinsic::KeyOrderSet, 246),
+        (Intrinsic::ConcatToString, 247),
+    ] {
+        let mut w = Writer::new();
+        i.enc(&mut w);
+        assert_eq!(w.out, [tag], "{i:?}");
+    }
+    round_trip(
+        "intrinsics",
+        &[
+            Intrinsic::KeyOrderWord,
+            Intrinsic::KeyOrderSet,
+            Intrinsic::ConcatToString,
+        ],
+    );
+}

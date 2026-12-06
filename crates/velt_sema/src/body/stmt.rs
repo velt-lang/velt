@@ -221,6 +221,10 @@ impl FnCx<'_, '_> {
 
     /// Expression in statement position (value discarded).
     pub fn expr_stmt(&mut self, e: &ast::Expr) -> hir::Expr {
+        // `a && f();`: `if (a) f();` (`expr::logical_stmt`).
+        if let Some(h) = self.logical_stmt(e) {
+            return h;
+        }
         let unit = Some(self.cx.ty.unit);
         match &e.kind {
             ast::ExprKind::Update { .. } | ast::ExprKind::Assign { op: Some(_), .. }
@@ -235,11 +239,14 @@ impl FnCx<'_, '_> {
             ast::ExprKind::Paren(inner)
                 if matches!(
                     inner.kind,
-                    ast::ExprKind::Update { .. } | ast::ExprKind::Assign { .. }
+                    ast::ExprKind::Update { .. }
+                        | ast::ExprKind::Assign { .. }
+                        | ast::ExprKind::Comma(_)
                 ) =>
             {
                 self.expr_stmt(inner)
             }
+            ast::ExprKind::Comma(items) => self.dropped_comma(items, e.span),
             // `await null;`: one step (`expr::await_value`).
             ast::ExprKind::Await(inner)
                 if self.f.is_async && crate::body::expr::await_value::nothing_lit(inner) =>

@@ -1,0 +1,238 @@
+// velt/encoding/json (internal): the code the generator of `writeJson` (write.velt) writes for
+// the members of an object, a struct or a class: in declaration order, or in the order each
+// object lists its keys in (#1593).
+
+import { Field, Model, Output, Type } from "velt/generate";
+import { isIndex, jsonQuote } from "velt/encoding/json/generate/facts";
+import {
+  fieldRead,
+  leftOut,
+  mayLeaveOut,
+  runsCode,
+  writeValue,
+  writtenFields,
+} from "velt/encoding/json/generate/values";
+
+/**
+ * The members of an object, a struct or a class written with its fields (`v` holds it); `raw`:
+ * as a replacer sees them, with no `toJSON` called.
+ */
+export function writeFields(
+  out: Output,
+  model: Model,
+  t: Type,
+  v: string,
+  raw: bool = false,
+): void {
+  if (t.perObject) {
+    // An object whose keys come in declaration order (most parsed texts, literals that write
+    // them so) takes the straight writer; the others loop over their word.
+    out.line(`if (__keyOrder(${v}) == ${declaredWord(t.fields.length as i64)}) {`);
+    writeInOrder(out, model, t, v, raw);
+    out.line(`} else {`);
+    writeOwnOrder(out, model, t, v, raw);
+    out.line(`}`);
+    return;
+  }
+  writeInOrder(out, model, t, v, raw);
+}
+
+/**
+ * The key order word (`__keyOrder`) of an object of `n` fields whose keys come in declaration
+ * order, as a hexadecimal literal: the count in the low 4 bits, field `k`'s index in bits
+ * `4 + 4k`.
+ */
+function declaredWord(n: i64): string {
+  const digits = "0123456789abcdef";
+  let s = "";
+  for (let p: i64 = n; p >= 0; p--) {
+    const x = p == 0 ? n : p - 1;
+    s = s + digits.charAt(x);
+  }
+  return `0x${s}`;
+}
+
+/** `writeFields` of a type whose objects list their keys in the type's order. */
+function writeInOrder(out: Output, model: Model, t: Type, v: string, raw: bool): void {
+  const any = raw ? "writeJsonAnyRaw" : "writeJsonAny";
+  // Constant text is gathered and appended as one literal before each value; after a member
+  // that may be left out, a flag says whether a `,` is needed.
+  let pending = "{";
+  let maybe = false;
+  let wrote = false;
+  for (const f of writtenFields(model, t)) {
+    const key = jsonQuote(f.name) + ":";
+    if (pending.length > 0 && mayLeaveOut(model, f)) {
+      const lit = out.literal(pending);
+      out.line(`w.append(${lit});`);
+      pending = "";
+    }
+    const name = out.literal(f.name);
+    // A member a key list may leave out is not read then (`leftOut`): one left out anyway is
+    // not written, any other is written as `null`, which the layout drops with its key.
+    const listed = !raw && runsCode(model, f.type, []);
+    const [x, test, wid] = fieldRead(out, model, f, v);
+    if (test.length > 0) {
+      if (!maybe) {
+        out.line(`let sep = ${wrote ? "true" : "false"};`);
+        maybe = true;
+      }
+      const k = out.literal(key);
+      if (listed) {
+        out.line(`if (${leftOut(name)}) {} else if (${test}) {`);
+      } else {
+        out.line(`if (${test}) {`);
+      }
+      out.line(`if (sep) { w.append(","); }`);
+      out.line(`sep = true;`);
+      out.line(`w.append(${k});`);
+      if (wid < 0) {
+        out.line(`${any}(w, ${x}, ${name});`);
+      } else {
+        writeValue(out, model, wid, x, name, raw);
+      }
+      out.line(`}`);
+      continue;
+    }
+    if (maybe) {
+      const k = out.literal(key);
+      out.line(`if (sep) { w.append(","); }`);
+      out.line(`sep = true;`);
+      out.line(`w.append(${k});`);
+    } else {
+      const lit = out.literal(pending + (wrote ? "," : "") + key);
+      out.line(`w.append(${lit});`);
+    }
+    pending = "";
+    wrote = true;
+    if (listed) {
+      out.line(`if (${leftOut(name)}) { w.append("null"); } else {`);
+      writeValue(out, model, f.type, x, name, raw);
+      out.line(`}`);
+    } else {
+      writeValue(out, model, f.type, x, name, raw);
+    }
+  }
+  const end = out.literal(pending + "}");
+  out.line(`w.append(${end});`);
+}
+
+/**
+ * `writeFields` for a type whose objects each list their keys in an order of their own
+ * (`Type.perObject`): the array-index keys first, then a loop over the object's key order word
+ * (`__keyOrder`) with a case per field, then the fields an extension adds; a flag says whether a
+ * `,` is needed.
+ */
+function writeOwnOrder(out: Output, model: Model, t: Type, v: string, raw: bool): void {
+  out.line(`w.append("{");`);
+  out.line(`let sep = false;`);
+  const looped: Field[] = [];
+  const after: Field[] = [];
+  for (const f of writtenFields(model, t)) {
+    if (isIndex(f.name)) {
+      writeMember(out, model, f, v, raw);
+    } else if (f.via >= 0) {
+      after.push(f);
+    } else {
+      looped.push(f);
+    }
+  }
+  if (looped.length > 0) {
+    // A `number` member's case appends its key and picks the number; one `appendJsonNumber`
+    // after the `switch` writes it. Its digits are worked out where it is written: as a value
+    // of the object, the same each time round, the optimizer worked them out ahead of the loop
+    // for every `number` member, written or not (#4503).
+    const numbers = looped.some((f) => isFloat(model, memberType(model, f)));
+    // The word shifted along: the next key's field index is in its low 4 bits.
+    out.line(`const order = __keyOrder(${v});`);
+    out.line(`let rest = order >> 4;`);
+    out.line(`for (let k: u64 = order & 15; k > 0; k--) {`);
+    out.line(`const at = rest & 15;`);
+    out.line(`rest = rest >> 4;`);
+    if (numbers) {
+      out.line(`let num: f64 = 0;`);
+      out.line(`let isNum = false;`);
+    }
+    out.line(`switch (at) {`);
+    for (const f of looped) {
+      out.line(`case ${fieldIndex(t, f)}: {`);
+      writeMember(out, model, f, v, raw, numbers);
+      out.line(`break;`);
+      out.line(`}`);
+    }
+    out.line(`}`);
+    if (numbers) {
+      out.line(`if (isNum) { appendJsonNumber(w, num); }`);
+    }
+    out.line(`}`);
+  }
+  for (const f of after) {
+    writeMember(out, model, f, v, raw);
+  }
+  out.line(`w.append("}");`);
+}
+
+/** The index of field `f` in `t.fields`. */
+function fieldIndex(t: Type, f: Field): i64 {
+  const n = t.fields.length as i64;
+  for (let i: i64 = 0; i < n; i++) {
+    if (t.fields[i].name == f.name) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Member `f` of the object in `v`, its key after a `,` when `sep` says a member was written.
+ * `shared`: a `number` value goes to `num` (`isNum` set), for the loop's one write of it
+ * (`writeOwnOrder`).
+ */
+function writeMember(
+  out: Output,
+  model: Model,
+  f: Field,
+  v: string,
+  raw: bool,
+  shared: bool = false,
+): void {
+  const any = raw ? "writeJsonAnyRaw" : "writeJsonAny";
+  const name = out.literal(f.name);
+  const key = jsonQuote(f.name) + ":";
+  const k = out.literal(key);
+  const after = out.literal("," + key);
+  const [x, test, wid] = fieldRead(out, model, f, v);
+  if (test.length > 0) {
+    out.line(`if (${test}) {`);
+  }
+  out.line(`if (sep) { w.append(${after}); } else { w.append(${k}); }`);
+  out.line(`sep = true;`);
+  const id = test.length == 0 ? f.type : wid;
+  if (shared && isFloat(model, id)) {
+    out.line(`num = ${x} as f64;`);
+    out.line(`isNum = true;`);
+  } else if (id < 0) {
+    out.line(`${any}(w, ${x}, ${name});`);
+  } else {
+    writeValue(out, model, id, x, name, raw);
+  }
+  if (test.length > 0) {
+    out.line(`}`);
+  }
+}
+
+/** Is model type `id` a `number` that `writeValue` writes with `appendJsonNumber`? */
+function isFloat(model: Model, id: i64): bool {
+  if (id < 0) {
+    return false;
+  }
+  const t = model.type(id);
+  const r = t.repr;
+  return t.kind == "number" && (r == "f64" || r == "f32" || r == "f16" || r == "bf16");
+}
+
+/** The type field `f`'s value is written as when it is there: an optional one's payload. */
+function memberType(model: Model, f: Field): i64 {
+  const t = model.type(f.type);
+  return t.kind == "option" ? t.args[0] : f.type;
+}

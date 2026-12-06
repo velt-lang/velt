@@ -263,18 +263,40 @@ pub(crate) fn twin_orders(
     let mut more = vec![];
     for (d, order) in &cx.key_orders {
         match order.as_slice() {
-            // A spread's: `[u32::MAX - 1, source, (index in d, index in the source)...]`.
-            [m, source, pairs @ ..] if *m == u32::MAX - 1 => {
-                let src = DefId(*source);
-                if twin_of(*d).is_none() && twin_of(src).is_none() {
+            // A spread's plan (`key_order::SPREAD_PLAN`): its keys and sources mapped.
+            [m, plan @ ..] if *m == crate::key_order::SPREAD_PLAN => {
+                use crate::key_order::{plan_parts, PlanPart, PLAN_SOURCE};
+                let twinned = |p: &PlanPart| match p {
+                    PlanPart::Source { def, .. } => twin_of(*def).is_some(),
+                    PlanPart::Key(_) => false,
+                };
+                if twin_of(*d).is_none() && !plan_parts(plan).any(|p| twinned(&p)) {
                     continue;
                 }
-                let (r, s) = (twin_of(*d).unwrap_or(*d), twin_of(src).unwrap_or(src));
-                let mut o = vec![*m, s.0];
-                for p in pairs.as_chunks::<2>().0 {
-                    match (index(cx, *d, p[0], r), index(cx, src, p[1], s)) {
-                        (Some(k), Some(j)) => o.extend([k, j]),
-                        _ => continue,
+                let r = twin_of(*d).unwrap_or(*d);
+                let mut o = vec![*m];
+                for part in plan_parts(plan) {
+                    match part {
+                        PlanPart::Key(i) => o.extend(index(cx, *d, i, r)),
+                        PlanPart::Source {
+                            def: src,
+                            local,
+                            path,
+                            pairs,
+                        } => {
+                            let s = twin_of(src).unwrap_or(src);
+                            let mapped: Vec<[u32; 2]> = (pairs.iter())
+                                .filter_map(|p| {
+                                    Some([index(cx, *d, p[0], r)?, index(cx, src, p[1], s)?])
+                                })
+                                .collect();
+                            // The path's types are the program's: lowering finds each field
+                            // by name.
+                            o.extend([PLAN_SOURCE, s.0, local, path.len() as u32]);
+                            o.extend(path.iter().flatten());
+                            o.extend([mapped.len() as u32]);
+                            o.extend(mapped.into_iter().flatten());
+                        }
                     }
                 }
                 more.push((r, o));

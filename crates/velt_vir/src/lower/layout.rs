@@ -43,6 +43,11 @@ pub(super) struct Layouts {
     headers: Option<FxHashSet<DefId>>,
     /// The classes some class of the program extends (`Cx::has_subclasses`).
     extended: Option<FxHashSet<DefId>>,
+    /// The classes some subclass of which declares a `toString()`, and a `valueOf()` (hooks.rs,
+    /// built once).
+    pub(super) text_bases: Option<(FxHashSet<DefId>, FxHashSet<DefId>)>,
+    /// The `valueOf()` each class declares (hooks.rs, built once).
+    pub(super) value_of_fns: Option<FxHashMap<DefId, DefId>>,
     /// Class id ranges for `instanceof` (class_test.rs, built once).
     pub(super) class_ids: Option<FxHashMap<DefId, (u64, u64)>>,
     /// Whether the program has interface adapters (adapters.rs, found once).

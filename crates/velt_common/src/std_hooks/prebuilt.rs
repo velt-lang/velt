@@ -155,6 +155,7 @@ const PRIVATE: &[(&str, &[&str])] = &[
         &[
             "std/lang/hooks/module_blocks",
             "std/lang/hooks/mutex_held",
+            "std/lang/hooks/host_wait",
             "std/lang/hooks/program_thread",
             "std/lang/hooks/sched",
             "std/lang/hooks/sched_all",
@@ -171,6 +172,7 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/sched_foreign_timer",
             "std/lang/hooks/sched_fut_root",
             "std/lang/hooks/sched_gather",
+            "std/lang/hooks/sched_host",
             "std/lang/hooks/sched_id",
             "std/lang/hooks/sched_io",
             "std/lang/hooks/sched_io_table",
@@ -413,22 +415,48 @@ const EXECUTOR_MODULES: &[&str] = &[
 /// compiles the executor, and links module_blocks.velt's object of its own.
 pub const EXECUTOR: &str = "lang_hooks_sched";
 
+/// The modules of the executor on a JS host only (wasm32-unknown-unknown): the turns the host
+/// drives (sched_host.velt). On a JS host the executor's object serves their hooks too, and keeps
+/// their C functions the glue calls ([`kept_exports`]); on WASI, whose world can't compile them
+/// (their host functions are the glue's), it serves none, and nothing calls them there.
+pub const HOST_MODULES: &[&str] = &["lang_hooks_sched_host"];
+
 /// The object that serves the prebuilt hooks of module `module_entry` in a build for
 /// WebAssembly (`wasm`) or not: the executor's for its modules on WebAssembly ([`EXECUTOR`]),
 /// else the module's own.
 pub fn object_of(module_entry: &'static str, wasm: bool) -> &'static str {
-    let executor = EXECUTOR_MODULES.contains(&module_entry) || module_entry == BLOCKS_MODULE_ENTRY;
+    let executor = EXECUTOR_MODULES.contains(&module_entry)
+        || HOST_MODULES.contains(&module_entry)
+        || module_entry == BLOCKS_MODULE_ENTRY;
     match wasm && executor {
         true => EXECUTOR,
         false => module_entry,
     }
 }
 
-/// The prebuilt hooks object `object` serves in a build for WebAssembly (`wasm`) or not
-/// ([`object_of`]), with their indices.
-pub fn of_object(object: &str, wasm: bool) -> impl Iterator<Item = (usize, &'static Hook)> + '_ {
-    (HOOKS.iter().enumerate())
-        .filter(move |(_, h)| h.prebuilt && object_of(h.module_entry, wasm) == object)
+/// The prebuilt hooks object `object` serves in a build for WebAssembly (`wasm`) or not, for a
+/// JS host (`host`, wasm32-unknown-unknown) or not ([`object_of`], [`HOST_MODULES`]), with their
+/// indices.
+pub fn of_object(
+    object: &str,
+    wasm: bool,
+    host: bool,
+) -> impl Iterator<Item = (usize, &'static Hook)> + '_ {
+    (HOOKS.iter().enumerate()).filter(move |(_, h)| {
+        h.prebuilt
+            && object_of(h.module_entry, wasm) == object
+            && (host || !HOST_MODULES.contains(&h.module_entry))
+    })
+}
+
+/// The C functions (`@export`) of object `object` in a build for a JS host (`host`) or not that
+/// stay exported: the glue calls them by name (velt_link `wasm.rs` exports them), so the object
+/// defines them for the program. Every other function of an object is its own.
+pub fn kept_exports(object: &str, host: bool) -> &'static [&'static str] {
+    match host && object == EXECUTOR {
+        true => &["velt_turn", "velt_settle"],
+        false => &[],
+    }
 }
 
 /// Whether builds for WebAssembly (`wasm`) or not link object `object`: on WebAssembly the
@@ -437,7 +465,7 @@ pub fn of_object(object: &str, wasm: bool) -> impl Iterator<Item = (usize, &'sta
 pub fn for_target(object: &str, wasm: bool) -> bool {
     match wasm {
         true => object == EXECUTOR,
-        false => !EXECUTOR_MODULES.contains(&object),
+        false => !EXECUTOR_MODULES.contains(&object) && !HOST_MODULES.contains(&object),
     }
 }
 
@@ -651,9 +679,11 @@ mod tests {
         assert!(for_target(EXECUTOR, true) && !for_target(EXECUTOR, false));
         assert!(!for_target(spawn, false) && !for_target(spawn, true));
         assert!(for_target(BLOCKS_MODULE_ENTRY, false) && !for_target(BLOCKS_MODULE_ENTRY, true));
-        assert!(of_object(EXECUTOR, true).any(|(_, h)| h.module_entry == BLOCKS_MODULE_ENTRY));
-        assert!(of_object(EXECUTOR, true).any(|(_, h)| h.module_entry == spawn));
-        assert!(of_object(EXECUTOR, false).all(|(_, h)| h.module_entry == EXECUTOR));
+        assert!(
+            of_object(EXECUTOR, true, false).any(|(_, h)| h.module_entry == BLOCKS_MODULE_ENTRY)
+        );
+        assert!(of_object(EXECUTOR, true, false).any(|(_, h)| h.module_entry == spawn));
+        assert!(of_object(EXECUTOR, false, false).all(|(_, h)| h.module_entry == EXECUTOR));
         for h in HOOKS
             .iter()
             .filter(|h| EXECUTOR_MODULES.contains(&h.module_entry))
@@ -662,6 +692,26 @@ mod tests {
         }
     }
 
+    /// On a JS host the executor's object also serves the turns the host drives (sched_host.velt)
+    /// and keeps the C functions the glue calls; on WASI it serves none of them; natively no
+    /// object serves them.
+    #[test]
+    fn the_js_host_s_turns_are_in_the_executor_s_object_on_a_js_host_only() {
+        let host = HOST_MODULES[0];
+        assert_eq!(object_of(host, true), EXECUTOR);
+        assert!(!for_target(host, false) && !for_target(host, true));
+        assert!(of_object(EXECUTOR, true, true).any(|(_, h)| h.module_entry == host));
+        assert!(of_object(EXECUTOR, true, false).all(|(_, h)| h.module_entry != host));
+        assert!(of_object(host, false, false).next().is_none());
+        assert_eq!(kept_exports(EXECUTOR, true), ["velt_turn", "velt_settle"]);
+        assert!(kept_exports(EXECUTOR, false).is_empty());
+        for h in HOOKS
+            .iter()
+            .filter(|h| HOST_MODULES.contains(&h.module_entry))
+        {
+            assert!(h.prebuilt, "{}", h.name);
+        }
+    }
     /// Every fact an object's code reads (`stdUsed("name")` in its private modules) is noted
     /// there too (`noteStdUse("name")`) or on in its world ([`facts_on`]): an object compiled
     /// with a fact off would leave out the path of the programs that note it (a Node timer never
