@@ -1,5 +1,5 @@
-// velt/lang/hooks (internal): `#thrown-at` on native targets: the slot of where this thread's last
-// error was thrown (uncaught.velt).
+// velt/lang/hooks (internal): the slot of where this thread's last error was thrown
+// (uncaught.velt), on every target.
 
 import { inline } from "velt/lang/intrinsics";
 
