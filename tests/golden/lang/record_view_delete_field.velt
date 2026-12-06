@@ -1,0 +1,15 @@
+// A field deleted through a view of a class instance (#379): Node deletes it from the object; a
+// Velt class has a fixed set of fields, so the delete stops the program with Node's `TypeError`
+// (#4472, std/lang/hooks/any_record.velt). A delete of a key it doesn't have deletes nothing.
+// Node twin: record_view_delete_field.mjs (the instance sealed, as Velt's is).
+class P {
+  name = "pen";
+  n = 1;
+}
+
+const y: any = new P();
+const ry = y as Record<string, unknown>;
+delete ry.missing;
+console.log(Object.keys(ry).join(","));
+delete ry.name;
+console.log("not reached");

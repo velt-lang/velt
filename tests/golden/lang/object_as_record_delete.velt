@@ -1,0 +1,15 @@
+// A field deleted through the view an object passed where a `Record<string, any>` is expected
+// becomes (#379): Node deletes it from the object; a Velt object type has a fixed set of fields,
+// so the delete stops the program with Node's `TypeError` (#4472). Node twin:
+// object_as_record_delete.mjs (the object sealed).
+function drop(r: Record<string, any>, k: string): void {
+  delete r[k];
+}
+
+function main(): void {
+  const other = { a: 1, b: 2 };
+  drop(other as object, "c");
+  console.log(JSON.stringify(other));
+  drop(other as object, "b");
+  console.log("not reached");
+}
