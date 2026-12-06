@@ -10,7 +10,7 @@
 //! run them too; and then each again in release, for the same two CPUs, which stores the objects
 //! of the std functions marked `@noInline` that release builds link (`std_cache::no_inline`).
 //! With clang it then compiles the object of every prebuilt hook module (`std_cache::prebuilt`),
-//! and the executor in Velt's for each WebAssembly target that runs it (`WASM_HOOK_TARGETS`),
+//! and those WebAssembly builds link for each WebAssembly target (`WASM_HOOK_TARGETS`),
 //! the cache lacks, whether a warm-up program calls its hooks or not.
 //! A marker per
 //! toolchain (`<cache>/warm/<key>`) makes later runs return at once, also after a run where some
@@ -153,9 +153,10 @@ fn failures(programs: &[String], hooks: &[String]) -> Option<String> {
 /// object is the default CPU's, which a release build without `--cpu` links too).
 const HOOK_BUILDS: [(bool, Option<&str>); 2] = [(true, Some("native")), (false, None)];
 
-/// The WebAssembly targets whose prebuilt objects `velt cache warm` stores too: the executor in
-/// Velt's (velt_common `std_hooks/prebuilt.rs` `EXECUTOR`), which every async program built for
-/// one links, one object for debug and release builds alike (the target's default CPU).
+/// The WebAssembly targets whose prebuilt objects `velt cache warm` stores too: what builds for
+/// one link (velt_common `std_hooks/prebuilt.rs` `for_target`), among them the executor in
+/// Velt's (`EXECUTOR`), each one object for debug and release builds alike (the target's default
+/// CPU).
 const WASM_HOOK_TARGETS: &[&str] = &["wasm32-wasip1"];
 
 /// Compile and store the object of every prebuilt hook module the cache lacks

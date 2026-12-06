@@ -41,7 +41,8 @@
 //!
 //! **One object, several modules.** Modules whose hooks share state are served by one object,
 //! named by its first module ([`object_of`]): on WebAssembly the executor in Velt's modules and
-//! module_blocks.velt ([`EXECUTOR`]), the only object WebAssembly builds link ([`for_target`]).
+//! module_blocks.velt ([`EXECUTOR`]), which WebAssembly builds link instead of those modules'
+//! own objects ([`for_target`]); they link every other module's object as native builds do.
 //! Its private modules are imported by std modules outside them too (`AbortSignal`'s, the
 //! sockets', child processes'): a program that loads one loads the executor with it, and calls
 //! none of the object (`velt_sema` `lazy_std/hook_stubs.rs`: such a module loads before any hook
@@ -432,21 +433,26 @@ pub fn of_object(object: &str, wasm: bool) -> impl Iterator<Item = (usize, &'sta
 
 /// Whether builds for WebAssembly (`wasm`) or not link object `object`: every object but those of
 /// the executor's modules, whose state a program shares with its own code natively; on
-/// WebAssembly the executor's one object ([`EXECUTOR`]) instead, and none of
-/// [`NATIVE_ONLY`]'s.
+/// WebAssembly the executor's one object ([`EXECUTOR`]) instead, which serves module_blocks.velt
+/// too ([`object_of`]), and none of [`NATIVE_ONLY`]'s.
 pub fn for_target(object: &str, wasm: bool) -> bool {
     match wasm {
         true => {
             object == EXECUTOR
-                || !EXECUTOR_MODULES.contains(&object) && !NATIVE_ONLY.contains(&object)
+                || !EXECUTOR_MODULES.contains(&object)
+                    && object != BLOCKS_MODULE_ENTRY
+                    && !NATIVE_ONLY.contains(&object)
         }
         false => !EXECUTOR_MODULES.contains(&object),
     }
 }
 
-/// The objects no WebAssembly build links: modules whose hooks a WebAssembly program never
-/// reaches there, so the object would serve nothing.
-const NATIVE_ONLY: &[&str] = &[];
+/// The objects no WebAssembly build links, whose programs load the modules instead, as before:
+/// - std's native writer (WebAssembly's is out_rt.velt; this one's `@export`s have no
+///   WebAssembly form);
+/// - a `Mutex`'s waiting, whose code reaches WASI's clock buffer, a thread-local value of a
+///   module the program loads too (its copy would be state of its own).
+const NATIVE_ONLY: &[&str] = &["lang_hooks_out_native", "lang_hooks_mutex_slow"];
 
 /// Can a hook of signature `sig` be prebuilt: a function, neither generic, `async` nor
 /// throwing, whose parameters are numbers and `bool`s (by value) and `&string`s, and whose
@@ -658,6 +664,13 @@ mod tests {
         assert!(for_target(EXECUTOR, true) && !for_target(EXECUTOR, false));
         assert!(!for_target(spawn, false) && !for_target(spawn, true));
         assert!(for_target(BLOCKS_MODULE_ENTRY, false) && !for_target(BLOCKS_MODULE_ENTRY, true));
+        // Any other module's object is linked on both, its own.
+        let argv = "lang_hooks_process_argv";
+        assert!(for_target(argv, false) && for_target(argv, true));
+        assert_eq!(object_of(argv, true), argv);
+        for m in NATIVE_ONLY {
+            assert!(for_target(m, false) && !for_target(m, true), "{m}");
+        }
         assert!(of_object(EXECUTOR, true).any(|(_, h)| h.module_entry == BLOCKS_MODULE_ENTRY));
         assert!(of_object(EXECUTOR, true).any(|(_, h)| h.module_entry == spawn));
         assert!(of_object(EXECUTOR, false).all(|(_, h)| h.module_entry == EXECUTOR));

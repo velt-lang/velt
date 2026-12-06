@@ -719,23 +719,35 @@ main();
     }
 }
 
-/// WebAssembly links no objects: the build loads the module, whatever the cache holds.
+/// WebAssembly links objects of its own: a native build's don't serve it, so it loads the module
+/// (and, filling, stores the object); then it calls the object, std's number printer's too, which
+/// call the program's writer and end of a panic. Same output each time.
 #[test]
-fn webassembly_loads_the_module() {
+fn webassembly_calls_its_own_objects() {
     if wasm_tools::missing_tools("wasm32-wasip1", "wasmtime").is_some() {
         return;
     }
     wasm_tools::build_runtime(&wasm_tools::root(), "wasm32-wasip1");
     let dir = test_dir::TestDir::new();
     let dir = dir.path();
+    let wasm = ["run", "--target", "wasm32-wasip1"];
     velt(dir, "a.velt", FIRST, &["run", "--release"], &[FILL]);
-    let wasm = velt(
-        dir,
-        "a.velt",
-        FIRST,
-        &["run", "--target", "wasm32-wasip1"],
-        &[],
+    let native_filled = velt(dir, "a.velt", FIRST, &wasm, &[]);
+    assert_eq!(
+        (found(&native_filled), text(&native_filled.stdout).as_str()),
+        ("module", FIRST_OUT)
     );
-    assert_eq!(text(&wasm.stdout), FIRST_OUT);
-    assert!(!text(&wasm.stderr).contains("prebuilt_probe"));
+    let filled = velt(dir, "a.velt", FIRST, &wasm, &[FILL]);
+    assert_eq!(
+        (found(&filled), text(&filled.stdout).as_str()),
+        ("module", FIRST_OUT)
+    );
+    let served = velt(dir, "a.velt", FIRST, &wasm, &[]);
+    assert_eq!(
+        (found(&served), text(&served.stdout).as_str()),
+        ("object", FIRST_OUT)
+    );
+    let err = text(&served.stderr);
+    assert!(err.contains("number_shortest: object found"), "{err}");
+    assert!(err.contains("objects linked"), "{err}");
 }

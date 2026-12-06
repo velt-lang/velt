@@ -43,7 +43,7 @@
 //! cannot be pinned is a miss, and the build loads the module.
 //!
 //! **Which builds.** Executables built with the std cache on (`std_cache::wanted`, not with
-//! `VELT_STD_OBJECT=0`) or for WebAssembly (the executor's object, `prebuilt::for_target`), and
+//! `VELT_STD_OBJECT=0`) or for WebAssembly (the objects its builds link, `prebuilt::for_target`), and
 //! `velt check` and `velt dev`'s JIT, which look the objects up as a debug build would and link
 //! nothing; the JIT calls them in a shared library it loads ([`jit`]). Not a source generator host.
 
@@ -131,8 +131,8 @@ impl Finder {
         let wasm = velt_codegen_llvm::is_wasm(&opts.target());
         let off = std::env::var("VELT_STD_OBJECT").is_ok_and(|v| v == "0");
         let wanted = match linking {
-            // WebAssembly uses no std cache, but links the executor's object (`prebuilt::for_target`)
-            // into an executable as a native build links any: debug or release, with `-g` too
+            // WebAssembly uses no std cache, but links prebuilt objects (`prebuilt::for_target`)
+            // into an executable as a native build does: debug or release, with `-g` too
             // (it has no lines to step through), not for `--report numbers` or `--host`.
             true if wasm => !off && !opts.report_numbers && opts.host.is_none(),
             true => super::wanted(opts) != Use::Off,
