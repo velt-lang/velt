@@ -23,6 +23,9 @@ macro_rules! with_stdout_hooks {
             /// The flush before the process ends: the end of `velt_main`, before `process.exit`, an
             /// uncaught error's exit and a panic (`velt_vir` `lower/stdout.rs`).
             flush_for_exit => lang_hooks_stdout, "flushForExit", sig(() -> void), lowered;
+            /// This thread's output published: before a package's C call in a program that hands
+            /// C Velt code to call (`velt_vir` `lower/c_call.rs`).
+            publish_output => lang_hooks_stdout, "publishOutput", sig(() -> void), lowered;
             /// `velt_main`'s start: whether stdout is a terminal, asked once before any task
             /// writes (`entry.rs`).
             init_output => lang_hooks_stdout, "initOutput", sig(() -> void), lowered;

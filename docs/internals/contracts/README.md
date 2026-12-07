@@ -369,6 +369,11 @@ the crate. The same inputs give the same modules, diagnostics and order for ever
   on Windows (its unwinder takes such a function for a leaf; c-ffi.md "Exported functions").
   `Function::new` sets `false`.
 
+- `hir::Program::c_callbacks: bool` (additive): the program's own code (not std's) has an
+  `@export` or converts a function to a `CFunction<F>` (#2187). Lowering then publishes the calling
+  thread's output before each of a package's C calls (the hook `publish_output`), so a C thread
+  that ends the process meanwhile finds it; `false` leaves programs without callbacks as before.
+
 ## Inlining decorators (additive VIR extension)
 - `vir::Function::inline: vir::Inline` (`Default`, `Always`, `Never`): a std function's or method's
   decorator `@inline` (`Always`) or `@noInline` (`Never`, #1884), declared in

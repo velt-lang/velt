@@ -15,12 +15,11 @@ use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use crate::body::FnCx;
-use crate::ctx::Item;
 use crate::defs::FnKind;
 use crate::hir::{self, Callee, ExprKind as H, Intrinsic, TyId, TyKind};
 
 /// Where a `CFunction` may come from, for the errors' note.
-const SOURCES: &str = "a C function pointer is made from a top-level function, or an arrow function that captures nothing; a closure with captured state is a `NativeCallback`'s (velt/ffi)";
+const SOURCES: &str = "a C function pointer is made from a top-level function, a static method, or an arrow function that captures nothing; a closure with captured state is a `NativeCallback`'s (velt/ffi)";
 
 impl FnCx<'_, '_> {
     /// `h`, a function value, where `exp` (a `CFunction<F>`, or one that may be `null`) is
@@ -50,7 +49,7 @@ impl FnCx<'_, '_> {
             _ => {
                 let what = match generic {
                     true => "a generic function can't be a C function pointer: C calls one function, with one signature",
-                    false => "only a function written here converts to a C function pointer",
+                    false => "only a function named or written here converts to a C function pointer: a function value held in a variable, or declared in a body, doesn't",
                 };
                 self.cx
                     .error(Diagnostic::error(what, span).with_note(SOURCES));
@@ -91,14 +90,13 @@ impl FnCx<'_, '_> {
             !info.generics.names.is_empty(),
         );
         if let H::FnRef(..) = h.kind {
-            let nested = self.cx.nested.iter().any(|n| n.item == Item::Def(def));
             let why = match info.kind {
                 FnKind::Extern => Some("a declared function has no Velt body for C to call"),
-                FnKind::Free if nested => {
-                    Some("a function declared in a body may capture its variables: declare it at the top level")
-                }
-                FnKind::Free => None,
-                _ => Some("a method needs its object: C calls a top-level function"),
+                // A static method takes no `this`: called as a top-level function is.
+                FnKind::Free | FnKind::Static => None,
+                _ => Some(
+                    "a method needs its object: C calls a top-level function or a static method",
+                ),
             };
             if let Some(why) = why {
                 return Some(format!(

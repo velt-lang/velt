@@ -461,12 +461,13 @@ unsafe { qsort(p, n, 4, (a, b) => byValue(b, a)); }   // an arrow that captures 
   (**)(…)`), a `declare c` parameter or result, a `declare c const`. `F` with a rest parameter,
   or a part that can't cross, is an error where it is written; what `F` says it throws is
   ignored (a C call throws nothing).
-- **Making one**: a top-level function, or an arrow function that captures nothing, where a
-  `CFunction<F>` is expected (an argument, a typed `const`, a struct field, a return), as Swift
+- **Making one**: a top-level function, a static method, or an arrow function that captures
+  nothing, where a `CFunction<F>` is expected (an argument, a typed `const`, a struct field, a
+  return, each branch of a conditional `c ? f : g`), as Swift
   converts a function or closure without captures to `@convention(c)`. Its parameters are `F`'s
   (an arrow may leave out trailing ones, as in TypeScript: C passes them, the C function ignores
-  them), of the same types, and its result is `F`'s. A closure that captures, a method, a
-  generic, async or nested function, a generator and a function value held in a variable are
+  them), of the same types, and its result is `F`'s. A closure that captures, an instance
+  method, a generic, async or nested function, a generator and a function value held in a variable are
   errors naming why (sema `body/expr/c_function.rs`, `Intrinsic::CFunctionOf`). Making one is
   safe: it costs nothing and runs nothing.
 - **What C calls** is a C function the compiler builds for each function and `F`
@@ -478,7 +479,11 @@ unsafe { qsort(p, n, 4, (a, b) => byValue(b, a)); }   // an arrow that captures 
   (`module_state_reach.rs`).
 - **Errors and panics never unwind through C.** An error thrown out of the function is reported
   as uncaught (the text, location and exit code 1 of a top-level `throw`) and the process ends:
-  C has no exceptions, and a made-up result would let C carry on wrongly. A panic ends the process
+  C has no exceptions, and a made-up result would let C carry on wrongly. Output printed before
+  is kept, as Node keeps it: in a program that makes one (`hir::Program::c_callbacks`), a
+  package's C call first publishes the calling thread's output (`velt_vir` `lower/c_call.rs`), so
+  a C thread that ends the process while the caller waits in C (`pthread_join`) flushes it too
+  (golden `lang/c_functions/thread_throw`). A panic ends the process
   at the C function, which is `Function::stops_unwind`, as an export is (below).
 - **Calling one** (one C gave Velt: a result, a struct field read with `Ptr.read`, an `Out`) is
   unsafe: `unsafe { f(a, b) }` is a call through the pointer with `F`'s C signature

@@ -498,6 +498,7 @@ impl PB {
             live: None,
             decorators: Default::default(),
             c_exports: Default::default(),
+            c_callbacks: false,
             generated: Default::default(),
             cpu_targets: Default::default(),
             type_names: Default::default(),

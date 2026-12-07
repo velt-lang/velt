@@ -248,6 +248,7 @@ impl FnLower<'_, '_> {
                 }
             });
         }
+        self.publish_before_c(x.span);
         if c.ret == CTy::Struct || structs.iter().any(Option::is_some) {
             let call = super::c_struct_call::StructCall {
                 def,

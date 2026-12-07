@@ -39,6 +39,22 @@ impl FnLower<'_, '_> {
         hooks::flush_for_exit(self).emit(self);
     }
 
+    /// Before a package's C call in a program that hands C Velt code to call
+    /// (`Program::c_callbacks`, `lower/c_call.rs`): this thread's output is published, so a thread C runs Velt code on
+    /// that ends the process meanwhile (an uncaught error, while this one waits in `pthread_join`)
+    /// finds it published, as Node keeps it. A thread that printed nothing since pays a
+    /// thread-local load. std's C calls run no Velt code.
+    pub(super) fn publish_before_c(&mut self, span: velt_common::Span) {
+        let hook = velt_common::std_hook!(publish_output);
+        if !self.cx.hir.c_callbacks
+            || self.cx.locs.as_ref().is_some_and(|m| m.is_std(span))
+            || !self.cx.std_hook_callable(hook)
+        {
+            return;
+        }
+        hooks::publish_output(self).emit(self);
+    }
+
     /// `velt_main`'s start: stdout's mode (a terminal or not) is asked once, before any task
     /// writes, so that the first `console.log` of a task doesn't wait for the answer; and std's
     /// flush is registered with the end of the process, for the exits the runtime takes by

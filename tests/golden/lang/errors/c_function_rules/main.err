@@ -1,21 +1,21 @@
 main.velt:56:21: error: this arrow function captures `n`, so it can't be a C function pointer
-  = note: a C function pointer is made from a top-level function, or an arrow function that captures nothing; a closure with captured state is a `NativeCallback`'s (velt/ffi)
+  = note: a C function pointer is made from a top-level function, a static method, or an arrow function that captures nothing; a closure with captured state is a `NativeCallback`'s (velt/ffi)
 main.velt:58:21: error: an async function can't be a C function pointer: C can't await its promise
-  = note: a C function pointer is made from a top-level function, or an arrow function that captures nothing; a closure with captured state is a `NativeCallback`'s (velt/ffi)
+  = note: a C function pointer is made from a top-level function, a static method, or an arrow function that captures nothing; a closure with captured state is a `NativeCallback`'s (velt/ffi)
 main.velt:59:21: error: a generic function can't be a C function pointer: C calls one function, with one signature
-  = note: a C function pointer is made from a top-level function, or an arrow function that captures nothing; a closure with captured state is a `NativeCallback`'s (velt/ffi)
+  = note: a C function pointer is made from a top-level function, a static method, or an arrow function that captures nothing; a closure with captured state is a `NativeCallback`'s (velt/ffi)
 main.velt:60:21: error: `(Ptr<void>, Ptr<void>) => i64` is not a C function of type `(Ptr<void>, Ptr<void>) => i32`
   = note: C expects `i32` back, and the function returns `i64`: the types must be the same
 main.velt:61:21: error: `(Ptr<void>, Ptr<void>, Ptr<void>) => i32` is not a C function of type `(Ptr<void>, Ptr<void>) => i32`
   = note: C passes 2 argument(s), and the function takes 3
 main.velt:62:21: error: `(Ptr<i32>, Ptr<void>) => i32` is not a C function of type `(Ptr<void>, Ptr<void>) => i32`
   = note: C passes `Ptr<void>` as argument 1, and the function takes `Ptr<i32>`: the types must be the same
-main.velt:63:21: error: only a function written here converts to a C function pointer
-  = note: a C function pointer is made from a top-level function, or an arrow function that captures nothing; a closure with captured state is a `NativeCallback`'s (velt/ffi)
-main.velt:64:21: error: only a function written here converts to a C function pointer
-  = note: a C function pointer is made from a top-level function, or an arrow function that captures nothing; a closure with captured state is a `NativeCallback`'s (velt/ffi)
-main.velt:65:21: error: only a function written here converts to a C function pointer
-  = note: a C function pointer is made from a top-level function, or an arrow function that captures nothing; a closure with captured state is a `NativeCallback`'s (velt/ffi)
+main.velt:63:21: error: only a function named or written here converts to a C function pointer: a function value held in a variable, or declared in a body, doesn't
+  = note: a C function pointer is made from a top-level function, a static method, or an arrow function that captures nothing; a closure with captured state is a `NativeCallback`'s (velt/ffi)
+main.velt:64:21: error: only a function named or written here converts to a C function pointer: a function value held in a variable, or declared in a body, doesn't
+  = note: a C function pointer is made from a top-level function, a static method, or an arrow function that captures nothing; a closure with captured state is a `NativeCallback`'s (velt/ffi)
+main.velt:65:21: error: only a function named or written here converts to a C function pointer: a function value held in a variable, or declared in a body, doesn't
+  = note: a C function pointer is made from a top-level function, a static method, or an arrow function that captures nothing; a closure with captured state is a `NativeCallback`'s (velt/ffi)
 main.velt:68:15: error: calling a C function pointer needs an `unsafe` block or function
   = note: wrap the call in `unsafe { … }`, with a `// SAFETY:` comment before it saying why it is sound (the pointer is a live function of this signature)
 main.velt:71:24: error: this C function pointer may be `null` (it has type `CFunction<() => i32> | null`)
