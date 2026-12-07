@@ -3,6 +3,7 @@
 //
 //     velt debug-alloc: <what> (block 0x<hex>, size <n>)
 //     velt debug-alloc: use after free: followed a pointer read from a freed block (address 0x<hex>)
+//     velt debug-alloc: use after free: a string whose buffer was freed (address 0x<hex>)
 //     rc stats: retain=<n> release=<n> alloc=<n> free=<n> blocks=<allocated>/<freed>
 //
 // The hex as Rust's `{:#x}`: lowercase, no padding. Nothing here allocates (the heap may be
@@ -117,6 +118,16 @@ export function followed(s: usize, at: usize): never {
   let n = put(buf, 0, REPORT_SIZE, "velt debug-alloc: use after free: ");
   n = put(buf, n, REPORT_SIZE, "followed a pointer read from a freed block (address ");
   n = putHex(buf, n, REPORT_SIZE, at);
+  n = put(buf, n, REPORT_SIZE, ")\n");
+  end(s, n);
+}
+
+/** A string's count read as the poison `word`: its buffer was freed. */
+export function freedString(s: usize, word: usize): never {
+  const buf = take(s);
+  let n = put(buf, 0, REPORT_SIZE, "velt debug-alloc: use after free: ");
+  n = put(buf, n, REPORT_SIZE, "a string whose buffer was freed (address ");
+  n = putHex(buf, n, REPORT_SIZE, word);
   n = put(buf, n, REPORT_SIZE, ")\n");
   end(s, n);
 }

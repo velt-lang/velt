@@ -13,8 +13,9 @@ mod no_window;
 mod test_dir;
 
 const PROBE: &str = r#"
-import { addressLoad, addressStore } from "velt/lang/intrinsics";
+import { addressLoad, addressStore, strDataAddress, strWord2 } from "velt/lang/intrinsics";
 import { heapAlloc, heapFree } from "velt/lang/hooks/heap";
+import { free as freeBuffer } from "velt/lang/string/buffer_count";
 
 export function alloc(size: u64, align: u64): u64 {
   return heapAlloc(size, align);
@@ -30,6 +31,14 @@ export function poke(p: u64, v: u8): void {
   unsafe {
     addressStore<u8>(p as usize, v);
   }
+}
+
+/**
+ * Frees the buffer of the heap string `s` (ASCII, not a slice: its third word is its capacity)
+ * while `s` still names it.
+ */
+export function freeBufferOf(s: string): void {
+  freeBuffer(strDataAddress(s), strWord2(s) as usize, false);
 }
 
 /** The word at `p`. */
@@ -68,7 +77,7 @@ fn probe_std(dir: &test_dir::TestDir) {
 /// `vars` (the others unset).
 fn run(dir: &test_dir::TestDir, name: &str, body: &str, args: &[&str], vars: &[&str]) -> Output {
     let main = format!(
-        "import {{ alloc, free, peek, poke }} from \"velt/zz_probe\";\n\
+        "import {{ alloc, free, freeBufferOf, peek, poke }} from \"velt/zz_probe\";\n\
          function main() {{\n  {body}\n  console.log(\"after\");\n}}\n"
     );
     let file = format!("{name}.velt");
@@ -219,6 +228,28 @@ fn following_a_pointer_from_a_freed_block_is_reported() {
     .and_then(|r| r.strip_suffix(')'))
     .unwrap_or_else(|| panic!("{line}"));
     assert!(hex(at), "{line}");
+}
+
+/// A copy of a string whose buffer was freed reads the poison as its count: the retain reports it
+/// (velt_rt's `freed.rs` did for the runtime's strings).
+#[test]
+fn a_string_whose_buffer_was_freed_is_reported() {
+    let dir = test_dir::TestDir::new();
+    probe_std(&dir);
+    let body = "const s = \"ab\".repeat(50);\n  freeBufferOf(s);\n  const a = [s, s];\n  \
+                console.log(a.length, s.length);";
+    for args in [&[][..], &["--release"][..]] {
+        let out = run(&dir, "freed_string", body, args, &["VELT_RT_DEBUG_ALLOC"]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{args:?}: {stderr}");
+        let line = report(&stderr).unwrap_or_else(|| panic!("{args:?}: no report in\n{stderr}"));
+        let at = (line.strip_prefix(
+            "velt debug-alloc: use after free: a string whose buffer was freed (address ",
+        ))
+        .and_then(|r| r.strip_suffix(')'))
+        .unwrap_or_else(|| panic!("{line}"));
+        assert!(hex(at), "{line}");
+    }
 }
 
 /// Without the variables nothing is checked, counted or reported: a block freed with another

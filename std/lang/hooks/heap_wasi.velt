@@ -123,3 +123,7 @@ export function blockStart(): void {}
 /** Nothing to report: only the checking variant has an end. */
 @inline("always")
 export function blockEnd(code: i32, table: usize): void {}
+
+/** Nothing to check: only the checking variant knows the poison of freed blocks. */
+@inline("always")
+export function countRead(at: usize): void {}

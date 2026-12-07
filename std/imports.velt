@@ -92,6 +92,7 @@ export const imports: Imports = {
    */
   "#heap-c": {
     wasi: "./lang/hooks/heap_wasi.velt",
+    js: "./lang/hooks/heap_mimalloc.velt",
     "debug-runtime": "./lang/hooks/heap_check.velt",
     default: "./lang/hooks/heap_mimalloc.velt",
   },

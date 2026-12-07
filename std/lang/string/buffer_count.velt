@@ -11,12 +11,15 @@
 // frees the other's while the rest of the string core moves (rt_abi.md "Strings").
 
 import { addressAtomicLoad, addressAtomicRmw, noInline, rawFree } from "velt/lang/intrinsics";
+import { countRead } from "#heap-c";
 import { STR_EPOCH } from "velt/lang/hooks/process_statics";
 import { freeTables } from "velt/lang/string/crumbs";
 import { COUNT, HEADER, prefixOf } from "velt/lang/string/prefix";
 
 /** Adds a reference to the buffer whose text is at `data`, which the caller holds one to. */
 export function retain(data: usize): void {
+  // With `VELT_RT_DEBUG_ALLOC=1`, a count that is the poison of a freed block is reported.
+  countRead(data - COUNT);
   // SAFETY: a live buffer's count, 8 bytes before its text, changed only atomically.
   unsafe {
     addressAtomicRmw<u64>(data - COUNT, "add", 1, "relaxed");
@@ -39,6 +42,7 @@ export function release(data: usize, cap: usize, header: bool): void {
  */
 export function gaveLast(data: usize): bool {
   const count = data - COUNT;
+  countRead(count);
   // SAFETY: as `retain`; the caller's reference keeps the buffer alive until here.
   if (unsafe { addressAtomicLoad<u64>(count, "acquire") } == 1) {
     return true;

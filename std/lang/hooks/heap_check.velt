@@ -28,7 +28,7 @@ import {
   strDataAddress,
 } from "velt/lang/intrinsics";
 import * as b from "./heap_check_bytes";
-import { counters, fail } from "./heap_check_report";
+import { counters, fail, freedString } from "./heap_check_report";
 import * as q from "./heap_check_state";
 import * as plain from "./heap_mimalloc";
 import { envIsOne, exitInProgress } from "#heap-os";
@@ -212,6 +212,29 @@ function checkedFree(s: usize, user: usize, size: usize, align: usize): void {
   const bad = q.park(s, user, size, align);
   if (bad != 0) {
     fail(s, "write after free: a freed block was modified", bad, q.ld(s + q.REPORT_BUF));
+  }
+}
+
+/**
+ * A string's count at `at`, which a retain or a release reads (std/lang/string/buffer_count.velt):
+ * with the checks on, the poison of a freed block there is a string whose buffer was freed,
+ * reported (velt_rt's `freed.rs` did it for the runtime's strings).
+ */
+@inline("always")
+export function countRead(at: usize): void {
+  const w = q.mode();
+  if ((w & q.CHECKS) != 0) {
+    countChecked(q.stateOf(w), at);
+  }
+}
+
+@noInline
+function countChecked(s: usize, at: usize): void {
+  // SAFETY: the count of a buffer the caller holds a reference to, or (the bug reported) the
+  // poison of the freed block it was.
+  const word = unsafe { addressLoad<u64>(at) };
+  if (word == q.poison(s)) {
+    freedString(s, word as usize);
   }
 }
 
