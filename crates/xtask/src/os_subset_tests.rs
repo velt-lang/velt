@@ -6,7 +6,15 @@ fn root() -> PathBuf {
 }
 
 fn reason(paths: &[&str]) -> Option<String> {
-    os_layer_reason(&paths.iter().map(|p| p.to_string()).collect::<Vec<_>>())
+    let graph = Graph::default();
+    os_layer_reason(
+        &graph,
+        &paths.iter().map(|p| p.to_string()).collect::<Vec<_>>(),
+    )
+}
+
+fn strings(paths: &[&str]) -> Vec<String> {
+    paths.iter().map(|p| p.to_string()).collect()
 }
 
 #[test]
@@ -34,6 +42,31 @@ fn os_layers_run_everything_on_windows_and_macos() {
         "crates/veltc/src/dev/supervisor.rs",
         "crates/velt_vir/src/c_abi.rs",
         "crates/veltc/tests/wasm_goldens.rs",
+        // One path per OS_LAYERS entry, so that dropping one fails here.
+        "crates/velt_rt_shared/src/lib.rs",
+        "crates/velt_launcher/src/main.rs",
+        ".cargo/config.toml",
+        "std/ffi/errno.velt",
+        "std/host/env.velt",
+        "std/native/lib.velt",
+        "std/os/index.velt",
+        "std/process/child/spawn.velt",
+        "std/task/pool.velt",
+        "std/time/zone.velt",
+        "std/arch/arm/aes.velt",
+        "crates/veltc/src/link.rs",
+        "crates/veltc/src/commands/build.rs",
+        "crates/veltc/src/driver/memory.rs",
+        "crates/veltc/src/driver/std_cache/prebuilt.rs",
+        "crates/veltc/src/native/mod.rs",
+        "crates/velt_loader/src/import_meta.rs",
+        // And per marker, outside every listed directory.
+        "crates/velt_sema/src/a_win32.rs",
+        "crates/velt_sema/src/a_windows.rs",
+        "crates/velt_sema/src/a_darwin.rs",
+        "crates/velt_sema/src/a_macos.rs",
+        "crates/velt_sema/src/a_unix.rs",
+        "crates/velt_sema/src/a_posix.rs",
     ] {
         assert!(reason(&[path]).is_some(), "{path} should be an OS layer");
     }
@@ -184,8 +217,8 @@ fn the_data_names_what_exists() {
     collect_goldens(&root, &root.join("examples"), &mut files).unwrap();
     for family in GOLDEN_FAMILIES {
         assert!(
-            files.iter().any(|f| f.starts_with(family)),
-            "GOLDEN_FAMILIES: no golden starts with {family}"
+            files.iter().any(|f| f.contains(family)),
+            "GOLDEN_FAMILIES: no golden path contains {family}"
         );
     }
     assert!(plan.packages.iter().all(|p| graph.deps.contains_key(p)));
@@ -224,4 +257,196 @@ fn the_subset_is_a_sixth_of_the_goldens_with_the_os_specific_ones() {
         let path = line.split_whitespace().next().unwrap();
         assert!(chosen(path), "{path} fails only on some OSes");
     }
+}
+
+/// Every OS_LAYERS entry names something the repository has: a renamed directory must not
+/// silently stop being a layer.
+#[test]
+fn every_os_layer_exists() {
+    let tracked = crate::changes::git(&root(), &["ls-files"]).unwrap();
+    let tracked: Vec<&str> = tracked.lines().collect();
+    for layer in OS_LAYERS {
+        assert!(
+            tracked.iter().any(|t| t.starts_with(layer)),
+            "OS_LAYERS: nothing tracked starts with {layer}"
+        );
+    }
+}
+
+/// The std files std/imports.velt picks for Windows, macOS, arm64 or the native unwinder, and
+/// the std files that declare C functions, are layers whatever their names.
+#[test]
+fn std_files_are_layers_by_what_they_hold() {
+    let root = root();
+    let graph = Graph::load(&root).unwrap();
+    for path in [
+        "std/imports.velt",
+        "std/lang/hooks/unwind_seh.velt",
+        "std/lang/hooks/reactor_afd.velt",
+        "std/lang/hooks/reactor_kqueue.velt",
+        "std/lang/hooks/unwind_itanium.velt",
+        "std/lang/math/fma_arm64.velt",
+        "std/lang/hooks/heap_mimalloc.velt",
+        "std/sync/slot.velt",
+    ] {
+        assert!(
+            root.join(path).is_file(),
+            "{path} is gone: pick another example"
+        );
+        assert!(
+            os_layer_reason(&graph, &strings(&[path])).is_some(),
+            "{path}"
+        );
+    }
+    // Each rule on its own: the key that picks the file, and the C declarations.
+    let why = |p: &str| graph.std_os_files.get(p).cloned().unwrap_or_default();
+    assert!(why("std/lang/hooks/unwind_seh.velt").contains("for win32"));
+    assert!(why("std/lang/hooks/reactor_kqueue.velt").contains("for darwin"));
+    assert!(why("std/lang/math/fma_arm64.velt").contains("for arm64"));
+    assert!(why("std/lang/hooks/unwind_itanium.velt").contains("for native"));
+    assert_eq!(why("std/sync/slot.velt"), "it declares C functions");
+    // Every file under a win32 or darwin key, read independently of std_os_files.
+    let imports = std::fs::read_to_string(root.join("std/imports.velt")).unwrap();
+    for line in imports.lines().map(str::trim) {
+        if line.starts_with("win32:") || line.starts_with("darwin:") {
+            let file = line.split('"').nth(1).unwrap().trim_start_matches("./");
+            let path = format!("std/{file}");
+            assert!(
+                os_layer_reason(&graph, std::slice::from_ref(&path)).is_some(),
+                "{path}"
+            );
+        }
+    }
+    for path in ["std/json/parse.velt", "std/lang/hooks/sched.velt"] {
+        if root.join(path).is_file() && !graph.std_os_files.contains_key(path) {
+            assert_eq!(os_layer_reason(&graph, &strings(&[path])), None, "{path}");
+        }
+    }
+}
+
+/// The merge queue's plan (`Plan::for_changes`) decides as the train's does.
+#[test]
+fn the_queue_plan_says_whether_an_os_layer_changed() {
+    let graph = Graph::load(&root()).unwrap();
+    let plan = |paths: &[&str]| Plan::for_paths(&graph, &strings(paths));
+    assert_eq!(plan(&["std/json/parse.velt"]).os_layers, None);
+    assert_eq!(plan(&["crates/velt_sema/src/lib.rs"]).os_layers, None);
+    assert!(plan(&["crates/velt_rt/src/lib.rs"]).os_layers.is_some());
+    assert!(plan(&["std/fs/whole/read.velt"]).os_layers.is_some());
+    // A path that selects every check (CI) is a layer too; one that selects everything for
+    // other reasons isn't, by itself.
+    assert!(plan(&[".github/workflows/ci.yml"]).os_layers.is_some());
+}
+
+#[test]
+fn changed_goldens_and_tests_join_the_subset() {
+    let graph = Graph::load(&root()).unwrap();
+    let paths = strings(&[
+        "tests/golden/lang/foo.out",
+        "tests/golden/lang/bar.velt",
+        "tests/golden/lang/_helper.velt",
+        "examples/apps/x/_lib/a.velt",
+        "crates/veltc/tests/std_cache.rs",
+        "crates/veltc/tests/workspaces/fixture.txt",
+        "crates/velt_sema/tests/scaling.rs",
+        "tests/std/net/socket.test.velt",
+        "crates/veltc/tests/golden_known_failing.txt",
+        "std/json/parse.velt",
+    ]);
+    let diff = "--- a/crates/veltc/tests/golden_known_failing.txt\n\
+                +++ b/crates/veltc/tests/golden_known_failing.txt\n\
+                @@ -2 +1,0 @@\n\
+                -tests/golden/lang/rwlock_read_tasks_stop.velt   #2917 os=macos,windows\n";
+    let got = changed_tests(&graph, &paths, diff);
+    let want: BTreeSet<String> = [
+        "tests/golden/lang/foo.velt",
+        "tests/golden/lang/bar.velt",
+        "veltc:std_cache",
+        "veltc:workspaces",
+        "package:velt_sema",
+        "veltc:std_tests",
+        "tests/golden/lang/rwlock_read_tasks_stop.velt",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    assert_eq!(got, want);
+}
+
+#[test]
+fn the_extras_reach_the_subset() {
+    let root = root();
+    let graph = Graph::load(&root).unwrap();
+    let mut plan = Plan::os_subset(&root, &graph).unwrap();
+    add_extra(
+        &mut plan,
+        &graph,
+        "tests/golden/lang/math.velt,veltc:units,package:velt_sema,package:nope",
+    );
+    let Goldens::Matching(goldens) = &plan.goldens else {
+        panic!()
+    };
+    assert!(goldens.contains("tests/golden/lang/math.velt"));
+    let Veltc::Some(bins) = &plan.veltc else {
+        panic!()
+    };
+    assert!(bins.contains("units"));
+    assert!(plan.packages.contains("velt_sema") && !plan.packages.contains("nope"));
+}
+
+/// The train's path: `--full --base <its base>` plans Windows and macOS from the changes since
+/// the base, in a repository of its own.
+#[test]
+fn a_train_plans_windows_and_macos_from_its_changes() {
+    let dir = std::env::temp_dir().join(format!("velt-os-subset-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("crates")).unwrap();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    let write = |path: &str, text: &str| {
+        let p = dir.join(path);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    };
+    git(&["init", "-q"]);
+    write("std/json/parse.velt", "export const a = 1;\n");
+    write("std/fs/read.velt", "export const b = 1;\n");
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "base"]);
+    let base = git(&["rev-parse", "HEAD"]);
+    write("std/json/parse.velt", "export const a = 2;\n");
+    write("tests/golden/lang/new_thing.velt", "print(1);\n");
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "no layer"]);
+    let plan = full_plan(&dir, Some(&base)).unwrap();
+    assert_eq!(plan.os_layers, None);
+    assert!(plan.os_extra.contains("tests/golden/lang/new_thing.velt"));
+    let mid = git(&["rev-parse", "HEAD"]);
+    write("std/fs/read.velt", "export const b = 2;\n");
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "a layer"]);
+    let plan = full_plan(&dir, Some(&mid)).unwrap();
+    assert!(plan.os_layers.unwrap().contains("std/fs/read.velt"));
+    // Without a base nobody knows the changes: everything.
+    assert!(full_plan(&dir, None).unwrap().os_layers.is_some());
+    let _ = std::fs::remove_dir_all(&dir);
 }

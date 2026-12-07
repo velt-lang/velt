@@ -53,6 +53,16 @@ pub(crate) const OS_LAYERS: &[&str] = &[
     "std/prelude/timers.velt",
     "std/task/",
     "std/time/",
+    "std/arch/arm/",
+    // `velt`'s linking and driver layer: the runtime it links (static or shared), the executable
+    // written and renamed, the prebuilt and JIT std objects, memory limits, native libraries.
+    "crates/veltc/src/link.rs",
+    "crates/veltc/src/commands/build.rs",
+    "crates/veltc/src/driver/memory.rs",
+    "crates/veltc/src/driver/std_cache/",
+    "crates/veltc/src/native/",
+    // A file path as a `file:` URL (`import.meta.url`).
+    "crates/velt_loader/src/import_meta.rs",
 ];
 
 /// Parts of a file name that say it is for one OS (`clock_darwin.velt`, `child_win32.rs`,
@@ -60,13 +70,56 @@ pub(crate) const OS_LAYERS: &[&str] = &[
 /// count: Linux checks them.
 pub(crate) const OS_MARKERS: &[&str] = &["win32", "windows", "darwin", "macos", "unix", "posix"];
 
+/// The keys of std/imports.velt whose files only some OSes load: Windows (`win32`), macOS
+/// (`darwin`), arm64, which of CI's runners only macOS runs, and the native unwinder macOS uses.
+const IMPORT_KEYS: &[&str] = &["win32", "darwin", "arm64", "native"];
+
+/// The std files that are OS layers by what they hold, with why ([`crate::graph::Graph`] reads
+/// them once): std/imports.velt, which picks each OS's files; every file it names under an
+/// [`IMPORT_KEYS`] key, whatever its name; and every std file that declares C functions.
+pub fn std_os_files(root: &Path) -> std::collections::BTreeMap<String, String> {
+    let mut out = std::collections::BTreeMap::new();
+    let imports = std::fs::read_to_string(root.join("std/imports.velt")).unwrap_or_default();
+    out.insert(
+        "std/imports.velt".to_string(),
+        "it picks each OS's files".to_string(),
+    );
+    for line in imports.lines().map(str::trim) {
+        for key in IMPORT_KEYS {
+            let Some(rest) = line.strip_prefix(key).and_then(|r| r.strip_prefix(':')) else {
+                continue;
+            };
+            if let Some(file) = rest.split('"').nth(1) {
+                let file = file.trim_start_matches("./");
+                out.insert(
+                    format!("std/{file}"),
+                    format!("std/imports.velt loads it for {key}"),
+                );
+            }
+        }
+    }
+    let mut files = vec![];
+    collect_files(root, &root.join("std"), "velt", &mut files);
+    for rel in files {
+        let src = std::fs::read_to_string(root.join(&rel)).unwrap_or_default();
+        if src.lines().any(|l| l.trim_start().starts_with("declare c")) {
+            out.entry(rel)
+                .or_insert_with(|| "it declares C functions".to_string());
+        }
+    }
+    out
+}
+
 /// Why Windows and macOS check everything, or `None` when the OS-sensitive subset is enough.
 /// Documentation never counts.
-pub fn os_layer_reason(paths: &[String]) -> Option<String> {
+pub fn os_layer_reason(graph: &Graph, paths: &[String]) -> Option<String> {
     let code = paths.iter().filter(|p| !p.ends_with(".md"));
     for path in code {
         if let Some(layer) = OS_LAYERS.iter().find(|l| path.starts_with(*l)) {
             return Some(format!("{path} is an OS layer ({layer})"));
+        }
+        if let Some(why) = graph.std_os_files.get(path.as_str()) {
+            return Some(format!("{path} is an OS layer: {why}"));
         }
         if path == "build.rs" || path.ends_with("/build.rs") {
             return Some(format!("{path} is a build script"));
@@ -155,15 +208,19 @@ pub(crate) const VELTC_TESTS: &[&str] = &[
     "zig_clang",
 ];
 
-/// Goldens that run in the subset, by path prefix: files, sockets and HTTP, processes, the OS
+/// Goldens that run in the subset, by a part of their path (`VELT_GOLDEN`'s matching): files, sockets and HTTP, processes, the OS
 /// and the host, standard output, timers and clocks, threads, tasks and atomics, panics and
-/// uncaught errors (unwinding), SIMD (arm64 on macOS), C declarations, and the example apps
-/// (native packages).
+/// uncaught errors (unwinding), SIMD (arm64 on macOS), C declarations, allocations past the
+/// memory there is (`_past_memory`), file URLs (`import_meta`), the C library's collation
+/// (`locale_compare`), and the example apps (native packages).
 pub(crate) const GOLDEN_FAMILIES: &[&str] = &[
     "examples/",
     "tests/golden/async_dispatch/",
     "tests/golden/bugs/",
+    "_past_memory",
     "tests/golden/lang/declare_c",
+    "tests/golden/lang/import_meta",
+    "tests/golden/lang/locale_compare",
     "tests/golden/lang/mutex_",
     "tests/golden/lang/panic_",
     "tests/golden/lang/print_",
@@ -236,7 +293,7 @@ pub fn golden_source_is_os_sensitive(src: &str) -> bool {
 pub fn goldens<'a>(files: impl IntoIterator<Item = (&'a str, &'a str)>) -> BTreeSet<String> {
     let mut set: BTreeSet<String> = GOLDEN_FAMILIES.iter().map(|f| f.to_string()).collect();
     for (path, src) in files {
-        let family = GOLDEN_FAMILIES.iter().any(|f| path.starts_with(f));
+        let family = GOLDEN_FAMILIES.iter().any(|f| path.contains(f));
         if !family && golden_source_is_os_sensitive(src) {
             set.insert(path.to_string());
         }
@@ -294,12 +351,13 @@ pub fn golden_shards_json(oses: &[&str], subset: bool) -> String {
     format!("{{{}}}", entries.join(","))
 }
 
-/// The `$GITHUB_OUTPUT` lines: `os_scope` (`full` or `subset`: what Windows and macOS check) and
-/// why.
+/// The `$GITHUB_OUTPUT` lines: `os_scope` (`full` or `subset`: what Windows and macOS check), why,
+/// and `os_extra`: the goldens and tests the change adds or edits, which the subset runs too.
 pub fn github_lines(plan: &Plan) -> String {
+    let extra = plan.os_extra.iter().cloned().collect::<Vec<_>>().join(",");
     match &plan.os_layers {
-        Some(why) => format!("os_scope=full\nos_scope_reason={why}\n"),
-        None => "os_scope=subset\nos_scope_reason=no OS layer changed\n".into(),
+        Some(why) => format!("os_scope=full\nos_scope_reason={why}\nos_extra=\n"),
+        None => format!("os_scope=subset\nos_scope_reason=no OS layer changed\nos_extra={extra}\n"),
     }
 }
 
@@ -313,22 +371,128 @@ pub fn subset_requested() -> bool {
 /// `base` (a train's run: `--full --base <its base>`), what Windows and macOS check follows the
 /// changes since `base` ([`os_layer_reason`]); without, they check everything.
 pub fn full_plan(root: &Path, base: Option<&str>) -> Result<Plan, String> {
+    let graph = Graph::load(root)?;
     let mut plan = match subset_requested() {
-        true => Plan::os_subset(root, &Graph::load(root)?)?,
+        true => Plan::os_subset(root, &graph)?,
         false => Plan::everything("--full"),
     };
     if let Some(base) = base {
-        plan.os_layers = match crate::changes::changes(root, base) {
+        match crate::changes::changes(root, base) {
             Ok(c) => {
-                let code: Vec<String> = (c.paths.into_iter())
-                    .filter(|p| !c.comment_only.contains(p))
+                let code: Vec<String> = (c.paths.iter())
+                    .filter(|p| !c.comment_only.contains(*p))
+                    .cloned()
                     .collect();
-                os_layer_reason(&code)
+                plan.os_layers = os_layer_reason(&graph, &code);
+                add_changed_tests(&mut plan, root, base, &graph, &c.paths);
             }
-            Err(e) => Some(e),
-        };
+            Err(e) => plan.os_layers = Some(e),
+        }
     }
     Ok(plan)
+}
+
+/// At most this many goldens and tests a change adds or edits run in the subset besides its own;
+/// a change with more checks everything on Windows and macOS (the list travels in an environment
+/// variable, `VELT_OS_EXTRA`).
+pub const MAX_CHANGED_TESTS: usize = 150;
+
+/// The goldens and tests `paths` add or edit, which the subset runs too (`os_extra`): a golden
+/// (any of its files: `.velt`, `.out`, `.err`, `.code`, `.stderr`) by its `.velt` path, a test
+/// of `veltc` as `veltc:<binary>` (its file, or a directory of the same name), any other crate's
+/// tests as `package:<name>`, std's `velt test` files as `veltc:std_tests`, and the goldens on the
+/// lines `known_failing_diff` (the diff of crates/veltc/tests/golden_known_failing.txt) adds or
+/// removes: fixing an OS's known failure must run it on that OS.
+pub fn changed_tests(
+    graph: &Graph,
+    paths: &[String],
+    known_failing_diff: &str,
+) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for path in paths {
+        let golden = path.starts_with("tests/golden/") || path.starts_with("examples/");
+        let file = path.rsplit('/').next().unwrap_or(path);
+        if golden && !file.starts_with('_') && !path.contains("/_") {
+            if let Some((stem, ext)) = path.rsplit_once('.') {
+                if ["velt", "out", "err", "code", "stderr"].contains(&ext) {
+                    out.insert(format!("{stem}.velt"));
+                }
+            }
+        } else if let Some(rest) = path.strip_prefix("crates/veltc/tests/") {
+            let name = rest.split('/').next().unwrap_or(rest);
+            // A test file, or a directory of its fixtures or modules; not a data file of its own.
+            if rest.ends_with(".rs") || rest.contains('/') {
+                let name = name.strip_suffix(".rs").unwrap_or(name);
+                out.insert(format!("veltc:{name}"));
+            }
+        } else if path.starts_with("tests/std/") || path.ends_with(".test.velt") {
+            out.insert("veltc:std_tests".to_string());
+        } else if let Some((dir, rest)) =
+            (path.strip_prefix("crates/")).and_then(|r| r.split_once('/'))
+        {
+            if rest.starts_with("tests/") {
+                if let Some(name) = graph.dirs.get(dir) {
+                    out.insert(format!("package:{name}"));
+                }
+            }
+        }
+    }
+    for line in known_failing_diff.lines() {
+        let changed = (line.starts_with('+') && !line.starts_with("+++"))
+            || (line.starts_with('-') && !line.starts_with("---"));
+        let path = line
+            .get(1..)
+            .unwrap_or("")
+            .split_whitespace()
+            .next()
+            .unwrap_or("");
+        if changed && path.ends_with(".velt") {
+            out.insert(path.to_string());
+        }
+    }
+    out
+}
+
+/// Adds what the change since `base` adds or edits to the subset ([`changed_tests`]), or makes
+/// Windows and macOS check everything when there is too much of it.
+pub fn add_changed_tests(
+    plan: &mut Plan,
+    root: &Path,
+    base: &str,
+    graph: &Graph,
+    paths: &[String],
+) {
+    let known = "crates/veltc/tests/golden_known_failing.txt";
+    let diff = match paths.iter().any(|p| p == known) {
+        true => crate::changes::git(root, &["diff", "--no-color", "-U0", base, "--", known])
+            .unwrap_or_default(),
+        false => String::new(),
+    };
+    plan.os_extra = changed_tests(graph, paths, &diff);
+    if plan.os_extra.len() > MAX_CHANGED_TESTS && plan.os_layers.is_none() {
+        plan.os_layers = Some(format!(
+            "{} changed goldens and tests: more than the subset takes ({MAX_CHANGED_TESTS})",
+            plan.os_extra.len()
+        ));
+    }
+}
+
+/// Adds `VELT_OS_EXTRA`'s goldens and tests (`os_extra` of the plan, comma-separated) to the
+/// subset `plan`.
+fn add_extra(plan: &mut Plan, graph: &Graph, extra: &str) {
+    for entry in extra.split(',').map(str::trim).filter(|e| !e.is_empty()) {
+        if let Some(bin) = entry.strip_prefix("veltc:") {
+            if let Veltc::Some(set) = &mut plan.veltc {
+                set.insert(bin.to_string());
+            }
+        } else if let Some(name) = entry.strip_prefix("package:") {
+            if graph.deps.contains_key(name) {
+                plan.packages.insert(name.to_string());
+            }
+        } else if let Goldens::Matching(set) = &mut plan.goldens {
+            set.insert(entry.to_string());
+        }
+    }
 }
 
 /// Where a golden filter too long for an environment variable goes (Windows allows 32,767
@@ -388,6 +552,9 @@ impl Plan {
             .collect();
         let selected = goldens(sources.iter().map(|(p, s)| (p.as_str(), s.as_str())));
         plan.goldens = Goldens::Matching(selected);
+        if let Ok(extra) = std::env::var("VELT_OS_EXTRA") {
+            add_extra(&mut plan, graph, &extra);
+        }
         Ok(plan)
     }
 }
@@ -402,6 +569,23 @@ fn list(dir: &Path, ext: &str) -> Result<Vec<String>, String> {
         .collect();
     names.sort();
     Ok(names)
+}
+
+/// The `ext` files under `dir` (relative to `root`, `/`-separated).
+fn collect_files(root: &Path, dir: &Path, ext: &str, out: &mut Vec<String>) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            collect_files(root, &p, ext, out);
+        } else if p.extension().is_some_and(|x| x == ext) {
+            if let Ok(rel) = p.strip_prefix(root) {
+                out.push(rel.to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
 }
 
 /// The goldens under `dir` (relative to `root`, `/`-separated), as the golden test finds them:

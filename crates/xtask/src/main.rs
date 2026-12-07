@@ -311,7 +311,11 @@ fn changes_plan(root: &Path, args: &Args) -> Result<Plan, String> {
         ));
     };
     match changes::changes(root, &base) {
-        Ok(c) => Ok(Plan::for_changes(&graph, &c.paths, &c.comment_only)),
+        Ok(c) => {
+            let mut plan = Plan::for_changes(&graph, &c.paths, &c.comment_only);
+            os_subset::add_changed_tests(&mut plan, root, &base, &graph, &c.paths);
+            Ok(plan)
+        }
         Err(e) => Ok(Plan::unknown_changes(e)),
     }
 }

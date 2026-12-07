@@ -69,6 +69,12 @@ on:
           crates/xtask/src/os_subset.rs; `shards` is sized for it), `full` every golden.
         type: string
         default: full
+      extra:
+        description: >-
+          `VELT_OS_EXTRA` for the build and the shards: with `scope: subset`, the goldens the
+          change adds or edits, which the subset runs too (`os_extra` of the plan).
+        type: string
+        default: ""
       fail-fast:
         description: >-
           A failed job cancels the caller's whole run (the merge queue; the nightly's jobs are
@@ -107,6 +113,7 @@ jobs:
       # The build packs the VIR identity's test binary when it is selected; the shards run it.
       VELT_VIR_IDENTITY: ${{ inputs.vir_identity }}
       VELT_OS_SCOPE: ${{ inputs.scope }}
+      VELT_OS_EXTRA: ${{ inputs.extra }}
     steps:
       - name: the shards cover every golden
         id: parts
@@ -209,6 +216,7 @@ jobs:
           VELT_GOLDEN_SHARD: ${{ matrix.shard }}
           VELT_VIR_IDENTITY: ${{ inputs.vir_identity }}
           VELT_OS_SCOPE: ${{ inputs.scope }}
+          VELT_OS_EXTRA: ${{ inputs.extra }}
           # A golden's own time limit (crates/veltc/tests/golden.rs, default 120 s): its
           # `--release` run links the debug runtime the archive carries (#3095), and a heavy one
           # on a slow runner reached 120 s (std/abort_signal_timeout_dropped on macOS,

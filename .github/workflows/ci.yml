@@ -260,6 +260,8 @@ jobs:
       # (`VELT_OS_SCOPE`, crates/xtask/src/os_subset.rs; the golden shards above are sized for
       # it). Linux checks everything.
       os_scope: ${{ steps.plan.outputs.os_scope || 'full' }}
+      # The goldens and tests the change adds or edits, which the subset runs too (`VELT_OS_EXTRA`).
+      os_extra: ${{ steps.plan.outputs.os_extra }}
     steps:
       # A queue entry that drops out (fails, is removed, or another one moves ahead of it) makes
       # the queue test the entries behind it again, under new branches, and deletes the old
@@ -330,7 +332,8 @@ jobs:
       # nextest stops at the first failing test (.config/nextest.toml): the entry drops anyway.
       VELT_NEXTEST_PROFILE: queue
       # Windows and macOS: the OS-sensitive subset when no OS layer changed (`--full` reads it).
-      VELT_OS_SCOPE: ${{ matrix.os != 'ubuntu-latest' && needs.queue-plan.outputs.os_scope || 'full' }}
+      VELT_OS_SCOPE: ${{ !startsWith(matrix.os, 'ubuntu') && needs.queue-plan.outputs.os_scope || 'full' }}
+      VELT_OS_EXTRA: ${{ needs.queue-plan.outputs.os_extra }}
     # The slowest job (Windows) took 58 to 74 minutes on 2026-11-07, and 75 on a slower runner;
     # on 2026-11-16 it reached 101 minutes (tests 38 of them) and was cancelled in its doctests
     # with every test passing. A runner that hangs still fails the queue entry well within
@@ -409,7 +412,8 @@ jobs:
       # The sample only, also when a train touches the code loading std on demand: all of it took
       # Windows shards to their time limit (2026-11-23).
       vir_identity: ${{ needs.queue-plan.outputs.vir_identity }}
-      scope: ${{ matrix.os != 'ubuntu-latest' && needs.queue-plan.outputs.os_scope || 'full' }}
+      scope: ${{ !startsWith(matrix.os, 'ubuntu') && needs.queue-plan.outputs.os_scope || 'full' }}
+      extra: ${{ needs.queue-plan.outputs.os_extra }}
       wasm_shards: >-
         ${{ contains(fromJSON(needs.queue-plan.outputs.wasm_os), matrix.os)
         && toJSON(fromJSON(needs.queue-plan.outputs.wasm_shards)[matrix.os]) || '[]' }}
@@ -562,6 +566,8 @@ jobs:
     permissions:
       contents: read
       issues: write
+      # The failing tests, for the issue (main-failure).
+      actions: read
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup

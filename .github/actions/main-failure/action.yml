@@ -54,8 +54,15 @@ runs:
                 tests.add(`(${job.name}: no log: ${e.message})`);
                 continue;
               }
-              for (const m of log.matchAll(/\b(?:FAIL|TIMEOUT) \[[^\]]*\] (?:\([^)]*\) )?(\S+ \S+)/g)) tests.add(m[1]);
-              for (const m of log.matchAll(/((?:tests[\\/]golden|examples)[\\/]\S+\.velt) \[(?:debug|release|--release)\b/g)) tests.add(m[1].replace(/\\/g, '/'));
+              for (const line of log.split('\n')) {
+                // nextest: FAIL, TIMEOUT, SIGSEGV, SIGABRT, ABORT, LEAK-FAIL, also on a retry (`TRY 2 FAIL`).
+                const t = line.match(/\b(?:TRY \d+ )?(?:FAIL|TIMEOUT|SIG[A-Z]+|ABORT|LEAK-FAIL) \[[^\]]*\] (?:\([^)]*\) )?(\S+ \S+)/);
+                if (t) { tests.add(t[1]); continue; }
+                // A golden's failure: `<file> [mode, ...]: ...` or `<file>: ...`, not a known failure's report.
+                if (/, known \(|^\S*\s*golden: /.test(line)) continue;
+                const g = line.match(/((?:tests[\\/]golden|examples)[\\/][^\s:]+\.velt)(?: \[[^\]]*\])?: /);
+                if (g) tests.add(g[1].replace(/\\/g, '/'));
+              }
             }
             if (failed.length) {
               body += `\nJobs that failed: ${failed.map(j => `[${j.name}](${j.html_url})`).join(', ')}`;
@@ -87,7 +94,7 @@ runs:
                 body += `\n${lines.reverse().slice(0, 60).join('\n')}`;
                 if (lines.length > 60) body += `\n- … ${lines.length - 60} older`;
               } else {
-                body += `\nNo scheduled run among the last 30 passed on ${os}.`;
+                body += `\nNo scheduled run among the last 40 passed on ${os}.`;
               }
             } catch (e) {
               body += `\n(The commits since the last passing run could not be listed: ${e.message})`;

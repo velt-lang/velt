@@ -200,6 +200,10 @@ pub fn run(root: &Path, graph: &Graph, plan: &Plan, opts: &Options) -> Result<()
             }
             if let Some(filter) = plan.golden_env() {
                 let (var, value) = crate::os_subset::golden_filter(root, &filter)?;
+                // The other one, if the environment has it, would widen the selection.
+                goldens
+                    .env_remove("VELT_GOLDEN")
+                    .env_remove("VELT_GOLDEN_FILE");
                 goldens.env(var, value);
             }
             if let Some(modes) = &opts.golden_modes {

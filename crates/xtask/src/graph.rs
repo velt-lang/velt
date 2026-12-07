@@ -11,6 +11,9 @@ pub struct Graph {
     pub dirs: BTreeMap<String, String>,
     /// Package → the workspace packages it depends on.
     pub deps: BTreeMap<String, BTreeSet<String>>,
+    /// The std files that are OS layers by their content, with why
+    /// ([`crate::os_subset::std_os_files`]); empty in a graph built from manifests alone.
+    pub std_os_files: BTreeMap<String, String>,
 }
 
 impl Graph {
@@ -25,7 +28,9 @@ impl Graph {
                 manifests.push((dir, text));
             }
         }
-        Ok(Graph::from_manifests(&manifests))
+        let mut graph = Graph::from_manifests(&manifests);
+        graph.std_os_files = crate::os_subset::std_os_files(root);
+        Ok(graph)
     }
 
     /// `(directory under crates/, Cargo.toml text)` of every crate.

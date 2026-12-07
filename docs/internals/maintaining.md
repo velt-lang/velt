@@ -278,21 +278,29 @@ runners). Both are data in `crates/xtask/src/os_subset.rs`, with their tests:
   `velt_codegen_llvm`), the runtime crates (`velt_rt*`), `velt_link`, `velt_toolchain`,
   `velt_launcher`, build scripts, `rust-toolchain.toml`, `.cargo/`, `Cargo.lock`, `.github/`,
   `scripts/`, `crates/xtask/`, the parts of std that talk to the OS (`std/fs`, `net`, `os`,
-  `process`, `host`, `native`, `ffi`, `task`, `time`, `prelude/timers.velt`), any file with an OS in
-  its name (`_win32`, `_darwin`, `_unix`, …), the files `MACOS_PATHS` lists in `os.rs`, and
-  WebAssembly's host tools. Documentation never counts.
+  `process`, `host`, `native`, `ffi`, `task`, `time`, `arch/arm`, `prelude/timers.velt`),
+  `std/imports.velt` and every std file it names under a `win32`, `darwin`, `arm64` or `native`
+  key, every std file that declares C functions (`std_os_files`, read from the files when the
+  crate graph loads), `velt`'s linking and driver layer (`link.rs`, `commands/build.rs`,
+  `driver/memory.rs`, `driver/std_cache/`, `native/`), `velt_loader`'s `import_meta.rs`, any file
+  with an OS in its name (`_win32`, `_darwin`, `_unix`, …), the files `MACOS_PATHS` lists in
+  `os.rs`, and WebAssembly's host tools. Documentation never counts.
 - The subset (`Plan::os_subset`, `VELT_OS_SCOPE=subset` with `--full`): lint as everywhere, the
   tests of the OS crates (`OS_CRATES`), `veltc`'s unit tests and its integration tests for the
   scheduler and threads, std's tests, files, processes, standard input and output, sockets, C,
   linking and the prebuilt objects, unwinding, the CPU, clocks, packages, the example apps and the
   VIR/IR shape checks (`VELTC_TESTS`, `VELTC_TEST_SUFFIXES`), the smoke test, and about a sixth of
   the goldens: the families in `GOLDEN_FAMILIES` plus every golden that imports an OS module of std
-  (`OS_MODULES`), declares C functions or has a `// requires:` line. Its golden shards are
+  (`OS_MODULES`), declares C functions or has a `// requires:` line. The goldens and tests the
+  train adds or edits join it (`os_extra`, `changed_tests`: a golden by any of its files, a test
+  of `veltc` by its file or directory, another crate's tests, std's `velt test` files, and the
+  goldens on the lines of `golden_known_failing.txt` it adds or removes); more than 150 of them
+  check everything instead. Its golden shards are
   `SUBSET_GOLDEN_SHARDS` (2 on Windows, 1 on macOS); the list goes to the golden test as a file
   (`VELT_GOLDEN_FILE`), too long for an environment variable on Windows.
 
 `queue-plan` prints which one and why (`os_scope`, `os_scope_reason`), and `cargo xtask affected
---full --base <train base>` says the same locally. About half the trains (40 of 75 in the 150
+--full --base <train base>` says the same locally. About half the trains (37 of 76 in the 150
 commits before 2026-12-07) touch no OS layer; most that do touch `velt_rt` or code generation, so
 building those PRs into trains of their own keeps the others on the subset. A break that only
 Windows or macOS shows outside the subset is found by `ci.yml`'s scheduled run the next morning:
