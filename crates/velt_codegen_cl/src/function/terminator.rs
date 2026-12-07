@@ -87,6 +87,21 @@ impl Translator<'_, '_> {
             self.builder.ins().return_(&[]);
             return Ok(());
         }
+        // A struct result in registers of a function C calls (`vir::Function::c_abi`): its
+        // words, read from the returned place, one return each.
+        let words =
+            (self.function.c_abi.as_ref()).is_some_and(|c| c.ret == velt_vir::vir::CRet::Words);
+        if let (true, Ty::Agg(a), Operand::Copy(place)) = (words, ret, op) {
+            let n = crate::abi::aggregate(self.program, a)?.fields.len();
+            let mut vals = vec![];
+            for i in 0..n {
+                let mut field = place.clone();
+                field.proj.push(velt_vir::vir::Proj::Field(i as u32));
+                vals.push(self.scalar(&Operand::Copy(field))?.0);
+            }
+            self.builder.ins().return_(&vals);
+            return Ok(());
+        }
         let (v, ty) = self.scalar(op)?;
         if ty != ret {
             bail!("returning {ty:?} from a function returning {ret:?}");

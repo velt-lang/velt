@@ -274,12 +274,24 @@ pub(crate) fn emit_function(
         true => STOP_UNWIND_ATTRS,
         false => FN_ATTRS,
     };
+    // A function C calls taking or returning C structs by value: its C ABI (c_struct.rs).
+    let (prefix, params) = match &function.c_abi {
+        Some(c) => (
+            format!(
+                "{}{}",
+                crate::module::define_head(function, how)?,
+                crate::c_struct::definition_ret(program, function, c)?
+            ),
+            crate::c_struct::definition_params(function, c)?,
+        ),
+        None => (define_prefix(function, how)?, definition_params(function)?),
+    };
     let _ = writeln!(
         out,
         "{} {}({}) {attrs}{}{}{features}{personality}{define_dbg} {{",
-        define_prefix(function, how)?,
+        prefix,
         global_name(&function.symbol),
-        definition_params(function)?,
+        params,
         allocator_group(function),
         inline_attrs(
             function,

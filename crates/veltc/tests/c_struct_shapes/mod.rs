@@ -342,6 +342,8 @@ pub fn split_top(s: &str) -> Vec<String> {
 /// running the Rust toolchain's lld with it. Without wasmtime or node a flavor is skipped, but
 /// with `VELT_ABI_WASM=1` (ci.yml's c-headers job) that fails. `name`: the work directory.
 #[cfg(unix)]
+// Not every test sharing this module runs on wasm32.
+#[allow(dead_code)]
 pub fn run_wasm(
     name: &str,
     zig: &Path,
@@ -438,4 +440,46 @@ fn rust_lld(root: &Path) -> PathBuf {
     let host = vv.lines().find_map(|l| l.strip_prefix("host: ")).unwrap();
     let sysroot = rustc("--print=sysroot");
     Path::new(sysroot.trim()).join(format!("lib/rustlib/{}/bin/rust-lld", host.trim()))
+}
+
+/// The C functions of the test's library (named with a prefix of `lib`) in LLVM IR `ir` (lines
+/// starting with `kw`), each with
+/// its result's and parameters' registers: `int`, `float`, `double`, `ptr`, `sret`, or `hfa` for a
+/// result of floats only.
+// Not every test sharing this module compares signatures.
+#[allow(dead_code)]
+pub fn signatures(
+    ir: &str,
+    kw: &str,
+    lib: &[&str],
+) -> std::collections::BTreeMap<String, (Vec<String>, Vec<String>)> {
+    let mut out = std::collections::BTreeMap::new();
+    for line in ir.lines().filter(|l| l.starts_with(kw)) {
+        let Some(at) = line.find('@') else { continue };
+        let rest = &line[at + 1..];
+        let Some(open) = rest.find('(') else { continue };
+        let name = rest[..open].trim_matches('"').to_string();
+        if !lib.iter().any(|p| name.starts_with(p)) {
+            continue;
+        }
+        let params = &rest[open + 1..rest.rfind(')').unwrap_or(rest.len())];
+        let ret = types(&line[kw.len()..at]).pop().unwrap_or_default();
+        let ret = match ret.as_slice() {
+            w if !w.is_empty() && w.iter().all(|t| t == "float" || t == "double") => {
+                vec!["hfa".to_string()]
+            }
+            [s] if s.starts_with("%struct.") => vec!["hfa".to_string()],
+            _ => ret,
+        };
+        let ps = split_top(params)
+            .into_iter()
+            .flat_map(|p| match (p.contains("sret"), p.contains("byval")) {
+                (true, _) => vec!["sret".to_string()],
+                (_, true) => vec!["byval".to_string()],
+                _ => types(&p).into_iter().next().unwrap_or_default(),
+            })
+            .collect();
+        out.insert(name, (ret, ps));
+    }
+    out
 }

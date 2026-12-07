@@ -653,7 +653,7 @@ jobs:
         env:
           VELT_ZIG_TESTS: "1"
           VELT_ABI_WASM: "1"
-        run: cargo test --workspace --test c_headers --test c_constants --test c_sources --test c_export --test c_struct_pointers --test c_struct_headers --test c_struct_by_value --test c_struct_varargs -- --nocapture
+        run: cargo test --workspace --test c_headers --test c_constants --test c_sources --test c_export --test c_struct_pointers --test c_struct_headers --test c_struct_by_value --test c_struct_varargs --test c_struct_export -- --nocapture
 
   # The differential test of C structs by value (crates/veltc/tests/c_struct_by_value.rs) natively
   # on arm64 Linux and arm64 Windows, whose conventions (AAPCS64; Windows' differs in variadic
@@ -688,7 +688,7 @@ jobs:
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
         env:
           VELT_ZIG_TESTS: "1"
-        run: cargo test --workspace --test c_struct_by_value --test c_struct_varargs -- --nocapture
+        run: cargo test --workspace --test c_struct_by_value --test c_struct_varargs --test c_struct_export -- --nocapture
 
   # std/crypto's secret-dependent code is constant time in the machine code: the instructions it
   # executes don't change with the secret, and memcheck sees no branch or address that depends
