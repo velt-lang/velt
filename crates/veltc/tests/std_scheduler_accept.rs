@@ -89,7 +89,7 @@ fn runs(
 /// 4,096 short connections, 64 at a time, accepted by a loop on each of four workers: each is
 /// answered, none fails or is left waiting; then the listener closes while the loops wait for the
 /// next connection, and each loop ends with "closed". On every OS (Windows: AFD's delivery). With
-/// the worker that waits for every worker's I/O and without it. The worker that waits for all
+/// the worker that waits for every worker's I/O (`VELT_SCHED_LEAD=1`) and without it (the default). The worker that waits for all
 /// delivers a worker's events while sockets close on other threads: an event of a closed socket
 /// delivered to the next socket in its slot (std/lang/hooks/sched_io.velt `deliverOne`, without
 /// the epoch in the tag) told a connecting socket it was connected, and its write failed
@@ -99,7 +99,7 @@ fn runs(
 fn many_short_connections_over_an_accept_loop_on_each_worker_are_all_served() {
     runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     let dir = test_dir::TestDir::new();
-    for (env, n) in [(&[][..], 3), (&[("VELT_SCHED_LEAD", "0")][..], 1)] {
+    for (env, n) in [(&[("VELT_SCHED_LEAD", "1")][..], 3), (&[][..], 1)] {
         for out in runs(dir.path(), "churn", SRC_CHURN, "4", env, n) {
             assert_eq!(out, "answered 4096, failed 0, loops closed 4\n", "{env:?}");
         }

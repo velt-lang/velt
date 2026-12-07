@@ -195,8 +195,9 @@ async function guarded(served: Promise<void>): Promise<void> {
  * `acceptAll` for a program that spreads its connections over `workers` workers (#2744): an
  * accept loop pinned to each worker (`acceptHere`), all on the one listener, so the connections
  * share every core. Each connection is a task of its own homed on the worker that accepted it, not
- * pinned there (#4535): while that worker sleeps, the worker that waits for every worker's I/O
- * runs it (std/lang/hooks/sched_lead.velt) instead of waking it, and it comes back home after.
+ * pinned there (#4535): while that worker sleeps, a worker that waits for every worker's I/O
+ * (`VELT_SCHED_LEAD=1`, std/lang/hooks/sched_lead.velt) runs it instead of waking it, and it comes
+ * back home after.
  */
 async function acceptSpread<E>(
   listener: TcpListener,

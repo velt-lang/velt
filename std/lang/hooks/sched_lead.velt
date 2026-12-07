@@ -22,8 +22,11 @@
 //   stall monitor's tick looks at the outer reactor while it is free (`watchOuter`), waking a
 //   sleeper whose reactor has events. With every worker asleep on its word, the monitor wakes one
 //   to wait there before it sleeps itself (`unled`).
-// Only on an OS whose reactors nest (`r.NESTS`: Linux, macOS), with several workers, unless
-// `VELT_SCHED_LEAD=0`. Spares the rescue starts sleep in their own reactors.
+// Only when asked for (`VELT_SCHED_LEAD=1`): with the cores busy with other processes, each event
+// of a sleeping worker waited for this one thread to get a core, then often for the worker too,
+// which made a test suite 2-4 times slower on CI's runners (#4540). On an OS whose reactors nest
+// (`r.NESTS`: Linux, macOS), with several workers. Spares the rescue starts sleep in their own
+// reactors.
 
 import { noInline } from "velt/lang/intrinsics";
 import * as r from "#reactor";

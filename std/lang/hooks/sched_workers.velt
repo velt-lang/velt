@@ -257,8 +257,10 @@ function startWorkers(e: usize): void {
     m.st32(w + t.E_PARK, 1);
     m.st(ws + 8 * i, w);
   }
-  if (n > 1 && processEnv("VELT_SCHED_LEAD") !== "0") {
-    // One idle worker waits for every worker's I/O (sched_lead.velt).
+  if (n > 1 && processEnv("VELT_SCHED_LEAD") === "1") {
+    // One idle worker waits for every worker's I/O (sched_lead.velt), only when asked for: on a
+    // machine whose cores are busy with other processes, each event of a sleeping worker waited
+    // for that one thread to get a core, then often for the worker too (#4540).
     ld.setUp(e, n);
   }
   for (let i: usize = 1; i < n; i++) {

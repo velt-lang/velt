@@ -55,8 +55,9 @@ fn runs(
     runs_of(&exe, name, threads, env, runs)
 }
 
-/// Program `exe` run `runs` times with `threads` workers and `env`: each run's stdout, after it
-/// exited with 0 within a minute.
+/// Program `exe` run `runs` times with `threads` workers and `env`, the worker that waits for all
+/// asked for (`VELT_SCHED_LEAD=1`, unless `env` sets it): each run's stdout, after it exited with 0
+/// within a minute.
 fn runs_of(
     exe: &Path,
     name: &str,
@@ -69,6 +70,7 @@ fn runs_of(
         let mut child = command(exe)
             .env("VELT_THREADS", threads)
             .env_remove("VELT_SCHEDULER")
+            .env("VELT_SCHED_LEAD", "1")
             .envs(env.iter().copied())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -98,8 +100,8 @@ fn runs_of(
 /// A connection's task homed on worker 1, not pinned, answers 200 requests, with idle workers
 /// between them. The worker in the outer reactor delivers worker 1's events while worker 1 sleeps
 /// on its word and runs the task itself: some requests are served off its home (none without the
-/// outer reactor, `VELT_SCHED_LEAD=0`, nor when the waiting worker queues the tasks on their home's
-/// inbox). Every run ends: a worker that parked while the stall monitor looked at the outer reactor
+/// outer reactor, `VELT_SCHED_LEAD=0` or not asked for, nor when the waiting worker queues the
+/// tasks on their home's inbox). Every run ends: a worker that parked while the stall monitor looked at the outer reactor
 /// slept on its word, and with every worker asleep nobody waited in the outer reactor (8 runs of
 /// 10 hung before the monitor woke one).
 #[test]
@@ -122,15 +124,21 @@ fn a_sleeping_workers_connection_runs_on_the_worker_that_waits_for_all() {
             "{threads} workers: {outs:?}"
         );
     }
-    for out in runs(
-        dir.path(),
-        "off_home",
-        src,
-        "4",
-        &[("VELT_SCHED_LEAD", "0")],
-        2,
-    ) {
-        assert_eq!(out, "served 200, off home none\n", "VELT_SCHED_LEAD=0");
+    // Without it: `VELT_SCHED_LEAD=0`, and not asked for (empty, as unset: it is opt-in, #4540).
+    for lead in ["0", ""] {
+        for out in runs(
+            dir.path(),
+            "off_home",
+            src,
+            "4",
+            &[("VELT_SCHED_LEAD", lead)],
+            2,
+        ) {
+            assert_eq!(
+                out, "served 200, off home none\n",
+                "VELT_SCHED_LEAD={lead:?}"
+            );
+        }
     }
 }
 
