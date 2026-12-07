@@ -46,6 +46,7 @@
 
 import { fnAddress, inline, noInline } from "velt/lang/intrinsics";
 import * as lk from "./sched_lock";
+import * as dl from "./sched_order_deliver";
 import * as l from "./sched_order_list";
 import * as p from "./sched_order_pass";
 import * as m from "./sched_mem";
@@ -53,7 +54,6 @@ import * as mv from "./sched_order_move";
 import * as ow from "./sched_order_wait";
 import * as sl from "./sched_sleep";
 import * as t from "./sched_task";
-import * as tf from "./sched_turn_fresh";
 import * as wk from "./sched_wake";
 
 /** A turn's future: its timer after the header. */
@@ -331,7 +331,8 @@ function turnDrop(f: usize): void {
  * holder; a park takes it) and runs in the poll `e` runs, if any; the end of task `k`'s poll
  * (`S_RELEASED`: it took the last turn, and only its end moves the loop on from there; `S_BUSY`)
  * takes the lock and runs in it (its timers are not busy). The granted turn's waker is woken and
- * the sleeps fire after the lock is given back. With one worker for good (`LK_NONE`) it is
+ * the sleeps fire after the lock is given back; a look on another thread that comes before the
+ * wake wakes it (sched_order_deliver.velt). With one worker for good (`LK_NONE`) it is
  * `stepAlone`.
  */
 function step(e: usize, k: usize, how: u32, all: bool, now: u64): u64 {
@@ -348,6 +349,7 @@ function step(e: usize, k: usize, how: u32, all: bool, now: u64): u64 {
   if (kind === l.NO_LOCK) {
     return 0;
   }
+  dl.stepping(b, kind);
   // How far this worker's sleeps fire (0: none).
   let upto: u64 = 0;
   let w: usize = 0;
@@ -376,11 +378,9 @@ function step(e: usize, k: usize, how: u32, all: bool, now: u64): u64 {
   // At a park, a due sleep that waits for the hold to end is marked for its end to wake it (with
   // several workers: with one, the hold ends before its park).
   const waits = all && (kind & lk.LK_ON) !== 0 && mv.holdBack(b, e, wb, upto, now);
-  l.unlock(b, kind);
+  const stale = dl.unlock(b, kind, w);
   const d = upto !== 0 ? mv.sleeps(wb, upto) : 0;
-  if (w !== 0) {
-    wakeGranted(w);
-  }
+  dl.handOver(b, w, stale);
   if (sooner) {
     ow.nudge(kind, e, all || ow.parksNext(e, k));
   }
@@ -412,17 +412,9 @@ function stepAlone(wb: usize, b: usize, k: usize, how: u32, all: bool, now: u64)
   }
   const d = upto !== 0 ? mv.sleeps(wb, upto) : 0;
   if (w !== 0) {
-    wakeGranted(w);
+    dl.wakeGranted(w);
   }
   return d;
-}
-
-/**
- * The waker `w` (owned) of a timer's turn the order granted (`step`, `stepAlone`), on any thread
- * (sched_turn_fresh.velt `grantWake`).
- */
-export function wakeGranted(w: usize): void {
-  tf.grantWake(w);
 }
 
 /** The poll of task `k` that took the last turn ended (its microtasks too): the loop moves on. */
@@ -472,8 +464,11 @@ export function tick(e: usize): void {
 @inline("always")
 function look(e: usize, all: bool, now: u64): u64 {
   const b = l.order();
-  if (b !== 0 && quiet(b, now)) {
-    return mv.sleeps(m.ld(e + t.E_TIMERS), now);
+  if (b !== 0) {
+    dl.look(b);
+    if (quiet(b, now)) {
+      return mv.sleeps(m.ld(e + t.E_TIMERS), now);
+    }
   }
   return step(e, 0, mv.S_LOOK, all, now);
 }

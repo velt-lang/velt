@@ -133,6 +133,802 @@ typedef struct VeltCx {                              // what `cx` points to (2 p
 - Every runtime function returning `VeltFut*` allocates exactly that object and does no work until
   the first poll, except that a timer's deadline is fixed at creation (like Rust's `sleep`).
 
+| Symbol | Signature | Notes |
+|---|---|---|
+| `velt_rt_fut_share` | `(VeltFut* f, u64 result_size, void (*share)(const void* src, void* dst), void (*result_drop)(void* slot)) -> VeltFut*` | No runtime's [velt_rt's removed, #2196 J; velt_rt_wasm's with its executor, #3905: std's `schedShare` on every target, or `shareOff` in a program without the executor]. Another holder of promise `f` (§1.2): a new handle on `f`, which is now shared; null stays null. `share` writes another reference to a result into a slot (null: the bytes are copied), `result_drop` drops one (null: nothing to drop) |
+| `velt_rt_fut_id` | `(VeltFut* f) -> u64` | No runtime's [velt_rt's removed, #2196 J; velt_rt_wasm's with its executor, #3905: std's `schedFutId` on every target, or `shareOffId` in a program without the executor]. The identity of promise `f` (§1.3): what `===` and `Set` / `Map` keys compare and hash for a promise; the same for every holder of a shared promise; null gives 0 |
+| `velt_rt_fut_peek` | `(VeltFut* f) -> u8` | No runtime's [velt_rt's removed, #2196 9f; velt_rt_wasm's with its executor, #3905: std's `schedPeek`, std/lang/hooks/sched_peek.velt, on every target, and `0` with no call in a program without the executor, where nothing is awaited]. What `console.log` shows of a promise its owner holds: `1` when its result is in the slot (+16; a `Result` tag first for a promise that can reject), `0` while pending. Polls, claims and moves nothing. A future that only runs when awaited (a runtime leaf, a join handle, a combinator, a promise created outside a task) reads as pending |
+
+Bounded drop nesting (#543) is std's (std/lang/hooks/drop_queue.velt, #2196): a drop that can nest (glue whose type leads back to itself) counts itself in this thread's state word, std's `STATE` (`ThreadLocal<u32>`), which compiled code reads and writes inline as a `velt_tls_*` value (rt_abi.md "Thread-local values"; velt_vir `tls::DROP_STATE_SLOT`): bits 0..29 count the drops under way, bit 30 says something was queued, bit 31 that the queue is being drained. Per drop: `n = STATE; if (n & 0x3fffffff) >= 128 { dropQueue(value, drop) } else { STATE = n + 1; <drop>; m = STATE - 1; STATE = m; if m == 1 << 30 { dropDrain() } }`. `dropQueue` keeps `value` and its drop glue (a closure env's drop, a field or struct value moved to a heap box, or a box with its last reference) for the end of the outermost drop and sets the queued bit; `dropDrain` drops the queued values, which may queue more, in the order they were queued, then gives the queue's block back and clears the word. A caught panic (std/task/unwind.velt) restores the word and drops what is still queued (`dropRecover`).
+
+`Promise.all([a(), b()])` with a static list should be compiled inline instead (children embedded,
+each polled until done, done-flags in the state): no allocation.
+
+### 1.1 Started promises (hybrid promises)
+
+`const p = f()` compiles to `p = f(args)` (the boxed constructor, `velt_rt_fut_box`) followed by
+`velt_rt_fut_start(p, result_drop)`. Direct `await f()` and `spawn(f())` never box or start.
+- Starting runs the state's poll right away (so `f` runs until its first suspension, like JS)
+  and adds `p` to the **local set** of the task being polled. Every task root (`block_on`,
+  `velt_rt_spawn*`, HTTP handler requests) first polls its woken local promises, then its own
+  state; local promises of a task are never polled concurrently with each other or with the
+  task (they may move between workers with it). A local promise's poll gets a waker that queues
+  it in its set and wakes the task. When one finishes, its awaiter runs at once if it is the
+  task's root or another promise of the set (a JS microtask), else it is woken.
+- Polling a started promise (`f->poll`): READY once it finished (the awaiter then owns the
+  result at +16). Polled from inside the task that drives it while it is not woken, the awaiter
+  polls its state directly with its own `cx` ("adopts" it: its leaves then wake the awaiter, with
+  no trip through the set — e.g. `Promise.all` over stored promises); otherwise the awaiter's
+  waker is registered and the set drives it. Any task may await it. An adopted promise that is
+  dropped, or awaited from elsewhere, goes back to its set.
+- Dropping an unfinished started promise (`f->drop`) does **not** cancel it: it keeps running
+  and `result_drop` disposes of its result when it finishes (`quiet_drop` instead once
+  `velt_rt_futs_handled` marked it). Dropped after finishing without being
+  awaited, the result is dropped then. The node is freed when the owner, the set and every cloned
+  waker let go of it (reference count).
+- If a task's root finishes while local promises are unfinished, they move to an orphan task that
+  drives them to completion and holds a keep-alive reference (the program entry waits, §7) while
+  any of them is not a timer's (`velt_rt_timer_turn`). A
+  cancelled task (dropped before finishing, e.g. an HTTP request whose client disconnected)
+  cancels its unfinished local promises (their `DropFn` runs); awaiting one of those afterwards
+  is a fatal error.
+- Outside a task (no `block_on` running), `velt_rt_fut_start` does nothing: the promise runs
+  when it is awaited or spawned. A synchronous `main` of a program that calls `velt_rt_fut_start*`
+  or `velt_rt_spawn*` anywhere runs inside `velt_rt_block_on` (a root that calls `main` and
+  stores its result at `state+0`), so this happens only in module initializers.
+- Layout: a boxed future is `[head (96 bytes)][VeltFut hdr][state]`; the head holds the state's
+  poll/drop, `result_drop`, the reference count, flags, the set and the awaiter's waker. Code
+  pointers live only there and in the `VeltFut` header (hot-reload rule, §13.5).
+
+### 1.2 Shared promises
+
+A promise is a shared value (https://veltlang.com/docs/reference/async/ "Promises"): where sema
+shares a promise place (`Intrinsic::Share`, or a clone of a value holding a promise), lowering calls
+`velt_rt_fut_share(f, ...)` and gives the new holder the future it returns. A program that never
+shares a promise never calls it, and its futures are unchanged. Natively the hubs are std's, and
+they keep these rules: the executor's (`schedShare`, std/lang/hooks/sched_share.velt) for a share
+on a task, and the off-task hub (`shareOff`, std/lang/hooks/share_off.velt, #2196 J) for a share
+where no task is current (a C library's thread, the program's thread before the executor started)
+and for every share in a program without the executor. The off-task hub is behind a lock, so its
+holders may be awaited and dropped on any thread and task; its original is driven by the first
+waiter, as below, and a holder of it shared on a task is another holder of the same hub.
+- The first share moves the original future's header entries to a side record (the hub, found by
+  the future's address) and replaces them with the runtime's own. The original pointer stays its
+  first holder's. Every share returns a new handle: a small heap future with a result slot at
+  +16, with the hub in front of its header. Each holder is awaited and dropped as one future.
+- Awaiting is unchanged for generated code: poll until `READY`, move the result out of +16, drop.
+  Before a holder returns `READY`, it writes a fresh share of the settled result into its slot,
+  using the `share` glue. That gives the same object for an object result, and a copy of a
+  string or a value.
+- A started original future is driven by its task's set: the hub awaits it with a waker of its
+  own, and when it finishes every waiting holder is queued in the task's microtask queue (as
+  `velt_rt_latch_open` queues its waiters) in the order they started waiting, as Node queues a
+  promise's reactions. `velt_rt_race` over a holder that settled takes it before a child that
+  only finishes when the race polls it. Any other original is driven by the first holder that
+  waits, with its own `cx`; when it settles there, that holder goes on as the awaiter of an
+  unshared promise would, and the others are queued the same way.
+- Dropping a holder never cancels the promise. The last holder drops the settled result with
+  `result_drop`. If the promise has not settled, the last holder restores the original header
+  and drops the future, which then behaves like any dropped promise: a started promise runs to
+  completion, and its own result drop reports an unhandled rejection. A waiting holder that is
+  dropped wakes the others, so the first of them drives the promise.
+- The runtime functions that recognize boxed promises by their header (`velt_rt_fut_start`,
+  `velt_rt_futs_handled`) treat a holder as some other future. A peek (`console.log`) reads the
+  settled result.
+- `velt_rt_fut_transfer` of a holder (the holder goes to another task: `spawn`, a channel, a
+  closure capturing it) hands it over: a new holder awaits the promise on this task inside a
+  started promise of its own (the proxy), whose result `transfer` moves or copies for the other
+  task as for any promise handed over (#160); a null `transfer` (a result with nothing counted)
+  copies it as it is. The holder handed over forwards its polls and its drop to the proxy, so
+  the other task gets a copy made on the promise's task. On the other task the holder is a
+  promise of that task: `velt_rt_fut_share` of it shares its proxy there, and handing it on
+  again hands over its role in that promise the same way.
+- Every holder has the same `poll` and `drop` entries, which say only that a future is shared.
+  An original future is found in the runtime's table of hubs by its address, and a handle never
+  is.
+- A shared promise stays on the logical task where it was shared (its task id: the
+  orphan task driving a task's promises after its root returned has the same one; on
+  WebAssembly, the task a started promise runs for). A holder that is polled, shared, peeked or
+  dropped on another task without having been handed over (above) stops the program with a
+  fatal error (exit code 101), unless the thread holds the module lock (§ module state; on
+  WebAssembly: the program has module state). That is all the check tests. It is sound because
+  the task the promise is shared on holds the lock whenever it runs too: a holder reaches
+  module state only through code holding the lock, so the task it is shared on put it there
+  or first used it from there, and is a *touched* task from then on, whose every poll takes
+  the lock. So
+  the tasks using a holder read from module state (a `Map` of promises in flight), its
+  result, and the objects reached from that run one at a time.
+- On native targets a promise shared on a C library's own thread (in an exported function it
+  calls) stops the program with a panic naming #3782, whatever the executor's workers run
+  meanwhile and before the executor started too, until such a share can be handed to the
+  executor in Velt (std/lang/hooks/sched_share.velt `offWorker`). velt_rt's own hub serves only
+  a program that runs nothing on the executor: its promises are runtime futures, driven by
+  their first waiter.
+- A started original's result is claimed (`OWNER_DELIVERED`) only under the hub's lock, by the
+  hub's waker on the promise's task or by the holder that saw it finish, whichever comes first;
+  the other finds it settled.
+
+### 1.3 Promise identity
+
+JS compares promises by reference (#1682). Each holder of a shared promise is a pointer of its
+own, so lowering compares and hashes promises with `velt_rt_fut_id` (natively std's hook
+`schedFutId`, std/lang/hooks/sched_share.velt, which follows a holder of the off-task hub to its
+original, or `shareOffId` in a program without the executor, std/lang/hooks/share_off.velt): the
+original future of a shared promise (it stays allocated while any
+holder lives), the future itself for an unshared one (the same pointer once it is shared, so a
+hash taken before stays valid). A shared promise that isn't a node of the executor in Velt (a
+join handle, a `sleep` kept as a value, a runtime leaf) keeps its own address too: it becomes
+the holder of a node that drives it, whose hub keeps it allocated while any holder lives
+(std/lang/hooks/sched_share_leaf.velt).
+- A converted promise is a new future: a `Promise<T, E1>` as a `Promise<T, E2>`
+  (`Intrinsic::PromiseWiden`, a wrapper owning `inner`), or a `Promise<T>` as a
+  `Promise<unknown>` (`Intrinsic::PromiseSame`: a `then` converting the value, which awaits a
+  holder of the promise). Lowering marks it with `velt_rt_fut_alias` before it runs: when the
+  promise it converts is shared, it keeps a holder of that promise of its own until its owner
+  drops it, and its identity is that promise's.
+- Its rejection is that promise's, reported once. A `then` converting a value awaits the
+  promise through a view (`velt_rt_fut_views` around its creation), whose taking the result
+  handles nothing; when the converted promise's rejection is unclaimed at the microtask
+  checkpoint, it is reported only if no other holder of the promise took the result, and
+  dropped with `quiet_drop` otherwise. Taking a converted promise's result (its owner, a
+  holder of it, a combinator) counts as taking the promise's, so every other conversion of it
+  is quiet too.
+- Identity stays on the task: a converted promise handed to another task
+  (`velt_rt_fut_transfer`) or given up (`velt_rt_fut_detach`) gives up its holder and record
+  there, on its own task, and a lazy marked node is never started by `velt_rt_fut_start`. A
+  holder handed over is its proxy's promise on the other task.
+- WebAssembly keeps identities but has no views: a
+  converted promise's rejection is reported as its own there.
+
+### 1.4 Host promises (JS hosts)
+
+The call of an async host function (`declare host("m") async function f(…): Promise<T>`,
+https://veltlang.com/docs/reference/host-functions/) is the import `m.f`, which calls the JS
+function and returns a `u32` id under which the glue keeps its JS promise, then a promise leaf over
+that id (`velt_rt_host_promise`, below), and the promise of a std hook awaiting the leaf (velt_vir
+`lower/host.rs`). The leaf's result is std's `HostSettled<W>` (std/host/promise.velt) in its foreign
+layout, `{ VeltStr code; VeltStr message; W value; }` (offsets 0, 24, 48): `W` is `T`, `u32` (a
+`HostRef` slot, 0 for `null`) for `HostRef` and `HostRef | null`, and `bool` (unused) for `void`.
+The hook throws `IoError(code, message)` when `code` is not empty, else makes the `T` of `value`;
+the call's promise is a `Promise<T, IoError>`, started like a compiled async function's call (§1.1).
+
+`VeltFut* velt_rt_host_promise(u32 id)` (a JS host; std's `schedHostPromise`, a leaf of the
+executor in Velt, std/lang/hooks/sched_host.velt): the leaf of host promise `id`; result
+`HostSettled<W>`. Pending until the host settles the promise (`velt_settle`, §2.5); polled then,
+it calls the host function `velt:turns.take(id, slot)`, which writes the outcome to the zeroed
+slot (the value as the import's result convention writes a result of its type, or the
+rejection's name and message as strings) and forgets the promise. Dropped before that, it calls
+`velt:turns.forget(id)`. A pending one holds a keep-alive reference.
+
+### 1.5 Promises that catch panics (`catchPanic`)
+
+A panic (std's `panicExit`, rt_abi.md "Control") ends the process unless the thread is polling a started promise that
+catches panics. Then it prints the message as usual and unwinds (a Rust unwind with a private
+payload) through the compiled frames to the runtime's poll of the nearest such promise. Compiled
+functions therefore have unwind tables and are not `nounwind` (LLVM; Cranelift always emits unwind
+tables). In a program that doesn't catch Velt panics (`catchUnwind`) they contain no landing pads:
+nothing in an unwound frame is dropped. In one that does, a call in a frame that owns values has a
+cleanup pad (vir.rs invariant 14; docs/internals/design/unwinding.md "Cleanup in unwound frames"),
+and the frame's personality lands there only for Velt's own exception: this Rust unwind is a foreign
+class to it and passes those frames in both phases, so their pads don't run and what the frames own
+leaks. Every runtime function an unwind can pass through is `extern "C-unwind"`: the task ABI (§1, §2: `PollFn`, `DropFn` and the functions that poll promises) and the futures
+behind it. The others stay `extern "C"`; a callback they run (drop, transfer, trace glue) runs no
+user code.
+
+A promise catches when `catchPanic` marked it (below) or when it was started, or is polled, while a
+catching poll runs up the stack. A panic stopped at its poll marks it panicked: it counts as
+finished, its result slot is never read, transferred or dropped, its state is leaked, and the node
+is never freed. Its owner's await raises the panic again (unwinding further or ending the process),
+so a panic travels through `await`s as through calls. Every path that reads a finished node's result
+slot checks for it: a shared promise's holders raise it (§1.2; a holder that drives a lazy original
+catches it for all of them), combinators that poll it raise it, and its result is never dropped,
+transferred or handed to `mark_handled`'s quiet drop. A catching poll also records the thread's
+runtime-level holds (the `Mutex` count and how the module lock is held, §9) and puts them back when
+it catches, releasing a module lock taken for a `with`; the program's own `Mutex` stays locked.
+WebAssembly does not unwind: there a panic always ends the program, and its catch
+(std/task/catch_rt.velt) says no promise took the arming. No runtime function is involved: the
+runtime's `velt_rt_catch_*` are removed (#2196).
+
+std's `catchPanic(body)` (std/task/panic.velt, through `#task-catch`: std/task/catch_sched.velt on
+the executor in Velt, std/task/catch_rt.velt on WebAssembly) arms, calls `body` and stores its
+promise (which starts it and takes the arming before its first poll; the first promise started
+after arming takes it), takes the handle, awaits `settled`, and throws `PanicError(message)` or
+awaits the promise. Arming and taking happen in one poll with no `await` between them. On
+WebAssembly `take` gives no handle, and `catchPanic` awaits the promise.
+
+## 2. Tasks
+
+A native program runs on the executor in Velt (std/lang/hooks/sched*.velt): lowering calls its
+hooks (`sched_block_on`, `sched_spawn`, `sched_spawn_fut`, `sched_yield`, `sched_finish`) in place
+of the runtime's task functions, which are gone (#2196), and so does a WebAssembly program
+(#3905). The symbols below are velt_rt's, except where a row says that no runtime defines it.
+
+| Symbol | Signature | Notes |
+|---|---|---|
+| `velt_rt_tla_at` | `(const VeltStr* site)` | WebAssembly only (velt_rt_wasm); natively lowering calls the executor in Velt's `schedTlaAt` (std/lang/hooks/sched.velt) instead, which keeps the site the same way. A top-level `await` (std/lang/hooks/process.velt `topLevelAwaitAt`) at `site` (`path:line:col`, a string literal) suspends: called on the suspending path only (an `await` that goes on at once calls nothing), two atomic stores of the literal's bytes, no lock, no allocation. When the root can never finish, the site stored last makes the program write `Warning: Detected unsettled top-level await at <path>:<line>` and exit with 13, as Node does; with none stored it exits with 0 (velt_rt_wasm `top_level_await.rs`; natively std/lang/hooks/sched_end.velt) |
+| `velt_rt_keep_alive_acquire` | `()` | No runtime defines it: lowering calls the executor in Velt's hook on every target (std/lang/hooks/sched_end.velt `keepAcquire`). Takes a keep-alive reference: a ref'd timer is pending (std/prelude/timers.velt). |
+| `velt_rt_keep_alive_release` | `()` | No runtime defines it, as `velt_rt_keep_alive_acquire` (`keepRelease`). Releases one reference taken with `velt_rt_keep_alive_acquire`; the caller keeps them balanced. |
+| `velt_rt_timer_unref_due` | `() -> VeltFut*` (result `bool`) | No runtime defines it: lowering calls the executor in Velt's hook on every target (std/lang/hooks/sched_end.velt `unrefDue`): a due `unref()`'d timer asks whether to drop its callback, true once the process was seen with nothing left that can happen, as Node exits without running it (std/prelude/timers.velt). |
+
+velt_rt has no async runtime of its own: it starts no threads and runs no tasks. Its remaining
+leaf (`velt_rt_latch_wait`'s) is polled by the executor in Velt like any other future; velt dev's
+listener handover is std's (§13.1).
+Neither the compiler nor the runtime reads `VELT_SCHEDULER`.
+Programs run on the executor in Velt (std/lang/hooks/sched*.velt), with `VELT_THREADS` workers
+(a positive integer) or one per core. With more than one worker it rescues a stalled one
+(std/lang/hooks/sched_monitor.velt); with one, only when `VELT_RESCUE=1`: no monitor thread, and a
+poll that runs on holds back the rest, as in Node. `VELT_RESCUE=0` turns the rescue off, for
+counting instructions with `VELT_THREADS=1` (`bench/nightly.sh`). `VELT_RESCUE_STATS=1`
+makes the program print the rescues, spares started and lock hand-overs to stderr at its end
+(std/lang/hooks/sched_stats.velt).
+Panics inside tasks print `panic: <msg>` and exit 101 (same hook as sync code).
+
+### 2.1 Latches (`new Promise`)
+
+A one-shot latch (`u64` handle, §3.2): the waking half of `new Promise`
+(std/lang/promise/settle.velt keeps the settled value in Velt code). Thread-safe; no callbacks are
+stored (§13.5).
+
+| Symbol | Signature | Notes |
+|---|---|---|
+| `velt_rt_latch_new` | `() -> u64` | No runtime's [velt_rt's removed, #2196: std's, std/lang/hooks/sched_latch.velt; velt_rt_wasm's with its executor, #3905]. A closed latch |
+| `velt_rt_latch_free` | `(u64 latch)` | No runtime's, as `velt_rt_latch_new`. Releases the handle (a pending wait keeps the latch alive) |
+| `velt_rt_latch_open` | `(u64 latch)` | No runtime's, as `velt_rt_latch_new`. Opens it and resumes every waiter; a no-op when open |
+| `velt_rt_latch_wait` | `(u64 latch) -> VeltFut*` | No runtime's, as `velt_rt_latch_new`. Completes (unit result) once the latch is open |
+
+### 2.2 Channels (`velt/sync`)
+
+`Channel<T>` (std/sync/channel.velt) is std code with no runtime functions. A channel is a
+handle struct around a `shared` core whose block is raw memory from `velt_rt_alloc` (the
+std-only intrinsics `rawAlloc`/`rawFree`): the items in a ring, moved in and out with
+`slotStore`/`slotTake` under a spin lock (a sent value is transferred like a `spawn` argument by
+`slotTransfer` before the lock is taken, so a deep copy never runs under it), and the tasks
+waiting in two intrusive lines (receives, sends). A wait is a heap future
+(§1) std makes (`fnAddress` for its poll and drop): it holds a clone of its poll's waker (§1's
+C waker, on every executor), joins and leaves its line in constant time, and is woken after the
+lock is let go. Values still queued when the last copy of a channel is dropped are dropped with
+it. Process-wide objects std needs (velt/net's websocket topics, the `fetch` client's HTTP/2
+sessions) are kept in static atomics (`Atomic<shared<T> | null>` module constants), released at
+exit for the leak counters.
+
+### 2.3 Abort signals (`velt/task`)
+
+Each signal's `u64` handle is owned by a private `shared` cell in std/task/signal.velt and released
+once, at the cell's last reference; no handle is public. Aborting sets a flag, stores the reason and
+wakes the waiters; it never cancels anything itself. No code pointers are stored.
+`AbortSignal.timeout`'s timer is std's, one of Node's timers (`velt_rt_timer_*`,
+std/task/signal_timeout.velt): its promise holds a reference to the signal until the delay is up and
+aborts it with a message carrying the delay, and std passes `timed` to a wait for it. A signal made
+by `any` holds references to its sources until it is aborted (they reach it only through links it
+owns).
+
+The signals are std's on every target (std/task/signal_sched.velt over signal_core.velt, in raw
+memory; a wait is a heap future linked into its signal, woken in the order the waits began); no
+runtime has functions for them.
+
+### 2.4 Task groups (`taskScope`)
+
+The live-children count of a `taskScope` is std code on every target (std/task/group.velt: an
+atomic word and a channel the last child closes); the runtime has no functions for it.
+
+### 2.5 Turns a JS host drives (wasm32-unknown-unknown)
+
+A JS host's thread belongs to its event loop, so nothing waits on it, and nothing unwinds through
+the module: every call from the host returns normally, with the executor's state on the heap.
+The turns are the executor in Velt's (std/lang/hooks/sched_host.velt, #3905): on
+`wasm32-unknown-unknown`, `velt_main` hands `main`'s root task to them instead of blocking on it,
+and returns. On both wasm targets `cx` is the executor in Velt's `VeltCx`, its words 8 bytes wide
+(the waker at offset 8); a function whose address crosses takes machine words (#3905's P).
+
+- `velt_rt_host_main(PollFn poll, const void* state, u64 size, u64 align, int32_t (*finish)(void*
+  state))` (std's `schedHostMain`): moves the root's unpolled state (`size` bytes, aligned to 16)
+  to the heap, tells the glue the program is hosted (`velt:turns.hosted()`) and runs the first
+  turn. `finish` is the code `velt_main` runs after the root on other targets (the uncaught
+  error, the exit code), which the turns call with the heap state once the root is done; then
+  they free the state.
+- `void velt_turn(void)` (export, std's): a turn: the worker's steps, as worker 0's loop takes
+  them (`schedBlockOn`, `schedFinish`), until it would wait in its reactor; then ask for a
+  wake-up at the earliest timer (`velt:turns.set_timer(ms)`, -1: none; every turn asks again: a
+  host may call early, as hosts round delays). The end follows native programs: once the root is
+  done, `finish` runs at once (an uncaught error is reported then, whatever is still pending). A
+  code other than 0 ends the program; with 0 the turns go on until no task is live. When nothing
+  can wake a task any more (no timer, no keep-alive reference, no unsettled host promise), the
+  program ends too (sched_end.velt; exit code 13 when the root waits at a top-level `await`
+  nothing can settle). Then `velt:turns.done(code)`. No-op once the program ended.
+- `void velt_settle(u32 id)` (export, std's): host promise `id` settled: wake the task its leaf
+  registered (none if the leaf is gone), then a turn.
+- `velt_start` (export, velt_rt_wasm) runs `velt_main` and reports its code with
+  `velt.done(code)`, which the glue takes as the end only for a program that is not hosted.
+
+Imports from module `velt` (the glue, crates/velt_rt_wasm/js/velt_web.mjs): `done(i32 code)`
+(`main` returned), and the host services. The turns call the glue's host functions of
+`velt:turns`: `hosted()`, `set_timer(f64 ms)` (call `velt_turn` in `ms` milliseconds, replacing
+the previous request; a negative `ms` cancels it), `done(i32 code)` (the program ended),
+`take(u32 id, u32 out)` and `forget(u32 id)` (§1.4). `velt.exit(code)` throws (`process.exit`, a
+panic): the instance is done then. velt_link exports `__stack_pointer` (so a host can check that
+turns leave it where it was) from every browser module, and `velt_turn` and `velt_settle` from
+one that runs tasks (the glue calls them only for such a program).
+A host that keeps the instance after `main` (a Worker) holds the program open with a started
+promise or a keep-alive reference while it calls entries of its own that spawn tasks, and drives
+them with the same `velt_turn` / `velt_settle`.
+
+### 2.6 Transfers (std's transfer map)
+
+The copies made during one transfer of a value to another thread are std's, not the runtime's
+(std/lang/hooks/transfer.velt, #3584; velt_common `std_hooks` `xfer_*`, lowered from velt_vir
+`lower/transfer_map.rs`): a per-thread map from each counted object copied to its copy, so an
+object reached twice is copied once and a cycle is copied as a cycle (#351, #352). Generated code
+calls the hooks as it calls any std function. Sema loads the module only for a program whose live
+code can start a transfer (velt_common `Construct::Transfer`: a `spawn`, sema's `Transfer` of a
+stored value, `slotPut` / `slotTransfer`, `shared(x)`, a lock's callback, an async closure that
+copies its captures); in any other no transfer is ever open, and lowering answers the calls below
+other than the begins as outside a transfer (`xferFind` 1, `xferKeeps` 0, `xferDefer` 0,
+`xferSuspend` 0).
+
+| Hook | Signature | Notes |
+|---|---|---|
+| `xferBegin` / `xferEnd` | `()` | bracket one transfer of a value to another task (the `TransferRoot` glue, a `thread_copy`); nest. The outermost `xferEnd` releases the deferred references (`xferDefer`) and forgets the copies |
+| `xferFind` | `(usize obj) -> usize` | the copy of the counted object `obj` made in this transfer, 0 if none yet, or `1` outside a transfer. The clone glue of a counted object asks it before copying one whose count is above 1, the transfer glue before copying a still-shared one |
+| `xferRecord` | `(usize obj, usize copy)` | `copy` is the copy of `obj` in this transfer, and of itself (a graph just copied and transferred next is not copied again); no-op outside one |
+| `xferSuspend` / `xferResume` | `() -> u32` / `(u32 depth)` | set the transfer under way aside while user code runs (a class's own `clone()`), and continue it: in between nothing is looked up or recorded in it, and a transfer the user code starts gets a map of its own |
+| `xferDefer` | `(usize obj, usize drop) -> u8` | the transfer gave up its reference to `obj` (replaced by a copy): `1`, and `drop` (the type's drop glue, `void (*)(void* slot)`) runs on it at the outermost `xferEnd`, so every object in the map stays alive with its count until then; `0` outside a transfer (the caller releases it) |
+| `xferKeepBegin` | `()` | `xferBegin` of a value a `read` callback keeps in its caller's containers (§9.1): when it is the outermost one, the transfer glue keeps the lock-set objects the reader did not make (the caller's) with one more reference instead of copying them |
+| `xferShareBegin` | `()` | `xferBegin` of a value sema transferred out of a `read` callback into a container of the code outside every read (§9.1): when it is the outermost one, the transfer glue keeps an object the reader made and still references (`LOCAL`, count above 1) instead of copying it, through `velt_rt_lk_share_made`, and transfers its parts in turn; a copy it makes of what the reader shares with the value is transferred in turn, so it is no longer `LOCAL` either |
+| `xferKeeps` | `() -> u8` | 1 inside a transfer `xferKeepBegin` started, 2 inside one `xferShareBegin` started, else 0 |
+
+The runtime never calls the map: generated code asks `xferKeeps` and passes the answer to read
+mode's `velt_rt_lk_leave` (§9.1). std's catch (std/task/unwind.velt `caught`) closes what a panic
+left open with `xferSuspend`, `xferResume` and `xferEnd`; the runtime's own catch (`velt_rt`
+`panic.rs`) is armed only by `#task-catch`'s runtime variant, which no native build takes and
+which is a stub on WebAssembly. The map's blocks are the C library's, outside the leak
+counters; a thread keeps its transfer's block, with room for 1,024 entries, for the next one.
+
+## 3. Results and errors
+
+```c
+typedef struct { int32_t code; uint32_t _pad; VeltStr message; } VeltErr;   // 32 bytes
+// IoResult<T> = { VeltErr err; T value; }  -- value at offset 32 (T align <= 8)
+```
+- `code == 0`: success, `value` initialized (moved to the caller), `message` is empty static.
+- `code != 0`: failure, `value` bytes are zero and must not be read or dropped; `message` is an
+  owned string (drop with std's `strDrop`, `velt_hook_str_drop`).
+- Sync functions write an `IoResult` (or a bare `VeltErr` status) to a trailing out-pointer and
+  **return nothing** (§3.1); callers read `err.code` from the slot.
+- `IoError.code` (a string in Velt): std's `errorCodeName` (std/native/error.velt) names a code.
+
+| code | name | code | name |
+|---|---|---|---|
+| 1 | `ENOENT` | 9 | `EADDRINUSE` |
+| 2 | `EACCES` | 10 | `EPIPE` |
+| 3 | `EEXIST` | 11 | `EOF` |
+| 4 | `EINVAL` | 12 | `ENOTSUP` |
+| 5 | `EILSEQ` (not UTF-8) | 13 | `ENOTDIR` |
+| 6 | `ETIMEDOUT` | 14 | `ENOTEMPTY` |
+| 7 | `ECONNREFUSED` | 15 | `EISDIR` |
+| 8 | `ECONNRESET` | 16 | `EBADF` (closed handle, §3.2) |
+|  |  | 99 | `UNKNOWN` (other) |
+
+### 3.1 Extern declarations must match exactly
+
+`std/*.velt` binds runtime functions with `declare function`, which the compiler lowers like a
+Velt function: scalars (`bool` = `u8`, `number` = `f64`, the sized integers) stay scalars; every
+other value (string, array, struct, tuple, closure) is passed as a pointer to it; `Promise<T>`
+is a `VeltFut*`; a non-scalar result becomes a **trailing out-pointer and a `void` return**. The
+runtime's definitions must be exactly that signature: native linkers tolerate an ignored return
+value or a `u64` where a 64-bit pointer is expected, but WebAssembly links only identical
+signatures (wasm32 pointers are 32 bits). `crates/velt_rt/tests/std_externs.rs` compares every
+declaration in `std/` with velt_rt's and velt_rt_wasm's definitions.
+
+`declare host("m") function` (https://veltlang.com/docs/reference/host-functions/) is not this ABI
+either: it is a WebAssembly import the JS glue provides, called with the signature velt_vir's
+`vir/host.rs` states (rt_abi.md "Host values").
+
+`declare c("lib") function` (docs/internals/design/c-ffi.md) is not this ABI either: it binds a C
+library function, not the runtime, called with the target's C convention as the declaration
+types it (velt_vir `lower/c_call.rs`). After a call of one declared with `{ errno: true }`, the
+`int` that `__error()` (macOS), `__errno_location()` (Linux) or `_errno()` (Windows' C runtime;
+`GetLastError()` for another Windows library) gives is stored into the thread-local value
+`velt_tls_*_32_0` of std's `std/os/rt::OS_ERROR:I32` (crate::tls, velt_vir `c_abi::ERRNO_SLOT`),
+which `lastOsError()` reads (`OS_ERROR.get()`). std's file-descriptor functions are such
+declarations (std/fs/fd/posix.velt), with the guards a C call needs in Velt beside them.
+
+### 3.2 Object handles
+
+Runtime objects that Velt code holds (`VeltListener`, `VeltStream`, `VeltServer`, `VeltReq`,
+`VeltResp`, `VeltChild`, `VeltFileReader`,
+`VeltFileWriter`, `VeltJson`) are **`uint64_t` handles**, 0 = none. Velt has no
+pointer type, so `std` stores them in `u64` fields and passes `u64` arguments; the runtime takes
+and returns the same `u64`, in argument lists, results and result slots alike.
+- Handles that `std` wraps in **Copy structs** (`VeltListener`, `VeltStream`, `VeltChild`,
+  `VeltFileReader`, `VeltFileWriter`) are keys into runtime handle tables
+  (`velt_rt::registry::Key<T>`: generation, shard and slot), because Velt code may hold several
+  copies: releasing one (`close`/`free`) makes every copy dead. Later operations fail with `EBADF`
+  (code 16, "handle is closed"), sync accessors return their documented empty value (port 0, pid 0,
+  exit code -1, empty address), and releasing again is a no-op; a stale handle never reaches a newer
+  object. In-flight operations hold their own `Arc`, so the object lives until they finish.
+- The others are the object's address (velt_rt_wasm's `handle::Handle<T>`, `repr(transparent)`): an
+  `Arc` (JSON nodes) owned by a class whose `dispose()` releases it exactly once. std
+  keeps every handle in a `private` field (the standard library may use the private members of
+  its own types), so user code can neither build nor read one.
+
+## 4. Byte buffers and string arrays
+
+```c
+typedef struct { uint8_t* ptr; uint64_t len; uint64_t cap; } VeltBytes;     // a u8[] (Vec<u8>)
+typedef struct { VeltStr* ptr; uint64_t len; uint64_t cap; } VeltStrArray;  // Vec<VeltStr>
+```
+Heap buffers come from the rt allocator (`velt_rt_alloc(cap, 1)` / `(cap*24, 8)`), so generated
+code may adopt them as `u8[]` / `string[]` storage. `VeltBytes` is not a `VeltStr` (strings have
+their own forms); functions taking one never accept the other.
+
+A string's UTF-8 bytes (`std/lang/bytes/encodings.velt`) and bytes as a string, strictly
+(`std/lang/bytes/utf8_text.velt`, `EILSEQ` if invalid), are Velt code.
+
+## 5. std/fs
+
+No runtime has file functions: velt/fs is std code on every target. A native build calls
+std/fs/rt_sched.velt and a WebAssembly build std/fs/rt_wasi.velt (`#fs-rt`), which share whole
+files and directories (std/fs/rt_files.velt), each async form a job of the executor's blocking
+pool (on WebAssembly's one thread the job runs at once, its result at the task's next poll).
+
+Reading, writing and appending whole files, `stat`, `lstat` and `exists` are `#fs-whole`'s:
+std/fs/whole/posix.velt over the C library's descriptors (`#fs-file-calls`: `#fd-system`'s on
+macOS and Linux, std/fs/fd/wasi.velt's over wasi-libc under WASI), whole/win32.velt over
+`CreateFileW`, `ReadFile`, `WriteFile` and `GetFileInformationByHandle`, and whole/none.velt
+under a JS host, where each fails with `ENOTSUP` and nothing exists. Errors are Node's, and text
+is decoded with an invalid sequence as U+FFFD, as Node decodes it.
+
+Listing a directory (plain and with each entry's type), making one and removing a file, a link
+or a tree are `#fs-tree`'s: std/fs/tree/posix.velt over the C library's `opendir`, `readdir`,
+`mkdir`, `rmdir` and, for a tree, `openat`, `fdopendir` and `unlinkat` (`#fs-file-calls` too);
+tree/win32.velt over `FindFirstFileExW` and `CreateDirectoryW`, and tree/win_remove.velt, which
+lists a directory from its handle, opens each entry relative to it with ntdll's `NtCreateFile`
+and deletes it on its handle; tree/none.velt under a JS host (`ENOTSUP`). The names are sorted
+by code point, and an entry's type comes with the listing (`d_type`, or Windows' find data):
+only an entry of unknown type costs an `lstat`. On every system a tree is removed without
+reaching anything through a link, also one that takes a directory's place during the removal.
+Under WASI, wasi-libc's errno numbers are read as Linux's (std/ffi/errno_wasi.velt) and its
+`d_type`s given as Linux's.
+
+Renaming, copying and the links (`rename`, `copyFile`, `symlink`, `readlink`, `realpath`) are
+std code in a native build too (`#fs-paths`: std/fs/paths/posix.velt over the C library's
+`rename`, `symlink`, `readlink` and `realpath`, with `copyFile` done as libuv's
+`uv_fs_copyfile`, `st_size` bytes of data: a read and write loop on macOS (paths/darwin.velt;
+`ENOTSUP` for a source of another kind, as libuv's `sendfile` there) and `copy_file_range` or
+the loop on Linux (paths/linux.velt); paths/win32.velt over
+`MoveFileExW`, `CopyFileW`, `CreateSymbolicLinkW`, the reparse point `DeviceIoControl` reads
+and `GetFinalPathNameByHandleW`, as libuv uses them), with Node's messages. WebAssembly builds
+have them as std code as well (std/fs/rt.velt calls `#fs-paths`, the async forms running the
+sync code): under WASI paths/wasi.velt over wasi-libc's `rename`, `symlink`, `readlink`,
+`realpath` and, for `copyFile`, `open`, `fstat`, `ftruncate`, `read`, `write` and `unlink`
+(libuv's steps without permissions or clones), WASI's errno numbers read as Linux's
+(std/ffi/errno_wasi.velt); under a JS host paths/js.velt, where each fails with `ENOTSUP`.
+Neither runtime has functions for them.
+
+Error messages are Node's: `<CODE>: <description>, <syscall> '<path>'` (plus ` -> '<to>'` for
+`rename`/`copyfile`/`symlink`), e.g. `ENOENT: no such file or directory, lstat 'x'` from
+`rmSync`; the file streams' `open_read`/`open_write` (§14.7) use the same form. A failed read or
+write of an opened file names no path (`EISDIR: illegal operation on a directory, read`), and a directory opened as a file is
+`EISDIR` on every system (Windows reports access denied).
+
+## 6. std/net (TCP)
+
+Native programs' TCP sockets are std's, on the executor's reactor (std/net/tcp_sched.velt); TLS
+is Velt's over them (§14.8), and so is the listener `velt dev`'s supervisor hands over (§13.1).
+WebAssembly programs have no network: std/net/rt_none.velt, `#net-tcp`'s default variant, answers
+with the same names and signatures and calls no runtime function. Connecting and listening fail
+with `ENOTSUP` (`fetch failed: WebAssembly programs have no network access`), so no stream or
+listener ever exists: an operation on one fails with `EBADF` (`handle is closed`), as for a closed
+handle. No runtime has a function here.
+
+## 7. HTTP (no runtime functions)
+
+The HTTP client (std/net/http/fetch/client) and server (packages/http-server) are written in Velt
+on std/net's sockets (§6; TLS in Velt, §14.8): the runtime has no HTTP of its own. Under `velt dev` a server
+joins the graceful stop through velt/dev (std/dev, §13.2), which has no runtime functions.
+
+## 8. Process
+
+| Symbol | Signature | Notes |
+|---|---|---|
+| `velt_rt_exit` | see rt_abi.md | |
+
+The command-line arguments (`argv()`, `args()`, Node's `process.argv`) are std code
+(std/process/args_read.velt), which reads them from the OS (`#args-sys`: `_NSGetArgv` on macOS,
+`/proc/self/cmdline` on Linux, `GetCommandLineW` split by the C runtime's rules on Windows, WASI's
+`args_get`; none in the browser). A program velt runs in its own process (`velt dev`, the
+generator host) gets them in `VELT_ARGV` (each argument as its length in UTF-8 bytes, `:` and
+its text); `velt run`, `velt test` and `velt dev` pass Node's `process.argv[1]` in
+`VELT_SCRIPT`. std's reads of the environment leave both out until the program sets or removes
+one itself, and so do the environments of the program's child processes. The lists are read once
+per process, on first use, and kept in a block of the C library's (std/process/args_keep.velt) by
+a prebuilt hook module loaded on demand (std/lang/hooks/process_argv.velt: `process_arg_count`,
+`process_arg_at`), which programs reach by role, one argument at a time (std/lang/hooks/
+process.velt `argList`). That first read takes velt's two variables without the environment's
+lock; std's `setEnv` and `removeEnv` keep it out while they change the environment, and keep
+velt's two variables as they were for it (`process_args_change`), so no change of the environment
+overlaps it.
+
+`process.memoryUsage()` is std code on native targets (`#memory-sys`: std/process/
+memory_linux.velt reads `/proc/self/statm`, its resident pages and, for `heapUsed`, those no file
+backs; memory_darwin.velt `task_info(TASK_VM_INFO)`'s `resident_size` and `phys_footprint`;
+memory_win32.velt kernel32's `K32GetProcessMemoryInfo`, `WorkingSetSize` and `PagefileUsage`).
+On WebAssembly both figures are the linear memory's size (std/process/memory_wasm.velt), which
+std reads with WebAssembly's `memory.size` instruction (rt_abi.md "WebAssembly's instructions");
+the WebAssembly runtime has no memory externs.
+
+Whether a file descriptor is a terminal (Node's `tty.isatty`) is std code on native targets
+(`#tty`: std/process/tty_posix.velt over `isatty`, tty_win32.velt over `GetConsoleMode`, each
+cached for 0, 1 and 2); `velt_rt_isatty(i32 fd) -> u8` is the WebAssembly runtime's only
+(std/process/tty_wasm.velt).
+
+The environment and the working directory are std code on native targets: `#env-sys`
+(std/process/env_posix.velt over `getenv`/`setenv`/`unsetenv` and `environ`, under one std lock;
+env_win32.velt over Win32's wide functions) and `#cwd-sys` (cwd_posix.velt, cwd_libc.velt over
+`getcwd`/`chdir`, cwd_win32.velt). Under WASI they are the same std code over wasi-libc
+(env_wasi.velt: env_posix.velt with 4-byte table entries; cwd_wasi.velt: cwd_libc.velt
+changing to wasi-libc's `realpath` of the path, so `cwd()` reads back canonical, and ""
+refused); under a JS host the variables are the glue's
+`velt:env` table (velt_web.mjs `envHost`), which starts empty (env_js.velt), and the working
+directory fails with `ENOTSUP` (cwd_js.velt).
+The environment's module loads on demand (std/lang/hooks/process_env.velt, `process_env_read`).
+The WebAssembly runtime has no environment or working-directory externs.
+
+`Date.now()` and `performance.now()` are std hooks (`dateNow`, `perfNow`,
+std/lang/hooks/clock.velt over `#clock`: `clock_gettime`, the performance counter and
+`GetSystemTimePreciseAsFileTime` on Windows, WASI's `clock_time_get`, a JS host's `velt:clock`),
+which lowering calls; `velt_main` stamps `performance.now()`'s time origin first (`clockStart`).
+Neither runtime has clock functions.
+
+## 9. Shared state and helpers (sync)
+
+`shared<i64>`'s `add`, `get` and `set` have no runtime functions: lowering emits them inline as
+`velt_atomic_*` externs (rt_abi.md "Atomics"). Neither have a `shared<T>`'s reference count
+(its box's first word, a `u64`) or its changes (#2196): a new reference is an atomic add of 1,
+Relaxed (like `Arc`), and a count that was past `isize::MAX` stops the program (`panic: reference
+count overflow`, exit 101); a dropped reference is an atomic subtract of 1, Release, and the
+owner that takes it to 0 runs an Acquire fence, then drops the value and frees the box (velt_vir
+`glue/rc.rs`). velt_rt's `velt_rt_rc_inc` / `velt_rt_rc_dec` are gone.
+
+| Symbol | Signature | Notes |
+|---|---|---|
+| `velt_rt_mutex_lock` / `velt_rt_mutex_unlock` | `(u64* lock)` | WebAssembly only (velt_rt_wasm): `m.with(f)` = lock; call f; unlock. The `Mutex<T>` lock word is 8 bytes, align 8, inside the shared object, unlocked at 0, with nothing to destroy. On a native target the lock and unlock are std's (std/lang/hooks/mutex.velt): a compare-and-swap of the whole 64-bit word (bit 0: held; bit 1: threads may be parked on it), and the slow paths of mutex_slow.velt (spin, then park in park_table.velt's queue of the word's address; the unlock wakes the first parked thread, and about every half a millisecond hands the lock straight to it, so it cannot starve). Blocks the thread; bodies must not await. |
+| `velt_rt_mutex_lock_checked` | `(u64* lock)` | WebAssembly only: the lock from code that may run in read mode (§9.1): there it stops the program before locking. On a native target std's `mutexLockChecked` (mutex_slow.velt) |
+| `velt_rt_rwlock_init` | `(u64* lock)` | WebAssembly only: the `RwLock<T>` lock words: 19 words (152 bytes), align 8, at the start of the `RwLock<T>`, then the value (std `prelude/sync.velt`; §9.2); on a native target the words start zero, which is unlocked and biased |
+| `velt_rt_rwlock_read` | `(u64* lock, u64 reader) -> u64 how` | WebAssembly only: `rw.read(f)`: the lock shared with other readers; the thread is in read mode (§9.1) until the unlock, which takes `how` back. `reader` is `how & ~7` of an earlier `read` or `write` in the same call of the calling function (never across an `await`: the task may continue on another thread), else 0; on a native target std's `rwRead` (std/lang/hooks/rw_read.velt) |
+| `velt_rt_rwlock_read_unlock` | `(u64* lock, u64 how)` | WebAssembly only: the end of the read that returned `how`, on the same thread (callbacks never await); on a native target std's `rwReadUnlock` (rw_read.velt) |
+| `velt_rt_rwlock_write` | `(u64* lock, u64 reader) -> u64` | WebAssembly only: `rw.write(f)`: the lock exclusively; in read mode it stops the program before locking (§9.1). `reader` as for `read`; the result is this thread's reader state, for the unlock and later calls; on a native target std's `rwWrite` (rw_write.velt) |
+| `velt_rt_rwlock_write_unlock` | `(u64* lock, u64 reader)` | WebAssembly only: the end of the `write` that returned `reader`; on a native target std's `rwWriteUnlock` (rw_write.velt) |
+| `velt_rt_lk_mode` | `() -> u8` | WebAssembly only: 1 when this thread is in read mode (a thread-local read, §9.1); on a native target std's `lkMode` (read_mode.velt) |
+| `velt_rt_lk_leave` | `(u64* count, void* obj, void (*drop)(void** slot), u8 keeps)` | WebAssembly only: the reader's own lock-set object `obj`, whose count word is at `count`, is transferred out of a `read` callback: clears `LOCAL` unless the frame it goes to still runs in read mode, that frame being `velt_rt_lk_leave_to`'s number of callbacks out (1 by default: a nested `read`'s result stays the outer reader's). `keeps` is std's `xferKeeps` for the transfer under way (§2.6), which the caller asks. One the readers still reference (its count above 1) that a nested `read` stores into code outside every read, or that a `read` stores into the caller's containers (`keeps` 1: a transfer std's `xferKeepBegin` started), keeps `LOCAL` until the thread's outermost read ends (the callbacks may still change it), with one more reference meanwhile, which `drop` (its drop glue) releases once the bit is cleared; transferred again before then, at any depth, it stays so (its count never drops to 1, so a transfer to another thread copies it) (§9.1); on a native target std's `lkLeave` (read_mode.velt) |
+| `velt_rt_lk_keep_made` | `(u64* count)` | WebAssembly only: a transfer started by std's `xferKeepBegin` moves the reader's own object whose count word is at `count`, which the reader may still reference: going to a frame more `read` callbacks out than `velt_rt_lk_leave_to` says, its count becomes 1 (the caller's reference) without `LOCAL`; otherwise, and for an object `velt_rt_lk_leave` already left the readers' own, the count stays, and `velt_rt_lk_leave` decides (§9.1); on a native target std's `lkKeepMade` (read_mode.velt) |
+| `velt_rt_lk_share_made` | `(u64* count, void* obj, void (*drop)(void** slot))` | WebAssembly only: a transfer started by std's `xferShareBegin` keeps the reader's own object `obj`, whose count word is at `count`, which the reader still references: going to a frame still in read mode (`velt_rt_lk_leave_to`) it stays that reader's own, counted; going to code outside every read it gets `STORED` next to `LOCAL`, so a change through the readers' references stops the program (`velt_rt_lk_write`), and holds one more reference until this thread's outermost read ends, when both bits go and `drop` (its drop glue) releases that reference; one a store already left the readers' own (`velt_rt_lk_leave`) stays so (§9.1); on a native target std's `lkShareMade` (read_mode.velt) |
+| `velt_rt_lk_kept_again` | `(void* obj) -> u8` | WebAssembly only: a transfer started by std's `xferKeepBegin` keeps the object `obj`, which the readers still reference, as itself: 1 when a store in this thread's reads kept it already (its parts were kept then and are not counted again), else 0, and it is recorded until the outermost read ends (§9.1); on a native target std's `lkKeptAgain` (read_mode.velt) |
+| `velt_rt_lk_kept_before` | `(void* obj) -> u8` | WebAssembly only: 1 when a store in this thread's reads already kept the object `obj` as itself (`velt_rt_lk_kept_again`): moved on again (its count back at 1), its parts are not kept, and the caller's objects among them not counted, a second time (§9.1); on a native target std's `lkKeptBefore` (read_mode.velt) |
+| `velt_rt_xfer_keep_shared` | `(u8 enter)` | WebAssembly only: such a transfer goes into (`enter` 1) or comes out of (0) the parts of an object the readers still reference, kept as itself: `velt_rt_lk_leave` keeps those parts the readers' own until the reads end, also one referenced only there, since the readers may still change them through it (§9.1); on a native target std's `xferKeepShared` (read_mode.velt) |
+| `velt_rt_lk_leave_to` | `(u64 levels) -> u64` | WebAssembly only: the transfers that follow move into a frame `levels` `read` callbacks out from the running one (`u64::MAX`: code outside every read; `0`: the running callback itself, so the object stays the reader's own and keeps `LOCAL`, for a copy lent to a method of the lock's value or of a temporary the reader made), for a store into a container a nested callback captured; returns the number it replaces, which the caller puts back after them (§9.1); on a native target std's `lkLeaveTo` (read_mode.velt) |
+| `velt_rt_lk_write` | `(u64* count)` | WebAssembly only: a write of the lock-set object whose count word is at `count`: stops the program in read mode unless the reader made the object (§9.1); on a native target std's `lkWrite` (read_mode.velt) |
+| `velt_rt_free_after_reads` | `(void* obj, void (*drop)(void** slot))` | WebAssembly only: the last reference to the lock-set object `obj` (count still 1) went in code changing the caller's containers inside a read: `drop` (its drop glue) frees it now, or in read mode once this thread's outermost read ends (§9.1); on a native target std's `freeAfterReads` (read_mode.velt) |
+
+### 9.1 Read mode (`RwLock.read`)
+
+Readers of an `RwLock<T>` run on many threads at once without copies or atomic counts. The
+*lock set* is the counted types a `T` of some `RwLock` can reach (velt_vir `boxing/locks.rs`;
+an `RwLock` whose `T` reaches a function or interface value, a class in a hierarchy, a weak-capable
+or proxiable type, or a promise has no such readers: its `read` takes the lock exclusively).
+Between `velt_rt_rwlock_read` and its unlock the thread is in *read mode*, and the code it runs
+counts and writes lock-set objects by these rules, inline (velt_vir `rc.rs`):
+- bit 62 of a lock-set object's count word, `LOCAL`, marks an object made in read mode: only this
+  reader reaches it. A count compares and decrements without the bit. A transfer that moves one
+  out of the callback (its result) clears it;
+- a reader counts (retains, releases, tests for uniqueness) only `LOCAL` objects; the others (the
+  store) it borrows, so their counts stay what the last writer left. No writer runs meanwhile;
+- a reader writes only `LOCAL` objects: anything else calls `velt_rt_lk_write`, which stops the
+  program (sema rejects the writes it can see);
+- a reader takes no lock exclusively: `velt_rt_rwlock_write` and the checked `Mutex` lock
+  (std's `mutexLockChecked`, `velt_rt_mutex_lock_checked` on WebAssembly, which code not known to run outside read mode calls instead of a plain lock) stop the
+  program in read mode, since the inner callback could not tell the store's uncounted objects
+  from what it changes (sema rejects the ones written in a `read` callback's body);
+- a reader starts no promise or task (`velt_rt_fut_start*`, `velt_rt_spawn*` stop the program in
+  read mode once the program has made an `RwLock`): what it holds would outlive the callback
+  without leaving through its result;
+- what the callback returns leaves by these rules too (velt_vir `async_fn/sync.rs`), before the
+  unlock, whatever the calling code's mode: an object it shares with the store is copied, never
+  moved out;
+- the caller's containers (places rooted in a variable a `read` callback literal captured from code
+  outside read mode, velt_vir `Work::ReadOwn`, also through each `read` callback around a nested
+  one, `leave_levels.rs`; that code is also a function instance counting by the counts outside read
+  mode, `Work::Deferred`, which a reader calls to change the caller's containers, and code whose
+  mode is asked when the thread is outside read mode as the literal is evaluated) hold no store
+  object and are counted by the counts outside read mode. What a store, a `push` or a method or
+  function changing one (velt_vir `LkMode::Deferred`) keeps there gets a reference by those counts
+  when it is a place the caller holds already (also a reader's variable borrowing one; what comes
+  from the store sema copies), so it stays the same object; anything else is a copy of what the
+  reader did not make. A value sema transferred into such a container (velt_vir leave_levels.rs
+  `share_dest`) stays itself when the reader made it, by a transfer std's `xferShareBegin`
+  starts: it becomes the caller's, its parts are transferred in turn (what the reader shares with
+  the value becomes a copy), and the reader's other references borrow it uncounted. A value the
+  reader made that holds what the caller holds is kept by a transfer std's `xferKeepBegin`
+  starts: the caller's objects get one more reference and stay themselves, and what the reader made
+  becomes the caller's. A container of the reader's that such a method or function may change is
+  counted by those counts for the call and handed back after it, or, when its type is outside the
+  lock set and holds lock-set objects (a class's `Item[]`, a `Map`), passed as a copy of what the
+  reader did not make, dropped by those counts after the call. What leaves one (an element removed,
+  the old value a store replaces, such a method's or function's result) loses its reference by those
+  counts, and a lock-set object whose last reference goes is handed to `velt_rt_free_after_reads`
+  with its drop glue: the reader may still point at it uncounted, so it is freed when the thread's
+  outermost read ends (at once outside read mode; the glue releases a reference, so one stored again
+  meanwhile lives on). A result the reader keeps is borrowed uncounted from then on, as the store's
+  objects are, unless the reader made it (`LOCAL`).
+
+Code whose mode is fixed counts without asking: functions only called directly from outside read
+mode (and `with` / `write` callbacks, which never run in read mode) count by the counts outside read
+mode; functions only called directly from a `read` callback literal use read mode's rules.
+Everything else (callbacks given as values, closures that may outlive the call, polls, glue in
+tables) asks `velt_rt_lk_mode` once per call.
+
+### 9.2 How `RwLock` readers go in
+
+The lock is *biased* (Dice and Kogan, "BRAVO: Biased Locking for Reader-Writer Locks", 2019) until
+it is written: a reader names the lock in a slot of its own thread (a cache line no other thread
+writes, std/lang/hooks/rw_reader.velt) and checks that no writer came, so readers on many threads write
+nothing they share. A writer *revokes* the bias: it sets the lock's state and waits for the slots
+naming the lock to clear, then takes the lock's underlying reader-writer lock (rw_lock.velt, parking_lot's
+`RawRwLock`) exclusively. While it waits the state says so (revoking): one writer revokes at a time,
+and another writer, holding the underlying lock or not, writes only once the state says the bias is
+revoked, and waits for the revocation without holding the lock. Each change of the state has one
+owner (biased to revoking: the revoker's compare-exchange; revoking to revoked: that revoker;
+revoked to biased: a reader's compare-exchange), so a revoker held up for any time never takes a
+later revocation for its own. It never waits for the slots while holding the underlying lock: a
+reader in a slot may be nested in a read of another lock whose writer waits for this writer's
+readers. A reader that biased the lock again before the writer took it (its revocation was old
+enough) makes the writer let the underlying lock go and revoke once more. From then on readers take
+the underlying lock shared, so they still run at once and a lock written often costs about what a
+`Mutex` does, until a reader holding it finds the revocation old enough and biases the lock again. A
+writer blocked on the underlying lock holds new outermost readers back, so writers don't starve,
+while a read nested in another goes past it (a recursive shared lock), so readers nesting reads of
+two locks in opposite orders never wait for each other's writers. How long a revocation lasts adapts
+to how long the bias before it lasted (at most 10 ms). The lock words are the underlying lock, then
+(on the next 128-byte line, which only revocations write) the state. On a native target all of this
+is std's (std/lang/hooks/rw_read.velt, rw_write.velt, rw_reader.velt and read_mode.velt, compiled
+into the prebuilt object of mutex_slow.velt); WebAssembly keeps velt_rt_wasm's copy for one thread
+(#4079).
+
+A thread waiting for the underlying lock backs off exponentially between tries (about 0.5 µs
+doubling to 35 µs, yielding each time, blocking after about 0.7 ms): a waiter that tries takes
+the line from the holder, so short callbacks taking turns run several in a row on one core.
+Generated code passes each lock call the reader state an earlier one in the same call of the
+function returned, so the common reads and writes run without a
+thread-local lookup or a call.
+
+## 10. Output with many tasks
+
+`console.log` from tasks uses per-thread stdout buffers, std's on a native target
+(std/lang/hooks/stdout_buffer.velt, #2196; the runtime has none): the executor in Velt publishes a
+thread's buffer into the shared stdout buffer at the end of a poll and at every hand-off
+(`publishOutput`), so output order follows causality (`log a; await x; log b` prints a before b
+even if the task moved threads) and lines from different tasks never interleave mid-line (a full
+thread buffer is published only through its last newline; only a single line longer than 1 MiB
+may be split). Buffered output reaches the OS when buffers fill, when a worker goes idle (so
+servers logging to a pipe show output promptly, `flushIdle`), before stderr writes, on
+`flushOutput`, and at every exit Velt code reaches (`flushForExit`, which lowering calls; `velt
+dev`'s stop of a server is one, std/dev/stop.velt). An exit the runtime takes by itself (a fatal
+error inside the runtime's Rust) flushes through the end of the process: std registers its flush
+with the C library's `exit` (`__cxa_atexit`), and on Windows, which ends the process with
+`ExitProcess`, as the exiting thread's fiber-local callback; the runtime's message comes first
+there. The dev JIT registers it too: its code stays mapped for the rest of the process. On
+WebAssembly velt_rt_wasm's single-threaded writer does this (`velt_rt_flush`).
+
+## 11. Worked example (what lowering emits)
+
+As emitted for WASI (a JS host's `velt_main` hands the root to `velt_rt_host_main`, §2.5). On a
+native target the calls of `velt_rt_sleep`, `velt_rt_spawn` and `velt_rt_block_on` are the
+executor's hooks `sched_sleep`, `sched_spawn` (the same arguments and the result's transfer glue,
+null here) and `sched_block_on` (the same arguments and whether tasks must stay on their worker).
+
+```c
+// async function add1After(a: i64, ms: i64): Promise<i64> { await sleep(ms); return a + 1; }
+typedef struct { int64_t result; uint32_t tag; int64_t a, ms; VeltFut* sleep; } Add1After;
+uint32_t add1After$poll(void* s, void* cx) {
+    Add1After* st = s;
+    switch (st->tag) {
+    case 0: st->sleep = velt_rt_sleep(st->ms); st->tag = 1; /* fallthrough */
+    case 1: if (!st->sleep->poll(st->sleep, cx)) return 0;
+            st->sleep->drop(st->sleep);
+            st->result = st->a + 1; st->tag = 2; return 1;
+    }
+}
+void add1After$drop(void* s) { Add1After* st = s; if (st->tag == 1) st->sleep->drop(st->sleep); }
+
+// const h = spawn(add1After(41, 5)); ... await h
+Add1After init = { 0, 0, 41, 5, 0 };
+st->h = velt_rt_spawn(add1After$poll, add1After$drop, &init, sizeof init, 8, sizeof(int64_t), NULL);
+... if (!st->h->poll(st->h, cx)) return 0;
+    int64_t v = *(int64_t*)((char*)st->h + 16); st->h->drop(st->h);
+
+// async function main() { ... }   →   int32_t velt_main(void) {
+//     Main m = {0}; velt_rt_block_on(main$poll, &m); return 0; }
+```
+
+## 12. Strings & JSON
+
+Implemented in `crates/velt_rt` (`strbuf.rs`, `str_ops/`, `json/`), tested from Rust against
+node-generated tables in `crates/velt_rt/tests/abi/` and from C in
+`crates/velt_rt/tests/link_check.rs`. Strings are `VeltStr`s in canonical WTF-8 (UTF-8 that may
+hold lone surrogates; forms in rt_abi.md "Strings").
+
+**Ownership conventions of this section.** Input strings are borrowed (`const VeltStr*`, caller
+keeps ownership). Every `VeltStr* out` receives a string the caller owns and drops with
+std's `strDrop` — but a result that is a sub-range of a **static/borrowed** input may itself
+be borrowed from it (static form, same lifetime as the input, drop is a no-op), exactly as
+std's `strClone` keeps static strings static. A result equal to a whole heap input shares it
+(count +1); other results are fresh (inline when ≤ 23 bytes).
+
+### 12.1 String builder
+
+```c
+typedef VeltStr VeltStrBuf;   // same layout; any owned VeltStr is a valid builder
+```
+Template literals, `a + b + c` chains and generated `JSON.stringify`/print glue build with one
+builder: O(total length), amortized doubling. A push appends in place to an inline builder with
+room or a heap buffer with count 1; anything else (static text, a full inline string, a shared
+buffer) first moves the text to a fresh buffer, so a push never changes another copy of the
+string. `finish` moves the text out (a heap result of ≤ 23 bytes becomes inline, freeing the
+buffer).
+
+Appending to a variable or field (`s += x`, `s = s + x`, `` s = `${s}${x}` ``, where the old
+value of `s` is dead after the assignment) uses the same in-place path on `s` itself: the text
+after the leading `s` is pushed straight onto `s` when no part of it can throw, else built into
+a builder of its own and appended with std's `strAppend` (rt_abi.md), so a throwing part
+leaves `s` unchanged. When the text may change `s` (it reads `s`, or calls code that could reach
+it), lowering shares the old value before evaluating it and puts it back afterwards, which
+leaves the count at 1 again unless the text kept a copy. Every push ends in one append
+routine (std's `append`, std/lang/string/append.velt, for `s += t` and every builder), which
+keeps the string's UTF-16 unit count, lone-surrogate count and form up to date per append in O(1) (the appended
+text's counts come from its value when it is a string, as in std's `strAppend`).
+Appended text lying in the target's own buffer (the target itself, a share, an uncounted copy or
+a static-form view of it) is copied out before the buffer grows, moves behind a header or has a
+surrogate pair joined at its end.
+
+**Inline appends (#1677).** `JSON.stringify`'s glue appends ASCII literal text (up to 32 bytes)
+without a call when it can: when bits 62 and 63 of `w2` are clear (a heap string, not a slice)
+and the text fits (`(w1 as u32) + n <= w2`), it stores the bytes after the text and adds
+`n * 0x1_0000_0001` to `w1`; otherwise it calls std's `strPushByte` / `strPushText`. It
+does not check the buffer's count: that builder is fresh and no other code reaches it before
+`finish`. So the heap form's `w1`/`w2` layout is part of this contract. std's calls of
+`strPushByte` with a constant ASCII byte (the JSON writer's quotes, signs and points)
+take the same path, with the call when it fails; a byte known only at run time (cold code: the
+start-up CPU check, the inspect hooks' digits) keeps the call. std passes that function only
+builders, whose bytes after the text are theirs (a string `toString()` shared ends at or before
+the builder's text, and every other append checks the count).
+
+**Words appended inline (#1982).** std's intrinsic `strbufPushAsciiWords(buf, w0, w1, w2, len)`
+(numbers as text, std/lang/number) appends up to 24 ASCII bytes held in three words the same
+way, with room for all 24: when the builder is a plain heap string with
+`(w1 as u32) + 24 <= w2`, it copies the 24 bytes after the text and adds `len * 0x1_0000_0001`
+to `w1` (the bytes past the new end are spare capacity). An inline ASCII builder (byte 23 is
+`0x80 | n`, its bytes past `n` are 0) with `n + len <= 23` gets the words shifted `n` bytes on
+and OR'd into its own, and byte 23 becomes `0x80 | (n + len)`. Otherwise it calls std's
+`strPushWords` with the words by value. Like the literal appends, it does not check
+the buffer's count, for the reason given there.
+
+**Invariant:** a count-1 buffer is appended to or adopted (and so possibly reallocated, and for
+an adoption its text moved within it) only while no borrowed static-form view into it is live.
+The only such views are the JSON reader's borrowed keys (§12.3), which point into the
+source text; generated decode glue never appends to the text it is reading, and a template
+literal adopts only a call's result that it owns. Appended text may lie in the target's own
+buffer (a share, an uncounted copy or a static-form view of it): it is copied out before the
+buffer grows. An adopted string's head must not lie in its buffer.
+
+**Lowering's builder is std's (#2196 track K, S4 step 3).** Templates, chains of `+` and the
+glue of printing and `JSON.stringify` call std's `strbufNew`, `strbufAdopt`, `strbufFinish`,
+`strPushText`, `strPushWords` and `strPushByte` (std/lang/hooks/str_core.velt, prebuilt;
+std/lang/string/builder.velt and builder_push.velt), `strAppend` for a string piece and
+`strDrop` for an abandoned builder. Each takes the builder by its address and gives a string
+result through the trailing out-pointer; the words go in as an inline string of their own. A
+boolean is one of the two literals. std's own builder calls use the same functions (a builder is
+a `Mut<string>`, or a `string` parameter passed on to one), and these besides:
+
 | Function | Notes |
 |---|---|
 | `strbufNew(cap): string` | `cap` = initial capacity hint (≤ 23: starts inline, else allocates up front) |
@@ -140,7 +936,7 @@ typedef struct VeltCx {                              // what `cx` points to (2 p
 | `strAppend(b, s)` | `s` may be `b` itself or lie in its buffer |
 | `pushText(b, at, len)` (builder_push.velt) | the bytes at address `at`: the low 32 bits of `len` are the byte count; the high 32 bits equal to it say the text is ASCII (not scanned), anything else has it counted |
 | `pushU8s(b, bytes, len, units)` (builder_push.velt) | the first `len` bytes of a `u8[]` (canonical WTF-8 Velt code built, e.g. std/encoding/json/writer.velt); `units == len`: ASCII, not scanned; all ones: counted; otherwise the unit count of text with no lone surrogate |
-| `inspectStr(b, s)`, `inspectKey(b, s)` (std/lang/hooks/inspect.velt, lowered) | a string as `console.log` shows it inside a container (Node's `util.inspect` quoting and escaping, std/lang/hooks/inspect_quote.velt), and an object key: bare if it matches `[A-Za-z_][A-Za-z0-9_]*` (Node quotes `$`), else quoted like a string |
+| `inspectString(b, s)`, `inspectKey(b, s)` (std/lang/hooks/inspect.velt, lowered) | a string as `console.log` shows it inside a container (Node's `util.inspect` quoting and escaping, std/lang/string/inspect_quote.velt), and an object key: bare if it matches `[A-Za-z_][A-Za-z0-9_]*` (Node quotes `$`), else quoted like a string |
 | `strPushByte(b, c)` | punctuation |
 | `strbufFinish(b): string` | moves the text out; `b` becomes empty (reusable, nothing to free) |
 | `commitBuilder(b, n, ascii)` (builder.velt) | the `n` bytes written after the text, in the builder's spare room (a unique heap buffer), become part of it: UTF-8, ASCII when `ascii` (not counted then) |

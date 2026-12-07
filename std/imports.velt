@@ -298,11 +298,10 @@ export const imports: Imports = {
   "#net-udp": { "std-scheduler": "./net/udp/udp_sched.velt", default: "./net/udp/rt.velt" },
   "#net-dns": { "std-scheduler": "./net/dns/rt_sched.velt", default: "./net/dns/rt.velt" },
   /**
-   * velt/fs's and velt/process's runtime functions: the runtime's (std/fs/rt.velt, std/process/
-   * rt.velt), or, compiled with the executor in Velt (`VELT_SCHEDULER=std`), the same names with
-   * whole-file operations and standard input read on its blocking pool (std/lang/hooks/
-   * sched_blocking.velt). WebAssembly's are the runtime's sync calls run as blocking-pool jobs
-   * (std/fs/rt_wasi.velt, over std/fs/rt.velt's sync forms).
+   * velt/fs's and velt/process's runtime functions: a native build's (std/fs/rt_sched.velt), with
+   * whole-file operations and standard input read on the executor's blocking pool
+   * (std/lang/hooks/sched_blocking.velt), or WebAssembly's (std/fs/rt_wasi.velt), which share
+   * whole files and directories (std/fs/rt_files.velt).
    */
   "#fs-rt": { native: "./fs/rt_sched.velt", default: "./fs/rt_wasi.velt" },
   /**
@@ -391,10 +390,20 @@ export const imports: Imports = {
     default: "./fs/fd/unsupported.velt",
   },
   /**
-   * Whole files (`readFile`, `writeFile`, `appendFile`, `stat`, `lstat`, `exists`) in a native
-   * build: the C library's file descriptors (`#fd-system`), or Win32's on Windows.
+   * The C library's file and directory calls of whole files and directories
+   * (std/fs/whole/posix.velt, std/fs/tree/posix.velt): `#fd-system`'s, or wasi-libc's under WASI.
    */
-  "#fs-whole": { win32: "./fs/whole/win32.velt", default: "./fs/whole/posix.velt" },
+  "#fs-file-calls": { wasi: "./fs/fd/wasi.velt", default: "./fs/fd/file_calls.velt" },
+  /**
+   * Whole files (`readFile`, `writeFile`, `appendFile`, `stat`, `lstat`, `exists`): the C
+   * library's file descriptors (`#fs-file-calls`), Win32's on Windows, and none under a JS host
+   * (each fails with `ENOTSUP`).
+   */
+  "#fs-whole": {
+    win32: "./fs/whole/win32.velt",
+    js: "./fs/whole/none.velt",
+    default: "./fs/whole/posix.velt",
+  },
   /**
    * The path `openRead` and `openWrite` hand the runtime, and their errors: Node's resolved
    * path on Windows (std/fs/whole/win_path.velt), the path as given elsewhere.
@@ -422,10 +431,14 @@ export const imports: Imports = {
     default: "./fs/mapped_posix.velt",
   },
   /**
-   * Directories (`readDir`, `readDirEntries`, `mkdir`, `remove`) in a native build: the C
-   * library's directory functions (`#fd-system`), or Win32's on Windows.
+   * Directories (`readDir`, `readDirEntries`, `mkdir`, `remove`): the C library's directory
+   * functions (`#fs-file-calls`), Win32's on Windows, and none under a JS host (`ENOTSUP`).
    */
-  "#fs-tree": { win32: "./fs/tree/win32.velt", default: "./fs/tree/posix.velt" },
+  "#fs-tree": {
+    win32: "./fs/tree/win32.velt",
+    js: "./fs/tree/none.velt",
+    default: "./fs/tree/posix.velt",
+  },
   /**
    * Renaming, linking and copying (`rename`, `copyFile`, `symlink`, `readlink`, `realpath`): the
    * C library's on macOS and Linux (each with its own data copy), Win32's on Windows,
