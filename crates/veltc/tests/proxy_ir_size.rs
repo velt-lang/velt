@@ -128,10 +128,11 @@ const PRINTS_ANY: &str = "const a: any = { a: 1 };\nconsole.log(a.a);\n";
 /// panic, as for `READ` (std/lang/hooks/panic's `panicKeyText` 391 lines, `panicExit` 152, on
 /// Windows): 55,882 on Windows then, 59,450 with the quoting (57,404 on Linux). About 460 more
 /// since std copies and drops a heap string (#2196): str_core's `strClone` and `strDrop`, as for
-/// `READ`. About 2,900 more since a string's `a + b` is std's (#2196): `strConcat`, `joinedText`
-/// and `loneOf`, as for `READ`, called by messages inlined into its main function and an index
-/// out of bounds. About 10,200 more since lowering's string builder is std's (#2196): the
-/// builder hooks and `strAppend`, as for `READ`: 72,987 on Windows with all of the above.
+/// `READ`: 59,733 on Windows. About 2,900 more since a string's `a + b` is std's (#2196):
+/// `strConcat`, `joinedText` and `loneOf`, as for `READ`, called by messages inlined into its
+/// main function and an index out of bounds: 62,628 on Windows. About 10,200 more since
+/// lowering's string builder is std's (#2196): the builder hooks and `strAppend`, as for `READ`:
+/// 72,987 on Windows with all of the above.
 const PRINTS_ANY_BUDGET: usize = 73_500;
 
 #[test]

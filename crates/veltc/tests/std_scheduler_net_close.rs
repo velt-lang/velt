@@ -152,27 +152,42 @@ fn a_closed_sockets_poll_completion_never_reaches_its_next_source() {
         // The generation at a fixed offset: the copy's layout must be the one the patch knows.
         assert!(read("lang/hooks/sched_io.velt").contains("export const S_GEN: usize = 108;\n"));
         let poll = read("lang/hooks/reactor_afd_poll.velt");
+        // A request's `source` is its source's tag in the reactor (sched_io.velt `tagOf`: slot + 1
+        // in the low 32 bits), not the source's address: the source is the one in that slot.
+        let source_of = |tag: &str| format!("sourceAt(({tag} & 0xffffffff) - 1)");
         let patches = [
             (
-                "const P_PENDING: usize = 84;\nconst P_SIZE: usize = 96;\n",
-                "const P_PENDING: usize = 84;\nconst P_SIZE: usize = 96;\nconst P_GEN: usize = 88;\n",
+                "import * as m from \"./sched_mem\";\n".to_string(),
+                "import * as m from \"./sched_mem\";\nimport { sourceAt } from \"./sched_io_table\";\n"
+                    .to_string(),
             ),
             (
-                "  m.st(p + P_SOURCE, source);\n",
-                "  m.st(p + P_SOURCE, source);\n  m.st32(p + P_GEN, m.ld32(source + 108));\n",
+                "const P_PENDING: usize = 84;\nconst P_SIZE: usize = 96;\n".to_string(),
+                "const P_PENDING: usize = 84;\nconst P_SIZE: usize = 96;\nconst P_GEN: usize = 88;\n"
+                    .to_string(),
             ),
             (
-                "    m.lastingRelease(p);\n    return false;\n  }\n  const status",
-                "    m.lastingRelease(p);\n    return false;\n  }\n  if (m.ld32(m.ld(p + P_SOURCE) + 108) !== m.ld32(p + P_GEN)) {\n    panic(\"stale event\");\n  }\n  const status",
+                "  m.st(p + P_SOURCE, source);\n".to_string(),
+                format!(
+                    "  m.st(p + P_SOURCE, source);\n  m.st32(p + P_GEN, m.ld32({} + 108));\n",
+                    source_of("source")
+                ),
+            ),
+            (
+                "    m.lastingRelease(p);\n    return false;\n  }\n  const status".to_string(),
+                format!(
+                    "    m.lastingRelease(p);\n    return false;\n  }}\n  if (m.ld32({} + 108) !== m.ld32(p + P_GEN)) {{\n    panic(\"stale event\");\n  }}\n  const status",
+                    source_of("m.ld(p + P_SOURCE)")
+                ),
             ),
         ];
         let mut patched = poll.clone();
         for (from, to) in patches {
             assert!(
-                patched.contains(from),
+                patched.contains(&from),
                 "reactor_afd_poll.velt has no {from:?}"
             );
-            patched = patched.replace(from, to);
+            patched = patched.replace(&from, &to);
         }
         std::fs::write(std_copy.join("lang/hooks/reactor_afd_poll.velt"), patched).unwrap();
         if !deregisters {
