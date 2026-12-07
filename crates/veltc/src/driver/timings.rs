@@ -43,6 +43,9 @@ impl Session {
                 }
                 _ => s.push_str(&memory::line_end(reading, cpu)),
             }
+            if let (Some(clang), "codegen") = (&self.clang, name) {
+                s.push_str(&format!("velt:   compiled by {clang}\n"));
+            }
             let steps = self.details.iter().filter(|(stage, ..)| *stage == name);
             for (_, step, d) in steps.filter(|_| self.show_details) {
                 s.push_str(&format!(

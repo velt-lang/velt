@@ -179,3 +179,20 @@ fn timings_show_each_stage_its_cpu_time() {
     ];
     assert_eq!(ends, want, "{text}");
 }
+
+/// `--timings` names the clang that compiled the LLVM backend's units, under the codegen line, and
+/// says nothing of one when no clang ran.
+#[test]
+fn timings_name_the_clang_that_compiled() {
+    let mut sess = Session::new();
+    sess.timings.push(("codegen", Duration::ZERO));
+    assert!(!sess.render_timings().contains("compiled by"));
+    sess.clang = Some("zig 0.17.1 clang version 22.1.8".into());
+    let text = sess.render_timings();
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(lines[0].starts_with("velt: codegen"), "{text}");
+    assert_eq!(
+        lines[1], "velt:   compiled by zig 0.17.1 clang version 22.1.8",
+        "{text}"
+    );
+}
