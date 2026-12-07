@@ -487,6 +487,8 @@ fn the_workflows_pass_the_scope_and_the_extras() {
             "queue-goldens.yml: `{want}`"
         );
     }
+    // The subset's release builds all go through LLVM (golden.rs `release_backend`).
+    assert!(goldens.contains("|| inputs.scope == 'subset')\n            && 'all' || '4' }}"));
     let mut plan = Plan::everything("test");
     plan.os_layers = None;
     plan.os_extra = ["veltc:units".to_string()].into();

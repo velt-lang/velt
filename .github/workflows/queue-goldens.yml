@@ -222,10 +222,13 @@ jobs:
           # on a slow runner reached 120 s (std/abort_signal_timeout_dropped on macOS,
           # 2026-11-16). A hang still fails well within the job's limit.
           VELT_GOLDEN_TIMEOUT: ${{ startsWith(inputs.os, 'macos') && '300' || '180' }}
-          # Release builds go through LLVM for every golden on Linux and in the scheduled run,
-          # and for one golden in 4 elsewhere, Cranelift for the others (golden.rs
-          # `release_backend`: LLVM was four fifths of the goldens' time).
-          VELT_GOLDEN_LLVM: ${{ (runner.os == 'Linux' || github.event_name == 'schedule') && 'all' || '4' }}
+          # Release builds go through LLVM for every golden on Linux, in the scheduled run and in
+          # the OS-sensitive subset (a sixth of the goldens, `scope: subset`), and for one golden
+          # in 4 elsewhere, Cranelift for the others (golden.rs `release_backend`: LLVM was four
+          # fifths of the goldens' time).
+          VELT_GOLDEN_LLVM: >-
+            ${{ (runner.os == 'Linux' || github.event_name == 'schedule' || inputs.scope == 'subset')
+            && 'all' || '4' }}
         run: cargo xtask check --full --part golden --archive golden.tar
       # For the push to main that follows (ci.yml's `clang-objects`): a failure here must not fail
       # the entry. A dispatched run too: a merge train's, whose tree the push may carry.
