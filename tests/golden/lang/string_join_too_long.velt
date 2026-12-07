@@ -1,0 +1,14 @@
+// A join longer than a string can be (2 GiB) stops the program with `string too long` before
+// anything is allocated for it (#2196): 4,097 empty parts and a 1 MiB separator, 4 GiB in all.
+// Node throws `RangeError: Invalid string length` there; Velt's string limit is a fatal error,
+// as for any other string that would pass it. On wasm32 a buffer up to the limit would not fit.
+// The stop is in std's `joinAt`, a prebuilt hook, which reports where it is, not the call site.
+function main() {
+  const sep = "-".repeat(1 << 20);
+  const parts: string[] = [];
+  for (let i = 0; i < 4097; i++) {
+    parts.push("");
+  }
+  console.log("joining", parts.length, sep.length);
+  console.log(parts.join(sep).length);
+}
