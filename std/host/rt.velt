@@ -10,9 +10,11 @@
 // settings through such functions (velt_sema `lazy_std`): the only ones the glue calls them for.
 
 import { export as cExport } from "velt/ffi";
-import { readBytes } from "velt/ffi/read";
+import type { Ptr } from "velt/ffi/ptr";
 import {
   addressLoad,
+  arraySetLen,
+  arrayWithCapacity,
   ptrFromAddress,
   rawAlloc,
   rawFree,
@@ -25,6 +27,8 @@ import {
 
 /** An owned copy of `s` (a view of the bytes it borrows): inline when short. */
 declare function velt_rt_str_own(s: string): string;
+
+declare c("c") function memcpy$host(dst: u8[], src: Ptr<u8>, n: usize): Ptr<u8>;
 
 declare host("velt:refs") function release(slot: u32): void;
 declare host("velt:refs") function clone(slot: u32): u32;
@@ -123,8 +127,17 @@ function hostStrNew(out: usize, p: usize, len: usize): void {
  */
 @cExport("velt_host_bytes_new")
 function hostBytesNew(out: usize, p: usize, len: usize): void {
-  // SAFETY: the glue wrote `len` bytes into the buffer `hostAlloc(len)` gave it.
-  const bytes = unsafe { readBytes(ptrFromAddress<u8>(p), len) };
+  // The array is made here and not by `readBytes`: `len` fit a block already (`hostAlloc`), and
+  // `Buffer.alloc`'s check of it would bring the out-of-memory report into every such program.
+  const bytes: u8[] = arrayWithCapacity<u8>(len);
+  arraySetLen(bytes, len);
+  if (len > 0) {
+    // SAFETY: the glue wrote `len` bytes into the buffer `hostAlloc(len)` gave it, and `bytes`
+    // holds `len` of its own.
+    unsafe {
+      memcpy$host(bytes, ptrFromAddress<u8>(p), len);
+    }
+  }
   // SAFETY: `p` is that buffer, taken once.
   unsafe {
     rawFree(p, blockSize(len));
