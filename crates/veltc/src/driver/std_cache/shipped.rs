@@ -174,11 +174,7 @@ pub(super) fn find(
     let mut files = Vec::with_capacity(manifest.files.len());
     for (hash, rel) in &manifest.files {
         let path = below(std_root, rel)?;
-        let src = std::fs::read_to_string(&path).ok()?;
-        if &vpm::probe::content_hash(src.as_bytes()) != hash {
-            return None;
-        }
-        files.push(super::prebuilt::file_entry(&path, &src));
+        files.push(std_file_entry(&path, hash)?);
     }
     Some(Shipped {
         object,
@@ -288,6 +284,29 @@ pub(crate) fn compiler_line(debug_runtime: bool) -> String {
         true => format!("{version} (debug-runtime)"),
         false => version,
     }
+}
+
+/// The build-stamp `file` entry of the std file at `path` when its content hashes to `hash`
+/// now, else `None`. A file's hash is remembered for the process by its path, size and time:
+/// the shipped manifests a build checks (one per prebuilt module, and the generator host's)
+/// list the same few hundred files thousands of times.
+pub(crate) fn std_file_entry(path: &Path, hash: &str) -> Option<String> {
+    type Seen = std::collections::HashMap<std::path::PathBuf, (u64, u128, String)>;
+    static SEEN: std::sync::LazyLock<std::sync::Mutex<Seen>> =
+        std::sync::LazyLock::new(Default::default);
+    let (size, time) = vpm::probe::stat(path)?;
+    let known = (SEEN.lock().ok()?.get(path))
+        .filter(|(s, t, _)| (*s, *t) == (size, time))
+        .map(|(_, _, h)| h.clone());
+    let now = match known {
+        Some(h) => h,
+        None => {
+            let h = vpm::probe::content_hash(&std::fs::read(path).ok()?);
+            (SEEN.lock().ok()?).insert(path.to_path_buf(), (size, time, h.clone()));
+            h
+        }
+    };
+    (now == hash).then(|| format!("file {hash} {size} {time}\t{}", path.display()))
 }
 
 #[cfg(test)]

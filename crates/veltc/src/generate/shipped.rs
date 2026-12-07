@@ -129,11 +129,9 @@ fn find_in(dir: &Path, std_root: &Path, compiler: &str) -> Option<(PathBuf, Vec<
     let mut files = Vec::with_capacity(manifest.files.len());
     for (hash, rel) in &manifest.files {
         let path = below(std_root, rel)?;
-        let src = std::fs::read_to_string(&path).ok()?;
-        if &vpm::probe::content_hash(src.as_bytes()) != hash {
-            return None;
-        }
-        files.push(crate::driver::std_cache::prebuilt::file_entry(&path, &src));
+        files.push(crate::driver::std_cache::shipped::std_file_entry(
+            &path, hash,
+        )?);
     }
     Some((exe, files))
 }

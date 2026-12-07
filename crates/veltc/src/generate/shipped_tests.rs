@@ -68,6 +68,21 @@ fn an_edited_std_file_another_compiler_or_changed_host_bytes_find_nothing() {
     assert!(find_in(&dir, &std_root, &compiler).is_none());
 }
 
+/// A file's hash is remembered for the process (`std_file_entry`), but by its size and time
+/// too: an edit that keeps the size is seen.
+#[test]
+fn an_edit_of_the_same_size_is_seen_after_a_find() {
+    let (_tmp, std_root, dir) = shipped();
+    let compiler = compiler_line(false);
+    assert!(find_in(&dir, &std_root, &compiler).is_some());
+    let path = std_root.join("json").join("generate.velt");
+    std::fs::write(&path, "export function z() {}\n").unwrap();
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+    let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    file.set_modified(later).unwrap();
+    assert!(find_in(&dir, &std_root, &compiler).is_none());
+}
+
 #[test]
 fn only_an_installed_velt_finds_shipped_hosts() {
     let tmp = tempfile::tempdir().unwrap();
