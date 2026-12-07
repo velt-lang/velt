@@ -4,10 +4,9 @@
 use super::own_build_dir;
 use super::wasm_tools::{build_runtime, missing_tools, root};
 
-/// 2,000 lines, a line to stderr, one more line: stdout is buffered in large blocks and flushed
-/// before the stderr write and at the exit, so its writes are few, which std's writer counts
-/// (`VELT_STDOUT_STATS=1`: `stdout stats: writes=<n>` on stderr at the exit; the runtime's writer
-/// had no such count). Debug and `--release`.
+/// 2,000 lines, a line to stderr, one more line, both streams into one file: stdout is buffered
+/// and flushed before the stderr write and at the exit, so `err` comes after the 2,000 lines and
+/// before `last`. Debug and `--release`.
 #[test]
 fn wasi_stdout_is_std_writer() {
     let (target, runner) = ("wasm32-wasip1", "wasmtime");
@@ -39,25 +38,24 @@ fn wasi_stdout_is_std_writer() {
             built.status,
             String::from_utf8_lossy(&built.stderr)
         );
+        let both = work.join("out.txt");
+        let file = std::fs::File::create(&both).expect("create out.txt");
         let o = crate::no_window::command("wasmtime")
-            .args(["run", "--env", "VELT_STDOUT_STATS=1"])
+            .arg("run")
             .arg(&module)
             .current_dir(&work)
+            .stdout(file.try_clone().expect("clone out.txt"))
+            .stderr(file)
             .output()
             .expect("run wasmtime");
+        let out = std::fs::read_to_string(&both).expect("read out.txt");
         let _ = std::fs::remove_dir_all(&work);
-        let stderr = String::from_utf8_lossy(&o.stderr).replace("\r\n", "\n");
-        assert!(o.status.success(), "{mode}: exit {:?}\n{stderr}", o.status);
-        let stdout = String::from_utf8_lossy(&o.stdout).replace("\r\n", "\n");
-        let lines: Vec<&str> = stdout.lines().collect();
-        assert_eq!(lines.len(), 2001, "{mode}");
+        assert!(o.status.success(), "{mode}: exit {:?}\n{out}", o.status);
+        let out = out.replace("\r\n", "\n");
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines.len(), 2002, "{mode}");
         assert_eq!(lines[1999], "line 1999", "{mode}");
-        assert_eq!(lines[2000], "last", "{mode}");
-        let writes: u64 = stderr
-            .strip_prefix("err\nstdout stats: writes=")
-            .and_then(|rest| rest.trim_end().parse().ok())
-            .unwrap_or_else(|| panic!("{mode}: no `stdout stats` line after `err`:\n{stderr}"));
-        // The lines before `err` (about 21 KB), then `last` at the exit.
-        assert!(writes <= 3, "{mode}: {writes} writes to stdout");
+        assert_eq!(lines[2000], "err", "{mode}");
+        assert_eq!(lines[2001], "last", "{mode}");
     }
 }

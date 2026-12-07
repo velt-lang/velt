@@ -20,9 +20,10 @@ import * as shared from "./stdout_shared";
 import { export as cExport } from "velt/ffi";
 import { Ptr } from "velt/ffi/ptr";
 import { endIsExit, osWrite, registerAtExit, registerThreadEnd } from "#stdout-os";
-import { envAddress } from "velt/lang/cpu/check";
+import { reportIfAsked } from "#stdout-stats";
 import {
   addressLoad,
+  atomicAddress,
   exportedAddress,
   inline,
   noInline,
@@ -60,8 +61,11 @@ function writeBytes(stream: u32, p: usize, n: usize): void {
   }
 }
 
-/** The UTF-8 bytes of U+FFFD, the low three of a word. */
-const REPLACEMENT: u64 = 0xbdbfef;
+/**
+ * The UTF-8 bytes of U+FFFD, the low three of a word in the program's data (little-endian), read
+ * in place: a string of them would bring a string's drop into every program that prints.
+ */
+const REPLACEMENT = new Atomic<u64>(0xbdbfef);
 
 /**
  * Writes the `n` bytes of text at `p` with U+FFFD for each lone surrogate, without a copy of the
@@ -70,7 +74,7 @@ const REPLACEMENT: u64 = 0xbdbfef;
  */
 @noInline
 function writeReplacing(stream: u32, p: usize, n: usize): void {
-  const fffd = strAsciiWords(REPLACEMENT, 0, 0, 3);
+  const fffd = atomicAddress(REPLACEMENT);
   let from: usize = 0;
   let i: usize = 0;
   while (i + 2 < n) {
@@ -80,7 +84,7 @@ function writeReplacing(stream: u32, p: usize, n: usize): void {
     const next = unsafe { addressLoad<u8>(p + i + 1) };
     if (lead === 0xed && next >= 0xa0) {
       writeSpan(stream, p + from, i - from);
-      writeSpan(stream, strDataAddress(fffd), 3);
+      writeSpan(stream, fffd, 3);
       i += 3;
       from = i;
     } else {
@@ -228,55 +232,5 @@ function flushAtExit(argPtr: Ptr<u8> | null): void {
 @noInline
 export function flushForExit(): void {
   buf.flushForExit();
-  if (statsAsked()) {
-    reportStats();
-  }
-}
-
-/**
- * `stdout stats: writes=<n>` on stderr, a byte at a time from the count's first digit: only a test
- * asks for it, so it stays small in every program that prints (no string built by concatenation).
- */
-@noInline
-function reportStats(): void {
-  const head = "stdout stats: writes=";
-  osWrite(2, strDataAddress(head), strByteLen(head));
-  const n = shared.WRITES.load("relaxed");
-  // Divisions by the constant 10 only: a division by a variable carries a check that would
-  // bring the panic's end (`panicExit`) into every program, which this report is part of.
-  let digits: u64 = 1;
-  let rest = n;
-  while (rest >= 10) {
-    rest = rest / 10;
-    digits += 1;
-  }
-  while (digits > 0) {
-    digits -= 1;
-    let d = n;
-    let i: u64 = 0;
-    while (i < digits) {
-      d = d / 10;
-      i += 1;
-    }
-    errByte(d % 10 + 48);
-  }
-  errByte(10);
-}
-
-/** Writes the ASCII byte `c` to stderr, straight to the OS. */
-@noInline
-function errByte(c: u64): void {
-  const one = strAsciiWords(c, 0, 0, 1);
-  osWrite(2, strDataAddress(one), 1);
-}
-
-/**
- * Whether `VELT_STDOUT_STATS` is `1`, read in place: a copy of the value would be a block the
- * debug runtime counts, in every program's report (the goldens' `heap blocks at most` checks).
- */
-function statsAsked(): bool {
-  const v = envAddress("VELT_STDOUT_STATS\0");
-  // SAFETY: a NUL-terminated C string of the environment's when not 0; its second byte is read
-  // only after a first that is no NUL.
-  return v !== 0 && unsafe { addressLoad<u8>(v) } === 49 && unsafe { addressLoad<u8>(v + 1) } === 0;
+  reportIfAsked();
 }

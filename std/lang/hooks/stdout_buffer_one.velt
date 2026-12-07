@@ -10,11 +10,11 @@ import { stdoutIsTerminal } from "#stdout-os";
 import { HEADER, lenOf, newBlock, setLen } from "./stdout_block";
 import { CAP, osOut } from "./stdout_shared";
 import {
+  addressLoad,
   addressStore,
+  atomicAddress,
   inline,
   noInline,
-  strAsciiWords,
-  strDataAddress,
 } from "velt/lang/intrinsics";
 
 declare c("c") function memcpy$out1(
@@ -22,15 +22,15 @@ declare c("c") function memcpy$out1(
   src: Ptr<u8> | null,
   n: usize,
 ): Ptr<u8> | null;
-declare c("c") function memchr$out1(p: Ptr<u8> | null, c: i32, n: usize): Ptr<u8> | null;
-
-const NEWLINE: i32 = 10;
 
 /** The buffer (a block of stdout_block.velt with room for `CAP` bytes), 0 before its first use. */
 const BUF = new Atomic<u64>(0);
 
 /** 0: not asked yet; 1: block buffering (a pipe or a file); 2: line buffering (a terminal). */
 const MODE = new Atomic<u32>(0);
+
+/** `appendByteSlow`'s byte, read in place: a string of it would bring a string's drop. */
+const ONE = new Atomic<u64>(0);
 
 /** Whether stdout is a terminal: asked once. */
 function lineBuffered(): bool {
@@ -105,10 +105,22 @@ function appendSlow(p: usize, n: usize): void {
     memcpy$out1(Ptr.orNull<u8>(b + HEADER + start), Ptr.orNull<u8>(p), n);
   }
   setLen(b, start + n);
-  // SAFETY: `p` holds `n` bytes.
-  if (lineBuffered() && unsafe { memchr$out1(Ptr.orNull<u8>(p), NEWLINE, n) } !== null) {
+  if (lineBuffered() && hasNewline(p, n)) {
     flush();
   }
+}
+
+/** Whether the `n` bytes at `p` hold a newline (a terminal's line ends; C's `memchr` is bigger). */
+function hasNewline(p: usize, n: usize): bool {
+  let i: usize = 0;
+  while (i < n) {
+    // SAFETY: `i < n`: within the caller's bytes.
+    if (unsafe { addressLoad<u8>(p + i) } === 10) {
+      return true;
+    }
+    i += 1;
+  }
+  return false;
 }
 
 /**
@@ -135,9 +147,9 @@ export function appendByte(c: u8): void {
 /** `appendByte` through `append`'s rules. */
 @noInline
 function appendByteSlow(c: u8): void {
-  // The byte in a string's inline form, whose one byte alone `append` reads.
-  const one = strAsciiWords(c as u64, 0, 0, 1);
-  appendSlow(strDataAddress(one), 1);
+  // One thread: nothing else writes the word before `appendSlow` copies or writes its first byte.
+  ONE.store(c as u64, "relaxed");
+  appendSlow(atomicAddress(ONE), 1);
 }
 
 /** Writes what the buffer holds to the OS. */
