@@ -34,11 +34,13 @@
 //! - **Ternary** → `ExprKind::If`. Statement `if` without braces is a one-statement block.
 
 mod added_bodies;
+mod any_take;
 mod arrow_scans;
 mod assign_ends;
 mod assign_narrow;
 pub(crate) mod assigned;
 mod checked_copies;
+pub(crate) mod closure_arrays;
 mod closure_assigned;
 pub(crate) mod closure_group;
 mod comma;
@@ -106,11 +108,12 @@ pub(crate) mod recheck;
 pub(crate) mod recursion;
 pub(crate) mod returns;
 mod stmt;
+mod stmt_shapes;
 mod stored_all;
 mod this_patterns;
 pub(crate) use readonly_arrays::is_readonly_array;
 pub(crate) use readonly_arrays::{is_readonly_type, NUMBER_RECORD};
-pub(crate) use stmt::closure_def;
+pub(crate) use stmt_shapes::closure_def;
 pub(crate) mod switch;
 mod unsafe_code;
 pub(crate) use unsafe_code::unsafe_fn;

@@ -1,0 +1,160 @@
+// velt/lang/hooks (tests): the start of a fresh promise (sched_node_start.velt `fresh`, #4535) on
+// a node and a task built by hand, with no other thread: one that settles in its first run with no
+// waker out never binds to its task (no task reference, no count, no `LOCALS` flag); one that
+// waits, one that settles with a waker of it still out, and one that rejects bind after the run,
+// as `start` binds before it. And when its owner's claim and drop take the short path (`alone`,
+// `claimedAlone`).
+import { describe, expect, it } from "velt/test";
+import { fnAddress } from "velt/lang/intrinsics";
+import * as m from "velt/lang/hooks/sched_mem";
+import * as nd from "velt/lang/hooks/sched_node";
+import * as aw from "velt/lang/hooks/sched_node_await";
+import * as st from "velt/lang/hooks/sched_node_start";
+import * as t from "velt/lang/hooks/sched_task";
+import * as x from "velt/lang/hooks/sched_node_ext";
+
+/** The bytes of each hand-built block: past every field these functions read. */
+const BLOCK: usize = 512;
+
+/** A poll that settles at once. */
+function ready(state: usize, cx: usize): u32 {
+  return 1;
+}
+
+/** A poll that settles at once with an error (the tag byte of its `Result`). */
+function rejects(state: usize, cx: usize): u32 {
+  m.st32(state, 1);
+  return 1;
+}
+
+/** A poll that settles at once, a waker of the node it polls left out (a leaf's clone). */
+function leavesWaker(state: usize, cx: usize): u32 {
+  m.inc(m.ld(cx + 8) + nd.N_REFS);
+  return 1;
+}
+
+/** A poll that waits. */
+function waits(state: usize, cx: usize): u32 {
+  return 0;
+}
+
+/** A fresh lazy node (its owner's reference only) whose state's poll is `poll`. */
+function lazy(poll: usize): usize {
+  const n = m.zeroed(BLOCK);
+  m.st(n + nd.N_REFS, 1);
+  m.st(n + nd.N_POLL, poll);
+  // A node's cx is its task's await word and the node itself (sched_node.velt `boxed`).
+  m.st(n + nd.N_CX + 8, n);
+  return n;
+}
+
+/** A task being polled with `refs` references: a root, so no lost-node check runs on a start. */
+function task(refs: usize): usize {
+  const k = m.zeroed(BLOCK);
+  m.st(k + t.T_REFS, refs);
+  t.flags(k, t.ROOT, 0);
+  return k;
+}
+
+function free(n: usize, k: usize): void {
+  m.release(n, BLOCK);
+  m.release(k, BLOCK);
+}
+
+describe("a fresh promise's start", () => {
+  it("never binds one that settles in its first run", () => {
+    const k = task(5);
+    const n = lazy(fnAddress(ready));
+    st.fresh(k, n, 0, false);
+    expect(m.ld32(n + nd.N_FLAGS)).toBe(nd.STARTED | nd.FINISHED);
+    expect(m.ld(n + nd.N_TASK)).toBe(0);
+    expect(m.ld(n + nd.N_REFS)).toBe(1);
+    expect(m.ld(k + t.T_REFS)).toBe(5);
+    expect(m.ld(k + t.T_LOCALS)).toBe(0);
+    expect(t.has(k, t.LOCALS)).toBe(false);
+    expect(m.ld32(k + t.T_WORD)).toBe(0);
+    free(n, k);
+  });
+
+  it("never binds one that could reject but fulfilled", () => {
+    const k = task(5);
+    const n = lazy(fnAddress(ready));
+    st.fresh(k, n, 0, true);
+    expect(m.ld32(n + nd.N_FLAGS)).toBe(nd.STARTED | nd.FINISHED | nd.REJECTING);
+    expect(m.ld(k + t.T_REFS)).toBe(5);
+    free(n, k);
+  });
+
+  it("binds one that waits, after its run", () => {
+    const k = task(5);
+    const n = lazy(fnAddress(waits));
+    st.fresh(k, n, 0, false);
+    expect(m.ld32(n + nd.N_FLAGS)).toBe(nd.STARTED);
+    expect(m.ld(n + nd.N_TASK)).toBe(k);
+    // Its owner's and its task's.
+    expect(m.ld(n + nd.N_REFS)).toBe(2);
+    expect(m.ld(k + t.T_REFS)).toBe(6);
+    expect(m.ld(k + t.T_LOCALS)).toBe(1);
+    expect(t.has(k, t.LOCALS)).toBe(true);
+    free(n, k);
+  });
+
+  it("binds one that settles with a waker of it out, and keeps its task for that waker", () => {
+    const k = task(5);
+    const n = lazy(fnAddress(leavesWaker));
+    st.fresh(k, n, 0, false);
+    expect((m.ld32(n + nd.N_FLAGS) & nd.FINISHED) !== 0).toBe(true);
+    expect(m.ld(n + nd.N_TASK)).toBe(k);
+    // Its owner's and the waker's: the run's went.
+    expect(m.ld(n + nd.N_REFS)).toBe(2);
+    expect(m.ld(k + t.T_REFS)).toBe(6);
+    expect(m.ld(k + t.T_LOCALS)).toBe(0);
+    free(n, k);
+  });
+
+  it("binds one that rejects, and keeps its task for the report", () => {
+    const k = task(5);
+    const n = lazy(fnAddress(rejects));
+    st.fresh(k, n, 0, true);
+    expect((m.ld32(n + nd.N_FLAGS) & nd.FINISHED) !== 0).toBe(true);
+    expect(m.ld(n + nd.N_TASK)).toBe(k);
+    expect(m.ld(k + t.T_REFS)).toBe(6);
+    expect(m.ld(k + t.T_LOCALS)).toBe(0);
+    free(n, k);
+  });
+});
+
+describe("a settled promise its owner holds alone", () => {
+  it("is claimed and dropped on the short path", () => {
+    const k = task(5);
+    const n = lazy(fnAddress(ready));
+    st.fresh(k, n, 0, false);
+    expect(st.alone(n, m.ld32(n + nd.N_FLAGS))).toBe(true);
+    expect(st.claimedAlone(n)).toBe(false);
+    nd.setFlags(n, nd.DELIVERED);
+    expect(st.claimedAlone(n)).toBe(true);
+    free(n, k);
+  });
+
+  it("is not alone with a waker out, a side block, a task kept, or an awaiter", () => {
+    const k = task(5);
+    const n = lazy(fnAddress(ready));
+    st.fresh(k, n, 0, false);
+    nd.setFlags(n, nd.DELIVERED);
+    m.inc(n + nd.N_REFS);
+    expect(st.alone(n, m.ld32(n + nd.N_FLAGS))).toBe(false);
+    expect(st.claimedAlone(n)).toBe(false);
+    m.dec(n + nd.N_REFS);
+    nd.setFlags(n, x.EXT);
+    expect(st.claimedAlone(n)).toBe(false);
+    m.and32(n + nd.N_FLAGS, ~x.EXT);
+    m.st(n + nd.N_TASK, k);
+    expect(st.claimedAlone(n)).toBe(false);
+    m.st(n + nd.N_TASK, 0);
+    m.st(n + aw.N_AWAITER, k);
+    expect(st.claimedAlone(n)).toBe(false);
+    m.st(n + aw.N_AWAITER, 0);
+    expect(st.claimedAlone(n)).toBe(true);
+    free(n, k);
+  });
+});

@@ -142,8 +142,8 @@ function startOn(e: usize): void {
 
 /**
  * The worker count: `VELT_THREADS` when it is a positive integer up to `MAX_WORKERS`, else
- * (unset, not a number, 0 or more than that) the online cores; 1 where no thread can start
- * (`#sched-thread`).
+ * (unset, not a number, 0 or more than that) the cores this process may use (`th.cores`: its
+ * affinity mask and CPU quota, #4562); 1 where no thread can start (`#sched-thread`).
  */
 function workerCount(): usize {
   if (!th.SUPPORTED) {

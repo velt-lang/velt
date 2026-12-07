@@ -1,0 +1,54 @@
+// A generator held as `any` (issue #4466): a spread of a method's generator of objects, and
+// `return()` and `throw()` called through `any`: `return()` runs its `finally`, `throw()` is
+// caught by the body's `try`, and one thrown back (the body has not started) reaches the
+// caller's `catch`. Node twin: any_generator_return_throw.mjs.
+class Oops extends Error {}
+
+class P {
+  constructor(public x: number) {}
+}
+
+class Bag {
+  *items(): Generator<P> {
+    yield new P(1);
+    yield new P(2);
+  }
+}
+
+function* guarded(): Generator<number> {
+  try {
+    yield 1;
+    yield 2;
+  } finally {
+    console.log("cleanup");
+  }
+}
+
+function* catches(): Generator<string> {
+  try {
+    yield "first";
+  } catch (e) {
+    yield "handled " + (e as Error).message;
+  }
+}
+
+function main(): void {
+  const ps: any = new Bag().items();
+  const got: any[] = [...ps];
+  console.log(got.length, got[0].x, got[1].x);
+  const g: any = guarded();
+  console.log(g.next().value);
+  console.log(g.return().done);
+  console.log([...g]);
+  const c: any = catches();
+  console.log(c.next().value);
+  console.log(c.throw(new Oops("x")).value);
+  const c2: any = catches();
+  try {
+    c2.throw(new Oops("early"));
+  } catch (e) {
+    console.log("caught throw " + (e instanceof Oops) + " " + (e as Error).message);
+  }
+}
+
+main();

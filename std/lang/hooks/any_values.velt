@@ -1,6 +1,8 @@
 // velt/lang/hooks (internal): a spread through `any` (`velt_sema` `for_any.rs`
 // `any_iterator_values`), out of the program's code; a program with no spread through `any` does
-// not load this module.
+// not load this module. Its calls through `any` (a helper's `toArray()`) are the program's: what
+// a helper's callback throws reaches the spread's `catch`
+// (`velt_common::std_modules::ANY_CALL_MODULES`). A generator's values: any_generators.velt.
 
 /**
  * What a spread of `x` takes: the values a `Map`'s or a `Set`'s iterator or a helper (`helper`,
