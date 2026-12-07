@@ -62,6 +62,7 @@ mod coerce_vars;
 mod comparable_cast;
 mod concat_sub_value_of;
 mod console_format;
+mod console_format_value;
 mod constraints;
 mod construct;
 mod conversions;
