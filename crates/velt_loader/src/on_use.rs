@@ -21,7 +21,7 @@ use std::path::PathBuf;
 use velt_sema::SourceModule;
 use velt_syntax::ast;
 
-use crate::globals::{in_code, Words};
+use crate::globals::{in_code, mentions};
 use crate::std_ast::{StdParser, NO_FILE};
 
 /// An on-use module not loaded yet: its file and the words that load it.
@@ -142,6 +142,10 @@ pub(crate) struct Due {
 
 /// The on-use modules of `pending` that a module of `modules[from..]` names (in `pending`'s
 /// order), taken out of `pending`.
+///
+/// Each source is read once, identifier by identifier, each looked up among the pending words:
+/// the scan covers every loaded module, std's too, and splitting each into a set of its words
+/// cost a quarter of checking hello.
 pub(crate) fn due(
     pending: &mut Vec<OnUse>,
     modules: &[SourceModule],
@@ -152,19 +156,51 @@ pub(crate) fn due(
         return vec![];
     }
     let mut hit: Vec<Option<(String, String)>> = vec![None; pending.len()];
-    for m in modules.get(from..).unwrap_or_default() {
-        let src = &sm.get(m.file).src;
-        let words = Words::of(src);
-        let mut code = None;
-        for (i, o) in pending.iter().enumerate() {
-            if hit[i].is_none() {
-                let named = |w: &&String| words.has(w) && in_code(src, &m.ast, w, &mut code);
-                if let Some(w) = o.words.iter().find(named) {
-                    hit[i] = Some((w.clone(), m.path.clone()));
-                }
+    let mut left = pending.len();
+    // The pending words of identifier characters, by word: the modules they load. The rest (none
+    // in std today) are searched for in each source.
+    let mut by_word: foldhash::HashMap<&str, Vec<usize>> = Default::default();
+    let mut other: Vec<(&str, usize)> = vec![];
+    for (i, o) in pending.iter().enumerate() {
+        for w in &o.words {
+            if !w.is_empty() && w.bytes().all(ident_byte) {
+                by_word.entry(w.as_str()).or_default().push(i);
+            } else {
+                other.push((w.as_str(), i));
             }
         }
-        if hit.iter().all(Option::is_some) {
+    }
+    for m in modules.get(from..).unwrap_or_default() {
+        let src = &sm.get(m.file).src;
+        let mut code = None;
+        // The words of this module looked at already (a word in a comment is found again at
+        // each of its places, and `in_code` searches the whole source).
+        let mut seen: Vec<String> = vec![];
+        let mut found = |w: &str, is: &[usize], code: &mut _| {
+            if is.iter().all(|&i| hit[i].is_some()) || seen.iter().any(|s| s == w) {
+                return;
+            }
+            seen.push(w.to_string());
+            if in_code(src, &m.ast, w, code) {
+                for &i in is {
+                    if hit[i].is_none() {
+                        hit[i] = Some((w.to_string(), m.path.clone()));
+                        left -= 1;
+                    }
+                }
+            }
+        };
+        for w in identifiers(src) {
+            if let Some(is) = by_word.get(w) {
+                found(w, is, &mut code);
+            }
+        }
+        for &(w, i) in &other {
+            if mentions(src, w) {
+                found(w, &[i], &mut code);
+            }
+        }
+        if left == 0 {
             break;
         }
     }
@@ -182,4 +218,28 @@ pub(crate) fn due(
         None => true,
     });
     out
+}
+
+/// An identifier character, as the lexer reads them (ASCII letters, digits, `_` and `$`; the
+/// bytes of a character past ASCII are none).
+fn ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'$'
+}
+
+/// The runs of identifier characters of `src`, in order (the words [`crate::globals`] splits a
+/// source into, with no set built).
+pub(crate) fn identifiers(src: &str) -> impl Iterator<Item = &str> {
+    let bytes = src.as_bytes();
+    let mut at = 0;
+    std::iter::from_fn(move || {
+        while at < bytes.len() && !ident_byte(bytes[at]) {
+            at += 1;
+        }
+        let start = at;
+        while at < bytes.len() && ident_byte(bytes[at]) {
+            at += 1;
+        }
+        // Both ends at ASCII bytes or the ends of `src`: character boundaries.
+        (start < at).then(|| &src[start..at])
+    })
 }

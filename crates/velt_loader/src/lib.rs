@@ -342,13 +342,18 @@ impl Loader<'_, '_> {
         }
     }
 
-    /// Load prelude module `file`; returns its index (`None` after reporting a read error).
+    /// Load prelude module `file`: its index when it was added, `None` when an import loaded it
+    /// already (a prelude module by its path, as sema tells them) or after a read error.
     fn load_prelude(&mut self, file: &Path, std: &Path) -> Option<usize> {
+        let key = self.keys.of(file);
+        if self.by_file.contains_key(&key) {
+            return None;
+        }
         match self.read(file) {
             Ok(src) => {
                 let origin = Origin::Std(std.to_path_buf());
                 let canonical = origin.canonical(file);
-                Some(self.add(file, self.keys.of(file), src, canonical, origin))
+                Some(self.add(file, key, src, canonical, origin))
             }
             Err(e) => {
                 self.diags.push(Diagnostic::error(

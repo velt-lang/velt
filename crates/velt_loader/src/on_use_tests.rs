@@ -144,3 +144,69 @@ fn a_module_served_during_the_check_loads_what_it_names() {
     assert!(diags.is_empty(), "{diags:?}");
     assert_eq!(prelude(&l), ["core", "wide"]);
 }
+
+/// An on-use module a std module imports by its `velt/prelude/…` path (as `velt/time` re-exports
+/// `velt/prelude/timers`) is loaded once: the import loads it, and the scan, which then finds
+/// its words in the importer's code, does not add it again (sema would see each export twice).
+/// It leaves the pending ones too: its own code names its words.
+#[test]
+fn a_module_an_import_loaded_is_not_loaded_again() {
+    let tmp = std_root(&[
+        (
+            "time/index.velt",
+            "export { tick } from \"velt/prelude/clock\";\n",
+        ),
+        (
+            "other/index.velt",
+            "import \"velt/prelude/wide\";\nexport const one: i64 = 1;\n",
+        ),
+    ]);
+    let src = "import { tick as t } from \"velt/time\";\nfunction main() { t(); }\n";
+    for whole in [false, true] {
+        let (l, _) = load(tmp.path(), src, true, whole);
+        let mut got = prelude(&l);
+        got.sort();
+        let want: &[&str] = if whole {
+            &["clock", "core", "late", "wide"]
+        } else {
+            &["clock", "core", "late"]
+        };
+        assert_eq!(got, want, "whole prelude: {whole}");
+        let pending: &[&str] = if whole { &[] } else { &["wide"] };
+        assert_eq!(pending_of(&l), pending, "whole prelude: {whole}");
+    }
+    // Imported and named only by its own code: not pending either.
+    let (l, _) = load(
+        tmp.path(),
+        "import { one } from \"velt/other\";\nfunction main() { one; }\n",
+        true,
+        false,
+    );
+    assert_eq!(prelude(&l), ["core", "wide"]);
+    assert_eq!(pending_of(&l), ["clock", "late"]);
+}
+
+/// The scan's words are the source's runs of identifier characters: `$` and `_` are in one, a
+/// character past ASCII ends one, as the lexer reads identifiers.
+#[test]
+fn the_scan_reads_whole_identifiers() {
+    let src = "a.rotateLeft($x_1)+tick2; é tick //tick\n";
+    let got: Vec<&str> = crate::on_use::identifiers(src).collect();
+    assert_eq!(got, ["a", "rotateLeft", "$x_1", "tick2", "tick", "tick"]);
+    // A word named only inside a longer one, or past a character outside ASCII, is not the word.
+    let tmp = std_root(&[]);
+    let (l, _) = load(
+        tmp.path(),
+        "function main() { const ticker = 1; const ttick = 2; const s = \"é\"; }\n",
+        true,
+        false,
+    );
+    assert_eq!(prelude(&l), ["core"]);
+}
+
+/// The on-use modules still pending after load `l`.
+fn pending_of(l: &Loaded) -> Vec<&str> {
+    (l.state.on_use.iter())
+        .filter_map(|o| o.file.file_stem()?.to_str())
+        .collect()
+}
