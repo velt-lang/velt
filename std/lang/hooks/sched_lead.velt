@@ -240,8 +240,9 @@ function watchOuter(): void {
  * monitor ticks on instead: a worker runs). A worker that parked while the outer reactor's lock
  * was taken (by the tick's `watchOuter`, or by a worker that waited there and runs what it found)
  * sleeps on its word; with every other one asleep, nobody would deliver the next event of any
- * reactor, a listener's connections among them, until a timer. The monitor reads the lock after it saw every park word up: a worker that took it is
- * in the outer reactor or ran (its word down), and the tick's own release is this thread's.
+ * reactor, a listener's connections among them, until a timer. The monitor reads the lock after
+ * it saw every park word up: a worker that took it is in the outer reactor or ran (its word
+ * down), and the tick's own release is this thread's.
  * (A check after the tick's release read the words before that store was seen, on x86, and missed
  * a worker that parked meanwhile: every worker slept 4-5 s at a time with connections waiting.)
  */

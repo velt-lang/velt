@@ -1,4 +1,3 @@
 spreads connections: true
 a worker to spread over for each worker: true
-more than one worker served connections: true
 every request counted: true

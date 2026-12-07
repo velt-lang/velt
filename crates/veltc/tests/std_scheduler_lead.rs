@@ -187,8 +187,8 @@ fn the_monitor_wakes_a_worker_whose_events_nobody_waits_for() {
 }
 
 /// The twin of std_scheduler_workers_net.rs `a_task_follows_a_socket_tasks_take_turns_with` with
-/// one worker waiting for every worker's I/O: a task spawned on worker 2 uses the connection
-/// `main` used (on the connection's worker), 60 rounds with worker 2 busy while the reply comes,
+/// one worker waiting for every worker's I/O: a task spawned on worker 2 uses a connection opened
+/// on worker 1 (the echo server's), 60 rounds with worker 2 busy while the reply comes,
 /// then one with every worker but the connection's busy. The reply runs the task on the
 /// connection's worker or on the worker that waits for all, never on worker 2 (where it stayed
 /// in all 60 rounds without `join`, 3 runs of 3), and the task stays homed on the connection's
@@ -427,18 +427,24 @@ async function starter(c: TcpStream, socketWorker: i64): Promise<string> {
   return await u;
 }
 
+/** A connection to `echo` on `port`, used once. */
+async function opened(port: i64): Promise<TcpStream> {
+  const c = await connect(`127.0.0.1:${port}`);
+  await c.write("a");
+  await c.readString();
+  return c;
+}
+
 async function main() {
   const ports = channel<i64>();
   const server = spawn(echo(ports), { worker: 1 });
   const port = (await ports.receive()) ?? 0;
-  // A sleep anchors `main` to the worker it runs on: its connection then lives on that worker's
-  // reactor, the one `currentWorker()` names.
-  await sleep(1);
-  const c = await connect(`127.0.0.1:${port}`);
-  await c.write("a");
-  await c.readString();
-  const socketWorker = currentWorker();
-  console.log(await spawn(starter(c, socketWorker), { worker: 2 }));
+  // Connected from worker 1, `echo`'s: the connection lives on that worker's reactor, and the last
+  // round's spinners leave that worker free, so `echo`'s reply comes at once (with the
+  // connection on another worker, a spinner on worker 1 held the reply back to its 500 ms cap,
+  // and by then the worker that waits for all had lent the task).
+  const c = await spawn(opened(port), { worker: 1 });
+  console.log(await spawn(starter(c, 1), { worker: 2 }));
   await server;
 }
 "#;

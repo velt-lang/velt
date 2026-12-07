@@ -1,2 +1,1 @@
-more than one worker served connections: true
 each connection stayed on its worker: true

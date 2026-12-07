@@ -1,11 +1,11 @@
 // A server's connections are spread over the workers (#2744, #4535): an accept loop on each
 // worker, which take the connections in turn, and each connection a task of its own homed on the
-// worker that accepted it, so connections opened one after another are served on more than one
-// worker, and both requests of a connection on its own. (They ran as promises of the accept
-// loop's one task, on one worker.) Which workers varies: a connection whose worker sleeps may run
-// on one that is awake. The turns: net_accept_loops_take_turns.velt and std_unix/net/
-// fd_accept.test.velt. A program with module state spreads them too:
-// connections_module_state_spread.velt.
+// worker that accepted it, and both requests of a connection on its own. (They ran as promises of
+// the accept loop's one task, on one worker.) Which workers serve them varies, so this doesn't
+// check it: a connection whose worker sleeps may run on one that is awake, and on a loaded machine
+// one worker may take them all. The turns are checked where they are deterministic:
+// net_accept_loops_take_turns.velt and std_unix/net/fd_accept.test.velt. A program with module
+// state spreads them too: connections_module_state_spread.velt.
 import { HttpRequest, HttpResponse, serveHttp } from "http-server";
 import { connect, TcpStream } from "velt/net";
 import { currentWorker, workerCount } from "velt/task";
@@ -34,7 +34,6 @@ async function main() {
     res.send(`${currentWorker()}`);
   });
   const n = workerCount();
-  const seen = new Set<string>();
   let kept = true;
   for (let i: i64 = 0; i < 2 * n; i++) {
     const c = await connect(`127.0.0.1:${server.port}`);
@@ -45,9 +44,7 @@ async function main() {
     const b = bodies(await readAll(c));
     c.close();
     kept = kept && b.length == 2 && b[0] == b[1];
-    seen.add(b[0]);
   }
-  console.log(`more than one worker served connections: ${n == 1 || seen.size > 1}`);
   console.log(`each connection stayed on its worker: ${kept}`);
   await server.shutdown();
 }

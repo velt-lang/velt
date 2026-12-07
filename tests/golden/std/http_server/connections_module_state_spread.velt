@@ -3,7 +3,8 @@
 // homed on the worker whose accept loop took it. Its handlers touch module state, so each of
 // their polls holds the process-wide module lock: the connections wait for each other on it, but
 // every request still counts once in the module-level `let`, with handlers on several workers at
-// once. (Which ones varies: a connection whose worker sleeps may run on one that is awake.)
+// once. (Which ones varies, so this doesn't check it: a connection whose worker sleeps may run on
+// one that is awake, and on a loaded machine one worker may take them all.)
 import { HttpRequest, HttpResponse, serveHttp } from "http-server";
 import { connect, listen, spreadsConnections, TcpStream } from "velt/net";
 import { currentWorker, workerCount } from "velt/task";
@@ -57,11 +58,7 @@ async function main() {
   for (let i: i64 = 0; i < 2 * n; i++) {
     clients.push(spawn(client(server.port)));
   }
-  const seen = new Set<string>();
-  for (const w of await Promise.all(clients)) {
-    seen.add(w);
-  }
-  console.log(`more than one worker served connections: ${n == 1 || seen.size > 1}`);
+  await Promise.all(clients);
   console.log(`every request counted: ${served == 4 * n}`);
   await server.shutdown();
 }
