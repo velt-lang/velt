@@ -86,13 +86,17 @@ export function look(b: usize): void {
   }
 }
 
-/** `look`'s wake of the waker out for delivery, if the granting thread hasn't taken it back. */
+/**
+ * `look`'s wake of the waker out for delivery, if the granting thread hasn't taken it back: whether
+ * it woke one.
+ */
 @noInline
-function deliver(b: usize): void {
+function deliver(b: usize): bool {
   const w = m.swap(b + l.O_DELIVER, 0);
   if (w !== 0) {
     wakeGranted(w);
   }
+  return w !== 0;
 }
 
 /**
@@ -103,9 +107,10 @@ function deliver(b: usize): void {
  * worker's next round of yields would run before the timer's callback (#4582). Inserts and
  * leaves, which grant nothing, aren't waited for: with timers set and cleared on several workers
  * the lock is held nearly all the time. With the step done, a turn it granted and hasn't woken is
- * woken here (`deliver`); one the granting thread took back is waited for until its wake is
- * queued (`O_FLIGHT`), as the worker's inbox, which a wake from that thread goes to, was taken
- * before this look: true when it waited, and the caller takes the inbox again.
+ * woken here (`deliver`); one the granting thread took back, also between this look's read of the
+ * slot and its take, is waited for until its wake is queued (`O_FLIGHT`), as the worker's inbox,
+ * which a wake from that thread goes to, was taken before this look: true when it waited, and
+ * the caller takes the inbox again.
  */
 export function waitUnlocked(): bool {
   const b = l.order();
@@ -116,8 +121,12 @@ export function waitUnlocked(): bool {
   while (true) {
     if (m.load(b + l.O_STEP) === 0) {
       if (m.load(b + l.O_DELIVER) !== 0) {
-        deliver(b);
-        break;
+        if (stdUsed("orderDeliverPause")) {
+          pauseDelivering(b);
+        }
+        if (deliver(b)) {
+          break;
+        }
       }
       if (m.load(b + l.O_FLIGHT) === 0) {
         break;
@@ -147,9 +156,33 @@ export function pauseNextGrant(f: usize): void {
 /** `handOver`'s test pause (`pauseNextGrant`), once. */
 @noInline
 function pauseGranted(b: usize): void {
-  const f = GRANT_PAUSE.exchange(0);
+  runPause(GRANT_PAUSE.exchange(0), b);
+}
+
+/** A test's function run between a round look's read of the slot and its take (0: none). */
+const DELIVER_PAUSE = new Atomic<usize>(0);
+
+/**
+ * Runs `f(b)` once, between the next round look's read of order `b`'s slot (a waker in it) and
+ * its take (`waitUnlocked`): where the granting thread's take-back may come. For tests, as
+ * `pauseNextGrant`.
+ */
+export function pauseNextDeliver(f: usize): void {
+  noteStdUse("orderDeliverPause");
+  DELIVER_PAUSE.store(f);
+}
+
+/** `waitUnlocked`'s test pause (`pauseNextDeliver`), once. */
+@noInline
+function pauseDelivering(b: usize): void {
+  runPause(DELIVER_PAUSE.exchange(0), b);
+}
+
+/** Runs a test pause's function `f` (0: none) with `b`. */
+function runPause(f: usize, b: usize): void {
   if (f !== 0) {
-    // SAFETY: `f` is the address of a function of one `usize` (`pauseNextGrant`).
+    // SAFETY: `f` is the address of a function of one `usize` (`pauseNextGrant`,
+    // `pauseNextDeliver`).
     unsafe {
       stateDrop(f, b);
     }

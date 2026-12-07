@@ -206,7 +206,81 @@ async function takeBackSlowly(): Promise<number> {
   return queued === null ? 0 : await queued;
 }
 
+/** `takeBackInPause` took the waker back. */
+const TOOK = new Atomic<u64>(0);
+
+/**
+ * Between a round look's read of the slot and its take (`pauseNextDeliver`): the granting
+ * thread's take-back comes first, done here on its behalf.
+ */
+function takeBackInPause(b: usize): void {
+  m.cas(b + l.O_DELIVER, TAKEN_BACK.load(), 0);
+  TOOK.store(1);
+}
+
+/**
+ * A grant left out for delivery until the round look read the slot, then taken back
+ * (`takeBackInPause`) by a granting thread that went off its core before its wake. Whatever
+ * fails, the test's wait ends and the count of grants in flight goes back.
+ */
+async function takenBackUnderLook(): Promise<void> {
+  const b = l.order();
+  const w = TAKEN_BACK.load();
+  let counted = false;
+  try {
+    const k = l.lock(b);
+    dl.stepping(b, k);
+    const stale = dl.unlock(b, k, w);
+    counted = true;
+    expect(stale).toBe(0);
+    HOLDING.store(1);
+    // timing: the wait for the take-back ends after `HOLD_MAX` (a look that never reads the
+    // slot); the 20 ms after it only make a look that doesn't wait return before the wake.
+    const until = performance.now() + HOLD_MAX;
+    while (TOOK.load() === 0 && performance.now() < until) {}
+    const end = performance.now() + 20;
+    while (performance.now() < end) {}
+    countingWake(w);
+    RELEASED.store(1);
+  } finally {
+    HOLDING.store(1);
+    m.swap(b + l.O_DELIVER, 0);
+    if (counted) {
+      m.dec(b + l.O_FLIGHT);
+    }
+  }
+}
+
 describe("a granted timer's turn", () => {
+  it("is waited for by a round's end when taken back between its read and its take", async () => {
+    if (workerCount() < 2) {
+      return;
+    }
+    l.orderOpen();
+    HOLDING.store(0);
+    RELEASED.store(0);
+    TOOK.store(0);
+    const [w, table] = countingWaker();
+    TAKEN_BACK.store(w);
+    dl.pauseNextDeliver(fnAddress(takeBackInPause));
+    try {
+      const granter = spawn(takenBackUnderLook(), { worker: 1 });
+      while (HOLDING.load() === 0) {
+        m.yieldCore();
+      }
+      pk.timersTick(t.here(), true);
+      expect(TOOK.load()).toBe(1);
+      expect(RELEASED.load()).toBe(1);
+      await granter;
+      expect(wakes(w)).toBe(1);
+      expect(m.load(l.order() + l.O_FLIGHT)).toBe(0);
+    } finally {
+      dl.pauseNextDeliver(0);
+      m.release(w, 16);
+      m.release(table, 32);
+    }
+  });
+
   it(
     "is looked at by a round's end only once another thread's step let go of the order",
     async () => {
