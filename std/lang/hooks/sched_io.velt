@@ -106,8 +106,9 @@ export const S_IOB: usize = 112;
 export const S_SLOT: usize = 120;
 export const S_FREE: usize = 128;
 /**
- * The task that uses it (sched_io_table.velt `follow`): 0 none yet, `SHARED` once a second task
- * did (a pooled connection), whose source stays where it is.
+ * The id of the task that uses it (sched_io_table.velt `follow`; sched_id.velt `idOf`, never
+ * reused, so a task made where an ended one was is not taken for it): 0 none yet, `SHARED` once a
+ * second task did (a pooled connection), whose source stays where it is.
  */
 export const S_TASK: usize = 136;
 export const SHARED: usize = 1;

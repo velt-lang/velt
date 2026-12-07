@@ -210,6 +210,27 @@ fn a_task_follows_a_socket_and_the_waiting_worker_runs_it_only_while_it_sleeps()
     }
 }
 
+/// The same with the connection's first task ending once it handed the connection over: the task
+/// using it next may be made at that task's address, and is still another task (the source tells
+/// them apart by id), so the connection is shared and the task joins its worker. Keyed by address,
+/// the connection followed the new task to worker 2 and the last round ran off home (2 runs of 300
+/// on four CPUs with three busy loops); fd_follow.test.velt checks the id itself.
+#[test]
+fn a_socket_whose_first_task_ended_is_shared_by_the_next_task() {
+    runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
+    let dir = test_dir::TestDir::new();
+    let src = SRC_FOLLOW
+        .replace("  await done.receive();\n", "")
+        .replace("  await done.send(0);\n", "");
+    assert!(
+        !src.contains("done.receive") && !src.contains("done.send"),
+        "both lines taken out"
+    );
+    for out in runs(dir.path(), "ended", &src, "4", &[("VELT_RESCUE", "0")], 3) {
+        assert_eq!(out, "on the spawner's worker: 0, back home: true\n");
+    }
+}
+
 /// packages/http-server with 4 workers spreads its connections from an accept loop pinned to
 /// each worker; each connection is a task homed on the worker that accepted it, not pinned there.
 /// One kept-alive connection's 300 requests: while its worker sleeps between them, the worker in
