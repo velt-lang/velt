@@ -1,10 +1,13 @@
 //! WebAssembly linking with `wasm-ld`: program object + `libvelt_rt_wasm.a` → `.wasm` module.
 //!
 //! - `wasm32-wasip1`: a WASI command module. wasi-libc's `crt1-command.o` provides `_start`
-//!   (which calls the runtime's `__main_void`) and `libc.a` what Rust's `std` needs. Both come
-//!   from `$VELT_WASI_SYSROOT` (a directory holding them, e.g. wasi-sdk's
-//!   `share/wasi-sysroot/lib/wasm32-wasip1`) or the self-contained copy rustup installs with
-//!   `rustup target add wasm32-wasip1`.
+//!   (which calls the runtime's `__main_void`) and `libc.a` what Rust's `std` and std's
+//!   `declare c` functions need. Both come from `$VELT_WASI_SYSROOT` (a directory holding them,
+//!   e.g. wasi-sdk's `share/wasi-sysroot/lib/wasm32-wasip1`), else from beside the runtime
+//!   library (the target pack `velt target add wasm32-wasip1` installs in
+//!   `<prefix>/lib/targets/wasm32-wasip1/` ships them, so an installed toolchain needs no Rust),
+//!   else from the self-contained copy rustup installs with `rustup target add wasm32-wasip1`
+//!   (a checkout).
 //! - `wasm32-unknown-unknown`: a browser module without entry point; it exports `velt_start`,
 //!   `memory`, the turns the host drives and what the JS glue converts host functions' values
 //!   with, and imports its host
@@ -97,7 +100,7 @@ fn args(req: &LinkRequest, flavor: WasmFlavor) -> Result<Vec<OsString>, String> 
     let mut args: Vec<OsString> = vec!["-o".into(), req.output.into()];
     let libc = match flavor {
         WasmFlavor::Wasi => {
-            let sysroot = wasi_libc_dir()?;
+            let sysroot = wasi_libc_dir(req.runtime_lib)?;
             args.push(sysroot.join("crt1-command.o").into());
             Some(sysroot)
         }
@@ -200,11 +203,26 @@ fn rust_host_bin() -> Option<PathBuf> {
     )
 }
 
-/// Directory with wasi-libc's `crt1-command.o` and `libc.a`.
-pub fn wasi_libc_dir() -> Result<PathBuf, String> {
-    let has_libc = |d: &Path| d.join("crt1-command.o").is_file() && d.join("libc.a").is_file();
-    if let Some(dir) = std::env::var_os("VELT_WASI_SYSROOT").filter(|d| !d.is_empty()) {
-        let dir = PathBuf::from(dir);
+/// The files of wasi-libc a WASI command links (module docs).
+pub const WASI_LIBC_FILES: [&str; 2] = ["crt1-command.o", "libc.a"];
+
+/// Directory with wasi-libc's [`WASI_LIBC_FILES`] for a program linking the runtime library
+/// `runtime_lib` (module docs).
+pub fn wasi_libc_dir(runtime_lib: &Path) -> Result<PathBuf, String> {
+    let env = std::env::var_os("VELT_WASI_SYSROOT").filter(|d| !d.is_empty());
+    let rustup = || rust_sysroot().map(|s| s.join("lib/rustlib/wasm32-wasip1/lib/self-contained"));
+    choose_wasi_libc(env.map(PathBuf::from), runtime_lib.parent(), rustup)
+}
+
+/// [`wasi_libc_dir`]'s choice: `env` is `$VELT_WASI_SYSROOT`, `beside` the runtime library's
+/// directory, `rustup` rustup's copy (asked for only when the others have none).
+fn choose_wasi_libc(
+    env: Option<PathBuf>,
+    beside: Option<&Path>,
+    rustup: impl FnOnce() -> Option<PathBuf>,
+) -> Result<PathBuf, String> {
+    let has_libc = |d: &Path| WASI_LIBC_FILES.iter().all(|f| d.join(f).is_file());
+    if let Some(dir) = env {
         return if has_libc(&dir) {
             Ok(dir)
         } else {
@@ -214,19 +232,21 @@ pub fn wasi_libc_dir() -> Result<PathBuf, String> {
             ))
         };
     }
-    rust_sysroot()
-        .map(|s| s.join("lib/rustlib/wasm32-wasip1/lib/self-contained"))
-        .filter(|d| has_libc(d))
-        .ok_or_else(|| {
-            "wasi-libc not found: run `rustup target add wasm32-wasip1`, or set \
-             $VELT_WASI_SYSROOT to a directory with crt1-command.o and libc.a"
-                .into()
-        })
+    if let Some(dir) = beside.filter(|d| has_libc(d)) {
+        return Ok(dir.to_path_buf());
+    }
+    rustup().filter(|d| has_libc(d)).ok_or_else(|| {
+        "wasi-libc not found: install the target with `velt target add wasm32-wasip1` (from a \
+         source checkout: `rustup target add wasm32-wasip1`), or set $VELT_WASI_SYSROOT to a \
+         directory with crt1-command.o and libc.a"
+            .into()
+    })
 }
 
 /// Runtime library candidates for `flavor` next to a toolchain directory `dir` (the directory
 /// of `velt`, or cargo's `target/<profile>`): cargo's cross-build layout
-/// `<dir>/../<triple>/<profile>/` and the installed `<prefix>/lib/<triple>/`.
+/// `<dir>/../<triple>/<profile>/`, the installed `<prefix>/lib/<triple>/` and, for WASI, its
+/// target pack `<prefix>/lib/targets/<triple>/`.
 pub fn runtime_lib_candidates(dir: &Path, flavor: WasmFlavor) -> Vec<PathBuf> {
     let triple = flavor.rust_triple();
     let mut out = vec![];
@@ -237,6 +257,11 @@ pub fn runtime_lib_candidates(dir: &Path, flavor: WasmFlavor) -> Vec<PathBuf> {
     }
     if let Some(prefix) = dir.parent() {
         out.push(prefix.join("lib").join(triple).join(RUNTIME_LIB_NAME));
+        // WASI's comes with its target pack (`velt target add wasm32-wasip1`), with wasi-libc.
+        if flavor == WasmFlavor::Wasi {
+            let pack = prefix.join("lib").join("targets").join(triple);
+            out.push(pack.join(RUNTIME_LIB_NAME));
+        }
     }
     out
 }
@@ -341,9 +366,56 @@ mod tests {
         assert!(c.contains(&PathBuf::from(
             "/w/target/wasm32-unknown-unknown/debug/libvelt_rt_wasm.a"
         )));
+        // An installed toolchain's WASI runtime is in its target pack; the browser's is not.
+        let bin = Path::new("/opt/velt/bin");
+        let pack = PathBuf::from("/opt/velt/lib/targets/wasm32-wasip1/libvelt_rt_wasm.a");
+        assert!(runtime_lib_candidates(bin, WasmFlavor::Wasi).contains(&pack));
+        assert!(!runtime_lib_candidates(bin, WasmFlavor::Browser)
+            .iter()
+            .any(|p| p.to_string_lossy().contains("targets")));
         assert!(
             explain_missing_symbols("undefined symbol: velt_rt_tcp_listen".into())
                 .contains("cannot use TCP")
         );
+    }
+
+    /// wasi-libc comes from `$VELT_WASI_SYSROOT`, else from beside the runtime (the target
+    /// pack), else from rustup; without any, the error names the command that installs it.
+    #[test]
+    fn wasi_libc_is_found_in_the_target_pack_first() {
+        let root = std::env::temp_dir().join(format!("velt-wasi-libc-{}", std::process::id()));
+        let pack = root.join("pack");
+        let rustup = root.join("rustup");
+        let empty = root.join("empty");
+        for d in [&pack, &rustup, &empty] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        for d in [&pack, &rustup] {
+            for f in WASI_LIBC_FILES {
+                std::fs::write(d.join(f), b"").unwrap();
+            }
+        }
+        let no_rustup = || -> Option<PathBuf> { None };
+        let ask = || Some(rustup.clone());
+        assert_eq!(
+            choose_wasi_libc(None, Some(&pack), || panic!("rustup asked")),
+            Ok(pack.clone())
+        );
+        assert_eq!(
+            choose_wasi_libc(None, Some(&empty), ask),
+            Ok(rustup.clone())
+        );
+        assert_eq!(
+            choose_wasi_libc(Some(rustup.clone()), Some(&pack), no_rustup),
+            Ok(rustup.clone())
+        );
+        assert!(
+            choose_wasi_libc(Some(empty.clone()), Some(&pack), no_rustup)
+                .unwrap_err()
+                .contains("VELT_WASI_SYSROOT")
+        );
+        let err = choose_wasi_libc(None, Some(&empty), no_rustup).unwrap_err();
+        assert!(err.contains("velt target add wasm32-wasip1"), "{err}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

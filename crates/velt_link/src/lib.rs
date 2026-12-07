@@ -481,13 +481,21 @@ fn find_runtime_lib_for(
         .iter()
         .map(|p| format!("  {}", p.display()))
         .collect();
-    if flavor.is_none() && !same_target(target, host) {
-        // A non-host target's runtime comes with its target pack (`lib/targets/<triple>/`).
+    // A non-host target's runtime comes with its target pack (`lib/targets/<triple>/`), and so
+    // does WASI's (`wasm::runtime_lib_candidates`).
+    let wasi = flavor == Some(wasm::WasmFlavor::Wasi);
+    if wasi || (flavor.is_none() && !same_target(target, host)) {
+        let checkout = if wasi {
+            format!("`cargo build -p velt_rt_wasm --target {target}`")
+        } else {
+            format!(
+                "`cargo build -p velt_rt --target {target}`, then `velt-kit build --target \
+                 {target} --runtime <it> --out <prefix>/lib/targets/{target}`"
+            )
+        };
         return Err(format!(
             "this toolchain has no runtime for `{target}`; searched:\n{}\ninstall the target with \
-             `velt target add {target}` (from a source checkout: `cargo build -p velt_rt --target \
-             {target}`, then `velt-kit build --target {target} --runtime <it> --out \
-             <prefix>/lib/targets/{target}`)",
+             `velt target add {target}` (from a source checkout: {checkout})",
             list.join("\n")
         ));
     }
@@ -742,16 +750,21 @@ mod tests {
             prefix.join("lib/libvelt_rt.a")
         );
         assert!(find_shared_runtime_lib_for(host, host, Some(&exe)).is_some());
-        for target in ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-gnu"] {
+        // WASI's too (an installed toolchain has no other).
+        for target in [
+            "x86_64-unknown-linux-musl",
+            "aarch64-unknown-linux-gnu",
+            "wasm32-wasip1",
+        ] {
             let err = find_runtime_lib_for(target, host, None, Some(&exe)).unwrap_err();
             assert!(err.contains(&format!("velt target add {target}")), "{err}");
             assert_eq!(find_shared_runtime_lib_for(target, host, Some(&exe)), None);
             let pack = prefix.join("lib/targets").join(target);
             std::fs::create_dir_all(&pack).unwrap();
-            std::fs::write(pack.join("libvelt_rt.a"), b"").unwrap();
+            std::fs::write(pack.join(runtime_lib_name(target)), b"").unwrap();
             assert_eq!(
                 find_runtime_lib_for(target, host, None, Some(&exe)).unwrap(),
-                pack.join("libvelt_rt.a")
+                pack.join(runtime_lib_name(target))
             );
         }
         // A Windows target's runtime is `velt_rt.lib`, in its pack too.

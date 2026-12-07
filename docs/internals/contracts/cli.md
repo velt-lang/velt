@@ -192,8 +192,10 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   `$VELT_LLVM_BIN` is set, the clang of the pinned zig, downloaded on first use),
   `wasm-ld` (`$VELT_LINKER`, the bundled lld, rustup's `rust-lld`, `wasm-ld` on PATH) and
   `libvelt_rt_wasm.a` (`$VELT_RT_LIB`, else cargo's `target/<triple>/<profile>/`, else
-  `<prefix>/lib/<triple>/`, where a release ships the `wasm32-unknown-unknown` one). WASI builds
-  also need wasi-libc (`$VELT_WASI_SYSROOT`, else rustup's `wasm32-wasip1` target). `run` executes
+  `<prefix>/lib/<triple>/`, where a release ships the `wasm32-unknown-unknown` one, else, for
+  WASI, `<prefix>/lib/targets/wasm32-wasip1/`, the target pack `velt target add wasm32-wasip1`
+  installs). WASI builds also need wasi-libc (`$VELT_WASI_SYSROOT`, else beside the runtime, where
+  the target pack ships it, else rustup's `wasm32-wasip1` target). `run` executes
   WASI modules with `$VELT_WASM_RUNNER <module> <args>` or `wasmtime run --dir=. <module> <args>`;
   browser builds also write the JS glue `velt_web.mjs` next to the module, and `run` executes them
   with `node velt_web.mjs <module>`.
