@@ -46,12 +46,7 @@ impl FnCx<'_, '_> {
         {
             return None;
         }
-        if self.is_local_name(&o.name) {
-            return None;
-        }
-        let json = self.cx.prelude_adt("JSON")?;
-        if !matches!(self.cx.lookup_item_at(self.module, "JSON", o.span), Some(Item::Def(d)) if d == json)
-        {
+        if self.is_local_name(&o.name) || !self.is_prelude_json(o) {
             return None;
         }
         if prop.name == "parse" {
@@ -78,6 +73,14 @@ impl FnCx<'_, '_> {
         };
         let walk = &HOOKS[walk];
         Some(self.json_spaced_call(text, walk, extra, space, span))
+    }
+
+    /// Whether `o` (written `JSON` or `globalThis.JSON`'s spelling) names the prelude's `JSON` here.
+    pub(super) fn is_prelude_json(&mut self, o: &ast::Ident) -> bool {
+        let Some(json) = self.cx.prelude_adt("JSON") else {
+            return false;
+        };
+        matches!(self.cx.lookup_item_at(self.module, "JSON", o.span), Some(Item::Def(d)) if d == json)
     }
 
     /// The prelude's `JsonReplacer`, the replacer parameter of `jsonStringifyReplaced` (its module

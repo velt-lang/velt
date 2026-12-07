@@ -81,6 +81,8 @@ mod tls_hooks;
 mod any_hooks;
 #[macro_use]
 mod stdout_hooks;
+#[macro_use]
+mod inspect_hooks;
 pub use module_hooks::BLOCKS_MODULE_ENTRY;
 
 /// The off-task hub's module (std/lang/hooks/share_off.velt): its hooks are live only once the
@@ -88,7 +90,7 @@ pub use module_hooks::BLOCKS_MODULE_ENTRY;
 pub const SHARE_OFF_MODULE_ENTRY: &str = "lang_hooks_share_off";
 
 // The table: these rows, then each `*_hooks.rs` file's (the `with_*_hooks!` chain), to `hooks!`.
-with_stdout_hooks! {
+with_inspect_hooks! {
     // array.velt: array constructors.
     /// `new Array<T>(n).fill(v)` (`velt_sema` `array_ctor.rs`).
     array_filled => lang_hooks_array, "arrayFilled", sig(<A>(f64, &A) -> [A]);
@@ -257,44 +259,6 @@ with_stdout_hooks! {
     /// the executor's object on WebAssembly reads: not in the runtime's table.
     share_off_link => lang_hooks_process_statics, "SHARE_OFF_LINK", process_static, lowered;
 
-    // inspect_cycles.velt: `<ref *1>` and `[Circular *1]`, checked only where a live type can hold
-    // itself (velt_sema `live_constructs.rs`); lowering tracks no cycle where they are unchecked.
-    /// The start of a top-level value: the numbering starts over.
-    inspect_begin => lang_hooks_inspect_cycles, "inspectBegin", sig(() -> void), lowered, fallback,
-        constructs(Format, Dynamic);
-    /// The end of a top-level value: the numbering's block is given back.
-    inspect_end => lang_hooks_inspect_cycles, "inspectEnd", sig(() -> void), lowered, fallback,
-        constructs(Format, Dynamic);
-    /// Before a user's custom inspect: the state, saved for `inspect_restore` and left empty.
-    inspect_save => lang_hooks_inspect_cycles, "inspectSave", sig(() -> u64), lowered, fallback,
-        constructs(Format, Dynamic);
-    /// After a user's custom inspect: the state `inspect_save` saved, back.
-    inspect_restore => lang_hooks_inspect_cycles, "inspectRestore", sig((u64) -> void), lowered,
-        fallback, constructs(Format, Dynamic);
-    /// The start of an object that may hold itself: false after `[Circular *N]` when it is open.
-    inspect_enter => lang_hooks_inspect_cycles, "inspectEnter", sig((&mut string, u64) -> bool),
-        lowered, fallback, constructs(Format, Dynamic), replaces("velt_rt_strbuf_inspect_enter");
-    /// The end of the innermost object `inspect_enter` started: its `<ref *N> ` prefix.
-    inspect_leave => lang_hooks_inspect_cycles, "inspectLeave", sig((&mut string) -> void),
-        lowered, fallback, constructs(Format, Dynamic), replaces("velt_rt_strbuf_inspect_leave");
-    /// Past the depth limit: `[Circular *N]` (true) when the object is being printed.
-    inspect_circular => lang_hooks_inspect_cycles, "inspectCircular", sig((&mut string, u64) -> bool),
-        lowered, fallback, constructs(Format, Dynamic), replaces("velt_rt_strbuf_inspect_circular");
-    /// An object that may hold itself: the depth limit and the cycle check, before its fields.
-    open_object => lang_hooks_inspect_cycles, "openObject", sig((&mut string, &string, u64, u32) -> bool),
-        lowered, fallback, constructs(Format, Dynamic);
-
-    // inspect.velt: what `console.log` writes alike for every type (lowering's glue where unchecked).
-    /// An object that cannot hold itself: the depth limit, before lowering writes its fields.
-    open_plain => lang_hooks_inspect, "openPlain", sig((&mut string, &string, u32) -> bool),
-        lowered, fallback, constructs(Format, Dynamic);
-    /// `, ... n more items` after the first 100 entries of an array, `Map` or `Set`.
-    inspect_more => lang_hooks_inspect, "inspectMore", sig((&mut string, u64) -> void),
-        lowered, constructs(Format, Dynamic), replaces("velt_rt_strbuf_inspect_more");
-    /// An array: `[ 1, 2 ]`, its first 100 elements, `[Array]` past the depth limit.
-    inspect_array => lang_hooks_inspect, "inspectArray", sig(<A>(&mut string, &[A], u32) -> void),
-        lowered, fallback, constructs(Format, Dynamic);
-
     // process.velt: the builtin `process` namespace (`velt_sema` `process.rs`).
     /// `process.stdout.write(s)` / `process.stderr.write(s)`.
     process_write => lang_hooks_process, "processWrite", sig((u32, &string) -> bool);
@@ -326,10 +290,10 @@ with_stdout_hooks! {
     /// `performance.now()`'s time origin, stamped by `velt_main` first thing (velt_vir `entry.rs`).
     clock_start => lang_hooks_clock, "clockStart", sig(() -> void), lowered, constructs(Clock);
 
-    // mutex.velt: a `Mutex`'s lock (#2196), inline where the executor in Velt runs (native targets
-    // and WASI): a compare-and-swap of its lock word, the waiting (`mutex_lock_slow`) only when the
-    // lock is taken or a thread waits; on WASI's one thread that slow path stops the program. Not a
-    // `replaces`: a JS host keeps velt_rt_wasm's `velt_rt_mutex_lock` and executor.
+    // mutex.velt: a `Mutex`'s lock (#2196), inline on every target (the executor in Velt runs them
+    // all): a compare-and-swap of its lock word, the waiting (`mutex_lock_slow`) only when the lock
+    // is taken or a thread waits; on WebAssembly's one thread that slow path stops the program.
+    // Not a `replaces`: a program sema did not walk calls the runtime's `velt_rt_mutex_lock`.
     /// `m.with(f)`'s lock of the word at the address.
     mutex_lock => lang_hooks_mutex, "mutexLock", sig((usize) -> void), lowered,
         bench("mutex_with"), constructs(Mutex);
@@ -390,6 +354,11 @@ with_stdout_hooks! {
     sched_export_exit => lang_hooks_sched, "schedExportExit", sig(() -> void), lowered, prebuilt;
     /// `velt_rt_block_on`'s job: `(poll, state)`.
     sched_block_on => lang_hooks_sched, "schedBlockOn", sig((usize, usize, u64) -> void), lowered, prebuilt;
+    /// `velt_rt_host_main`'s on a JS host (sched_host.velt): `(poll, state, size, finish, stay)`;
+    /// the turns the host drives run the root.
+    sched_host_main => lang_hooks_sched_host, "schedHostMain", sig((usize, usize, u64, usize, u64) -> void), lowered, prebuilt;
+    /// `velt_rt_host_promise`'s on a JS host: `(id)`, the leaf of the glue's promise `id`.
+    sched_host_promise => lang_hooks_sched_host, "schedHostPromise", sig((u32) -> usize), lowered, prebuilt;
     /// `velt_rt_spawn`'s: `(poll, drop, state, size, align, result_size, result_drop, transfer)`,
     /// then whether the result is a `Result` (the root can reject); the handle.
     sched_spawn => lang_hooks_sched_spawn, "schedSpawn", sig((usize, usize, usize, u64, u64, u64, usize, usize, bool) -> usize), lowered, prebuilt;

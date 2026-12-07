@@ -9,7 +9,8 @@
 // is a plain call there.
 
 import { abortProcess, raise } from "#unwind-raise";
-import { panicExit, panicLine } from "./panic";
+import { writePanicLine } from "#panic-line";
+import { panicExit } from "./panic";
 import { flushBounded, flushForExit, STDERR_NOW, writeStrCold } from "./stdout";
 
 export { freePanic, livePanics, panicText, takePanic, unwoundFramesDrop } from "#unwind-raise";
@@ -43,7 +44,7 @@ export function panicRaise(msg: string): never {
   if (CATCHING.get() != 0) {
     // Never a wait without end for a thread blocked in a write: the program goes on.
     flushBounded();
-    writeStrCold(STDERR_NOW, panicLine(msg));
+    writePanicLine(msg);
     if (UNWINDING.get()) {
       writeStrCold(STDERR_NOW, "panic while unwinding: aborting\n");
       abortProcess();

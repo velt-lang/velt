@@ -128,7 +128,7 @@ unit_fields! {
     memo: [
         marked_aliases, ext_lookup, impl_index, ext_memo, ext_exists_memo, ext_memo_impls,
         canon_memo, canon_errors, canon_keys, primitive_statics, classes_below, groups,
-        shared_memo, pure_fns, subclasses, native_libraries,
+        shared_memo, pure_fns, subclasses, native_libraries, value_of_classes,
         decorator_scopes, export_memo, crossing_seen,
     ],
     empty: [

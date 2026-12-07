@@ -10,7 +10,8 @@ use rustc_hash::FxHashSet;
 use velt_common::Span;
 
 use crate::ctx::Ctx;
-use crate::hir::{TyId, TyKind};
+use crate::defs::ThrowSrc;
+use crate::hir::{DefId, TyId, TyKind};
 
 impl Ctx<'_> {
     /// Check the program again with the reads of the late `const`s `decls` (by name span)
@@ -29,6 +30,64 @@ impl Ctx<'_> {
             self.fn_sites.tdz_strip = self.prelude_adt("ReferenceError");
         }
         grew && !self.fn_sites.last
+    }
+
+    /// The late `const`s (by name span) whose `ReferenceError` function `d` throws: its own
+    /// reads before their declarations, and those of the functions it calls. Not the other
+    /// late `const`s of the program: stopping their reads would end it where a `catch` takes
+    /// their errors (#4505). Every late `const` read in this check when a call through a
+    /// function value or an interface may throw such an error, whose function can't be told.
+    pub(crate) fn tdz_decls_of(&mut self, d: DefId) -> FxHashSet<Span> {
+        let mut out = FxHashSet::default();
+        let mut seen = FxHashSet::default();
+        let mut todo = vec![d];
+        while let Some(f) = todo.pop() {
+            if !seen.insert(f) {
+                continue;
+            }
+            let Some(info) = self.try_fn(f) else {
+                continue;
+            };
+            for s in info.throw_srcs.clone() {
+                match s {
+                    ThrowSrc::Direct(_, at) => {
+                        out.extend(self.fn_sites.tdz_reads.get(&at).copied());
+                    }
+                    ThrowSrc::Call(g, ..) => todo.push(g),
+                    ThrowSrc::Indirect(..) | ThrowSrc::Slot { .. }
+                        if self.src_reference_error(&s) =>
+                    {
+                        // Through a value read from a known site: the closures stored there.
+                        let site = match s {
+                            ThrowSrc::Indirect(_, site, _) => site,
+                            _ => None,
+                        };
+                        let stored = site
+                            .map(|at| self.closures_stored_at(at))
+                            .unwrap_or_default();
+                        if stored.is_empty() {
+                            return self.fn_sites.tdz_thrown.clone();
+                        }
+                        todo.extend(stored);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        out
+    }
+
+    /// Does throw source `s` take a `ReferenceError`?
+    fn src_reference_error(&mut self, s: &ThrowSrc) -> bool {
+        let t = super::infer::src_final(self, s);
+        let members = t.map(|t| self.error_members(t)).unwrap_or_default();
+        members.iter().any(|m| self.is_reference_error(*m))
+    }
+
+    /// The closures created for the function type written at site `at`.
+    fn closures_stored_at(&self, at: Span) -> Vec<DefId> {
+        let defs = self.fn_sites.closure_defs.iter();
+        defs.filter(|(_, s)| **s == at).map(|(d, _)| *d).collect()
     }
 
     /// Do the reads of late `const` `decl` stop the program instead of throwing?

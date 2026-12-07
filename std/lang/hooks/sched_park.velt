@@ -210,11 +210,23 @@ export function timersAny(e: usize): bool {
  */
 @inline("always")
 export function roundIdle(e: usize): bool {
-  if (stdUsed("handedRejections") || m.load(e + t.E_INBOX) !== 0 || io.anyDue(m.ld(e + t.E_IO))) {
+  const n = m.ld(e + t.E_YTICK) - 1;
+  if (n === 0 || !quietNow(e)) {
     return false;
   }
-  const n = m.ld(e + t.E_YTICK) - 1;
-  if (n === 0) {
+  m.st(e + t.E_YROUND, t.YROUND_ARMED);
+  m.st(e + t.E_TICK, n);
+  return true;
+}
+
+/**
+ * Would a look at worker `e`'s timers now find nothing to fire (`roundIdle`'s tests): nothing in
+ * the inbox, no write or sleep due, and the clock before the first sleep's deadline and the time
+ * Node's timer order waits for.
+ */
+@inline("always")
+export function quietNow(e: usize): bool {
+  if (stdUsed("handedRejections") || m.load(e + t.E_INBOX) !== 0 || io.anyDue(m.ld(e + t.E_IO))) {
     return false;
   }
   let at: u64 = 0;
@@ -234,12 +246,20 @@ export function roundIdle(e: usize): bool {
       at = w;
     }
   }
-  if (at === 0 || at === ws.NONE_WAITS || ca.clockAt(e) >= at) {
-    return false;
-  }
-  m.st(e + t.E_YROUND, t.YROUND_ARMED);
-  m.st(e + t.E_TICK, n);
-  return true;
+  return at !== 0 && at !== ws.NONE_WAITS && ca.clockBefore(e, at);
+}
+
+/**
+ * A task yields on worker `e`, armed, with nothing else queued there (sched_yield_round.velt
+ * `mark` tests that): it is the whole round, whose look would come right after this poll
+ * (sched_yield_round.velt `due`). True when that look would find nothing (`quietNow`): the round
+ * is left unmarked, and the I/O countdown goes on as between two looks, with no mark, no
+ * countdown at 1 and no look asked for after the poll. In line: out of line, its call and the
+ * registers it saves cost a lone yield 18 instructions (#4510).
+ */
+@inline("always")
+export function loneRoundIdle(e: usize): bool {
+  return quietNow(e);
 }
 
 /** A busy worker's look at its timers (`timersAny`): due sleeps fire, Node's loop moves on. */

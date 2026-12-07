@@ -1,0 +1,86 @@
+// A received request's `url`: absolute, `http://` and the `Host` header's value before the
+// target, as in Deno and Bun; `http://localhost` without a `Host` (HTTP/1.0). It is made only
+// when read, and over a keep-alive connection the origin is kept while the host repeats: a
+// request naming another host gets its own, and one naming the first host again gets that one.
+import { serve } from "../src/lib";
+import { connect, TcpStream } from "velt/net";
+import { afterAll, beforeAll, describe, expect, it } from "velt/test";
+
+async function readAll(c: TcpStream): Promise<string> {
+  let all = "";
+  while (true) {
+    const chunk = await c.readString();
+    if (chunk == "") {
+      break;
+    }
+    all += chunk;
+  }
+  return all;
+}
+
+/// Sends `raw` on one connection, closes its write side, and returns the bodies of the
+/// responses (the text after each head), in order.
+async function bodies(port: number, raw: string): Promise<string[]> {
+  const c = await connect(`127.0.0.1:${port}`);
+  await c.write(raw);
+  c.shutdown();
+  const all = await readAll(c);
+  c.close();
+  return all
+    .split("HTTP/1.")
+    .slice(1)
+    .map((r: string): string => r.slice(r.indexOf("\r\n\r\n") + 4));
+}
+
+describe("a received request's url", () => {
+  let port = 0;
+  let close = () => {};
+  beforeAll(async () => {
+    const server = await serve({ port: 0 }, (req: Request): Response => {
+      if (req.headers.get("x-skip") != null) {
+        // A handler that never reads the URL.
+        return new Response(`skipped ${req.method}`);
+      }
+      const once = req.url;
+      // Read again: the same string.
+      return new Response(once == req.url ? once : `differs: ${once} ${req.url}`);
+    });
+    port = server.port;
+    close = () => server.close();
+  });
+  afterAll(() => close());
+
+  it("follows each request's Host over one connection", async () => {
+    const got = await bodies(
+      port,
+      "GET /a?q=1 HTTP/1.1\r\nHost: one.test\r\n\r\n" +
+        "GET /b HTTP/1.1\r\nHost: one.test\r\n\r\n" +
+        "GET /c HTTP/1.1\r\nHost: two.test:8080\r\n\r\n" +
+        "GET /skip HTTP/1.1\r\nHost: three.test\r\nX-Skip: 1\r\n\r\n" +
+        "GET /d HTTP/1.1\r\nHost: one.test\r\n\r\n" +
+        "GET /e HTTP/1.1\r\nhost: ONE.test\r\nConnection: close\r\n\r\n",
+    );
+    expect(got).toEqual([
+      "http://one.test/a?q=1",
+      "http://one.test/b",
+      "http://two.test:8080/c",
+      "skipped GET",
+      "http://one.test/d",
+      "http://ONE.test/e",
+    ]);
+  });
+
+  it("is http://localhost without a Host", async () => {
+    const got = await bodies(port, "GET /h10?x HTTP/1.0\r\n\r\n");
+    expect(got).toEqual(["http://localhost/h10?x"]);
+  });
+
+  it("names the host of the request, not of the connection's first", async () => {
+    const got = await bodies(
+      port,
+      "GET / HTTP/1.1\r\nHost: a\r\n\r\nGET /x HTTP/1.1\r\nHost: ab\r\n\r\n" +
+        "GET /y HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
+    );
+    expect(got).toEqual(["http://a/", "http://ab/x", "http://a/y"]);
+  });
+});

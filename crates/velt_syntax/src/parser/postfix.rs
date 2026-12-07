@@ -91,11 +91,12 @@ impl<'a> Parser<'a> {
 
     /// `[ index ]`
     /// `[index]` or `[index, more…]`: the keys of an operator indexer with several keys
-    /// (`m[i, j]`, design operators.md). Velt has no comma operator, so a comma here always
-    /// separates keys; a trailing comma and a spread are errors, as in a JS member access.
+    /// (`m[i, j]`, design operators.md). A comma here always separates keys, where JavaScript has
+    /// the comma operator (`m[(i, j)]`); a trailing comma and a spread are errors, as in a JS
+    /// member access.
     fn parse_index(&mut self) -> PResult<(Expr, Vec<Expr>)> {
         self.bump(); // [
-        let index = self.allow_in(|p| p.parse_expr())?;
+        let index = self.allow_in(|p| p.parse_assign())?;
         let mut more = vec![];
         while self.eat(Tok::Comma) {
             if self.at(Tok::RBracket) {
@@ -111,7 +112,7 @@ impl<'a> Parser<'a> {
                 self.error("an index cannot be spread: write each key", span);
                 return Err(Fail);
             }
-            more.push(self.allow_in(|p| p.parse_expr())?);
+            more.push(self.allow_in(|p| p.parse_assign())?);
         }
         self.expect(Tok::RBracket)?;
         Ok((index, more))

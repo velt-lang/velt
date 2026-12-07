@@ -41,6 +41,7 @@ pub(crate) mod assigned;
 mod checked_copies;
 mod closure_assigned;
 pub(crate) mod closure_group;
+mod comma;
 mod const_borrow;
 mod consume;
 mod ctor;
@@ -105,11 +106,12 @@ pub(crate) mod recheck;
 pub(crate) mod recursion;
 pub(crate) mod returns;
 mod stmt;
+mod stmt_shapes;
 mod stored_all;
 mod this_patterns;
 pub(crate) use readonly_arrays::is_readonly_array;
 pub(crate) use readonly_arrays::{is_readonly_type, NUMBER_RECORD};
-pub(crate) use stmt::closure_def;
+pub(crate) use stmt_shapes::closure_def;
 pub(crate) mod switch;
 mod unsafe_code;
 pub(crate) use unsafe_code::unsafe_fn;
@@ -345,6 +347,13 @@ pub(crate) struct FnCx<'a, 'm> {
     pub trial_answers: FxHashMap<(Span, TyId, Vec<NamedLocal>), Option<TyId>>,
     pub trial_closures: FxHashMap<(Span, Option<TyId>, Vec<NamedLocal>), TyId>,
     pub arrow_trials: FxHashMap<(Span, Vec<NamedLocal>), TyId>,
+    /// How each string concatenation's operand checked inside another one (and to what type),
+    /// how many are being checked, how many of their trials are running, and what the decided
+    /// ones inside the current check gave (`expr/concat_hint.rs`).
+    pub concat_choices: FxHashMap<(Span, Vec<NamedLocal>), (expr::concat_hint::ConcatChoice, TyId)>,
+    pub concat_depth: u32,
+    pub concat_trials: u32,
+    pub concat_marks: expr::concat_hint::ConcatMarks,
     /// Whether a `catch` body (by span, with the enclosing locals it names as they read) takes
     /// Node's `TypeError` (`expr::catch_any`): decided once, not once per trial check of an
     /// enclosing `catch` body (exponential in their nesting).
@@ -572,6 +581,10 @@ impl<'a, 'm> FnCx<'a, 'm> {
             trial_answers: FxHashMap::default(),
             trial_closures: FxHashMap::default(),
             arrow_trials: FxHashMap::default(),
+            concat_choices: FxHashMap::default(),
+            concat_depth: 0,
+            concat_trials: 0,
+            concat_marks: Default::default(),
             catch_choices: FxHashMap::default(),
             arrow_scans: Default::default(),
             detached: false,
