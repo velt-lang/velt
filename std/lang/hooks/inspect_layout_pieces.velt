@@ -29,9 +29,32 @@ export function isMoreAt(data: usize, a: u64, b: u64): bool {
   );
 }
 
-/** Are bytes `a..b` `... n more items` hiding two or more (not `... 1 more item`)? */
-export function isMoreItemsAt(data: usize, a: u64, b: u64): bool {
-  return isMoreAt(data, a, b) && at(data, b - 1) == 0x73;
+/** How many items bytes `a..b` hide when they are `... n more items`; 0 for any other entry. */
+export function moreCountAt(data: usize, a: u64, b: u64): u64 {
+  if (!isMoreAt(data, a, b)) {
+    return 0;
+  }
+  let n: u64 = 0;
+  for (let j = a + 4; j < b && isDigit(at(data, j)); j++) {
+    n = n * 10 + ((at(data, j) - 0x30) as u64);
+  }
+  return n;
+}
+
+/**
+ * Are bytes `a..b` a typed array's hidden `[buffer]: …` (`%o`), its last entry? No key the
+ * printer writes starts with `[bu` and has `]: ` where `[buffer]: ` has it.
+ */
+export function isBufferAt(data: usize, a: u64, b: u64): bool {
+  return (
+    b >= a + 10 &&
+    at(data, a) == 0x5b &&
+    at(data, a + 1) == 0x62 &&
+    at(data, a + 2) == 0x75 &&
+    at(data, a + 7) == 0x5d &&
+    at(data, a + 8) == 0x3a &&
+    at(data, a + 9) == 0x20
+  );
 }
 
 /** Are bytes `a..b` an array's hidden `[length]: n` (`%o`; no key the printer writes starts so)? */

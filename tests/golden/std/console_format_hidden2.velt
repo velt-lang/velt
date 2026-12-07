@@ -1,0 +1,97 @@
+// `console.log("%o", x)` as Node writes it, `util.inspect(x, { showHidden: true, depth: 4 })`
+// (#4584), for what has hidden entries besides an array's `[length]`: a class's accessors
+// (`[a]: [Getter]`, its own first, then its bases'), a typed array's `[BYTES_PER_ELEMENT]`,
+// `[length]`, `[byteLength]`, `[byteOffset]` and `[buffer]`, and a regex's `[lastIndex]`; and
+// `%o` in a format string known only when the program runs. The Node twin is
+// console_format_hidden2.mjs.
+
+class A {
+  get a1(): number {
+    return 1;
+  }
+  set a2(v: number) {}
+  get a3(): number {
+    return 1;
+  }
+  set a3(v: number) {}
+  method(): number {
+    return 2;
+  }
+}
+
+class B extends A {
+  y = 1;
+  get b1(): number {
+    return 1;
+  }
+}
+
+class C extends B {
+  get c1(): number {
+    return 1;
+  }
+}
+
+class D {
+  get d(): number {
+    return 1;
+  }
+}
+
+class E {
+  z = 3;
+}
+
+// Accessors: after the fields, the class's own first; methods are not shown.
+console.log("%o", new C());
+console.log("%o", [new C()]);
+console.log("%o", { a: { b: { c: { e: new D() } } } });
+console.log("%o", { a: { b: { c: { d: { e: new D() } } } } });
+console.log("%o", new D());
+console.log("%o", new E());
+// Without `%o` they stay hidden.
+console.log("%O", new C());
+console.log(new C(), new D());
+
+// Typed arrays.
+console.log("%o", new Uint8Array([1, 2]));
+console.log("%o", new Float64Array(0));
+console.log("%o", { a: new Int16Array([5]) });
+console.log("%o", new Uint8Array(new ArrayBuffer(8), 2, 3));
+console.log("%o", [[[[new Uint8Array(1)]]]]);
+console.log("%o", [[[[[new Uint8Array(1)]]]]]);
+console.log("%o", new Float32Array([0.5, -0, 3]));
+const counts = new Uint16Array(106);
+for (let i = 0; i < 106; i++) {
+  counts[i] = i * 7;
+}
+console.log("%o", counts);
+console.log("%o", counts.subarray(0, 105));
+console.log("%O", new Uint8Array([1, 2]));
+console.log(new Uint8Array([1, 2]), [new Int32Array(0)]);
+
+// Regexes: the text at any depth, `[lastIndex]` within the depth limit.
+console.log("%o", /a/g);
+console.log("%o", { r: /a/ });
+const r = /x/g;
+r.lastIndex = 3;
+console.log("%o", [r]);
+console.log("%o", [[[[/four/]]]]);
+console.log("%o", [[[[[/deep/]]]]]);
+console.log("%O", /b/);
+console.log({ r: /a/ });
+
+class R extends RegExp {}
+
+console.log("%o", new R("q"));
+console.log(new R("q"));
+
+// A format string known only when the program runs.
+function line(): string {
+  return "%o|%O";
+}
+
+console.log(line(), [1, { a: [2] }], [1]);
+console.log(line(), [[[[[1]]]]], [[[[[1]]]]]);
+console.log(line(), "s", "s");
+console.log(line(), new C(), new Uint8Array([9]));
