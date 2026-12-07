@@ -1,0 +1,10 @@
+# name  main file (from the checkout)  how it is built: file (the file alone) or package (its
+# package directory, whose main file it is). app10k is generated (bench/compile/scale/app.py).
+hello       bench/build/programs/hello.velt                                file
+sync_fs     bench/build/programs/sync_fs.velt                              file
+async_fs    bench/build/programs/async_fs.velt                             file
+notes_cli   examples/apps/notes-cli/src/main.velt                          package
+http_hello  examples/http_hello.velt                                       file
+todo_api    examples/apps/todo-api/src/main.velt                           package
+app10k      -                                                              file
+fetch_loop  tests/golden/std/http_server/handler_ctx_to_map_callback.velt  file
