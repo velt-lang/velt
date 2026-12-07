@@ -19,7 +19,9 @@
 //!   read; a load reads the index and the entries it uses, nothing else. A file written by
 //!   another compiler (its identity is in the header) or that fails its check counts as empty.
 //! - It grows with what loads read (a `velt check --std` adds all of std) and is rewritten whole,
-//!   to a temporary file renamed over it, by a load that read a file it lacked or that changed.
+//!   to a temporary file renamed over it, when a build that read a file it lacked or that changed
+//!   is done loading (the load's state, which every `load_more` of the check goes on from, is
+//!   dropped): once per build.
 //!   One file per std root: a rebuilt compiler overwrites it.
 //! - A toolchain carries a snapshot of all of std (`<prefix>/lib/std-snapshot/std.snapshot`,
 //!   written when it is packaged, `velt cache std-snapshot`), for its version: the version
@@ -134,6 +136,10 @@ impl StdSnapshot {
         if let Some((file, size, entries)) = open_index(&snap.path, &cache.compiler, false) {
             snap.entries = entries;
             (snap.file, snap.file_size) = (Some(file), size);
+        } else {
+            // A load with no snapshot of its own makes one ([`Self::save`], when dropped, with no
+            // cache at hand): its directory now, in a root marked as a cache.
+            let _ = cache.cache.own_dir_for_write(KIND);
         }
         // The toolchain's, for the files the cache's own lacks.
         let shipped = (snap.real_root.parent()).map(|prefix| prefix.join(SHIPPED));
@@ -264,9 +270,10 @@ impl StdSnapshot {
         self.dirty = true;
     }
 
-    /// Write the snapshot when this load added to it. Best effort: a snapshot that cannot be
-    /// written is only a slower next load.
-    pub(crate) fn save(&mut self, cache: StdAstCache<'_>) {
+    /// Write the snapshot when the loads that used it added to it: when it is dropped, once per
+    /// build (each `load_more` of a check rewrote the whole file, 11 times in a first JSON
+    /// build). Best effort: a snapshot that cannot be written is only a slower next load.
+    fn save(&mut self) {
         // Shipped entries this load served become the cache's own, with the file's size and
         // time now, once that time is settled.
         for (rel, (size, time)) in std::mem::take(self.confirmed.get_mut()) {
@@ -297,7 +304,7 @@ impl StdSnapshot {
             return;
         }
         self.dirty = false;
-        let Ok(dir) = cache.cache.own_dir_for_write(KIND) else {
+        let Some(dir) = self.path.parent() else {
             return;
         };
         let out = self.render(&self.compiler);
@@ -509,12 +516,13 @@ impl Loader<'_, '_> {
         }
         module
     }
+}
 
-    /// Write the snapshot when the load added to it.
-    pub(crate) fn save_snapshot(&mut self) {
-        if let (Some(snap), Some(cache)) = (self.snapshot.as_mut(), self.opts.std_ast_cache) {
-            snap.save(cache);
-        }
+/// A load's snapshot travels in its [`crate::LoadState`] through every `load_more` of the check
+/// and is dropped with it, once the build is done with loading: written then.
+impl Drop for StdSnapshot {
+    fn drop(&mut self) {
+        self.save();
     }
 }
 

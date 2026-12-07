@@ -242,7 +242,6 @@ pub fn load_program(
     loader.check_variants();
     loader.check_ambients();
     loader.declare_global_types();
-    loader.save_snapshot();
     let modules = std::mem::take(&mut loader.modules);
     Ok(Loaded {
         modules,

@@ -55,9 +55,11 @@ fn load_as(std: &Path, cache: &Path, compiler: u8, version: u8) -> (Loaded, Sour
         ..Default::default()
     };
     let (mut sm, mut diags) = (SourceMap::default(), vec![]);
-    let loaded = load_program(&mut sm, &std.join("main.velt"), opts, &mut diags).unwrap();
+    let mut loaded = load_program(&mut sm, &std.join("main.velt"), opts, &mut diags).unwrap();
     assert!(diags.is_empty(), "{diags:?}");
     let hits = loaded.state.snapshot.as_ref().map_or(0, |s| s.hits.get());
+    // Written when dropped, as at the end of a build.
+    drop(loaded.state.snapshot.take());
     (loaded, sm, hits)
 }
 
@@ -208,6 +210,65 @@ fn an_edited_installed_file_or_another_version_reads_the_disk() {
     );
     let (l, sm, hits) = load_as(&std, tempfile::tempdir().unwrap().path(), 1, VERSION + 1);
     assert_eq!((hits, core(&l, &sm).0.as_str()), (0, B));
+}
+
+/// The snapshot is written once, when the load's state is dropped (the build is done loading),
+/// with what the load and each `load_more` of the check read: not rewritten after each of them.
+#[test]
+fn the_snapshot_is_written_once_with_what_every_load_read() {
+    let std = std_root(A);
+    std::fs::create_dir_all(std.path().join("lang/hooks")).unwrap();
+    write_back(
+        &std.path().join("lang/hooks/extra.velt"),
+        "export function extra(): i64 { return 3; }\n",
+        60,
+    );
+    let cache_dir = tempfile::tempdir().unwrap();
+    let cache = Cache::new(cache_dir.path(), u64::MAX);
+    let snapshots = || {
+        std::fs::read_dir(cache.own_dir("std-snapshot"))
+            .map_or(0, |d| d.flatten().filter(|e| e.path().is_file()).count())
+    };
+    let run = |hits_before_more: u32| -> u32 {
+        let opts = || LoadOptions {
+            std_root: Some(std.path().to_path_buf()),
+            root_source: Some("function main() { core(); }\n".into()),
+            std_ast_cache: Some(StdAstCache {
+                cache: &cache,
+                compiler: Key([1; 32]),
+                version: Key([1; 32]),
+            }),
+            demand_std: true,
+            ..Default::default()
+        };
+        let (mut sm, mut diags) = (SourceMap::default(), vec![]);
+        let mut l =
+            load_program(&mut sm, &std.path().join("main.velt"), opts(), &mut diags).unwrap();
+        let hits = l.state.snapshot.as_ref().map_or(0, |s| s.hits.get());
+        assert_eq!(hits, hits_before_more);
+        let demanded = ["std/lang/hooks/extra".to_string()];
+        let batch = crate::load_more(
+            &mut sm,
+            &mut l.state,
+            &l.modules,
+            &demanded,
+            &opts(),
+            &mut diags,
+        );
+        assert_eq!(batch.modules.len(), 1, "{diags:?}");
+        let hits = l.state.snapshot.as_ref().map_or(0, |s| s.hits.get());
+        assert_eq!(
+            snapshots(),
+            usize::from(hits_before_more > 0),
+            "not written before the drop"
+        );
+        drop(l);
+        assert_eq!(snapshots(), 1);
+        hits
+    };
+    assert_eq!(run(0), 0);
+    // The next build's loads find all three files: core, the global module and the demanded one.
+    assert_eq!(run(2), 3);
 }
 
 /// Files installed just now are served from the toolchain's snapshot, but the cache's keeps

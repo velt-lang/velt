@@ -227,7 +227,6 @@ pub fn load_more(
         }
         out.modules.push(std::mem::replace(m, kept));
     }
-    loader.save_snapshot();
     *state = loader.into_state();
     state.base = first_base;
     out
