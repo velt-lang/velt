@@ -6,11 +6,11 @@
 
 import { hookCall, strByteAt, strByteLen } from "velt/lang/intrinsics";
 import { formatPlan, LEFT, numberText, pushPiece, TEXT } from "velt/lang/hooks/console_format_plan";
+import { inspectStr } from "velt/lang/hooks/inspect";
 
 declare function velt_rt_strbuf_new(cap: u64, out: string);
 declare function velt_rt_strbuf_finish(buf: string, out: string);
 declare function velt_rt_strbuf_push_str(buf: string, s: string);
-declare function velt_rt_strbuf_push_inspect_str(buf: string, s: string);
 declare function velt_rt_strbuf_push_byte(buf: string, byte: u8);
 
 /** An argument's kind: a `number`, its value in `nums`. */
@@ -152,7 +152,7 @@ function textArg(b: string, c: u8, s: string): void {
     return;
   }
   if (c == 111 || c == 79) {
-    velt_rt_strbuf_push_inspect_str(b, s);
+    inspectStr(b, s);
     return;
   }
   const text =

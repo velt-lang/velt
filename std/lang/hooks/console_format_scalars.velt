@@ -6,12 +6,12 @@
 
 import { hookCall } from "velt/lang/intrinsics";
 import { formatPlan, LEFT, numberText, pushPiece, TEXT } from "velt/lang/hooks/console_format_plan";
+import { inspectStr } from "velt/lang/hooks/inspect";
 import { jsonString } from "velt/lang/hooks/console_format_typed";
 
 declare function velt_rt_strbuf_new(cap: u64, out: string);
 declare function velt_rt_strbuf_finish(buf: string, out: string);
 declare function velt_rt_strbuf_push_str(buf: string, s: string);
-declare function velt_rt_strbuf_push_inspect_str(buf: string, s: string);
 
 /**
  * `consoleFormatLine` of arguments that are all numbers, strings, booleans, `null` and
@@ -128,7 +128,7 @@ function scalarJson(b: string, v: any): void {
 /** `inspectTop` of a number, a string, a boolean, `null` or `undefined`. */
 function scalarTop(b: string, v: any): void {
   if (typeof v === "string") {
-    velt_rt_strbuf_push_inspect_str(b, v as string);
+    inspectStr(b, v as string);
     return;
   }
   const text = typeof v === "number" ? numberText(v as number) : scalarText(v);
