@@ -239,8 +239,14 @@ impl Cx<'_> {
         let mut held: Vec<TyId> = self.facts.dyn_types.iter().copied().collect();
         // In the order of the types' spelling, not of their ids: sema numbers types in the order
         // it meets them, which differs as std's modules load on demand or up front, and the order
-        // of the comparisons (and of the layouts they lower first) is in the VIR.
-        held.sort_by_cached_key(|t| self.type_key(*t));
+        // of the comparisons (and of the layouts they lower first) is in the VIR. Types that spell
+        // the same (object literals with the same fields and other methods) go in the order of
+        // their descriptors, which lowering made as it met their values.
+        let any_imp = self.hir.any_impl.unwrap_or(0);
+        held.sort_by_cached_key(|t| {
+            let desc = self.lay.vtables.get(&VtableKey::Impl(any_imp, *t));
+            (self.type_key(*t), desc.map_or(u32::MAX, |s| s.0))
+        });
         let adapter = self.dynamic_adapter(iface, &to);
         let mut out = vec![];
         for t in held {
