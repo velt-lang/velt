@@ -427,12 +427,17 @@ async function starter(c: TcpStream, socketWorker: i64): Promise<string> {
   return await u;
 }
 
-/** A connection to `echo` on `port`, used once. */
-async function opened(port: i64): Promise<TcpStream> {
+/**
+ * Opens a connection to `echo` on `port`, uses it once and hands it over, then lives until `done`:
+ * the connection's first task stays alive, so `user` (another task, never at its address) shares
+ * the connection and makes its worker its home, as with `main`'s.
+ */
+async function opened(port: i64, conns: Channel<TcpStream>, done: Channel<i64>): Promise<void> {
   const c = await connect(`127.0.0.1:${port}`);
   await c.write("a");
   await c.readString();
-  return c;
+  await conns.send(c);
+  await done.receive();
 }
 
 async function main() {
@@ -443,8 +448,16 @@ async function main() {
   // round's spinners leave that worker free, so `echo`'s reply comes at once (with the
   // connection on another worker, a spinner on worker 1 held the reply back to its 500 ms cap,
   // and by then the worker that waits for all had lent the task).
-  const c = await spawn(opened(port), { worker: 1 });
+  const conns = channel<TcpStream>();
+  const done = channel<i64>();
+  const holder = spawn(opened(port, conns, done), { worker: 1 });
+  const c = await conns.receive();
+  if (c == null) {
+    return;
+  }
   console.log(await spawn(starter(c, 1), { worker: 2 }));
+  await done.send(0);
+  await holder;
   await server;
 }
 "#;
