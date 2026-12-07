@@ -1,0 +1,64 @@
+// A tuple held elsewhere asserted with `as` to a tuple type whose elements are narrower (#3055):
+// the one value, viewed, as in Node, where a cast is no conversion: a write through the result
+// reaches the original. A view returned from a function, a view held in a local, a plain
+// tuple of unions, a tuple with an `any` element (checked first), an element of an array and
+// a call's result all narrow to a view; a fresh tuple is still built.
+class St {
+  checked = false;
+}
+
+function widen(p: [object, string]): [object, string] {
+  return p;
+}
+
+function main(): void {
+  const pair: [St, string] = [new St(), "a"];
+  const w = widen(pair);
+  w[1] = "ret";
+  const n = w as [St, string];
+  n[1] = "narrowed";
+  console.log(pair[1], w[1], n[1]);
+  n[0].checked = true;
+  console.log(pair[0].checked);
+
+  const v: [object, string] = pair;
+  const back = v as [St, string];
+  back[1] = "back";
+  console.log(pair[1], v[1]);
+
+  const pn: [number, string] = [1, "x"];
+  const vn: [number | string, string] = pn;
+  const bn = vn as [number, string];
+  bn[0] = 5;
+  console.log(pn[0], vn[0]);
+
+  const t: [number | string, string] = [1, "x"];
+  const tb = t as [number, string];
+  tb[0] = 7;
+  console.log(t[0], tb[0]);
+  t[1] = "y";
+  console.log(tb[1]);
+
+  // An element of a dynamic type is checked by the assertion, then viewed.
+  const d: [any, string] = [1, "a"];
+  const dn = d as [number, string];
+  dn[0] = 9;
+  console.log(d[0], dn[0]);
+
+  // An element and a call's result are viewed too, evaluated once.
+  const arr: [object, string][] = [pair];
+  const el = arr[0] as [St, string];
+  el[1] = "elem";
+  console.log(pair[1]);
+  const cr = widen(pair) as [St, string];
+  cr[1] = "call";
+  console.log(pair[1]);
+  const ns: [number | string, string][] = [pn];
+  const ne = ns[0] as [number, string];
+  ne[0] = 11;
+  console.log(pn[0]);
+
+  const fresh = [2, "z"] as [number | string, string];
+  fresh[0] = "s";
+  console.log(fresh[0], fresh[1]);
+}

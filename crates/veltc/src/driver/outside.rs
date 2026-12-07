@@ -335,11 +335,12 @@ fn is_cpu_start(symbol: &str) -> bool {
 /// computes either: whether stdout is a terminal (line flushing), `VELT_STDOUT_STATS`, waiting on
 /// a full pipe or for its lock at an exit, `sched_yield` at its lock, the flushes it
 /// registers for the end of the process and of a thread, the clock it times a wait by, and ending
-/// the process on a closed pipe as `SIGPIPE` would.
+/// the process on a closed pipe as `SIGPIPE` would. So is the wait of a thread that comes second
+/// to report an uncaught error (`#uncaught-wait`): it lasts until the process ends.
 fn is_output_writer(symbol: &str) -> bool {
     /// The writer's files as their symbols name them, through the `N` before the item: the
     /// mangling doubles an underscore, and the length counts it doubled.
-    const FILES: [&str; 13] = [
+    const FILES: [&str; 15] = [
         "6stdoutN",
         "11out__nativeN",
         "11out__hookedN",
@@ -353,6 +354,8 @@ fn is_output_writer(symbol: &str) -> bool {
         "14stdout__sharedN",
         "13stdout__blockN",
         "12stdout__lockN",
+        "15uncaught__posixN",
+        "15uncaught__win32N",
     ];
     if symbol == "std_stdout_flush_at_exit" {
         return true;
@@ -716,7 +719,6 @@ mod tests {
             "a runtime function `velt_std_sqlite_open`"
         );
         for inside in [
-            "velt_rt_str_join",
             "velt_rt_timer_new",
             "velt_rt_json_parse",
             "velt_rt_alloc",
@@ -755,6 +757,8 @@ mod tests {
             "stdout_shared",
             "stdout_block",
             "stdout_lock",
+            "uncaught_posix",
+            "uncaught_win32",
         ] {
             let name = file.replace('_', "__");
             let symbol = format!("_V3stdP4langP5hooksP{}{name}N5flush", name.len());

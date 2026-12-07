@@ -6,9 +6,8 @@
 // `JsonValue` (`jsonValueString`, its `toString()`), which a template literal writes.
 
 import { JsonValue } from "velt/prelude/json/json_value";
-import { inspectMore } from "velt/lang/hooks/inspect";
+import { inspectKey, inspectMore, inspectStr } from "velt/lang/hooks/inspect";
 import { hookCall, strByteLen } from "velt/lang/intrinsics";
-import { pushInspectKey, pushInspectString } from "velt/lang/string/inspect_quote";
 
 /** The array elements Node shows before `... n more items`. */
 const MAX_ARRAY_LENGTH: i64 = 100;
@@ -64,7 +63,7 @@ function inspectAt(buf: string, v: JsonValue, depth: u32): void {
   }
   const s = v.asString();
   if (s != null) {
-    pushInspectString(buf, s);
+    inspectStr(buf, s);
     return;
   }
   const array = v.isArray();
@@ -99,7 +98,7 @@ function inspectAt(buf: string, v: JsonValue, depth: u32): void {
     if (i > 0) {
       hookCall("str_append", buf, ", ");
     }
-    pushInspectKey(buf, keys[i]);
+    inspectKey(buf, keys[i]);
     hookCall("str_append", buf, ": ");
     const m = v.at(i as i64)!;
     inspectAt(buf, m, depth + 1);

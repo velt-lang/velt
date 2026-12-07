@@ -14,7 +14,8 @@ import {
   strLen,
   strDataAddress,
 } from "velt/lang/intrinsics";
-import { flushForExit, STDERR_NOW, writeStrCold } from "./stdout";
+import { writePanicLine } from "#panic-line";
+import { flushForExit } from "./stdout";
 import { ownedText } from "velt/lang/string/owned";
 
 declare function velt_rt_exit(code: i32): never;
@@ -24,11 +25,6 @@ declare function velt_rt_exit(code: i32): never;
  * in the writer the message goes to) would start again forever, so it exits at once.
  */
 const EXITING = new ThreadLocal<bool>(false);
-
-/** The line a panic with message `msg` writes: `panic: <msg>`. */
-export function panicLine(msg: string): string {
-  return "panic: " + msg + "\n";
-}
 
 /**
  * Member key `key` as a panic's message shows it: a key naming a symbol the program made is
@@ -66,9 +62,9 @@ function byteAt(at: usize): u8 {
 
 /**
  * Every panic that ends the process: what stdout holds goes to the OS first (unless the panic is
- * the writer's own, `flush` false), then `panic: <msg>` to stderr in one write straight to the OS
- * (`STDERR_NOW`: not through the writer's lock, which a blocked thread may hold), then the exit
- * with code 101.
+ * the writer's own, `flush` false), then `panic: <msg>` to stderr straight to the OS
+ * (`#panic-line`: in one write where threads run; not through the writer's lock, which a blocked
+ * thread may hold), then the exit with code 101.
  */
 @noInline
 export function panicExit(msg: string, flush: bool): never {
@@ -79,6 +75,6 @@ export function panicExit(msg: string, flush: bool): never {
   if (flush) {
     flushForExit();
   }
-  writeStrCold(STDERR_NOW, panicLine(msg));
+  writePanicLine(msg);
   velt_rt_exit(101);
 }

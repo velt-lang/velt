@@ -1,0 +1,9 @@
+// `Object.assign` into a view of an object (#379) of keys its type has no field for (here the
+// empty object type of `{}`): Node adds them; the write stops the program with Node's
+// `TypeError` at the first one (#4472). Node twin: record_view_spread_new_key.mjs (the object
+// sealed).
+const none: any = {};
+const spread = none as Record<string, unknown>;
+console.log(Object.keys(spread).length);
+Object.assign(spread, { s: 1, t: 2 });
+console.log("not reached");

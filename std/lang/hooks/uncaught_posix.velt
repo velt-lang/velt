@@ -1,0 +1,20 @@
+// velt/lang/hooks (internal): `#uncaught-wait` on macOS and Linux: a thread that comes second to
+// report an uncaught error sleeps until the first ends the process (uncaught.velt).
+
+import { noInline } from "velt/lang/intrinsics";
+
+declare c("c") function pause$uncaught(): i32;
+
+/**
+ * Sleeps until the process ends (`pause` returns only after a signal's handler ran). Not inlined:
+ * the compiler tells what a program reaches outside itself without it (veltc driver/outside.rs).
+ */
+@noInline
+export function waitForever(): void {
+  while (true) {
+    // SAFETY: no precondition.
+    unsafe {
+      pause$uncaught();
+    }
+  }
+}

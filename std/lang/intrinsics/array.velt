@@ -101,7 +101,9 @@ export declare unsafe function arrayDataAddress<T>(xs: Mut<T[]>): usize;
 /**
  * `arrayDataAddress` for memory that is only read (velt/fs's `writeSync`): it does not count
  * as a change of `xs`, so an array an `RwLock` holds gives it in a `read` callback. Unsafe: the
- * address is good only until `xs` is grown or dropped, and nothing may be written there.
+ * address is good only until `xs` is grown or dropped, and nothing may be written there. `T` may
+ * also be `string`: the 24-byte values are read in place there (rt_abi.md "Strings"), never
+ * taken, kept or released (`Array<string>.join`, std/lang/string/join.velt).
  */
 @intrinsic
 export declare unsafe function arrayReadAddress<T>(xs: readonly T[]): usize;

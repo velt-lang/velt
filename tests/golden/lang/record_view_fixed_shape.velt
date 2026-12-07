@@ -1,9 +1,11 @@
 // check: no leaks
 // A view of an object of a fixed shape (`x as Record<string, unknown>` of an `any` holding a class
 // instance or an array): a field written through it reaches the object, an absent optional one
-// too. A key the shape has no room for, or a deleted field, makes the view a copy from there on
-// (std/lang/hooks/any_record.velt), where Node adds or deletes the key on the object itself:
-// the view goes on as Node's object does, and nothing stops.
+// too, and a delete of a key it doesn't have deletes nothing, as in Node. A key the shape has no
+// room for, or a deleted field, stops the program with Node's `TypeError` (#4472; the goldens
+// record_view_new_key, record_view_delete_field, record_view_array_label,
+// record_view_spread_new_key and record_view_assign_kind). Node twin: record_view_fixed_shape.mjs
+// (the objects sealed, as Velt's are).
 class P {
   name = "pen";
   n = 1;
@@ -14,23 +16,18 @@ const x: any = new P();
 const r = x as Record<string, unknown>;
 r.name = "through";
 r.opt = 5;
-console.log(x.name, x.opt, Object.keys(r).join(","));
-r.extra = "e";
-console.log(r.extra, Object.keys(r).join(","), "extra" in r, JSON.stringify(r));
+console.log(x.name, x.opt, Object.keys(r).join(","), JSON.stringify(r));
 
 const y: any = new P();
 const ry = y as Record<string, unknown>;
 delete ry.missing;
 console.log(Object.keys(ry).join(","));
-delete ry.name;
-console.log("name" in ry, Object.keys(ry).join(","));
 
 const z: any = [1, 2];
 const rz = z as Record<string, unknown>;
 rz["0"] = 9;
-console.log(z[0], rz["0"]);
-rz.label = "l";
-console.log(rz.label, Object.keys(rz).join(","));
+rz.length = 2;
+console.log(z[0], rz["0"], Object.keys(rz).join(","));
 
 // `Object.assign` of a field the shape has: to the object (it used to write the view's stale
 // entry back over it).
@@ -39,13 +36,11 @@ const rw = w as Record<string, unknown>;
 const back = Object.assign(rw, { name: "assigned" });
 console.log(w.name, rw.name, back === rw);
 
-const plain: any = {};
-const lit = plain as Record<string, unknown>;
-lit.k = 1;
-console.log(Object.keys(lit).join(","), lit.k);
-
-// Keys a spread adds that the shape has no room for: the view is the copy, with them.
-const none: any = {};
-const spread = none as Record<string, unknown>;
-Object.assign(spread, { s: 1, t: 2 });
-console.log(spread.s, spread.t, Object.keys(spread).join(","));
+// A view of a record takes any key, as before.
+const rec: Record<string, unknown> = { a: 1 };
+const held: any = rec;
+const open = held as Record<string, unknown>;
+open.k = 2;
+delete open.a;
+Object.assign(open, { s: 3 });
+console.log(Object.keys(rec).join(","), JSON.stringify(rec));

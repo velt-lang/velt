@@ -228,6 +228,10 @@ impl FnLower<'_, '_> {
         if let TyKind::Array(e) = self.cx.kind(ty) {
             return self.drop_array(v, e);
         }
+        if self.cx.tuple_view(ty) {
+            // A view's object and table entry (tuple_view.rs); its elements drop as a tuple's.
+            self.tuple_view_drop(v, ty);
+        }
         let this = self.addr(v.clone());
         self.call_dispose(this, ty);
         let tys = self.cx.part_types(ty);

@@ -1,0 +1,16 @@
+{ a: 1, b: 'x' } a,b {"a":1,"b":"x"}
+{ b: 'y', a: 2 } b,a {"b":"y","a":2}
+{ c: true, b: 'z', a: 3 } c,b,a {"c":true,"b":"z","a":3}
+{ a: 5, b: 'w' } a,b {"a":5,"b":"w"}
+c
+b
+a
+{ b: 'y', a: 2, c: true } b,a,c
+{
+  list: [ { b: 'q', a: 7 } ],
+  inner: { c: false, a: 6, b: 'i' },
+  name: 'n'
+} true
+list,inner,name c,a,b
+[ { r: 1.5, kind: 'circle' }, { kind: 'rect', h: 2, w: 3 } ] [{"r":1.5,"kind":"circle"},{"kind":"rect","h":2,"w":3}]
+{ b: 'l', a: 9 } [{"b":"l","a":9},{"a":1,"b":"x"}]

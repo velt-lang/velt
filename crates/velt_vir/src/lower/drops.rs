@@ -346,6 +346,7 @@ impl FnLower<'_, '_> {
         let vt = self.cx.ty(ty);
         let a = self.read_addr(place, vt);
         let f = self.cx.func_direct(Work::Glue(Glue::Drop, ty), self.mode);
+        self.note_drop_call(f, ty);
         self.call(vir::Callee::Func(f), vec![a], None, false);
     }
 

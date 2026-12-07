@@ -1,0 +1,362 @@
+// velt/lang/string (internal): `Array<string>.join` (std/prelude/array_join.velt), in Velt
+// (#2196): the `string_join` hook, which the prelude's `join` calls by role with the address of
+// its array's elements and their count, so a program loads this only when live code joins
+// strings, and calls its prebuilt object where the build cache has it.
+//
+// Two passes over the pieces. The first sums their byte lengths and finds whether the separator
+// and every piece are ASCII and, where not, whether they hold a lone surrogate; the second
+// writes the result once, at its final size:
+// - ASCII text of up to 23 bytes into the three words of an inline string (no call, nothing
+//   allocated);
+// - longer text without a lone surrogate copied into a builder allocated at that size, its bytes
+//   then committed at once (the builder counts the code units of text that is not ASCII);
+// - text with a lone surrogate, and short text that is not ASCII, appended piece by piece to a
+//   builder, whose appends join a high surrogate that ends one piece with a low one that starts
+//   the next into their character (velt_rt `str/push.rs`), as JavaScript's join has it. Only a
+//   lone surrogate can join at a seam.
+//
+// The pieces are read from their values' words as rt_abi.md "Strings" lays them out: an inline
+// value has the top bit of its third word set, its byte length in the low five bits of byte 23,
+// and bit 0x40 of that byte set when it is not ASCII, its unit count then in byte 22; a static or
+// heap value has its bytes' address in its first word, and its unit count and byte length in the
+// high and low halves of the second.
+//
+// Every builder call passes the builder first and only locals after it: an argument that is a
+// call would make the compiler copy the builder first, and the append would go to the copy.
+
+import {
+  addressArray,
+  addressLoad,
+  addressStore,
+  arrayCopyBytes,
+  hookCall,
+  inline,
+  noInline,
+  strAsciiWords,
+  strBorrowedWords,
+  strByteLen,
+  strDataAddress,
+  strLen,
+  strWord0,
+} from "velt/lang/intrinsics";
+import { tailWord, wordAt } from "velt/lang/hooks/str_key";
+import { strIsWellFormed } from "velt/lang/string/well_formed";
+import { commitBuilder } from "velt/lang/string/builder";
+
+/** The size of a string value, the stride of an array of strings. */
+const STR_SIZE: usize = 24;
+
+/** The longest string (rt_abi.md "Strings"): a longer join is the builder's fatal error. */
+const MAX_LEN: u64 = 0x7fffffff;
+
+/** A length past `MAX_LEN`, where the separators alone pass it: refused. */
+const TOO_LONG: u64 = MAX_LEN + 1;
+
+/** The most bytes an ASCII inline string holds (rt_abi.md "Strings"). */
+const INLINE_MAX: u64 = 23;
+
+/** Bit 63 of a value's third word: an inline string. */
+const INLINE: u64 = 0x8000000000000000;
+
+/** Bit 62 of an inline value's third word: its text is not ASCII. */
+const INLINE_WIDE: u64 = 0x4000000000000000;
+
+/** Bit 61 of an inline value's third word: it may hold lone surrogates. */
+const INLINE_LONE: u64 = 0x2000000000000000;
+
+/** Pieces shorter than this are copied a byte at a time, longer ones with one `memcpy`. */
+const SHORT_COPY: usize = 16;
+
+/** The byte length of the string value at `at`. */
+function lenAt(at: usize): usize {
+  // SAFETY: a string value is at `at` (here and in the functions below).
+  const w2 = unsafe { addressLoad<u64>(at + 16) };
+  if ((w2 & INLINE) != 0) {
+    return ((w2 >> 56) & 0x1f) as usize;
+  }
+  // SAFETY: as above.
+  return (unsafe { addressLoad<u64>(at + 8) } & 0xffffffff) as usize;
+}
+
+/** Is the string value at `at` ASCII (as many code units as bytes)? */
+function asciiAt(at: usize): bool {
+  // SAFETY: as above.
+  const w2 = unsafe { addressLoad<u64>(at + 16) };
+  if ((w2 & INLINE) != 0) {
+    return (w2 & INLINE_WIDE) == 0;
+  }
+  // SAFETY: as above.
+  const w1 = unsafe { addressLoad<u64>(at + 8) };
+  return (w1 >> 32) == (w1 & 0xffffffff);
+}
+
+/** The address of the bytes of the string value at `at`: the value's own for an inline one. */
+function dataAt(at: usize): usize {
+  // SAFETY: as above.
+  const w2 = unsafe { addressLoad<u64>(at + 16) };
+  // SAFETY: as above.
+  return (w2 & INLINE) != 0 ? at : (unsafe { addressLoad<u64>(at) } as usize);
+}
+
+/**
+ * The string value at `at` as a static string over the same bytes: no count to take or give
+ * back. An inline value's bytes are the value's own, so the view points into the array, which
+ * outlives it; the others' are their buffer's or static text.
+ */
+function viewAt(at: usize): string {
+  // SAFETY: as above.
+  const w2 = unsafe { addressLoad<u64>(at + 16) };
+  if ((w2 & INLINE) == 0) {
+    // SAFETY: as above.
+    const w0 = unsafe { addressLoad<u64>(at) };
+    // SAFETY: as above.
+    return strBorrowedWords(w0, unsafe { addressLoad<u64>(at + 8) });
+  }
+  const tag = w2 >> 56;
+  const len = tag & 0x1f;
+  const units = (w2 & INLINE_WIDE) != 0 ? (w2 >> 48) & 0xff : len;
+  return strBorrowedWords(at as u64, (units << 32) | len);
+}
+
+/**
+ * Does the string value at `at`, which is not ASCII, hold no lone surrogate? An inline value's
+ * flag (bit 61 of its third word) is clear when it holds none. The bytes of another hold none
+ * where none is `ED`, the lead byte of U+D000..U+DFFF (in canonical WTF-8 a lone surrogate is
+ * `ED A0..BF xx`): a word at a time; where one is, std's check decides.
+ */
+function wellFormedAt(at: usize): bool {
+  // SAFETY: as above.
+  const w2 = unsafe { addressLoad<u64>(at + 16) };
+  if ((w2 & INLINE) != 0 && (w2 & INLINE_LONE) == 0) {
+    return true;
+  }
+  if ((w2 & INLINE) == 0 && noEdIn(dataAt(at), lenAt(at))) {
+    return true;
+  }
+  const view = viewAt(at);
+  return strIsWellFormed(view);
+}
+
+/** Is no byte of the `n` at `p` `ED`? A word at a time, the last one overlapping the one before. */
+function noEdIn(p: usize, n: usize): bool {
+  if (n < 8) {
+    // The bytes above `n` are 0, so `ED` in the word read: none of them matches.
+    // SAFETY: the `n` bytes at `p`, of a string alive for the call (here and below).
+    return noEdWord(unsafe { tailWord(p, n) });
+  }
+  let i: usize = 0;
+  while (i < n) {
+    const at = i + 8 <= n ? i : n - 8;
+    // SAFETY: bytes `at` to `at + 7` of the `n`.
+    if (!noEdWord(unsafe { wordAt(p + at) })) {
+      return false;
+    }
+    i += 8;
+  }
+  return true;
+}
+
+/** Is no byte of `w` `ED`? */
+function noEdWord(w: u64): bool {
+  const x = w ^ 0xedededededededed;
+  return ((x - 0x0101010101010101) & ~x & 0x8080808080808080) == 0;
+}
+
+/**
+ * `parts.join(sep)` of the `count` strings at `parts` (at least two), the elements of an array
+ * of strings that the caller keeps alive and unchanged for the call.
+ */
+export function joinAt(parts: usize, count: usize, sep: string): string {
+  // Pass 1: the byte length, in 64 bits, whether all of it is ASCII, and whether it holds no
+  // lone surrogate. Fewer than 2^32 pieces of under 2^31 bytes each sum to below 2^63, and the
+  // separators' product is checked: no sum wraps. More pieces (an array of 96 GiB) are appended
+  // one by one, which is right for any join, the builder's append stopping one too long.
+  if (count > 0xffffffff) {
+    return pushed(parts, count, sep, 0);
+  }
+  const sepLen = strByteLen(sep);
+  const gaps = (count - 1) as u64;
+  let total = sepLen == 0 || gaps <= MAX_LEN / (sepLen as u64) ? (sepLen as u64) * gaps : TOO_LONG;
+  let ascii = strLen(sep) == sepLen;
+  let wellFormed = ascii || strIsWellFormed(sep);
+  let i: usize = 0;
+  while (i < count) {
+    const at = parts + i * STR_SIZE;
+    total += lenAt(at) as u64;
+    if (!asciiAt(at)) {
+      ascii = false;
+      wellFormed = wellFormed && wellFormedAt(at);
+    }
+    i += 1;
+  }
+  if (total > MAX_LEN) {
+    // Refused before anything is allocated: a buffer up to the limit would not fit in a 32-bit
+    // target's memory.
+    panic("string too long");
+  }
+  if (!wellFormed || (!ascii && total <= INLINE_MAX)) {
+    return pushed(parts, count, sep, total);
+  }
+  if (total <= INLINE_MAX) {
+    return shortAscii(parts, count, sep);
+  }
+  // Pass 2, longer text: copied into the builder's buffer.
+  let out = "";
+  out = hookCall("strbuf_new", total);
+  // A builder made with a capacity above 23 is a heap buffer allocated up front with nothing in
+  // it (rt_abi_async.md, `strbuf_new`): its data starts at word 0 (rt_abi.md "Strings")
+  // and has room for `total` bytes, written before the commit.
+  const dst = strWord0(out) as usize;
+  const sepAt = strDataAddress(sep);
+  let pos: usize = 0;
+  i = 0;
+  while (i < count) {
+    const at = parts + i * STR_SIZE;
+    if (i > 0) {
+      copyTo(dst + pos, sepAt, sepLen);
+      pos += sepLen;
+    }
+    const n = lenAt(at);
+    copyTo(dst + pos, dataAt(at), n);
+    pos += n;
+    i += 1;
+  }
+  const isAscii: u8 = ascii ? 1 : 0;
+  commitBuilder(out, total as usize, isAscii != 0);
+  // A builder above 23 bytes is the heap string itself: finishing it would only move it.
+  return out;
+}
+
+/**
+ * Copies the `n` bytes at `from` to `to`, which has room for them: from 4 to 15 bytes as two
+ * words (of 4 or 8 bytes) that may overlap, fewer a byte at a time, more with one `memcpy`.
+ */
+function copyTo(to: usize, from: usize, n: usize) {
+  if (n >= SHORT_COPY) {
+    // SAFETY: `from` is the address of `n` bytes of a string alive for the call, only read, and
+    // `to` that of room for them in the builder, only written; neither view frees anything.
+    const src: u8[] = unsafe { addressArray<u8>(from, n) };
+    // SAFETY: as above.
+    const dst: u8[] = unsafe { addressArray<u8>(to, n) };
+    arrayCopyBytes(dst, 0, src, 0, n);
+  } else if (n >= 8) {
+    // SAFETY: the first and the last 8 of the `n` bytes at `from` and of the room at `to`.
+    unsafe {
+      store8(to, wordAt(from));
+      store8(to + n - 8, wordAt(from + n - 8));
+    }
+  } else if (n >= 4) {
+    // SAFETY: the first and the last 4 of the `n` bytes, as above.
+    unsafe {
+      store4(to, tailWord(from, 4));
+      store4(to + n - 4, tailWord(from + n - 4, 4));
+    }
+  } else if (n >= 2) {
+    // SAFETY: the first and the last 2 of the `n` bytes, as above.
+    unsafe {
+      addressStore<u8>(to, addressLoad<u8>(from));
+      addressStore<u8>(to + 1, addressLoad<u8>(from + 1));
+      addressStore<u8>(to + n - 2, addressLoad<u8>(from + n - 2));
+      addressStore<u8>(to + n - 1, addressLoad<u8>(from + n - 1));
+    }
+  } else if (n == 1) {
+    // SAFETY: the byte at `from`, and the room at `to`.
+    unsafe {
+      addressStore<u8>(to, addressLoad<u8>(from));
+    }
+  }
+}
+
+/**
+ * Writes the 8 bytes of `w` at `to`, little-endian, a byte at a time (LLVM joins the stores into
+ * one unaligned store where the target has one).
+ *
+ * Unsafe: the 8 bytes at `to` must be writable, and nothing else reads them meanwhile.
+ */
+@inline("always")
+// SAFETY: an unsafe function: its doc comment's `Unsafe:` paragraph says what callers guarantee.
+unsafe function store8(to: usize, w: u64) {
+  // SAFETY: the caller's bytes.
+  unsafe {
+    store4(to, w);
+    store4(to + 4, w >> 32);
+  }
+}
+
+/**
+ * Writes the low 4 bytes of `w` at `to`, as `store8`.
+ *
+ * Unsafe: the 4 bytes at `to` must be writable, and nothing else reads them meanwhile.
+ */
+@inline("always")
+// SAFETY: an unsafe function: its doc comment's `Unsafe:` paragraph says what callers guarantee.
+unsafe function store4(to: usize, w: u64) {
+  // SAFETY: the caller's bytes.
+  unsafe {
+    addressStore<u8>(to, w as u8);
+    addressStore<u8>(to + 1, (w >> 8) as u8);
+    addressStore<u8>(to + 2, (w >> 16) as u8);
+    addressStore<u8>(to + 3, (w >> 24) as u8);
+  }
+}
+
+/**
+ * The join of ASCII pieces of at most 23 bytes in all, as an inline string: byte `k` of the text
+ * in bits `8 * (k % 8)` of word `k / 8`. No call, nothing allocated.
+ */
+function shortAscii(parts: usize, count: usize, sep: string): string {
+  let w0: u64 = 0;
+  let w1: u64 = 0;
+  let w2: u64 = 0;
+  const sepLen = strByteLen(sep);
+  const sepAt = strDataAddress(sep);
+  let at: usize = 0;
+  let i: usize = 0;
+  // Each step puts the separator's bytes (from `j == 0` on, before every piece but the first)
+  // or the piece's.
+  while (i < count) {
+    const p = viewAt(parts + i * STR_SIZE);
+    const pieceAt = strDataAddress(p);
+    const pieceLen = strByteLen(p);
+    let j: usize = i == 0 ? sepLen : 0;
+    while (j < sepLen + pieceLen) {
+      const from = j < sepLen ? sepAt + j : pieceAt + (j - sepLen);
+      // SAFETY: byte `j` of the separator, or byte `j - sepLen` of the piece.
+      const b = unsafe { addressLoad<u8>(from) } as u64;
+      const shifted = b << (((at & 7) as u64) << 3);
+      if (at < 8) {
+        w0 |= shifted;
+      } else if (at < 16) {
+        w1 |= shifted;
+      } else {
+        w2 |= shifted;
+      }
+      at += 1;
+      j += 1;
+    }
+    i += 1;
+  }
+  return strAsciiWords(w0, w1, w2, at);
+}
+
+/**
+ * The join appended piece by piece to a builder with room for `total` bytes (out of line: text
+ * with a lone surrogate, or short text that is not ASCII).
+ */
+@noInline
+function pushed(parts: usize, count: usize, sep: string, total: u64): string {
+  let buf = "";
+  buf = hookCall("strbuf_new", total);
+  let i: usize = 0;
+  while (i < count) {
+    if (i > 0) {
+      hookCall("str_append", buf, sep);
+    }
+    const p = viewAt(parts + i * STR_SIZE);
+    hookCall("str_append", buf, p);
+    i += 1;
+  }
+  let out = "";
+  out = hookCall("strbuf_finish", buf);
+  return out;
+}

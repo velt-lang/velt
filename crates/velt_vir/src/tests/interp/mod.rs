@@ -74,7 +74,8 @@ struct Interp<'p> {
     steps: u64,
     frees: usize,
     allocations: usize,
-    /// `velt_rt_set_throw_loc`'s slot (address of a static string, 0 = none).
+    /// The throw location's slot (`velt_test_set_thrown_at`, the builder's stub of std's
+    /// `setThrownAt`: address of a static string, 0 = none).
     throw_loc: u64,
     /// Emulated async runtime (async_rt.rs, net.rs).
     exec: async_rt::Exec,
@@ -518,16 +519,8 @@ impl Interp<'_> {
 /// appends of text that is not a string (std/lang/string/builder_push.velt), which grow a buffer
 /// by the real runtime's layout, not this heap model's.
 fn inspect_quote_hook(symbol: &str) -> Option<&'static str> {
-    static NAMES: std::sync::LazyLock<[(String, &str); 5]> = std::sync::LazyLock::new(|| {
+    static NAMES: std::sync::LazyLock<[(String, &str); 3]> = std::sync::LazyLock::new(|| {
         [
-            (
-                velt_common::std_hook!(inspect_string),
-                "velt_test_strbuf_push_inspect_str",
-            ),
-            (
-                velt_common::std_hook!(inspect_key),
-                "velt_test_strbuf_push_inspect_key",
-            ),
             (
                 "std/lang/string/builder_push::pushU8s",
                 "velt_test_strbuf_push_u8s",

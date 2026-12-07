@@ -17,7 +17,7 @@
 //! | `r[k]`, `Object.hasOwn(r, k)` | the source's own entry `k`, through `any` |
 //! | `k in r` | `k in` the source, through `any`: what it inherits too (a class's methods) |
 //! | `Object.keys` / `values` / `entries`, `size`, the glue that reads field 0 | the mirror rebuilt from the source, in its order, then the mirror's |
-//! | `r[k] = v`, `delete r[k]` | written to the source, or deleted from it, through `any` |
+//! | `r[k] = v`, `delete r[k]` | written to the source, or deleted from it, through `any`; a key a fixed shape has no room for, or a field deleted, stops the program with Node's `TypeError` (#4472) |
 //! | a spread or `Object.assign` into it | the mirror's, then the spread's keys written to the source |
 //! | deep copy, transfer | a plain record of the mirror (field 4 none) |
 //!
@@ -230,23 +230,11 @@ impl FnLower<'_, '_> {
                         self.switch_to(join);
                         unit()
                     }
-                    // The hook keeps the key: a new reference to it.
+                    // The hook keeps the key: a new reference to it. A field of a fixed shape
+                    // stops the program there (std's `TypeError`, #4472).
                     _ => {
-                        let k = self.addr(kp.clone());
-                        let (copy, keep) = self.view_delete_copies(&srcop);
-                        // A delete the source's fixed shape can't take: from the copy.
-                        self.switch_to(copy.0);
-                        self.record_view_unview(&r, rty, true);
-                        let mirror = Operand::Copy(self.field_place(&r, rty, 0));
-                        let key = ty::Str::arg(k);
-                        hooks::record_view_copy_delete(self, ty::Map::arg(mirror), key)
-                            .emit_std(self);
-                        self.goto(copy.1);
-                        self.switch_to(keep);
                         let key = ty::Str::shared(kp);
                         hooks::record_view_delete_one(self, src, key).emit_std(self);
-                        self.goto(copy.1);
-                        self.switch_to(copy.1);
                         unit()
                     }
                 }
@@ -255,25 +243,15 @@ impl FnLower<'_, '_> {
                 let other = self.expr(&args[1]);
                 let op = self.record_place(other);
                 let keys = self.field_place(&op, rty, 0);
-                let at = r.clone();
                 self.when_view(&r, rty, |lw, s, mirror| {
-                    // A key the source's fixed shape has no room for: the mirror, which has the
-                    // spread's keys already, is the copy.
-                    let copies = Place::local(lw.temp(Ty::Bool));
+                    // A key the source's fixed shape has no room for stops the program first
+                    // (std's `TypeError`, #4472).
                     let src = ty::RecordViewSource::arg(s.clone());
                     let ks = ty::Map::shared(keys.clone());
-                    hooks::record_view_flush_copies(lw, src, ks).emit_to(lw, copies.clone());
-                    let (copy, keep, join) = (lw.new_block(), lw.new_block(), lw.new_block());
-                    lw.branch(Operand::Copy(copies), copy, keep);
-                    lw.switch_to(copy);
-                    lw.record_view_unview(&at, rty, false);
-                    lw.goto(join);
-                    lw.switch_to(keep);
+                    hooks::record_view_flush_check(lw, src, ks).emit_std(lw);
                     let src = ty::RecordViewSource::arg(s);
                     let m = ty::Map::arg(Operand::Copy(mirror));
                     hooks::record_view_write_all(lw, src, m, ty::Map::shared(keys)).emit_std(lw);
-                    lw.goto(join);
-                    lw.switch_to(join);
                 });
                 unit()
             }
@@ -315,8 +293,8 @@ impl FnLower<'_, '_> {
 
     /// `Glue::ViewSetSlow` for the view type `ty`: std's write (`recordViewTrySetOne`) of the
     /// `any` at `v` under the key at `key` to the record `r` whose source is `src`, told what the
-    /// source's own write answered (`status`); where std says the source can't take it, the view
-    /// becomes the copy that took it.
+    /// source's own write answered (`status`); where std says the source's member can't take it, the
+    /// view becomes the copy that took it (a key it has no room for stops the program in std).
     pub(super) fn view_set_slow_body(&mut self, args: &[crate::vir::Local], ty: TyId) {
         let &[r, src, key, v, status] = args else {
             super::ice("the slow path of a view write with the wrong parameters")
@@ -389,18 +367,6 @@ impl FnLower<'_, '_> {
     fn view_result_is(&mut self, res: &Place, n: i128) -> Operand {
         let got = Operand::Copy(res.clone());
         self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, got, cint(n, Ty::I32)))
-    }
-
-    /// Asks whether a delete through the view whose source is `src` makes the view a copy first
-    /// (`recordViewDeleteCopies`), and branches: the block for a copy with the block both go on
-    /// to, and the block for the source.
-    fn view_delete_copies(&mut self, src: &Operand) -> ((BlockId, BlockId), BlockId) {
-        let copies = Place::local(self.temp(Ty::Bool));
-        let s = ty::RecordViewSource::arg(src.clone());
-        hooks::record_view_delete_copies(self, s).emit_to(self, copies.clone());
-        let (copy, keep, join) = (self.new_block(), self.new_block(), self.new_block());
-        self.branch(Operand::Copy(copies), copy, keep);
-        ((copy, join), keep)
     }
 
     /// The key operand of a keyed `recordView*` intrinsic, at a place.

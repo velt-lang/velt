@@ -423,7 +423,7 @@ impl FnLower<'_, '_> {
         if let TyKind::Str = self.cx.kind(kt) {
             let a = self.addr(kp.clone());
             let (b, k) = (ty::Str::arg(buf.clone()), ty::Str::arg(a));
-            hooks::inspect_key(self, Construct::Format, b, k).emit(self);
+            _ = hooks::inspect_key(self, Construct::Format, b, k).emit(self);
             return;
         }
         // A union of literal types switches on its tag; a string enum on its member index.

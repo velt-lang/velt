@@ -32,7 +32,6 @@
 // [loc][waiters][wlen][wcap][transfer glue]`, the waiters `(holder, waker)` pairs in the order
 // they started (share_off_waiters.velt).
 
-import { Ptr } from "velt/ffi/ptr";
 import {
   addressAtomicCas,
   addressAtomicStore,
@@ -43,13 +42,11 @@ import {
 } from "velt/lang/intrinsics";
 import * as m from "./mem_raw";
 import * as link from "./share_off_link";
+import { SHARE_OFF_LINK } from "./process_statics";
 import * as table from "./share_off_table";
 import * as wt from "./share_off_waiters";
 import * as os from "#weak-os";
-
-// The runtime's slot of the last `throw` on this thread (panic.rs), as sched_node_loc.velt.
-declare c("c") function velt_rt_throw_loc$off(): Ptr<u8> | null;
-declare c("c") function velt_rt_set_throw_loc$off(loc: Ptr<u8> | null): void;
+import { setThrowAddress, throwAddress } from "./uncaught";
 
 const O_ORIG: usize = 0;
 const O_POLL: usize = 8;
@@ -109,7 +106,7 @@ export function shareOff(p: usize, size: u64, share: usize, rdrop: usize): usize
  * program with a function C calls, which may share a promise on a C library's own thread.
  */
 export function shareOffArm(): void {
-  if (link.LINK.load("acquire") !== 0) {
+  if (SHARE_OFF_LINK.load("acquire") !== 0) {
     return;
   }
   // The C library's: it lives as long as the process, outside the leak counters.
@@ -119,7 +116,7 @@ export function shareOffArm(): void {
   m.st(b + link.L_HANDLE, fnAddress(handlePoll));
   m.st(b + link.L_ORIG, fnAddress(origPoll));
   m.st(b + link.L_TRANSFER, fnAddress(transferAt));
-  link.LINK.store(b as u64, "release");
+  SHARE_OFF_LINK.store(b as u64, "release");
 }
 
 /** [`shareOff`] of the block of its arguments at `a`, as the link calls it. */
@@ -257,8 +254,7 @@ function pollHolder(h: usize, f: usize, cx: usize): u32 {
 
 /** The original of hub `h` (locked) settled on this thread: its result and location move in. */
 function keepResult(h: usize, orig: usize): void {
-  // SAFETY: reads the runtime's slot of the last `throw` on this thread.
-  m.st(h + O_LOC, m.addr(unsafe { velt_rt_throw_loc$off() }));
+  m.st(h + O_LOC, throwAddress());
   const size = m.ld(h + O_SIZE);
   const result = m.alloc(size === 0 ? 8 : size);
   m.copy(result, orig + 16, size);
@@ -273,10 +269,7 @@ function keepResult(h: usize, orig: usize): void {
 function deliver(h: usize, f: usize): u32 {
   const loc = m.ld(h + O_LOC);
   if (loc !== 0) {
-    // SAFETY: a location the runtime recorded, kept by the hub.
-    unsafe {
-      velt_rt_set_throw_loc$off(m.ptrTo<u8>(loc));
-    }
+    setThrowAddress(loc);
   }
   const share = m.ld(h + O_SHARE);
   lock(h);
@@ -334,23 +327,16 @@ function release(h: usize, f: usize): void {
     const rdrop = m.ld(h + O_RDROP);
     if (rdrop !== 0) {
       // An unhandled rejection is reported with where it was thrown.
-      // SAFETY: reads and sets the runtime's slot of the last `throw` on this thread.
-      const own = m.addr(unsafe { velt_rt_throw_loc$off() });
+      const own = throwAddress();
       const loc = m.ld(h + O_LOC);
       if (loc !== 0) {
-        // SAFETY: as above.
-        unsafe {
-          velt_rt_set_throw_loc$off(m.ptrTo<u8>(loc));
-        }
+        setThrowAddress(loc);
       }
       // SAFETY: the result type's drop glue, with the settled result nothing else holds.
       unsafe {
         stateDrop(rdrop, result);
       }
-      // SAFETY: as above.
-      unsafe {
-        velt_rt_set_throw_loc$off(m.ptrTo<u8>(own));
-      }
+      setThrowAddress(own);
     }
     const size = m.ld(h + O_SIZE);
     m.release(result, size === 0 ? 8 : size);

@@ -2,8 +2,6 @@
 //! (`clone`: a count increment, never a deep copy), drop and comparison.
 
 use super::{write_out, VeltStr};
-use crate::str_array::VeltStrArray;
-use std::cmp::Ordering;
 
 /// `a + b` (an empty operand: the other one, shared). The runtime's own, for its tests: programs
 /// concatenate with std's `strConcat` (std/lang/string/append.velt).
@@ -42,31 +40,8 @@ pub unsafe fn str_append(s: *mut VeltStr, t: *const VeltStr) {
     (*s).push_str(&*t);
 }
 
-/// `parts.join(sep)`: one allocation of the right form (`str/join.rs`).
-#[no_mangle]
-pub unsafe extern "C" fn velt_rt_str_join(
-    parts: *const VeltStrArray,
-    sep: *const VeltStr,
-    out: *mut VeltStr,
-) {
-    let a = &*parts;
-    let parts = if a.len == 0 {
-        &[][..]
-    } else {
-        std::slice::from_raw_parts(a.ptr, a.len as usize)
-    };
-    write_out(out, VeltStr::join(parts, &*sep));
-}
-
 // No number to string here: a number's text is std's (velt/lang/hooks/number_text, #2197,
 // #2196).
-
-#[no_mangle]
-pub unsafe extern "C" fn velt_rt_str_from_bool(v: u8, out: *mut VeltStr) {
-    // Static literals: no allocation, drop is a no-op.
-    let s: &'static [u8] = if v != 0 { b"true" } else { b"false" };
-    write_out(out, VeltStr::from_static(s));
-}
 
 /// A copy of `s`: the same bytes for static and inline strings, a count increment for heap ones.
 /// The runtime's own, for its callers and tests: programs copy a string with std's `strClone`
@@ -86,18 +61,6 @@ pub unsafe fn str_clone(s: *const VeltStr, out: *mut VeltStr) {
 /// `s` must be a valid string, not used afterwards except as the empty string.
 pub unsafe fn str_drop(s: *mut VeltStr) {
     (*s).release();
-}
-
-/// `a < b` and friends, and `sort()` without a comparator: -1 / 0 / 1 in UTF-16 code-unit order
-/// (#377 phase 2b): byte order, which is code point order, corrected where the two disagree
-/// ([`super::cmp_utf16`], one extra test of the first differing bytes otherwise).
-#[no_mangle]
-pub unsafe extern "C" fn velt_rt_str_cmp(a: *const VeltStr, b: *const VeltStr) -> i32 {
-    match super::cmp_utf16((*a).as_bytes(), (*b).as_bytes()) {
-        Ordering::Less => -1,
-        Ordering::Equal => 0,
-        Ordering::Greater => 1,
-    }
 }
 
 #[cfg(test)]
@@ -264,37 +227,6 @@ mod tests {
             whole.release();
             h.release();
         }
-    }
-
-    #[test]
-    fn from_bools() {
-        let t = call(|o| unsafe { velt_rt_str_from_bool(1, o) });
-        let f = call(|o| unsafe { velt_rt_str_from_bool(0, o) });
-        assert_eq!((text(&t), t.is_static(), text(&f)), ("true", true, "false"));
-    }
-
-    #[test]
-    fn cmp_by_code_units() {
-        let cmp = |a: &'static str, b: &'static str| unsafe {
-            velt_rt_str_cmp(
-                &VeltStr::from_static(a.as_bytes()),
-                &VeltStr::from_static(b.as_bytes()),
-            )
-        };
-        assert_eq!(cmp("a", "b"), -1);
-        assert_eq!(cmp("b", "a"), 1);
-        assert_eq!(cmp("abc", "abc"), 0);
-        assert_eq!(cmp("", ""), 0);
-        assert_eq!(cmp("", "a"), -1);
-        assert_eq!(cmp("ab", "abc"), -1);
-        assert_eq!(cmp("Z", "a"), -1);
-        assert_eq!(cmp("é", "z"), 1); // 0xC3 > 'z'
-                                      // Code-unit order (#377 phase 2b): U+FF5E sorts after a supplementary character.
-        assert_eq!(cmp("～", "😀"), 1);
-        assert_eq!(cmp("a😀", "a～"), -1);
-        let inline = VeltStr::from_bytes(b"abc");
-        let r = unsafe { velt_rt_str_cmp(&inline, &VeltStr::from_static(b"abc")) };
-        assert_eq!(r, 0);
     }
 
     #[test]

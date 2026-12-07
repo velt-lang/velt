@@ -27,6 +27,7 @@ import {
 } from "velt/lang/intrinsics";
 import { monotonicNs } from "#clock";
 import { yieldCore } from "#sched-os";
+import { SUPPORTED as THREADS } from "#sched-thread";
 import * as l from "./rw_lock";
 import * as h from "./rw_reader";
 import * as m from "./mem_raw";
@@ -231,10 +232,18 @@ function tooDeep(): never {
  * `lock` of the `RwLock` at `p` is busy: waits for it as `take` says, backing off. A waiter that
  * rarely tries lets the holder lock it again where it is, so short callbacks taking turns run
  * several in a row (Anderson's exponential backoff). Each round gives the core away; after the
- * rounds it parks (a writer parked there holds new readers back).
+ * rounds it parks (a writer parked there holds new readers back). Where the program has one
+ * thread (WebAssembly) the lock is this thread's own, which it would wait for forever: it stops.
  */
 @noInline
 export function lockSlow(p: usize, take: u32): void {
+  if (!THREADS) {
+    h.stop(
+      take === EXCLUSIVE
+        ? "deadlock: RwLock written while held"
+        : "deadlock: RwLock read while written",
+    );
+  }
   for (let i: u32 = 0; i < BACKOFF_ROUNDS; i++) {
     const spins: u32 = (1 as u32) << (i + 6 < 12 ? i + 6 : 12);
     for (let k: u32 = 0; k < spins; k++) {

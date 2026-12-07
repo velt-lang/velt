@@ -219,12 +219,10 @@ Three forms, told apart by **byte 23** (the top byte of `w2`) and `w2`:
 |---|---|---|
 | `velt_hook_str_concat` | `(const VeltStr* a, const VeltStr* b, VeltStr* out)` | std's `strConcat` (std/lang/hooks/str_core.velt; the prebuilt entry, or the function compiled in): a new string of exactly its size (an empty operand: the other one, shared) |
 | `velt_hook_str_append` | `(VeltStr* s, const VeltStr* t)` | std's `strAppend` (as `strConcat`; its `&mut string` crosses as the caller's address): `s += t` on the owned string `*s`, whose old value is dead: in place when `*s` is inline with room or holds the only reference to its heap buffer (which grows geometrically); a static or shared `*s` is first copied into a buffer of its own. `t` may be `s` or lie in `*s`'s buffer. Emitted for `s += x`, `s = s + x` and `` s = `${s}${x}` `` on variables and fields (rt_abi_async.md §12.1) |
-| `velt_rt_str_from_bool` | `(uint8_t v, VeltStr* out)` | `true`/`false` (static) |
 | `velt_hook_str_clone` | `(const VeltStr* s, VeltStr* out)` | std's `strClone` (std/lang/hooks/str_core.velt; the prebuilt entry, or the function compiled in): a copy, bitwise, plus count +1 for heap strings (never a deep copy); generated code calls it for heap strings only (`(int64_t)w2 > 0`) and copies the three words of any other |
 | `velt_hook_str_drop` | `(const VeltStr* s)` | std's `strDrop` (as `strClone`): count −1 for heap strings, freeing the buffer with the last reference; it leaves `*s` as it was: generated code calls it for heap strings only, and zeroes `*s` after it on every path |
-| `velt_rt_str_cmp` | `(const VeltStr* a, const VeltStr* b) -> int32_t` | -1 / 0 / 1 in UTF-16 code-unit order (`<`, `sort()`): `memcmp` for two ASCII strings, else byte order corrected where it differs from code-unit order (design/strings.md "The ordering rule") |
 
-A number has no text here: an integer's is std's `intText` / `uintText` (velt/lang/hooks/number_text), a float's std's `numberText` / `floatText` over velt/lang/number/format (std/lang/hooks/number_shortest's `shortestText` where the printer isn't loaded).
+A number has no text here: an integer's is std's `intText` / `uintText` (velt/lang/hooks/number_text), a float's std's `numberText` / `floatText` over velt/lang/number/format (std/lang/hooks/number_shortest's `shortestText` where the printer isn't loaded). A boolean's is std's `boolText` (std/lang/hooks/string.velt), the literal `"true"` or `"false"`, static. Std copies a static-form string that may borrow its bytes (a JSON key pointing into the parsed text) into an inline or heap string itself, where it must outlive them (std/lang/string/case.velt).
 
 ## Counted objects
 Compiled code only (no runtime functions): values the program shares
@@ -1093,9 +1091,16 @@ into a plain array in place. `velt_rt_array_view_remove` takes the view's view o
 header holds `object | 1`. So the view's own box never reaches the runtime, and the backend
 need not assume that a call may change a box of a view type.
 
-A view's header is told apart by bit 0 of its data pointer, so an array the runtime hands to
-generated code never has an odd data pointer: an empty one has an even dangling pointer
-(`velt_rt::bytes::empty_data`, not Rust's `NonNull::dangling()`, which is 1 for bytes).
+Tuple views (velt_vir `lower/tuple_view.rs`, hir_encodings.md "Tuple views") use the same
+table, with the view's box as `view` and the tuple view type's number as `ty`. The box's first
+word is the tagged `TupleView` object (`object | 1`), as an array view's header is, so
+`velt_rt_array_view_remove` tells the entries apart the same way.
+
+A view's header is told apart by bit 0 of its data pointer **and** a length and capacity of 0
+(`len | cap == 0`): an array with elements, or one with a capacity, is never a view, whatever
+its data pointer. So an empty array the runtime hands to generated code never has an odd data
+pointer: it has an even dangling pointer (`velt_rt::bytes::empty_data`, not Rust's
+`NonNull::dangling()`, which is 1 for bytes).
 
 `velt_rt_array_view_cold()` does nothing. The test before a loop versioned for a box
 (`lower/view_unswitch.rs`) calls it when the box is a view, on the way into the loop's
@@ -1198,6 +1203,14 @@ panic a `catchVeltPanic` could catch or that could unwind through a `nounwind` c
 calls `velt_rt_realloc` for an empty buffer too (an old size of 0 allocates). The runtime's Rust
 uses mimalloc too (its global allocator), so blocks move both ways.
 
+Every wasm32-wasip1 build, debug or release, calls the same hooks, over wasi-libc's allocator
+instead (std/lang/hooks/heap_wasi.velt, the `wasi` variant of `#heap-c`): `malloc` for an
+alignment of 8 or less, `aligned_alloc` above it, `calloc` for `heapAllocZeroed`, `realloc` for
+growth of a block aligned to 8 or less (a larger alignment allocates, copies and frees), and `free`.
+A size past 2^31 - 1 is refused there and stops the program as above. velt_rt_wasm's Rust
+allocates through the same functions (Rust's global allocator on wasm32-wasip1), so blocks move
+both ways there too. A JS host's module (`wasm32-unknown-unknown`) keeps the runtime's functions.
+
 An allocation of a constant size and a free call the hook itself, inlined. An allocation of a
 run-time size (an array buffer) and growth call a wrapper of the hook instead, `velt.heap.alloc`
 and `velt.heap.realloc`: internal functions with `velt_rt_alloc`'s and `velt_rt_realloc`'s
@@ -1259,9 +1272,17 @@ message). Allocation sites are not recorded. The first violation prints `velt de
 | Symbol | Signature | Notes |
 |---|---|---|
 | `velt_rt_exit` | `(int32_t code) -> noreturn` | flush stdout, exit |
-| `velt_rt_uncaught_report` | `(void)` | called before an `Uncaught …` report is written (the report then ends the process): returns on the first thread to report (and on it again); any other thread waits until the process ends, so one report is printed |
-| `velt_rt_set_throw_loc` | `(const VeltStr* loc)` | per-thread slot: where the error being thrown comes from (static ` at <path>:<line>:<col>` string, or null) |
-| `velt_rt_throw_loc` | `(void) -> const VeltStr*` | the slot's value (null if never set); appended to `Uncaught …` reports |
+
+Where the last error was thrown on a thread and the report of an uncaught error are std's
+(std/lang/hooks/uncaught.velt). At each `throw` compiled code calls `setThrownAt(loc)` with a
+static ` at <path>:<line>:<col>` string's address, or null; `velt dev` leaves that argument out of
+a function's fingerprint, so `loc` is the call's own operand. A report starts with
+`uncaughtReport()`, which returns on the first thread to report (and on it again) and makes any
+other thread wait until the process ends, so one report is printed; it appends the string at
+`thrownAt()` (null: none) and is written whole by `uncaughtWrite(text)`: a bounded flush of stdout,
+then stderr straight to the OS, as a panic's line. The slot is a `ThreadLocal` natively. On
+WebAssembly (`#thrown-at`) it is velt_rt_wasm's (`velt_rt_set_throw_loc(const VeltStr*)`,
+`velt_rt_throw_loc() -> const VeltStr*`), whose executor reads it.
 
 A panic (`panic(msg)`, and every check lowering emits: an index out of range, a division by zero,
 a failed cast) calls std's `panicExit(msg, flush)` (std/lang/hooks/panic.velt): it flushes stdout

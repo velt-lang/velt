@@ -7,8 +7,9 @@
 #   bench/web/velt/server.velt (each takes its port as the first argument); pass "-" to skip one.
 # Knobs: N (4000 requests per scenario), RUNS (2), SCENARIOS (all of them, as
 #        server:mode:path:connections; mode `ab` is keep-alive `ab -k`, `pipe` one connection
-#        pipelined 16 deep, as wrk's pipeline.lua).
-# Needs valgrind, ab (apache2-utils), curl and python3. Each scenario runs the server under
+#        pipelined 16 deep, as wrk's pipeline.lua, `seq` one keep-alive connection, a request at
+#        a time with oha's head, where ab is not installed: keepalive.py).
+# Needs valgrind, ab (apache2-utils; not for `seq` and `pipe`), curl and python3. Each scenario runs the server under
 # cachegrind with VELT_THREADS=1, sends N requests, and stops it; the instructions of a run
 # without requests (start-up, one readiness request, shutdown) are subtracted, and the rest is
 # divided by N. Prints one line per run: `<server> <mode> <path> c=<conns> run<r> <per request>`.
@@ -37,6 +38,8 @@ total() {
   if [ "$n" -gt 0 ]; then
     if [ "$mode" = pipe ]; then
       python3 "$HERE/pipeline.py" "$port" "$path" "$n" >&2 || echo "pipelining failed" >&2
+    elif [ "$mode" = seq ]; then
+      python3 "$HERE/keepalive.py" "$port" "$path" "$n" >&2 || echo "keep-alive failed" >&2
     else
       ab -q -k -n "$n" -c "$c" "http://127.0.0.1:$port$path" >"$WORK/ab" 2>&1
       grep -E "Failed requests|Non-2xx" "$WORK/ab" | grep -vE ":\s+0$" >&2

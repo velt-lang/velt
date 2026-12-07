@@ -5,6 +5,7 @@
 use super::*;
 use crate::testkit::builder::*;
 use crate::testkit::validate::assert_valid;
+use velt_vir::math::STR_COMPARE_ENTRY;
 use velt_vir::vir::{AggId, Const, FuncId};
 
 /// What happens to the family between the loop and the final drop (or inside the loop).
@@ -91,7 +92,7 @@ fn kit() -> Kit {
         Ty::Unit,
         false,
     );
-    let hash = pb.ext("velt_rt_str_cmp", &[Ty::Ptr, Ty::Ptr], Ty::I32, false);
+    let hash = pb.ext(STR_COMPARE_ENTRY, &[Ty::Ptr, Ty::Ptr], Ty::I32, false);
     // `word_of(s)`: the first word of the string at `s` (`strWord0`), a read-only Velt function.
     let mut wb = FuncBuilder::internal("word_of", &[Ty::Ptr], Ty::U64);
     let (sp, w) = (wb.param(0), wb.local(Ty::U64));
@@ -103,7 +104,7 @@ fn kit() -> Kit {
     wb.assign(b0, w, Rvalue::Use(copy_place(first)));
     wb.ret(b0, copy_local(w));
     let word_of = pb.add(wb.finish());
-    let other = pb.ext("velt_rt_str_join", &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
+    let other = pb.ext("velt_test_other", &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
     Kit {
         pb,
         obj,

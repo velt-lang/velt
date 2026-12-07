@@ -31,6 +31,18 @@ impl super::Cx<'_> {
     /// The order the literal at `at` writes its keys in, when that is not the declaration's
     /// (`hir::Program::literal_orders`).
     pub(super) fn literal_order(&self, at: velt_common::Span) -> Option<Vec<u32>> {
+        self.literal_entry(at)
+            .filter(|o| o.first() != Some(&velt_sema::key_order::SPREAD_PLAN))
+    }
+
+    /// The plan of the spread literal at `at` (`key_order::SPREAD_PLAN`), after its marker.
+    pub(super) fn spread_plan(&self, at: velt_common::Span) -> Option<Vec<u32>> {
+        let o = self.literal_entry(at)?;
+        (o.first() == Some(&velt_sema::key_order::SPREAD_PLAN)).then(|| o[1..].to_vec())
+    }
+
+    /// The entry of `hir::Program::literal_orders` for the literal at `at`.
+    fn literal_entry(&self, at: velt_common::Span) -> Option<Vec<u32>> {
         let l = &self.hir.literal_orders;
         let key = |s: &velt_common::Span| (s.file.0, s.lo, s.hi);
         let i = l.binary_search_by_key(&key(&at), |(s, _)| key(s)).ok()?;

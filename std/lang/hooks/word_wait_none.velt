@@ -1,5 +1,6 @@
 // velt/lang/hooks (internal): no thread sleeps on a word where a program has one thread
-// (`#word-wait` on WebAssembly, whose runtime keeps its own `Mutex` lock).
+// (`#word-wait` on WebAssembly: a lock found held there is the thread's own, and its slow path stops
+// the program before it would wait, mutex_slow.velt and rw_read.velt).
 
 /** Nothing sleeps here. */
 export function wordWait(word: usize, expected: u32): void {}

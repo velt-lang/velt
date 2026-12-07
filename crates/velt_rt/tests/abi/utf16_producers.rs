@@ -5,9 +5,7 @@
 //! one, well-formedness as the model says) after each step, on every alphabet.
 //!
 //! - `push_wtf8` sequences, from every starting form, with the piece's summary given or counted,
-//!   pieces that join the previous one (a high surrogate meeting a low one) included;
-//! - the formatting producers that compute their output's counts by formula (`inspect` quoting,
-//!   `JSON.stringify` escaping) through the builder.
+//!   pieces that join the previous one (a high surrogate meeting a low one) included.
 
 use super::utf16_model::{show, wtf8_encode};
 use super::utf16_props::{gen_string, run, to_rt, units, Rng, Rt, ALL_ALPHABETS};

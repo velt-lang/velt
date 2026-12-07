@@ -183,7 +183,7 @@ impl ProgramBuilder {
             str_from_i64: pb.ext("velt_test_str_from_i64", &[I64, Ptr], Unit, false),
             str_concat: pb.ext("velt_hook_str_concat", &[Ptr, Ptr, Ptr], Unit, false),
             str_drop: pb.ext("velt_hook_str_drop", &[Ptr], Unit, false),
-            str_cmp: pb.ext("velt_rt_str_cmp", &[Ptr, Ptr], I32, false),
+            str_cmp: pb.ext("velt_test_str_cmp", &[Ptr, Ptr], I32, false),
         };
         (pb, rt)
     }

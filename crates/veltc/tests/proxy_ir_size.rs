@@ -65,6 +65,9 @@ const READ: &str = "const p = new Proxy({ a: 1 } as any, {});\nconsole.log(p.a a
 /// where a runtime call took one line. About 40 more since `panicKeyText` returns a copy of the
 /// key's text, not a view of it: a short key's bytes are inline in its parameter, gone after the
 /// call (goldens `lang/any_index_null_error`, `any_fraction_key_null`): 71,835 on Windows then.
+/// Fewer since an `any` table's format entry is made only where something formats a dynamic
+/// value (velt_vir `glue/demand.rs`): the program formats none, so it has no format glue for what
+/// its `any` values hold.
 /// About 450 more (72,289 on Windows) since std copies and drops a heap string (#2196):
 /// lowering calls std/lang/hooks/str_core's `strClone` (73 lines) and `strDrop` (159, with
 /// `dropSlice`, 86, out of line) and velt/lang/string/buffer_count's `free` (182) where
@@ -79,22 +82,24 @@ const READ: &str = "const p = new Proxy({ a: 1 } as any, {});\nconsole.log(p.a a
 /// string builder is std's (#2196): the templates of the messages push through str_core's
 /// builder hooks and velt/lang/string/builder_push, and a string piece through `strAppend`
 /// (append.velt, about 7,200 lines), where the runtime's builder took one line a push; prebuilt
-/// in a real build. About 9,500 more (91,707 on Linux) since std's own builder calls are std's
-/// builder (#2196 S4 step 3b): the messages' and the inspect hooks' pushes of bytes reach
-/// builder_push's `pushU8s` and append.velt's `appendBytes`, and a string in a container is
-/// quoted by std/lang/hooks/inspect's `inspectString` and `inspectKey` (std/lang/string/inspect_quote.velt),
-/// where the runtime's externs took one line a push; prebuilt in a real build. A real need can
-/// raise the budget; a new dependency of `Proxy` on the array algorithms or on `sort` can't get
-/// past it, nor can the executor (about 180,000 lines), which a program that runs no task never
-/// reaches.
-const READ_BUDGET: usize = 96_000;
+/// in a real build. A real need can raise the budget; a new dependency of `Proxy` on the array
+/// algorithms or on `sort` can't get past it, nor can the executor (about 180,000 lines), which
+/// a program that runs no task never reaches.
+const READ_BUDGET: usize = 86_500;
 
 #[test]
 fn one_proxy_stays_within_its_budget() {
-    let lines = release_ir(READ).lines().count();
+    let ir = release_ir(READ);
+    let lines = ir.lines().count();
     assert!(
         lines <= READ_BUDGET,
         "one `new Proxy` is {lines} lines of release IR, over its budget of {READ_BUDGET}"
+    );
+    // Nothing formats a dynamic value: no quoting of a string inside a container
+    // (std/lang/hooks/inspect_quote, about 2,100 lines), which only format glue reaches.
+    assert!(
+        !ir.contains("inspect__quote"),
+        "the quoting of strings in containers for a program that prints a number"
     );
 }
 
@@ -114,17 +119,21 @@ const PRINTS_ANY: &str = "const a: any = { a: 1 };\nconsole.log(a.a);\n";
 /// About 2,100 more since a string's byte slice is std's (#2196): the layout's pieces
 /// (inspect_layout's `replaceTail`, inspect_layout_parse's entries) are cut by `byteSlice`, with
 /// the same `countUnits` and SIMD helpers as [`READ_BUDGET`]'s. About 7,400 more on Windows
-/// since std writes stdout and stderr (#2196): the writer, as for `READ`. About 540 more since
-/// the end of a panic is std's (#2196): a member read through `any` can panic, as for `READ`
-/// (std/lang/hooks/panic's `panicKeyText` 391 lines, `panicExit` 152, on Windows): 55,882 on
-/// Windows then. About 460 more (56,339 on Windows) since std copies and drops a heap string
-/// (#2196): str_core's `strClone` and `strDrop`, as for `READ`. About 2,900 more (59,234 on
-/// Windows) since a string's `a + b` is std's (#2196): `strConcat`, `joinedText` and `loneOf`, as
-/// for `READ`, called by messages inlined into its main function and an index out of bounds.
-/// About 10,200 more (69,593 on Windows, 66,839 on Linux) since lowering's string builder is
-/// std's (#2196): the builder hooks and `strAppend`, as for `READ`. About 10,100 more (76,956 on
-/// Linux) since std's own builder calls are std's builder (#2196 S4 step 3b), as for `READ`.
-const PRINTS_ANY_BUDGET: usize = 80_000;
+/// since std writes stdout and stderr (#2196): the writer, as for `READ`. About 2,600 more since
+/// strings inside containers are quoted by std (#2196): the value may hold strings, and
+/// std/lang/hooks/inspect_quote (about 2,100 lines) and `inspectStr`'s plain-ASCII path inlined
+/// into the format glue are prebuilt the same way. About 1,400 more on Windows since the
+/// writer's lock waits on a word (std/lang/hooks/stdout_lock and word_wait_win32).
+/// About 540 more since the end of a panic is std's (#2196): a member read through `any` can
+/// panic, as for `READ` (std/lang/hooks/panic's `panicKeyText` 391 lines, `panicExit` 152, on
+/// Windows): 55,882 on Windows then, 59,450 with the quoting (57,404 on Linux). About 460 more
+/// since std copies and drops a heap string (#2196): str_core's `strClone` and `strDrop`, as for
+/// `READ`: 59,733 on Windows. About 2,900 more since a string's `a + b` is std's (#2196):
+/// `strConcat`, `joinedText` and `loneOf`, as for `READ`, called by messages inlined into its
+/// main function and an index out of bounds: 62,628 on Windows. About 10,200 more since
+/// lowering's string builder is std's (#2196): the builder hooks and `strAppend`, as for `READ`:
+/// 72,987 on Windows with all of the above.
+const PRINTS_ANY_BUDGET: usize = 73_500;
 
 #[test]
 fn printing_an_any_stays_within_its_budget() {

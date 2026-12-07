@@ -1,6 +1,7 @@
 // velt/lang/hooks (tests): a borrower's take of a busy worker's input (sched_spread.velt `lend`,
 // sched_take.velt `take`) on a worker block and tasks built by hand: the tasks that may not move
-// stay where they were, in their order, and the worker is left alone (`E_NOBORROW`) only when
+// stay where they were, in their order (and the fair pass over the second queue's that stay
+// covers them still), and the worker is left alone (`E_NOBORROW`) only when
 // the older half held tasks and all of them stayed; and the window's clock (`maybeHelp`): its
 // skipped reads end at a monitor's tick (a change of pace, #2981). Run from a copy of std by
 // crates/veltc/tests/std_scheduler_workers.rs (macOS and Linux: the scheduler's modules don't link
@@ -9,6 +10,7 @@ import { describe, expect, it } from "velt/test";
 import * as m from "./sched_mem";
 import * as q from "./sched_queue";
 import * as sp from "./sched_spread";
+import * as tq from "./sched_take";
 import * as t from "./sched_task";
 
 /** The bytes of a hand-built task: past its last field the take reads (`T_NEXT`, `T_FLAGS`). */
@@ -148,5 +150,63 @@ describe("velt/lang/hooks spread clock", () => {
     }
     expect(looks).toBe(1);
     m.release(w, t.E_SIZE);
+  });
+});
+
+/** A worker block whose second queue holds new tasks, `pinned[i]` whether the `i`th may not move. */
+function rest(pinned: bool[]): usize {
+  const w = m.zeroed(t.E_SIZE);
+  for (const p of pinned) {
+    const k = m.zeroed(TASK);
+    if (p) {
+      m.st32(k + t.T_FLAGS, t.PINNED);
+    }
+    q.pushRest(w, k, t.M_SHARED);
+  }
+  return w;
+}
+
+/** The tasks of `w`'s second queue, in order. */
+function second(w: usize): usize[] {
+  const all: usize[] = [];
+  let k = m.ld(w + t.E_HEAD);
+  while (k !== 0) {
+    all.push(k);
+    k = m.ld(k + t.T_NEXT);
+  }
+  return all;
+}
+
+describe("velt/lang/hooks takes and the fair pass", () => {
+  // A pinned spawn at the head of the second queue, a pass over it (input waits for it,
+  // sched_spawn_first.velt), and tasks behind it that may move (#4491).
+  it("keeps the pass over the pinned tasks an offer skips, and ends it for those it takes", () => {
+    const w = rest([true, false, false, false]);
+    const all = second(w);
+    m.st(w + t.E_FAIR_LEFT, 1);
+    // Half of four, the first two: the pinned task stays, the one behind the pass goes.
+    expect(order(all, tq.takeHalf(w, false, false))).toBe("1 ");
+    expect(m.ld(w + t.E_FAIR_LEFT)).toBe(1);
+    expect(m.ld(w + t.E_HEAD)).toBe(all[0]);
+    free(w, all);
+    // A pass over three: the one taken from it leaves it, the pinned one stays in it.
+    const v = rest([true, false, false, false]);
+    const more = second(v);
+    m.st(v + t.E_FAIR_LEFT, 3);
+    expect(order(more, tq.takeHalf(v, false, false))).toBe("1 ");
+    expect(m.ld(v + t.E_FAIR_LEFT)).toBe(2);
+    free(v, more);
+  });
+
+  it("keeps the pass over the pinned tasks a start of fresh tasks skips", () => {
+    const w = rest([true, false, false]);
+    const all = second(w);
+    m.st(w + t.E_FAIR_LEFT, 1);
+    expect(order(all, tq.takeFresh(w, 3, 1))).toBe("1 ");
+    expect(m.ld(w + t.E_FAIR_LEFT)).toBe(1);
+    m.st(w + t.E_FAIR_LEFT, 2);
+    expect(order(all, tq.takeFresh(w, 3, 1))).toBe("2 ");
+    expect(m.ld(w + t.E_FAIR_LEFT)).toBe(1);
+    free(w, all);
   });
 });

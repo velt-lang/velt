@@ -1,0 +1,21 @@
+// Object.assign into a Record view of a class instance whose only field is a function (which
+// reflection leaves out of the view's fields) and of one with a setter alone: the function field
+// and the setter take the keys, as in Node; neither is a key the shape lacks (#4472). Node twin:
+// record_view_member_assign.mjs (the objects sealed).
+class OnlyFn {
+  cb: () => number = () => 1;
+}
+class OnlySetter {
+  seen: number = 0;
+  set v(x: number) {
+    this.seen = x;
+  }
+}
+const o = new OnlyFn();
+const r = o as any as Record<string, any>;
+Object.assign(r, { cb: () => 7 });
+console.log(o.cb());
+const s = new OnlySetter();
+const rs = s as any as Record<string, any>;
+Object.assign(rs, { v: 5 });
+console.log(s.seen);
