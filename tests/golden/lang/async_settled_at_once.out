@@ -1,0 +1,11 @@
+stored 3: run a, after a, run b, after b
+loop 10 5
+dropped: run dropped
+throws: run t, after t, caught thrown t
+all 1+2+3: run x, run y, run z
+allSettled fulfilled rejected: run ok, run bad
+all with a throw: run first, run second, all rejected thrown second
+waits 3: run w, after w, resumed w
+nested 11: run o.inner, o after inner, after o
+methods 5 2 5
+claimed later: run late, run between, resumed between, late 6

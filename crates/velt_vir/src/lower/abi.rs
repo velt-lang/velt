@@ -23,6 +23,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             cx,
             targs,
             glue: false,
+            concat_hint: false,
             many_strict: false,
             locals: vec![],
             blocks: vec![],
