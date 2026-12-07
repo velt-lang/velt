@@ -150,11 +150,11 @@ impl FnCx<'_, '_> {
     }
 
     /// Is a value of `t` a number, a string, a boolean, `null` or `undefined`, whatever it
-    /// holds (a nullable or a union of those)?
+    /// holds (a nullable or a union of those)? `never` too, as [`Self::typed_kind`] takes it.
     fn is_scalar(&mut self, t: TyId) -> bool {
         let t = self.cx.widened(t);
         match self.cx.ty.kind(t).clone() {
-            TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Str => true,
+            TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Str | TyKind::Never => true,
             TyKind::Option(e, _) => self.is_scalar(e),
             TyKind::Adt(d, args) => match self.cx.enum_info(d) {
                 Some(e) if e.is_union => {
@@ -193,7 +193,9 @@ impl FnCx<'_, '_> {
             .any_ty()
             .expect("ICE: console format: `any` checked before");
         // std's side is loaded only by a program with such a line (velt_common `on_demand.rs`).
-        self.cx.hook_fn(&HOOKS[ix::console_formats], span);
+        if !self.format_hook(ix::console_formats, span) {
+            return self.error_expr(span);
+        }
         let h = self.printed_expr(f);
         let t = self.cx.widened(h.ty);
         let string = matches!(self.cx.ty.kind(t), TyKind::Str);
@@ -272,10 +274,14 @@ impl FnCx<'_, '_> {
         }
         let (text, list) = (ty::Str::of(text), ty::Array::<ty::Any>::of(list));
         if scalars {
-            self.cx.hook_fn(&HOOKS[ix::console_format_scalars], span);
+            if !self.format_hook(ix::console_format_scalars, span) {
+                return self.error_expr(span);
+            }
             return hooks::console_format_scalars(text, list).emit(self, str_, span);
         }
-        self.cx.hook_fn(&HOOKS[ix::console_format_line], span);
+        if !self.format_hook(ix::console_format_line, span) {
+            return self.error_expr(span);
+        }
         hooks::console_format_line(text, list).emit(self, str_, span)
     }
 
@@ -298,7 +304,9 @@ impl FnCx<'_, '_> {
         } else {
             ix::console_format_numeric
         };
-        self.cx.hook_fn(&HOOKS[hook], span);
+        if !self.format_hook(hook, span) {
+            return self.error_expr(span);
+        }
         let (mut nums, mut strs) = (vec![], vec![]);
         for (h, &k) in held.iter().zip(kinds) {
             // A literal type's value (`"x" | "y"`, `1 | 2`) as its base type's, which its kind is
@@ -307,7 +315,7 @@ impl FnCx<'_, '_> {
             let v = self.widen_value(v);
             match k {
                 TYPED_NUM => nums.push(self.coerce(v, f64)),
-                TYPED_STR => strs.push(v),
+                TYPED_STR => strs.push(self.coerce(v, str_)),
                 _ => strs.push(self.js_text(v, "a `console.log` argument")),
             }
         }
@@ -330,14 +338,24 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// The kind std's `consoleFormatTyped` takes a value of `t` as, when it takes one.
+    /// Is std's function of hook table row `hook` there for this line? Not when this check's
+    /// demand of its module was refused: the check is thrown away and the next has the module up
+    /// front (`Ctx::hook_fn`); nor in an editor's check, which loads nothing.
+    fn format_hook(&mut self, hook: usize, span: Span) -> bool {
+        self.cx.hook_fn(&HOOKS[hook], span).is_some()
+    }
+
+    /// The kind std's `consoleFormatTyped` takes a value of `t` as, when it takes one. A `never`
+    /// value (a `catch` variable's whose `try` throws nothing typed) is never reached: taken as
+    /// a string, so that the line calls what it calls with that variable a `TypeError`, whose
+    /// `catch` must check the same either way (`catch_any.rs` `takes_type_error`).
     fn typed_kind(&mut self, t: TyId) -> Option<u8> {
         let t = self.cx.widened(t);
         match self.cx.ty.kind(t) {
             TyKind::Float(_) => Some(TYPED_NUM),
             TyKind::Int(_) => Some(TYPED_INT),
             TyKind::Bool => Some(TYPED_BOOL),
-            TyKind::Str => Some(TYPED_STR),
+            TyKind::Str | TyKind::Never => Some(TYPED_STR),
             _ => None,
         }
     }
