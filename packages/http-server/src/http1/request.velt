@@ -27,6 +27,11 @@ export class Http1Request extends HttpRequest {
   // The response being answered, which the watch reports to (it holds none, `ClientWatch`):
   // nothing the response holds leads back here.
   private answer: ClientEnd | null = null;
+  // The last `Host` value a URL was made with and its origin (`http://host`): the requests of
+  // a connection mostly name one host, so `absoluteUrl` makes the origin once.
+  private originHost: string = "";
+  private origin: string = "";
+  private originSecure: bool = false;
 
   constructor(parser: Parser, conn: TcpStream, idle: i64, requestMs: i64 = 300000) {
     super();
@@ -72,6 +77,26 @@ export class Http1Request extends HttpRequest {
 
   target(): string {
     return this.head.text(this.head.targetStart, this.head.targetEnd);
+  }
+
+  /// The absolute URL, `http://host/target` (`https://` when `secure`), the host from the first
+  /// `Host` header or `localhost` (`Received.url`): the origin is kept while the host repeats.
+  absoluteUrl(secure: bool): string {
+    const h = this.head;
+    const i = h.find("host");
+    if (i < 0) {
+      return (secure ? "https://localhost" : "http://localhost") + this.target();
+    }
+    if (
+      this.origin == "" ||
+      secure != this.originSecure ||
+      !h.buf.utf8Equals(this.originHost, h.heads[i + 2], h.heads[i + 3])
+    ) {
+      this.originHost = h.value(i);
+      this.origin = (secure ? "https://" : "http://") + this.originHost;
+      this.originSecure = secure;
+    }
+    return this.origin + this.target();
   }
 
   header(name: string): string | null {

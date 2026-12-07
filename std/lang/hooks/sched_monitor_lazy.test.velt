@@ -1,0 +1,109 @@
+// velt/lang/hooks (tests): what a rescue takes of a lazy worker 0's spawns (sched_monitor_lazy.velt
+// `halfOfStack`, #4492). The monitor takes the tasks that may move of the older half of the stack
+// the poll spawned onto; pinned and anchored spawns stay on the stack in their order, so the
+// worker joins them to its queue as they were spawned. Sent back through the inbox, a pinned spawn
+// came in as input after the poll, and the fair pass of the spawns (sched_spawn_first.velt) ran the
+// later spawns ahead of it. Hand-made task blocks stand in for the spawns, a word for the stack.
+import { describe, expect, it } from "velt/test";
+import * as m from "velt/lang/hooks/sched_mem";
+import * as ml from "velt/lang/hooks/sched_monitor_lazy";
+import * as q from "velt/lang/hooks/sched_queue";
+import * as t from "velt/lang/hooks/sched_task";
+
+/** Bytes of a hand-made task block: past every field these read or write. */
+const TASK: usize = 256;
+
+/** Task blocks, one per flag word in `flags` (`t.PINNED`, `t.ANCHORED` or 0). */
+function tasks(flags: u32[]): usize[] {
+  const out: usize[] = [];
+  for (const f of flags) {
+    const k = m.zeroed(TASK);
+    m.st32(k + t.T_FLAGS, f);
+    out.push(k);
+  }
+  return out;
+}
+
+/** Pushes `ks` (oldest first) onto the stack at `head`, as a poll's spawns go on. */
+function spawnAll(head: usize, ks: usize[]): void {
+  for (const k of ks) {
+    m.pushStack(head, k, t.T_NEXT);
+  }
+}
+
+/** The indices in `ks` of chain `k` (oldest first). */
+function order(k: usize, ks: usize[]): number[] {
+  const out: number[] = [];
+  let at = k;
+  while (at !== 0) {
+    out.push(ks.indexOf(at) as number);
+    at = m.ld(at + t.T_NEXT);
+  }
+  return out;
+}
+
+/** The indices in `ks` of the stack at `head`, oldest first, as the worker joins it. */
+function stackOrder(head: usize, ks: usize[]): number[] {
+  return order(q.reverse(m.takeStack(head)), ks);
+}
+
+function releaseAll(head: usize, ks: usize[]): void {
+  for (const k of ks) {
+    m.release(k, TASK);
+  }
+  m.release(head, 8);
+}
+
+describe("a rescue's take of a lazy worker 0's spawns (#4492)", () => {
+  it("leaves pinned spawns on the stack, in the order they were spawned", () => {
+    const head = m.zeroed(8);
+    const ks = tasks([t.PINNED, t.PINNED, t.PINNED]);
+    try {
+      spawnAll(head, ks);
+      expect(order(ml.halfOfStack(head), ks)).toEqual([]);
+      expect(stackOrder(head, ks)).toEqual([0, 1, 2]);
+    } finally {
+      releaseAll(head, ks);
+    }
+  });
+
+  it("takes the movable spawns of the older half; the others keep their order", () => {
+    const head = m.zeroed(8);
+    // The older half is 0, 1 and 2: 1 and 2 may move, 0 is pinned; 3 is anchored, 4 newer.
+    const ks = tasks([t.PINNED, 0, 0, t.ANCHORED, 0]);
+    try {
+      spawnAll(head, ks);
+      expect(order(ml.halfOfStack(head), ks)).toEqual([1, 2]);
+      expect(stackOrder(head, ks)).toEqual([0, 3, 4]);
+    } finally {
+      releaseAll(head, ks);
+    }
+  });
+
+  it("takes the older half of spawns that may all move", () => {
+    const head = m.zeroed(8);
+    const ks = tasks([0, 0, 0, 0]);
+    try {
+      spawnAll(head, ks);
+      expect(order(ml.halfOfStack(head), ks)).toEqual([0, 1]);
+      expect(stackOrder(head, ks)).toEqual([2, 3]);
+    } finally {
+      releaseAll(head, ks);
+    }
+  });
+
+  it("puts the spawns back under those the poll pushed meanwhile", () => {
+    const head = m.zeroed(8);
+    const ks = tasks([t.PINNED, t.PINNED, 0, 0]);
+    try {
+      // 0 and 1 were taken and go back (newest first); 2 and 3 were spawned since the take.
+      m.st(ks[1] + t.T_NEXT, ks[0]);
+      m.st(ks[0] + t.T_NEXT, 0);
+      spawnAll(head, [ks[2], ks[3]]);
+      ml.putBack(head, ks[1]);
+      expect(stackOrder(head, ks)).toEqual([0, 1, 2, 3]);
+    } finally {
+      releaseAll(head, ks);
+    }
+  });
+});

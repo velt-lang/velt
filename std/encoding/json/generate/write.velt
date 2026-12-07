@@ -32,7 +32,8 @@ import {
 } from "velt/encoding/json/generate/facts";
 import { stringifyProblem } from "velt/encoding/json/generate/check";
 import { writeEntries } from "velt/encoding/json/generate/entries";
-import { writeFields, writerOf, writeValue } from "velt/encoding/json/generate/values";
+import { writeFields } from "velt/encoding/json/generate/fields";
+import { writerOf, writeValue } from "velt/encoding/json/generate/values";
 
 /**
  * The code that writes `v` of class (or `Map`, `Set`) type `t` as its dynamic class when it is

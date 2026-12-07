@@ -1,0 +1,197 @@
+// A value typed as a class without `valueOf()` that holds a subclass with one: `a + ""`,
+// `"" + a` and `+=` call the subclass's first (the hint "default"), while `${a}`, `String(a)`
+// and `join` call `toString()` first, as Node does (#4494). Also `| null`, optional
+// parameters, fields, call results, generic classes, an override of the subclass's
+// `valueOf()`, a subclass of `Error` and generic subclasses (each instantiation's own).
+class A {
+  n = 1;
+}
+
+class V extends A {
+  valueOf(): number {
+    return 42;
+  }
+  toString(): string {
+    return "V!";
+  }
+}
+
+class V2 extends A {
+  valueOf(): number {
+    return 7;
+  }
+}
+
+class V3 extends V2 {
+  toString(): string {
+    return "V3";
+  }
+}
+
+class V4 extends V {
+  override valueOf(): number {
+    return 4;
+  }
+}
+
+class T extends A {
+  toString(): string {
+    return "T";
+  }
+}
+
+class E extends Error {
+  valueOf(): number {
+    return 5;
+  }
+}
+
+function f(a: A) {
+  console.log(`${a}`, String(a), a + "", "" + a, [a].join());
+}
+
+function g<X>(x: X): string {
+  return "" + x;
+}
+
+function h(a: A | null): string {
+  return "<" + a;
+}
+
+f(new V());
+f(new V2());
+f(new V3());
+f(new V4());
+f(new T());
+f(new A());
+console.log(g<A>(new V()), g<A>(new V2()), g<A>(new T()));
+console.log(h(new V()), h(null), h(new T()));
+let s = "x";
+const a: A = new V2();
+s += a;
+console.log(s);
+const e: Error = new E("m");
+console.log("" + e, `${e}`);
+
+function u(a?: A): string {
+  return a + "|";
+}
+
+console.log(u(new V()), u(), u(new A()));
+
+class Box {
+  a: A = new V2();
+}
+
+const b = new Box();
+console.log(b.a + "!", "" + b.a);
+
+function mk(): A {
+  return new V();
+}
+
+console.log(mk() + "", [new V(), new A(), new V2()].map((x: A) => x + "").join(" "));
+
+class G<T> {
+  v: T;
+  constructor(v: T) {
+    this.v = v;
+  }
+}
+
+class GV<T> extends G<T> {
+  valueOf(): number {
+    return 9;
+  }
+}
+
+const gg: G<string> = new GV<string>("s");
+console.log(gg + "", `${gg}`);
+
+// Generic subclasses of a class that is not generic: each instantiation's own `valueOf()`,
+// through a generic chain, an override in a generic subclass, a generic base, an array of the
+// base class and after an `await`.
+class K<T> extends A {
+  t: T;
+  constructor(t: T) {
+    super();
+    this.t = t;
+  }
+  valueOf(): number {
+    return 9;
+  }
+  toString(): string {
+    return "K!";
+  }
+}
+class K2<T> extends A {
+  t: T;
+  constructor(t: T) {
+    super();
+    this.t = t;
+  }
+  valueOf(): number {
+    return 3;
+  }
+}
+class M<T> extends A {
+  m: T;
+  constructor(m: T) {
+    super();
+    this.m = m;
+  }
+}
+class KM<T> extends M<T> {
+  constructor(m: T) {
+    super(m);
+  }
+  valueOf(): string {
+    return "km";
+  }
+}
+class KO<T> extends K<T> {
+  constructor(t: T) {
+    super(t);
+  }
+  override valueOf(): number {
+    return 10;
+  }
+}
+class GB<T> {
+  g: T;
+  constructor(g: T) {
+    this.g = g;
+  }
+}
+class GBV<T> extends GB<T> {
+  constructor(g: T) {
+    super(g);
+  }
+  valueOf(): boolean {
+    return true;
+  }
+}
+class GBW<T> extends GB<T> {
+  constructor(g: T) {
+    super(g);
+  }
+  toString(): string {
+    return "GW";
+  }
+}
+f(new K<number>(1));
+f(new K2<string>("s"));
+f(new KM<number>(2));
+f(new KO<boolean>(true));
+const ks: A[] = [new K<number>(1), new K2<string>("s"), new A()];
+console.log(ks.map((x: A) => x + "").join(" "));
+console.log(h(new K2<number>(5)), h(null));
+function gb(b: GB<string>): string {
+  return b + "|" + `${b}`;
+}
+console.log(gb(new GBV<string>("x")), gb(new GBW<string>("y")), gb(new GB<string>("z")));
+async function later(a: A): Promise<string> {
+  await Promise.resolve(0);
+  return a + "!";
+}
+later(new K<number>(1)).then((s: string) => console.log(s));

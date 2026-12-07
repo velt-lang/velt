@@ -448,7 +448,7 @@ impl<'a, 'w> Walker<'a, 'w> {
         match &e.kind {
             E::Ident(id) => self.reference(id),
             E::Lit(_) | E::NumArray(_) | E::This | E::Super => {}
-            E::Template { exprs, .. } | E::Array(exprs) => self.exprs(exprs),
+            E::Template { exprs, .. } | E::Array(exprs) | E::Comma(exprs) => self.exprs(exprs),
             E::Unary { expr, .. }
             | E::Update { target: expr, .. }
             | E::Spread(expr)

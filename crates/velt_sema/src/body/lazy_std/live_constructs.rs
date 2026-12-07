@@ -166,6 +166,11 @@ pub(crate) fn too_late(cx: &mut Ctx, assumed: &mut Assumed) -> bool {
             added = true;
         }
     }
+    // A private module of an object whose hooks were declared, loaded after them: the object's
+    // state would be in two copies. No program reaches it (its importers load up front).
+    if let Some(object) = super::super::hook_stubs::late_conflicts(cx).first() {
+        panic!("ICE: a private module of the prebuilt object `{object}` loaded after its hooks");
+    }
     let live: Vec<_> = cx.lazy.live.live.iter().copied().collect();
     let mut thrown: Vec<TyId> = (live.iter())
         // A finished unit's as the app's passes raised them (`units::raised`).
@@ -592,7 +597,8 @@ pub(super) fn demanded_for(present: ConstructSet) -> ConstructSet {
         | Construct::DynamicNumber.bit()
         | Construct::DeepEq.bit()
         | Construct::StrOrder.bit()
-        | Construct::RwLock.bit();
+        | Construct::RwLock.bit()
+        | Construct::TupleView.bit();
     let (text, write) = (Construct::TextFloat.bit(), Construct::WriteFloat.bit());
     let own = alone | text | write;
     let integer = match present & !own {
@@ -756,6 +762,11 @@ pub(super) fn note_program_code(
 ) {
     cx.lazy.live.texts.extend(&w.texts[first_text..]);
     note_program_dyn(cx, &w.into_any[into_any..]);
+    super::super::tuple_conversions::note_tuple_conversions(
+        cx,
+        &w.conversions[conversions..],
+        &w.into_any[into_any..],
+    );
     if !cx.lazy.record_hooks {
         super::super::record_conversions::note_user_conversions(
             cx,

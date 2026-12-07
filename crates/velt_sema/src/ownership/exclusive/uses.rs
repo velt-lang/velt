@@ -106,6 +106,12 @@ pub(super) struct Collector<'a, 'm> {
     pub held: &'a FxHashMap<LocalId, DefId>,
     /// The params of each function that may reach a function value.
     pub value_params: &'a crate::value_params::ValueParams,
+    /// What each function may replace below its params (`stores.rs`): a call that replaces
+    /// nothing on the way to a part leaves it where it is.
+    pub stores: &'a super::stores::Stores,
+    /// The declared params (`this` too) that may be the same value, each with the first of them:
+    /// `w` and `q` of `f(w: A, q: A)` when it is called as `f(a, a)`.
+    pub params: &'a FxHashMap<LocalId, LocalId>,
 }
 
 impl Collector<'_, '_> {
@@ -144,7 +150,7 @@ impl Collector<'_, '_> {
         }
     }
 
-    fn root(&self, l: LocalId) -> Place {
+    pub(super) fn root(&self, l: LocalId) -> Place {
         self.aliases.get(&l).cloned().unwrap_or(Place {
             root: l,
             proj: vec![],

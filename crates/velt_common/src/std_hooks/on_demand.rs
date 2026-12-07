@@ -70,6 +70,9 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     // The order of strings (#2196): an ordering of what may be strings (`Construct::StrOrder`), and
     // the prelude's `compareTo` by role.
     "std/lang/hooks/str_order",
+    // Tuple views (#3055), demanded where the program's code may make one
+    // (`Construct::TupleView`).
+    "std/lang/hooks/tuple_view",
     // A `number` stored into an integer array's element (#3182), demanded where sema finds one.
     "std/lang/hooks/int_store",
     "std/lang/hooks/number_shortest",

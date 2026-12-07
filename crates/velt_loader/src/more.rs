@@ -258,10 +258,10 @@ pub(crate) fn load_up_front(loader: &mut Loader, queue: &mut VecDeque<usize>) {
     let Some(importer) = loader.modules.iter().position(|m| m.is_std) else {
         return;
     };
-    // The executor in Velt, on a native target (the `std-scheduler` condition); with it, what std
-    // calls by role (`hookCall`, #2882).
+    // The executor in Velt where it runs the program: a native target (the `std-scheduler`
+    // condition) or WebAssembly (#3905); with it, what std calls by role (`hookCall`, #2882).
     let conditions = super::conditional::load_conditions(loader.opts);
-    let native = conditions.iter().any(|c| c == vpm::imports::STD_SCHEDULER);
+    let executor = (conditions.iter()).any(|c| c == vpm::imports::STD_SCHEDULER || c == "wasm");
     // std's writer of stdout and stderr is a native target's and WASI's (`#stdout-sys`' `native`
     // and `wasi` variants call it): a JS host's writer is the runtime's.
     let writer_target = conditions.iter().any(|c| c == "native" || c == "wasi");
@@ -269,8 +269,11 @@ pub(crate) fn load_up_front(loader: &mut Loader, queue: &mut VecDeque<usize>) {
     // A debug compiler's cell check under it too (velt_sema `lazy_std` `sched_hooks`); none
     // when the caller serves them on demand still (`LoadOptions::demand_executor`).
     let cells = velt_common::std_module!(lang_hooks_sched_cells);
+    // A JS host's turns too (`HOST_MODULES`), which WASI can't compile.
+    let js_host = conditions.iter().any(|c| c == "js");
     let sched = (EXECUTOR_MODULES.iter().copied())
-        .filter(|_| native && !loader.opts.demand_executor)
+        .chain(HOST_MODULES.iter().copied().filter(|_| js_host))
+        .filter(|_| executor && !loader.opts.demand_executor)
         .filter(|m| *m != cells || cfg!(debug_assertions));
     let paths = (velt_common::std_hooks::ON_DEMAND_MODULES.iter().copied())
         .filter(|p| writer_target || *p != writer);
@@ -299,6 +302,10 @@ const EXECUTOR_MODULES: &[&str] = &[
     velt_common::std_module!(process_child_reactor),
     velt_common::std_module!(net_dns_lookup_sched),
 ];
+
+/// The executor's modules of a JS host only: the turns the host drives (velt_common
+/// `prebuilt::HOST_MODULES`).
+const HOST_MODULES: &[&str] = &[velt_common::std_module!(lang_hooks_sched_host)];
 
 /// The modules of the TLS client and server, which `hookCall`s of `sched_tls_listen`,
 /// `sched_tls_connect` and `sched_tls_handshake` demand (velt_common `std_hooks.rs`, #2392).
@@ -332,7 +339,7 @@ pub fn json_replace_module(path: &str) -> bool {
 /// Is `path` (a canonical std module path) one of the executor in Velt's modules, which a caller
 /// with std up front may still serve on demand (`LoadOptions::demand_executor`)?
 pub fn executor_module(path: &str) -> bool {
-    EXECUTOR_MODULES.contains(&path)
+    EXECUTOR_MODULES.contains(&path) || HOST_MODULES.contains(&path)
 }
 
 /// Does std root `std` hold module `path` as a file?

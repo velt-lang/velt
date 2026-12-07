@@ -5,26 +5,52 @@
 // the process; an entry that doesn't (a test runner) stamps it on the first read. No executor
 // module is imported here.
 
-import { monotonicNs, realtimeNs } from "#clock";
-
-/** `performance.now()`'s origin on the monotonic clock, in nanoseconds; 0 until stamped. */
-const ORIGIN = new Atomic<u64>(0);
+import { monotonicNs, monotonicNsAt, realtimeNs } from "#clock";
+import { inline } from "velt/lang/intrinsics";
+import { CLOCK_ORIGIN } from "./process_statics";
 
 /** Stamps the time origin, once: `velt_main`'s first step in a program that reads a clock. */
 export function clockStart(): void {
-  ORIGIN.compareExchange(0, monotonicNs(), "relaxed", "relaxed");
+  CLOCK_ORIGIN.compareExchange(0, monotonicNs(), "relaxed", "relaxed");
 }
 
 /** `performance.now()`: milliseconds since the time origin, with their fraction. */
 export function perfNow(): f64 {
-  let origin = ORIGIN.load("relaxed");
+  let origin = CLOCK_ORIGIN.load("relaxed");
   if (origin === 0) {
     clockStart();
-    origin = ORIGIN.load("relaxed");
+    origin = CLOCK_ORIGIN.load("relaxed");
   }
   // A clock that couldn't be read (0) reads as the origin, never as a wrapped difference.
   const now = monotonicNs();
   return now > origin ? ((now - origin) as f64) / 1000000.0 : 0.0;
+}
+
+/**
+ * `perfNow` in whole nanoseconds, without the float: the clock the executor's timers count by
+ * (sched_sleep.velt `clock`), read once per round of yields while a timer is set.
+ */
+export function sinceOriginNs(): u64 {
+  let origin = CLOCK_ORIGIN.load("relaxed");
+  if (origin === 0) {
+    clockStart();
+    origin = CLOCK_ORIGIN.load("relaxed");
+  }
+  const now = monotonicNs();
+  return now > origin ? now - origin : 0;
+}
+
+/**
+ * Is the clock, read into `p` (16 bytes, 8-aligned, the caller's for this call: the executor's
+ * worker block, sched_clock_at.velt `clockBefore`), before `at` nanoseconds since the origin
+ * (`sinceOriginNs() < at`)? One compare on the monotonic clock, with `at` moved onto it: no
+ * thread's buffer to find, and no test for the origin. A clock at or before the origin is before
+ * any `at` above 0, as `sinceOriginNs` reads 0 there; with the origin not stamped yet, or an `at`
+ * that wraps past the clock's range, the clock reads as at or past `at`.
+ */
+@inline("always")
+export function beforeSinceOriginAt(p: usize, at: u64): bool {
+  return monotonicNsAt(p) < CLOCK_ORIGIN.load("relaxed") + at;
 }
 
 /** `Date.now()`: whole milliseconds since the Unix epoch, rounded down (before it too). */
