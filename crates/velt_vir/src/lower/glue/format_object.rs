@@ -354,9 +354,10 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// An object that shows no fields: `text` (`Name {}`), or at `%o`'s depth, when its class has
-    /// accessors (`AdtDef::accessors`), `Name { [f]: [Getter] }`, which Node cuts to `[Name]`
-    /// past the limit as any object with entries.
+    /// An object that shows no fields: `text` (`Name {}`), or at `%o`'s depth within the limit,
+    /// when its class has accessors (`AdtDef::accessors`), `Name { [f]: [Getter] }`. Past the
+    /// limit it stays `text`: Node lists a prototype's accessors only within it, and prints an
+    /// object without own keys before it checks the depth.
     fn format_no_fields(
         &mut self,
         buf: &Operand,
@@ -371,7 +372,6 @@ impl FnLower<'_, '_> {
         }
         let open = name.as_ref().map(|n| format!("{n} ")).unwrap_or_default();
         let full = format!("{open}{{ {accessors} }}");
-        let cut = format!("[{}]", name.as_deref().unwrap_or("Object"));
         let hidden = self.hidden_depth(depth);
         let (hidden_bb, plain_bb, done) = (self.new_block(), self.new_block(), self.new_block());
         self.branch(hidden, hidden_bb, plain_bb);
@@ -379,7 +379,8 @@ impl FnLower<'_, '_> {
         self.push_text(buf, text);
         self.goto(done);
         self.switch_to(hidden_bb);
-        self.within_depth(buf, depth, &cut, None, |lw, _| lw.push_text(buf, &full));
+        let cut = |lw: &mut Self| lw.push_text(buf, text);
+        self.within_depth_by(buf, depth, cut, None, |lw, _| lw.push_text(buf, &full));
         self.goto(done);
         self.switch_to(done);
     }

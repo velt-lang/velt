@@ -47,6 +47,7 @@ console.log("%o", new C());
 console.log("%o", [new C()]);
 console.log("%o", { a: { b: { c: { e: new D() } } } });
 console.log("%o", { a: { b: { c: { d: { e: new D() } } } } });
+console.log([[[new D()]]]);
 console.log("%o", new D());
 console.log("%o", new E());
 // Without `%o` they stay hidden.
