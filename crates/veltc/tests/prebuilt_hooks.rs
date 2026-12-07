@@ -516,7 +516,8 @@ fn a_program_reaching_one_module_links_its_object() {
     use velt_common::std_hooks::{prebuilt, HOOKS};
     let tested = |m: &str| m == "lang_hooks_prebuilt_probe" || ALONE.iter().any(|(t, ..)| *t == m);
     // The executor's modules have an object on WebAssembly only (tests/prebuilt_executor_wasm.rs).
-    let native = |m: &'static str| prebuilt::for_target(prebuilt::object_of(m, false), false);
+    let native =
+        |m: &'static str| prebuilt::for_target(prebuilt::object_of(m, false), false, false);
     for h in (HOOKS.iter()).filter(|h| h.prebuilt && native(h.module_entry)) {
         assert!(tested(h.module_entry), "add {} to ALONE", h.module_entry);
     }
@@ -724,23 +725,89 @@ main();
     }
 }
 
-/// WebAssembly links no objects: the build loads the module, whatever the cache holds.
+/// WebAssembly links objects of its own: a native build's don't serve it, so it loads the module
+/// (and, filling, stores the object); then it calls the object, std's number printer's too, which
+/// call the program's writer and end of a panic. Same output each time, under WASI and on a JS
+/// host.
 #[test]
-fn webassembly_loads_the_module() {
-    if wasm_tools::missing_tools("wasm32-wasip1", "wasmtime").is_some() {
-        return;
+fn webassembly_calls_its_own_objects() {
+    for (target, runner) in [
+        ("wasm32-wasip1", "wasmtime"),
+        ("wasm32-unknown-unknown", "node"),
+    ] {
+        if wasm_tools::missing_tools(target, runner).is_some() {
+            continue;
+        }
+        wasm_tools::build_runtime(&wasm_tools::root(), target);
+        let dir = test_dir::TestDir::new();
+        wasm_calls_its_own_objects(dir.path(), target);
     }
-    wasm_tools::build_runtime(&wasm_tools::root(), "wasm32-wasip1");
-    let dir = test_dir::TestDir::new();
-    let dir = dir.path();
+}
+
+fn wasm_calls_its_own_objects(dir: &Path, target: &str) {
+    let wasm = ["run", "--target", target];
     velt(dir, "a.velt", FIRST, &["run", "--release"], &[FILL]);
-    let wasm = velt(
-        dir,
-        "a.velt",
-        FIRST,
-        &["run", "--target", "wasm32-wasip1"],
-        &[],
+    let native_filled = velt(dir, "a.velt", FIRST, &wasm, &[]);
+    assert_eq!(
+        (found(&native_filled), text(&native_filled.stdout).as_str()),
+        ("module", FIRST_OUT)
     );
-    assert_eq!(text(&wasm.stdout), FIRST_OUT);
-    assert!(!text(&wasm.stderr).contains("prebuilt_probe"));
+    let filled = velt(dir, "a.velt", FIRST, &wasm, &[FILL]);
+    assert_eq!(
+        (found(&filled), text(&filled.stdout).as_str()),
+        ("module", FIRST_OUT)
+    );
+    let served = velt(dir, "a.velt", FIRST, &wasm, &[]);
+    assert_eq!(
+        (found(&served), text(&served.stdout).as_str()),
+        ("object", FIRST_OUT),
+        "{target}"
+    );
+    let err = text(&served.stderr);
+    assert!(
+        err.contains("number_shortest: object found"),
+        "{target}: {err}"
+    );
+    assert!(err.contains("objects linked"), "{target}: {err}");
+}
+
+/// Every object a WebAssembly build may link compiles for its target (`velt cache hooks`, which
+/// writes one manifest per object and fails when any doesn't): an object that stops compiling
+/// there fails here, not when a build fills the cache and quietly loads the module instead.
+#[test]
+fn every_webassembly_object_compiles() {
+    use velt_common::std_hooks::{prebuilt, HOOKS};
+    for (target, runner) in [
+        ("wasm32-wasip1", "wasmtime"),
+        ("wasm32-unknown-unknown", "node"),
+    ] {
+        if wasm_tools::missing_tools(target, runner).is_some() {
+            continue;
+        }
+        let host = target == "wasm32-unknown-unknown";
+        let mut objects: Vec<&str> = (HOOKS.iter())
+            .filter(|h| h.prebuilt && h.module_entry != "lang_hooks_prebuilt_probe")
+            .map(|h| prebuilt::object_of(h.module_entry, true))
+            .filter(|&o| prebuilt::for_target(o, true, host))
+            .collect();
+        objects.sort_unstable();
+        objects.dedup();
+        let tmp = test_dir::TestDir::new();
+        let out = tmp.path().join("hooks");
+        let made = no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .args(["cache", "hooks", "--target", target, "--out"])
+            .arg(&out)
+            .env(
+                "VELT_STD",
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std"),
+            )
+            .env("VELT_BUILD_CACHE", "off")
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{target}: {}", text(&made.stderr));
+        for o in &objects {
+            let manifest = out.join(target).join(format!("{o}.manifest"));
+            assert!(manifest.is_file(), "{target}: no object of {o}");
+        }
+    }
 }
