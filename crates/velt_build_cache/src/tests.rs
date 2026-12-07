@@ -172,6 +172,44 @@ fn a_damaged_large_entry_is_a_miss_and_stored_again() {
     assert_eq!(cache.get_key("llvm", &truncated), Some(value));
 }
 
+/// Writes are not synced, so a power loss can leave a renamed file at its length with its bytes
+/// zeroed (the data never reached the disk): large entries and file entries (the file, its
+/// sidecar, or both) read so are misses, and are stored again.
+#[test]
+fn an_entry_zeroed_by_a_power_loss_is_a_miss() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = Cache::new(&tmp.path().join("cache"), DEFAULT_LIMIT);
+    let zero = |path: &std::path::Path| {
+        let len = std::fs::metadata(path).unwrap().len() as usize;
+        std::fs::write(path, vec![0; len]).unwrap();
+    };
+    let value = vec![9; LARGE + 10];
+    let large = Key([6; 32]);
+    assert!(cache.put_key("llvm", &large, &value));
+    zero(&files::path(&cache.large_dir("llvm"), &large));
+    assert_eq!(cache.get_key("llvm", &large), None);
+    assert!(cache.put_key("llvm", &large, &value));
+    assert_eq!(cache.get_key("llvm", &large), Some(value));
+
+    let src = tmp.path().join("std.o");
+    std::fs::write(&src, vec![0x7f; 2 * LARGE]).unwrap();
+    let key = Key([7; 32]);
+    let path = files::path(&cache.files_dir("std"), &key);
+    for damaged in [
+        vec![path.clone()],
+        vec![files::sidecar(&path)],
+        vec![path.clone(), files::sidecar(&path)],
+    ] {
+        assert!(cache.put_file("std", &key, &src));
+        for p in &damaged {
+            zero(p);
+        }
+        assert_eq!(cache.path_of("std", &key), None, "{damaged:?}");
+    }
+    assert!(cache.put_file("std", &key, &src));
+    assert_eq!(cache.path_of("std", &key), Some(path));
+}
+
 /// Set the time of use of every entry: packed ones through a record, large ones by their file.
 fn age(cache: &Cache, kind: &str, key: &Key, hours_ago: u64) {
     let when = SystemTime::now() - Duration::from_secs(3600 * hours_ago);
