@@ -31,8 +31,8 @@ const W_SOURCE: usize = 16;
 const W_KIND: usize = 24;
 const W_ARG: usize = 32;
 const W_PREV: usize = 40;
-const W_NEXT: usize = 48;
-const W_WAKER: usize = 56;
+export const W_NEXT: usize = 48;
+export const W_WAKER: usize = 56;
 const W_LINKED: usize = 64;
 const W_DEADLINE: usize = 72;
 const W_TNEXT: usize = 80;
@@ -45,7 +45,7 @@ const W_SRC: usize = 112;
  * A heap future that ends the wait too once it completes (an abort signal's wait, `waitAlso`), 0:
  * none; the waiter owns it. With `ALSO_FLAG` set, a flag's address instead.
  */
-const W_ALSO: usize = 120;
+export const W_ALSO: usize = 120;
 /**
  * 1: an idle wait (`waitIdle`), not counted with the linked waits, so it keeps the process alive no
  * more than an `unref()`'d Node socket does; 0: counted.

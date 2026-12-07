@@ -1,8 +1,8 @@
 // velt/net (internal): a source's standing wait for an abort signal (std/net/fd_until.velt
 // `readableUntil`): a connection that waits for its next request with the same signal again and
 // again (http-server's idle wait, its deadline in the signal) links one wait into the signal for
-// as long as the source keeps it, not one per wait. Its waker wakes the source's waiters
-// (sched_io_wait.velt `wakeAll`), and each waiter checks the signal's flag (`waitAlso` with
+// as long as the source keeps it, not one per wait. Its waker wakes the source's waiters for the
+// signal's flag (`wakeFlagged`), and each checks the flag (`waitAlso` with
 // `ALSO_FLAG`), so a wait for input on the source ends when the signal is aborted.
 //
 // The record is a heap future for its owner, the source (`S_ABORT`; its drop gives it up, in
@@ -113,15 +113,32 @@ function wake(k: usize): void {
 }
 
 /**
- * The signal was aborted: the source's waiters poll again and find its flag set. The source is
- * looked up by its handle, so a source closed meanwhile (its slot maybe another socket's now) is
- * left alone; `hold` keeps it with its reactor.
+ * The signal was aborted: the source's waiters for its flag poll again and find it set (others
+ * aren't woken; each leaves the list in its own poll, so the abort's thread may be any). The
+ * source is looked up by its handle, so a source closed meanwhile (its slot maybe another
+ * socket's now) is left alone; `hold` keeps it with its reactor.
  */
 function wakeByRef(k: usize): void {
   const s = tb.hold(m.ld(k - R_WAKER + R_HANDLE) as u64);
   if (s !== 0) {
-    wt.wakeAll(s);
+    wakeFlagged(s, abortedAt(m.ld(k - R_WAKER + R_SIGNAL)));
     tb.leave(s);
+  }
+}
+
+/**
+ * Wakes the waiters of source `s` (locked) that end once the word at `flag` is set (`waitAlso`
+ * with `ALSO_FLAG`), keeping them linked: each finds the flag set in its next poll and leaves the
+ * list there, on its own worker (its count of linked waits is its own), so this may run on any
+ * thread, and no other waiter (a write's) is woken.
+ */
+function wakeFlagged(s: usize, flag: usize): void {
+  const tagged = flag | wt.ALSO_FLAG;
+  for (let w = m.ld(s + io.S_WAITERS); w !== 0; w = m.ld(w + wt.W_NEXT)) {
+    const k = m.ld(w + wt.W_WAKER);
+    if (m.ld(w + wt.W_ALSO) === tagged && k !== 0) {
+      m.wakeByRef(k);
+    }
   }
 }
 
