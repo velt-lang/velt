@@ -500,3 +500,59 @@ fn a_panic_is_not_held_up_by_a_thread_blocked_in_a_write() {
         assert!(err.contains(line), "{how:?}: {err}");
     }
 }
+
+/// Prints 200,000 lines to the stream its argument names (`out` or `err`), then `end` to the
+/// other one.
+const CLOSED: &str = r#"function main() {
+  const toErr = process.argv[2] === "err";
+  for (let i = 0; i < 200000; i++) {
+    if (toErr) {
+      console.error(`line ${i}`);
+    } else {
+      console.log(`line ${i}`);
+    }
+  }
+  if (toErr) {
+    console.log("end");
+  } else {
+    console.error("end");
+  }
+}
+"#;
+
+/// A stream whose reader is gone (`EPIPE`; `ERROR_NO_DATA` on Windows) stops taking writes and
+/// the program goes on to its end, as Node, which ignores `SIGPIPE`, does: `velt run p | head -1`
+/// was killed by `SIGPIPE` (exit 141) before it printed `end` (#3977).
+#[test]
+fn a_stream_whose_reader_is_gone_lets_the_program_go_on() {
+    let dir = test_dir::TestDir::new();
+    let exe = build(dir.path(), "closed", CLOSED);
+    for stream in ["out", "err"] {
+        let mut child = command(&exe)
+            .arg(stream)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let (mut closed, mut other): (Box<dyn Read>, Box<dyn Read>) = match stream {
+            "out" => (
+                Box::new(child.stdout.take().unwrap()),
+                Box::new(child.stderr.take().unwrap()),
+            ),
+            _ => (
+                Box::new(child.stderr.take().unwrap()),
+                Box::new(child.stdout.take().unwrap()),
+            ),
+        };
+        // The first bytes, then the reader goes away, as `head -1` does.
+        let mut first = [0u8; 6];
+        closed.read_exact(&mut first).unwrap();
+        assert_eq!(&first, b"line 0");
+        drop(closed);
+        let mut rest = String::new();
+        other.read_to_string(&mut rest).unwrap();
+        let status = child.wait().unwrap();
+        assert_eq!(rest, "end\n", "{stream}: the program went on to its end");
+        assert!(status.success(), "{stream}: {status:?}");
+    }
+}

@@ -1,9 +1,9 @@
 // velt/lang/hooks (internal): standard output's and standard error's writes to the OS on macOS and
 // Linux (`#stdout-os`): `write` until every byte is out, again after `EINTR`; a non-blocking pipe
 // that is full (`EAGAIN`) is waited for, as Node's synchronous writes to a pipe wait; a closed
-// pipe (`EPIPE`) ends the program as the signal would have (velt ignores `SIGPIPE` so that a
-// socket's peer going away is an error); any other error (a full disk) drops the bytes, as
-// `console.log` does in Node. The declarations are the same on both (`useconds_t` is 32 bits on
+// pipe (`EPIPE`; velt ignores `SIGPIPE` at start-up, as Node does) ends the writes to that stream
+// and the program goes on, as Node's stream, destroyed by the error, drops what is written to it
+// next (#3977); any other error (a full disk) drops the bytes, as `console.log` does in Node. The declarations are the same on both (`useconds_t` is 32 bits on
 // each), so the file is too.
 
 import { Ptr } from "velt/ffi/ptr";
@@ -15,16 +15,12 @@ export { registerAtExit } from "./out_atexit";
 
 declare c("c") function write$out(fd: i32, buf: Ptr<u8> | null, n: usize): isize;
 // `handler`, and the result: function pointers (`Ptr<void>` until `CFunction`).
-declare c("c") function signal$out(sig: i32, handler: Ptr<void> | null): Ptr<void> | null;
-declare c("c") function raise$out(sig: i32): i32;
-declare c("c") function _exit$out(code: i32): void;
 declare c("c") function sched_yield$out(): i32;
 declare c("c") function usleep$out(us: u32): i32;
 declare c("c") function isatty$out(fd: i32): i32;
 
 const EINTR: i32 = 4;
 const EPIPE: i32 = 32;
-const SIGPIPE: i32 = 13;
 /** `EAGAIN` on Linux and on macOS (each is `EDEADLK` on the other, which `write` never gives). */
 const EAGAIN_LINUX: i32 = 11;
 const EAGAIN_MAC: i32 = 35;
@@ -122,8 +118,15 @@ export function unwatchThreadExit(): void {
   watchThreadExit(0);
 }
 
+/** Bit `fd` (1 or 2) set: that stream's reader is gone (`EPIPE`); nothing more is written to it. */
+const CLOSED = new Atomic<u32>(0);
+
 /** Writes the `n` bytes at `p` to file descriptor `fd` (1 or 2). */
 export function osWrite(fd: i32, p: usize, n: usize): void {
+  const bit = (1 as u32) << (fd as u32);
+  if ((CLOSED.load("relaxed") & bit) !== 0) {
+    return;
+  }
   let done: usize = 0;
   while (done < n) {
     // SAFETY: the caller's `n` bytes at `p`; `done` of them are written.
@@ -151,19 +154,8 @@ export function osWrite(fd: i32, p: usize, n: usize): void {
       continue;
     }
     if (e === EPIPE) {
-      dieOfBrokenPipe();
+      CLOSED.or(bit, "relaxed");
     }
     return;
   }
-}
-
-/** Ends the program by `SIGPIPE`, its default action (141 if that doesn't end it). */
-function dieOfBrokenPipe(): never {
-  // SAFETY: the default action (`SIG_DFL` is null) back, then the signal: the process ends.
-  unsafe {
-    signal$out(SIGPIPE, null);
-    raise$out(SIGPIPE);
-    _exit$out(141);
-  }
-  while (true) {}
 }
