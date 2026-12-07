@@ -82,7 +82,7 @@ impl Translator<'_, '_> {
         let apple = convention == Convention::AppleArm64;
         let variadic_floats = types[fixed..].iter().any(|t| t.is_float());
         if apple && fixed == 0 {
-            self.apple_padding(&mut vals, &mut tys, variadic_floats);
+            self.apple_padding(&mut vals, &mut tys, (variadic_floats, 0));
         }
         kinds.resize(tys.len(), CParam::Value);
         for (k, (&v, &t)) in values.iter().zip(types).enumerate() {
@@ -105,7 +105,11 @@ impl Translator<'_, '_> {
             }
             kinds.push(kind(k));
             if apple && k + 1 == fixed {
-                self.apple_padding(&mut vals, &mut tys, variadic_floats);
+                // A struct result's slot goes in x8, which no argument takes.
+                let sret = (kinds.iter())
+                    .filter(|k| matches!(k, CParam::Sret { .. }))
+                    .count();
+                self.apple_padding(&mut vals, &mut tys, (variadic_floats, sret));
                 kinds.resize(tys.len(), CParam::Value);
             }
         }
@@ -136,10 +140,16 @@ impl Translator<'_, '_> {
     }
 
     /// Zeros after the named arguments `tys` (Apple arm64): up to the 8 integer registers, and
-    /// the 8 float registers too when a variadic `double` follows, so the variadic arguments
-    /// after them go on the stack.
-    fn apple_padding(&mut self, vals: &mut Vec<ir::Value>, tys: &mut Vec<Ty>, floats: bool) {
-        let ints = tys.iter().filter(|t| !t.is_float()).count();
+    /// the 8 float registers too when a variadic `double` follows (`floats`), so the variadic
+    /// arguments after them go on the stack. `sret` of `tys` are a struct result's slot, which
+    /// goes in x8 and takes none of them.
+    fn apple_padding(
+        &mut self,
+        vals: &mut Vec<ir::Value>,
+        tys: &mut Vec<Ty>,
+        (floats, sret): (bool, usize),
+    ) {
+        let ints = tys.iter().filter(|t| !t.is_float()).count() - sret;
         for _ in ints..ARM64_REGS {
             vals.push(self.builder.ins().iconst(ir::types::I64, 0));
             tys.push(Ty::I64);
