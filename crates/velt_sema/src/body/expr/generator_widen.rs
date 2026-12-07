@@ -8,6 +8,9 @@
 //! (`Intrinsic::PromiseWiden`). Closing or dropping the outer generator drops the inner one,
 //! which closes it.
 
+use velt_common::std_hooks::{hook_index as ix, HOOKS};
+use velt_common::Span;
+
 use crate::body::FnCx;
 use crate::hir::{self, DefId, ExprKind as H, TyId, TyKind};
 
@@ -19,10 +22,10 @@ impl FnCx<'_, '_> {
         h: hir::Expr,
         exp: TyId,
     ) -> Result<hir::Expr, hir::Expr> {
-        let Some((f, args)) = self.generator_widener(h.ty, exp) else {
+        let span = h.span;
+        let Some((f, args)) = self.generator_widener(h.ty, exp, span) else {
             return Err(h);
         };
-        let span = h.span;
         let call = H::Call {
             callee: hir::Callee::Def(f, args),
             args: vec![h],
@@ -32,12 +35,17 @@ impl FnCx<'_, '_> {
 
     /// Does a generator of type `from` widen to generator type `to` ([`Self::widen_generator`])?
     pub(super) fn generator_widens(&mut self, from: TyId, to: TyId) -> bool {
-        self.generator_widener(from, to).is_some()
+        self.generator_widener(from, to, Span::DUMMY).is_some()
     }
 
-    /// The prelude function that widens a generator of type `from` to `to`, and its type
-    /// arguments (`T`, the error type and the wider one).
-    fn generator_widener(&mut self, from: TyId, to: TyId) -> Option<(DefId, Vec<TyId>)> {
+    /// The prelude function that widens a generator of type `from` to `to` (its row of the hook
+    /// table), and its type arguments (`T`, the error type and the wider one).
+    fn generator_widener(
+        &mut self,
+        from: TyId,
+        to: TyId,
+        span: Span,
+    ) -> Option<(DefId, Vec<TyId>)> {
         let (TyKind::Adt(d, xs), TyKind::Adt(e, ys)) =
             (self.cx.ty.kind(from).clone(), self.cx.ty.kind(to).clone())
         else {
@@ -62,10 +70,10 @@ impl FnCx<'_, '_> {
             return None;
         }
         let args = vec![xs[0], xs[1], ys[1]];
-        let name = match Some(d) == self.cx.async_generator_class() {
-            true => "asyncGeneratorWiden",
-            false => "generatorWiden",
+        let hook = match Some(d) == self.cx.async_generator_class() {
+            true => ix::async_generator_widen,
+            false => ix::generator_widen,
         };
-        self.cx.prelude_fn(name).map(|f| (f, args))
+        self.cx.hook_fn(&HOOKS[hook], span).map(|f| (f, args))
     }
 }

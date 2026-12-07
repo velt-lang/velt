@@ -17,8 +17,8 @@ directly awaited calls are embedded state machines.
 **Which executor runs the tasks.** On a native target the executor is written in Velt
 (std/lang/hooks/sched*.velt): lowering calls its hooks in place of the task and promise
 functions of §1 and §2 (velt_vir `lower/sched.rs`; the externs std declares are listed in
-velt_common `std_hooks::SCHED_EXTERNS`), and the hooks keep the semantics this file states. The
-executor's workers use the runtime's leaves (§5, §6, §14) through the C waker of §1. On native
+velt_common `std_hooks::SCHED_EXTERNS`), and the hooks keep the semantics this file states. No
+runtime has a future of its own: files, sockets and timers are std's (§5, §6, §14). On native
 targets velt_rt has none of the promise functions: a promise shared outside any task (a C
 library's thread, the program's thread before the executor started) and every share in a program
 without the executor go to std's off-task hub (std/lang/hooks/share_off.velt, #3782, #2196 J).
@@ -81,12 +81,6 @@ typedef struct VeltCx {                              // what `cx` points to (2 p
   - The reference count is atomic.
   - A wake after the task finished is harmless: the count keeps the header alive until the last
     reference is given back.
-
-  The Rust executors pass a header (on the stack, beside the `VeltCx`) with the runtime's own
-  table and their `&mut Context`; runtime leaves recognize the table and use that `Context`
-  as it is (velt_rt `task/waker.rs`). A `clone` through that table returns a boxed header
-  owning a Rust `Waker`. For any other table a leaf's Rust waker is `RawWaker::new(header,
-  &FORWARD)`, whose entries call the header's table: nothing is allocated on a clone.
 - Generators (`function*`) reuse this state-machine shape without the runtime: their poll
   function is called with a null `cx` and returns 0 (done), 1 (a value is in the result slot)
   or 2 (the slot holds the `Err`), and `$drop` closes a suspended generator (it runs `finally`
@@ -566,48 +560,29 @@ A string's UTF-8 bytes (`std/lang/bytes/encodings.velt`) and bytes as a string, 
 
 ## 5. std/fs
 
-Arguments are copied at the call (the caller keeps ownership). Paths are UTF-8 strings. Data
-arguments are strings (`VeltStr`).
+No runtime has file functions: velt/fs is std code on every target. A native build calls
+std/fs/rt_sched.velt and a WebAssembly build std/fs/rt_wasi.velt (`#fs-rt`), which share whole
+files and directories (std/fs/rt_files.velt), each async form a job of the executor's blocking
+pool (on WebAssembly's one thread the job runs at once, its result at the task's next poll).
 
-```c
-typedef struct { uint64_t size; double mtime_ms; uint8_t is_file; uint8_t is_dir;
-                 uint8_t is_symlink; } VeltStat;                 // 24 bytes; is_symlink: lstat only
-typedef struct { VeltStrArray names; VeltBytes kinds; } VeltDirents;  // 48 bytes
-```
-
-`VeltDirents` holds the sorted names and, at the same index, each entry's kind: 0 other (FIFO,
-socket, device), 1 file, 2 directory, 3 symlink (not followed). The kind comes with the listing
-(`d_type`, or Windows' find data); only an entry of unknown type costs an `lstat`.
-
-velt_rt defines these sync functions: a native build runs them on the executor's blocking pool
-(std/fs/rt_sched.velt). A WebAssembly build runs velt_rt_wasm's (below) the same way
-(std/fs/rt_wasi.velt): no runtime has async file functions.
-
-Reading, writing and appending whole files, `stat`, `lstat` and `exists` are std code in a
-native build (`#fs-whole`: std/fs/whole/posix.velt over the C library's descriptors,
-`#fd-system`; whole/win32.velt over `CreateFileW`, `ReadFile`, `WriteFile` and
-`GetFileInformationByHandle`), with Node's messages, and text decoded with an invalid sequence
-as U+FFFD, as Node decodes it. velt_rt has no functions for them, so the table has none.
-velt_rt_wasm has, for WebAssembly builds:
-`velt_rt_fs_read_file_bytes_sync(path, out)` (`IoResult<VeltBytes>`),
-`velt_rt_fs_write_file_sync(path, data, out)` and `velt_rt_fs_append_file_sync(path, data, out)`
-(`IoResult<()>`; append creates the file), `velt_rt_fs_stat_sync(path, out)` and
-`velt_rt_fs_lstat_sync(path, out)` (`IoResult<VeltStat>`) and `velt_rt_fs_exists_sync(path) ->
-u8`. Text is read as bytes and decoded in std: neither runtime reads a file as text.
+Reading, writing and appending whole files, `stat`, `lstat` and `exists` are `#fs-whole`'s:
+std/fs/whole/posix.velt over the C library's descriptors (`#fs-file-calls`: `#fd-system`'s on
+macOS and Linux, std/fs/fd/wasi.velt's over wasi-libc under WASI), whole/win32.velt over
+`CreateFileW`, `ReadFile`, `WriteFile` and `GetFileInformationByHandle`, and whole/none.velt
+under a JS host, where each fails with `ENOTSUP` and nothing exists. Errors are Node's, and text
+is decoded with an invalid sequence as U+FFFD, as Node decodes it.
 
 Listing a directory (plain and with each entry's type), making one and removing a file, a link
-or a tree are std code in a native build too (`#fs-tree`: std/fs/tree/posix.velt over the C
-library's `opendir`, `readdir`, `mkdir`, `rmdir` and, for a tree, `openat`, `fdopendir` and
-`unlinkat`; tree/win32.velt over `FindFirstFileExW` and `CreateDirectoryW`, and
-tree/win_remove.velt, which lists a directory from its handle, opens each entry relative to it
-with ntdll's `NtCreateFile` and deletes it on its handle), with Node's messages and the names
-sorted by code point. On every system a tree is removed without reaching anything through a
-link, also one that takes a directory's place during the removal. velt_rt has none of these.
-velt_rt_wasm has, for WebAssembly builds:
-`velt_rt_fs_read_dir_sync(path, out)` (`IoResult<VeltStrArray>`, the names sorted),
-`velt_rt_fs_read_dir_typed_sync(path, out)` (`IoResult<VeltDirents>`),
-`velt_rt_fs_mkdir_sync(path, recursive, out)` and `velt_rt_fs_remove_sync(path, recursive, out)`
-(`IoResult<()>`).
+or a tree are `#fs-tree`'s: std/fs/tree/posix.velt over the C library's `opendir`, `readdir`,
+`mkdir`, `rmdir` and, for a tree, `openat`, `fdopendir` and `unlinkat` (`#fs-file-calls` too);
+tree/win32.velt over `FindFirstFileExW` and `CreateDirectoryW`, and tree/win_remove.velt, which
+lists a directory from its handle, opens each entry relative to it with ntdll's `NtCreateFile`
+and deletes it on its handle; tree/none.velt under a JS host (`ENOTSUP`). The names are sorted
+by code point, and an entry's type comes with the listing (`d_type`, or Windows' find data):
+only an entry of unknown type costs an `lstat`. On every system a tree is removed without
+reaching anything through a link, also one that takes a directory's place during the removal.
+Under WASI, wasi-libc's errno numbers are read as Linux's (std/ffi/errno_wasi.velt) and its
+`d_type`s given as Linux's.
 
 Renaming, copying and the links (`rename`, `copyFile`, `symlink`, `readlink`, `realpath`) are
 std code in a native build too (`#fs-paths`: std/fs/paths/posix.velt over the C library's
@@ -624,11 +599,10 @@ sync code): under WASI paths/wasi.velt over wasi-libc's `rename`, `symlink`, `re
 (std/ffi/errno_wasi.velt); under a JS host paths/js.velt, where each fails with `ENOTSUP`.
 Neither runtime has functions for them.
 
-All `path`/`from`/`to`/`data` parameters are `const VeltStr*`. Error messages are Node's: `<CODE>:
-<description>, <syscall> '<path>'` (plus ` -> '<to>'` for `rename`/`copyfile`/`symlink`), e.g.
-`ENOENT: no such file or directory, lstat 'x'` from `fs_remove`; the file streams'
-`open_read`/`open_write` (§14.7) use the same form. A failed read or write of an opened file names
-no path (`EISDIR: illegal operation on a directory, read`), and a directory opened as a file is
+Error messages are Node's: `<CODE>: <description>, <syscall> '<path>'` (plus ` -> '<to>'` for
+`rename`/`copyfile`/`symlink`), e.g. `ENOENT: no such file or directory, lstat 'x'` from
+`rmSync`; the file streams' `open_read`/`open_write` (§14.7) use the same form. A failed read or
+write of an opened file names no path (`EISDIR: illegal operation on a directory, read`), and a directory opened as a file is
 `EISDIR` on every system (Windows reports access denied).
 
 ## 6. std/net (TCP)
@@ -969,15 +943,12 @@ the pair; number parsing and `localeCompare` read each as U+FFFD. "Omitted" JS a
 passed as the value given in Notes.
 
 The searches, `split`, `trim` / `trimStart` / `trimEnd`, `replace` / `replaceAll`, `repeat`,
-`padStart` / `padEnd`, the code points of `for (const c of s)` and the case mapping (which keeps
-lone surrogates, #2196) are Velt code (std/lang/string/, std/lang/hooks/string.velt; #2198), with
-these rules, and so is the cut of a byte range they return pieces with (`byteSlice`,
-std/lang/string/byte_slice.velt, #2196; rt_abi.md "Which pieces share"); the runtime keeps the
-functions below.
-
-| Symbol | Signature | Notes |
-|---|---|---|
-| `velt_rt_str_join` | `(const VeltStrArray* parts, const VeltStr* sep, VeltStr* out)` | `parts.join(sep)`: sums the pieces' lengths and unit counts, then writes the result once (inline, or a heap buffer of exactly its size) |
+`padStart` / `padEnd`, the code points of `for (const c of s)`, the case mapping (which keeps
+lone surrogates, #2196) and `Array<string>.join` (std/lang/string/join.velt, #2196: the lengths
+summed first, then the result written once at its size) are Velt code (std/lang/string/,
+std/lang/hooks/string.velt; #2198), with these rules, and so is the cut of a byte range they
+return pieces with (`byteSlice`, std/lang/string/byte_slice.velt, #2196; rt_abi.md "Which pieces
+share"); the runtime keeps none of them.
 
 ### 12.3 JSON pull reader (`JSON.parse<T>`)
 

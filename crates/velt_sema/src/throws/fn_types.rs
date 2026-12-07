@@ -100,6 +100,11 @@ pub(crate) struct FnTypeSeeds {
     /// A check that found the flag while bodies were checked, and the program converting no
     /// throwing function after all: this one finds it after inference only (`Ctx::any_calls_now`).
     pub(super) no_early: bool,
+    /// A value the program converts to `any` may hold a generator (`Ctx::any_generators`): an
+    /// array pattern on an `any` takes a generator's values one at a time through std's
+    /// `AnyTake` (`body/any_take.rs`). Without it, one known only after inference, the pattern
+    /// reads by index, as it reads an array, and a program found to hold one is checked again.
+    pub(crate) any_generators: bool,
     /// The late `const`s (by name span) whose reads before the assignment stop the program, as
     /// an uncaught error does, instead of throwing (`throws::tdz_stops`).
     pub(crate) tdz_stops: FxHashSet<Span>,
@@ -169,6 +174,9 @@ pub(crate) struct FnSites {
     pub(crate) fn_value_seeded: Option<TyId>,
     /// Where this check stands on the flag before inference ends (`throws::any_calls`).
     pub(crate) any_now: AnyNow,
+    /// An array pattern on an `any` read by index, this check not knowing of a generator held
+    /// as `any` (`FnTypeSeeds::any_generators`).
+    pub(crate) any_patterns: bool,
     /// Structural matches of a converted value's errors (its type, the sites, the errors),
     /// added at the end of the check unless the value reached a site through its variable
     /// ([`Ctx::flush_structural`]).

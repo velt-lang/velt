@@ -71,6 +71,16 @@ pub(crate) struct MethodFacts {
     traps: FxHashSet<Span>,
     /// The literal names its own code calls through `any` (`Program::any_call_names`).
     pub(crate) call_names: BTreeSet<String>,
+    /// Its own code spreads or destructures an `any` (std's hooks call `next()` through `any`
+    /// on its behalf: `throws::any_calls::generator_throws`).
+    pub(crate) any_iterated: bool,
+}
+
+impl MethodFacts {
+    /// Does the program read a member through a computed key (`o[k]`, `o[k]()`)?
+    pub(crate) fn computed_calls(&self) -> bool {
+        !self.reads.is_empty()
+    }
 }
 
 fn names_a_method(name: &str) -> bool {
@@ -266,6 +276,6 @@ pub(crate) fn finish(cx: &mut Ctx) -> (bool, Vec<String>) {
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     MethodFacts {
-        reads, forwards, named, traps, call_names,
+        reads, forwards, named, traps, call_names, any_iterated,
     }
 }

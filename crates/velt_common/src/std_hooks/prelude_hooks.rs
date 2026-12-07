@@ -1,16 +1,21 @@
 //! The rows of the hook table for the prelude's internal functions sema calls by role (#2197):
 //! `console.log`'s format specifiers of an `any` (std/prelude/console_format.velt, `%j` through
-//! std/prelude/json), `JSON.stringify` with a replacer or `space`, and a replacer that returns
-//! `any` (std/prelude/json/this_walk.velt, layout.velt) and a comparison of a `BigInt` with a number
-//! (std/prelude/bigint/convert.velt). They are prelude functions no program can name, not
-//! exported; sema finds each by its row (`velt_sema` `console_format.rs`, `json_layout.rs`,
-//! `bigint_call.rs`), so renaming or changing one in std fails `velt_sema`'s test of the table.
-//! The prelude's exported functions sema also calls (`promiseResolve`, `typeIs`, …) are API a
-//! program names itself, not rows. Kept apart from the rest of the table ([`super`]), which
-//! [`with_prelude_hooks`] gives on, with these rows after it, to `with_drop_hooks!`. With them,
-//! the rows of a format string known only as the program runs (#4542), in the on-demand modules
-//! std/lang/hooks/console_format_plan.velt, console_format_value.velt, console_format_scalars.velt
-//! and console_format_typed.velt.
+//! std/prelude/json), `JSON.stringify` with a replacer, a replacer array or `space`, and a
+//! replacer that returns `any` (std/prelude/json/this_walk.velt, layout.velt), `BigInt(x)` and a
+//! comparison of a `BigInt` with a number (std/prelude/bigint/convert.velt), `Math.min` and
+//! `Math.max` of plain arguments (std/prelude/math.velt), and a generator widened to a wider
+//! error type (std/prelude/iter.velt, async_generator.velt). They are prelude functions no program
+//! can name, not exported; sema finds each by its row (`Ctx::hook_fn`), so renaming or changing
+//! one in std fails `velt_sema`'s test of the table.
+//! Not rows, on purpose: the prelude's exported functions sema also calls (`promiseResolve`,
+//! `typeIs`, …), API a program names itself; the backends' intrinsics std declares
+//! (`velt_rt_math_to_int32`, `velt_rt_math_clz32`), which are no definitions; and the hooks sema
+//! asks for only where the program has their module (`typedApplyList`, `tupleElements`, the
+//! frozen-write errors), whose absence means the program needs none. Kept apart from the rest of
+//! the table ([`super`]), which [`with_prelude_hooks`] gives on, with these rows after it, to
+//! `with_drop_hooks!`. With them, the rows of a format string known only as the program runs
+//! (#4542), in the on-demand modules std/lang/hooks/console_format_plan.velt,
+//! console_format_value.velt, console_format_scalars.velt and console_format_typed.velt.
 
 /// `with_drop_hooks!` over the rows given, then these.
 macro_rules! with_prelude_hooks {
@@ -59,6 +64,30 @@ macro_rules! with_prelude_hooks {
             json_replacer_of_any => prelude_json_layout, "jsonReplacerOfAny", sig((move Fn((string, any) -> any)) -> Fn((string, JsonValue) -> or_undefined(JsonValue)));
             /// `b < x` and the other comparisons of a `BigInt` with a number.
             big_int_compare_number => prelude_bigint_convert, "bigIntCompareNumber", sig((&BigInt, f64) -> f64);
+            /// `BigInt(s)` of a string.
+            big_int_of_string => prelude_bigint_convert, "bigIntOfString", sig((&string) -> BigInt throws SyntaxError);
+            /// `BigInt(b)` of a boolean.
+            big_int_of_boolean => prelude_bigint_convert, "bigIntOfBoolean", sig((bool) -> BigInt);
+            /// `BigInt(x)` of a number.
+            big_int_of_number => prelude_bigint_convert, "bigIntOfNumber", sig((f64) -> BigInt throws RangeError);
+            /// The keys of a replacer array of strings, as their JSON text.
+            json_keys => prelude_json_layout, "jsonKeys", sig((&[string]) -> string);
+            /// The keys of a replacer array of numbers, as their JSON text.
+            json_number_keys => prelude_json_layout, "jsonNumberKeys", sig((&[f64]) -> string);
+            /// The keys of a replacer held as an `any` (or of mixed types), read as Node reads them.
+            json_any_keys => prelude_json_layout, "jsonAnyKeys", sig((&any) -> string throws TypeError);
+            /// A string `space`: its gap and whether lines break.
+            json_space_of_string => prelude_json_layout, "jsonSpaceOfString", sig((&string) -> tuple(string, bool));
+            /// A number `space`: its gap and whether lines break.
+            json_space_of_number => prelude_json_layout, "jsonSpaceOfNumber", sig((f64) -> tuple(string, bool));
+            /// `Math.min(a, b, …)` of two or more numbers: a balanced tree of these.
+            math_min2 => prelude_math, "min2", sig((f64, f64) -> f64);
+            /// `Math.max(a, b, …)` of two or more numbers.
+            math_max2 => prelude_math, "max2", sig((f64, f64) -> f64);
+            /// A `Generator<T, E>` where a `Generator<T, F>` is expected: what it throws widened.
+            generator_widen => prelude_iter, "generatorWiden", sig(<A, B, C>(move Generator(A, B, never)) -> Generator(A, C, never) throws C);
+            /// An `AsyncGenerator<T, E>` where an `AsyncGenerator<T, F>` is expected.
+            async_generator_widen => prelude_async_generator, "asyncGeneratorWiden", sig(async <A, B, C>(move AsyncGenerator(A, B)) -> AsyncGenerator(A, C) throws C);
         }
     };
 }

@@ -496,6 +496,11 @@ const ALONE: &[(&str, &str, &str)] = &[
         "--été\n",
     ),
     (
+        "lang_string_join",
+        "console.log([text, text].join(\"-\"));",
+        "été-été\n",
+    ),
+    (
         "lang_string_positions",
         "console.log(text.charCodeAt(2));",
         "233\n",

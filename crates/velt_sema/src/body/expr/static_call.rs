@@ -219,11 +219,14 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> Option<hir::Expr> {
-        let Some(crate::ctx::Item::Def(def)) = self
+        use velt_common::std_hooks::{hook_index, HOOKS};
+        // Loaded with the global `JSON`: std without it is an ICE (reported), and a check
+        // without std (a unit test's) calls `JSON.parse` itself.
+        let Some(def) = self
             .cx
-            .std_def(velt_common::std_hook!(json_parse_from_context))
+            .hook_fn(&HOOKS[hook_index::json_parse_from_context], span)
         else {
-            return None;
+            return self.cx.loads.is_some().then(|| self.error_expr(span));
         };
         if let Ok((m, _, _)) = self.find_static(d, "parse") {
             self.cx

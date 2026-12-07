@@ -31,6 +31,8 @@ use crate::hir::{self, ExprKind as H, StmtKind as S, UseMode};
 pub(crate) const MODULE: &str = std_module!(lang_hooks_any_walk);
 /// The spreads' module.
 pub(crate) const VALUES: &str = std_module!(lang_hooks_any_values);
+/// The spreads' and array patterns' module in a program that may hold a generator as `any`.
+pub(crate) const GENERATORS: &str = std_module!(lang_hooks_any_generators);
 
 impl FnCx<'_, '_> {
     /// `for (kind pattern of it) body` where `it` is an `any`.
@@ -118,8 +120,12 @@ impl FnCx<'_, '_> {
     /// The `any` `h`, or the values it has left as an array when it holds a `Map`'s or a `Set`'s
     /// iterator or a helper: `anyValues(h, <helper>)` (std/lang/hooks/any_values.velt). A spread
     /// through `any` takes arrays; the iterators these methods returned were arrays before they
-    /// were iterators.
+    /// were iterators. In a program that may hold a generator as `any`, a generator's values too:
+    /// `anyGenValues(h, <helper>)` (std/lang/hooks/any_generators.velt).
     pub(super) fn any_iterator_values(&mut self, h: hir::Expr) -> hir::Expr {
+        if !self.cx.scopes[self.module].is_std {
+            self.cx.method_facts.any_iterated = true;
+        }
         let (ty, span) = (h.ty, h.span);
         let syn = Synth::new(span, self.f.locals.len());
         let name = format!("<any@{}>", self.f.locals.len());
@@ -127,11 +133,17 @@ impl FnCx<'_, '_> {
         let mut lets = vec![];
         let local = self.hidden_local(syn.ident(&name), h, false, &mut lets);
         let helper = self.any_helper_local(&syn, local, ty, span, &mut lets);
-        let value =
-            match self.any_walk_call(&HOOKS[ix::any_walk_values], &name, helper.as_deref(), span) {
-                Some(v) => self.coerce(v, ty),
-                None => self.mk(H::Local(local, UseMode::Move), ty, span),
-            };
+        // A generator's values only where the program may hold one as `any`: its `next()` is a
+        // call through `any` the program makes (`ANY_CALL_MODULES`), which a program that holds
+        // none does not pay for.
+        let hook = match self.cx.any_patterns_take() {
+            true => &HOOKS[ix::any_gen_values],
+            false => &HOOKS[ix::any_walk_values],
+        };
+        let value = match self.any_walk_call(hook, &name, helper.as_deref(), span) {
+            Some(v) => self.coerce(v, ty),
+            None => self.mk(H::Local(local, UseMode::Move), ty, span),
+        };
         self.pop_scope();
         self.with_lets(lets, value)
     }

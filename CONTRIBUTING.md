@@ -38,7 +38,7 @@ set `CARGO_PROFILE_DEV_DEBUG=full` when you want to inspect local variables in a
 | Command | What it runs |
 |---|---|
 | `cargo test -p <crate>` | one crate's unit and integration tests |
-| `cargo test --workspace --test golden` | the end-to-end tests: every `tests/golden/**/*.velt` with an expected `.out`, built and run in debug and release mode (filter with `VELT_GOLDEN=m1/strings`) |
+| `cargo test --workspace --test golden` | the end-to-end tests: every `tests/golden/**/*.velt` with an expected `.out`, built and run in debug and release mode, the release builds of one golden in 4 through LLVM and of the others through Cranelift (`VELT_GOLDEN_LLVM=all`: every one through LLVM, as the Linux merge queue does; filter with `VELT_GOLDEN=m1/strings`) |
 | `cargo test -p veltc --test std_tests` | the standard library's tests: `velt test <dir>` of the directories of test files of `tests/std/<module>/` (black-box) and of `std/` (its white-box `*.test.velt` files), in debug mode with a leak check and in release mode, split into eight shards (filter with `VELT_STD_TESTS=http`, `VELT_STD_TESTS=std` for the white-box ones) |
 | `cargo test -p veltc --test docs` | the documentation tests: every `ts` code block in `README.md` and the http-server package's `README.md` and `docs/` must compile (filter with `VELT_DOCS=<file:line>`); the user docs are on the website, which checks its own examples |
 | `cargo test -p veltc --test packages` | `velt test` in each of the repository's packages (`packages/<name>/`, the database drivers), in debug and release mode, after building a package's native crate, whose `cargo test` runs too; the database tests need `VELT_TEST_PG_URL`, `VELT_TEST_REDIS_URL` (and `VELT_TEST_REDISS_URL` + `_CA`), which `scripts/linux-check.sh --services` sets (filter with `VELT_PACKAGES=sqlite`) |
@@ -127,10 +127,10 @@ Two checks catch them before that:
   (default 600: no new run starts after it) change the defaults, as do `VELT_REPEAT_TIMES`,
   `VELT_REPEAT_JOBS`, `VELT_REPEAT_TIME_LIMIT` and `VELT_REPEAT_BURNERS` (the spinning
   threads); `--paths <files>` repeats given files. Pull requests run it 50 times per file in the
-  `test` job on Linux, from that job's build, and 20 times in a Windows job that starts only
-  when a test file changed or the change touches a package, networking (`std/net/`, the
-  runtime's), timers or the test runner (it also runs those packages' tests: `windows_packages`
-  in `crates/xtask/src/os.rs`). Run it yourself before pushing a new test that waits on a
+  `test` job on Linux, from that job's build, and the changed Rust integration test files
+  (`crates/<crate>/tests/<name>.rs`, not the sweeps of a whole corpus: `CORPUS` in
+  `crates/xtask/src/repeat_rust.rs`) 20 times in a Windows job (`--rust-only`) that starts only
+  for them. Run it yourself before pushing a new test that waits on a
   server, a socket, a task or a timer.
 - The timing lint (`crates/xtask/src/timing_lint.rs`; the gate's `lint` part and `cargo xtask
   precheck`) flags `sleep(`, `delay(`, `setTimeout(` and `setInterval(` in test files, in
@@ -409,7 +409,9 @@ opening it.
 - **CI**: every approved pull request runs the checks its changes need (as `scripts/check.sh` selects
   them) on Linux, as three parallel jobs: lint, test and golden; a change to OS-specific code
   (below) is also linted (fmt, clippy) on Windows, and on macOS when the queue checks it there,
-  so `cfg(windows)`-only findings show before the queue. The label `ci:full` makes them check everything (add it before
+  so `cfg(windows)`-only findings show before the queue. The test files the change adds or edits
+  run many times at once under load (`cargo xtask repeat`), Rust integration test files
+  (`crates/<crate>/tests/<name>.rs`) on Windows too. The label `ci:full` makes them check everything (add it before
   pushing, or close and reopen the pull request). When a pull
   request is approved, the maintainer who approves it adds the label `ci:approved`, which starts
   those checks (a push starts none; run `scripts/check.sh` locally),

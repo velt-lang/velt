@@ -11,6 +11,7 @@
 //! `f32`) convert to it implicitly; the 64-bit ones need `as number`, and a number going into
 //! a declared integer needs `as T`. Comparing an integer with a number is exact (`compare`).
 
+use velt_common::std_hooks::{hook_index, HOOKS};
 use velt_common::Span;
 use velt_syntax::ast;
 
@@ -473,12 +474,13 @@ impl FnCx<'_, '_> {
     pub(super) fn simd_position(&mut self, h: hir::Expr) -> hir::Expr {
         let span = h.span;
         let usize_ = self.cx.ty.usize;
-        if self
-            .cx
-            .prelude_fn(velt_common::std_hook!(float_position))
-            .is_none()
-        {
-            return self.mk(H::Cast(Box::new(h)), usize_, span);
+        // Without std (a unit test's check): a plain cast. With std, a missing hook is an ICE
+        // (reported).
+        if (self.cx.hook_fn(&HOOKS[hook_index::float_position], span)).is_none() {
+            return match self.cx.loads.is_some() {
+                true => self.error_expr(span),
+                false => self.mk(H::Cast(Box::new(h)), usize_, span),
+            };
         }
         let f64_ = self.cx.ty.f64;
         let arg = if h.ty == f64_ {
@@ -494,14 +496,15 @@ impl FnCx<'_, '_> {
     /// std's `floatIndex` (a hook): a whole number indexes as usual, anything else panics (in
     /// JS it reads `undefined`).
     pub(super) fn float_index(&mut self, h: hir::Expr) -> hir::Expr {
-        if self
-            .cx
-            .prelude_fn(velt_common::std_hook!(float_index))
-            .is_none()
-        {
-            return h;
-        }
         let span = h.span;
+        // Without std (a unit test's check): the index as it is. With std, a missing hook is an
+        // ICE (reported), not the user error a float index would give.
+        if (self.cx.hook_fn(&HOOKS[hook_index::float_index], span)).is_none() {
+            return match self.cx.loads.is_some() {
+                true => self.error_expr(span),
+                false => h,
+            };
+        }
         let f64_ = self.cx.ty.f64;
         let arg = if h.ty == f64_ {
             h
