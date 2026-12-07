@@ -14,14 +14,17 @@
 //!   float one, which a callee reading `va_arg` doesn't look at), so its bits pass as an
 //!   integer. On arm64 every float argument of a variadic call goes in integer registers.
 //!
-//! The arguments arrive promoted (VIR: `I32`, `U32`, `I64`, `U64`, `F64`, `Ptr`).
+//! The arguments arrive promoted (VIR: `I32`, `U32`, `I64`, `U64`, `F64`, `Ptr`). A call
+//! shape's extern (`vir::CAbi::fixed`: a C struct among the variadic arguments) brings its
+//! structs' words, `F32` ones too, and `byval` and `sret` pointers, which keep their purposes
+//! (`abi::c_param`), and a result in words.
 
 use cranelift_codegen::ir::{self, InstBuilder};
 use target_lexicon::{Architecture, OperatingSystem};
-use velt_vir::vir::{ExternId, Ty};
+use velt_vir::vir::{CParam, ExternId, Ty};
 
 use super::Translator;
-use crate::abi::make_signature;
+use crate::abi::{c_param, c_returns};
 use crate::CodegenResult;
 
 /// Registers of each class an arm64 call passes arguments in.
@@ -66,8 +69,13 @@ impl Translator<'_, '_> {
         let Some(e) = self.program.externs.get(id.0 as usize) else {
             bail!("unknown extern #{}", id.0)
         };
-        let (ret, symbol) = (e.ret, e.symbol.clone());
+        let symbol = e.symbol.clone();
         let decl = e.c_decl.clone();
+        let c_params: Vec<CParam> = (e.c_abi.as_ref()).map_or(vec![], |c| c.params.clone());
+        let kind = |k: usize| c_params.get(k).copied().unwrap_or(CParam::Value);
+        let returns = c_returns(self.program, e)?;
+        // Each argument's purpose, beside `tys` (zeros and bits of floats are plain values).
+        let mut kinds: Vec<CParam> = vec![];
         let convention = Convention::of(self.module.isa().triple());
         let mut vals: Vec<ir::Value> = vec![];
         let mut tys: Vec<Ty> = vec![];
@@ -76,6 +84,7 @@ impl Translator<'_, '_> {
         if apple && fixed == 0 {
             self.apple_padding(&mut vals, &mut tys, variadic_floats);
         }
+        kinds.resize(tys.len(), CParam::Value);
         for (k, (&v, &t)) in values.iter().zip(types).enumerate() {
             let float = t.is_float();
             match convention {
@@ -94,8 +103,10 @@ impl Translator<'_, '_> {
                     tys.push(t);
                 }
             }
+            kinds.push(kind(k));
             if apple && k + 1 == fixed {
                 self.apple_padding(&mut vals, &mut tys, variadic_floats);
+                kinds.resize(tys.len(), CParam::Value);
             }
         }
         if apple {
@@ -115,7 +126,11 @@ impl Translator<'_, '_> {
         }
         let func = self.extern_id(id)?;
         let r = self.module.declare_func_in_func(func, self.builder.func);
-        let sig = make_signature(self.decls.call_conv, &tys, ret)?;
+        let mut sig = ir::Signature::new(self.decls.call_conv);
+        for (&t, &k) in tys.iter().zip(&kinds) {
+            sig.params.push(c_param(t, k)?);
+        }
+        sig.returns = returns;
         self.builder.func.dfg.ext_funcs[r].signature = self.builder.import_signature(sig);
         Ok(self.builder.ins().call(r, &vals))
     }

@@ -77,6 +77,7 @@ impl<'h> Cx<'h> {
             cur_tuple_writes: vec![],
             cur_read_params: vec![],
             extern_map: FxHashMap::default(),
+            c_shapes: Vec::new(),
             statics: vec![],
             module_desc: None,
             static_atomics: FxHashMap::default(),
