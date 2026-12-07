@@ -1,9 +1,13 @@
-//! Which builds allocate with mimalloc directly, through std's hooks
+//! Which builds allocate with a C allocator directly, through std's hooks
 //! (`velt_vir::LowerOptions::heap_hooks`, std/lang/hooks/heap.velt, #2196), rather than through
 //! the runtime's allocator (`velt_rt_alloc`/`velt_rt_free`).
 //!
+//! Every wasm32-wasip1 build, debug or release: wasi-libc's `malloc`, which velt_rt_wasm's Rust
+//! allocates through too, and whose runtime neither checks nor counts blocks.
+//!
 //! Release builds for native targets that link a release runtime with mimalloc in it. Not:
-//! - under the JIT (`velt dev`) nor on WebAssembly, whose runtimes keep their own;
+//! - under the JIT (`velt dev`) nor on a JS host (`wasm32-unknown-unknown`), whose runtimes keep
+//!   their own;
 //! - with a debug runtime (what a `velt` built by cargo links, or `$VELT_RT_LIB` names): its
 //!   allocator checks and counts every block when the program runs with `VELT_RT_DEBUG_ALLOC=1`
 //!   or `VELT_RC_STATS=1` (`debug_alloc.rs`), wrapping Rust's global allocator, so a block from
@@ -23,10 +27,13 @@ use velt_link::RuntimeProfile;
 
 /// Whether a build lowers with std's heap hooks; `jit` for the JIT, `target` the target triple.
 pub(super) fn heap_hooks(release: bool, jit: bool, target: &str) -> bool {
-    if !release || jit || velt_codegen_llvm::is_wasm(target) {
+    let env = |name: &str| std::env::var_os(name);
+    if velt_codegen_llvm::is_wasm(target) {
+        return !jit && decide_wasm(target, env);
+    }
+    if !release || jit {
         return false;
     }
-    let env = |name: &str| std::env::var_os(name);
     // Read only for a release build that may use the hooks: the symbol index of a debug runtime
     // is a few MB.
     let runtime = || {
@@ -35,6 +42,11 @@ pub(super) fn heap_hooks(release: bool, jit: bool, target: &str) -> bool {
             .and_then(|lib| velt_link::runtime_lib_profile(&lib))
     };
     decide(env, runtime)
+}
+
+/// [`heap_hooks`] for a WebAssembly build: WASI's, unless `VELT_HEAP_HOOKS=0`.
+fn decide_wasm(target: &str, env: impl Fn(&str) -> Option<OsString>) -> bool {
+    target.contains("-wasi") && env("VELT_HEAP_HOOKS").is_none_or(|v| v != "0")
 }
 
 /// [`heap_hooks`] for a native release build: `env` reads a variable, `runtime` the profile of
@@ -79,6 +91,29 @@ mod tests {
         // A runtime that can't be read.
         assert!(!with(&[], None));
         assert!(!with(&[("VELT_HEAP_HOOKS", "1")], None));
+    }
+
+    #[test]
+    fn wasi_builds_only_on_webassembly() {
+        let env = |vars: &'static [(&'static str, &'static str)]| {
+            move |name: &str| {
+                vars.iter()
+                    .find(|(k, _)| *k == name)
+                    .map(|(_, v)| OsString::from(v))
+            }
+        };
+        assert!(decide_wasm("wasm32-wasip1", env(&[])));
+        assert!(decide_wasm(
+            "wasm32-wasip1",
+            env(&[("VELT_RT_DEBUG_ALLOC", "1")])
+        ));
+        assert!(!decide_wasm(
+            "wasm32-wasip1",
+            env(&[("VELT_HEAP_HOOKS", "0")])
+        ));
+        assert!(!decide_wasm("wasm32-unknown-unknown", env(&[])));
+        // Never under the JIT.
+        assert!(!heap_hooks(true, true, "wasm32-wasip1"));
     }
 
     #[test]

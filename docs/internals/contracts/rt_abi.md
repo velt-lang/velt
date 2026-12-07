@@ -1205,6 +1205,14 @@ panic a `catchVeltPanic` could catch or that could unwind through a `nounwind` c
 calls `velt_rt_realloc` for an empty buffer too (an old size of 0 allocates). The runtime's Rust
 uses mimalloc too (its global allocator), so blocks move both ways.
 
+Every wasm32-wasip1 build, debug or release, calls the same hooks, over wasi-libc's allocator
+instead (std/lang/hooks/heap_wasi.velt, the `wasi` variant of `#heap-c`): `malloc` for an
+alignment of 8 or less, `aligned_alloc` above it, `calloc` for `heapAllocZeroed`, `realloc` for
+growth of a block aligned to 8 or less (a larger alignment allocates, copies and frees), and `free`.
+A size past 2^31 - 1 is refused there and stops the program as above. velt_rt_wasm's Rust
+allocates through the same functions (Rust's global allocator on wasm32-wasip1), so blocks move
+both ways there too. A JS host's module (`wasm32-unknown-unknown`) keeps the runtime's functions.
+
 An allocation of a constant size and a free call the hook itself, inlined. An allocation of a
 run-time size (an array buffer) and growth call a wrapper of the hook instead, `velt.heap.alloc`
 and `velt.heap.realloc`: internal functions with `velt_rt_alloc`'s and `velt_rt_realloc`'s
