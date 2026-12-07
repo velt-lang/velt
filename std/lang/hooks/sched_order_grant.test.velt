@@ -1,17 +1,20 @@
 // velt/lang/hooks (tests): the wake of a timer's turn Node's timer order grants
-// (sched_order.velt `wakeGranted`, which `step` and `stepAlone` call; #4271 review R3, #4294
-// review), run by `velt test std/`. It is input (`D_GRANT`, `D_INPUT` set), as a reactor turn's
-// wakes are: a promise it wakes on the polling thread is a later turn's (sched_turn_fresh.velt
-// `nodeWokenHere`), and the run it brings waits for a decision of handed-over rejections; no input
-// to the queue a running task's poll end takes (`N_TIMED`). A hand-made waker records
-// how the thread wakes when its wake runs; the grant comes from the worker that polled, or from
-// another one.
+// (sched_order_deliver.velt `wakeGranted`, which sched_order.velt `step` and `stepAlone` call;
+// #4271 review R3, #4294 review), run by `velt test std/`. It is input (`D_GRANT`, `D_INPUT`
+// set), as a reactor turn's wakes are: a promise it wakes on the polling thread is a later turn's
+// (sched_turn_fresh.velt `nodeWokenHere`), and the run it brings waits for a decision of
+// handed-over rejections; no input to the queue a running task's poll end takes (`N_TIMED`). A
+// hand-made waker records how the thread wakes when its wake runs; the grant comes from the
+// worker that polled, or from another one. A look between a grant and its wake on the granting
+// thread wakes the turn itself (sched_order_deliver.velt, #4582).
 import { fnAddress } from "velt/lang/intrinsics";
 import { describe, expect, it } from "velt/test";
 import { workerCount } from "velt/task";
 import * as m from "velt/lang/hooks/sched_mem";
 import * as hr from "velt/lang/hooks/sched_node_handed";
-import { wakeGranted } from "velt/lang/hooks/sched_order";
+import { tick } from "velt/lang/hooks/sched_order";
+import { pauseNextGrant, wakeGranted } from "velt/lang/hooks/sched_order_deliver";
+import * as l from "velt/lang/hooks/sched_order_list";
 import * as t from "velt/lang/hooks/sched_task";
 import * as tf from "velt/lang/hooks/sched_turn_fresh";
 import * as tw from "velt/lang/hooks/sched_turn_work";
@@ -47,7 +50,52 @@ function wakeWith(wake: (w: usize) => void): [u64, u64] {
   return out;
 }
 
+/** The order's waker out for delivery when the pause began, and after the look in it (99: none). */
+const OUT_BEFORE = new Atomic<u64>(99);
+const OUT_AFTER = new Atomic<u64>(99);
+
+/**
+ * Between a grant and its wake (`pauseNextGrant`): a look of the thread's, as worker 0's own round
+ * look while the granting thread is off its core (#4582).
+ */
+function lookInPause(b: usize): void {
+  OUT_BEFORE.store(m.load(b + l.O_DELIVER) as u64);
+  const e = t.here();
+  if (e !== 0) {
+    tick(e);
+  }
+  OUT_AFTER.store(m.load(b + l.O_DELIVER) as u64);
+}
+
 describe("a granted timer's turn", () => {
+  it("is woken by a look between its grant and the granter's wake, once", async () => {
+    // With one worker the order takes no lock (`stepAlone`): grant and wake are one step.
+    if (workerCount() < 2) {
+      return;
+    }
+    OUT_BEFORE.store(99);
+    OUT_AFTER.store(99);
+    pauseNextGrant(fnAddress(lookInPause));
+    let calls = 0;
+    // timing: a Node timer's grant is what this checks; its 1 ms orders nothing.
+    try {
+      await new Promise<void>((resolve) => {
+        setTimeout(
+          () => {
+            calls += 1;
+            resolve();
+          },
+          1,
+        );
+      });
+    } finally {
+      pauseNextGrant(0);
+    }
+    expect(OUT_BEFORE.load() !== 0 && OUT_BEFORE.load() !== 99).toBe(true);
+    expect(OUT_AFTER.load()).toBe(0);
+    expect(calls).toBe(1);
+  });
+
   it("wakes as input, and leaves the thread's wakes as they were", () => {
     expect(wakeWith(wakeGranted)).toEqual([t.D_GRANT as u64, 0]);
   });
