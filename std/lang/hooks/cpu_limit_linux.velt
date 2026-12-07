@@ -1,0 +1,223 @@
+// velt/lang/hooks (internal): the cores a process may use on Linux (`#cpu-limit`' linux variant,
+// std/imports.velt), the default worker count (thread_posix.velt `cores`): the online cores, no
+// more than its CPU affinity mask allows (`sched_getaffinity`: `taskset`, `docker --cpuset-cpus`,
+// a pinned Kubernetes pod), nor its cgroup's CPU quota, rounded up (`docker --cpus`, Kubernetes
+// limits): `cpu.max` of cgroup v2, `cpu.cfs_quota_us / cpu.cfs_period_us` of cgroup v1, of the
+// process's cgroup (`/proc/self/cgroup`) and each one above it, the smallest. As Rust's
+// `available_parallelism` and Go's GOMAXPROCS count them (#4562), except that Go raises a quota
+// below 2 to 2 and this gives 1 there, as Rust does (one worker runs no monitor thread). Not velt/os's
+// `availableParallelism()`, which gives Node's answer (libuv's outermost limit, rounded down,
+// no v1): a worker count wants the smallest limit, rounded up.
+//
+// Read with the C library's `open` and `read` into one block from `calloc` (no arrays: every
+// program with several workers calls this, and passing one to C costs a noticeably longer
+// compile). A file that can't be read limits nothing.
+
+import { CVarArgs } from "velt/ffi/c_var_args";
+import { Ptr } from "velt/ffi/ptr";
+import { addressLoad, addressStore, strByteAt, strByteLen } from "velt/lang/intrinsics";
+import * as cq from "./cpu_quota";
+
+declare c type cpu_set_t;
+
+declare c("c") function sched_getaffinity(pid: i32, size: usize, mask: Ptr<cpu_set_t> | null): i32;
+declare c("c") function open$cpu(path: Ptr<u8> | null, oflag: i32, ...args: CVarArgs): i32;
+declare c("c") function read$cpu(fd: i32, buf: Ptr<void> | null, nbyte: usize): isize;
+declare c("c") function close$cpu(fd: i32): i32;
+declare c("c") function calloc$cpu(n: usize, size: usize): Ptr<u8> | null;
+declare c("c") function free$cpu(p: Ptr<u8> | null): void;
+
+/** The block: the affinity mask (1,024 CPUs), `/proc/self/cgroup`'s text, a path, a file's text. */
+const MASK: usize = 0;
+const MASK_BYTES: usize = 128;
+const GROUPS: usize = 128;
+const GROUPS_ROOM: usize = 4096;
+const PATH: usize = 4224;
+const PATH_ROOM: usize = 3584;
+const VALUE: usize = 7808;
+const VALUE_ROOM: usize = 64;
+const BLOCK: usize = 7872;
+
+/** `O_RDONLY | O_CLOEXEC` (the same on every Linux architecture). */
+const OPEN_FLAGS: i32 = 0x80000;
+
+/** The cores of `online` a process may use (at least 1). */
+export function limit(online: usize): usize {
+  // SAFETY: calloc has no precondition; its result is checked.
+  const block = unsafe { calloc$cpu(1, BLOCK) };
+  if (block === null) {
+    return online;
+  }
+  const b = Ptr.addressOf(block);
+  let n = online;
+  const mask = affinity(b);
+  if (mask > 0 && mask < n) {
+    n = mask;
+  }
+  const quota = groupQuota(b);
+  if (quota > 0 && quota < n) {
+    n = quota;
+  }
+  // SAFETY: the block from calloc above, freed once, after its last use.
+  unsafe {
+    free$cpu(block);
+  }
+  return n < 1 ? 1 : n;
+}
+
+/** The CPUs in this process's affinity mask, read into block `b` (0: unknown). */
+function affinity(b: usize): usize {
+  // SAFETY: the block holds `MASK_BYTES` bytes at `MASK`, the mask's room (a `cpu_set_t` of 1,024
+  // CPUs); 0 is this thread.
+  const r = unsafe { sched_getaffinity(0, MASK_BYTES, Ptr.orNull<cpu_set_t>(b + MASK)) };
+  if (r !== 0) {
+    return 0;
+  }
+  let n: usize = 0;
+  for (let i: usize = 0; i < MASK_BYTES; i += 8) {
+    // SAFETY: inside the mask.
+    let w = unsafe { addressLoad<u64>(b + MASK + i) };
+    while (w !== 0) {
+      w = w & (w - 1);
+      n++;
+    }
+  }
+  return n;
+}
+
+/**
+ * The CPU quota of this process's cgroup and the ones above it, in cores rounded up (0: none),
+ * read into block `b`, from the hierarchy that holds the CPU controller (`cq.hierarchy`: v1's
+ * `cpu` controller when `/proc/self/cgroup` names it, as on a hybrid host, else cgroup v2).
+ */
+function groupQuota(b: usize): usize {
+  const len = readFile(b, "/proc/self/cgroup", GROUPS, GROUPS_ROOM);
+  if (len <= 0) {
+    return 0;
+  }
+  const at = b + GROUPS;
+  const h = cq.hierarchy(at, len as usize);
+  if (h === cq.V2_CPU) {
+    return walk(b, "/sys/fs/cgroup", at, cq.groupPath(at, len as usize, true), true);
+  }
+  if (h !== cq.V1_CPU) {
+    return 0;
+  }
+  const v1 = cq.groupPath(at, len as usize, false);
+  const q = walk(b, "/sys/fs/cgroup/cpu,cpuacct", at, v1, false);
+  return q > 0 ? q : walk(b, "/sys/fs/cgroup/cpu", at, v1, false);
+}
+
+/**
+ * The smallest quota (cores, rounded up; 0: none) of the cgroup whose path starts at offset `from`
+ * of the text at `at` (to the line's end) and of each one above it, under mount `base`: v2's
+ * `cpu.max`, or v1's `cpu.cfs_quota_us` and `cpu.cfs_period_us`. A cgroup namespace or a container
+ * may show a path its mount doesn't have: those levels have no files and limit nothing.
+ */
+function walk(b: usize, base: string, at: usize, from: isize, v2: bool): usize {
+  let end = from as usize;
+  while (cq.byte(at, end) !== 10 && cq.byte(at, end) !== 0) {
+    end++;
+  }
+  // Without a trailing slash: "/" is the root, "" here.
+  let len = end - (from as usize);
+  if (len === 1) {
+    len = 0;
+  }
+  const baseLen = strByteLen(base);
+  if (baseLen + len + 24 >= PATH_ROOM) {
+    return 0;
+  }
+  let best: usize = 0;
+  while (true) {
+    copyText(b + PATH, base);
+    for (let i: usize = 0; i < len; i++) {
+      // SAFETY: inside the path's room (checked above).
+      unsafe {
+        addressStore<u8>(b + PATH + baseLen + i, cq.byte(at, (from as usize) + i));
+      }
+    }
+    const dir = baseLen + len;
+    let q: usize = 0;
+    if (v2) {
+      q = cpuMax(b, dir);
+    } else {
+      q = cfsQuota(b, dir);
+    }
+    if (q > 0 && (best === 0 || q < best)) {
+      best = q;
+    }
+    if (len === 0) {
+      return best;
+    }
+    // The cgroup above: the path up to its last slash.
+    while (len > 0 && cq.byte(at, (from as usize) + len - 1) !== 47) {
+      len--;
+    }
+    if (len > 0) {
+      len--;
+    }
+  }
+}
+
+/** `cpu.max` of the cgroup directory whose path is the first `dir` bytes at `PATH` of block `b`. */
+function cpuMax(b: usize, dir: usize): usize {
+  copyText(b + PATH + dir, "/cpu.max");
+  const n = readAt(b, VALUE, VALUE_ROOM);
+  return n > 0 ? cq.maxQuota(b + VALUE, n as usize) : 0;
+}
+
+/** v1's quota and period of the cgroup directory whose path is the first `dir` bytes at `PATH`. */
+function cfsQuota(b: usize, dir: usize): usize {
+  copyText(b + PATH + dir, "/cpu.cfs_quota_us");
+  const nq = readAt(b, VALUE, VALUE_ROOM);
+  if (nq <= 0) {
+    return 0;
+  }
+  const quota = cq.number(b + VALUE, nq as usize, 0);
+  copyText(b + PATH + dir, "/cpu.cfs_period_us");
+  const np = readAt(b, VALUE, VALUE_ROOM);
+  if (np <= 0) {
+    return 0;
+  }
+  return cq.cores(quota, cq.number(b + VALUE, np as usize, 0));
+}
+
+/** Reads file `path` into block `b` at `to` (at most `room - 1` bytes): the count, -1 on error. */
+function readFile(b: usize, path: string, to: usize, room: usize): isize {
+  copyText(b + PATH, path);
+  return readAt(b, to, room);
+}
+
+/** Reads the file whose NUL-terminated path is at `PATH` of block `b` into `to` (as `readFile`). */
+function readAt(b: usize, to: usize, room: usize): isize {
+  let n: isize = -1;
+  // SAFETY: the path is NUL-terminated inside the block; the read stays in `room - 1` bytes at
+  // `to`, inside it; the descriptor is closed once.
+  unsafe {
+    const fd = open$cpu(Ptr.orNull<u8>(b + PATH), OPEN_FLAGS);
+    if (fd >= 0) {
+      n = read$cpu(fd, Ptr.orNull<void>(b + to), room - 1);
+      close$cpu(fd);
+    }
+    if (n >= 0) {
+      addressStore<u8>(b + to + (n as usize), 0);
+    }
+  }
+  return n;
+}
+
+/** Writes `s` and a NUL at `to` (inside the block: callers check the room). */
+function copyText(to: usize, s: string): void {
+  const n = strByteLen(s);
+  for (let i: usize = 0; i < n; i++) {
+    // SAFETY: the caller's room holds `s` and its NUL.
+    unsafe {
+      addressStore<u8>(to + i, strByteAt(s, i as u64));
+    }
+  }
+  // SAFETY: as above.
+  unsafe {
+    addressStore<u8>(to + n, 0);
+  }
+}

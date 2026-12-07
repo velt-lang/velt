@@ -1,0 +1,15 @@
+at once: 7
+at once then: 1
+a hundred: 4950
+panics: panic first run a
+panics then: 1
+throws: error thrown b
+throws then: 1
+nested: -1
+nested then: 1
+started inside: panic first run c
+started inside then: 1
+waits first: panic after a wait d
+waits first then: 1
+at once again: 8
+at once again then: 1
