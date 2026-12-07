@@ -77,6 +77,7 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     "std/lang/hooks/int_store",
     // `console.log(fmt, x)` with a format string known only as the program runs (#4542),
     // demanded by sema where it writes such a line.
+    "std/lang/hooks/console_format_plan",
     "std/lang/hooks/console_format_value",
     "std/lang/hooks/console_format_scalars",
     "std/lang/hooks/console_format_typed",

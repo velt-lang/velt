@@ -121,6 +121,7 @@ table! {
     lang_hooks_json_replace => "lang/hooks/json_replace",
     lang_hooks_locale_case => "lang/hooks/locale_case",
     lang_hooks_locale_compare => "lang/hooks/locale_compare",
+    lang_hooks_console_format_plan => "lang/hooks/console_format_plan",
     lang_hooks_console_format_scalars => "lang/hooks/console_format_scalars",
     lang_hooks_console_format_typed => "lang/hooks/console_format_typed",
     lang_hooks_console_format_value => "lang/hooks/console_format_value",

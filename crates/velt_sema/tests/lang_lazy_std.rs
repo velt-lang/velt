@@ -944,8 +944,8 @@ fn the_epoch_reclaimer_is_checked_only_for_an_atomic_that_holds_a_reference() {
 fn a_constant_format_string_is_formatted_when_compiling() {
     // `console.log(f, x)` (#4542): a variable of a string literal type holds its text, which sema
     // splits when compiling, as a literal's; only a string known as the program runs loads std's
-    // run-time formatter (std/lang/hooks/console_format_value.velt).
-    let runtime = "std/lang/hooks/console_format_value::consoleFormats";
+    // run-time formatter (std/lang/hooks/console_format_plan.velt and the writers of the line).
+    let runtime = "std/lang/hooks/console_format_plan::consoleFormats";
     let loaded = |src: &str| {
         let p = ok_src(src);
         p.defs
@@ -963,4 +963,16 @@ fn a_constant_format_string_is_formatted_when_compiling() {
     assert!(!texts(param), "{text} is checked: {param}");
     let string = "function show(f: string) {\n  console.log(f, 1, \"s\");\n}\nfunction main() {\n  show(\"%d %d\");\n}\n";
     assert!(texts(string), "{text} is not checked: {string}");
+    // The writer of arguments as `any` (and its inspect) only for a line with such an argument.
+    let line = "std/lang/hooks/console_format_value::consoleFormatLine";
+    let lines = |src: &str| {
+        let p = ok_src(src);
+        p.defs
+            .iter()
+            .any(|d| matches!(d, Def::Fn(x) if x.name == line))
+            && !unchecked(&p).contains(&line.to_string())
+    };
+    assert!(!lines(string), "{line} is checked: {string}");
+    let object = "function show(f: string) {\n  console.log(f, [1]);\n}\nfunction main() {\n  show(\"%o\");\n}\n";
+    assert!(lines(object), "{line} is not checked: {object}");
 }

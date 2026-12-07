@@ -1,8 +1,9 @@
 //! `console.log(fmt, x)` with a format string known only as the program runs (#4542): Node's
 //! `util.format` reads the specifiers of any string first argument, not just a literal one. The
-//! line is decided as the program runs: when std's `consoleFormats(fmt)` finds a specifier or a
-//! `%%`, std's `consoleFormatLine` writes it from the arguments as `any`
-//! (std/lang/hooks/console_format_value.velt, loaded on demand); else the line is printed as
+//! line is decided as the program runs: when std's `consoleFormats(fmt)`
+//! (std/lang/hooks/console_format_plan.velt) finds a specifier or a `%%`, std writes it from the
+//! arguments (console_format_typed.velt, console_format_scalars.velt or console_format_value.velt,
+//! each loaded on demand, by the arguments' types); else the line is printed as
 //! without specifiers, each argument as its type prints. The format string and every argument
 //! are evaluated once, in order, before either (into temporaries), as Node evaluates them before
 //! formatting.
@@ -270,6 +271,7 @@ impl FnCx<'_, '_> {
             self.cx.hook_fn(&HOOKS[ix::console_format_scalars], span);
             return hooks::console_format_scalars(text, list).emit(self, str_, span);
         }
+        self.cx.hook_fn(&HOOKS[ix::console_format_line], span);
         hooks::console_format_line(text, list).emit(self, str_, span)
     }
 
