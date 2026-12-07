@@ -1,4 +1,4 @@
-// velt/text/regex (internal): `RegExpInspect`, what a regex's `[INSPECT]()` returns.
+// velt/text (internal): `RegExpInspect`, what a regex's `[INSPECT]()` returns.
 
 /**
  * What a `RegExp`'s `[INSPECT]()` returns: `console.log` prints its `text` (`/a/g`, a subclass's
