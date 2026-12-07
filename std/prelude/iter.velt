@@ -214,15 +214,16 @@ export class Generator<T, E = never, N = never> implements Iterator<T, E>, Itera
   // when a `return` in a `finally` ended the close, as JavaScript does. A generator whose body
   // is running (it called its own `return`) throws JavaScript's `TypeError`. Typed code can't
   // pass a value yet: the result type has no room for it (#4497). Its result is an object type,
-  // not `any`: the call slot boxes it, so a program that calls no `return` through `any` has no
-  // conversion to `any` from here.
-  [GENERATOR_RETURN_VALUE](value: any): { value: any; done: boolean } throws TypeError {
+  // not `any`, and `none` is the `undefined` the call slot passes: the slot boxes what comes and
+  // goes, so std converts nothing to `any` here, and a program that calls no `return` through
+  // `any` gets no conversion to `any` from this method.
+  [GENERATOR_RETURN_VALUE](value: any, none: any): { value: any; done: boolean } throws TypeError {
     const r = generatorReturn(this);
     if (r == RETURN_RUNNING) {
       throw new TypeError("Generator is already running");
     }
     if (r == RETURN_RETURNED) {
-      return { value: undefined, done: true };
+      return { value: none, done: true };
     }
     return { value: value, done: true };
   }

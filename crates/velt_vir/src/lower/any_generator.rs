@@ -19,7 +19,11 @@ impl FnLower<'_, '_> {
     /// `{ value: v, done: true }` (a promise of it for an async generator), into `out`. A
     /// `Generator`'s `return()` without a value goes there too: it throws JavaScript's
     /// `TypeError` where the body calls its own `return` (typed `return()` stops the process).
-    /// An `AsyncGenerator`'s continues to its `return()` where no argument came.
+    /// An `AsyncGenerator`'s continues to its `return()` where no argument came. Only where the
+    /// program's own code calls `return` through `any` (`Program::any_call_names`): a value or
+    /// a running body's own `return` can come from nowhere else, and std's calls on the
+    /// program's behalf (destructuring, spreading) pass none, so they keep `return()` and a
+    /// program without such a call compiles none of this.
     pub(super) fn generator_return_value(
         &mut self,
         name: &str,
@@ -28,6 +32,9 @@ impl FnLower<'_, '_> {
         out: &Place,
     ) {
         if name != "return" || !self.is_generator_class(d) {
+            return;
+        }
+        if !self.cx.hir.any_call_names.iter().any(|n| n == "return") {
             return;
         }
         let sync = self.cx.adt_def(d).name == velt_common::std_item!(prelude_iter, "Generator");
@@ -55,13 +62,19 @@ impl FnLower<'_, '_> {
                     .into_iter()
                     .map(|t| self.cx.subst(t, &r.targs))
                     .collect();
-                let args = self.any_params(argv, argc, &params);
+                // `(value, none)`: the first argument (or `undefined`), then an `undefined` of the
+                // slot's own, so std converts nothing to `any`; more arguments are dropped.
+                let (first, rest) = params.split_at(1);
+                let mut args = self.any_fixed_params(argv, argc, first);
+                self.any_drop_args(argv, 1, argc);
+                let zero = self.temp(Ty::U64);
+                self.assign(Place::local(zero), Rvalue::Use(cint(0, Ty::U64)));
+                args.extend(self.any_fixed_params(argv, zero, rest));
                 let this = self.any_this(data, ty);
                 match self.slot_catches(r.throws) {
                     Some(e) => {
-                        let v = self.call_catching(e, out, vec![], |s| {
-                            s.invoke_ready(&r, this, args)
-                        });
+                        let v =
+                            self.call_catching(e, out, vec![], |s| s.invoke_ready(&r, this, args));
                         self.any_box_result(v, &r, out);
                     }
                     None => self.any_invoke(&r, this, args, out),
