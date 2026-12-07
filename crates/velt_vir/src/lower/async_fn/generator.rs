@@ -466,9 +466,9 @@ impl FnLower<'_, '_> {
     }
 
     /// [`Work::GenReturn`]: `f$return(state) -> u32`. A running body (tag `GEN_RUNNING`) is left
-    /// as it is: [`RETURN_RUNNING`]. Otherwise as the drop, `DROP_BIT` and a resume, which runs
-    /// the close path (a no-op once done): [`RETURN_RETURNED`] when it ended with
-    /// [`GEN_RETURNED`], else [`RETURN_CLOSED`].
+    /// as it is: [`RETURN_RUNNING`]; a finished one (`DONE`) is [`RETURN_CLOSED`]. Otherwise as
+    /// the drop, `DROP_BIT` and a resume, which runs the close path: [`RETURN_RETURNED`] when it
+    /// ended with [`GEN_RETURNED`], else [`RETURN_CLOSED`].
     pub(in crate::lower) fn build_gen_return(
         cx: &mut Cx<'_>,
         def: DefId,
@@ -494,6 +494,18 @@ impl FnLower<'_, '_> {
         lw.switch_to(yes);
         lw.terminate(Terminator::Return(cint(RETURN_RUNNING, Ty::U32)));
         lw.switch_to(no);
+        // A finished generator is closed already. Not polled: in a program that calls `throw()`,
+        // `DROP_BIT | DONE` is `THROW_BIT | DONE`, whose case reports `GEN_REJECTED`, the same
+        // number as `GEN_RETURNED`.
+        let done = lw.rvalue_temp(
+            Ty::Bool,
+            Rvalue::Binary(BinOp::Eq, t.clone(), cint(DONE, Ty::U32)),
+        );
+        let (fin, open) = (lw.new_block(), lw.new_block());
+        lw.branch(done, fin, open);
+        lw.switch_to(fin);
+        lw.terminate(Terminator::Return(cint(RETURN_CLOSED, Ty::U32)));
+        lw.switch_to(open);
         let closing = lw.rvalue_temp(
             Ty::U32,
             Rvalue::Binary(BinOp::BitOr, t, cint(DROP_BIT, Ty::U32)),
