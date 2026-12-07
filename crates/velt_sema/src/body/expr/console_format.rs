@@ -72,7 +72,7 @@ impl FnCx<'_, '_> {
         };
         let Some(fmt) = literal_text(&p).map(str::to_string) else {
             // A string known only as the program runs (`console_format_value.rs`).
-            return self.console_format_value(intr, p, more, span);
+            return self.console_format_value(intr, first, p, more, span);
         };
         let Some(parts) = split(&fmt, more.len()) else {
             return Err(p);

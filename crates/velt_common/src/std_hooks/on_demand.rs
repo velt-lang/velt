@@ -83,6 +83,9 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     "std/lang/hooks/console_format_value",
     "std/lang/hooks/console_format_scalars",
     "std/lang/hooks/console_format_typed",
+    // `%j` of an `any` in such a line, reached by role (`hookCall("json_any")`): loaded up front
+    // with the others when std is; on demand, with the prelude's `JSON` or by that call.
+    "std/prelude/json/json_any",
     "std/lang/hooks/number_shortest",
     // std's writer on a native target (#2196), which std/lang/hooks/out_hooked.velt calls by role.
     "std/lang/hooks/out_native",

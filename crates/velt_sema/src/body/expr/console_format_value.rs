@@ -13,7 +13,7 @@ use velt_common::Span;
 use velt_syntax::ast;
 
 use crate::any::Dynamic;
-use crate::body::FnCx;
+use crate::body::{FnCx, LocalKind};
 use crate::hir::{self, ExprKind as H, IntTy, Intrinsic, TyId, TyKind};
 use crate::hook_calls::{self as hooks, ty, HookTy};
 
@@ -36,12 +36,13 @@ impl Held {
 }
 
 impl FnCx<'_, '_> {
-    /// `console.log(first, ...more)` with `first` printed as `p` and not a literal: the line
-    /// formatted as the program runs when `first` is a string and every argument can be held by
+    /// `console.log(fmt, ...more)` with `fmt` printed as `p` and not a literal: the line
+    /// formatted as the program runs when `fmt` is a string and every argument can be held by
     /// an `any`; `Err(p)` otherwise (printed as it is, followed by the other arguments).
     pub(super) fn console_format_value(
         &mut self,
         intr: Intrinsic,
+        fmt: &ast::Expr,
         p: hir::Expr,
         more: &[ast::Expr],
         span: Span,
@@ -54,6 +55,11 @@ impl FnCx<'_, '_> {
         let Some(any) = self.any_ty() else {
             return Err(p);
         };
+        // Without std's side of the line (a check that loads no module the program did not, or
+        // whose demand of it was refused and is redone), printed without specifiers, as before.
+        if !self.format_hook(ix::console_formats, span) {
+            return Err(p);
+        }
         let values: Vec<hir::Expr> = more.iter().map(|a| self.printed_expr(a)).collect();
         // An atomic is used where it is (it cannot be moved into a temporary), and a value an
         // `any` cannot hold has no line std could write: printed without specifiers, as before.
@@ -75,6 +81,17 @@ impl FnCx<'_, '_> {
                 out.push(self.print_value(a, v));
             }
             return Ok(self.intrinsic(intr, out, self.cx.ty.unit, span));
+        }
+        // A variable no argument can assign (`const`) is read where it is, each time: a
+        // temporary would copy the string.
+        if let H::Local(id, _) = &p.kind {
+            if matches!(
+                self.local_kind(*id),
+                LocalKind::Const | LocalKind::Using | LocalKind::This
+            ) {
+                let mut held = vec![];
+                return Ok(self.format_value_held(intr, fmt, more, values, &mut held, span));
+            }
         }
         // A value of a string literal type (`f: "%s!"`) held as the `string` std takes.
         let f = self.share_if_place(p);

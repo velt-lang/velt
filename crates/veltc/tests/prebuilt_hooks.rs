@@ -189,10 +189,12 @@ fn a_prebuilt_hook_calls_its_object_and_loads_its_module_without_one() {
             ("object", FIRST_OUT)
         );
         // The probe's object, std's float printer's (`number_shortest`): the program writes
-        // the f64s `value` returns; and std's writer's (`out_native`).
+        // the f64s `value` returns; std's writer's (`out_native`); and, its first line's first
+        // argument a string known only as it runs (a format string, #4542), the formatter's
+        // string quoting (`inspect_quote`) and number parsing (`number_parse`).
         let err = text(&served.stderr);
         assert!(err.contains("number_shortest: object found"), "{err}");
-        assert!(err.contains("prebuilt hooks: 3 objects linked"), "{err}");
+        assert!(err.contains("prebuilt hooks: 5 objects linked"), "{err}");
         if mode == ["run"] {
             let check = velt(dir, "a.velt", FIRST, &["check"], &[]);
             assert_eq!(found(&check), "object");
