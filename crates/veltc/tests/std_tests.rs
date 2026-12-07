@@ -10,7 +10,7 @@
 //! CONTRIBUTING.md "Golden or `velt test`?" says which tests go here.
 //!
 //! Filter with `VELT_STD_TESTS=<module>` (several separated by `,`; `std` names the white-box
-//! tests). A shard's runs are killed 15 minutes after it starts (`VELT_STD_TESTS_TIMEOUT`, in
+//! tests). A shard's runs are killed 18 minutes after it starts (`VELT_STD_TESTS_TIMEOUT`, in
 //! seconds), and a killed run's report names the files it had not reported yet ([`shard_limit`]).
 
 use std::path::{Path, PathBuf};
@@ -101,13 +101,15 @@ impl Work {
     }
 }
 
-/// How long a shard's runs may take in all (`VELT_STD_TESTS_TIMEOUT`, seconds; 15 minutes): a run
+/// How long a shard's runs may take in all (`VELT_STD_TESTS_TIMEOUT`, seconds; 18 minutes): a run
 /// still going then is killed, and reported with what it printed so far and the files it had not
-/// reported yet, one of which hangs. Under CI's limit on a test (20 minutes, .config/nextest.toml),
-/// which kills the whole shard and says nothing about which of its files hung.
+/// reported yet, one of which hangs. Just under CI's limit on a test (20 minutes,
+/// `.config/nextest.toml`), which kills the whole shard and says nothing about which of its files
+/// hung, and must stay under it; well above a healthy shard's time (std/net's took up to 14
+/// minutes on the Windows runner), which it must not cut short.
 fn shard_limit() -> Duration {
     let secs = std::env::var("VELT_STD_TESTS_TIMEOUT").ok();
-    Duration::from_secs(secs.and_then(|s| s.parse().ok()).unwrap_or(900))
+    Duration::from_secs(secs.and_then(|s| s.parse().ok()).unwrap_or(1080))
 }
 
 /// `velt test` of `dir`, a directory of test files ([`Unit`]; `--release`, or a debug build
