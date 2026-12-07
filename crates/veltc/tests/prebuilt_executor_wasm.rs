@@ -15,9 +15,9 @@ mod test_dir;
 mod wasm_tools;
 
 /// Tasks, timers and module state: async functions awaited together and in turn, a timer's
-/// promise, a module `let` and a module map written from the tasks. The timers are 30 ms or more
-/// apart: each `setTimeout` reads the clock (Node reads its loop's, once a turn), so a debug module
-/// slowed by a busy machine can reorder timers a few milliseconds apart.
+/// promise, a module `let` and a module map written from the tasks. Each task sleeps on its timer,
+/// then waits for the task before it (`after`) to count itself, so the order of the counts is the
+/// program's, whatever order a busy machine fires the timers in.
 const TASKS: &str = r#"let done = 0;
 const byName = new Map<string, number>();
 
@@ -27,21 +27,24 @@ function sleep(ms: number): Promise<void> {
   });
 }
 
-async function work(name: string, ms: number): Promise<number> {
+async function work(name: string, ms: number, after: Promise<number>): Promise<number> {
   await sleep(ms);
+  await after;
   done += 1;
   byName.set(name, done);
   return ms * 2;
 }
 
 async function main() {
-  const all = await Promise.all([work("a", 80), work("b", 10), work("c", 40)]);
+  const b = work("b", 10, Promise.resolve(0));
+  const c = work("c", 40, b);
+  const all = await Promise.all([work("a", 80, c), b, c]);
   console.log(all, done);
-  const last = await work("d", 1);
+  const last = await work("d", 1, Promise.resolve(0));
   console.log(last, byName.get("b"), byName.get("c"), byName.get("a"), byName.get("d"));
   queueMicrotask(() => console.log("microtask"));
   await Promise.resolve();
-  const p = work("e", 3);
+  const p = work("e", 3, Promise.resolve(0));
   p.then((v) => console.log("then", v));
   console.log("await", await p);
   const s = await Promise.allSettled([Promise.resolve(1), Promise.reject(new Error("x"))]);
