@@ -6,7 +6,7 @@ cd ~/velt
 export VELT_STD=$PWD/std
 W=bench/websocket/.work
 mkdir -p $W
-cargo build --release -q -p veltc -p velt_rt
+cargo build --release -q -p veltc -p velt_rt -p velt_rt_shared
 V=target/release/velt
 $V build --release bench/websocket/velt-raw/server.velt -o $W/velt-raw-server
 $V build --release bench/websocket/velt/server.velt -o $W/velt-server

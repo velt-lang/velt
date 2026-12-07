@@ -32,6 +32,7 @@ pub(super) fn runs_program_code(i: I) -> Code {
         // `q == r`, `console.log(q)`, `util.inspect(q)`, an error's text).
         I::ToString
         | I::TemplateToString
+        | I::ConcatToString
         | I::LooseEq
         | I::Print
         | I::PrintErr

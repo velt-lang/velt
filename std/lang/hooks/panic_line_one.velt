@@ -1,0 +1,14 @@
+// velt/lang/hooks (internal): a panic's line on stderr where the program has one thread
+// (`#panic-line`, WebAssembly): `panic: `, the message and the newline in three writes, which
+// nothing can come between. No string is built, so the end of a panic links none of the runtime's
+// string building into a program that builds no string itself (every C call with a `Ptr` on
+// wasm32 can stop the program with a panic: its address must fit 32 bits).
+
+import { STDERR_NOW, writeStrCold } from "./stdout";
+
+/** Writes `panic: <msg>` and a newline to stderr at once. */
+export function writePanicLine(msg: string): void {
+  writeStrCold(STDERR_NOW, "panic: ");
+  writeStrCold(STDERR_NOW, msg);
+  writeStrCold(STDERR_NOW, "\n");
+}

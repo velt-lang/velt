@@ -1,0 +1,47 @@
+// A value typed as a class without `valueOf()` that holds a generic subclass whose `valueOf()`
+// returns its type parameter: `a + ""` calls it, and writes its result when that is a primitive
+// for the instantiation (`KS<number>`, `KS<boolean>`, `KS<string>`); for an object result
+// (`KS<A>`, `KS<number[]>`) JS goes on to `toString()`. No other class here declares a
+// `valueOf()` returning a primitive (#4494).
+class A {
+  n = 1;
+}
+
+class B extends A {
+  toString(): string {
+    return "B!";
+  }
+}
+
+class KS<T> extends B {
+  t: T;
+  constructor(t: T) {
+    super();
+    this.t = t;
+  }
+  valueOf(): T {
+    return this.t;
+  }
+}
+
+function f(a: A): string {
+  return a + "";
+}
+
+console.log(f(new KS<number>(1)), f(new KS<A>(new A())), f(new KS<number[]>([1, 2])), f(new KS<boolean>(false)));
+const x: A = new KS<number>(2);
+console.log("2" + x + 1);
+console.log(f(new KS<string>("s")), `${x}`, String(x), [x].join());
+
+function g(a: A | null): string {
+  return "<" + a;
+}
+console.log(g(new KS<number>(5)), g(null), g(new B()));
+
+let acc = "";
+const xs: A[] = [new KS<number>(3), new A(), new KS<string>("t"), new B()];
+for (const v of xs) {
+  acc += v;
+  acc += ";";
+}
+console.log(acc);
