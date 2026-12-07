@@ -215,7 +215,7 @@ fn velt(dir: &test_dir::TestDir, name: &str, main: &str, args: &[&str]) -> Outpu
         .arg(&file)
         .env("VELT_STD", dir.path().join("std"))
         .env("VELT_BUILD_CACHE", "off")
-        .env("VELT_HEAP_HOOKS", "1")
+        .env_remove("VELT_HEAP_HOOKS")
         .env_remove("VELT_RC_STATS")
         .env_remove("VELT_RT_DEBUG_ALLOC")
         .current_dir(dir.path())
@@ -573,7 +573,7 @@ fn native_builds_call_the_hooks_debug_and_release() {
 fn the_wrappers_carry_the_runtime_allocators_attributes() {
     let dir = test_dir::TestDir::new();
     probe_std(&dir);
-    let ir = emit(&dir, "llvm", &["--release"], &[("VELT_HEAP_HOOKS", "1")]);
+    let ir = emit(&dir, "llvm", &["--release"], &[]);
     let define = |name: &str| {
         let at = format!("@\"{name}\"(");
         let line = ir
@@ -636,7 +636,7 @@ fn no_escape_build(dir: &test_dir::TestDir, emit: &str, out: Option<&Path>) -> V
     }
     cmd.env("VELT_STD", dir.path().join("std"))
         .env("VELT_BUILD_CACHE", "off")
-        .env("VELT_HEAP_HOOKS", "1")
+        .env_remove("VELT_HEAP_HOOKS")
         .env_remove("VELT_RC_STATS")
         .env_remove("VELT_RT_DEBUG_ALLOC")
         .current_dir(dir.path());
@@ -662,6 +662,11 @@ const ALLOCATORS: [&str; 4] = [
 /// from mimalloc (#2196: `strDrop` frees with `mi_free`; `strConcat`, which the messages of an
 /// index out of bounds and of a failed allocation are built with, allocates with `mi_malloc`).
 /// The runtime's allocator it never names.
+///
+/// A build that links a debug runtime (this profile's under `cargo test`) keeps every allocation:
+/// its checking allocator (std/lang/hooks/heap_check.velt) checks or counts each block when the
+/// program asks, so behind its mode's test an allocation is a call that stays. Its start, which
+/// makes the checks' state, stays out of `velt_main`'s code.
 #[test]
 fn an_object_that_does_not_escape_is_not_allocated() {
     let dir = test_dir::TestDir::new();
@@ -691,6 +696,13 @@ fn an_object_that_does_not_escape_is_not_allocated() {
             continue;
         }
         seen += 1;
+        if cfg!(debug_assertions) {
+            let start = function
+                .lines()
+                .any(|l| l.contains("call ") && l.contains("mi_zalloc"));
+            assert!(!start, "{head} makes the checks' state itself:\n{function}");
+            continue;
+        }
         for a in ALLOCATORS {
             let calls = function
                 .lines()
@@ -792,7 +804,7 @@ fn zeroed_arrays_come_from_the_zeroed_allocation_with_the_hooks() {
             .arg("zeroed.velt")
             .env("VELT_STD", dir.path().join("std"))
             .env("VELT_BUILD_CACHE", "off")
-            .env("VELT_HEAP_HOOKS", "1")
+            .env_remove("VELT_HEAP_HOOKS")
             .env_remove("VELT_RC_STATS")
             .env_remove("VELT_RT_DEBUG_ALLOC")
             .current_dir(dir.path());

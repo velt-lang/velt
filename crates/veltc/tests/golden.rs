@@ -77,11 +77,9 @@
 //! off, or `=1` to check the release-mode runs too.
 //! Builds fill and link std's prebuilt hook objects, as an installed toolchain's do
 //! (`VELT_PREBUILT_HOOKS=fill`; set `VELT_PREBUILT_HOOKS=0` to compile the modules in).
-//! Release-mode builds allocate through std's heap hooks (`VELT_HEAP_HOOKS=1`) although the
-//! runtime they link is this profile's (a debug one under `cargo test`), unless the variable is
-//! set already; with `VELT_RT_DEBUG_ALLOC=1` or `VELT_RC_STATS=1` set, they don't, and neither
-//! does a golden that asks for a leak check (the hooks themselves are tested in
-//! `tests/heap_hooks.rs`, and by the release runs of every other golden).
+//! Both modes allocate through std's heap hooks, which with this profile's runtime (a debug one
+//! under `cargo test`) are its checking allocator's: the leak checks of both read its counts (the
+//! hooks themselves are tested in `tests/heap_hooks.rs` and `tests/heap_check.rs`).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -411,7 +409,6 @@ fn check_file(velt: &str, f: &Path, rel: &str, work: &Path) -> Vec<String> {
                 false => {
                     let mut cmd = crate::no_window::command(velt);
                     cmd.arg("run").args(mode).arg(f);
-                    heap_hooks(&mut cmd, mode, leak_check.is_some());
                     hook_objects(&mut cmd);
                     cmd
                 }
@@ -421,7 +418,6 @@ fn check_file(velt: &str, f: &Path, rel: &str, work: &Path) -> Vec<String> {
                     let exe = dir.join(format!("{stem}{}", std::env::consts::EXE_SUFFIX));
                     let mut build = crate::no_window::command(velt);
                     build.arg("build").args(mode);
-                    heap_hooks(&mut build, mode, leak_check.is_some());
                     hook_objects(&mut build);
                     // As `velt run` builds to run here: a debug build for this CPU. (`velt run`
                     // leaves out the variable descriptions for debuggers, which `velt build`
@@ -613,19 +609,6 @@ fn a_heap_budget_runs_on_a_fixed_worker_count() {
 fn hook_objects(cmd: &mut Command) {
     if std::env::var_os("VELT_PREBUILT_HOOKS").is_none() {
         cmd.env("VELT_PREBUILT_HOOKS", "fill");
-    }
-}
-
-/// A release build (`mode`) calls std's heap hooks with the debug runtime too (the header),
-/// unless its blocks are `counted` for a leak check: the runtime counts only its own.
-fn heap_hooks(cmd: &mut Command, mode: Option<&str>, counted: bool) {
-    if mode.is_none() {
-        return;
-    }
-    if counted {
-        cmd.env("VELT_RC_STATS", "1");
-    } else if std::env::var_os("VELT_HEAP_HOOKS").is_none() {
-        cmd.env("VELT_HEAP_HOOKS", "1");
     }
 }
 

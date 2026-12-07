@@ -14,7 +14,9 @@
 //   counts (`rc stats: …`), as the leak checks of the goldens read them.
 //
 // `velt_main` reads the variables first thing (`blockStart`): with neither set, each call is one
-// load and a branch away from mimalloc's. Its end and every exit report and check (`blockEnd`,
+// load and a branch away from mimalloc's. Behind that branch an allocation is a call that stays,
+// so a release build that links a debug runtime keeps the objects that don't escape, which with
+// a release runtime it doesn't allocate at all: its counts are of every block the code makes. Its end and every exit report and check (`blockEnd`,
 // heap.velt's `heapEnd` and `heapExit`). The layout is velt_rt's `DebugAlloc`'s, the global
 // allocator of the debug runtime's own Rust, whose blocks stay its own.
 

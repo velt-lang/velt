@@ -43,13 +43,19 @@ pub(super) fn heap_hooks(release: bool, jit: bool, target: &str) -> bool {
             })
         });
     }
-    static PROFILE: std::sync::OnceLock<Option<RuntimeProfile>> = std::sync::OnceLock::new();
+    // Per target: the runtime is found by it.
+    type Profiles = std::sync::Mutex<Vec<(String, Option<RuntimeProfile>)>>;
+    static PROFILES: Profiles = std::sync::Mutex::new(Vec::new());
     let runtime = || {
-        *PROFILE.get_or_init(|| {
-            velt_link::find_runtime_lib(target)
-                .ok()
-                .and_then(|lib| velt_link::runtime_lib_profile(&lib))
-        })
+        let mut known = PROFILES.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, p)) = known.iter().find(|(t, _)| t == target) {
+            return *p;
+        }
+        let p = velt_link::find_runtime_lib(target)
+            .ok()
+            .and_then(|lib| velt_link::runtime_lib_profile(&lib));
+        known.push((target.to_string(), p));
+        p
     };
     decide(env, runtime)
 }

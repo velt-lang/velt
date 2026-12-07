@@ -1210,7 +1210,9 @@ of the runtime's own `DebugAlloc`: a header and canaries, the poison and the qua
 fault handler) and with `VELT_RC_STATS=1` counted. `velt_main` then calls std's `heapStart` first
 (it reads the variables) and `heapEnd(code, statics table)` last (the counters' `rc stats:` report,
 after the static atomics' release, and the quarantine's check), and `heap_calls` turns every call
-of `velt_rt_exit` into std's `heapExit`, which reports and checks before it exits. A debug build
+of `velt_rt_exit` into std's `heapExit`, which reports and checks before it exits. Behind the
+variant's mode test an allocation is a call that stays, so a release build that links a debug
+runtime keeps the objects that don't escape, which a release runtime's build doesn't allocate. A debug build
 links the shared runtime, which keeps its mimalloc to itself: the static runtime archive is searched
 last for mimalloc's functions (velt_link's helpers archive), so the program has its own copy, whose
 blocks the runtime's Rust never frees.

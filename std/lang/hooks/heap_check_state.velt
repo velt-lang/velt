@@ -75,10 +75,13 @@ export function st(a: usize, v: usize): void {
   }
 }
 
-/** The mode word: 0 before `velt_main` starts. */
+/**
+ * The mode word: 0 before `velt_main` starts. Read with acquire: the state block it names was
+ * filled in before it was published.
+ */
 @inline("always")
 export function mode(): u64 {
-  return HEAP_CHECK.load("relaxed");
+  return HEAP_CHECK.load("acquire");
 }
 
 /** The state block of mode word `w` (0: none). */

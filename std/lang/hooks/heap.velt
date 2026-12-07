@@ -129,8 +129,10 @@ export function heapFree(p: u64, size: u64, align: u64): void {
 
 /**
  * `velt_main`'s first call in a build with the checking variant (velt_vir `heap_checks`): it
- * reads `VELT_RT_DEBUG_ALLOC` and `VELT_RC_STATS` once, before the first block.
+ * reads `VELT_RT_DEBUG_ALLOC` and `VELT_RC_STATS` once, before the first block. Out of line, so
+ * that `velt_main`'s code doesn't make the checks' state itself.
  */
+@noInline
 export function heapStart(): void {
   blockStart();
 }

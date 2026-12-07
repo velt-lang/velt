@@ -57,10 +57,15 @@ fn text(bytes: &[u8]) -> String {
 fn run(dir: &Path, env: &[(&str, &str)]) -> Output {
     runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
+    // Without std's heap hooks: a build that links a debug runtime (this profile's) fills objects
+    // that allocate through std's checking allocator, which `velt dev`'s JIT, keeping the
+    // runtime's allocator, doesn't link (veltc `driver/heap_hooks.rs` `prebuilt_checks`); the
+    // objects of a build without them are the JIT's.
     cmd.args(["run", "a.velt"])
         .current_dir(dir)
         .env("VELT_BUILD_CACHE", dir.join("cache"))
         .env("VELT_BUILD_STAMP", "off")
+        .env("VELT_HEAP_HOOKS", "0")
         .env_remove("VELT_PREBUILT_HOOKS")
         .env_remove("VELT_RT_LINK");
     for (k, v) in env {
@@ -471,6 +476,8 @@ fn fill(dir: &Path, std: &Path) {
         .env("VELT_BUILD_CACHE", dir.join("cache"))
         .env("VELT_BUILD_STAMP", "off")
         .env("VELT_PREBUILT_HOOKS", "fill")
+        // The JIT's objects, as `run` fills them.
+        .env("VELT_HEAP_HOOKS", "0")
         .env_remove("VELT_RT_LINK")
         .output()
         .unwrap();
