@@ -6,7 +6,9 @@ function shapes() {
   const [e, g = 5] = [() => g + 1, undefined];
   const [h, ...more] = [() => more.length, 1, 2, 3];
   const [p, [q, r]] = [() => q() + r(), [() => "q", () => "r"]];
-  return [f(), a(), d(), e(), h(), p()].join(" ");
+  const [g2, h2, ...none] = [() => h2() + none.length, () => 5];
+  const [c2,, ] = [7];
+  return [f(), a(), d(), e(), h(), p(), g2(), c2].join(" ");
 }
 
 function main() {

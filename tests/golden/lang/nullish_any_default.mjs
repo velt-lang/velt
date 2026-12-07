@@ -39,7 +39,8 @@ function main() {
   h(undefined, { count: 3 });
   h(2, { count: 3 });
   console.log(rest(null), rest({ key: "x" }), rest({ key: "x" }, "y"));
-  const s = "x" ?? ({}).y;
+  const pre = "x";
+  const s = pre ?? ({}).y;
   console.log(s);
   console.log(viaCall(), viaCall("a"));
   console.log(viaMethod(), viaMethod("b"));

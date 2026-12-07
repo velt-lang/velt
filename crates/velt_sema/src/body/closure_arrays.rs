@@ -132,10 +132,19 @@ impl Parts {
                     self.value(e, names)?;
                 }
                 let span = left.first().map_or(p.span, |e| e.span);
-                let array = ast::Expr {
+                let mk = |kind| ast::Expr {
                     id: ast::NodeId(u32::MAX),
-                    kind: E::Array(left.to_vec()),
+                    kind,
                     span,
+                };
+                let array = mk(E::Array(left.to_vec()));
+                // No element left: `[] as never[]`, TypeScript's type for that rest.
+                let array = match left.is_empty() {
+                    false => array,
+                    true => mk(E::Cast {
+                        expr: Box::new(array),
+                        ty: never_array(span),
+                    }),
                 };
                 let pat = ast::Pattern {
                     id: p.id,
@@ -236,4 +245,22 @@ fn is_undefined(e: &ast::Expr) -> bool {
 /// Is `e` an arrow or a function expression (in parentheses or not)?
 fn closure(e: &ast::Expr) -> bool {
     matches!(strip(e).kind, E::Arrow { .. } | E::Function(_))
+}
+
+/// The type `never[]`.
+fn never_array(span: velt_common::Span) -> ast::TypeExpr {
+    let never = ast::TypeExpr {
+        kind: ast::TypeExprKind::Named {
+            path: vec![ast::Ident {
+                name: "never".into(),
+                span,
+            }],
+            args: vec![],
+        },
+        span,
+    };
+    ast::TypeExpr {
+        kind: ast::TypeExprKind::Array(Box::new(never)),
+        span,
+    }
 }
