@@ -405,12 +405,15 @@ declare c struct CGRect { origin: CGPoint; size: CGSize; }
     that scalar; any other is passed as the address of a copy in the caller's frame (`byval`)
     and returned through `sret`. A struct holding a pointer, `usize` or `isize`, which Velt
     holds in 8 bytes there and C in 4, crosses as its twin in C's layout, built field by field
-    (`lower/c_struct_wasm.rs`): narrowed to 32 bits on the way to C, widened on the way back.
+    (`lower/c_struct_wasm.rs`): narrowed to 32 bits on the way to C, widened on the way back. A
+    `usize` or `isize` keeps its low 32 bits, as a `size_t` argument does; a pointer has no more.
+    A `Ref<S>` of one passes the address of such a twin. An `Out<S>` or an array of one, which C
+    writes in place, is an error on wasm32.
 
   A struct result arriving from C has its non-null pointer fields checked as `Ptr.read` does.
   Windows on arm64, a variadic function's struct and an `@export` function's struct are errors
   until their layers; `velt build` reports the target's at the declaration.
-  tests/c_struct_by_value.rs is the differential test: generated C functions over 26 struct
+  tests/c_struct_by_value.rs is the differential test: generated C functions over 32 struct
   shapes and the cases where registers run out, called from debug (Cranelift) and
   release (LLVM) builds, every field compared in both directions, on the host or, with
   `VELT_ABI_TARGET`, for another target under an emulator (scripts/abi-cross.sh runs arm64 Linux

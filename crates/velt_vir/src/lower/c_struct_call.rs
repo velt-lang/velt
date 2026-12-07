@@ -62,19 +62,21 @@ impl FnLower<'_, '_> {
         let mut cargs = cargs;
         let mut aggs = Vec::with_capacity(structs.len());
         for (k, s) in structs.iter().enumerate() {
-            aggs.push(s.map(|st| match self.wasm_twin(st).filter(|_| wasm) {
-                Some(twin) => {
-                    let vt = self.cx.ty(st);
-                    let from = self.operand_place(cargs[k].clone(), vt);
-                    let to = Place::local(self.temp(Ty::Agg(twin)));
-                    self.twin_copy(&from, &to, st, true);
-                    cargs[k] = Operand::Copy(to);
-                    twin
-                }
-                None => self.agg_of(st),
-            }));
+            aggs.push(
+                s.map(|st| match wasm.then(|| self.wasm_twin(st)).flatten() {
+                    Some(twin) => {
+                        let vt = self.cx.ty(st);
+                        let from = self.operand_place(cargs[k].clone(), vt);
+                        let to = Place::local(self.temp(Ty::Agg(twin)));
+                        self.twin_copy(&from, &to, st, true);
+                        cargs[k] = Operand::Copy(to);
+                        twin
+                    }
+                    None => self.agg_of(st),
+                }),
+            );
         }
-        let ret_twin = ret_struct.and_then(|t| self.wasm_twin(t).filter(|_| wasm));
+        let ret_twin = ret_struct.and_then(|t| wasm.then(|| self.wasm_twin(t)).flatten());
         let ret_agg = ret_struct.map(|t| ret_twin.unwrap_or_else(|| self.agg_of(t)));
         let shapes: Vec<Arg> = (ctys.iter().zip(&aggs))
             .map(|(&t, a)| match a {
@@ -236,9 +238,7 @@ impl FnLower<'_, '_> {
         let v = self.expr(a);
         if !nullable {
             let vt = self.cx.ty(t);
-            let copy = self.temp(vt);
-            self.assign(Place::local(copy), Rvalue::Use(v));
-            return self.addr(Place::local(copy));
+            return self.ref_copy(v, vt, t);
         }
         let hir::TyKind::Option(inner, _) = self.cx.kind(t) else {
             ice("a `Ref<S> | null` that isn't an option")
@@ -252,9 +252,7 @@ impl FnLower<'_, '_> {
         self.switch_to(some);
         let payload = self.some_payload(&opt, t);
         let it = self.cx.ty(inner);
-        let copy = self.temp(it);
-        self.assign(Place::local(copy), Rvalue::Use(Operand::Copy(payload)));
-        let at = self.addr(Place::local(copy));
+        let at = self.ref_copy(Operand::Copy(payload), it, inner);
         self.assign(Place::local(out), Rvalue::Use(at));
         self.goto(join);
         self.switch_to(none);
@@ -262,6 +260,21 @@ impl FnLower<'_, '_> {
         self.goto(join);
         self.switch_to(join);
         Operand::Copy(Place::local(out))
+    }
+
+    /// The address of a copy of `v`, a value of C struct `t` (VIR type `vt`), for a `Ref<S>`: in
+    /// its twin on wasm32 if it holds a word (c_struct_wasm.rs), as C reads it there.
+    fn ref_copy(&mut self, v: Operand, vt: Ty, t: TyId) -> Operand {
+        let wasm = super::c_call::wasm32(&self.cx.target);
+        if let Some(twin) = wasm.then(|| self.wasm_twin(t)).flatten() {
+            let from = self.operand_place(v, vt);
+            let to = Place::local(self.temp(Ty::Agg(twin)));
+            self.twin_copy(&from, &to, t, true);
+            return self.addr(to);
+        }
+        let copy = self.temp(vt);
+        self.assign(Place::local(copy), Rvalue::Use(v));
+        self.addr(Place::local(copy))
     }
 
     /// Whether C structs by value cross on this target, and in this declaration; an error at

@@ -4,11 +4,12 @@
 //! of C's layout (a pointer and a `usize` as a `u32`, an `isize` as an `i32`, a nested struct as
 //! its own twin), copied field by field: narrowed on the way to C, widened on the way back. A
 //! pointer has 32 bits there, so narrowing it loses nothing; a `usize` or `isize` keeps its low
-//! 32 bits, as a `size_t` or `ssize_t` argument does (c_call.rs).
+//! 32 bits, as a `size_t` or `ssize_t` argument does (c_call.rs). A `Ref<S>` passes the address
+//! of such a twin; an `Out<S>` or an array of `S`, which C writes in place, is an error there.
 
 use velt_sema::hir::{self, IntTy, TyId, TyKind};
 
-use super::FnLower;
+use super::{Cx, FnLower};
 use crate::vir::{AggId, Operand, Place, Proj, Rvalue, Ty};
 
 impl FnLower<'_, '_> {
@@ -81,6 +82,29 @@ impl FnLower<'_, '_> {
             TyKind::Int(IntTy::USize) => Some((Ty::U32, Ty::U64)),
             TyKind::Int(IntTy::ISize) => Some((Ty::I32, Ty::I64)),
             _ => None,
+        }
+    }
+}
+
+impl Cx<'_> {
+    /// On wasm32, reports `what` (`an \`Out\` of`, `an array of`) C struct `s`, passed to C at
+    /// `at`, when `s` holds a pointer, `usize` or `isize`: C would read and write it in a layout
+    /// that isn't Velt's there, in place, where no twin can stand in.
+    pub(super) fn refuse_word_struct(&mut self, s: TyId, what: &str, at: velt_common::Span) {
+        if !super::c_call::wasm32(&self.target) || !self.c_struct(s) || !self.holds_word(s) {
+            return;
+        }
+        let name = self.type_name(s);
+        let message = format!(
+            "{what} C struct `{name}` can't be passed to C on {}: `{name}` holds a C pointer, `usize` or `isize`",
+            self.target
+        );
+        if !(self.c_clashes.iter()).any(|d| d.message == message) {
+            self.c_clashes.push(
+                velt_common::Diagnostic::error(message, at).with_note(
+                    "C's pointers, `size_t` and `ssize_t` are 4 bytes on wasm32 and Velt's 8, so C would see another layout; the struct by value or a `Ref<S>` crosses converted",
+                ),
+            );
         }
     }
 }

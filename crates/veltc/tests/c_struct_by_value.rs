@@ -102,7 +102,7 @@ const ISIZE: Field = f(
     "(B * 3) as isize",
 );
 
-/// The shapes: each struct's fields, in order. Nested structs are `Inner`, defined first.
+/// The shapes: each struct's fields, in order (nested structs: c_source's `NW`).
 fn shapes() -> Vec<Vec<&'static Field>> {
     vec![
         vec![&F64, &F64],                   // SSE, SSE
@@ -131,6 +131,12 @@ fn shapes() -> Vec<Vec<&'static Field>> {
         vec![&PTR, &U32],                   // 8 bytes on wasm32, 16 in Velt there
         vec![&U8, &USIZE, &I16, &ISIZE],    // words at other offsets on wasm32
         vec![&PTR],                         // one pointer: as it is on wasm32
+        vec![&I64],                         // one scalar of each other kind: as it is on wasm32
+        vec![&F64],
+        vec![&BOOL],
+        vec![&I16],
+        vec![&USIZE],
+        vec![&ISIZE],
     ]
 }
 
@@ -221,6 +227,12 @@ fn c_source(shapes: &[Vec<&Field>]) -> (String, String) {
     c.push_str("int64_t arr_sum(const OS *xs, int32_t n) {\n  int64_t s = 0;\n  for (int32_t i = 0; i < n; i++) s += xs[i].a + xs[i].inner.b + (int64_t)(xs[i].inner.c * 2) + xs[i].d + xs[i].flag + (xs[i].p != 0);\n  return s;\n}\n");
     c.push_str("void arr_fill(OI *xs, int32_t n) {\n  for (int32_t i = 0; i < n; i++) {\n    xs[i].b = (int16_t)(i * 7 + 1);\n    xs[i].c = i + 0.5;\n  }\n}\n");
     c.push_str("void pn_fill(PN *xs, int32_t n) {\n  for (int32_t i = 0; i < n; i++) {\n    xs[i].p = i % 2 ? (void *)(uintptr_t)(64 * i) : 0;\n    xs[i].n = i * 3;\n  }\n}\n");
+    // A struct nesting one that holds a pointer (at or past 2^31, which widening must not
+    // sign-extend) and a `size_t`, with a `ptrdiff_t` after it: by value, made, echoed and
+    // through a `Ref`; and a NULL pointer coming back in a `Ptr<void> | null` field.
+    h.push_str("typedef struct NWI { void *p; size_t n; } NWI;\ntypedef struct NW { uint8_t a; NWI in; int64_t c; ptrdiff_t d; } NW;\ntypedef struct NN { void *p; int64_t n; } NN;\nNW nw_make(int64_t seed);\nint64_t nw_check(NW v, int64_t seed);\nNW nw_echo(NW v);\nint64_t nw_ref(const NW *v, int64_t seed);\nNN nn_null(void);\n");
+    c.push_str("NW nw_make(int64_t seed) {\n  NW v;\n  v.a = (uint8_t)(seed + 5);\n  v.in.p = (void *)(uintptr_t)(2147483648u + seed * 16);\n  v.in.n = (size_t)(seed * 3 + 1000);\n  v.c = seed * 12345;\n  v.d = (ptrdiff_t)(seed * -7);\n  return v;\n}\n");
+    c.push_str("int64_t nw_check(NW v, int64_t seed) {\n  NW w = nw_make(seed);\n  if (v.a != w.a) return -1;\n  if (v.in.p != w.in.p) return -2;\n  if (v.in.n != w.in.n) return -3;\n  if (v.c != w.c) return -4;\n  if (v.d != w.d) return -5;\n  return 1;\n}\nNW nw_echo(NW v) { return v; }\nint64_t nw_ref(const NW *v, int64_t seed) { return nw_check(*v, seed); }\nNN nn_null(void) {\n  NN r = { 0, 7 };\n  return r;\n}\n");
     c.push_str("NP null_ptr(void) {\n  NP r = { 0, 7 };\n  return r;\n}\n");
     c.push_str("S8 big_after(int64_t a, int64_t b, int64_t c, int64_t d, S7 s) {\n  S8 r = mk8(a + b + c + d);\n  if (chk7(s, 5) != 1) r.f0 = -1;\n  return r;\n}\n");
     (h, c)
@@ -341,6 +353,26 @@ fn velt_shapes(shapes: &[Vec<&Field>], lib: &str, prefix: &str) -> String {
         let _ = writeln!(v, "  out.push(shape{i}(1));\n  out.push(shape{i}(-2));");
     }
     v.push_str("  return out;\n}\n\n");
+    v.push_str(&velt_nested(lib, prefix));
+    v
+}
+
+/// The Velt side of c_source's `NW` and `NN` functions: `nested()`, their lines.
+fn velt_nested(lib: &str, prefix: &str) -> String {
+    let mut v = String::from("export declare c struct NWI { p: Ptr<void> | null; n: usize; }\nexport declare c struct NW { a: u8; in: NWI; c: i64; d: isize; }\nexport declare c struct NN { p: Ptr<void> | null; n: i64; }\n");
+    for (name, params, ret) in [
+        ("nw_make", "seed: i64", "NW"),
+        ("nw_check", "v: NW, seed: i64", "i64"),
+        ("nw_echo", "v: NW", "NW"),
+        ("nw_ref", "v: Ref<NW>, seed: i64", "i64"),
+        ("nn_null", "", "NN"),
+    ] {
+        let _ = writeln!(
+            v,
+            "declare c(\"{lib}\") function {prefix}{name}({params}): {ret};"
+        );
+    }
+    let _ = write!(v, "function makeNW(seed: i64): NW {{\n  return {{ a: (seed + 5) as u8, in: {{ p: ptrOf(2147483648 + seed * 16), n: (seed * 3 + 1000) as usize }}, c: seed * 12345, d: (seed * -7) as isize }};\n}}\n\nfunction nested(): string[] {{\n  const want = makeNW(2);\n  // SAFETY: by value, and a `Ref` C reads during the call.\n  const [sent, got, back, viaRef] = unsafe {{ [{prefix}nw_check(want, 2), {prefix}nw_make(2), {prefix}nw_echo(want), {prefix}nw_ref(want, 2)] }};\n  // SAFETY: by value.\n  const nn = unsafe {{ {prefix}nn_null() }};\n  return [`nested sent ${{sent}}, received ${{got === want}}, echoed ${{back === want}}, ref ${{viaRef}}`, `null_field ${{nn.p === null}} ${{nn.n}}`];\n}}\n\n");
     v
 }
 
@@ -363,7 +395,7 @@ fn velt_lib(shapes: &[Vec<&Field>]) -> String {
     v.push_str("function truth(b: bool): string {\n  return `${b} ${!b} ${b === true}`;\n}\n");
     v.push_str("export function outs(): string[] {\n  const o = new Out<OS>({ a: 0, inner: { b: 0, c: 0 }, d: 0, flag: false, p: null });\n  // SAFETY: `o` is the struct it fills.\n  const r = unsafe { out_fill(5, o) };\n  const s = o.value;\n  const same = r === 5 && s.a === 6 && s.inner.b === 15 && s.inner.c === 1.25 && s.d === 5000 && s.p === ptrOf(80);\n  const b = new Out<bool>(false);\n  // SAFETY: `b` is the bool it sets.\n  unsafe { out_bool(b) };\n  return [`out_struct ${same}`, `out_flag ${truth(s.flag)}`, `out_bool ${truth(b.value)}`];\n}\n\n");
     v.push_str("export function nullField(): i64 {\n  // SAFETY: by value; C leaves `p` NULL.\n  return unsafe { null_ptr() }.n;\n}\n\n");
-    v.push_str("export function all(): string[] {\n  const out = shapes();\n  for (const line of late()) {\n    out.push(line);\n  }\n  for (const line of outs()) {\n    out.push(line);\n  }\n  for (const line of refs()) {\n    out.push(line);\n  }\n  for (const line of arrays()) {\n    out.push(line);\n  }\n  return out;\n}\n");
+    v.push_str("export function all(): string[] {\n  const out = shapes();\n  for (const line of late()) {\n    out.push(line);\n  }\n  for (const line of nested()) {\n    out.push(line);\n  }\n  for (const line of outs()) {\n    out.push(line);\n  }\n  for (const line of refs()) {\n    out.push(line);\n  }\n  for (const line of arrays()) {\n    out.push(line);\n  }\n  return out;\n}\n");
     v
 }
 
@@ -472,7 +504,7 @@ fn expected() -> String {
         }
     }
     out.push_str(
-        "late_int 1\nlate_sse 1\nbig_after true\nlate_small_sse 1\nlate_small_int 1\nlate_f3 1\nlate_hfa 1\nlate_pair 1\nlate_f3_float 1\nlate_big 1\nout_struct true\nout_flag true false true\nout_bool true false true\nref_check 1\nref_poke 99 6\nref_maybe 6 0\nref_alias 1 1 0\nref_id 1 1 0\nref_var 36\narr_sum 670 0\narr_fill 1 8 15 2.5\npn_fill true true 3\n",
+        "late_int 1\nlate_sse 1\nbig_after true\nlate_small_sse 1\nlate_small_int 1\nlate_f3 1\nlate_hfa 1\nlate_pair 1\nlate_f3_float 1\nlate_big 1\nnested sent 1, received true, echoed true, ref 1\nnull_field true 7\nout_struct true\nout_flag true false true\nout_bool true false true\nref_check 1\nref_poke 99 6\nref_maybe 6 0\nref_alias 1 1 0\nref_id 1 1 0\nref_var 36\narr_sum 670 0\narr_fill 1 8 15 2.5\npn_fill true true 3\n",
     );
     out
 }
@@ -636,7 +668,16 @@ fn signatures(
         let rest = &line[at + 1..];
         let Some(open) = rest.find('(') else { continue };
         let name = rest[..open].trim_matches('"').to_string();
-        let lib = ["mk", "chk", "echo", "late_", "big_after", "null_ptr"];
+        let lib = [
+            "mk",
+            "chk",
+            "echo",
+            "late_",
+            "big_after",
+            "null_ptr",
+            "nw_",
+            "nn_",
+        ];
         if !lib.iter().any(|p| name.starts_with(p)) {
             continue;
         }
@@ -739,6 +780,7 @@ fn expected_wasm() -> String {
     let late = all.lines().filter(|l| {
         let label = l.split(' ').next().unwrap_or_default();
         LATE_CALLS.iter().any(|&(name, _)| name == label)
+            || ["nested", "null_field"].contains(&label)
     });
     let shapes = all.lines().filter(|l| l.starts_with('S'));
     shapes.chain(late).map(|l| format!("{l}\n")).collect()
@@ -750,7 +792,7 @@ fn expected_wasm() -> String {
 /// module of a copy of std (`velt/probe`, std_copy.rs), whose C functions are named as the
 /// runtime's (`velt_rt_abi_*`, which the JS host links from std; the header renames C's), and
 /// the C object goes into the module through `VELT_LINKER`, a script running the Rust
-/// toolchain's lld with it. A struct holding a pointer, `size_t` or `ptrdiff_t` (S14, S23-S25)
+/// toolchain's lld with it. A struct holding a pointer, `size_t` or `ptrdiff_t` (S14, S23-S25, S30, S31)
 /// crosses as its twin in C's layout, where they are 4 bytes (lower/c_struct_wasm.rs).
 #[cfg(unix)]
 #[test]
@@ -772,6 +814,7 @@ fn structs_cross_to_c_and_back_by_value_on_wasm32() {
         .flat_map(|i| [format!("mk{i}"), format!("chk{i}"), format!("echo{i}")])
         .collect();
     names.extend(LATE.iter().map(|&(name, _, _)| name.to_string()));
+    names.extend(["nw_make", "nw_check", "nw_echo", "nw_ref", "nn_null"].map(String::from));
     let renames: String = (names.iter())
         .map(|n| format!("#define {n} velt_rt_abi_{n}\n"))
         .collect();
@@ -857,8 +900,54 @@ fn rust_lld(root: &Path) -> PathBuf {
 /// A pointer field's value is its address's low 32 bits there, as C's cast to a 32-bit
 /// `uintptr_t` makes it.
 fn wasm_probe(shapes: &[Vec<&Field>]) -> String {
-    let mut v = String::from("import { Ptr } from \"velt/ffi\";\n\nfunction ptrOf(a: i64): Ptr<void> | null {\n  // SAFETY: never read through; an address made from a number's low 32 bits.\n  return unsafe { Ptr.orNull<void>((a as u32) as usize) };\n}\n\n");
+    let mut v = String::from("import { Ptr, Ref } from \"velt/ffi\";\n\nfunction ptrOf(a: i64): Ptr<void> | null {\n  // SAFETY: never read through; an address made from a number's low 32 bits.\n  return unsafe { Ptr.orNull<void>((a as u32) as usize) };\n}\n\n");
     v.push_str(&velt_shapes(shapes, "c", "velt_rt_abi_"));
-    v.push_str("export function all(): string[] {\n  const out = shapes();\n  for (const line of late()) {\n    out.push(line);\n  }\n  return out;\n}\n");
+    v.push_str("export function all(): string[] {\n  const out = shapes();\n  for (const line of late()) {\n    out.push(line);\n  }\n  for (const line of nested()) {\n    out.push(line);\n  }\n  return out;\n}\n");
     v
+}
+
+/// On wasm32, C writes an `Out` or an array of a C struct in place, where no twin can stand in:
+/// one holding a pointer or a `usize` is refused there, naming the struct; one of other fields
+/// passes (`--emit vir` stops after lowering, which reports both). Natively both pass.
+#[test]
+fn out_and_arrays_of_structs_holding_a_word_are_refused_on_wasm32() {
+    let dir = test_dir::TestDir::new();
+    let probe = "import { Out, Ptr } from \"velt/ffi\";\n\
+        export declare c struct W { p: Ptr<void> | null; n: usize; }\n\
+        export declare c struct Plain { a: i32; b: f64; }\n\
+        declare c(\"c\") function velt_rt_abi_fill(o: Out<W>): void;\n\
+        declare c(\"c\") function velt_rt_abi_fill_all(xs: W[], n: i32): void;\n\
+        declare c(\"c\") function velt_rt_abi_plain(o: Out<Plain>, xs: Plain[]): void;\n\
+        export function run(): void {\n  const o = new Out<W>({ p: null, n: 0 });\n  const xs: W[] = [];\n  \
+        const q = new Out<Plain>({ a: 0, b: 0 });\n  const ys: Plain[] = [];\n  \
+        // SAFETY: built, never run.\n  \
+        unsafe {\n    velt_rt_abi_fill(o);\n    velt_rt_abi_fill_all(xs, 0);\n    velt_rt_abi_plain(q, ys);\n  }\n}\n";
+    let std = std_copy::with_probe(dir.path(), probe);
+    let app = dir.path().join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::write(
+        app.join("main.velt"),
+        "import { run } from \"velt/probe\";\n\nfunction main() {\n  run();\n}\n",
+    )
+    .unwrap();
+    let build = |target: &str| {
+        no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .args(["build", "--emit", "vir", "--target", target, "main.velt"])
+            .current_dir(&app)
+            .env("NO_COLOR", "1")
+            .env("VELT_STD", &std)
+            .output()
+            .unwrap()
+    };
+    let o = build("wasm32-wasip1");
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(!o.status.success(), "{err}");
+    for what in ["an `Out` of", "an array of"] {
+        let msg = format!("{what} C struct `W` can't be passed to C on wasm32-wasip1");
+        assert!(err.contains(&msg), "{msg}:\n{err}");
+    }
+    assert!(!err.contains("`Plain`"), "{err}");
+    let o = build("x86_64-unknown-linux-gnu");
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(!err.contains("can't be passed to C"), "{err}");
 }
