@@ -217,7 +217,7 @@ it reaches, into one object (`std_cache/prebuilt.rs`, `prebuilt_object.rs`):
   them: the number writers print through them, the allocator's and the panics' reports write to
   stderr, and every exit flushes first. A copy in the object would be a second buffer, so the
   world does not compile the writer: the hooks of `prebuilt::calls_out` (`writeStr`, `writeByte`,
-  `flushForExit`, an explicit list in velt_common `std_hooks/prebuilt.rs`) become declarations
+  `flushForExit`, `initOutput`, an explicit list in velt_common `std_hooks/prebuilt.rs`) become declarations
   under their own symbols (the mangled qualified name) before the world is optimized
   (`prebuilt_object.rs` `declare_calls_out`), so the object holds only a call of each and none
   of the writer's thread-local values or static atomics, and `shares_nothing` refuses as before.
@@ -251,8 +251,11 @@ it reaches, into one object (`std_cache/prebuilt.rs`, `prebuilt_object.rs`):
   together there, the executor in Velt's (`prebuilt::EXECUTOR`, `prebuilt::object_of`), so that a
   program holds one copy of the executor's state and of the blocks of module state. The other
   objects call the program's writer and end of a panic (`prebuilt::calls_out`), which the
-  program exports as natively; the executor's keeps its own calls of them, as it shares the
-  panic's thread-local mark with the program. The executor's object compiles once per toolchain and target (6-9 s) and takes
+  program exports as natively; so does the executor's under WASI, where the writer is std's with
+  its buffers (out_hooked_wasi.velt: what one thread leaves of it, its idle and bounded flushes
+  through `flushForExit`). On a JS host, whose writer is the runtime's, with no state of the
+  program's, the executor's object keeps its own calls of them, as it shares the panic's
+  thread-local mark with the program. The executor's object compiles once per toolchain and target (6-9 s) and takes
   some 24,000 lines of std out of every async program's check and compile (#3905: async wasm
   builds take about what they took with the runtime's executor). Its private modules are imported
   by some std modules outside them (`AbortSignal`'s, the sockets'): a program that loads one loads

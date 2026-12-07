@@ -85,6 +85,20 @@ const CELLS: &str = r#"async function main() {
 }
 "#;
 
+/// A task's uncaught error after lines printed in turns before it: the executor's exit, in the
+/// object, flushes stdout (the program's buffer, std's writer under WASI) before the report.
+const UNCAUGHT: &str = r#"async function fail(): Promise<void> {
+  await Promise.resolve();
+  console.log("before");
+  throw new Error("boom");
+}
+
+async function main() {
+  console.log("start");
+  await fail();
+}
+"#;
+
 const TARGET: &str = "wasm32-wasip1";
 
 /// Skipped (with a note) without wasm32-wasip1's tools; the runtime built for it otherwise.
@@ -107,6 +121,22 @@ fn repo() -> PathBuf {
 /// forever, as on an executor that never fires its timers, fails rather than hangs the test).
 /// Its stdout is the program's, its stderr the build's.
 fn velt(dir: &Path, file: &str, src: &str, args: &[&str], env: &[(&str, &str)]) -> Output {
+    let built = build(dir, file, src, args, env);
+    let ran = run(dir, file);
+    assert!(
+        ran.status.success(),
+        "{}\n{}",
+        text(&ran.stderr),
+        text(&built.stderr)
+    );
+    Output {
+        stdout: ran.stdout,
+        ..built
+    }
+}
+
+/// The build of [`velt`], which must succeed: its stderr is the build's.
+fn build(dir: &Path, file: &str, src: &str, args: &[&str], env: &[(&str, &str)]) -> Output {
     std::fs::write(dir.join(file), src).unwrap();
     let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
     cmd.args(["build", "--target", TARGET, "-v"])
@@ -125,23 +155,19 @@ fn velt(dir: &Path, file: &str, src: &str, args: &[&str], env: &[(&str, &str)]) 
     }
     let built = cmd.output().unwrap();
     assert!(built.status.success(), "{}", text(&built.stderr));
+    built
+}
+
+/// The module [`build`] made of `file`, run under wasmtime with a deadline, its stdout and stderr
+/// pipes.
+fn run(dir: &Path, file: &str) -> Output {
     let wasm = Path::new("target/velt").join(Path::new(file).with_extension("wasm"));
-    let ran = no_window::command("wasmtime")
+    no_window::command("wasmtime")
         .args(["run", "-W", "timeout=120s", "--dir=."])
         .arg(&wasm)
         .current_dir(dir)
         .output()
-        .unwrap();
-    assert!(
-        ran.status.success(),
-        "{}\n{}",
-        text(&ran.stderr),
-        text(&built.stderr)
-    );
-    Output {
-        stdout: ran.stdout,
-        ..built
-    }
+        .unwrap()
 }
 
 fn text(bytes: &[u8]) -> String {
@@ -349,6 +375,28 @@ fn a_debug_build_with_the_object_checks_cells_in_the_executor_s_table() {
         names(b"velt_hook_sched_cell_"),
         "no cell hook of the executor's object"
     );
+}
+
+/// Under WASI the executor's object calls the program's writer (std's, whose buffer is the
+/// program's): what the program printed goes out before an uncaught error's report, which ends
+/// the run with a failure, in debug and release builds.
+#[test]
+fn the_executor_s_object_writes_through_the_program_s_writer() {
+    if !ready() {
+        return;
+    }
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    build(dir, "u.velt", UNCAUGHT, &[], &[FILL]);
+    for mode in [&[][..], &["--release"]] {
+        let served = build(dir, "u.velt", UNCAUGHT, mode, &[]);
+        assert!(linked(&served), "{mode:?}\n{}", text(&served.stderr));
+        let ran = run(dir, "u.velt");
+        assert!(!ran.status.success(), "{mode:?}");
+        assert_eq!(text(&ran.stdout), "start\nbefore\n", "{mode:?}");
+        let err = text(&ran.stderr);
+        assert!(err.contains("boom"), "{mode:?}: {err}");
+    }
 }
 
 /// `from`'s files below `to`.

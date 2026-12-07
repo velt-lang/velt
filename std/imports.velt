@@ -94,7 +94,7 @@ export const imports: Imports = {
    */
   "#stdout-sys": {
     native: "./lang/hooks/out_hooked.velt",
-    wasi: "./lang/hooks/out_hooked.velt",
+    wasi: "./lang/hooks/out_hooked_wasi.velt",
     default: "./lang/hooks/out_rt.velt",
   },
   /** The report of stdout's writes (`VELT_STDOUT_STATS=1`): native targets only. */
