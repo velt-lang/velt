@@ -67,12 +67,12 @@ fn the_key_follows_the_program_and_what_it_links() {
     let release = key_of(dir, PROGRAM, &["run", "--release"], &[]);
     assert_ne!(release, base);
     assert!(release.contains("release true\n"), "{release}");
-    // Another CPU to compile for: the code generation options are in the key.
-    let cpu = key_of(dir, PROGRAM, &["build", "--cpu", "x86-64"], &[]);
-    let cpu_native = key_of(dir, PROGRAM, &["build", "--cpu", "native"], &[]);
-    if cfg!(target_arch = "x86_64") {
-        assert_ne!(cpu, cpu_native);
-    }
+    // Another CPU to compile for (names every architecture has): the code generation options
+    // are in the key.
+    let baseline = key_of(dir, PROGRAM, &["build", "--cpu", "baseline"], &[]);
+    let native = key_of(dir, PROGRAM, &["build", "--cpu", "native"], &[]);
+    assert!(baseline.contains("cpu Some(\"baseline\")\n"), "{baseline}");
+    assert_ne!(baseline, native);
 }
 
 #[test]
@@ -117,4 +117,25 @@ fn a_listed_key_stops_the_build_and_any_other_builds_on() {
     let o = run(&armed("b"));
     assert_eq!(String::from_utf8_lossy(&o.stdout), "it ran\n");
     assert_ne!(std::fs::read_to_string(&out).unwrap().trim(), key);
+}
+
+/// The key's variables are the build's: the program `velt run` starts doesn't see them, so a
+/// program that runs `velt` itself writes no key of this build.
+#[test]
+fn the_program_does_not_see_the_key_variables() {
+    runtime_support::build_native_runtime(&root());
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    let file = dir.join("p.velt");
+    let src = "function main() {\n  console.log(process.env.VELT_VIR_KEY_OUT ?? \"unset\");\n  \
+               console.log(process.env.VELT_VIR_KEY_SALT ?? \"unset\");\n}\n";
+    std::fs::write(&file, src).unwrap();
+    let out = dir.join("key").to_string_lossy().into_owned();
+    let vars = [
+        ("VELT_VIR_KEY_OUT", out.as_str()),
+        ("VELT_VIR_KEY_SALT", "s"),
+    ];
+    let o = velt(dir, &["run"], &file, &vars);
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "unset\nunset\n");
+    assert!(dir.join("key").is_file(), "the build still wrote its key");
 }

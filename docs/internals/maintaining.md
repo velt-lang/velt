@@ -254,7 +254,8 @@ not a reason for another round.
   the script's path always run. Each golden shard of a queue or merge train run uploads the keys
   of its goldens that passed (`golden-keys-<os>-<n>`); the push to `main` from that run adds them
   to the newest `velt-golden-keys-<sha>` cache entry (`golden-keys` in ci.yml, as `clang-objects`
-  does), and pull requests, the queue and trains restore it (`VELT_GOLDEN_PASSED`). The summary
+  does), and pull requests, the queue, trains and the gate after a push restore it
+  (`VELT_GOLDEN_PASSED`); the scheduled gate doesn't, so every golden runs once a day. The summary
   lists each golden passed by identity. A key holds what a run builds, links and runs with, so an
   older key stays true; a missing or stale entry only runs more. The front end runs either way
   (the key is its output): what this saves is code generation, the link and the run, about half

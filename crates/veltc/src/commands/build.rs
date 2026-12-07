@@ -81,7 +81,19 @@ pub fn run_command(args: &BuildArgs, prog_args: &[std::ffi::OsString]) -> ExitCo
         }
     };
     let mut command = match command {
-        Ok(c) => c,
+        // The key's variables are the build's (`driver::vir_key`), not the program's: a program
+        // that runs `velt` must not write this build's key.
+        Ok(mut c) => {
+            for var in [
+                "VELT_VIR_KEY",
+                "VELT_VIR_KEY_OUT",
+                "VELT_VIR_KEY_SALT",
+                "VELT_VIR_KEY_PASSED",
+            ] {
+                c.env_remove(var);
+            }
+            c
+        }
         Err(msg) => {
             crate::style::error(&msg);
             return ExitCode::from(1);

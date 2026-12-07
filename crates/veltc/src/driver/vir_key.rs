@@ -72,7 +72,9 @@ pub(super) fn stop_here(
     let passed = std::env::var_os("VELT_VIR_KEY_PASSED")
         .filter(|v| !v.is_empty())
         .and_then(|list| std::fs::read_to_string(list).ok())
-        .is_some_and(|list| list.lines().any(|l| l.trim() == hash));
+        // Each line is a 64-digit hash, so a match of the 64 digits is a whole line: one search
+        // of the text, not a split into lines (the list holds up to 200,000).
+        .is_some_and(|list| list.contains(hash.as_str()));
     let written = format!("{hash}\n{}", if passed { "passed\n" } else { "" });
     std::fs::write(&out, written)
         .map_err(|e| BuildError::Failed(format!("cannot write `{}`: {e}", out.display())))?;

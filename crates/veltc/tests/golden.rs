@@ -471,7 +471,8 @@ fn check_runs(
             let counted = leak_check.is_some() || str_limit.is_some() || block_limit.is_some();
             let vars = program_env(env.as_ref(), budgeted, mode.is_none(), counted);
             // The run's key: written by its build, which stops at a key that passed (golden_skip).
-            let key_file = dir.join("key");
+            // Not in the program's directory, where a program could write a file of that name.
+            let key_file = work.join(format!("key-{}", mode.unwrap_or("debug")));
             let arm = |build: &mut Command, exe: bool| {
                 if let Some(skip) = skip {
                     let salt = skip.salt(f, rel, build, exe, &vars, &dir);

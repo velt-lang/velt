@@ -69,6 +69,13 @@ on:
           crates/xtask/src/os_subset.rs; `shards` is sized for it), `full` every golden.
         type: string
         default: full
+      by-identity:
+        description: >-
+          Pass by identity the golden runs whose key the newest `velt-golden-keys-*` entry lists
+          (crates/veltc/tests/golden_skip). The scheduled gate (main-gate.yml) sets it false: it
+          runs every golden, so a golden that passes only sometimes is checked again each day.
+        type: boolean
+        default: true
       extra:
         description: >-
           `VELT_OS_EXTRA` for the build and the shards: with `scope: subset`, the goldens the
@@ -213,6 +220,7 @@ jobs:
       # passed in the run that tested main's newest commit (ci.yml `golden-keys`). A run whose key
       # is listed is not built or run again; a miss only runs everything.
       - uses: actions/cache/restore@v4
+        if: inputs.by-identity
         continue-on-error: true
         with:
           path: golden-keys
@@ -223,7 +231,7 @@ jobs:
         shell: bash
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
         env:
-          VELT_GOLDEN_PASSED: ${{ github.workspace }}/golden-keys/passed.txt
+          VELT_GOLDEN_PASSED: ${{ inputs.by-identity && format('{0}/golden-keys/passed.txt', github.workspace) || '' }}
           VELT_GOLDEN_RECORD: ${{ runner.temp }}/golden-keys.txt
           VELT_GOLDEN_SHARD: ${{ matrix.shard }}
           VELT_VIR_IDENTITY: ${{ inputs.vir_identity }}

@@ -142,7 +142,24 @@ const STEERING: &[&str] = &[
 
 /// Other variables a build or a program reads: the time zone and locale, and where tools and
 /// files are found.
-const READ: &[&str] = &["TZ", "LANG", "HOME", "USER", "PATH", "TMPDIR", "SHELL"];
+const READ: &[&str] = &[
+    "TZ",
+    "LANG",
+    "HOME",
+    "USER",
+    "PATH",
+    "TMPDIR",
+    "SHELL",
+    // `fetch`'s proxies (std/net/http/fetch/client/proxy.velt).
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+    "no_proxy",
+];
 
 /// Commands whose output names the tools the link and C libraries use, and the system's C
 /// library: a different version is a different program.
