@@ -201,9 +201,7 @@ impl Finder {
         // A JS host's turns are in the object for a JS host only (`prebuilt::HOST_MODULES`).
         let host_only = prebuilt::HOST_MODULES.contains(&h.module_entry);
         let js_host = super::prebuilt_object::js_host(&self.target);
-        if !prebuilt::for_target(object, wasm, js_host)
-            || host_only && !js_host
-        {
+        if !prebuilt::for_target(object, wasm, js_host) || host_only && !js_host {
             return false;
         }
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());

@@ -511,7 +511,8 @@ fn a_program_reaching_one_module_links_its_object() {
     use velt_common::std_hooks::{prebuilt, HOOKS};
     let tested = |m: &str| m == "lang_hooks_prebuilt_probe" || ALONE.iter().any(|(t, ..)| *t == m);
     // The executor's modules have an object on WebAssembly only (tests/prebuilt_executor_wasm.rs).
-    let native = |m: &'static str| prebuilt::for_target(prebuilt::object_of(m, false), false, false);
+    let native =
+        |m: &'static str| prebuilt::for_target(prebuilt::object_of(m, false), false, false);
     for h in (HOOKS.iter()).filter(|h| h.prebuilt && native(h.module_entry)) {
         assert!(tested(h.module_entry), "add {} to ALONE", h.module_entry);
     }
@@ -725,7 +726,10 @@ main();
 /// host.
 #[test]
 fn webassembly_calls_its_own_objects() {
-    for (target, runner) in [("wasm32-wasip1", "wasmtime"), ("wasm32-unknown-unknown", "node")] {
+    for (target, runner) in [
+        ("wasm32-wasip1", "wasmtime"),
+        ("wasm32-unknown-unknown", "node"),
+    ] {
         if wasm_tools::missing_tools(target, runner).is_some() {
             continue;
         }
@@ -755,6 +759,9 @@ fn wasm_calls_its_own_objects(dir: &Path, target: &str) {
         "{target}"
     );
     let err = text(&served.stderr);
-    assert!(err.contains("number_shortest: object found"), "{target}: {err}");
+    assert!(
+        err.contains("number_shortest: object found"),
+        "{target}: {err}"
+    );
     assert!(err.contains("objects linked"), "{target}: {err}");
 }
