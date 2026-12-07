@@ -12,6 +12,7 @@ import * as m from "./sched_mem";
 import * as hr from "./sched_node_handed";
 import * as mon from "./sched_monitor";
 import * as order from "./sched_order";
+import * as dl from "./sched_order_deliver";
 import * as ow from "./sched_order_wait";
 import * as ws from "./sched_order_waits";
 import * as q from "./sched_queue";
@@ -262,10 +263,22 @@ export function loneRoundIdle(e: usize): bool {
   return quietNow(e);
 }
 
-/** A busy worker's look at its timers (`timersAny`): due sleeps fire, Node's loop moves on. */
-export function timersTick(e: usize): void {
+/**
+ * A busy worker's look at its timers (`timersAny`): due sleeps fire, Node's loop moves on. At the
+ * end of a round of yields (`round`) it waits for Node's order while another thread holds it
+ * (sched_order_deliver.velt `waitUnlocked`), and takes the inbox again after it waited: the wake
+ * of a turn that thread granted came in after the I/O tick took it (sched_tick.velt `ioTick`).
+ */
+export function timersTick(e: usize, round: bool): void {
   if (stdUsed("nodeTimers")) {
+    const waited = round && dl.waitUnlocked();
     order.tick(e);
+    if (waited && m.load(e + t.E_INBOX) !== 0) {
+      const mode = m.ld32(e + t.E_MODE);
+      q.lock(e, mode);
+      q.takeInbox(e);
+      q.unlock(e, mode);
+    }
   } else {
     sl.expireOwn(e);
   }
