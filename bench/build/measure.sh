@@ -82,10 +82,23 @@ restore() {
 }
 
 # The stages of one run's stderr, `stage=ms ...`, and its total.
+# With the CPU time `--timings` gives a stage (its threads and the children it waited for),
+# `<stage>_cpu=ms` too: against the stage's wall clock, the cores it kept busy.
 stages() {
-  grep -E '^velt: [a-z][a-z ]* +[0-9.]+ ms' "$1" |
-    sed -E 's/^velt: ([a-z][a-z ]*[a-z]) +([0-9.]+) ms.*/\1 \2/' |
-    awk '{ n = $0; sub(/ [0-9.]+$/, "", n); gsub(/ /, "_", n); printf "%s=%.1f ", n, $NF }'
+  grep -E '^velt: [a-z][a-z ]* +[0-9.]+ ms' "$1" | awk '{
+    line = $0
+    sub(/^velt: /, "", line)
+    match(line, / +[0-9.]+ ms/)
+    name = substr(line, 1, RSTART - 1)
+    ms = substr(line, RSTART, RLENGTH)
+    gsub(/ /, "_", name)
+    gsub(/[ a-z]/, "", ms)
+    printf "%s=%.1f ", name, ms
+    if (match(line, /cpu [0-9]+ ms/)) {
+      cpu = substr(line, RSTART + 4, RLENGTH - 7)
+      printf "%s_cpu=%s ", name, cpu
+    }
+  }'
 }
 
 # One run of `cmd` in `dir`: its stderr goes to `err`. Wall clock in ms on stdout.

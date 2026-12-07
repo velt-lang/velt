@@ -130,6 +130,7 @@ fn timings_show_each_recording_of_a_stage_its_own_memory() {
     let mb = |n: usize| memory::Reading {
         rss: n << 20,
         peak: n << 20,
+        cpu: None,
     };
     let mut sess = Session::new();
     for stage in ["generate", "jit", "generate", "link"] {
@@ -147,6 +148,34 @@ fn timings_show_each_recording_of_a_stage_its_own_memory() {
         "  (rss 2 MB, peak 2 MB)",
         "  (rss 3 MB, peak 3 MB)",
         "",
+    ];
+    assert_eq!(ends, want, "{text}");
+}
+
+/// A stage's CPU time is what the process used from the end of the stage before to its own end;
+/// the total's, all it used.
+#[test]
+fn timings_show_each_stage_its_cpu_time() {
+    let at = |cpu_ms: u64| memory::Reading {
+        rss: 1 << 20,
+        peak: 1 << 20,
+        cpu: Some(Duration::from_millis(cpu_ms)),
+    };
+    let mut sess = Session::new();
+    for stage in ["parse", "sema", "codegen"] {
+        sess.timings.push((stage, Duration::ZERO));
+    }
+    sess.memory = vec![("parse", at(10)), ("sema", at(25)), ("codegen", at(85))];
+    let text = sess.render_timings();
+    let ends: Vec<_> = text
+        .lines()
+        .map(|l| l.split("ms").skip(1).collect::<Vec<_>>().join("ms"))
+        .collect();
+    let want = [
+        "  (cpu 10 ms, rss 1 MB, peak 1 MB)",
+        "  (cpu 15 ms, rss 1 MB, peak 1 MB)",
+        "  (cpu 60 ms, rss 1 MB, peak 1 MB)",
+        "  (cpu 85 ms)",
     ];
     assert_eq!(ends, want, "{text}");
 }

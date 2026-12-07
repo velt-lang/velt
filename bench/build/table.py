@@ -53,6 +53,28 @@ def main():
         body = rows.get((name, mode, "body"), {})
         stages = ", ".join(ms(body.get(s)) or "-" for s in STAGES)
         print(f"| {name} | {mode} | " + " | ".join(cells) + f" | {stages} |")
+    cores(rows)
+
+
+CORES_STAGES = ["parse", "sema", "generate", "lower", "optimize", "codegen", "link", "total"]
+
+
+def cores(rows):
+    """Cores in use per stage (CPU time over wall clock), where the runs recorded CPU time."""
+    have = [(k, v) for k, v in rows.items() if any(s.endswith("_cpu") for s in v)]
+    if not have:
+        return
+    print()
+    print("Cores in use per stage (CPU time / wall clock; CPU time includes waited children):\n")
+    print("| program | mode | state | " + " | ".join(CORES_STAGES) + " |")
+    print("|---|---|---|" + "---:|" * len(CORES_STAGES))
+    for (name, mode, state), v in have:
+        cells = []
+        for s in CORES_STAGES:
+            wall, cpu = v.get(s), v.get(s + "_cpu")
+            ok = wall not in (None, "") and cpu not in (None, "") and float(wall) >= 1
+            cells.append(f"{float(cpu) / float(wall):.2f} ({float(wall):,.0f} ms)" if ok else "")
+        print(f"| {name} | {mode} | {state} | " + " | ".join(cells) + " |")
 
 
 if __name__ == "__main__":

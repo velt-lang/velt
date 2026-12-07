@@ -10,6 +10,8 @@ impl Session {
         let total: Duration = self.timings.iter().map(|(_, d)| *d).sum();
         let mut s = String::new();
         let mut readings = self.memory.iter().peekable();
+        // The CPU time at the end of the stage before (from the process's start for the first).
+        let mut cpu_before = std::time::Duration::ZERO;
         for (name, d) in self
             .timings
             .iter()
@@ -21,16 +23,25 @@ impl Session {
                 "velt: {name:<8} {:>9.3} ms",
                 d.as_secs_f64() * 1e3
             ));
+            let cpu_now = reading.and_then(|r| r.cpu);
+            let cpu = match name {
+                // The whole process's, to the last stage's end.
+                "total" => self.memory.last().and_then(|(_, r)| r.cpu),
+                _ => cpu_now.map(|c| c.saturating_sub(cpu_before)),
+            };
+            cpu_before = cpu_now.unwrap_or(cpu_before);
             match self.cached {
                 Some((found, of, what)) if name == "codegen" => {
+                    let cpu = cpu.map(|c| format!("; cpu {:.0} ms", c.as_secs_f64() * 1e3));
                     s.push_str(&format!(
-                        "  ({found} of {of} {what} from the build cache)\n"
+                        "  ({found} of {of} {what} from the build cache{})\n",
+                        cpu.unwrap_or_default()
                     ));
                 }
                 _ if name == "stamp" && !self.timings.iter().any(|(n, _)| *n == "parse") => {
                     s.push_str("  (unchanged: nothing to compile)\n");
                 }
-                _ => s.push_str(&memory::line_end(reading)),
+                _ => s.push_str(&memory::line_end(reading, cpu)),
             }
             let steps = self.details.iter().filter(|(stage, ..)| *stage == name);
             for (_, step, d) in steps.filter(|_| self.show_details) {
