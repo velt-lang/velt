@@ -186,7 +186,7 @@ export async function read(h: u64, max: u64): Promise<IoResult<u8[]>> {
     // The buffer only once the socket may have bytes: a connection waiting in a read holds none
     // (16 KiB each made idle WebSocket connections cost 19 KB, #4561). Not zero-filled: the bytes
     // past the count are cut off.
-    if (readyNow(h)) {
+    if (readyNow(h, n)) {
       const out: u8[] = Buffer.allocUnsafe(n as usize);
       const got = tryReadInto(h, out, 0, n);
       if (got.code !== 0) {
