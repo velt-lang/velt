@@ -5,7 +5,6 @@
 use velt_sema::hir::{self, TyId, TyKind};
 
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
-use super::rt::Rt;
 use super::template::Fmt;
 use super::FnLower;
 use crate::vir::{Operand, Place, Ty, STR_AGG};
