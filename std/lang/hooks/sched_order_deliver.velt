@@ -25,10 +25,23 @@ export function wakeGranted(w: usize): void {
 }
 
 /**
+ * A step that may grant took order `b`'s lock (`kind`), with other threads (`LK_ON`): marked
+ * (`O_STEP`) until `unlock`, for a round's end look to wait for (`waitUnlocked`). An insert or a
+ * leave, which grants nothing, takes the lock unmarked. A hint: a look that misses it doesn't wait.
+ */
+@inline("always")
+export function stepping(b: usize, kind: u32): void {
+  if ((kind & lk.LK_ON) !== 0) {
+    m.storeRelaxed(b + l.O_STEP, 1);
+  }
+}
+
+/**
  * Gives order `b`'s lock (`kind`) back, with the waker `w` (owned; 0: no grant) of the turn just
  * granted out for delivery, and the grant counted in flight (`O_FLIGHT`) until `handOver` ends.
  * The waker that was still out (0: none) is given back for `handOver`: its turn was withdrawn
- * before its wake, and another one granted since.
+ * before its wake, and another one granted since. The step's mark (`stepping`) goes after the
+ * count, so a look that finds it gone finds the grant in flight.
  */
 @inline("always")
 export function unlock(b: usize, kind: u32, w: usize): usize {
@@ -36,6 +49,9 @@ export function unlock(b: usize, kind: u32, w: usize): usize {
   if (w !== 0) {
     m.incOrdered(b + l.O_FLIGHT);
     stale = m.swap(b + l.O_DELIVER, w);
+  }
+  if ((kind & lk.LK_ON) !== 0) {
+    m.storeRelease(b + l.O_STEP, 0);
   }
   l.unlock(b, kind);
   return stale;
@@ -81,13 +97,15 @@ function deliver(b: usize): void {
 
 /**
  * A look at the end of a round of yields (sched_park.velt `timersTick`): waits while another
- * thread holds the order's lock, giving its core away after a while, rather than leave the move
- * to the holder as other looks do (`tryLock`). A holder the OS took off its core in the middle of
- * a grant would keep the turn from this look until it ran again, and the worker's next round of
- * yields would run before the timer's callback (#4582). With the lock free, a turn the holder
- * granted and hasn't woken is woken here (`deliver`); one the holder took back is waited for
- * until its wake is queued (`O_FLIGHT`), as the worker's inbox, which a wake from that thread
- * goes to, was taken before this look: true when it waited, and the caller takes the inbox again.
+ * thread's step holds the order's lock (`stepping`), giving its core away after a while, rather
+ * than leave the move to the holder as other looks do (`tryLock`). A holder the OS took off its
+ * core in the middle of a grant would keep the turn from this look until it ran again, and the
+ * worker's next round of yields would run before the timer's callback (#4582). Inserts and
+ * leaves, which grant nothing, aren't waited for: with timers set and cleared on several workers
+ * the lock is held nearly all the time. With the step done, a turn it granted and hasn't woken is
+ * woken here (`deliver`); one the granting thread took back is waited for until its wake is
+ * queued (`O_FLIGHT`), as the worker's inbox, which a wake from that thread goes to, was taken
+ * before this look: true when it waited, and the caller takes the inbox again.
  */
 export function waitUnlocked(): bool {
   const b = l.order();
@@ -96,7 +114,7 @@ export function waitUnlocked(): bool {
   }
   let spins: u32 = 0;
   while (true) {
-    if (m.load32(b + l.O_LOCK) === 0) {
+    if (m.load(b + l.O_STEP) === 0) {
       if (m.load(b + l.O_DELIVER) !== 0) {
         deliver(b);
         break;

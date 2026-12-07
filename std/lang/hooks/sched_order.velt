@@ -349,6 +349,7 @@ function step(e: usize, k: usize, how: u32, all: bool, now: u64): u64 {
   if (kind === l.NO_LOCK) {
     return 0;
   }
+  dl.stepping(b, kind);
   // How far this worker's sleeps fire (0: none).
   let upto: u64 = 0;
   let w: usize = 0;

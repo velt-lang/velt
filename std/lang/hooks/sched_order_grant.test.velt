@@ -123,18 +123,48 @@ function wakes(w: usize): usize {
 /** `holdOrder`: it holds the order's lock; it let go (set just before the unlock). */
 const HOLDING = new Atomic<u64>(0);
 const RELEASED = new Atomic<u64>(0);
+/** The test's look returned (`holdOrder` with `untilLooked`). */
+const LOOKED = new Atomic<u64>(0);
 
-/** Holds the order's lock a while, as a granting thread the OS took off its core. */
-async function holdOrder(): Promise<void> {
+/** How long a hold waits for the test's look at most (ms): a look that waits ends then. */
+const HOLD_MAX = 2000;
+
+/**
+ * Holds the order's lock: as a step that may grant (`step`, marked as `step` marks it) the OS
+ * took off its core, for 20 ms; or as an insert or a leave (`step` false), until the test's look
+ * returned (`untilLooked`; `HOLD_MAX` at most).
+ */
+async function holdOrder(step: bool): Promise<void> {
   const b = l.order();
   const k = l.lock(b);
+  if (step) {
+    dl.stepping(b, k);
+  }
   HOLDING.store(1);
-  // timing: the hold only makes a look that doesn't wait return before it; one that waits
-  // passes however long it is.
-  const end = performance.now() + 20;
-  while (performance.now() < end) {}
+  // timing: a 20 ms step's hold only makes a look that doesn't wait return before it; one that
+  // waits passes however long it is. An insert's hold ends when the look returned, or after
+  // `HOLD_MAX` for a look that waits for it.
+  const end = performance.now() + (step ? 20 : HOLD_MAX);
+  while (performance.now() < end && (step || LOOKED.load() === 0)) {}
   RELEASED.store(1);
-  l.unlock(b, k);
+  dl.unlock(b, k, 0);
+}
+
+/** The order's lock held on worker 1 (`holdOrder`); worker 0's round look; the holder's result. */
+async function lookWhileHeld(step: bool): Promise<u64> {
+  l.orderOpen();
+  HOLDING.store(0);
+  RELEASED.store(0);
+  LOOKED.store(0);
+  const holder = spawn(holdOrder(step), { worker: 1 });
+  while (HOLDING.load() === 0) {
+    m.yieldCore();
+  }
+  pk.timersTick(t.here(), true);
+  const released = RELEASED.load();
+  LOOKED.store(1);
+  await holder;
+  return released;
 }
 
 /** `takeBackSlowly`'s waker (`countingWaker`). */
@@ -142,38 +172,59 @@ const TAKEN_BACK = new Atomic<usize>(0);
 
 /**
  * A grant whose granting thread took its waker back (`handOver`'s take-back first) and went off
- * its core before the wake: the lock is free, the slot empty, the grant still in flight.
+ * its core before the wake: the lock is free, the slot empty, the grant still in flight. Before
+ * the grant's wake is done it spawns a task onto worker 0, which goes to worker 0's inbox, as a
+ * wake from this thread would: that task's result. Whatever fails, the test's wait ends and the
+ * count of grants in flight goes back.
  */
-async function takeBackSlowly(): Promise<void> {
+async function takeBackSlowly(): Promise<number> {
   const b = l.order();
   const w = TAKEN_BACK.load();
-  expect(dl.unlock(b, l.lock(b), w)).toBe(0);
-  expect(m.cas(b + l.O_DELIVER, w, 0)).toBe(w);
-  HOLDING.store(1);
-  // timing: as `holdOrder`'s.
-  const end = performance.now() + 20;
-  while (performance.now() < end) {}
-  countingWake(w);
-  RELEASED.store(1);
-  m.dec(b + l.O_FLIGHT);
+  let counted = false;
+  let queued: Promise<number> | null = null;
+  try {
+    const k = l.lock(b);
+    dl.stepping(b, k);
+    const stale = dl.unlock(b, k, w);
+    counted = true;
+    expect(stale).toBe(0);
+    expect(m.cas(b + l.O_DELIVER, w, 0)).toBe(w);
+    HOLDING.store(1);
+    // timing: as `holdOrder`'s 20 ms step.
+    const end = performance.now() + 20;
+    while (performance.now() < end) {}
+    queued = spawn(async () => 7, { worker: 0 });
+    countingWake(w);
+    RELEASED.store(1);
+  } finally {
+    HOLDING.store(1);
+    m.swap(b + l.O_DELIVER, 0);
+    if (counted) {
+      m.dec(b + l.O_FLIGHT);
+    }
+  }
+  return queued === null ? 0 : await queued;
 }
 
 describe("a granted timer's turn", () => {
-  it("is looked at by a round's end only once another thread let go of the order", async () => {
-    // With several workers the order takes its lock (`LK_ON`).
+  it(
+    "is looked at by a round's end only once another thread's step let go of the order",
+    async () => {
+      // With several workers the order takes its lock (`LK_ON`).
+      if (workerCount() < 2) {
+        return;
+      }
+      expect(await lookWhileHeld(true)).toBe(1);
+    },
+  );
+
+  it("is looked at by a round's end while another thread inserts or leaves", async () => {
+    // Timers set and cleared on several workers hold the lock nearly all the time: a round's end
+    // that waited for those would wait for most of it.
     if (workerCount() < 2) {
       return;
     }
-    l.orderOpen();
-    HOLDING.store(0);
-    RELEASED.store(0);
-    const holder = spawn(holdOrder(), { worker: 1 });
-    while (HOLDING.load() === 0) {
-      m.yieldCore();
-    }
-    pk.timersTick(t.here(), true);
-    expect(RELEASED.load()).toBe(1);
-    await holder;
+    expect(await lookWhileHeld(false)).toBe(0);
   });
 
   it(
@@ -196,7 +247,9 @@ describe("a granted timer's turn", () => {
         }
         pk.timersTick(t.here(), true);
         expect(RELEASED.load()).toBe(1);
-        await granter;
+        // What came to the inbox meanwhile is queued, to run before the next round.
+        expect(m.load(t.here() + t.E_INBOX)).toBe(0);
+        expect(await granter).toBe(7);
         expect(wakes(w)).toBe(1);
         expect(m.load(l.order() + l.O_FLIGHT)).toBe(0);
       } finally {
