@@ -790,3 +790,40 @@ fn a_build_with_another_std_tree_runs_its_generators_again() {
     assert_eq!(run_with_std(&dir, &cache, &two), "two User\n");
     assert_eq!(run_with_std(&dir, &cache, &one), "one User\n");
 }
+
+/// Programs that call different parts of std's JSON generators (`JSON.parse` alone,
+/// `JSON.stringify` alone, both) share one generator host: a function std declares brings every
+/// generated function of its module, so the host is built once per cache, not once per subset.
+#[test]
+fn std_s_json_generators_share_one_host() {
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let cache = tmp.path().join("cache");
+    let programs = [
+        (
+            "parse",
+            "const p = JSON.parse<P>(\"{\\\"x\\\":1}\");\n  console.log(p.x);",
+            "1\n",
+        ),
+        (
+            "stringify",
+            "console.log(JSON.stringify<P>(new P()));",
+            "{\"x\":0}\n",
+        ),
+        (
+            "both",
+            "const p = JSON.parse<P>(\"{\\\"x\\\":2}\");\n  console.log(JSON.stringify(p));",
+            "{\"x\":2}\n",
+        ),
+    ];
+    for (name, body, out) in programs {
+        let dir = tmp.path().join(name);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let src = format!("class P {{ x: i64 = 0; }}\nfunction main() {{\n  {body}\n}}\n");
+        std::fs::write(dir.join("main.velt"), src).expect("main");
+        assert_eq!(run(&dir, &cache), out, "{name}");
+        let hosts = std::fs::read_dir(cache.join("generate-host"))
+            .expect("hosts")
+            .count();
+        assert_eq!(hosts, 1, "{name}: one host");
+    }
+}
