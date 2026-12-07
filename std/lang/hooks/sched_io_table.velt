@@ -375,6 +375,8 @@ export function releaseBuffers(): void {
       m.st(s + io.S_OFF, 0);
       m.st(s + io.S_LEN, 0);
     }
+    // A standing wait for an abort signal holds a reference to it.
+    io.dropAbort(s);
     unlock(s);
   }
 }

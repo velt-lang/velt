@@ -270,7 +270,11 @@ merged together onto `main`, one full gate run (`ci` by `workflow_dispatch`, eve
 PR squash-merged in order. The scripts are in `.claude/scripts/`:
 
 - `train.sh <pr> <pr> …` builds `train-<mmdd-hhmm>` from `main` plus each PR's current head,
-  pushes it and starts the full run. It refuses a draft or a conflicting PR. Its record (branch,
+  pushes it and starts the full run. It refuses a draft or a conflicting PR, and a PR whose head
+  has no passing `ci` check of its own (label it `ci:approved` at approval and wait for the run):
+  on 2026-12-07 five trains failed on breaks that the PRs' own checks select (lang goldens,
+  velt_rt_host's ABI table test), because none of those PRs had run them. `--no-pr-ci` skips
+  that check, for emergencies only. Its record (branch,
   base, each PR's head, the run id) goes in `$VELT_TRAINS_DIR` (default `~/.velt-trains`). Set
   `VELT_TRAIN_SSH` to build the merge on another machine where checking out the tree is slow.
 - `train-land.sh <train>` lands a green train: it squash-merges the PRs in order (admin: the full
@@ -283,7 +287,7 @@ PR squash-merged in order. The scripts are in `.claude/scripts/`:
 - `whyfail.sh <run>` prints each failed or cancelled job's failing step and FAIL/error lines,
   including the real failure behind a fail-fast cancellation.
 
-Rules: only approved PRs; never push to a branch that is in a train (its head would change and
+Rules: only approved PRs with a passing `ci` on their head; never push to a branch that is in a train (its head would change and
 the PR is skipped at landing); after a failure, rebuild the train without the failing PR rather
 than waiting on it. Fewer, bigger trains use fewer runners than many small ones.
 

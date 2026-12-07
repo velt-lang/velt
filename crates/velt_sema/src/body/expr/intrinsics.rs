@@ -158,6 +158,8 @@ impl FnCx<'_, '_> {
     /// or 1). Anything else (a string, an object, a pointer-like type to come) is an error here,
     /// not an ICE in lowering. A type parameter of a generic std function passes: sema checks the
     /// body once, and lowering checks each instance (an element that owns something is an ICE).
+    /// `arrayReadAddress` takes an array of strings too, whose values are only read in place
+    /// (std/lang/string/join.velt).
     fn bytes_elem_check(&mut self, i: Intrinsic, t: TyId, span: Span) {
         let ty = &self.cx.ty;
         if ty.is_bottom(t)
@@ -165,10 +167,16 @@ impl FnCx<'_, '_> {
             || ty.is_numeric(t)
             || ty.is_storage_float(t)
             || matches!(ty.kind(t), TyKind::Bool)
+            || (i == Intrinsic::ArrayReadAddress && matches!(ty.kind(t), TyKind::Str))
         {
             return;
         }
         let shown = self.cx.display(t);
+        let allowed = if i == Intrinsic::ArrayReadAddress {
+            "a number type, `bool` or `string`"
+        } else {
+            "a number type or `bool`"
+        };
         let what = match i {
             Intrinsic::ArrayBytesWritten => {
                 "`arrayBytesWritten` writes back the bytes of an array of numbers"
@@ -185,10 +193,10 @@ impl FnCx<'_, '_> {
             Intrinsic::ArrayZeroed => "`arrayZeroed` makes an array of zero numbers",
             _ => "`arrayCopyBytes` writes bytes into an array of numbers",
         };
-        self.cx
-            .error(Diagnostic::error(what, span).with_note(format!(
-                "its element type must be a number type or `bool`, found {shown}"
-            )));
+        self.cx.error(
+            Diagnostic::error(what, span)
+                .with_note(format!("its element type must be {allowed}, found {shown}")),
+        );
     }
 
     /// `(x: T) -> C<T>`, `x` copied: the constructor of the prelude's struct `C` holding one

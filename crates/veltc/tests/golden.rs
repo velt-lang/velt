@@ -95,6 +95,7 @@ mod known_failing;
 mod no_window;
 mod process_tree;
 mod runtime_support;
+mod timed_output;
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -731,85 +732,13 @@ fn can_symlink(work: &Path) -> bool {
 /// `velt run` output, killing it and the program it started after `VELT_GOLDEN_TIMEOUT` seconds
 /// (default 120): a hanging golden fails instead of stalling the whole run or running on.
 fn run_with_timeout(mut cmd: Command) -> std::process::Output {
-    use std::process::Stdio;
-    use std::time::{Duration, Instant};
-    let limit = Duration::from_secs(
+    let limit = std::time::Duration::from_secs(
         std::env::var("VELT_GOLDEN_TIMEOUT")
             .ok()
             .and_then(|s| s.parse().ok())
             .unwrap_or(120),
     );
-    let mut tree =
-        process_tree::ProcessTree::spawn(cmd.stdout(Stdio::piped()).stderr(Stdio::piped()))
-            .unwrap();
-    // Drain the pipes on threads so a chatty program cannot block on a full pipe. A process the
-    // program started may still hold them open after it exits: collect with a grace period.
-    let out = Drain::start(Box::new(tree.child().stdout.take().unwrap()));
-    let err = Drain::start(Box::new(tree.child().stderr.take().unwrap()));
-    let start = Instant::now();
-    let mut timed_out = false;
-    let status = loop {
-        if let Some(s) = tree.child().try_wait().unwrap() {
-            break s;
-        }
-        if start.elapsed() > limit {
-            timed_out = true;
-            // `velt run` and the program it started (and anything that started).
-            tree.kill();
-            break tree.child().wait().unwrap();
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    };
-    let grace = Duration::from_secs(5);
-    let (mut stderr, err_open) = err.finish(grace);
-    let (stdout, out_open) = out.finish(grace);
-    if timed_out {
-        stderr.extend_from_slice(format!("\n(killed after {} s)\n", limit.as_secs()).as_bytes());
-    }
-    // Said in the failure: what was read so far is not all the program printed, perhaps.
-    for (open, name) in [(out_open, "stdout"), (err_open, "stderr")] {
-        if open {
-            let note = format!(
-                "\n({name} still open {} s after the exit)\n",
-                grace.as_secs()
-            );
-            stderr.extend_from_slice(note.as_bytes());
-        }
-    }
-    std::process::Output {
-        status,
-        stdout,
-        stderr,
-    }
-}
-
-/// A pipe read to its end on a thread of its own.
-struct Drain {
-    read: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
-    ended: std::sync::mpsc::Receiver<()>,
-}
-
-impl Drain {
-    fn start(mut r: Box<dyn std::io::Read + Send>) -> Drain {
-        let read = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
-        let (tx, ended) = std::sync::mpsc::channel();
-        let into = read.clone();
-        std::thread::spawn(move || {
-            let mut chunk = [0; 8192];
-            while let Ok(n @ 1..) = r.read(&mut chunk) {
-                into.lock().unwrap().extend_from_slice(&chunk[..n]);
-            }
-            let _ = tx.send(());
-        });
-        Drain { read, ended }
-    }
-
-    /// What was read once the pipe ended or `grace` passed, and whether it is still open then.
-    fn finish(self, grace: std::time::Duration) -> (Vec<u8>, bool) {
-        let open = self.ended.recv_timeout(grace).is_err();
-        let read = self.read.lock().unwrap().clone();
-        (read, open)
-    }
+    timed_output::output_within(&mut cmd, limit).0
 }
 
 #[test]
@@ -832,14 +761,14 @@ fn what_a_pipe_gave_is_kept_when_it_stays_open() {
     }
     let (given_tx, given) = channel();
     let (_hold, wait) = channel();
-    let drain = Drain::start(Box::new(Gives(b"started".to_vec(), given_tx, wait)));
+    let drain = timed_output::Drain::start(Box::new(Gives(b"started".to_vec(), given_tx, wait)));
     given.recv().unwrap();
     assert_eq!(
         drain.finish(std::time::Duration::ZERO),
         (b"started".to_vec(), true)
     );
 
-    let drain = Drain::start(Box::new(&b"all of it"[..]));
+    let drain = timed_output::Drain::start(Box::new(&b"all of it"[..]));
     assert_eq!(
         drain.finish(std::time::Duration::from_secs(60)),
         (b"all of it".to_vec(), false)
