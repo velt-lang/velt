@@ -56,6 +56,7 @@ const S_IFMT: u32 = 0o170000;
 const S_IFDIR: u32 = 0o40000;
 
 // The errno numbers this file makes or reads, Linux's as `errno()` gives them.
+const ENOENT: i32 = 2;
 const EISDIR: i32 = 21;
 const ENOSYS: i32 = 38;
 /** Should a failed call leave no `errno`. */
@@ -76,6 +77,14 @@ function lastError(): i32 {
   return e == 0 ? EIO : e;
 }
 
+/**
+ * The C path `c` is the empty one, which names nothing (Node: `ENOENT`), where wasi-libc would
+ * take it for the preopened directory itself.
+ */
+function empty(c: readonly u8[]): bool {
+  return c.length <= 1;
+}
+
 function failed<T>(e: i32, syscall: string, path: string, dest: string | null = null): Done<T> {
   return { value: null, error: osError(e, syscall, path, dest) };
 }
@@ -89,6 +98,9 @@ export function renameAt(
 ): Done<bool> {
   checkPath("rename", cf);
   checkPath("rename", ct);
+  if (empty(cf) || empty(ct)) {
+    return failed(ENOENT, "rename", from, to);
+  }
   // SAFETY: both paths end with their only 0 byte (checked above); C keeps neither.
   if (unsafe { rename$wasi(cf, ct) } != 0) {
     return failed(lastError(), "rename", from, to);
@@ -105,6 +117,9 @@ export function symlinkAt(
 ): Done<bool> {
   checkPath("symlink", ct);
   checkPath("symlink", cp);
+  if (empty(ct) || empty(cp)) {
+    return failed(ENOENT, "symlink", target, path);
+  }
   // SAFETY: as `rename`'s.
   if (unsafe { symlink$wasi(ct, cp) } != 0) {
     return failed(lastError(), "symlink", target, path);
@@ -115,6 +130,9 @@ export function symlinkAt(
 /** The target stored in the link at `c` (`EINVAL` for something that is not a link). */
 export function readlinkAt(c: readonly u8[], path: string): Done<string> {
   checkPath("readlink", c);
+  if (empty(c)) {
+    return failed(ENOENT, "readlink", path);
+  }
   // `readlink` says only how much it wrote: a target that fills the buffer may be longer, so it
   // is read again into one twice the size. A host may refuse a buffer too small instead of
   // filling it (Node's uvwasi: `ENOBUFS`, or `ERANGE`), which is retried the same way, up to
@@ -207,6 +225,9 @@ export function copyAt(
 ): Done<bool> {
   checkPath("copyfile", cf);
   checkPath("copyfile", ct);
+  if (empty(cf) || empty(ct)) {
+    return failed(ENOENT, "copyfile", from, to);
+  }
   // SAFETY: `cf` ends with its only 0 byte (checked above); `open` keeps no pointer, and its
   // third argument is `mode_t`, which WASI ignores.
   const src = unsafe { open$wasi(cf, O_RDONLY, 0 as u32) };

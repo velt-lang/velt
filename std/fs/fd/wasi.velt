@@ -1,0 +1,468 @@
+// velt/fs (internal): the `wasi` variant of `#fs-file-calls` (std/imports.velt): the C library's
+// file and directory calls that whole files (std/fs/whole/posix.velt, posix_calls.velt) and
+// directories (std/fs/tree/posix.velt) make, over wasi-libc (docs/internals/design/wasi-libc.md),
+// with the names and meanings of `#fd-system`'s. wasi-libc's `open`, `stat` and `opendir` are
+// POSIX's over WASI's `path_*` calls on the directories the host preopened; its flags,
+// `struct stat` and `struct dirent` are its own, so the functions are declared here, not taken
+// from std/fs/fd/posix.velt (the same reason as std/fs/paths/wasi.velt's). `#fd-system` has no
+// WASI variant: file descriptors as velt/fs hands them out (`openSync`) stay unsupported there.
+//
+// wasi-libc's `errno` is read right after each failed call with velt/ffi's `errno()` (lowering
+// captures no `errno` on WebAssembly), which gives WASI's number as Linux's
+// (std/ffi/errno_wasi.velt): `lastError()` then answers as Linux's does, and each entry's type is
+// given as Linux's `d_type`, which is what the callers compare with. There is no WASI header
+// check (`velt native headers --std` checks native targets), so each declaration and constant
+// follows wasi-libc's headers as noted.
+
+import { CVarArgs } from "velt/ffi/c_var_args";
+import { errno, setErrno } from "velt/ffi/errno";
+import { Ptr } from "velt/ffi/ptr";
+import { readBytes } from "velt/ffi/read";
+import { addressArray, addressLoad, ptrFromAddress } from "velt/lang/intrinsics";
+import { checkPath } from "velt/fs/fd/guards";
+import { Stat } from "velt/fs/fd/system";
+
+/** C's `DIR`, an open directory, and `struct dirent`, one entry of it. */
+declare c type DIR;
+declare c type dirent;
+
+declare c("c") function open$fdw(path: readonly u8[], oflag: i32, ...args: CVarArgs): i32;
+declare c("c") function openat$fdw(
+  fd: i32,
+  path: readonly u8[],
+  oflag: i32,
+  ...args: CVarArgs,
+): i32;
+declare c("c") function close$fdw(fd: i32): i32;
+declare c("c") function read$fdw(fd: i32, buf: u8[], nbyte: usize): isize;
+declare c("c") function write$fdw(fd: i32, buf: readonly u8[], nbyte: usize): isize;
+/** `off_t` is 64 bits. */
+declare c("c") function pread$fdw(fd: i32, buf: u8[], nbyte: usize, offset: i64): isize;
+declare c("c") function pwrite$fdw(fd: i32, buf: readonly u8[], nbyte: usize, offset: i64): isize;
+/** `struct stat *` as the bytes of one: `STAT_SIZE` of them. */
+declare c("c") function fstat$fdw(fd: i32, st: u8[]): i32;
+declare c("c") function stat$fdw(path: readonly u8[], st: u8[]): i32;
+declare c("c") function lstat$fdw(path: readonly u8[], st: u8[]): i32;
+declare c("c") function unlink$fdw(path: readonly u8[]): i32;
+declare c("c") function unlinkat$fdw(fd: i32, path: readonly u8[], flag: i32): i32;
+declare c("c") function mkdir$fdw(path: readonly u8[], mode: u32): i32;
+declare c("c") function rmdir$fdw(path: readonly u8[]): i32;
+declare c("c") function opendir$fdw(path: readonly u8[]): Ptr<DIR> | null;
+declare c("c") function fdopendir$fdw(fd: i32): Ptr<DIR> | null;
+declare c("c") function readdir$fdw(dir: Ptr<DIR>): Ptr<dirent> | null;
+declare c("c") function closedir$fdw(dir: Ptr<DIR>): i32;
+declare c("c") function strlen$fdw(s: Ptr<u8> | null): usize;
+
+/**
+ * wasi-libc's `struct stat`: `st_dev` at 0, `st_ino` at 8, `st_mode` (32 bits) at 24, `st_size`
+ * at 48, `st_mtim` at 88 (a 64-bit `tv_sec`, then a 32-bit `tv_nsec`), 144 bytes in all.
+ */
+const STAT_SIZE: usize = 144;
+
+/** wasi-libc's `struct dirent`: a 64-bit `d_ino`, then `d_type` at 8 and `d_name` at 9. */
+const D_TYPE_AT: usize = 8;
+const D_NAME_AT: usize = 9;
+
+/** wasi-libc's `d_type`s (WASI's `filetype`): unknown, directory, regular file, symlink. */
+const WASI_DT_UNKNOWN: u8 = 0;
+const WASI_DT_DIR: u8 = 3;
+const WASI_DT_REG: u8 = 4;
+const WASI_DT_LNK: u8 = 7;
+/** Linux's `d_type`s the callers compare with (std/fs/tree/posix.velt), and one for the rest. */
+const DT_UNKNOWN: u8 = 0;
+const DT_OTHER: u8 = 1;
+const DT_DIR: u8 = 4;
+const DT_REG: u8 = 8;
+const DT_LNK: u8 = 10;
+
+/**
+ * wasi-libc's `O_RDONLY | O_NOFOLLOW | O_DIRECTORY` (<fcntl.h>: WASI's `oflags` shifted left by
+ * 12, the rights as high bits; `O_CLOEXEC` is 0), with which a tree's directories are opened so
+ * that no link is followed. `AT_FDCWD` is -2 and `AT_REMOVEDIR` 4 there.
+ */
+const OPEN_DIR: i32 = 0x4000000 | 0x1000000 | 0x2000;
+const AT_FDCWD: i32 = -2;
+const AT_REMOVEDIR: i32 = 4;
+
+// The errno numbers this file makes or reads, Linux's as `errno()` gives them.
+const ENOENT: i32 = 2;
+/** Should a failed call leave no `errno`. */
+const EIO: i32 = 5;
+const EBADF: i32 = 9;
+const ENOTDIR: i32 = 20;
+const EISDIR: i32 = 21;
+const EINVAL: i32 = 22;
+/** wasi-libc's `O_WRONLY` (`O_RDWR` holds it too). */
+const O_WRONLY: i32 = 0x10000000;
+/** `st_mode`'s type bits, and a directory's. */
+const S_IFMT: u32 = 0o170000;
+const S_IFDIR: u32 = 0o40000;
+/** What `open` with `O_NOFOLLOW | O_DIRECTORY` gives for a link. */
+const ELOOP: i32 = 40;
+
+/**
+ * Whether the C path `path` is the empty one, which names nothing (Node: `ENOENT`), where
+ * wasi-libc would take it for the preopened directory itself: `errno` is then `ENOENT`.
+ */
+function emptyPath(path: readonly u8[]): bool {
+  if (path.length > 1) {
+    return false;
+  }
+  // SAFETY: writes this thread's own `errno`, as a failed call would.
+  unsafe {
+    setErrno(ENOENT);
+  }
+  return true;
+}
+
+/** wasi-libc's `errno` now: the error of the call that just failed (`EIO` if it left none). */
+export function lastError(): i32 {
+  // SAFETY: only reads this thread's `errno`, which the failed call just left.
+  const e = unsafe { errno() };
+  return e == 0 ? EIO : e;
+}
+
+/**
+ * `open(path, oflag, mode)` with wasi-libc's flags: a descriptor, or -1. A directory opened to
+ * write is `EISDIR`, as on Linux: wasmtime on a Windows host gives `EINVAL` for it (on Linux
+ * hosts `EISDIR` already).
+ */
+export function openPath(path: readonly u8[], oflag: i32, mode: u32): i32 {
+  checkPath("open", path);
+  if (emptyPath(path)) {
+    return -1;
+  }
+  // SAFETY: `path` ends with its only 0 byte (checked above); `open` keeps no pointer to it, and
+  // its third argument is `mode_t`, which a `u32` passes (WASI ignores it).
+  const fd = unsafe { open$fdw(path, oflag, mode) };
+  if (fd < 0 && lastError() == EINVAL && (oflag & O_WRONLY) != 0) {
+    const st = statPath(path, true);
+    // SAFETY: writes this thread's own `errno`, which the failed `open` left and `stat` may have
+    // changed.
+    unsafe {
+      setErrno(st !== null && (st.st_mode & S_IFMT) == S_IFDIR ? EISDIR : EINVAL);
+    }
+  }
+  return fd;
+}
+
+/** `close(fd)`: 0, or -1. */
+export function closeFd(fd: i32): i32 {
+  // SAFETY: an integer argument only, a descriptor the caller opened.
+  return unsafe { close$fdw(fd) };
+}
+
+/** `unlink(path)`: 0, or -1. */
+export function unlinkPath(path: readonly u8[]): i32 {
+  checkPath("unlink", path);
+  if (emptyPath(path)) {
+    return -1;
+  }
+  // SAFETY: `path` ends with its only 0 byte (checked above); C keeps no pointer to it.
+  return unsafe { unlink$fdw(path) };
+}
+
+/**
+ * `read` (`at < 0`) or `pread` at `at` into the bytes `start..end` of `bytes`, that range clamped
+ * to the array: the number read, or -1 with the error for `lastError()`. A directory read is
+ * `EISDIR`, as on Linux (WASI's `fd_read` gives `EBADF`: a directory has no read right).
+ */
+export function readInto(fd: i32, bytes: u8[], start: usize, end: usize, at: i64): isize {
+  const len = bytes.length as usize;
+  const e = end < len ? end : len;
+  const b = start < e ? start : e;
+  let r: isize;
+  if (at < 0) {
+    // SAFETY: `b..e` is inside `bytes` (clamped above) and C gets its length, so it writes only
+    // those bytes; it keeps no pointer after it returns.
+    r = unsafe { read$fdw(fd, bytes.subarray(b, e), e - b) };
+  } else {
+    // SAFETY: as for `read` above.
+    r = unsafe { pread$fdw(fd, bytes.subarray(b, e), e - b, at) };
+  }
+  if (r < 0 && lastError() == EBADF) {
+    const st = fstatFd(fd);
+    if (st !== null && (st.st_mode & S_IFMT) == S_IFDIR) {
+      // SAFETY: writes this thread's own `errno`, which the failed read left.
+      unsafe {
+        setErrno(EISDIR);
+      }
+    } else {
+      // SAFETY: as above: `fstat` may have changed it.
+      unsafe {
+        setErrno(EBADF);
+      }
+    }
+  }
+  return r;
+}
+
+/**
+ * `write` (`at < 0`) or `pwrite` at `at` of the bytes `start..end` of `bytes`, clamped as in
+ * `readInto`: the number written, or -1 with the error for `lastError()`.
+ */
+export function writeFrom(fd: i32, bytes: readonly u8[], start: usize, end: usize, at: i64): isize {
+  const len = bytes.length as usize;
+  const e = end < len ? end : len;
+  const b = start < e ? start : e;
+  if (at < 0) {
+    // SAFETY: `b..e` is inside `bytes` (clamped above) and C gets its length, so it reads only
+    // those bytes, and keeps no pointer after it returns.
+    return unsafe { write$fdw(fd, bytes.subarray(b, e), e - b) };
+  }
+  // SAFETY: as for `write` above.
+  return unsafe { pwrite$fdw(fd, bytes.subarray(b, e), e - b, at) };
+}
+
+/** The little-endian integer of `n` bytes at byte `at` of `b`. */
+function uintAt(b: readonly u8[], at: usize, n: usize): u64 {
+  let v: u64 = 0;
+  for (let i = n; i > 0; i--) {
+    v = (v << 8) | (b[at + i - 1] as u64);
+  }
+  return v;
+}
+
+/** The fields of the `struct stat` in `st`. */
+function statOfBytes(st: readonly u8[]): Stat {
+  return {
+    st_dev: uintAt(st, 0, 8),
+    st_ino: uintAt(st, 8, 8),
+    st_mode: uintAt(st, 24, 4) as u32,
+    st_size: uintAt(st, 48, 8) as i64,
+    st_mtime: uintAt(st, 88, 8) as i64,
+    st_mtime_nsec: uintAt(st, 96, 4) as i64,
+  };
+}
+
+/** `fstat(fd)`'s fields, or `null` (the error for `lastError()`). */
+export function fstatFd(fd: i32): Stat | null {
+  const st: u8[] = Buffer.alloc(STAT_SIZE);
+  // SAFETY: `st` holds `STAT_SIZE` bytes, all of wasi-libc's `struct stat`, which `fstat` fills
+  // (WebAssembly loads need no alignment); C keeps no pointer to it.
+  return unsafe { fstat$fdw(fd, st) } == 0 ? statOfBytes(st) : null;
+}
+
+/** `stat(path)` (`follow`) or `lstat(path)`'s fields, or `null`. */
+export function statPath(path: readonly u8[], follow: bool): Stat | null {
+  checkPath(follow ? "stat" : "lstat", path);
+  if (emptyPath(path)) {
+    return null;
+  }
+  const st: u8[] = Buffer.alloc(STAT_SIZE);
+  // SAFETY: as `fstatFd`'s; `path` ends with its only 0 byte (checked above).
+  const rc = follow ? unsafe { stat$fdw(path, st) } : unsafe { lstat$fdw(path, st) };
+  return rc == 0 ? statOfBytes(st) : null;
+}
+
+/** `mkdir(path, mode)`: 0, or -1. */
+export function makeDir(path: readonly u8[], mode: u32): i32 {
+  checkPath("mkdir", path);
+  if (emptyPath(path)) {
+    return -1;
+  }
+  // SAFETY: `path` ends with its only 0 byte (checked above); C keeps no pointer to it.
+  return unsafe { mkdir$fdw(path, mode) };
+}
+
+/** `rmdir(path)`: 0, or -1. */
+export function removeDir(path: readonly u8[]): i32 {
+  checkPath("rmdir", path);
+  if (emptyPath(path)) {
+    return -1;
+  }
+  // SAFETY: `path` ends with its only 0 byte (checked above); C keeps no pointer to it.
+  return unsafe { rmdir$fdw(path) };
+}
+
+/** One entry of a directory, where `readdir` left it; `nameAt` is 0 at the end or on an error. */
+struct Entry {
+  /** The address of `d_name`, valid until the next `readdir` of the directory. */
+  nameAt: usize;
+  /** The length of the name, without its NUL. */
+  len: usize;
+  /** Linux's `d_type` of the entry's. */
+  type: u8;
+  /** The `errno` of a failed `readdir`, 0 at the end. */
+  error: i32;
+}
+
+/** Linux's `d_type` of wasi-libc's `t`. */
+function linuxType(t: u8): u8 {
+  return t == WASI_DT_REG
+    ? DT_REG
+    : t == WASI_DT_DIR
+      ? DT_DIR
+      : t == WASI_DT_LNK ? DT_LNK : t == WASI_DT_UNKNOWN ? DT_UNKNOWN : DT_OTHER;
+}
+
+/** The next entry of `dir` that is not `.` or `..`. `dir` is an open `DIR *` of this thread. */
+function next(dir: Ptr<DIR>): Entry {
+  while (true) {
+    // `readdir` returns NULL at the end and on an error, and sets `errno` only for the error.
+    // SAFETY: writes this thread's own `errno`.
+    unsafe {
+      setErrno(0);
+    }
+    // SAFETY: `dir` is an open `DIR *` (the callers open it and close it after the last call
+    // here), used by this thread only.
+    const ent = unsafe { readdir$fdw(dir) };
+    if (ent === null) {
+      // SAFETY: reads this thread's `errno`, which the call above left.
+      return { nameAt: 0, len: 0, type: 0, error: unsafe { errno() } };
+    }
+    const at = Ptr.addressOf(ent);
+    const nameAt = at + D_NAME_AT;
+    // SAFETY: `readdir` returned a `struct dirent` at `at`, which stays as it is until the next
+    // `readdir` of `dir`: `d_type` is one byte at `D_TYPE_AT` and `d_name` a NUL-terminated
+    // string at `D_NAME_AT`, both inside it (wasi-libc's <dirent.h>).
+    const type = unsafe { addressLoad<u8>(at + D_TYPE_AT) };
+    // SAFETY: `d_name` is NUL-terminated inside the entry, so `strlen` stops there.
+    const len = unsafe { strlen$fdw(ptrFromAddress<u8>(nameAt)) };
+    // SAFETY: the name's first byte, or the NUL of an empty one, is inside the entry.
+    const first = unsafe { addressLoad<u8>(nameAt) };
+    let second: u8 = 0;
+    if (len > 0) {
+      // SAFETY: the name's second byte, or the NUL after its only one, is inside the entry.
+      second = unsafe { addressLoad<u8>(nameAt + 1) };
+    }
+    const dots = first == 46 && (len == 1 || (len == 2 && second == 46));
+    if (!dots) {
+      return { nameAt, len, type: linuxType(type), error: 0 };
+    }
+  }
+}
+
+/** A copy of the name of `e` (an entry `next` just returned), and a 0 after it. */
+function nameBytes(e: Entry): u8[] {
+  // SAFETY: `e.nameAt` (not 0) points at the `e.len` bytes of the entry's name, which stay there
+  // until the next `readdir` of its directory (after this copy).
+  const name = unsafe { readBytes(ptrFromAddress<u8>(e.nameAt), e.len) };
+  name.push(0);
+  return name;
+}
+
+/**
+ * The entries of the directory at `path`, in the system's order, pushed to `names` (as text, an
+ * invalid sequence as U+FFFD) and `types` (each one's Linux `d_type`): 0, or the `errno` of what
+ * failed. With `unknown`, an entry whose type is unknown gets the type `unknown` gives for its
+ * path, as C bytes.
+ */
+export function listDir(
+  path: readonly u8[],
+  names: string[],
+  types: u8[],
+  unknown: ((child: readonly u8[]) => u8) | null,
+): i32 {
+  checkPath("opendir", path);
+  if (emptyPath(path)) {
+    return ENOENT;
+  }
+  // SAFETY: `path` ends with its only 0 byte (checked above); C keeps no pointer to it.
+  const dir = unsafe { opendir$fdw(path) };
+  if (dir === null) {
+    return lastError();
+  }
+  let error: i32 = 0;
+  while (true) {
+    const e = next(dir);
+    if (e.nameAt == 0) {
+      error = e.error;
+      break;
+    }
+    // SAFETY: the `e.len` bytes of the name are at `e.nameAt` until the next `readdir`, and the
+    // view of them is used for this conversion only and never written.
+    const view: u8[] = unsafe { addressArray<u8>(e.nameAt, e.len) };
+    names.push(view.utf8Slice());
+    let type = e.type;
+    if (type == DT_UNKNOWN && unknown !== null) {
+      const child: u8[] = path.slice(0, (path.length - 1) as i64);
+      child.push(47);
+      for (const b of nameBytes(e)) {
+        child.push(b);
+      }
+      type = unknown(child);
+    }
+    types.push(type);
+  }
+  // SAFETY: `dir` came from `opendir` above and is closed once, after its last use.
+  unsafe {
+    closedir$fdw(dir);
+  }
+  return error;
+}
+
+/** Removes the directory at `path` and everything in it, following no link: 0, or the errno. */
+export function removeTree(path: readonly u8[]): i32 {
+  checkPath("openat", path);
+  if (emptyPath(path)) {
+    return ENOENT;
+  }
+  return removeTreeAt(AT_FDCWD, path, true);
+}
+
+/**
+ * Removes the directory `name` (relative to the directory open as `parent`, or to the working
+ * directory for `AT_FDCWD`) and everything in it, as std/fs/fd/dirs.velt's `removeTree` does:
+ * each directory is opened with `O_NOFOLLOW` relative to its parent and its entries removed
+ * relative to it, so no link is followed. Below the `root`, something that is not a directory is
+ * unlinked; an entry something else removed meanwhile is not an error.
+ */
+function removeTreeAt(parent: i32, name: readonly u8[], root: bool): i32 {
+  checkPath("openat", name);
+  // SAFETY: `name` ends with its only 0 byte (checked above); C keeps no pointer to it, and the
+  // flags hold no `O_CREAT`, so `open` reads no third argument.
+  const fd = unsafe { openat$fdw(parent, name, OPEN_DIR) };
+  if (fd < 0) {
+    const e = lastError();
+    if (!root && (e == ENOTDIR || e == ELOOP)) {
+      // SAFETY: as `openat`'s.
+      return unsafe { unlinkat$fdw(parent, name, 0) } == 0 ? 0 : lastError();
+    }
+    return e;
+  }
+  // SAFETY: `fd` is the open directory, which the `DIR *` owns from here: `closedir` closes it.
+  const dir = unsafe { fdopendir$fdw(fd) };
+  if (dir === null) {
+    const e = lastError();
+    closeFd(fd);
+    return e;
+  }
+  let error: i32 = 0;
+  while (true) {
+    const e = next(dir);
+    if (e.nameAt == 0) {
+      error = e.error;
+      break;
+    }
+    const child = nameBytes(e);
+    let r: i32 = 0;
+    if (e.type == DT_DIR || e.type == DT_UNKNOWN) {
+      r = removeTreeAt(fd, child, false);
+    } else {
+      // SAFETY: `child` is an entry's name and one 0 byte, read by C during the call only; `fd`
+      // is the open directory.
+      if (unsafe { unlinkat$fdw(fd, child, 0) } != 0) {
+        r = lastError();
+      }
+    }
+    if (r != 0 && r != ENOENT) {
+      error = r;
+      break;
+    }
+  }
+  // SAFETY: `dir` came from `fdopendir` above and is closed once, after its last use (which
+  // closes `fd` too).
+  unsafe {
+    closedir$fdw(dir);
+  }
+  if (error != 0) {
+    return error;
+  }
+  // SAFETY: `name` ends with its only 0 byte (checked above); C keeps no pointer to it.
+  if (unsafe { unlinkat$fdw(parent, name, AT_REMOVEDIR) } != 0) {
+    const e = lastError();
+    return e == ENOENT ? 0 : e;
+  }
+  return 0;
+}
