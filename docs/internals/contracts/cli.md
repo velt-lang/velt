@@ -15,6 +15,7 @@ velt init  --editor vscode [--dir <d>] # only .vscode/launch.json + extensions.j
 velt clean [--cache]
 velt cache warm [--background]
 velt cache hooks --out <dir> [--target <triple>]   # packaging: a toolchain's lib/hooks
+velt cache generator-host --out <dir>              # packaging: a toolchain's lib/generate-host
 velt completions bash|zsh|fish|powershell
 velt help  [<command>]                 # = velt <command> --help
 velt add   <pkg>[@<req>] [--path <dir>]
@@ -882,6 +883,18 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   is the build's, the object hashes as recorded and every listed file hashes as recorded; with
   the cache on it stores that object under its own key. The statistics then say `velt: prebuilt
   hooks: <module>: object found (shipped)`.
+- `cache generator-host --out <dir>` (additive; for packaging a release, not in `velt help`):
+  builds the generator host of std's JSON generators from the std this `velt` finds, in a build
+  cache of its own (the user's is neither read nor written), and writes `<dir>/<host
+  triple>/<source key>/host` (`host.exe` on Windows) and its `manifest`, `<dir>` being a
+  toolchain's `lib/generate-host`; then `velt: wrote the generator host to <path>` on stderr.
+  No host built → `error: …`, exit 1. The manifest: `velt shipped generator host 1`, `compiler
+  <version line>`, `host <content hash of the executable>`, one `file <content hash> <path below
+  the std root, /-separated>` per std file the host's build read, and `end`. An installed `velt`
+  whose build cache has no host for a source of std's generators runs the toolchain's host of
+  that source when the manifest is whole, its version line is this `velt`'s, the executable
+  hashes as recorded and every listed file hashes as recorded; it is never copied into the
+  cache.
 - `completions <shell>`: prints a completion script for bash, zsh, fish or PowerShell
   (`pwsh` accepted) covering commands, options, `--template`/`--editor`/`--backend`/`--emit`
   values, the actions of `registry` and `owner`, and files. The scripts are generated from the

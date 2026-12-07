@@ -353,3 +353,77 @@ fn installed_prefix_runs_doctor_and_programs() {
         "{stderr}"
     );
 }
+
+/// The hosts a build cache built for generators (`<cache>/generate-host/*`).
+fn cached_hosts(cache: &Path) -> usize {
+    std::fs::read_dir(cache.join("generate-host")).map_or(0, |d| d.count())
+}
+
+/// A toolchain carries the host of std's JSON generators (`lib/generate-host/<target>`, written
+/// by `velt cache generator-host`): a first build using JSON runs it and builds no host of its
+/// own. Once a std file the host was built from is edited, the toolchain's host is not run and
+/// the build cache builds a fresh one, with the same output.
+#[test]
+fn an_installed_toolchain_s_generator_host_is_run_until_std_changes() {
+    let tmp = test_dir::TestDir::new();
+    let Some(prefix) = install(tmp.path()) else {
+        return;
+    };
+    let work = tmp.path().join("work");
+    let home = tmp.path().join("home");
+    std::fs::create_dir_all(&work).unwrap();
+    let shipped = prefix.join("lib").join("generate-host");
+    let out = shipped.to_string_lossy().into_owned();
+    let off = [("VELT_BUILD_CACHE", "off")];
+    // Twice: packaging into a prefix that already carries the host builds it again.
+    for _ in 0..2 {
+        let args = ["cache", "generator-host", "--out", &out];
+        let made = velt_with(&prefix, &work, &home, &args, &off);
+        let said = String::from_utf8_lossy(&made.stderr).into_owned();
+        assert!(made.status.success(), "{said}");
+    }
+    // One target, one host, with its manifest.
+    let hosts: Vec<PathBuf> = (std::fs::read_dir(&shipped).unwrap().flatten())
+        .flat_map(|t| std::fs::read_dir(t.path()).unwrap().flatten())
+        .map(|h| h.path())
+        .collect();
+    assert_eq!(hosts.len(), 1, "{hosts:?}");
+    let manifest = std::fs::read_to_string(hosts[0].join("manifest")).unwrap();
+    assert!(!manifest.contains(&*prefix.to_string_lossy()), "{manifest}");
+
+    std::fs::write(
+        work.join("a.velt"),
+        "class P { x: i64 = 0; }\nfunction main() {\n  \
+         const p = JSON.parse<P>(\"{\\\"x\\\":3}\");\n  console.log(JSON.stringify(p));\n}\n",
+    )
+    .unwrap();
+    let run = |cache: &Path| {
+        let cache = cache.to_string_lossy().into_owned();
+        let o = velt_with(
+            &prefix,
+            &work,
+            &home,
+            &["run", "a.velt"],
+            &[("VELT_BUILD_CACHE", &cache)],
+        );
+        let err = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert!(o.status.success(), "{err}");
+        assert_eq!(String::from_utf8_lossy(&o.stdout), "{\"x\":3}\n", "{err}");
+    };
+    let first = tmp.path().join("cache-1");
+    run(&first);
+    assert_eq!(cached_hosts(&first), 0, "the toolchain's host ran");
+
+    // A std file the host's build read, edited: the cache builds its own host.
+    let rel = (manifest.lines())
+        .filter_map(|l| l.strip_prefix("file ")?.split_once(' ').map(|(_, rel)| rel))
+        .find(|rel| rel.starts_with("encoding/json/generate/"))
+        .unwrap_or_else(|| panic!("a json file in the manifest:\n{manifest}"));
+    let edited = prefix.join("std").join(rel);
+    let mut text = std::fs::read_to_string(&edited).unwrap();
+    text.push_str("\n// edited\n");
+    std::fs::write(&edited, text).unwrap();
+    let second = tmp.path().join("cache-2");
+    run(&second);
+    assert_eq!(cached_hosts(&second), 1, "a fresh host was built");
+}

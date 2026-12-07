@@ -533,7 +533,7 @@ fn unchanged(entry: &str) -> Option<Option<String>> {
 }
 
 /// The build-stamp `file` entry of the std file at `path` holding `src`.
-pub(super) fn file_entry(path: &Path, src: &str) -> String {
+pub(crate) fn file_entry(path: &Path, src: &str) -> String {
     let (size, time) = vpm::probe::stat(path).unwrap_or_default();
     let hash = vpm::probe::content_hash(src.as_bytes());
     format!("file {hash} {size} {time}\t{}", path.display())

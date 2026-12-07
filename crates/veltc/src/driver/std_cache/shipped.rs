@@ -192,7 +192,7 @@ pub(super) fn find(
 
 /// The file `rel` (a manifest's `/`-separated path) below `std_root`: `None` for a path that is
 /// not plainly below it (absolute, or with a `..`), which no manifest this compiler wrote has.
-fn below(std_root: &Path, rel: &str) -> Option<PathBuf> {
+pub(crate) fn below(std_root: &Path, rel: &str) -> Option<PathBuf> {
     let mut path = std_root.to_path_buf();
     for part in rel.split('/') {
         if part.is_empty() || part == "." || part == ".." || part.contains(['\\', ':']) {
@@ -236,7 +236,7 @@ pub(super) fn write(
 
 /// A build-stamp `file` entry (`file <hash> <size> <time>\t<path>`) as a shipped manifest's:
 /// the hash and the path below `std_root`, `/`-separated. An error for a file outside it.
-fn relative(entry: &str, std_root: &Path) -> Result<(String, String), String> {
+pub(crate) fn relative(entry: &str, std_root: &Path) -> Result<(String, String), String> {
     let bad = || format!("not a file entry: `{entry}`");
     let (head, path) = entry.split_once('\t').ok_or_else(bad)?;
     let hash = head.split(' ').nth(1).ok_or_else(bad)?;
@@ -282,7 +282,7 @@ pub(crate) fn ship(hooks: &Path, target: &str) -> Vec<(String, Result<(), String
 /// The `compiler` line of a manifest of objects made for a build that links a debug runtime or
 /// not (`driver::debug_runtime`): the version line, marked for a debug runtime, whose builds load
 /// std's `debug-runtime` variants. A build takes only objects made for its kind of runtime.
-pub(super) fn compiler_line(debug_runtime: bool) -> String {
+pub(crate) fn compiler_line(debug_runtime: bool) -> String {
     let version = crate::commands::version::version_line();
     match debug_runtime {
         true => format!("{version} (debug-runtime)"),

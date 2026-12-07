@@ -209,6 +209,14 @@ specifier the declaration wrote. The host is built into an executable in the bui
 its own build stamp; without a build cache it is JIT-compiled and run by
 `velt __generate-host`. The host does not link the program's native packages.
 
+A function std declares brings every generated function of its declaring module into the host,
+so the programs that use any part of std's JSON generators share one host. An installed
+toolchain carries that host prebuilt (`lib/generate-host/<target>/<source key>`, written by
+`velt cache generator-host` when a release is packaged; `generate/shipped.rs`): while the build
+cache has no host of its own for that source, the compiler runs the toolchain's, if its manifest
+names this compiler, the host's bytes hash as recorded and every std file its build read hashes
+as recorded. Otherwise, as when std was edited, the cache builds its own host.
+
 **Purity.** A generator is a pure function of its request: no I/O (files, network, environment,
 child processes, standard input), no clock, no randomness and no native code. The compiler
 checks this when it builds the host, from the runtime functions and externs the registered
