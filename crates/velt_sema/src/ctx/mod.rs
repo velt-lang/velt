@@ -226,6 +226,9 @@ pub(crate) struct Ctx<'m> {
     /// The method calls on `this` constructors make with fields not yet assigned (ctor_reads.rs).
     pub ctor_this_calls: Vec<crate::ctor_reads::ThisCall>,
     pub changes_held: FxHashSet<DefId>, // `hir::Program::changes_held` (local_async/record.rs)
+    /// The classes that declare a `valueOf()` of their own, found when there were this many
+    /// definitions (body/expr/concat_sub_value_of.rs).
+    pub value_of_classes: (usize, Vec<DefId>),
     /// The functions that may run code of the program not known where they are called, and the
     /// classes whose conversion to text, a number or JSON may run a hook (`toString`, `valueOf`,
     /// `[Symbol.toPrimitive]`, `toJSON`, inspect) of theirs, a base's or a subclass's: found by

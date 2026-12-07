@@ -29,6 +29,7 @@ pub(super) fn uses_of(
                     Intrinsic::Print
                     | Intrinsic::PrintErr
                     | Intrinsic::ToString
+                    | Intrinsic::ConcatToString
                     | Intrinsic::TemplateToString
                     // A generic value spread into `unknown` arguments (`body::expr::spread_param`).
                     | Intrinsic::SpreadParam,
@@ -54,7 +55,10 @@ pub(super) fn uses_of(
     let converted = match &e.kind {
         E::ToDyn { expr, .. } => Some((expr.ty, expr.span, PtrUse::ToDyn)),
         E::Call {
-            callee: Callee::Intrinsic(Intrinsic::ToString | Intrinsic::TemplateToString),
+            callee:
+                Callee::Intrinsic(
+                    Intrinsic::ToString | Intrinsic::TemplateToString | Intrinsic::ConcatToString,
+                ),
             args,
         } => args.first().map(|a| (a.ty, a.span, PtrUse::ToText)),
         // Only where an instance could put a pointer: the parameter itself or an element of

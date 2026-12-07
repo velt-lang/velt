@@ -34,8 +34,6 @@ pub mod handle;
 pub mod host;
 #[cfg(any(test, all(target_family = "wasm", target_os = "unknown")))]
 pub mod host_turn;
-#[path = "../../velt_rt/src/inspect.rs"]
-pub mod inspect;
 pub mod io;
 #[path = "../../velt_rt/src/mem.rs"]
 pub mod mem;

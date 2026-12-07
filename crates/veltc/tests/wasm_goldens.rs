@@ -36,6 +36,9 @@ mod deadlock;
 /// The environment and working directory under a JS host, `process.memoryUsage()` on both.
 #[path = "wasm_goldens/env.rs"]
 mod env;
+/// A panic's line on WebAssembly builds no string.
+#[path = "wasm_goldens/panic_line.rs"]
+mod panic_line;
 /// The std goldens run on wasm32-wasip1.
 #[path = "wasm_goldens/wasi_std.rs"]
 mod wasi_std;
