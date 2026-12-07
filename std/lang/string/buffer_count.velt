@@ -1,0 +1,70 @@
+// velt/lang/string (internal): the count of a string's heap buffer, and its free with the last
+// reference (#2196 track K, S4): what a copy and a drop of a heap string do. The count is the 8
+// bytes before the text (prefix.velt), changed atomically with the orders of std-layout.md §12:
+// a retain adds 1 (relaxed); a release that reads 1 (acquire) holds the only reference, which
+// nobody can be adding to, and frees at once; any other subtracts 1 (acquire and release) and
+// frees when it took the last one. A buffer with a header frees its breadcrumb tables first and,
+// when a table or a remembered position named it, bumps the epoch (`STR_EPOCH`) before the memory
+// goes, so no thread's position cache applies an old entry to a new string at the same address.
+//
+// Buffers come from `rawAlloc`'s allocator, the one the runtime's buffers use too, so either side
+// frees the other's while the rest of the string core moves (rt_abi.md "Strings").
+
+import { addressAtomicLoad, addressAtomicRmw, noInline, rawFree } from "velt/lang/intrinsics";
+import { STR_EPOCH } from "velt/lang/hooks/process_statics";
+import { freeTables } from "velt/lang/string/crumbs";
+import { COUNT, HEADER, prefixOf } from "velt/lang/string/prefix";
+
+/** Adds a reference to the buffer whose text is at `data`, which the caller holds one to. */
+export function retain(data: usize): void {
+  // SAFETY: a live buffer's count, 8 bytes before its text, changed only atomically.
+  unsafe {
+    addressAtomicRmw<u64>(data - COUNT, "add", 1, "relaxed");
+  }
+}
+
+/**
+ * Gives up a reference to the buffer whose text is at `data` (capacity `cap`, with a header or
+ * without), freeing it with the last one.
+ */
+export function release(data: usize, cap: usize, header: bool): void {
+  if (gaveLast(data)) {
+    free(data, cap, header);
+  }
+}
+
+/**
+ * Gives up a reference to the buffer whose text is at `data`: true when it was the last one, and
+ * the caller frees the buffer (`free`, or `rawFree` of a buffer without a header).
+ */
+export function gaveLast(data: usize): bool {
+  const count = data - COUNT;
+  // SAFETY: as `retain`; the caller's reference keeps the buffer alive until here.
+  if (unsafe { addressAtomicLoad<u64>(count, "acquire") } == 1) {
+    return true;
+  }
+  // SAFETY: as above; the reference given up is the caller's.
+  return unsafe { addressAtomicRmw<u64>(count, "sub", 1, "acqrel") } == 1;
+}
+
+/** Frees the buffer whose text is at `data` once nobody holds a reference to it. */
+@noInline
+export function free(data: usize, cap: usize, header: bool): void {
+  if (header) {
+    const field = data - HEADER;
+    // SAFETY: the last reference: nothing reads the field or its tables any more.
+    const crumbs = unsafe { addressAtomicLoad<usize>(field, "acquire") };
+    if (crumbs != 0) {
+      // Before the memory goes: positions remembered for this string must not apply to a new one
+      // at this address (positions.velt).
+      STR_EPOCH.add(1, "release");
+      freeTables(crumbs);
+    }
+  }
+  const prefix = prefixOf(header);
+  // SAFETY: the buffer came from the allocator `rawAlloc` uses, `prefix + cap` bytes from
+  // `data - prefix`, and this was its last reference.
+  unsafe {
+    rawFree(data - prefix, prefix + cap);
+  }
+}

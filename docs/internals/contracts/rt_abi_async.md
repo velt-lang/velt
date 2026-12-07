@@ -491,7 +491,7 @@ typedef struct { int32_t code; uint32_t _pad; VeltStr message; } VeltErr;   // 3
 ```
 - `code == 0`: success, `value` initialized (moved to the caller), `message` is empty static.
 - `code != 0`: failure, `value` bytes are zero and must not be read or dropped; `message` is an
-  owned string (drop with `velt_rt_str_drop`).
+  owned string (drop with std's `strDrop`, `velt_hook_str_drop`).
 - Sync functions write an `IoResult` (or a bare `VeltErr` status) to a trailing out-pointer and
   **return nothing** (§3.1); callers read `err.code` from the slot.
 - `IoError.code` (a string in Velt): std's `errorCodeName` (std/native/error.velt) names a code.
@@ -879,9 +879,9 @@ hold lone surrogates; forms in rt_abi.md "Strings").
 
 **Ownership conventions of this section.** Input strings are borrowed (`const VeltStr*`, caller
 keeps ownership). Every `VeltStr* out` receives a string the caller owns and drops with
-`velt_rt_str_drop` — but a result that is a sub-range of a **static/borrowed** input may itself
+std's `strDrop` — but a result that is a sub-range of a **static/borrowed** input may itself
 be borrowed from it (static form, same lifetime as the input, drop is a no-op), exactly as
-`velt_rt_str_clone` keeps static strings static. A result equal to a whole heap input shares it
+std's `strClone` keeps static strings static. A result equal to a whole heap input shares it
 (count +1); other results are fresh (inline when ≤ 23 bytes).
 
 ### 12.1 String builder
@@ -969,15 +969,12 @@ the pair; number parsing and `localeCompare` read each as U+FFFD. "Omitted" JS a
 passed as the value given in Notes.
 
 The searches, `split`, `trim` / `trimStart` / `trimEnd`, `replace` / `replaceAll`, `repeat`,
-`padStart` / `padEnd`, the code points of `for (const c of s)` and the case mapping (which keeps
-lone surrogates, #2196) are Velt code (std/lang/string/, std/lang/hooks/string.velt; #2198), with
-these rules, and so is the cut of a byte range they return pieces with (`byteSlice`,
-std/lang/string/byte_slice.velt, #2196; rt_abi.md "Which pieces share"); the runtime keeps the
-functions below.
-
-| Symbol | Signature | Notes |
-|---|---|---|
-| `velt_rt_str_join` | `(const VeltStrArray* parts, const VeltStr* sep, VeltStr* out)` | `parts.join(sep)`: sums the pieces' lengths and unit counts, then writes the result once (inline, or a heap buffer of exactly its size) |
+`padStart` / `padEnd`, the code points of `for (const c of s)`, the case mapping (which keeps
+lone surrogates, #2196) and `Array<string>.join` (std/lang/string/join.velt, #2196: the lengths
+summed first, then the result written once at its size) are Velt code (std/lang/string/,
+std/lang/hooks/string.velt; #2198), with these rules, and so is the cut of a byte range they
+return pieces with (`byteSlice`, std/lang/string/byte_slice.velt, #2196; rt_abi.md "Which pieces
+share"); the runtime keeps none of them.
 
 ### 12.3 JSON pull reader (`JSON.parse<T>`)
 

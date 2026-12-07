@@ -31,12 +31,20 @@ pub const DELETED: &[&str] = &[
     "velt_rt_bytes_to_str",
     // #2196: a string's well-formedness (std/lang/string/well_formed.velt), which only std called.
     "velt_rt_str_is_well_formed",
+    // #2196 track K S4: a string's copy and drop (the `str_clone` and `str_drop` hooks,
+    // std/lang/hooks/str_core.velt).
+    "velt_rt_str_clone",
+    "velt_rt_str_drop",
     // #2196: a string's `==` and its hash as a key (the `str_equals` and `str_hash` hooks,
     // std/lang/hooks/str_key.velt).
     "velt_rt_str_eq",
     "velt_rt_str_hash",
     // #2196: a string's order (the `str_compare` hook, std/lang/hooks/str_order.velt).
     "velt_rt_str_cmp",
+    // #2196: a boolean's text and `Array<string>.join` (the `bool_text` hook,
+    // std/lang/hooks/string.velt; the `string_join` hook, std/lang/string/join.velt).
+    "velt_rt_str_from_bool",
+    "velt_rt_str_join",
     // #2196: `Number(s)` of a string held as `any` (the `str_to_number` hook,
     // std/lang/hooks/string_number.velt), and deep equality's cycle guard (the `deep_eq_enter` and
     // `deep_eq_leave` hooks, std/lang/hooks/deep_eq.velt).

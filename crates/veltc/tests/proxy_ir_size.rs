@@ -68,10 +68,15 @@ const READ: &str = "const p = new Proxy({ a: 1 } as any, {});\nconsole.log(p.a a
 /// Fewer since an `any` table's format entry is made only where something formats a dynamic
 /// value (velt_vir `glue/demand.rs`): the program formats none, so it has no format glue for what
 /// its `any` values hold.
-/// A real need can raise the budget; a new dependency of `Proxy` on the array algorithms or on `sort`
+/// About 450 more (72,289 on Windows) since std copies and drops a heap string (#2196):
+/// lowering calls std/lang/hooks/str_core's `strClone` (73 lines) and `strDrop` (159, with
+/// `dropSlice`, 86, out of line) and velt/lang/string/buffer_count's `free` (182) where
+/// `velt.str_drop` (11) called the runtime. They are separate functions already; a real build
+/// links them prebuilt (velt/lang/hooks/str_core), but `--emit llvm` compiles them in. A real
+/// need can raise the budget; a new dependency of `Proxy` on the array algorithms or on `sort`
 /// can't get past it, nor can the executor (about 180,000 lines), which a program that runs no
 /// task never reaches.
-const READ_BUDGET: usize = 72_300;
+const READ_BUDGET: usize = 72_800;
 
 #[test]
 fn one_proxy_stays_within_its_budget() {
@@ -112,8 +117,10 @@ const PRINTS_ANY: &str = "const a: any = { a: 1 };\nconsole.log(a.a);\n";
 /// writer's lock waits on a word (std/lang/hooks/stdout_lock and word_wait_win32).
 /// About 540 more since the end of a panic is std's (#2196): a member read through `any` can
 /// panic, as for `READ` (std/lang/hooks/panic's `panicKeyText` 391 lines, `panicExit` 152, on
-/// Windows): 55,882 on Windows then, 59,450 with the quoting (57,404 on Linux).
-const PRINTS_ANY_BUDGET: usize = 59_800;
+/// Windows): 55,882 on Windows then, 59,450 with the quoting (57,404 on Linux). About 460 more
+/// since std copies and drops a heap string (#2196): str_core's `strClone` and `strDrop`, as for
+/// `READ`: 59,733 on Windows.
+const PRINTS_ANY_BUDGET: usize = 60_300;
 
 #[test]
 fn printing_an_any_stays_within_its_budget() {

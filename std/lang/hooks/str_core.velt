@@ -1,0 +1,75 @@
+// velt/lang/hooks (internal): a string's copy and drop (#2196 track K, S4), which lowering calls
+// for every copy and drop of a heap string (velt_vir `lower/strings.rs`): the `str_clone` and
+// `str_drop` hooks, prebuilt (std/lang/string/buffer_count.velt does the counting). Only a heap
+// string, plain or a slice (`w2` above 0 as an `i64`), holds a reference; a static or inline one
+// is its words. `@noInline`: velt_opt knows both by name (`borrowed_copies`, `dropped_zeros`,
+// `char_cursor`, `map_probe`), and LLVM's `velt.str_drop` tests the form inline before its call.
+
+import {
+  noInline,
+  rawFree,
+  strFromWords,
+  strWord0,
+  strWord1,
+  strWord2,
+} from "velt/lang/intrinsics";
+import { free, gaveLast, release, retain } from "velt/lang/string/buffer_count";
+import { COUNT } from "velt/lang/string/prefix";
+import { FIELD, OFFSET_SHIFT, SLICE, SLICE_HEADER } from "velt/lang/string/value_bits";
+
+/** The first byte of the buffer of a heap string with words `w0` and `w2`. */
+function bufferOf(w0: u64, w2: u64): usize {
+  // A plain heap string's offset reads as 0 (its capacity is below 2^31).
+  return (w0 - ((w2 >> OFFSET_SHIFT) & FIELD)) as usize;
+}
+
+/** A copy of `s`: its words, with one more reference to its buffer when it has one. */
+@noInline
+export function strClone(s: string): string {
+  const w0 = strWord0(s);
+  const w2 = strWord2(s);
+  if ((w2 as i64) > 0) {
+    retain(bufferOf(w0, w2));
+  }
+  // SAFETY: `s`'s own words, whose buffer (if any) holds the reference just added for the copy.
+  return unsafe { strFromWords(w0, strWord1(s), w2) };
+}
+
+/**
+ * Gives up `s`'s reference to its buffer, if it has one, freeing the buffer with the last one.
+ * The caller zeroes `s` after: its words name nothing it owns any more.
+ */
+@noInline
+export function strDrop(s: string): void {
+  const w2 = strWord2(s);
+  if ((w2 as i64) <= 0) {
+    return;
+  }
+  const w0 = strWord0(s);
+  if ((w2 & SLICE) != 0) {
+    dropSlice(w0, w2);
+    return;
+  }
+  // A plain heap string, `w2` its capacity: the most common drop, so the count comes first and
+  // a buffer without a header (ASCII text: the two halves of `w1` agree) is freed here, with no
+  // call but the allocator's.
+  if (!gaveLast(w0 as usize)) {
+    return;
+  }
+  const w1 = strWord1(s);
+  if ((w1 >> 32) != (w1 & 0xffffffff)) {
+    free(w0 as usize, w2 as usize, true);
+    return;
+  }
+  // SAFETY: the last reference to a buffer without a header, `COUNT + w2` bytes from the
+  // allocator `rawAlloc` uses (as `free` gives back).
+  unsafe {
+    rawFree((w0 as usize) - COUNT, COUNT + (w2 as usize));
+  }
+}
+
+/** `strDrop` of a slice (words `w0` and `w2`): out of line, as slices drop less often. */
+@noInline
+function dropSlice(w0: u64, w2: u64): void {
+  release(bufferOf(w0, w2), (w2 & FIELD) as usize, (w2 & SLICE_HEADER) != 0);
+}

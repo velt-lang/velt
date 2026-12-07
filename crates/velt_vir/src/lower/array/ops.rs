@@ -213,7 +213,11 @@ impl FnLower<'_, '_> {
             // A plain array's bytes are its elements: nothing to write back.
             (I::ArrayBytesWritten, []) => unit(),
             (I::ArrayDataAddress | I::ArrayReadAddress, []) => {
-                if self.cx.needs_drop(elem) {
+                // Only read, the elements may be strings: values read in place
+                // (std/lang/string/join.velt), never taken or released.
+                let strings = i == I::ArrayReadAddress
+                    && matches!(self.cx.kind(elem), velt_sema::hir::TyKind::Str);
+                if !strings && self.cx.needs_drop(elem) {
                     ice("arrayDataAddress of an array whose elements own something");
                 }
                 self.rvalue_temp(Ty::U64, Rvalue::Cast(Self::arr_field(&arr, 0), Ty::U64))

@@ -352,7 +352,7 @@ impl FnLower<'_, '_> {
         let sp = self.addr(Place::local(s));
         let same = self.str_eq(k, sp.clone());
         let eq = self.rvalue_temp(Ty::U8, Rvalue::Cast(same, Ty::U8));
-        self.call_rt(Rt::StrDrop, vec![sp], None);
+        self.str_drop_at(sp);
         let st = self.rvalue_temp(
             Ty::U8,
             Rvalue::Binary(BinOp::Mul, eq, cint(yes - no, Ty::U8)),
