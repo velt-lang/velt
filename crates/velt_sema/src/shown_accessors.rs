@@ -1,0 +1,50 @@
+//! The accessor properties `console.log("%o", x)` shows for a class instance
+//! (`hir::AdtDef::accessors`): Node's `showHidden` lists the accessors of a non-builtin prototype
+//! chain after the object's own properties, `[f]: [Getter/Setter]`. The class's own come first,
+//! then each base class's, each class's in declaration order, a name once. A std class is a
+//! builtin there, as Node leaves out the accessors of its own prototypes (`length` of a
+//! `Uint8Array`); static, `#` and abstract accessors are no prototype properties.
+
+use crate::ctx::Ctx;
+use crate::hir::{AccessorDef, AdtKind, DefId, TyKind};
+
+/// The accessors a `%o` of a class `d` value lists.
+pub(crate) fn shown_accessors(cx: &Ctx, d: DefId) -> Vec<AccessorDef> {
+    let mut out: Vec<AccessorDef> = vec![];
+    let mut at = Some(d);
+    while let Some(c) = at {
+        let Some(a) = cx.adt(c) else {
+            break;
+        };
+        if a.kind != AdtKind::Class || cx.scopes[a.module].is_std {
+            break;
+        }
+        let before = out.len();
+        let members = a.decl.iter().flat_map(|decl| decl.methods.iter());
+        for m in members.filter(|m| !m.is_static && !m.is_abstract) {
+            if !(m.is_getter || m.is_setter) {
+                continue;
+            }
+            let name = &m.decl.sig.name.name;
+            if name.starts_with('#') || out[..before].iter().any(|x| x.name == *name) {
+                continue;
+            }
+            match out[before..].iter_mut().find(|x| x.name == *name) {
+                Some(x) => {
+                    x.get |= m.is_getter;
+                    x.set |= m.is_setter;
+                }
+                None => out.push(AccessorDef {
+                    name: name.clone(),
+                    get: m.is_getter,
+                    set: m.is_setter,
+                }),
+            }
+        }
+        at = a.base.and_then(|b| match cx.ty.kind(b) {
+            TyKind::Adt(bd, _) => Some(*bd),
+            _ => None,
+        });
+    }
+    out
+}
