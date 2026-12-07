@@ -753,3 +753,8 @@ fn join(set: &BTreeSet<String>) -> String {
 #[cfg(test)]
 #[path = "plan_tests.rs"]
 mod tests;
+
+/// The plans of the changes whose breakage reached a merge train (2026-12-07).
+#[cfg(test)]
+#[path = "plan_cases_tests.rs"]
+mod cases_tests;
