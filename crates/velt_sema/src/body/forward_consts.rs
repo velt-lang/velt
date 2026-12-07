@@ -59,7 +59,7 @@ enum Kind {
 /// throws a `ReferenceError` there, TypeScript reports TS2448; #2333).
 pub(super) fn find(stmts: &[ast::Stmt], early: &mut Vec<(String, Span)>) -> Vec<Forward> {
     let mut later: FxHashMap<&str, (usize, Kind, Span)> = FxHashMap::default();
-    for (i, s) in stmts.iter().enumerate().skip(1) {
+    for (i, s) in stmts.iter().enumerate() {
         let S::Var(v) = &s.kind else { continue };
         if v.pattern.id == ast::NodeId(u32::MAX) {
             continue; // a nested function's closure constant (`nested_closures` hoists it)
@@ -88,7 +88,7 @@ pub(super) fn find(stmts: &[ast::Stmt], early: &mut Vec<(String, Span)>) -> Vec<
         hits: FxHashMap::default(),
         early: vec![],
     };
-    for (j, s) in stmts[..last].iter().enumerate() {
+    for (j, s) in stmts[..=last].iter().enumerate() {
         w.cur = j;
         w.root(s);
     }
@@ -278,7 +278,9 @@ impl<'a> Walker<'a> {
         let Some((key, (decl, _, _))) = self.later.get_key_value(name) else {
             return;
         };
-        if *decl <= self.cur {
+        // A read in the declaration's own initializer runs before it too (`let n = n(x)`); a
+        // closure there runs later.
+        if *decl < self.cur || (*decl == self.cur && self.closure > 0) {
             return;
         }
         match self.closure {
