@@ -1,0 +1,11 @@
+num number false number false undefined true
+str string false string false undefined true
+mixed number false string false undefined true
+arr object false undefined true undefined true
+obj object false undefined true undefined true
+any undefined false object false undefined true
+entries object false undefined true undefined true
+gen string false undefined false undefined true
+shape 4 false true
+array 6 false
+write changed false
