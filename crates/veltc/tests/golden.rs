@@ -314,7 +314,7 @@ fn is_pending(file: &Path, root: &Path) -> bool {
 
 /// Whether the debug run of the golden at `rel` goes through `velt build`, which describes variables
 /// for debuggers as it does for its users, instead of `velt run`, which doesn't. Half of them, by a
-/// hash of the path: the same compile then also checks that path through to the running program,
+/// hash of the path (the same on every OS): the same compile then also checks that path through to the running program,
 /// where `every_golden_compiles_with_variables` samples the programs and stops at VIR.
 fn with_variables(rel: &str) -> bool {
     (path_hash(rel) >> 8).is_multiple_of(2)

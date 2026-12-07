@@ -3,11 +3,13 @@
 
 use std::process::Command;
 
-/// FNV-1a of a golden's path.
+/// FNV-1a of a golden's path, with `/` (so the same on every OS).
 pub(crate) fn path_hash(rel: &str) -> u64 {
-    rel.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
-        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-    })
+    rel.bytes()
+        .map(|b| if b == b'\\' { b'/' } else { b })
+        .fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+        })
 }
 
 /// The backend flags of a golden's build in `mode`. A release build is velt_opt's optimized VIR
@@ -36,7 +38,7 @@ fn through_llvm(rel: &str, every: Option<&str>) -> bool {
         Some(n) => n.parse::<u64>().unwrap_or(LLVM_EVERY),
         None => LLVM_EVERY,
     };
-    path_hash(&rel.replace('\\', "/")).is_multiple_of(every)
+    path_hash(rel).is_multiple_of(every)
 }
 
 /// [`release_backend`]'s default: one golden in this many builds `--release` through LLVM.
@@ -52,7 +54,7 @@ const LLVM_EVERY: u64 = 4;
 /// compile them in every time) is kept.
 pub(crate) fn hook_objects(cmd: &mut Command, rel: &str) {
     if std::env::var_os("VELT_PREBUILT_HOOKS").is_none() {
-        let compiled_in = (path_hash(&rel.replace('\\', "/")) >> 16).is_multiple_of(HOOKS_IN_EVERY);
+        let compiled_in = (path_hash(rel) >> 16).is_multiple_of(HOOKS_IN_EVERY);
         cmd.env(
             "VELT_PREBUILT_HOOKS",
             if compiled_in { "0" } else { "fill" },
