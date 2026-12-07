@@ -4,7 +4,8 @@
 // first `await` (of a settled value, with nothing else queued) at its call, so the bodies' steps
 // interleave in the elements' order, with and without `afterFirstRun`, with two and three of
 // them, beside a call of the program's own, in `Promise.allSettled` and `Promise.race`, and
-// nested in another `catchPanic`. `Promise.all` of a literal polls its children itself, and a
+// nested in another `catchPanic`, of an array built before the `await`, and with a `catchPanic`
+// inside an element's body. `Promise.all` of a literal polls its children itself, and a
 // body `catchPanic` polls itself has no step of its own to take (#4535): none of this may change.
 import { catchPanic } from "velt/task";
 
@@ -81,4 +82,18 @@ async function main() {
       () => console.log("first run: outer"),
     ),
   );
+  console.log("-- an array built first");
+  const jobs = [
+    catchPanic(async () => await steps("i1", 2)),
+    catchPanic(async () => await steps("i2", 2)),
+  ];
+  console.log("built");
+  console.log((await Promise.all(jobs)).join(", "));
+  console.log("-- catchPanic in a sibling's body");
+  console.log((await Promise.all([inner("j1"), steps("j2", 1), inner("j3")])).join(", "));
+}
+
+/** A body that awaits a `catchPanic` with `afterFirstRun`: one inside a combinator's element. */
+async function inner(label: string): Promise<string> {
+  return await catchPanic(async () => await steps(label, 1), () => console.log(`first run: ${label}`));
 }

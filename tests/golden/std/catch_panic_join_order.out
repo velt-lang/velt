@@ -66,3 +66,22 @@ h1: after step 1
 h2: after step 1
 h1: after step 2
 h1 done, h2 done
+-- an array built first
+i1: start
+i2: start
+built
+i1: after step 1
+i2: after step 1
+i1: after step 2
+i2: after step 2
+i1 done, i2 done
+-- catchPanic in a sibling's body
+j1: start
+first run: j1
+j2: start
+j3: start
+first run: j3
+j1: after step 1
+j2: after step 1
+j3: after step 1
+j1 done, j2 done, j3 done

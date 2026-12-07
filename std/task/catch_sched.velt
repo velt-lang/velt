@@ -339,7 +339,9 @@ function inlinePoll(f: usize, cx: usize): u32 {
     const w = m.ld(cx + 8);
     // A cx at its waker plus `T_CX` or `N_CX` is the run's own (a task's root, a started
     // promise; sched_task.velt `T_CX`); any other is a join's copy for its children
-    // (`Promise.all` of a literal), whose siblings' first runs come after this one's.
+    // (`Promise.all` of a literal), whose siblings' first runs come after this one's. The same
+    // test as sched_yield.velt `schedYield`'s: a std construct that polls with a copied cx and
+    // is no join would lose the shortcut here; change the two together.
     const own = cx === w + t.T_CX || cx === w + node.N_CX;
     if (first || !own) {
       k = wk.taskOf(w);

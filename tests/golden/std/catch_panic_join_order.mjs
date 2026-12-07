@@ -88,6 +88,22 @@ async function main() {
       () => console.log("first run: outer"),
     ),
   );
+  console.log("-- an array built first");
+  const jobs = [
+    catchPanic(async () => await steps("i1", 2)),
+    catchPanic(async () => await steps("i2", 2)),
+  ];
+  console.log("built");
+  console.log((await Promise.all(jobs)).join(", "));
+  console.log("-- catchPanic in a sibling's body");
+  console.log((await Promise.all([inner("j1"), steps("j2", 1), inner("j3")])).join(", "));
+}
+
+async function inner(label) {
+  return await catchPanic(
+    async () => await steps(label, 1),
+    () => console.log(`first run: ${label}`),
+  );
 }
 
 main();
