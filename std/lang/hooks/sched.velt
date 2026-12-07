@@ -24,7 +24,15 @@
 // starts on one too.
 
 import { Ptr } from "velt/ffi";
-import { fnAddress, futDrop, inline, noInline, noteStdUse, stdUsed } from "velt/lang/intrinsics";
+import {
+  fnAddress,
+  futDrop,
+  inline,
+  noInline,
+  noteStdUse,
+  statePoll,
+  stdUsed,
+} from "velt/lang/intrinsics";
 import * as end from "./sched_end";
 import * as ex from "./sched_exit";
 import * as io from "./sched_io";
@@ -298,6 +306,21 @@ export function schedAwaitTick(cx: usize): u64 {
   const w = m.ld(cx + 8);
   const k = wk.taskOf(w);
   if (k === 0 || micro.takeCredit(k) || m.ld32(k + t.T_WORD) === 0) {
+    return 0;
+  }
+  const e = t.exec();
+  const n = m.ld(e + t.E_FIRST_RUN);
+  if (n > 1 && m.ld32(k + t.T_WORD) === 1 && m.ld(n + nc.N_FIRST_CX) === cx) {
+    // The first step of a first run that `catchPanic` polls itself (std/task/catch_sched.velt
+    // `inlinePoll`), whose raise alone holds the word: nothing else is queued, so the step's job
+    // would be the next one. The run's end is here: `afterFirstRun` now, the raise taken down,
+    // and the run goes on (what `afterFirstRun` queues comes after it, as in Node).
+    m.st(e + t.E_FIRST_RUN, 1);
+    m.st32(k + t.T_WORD, 0);
+    // SAFETY: catch_sched.velt `callFirst`, which takes the node's closure and calls it.
+    unsafe {
+      statePoll(m.ld(e + t.E_FIRST_CALL), n, 0);
+    }
     return 0;
   }
   return micro.enqueue(k, m.wakerClone(w), false);

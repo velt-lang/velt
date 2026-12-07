@@ -34,6 +34,34 @@ sync body: between
 first run: sync
 sync: after step 1
 sync done
+queues: start
+first run: queues
+queues: after step 1
+queued: then
+queued: microtask
+queues: after step 2
+queues: after step 3
+queues done
+body queues: start
+first run: body queues
+body queued: microtask
+body queues: after step 1
+body queues: after step 2
+body queues done
+callee: start
+first run: callee
+callee: after step 1
+callee queued: microtask
+caller: after the callee
+callee done, caller done
+ra: start
+rb: start
+first run: race
+ra: after step 1
+rb: after step 1
+race queued: microtask
+ra: after step 2
+rb done
 first run: early
 caught: Error: before any wait
 first run: late

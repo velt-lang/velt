@@ -39,7 +39,6 @@ export function free(h: u64): void {}
 /** `inline`'s results (never given here). */
 export const INLINE_DONE: u8 = 0;
 export const INLINE_PANICKED: u8 = 1;
-export const INLINE_WAITS: u8 = 2;
 
 /** Never called: `take` gives no `NONE` here, so `catchPanic` never asks to poll a body itself. */
 export function inlineNode<T, E>(p: Promise<T, E>): Promise<T, E> {
@@ -52,6 +51,11 @@ export function inlineHandle(): u64 {
 }
 
 /** Never called (`inlineNode`). */
-export function inline(h: u64, first: bool): Promise<u8> {
+export function inline(h: u64): Promise<u8> {
+  panic("ICE: catchPanic asked to poll its body itself on WebAssembly");
+}
+
+/** Never called (`inlineNode`). */
+export function inlineFirst(h: u64, after: () => void): Promise<u8> {
   panic("ICE: catchPanic asked to poll its body itself on WebAssembly");
 }

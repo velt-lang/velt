@@ -68,6 +68,48 @@ async function main() {
     return p;
   }, () => console.log("first run: sync"));
   console.log(sync);
+  console.log(
+    await catchPanic(
+      async () => await steps("queues", 3),
+      () => {
+        console.log("first run: queues");
+        Promise.resolve(0).then(() => console.log("queued: then"));
+        queueMicrotask(() => console.log("queued: microtask"));
+      },
+    ),
+  );
+  console.log(
+    await catchPanic(
+      async () => {
+        queueMicrotask(() => console.log("body queued: microtask"));
+        return await steps("body queues", 2);
+      },
+      () => console.log("first run: body queues"),
+    ),
+  );
+  console.log(
+    await catchPanic(
+      async () => {
+        const v = await steps("callee", 1);
+        console.log("caller: after the callee");
+        await null;
+        return `${v}, caller done`;
+      },
+      () => {
+        console.log("first run: callee");
+        queueMicrotask(() => console.log("callee queued: microtask"));
+      },
+    ),
+  );
+  console.log(
+    await catchPanic(
+      async () => await Promise.race([steps("ra", 2), steps("rb", 1)]),
+      () => {
+        console.log("first run: race");
+        queueMicrotask(() => console.log("race queued: microtask"));
+      },
+    ),
+  );
   try {
     await catchPanic(async () => await throwsEarly(), () => console.log("first run: early"));
   } catch (e) {

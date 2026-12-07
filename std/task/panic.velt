@@ -5,8 +5,8 @@ import {
   bodyCatching,
   free,
   inline,
+  inlineFirst,
   INLINE_PANICKED,
-  INLINE_WAITS,
   inlineHandle,
   inlineNode,
   message,
@@ -47,7 +47,8 @@ async function awaited<T, E>(p: Promise<T, E>): Promise<T> throws E {
  * (where `body()` returns in JavaScript), also when that run panicked, before `catchPanic`
  * waits for the rest: a server starts watching for a client that goes away there, for a handler
  * that waits (`http-server`). A body that panics before it makes its promise (a non-async body,
- * below) isn't caught, and `afterFirstRun` isn't called.
+ * below) isn't caught, and `afterFirstRun` isn't called. A panic in `afterFirstRun` itself may be
+ * caught as one of the body's.
  *
  * What the panicked code was doing is abandoned, not undone: its memory is leaked (nothing it
  * held is dropped), a `Mutex` it held stays locked, as does an `RwLock` it was writing (one it
@@ -80,12 +81,12 @@ export async function catchPanic<T, E>(
     if (own != 0) {
       // An async body's promise, not started: polled here through the catch, as `await body()`
       // polls it, so its first run comes right after the call, with nothing run between.
-      let r = await inline(own, afterFirstRun != undefined);
+      // `afterFirstRun` is called where that run ends (catch_sched.velt `inlinePoll`).
+      let r: u8;
       if (afterFirstRun != undefined) {
-        afterFirstRun();
-        if (r == INLINE_WAITS) {
-          r = await inline(own, false);
-        }
+        r = await inlineFirst(own, afterFirstRun);
+      } else {
+        r = await inline(own);
       }
       if (r == INLINE_PANICKED) {
         throw new PanicError(message(own));

@@ -18,7 +18,14 @@
 // `velt dev` JIT; WebAssembly never runs this executor), `caughtPoll`
 // is a plain poll and a panic ends the process as an uncaught one does.
 
-import { fnAddress, promiseAt, slotStore, slotTake, statePoll } from "velt/lang/intrinsics";
+import {
+  fnAddress,
+  promiseAt,
+  slotSize,
+  slotStore,
+  slotTake,
+  statePoll,
+} from "velt/lang/intrinsics";
 import { freePanic, panicText, raiseAgain } from "velt/lang/hooks/unwind";
 import * as m from "velt/lang/hooks/sched_mem";
 import * as node from "velt/lang/hooks/sched_node";
@@ -210,21 +217,18 @@ function again(x: usize, free: usize): u32 {
 
 /**
  * The words of an unstarted node that `catchPanic` polls itself (`inline`): a heap future's
- * header (its poll and drop) and its result, then whether a poll reports the body's first run
- * (`R_*`), in words a node never started doesn't use (sched_node.velt `N_NEXT`, `N_CX`,
- * `N_TAKEN_NEXT`).
+ * header (its poll and drop) and its result, then whether its first run is still to come with an
+ * `afterFirstRun` (`R_FIRST`; its `cx` while that run runs, sched_node_catch.velt `N_FIRST_CX`),
+ * and the closure (`N_FIRST_DO`), in words a node never started doesn't use (sched_node.velt
+ * `N_NEXT`, `N_CX`, `N_TAKEN_NEXT`, and the two after its drop glue).
  */
 const N_INLINE: usize = 56;
-const N_REPORT: usize = 80;
+const N_REPORT: usize = nc.N_FIRST_CX;
+const R_FIRST: usize = 1;
 
-/** `inline`'s results: the body finished; it panicked; its first run ended waiting (reported). */
+/** `inline`'s results: the body finished; it panicked. */
 export const INLINE_DONE: u8 = 0;
 export const INLINE_PANICKED: u8 = 1;
-export const INLINE_WAITS: u8 = 2;
-
-/** `N_REPORT`: report the first run; it was reported waiting, so the next poll doesn't poll. */
-const R_FIRST: usize = 1;
-const R_REPORTED: usize = 2;
 
 /**
  * `p` back, with the handle of the node `catchPanic` polls itself in place of starting it
@@ -261,61 +265,98 @@ export function inlineHandle(): u64 {
 
 /**
  * Polls the node of handle `h` (from `inlineNode`) until it finished (`INLINE_DONE`, or
- * `INLINE_PANICKED`), or with `first` until its first run ended waiting (`INLINE_WAITS`: the next
- * `inline` goes on, its first poll not polling the state, which waits already). Its state is
- * polled with the awaiter's own `cx` through the catch, as an `await` of the body's call polls
- * the state it embeds: the node is never started, so no task bookkeeping, and its `await`s take
- * their microtask step only as the awaiter's would. `p`'s handle keeps the node alive.
+ * `INLINE_PANICKED`). Its state is polled with the awaiter's own `cx` through the catch, as an
+ * `await` of the body's call polls the state it embeds: the node is never started, so no task
+ * bookkeeping, and its `await`s take their microtask step only as the awaiter's would. `p`'s
+ * handle keeps the node alive.
  */
-export function inline(h: u64, first: bool): Promise<u8> {
-  const n = node.nodeOf(h as usize);
-  if (first) {
-    m.st(n + N_REPORT, R_FIRST);
-  }
+export function inline(h: u64): Promise<u8> {
   // SAFETY: a heap future's header (poll, drop) with its result in the word after, inside the
   // node, which outlives the promise: `catchPanic` drops `p` only after it.
+  return unsafe { promiseAt<u8>(node.nodeOf(h as usize) + N_INLINE) };
+}
+
+/**
+ * `inline`, calling `after` where the body's first run ends (`inlinePoll`): at its first wait,
+ * at its end, at a panic, or at its first `await`'s step (sched.velt `schedAwaitTick`).
+ */
+export function inlineFirst(h: u64, after: () => void): Promise<u8> {
+  const n = node.nodeOf(h as usize);
+  if (slotSize<() => void>() > 16) {
+    panic("ICE: a closure takes more than the two words an inline node keeps it in");
+  }
+  m.st(n + N_REPORT, R_FIRST);
+  // SAFETY: two words of the never-started node, free (`N_FIRST_DO`); taken once, by `callFirst`.
+  unsafe {
+    slotStore<() => void>(n + nc.N_FIRST_DO, after);
+  }
+  // SAFETY: as in `inline`.
   return unsafe { promiseAt<u8>(n + N_INLINE) };
+}
+
+/** Takes node `n`'s `afterFirstRun` (`inlineFirst`) and calls it (`t.E_FIRST_CALL`'s function). */
+function callFirst(n: usize, unused: usize): u32 {
+  // SAFETY: the closure `inlineFirst` put there, not taken yet (its first word not 0).
+  const after = unsafe { slotTake<() => void>(n + nc.N_FIRST_DO) };
+  m.st(n + nc.N_FIRST_DO, 0);
+  after();
+  return 0;
 }
 
 /**
  * `inline`'s poll: the node's state through the catch. Finished, the node is as a lazy node its
  * owner polled to its end (its result in its slot for `p`'s `await`); panicked, as a started one
  * that panicked (its exception for `message`, freed with the node).
+ *
+ * With an `afterFirstRun` (`R_FIRST`), the first run runs as a started promise's first run: the
+ * task's await word raised, so the body's first `await` takes its step (one of a settled value
+ * too) and the run ends there, where Node's ends. With nothing else queued (the raise alone holds
+ * the word), that step calls `afterFirstRun` and lets the run go on (sched.velt
+ * `schedAwaitTick`): the step's job would be the next one, and what `afterFirstRun` queues comes
+ * after it. Otherwise `afterFirstRun` is called here, once the run ended.
  */
 function inlinePoll(f: usize, cx: usize): u32 {
   const n = f - N_INLINE;
-  const report = m.ld(n + N_REPORT);
-  if (report === R_REPORTED) {
-    // Right after the report, in the same poll of the awaiter: the state's leaves hold `cx`.
-    m.st(n + N_REPORT, 0);
-    return 0;
-  }
+  const first = m.ld(n + N_REPORT) === R_FIRST;
   const e = t.exec();
-  // The first run reported, as a started promise's first run: the task's await word raised, so
-  // the body's first `await` takes its step (one of a settled value too) and the run ends there,
-  // where Node's ends.
-  const k = report === R_FIRST ? wk.taskOf(m.ld(cx + 8)) : 0;
-  if (k !== 0) {
-    m.st32(k + t.T_WORD, m.ld32(k + t.T_WORD) + 1);
+  let k: usize = 0;
+  let outer: usize = 0;
+  if (first) {
+    k = wk.taskOf(m.ld(cx + 8));
+    if (k !== 0) {
+      m.st32(k + t.T_WORD, m.ld32(k + t.T_WORD) + 1);
+      outer = m.ld(e + t.E_FIRST_RUN);
+      m.st(e + t.E_FIRST_RUN, n);
+      m.st(e + t.E_FIRST_CALL, fnAddress(callFirst));
+      m.st(n + N_REPORT, cx);
+    }
   }
   const r = nc.caughtPoll(e, m.ld(n + node.N_POLL), n + node.N_HEAD + 16, cx);
-  if (k !== 0) {
-    m.st32(k + t.T_WORD, m.ld32(k + t.T_WORD) - 1);
+  // The exception, read before `afterFirstRun` runs (a `catchPanic` there reuses the words).
+  const x = r === 2 ? nc.caughtPanic(e) : 0;
+  if (first) {
+    m.st(n + N_REPORT, 0);
+    let called = false;
+    if (k !== 0) {
+      // A step that called it took the raise down too.
+      called = m.ld(e + t.E_FIRST_RUN) === 1;
+      if (!called) {
+        m.st32(k + t.T_WORD, m.ld32(k + t.T_WORD) - 1);
+      }
+      m.st(e + t.E_FIRST_RUN, outer);
+    }
+    if (!called) {
+      callFirst(n, 0);
+    }
   }
   if (r === 0) {
-    if (report !== R_FIRST) {
-      return 0;
-    }
-    m.st(n + N_REPORT, R_REPORTED);
-    m.st(f + 16, INLINE_WAITS as usize);
-    return 1;
+    return 0;
   }
-  m.st(n + N_REPORT, 0);
   if (r === 1) {
     al.lazyDone(n, false);
     m.st(f + 16, INLINE_DONE as usize);
   } else {
-    nc.lazyPanicked(n, nc.caughtPanic(e));
+    nc.lazyPanicked(n, x);
     m.st(f + 16, INLINE_PANICKED as usize);
   }
   return 1;

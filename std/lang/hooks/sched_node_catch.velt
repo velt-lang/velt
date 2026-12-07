@@ -37,6 +37,15 @@ export const E_CATCH_AGAIN: usize = 872;
  * `catchPanic`, holds it: std/task/catch_sched.velt `settled`).
  */
 export const N_SETTLE: usize = 88;
+
+/**
+ * The words of a node `catchPanic` polls itself, never started (std/task/catch_sched.velt
+ * `inlinePoll`), that its step reads (sched.velt `schedAwaitTick`): the `cx` its first run is
+ * polled with, while that run runs; the closure `afterFirstRun` until it is called (two words,
+ * 0 once taken; the first word is the closure's function, never 0 while it is held).
+ */
+export const N_FIRST_CX: usize = 80;
+export const N_FIRST_DO: usize = 96;
 /**
  * A node's flag: it lends its words from `N_SETTLE` on (std/task/catch_sched.velt `take` sets it,
  * and nothing clears it), so its state's drop glue is gone. sched_node_lost.velt never gives it
