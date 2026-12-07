@@ -606,8 +606,8 @@ fn lower_checked(
     // What runs before std's start-up check of the CPU is compiled for the baseline CPU, and
     // the std cache never serves it compiled for `--cpu` (`velt_vir::start_up`).
     velt_vir::start_up::mark_baseline(&mut program);
-    // On WebAssembly too: only the executor's object keeps its own writer and panic end
-    // (`prebuilt_object::build`); every other object calls the program's.
+    // On WebAssembly too: only the executor's object on a JS host keeps its own writer and panic
+    // end (`prebuilt_object::build`); every other object calls the program's.
     if dest == VirFor::Link {
         std_cache::prebuilt_export_calls_out(sess, &mut program);
     }
