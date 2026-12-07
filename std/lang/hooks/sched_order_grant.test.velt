@@ -137,6 +137,27 @@ async function holdOrder(): Promise<void> {
   l.unlock(b, k);
 }
 
+/** `takeBackSlowly`'s waker (`countingWaker`). */
+const TAKEN_BACK = new Atomic<usize>(0);
+
+/**
+ * A grant whose granting thread took its waker back (`handOver`'s take-back first) and went off
+ * its core before the wake: the lock is free, the slot empty, the grant still in flight.
+ */
+async function takeBackSlowly(): Promise<void> {
+  const b = l.order();
+  const w = TAKEN_BACK.load();
+  expect(dl.unlock(b, l.lock(b), w)).toBe(0);
+  expect(m.cas(b + l.O_DELIVER, w, 0)).toBe(w);
+  HOLDING.store(1);
+  // timing: as `holdOrder`'s.
+  const end = performance.now() + 20;
+  while (performance.now() < end) {}
+  countingWake(w);
+  RELEASED.store(1);
+  m.dec(b + l.O_FLIGHT);
+}
+
 describe("a granted timer's turn", () => {
   it("is looked at by a round's end only once another thread let go of the order", async () => {
     // With several workers the order takes its lock (`LK_ON`).
@@ -154,6 +175,36 @@ describe("a granted timer's turn", () => {
     expect(RELEASED.load()).toBe(1);
     await holder;
   });
+
+  it(
+    "is looked at by a round's end only once a wake the granting thread took back is done",
+    async () => {
+      // Its wake goes to the worker's inbox, which the round's look took before (sched_tick.velt
+      // `ioTick`): the look takes it again then, and the turn runs before the next round.
+      if (workerCount() < 2) {
+        return;
+      }
+      l.orderOpen();
+      HOLDING.store(0);
+      RELEASED.store(0);
+      const [w, table] = countingWaker();
+      TAKEN_BACK.store(w);
+      try {
+        const granter = spawn(takeBackSlowly(), { worker: 1 });
+        while (HOLDING.load() === 0) {
+          m.yieldCore();
+        }
+        pk.timersTick(t.here(), true);
+        expect(RELEASED.load()).toBe(1);
+        await granter;
+        expect(wakes(w)).toBe(1);
+        expect(m.load(l.order() + l.O_FLIGHT)).toBe(0);
+      } finally {
+        m.release(w, 16);
+        m.release(table, 32);
+      }
+    },
+  );
 
   it("is woken by a look between its grant and the granter's wake, once", async () => {
     // Without the lock (one worker for good, `stepAlone`) grant and wake are one step; one worker

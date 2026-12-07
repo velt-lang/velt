@@ -26,19 +26,24 @@ export function wakeGranted(w: usize): void {
 
 /**
  * Gives order `b`'s lock (`kind`) back, with the waker `w` (owned; 0: no grant) of the turn just
- * granted out for delivery. The waker that was still out (0: none) is given back for `handOver`:
- * its turn was withdrawn before its wake, and another one granted since.
+ * granted out for delivery, and the grant counted in flight (`O_FLIGHT`) until `handOver` ends.
+ * The waker that was still out (0: none) is given back for `handOver`: its turn was withdrawn
+ * before its wake, and another one granted since.
  */
 @inline("always")
 export function unlock(b: usize, kind: u32, w: usize): usize {
-  const stale = w !== 0 ? m.swap(b + l.O_DELIVER, w) : 0;
+  let stale: usize = 0;
+  if (w !== 0) {
+    m.incOrdered(b + l.O_FLIGHT);
+    stale = m.swap(b + l.O_DELIVER, w);
+  }
   l.unlock(b, kind);
   return stale;
 }
 
 /**
  * After `unlock`: wakes `stale` (if not 0), and the waker `w` (if not 0) unless a look took it
- * out first.
+ * out first; the grant is no longer in flight then (its wake, if this thread's, is queued).
  */
 @inline("always")
 export function handOver(b: usize, w: usize, stale: usize): void {
@@ -54,6 +59,7 @@ export function handOver(b: usize, w: usize, stale: usize): void {
   if (m.cas(b + l.O_DELIVER, w, 0) === w) {
     wakeGranted(w);
   }
+  m.dec(b + l.O_FLIGHT);
 }
 
 /** A worker's look at order `b`: a turn granted on another thread, not woken yet, wakes now. */
@@ -78,21 +84,33 @@ function deliver(b: usize): void {
  * thread holds the order's lock, giving its core away after a while, rather than leave the move
  * to the holder as other looks do (`tryLock`). A holder the OS took off its core in the middle of
  * a grant would keep the turn from this look until it ran again, and the worker's next round of
- * yields would run before the timer's callback (#4582). Once the lock is free the look goes on:
- * a turn the holder granted and hasn't woken is out for delivery, and the look wakes it (`look`).
+ * yields would run before the timer's callback (#4582). With the lock free, a turn the holder
+ * granted and hasn't woken is woken here (`deliver`); one the holder took back is waited for
+ * until its wake is queued (`O_FLIGHT`), as the worker's inbox, which a wake from that thread
+ * goes to, was taken before this look: true when it waited, and the caller takes the inbox again.
  */
-export function waitUnlocked(): void {
+export function waitUnlocked(): bool {
   const b = l.order();
   if (b === 0 || (lk.mode() & lk.LK_ON) === 0) {
-    return;
+    return false;
   }
   let spins: u32 = 0;
-  while (m.load32(b + l.O_LOCK) !== 0) {
+  while (true) {
+    if (m.load32(b + l.O_LOCK) === 0) {
+      if (m.load(b + l.O_DELIVER) !== 0) {
+        deliver(b);
+        break;
+      }
+      if (m.load(b + l.O_FLIGHT) === 0) {
+        break;
+      }
+    }
     spins++;
     if (spins > 64) {
       m.yieldCore();
     }
   }
+  return spins !== 0;
 }
 
 /** A test's function (sched_order_grant.test.velt) run between a grant and its wake (0: none). */
