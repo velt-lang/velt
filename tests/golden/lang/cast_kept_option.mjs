@@ -35,6 +35,27 @@ function lastName(pets, name) {
   return p.name;
 }
 
+// A strict comparison with the nothing the option does not hold tests nothing: the cast reads
+// the present value.
+function strictOther(pets, name) {
+  const p = pets.find((x) => x.name === name);
+  if (p === null) return "none";
+  const tags = ["t"];
+  const t = tags[0];
+  if (t === undefined) return "no tag";
+  return p.name + " " + t + " " + ((tags[0]) === undefined).toString();
+}
+
+// A `let` written after its test may hold a nothing again: the cast reads the present value.
+function rewritten(m) {
+  let p = m.get("a");
+  if (p === undefined) return -1;
+  p = m.get("b");
+  p += 1;
+  p++;
+  return p;
+}
+
 function main() {
   const m = new Map ();
   m.set("a", 1);
@@ -79,6 +100,11 @@ function main() {
     console.log("caught", (e).message);
   }
   console.log(lastName(pets, "tom"));
+  console.log(strictOther(pets, "rex"));
+  const ab = new Map ();
+  ab.set("a", 1);
+  ab.set("b", 5);
+  console.log(rewritten(ab));
   // Not tested: the present value, as `x!` reads it.
   const s = names.get("k");
   console.log(s.toUpperCase(), (m.get("a")) + 1);

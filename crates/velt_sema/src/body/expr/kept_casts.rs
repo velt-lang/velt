@@ -12,20 +12,28 @@
 //! There the cast asserts the payload and the value stays an option, `undefined` included, as
 //! TypeScript's run-time value does; the test narrows it as it narrows any option. A variable
 //! read where no test narrows it (`if (!d) log(); d.a`) keeps #1710's check: TypeScript types it
-//! `T`, and the program stops at the cast where Node's would fail at the read.
+//! `T`, and the program stops at the cast where Node's would fail at the read. So does a strict
+//! comparison with the nothing the option does not hold (`=== null` of a `T | undefined`, which
+//! never holds and narrows nothing), and a `let` written after its declaration (a write may put
+//! back a nothing no test removes again).
 
 use velt_common::Span;
 use velt_syntax::ast;
 use velt_syntax::visit::{walk_stmt, Visit};
 
 use crate::body::FnCx;
-use crate::hir;
+use crate::hir::{self, Nothing};
+
+/// A cast that keeps its option, with the nothings it is compared with strictly (`===`, `!==`):
+/// the option is kept only when it holds just that nothing.
+pub(crate) type KeptCast = (Span, Vec<Nothing>);
 
 impl FnCx<'_, '_> {
     /// Records the casts that `e` tests for a nothing (`kept_option_casts`).
     pub(super) fn keep_tested_casts(&mut self, e: &ast::Expr) {
         if let Some(c) = tested_operand(e).and_then(as_cast) {
-            self.kept_option_casts.push(c.span);
+            let strict = strict_nothing(e).into_iter().collect();
+            self.kept_option_casts.push((c.span, strict));
         }
     }
 
@@ -39,7 +47,11 @@ impl FnCx<'_, '_> {
     ) -> Option<hir::Expr> {
         let payload = self.cx.ty.opt_payload(h.ty)?;
         let n = self.cx.ty.nothing_of(h.ty)?;
-        if !self.kept_option_casts.contains(&span) || self.cx.ty.nothing_of(target).is_some() {
+        let kept = self.kept_option_casts.iter().filter(|(at, _)| *at == span);
+        let mut kept = kept
+            .map(|(_, strict)| strict.iter().all(|&s| s == n))
+            .peekable();
+        if kept.peek().is_none() || !kept.all(|ok| ok) || self.cx.ty.nothing_of(target).is_some() {
             return None;
         }
         if payload == target {
@@ -115,6 +127,24 @@ fn as_cast(e: &ast::Expr) -> Option<&ast::Expr> {
     matches!(e.kind, ast::ExprKind::Cast { .. }).then_some(e)
 }
 
+/// The nothing `e` compares with strictly (`x === null`, `undefined !== x`), if it does.
+fn strict_nothing(e: &ast::Expr) -> Option<Nothing> {
+    use ast::{BinaryOp as B, ExprKind as A};
+    let A::Binary {
+        op: B::StrictEq | B::StrictNotEq,
+        lhs,
+        rhs,
+    } = &e.kind
+    else {
+        return None;
+    };
+    [lhs, rhs].iter().find_map(|x| match unparen(x).kind {
+        A::Lit(ast::Lit::Null) => Some(Nothing::Null),
+        A::Lit(ast::Lit::Undefined) => Some(Nothing::Undefined),
+        _ => None,
+    })
+}
+
 fn is_nothing(e: &ast::Expr) -> bool {
     matches!(
         unparen(e).kind,
@@ -128,7 +158,7 @@ fn is_name(e: &ast::Expr, name: &str) -> bool {
 
 /// The span of the cast that `v` initializes its name with, when every use of the name in
 /// `rest` is guarded (the second case of the module comment; [`Guards`]).
-pub(crate) fn tested_init_cast(v: &ast::VarDecl, rest: &[ast::Stmt]) -> Option<Span> {
+pub(crate) fn tested_init_cast(v: &ast::VarDecl, rest: &[ast::Stmt]) -> Option<KeptCast> {
     let ast::PatternKind::Ident(name) = &v.pattern.kind else {
         return None;
     };
@@ -142,6 +172,7 @@ pub(crate) fn tested_init_cast(v: &ast::VarDecl, rest: &[ast::Stmt]) -> Option<S
         guarded: vec![],
         given_up: false,
         is_let: matches!(v.kind, ast::VarKind::Let),
+        strict: vec![],
     };
     for (i, s) in rest.iter().enumerate() {
         walk_stmt(s, &mut g);
@@ -154,7 +185,7 @@ pub(crate) fn tested_init_cast(v: &ast::VarDecl, rest: &[ast::Stmt]) -> Option<S
         }
     }
     let all = !g.uses.is_empty() && g.uses.iter().all(|u| g.guarded.contains(u));
-    (all && !g.given_up).then_some(cast.span)
+    (all && !g.given_up).then_some((cast.span, g.strict))
 }
 
 /// The uses of `name` (each `Ident`'s span) and those of them that are guarded: a test for a
@@ -169,6 +200,8 @@ struct Guards<'n> {
     guarded: Vec<Span>,
     given_up: bool,
     is_let: bool,
+    /// The nothings the name is compared with strictly (`KeptCast`).
+    strict: Vec<Nothing>,
 }
 
 impl Guards<'_> {
@@ -290,6 +323,15 @@ impl<'a> Visit<'a> for Guards<'_> {
         }
         if let Some(t) = tested_operand(e) {
             self.test_use(t);
+            if is_name(t, self.name) {
+                self.strict.extend(strict_nothing(e));
+            }
+        }
+        // A write of a `let` may store a nothing again (module docs).
+        if let A::Assign { target, .. } | A::Update { target, .. } = &e.kind {
+            if self.is_let && !self.uses_in_expr(target).is_empty() {
+                self.given_up = true;
+            }
         }
         match &e.kind {
             A::Binary {

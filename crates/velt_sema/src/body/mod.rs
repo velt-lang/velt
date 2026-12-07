@@ -454,7 +454,7 @@ pub(crate) struct FnCx<'a, 'm> {
     /// its values convert to the fields' types as assertions do (`asserted_field`).
     pub asserted_lit: Option<Span>,
     /// The casts of an option tested for a nothing, which keep the option (`kept_casts`).
-    pub kept_option_casts: Vec<Span>,
+    pub kept_option_casts: Vec<expr::KeptCast>,
     /// The type assertion about to be checked is to a written `Promise<T>` without an error
     /// type, which a dynamic operand makes reject with `unknown` (`any_promise_cast`).
     pub open_promise_cast: bool,

@@ -308,7 +308,7 @@ pub(crate) use atomic::static_atomic_init;
 pub(crate) use call_apply::{is_member_read, read_root};
 pub(crate) use callables::{callable_writes, PendingWrites};
 pub(crate) use cast_member::{is_cast_member, CastTest};
-pub(crate) use kept_casts::tested_init_cast;
+pub(crate) use kept_casts::{tested_init_cast, KeptCast};
 pub(crate) use optional_chain::in_optional_chain;
 
 impl FnCx<'_, '_> {
