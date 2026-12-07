@@ -68,6 +68,21 @@ fn expand(item: ast::Item) -> Vec<ast::Item> {
         // A pattern needs a value; the parser or the collector reports it.
         return vec![item];
     };
+    // `let [f, g] = [() => … g …, () => …]`: the module's own declarations, one per name, so
+    // the closures read the module's names, which a later write reaches (#4418). A `const`'s
+    // names never change: the hidden constant's closures, which see each other, are the same.
+    let split = match v.kind {
+        ast::VarKind::Let => crate::body::closure_arrays::split_decl(v),
+        _ => None,
+    };
+    if let Some(decls) = split {
+        let item_of = |d| ast::Item {
+            kind: ast::ItemKind::Var(d),
+            exported: item.exported,
+            span: item.span,
+        };
+        return decls.into_iter().map(item_of).collect();
+    }
     let span = v.span;
     let at = v.pattern.span;
     let hidden = ast::Ident {

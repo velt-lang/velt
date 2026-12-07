@@ -16,7 +16,7 @@
 
 use velt_common::Span;
 
-use crate::body::places::is_place;
+use crate::body::places::{is_path, is_place, set_place_mode};
 use crate::body::{FnCx, LocalKind};
 use crate::hir::{self, ExprKind as H, Intrinsic, PatKind as P, TyId, TyKind, UseMode};
 use crate::types::collect_params;
@@ -633,6 +633,45 @@ impl FnCx<'_, '_> {
         if from.len() != to.len() || from == to {
             return Err(h);
         }
+        // An existing tuple is one value, as in Node: the result is its view
+        // (tuple_view_cast.rs), not a copy, once its elements are checked as the assertion
+        // checks them. Any other expression than a variable or a field path (an element, a
+        // call's result) is evaluated once into a temporary first. Only a tuple literal is
+        // built anew. Where the view can be made: a trial on a copy of the expression (the
+        // types alone decide it, so the temporary's view below is made too).
+        let viewable = !is_path(&h)
+            && !matches!(h.kind, H::Tuple(_))
+            && self.views_by_assertion(h.ty, target)
+            && self.tuple_assertion_view(h.clone(), target).is_ok();
+        if viewable {
+            let ty = h.ty;
+            let tmp = self.new_local("<asserted>", ty, false, span, LocalKind::Temp);
+            let init = hir::Stmt {
+                span,
+                kind: hir::StmtKind::Let {
+                    local: tmp,
+                    init: Some(h),
+                },
+            };
+            let mode = match self.cx.is_copy(ty) {
+                true => UseMode::Copy,
+                false => UseMode::Move,
+            };
+            let held = self.mk(H::Local(tmp, mode), ty, span);
+            let Ok(v) = self.tuple_assertion(held, target, span) else {
+                panic!("ICE: a tuple asserted as its view, then not viewable from a temporary");
+            };
+            let b = super::accessor_rmw::block(vec![init], Some(v), span);
+            return Ok(self.mk(H::Block(b), target, span));
+        }
+        let view = match is_path(&h) {
+            true => self.tuple_assertion_view(h.clone(), target).ok(),
+            false => None,
+        };
+        let mut h = h;
+        if view.is_some() {
+            set_place_mode(&mut h, UseMode::Borrow);
+        }
         let consume = !is_place(&h) || outer_mode(&h) == Some(UseMode::Move);
         let (mut pats, mut elems) = (vec![], vec![]);
         for (&f, &t) in from.iter().zip(&to) {
@@ -649,11 +688,26 @@ impl FnCx<'_, '_> {
             });
             let value = self.mk(H::Local(b, mode), f, span);
             let Ok(e) = self.element_assertion(value, t, span) else {
-                return Err(h);
+                // An element no assertion here checks (`object` as a class): the view's
+                // conversion of it checks it.
+                return view.ok_or(h);
             };
             elems.push(e);
         }
-        let body = self.mk(H::Tuple(elems), target, span);
+        let unit = self.cx.ty.unit;
+        let (body, ty) = match view {
+            Some(_) => {
+                let checks = (elems.into_iter())
+                    .map(|e| hir::Stmt {
+                        span: e.span,
+                        kind: hir::StmtKind::Expr(e),
+                    })
+                    .collect();
+                let b = super::accessor_rmw::block(checks, None, span);
+                (self.mk(H::Block(b), unit, span), unit)
+            }
+            None => (self.mk(H::Tuple(elems), target, span), target),
+        };
         let arm = hir::Arm {
             pat: hir::Pat {
                 kind: P::Tuple(pats),
@@ -667,7 +721,16 @@ impl FnCx<'_, '_> {
             scrutinee: Box::new(h),
             arms: vec![arm],
         };
-        Ok(self.mk(kind, target, span))
+        let checked = self.mk(kind, ty, span);
+        let Some(v) = view else {
+            return Ok(checked);
+        };
+        let check = hir::Stmt {
+            span,
+            kind: hir::StmtKind::Expr(checked),
+        };
+        let b = super::accessor_rmw::block(vec![check], Some(v), span);
+        Ok(self.mk(H::Block(b), target, span))
     }
 
     /// One element of a [`tuple_assertion`](Self::tuple_assertion) as `t`.

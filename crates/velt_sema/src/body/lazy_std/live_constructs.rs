@@ -602,7 +602,8 @@ pub(super) fn demanded_for(present: ConstructSet) -> ConstructSet {
         | Construct::DynamicNumber.bit()
         | Construct::DeepEq.bit()
         | Construct::StrOrder.bit()
-        | Construct::RwLock.bit();
+        | Construct::RwLock.bit()
+        | Construct::TupleView.bit();
     let (text, write) = (Construct::TextFloat.bit(), Construct::WriteFloat.bit());
     let own = alone | text | write;
     let integer = match present & !own {
@@ -766,6 +767,11 @@ pub(super) fn note_program_code(
 ) {
     cx.lazy.live.texts.extend(&w.texts[first_text..]);
     note_program_dyn(cx, &w.into_any[into_any..]);
+    super::super::tuple_conversions::note_tuple_conversions(
+        cx,
+        &w.conversions[conversions..],
+        &w.into_any[into_any..],
+    );
     if !cx.lazy.record_hooks {
         super::super::record_conversions::note_user_conversions(
             cx,

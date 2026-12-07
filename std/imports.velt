@@ -85,6 +85,11 @@ export const imports: Imports = {
     js: "./lang/hooks/os_js.velt",
     default: "./lang/hooks/os_posix.velt",
   },
+  /**
+   * The C allocator under generated code's allocations (std/lang/hooks/heap.velt): wasi-libc's
+   * `malloc` under WASI, mimalloc elsewhere (only native release builds call it there).
+   */
+  "#heap-c": { wasi: "./lang/hooks/heap_wasi.velt", default: "./lang/hooks/heap_mimalloc.velt" },
   /** Blocks as long-lived as a thread: the C library's, or the runtime's on a JS host. */
   "#mem-lasting": { js: "./lang/hooks/lasting_js.velt", default: "./lang/hooks/lasting_c.velt" },
   /** stdout and stderr's writer; `#stdout-os`: its OS calls, `#out-libc`: per C library. */
@@ -173,6 +178,14 @@ export const imports: Imports = {
     default: "./lang/hooks/sched_signal_none.velt",
   },
   /**
+   * The cores a process may use, of the online ones (std/lang/hooks/thread_posix.velt `cores`):
+   * its CPU affinity mask and its cgroup's CPU quota on Linux; elsewhere all of them.
+   */
+  "#cpu-limit": {
+    linux: "./lang/hooks/cpu_limit_linux.velt",
+    default: "./lang/hooks/cpu_limit_none.velt",
+  },
+  /**
    * The threads of the executor in Velt's workers (std/lang/hooks/sched.velt): `pthread_create`
    * on macOS and Linux, `CreateThread` on Windows; elsewhere none (one worker).
    */
@@ -180,6 +193,14 @@ export const imports: Imports = {
     win32: "./lang/hooks/thread_win32.velt",
     native: "./lang/hooks/thread_posix.velt",
     default: "./lang/hooks/thread_none.velt",
+  },
+  /**
+   * A panic's line on stderr (std/lang/hooks/panic.velt): one write where threads run, three on
+   * WebAssembly's one thread, which build no string.
+   */
+  "#panic-line": {
+    native: "./lang/hooks/panic_line.velt",
+    default: "./lang/hooks/panic_line_one.velt",
   },
   /**
    * A C function called when a thread ends (std/lang/hooks/rw_end.velt: a thread's `RwLock`

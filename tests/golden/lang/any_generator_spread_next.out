@@ -1,0 +1,11 @@
+[ 0, 1, 2 ]
+[]
+[ 0, 'a', 'b', 9 ]
+0 1
+[ 2, 3 ]
+true
+0
+1
+caught next true at 2
+caught spread true at 2
+true

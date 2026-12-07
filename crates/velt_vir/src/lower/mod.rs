@@ -34,6 +34,7 @@ mod any_eq;
 mod any_errors;
 mod any_exact;
 mod any_fn_props;
+mod any_generator;
 mod any_generic_fn;
 mod any_get_builtin;
 mod any_glue;
@@ -151,6 +152,7 @@ mod js_string;
 mod json;
 mod key_any;
 mod key_order;
+mod key_order_names;
 mod key_order_word;
 mod keys;
 mod kinds;
@@ -194,6 +196,7 @@ mod share;
 mod simd;
 mod spread_object;
 mod spread_update;
+mod spread_word;
 mod srcloc;
 mod stabilize;
 mod static_atomic;
@@ -215,6 +218,7 @@ mod track_caller;
 mod transfer;
 mod transfer_map;
 mod truthy;
+mod tuple_view;
 mod type_kinds;
 #[cfg(test)]
 pub(crate) use type_kinds::keeps_queries;
@@ -305,6 +309,9 @@ struct Cx<'h> {
     /// The classes declaring a `[Symbol.toPrimitive]` method, built on first use (`%s` of one,
     /// console_format.rs `own_to_primitive`).
     to_primitive_classes: std::cell::OnceCell<FxHashSet<DefId>>,
+    /// The generic unions a method called through `any` by name returns, built on first use
+    /// (any_generator.rs `generic_union_boxed`).
+    any_call_unions: std::cell::OnceCell<FxHashSet<DefId>>,
     /// Report every use of a captured variable's cell to the debug runtime (cells.rs,
     /// `LowerOptions::cell_checks`).
     cell_checks: bool,
@@ -536,6 +543,9 @@ struct FnLower<'c, 'h> {
     targs: Vec<TyId>,
     /// Building a glue function: its comparisons are counted where it is called (fresh_fns.rs).
     glue: bool,
+    /// Writing the operand of a `ConcatToString`: an object takes its class's `String(x)` entry
+    /// with the hint `"default"` (template.rs `push_formatted`, hooks.rs).
+    concat_hint: bool,
     /// Generating the many-threads check's strict walk (glue/many.rs).
     many_strict: bool,
     locals: Vec<LocalDecl>,

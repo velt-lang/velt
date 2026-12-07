@@ -213,7 +213,11 @@ impl FnLower<'_, '_> {
             // A plain array's bytes are its elements: nothing to write back.
             (I::ArrayBytesWritten, []) => unit(),
             (I::ArrayDataAddress | I::ArrayReadAddress, []) => {
-                if self.cx.needs_drop(elem) {
+                // Only read, the elements may be strings: values read in place
+                // (std/lang/string/join.velt), never taken or released.
+                let strings = i == I::ArrayReadAddress
+                    && matches!(self.cx.kind(elem), velt_sema::hir::TyKind::Str);
+                if !strings && self.cx.needs_drop(elem) {
                     ice("arrayDataAddress of an array whose elements own something");
                 }
                 self.rvalue_temp(Ty::U64, Rvalue::Cast(Self::arr_field(&arr, 0), Ty::U64))
@@ -520,7 +524,7 @@ impl FnLower<'_, '_> {
 
     /// Room for `n` more elements: when `len + n` exceeds the capacity, the buffer is
     /// allocated or reallocated to exactly `len + n` (one move of the elements, no doubling).
-    fn reserve(&mut self, arr: &Place, elem: TyId, n: Operand) {
+    pub(in crate::lower) fn reserve(&mut self, arr: &Place, elem: TyId, n: Operand) {
         let len = Self::arr_field(arr, 1);
         let need = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Add, len, n));
         let cap = self.rvalue_temp(Ty::U64, Rvalue::Use(Self::arr_field(arr, 2)));

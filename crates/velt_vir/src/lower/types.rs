@@ -394,7 +394,7 @@ impl<'h> Cx<'h> {
     }
 
     /// [`subst`](Self::subst) without canonicalizing.
-    fn subst_raw(&mut self, t: TyId, targs: &[TyId]) -> TyId {
+    pub(super) fn subst_raw(&mut self, t: TyId, targs: &[TyId]) -> TyId {
         if targs.is_empty() {
             return t;
         }

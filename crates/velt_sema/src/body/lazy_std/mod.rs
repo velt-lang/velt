@@ -38,6 +38,7 @@ mod number_text;
 mod record_conversions;
 mod sched_lists;
 mod share_off;
+mod tuple_conversions;
 
 use record_conversions::holds_string_record;
 use sched_lists::SCHED_CELL_HOOKS;

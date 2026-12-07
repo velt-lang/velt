@@ -679,7 +679,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `f` in a new scope where `facts` hold.
-    fn scoped<R>(&mut self, facts: &[Fact], f: impl FnOnce(&mut Self) -> R) -> R {
+    pub(super) fn scoped<R>(&mut self, facts: &[Fact], f: impl FnOnce(&mut Self) -> R) -> R {
         self.push_scope();
         facts.iter().for_each(|x| self.narrow(x));
         let r = f(self);

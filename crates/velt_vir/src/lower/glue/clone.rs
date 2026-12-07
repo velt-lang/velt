@@ -120,7 +120,16 @@ impl FnLower<'_, '_> {
         if let TyKind::Array(e) = self.cx.kind(ty) {
             return self.clone_array(s, d, e);
         }
+        // A tuple view's copy is a plain tuple of its elements, brought up to date first
+        // (tuple_view.rs).
+        let view = self.cx.tuple_view(ty);
+        if view {
+            self.tuple_view_inline(s.clone(), ty, &super::super::array_view::ViewSync::All);
+        }
         self.assign(d.clone(), Rvalue::Use(Operand::Copy(s.clone())));
+        if view {
+            self.assign(proj(d, Proj::Field(0)), Rvalue::Use(cint(0, Ty::Ptr)));
+        }
         let tys = self.cx.part_types(ty);
         for (i, t) in tys.into_iter().enumerate() {
             if !self.cx.is_unit(t) && self.cx.needs_drop(t) {

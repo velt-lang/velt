@@ -127,10 +127,10 @@ Two checks catch them before that:
   (default 600: no new run starts after it) change the defaults, as do `VELT_REPEAT_TIMES`,
   `VELT_REPEAT_JOBS`, `VELT_REPEAT_TIME_LIMIT` and `VELT_REPEAT_BURNERS` (the spinning
   threads); `--paths <files>` repeats given files. Pull requests run it 50 times per file in the
-  `test` job on Linux, from that job's build, and 20 times in a Windows job that starts only
-  when a test file changed or the change touches a package, networking (`std/net/`, the
-  runtime's), timers or the test runner (it also runs those packages' tests: `windows_packages`
-  in `crates/xtask/src/os.rs`). Run it yourself before pushing a new test that waits on a
+  `test` job on Linux, from that job's build, and the changed Rust integration test files
+  (`crates/<crate>/tests/<name>.rs`, not the sweeps of a whole corpus: `CORPUS` in
+  `crates/xtask/src/repeat_rust.rs`) 20 times in a Windows job (`--rust-only`) that starts only
+  for them. Run it yourself before pushing a new test that waits on a
   server, a socket, a task or a timer.
 - The timing lint (`crates/xtask/src/timing_lint.rs`; the gate's `lint` part and `cargo xtask
   precheck`) flags `sleep(`, `delay(`, `setTimeout(` and `setInterval(` in test files, in
@@ -409,7 +409,9 @@ opening it.
 - **CI**: every approved pull request runs the checks its changes need (as `scripts/check.sh` selects
   them) on Linux, as three parallel jobs: lint, test and golden; a change to OS-specific code
   (below) is also linted (fmt, clippy) on Windows, and on macOS when the queue checks it there,
-  so `cfg(windows)`-only findings show before the queue. The label `ci:full` makes them check everything (add it before
+  so `cfg(windows)`-only findings show before the queue. The test files the change adds or edits
+  run many times at once under load (`cargo xtask repeat`), Rust integration test files
+  (`crates/<crate>/tests/<name>.rs`) on Windows too. The label `ci:full` makes them check everything (add it before
   pushing, or close and reopen the pull request). When a pull
   request is approved, the maintainer who approves it adds the label `ci:approved`, which starts
   those checks (a push starts none; run `scripts/check.sh` locally),

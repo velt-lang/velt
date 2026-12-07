@@ -6,6 +6,7 @@ use velt_syntax::ast;
 
 use super::narrow::{literal_of, Fact};
 use super::pattern::BindCtx;
+use super::stmt_shapes::{closure_def, is_empty_array, is_super_call, void_op};
 use super::{FnCx, LocalKind, Want};
 use crate::defs::FnKind;
 use crate::hir::{self, StmtKind as S};
@@ -58,6 +59,9 @@ impl FnCx<'_, '_> {
     }
 
     fn stmts_in_scope(&mut self, stmts: &[ast::Stmt], out: &mut Vec<hir::Stmt>) {
+        // `const [f, g] = [() => …, () => …];`: a declaration per name (`closure_arrays`).
+        let split = super::closure_arrays::split(stmts);
+        let stmts: &[ast::Stmt] = &split;
         // The property writes a cast took as members (#921).
         let mut taken: Vec<usize> = vec![];
         // `const`s that closures written before them use (`forward_consts`).
@@ -221,6 +225,10 @@ impl FnCx<'_, '_> {
 
     /// Expression in statement position (value discarded).
     pub fn expr_stmt(&mut self, e: &ast::Expr) -> hir::Expr {
+        // `a && f();`: `if (a) f();` (`expr::logical_stmt`).
+        if let Some(h) = self.logical_stmt(e) {
+            return h;
+        }
         let unit = Some(self.cx.ty.unit);
         match &e.kind {
             ast::ExprKind::Update { .. } | ast::ExprKind::Assign { op: Some(_), .. }
@@ -235,11 +243,14 @@ impl FnCx<'_, '_> {
             ast::ExprKind::Paren(inner)
                 if matches!(
                     inner.kind,
-                    ast::ExprKind::Update { .. } | ast::ExprKind::Assign { .. }
+                    ast::ExprKind::Update { .. }
+                        | ast::ExprKind::Assign { .. }
+                        | ast::ExprKind::Comma(_)
                 ) =>
             {
                 self.expr_stmt(inner)
             }
+            ast::ExprKind::Comma(items) => self.dropped_comma(items, e.span),
             // `await null;`: one step (`expr::await_value`).
             ast::ExprKind::Await(inner)
                 if self.f.is_async && crate::body::expr::await_value::nothing_lit(inner) =>
@@ -752,44 +763,5 @@ impl FnCx<'_, '_> {
                 Self::push(out, S::Return(Some(h)), span);
             }
         }
-    }
-}
-
-/// `[]` (possibly parenthesized).
-fn is_empty_array(e: &ast::Expr) -> bool {
-    match &e.kind {
-        ast::ExprKind::Array(xs) => xs.is_empty(),
-        ast::ExprKind::Paren(inner) => is_empty_array(inner),
-        _ => false,
-    }
-}
-
-/// `void e` (possibly parenthesized), without the parentheses.
-pub(crate) fn void_op(e: &ast::Expr) -> Option<&ast::Expr> {
-    match &e.kind {
-        ast::ExprKind::Paren(inner) => void_op(inner),
-        ast::ExprKind::Unary {
-            op: ast::UnaryOp::Void,
-            ..
-        } => Some(e),
-        _ => None,
-    }
-}
-
-/// Is `s` the statement `super(args);`?
-pub(super) fn is_super_call(s: &ast::Stmt) -> bool {
-    let ast::StmtKind::Expr(e) = &s.kind else {
-        return false;
-    };
-    matches!(&e.kind, ast::ExprKind::Call { callee, .. } if matches!(callee.kind, ast::ExprKind::Super))
-}
-
-/// The closure `h` creates: a closure expression, or a block whose value is one (a method
-/// value read from a `let` local or a field: `{ let <bound receiver> = o; closure }`).
-pub(crate) fn closure_def(h: &hir::Expr) -> Option<crate::hir::DefId> {
-    match &h.kind {
-        hir::ExprKind::Closure(d) => Some(*d),
-        hir::ExprKind::Block(b) => b.value.as_deref().and_then(closure_def),
-        _ => None,
     }
 }

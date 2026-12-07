@@ -1,0 +1,68 @@
+// A `do … while` whose body ends its path before the condition (a `never` call, or a `return`
+// on the other branch) never ends, as TypeScript sees it (#4442): a function written to return a
+// value may end with it. Also a labelled `break` out of nested ones, a `do … while (true)` left
+// by a `break`, and `while (true)` whose `break` comes after a `never` call. Node twin:
+// do_while_never_ends.mjs.
+function fail(m: string): never {
+  throw new Error(m);
+}
+
+function c(k: number): number {
+  do {
+    fail("c" + k);
+  } while (k > 0);
+}
+
+function d(k: number): number {
+  do {
+    if (k > 5) {
+      return k;
+    }
+    fail("d" + k);
+  } while (k > 0);
+}
+
+function e(k: number): number {
+  let i = 0;
+  do {
+    i++;
+    if (i > k) {
+      break;
+    }
+  } while (true);
+  return i;
+}
+
+function f(k: number): number {
+  outer: do {
+    do {
+      if (k > 1) {
+        break outer;
+      }
+      fail("f" + k);
+    } while (k > 0);
+  } while (k > 0);
+  return k * 10;
+}
+
+function g(k: number): string {
+  while (true) {
+    fail("g" + k);
+    break;
+  }
+}
+
+function main() {
+  for (const run of [() => c(1), () => d(7), () => d(2), () => e(3), () => f(2), () => f(0)]) {
+    try {
+      console.log(run());
+    } catch (err) {
+      console.log("caught", (err as Error).message);
+    }
+  }
+  try {
+    console.log(g(1));
+  } catch (err) {
+    console.log("caught", (err as Error).message);
+  }
+}
