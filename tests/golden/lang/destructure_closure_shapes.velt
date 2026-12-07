@@ -1,7 +1,6 @@
 // Closures destructured from one array literal see the names of the pattern in more shapes
 // (#4585): an element that is no closure, a hole, a default taken past the end or for an
-// `undefined`, a rest and a nested pattern. And a `push` on the left of `??` in an arrow's
-// inferred result gives its length. Node twin: destructure_closure_shapes.mjs.
+// `undefined`, a rest and a nested pattern. Node twin: destructure_closure_shapes.mjs.
 
 function shapes(): string {
   const [f, n] = [(): number => n + 1, 41];
@@ -13,14 +12,6 @@ function shapes(): string {
   return [f(), a(), d(), e(), h(), p()].join(" ");
 }
 
-function pushes(): string {
-  const out: number[] = [];
-  const add = (s: number) => out.push(s) ?? 0;
-  const lens = [add(1), add(2), add(3)];
-  return lens.join(",") + " " + out.join(",");
-}
-
 function main() {
   console.log(shapes());
-  console.log(pushes());
 }

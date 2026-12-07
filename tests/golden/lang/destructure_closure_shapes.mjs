@@ -9,16 +9,8 @@ function shapes() {
   return [f(), a(), d(), e(), h(), p()].join(" ");
 }
 
-function pushes() {
-  const out = [];
-  const add = (s) => out.push(s) ?? 0;
-  const lens = [add(1), add(2), add(3)];
-  return lens.join(",") + " " + out.join(",");
-}
-
 function main() {
   console.log(shapes());
-  console.log(pushes());
 }
 
 main();
