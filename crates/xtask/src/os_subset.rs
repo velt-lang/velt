@@ -102,7 +102,7 @@ pub fn std_os_files(root: &Path) -> std::collections::BTreeMap<String, String> {
     collect_files(root, &root.join("std"), "velt", &mut files);
     for rel in files {
         let src = std::fs::read_to_string(root.join(&rel)).unwrap_or_default();
-        if src.lines().any(|l| l.trim_start().starts_with("declare c")) {
+        if src.lines().any(declares_c) {
             out.entry(rel)
                 .or_insert_with(|| "it declares C functions".to_string());
         }
@@ -284,7 +284,7 @@ pub fn golden_source_is_os_sensitive(src: &str) -> bool {
     imports
         || src.lines().any(|l| {
             let l = l.trim_start();
-            l.starts_with("declare c") || l.starts_with("// requires:")
+            declares_c(l) || l.starts_with("// requires:")
         })
 }
 
@@ -361,10 +361,22 @@ pub fn github_lines(plan: &Plan) -> String {
     }
 }
 
+/// The environment variable that asks `--full` for the subset (`subset`), as ci.yml sets it.
+pub const SCOPE_VAR: &str = "VELT_OS_SCOPE";
+/// The environment variable that carries the plan's `os_extra` to the subset's jobs.
+pub const EXTRA_VAR: &str = "VELT_OS_EXTRA";
+
+/// Whether `line` declares C functions or types (`declare c`, `export declare c`).
+fn declares_c(line: &str) -> bool {
+    let line = line.trim_start();
+    let line = line.strip_prefix("export ").unwrap_or(line).trim_start();
+    line.starts_with("declare c")
+}
+
 /// `VELT_OS_SCOPE=subset` (set by ci.yml on Windows and macOS when the train's change touches no
 /// OS layer): `--full` checks [`Plan::os_subset`] instead of everything.
 pub fn subset_requested() -> bool {
-    std::env::var("VELT_OS_SCOPE").as_deref() == Ok("subset")
+    std::env::var(SCOPE_VAR).as_deref() == Ok("subset")
 }
 
 /// The plan of `--full`: everything, or [`Plan::os_subset`] with `VELT_OS_SCOPE=subset`. With
@@ -412,10 +424,25 @@ pub fn changed_tests(
     for path in paths {
         let golden = path.starts_with("tests/golden/") || path.starts_with("examples/");
         let file = path.rsplit('/').next().unwrap_or(path);
-        if golden && !file.starts_with('_') && !path.contains("/_") {
-            if let Some((stem, ext)) = path.rsplit_once('.') {
-                if ["velt", "out", "err", "code", "stderr"].contains(&ext) {
+        if golden && (file.starts_with('_') || path.contains("/_")) {
+            // A helper module: the goldens that import it ([`resolve_changed`]).
+            out.insert(format!("helper:{path}"));
+        } else if golden {
+            let ext = path.rsplit_once('.').map(|(_, e)| e);
+            if let Some((stem, e)) = path.rsplit_once('.') {
+                if ["velt", "out", "err", "code", "stderr"].contains(&e) && file != "package.velt" {
                     out.insert(format!("{stem}.velt"));
+                }
+            }
+            // Any other file of a golden in a directory of its own (a package's manifest, a
+            // module, data): every golden of that directory.
+            let nested = path.matches('/').count() > 3 || path.starts_with("examples/apps/");
+            if nested
+                && (file == "package.velt"
+                    || !matches!(ext, Some("out" | "err" | "code" | "stderr")))
+            {
+                if let Some((dir, _)) = path.rsplit_once('/') {
+                    out.insert(format!("{dir}/"));
                 }
             }
         } else if let Some(rest) = path.strip_prefix("crates/veltc/tests/") {
@@ -468,13 +495,56 @@ pub fn add_changed_tests(
             .unwrap_or_default(),
         false => String::new(),
     };
-    plan.os_extra = changed_tests(graph, paths, &diff);
+    plan.os_extra = resolve_changed(root, changed_tests(graph, paths, &diff));
     if plan.os_extra.len() > MAX_CHANGED_TESTS && plan.os_layers.is_none() {
         plan.os_layers = Some(format!(
             "{} changed goldens and tests: more than the subset takes ({MAX_CHANGED_TESTS})",
             plan.os_extra.len()
         ));
     }
+}
+
+/// Replaces the entries [`changed_tests`] can't run by themselves with what uses them: a golden
+/// helper (`helper:<path>`) by the goldens of its directory tree that name it, and a support
+/// module of `veltc`'s tests (`veltc:<dir>` without a `<dir>.rs`) by the tests that declare
+/// `mod <dir>;`.
+pub fn resolve_changed(root: &Path, changed: BTreeSet<String>) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for entry in changed {
+        if let Some(helper) = entry.strip_prefix("helper:") {
+            // `tests/golden/lang/_jsx_attrs/x.velt` → `_jsx_attrs`, in `tests/golden/lang`.
+            let parts: Vec<&str> = helper.split('/').collect();
+            let Some(i) = parts.iter().position(|p| p.starts_with('_')) else {
+                continue;
+            };
+            let name = parts[i].trim_end_matches(".velt");
+            let dir = parts[..i].join("/");
+            let mut files = vec![];
+            collect_goldens(root, &root.join(&dir), &mut files).unwrap_or_default();
+            for f in files {
+                let src = std::fs::read_to_string(root.join(&f)).unwrap_or_default();
+                if src.contains(name) {
+                    out.insert(f);
+                }
+            }
+        } else if let Some(bin) = entry.strip_prefix("veltc:") {
+            let tests = root.join("crates/veltc/tests");
+            if tests.join(format!("{bin}.rs")).is_file() {
+                out.insert(entry);
+                continue;
+            }
+            for user in list(&tests, "rs").unwrap_or_default() {
+                let src =
+                    std::fs::read_to_string(tests.join(format!("{user}.rs"))).unwrap_or_default();
+                if src.lines().any(|l| l.trim() == format!("mod {bin};")) {
+                    out.insert(format!("veltc:{user}"));
+                }
+            }
+        } else {
+            out.insert(entry);
+        }
+    }
+    out
 }
 
 /// Adds `VELT_OS_EXTRA`'s goldens and tests (`os_extra` of the plan, comma-separated) to the
@@ -552,7 +622,7 @@ impl Plan {
             .collect();
         let selected = goldens(sources.iter().map(|(p, s)| (p.as_str(), s.as_str())));
         plan.goldens = Goldens::Matching(selected);
-        if let Ok(extra) = std::env::var("VELT_OS_EXTRA") {
+        if let Ok(extra) = std::env::var(EXTRA_VAR) {
             add_extra(&mut plan, graph, &extra);
         }
         Ok(plan)

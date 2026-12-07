@@ -305,6 +305,11 @@ fn std_files_are_layers_by_what_they_hold() {
     assert!(why("std/lang/math/fma_arm64.velt").contains("for arm64"));
     assert!(why("std/lang/hooks/unwind_itanium.velt").contains("for native"));
     assert_eq!(why("std/sync/slot.velt"), "it declares C functions");
+    // Only `export declare c type timespec;`: clock_darwin and out_darwin use it.
+    assert_eq!(
+        why("std/lang/hooks/c_timespec.velt"),
+        "it declares C functions"
+    );
     // Every file under a win32 or darwin key, read independently of std_os_files.
     let imports = std::fs::read_to_string(root.join("std/imports.velt")).unwrap();
     for line in imports.lines().map(str::trim) {
@@ -361,6 +366,8 @@ fn changed_goldens_and_tests_join_the_subset() {
     let want: BTreeSet<String> = [
         "tests/golden/lang/foo.velt",
         "tests/golden/lang/bar.velt",
+        "helper:tests/golden/lang/_helper.velt",
+        "helper:examples/apps/x/_lib/a.velt",
         "veltc:std_cache",
         "veltc:workspaces",
         "package:velt_sema",
@@ -449,4 +456,123 @@ fn a_train_plans_windows_and_macos_from_its_changes() {
     // Without a base nobody knows the changes: everything.
     assert!(full_plan(&dir, None).unwrap().os_layers.is_some());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What the subset's jobs read is what CI sets: the variables' names in ci.yml and
+/// queue-goldens.yml, and the outputs that carry them.
+#[test]
+fn the_workflows_pass_the_scope_and_the_extras() {
+    let read = |p: &str| std::fs::read_to_string(root().join(p)).unwrap();
+    let ci = read(".github/workflows/ci.yml");
+    let goldens = read(".github/workflows/queue-goldens.yml");
+    let windows_and_macos = "!startsWith(matrix.os, 'ubuntu')";
+    for want in [
+        "os_scope: ${{ steps.plan.outputs.os_scope || 'full' }}".to_string(),
+        "os_extra: ${{ steps.plan.outputs.os_extra }}".to_string(),
+        format!("{SCOPE_VAR}: ${{{{ {windows_and_macos} && needs.queue-plan.outputs.os_scope || 'full' }}}}"),
+        format!("{EXTRA_VAR}: ${{{{ needs.queue-plan.outputs.os_extra }}}}"),
+        format!("scope: ${{{{ {windows_and_macos} && needs.queue-plan.outputs.os_scope || 'full' }}}}"),
+        "extra: ${{ needs.queue-plan.outputs.os_extra }}".to_string(),
+    ] {
+        assert!(ci.contains(&want), "ci.yml lacks `{want}`");
+    }
+    // The golden build and every shard.
+    for want in [
+        format!("{SCOPE_VAR}: ${{{{ inputs.scope }}}}"),
+        format!("{EXTRA_VAR}: ${{{{ inputs.extra }}}}"),
+    ] {
+        assert_eq!(
+            goldens.matches(&want).count(),
+            2,
+            "queue-goldens.yml: `{want}`"
+        );
+    }
+    let mut plan = Plan::everything("test");
+    plan.os_layers = None;
+    plan.os_extra = ["veltc:units".to_string()].into();
+    assert!(github_lines(&plan).contains("\nos_extra=veltc:units\n"));
+}
+
+#[test]
+fn the_named_families_stay_in_the_subset() {
+    let root = root();
+    let plan = Plan::os_subset(&root, &Graph::load(&root).unwrap()).unwrap();
+    let Goldens::Matching(selected) = &plan.goldens else {
+        panic!()
+    };
+    for golden in [
+        "tests/golden/lang/import_meta.velt",
+        "tests/golden/lang/locale_compare.velt",
+        "tests/golden/lang/array_alloc_past_memory.velt",
+        "tests/golden/std/fs_rm.velt",
+        "tests/golden/lang/spawn_join.velt",
+    ] {
+        if root.join(golden).is_file() {
+            assert!(
+                selected.iter().any(|s| golden.contains(s.as_str())),
+                "{golden}"
+            );
+        }
+    }
+    assert!(root.join("tests/golden/lang/import_meta.velt").is_file());
+}
+
+/// Helpers and support modules run what uses them.
+#[test]
+fn changed_helpers_run_their_users() {
+    let got = resolve_changed(
+        &root(),
+        [
+            "helper:tests/golden/std/_tls.velt".to_string(),
+            "veltc:sched_workers_support".to_string(),
+            "veltc:std_scheduler".to_string(),
+        ]
+        .into(),
+    );
+    assert!(got.contains("tests/golden/std/net_tls.velt"), "{got:?}");
+    assert!(got.contains("veltc:std_scheduler_workers"), "{got:?}");
+    assert!(got.contains("veltc:std_scheduler"));
+    assert!(!got
+        .iter()
+        .any(|e| e.starts_with("helper:") || e == "veltc:sched_workers_support"));
+}
+
+/// `Plan::os_subset` reads the extras from the environment the jobs set: this test binary runs
+/// itself again with `VELT_OS_EXTRA` and `VELT_OS_SCOPE` set, and the child checks the plan.
+#[test]
+fn the_subset_reads_the_extras_from_the_environment() {
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "os_subset::tests::extras_child",
+            "--exact",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env(
+            EXTRA_VAR,
+            "veltc:units,tests/golden/lang/math_extra_probe.velt",
+        )
+        .env(SCOPE_VAR, "subset")
+        .env("VELT_OS_SUBSET_CHILD", "1")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success() && text.contains("1 passed"), "{text}");
+}
+
+/// The child of [`the_subset_reads_the_extras_from_the_environment`].
+#[test]
+#[ignore = "run by the_subset_reads_the_extras_from_the_environment"]
+fn extras_child() {
+    assert_eq!(std::env::var("VELT_OS_SUBSET_CHILD").as_deref(), Ok("1"));
+    let plan = full_plan(&root(), None).unwrap();
+    assert!(plan.os_subset, "VELT_OS_SCOPE=subset gives the subset");
+    let Veltc::Some(bins) = &plan.veltc else {
+        panic!()
+    };
+    assert!(bins.contains("units"));
+    let Goldens::Matching(goldens) = &plan.goldens else {
+        panic!()
+    };
+    assert!(goldens.contains("tests/golden/lang/math_extra_probe.velt"));
 }
