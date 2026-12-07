@@ -44,6 +44,29 @@ pub(crate) struct IfaceWrites {
     )>,
     /// Reads of array fields through interfaces at dynamic arguments (`iface_field`).
     pub(crate) array_reads: crate::body::expr::iface_field::ArrayReads,
+    /// Part writes an implementation cannot take, reported once every body is checked
+    /// ([`Ctx::check_adapter_writes`]): the write that finds them may be checked inside a check
+    /// that is undone, with its diagnostics, while what it marked here stays (#4593).
+    part_errors: Vec<PartError>,
+}
+
+/// A part of a field written through an interface that an implementation cannot take.
+#[derive(Clone)]
+enum PartError {
+    /// Class (or object type) `d` gives field `name` of `iface` with a `get` accessor; the write
+    /// is at `write`, when known ([`Ctx::accessor_part`]).
+    Accessor {
+        iface: DefId,
+        d: DefId,
+        name: String,
+        write: Option<Span>,
+    },
+    /// The object literal at `span` has a getter and no setter for `name`.
+    Unwritable {
+        iface: DefId,
+        span: Span,
+        name: String,
+    },
 }
 
 /// How an implementation stores one interface field.
@@ -212,8 +235,18 @@ impl Ctx<'_> {
     /// A part of field `name` of `iface` is changed through it (at `write`, when known) and
     /// class `d` provides the field with a `get` accessor: Node changes the object the getter
     /// returns in place, while Velt would change a copy and write it back through a setter
-    /// Node never calls, so this is an error.
+    /// Node never calls, so this is an error (reported with the others, [`IfaceWrites::part_errors`]).
     fn accessor_part(&mut self, iface: DefId, d: DefId, name: &str, write: Option<Span>) {
+        let name = name.to_string();
+        (self.iface_writes.part_errors).push(PartError::Accessor {
+            iface,
+            d,
+            name,
+            write,
+        });
+    }
+
+    fn report_accessor_part(&mut self, iface: DefId, d: DefId, name: &str, write: Option<Span>) {
         // Through an intersection (`{ k: number } & I`), the interface part declaring the
         // field, as written.
         let declared = (self.iface(iface).is_some_and(|i| i.decl.is_none()))
@@ -276,6 +309,11 @@ impl Ctx<'_> {
     }
 
     fn part_unwritable(&mut self, iface: DefId, span: Span, name: &str) {
+        let name = name.to_string();
+        (self.iface_writes.part_errors).push(PartError::Unwritable { iface, span, name });
+    }
+
+    fn report_part_unwritable(&mut self, iface: DefId, span: Span, name: &str) {
         let iname = self.iface_name(iface);
         self.error(
             Diagnostic::error(
@@ -440,9 +478,23 @@ impl Ctx<'_> {
             .or_insert(span);
     }
 
-    /// Once every body is checked: report the adapter fields written through their interface
+    /// Once every body is checked: report the part writes an implementation cannot take
+    /// ([`IfaceWrites::part_errors`]), and the adapter fields written through their interface
     /// that do not convert back ([`IfaceWrites::unwritable`]).
     pub(crate) fn check_adapter_writes(&mut self) {
+        for e in std::mem::take(&mut self.iface_writes.part_errors) {
+            match e {
+                PartError::Accessor {
+                    iface,
+                    d,
+                    name,
+                    write,
+                } => self.report_accessor_part(iface, d, &name, write),
+                PartError::Unwritable { iface, span, name } => {
+                    self.report_part_unwritable(iface, span, &name)
+                }
+            }
+        }
         let list = std::mem::take(&mut self.iface_writes.unwritable);
         let mut reported = FxHashSet::default();
         for (parts, field) in list {
@@ -499,8 +551,17 @@ impl Ctx<'_> {
         }
     }
 
-    /// Appends the setters of implementation `index` (once).
+    /// Appends the setters of implementation `index` (once). They outlive a rolled-back check
+    /// that made them (the first write through the interface may be checked inside one, such as
+    /// the body of a generic function first named in a class field's initializer): the table
+    /// keeps them, and the interface stays written.
     fn add_setters(&mut self, index: u32) {
+        let mark = self.impl_fns_mark();
+        self.add_setters_now(index);
+        self.keep_impl_fns_since(mark);
+    }
+
+    fn add_setters_now(&mut self, index: u32) {
         let imp = &self.impls[index as usize];
         let iface = imp.iface;
         let Some(i) = self.iface(iface) else {
@@ -680,7 +741,13 @@ impl Ctx<'_> {
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     IfaceWrites {
-        written, sources, parts, copied_names, fields, unwritable, array_reads,
+        written, sources, parts, copied_names, fields, unwritable, array_reads, part_errors,
+    }
+}
+crate::units::codec::enums! {
+    @fielded PartError {
+        0 => Accessor { iface, d, name, write },
+        1 => Unwritable { iface, span, name },
     }
 }
 crate::units::codec::enums! {
