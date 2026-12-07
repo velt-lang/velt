@@ -4,9 +4,17 @@
 // program calls that and compiles none of the quoting.
 
 import { Ptr } from "velt/ffi/ptr";
-import { addressLoad, hookCall, noInline, ptrFromAddress, ptrToAddress, strByteAt, strByteLen, strDataAddress } from "velt/lang/intrinsics";
+import {
+  addressLoad,
+  hookCall,
+  noInline,
+  ptrFromAddress,
+  ptrToAddress,
+  strByteAt,
+  strByteLen,
+  strDataAddress,
+} from "velt/lang/intrinsics";
 import { pushText } from "velt/lang/string/builder_push";
-
 
 /**
  * `s` as Node's `util.inspect` writes a string inside a container (`console.log([s])`): in single

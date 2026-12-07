@@ -11,7 +11,23 @@
 // place as an inline string; longer text is mapped into a byte array, which a string builder of
 // its size takes in one append.
 
-import { addressArray, arrayCopyBytes, arraySetLen, arrayWithCapacity, hookCall, noInline, share, strAsciiWords, strByteLen, strDataAddress, strLen, strLoadPartialU8x16, strLoadU8x16, strWord0, strWord2 } from "velt/lang/intrinsics";
+import {
+  addressArray,
+  arrayCopyBytes,
+  arraySetLen,
+  arrayWithCapacity,
+  hookCall,
+  noInline,
+  share,
+  strAsciiWords,
+  strByteLen,
+  strDataAddress,
+  strLen,
+  strLoadPartialU8x16,
+  strLoadU8x16,
+  strWord0,
+  strWord2,
+} from "velt/lang/intrinsics";
 import { lowerWide, upperWide } from "velt/lang/string/case_wide";
 import { pushU8s } from "velt/lang/string/builder_push";
 import { commitBuilder } from "velt/lang/string/builder";

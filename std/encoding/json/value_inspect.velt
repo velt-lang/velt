@@ -9,7 +9,6 @@ import { JsonValue } from "velt/prelude/json/json_value";
 import { inspectKey, inspectMore, inspectStr } from "velt/lang/hooks/inspect";
 import { hookCall, strByteLen } from "velt/lang/intrinsics";
 
-
 /** The array elements Node shows before `... n more items`. */
 const MAX_ARRAY_LENGTH: i64 = 100;
 

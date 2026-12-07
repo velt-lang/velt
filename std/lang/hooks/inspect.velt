@@ -7,7 +7,6 @@
 
 import { hookCall, inspectNested, noInline, strByteAt, strByteLen } from "velt/lang/intrinsics";
 
-
 /**
  * Opens an object that cannot hold itself: false past the depth limit, after `cut` (`[Name]`).
  * An object that can is opened by inspect_cycles.velt's `openObject`.

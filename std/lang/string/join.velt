@@ -24,11 +24,24 @@
 // Every builder call passes the builder first and only locals after it: an argument that is a
 // call would make the compiler copy the builder first, and the append would go to the copy.
 
-import { addressArray, addressLoad, addressStore, arrayCopyBytes, hookCall, inline, noInline, strAsciiWords, strBorrowedWords, strByteLen, strDataAddress, strLen, strWord0 } from "velt/lang/intrinsics";
+import {
+  addressArray,
+  addressLoad,
+  addressStore,
+  arrayCopyBytes,
+  hookCall,
+  inline,
+  noInline,
+  strAsciiWords,
+  strBorrowedWords,
+  strByteLen,
+  strDataAddress,
+  strLen,
+  strWord0,
+} from "velt/lang/intrinsics";
 import { tailWord, wordAt } from "velt/lang/hooks/str_key";
 import { strIsWellFormed } from "velt/lang/string/well_formed";
 import { commitBuilder } from "velt/lang/string/builder";
-
 
 /** The size of a string value, the stride of an array of strings. */
 const STR_SIZE: usize = 24;
