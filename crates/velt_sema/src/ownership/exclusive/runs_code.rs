@@ -10,7 +10,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::stores::{primitive, runs_methods, Stores};
 use crate::ctx::Ctx;
-use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, TyId, TyKind};
+use crate::defs::FnKind;
+use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, PassMode, TyId, TyKind};
 use crate::visit_ref::{self, Visit};
 
 /// May converting a value of type `t` (to text, to a number, to JSON, for `console.log`) run a
@@ -38,15 +39,123 @@ pub(super) fn hooked_classes(cx: &Ctx) -> FxHashSet<DefId> {
     classes_with(cx, |_| true)
 }
 
-/// The classes and structs of [`hooked_classes`] whose hook may write the object: one whose
-/// `this` mutation inference made `BorrowMut` (a `toString` that assigns `this.c`), declared by
-/// the class, a base or a subclass. A function that may run such a hook may change a param of
-/// such a type that sema infers unchanged, so lowering marks it neither read-only nor frozen
-/// (`hir::Program::hook_writers`, velt_vir `param_attrs.rs`; #4475).
-pub(crate) fn hook_writers(cx: &Ctx) -> FxHashSet<DefId> {
-    classes_with(cx, |m| {
-        (cx.fn_info(m).this.as_ref()).is_some_and(|t| t.mode == crate::hir::PassMode::BorrowMut)
-    })
+/// The classes and structs whose objects code of the program not known where it runs may write:
+/// those of [`hooked_classes`] with a hook whose `this` mutation inference made `BorrowMut` (a
+/// `toString` that assigns `this.c`, or `this.other.n`), declared by the class, a base or a
+/// subclass (#4475); those of the params a function value writes ([`fn_value_writes`], #4580);
+/// and every class or struct whose objects such code may reach below those: through fields,
+/// elements, payloads, type arguments and the types implementing an interface, any class of a
+/// reached class's hierarchy, and every class past a type operator sema left open. A
+/// function that may run such code may change a param of such a type that sema infers
+/// unchanged, so lowering marks it neither read-only nor frozen (`hir::Program::code_written`,
+/// velt_vir `param_attrs.rs`). Empty in a program without such code.
+pub(crate) fn code_written(cx: &Ctx) -> FxHashSet<DefId> {
+    let writes_this =
+        |m: DefId| (cx.fn_info(m).this.as_ref()).is_some_and(|t| t.mode == PassMode::BorrowMut);
+    let mut out = classes_with(cx, writes_this);
+    let seeds = fn_value_writes(cx, writes_this);
+    if out.is_empty() && seeds.is_empty() {
+        return out;
+    }
+    // The classes below each class, and the fields of a class or struct.
+    let mut below: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
+    let classes: Vec<DefId> = (0..cx.info.len() as u32)
+        .map(DefId)
+        .filter(|d| cx.adt(*d).is_some())
+        .collect();
+    for &d in &classes {
+        if let Some((b, _)) = (cx.adt(d).and_then(|a| a.base)).and_then(|b| cx.class_of(b)) {
+            below.entry(b).or_default().push(d);
+        }
+    }
+    let fields = |d: DefId| -> Vec<TyId> {
+        (cx.adt(d).into_iter())
+            .flat_map(|a| a.fields.iter().map(|f| f.ty))
+            .collect()
+    };
+    // The writers' fields, and what function values write (#4580). A value of a type parameter
+    // is written only through a hook or a function value, which count on their own, and so is
+    // whatever a function value held in a field writes: neither stands for every class.
+    let mut work: Vec<TyId> = out.iter().flat_map(|&d| fields(d)).chain(seeds).collect();
+    let mut seen: FxHashSet<TyId> = FxHashSet::default();
+    let mut walked: FxHashSet<DefId> = FxHashSet::default();
+    let mut all = false;
+    while let Some(t) = work.pop() {
+        if all || !seen.insert(t) {
+            continue;
+        }
+        match cx.ty.kind(t) {
+            TyKind::Adt(d, args) => {
+                work.extend(args.iter().copied());
+                if let Some(e) = cx.enum_info(*d) {
+                    work.extend(e.variants.iter().flat_map(|v| v.payload.iter()).copied());
+                } else if cx.adt(*d).is_some() {
+                    // Every class of its hierarchy: an object typed as one may be of any class
+                    // below it, and a param typed as one above it may point to it.
+                    let mut root = *d;
+                    for _ in 0..64 {
+                        match (cx.adt(root).and_then(|a| a.base)).and_then(|b| cx.class_of(b)) {
+                            Some((b, _)) => root = b,
+                            None => break,
+                        }
+                    }
+                    let mut stack = vec![root];
+                    while let Some(c) = stack.pop() {
+                        out.insert(c);
+                        if walked.insert(c) {
+                            work.extend(fields(c));
+                            stack.extend(below.get(&c).into_iter().flatten().copied());
+                        }
+                    }
+                }
+            }
+            TyKind::Array(e) | TyKind::Option(e, _) | TyKind::Shared(e) | TyKind::Ptr(e) => {
+                work.push(*e);
+            }
+            TyKind::Map(a, b) | TyKind::Result(a, b) | TyKind::Promise(a, b) => {
+                work.extend([*a, *b]);
+            }
+            TyKind::Tuple(ts) => work.extend(ts.iter().copied()),
+            // An interface: the types that implement it, as `local_async` reach.rs `held_types`
+            // walks them. Not those of one every type implements (`any`, `unknown`: its type is a
+            // type parameter): a class converted to one is shared, whose params have no attributes.
+            TyKind::Dyn(iface, args) => {
+                work.extend(args.iter().copied());
+                let impls = cx.impls.iter().filter(|i| i.iface == *iface);
+                work.extend(impls.map(|i| i.ty));
+            }
+            TyKind::Op(..) => all = true,
+            _ => {}
+        }
+    }
+    if all {
+        out.extend(classes);
+    }
+    out
+}
+
+/// The types of the params and captures that the program's function values (closures, named
+/// functions and methods used as values) write: a call through a function value does not raise
+/// its caller's modes, so a param handed to one stays `Borrow` while the callee writes it
+/// (`LocalDef::mutable`, or a method's `this` inferred `BorrowMut`; #4580).
+fn fn_value_writes(cx: &Ctx, writes_this: impl Fn(DefId) -> bool) -> Vec<TyId> {
+    let named: FxHashSet<DefId> = cx.fn_values.iter().map(|(d, ..)| *d).collect();
+    let mut out = vec![];
+    for (i, def) in cx.defs.iter().enumerate() {
+        let d = DefId(i as u32);
+        let Some(Def::Fn(f)) = def else { continue };
+        if cx.fn_info(d).kind != FnKind::Closure && !named.contains(&d) {
+            continue;
+        }
+        let locals = &f.body.locals;
+        let written =
+            (f.params.iter()).filter(|p| locals.get(p.local.0 as usize).is_some_and(|l| l.mutable));
+        out.extend(written.map(|p| p.ty));
+        if let Some(t) = f.self_ty.filter(|_| writes_this(d)) {
+            out.push(t);
+        }
+    }
+    out
 }
 
 /// The classes and structs that declare a hook method `m` for which `counts(m)` holds, or have

@@ -114,7 +114,7 @@ fn assigning_a_field_in_a_body_changes_the_declarations() {
 
 #[test]
 fn a_hook_that_starts_writing_changes_the_declarations() {
-    // `C.toString` starts writing `this`: converting a `C` may write it now (`hook_writers`), so
+    // `C.toString` starts writing `this`: converting a `C` may write it now (`code_written`), so
     // `show<C>`, which converts its `T` (`runs_code` before and after), loses its param's
     // read-only mark (#4475). Only the hook's body changed: the declarations carry the change.
     // `bump` assigns the field in both, so that only the hook's `this` moves.

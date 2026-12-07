@@ -1,0 +1,66 @@
+// A function value may write the object a function borrows: a call through it does not make the
+// caller's param modified, so a param `q` handed to one stays borrowed while the function value
+// writes it, and so does another param `w` that is the same object. The loops read `w.n` after
+// each such call; a release build could read it once, as if `w` were read-only (#4580). The
+// attributes themselves: veltc's test hook_param_attrs.rs.
+
+class Counter {
+  n: number = 0;
+  bump: (x: Counter) => number = (x) => {
+    x.n++;
+    return 1;
+  };
+  toString(): string {
+    this.bump(this);
+    return "c";
+  }
+}
+
+function bumpNamed(x: Named): number {
+  x.n++;
+  return 1;
+}
+class Named {
+  n: number = 0;
+  bump: (x: Named) => number = bumpNamed;
+}
+
+function conv<T>(q: T): number {
+  const s = `${q}`;
+  return s.length;
+}
+function throughHook(w: Counter, q: Counter): number {
+  let s = 0;
+  for (let i = 0; i < 3; i++) {
+    s = s + w.n;
+    conv(q);
+  }
+  return s;
+}
+function called(w: Counter, q: Counter): number {
+  let s = 0;
+  for (let i = 0; i < 3; i++) {
+    s = s + w.n;
+    q.bump(q);
+  }
+  return s;
+}
+function calledNamed(w: Named, q: Named): number {
+  let s = 0;
+  for (let i = 0; i < 3; i++) {
+    s = s + w.n;
+    q.bump(q);
+  }
+  return s;
+}
+
+function run() {
+  const a = new Counter();
+  console.log("through a hook", throughHook(a, a), a.n);
+  const b = new Counter();
+  console.log("called", called(b, b), b.n);
+  const c = new Named();
+  console.log("named function", calledNamed(c, c), c.n);
+}
+
+run();

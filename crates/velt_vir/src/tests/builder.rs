@@ -467,7 +467,7 @@ impl PB {
             freezable: Default::default(),
             changes_held: Default::default(),
             runs_code: Default::default(),
-            hook_writers: Default::default(),
+            code_written: Default::default(),
             weak_crossed: Default::default(),
             key_orders: Default::default(),
             literal_orders: Default::default(),

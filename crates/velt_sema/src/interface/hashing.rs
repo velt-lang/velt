@@ -126,11 +126,12 @@ impl<'p> Hashing<'p> {
         t.map(|t| self.ty(t))
     }
 
-    /// Could a value of type `t` be or hold inline an object whose hook writes it, whatever the
-    /// program's hooks (`Program::hook_writers`, which the declarations fact carries)? A class,
+    /// Could a value of type `t` be or hold inline an object that code not known where it runs
+    /// (a hook, a function value) writes, whatever that code is (`Program::code_written`, which
+    /// the declarations fact carries)? A class,
     /// a struct or enum (which may hold one inline), a type parameter, an `any` or interface and
     /// a closure (its captures) could; a class below the top is another object, which the
-    /// param's attributes don't describe (velt_vir `hook_may_write`).
+    /// param's attributes don't describe (velt_vir `code_may_write`).
     fn may_hold_hooked(&self, t: TyId, depth: u32) -> bool {
         if depth > 16 {
             return true;
@@ -183,7 +184,7 @@ impl<'p> Hashing<'p> {
         sig.hash(&mut s);
         let changes_held = p.changes_held.contains(&d);
         // Lowering reads `runs_code` only for a param a hook may write (velt_vir param_attrs.rs
-        // `hook_may_write`): elsewhere a call of code not known here moves no hash.
+        // `code_may_write`): elsewhere a call of code not known here moves no hash.
         let hookable = (params.iter().map(|p| p.ty))
             .chain(*self_ty)
             .any(|t| self.may_hold_hooked(t, 0));

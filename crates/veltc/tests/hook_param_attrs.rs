@@ -141,6 +141,243 @@ fn params_a_hook_may_write_are_not_readonly() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// A class `C` with a number `n` (implementing `HasN`), the classes `decls` (one of them `D`,
+/// with a hook that writes through `this`), a converter of a `D`, and `reads(w: W, q: D)`, which
+/// reads `w.n` around the conversion of `q`: `main` passes it `arg` (`d`'s object, as an argument: a local alias of it
+/// would make `main` pass two aliases, which drops the attributes all the same).
+fn reach_program(decls: &str, w: &str, arg: &str) -> String {
+    format!(
+        "
+interface HasN {{ get(): number; }}
+class C implements HasN {{ n: number = 0; get(): number {{ return this.n; }} }}
+{decls}
+function conv<T>(q: T): number {{ return `${{q}}`.length; }}
+function reads(w: {w}, q: D): number {{
+  let s = 0;
+  for (let i = 0; i < 3; i++) {{ s += w.n; conv(q); }}
+  return s + w.n;
+}}
+function main() {{
+  const d = new D();
+  console.log(reads({arg}, d));
+}}
+"
+    )
+}
+
+#[test]
+fn params_a_hook_may_write_below_its_this_are_not_readonly() {
+    // The hook writes an object it reaches through `this`, which `w` may point to.
+    let mut wrong = vec![];
+    for (name, decls, w, arg) in [
+        (
+            "field",
+            "class D { other: C = new C(); toString(): string { this.other.n++; return \"d\"; } }",
+            "C",
+            "d.other",
+        ),
+        (
+            "array_element",
+            "class D { xs: C[] = [new C()]; toString(): string { this.xs[0].n++; return \"d\"; } }",
+            "C",
+            "d.xs[0]",
+        ),
+        (
+            "two_levels",
+            "class M { c: C = new C(); }
+class D { m: M = new M(); toString(): string { this.m.c.n++; return \"d\"; } }",
+            "C",
+            "d.m.c",
+        ),
+        (
+            "generic_argument",
+            "class Box<T> { v: T; constructor(v: T) { this.v = v; } }
+class D { b: Box<C> = new Box(new C()); toString(): string { this.b.v.n++; return \"d\"; } }",
+            "C",
+            "d.b.v",
+        ),
+        (
+            // The field is typed as a base; the object may be of a subclass, `w`'s class.
+            "subclass_of_field",
+            "class B { n: number = 0; }
+class E extends B { k: number = 0; }
+class D { other: B = new E(); toString(): string { this.other.n++; return \"d\"; } }",
+            "E",
+            "new E()",
+        ),
+        (
+            // A function value in a field may write what it is given (here an `F`, no field's
+            // class), whoever calls it.
+            "function_value",
+            "class F { n: number = 0; }
+class D { other: C = new C(); cb: (f: F) => number = (f) => { f.n++; return 1; };
+  toString(): string { this.other.n++; return \"d\"; } }",
+            "F",
+            "new F()",
+        ),
+        (
+            // An interface in a writer's field holds the classes that implement it (`C` here).
+            "interface",
+            "class M { k: number = 0; }
+class D { m: M = new M(); src: HasN = new C(); toString(): string { this.m.k++; return \"d\"; } }",
+            "C",
+            "new C()",
+        ),
+    ] {
+        let src = reach_program(decls, w, arg);
+        let v = vir(&format!("reach_{name}"), &src);
+        let reads = params(&v, "reads", "");
+        if !reads.first().is_some_and(|p| attrs_free(&[p])) {
+            wrong.push(format!("{name}: reads' params {reads:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn params_of_classes_a_hook_does_not_reach_stay_readonly() {
+    // The hook writes `this.other`, a `C` (or reaches, through an interface, a `C` that
+    // implements it); `reads` reads an `F`, which no hook reaches (it has the interface's methods,
+    // but does not implement it).
+    for (name, decls) in [
+        (
+            "class",
+            "class F { n: number = 0; }
+class D { other: C = new C(); toString(): string { this.other.n++; return \"d\"; } }",
+        ),
+        (
+            // A function value in the writer's field that writes nothing: it stands for no class.
+            "function_value",
+            "class F { n: number = 0; }
+class D { other: C = new C(); cb: (f: F) => number = (f) => f.n;
+  toString(): string { this.other.n++; return \"d\"; } }",
+        ),
+        (
+            "interface",
+            "class F { n: number = 0; get(): number { return this.n; } }
+class M { k: number = 0; }
+class D { m: M = new M(); src: HasN = new C(); toString(): string { this.m.k++; return \"d\"; } }",
+        ),
+    ] {
+        let src = reach_program(decls, "F", "new F()");
+        let v = vir(&format!("reach_none_{name}"), &src);
+        let reads = params(&v, "reads", "");
+        assert!(reads[0].contains("readonly"), "{name}: {reads:?}");
+    }
+}
+
+#[test]
+fn params_typed_as_a_base_or_subclass_of_a_writing_hook_are_not_readonly() {
+    // The hook is declared by a subclass, the params typed as the base (#4494: `${q}` doesn't
+    // call it through the base yet, but the attributes must not promise it can't); and the
+    // hook declared by the base, the params typed as the subclass.
+    let mut wrong = vec![];
+    for (name, decls, w) in [
+        (
+            "hook_on_subclass",
+            "class Plain { c: Inner = new Inner(); xs: Inner[] = [new Inner(), new Inner()]; }
+class Sub extends Plain { toString(): string { this.c = this.xs[0]; return \"s\"; } }",
+            "Plain",
+        ),
+        (
+            "hook_on_base",
+            "class Plain { c: Inner = new Inner(); xs: Inner[] = [new Inner(), new Inner()];
+  toString(): string { this.c = this.xs[0]; return \"p\"; } }
+class Sub extends Plain { k: number = 0; }",
+            "Sub",
+        ),
+    ] {
+        let src = format!(
+            "
+class Inner {{ s: string = \"a\"; }}
+{decls}
+function conv<T>(q: T): number {{ return `${{q}}`.length; }}
+function keeps(w: {w}, q: {w}): number {{ const x = w.c; conv(q); return x.s.length; }}
+function main() {{
+  const a = new Sub();
+  console.log(keeps(a, a));
+}}
+"
+        );
+        let v = vir(name, &src);
+        let keeps = params(&v, "keeps", "");
+        if !attrs_free(&keeps) {
+            wrong.push(format!("{name}: keeps' params {keeps:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A class `Cb` holding a function value `cb` that `init` makes (it writes or reads its `x`), a
+/// `toString` that calls it on `this`, and `body` in `g(w: Cb, q: Cb)` between reading `w.c` and
+/// using it (the caller passes the same object twice).
+fn fn_value_program(decls: &str, init: &str, body: &str) -> String {
+    format!(
+        "
+class Inner {{ s: string = \"a\"; }}
+{decls}
+class Cb {{
+  c: Inner = new Inner();
+  xs: Inner[] = [new Inner(), new Inner()];
+  cb: (x: Cb) => number = {init};
+  toString(): string {{ this.cb(this); return \"c\"; }}
+}}
+function conv<T>(q: T): number {{ return `${{q}}`.length; }}
+function g(w: Cb, q: Cb): number {{ const x = w.c; {body} return x.s.length; }}
+function main() {{
+  const a = new Cb();
+  console.log(g(a, a));
+}}
+"
+    )
+}
+
+#[test]
+fn params_a_function_value_may_write_are_not_readonly() {
+    // A function value writes its param, but a call through it does not raise the caller's
+    // modes: `q` stays `Borrow`, and `w`, which may be the same object, unchanged (#4580).
+    let mut wrong = vec![];
+    for (name, decls, init, body) in [
+        (
+            "closure_in_hook",
+            "",
+            "(x) => { x.c = x.xs[0]; return 1; }",
+            "conv(q);",
+        ),
+        (
+            "closure_called",
+            "",
+            "(x) => { x.c = x.xs[0]; return 1; }",
+            "q.cb(q);",
+        ),
+        (
+            "named_function",
+            "function setC(x: Cb): number { x.c = x.xs[0]; return 1; }",
+            "setC",
+            "q.cb(q);",
+        ),
+    ] {
+        let v = vir(
+            &format!("fn_value_{name}"),
+            &fn_value_program(decls, init, body),
+        );
+        let g = params(&v, "_V1g(", "");
+        if !attrs_free(&g[..1]) {
+            wrong.push(format!("{name}: g's params {g:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn params_function_values_only_read_stay_readonly() {
+    // The function value reads its param: nothing it runs writes a `Cb`.
+    let src = fn_value_program("", "(x) => x.c.s.length", "q.cb(q);");
+    let v = vir("fn_value_reads", &src);
+    let g = params(&v, "_V1g(", "");
+    assert!(g[0].contains("readonly"), "{g:?}");
+}
+
 #[test]
 fn params_of_classes_without_hooks_stay_readonly() {
     // The same conversions of a class without a hook: nothing the program declares can run.

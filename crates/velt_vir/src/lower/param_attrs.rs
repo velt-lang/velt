@@ -10,11 +10,12 @@
 //!   value holds a `Mutex` inline
 //!   (`m.with(...)` writes its lock word through a shared borrow) or the body writes the param
 //!   (`LocalDef::mutable`: closure params, params handed to function values), or the function
-//!   may run a hook of the program (`Program::runs_code`: `${q}` of a `q: T`, loose `==`,
-//!   `JSON.stringify`, `console.log`) and the value is or holds inline an object whose class
-//!   has one that writes it (`Program::hook_writers`, [`Cx::hook_may_write`]): a `toString` may
-//!   write its `this` while sema infers the param unchanged (#4475). Not `noalias`:
-//!   two `Borrow` params may point to the same value;
+//!   may run code of the program not known where it is called (`Program::runs_code`: `${q}` of
+//!   a `q: T`, loose `==`, `JSON.stringify`, `console.log`, a call of a function value) and the
+//!   value is or holds inline an object such code may write (`Program::code_written`,
+//!   [`Cx::code_may_write`]): a `toString` may write its `this`, or an object below it, and a
+//!   function value its params, while sema infers the param unchanged (#4475, #4580). Not
+//!   `noalias`: two `Borrow` params may point to the same value;
 //! - the same `Borrow` params → `frozen` also when the value holds an `Atomic` (but no `Mutex`
 //!   or `RwLock`): nothing writes the object during the call but `Atomic` methods, which change
 //!   only the atomic's word, so `velt_opt` reads the other fields once (`frozen` pass), even
@@ -178,12 +179,13 @@ impl Cx<'_> {
             .any(|p| self.holds_mutex(p, depth + 1, atomic))
     }
 
-    /// May a hook of the program (`toString`, `valueOf`, `toJSON`, the inspect hook; sema's
-    /// `Program::hook_writers`) write the bytes a param of type `ty` points to: is `ty` such a
-    /// class or struct, or does it hold such a struct inline? A class below the top is another
-    /// object, whose bytes the param's attributes don't describe.
-    pub(super) fn hook_may_write(&mut self, ty: TyId, depth: u32) -> bool {
-        if self.hir.hook_writers.is_empty() {
+    /// May code of the program not known where it runs (a hook, a function value; sema's
+    /// `Program::code_written`) write the bytes a param of type `ty` points to: is `ty` a class
+    /// or struct whose objects such code may write (its own or one it reaches), or does it hold
+    /// such a struct inline? A class below the top is another object, whose bytes the param's
+    /// attributes don't describe (its own class is in the set when such code may write it).
+    pub(super) fn code_may_write(&mut self, ty: TyId, depth: u32) -> bool {
+        if self.hir.code_written.is_empty() {
             return false;
         }
         if depth > 32 {
@@ -194,12 +196,12 @@ impl Cx<'_> {
             if class && depth > 0 {
                 return false;
             }
-            if self.hir.hook_writers.contains(&d) {
+            if self.hir.code_written.contains(&d) {
                 return true;
             }
         }
         self.part_types(ty)
             .into_iter()
-            .any(|p| self.hook_may_write(p, depth + 1))
+            .any(|p| self.code_may_write(p, depth + 1))
     }
 }
