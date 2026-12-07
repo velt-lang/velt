@@ -679,9 +679,10 @@ pub(in crate::driver) fn found(
 /// After lowering a program that may link prebuilt objects (`sess.prebuilt`, what the check
 /// found): the hooks objects call out to (`prebuilt::calls_out`) exported under their own
 /// symbols, with no facts about their pointers from the program's calls, before the optimizer,
-/// which then keeps each whole (it may still inline it into the program's own callers).
+/// which then keeps each whole (it may still inline it into the program's own callers). None for
+/// the executor's object alone (WebAssembly's), which keeps its own calls of them.
 pub(in crate::driver) fn export_calls_out(sess: &Session, program: &mut vir::Program) {
-    if sess.prebuilt.is_empty() {
+    if !(sess.prebuilt.iter()).any(|(o, _)| *o != prebuilt::EXECUTOR) {
         return;
     }
     for h in prebuilt::calls_out() {
@@ -714,7 +715,8 @@ pub(in crate::driver) fn link(
     if objects.is_empty() {
         return Ok(());
     }
-    if let Some(missing) = prebuilt::calls_out()
+    let wanted = (sess.prebuilt.iter()).any(|(o, _)| *o != prebuilt::EXECUTOR);
+    if let Some(missing) = (prebuilt::calls_out().filter(|_| wanted))
         .map(|h| velt_vir::mangle::mangle(&h.qualified()))
         .find(|s| {
             !(program.funcs.iter()).any(|f| &f.symbol == s && f.linkage != vir::Linkage::Internal)
