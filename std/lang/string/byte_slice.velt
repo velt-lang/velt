@@ -57,8 +57,6 @@ declare function velt_simd_u8x16_as_u64x2(v: u8x16): u64x2;
 declare function velt_simd_u64x2_lane(v: u64x2, index: u64): u64;
 declare function velt_simd_mask8x16_bitmask(m: mask8x16): u64;
 
-/** A heap copy of a static string, of its size, with the counts its words give. */
-
 /** The `units` of a caller that doesn't know the piece's UTF-16 length: `byteSlice` counts it. */
 export const UNCOUNTED: u64 = 0xffffffffffffffff;
 

@@ -25,7 +25,6 @@ import { lowerWide, upperWide } from "velt/lang/string/case_wide";
 import { pushU8s } from "velt/lang/string/builder_push";
 import { ownedText } from "velt/lang/string/owned";
 
-/** `s` itself, or its copy when it borrows its bytes (a key that points into text being parsed). */
 declare function velt_simd_u8x16_splat(x: u8): u8x16;
 declare function velt_simd_u8x16_store(v: u8x16, to: u8[], at: u64);
 declare function velt_simd_u8x16_sub(a: u8x16, b: u8x16): u8x16;
