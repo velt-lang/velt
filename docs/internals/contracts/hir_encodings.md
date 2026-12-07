@@ -322,7 +322,9 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   call), the loop is wrapped in `Try { body, finally: [If { cond: GeneratorReturn(g) == 1,
   then: [Return(None)] }] }`: closing the outer generator there closes `g` first and returns
   where a `return` in `g`'s `finally` ended that close (`return(v)` through `any` then gives
-  `undefined`, as JavaScript's `yield*` passes on the delegate's result). With
+  `undefined`, as JavaScript's `yield*` passes on the delegate's result). Only in a program
+  that calls `return` through `any` (`Program::any_call_names`): elsewhere the loop is as above
+  (sema `delegate_close.rs` undoes the wrapper once every body is checked). With
   `Program::generator_throw`, a `Yield` or `yield*` inside a `try` with a `catch` may throw an
   `any` (what `throw()` passes in), and the catch types include it. No
   `finally` block of a generator contains a `Yield`, can throw, or contains a `Break` /
@@ -375,7 +377,8 @@ docs/internals/design/iteration.md §4)
 - `yield* src` in an async generator is the desugared `for await` that yields each value.
   Over an async generator (a call or an `AsyncGenerator` value) its close is `finally { If {
   cond: Await(AsyncGeneratorReturn(g)) (a Promise<bool>), then: [Return(None)] } }`, as the
-  sync `yield*`'s above.
+  sync `yield*`'s above (and, as there, only in a program that calls `return` through `any`;
+  elsewhere the close awaits a `Promise<void>` as for any embedded async loop).
 
 ## Mutation inference (no `mut` in the language)
 - Pass modes are inferred (https://veltlang.com/docs/reference/memory/): `BorrowMut` = the callee

@@ -127,13 +127,40 @@ impl FnLower<'_, '_> {
         );
         self.branch(given, some, none);
         self.switch_to(some);
+        // A value the `yield` can't take (as `AnySet` would convert it without a `TypeError`)
+        // goes to `nextRejected(v)`, which throws a catchable `TypeError`.
+        let first = self.any_arg_place(argv, cint(0, Ty::U64));
+        let fits = self.value_accepts(&first, n.unwrap_or_else(|| ice("generator without N")));
+        let (yes, no) = (self.new_block(), self.new_block());
+        self.branch(fits, yes, no);
+        self.switch_to(no);
+        match self.generator_member(ty, d, "nextRejected") {
+            Some(rej) => self.call_generator_member(rej, (ty, data, argv, argc), out),
+            None => {
+                self.any_drop_args(argv, 0, argc);
+                self.ret_status(ST_UNSUPPORTED);
+            }
+        }
+        self.switch_to(yes);
+        self.call_generator_member(r, (ty, data, argv, argc), out);
+        self.switch_to(none);
+    }
+
+    /// In a call slot: call generator method `r` with the first argument (converted to its
+    /// parameter's type; more are dropped) and finish with `ST_OK`, or `ST_THREW` where the slot
+    /// catches its error (any_threw.rs).
+    fn call_generator_member(
+        &mut self,
+        r: Ready,
+        (ty, data, argv, argc): (TyId, vir::Local, vir::Local, vir::Local),
+        out: &Place,
+    ) {
         let f = self.cx.fn_def(r.def);
         let params: Vec<TyId> = f.params[1..].iter().map(|p| p.ty).collect();
         let params: Vec<TyId> = params
             .into_iter()
             .map(|t| self.cx.subst(t, &r.targs))
             .collect();
-        // `(value)`: the first argument; more are dropped.
         let args = self.any_fixed_params(argv, argc, &params);
         self.any_drop_args(argv, params.len() as u64, argc);
         let this = self.any_this(data, ty);
@@ -145,7 +172,6 @@ impl FnLower<'_, '_> {
             None => self.any_invoke(&r, this, args, out),
         }
         self.ret_status(ST_OK);
-        self.switch_to(none);
     }
 
     /// Generator class `d`'s `[GENERATOR_RETURN_VALUE](value)`, ready to call on a `ty`.
