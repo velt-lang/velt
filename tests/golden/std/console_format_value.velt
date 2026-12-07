@@ -521,3 +521,14 @@ const u: u8 = 200;
 console.log(fmt("%s|%d|%i|%f|%j|%o|%O|%c|"), k, k, k, k, k, k, k, k);
 console.log(fmt("%s|%d|%i|%f|%j|%o|%O|%c|"), u, u, u, u, u, u, u, u);
 console.log(fmt("%d:"), k, u);
+
+// A module-level `let` a function assigns holds what it was given, not its initializer.
+let lineFmt = "%s!";
+let seen = "";
+const update = (v: string): void => {
+  lineFmt = "%s?";
+  seen = v;
+};
+update("last");
+console.log(lineFmt, "q");
+console.log(seen, 1);
