@@ -197,7 +197,9 @@ function* range(n: i64): Generator<i64> {
   call takes the embedded path below. Over a `Generator` source in a generator with an `N`, or
   in a program that calls `throw()`, `yield*` also hands the caller's `next(value)`, `throw(e)`
   and `return()` to the inner generator. Closing the outer generator inside the loop closes
-  the inner iterator.
+  the inner iterator; over a generator (a call or a `Generator` value) the loop closes it in a
+  `finally` that returns when a `return` in the inner generator's `finally` ended that close,
+  so `return(v)` through `any` gives `undefined` there, as JavaScript does (sync and async).
 - **Widening.** A generator that throws `E` is accepted where a generator that throws a wider
   `F` is expected, as TypeScript allows: the compiler passes its values through a generator of
   the wider type (`generatorWiden` in `std/prelude/iter.velt`), as it widens a promise. An
