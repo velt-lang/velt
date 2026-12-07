@@ -2,11 +2,13 @@
 // step 3) on Windows: `CreateThread` on a C function Velt exports (`@export`, its address from
 // `exportedAddress`; a `void* f(void*)` is what `LPTHREAD_START_ROUTINE` calls on x64 and arm64,
 // whose `DWORD` result is the low half of the pointer returned), with the stack every thread that
-// runs tasks has, and the number of active cores, the default worker count (kernel32).
+// runs tasks has, and the number of active cores this process may use (its affinity mask, a job
+// object's CPU rate cap), the default worker count (kernel32).
 //
 // The handle is closed at once: no thread is ever joined, and one that returns ends then.
 
 import { Ptr } from "velt/ffi/ptr";
+import * as cq from "./cpu_quota";
 import * as m from "./sched_mem";
 
 /** Can this OS start worker threads? (The default variant cannot: one worker.) */
@@ -22,22 +24,89 @@ const ALL_PROCESSOR_GROUPS: u16 = 0xffff;
 // Pointers are `Ptr`s, and `CloseHandle`'s `HANDLE` a `Ptr<void>`, as in std's other
 // declaration of it (std/process/child/pipes_win32.velt): one C symbol has one signature in a
 // program.
+/** C's `SECURITY_ATTRIBUTES`: never passed. */
+declare c type _SECURITY_ATTRIBUTES;
+
 declare c("c") function CreateThread(
-  attributes: Ptr<u8> | null,
-  stack: usize,
-  start: Ptr<u8> | null,
+  attributes: Ptr<_SECURITY_ATTRIBUTES> | null,
+  stack: u64,
+  start: Ptr<void> | null,
   arg: Ptr<u8> | null,
   flags: u32,
-  id: Ptr<u8> | null,
-): usize;
+  id: Ptr<u32> | null,
+): Ptr<void> | null;
 declare c("c") function CloseHandle(file: Ptr<void> | null): i32;
 declare c("c") function GetActiveProcessorCount(group: u16): u32;
+declare c("c") function GetCurrentProcess$cpu(): Ptr<void>;
+declare c("c") function GetProcessAffinityMask$cpu(
+  process: Ptr<void>,
+  processMask: Ptr<u64> | null,
+  systemMask: Ptr<u64> | null,
+): i32;
+declare c("c") function QueryInformationJobObject(
+  job: Ptr<void> | null,
+  infoClass: i32,
+  info: Ptr<void> | null,
+  length: u32,
+  returned: Ptr<u32> | null,
+): i32;
+declare c("c") function calloc$cpu(n: usize, size: usize): Ptr<u8> | null;
+declare c("c") function free$cpu(p: Ptr<u8> | null): void;
 
-/** The active cores (at least 1). */
+/** `JobObjectCpuRateControlInformation`. */
+const JOB_CPU_RATE: i32 = 15;
+
+/**
+ * The active cores this process may use (at least 1): those of its affinity mask, no more than its
+ * job object's CPU rate cap allows, rounded up (#4562). The mask is the processor group's the
+ * process runs in (Windows 10 keeps a process in one group, even with more than 64 processors);
+ * a process whose threads span several groups (Windows 11's default there) gets no mask, and
+ * every active processor counts. As Rust's `available_parallelism` reads the mask; .NET reads the
+ * cap too. The job read is the process's own: in a nested job, the cap of a job above it (whose
+ * share this job's rate is) is not seen, so the count can come out too high, never too low.
+ */
 export function cores(): usize {
   // SAFETY: no precondition.
-  const n = unsafe { GetActiveProcessorCount(ALL_PROCESSOR_GROUPS) };
-  return n < 1 ? 1 : n as usize;
+  const all = unsafe { GetActiveProcessorCount(ALL_PROCESSOR_GROUPS) };
+  let n = all < 1 ? 1 : all as usize;
+  // SAFETY: calloc has no precondition; its result is checked.
+  const block = unsafe { calloc$cpu(1, 32) };
+  if (block === null) {
+    return n;
+  }
+  const b = Ptr.addressOf(block);
+  // SAFETY: no precondition; the block holds both masks (16 bytes) and the job's rate control
+  // (8) with its returned length (4), and is freed once, after its last read.
+  unsafe {
+    const self = GetCurrentProcess$cpu();
+    if (GetProcessAffinityMask$cpu(self, Ptr.orNull<u64>(b), Ptr.orNull<u64>(b + 8)) !== 0) {
+      let mask = m.ld(b);
+      let k: usize = 0;
+      while (mask !== 0) {
+        mask = mask & (mask - 1);
+        k++;
+      }
+      if (k > 0 && k < n) {
+        n = k;
+      }
+    }
+    // A null job: the one this process is in, if any.
+    const got = QueryInformationJobObject(
+      null,
+      JOB_CPU_RATE,
+      Ptr.orNull<void>(b + 16),
+      8,
+      Ptr.orNull<u32>(b + 24),
+    );
+    if (got !== 0) {
+      const cap = cq.rateCores(m.ld32(b + 16), m.ld32(b + 20), all as usize);
+      if (cap > 0 && cap < n) {
+        n = cap;
+      }
+    }
+    free$cpu(block);
+  }
+  return n;
 }
 
 /**
@@ -57,25 +126,25 @@ export function startDetached(start: usize, arg: usize): bool {
 }
 
 function startThread(start: usize, arg: usize): bool {
-  let h: usize = 0;
+  let h: Ptr<void> | null = null;
   // SAFETY: no security attributes and no id wanted (NULL); `start` is a C function of the
   // signature `CreateThread` calls; `arg` is passed through to it.
   unsafe {
     h = CreateThread(
       null,
-      STACK,
-      m.ptr(start),
+      STACK as u64,
+      Ptr.orNull<void>(start),
       m.ptrTo<u8>(arg),
       STACK_SIZE_PARAM_IS_A_RESERVATION,
       null,
     );
   }
-  if (h === 0) {
+  if (h === null) {
     return false;
   }
   // SAFETY: the handle `CreateThread` returned, closed once; the thread runs on without it.
   unsafe {
-    CloseHandle(m.ptrTo<void>(h));
+    CloseHandle(h);
   }
   return true;
 }

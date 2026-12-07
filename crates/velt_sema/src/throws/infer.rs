@@ -32,6 +32,7 @@ pub(crate) fn infer_all(cx: &mut Ctx) {
             _ => break,
         }
     }
+    cx.note_any_generators();
     cx.record_recursion_hints(&fns);
 }
 
