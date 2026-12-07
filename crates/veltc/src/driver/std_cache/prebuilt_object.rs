@@ -125,9 +125,10 @@ pub(super) fn build(
         prebuilt::kept_exports(module_entry, host),
     )?;
     import_process_statics(&mut program);
-    // WebAssembly's writer is the runtime's (std/lang/hooks/out_rt.velt), with no buffers of the
-    // program's: the object keeps its own calls of it, and the program exports nothing for it.
-    let calls = match wasm {
+    // The executor's object on WebAssembly keeps its own calls of the writer and of the end of a
+    // panic, whose thread-local mark it shares with the program (`prebuilt::thread_shared`); every
+    // other object calls the program's, as natively: their copies would be state of their own.
+    let calls = match wasm && module_entry == prebuilt::EXECUTOR {
         true => vec![],
         false => declare_calls_out(&mut program)?,
     };
