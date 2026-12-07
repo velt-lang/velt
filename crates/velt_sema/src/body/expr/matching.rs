@@ -514,6 +514,11 @@ impl FnCx<'_, '_> {
             self.expr(rhs, exp, Want::Move);
             return s;
         }
+        // A `void` result is `undefined`: the left side runs, the value is the right side's. A
+        // `push` that gives nothing here (`push_rule.rs`) is a number in TypeScript: the left.
+        if s.ty == self.cx.ty.unit && !self.array_push(lhs) {
+            return self.always_nullish(s, rhs, exp, span);
+        }
         if self.param_shaped(s.ty) {
             return self.param_nullish(s, rhs, span);
         }

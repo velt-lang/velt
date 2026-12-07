@@ -3,8 +3,10 @@
 
 import { recv$net } from "#net-calls";
 import * as r from "#reactor";
+import * as bd from "velt/lang/hooks/sched_budget";
 import * as io from "velt/lang/hooks/sched_io";
 import * as m from "velt/lang/hooks/sched_mem";
+import * as tb from "velt/lang/hooks/sched_io_table";
 import * as wt from "velt/lang/hooks/sched_io_wait";
 
 /** `MSG_PEEK`: the same on Linux, macOS and Windows. */
@@ -41,4 +43,33 @@ export function readReady(s: usize): bool {
     }
     return true;
   }
+}
+
+/** The size from which a read on a reactor that asks for events again peeks first (`readyNow`). */
+const PEEK_FROM: u64 = 16384;
+
+/**
+ * May a read of `size` bytes of handle `h` find something now (`read` takes its buffer only
+ * then)? Its source's readiness, without a system call: up after an event or a read that took
+ * bytes and filled its buffer, down once a read found the socket drained. (A new socket starts
+ * readable: its first read tries at once, and a buffer it took for nothing is freed before it
+ * waits.) A closed or aborted handle too, for the read to report it. False with the poll's budget
+ * spent: the read waits (and yields) first. Where events come once per ask (Windows' AFD polls,
+ * `r.REARMS`) the readiness stays up after a read that took fewer bytes than asked, and a poll's
+ * completion reaped after a read drained the socket sets it again, so there a peek decides for a
+ * buffer of `PEEK_FROM` bytes or more (`readReady`): finding nothing clears it and asks for the
+ * next event, before the buffer is taken. A smaller read goes by the readiness (the peek would
+ * cost more than the buffer).
+ */
+export function readyNow(h: u64, size: u64): bool {
+  const s = tb.enter(h);
+  if (s === 0) {
+    return true;
+  }
+  const peek = r.REARMS && size >= PEEK_FROM;
+  const may =
+    (m.ld32(s + io.S_FLAGS) & io.F_ABORTED) !== 0 ||
+    (!bd.spent() && (peek ? readReady(s) : wt.satisfied(s, io.K_READ, 0)));
+  tb.leave(s);
+  return may;
 }

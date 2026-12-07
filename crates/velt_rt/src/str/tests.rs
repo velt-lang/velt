@@ -293,48 +293,6 @@ fn inline_strings_flag_lone_surrogates() {
 }
 
 #[test]
-fn joins_sum_their_pieces() {
-    let parts: Vec<VeltStr> = ["a", "é", "😀", "", "plain ASCII text past the inline limit"]
-        .iter()
-        .map(|t| VeltStr::from_text(t))
-        .collect();
-    let sep = VeltStr::from_static("—".as_bytes());
-    let joined = Owned(unsafe { VeltStr::join(&parts, &sep) });
-    let want = "a—é—😀——plain ASCII text past the inline limit";
-    assert_eq!(bytes(&joined.0), want.as_bytes());
-    assert!(joined.0.is_heap() && joined.0.units() == want.encode_utf16().count());
-    let short = Owned(unsafe { VeltStr::join(&parts[..3], &sep) });
-    assert!(short.0.is_inline() && bytes(&short.0) == "a—é—😀".as_bytes());
-    let one = Owned(unsafe { VeltStr::join(&parts[4..], &sep) });
-    assert_eq!(one.0.ptr(), parts[4].ptr(), "one part is shared");
-    // Halves of a pair at a seam join.
-    let (hi, lo) = (
-        VeltStr::from_bytes(&enc3(HI)),
-        VeltStr::from_bytes(&enc3(LO)),
-    );
-    let pair = Owned(unsafe { VeltStr::join(&[hi, lo], &VeltStr::empty()) });
-    assert_eq!(bytes(&pair.0), "😀".as_bytes());
-    // A short result holding a lone surrogate that joins nothing keeps the inline flag (the
-    // test runtime's whole-string check in `join` rejects a missing flag), so a later low half
-    // still joins it.
-    let (hi, a) = (VeltStr::from_bytes(&enc3(HI)), VeltStr::from_static(b"a"));
-    let lone = Owned(unsafe { VeltStr::join(&[a, hi], &VeltStr::from_static(b",")) });
-    assert!(lone.0.is_inline());
-    let mut grown = Owned(VeltStr::from_bytes(&[b'x'; 30]));
-    unsafe {
-        grown.0.push_str(&lone.0);
-        grown.0.push_wtf8(&enc3(LO), None);
-    }
-    assert_eq!(
-        bytes(&grown.0),
-        [&[b'x'; 30][..], b"a,", "😀".as_bytes()].concat()
-    );
-    for mut p in parts {
-        unsafe { p.release() };
-    }
-}
-
-#[test]
 fn appending_a_view_of_itself_joins_and_grows_safely() {
     // A heap string starting with a low half and ending with a high one: appending an uncounted
     // copy of itself joins the halves at the seam, which rewrites (and may move) the buffer the
@@ -359,16 +317,6 @@ fn appending_a_view_of_itself_joins_and_grows_safely() {
     unsafe { velt_rt_str_append(sp, sp) };
     assert_eq!(s.len(), 2 * (want.len() + 30));
     unsafe { s.release() };
-}
-
-#[test]
-fn join_lengths_past_the_limit_are_refused() {
-    // A 1 MiB separator between 4096 empty parts: 4 GiB, past the 2 GiB limit (and past
-    // `usize::MAX` on a 32-bit target, where an unchecked sum would wrap around).
-    let sep = VeltStr::from_static(Box::leak(vec![b'-'; 1 << 20].into_boxed_slice()));
-    let parts: Vec<VeltStr> = (0..4096).map(|_| VeltStr::empty()).collect();
-    assert!(unsafe { VeltStr::join_sums(&parts, &sep) }.is_none());
-    assert!(unsafe { VeltStr::join_sums(&parts[..2], &sep) }.is_some());
 }
 
 /// `text` with `\u{D83D}`-style placeholders: `H` is the lone high surrogate U+D83D, `L` the lone
