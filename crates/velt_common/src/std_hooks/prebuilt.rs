@@ -480,16 +480,15 @@ pub fn for_target(object: &str, wasm: bool, host: bool) -> bool {
     }
 }
 
-/// The objects no WebAssembly build links, whose programs load the modules instead, as before:
-/// - std's native writer (WebAssembly's is out_rt.velt; this one's `@export`s have no
-///   WebAssembly form);
-/// - a `Mutex`'s waiting, whose code reaches WASI's clock buffer, a thread-local value of a
-///   module the program loads too (its copy would be state of its own).
-const NATIVE_ONLY: &[&str] = &["lang_hooks_out_native", "lang_hooks_mutex_slow"];
+/// The objects no WebAssembly build links, whose programs load the modules instead, as before: a
+/// `Mutex`'s waiting, whose code reaches WASI's clock buffer, a thread-local value of a module the
+/// program loads too (its copy would be state of its own).
+const NATIVE_ONLY: &[&str] = &["lang_hooks_mutex_slow"];
 
-/// The objects that call C functions (weak references' `calloc` and `sched_yield`): no JS host
-/// build links them, as it has no C library; nothing there reaches their hooks.
-const C_CALLERS: &[&str] = &["lang_hooks_weak"];
+/// The objects that call C functions (weak references' `calloc` and `sched_yield`, std's writer's
+/// `write`): no JS host build links them, as it has no C library; nothing there reaches their
+/// hooks (a JS host's writer is the runtime's, out_rt.velt).
+const C_CALLERS: &[&str] = &["lang_hooks_weak", "lang_hooks_out_native"];
 
 /// Can a hook of signature `sig` be prebuilt: a function, neither generic, `async` nor
 /// throwing, whose parameters are numbers and `bool`s (by value) and `&string`s, and whose
