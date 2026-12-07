@@ -7,7 +7,9 @@
 //!   `tests/std/` and `examples/`; a changed helper next to them (a `.velt` file in the same
 //!   directory of a `tests/` tree) selects the test files of its directory;
 //! - goldens: a changed `tests/golden/**/<name>.velt` with a `<name>.out`, or a changed `.out`,
-//!   `.stderr` or `.code` of one (programs that must not compile, `.err`, are deterministic).
+//!   `.stderr` or `.code` of one (programs that must not compile, `.err`, are deterministic);
+//! - Rust integration test files: a changed `crates/<crate>/tests/<name>.rs` that is a test binary
+//!   of its own and not a sweep of a whole corpus (crates/xtask/src/repeat_rust.rs).
 //!
 //! A file whose change is only whole-line comments is skipped (a `// timing:` marker added),
 //! unless the comment is a golden's `// check:` or `// requires` directive.
@@ -32,6 +34,7 @@ use std::time::{Duration, Instant};
 
 use crate::check::{cargo, exe, show, target_dir, workspace_args};
 use crate::golden_archive;
+use crate::repeat_rust;
 
 /// How many times each file runs by default.
 pub const DEFAULT_TIMES: usize = 20;
@@ -52,15 +55,33 @@ const TEST_SUFFIXES: &[&str] = &[".test.velt", ".test.ts", ".test.tsx"];
 pub struct Selection {
     pub velt_tests: BTreeSet<String>,
     pub goldens: BTreeSet<String>,
+    /// `crates/<crate>/tests/<name>.rs` test binaries ([`repeat_rust::is_rust_test`]).
+    pub rust_tests: BTreeSet<String>,
 }
 
 impl Selection {
     pub fn is_empty(&self) -> bool {
-        self.velt_tests.is_empty() && self.goldens.is_empty()
+        self.velt_tests.is_empty() && self.goldens.is_empty() && self.rust_tests.is_empty()
     }
 
     pub fn len(&self) -> usize {
-        self.velt_tests.len() + self.goldens.len()
+        self.velt_tests.len() + self.goldens.len() + self.rust_tests.len()
+    }
+
+    /// Every selected file, in the order they run.
+    pub fn files(&self) -> impl Iterator<Item = &String> {
+        (self.velt_tests.iter())
+            .chain(&self.goldens)
+            .chain(&self.rust_tests)
+    }
+
+    /// Only the Rust test files (`--only rust`: the pull request's Windows job, where the
+    /// `velt test` files and goldens are left to the queue).
+    pub fn rust_only(self) -> Selection {
+        Selection {
+            rust_tests: self.rust_tests,
+            ..Selection::default()
+        }
     }
 }
 
@@ -82,6 +103,10 @@ pub fn select(
         if is_velt_test(path) {
             if exists(path) {
                 sel.velt_tests.insert(path.clone());
+            }
+        } else if repeat_rust::is_rust_test(path) {
+            if exists(path) {
+                sel.rust_tests.insert(path.clone());
             }
         } else if let Some(golden) = golden_program(path) {
             let out = format!("{}.out", golden.strip_suffix(".velt").unwrap_or(&golden));
@@ -177,6 +202,8 @@ enum Kind {
     Harness { exe: PathBuf, dir: PathBuf },
     /// A golden, through veltc's golden test binary.
     Golden { test: PathBuf },
+    /// A Rust integration test binary.
+    Rust(repeat_rust::Built),
 }
 
 struct Outcome {
@@ -204,7 +231,7 @@ pub fn run(root: &Path, sel: &Selection, opts: &Options) -> Result<(), String> {
         opts.burners,
         opts.time_limit.as_secs()
     );
-    for f in sel.velt_tests.iter().chain(&sel.goldens) {
+    for f in sel.files() {
         println!("  {f}");
     }
     let start = Instant::now();
@@ -268,6 +295,12 @@ fn prepare(root: &Path, sel: &Selection, dry_run: bool) -> Result<Vec<Target>, S
                 kind: Kind::Golden { test: test.clone() },
             });
         }
+    }
+    for file in &sel.rust_tests {
+        targets.push(Target {
+            file: file.clone(),
+            kind: Kind::Rust(repeat_rust::build(root, file, dry_run)?),
+        });
     }
     let velt = target_dir(root).join("debug").join(exe("velt"));
     for file in &sel.velt_tests {
@@ -413,6 +446,7 @@ fn run_one(root: &Path, target: &Target, file: usize, rep: usize, work: &Path) -
             }
             c
         }
+        Kind::Rust(built) => repeat_rust::command(built),
     };
     // The debug runs of the gate use the checking allocator; each run has its own temporary
     // directory, so two runs of one test never share a file there.
@@ -578,193 +612,5 @@ fn step(root: &Path, name: &str, cmd: &mut Command, dry_run: bool) -> Result<(),
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn paths(p: &[&str]) -> Vec<String> {
-        p.iter().map(|s| s.to_string()).collect()
-    }
-
-    fn sel(changed: &[&str], files: &[&str]) -> Selection {
-        let files: Vec<String> = paths(files);
-        select(
-            &paths(changed),
-            &BTreeSet::new(),
-            |p| files.iter().any(|f| f == p),
-            |dir| {
-                files
-                    .iter()
-                    .filter(|f| f.rsplit_once('/').is_some_and(|(d, _)| d == dir))
-                    .cloned()
-                    .collect()
-            },
-        )
-    }
-
-    #[test]
-    fn changed_test_files_are_selected() {
-        let files = [
-            "packages/http-server/tests/h2.test.velt",
-            "packages/http-server/src/h2.velt",
-            "std/text/format.test.velt",
-            "tests/std/fs/read.test.velt",
-            "examples/apps/chat/tests/room.test.ts",
-        ];
-        let s = sel(&files, &files);
-        assert_eq!(
-            s.velt_tests.iter().map(String::as_str).collect::<Vec<_>>(),
-            [
-                "examples/apps/chat/tests/room.test.ts",
-                "packages/http-server/tests/h2.test.velt",
-                "std/text/format.test.velt",
-                "tests/std/fs/read.test.velt",
-            ]
-        );
-        assert!(s.goldens.is_empty());
-        // A deleted test file has nothing to run.
-        assert!(sel(&["std/text/gone.test.velt"], &[]).is_empty());
-        // Library code is not a test file.
-        assert!(sel(&["packages/http-server/src/h2.velt"], &files).is_empty());
-    }
-
-    #[test]
-    fn a_changed_helper_selects_the_tests_beside_it() {
-        let files = [
-            "tests/std/net/_server.velt",
-            "tests/std/net/a.test.velt",
-            "tests/std/net/b.test.velt",
-            "tests/std/fs/c.test.velt",
-            "packages/redis/tests/support.velt",
-            "packages/redis/tests/x.test.velt",
-        ];
-        let s = sel(
-            &[
-                "tests/std/net/_server.velt",
-                "packages/redis/tests/support.velt",
-            ],
-            &files,
-        );
-        assert_eq!(
-            s.velt_tests.iter().map(String::as_str).collect::<Vec<_>>(),
-            [
-                "packages/redis/tests/x.test.velt",
-                "tests/std/net/a.test.velt",
-                "tests/std/net/b.test.velt",
-            ]
-        );
-    }
-
-    #[test]
-    fn goldens_that_run_are_selected_by_any_of_their_files() {
-        let files = [
-            "tests/golden/lang/a.velt",
-            "tests/golden/lang/a.out",
-            "tests/golden/lang/b.velt",
-            "tests/golden/lang/b.out",
-            "tests/golden/lang/errors/c.velt",
-            "tests/golden/lang/errors/c.err",
-            "tests/golden/lang/_helper.velt",
-            "tests/golden/std/_dir/index.velt",
-            "tests/golden/std/pkg/package.velt",
-        ];
-        let s = sel(
-            &[
-                "tests/golden/lang/a.velt",
-                "tests/golden/lang/b.out",
-                "tests/golden/lang/errors/c.velt",
-                "tests/golden/lang/_helper.velt",
-                "tests/golden/std/_dir/index.velt",
-                "tests/golden/std/pkg/package.velt",
-            ],
-            &files,
-        );
-        assert_eq!(
-            s.goldens.iter().map(String::as_str).collect::<Vec<_>>(),
-            ["tests/golden/lang/a.velt", "tests/golden/lang/b.velt"]
-        );
-        assert!(s.velt_tests.is_empty());
-    }
-
-    #[test]
-    fn comment_only_changes_are_skipped() {
-        let changed = paths(&["std/a.test.velt", "std/b.test.velt"]);
-        let comment_only = BTreeSet::from(["std/a.test.velt".to_string()]);
-        let s = select(&changed, &comment_only, |_| true, |_| vec![]);
-        assert_eq!(
-            s.velt_tests.into_iter().collect::<Vec<_>>(),
-            ["std/b.test.velt"]
-        );
-    }
-
-    #[test]
-    fn only_whole_line_comments_count_as_comments() {
-        let old = "import { x } from \"y\";\n\nawait sleep(5);\n";
-        let marked = "import { x } from \"y\";\n// timing: the idle timeout is the subject\n\
-                      await sleep(5);\n";
-        assert!(same_velt_code(old, marked));
-        assert!(!same_velt_code(old, "await sleep(6);\n"));
-        assert!(!same_velt_code(
-            old,
-            &old.replace("sleep(5);", "sleep(5); // x")
-        ));
-        // A golden's directives change how it runs.
-        assert!(!same_velt_code(old, &format!("// check: no leaks\n{old}")));
-        assert!(!same_velt_code(old, &format!("// requires: unix\n{old}")));
-    }
-
-    #[test]
-    fn the_runs_stop_at_the_time_limit() {
-        let opts = Options {
-            times: 3,
-            jobs: 2,
-            time_limit: Duration::ZERO,
-            burners: 1,
-            dry_run: false,
-        };
-        let targets = [Target {
-            file: "x.test.velt".into(),
-            kind: Kind::Harness {
-                exe: PathBuf::from("does-not-exist"),
-                dir: PathBuf::from("."),
-            },
-        }];
-        let work = std::env::temp_dir().join(format!("xtask-repeat-{}", std::process::id()));
-        assert!(run_all(Path::new("."), &targets, &work, &opts).is_empty());
-    }
-
-    #[test]
-    fn a_failed_run_names_the_file_and_the_repetition() {
-        let targets = [Target {
-            file: "packages/p/tests/x.test.velt".into(),
-            kind: Kind::Harness {
-                exe: PathBuf::from("x"),
-                dir: PathBuf::from("."),
-            },
-        }];
-        let outcome = |rep, ok| Outcome {
-            file: 0,
-            rep,
-            ok,
-            secs: 0.5,
-            log: format!("FAILED test_order in run {rep}"),
-        };
-        let outcomes = [outcome(1, true), outcome(2, false), outcome(3, true)];
-        let logs = std::env::temp_dir().join(format!("xtask-repeat-logs-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&logs);
-        let opts = Options {
-            times: 3,
-            jobs: 2,
-            time_limit: Duration::from_secs(60),
-            burners: 0,
-            dry_run: false,
-        };
-        let err = report(&targets, &outcomes, &logs, &opts, 0.0, 0.0).unwrap_err();
-        assert!(
-            err.contains("packages/p/tests/x.test.velt failed in repetition 2 of 3"),
-            "{err}"
-        );
-        assert!(logs.join("packages_p_tests_x_test_velt-2.log").is_file());
-        let _ = std::fs::remove_dir_all(&logs);
-        assert!(report(&targets, &outcomes[..1], &logs, &opts, 0.0, 0.0).is_ok());
-    }
-}
+#[path = "repeat_tests.rs"]
+mod tests;
