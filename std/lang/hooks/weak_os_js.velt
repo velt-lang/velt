@@ -1,0 +1,29 @@
+// velt/lang/hooks (internal): the memory of the weak core (weak_mem.velt, `#weak-os`) on a JS host
+// (wasm32-unknown-unknown), which has no C library: the runtime's blocks with their size in a
+// header (lasting_js.velt), and the JS host's byte moves (std/lang/bytes/move_js.velt). Its one
+// thread has no other to give the core to. Imports nothing of the executor's, as the other
+// variants.
+
+import { moveAt } from "../bytes/move_js";
+import { lastingRelease, lastingZeroed } from "./lasting_js";
+
+/** `n` bytes set to 0 (the program stops when there is no memory: `lastingZeroed`). */
+export function zeroed(n: usize): usize {
+  return lastingZeroed(n);
+}
+
+/** Gives back a block `zeroed` made. */
+export function release(p: usize): void {
+  lastingRelease(p);
+}
+
+/** Copies `n` bytes from `src` to `dst` (blocks of the core's, which do not overlap). */
+export function copy(dst: usize, src: usize, n: usize): void {
+  // SAFETY: both hold `n` bytes.
+  unsafe {
+    moveAt(dst, src, n);
+  }
+}
+
+/** Nothing: a JS host runs one thread. */
+export function yieldCore(): void {}

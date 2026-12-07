@@ -500,8 +500,7 @@ pub enum Intrinsic {
     RawAlloc,
     /// std only: `rawFree(p: usize, n: usize)`: `velt_rt_free` of a `rawAlloc(n)` result. Additive.
     RawFree,
-    /// std only, unsafe: `rawRealloc(p: usize, old: usize, n: usize) -> usize`: `velt_rt_realloc`
-    /// of a `rawAlloc(old)` result to `n` bytes: its new address (the old is freed). Additive.
+    /// std only, unsafe: `rawRealloc(p, old, n: usize) -> usize`: `velt_rt_realloc`. Additive.
     RawRealloc,
     /// `(s, i: u64)` → u8: byte `i` of the UTF-8 bytes of `s`, unchecked (std checks the range
     /// against `StrByteLen`). The bytes are read where the string keeps them.
@@ -604,7 +603,6 @@ pub enum Intrinsic {
     /// without awaiting (its drop): as `AsyncGeneratorReturn`, except a body whose cleanup at that
     /// `yield` would `await` is cancelled (drops only, like a cancelled async function).
     AsyncGeneratorDispose,
-
     // Weak references (std/prelude/weak.velt; rt_abi.md "Weak references")
     /// std only: `weakMapSet<K, V>(m: u32, key: borrow K, value: owned V): u32` — store `value`
     /// for the object `key` in weak map `m`, creating the map first when `m` is 0 (with `K`'s and

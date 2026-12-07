@@ -1,5 +1,0 @@
-// velt/task (internal): the runtime functions velt/task calls: the workers'.
-
-export declare function velt_rt_worker_count(): u64;
-
-export declare function velt_rt_current_worker(): u64;
