@@ -63,6 +63,11 @@
 //!   (`VELT_SIMD_DISABLE=sha`: `velt/simd`'s emulation and std's portable code on a CPU that has
 //!   the instructions, #1330; `VELT_THREADS=1 VELT_RESCUE=1`: one worker with the stall rescue).
 //!
+//! - `VELT_GOLDEN_PASSED=<file>` passes a run by identity: a run whose key (what it builds, links
+//!   and runs with, `golden_skip`) the file lists is not built or run again; `VELT_GOLDEN_RECORD=
+//!   <file>` writes the keys of the runs of every golden that passed. CI keeps the keys of the
+//!   run that tested `main`'s newest commit (maintaining.md "Merging").
+//!
 //! Filter with `VELT_GOLDEN=<substring>` (several separated by `,`: a file matching any of them
 //! runs), or `VELT_GOLDEN_FILE=<file>` (one substring per line). `VELT_GOLDEN_SHARD=<i>/<n>` checks only the i-th of n interleaved shards (1-based), so
 //! CI can spread the goldens over several machines. A program running longer than
@@ -92,11 +97,13 @@ use std::process::Command;
 
 mod golden_checks;
 mod golden_sample;
+mod golden_skip;
 use golden_checks::{
     heap_block_limit, heap_string_limit, leak_allowance, leaked_blocks, too_many_blocks,
     too_many_strings,
 };
 use golden_sample::{hook_objects, path_hash, release_backend};
+use golden_skip::Checked;
 mod known_failing;
 mod no_window;
 mod process_tree;
@@ -186,19 +193,29 @@ fn golden() {
         }
     }
     let known = known_failing::known_failing();
-    let results = run_parallel(velt, &runnable, &work);
+    let skip = golden_skip::Skip::from_env(&root, Path::new(velt));
+    let results = run_parallel(velt, &runnable, &work, skip.as_ref());
     report_slowest(&runnable, &results);
-    let results = results.into_iter().map(|(errs, _)| errs);
+    let mut passed_keys = std::collections::BTreeSet::new();
+    let mut by_identity = vec![];
+    let results = results.into_iter().map(|(checked, _)| checked);
     let mut failures = vec![];
     let mut pending_failures = 0;
     let mut known_failures = 0;
-    for ((f, rel), errs) in runnable.iter().zip(results) {
+    for ((f, rel), checked) in runnable.iter().zip(results) {
         let entry = known.get(rel.replace('\\', "/").as_str());
+        let errs = checked.errs;
+        if checked.by_identity > 0 {
+            by_identity.push(format!(
+                "{rel} ({} of {})",
+                checked.by_identity, checked.runs
+            ));
+        }
         if errs.is_empty() {
             match known_failing::on_pass(rel, entry) {
                 known_failing::OnPass::Fail(e) => failures.push(e),
                 known_failing::OnPass::Report(line) => known_failing::report(&line),
-                known_failing::OnPass::Nothing => {}
+                known_failing::OnPass::Nothing => passed_keys.extend(checked.keys),
             }
             continue;
         }
@@ -214,6 +231,9 @@ fn golden() {
     }
     for s in &skipped {
         println!("golden: skipped {s}");
+    }
+    if let Some(skip) = &skip {
+        skip.report(&by_identity, &passed_keys);
     }
     println!(
         "golden: {} files, {} failures, {} failures in pending milestones and {} known (VELT_GOLDEN_STRICT=1 to fail on them)",
@@ -238,7 +258,7 @@ fn golden() {
 
 /// The `VELT_GOLDEN_SLOWEST` (default 20) goldens that took longest, with their share of the
 /// time all of them took (build and run, every mode): where the end-to-end tests' time goes.
-fn report_slowest(files: &[(PathBuf, String)], results: &[(Vec<String>, std::time::Duration)]) {
+fn report_slowest(files: &[(PathBuf, String)], results: &[(Checked, std::time::Duration)]) {
     let n = std::env::var("VELT_GOLDEN_SLOWEST")
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
@@ -328,7 +348,32 @@ fn with_variables(rel: &str) -> bool {
     (path_hash(rel) >> 8).is_multiple_of(2)
 }
 
-fn check_file(velt: &str, f: &Path, rel: &str, work: &Path) -> Vec<String> {
+fn check_file(
+    velt: &str,
+    f: &Path,
+    rel: &str,
+    work: &Path,
+    skip: Option<&golden_skip::Skip>,
+) -> Checked {
+    let mut checked = Checked::default();
+    let failures = check_runs(velt, f, rel, work, skip, &mut checked);
+    // Only a golden all of whose runs gave a key counts as passed by its keys.
+    if checked.keys.len() < checked.runs {
+        checked.keys.clear();
+    }
+    checked.errs = failures;
+    checked
+}
+
+fn check_runs(
+    velt: &str,
+    f: &Path,
+    rel: &str,
+    work: &Path,
+    skip: Option<&golden_skip::Skip>,
+    checked: &mut Checked,
+) -> Vec<String> {
+    let skip = skip.filter(|s| s.always_runs(f).is_none());
     let mut failures = vec![];
     let err_file = f.with_extension("err");
     let out_file = f.with_extension("out");
@@ -421,6 +466,19 @@ fn check_file(velt: &str, f: &Path, rel: &str, work: &Path) -> Vec<String> {
             // the program itself.
             let mut built_stderr = String::new();
             let through_build = package.is_some() || (mode.is_none() && with_variables(rel));
+            let str_limit = mode.is_none().then(|| heap_string_limit(f)).flatten();
+            let block_limit = mode.is_none().then(|| heap_block_limit(f)).flatten();
+            let counted = leak_check.is_some() || str_limit.is_some() || block_limit.is_some();
+            let vars = program_env(env.as_ref(), budgeted, mode.is_none(), counted);
+            // The run's key: written by its build, which stops at a key that passed (golden_skip).
+            let key_file = dir.join("key");
+            let arm = |build: &mut Command, exe: bool| {
+                if let Some(skip) = skip {
+                    let salt = skip.salt(f, rel, build, exe, &vars, &dir);
+                    skip.arm(build, &salt, &key_file);
+                }
+            };
+            checked.runs += 1;
             let mut cmd = match through_build {
                 false => {
                     let mut cmd = crate::no_window::command(velt);
@@ -430,6 +488,8 @@ fn check_file(velt: &str, f: &Path, rel: &str, work: &Path) -> Vec<String> {
                         .arg(f);
                     heap_hooks(&mut cmd, mode, leak_check.is_some());
                     hook_objects(&mut cmd, rel);
+                    cmd.envs(vars.iter().map(|(n, v)| (n, v)));
+                    arm(&mut cmd, false);
                     cmd
                 }
                 true => {
@@ -450,6 +510,7 @@ fn check_file(velt: &str, f: &Path, rel: &str, work: &Path) -> Vec<String> {
                         build.args(["--cpu", "native"]);
                     }
                     build.arg("-o").arg(&exe).arg(f).current_dir(&dir);
+                    arm(&mut build, true);
                     let o = run_with_timeout(build);
                     built_stderr = norm(&String::from_utf8_lossy(&o.stderr));
                     if !o.status.success() {
@@ -459,30 +520,29 @@ fn check_file(velt: &str, f: &Path, rel: &str, work: &Path) -> Vec<String> {
                         ));
                         continue;
                     }
+                    if skip.is_some() && checked.by_identity(&key_file) {
+                        continue;
+                    }
                     let mut cmd = crate::no_window::command(exe);
                     // What `velt run` tells the program it runs (`process.argv[1]`).
                     cmd.env(
                         "VELT_SCRIPT",
                         std::path::absolute(f).unwrap_or(f.to_path_buf()),
                     );
+                    cmd.envs(vars.iter().map(|(n, v)| (n, v)));
                     cmd
                 }
             };
             cmd.current_dir(&dir);
-            let str_limit = mode.is_none().then(|| heap_string_limit(f)).flatten();
-            let block_limit = mode.is_none().then(|| heap_block_limit(f)).flatten();
-            for (name, value) in run_env(env.as_ref(), budgeted) {
-                cmd.env(name, value);
-            }
-            // The debug run checks every allocation (use after free, double free, overflow)
-            // unless the caller chose otherwise (`VELT_RT_DEBUG_ALLOC=0`).
-            if mode.is_none() && std::env::var_os("VELT_RT_DEBUG_ALLOC").is_none() {
-                cmd.env("VELT_RT_DEBUG_ALLOC", "1");
-            }
-            if leak_check.is_some() || str_limit.is_some() || block_limit.is_some() {
-                cmd.env("VELT_RC_STATS", "1");
-            }
             let o = run_with_timeout(cmd);
+            if skip.is_some()
+                && !through_build
+                && o.status.success()
+                && checked.by_identity(&key_file)
+            {
+                continue;
+            }
+            let failed_before = failures.len();
             let stdout = norm(&String::from_utf8_lossy(&o.stdout));
             if let Some(allowed) = leak_check {
                 if let Some(leak) = leaked_blocks(&String::from_utf8_lossy(&o.stderr), allowed) {
@@ -523,6 +583,12 @@ fn check_file(velt: &str, f: &Path, rel: &str, work: &Path) -> Vec<String> {
                         .collect::<String>(),
                     String::from_utf8_lossy(&o.stderr)
                 ));
+            }
+            if let (true, golden_skip::Key::Built(k)) = (
+                failures.len() == failed_before,
+                golden_skip::Skip::read(&key_file),
+            ) {
+                checked.keys.push(k);
             }
         }
     } else {
@@ -606,6 +672,19 @@ fn a_heap_budget_runs_on_a_fixed_worker_count() {
     assert_eq!(run_env(Some(&one), true), one);
 }
 
+/// The variables a program runs with: [`run_env`]'s, the debug run's checking allocator (unless
+/// the caller chose, `VELT_RT_DEBUG_ALLOC=0`) and the block counts a `counted` golden checks.
+fn program_env(env: Option<&EnvVar>, budgeted: bool, debug: bool, counted: bool) -> EnvVar {
+    let mut vars = run_env(env, budgeted);
+    if debug && std::env::var_os("VELT_RT_DEBUG_ALLOC").is_none() {
+        vars.push(("VELT_RT_DEBUG_ALLOC".into(), "1".into()));
+    }
+    if counted {
+        vars.push(("VELT_RC_STATS".into(), "1".into()));
+    }
+    vars
+}
+
 /// A release build (`mode`) calls std's heap hooks with the debug runtime too (the header),
 /// unless its blocks are `counted` for a leak check: the runtime counts only its own.
 fn heap_hooks(cmd: &mut Command, mode: Option<&str>, counted: bool) {
@@ -640,14 +719,16 @@ fn run_parallel(
     velt: &str,
     files: &[(PathBuf, String)],
     work: &Path,
-) -> Vec<(Vec<String>, std::time::Duration)> {
+    skip: Option<&golden_skip::Skip>,
+) -> Vec<(Checked, std::time::Duration)> {
     let jobs = std::env::var("VELT_GOLDEN_JOBS")
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
         .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get().min(16)))
         .max(1);
     let next = std::sync::atomic::AtomicUsize::new(0);
-    let results = std::sync::Mutex::new(vec![(Vec::new(), Default::default()); files.len()]);
+    let results =
+        std::sync::Mutex::new(vec![(Checked::default(), Default::default()); files.len()]);
     std::thread::scope(|scope| {
         for _ in 0..jobs {
             let (next, results) = (&next, &results);
@@ -660,7 +741,7 @@ fn run_parallel(
                 let _ = std::fs::remove_dir_all(&dir);
                 std::fs::create_dir_all(&dir).unwrap();
                 let started = std::time::Instant::now();
-                let errs = check_file(velt, f, rel, &dir);
+                let errs = check_file(velt, f, rel, &dir, skip);
                 let took = started.elapsed();
                 // Delete this program's build outputs (exe, obj, pdb): kept around they add up
                 // to tens of GB.

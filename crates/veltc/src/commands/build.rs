@@ -63,6 +63,11 @@ pub fn run_command(args: &BuildArgs, prog_args: &[std::ffi::OsString]) -> ExitCo
         Ok((Artifact::Executable(p), input)) => {
             (vpm::relpath::absolute(&p), vpm::relpath::absolute(&input))
         }
+        // `VELT_VIR_KEY=1`: the key of what would run (`driver::vir_key`), and nothing runs.
+        Ok((Artifact::Vir(key), _)) => {
+            print!("{key}");
+            return ExitCode::SUCCESS;
+        }
         Ok((other, _)) => unreachable!("ICE: run built {other:?}"),
         Err(code) => return code,
     };
