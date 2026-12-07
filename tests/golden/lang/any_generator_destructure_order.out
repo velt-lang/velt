@@ -1,0 +1,50 @@
+outer yield inner
+inner yield 1
+inner yield 2
+inner closed
+outer yield 10
+outer closed
+result 1 2 10
+outer yield inner
+inner yield 1
+inner closed
+outer yield 10
+outer yield 20
+outer closed
+holes 1 20
+yield undefined
+default runs
+closed
+caught true bad default
+yield undefined
+default fills
+yield 2
+closed
+filled 9 2
+yield undefined
+set x undefined
+yield 2
+closed
+assigned undefined 2
+yield undefined
+default fills
+yield 2
+closed
+assigned 9 2
+yield record
+yield 5
+records closed
+record key 4 5
+holder yield gaps
+yield undefined
+default runs
+closed
+holder closed
+caught bad default
+yield undefined
+yield 2
+closed
+relay undefined 2
+relayed 1
+default fills
+array 1 2 3 9
