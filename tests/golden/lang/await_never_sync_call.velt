@@ -1,0 +1,79 @@
+// `await` of a call to a sync function that returns `never` (#4439): the call throws before
+// there is a value to await, and the error reaches the `catch` around the `await`, as in Node:
+// a function that only calls another `never` function, a method, a constant arrow, `return
+// await`, an `await` in a narrowing branch and one in an async arrow. Node twin:
+// await_never_sync_call.mjs.
+function fail(): never {
+  throw new Error("f");
+}
+
+function f(k: number): never {
+  fail();
+}
+
+class C {
+  stop(): never {
+    throw new Error("m");
+  }
+}
+
+const g = (): never => {
+  throw new Error("g");
+};
+
+async function a(): Promise<number> {
+  const v = await f(1);
+  return v;
+}
+
+async function b(): Promise<number> {
+  return await f(2);
+}
+
+async function c(): Promise<void> {
+  await new C().stop();
+}
+
+async function d(): Promise<string> {
+  const s: string = await g();
+  return s;
+}
+
+async function e(x: number | null): Promise<number> {
+  if (x === null) {
+    await fail();
+  }
+  return x;
+}
+
+async function main() {
+  for (const run of [a, b]) {
+    try {
+      console.log(await run());
+    } catch (err) {
+      console.log("caught", (err as Error).message);
+    }
+  }
+  try {
+    await c();
+  } catch (err) {
+    console.log("caught", (err as Error).message);
+  }
+  try {
+    await d();
+  } catch (err) {
+    console.log("caught", (err as Error).message);
+  }
+  try {
+    await e(null);
+  } catch (err) {
+    console.log("caught", (err as Error).message);
+  }
+  const k = async () => await f(3);
+  try {
+    await k();
+  } catch (err) {
+    console.log("caught", (err as Error).message);
+  }
+}
+
