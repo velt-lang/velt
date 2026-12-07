@@ -4,7 +4,7 @@ use super::builder::*;
 use velt_vir::vir::Ty::*;
 use velt_vir::vir::*;
 
-use crate::units::{plan, plan_apart, plan_groups, Plan};
+use crate::units::{plan, plan_apart, plan_groups, GroupCount, Plan};
 
 /// One function of a [`program`]: symbol, statements, the functions it calls (by index).
 struct Spec {
@@ -310,19 +310,53 @@ fn an_edit_moves_nothing_between_content_placed_units() {
         program(&specs)
     };
     let (before, after) = (make(0), make(400));
-    let (a, b) = (plan_groups(&before, 8), plan_groups(&after, 8));
+    let (a, b) = (
+        plan_groups(&before, GroupCount::Fixed(8)),
+        plan_groups(&after, GroupCount::Fixed(8)),
+    );
     assert!(a.units.len() > 4, "{} units", a.units.len());
-    assert_eq!(owners(&a, before.funcs.len()), owners(&b, after.funcs.len()));
+    assert_eq!(
+        owners(&a, before.funcs.len()),
+        owners(&b, after.funcs.len())
+    );
     for (ua, ub) in a.units.iter().zip(&b.units) {
         assert_eq!(ua.imports, ub.imports);
         assert_eq!(ua.statics, ub.statics);
     }
     // The contiguous split, cut by weight, moves functions on the same edit.
     let (c, d) = (plan_apart(&before, 8), plan_apart(&after, 8));
-    assert_ne!(owners(&c, before.funcs.len()), owners(&d, after.funcs.len()));
+    assert_ne!(
+        owners(&c, before.funcs.len()),
+        owners(&d, after.funcs.len())
+    );
     // A small helper goes with its caller while their group stays under the cap.
     let owner = owners(&a, before.funcs.len());
     for i in 1..=40 {
         assert_eq!(owner[i], owner[40 + i], "f{i} and h{i}");
     }
+}
+
+/// By size, std's code and the program's own go to units of their own: an edit of the program
+/// recompiles none of std's units, and the program's code is in smaller units.
+#[test]
+fn std_and_the_programs_code_get_units_of_their_own() {
+    let mut specs = vec![spec("main", 10, &(1..=60).collect::<Vec<_>>())];
+    for i in 1..=30 {
+        specs.push(spec(&format!("_V3stdP4langN3s{i}"), 1_500, &[]));
+    }
+    for i in 1..=30 {
+        specs.push(spec(&format!("_V4app{i}"), 1_500, &[]));
+    }
+    let p = program(&specs);
+    let plan = plan_groups(&p, GroupCount::BySize);
+    let owner = owners(&plan, p.funcs.len());
+    let std_units: std::collections::BTreeSet<usize> = (1..=30).map(|f| owner[f]).collect();
+    let own_units: std::collections::BTreeSet<usize> = (31..=60).map(|f| owner[f]).collect();
+    assert!(
+        std_units.is_disjoint(&own_units),
+        "{std_units:?} {own_units:?}"
+    );
+    // 45,000 statements of std in units of 24,000; 45,000 of the program's in units of 4,000.
+    assert!(std_units.len() <= 2, "{std_units:?}");
+    assert!(own_units.len() >= 8, "{own_units:?}");
 }

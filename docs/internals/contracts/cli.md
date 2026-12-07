@@ -166,9 +166,10 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   of higher-numbered units from an earlier build are removed. With `$VELT_CODEGEN_UNITS` unset,
   the split depends on the program only (not on the machine or the clang,
   `velt_codegen_llvm/src/units/mod.rs`): one unit below 80 000 VIR statements; above, one unit
-  per 24 000 statements, each function in the unit a hash of its call-chain group's first
-  symbol picks, so a unit's contents depend on its own functions and an edit recompiles the
-  units of the functions it changed. `$VELT_CODEGEN_GROUPS` = N takes N such units, `0` the
+  per 24 000 statements of std's code and one per 4 000 of the program's own and its packages',
+  each function in the unit (of its kind) a hash of its call-chain group's first symbol picks,
+  so a unit's contents depend on its own functions and an edit recompiles the units of the
+  functions it changed. `$VELT_CODEGEN_GROUPS` = N takes N such units, `0` the
   contiguous split by size instead (one per 16 000, at most 4; above 800 000 statements, one
   per 200 000, at most 16). `$VELT_CODEGEN_UNITS` = N overrides both (N contiguous units, at
   most the core count; `1`: no split).

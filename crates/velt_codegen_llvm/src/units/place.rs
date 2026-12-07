@@ -33,7 +33,14 @@ pub(super) fn owners(
     static_refs: &[Refs],
     count: usize,
 ) -> Vec<usize> {
-    let (group, parent) = groups(exported, weights, refs, static_refs, Cap::Units(count));
+    let (group, parent) = groups(
+        exported,
+        weights,
+        refs,
+        static_refs,
+        Cap::Units(count),
+        None,
+    );
     cut(weights, &group, &parent, count)
 }
 
@@ -47,14 +54,26 @@ pub(super) enum Cap {
 /// The group of every function, with groups of at most `cap` weight (unless one function is
 /// heavier): groups as [`owners`] forms them, but with a cap that does not depend on the size of
 /// the rest of the program.
+///
+/// A component joins a group only on the same `side` (per function: std's code or the
+/// program's), so no group holds both.
 pub(super) fn groups_of(
     exported: &[bool],
     weights: &[usize],
     refs: &[Refs],
     static_refs: &[Refs],
     cap: usize,
+    side: &[bool],
 ) -> Vec<usize> {
-    groups(exported, weights, refs, static_refs, Cap::Weight(cap)).0
+    groups(
+        exported,
+        weights,
+        refs,
+        static_refs,
+        Cap::Weight(cap),
+        Some(side),
+    )
+    .0
 }
 
 /// The group of every function, and the parent of every group: the group of the first referrer
@@ -65,6 +84,7 @@ fn groups(
     refs: &[Refs],
     static_refs: &[Refs],
     count: Cap,
+    side: Option<&[bool]>,
 ) -> (Vec<usize>, Vec<Option<usize>>) {
     let n = weights.len();
     let succ = successors(refs, static_refs);
@@ -83,6 +103,10 @@ fn groups(
     let mut pos = vec![usize::MAX; succ.len()];
     let mut group = vec![usize::MAX; succ.len()];
     let mut group_weight: Vec<usize> = Vec::new();
+    // Per group, the side of the function that started it (`side`).
+    let mut group_side: Vec<bool> = Vec::new();
+    let side_of =
+        |nodes: &[usize]| (side.zip(nodes.iter().find(|&&v| v < n))).is_some_and(|(s, &v)| s[v]);
     let mut parent: Vec<Option<usize>> = Vec::new();
     for c in callers_first(&succ, &comp, &members) {
         let nodes = &members[c];
@@ -92,11 +116,16 @@ fn groups(
             .iter()
             .flat_map(|&v| preds[v].iter().copied())
             .min_by_key(|&p| (pos[p], p));
+        let this_side = side_of(nodes);
         let joined = first.map(|p| group[p]).filter(|&g| {
-            !exported && weight <= SMALL_COMPONENT_WEIGHT && group_weight[g] + weight <= cap
+            !exported
+                && weight <= SMALL_COMPONENT_WEIGHT
+                && group_weight[g] + weight <= cap
+                && (side.is_none() || group_side[g] == this_side)
         });
         let g = joined.unwrap_or_else(|| {
             group_weight.push(0);
+            group_side.push(this_side);
             parent.push(first.map(|p| group[p]));
             group_weight.len() - 1
         });
@@ -115,6 +144,7 @@ fn groups(
                 let w = weights[v];
                 if weight > cap && group_weight[current] > 0 && group_weight[current] + w > cap {
                     group_weight.push(0);
+                    group_side.push(this_side);
                     parent.push(first.map(|p| group[p]));
                     current = group_weight.len() - 1;
                 }

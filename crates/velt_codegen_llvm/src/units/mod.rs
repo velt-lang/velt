@@ -172,11 +172,13 @@ pub(crate) fn plan_apart(program: &vir::Program, count: usize) -> Plan {
 /// `count`. An edit that changes one function's code changes the units of that function and of
 /// the functions that import its body, and no other unit's module, so the others come from the
 /// build cache.
-pub(crate) fn plan_groups(program: &vir::Program, count: usize) -> Plan {
-    let count = count.clamp(1, program.funcs.len().max(1));
+pub(crate) fn plan_groups(program: &vir::Program, count: GroupCount) -> Plan {
     let refs = References::of(program);
     let exported: Vec<bool> = (program.funcs.iter())
         .map(|f| f.linkage == vir::Linkage::Export)
+        .collect();
+    let side: Vec<bool> = (program.funcs.iter())
+        .map(|f| std_side(&f.symbol))
         .collect();
     let group = place::groups_of(
         &exported,
@@ -184,27 +186,59 @@ pub(crate) fn plan_groups(program: &vir::Program, count: usize) -> Plan {
         &refs.funcs,
         &refs.statics,
         GROUP_WEIGHT,
+        &side,
     );
     let groups = group.iter().max().map_or(0, |&g| g + 1);
     let mut first = vec![usize::MAX; groups];
     for (f, &g) in group.iter().enumerate() {
         first[g] = first[g].min(f);
     }
+    // Two pools of units: std's (and glue), and the rest: the program's own code and its
+    // packages', which edits change, in smaller units.
+    let library = |g: usize| {
+        program
+            .funcs
+            .get(first[g])
+            .is_none_or(|f| std_side(&f.symbol))
+    };
+    let (std_units, own_units) = match count {
+        GroupCount::Fixed(n) => (n.max(1), 0),
+        GroupCount::BySize => {
+            let (mut std_weight, mut own_weight) = (0, 0);
+            for (f, &g) in group.iter().enumerate() {
+                match library(g) {
+                    true => std_weight += refs.weights[f],
+                    false => own_weight += refs.weights[f],
+                }
+            }
+            (
+                std_weight.div_ceil(GROUP_UNIT_WEIGHT).max(1),
+                own_weight.div_ceil(OWN_UNIT_WEIGHT),
+            )
+        }
+    };
+    let total = std_units + own_units;
     // A group of statics alone has no function, and no unit.
-    let bucket: Vec<usize> = (first.iter())
-        .map(|&f| match program.funcs.get(f) {
-            Some(func) => (symbol_hash(&func.symbol) % count as u64) as usize,
+    let bucket: Vec<usize> = (0..groups)
+        .map(|g| match program.funcs.get(first[g]) {
             None => 0,
+            Some(f) => {
+                let h = symbol_hash(&f.symbol);
+                match own_units > 0 && !library(g) {
+                    true => std_units + (h % own_units as u64) as usize,
+                    false => (h % std_units as u64) as usize,
+                }
+            }
         })
         .collect();
     // Units numbered by bucket, without the empty ones.
-    let mut used = vec![false; count];
+    let mut used = vec![false; total];
     for &g in &group {
         used[bucket[g]] = true;
     }
-    let mut number = vec![0usize; count];
+    let mut number = vec![0usize; total];
     let mut next = 0;
-    for b in 0..count {
+    for b in 0..total {
         if used[b] {
             number[b] = next;
             next += 1;
@@ -214,20 +248,42 @@ pub(crate) fn plan_groups(program: &vir::Program, count: usize) -> Plan {
     assemble(program, &refs, &owner)
 }
 
-/// How many units [`plan_groups`] splits `program` into: one per [`GROUP_UNIT_WEIGHT`] of
-/// statements. The count depends on the program only, never on the machine or the clang, so the
-/// split, and the build cache's keys, are the same everywhere.
-pub(crate) fn group_count(program: &vir::Program) -> usize {
-    let total: usize = program.funcs.iter().map(weight).sum();
-    total.div_ceil(GROUP_UNIT_WEIGHT).max(1)
+/// How many units [`plan_groups`] makes: a fixed count (`VELT_CODEGEN_GROUPS=<n>`, one pool), or
+/// from the program's size, one unit per [`GROUP_UNIT_WEIGHT`] of std's code and one per
+/// [`OWN_UNIT_WEIGHT`] of the rest. The count depends on the program only, never on the machine
+/// or the clang, so the split, and the build cache's keys, are the same everywhere.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GroupCount {
+    Fixed(usize),
+    BySize,
 }
 
-/// Statements (VIR, after `velt_opt`) per unit of [`plan_groups`]: about 3 MB of LLVM IR
-/// (todo-api: 126 bytes of IR per statement). Each unit is a clang process, which costs
-/// about 40M instructions to start (Ubuntu's clang 18, linked to a shared libLLVM), so a
-/// smaller unit makes a cold build cost more than 3% over the units of [`unit_count`];
-/// an edit recompiles about one unit.
+/// Is `symbol` std's (or generated glue, `_G…`), whose code an edit of the program rarely
+/// changes, rather than the program's own or a package's?
+fn std_side(symbol: &str) -> bool {
+    [
+        "_V3std",
+        "_V15_3cgenerated_3eP3std",
+        "_G",
+        "std_",
+        "velt_rt",
+    ]
+    .iter()
+    .any(|p| symbol.starts_with(p))
+}
+
+/// Statements (VIR, after `velt_opt`) per unit of std's code in [`plan_groups`]: about 3 MB of
+/// LLVM IR (todo-api: 126 bytes of IR per statement). Each unit is a clang process with a
+/// start-up of its own, and each copies in the small bodies it calls, so smaller units make a
+/// cold build cost more; at this size todo-api's cold build retires 1.2% more instructions in
+/// clang than the contiguous split.
 const GROUP_UNIT_WEIGHT: usize = 24_000;
+
+/// ...and of the program's own code and its packages', which edits change: an edit recompiles
+/// about one such unit (todo-api's release body edit: 0.23 s of codegen, against 1.04 s in units
+/// of `GROUP_UNIT_WEIGHT`), and a cold build retires 1.3-1.8% more instructions in clang
+/// (app10k, todo-api).
+const OWN_UNIT_WEIGHT: usize = 4_000;
 
 /// [`plan_groups`]: a group stops growing at this weight.
 const GROUP_WEIGHT: usize = 2_000;
