@@ -237,7 +237,10 @@ impl Cx<'_> {
             return vec![];
         };
         let mut held: Vec<TyId> = self.facts.dyn_types.iter().copied().collect();
-        held.sort_unstable_by_key(|t| t.0);
+        // In the order of the types' spelling, not of their ids: sema numbers types in the order
+        // it meets them, which differs as std's modules load on demand or up front, and the order
+        // of the comparisons (and of the layouts they lower first) is in the VIR.
+        held.sort_by_cached_key(|t| self.type_key(*t));
         let adapter = self.dynamic_adapter(iface, &to);
         let mut out = vec![];
         for t in held {
