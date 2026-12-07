@@ -245,6 +245,14 @@ the crate. The same inputs give the same modules, diagnostics and order for ever
   converts, not evaluated) is the address of the C function lowering builds for it
   (`Work::CThunk`); `Intrinsic::CFunctionCall` (additive; the pointer, then `F`'s arguments) is a
   call through one (`vir::Callee::Ptr`). No VIR type changes.
+  `NativeCallback<F>` (#2187 step 5, c-ffi.md "Native callbacks"): sema makes `new
+  NativeCallback<F>(closure)` a call of std's `nativeCallbackOf<F, C>` (`std_hooks`
+  `ffi_native_callback_of`), whose first two arguments are `Intrinsic::NativeCallbackTrampoline`
+  and `NativeCallbackDrain` (additive; args: the closure held in a temporary, read for its type
+  only, and the `Lit::Int` position of `F`'s `CallbackContext`), the addresses lowering builds
+  (`Work::CTrampoline`, `Work::CDrain`) as `usize`. The lowered hooks `ffi_callback_enter`,
+  `ffi_callback_leave` and `ffi_callback_publish` (std/ffi/callback_slots.velt) are what a
+  trampoline calls.
 - C structs by value (#2187 layer 3, docs/internals/design/c-ffi.md "C structs"): `hir::CTy::Struct`
   (additive) is a `declare c struct` parameter or result, the declaration's type naming which.
   `vir::ExternFn::c_abi` (additive, `None` for every other extern) is the target's C calling

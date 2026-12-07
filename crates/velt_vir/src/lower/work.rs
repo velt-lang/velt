@@ -154,4 +154,9 @@ pub(super) enum Work {
     /// The C function of a function converted to a C function pointer of C function type `.1`
     /// (`CFunction<F>`, c_thunk.rs): `F`'s C signature, a call of the function.
     CThunk(DefId, TyId),
+    /// The C function C calls for `NativeCallback`s whose closure has type `.0` and whose `F` has
+    /// its `CallbackContext` at `.1` (c_callback.rs).
+    CTrampoline(TyId, u32),
+    /// The entry std's drain calls for such a callback's queued calls (c_callback.rs).
+    CDrain(TyId, u32),
 }

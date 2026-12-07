@@ -1,0 +1,35 @@
+// The rules for `new NativeCallback<F>(closure, options?)` (#2187 step 5): `F` is a C function
+// type with exactly one `CallbackContext`, the closure takes `F`'s other parameters and returns its
+// result, and the options are an object literal whose `thread` is written there.
+import { CallbackContext, NativeCallback } from "velt/ffi";
+
+type Each = (i: i32, ctx: CallbackContext) => void;
+type NoContext = (i: i32) => void;
+type TwoContexts = (a: CallbackContext, b: CallbackContext) => void;
+
+let total = 0;
+
+function make(handler: (i: i32) => void): NativeCallback<Each> {
+  return new NativeCallback<Each>(handler, { thread: "any" });
+}
+
+function main() {
+  const a = new NativeCallback((i: i32) => {});
+  const b = new NativeCallback<NoContext>((i) => {});
+  const c = new NativeCallback<TwoContexts>(() => {});
+  const d = new NativeCallback<Each>((i: string) => {});
+  const e = new NativeCallback<Each>((i) => 5);
+  const mode = "any";
+  const f = new NativeCallback<Each>((i) => {}, { thread: mode });
+  const g = make((i) => {});
+  const h = new NativeCallback<Each>((i) => {}, { capacity: 8, order: "fifo" });
+  const k = new NativeCallback<Each>(
+    (i) => {
+      total += i;
+    },
+    { thread: "any" },
+  );
+  const opts = { thread: "auto" };
+  const m = new NativeCallback<Each>((i) => {}, opts);
+  console.log(a, b, c, d, e, f, g, h, k, m);
+}

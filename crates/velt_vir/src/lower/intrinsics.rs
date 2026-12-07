@@ -82,6 +82,8 @@ impl FnLower<'_, '_> {
             (I::PtrRead, [p, i]) => self.ptr_read(p, i, ty),
             (I::CFunctionOf, [f]) => self.c_function_of(f, ty),
             (I::CFunctionCall, all) => self.c_function_call(all, ty),
+            (I::NativeCallbackTrampoline, [c, k]) => self.native_callback_entry(c, k, false),
+            (I::NativeCallbackDrain, [c, k]) => self.native_callback_entry(c, k, true),
             (I::PtrWrite, [p, i, v]) => self.ptr_write(p, i, v),
             (I::CArrived, [v]) => self.c_arrived(v, ty),
             (I::FutPoll, [f, cx]) => self.fut_intrinsic(f, Some(cx)),

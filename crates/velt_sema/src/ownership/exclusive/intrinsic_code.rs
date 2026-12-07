@@ -232,6 +232,8 @@ pub(super) fn runs_program_code(i: I) -> Code {
         // call's do.
         | I::CFunctionOf
         | I::CFunctionCall
+        | I::NativeCallbackTrampoline
+        | I::NativeCallbackDrain
         | I::StateDrop
         | I::FnAddress
         | I::SlotSize

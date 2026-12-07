@@ -372,6 +372,9 @@ pub(crate) struct Ctx<'m> {
     /// The functions converted to C function pointers (`CFunction<F>`, #2187 step 5) and where:
     /// C may call them on any thread, so module state is refused in them as in `c_exports`.
     pub c_thunks: Vec<(crate::hir::DefId, velt_common::Span)>,
+    /// The closures of `NativeCallback`s made with `thread: "any"`, and where: they run on C's
+    /// threads, so module state is refused in them as in `c_thunks`.
+    pub any_thread_callbacks: Vec<(crate::hir::DefId, velt_common::Span)>,
     /// The order each object literal of a struct or object type checked so far writes its keys
     /// in (`hir::Program::key_orders`, #1593).
     pub key_orders: Vec<(DefId, Vec<u32>)>,

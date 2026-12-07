@@ -500,6 +500,62 @@ unsafe { qsort(p, n, 4, (a, b) => byValue(b, a)); }   // an arrow that captures 
   packages can't hand one over yet.
 - It is raw native API, as `Ptr` is: only std and allowed native packages may import it.
 
+### Native callbacks: `NativeCallback<F>`
+
+A Velt closure C calls through a function pointer and the user data C passes back (#2187 step
+5; the design comment of 2026-12-07 on #2187, accepted by the owner):
+
+```ts
+type Each = (i: i32, ctx: CallbackContext) => void;
+declare c("h") function h_each(n: i32, f: CFunction<Each>, ctx: CallbackContext): void;
+
+export function each(n: i32, each: (i: i32) => void): void {
+  using cb = new NativeCallback<Each>(each);
+  // SAFETY: h_each calls back during the call only.
+  unsafe { h_each(n, cb.fn, cb.context); }
+}
+```
+
+- **`F`** is a C function type (as `CFunction<F>`'s) with exactly one `CallbackContext`
+  parameter (`void *`, velt/ffi's `Ptr<CallbackTarget>`): the user data. The closure takes `F`'s
+  other parameters, of the same types, and returns its result. `cb.fn` is a `CFunction<F>`,
+  `cb.context` the user data, both handed to C in unsafe code (sema
+  `body/expr/native_callback.rs`).
+- **The context is a key**, not an address: a slot's index and generation
+  (std/ffi/callback_slots.velt). Slots live in chunks that are never freed, so a call after the
+  callback was disposed finds a newer generation and stops the program, naming the misuse,
+  instead of reading freed memory.
+- **The closure owns its captures**: `new NativeCallback<F>(closure)` becomes a call of std's
+  `nativeCallbackOf<F, C>`, which moves the closure into the slot with a channel send's transfer
+  (`slotPut`). Calls of one callback run one at a time under the slot's lock; a callback called
+  again on the thread that runs it (its closure called C, which called it) stops the program.
+  Disposing it (`using`, `[Symbol.dispose]()`, or its last reference going) makes its key
+  stale, waits for calls of C's threads in flight, frees its ring and drops the closure.
+- **Where it runs** (`callbackEnter`): on a thread of the program (an executor worker or the
+  program's thread, which call C only inside a task's poll) at once, nested in the C call. From
+  a thread C started: a `void` `F` is queued into the callback's ring (atomics only, bounded by
+  `capacity`, default 1024; a full ring drops the call, counted in `cb.dropped`) and a drain task
+  posted to the executor (`sched_foreign.velt` `post`, one small allocation per batch) runs the
+  queued calls in order; a result-returning `F` stops the program, naming `thread: "any"`. With
+  `{ thread: "any" }` the closure runs on C's thread at once, under `@export`'s rules: written at
+  the construction (an arrow or a top-level function), reaching no module state
+  (`module_state_reach.rs`), its async work handed to worker 0. A real-time thread uses `"any"`.
+- **Module state** is used by a closure that runs at once as by any function its task calls (under
+  the task's module lock), and by a queued one as by a task. A read of module state shares or
+  copies what it takes, so a callback that replaces or grows module state during a C call frees
+  nothing its caller holds (tests/c_callbacks.rs). Nothing else changes for C calls: a program
+  without callbacks compiles as before.
+- **What the compiler builds** (velt_vir `lower/c_callback.rs`), per closure type and context
+  position: a trampoline with `F`'s C signature (`Work::CTrampoline`, `stops_unwind`), which
+  calls `callbackEnter` with the key and then the closure at the slot (or fills a queued call's
+  words and calls `callbackPublish`); and the drain's entry (`Work::CDrain`), which calls the
+  closure with a queued call's words. An error thrown out of the closure is reported as uncaught
+  and ends the process, a panic ends it without unwinding into C, as for `CFunction`.
+- **No keep-alive**: a live callback doesn't keep the process running; drains already posted run
+  before it ends, calls after `main` and its tasks ended are lost. A program waiting for C's calls
+  waits on a channel or promise its closure settles.
+- `NativeCallback` and `CallbackContext` are raw native API, as `Ptr` is.
+
 ### Exported functions: `@export("c_name")`
 
 A top-level Velt function that C calls by name or through its address (the Velt scheduler's
@@ -827,9 +883,9 @@ must not depend on code elsewhere.
   field, which C could write as no Velt value; `readonly S[]` can, against a `const` pointer.
   An array of structs crosses from its first element only: `S[]` has no `subarray`, and a
   `slice` is a copy, so what C writes into it is not seen in the original.
-- C calls a Velt function through a pointer only when it captures nothing (`CFunction<F>`); a
-  closure with state waits for `NativeCallback<F>`. A callback's signature takes no C struct by
-  value, and C's variadic functions can't be called back.
+- A callback's signature takes no C struct by value, and C's variadic functions can't be called
+  back. A closure for C needs an API with user data (`NativeCallback<F>`); one without takes a
+  `CFunction` of code that captures nothing.
 - `declare c const` cannot be a string; a macro of a string literal is an error.
 - `va_list` parameters (`vprintf`) cannot be declared.
 - `sources` are C only. Frameworks cannot be built from `sources`, and header lists are not
@@ -852,12 +908,8 @@ must not depend on code elsewhere.
   which runs exactly once. It counts calls in flight: passing it for a `Ptr<T>` parameter takes
   a reference for the call, `dispose()` marks it closed, the release runs when the last call
   ends, and using a closed handle throws `HandleClosed`, never a use-after-free.
-- **`NativeCallback<F>`**: a Velt closure handed to C as a trampoline and a `CallbackContext`
-  (#2187 step 5, the design comment of 2026-12-07): the closure owns its captures (`spawn`'s
-  transfer rules) and runs at once on an executor thread inside a C call, serialised per
-  callback; from C's own threads it is queued into a fixed, lock-free ring (only `void`
-  callbacks), or runs on C's thread under `@export`'s rules when it asks to. Errors never unwind
-  into C.
+- **Callbacks with `CStr` parameters** (a `const char *` copied into a `string` for the
+  closure, also into a queued call's ring), and a ring that keeps only the latest call.
 - **`PinnedBuffer<T>` and leases**: memory outside the counted heap that never moves, lent to
   native code past one call. A lease for a synchronous call is a borrow the ownership checker
   sees; one moved into an async call keeps the memory until C is done, whatever happens to the

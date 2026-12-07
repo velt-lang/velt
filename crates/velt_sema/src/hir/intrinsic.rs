@@ -278,7 +278,6 @@ pub enum Intrinsic {
     FAbs,
     /// `shared(x)` (user-visible) -> `Shared<T>`
     SharedNew,
-
     // M3 async & concurrency (user-visible builtins; https://veltlang.com/docs/reference/async/)
     /// `spawn(p: Promise<T>): Promise<T>` — start now on the runtime, returns a join handle.
     Spawn,
@@ -391,7 +390,6 @@ pub enum Intrinsic {
     /// std only: `contextLeave(prev: u64)`: the frame `prev` (`ContextEnter`'s result) is current
     /// again. Additive.
     ContextLeave,
-
     // M4 JSON (compile-time generated glue over the rt JSON reader)
     /// std only: `strCharCodeAt(s: borrow string, i: i64) -> i64` — the byte at `i`, or -1 when
     /// out of range (`s.charCodeAt(i)`, POC byte model); inline code, no call.
@@ -445,10 +443,12 @@ pub enum Intrinsic {
     /// an `@export` function (`Program::c_exports`): the argument is a `Lit::Int`, the index of its
     /// `CExport` there. For a C API taking a function pointer (`pthread_create`). Additive.
     ExportedAddress,
-    /// `CFunction<F>` (#2187 step 5): `CFunctionOf(f)`, the address of the C function built for `f`
-    /// (its `FnRef` or capture-less `Closure`, not evaluated); `CFunctionCall(p, args…)` a call.
+    /// C callbacks (#2187 step 5, contracts/README.md): `CFunctionOf(f)`, `CFunctionCall(p, args…)`;
+    /// `NativeCallbackTrampoline` / `Drain(closure, ctx index)`, the closure only read for its type.
     CFunctionOf,
     CFunctionCall,
+    NativeCallbackTrampoline,
+    NativeCallbackDrain,
     /// std only: `catchUnwind(f: () => void) -> usize` (docs/internals/design/unwinding.md): calls
     /// `f` (borrowed): 0 when it returns, or the address of the exception object of a Velt panic
     /// unwinding out of it. Lowered to the backend's `velt_eh_try` (`velt_vir::eh`). Additive.

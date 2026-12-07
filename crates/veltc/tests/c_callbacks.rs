@@ -13,6 +13,8 @@ mod reload_support;
 #[allow(dead_code)]
 mod runtime_support;
 mod test_dir;
+#[cfg(unix)]
+mod zig_env;
 
 /// A package `cb` calling the platform's C library (unchecked: the header check needs zig,
 /// tests/c_headers.rs), with `lib` as its source, and a program allowing it, with `main`.
@@ -119,5 +121,352 @@ fn a_panic_in_a_c_function_pointer_does_not_unwind_into_c() {
             out.contains("panic: can't compare -1") && !out.contains("caught"),
             "velt {args:?}:\n{out}"
         );
+    }
+}
+
+// `NativeCallback<F>`: closures C calls through a function pointer and its user data. These need
+// `VELT_ZIG` to build the C helper, as tests/c_export.rs's do, and run on Unix (the helper
+// starts a pthread).
+
+#[cfg(unix)]
+mod native {
+    use super::*;
+
+    const HEADER: &str = "#include <stdint.h>\n\ntypedef void (*each_fn)(int32_t, void *);\ntypedef int32_t (*map_fn)(int32_t, void *);\nvoid h_each(int32_t n, each_fn f, void *ctx);\nvoid h_each_thread(int32_t n, each_fn f, void *ctx);\nint32_t h_map(int32_t x, map_fn f, void *ctx);\nint32_t h_map_thread(int32_t x, map_fn f, void *ctx);\nvoid h_keep(map_fn f, void *ctx);\nint32_t h_fire(int32_t x);\n";
+
+    const SOURCE: &str = r#"#include "h.h"
+#include <pthread.h>
+
+void h_each(int32_t n, each_fn f, void *ctx) {
+  for (int32_t i = 0; i < n; i++) f(i, ctx);
+}
+
+struct job { int32_t n; each_fn f; void *ctx; int32_t x; map_fn g; int32_t r; };
+
+static void *run_each(void *p) {
+  struct job *j = p;
+  for (int32_t i = 0; i < j->n; i++) j->f(i, j->ctx);
+  return 0;
+}
+
+void h_each_thread(int32_t n, each_fn f, void *ctx) {
+  struct job j = { n, f, ctx, 0, 0, 0 };
+  pthread_t t;
+  if (pthread_create(&t, 0, run_each, &j) == 0) pthread_join(t, 0);
+}
+
+int32_t h_map(int32_t x, map_fn f, void *ctx) { return f(x, ctx); }
+
+static void *run_map(void *p) {
+  struct job *j = p;
+  j->r = j->g(j->x, j->ctx);
+  return 0;
+}
+
+int32_t h_map_thread(int32_t x, map_fn f, void *ctx) {
+  struct job j = { 0, 0, ctx, x, f, 0 };
+  pthread_t t;
+  if (pthread_create(&t, 0, run_map, &j) == 0) pthread_join(t, 0);
+  return j.r;
+}
+
+static map_fn kept;
+static void *kept_ctx;
+
+void h_keep(map_fn f, void *ctx) { kept = f; kept_ctx = ctx; }
+
+int32_t h_fire(int32_t x) { return kept(x, kept_ctx); }
+"#;
+
+    const LIB: &str = r#"import { CFunction, CallbackContext, NativeCallback } from "velt/ffi";
+
+type Each = (i: i32, ctx: CallbackContext) => void;
+type Map = (x: i32, ctx: CallbackContext) => i32;
+
+declare c("h") function h_each(n: i32, f: CFunction<Each>, ctx: CallbackContext): void;
+declare c("h") function h_each_thread(n: i32, f: CFunction<Each>, ctx: CallbackContext): void;
+declare c("h") function h_map(x: i32, f: CFunction<Map>, ctx: CallbackContext): i32;
+declare c("h") function h_map_thread(x: i32, f: CFunction<Map>, ctx: CallbackContext): i32;
+declare c("h") function h_keep(f: CFunction<Map>, ctx: CallbackContext): void;
+declare c("h") function h_fire(x: i32): i32;
+
+/** Calls `each` with 0..n-1, from C, on this thread. */
+export function each(n: i32, each: (i: i32) => void): void {
+  using cb = new NativeCallback<Each>(each);
+  // SAFETY: h_each calls back during the call only.
+  unsafe {
+    h_each(n, cb.fn, cb.context);
+  }
+}
+
+/** The same from a thread C starts and joins: the calls are queued to the program. */
+export function eachOnCThread(n: i32, each: (i: i32) => void): NativeCallback<Each> {
+  const cb = new NativeCallback<Each>(each);
+  // SAFETY: h_each_thread calls back during the call only.
+  unsafe {
+    h_each_thread(n, cb.fn, cb.context);
+  }
+  return cb;
+}
+
+/** `f(x)` from C, on this thread. */
+export function map(x: i32, f: (x: i32) => i32): i32 {
+  using cb = new NativeCallback<Map>(f);
+  // SAFETY: h_map calls back during the call only.
+  return unsafe { h_map(x, cb.fn, cb.context) };
+}
+
+/** `x * k` from a thread C starts, run there (`thread: "any"`). */
+export function scaleOnCThread(x: i32, k: i32): i32 {
+  using cb = new NativeCallback<Map>((v) => v * k, { thread: "any" });
+  // SAFETY: h_map_thread calls back during the call only.
+  return unsafe { h_map_thread(x, cb.fn, cb.context) };
+}
+
+/** `f(x)` from a thread C starts, without `thread: "any"`: a result can't be queued. */
+export function mapOnCThread(x: i32, f: (x: i32) => i32): i32 {
+  using cb = new NativeCallback<Map>(f);
+  // SAFETY: h_map_thread calls back during the call only.
+  return unsafe { h_map_thread(x, cb.fn, cb.context) };
+}
+
+/** C keeps a callback past its disposal, then calls it. */
+export function callAfterDispose(): i32 {
+  const cb = new NativeCallback<Map>((x) => x + 1);
+  // SAFETY: wrong on purpose: C keeps the pair, and calls it after `cb` is disposed.
+  unsafe {
+    h_keep(cb.fn, cb.context);
+  }
+  cb[Symbol.dispose]();
+  // SAFETY: as above.
+  return unsafe { h_fire(1) };
+}
+
+/** Registers `f` with C, which calls it on `fire`; the callback lives until disposed. */
+export function keep(f: (x: i32) => i32): NativeCallback<Map> {
+  const cb = new NativeCallback<Map>(f);
+  // SAFETY: C keeps the pair; the caller disposes the callback after its last `fire`.
+  unsafe {
+    h_keep(cb.fn, cb.context);
+  }
+  return cb;
+}
+
+/** C calls the callback it keeps. */
+export function fire(x: i32): i32 {
+  // SAFETY: `keep` registered a live callback first.
+  return unsafe { h_fire(x) };
+}
+
+/** A callback whose closure calls C, which calls the callback again. */
+export function reenter(): i32 {
+  const cb = new NativeCallback<Map>((x) => {
+    // SAFETY: the pair kept below is alive.
+    return x > 3 ? x : unsafe { h_fire(x + 1) };
+  });
+  // SAFETY: C keeps the pair until the end of this function, which disposes `cb` last.
+  unsafe {
+    h_keep(cb.fn, cb.context);
+  }
+  // SAFETY: as above.
+  return unsafe { h_fire(0) };
+}
+"#;
+
+    /// `dir/h`, the C helper's package, and `dir/app` (`main`), which allows it.
+    fn helper_project(dir: &Path, main: &str) {
+        let pkg = dir.join("h");
+        std::fs::create_dir_all(pkg.join("src")).unwrap();
+        std::fs::create_dir_all(pkg.join("native")).unwrap();
+        std::fs::write(
+            pkg.join("package.velt"),
+            "import type { Package } from \"velt/package\";\n\nexport const pkg: Package = { name: \"h\", version: \"0.1.0\", native: { c: { h: { sources: [\"native/h.c\"], headers: [\"native/h.h\"] } } } };\n",
+        )
+        .unwrap();
+        std::fs::write(pkg.join("src/lib.velt"), LIB).unwrap();
+        std::fs::write(pkg.join("native/h.h"), HEADER).unwrap();
+        std::fs::write(pkg.join("native/h.c"), SOURCE).unwrap();
+        let app = dir.join("app");
+        std::fs::create_dir_all(app.join("src")).unwrap();
+        std::fs::write(
+            app.join("package.velt"),
+            "import type { Package } from \"velt/package\";\n\nexport const pkg: Package = {\n  name: \"app\",\n  version: \"0.1.0\",\n  allowNative: [\"h\"],\n  dependencies: { h: { path: \"../h\" } },\n};\n",
+        )
+        .unwrap();
+        std::fs::write(app.join("src/main.velt"), main).unwrap();
+    }
+
+    /// `velt` in `dir/app` with `env`, sharing a zig cache across tests (tests/c_export.rs).
+    fn run(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
+        let home = dir.join("home");
+        let shared = std::env::temp_dir().join("velt-test-c-sources-zig-cache");
+        std::fs::create_dir_all(&shared).unwrap();
+        let cache = home.join("cache").join("zig");
+        std::fs::create_dir_all(&cache).unwrap();
+        let _ = std::os::unix::fs::symlink(&shared, cache.join("build-cache"));
+        let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
+        cmd.args(args)
+            .current_dir(dir.join("app"))
+            .env("NO_COLOR", "1")
+            .env("VELT_HOME", &home)
+            .env("VELT_REGISTRY", home.join("registry"));
+        for (k, v) in env {
+            cmd.env(k, v);
+        }
+        cmd.output().unwrap()
+    }
+
+    /// Debug links the helper's shared library, which Linux checks; release its archive.
+    fn modes() -> Vec<&'static [&'static str]> {
+        let mut modes: Vec<&[&str]> = vec![&["run", "--release"]];
+        if cfg!(target_os = "linux") {
+            modes.push(&["run"]);
+        }
+        modes
+    }
+
+    /// Runs `main` in each build with the debug allocator; its stdout, after checking the exit
+    /// `code` and that the allocator found nothing.
+    fn check(main: &str, code: i32) -> Vec<String> {
+        let Some(_zig) = zig_env::zig("build C sources calling back into Velt") else {
+            return vec![];
+        };
+        reload_support::build_runtime();
+        let dir = test_dir::TestDir::new();
+        helper_project(dir.path(), main);
+        let mut outs = vec![];
+        for args in modes() {
+            let o = run(dir.path(), args, &[("VELT_RT_DEBUG_ALLOC", "1")]);
+            let all = text(&o);
+            assert_eq!(o.status.code(), Some(code), "velt {args:?}:\n{all}");
+            assert!(!all.contains("velt debug-alloc:"), "velt {args:?}:\n{all}");
+            outs.push(all);
+        }
+        outs
+    }
+
+    #[test]
+    fn c_calls_a_closure_with_captured_state_and_its_captures_are_freed() {
+        let main = r#"import { channel } from "velt/sync";
+import { each, map } from "h";
+
+function main() {
+  const seen = channel<i32>(16);
+  const offset: i32[] = [100, 200];
+  each(3, (i) => {
+    seen.trySend(i + offset[1]);
+  });
+  const got: i32[] = [];
+  while (true) {
+    const v = seen.tryReceive();
+    if (v === null) {
+      break;
+    }
+    got.push(v);
+  }
+  console.log(got.join(","));
+  const label = "x".repeat(3);
+  console.log(map(20, (x) => x * 2 + (label.length as i32)));
+}
+"#;
+        for out in check(main, 0) {
+            assert!(out.starts_with("200,201,202\n43\n"), "{out}");
+        }
+    }
+
+    #[test]
+    fn a_c_thread_s_calls_are_queued_to_the_program_or_run_there_when_asked() {
+        let main = r#"import { channel } from "velt/sync";
+import { eachOnCThread, scaleOnCThread } from "h";
+
+async function main() {
+  const seen = channel<i32>(16);
+  const sender = seen;
+  const cb = eachOnCThread(4, (i) => {
+    sender.trySend(i * 10);
+  });
+  const got: i32[] = [];
+  for (let k = 0; k < 4; k++) {
+    got.push((await seen.receive()) ?? -1);
+  }
+  cb[Symbol.dispose]();
+  console.log(got.join(","));
+  console.log(scaleOnCThread(7, 6));
+}
+"#;
+        for out in check(main, 0) {
+            assert!(out.starts_with("0,10,20,30\n42\n"), "{out}");
+        }
+    }
+
+    /// A callback may replace module state during the C call it runs in, which the caller reached
+    /// before: a read of module state shares what it takes, so the caller's row stays alive (under
+    /// the debug allocator) and later reads see the new one.
+    #[test]
+    fn a_callback_may_change_module_state_a_loop_around_the_c_call_reads() {
+        let main = r#"import { fire, keep } from "h";
+
+class Row {
+  constructor(public label: string) {}
+}
+
+let rows: Row[] = [new Row("first ".repeat(3))];
+
+function replace(x: i32): i32 {
+  rows[0] = new Row(`row ${x}`);
+  return x;
+}
+
+function main() {
+  using cb = keep(replace);
+  const row = rows[0];
+  fire(7);
+  console.log(row.label.length, rows[0].label);
+}
+"#;
+        for out in check(main, 0) {
+            assert!(out.starts_with("18 row 7\n"), "{out}");
+        }
+    }
+
+    #[test]
+    fn misuse_stops_the_program_with_a_message() {
+        for (call, message) in [
+            (
+                "callAfterDispose()",
+                "C called a NativeCallback after it was disposed",
+            ),
+            (
+                "reenter()",
+                "was called again while it ran on the same thread",
+            ),
+            (
+                "mapOnCThread(1, (x) => x)",
+                "a C thread called a NativeCallback whose function returns a value",
+            ),
+        ] {
+            let main = format!("import {{ callAfterDispose, mapOnCThread, reenter }} from \"h\";\n\nfunction main() {{\n  console.log({call});\n}}\n");
+            for out in check(&main, 101) {
+                assert!(out.contains(message), "{call}:\n{out}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_error_thrown_out_of_a_callback_is_reported_as_uncaught() {
+        let main = r#"import { map } from "h";
+
+function main() {
+  console.log(map(1, (x) => {
+    if (x > 0) {
+      throw new RangeError(`no ${x}`);
+    }
+    return x;
+  }));
+}
+"#;
+        for out in check(main, 1) {
+            assert!(out.contains("Uncaught RangeError: no 1"), "{out}");
+        }
     }
 }

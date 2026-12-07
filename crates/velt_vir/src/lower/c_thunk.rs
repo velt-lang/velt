@@ -191,7 +191,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
     /// The value in the `Result` at `res` (of a function returning `ret` that may throw `err`),
     /// or, for an error, its report as uncaught and the end of the process.
-    fn ok_or_uncaught(&mut self, res: vir::Local, ret: TyId, err: TyId) -> Operand {
+    pub(super) fn ok_or_uncaught(&mut self, res: vir::Local, ret: TyId, err: TyId) -> Operand {
         let rty = self.cx.intern(TyKind::Result(ret, err));
         let rp = Place::local(res);
         let tag = Operand::Copy(proj(&rp, Proj::Field(0)));
