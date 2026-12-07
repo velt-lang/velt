@@ -226,13 +226,3 @@ impl FnCx<'_, '_> {
             .collect()
     }
 }
-
-/// The closure `h` creates: a closure expression, or a block whose value is one (a method
-/// value read from a `let` local or a field: `{ let <bound receiver> = o; closure }`).
-pub(crate) fn closure_def(h: &hir::Expr) -> Option<crate::hir::DefId> {
-    match &h.kind {
-        hir::ExprKind::Closure(d) => Some(*d),
-        hir::ExprKind::Block(b) => b.value.as_deref().and_then(closure_def),
-        _ => None,
-    }
-}

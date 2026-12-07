@@ -23,7 +23,7 @@ use velt_syntax::ast;
 
 use super::closure_captures::mutated_captures;
 use super::closure_sig::Expected;
-use crate::body::stmt::void_op;
+use crate::body::stmt_shapes::void_op;
 use crate::body::{FnCx, Frame, LocalKind, Want};
 use crate::collect::fn_placeholder;
 use crate::defs::{BodyState, DefInfo, FnKind, ParamSig};

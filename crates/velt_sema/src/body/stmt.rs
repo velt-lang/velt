@@ -4,9 +4,9 @@
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
-use super::closure_group::closure_def;
 use super::narrow::{literal_of, Fact};
 use super::pattern::BindCtx;
+use super::stmt_shapes::{closure_def, is_empty_array, is_super_call, void_op};
 use super::{FnCx, LocalKind, Want};
 use crate::defs::FnKind;
 use crate::hir::{self, StmtKind as S};
@@ -243,11 +243,14 @@ impl FnCx<'_, '_> {
             ast::ExprKind::Paren(inner)
                 if matches!(
                     inner.kind,
-                    ast::ExprKind::Update { .. } | ast::ExprKind::Assign { .. }
+                    ast::ExprKind::Update { .. }
+                        | ast::ExprKind::Assign { .. }
+                        | ast::ExprKind::Comma(_)
                 ) =>
             {
                 self.expr_stmt(inner)
             }
+            ast::ExprKind::Comma(items) => self.dropped_comma(items, e.span),
             // `await null;`: one step (`expr::await_value`).
             ast::ExprKind::Await(inner)
                 if self.f.is_async && crate::body::expr::await_value::nothing_lit(inner) =>
@@ -761,33 +764,4 @@ impl FnCx<'_, '_> {
             }
         }
     }
-}
-
-/// `[]` (possibly parenthesized).
-fn is_empty_array(e: &ast::Expr) -> bool {
-    match &e.kind {
-        ast::ExprKind::Array(xs) => xs.is_empty(),
-        ast::ExprKind::Paren(inner) => is_empty_array(inner),
-        _ => false,
-    }
-}
-
-/// `void e` (possibly parenthesized), without the parentheses.
-pub(crate) fn void_op(e: &ast::Expr) -> Option<&ast::Expr> {
-    match &e.kind {
-        ast::ExprKind::Paren(inner) => void_op(inner),
-        ast::ExprKind::Unary {
-            op: ast::UnaryOp::Void,
-            ..
-        } => Some(e),
-        _ => None,
-    }
-}
-
-/// Is `s` the statement `super(args);`?
-pub(super) fn is_super_call(s: &ast::Stmt) -> bool {
-    let ast::StmtKind::Expr(e) = &s.kind else {
-        return false;
-    };
-    matches!(&e.kind, ast::ExprKind::Call { callee, .. } if matches!(callee.kind, ast::ExprKind::Super))
 }
