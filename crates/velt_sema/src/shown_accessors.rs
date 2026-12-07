@@ -1,18 +1,26 @@
 //! The accessor properties `console.log("%o", x)` shows for a class instance
 //! (`hir::AdtDef::accessors`): Node's `showHidden` lists the accessors of a non-builtin prototype
 //! chain after the object's own properties, `[f]: [Getter/Setter]`. The class's own come first,
-//! then each base class's, each class's in declaration order, a name once. A std class is a
+//! then each base class's, each class's in declaration order, a name once, from the nearest
+//! [`PROTOTYPE_LEVELS`] classes, as Node walks no further. A std class is a
 //! builtin there, as Node leaves out the accessors of its own prototypes (`length` of a
 //! `Uint8Array`); static, `#` and abstract accessors are no prototype properties.
 
 use crate::ctx::Ctx;
 use crate::hir::{AccessorDef, AdtKind, DefId, TyKind};
 
+/// How many prototypes Node's `showHidden` lists the accessors of (`addPrototypeProperties` in
+/// lib/internal/util/inspect.js): a class's, its base's and that one's base's.
+const PROTOTYPE_LEVELS: usize = 3;
+
 /// The accessors a `%o` of a class `d` value lists.
 pub(crate) fn shown_accessors(cx: &Ctx, d: DefId) -> Vec<AccessorDef> {
     let mut out: Vec<AccessorDef> = vec![];
     let mut at = Some(d);
-    while let Some(c) = at {
+    for _ in 0..PROTOTYPE_LEVELS {
+        let Some(c) = at else {
+            break;
+        };
         let Some(a) = cx.adt(c) else {
             break;
         };
