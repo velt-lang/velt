@@ -45,8 +45,7 @@ pub const DELETED: &[&str] = &[
     "velt_rt_strbuf_push_words",
     "velt_rt_strbuf_push_bool",
     // #2196 track K S4 step 3b: std's own builder calls are std's builder (builder.velt,
-    // builder_push.velt, append.velt); a string inside a container is quoted by the
-    // `inspect_string` and `inspect_key` hooks (std/lang/string/inspect_quote.velt).
+    // builder_push.velt, append.velt).
     "velt_rt_strbuf_new",
     "velt_rt_strbuf_adopt",
     "velt_rt_strbuf_commit",
@@ -54,14 +53,18 @@ pub const DELETED: &[&str] = &[
     "velt_rt_strbuf_push_bytes",
     "velt_rt_strbuf_push_u8s",
     "velt_rt_strbuf_push_byte",
-    "velt_rt_strbuf_push_inspect_str",
-    "velt_rt_strbuf_push_inspect_key",
     "velt_rt_strbuf_finish",
     "velt_rt_strbuf_drop",
     // #2196: a string's `==` and its hash as a key (the `str_equals` and `str_hash` hooks,
     // std/lang/hooks/str_key.velt).
     "velt_rt_str_eq",
     "velt_rt_str_hash",
+    // #2196: a string's order (the `str_compare` hook, std/lang/hooks/str_order.velt).
+    "velt_rt_str_cmp",
+    // #2196: a boolean's text and `Array<string>.join` (the `bool_text` hook,
+    // std/lang/hooks/string.velt; the `string_join` hook, std/lang/string/join.velt).
+    "velt_rt_str_from_bool",
+    "velt_rt_str_join",
     // #2196: `Number(s)` of a string held as `any` (the `str_to_number` hook,
     // std/lang/hooks/string_number.velt), and deep equality's cycle guard (the `deep_eq_enter` and
     // `deep_eq_leave` hooks, std/lang/hooks/deep_eq.velt).
@@ -264,6 +267,10 @@ pub const DELETED: &[&str] = &[
     "velt_rt_process_chdir",
     "velt_rt_memory_rss",
     "velt_rt_memory_heap",
+    // #2196: a string and an object key quoted as Node's `util.inspect` writes them inside a
+    // container (std/lang/hooks/inspect.velt `inspectStr`, `inspectKey`).
+    "velt_rt_strbuf_push_inspect_str",
+    "velt_rt_strbuf_push_inspect_key",
     // #2196: a `Mutex`'s waiting (std/lang/hooks/mutex_slow.velt), and the lock word's
     // initialization, which lowering does.
     "velt_rt_mutex_init",
@@ -275,4 +282,8 @@ pub const DELETED: &[&str] = &[
     // #2196: the end of a panic (std/lang/hooks/panic.velt `panicExit`); the runtime's own
     // failures end the same way from Rust.
     "velt_rt_panic",
+    // #2196: the one report of an uncaught error (std/lang/hooks/uncaught.velt `uncaughtReport`)
+    // and the location a test case starts without (`clearThrownAt`, which only std called).
+    "velt_rt_uncaught_report",
+    "velt_rt_clear_throw_loc",
 ];

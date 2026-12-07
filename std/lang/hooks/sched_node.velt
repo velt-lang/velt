@@ -33,22 +33,22 @@
 // waker) never would: it is given up, its state dropped, as JavaScript collects a promise nobody
 // can settle together with the functions waiting for it (sched_node_lost.velt).
 
-import { inline, noInline, stateDrop, statePoll } from "velt/lang/intrinsics";
+import { inline, stateDrop, statePoll } from "velt/lang/intrinsics";
 import * as bd from "./sched_budget";
 import * as dn from "./sched_node_done";
+import * as fin from "./sched_node_finish";
 import * as dr from "./sched_node_drop";
 import * as hr from "./sched_node_handed";
 import * as m from "./sched_mem";
 import * as loc from "./sched_node_loc";
 import * as lost from "./sched_node_lost";
 import * as lk from "./sched_lock";
-import * as micro from "./sched_micro";
 import * as aw from "./sched_node_await";
 import * as al from "./sched_share_alias";
 import * as nc from "./sched_node_catch";
 import * as rp from "./sched_node_report";
 import * as sd from "./sched_share_sweep";
-import * as ss from "./sched_share_settle";
+import * as st from "./sched_node_start";
 import * as t from "./sched_task";
 import * as tr from "./sched_node_transfer";
 import * as wk from "./sched_wake";
@@ -187,7 +187,10 @@ function pollNode(f: usize, cx: usize, claim: bool): u32 {
     if ((fl & PANICKED) !== 0) {
       nc.again(m.ld(n + N_POLL));
     }
-    if (!hr.deliver(n, fl)) {
+    if (st.alone(n, fl)) {
+      // Its owner's alone: nothing else touches its flags.
+      m.st32(n + N_FLAGS, fl | DELIVERED);
+    } else if (!hr.deliver(n, fl)) {
       return 0;
     }
     loc.claim(fl, n + N_POLL);
@@ -251,6 +254,11 @@ export function adoptedDone(task: usize, n: usize, fl: u32): void {
 /** A node's drop: a lazy one is cancelled; a started one keeps running, its result dropped. */
 export function nodeDrop(f: usize): void {
   const n = nodeOf(f);
+  if (st.claimedAlone(n)) {
+    // Settled, claimed, and its owner's alone (sched_node_start.velt): only the memory goes.
+    m.release(n, m.ld32(n + N_BYTES) as usize);
+    return;
+  }
   // A converted promise gives up the holder it kept (sched_share_alias.velt).
   al.forget(n);
   const fl = m.load32(n + N_FLAGS);
@@ -301,6 +309,14 @@ export function start(
   const fl = m.load32(n + N_FLAGS);
   if ((fl & (STARTED | FINISHED)) !== 0) {
     return;
+  }
+  if (fl === 0 && m.ld(n + N_REFS) === 1) {
+    // Fresh: one that settles in its first run never binds (sched_node_start.velt).
+    if (catching === 0) {
+      return st.fresh(task, n, rdrop, rejecting);
+    }
+    nc.catchesFrom(n, catching);
+    return st.freshCaught(task, n, rdrop, rejecting);
   }
   if (catching !== 0) {
     nc.catchesFrom(n, catching);
@@ -403,50 +419,7 @@ function runIn(task: usize, n: usize, taken: bool, lent: usize): void {
       return;
     }
   }
-  if ((m.load32(n + N_FLAGS) & REJECTING) !== 0) {
-    al.keepWhereThrown(n);
-  }
-  // A handed-over node's transfer runs before FINISHED shows (sched_node_transfer.velt).
-  tr.finished(n, task);
-  // Its owner may drop or await it on another worker meanwhile (sched_node_await.velt): the old
-  // flags say whether the drop came first, and the awaiter word is claimed as `finishAwaiter` says.
-  const prev = m.or32(n + N_FLAGS, FINISHED);
-  m.st(task + t.T_LOCALS, m.ld(task + t.T_LOCALS) - 1);
-  if ((prev & DETACHED) !== 0) {
-    dropDetached(n);
-  } else if (!ss.settled(n, task, prev)) {
-    const w = aw.finishAwaiter(n, task);
-    if (w === 0) {
-      // Its owner holds it without waiting: a rejection is watched (sched_node_report.velt).
-      watchHeld(n, task);
-    } else {
-      if (wk.taskOf(w) === task) {
-        // Its awaiter is the task's root or another promise it drives: its reaction is queued
-        // now, as Node queues a promise's reactions when it settles, and that entry is its step.
-        micro.enqueueReaction(task, w);
-      } else {
-        m.wakeOwned(w);
-      }
-    }
-  }
-  dn.letGo(task, n, 2 + lent);
-  release(n);
-}
-
-// `run`'s rarer steps, out of line: `run` is inlined at every start (each async call kept as a
-// promise), and with these in it a program with many such calls doubled in size, which split it
-// into more codegen units and made it slower.
-
-/** Node `n` finished after its owner dropped it (sched_node_report.velt `dropResult`). */
-@noInline
-function dropDetached(n: usize): void {
-  rp.dropResult(n);
-}
-
-/** Node `n` of task `task` finished, its owner holding it without waiting (`rp.watch`). */
-@noInline
-function watchHeld(n: usize, task: usize): void {
-  rp.watch(n, task);
+  fin.finishRun(task, n, lent);
 }
 
 /** Is started node `w` (a waker header) among its task's woken nodes? */

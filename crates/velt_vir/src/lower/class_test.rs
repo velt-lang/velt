@@ -84,10 +84,10 @@ impl Cx<'_> {
     /// program reads. More for a class of a hook module read on demand, which a program with std
     /// read up front has whether it uses it or not, so none may move another class's id: the
     /// state of `console.log`'s line breaking (std/lang/hooks/inspect_layout_container.velt)
-    /// where the program builds one, then the iterator helpers' and the walks through `any`'s
-    /// classes, then a record view's source (record_view.rs), then the line breaking's state
-    /// where nothing builds it (its constructor is unchecked): numbered
-    /// last of all, an id no code reads.
+    /// and a tuple view's (std/lang/hooks/tuple_view.velt) where the program builds one, then
+    /// the iterator helpers' and the walks through `any`'s classes, then a record view's source
+    /// (record_view.rs), then the line breaking's state and a tuple view's where nothing builds
+    /// them (their constructors are unchecked): numbered last of all, ids no code reads.
     fn on_demand_rank(&self, d: DefId) -> u8 {
         let hir::Def::Adt(a) = self.hir.def(d) else {
             return 0;
@@ -102,7 +102,8 @@ impl Cx<'_> {
         if velt_sema::iteration_module(module) {
             return 2;
         }
-        if a.name != velt_common::std_hooks::INSPECT_LAYOUT_STATE {
+        let tuple_view = velt_common::std_hook!(tuple_view);
+        if a.name != velt_common::std_hooks::INSPECT_LAYOUT_STATE && a.name != tuple_view {
             return 0;
         }
         match a.ctor.is_some_and(|c| !self.hir.unchecked.contains(&c)) {

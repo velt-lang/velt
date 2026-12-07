@@ -6,15 +6,15 @@
 //! Since phase 2b of #377 every operation counts code units, so the runtime agrees with the model
 //! on every alphabet: ASCII, BMP, supplementary characters and lone surrogates. Every runtime
 //! string the checks touch must also carry its model length as its unit count and be canonical
-//! WTF-8, and the code-unit order ([`cmp_utf16`]) is checked on its own too. Positions are
-//! translated by std (std/lang/string/positions.velt, #2816), so a slice here is cut at the
-//! model's byte offsets.
+//! WTF-8. Positions are translated by std (std/lang/string/positions.velt, #2816), so a slice here
+//! is cut at the model's byte offsets. The code-unit order is std's
+//! (std/lang/hooks/str_order.test.velt).
 //!
 //! `VELT_UTF16_SEED` replays a failing run (the failure message prints the seed);
 //! `VELT_UTF16_CASES` changes the number of operations.
 
 use super::utf16_model::{self as model, show, wtf8_decode, wtf8_encode};
-use crate::str::{cmp_utf16, str_concat, str_drop, velt_rt_str_cmp, wtf8, VeltStr};
+use crate::str::{str_concat, str_drop, wtf8, VeltStr};
 use crate::str_ops::slice::*;
 use std::mem::MaybeUninit;
 
@@ -229,7 +229,7 @@ fn check_one(rng: &mut Rng, alphabets: &[Alphabet]) -> Result<(), String> {
         }
     }
     unsafe {
-        match rng.below(5) {
+        match rng.below(4) {
             0 => diff(format!("{}.length", show(&s)), rt_length(rs), s.len()),
             1 => {
                 // A piece cut at whole code points with its unit count, as std's `sliceWide`
@@ -257,21 +257,6 @@ fn check_one(rng: &mut Rng, alphabets: &[Alphabet]) -> Result<(), String> {
                 )
             }
             2 => {
-                // Compare with a near neighbour as often as with an unrelated string.
-                let t = if rng.chance(50) {
-                    gen_string(rng, alphabets)
-                } else {
-                    mutate(rng, &s, alphabets)
-                };
-                let rt = to_rt(rng, &t);
-                let got = velt_rt_str_cmp(rs, &rt.0).signum();
-                diff(
-                    format!("cmp {} {}", show(&s), show(&t)),
-                    got,
-                    model::cmp(&s, &t),
-                )
-            }
-            3 => {
                 // Equal text built two ways (whole, and concatenated halves) has the same bytes,
                 // which std's `==` and key hash read (std/lang/hooks/str_key.velt).
                 let cut = rng.below(s.len() + 1);
@@ -297,26 +282,6 @@ fn check_one(rng: &mut Rng, alphabets: &[Alphabet]) -> Result<(), String> {
             }
         }
     }
-}
-
-/// `s` with one code unit changed, inserted or removed: a string that shares a prefix with `s`.
-fn mutate(rng: &mut Rng, s: &[u16], alphabets: &[Alphabet]) -> Vec<u16> {
-    let mut t = s.to_vec();
-    let at = rng.below(t.len() + 1);
-    let mut c = Vec::new();
-    push_any(rng, alphabets, &mut c);
-    match rng.below(3) {
-        0 if at < t.len() => {
-            t.splice(at..at + 1, c);
-        }
-        1 if at < t.len() => {
-            t.remove(at);
-        }
-        _ => {
-            t.splice(at..at, c);
-        }
-    }
-    t
 }
 
 pub(super) fn run(
@@ -368,25 +333,6 @@ fn model_byte_pos(s: &[u16], u: usize) -> (usize, bool) {
 }
 
 #[test]
-fn utf16_order_matches_the_model() {
-    run("code-unit order", ALL_ALPHABETS, 300_000, |rng| {
-        let s = gen_string(rng, ALL_ALPHABETS);
-        let t = if rng.chance(50) {
-            gen_string(rng, ALL_ALPHABETS)
-        } else {
-            mutate(rng, &s, ALL_ALPHABETS)
-        };
-        let (a, b) = (wtf8_encode(&s), wtf8_encode(&t));
-        let got = cmp_utf16(&a, &b) as i32;
-        let want = model::cmp(&s, &t);
-        if got != want {
-            return Err(format!("{} vs {}: {got}, model {want}", show(&s), show(&t)));
-        }
-        Ok(())
-    });
-}
-
-#[test]
 fn wtf8_round_trips_every_alphabet() {
     run("WTF-8 round trip", ALL_ALPHABETS, 5_000, |rng| {
         let s = gen_string(rng, ALL_ALPHABETS);
@@ -417,11 +363,6 @@ fn model_is_consistent_on_every_alphabet() {
         // replaceAll(n, n) changes nothing when `n` has no `$`.
         if !n.contains(&(b'$' as u16)) && model::replace_all(&s, &n, &n) != s {
             return Err(format!("replaceAll(n, n): {m}"));
-        }
-        // Ordering is antisymmetric.
-        let t = mutate(rng, &s, ALL_ALPHABETS);
-        if model::cmp(&s, &t) != -model::cmp(&t, &s) {
-            return Err(format!("cmp not antisymmetric: {} {}", show(&s), show(&t)));
         }
         Ok(())
     });

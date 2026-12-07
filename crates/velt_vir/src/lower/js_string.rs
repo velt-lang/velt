@@ -82,11 +82,32 @@ impl FnLower<'_, '_> {
         true
     }
 
-    /// `push_js_object` of the object (no nothing) at `place` of the type `ty`.
+    /// `push_js_object` of the object (no nothing) at `place` of the type `ty`. Under a
+    /// `ConcatToString` (`concat_hint`), the object's class's entry comes first: a subclass's
+    /// `valueOf()` runs before `ty`'s own `toString()`.
     fn push_object_text(&mut self, buf: &Operand, place: &Place, ty: TyId) {
+        if self.concat_hint {
+            let plain = |lw: &mut Self| {
+                if !lw.push_to_string(buf, place, ty) {
+                    lw.push_object_tag(buf, place, ty);
+                }
+            };
+            if self.push_sub_to_string(buf, place, ty, plain) {
+                return;
+            }
+        }
         if self.push_to_string(buf, place, ty) {
             return;
         }
+        if self.push_sub_to_string(buf, place, ty, |lw| lw.push_object_tag(buf, place, ty)) {
+            return;
+        }
+        self.push_object_tag(buf, place, ty);
+    }
+
+    /// JS's `Object.prototype.toString` of the object at `place` (of type `ty`):
+    /// `[object Object]`, `[object Map]`, ...
+    fn push_object_tag(&mut self, buf: &Operand, place: &Place, ty: TyId) {
         let std = match self.cx.kind(ty) {
             TyKind::Adt(d, _) => self
                 .cx

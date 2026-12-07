@@ -17,7 +17,7 @@ import {
   taken,
 } from "./block";
 
-export { raceTakesStep, settledAtCall } from "#promise-race-step";
+export { raceTakesStep, settledAtCall } from "./race_step_sched";
 export { newBlock } from "./block";
 
 declare async function velt_rt_latch_wait(latch: u64): Promise<void>;

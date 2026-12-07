@@ -2,14 +2,14 @@
 // lines. Node's `formatPrimitive` splits a string longer than 16 UTF-16 units, and longer than
 // the room left on its line, after each line break, each piece quoted on its own and joined by
 // ` +` and a new line (lib/internal/util/inspect.js). The printer wrote the string quoted and
-// escaped (velt_rt's `push_inspect_string`), so this reads it back first.
+// escaped (inspect.velt's `inspectStr`), so this reads it back first.
 
+import { inspectStr } from "velt/lang/hooks/inspect";
 import { byteSlice, UNCOUNTED } from "velt/lang/string/byte_slice";
 import { pushRange } from "velt/lang/hooks/inspect_layout_pieces";
 import { hasByte, utf16Units, wordAt } from "velt/lang/hooks/inspect_layout_width";
 import { hookCall, strByteAt, strByteLen, strDataAddress } from "velt/lang/intrinsics";
 import { pushU8s } from "velt/lang/string/builder_push";
-import { pushInspectString } from "velt/lang/string/inspect_quote";
 
 /** Node's `breakLength`. */
 const BREAK_LENGTH: u64 = 80;
@@ -50,7 +50,7 @@ export function splitString(src: string, a: u64, b: u64, indent: u64): string {
         hookCall("str_push_byte", out, 0x20);
       }
     }
-    pushInspectString(out, piece);
+    inspectStr(out, piece);
     from = to;
   }
   return out;
@@ -90,8 +90,8 @@ function nextBackslash(s: string, data: u64, i: u64, end: u64): u64 {
 }
 
 /**
- * The text of the quoted string at bytes `a..b` of `s` (quotes included), as velt_rt's
- * `push_inspect_string` escaped it: `\n`, `\t`, `\b`, `\f`, `\r`, `\xHH` (a control character),
+ * The text of the quoted string at bytes `a..b` of `s` (quotes included), as inspect.velt's
+ * `inspectStr` escaped it: `\n`, `\t`, `\b`, `\f`, `\r`, `\xHH` (a control character),
  * `\uXXXX` (a lone surrogate, in WTF-8), and a backslash before any other byte, which stands for
  * that byte. `breaks` gets the offset of each line break in the text.
  */

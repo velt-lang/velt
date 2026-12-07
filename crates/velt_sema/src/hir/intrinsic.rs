@@ -69,8 +69,8 @@ pub enum Intrinsic {
     /// generic code hands a number array's memory to C (velt/fs's `readSync`). Additive.
     ArrayDataAddress,
     /// std only, unsafe: `arrayReadAddress<T>(xs) -> usize`, `ArrayDataAddress` for memory that is
-    /// only read: it does not count as a change of `xs` (an array an `RwLock` holds, in a `read`
-    /// callback: velt/fs's `writeSync`). Additive.
+    /// only read: it is no change of `xs` (an array an `RwLock` holds, in a `read` callback:
+    /// velt/fs's `writeSync`; strings read in place: std/lang/string/join.velt). Additive.
     ArrayReadAddress,
     /// std only: `arrayBytesWritten<T>(xs (modified))`, said after bytes were written at
     /// `ArrayDataAddress`'s address: a view (velt_vir array_view.rs) writes its mirror back to the
@@ -319,6 +319,7 @@ pub enum Intrinsic {
     /// active member of a union or `T | null`: a run-time test) stops with JS's `TypeError: Cannot
     /// convert a Symbol value to a string` (`String(x)` gives `Symbol(d)`; sema rejects the rest).
     TemplateToString,
+    ConcatToString, // `+`'s operand: `ToString`, hint "default" (#4494, hir_encodings.md).
     /// Compiler-internal (no source syntax): `p: Promise<T, E1>` as a `Promise<T, E2>` whose errors
     /// include `E1`'s (implicit conversion, `coerce.rs`): a lazy wrapper widening the rejection.
     PromiseWiden,
@@ -499,8 +500,7 @@ pub enum Intrinsic {
     RawAlloc,
     /// std only: `rawFree(p: usize, n: usize)`: `velt_rt_free` of a `rawAlloc(n)` result. Additive.
     RawFree,
-    /// std only, unsafe: `rawRealloc(p: usize, old: usize, n: usize) -> usize`: `velt_rt_realloc`
-    /// of a `rawAlloc(old)` result to `n` bytes: its new address (the old is freed). Additive.
+    /// std only, unsafe: `rawRealloc(p, old, n: usize) -> usize`: `velt_rt_realloc`. Additive.
     RawRealloc,
     /// `(s, i: u64)` → u8: byte `i` of the UTF-8 bytes of `s`, unchecked (std checks the range
     /// against `StrByteLen`). The bytes are read where the string keeps them.
@@ -603,7 +603,6 @@ pub enum Intrinsic {
     /// without awaiting (its drop): as `AsyncGeneratorReturn`, except a body whose cleanup at that
     /// `yield` would `await` is cancelled (drops only, like a cancelled async function).
     AsyncGeneratorDispose,
-
     // Weak references (std/prelude/weak.velt; rt_abi.md "Weak references")
     /// std only: `weakMapSet<K, V>(m: u32, key: borrow K, value: owned V): u32` — store `value`
     /// for the object `key` in weak map `m`, creating the map first when `m` is 0 (with `K`'s and
@@ -784,6 +783,7 @@ pub enum Intrinsic {
     /// number of fields in bits 0..4, the field index of the `k`-th key in bits `4 + 4k`. A type
     /// whose objects carry no order of their own answers its declaration order. Additive (#1593).
     KeyOrderWord,
+    KeyOrderSet, // `(x: borrow T, w: u64)`: generated code's `__setKeyOrder` (hir_encodings.md).
     /// `(x: borrow any) -> i64`: the `typeof` tag of the value held, as a number (0 `undefined`, 1
     /// `null`, 2 boolean, 3 number, 4 string, 5 symbol, 6 function, 7 object), read from its
     /// descriptor without a call. Additive (#924, operators through `any`).

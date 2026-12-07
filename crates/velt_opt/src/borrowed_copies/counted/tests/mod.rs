@@ -46,6 +46,10 @@ enum Between {
     StringExtern,
     /// A string's own copy (`velt_rt_str_own`, std's `byteSlice`): allocates or shares only.
     OwnExtern,
+    /// std's `setThrownAt` (a `throw`'s location), compiled into another unit.
+    ThrowLocation,
+    /// A thread-local value written (`velt_tls_set_*`).
+    ThreadLocal,
     /// A math operation (`f64.fromBits`), a statement.
     MathOperation,
     /// A pointer into the object (`&(*v).len`) read through.
@@ -70,6 +74,8 @@ struct Kit {
     freeing: FuncId,
     stuck: FuncId,
     imported: FuncId,
+    set_thrown_at: FuncId,
+    tls: ExternId,
 }
 
 fn kit() -> Kit {
@@ -82,7 +88,7 @@ fn kit() -> Kit {
         Ty::Unit,
         false,
     );
-    let other = pb.ext("velt_rt_str_join", &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
+    let other = pb.ext("velt_test_other", &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
     let alloc = pb.ext("velt_rt_alloc", &[Ty::U64, Ty::U64], Ty::Ptr, false);
     let panic = pb.ext("velt_test_panic", &[Ty::Ptr], Ty::Unit, true);
     let concat = pb.ext(
@@ -121,6 +127,13 @@ fn kit() -> Kit {
         Ty::Unit,
         velt_vir::vir::Linkage::Import,
     ));
+    let set_thrown_at = pb.add(Function::new(
+        velt_vir::mangle::mangle(velt_common::std_hook!(set_thrown_at)),
+        vec![Ty::Ptr],
+        Ty::Unit,
+        velt_vir::vir::Linkage::Import,
+    ));
+    let tls = pb.ext("velt_tls_set_1_64_0", &[Ty::U64], Ty::Unit, false);
     Kit {
         pb,
         obj,
@@ -135,6 +148,8 @@ fn kit() -> Kit {
         freeing,
         stuck,
         imported,
+        set_thrown_at,
+        tls,
     }
 }
 
@@ -214,6 +229,11 @@ fn program(between: Between) -> (Program, FuncId) {
             let args = vec![copy_local(this), copy_local(this)];
             b = call(&mut fb, b, Callee::Extern(k.own), args)
         }
+        Between::ThrowLocation => {
+            let args = vec![int(0, Ty::Ptr)];
+            b = call(&mut fb, b, Callee::Func(k.set_thrown_at), args)
+        }
+        Between::ThreadLocal => b = call(&mut fb, b, Callee::Extern(k.tls), vec![int(7, Ty::U64)]),
         Between::MathOperation => {
             // `f = math.bits_f64(7)`, a statement (its extern `k.bits` stays declared).
             let f = fb.local(Ty::F64);
@@ -374,6 +394,8 @@ fn a_copy_only_read_borrows() {
         Between::NoReturnFreeing,
         Between::StringExtern,
         Between::OwnExtern,
+        Between::ThrowLocation,
+        Between::ThreadLocal,
         Between::MathOperation,
         Between::InteriorPointer,
     ] {

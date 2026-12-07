@@ -1,0 +1,62 @@
+// check: only with VELT_THREADS=1
+// check: also with VELT_THREADS=4 VELT_RESCUE=0
+// check: also with VELT_THREADS=8 VELT_RESCUE=0
+// check: also with VELT_THREADS=1 VELT_RESCUE=1
+// A task spawned in a poll starts before input that the same reactor turn took before that poll
+// (issue #4459): two sleeps are due in one turn, and the first one's continuation spawns `x`. Node
+// starts `x` in that continuation, before the second timer's callback: `a x b`. Here both wakes
+// are on the input when `a` runs, and the end of its poll starts the spawned task ahead of `b`.
+// All tasks stay on worker 0, the spinning one too: a task not pinned may move to another worker
+// at an `await` (as in task_spawned_before_timer_input.velt).
+// Node twin: task_spawned_before_turn_input.mjs.
+function spin(ms: number): void {
+  const end = performance.now() + ms;
+  while (performance.now() < end) {}
+}
+
+const order: string[] = [];
+const spawned: Promise<void>[] = [];
+
+async function x(i: number): Promise<void> {
+  order.push(`x${i}`);
+}
+
+async function a(i: number): Promise<void> {
+  // timing: both sleeps are due by the end of `main`'s spin, so one turn takes both wakes.
+  await sleep(1);
+  order.push(`a${i}`);
+  spawned.push(spawn(x(i), { worker: 0 }));
+}
+
+async function b(i: number): Promise<void> {
+  // timing: due with `a`'s sleep, in the same turn.
+  await sleep(1);
+  order.push(`b${i}`);
+}
+
+async function phases(): Promise<void> {
+  let first = 0;
+  const rounds = 60;
+  for (let i = 0; i < rounds; i++) {
+    const ta = spawn(a(i), { worker: 0 });
+    const tb = spawn(b(i), { worker: 0 });
+    await yieldNow();
+    spin(3);
+    await ta;
+    await tb;
+    for (const s of spawned) {
+      await s;
+    }
+    spawned.length = 0;
+    const n = order.length;
+    if (order[n - 3] === `a${i}` && order[n - 2] === `x${i}` && order[n - 1] === `b${i}`) {
+      first++;
+    }
+  }
+  console.log(`spawned first in ${first} of ${rounds}`);
+}
+
+/** The rounds, pinned to worker 0 with the tasks they spawn (module docs). */
+async function main(): Promise<void> {
+  await spawn(phases(), { worker: 0 });
+}

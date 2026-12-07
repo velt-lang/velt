@@ -47,6 +47,9 @@ impl FnCx<'_, '_> {
         let [o, key, desc] = args else {
             return self.arity_error("Object.defineProperty", 3, args, span);
         };
+        if let Some(h) = self.never_arg(&[o, key, desc], span) {
+            return h;
+        }
         let Some(d) = self.descriptor(desc) else {
             self.check_args_loose(args);
             return self.error_expr(span);

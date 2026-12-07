@@ -1,0 +1,19 @@
+// A view of a tuple that reached it through an `any` parameter, and a write of an element
+// through `any`, reach the tuple itself, as in Node (#3055).
+function f(a: any): void {
+  const v = a as [number | string, string];
+  v[0] = 9;
+}
+const t: [number, string] = [1, "s"];
+f(t);
+console.log(t[0]);
+const u: [number, string] = [1, "s"];
+const a: any = u;
+a[0] = 5;
+console.log(u[0], a[0]);
+const o: object = { k: 1 };
+const pair: [object, string] = [o, "k"];
+const pr: [Record<string, any>, string] = pair;
+const b: any = pair;
+b[1] = "j";
+console.log(pair[1], pr[1]);

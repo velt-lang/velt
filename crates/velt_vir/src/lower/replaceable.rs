@@ -33,7 +33,7 @@ const STRING_WRITERS: [&str; 14] = [
     velt_common::std_hook!(str_push_text),
     velt_common::std_hook!(str_push_words),
     velt_common::std_hook!(str_push_byte),
-    velt_common::std_hook!(inspect_string),
+    velt_common::std_hook!(inspect_str),
     velt_common::std_hook!(inspect_key),
     "std/lang/string/builder_push::pushText",
     "std/lang/string/builder_push::pushU8s",

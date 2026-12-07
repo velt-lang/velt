@@ -32,7 +32,10 @@
 //! A lowered prebuilt hook its constructs demand is declared the same way ([`declared_lowered`]),
 //! and lowering's builder calls the declared function (`velt_vir` `hook_calls.rs`). A program
 //! that loads any of the module's private modules (`prebuilt::private`, the module itself
-//! among them) calls none: the object keeps their state, which would then be in two copies.
+//! among them) calls none: the object keeps their state, which would then be in two copies. One
+//! object may serve several modules (`prebuilt::object_of`: the executor's on WebAssembly, whose
+//! private modules other std modules import); a program that loads one of its private modules
+//! after its hooks were declared would be an ICE ([`late_conflicts`]): its importers load first.
 
 use rustc_hash::FxHashMap;
 use velt_common::hook_sig::{FnSig, Mode, Sig, T};
@@ -174,10 +177,9 @@ pub(crate) fn declared(cx: &mut Ctx, index: usize, module: usize) -> Option<DefI
     if let Some(&d) = cx.lazy.stubs.declared.get(&index) {
         return d;
     }
-    let private = prebuilt::private(HOOKS[index].module_entry);
-    let own_loaded = (private.iter()).any(|m| crate::collect::exports::std_module(cx, m).is_some());
-    let linked =
-        !own_loaded && (cx.loads.and_then(|l| l.prebuilt)).is_some_and(|linked| linked(index));
+    let object = prebuilt::object_of(HOOKS[index].module_entry, cx.wasm32);
+    let linked = !own_loaded(cx, object)
+        && (cx.loads.and_then(|l| l.prebuilt)).is_some_and(|linked| linked(index));
     let d = match (linked, &HOOKS[index].sig) {
         (true, Sig::Fn(sig)) => stub_info(cx, index, sig, module).map(|mut f| {
             f.name = prebuilt::symbol(&HOOKS[index]);
@@ -188,6 +190,27 @@ pub(crate) fn declared(cx: &mut Ctx, index: usize, module: usize) -> Option<DefI
     };
     cx.lazy.stubs.declared.insert(index, d);
     d
+}
+
+/// Has the program loaded a private module of object `object` (`prebuilt::private`)?
+fn own_loaded(cx: &Ctx, object: &str) -> bool {
+    (prebuilt::private(object).iter()).any(|m| crate::collect::exports::std_module(cx, m).is_some())
+}
+
+/// The objects whose hooks this check declared ([`declared`]) though the program has loaded one
+/// of their private modules since: their state would be in two copies. The modules that import
+/// the executor's internals (abort signals, the sockets) load before any hook is declared, so
+/// none is ever found (an ICE in `too_late`).
+pub(super) fn late_conflicts(cx: &Ctx) -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = vec![];
+    for (&index, d) in &cx.lazy.stubs.declared {
+        let object = prebuilt::object_of(HOOKS[index].module_entry, cx.wasm32);
+        if d.is_some() && !out.contains(&object) && own_loaded(cx, object) {
+            out.push(object);
+        }
+    }
+    out.sort_unstable();
+    out
 }
 
 /// For lowered hook `h` its constructs demand: whether it is a prebuilt hook whose module is not
@@ -206,6 +229,26 @@ pub(super) fn declared_lowered(cx: &mut Ctx, h: &velt_common::std_hooks::Hook) -
         cx.lazy.stubs.lowered_declared.push(index);
     }
     declared
+}
+
+/// On WebAssembly, where the build links the executor's prebuilt object (velt_common
+/// `std_hooks/prebuilt.rs` `EXECUTOR`): every hook lowering may call of it declared as its entry
+/// point ([`declared_lowered`]), and no executor module loaded; else false.
+pub(super) fn executor_declared(cx: &mut Ctx) -> bool {
+    if !cx.wasm32 {
+        return false;
+    }
+    use velt_common::std_hooks::prebuilt::{of_object, EXECUTOR, HOST_MODULES};
+    let hooks: Vec<_> = (of_object(EXECUTOR, true, true).map(|(_, h)| h))
+        .filter(|h| h.lowered)
+        .collect();
+    // A JS host's turns (`HOST_MODULES`): declared where the build links them, needed nowhere
+    // else (lowering calls them only for a JS host).
+    let mut all = true;
+    for h in hooks {
+        all &= declared_lowered(cx, h) || HOST_MODULES.contains(&h.module_entry);
+    }
+    all
 }
 
 /// The lowered prebuilt hooks declared for their constructs ([`declared_lowered`]) whose module

@@ -1,0 +1,17 @@
+// A view made outside a function body, of a generic call's result: a parameter default and a
+// field initializer view the one tuple, as in Node (#3055).
+function id<T>(x: T): T {
+  return x;
+}
+const pair: [number, string] = [1, "a"];
+function f(t: [number | string, string] = id(pair)): string {
+  t[1] = "d";
+  return t[0] + t[1];
+}
+class K {
+  v: [number | string, string] = id(pair);
+}
+console.log(f(), pair[1]);
+const k = new K();
+k.v[1] = "e";
+console.log(k.v[1], pair[1]);

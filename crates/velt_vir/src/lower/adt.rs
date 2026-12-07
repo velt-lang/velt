@@ -42,6 +42,12 @@ impl FnLower<'_, '_> {
                 return self.build_agg(ty, vec![b]);
             }
         }
+        // A spread literal of a type whose objects each carry their own key order: its word,
+        // from its sources', read before the fields move them (spread_word.rs).
+        let plan = at
+            .and_then(|at| self.cx.spread_plan(at))
+            .filter(|_| self.cx.order_slot(ty).is_some());
+        let spread = plan.map(|p| self.spread_word(&p, fields, ty));
         // A `presence` field given `FieldAbsent` is `null` with its flag clear; any other value
         // sets the flag (the flags are stored after the fields, `Cx::presence_slot`).
         let mut ops = self.consume_each(fields);
@@ -59,7 +65,7 @@ impl FnLower<'_, '_> {
         }
         // The order this literal writes its keys in, when each object of its type has its own.
         let written = at.and_then(|at| self.cx.literal_order(at));
-        if let Some(w) = self.order_operand(ty, written.as_deref()) {
+        if let Some(w) = spread.or_else(|| self.order_operand(ty, written.as_deref())) {
             ops.push(w);
         }
         self.build_agg(ty, ops)
@@ -131,10 +137,16 @@ impl FnLower<'_, '_> {
             return ops;
         }
         let tys = self.cx.part_types(ty);
-        ops.into_iter()
-            .zip(tys)
-            .filter(|&(_, t)| !self.cx.is_unit(t))
-            .map(|(o, _)| o)
+        // A tuple view type's literal is a plain tuple: a zero word before the elements
+        // (tuple_view.rs).
+        let word = self.cx.tuple_view(ty).then(|| cint(0, Ty::Ptr));
+        word.into_iter()
+            .chain(
+                ops.into_iter()
+                    .zip(tys)
+                    .filter(|&(_, t)| !self.cx.is_unit(t))
+                    .map(|(o, _)| o),
+            )
             .collect()
     }
 
@@ -312,6 +324,12 @@ impl FnLower<'_, '_> {
             }
         }
         self.cx.note_dyn_identity(ty, cty);
+        // A tuple put into an `any` may be viewed later from wherever the `any` goes: in a
+        // program with tuple views its type is boxed, so the `any` holds the tuple itself and a
+        // view's writes reach it (tuple_view.rs; nothing changes in a program without one).
+        if matches!(self.cx.kind(cty), TyKind::Tuple(_)) && self.cx.is_any_impl(impl_index) {
+            self.cx.note_tuple_view_source(cty);
+        }
         // A type parameter (or a deferred `T[K]`) converted to `any` / `unknown` (issue #1241)
         // instantiated with a type sema would have unpacked (an option, a union, a literal type).
         let unpack = self.cx.is_any_impl(impl_index)
@@ -407,6 +425,10 @@ impl FnLower<'_, '_> {
         };
         let (data, vtable) = match self.cx.is_any_impl(impl_index) && self.cx.array_view(cty) {
             true => self.view_any_parts(data, vtable, cty),
+            false => (data, vtable),
+        };
+        let (data, vtable) = match self.cx.is_any_impl(impl_index) && self.cx.tuple_view(cty) {
+            true => self.tuple_view_any_parts(data, vtable, cty),
             false => (data, vtable),
         };
         let (data, vtable) = match self.cx.is_any_impl(impl_index) && self.cx.record_view(cty) {

@@ -61,13 +61,6 @@ impl Interp<'_> {
                 let text = inspect_num(f64::from_bits(a[1]));
                 self.buf_push(a[0], text.as_bytes());
             }
-            "velt_hook_str_push_byte" => self.buf_push(a[0], &[a[1] as u8]),
-            // The first `n` bytes of three words, byte `i` in bits `8 * (i % 8)` of word `i / 8`
-            // (std's `strbufPushAsciiWords` where the builder has no room inline).
-            "velt_hook_str_push_words" => {
-                let words: Vec<u8> = a[1..4].iter().flat_map(|w| w.to_le_bytes()).collect();
-                self.buf_push(a[0], &words[..a[4] as usize]);
-            }
             "velt_test_strbuf_push_inspect_str" => {
                 let s = self.str_bytes(a[1]);
                 let q = crate::lower::inspect_quote(&String::from_utf8_lossy(&s));
@@ -77,6 +70,13 @@ impl Interp<'_> {
                 let s = self.str_bytes(a[1]);
                 let text = crate::lower::inspect_key(&String::from_utf8_lossy(&s));
                 self.buf_push(a[0], text.as_bytes());
+            }
+            "velt_hook_str_push_byte" => self.buf_push(a[0], &[a[1] as u8]),
+            // The first `n` bytes of three words, byte `i` in bits `8 * (i % 8)` of word `i / 8`
+            // (std's `strbufPushAsciiWords` where the builder has no room inline).
+            "velt_hook_str_push_words" => {
+                let words: Vec<u8> = a[1..4].iter().flat_map(|w| w.to_le_bytes()).collect();
+                self.buf_push(a[0], &words[..a[4] as usize]);
             }
             "velt_hook_strbuf_finish" => {
                 let hdr = self.read_bytes(a[0], 24);

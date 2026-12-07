@@ -126,6 +126,7 @@ function makeOrder(): usize {
     m.lastingRelease(b);
     return was as usize;
   }
+  t.timersMade(t.here());
   return b;
 }
 

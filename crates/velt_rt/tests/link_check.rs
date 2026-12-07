@@ -38,7 +38,6 @@ static void out_byte(uint32_t stream, uint8_t b) { out_bytes(stream, &b, 1); }
 static void out_bool(uint32_t stream, uint8_t v) {
     out_bytes(stream, (const uint8_t*)(v ? "true" : "false"), v ? 4 : 5);
 }
-int32_t velt_rt_str_cmp(const VeltStr*, const VeltStr*);
 void* velt_rt_alloc(uint64_t, uint64_t);
 void velt_rt_free(void*, uint64_t, uint64_t);
 void velt_rt_exit(int32_t);

@@ -13,7 +13,8 @@
 //! under its own key for the builds that follow.
 //!
 //! **Key.** Nothing about a program enters it: only numbers and strings cross, and the object is
-//! compiled in a world of its own (a root that calls the hooks and nothing else). A lookup key
+//! compiled in a world of its own (a root that calls the hooks, with the facts of a program their
+//! code reads on: `prebuilt::facts_on`, the general path, right for every program). A lookup key
 //! names the compiler (`build_cache::compiler_identity`), LLVM's optimization flag, the target,
 //! the CPU (a debug build's: the target's default, as for the std cache's debug objects), the std
 //! root and the module. Under it, a manifest (`<cache>/warm/hooks/<lookup key>`, rewritten by each
@@ -28,7 +29,8 @@
 //! link into a program (vir.rs invariant 5), so the manifest lists their externs (`tls` lines) and
 //! a build that links the object adds them to its program ([`link`]), whose unit defining
 //! `velt_main` defines their storage. Where a debug build's backend has no thread-local storage
-//! an object shares (`velt_codegen_cl::has_thread_local_data`), an object with any is a miss.
+//! an object shares ([`shares_thread_locals`]: Cranelift's natively; WebAssembly's are globals
+//! an object shares), an object with any is a miss, in the cache or a toolchain's.
 //!
 //! **Process statics.** The object imports the words of std's process statics it uses from the
 //! program (`prebuilt.rs` "State"): the manifest lists them (`static` lines), and [`link`] defines
@@ -40,11 +42,10 @@
 //! `velt clean --cache` between the check and the link cannot fail the build. An object that
 //! cannot be pinned is a miss, and the build loads the module.
 //!
-//! **Which builds.** Executables built with the std cache on (`std_cache::wanted`, so not for
-//! WebAssembly, whose programs load the module as before, nor `VELT_STD_OBJECT=0`), and `velt
-//! check`, which looks the object up as a debug build would and links nothing. `velt dev`'s JIT
-//! looks them up as a debug build would too, and calls them in a shared library it loads
-//! ([`jit`]). Not a source generator host.
+//! **Which builds.** Executables built with the std cache on (`std_cache::wanted`, not with
+//! `VELT_STD_OBJECT=0`) or for WebAssembly (the executor's object, `prebuilt::for_target`), and
+//! `velt check` and `velt dev`'s JIT, which look the objects up as a debug build would and link
+//! nothing; the JIT calls them in a shared library it loads ([`jit`]). Not a source generator host.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -108,7 +109,7 @@ pub(crate) struct Finder {
     cpu: Option<String>,
     /// The build links what it finds: each object is pinned as it is found ([`pin`]).
     linking: bool,
-    /// Per module (its table entry): what was found, `None` for a miss.
+    /// Per object (its table entry, `prebuilt::object_of`): what was found, `None` for a miss.
     seen: Mutex<HashMap<&'static str, Option<Found>>>,
     /// `velt dev`'s JIT: it calls the objects in the library it loads ([`jit`]).
     jit: Option<jit::Library>,
@@ -127,20 +128,25 @@ impl Finder {
 
     /// [`Finder::for_build`], `linking` (pinning) what it finds or not; `jit` for `velt dev`'s JIT.
     fn new(opts: &BuildOptions, linking: bool, jit: bool) -> Option<Finder> {
+        let wasm = velt_codegen_llvm::is_wasm(&opts.target());
+        let off = std::env::var("VELT_STD_OBJECT").is_ok_and(|v| v == "0");
         let wanted = match linking {
+            // WebAssembly uses no std cache, but links the executor's object (`prebuilt::for_target`)
+            // into an executable as a native build links any: debug or release, with `-g` too
+            // (it has no lines to step through), not for `--report numbers` or `--host`.
+            true if wasm => !off && !opts.report_numbers && opts.host.is_none(),
             true => super::wanted(opts) != Use::Off,
-            false => {
-                let off = std::env::var("VELT_STD_OBJECT").is_ok_and(|v| v == "0");
-                !off && !velt_codegen_llvm::is_wasm(&opts.target())
-            }
+            false => !off,
         };
         if !wanted || prebuilt_off() {
             return None;
         }
         let target = opts.target();
-        // A debug build links objects for the target's default CPU, where those run.
+        // A debug build links objects for the target's default CPU, where those run (every
+        // WebAssembly engine runs the target's default).
         let cpu = match opts.release && linking {
             true => opts.cpu.clone(),
+            false if wasm => None,
             false if super::serve::default_cpu_runs(opts, &target) => None,
             false => return None,
         };
@@ -183,17 +189,27 @@ impl Finder {
         })
     }
 
-    /// Does the build link the object of hook `index`'s module (looked up once per module)?
+    /// Does the build link the object that serves hook `index` (`prebuilt::object_of`, looked up
+    /// once per object)? Only an object for the build's target does (`prebuilt::for_target`).
     pub(crate) fn linked(&self, index: usize) -> bool {
         let h = &HOOKS[index];
         if !h.prebuilt {
             return false;
         }
+        let wasm = velt_codegen_llvm::is_wasm(&self.target);
+        let object = prebuilt::object_of(h.module_entry, wasm);
+        // A JS host's turns are in the object for a JS host only (`prebuilt::HOST_MODULES`).
+        let host_only = prebuilt::HOST_MODULES.contains(&h.module_entry);
+        if !prebuilt::for_target(object, wasm)
+            || host_only && !super::prebuilt_object::js_host(&self.target)
+        {
+            return false;
+        }
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
-        let found = seen.entry(h.module_entry).or_insert_with(|| {
+        let found = seen.entry(object).or_insert_with(|| {
             let found = match &self.jit {
-                Some(library) => self.in_library(library, h.module_entry),
-                None => self.find(h.module_entry),
+                Some(library) => self.in_library(library, object),
+                None => self.find(object),
             };
             if super::stats() {
                 let what = match &found {
@@ -235,7 +251,7 @@ impl Finder {
         let dir = self.shipped.as_ref()?;
         let compiler = super::shipped::compiler_line(self.debug_runtime);
         let s = super::shipped::find(dir, module_entry, &self.std_root, &compiler, &self.target)?;
-        if !s.tls.is_empty() && !velt_codegen_cl::has_thread_local_data(&self.target) {
+        if !s.tls.is_empty() && !shares_thread_locals(&self.target) {
             return None;
         }
         if self.adopt(module_entry, &s).is_some() {
@@ -298,7 +314,7 @@ impl Finder {
         // The fill recorded the object's key (`object_key`), of this lookup key and the hashes
         // and paths of the files just found unchanged: not hashed again in every build.
         let object_key = key_of_hex(&manifest.object)?;
-        if !manifest.tls.is_empty() && !velt_codegen_cl::has_thread_local_data(&self.target) {
+        if !manifest.tls.is_empty() && !shares_thread_locals(&self.target) {
             return None;
         }
         let cached = cache.path_of(KIND, &object_key)?;
@@ -611,17 +627,19 @@ pub(crate) struct Linked {
     pub statics: Vec<String>,
 }
 
-/// After lowering: the objects of the prebuilt modules `program` calls into, which `found` (what
-/// the check found) has. Each extern of a prebuilt hook must have the signature its object's
-/// entry point was compiled with; anything else is a compiler bug.
+/// After lowering: the objects of the prebuilt hooks `program` calls (for WebAssembly: `wasm`)
+/// that `found` (what the check found) has. Each extern of a prebuilt hook must have the
+/// signature its object's entry point was compiled with; anything else is a compiler bug.
 pub(crate) fn linked_objects(
     program: &vir::Program,
     found: &[(&'static str, Found)],
+    wasm: bool,
 ) -> Result<Linked, String> {
     let mut linked = Linked::default();
     for (module_entry, f) in found {
         let mut called = false;
-        for (_, h) in prebuilt::of_module(module_entry) {
+        // A JS host's turns too: a program calls them only on one (`prebuilt::HOST_MODULES`).
+        for (_, h) in prebuilt::of_object(module_entry, wasm, true) {
             let symbol = prebuilt::symbol(h);
             let Some(e) = program.externs.iter().find(|e| e.symbol == symbol) else {
                 continue;
@@ -691,12 +709,13 @@ pub(in crate::driver) fn link(
     if sess.prebuilt.is_empty() {
         return Ok(());
     }
-    let linked = linked_objects(program, &sess.prebuilt).map_err(BuildError::Ice)?;
+    let wasm = velt_codegen_llvm::is_wasm(target);
+    let linked = linked_objects(program, &sess.prebuilt, wasm).map_err(BuildError::Ice)?;
     let objects = linked.objects;
     if objects.is_empty() {
         return Ok(());
     }
-    if let Some(missing) = (prebuilt::calls_out())
+    if let Some(missing) = (prebuilt::calls_out().filter(|_| !wasm))
         .map(|h| velt_vir::mangle::mangle(&h.qualified()))
         .find(|s| {
             !(program.funcs.iter()).any(|f| &f.symbol == s && f.linkage != vir::Linkage::Internal)
@@ -746,9 +765,11 @@ pub(crate) fn warm(opts: &BuildOptions) -> Vec<(String, Result<bool, String>)> {
     };
     // It links nothing: nothing to pin.
     finder.linking = false;
+    let wasm = velt_codegen_llvm::is_wasm(&finder.target);
     let mut modules: Vec<&'static str> = (HOOKS.iter())
         .filter(|h| h.prebuilt)
-        .map(|h| h.module_entry)
+        .map(|h| prebuilt::object_of(h.module_entry, wasm))
+        .filter(|&object| prebuilt::for_target(object, wasm))
         .collect();
     modules.sort_unstable();
     modules.dedup();
@@ -766,7 +787,7 @@ pub(crate) use jit::{library_files, link_library, say_link, SAY};
 
 #[path = "prebuilt_defines.rs"]
 mod defines;
-use defines::{define_statics, define_tls};
+use defines::{define_statics, define_tls, shares_thread_locals};
 
 #[path = "prebuilt_jit.rs"]
 mod jit;

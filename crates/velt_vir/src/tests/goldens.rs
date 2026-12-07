@@ -492,7 +492,7 @@ fn snapshot_greet() {
   bb2:
     call fn#9 _V3stdP4langP5hooksP9str__coreN9strAppend(_16, _0) -> bb3
   bb3:
-    call fn#14 _V3stdP4langP5hooksP9str__coreN11strPushByte(_16, 33_u8) -> bb4
+    call fn#15 _V3stdP4langP5hooksP9str__coreN11strPushByte(_16, 33_u8) -> bb4
   bb4:
     (*_1 as agg#0) = _15
     return ()
