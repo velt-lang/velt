@@ -453,6 +453,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The object literal being checked as the operand of a type assertion (`member_cast`):
     /// its values convert to the fields' types as assertions do (`asserted_field`).
     pub asserted_lit: Option<Span>,
+    /// The casts of an option tested for a nothing, which keep the option (`kept_casts`).
+    pub kept_option_casts: Vec<Span>,
     /// The type assertion about to be checked is to a written `Promise<T>` without an error
     /// type, which a dynamic operand makes reject with `unknown` (`any_promise_cast`).
     pub open_promise_cast: bool,
@@ -551,6 +553,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             this_fn_forwarding: vec![],
             asserted_fn: None,
             asserted_lit: None,
+            kept_option_casts: vec![],
             open_promise_cast: false,
             kept_arms: None,
             kept_plain_arms: false,

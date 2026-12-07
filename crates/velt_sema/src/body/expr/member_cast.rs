@@ -81,6 +81,10 @@ impl FnCx<'_, '_> {
         };
         // `m.get(k) as number` (#1710): the present value, as `m.get(k)!` reads it.
         // Only a number or `bool` payload: another is reported as the value that was cast.
+        // A cast the program tests for a nothing keeps the option (`kept_casts`).
+        if let Some(h) = self.kept_option_cast(&inner, target, span) {
+            return h;
+        }
         let scalar =
             |t: &crate::types::Types, p| t.is_numeric(p) || t.is_storage_float(p) || p == t.bool_;
         let inner = match self.cx.ty.opt_payload(inner.ty) {
@@ -219,7 +223,9 @@ impl FnCx<'_, '_> {
             true => self.open_promise_error(target),
             false => self.cast_keeps_rejections(&inner, target),
         };
-        let h = match self.assert_value(inner, target, span) {
+        // A cast the program tests for a nothing keeps the option (`kept_casts`).
+        let kept = self.kept_option_cast(&inner, target, span);
+        let h = match kept.map_or_else(|| self.assert_value(inner, target, span), Ok) {
             Ok(h) => h,
             Err(h) => (self.present_cast(h, target, span))
                 .or_else(|h| self.related_iface_cast(h, target, span))
