@@ -10,7 +10,6 @@ use crate::vir::Ty;
 pub(super) enum Rt {
     StrConcat,
     StrAppend,
-    StrFromBool,
     StrClone,
     StrDrop,
     TlaAt,
@@ -95,7 +94,6 @@ impl Rt {
         match self {
             Rt::StrConcat => ("velt_rt_str_concat", vec![Ptr, Ptr, Ptr], Unit, false),
             Rt::StrAppend => ("velt_rt_str_append", vec![Ptr, Ptr], Unit, false),
-            Rt::StrFromBool => ("velt_rt_str_from_bool", vec![Bool, Ptr], Unit, false),
             Rt::StrClone => ("velt_rt_str_clone", vec![Ptr, Ptr], Unit, false),
             Rt::StrDrop => ("velt_rt_str_drop", vec![Ptr], Unit, false),
             Rt::TlaAt => ("velt_rt_tla_at", vec![Ptr], Unit, false),

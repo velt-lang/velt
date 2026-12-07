@@ -646,6 +646,7 @@ impl FnLower<'_, '_> {
                 self.switch_to(next);
                 continue;
             }
+            self.generator_return_value(&m.name, d, (argv, argc));
             let throwing = m.kind == DynMemberKind::Method;
             match (m.kind, self.ready_with(ty, &m, throwing)) {
                 (DynMemberKind::Method, Some(r)) => {

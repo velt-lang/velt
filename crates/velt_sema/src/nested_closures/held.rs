@@ -80,13 +80,30 @@ fn fits(stmts: &[ast::Stmt], cands: &[Cand], before: &[bool], trial: &[bool]) ->
         .collect();
     // A group whose member reads itself or another member as a value stays as it was
     // (`scan::body_holds`): that read would be a new value, not the one called.
+    // One function reading itself is no group: a closure constant using itself (`self_held`).
     sccs(&idx, &edges).iter().all(|g| {
         let cyclic = g.len() > 1 || edges[&g[0]].contains(&g[0]);
         let names: Vec<&str> = g.iter().map(|&a| cands[a].name.name.as_str()).collect();
         !cyclic
+            || self_held(stmts, cands, g)
             || !g.iter().any(|&a| added(a))
             || g.iter().all(|&a| {
                 group_misfit(stmts, &cands[a]).is_none() && !body_holds(&stmts[cands[a].at], &names)
             })
     })
+}
+
+/// Is `g` one function that reads itself as a value (`function inner() { return inner; }`)?
+/// It becomes the closure constant `const inner = () => { return inner; }`, which uses the
+/// constant it initializes: one value per evaluation of the declaration, and the one a read
+/// inside it gives (#4436). No recursive group: a group member's read of itself is a new value.
+pub(super) fn self_held(stmts: &[ast::Stmt], cands: &[Cand], g: &[usize]) -> bool {
+    let [a] = g else {
+        return false;
+    };
+    let c = &cands[*a];
+    c.free.contains(&c.name.name)
+        && !c.inits
+        && c.decorated.is_none()
+        && body_holds(&stmts[c.at], &[c.name.name.as_str()])
 }
