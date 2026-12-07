@@ -30,7 +30,7 @@ impl FnLower<'_, '_> {
                 if self.cx.proxiable(ty) {
                     self.proxy_guard(base);
                 }
-                let value = self.content(base, ty);
+                let value = self.field_content(base, ty, index);
                 proj(&value, Proj::Field(self.cx.vir_field(ty, index)))
             }
             TyKind::Shared(inner) => {
@@ -418,7 +418,7 @@ impl FnLower<'_, '_> {
                 }
                 let bp = self.place_expr_with(base, pre);
                 if !self.captured_root(base) {
-                    self.target_barrier(&bp, bty);
+                    self.field_target_barrier(&bp, bty, *index);
                 }
                 let fp = self.field_place(&bp, bty, *index);
                 // A read the place is formed through (a store's target isn't one).

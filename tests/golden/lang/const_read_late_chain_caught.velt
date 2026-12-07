@@ -1,0 +1,154 @@
+// A ReferenceError of a `const` read before its declaration, reached through a chain of
+// closures written before the constants they use, is caught by a `catch` around the first
+// call, as in Node (#4487): every closure on the way throws it.
+function chain3(): string {
+  const a = (): number => b();
+  const b = (): number => c();
+  const c = (): number => k;
+  try {
+    a();
+  } catch {
+    return "caught";
+  }
+  const k = 1;
+  return "ran" + a();
+}
+
+function viaArray(): string {
+  const fs = [(): number => b()];
+  const b = (): number => k;
+  try {
+    fs[0]();
+  } catch {
+    return "caught";
+  }
+  const k = 3;
+  return "ran" + fs[0]();
+}
+
+function viaObject(): string {
+  const o = { f: (): number => b() };
+  const b = (): number => k;
+  try {
+    o.f();
+  } catch {
+    return "caught";
+  }
+  const k = 4;
+  return "ran" + o.f();
+}
+
+function nestedBlock(): string {
+  {
+    const a = (): number => b();
+    const b = (): number => k;
+    try {
+      a();
+    } catch {
+      return "caught";
+    }
+    const k = 5;
+    return "ran" + a();
+  }
+}
+
+function inLoop(): string {
+  let out = "";
+  for (let i = 0; i < 2; i++) {
+    const a = (): number => b();
+    const b = (): number => k;
+    try {
+      a();
+      out += "ran";
+    } catch {
+      out += "caught";
+    }
+    const k = i;
+  }
+  return out;
+}
+
+function inSwitch(n: number): string {
+  switch (n) {
+    case 1: {
+      const a = (): number => b();
+      const b = (): number => k;
+      try {
+        a();
+      } catch {
+        return "caught";
+      }
+      const k = 6;
+      return "ran" + a();
+    }
+    default:
+      return "none";
+  }
+}
+
+class C {
+  static last = "";
+  static {
+    const a = (): number => b();
+    const b = (): number => k;
+    try {
+      a();
+    } catch {
+      C.last = "caught";
+    }
+    const k = 7;
+  }
+  run(): string {
+    const a = (): number => b();
+    const b = (): number => k;
+    try {
+      a();
+    } catch {
+      return "caught";
+    }
+    const k = 8;
+    return "ran" + a();
+  }
+}
+
+function* gen(): Generator<string> {
+  const a = (): number => b();
+  const b = (): number => k;
+  try {
+    a();
+  } catch {
+    yield "caught";
+  }
+  const k = 9;
+  yield "ran" + a();
+}
+
+function withDefault(): string {
+  const a = (n: number = b()): number => n;
+  const b = (): number => k;
+  try {
+    a();
+  } catch {
+    return "caught";
+  }
+  const k = 10;
+  return "ran" + a();
+}
+
+function shadowed(): string {
+  const a = (): number => b();
+  const b = (): number => {
+    const f = (k: number): number => k;
+    return f(1) + k;
+  };
+  try {
+    a();
+  } catch {
+    return "caught";
+  }
+  const k = 11;
+  return "ran" + a();
+}
+
+console.log(chain3(), viaArray(), viaObject(), nestedBlock(), inLoop(), inSwitch(1));
+console.log(C.last, new C().run(), [...gen()].join(","), withDefault(), shadowed());

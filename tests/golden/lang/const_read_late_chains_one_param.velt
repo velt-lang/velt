@@ -1,0 +1,80 @@
+// Two chains of closures written before the `const` they read, each passed to the same typed
+// parameter in its own `try`: both calls' `ReferenceError`s are caught, as in Node (#4487).
+function call(f: () => number): number {
+  return f();
+}
+
+function main(): string {
+  const a0 = (): number => b0();
+  const b0 = (): number => k;
+  const a1 = (): number => b1();
+  const b1 = (): number => k + 1;
+  let s = "";
+  try {
+    call(a0);
+  } catch {
+    s += "c0 ";
+  }
+  try {
+    call(a1);
+  } catch {
+    s += "c1 ";
+  }
+  const k = 1;
+  return s + call(a0) + call(a1);
+}
+
+// Three closures, each its own chain, through one parameter of a method.
+class Runner {
+  run(f: () => number): number {
+    return f();
+  }
+}
+
+function three(): string {
+  const r = new Runner();
+  const a = (): number => x + 1;
+  const b = (): number => a() + 1;
+  const c = (): number => b() + 1;
+  let s = "";
+  for (const f of [a, b, c]) {
+    try {
+      r.run(f);
+    } catch (e) {
+      s += "e";
+    }
+  }
+  const x = 1;
+  return s + " " + r.run(a) + r.run(b) + r.run(c);
+}
+
+// Two chains of different function types, each to a parameter of its type.
+function callN(f: () => number): number {
+  return f();
+}
+function callS(f: () => string): string {
+  return f();
+}
+function twoTypes(): string {
+  const a0 = (): number => b0();
+  const b0 = (): number => k;
+  const a1 = (): string => b1();
+  const b1 = (): string => "s" + k;
+  let s = "";
+  try {
+    callN(a0);
+  } catch {
+    s += "c0 ";
+  }
+  try {
+    callS(a1);
+  } catch {
+    s += "c1 ";
+  }
+  const k = 1;
+  return s + callN(a0) + callS(a1);
+}
+
+console.log(main());
+console.log(three());
+console.log(twoTypes());

@@ -1,0 +1,37 @@
+// velt/lang/hooks (tests): when a worker that runs tasks wakes a sleeping one to wait for Node's
+// timer order (sched_order_wait.velt `near`, used by `handOff` and the monitor's `watch`): only
+// once the order's time is within `NEAR` and no worker waits for it (#4521), on an order block
+// built by hand. Run from a copy of std by crates/veltc/tests/std_scheduler_timer_waiter.rs (macOS
+// and Linux: the scheduler's modules don't link on Windows).
+import { describe, expect, it } from "velt/test";
+import * as m from "./sched_mem";
+import * as l from "./sched_order_list";
+import * as ow from "./sched_order_wait";
+import * as sl from "./sched_sleep";
+
+/** The bytes of a hand-built order block: up to the words `near` reads. */
+const ORDER: usize = (l.O_WAKE_AT > l.O_WAITER ? l.O_WAKE_AT : l.O_WAITER) + 8;
+
+describe("velt/lang/hooks a waiter for Node's timers", () => {
+  it("is wanted at once only when their time is near and no worker waits for it", () => {
+    const b = m.zeroed(ORDER);
+    const now = sl.clock() as u64;
+    // No time to wait for.
+    expect(ow.near(b, now)).toBe(false);
+    // 50 ms off: an awake worker's I/O ticks look at it, the next park claims the role.
+    m.st(b + l.O_WAKE_AT, (now + 50000000) as usize);
+    expect(ow.near(b, now)).toBe(false);
+    // Just past 2 ms off: not yet.
+    m.st(b + l.O_WAKE_AT, (now + 2000001) as usize);
+    expect(ow.near(b, now)).toBe(false);
+    // Within a millisecond, or past: a sleeping worker wakes to wait for it.
+    m.st(b + l.O_WAKE_AT, (now + 1000000) as usize);
+    expect(ow.near(b, now)).toBe(true);
+    m.st(b + l.O_WAKE_AT, (now - 1000) as usize);
+    expect(ow.near(b, now)).toBe(true);
+    // A worker waits for it already.
+    m.st(b + l.O_WAITER, b);
+    expect(ow.near(b, now)).toBe(false);
+    m.release(b, ORDER);
+  });
+});

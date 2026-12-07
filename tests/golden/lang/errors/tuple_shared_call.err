@@ -1,0 +1,2 @@
+tuple_shared_call.velt:14:45: error: cannot use the `[object, string]` that `Holder.get` returns as `[Record<string, any>, string]`
+= note: create a new `[Record<string, any>, string]` from its elements instead

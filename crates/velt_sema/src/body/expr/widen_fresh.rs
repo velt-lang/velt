@@ -151,10 +151,18 @@ impl FnCx<'_, '_> {
                 Ok(c) => return Ok(c),
                 Err(h) => h,
             };
-            return self.dynamic_array_view(h, exp);
+            let h = match self.dynamic_array_view(h, exp) {
+                Ok(v) => return Ok(v),
+                Err(h) => h,
+            };
+            return self.dynamic_tuple_view(h, exp);
         }
         let h = match self.widen_fresh_record(h, exp) {
             Ok(w) => return Ok(w),
+            Err(h) => h,
+        };
+        let h = match self.generic_result_view(h, exp) {
+            Ok(v) => return Ok(v),
             Err(h) => h,
         };
         if !self.widens(h.ty, exp) {

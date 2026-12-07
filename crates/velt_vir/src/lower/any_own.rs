@@ -22,6 +22,7 @@ impl FnLower<'_, '_> {
                 self.cx.note_record_view(ty);
             }
             TyKind::Array(_) => self.cx.note_array_view(ty),
+            TyKind::Tuple(_) => self.cx.note_tuple_view(ty),
             _ => {}
         }
         // A class without type arguments: an instance of it or of a subclass. A generic class
