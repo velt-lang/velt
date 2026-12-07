@@ -9,13 +9,7 @@ import { Ptr } from "velt/ffi/ptr";
 import { stdoutIsTerminal } from "#stdout-os";
 import { HEADER, lenOf, newBlock, setLen } from "./stdout_block";
 import { CAP, osOut } from "./stdout_shared";
-import {
-  addressLoad,
-  addressStore,
-  atomicAddress,
-  inline,
-  noInline,
-} from "velt/lang/intrinsics";
+import { addressLoad, addressStore, atomicAddress, inline, noInline } from "velt/lang/intrinsics";
 
 declare c("c") function memcpy$out1(
   dst: Ptr<u8> | null,
