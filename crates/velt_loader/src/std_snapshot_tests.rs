@@ -38,6 +38,11 @@ fn write_back(path: &Path, src: &str, secs: u64) {
 /// as another process has) and compiler `compiler`: the load, its source map, and how many std
 /// files the snapshot served.
 fn load(std: &Path, cache: &Path, compiler: u8) -> (Loaded, SourceMap, u32) {
+    load_as(std, cache, compiler, compiler)
+}
+
+/// [`load`] by a compiler of version `version` ([`StdAstCache::version`]).
+fn load_as(std: &Path, cache: &Path, compiler: u8, version: u8) -> (Loaded, SourceMap, u32) {
     let cache = Cache::new(cache, u64::MAX);
     let opts = LoadOptions {
         std_root: Some(std.to_path_buf()),
@@ -45,6 +50,7 @@ fn load(std: &Path, cache: &Path, compiler: u8) -> (Loaded, SourceMap, u32) {
         std_ast_cache: Some(StdAstCache {
             cache: &cache,
             compiler: Key([compiler; 32]),
+            version: Key([version; 32]),
         }),
         ..Default::default()
     };
@@ -143,4 +149,74 @@ fn a_served_file_is_noted_as_read() {
     let read = seen.read.get(file.as_os_str()).expect("noted");
     assert_eq!(read.hash, vpm::probe::content_hash(A.as_bytes()));
     assert_eq!(read.stat, vpm::probe::stat(&file));
+}
+
+/// The version a toolchain's snapshot is written for in these tests.
+const VERSION: u8 = 9;
+
+/// An installed toolchain's layout: `<prefix>/std` as [`std_root`] makes it (its files' times
+/// `secs` back), and `<prefix>/lib/std-snapshot` written from it for [`VERSION`].
+fn installed(src: &str, secs: u64) -> (tempfile::TempDir, std::path::PathBuf) {
+    let tmp = tempfile::tempdir().unwrap();
+    let std = tmp.path().join("std");
+    let prelude = std.join("prelude");
+    std::fs::create_dir_all(prelude.join("global")).unwrap();
+    write_back(&prelude.join("index.velt"), "import \"./core\";\n", secs);
+    write_back(&prelude.join("core.velt"), src, secs);
+    let global = "export { Unused } from \"velt/unused\";\n";
+    write_back(&prelude.join("global/unused.velt"), global, secs);
+    write_back(&prelude.join("core.test.velt"), "not velt at all {", secs);
+    let out = tmp.path().join("lib/std-snapshot");
+    let written = super::write_shipped(&std, Key([VERSION; 32]), &out).unwrap();
+    assert_eq!(written, 3, "the test file left out");
+    (tmp, std)
+}
+
+/// A first load over an installed std takes its files from the toolchain's snapshot, by their
+/// contents (the times differ from the packaged ones), and the cache's snapshot keeps them, so
+/// a later load is served by it alone.
+#[test]
+fn a_toolchain_s_snapshot_serves_a_first_load() {
+    let (tmp, std) = installed(A, 60);
+    let cache = tempfile::tempdir().unwrap();
+    let (l, sm, hits) = load_as(&std, cache.path(), 1, VERSION);
+    assert_eq!(
+        hits, 2,
+        "core and the global module from the toolchain's snapshot"
+    );
+    assert_eq!(core(&l, &sm).0, A);
+    std::fs::remove_file(tmp.path().join("lib/std-snapshot/std.snapshot")).unwrap();
+    let (l, sm, hits) = load_as(&std, cache.path(), 1, VERSION);
+    assert_eq!(
+        (hits, core(&l, &sm).0.as_str()),
+        (2, A),
+        "from the cache's own"
+    );
+}
+
+/// A file edited since packaging (its size kept), or a toolchain snapshot of another version:
+/// read from disk.
+#[test]
+fn an_edited_installed_file_or_another_version_reads_the_disk() {
+    let (_tmp, std) = installed(A, 60);
+    write_back(&std.join("prelude/core.velt"), B, 60);
+    let (l, sm, hits) = load_as(&std, tempfile::tempdir().unwrap().path(), 1, VERSION);
+    assert_eq!(
+        (hits, core(&l, &sm).0.as_str()),
+        (1, B),
+        "only the global module"
+    );
+    let (l, sm, hits) = load_as(&std, tempfile::tempdir().unwrap().path(), 1, VERSION + 1);
+    assert_eq!((hits, core(&l, &sm).0.as_str()), (0, B));
+}
+
+/// Files installed just now are served from the toolchain's snapshot, but the cache's keeps
+/// them only once their times are settled (as it keeps files read from disk).
+#[test]
+fn files_installed_just_now_are_not_kept_yet() {
+    let (tmp, std) = installed(A, 0);
+    let cache = tempfile::tempdir().unwrap();
+    assert_eq!(load_as(&std, cache.path(), 1, VERSION).2, 2);
+    std::fs::remove_file(tmp.path().join("lib/std-snapshot/std.snapshot")).unwrap();
+    assert_eq!(load_as(&std, cache.path(), 1, VERSION).2, 0);
 }

@@ -427,3 +427,45 @@ fn an_installed_toolchain_s_generator_host_is_run_until_std_changes() {
     run(&second);
     assert_eq!(cached_hosts(&second), 1, "a fresh host was built");
 }
+
+/// A toolchain carries a snapshot of std's parsed files (`lib/std-snapshot`, written by
+/// `velt cache std-snapshot`): a first build reads std from it, and a std file edited since is
+/// read from disk (here a syntax error, which a build served from the snapshot would not see).
+#[test]
+fn an_installed_toolchain_s_std_snapshot_is_used_until_a_file_changes() {
+    let tmp = test_dir::TestDir::new();
+    let Some(prefix) = install(tmp.path()) else {
+        return;
+    };
+    let work = tmp.path().join("work");
+    let home = tmp.path().join("home");
+    std::fs::create_dir_all(&work).unwrap();
+    let out = prefix.join("lib").join("std-snapshot");
+    let args = ["cache", "std-snapshot", "--out", &*out.to_string_lossy()];
+    let made = velt_with(&prefix, &work, &home, &args, &[("VELT_BUILD_CACHE", "off")]);
+    let said = String::from_utf8_lossy(&made.stderr).into_owned();
+    assert!(made.status.success(), "{said}");
+    assert!(said.contains("wrote the snapshot of"), "{said}");
+    assert!(out.join("std.snapshot").is_file());
+
+    let main = "function main() {\n  console.log(`hi ${1 + 1}`);\n}\n";
+    std::fs::write(work.join("a.velt"), main).unwrap();
+    let build = |cache: &str| {
+        let env = [("VELT_BUILD_CACHE", cache)];
+        velt_with(&prefix, &work, &home, &["run", "a.velt"], &env)
+    };
+    let first = tmp.path().join("cache-1").to_string_lossy().into_owned();
+    let o = build(&first);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "hi 2\n");
+
+    let edited = prefix.join("std/prelude/console_format.velt");
+    let mut text = std::fs::read_to_string(&edited).unwrap();
+    text.push_str("\nexport function {\n");
+    std::fs::write(&edited, text).unwrap();
+    let second = tmp.path().join("cache-2").to_string_lossy().into_owned();
+    let o = build(&second);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(!o.status.success(), "the edited file was not read: {err}");
+    assert!(err.contains("console_format"), "{err}");
+}

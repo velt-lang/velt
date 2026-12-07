@@ -129,6 +129,19 @@ pub fn hooks_command(out: &Path, target: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
+/// `velt cache std-snapshot --out <dir>`: the snapshot of every std file this `velt` finds, for
+/// its version, in `<dir>/std.snapshot` (velt_loader `std_snapshot.rs`).
+pub fn std_snapshot_command(out: &Path) -> Result<(), String> {
+    let std_root = velt_loader::std_root().ok_or("no std root")?;
+    let version = crate::build_cache::version_identity();
+    let n = velt_loader::write_shipped_std_snapshot(&std_root, version, out)?;
+    eprintln!(
+        "velt: wrote the snapshot of {n} std files to {}",
+        out.join("std.snapshot").display()
+    );
+    Ok(())
+}
+
 /// What a warm-up that had failures says: the programs that did not compile, then the prebuilt
 /// hook modules; `None` without either.
 fn failures(programs: &[String], hooks: &[String]) -> Option<String> {

@@ -35,6 +35,10 @@ pub struct StdAstCache<'a> {
     /// Who compiles (veltc's `compiler_identity`): part of every key, so another or a rebuilt
     /// compiler parses afresh.
     pub compiler: Key,
+    /// The compiler's version alone, without what identifies its executable (veltc's
+    /// `version_identity`): what a toolchain's shipped std snapshot is written for
+    /// ([`crate::std_snapshot`]), as an installed executable's time may differ from the packaged one's.
+    pub version: Key,
 }
 
 /// How one load parses std files: through a cache, with the part of every key that is the same

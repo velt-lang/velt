@@ -16,6 +16,7 @@ velt clean [--cache]
 velt cache warm [--background]
 velt cache hooks --out <dir> [--target <triple>]   # packaging: a toolchain's lib/hooks
 velt cache generator-host --out <dir>              # packaging: a toolchain's lib/generate-host
+velt cache std-snapshot --out <dir>                # packaging: a toolchain's lib/std-snapshot
 velt completions bash|zsh|fish|powershell
 velt help  [<command>]                 # = velt <command> --help
 velt add   <pkg>[@<req>] [--path <dir>]
@@ -895,6 +896,13 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   that source when the manifest is whole, its version line is this `velt`'s, the executable
   hashes as recorded and every listed file hashes as recorded; it is never copied into the
   cache.
+- `cache std-snapshot --out <dir>` (additive; for packaging a release, not in `velt help`):
+  parses every std file this `velt` finds (`*.test.velt` left out) and writes their sources and
+  parses to `<dir>/std.snapshot`, `<dir>` being a toolchain's `lib/std-snapshot`, for this
+  `velt`'s version line; then `velt: wrote the snapshot of <n> std files to <path>` on stderr.
+  A load over `<prefix>/std` with the build cache on takes from it the std files the cache's own
+  snapshot lacks, each only while the file's bytes are the entry's source, and the cache's
+  snapshot keeps them from then on (velt_loader `std_snapshot.rs`).
 - `completions <shell>`: prints a completion script for bash, zsh, fish or PowerShell
   (`pwsh` accepted) covering commands, options, `--template`/`--editor`/`--backend`/`--emit`
   values, the actions of `registry` and `owner`, and files. The scripts are generated from the

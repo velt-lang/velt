@@ -21,6 +21,12 @@
 //! - It grows with what loads read (a `velt check --std` adds all of std) and is rewritten whole,
 //!   to a temporary file renamed over it, by a load that read a file it lacked or that changed.
 //!   One file per std root: a rebuilt compiler overwrites it.
+//! - A toolchain carries a snapshot of all of std (`<prefix>/lib/std-snapshot/std.snapshot`,
+//!   written when it is packaged, `velt cache std-snapshot`), for its version: the version
+//!   line alone, as an install may change the executable's time. A load takes from it the files
+//!   the cache's snapshot lacks, each only while the file's bytes are the entry's source (an
+//!   installed file's time is the installer's, so it says nothing), and the cache's snapshot
+//!   then keeps those files as its own, checked by size and time from then on.
 //! - Off with the build cache (no [`crate::StdAstCache`]), and never for the language server's
 //!   unsaved buffers (the loader asks it only for files read from disk).
 
@@ -43,6 +49,9 @@ mod tests;
 
 /// The cache's kind for the snapshot's own directory.
 const KIND: &str = "std-snapshot";
+/// A toolchain's snapshot of all of std, beside its std root (`<prefix>/std`), written when it
+/// is packaged ([`write_shipped`]) for the compiler's version ([`StdAstCache::version`]).
+const SHIPPED: &str = "lib/std-snapshot/std.snapshot";
 const MAGIC: &[u8; 8] = b"VELTSNP1";
 
 /// One file of the snapshot.
@@ -52,6 +61,9 @@ struct Entry {
     time: u128,
     hash: String,
     plain_key: bool,
+    /// From the toolchain's snapshot ([`SHIPPED`]): served only while the file's bytes are the
+    /// entry's source, whatever its time, and never written into the cache's snapshot as it is.
+    shipped: bool,
     data: Data,
 }
 
@@ -86,6 +98,11 @@ pub(crate) struct StdSnapshot {
     served: RefCell<HashMap<String, Vec<u8>>>,
     /// Size and time of files read from disk, as checked before the read, by path below the root.
     missed: RefCell<HashMap<String, (u64, u128)>>,
+    /// Shipped entries served by this load, with the file's size and time now, kept by
+    /// [`Self::save`] as the cache's own.
+    confirmed: RefCell<HashMap<String, (u64, u128)>>,
+    /// The toolchain's snapshot file and its size, when it has one for this compiler.
+    shipped: Option<(File, u64)>,
     /// Files served by this load (tests count them).
     hits: std::cell::Cell<u32>,
     dirty: bool,
@@ -109,15 +126,24 @@ impl StdSnapshot {
             entries: HashMap::new(),
             served: RefCell::default(),
             missed: RefCell::default(),
+            confirmed: RefCell::default(),
+            shipped: None,
             hits: Default::default(),
             dirty: false,
         };
-        if let Ok(file) = File::open(&snap.path) {
-            if let Some(entries) = read_index(&file, &snap.compiler) {
-                snap.entries = entries;
-                snap.file_size = file.metadata().map_or(0, |m| m.len());
-                snap.file = Some(file);
+        if let Some((file, size, entries)) = open_index(&snap.path, &cache.compiler, false) {
+            snap.entries = entries;
+            (snap.file, snap.file_size) = (Some(file), size);
+        }
+        // The toolchain's, for the files the cache's own lacks.
+        let shipped = (snap.real_root.parent()).map(|prefix| prefix.join(SHIPPED));
+        if let Some((file, size, entries)) =
+            shipped.and_then(|path| open_index(&path, &cache.version, true))
+        {
+            for (rel, entry) in entries {
+                snap.entries.entry(rel).or_insert(entry);
             }
+            snap.shipped = Some((file, size));
         }
         Some(snap)
     }
@@ -151,16 +177,31 @@ impl StdSnapshot {
         let rel = self.rel(path)?;
         let now = vpm::probe::stat(path);
         let entry = self.entries.get(&rel);
-        let hit = entry.filter(|e| now == Some((e.size, e.time)));
+        // A shipped entry, by the file's bytes (an installed file's time is the installer's);
+        // the cache's own, by size and time.
+        let hit = match entry {
+            Some(e) if e.shipped => now.and_then(|now| {
+                let (src, ast) = self.data(e)?;
+                let bytes = std::fs::read(path).ok()?;
+                (bytes == src.as_bytes() && now.0 == bytes.len() as u64).then_some((now, src, ast))
+            }),
+            Some(e) => (now == Some((e.size, e.time)))
+                .then(|| self.data(e).map(|(src, ast)| ((e.size, e.time), src, ast)))
+                .flatten(),
+            None => None,
+        };
         // A file it lacks, that changed, or whose entry fails its check is read from disk and
         // stored again.
-        let Some((entry, (src, ast))) = hit.and_then(|e| Some((e, self.data(e)?))) else {
+        let (Some(entry), Some((stat, src, ast))) = (entry, hit) else {
             if let Some(now) = now {
                 self.missed.borrow_mut().insert(rel, now);
             }
             return None;
         };
-        vpm::probe::note_read(path, (entry.size, entry.time), entry.hash.clone());
+        if entry.shipped {
+            self.confirmed.borrow_mut().insert(rel.clone(), stat);
+        }
+        vpm::probe::note_read(path, stat, entry.hash.clone());
         self.served.borrow_mut().insert(rel, ast);
         self.hits.set(self.hits.get() + 1);
         Some(src)
@@ -171,12 +212,16 @@ impl StdSnapshot {
         match &entry.data {
             Data::Added { src, ast } => Some((src.clone(), ast.clone())),
             &Data::InFile { at, src, ast, crc } => {
+                let (file, file_size) = match entry.shipped {
+                    true => self.shipped.as_ref().map(|(f, n)| (f, *n))?,
+                    false => (self.file.as_ref()?, self.file_size),
+                };
                 let end = at.checked_add(u64::from(src) + u64::from(ast))?;
-                if end > self.file_size {
+                if end > file_size {
                     return None;
                 }
                 let mut buf = vec![0u8; src as usize + ast as usize];
-                read_at(self.file.as_ref()?, &mut buf, at).ok()?;
+                read_at(file, &mut buf, at).ok()?;
                 if crc32fast::hash(&buf) != crc {
                     return None;
                 }
@@ -209,6 +254,7 @@ impl StdSnapshot {
             time,
             hash: vpm::probe::content_hash(src.as_bytes()),
             plain_key,
+            shipped: false,
             data: Data::Added {
                 src: src.to_string(),
                 ast,
@@ -221,6 +267,32 @@ impl StdSnapshot {
     /// Write the snapshot when this load added to it. Best effort: a snapshot that cannot be
     /// written is only a slower next load.
     pub(crate) fn save(&mut self, cache: StdAstCache<'_>) {
+        // Shipped entries this load served become the cache's own, with the file's size and
+        // time now, once that time is settled.
+        for (rel, (size, time)) in std::mem::take(self.confirmed.get_mut()) {
+            let Some(entry) = self
+                .entries
+                .get(&rel)
+                .filter(|_| vpm::probe::is_settled(time))
+            else {
+                continue;
+            };
+            let Some((src, ast)) = self.data(entry) else {
+                continue;
+            };
+            let plain_key =
+                crate::paths::file_key(&self.root.join(&rel)) == self.real_root.join(&rel);
+            let entry = Entry {
+                size,
+                time,
+                hash: entry.hash.clone(),
+                plain_key,
+                shipped: false,
+                data: Data::Added { src, ast },
+            };
+            self.entries.insert(rel, entry);
+            self.dirty = true;
+        }
         if !self.dirty {
             return;
         }
@@ -228,7 +300,17 @@ impl StdSnapshot {
         let Ok(dir) = cache.cache.own_dir_for_write(KIND) else {
             return;
         };
-        let mut items: Vec<(&String, &Entry)> = self.entries.iter().collect();
+        let out = self.render(&self.compiler);
+        let tmp = dir.join(format!(".tmp-{}", std::process::id()));
+        if std::fs::write(&tmp, &out).is_ok() && std::fs::rename(&tmp, &self.path).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+    }
+
+    /// The snapshot file of the entries that are not shipped, for compiler `compiler`.
+    fn render(&self, compiler: &Key) -> Vec<u8> {
+        let mut items: Vec<(&String, &Entry)> =
+            self.entries.iter().filter(|(_, e)| !e.shipped).collect();
         items.sort_by(|a, b| a.0.cmp(b.0));
         let mut data: Vec<u8> = vec![];
         let mut index: Vec<u8> = vec![];
@@ -255,7 +337,7 @@ impl StdSnapshot {
         }
         let mut out = Vec::with_capacity(64 + index.len() + data.len());
         out.extend_from_slice(MAGIC);
-        out.extend_from_slice(&self.compiler.0);
+        out.extend_from_slice(&compiler.0);
         put_bytes(&mut out, velt_syntax::AST_FORMAT);
         out.extend_from_slice(&count.to_le_bytes());
         out.extend_from_slice(&(index.len() as u64).to_le_bytes());
@@ -263,11 +345,92 @@ impl StdSnapshot {
         out.extend_from_slice(&index);
         // The index's offsets count from here.
         out.extend_from_slice(&data);
-        let tmp = dir.join(format!(".tmp-{}", std::process::id()));
-        if std::fs::write(&tmp, &out).is_ok() && std::fs::rename(&tmp, &self.path).is_err() {
-            let _ = std::fs::remove_file(&tmp);
+        out
+    }
+}
+
+/// `velt cache std-snapshot`: write the snapshot of every std file under `std_root` (test files
+/// left out, as a toolchain leaves them out) for compiler version `version` to
+/// `<out_dir>/std.snapshot`, `<out_dir>` being a toolchain's `lib/std-snapshot`, where a load
+/// over its `std` finds it ([`SHIPPED`]). Returns how many files it holds; a file that does not parse is left
+/// out (it is read from disk, as without a snapshot).
+pub fn write_shipped(std_root: &Path, version: Key, out_dir: &Path) -> Result<usize, String> {
+    let said = |path: &Path, e: std::io::Error| format!("{}: {e}", path.display());
+    let mut entries = HashMap::new();
+    let mut pending = vec![std_root.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        for item in std::fs::read_dir(&dir)
+            .map_err(|e| said(&dir, e))?
+            .flatten()
+        {
+            let path = item.path();
+            let name = item.file_name().to_string_lossy().into_owned();
+            if path.is_dir() {
+                pending.push(path);
+                continue;
+            }
+            if !name.ends_with(".velt") || name.ends_with(".test.velt") {
+                continue;
+            }
+            let src = std::fs::read_to_string(&path).map_err(|e| said(&path, e))?;
+            let (module, diags) = crate::std_ast::parse_source(NO_FILE, &src, false);
+            let Some(rel) = path
+                .strip_prefix(std_root)
+                .ok()
+                .filter(|_| diags.is_empty())
+            else {
+                continue;
+            };
+            let parts: Vec<String> = (rel.components())
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .collect();
+            let entry = Entry {
+                size: src.len() as u64,
+                time: 0,
+                hash: vpm::probe::content_hash(src.as_bytes()),
+                plain_key: false,
+                shipped: false,
+                data: Data::Added {
+                    ast: velt_syntax::encode_module(&module, NO_FILE),
+                    src,
+                },
+            };
+            entries.insert(parts.join("/"), entry);
         }
     }
+    let count = entries.len();
+    let snap = StdSnapshot {
+        root: std_root.to_path_buf(),
+        real_root: std_root.to_path_buf(),
+        path: PathBuf::new(),
+        file: None,
+        file_size: 0,
+        compiler: version,
+        entries,
+        served: RefCell::default(),
+        missed: RefCell::default(),
+        confirmed: RefCell::default(),
+        shipped: None,
+        hits: Default::default(),
+        dirty: false,
+    };
+    std::fs::create_dir_all(out_dir).map_err(|e| said(out_dir, e))?;
+    let path = out_dir.join("std.snapshot");
+    std::fs::write(&path, snap.render(&version)).map_err(|e| said(&path, e))?;
+    Ok(count)
+}
+
+/// The file at `path` and its size and entries, when it is a snapshot of compiler `compiler`
+/// whose index passes its check (`shipped`: the toolchain's, [`Entry::shipped`]).
+fn open_index(
+    path: &Path,
+    compiler: &Key,
+    shipped: bool,
+) -> Option<(File, u64, HashMap<String, Entry>)> {
+    let file = File::open(path).ok()?;
+    let entries = read_index(&file, compiler, shipped)?;
+    let size = file.metadata().map_or(0, |m| m.len());
+    Some((file, size, entries))
 }
 
 /// The snapshot of a load with the build cache and a std root, its plain file keys given to
@@ -391,7 +554,7 @@ impl<'b> Reader<'b> {
 
 /// The entries of snapshot file `file`, when it is one of compiler `compiler` and its index
 /// passes its check. Offsets come out absolute.
-fn read_index(file: &File, compiler: &Key) -> Option<HashMap<String, Entry>> {
+fn read_index(file: &File, compiler: &Key, shipped: bool) -> Option<HashMap<String, Entry>> {
     let size = file.metadata().ok()?.len();
     let mut head = vec![0u8; 8 + 32 + 4 + velt_syntax::AST_FORMAT.len() + 4 + 8 + 4];
     read_at(file, &mut head, 0).ok()?;
@@ -419,7 +582,8 @@ fn read_index(file: &File, compiler: &Key) -> Option<HashMap<String, Entry>> {
         let size = r.u64()?;
         let time = r.u128()?;
         let hash = std::str::from_utf8(r.bytes()?).ok()?.to_string();
-        let plain_key = r.take(1)?[0] == 1;
+        // A shipped file's key is the installed tree's, which the packaged one says nothing of.
+        let plain_key = r.take(1)?[0] == 1 && !shipped;
         let at = base + r.u64()?;
         let (src, ast, crc) = (r.u32()?, r.u32()?, r.u32()?);
         let data = Data::InFile { at, src, ast, crc };
@@ -430,6 +594,7 @@ fn read_index(file: &File, compiler: &Key) -> Option<HashMap<String, Entry>> {
                 time,
                 hash,
                 plain_key,
+                shipped,
                 data,
             },
         );

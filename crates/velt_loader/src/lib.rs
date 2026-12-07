@@ -89,6 +89,7 @@ pub use resolve::resolve_module;
 pub use spec::{resolve_spec, ModuleRef};
 pub use std_ast::StdAstCache;
 pub use std_root::{in_std, prelude_files, std_root};
+pub use std_snapshot::write_shipped as write_shipped_std_snapshot;
 
 /// Inputs of [`load_program`] besides the root path.
 #[derive(Default)]
