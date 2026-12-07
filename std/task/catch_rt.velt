@@ -10,6 +10,12 @@
  */
 export const NONE: u64 = 1;
 
+/**
+ * Does `catchPanic` keep an async body's promise unstarted, to poll it itself (`inlineNode`)? Not
+ * here: the body's call starts it, as storing a call's promise does.
+ */
+export const KEEPS_BODY_LAZY: bool = false;
+
 /** While `catchPanic` calls its body: nothing to mark here. */
 export function bodyCatching(on: bool): void {}
 

@@ -217,14 +217,19 @@ function again(x: usize, free: usize): u32 {
 
 /**
  * The words of an unstarted node that `catchPanic` polls itself (`inline`): a heap future's
- * header (its poll and drop) and its result, then whether its first run is still to come with an
- * `afterFirstRun` (`R_FIRST`; its `cx` while that run runs, sched_node_catch.velt `N_FIRST_CX`),
+ * header (its poll and drop) and its result, then whether its first run is still to come, with an
+ * `afterFirstRun` (`R_FIRST`; its `cx` while that run runs, sched_node_catch.velt `N_FIRST_CX`)
+ * or without (`R_RUN`),
  * and the closure (`N_FIRST_DO`), in words a node never started doesn't use (sched_node.velt
  * `N_NEXT`, `N_CX`, `N_TAKEN_NEXT`, and the two after its drop glue).
  */
 const N_INLINE: usize = 56;
 const N_REPORT: usize = nc.N_FIRST_CX;
 const R_FIRST: usize = 1;
+const R_RUN: usize = 2;
+
+/** `catchPanic` keeps an async body's promise unstarted (`lazyPromise`), to poll it itself. */
+export const KEEPS_BODY_LAZY: bool = true;
 
 /** `inline`'s results: the body finished; it panicked. */
 export const INLINE_DONE: u8 = 0;
@@ -267,10 +272,11 @@ export function inlineHandle(): u64 {
  * Polls the node of handle `h` (from `inlineNode`) until it finished (`INLINE_DONE`, or
  * `INLINE_PANICKED`). Its state is polled with the awaiter's own `cx` through the catch, as an
  * `await` of the body's call polls the state it embeds: the node is never started, so no task
- * bookkeeping, and its `await`s take their microtask step only as the awaiter's would. `p`'s
- * handle keeps the node alive.
+ * bookkeeping, and its `await`s take their microtask step only as the awaiter's would, except in a
+ * join's child's first run (`inlinePoll`). `p`'s handle keeps the node alive.
  */
 export function inline(h: u64): Promise<u8> {
+  m.st(node.nodeOf(h as usize) + N_REPORT, R_RUN);
   // SAFETY: a heap future's header (poll, drop) with its result in the word after, inside the
   // node, which outlives the promise: `catchPanic` drops `p` only after it.
   return unsafe { promiseAt<u8>(node.nodeOf(h as usize) + N_INLINE) };
@@ -314,38 +320,58 @@ function callFirst(n: usize, unused: usize): u32 {
  * the word), that step calls `afterFirstRun` and lets the run go on (sched.velt
  * `schedAwaitTick`): the step's job would be the next one, and what `afterFirstRun` queues comes
  * after it. Otherwise `afterFirstRun` is called here, once the run ended.
+ *
+ * Polled with a `cx` that is not the run's own (a child of `Promise.all` of a literal, polled
+ * with the join's copy), the first run raises the word with or without an `afterFirstRun`, and no
+ * step calls it: the siblings' first runs come before the step's job, as in Node, though nothing
+ * is queued yet (the join raises the word only around calls of the program's async functions).
  */
 function inlinePoll(f: usize, cx: usize): u32 {
   const n = f - N_INLINE;
-  const first = m.ld(n + N_REPORT) === R_FIRST;
+  const report = m.ld(n + N_REPORT);
+  const first = report === R_FIRST;
+  const run = first || report === R_RUN;
   const e = t.exec();
   let k: usize = 0;
   let outer: usize = 0;
-  if (first) {
-    k = wk.taskOf(m.ld(cx + 8));
+  let armed = false;
+  if (run) {
+    const w = m.ld(cx + 8);
+    // A cx at its waker plus `T_CX` or `N_CX` is the run's own (a task's root, a started
+    // promise; sched_task.velt `T_CX`); any other is a join's copy for its children
+    // (`Promise.all` of a literal), whose siblings' first runs come after this one's.
+    const own = cx === w + t.T_CX || cx === w + node.N_CX;
+    if (first || !own) {
+      k = wk.taskOf(w);
+    }
     if (k !== 0) {
       m.st32(k + t.T_WORD, m.ld32(k + t.T_WORD) + 1);
-      outer = m.ld(e + t.E_FIRST_RUN);
-      m.st(e + t.E_FIRST_RUN, n);
-      m.st(e + t.E_FIRST_CALL, fnAddress(callFirst));
-      m.st(n + N_REPORT, cx);
+      armed = first && own;
+      if (armed) {
+        outer = m.ld(e + t.E_FIRST_RUN);
+        m.st(e + t.E_FIRST_RUN, n);
+        m.st(e + t.E_FIRST_CALL, fnAddress(callFirst));
+        m.st(n + N_REPORT, cx);
+      }
     }
   }
   const r = nc.caughtPoll(e, m.ld(n + node.N_POLL), n + node.N_HEAD + 16, cx);
   // The exception, read before `afterFirstRun` runs (a `catchPanic` there reuses the words).
   const x = r === 2 ? nc.caughtPanic(e) : 0;
-  if (first) {
+  if (run) {
     m.st(n + N_REPORT, 0);
     let called = false;
     if (k !== 0) {
       // A step that called it took the raise down too.
-      called = m.ld(e + t.E_FIRST_RUN) === 1;
+      called = armed && m.ld(e + t.E_FIRST_RUN) === 1;
       if (!called) {
         m.st32(k + t.T_WORD, m.ld32(k + t.T_WORD) - 1);
       }
-      m.st(e + t.E_FIRST_RUN, outer);
+      if (armed) {
+        m.st(e + t.E_FIRST_RUN, outer);
+      }
     }
-    if (!called) {
+    if (first && !called) {
       callFirst(n, 0);
     }
   }

@@ -1,0 +1,68 @@
+-- two
+a1: start
+a2: start
+a1: after step 1
+a2: after step 1
+a1: after step 2
+a2: after step 2
+a1 done, a2 done
+-- two, afterFirstRun
+b1: start
+first run: b1
+b2: start
+first run: b2
+b1: after step 1
+b2: after step 1
+b1: after step 2
+b2: after step 2
+b1 done, b2 done
+-- three, one with afterFirstRun
+c1: start
+c2: start
+first run: c2
+c3: start
+c1: after step 1
+c2: after step 1
+c3: after step 1
+c2: after step 2
+c1 done, c2 done, c3 done
+-- a call of the program's first
+d1: start
+d2: start
+d1: after step 1
+d2: after step 1
+d1: after step 2
+d2: after step 2
+d1 done, d2 done
+-- catchPanic first, then a call that catches
+e1: start
+e2: start
+e1: after step 1
+e2: after step 1
+e1: after step 2
+e2: after step 2
+e1 done, e2 done
+-- allSettled
+f1: start
+f2: start
+f1: after step 1
+f2: after step 1
+f1: after step 2
+f2: after step 2
+fulfilled, fulfilled
+-- race
+g1: start
+g2: start
+g1: after step 1
+g2: after step 1
+g2: after step 2
+g1 done
+-- nested
+h1: start
+first run: h1
+h2: start
+first run: outer
+h1: after step 1
+h2: after step 1
+h1: after step 2
+h1 done, h2 done

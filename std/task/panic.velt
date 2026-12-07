@@ -7,6 +7,7 @@ import {
   inline,
   inlineFirst,
   INLINE_PANICKED,
+  KEEPS_BODY_LAZY,
   inlineHandle,
   inlineNode,
   message,
@@ -47,8 +48,10 @@ async function awaited<T, E>(p: Promise<T, E>): Promise<T> throws E {
  * (where `body()` returns in JavaScript), also when that run panicked, before `catchPanic`
  * waits for the rest: a server starts watching for a client that goes away there, for a handler
  * that waits (`http-server`). A body that panics before it makes its promise (a non-async body,
- * below) isn't caught, and `afterFirstRun` isn't called. A panic in `afterFirstRun` itself may be
- * caught as one of the body's.
+ * below) isn't caught, and `afterFirstRun` isn't called. A panic in `afterFirstRun` itself is
+ * caught as one of the body's when the first run ended at the step of an `await` with nothing
+ * else queued (the body doesn't go on then); otherwise it is raised where `catchPanic` is
+ * awaited, as any panic outside the body.
  *
  * What the panicked code was doing is abandoned, not undone: its memory is leaked (nothing it
  * held is dropped), a `Mutex` it held stays locked, as does an `RwLock` it was writing (one it
@@ -72,7 +75,14 @@ export async function catchPanic<T, E>(
   // The body's promise is kept unstarted when the call makes it (an async body's), and a promise
   // the body starts takes the arming (the executor in Velt's std/task/catch_sched.velt).
   bodyCatching(true);
-  let p = lazyPromise(body());
+  let p: Promise<T, E>;
+  if (KEEPS_BODY_LAZY) {
+    p = lazyPromise(body());
+  } else {
+    // Nothing catches (WebAssembly): storing the promise starts it, so its first run's `await`s
+    // take their steps as a started promise's do, among a join's other children too.
+    p = body();
+  }
   bodyCatching(false);
   let h = take(outer);
   if (h == NONE) {
@@ -102,10 +112,6 @@ export async function catchPanic<T, E>(
     if (h == NONE) {
       h = 0;
     }
-  } else if (h == 0 && afterFirstRun != undefined) {
-    // Nothing guards (WebAssembly, or no catch here): an async body's promise is still unstarted
-    // (`lazyPromise`); started now, it runs up to its first wait before `afterFirstRun`.
-    p = awaited(p);
   }
   // The body ran up to its first wait or to its end.
   if (afterFirstRun != undefined) {
