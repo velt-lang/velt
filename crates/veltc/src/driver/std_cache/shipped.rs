@@ -21,10 +21,10 @@
 //! its std root: a development build has no prefix), when the manifest's version line is this
 //! compiler's (marked for a debug runtime where it is one: [`compiler_line`]), its target the
 //! build's, and every file's hash that of the std file as it is now.
-//! The last is what keeps an object from being linked against std sources that were edited: it
-//! reads and hashes each of those files. The finder then stores the object in the build cache
-//! under this install's own key (`prebuilt::Finder`), so later builds find it there by sizes
-//! and times alone; with the cache off, every build makes this check.
+//! The last is what keeps an object from being linked against std sources that were edited: the
+//! first build hashes each of those files, and records in the build cache the sizes and times
+//! that checked out, so later builds compare those alone ([`Check`]); with the cache off, every
+//! build hashes.
 //!
 //! **Made** ([`ship`]) when a release is packaged: `velt cache hooks --out <prefix>/lib/hooks`
 //! compiles every prebuilt module's object as `velt cache warm` does and writes it into the
@@ -153,6 +153,7 @@ pub(super) fn dir_of(exe: &Path, std_root: &Path, target: &str) -> Option<PathBu
 /// line `compiler`), for `target`, and compiled from the std files under `std_root` as they are
 /// now (module docs).
 pub(super) fn find(
+    check: &Check,
     dir: &Path,
     module_entry: &str,
     std_root: &Path,
@@ -160,20 +161,21 @@ pub(super) fn find(
     target: &str,
 ) -> Option<Shipped> {
     let object = dir.join(format!("{module_entry}.o"));
-    let text = std::fs::read_to_string(dir.join(format!("{module_entry}.manifest"))).ok()?;
+    let path = dir.join(format!("{module_entry}.manifest"));
+    let text = std::fs::read_to_string(&path).ok()?;
     let manifest = Manifest::parse(&text)?;
     if manifest.compiler != compiler || manifest.target != target {
         return None;
     }
-    // The object as it was written: anything else is not linked.
-    if vpm::probe::content_hash(&std::fs::read(&object).ok()?) != manifest.object {
-        return None;
-    }
-    let mut files = Vec::with_capacity(manifest.files.len());
-    for (hash, rel) in &manifest.files {
-        let path = below(std_root, rel)?;
-        files.push(std_file_entry(&path, hash)?);
-    }
+    // The object as it was written (anything else is not linked), from these std files.
+    let files = check.files(
+        &path,
+        &text,
+        &object,
+        &manifest.object,
+        std_root,
+        &manifest.files,
+    )?;
     Some(Shipped {
         object,
         entries: manifest.entries,
@@ -283,27 +285,129 @@ pub(crate) fn compiler_line(debug_runtime: bool) -> String {
     }
 }
 
-/// The build-stamp `file` entry of the std file at `path` when its content hashes to `hash`
-/// now, else `None`. A file's hash is remembered for the process by its path, size and time:
-/// the shipped manifests a build checks (one per prebuilt module, and the generator host's)
-/// list the same few hundred files thousands of times.
-pub(crate) fn std_file_entry(path: &Path, hash: &str) -> Option<String> {
+/// The build cache's kind of [`Check`] records.
+const CHECKED_KIND: &str = "shipped-checked";
+/// The first part of a record's key.
+const CHECKED_HEADER: &str = "velt shipped artifact checked 1";
+
+/// How a build checks the toolchain's shipped artifacts (hook objects, the generator host)
+/// against their manifests: the artifact's bytes and every std file it lists must hash as the
+/// manifest says.
+///
+/// - Hashing reads every listed file (a hook module's manifest lists about 200, the generator
+///   host's about 420): about 5 ms of a first build per kind of artifact. So once a manifest
+///   has checked out, the build cache records the size and time the artifact and each file had
+///   then, under the manifest's path and text; a later build (another process) that finds them
+///   all unchanged takes the manifest's hashes without reading a file, as the cache's own hook
+///   objects are found by sizes and times (`prebuilt::Finder`). With the cache off, every
+///   build hashes.
+/// - Each file is looked at (`stat`) once per build, however many manifests list it: a long
+///   running process (`velt dev`, the language server) makes a new `Check` per build, so an
+///   edit between builds is seen.
+pub(crate) struct Check {
+    cache: Option<&'static velt_build_cache::Cache>,
+    /// The size and time of each file looked at in this build, `None` for one that is missing.
+    stats: std::sync::Mutex<std::collections::HashMap<PathBuf, Option<(u64, u128)>>>,
+}
+
+impl Check {
+    /// A build's check, recording what checked out in `cache`.
+    pub(crate) fn new(cache: Option<&'static velt_build_cache::Cache>) -> Check {
+        Check {
+            cache,
+            stats: Default::default(),
+        }
+    }
+
+    fn stat(&self, path: &Path) -> Option<(u64, u128)> {
+        let mut stats = self.stats.lock().ok()?;
+        *(stats.entry(path.to_path_buf())).or_insert_with(|| vpm::probe::stat(path))
+    }
+
+    /// The build-stamp `file` entries of the std files `files` (a manifest's hashes and paths
+    /// below `std_root`) as they are now, when `artifact` hashes to `artifact_hash` and each file
+    /// to its hash; `None` otherwise. `manifest` and `text` are the manifest's path and contents.
+    pub(crate) fn files(
+        &self,
+        manifest: &Path,
+        text: &str,
+        artifact: &Path,
+        artifact_hash: &str,
+        std_root: &Path,
+        files: &[(String, String)],
+    ) -> Option<Vec<String>> {
+        let paths = (files.iter())
+            .map(|(_, rel)| below(std_root, rel))
+            .collect::<Option<Vec<_>>>()?;
+        let (size, time) = vpm::probe::stat(artifact)?;
+        let stats = (paths.iter())
+            .map(|p| self.stat(p))
+            .collect::<Option<Vec<_>>>()?;
+        let mut record = format!("{size} {time}\n");
+        for (s, t) in &stats {
+            record.push_str(&format!("{s} {t}\n"));
+        }
+        let mut key = velt_build_cache::Key::of(&[
+            CHECKED_HEADER.as_bytes(),
+            manifest.as_os_str().as_encoded_bytes(),
+            text.as_bytes(),
+            std_root.as_os_str().as_encoded_bytes(),
+        ]);
+        // Every record in one of the kind's shards (picked by the key's first byte): a build
+        // reads one index and writes one pack, however many manifests it checks.
+        key.0[0] = 0;
+        let cache = self.cache;
+        let recorded = cache.and_then(|c| c.get_key(CHECKED_KIND, &key));
+        if recorded.as_deref() != Some(record.as_bytes()) {
+            #[cfg(test)]
+            tests::HASHED.with(|n| n.set(n.get() + 1));
+            if hash_of(artifact, size, time)? != artifact_hash {
+                return None;
+            }
+            for (((hash, _), path), (s, t)) in files.iter().zip(&paths).zip(&stats) {
+                if hash_of(path, *s, *t)? != *hash {
+                    return None;
+                }
+            }
+            // A first record is written with the build's other entries (`Cache::batch`); one
+            // of other sizes and times (an install copied again, a file touched) is replaced.
+            match (cache, recorded) {
+                (Some(c), None) => {
+                    c.put_key(CHECKED_KIND, &key, record.as_bytes());
+                }
+                (Some(c), Some(_)) => {
+                    c.replace_key(CHECKED_KIND, &key, record.as_bytes());
+                }
+                (None, _) => {}
+            }
+        }
+        let entries = files.iter().zip(&paths).zip(&stats);
+        Some(
+            entries
+                .map(|(((hash, _), path), (s, t))| {
+                    format!("file {hash} {s} {t}\t{}", path.display())
+                })
+                .collect(),
+        )
+    }
+}
+
+/// The content hash of the file at `path`, whose size and time are `size` and `time`; remembered
+/// for the process by those, as a build that finds no [`Check`] record hashes the same std
+/// files for each manifest that lists them.
+fn hash_of(path: &Path, size: u64, time: u128) -> Option<String> {
     type Seen = std::collections::HashMap<std::path::PathBuf, (u64, u128, String)>;
     static SEEN: std::sync::LazyLock<std::sync::Mutex<Seen>> =
         std::sync::LazyLock::new(Default::default);
-    let (size, time) = vpm::probe::stat(path)?;
     let known = (SEEN.lock().ok()?.get(path))
         .filter(|(s, t, _)| (*s, *t) == (size, time))
         .map(|(_, _, h)| h.clone());
-    let now = match known {
-        Some(h) => h,
-        None => {
-            let h = vpm::probe::content_hash(&std::fs::read(path).ok()?);
-            (SEEN.lock().ok()?).insert(path.to_path_buf(), (size, time, h.clone()));
-            h
-        }
-    };
-    (now == hash).then(|| format!("file {hash} {size} {time}\t{}", path.display()))
+    if known.is_some() {
+        return known;
+    }
+    let h = vpm::probe::content_hash(&std::fs::read(path).ok()?);
+    (SEEN.lock().ok()?).insert(path.to_path_buf(), (size, time, h.clone()));
+    Some(h)
 }
 
 #[cfg(test)]

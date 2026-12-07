@@ -111,6 +111,8 @@ pub(crate) struct Finder {
     linking: bool,
     /// Per object (its table entry, `prebuilt::object_of`): what was found, `None` for a miss.
     seen: Mutex<HashMap<&'static str, Option<Found>>>,
+    /// How the toolchain's objects are checked against their manifests in this build.
+    check: super::shipped::Check,
     /// `velt dev`'s JIT: it calls the objects in the library it loads ([`jit`]).
     jit: Option<jit::Library>,
     /// The objects are for a debug runtime (`driver::debug_runtime`: the program's, or `velt`'s for
@@ -184,6 +186,7 @@ impl Finder {
             cpu,
             linking,
             seen: Mutex::default(),
+            check: super::shipped::Check::new(cache),
             jit: None,
             debug_runtime,
         })
@@ -250,7 +253,14 @@ impl Finder {
     fn shipped(&self, module_entry: &str) -> Option<Found> {
         let dir = self.shipped.as_ref()?;
         let compiler = super::shipped::compiler_line(self.debug_runtime);
-        let s = super::shipped::find(dir, module_entry, &self.std_root, &compiler, &self.target)?;
+        let s = super::shipped::find(
+            &self.check,
+            dir,
+            module_entry,
+            &self.std_root,
+            &compiler,
+            &self.target,
+        )?;
         if !s.tls.is_empty() && !shares_thread_locals(&self.target) {
             return None;
         }

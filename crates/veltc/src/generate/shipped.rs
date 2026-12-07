@@ -17,14 +17,14 @@
 //! - **Found** ([`find`]) by an installed `velt` only (`<prefix>/bin/velt` with `<prefix>/std` as
 //!   its std root), for a host of std's generators (its root beside the std root), when the
 //!   manifest's version line is this compiler's, the host's bytes hash as it says, and every std
-//!   file hashes as it says now: a toolchain whose std was edited builds its own host, as
-//!   without a shipped one. The files become the host's inputs ([`super::host::Host`]), so the
+//!   file hashes as it says now (checked as hook objects are: [`Check`]): a toolchain whose std
+//!   was edited builds its own host, as without a shipped one. The files become the host's inputs ([`super::host::Host`]), so the
 //!   program's build stamp and the output cache see them as they see a built host's.
 //! - Never copied into the build cache: a host the cache builds later is found there first.
 
 use std::path::{Path, PathBuf};
 
-use crate::driver::std_cache::shipped::{below, compiler_line, relative};
+use crate::driver::std_cache::shipped::{compiler_line, relative, Check};
 
 /// The first line of a manifest; one of another form finds nothing.
 const HEADER: &str = "velt shipped generator host 1";
@@ -113,26 +113,34 @@ pub(super) fn find(root: &Path, src: &str) -> Option<(PathBuf, Vec<String>)> {
         return None;
     }
     let dir = dir_of(&std::env::current_exe().ok()?, &std_root)?;
-    find_in(&dir.join(source_key(src)), &std_root, &compiler_line(false))
+    let check = Check::new(crate::build_cache::cache());
+    let dir = dir.join(source_key(src));
+    find_in(&check, &dir, &std_root, &compiler_line(false))
 }
 
-/// [`find`] in the host directory `dir`, for the std at `std_root` and version line `compiler`.
-fn find_in(dir: &Path, std_root: &Path, compiler: &str) -> Option<(PathBuf, Vec<String>)> {
-    let manifest = Manifest::parse(&std::fs::read_to_string(dir.join("manifest")).ok()?)?;
+/// [`find`] in the host directory `dir`, for the std at `std_root` and version line `compiler`,
+/// checked by `check`.
+fn find_in(
+    check: &Check,
+    dir: &Path,
+    std_root: &Path,
+    compiler: &str,
+) -> Option<(PathBuf, Vec<String>)> {
+    let path = dir.join("manifest");
+    let text = std::fs::read_to_string(&path).ok()?;
+    let manifest = Manifest::parse(&text)?;
     if manifest.compiler != compiler {
         return None;
     }
     let exe = dir.join(EXE);
-    if vpm::probe::content_hash(&std::fs::read(&exe).ok()?) != manifest.host {
-        return None;
-    }
-    let mut files = Vec::with_capacity(manifest.files.len());
-    for (hash, rel) in &manifest.files {
-        let path = below(std_root, rel)?;
-        files.push(crate::driver::std_cache::shipped::std_file_entry(
-            &path, hash,
-        )?);
-    }
+    let files = check.files(
+        &path,
+        &text,
+        &exe,
+        &manifest.host,
+        std_root,
+        &manifest.files,
+    )?;
     Some((exe, files))
 }
 

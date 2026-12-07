@@ -43,7 +43,7 @@ fn manifest_round_trips_and_a_cut_one_is_rejected() {
 fn a_host_written_is_found_with_its_std_files_as_inputs() {
     let (_tmp, std_root, dir) = shipped();
     assert!(dir.ends_with(source_key("src")));
-    let (exe, files) = find_in(&dir, &std_root, &compiler_line(false)).unwrap();
+    let (exe, files) = find_in(&Check::new(None), &dir, &std_root, &compiler_line(false)).unwrap();
     assert_eq!(exe, dir.join(EXE));
     assert_eq!(files.len(), 2, "{files:?}");
     assert!(files.iter().all(|f| f.starts_with("file ")));
@@ -59,28 +59,28 @@ fn a_host_written_is_found_with_its_std_files_as_inputs() {
 fn an_edited_std_file_another_compiler_or_changed_host_bytes_find_nothing() {
     let (_tmp, std_root, dir) = shipped();
     let compiler = compiler_line(false);
-    assert!(find_in(&dir, &std_root, "velt 0.0.0 (other)").is_none());
+    assert!(find_in(&Check::new(None), &dir, &std_root, "velt 0.0.0 (other)").is_none());
     std::fs::write(dir.join(EXE), b"other bytes").unwrap();
-    assert!(find_in(&dir, &std_root, &compiler).is_none());
+    assert!(find_in(&Check::new(None), &dir, &std_root, &compiler).is_none());
     std::fs::write(dir.join(EXE), b"host bytes").unwrap();
-    assert!(find_in(&dir, &std_root, &compiler).is_some());
+    assert!(find_in(&Check::new(None), &dir, &std_root, &compiler).is_some());
     std::fs::write(std_root.join("generate.velt"), "export function b2() {}\n").unwrap();
-    assert!(find_in(&dir, &std_root, &compiler).is_none());
+    assert!(find_in(&Check::new(None), &dir, &std_root, &compiler).is_none());
 }
 
-/// A file's hash is remembered for the process (`std_file_entry`), but by its size and time
+/// A file's hash is remembered for the process (`std_cache::shipped::hash_of`), but by its size and time
 /// too: an edit that keeps the size is seen.
 #[test]
 fn an_edit_of_the_same_size_is_seen_after_a_find() {
     let (_tmp, std_root, dir) = shipped();
     let compiler = compiler_line(false);
-    assert!(find_in(&dir, &std_root, &compiler).is_some());
+    assert!(find_in(&Check::new(None), &dir, &std_root, &compiler).is_some());
     let path = std_root.join("json").join("generate.velt");
     std::fs::write(&path, "export function z() {}\n").unwrap();
     let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
     let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
     file.set_modified(later).unwrap();
-    assert!(find_in(&dir, &std_root, &compiler).is_none());
+    assert!(find_in(&Check::new(None), &dir, &std_root, &compiler).is_none());
 }
 
 #[test]
