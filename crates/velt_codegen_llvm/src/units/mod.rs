@@ -208,6 +208,21 @@ pub(crate) fn plan_groups(program: &vir::Program, count: usize) -> Plan {
     assemble(program, &refs, &owner)
 }
 
+/// How many units [`plan_groups`] splits `program` into: one per [`GROUP_UNIT_WEIGHT`] of
+/// statements. The count depends on the program only, never on the machine or the clang, so the
+/// split, and the build cache's keys, are the same everywhere.
+pub(crate) fn group_count(program: &vir::Program) -> usize {
+    let total: usize = program.funcs.iter().map(weight).sum();
+    total.div_ceil(GROUP_UNIT_WEIGHT).max(1)
+}
+
+/// Statements (VIR, after `velt_opt`) per unit of [`plan_groups`]: about 3 MB of LLVM IR
+/// (todo-api: 126 bytes of IR per statement). Each unit is a clang process, which costs
+/// about 40M instructions to start (Ubuntu's clang 18, linked to a shared libLLVM), so a
+/// smaller unit makes a cold build cost more than 3% over the units of [`unit_count`];
+/// an edit recompiles about one unit.
+const GROUP_UNIT_WEIGHT: usize = 24_000;
+
 /// [`plan_groups`]: a group stops growing at this weight.
 const GROUP_WEIGHT: usize = 2_000;
 

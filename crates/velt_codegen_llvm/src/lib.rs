@@ -148,9 +148,13 @@ pub fn emit_objects_cached(
     cache: Option<&dyn CodeCache>,
 ) -> Result<(Vec<Vec<u8>>, CacheStats), String> {
     let triple = target::normalize(&opts.target)?.with_cpu(opts.cpu.as_deref())?;
+    // `VELT_CODEGEN_GROUPS`: `size` for a count from the program's size, or a count.
     let groups = std::env::var("VELT_CODEGEN_GROUPS")
         .ok()
-        .and_then(|v| v.parse::<usize>().ok())
+        .and_then(|v| match v.as_str() {
+            "size" => Some(units::group_count(program)),
+            n => n.parse::<usize>().ok(),
+        })
         .filter(|&g| g > 1 && units.is_none() && !triple.is_wasm())
         // A program small enough for one unit stays one.
         .filter(|_| units::unit_count(program, None) > 1);
