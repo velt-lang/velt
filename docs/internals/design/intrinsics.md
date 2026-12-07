@@ -223,6 +223,11 @@ comment. velt/ffi's unsafe functions are the public surface ([c-ffi.md](c-ffi.md
   the thread's stack, read from the OS (`#stack-bounds`), so the walks that call a program's
   code at each level of a value (`JSON.stringify`'s replacer and `toJSON`, `JSON.parse`'s
   reviver) throw Node's `RangeError` before the stack runs out (std/lang/hooks/stack.velt).
+- `lazyPromise(p)` (std/lang/intrinsics/task.velt) is promise `p` taken as `await` takes it: a
+  call of an async function or function value gives its promise boxed and not started, and
+  storing the result starts nothing either (velt_vir `async_fn/tasks.rs`, `take_promise`).
+  `catchPanic` holds an async body's promise so and polls it itself, through the catch, with its
+  own `cx` (std/task/catch_sched.velt `inline`): no started node per call (#4535).
 
 ## Compilation
 

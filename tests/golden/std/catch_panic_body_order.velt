@@ -1,0 +1,77 @@
+// check: no leaks
+// The order of what `catchPanic` runs, against Node's `async (body) => await body()` (its
+// `afterFirstRun` called right after `body()` returns): an async body runs at once up to its
+// first wait, also when `catchPanic`'s promise is only stored; one that waits lets the program's
+// other queued steps run first, in Node's order; a synchronous body runs its own code after the
+// promise it starts and returns; `afterFirstRun` comes after the first run, whether that ended
+// waiting, at the end, or with a throw; a throw, before or after the first wait, is caught as a
+// rejection; and a body that never waits gives its value. An async body is polled by
+// `catchPanic` itself (#4535): none of this may change.
+import { catchPanic } from "velt/task";
+
+async function steps(label: string, n: number): Promise<string> {
+  console.log(`${label}: start`);
+  for (let i = 1; i <= n; i++) {
+    await null;
+    console.log(`${label}: after step ${i}`);
+  }
+  return `${label} done`;
+}
+
+async function other(): Promise<void> {
+  await null;
+  console.log("other: after step 1");
+  await null;
+  console.log("other: after step 2");
+}
+
+async function throwsEarly(): Promise<string> throws Error {
+  throw new Error("before any wait");
+}
+
+async function throwsLate(): Promise<string> throws Error {
+  await null;
+  throw new Error("after a wait");
+}
+
+async function main() {
+  // Never waits.
+  console.log(
+    await catchPanic(async () => await steps("never", 0), () => console.log("first run: never")),
+  );
+  // Waits, with another function's steps queued before and between its own.
+  const o = other();
+  console.log(
+    await catchPanic(async () => await steps("waits", 2), () => console.log("first run: waits")),
+  );
+  await o;
+  // Stored, not awaited: its first run still comes before the code after the call.
+  const stored = catchPanic(
+    async () => await steps("stored", 1),
+    () => console.log("first run: stored"),
+  );
+  console.log("after the stored call");
+  console.log(await stored);
+  // A synchronous body: its code after the call runs after the call's first run.
+  const sync = await catchPanic(
+    () => {
+      const p = steps("sync", 1);
+      console.log("sync body: between");
+      return p;
+    },
+    () => console.log("first run: sync"),
+  );
+  console.log(sync);
+  // Throws, before and after a wait.
+  try {
+    await catchPanic(async () => await throwsEarly(), () => console.log("first run: early"));
+  } catch (e) {
+    console.log(`caught: ${e}`);
+  }
+  try {
+    await catchPanic(async () => await throwsLate(), () => console.log("first run: late"));
+  } catch (e) {
+    console.log(`caught: ${e}`);
+  }
+  console.log("end");
+}

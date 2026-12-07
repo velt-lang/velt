@@ -1,0 +1,25 @@
+never: start
+first run: never
+never done
+waits: start
+first run: waits
+other: after step 1
+waits: after step 1
+other: after step 2
+waits: after step 2
+waits done
+stored: start
+first run: stored
+after the stored call
+stored: after step 1
+stored done
+sync: start
+sync body: between
+first run: sync
+sync: after step 1
+sync done
+first run: early
+caught: Error: before any wait
+first run: late
+caught: Error: after a wait
+end

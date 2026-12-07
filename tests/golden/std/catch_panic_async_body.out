@@ -1,0 +1,5 @@
+early: caught true before a wait, first runs 1
+late: caught true after a wait, first runs 1
+nested: caught true in a promise it awaits, first runs 1
+fine: fine, first runs 1
+done

@@ -1,0 +1,3 @@
+panic: before a wait
+panic: after a wait
+panic: in a promise it awaits

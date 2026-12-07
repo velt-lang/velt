@@ -184,6 +184,16 @@ function panicked(n: usize, x: usize): void {
 }
 
 /**
+ * Unstarted node `n`, whose state `catchPanic` polled itself (std/task/catch_sched.velt
+ * `inline`), panicked with exception `x`: as a started one that panicked, and finished, so its
+ * drop doesn't drop its state.
+ */
+export function lazyPanicked(n: usize, x: usize): void {
+  panicked(n, x);
+  nd.setFlags(n, nd.FINISHED);
+}
+
+/**
  * Does catching promise `f` (a started node) drive itself: not finished, and its last poll was
  * its own run, not an adoption (`ADOPTED`)? Then that run returned pending with the node's own
  * waker (`N_CX`, the node: `start` and `run` poll it with nothing else), so the node is polled

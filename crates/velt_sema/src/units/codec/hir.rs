@@ -614,7 +614,8 @@ enums! {
         245 => KeyOrderWord,
         246 => KeyOrderSet,
         247 => ConcatToString,
-        // 248..=255 are the tags left (a `u8`).
+        248 => PromiseLazy,
+        // 249..=255 are the tags left (a `u8`).
     }
 }
 

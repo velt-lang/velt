@@ -607,6 +607,7 @@ impl FnLower<'_, '_> {
             (
                 I::Spawn
                 | I::SpawnHandled
+                | I::PromiseLazy
                 | I::Sleep
                 | I::YieldNow
                 | I::PromiseAll

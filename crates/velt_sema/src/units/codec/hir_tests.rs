@@ -261,6 +261,19 @@ fn is_unique_is_intrinsic_tag_220() {
     round_trip("intrinsics", &[Intrinsic::IsUnique, Intrinsic::SymbolAt]);
 }
 
+/// `PromiseLazy` (#4535) took 248: it encodes to its own tag and reads back as itself.
+#[test]
+fn promise_lazy_is_intrinsic_tag_248() {
+    use crate::hir::Intrinsic;
+    let mut w = Writer::new();
+    Intrinsic::PromiseLazy.enc(&mut w);
+    assert_eq!(w.out, [248]);
+    round_trip(
+        "intrinsics",
+        &[Intrinsic::ConcatToString, Intrinsic::PromiseLazy],
+    );
+}
+
 /// `ConcatToString` (#4494) took 247, after `KeyOrderWord` (245) and `KeyOrderSet` (246): each
 /// encodes to its own tag and reads back as itself. A second intrinsic on one tag decodes as the
 /// first listed, so the later one's round trip fails here.

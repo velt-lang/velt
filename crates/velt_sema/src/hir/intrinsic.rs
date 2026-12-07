@@ -285,6 +285,7 @@ pub enum Intrinsic {
     /// `spawnHandled(p)` (standard library only): `spawn(p)` whose rejection the caller handles
     /// itself (a `taskScope` child): a dropped handle never reports it.
     SpawnHandled,
+    PromiseLazy, // `lazyPromise(p)` (std): `p` as `await` takes it, not started (hir_encodings.md).
     /// `sleep(ms: i64): Promise<void>`
     Sleep,
     /// `yieldNow(): Promise<void>`
@@ -773,10 +774,9 @@ pub enum Intrinsic {
     AnyKeys,
     /// `(x: borrow T, keys: string[]) -> string[]`: `Object.keys(x)` of a value of the struct or
     /// object type `def`, `keys` being its keys in declaration order (array indices first, a
-    /// present test for each optional one). The program's object literals may write the type's
-    /// keys in another order, known once every body is checked (`Program::key_orders`):
-    /// lowering builds the list from `x`'s fields in that order then, else it is `keys`.
-    /// Additive (#1593).
+    /// present test for each optional one). The program's object literals may write the type's keys
+    /// in another order, known once every body is checked (`Program::key_orders`): lowering builds
+    /// the list from `x`'s fields in that order then, else it is `keys`. Additive (#1593).
     KeysInOrder(super::DefId),
     /// `(x: borrow T) -> u64`: the key order word of `x`, a value of a struct or object type,
     /// as generated code reads it (`__keyOrder(x)`, velt_sema `generated::key_order_word`): the

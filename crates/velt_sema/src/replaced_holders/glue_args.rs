@@ -192,6 +192,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::SourceLocation
         | I::PromiseWiden
         | I::PromiseSame
+        | I::PromiseLazy
         | I::PerfNow
         | I::IsTypedProxy
         | I::DateNow

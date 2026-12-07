@@ -1,0 +1,55 @@
+// check: no leaks
+// requires: unix
+// An async body `catchPanic` polls itself (#4535): a panic before its first wait, after one, and
+// in a promise it started and awaits is caught as `PanicError`, `afterFirstRun` called once after
+// the first run, also when that run panicked; the body's other promises are dropped with it; and
+// the next body runs as usual. Its panics are printed when they happen.
+import { catchPanic, PanicError } from "velt/task";
+
+function fail(why: string): string {
+  panic(why);
+}
+
+async function early(): Promise<string> {
+  return fail("before a wait");
+}
+
+async function late(): Promise<string> {
+  await yieldNow();
+  return fail("after a wait");
+}
+
+async function inner(): Promise<string> {
+  await yieldNow();
+  return fail("in a promise it awaits");
+}
+
+async function nested(): Promise<string> {
+  const p = inner();
+  await yieldNow();
+  return await p;
+}
+
+async function run(label: string, body: () => Promise<string>): Promise<void> {
+  let firstRuns = 0;
+  try {
+    const v = await catchPanic(body, () => {
+      firstRuns++;
+    });
+    console.log(`${label}: ${v}, first runs ${firstRuns}`);
+  } catch (e) {
+    const why = e instanceof PanicError ? e.message.split(" at ")[0] : `${e}`;
+    console.log(`${label}: caught ${e instanceof PanicError} ${why}, first runs ${firstRuns}`);
+  }
+}
+
+async function main() {
+  await run("early", async () => await early());
+  await run("late", async () => await late());
+  await run("nested", async () => await nested());
+  await run("fine", async () => {
+    await yieldNow();
+    return "fine";
+  });
+  console.log("done");
+}
