@@ -182,7 +182,13 @@ impl FnCx<'_, '_> {
         for (slot, a) in slots.iter_mut().zip(owner_args.into_iter().flatten()) {
             *slot = Some(a);
         }
-        self.explicit_type_args(&mut slots, own, type_args, (&c.defaults, &c.params), span);
+        // `Ptr.cast<U>(p)` (velt/ffi): the pointee of `p`, its last type parameter, is inferred.
+        if self.cx.is_ptr_decl(d) && prop.name == "cast" && type_args.len() + 1 == own {
+            let start = n - own;
+            slots[start] = Some(self.resolve(&type_args[0]));
+        } else {
+            self.explicit_type_args(&mut slots, own, type_args, (&c.defaults, &c.params), span);
+        }
         self.guard_async_defaults = self.async_fn(def);
         let ck = self.check_call(&c, slots, args, exp, span);
         self.def_call(def, ck, span)
