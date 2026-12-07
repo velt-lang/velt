@@ -355,6 +355,10 @@ macro_rules! std_specifier {
 /// The file listing the prelude's modules in load order, below the std root.
 pub const PRELUDE_INDEX: &str = "prelude/index.velt";
 
+/// The file listing the prelude's modules loaded on use (#2248), below the std root, in the same
+/// form as [`PRELUDE_INDEX`] ([`prelude_order`] reads it). Optional: a std without it has none.
+pub const PRELUDE_ON_USE: &str = "prelude/on_use.velt";
+
 /// The prelude's modules in load order, as `prelude/index.velt` (`index_src`) lists them: one
 /// side-effect import per module (`import "./array";`), comments and blank lines between. Each
 /// is a file name below `prelude/` without its extension (`array`). A line that is not such an
@@ -488,6 +492,11 @@ mod tests {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std/prelude");
         let src = std::fs::read_to_string(dir.join("index.velt")).expect("std/prelude/index.velt");
         let mut listed = prelude_order(&src).expect("std/prelude/index.velt");
+        // The modules loaded on use (#2248) are listed there instead, not in both.
+        let on_use = std::fs::read_to_string(dir.join("on_use.velt"));
+        let on_use = prelude_order(&on_use.expect("std/prelude/on_use.velt"))
+            .expect("std/prelude/on_use.velt");
+        listed.extend(on_use);
         let mut files: Vec<String> = std::fs::read_dir(&dir)
             .expect("std/prelude")
             .flatten()
@@ -497,13 +506,13 @@ mod tests {
                     .strip_suffix(".velt")
                     .map(str::to_string)
             })
-            .filter(|f| f != "index")
+            .filter(|f| f != "index" && f != "on_use")
             .collect();
         listed.sort();
         files.sort();
         assert_eq!(
             listed, files,
-            "std/prelude/index.velt must list every prelude file once"
+            "std/prelude/index.velt or on_use.velt must list every prelude file once"
         );
     }
 
