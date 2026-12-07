@@ -235,6 +235,81 @@ class D { m: M = new M(); src: HasN = new C(); toString(): string { this.m.k++; 
 }
 
 #[test]
+fn params_a_generic_hook_may_write_are_not_readonly() {
+    // A generic writer's hook writes the object of its type argument: `W<C>`'s `v: T` is a `C`,
+    // which `f`'s `w` may point to. `decls` declares `W` (and what it needs), `q` is `f`'s `W`
+    // instance, `make` builds one, `arg` is the `C` inside it.
+    let mut wrong = vec![];
+    for (name, decls, q, make, arg) in [
+        (
+            "field",
+            "class W<T extends HasN> { v: T; constructor(v: T) { this.v = v; }
+  toString(): string { this.v.n = this.v.n + 1; return \"w\"; } }",
+            "W<C>",
+            "new W<C>(new C())",
+            "d.v",
+        ),
+        (
+            "interface_method",
+            "interface Inc { inc(): void; }
+class C2 implements Inc { n: number = 0; inc(): void { this.n = this.n + 1; } }
+class W<T extends Inc> { v: T; constructor(v: T) { this.v = v; }
+  toString(): string { this.v.inc(); return \"w\"; } }",
+            "W<C2>",
+            "new W<C2>(new C2())",
+            "d.v",
+        ),
+        (
+            "two_levels",
+            "class Inner<T extends HasN> { x: T; constructor(x: T) { this.x = x; } }
+class W<T extends HasN> { v: Inner<T>; constructor(v: T) { this.v = new Inner<T>(v); }
+  toString(): string { this.v.x.n++; return \"w\"; } }",
+            "W<C>",
+            "new W<C>(new C())",
+            "d.v.x",
+        ),
+        (
+            "generic_base",
+            "class G<T extends HasN> { v: T; constructor(v: T) { this.v = v; }
+  toString(): string { this.v.n++; return \"g\"; } }
+class W extends G<C> { constructor() { super(new C()); } }",
+            "W",
+            "new W()",
+            "d.v",
+        ),
+    ] {
+        let w = if name == "interface_method" {
+            "C2"
+        } else {
+            "C"
+        };
+        let src = format!(
+            "
+interface HasN {{ n: number; }}
+class C implements HasN {{ n: number = 0; }}
+{decls}
+function conv<T>(q: T): number {{ return `${{q}}`.length; }}
+function f(w: {w}, q: {q}): number {{
+  let s = 0;
+  for (let i = 0; i < 3; i++) {{ s = s + w.n; conv(q); }}
+  return s;
+}}
+function main() {{
+  const d = {make};
+  console.log(f({arg}, d));
+}}
+"
+        );
+        let v = vir(&format!("generic_{name}"), &src);
+        let f = params(&v, "_V1f(", "");
+        if !f.first().is_some_and(|p| attrs_free(&[p])) {
+            wrong.push(format!("{name}: f's params {f:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
 fn params_of_classes_a_hook_does_not_reach_stay_readonly() {
     // The hook writes `this.other`, a `C` (or reaches, through an interface, a `C` that
     // implements it); `reads` reads an `F`, which no hook reaches (it has the interface's methods,
@@ -257,6 +332,15 @@ class D { other: C = new C(); cb: (f: F) => number = (f) => f.n;
             "class F { n: number = 0; get(): number { return this.n; } }
 class M { k: number = 0; }
 class D { m: M = new M(); src: HasN = new C(); toString(): string { this.m.k++; return \"d\"; } }",
+        ),
+        (
+            // The writer holds a `Box<C>`; the program's other instance, `Box<F>`, is not
+            // reached through it.
+            "other_instance",
+            "class F { n: number = 0; }
+class Box<T> { v: T; constructor(v: T) { this.v = v; } }
+function boxF(): Box<F> { return new Box<F>(new F()); }
+class D { b: Box<C> = new Box<C>(new C()); toString(): string { this.b.v.n++; return \"d\"; } }",
         ),
     ] {
         let src = reach_program(decls, "F", "new F()");
@@ -354,6 +438,15 @@ fn params_a_function_value_may_write_are_not_readonly() {
             "named_function",
             "function setC(x: Cb): number { x.c = x.xs[0]; return 1; }",
             "setC",
+            "q.cb(q);",
+        ),
+        (
+            // The instance `setT<Cb>` behind the value writes a `Cb`. (Through `setC`: a write
+            // of `x.c` in `setT` itself is not seen as one yet, #4593.)
+            "generic_function",
+            "function setC(x: Cb): number { x.c = x.xs[0]; return 1; }
+function setT<T extends Cb>(x: T): number { return setC(x); }",
+            "setT",
             "q.cb(q);",
         ),
     ] {
