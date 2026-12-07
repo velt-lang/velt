@@ -1,5 +1,5 @@
-//! A generator held as `any` (#4466): its `return(v)` called through `any` (any_glue.rs's call
-//! slot), and what a program that holds none as `any` leaves out.
+//! A generator held as `any` (#4466): its `return(v)` and `next(v)` called through `any`
+//! (any_glue.rs's call slot), and what a program that holds none as `any` leaves out.
 
 use rustc_hash::FxHashSet;
 use velt_sema::hir::{self, DefId, DynMember, DynMemberKind, TyId, TyKind};
@@ -89,13 +89,78 @@ impl FnLower<'_, '_> {
         self.switch_to(none);
     }
 
+    /// In a call slot, before member `name` of class `d` is called (as
+    /// [`generator_return_value`](Self::generator_return_value)): `next(v)` on a `Generator`
+    /// that takes values (an `N`) goes to its `nextWith(v)`, `v` converted to `N` as any call's
+    /// argument is, so the paused `yield` evaluates to `v` as in JavaScript (typed `next(v)` is
+    /// sema's call of the same method). `next()` without an argument continues to `next()`.
+    pub(super) fn generator_next_value(
+        &mut self,
+        name: &str,
+        (ty, d): (TyId, DefId),
+        (data, argv, argc): (vir::Local, vir::Local, vir::Local),
+        out: &Place,
+    ) {
+        if name != "next"
+            || self.cx.adt_def(d).name != velt_common::std_item!(prelude_iter, "Generator")
+        {
+            return;
+        }
+        let n = match self.cx.kind(ty) {
+            TyKind::Adt(_, a) => a.get(2).copied(),
+            _ => None,
+        };
+        if n.is_none_or(|n| matches!(self.cx.kind(n), TyKind::Never)) {
+            return;
+        }
+        let Some(r) = self.generator_member(ty, d, "nextWith") else {
+            return;
+        };
+        let (some, none) = (self.new_block(), self.new_block());
+        let given = self.rvalue_temp(
+            Ty::Bool,
+            Rvalue::Binary(
+                BinOp::Ne,
+                Operand::Copy(Place::local(argc)),
+                cint(0, Ty::U64),
+            ),
+        );
+        self.branch(given, some, none);
+        self.switch_to(some);
+        let f = self.cx.fn_def(r.def);
+        let params: Vec<TyId> = f.params[1..].iter().map(|p| p.ty).collect();
+        let params: Vec<TyId> = params
+            .into_iter()
+            .map(|t| self.cx.subst(t, &r.targs))
+            .collect();
+        // `(value)`: the first argument; more are dropped.
+        let args = self.any_fixed_params(argv, argc, &params);
+        self.any_drop_args(argv, params.len() as u64, argc);
+        let this = self.any_this(data, ty);
+        match self.slot_catches(r.throws) {
+            Some(e) => {
+                let v = self.call_catching(e, out, vec![], |s| s.invoke_ready(&r, this, args));
+                self.any_box_result(v, &r, out);
+            }
+            None => self.any_invoke(&r, this, args, out),
+        }
+        self.ret_status(ST_OK);
+        self.switch_to(none);
+    }
+
     /// Generator class `d`'s `[GENERATOR_RETURN_VALUE](value)`, ready to call on a `ty`.
     fn generator_return_member(&mut self, ty: TyId, d: DefId) -> Option<Ready> {
+        let key = velt_common::std_key!(generator_return_value).to_string();
+        self.generator_member(ty, d, &key)
+    }
+
+    /// Generator class `d`'s method `member`, ready to call on a `ty`.
+    fn generator_member(&mut self, ty: TyId, d: DefId, member: &str) -> Option<Ready> {
         let (class, generics) = {
             let a = self.cx.adt_def(d);
             (a.name.clone(), a.generics)
         };
-        let full = format!("{class}.{}", velt_common::std_key!(generator_return_value));
+        let full = format!("{class}.{member}");
         let i = self.cx.hir.defs.iter().position(|f| match f {
             hir::Def::Fn(f) => f.name == full && f.self_ty.is_some(),
             _ => false,
