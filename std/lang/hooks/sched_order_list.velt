@@ -91,7 +91,7 @@ export const BUSY_MAX: usize = 32;
  * then the time of the timer whose turn holds the loop (granted, or its callback's poll under
  * way), and the workers that hold a due sleep back until that hold ends (a bit per worker index
  * modulo 64: sched_order_move.velt `holdBack`), and the waker of a turn granted but not yet
- * woken (0: none; sched_order.velt `deliver`).
+ * woken (0: none; sched_order_deliver.velt).
  */
 export const O_WAITER: usize = sl.TM_SIZE + 8 + 8 * BUSY_MAX;
 export const O_ALIVE: usize = O_WAITER + 16;

@@ -1,12 +1,14 @@
 // velt/lang/hooks (internal): the wake of a timer's turn that Node's timer order granted
 // (sched_order.velt `step`, `stepAlone`). With the lock (several workers, or the rescue on), the
 // waker is out for delivery between the grant and its wake (#4582): the granting thread puts it
-// in `O_DELIVER` before it gives the lock back (`unlock`) and takes it out again after (`handOver`);
-// a worker's look that comes first (`look`) takes it out and wakes it itself. Whoever takes it
-// out wakes it, once. Without this a busy machine that took the granting thread off its core
-// between the two left the turn undelivered for tens of milliseconds: every look found the loop
-// held by that turn and moved nothing, while the worker's rounds of yields went on past the
-// timer's.
+// in `O_DELIVER` before it gives the lock back (`unlock`) and takes it out again after
+// (`handOver`); a worker's look that comes first (`look`) takes it out and wakes it itself.
+// Whoever takes it out wakes it, once. Without this a busy machine that took the granting thread
+// off its core between the two left the turn undelivered for tens of milliseconds: every look
+// found the loop held by that turn and moved nothing, while the worker's rounds of yields went on
+// past the timer's. A look reads the slot without the lock, so it may wake the turn before the
+// granting thread gave the lock back: the turn's poll then waits for the lock behind that thread
+// (sched_order.velt `turnPoll`), for no longer than the wake waited before.
 
 import { inline, noInline, noteStdUse, stateDrop, stdUsed } from "velt/lang/intrinsics";
 import * as l from "./sched_order_list";

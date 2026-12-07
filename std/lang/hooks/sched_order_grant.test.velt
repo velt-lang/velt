@@ -13,7 +13,8 @@ import { workerCount } from "velt/task";
 import * as m from "velt/lang/hooks/sched_mem";
 import * as hr from "velt/lang/hooks/sched_node_handed";
 import { tick } from "velt/lang/hooks/sched_order";
-import { pauseNextGrant, wakeGranted } from "velt/lang/hooks/sched_order_deliver";
+import * as dl from "velt/lang/hooks/sched_order_deliver";
+import * as lk from "velt/lang/hooks/sched_lock";
 import * as l from "velt/lang/hooks/sched_order_list";
 import * as t from "velt/lang/hooks/sched_task";
 import * as tf from "velt/lang/hooks/sched_turn_fresh";
@@ -67,44 +68,126 @@ function lookInPause(b: usize): void {
   OUT_AFTER.store(m.load(b + l.O_DELIVER) as u64);
 }
 
+/** Between a grant and its wake: no look comes, so the granting thread takes the waker back. */
+function noLookInPause(b: usize): void {
+  OUT_BEFORE.store(m.load(b + l.O_DELIVER) as u64);
+  OUT_AFTER.store(m.load(b + l.O_DELIVER) as u64);
+}
+
+/**
+ * A Node timer's turn granted with the function at `pause` run between its grant and its wake:
+ * how many times its callback ran, and the order's slot after.
+ */
+async function grantedWith(pause: usize): Promise<[number, u64]> {
+  OUT_BEFORE.store(99);
+  OUT_AFTER.store(99);
+  dl.pauseNextGrant(pause);
+  let calls = 0;
+  try {
+    await new Promise<void>((resolve) => {
+      // timing: a Node timer's grant is what this checks; its 1 ms orders nothing.
+      setTimeout(
+        () => {
+          calls += 1;
+          resolve();
+        },
+        1,
+      );
+    });
+  } finally {
+    dl.pauseNextGrant(0);
+  }
+  return [calls, m.load(l.order() + l.O_DELIVER) as u64];
+}
+
+/** A hand-made waker whose `wake` counts its wakes in its second word (`wakes`). */
+function countingWake(w: usize): void {
+  m.st(w + 8, m.ld(w + 8) + 1);
+}
+
+/** A waker that counts its wakes, and its table. */
+function countingWaker(): [usize, usize] {
+  const table = m.zeroed(32);
+  m.st(table + 8, fnAddress(countingWake));
+  const w = m.zeroed(16);
+  m.st(w, table);
+  return [w, table];
+}
+
+/** How many times waker `w` (`countingWaker`) woke. */
+function wakes(w: usize): usize {
+  return m.ld(w + 8);
+}
+
 describe("a granted timer's turn", () => {
   it("is woken by a look between its grant and the granter's wake, once", async () => {
-    // With one worker the order takes no lock (`stepAlone`): grant and wake are one step.
-    if (workerCount() < 2) {
+    // Without the lock (one worker for good, `stepAlone`) grant and wake are one step; one worker
+    // with the rescue (`LK_LAZY`) takes this path too.
+    if (lk.mode() === lk.LK_NONE) {
       return;
     }
-    OUT_BEFORE.store(99);
-    OUT_AFTER.store(99);
-    pauseNextGrant(fnAddress(lookInPause));
-    let calls = 0;
-    // timing: a Node timer's grant is what this checks; its 1 ms orders nothing.
-    try {
-      await new Promise<void>((resolve) => {
-        setTimeout(
-          () => {
-            calls += 1;
-            resolve();
-          },
-          1,
-        );
-      });
-    } finally {
-      pauseNextGrant(0);
-    }
+    const [calls, after] = await grantedWith(fnAddress(lookInPause));
     expect(OUT_BEFORE.load() !== 0 && OUT_BEFORE.load() !== 99).toBe(true);
     expect(OUT_AFTER.load()).toBe(0);
     expect(calls).toBe(1);
+    expect(after).toBe(0);
+  });
+
+  it("is woken by the granting thread when no look comes first, once", async () => {
+    if (lk.mode() === lk.LK_NONE) {
+      return;
+    }
+    const [calls, after] = await grantedWith(fnAddress(noLookInPause));
+    // Still out for delivery through the pause; the granting thread's take-back woke it.
+    expect(OUT_BEFORE.load() !== 0 && OUT_BEFORE.load() !== 99).toBe(true);
+    expect(OUT_AFTER.load()).toBe(OUT_BEFORE.load());
+    expect(calls).toBe(1);
+    expect(after).toBe(0);
+  });
+
+  it("wakes each waker out for delivery once, a stale one too", () => {
+    hr.used();
+    const b = l.orderOpen();
+    const [w1, t1] = countingWaker();
+    const [w2, t2] = countingWaker();
+    const [w3, t3] = countingWaker();
+    try {
+      // A waker still out (its turn withdrawn before its wake) when the next turn is granted:
+      // the granting thread wakes it, and its own once it takes it back.
+      m.st(b + l.O_DELIVER, w1);
+      const stale = dl.unlock(b, l.lock(b), w2);
+      expect(stale).toBe(w1);
+      expect(m.load(b + l.O_DELIVER)).toBe(w2);
+      dl.handOver(b, w2, stale);
+      expect([wakes(w1), wakes(w2)]).toEqual([1, 1]);
+      expect(m.load(b + l.O_DELIVER)).toBe(0);
+      // A look before the take-back wakes it; the take-back then finds it gone.
+      expect(dl.unlock(b, l.lock(b), w3)).toBe(0);
+      dl.look(b);
+      expect(wakes(w3)).toBe(1);
+      dl.handOver(b, w3, 0);
+      expect(wakes(w3)).toBe(1);
+      expect(m.load(b + l.O_DELIVER)).toBe(0);
+    } finally {
+      m.st(b + l.O_DELIVER, 0);
+      m.release(w1, 16);
+      m.release(t1, 32);
+      m.release(w2, 16);
+      m.release(t2, 32);
+      m.release(w3, 16);
+      m.release(t3, 32);
+    }
   });
 
   it("wakes as input, and leaves the thread's wakes as they were", () => {
-    expect(wakeWith(wakeGranted)).toEqual([t.D_GRANT as u64, 0]);
+    expect(wakeWith(dl.wakeGranted)).toEqual([t.D_GRANT as u64, 0]);
   });
 
   it("wakes as input from another worker too", async () => {
     if (workerCount() < 2) {
       return;
     }
-    const seen = await spawn(async () => wakeWith(wakeGranted), { worker: 1 });
+    const seen = await spawn(async () => wakeWith(dl.wakeGranted), { worker: 1 });
     expect(seen).toEqual([t.D_GRANT as u64, 0]);
   });
 

@@ -253,9 +253,9 @@ export function inputWokeHere(k: usize, was: u32): bool {
 
 /**
  * Wakes the waker `w` (owned) of a timer's turn granted (sched_order_deliver.velt
- * `wakeGranted`), on any thread. With handed rejections it is input to the turn's work, a later turn than the poll that
- * granted it, but no input to the queue a running task's poll end takes (`D_GRANT`, `N_TIMED`);
- * without them, a plain wake.
+ * `wakeGranted`), on any thread. With handed rejections it is input to the turn's work, a later
+ * turn than the poll that granted it, but no input to the queue a running task's poll end takes
+ * (`D_GRANT`, `N_TIMED`); without them, a plain wake.
  */
 @inline("always")
 export function grantWake(w: usize): void {
