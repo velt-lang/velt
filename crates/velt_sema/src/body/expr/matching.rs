@@ -514,6 +514,11 @@ impl FnCx<'_, '_> {
             self.expr(rhs, exp, Want::Move);
             return s;
         }
+        // `x ?? r.k` with an `any` default is `any`, as in TypeScript (#2065).
+        if let Some(t) = self.any_default(s.ty, rhs, exp) {
+            let s = self.coerce(s, t);
+            return self.dynamic_nullish(s, rhs, span);
+        }
         if self.param_shaped(s.ty) {
             return self.param_nullish(s, rhs, span);
         }
