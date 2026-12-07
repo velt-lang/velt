@@ -1,0 +1,6 @@
+any 41 true
+any, one argument 41 true
+interface 41 true
+interface, one argument 41 true
+union 41 true
+union, one argument 41 true
