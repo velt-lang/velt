@@ -35,8 +35,7 @@ pub(crate) const USERS: &[Users] = &[
         // docs), and tests that write manifests depending on it: hot reload's servers (`reload`)
         // and the `api` and `websocket` templates' projects (`templates`), the `--host` builds
         // of `serve` (`workers`), a kept-alive connection served under the executor in Velt
-        // (`std_scheduler_net`), a connection run by the worker that waits for every worker's
-        // I/O (`std_scheduler_lead`), a plain `serve` that must build no TLS server
+        // (`std_scheduler_net`), a plain `serve` that must build no TLS server
         // (`std_scheduler_tls`), and the server a client's `fetch` must not wait for
         // (`fetch_idle_exit`).
         binaries: &[
@@ -50,7 +49,6 @@ pub(crate) const USERS: &[Users] = &[
             "workers",
             "workerd",
             "std_scheduler_net",
-            "std_scheduler_lead",
             "std_scheduler_tls",
             "fetch_idle_exit",
         ],

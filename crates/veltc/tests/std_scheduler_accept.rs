@@ -1,7 +1,6 @@
-//! Accepts on one listener from an accept loop on each worker (http-server's `serve` with several
-//! workers, #4535): the accept's system call runs without the listener's lock
-//! (std/net/fd_accept.velt `accept`), and a close during it leaves the descriptor to the last
-//! accept out; and an event of a closed socket is not delivered to the next socket in its slot
+//! Accepts on one listener from an accept loop on each worker: the accept's system call runs
+//! without the listener's lock (std/net/fd_accept.velt `accept`), and a close during it leaves the
+//! descriptor to the last accept out; and an event of a closed socket is not delivered to the next socket in its slot
 //! (std/lang/hooks/sched_io.velt `deliverOne`, with or without the worker that waits for all).
 //! The white-box test (Unix) drives the calls in flight and the stale event by hand; the churn
 //! test makes many short connections over four accept loops, every one served (with and without
