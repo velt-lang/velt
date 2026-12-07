@@ -4,7 +4,7 @@
 // (`process.exit` while the loop runs), `order` (two runs asked for at once), `leave` (`main`
 // returns while it runs), `throw` (`main` throws while it runs), and the misuses that stop the program: `misuse-run` (`run` off the
 // first thread), `misuse-poll` (`runReady()` from a task's own call into the loop),
-// `misuse-thread` (`runReady()` on another thread).
+// `misuse-thread` (`runReady()` on another thread), `misuse-none` (`runReady()` before any run).
 import { connect, listen } from "velt/net";
 import { channel } from "velt/sync";
 import { ForeignLoop, firstThread, isFirstThread, workerCount } from "velt/task";
@@ -63,6 +63,16 @@ async function main() {
   const scenario = process.argv[3];
   const watch = process.argv[2] === "none";
   const other = workerCount() - 1;
+  if (scenario === "misuse-none") {
+    // The loop's handler called before any run: a misuse (after one, a late wake).
+    await spawn(
+      async () => {
+        console.log(`runReady() before any run: ${fl.runReadyNow()}`);
+      },
+      { on: firstThread },
+    );
+    return;
+  }
   if (scenario === "throw" || scenario.startsWith("misuse-")) {
     const started = channel<bool>(1);
     spawn(
@@ -178,4 +188,12 @@ async function main() {
   const turns = await ForeignLoop.run(() => fl.run(watch), wake);
   await steps;
   console.log(`the loop returned: ${turns > 1}`);
+  // A wake the loop delivers after it returned: nothing to run, no stop.
+  const late = await spawn(
+    async () => {
+      return fl.runReadyNow();
+    },
+    { on: firstThread },
+  );
+  console.log(`a late wake: ${late}`);
 }

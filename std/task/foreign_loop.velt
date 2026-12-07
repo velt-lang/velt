@@ -75,8 +75,9 @@ export class ForeignLoop {
    * Runs what is ready on the first thread, until nothing is: from the foreign loop, whenever it
    * wakes (its wake, a readable `ForeignLoop.fd()`, its timer). Returns the ms until the
    * executor next needs to run (-1: not until something wakes it), for a loop that arms its own
-   * timer. Outside a run, or while a task's code is on the stack (a loop a task entered by
-   * itself, not through `run`), it stops the program with a message saying which.
+   * timer. Outside a run when none ran yet, or while a task's code is on the stack (a loop a task
+   * entered by itself, not through `run`), it stops the program with a message saying which; a
+   * late wake, after a run's loop returned, runs nothing and returns -1.
    */
   static runReady(): i64 {
     const ms = rr.runReady();
@@ -84,7 +85,7 @@ export class ForeignLoop {
       panic("ForeignLoop.runReady: not on the first thread");
     }
     if (ms === rr.NO_RUN) {
-      panic("ForeignLoop.runReady: no ForeignLoop.run is running its loop");
+      panic("ForeignLoop.runReady: no ForeignLoop.run has run a loop yet");
     }
     if (ms === rr.UNDER_A_TASK) {
       panic(

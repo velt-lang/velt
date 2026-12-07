@@ -89,9 +89,10 @@ export async function run(): Promise<i32> {
 Rules:
 
 - **`runReady()` runs only at the foreign loop's level.** Called while a `runReady()` of the same
-  run is on the stack (a task's code called into the loop directly), outside any run, or off the
-  first thread, it stops the program with a message saying which: each is a binding's mistake
-  that would otherwise leave the loop asleep. A modal loop entered from a task goes through
+  run is on the stack (a task's code called into the loop directly), outside any run before one
+  ran, or off the first thread, it stops the program with a message saying which: each is a
+  binding's mistake that would otherwise leave the loop asleep. A late wake, which a toolkit may
+  deliver after its loop returned, runs nothing and returns -1. A modal loop entered from a task goes through
   `ForeignLoop.run` too.
 - **Runs nest.** A run asked for from inside `runReady()` (a dialog's modal loop) is entered when
   the first thread next has nothing to run, inside the outer loop's step; its wake is the one used
@@ -168,7 +169,7 @@ foreign loop, and one thread hop for a wake from another thread.
   - `ForeignLoop.run: this OS has no foreign loops yet`;
   - `ForeignLoop.run: the OS refused the descriptor or the thread that watches the executor`;
   - `ForeignLoop.runReady: not on the first thread`;
-  - `ForeignLoop.runReady: no ForeignLoop.run is running its loop`;
+  - `ForeignLoop.runReady: no ForeignLoop.run has run a loop yet`;
   - `ForeignLoop.runReady: a task's code entered this loop itself: enter it with
     ForeignLoop.run`.
 

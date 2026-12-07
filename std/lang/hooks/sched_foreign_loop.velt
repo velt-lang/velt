@@ -67,6 +67,8 @@ const CALLS = new Atomic<u64>(0);
 const BACK = new ThreadLocal<bool>(false);
 /** The timeout `back` noted: ms until worker 0's next timer, -1 for none. */
 const TIMEOUT = new ThreadLocal<i64>(-1);
+/** Whether a run was entered (a `runReady()` outside one is then a late wake, not a misuse). */
+const RAN = new ThreadLocal<bool>(false);
 /** The run depth whose `runReady()` runs now (0: none). */
 const TURN_AT = new ThreadLocal<u64>(0);
 /**
@@ -183,6 +185,7 @@ export function enter(ms: i64): void {
   WAKE.store(q as u64, "seqcst");
   const depth = DEPTH.get() + 1;
   DEPTH.set(depth);
+  RAN.set(true);
   ACTIVE.store(depth, "release");
   // The outer run's `runReady()` (if any) goes on once this run ends.
   const turnAt = TURN_AT.get();
@@ -220,8 +223,9 @@ export function back(ms: i64): void {
 
 /**
  * `ForeignLoop.runReady()` may run now: on worker 0, in a run, and not already running for this
- * run. 1: it may; 0: not in a run; 2: not now (a `runReady()` of this run is on the stack, under
- * which every poll of worker 0's tasks during a run is); 3: not on the first thread.
+ * run. 1: it may; 0: not in a run, and none ran; 4: not in a run, after one ended (a late wake the
+ * foreign loop delivers once its loop returned); 2: not now (a `runReady()` of this run is on the
+ * stack, under which every poll of worker 0's tasks during a run is); 3: not on the first thread.
  */
 export function mayTurn(): u32 {
   if (!onFirst()) {
@@ -229,7 +233,7 @@ export function mayTurn(): u32 {
   }
   const depth = DEPTH.get();
   if (depth === 0) {
-    return 0;
+    return RAN.get() ? 4 : 0;
   }
   if (TURN_AT.get() === depth) {
     return 2;

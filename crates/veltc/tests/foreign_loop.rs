@@ -122,6 +122,7 @@ a C thread's task on the first thread: true
 event 7 handled on the first thread: true
 event 7's task awaited on the first thread: true
 the loop returned: true
+a late wake: -1
 ";
 
 /// What `throw` and the misuses print before they stop.
@@ -162,6 +163,13 @@ const SCENARIOS: &[(&str, i32, &str, &str, bool)] = &[
         false,
     ),
     ("misuse-thread", 101, "", "ForeignLoop.runReady: not on the first thread", false),
+    (
+        "misuse-none",
+        101,
+        "",
+        "ForeignLoop.runReady: no ForeignLoop.run has run a loop yet",
+        false,
+    ),
 ];
 
 /// The workers: several (the machine's cores; at least two), one, one with the stall monitor (a
