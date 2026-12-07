@@ -167,7 +167,7 @@ impl Interp<'_> {
                 self.new_str(a[2], &b);
             }
             "velt_test_str_from_f64" => self.new_str(a[1], js_num(f64::from_bits(a[0])).as_bytes()),
-            "velt_rt_str_from_bool" => {
+            "velt_test_str_from_bool" => {
                 self.new_str(a[1], if a[0] & 1 == 1 { b"true" } else { b"false" })
             }
             "velt_rt_str_clone" | "velt_rt_str_own" => self.str_clone(a[0], a[1]),
