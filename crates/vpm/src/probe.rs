@@ -201,6 +201,24 @@ fn known_hash(path: &Path, stat: Option<(u64, u128)>) -> Option<String> {
 /// clean" rule, applied when the file is read. A file modified just before (an editor saving as
 /// a watcher starts the build) is recorded without its size and time, so its contents are
 /// hashed whenever they are checked.
+/// Note `path` as read, with size and time `stat` and contents hashing to `hash`
+/// ([`content_hash`]), for a caller that knows its contents without reading it: a snapshot that
+/// holds the file as it was at that size and time. The same note [`read_to_string`] makes.
+pub fn note_read(path: &Path, stat: (u64, u128), hash: String) {
+    note(path, |seen, p| {
+        seen.read.entry(p).or_insert(Read {
+            stat: Some(stat),
+            hash,
+        });
+    });
+}
+
+/// Is modification time `time` (nanoseconds since the epoch) older than the coarsest time a
+/// file system keeps? Only then do a file's size and time tell that its contents are unchanged.
+pub fn is_settled(time: u128) -> bool {
+    settled(time)
+}
+
 fn settled(time: u128) -> bool {
     const TICK: u128 = 2_000_000_000; // FAT's 2 s, the coarsest time a file system keeps.
     let now = std::time::SystemTime::now()

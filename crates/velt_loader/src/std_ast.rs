@@ -76,7 +76,7 @@ impl<'a> StdParser<'a> {
 /// The file id for parses whose spans nobody reads (the loader's look at a module's re-exports
 /// and effects), and the one a module of file 0 is parsed under before it is stored: no source
 /// map has this many files, and its spans cannot be mistaken for [`velt_common::Span::DUMMY`]'s.
-pub(super) const NO_FILE: FileId = FileId(u32::MAX);
+pub(crate) const NO_FILE: FileId = FileId(u32::MAX);
 
 /// [`StdParser::parse`] with `cache`, keys starting with `prefix` (the compiler and the format).
 pub(crate) fn parse_cached(
@@ -114,7 +114,7 @@ pub(crate) fn parse_cached(
     }
 }
 
-fn parse_source(file: FileId, src: &str, plain_ts: bool) -> (ast::Module, Diagnostics) {
+pub(crate) fn parse_source(file: FileId, src: &str, plain_ts: bool) -> (ast::Module, Diagnostics) {
     if plain_ts {
         velt_syntax::parse_ts_file(file, src)
     } else {

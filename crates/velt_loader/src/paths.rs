@@ -55,6 +55,11 @@ impl FileKeys {
         self.0.borrow_mut().insert(path.to_path_buf(), key.clone());
         key
     }
+
+    /// Take `key` as `path`'s key without asking the file system (std's snapshot knows it).
+    pub(crate) fn insert(&self, path: PathBuf, key: PathBuf) {
+        self.0.borrow_mut().entry(path).or_insert(key);
+    }
 }
 
 /// How a message names `file`, a candidate for an import in directory `dir`: relative to `dir`

@@ -267,6 +267,22 @@ impl Cache {
         stored
     }
 
+    /// The directory of `kind`'s own files: files their user keeps itself (one it rewrites
+    /// whole and reads in parts, std's snapshot), under the cache's layout, so `clear` removes
+    /// them with the rest, but outside garbage collection and its size accounting, so the user
+    /// keeps them bounded. Not created: [`Self::own_dir_for_write`] does that.
+    pub fn own_dir(&self, kind: &str) -> PathBuf {
+        self.dir.join(kind).join("own")
+    }
+
+    /// [`Self::own_dir`], created (and the root marked as a cache) for a write into it.
+    pub fn own_dir_for_write(&self, kind: &str) -> std::io::Result<PathBuf> {
+        self.mark();
+        let dir = self.own_dir(kind);
+        fs::create_dir_all(&dir)?;
+        Ok(dir)
+    }
+
     /// Whether `kind` has held file entries in this cache: a build that can only read them need
     /// look for none when it has not.
     pub fn has_files(&self, kind: &str) -> bool {
