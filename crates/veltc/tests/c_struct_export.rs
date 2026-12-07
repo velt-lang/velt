@@ -149,8 +149,9 @@ fn a_null_in_a_non_null_pointer_field_from_c_stops_the_export() {
 
 /// The conventions this machine can't run, Windows' among them: every export's signature in the
 /// LLVM IR of a release build for the target, as clang (zig's) declares the same function for C
-/// calling it. As in tests/c_struct_by_value.rs, an arm64 struct on the stack (`vlate{i}`) is
-/// left out, and a struct of one pointer is compared as the integer register it takes.
+/// calling it. On arm64 a struct of one pointer is compared as the integer register it takes, and
+/// a struct past the registers (`vlate{i}`) with the registers it leaves unused before it
+/// ([`aapcs64_stack`]).
 #[test]
 fn export_signatures_match_clangs_on_the_other_targets() {
     let Some(zig) = zig_env::zig("compare export signatures with clang's") else {
@@ -188,15 +189,17 @@ fn export_signatures_match_clangs_on_the_other_targets() {
             .output()
             .unwrap();
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-        let theirs = signatures(&std::fs::read_to_string(&ll).unwrap(), "declare", EXPORTS);
+        let theirs = grouped_signatures(&std::fs::read_to_string(&ll).unwrap(), "declare", EXPORTS);
         let ours = signatures(&ir, "define", EXPORTS);
         let arm = target.starts_with("aarch64");
         let mut compared = 0;
-        for (name, sig) in &theirs {
-            if arm && name.starts_with("vlate") {
-                continue;
-            }
-            let mut sig = sig.clone();
+        let mut padded = 0;
+        for (name, (ret, ps)) in &theirs {
+            let mut sig = match arm {
+                true => (ret.clone(), aapcs64_stack(ps, target.contains("apple"))),
+                false => (ret.clone(), ps.concat()),
+            };
+            padded += usize::from(sig.1 != ps.concat());
             if arm && name.ends_with(&lone.to_string()) && !name.ends_with(&format!("1{lone}")) {
                 for t in sig.0.iter_mut().chain(&mut sig.1) {
                     if t == "ptr" {
@@ -210,7 +213,48 @@ fn export_signatures_match_clangs_on_the_other_targets() {
             compared += 1;
         }
         assert!(compared > 60, "{target}: only {compared} compared");
+        assert!(
+            !arm || padded > 3,
+            "{target}: only {padded} structs past the registers"
+        );
     }
+}
+
+/// The registers Velt's definition takes for parameters `ps` as clang's declaration has them
+/// (each parameter's registers apart), on arm64. A struct that doesn't fit in the registers left
+/// goes on the stack, and the registers of its kind go unused (AAPCS64, C.12 and C.14): Velt's
+/// definition takes them as parameters first, so LLVM leaves the struct on the stack. Outside
+/// Apple's convention a float struct there is in 8-byte words. A parameter past the registers
+/// here is either such a struct or no float.
+fn aapcs64_stack(ps: &[Vec<String>], apple: bool) -> Vec<String> {
+    const REGS: usize = 8;
+    let (mut ngrn, mut nsrn) = (0, 0);
+    let mut out = vec![];
+    for p in ps {
+        let n = p.len();
+        let float = p.iter().all(|t| t == "float" || t == "double");
+        let used = match float {
+            _ if p == &["sret"] => {
+                out.extend(p.iter().cloned());
+                continue;
+            }
+            true => &mut nsrn,
+            false => &mut ngrn,
+        };
+        if *used + n <= REGS {
+            *used += n;
+            out.extend(p.iter().cloned());
+            continue;
+        }
+        let pad = if float { "double" } else { "int" };
+        out.extend(std::iter::repeat_n(pad.to_string(), REGS - *used));
+        *used = REGS;
+        match float && !apple && p[0] == "float" {
+            true => out.extend(std::iter::repeat_n("double".to_string(), n.div_ceil(2))),
+            false => out.extend(p.iter().cloned()),
+        }
+    }
+    out
 }
 
 /// An export taking a struct has no WebAssembly form, as any export: an error, not a crash.

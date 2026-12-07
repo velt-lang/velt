@@ -453,6 +453,19 @@ pub fn signatures(
     kw: &str,
     lib: &[&str],
 ) -> std::collections::BTreeMap<String, (Vec<String>, Vec<String>)> {
+    (grouped_signatures(ir, kw, lib).into_iter())
+        .map(|(name, (ret, ps))| (name, (ret, ps.concat())))
+        .collect()
+}
+
+/// As [`signatures`], with each parameter's registers apart.
+// Not every test sharing this module compares signatures.
+#[allow(dead_code)]
+pub fn grouped_signatures(
+    ir: &str,
+    kw: &str,
+    lib: &[&str],
+) -> std::collections::BTreeMap<String, (Vec<String>, Vec<Vec<String>>)> {
     let mut out = std::collections::BTreeMap::new();
     for line in ir.lines().filter(|l| l.starts_with(kw)) {
         let Some(at) = line.find('@') else { continue };
@@ -473,7 +486,7 @@ pub fn signatures(
         };
         let ps = split_top(params)
             .into_iter()
-            .flat_map(|p| match (p.contains("sret"), p.contains("byval")) {
+            .map(|p| match (p.contains("sret"), p.contains("byval")) {
                 (true, _) => vec!["sret".to_string()],
                 (_, true) => vec!["byval".to_string()],
                 _ => types(&p).into_iter().next().unwrap_or_default(),
