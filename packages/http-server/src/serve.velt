@@ -3,8 +3,8 @@
 // (http1/connection.velt, and HTTP/2 in h2/). Nothing on the request path is module state (#1487).
 
 import { IoError } from "velt/io";
-import { variant } from "velt/compiler";
-import { listen, listenTls, TcpListener } from "velt/net";
+import { noInline, variant } from "velt/compiler";
+import { listen, listenTls, TcpListener, TcpStream } from "velt/net";
 import { AbortController, AbortSignal, TaskScope, taskScope } from "velt/task";
 import { drained, joinStop } from "velt/dev";
 import { delay } from "velt/time";
@@ -131,9 +131,8 @@ async function closeWhen(stopped: AbortSignal, listener: TcpListener) {
 
 /**
  * Accepts connections until `stopped` (`close()`, or `velt dev`'s stop request with `reload`),
- * each served on a task of its own in one task scope, so this settles only once the last of them
- * finished. Only stopping ends the loop: another failure (out of file descriptors, a connection
- * reset before it was accepted) is waited out, 5 ms doubling up to 1 s, as Go's net/http does.
+ * each served in one task scope, so this settles only once the last of them finished: every
+ * connection a promise of this one task (`acceptLoop`).
  */
 async function acceptAll<E>(
   listener: TcpListener,
@@ -147,37 +146,7 @@ async function acceptAll<E>(
   h2: H2Options | null,
   secure: bool,
 ): Promise<void> {
-  await taskScope(
-    async (scope: TaskScope<never>): Promise<void> => {
-      let backoff: i64 = 0;
-      while (!stopped.aborted) {
-        try {
-          const conn = await listener.accept();
-          backoff = 0;
-          // The scope waits for it: nothing awaits the handle.
-          const served = connection(
-            conn,
-            handler,
-            maxHead,
-            maxBody,
-            idle,
-            limits,
-            stopped,
-            h2,
-            secure,
-          );
-          const task = scope.spawn(guarded(served));
-        } catch (e) {
-          if (stopped.aborted || (e instanceof IoError && e.code == "EBADF")) {
-            break;
-          }
-          backoff = backoff == 0 ? 5 : backoff >= 500 ? 1000 : backoff * 2;
-          await delay(backoff);
-        }
-      }
-    },
-    { cancelOnError: false },
-  );
+  await acceptLoop(listener, handler, maxHead, maxBody, idle, limits, stopped, h2, secure, false);
   if (reload) {
     // Every connection finished: the program may stop for the next version.
     drained();
@@ -193,11 +162,11 @@ async function guarded(served: Promise<void>): Promise<void> {
 
 /**
  * `acceptAll` for a program that spreads its connections over `workers` workers (#2744): an
- * accept loop pinned to each worker (`acceptHere`), all on the one listener, so the connections
- * share every core. Each connection is a task of its own homed on the worker that accepted it, not
- * pinned there (#4535): while that worker sleeps, a worker that waits for every worker's I/O
- * (`VELT_SCHED_LEAD=1`, std/lang/hooks/sched_lead.velt) runs it instead of waking it, and it comes
- * back home after.
+ * accept loop pinned to each worker (`acceptLoop` with `spread`), all on the one listener, so the
+ * connections share every core. Each connection is a task of its own homed on the worker that
+ * accepted it, not pinned there (#4535): while that worker sleeps, a worker that waits for every
+ * worker's I/O (`VELT_SCHED_LEAD=1`, std/lang/hooks/sched_lead.velt) runs it instead of waking
+ * it, and it comes back home after.
  */
 async function acceptSpread<E>(
   listener: TcpListener,
@@ -214,13 +183,19 @@ async function acceptSpread<E>(
 ): Promise<void> {
   await taskScope(
     async (scope: TaskScope<never>): Promise<void> => {
-      for (let w: i64 = 0; w < workers; w++) {
-        const loop = spawn(
-          acceptHere(listener, handler, maxHead, maxBody, idle, limits, stopped, h2, secure),
-          { worker: w },
-        );
-        const task = scope.spawn(loop);
-      }
+      startLoops(
+        scope,
+        workers,
+        listener,
+        handler,
+        maxHead,
+        maxBody,
+        idle,
+        limits,
+        stopped,
+        h2,
+        secure,
+      );
     },
     { cancelOnError: false },
   );
@@ -231,11 +206,13 @@ async function acceptSpread<E>(
 }
 
 /**
- * One worker's accept loop of `acceptSpread`, until `stopped`: each connection a task spawned
- * from the call, so homed on this worker and free to run on another one. (Started here and handed
- * to `scope.spawn`, as `acceptAll` does, a connection keeps running on this task.)
+ * `acceptSpread`'s loops, one pinned to each of `workers` workers, in `scope`. Out of line, as
+ * `serveOne`: the spawns' code is compiled once, not into the scope's closure too.
  */
-async function acceptHere<E>(
+@noInline
+function startLoops<E>(
+  scope: TaskScope<never>,
+  workers: i64,
   listener: TcpListener,
   handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
   maxHead: i64,
@@ -245,6 +222,33 @@ async function acceptHere<E>(
   stopped: AbortSignal,
   h2: H2Options | null,
   secure: bool,
+): void {
+  for (let w: i64 = 0; w < workers; w++) {
+    const loop = spawn(
+      acceptLoop(listener, handler, maxHead, maxBody, idle, limits, stopped, h2, secure, true),
+      { worker: w },
+    );
+    const task = scope.spawn(loop);
+  }
+}
+
+/**
+ * The accept loop of `acceptAll` and of each of `acceptSpread`'s workers (`spread`), until
+ * `stopped`: each connection served by `serveOne`. Only stopping ends it: another failure (out of
+ * file descriptors, a connection reset before it was accepted) is waited out, 5 ms doubling up to
+ * 1 s, as Go's net/http does.
+ */
+async function acceptLoop<E>(
+  listener: TcpListener,
+  handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
+  maxHead: i64,
+  maxBody: i64,
+  idle: i64,
+  limits: Limits,
+  stopped: AbortSignal,
+  h2: H2Options | null,
+  secure: bool,
+  spread: bool,
 ): Promise<void> {
   await taskScope(
     async (scope: TaskScope<never>): Promise<void> => {
@@ -253,11 +257,19 @@ async function acceptHere<E>(
         try {
           const conn = await listener.accept();
           backoff = 0;
-          // A task from the call; the scope waits for its handle: nothing else awaits it.
-          const served = spawn(
-            connection(conn, handler, maxHead, maxBody, idle, limits, stopped, h2, secure),
+          serveOne(
+            scope,
+            conn,
+            handler,
+            maxHead,
+            maxBody,
+            idle,
+            limits,
+            stopped,
+            h2,
+            secure,
+            spread,
           );
-          const task = scope.spawn(served);
         } catch (e) {
           if (stopped.aborted || (e instanceof IoError && e.code == "EBADF")) {
             break;
@@ -269,4 +281,37 @@ async function acceptHere<E>(
     },
     { cancelOnError: false },
   );
+}
+
+/**
+ * Serves connection `conn` in `scope`, which waits for it (nothing else awaits it). With `spread`,
+ * as a task spawned from the call, so homed on this worker and free to run on another one;
+ * without, started here as a promise of this task. (Started here and handed to `scope.spawn`, a
+ * connection keeps running on this task.) Out of line: one copy of the connection's start for
+ * both loops, not one inlined into each (#4540's release build of a server was 4% slower).
+ */
+@noInline
+function serveOne<E>(
+  scope: TaskScope<never>,
+  conn: TcpStream,
+  handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
+  maxHead: i64,
+  maxBody: i64,
+  idle: i64,
+  limits: Limits,
+  stopped: AbortSignal,
+  h2: H2Options | null,
+  secure: bool,
+  spread: bool,
+): void {
+  if (spread) {
+    const served = spawn(
+      connection(conn, handler, maxHead, maxBody, idle, limits, stopped, h2, secure),
+    );
+    const task = scope.spawn(served);
+  } else {
+    const task = scope.spawn(
+      guarded(connection(conn, handler, maxHead, maxBody, idle, limits, stopped, h2, secure)),
+    );
+  }
 }
