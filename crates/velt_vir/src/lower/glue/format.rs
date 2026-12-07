@@ -25,7 +25,6 @@ use super::{Glue, SLOT_FORMAT};
 use crate::lower::hook_calls::{self as hooks, ty, Construct, HookTy};
 use crate::lower::hooks::Hook;
 use crate::lower::operand::proj;
-use crate::lower::rt::Rt;
 use crate::lower::{cint, unit, FnLower};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
 

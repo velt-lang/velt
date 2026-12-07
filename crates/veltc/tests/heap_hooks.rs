@@ -22,10 +22,12 @@ mod no_window;
 mod optimized_ir;
 mod rc_stats;
 mod test_dir;
+#[allow(dead_code)]
+mod wasm_tools;
 
 const PROBE: &str = r#"
 import { addressLoad, addressStore } from "velt/lang/intrinsics";
-import { heapAlloc, heapFree, heapRealloc } from "velt/lang/hooks/heap";
+import { heapAlloc, heapAllocZeroed, heapFree, heapRealloc } from "velt/lang/hooks/heap";
 import { catchVeltPanic } from "velt/task/unwind";
 
 /** `f` under `catchVeltPanic`: the panic's message, or null. */
@@ -59,6 +61,21 @@ export function last(): u64 {
 
 export function free(p: u64, size: u64, align: u64): void {
   heapFree(p, size, align);
+}
+
+export function allocZeroed(size: u64, align: u64): u64 {
+  return heapAllocZeroed(size, align);
+}
+
+/** Whether the `n` words from `p` are 0. */
+export function zeroed(p: u64, n: u64): boolean {
+  for (let i: u64 = 0; i < n; i++) {
+    // SAFETY: `p` holds at least `n` words.
+    if (unsafe { addressLoad<u64>((p + i * 8) as usize) } != 0) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /** Writes `n` words `i * 3 + 1` from `p`. */
@@ -121,6 +138,26 @@ function main() {
     console.log(align, grown, filled(p, 4), p % align);
     free(p, 32, align);
   }
+  // An over-aligned block keeps its alignment through every growth, moved or not (a small
+  // block allocated after each one keeps it from growing in place every time).
+  let misaligned = 0;
+  let r = alloc(24, 64);
+  let size: u64 = 24;
+  const blockers: u64[] = [];
+  for (let i: u64 = 0; i < 40; i++) {
+    const next = size + 40 + i * 24;
+    r = realloc(r, size, 64, next);
+    if (r % 64 != 0) {
+      misaligned++;
+    }
+    size = next;
+    blockers.push(alloc(24, 8));
+  }
+  free(r, size, 64);
+  for (const b of blockers) {
+    free(b, 24, 8);
+  }
+  console.log("misaligned", misaligned);
   // An empty block is allocated, and a size of 0 frees.
   const q = realloc(8, 0, 8, 40);
   fill(q, 5);
@@ -138,6 +175,7 @@ true true
 4096 true 0 0 true
 8 true true 0
 64 true true 0
+misaligned 0
 true true 8 16
 ";
 
@@ -208,11 +246,16 @@ fn the_hooks_allocate_grow_and_free() {
 /// of more than 1 MiB is out of line and stays (std/lang/hooks/heap.velt `allocLarge`). Generated
 /// code grows arrays through the realloc wrapper, which returns the block.
 fn stops(dir: &test_dir::TestDir, name: &str, body: &str, message: &str) {
+    stops_with(dir, name, &["run", "--release"], body, message);
+}
+
+/// [`stops`], built with `velt <args>`.
+fn stops_with(dir: &test_dir::TestDir, name: &str, args: &[&str], body: &str, message: &str) {
     let main = format!(
         "import {{ alloc, caught, free, last, realloc }} from \"velt/zz_probe\";\n\
          function main() {{\n  console.log(\"before\");\n  {body}\n  console.log(\"after\", last());\n}}\n"
     );
-    let out = velt(dir, name, &main, &["run", "--release"]);
+    let out = velt(dir, name, &main, args);
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(101), "{name}: {stdout}\n{stderr}");
@@ -270,6 +313,157 @@ fn past_the_limit_or_memory_the_program_stops_with_the_runtimes_messages() {
         body,
         "memory allocation of 1152921504606846976 bytes failed",
     );
+}
+
+/// Whether wasm32-wasip1 programs can be built and run here; builds its runtime if so.
+fn wasi_ready() -> bool {
+    if let Some(missing) = wasm_tools::missing_tools("wasm32-wasip1", "wasmtime") {
+        eprintln!("skipped: {missing} is not available");
+        return false;
+    }
+    wasm_tools::build_runtime(&wasm_tools::root(), "wasm32-wasip1");
+    true
+}
+
+/// Under WASI the hooks call wasi-libc's `malloc` (std/lang/hooks/heap_wasi.velt), in debug
+/// builds too: the same blocks, alignments and contents as mimalloc's. An alignment past 8 takes
+/// `aligned_alloc`, and its growth moves the bytes itself (`realloc` keeps only 8).
+#[test]
+fn the_hooks_allocate_grow_and_free_under_wasi() {
+    if !wasi_ready() {
+        return;
+    }
+    let dir = test_dir::TestDir::new();
+    probe_std(&dir);
+    for release in [false, true] {
+        let mut args = vec!["run", "--target", "wasm32-wasip1"];
+        if release {
+            args.push("--release");
+        }
+        let out = velt(&dir, "main", MAIN, &args);
+        assert_eq!(text("run", &out), EXPECTED, "release: {release}");
+    }
+}
+
+/// wasm32's blocks hold at most 2^31 - 1 bytes: a 64-bit size past that stops the program as
+/// the runtime's allocator does, instead of asking `malloc` for its low 32 bits (2^32 + 8 bytes
+/// would be an 8-byte block).
+#[test]
+fn past_wasm32_s_blocks_the_program_stops_with_the_runtimes_message_under_wasi() {
+    if !wasi_ready() {
+        return;
+    }
+    let dir = test_dir::TestDir::new();
+    probe_std(&dir);
+    let args = ["run", "--release", "--target", "wasm32-wasip1"];
+    let failed = |n: &str| format!("memory allocation of {n} bytes failed");
+    let body = "caught(() => {\n    alloc(4294967304, 8);\n  });";
+    stops_with(&dir, "wasi_alloc", &args, body, &failed("4294967304"));
+    let body = "free(alloc(4294967360, 64), 4294967360, 64);";
+    stops_with(&dir, "wasi_aligned", &args, body, &failed("4294967360"));
+    let body = "const p = alloc(16, 8);\n  realloc(p, 16, 8, 4294967312);\n  free(p, 16, 8);";
+    stops_with(&dir, "wasi_grow", &args, body, &failed("4294967312"));
+    let body = "const p = alloc(64, 64);\n  realloc(p, 64, 64, 4294967360);\n  free(p, 64, 64);";
+    stops_with(
+        &dir,
+        "wasi_grow_aligned",
+        &args,
+        body,
+        &failed("4294967360"),
+    );
+    let limit = "RangeError: Invalid array length: an array holds at most 2^52 - 1 elements, and \
+                 its elements at most 2^52 - 1 bytes";
+    let body = "realloc(8, 0, 8, 9223372036854775808);";
+    stops_with(&dir, "wasi_past_limit", &args, body, limit);
+}
+
+/// The linear memory a wasm32-wasip1 program gets in [`frees_under_wasi`]: 256 MiB, so a block
+/// left unfreed on every turn runs out of it within a few turns, quickly and on a small machine.
+const WASI_MEMORY: &str = "max-memory-size=268435456";
+
+/// `main` (as `name`.velt) built for wasm32-wasip1 with the probe std, debug or `--release`, and
+/// run under wasmtime with [`WASI_MEMORY`].
+fn run_wasi_limited(dir: &test_dir::TestDir, name: &str, main: &str, release: bool) -> Output {
+    let file = format!("{name}.velt");
+    let module = format!("{name}-{release}.wasm");
+    std::fs::write(dir.path().join(&file), main).unwrap();
+    let mut build = no_window::command(env!("CARGO_BIN_EXE_velt"));
+    build.args(["build", "--target", "wasm32-wasip1", "-o", &module]);
+    if release {
+        build.arg("--release");
+    }
+    let built = build
+        .arg(&file)
+        .env("VELT_STD", dir.path().join("std"))
+        .env("VELT_BUILD_CACHE", "off")
+        .env_remove("VELT_HEAP_HOOKS")
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    text("build", &built);
+    no_window::command("wasmtime")
+        .args(["run", "-W", WASI_MEMORY])
+        .arg(dir.path().join(&module))
+        .current_dir(dir.path())
+        .output()
+        .unwrap()
+}
+
+/// Arrays grown and dropped: 100 of 8 MiB each, far more than the program's memory.
+const ARRAYS: &str = "function main() {\n  let total = 0;\n  for (let i = 0; i < 100; i++) {\n    \
+    const a: number[] = [];\n    for (let j = 0; j < 1000000; j++) {\n      a.push(j);\n    }\n    \
+    total += a.length;\n  }\n  console.log(total);\n}\n";
+
+/// A 64-aligned block grown from 64 bytes to 16 MiB and freed, 40 times (the old block of each
+/// growth is freed by the hook itself, past `realloc`'s alignment), and zeroed 64-aligned blocks
+/// in the place of filled ones just freed.
+const ALIGNED: &str = r#"
+import { alloc, allocZeroed, fill, filled, free, realloc, zeroed } from "velt/zz_probe";
+
+function main() {
+  let grown = true;
+  for (let i = 0; i < 40; i++) {
+    let size: u64 = 64;
+    let p = alloc(size, 64);
+    fill(p, 8);
+    while (size < 16777216) {
+      p = realloc(p, size, 64, size * 2);
+      size = size * 2;
+    }
+    grown = grown && filled(p, 8) && p % 64 == 0;
+    free(p, size, 64);
+  }
+  let clean = true;
+  const sizes: u64[] = [4096, 65536, 1048576, 2097152];
+  for (const size of sizes) {
+    const p = alloc(size, 64);
+    fill(p, size / 8);
+    free(p, size, 64);
+    const q = allocZeroed(size, 64);
+    clean = clean && zeroed(q, size / 8) && q % 64 == 0;
+    free(q, size, 64);
+  }
+  console.log(grown, clean);
+}
+"#;
+
+/// Under WASI every block freed goes back to wasi-libc: a program that drops far more than its
+/// memory holds runs to its end, debug and `--release`, through generated code's frees and array
+/// growth and through an over-aligned block's growth, which frees the old block itself. A
+/// zeroed over-aligned block is zero where a filled block was just freed.
+#[test]
+fn frees_under_wasi() {
+    if !wasi_ready() {
+        return;
+    }
+    let dir = test_dir::TestDir::new();
+    probe_std(&dir);
+    for release in [false, true] {
+        let out = run_wasi_limited(&dir, "arrays", ARRAYS, release);
+        assert_eq!(text("arrays", &out), "100000000\n", "release: {release}");
+        let out = run_wasi_limited(&dir, "aligned", ALIGNED, release);
+        assert_eq!(text("aligned", &out), "true true\n", "release: {release}");
+    }
 }
 
 /// What the VIR of `points.velt` calls: the runtime's allocator, or std's hooks in its place.
@@ -349,12 +543,19 @@ fn release_builds_call_the_hooks_and_debug_builds_the_runtime() {
     probe_std(&dir);
     let on = ("VELT_HEAP_HOOKS", "1");
     assert_eq!(calls(&dir, &["--release"], &[on]), HOOKS);
-    // A debug build, whose runtime counts every block (`VELT_RC_STATS`), calls the runtime's;
-    // so does WebAssembly, whose runtime keeps its allocator, the run-time size through the
-    // wrapper as every release build without the hooks.
+    // A debug build, whose runtime counts every block (`VELT_RC_STATS`), calls the runtime's.
     assert_eq!(calls(&dir, &[], &[on]), RUNTIME);
-    let wasm = ["--release", "--target", "wasm32-wasip1"];
-    assert_eq!(calls(&dir, &wasm, &[on]), RUNTIME_RELEASE);
+    // Every wasm32-wasip1 build calls the hooks, over wasi-libc's `malloc`, without the variable
+    // too: its runtime neither checks nor counts blocks. A JS host's module keeps its runtime's
+    // allocator, the run-time size through the wrapper as every release build without the hooks.
+    let wasi = ["--target", "wasm32-wasip1"];
+    assert_eq!(calls(&dir, &wasi, &[]), HOOKS);
+    let wasi_release = ["--release", "--target", "wasm32-wasip1"];
+    assert_eq!(calls(&dir, &wasi_release, &[]), HOOKS);
+    let wasi_off = ("VELT_HEAP_HOOKS", "0");
+    assert_eq!(calls(&dir, &wasi_release, &[wasi_off]), RUNTIME_RELEASE);
+    let js = ["--release", "--target", "wasm32-unknown-unknown"];
+    assert_eq!(calls(&dir, &js, &[on]), RUNTIME_RELEASE);
     // Asked to count or check blocks, a release build keeps the runtime's allocator.
     let counted = ("VELT_RC_STATS", "1");
     assert_eq!(calls(&dir, &["--release"], &[on, counted]), RUNTIME_RELEASE);
