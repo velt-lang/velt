@@ -1,0 +1,242 @@
+// velt/lang/hooks (internal): a foreign event loop hosting the executor on the first thread
+// (sched_foreign_loop.velt, #2187 step 9) on macOS: worker 0's kqueue descriptor, which a loop
+// that watches descriptors polls instead of having a relay (`fd`: readable while worker 0's
+// kqueue holds an event, a socket of its or another thread's wake), the write that wakes a loop
+// through a descriptor it polls (`post`), and the relay.
+//
+// The relay is a thread with a kqueue of its own that watches worker 0's while worker 0 is in a
+// foreign loop whose wake is a callback or a descriptor: an `EVFILT_READ` on worker 0's kqueue
+// descriptor (level-triggered, enabled only while armed, so it takes no event from it), a user
+// event (the kick) and worker 0's next deadline as the wait's timeout. When worker 0's kqueue has
+// an event or the deadline passed, it wakes worker 0 (`unpark`) and calls the run's wake
+// (`wakeLoop`); another thread's wake of worker 0 triggers its user event, so it reaches the
+// foreign loop this way too. Worker 0 arms the relay each time it goes back to the loop (`arm`: a
+// generation and the deadline, then the kick, so a relay waiting with an older deadline looks
+// again) and disarms it when `runReady()` starts; the relay wakes only for the generation it
+// still finds armed, once (a compare-and-swap). Only velt/task's `ForeignLoop` imports this
+// module: the relay's entry is an export, which a program has once the module is loaded.
+
+import { export as cExport } from "velt/ffi";
+import { Ptr } from "velt/ffi/ptr";
+import { addressCallWord, exportedAddress, noteStdUse } from "velt/lang/intrinsics";
+import * as fl from "./sched_foreign_loop";
+import * as m from "./sched_mem";
+import * as sl from "./sched_sleep";
+import * as t from "./sched_task";
+import * as th from "./thread_posix";
+import * as wk from "./sched_wake";
+
+/** Has this OS the foreign loop's wakes and relay? */
+export const SUPPORTED: bool = true;
+
+/** C's `struct kevent` and `struct timespec` (laid out here). */
+declare c type kevent;
+declare c type timespec;
+
+declare c("c") function kqueue(): i32;
+declare c("c") function kevent$io(
+  kq: i32,
+  changes: Ptr<kevent> | null,
+  nchanges: i32,
+  events: Ptr<kevent> | null,
+  nevents: i32,
+  timeout: Ptr<timespec> | null,
+): i32;
+declare c("c") function write$io(fd: i32, buf: Ptr<u8> | null, n: usize): isize;
+
+const EVFILT_READ: i16 = -1;
+const EVFILT_USER: i16 = -10;
+const EV_ADD: u16 = 0x1;
+const EV_ENABLE: u16 = 0x4;
+const EV_DISABLE: u16 = 0x8;
+const EV_CLEAR: u16 = 0x20;
+const NOTE_TRIGGER: u32 = 0x01000000;
+/** A `struct kevent`: ident, filter i16, flags u16, fflags u32, data, udata. */
+const EV: usize = 32;
+/** The kick's user event's ident. */
+const KICK: usize = 1;
+
+// The relay's block (lasting: the thread outlives every run): the armed generation (0: not
+// armed), the deadline (ns on `sl.clock()`'s base, `NO_DEADLINE`: none), the relay's kqueue,
+// whether the thread started, a word holding 1 (what `post` writes), worker 0's kqueue
+// descriptor, a timespec, the kick's trigger record (worker 0's), the relay's change record and
+// two events (the relay's).
+const R_ARMED: usize = 0;
+const R_DEADLINE: usize = 8;
+const R_KQ: usize = 16;
+const R_STARTED: usize = 24;
+const R_ONE: usize = 32;
+const R_WORKER_KQ: usize = 40;
+const R_TS: usize = 48;
+const R_TRIGGER: usize = 64;
+const R_CHANGE: usize = 96;
+const R_EVENTS: usize = 128;
+const R_SIZE: usize = 128 + 2 * EV;
+
+const NO_DEADLINE: usize = 0xffffffffffffffff;
+
+/** The relay's block, made by worker 0 on first use. */
+const RELAY = new Atomic<u64>(0);
+/** The last generation `arm` used (worker 0's only). */
+const GEN = new ThreadLocal<u32>(0);
+
+/** The descriptor of reactor block `rb` (its kqueue), which a loop may poll. */
+export function fd(rb: usize): i32 {
+  return m.ld(rb) as i32;
+}
+
+/**
+ * Wakes a loop that polls descriptor `fd`: an 8-byte write of 1 (a pipe's reader drains 8 bytes
+ * a wake). From any thread; a full pipe already has a wake waiting.
+ */
+export function post(fd: i32): void {
+  // SAFETY: an 8-byte write from the relay's block, which lives as long as the process.
+  unsafe {
+    write$io(fd, m.ptr((RELAY.load("acquire") as usize) + R_ONE), 8);
+  }
+}
+
+/** Fills the change record at `c`. */
+function record(c: usize, ident: usize, filter: i16, flags: u16, fflags: u32): void {
+  m.st(c, ident);
+  m.st32(c + 8, ((filter as u16) as u32) | ((flags as u32) << 16));
+  m.st32(c + 12, fflags);
+  m.st(c + 16, 0);
+  m.st(c + 24, 0);
+}
+
+/**
+ * The relay's block for worker 0's reactor block `rb`, made on first use (worker 0's), and its
+ * thread started when `thread` is set and it hasn't been: false when the OS refused it.
+ */
+export function prepare(rb: usize, thread: bool): bool {
+  // The executor's paths for a foreign loop (sched_park.velt `hostWait`): noted only where a
+  // foreign loop can run, so the WebAssembly executor's prebuilt object leaves them out.
+  noteStdUse("foreignLoop");
+  let r = RELAY.load("acquire") as usize;
+  if (r === 0) {
+    // SAFETY: no precondition.
+    const kq = unsafe { kqueue() };
+    if (kq < 0) {
+      return false;
+    }
+    r = m.lastingZeroed(R_SIZE);
+    m.st(r + R_DEADLINE, NO_DEADLINE);
+    m.st(r + R_KQ, kq as usize);
+    m.st(r + R_ONE, 1);
+    m.st(r + R_WORKER_KQ, fd(rb) as usize);
+    // The kick, a user event cleared when a wait takes it, and worker 0's kqueue, disabled
+    // until armed.
+    record(r + R_CHANGE, KICK, EVFILT_USER, EV_ADD | EV_CLEAR, 0);
+    record(r + R_CHANGE + EV, fd(rb) as usize, EVFILT_READ, EV_ADD | EV_DISABLE, 0);
+    // SAFETY: two change records in the block (the room for the events, before any wait).
+    unsafe {
+      kevent$io(kq, m.ptrTo<kevent>(r + R_CHANGE), 2, null, 0, null);
+    }
+    record(r + R_TRIGGER, KICK, EVFILT_USER, 0, NOTE_TRIGGER);
+    RELAY.store(r as u64, "release");
+  }
+  if (thread && m.ld(r + R_STARTED) === 0) {
+    // SAFETY: `relayMain` is `@export`ed with a thread start's signature; only its address is read.
+    if (!th.start(unsafe { exportedAddress(relayMain) }, r)) {
+      return false;
+    }
+    m.st(r + R_STARTED, 1);
+  }
+  return true;
+}
+
+/**
+ * Worker 0 goes back to the foreign loop, with its next timer due in `ms` (-1: none): the relay
+ * watches its reactor until then (when started).
+ */
+export function arm(ms: i64): void {
+  const r = RELAY.load("acquire") as usize;
+  if (r === 0 || m.ld(r + R_STARTED) === 0) {
+    return;
+  }
+  const deadline = ms < 0 ? NO_DEADLINE : (sl.clock() as usize) + (ms as usize) * 1000000;
+  let g = GEN.get() + 1;
+  if (g === 0) {
+    g = 1;
+  }
+  GEN.set(g);
+  m.storeRelaxed(r + R_DEADLINE, deadline);
+  m.store32(r + R_ARMED, g);
+  // SAFETY: the kick's trigger record, which only worker 0 uses after `prepare`.
+  unsafe {
+    kevent$io(m.ld(r + R_KQ) as i32, m.ptrTo<kevent>(r + R_TRIGGER), 1, null, 0, null);
+  }
+}
+
+/** `runReady()` starts: the relay wakes nobody for the wait before it. */
+export function disarm(): void {
+  const r = RELAY.load("acquire") as usize;
+  if (r !== 0) {
+    m.store32(r + R_ARMED, 0);
+  }
+}
+
+/** The innermost run's wake (module docs), on the relay's thread. */
+function wakeLoop(): void {
+  const q = fl.wakeBegin();
+  if (q !== 0) {
+    const kind = fl.wakeKind(q);
+    if (kind === fl.WAKE_CALLBACK) {
+      // SAFETY: the C function `ForeignLoopWake.callback` was given, which takes its context
+      // (one pointer) and returns nothing, callable from any thread (its contract).
+      unsafe {
+        addressCallWord(fl.wakeA(q), fl.wakeB(q) as u64);
+      }
+    } else if (kind === fl.WAKE_DESCRIPTOR) {
+      post(fl.wakeA(q) as i32);
+    }
+  }
+  fl.wakeEnd();
+}
+
+/** The relay's thread (module docs): runs until the process ends. */
+@cExport("std_sched_foreign_loop_relay")
+function relayMain(arg: Ptr<void> | null): Ptr<void> | null {
+  const r = arg === null ? 0 : Ptr.addressOf(arg);
+  const kq = m.ld(r + R_KQ) as i32;
+  const worker = m.ld(r + R_WORKER_KQ);
+  while (true) {
+    const armed = m.load32(r + R_ARMED);
+    let ts: usize = 0;
+    if (armed !== 0) {
+      const deadline = m.loadRelaxed(r + R_DEADLINE);
+      if (deadline !== NO_DEADLINE) {
+        const now = sl.clock() as usize;
+        const ns = deadline > now ? deadline - now : 0;
+        ts = r + R_TS;
+        m.st(ts, ns / 1000000000);
+        m.st(ts + 8, ns % 1000000000);
+      }
+    }
+    // Worker 0's kqueue watched only while armed (level-triggered: it takes no event from it).
+    record(r + R_CHANGE, worker, EVFILT_READ, armed !== 0 ? EV_ENABLE : EV_DISABLE, 0);
+    const changes = m.ptrTo<kevent>(r + R_CHANGE);
+    const events = m.ptrTo<kevent>(r + R_EVENTS);
+    const until = m.ptrTo<timespec>(ts);
+    // SAFETY: one change record and room for two events in the block, and its timespec.
+    const n = unsafe { kevent$io(kq, changes, 1, events, 2, until) };
+    if (armed === 0 || m.load32(r + R_ARMED) !== armed) {
+      continue;
+    }
+    let ready = false;
+    for (let i: usize = 0; i < (n < 0 ? 0 : n as usize); i++) {
+      const e = r + R_EVENTS + i * EV;
+      if (m.ld(e) === worker && (m.ld32(e + 8) & 0xffff) === ((EVFILT_READ as u16) as u32)) {
+        ready = true;
+      }
+    }
+    const deadline = m.loadRelaxed(r + R_DEADLINE);
+    const due = deadline !== NO_DEADLINE && (sl.clock() as usize) >= deadline;
+    if ((ready || due) && m.cas32(r + R_ARMED, armed, 0) === armed) {
+      wk.unpark(t.main());
+      wakeLoop();
+    }
+  }
+  return null;
+}
