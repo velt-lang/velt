@@ -192,12 +192,11 @@ async function guarded(served: Promise<void>): Promise<void> {
 }
 
 /**
- * `acceptAll` for a program that spreads its connections over `workers` workers (#2744): each
- * connection is a task of its own, pinned to the workers in turn, so it stays on the worker it
- * was given, as in thread-per-core servers, and the connections share every core. (Started here
- * and handed to `scope.spawn`, as `acceptAll` does, a connection keeps running on this task;
- * spawned unpinned, they would all start on this worker and wait for the runtime to move them, a
- * third less throughput on four workers.)
+ * `acceptAll` for a program that spreads its connections over `workers` workers (#2744): an
+ * accept loop pinned to each worker (`acceptHere`), all on the one listener, so the connections
+ * share every core. Each connection is a task of its own homed on the worker that accepted it, not
+ * pinned there (#4535): while that worker sleeps, the worker that waits for every worker's I/O
+ * runs it (std/lang/hooks/sched_lead.velt) instead of waking it, and it comes back home after.
  */
 async function acceptSpread<E>(
   listener: TcpListener,
@@ -214,8 +213,41 @@ async function acceptSpread<E>(
 ): Promise<void> {
   await taskScope(
     async (scope: TaskScope<never>): Promise<void> => {
+      for (let w: i64 = 0; w < workers; w++) {
+        const loop = spawn(
+          acceptHere(listener, handler, maxHead, maxBody, idle, limits, stopped, h2, secure),
+          { worker: w },
+        );
+        const task = scope.spawn(loop);
+      }
+    },
+    { cancelOnError: false },
+  );
+  if (reload) {
+    // Every connection finished: the program may stop for the next version.
+    drained();
+  }
+}
+
+/**
+ * One worker's accept loop of `acceptSpread`, until `stopped`: each connection a task spawned
+ * from the call, so homed on this worker and free to run on another one. (Started here and handed
+ * to `scope.spawn`, as `acceptAll` does, a connection keeps running on this task.)
+ */
+async function acceptHere<E>(
+  listener: TcpListener,
+  handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
+  maxHead: i64,
+  maxBody: i64,
+  idle: i64,
+  limits: Limits,
+  stopped: AbortSignal,
+  h2: H2Options | null,
+  secure: bool,
+): Promise<void> {
+  await taskScope(
+    async (scope: TaskScope<never>): Promise<void> => {
       let backoff: i64 = 0;
-      let next: i64 = 0;
       while (!stopped.aborted) {
         try {
           const conn = await listener.accept();
@@ -223,9 +255,7 @@ async function acceptSpread<E>(
           // A task from the call; the scope waits for its handle: nothing else awaits it.
           const served = spawn(
             connection(conn, handler, maxHead, maxBody, idle, limits, stopped, h2, secure),
-            { worker: next },
           );
-          next = next + 1 == workers ? 0 : next + 1;
           const task = scope.spawn(served);
         } catch (e) {
           if (stopped.aborted || (e instanceof IoError && e.code == "EBADF")) {
@@ -238,8 +268,4 @@ async function acceptSpread<E>(
     },
     { cancelOnError: false },
   );
-  if (reload) {
-    // Every connection finished: the program may stop for the next version.
-    drained();
-  }
 }

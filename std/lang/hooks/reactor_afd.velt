@@ -455,3 +455,6 @@ export function pipeCloexec(fds: usize): i32 {
 
 /** Nothing to keep here. */
 export function spawnInherit(fa: usize, fd: i32): void {}
+
+/** IOCPs don't nest: each worker waits in its own (sched_lead.velt). */
+export { NESTS, nest, rearmNest } from "./reactor_none";

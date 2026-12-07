@@ -1,0 +1,228 @@
+// velt/lang/hooks (tests): a reactor nested in another (sched_lead.velt, #4535; reactor_epoll.velt
+// and reactor_kqueue.velt `nest`, `rearmNest`): the outer one reports the inner's tag once when the
+// inner has an event, not again until rearmed, again at once when rearmed with the event still
+// there, and not once it was taken. On real reactors, one thread: the inner one's event is its
+// own wake. And the worker that waited for them publishes the length of its queue after its turn
+// (`helped`) and lends a sleeper's woken tasks up to `LEND_MAX` per turn (`takes`); the stall
+// monitor wakes a worker asleep on its word when every one is and nobody waits in the outer
+// reactor (`wakeIdle`). On worker blocks built by hand. Run from a copy of std by
+// crates/veltc/tests/std_scheduler_lead.rs (macOS and Linux).
+import { describe, expect, it } from "velt/test";
+import * as r from "#reactor";
+import * as io from "./sched_io";
+import * as ld from "./sched_lead";
+import * as m from "./sched_mem";
+import * as q from "./sched_queue";
+import * as t from "./sched_task";
+
+const TAG: usize = 77;
+
+/** How many events of `TAG` a wait of `outer` (`ms`: its timeout) reports. */
+function reported(outer: usize, ms: i64): i64 {
+  const n = r.wait(outer, ms);
+  let seen: i64 = 0;
+  for (let i: usize = 0; i < n; i++) {
+    if (r.source(outer, i) === TAG) {
+      seen++;
+    }
+  }
+  return seen;
+}
+
+describe("velt/lang/hooks a reactor nested in another", () => {
+  it("is reported once per event until rearmed", () => {
+    expect(r.NESTS).toBe(true);
+    const outer = r.open();
+    const inner = r.open();
+    expect(r.nest(outer, inner, TAG)).toBe(0);
+    // Nothing yet.
+    expect(reported(outer, 0)).toBe(0);
+    // The inner reactor's wake is an event of it: reported once.
+    r.wake(inner);
+    expect(reported(outer, 0)).toBe(1);
+    // Not again while not rearmed, though the inner one still has it.
+    expect(reported(outer, 0)).toBe(0);
+    // Rearmed with the event still there: at once.
+    expect(r.rearmNest(outer, inner, TAG)).toBe(0);
+    expect(reported(outer, 0)).toBe(1);
+    // Taken from the inner reactor, then rearmed: nothing.
+    r.wait(inner, 0);
+    expect(r.rearmNest(outer, inner, TAG)).toBe(0);
+    expect(reported(outer, 0)).toBe(0);
+    // A wait of the outer one ends with the inner's next event.
+    r.wake(inner);
+    expect(reported(outer, 5000)).toBe(1);
+  });
+});
+
+/** The bytes of a hand-built task: past its last field a queue reads (`T_NEXT`). */
+const TASK: usize = 64;
+
+describe("velt/lang/hooks the worker that waited for every worker's I/O", () => {
+  it("publishes how many tasks its turn queued, for the workers that borrow", () => {
+    // Its queue's length is published only every `HELP` polls, and 0 once it went idle: a sleeper
+    // woken to borrow read 0 and took nothing, and the turn's own check never woke one.
+    const w = m.zeroed(t.E_SIZE);
+    const tasks: usize[] = [];
+    for (let i = 0; i < 3; i++) {
+      const k = m.zeroed(TASK);
+      tasks.push(k);
+      q.pushIo(w, k);
+    }
+    expect(m.load(w + t.E_QUEUED)).toBe(0);
+    // An executor with no other worker: nobody to wake.
+    const g = m.zeroed(t.E_SIZE);
+    ld.helped(w, g);
+    expect(m.load(w + t.E_QUEUED)).toBe(3);
+    for (const k of tasks) {
+      m.release(k, TASK);
+    }
+    m.release(w, t.E_SIZE);
+    m.release(g, t.E_SIZE);
+  });
+
+  it("wakes a worker asleep on its word once its turn queued WAKE_HELPER tasks", () => {
+    // An executor of two workers: 0 waited in the outer reactor, 1 sleeps on its word.
+    const g = m.zeroed(t.E_SIZE);
+    const ws = m.zeroed(16);
+    const lead = m.zeroed(t.E_SIZE);
+    const sleeper = m.zeroed(t.E_SIZE);
+    m.st(sleeper + t.E_INDEX, 1);
+    m.st(ws, lead);
+    m.st(ws + 8, sleeper);
+    m.st(g + t.E_WORKERS, ws);
+    m.st(g + t.E_COUNT, 2);
+    m.st32(sleeper + t.E_PARK, 1);
+    m.st32(sleeper + t.E_SLEEP_KIND, ld.SLEEP_WORD);
+    const tasks: usize[] = [];
+    for (let i: usize = 0; i + 1 < ld.WAKE_HELPER; i++) {
+      const k = m.zeroed(TASK);
+      tasks.push(k);
+      q.pushIo(lead, k);
+    }
+    // One fewer: they run soon enough here, and the sleeper sleeps on.
+    ld.helped(lead, g);
+    expect(m.load32(sleeper + t.E_PARK)).toBe(1);
+    expect(m.load(sleeper + t.E_UNPARKS)).toBe(0);
+    // `WAKE_HELPER`: its word goes down and it is woken, to borrow half.
+    const k = m.zeroed(TASK);
+    tasks.push(k);
+    q.pushIo(lead, k);
+    ld.helped(lead, g);
+    expect(m.load32(sleeper + t.E_PARK)).toBe(0);
+    expect(m.load(sleeper + t.E_UNPARKS)).toBe(1);
+    expect(m.load(lead + t.E_QUEUED)).toBe(ld.WAKE_HELPER);
+    // While tasks stay on their worker, a helper would borrow nothing: it sleeps on.
+    m.st32(sleeper + t.E_PARK, 1);
+    m.st(g + t.E_STAY, 1);
+    ld.helped(lead, g);
+    expect(m.load32(sleeper + t.E_PARK)).toBe(1);
+    expect(m.load(sleeper + t.E_UNPARKS)).toBe(1);
+    for (const k of tasks) {
+      m.release(k, TASK);
+    }
+    m.release(lead, t.E_SIZE);
+    m.release(sleeper, t.E_SIZE);
+    m.release(ws, 16);
+    m.release(g, t.E_SIZE);
+  });
+});
+
+/** The bytes of a hand-built I/O block (sched_io.velt `IO_SIZE`, rounded up). */
+const IO_BLOCK: usize = 128;
+
+describe("velt/lang/hooks the worker that waits for all lends a sleeper's tasks", () => {
+  it("up to LEND_MAX per turn; the rest go home", () => {
+    // Lending them all made the waiting worker the bottleneck at 12 workers (#4522).
+    const lead = m.zeroed(t.E_SIZE);
+    const home = m.zeroed(t.E_SIZE);
+    const other = m.zeroed(t.E_SIZE);
+    m.st(lead + t.E_LEAD_FOR, home);
+    const tasks: usize[] = [];
+    for (let i: usize = 0; i <= ld.LEND_MAX; i++) {
+      tasks.push(m.zeroed(TASK));
+    }
+    // Not a task of another worker than the one whose reactor it delivers.
+    expect(ld.takes(lead, other, tasks[0])).toBe(false);
+    for (let i: usize = 0; i < ld.LEND_MAX; i++) {
+      expect(ld.takes(lead, home, tasks[i as i64])).toBe(true);
+    }
+    expect(m.ld(lead + t.E_LENT)).toBe(ld.LEND_MAX);
+    // One more: it goes home (the caller queues it there, which wakes the sleeper).
+    expect(ld.takes(lead, home, tasks[ld.LEND_MAX as i64])).toBe(false);
+    for (const k of tasks) {
+      m.release(k, TASK);
+    }
+    m.release(lead, t.E_SIZE);
+    m.release(home, t.E_SIZE);
+    m.release(other, t.E_SIZE);
+  });
+
+  it("counts from 0 again in its next turn of a sleeper's reactor", () => {
+    const outer = r.open();
+    const lead = m.zeroed(t.E_SIZE);
+    const w = m.zeroed(t.E_SIZE);
+    const b = m.zeroed(IO_BLOCK);
+    const inner = r.open();
+    m.st(b + io.IO_REACTOR, inner);
+    m.st(w + t.E_IO, b);
+    expect(r.nest(outer, inner, w)).toBe(0);
+    m.st32(w + t.E_PARK, 1);
+    m.st32(w + t.E_SLEEP_KIND, ld.SLEEP_WORD);
+    // The last turn lent all it may.
+    m.st(lead + t.E_LENT, ld.LEND_MAX);
+    r.wake(inner);
+    ld.turn(lead, w, outer);
+    expect(m.ld(lead + t.E_LENT)).toBe(0);
+    expect(m.ld(lead + t.E_LEAD_FOR)).toBe(0);
+    // Its own wake was in it: the sleeper is woken.
+    expect(m.load(w + t.E_UNPARKS)).toBe(1);
+    m.release(b, IO_BLOCK);
+    m.release(w, t.E_SIZE);
+    m.release(lead, t.E_SIZE);
+  });
+});
+
+describe("velt/lang/hooks the monitor, every worker parked", () => {
+  it("wakes one asleep on its word when nobody waits in the outer reactor", () => {
+    // A worker that parked while the tick held the outer reactor's lock sleeps on its word; with
+    // the others asleep there too, nobody delivered a listener's connections for 4-5 s (#4540).
+    const g = m.zeroed(t.E_SIZE);
+    const ws = m.zeroed(24);
+    const own = m.zeroed(t.E_SIZE);
+    const a = m.zeroed(t.E_SIZE);
+    const b = m.zeroed(t.E_SIZE);
+    m.st(ws, own);
+    m.st(ws + 8, a);
+    m.st(ws + 16, b);
+    m.st(g + t.E_WORKERS, ws);
+    m.st(g + t.E_COUNT, 3);
+    for (const w of [own, a, b]) {
+      m.st32(w + t.E_PARK, 1);
+    }
+    // Worker 0 sleeps in its own reactor: not this module's; 1 and 2 on their words.
+    m.st32(a + t.E_SLEEP_KIND, ld.SLEEP_WORD);
+    m.st32(b + t.E_SLEEP_KIND, ld.SLEEP_WORD);
+    const outer = r.open();
+    // With no outer reactor, or its lock taken (a worker waits there, or runs what it found and
+    // has its word down), nobody is woken.
+    expect(ld.wakeIdle(g, 0, false)).toBe(false);
+    expect(ld.wakeIdle(g, outer, true)).toBe(false);
+    expect(m.load(a + t.E_UNPARKS) + m.load(b + t.E_UNPARKS)).toBe(0);
+    // Free: the first asleep on its word wakes, the others sleep on.
+    expect(ld.wakeIdle(g, outer, false)).toBe(true);
+    expect(m.load32(a + t.E_PARK)).toBe(0);
+    expect(m.load(a + t.E_UNPARKS)).toBe(1);
+    expect(m.load32(b + t.E_PARK)).toBe(1);
+    expect(m.load(b + t.E_UNPARKS)).toBe(0);
+    expect(m.load32(own + t.E_PARK)).toBe(1);
+    // Nobody asleep on a word: nothing to wake.
+    m.st32(b + t.E_PARK, 0);
+    expect(ld.wakeIdle(g, outer, false)).toBe(false);
+    for (const w of [own, a, b]) {
+      m.release(w, t.E_SIZE);
+    }
+    m.release(ws, 24);
+    m.release(g, t.E_SIZE);
+  });
+});
