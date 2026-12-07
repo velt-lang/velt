@@ -31,7 +31,7 @@ mod pack;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
@@ -123,6 +123,21 @@ pub struct Cache {
     packs: Mutex<HashMap<String, Arc<Packs>>>,
     /// This process made sure the root has its marker.
     marked: std::sync::atomic::AtomicBool,
+    /// How many [`Batch`]es are open: while any is, small entries are written when the last
+    /// closes.
+    batches: AtomicUsize,
+}
+
+/// An open batch of writes ([`Cache::batch`]): the last one dropped writes what they held.
+#[must_use = "the batch ends when the guard is dropped"]
+pub struct Batch<'a>(&'a Cache);
+
+impl Drop for Batch<'_> {
+    fn drop(&mut self) {
+        if self.0.batches.fetch_sub(1, Ordering::AcqRel) == 1 {
+            self.0.flush();
+        }
+    }
 }
 
 impl std::fmt::Debug for Cache {
@@ -144,6 +159,7 @@ impl Cache {
             written: AtomicU64::new(0),
             packs: Mutex::default(),
             marked: Default::default(),
+            batches: AtomicUsize::new(0),
         }
     }
 
@@ -169,11 +185,20 @@ impl Cache {
         self.put_key(kind, &raw_key(key), value);
     }
 
-    /// Store `value` as `key`'s entry of `kind`; `false` if it could not be stored.
+    /// Store `value` as `key`'s entry of `kind`; `false` if it could not be stored. During a
+    /// [`Cache::batch`], a small entry is written when the batch ends (this process sees it at
+    /// once).
     pub fn put_key(&self, kind: &str, key: &Key, value: &[u8]) -> bool {
         self.mark();
         let stored = if value.len() < LARGE {
-            self.packs(kind).put(key, value)
+            let defer = self.batches.load(Ordering::Acquire) > 0;
+            let packs = self.packs(kind);
+            let stored = packs.put(key, value, defer);
+            // The last batch may have ended (and written its entries) since: written now.
+            if defer && self.batches.load(Ordering::Acquire) == 0 {
+                packs.flush();
+            }
+            stored
         } else {
             files::put(&self.large_dir(kind), key, value)
         };
@@ -237,6 +262,27 @@ impl Cache {
     /// Bytes this process stored.
     pub fn written(&self) -> u64 {
         self.written.load(Ordering::Relaxed)
+    }
+
+    /// Until the returned guard (and every other open one) is dropped, small entries stored are
+    /// kept in memory, then written with one lock and two writes per shard: a build stores
+    /// hundreds (each compiled function), and a write of each took a lock, three opens and two
+    /// writes (a quarter of the codegen of a first build). Entries stored during a batch that
+    /// a process never closes are not written (a miss next time, not an error).
+    pub fn batch(&self) -> Batch<'_> {
+        self.batches.fetch_add(1, Ordering::AcqRel);
+        Batch(self)
+    }
+
+    /// Write what the batches held, of every kind.
+    fn flush(&self) {
+        let packs: Vec<Arc<Packs>> = (self.packs.lock().unwrap_or_else(PoisonError::into_inner))
+            .values()
+            .cloned()
+            .collect();
+        for p in packs {
+            p.flush();
+        }
     }
 
     fn packs(&self, kind: &str) -> Arc<Packs> {

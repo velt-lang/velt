@@ -448,13 +448,13 @@ fn storing_while_collecting_does_not_deadlock() {
         k[0] = 0;
         Key(k)
     };
-    packs.put(&key(0), b"first");
+    packs.put(&key(0), b"first", false);
     let (done, finished) = std::sync::mpsc::channel();
     let putter = {
         let (packs, done) = (std::sync::Arc::clone(&packs), done.clone());
         std::thread::spawn(move || {
             for i in 1..500 {
-                packs.put(&key(i), &small(i % 50));
+                packs.put(&key(i), &small(i % 50), false);
             }
             let _ = done.send(());
         })
@@ -584,4 +584,79 @@ fn a_stale_reader_s_use_does_not_bring_a_replaced_value_back() {
     assert_eq!(stale.get_key("offer", &key).as_deref(), Some(&b"old"[..]));
     let reader = Cache::new(tmp.path(), DEFAULT_LIMIT);
     assert_eq!(reader.get_key("offer", &key).as_deref(), Some(&b"new"[..]));
+}
+
+/// Entries stored during a batch are this process's at once and written when the last open
+/// batch ends; a store with no batch open is written at once.
+#[test]
+fn a_batch_s_entries_are_written_when_the_last_batch_ends() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = Cache::new(tmp.path(), DEFAULT_LIMIT);
+    let keys: Vec<Key> = (0..300u32).map(|i| Key::of(&[&i.to_le_bytes()])).collect();
+    let outer = cache.batch();
+    let inner = cache.batch();
+    for (i, k) in keys.iter().enumerate() {
+        assert!(cache.put_key("cl", k, &small(i as u32 % 50)));
+    }
+    // A large entry is written at once.
+    let large = vec![9; LARGE + 1];
+    assert!(cache.put_key("cl", &Key::of(&[b"large"]), &large));
+    for (i, k) in keys.iter().enumerate() {
+        assert_eq!(cache.get_key("cl", k), Some(small(i as u32 % 50)));
+    }
+    let other = || Cache::new(tmp.path(), DEFAULT_LIMIT);
+    assert_eq!(other().get_key("cl", &keys[0]), None);
+    assert_eq!(other().get_key("cl", &Key::of(&[b"large"])), Some(large));
+    drop(inner);
+    assert_eq!(
+        other().get_key("cl", &keys[0]),
+        None,
+        "another batch is open"
+    );
+    drop(outer);
+    let reader = other();
+    for (i, k) in keys.iter().enumerate() {
+        assert_eq!(
+            reader.get_key("cl", k),
+            Some(small(i as u32 % 50)),
+            "key {i}"
+        );
+    }
+    // No batch: at once.
+    assert!(cache.put_key("cl", &Key::of(&[b"after"]), b"x"));
+    assert_eq!(
+        other().get_key("cl", &Key::of(&[b"after"])).as_deref(),
+        Some(&b"x"[..])
+    );
+}
+
+/// A replacement (small, or large, which removes the packed value) or garbage collection during a batch comes after the batch's
+/// values of the shard: the last word is theirs, and nothing the batch held is lost.
+#[test]
+fn a_batch_keeps_the_order_of_replacements_removals_and_collection() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = Cache::new(tmp.path(), DEFAULT_LIMIT);
+    let (a, b) = (Key::of(&[b"a"]), Key::of(&[b"b"]));
+    // In `a`'s shard, which the collection rewrites (`a`'s replaced value is wasted space).
+    let c = (0u32..)
+        .map(|i| Key::of(&[&i.to_le_bytes()]))
+        .find(|k| k.0[0] == a.0[0])
+        .unwrap();
+    let batch = cache.batch();
+    assert!(cache.put_key("offer", &a, b"stored"));
+    assert!(cache.replace_key("offer", &a, b"replaced"));
+    assert!(cache.put_key("offer", &b, b"stored"));
+    // To the large files: the packed value is removed.
+    let large = vec![4; LARGE + 1];
+    assert!(cache.replace_key("offer", &b, &large));
+    assert!(cache.put_key("offer", &c, b"kept"));
+    cache.collect_garbage(DEFAULT_LIMIT);
+    drop(batch);
+    let reader = Cache::new(tmp.path(), DEFAULT_LIMIT);
+    assert_eq!(
+        reader.get_key("offer", &a).as_deref(),
+        Some(&b"replaced"[..])
+    );
+    assert_eq!(reader.get_key("offer", &b), Some(large));
+    assert_eq!(reader.get_key("offer", &c).as_deref(), Some(&b"kept"[..]));
 }
