@@ -280,6 +280,7 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/out_win32",
             "std/lang/hooks/out_exit_win32",
             "std/lang/hooks/out_wasi",
+            "std/lang/hooks/out_write_all",
             "std/lang/hooks/stdout_buffer_one",
             "std/lang/hooks/stdout_stats",
             "std/lang/hooks/stdout_stats_none",

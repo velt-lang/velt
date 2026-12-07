@@ -4,8 +4,9 @@
 use super::own_build_dir;
 use super::wasm_tools::{build_runtime, missing_tools, root};
 
-/// 2,000 lines, a line to stderr, one more line, both streams into one file: stdout is buffered
-/// and flushed before the stderr write and at the exit, so `err` comes after the 2,000 lines and
+/// 20,000 lines (some 190 KB: the buffer fills and goes out several times), a line to stderr, one
+/// more line, both streams into one file: stdout is buffered and flushed when full, before the
+/// stderr write and at the exit, so every line comes in order, `err` after the 20,000 lines and
 /// before `last`. Debug and `--release`.
 #[test]
 fn wasi_stdout_is_std_writer() {
@@ -16,7 +17,7 @@ fn wasi_stdout_is_std_writer() {
     }
     let root = root();
     build_runtime(&root, target);
-    let src = "function main() {\n  for (let i = 0; i < 2000; i++) {\n    console.log(\"line \" + i);\n  }\n  console.error(\"err\");\n  console.log(\"last\");\n}\n";
+    let src = "function main() {\n  for (let i = 0; i < 20000; i++) {\n    console.log(\"line \" + i);\n  }\n  console.error(\"err\");\n  console.log(\"last\");\n}\n";
     for mode in [None, Some("--release")] {
         let work = own_build_dir(&root, "golden-work-stdout-wasi", target);
         let main = work.join("main.velt");
@@ -53,9 +54,11 @@ fn wasi_stdout_is_std_writer() {
         assert!(o.status.success(), "{mode}: exit {:?}\n{out}", o.status);
         let out = out.replace("\r\n", "\n");
         let lines: Vec<&str> = out.lines().collect();
-        assert_eq!(lines.len(), 2002, "{mode}");
-        assert_eq!(lines[1999], "line 1999", "{mode}");
-        assert_eq!(lines[2000], "err", "{mode}");
-        assert_eq!(lines[2001], "last", "{mode}");
+        assert_eq!(lines.len(), 20002, "{mode}");
+        for (i, line) in lines[..20000].iter().enumerate() {
+            assert_eq!(*line, format!("line {i}"), "{mode}: line {i}");
+        }
+        assert_eq!(lines[20000], "err", "{mode}");
+        assert_eq!(lines[20001], "last", "{mode}");
     }
 }
