@@ -7,13 +7,34 @@
 //! lowering must merge the same ones (std's JSON reader builds a parsed object with a literal in
 //! declaration order and assigns its optional fields).
 
+use velt_common::Span;
+
 use crate::body::FnCx;
 use crate::hir::{self, AdtKind, DefId, ExprKind as H, Intrinsic, TyId, TyKind};
 
+/// A part of a spread literal, in order ([`FnCx::note_spread_plan`]).
+pub(crate) enum PlanItem {
+    /// A key written (`k: v`, `k`).
+    Key(String),
+    /// A source's keys, with the index of the source field each reads, and where the source is.
+    Source(DefId, SourceAt, Vec<(String, u32)>),
+}
+
+/// Where a spread's source is, when it is a place (`h.p.q`, `xs[i].k`): the variable
+/// (`hir::LocalId`, `key_order::NO_LOCAL` otherwise) and the steps from it, each
+/// `(type, field index)` or `(key_order::STEP_INDEX, index variable)`, so lowering reads the
+/// source's own order even when a later source of its type gives every key
+/// (`{ ...xs[0], ...xs[1] }`). Calls, awaits and module bindings are read into a variable first.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct SourceAt {
+    pub local: u32,
+    pub path: Vec<[u32; 2]>,
+}
+
 impl FnCx<'_, '_> {
     /// The struct or object type field `h` reads (a spread's read of its source), as
-    /// `(type, field index)`.
-    pub(super) fn source_field(&self, h: &hir::Expr) -> Option<(DefId, u32)> {
+    /// `(type, field index, where its base is)`.
+    pub(super) fn source_field(&self, h: &hir::Expr) -> Option<(DefId, u32, SourceAt)> {
         let h = match &h.kind {
             // A borrowed field is shared (`field_read`).
             H::Call {
@@ -29,19 +50,103 @@ impl FnCx<'_, '_> {
             return None;
         };
         let a = self.cx.adt(*d)?;
-        (a.kind != AdtKind::Class).then_some((*d, *index))
+        (a.kind != AdtKind::Class).then(|| (*d, *index, self.source_at(base)))
     }
 
-    /// The order the keys of `{ ...a, ... }` (of type `ty`, keys `names` in the order written)
-    /// come in: those a spread added first follow the order of their source's keys, which
-    /// lowering knows (`hir::Program::key_orders`, #1593): `[u32::MAX - 1, source, (index in
-    /// `ty`, index in the source)...]` per source.
-    pub(super) fn note_spread_order(
-        &mut self,
-        ty: TyId,
-        names: &[String],
-        first: &[(String, (DefId, u32))],
-    ) {
+    /// Where the place `e` is ([`SourceAt`]).
+    fn source_at(&self, e: &hir::Expr) -> SourceAt {
+        use crate::key_order::STEP_INDEX;
+        let mut path = vec![];
+        let mut e = e;
+        loop {
+            match &e.kind {
+                H::Local(id, _) => {
+                    path.reverse();
+                    return SourceAt { local: id.0, path };
+                }
+                H::Field { base, index, .. } => match self.cx.ty.kind(base.ty) {
+                    TyKind::Adt(d, _) => {
+                        path.push([d.0, *index]);
+                        e = base;
+                    }
+                    _ => break,
+                },
+                H::Index { base, index, .. } => match (&index.kind, self.cx.ty.kind(base.ty)) {
+                    (H::Local(i, _), TyKind::Array(_)) => {
+                        path.push([STEP_INDEX, i.0]);
+                        e = base;
+                    }
+                    _ => break,
+                },
+                _ => break,
+            }
+        }
+        let local = crate::key_order::NO_LOCAL;
+        SourceAt {
+            local,
+            path: vec![],
+        }
+    }
+
+    /// The place `e` a spread reads its source from, as a variable and steps lowering can read
+    /// again ([`SourceAt`]): what the field and index steps start from, unless it is a variable
+    /// (a call, a module binding, an unwrapped or narrowed value), and each index that is not a
+    /// variable, are evaluated once, in order, into temporaries in `lets`, as JavaScript reads
+    /// them once (`{ ...f().p }` and `{ ...xs[f()] }` call `f` once, and the fields are read
+    /// from that one result).
+    pub(super) fn pin_indices(&mut self, e: hir::Expr, lets: &mut Vec<hir::Stmt>) -> hir::Expr {
+        let hir::Expr { kind, ty, span } = e;
+        let kind = match kind {
+            H::Field { base, index, mode } => H::Field {
+                base: Box::new(self.pin_indices(*base, lets)),
+                index,
+                mode,
+            },
+            H::Index { base, index, mode } => {
+                let base = Box::new(self.pin_indices(*base, lets));
+                let index = match index.kind {
+                    H::Local(..) => index,
+                    _ => Box::new(self.temp("<index>", *index, lets)),
+                };
+                H::Index { base, index, mode }
+            }
+            H::Local(..) => kind,
+            kind => return self.temp("<spread>", hir::Expr { kind, ty, span }, lets),
+        };
+        hir::Expr { kind, ty, span }
+    }
+
+    /// The plan's parts a spread's `fields` (key, value, source) give: per source, its keys and
+    /// the index of the source field each reads, and where it is; a key whose value is not such
+    /// a read (a class's field, a source that may be `undefined`) in its place, in the order
+    /// the spread gives the keys.
+    pub(super) fn plan_sources<T>(&self, fields: &[(String, hir::Expr, T)]) -> Vec<PlanItem> {
+        let mut out: Vec<PlanItem> = vec![];
+        for (n, h, _) in fields {
+            let Some((d, j, at)) = self.source_field(h) else {
+                out.push(PlanItem::Key(n.clone()));
+                continue;
+            };
+            let same =
+                |p: &&mut PlanItem| matches!(p, PlanItem::Source(s, a, _) if *s == d && *a == at);
+            match out.iter_mut().find(same) {
+                Some(PlanItem::Source(_, _, keys)) => keys.push((n.clone(), j)),
+                _ => out.push(PlanItem::Source(d, at, vec![(n.clone(), j)])),
+            }
+        }
+        out
+    }
+
+    /// The order the keys of `{ ...a, k: v }` (of type `ty`, at `span`) are added in, its
+    /// `plan`: each source's keys in the order its object lists them, a key written in its
+    /// place, a key added again keeping the place it was added at, as in JavaScript (#1593). A
+    /// `crate::key_order::SPREAD_PLAN` entry for the type (whose order follows its sources', or
+    /// is each object's own when a source's is), and the same for the literal at `span`, from
+    /// which lowering builds the word of an object that carries its own. A key an earlier source
+    /// may lack and a later part adds goes where it is first present: the type's objects then
+    /// each carry their own order (an `OPTIONAL_WRITE` entry).
+    pub(super) fn note_spread_plan(&mut self, ty: TyId, plan: &[PlanItem], span: Span) {
+        use crate::key_order::{OPTIONAL_WRITE, PLAN_SOURCE, SPREAD_PLAN};
         if self.in_generated_code() {
             return;
         }
@@ -52,35 +157,49 @@ impl FnCx<'_, '_> {
         let Some(fields) = self.cx.adt(r).map(|a| a.fields.clone()) else {
             return;
         };
-        if fields.len() < 2 || first.is_empty() {
+        if fields.len() < 2 || self.cx.adt(r).is_some_and(|a| a.kind == AdtKind::Class) {
             return;
         }
-        let mut by_source: Vec<(DefId, Vec<u32>)> = vec![];
-        for name in names {
-            let Some((_, (d, j))) = first.iter().find(|(n, _)| n == name) else {
-                continue;
-            };
-            let Some(k) = fields.iter().position(|f| f.name == *name) else {
-                continue;
-            };
-            match by_source.iter_mut().find(|(s, _)| s == d) {
-                Some((_, pairs)) => pairs.extend([k as u32, *j]),
-                None => by_source.push((*d, vec![k as u32, *j])),
+        let at = |name: &str| fields.iter().position(|f| f.name == name).map(|i| i as u32);
+        let mut out = vec![SPREAD_PLAN];
+        // The keys added so far, and those an earlier source may lack.
+        let (mut added, mut maybe): (Vec<&str>, Vec<&str>) = (vec![], vec![]);
+        let mut varies = false;
+        for item in plan {
+            match item {
+                PlanItem::Key(n) => {
+                    varies |= maybe.contains(&n.as_str());
+                    added.push(n);
+                    out.extend(at(n));
+                }
+                PlanItem::Source(d, src, keys) => {
+                    let pairs: Vec<u32> = (keys.iter())
+                        .filter_map(|(n, j)| Some([at(n)?, *j]))
+                        .flatten()
+                        .collect();
+                    for (n, j) in keys {
+                        varies |= maybe.contains(&n.as_str());
+                        let optional = (self.cx.adt(*d))
+                            .and_then(|a| a.fields.get(*j as usize))
+                            .is_some_and(|f| f.optional);
+                        if optional && !added.contains(&n.as_str()) {
+                            maybe.push(n);
+                        }
+                        added.push(n);
+                    }
+                    if !pairs.is_empty() {
+                        out.extend([PLAN_SOURCE, d.0, src.local, src.path.len() as u32]);
+                        out.extend(src.path.iter().flatten());
+                        out.extend([pairs.len() as u32 / 2]);
+                        out.extend(pairs);
+                    }
+                }
             }
         }
-        for (d, pairs) in by_source {
-            let mut order = vec![u32::MAX - 1, d.0];
-            order.extend(pairs);
-            self.cx.key_orders.push((r, order));
-        }
-    }
-
-    /// A spread into struct or object type `d` (`n` fields): the keys it adds come in its
-    /// source's order, so the type keeps its declaration order (`crate::key_order::SPREAD_FILL`).
-    pub(super) fn note_spread_fill(&mut self, d: DefId, n: usize) {
-        if n > 1 && !self.in_generated_code() {
-            let fill = crate::key_order::SPREAD_FILL.to_vec();
-            self.cx.key_orders.push((d, fill));
+        self.cx.literal_orders.push((span, out.clone()));
+        self.cx.key_orders.push((r, out));
+        if varies {
+            self.cx.key_orders.push((r, OPTIONAL_WRITE.to_vec()));
         }
     }
 

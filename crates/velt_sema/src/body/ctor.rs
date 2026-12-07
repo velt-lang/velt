@@ -11,7 +11,7 @@
 use velt_common::Diagnostic;
 use velt_syntax::ast;
 
-use super::stmt::is_super_call;
+use super::stmt_shapes::is_super_call;
 use super::FnCx;
 use crate::defs::FnInfo;
 use crate::hir::{self, DefId, LocalId, TyId};

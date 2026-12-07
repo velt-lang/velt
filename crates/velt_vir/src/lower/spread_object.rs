@@ -6,6 +6,8 @@
 //! properties); each field of the result is shared from the last part that has a field of that
 //! name, and an optional field (which sema allows only from one part) keeps that part's presence.
 //! A class's optional field is always present (an own property holding `undefined` until set).
+//! An object of a type whose objects carry their own key order lists the parts' keys in the
+//! order their objects do (`parts_word`, spread_word.rs).
 
 use velt_sema::hir::{self, LitValue, Nothing, TyId, TyKind};
 
@@ -33,6 +35,7 @@ impl FnLower<'_, '_> {
             .map(|f| f.name.clone())
             .collect();
         let tys = self.cx.adt_field_tys(rty);
+        let word = (self.cx.order_slot(rty)).map(|_| self.parts_word(&srcs, rty));
         let mut ops = vec![];
         let mut flags = vec![];
         for (i, name) in names.iter().enumerate() {
@@ -65,6 +68,7 @@ impl FnLower<'_, '_> {
             flags.extend(f);
         }
         ops.extend(flags);
+        ops.extend(word);
         self.build_agg(rty, ops)
     }
 

@@ -325,6 +325,7 @@ fn leaves_alone(e: &hir::Expr, t: &Target, is_fn: &dyn Fn(TyId) -> bool) -> bool
                 Callee::Intrinsic(
                     Intrinsic::ToString
                     | Intrinsic::TemplateToString
+                    | Intrinsic::ConcatToString
                     | Intrinsic::StrConcat
                     | Intrinsic::Share,
                 ),

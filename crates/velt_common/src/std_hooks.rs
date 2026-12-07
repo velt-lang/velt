@@ -81,6 +81,8 @@ mod tls_hooks;
 mod any_hooks;
 #[macro_use]
 mod stdout_hooks;
+#[macro_use]
+mod inspect_hooks;
 pub use module_hooks::BLOCKS_MODULE_ENTRY;
 
 /// The off-task hub's module (std/lang/hooks/share_off.velt): its hooks are live only once the
@@ -88,7 +90,7 @@ pub use module_hooks::BLOCKS_MODULE_ENTRY;
 pub const SHARE_OFF_MODULE_ENTRY: &str = "lang_hooks_share_off";
 
 // The table: these rows, then each `*_hooks.rs` file's (the `with_*_hooks!` chain), to `hooks!`.
-with_stdout_hooks! {
+with_inspect_hooks! {
     // array.velt: array constructors.
     /// `new Array<T>(n).fill(v)` (`velt_sema` `array_ctor.rs`).
     array_filled => lang_hooks_array, "arrayFilled", sig(<A>(f64, &A) -> [A]);
@@ -256,44 +258,6 @@ with_stdout_hooks! {
     /// The executor's link to the off-task hub (share_off_link.velt), which `velt_main` arms and
     /// the executor's object on WebAssembly reads: not in the runtime's table.
     share_off_link => lang_hooks_process_statics, "SHARE_OFF_LINK", process_static, lowered;
-
-    // inspect_cycles.velt: `<ref *1>` and `[Circular *1]`, checked only where a live type can hold
-    // itself (velt_sema `live_constructs.rs`); lowering tracks no cycle where they are unchecked.
-    /// The start of a top-level value: the numbering starts over.
-    inspect_begin => lang_hooks_inspect_cycles, "inspectBegin", sig(() -> void), lowered, fallback,
-        constructs(Format, Dynamic);
-    /// The end of a top-level value: the numbering's block is given back.
-    inspect_end => lang_hooks_inspect_cycles, "inspectEnd", sig(() -> void), lowered, fallback,
-        constructs(Format, Dynamic);
-    /// Before a user's custom inspect: the state, saved for `inspect_restore` and left empty.
-    inspect_save => lang_hooks_inspect_cycles, "inspectSave", sig(() -> u64), lowered, fallback,
-        constructs(Format, Dynamic);
-    /// After a user's custom inspect: the state `inspect_save` saved, back.
-    inspect_restore => lang_hooks_inspect_cycles, "inspectRestore", sig((u64) -> void), lowered,
-        fallback, constructs(Format, Dynamic);
-    /// The start of an object that may hold itself: false after `[Circular *N]` when it is open.
-    inspect_enter => lang_hooks_inspect_cycles, "inspectEnter", sig((&mut string, u64) -> bool),
-        lowered, fallback, constructs(Format, Dynamic), replaces("velt_rt_strbuf_inspect_enter");
-    /// The end of the innermost object `inspect_enter` started: its `<ref *N> ` prefix.
-    inspect_leave => lang_hooks_inspect_cycles, "inspectLeave", sig((&mut string) -> void),
-        lowered, fallback, constructs(Format, Dynamic), replaces("velt_rt_strbuf_inspect_leave");
-    /// Past the depth limit: `[Circular *N]` (true) when the object is being printed.
-    inspect_circular => lang_hooks_inspect_cycles, "inspectCircular", sig((&mut string, u64) -> bool),
-        lowered, fallback, constructs(Format, Dynamic), replaces("velt_rt_strbuf_inspect_circular");
-    /// An object that may hold itself: the depth limit and the cycle check, before its fields.
-    open_object => lang_hooks_inspect_cycles, "openObject", sig((&mut string, &string, u64, u32) -> bool),
-        lowered, fallback, constructs(Format, Dynamic);
-
-    // inspect.velt: what `console.log` writes alike for every type (lowering's glue where unchecked).
-    /// An object that cannot hold itself: the depth limit, before lowering writes its fields.
-    open_plain => lang_hooks_inspect, "openPlain", sig((&mut string, &string, u32) -> bool),
-        lowered, fallback, constructs(Format, Dynamic);
-    /// `, ... n more items` after the first 100 entries of an array, `Map` or `Set`.
-    inspect_more => lang_hooks_inspect, "inspectMore", sig((&mut string, u64) -> void),
-        lowered, constructs(Format, Dynamic), replaces("velt_rt_strbuf_inspect_more");
-    /// An array: `[ 1, 2 ]`, its first 100 elements, `[Array]` past the depth limit.
-    inspect_array => lang_hooks_inspect, "inspectArray", sig(<A>(&mut string, &[A], u32) -> void),
-        lowered, fallback, constructs(Format, Dynamic);
 
     // process.velt: the builtin `process` namespace (`velt_sema` `process.rs`).
     /// `process.stdout.write(s)` / `process.stderr.write(s)`.
@@ -571,6 +535,20 @@ with_stdout_hooks! {
     array_view_flush_at => lang_hooks_array_view, "arrayViewFlushAt", sig(<A>(&ArrayView(A), usize) -> void), lowered;
     /// `sort(cmp)` of a view: the mirror sorted by the stable sort and written back.
     array_view_sort => lang_hooks_array_view, "arrayViewSort", sig(<A, B>(&mut ArrayView(A), &Fn((A, A) -> B), &Fn((B) -> bool)) -> void), lowered;
+
+    // tuple_view.velt: a tuple viewed as a tuple of other element types (`velt_vir` `tuple_view.rs`).
+    /// One tuple view's state: the original.
+    tuple_view => lang_hooks_tuple_view, "TupleView", class, lowered, constructs(TupleView);
+    /// A view of the array or tuple an `any` holds.
+    tuple_view_new => lang_hooks_tuple_view, "tupleViewNew", sig((move any) -> TupleView), lowered, constructs(TupleView);
+    /// Element `i` of a view's original.
+    tuple_view_at => lang_hooks_tuple_view, "tupleViewAt", sig((&TupleView, usize) -> any), lowered, constructs(TupleView);
+    /// Whether the mirror's element stays for the original's (the same value).
+    tuple_view_keeps => lang_hooks_tuple_view, "tupleViewKeeps", sig(<A>(move A, &any) -> bool), lowered, constructs(TupleView);
+    /// After a write of element `i` of a view: that element written to the original.
+    tuple_view_set => lang_hooks_tuple_view, "tupleViewSet", sig((&TupleView, usize, move any) -> void), lowered, constructs(TupleView);
+    /// Is any tuple view alive? Before a loop's copy without view tests, and after its calls.
+    tuple_views_live => lang_hooks_tuple_view, "tupleViewsLive", sig(() -> bool), lowered, constructs(TupleView);
 
     // record.velt: `k in r` for a key known only at run time, and `===` on prototypes.
     /// `a === b` on prototypes (`velt_sema` `object_prototypes.rs`).

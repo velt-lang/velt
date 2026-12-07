@@ -1,0 +1,65 @@
+// check: only with VELT_THREADS=1
+// check: also with VELT_THREADS=1 VELT_RESCUE=1
+// check: also with VELT_THREADS=4 VELT_RESCUE=0
+// timing: what this checks is how many yields a task whose file system call ended waits for.
+// A task whose file system call ends during a loop of yields with a Node timer pending runs
+// after the round in which the call ended (issue #4459), as in Node, where the result's callback
+// runs at the loop's next turn. The call runs on the blocking pool, whose result wakes the task
+// through its worker's inbox; while a timer is set, a round of yields with nothing due leaves its
+// look out, but not while the inbox holds a task: a lone worker takes its inbox only at a look
+// or when its queues run out. `yielder` spins 2 ms per yield and lets `waiter` start a `stat`
+// after its fifth; `waiter` resumes within 40 yields (the pool's thread may start first, and on a
+// loaded machine the thread's start and the `stat` take a few spins: 12-24 seen on Windows CI,
+// #4537; a skipped look made it wait for the I/O interval, about 55).
+// Node twin: task_pool_result_during_yields.mjs.
+import { stat } from "velt/fs";
+
+let yields = 0;
+let startedAt = -1;
+let resumedAt = -1;
+let go: () => void = () => {};
+
+function spin(ms: number): void {
+  const end = performance.now() + ms;
+  while (performance.now() < end) {}
+}
+
+async function waiter(): Promise<void> {
+  await new Promise<void>((r) => {
+    go = r;
+  });
+  startedAt = yields;
+  await stat(".");
+  resumedAt = yields;
+}
+
+async function yielder(): Promise<void> {
+  while (resumedAt < 0 && yields < 200) {
+    await yieldNow();
+    yields++;
+    if (yields === 5) {
+      go();
+    }
+    spin(2);
+  }
+}
+
+async function main(): Promise<void> {
+  const id = setTimeout(
+    () => {
+      console.log("late");
+    },
+    600000,
+  );
+  const w = spawn(waiter(), { worker: 0 });
+  const y = spawn(yielder(), { worker: 0 });
+  await y;
+  await w;
+  clearTimeout(id);
+  const after = resumedAt - startedAt;
+  console.log(
+    resumedAt >= 0 && after <= 40
+      ? "resumed a few yields after the call"
+      : `resumed ${after} yields after the call`,
+  );
+}

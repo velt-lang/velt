@@ -1,0 +1,121 @@
+// An object a spread builds (`{ ...a, k: v }`) lists its keys in the order the spread adds them,
+// as Node's does (#1593): a source's keys in the order its object lists them, also when its
+// type's objects each carry their own order, a key written after a spread last, a key added
+// again where it was first added. A spread into a type no longer drops that type's order.
+// Node twin: key_order_spread.mjs.
+interface P {
+  a: number;
+  b: string;
+  c?: boolean;
+}
+
+interface H {
+  p: P;
+  q: P;
+}
+
+interface R {
+  a?: number;
+  b: number;
+}
+
+function copy<T>(t: T): T {
+  return { ...t };
+}
+
+function mark(p: P): number {
+  p.c = true;
+  return 9;
+}
+
+function keys(o: R): string {
+  return Object.keys(o).join(",") + " " + JSON.stringify(o);
+}
+
+function made(n: number): P {
+  return { b: "m", a: n };
+}
+
+interface W {
+  k: P;
+}
+
+const G: P = { b: "g", a: 0 };
+
+let M: P = { b: "m", a: 8 };
+
+let calls = 0;
+
+function at(i: number): number {
+  calls++;
+  return i;
+}
+
+interface Q {
+  x: number;
+  y: number;
+}
+
+function show(label: string, o: P): void {
+  console.log(label, o, Object.keys(o).join(","), JSON.stringify(o));
+}
+
+function main() {
+  const p1: P = { a: 1, b: "x" };
+  const p2: P = { b: "y", a: 2 };
+  show("p1", p1);
+  show("p2", p2);
+  show("copy", { ...p2 });
+  show("then a key", { ...p2, c: true });
+  show("key first", { c: false, ...p1 });
+  show("key again", { ...p2, a: 5 });
+  show("two sources", { ...p1, ...p2 });
+  show("reversed", { ...p2, ...p1 });
+  const p3: P = { c: true, a: 0, b: "z" };
+  show("optional first", { ...p3, ...p1 });
+  show("optional last", { ...p1, ...p3 });
+  show("from a call", { ...made(7), c: false });
+  const h: H = { p: p2, q: p1 };
+  show("from a field", { ...h.p });
+  show("two fields", { ...h.p, ...h.q });
+  show("generic", copy(p2));
+  const r1: R = { b: 1 };
+  const r2: R = { a: 1, b: 2 };
+  console.log("absent first", keys({ ...r1, ...r2 }));
+  console.log("present first", keys({ ...r2, ...r1 }));
+  console.log("absent then key", keys({ ...r1, a: 3 }));
+  const p4: P = { b: "v", a: 4 };
+  show("call after", { ...p4, a: mark(p4) });
+  const p5: P = { b: "w", a: 5 };
+  show("call before", { a: mark(p5), ...p5 });
+  const f = (): P => ({ ...p1, ...p2 });
+  show("in a closure", f());
+  const anon = { ...p2, z: 1 };
+  console.log("anon", anon, Object.keys(anon).join(","), JSON.stringify(anon));
+  for (const k in { ...p2, c: true }) {
+    console.log("in", k);
+  }
+  const arr: P[] = [p2, p1, p3];
+  const ws: W[] = [{ k: p2 }];
+  const i = 2;
+  show("element", { ...arr[0], c: true });
+  show("element at a variable", { ...arr[i] });
+  show("two elements", { ...arr[0], ...arr[2] });
+  show("field of an element", { ...ws[0].k });
+  show("element at an expression", { ...arr[i - 2] });
+  show("element at a call", { ...arr[at(0)], ...arr[at(1)] });
+  console.log("index calls", calls);
+  show("constant", { ...G, ...p1 });
+  show("module let", { ...M, ...p1 });
+  M = { a: 7, b: "n" };
+  show("module let again", { ...M, c: true });
+  const e: P = { ...arr[0] };
+  e.c = false;
+  show("element then a write", e);
+  for (const k in { ...arr[2] }) {
+    console.log("element in", k);
+  }
+  const q: Q = { y: 1, x: 2 };
+  const q2: Q = { ...q };
+  console.log("q", q, q2, Object.keys(q2).join(","), JSON.stringify(q2));
+}

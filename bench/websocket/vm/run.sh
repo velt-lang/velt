@@ -57,6 +57,6 @@ rsync -az -e "ssh -i $KEY -o UserKnownHostsFile=$WORK/known_hosts" --exclude tar
 scp -q -i "$KEY" -o UserKnownHostsFile="$WORK/known_hosts" "$HERE/build.sh" "$HERE/bench_vm.py" "velt@$IP:"
 "${SSH[@]}" 'chmod +x build.sh bench_vm.py && ./build.sh'
 "${SSH[@]}" 'sudo sysctl -q -w net.ipv4.ip_local_port_range="10000 65000" net.core.somaxconn=65535 net.ipv4.tcp_tw_reuse=1'
-"${SSH[@]}" "ulimit -n 1048576; export PATH=\$HOME/.bun/bin:\$PATH; python3 bench_vm.py $*"
+"${SSH[@]}" "ulimit -n 1048576; export PATH=\$HOME/.bun/bin:\$PATH BENCH=\$HOME/velt/bench/websocket; python3 bench_vm.py $*"
 "${SSH[@]}" 'cat results.jsonl' > "$OUT"
 echo "results: $OUT ($(wc -l < "$OUT") rows)"

@@ -1,0 +1,69 @@
+// velt/lang/hooks (internal): the end of a started node's run that finished it (sched_node.velt
+// `run`, and sched_node_start.velt after a first run that binds late): its owner or awaiter
+// learns it, and the run's reference goes.
+
+import { inline, noInline } from "velt/lang/intrinsics";
+import * as m from "./sched_mem";
+import * as micro from "./sched_micro";
+import * as nd from "./sched_node";
+import * as aw from "./sched_node_await";
+import * as dn from "./sched_node_done";
+import * as rp from "./sched_node_report";
+import * as tr from "./sched_node_transfer";
+import * as al from "./sched_share_alias";
+import * as ss from "./sched_share_settle";
+import * as t from "./sched_task";
+import * as wk from "./sched_wake";
+
+/**
+ * Started node `n` of task `task` finished in a run of its own (`run`; its first, after a late
+ * bind: sched_node_start.velt), `lent` as for `run`: its owner learns it, and the run's
+ * reference goes.
+ */
+@inline("always")
+export function finishRun(task: usize, n: usize, lent: usize): void {
+  if ((m.load32(n + nd.N_FLAGS) & nd.REJECTING) !== 0) {
+    al.keepWhereThrown(n);
+  }
+  // A handed-over node's transfer runs before FINISHED shows (sched_node_transfer.velt).
+  tr.finished(n, task);
+  // Its owner may drop or await it on another worker meanwhile (sched_node_await.velt): the old
+  // flags say whether the drop came first, and the awaiter word is claimed as `finishAwaiter` says.
+  const prev = m.or32(n + nd.N_FLAGS, nd.FINISHED);
+  m.st(task + t.T_LOCALS, m.ld(task + t.T_LOCALS) - 1);
+  if ((prev & nd.DETACHED) !== 0) {
+    dropDetached(n);
+  } else if (!ss.settled(n, task, prev)) {
+    const w = aw.finishAwaiter(n, task);
+    if (w === 0) {
+      // Its owner holds it without waiting: a rejection is watched (sched_node_report.velt).
+      watchHeld(n, task);
+    } else {
+      if (wk.taskOf(w) === task) {
+        // Its awaiter is the task's root or another promise it drives: its reaction is queued
+        // now, as Node queues a promise's reactions when it settles, and that entry is its step.
+        micro.enqueueReaction(task, w);
+      } else {
+        m.wakeOwned(w);
+      }
+    }
+  }
+  dn.letGo(task, n, 2 + lent);
+  nd.release(n);
+}
+
+// `run`'s rarer steps, out of line: `run` is inlined at every start (each async call kept as a
+// promise), and with these in it a program with many such calls doubled in size, which split it
+// into more codegen units and made it slower.
+
+/** Node `n` finished after its owner dropped it (sched_node_report.velt `dropResult`). */
+@noInline
+function dropDetached(n: usize): void {
+  rp.dropResult(n);
+}
+
+/** Node `n` of task `task` finished, its owner holding it without waiting (`rp.watch`). */
+@noInline
+function watchHeld(n: usize, task: usize): void {
+  rp.watch(n, task);
+}

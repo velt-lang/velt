@@ -1093,6 +1093,11 @@ into a plain array in place. `velt_rt_array_view_remove` takes the view's view o
 header holds `object | 1`. So the view's own box never reaches the runtime, and the backend
 need not assume that a call may change a box of a view type.
 
+Tuple views (velt_vir `lower/tuple_view.rs`, hir_encodings.md "Tuple views") use the same
+table, with the view's box as `view` and the tuple view type's number as `ty`. The box's first
+word is the tagged `TupleView` object (`object | 1`), as an array view's header is, so
+`velt_rt_array_view_remove` tells the entries apart the same way.
+
 A view's header is told apart by bit 0 of its data pointer **and** a length and capacity of 0
 (`len | cap == 0`): an array with elements, or one with a capacity, is never a view, whatever
 its data pointer. So an empty array the runtime hands to generated code never has an odd data
@@ -1199,6 +1204,14 @@ with the runtime's message and exit code (through `flushForExit`, `writeStr` and
 panic a `catchVeltPanic` could catch or that could unwind through a `nounwind` call). Array growth
 calls `velt_rt_realloc` for an empty buffer too (an old size of 0 allocates). The runtime's Rust
 uses mimalloc too (its global allocator), so blocks move both ways.
+
+Every wasm32-wasip1 build, debug or release, calls the same hooks, over wasi-libc's allocator
+instead (std/lang/hooks/heap_wasi.velt, the `wasi` variant of `#heap-c`): `malloc` for an
+alignment of 8 or less, `aligned_alloc` above it, `calloc` for `heapAllocZeroed`, `realloc` for
+growth of a block aligned to 8 or less (a larger alignment allocates, copies and frees), and `free`.
+A size past 2^31 - 1 is refused there and stops the program as above. velt_rt_wasm's Rust
+allocates through the same functions (Rust's global allocator on wasm32-wasip1), so blocks move
+both ways there too. A JS host's module (`wasm32-unknown-unknown`) keeps the runtime's functions.
 
 An allocation of a constant size and a free call the hook itself, inlined. An allocation of a
 run-time size (an array buffer) and growth call a wrapper of the hook instead, `velt.heap.alloc`

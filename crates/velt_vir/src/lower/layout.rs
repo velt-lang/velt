@@ -43,6 +43,11 @@ pub(super) struct Layouts {
     headers: Option<FxHashSet<DefId>>,
     /// The classes some class of the program extends (`Cx::has_subclasses`).
     extended: Option<FxHashSet<DefId>>,
+    /// The classes some subclass of which declares a `toString()`, and a `valueOf()` (hooks.rs,
+    /// built once).
+    pub(super) text_bases: Option<(FxHashSet<DefId>, FxHashSet<DefId>)>,
+    /// The `valueOf()` each class declares (hooks.rs, built once).
+    pub(super) value_of_fns: Option<FxHashMap<DefId, DefId>>,
     /// Class id ranges for `instanceof` (class_test.rs, built once).
     pub(super) class_ids: Option<FxHashMap<DefId, (u64, u64)>>,
     /// Whether the program has interface adapters (adapters.rs, found once).
@@ -218,7 +223,11 @@ impl Cx<'_> {
                 a
             }
             TyKind::Tuple(es) => {
-                let tys = self.stored_tys(es);
+                let mut tys = self.stored_tys(es);
+                // A tuple view type's word before the elements (tuple_view.rs).
+                if self.tuple_view(t) {
+                    tys.insert(0, Ty::Ptr);
+                }
                 self.new_agg("tuple".into(), &tys)
             }
             TyKind::Option(e, _) => {
@@ -245,7 +254,7 @@ impl Cx<'_> {
     /// vtable pointer, skipping `void` fields). Meaningless for a `void` field itself.
     pub(super) fn vir_field(&mut self, t: TyId, i: u32) -> u32 {
         let (tys, base) = match self.kind(t) {
-            TyKind::Tuple(es) => (es, 0),
+            TyKind::Tuple(es) => (es, self.tuple_view_base(t)),
             TyKind::Adt(..) if self.is_class(t) => {
                 let base = self.obj_field_base(t);
                 (self.adt_field_tys(t), base)

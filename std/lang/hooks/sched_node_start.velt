@@ -1,0 +1,155 @@
+// velt/lang/hooks (internal): the start of a fresh promise in the executor in Velt
+// (sched_node.velt `start`, #4535): one that settles in its first run with no waker of it out, as
+// a request handler that never waits does, holds only its result. It never binds to its task: no
+// task reference, no count of the task's promises, no `LOCALS` flag on the task, no atomic
+// instruction. One that waits, or settles with a waker out or with an error, binds after its
+// first run instead of before, and goes on as `start` has it.
+//
+// Until its first poll makes a waker of it (a leaf's clone, a reaction queued for it, its place
+// among the task's woken nodes: each a reference), nothing but its owner, which waits in this
+// call, knows the node, so plain stores do. After the poll, a count of 2 (the owner's and the
+// run's) says no waker was made, or each one made was given back, and with it everything its
+// holder did with the node (sched_node_done.velt `letGo` has the argument for that read).
+//
+// Binding after the run instead of before changes nothing the run sees: its leaves and the
+// promises it awaits find the node's task through `N_TASK`, written before; the task's count of
+// promises (`T_LOCALS`), its `LOCALS` flag and its reference count (`T_REFS`) are read only by
+// the task's own turn and by the lost-task checks, which run once the poll of the task returns,
+// and the executor holds the task while it is polled.
+
+import { inline, noInline, statePoll } from "velt/lang/intrinsics";
+import * as m from "./sched_mem";
+import * as fin from "./sched_node_finish";
+import * as nd from "./sched_node";
+import * as aw from "./sched_node_await";
+import * as nc from "./sched_node_catch";
+import * as loc from "./sched_node_loc";
+import * as lost from "./sched_node_lost";
+import * as sd from "./sched_share_sweep";
+import * as t from "./sched_task";
+
+/**
+ * `start` of node `n` on task `task` (the one being polled), a fresh lazy node: no flags, its
+ * owner's reference only, not catching. Its result is dropped with `rdrop` if nobody claims it.
+ */
+@inline("always")
+export function fresh(task: usize, n: usize, rdrop: usize, rejecting: bool): void {
+  const rj = rejecting ? nd.REJECTING : 0;
+  m.st32(n + nd.N_FLAGS, nd.STARTED | nd.RUNNING | rj);
+  m.st(n + nd.N_RESULT_DROP, rdrop);
+  m.st(n + nd.N_TASK, task);
+  m.st(n + nd.N_CX, task + t.T_WORD);
+  // The owner's reference and the run's.
+  m.st(n + nd.N_REFS, 2);
+  // The task's await word raised while it runs, as `firstRun` has it.
+  m.st32(task + t.T_WORD, m.ld32(task + t.T_WORD) + 1);
+  // SAFETY: the node's state, polled by its task's code with the node's own cx.
+  const r = unsafe { statePoll(m.ld(n + nd.N_POLL), n + nd.N_HEAD + 16, n + nd.N_CX) };
+  m.st32(task + t.T_WORD, m.ld32(task + t.T_WORD) - 1);
+  if (r === 1 && m.load(n + nd.N_REFS) === 2 && (rj === 0 || okTag(n))) {
+    // Settled well with no waker out: the owner's handle is all that knows it.
+    m.st32(n + nd.N_FLAGS, nd.STARTED | nd.FINISHED | rj);
+    m.st(n + nd.N_TASK, 0);
+    m.st(n + nd.N_REFS, 1);
+    return;
+  }
+  bound(task, n, r);
+}
+
+/**
+ * `fresh` for a node that catches panics (`nc.catchesFrom` flagged it, and gave `catchPanic`'s
+ * guard a reference when it took the arming): its first run goes through the catch on this
+ * worker, as `runCaught`'s does. A panic there leaves it panicked, as `runCaught` does, on the
+ * slow path.
+ */
+@inline("always")
+export function freshCaught(task: usize, n: usize, rdrop: usize, rejecting: bool): void {
+  const rj = rejecting ? nd.REJECTING : 0;
+  // The owner's reference, and the guard's if it took one.
+  const refs = m.ld(n + nd.N_REFS);
+  m.st32(n + nd.N_FLAGS, nd.STARTED | nd.RUNNING | nd.CATCHES | rj);
+  m.st(n + nd.N_RESULT_DROP, rdrop);
+  m.st(n + nd.N_TASK, task);
+  m.st(n + nd.N_CX, task + t.T_WORD);
+  m.st(n + nd.N_REFS, refs + 1);
+  m.st32(task + t.T_WORD, m.ld32(task + t.T_WORD) + 1);
+  const e = t.exec();
+  const r = nc.caughtPoll(e, m.ld(n + nd.N_POLL), n + nd.N_HEAD + 16, n + nd.N_CX);
+  m.st32(task + t.T_WORD, m.ld32(task + t.T_WORD) - 1);
+  if (r === 1 && m.load(n + nd.N_REFS) === refs + 1 && (rj === 0 || okTag(n))) {
+    m.st32(n + nd.N_FLAGS, nd.STARTED | nd.FINISHED | nd.CATCHES | rj);
+    m.st(n + nd.N_TASK, 0);
+    m.st(n + nd.N_REFS, refs);
+    return;
+  }
+  if (r === 2) {
+    nc.panickedRun(e, n);
+  }
+  bound(task, n, r === 0 ? 0 : 1);
+}
+
+/**
+ * The flags a settled node may have and still be its owner's alone (`alone`, `claimedAlone`):
+ * started, finished, delivered; it can reject, with where it threw kept or none; it caught
+ * panics (and had none). Any other (a panic, a side block, a conversion, a hand-over, a hub, a
+ * listing among lost nodes, a catch's words lent) takes the paths that know it.
+ */
+const ALONE_OK: u32 =
+  nd.STARTED | nd.FINISHED | nd.DELIVERED | nd.REJECTING | nd.CATCHES | loc.LOC | loc.NOLOC;
+
+/**
+ * Is finished node `n` (flags `fl`, not claimed) its owner's alone: a reference count of 1 (no
+ * waker, no run, no list or holder) and nothing but `ALONE_OK`'s flags? Then nothing else reads
+ * or writes its flags: its owner's claim (sched_node.velt `pollNode`) sets DELIVERED with a plain
+ * store. The count is read sequentially consistent, as `letGo` reads it.
+ */
+@inline("always")
+export function alone(n: usize, fl: u32): bool {
+  return (fl & ~ALONE_OK) === 0 && m.load(n + nd.N_REFS) === 1;
+}
+
+/**
+ * Is node `n` settled, claimed and its owner's alone, with no task to give back (one that settled
+ * in its first run, or let go of its task) and no awaiter's waker? Then its owner's drop
+ * (sched_node.velt `nodeDrop`) only frees it: the slow path would find just that.
+ */
+@inline("always")
+export function claimedAlone(n: usize): bool {
+  const fl = m.load32(n + nd.N_FLAGS);
+  return (
+    (fl & (nd.STARTED | nd.FINISHED | nd.DELIVERED)) ===
+      (nd.STARTED | nd.FINISHED | nd.DELIVERED) &&
+    alone(n, fl) &&
+    m.ld(n + nd.N_TASK) === 0 &&
+    m.ld(n + aw.N_AWAITER) === 0
+  );
+}
+
+/** Did node `n`, which can reject, fulfil (the tag byte of its `Result` is 0)? */
+@inline("always")
+function okTag(n: usize): bool {
+  return (m.ld32(n + nd.N_HEAD + 16) & 0xff) === 0;
+}
+
+/**
+ * Fresh node `n` of task `task` after a first run that returned `r` and could not end at once:
+ * bound to its task now, then as `start` leaves a node after its first run.
+ */
+@noInline
+function bound(task: usize, n: usize, r: u32): void {
+  // A waker made in the run may set flags from another thread from here on.
+  m.and32(n + nd.N_FLAGS, ~nd.RUNNING);
+  // `bind`'s task side (its node side was written before the run).
+  m.inc(task + t.T_REFS);
+  t.bump(task + t.T_LOCALS, 1);
+  t.flags(task, t.LOCALS, 0);
+  if (r === 1) {
+    fin.finishRun(task, n, 0);
+  } else {
+    const now = m.load32(n + nd.N_FLAGS);
+    if ((now & (nd.DETACHED | sd.SWEEP)) !== 0) {
+      sd.ended(task, n, now);
+    }
+  }
+  lost.started(task, n);
+}

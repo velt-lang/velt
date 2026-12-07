@@ -290,6 +290,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
         match self.cx.kind(ty) {
             TyKind::Array(e) => self.transfer_elems(&value, e),
             _ => {
+                // A tuple view goes as a plain tuple of its elements (tuple_view.rs).
+                if self.cx.tuple_view(ty) {
+                    self.tuple_view_materialize(&value, ty);
+                }
                 let tys = self.cx.part_types(ty);
                 for (i, t) in tys.into_iter().enumerate() {
                     if !self.cx.is_unit(t) {
