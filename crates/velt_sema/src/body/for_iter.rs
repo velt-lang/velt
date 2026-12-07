@@ -414,6 +414,7 @@ impl FnCx<'_, '_> {
                 let pt = self.cx.ty.promise(bool_);
                 let close = self.intrinsic_hir(Intrinsic::AsyncGeneratorReturn, vec![g], pt, at);
                 let returned = self.awaiting(close, bool_, at);
+                self.cx.delegate_closes.insert(lp.span, true);
                 self.return_if(returned, at)
             }
             false => {
@@ -446,6 +447,7 @@ impl FnCx<'_, '_> {
         };
         let returned = self.mk(kind, self.cx.ty.bool_, at);
         let fin = self.return_if(returned, at);
+        self.cx.delegate_closes.insert(lp.span, false);
         Self::try_finally(lp, fin, at)
     }
 

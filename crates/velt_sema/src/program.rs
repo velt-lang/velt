@@ -206,6 +206,7 @@ fn build(
     let union_shapes = anon::concrete_unions(&cx);
     let dyn_members = any::dyn_members(&mut cx);
     let (array_methods_open, any_call_names) = body::expr::proxy_method_values::finish(&mut cx);
+    crate::delegate_close::finish(&mut cx, &any_call_names);
     let (upcasts, upcast_impls) = cx.upcast_tables();
     let extension_impls = collect::ext_impls::hir_bounds(&cx);
     let dyn_bounds = collect::ext_impls::dyn_bounds(&mut cx);

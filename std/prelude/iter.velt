@@ -181,6 +181,15 @@ export class Generator<T, E = never, N = never> implements Iterator<T, E>, Itera
     return iteratorDone();
   }
 
+  // `next(value)` through `any` with a value the paused `yield` can't take (the compiler calls
+  // this for it, the value left as it is): JavaScript has no types to check and goes on; Velt's
+  // `yield` has one, so this is a `TypeError` the caller can catch, the generator untouched.
+  private nextRejected(value: any): IteratorResult<T> throws TypeError {
+    throw new TypeError(
+      `next(value) through \`any\`: this generator's \`yield\` can't take a ${typeof value}`,
+    );
+  }
+
   /**
    * Resumes the body with `e` thrown at the paused `yield`: a `try` around it catches it (and
    * the result is the body's next step), else the generator is closed (its `finally` blocks

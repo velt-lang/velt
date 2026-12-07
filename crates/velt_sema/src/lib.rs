@@ -65,6 +65,7 @@ mod decorators;
 mod defined_accessors;
 mod defined_props;
 mod defs;
+mod delegate_close;
 mod discriminants;
 mod dispatch;
 mod display;
