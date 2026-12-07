@@ -2,8 +2,12 @@ name: main-failure
 description: >-
   Open the issue "main fails on <OS>", or comment on it when it is open: the after-merge gate or
   the scheduled run failed or did not finish on that OS (ci.yml's `main (ubuntu-latest)`, and the
-  last job of main-gate.yml). A scheduled run's comment links the commits since the last
-  scheduled run that passed. The job needs `issues: write`.
+  last job of main-gate.yml). The comment names the failing tests (from the logs of this run's
+  failed jobs on that OS) and, for a scheduled run, lists the commits merged since the last
+  scheduled run that passed on that OS: trains check Windows and macOS only for their OS-sensitive
+  tests (crates/xtask/src/os_subset.rs), so a break only they show is found here, and the list
+  is where to bisect. The job needs `issues: write`, and `actions: read` for the logs (without
+  it the comment says less, and is still posted).
 inputs:
   os:
     description: The OS as the issue's title names it (Linux, Windows, macOS).
@@ -34,11 +38,59 @@ runs:
           if (process.env.DETAILS) {
             body += `\n${process.env.DETAILS}`;
           }
+          const runner = { Linux: 'ubuntu', Windows: 'windows', macOS: 'macos' }[os] || os.toLowerCase();
+          const onThisOs = (name) => name.includes(`(${runner}-`);
+          // The failing tests: nextest's FAIL and TIMEOUT lines, and the goldens' failure lines.
+          try {
+            const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, { ...context.repo, run_id: context.runId, per_page: 100 });
+            const failed = jobs.filter(j => onThisOs(j.name) && (j.conclusion === 'failure' || j.conclusion === 'cancelled'));
+            const tests = new Set();
+            for (const job of failed.slice(0, 8)) {
+              let log = '';
+              try {
+                const res = await github.rest.actions.downloadJobLogsForWorkflowRun({ ...context.repo, job_id: job.id });
+                log = String(res.data).replace(/\x1b\[[0-9;]*m/g, '');
+              } catch (e) {
+                tests.add(`(${job.name}: no log: ${e.message})`);
+                continue;
+              }
+              for (const m of log.matchAll(/\b(?:FAIL|TIMEOUT) \[[^\]]*\] (?:\([^)]*\) )?(\S+ \S+)/g)) tests.add(m[1]);
+              for (const m of log.matchAll(/((?:tests[\\/]golden|examples)[\\/]\S+\.velt) \[(?:debug|release|--release)\b/g)) tests.add(m[1].replace(/\\/g, '/'));
+            }
+            if (failed.length) {
+              body += `\nJobs that failed: ${failed.map(j => `[${j.name}](${j.html_url})`).join(', ')}`;
+            }
+            if (tests.size) {
+              const list = [...tests].slice(0, 40);
+              body += `\nFailing tests:\n${list.map(t => `- \`${t}\``).join('\n')}`;
+              if (tests.size > list.length) body += `\n- … and ${tests.size - list.length} more`;
+            }
+          } catch (e) {
+            body += `\n(The failing tests could not be read: ${e.message})`;
+          }
+          // The commits since this OS last passed the scheduled run: where to bisect.
           if (context.eventName === 'schedule') {
-            const passed = await github.rest.actions.listWorkflowRuns({ ...context.repo, workflow_id: 'ci.yml', event: 'schedule', status: 'success', per_page: 1 });
-            const last = passed.data.workflow_runs[0];
-            if (last) {
-              body += `\nCommits since the last scheduled run that passed: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/compare/${last.head_sha}...${context.sha}`;
+            try {
+              const runs = await github.rest.actions.listWorkflowRuns({ ...context.repo, workflow_id: 'ci.yml', event: 'schedule', status: 'completed', per_page: 40 });
+              let last;
+              for (const run of runs.data.workflow_runs) {
+                if (run.id >= context.runId) continue;
+                const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, { ...context.repo, run_id: run.id, per_page: 100 });
+                const gate = jobs.find(j => onThisOs(j.name) && j.name.endsWith('/ gate'));
+                if (gate && gate.conclusion === 'success') { last = run; break; }
+              }
+              if (last) {
+                const base = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}`;
+                body += `\nCommits since the last scheduled run that passed on ${os} (${last.head_sha.slice(0, 7)}, ${base}/actions/runs/${last.id}): ${base}/compare/${last.head_sha}...${context.sha}`;
+                const cmp = await github.rest.repos.compareCommits({ ...context.repo, base: last.head_sha, head: context.sha, per_page: 100 });
+                const lines = cmp.data.commits.map(c => `- ${c.sha.slice(0, 7)} ${c.commit.message.split('\n')[0]}`);
+                body += `\n${lines.reverse().slice(0, 60).join('\n')}`;
+                if (lines.length > 60) body += `\n- … ${lines.length - 60} older`;
+              } else {
+                body += `\nNo scheduled run among the last 30 passed on ${os}.`;
+              }
+            } catch (e) {
+              body += `\n(The commits since the last passing run could not be listed: ${e.message})`;
             }
           }
           const open = await github.rest.issues.listForRepo({ ...context.repo, state: 'open', per_page: 100 });

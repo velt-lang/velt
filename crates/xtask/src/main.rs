@@ -30,6 +30,7 @@ mod junit;
 mod main_plan;
 mod old_extension;
 mod os;
+mod os_subset;
 mod package_users;
 mod plan;
 mod pr_lint;
@@ -292,7 +293,7 @@ fn plan(root: &Path, args: &Args) -> Result<Plan, String> {
 
 fn changes_plan(root: &Path, args: &Args) -> Result<Plan, String> {
     if args.full {
-        let mut plan = Plan::everything("--full");
+        let mut plan = os_subset::full_plan(root, args.base.as_deref())?;
         if std::env::var("VELT_VIR_IDENTITY").as_deref() == Ok("skip") {
             plan.vir_identity = false;
             plan.reasons
@@ -425,7 +426,7 @@ fn github_output_text(plan: &Plan) -> String {
         format!("[{}]", quoted.join(","))
     };
     let (os, other_os) = (json(oses), json(&oses[1..]));
-    let golden_shards = os::golden_shards_json(oses);
+    let golden_shards = os_subset::golden_shards_json(oses, plan.os_layers.is_none());
     let wasm_shards = os::wasm_shards_json(oses);
     let mut text = format!(
         "full={}\nlint={}\ntest={}\ngolden={}\nos={os}\nother_os={other_os}\n\
@@ -456,6 +457,7 @@ fn github_output_text(plan: &Plan) -> String {
     let wasm = if plan.wasm { "" } else { "skip" };
     text.push_str(&format!("vir_identity={}\n", plan.vir_identity_queue()));
     text.push_str(&format!("vir_identity_pr={}\n", plan.vir_identity_pr()));
+    text.push_str(&os_subset::github_lines(plan));
     text.push_str(&format!("wasm_os={}\n", json(&plan.wasm_oses(oses))));
     text.push_str(&format!("wasm_goldens={wasm}\n"));
     text
