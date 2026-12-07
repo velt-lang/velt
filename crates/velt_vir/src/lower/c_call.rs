@@ -357,7 +357,7 @@ impl FnLower<'_, '_> {
     }
 
     /// What C function `symbol` returned (`result`, of its C type `ret`) as Velt's value of it.
-    fn c_result(&mut self, symbol: &str, ret: CTy, result: Operand) -> Operand {
+    pub(super) fn c_result(&mut self, symbol: &str, ret: CTy, result: Operand) -> Operand {
         let wasm = wasm32(&self.cx.target);
         match ret {
             // The pointer word is `Ptr<T>` and `Ptr<T> | null` as they are (#3094).

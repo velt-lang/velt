@@ -1,0 +1,19 @@
+// velt/ffi (internal): `CFunction<F>`, a C function pointer (#2187 step 5,
+// docs/internals/design/c-ffi.md "Function pointers"). The compiler's own type kind: a
+// `hir::TyKind::Ptr` whose pointee is the function type `F`. This declaration gives it its name and
+// documentation (`velt_common` `std_hooks`, `ffi_c_function_type`), never a type of its own.
+
+/**
+ * A pointer to a C function of signature `F`, a function type whose parameters and result cross
+ * as a `declare c` function's do (numbers, `bool`, `Ptr<T>`, `Ptr<T> | null`, other
+ * `CFunction`s, and `void` as the result): `int (*)(const void *, const void *)` is
+ * `CFunction<(a: Ptr<void>, b: Ptr<void>) => i32>`. One machine word, never `NULL`:
+ * `CFunction<F> | null` is the same word with 0 as `null`.
+ *
+ * Where a `CFunction<F>` is expected, a top-level function of exactly that signature, or an arrow
+ * function that captures nothing, converts to one: C then calls it with its calling convention,
+ * on any thread, so it reaches no module state, and an error thrown out of it, or a panic, ends
+ * the process as uncaught instead of unwinding into C. A closure that captures is a
+ * `NativeCallback`'s. Calling a `CFunction` (one C gave Velt) is unsafe: `unsafe { f(a, b) }`.
+ */
+export struct CFunction<F> {}

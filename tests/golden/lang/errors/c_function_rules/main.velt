@@ -1,0 +1,74 @@
+// The rules for C function pointers (`CFunction<F>`, #2187 step 5): what `F` may be, what converts
+// to one, and how one is called.
+import { CFunction, Ptr } from "velt/ffi";
+
+type Cmp = (a: Ptr<void>, b: Ptr<void>) => i32;
+
+declare c("c") function qsort(base: i32[], n: usize, size: usize, cmp: CFunction<Cmp>): void;
+
+type NotAFunction = CFunction<string>;
+type StringParam = CFunction<(s: string) => void>;
+type ArrayResult = CFunction<() => i32[]>;
+type Variadic = CFunction<(...xs: i32[]) => void>;
+
+let calls = 0;
+
+function counting(a: Ptr<void>, b: Ptr<void>): i32 {
+  calls++;
+  return 0;
+}
+
+async function later(a: Ptr<void>, b: Ptr<void>): Promise<i32> {
+  return 0;
+}
+
+function generic<T>(a: Ptr<void>, b: Ptr<void>): i32 {
+  return 0;
+}
+
+function wide(a: Ptr<void>, b: Ptr<void>): i64 {
+  return 0;
+}
+
+function three(a: Ptr<void>, b: Ptr<void>, c: Ptr<void>): i32 {
+  return 0;
+}
+
+function typed(a: Ptr<i32>, b: Ptr<void>): i32 {
+  return 0;
+}
+
+class Sorter {
+  cmp(a: Ptr<void>, b: Ptr<void>): i32 {
+    return 0;
+  }
+}
+
+function main() {
+  const xs: i32[] = [2, 1];
+  const n: i32 = 3;
+  const kept: Cmp = (a, b) => 0;
+  function inner(a: Ptr<void>, b: Ptr<void>): i32 {
+    return 0;
+  }
+  // SAFETY: the errors are reported before anything runs.
+  unsafe {
+    qsort(xs, 2, 4, (a, b) => n);
+    qsort(xs, 2, 4, counting);
+    qsort(xs, 2, 4, later);
+    qsort(xs, 2, 4, generic);
+    qsort(xs, 2, 4, wide);
+    qsort(xs, 2, 4, three);
+    qsort(xs, 2, 4, typed);
+    qsort(xs, 2, 4, new Sorter().cmp);
+    qsort(xs, 2, 4, kept);
+    qsort(xs, 2, 4, inner);
+  }
+  const f: CFunction<() => i32> = () => 1;
+  console.log(f());
+  const g: CFunction<() => i32> | null = null;
+  // SAFETY: as above.
+  console.log(unsafe { g() });
+  // SAFETY: as above.
+  console.log(unsafe { f(1) });
+}

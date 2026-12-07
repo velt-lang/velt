@@ -1,0 +1,34 @@
+main.velt:56:21: error: this arrow function captures `n`, so it can't be a C function pointer
+  = note: a C function pointer is made from a top-level function, or an arrow function that captures nothing; a closure with captured state is a `NativeCallback`'s (velt/ffi)
+main.velt:58:21: error: an async function can't be a C function pointer: C can't await its promise
+  = note: a C function pointer is made from a top-level function, or an arrow function that captures nothing; a closure with captured state is a `NativeCallback`'s (velt/ffi)
+main.velt:59:21: error: a generic function can't be a C function pointer: C calls one function, with one signature
+  = note: a C function pointer is made from a top-level function, or an arrow function that captures nothing; a closure with captured state is a `NativeCallback`'s (velt/ffi)
+main.velt:60:21: error: `(Ptr<void>, Ptr<void>) => i64` is not a C function of type `(Ptr<void>, Ptr<void>) => i32`
+  = note: C expects `i32` back, and the function returns `i64`: the types must be the same
+main.velt:61:21: error: `(Ptr<void>, Ptr<void>, Ptr<void>) => i32` is not a C function of type `(Ptr<void>, Ptr<void>) => i32`
+  = note: C passes 2 argument(s), and the function takes 3
+main.velt:62:21: error: `(Ptr<i32>, Ptr<void>) => i32` is not a C function of type `(Ptr<void>, Ptr<void>) => i32`
+  = note: C passes `Ptr<void>` as argument 1, and the function takes `Ptr<i32>`: the types must be the same
+main.velt:63:21: error: only a function written here converts to a C function pointer
+  = note: a C function pointer is made from a top-level function, or an arrow function that captures nothing; a closure with captured state is a `NativeCallback`'s (velt/ffi)
+main.velt:64:21: error: only a function written here converts to a C function pointer
+  = note: a C function pointer is made from a top-level function, or an arrow function that captures nothing; a closure with captured state is a `NativeCallback`'s (velt/ffi)
+main.velt:65:21: error: only a function written here converts to a C function pointer
+  = note: a C function pointer is made from a top-level function, or an arrow function that captures nothing; a closure with captured state is a `NativeCallback`'s (velt/ffi)
+main.velt:68:15: error: calling a C function pointer needs an `unsafe` block or function
+  = note: wrap the call in `unsafe { … }`, with a `// SAFETY:` comment before it saying why it is sound (the pointer is a live function of this signature)
+main.velt:71:24: error: this C function pointer may be `null` (it has type `CFunction<() => i32> | null`)
+  = note: check it first: `if (f !== null) { … }`
+main.velt:73:24: error: this C function takes 0 argument(s), but 1 were supplied
+main.velt:57:21: error: a function C calls through a pointer may not use module state: it uses `calls`
+  = note: C may call it on a thread Velt didn't start, which can't take the module lock and give it back: module-level `let`s and kept constants can't be used from it
+  = note: pass what it needs through C (a `Ptr` C hands back), or use a `NativeCallback`, whose closure owns its state
+main.velt:9:21: error: `CFunction<string>` is not a C function type
+  = note: `string` is not a function type: a C function pointer is written `CFunction<(a: i32) => i32>`
+main.velt:10:20: error: `CFunction<(string) => void>` is not a C function type
+  = note: parameter 1 is `string`, which can't cross to or from C: numbers, `bool`, `Ptr<T>`, `Ptr<T> | null` and other `CFunction`s cross, and `void` as the result
+main.velt:11:20: error: `CFunction<() => i32[]>` is not a C function type
+  = note: its result is `i32[]`, which can't cross to or from C: numbers, `bool`, `Ptr<T>`, `Ptr<T> | null` and other `CFunction`s cross, and `void` as the result
+main.velt:12:17: error: `CFunction<(...i32[]) => void>` is not a C function type
+  = note: a C function pointer has no rest parameter: C's variadic functions can't be called back

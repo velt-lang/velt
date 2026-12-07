@@ -450,6 +450,11 @@ impl FnCx<'_, '_> {
                 None => self.error_expr(span),
             };
         }
+        // A C function pointer (`CFunction<F>`, #2187 step 5).
+        let f = match self.c_function_call(f, args, span) {
+            Ok(h) => return h,
+            Err(f) => f,
+        };
         let (params, ret, throws, rest) = match self.cx.ty.kind(f.ty).clone() {
             TyKind::FnPtr {
                 params,

@@ -237,6 +237,7 @@ table! {
     /// `velt/ffi`: what crosses to C functions (`declare c`, docs/internals/design/c-ffi.md).
     ffi => "ffi",
     ffi_ptr => "ffi/ptr",
+    ffi_c_function => "ffi/c_function",
     ffi_str_bytes => "ffi/str_bytes",
     ffi_c_string => "ffi/c_string",
     ffi_out => "ffi/out",

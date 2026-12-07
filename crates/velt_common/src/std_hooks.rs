@@ -716,6 +716,9 @@ with_inspect_hooks! {
     ffi_ptr_type => ffi_ptr, "Ptr", type_kind;
     /// A pointer as `console.log` and `inspect` show it, `Ptr(0x…)` (`velt_vir` `glue/format.rs`).
     ffi_ptr_push => ffi_ptr, "ptrPush", sig((&mut string, u64) -> void), lowered;
+    // ffi/c_function.velt: `CFunction<F>`, a C function pointer, is `hir::TyKind::Ptr` of the
+    // function type `F` (#2187 step 5); the declaration gives its name and documentation.
+    ffi_c_function_type => ffi_c_function, "CFunction", type_kind;
     // ffi/str_bytes.velt: the string whose bytes a `StrBytes` argument passes.
     ffi_str_bytes_of => ffi_str_bytes, "strBytesOf", sig((move string) -> string), lowered;
     // ffi/c_string.velt: the bytes a `CString` argument passes.

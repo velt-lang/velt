@@ -25,6 +25,8 @@ pub enum Pointee {
     /// A `declare c type`, by name.
     CType(String),
     Ptr(Box<Pointee>),
+    /// A C function (`CFunction<F>`, #2187 step 5): what `F` takes and returns.
+    Fn(Vec<Shape>, Box<Shape>),
 }
 
 /// What a parameter or result of a `declare c` function passes.
@@ -89,10 +91,15 @@ pub fn describe(shape: &Shape) -> String {
             Pointee::Void => "void".into(),
             Pointee::CType(n) => n.clone(),
             Pointee::Ptr(inner) => format!("Ptr<{}>", pointee(inner)),
+            Pointee::Fn(params, ret) => {
+                let ps: Vec<String> = params.iter().map(describe).collect();
+                format!("({}) => {}", ps.join(", "), describe(ret))
+            }
         }
     }
     match shape {
         Shape::Scalar(s) => scalar(s),
+        Shape::Ptr(p @ Pointee::Fn(..)) => format!("CFunction<{}>", pointee(p)),
         Shape::Ptr(p) => format!("Ptr<{}>", pointee(p)),
         Shape::Null => "null".into(),
         Shape::Text => "StrBytes` or `CString".into(),
@@ -104,6 +111,7 @@ pub fn describe(shape: &Shape) -> String {
             )
         }
         Shape::Out(s) => format!("Out<{}>", scalar(s)),
+        Shape::OutPtr(p @ Pointee::Fn(..)) => format!("Out<CFunction<{}> | null>", pointee(p)),
         Shape::OutPtr(p) => format!("Out<Ptr<{}> | null>", pointee(p)),
         Shape::OutStruct(name) => format!("Out<{name}>"),
         Shape::RefStruct {
@@ -153,15 +161,18 @@ pub fn compare_in(shape: &Shape, c: &CType, h: &Headers) -> Result<(), String> {
             _ => Err(format!("declare {}", velt_for(c))),
         },
         Shape::Null => match c {
-            CType::Pointer { .. } | CType::FunctionPointer => Ok(()),
+            CType::Pointer { .. } | CType::FunctionPointer(_) => Ok(()),
             _ => Err(format!(
                 "`null` passes a NULL pointer; declare {}",
                 velt_for(c)
             )),
         },
-        // Until `CFunction<F>` (#2187 step 5), a function pointer crosses as `void *`, as what
-        // `(sqlite3_destructor_type)-1` is: no call through it is possible.
-        Shape::Ptr(Pointee::Void) if matches!(c, CType::FunctionPointer) => Ok(()),
+        // A function pointer may cross as `void *` (what `(sqlite3_destructor_type)-1` is), which
+        // can't be called.
+        Shape::Ptr(Pointee::Void) if matches!(c, CType::FunctionPointer(_)) => Ok(()),
+        // `CFunction<F>` (#2187 step 5): a function pointer whose signature is `F`'s, compared
+        // part by part.
+        Shape::Ptr(Pointee::Fn(params, ret)) => function(params, ret, c, h),
         Shape::Ptr(p) => match c {
             CType::Pointer {
                 pointee,
@@ -259,11 +270,40 @@ pub fn compare_in(shape: &Shape, c: &CType, h: &Headers) -> Result<(), String> {
                     pointee_names,
                     ..
                 } => self::pointee(p, pointee, pointee_names, h),
+                // `Out<CFunction<F> | null>`: C writes a function pointer (`void (**)(int)`).
+                f @ CType::FunctionPointer(_) => match p {
+                    Pointee::Fn(params, ret) => function(params, ret, f, h),
+                    _ => Err(format!("C writes {} there", velt_for(f))),
+                },
                 other => Err(format!("C writes {} there, not a pointer", velt_for(other))),
             },
             _ => Err(format!("declare {}", velt_for(c))),
         },
     }
+}
+
+/// `CFunction<F>`, `F` taking `params` and returning `ret`, against the C type `c`: a function
+/// pointer of the same arity, not variadic, whose parameters and result match `F`'s as a
+/// `declare c` function's do. One whose signature the check can't read passes.
+fn function(params: &[Shape], ret: &Shape, c: &CType, h: &Headers) -> Result<(), String> {
+    let sig = match c {
+        CType::FunctionPointer(Some(sig)) => sig,
+        CType::FunctionPointer(None) => return Ok(()),
+        _ => return Err(format!("declare {}", velt_for(c))),
+    };
+    if sig.variadic {
+        return Err("C calls it as a variadic function, which a Velt function can't be".into());
+    }
+    if sig.params.len() != params.len() {
+        return Err(format!(
+            "C passes it {} argument(s): declare a `CFunction<F>` of as many parameters",
+            sig.params.len()
+        ));
+    }
+    for (k, (p, cp)) in params.iter().zip(&sig.params).enumerate() {
+        compare_in(p, cp, h).map_err(|e| format!("its parameter {}: {e}", k + 1))?;
+    }
+    compare_in(ret, &sig.ret, h).map_err(|e| format!("its result: {e}"))
 }
 
 fn scalar(s: &Scalar, c: &CType) -> Result<(), String> {
@@ -326,6 +366,7 @@ fn pointee(p: &Pointee, c: &CType, names: &[String], h: &Headers) -> Result<(), 
                 ..
             },
         ) => self::pointee(inner, pointee, pointee_names, h).is_ok(),
+        (Pointee::Fn(params, ret), _) => function(params, ret, c, h).is_ok(),
         _ => false,
     };
     match (ok, c) {
@@ -387,7 +428,7 @@ pub(super) fn velt_for(c: &CType) -> String {
             _ => "a pointer (`Ptr<T>`, an array, `Out<T>`)".into(),
         },
         CType::Named(n) => format!("C struct `{n}` by value (`declare c struct {n} {{ … }}`)"),
-        CType::FunctionPointer => "a `Ptr<void>` (a function pointer, until `CFunction`)".into(),
+        CType::FunctionPointer(_) => "a `CFunction<F>` of its signature".into(),
         CType::Unknown(n) => format!("`{n}`, which can't cross"),
     }
 }
@@ -517,15 +558,43 @@ mod tests {
         assert!(compare(&Shape::Text, &sqlite).is_err());
     }
 
-    /// Until `CFunction`, a function pointer crosses as `Ptr<void>` and nothing else.
+    /// A function pointer crosses as `Ptr<void>` (never called) or as a `CFunction<F>` of its
+    /// signature, compared part by part (#2187 step 5).
     #[test]
-    fn a_function_pointer_is_a_void_pointer() {
-        let f = CType::FunctionPointer;
-        assert!(compare(&Shape::Ptr(Pointee::Void), &f).is_ok());
-        assert!(compare(&Shape::Null, &f).is_ok());
-        let e = compare(&Shape::Ptr(Pointee::CType("thing".into())), &f).unwrap_err();
-        assert!(e.contains("`Ptr<void>`"), "{e}");
-        assert!(compare(&velt_int(64, false), &f).is_err());
+    fn a_function_pointer_is_a_c_function_of_its_signature_or_a_void_pointer() {
+        let void_ptr = ptr(CType::Void, true, &[]);
+        let cmp = CType::FunctionPointer(Some(Box::new(super::super::ctype::CFnSig {
+            ret: int(32, true),
+            params: vec![void_ptr.clone(), void_ptr.clone()],
+            variadic: false,
+        })));
+        assert!(compare(&Shape::Ptr(Pointee::Void), &cmp).is_ok());
+        assert!(compare(&Shape::Null, &cmp).is_ok());
+        let e = compare(&Shape::Ptr(Pointee::CType("thing".into())), &cmp).unwrap_err();
+        assert!(e.contains("`CFunction<F>`"), "{e}");
+        assert!(compare(&velt_int(64, false), &cmp).is_err());
+        let void = || Shape::Ptr(Pointee::Void);
+        let f = |params: Vec<Shape>, ret: Shape| Shape::Ptr(Pointee::Fn(params, Box::new(ret)));
+        assert!(compare(&f(vec![void(), void()], velt_int(32, true)), &cmp).is_ok());
+        let e = compare(&f(vec![void(), void()], velt_int(64, true)), &cmp).unwrap_err();
+        assert!(e.starts_with("its result: "), "{e}");
+        let e = compare(
+            &f(vec![void(), velt_int(32, true)], velt_int(32, true)),
+            &cmp,
+        )
+        .unwrap_err();
+        assert!(e.starts_with("its parameter 2: "), "{e}");
+        let e = compare(&f(vec![void()], velt_int(32, true)), &cmp).unwrap_err();
+        assert!(e.contains("2 argument(s)"), "{e}");
+        // A `void *` is no function pointer, and an unread signature takes any.
+        assert!(compare(&f(vec![], Shape::Void), &void_ptr).is_err());
+        assert!(compare(&f(vec![], Shape::Void), &CType::FunctionPointer(None)).is_ok());
+        let variadic = CType::FunctionPointer(Some(Box::new(super::super::ctype::CFnSig {
+            ret: CType::Void,
+            params: vec![],
+            variadic: true,
+        })));
+        assert!(compare(&f(vec![], Shape::Void), &variadic).is_err());
     }
 
     #[test]

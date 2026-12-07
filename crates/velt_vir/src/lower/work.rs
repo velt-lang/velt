@@ -151,4 +151,7 @@ pub(super) enum Work {
     /// The machine-word form of a std function whose address is taken on wasm32 (`fnAddress`,
     /// address_thunk.rs): `usize`/`isize` parameters and result as 32-bit words.
     AddressThunk(DefId, Vec<TyId>),
+    /// The C function of a function converted to a C function pointer of C function type `.1`
+    /// (`CFunction<F>`, c_thunk.rs): `F`'s C signature, a call of the function.
+    CThunk(DefId, TyId),
 }

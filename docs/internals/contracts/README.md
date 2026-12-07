@@ -238,6 +238,13 @@ the crate. The same inputs give the same modules, diagnostics and order for ever
   borrowed for the call, `NULL` for `null` when `nullable`; a plain `Ptr` in VIR.
   `hir::CTy::Buf` takes an array of C structs too (#2187): `readonly S[]` / `S[]`, the first
   element's address, as for an array of numbers.
+  C function pointers (#2187 step 5, c-ffi.md "Function pointers"): `TyKind::Ptr(F)` with `F` a
+  `TyKind::FnPtr` is velt/ffi's `CFunction<F>` (`std_hooks` `ffi_c_function_type`, std module
+  `ffi_c_function`, additive), a C pointer like any other (`CTy::Ptr`, `Ty::Ptr`).
+  `Intrinsic::CFunctionOf` (additive; one argument, the `FnRef` or capture-less `Closure` it
+  converts, not evaluated) is the address of the C function lowering builds for it
+  (`Work::CThunk`); `Intrinsic::CFunctionCall` (additive; the pointer, then `F`'s arguments) is a
+  call through one (`vir::Callee::Ptr`). No VIR type changes.
 - C structs by value (#2187 layer 3, docs/internals/design/c-ffi.md "C structs"): `hir::CTy::Struct`
   (additive) is a `declare c struct` parameter or result, the declaration's type naming which.
   `vir::ExternFn::c_abi` (additive, `None` for every other extern) is the target's C calling

@@ -445,6 +445,10 @@ pub enum Intrinsic {
     /// an `@export` function (`Program::c_exports`): the argument is a `Lit::Int`, the index of its
     /// `CExport` there. For a C API taking a function pointer (`pthread_create`). Additive.
     ExportedAddress,
+    /// `CFunction<F>` (#2187 step 5): `CFunctionOf(f)`, the address of the C function built for `f`
+    /// (its `FnRef` or capture-less `Closure`, not evaluated); `CFunctionCall(p, args…)` a call.
+    CFunctionOf,
+    CFunctionCall,
     /// std only: `catchUnwind(f: () => void) -> usize` (docs/internals/design/unwinding.md): calls
     /// `f` (borrowed): 0 when it returns, or the address of the exception object of a Velt panic
     /// unwinding out of it. Lowered to the backend's `velt_eh_try` (`velt_vir::eh`). Additive.
@@ -545,7 +549,6 @@ pub enum Intrinsic {
     /// `attempt(f)`: call `f: () => T throws E` (borrowed) and return its result or error as a
     /// value, of type `T | E` (or `E | null` when `T` is `void`); hir_encodings.md "Errors".
     Attempt,
-
     // Generators (hir_encodings.md "Generators")
     /// Compiler-internal: `yield v` in a generator body (`v: T` owned, the generator's yield type)
     /// → unit. Suspends the generator with `v` in its value slot. In a `Generator<T, E, N>` the
@@ -582,7 +585,6 @@ pub enum Intrinsic {
     /// of a `for...of` over a direct generator call (`for (x of gen(a))`): lowering keeps the
     /// generator's state inline in that local instead of a heap object.
     GeneratorEmbed,
-
     // Async generators (hir_encodings.md "Async generators")
     /// std only: `asyncGeneratorResume<T, E>(g: AsyncGenerator<T, E> (modified)): Promise<bool,
     /// E>`, only `await`ed: run it to its next `yield` (true) or its end (false; also every later
@@ -600,7 +602,6 @@ pub enum Intrinsic {
     /// without awaiting (its drop): as `AsyncGeneratorReturn`, except a body whose cleanup at that
     /// `yield` would `await` is cancelled (drops only, like a cancelled async function).
     AsyncGeneratorDispose,
-
     // Weak references (std/prelude/weak.velt; rt_abi.md "Weak references")
     /// std only: `weakMapSet<K, V>(m: u32, key: borrow K, value: owned V): u32` — store `value`
     /// for the object `key` in weak map `m`, creating the map first when `m` is 0 (with `K`'s and
@@ -626,7 +627,6 @@ pub enum Intrinsic {
     WeakMapDrop,
     /// std only: `weakRefDrop(r: u32)` — a `WeakRef` slot's drop.
     WeakRefDrop,
-
     // Record views (#379; std/prelude/record.velt, lower/record_view.rs): a record converted from
     // an `any` with `any` values views its object; no code where no conversion makes a view.
     /// std only: `recordViewSync<K, V>(r: borrow Record<K, V>)` — a view's mirror rebuilt from

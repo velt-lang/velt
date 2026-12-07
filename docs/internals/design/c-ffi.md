@@ -149,6 +149,7 @@ unsafe function sum(p: Ptr<f32>, n: usize): f32 { … }
 | `CString` | `const char *` | an owned NUL-terminated copy (`new CString(s)`, refusing a NUL inside) |
 | `Out<T>` | `T *` | the `value` C writes through the pointer: a number, `bool`, `Ptr<U> \| null` for a `U **`, or a C struct |
 | `Ref<S>` | `const S *` | a C struct C reads: the call passes the struct, and C gets the address of a copy, borrowed for the call; `Ref<S> \| null` passes `NULL` for `null` |
+| `CFunction<F>`, `CFunction<F> \| null` | a function pointer | `F`'s signature; a top-level function or an arrow that captures nothing converts to one ("Function pointers") |
 | a `declare c struct` | the struct by value | x86-64 Linux, macOS (System V) and Windows (Win64), arm64 Linux and macOS (AAPCS64); other targets refuse it until their convention comes |
 | `void` | `void` | as a result |
 
@@ -433,10 +434,66 @@ integer, `f32`, `f64`, `bool`, `Ptr<U>` or `Ptr<U> | null`.
 - For integers the value decides: any integer type that holds it fits (a flag `#define`d as
   `int` can be a `u32`). A float type takes its C type's, `bool` `_Bool`, a `Ptr` a pointer
   (NULL only if `| null`).
-- A function pointer constant is declared `Ptr<void>` (`SQLITE_TRANSIENT`), and a function
-  pointer parameter likewise.
+- A function pointer constant is declared `Ptr<void>` (`SQLITE_TRANSIENT`) or `CFunction<F>`.
 - Reading one needs no `unsafe`: the value is what the headers say. On a target without C
   headers (WebAssembly) a reachable read is an error.
+
+### Function pointers: `CFunction<F>`
+
+A C function pointer of signature `F` (#2187 step 5), a function type whose parameters and
+result cross by value (numbers, `bool`, `Ptr<T>`, `Ptr<T> | null`, other `CFunction`s, `void` as
+the result):
+
+```ts
+type Compare = (a: Ptr<void>, b: Ptr<void>) => i32;
+declare c("c") function qsort(base: Ptr<void>, n: usize, size: usize, cmp: CFunction<Compare>): void;
+
+function byValue(a: Ptr<void>, b: Ptr<void>): i32 { … }
+
+unsafe { qsort(p, n, 4, byValue); }                   // a top-level function
+unsafe { qsort(p, n, 4, (a, b) => byValue(b, a)); }   // an arrow that captures nothing
+```
+
+- **The type** is `hir::TyKind::Ptr` of the function type `F` (`std/ffi/c_function.velt` gives
+  the name through its hook, `ffi_c_function_type`, as `Ptr`'s does): one word, `CFunction<F> |
+  null` the same word with 0 as `null`, Copy, compared by address, printed as a pointer. Every
+  rule keyed on "a C pointer" holds for it: a C struct's field, `Out<CFunction<F> | null>` (`T
+  (**)(…)`), a `declare c` parameter or result, a `declare c const`. `F` with a rest parameter,
+  or a part that can't cross, is an error where it is written; what `F` says it throws is
+  ignored (a C call throws nothing).
+- **Making one**: a top-level function, or an arrow function that captures nothing, where a
+  `CFunction<F>` is expected (an argument, a typed `const`, a struct field, a return), as Swift
+  converts a function or closure without captures to `@convention(c)`. Its parameters are `F`'s
+  (an arrow may leave out trailing ones, as in TypeScript: C passes them, the C function ignores
+  them), of the same types, and its result is `F`'s. A closure that captures, a method, a
+  generic, async or nested function, a generator and a function value held in a variable are
+  errors naming why (sema `body/expr/c_function.rs`, `Intrinsic::CFunctionOf`). Making one is
+  safe: it costs nothing and runs nothing.
+- **What C calls** is a C function the compiler builds for each function and `F`
+  (`velt_vir/src/lower/c_thunk.rs`, `Work::CThunk`): internal linkage, `F`'s C signature, the
+  checks of an `@export`'s C function (a `Ptr<T>` parameter C passes NULL for stops the program,
+  naming the function; `usize`/`isize` are 32-bit words on wasm32), and the executor's hold
+  around the call (`schedExportEnter`/`Exit`). C may call it on any thread, so module state is
+  not reachable from the function, by the walk that refuses it in an export
+  (`module_state_reach.rs`).
+- **Errors and panics never unwind through C.** An error thrown out of the function is reported
+  as uncaught (the text, location and exit code 1 of a top-level `throw`) and the process ends:
+  C has no exceptions, and a made-up result would let C carry on wrongly. A panic ends the process
+  at the C function, which is `Function::stops_unwind`, as an export is (below).
+- **Calling one** (one C gave Velt: a result, a struct field read with `Ptr.read`, an `Out`) is
+  unsafe: `unsafe { f(a, b) }` is a call through the pointer with `F`'s C signature
+  (`Intrinsic::CFunctionCall`, `vir::Callee::Ptr`), its result as a `declare c` call's (a NULL
+  `Ptr<T>` stops the program). One that may be `null` is narrowed first. A field holding one is
+  called as a method is written (`ops.add(x, y)`).
+- **The header check** compares it with the C function pointer type, through typedefs
+  (`__compar_fn_t`), parameter by parameter and the result, by the table below; a variadic one
+  is refused. A signature the check can't read (a block, a function returning a function
+  pointer) passes. A function pointer may still be declared `Ptr<void>` where Velt never calls
+  it (`SQLITE_TRANSIENT`).
+- **WebAssembly**: a function pointer is a table index, and a call through one checks the
+  signature (`call_indirect` traps on a mismatch). Only std calls C there (wasi-libc), so
+  packages can't hand one over yet.
+- It is raw native API, as `Ptr` is: only std and allowed native packages may import it.
 
 ### Exported functions: `@export("c_name")`
 
@@ -541,6 +598,7 @@ native: {
   | written arrays, `Out<T>` | non-const `T *` only |
   | `Ref<S>` | `const S *` only, `S` by the definition it names (a non-const one C may write through is `Out<S>` or `Ptr<S>`; stricter than read-only arrays, which accept a non-const `T *` because many APIs omit `const` on buffers: a struct pointer without `const` usually means C writes it, and `Ptr<S>` stays for the APIs that only forgot it) |
   | `Ptr<void>`, `null` | `void *` or a function pointer (`null`: any pointer) |
+  | `CFunction<F>` | a function pointer whose parameters and result match `F`'s by this table, not variadic (`Out<CFunction<F> \| null>`: `R (**)(…)`) |
 
   A function whose type has a calling convention other than the target's C one (`vectorcall`,
   `preserve_most`, `ms_abi` off Windows) is refused. An enum whose width clang's dump does not
@@ -550,7 +608,7 @@ native: {
   reached struct's field) is checked with that library. The headers' struct of that name is
   found by its tag (`struct point`) or a typedef, a definition winning over a declaration, and
   its fields must be the same, in order, by C name and by type through the table above (a nested
-  struct by name, a function pointer as `Ptr<void>`). Unions, structs only declared, `packed`,
+  struct by name, a function pointer as `Ptr<void>` or `CFunction<F>`). Unions, structs only declared, `packed`,
   bit-fields, C arrays and flexible array members are refused with the header line. The layout
   is clang's own: a second clang run reads `sizeof`, `_Alignof` and `__builtin_offsetof` of each
   struct as enumerators, compared with Velt's layout, so `#pragma pack` and `aligned(…)` are
@@ -764,7 +822,9 @@ must not depend on code elsewhere.
   field, which C could write as no Velt value; `readonly S[]` can, against a `const` pointer.
   An array of structs crosses from its first element only: `S[]` has no `subarray`, and a
   `slice` is a copy, so what C writes into it is not seen in the original.
-- Function pointers cross only as `Ptr<void>`; C cannot call a Velt closure.
+- C calls a Velt function through a pointer only when it captures nothing (`CFunction<F>`); a
+  closure with state waits for `NativeCallback<F>`. A callback's signature takes no C struct by
+  value, and C's variadic functions can't be called back.
 - `declare c const` cannot be a string; a macro of a string literal is an error.
 - `va_list` parameters (`vprintf`) cannot be declared.
 - `sources` are C only. Frameworks cannot be built from `sources`, and header lists are not
@@ -787,12 +847,12 @@ must not depend on code elsewhere.
   which runs exactly once. It counts calls in flight: passing it for a `Ptr<T>` parameter takes
   a reference for the call, `dispose()` marks it closed, the release runs when the last call
   ends, and using a closed handle throws `HandleClosed`, never a use-after-free.
-- **`NativeCallback<F>` and `CFunction<F>`**: a Velt closure handed to C as a trampoline and a
-  `CallbackContext`. Captures follow `spawn`'s transfer rules. A callback runs at once when its
-  owning task is inside a C call on that thread (`qsort`, `sqlite3_exec`) and is queued into a
-  fixed, lock-free ring otherwise (C's own threads), run when the owner is next polled; only
-  `void` callbacks may be queued. `CFunction<F>` replaces `Ptr<void>` for function pointers and
-  is compared with headers recursively. Errors never unwind into C.
+- **`NativeCallback<F>`**: a Velt closure handed to C as a trampoline and a `CallbackContext`
+  (#2187 step 5, the design comment of 2026-12-07): the closure owns its captures (`spawn`'s
+  transfer rules) and runs at once on an executor thread inside a C call, serialised per
+  callback; from C's own threads it is queued into a fixed, lock-free ring (only `void`
+  callbacks), or runs on C's thread under `@export`'s rules when it asks to. Errors never unwind
+  into C.
 - **`PinnedBuffer<T>` and leases**: memory outside the counted heap that never moves, lent to
   native code past one call. A lease for a synchronous call is a borrow the ownership checker
   sees; one moved into an async call keeps the memory until C is done, whatever happens to the
