@@ -367,7 +367,7 @@ impl Rw {
         let mut recursive: Vec<Vec<usize>> = vec![];
         for g in sccs(&idx, &edges) {
             let cyclic = g.len() > 1 || edges[&g[0]].contains(&g[0]);
-            if !cyclic {
+            if !cyclic || held::self_held(stmts, &cands, &g) {
                 continue;
             }
             if let Some(why) = g.iter().find_map(|&a| group_misfit(stmts, &cands[a])) {
