@@ -11,6 +11,7 @@
 // (sched_order.velt `turnPoll`), for no longer than the wake waited before.
 
 import { inline, noInline, noteStdUse, stateDrop, stdUsed } from "velt/lang/intrinsics";
+import * as lk from "./sched_lock";
 import * as l from "./sched_order_list";
 import * as m from "./sched_mem";
 import * as tf from "./sched_turn_fresh";
@@ -69,6 +70,28 @@ function deliver(b: usize): void {
   const w = m.swap(b + l.O_DELIVER, 0);
   if (w !== 0) {
     wakeGranted(w);
+  }
+}
+
+/**
+ * A look at the end of a round of yields (sched_park.velt `timersTick`): waits while another
+ * thread holds the order's lock, giving its core away after a while, rather than leave the move
+ * to the holder as other looks do (`tryLock`). A holder the OS took off its core in the middle of
+ * a grant would keep the turn from this look until it ran again, and the worker's next round of
+ * yields would run before the timer's callback (#4582). Once the lock is free the look goes on:
+ * a turn the holder granted and hasn't woken is out for delivery, and the look wakes it (`look`).
+ */
+export function waitUnlocked(): void {
+  const b = l.order();
+  if (b === 0 || (lk.mode() & lk.LK_ON) === 0) {
+    return;
+  }
+  let spins: u32 = 0;
+  while (m.load32(b + l.O_LOCK) !== 0) {
+    spins++;
+    if (spins > 64) {
+      m.yieldCore();
+    }
   }
 }
 
