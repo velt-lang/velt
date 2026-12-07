@@ -112,6 +112,7 @@ mod deferred_versions;
 mod dispatch;
 mod drops;
 mod entry;
+mod entry_foreign;
 mod epoch_sections;
 mod error_message;
 mod errors;

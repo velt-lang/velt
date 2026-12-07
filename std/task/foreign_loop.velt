@@ -37,10 +37,14 @@ export class ForeignLoop {
         const left = done.give(loop());
       });
     }
-    const asked =
-      os.SUPPORTED &&
-      fl.onFirst() &&
-      os.prepare(fl.reactorBlock(), wake.kind !== fl.WAKE_NONE) &&
+    let refused = "";
+    if (!os.SUPPORTED) {
+      refused = "this OS has no foreign loops yet";
+    } else if (!fl.onFirst()) {
+      refused = "not on the first thread: call it from a task spawned `{ on: firstThread }`";
+    } else if (!os.prepare(fl.reactorBlock(), wake.kind !== fl.WAKE_NONE)) {
+      refused = "the OS refused the descriptor or the thread that watches the executor";
+    } else {
       fl.request(
         wake.kind,
         wake.a,
@@ -50,14 +54,15 @@ export class ForeignLoop {
         fnAddress(os.arm),
         fnAddress(os.disarm),
       );
-    if (!asked) {
+    }
+    if (refused !== "") {
       // SAFETY: put above, and nothing else can take it.
       const job = unsafe { slotTake<() => void>(at) };
       // SAFETY: from `rawAlloc` of this size, freed once.
       unsafe {
         rawFree(at, slotSize<() => void>());
       }
-      panic("ForeignLoop.run: not on the first thread, or this OS has no foreign loops yet");
+      panic(`ForeignLoop.run: ${refused}`);
     }
     const r = await done.wait();
     if (r === null) {
@@ -71,12 +76,20 @@ export class ForeignLoop {
    * wakes (its wake, a readable `ForeignLoop.fd()`, its timer). Returns the ms until the
    * executor next needs to run (-1: not until something wakes it), for a loop that arms its own
    * timer. Outside a run, or while a task's code is on the stack (a loop a task entered by
-   * itself, not through `run`), it runs nothing and returns -1.
+   * itself, not through `run`), it stops the program with a message saying which.
    */
   static runReady(): i64 {
     const ms = rr.runReady();
     if (ms === rr.OFF_FIRST) {
       panic("ForeignLoop.runReady: not on the first thread");
+    }
+    if (ms === rr.NO_RUN) {
+      panic("ForeignLoop.runReady: no ForeignLoop.run is running its loop");
+    }
+    if (ms === rr.UNDER_A_TASK) {
+      panic(
+        "ForeignLoop.runReady: a task's code entered this loop itself: enter it with ForeignLoop.run",
+      );
     }
     return ms;
   }

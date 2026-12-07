@@ -23,14 +23,18 @@
 //   velt/task's `ForeignLoop` imports the relay's module, so a program without it has none of it.
 //
 // Runs nest: a step inside one may find another asked for (a modal loop), which its park enters
-// in turn; the innermost run's wake is the one called. Only worker 0 reads or writes this
+// in turn; the innermost run's wake is the one called. Runs asked for before any is entered are
+// entered in the order they were asked for, each inside the one before. Only worker 0 reads or writes this
 // module's thread-local state; the relay reads `WAKE` and the request a wake names, counted in
 // `CALLS`, so that a run's end frees its request only after them.
 
 import { addressCall, addressCallWord, atomicSpinHint } from "velt/lang/intrinsics";
 import * as end from "./sched_end";
 import * as m from "./sched_mem";
+import * as q from "./sched_queue";
+import * as rt from "./sched_root";
 import * as t from "./sched_task";
+import * as wk from "./sched_wake";
 
 /** Wakes: none (the loop watches `ForeignLoop.fd()`), a C callback, a descriptor. */
 export const WAKE_NONE: u32 = 0;
@@ -52,8 +56,9 @@ const Q_SIZE: usize = 48;
 const DEPTH = new ThreadLocal<u64>(0);
 /** `DEPTH`, for other threads (whether worker 0 is lent). */
 const ACTIVE = new Atomic<u64>(0);
-/** The requests not entered yet, last asked first. */
+/** The requests not entered yet, first asked first, and the last of them. */
 const PENDING = new ThreadLocal<u64>(0);
+const PENDING_LAST = new ThreadLocal<u64>(0);
 /** The innermost run's request: its wake is the one called. */
 const WAKE = new Atomic<u64>(0);
 /** Wakes in flight that read `WAKE` (`wakeBegin`, `wakeEnd`). */
@@ -64,6 +69,13 @@ const BACK = new ThreadLocal<bool>(false);
 const TIMEOUT = new ThreadLocal<i64>(-1);
 /** The run depth whose `runReady()` runs now (0: none). */
 const TURN_AT = new ThreadLocal<u64>(0);
+/**
+ * The root of `main`'s compiled `MainFailed` and `MainFinish` and its state (`schedForeignRoot`;
+ * 0: not handed, or the root's outcome looked at already).
+ */
+const ROOT_FAILED = new ThreadLocal<u64>(0);
+const ROOT_FINISH = new ThreadLocal<u64>(0);
+const ROOT_STATE = new ThreadLocal<u64>(0);
 /** The relay's `arm(ms)` and `disarm()` (C functions' addresses, `request`'s). */
 const ARM = new ThreadLocal<u64>(0);
 const DISARM = new ThreadLocal<u64>(0);
@@ -115,8 +127,13 @@ export function request(
   m.st(q + Q_B, b as usize);
   m.st(q + Q_JOB, job);
   m.st(q + Q_JOB_ARG, jobArg);
-  m.st(q + Q_NEXT, PENDING.get() as usize);
-  PENDING.set(q as u64);
+  const last = PENDING_LAST.get() as usize;
+  if (last === 0) {
+    PENDING.set(q as u64);
+  } else {
+    m.st(last + Q_NEXT, q);
+  }
+  PENDING_LAST.set(q as u64);
   // The program waits for the run as for a pending timer.
   end.keepAcquire(g);
   return true;
@@ -151,13 +168,17 @@ export function pending(): bool {
 }
 
 /**
- * Worker 0's park enters the run asked for last, its park word up and its next timer due in `ms`
+ * Worker 0's park enters the run asked for first, its park word up and its next timer due in `ms`
  * (-1: none): the job runs `loop`, which waits for worker 0 until its first `runReady()`, then the
  * run ends. Returns once the job returned.
  */
 export function enter(ms: i64): void {
   const q = PENDING.get() as usize;
-  PENDING.set(m.ld(q + Q_NEXT) as u64);
+  const next = m.ld(q + Q_NEXT);
+  PENDING.set(next as u64);
+  if (next === 0) {
+    PENDING_LAST.set(0);
+  }
   m.st(q + Q_NEXT, WAKE.load("relaxed") as usize);
   WAKE.store(q as u64, "seqcst");
   const depth = DEPTH.get() + 1;
@@ -262,4 +283,61 @@ export function wakeB(q: usize): usize {
 /** The relay is done with the request `wakeBegin` gave. */
 export function wakeEnd(): void {
   CALLS.sub(1, "release");
+}
+
+/**
+ * Lowering's hook before `schedBlockOn` runs the root of `main`, in a program that may lend
+ * worker 0 to a foreign loop (velt_vir entry_foreign.rs): its `MainFailed` (`(state) -> u32`,
+ * whether it failed, with no effect) and `MainFinish` (`(state) -> i32`, the uncaught error and
+ * the exit code), and its state.
+ */
+export function schedForeignRoot(failed: usize, finish: usize, state: usize): void {
+  ROOT_FAILED.set(failed as u64);
+  ROOT_FINISH.set(finish as u64);
+  ROOT_STATE.set(state as u64);
+}
+
+/**
+ * The root of `main` left while worker 0 is lent to a foreign loop (sched_park.velt `parkable`),
+ * which `schedBlockOn`, under it on the stack, waits for: a root that failed (threw, or returned
+ * an exit code other than 0) ends the program now, with the code after it (the uncaught error),
+ * as Node ends one with work pending; one that returned 0 lets the program go on. Looked at once.
+ */
+export function rootLeft(): void {
+  const failed = ROOT_FAILED.get() as usize;
+  if (failed === 0) {
+    return;
+  }
+  ROOT_FAILED.set(0);
+  const state = ROOT_STATE.get() as usize;
+  // SAFETY: lowering's `MainFailed`, a C function taking the root's state and returning a `u32`
+  // (its low 32 bits), which writes nothing.
+  if (((unsafe { addressCall(failed, state) }) & 0xffffffff) === 0) {
+    return;
+  }
+  // SAFETY: lowering's `MainFinish`, a C function taking the root's state and returning an `i32`
+  // (its low 32 bits), run once: the program ends after it.
+  const code = (unsafe { addressCall(ROOT_FINISH.get() as usize, state) } as u32) as i32;
+  rt.finishFailed();
+  process.exit(code);
+}
+
+/**
+ * An exported function returns to C (lowering's hook after its call): called by the foreign loop
+ * on worker 0 between `runReady()`s (a toolkit's event handler), what it made ready there (a
+ * spawn, a wake, output) wakes the loop, as another thread's wake would: its output is handed
+ * off, and a task it queued takes worker 0's park word down (`unpark`, whose eventfd write the
+ * relay or a loop watching `ForeignLoop.fd()` sees). Nothing elsewhere: on another thread the
+ * tasks go to worker 0's inbox, which wakes it, and inside a `runReady()` they run in its steps.
+ */
+export function calledBack(): void {
+  const depth = DEPTH.get();
+  if (depth === 0 || TURN_AT.get() === depth || !onFirst()) {
+    return;
+  }
+  const g = t.main();
+  wk.handOffOutput();
+  if (m.load(g + t.E_INBOX) !== 0 || q.any(g)) {
+    wk.unpark(g);
+  }
 }

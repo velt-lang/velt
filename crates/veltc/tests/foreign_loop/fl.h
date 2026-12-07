@@ -9,5 +9,6 @@ void fl_quit_modal(void);
 int64_t fl_run_ready_now(void);
 int32_t fl_post_from_thread(int32_t n);
 int32_t fl_call_from_thread(int32_t n);
+int32_t fl_run_ready_from_thread(void);
 void *fl_wake_fn(void);
 void *fl_wake_context(void);

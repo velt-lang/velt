@@ -155,6 +155,7 @@ table! {
     lang_hooks_sched_all => "lang/hooks/sched_all",
     lang_hooks_sched_blocking => "lang/hooks/sched_blocking",
     lang_hooks_sched_cells => "lang/hooks/sched_cells",
+    lang_hooks_sched_foreign_loop => "lang/hooks/sched_foreign_loop",
     lang_hooks_sched_host => "lang/hooks/sched_host",
     lang_hooks_sched_io => "lang/hooks/sched_io",
     lang_hooks_sched_node_report => "lang/hooks/sched_node_report",

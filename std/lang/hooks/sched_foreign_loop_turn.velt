@@ -12,22 +12,27 @@ import * as m from "./sched_mem";
 import * as pk from "./sched_park";
 import * as t from "./sched_task";
 
-/** `runReady()`'s outcome when it can't run here: not on the first thread. */
+/** `runReady()`'s outcomes when it can't run: off the first thread, outside a run, inside one. */
 export const OFF_FIRST: i64 = -2;
+export const NO_RUN: i64 = -3;
+export const UNDER_A_TASK: i64 = -4;
 
 /**
  * What is ready on worker 0 runs, until it would wait: the ms until its next timer (-1: none).
- * Outside a run, -1 at once; inside a `runReady()` of the same run (a loop entered by a task's
- * own call, under its poll), -1 too, with nothing run: the foreign loop is woken again once
- * worker 0 goes back to it. Off the first thread, `OFF_FIRST`.
+ * Nothing runs, and a negative outcome says why, off the first thread (`OFF_FIRST`), outside a
+ * run (`NO_RUN`), or inside a `runReady()` of the same run (`UNDER_A_TASK`: a loop entered by a
+ * task's own call, under its poll).
  */
 export function runReady(): i64 {
   const may = fl.mayTurn();
   if (may === 3) {
     return OFF_FIRST;
   }
+  if (may === 0) {
+    return NO_RUN;
+  }
   if (may !== 1) {
-    return -1;
+    return UNDER_A_TASK;
   }
   const e = t.main();
   fl.turnBegin();

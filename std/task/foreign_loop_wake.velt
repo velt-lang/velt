@@ -24,7 +24,8 @@ export class ForeignLoopWake {
    * The C function `fn` called with `context` (`void fn(void *context)`), from a thread of this
    * std's: it must be safe to call from any thread, and post something to the loop that makes it
    * call `ForeignLoop.runReady()` (`CFRunLoopSourceSignal` and `CFRunLoopWakeUp`, `PostMessageW`,
-   * `glfwPostEmptyEvent`, a write to a pipe). Calls are coalesced: one per wait of the loop.
+   * `glfwPostEmptyEvent`, a write to a pipe). Calls are coalesced: one per wait of the loop. It
+   * must not wait for anything the first thread holds: a run's end waits for the calls in flight.
    */
   static callback(fn: Ptr<void>, context: Ptr<void> | null): ForeignLoopWake {
     const c = context === null ? 0 : Ptr.addressOf(context);

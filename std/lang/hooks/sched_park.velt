@@ -56,7 +56,9 @@ function parkable(e: usize): bool {
     if (root !== 0 && t.rootLeft(root, true)) {
       if (stdUsed("foreignLoop")) {
         if (fl.hosting(e)) {
-          // `main` is done while a foreign loop runs: the end waits until that loop returns.
+          // `main` is done while a foreign loop runs: a failed one ends the program now, else
+          // the end waits until that loop returns.
+          fl.rootLeft();
           return end.mayPark(e);
         }
       }

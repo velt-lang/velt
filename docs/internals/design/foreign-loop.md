@@ -89,25 +89,34 @@ export async function run(): Promise<i32> {
 Rules:
 
 - **`runReady()` runs only at the foreign loop's level.** Called while a `runReady()` of the same
-  run is on the stack (a task's code called into the loop directly), it runs nothing and returns
-  -1; the loop is woken again once the first thread goes back to it. A modal loop entered from a
-  task goes through `ForeignLoop.run` too.
+  run is on the stack (a task's code called into the loop directly), outside any run, or off the
+  first thread, it stops the program with a message saying which: each is a binding's mistake
+  that would otherwise leave the loop asleep. A modal loop entered from a task goes through
+  `ForeignLoop.run` too.
 - **Runs nest.** A run asked for from inside `runReady()` (a dialog's modal loop) is entered when
   the first thread next has nothing to run, inside the outer loop's step; its wake is the one used
-  until it returns, and the outer loop's step goes on then.
+  until it returns, and the outer loop's step goes on then. Runs asked for before any is entered
+  are entered in the order they were asked for, each inside the one before.
 - **The program waits for a run** as for a pending timer: `main` may return while a foreign loop
-  runs, and the program ends once the loop returned and nothing else is left.
+  runs, and the program ends once the loop returned and nothing else is left. A `main` that throws
+  or returns an exit code other than 0 meanwhile ends the program at once, with its uncaught
+  error, as Node ends one with work pending.
 - **`process.exit`** while a foreign loop runs ends the process from the next `runReady()` (or at
   once from a task on the first thread).
 - **Callbacks** from the toolkit on the first thread arrive inside the C call `loop` made, with no
   task's poll on the stack between `runReady()`s; they run at once, as for any C call made on an
-  executor thread, so a callback can return a result to C.
+  executor thread, so a callback can return a result to C. What one makes ready on the first
+  thread (a task it spawns or wakes, its output) wakes the loop as it returns to C, so the loop
+  calls `runReady()` only when woken, as toolkits do.
+- **The callback wake** runs on a thread of std's while the first thread may wait for it (a run's
+  end waits for wakes in flight before it frees the run): it must not wait for anything the first
+  thread holds.
 
 ## Compilation
 
-- **Sema** (crates/velt_sema/src/body/expr/tasks.rs `spawn_worker`): `on` must have the type
-  velt/task's `FirstThread`; it lowers to the worker index 0 that `{ worker }` passes to
-  `velt_rt_spawn_target` (std/lang/hooks/sched.velt `schedPinned`).
+- **Sema** (crates/velt_sema/src/body/expr/spawn_options.rs `spawn_worker`): `on` must have
+  the type velt/task's `FirstThread` and name it; it lowers to the worker index 0 that
+  `{ worker }` passes to `velt_rt_spawn_target` (std/lang/hooks/sched.velt `schedPinned`).
 - **Hosting** (std/lang/hooks/sched_foreign_loop.velt): `ForeignLoop.run` puts its job (a closure
   calling `loop` and handing its result to the waiting task through a `HandOff`) in a slot and
   asks worker 0 for a run. Worker 0's park (std/lang/hooks/sched_park.velt `hostWait`), finding a
@@ -127,6 +136,17 @@ Rules:
   time it goes back to the loop, and the relay calls only for the generation it still finds armed.
 - **Ending a run**: worker 0 restores the outer run's wake, waits until no wake in flight reads
   the run's request, and frees it.
+- **A handler's work** (sched_foreign_loop.velt `calledBack`, which lowering calls after an
+  exported function's call in a program that notes the fact): as an exported function returns to
+  C on the first thread between `runReady()`s, its output is handed off, and a task it queued
+  there takes worker 0's park word down (`unpark`), whose eventfd write wakes the loop as another
+  thread's wake does.
+- **`main`'s outcome** (crates/velt_vir/src/lower/entry_foreign.rs): in a program that notes the
+  fact, `velt_main` hands std, before `schedBlockOn`, the root's state and two compiled functions:
+  whether the root failed (`MainFailed`, which reads its result and does nothing else) and the
+  code after it (`MainFinish`, as a JavaScript host gets it). When the root leaves while worker 0
+  is lent and it failed, std runs `MainFinish` (the uncaught error) and exits with its code; when
+  it returned 0, the code after it runs once the loop returns, as without a loop.
 
 ## Runtime cost
 
@@ -140,11 +160,17 @@ foreign loop, and one thread hop for a wake from another thread.
 ## Diagnostics
 
 - ``` `on` takes `firstThread`, found `i64` ```, with the note
-  `import { firstThread } from "velt/task"`.
+  `import { firstThread } from "velt/task"`; `` `on` takes `firstThread` itself `` for another
+  expression of its type (a call: its value is dropped, so nothing in it would run).
 - `the task's place is given twice` when `on` and `worker` are both given.
-- `ForeignLoop.run` off the first thread, or with a wake this OS lacks, stops the program
-  (`ForeignLoop.run: not on the first thread, or this OS has no such wake`), as `spawn` with a
-  worker out of range does.
+- Misuses stop the program with a message, as `spawn` with a worker out of range does:
+  - `ForeignLoop.run: not on the first thread: call it from a task spawned { on: firstThread }`;
+  - `ForeignLoop.run: this OS has no foreign loops yet`;
+  - `ForeignLoop.run: the OS refused the descriptor or the thread that watches the executor`;
+  - `ForeignLoop.runReady: not on the first thread`;
+  - `ForeignLoop.runReady: no ForeignLoop.run is running its loop`;
+  - `ForeignLoop.runReady: a task's code entered this loop itself: enter it with
+    ForeignLoop.run`.
 
 ## Alternatives considered
 

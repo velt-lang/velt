@@ -38,20 +38,29 @@ static void drain(int fd) {
   (void)read(fd, &v, 8);
 }
 
-/* The loop: until fl_quit, a wake, an event or the timeout runs the executor's ready work. */
+/* The loop: until fl_quit. As a toolkit's, it runs the executor's ready work only when the
+   executor asked for it (its wake, its descriptor, its timeout); an event goes to its handler
+   alone, and the loop sleeps again. */
 int64_t fl_run(int32_t extra_fd) {
   int64_t turns = 1;
   int64_t timeout = fl_on_wake();
   while (!quit) {
     struct pollfd fds[3] = {{wake_fd, POLLIN, 0}, {event_fd, POLLIN, 0}, {extra_fd, POLLIN, 0}};
-    poll(fds, extra_fd >= 0 ? 3 : 2, (int)timeout);
-    if (fds[0].revents) drain(wake_fd);
+    int n = poll(fds, extra_fd >= 0 ? 3 : 2, (int)timeout);
+    int ready = n == 0;
+    if (fds[0].revents) {
+      drain(wake_fd);
+      ready = 1;
+    }
+    if (extra_fd >= 0 && fds[2].revents) ready = 1;
     if (fds[1].revents) {
       drain(event_fd);
       fl_on_event(pending_event);
     }
-    timeout = fl_on_wake();
-    turns++;
+    if (ready) {
+      timeout = fl_on_wake();
+      turns++;
+    }
   }
   quit = 0;
   return turns;
@@ -112,3 +121,17 @@ static void wake_callback(void *context) {
 void *fl_wake_fn(void) { return (void *)wake_callback; }
 
 void *fl_wake_context(void) { return &wake_fd; }
+
+static void *ready_caller(void *arg) {
+  (void)arg;
+  fl_on_wake();
+  return 0;
+}
+
+/* The executor's ready work asked for from another thread of the loop's (a misuse). */
+int32_t fl_run_ready_from_thread(void) {
+  pthread_t t;
+  if (pthread_create(&t, 0, ready_caller, 0) != 0) return -1;
+  pthread_join(t, 0);
+  return 0;
+}

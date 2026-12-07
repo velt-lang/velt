@@ -34,6 +34,8 @@ impl FnCx<'_, '_> {
         };
         let i64_ty = self.cx.ty.i64;
         let mut worker = None;
+        // Whether a key given so far was `on`: two keys of which one is `on` give the place twice.
+        let mut seen_on = false;
         for prop in props {
             let (name, value) = match prop {
                 ast::ObjectProp::KeyValue(k, v) => (k, Some(v)),
@@ -61,8 +63,10 @@ impl FnCx<'_, '_> {
                 );
                 continue;
             }
-            if worker.is_some() {
-                let msg = if on {
+            let given = worker.is_some() || seen_on;
+            seen_on |= on;
+            if given {
+                let msg = if on || seen_on {
                     "the task's place is given twice"
                 } else {
                     "`worker` is given twice"
@@ -101,6 +105,14 @@ impl FnCx<'_, '_> {
                     }
                     continue;
                 }
+                // The value is dropped, so it names the constant: nothing in it runs.
+                if !is_path(v) {
+                    self.cx.error(
+                        Diagnostic::error("`on` takes `firstThread` itself", v.span)
+                            .with_note("write `{ on: firstThread }`"),
+                    );
+                    continue;
+                }
                 worker = Some(self.mk(H::Lit(hir::Lit::Int(0)), i64_ty, name.span));
                 continue;
             }
@@ -128,6 +140,16 @@ fn not_started(p: &ast::Expr) -> bool {
             true
         }
         ast::ExprKind::Cond { then, els, .. } => not_started(then) && not_started(els),
+        _ => false,
+    }
+}
+
+/// A name or a member of one (`firstThread`, `task.firstThread`), in parentheses or not.
+fn is_path(e: &ast::Expr) -> bool {
+    match &e.kind {
+        ast::ExprKind::Paren(x) => is_path(x),
+        ast::ExprKind::Ident(_) => true,
+        ast::ExprKind::Member { object, .. } => is_path(object),
         _ => false,
     }
 }

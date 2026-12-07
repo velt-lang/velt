@@ -13,6 +13,7 @@ declare c("fl") function fl_quit_modal(): void;
 declare c("fl") function fl_run_ready_now(): i64;
 declare c("fl") function fl_post_from_thread(n: i32): i32;
 declare c("fl") function fl_call_from_thread(n: i32): i32;
+declare c("fl") function fl_run_ready_from_thread(): i32;
 declare c("fl") function fl_wake_fn(): Ptr<void>;
 declare c("fl") function fl_wake_context(): Ptr<void>;
 
@@ -106,4 +107,10 @@ export function postFromThread(n: i32): void {
 export function callFromThread(n: i32): void {
   // SAFETY: starts and joins a thread that calls back into Velt.
   const r = unsafe { fl_call_from_thread(n) };
+}
+
+/** The loop's handler called on another thread of the loop's (a misuse). */
+export function runReadyFromThread(): void {
+  // SAFETY: starts and joins a thread that calls back into Velt.
+  const r = unsafe { fl_run_ready_from_thread() };
 }

@@ -1,12 +1,14 @@
 //! A foreign event loop hosting the executor on the first thread (#2187 step 9, velt/task's
 //! `ForeignLoop`, docs/internals/design/foreign-loop.md): a package's C `sources` (foreign_loop/
 //! fl.c) run a `poll` loop that owns the thread, as a GUI toolkit's or a game's does, and call
-//! `ForeignLoop.runReady()` whenever they wake. The program (foreign_loop/main.velt) checks that
-//! timers, a socket, wakes from another worker and from a C thread, awaits in an event handler's
-//! task, a nested (modal) loop, `process.exit` and a `main` that returns first all work while the
-//! loop runs, with each wake (a descriptor, a C callback, none: the loop polls `ForeignLoop.fd()`),
-//! with one worker, several, and a lazy worker 0, in debug (with the checking allocator) and
-//! release builds. Linux only for now: the relay and the descriptor are Linux's
+//! `ForeignLoop.runReady()` only when the executor asked for it (its wake, its descriptor, its
+//! timeout); an event goes to its handler alone. The program (foreign_loop/main.velt) checks that
+//! timers, a socket, wakes from another worker and from a C thread, an event handler's task and
+//! its awaits, a nested (modal) loop, `process.exit`, a `main` that returns first and one that
+//! throws all work while the loop runs, and that its misuses stop the program with a message:
+//! with each wake (a descriptor, a C callback, none: the loop polls `ForeignLoop.fd()`), with one
+//! worker, several, and a lazy worker 0, in debug (with the checking allocator) and release
+//! builds. Linux only for now: the relay and the descriptor are Linux's
 //! (std/lang/hooks/foreign_loop_linux.velt). These tests need `VELT_ZIG` as tests/c_sources.rs's
 //! do.
 
@@ -116,19 +118,50 @@ a socket read on the first thread: hello, true
 woken by another worker: 5050
 in the modal loop, on the first thread: true
 the modal loop returned: true
-runReady() under a poll: -1
-a task queued before runReady() under a poll
 a C thread's task on the first thread: true
 event 7 handled on the first thread: true
 event 7's task awaited on the first thread: true
 the loop returned: true
 ";
 
-/// The scenarios: their argument, exit code and output.
-const SCENARIOS: &[(&str, i32, &str)] = &[
-    ("all", 0, ALL),
-    ("exit", 3, "exiting while the loop runs\n"),
-    ("leave", 0, "main returns\nevent 9 handled on the first thread: true\nevent 9's task awaited on the first thread: true\nthe loop returned after main: true\n"),
+/// What `throw` and the misuses print before they stop.
+const THROWS: &str = "main throws while the loop runs\n";
+
+/// The scenarios: their argument, exit code, output, a line of stderr (empty: any) and whether
+/// they need several workers (`misuse-run` runs `run` on another worker than the first).
+const SCENARIOS: &[(&str, i32, &str, &str, bool)] = &[
+    ("all", 0, ALL, "", false),
+    ("exit", 3, "exiting while the loop runs\n", "", false),
+    (
+        "leave",
+        0,
+        "main returns\nevent 9 handled on the first thread: true\nevent 9's task awaited on the first thread: true\nthe loop returned after main: true\n",
+        "",
+        false,
+    ),
+    (
+        "order",
+        0,
+        "the second loop returned inside the first\nthe first loop returned\n",
+        "",
+        false,
+    ),
+    ("throw", 1, THROWS, "Uncaught Error: boom", false),
+    (
+        "misuse-run",
+        101,
+        "",
+        "ForeignLoop.run: not on the first thread: call it from a task spawned `{ on: firstThread }`",
+        true,
+    ),
+    (
+        "misuse-poll",
+        101,
+        "",
+        "ForeignLoop.runReady: a task's code entered this loop itself: enter it with ForeignLoop.run",
+        false,
+    ),
+    ("misuse-thread", 101, "", "ForeignLoop.runReady: not on the first thread", false),
 ];
 
 /// The workers: several (the machine's cores; at least two), one, one with the stall monitor (a
@@ -154,8 +187,11 @@ fn a_foreign_loop_hosts_the_executor_on_the_first_thread() {
             .join(if release { "fl-release" } else { "fl-debug" });
         build(&app, &home, release, &exe);
         for wake in ["descriptor", "callback", "none"] {
-            for (scenario, want_code, want) in SCENARIOS {
+            for (scenario, want_code, want, want_err, several) in SCENARIOS {
                 for workers in WORKERS {
+                    if *several && workers.contains(&("VELT_THREADS", "1")) {
+                        continue;
+                    }
                     let mut cmd = Command::new(&exe);
                     cmd.args([wake, scenario]);
                     if !release {
@@ -166,6 +202,7 @@ fn a_foreign_loop_hosts_the_executor_on_the_first_thread() {
                     let what = format!("release {release}, {wake} {scenario}, {workers:?}");
                     assert_eq!(code, Some(*want_code), "{what}:\n{out}{err}");
                     assert_eq!(out, *want, "{what}:\n{err}");
+                    assert!(err.contains(want_err), "{what}: stderr:\n{err}");
                 }
             }
         }
