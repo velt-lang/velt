@@ -2,7 +2,10 @@
 //! whose worker is kept saturated are offered to idle workers while their sleeps wait, some while
 //! a sleep of theirs expires on the worker they leave. Every sleep fires exactly once (a lost one
 //! hangs the program, killed after a minute; a doubled one counts twice), the blocks balance, and
-//! across the runs some sleeper did move.
+//! with several workers a sleeper moves in every run (#4588): the busy tasks are pinned to worker
+//! 0 with polls long by the clock, so worker 0 stays saturated with long polls and offers its
+//! waiting sleepers at every measurement (sched_spread.velt `HEAVY`), and the other workers stay
+//! idle to take them, on a fast machine too.
 
 use std::path::Path;
 use std::process::Stdio;
@@ -25,15 +28,13 @@ class Gate {
   moved: Atomic<i64> = new Atomic<i64>(0);
 }
 
+// Pinned to worker 0, polls of 200 us: worker 0's measurements see long polls with tasks waiting,
+// so they offer half of its queue, the sleepers waiting in it too.
+// timing: the polls' length decides whether worker 0 offers its sleepers; no order rests on it.
 async function busy(gate: shared<Gate>): Promise<void> {
   while (gate.stop.load() == 0) {
-    let x = 0;
-    for (let i = 0; i < 20000; i++) {
-      x += i % 7;
-    }
-    if (x < 0) {
-      console.log("never");
-    }
+    const end = performance.now() + 0.2;
+    while (performance.now() < end) {}
     await yieldNow();
   }
 }
@@ -72,7 +73,7 @@ async function main() {
   const gate = shared(new Gate());
   const busyOnes: Promise<void>[] = [];
   for (let i = 0; i < 8; i++) {
-    busyOnes.push(spawn(busy(gate)));
+    busyOnes.push(spawn(busy(gate), { worker: 0 }));
   }
   const sleepers: Promise<void>[] = [];
   let want = 0;
@@ -89,6 +90,9 @@ async function main() {
   console.log(`moved ${gate.moved.load() > 0}`);
 }
 "#;
+
+/// A mode of the move test: its environment, its runs, and whether each must move a sleeper.
+type Mode = (&'static [(&'static str, &'static str)], usize, bool);
 
 /// Runs `exe` with `env`, killed after a minute: its exit code (`None` when killed) and output.
 fn run(exe: &Path, env: &[(&str, &str)]) -> (Option<i32>, String) {
@@ -155,25 +159,25 @@ fn sleeps_move_with_their_task_and_fire_once() {
         .output()
         .unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    // Four and two workers, many runs; one worker with the rescue, which may move tasks too.
-    let modes: [(&[(&str, &str)], usize); 3] = [
-        (&[("VELT_THREADS", "4")], 8),
-        (&[("VELT_THREADS", "2")], 8),
-        (&[("VELT_THREADS", "1"), ("VELT_RESCUE", "1")], 2),
+    // Four and two workers, many runs, a sleeper moving in each; one worker with the rescue,
+    // which may move tasks too (it needn't).
+    let modes: [Mode; 3] = [
+        (&[("VELT_THREADS", "4")], 8, true),
+        (&[("VELT_THREADS", "2")], 8, true),
+        (&[("VELT_THREADS", "1"), ("VELT_RESCUE", "1")], 2, false),
     ];
-    let mut moved = 0;
-    for (env, runs) in modes {
+    for (env, runs, moves) in modes {
         for _ in 0..runs {
             let (code, out) = run(&exe, env);
             assert_eq!(code, Some(0), "{env:?}: {out}");
             assert!(out.starts_with("fired all\n"), "{env:?}: {out}");
             assert!(balanced(&out), "{env:?}: blocks not balanced: {out}");
-            if out.contains("moved true") {
-                moved += 1;
-            }
+            assert!(
+                !moves || out.contains("moved true"),
+                "{env:?}: no sleeper moved: {out}"
+            );
         }
     }
-    assert!(moved > 0, "no sleeper moved in any run");
 }
 
 /// Requests for a sleep a retiring spare carried home, white-box
