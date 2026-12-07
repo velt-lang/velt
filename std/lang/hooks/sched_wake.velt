@@ -3,7 +3,7 @@
 // worker (its queues, a lazy worker 0's pending stacks, or its inbox from another thread); the
 // layouts are sched_task.velt's.
 
-import { export as cExport } from "velt/ffi";
+import { export as cExport } from "velt/ffi/export";
 import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import { clearStdoutWritten, stdoutWrittenSince } from "./process";
 import { flushIdle, publishOutput } from "./stdout";

@@ -6,7 +6,8 @@
 // unparks, polls and progress, and its reactor's sources, waits and due writes. Unset, nothing
 // starts and nothing is counted but those rare events.
 
-import { Ptr, export as cExport } from "velt/ffi";
+import { export as cExport } from "velt/ffi/export";
+import { Ptr } from "velt/ffi/ptr";
 import { exportedAddress, inline, noInline, strByteAt, strByteLen } from "velt/lang/intrinsics";
 import * as os from "#sched-os";
 import * as r from "#reactor";

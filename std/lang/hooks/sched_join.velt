@@ -4,7 +4,7 @@
 // task's root is done (sched_run.velt `rootDone`) or panicked under a catch (`rootPanicked`,
 // sched_node_catch.velt).
 
-import { export as cExport } from "velt/ffi";
+import { export as cExport } from "velt/ffi/export";
 import { exportedAddress, fnAddress, inline, noInline, stateDrop } from "velt/lang/intrinsics";
 import * as dbg from "./sched_debug";
 import * as lk from "./sched_lock";

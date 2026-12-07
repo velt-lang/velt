@@ -2,7 +2,7 @@
 // (rw_end.velt), where no such call can be asked for (WebAssembly, and targets without
 // `#thread-end`'s): nothing is called, and nothing is exported to C.
 
-import { Ptr } from "velt/ffi";
+import { Ptr } from "velt/ffi/ptr";
 
 /** Asks for nothing: false, so the caller keeps `cell` and the thread keeps its block. */
 export function watch(cell: usize): bool {

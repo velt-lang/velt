@@ -23,7 +23,7 @@
 // (`@export`, `exportedAddress`, #2203 step 5), which C calls from any thread; a worker thread
 // starts on one too.
 
-import { Ptr } from "velt/ffi";
+import { Ptr } from "velt/ffi/ptr";
 import { fnAddress, futDrop, inline, noInline, noteStdUse, stdUsed } from "velt/lang/intrinsics";
 import * as end from "./sched_end";
 import * as ex from "./sched_exit";

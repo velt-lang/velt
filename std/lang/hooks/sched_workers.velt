@@ -3,7 +3,8 @@
 // workers, threads started on an `@export`ed function (`#sched-thread`), `VELT_THREADS` of them
 // in all (else the online cores).
 
-import { Ptr, export as cExport } from "velt/ffi";
+import { export as cExport } from "velt/ffi/export";
+import { Ptr } from "velt/ffi/ptr";
 import { exportedAddress, inline, noInline, strByteAt } from "velt/lang/intrinsics";
 import * as r from "#reactor";
 import * as th from "#sched-thread";
