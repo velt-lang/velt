@@ -258,6 +258,8 @@ whether it is implemented, partly implemented, accepted or proposed.
 - [Generic instances shared by shape](design/shape-sharing.md).
 - [Native code through `declare c` and `unsafe`](design/c-ffi.md): calling C and the platform's
   C library, checked against C headers.
+- [The first thread and foreign event loops](design/foreign-loop.md): `spawn` on the process's
+  first thread, and a GUI toolkit's or another host's loop running the executor in steps.
 - [C calls on wasm32-wasip1](design/wasi-libc.md).
 
 **Standard library and engines**

@@ -250,6 +250,7 @@ mod rest_tuple;
 mod setters;
 mod simd_call;
 mod slot_results;
+pub(crate) mod spawn_options;
 pub(crate) mod spawn_promises;
 mod spread;
 mod spread_args;

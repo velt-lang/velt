@@ -1,0 +1,109 @@
+// The binding of the foreign loop in fl.c: its handlers, which C calls by name, and the calls a
+// program makes.
+import * as ffi from "velt/ffi";
+import { Ptr } from "velt/ffi";
+import { ForeignLoop, ForeignLoopWake, firstThread, isFirstThread } from "velt/task";
+
+declare c("fl") function fl_init(): i32;
+declare c("fl") function fl_quit(): void;
+declare c("fl") function fl_run(extra_fd: i32): i64;
+declare c("fl") function fl_modal_fd(): i32;
+declare c("fl") function fl_run_modal(): i64;
+declare c("fl") function fl_quit_modal(): void;
+declare c("fl") function fl_run_ready_now(): i64;
+declare c("fl") function fl_post_from_thread(n: i32): i32;
+declare c("fl") function fl_call_from_thread(n: i32): i32;
+declare c("fl") function fl_wake_fn(): Ptr<void>;
+declare c("fl") function fl_wake_context(): Ptr<void>;
+
+// The loop woke: the executor runs what is ready, and says when it next needs to.
+@ffi.export("fl_on_wake")
+function onWake(): i64 {
+  return ForeignLoop.runReady();
+}
+
+// An input event, on the first thread between `runReady()`s: the handler can't await, the task
+// it starts can.
+@ffi.export("fl_on_event")
+function onEvent(n: i32): void {
+  console.log(`event ${n} handled on the first thread: ${isFirstThread()}`);
+  spawn(
+    async () => {
+      // timing: an await in the handler's task is what this checks, however late it resumes.
+      await sleep(1);
+      console.log(`event ${n}'s task awaited on the first thread: ${isFirstThread()}`);
+      quit();
+    },
+    { on: firstThread },
+  );
+}
+
+// A thread of the loop's: its task runs on the first thread, and posts an event.
+@ffi.export("fl_from_thread")
+function fromThread(n: i32): void {
+  spawn(async () => {
+    console.log(`a C thread's task on the first thread: ${isFirstThread()}`);
+    postFromThread(n);
+  });
+}
+
+/** Sets the loop up: its wake, for `ForeignLoop.run` (`kind`: descriptor, callback, none). */
+export function wake(kind: string): ForeignLoopWake {
+  // SAFETY: no precondition.
+  const fd = unsafe { fl_init() };
+  if (kind === "none") {
+    return ForeignLoopWake.none();
+  }
+  if (kind === "callback") {
+    // SAFETY: no precondition.
+    return ForeignLoopWake.callback(unsafe { fl_wake_fn() }, unsafe { fl_wake_context() });
+  }
+  return ForeignLoopWake.descriptor(fd);
+}
+
+export function quit(): void {
+  // SAFETY: no precondition.
+  unsafe {
+    fl_quit();
+  }
+  ;
+}
+
+export function quitModal(): void {
+  // SAFETY: no precondition.
+  unsafe {
+    fl_quit_modal();
+  }
+  ;
+}
+
+/** Runs the loop until `quit()`: its count of wakes. With `watch`, it polls `ForeignLoop.fd()`. */
+export function run(watch: bool): i64 {
+  const fd = watch ? ForeignLoop.fd() : -1;
+  // SAFETY: runs the loop, which calls back into Velt on this thread.
+  return unsafe { fl_run(fd) };
+}
+
+/** Runs the modal loop until `quitModal()`, with its own wake. */
+export async function modal(): Promise<i64> {
+  // SAFETY: no precondition.
+  const fd = unsafe { fl_modal_fd() };
+  // SAFETY: runs the modal loop, which calls back into Velt on this thread.
+  return await ForeignLoop.run(() => unsafe { fl_run_modal() }, ForeignLoopWake.descriptor(fd));
+}
+
+/** The loop's handler called from a task's own code. */
+export function runReadyNow(): i64 {
+  // SAFETY: calls back into Velt on this thread.
+  return unsafe { fl_run_ready_now() };
+}
+
+export function postFromThread(n: i32): void {
+  // SAFETY: starts and joins a thread that writes an eventfd.
+  const r = unsafe { fl_post_from_thread(n) };
+}
+
+export function callFromThread(n: i32): void {
+  // SAFETY: starts and joins a thread that calls back into Velt.
+  const r = unsafe { fl_call_from_thread(n) };
+}

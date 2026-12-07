@@ -480,3 +480,20 @@ function rearm(s: usize, bit: u32): void {
 }
 
 /** Wakes every waiter of `s`; each polls again and waits again when it must. */
+
+/**
+ * The wait `park` would make, in ms (-1: none): the sooner of `timeoutMs` and the first socket
+ * wait's deadline, 0 when waits just expired (their tasks are queued). For worker 0 lent to a
+ * platform's loop (sched_main_host.velt), which waits there instead.
+ */
+export function hostTimeout(b: usize, timeoutMs: i64): i64 {
+  const first = m.ld(b + IO_TIMERS);
+  let wait = wt.expire(b);
+  if (timeoutMs >= 0 && (wait < 0 || timeoutMs < wait)) {
+    wait = timeoutMs;
+  }
+  if (m.ld(b + IO_TIMERS) !== first) {
+    wait = 0;
+  }
+  return wait;
+}
