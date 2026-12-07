@@ -102,6 +102,14 @@ pub struct Plan {
     /// std/crypto's constant-time check under valgrind: the `ct-counts` job in ci.yml
     /// (crates/xtask/src/ct_counts.rs). `--full` runs it, as it does `c_headers`.
     pub ct_counts: bool,
+    /// Why Windows and macOS check everything in a train or the queue; `None`: they check the
+    /// OS-sensitive subset ([`crate::os_subset::os_layer_reason`]).
+    pub os_layers: Option<String>,
+    /// This is that subset ([`Plan::os_subset`]): the smoke test runs, as with `--full`.
+    pub os_subset: bool,
+    /// The goldens and tests the change adds or edits, which the subset runs too
+    /// ([`crate::os_subset::changed_tests`]).
+    pub os_extra: BTreeSet<String>,
 }
 
 impl Plan {
@@ -114,6 +122,7 @@ impl Plan {
             // Without the changes (`--full`, or git can't tell them) nobody knows which OSes the
             // queue checked: check them all again.
             after_merge: Some(reason.clone()),
+            os_layers: Some(reason.clone()),
             reasons: vec![reason],
             rust: true,
             packages: BTreeSet::new(),
@@ -135,6 +144,8 @@ impl Plan {
             wasm_host: None,
             c_headers: true,
             ct_counts: true,
+            os_subset: false,
+            os_extra: BTreeSet::new(),
         }
     }
 
@@ -149,7 +160,7 @@ impl Plan {
         }
     }
 
-    fn nothing() -> Plan {
+    pub(crate) fn nothing() -> Plan {
         Plan {
             full: false,
             other_os: None,
@@ -173,6 +184,9 @@ impl Plan {
             wasm_host: None,
             c_headers: false,
             ct_counts: false,
+            os_layers: None,
+            os_subset: false,
+            os_extra: BTreeSet::new(),
         }
     }
 
@@ -229,6 +243,7 @@ impl Plan {
                         wasm_host: os::wasm_host_reason(&code),
                         c_headers: plan.c_headers,
                         ct_counts: plan.ct_counts,
+                        os_layers: crate::os_subset::os_layer_reason(graph, &code),
                         ..everything
                     };
                 }
@@ -298,6 +313,7 @@ impl Plan {
         plan.macos = os::macos_reason(&code);
         plan.wasm_host = os::wasm_host_reason(&code);
         plan.after_merge = os::after_merge_reason(paths);
+        plan.os_layers = crate::os_subset::os_layer_reason(graph, &code);
         plan
     }
 
