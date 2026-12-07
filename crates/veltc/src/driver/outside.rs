@@ -92,7 +92,6 @@ const RUNTIME_REACH: &[(&str, &str)] = &[
     ("child", "child processes"),
     ("env", "the environment"),
     ("process", "the environment"),
-    ("isatty", "the environment"),
     ("memory", "the environment"),
     ("worker", "the environment"),
     ("current", "the environment"),
@@ -691,7 +690,7 @@ mod tests {
         assert_eq!(outside("getentropy"), "random numbers");
         assert_eq!(outside("BCryptGenRandom"), "random numbers");
         assert_eq!(outside("velt_wasm_memory_size"), "the environment");
-        assert_eq!(outside("velt_rt_isatty"), "the environment");
+        assert_eq!(outside("isatty"), "a C function `isatty`");
         assert_eq!(outside("velt_rt_worker_count"), "the environment");
         // C functions (also those named like Velt's own prefixes), and runtime functions not
         // listed as pure.

@@ -40,7 +40,6 @@ velt_rt_wasm velt_rt_flush
 velt_rt_wasm velt_rt_free_after_reads
 velt_rt_wasm velt_rt_host_clone
 velt_rt_wasm velt_rt_host_release
-velt_rt_wasm velt_rt_isatty
 velt_rt_wasm velt_rt_lk_keep_made
 velt_rt_wasm velt_rt_lk_kept_again
 velt_rt_wasm velt_rt_lk_kept_before

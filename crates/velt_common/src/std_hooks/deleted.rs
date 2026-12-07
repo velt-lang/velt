@@ -268,4 +268,7 @@ pub const DELETED: &[&str] = &[
     "velt_rt_set_throw_loc",
     "velt_rt_throw_loc",
     "velt_rt_tla_at",
+    // #2196 R-W: whether a descriptor is a terminal on WebAssembly: wasi-libc's `isatty` under
+    // WASI (std/process/tty_posix.velt), never under a JS host (std/process/tty_wasm.velt).
+    "velt_rt_isatty",
 ];

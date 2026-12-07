@@ -583,12 +583,13 @@ export const imports: Imports = {
     default: "./process/memory_wasm.velt",
   },
   /**
-   * Whether a file descriptor is a terminal: the C library's `isatty` on macOS and Linux, a
-   * console handle on Windows, the WebAssembly runtime's answer there.
+   * Whether a file descriptor is a terminal: the C library's `isatty` on macOS, Linux and WASI
+   * (wasi-libc's), a console handle on Windows, never under a JS host.
    */
   "#tty": {
     win32: "./process/tty_win32.velt",
     native: "./process/tty_posix.velt",
+    wasi: "./process/tty_posix.velt",
     default: "./process/tty_wasm.velt",
   },
   /**

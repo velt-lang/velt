@@ -326,7 +326,6 @@ fn mismatches(defs: &BTreeMap<String, Vec<(Sig, PathBuf)>>, required: bool) -> V
 }
 
 /// The std files whose declarations velt_rt may lack, bindings WebAssembly builds use:
-/// std/process/tty_wasm.velt (`#tty`'s default variant: native builds ask the OS from std),
 /// std/host/rt.velt (`#host-rt`'s default variant: a native program has no JS host,
 /// std/host/rt_native.velt), std/lang/hooks/out_rt.velt (`#stdout-sys`' default variant: native
 /// builds write stdout and stderr from std, out_hooked.velt), and the JS host's executor files, std/lang/hooks/os_js.velt (`#sched-os`' JS host variant,
@@ -338,7 +337,6 @@ const WASM_ONLY_BINDINGS: &[&str] = &[
     "std/lang/hooks/out_rt.velt",
     "std/lang/hooks/os_js.velt",
     "std/lang/hooks/sched_host.velt",
-    "std/process/tty_wasm.velt",
 ];
 
 /// The externs std declares that only the executor in Velt serves, and no runtime defines (velt_rt's
@@ -428,13 +426,6 @@ fn only_the_wasm_bindings_may_declare_what_velt_rt_lacks() {
     ));
     assert!(!wasm_only_leaf(name, &[], &wasm));
     assert!(!wasm_only_leaf("velt_rt_no_such_leaf", &[bindings], &wasm));
-    let tty = repo().join("std/process/tty_wasm.velt");
-    assert!(WASM_ONLY_BINDINGS.contains(&"std/process/tty_wasm.velt"));
-    assert!(wasm_only_leaf(
-        "velt_rt_isatty",
-        std::slice::from_ref(&tty),
-        &wasm
-    ));
     // Declared in two of the bindings files (stdout's and the JS host's executor core).
     let out = repo().join("std/lang/hooks/out_rt.velt");
     let os_js = repo().join("std/lang/hooks/os_js.velt");
@@ -442,7 +433,6 @@ fn only_the_wasm_bindings_may_declare_what_velt_rt_lacks() {
     assert!(wasm_only_leaf("velt_rt_write_byte", &both, &wasm));
     let with_other = [both[0].clone(), both[1].clone(), other.clone()];
     assert!(!wasm_only_leaf("velt_rt_write_byte", &with_other, &wasm));
-    assert!(!wasm_only_leaf("velt_rt_isatty", &[tty, other], &wasm));
 }
 
 /// `EXECUTOR_ONLY`'s exemption holds because lowering replaces every call of those externs: each

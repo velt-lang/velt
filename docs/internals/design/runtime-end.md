@@ -101,7 +101,7 @@ string arrays. Their exports leave with the native tracks above. Its own files:
 | `fs/` | 20 | F2 ([#4095](https://github.com/velt-lang/velt/issues/4095)) |
 | `panic.rs` (as velt_rt's, plus `velt_rt_catch_arm`, `_take`, `_settled`, `_message`, `_free`) | 11 | I |
 | `net.rs` (TCP stubs that fail with `ENOTSUP` or `EBADF`) | 10 | none yet: std's `net` returns the same errors on wasm targets without a call (M5) |
-| `io.rs` (as velt_rt's output, plus `velt_rt_isatty`) | 6 | F1 |
+| `io.rs` (as velt_rt's output) | 5 | F1 |
 | `cell_owner.rs` | 5 | G2 |
 | `host.rs` (`velt_rt_host_release`, `velt_rt_host_clone`; the glue's `velt_host_str_ptr`, `_str_len`, `_alloc`, `_str_new`, `_bytes_new`) | 7 | kept as std code: M5 |
 | `host_turn.rs` (`velt_rt_host_main`, `velt_turn`, `velt_settle`), `host_promise.rs` (`velt_rt_host_promise`) | 4 | kept as std code: M5 |

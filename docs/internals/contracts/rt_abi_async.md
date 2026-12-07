@@ -659,8 +659,8 @@ the WebAssembly runtime has no memory externs.
 
 Whether a file descriptor is a terminal (Node's `tty.isatty`) is std code on native targets
 (`#tty`: std/process/tty_posix.velt over `isatty`, tty_win32.velt over `GetConsoleMode`, each
-cached for 0, 1 and 2); `velt_rt_isatty(i32 fd) -> u8` is the WebAssembly runtime's only
-(std/process/tty_wasm.velt).
+cached for 0, 1 and 2); under WASI it is tty_posix.velt over wasi-libc's `isatty`, and under a JS
+host no descriptor is a terminal (std/process/tty_wasm.velt). No runtime has an extern for it.
 
 The environment and the working directory are std code on native targets: `#env-sys`
 (std/process/env_posix.velt over `getenv`/`setenv`/`unsetenv` and `environ`, under one std lock;
