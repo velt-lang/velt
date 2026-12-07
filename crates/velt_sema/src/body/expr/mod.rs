@@ -12,6 +12,7 @@ mod any_record_cast;
 mod any_text;
 mod arg_order;
 mod args;
+mod array_callback_arg;
 mod array_ctor;
 mod array_elems;
 mod arrow_defaults;
