@@ -203,8 +203,10 @@ fn imported_process_static(s: &vir::StaticData) -> bool {
 /// that never returns (`never`, or code lowering finds ends) leaves the others live, and each is
 /// called as a function value, which keeps its ordinary instance, the one lowering calls (a
 /// direct call from here would build the instance of a std function that reports its caller's
-/// location: velt_vir `track_caller.rs`). `main` first notes `facts` (`prebuilt::facts_on`), the
-/// facts of a program the object's code reads, so that its code takes their paths.
+/// location: velt_vir `track_caller.rs`), except a hook with a `&mut` param, called directly so
+/// that its params keep the modes lowering calls it with. `main` first notes `facts`
+/// (`prebuilt::facts_on`), the facts of a program the object's code reads, so that its code takes
+/// their paths.
 fn root_source(hooks: &[usize], facts: &[&str]) -> Result<String, String> {
     let mut src = String::new();
     for &i in hooks {
@@ -225,10 +227,28 @@ fn root_source(hooks: &[usize], facts: &[&str]) -> Result<String, String> {
                 _ => "0",
             })
             .collect();
-        src.push_str(&format!(
-            "\nfunction c{i}(): void {{\n  const f = h{i};\n  f({});\n}}\n",
-            args.join(", ")
-        ));
+        src.push_str(&format!("\nfunction c{i}(): void {{\n"));
+        if f.params.iter().any(|p| p.mode == Mode::BorrowMut) {
+            // A hook that modifies an argument is called directly, each such argument a variable
+            // of its own: as a function value its modified params would be demoted to borrows
+            // (velt_sema `demote_fn_values`), unlike the calls lowering makes, and checked as
+            // possibly one value.
+            let mut passed = vec![];
+            for (k, (p, a)) in f.params.iter().zip(&args).enumerate() {
+                if p.mode == Mode::BorrowMut {
+                    src.push_str(&format!("  let a{k} = {a};\n"));
+                    passed.push(format!("a{k}"));
+                } else {
+                    passed.push(a.to_string());
+                }
+            }
+            src.push_str(&format!("  h{i}({});\n}}\n", passed.join(", ")));
+        } else {
+            src.push_str(&format!(
+                "  const f = h{i};\n  f({});\n}}\n",
+                args.join(", ")
+            ));
+        }
         calls.push(format!("c{i}"));
     }
     // The facts of a program its code reads, on for every program (`prebuilt::facts_on`).

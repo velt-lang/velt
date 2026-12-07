@@ -1,0 +1,47 @@
+// Timers set and cleared on three workers while worker 0 yields in rounds (#4587): the order's
+// lock is held nearly all the time by the inserts and leaves, and worker 0's look at the end of
+// each round of yields must not wait for those (it waits only for a step that may grant). Prints
+// worker 0's time for 200,000 yields: compare wall time between std versions at VELT_THREADS=4
+// (a look that waited for every holder took 10-20 times as long). Needs 4 workers; not part of
+// bench/async/run.sh (no Rust or Node version).
+const STOP = new Atomic<u64>(0);
+
+async function churn(): Promise<number> {
+  let n = 0;
+  while (STOP.load() === 0) {
+    for (let j = 0; j < 64; j++) {
+      const id = setTimeout(() => {}, 1000 + j);
+      clearTimeout(id);
+      n++;
+    }
+    await yieldNow();
+  }
+  return n;
+}
+
+async function main() {
+  const churners = [
+    spawn(churn(), { worker: 1 }),
+    spawn(churn(), { worker: 2 }),
+    spawn(churn(), { worker: 3 }),
+  ];
+  let fired = 0;
+  const iv = setInterval(
+    () => {
+      fired++;
+    },
+    1,
+  );
+  const t0 = performance.now();
+  for (let i = 0; i < 200000; i++) {
+    await yieldNow();
+  }
+  const dt = performance.now() - t0;
+  STOP.store(1);
+  clearInterval(iv);
+  let total = 0;
+  for (const c of churners) {
+    total += await c;
+  }
+  console.log(`yields ${Math.round(dt)} ms, interval fired ${fired}, timers churned ${total}`);
+}
