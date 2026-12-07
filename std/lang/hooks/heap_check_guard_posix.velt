@@ -20,7 +20,12 @@ declare c("c") function mmap$check(
   fd: i32,
   offset: i64,
 ): Ptr<u8> | null;
-declare c("c") function sigaction$check(sig: i32, act: Ptr<u8> | null, old: Ptr<u8> | null): i32;
+// `struct sigaction *` in <signal.h>: a `void *` for the header check.
+declare c("c") function sigaction$check(
+  sig: i32,
+  act: Ptr<void> | null,
+  old: Ptr<void> | null,
+): i32;
 
 /** `PROT_NONE`, `MAP_PRIVATE` (the same on both). */
 const PROT_NONE: i32 = 0;
@@ -28,10 +33,11 @@ const MAP_PRIVATE: i32 = 2;
 /** `MAP_FAILED`: `(void *)-1`. */
 const MAP_FAILED: usize = 0xffffffffffffffff;
 
+/** The `struct sigaction` at `a` as a C pointer argument; 0 passes `NULL`. */
 @inline("always")
-function ptr(a: usize): Ptr<u8> | null {
-  // SAFETY: only passed to the C library, as memory the caller names, or `NULL`.
-  return unsafe { Ptr.orNull<u8>(a) };
+function action(a: usize): Ptr<void> | null {
+  // SAFETY: only passed to `sigaction`, as a `struct sigaction` of the state block, or `NULL`.
+  return unsafe { Ptr.orNull<void>(a) };
 }
 
 /**
@@ -64,8 +70,8 @@ function claim(s: usize, sig: i32, k: usize): void {
   // SAFETY: two `struct sigaction`s of the state block's: the previous one is written while it
   // is still the one that runs, and read only by `onFault`.
   unsafe {
-    sigaction$check(sig, null, ptr(s + ACTIONS + k * sg.ACTION_SIZE));
-    sigaction$check(sig, ptr(s + ACTIONS + 2 * sg.ACTION_SIZE), null);
+    sigaction$check(sig, null, action(s + ACTIONS + k * sg.ACTION_SIZE));
+    sigaction$check(sig, action(s + ACTIONS + 2 * sg.ACTION_SIZE), null);
   }
 }
 
@@ -85,6 +91,6 @@ function onFault(sig: i32, info: usize, context: usize): void {
   const k: usize = sig == sg.SIGSEGV ? 0 : 1;
   // SAFETY: the previous `struct sigaction` `claim` kept; `sigaction` may be called here.
   unsafe {
-    sigaction$check(sig, ptr(s + ACTIONS + k * sg.ACTION_SIZE), null);
+    sigaction$check(sig, action(s + ACTIONS + k * sg.ACTION_SIZE), null);
   }
 }
