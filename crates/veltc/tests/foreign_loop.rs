@@ -8,8 +8,7 @@
 //! throws all work while the loop runs, and that its misuses stop the program with a message:
 //! with each wake (a descriptor, a C callback, none: the loop polls `ForeignLoop.fd()`), with one
 //! worker, several, and a lazy worker 0, in debug (with the checking allocator) and release
-//! builds (release only on macOS, whose debug links of packages with C sources tests/c_sources.rs
-//! checks). The relay and the descriptor are Linux's and macOS's
+//! builds. The relay and the descriptor are Linux's and macOS's
 //! (std/lang/hooks/foreign_loop_linux.velt, foreign_loop_darwin.velt). These tests need
 //! `VELT_ZIG` as tests/c_sources.rs's do.
 
@@ -190,12 +189,7 @@ fn a_foreign_loop_hosts_the_executor_on_the_first_thread() {
     let dir = test_dir::TestDir::new();
     let home = home(dir.path());
     let app = project(dir.path());
-    let builds: &[bool] = if cfg!(target_os = "linux") {
-        &[false, true]
-    } else {
-        &[true]
-    };
-    for &release in builds {
+    for release in [false, true] {
         let exe = dir
             .path()
             .join(if release { "fl-release" } else { "fl-debug" });

@@ -43,6 +43,7 @@ declare c("c") function kevent$io(
   timeout: Ptr<timespec> | null,
 ): i32;
 declare c("c") function write$io(fd: i32, buf: Ptr<u8> | null, n: usize): isize;
+declare c("c") function close$io(fd: i32): i32;
 
 const EVFILT_READ: i16 = -1;
 const EVFILT_USER: i16 = -10;
@@ -129,9 +130,15 @@ export function prepare(rb: usize, thread: bool): bool {
     // until armed.
     record(r + R_CHANGE, KICK, EVFILT_USER, EV_ADD | EV_CLEAR, 0);
     record(r + R_CHANGE + EV, fd(rb) as usize, EVFILT_READ, EV_ADD | EV_DISABLE, 0);
+    const changes = m.ptrTo<kevent>(r + R_CHANGE);
     // SAFETY: two change records in the block (the room for the events, before any wait).
-    unsafe {
-      kevent$io(kq, m.ptrTo<kevent>(r + R_CHANGE), 2, null, 0, null);
+    if (unsafe { kevent$io(kq, changes, 2, null, 0, null) } < 0) {
+      // SAFETY: the kqueue this made, used by nothing else.
+      unsafe {
+        close$io(kq);
+      }
+      m.lastingRelease(r);
+      return false;
     }
     record(r + R_TRIGGER, KICK, EVFILT_USER, 0, NOTE_TRIGGER);
     RELAY.store(r as u64, "release");
