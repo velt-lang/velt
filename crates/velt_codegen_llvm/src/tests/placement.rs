@@ -4,7 +4,7 @@ use super::builder::*;
 use velt_vir::vir::Ty::*;
 use velt_vir::vir::*;
 
-use crate::units::{plan, plan_apart, Plan};
+use crate::units::{plan, plan_apart, plan_groups, Plan};
 
 /// One function of a [`program`]: symbol, statements, the functions it calls (by index).
 struct Spec {
@@ -291,5 +291,38 @@ fn root_module_symbols() {
         "_V9broken",
     ] {
         assert!(!is_root_module(other), "{other} is not the root module's");
+    }
+}
+
+/// Placement by content: a function whose body grows stays in its unit, and so does every other
+/// function, with the same imports, so the other units' modules are the same as before the edit.
+#[test]
+fn an_edit_moves_nothing_between_content_placed_units() {
+    let make = |grown: usize| {
+        let mut specs = vec![spec("main", 10, &(1..=40).collect::<Vec<_>>())];
+        for i in 1..=40 {
+            let stmts = if i == 7 { 1_500 + grown } else { 1_500 };
+            specs.push(spec(&format!("f{i}"), stmts, &[40 + i]));
+        }
+        for i in 1..=40 {
+            specs.push(spec(&format!("h{i}"), 5, &[]));
+        }
+        program(&specs)
+    };
+    let (before, after) = (make(0), make(400));
+    let (a, b) = (plan_groups(&before, 8), plan_groups(&after, 8));
+    assert!(a.units.len() > 4, "{} units", a.units.len());
+    assert_eq!(owners(&a, before.funcs.len()), owners(&b, after.funcs.len()));
+    for (ua, ub) in a.units.iter().zip(&b.units) {
+        assert_eq!(ua.imports, ub.imports);
+        assert_eq!(ua.statics, ub.statics);
+    }
+    // The contiguous split, cut by weight, moves functions on the same edit.
+    let (c, d) = (plan_apart(&before, 8), plan_apart(&after, 8));
+    assert_ne!(owners(&c, before.funcs.len()), owners(&d, after.funcs.len()));
+    // A small helper goes with its caller while their group stays under the cap.
+    let owner = owners(&a, before.funcs.len());
+    for i in 1..=40 {
+        assert_eq!(owner[i], owner[40 + i], "f{i} and h{i}");
     }
 }

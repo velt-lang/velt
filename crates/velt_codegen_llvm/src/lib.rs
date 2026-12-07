@@ -148,16 +148,16 @@ pub fn emit_objects_cached(
     cache: Option<&dyn CodeCache>,
 ) -> Result<(Vec<Vec<u8>>, CacheStats), String> {
     let triple = target::normalize(&opts.target)?.with_cpu(opts.cpu.as_deref())?;
-    // `VELT_CODEGEN_GROUPS`: `size` for a count from the program's size, or a count.
-    let groups = std::env::var("VELT_CODEGEN_GROUPS")
-        .ok()
-        .and_then(|v| match v.as_str() {
-            "size" => Some(units::group_count(program)),
-            n => n.parse::<usize>().ok(),
-        })
-        .filter(|&g| g > 1 && units.is_none() && !triple.is_wasm())
-        // A program small enough for one unit stays one.
-        .filter(|_| units::unit_count(program, None) > 1);
+    // A program past one unit is split by content (`units::plan_groups`), into
+    // `units::group_count` units; `VELT_CODEGEN_GROUPS` names another count, or `0` for the
+    // contiguous split of `units::plan_apart` (for comparisons).
+    let groups = match std::env::var("VELT_CODEGEN_GROUPS").as_deref() {
+        Ok("size") | Err(_) => Some(units::group_count(program)),
+        Ok(n) => n.parse::<usize>().ok(),
+    }
+    .filter(|&g| g > 1 && units.is_none() && !triple.is_wasm())
+    // A program small enough for one unit stays one.
+    .filter(|_| units::unit_count(program, None) > 1);
     let count = if triple.is_wasm() {
         1
     } else if let Some(g) = groups {

@@ -164,10 +164,14 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   processes, at most one per core (`velt_codegen_llvm::emit_objects_timed`); the first unit's
   object is `<exe>.o` (`.obj`), the others `<exe>.cgu<N>.o` beside it, and all are linked; objects
   of higher-numbered units from an earlier build are removed. With `$VELT_CODEGEN_UNITS` unset,
-  the count depends on the program's size only (not on the machine,
-  `velt_codegen_llvm/src/units/mod.rs`): one unit below 64 000 VIR statements, else one per
-  16 000, at most 4; above 800 000 statements, one per 200 000, at most 16.
-  `$VELT_CODEGEN_UNITS` = N overrides it (N units, at most the core count; `1`: no split).
+  the split depends on the program only (not on the machine or the clang,
+  `velt_codegen_llvm/src/units/mod.rs`): one unit below 80 000 VIR statements; above, one unit
+  per 24 000 statements, each function in the unit a hash of its call-chain group's first
+  symbol picks, so a unit's contents depend on its own functions and an edit recompiles the
+  units of the functions it changed. `$VELT_CODEGEN_GROUPS` = N takes N such units, `0` the
+  contiguous split by size instead (one per 16 000, at most 4; above 800 000 statements, one
+  per 200 000, at most 16). `$VELT_CODEGEN_UNITS` = N overrides both (N contiguous units, at
+  most the core count; `1`: no split).
   `--emit obj` always writes one object and removes none.
 - **CPU**: `--cpu <name>` (`velt build`, `run`, `test`, `dev --exe`), else
   `$VELT_CPU`, else the root package's `build.cpu`, reaches both backends as
@@ -518,7 +522,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   by trusted users: entries are used as they are. A hit refreshes its time of use
   when that is over an hour old. `-v` appends
   `(<n> of <m> functions|codegen units from the build cache)` to the codegen line, and a `stamp`
-  stage, with `(unchanged: nothing to compile)` when it matched.
+  stage, with `(unchanged: nothing to compile)` when it matched. `--timings` names the clang of
+  a build by the LLVM backend under the codegen line (`compiled by <its version banner>`).
 - Std cache with `VELT_STD_OBJECT=1` (every function it can serve). Release executables
   (`--emit exe`) built by LLVM without debug info (`-g`), with `VELT_STD_OBJECT=1`,
   take std functions out of the program: each std function that is not small (40 statements),

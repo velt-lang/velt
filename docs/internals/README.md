@@ -138,11 +138,10 @@ and the test tiers, see [CONTRIBUTING.md](../../CONTRIBUTING.md).
    trades slower programs for faster builds); textual LLVM IR,
    compiled by clang (`-O3`, or `VELT_LLVM_OPT`, for release builds; unoptimized for `--backend
    llvm`) and, for WebAssembly, by LLVM's `opt` and `llc`. Large programs are split into codegen
-   units that clang compiles in parallel (`velt_codegen_llvm::units`); the root module's
-   functions (the entry file's) get a unit of their own, so a release build after an edit of the
-   entry file recompiles that unit and takes the library units from the build cache, unless the
-   edit changes library code (a new call of a library function, a string a library also uses).
-   The program's other modules are not told apart from packages and stay with the libraries.
+   units that clang compiles in parallel (`velt_codegen_llvm::units`), placed by content: call
+   chains grouped up to a fixed size, each group in the unit a hash of its first function's
+   symbol picks, so a release build after an edit recompiles the units of the functions the edit
+   changed (and of those that import their bodies) and takes the others from the build cache.
    Calls that would grow a
    function past velt_opt's caller limit are `noinline` (`velt_codegen_llvm::inlining`), so LLVM's
    inliner never merges a program into one huge function.

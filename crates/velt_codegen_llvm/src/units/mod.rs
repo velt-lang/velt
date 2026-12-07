@@ -2,7 +2,13 @@
 //!
 //! clang's time is linear in the size of the IR, so a release build of a large program is one
 //! long single-threaded clang run. Large programs (or any, with `VELT_CODEGEN_UNITS`) are split
-//! into units of similar size, one module and one object each:
+//! into units, one module and one object each. By default (`plan_groups`) a unit's contents
+//! depend on its own functions only: call chains are grouped up to a fixed weight
+//! (`place::groups_of`), and each group goes to the unit that a hash of its first function's
+//! symbol picks, one unit per `GROUP_UNIT_WEIGHT`, so a release build after an edit recompiles
+//! the units of the changed functions and of those importing their bodies, and takes the rest
+//! from the build cache. The contiguous split below (`plan_apart`, `VELT_CODEGEN_GROUPS=0`, or
+//! `plan` with `VELT_CODEGEN_UNITS`) cuts units of similar size:
 //! - placement (`place`) keeps call chains together: mutually recursive functions and small
 //!   callees go to the unit of their first caller, larger callees next to it, and units are
 //!   contiguous runs of such groups;
