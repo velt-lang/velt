@@ -49,18 +49,25 @@ pub(crate) fn push_calls(e: &ast::Expr, out: &mut Vec<Span>) {
 }
 
 /// The `push` calls anywhere in `e`, a function's inferred result, outside the functions written
-/// in it (`[xs.push(s)][0]` too): each gives nothing there.
+/// in it (`[xs.push(s)][0]` too): each gives nothing there. A `push` on the left of `??` keeps
+/// its length, which the `??` gives (`(s) => out.push(s) ?? 0` returns a number, #4585).
 pub(crate) fn inferred_result_pushes(e: &ast::Expr, out: &mut Vec<Span>) {
     use ast::ExprKind as E;
     #[derive(Default)]
     struct Find {
         pushes: Vec<Span>,
         fns: Vec<Span>,
+        kept: Vec<Span>,
     }
     impl<'a> velt_syntax::visit::Visit<'a> for Find {
         fn expr(&mut self, e: &'a ast::Expr) {
             match &e.kind {
                 E::Arrow { .. } | E::Function(_) => self.fns.push(e.span),
+                E::Binary {
+                    op: ast::BinaryOp::Nullish,
+                    lhs,
+                    ..
+                } => push_calls(lhs, &mut self.kept),
                 E::Call { callee, .. } => {
                     if matches!(&callee.kind, E::Member { prop, .. } if prop.name == "push") {
                         self.pushes.push(e.span);
@@ -80,7 +87,11 @@ pub(crate) fn inferred_result_pushes(e: &ast::Expr, out: &mut Vec<Span>) {
     let mut find = Find::default();
     velt_syntax::visit::walk_expr(e, &mut find);
     let inside = |p: &Span, f: &Span| f.lo <= p.lo && p.hi <= f.hi;
-    out.extend((find.pushes.into_iter()).filter(|p| !find.fns.iter().any(|f| inside(p, f))));
+    out.extend(
+        find.pushes
+            .into_iter()
+            .filter(|p| !find.fns.iter().any(|f| inside(p, f)) && !find.kept.contains(p)),
+    );
 }
 
 /// The operands of `e` where a `push` call gives nothing (`push_calls`): where its type is joined

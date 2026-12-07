@@ -110,6 +110,7 @@ mod stmt;
 mod stmt_shapes;
 mod stored_all;
 mod this_patterns;
+mod tuple_length;
 pub(crate) use readonly_arrays::is_readonly_array;
 pub(crate) use readonly_arrays::{is_readonly_type, NUMBER_RECORD};
 pub(crate) use stmt_shapes::closure_def;

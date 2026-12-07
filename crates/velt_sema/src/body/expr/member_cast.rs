@@ -81,9 +81,8 @@ impl FnCx<'_, '_> {
         };
         // `m.get(k) as number` (#1710): the present value, as `m.get(k)!` reads it.
         // Only a number or `bool` payload: another is reported as the value that was cast.
-        let scalar = |t: &crate::types::Types, p| {
-            t.is_numeric(p) || t.is_storage_float(p) || p == t.bool_
-        };
+        let scalar =
+            |t: &crate::types::Types, p| t.is_numeric(p) || t.is_storage_float(p) || p == t.bool_;
         let inner = match self.cx.ty.opt_payload(inner.ty) {
             Some(p) if scalar(&self.cx.ty, p) && !self.cx.ty.has_error(inner.ty) => {
                 self.asserted_present(inner, span)

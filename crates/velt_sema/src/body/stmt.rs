@@ -402,6 +402,7 @@ impl FnCx<'_, '_> {
         span: Span,
         out: &mut Vec<hir::Stmt>,
     ) {
+        self.names_past_literal(v);
         if self.literal_pattern_decl(v, out) || self.computed_key_decl(v, out) {
             return;
         }

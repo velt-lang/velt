@@ -1,0 +1,26 @@
+// Closures destructured from one array literal see the names of the pattern in more shapes
+// (#4585): an element that is no closure, a hole, a default taken past the end or for an
+// `undefined`, a rest and a nested pattern. And a `push` on the left of `??` in an arrow's
+// inferred result gives its length. Node twin: destructure_closure_shapes.mjs.
+
+function shapes(): string {
+  const [f, n] = [(): number => n + 1, 41];
+  const [a, , b] = [(): string => "a" + b(), 0, (): string => "b"];
+  const [c, d = (): number => c() * 2] = [(): number => 3];
+  const [e, g = 5] = [(): number => g + 1, undefined];
+  const [h, ...more] = [(): number => more.length, 1, 2, 3];
+  const [p, [q, r]] = [(): string => q() + r(), [(): string => "q", (): string => "r"]];
+  return [f(), a(), d(), e(), h(), p()].join(" ");
+}
+
+function pushes(): string {
+  const out: number[] = [];
+  const add = (s: number) => out.push(s) ?? 0;
+  const lens = [add(1), add(2), add(3)];
+  return lens.join(",") + " " + out.join(",");
+}
+
+function main() {
+  console.log(shapes());
+  console.log(pushes());
+}
