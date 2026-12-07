@@ -42,7 +42,8 @@ mod panic_line;
 /// The std goldens run on wasm32-wasip1.
 #[path = "wasm_goldens/wasi_std.rs"]
 mod wasi_std;
-/// An installed toolchain builds WebAssembly without Rust.
+/// An installed toolchain builds WebAssembly without Rust (its one test runs on Unix hosts).
+#[cfg(unix)]
 #[path = "wasm_goldens/without_rust.rs"]
 mod without_rust;
 
