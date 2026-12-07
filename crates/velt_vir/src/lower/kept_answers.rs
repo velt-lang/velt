@@ -66,7 +66,7 @@
 //! - `types`, `aggs`, `externs`, `extern_map`, `statics`, `static_map`, `str_objects`,
 //!   `symbol_records`, `numbered`, `callees`, `callee_ids`: tables keyed by content, which only
 //!   grow.
-//! - `cell_checks`, `heap_hooks`, `target`, `jit`, `facts_only`: the options and the pass.
+//! - `cell_checks`, `heap_hooks`, `heap_checks`, `target`, `jit`, `facts_only`: the options and the pass.
 //! - `locs`: source locations, from the source map and std's root; handed from pass to pass
 //!   (passes.rs `Handed`).
 //!

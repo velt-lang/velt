@@ -53,7 +53,10 @@ On `main` at `03fde750`, 35 are left: the output, the latch and shared promises,
 mark and the cell checks have gone. `velt_rt_exit` is still exported, though I is done: it runs the
 string counters' report and the debug allocator's quarantine check before `exit`. Once those are
 std's (K S4, L), what is left is `exit(code)`, and M3 replaces it with std's `processExit(code)`
-next to `processMain`.
+next to `processMain`. Since L's B1 a linked program's report and check are std's
+(std/lang/hooks/heap_check.velt, whose `heapExit` takes the place of every `velt_rt_exit` call in
+a build that links a debug runtime); `velt_rt_exit` reports only for the JIT, whose allocations are
+still the runtime's.
 
 Besides its exports, velt_rt holds what no other track names:
 
@@ -288,7 +291,7 @@ debug and release; within 3 percent).
 |---|---|---|---|
 | M1 the thread yield | nothing | `velt_rt_thread_yield` (both crates): std calls `sched_yield` (POSIX) or `SwitchToThread` (Windows) through `declare c`, and nothing on WebAssembly's one thread | the contended lock benchmarks that reach `std/sync/backoff.velt` (bench/concurrent_map, bench/atomics, with `VELT_THREADS` above 1: at 1 they spin), on Linux; on Windows wall clock, interleaved. `cargo test -p veltc --test c_headers` checks the new C declarations |
 | M2 statics without a table | K S4 to its end: step 3b (velt_rt's builder grows adopted strings and bumps the epoch through the table's pointer), S3a (`own`, `join`, `from_bool`), and `str/stats.rs`'s `settle`, `freeze` and `report` in std (`finish` calls the release only under them) | `velt_rt_statics` (both crates), `statics.rs`; `Rt::Statics` becomes the `processStatics` hook call | the position-cache rows (`STR_EPOCH`'s readers) and the exit path under `VELT_RC_STATS`; the leak-counter goldens for correctness |
-| M3 entry in std | the stdout writer, I, L (B2: the quarantine check and `claim_faults` in std), M2 | `main`, `velt_rt_start`, `entry.rs` (with `run_main`), the panic hook, `velt_rt_exit` (std's `processExit`); every executable gets the entry object; `velt dev` calls `processMain` compiled into the program | hello's run instructions (start and exit), executable size, build cost of hello and app10k (debug and release), and the start of `velt dev` |
+| M3 entry in std | the stdout writer, I, L (B1: the quarantine check and the guard in std), M2 | `main`, `velt_rt_start`, `entry.rs` (with `run_main`), the panic hook, `velt_rt_exit` (std's `processExit`); every executable gets the entry object; `velt dev` calls `processMain` compiled into the program | hello's run instructions (start and exit), executable size, build cost of hello and app10k (debug and release), and the start of `velt dev` |
 | M4 the JIT on its library | M3, every prebuilt module's statics defined by the library | `velt_rt_host`, `abi_symbols.rs`, `build.rs`'s table; `velt` exports mimalloc | the start of `velt dev` cold and warm and one reload, for hello and app10k, on Linux and macOS, against compiling the modules in; the library's size per key |
 | M5 the crates | every track, M1 to M4, the wasm executor, F1, F2 | `velt_rt`, `velt_rt_shared`, `velt_text`, velt_link `shared.rs` and `runtime_profile.rs`, `velt_rt_wasm` (its boundary to std); the `velt_rt_` names left in std | the link time of debug builds of hello and app10k on three OSes (wall clock, best of N, interleaved), `velt`'s binary size and the toolchain's size on disk, against the shared runtime |
 

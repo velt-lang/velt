@@ -18,6 +18,7 @@ fn finder(dir: &Path) -> Finder {
         seen: Mutex::default(),
         jit: None,
         debug_runtime: false,
+        heap_checks: false,
     }
 }
 

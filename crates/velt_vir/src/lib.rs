@@ -293,6 +293,11 @@ pub struct LowerOptions<'a> {
     /// release builds for native targets, whose runtime need not see every block (a debug
     /// runtime checking or counting them does). Off, the program is the same without them.
     pub heap_hooks: bool,
+    /// With `heap_hooks`, the build links a debug runtime, whose builds load std's checking
+    /// allocator (`#heap-c`'s `debug-runtime` variant): `velt_main` ends with its report and check
+    /// (`heap_end`), and every exit runs them first (`heap_exit`, which `velt_opt::heap_calls`
+    /// calls in place of `velt_rt_exit`). Off, the program is the same without them.
+    pub heap_checks: bool,
     /// Record what the cycle analysis needs in every pass (closure environments, generator
     /// frames), for [`lower_with_cycle_sites`]. Off, nothing is recorded that is not needed
     /// anyway; the program is the same either way.

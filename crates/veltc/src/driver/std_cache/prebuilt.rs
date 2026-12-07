@@ -116,6 +116,9 @@ pub(crate) struct Finder {
     /// The objects are for a debug runtime (`driver::debug_runtime`: the program's, or `velt`'s for
     /// the JIT), whose builds load std's `debug-runtime` variants: in the key and the toolchain's line.
     debug_runtime: bool,
+    /// The objects allocate through std's checking allocator, as the program does
+    /// (`driver::heap_hooks::prebuilt_checks`).
+    heap_checks: bool,
 }
 
 impl Finder {
@@ -157,6 +160,7 @@ impl Finder {
             .unwrap_or_default();
         // The JIT's runtime is `velt`'s own; a program's, the one it links.
         let debug_runtime = crate::driver::debug_runtime(jit);
+        let heap_checks = crate::driver::heap_hooks::prebuilt_checks(opts.release, jit, &target);
         // The toolchain's objects are for the target's default CPU, and for one kind of runtime,
         // which their manifests' compiler line says (`shipped::compiler_line`).
         let shipped = match (&cpu, std::env::current_exe()) {
@@ -174,6 +178,10 @@ impl Finder {
             .part(cpu.as_deref().unwrap_or("").as_bytes())
             .part(std_root.as_os_str().as_encoded_bytes())
             .part(&[u8::from(debug_runtime)]);
+        // Only where they do: the keys of the other objects stay as they were.
+        if heap_checks {
+            base.part(b"heap-checks");
+        }
         Some(Finder {
             cache,
             manifests,
@@ -186,6 +194,7 @@ impl Finder {
             seen: Mutex::default(),
             jit: None,
             debug_runtime,
+            heap_checks,
         })
     }
 
@@ -380,7 +389,9 @@ impl Finder {
     fn fill_one(&self, module_entry: &str) -> Result<(), String> {
         let cache = self.cache.ok_or("the build cache is off")?;
         let cpu = self.cpu.as_deref();
-        let built = super::prebuilt_object::build(module_entry, &self.std_root, &self.target, cpu)?;
+        let (root, target) = (&self.std_root, &self.target);
+        let built =
+            super::prebuilt_object::build(module_entry, root, target, cpu, self.heap_checks)?;
         let key = self.lookup_key(module_entry);
         let object_key = object_key(&key, &built.files);
         let stored = super::compile::store_kind(cache, KIND, &object_key, &built.object);
@@ -676,26 +687,6 @@ pub(in crate::driver) fn found(
     }
     found
 }
-
-/// After lowering a program that may link prebuilt objects (`sess.prebuilt`, what the check
-/// found): the hooks objects call out to (`prebuilt::calls_out`) exported under their own
-/// symbols, with no facts about their pointers from the program's calls, before the optimizer,
-/// which then keeps each whole (it may still inline it into the program's own callers).
-pub(in crate::driver) fn export_calls_out(sess: &Session, program: &mut vir::Program) {
-    if sess.prebuilt.is_empty() {
-        return;
-    }
-    for h in prebuilt::calls_out() {
-        let symbol = velt_vir::mangle::mangle(&h.qualified());
-        let defined =
-            (program.funcs.iter_mut()).find(|f| f.symbol == symbol && !f.blocks.is_empty());
-        if let Some(f) = defined {
-            f.linkage = vir::Linkage::Export;
-            super::prebuilt_object::unknown_callers(f);
-        }
-    }
-}
-
 /// After `program` (for `target`) is optimized: the objects of the prebuilt modules it calls
 /// into, placed for the link after the std cache's own (`hook<n>.<ext>`, linked or copied as
 /// those are), in `sess.std_objects`, and their thread-local values' externs and the process

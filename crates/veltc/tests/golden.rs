@@ -72,7 +72,7 @@
 //! one per core, at most 16; `1` = sequential);
 //! `VELT_GOLDEN_MODES=debug` (or `release`) checks one build mode only.
 //! The debug-mode run of each program uses the debug runtime's checking allocator
-//! (`VELT_RT_DEBUG_ALLOC=1`, `crates/velt_rt/src/debug_alloc.rs`): a use after free, double free
+//! (`VELT_RT_DEBUG_ALLOC=1`, std/lang/hooks/heap_check.velt): a use after free, double free
 //! or buffer overflow aborts with `velt debug-alloc: ...`. Set `VELT_RT_DEBUG_ALLOC=0` to turn it
 //! off, or `=1` to check the release-mode runs too.
 //! Builds fill and link std's prebuilt hook objects, as an installed toolchain's do

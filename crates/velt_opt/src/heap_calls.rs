@@ -41,10 +41,13 @@ use velt_vir::vir::{
 };
 
 /// The runtime allocator's externs and std's hook for each.
-const HOOKS: [(&str, &str); 3] = [
+const HOOKS: [(&str, &str); 4] = [
     ("velt_rt_alloc", velt_common::std_hook!(heap_alloc)),
     ("velt_rt_realloc", velt_common::std_hook!(heap_realloc)),
     ("velt_rt_free", velt_common::std_hook!(heap_free)),
+    // A build with std's checking allocator lowers it (`LowerOptions::heap_checks`): every exit
+    // reports and checks first.
+    ("velt_rt_exit", velt_common::std_hook!(heap_exit)),
 ];
 
 use velt_vir::heap::{ALLOC_WRAPPER, REALLOC_WRAPPER};

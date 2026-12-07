@@ -1191,8 +1191,8 @@ known whole number where the program has `intWrite`, else `wholeNumberWrite`).
 | `velt_rt_realloc` | `(void* p, uint64_t old_size, uint64_t align, uint64_t new_size) -> void*` |
 | `velt_rt_free` | `(void* p, uint64_t size, uint64_t align)` |
 
-In a release build for a native target, every allocation, growth and free calls mimalloc
-directly: the optimizer's last step (`velt_opt` `heap_calls`) turns each call of the three
+In every build for a native target, debug or release (not under the `velt dev` JIT, nor with
+`VELT_HEAP_HOOKS=0`), every allocation, growth and free calls mimalloc directly: the optimizer's last step (`velt_opt` `heap_calls`) turns each call of the three
 functions into a call of std's hook for it (std/lang/hooks/heap.velt: `heapAlloc`, `heapRealloc`,
 `heapFree`), which calls mimalloc through `declare c` (`mi_malloc`, `mi_malloc_aligned`,
 `mi_realloc`, `mi_realloc_aligned`, `mi_free`, in the runtime's archive) with the same contract: a
@@ -1202,6 +1202,18 @@ with the runtime's message and exit code (through `flushForExit`, `writeStr` and
 panic a `catchVeltPanic` could catch or that could unwind through a `nounwind` call). Array growth
 calls `velt_rt_realloc` for an empty buffer too (an old size of 0 allocates). The runtime's Rust
 uses mimalloc too (its global allocator), so blocks move both ways.
+
+A build that links a debug runtime takes std's checking variant of the hooks instead
+(std/lang/hooks/heap_check.velt, the `debug-runtime` variant of `#heap-c`): mimalloc's functions
+as above, and when the program runs with `VELT_RT_DEBUG_ALLOC=1` every block is checked (the layout
+of the runtime's own `DebugAlloc`: a header and canaries, the poison and the quarantine, the guard's
+fault handler) and with `VELT_RC_STATS=1` counted. `velt_main` then calls std's `heapStart` first
+(it reads the variables) and `heapEnd(code, statics table)` last (the counters' `rc stats:` report,
+after the static atomics' release, and the quarantine's check), and `heap_calls` turns every call
+of `velt_rt_exit` into std's `heapExit`, which reports and checks before it exits. A debug build
+links the shared runtime, which keeps its mimalloc to itself: the static runtime archive is searched
+last for mimalloc's functions (velt_link's helpers archive), so the program has its own copy, whose
+blocks the runtime's Rust never frees.
 
 Every wasm32-wasip1 build, debug or release, calls the same hooks, over wasi-libc's allocator
 instead (std/lang/hooks/heap_wasi.velt, the `wasi` variant of `#heap-c`): `malloc` for an

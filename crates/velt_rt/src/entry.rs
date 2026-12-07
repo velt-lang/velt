@@ -18,8 +18,6 @@
 pub fn init() {
     crate::panic::install_hook();
     ignore_sigpipe();
-    #[cfg(all(debug_assertions, not(velt_rt_host)))]
-    crate::debug_alloc::claim_faults();
 }
 
 /// Writing to a socket whose peer is gone must fail with `EPIPE`, not kill the process: std's
@@ -42,12 +40,17 @@ pub fn run_main(velt_main: extern "C" fn() -> i32) -> i32 {
     finish(code)
 }
 
-/// What happens once `main` returned `code`: the program's end (returns its exit code).
+/// What happens once `main` returned `code`: the program's end (returns its exit code). A linked
+/// program's allocations, their counts and checks are std's (std/lang/hooks/heap_check.velt, whose
+/// end `velt_main` calls); only the JIT's go through the runtime's allocator, whose counters the
+/// host reports here.
 fn finish(code: i32) -> i32 {
-    // What can still make progress (servers, timers, tasks) kept the program alive before
-    // `velt_main` returned: the executor in Velt ends it (std/lang/hooks/sched_end.velt), as
-    // Node's event loop does. After a failure (an uncaught error, or an exit code) nothing waits.
+    #[cfg(velt_rt_host)]
     if code == 0 {
+        // What can still make progress (servers, timers, tasks) kept the program alive before
+        // `velt_main` returned: the executor in Velt ends it (std/lang/hooks/sched_end.velt), as
+        // Node's event loop does. After a failure (an uncaught error, or an exit code) nothing
+        // waits.
         crate::str::stats::settle(tasks_may_run);
         // The leak counters see what the runtime keeps per process as freed (std dropped module
         // state and function properties already: module_blocks.velt, fn_props_env.velt).
@@ -57,15 +60,15 @@ fn finish(code: i32) -> i32 {
         }
         crate::str::stats::freeze(tasks_may_run);
     }
+    #[cfg(velt_rt_host)]
     crate::str::stats::report();
-    #[cfg(all(debug_assertions, not(velt_rt_host)))]
-    crate::debug_alloc::check_quarantine(&crate::GLOBAL_QUARANTINE);
     code
 }
 
 /// Whether a block may still be freed (for the leak counters): a Rust waker is giving back its
 /// reference to a task of the executor in Velt, which may be the last (a reactor thread's late
 /// wake of a task that is done).
+#[cfg(velt_rt_host)]
 fn tasks_may_run() -> bool {
     crate::task::waker::giving_back()
 }
@@ -96,7 +99,8 @@ pub unsafe extern "C" fn velt_rt_statics(t: *const crate::statics::Statics) {
 
 /// At exit, for the leak counters only: the static atomics' references, after the module state.
 /// Among them is `velt/sync/epoch`'s registry, whose lists hold the values retired and not yet
-/// dropped.
+/// dropped. A linked program's own end does this (std/lang/hooks/heap_check.velt `blockEnd`).
+#[cfg(velt_rt_host)]
 fn statics_drop_at_exit() {
     let f = STATICS_DROP.swap(std::ptr::null_mut(), std::sync::atomic::Ordering::Acquire);
     if !f.is_null() {

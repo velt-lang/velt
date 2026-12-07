@@ -1,0 +1,137 @@
+// velt/lang/hooks (internal): what std's checking allocator (heap_check.velt) writes to standard
+// error, byte for byte as velt_rt's `debug_alloc.rs` and `str/stats.rs` did:
+//
+//     velt debug-alloc: <what> (block 0x<hex>, size <n>)
+//     velt debug-alloc: use after free: followed a pointer read from a freed block (address 0x<hex>)
+//     rc stats: retain=<n> release=<n> alloc=<n> free=<n> blocks=<allocated>/<freed>
+//
+// The hex as Rust's `{:#x}`: lowercase, no padding. Nothing here allocates (the heap may be
+// corrupt, and a fault handler writes too): each line is put together in the state block's
+// buffers from the literals' bytes, and written in one call. A failed check then ends the
+// process with `abort`.
+
+import { addressCopy, addressStore, strByteLen, strDataAddress } from "velt/lang/intrinsics";
+import {
+  allocated,
+  casWord,
+  freed,
+  LINE_BUF,
+  REPORT_BUF,
+  REPORT_SIZE,
+  REPORT_TAKEN,
+  SCRATCH,
+} from "./heap_check_state";
+import { abortNow, writeErr } from "#heap-os";
+import { yieldThread } from "#thread-yield";
+
+/** Appends the bytes of literal `text` to the buffer at `buf` (`n` of `room` used); the new `n`. */
+function put(buf: usize, n: usize, room: usize, text: string): usize {
+  const len = strByteLen(text);
+  const k = n + len > room ? room - n : len;
+  // SAFETY: `k` bytes of the literal, into the buffer's room left.
+  unsafe {
+    addressCopy(buf + n, strDataAddress(text), k);
+  }
+  return n + k;
+}
+
+/** Appends `v` in decimal. */
+function putDec(buf: usize, n: usize, room: usize, v: usize): usize {
+  let digits: usize = 1;
+  let rest = v / 10;
+  while (rest > 0) {
+    digits++;
+    rest = rest / 10;
+  }
+  if (n + digits > room) {
+    return n;
+  }
+  let x = v;
+  for (let i: usize = 0; i < digits; i++) {
+    // SAFETY: the buffer's room holds the digits.
+    unsafe {
+      addressStore<u8>(buf + n + digits - 1 - i, (48 + (x % 10)) as u8);
+    }
+    x = x / 10;
+  }
+  return n + digits;
+}
+
+/** Appends `v` as `0x` and lowercase hex digits, no padding (`0x0` for 0). */
+function putHex(buf: usize, n: usize, room: usize, v: usize): usize {
+  let digits: usize = 1;
+  let rest = v >> 4;
+  while (rest > 0) {
+    digits++;
+    rest = rest >> 4;
+  }
+  let at = put(buf, n, room, "0x");
+  if (at + digits > room) {
+    return at;
+  }
+  let x = v;
+  for (let i: usize = 0; i < digits; i++) {
+    const d = x & 15;
+    // SAFETY: as `putDec`.
+    unsafe {
+      addressStore<u8>(buf + at + digits - 1 - i, (d < 10 ? 48 + d : 87 + d) as u8);
+    }
+    x = x >> 4;
+  }
+  return at + digits;
+}
+
+/**
+ * The buffer of the state block `s` for a report: the first report takes it; another thread's
+ * waits there for the process to end.
+ */
+function take(s: usize): usize {
+  while (casWord(s + REPORT_TAKEN, 0, 1) != 0) {
+    yieldThread();
+  }
+  return s + REPORT_BUF;
+}
+
+/** Writes `n` bytes of the report's buffer and ends the process. */
+function end(s: usize, n: usize): never {
+  writeErr(s + REPORT_BUF, n, s + SCRATCH);
+  abortNow();
+}
+
+/** A failed check of block `p`: `velt debug-alloc: <what> (block 0x…, size …)`, then `abort`. */
+export function fail(s: usize, what: string, p: usize, size: usize): never {
+  const buf = take(s);
+  let n = put(buf, 0, REPORT_SIZE, "velt debug-alloc: ");
+  n = put(buf, n, REPORT_SIZE, what);
+  n = put(buf, n, REPORT_SIZE, " (block ");
+  n = putHex(buf, n, REPORT_SIZE, p);
+  n = put(buf, n, REPORT_SIZE, ", size ");
+  n = putDec(buf, n, REPORT_SIZE, size);
+  n = put(buf, n, REPORT_SIZE, ")\n");
+  end(s, n);
+}
+
+/** A fault at `at` inside the guard's range: a pointer read from a freed block was followed. */
+export function followed(s: usize, at: usize): never {
+  const buf = take(s);
+  let n = put(buf, 0, REPORT_SIZE, "velt debug-alloc: use after free: ");
+  n = put(buf, n, REPORT_SIZE, "followed a pointer read from a freed block (address ");
+  n = putHex(buf, n, REPORT_SIZE, at);
+  n = put(buf, n, REPORT_SIZE, ")\n");
+  end(s, n);
+}
+
+/**
+ * The counters' line (`VELT_RC_STATS=1`), with the frozen block counts. The string counts are
+ * the runtime's own buffers', which it no longer makes since std's string core (#2196 K): 0.
+ */
+export function counters(s: usize): void {
+  const buf = s + LINE_BUF;
+  const room: usize = 128;
+  let n = put(buf, 0, room, "rc stats: retain=0 release=0 alloc=0 free=0 blocks=");
+  n = putDec(buf, n, room, allocated(s));
+  n = put(buf, n, room, "/");
+  n = putDec(buf, n, room, freed(s));
+  n = put(buf, n, room, "\n");
+  writeErr(buf, n, s + SCRATCH);
+}

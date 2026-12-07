@@ -314,6 +314,9 @@ struct Cx<'h> {
     /// Lower std's allocator hooks with the first runtime allocator call of each kind
     /// (`LowerOptions::heap_hooks`).
     heap_hooks: bool,
+    /// End `velt_main` and every exit with std's checking allocator's report and check
+    /// (`LowerOptions::heap_checks`).
+    heap_checks: bool,
     /// The target triple, for C and host functions (`LowerOptions::target`).
     target: String,
     /// CPU checks known while lowering (cpu_checks.rs).

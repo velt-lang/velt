@@ -87,9 +87,27 @@ export const imports: Imports = {
   },
   /**
    * The C allocator under generated code's allocations (std/lang/hooks/heap.velt): wasi-libc's
-   * `malloc` under WASI, mimalloc elsewhere (only native release builds call it there).
+   * `malloc` under WASI, mimalloc elsewhere, checked and counted when the program runs with
+   * `VELT_RT_DEBUG_ALLOC=1` or `VELT_RC_STATS=1` in a build that links a debug runtime.
    */
-  "#heap-c": { wasi: "./lang/hooks/heap_wasi.velt", default: "./lang/hooks/heap_mimalloc.velt" },
+  "#heap-c": {
+    wasi: "./lang/hooks/heap_wasi.velt",
+    "debug-runtime": "./lang/hooks/heap_check.velt",
+    default: "./lang/hooks/heap_mimalloc.velt",
+  },
+  /** std's checking allocator's calls of the C library (heap_check.velt), and its guard. */
+  "#heap-os": {
+    win32: "./lang/hooks/heap_check_os_win32.velt",
+    wasi: "./lang/hooks/heap_check_os_none.velt",
+    js: "./lang/hooks/heap_check_os_none.velt",
+    default: "./lang/hooks/heap_check_os_posix.velt",
+  },
+  "#heap-guard": {
+    win32: "./lang/hooks/heap_check_guard_win32.velt",
+    wasi: "./lang/hooks/heap_check_guard_none.velt",
+    js: "./lang/hooks/heap_check_guard_none.velt",
+    default: "./lang/hooks/heap_check_guard_posix.velt",
+  },
   /** Blocks as long-lived as a thread: the C library's, or the runtime's on a JS host. */
   "#mem-lasting": { js: "./lang/hooks/lasting_js.velt", default: "./lang/hooks/lasting_c.velt" },
   /** stdout and stderr's writer; `#stdout-os`: its OS calls, `#out-libc`: per C library. */

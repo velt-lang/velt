@@ -48,3 +48,11 @@ export const ENV_OWN = new Atomic<u32>(0);
  * program, which arms it, read one word (velt_common `std_hooks/prebuilt.rs`, "State").
  */
 export const SHARE_OFF_LINK = new Atomic<u64>(0);
+
+/**
+ * std's checking allocator (heap_check_state.velt, a build that links a debug runtime): 0 until
+ * `velt_main` starts, then its mode in the low bits and the address of its state block. A process
+ * static so that the prebuilt objects such a build links check and count their blocks with the
+ * program's quarantine and counters (velt_common `std_hooks/prebuilt.rs`, "State").
+ */
+export const HEAP_CHECK = new Atomic<u64>(0);

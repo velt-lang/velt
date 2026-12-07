@@ -1,0 +1,90 @@
+// velt/lang/hooks (internal): the guard of std's checking allocator (heap_check.velt, #872) on
+// macOS and Linux, the `#heap-guard` variant, as velt_rt's `guard.rs` did. When the checks
+// turn on, a range of address space nobody can access is reserved (256 MiB on each side of its
+// middle), and freed blocks are filled with an address a little past that middle: a pointer read
+// from a freed block faults inside the range when followed, and the handler installed here for
+// `SIGSEGV` and `SIGBUS` reports `use after free` instead of the plain crash. A fault outside the
+// range puts the previous handler back and returns: the instruction faults again into it.
+
+import { Ptr, export as cExport } from "velt/ffi";
+import { addressLoad, addressStore, exportedAddress, inline } from "velt/lang/intrinsics";
+import { ACTIONS, GUARD_START, ld, mode, stateOf, st } from "./heap_check_state";
+import { followed } from "./heap_check_report";
+import * as sg from "#sched-signal";
+
+declare c("c") function mmap$check(
+  addr: Ptr<u8> | null,
+  len: usize,
+  prot: i32,
+  flags: i32,
+  fd: i32,
+  offset: i64,
+): Ptr<u8> | null;
+declare c("c") function sigaction$check(sig: i32, act: Ptr<u8> | null, old: Ptr<u8> | null): i32;
+
+/** `PROT_NONE`, `MAP_PRIVATE` (the same on both). */
+const PROT_NONE: i32 = 0;
+const MAP_PRIVATE: i32 = 2;
+/** `MAP_FAILED`: `(void *)-1`. */
+const MAP_FAILED: usize = 0xffffffffffffffff;
+
+@inline("always")
+function ptr(a: usize): Ptr<u8> | null {
+  // SAFETY: only passed to the C library, as memory the caller names, or `NULL`.
+  return unsafe { Ptr.orNull<u8>(a) };
+}
+
+/**
+ * Reserves `size` bytes of address space nobody can access and installs the fault handler (the
+ * state block `s` keeps the previous handlers): the range's start, 0 when nothing was reserved.
+ */
+export function reserve(s: usize, size: usize): usize {
+  const flags = MAP_PRIVATE | sg.MAP_ANON | sg.MAP_NORESERVE;
+  // SAFETY: maps fresh address space, accessible to nobody.
+  const p = unsafe { mmap$check(null, size, PROT_NONE, flags, -1, 0) };
+  const start = p === null ? 0 : Ptr.addressOf(p);
+  if (start == 0 || start == MAP_FAILED || !sg.SUPPORTED) {
+    return 0;
+  }
+  st(s + GUARD_START, start);
+  const ours = s + ACTIONS + 2 * sg.ACTION_SIZE;
+  // SAFETY: `onFault` has the C signature of a handler that takes the signal's information.
+  st(ours, unsafe { exportedAddress(onFault) });
+  // SAFETY: a `struct sigaction` of the state block's, zeroed: an empty mask.
+  unsafe {
+    addressStore<i32>(ours + sg.FLAGS_AT, sg.SA_SIGINFO | sg.SA_ONSTACK);
+  }
+  claim(s, sg.SIGSEGV, 0);
+  claim(s, sg.SIGBUS, 1);
+  return start;
+}
+
+/** Makes the handler `sig`'s, keeping the one it replaces in slot `k`. */
+function claim(s: usize, sig: i32, k: usize): void {
+  // SAFETY: two `struct sigaction`s of the state block's: the previous one is written while it
+  // is still the one that runs, and read only by `onFault`.
+  unsafe {
+    sigaction$check(sig, null, ptr(s + ACTIONS + k * sg.ACTION_SIZE));
+    sigaction$check(sig, ptr(s + ACTIONS + 2 * sg.ACTION_SIZE), null);
+  }
+}
+
+/**
+ * The handler: a fault inside the reservation is a pointer read from a freed block, reported;
+ * any other puts the previous handler back and returns, to fault again into it.
+ */
+@cExport("std_heap_check_fault")
+function onFault(sig: i32, info: usize, context: usize): void {
+  const s = stateOf(mode());
+  // SAFETY: the system's `siginfo_t` for this fault is at `info`.
+  const at = unsafe { addressLoad<usize>(info + sg.SI_ADDR_AT) };
+  const start = s == 0 ? 0 : ld(s + GUARD_START);
+  if (start != 0 && at >= start && at - start < 536870912) {
+    followed(s, at);
+  }
+  const k: usize = sig == sg.SIGSEGV ? 0 : 1;
+  // SAFETY: the previous `struct sigaction` `claim` kept; `sigaction` may be called here.
+  unsafe {
+    sigaction$check(sig, ptr(s + ACTIONS + k * sg.ACTION_SIZE), null);
+  }
+}

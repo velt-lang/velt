@@ -270,7 +270,8 @@ pub(crate) fn ship(hooks: &Path, target: &str) -> Vec<(String, Result<(), String
     let compiler = compiler_line(crate::driver::debug_runtime(false));
     let each = |m: &'static str| -> Result<(), String> {
         let std_root = velt_loader::std_root().ok_or("no std root")?;
-        let built = super::prebuilt_object::build(m, &std_root, target, None)?;
+        let heap = crate::driver::heap_hooks::prebuilt_checks(true, false, target);
+        let built = super::prebuilt_object::build(m, &std_root, target, None, heap)?;
         write(dir, m, &built, &std_root, &compiler, target)
     };
     modules

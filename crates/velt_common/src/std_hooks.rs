@@ -258,6 +258,10 @@ with_inspect_hooks! {
     /// The executor's link to the off-task hub (share_off_link.velt), which `velt_main` arms and
     /// the executor's object on WebAssembly reads: not in the runtime's table.
     share_off_link => lang_hooks_process_statics, "SHARE_OFF_LINK", process_static, lowered;
+    /// std's checking allocator (heap_check_state.velt): its mode and state block, which the
+    /// prebuilt objects of a build that links a debug runtime check and count blocks with too:
+    /// not in the runtime's table.
+    heap_check => lang_hooks_process_statics, "HEAP_CHECK", process_static, lowered;
 
     // process.velt: the builtin `process` namespace (`velt_sema` `process.rs`).
     /// `process.stdout.write(s)` / `process.stderr.write(s)`.
@@ -341,6 +345,17 @@ with_inspect_hooks! {
     /// The buffer of `arrayZeroed` (`Buffer.alloc`, typed arrays): `(size, align)`, the address of
     /// `size` zero bytes from mimalloc's zeroed allocation. Lowering calls it itself.
     heap_alloc_zeroed => lang_hooks_heap, "heapAllocZeroed", sig((u64, u64) -> u64), lowered;
+    /// `velt_main`'s first call in a build with std's checking allocator (`debug-runtime`,
+    /// `velt_vir::LowerOptions::heap_checks`): it reads `VELT_RT_DEBUG_ALLOC` and `VELT_RC_STATS`.
+    heap_start => lang_hooks_heap, "heapStart", sig(() -> void), lowered;
+    /// The end of `velt_main` in a build with std's checking allocator (`debug-runtime`,
+    /// `velt_vir::LowerOptions::heap_checks`): `(code, statics table)`, after stdout's flush. With
+    /// the counters on (`VELT_RC_STATS=1`) and a code of 0, what the static atomics hold goes
+    /// first (the table's release); then the `rc stats:` report, and the quarantine's check.
+    heap_end => lang_hooks_heap, "heapEnd", sig((i32, usize) -> void), lowered;
+    /// `velt_rt_exit`'s calls in such a build (velt_opt `heap_calls`): the report and the check of
+    /// `heapEnd`, then the exit.
+    heap_exit => lang_hooks_heap, "heapExit", sig((i32) -> never), lowered;
     /// cpu.velt, after the statics (`entry.rs`, #3222): the CPU word, the `--cpu` check.
     cpu_start => lang_hooks_cpu, "cpuStart", sig(() -> void), lowered, replaces("velt_rt_check_cpu");
     // sched.velt: the executor in Velt (#2649), with `VELT_SCHEDULER=std` ([`std_scheduler`]).

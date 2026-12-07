@@ -1,18 +1,17 @@
-//! The allocator of release builds (#2196): std's hooks over mimalloc (std/lang/hooks/heap.velt),
+//! The allocator of native builds (#2196): std's hooks over mimalloc (std/lang/hooks/heap.velt),
 //! which `velt_opt`'s `heap_calls` calls in place of the runtime's allocator. The hooks are
 //! std-only, so a golden can't call them: std is copied with a probe module added that exports
-//! them, and `velt` uses it through `$VELT_STD` (as str_data_once.rs does). Release builds only:
-//! a debug build links the runtime's shared library, which keeps mimalloc to itself.
+//! them, and `velt` uses it through `$VELT_STD` (as str_data_once.rs does).
 //!
 //! What the goldens can't reach is checked here: a size of 0, alignments past 8, growing and
 //! shrinking with the contents kept, a reallocation past the array length limit and one larger
-//! than memory, each stop with the runtime's message. And which builds call the hooks: release
-//! builds, not debug ones, nor a release build asked to count blocks (`VELT_RC_STATS=1`), nor one
-//! linked against a debug runtime, whose checks and counts are asked for when the program runs.
+//! than memory, each stop with the runtime's message. And which builds call the hooks: native and
+//! wasm32-wasip1 builds, debug and release, whatever variables they are built with, unless
+//! `VELT_HEAP_HOOKS=0`; not a JS host's module. A build that links a debug runtime takes the
+//! checking variant (heap_check.rs tests its checks and counts).
 //!
 //! The runtime these tests link is the profile's own: a debug one under `cargo test`. The probes
-//! set `VELT_HEAP_HOOKS=1`, which makes a release build call the hooks with it too (they never
-//! run with `VELT_RT_DEBUG_ALLOC` or `VELT_RC_STATS` set).
+//! never run with `VELT_RT_DEBUG_ALLOC` or `VELT_RC_STATS` set.
 
 use std::path::Path;
 use std::process::Output;
@@ -538,37 +537,31 @@ fn calls(dir: &test_dir::TestDir, args: &[&str], env: &[(&str, &str)]) -> Calls 
 }
 
 #[test]
-fn release_builds_call_the_hooks_and_debug_builds_the_runtime() {
+fn native_builds_call_the_hooks_debug_and_release() {
     let dir = test_dir::TestDir::new();
     probe_std(&dir);
-    let on = ("VELT_HEAP_HOOKS", "1");
-    assert_eq!(calls(&dir, &["--release"], &[on]), HOOKS);
-    // A debug build, whose runtime counts every block (`VELT_RC_STATS`), calls the runtime's.
-    assert_eq!(calls(&dir, &[], &[on]), RUNTIME);
-    // Every wasm32-wasip1 build calls the hooks, over wasi-libc's `malloc`, without the variable
-    // too: its runtime neither checks nor counts blocks. A JS host's module keeps its runtime's
-    // allocator, the run-time size through the wrapper as every release build without the hooks.
+    assert_eq!(calls(&dir, &["--release"], &[]), HOOKS);
+    // A debug build too: with a debug runtime (this profile's), std's checking variant, which
+    // checks and counts every block when the program asks (heap_check.rs).
+    assert_eq!(calls(&dir, &[], &[]), HOOKS);
+    // Every wasm32-wasip1 build calls the hooks, over wasi-libc's `malloc`. A JS host's module
+    // keeps its runtime's allocator, the run-time size through the wrapper as every release build
+    // without the hooks.
     let wasi = ["--target", "wasm32-wasip1"];
     assert_eq!(calls(&dir, &wasi, &[]), HOOKS);
     let wasi_release = ["--release", "--target", "wasm32-wasip1"];
     assert_eq!(calls(&dir, &wasi_release, &[]), HOOKS);
-    let wasi_off = ("VELT_HEAP_HOOKS", "0");
-    assert_eq!(calls(&dir, &wasi_release, &[wasi_off]), RUNTIME_RELEASE);
-    let js = ["--release", "--target", "wasm32-unknown-unknown"];
-    assert_eq!(calls(&dir, &js, &[on]), RUNTIME_RELEASE);
-    // Asked to count or check blocks, a release build keeps the runtime's allocator.
-    let counted = ("VELT_RC_STATS", "1");
-    assert_eq!(calls(&dir, &["--release"], &[on, counted]), RUNTIME_RELEASE);
-    let checked = ("VELT_RT_DEBUG_ALLOC", "1");
-    assert_eq!(calls(&dir, &["--release"], &[on, checked]), RUNTIME_RELEASE);
     let off = ("VELT_HEAP_HOOKS", "0");
-    assert_eq!(calls(&dir, &["--release"], &[off]), RUNTIME_RELEASE);
-    // Without the variable, the runtime decides: a debug one (this profile's) keeps its
-    // allocator, so the program may still run with its checks and counts.
-    let plain = calls(&dir, &["--release"], &[]);
-    if cfg!(debug_assertions) {
-        assert_eq!(plain, RUNTIME_RELEASE);
+    assert_eq!(calls(&dir, &wasi_release, &[off]), RUNTIME_RELEASE);
+    let js = ["--release", "--target", "wasm32-unknown-unknown"];
+    assert_eq!(calls(&dir, &js, &[]), RUNTIME_RELEASE);
+    // The variables are the program's when it runs, not the build's.
+    for var in ["VELT_RC_STATS", "VELT_RT_DEBUG_ALLOC"] {
+        assert_eq!(calls(&dir, &["--release"], &[(var, "1")]), HOOKS, "{var}");
+        assert_eq!(calls(&dir, &[], &[(var, "1")]), HOOKS, "{var}");
     }
+    assert_eq!(calls(&dir, &["--release"], &[off]), RUNTIME_RELEASE);
+    assert_eq!(calls(&dir, &[], &[off]), RUNTIME);
 }
 
 /// The wrappers stay out of line and carry the runtime allocator's memory effects (rt_abi.md
@@ -781,9 +774,8 @@ fn a_release_build_on_a_debug_runtime_runs_with_its_checks_and_counts() {
 }
 
 /// `Buffer.alloc` (std's `arrayZeroed`) takes mimalloc's zeroed allocation in a build with the
-/// hooks, whose fresh pages are already zero and stay untouched until written, and the runtime's
-/// allocation and a memset in a debug build, whose allocator checks and counts the block. Either
-/// way the bytes read as 0.
+/// hooks, whose fresh pages are already zero and stay untouched until written: in a debug build
+/// through the checking variant, which zeroes a checked block itself. The bytes read as 0.
 #[test]
 fn zeroed_arrays_come_from_the_zeroed_allocation_with_the_hooks() {
     let dir = test_dir::TestDir::new();
@@ -820,7 +812,10 @@ fn zeroed_arrays_come_from_the_zeroed_allocation_with_the_hooks() {
             .any(|l| l.contains("= call fn#") && l.contains("heapAllocZeroed(")),
         "the hook is not called"
     );
-    assert!(!zalloc(&vir(&[])), "a debug build calls mimalloc");
+    assert!(
+        zalloc(&vir(&[])),
+        "a debug build's checking variant calls mimalloc's too"
+    );
     for args in [&["run", "--release"][..], &["run"][..]] {
         let out = velt(&dir, "zeroed", main, args);
         let stdout = String::from_utf8_lossy(&out.stdout);

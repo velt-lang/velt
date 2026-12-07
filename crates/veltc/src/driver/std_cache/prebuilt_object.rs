@@ -53,12 +53,14 @@ pub(super) struct Built {
 
 /// Compile object `module_entry` (the std module table entry naming it, `prebuilt::object_of`:
 /// the hooks of its modules) for `target` and
-/// `cpu`, from the std at `std_root`.
+/// `cpu`, from the std at `std_root`; `heap_checks` with std's checking allocator
+/// (`prebuilt::heap_checks`).
 pub(super) fn build(
     module_entry: &str,
     std_root: &Path,
     target: &str,
     cpu: Option<&str>,
+    heap_checks: bool,
 ) -> Result<Built, String> {
     let wasm = velt_codegen_llvm::is_wasm(target);
     let host = js_host(target);
@@ -106,10 +108,11 @@ pub(super) fn build(
         no_cpu_extensions: false,
         counted_seed: None,
         jit: false,
-        // The object is shared by every release build, whichever runtime it links (a debug one
-        // checks and counts every block: driver/heap_hooks.rs), so it keeps the runtime's
-        // allocator.
-        heap_hooks: false,
+        // The objects of a build that links a debug runtime allocate as the program does, through
+        // std's checking allocator, whose state is the program's (the process static
+        // `HEAP_CHECK`); the others keep the runtime's allocator.
+        heap_hooks: heap_checks,
+        heap_checks,
         cycle_sites: false,
     };
     let mut program = velt_vir::lower_checked(&hir, &lower).map_err(|d| {
@@ -282,6 +285,25 @@ fn entry_points(
         }
     }
     Ok(entries)
+}
+
+/// After lowering a program that may link prebuilt objects (`sess.prebuilt`, what the check
+/// found): the hooks objects call out to (`prebuilt::calls_out`) exported under their own
+/// symbols, with no facts about their pointers from the program's calls, before the optimizer,
+/// which then keeps each whole (it may still inline it into the program's own callers).
+pub(in crate::driver) fn export_calls_out(sess: &Session, program: &mut vir::Program) {
+    if sess.prebuilt.is_empty() {
+        return;
+    }
+    for h in prebuilt::calls_out() {
+        let symbol = velt_vir::mangle::mangle(&h.qualified());
+        let defined =
+            (program.funcs.iter_mut()).find(|f| f.symbol == symbol && !f.blocks.is_empty());
+        if let Some(f) = defined {
+            f.linkage = vir::Linkage::Export;
+            unknown_callers(f);
+        }
+    }
 }
 
 /// Make each hook of `prebuilt::calls_out` that the world lowered a declaration (`Import`) under
