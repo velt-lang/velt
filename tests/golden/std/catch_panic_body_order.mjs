@@ -34,6 +34,27 @@ async function throwsLate() {
 }
 
 async function main() {
+  console.log(await catchPanic(async () => await steps("alone", 2), () => console.log("first run: alone")));
+  const held = async () => await steps("held", 1);
+  console.log(await catchPanic(held, () => console.log("first run: held")));
+  let count = 0;
+  console.log(
+    await catchPanic(
+      async () => {
+        count++;
+        await null;
+        count++;
+        return `count ${count}`;
+      },
+      () => console.log(`first run: count ${count}`),
+    ),
+  );
+  console.log(
+    await catchPanic(
+      async () => await catchPanic(async () => await steps("inner", 1), () => console.log("first run: inner")),
+      () => console.log("first run: outer"),
+    ),
+  );
   console.log(await catchPanic(async () => await steps("never", 0), () => console.log("first run: never")));
   const o = other();
   console.log(await catchPanic(async () => await steps("waits", 2), () => console.log("first run: waits")));

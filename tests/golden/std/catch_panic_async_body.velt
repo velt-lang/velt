@@ -44,6 +44,22 @@ async function run(label: string, body: () => Promise<string>): Promise<void> {
 }
 
 async function main() {
+  // Nothing else queued: `afterFirstRun` comes at the body's first `await` (of a settled value),
+  // before the rest of it runs and panics.
+  try {
+    await catchPanic(
+      async () => {
+        console.log("order: start");
+        await null;
+        console.log("order: after a wait");
+        await null;
+        return fail("after two waits");
+      },
+      () => console.log("order: first run"),
+    );
+  } catch (e) {
+    console.log(`order: caught ${e instanceof PanicError}`);
+  }
   await run("early", async () => await early());
   await run("late", async () => await late());
   await run("nested", async () => await nested());

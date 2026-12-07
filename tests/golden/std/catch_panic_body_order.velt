@@ -1,8 +1,10 @@
 // check: no leaks
 // The order of what `catchPanic` runs, against Node's `async (body) => await body()` (its
 // `afterFirstRun` called right after `body()` returns): an async body runs at once up to its
-// first wait, also when `catchPanic`'s promise is only stored; one that waits lets the program's
-// other queued steps run first, in Node's order; a synchronous body runs its own code after the
+// first wait (its first `await`, of a settled value too, also with nothing else queued, held in
+// a variable, or nested), also when `catchPanic`'s promise is only stored; one that waits lets
+// the program's other queued steps run first, in Node's order; a synchronous body runs its own
+// code after the
 // promise it starts and returns; `afterFirstRun` comes after the first run, whether that ended
 // waiting, at the end, or with a throw; a throw, before or after the first wait, is caught as a
 // rejection; and a body that never waits gives its value. An async body is polled by
@@ -35,6 +37,34 @@ async function throwsLate(): Promise<string> throws Error {
 }
 
 async function main() {
+  // Nothing else queued: the first run still ends at the body's first `await` (of a settled
+  // value), not at its first real wait or its end.
+  console.log(
+    await catchPanic(async () => await steps("alone", 2), () => console.log("first run: alone")),
+  );
+  // The body held in a variable, and one that counts its own steps.
+  const held = async (): Promise<string> => await steps("held", 1);
+  console.log(await catchPanic(held, () => console.log("first run: held")));
+  let count = 0;
+  console.log(
+    await catchPanic(
+      async () => {
+        count++;
+        await null;
+        count++;
+        return `count ${count}`;
+      },
+      () => console.log(`first run: count ${count}`),
+    ),
+  );
+  // Nested: each first run reported where it ends.
+  console.log(
+    await catchPanic(
+      async () =>
+        await catchPanic(async () => await steps("inner", 1), () => console.log("first run: inner")),
+      () => console.log("first run: outer"),
+    ),
+  );
   // Never waits.
   console.log(
     await catchPanic(async () => await steps("never", 0), () => console.log("first run: never")),
