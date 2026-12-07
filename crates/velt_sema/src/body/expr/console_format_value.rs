@@ -197,8 +197,12 @@ impl FnCx<'_, '_> {
         let h = self.printed_expr(f);
         let t = self.cx.widened(h.ty);
         let string = matches!(self.cx.ty.kind(t), TyKind::Str);
+        // A string literal type's format string (`"x" | "y"`) is passed as the `string` it is.
         let cond = match string {
-            true => hooks::console_formats(ty::Str::of(h)).emit(self, bool_, span),
+            true => {
+                let h = self.widen_value(h);
+                hooks::console_formats(ty::Str::of(h)).emit(self, bool_, span)
+            }
             false => {
                 let h = self.share_if_place(h);
                 let h = self.coerce(h, any);
@@ -207,7 +211,7 @@ impl FnCx<'_, '_> {
         };
         let h = self.printed_expr(f);
         let h = match string {
-            true => h,
+            true => self.widen_value(h),
             false => {
                 let h = self.share_if_place(h);
                 let h = self.coerce(h, any);
@@ -297,7 +301,10 @@ impl FnCx<'_, '_> {
         self.cx.hook_fn(&HOOKS[hook], span);
         let (mut nums, mut strs) = (vec![], vec![]);
         for (h, &k) in held.iter().zip(kinds) {
+            // A literal type's value (`"x" | "y"`, `1 | 2`) as its base type's, which its kind is
+            // (`typed_kind`).
             let v = self.held_value(h);
+            let v = self.widen_value(v);
             match k {
                 TYPED_NUM => nums.push(self.coerce(v, f64)),
                 TYPED_STR => strs.push(v),
