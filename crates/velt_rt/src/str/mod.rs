@@ -30,7 +30,6 @@ mod push;
 mod recent;
 pub(crate) use recent::use_epoch;
 mod slice;
-pub mod stats;
 #[cfg(test)]
 mod tests;
 pub(crate) mod work;

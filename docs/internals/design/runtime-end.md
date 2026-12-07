@@ -206,6 +206,12 @@ runtime:
    `mi_free`, `mi_zalloc`, `mi_zalloc_aligned`, `mi_option_set_default`) instead of
    `velt_rt_*`. The JIT's symbol table is that list. The library leaves them undefined, as it
    leaves `velt_rt_*` undefined.
+   Done ahead of M4 (track L): `velt dev`'s programs and the library's objects allocate through
+   std's heap hooks; `velt` exports the `mi_*` functions next to `velt_rt_*` and the JIT's symbol
+   table carries them (veltc `dev/process_statics.rs`). In a debug `velt` the JIT loads the
+   checking variant (`debug-runtime`), whose modules Cranelift compiles into every program (about
+   8% of a small program's start, measured by instructions; a release `velt` loads the plain
+   variant and starts at or below what it did). M4 moves those modules into the library too.
 3. **The C library.** The library's and the program's `declare c` calls of libc resolve against
    the libc `velt` already loads.
 4. **The start.** The host looks up `processMain` (a `velt_hook_*` symbol of the library), and
@@ -219,8 +225,8 @@ runtime:
    `velt` exports at the time: `velt_rt_*` before the JIT step, the mimalloc entry points after.
    The JIT step itself is built and measured on Linux and macOS.
 
-`velt dev`'s programs do not use the debug allocator (`VELT_RT_DEBUG_ALLOC`); `velt_rt_host`
-leaves it out too.
+`velt dev`'s programs in a debug `velt` use std's checking allocator (`VELT_RT_DEBUG_ALLOC`,
+`VELT_RC_STATS`), as linked programs do; `velt_rt_host`'s own Rust leaves it out.
 
 ### Debug builds once `velt_rt_shared` is gone
 

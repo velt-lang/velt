@@ -42,8 +42,6 @@ impl VeltStrArray {
         }
         crate::bytes::check_array_len(v.len());
         let mut v = std::mem::ManuallyDrop::new(v);
-        // Generated code frees the buffer like one of its own blocks (leak counters).
-        crate::str::stats::block_alloc();
         VeltStrArray {
             ptr: v.as_mut_ptr(),
             len: v.len() as u64,
@@ -58,7 +56,6 @@ impl VeltStrArray {
 impl VeltStrArray {
     pub(crate) unsafe fn free(&mut self) {
         if self.cap > 0 {
-            crate::str::stats::block_free();
             let mut v = Vec::from_raw_parts(self.ptr, self.len as usize, self.cap as usize);
             for s in v.iter_mut() {
                 crate::str::str_drop(s);

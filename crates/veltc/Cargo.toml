@@ -29,6 +29,9 @@ velt_doc = { path = "../velt_doc" }
 velt_registry = { path = "../velt_registry" }
 # The runtime as an rlib, for the `velt dev` JIT host.
 velt_rt_host = { path = "../velt_rt_host" }
+# mimalloc's C functions, which `velt dev`'s programs allocate with through std's heap hooks
+# (src/dev/process_statics.rs): the same library velt_rt_host makes `velt`'s global allocator.
+libmimalloc-sys = { version = "0.1.49", default-features = false }
 # `velt check --json`.
 serde_json = "1.0.151"
 notify = "8"

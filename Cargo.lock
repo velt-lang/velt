@@ -1633,6 +1633,7 @@ version = "0.6.0"
 dependencies = [
  "flate2",
  "libc",
+ "libmimalloc-sys",
  "lsp-server",
  "lsp-types",
  "notify",

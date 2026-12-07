@@ -16,8 +16,6 @@
 use std::alloc::{self, Layout};
 use std::sync::atomic::{fence, AtomicU64, Ordering};
 
-use super::stats;
-
 /// Bytes before the text of an ASCII buffer (the count).
 const COUNT: usize = 8;
 /// Bytes before the text of a non-ASCII buffer (crumbs, lone, count).
@@ -120,7 +118,6 @@ pub(super) fn alloc(cap: usize, header: bool) -> *mut u8 {
     if base.is_null() {
         alloc::handle_alloc_error(l);
     }
-    stats::alloc();
     // SAFETY: fresh allocation, 8-aligned, large enough for the prefix.
     unsafe {
         let data = base.add(prefix(header));
@@ -164,7 +161,6 @@ pub(super) unsafe fn grow(data: *mut u8, cap: usize, new_cap: usize, header: boo
 pub(super) unsafe fn add_header(data: *mut u8, cap: usize, len: usize, new_cap: usize) -> *mut u8 {
     let new = alloc(new_cap, true);
     std::ptr::copy_nonoverlapping(data, new, len);
-    stats::free();
     let l = layout(cap, false);
     crate::mem::raw::free(data.sub(COUNT), l.size(), l.align());
     new
@@ -183,7 +179,6 @@ pub(super) unsafe fn is_unique(data: *mut u8) -> bool {
 /// # Safety
 /// `data` must be a live buffer the caller holds a reference to.
 pub(super) unsafe fn retain(data: *mut u8) {
-    stats::retain();
     count(data).fetch_add(1, Ordering::Relaxed);
 }
 
@@ -220,13 +215,11 @@ pub(super) unsafe fn resolve_lone(data: *mut u8, n: usize) {
 pub(super) unsafe fn release(data: *mut u8, cap: usize, header: bool) {
     let c = count(data);
     if c.load(Ordering::Acquire) != 1 {
-        stats::release();
         if c.fetch_sub(1, Ordering::Release) != 1 {
             return;
         }
         fence(Ordering::Acquire);
     }
-    stats::free();
     if header {
         return free_with_header(data, cap);
     }

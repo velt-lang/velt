@@ -828,10 +828,8 @@ async function main() {
 }
 
 /// TLS streams closed at the end of `main` end the program, with a reactor thread of the runtime
-/// that may wake a finished task late (its socket's readiness after the close) while the block
-/// counters wait for wakers giving their reference back (task/waker.rs `giving_back`). Its block
-/// counts are not compared: a waker not yet giving back is not waited for (#2842;
-/// [`std_runs_ending`]).
+/// that may wake a finished task late (its socket's readiness after the close). Its block counts
+/// are not compared: a waker not yet giving back is not waited for (#2842; [`std_runs_ending`]).
 #[test]
 fn tls_streams_closed_at_the_end_end_the_program() {
     std_runs_ending(
