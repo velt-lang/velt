@@ -71,10 +71,10 @@ export class AsyncGenerator<T, E = never> implements AsyncIterator<T, E>, AsyncI
   // error. (JavaScript throws that error into the body at its `yield`, where a `catch` could
   // take it; Velt can't throw into an async generator yet, so its `catch` blocks don't run.)
   // `none` is the `undefined` the call slot passes (see `Generator`'s).
-  async [GENERATOR_RETURN_VALUE](
-    value: any,
-    none: any,
-  ): Promise<{ value: any; done: boolean }, any> {
+  async [GENERATOR_RETURN_VALUE](value: any, none: any): Promise<{
+    value: any;
+    done: boolean;
+  }, any> {
     const mine = await this.takeTurn();
     try {
       let v: any = none;
