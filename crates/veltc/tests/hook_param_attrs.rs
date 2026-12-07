@@ -463,6 +463,55 @@ function setT<T extends Cb>(x: T): number { return setC(x); }",
 }
 
 #[test]
+fn params_a_function_value_typed_by_a_type_parameter_may_write_are_not_readonly() {
+    // The function value's written param is a type parameter of a generic function or class
+    // whose instance is not known where the value is made: it stands for its bound (`U extends
+    // Inc`: the classes implementing `Inc`; `U extends C`: `C`), so `w` keeps no attribute.
+    let common = "
+interface Inc { inc(): void; }
+class C implements Inc { n: number = 0; inc(): void { this.n = this.n + 1; } }
+function f(w: C, q: C, h: H): number {
+  let s = 0;
+  for (let i = 0; i < 3; i++) { s = s + w.n; h.cb(q); }
+  return s;
+}
+";
+    let holder =
+        "class H { cb: (x: C) => number; constructor(cb: (x: C) => number) { this.cb = cb; } }";
+    let mut wrong = vec![];
+    for (name, decls, made) in [
+        (
+            "closure_in_generic_function",
+            "function mk<U extends Inc>(): (x: U) => number { return (x: U) => { x.inc(); return 1; }; }",
+            "new H(mk<C>())",
+        ),
+        (
+            "generic_function_value_in_generic",
+            "function setC(x: C): number { x.inc(); return 1; }
+function bumpT<T extends C>(x: T): number { return setC(x); }
+function mk<U extends C>(): (x: U) => number { const cb: (x: U) => number = bumpT; return cb; }",
+            "new H(mk<C>())",
+        ),
+        (
+            "closure_in_generic_method",
+            "class K<U extends Inc> { run(x: U): number { const cb = (y: U) => { y.inc(); return 1; }; return cb(x); } }
+const k = new K<C>();",
+            "new H((x: C) => k.run(x))",
+        ),
+    ] {
+        let src = format!(
+            "{common}{holder}\n{decls}\nfunction main() {{ const c = new C(); console.log(f(c, c, {made}), c.n); }}\n"
+        );
+        let v = vir(&format!("fn_value_param_{name}"), &src);
+        let f = params(&v, "_V1f(", "");
+        if !attrs_free(&f[..1]) {
+            wrong.push(format!("{name}: f's params {f:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
 fn params_function_values_only_read_stay_readonly() {
     // The function value reads its param: nothing it runs writes a `Cb`.
     let src = fn_value_program("", "(x) => x.c.s.length", "q.cb(q);");

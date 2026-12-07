@@ -55,8 +55,8 @@ pub(crate) fn code_written(cx: &Ctx) -> FxHashSet<DefId> {
     let writes_this =
         |m: DefId| (cx.fn_info(m).this.as_ref()).is_some_and(|t| t.mode == PassMode::BorrowMut);
     let writers = classes_with(cx, writes_this);
-    let seeds = fn_value_writes(cx, writes_this);
-    if writers.is_empty() && seeds.is_empty() {
+    let (seeds, bound_ifaces) = fn_value_writes(cx, writes_this);
+    if writers.is_empty() && seeds.is_empty() && bound_ifaces.is_empty() {
         return writers;
     }
     // The classes right below each class, and each class's instances.
@@ -78,8 +78,9 @@ pub(crate) fn code_written(cx: &Ctx) -> FxHashSet<DefId> {
     }
     // The writers, and what function values write (#4580): a generic function's instance
     // writes its type arguments. A type parameter stands for the arguments of the instance it
-    // is reached in, which the walk takes on their own; and whatever a function value held in a
-    // field writes counts on its own: neither stands for every class.
+    // is reached in, which the walk takes on their own, or, where that instance is not known,
+    // for its bound (`param_bounds`); and whatever a function value held in a field writes
+    // counts on its own: neither stands for every class.
     let mut out = FxHashSet::default();
     let mut named: Vec<DefId> = writers.into_iter().collect();
     let mut named_seen: FxHashSet<DefId> = FxHashSet::default();
@@ -89,6 +90,22 @@ pub(crate) fn code_written(cx: &Ctx) -> FxHashSet<DefId> {
         .collect();
     let mut seen: FxHashSet<TyId> = FxHashSet::default();
     let mut all = false;
+    // An interface: the types that implement it, as `local_async` reach.rs `held_types` walks
+    // them. Not those of one every type implements (`any`, `unknown`: its type is a type
+    // parameter): a class converted to one is shared, whose params have no attributes. A generic
+    // class implementing it stands for each of its instances.
+    let implementors = |iface: DefId, work: &mut Vec<TyId>, named: &mut Vec<DefId>| {
+        for i in cx.impls.iter().filter(|i| i.iface == iface) {
+            match cx.ty.kind(i.ty) {
+                TyKind::Adt(c, _) if i.generics > 0 => named.push(*c),
+                _ => work.push(i.ty),
+            }
+        }
+    };
+    for (iface, args) in bound_ifaces {
+        work.extend(args);
+        implementors(iface, &mut work, &mut named);
+    }
     loop {
         // A class reached by name alone (a writer, a subclass of a reached class): each of its
         // instances in the program (`W<C>`, whose `C` its hook may write through `v: T`).
@@ -129,18 +146,9 @@ pub(crate) fn code_written(cx: &Ctx) -> FxHashSet<DefId> {
                 work.extend([*a, *b]);
             }
             TyKind::Tuple(ts) => work.extend(ts.iter().copied()),
-            // An interface: the types that implement it, as `local_async` reach.rs `held_types`
-            // walks them. Not those of one every type implements (`any`, `unknown`: its type is a
-            // type parameter): a class converted to one is shared, whose params have no attributes.
-            // A generic class implementing it stands for each of its instances.
             TyKind::Dyn(iface, args) => {
                 work.extend(args.iter().copied());
-                for i in cx.impls.iter().filter(|i| i.iface == *iface) {
-                    match cx.ty.kind(i.ty) {
-                        TyKind::Adt(c, _) if i.generics > 0 => named.push(*c),
-                        _ => work.push(i.ty),
-                    }
-                }
+                implementors(*iface, &mut work, &mut named);
             }
             TyKind::Op(..) => all = true,
             _ => {}
@@ -158,12 +166,15 @@ pub(crate) fn code_written(cx: &Ctx) -> FxHashSet<DefId> {
 /// (`LocalDef::mutable`, or a method's `this` inferred `BorrowMut`; #4580).
 /// Each with the type arguments of its instance, which it may write: a named function used as a
 /// value counts once per instance (`bumpT` as a `(x: C) => number` writes a `C`).
-fn fn_value_writes(cx: &Ctx, writes_this: impl Fn(DefId) -> bool) -> Vec<(TyId, Vec<TyId>)> {
+/// Where the instance is not known, a type parameter a written type mentions stands for its
+/// bound ([`param_bounds`]): returned apart, the interfaces bounding one with their arguments.
+fn fn_value_writes(cx: &Ctx, writes_this: impl Fn(DefId) -> bool) -> FnValueWrites {
     let mut named: FxHashMap<DefId, Vec<Vec<TyId>>> = FxHashMap::default();
     for (d, args, _) in &cx.fn_values {
         named.entry(*d).or_default().push(args.clone());
     }
     let mut out = vec![];
+    let mut ifaces = vec![];
     for (i, def) in cx.defs.iter().enumerate() {
         let d = DefId(i as u32);
         let Some(Def::Fn(f)) = def else { continue };
@@ -187,10 +198,54 @@ fn fn_value_writes(cx: &Ctx, writes_this: impl Fn(DefId) -> bool) -> Vec<(TyId, 
             .chain(f.self_ty.filter(|_| writes_this(d)))
             .collect();
         for args in instances {
+            param_bounds(cx, d, &written, &args, &mut out, &mut ifaces);
             out.extend(written.iter().map(|&t| (t, args.clone())));
         }
     }
-    out
+    (out, ifaces)
+}
+
+/// The types function values write, each with its instance's type arguments, and the interfaces
+/// bounding a type parameter they write, with the bound's arguments ([`fn_value_writes`]).
+type FnValueWrites = (Vec<(TyId, Vec<TyId>)>, Vec<(DefId, Vec<TyId>)>);
+
+/// The bounds of the type parameters of function `d` that its `written` types mention, where
+/// instance `args` does not give the parameter a type of its own: a closure, whose type
+/// parameters are its enclosing function's or class's (`args` empty), or a generic function used
+/// as a value inside another generic (`bumpT` as a `(x: U) => number`, its argument the other's
+/// `U`). Any type given for the parameter is one of its bound's: `U extends Inc` stands for the
+/// types implementing `Inc` (pushed to `ifaces`), `U extends C` for `C` and its hierarchy (pushed
+/// to `out`). An unbounded parameter stands for nothing: such a value can only be written through
+/// a hook, which counts on its own.
+fn param_bounds(
+    cx: &Ctx,
+    d: DefId,
+    written: &[TyId],
+    args: &[TyId],
+    out: &mut Vec<(TyId, Vec<TyId>)>,
+    ifaces: &mut Vec<(DefId, Vec<TyId>)>,
+) {
+    let mut params = vec![];
+    for &t in written {
+        crate::types::collect_params(&cx.ty, t, &mut params);
+    }
+    let g = &cx.fn_info(d).generics;
+    for p in params {
+        let open = args.get(p as usize).is_none_or(|&a| {
+            let mut inner = vec![];
+            crate::types::collect_params(&cx.ty, a, &mut inner);
+            !inner.is_empty()
+        });
+        if !open {
+            continue;
+        }
+        for b in g.bounds.get(p as usize).into_iter().flatten() {
+            ifaces.push((b.iface, b.args.clone()));
+        }
+        if let Some(c) = g.constraints.get(p as usize).copied().flatten() {
+            out.push((c, vec![]));
+        }
+    }
 }
 
 /// The classes and structs that declare a hook method `m` for which `counts(m)` holds, or have

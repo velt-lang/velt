@@ -54,6 +54,38 @@ function calledNamed(w: Named, q: Named): number {
   return s;
 }
 
+// A closure made in a generic function writes a `U`: it stands for the classes implementing
+// `U`'s bound.
+interface Inc {
+  inc(): void;
+}
+class Counted implements Inc {
+  n: number = 0;
+  inc(): void {
+    this.n = this.n + 1;
+  }
+}
+function incrementer<U extends Inc>(): (x: U) => number {
+  return (x: U) => {
+    x.inc();
+    return 1;
+  };
+}
+class Holder {
+  cb: (x: Counted) => number;
+  constructor(cb: (x: Counted) => number) {
+    this.cb = cb;
+  }
+}
+function calledGeneric(w: Counted, q: Counted, h: Holder): number {
+  let s = 0;
+  for (let i = 0; i < 3; i++) {
+    s = s + w.n;
+    h.cb(q);
+  }
+  return s;
+}
+
 function run() {
   const a = new Counter();
   console.log("through a hook", throughHook(a, a), a.n);
@@ -61,6 +93,8 @@ function run() {
   console.log("called", called(b, b), b.n);
   const c = new Named();
   console.log("named function", calledNamed(c, c), c.n);
+  const d = new Counted();
+  console.log("generic", calledGeneric(d, d, new Holder(incrementer<Counted>())), d.n);
 }
 
 run();
