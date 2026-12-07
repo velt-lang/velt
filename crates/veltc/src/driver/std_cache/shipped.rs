@@ -41,13 +41,12 @@ const HEADER: &str = "velt shipped hook module 2";
 /// Its last line: a manifest cut short (a copy or an unpack that stopped) lacks it.
 const END: &str = "end";
 
-/// A shipped object that may be linked: the object, its bytes (as the manifest's hash says they
+/// A shipped object that may be linked: the object (its bytes as the manifest's hash says they
 /// are), and what its manifest says, with its std files as build-stamp `file` entries of the
 /// files as they are now.
 #[derive(Debug)]
 pub(super) struct Shipped {
     pub object: PathBuf,
-    pub bytes: Vec<u8>,
     pub entries: Vec<String>,
     pub tls: Vec<String>,
     pub statics: Vec<String>,
@@ -166,9 +165,8 @@ pub(super) fn find(
     if manifest.compiler != compiler || manifest.target != target {
         return None;
     }
-    // The object as it was written: anything else is not linked, nor stored in the cache.
-    let bytes = std::fs::read(&object).ok()?;
-    if vpm::probe::content_hash(&bytes) != manifest.object {
+    // The object as it was written: anything else is not linked.
+    if vpm::probe::content_hash(&std::fs::read(&object).ok()?) != manifest.object {
         return None;
     }
     let mut files = Vec::with_capacity(manifest.files.len());
@@ -178,7 +176,6 @@ pub(super) fn find(
     }
     Some(Shipped {
         object,
-        bytes,
         entries: manifest.entries,
         tls: manifest.tls,
         statics: manifest.statics,

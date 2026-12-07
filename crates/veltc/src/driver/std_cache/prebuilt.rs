@@ -243,24 +243,16 @@ impl Finder {
     }
 
     /// The toolchain's object of module `module_entry`, when it is this compiler's and compiled
-    /// from the std files as they are now (`shipped::find`). With the cache on it is stored
-    /// there under this install's key, and what the build links is the cache's, as for any
-    /// object; with the cache off, the toolchain's file itself (nothing collects it, so it is
-    /// not pinned).
+    /// from the std files as they are now (`shipped::find`). The build links the toolchain's
+    /// file itself, with the cache on or off: nothing collects it, so it is not pinned, and a
+    /// copy in the cache would cost a first build its writes and checks (about 15 ms of a first
+    /// build that takes six objects) to save a later build nothing it measures.
     fn shipped(&self, module_entry: &str) -> Option<Found> {
         let dir = self.shipped.as_ref()?;
         let compiler = super::shipped::compiler_line(self.debug_runtime);
         let s = super::shipped::find(dir, module_entry, &self.std_root, &compiler, &self.target)?;
         if !s.tls.is_empty() && !shares_thread_locals(&self.target) {
             return None;
-        }
-        if self.adopt(module_entry, &s).is_some() {
-            if let Some(found) = self.cached(module_entry) {
-                return Some(Found {
-                    shipped: true,
-                    ..found
-                });
-            }
         }
         Some(Found {
             object: s.object,
@@ -271,25 +263,6 @@ impl Finder {
             shipped: true,
             _pinned: None,
         })
-    }
-
-    /// Store the toolchain's object `s` of module `module_entry` in the cache, with a manifest
-    /// under this install's lookup key, as a fill stores one it compiled. `None` with the cache
-    /// off, or when it cannot be stored.
-    fn adopt(&self, module_entry: &str, s: &super::shipped::Shipped) -> Option<()> {
-        let cache = self.cache?;
-        let key = self.lookup_key(module_entry);
-        let object_key = object_key(&key, &s.files);
-        // The bytes `shipped::find` checked against the manifest's hash.
-        super::compile::store_kind(cache, KIND, &object_key, &s.bytes)?;
-        let manifest = Manifest {
-            object: object_key.hex(),
-            entries: s.entries.clone(),
-            files: s.files.clone(),
-            tls: s.tls.clone(),
-            statics: s.statics.clone(),
-        };
-        write_atomically(&self.manifest_path(&key), &manifest.render()).ok()
     }
 
     /// The object of module `module_entry` when the cache holds one for the std files as they

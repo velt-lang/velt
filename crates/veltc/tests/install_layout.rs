@@ -134,9 +134,29 @@ fn digits_object(o: &Output) -> &'static str {
     }
 }
 
+/// The files under `dir` that are prebuilt hook objects of a build cache (veltc
+/// `std_cache/prebuilt.rs`: file entries of kind `stdhook`).
+fn hook_objects_in(dir: &Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    (entries.flatten())
+        .map(|e| {
+            let path = e.path();
+            match path.is_dir() {
+                true => hook_objects_in(&path),
+                false => {
+                    let text = path.to_string_lossy().replace('\\', "/");
+                    usize::from(text.contains("/stdhook/files/"))
+                }
+            }
+        })
+        .sum()
+}
+
 /// A toolchain carries the prebuilt hook modules' objects (`lib/hooks/<target>`, written by
 /// `velt cache hooks`, #3262): a program that calls a prebuilt hook links the toolchain's object
-/// with the build cache off, and with it on takes the toolchain's once and the cache's after.
+/// in place, with the build cache off or on.
 /// An object is not taken for std sources that were edited, nor from another compiler's
 /// toolchain; the program then compiles the module itself, with the same output.
 #[test]
@@ -197,12 +217,22 @@ fn an_installed_toolchain_s_hook_objects_are_linked() {
         // std's writer of stdout (out_native).
         assert!(err.contains("prebuilt hooks: 3 objects linked"), "{err}");
     }
-    // The cache on (the default, under the home directory): the toolchain's once, then the
-    // cache's own copy.
-    let (from, err) = run(&[]);
-    assert_eq!(from, "shipped", "{err}");
-    let (from, err) = run(&[]);
-    assert_eq!(from, "cached", "{err}");
+    // The cache on (the default, under the home directory): the toolchain's too, every time,
+    // linked in place; the cache holds no copy of it.
+    for _ in 0..2 {
+        let (from, err) = run(&[]);
+        assert_eq!(from, "shipped", "{err}");
+    }
+    let cache = home.join("build-cache");
+    assert!(
+        cache.is_dir(),
+        "the build cache is under the home directory"
+    );
+    assert_eq!(
+        hook_objects_in(&cache),
+        0,
+        "an object copied into the cache"
+    );
     // Prebuilt objects off: the module is compiled into the program.
     let (from, err) = run(&[("VELT_BUILD_CACHE", "off"), ("VELT_PREBUILT_HOOKS", "0")]);
     assert_eq!(from, "off", "{err}");
@@ -220,7 +250,7 @@ fn an_installed_toolchain_s_hook_objects_are_linked() {
     let (from, err) = run(&off);
     assert_eq!(from, "shipped", "{err}");
 
-    // A std source the object was compiled from, edited: not taken, by the cache either.
+    // A std source the object was compiled from, edited: not taken, with the cache on or off.
     let source = prefix.join("std/lang/hooks/number_digits.velt");
     let src = std::fs::read_to_string(&source).unwrap();
     std::fs::write(&source, format!("{src}\n// edited\n")).unwrap();

@@ -150,7 +150,7 @@ fn a_damaged_object_is_not_taken() {
     .unwrap();
     let object = dir.join("m.o");
     let found = || find(&dir, "m", &std_root, "velt 1", "t");
-    assert_eq!(found().map(|s| s.bytes), Some(b"an object".to_vec()));
+    assert_eq!(found().map(|s| s.object), Some(object.clone()));
     for damaged in [&b"an obj"[..], b"", b"garbage!!"] {
         std::fs::write(&object, damaged).unwrap();
         assert!(found().is_none(), "{damaged:?}");

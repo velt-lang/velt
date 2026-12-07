@@ -276,9 +276,10 @@ it reaches, into one object (`std_cache/prebuilt.rs`, `prebuilt_object.rs`):
   compiler's version line, the target, and each std file as its content hash and its path below
   the std root. An installed `velt` that finds no object in the cache takes the toolchain's when
   the version line is its own and every listed file hashes as recorded, which is what keeps it
-  from linking an object against std sources that were edited. With the cache on it then stores
-  the object under its own key, and later builds find it by sizes and times as any other; with
-  the cache off every build makes the hash check. A `--cpu native` release build still needs the
+  from linking an object against std sources that were edited. It links the toolchain's file in
+  place, with the cache on or off, and every build makes the hash check (each std file read and
+  hashed once per process however many manifests list it): a copy in the cache cost a first build
+  more than the check saves the builds after it. A `--cpu native` release build still needs the
   cache's own object.
 
 ## Compilation

@@ -881,9 +881,9 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   `end`. An installed `velt` (`<prefix>/bin/velt` with `<prefix>/std`) that finds no object of a
   module in the build cache, or runs with the cache off, takes `<prefix>/lib/hooks/<target>`'s
   when the manifest is whole (it ends with `end`), its version line is this `velt`'s, the target
-  is the build's, the object hashes as recorded and every listed file hashes as recorded; with
-  the cache on it stores that object under its own key. The statistics then say `velt: prebuilt
-  hooks: <module>: object found (shipped)`.
+  is the build's, the object hashes as recorded and every listed file hashes as recorded, and
+  links that file in place (with the cache on too: it is not copied into the cache). The
+  statistics then say `velt: prebuilt hooks: <module>: object found (shipped)`.
 - `cache generator-host --out <dir>` (additive; for packaging a release, not in `velt help`):
   builds the generator host of std's JSON generators from the std this `velt` finds, in a build
   cache of its own (the user's is neither read nor written), and writes `<dir>/<host
