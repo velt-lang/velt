@@ -200,8 +200,9 @@ fn the_monitor_wakes_a_worker_whose_events_nobody_waits_for() {
 /// then one with every worker but the connection's busy. The reply runs the task on the
 /// connection's worker or on the worker that waits for all, never on worker 2 (where it stayed
 /// in all 60 rounds without `join`, 3 runs of 3), and the task stays homed on the connection's
-/// worker: the last round runs there. The stall monitor's rescue is off (`VELT_RESCUE=0`), as in
-/// the twin.
+/// worker: the last round runs there. Each reply waits until the round's spinners run, so the
+/// worker that waits for all is never one about to spin. The stall monitor's rescue is off
+/// (`VELT_RESCUE=0`), as in the twin.
 #[test]
 fn a_task_follows_a_socket_and_the_waiting_worker_runs_it_only_while_it_sleeps() {
     runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
@@ -303,6 +304,16 @@ async function echo(ports: Channel<i64>): Promise<void> {
   for (let i: i64 = 0; i < ROUNDS + 2; i++) {
     const got = await s.readString();
     if (i >= 1) {
+      // Each reply once the round's spinners run (this task is pinned to the connection's
+      // worker, which stays free): a worker a spinner was only queued on may still wait for every
+      // worker's I/O, and lend `user` the reply wakes (3 runs of 64 under CPU load, on worker 2
+      // in a round and off home in the last). 10 s at most, a watchdog: spinners start in
+      // milliseconds.
+      const spinners = i <= ROUNDS ? i : ROUNDS + workerCount() - 1;
+      const t0 = Date.now();
+      while (SPINNING.load() < spinners && Date.now() - t0 < 10000) {
+        await sleep(1);
+      }
       // The reply wakes `user` (it waits for it by then), rather than being there already.
       await sleep(5);
     }
@@ -312,10 +323,14 @@ async function echo(ports: Channel<i64>): Promise<void> {
   l.close();
 }
 
-/** Keeps its worker busy until the user task read reply `n`, 500 ms at most. */
-async function spin(n: i64): Promise<void> {
+// The spinners that started: one in each round, then one on each worker but the connection's.
+const SPINNING = new Atomic<i64>(0);
+
+/** Keeps its worker busy until the user task read reply `n`, `capMs` at most. */
+async function spin(n: i64, capMs: i64): Promise<void> {
+  SPINNING.add(1);
   const t0 = Date.now();
-  while (GOT.load() < n && Date.now() - t0 < 500) {}
+  while (GOT.load() < n && Date.now() - t0 < capMs) {}
 }
 
 async function user(c: TcpStream, socketWorker: i64, sent: Channel<i64>): Promise<string> {
@@ -351,17 +366,19 @@ async function starter(c: TcpStream, socketWorker: i64): Promise<string> {
   const u = spawn(user(c, socketWorker, sent));
   for (let i: i64 = 1; i <= ROUNDS; i++) {
     await sent.receive();
-    await spin(i);
+    // 500 ms at most: with the reply's task queued behind it, it would wait for the spin.
+    await spin(i, 500);
   }
   await sent.receive();
+  // 10 s at most, a watchdog: a reply queued behind one runs off home, which the check sees.
   const spinners: Promise<void>[] = [];
   for (let w: i64 = 0; w < workerCount(); w++) {
     if (w !== socketWorker && w !== 2) {
-      spinners.push(spawn(spin(ROUNDS + 1), { worker: w }));
+      spinners.push(spawn(spin(ROUNDS + 1, 10000), { worker: w }));
     }
   }
   if (socketWorker !== 2) {
-    await spin(ROUNDS + 1);
+    await spin(ROUNDS + 1, 10000);
   }
   for (const s of spinners) {
     await s;
