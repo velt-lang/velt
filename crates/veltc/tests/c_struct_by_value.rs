@@ -29,6 +29,7 @@ mod std_copy;
 mod test_dir;
 #[allow(dead_code)]
 mod wasm_tools;
+#[cfg(unix)]
 mod work_dir;
 mod zig_env;
 
@@ -775,6 +776,7 @@ fn split_top(s: &str) -> Vec<String> {
 }
 
 /// What the WebAssembly programs print: every shape both ways, and [`LATE_CALLS`].
+#[cfg(unix)]
 fn expected_wasm() -> String {
     let all = expected();
     let late = all.lines().filter(|l| {
@@ -881,6 +883,7 @@ fn structs_cross_to_c_and_back_by_value_on_wasm32() {
 
 /// The lld of the Rust toolchain `root` builds with, which links wasm (velt_link's choice when
 /// there is no bundled one).
+#[cfg(unix)]
 fn rust_lld(root: &Path) -> PathBuf {
     let rustc = |arg: &str| {
         let o = no_window::command("rustc")
@@ -899,6 +902,7 @@ fn rust_lld(root: &Path) -> PathBuf {
 /// The Velt side on wasm32: `velt/probe` of a std copy, calling C functions of the library `c`.
 /// A pointer field's value is its address's low 32 bits there, as C's cast to a 32-bit
 /// `uintptr_t` makes it.
+#[cfg(unix)]
 fn wasm_probe(shapes: &[Vec<&Field>]) -> String {
     let mut v = String::from("import { Ptr, Ref } from \"velt/ffi\";\n\nfunction ptrOf(a: i64): Ptr<void> | null {\n  // SAFETY: never read through; an address made from a number's low 32 bits.\n  return unsafe { Ptr.orNull<void>((a as u32) as usize) };\n}\n\n");
     v.push_str(&velt_shapes(shapes, "c", "velt_rt_abi_"));
