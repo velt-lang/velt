@@ -57,11 +57,8 @@ velt_rt_wasm velt_rt_rwlock_read
 velt_rt_wasm velt_rt_rwlock_read_unlock
 velt_rt_wasm velt_rt_rwlock_write
 velt_rt_wasm velt_rt_rwlock_write_unlock
-velt_rt_wasm velt_rt_set_throw_loc
 velt_rt_wasm velt_rt_statics
 velt_rt_wasm velt_rt_stdout_write_bytes
-velt_rt_wasm velt_rt_throw_loc
-velt_rt_wasm velt_rt_tla_at
 velt_rt_wasm velt_rt_write_bool
 velt_rt_wasm velt_rt_write_byte
 velt_rt_wasm velt_rt_write_str

@@ -345,7 +345,7 @@ of the runtime's task functions, which are gone (#2196), and so does a WebAssemb
 
 | Symbol | Signature | Notes |
 |---|---|---|
-| `velt_rt_tla_at` | `(const VeltStr* site)` | WebAssembly only (velt_rt_wasm); natively lowering calls the executor in Velt's `schedTlaAt` (std/lang/hooks/sched.velt) instead, which keeps the site the same way. A top-level `await` (std/lang/hooks/process.velt `topLevelAwaitAt`) at `site` (`path:line:col`, a string literal) suspends: called on the suspending path only (an `await` that goes on at once calls nothing), two atomic stores of the literal's bytes, no lock, no allocation. When the root can never finish, the site stored last makes the program write `Warning: Detected unsettled top-level await at <path>:<line>` and exit with 13, as Node does; with none stored it exits with 0 (velt_rt_wasm `top_level_await.rs`; natively std/lang/hooks/sched_end.velt) |
+| `velt_rt_tla_at` | `(const VeltStr* site)` | No runtime defines it: lowering calls the executor in Velt's `schedTlaAt` (std/lang/hooks/sched.velt) on every target. A top-level `await` (std/lang/hooks/process.velt `topLevelAwaitAt`) at `site` (`path:line:col`, a string literal) suspends: called on the suspending path only (an `await` that goes on at once calls nothing), two atomic stores of the literal's bytes, no lock, no allocation. When the root can never finish, the site stored last makes the program write `Warning: Detected unsettled top-level await at <path>:<line>` and exit with 13, as Node does; with none stored it exits with 0 (velt_rt_wasm `top_level_await.rs`; natively std/lang/hooks/sched_end.velt) |
 | `velt_rt_keep_alive_acquire` | `()` | No runtime defines it: lowering calls the executor in Velt's hook on every target (std/lang/hooks/sched_end.velt `keepAcquire`). Takes a keep-alive reference: a ref'd timer is pending (std/prelude/timers.velt). |
 | `velt_rt_keep_alive_release` | `()` | No runtime defines it, as `velt_rt_keep_alive_acquire` (`keepRelease`). Releases one reference taken with `velt_rt_keep_alive_acquire`; the caller keeps them balanced. |
 | `velt_rt_timer_unref_due` | `() -> VeltFut*` (result `bool`) | No runtime defines it: lowering calls the executor in Velt's hook on every target (std/lang/hooks/sched_end.velt `unrefDue`): a due `unref()`'d timer asks whether to drop its callback, true once the process was seen with nothing left that can happen, as Node exits without running it (std/prelude/timers.velt). |
@@ -546,7 +546,7 @@ and returns the same `u64`, in argument lists, results and result slots alike.
   (code 16, "handle is closed"), sync accessors return their documented empty value (port 0, pid 0,
   exit code -1, empty address), and releasing again is a no-op; a stale handle never reaches a newer
   object. In-flight operations hold their own `Arc`, so the object lives until they finish.
-- The others are the object's address (velt_rt_wasm's `handle::Handle<T>`, `repr(transparent)`): an
+- The others are the object's address (a `u64`): an
   `Arc` (JSON nodes) owned by a class whose `dispose()` releases it exactly once. std
   keeps every handle in a `private` field (the standard library may use the private members of
   its own types), so user code can neither build nor read one.

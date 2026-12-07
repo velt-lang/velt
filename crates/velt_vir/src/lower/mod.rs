@@ -702,7 +702,7 @@ struct FnLower<'c, 'h> {
     super_call: bool,
     /// The location of the top-level `await` lowered last (velt_sema's `top_level_await.rs`
     /// marks each with `topLevelAwaitAt(site)`): a suspension from here on tells the executor it
-    /// waits there (`velt_rt_tla_at`, async_fn/suspend.rs), only when it really suspends.
+    /// waits there (`schedTlaAt`, async_fn/suspend.rs), only when it really suspends.
     tla_site: Option<velt_common::Span>,
     /// Building `Glue::Same`: objects inside the compared values compare by identity (same.rs).
     same_mode: bool,

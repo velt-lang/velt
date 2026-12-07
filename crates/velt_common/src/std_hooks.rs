@@ -317,7 +317,7 @@ with_inspect_hooks! {
     panic_key_text => lang_hooks_panic, "panicKeyText", sig((&string) -> string), lowered;
     // uncaught.velt: where the last error was thrown on this thread and the report of an uncaught
     // error (#2196); process.velt imports the module, so every program loads it. The first two
-    // name no extern they replace: they wrap velt_rt_wasm's on WebAssembly (`#thrown-at`).
+    // name no extern they replace: std's slot (thrown_at.velt) was always its own natively.
     /// `(loc)`: at a `throw`, its location (a static string's address, or null) becomes the
     /// thread's (`velt_vir` `lower/errors.rs`).
     set_thrown_at => lang_hooks_uncaught, "setThrownAt", sig((or_null(Ptr(u8))) -> void), lowered;
@@ -416,8 +416,8 @@ with_inspect_hooks! {
     sched_latch_open => lang_hooks_sched, "schedLatchOpen", sig((u64) -> void), lowered, prebuilt;
     sched_latch_wait => lang_hooks_sched, "schedLatchWait", sig((u64) -> usize), lowered, prebuilt;
     /// The process lifetime's: `velt_rt_keep_alive_acquire`'s and `_release`'s (a ref'd timer),
-    /// `velt_rt_timer_unref_due`'s (a heap future), and where the top-level `await` waits (lowering's
-    /// `velt_rt_tla_at` natively; velt_vir `async_fn/suspend.rs`).
+    /// `velt_rt_timer_unref_due`'s (a heap future), and where the top-level `await` waits (on
+    /// every target; velt_vir `async_fn/suspend.rs`).
     sched_keep_alive_acquire => lang_hooks_sched, "schedKeepAliveAcquire", sig(() -> void), lowered, prebuilt;
     sched_keep_alive_release => lang_hooks_sched, "schedKeepAliveRelease", sig(() -> void), lowered, prebuilt;
     sched_unref_due => lang_hooks_sched, "schedUnrefDue", sig(() -> usize), lowered, prebuilt;

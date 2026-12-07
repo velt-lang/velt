@@ -262,4 +262,10 @@ pub const DELETED: &[&str] = &[
     // and the location a test case starts without (`clearThrownAt`, which only std called).
     "velt_rt_uncaught_report",
     "velt_rt_clear_throw_loc",
+    // #2196 R-W: velt_rt_wasm's slot of the last throw's location (std's `ThreadLocal` on every
+    // target, std/lang/hooks/thrown_at.velt) and the top-level `await`'s mark, which lowering
+    // gives the executor in Velt on every target (`schedTlaAt`).
+    "velt_rt_set_throw_loc",
+    "velt_rt_throw_loc",
+    "velt_rt_tla_at",
 ];
