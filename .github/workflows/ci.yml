@@ -84,7 +84,10 @@ jobs:
     runs-on: ubuntu-latest
     # A change to velt_common or sema selects the whole suite: its test part alone runs about
     # 70 minutes on a hosted runner, and the changed tests then repeat under load (#2652 hit 90).
-    timeout-minutes: 150
+    # The golden part gets 210: a change that selects every test (WebAssembly, the runtime, std's
+    # hooks) runs every golden, the WebAssembly goldens and the VIR identity there, and two such
+    # pull requests reached 150 minutes on 2026-12-07 (#4546, #4573).
+    timeout-minutes: ${{ matrix.part == 'golden' && 210 || 150 }}
     steps:
       # HEAD is the merge of the pull request into its base; HEAD^1 is that base.
       - uses: actions/checkout@v4
