@@ -9,7 +9,7 @@
 
 import { detailText, scannerEscape } from "velt/encoding/json/scan_escape";
 import { utf8Substring } from "velt/encoding";
-import { strByteAt, strByteLen, strLoadU8x16 } from "velt/lang/intrinsics";
+import { inline, strByteAt, strByteLen, strLoadU8x16 } from "velt/lang/intrinsics";
 import { decimalValue } from "velt/lang/number/parse";
 
 declare function velt_simd_u8x16_splat(x: u8): u8x16;
@@ -164,6 +164,7 @@ export class Scanner {
   }
 
   /** Lexes a number at the current position (`-` or a digit): `start`..`end`, `integer`. */
+  @inline("always")
   number(): bool {
     const start = this.pos;
     const len = this.len;
