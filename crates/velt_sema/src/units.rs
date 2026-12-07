@@ -81,6 +81,10 @@ pub struct Summaries {
     /// The implementations the unit converts values to and the types it makes dynamic, which
     /// decide the interface methods dispatch reaches (`crate::dispatch::Converted`).
     pub(crate) converted: crate::dispatch::Converted,
+    /// The unit's check asked where the program writes a key directly (`Ctx::direct_write`, for
+    /// a `defineProperty` call in the unit's code): the unit then depends on the program's
+    /// direct writes, so it is not served to, or kept by, a program that has any (`disk`).
+    pub(crate) reads_direct_writes: bool,
 }
 
 // The encoding of a finished unit (`codec`): every field, so a new one fails to build.
@@ -88,7 +92,7 @@ codec::structs! {
     Summaries {
         json_needs, state_facts, module_edges, senders, shared_readers, shared_read_outside,
         declared_modes, declared_now, trap_sites, left_out_calls, left_out_general, raised,
-        converted,
+        converted, reads_direct_writes,
     }
 }
 
