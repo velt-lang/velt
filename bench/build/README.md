@@ -24,3 +24,6 @@ bench/build/table.py /tmp/bb/results.txt "<machine, commit>"
 variable through, so `VELT_UNITS=2 bench/build/measure.sh` measures a build by units. Compare two
 compilers on one machine, interleaved, and use the instruction counts (cachegrind, every process
 a build starts) for changes of a few percent: wall clock moves with the load.
+
+Also here: `check_vs_go_vet.sh` (`velt check` of hello against `go vet`, interleaved by
+hyperfine) and `samply_top.py` (the top functions of a samply profile of a build).

@@ -76,9 +76,13 @@ for prog in hello app20k; do
       [[ -z ${best[$1]:-} || $ms -lt ${best[$1]} ]] && best[$1]=$ms
     }
     count_one() {
-      ins[$1]=$(cd "$dir" && valgrind --tool=cachegrind --cache-sim=no --trace-children=yes \
-        --cachegrind-out-file=/dev/null "${cmd[@]}" 2>&1 > /dev/null |
-        sed -n 's/.*I *refs: *//p' | tr -d , | awk '{ s += $1 } END { print s + 0 }')
+      local logs
+      logs=$(mktemp -d "$WORK/go/cg.XXXXXX")
+      (cd "$dir" && valgrind --tool=cachegrind --cache-sim=no --trace-children=yes \
+        --log-file="$logs/%p" --cachegrind-out-file=/dev/null "${cmd[@]}" > /dev/null 2>&1)
+      ins[$1]=$(cat "$logs"/* | sed -n 's/.*I *refs: *//p' | tr -d , |
+        awk '{ s += $1 } END { print s + 0 }')
+      rm -rf "$logs"
     }
     for _ in $(seq "$RUNS"); do states time_one; done
     [[ $CG == 1 ]] && states count_one

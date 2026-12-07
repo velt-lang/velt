@@ -99,10 +99,15 @@ timed() {
 }
 
 # Instructions of one run of `cmd` (every process it starts).
+# Each process logs to a file of its own: a child's report on its stderr would go to the pipe
+# velt reads it from.
 instructions() {
-  valgrind --tool=cachegrind --cache-sim=no --trace-children=yes \
-    --cachegrind-out-file=/dev/null "${cmd[@]}" 2>&1 < /dev/null > /dev/null |
-    sed -n 's/.*I *refs: *//p' | tr -d , | awk '{ s += $1 } END { print s + 0 }'
+  local logs
+  logs=$(mktemp -d "$WORK/cg.XXXXXX")
+  valgrind --tool=cachegrind --cache-sim=no --trace-children=yes --log-file="$logs/%p" \
+    --cachegrind-out-file=/dev/null "${cmd[@]}" < /dev/null > /dev/null 2>&1
+  cat "$logs"/* | sed -n 's/.*I *refs: *//p' | tr -d , | awk '{ s += $1 } END { print s + 0 }'
+  rm -rf "$logs"
 }
 
 # The states in order, each from the one before, in a fresh cache under `cache`; `f` is called
