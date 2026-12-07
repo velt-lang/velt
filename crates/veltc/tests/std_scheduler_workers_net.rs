@@ -316,7 +316,10 @@ async function main() {
 /// with the rescue on (the default) the monitor may move the task (1 of 60 `false` on contended cores). With `join` removed (the task
 /// stays on worker 2) it prints `false` (60 of 60 runs on two contended cores, Linux arm64 VM; 60 of 60 `true` with it).
 /// The server answers the task 20 ms after its request, so the answer wakes the task: one there
-/// already when the task reads would leave it where it is.
+/// already when the task reads would leave it where it is. Each worker waits in its own reactor
+/// here (`VELT_SCHED_LEAD=0`): with one worker waiting for every worker's I/O (the default), that
+/// worker runs the task itself when the connection's worker sleeps on its park word, which is no
+/// wake across threads either (std_scheduler_lead.rs).
 #[test]
 fn a_task_follows_a_socket_tasks_take_turns_with() {
     if !has_threads() {
@@ -375,7 +378,7 @@ async function main() {
 }
 "#,
         "4",
-        &[("VELT_RESCUE", "0")],
+        &[("VELT_RESCUE", "0"), ("VELT_SCHED_LEAD", "0")],
     );
     assert_eq!(
         (code, out.as_str()),
