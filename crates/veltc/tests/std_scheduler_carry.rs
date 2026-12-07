@@ -5,7 +5,10 @@
 //! with several workers a sleeper moves in every run (#4588): the busy tasks are pinned to worker
 //! 0 with polls long by the clock, so worker 0 stays saturated with long polls and offers its
 //! waiting sleepers at every measurement (sched_spread.velt `HEAVY`), and the other workers stay
-//! idle to take them, on a fast machine too.
+//! idle to take them, on a fast machine too. An offer needs another worker asleep and no fired
+//! sleep left unseen on worker 0 at that moment, which the OS's scheduling decides (a 2-worker
+//! run on a Windows runner once ended its 12 rounds before one did), so the sleepers go on until
+//! one of them has moved (at most 30 s, under the run's minute).
 
 use std::path::Path;
 use std::process::Stdio;
@@ -25,8 +28,13 @@ const PROGRAM: &str = r#"import { currentWorker } from "velt/task";
 class Gate {
   stop: Atomic<i64> = new Atomic<i64>(0);
   fired: Atomic<i64> = new Atomic<i64>(0);
+  want: Atomic<i64> = new Atomic<i64>(0);
   moved: Atomic<i64> = new Atomic<i64>(0);
 }
+
+// With UNTIL_MOVED=1, the sleepers go on past their 12 rounds until one of them has moved (at
+// most 30 s): whether an offer finds the other workers asleep is up to the OS's scheduling.
+const untilMoved = process.env.UNTIL_MOVED === "1";
 
 // Pinned to worker 0, polls of 200 us: worker 0's measurements see long polls with tasks waiting,
 // so they offer half of its queue, the sleepers waiting in it too.
@@ -47,7 +55,13 @@ function sleeps(id: i64, r: i64): i64 {
 // while a sleep of it expires there.
 async function sleeper(gate: shared<Gate>, id: i64): Promise<void> {
   let at = currentWorker();
-  for (let r = 0; r < 12; r++) {
+  const until = performance.now() + 30000;
+  for (
+    let r = 0;
+    r < 12 || (untilMoved && gate.moved.load() == 0 && performance.now() < until);
+    r++
+  ) {
+    gate.want.add(sleeps(id, r));
     const ps: Promise<void>[] = [];
     for (let j = 0; j < sleeps(id, r); j++) {
       ps.push(sleep((id * 7 + r * 3 + j) % 4).then(() => {
@@ -76,16 +90,13 @@ async function main() {
     busyOnes.push(spawn(busy(gate), { worker: 0 }));
   }
   const sleepers: Promise<void>[] = [];
-  let want = 0;
   for (let id = 0; id < 64; id++) {
     sleepers.push(spawn(sleeper(gate, id)));
-    for (let r = 0; r < 12; r++) {
-      want += sleeps(id, r);
-    }
   }
   await Promise.all(sleepers);
   gate.stop.store(1);
   await Promise.all(busyOnes);
+  const want = gate.want.load();
   console.log(`fired ${gate.fired.load() == want ? "all" : `${gate.fired.load()} of ${want}`}`);
   console.log(`moved ${gate.moved.load() > 0}`);
 }
@@ -159,11 +170,11 @@ fn sleeps_move_with_their_task_and_fire_once() {
         .output()
         .unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    // Four and two workers, many runs, a sleeper moving in each; one worker with the rescue,
-    // which may move tasks too (it needn't).
+    // Four and two workers, many runs, a sleeper moving in each (the sleepers go on until one
+    // has); one worker with the rescue, which may move tasks too (it needn't).
     let modes: [Mode; 3] = [
-        (&[("VELT_THREADS", "4")], 8, true),
-        (&[("VELT_THREADS", "2")], 8, true),
+        (&[("VELT_THREADS", "4"), ("UNTIL_MOVED", "1")], 8, true),
+        (&[("VELT_THREADS", "2"), ("UNTIL_MOVED", "1")], 8, true),
         (&[("VELT_THREADS", "1"), ("VELT_RESCUE", "1")], 2, false),
     ];
     for (env, runs, moves) in modes {
