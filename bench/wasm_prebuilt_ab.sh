@@ -45,13 +45,16 @@ for name in hello lines; do
         dir=$([ $cache = off ] && echo off || echo "$work/cache-$side")
         out="$work/$name-$mode-$cache-$side.wasm"
         export VELT_RT_LIB="$t/$wasm/release/libvelt_rt_wasm.a"
+        rm -f "$out"
         if [ $cache = filled ]; then
           (cd "$work" && VELT_BUILD_CACHE="$dir" VELT_PREBUILT_HOOKS=fill \
             "$t/release/velt" build $flag --target $wasm "$name.velt" -o "$out" >/dev/null 2>&1)
         fi
         n=$(cd "$work" && VELT_BUILD_CACHE="$dir" \
           count "$t/release/velt" build $flag --target $wasm "$name.velt" -o "$out")
-        size=$(stat -c %s "$out" 2>/dev/null || echo 0)
+        # A build that failed (no wasm32-wasip1 sysroot for the toolchain, say) stops the rows.
+        [ -s "$out" ] || { echo "$name $mode cache $cache $side: the build failed" >&2; exit 1; }
+        size=$(stat -c %s "$out")
         run=$(count wasmtime run "$out")
         sum=$(wasmtime run "$out" | md5sum | cut -c1-12)
         eval "${side}_build=\$n ${side}_size=\$size ${side}_run=\$run ${side}_sum=\$sum"
@@ -65,8 +68,10 @@ for name in hello lines; do
   unset VELT_RT_LIB
   for side in base head; do
     t=$([ $side = base ] && echo "$base_t" || echo "$head_t")
+    rm -f "$work/$name-native-$side"
     n=$(cd "$work" && VELT_BUILD_CACHE=off \
       count "$t/release/velt" build --release "$name.velt" -o "$work/$name-native-$side")
+    [ -s "$work/$name-native-$side" ] || { echo "$name native $side: the build failed" >&2; exit 1; }
     eval "${side}_build=\$n"
   done
   row "$name" "native release cache off: build (velt)" "$base_build" "$head_build"
