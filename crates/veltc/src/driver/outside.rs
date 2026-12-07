@@ -368,18 +368,16 @@ fn is_output_writer(symbol: &str) -> bool {
         .is_some_and(|rest| FILES.iter().any(|f| rest.starts_with(f)))
 }
 
-/// std's checking allocator (std/lang/hooks/heap_check*.velt, a build that links a debug runtime):
-/// the variables that turn its checks and counts on, its guard's reservation and fault handler,
-/// its state block and its reports to standard error, then `abort`. None of it changes what the
-/// program computes, as the runtime's checking allocator didn't: a generator or a test reaches
-/// nothing by allocating. Its blocks are mimalloc's (`MIMALLOC`).
+/// std's checking allocator (std/lang/hooks/heap_check*.velt, its fault handlers, and heap.velt's
+/// start, end and exit, into which an optimized build inlines it): its variables, guard, state
+/// and reports change nothing a generator or a test computes. Its blocks are `MIMALLOC`'s.
 fn is_heap_check(symbol: &str) -> bool {
-    if symbol == "std_heap_check_fault" || symbol == "std_heap_check_exception" {
-        return true;
-    }
-    (symbol.strip_prefix("_V3stdP4langP5hooksP"))
-        .map(|rest| rest.trim_start_matches(|c: char| c.is_ascii_digit()))
-        .is_some_and(|name| name.starts_with("heap__check"))
+    let heap = symbol.strip_prefix("_V3stdP4langP5hooksP4heapN");
+    matches!(heap, Some("9heapStart" | "7heapEnd" | "8heapExit"))
+        || matches!(symbol, "std_heap_check_fault" | "std_heap_check_exception")
+        || (symbol.strip_prefix("_V3stdP4langP5hooksP"))
+            .map(|rest| rest.trim_start_matches(|c: char| c.is_ascii_digit()))
+            .is_some_and(|name| name.starts_with("heap__check"))
 }
 
 /// A lock's waits (std/lang/hooks/mutex_slow.velt, park_table.velt and the `#word-wait` file
