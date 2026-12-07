@@ -516,7 +516,7 @@ impl FnCx<'_, '_> {
         }
         // A `void` result is `undefined`: the left side runs, the value is the right side's. A
         // `push` that gives nothing here (`push_rule.rs`) is a number in TypeScript: the left.
-        if s.ty == self.cx.ty.unit && !is_push(lhs) {
+        if s.ty == self.cx.ty.unit && !self.array_push(lhs) {
             return self.always_nullish(s, rhs, exp, span);
         }
         if self.param_shaped(s.ty) {
@@ -781,11 +781,4 @@ pub(super) fn nothing_lit(e: &ast::Expr) -> Option<Nothing> {
         ast::ExprKind::Paren(inner) => nothing_lit(inner),
         _ => None,
     }
-}
-
-/// Is `e` a `push` call (`push_rule.rs`), through parentheses?
-fn is_push(e: &ast::Expr) -> bool {
-    let mut pushes = Vec::new();
-    super::push_rule::push_calls(e, &mut pushes);
-    !pushes.is_empty()
 }

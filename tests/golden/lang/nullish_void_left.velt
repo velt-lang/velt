@@ -1,6 +1,14 @@
 // A `void` call on the left of `??` is `undefined` (#4450): it runs, and the value is the right
-// side's: a `const` of it, a method, a chain of them, an arrow's call, a `push` on the right.
+// side's: a `const` of it, a method, a chain of them, an arrow's call, a `push` on the right,
+// and a class's own `void` `push` (an array's `push` on the left is a number, as before).
 // Node twin: nullish_void_left.mjs.
+
+class Stack {
+  items: number[] = [];
+  push(x: number): void {
+    this.items.push(x);
+  }
+}
 
 function log(s: string): void {
   console.log(s);
@@ -37,4 +45,8 @@ function main() {
   const f = (): void => {};
   console.log(f() ?? "arrow");
   console.log((log("e") ?? 1) + 1);
+  const st = new Stack();
+  console.log(st.push(1) ?? 5, (st.push(2) ?? 5) + 1, st.items.length);
+  const arr: number[] = [];
+  console.log(arr.push(9) ?? 0, arr.length);
 }

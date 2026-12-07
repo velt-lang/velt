@@ -1,7 +1,8 @@
 // `const [f, g] = [() => …, () => …]` (#4418): closures destructured from one array literal
 // use each other's names, as two `const` declarations do, and each name has its own closure's
 // type. Also with `let` (and a name assigned again), three closures, function expressions and
-// at module level. Node twin: destructure_closure_array.mjs.
+// at module level (a module `let` assigned again from another function is seen by its sibling).
+// Node twin: destructure_closure_array.mjs.
 function run(): number {
   const [f, g] = [
     (x: number): number => (x <= 0 ? 0 : g(x - 1) + 1),
@@ -33,9 +34,20 @@ const [even, odd] = [
   (n: number): boolean => (n == 0 ? false : even(n - 1)),
 ];
 
+let [twice, base] = [(): number => base() * 2, (): number => 2];
+
+function rebase() {
+  base = (): number => 50;
+}
+
 function main() {
   console.log(run());
   console.log(kinds());
   console.log(three());
   console.log(even(10), odd(7));
+  console.log(twice());
+  rebase();
+  console.log(twice(), base());
+  base = (): number => 7;
+  console.log(twice());
 }

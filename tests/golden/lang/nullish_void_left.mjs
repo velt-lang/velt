@@ -1,4 +1,11 @@
 
+class Stack {
+  items = [];
+  push(x) {
+    this.items.push(x);
+  }
+}
+
 function log(s) {
   console.log(s);
 }
@@ -34,6 +41,10 @@ function main() {
   const f = () => {};
   console.log(f() ?? "arrow");
   console.log((log("e") ?? 1) + 1);
+  const st = new Stack();
+  console.log(st.push(1) ?? 5, (st.push(2) ?? 5) + 1, st.items.length);
+  const arr = [];
+  console.log(arr.push(9) ?? 0, arr.length);
 }
 
 main();

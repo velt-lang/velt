@@ -29,11 +29,22 @@ const [even, odd] = [
   (n) => (n == 0 ? false : even(n - 1)),
 ];
 
+let [twice, base] = [() => base() * 2, () => 2];
+
+function rebase() {
+  base = () => 50;
+}
+
 function main() {
   console.log(run());
   console.log(kinds());
   console.log(three());
   console.log(even(10), odd(7));
+  console.log(twice());
+  rebase();
+  console.log(twice(), base());
+  base = () => 7;
+  console.log(twice());
 }
 
 main();
