@@ -485,6 +485,12 @@ fn sched_hooks(cx: &mut Ctx, found: &mut Vec<DefId>) {
         return;
     }
     cx.lazy.sched_hooks = true;
+    if cx.wasm32 {
+        // The executor reads its settings with string host functions on a JS host (velt:env's
+        // `get` and `has`), whose glue needs std/host/rt.velt's exports; its prebuilt object
+        // hides those calls from the walk (`live::Walk::host_text`).
+        cx.demand_std(velt_common::std_module!(host_host_ref));
+    }
     if hook_stubs::executor_declared(cx) {
         // The process statics the object imports from the program, which defines them
         // (velt_common `std_hooks/prebuilt.rs`, "State"): `performance.now()`'s origin.

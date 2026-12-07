@@ -5,12 +5,12 @@
 // `u8[]` result, and the value made of it. Elsewhere no host function can make a `HostRef`
 // (host/rt_native.velt).
 //
-// The exports are built once this module is loaded: by a `HostRef`, or by a live host function
-// whose values include a string or a `u8[]` (velt_sema `lazy_std`), the only ones the glue calls
-// them for.
+// The exports are built once this module is loaded: by a `HostRef`, by a live host function whose
+// values include a string or a `u8[]`, or by a program that runs the executor, which reads its
+// settings through such functions (velt_sema `lazy_std`): the only ones the glue calls them for.
 
 import { export as cExport } from "velt/ffi";
-import { readBytes, readUtf8 } from "velt/ffi/read";
+import { readBytes } from "velt/ffi/read";
 import {
   addressLoad,
   ptrFromAddress,
@@ -18,9 +18,13 @@ import {
   rawFree,
   slotStore,
   strAt,
+  strBorrowedWords,
   strByteLen,
   strDataAddress,
 } from "velt/lang/intrinsics";
+
+/** An owned copy of `s` (a view of the bytes it borrows): inline when short. */
+declare function velt_rt_str_own(s: string): string;
 
 declare host("velt:refs") function release(slot: u32): void;
 declare host("velt:refs") function clone(slot: u32): u32;
@@ -74,13 +78,35 @@ function hostAlloc(len: usize): usize {
 }
 
 /**
+ * The UTF-16 length of the `len` bytes of valid UTF-8 at `p`: one unit per character that does
+ * not start with a continuation byte, two for a 4-byte one (a surrogate pair).
+ */
+function utf8Units(p: usize, len: usize): u64 {
+  let units: u64 = 0;
+  let i: usize = 0;
+  while (i < len) {
+    // SAFETY: `i < len`, inside the buffer the caller names.
+    const b = unsafe { addressLoad<u8>(p + i) };
+    if ((b & 0xc0) != 0x80) {
+      units += b >= 0xf0 ? 2 : 1;
+    }
+    i += 1;
+  }
+  return units;
+}
+
+/**
  * Writes to `out` the string of the UTF-8 text in the buffer `p` (`len` bytes, from `hostAlloc`)
- * and frees the buffer: a host function's string result. Bytes that are not UTF-8 become U+FFFD.
+ * and frees the buffer: a host function's string result. The text is not checked: the glue
+ * writes only what `TextEncoder.encode` gives, which is valid UTF-8 (a lone surrogate of the JS
+ * string is already U+FFFD), so the string is a copy of the bytes with their counted length,
+ * without the validation and the byte array `readUtf8` would bring into every such program.
  */
 @cExport("velt_host_str_new")
 function hostStrNew(out: usize, p: usize, len: usize): void {
-  // SAFETY: the glue wrote `len` bytes into the buffer `hostAlloc(len)` gave it.
-  const s = unsafe { readUtf8(ptrFromAddress<u8>(p), len) };
+  const units = utf8Units(p, len);
+  // The copy is made while the buffer is alive: the view borrows its bytes.
+  const s = velt_rt_str_own(strBorrowedWords(p as u64, (units << 32) | (len as u64)));
   // SAFETY: `p` is that buffer, taken once.
   unsafe {
     rawFree(p, blockSize(len));
@@ -97,9 +123,9 @@ function hostStrNew(out: usize, p: usize, len: usize): void {
  */
 @cExport("velt_host_bytes_new")
 function hostBytesNew(out: usize, p: usize, len: usize): void {
-  // SAFETY: as `hostStrNew`.
+  // SAFETY: the glue wrote `len` bytes into the buffer `hostAlloc(len)` gave it.
   const bytes = unsafe { readBytes(ptrFromAddress<u8>(p), len) };
-  // SAFETY: as `hostStrNew`.
+  // SAFETY: `p` is that buffer, taken once.
   unsafe {
     rawFree(p, blockSize(len));
   }
