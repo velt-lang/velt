@@ -261,7 +261,8 @@ impl FnCx<'_, '_> {
         // `a ??= b` is `a = a ?? b` (likewise `&&=`, `||=`), and the assignment narrows `a`
         // as usual. That reads the target twice, which is only right when reading it has no
         // effect (JS evaluates `xs[f()]` once).
-        if !is_pure_place(target) {
+        // A target in error (`o?.x ??= 1`, an invalid left-hand side) is reported once, below.
+        if checked.is_some() && !is_pure_place(target) {
             self.cx.error(
                 Diagnostic::error(
                     "`??=`, `||=` and `&&=` are not supported yet on this target: reading it again has an effect",
@@ -318,7 +319,20 @@ impl FnCx<'_, '_> {
             },
             span: value.span,
         };
-        self.assign(None, target, &rhs, span)
+        // The write checks the target again: what it reports twice (a readonly field) once.
+        let mark = self.cx.diags.len();
+        let h = self.assign(None, target, &rhs, span);
+        let (before, after) = self.cx.diags.split_at(mark);
+        let again = |d: &velt_common::Diagnostic| {
+            before.iter().any(|b| {
+                b.message == d.message
+                    && b.labels.first().map(|l| l.span) == d.labels.first().map(|l| l.span)
+            })
+        };
+        let kept: Vec<_> = after.iter().filter(|d| !again(d)).cloned().collect();
+        self.cx.diags.truncate(mark);
+        self.cx.diags.extend(kept);
+        h
     }
 }
 

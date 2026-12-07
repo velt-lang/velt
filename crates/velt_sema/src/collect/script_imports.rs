@@ -25,8 +25,12 @@ pub(super) fn script_import_clashes(cx: &mut Ctx, m: usize) {
         if item.exported || imp.from.is_empty() {
             continue;
         }
-        imported.extend(imp.namespace.iter());
-        imported.extend(imp.names.iter().map(bound_name));
+        // A type-only import binds no value: a variable may take its name, as in TypeScript.
+        if !imp.type_only {
+            imported.extend(imp.namespace.iter());
+        }
+        let values = imp.names.iter().filter(|n| !n.type_only);
+        imported.extend(values.map(bound_name));
     }
     if imported.is_empty() {
         return;

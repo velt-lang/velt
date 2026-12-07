@@ -73,7 +73,8 @@ impl FnCx<'_, '_> {
                     self.check_args_loose(args);
                     return h;
                 }
-                if !self.hidden_global_unsupported(id)
+                if !self.early_reads.contains(&id.span)
+                    && !self.hidden_global_unsupported(id)
                     && !self.unknown_namespace_member(name, id.span)
                     && !self.fn_expr_self_ref(name, id.span)
                 {

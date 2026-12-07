@@ -501,24 +501,36 @@ impl<'a> Walker<'a> {
 
 impl FnCx<'_, '_> {
     /// Reports the reads `find` put in `early` (a name read before its declaration in the
-    /// block) whose name would otherwise find a local of an enclosing scope or a module item:
-    /// `console.log(started()); const started = 2;` with a function `started` outside (#2333).
-    /// A name found nowhere else is reported as not found where it is read.
+    /// block): `console.log(started()); const started = 2;` (#2333), once per name. The read
+    /// would otherwise find an outer name, or none (a root script's variable that moved into its
+    /// generated `main` is no outer name of a function): such a read is not reported again as
+    /// not found (`early_reads`).
     pub(super) fn report_early_reads(&mut self, early: &[(String, Span)]) {
         let mut seen: Vec<&str> = vec![];
         for (name, at) in early {
+            self.early_reads.push(*at);
             if seen.contains(&name.as_str()) {
                 continue;
             }
             seen.push(name);
             let outside = self.is_local_name(name)
                 || self.cx.lookup_item_at(self.module, name, *at).is_some();
-            if outside {
-                self.cx.error(
-                    Diagnostic::error(format!("`{name}` is used before its declaration"), *at)
-                        .with_note(format!("TypeScript reports this too (TS2448), and JavaScript throws a `ReferenceError` here: the later declaration of `{name}` in this block hides the outer one from the block's start")),
-                );
-            }
+            let hides = match outside {
+                true => format!("hides the outer `{name}` from the block's start"),
+                false => format!("is the only `{name}` this read can see"),
+            };
+            self.cx.error(
+                Diagnostic::error(format!("`{name}` is used before its declaration"), *at)
+                    .with_note(format!(
+                        "the later declaration of `{name}` in this block {hides}: for a `let` or \
+                         `const`, TypeScript reports this too (TS2448) and JavaScript throws a \
+                         `ReferenceError`; a `var`, which JavaScript reads as `undefined` here, is \
+                         not hoisted by Velt"
+                    ))
+                    .with_note(format!(
+                        "declare `{name}` before its first use, or rename one of them"
+                    )),
+            );
         }
     }
 
