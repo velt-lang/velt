@@ -54,8 +54,10 @@ enum Kind {
 }
 
 /// The variables of block `stmts` that a closure in a statement before their declaration uses
-/// (module docs). One walk of the statements.
-pub(super) fn find(stmts: &[ast::Stmt]) -> Vec<Forward> {
+/// (module docs). One walk of the statements, which also puts in `early` each name read outside
+/// any closure before its declaration in the block (the name and the read's span: JavaScript
+/// throws a `ReferenceError` there, TypeScript reports TS2448; #2333).
+pub(super) fn find(stmts: &[ast::Stmt], early: &mut Vec<(String, Span)>) -> Vec<Forward> {
     let mut later: FxHashMap<&str, (usize, Kind, Span)> = FxHashMap::default();
     for (i, s) in stmts.iter().enumerate().skip(1) {
         let S::Var(v) = &s.kind else { continue };
@@ -84,11 +86,13 @@ pub(super) fn find(stmts: &[ast::Stmt]) -> Vec<Forward> {
         shadow: FxHashMap::default(),
         closure: 0,
         hits: FxHashMap::default(),
+        early: vec![],
     };
     for (j, s) in stmts[..last].iter().enumerate() {
         w.cur = j;
         w.root(s);
     }
+    early.extend(w.early.iter().map(|&(n, at)| (n.to_string(), at)));
     let mut runs = None;
     let mut out: Vec<Forward> = w
         .hits
@@ -247,6 +251,8 @@ struct Walker<'a> {
     shadow: FxHashMap<String, u32>,
     closure: u32,
     hits: FxHashMap<&'a str, usize>,
+    /// Names read outside any closure before their declaration, with the read's span.
+    early: Vec<(&'a str, Span)>,
 }
 
 impl<'a> Walker<'a> {
@@ -264,12 +270,20 @@ impl<'a> Walker<'a> {
         }
     }
 
-    fn name(&mut self, name: &str) {
-        if self.closure == 0 || self.shadow.get(name).is_some_and(|c| *c > 0) {
+    fn name(&mut self, id: &ast::Ident) {
+        let name = id.name.as_str();
+        if self.shadow.get(name).is_some_and(|c| *c > 0) {
             return;
         }
-        if let Some((key, (decl, _, _))) = self.later.get_key_value(name) {
-            if *decl > self.cur {
+        let Some((key, (decl, _, _))) = self.later.get_key_value(name) else {
+            return;
+        };
+        if *decl <= self.cur {
+            return;
+        }
+        match self.closure {
+            0 => self.early.push((key, id.span)),
+            _ => {
                 self.hits.entry(key).or_insert(self.cur);
             }
         }
@@ -432,12 +446,12 @@ impl<'a> Walker<'a> {
 
     fn expr(&mut self, e: &ast::Expr) {
         match &e.kind {
-            E::Ident(id) => self.name(&id.name),
+            E::Ident(id) => self.name(id),
             E::Jsx(el) => {
                 let mut roots = vec![];
                 crate::ast_walk::jsx_tag_roots(el, &mut |id| roots.push(id));
                 for id in roots {
-                    self.name(&id.name);
+                    self.name(id);
                 }
                 crate::ast_walk::children(e, &mut |c| self.expr(c));
             }
@@ -470,7 +484,7 @@ impl<'a> Walker<'a> {
             E::Object(props) | E::StructLit { props, .. } => {
                 for p in props {
                     match p {
-                        ast::ObjectProp::Shorthand(id) => self.name(&id.name),
+                        ast::ObjectProp::Shorthand(id) => self.name(id),
                         ast::ObjectProp::Method(d) => self.func(d),
                         ast::ObjectProp::KeyValue(_, v) | ast::ObjectProp::Spread(v) => {
                             self.expr(v)
@@ -484,6 +498,28 @@ impl<'a> Walker<'a> {
 }
 
 impl FnCx<'_, '_> {
+    /// Reports the reads `find` put in `early` (a name read before its declaration in the
+    /// block) whose name would otherwise find a local of an enclosing scope or a module item:
+    /// `console.log(started()); const started = 2;` with a function `started` outside (#2333).
+    /// A name found nowhere else is reported as not found where it is read.
+    pub(super) fn report_early_reads(&mut self, early: &[(String, Span)]) {
+        let mut seen: Vec<&str> = vec![];
+        for (name, at) in early {
+            if seen.contains(&name.as_str()) {
+                continue;
+            }
+            seen.push(name);
+            let outside = self.is_local_name(name)
+                || self.cx.lookup_item_at(self.module, name, *at).is_some();
+            if outside {
+                self.cx.error(
+                    Diagnostic::error(format!("`{name}` is used before its declaration"), *at)
+                        .with_note(format!("TypeScript reports this too (TS2448), and JavaScript throws a `ReferenceError` here: the later declaration of `{name}` in this block hides the outer one from the block's start")),
+                );
+            }
+        }
+    }
+
     /// Before statement `i` of `stmts`: declare the variables `forward` (from [`find`]) says
     /// statement `i` is the first to use (module docs).
     pub(super) fn forward_declare(

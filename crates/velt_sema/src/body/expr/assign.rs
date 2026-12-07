@@ -268,7 +268,7 @@ impl FnCx<'_, '_> {
         as_value: bool,
         span: Span,
     ) -> (hir::Expr, bool) {
-        if let Some(r) = self.ctor_logical(op, target, value, as_value, span) {
+        if let Some(r) = self.logical_prelude(op, target, value, as_value, span) {
             return r;
         }
         // The target's hidden statements (`assign_receiver`) run before the assignment.
