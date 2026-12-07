@@ -597,7 +597,8 @@ jobs:
   # `declare c` against C headers, C constants and C `sources` through the pinned zig, for every
   # target from this one Linux job (crates/veltc/tests/c_headers.rs, c_constants.rs,
   # c_sources.rs, c_export.rs and the C struct ones, which VELT_ZIG_TESTS turns on and
-  # makes fail without VELT_ZIG; the other jobs' tests leave them out,
+  # makes fail without VELT_ZIG, and the C structs by value of wasm32 under wasmtime and node;
+  # the other jobs' tests leave them out,
   # crates/xtask/src/c_headers.rs's TESTS). It runs only when the
   # change touches what it checks (crates/xtask/src/c_headers.rs), in pull requests and in
   # the queue: anything else doesn't download zig. The nightly runs it whatever changed, and so
@@ -610,9 +611,11 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      # wasmtime and node run the wasm32 part of the C struct test (c_struct_by_value.rs), which
+      # `VELT_ABI_WASM` makes fail without them; clang's objects aren't needed.
       - uses: ./.github/actions/setup
         with:
-          tools: false
+          code-cache: "false"
       - uses: ./.github/actions/zig
         with:
           working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
@@ -622,6 +625,7 @@ jobs:
       - name: declarations against headers, C constants and sources, every target
         env:
           VELT_ZIG_TESTS: "1"
+          VELT_ABI_WASM: "1"
         run: cargo test --workspace --test c_headers --test c_constants --test c_sources --test c_export --test c_struct_pointers --test c_struct_headers --test c_struct_by_value -- --nocapture
 
   # The differential test of C structs by value (crates/veltc/tests/c_struct_by_value.rs) natively
