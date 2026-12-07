@@ -368,6 +368,8 @@ impl Cx<'_> {
         data.bytes[at..at + 8].copy_from_slice(&(key as u64).to_le_bytes());
         self.statics.push(data);
         let id = StaticId(self.statics.len() as u32 - 1);
+        // The copy has the entries the `any` table has now; one demanded later reaches both.
+        self.defer_iface_glue(id, any, ty);
         self.lay
             .vtables
             .insert(VtableKey::ClosureAny(index, inst), id);

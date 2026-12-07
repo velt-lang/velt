@@ -116,7 +116,7 @@ function lookup(host: string, port: string, passive: bool, numeric: bool): IoRes
   m.st32(hints, (passive ? (AI_PASSIVE as u32) : 0) | (numeric ? (AI_NUMERICHOST as u32) : 0));
   m.st32(hints + 8, SOCK_STREAM as u32);
   // A name holding a NUL is no address (as the runtime's parse says): caught here, so these
-  // functions throw nothing, as the runtime's (std/net/rt.velt) don't.
+  // functions throw nothing.
   let hostC: CString;
   let portC: CString;
   try {

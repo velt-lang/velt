@@ -1,0 +1,64 @@
+// check: no leaks
+// check: only with VELT_RT_DEBUG_ALLOC=0
+// A connection waiting in `read(max)` holds no `max`-byte buffer: the read takes its buffer once
+// the socket may have bytes (#4561). 100 connections, each past a first exchange and waiting in a
+// read of 256 KiB, grow the heap by far less than the 25 MB their buffers would take (each held
+// one, zero-filled, while it waited: idle WebSocket connections cost 19 KB with reads of 16 KiB).
+// Each read then gets its byte. Measured with the plain allocator (the checking one keeps freed
+// blocks a while, and they count). The verdict goes to stderr (Node has no such reads: its
+// stdout lines only).
+import { connect, listen, TcpStream } from "velt/net";
+
+const N = 100;
+const MAX: u64 = 262144;
+let started = 0;
+
+async function readOne(conn: TcpStream): Promise<number> {
+  started++;
+  const got = await conn.read(MAX);
+  return got.length;
+}
+
+async function main() {
+  const server = await listen("127.0.0.1:0");
+  const clients: TcpStream[] = [];
+  const conns: TcpStream[] = [];
+  for (let i = 0; i < N; i++) {
+    const accepting = spawn(server.accept());
+    const client = await connect(`127.0.0.1:${server.port}`);
+    const conn = await accepting;
+    // A first exchange, as a WebSocket's handshake: the connection then waits for its peer.
+    await client.write("h");
+    await conn.read(MAX);
+    clients.push(client);
+    conns.push(conn);
+  }
+  const before = process.memoryUsage().heapUsed;
+  const reads: Promise<number>[] = [];
+  for (const c of conns) {
+    reads.push(spawn(readOne(c)));
+  }
+  // Every read has started (and waits: nothing more was sent yet).
+  while (started < N) {
+    await yieldNow();
+  }
+  const grown = process.memoryUsage().heapUsed - before;
+  console.error(
+    grown < 8 * 1024 * 1024 ? "waiting reads: no buffers" : `waiting reads: ${grown} bytes`,
+  );
+  for (const c of clients) {
+    await c.write("x");
+  }
+  let total = 0;
+  for (const r of reads) {
+    total += await r;
+  }
+  console.log("read", total, "bytes on", N, "connections");
+  for (const c of clients) {
+    c.close();
+  }
+  for (const c of conns) {
+    c.close();
+  }
+  server.close();
+}

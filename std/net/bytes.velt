@@ -1,5 +1,5 @@
 // velt/net (internal): writing a `u8[]` to a stream (`velt_rt_tcp_write_bytes`), through
-// `#net-tcp` (the runtime's, std/net/rt.velt, or the executor in Velt's, std/net/tcp_sched.velt).
+// `#net-tcp` (std/net/tcp_sched.velt natively, std/net/rt_none.velt on WebAssembly).
 // Not part of the public API.
 
 import { IoStatus } from "velt/native/status";
