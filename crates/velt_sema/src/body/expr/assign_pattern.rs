@@ -304,7 +304,16 @@ impl FnCx<'_, '_> {
         };
         let mut out = vec![];
         self.push_scope();
+        // A pattern taking a generator held as `any` apart assigns each place in its turn
+        // (`any_take.rs`), leaving its hidden variable undeclared, so it is skipped below.
+        for s in &split.steps {
+            let place = (s.place.clone(), s.default.clone());
+            self.f.any_places.insert(s.name.clone(), place);
+        }
         self.stmt(&decl, &mut out);
+        for s in &split.steps {
+            self.f.any_places.remove(&s.name);
+        }
         for step in &split.steps {
             // The pattern did not take the value apart (reported): nothing to assign.
             if !self.declares_here(&step.name) {

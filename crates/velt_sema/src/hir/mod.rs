@@ -268,6 +268,11 @@ pub struct Program {
     /// converts to `any` a function that throws (hir_encodings.md "Member reads and calls").
     /// The member slots then return status 4 with the function's error, boxed, in `*out`.
     pub any_calls_throw: bool,
+    /// A value of the program's that converts to `any` may hold a generator (a `Generator` or an
+    /// `AsyncGenerator`: itself, or in a field, an element, a type argument, an implementation of
+    /// an interface it converts as; sema's `throws/any_generators.rs`). Without it, and without
+    /// a call through `any` by name, a generic union (`IteratorResult<T>`) isn't boxed for `any`.
+    pub any_generators: bool,
     /// Interface upcasts (hir_encodings.md "Interface intersections and upcasts"): per
     /// interface whose values convert to other interfaces (`Upcast` of a `Dyn(A)` to a
     /// `Dyn(B)`), the targets, in table order. Additive.

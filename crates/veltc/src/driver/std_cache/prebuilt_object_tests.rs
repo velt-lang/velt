@@ -441,3 +441,21 @@ fn the_writer_is_called_out_to() {
     let err = calls_nothing_else(&p, &calls).unwrap_err();
     assert!(err.contains("_V3stdN1g"), "{err}");
 }
+
+/// A hook that modifies an argument is called directly in the world, the argument a variable of
+/// its own; any other through a function value. As a value, `strbufAdopt`'s two `&mut string`
+/// params would be demoted to borrows and checked as possibly one string, so its object's world
+/// did not check and no program linked the string core's object.
+#[test]
+fn the_world_calls_a_hook_with_a_mut_param_directly() {
+    let at = |item: &str| HOOKS.iter().position(|h| h.item == item).expect("a hook");
+    let (adopt, new) = (at("strbufAdopt"), at("strbufNew"));
+    let src = root_source(&[adopt, new], &[]).unwrap();
+    let direct = format!("  let a0 = \"\";\n  let a3 = \"\";\n  h{adopt}(a0, \"\", 0, a3);\n");
+    assert!(src.contains(&direct), "{src}");
+    assert!(!src.contains(&format!("const f = h{adopt};")), "{src}");
+    assert!(
+        src.contains(&format!("  const f = h{new};\n  f(0);\n")),
+        "{src}"
+    );
+}
