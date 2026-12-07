@@ -180,6 +180,7 @@ impl FnCx<'_, '_> {
                 }
             }
         }
+        self.cx.native_callbacks.push(span);
         let Some(Item::Def(make)) = self.cx.std_def(std_hook!(ffi_native_callback_of)) else {
             self.cx
                 .err("ICE: velt/ffi's `nativeCallbackOf` is not loaded", span);

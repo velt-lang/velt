@@ -79,6 +79,16 @@ export function schedExportExit(): void {
   fg.exportExit();
 }
 
+/** Is this thread a C library's (sched_foreign.velt `foreign`)? */
+export function schedForeign(): bool {
+  return fg.foreign();
+}
+
+/** Runs `job(ctx, cx)` on worker 0 as a task of its own (sched_foreign.velt `post`). */
+export function schedPost(job: usize, ctx: usize): void {
+  fg.post(job, ctx);
+}
+
 /**
  * `velt_main`'s root: runs it, and every task it wakes, until it is done. `stay` is 1 when tasks
  * must stay on their worker (sched_spread.velt `stay`): the program may give a declared function

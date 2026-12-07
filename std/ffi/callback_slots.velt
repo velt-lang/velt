@@ -15,16 +15,16 @@
 
 import {
   atomicSpinHint,
+  addressAtomicCas,
   addressAtomicLoad,
   addressAtomicRmw,
   addressAtomicStore,
   addressCall3,
   fnAddress,
+  hookCall,
   slotTake,
 } from "velt/lang/intrinsics";
 import { ld, lastingZeroed, ld32, st, st32 } from "velt/lang/hooks/mem_raw";
-import { spinLock } from "velt/lang/hooks/sched_mem";
-import { exportEnter, exportExit, foreign, post } from "velt/lang/hooks/sched_foreign";
 import * as ring from "./callback_ring";
 
 /** The slot's flags: live, run on C's thread (`thread: "any"`), may be queued (a `void` `F`). */
@@ -48,6 +48,14 @@ const FREE = new Atomic<usize>(0);
 /** Thread tokens: each thread's, given on its first callback. */
 const TOKENS = new Atomic<u64>(0);
 const TOKEN = new ThreadLocal<u64>(0);
+
+/**
+ * The executor's, through its entries (`hookCall`): its modules are its prebuilt object's own, and
+ * velt/ffi, which every program loads, must not load them.
+ */
+function foreign(): bool {
+  return hookCall("sched_foreign");
+}
 
 function token(): u64 {
   let t = TOKEN.get();
@@ -192,7 +200,10 @@ function take(s: usize): void {
       "a NativeCallback was called again while it ran on the same thread (its closure called C, which called it): the second call would share the first one's captures",
     );
   }
-  spinLock(s + 4);
+  // SAFETY: the lock word of a slot, which is never freed.
+  while (unsafe { addressAtomicCas<u32>(s + 4, 0, 1, "acquire", "relaxed") } !== 0) {
+    atomicSpinHint();
+  }
   st(s + 8, me);
 }
 
@@ -214,7 +225,7 @@ export function callbackEnter(key: usize): usize {
   const flags = load32(s + 56);
   if (foreign()) {
     if ((flags & ANY) !== 0) {
-      exportEnter();
+      hookCall("sched_export_enter");
     } else if ((flags & QUEUEABLE) === 0) {
       panic(
         "a C thread called a NativeCallback whose function returns a value: only a `void` one is queued to the program, and one made with `{ thread: \"any\" }` runs on C's thread",
@@ -236,7 +247,7 @@ export function callbackEnter(key: usize): usize {
 export function callbackLeave(s: usize): void {
   give(s);
   if ((load32(s + 56) & ANY) !== 0 && foreign()) {
-    exportExit();
+    hookCall("sched_export_exit");
   }
 }
 
@@ -261,7 +272,7 @@ export function callbackPublish(key: usize, e: usize): void {
   const s = slotAt((key & 0xffffffff) - 1, false);
   ring.publish(e);
   if ((or32(s + 56, POSTED) & POSTED) === 0) {
-    post(fnAddress(drain), key);
+    hookCall("sched_post", fnAddress(drain), key);
   }
   add32(s + 60, 0xffffffff);
 }

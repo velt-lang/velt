@@ -80,9 +80,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let vret = c_call::c_vir(cret, wasm);
         let key = Operand::Copy(Place::local(locals[k]));
         let key = lw.rvalue_temp(Ty::U64, Rvalue::Cast(key, Ty::U64));
-        let r = hooks::ffi_callback_enter(&mut lw, ty::USize::arg(key.clone()))
-            .emit(&mut lw)
-            .op();
+        let r = hooks::ffi_callback_enter(
+            &mut lw,
+            hooks::Construct::NativeCallback,
+            ty::USize::arg(key.clone()),
+        )
+        .emit(&mut lw)
+        .op();
         // The C arguments but the context, in the closure's order.
         let args: Vec<Operand> = (0..params.len())
             .filter(|&i| i != k)
@@ -122,14 +126,21 @@ impl<'c, 'h> FnLower<'c, 'h> {
             );
             lw.store_c_word(at, a.clone(), t);
         }
-        hooks::ffi_callback_publish(&mut lw, ty::USize::arg(key), ty::USize::arg(e)).emit(&mut lw);
+        hooks::ffi_callback_publish(
+            &mut lw,
+            hooks::Construct::NativeCallback,
+            ty::USize::arg(key),
+            ty::USize::arg(e),
+        )
+        .emit(&mut lw);
         lw.terminate(Terminator::Return(none));
         lw.switch_to(now);
         let wide: Vec<Operand> = (args.iter().zip(&ctys).zip(&cparams))
             .map(|((a, &ct), &pt)| lw.widened(a.clone(), ct, pt, wasm))
             .collect();
         let value = lw.call_closure_at(r.clone(), wide, &cparams, ret, throws);
-        hooks::ffi_callback_leave(&mut lw, ty::USize::arg(r)).emit(&mut lw);
+        hooks::ffi_callback_leave(&mut lw, hooks::Construct::NativeCallback, ty::USize::arg(r))
+            .emit(&mut lw);
         let v = match vret {
             Ty::Unit => unit(),
             _ if c_call::narrow(cret, wasm) => lw.rvalue_temp(vret, Rvalue::Cast(value, vret)),

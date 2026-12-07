@@ -524,7 +524,16 @@ export function each(n: i32, each: (i: i32) => void): void {
 - **The context is a key**, not an address: a slot's index and generation
   (std/ffi/callback_slots.velt). Slots live in chunks that are never freed, so a call after the
   callback was disposed finds a newer generation and stops the program, naming the misuse,
-  instead of reading freed memory.
+  instead of reading freed memory. Every program loads velt/ffi (the executor imports it), so
+  the slots reach the executor through its entries alone (`hookCall` of `sched_foreign`,
+  `sched_post`, `sched_export_enter`/`exit`), never its modules, which would make a build load
+  them instead of its prebuilt object; and the trampoline's hooks (`callbackEnter`, `Leave`,
+  `Publish`) are checked only in a program that makes a `NativeCallback`
+  (`Construct::NativeCallback`).
+- **Output before C**: a program that makes one publishes the calling thread's output before
+  each of a package's C calls, as for `CFunction<F>` above (`hir::Program::c_callbacks`), so a
+  closure on C's thread that ends the process keeps what was printed before (golden
+  `lang/c_callbacks/thread_throw`).
 - **The closure owns its captures**: `new NativeCallback<F>(closure)` becomes a call of std's
   `nativeCallbackOf<F, C>`, which moves the closure into the slot with a channel send's transfer
   (`slotPut`). Calls of one callback run one at a time under the slot's lock; a callback called

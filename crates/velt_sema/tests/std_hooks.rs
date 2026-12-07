@@ -435,7 +435,7 @@ fn every_hook_resolves_with_its_signature() {
 /// Lazy std checks the lowered hooks of the values a program has: lowering calls them
 /// (`velt_common` `hook_sig.rs`). This program holds an `any`, arrays and functions, and has no
 /// class object, no reference to a host value, no `**`, no `catchUnwind`, no weak collection, no
-/// `RwLock`, no tuple converted to or from `any` and
+/// `RwLock`, no tuple converted to or from `any`, no `NativeCallback` and
 /// no `get message()` on an error class, which the unchecked hooks wait for. Its `any` may hold a float, so the float writers are
 /// checked (`TextFloat`).
 #[test]
@@ -470,6 +470,10 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             // An error's `message` through `any` where a class declares `get message()`
             // (`Construct::ErrorMessage`).
             "error_message",
+            // velt/ffi's callback slots: a `NativeCallback` (`Construct::NativeCallback`).
+            "ffi_callback_enter",
+            "ffi_callback_leave",
+            "ffi_callback_publish",
             "host_ref_handle",
             "class_object",
             "class_object_statics",

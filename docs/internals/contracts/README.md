@@ -378,7 +378,7 @@ the crate. The same inputs give the same modules, diagnostics and order for ever
   `Function::new` sets `false`.
 
 - `hir::Program::c_callbacks: bool` (additive): the program's own code (not std's) has an
-  `@export` or converts a function to a `CFunction<F>` (#2187). Lowering then publishes the calling
+  `@export`, converts a function to a `CFunction<F>` or makes a `NativeCallback` (#2187). Lowering then publishes the calling
   thread's output before each of a package's C calls (the hook `publish_output`), so a C thread
   that ends the process meanwhile finds it; `false` leaves programs without callbacks as before.
 

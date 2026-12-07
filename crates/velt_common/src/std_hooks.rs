@@ -352,6 +352,12 @@ with_inspect_hooks! {
     /// in JS (sched_foreign.velt).
     sched_export_enter => lang_hooks_sched, "schedExportEnter", sig(() -> void), lowered, prebuilt;
     sched_export_exit => lang_hooks_sched, "schedExportExit", sig(() -> void), lowered, prebuilt;
+    /// Is this thread a C library's (neither a worker nor the program's)? velt/ffi's callback
+    /// slots ask (std/ffi/callback_slots.velt, by `hookCall`), as they post with `sched_post`.
+    sched_foreign => lang_hooks_sched, "schedForeign", sig(() -> bool), prebuilt;
+    /// `(job, ctx)`: `job(ctx, cx)` run on worker 0 as a task of its own, from any thread
+    /// (sched_foreign.velt `post`): a `NativeCallback`'s queued calls.
+    sched_post => lang_hooks_sched, "schedPost", sig((usize, usize) -> void), prebuilt;
     /// `velt_rt_block_on`'s job: `(poll, state)`.
     sched_block_on => lang_hooks_sched, "schedBlockOn", sig((usize, usize, u64) -> void), lowered, prebuilt;
     /// `velt_rt_host_main`'s on a JS host (sched_host.velt): `(poll, state, size, finish, stay)`;
@@ -723,11 +729,11 @@ with_inspect_hooks! {
     /// `new NativeCallback<F>(closure)` as sema makes it (velt_sema `body/expr/native_callback.rs`).
     ffi_native_callback_of => ffi_native_callback, "nativeCallbackOf", sig(<A, B>(usize, usize, move B, bool, bool, usize, usize) -> NativeCallback(A));
     /// A trampoline's first step (velt_vir `lower/c_callback.rs`): the slot, a queued entry + 1, or 0.
-    ffi_callback_enter => ffi_callback_slots, "callbackEnter", sig((usize) -> usize), lowered;
+    ffi_callback_enter => ffi_callback_slots, "callbackEnter", sig((usize) -> usize), lowered, constructs(NativeCallback);
     /// The end of a call `callbackEnter` let run.
-    ffi_callback_leave => ffi_callback_slots, "callbackLeave", sig((usize) -> void), lowered;
+    ffi_callback_leave => ffi_callback_slots, "callbackLeave", sig((usize) -> void), lowered, constructs(NativeCallback);
     /// A queued call's entry is filled.
-    ffi_callback_publish => ffi_callback_slots, "callbackPublish", sig((usize, usize) -> void), lowered;
+    ffi_callback_publish => ffi_callback_slots, "callbackPublish", sig((usize, usize) -> void), lowered, constructs(NativeCallback);
     // ffi/str_bytes.velt: the string whose bytes a `StrBytes` argument passes.
     ffi_str_bytes_of => ffi_str_bytes, "strBytesOf", sig((move string) -> string), lowered;
     // ffi/c_string.velt: the bytes a `CString` argument passes.
