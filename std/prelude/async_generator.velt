@@ -78,11 +78,16 @@ export class AsyncGenerator<T, E = never> implements AsyncIterator<T, E>, AsyncI
     const mine = await this.takeTurn();
     try {
       let v: any = none;
+      // A rejection closes the generator on its way out (a `finally`, not a `catch` that
+      // rethrows: that would convert the error to `any` in every program).
+      let settled = false;
       try {
         v = await value;
-      } catch (e) {
-        await asyncGeneratorReturn(this);
-        throw e;
+        settled = true;
+      } finally {
+        if (!settled) {
+          await asyncGeneratorReturn(this);
+        }
       }
       if (await asyncGeneratorReturn(this)) {
         return { value: none, done: true };
