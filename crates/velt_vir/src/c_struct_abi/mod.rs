@@ -6,9 +6,9 @@
 //! reference), a struct result in memory a pointer to the caller's slot (`sret`).
 //!
 //! One module per convention: x86-64 System V (sysv.rs: Linux, macOS, the BSDs), Win64
-//! (win64.rs: x86-64 Windows), AAPCS64 (aapcs64.rs: arm64 Linux, and Apple's variant) and
-//! WebAssembly's (wasm32.rs: `wasm32-wasip1`, `wasm32-unknown-unknown`). Windows on arm64's is a
-//! later slice: [`supported`] says which targets have one here.
+//! (win64.rs: x86-64 Windows), AAPCS64 (aapcs64.rs: arm64 Linux and Windows, and Apple's
+//! variant) and WebAssembly's (wasm32.rs: `wasm32-wasip1`, `wasm32-unknown-unknown`).
+//! [`supported`] says which targets have one here.
 
 mod aapcs64;
 mod sysv;
@@ -102,7 +102,10 @@ pub fn conv(target: &str) -> Option<Conv> {
         if t.contains("-apple-") {
             return Some(Conv::Aapcs64 { apple: true });
         }
-        if t.contains("-linux") {
+        // Windows on arm64 passes a non-variadic call's structs as AAPCS64 does (clang's
+        // `AArch64ABIKind::Win64` differs from it only in variadic calls, whose structs aren't
+        // passed by value yet).
+        if t.contains("-linux") || windows {
             return Some(Conv::Aapcs64 { apple: false });
         }
     }
