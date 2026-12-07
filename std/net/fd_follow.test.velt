@@ -1,0 +1,59 @@
+// velt/net (tests): a source tells the tasks that use it apart by id, not by address
+// (sched_io_table.velt `follow`, `S_TASK`). A task made at the address of one that used the
+// source and ended is another task: its use marks the source shared (it stays where it is, and
+// the task joins its worker), as any second task's does. Keyed by address, the new task was taken
+// for the first, and the source followed it to its home. The tasks here are made until one gets
+// the ended task's address.
+import { describe, expect, it } from "velt/test";
+import * as io from "velt/lang/hooks/sched_io";
+import * as m from "velt/lang/hooks/sched_mem";
+import * as tb from "velt/lang/hooks/sched_io_table";
+import * as t from "velt/lang/hooks/sched_task";
+import * as fs from "./fd_socket";
+
+/** The task being polled. */
+function current(): usize {
+  return m.ld(t.here() + t.E_CURRENT);
+}
+
+/** Uses source `h` (its lock taken, as an operation does): the task's address. */
+async function uses(h: u64): Promise<usize> {
+  const s = tb.enter(h);
+  expect(s !== 0).toBe(true);
+  tb.leave(s);
+  return current();
+}
+
+/** At `at`, uses source `h` and gives its owner word after; elsewhere 0 and leaves it alone. */
+async function usesAt(h: u64, at: usize): Promise<usize> {
+  if (current() !== at) {
+    return 0;
+  }
+  const s = tb.enter(h);
+  const owner = m.ld(s + io.S_TASK);
+  tb.leave(s);
+  return owner;
+}
+
+describe("velt/net a source's tasks", () => {
+  it("are told apart by id: a task at an ended one's address is another task", async () => {
+    // Locks taken: each operation's `enter` asks whether the source follows its task.
+    tb.share();
+    const l = await fs.listenOn("127.0.0.1:0");
+    expect(l.code).toBe(0);
+    const h = l.value;
+    const first = await spawn(uses(h));
+    expect(m.ld(tb.lookup(h) + io.S_TASK) > io.SHARED).toBe(true);
+    let owner: usize = 0;
+    let tries = 0;
+    while (owner === 0 && tries < 1000) {
+      owner = await spawn(usesAt(h, first));
+      tries++;
+    }
+    // A task got the ended one's address, and its use made the source shared.
+    expect(owner).toBe(io.SHARED);
+    const s = tb.enter(h);
+    fs.discard(h, s);
+    tb.leave(s);
+  });
+});
