@@ -75,8 +75,8 @@ fn kit() -> Kit {
         8,
         &[(Ty::Agg(STR_AGG), 0), (Ty::Agg(STR_AGG), 24), (Ty::U64, 48)],
     );
-    let clone = pb.ext(STR_CLONE, &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
-    let drop = pb.ext(STR_DROP, &[Ty::Ptr], Ty::Unit, false);
+    let clone = pb.ext("velt_hook_str_clone", &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
+    let drop = pb.ext("velt_hook_str_drop", &[Ty::Ptr], Ty::Unit, false);
     let slice = pb.add(
         FuncBuilder::new(
             &velt_vir::mangle::mangle(BYTE_SLICE),
@@ -371,15 +371,15 @@ fn views(mut p: Program) -> bool {
     let entry_branches = matches!(f.blocks[0].term, Terminator::Branch { .. });
     assert_eq!(changed, entry_branches, "a change is exactly a demotion");
     // Drops and slices stay: a member may hold an owned string.
-    let calls = |id| {
+    let calls = |h: &crate::str_hooks::StrHook| {
         (f.blocks.iter())
-            .filter(|b| matches!(&b.term, Terminator::Call { callee, .. } if rt.is(callee, id)))
+            .filter(|b| matches!(&b.term, Terminator::Call { callee, .. } if h.matches(callee)))
             .count()
     };
     let slices = (f.blocks.iter())
         .filter(|b| matches!(&b.term, Terminator::Call { callee: Callee::Func(g), .. } if rt.byte_slice_fns.contains(g)))
         .count();
-    assert!(calls(rt.drop) >= 2 && slices >= 1 && calls(rt.clone) >= 1);
+    assert!(calls(&rt.drop) >= 2 && slices >= 1 && calls(&rt.clone) >= 1);
     changed
 }
 
@@ -420,7 +420,7 @@ fn the_demotion_tests_the_form_and_keeps_the_clone_for_other_strings() {
     ));
     // The other way: the clone as it was, to the same block.
     let clone = &f.blocks[els.0 as usize];
-    assert!(matches!(&clone.term, Terminator::Call { callee, .. } if rt.is(callee, rt.clone)));
+    assert!(matches!(&clone.term, Terminator::Call { callee, .. } if rt.clone.matches(callee)));
     let (Terminator::Goto(a), Terminator::Call { next: b, .. }) = (&view.term, &clone.term) else {
         panic!("both ways continue");
     };

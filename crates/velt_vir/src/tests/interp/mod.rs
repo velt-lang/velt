@@ -28,7 +28,7 @@ pub(super) struct Outcome {
     pub code: i32,
     /// Heap allocations still live at a normal exit (leaks).
     pub live_allocs: usize,
-    /// Number of heap blocks freed by `velt_rt_str_drop`.
+    /// Number of heap blocks freed by std's `strDrop` (`velt_hook_str_drop`).
     pub frees: usize,
     /// Heap blocks allocated, freed or not.
     pub allocations: usize,
@@ -242,6 +242,12 @@ impl Interp<'_> {
             return Ok(v);
         }
         let f = &self.p.funcs[fi];
+        // std's compiled-in `strClone`/`strDrop` (std/lang/hooks/str_core.velt) free and count by
+        // the real runtime's heap layout, not this heap model's: run them as the hooks' externs.
+        if let Some(hook) = str_core_hook(&f.symbol) {
+            let raw: Vec<u64> = args.iter().map(V::s).collect();
+            return Ok(V::S(self.rt(hook, &raw)?));
+        }
         let frame_start = self.stack.len();
         let mut slots = vec![];
         for l in &f.locals {
@@ -503,4 +509,24 @@ impl Interp<'_> {
         }
         V::A(buf)
     }
+}
+
+/// The hook extern `symbol` stands for when it is std's `strClone` or `strDrop`, or an instance.
+fn str_core_hook(symbol: &str) -> Option<&'static str> {
+    static NAMES: std::sync::LazyLock<[(String, &str); 2]> = std::sync::LazyLock::new(|| {
+        [
+            (
+                crate::mangle::mangle("std/lang/hooks/str_core::strClone"),
+                "velt_hook_str_clone",
+            ),
+            (
+                crate::mangle::mangle("std/lang/hooks/str_core::strDrop"),
+                "velt_hook_str_drop",
+            ),
+        ]
+    });
+    NAMES.iter().find_map(|(mangled, hook)| {
+        let tail = symbol.strip_prefix(mangled.as_str())?;
+        (tail.is_empty() || tail.starts_with("_L")).then_some(*hook)
+    })
 }

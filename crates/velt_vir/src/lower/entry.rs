@@ -317,7 +317,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.call_rt(Rt::StrbufFinish, vec![buf, tp.clone()], None);
         // Past the writer's lock: a thread blocked in a stdout write may hold it.
         hooks::uncaught_write(self, ty::Str::arg(tp.clone())).emit(self);
-        self.call_rt(Rt::StrDrop, vec![tp], None);
+        self.str_drop_at(tp);
     }
 
     /// What an uncaught report writes after `Uncaught ` for the error value at `ep` (for a

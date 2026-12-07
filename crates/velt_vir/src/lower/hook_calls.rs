@@ -242,22 +242,42 @@ impl<R> Val<R> {
     }
 }
 
-/// The prebuilt hook whose qualified name is `name` (`std/lang/hooks/module_blocks::moduleState`).
+/// The prebuilt hook whose qualified name is `name` (`std/lang/hooks/module_blocks::moduleState`):
+/// one map of the table's prebuilt hooks, built on the first call, not a scan of the table at
+/// every string copy and drop.
 fn prebuilt_named(name: &str) -> Option<&'static velt_common::std_hooks::Hook> {
-    let (module, item) = name.rsplit_once("::")?;
-    (velt_common::std_hooks::HOOKS.iter())
-        .find(|h| h.prebuilt && h.item == item && h.module() == module)
+    type Named = rustc_hash::FxHashMap<String, &'static velt_common::std_hooks::Hook>;
+    static NAMED: std::sync::OnceLock<Named> = std::sync::OnceLock::new();
+    let named = NAMED.get_or_init(|| {
+        let mut named = Named::default();
+        for h in velt_common::std_hooks::HOOKS.iter().filter(|h| h.prebuilt) {
+            named
+                .entry(format!("{}::{}", h.module(), h.item))
+                .or_insert(h);
+        }
+        named
+    });
+    named.get(name).copied()
 }
 
 impl Cx<'_> {
     /// The function sema declared for prebuilt hook `hook` in place of loading its module
     /// (`velt_sema` `lazy_std/hook_stubs.rs` `declared_lowered`), if it did.
     pub(super) fn hook_declared(&self, hook: &velt_common::std_hooks::Hook) -> Option<DefId> {
-        let symbol = velt_common::std_hooks::prebuilt::symbol(hook);
-        let found = self.hir.defs.iter().position(
-            |d| matches!(d, hir::Def::ExternFn(x) if x.symbol == symbol || x.name == symbol),
-        );
-        found.map(|i| DefId(i as u32))
+        let hir = self.hir;
+        let externs = self.hook_externs.get_or_init(|| {
+            let mut externs = rustc_hash::FxHashMap::default();
+            for (i, d) in hir.defs.iter().enumerate() {
+                if let hir::Def::ExternFn(x) = d {
+                    externs.entry(x.symbol.as_str()).or_insert(DefId(i as u32));
+                    externs.entry(x.name.as_str()).or_insert(DefId(i as u32));
+                }
+            }
+            externs
+        });
+        externs
+            .get(velt_common::std_hooks::prebuilt::symbol(hook).as_str())
+            .copied()
     }
 
     /// Can lowering call hook `name` (`std_hook!`): sema checked its function, or declared it as
@@ -286,13 +306,21 @@ impl Target {
         if let hir::Def::ExternFn(x) = lw.cx.hir.def(def) {
             let (symbol, ret) = (x.symbol.clone(), x.ret);
             // An aggregate (a `&string` of a prebuilt hook) by address, as `extern_call` passes it.
-            let params: Vec<Ty> = (x.params.clone().into_iter())
+            let mut params: Vec<Ty> = (x.params.clone().into_iter())
                 .map(|p| match lw.cx.ty(p) {
                     Ty::Agg(_) => Ty::Ptr,
                     t => t,
                 })
                 .collect();
-            let ret = lw.cx.ty(ret);
+            // A `string` result through the trailing out-pointer the call passes (`emit`,
+            // `emit_to`): the extern's signature is scalar-only.
+            let ret = match lw.cx.ty(ret) {
+                Ty::Agg(_) => {
+                    params.push(Ty::Ptr);
+                    Ty::Unit
+                }
+                t => t,
+            };
             return Target::Extern(lw.cx.extern_sym(&symbol, params, ret, false));
         }
         match lw.cx.shared_call(def, &targs, lw.mode) {
@@ -541,6 +569,17 @@ impl<R> Call<R> {
             }
         };
         Val(Operand::Copy(Place::local(res)), PhantomData)
+    }
+
+    /// The address of the hook's function, a `Ptr` (a function pointer the runtime calls); the
+    /// call's arguments are left out. Not for a generic hook's shared instance, which takes a
+    /// dictionary.
+    pub(super) fn address(self, lw: &mut FnLower<'_, '_>) -> Operand {
+        match Target::of(lw, self.def, self.targs) {
+            Target::Func(f, None) => Operand::Const(Const::Func(f), Ty::Ptr),
+            Target::Func(_, Some(_)) => ice("the address of a hook's shared generic instance"),
+            Target::Extern(e) => Operand::Const(Const::Extern(e), Ty::Ptr),
+        }
     }
 
     /// The call, its result written to `dest` (an aggregate through the out-pointer).

@@ -81,7 +81,6 @@ pub(super) use vtable::{VtableKey, SLOT_GENERIC_TABLE, SLOT_GENERIC_TYPE};
 use velt_sema::hir::{TyId, TyKind};
 
 use super::any_number::Numeric;
-use super::rt::Rt;
 use super::{Cx, FnLower, Work};
 use crate::vir::{self, Function, Operand, Place, Proj, Ty};
 
@@ -469,7 +468,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         let (s, d) = (self.addr(src), self.addr(dst));
         match self.cx.kind(ty) {
-            TyKind::Str => self.call_rt(Rt::StrClone, vec![s, d], None),
+            TyKind::Str => self.str_clone_at(s, d),
             _ => {
                 let f = self.cx.func_direct(Work::Glue(Glue::Clone, ty), self.mode);
                 self.call(vir::Callee::Func(f), vec![s, d], None, false);

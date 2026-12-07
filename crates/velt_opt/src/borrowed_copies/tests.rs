@@ -79,8 +79,8 @@ fn kit() -> Kit {
         8,
         &[(Ty::Agg(STR_AGG), 0), (Ty::U64, 24)],
     );
-    let clone = pb.ext(STR_CLONE, &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
-    let drop = pb.ext(STR_DROP, &[Ty::Ptr], Ty::Unit, false);
+    let clone = pb.ext("velt_hook_str_clone", &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
+    let drop = pb.ext("velt_hook_str_drop", &[Ty::Ptr], Ty::Unit, false);
     let eq = pb.ext(STR_COMPARE_ENTRY, &[Ty::Ptr, Ty::Ptr], Ty::I32, false);
     let other = pb.ext("velt_rt_str_append", &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
     let mut fb = FuncBuilder::internal("g", &[Ty::Ptr], Ty::Unit);
@@ -478,7 +478,7 @@ fn borrow(mut p: Program) -> (bool, usize) {
         .iter()
         .filter(|b| {
             matches!(&b.term, Terminator::Call { callee, .. }
-                if rt.is(callee, rt.clone) || rt.is(callee, rt.drop))
+                if rt.clone.matches(callee) || rt.drop.matches(callee))
         })
         .count();
     (changed, left)

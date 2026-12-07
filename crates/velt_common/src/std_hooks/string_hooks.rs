@@ -90,6 +90,17 @@ macro_rules! with_string_hooks {
             string_slice => lang_string_positions, "sliceWide", sig((&string, i64, i64) -> string),
                 replaces("velt_rt_str_slice"), bench("string_methods"), prebuilt;
 
+            // velt/lang/hooks/str_core: a string's copy and drop (#2196 track K S4), which lowering
+            // calls for every copy and drop of a heap string, so they load with the prelude and
+            // are called prebuilt. `@noInline`: velt_opt knows them by name (`str_hooks`), and
+            // velt_codegen_llvm `strings.rs` tests a drop's form inline before the call.
+            /// A copy of a string: one more reference to its buffer when it has one.
+            str_clone => lang_hooks_str_core, "strClone", sig((&string) -> string), lowered,
+                replaces("velt_rt_str_clone"), bench("string_methods"), prebuilt;
+            /// Gives up a heap string's reference to its buffer; the caller zeroes the string.
+            str_drop => lang_hooks_str_core, "strDrop", sig((&string) -> void), lowered,
+                replaces("velt_rt_str_drop"), bench("string_methods"), prebuilt;
+
             // velt/lang/hooks/str_key: a string's `==` and its hash as a `Map`/`Set` key (#2196),
             // which lowering calls for every string comparison and key, so they load with the
             // prelude. `@noInline`: velt_opt's `map_probe` knows them by name, and

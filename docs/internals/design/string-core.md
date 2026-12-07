@@ -54,7 +54,7 @@ changes what a program sees; each is measured against its base by cachegrind (ro
 | S1 | `u8[]` and strings (bytes.rs, except what str/ needs): the conversions went with #4072; left the zeroed buffer | `velt_rt_bytes_zeroed` | stdport bytes_utf8, utf8_decode, utf8_valid, base64, hex |
 | S2 | the builder (strbuf.rs) as std's StringBuilder's hooks | the `velt_rt_strbuf_*` (13; 11 once #3998 lands) | strings.velt, string_methods*, json rows, template rows of bench/typical, number text rows |
 | S3 | concat, append, `own` (push.rs; the order went with #4222; join and `from_bool` with S3a) | `velt_rt_str_concat`, `_append`, `_own` | strings.velt, string_methods*, template rows |
-| S4 | the buffer (heap.rs, stats.rs, invariants.rs): alloc, retain, release, grow, the header move | `velt_rt_str_clone`, `_drop` | every row: clone and drop are the hottest calls; hello and medium build cost |
+| S4 | the buffer (heap.rs, stats.rs, invariants.rs): alloc, retain, release, grow, the header move; step 1 (copy and drop: retain, release, the free with the tables and the epoch) is std's `strClone`, `strDrop` (std/lang/hooks/str_core.velt, std/lang/string/buffer_count.velt) | `velt_rt_str_clone`, `_drop` (step 1) | every row: clone and drop are the hottest calls; hello and medium build cost |
 | S5 | slices (slice.rs, str_ops/slice.rs; case mapping went with #4080, `fromCharCode` with S5a, the cut with S5b); the table's free and the epoch (crumbs.rs, recent.rs) go with S4's release | `velt_rt_str_byte_slice` (S5b) | strings_utf16, string_methods_wide, split/trim rows, regex rows |
 
 After S5 velt_rt has no string code, and velt_rt_wasm drops its `#[path]` copies of str/,
