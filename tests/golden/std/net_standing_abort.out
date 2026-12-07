@@ -1,0 +1,10 @@
+nothing yet: 0
+a, data: true 1
+b (a kept), aborted: false
+a again, aborted: false
+new, data: true 1
+new again, aborted: false
+second of two, aborted: false
+first of two, data: true 1
+kept, data: true 1
+closed, then aborted

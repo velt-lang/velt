@@ -31,7 +31,7 @@
 // several threads run (sched_io_table.velt), since a task may run on a worker other than its
 // home (a borrow, the slot for the task woken next) and several tasks may share a socket.
 
-import { fnAddress, inline, noInline } from "velt/lang/intrinsics";
+import { fnAddress, futDrop, inline, noInline } from "velt/lang/intrinsics";
 import * as r from "#reactor";
 import * as m from "./sched_mem";
 import * as tb from "./sched_io_table";
@@ -124,7 +124,12 @@ export const S_TICK: usize = 152;
  * to the slot once freed, nor to the next socket in it (`deliverOne`).
  */
 export const S_EPOCH: usize = 160;
-export const S_SIZE: usize = 168;
+/**
+ * Its standing wait for an abort signal (std/net/fd_abort.velt), a heap future it owns (dropped
+ * when it is freed), 0: none.
+ */
+export const S_ABORT: usize = 168;
+export const S_SIZE: usize = 176;
 
 /**
  * Source `s`'s tag in its reactor: its slot + 1 in the low 32 bits (never 0, the reactor's own
@@ -431,6 +436,7 @@ export function free(s: usize): void {
     m.release(buf, m.ld(s + S_CAP));
   }
   tb.bump(s);
+  dropAbort(s);
   // Its events collected before the close are dropped from now on (`deliverOne`): a source taken
   // without a registration (a child process's record) gets none of them either.
   newTag(s);
@@ -452,6 +458,18 @@ export function free(s: usize): void {
   m.st(s + S_ACCEPTS, 0);
   m.st(s + S_TICK, 0);
   tb.give(s);
+}
+
+/** Drops source `s`'s standing wait for an abort signal (`S_ABORT`; `s` locked), if it has one. */
+export function dropAbort(s: usize): void {
+  const a = m.ld(s + S_ABORT);
+  if (a !== 0) {
+    m.st(s + S_ABORT, 0);
+    // SAFETY: the source's own heap future, not used after.
+    unsafe {
+      futDrop(a);
+    }
+  }
 }
 
 /**

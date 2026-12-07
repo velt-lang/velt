@@ -1,0 +1,130 @@
+// velt/net (internal): a source's standing wait for an abort signal (std/net/fd_until.velt
+// `readableUntil`): a connection that waits for its next request with the same signal again and
+// again (http-server's idle wait, its deadline in the signal) links one wait into the signal for
+// as long as the source keeps it, not one per wait. Its waker wakes the source's waiters
+// (sched_io_wait.velt `wakeAll`), and each waiter checks the signal's flag (`waitAlso` with
+// `ALSO_FLAG`), so a wait for input on the source ends when the signal is aborted.
+//
+// The record is a heap future for its owner, the source (`S_ABORT`; its drop gives it up, in
+// sched_io.velt `free`), a waker the signal's wait holds a reference to (its header and table
+// are in the record), and the signal's wait (signal_core.velt `waitFuture`, which holds a
+// reference to the signal). The record goes when the source and the signal's wait are done
+// with it: the signal's wait gives its waker back when it is woken or dropped.
+
+import { fnAddress, futDrop, futPoll } from "velt/lang/intrinsics";
+import { abortedAt, isAborted, waitFuture } from "velt/task/signal_core";
+import * as io from "velt/lang/hooks/sched_io";
+import * as m from "velt/lang/hooks/sched_mem";
+import * as tb from "velt/lang/hooks/sched_io_table";
+import * as wt from "velt/lang/hooks/sched_io_wait";
+
+// The record: its future header (poll, drop), a poll context whose waker word follows it, the
+// waker (its header, then its table: clone, wake, wake by ref, drop), its references, the
+// source's handle, the signal's wait, the signal.
+const R_CX: usize = 16;
+const R_WAKER: usize = 32;
+const R_TABLE: usize = 40;
+const R_REFS: usize = 72;
+const R_HANDLE: usize = 80;
+const R_WAIT: usize = 88;
+const R_SIGNAL: usize = 96;
+const R_SIZE: usize = 104;
+
+/**
+ * The address of signal `sig`'s aborted flag for a wait for input on source `s` (locked, of
+ * handle `h`) that `sig` ends too, with `s`'s standing wait for `sig` linked (made now when
+ * `s` has none for it); 0 when `s` can't keep one for `sig` now: it keeps one for another signal
+ * not aborted yet, another task uses the source, or a wait on it is pending (it may count on the
+ * standing wait there is), so the caller makes a wait of its own.
+ */
+export function standing(s: usize, h: u64, sig: usize): usize {
+  const r = m.ld(s + io.S_ABORT);
+  if (r !== 0 && m.ld(r + R_SIGNAL) === sig) {
+    return abortedAt(sig);
+  }
+  // One with another signal stays until that is aborted: a connection's waits with signals of
+  // their own (http-server's watch for a client that goes away, a new signal per request) would
+  // otherwise replace it twice per request.
+  if (
+    (r !== 0 && !isAborted(m.ld(r + R_SIGNAL))) ||
+    m.ld(s + io.S_TASK) === io.SHARED ||
+    m.ld(s + io.S_WAITERS) !== 0
+  ) {
+    return 0;
+  }
+  if (r !== 0) {
+    m.st(s + io.S_ABORT, 0);
+    unregister(r);
+  }
+  const n = m.alloc(R_SIZE);
+  m.st(n, fnAddress(neverPolled));
+  m.st(n + 8, fnAddress(unregister));
+  m.st(n + R_CX, 0);
+  m.st(n + R_CX + 8, n + R_WAKER);
+  m.st(n + R_WAKER, n + R_TABLE);
+  m.st(n + R_TABLE, fnAddress(wakerClone));
+  m.st(n + R_TABLE + 8, fnAddress(wake));
+  m.st(n + R_TABLE + 16, fnAddress(wakeByRef));
+  m.st(n + R_TABLE + 24, fnAddress(wakerDrop));
+  // The source's reference.
+  m.st(n + R_REFS, 1);
+  m.st(n + R_HANDLE, h as usize);
+  m.st(n + R_SIGNAL, sig);
+  // Not `timed`: the source's wait keeps the process alive.
+  const w = waitFuture(sig, false);
+  m.st(n + R_WAIT, w);
+  // Linked into the signal with the record's waker (a reference of its own); aborted already, it
+  // links nothing, and the caller's wait finds the flag set.
+  // SAFETY: the signal's wait, a heap future not completed; the context's waker word is the record's.
+  unsafe {
+    futPoll(w, n + R_CX);
+  }
+  m.st(s + io.S_ABORT, n);
+  return abortedAt(sig);
+}
+
+function neverPolled(f: usize, cx: usize): u32 {
+  return 0;
+}
+
+/** The source gives record `r` up: its signal's wait is dropped (unlinked, its waker given back). */
+function unregister(r: usize): void {
+  // SAFETY: the record's own wait, dropped once, here.
+  unsafe {
+    futDrop(m.ld(r + R_WAIT));
+  }
+  release(r);
+}
+
+function release(r: usize): void {
+  if (m.dec(r + R_REFS) === 1) {
+    m.release(r, R_SIZE);
+  }
+}
+
+function wakerClone(k: usize): usize {
+  m.inc(k - R_WAKER + R_REFS);
+  return k;
+}
+
+function wake(k: usize): void {
+  wakeByRef(k);
+  release(k - R_WAKER);
+}
+
+/**
+ * The signal was aborted: the source's waiters poll again and find its flag set. The source is
+ * looked up by its handle, so a source closed meanwhile (its slot maybe another socket's now) is
+ * left alone; `hold` keeps it with its reactor.
+ */
+function wakeByRef(k: usize): void {
+  const s = tb.hold(m.ld(k - R_WAKER + R_HANDLE) as u64);
+  if (s !== 0) {
+    wt.wakeAll(s);
+    tb.leave(s);
+  }
+}
+
+function wakerDrop(k: usize): void {
+  release(k - R_WAKER);
+}
