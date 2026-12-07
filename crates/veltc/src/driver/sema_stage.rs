@@ -26,6 +26,8 @@ pub(super) fn sema_stage(
     let mut scope = std::borrow::Cow::Borrowed(scope);
     // The files the session had before the program's load, which a load again keeps.
     let before_load = (loaded.modules.iter()).map(|m| m.file.0).min().unwrap_or(0);
+    // Whether this is the check again with the whole prelude, after errors.
+    let mut checked_again = false;
     loop {
         let diags_before = sess.diagnostics.len();
         let (hir, refused) = sema_once(sess, opts, &scope, loaded);
@@ -42,8 +44,12 @@ pub(super) fn sema_stage(
                 .iter()
                 .any(|d| d.is_error());
         if fresh.is_empty() && !again {
+            if checked_again {
+                on_use_gap(&sess.diagnostics[diags_before..]);
+            }
             return finish_sema(sess, opts, hir);
         }
+        checked_again |= again;
         // What the thrown-away check reported, or kept, is not the program's.
         sess.diagnostics.truncate(diags_before);
         sess.pending_kept = None;
@@ -69,6 +75,20 @@ pub(super) fn sema_stage(
 fn on_use_again_note() {
     if std::env::var_os("VELT_DEBUG_ON_USE").is_some_and(|v| v == "1") {
         eprintln!("velt debug-on-use: checked again with the whole prelude");
+    }
+}
+
+/// The check again with the whole prelude ([`sema_stage`]) finished with `diags`: without errors,
+/// the first check's came from a prelude module loaded on use that the loader's scan missed, a
+/// name std/prelude/on_use.velt's rules should have kept from reaching it. A debug compiler stops
+/// with an internal error, so the goldens find such a gap; a release one goes on, as it checked
+/// the program right, only slower.
+fn on_use_gap(diags: &[velt_common::Diagnostic]) {
+    if cfg!(debug_assertions) && !diags.iter().any(|d| d.is_error()) {
+        panic!(
+            "ICE: the program checks only with the whole prelude: a prelude module loaded on use \
+             was missed by the loader's scan (std/prelude/on_use.velt's rules, #2248)"
+        );
     }
 }
 
