@@ -233,6 +233,7 @@ impl<'m> Ctx<'m> {
             body_records: None,
             source_facts: None,
             std_missed: false,
+            missing_hooks: vec![],
             kept_demand: None,
             closure_defs: vec![],
             widening_values: Default::default(),
