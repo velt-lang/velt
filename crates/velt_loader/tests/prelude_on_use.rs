@@ -3,25 +3,106 @@
 //!
 //! 1. it changes no type relation: no `extend … implements` (the std index's `implements`);
 //! 2. the compiler never names what it adds: no export or `extend` member of it is a string
-//!    literal (`"name"`) in velt_sema's or velt_vir's sources, unless [`REVIEWED`] says why that
-//!    literal cannot reach the module (a list of Node's names, or a hook row, which demands its
-//!    module). The scan cannot tell receivers apart (`"join"` is also `string`'s), so each
-//!    literal is reviewed once, and an entry that no longer matches fails too;
+//!    literal (`"name"`) in the compiler crates' sources ([`COMPILER`]; tests and the hook table
+//!    aside: a hook row demands its module), unless [`REVIEWED`] says why that literal cannot
+//!    reach the module (a list of Node's names, say). The scan cannot tell receivers apart
+//!    (`"join"` is also `string`'s), so each literal is reviewed once, and an entry that no
+//!    longer matches fails too;
 //! 3. a key known only at run time reaches none of its members without std code naming them:
 //!    `in` and `Reflect.has` on a built-in answer from fixed lists of Node's names
 //!    (velt_sema `js_protos`, velt_vir `any_has_builtin`), a run-time key read of a built-in's
 //!    member is not supported (#924), and a call through `any` by a written name dispatches
-//!    through std code naming the member, which the loader's scan of loaded code finds. Nothing
-//!    here to check per module; #924's issue carries the rule for the path it adds.
+//!    through std code (the hook table's `method(…)` rows), which names what it calls and which
+//!    the loader scans when sema demands it: [`every_method_row_dispatches_through_std_code`].
+//!    #924's issue carries the rule for the path it adds;
+//! 4. it holds no module state (no top-level `let` or `var`): the loader's scan errs towards
+//!    loading (a field or another type's method of the same name loads it too), and module
+//!    state keeps a server's connections on one worker (`spreadsConnections`).
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use velt_loader::std_index::{self, ModuleIndex, StdIndex};
 
+/// The literal tests a value's class or type by name (a lookup that finds nothing finds no
+/// value): an instance exists only where loaded code constructs it or names its type.
+const CLASS: &str = "tests a value's class by name; its values exist only where code names it";
+/// The literal is in a list of Node's names answered without the module (`typeof`, `in`,
+/// `Reflect.has`, prototype tables).
+const LIST: &str = "a list of Node's names, answered without the module";
+/// The literal matches a call the program writes by this name, which loads the module.
+const CALL: &str = "matches a call written by this name";
+/// The literal names an intrinsic only the module's own code calls.
+const INTRINSIC: &str = "an intrinsic only the module itself calls";
+
 /// Compiler string literals naming something an on-use module adds, each reviewed: (the name,
 /// the file below `crates/`, why the literal does not need the module loaded).
-const REVIEWED: &[(&str, &str, &str)] = &[];
+const REVIEWED: &[(&str, &str, &str)] = &[
+    ("RwLock", "velt_sema/src/body/expr/sync.rs", INTRINSIC),
+    ("RwLock", "velt_sema/src/body/pure_init.rs", INTRINSIC),
+    ("RwLock", "velt_sema/src/known.rs", CLASS),
+    ("RwLock", "velt_vir/src/lower/async_fn/sync.rs", CLASS),
+    ("RwLock", "velt_vir/src/lower/param_attrs.rs", CLASS),
+    ("setTimeout", "velt_sema/src/body/expr/callback.rs", CALL),
+    ("setInterval", "velt_sema/src/body/expr/callback.rs", CALL),
+    ("setImmediate", "velt_sema/src/body/expr/callback.rs", CALL),
+    ("setTimeout", "velt_sema/src/module_scripts.rs", CALL),
+    ("setInterval", "velt_sema/src/module_scripts.rs", CALL),
+    ("setTimeout", "velt_sema/src/body/expr/env_globals.rs", LIST),
+    (
+        "setInterval",
+        "velt_sema/src/body/expr/env_globals.rs",
+        LIST,
+    ),
+    (
+        "setImmediate",
+        "velt_sema/src/body/expr/env_globals.rs",
+        LIST,
+    ),
+    (
+        "clearTimeout",
+        "velt_sema/src/body/expr/env_globals.rs",
+        LIST,
+    ),
+    ("WeakMap", "velt_sema/src/body/expr/env_globals.rs", LIST),
+    ("WeakSet", "velt_sema/src/body/expr/env_globals.rs", LIST),
+    (
+        "WeakMap",
+        "velt_sema/src/body/expr/object_prototypes.rs",
+        LIST,
+    ),
+    (
+        "WeakSet",
+        "velt_sema/src/body/expr/object_prototypes.rs",
+        LIST,
+    ),
+    ("WeakMap", "velt_vir/src/lower/any_has_builtin.rs", LIST),
+    ("WeakSet", "velt_vir/src/lower/any_has_builtin.rs", LIST),
+    ("WeakMap", "velt_sema/src/body/expr/ctor_name.rs", CLASS),
+    ("WeakSet", "velt_sema/src/body/expr/ctor_name.rs", CLASS),
+    ("WeakRef", "velt_sema/src/body/expr/ctor_name.rs", CLASS),
+    ("WeakMap", "velt_sema/src/body/expr/method_call.rs", CLASS),
+    ("WeakSet", "velt_sema/src/body/expr/method_call.rs", CLASS),
+    ("WeakMap", "velt_sema/src/body/expr/object_own.rs", CLASS),
+    ("WeakSet", "velt_sema/src/body/expr/object_own.rs", CLASS),
+    ("WeakSet", "velt_sema/src/body/expr/construct.rs", CLASS),
+    ("WeakRef", "velt_sema/src/body/expr/construct.rs", CLASS),
+    ("WeakMap", "velt_sema/src/console_format.rs", CLASS),
+    ("WeakSet", "velt_sema/src/console_format.rs", CLASS),
+    ("WeakRef", "velt_sema/src/console_format.rs", CLASS),
+    ("WeakMap", "velt_sema/src/known_weak.rs", CLASS),
+    ("WeakSet", "velt_sema/src/known_weak.rs", CLASS),
+    ("WeakRef", "velt_sema/src/known_weak.rs", CLASS),
+    (
+        "WeakMap",
+        "velt_sema/src/replaced_holders/implicit.rs",
+        CLASS,
+    ),
+    ("WeakMap", "velt_vir/src/lower/boxing/cycles.rs", CLASS),
+    ("WeakMap", "velt_vir/src/lower/weak.rs", CLASS),
+    ("WeakSet", "velt_vir/src/lower/weak.rs", CLASS),
+    ("WeakRef", "velt_vir/src/lower/weak.rs", CLASS),
+];
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -46,11 +127,32 @@ fn module<'a>(index: &'a StdIndex, path: &str) -> &'a ModuleIndex {
         .unwrap_or_else(|| panic!("no module {path}"))
 }
 
+/// The compiler crates' source folders (below `crates/`): every crate that can name a std
+/// member.
+const COMPILER: &[&str] = &[
+    "velt_common/src",
+    "velt_loader/src",
+    "velt_sema/src",
+    "velt_vir/src",
+    "velt_opt/src",
+    "velt_codegen_cl/src",
+    "velt_codegen_llvm/src",
+    "veltc/src",
+];
+
+/// Not scanned: unit tests, and the hook table, whose rows demand their modules.
+fn skipped(rel: &str) -> bool {
+    rel.contains("/tests/")
+        || rel.ends_with("tests.rs")
+        || rel.ends_with("_test.rs")
+        || rel.starts_with("velt_common/src/std_hooks/")
+}
+
 /// Every `"identifier"` literal in the compiler crates' sources: (name, file below `crates/`).
 fn compiler_literals() -> BTreeSet<(String, String)> {
     let crates = repo().join("crates");
     let mut out = BTreeSet::new();
-    let mut dirs = vec![crates.join("velt_sema/src"), crates.join("velt_vir/src")];
+    let mut dirs: Vec<PathBuf> = COMPILER.iter().map(|d| crates.join(d)).collect();
     while let Some(dir) = dirs.pop() {
         for entry in std::fs::read_dir(&dir).unwrap() {
             let path = entry.unwrap().path();
@@ -63,6 +165,9 @@ fn compiler_literals() -> BTreeSet<(String, String)> {
             }
             let rel = path.strip_prefix(&crates).unwrap();
             let rel = rel.to_string_lossy().replace('\\', "/");
+            if skipped(&rel) {
+                continue;
+            }
             let src = std::fs::read_to_string(&path).unwrap();
             for lit in src.split('"').skip(1).step_by(2) {
                 let ident = lit
@@ -109,8 +214,49 @@ fn violations(index: &StdIndex, modules: &[&str]) -> Vec<String> {
             }
             out.push(format!("{name}: rule 2: crates/{file} names \"{lit}\""));
         }
+        let rel = name.strip_prefix("std/").unwrap_or(name);
+        let src = std::fs::read_to_string(repo().join("std").join(format!("{rel}.velt")));
+        for line in src.unwrap_or_default().lines() {
+            let decl = line.strip_prefix("export ").unwrap_or(line);
+            if decl.starts_with("let ") || decl.starts_with("var ") {
+                out.push(format!("{name}: rule 4: module state `{}`", line.trim()));
+            }
+        }
     }
     out
+}
+
+/// A call through `any` by a written name (`anyStr_padStart`, a `method(…)` row) dispatches
+/// through a function of std code, which names what it calls (`anyStr_includes` calls
+/// `indexOf`): the loader's scan of that module, which sema demands, loads an on-use module
+/// adding it (rule 3).
+#[test]
+fn every_method_row_dispatches_through_std_code() {
+    let std = repo().join("std");
+    let mut rows = 0;
+    for hook in velt_common::std_hooks::HOOKS {
+        if hook.method.is_none() {
+            continue;
+        }
+        rows += 1;
+        let module = hook.module();
+        let rel = module.strip_prefix("std/").unwrap();
+        let file = [format!("{rel}.velt"), format!("{rel}/index.velt")]
+            .into_iter()
+            .map(|f| std.join(f))
+            .find(|p| p.is_file())
+            .unwrap_or_else(|| panic!("{}: no file for {module}", hook.name));
+        let src = std::fs::read_to_string(&file).unwrap();
+        let defined = ["(", "<"]
+            .iter()
+            .any(|c| src.contains(&format!("function {}{c}", hook.item)));
+        assert!(
+            defined,
+            "{}: {module} does not define `{}`",
+            hook.name, hook.item
+        );
+    }
+    assert!(rows > 50, "{rows} method rows");
 }
 
 #[test]

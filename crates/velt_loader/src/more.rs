@@ -40,6 +40,9 @@ pub struct LoadState {
     pub(crate) std_imports: Option<vpm::imports::ImportMap>,
     /// The old-extension imports already warned about, so a module loaded later doesn't warn again.
     pub(crate) warned_old_extension: HashSet<String>,
+    /// The prelude modules loaded on use not loaded yet ([`crate::on_use`]): a module served
+    /// may name one.
+    pub(crate) on_use: Vec<crate::on_use::OnUse>,
 }
 
 impl<'a, 'o> Loader<'a, 'o> {
@@ -66,6 +69,10 @@ impl<'a, 'o> Loader<'a, 'o> {
             keys: state.keys,
             globals: vec![],
             said: Default::default(),
+            on_use: crate::on_use::State {
+                pending: state.on_use,
+                ..Default::default()
+            },
             warned_old_extension: state.warned_old_extension,
             npm: state.npm,
             ambient: ambient::Ambients::new(opts.packages),
@@ -104,7 +111,15 @@ impl<'a, 'o> Loader<'a, 'o> {
             harness: self.harness,
             std_imports: self.std_imports,
             warned_old_extension: self.warned_old_extension,
+            on_use: self.on_use.pending,
         }
+    }
+}
+
+impl LoadState {
+    /// Is a prelude module loaded on use ([`crate::on_use`]) still not loaded?
+    pub fn on_use_pending(&self) -> bool {
+        !self.on_use.is_empty()
     }
 }
 
@@ -181,6 +196,9 @@ pub fn load_more(
     let mut loader = Loader::new(sm, diags, opts, overlay, taken);
     loader.base = &base[..first_base];
     let start = loader.modules.len();
+    // The modules of the load were scanned for the words of the prelude modules loaded on use;
+    // the ones served now are scanned as they come.
+    loader.on_use.scanned = start;
     let imports_before: Vec<usize> = loader.modules.iter().map(|m| m.imports.len()).collect();
     let mut queue = VecDeque::new();
     if let Some(importer) = (loader.modules.iter()).position(|m| m.is_std) {

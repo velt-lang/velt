@@ -57,8 +57,14 @@ pub fn in_std(file: &Path, std_root: &Path) -> bool {
 
 /// The prelude's files in load order, as `std/prelude/index.velt` lists them
 /// ([`velt_common::std_modules::prelude_order`], docs/internals/design/std-layout.md §4). No
-/// prelude file is no prelude; prelude files without a readable, valid index are an error.
+/// prelude file is no prelude; prelude files without a readable, valid index are an error. The
+/// modules loaded on use (`std/prelude/on_use.velt`, #2248) come last.
 pub fn prelude_files(std_root: &Path) -> Result<Vec<PathBuf>, String> {
+    prelude_parts(std_root).map(|(files, _)| files)
+}
+
+/// [`prelude_files`], and how many of them come before the modules loaded on use.
+pub(crate) fn prelude_parts(std_root: &Path) -> Result<(Vec<PathBuf>, usize), String> {
     let dir = std_root.join("prelude");
     let index = std_root.join(std_modules::PRELUDE_INDEX);
     let has_files = || {
@@ -70,7 +76,7 @@ pub fn prelude_files(std_root: &Path) -> Result<Vec<PathBuf>, String> {
         })
     };
     if !vpm::probe::is_file(&index) && !has_files() {
-        return Ok(vec![]);
+        return Ok((vec![], 0));
     }
     let src = vpm::probe::read_to_string(&index).map_err(|e| {
         format!(
@@ -80,8 +86,8 @@ pub fn prelude_files(std_root: &Path) -> Result<Vec<PathBuf>, String> {
     })?;
     let mut order =
         std_modules::prelude_order(&src).map_err(|e| format!("`{}`, {e}", index.display()))?;
-    // The modules loaded on use (#2248), after the rest: still loaded up front, until the
-    // loader loads them on use. A std without the list has none.
+    // The modules loaded on use (#2248), after the rest. A std without the list has none.
+    let core = order.len();
     let on_use = std_root.join(std_modules::PRELUDE_ON_USE);
     if let Ok(src) = vpm::probe::read_to_string(&on_use) {
         let listed =
@@ -95,10 +101,11 @@ pub fn prelude_files(std_root: &Path) -> Result<Vec<PathBuf>, String> {
         }
         order.extend(listed);
     }
-    Ok(order
+    let files = order
         .into_iter()
         .map(|name| dir.join(format!("{name}.velt")))
-        .collect())
+        .collect();
+    Ok((files, core))
 }
 
 #[cfg(test)]

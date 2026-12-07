@@ -43,9 +43,14 @@ pub(crate) const VIR_IDENTITY_CODE: &[&str] = &[
     "crates/velt_common/src/std_hooks/inspect_hooks.rs",
     "crates/veltc/src/driver.rs",
     "crates/veltc/src/driver/recover.rs",
+    "crates/veltc/src/driver/sema_stage.rs",
     "crates/veltc/src/driver/std_load.rs",
     "crates/veltc/tests/eager_std_identity.rs",
     "std/lang/hooks/",
+    // The prelude modules loaded on use and the rest (#2248): moving one between the lists
+    // changes what a program loads.
+    "std/prelude/index.velt",
+    "std/prelude/on_use.velt",
 ];
 
 /// Crates whose change can make a program's VIR depend on when std was loaded: they read the

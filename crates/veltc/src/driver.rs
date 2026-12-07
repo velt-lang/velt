@@ -175,6 +175,10 @@ pub struct CheckScope {
     pub preload: Vec<String>,
     /// The program is checked for the `velt dev` JIT (`velt_sema::CheckOptions::jit`).
     pub jit: bool,
+    /// Every prelude module loaded up front, the ones loaded on use too (velt_loader
+    /// `LoadOptions::whole_prelude`): the check again of a program whose check found errors
+    /// while a prelude module loaded on use was not loaded ([`sema_stage`]).
+    pub whole_prelude: bool,
 }
 
 /// What a successful build produced.
@@ -470,6 +474,7 @@ fn compile_to_vir_linking(
 ) -> Result<vir::Program, BuildError> {
     let mut scope = CheckScope {
         preload: vec![],
+        whole_prelude: false,
         require_main: true,
         extra_roots: vec![],
         eager_std: false,

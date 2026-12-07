@@ -42,6 +42,7 @@ pub(super) fn run(
     };
     let scope = CheckScope {
         preload: vec![],
+        whole_prelude: false,
         require_main: false,
         extra_roots: rest.to_vec(),
         eager_std: false,

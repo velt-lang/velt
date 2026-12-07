@@ -80,9 +80,13 @@ pub fn load(path: &Path, src: &str) -> Loaded {
         sm: SourceMap::new(),
         files: vec![],
     };
-    // In the order std/prelude/index.velt lists the files, as veltc's loader reads them.
-    let index = std::fs::read_to_string(std_dir().join("prelude/index.velt")).expect("index");
-    let order = velt_common::std_modules::prelude_order(&index).expect("std/prelude/index.velt");
+    // In the order std/prelude/index.velt lists the files, as veltc's loader reads them, then the
+    // ones loaded on use (std/prelude/on_use.velt): the whole prelude.
+    let mut order = vec![];
+    for list in ["prelude/index.velt", "prelude/on_use.velt"] {
+        let src = std::fs::read_to_string(std_dir().join(list)).expect("a prelude list");
+        order.extend(velt_common::std_modules::prelude_order(&src).expect("a prelude list"));
+    }
     for file in order
         .iter()
         .map(|n| std_dir().join(format!("prelude/{n}.velt")))

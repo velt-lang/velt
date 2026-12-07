@@ -32,12 +32,25 @@ pub(super) fn sema_stage(
         let fresh: Vec<String> = (refused.into_iter())
             .filter(|p| !scope.preload.contains(p))
             .collect();
-        if fresh.is_empty() {
+        // A check that found errors while a prelude module loaded on use was not loaded is
+        // checked again with the whole prelude: what it reports is then what it reported before
+        // modules loaded on use (#2248), should a name the loader's scan missed be the cause.
+        let again = fresh.is_empty()
+            && !scope.whole_prelude
+            && loaded.state.on_use_pending()
+            && sess.diagnostics[diags_before..]
+                .iter()
+                .any(|d| d.is_error());
+        if fresh.is_empty() && !again {
             return finish_sema(sess, opts, hir);
         }
         // What the thrown-away check reported, or kept, is not the program's.
         sess.diagnostics.truncate(diags_before);
         sess.pending_kept = None;
+        if again {
+            on_use_again_note();
+            scope.to_mut().whole_prelude = true;
+        }
         scope.to_mut().preload.extend(fresh);
         // The load again numbers its files as the first one did: what the check makes without a
         // file of its own (`Span::DUMMY`, file 0) stays in the first std module.
@@ -48,6 +61,14 @@ pub(super) fn sema_stage(
         sess.sm = sm;
         *loaded = load_modules(sess, opts, &scope)?;
         sess.stop_if_errors()?;
+    }
+}
+
+/// `VELT_DEBUG_ON_USE=1`: say on stderr that a check is done again with the whole prelude
+/// ([`sema_stage`]), so a test sees it.
+fn on_use_again_note() {
+    if std::env::var_os("VELT_DEBUG_ON_USE").is_some_and(|v| v == "1") {
+        eprintln!("velt debug-on-use: checked again with the whole prelude");
     }
 }
 

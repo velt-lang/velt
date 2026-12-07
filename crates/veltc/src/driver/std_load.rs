@@ -36,6 +36,7 @@ pub(super) fn load_options<'a>(
         demand_executor: !scope.eager_std && std::env::var_os("VELT_CHECK_ALL_STD").is_none(),
         preload: &scope.preload,
         refuse_out_of_rule: true,
+        whole_prelude: scope.whole_prelude,
     }
 }
 

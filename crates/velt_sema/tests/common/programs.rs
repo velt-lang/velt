@@ -307,10 +307,14 @@ fn normalize(p: &Path) -> PathBuf {
 }
 
 fn prelude(l: &mut Loader) {
-    // In the order std/prelude/index.velt lists the files, as veltc's loader reads them.
+    // In the order std/prelude/index.velt lists the files, as veltc's loader reads them, then the
+    // ones loaded on use (std/prelude/on_use.velt): the whole prelude, as the language server's.
     let dir = repo_root().join("std/prelude");
-    let index = std::fs::read_to_string(dir.join("index.velt")).expect("std/prelude/index.velt");
-    let order = velt_common::std_modules::prelude_order(&index).expect("std/prelude/index.velt");
+    let mut order = vec![];
+    for list in ["index.velt", "on_use.velt"] {
+        let src = std::fs::read_to_string(dir.join(list)).expect("a prelude list");
+        order.extend(velt_common::std_modules::prelude_order(&src).expect("a prelude list"));
+    }
     for name in order {
         let f = dir.join(format!("{name}.velt"));
         let src = std::fs::read_to_string(&f).unwrap();

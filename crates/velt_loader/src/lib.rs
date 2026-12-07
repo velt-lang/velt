@@ -59,6 +59,9 @@ mod jsx;
 mod locate;
 mod more;
 mod old_extension;
+mod on_use;
+#[cfg(test)]
+mod on_use_tests;
 mod paths;
 mod pick;
 mod resolve;
@@ -141,6 +144,9 @@ pub struct LoadOptions<'a> {
     /// (`StdBatch::refused`) instead of reported as an internal error: the driver checks the
     /// program again with it in [`Self::preload`].
     pub refuse_out_of_rule: bool,
+    /// Load the prelude modules loaded on use ([`on_use`]) too: the language server, and a check
+    /// done again after errors. Without [`Self::demand_std`] they load on use still.
+    pub whole_prelude: bool,
 }
 
 /// Result of loading a program: the modules and the index of the root (`main`).
@@ -189,8 +195,9 @@ pub fn load_program(
         .unwrap_or_default();
     let mut loader = Loader::new(sm, diags, &opts, overlay, LoadState::default());
     if let Some(std) = &opts.std_root {
-        match prelude_files(std) {
-            Ok(files) => {
+        match std_root::prelude_parts(std) {
+            Ok((mut files, core)) => {
+                loader.start_on_use(&mut files, core, opts.whole_prelude);
                 for file in files {
                     loader.load_prelude(&file, std);
                 }
@@ -237,6 +244,7 @@ pub fn load_program(
         more::load_up_front(&mut loader, &mut queue);
     }
     more::preload(&mut loader, &mut queue);
+    loader.load_on_use_rest(&mut queue);
     loader.check_variants();
     loader.check_ambients();
     loader.declare_global_types();
@@ -274,6 +282,8 @@ struct Loader<'a, 'o> {
     /// The globals loaded on demand ([`globals`]) not loaded yet.
     globals: Vec<globals::Global>,
     said: globals::Said,
+    /// The prelude modules loaded on use ([`on_use`]).
+    on_use: on_use::State,
     /// Dependencies already warned about for the old source extension.
     warned_old_extension: std::collections::HashSet<String>,
     /// npm packages found so far ([`vpm::npm`]).
@@ -445,30 +455,11 @@ impl Loader<'_, '_> {
                 self.resolve_imports(index, queue);
             }
             // Conditional globals once everything else is loaded: what they add may load more.
-            if !self.load_conditional_globals(queue) {
+            // So do the prelude modules loaded on use that the modules loaded name.
+            if !self.load_conditional_globals(queue) && !self.load_on_use(queue) {
                 break;
             }
         }
-    }
-
-    /// Load the conditional globals ([`globals`]) whose std module is loaded and whose words a
-    /// non-std module mentions; whether any was.
-    fn load_conditional_globals(&mut self, queue: &mut VecDeque<usize>) -> bool {
-        let Some(std) = self.opts.std_root.clone() else {
-            return false;
-        };
-        let due = self.said.due(&self.globals, &self.modules, self.sm);
-        let (wanted, rest): (Vec<_>, Vec<_>) =
-            (std::mem::take(&mut self.globals).into_iter()).partition(|g| due.contains(&g.file));
-        self.globals = rest;
-        let mut loaded = false;
-        for g in wanted {
-            if let Some(new) = self.load_prelude(&g.file, &std) {
-                queue.push_back(new);
-                loaded = true;
-            }
-        }
-        loaded
     }
 
     /// Load `file` as an extra root with `origin` (the root's), unless it is already loaded.

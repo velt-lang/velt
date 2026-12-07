@@ -64,6 +64,7 @@ fn warm_inner(
     {
         let scope = CheckScope {
             preload: vec![],
+            whole_prelude: false,
             require_main: true,
             extra_roots: vec![],
             eager_std: false,

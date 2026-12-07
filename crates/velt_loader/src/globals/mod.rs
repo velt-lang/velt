@@ -105,6 +105,31 @@ impl Said {
     }
 }
 
+impl super::Loader<'_, '_> {
+    /// Load the conditional globals whose std module is loaded and whose words a non-std module
+    /// mentions; whether any was.
+    pub(super) fn load_conditional_globals(
+        &mut self,
+        queue: &mut std::collections::VecDeque<usize>,
+    ) -> bool {
+        let Some(std) = self.opts.std_root.clone() else {
+            return false;
+        };
+        let due = self.said.due(&self.globals, &self.modules, self.sm);
+        let (wanted, rest): (Vec<_>, Vec<_>) =
+            (std::mem::take(&mut self.globals).into_iter()).partition(|g| due.contains(&g.file));
+        self.globals = rest;
+        let mut loaded = false;
+        for g in wanted {
+            if let Some(new) = self.load_prelude(&g.file, &std) {
+                queue.push_back(new);
+                loaded = true;
+            }
+        }
+        loaded
+    }
+}
+
 /// The global modules under `<std>/prelude/global/`, sorted by file name (empty if none).
 pub(super) fn global_modules(std_root: &Path, parser: &StdParser) -> Vec<Global> {
     let Ok(entries) = vpm::probe::read_dir(&std_root.join("prelude").join("global")) else {

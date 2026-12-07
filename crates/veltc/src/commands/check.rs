@@ -289,6 +289,7 @@ fn std_scope(
     }
     let scope = CheckScope {
         preload: vec![],
+        whole_prelude: false,
         require_main: false,
         extra_roots,
         eager_std: true,
@@ -371,6 +372,7 @@ fn package_scope() -> Result<(PathBuf, CheckScope, Vec<Vec<PathBuf>>), String> {
     extra_roots.retain(|f| *f != input);
     let scope = CheckScope {
         preload: vec![],
+        whole_prelude: false,
         require_main,
         extra_roots,
         eager_std: false,
