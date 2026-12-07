@@ -160,6 +160,64 @@ pub(crate) fn plan_apart(program: &vir::Program, count: usize) -> Plan {
     }
 }
 
+/// A split into units whose contents depend on the functions in them, not on the rest of the
+/// program (`VELT_CODEGEN_GROUPS=<count>`): call-chain groups of at most [`GROUP_WEIGHT`]
+/// (`place::groups_of`), each in the unit that a hash of its first function's symbol picks out of
+/// `count`. An edit that changes one function's code changes the units of that function and of
+/// the functions that import its body, and no other unit's module, so the others come from the
+/// build cache.
+pub(crate) fn plan_groups(program: &vir::Program, count: usize) -> Plan {
+    let count = count.clamp(1, program.funcs.len().max(1));
+    let refs = References::of(program);
+    let exported: Vec<bool> = (program.funcs.iter())
+        .map(|f| f.linkage == vir::Linkage::Export)
+        .collect();
+    let group = place::groups_of(
+        &exported,
+        &refs.weights,
+        &refs.funcs,
+        &refs.statics,
+        GROUP_WEIGHT,
+    );
+    let groups = group.iter().max().map_or(0, |&g| g + 1);
+    let mut first = vec![usize::MAX; groups];
+    for (f, &g) in group.iter().enumerate() {
+        first[g] = first[g].min(f);
+    }
+    // A group of statics alone has no function, and no unit.
+    let bucket: Vec<usize> = (first.iter())
+        .map(|&f| match program.funcs.get(f) {
+            Some(func) => (symbol_hash(&func.symbol) % count as u64) as usize,
+            None => 0,
+        })
+        .collect();
+    // Units numbered by bucket, without the empty ones.
+    let mut used = vec![false; count];
+    for &g in &group {
+        used[bucket[g]] = true;
+    }
+    let mut number = vec![0usize; count];
+    let mut next = 0;
+    for b in 0..count {
+        if used[b] {
+            number[b] = next;
+            next += 1;
+        }
+    }
+    let owner: Vec<usize> = group.iter().map(|&g| number[bucket[g]]).collect();
+    assemble(program, &refs, &owner)
+}
+
+/// [`plan_groups`]: a group stops growing at this weight.
+const GROUP_WEIGHT: usize = 2_000;
+
+/// FNV-1a of a symbol: the same in every build.
+fn symbol_hash(symbol: &str) -> u64 {
+    symbol.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
 /// Per function: is it the root module's (the program's entry file), not std's, a package's or
 /// another module's? Its symbol says (`velt_vir::mangle`): the root module's items are named
 /// without a module (`main` → `_V4main`, `helper` → `_V6helper`, `P.get` → `_V1PM3get`), while

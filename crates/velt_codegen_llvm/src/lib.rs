@@ -148,8 +148,16 @@ pub fn emit_objects_cached(
     cache: Option<&dyn CodeCache>,
 ) -> Result<(Vec<Vec<u8>>, CacheStats), String> {
     let triple = target::normalize(&opts.target)?.with_cpu(opts.cpu.as_deref())?;
+    let groups = std::env::var("VELT_CODEGEN_GROUPS")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|&g| g > 1 && units.is_none() && !triple.is_wasm())
+        // A program small enough for one unit stays one.
+        .filter(|_| units::unit_count(program, None) > 1);
     let count = if triple.is_wasm() {
         1
+    } else if let Some(g) = groups {
+        g
     } else {
         units::unit_count(program, units)
     };
@@ -162,9 +170,10 @@ pub fn emit_objects_cached(
     }
     types::validate_aggregates(program)?;
     let start = Instant::now();
-    let plan = match units {
-        Some(_) => units::plan(program, count),
-        None => units::plan_apart(program, count),
+    let plan = match (units, groups) {
+        (_, Some(g)) => units::plan_groups(program, g),
+        (Some(_), None) => units::plan(program, count),
+        (None, None) => units::plan_apart(program, count),
     };
     let caps = inlining::Caps::of_units(program, &plan.shared.funcs);
     timings.push(("units", start.elapsed()));

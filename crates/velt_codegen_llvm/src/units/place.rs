@@ -33,8 +33,28 @@ pub(super) fn owners(
     static_refs: &[Refs],
     count: usize,
 ) -> Vec<usize> {
-    let (group, parent) = groups(exported, weights, refs, static_refs, count);
+    let (group, parent) = groups(exported, weights, refs, static_refs, Cap::Units(count));
     cut(weights, &group, &parent, count)
+}
+
+/// How large a group may grow: half of a unit's share of the program, or a fixed weight.
+#[derive(Clone, Copy)]
+pub(super) enum Cap {
+    Units(usize),
+    Weight(usize),
+}
+
+/// The group of every function, with groups of at most `cap` weight (unless one function is
+/// heavier): groups as [`owners`] forms them, but with a cap that does not depend on the size of
+/// the rest of the program.
+pub(super) fn groups_of(
+    exported: &[bool],
+    weights: &[usize],
+    refs: &[Refs],
+    static_refs: &[Refs],
+    cap: usize,
+) -> Vec<usize> {
+    groups(exported, weights, refs, static_refs, Cap::Weight(cap)).0
 }
 
 /// The group of every function, and the parent of every group: the group of the first referrer
@@ -44,7 +64,7 @@ fn groups(
     weights: &[usize],
     refs: &[Refs],
     static_refs: &[Refs],
-    count: usize,
+    count: Cap,
 ) -> (Vec<usize>, Vec<Option<usize>>) {
     let n = weights.len();
     let succ = successors(refs, static_refs);
@@ -55,7 +75,10 @@ fn groups(
     }
     let preds = cross_component_predecessors(&succ, &comp);
     let total: usize = weights.iter().sum();
-    let cap = total / (2 * count.max(1));
+    let cap = match count {
+        Cap::Units(count) => total / (2 * count.max(1)),
+        Cap::Weight(cap) => cap,
+    };
     // Program position of every node: a function's index; a static takes its first referrer's.
     let mut pos = vec![usize::MAX; succ.len()];
     let mut group = vec![usize::MAX; succ.len()];
