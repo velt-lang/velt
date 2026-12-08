@@ -278,7 +278,7 @@ pub(crate) mod decoded {
         eprintln!("velt-decode: total {}", get());
         let sites = SITES.with(|s| std::mem::take(&mut *s.borrow_mut()));
         let mut v: Vec<_> = sites.into_iter().collect();
-        v.sort_by(|a, b| b.1.cmp(&a.1));
+        v.sort_by_key(|s| std::cmp::Reverse(s.1));
         for (at, n) in v {
             eprintln!("velt-decode: {n:>7}  {at}");
         }
