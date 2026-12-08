@@ -89,6 +89,10 @@ pub struct Summaries {
     /// order (`lazy_std::live`'s map, which the app's stage extends with its own definitions
     /// instead of reading every one of the unit's, each read decoding it).
     pub(crate) methods_by_owner: rustc_hash::FxHashMap<crate::hir::DefId, Vec<crate::hir::DefId>>,
+    /// The classes of the unit that extend another, directly or not, by that other class, in
+    /// definition order (the local-async check's subclass map, which the app's stage extends
+    /// with its own classes).
+    pub(crate) subclasses: rustc_hash::FxHashMap<crate::hir::DefId, Vec<crate::hir::DefId>>,
 }
 
 // The encoding of a finished unit (`codec`): every field, so a new one fails to build.
@@ -96,7 +100,7 @@ codec::structs! {
     Summaries {
         json_needs, state_facts, module_edges, senders, shared_readers, shared_read_outside,
         declared_modes, declared_now, trap_sites, left_out_calls, left_out_general, raised,
-        converted, reads_direct_writes, methods_by_owner,
+        converted, reads_direct_writes, methods_by_owner, subclasses,
     }
 }
 
@@ -182,6 +186,7 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     modes::keep_declared(cx);
     cx.unit_sums.trap_sites = cx.std_trap_sites();
     cx.unit_sums.methods_by_owner = crate::body::lazy_std::methods_by_owner(cx, 0);
+    cx.unit_sums.subclasses = crate::ownership::subclasses_from(cx, 0);
     codec::unit::clear_memos(cx);
     cx.freeze_defs();
     cx.unit_base = cx.defs.len() as u32;
