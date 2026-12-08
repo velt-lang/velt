@@ -116,7 +116,7 @@ const GENERATED_SLOTS: usize = 64;
 pub struct Generator<'a> {
     pub run: &'a GenerateFn<'a>,
     slots: Vec<std::sync::OnceLock<crate::SourceModule>>,
-    pub(crate) state: std::cell::RefCell<GenState>,
+    pub(crate) state: crate::ctx::SyncCell<GenState>,
 }
 
 /// What a [`Generator`] added during the check.
@@ -232,7 +232,7 @@ impl GenFunction {
 /// binding of the instances.
 #[derive(Clone, Default)]
 pub(crate) struct Gen<'m> {
-    pub input: Option<std::rc::Rc<GenInput>>,
+    pub input: Option<std::sync::Arc<GenInput>>,
     pub generate: Option<&'m Generator<'m>>,
     pub binding: Binding,
     /// Generated modules not added yet, each with the path of the module it was generated for:

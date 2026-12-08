@@ -702,7 +702,7 @@ impl Ctx<'_> {
         }
         // The order `union_with` gives a union (`Ctx::canon_key` of the type each member stands
         // for), so the solved union reads as the one written.
-        let mut keyed: Vec<(std::rc::Rc<str>, u32, TyId)> = (order.into_iter())
+        let mut keyed: Vec<(std::sync::Arc<str>, u32, TyId)> = (order.into_iter())
             .map(|(k, m)| (self.canon_key(TyId(k)), m.0, m))
             .collect();
         keyed.sort();

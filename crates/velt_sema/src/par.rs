@@ -15,6 +15,31 @@ use std::sync::OnceLock;
 
 use crate::SEMA_STACK_BYTES;
 
+/// How many [`map`]s run on several threads now.
+static RUNNING: AtomicUsize = AtomicUsize::new(0);
+
+/// Counts a [`map`] in [`RUNNING`] while it lives.
+struct Running;
+
+impl Running {
+    fn start() -> Running {
+        RUNNING.fetch_add(1, Ordering::SeqCst);
+        Running
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        RUNNING.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Whether a pass runs on several threads now: a lock another thread holds is then waited
+/// for (`ctx::SyncCell`), not taken for this thread's own.
+pub(crate) fn on_pass_thread() -> bool {
+    RUNNING.load(Ordering::SeqCst) > 0
+}
+
 /// The most threads a pass uses by default: the per-function work of one pass is a few
 /// milliseconds to tens of them, which more threads than this do not split usefully.
 const MAX_THREADS: usize = 8;
@@ -51,6 +76,7 @@ where
         return items.iter().map(f).collect();
     }
     let next = AtomicUsize::new(0);
+    let _running = Running::start();
     let work = || {
         let mut done = vec![];
         loop {
@@ -134,4 +160,12 @@ mod tests {
             i
         });
     }
+}
+
+/// The checker's context can be shared by the threads of a pass (`map`'s items borrow it).
+#[cfg(test)]
+#[test]
+fn the_context_is_shared_by_threads() {
+    fn sync<T: Sync + Send>() {}
+    sync::<crate::ctx::Ctx<'static>>();
 }

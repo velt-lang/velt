@@ -5,7 +5,7 @@
 //! nesting multiplies (#859). Arrows are told apart by span and parse node: one the checker
 //! makes up (`NodeId(u32::MAX)`) is scanned each time.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
 use velt_common::Span;
@@ -34,7 +34,7 @@ fn kept<T: Clone>(map: &mut FxHashMap<Key, T>, e: &ast::Expr, scan: impl FnOnce(
 #[derive(Default)]
 pub(crate) struct ArrowScans {
     /// The names an arrow takes from its surroundings, and `this`, sorted.
-    free: FxHashMap<Key, Rc<[String]>>,
+    free: FxHashMap<Key, Arc<[String]>>,
     /// The variables closures created in an arrow assign (`Frame::closure_assigned`).
     assigned: FxHashMap<Key, FxHashMap<String, Span>>,
     /// Where each variable an arrow assigns is last assigned (`Frame::assign_ends`).
@@ -46,7 +46,7 @@ pub(crate) struct ArrowScans {
 
 impl ArrowScans {
     /// The names arrow `e` takes from its surroundings, and `this`, sorted.
-    pub(crate) fn free_names(&mut self, e: &ast::Expr) -> Rc<[String]> {
+    pub(crate) fn free_names(&mut self, e: &ast::Expr) -> Arc<[String]> {
         kept(&mut self.free, e, || {
             let mut names: Vec<String> = velt_syntax::scope::free_in_expr(e)
                 .into_iter()

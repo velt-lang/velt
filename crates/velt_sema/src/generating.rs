@@ -96,7 +96,7 @@ pub(crate) fn install<'m>(
             add_generated(cx, m, &input);
         }
     }
-    cx.gen.input = Some(std::rc::Rc::new(input));
+    cx.gen.input = Some(std::sync::Arc::new(input));
     cx.gen.generate = generator;
 }
 

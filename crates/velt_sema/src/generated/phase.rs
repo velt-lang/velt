@@ -217,7 +217,7 @@ fn generate<'m>(
         let m = cx.add_module(kept, declaring);
         pending.push((m, path));
     }
-    let gen = std::rc::Rc::make_mut(cx.gen.input.get_or_insert_with(Default::default));
+    let gen = std::sync::Arc::make_mut(cx.gen.input.get_or_insert_with(Default::default));
     gen.extend(batch.input.clone());
     generator.state.borrow_mut().input.extend(batch.input);
     true

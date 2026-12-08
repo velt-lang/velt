@@ -17,13 +17,13 @@ use crate::hir::{DefId, FloatTy, IntTy, LitValue, Nothing, TyId, TyKind};
 impl Ctx<'_> {
     /// `t` spelled the same in every program (module docs). Types don't change once interned,
     /// so each is spelled once (`Ctx::canon_keys`).
-    pub(crate) fn canon_key(&mut self, t: TyId) -> std::rc::Rc<str> {
+    pub(crate) fn canon_key(&mut self, t: TyId) -> std::sync::Arc<str> {
         if let Some(k) = self.canon_keys.get(&t) {
             return k.clone();
         }
         let mut out = String::new();
         self.canon_into(t, &mut out, &mut Vec::new());
-        let k: std::rc::Rc<str> = out.into();
+        let k: std::sync::Arc<str> = out.into();
         self.canon_keys.insert(t, k.clone());
         k
     }
