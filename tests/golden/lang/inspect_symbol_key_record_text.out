@@ -29,3 +29,59 @@ D {
   Symbol(x[y): 1,
   Symbol(p(q): 2
 }
+{
+  first: [ 1, 2, 3 ],
+  second: [ 4, 5, 6 ],
+  third: [ 7, 8, 9 ],
+  Symbol(x): y): [ 10, 11, 12 ]
+}
+[
+  {
+    first: [ 1, 2, 3 ],
+    second: [ 4, 5, 6 ],
+    third: [ 7, 8, 9 ],
+    Symbol(x): y): [ 10, 11, 12 ]
+  }
+]
+{
+  first: [ 1, 2, 3 ],
+  second: [ 4, 5, 6 ],
+  third: [ 7, 8, 9 ],
+  Symbol(a) b): [ 10, 11, 12 ]
+}
+[
+  {
+    first: [ 1, 2, 3 ],
+    second: [ 4, 5, 6 ],
+    third: [ 7, 8, 9 ],
+    Symbol(a) b): [ 10, 11, 12 ]
+  }
+]
+{
+  first: [ 1, 2, 3 ],
+  second: [ 4, 5, 6 ],
+  third: [ 7, 8, 9 ],
+  Symbol(a), b): [ 10, 11, 12 ]
+}
+[
+  {
+    first: [ 1, 2, 3 ],
+    second: [ 4, 5, 6 ],
+    third: [ 7, 8, 9 ],
+    Symbol(a), b): [ 10, 11, 12 ]
+  }
+]
+{
+  first: [ 1, 2, 3 ],
+  second: [ 4, 5, 6 ],
+  third: [ 7, 8, 9 ],
+  Symbol(Symbol(z): w): [ 10, 11, 12 ]
+}
+[
+  {
+    first: [ 1, 2, 3 ],
+    second: [ 4, 5, 6 ],
+    third: [ 7, 8, 9 ],
+    Symbol(Symbol(z): w): [ 10, 11, 12 ]
+  }
+]

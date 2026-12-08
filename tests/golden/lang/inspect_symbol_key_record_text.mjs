@@ -33,3 +33,11 @@ r2[open] = "o";
 r2[paren] = "p";
 console.log(r2);
 console.log({ [open]: 1, [paren]: 2, s: "a string long enough to break the object up" });
+
+// Descriptions holding `)` before `: `, a space or `, `.
+for (const d of ["x): y", "a) b", "a), b", "Symbol(z): w"]) {
+  const r = { first: [1, 2, 3], second: [4, 5, 6], third: [7, 8, 9] };
+  r[Symbol(d)] = [10, 11, 12];
+  console.log(r);
+  console.log([r]);
+}

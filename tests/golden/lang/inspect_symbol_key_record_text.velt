@@ -40,3 +40,12 @@ function main() {
 }
 
 main();
+
+// Descriptions holding `)` before `: `, a space or `, `: each key stays one piece, recorded as it
+// is written, and the record breaks as Node breaks it, nested too.
+for (const d of ["x): y", "a) b", "a), b", "Symbol(z): w"]) {
+  const r: Record<string, number[]> = { first: [1, 2, 3], second: [4, 5, 6], third: [7, 8, 9] };
+  r[Symbol(d)] = [10, 11, 12];
+  console.log(r);
+  console.log([r]);
+}

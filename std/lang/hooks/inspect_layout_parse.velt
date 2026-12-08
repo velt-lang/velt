@@ -25,7 +25,7 @@ import {
   NODE_WORDS,
   ONE_LINE,
 } from "velt/lang/hooks/inspect_layout_container";
-import { isMoreAt, isNumberAt, symbolKeyEnd } from "velt/lang/hooks/inspect_layout_pieces";
+import { isMoreAt, isNumberAt } from "velt/lang/hooks/inspect_layout_pieces";
 import { splitString } from "velt/lang/hooks/inspect_layout_string";
 import { displayWidth, plainRun, utf16Units } from "velt/lang/hooks/inspect_layout_width";
 import {
@@ -161,16 +161,6 @@ function entry(l: Layout, close: i64, indent: u64): i64 {
   let lines = false;
   let onlyText = true;
   let innerBreaks: u64 = 0;
-  // Perhaps a symbol key (`Symbol(`), whose description may hold quotes and brackets: one piece,
-  // measured exactly. A value holding custom inspect text, which may look like anything, is read
-  // as before.
-  if (start < l.end && byte(l, start) == 0x53 && l.atoms.length == 0) {
-    const key = symbolKeyEnd(l.data, start, l.end);
-    if (key != 0) {
-      l.unplain = true;
-      l.i = key;
-    }
-  }
   while (true) {
     while (l.i < l.end && !special(byte(l, l.i))) {
       l.i += 1;
