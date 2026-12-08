@@ -111,6 +111,7 @@ unit_fields! {
         modules, root, gen, units, wasm32, import_targets, loads,
         loads_added, unit_base, units_stage,
         stack_base, stack_budget, held_borrows, ide, body_records, source_facts, std_missed,
+        missing_hooks,
         kept_demand,
         // What the source rewrites found, installed again by every check.
         promoted_consts, asserted_rmw, global_props, generic_arrow_fns, generic_arrow_all,

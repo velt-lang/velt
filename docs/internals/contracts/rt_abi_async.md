@@ -17,8 +17,8 @@ directly awaited calls are embedded state machines.
 **Which executor runs the tasks.** On a native target the executor is written in Velt
 (std/lang/hooks/sched*.velt): lowering calls its hooks in place of the task and promise
 functions of §1 and §2 (velt_vir `lower/sched.rs`; the externs std declares are listed in
-velt_common `std_hooks::SCHED_EXTERNS`), and the hooks keep the semantics this file states. The
-executor's workers use the runtime's leaves (§5, §6, §14) through the C waker of §1. On native
+velt_common `std_hooks::SCHED_EXTERNS`), and the hooks keep the semantics this file states. No
+runtime has a future of its own: files, sockets and timers are std's (§5, §6, §14). On native
 targets velt_rt has none of the promise functions: a promise shared outside any task (a C
 library's thread, the program's thread before the executor started) and every share in a program
 without the executor go to std's off-task hub (std/lang/hooks/share_off.velt, #3782, #2196 J).
@@ -81,12 +81,6 @@ typedef struct VeltCx {                              // what `cx` points to (2 p
   - The reference count is atomic.
   - A wake after the task finished is harmless: the count keeps the header alive until the last
     reference is given back.
-
-  The Rust executors pass a header (on the stack, beside the `VeltCx`) with the runtime's own
-  table and their `&mut Context`; runtime leaves recognize the table and use that `Context`
-  as it is (velt_rt `task/waker.rs`). A `clone` through that table returns a boxed header
-  owning a Rust `Waker`. For any other table a leaf's Rust waker is `RawWaker::new(header,
-  &FORWARD)`, whose entries call the header's table: nothing is allocated on a clone.
 - Generators (`function*`) reuse this state-machine shape without the runtime: their poll
   function is called with a null `cx` and returns 0 (done), 1 (a value is in the result slot)
   or 2 (the slot holds the `Err`), and `$drop` closes a suspended generator (it runs `finally`
