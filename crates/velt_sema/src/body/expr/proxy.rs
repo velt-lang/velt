@@ -99,11 +99,7 @@ impl FnCx<'_, '_> {
     /// traps throw; nothing when no trap throws), once per method in each list: the operations
     /// of a body throw the same set.
     pub(crate) fn proxy_trap_src(&mut self, i: hir::Intrinsic, span: Span) {
-        let m = Self::proxy_method_of(i).and_then(|name| {
-            let p = self.cx.prelude_adt("Proxy")?;
-            let a = self.cx.adt(p)?;
-            a.methods.get(name).filter(|m| !m.is_static).map(|m| m.def)
-        });
+        let m = self.proxy_trap_method(i);
         let list = self.f.tries.last().unwrap_or(&self.f.uncaught);
         let seen = |s: &crate::defs::ThrowSrc| matches!(s, crate::defs::ThrowSrc::Call(d, a, _) if Some(*d) == m && a.is_empty());
         if let (Some(m), false) = (m, list.iter().any(seen)) {
