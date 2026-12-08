@@ -6,7 +6,8 @@
 //! lists the same entries, a file read has the same contents, a link leads where it led.
 //!
 //! Outside [`record`] the calls only do what `std` does. Notes are per thread: resolution runs
-//! on the thread that loads the program.
+//! on the thread that loads the program. The content hashes they carry are also kept for the
+//! process ([`noted_hash`]), for code on other threads that would hash the same files again.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -173,6 +174,7 @@ pub fn read_to_string(path: &Path) -> std::io::Result<String> {
         Ok(text) => {
             let hash = known_hash(path, before).unwrap_or_else(|| content_hash(text.as_bytes()));
             note(path, |seen, p| {
+                remember(&p, before, &hash);
                 seen.read.entry(p).or_insert(Read { stat: before, hash });
             });
         }
@@ -206,11 +208,44 @@ fn known_hash(path: &Path, stat: Option<(u64, u128)>) -> Option<String> {
 /// holds the file as it was at that size and time. The same note [`read_to_string`] makes.
 pub fn note_read(path: &Path, stat: (u64, u128), hash: String) {
     note(path, |seen, p| {
+        remember(&p, Some(stat), &hash);
         seen.read.entry(p).or_insert(Read {
             stat: Some(stat),
             hash,
         });
     });
+}
+
+/// The hash of `path`'s contents as this thread's recording noted them ([`read_to_string`],
+/// [`note_read`]) or as the earlier recording [`record_reusing`] runs with has them, when the
+/// file had size and time `stat` then: what a caller that must hash a file the build already
+/// read can take instead of reading it again.
+pub fn noted_hash(path: &Path, stat: (u64, u128)) -> Option<String> {
+    let abs = crate::relpath::absolute(path).into_os_string();
+    let noted = (HASHES.lock().ok()?.get(&abs))
+        .filter(|(s, _)| *s == stat)
+        .map(|(_, h)| h.clone());
+    noted.or_else(|| known_hash(path, Some(stat)))
+}
+
+/// The hashes notes carried, by absolute path, with the settled size and time each file had:
+/// for the process, as the notes are per thread and a build hashes std files on other threads
+/// than its load's ([`noted_hash`]).
+static HASHES: std::sync::LazyLock<std::sync::Mutex<Hashes>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// [`HASHES`]: per absolute path, the settled size and time and the content hash.
+type Hashes = std::collections::HashMap<OsString, ((u64, u128), String)>;
+
+/// Keep `hash` as the contents of the file at absolute path `abs` while it has size and time
+/// `stat` (settled: the rule [`known_hash`] trusts too).
+fn remember(abs: &OsString, stat: Option<(u64, u128)>, hash: &str) {
+    let Some(stat) = stat.filter(|&(_, time)| settled(time)) else {
+        return;
+    };
+    if let Ok(mut hashes) = HASHES.lock() {
+        hashes.insert(abs.clone(), (stat, hash.to_string()));
+    }
 }
 
 /// Is modification time `time` (nanoseconds since the epoch) older than the coarsest time a
@@ -388,5 +423,47 @@ mod tests {
         let got: Vec<OsString> = seen.probed.keys().cloned().collect();
         assert_eq!(got, want);
         assert_eq!(*got[1].clone().into_vec().last().unwrap(), 0xff);
+    }
+
+    /// A hash a recording noted (a file read, or one a snapshot served) is found from another
+    /// thread, while the file has the settled size and time it had then; never for a file just
+    /// written or with another size and time.
+    #[test]
+    fn a_noted_hash_is_found_from_another_thread() {
+        let tmp = tempfile::tempdir().unwrap();
+        let read_fresh = tmp.path().join("read_fresh.velt");
+        let (read, served, fresh) = (
+            tmp.path().join("read.velt"),
+            tmp.path().join("served.velt"),
+            tmp.path().join("fresh.velt"),
+        );
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        for (path, src) in [(&read, "r"), (&served, "s")] {
+            std::fs::write(path, src).unwrap();
+            let file = std::fs::File::options().write(true).open(path).unwrap();
+            file.set_modified(old).unwrap();
+        }
+        std::fs::write(&fresh, "f").unwrap();
+        std::fs::write(&read_fresh, "g").unwrap();
+        let served_stat = stat(&served).unwrap();
+        record(|| {
+            read_to_string(&read).unwrap();
+            read_to_string(&read_fresh).unwrap();
+            note_read(&fresh, stat(&fresh).unwrap(), "served just now".to_string());
+            note_read(&served, served_stat, "the snapshot's".to_string());
+        });
+        let found = |path: &Path| {
+            let (path, stat) = (path.to_path_buf(), stat(path).unwrap());
+            std::thread::spawn(move || noted_hash(&path, stat))
+                .join()
+                .unwrap()
+        };
+        assert_eq!(found(&read), Some(content_hash(b"r")));
+        assert_eq!(found(&served).as_deref(), Some("the snapshot's"));
+        assert_eq!(found(&read_fresh), None, "read just after it was written");
+        assert_eq!(found(&fresh), None, "served just after it was written");
+        let (size, time) = stat(&read).unwrap();
+        assert_eq!(noted_hash(&read, (size, time + 1)), None, "another time");
+        assert_eq!(noted_hash(&read, (size + 1, time)), None, "another size");
     }
 }

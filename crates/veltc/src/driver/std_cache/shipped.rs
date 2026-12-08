@@ -405,6 +405,11 @@ fn hash_of(path: &Path, size: u64, time: u128) -> Option<String> {
     if known.is_some() {
         return known;
     }
+    // A std file the build's load read (or served from the std snapshot), with this size and
+    // time: its hash as the build stamp notes it, not read again.
+    if let Some(h) = vpm::probe::noted_hash(path, (size, time)) {
+        return Some(h);
+    }
     let h = vpm::probe::content_hash(&std::fs::read(path).ok()?);
     (SEEN.lock().ok()?).insert(path.to_path_buf(), (size, time, h.clone()));
     Some(h)
