@@ -268,6 +268,8 @@ const ALWAYS: &[&str] = &[
     "std/map_set_iterators_any.velt",
     "std/map_set_iterators_any_left.velt",
     "std/map_set_iterators_any_kinds.velt",
+    // A `%j` in a format string held by a constant: `JSON` was not loaded up front for it.
+    "std/console_format_const.velt",
 ];
 
 #[test]
