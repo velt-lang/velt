@@ -210,7 +210,10 @@ mod tests {
         let mut out = b">".to_vec();
         // SAFETY: static bytes.
         unsafe { s.extend_utf8(&mut out) };
-        assert_eq!(String::from_utf8(out).unwrap(), ">a\u{FFFD}b\u{1F600}\u{FFFD}é");
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            ">a\u{FFFD}b\u{1F600}\u{FFFD}é"
+        );
         // A lone surrogate at the very end, inline.
         let mut v = [0u8; 24];
         v[..4].copy_from_slice(&[b'x', 0xED, 0xBF, 0xBF]);
