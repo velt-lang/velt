@@ -237,18 +237,23 @@ impl Walk {
 /// code demand; when nothing is deferred (laziness off), every hook but std's panic path, which
 /// only a live `catchUnwind` asks for and laziness off doesn't look for (its programs then panic
 /// through the runtime, as every program did before; the VIR stays the same either way). A check
-/// by units has all of std checked too, and the panic path when the std code the program has
-/// calls `catchUnwind` (`units_catch`), as lazy std demands it: without it a panic under
-/// `catchPanic` gets no cleanup pads to unwind through and ends the process (#3948).
+/// by units has all of std checked too, and demands what the constructs of the code lazy std
+/// would have checked demand (`units_live_set`), as lazy std does: the panic path when that code
+/// calls `catchUnwind` (#3948), and no float, `any` or clock hooks for a program without such
+/// code, which a build by units would otherwise lower and start.
 pub(crate) fn demanded(cx: &mut Ctx) -> HookSet {
     #[cfg(test)]
     tests::note_demanded(cx);
+    units_walk::print_constructs(cx);
     match cx.lazy.modules.is_empty() && !cx.lazy.live.units {
+        true if cx.units => {
+            units_walk::units_live_set(cx);
+            HookSet::demanded_by(demanded_for(cx.lazy.units_live_constructs))
+        }
         true => {
             let mut all = HookSet::default();
-            let catches = cx.units && units_walk::units_catch(cx);
             let catch_only = |h: &velt_common::std_hooks::Hook| {
-                !catches && h.constructs == [Construct::CatchUnwind].as_slice()
+                h.constructs == [Construct::CatchUnwind].as_slice()
             };
             for (i, _) in HOOKS.iter().enumerate().filter(|(_, h)| !catch_only(h)) {
                 all.insert(i);
@@ -276,6 +281,14 @@ pub(crate) fn assume(cx: &mut Ctx, assumed: &Assumed) {
 /// checked. Each reads a field or a getter and calls what it holds, so they demand nothing; this
 /// asserts it. A release compiler doesn't walk them.
 pub(crate) fn live_defs(cx: &mut Ctx, unchecked: &FxHashSet<DefId>) -> Option<FxHashSet<DefId>> {
+    // A build by units: std's definitions the units walk finds (`units_live_set`), and every
+    // definition of the app's stage, so lowering checks it builds no std code that walk missed.
+    let asked = std::env::var_os("VELT_LIVE_CHECK").is_some_and(|v| v != "0");
+    if cx.units && cx.units_stage == crate::units::Stage::App && asked {
+        let mut live = units_walk::units_live_set(cx);
+        live.extend((cx.unit_base..cx.info.len() as u32).map(DefId));
+        return Some(live.difference(unchecked).copied().collect());
+    }
     if !cx.lazy.live.check || cx.lazy.modules.is_empty() {
         return None;
     }
@@ -588,6 +601,9 @@ fn bigint_root(cx: &mut Ctx) {
     if !cx.is_bigint_ty(t) {
         return;
     }
+    if units_walk::unloaded_type(cx, t) {
+        return;
+    }
     if !cx.lazy.live.types.contains(&t) {
         live_types(cx, vec![t]);
     }
@@ -775,7 +791,7 @@ use roots::{kind_bit, DYNAMIC};
 mod units_walk;
 #[path = "live_walk.rs"]
 mod walk;
-pub(crate) use units_walk::{prepare_walk, walks};
+pub(crate) use units_walk::{prepare_walk, units_live_set, walks};
 use walk::{walk_def, walk_expr};
 
 #[cfg(test)]

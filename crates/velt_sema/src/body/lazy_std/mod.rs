@@ -50,7 +50,7 @@ pub use live::{ANY_BIGINT, ANY_COLLECTIONS};
 
 pub(crate) use live::{
     assume, demanded as hooks_demanded, finish as finish_live, live_defs, prepare_walk,
-    reach_again, too_late, walks, Assumed,
+    reach_again, too_late, units_live_set, walks, Assumed,
 };
 
 /// Is `d` live (for the passes after [`finish_live`])? Lowering builds only live definitions (a
@@ -732,4 +732,38 @@ crate::units::codec::enums! {
         1 => Helpers,
         2 => All,
     }
+}
+
+/// In a build by units, the hooks lazy std leaves unchecked unless live code needs them, which
+/// the units walk (`units_live_set`) did not reach: the executor's and the host's
+/// ([`SCHED_HOOKS`], [`HOST_HOOKS`]), module_blocks.velt's ([`MODULE_HOOKS`]) and the off-task
+/// hub's, and std's C exports. std's unit has their bodies checked, but lowering calls a hook only where sema checked
+/// it for the program (velt_vir `std_hook_live`): without this a build by units starts the
+/// executor in every program, as `velt_main` arms it when its hooks are callable.
+pub(crate) fn units_unreached_hooks(cx: &mut Ctx) -> FxHashSet<DefId> {
+    if !cx.units || cx.units_stage != crate::units::Stage::App {
+        return FxHashSet::default();
+    }
+    let live = units_live_set(cx);
+    let lists = [
+        SCHED_HOOKS,
+        HOST_HOOKS,
+        MODULE_HOOKS,
+        share_off::SHARE_OFF_HOOKS,
+    ];
+    let mut out: FxHashSet<DefId> = (lists.iter().flat_map(|l| l.iter()))
+        .filter_map(|name| match cx.std_def(name) {
+            Some(crate::ctx::Item::Def(d)) if !live.contains(&d) => Some(d),
+            _ => None,
+        })
+        .collect();
+    // std's C exports of modules the program doesn't load: lazy std has none of them, and
+    // lowering leaves out an export whose function is unchecked.
+    let base = cx.unit_base;
+    out.extend(
+        (cx.c_exports.iter())
+            .map(|e| e.def)
+            .filter(|d| d.0 < base && !live.contains(d)),
+    );
+    out
 }

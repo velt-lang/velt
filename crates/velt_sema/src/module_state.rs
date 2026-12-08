@@ -280,7 +280,20 @@ pub(crate) fn build(cx: &mut Ctx, entry: Option<DefId>) -> Option<hir::ModuleSta
     if cx.module_slots.is_empty() {
         return None;
     }
-    let slots = cx.module_slots.clone();
+    let mut slots = cx.module_slots.clone();
+    // In a check by units, std's slots that the program's code reaches (the code lazy std
+    // would have checked, `units_live_set`): the program links more std modules than run
+    // (`crate::linked`), and initializing their state would run, and build, std code no program
+    // code reaches, and demand hooks that code demands (a module's `performance.now()`).
+    if cx.units && cx.units_stage == crate::units::Stage::App {
+        let live = crate::body::lazy_std::units_live_set(cx);
+        let base = cx.unit_base;
+        slots.retain(|d| d.0 >= base || live.contains(d));
+        cx.module_slots = slots.clone();
+        if slots.is_empty() {
+            return None;
+        }
+    }
     let mut tys = Vec::with_capacity(slots.len());
     for &d in &slots {
         let Some(Some(hir::Def::Global(g))) = cx.defs.get_mut(d.0 as usize) else {

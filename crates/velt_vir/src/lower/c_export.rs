@@ -88,6 +88,11 @@ impl Cx<'_> {
         // The executor in Velt's own exports wait until the program is known to run on it
         // (`Cx::drain`): one that doesn't leaves them out, as when std is loaded on demand.
         for i in 0..self.hir.c_exports.len() {
+            // An export sema left unchecked: a std module the program doesn't load (a build by
+            // units holds every module).
+            if self.hir.unchecked.contains(&self.hir.c_exports[i].def) {
+                continue;
+            }
             let name = self.hir.c_exports[i].name.as_str();
             if !name.starts_with(SCHED_EXPORTS)
                 && !HOST_TURN_EXPORTS.contains(&name)
@@ -101,6 +106,9 @@ impl Cx<'_> {
     /// Queues the executor in Velt's own exports (`seed_c_exports`).
     pub(super) fn seed_sched_exports(&mut self) {
         for i in 0..self.hir.c_exports.len() {
+            if self.hir.unchecked.contains(&self.hir.c_exports[i].def) {
+                continue;
+            }
             let name = self.hir.c_exports[i].name.as_str();
             if name.starts_with(SCHED_EXPORTS)
                 && !BY_ROLE_EXPORTS.contains(&name)

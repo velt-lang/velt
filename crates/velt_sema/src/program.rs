@@ -195,7 +195,13 @@ fn build(
     entry: Option<hir::DefId>,
     mut generated: Bound,
 ) -> (hir::Program, Diagnostics) {
-    let unchecked = finalize::build_defs(&mut cx);
+    // The units walk of a check by units follows a live generated function to its instances'
+    // bodies (`lazy_std::live_units`), which `generated::instances` took out of the context.
+    if cx.units && cx.units_stage == crate::units::Stage::App {
+        cx.gen.binding.bound = generated.clone();
+    }
+    let mut unchecked = finalize::build_defs(&mut cx);
+    unchecked.extend(body::lazy_std::units_unreached_hooks(&mut cx));
     let hooks_demanded = body::lazy_std::hooks_demanded(&mut cx);
     layout_merge::merge(&mut cx);
     let type_names = readonly::erase(&mut cx, &mut generated);

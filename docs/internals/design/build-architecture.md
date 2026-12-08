@@ -89,20 +89,31 @@ std's unit is finished first and the app's stage runs them over the app with std
 frozen.
 
 A build by units lowers the program that check produced, so the program built is the one checked
-by units, with three differences from a whole-program build:
-- It lowers and starts all of std, not only what the program reaches: every std file is a root,
-  so hello's release VIR grows from 8 functions to 228 and its `velt_main` runs the initializers
-  of std modules it never imports. Its size, start-up and run-time instruction counts aren't
-  comparable with a whole-program build's, and a program can fail by units for a std module's
-  initializer rather than for sema. Lowering only what the program reaches is U5's program set.
+by units. std's unit holds every std module, so the app stage picks the std code the program
+reaches (U5's program set): a walk from the program's own definitions over the unit's call edges
+(`lazy_std::units_live_set`, `live_units.rs`) marks the std definitions, module slots and C
+exports of the modules it loads. What std's generators wrote is no root (std's unit generates
+for std's own declarations too, which would make JSON and reflection live for hello): an
+instance's body is live once its generated function is, and BigInt only when the walk loaded its
+module. From
+that set:
+- the hooks demanded are those of the constructs the reached std code has, as lazy std demands
+  them (`HookSet::demanded_by`);
+- module state keeps only reached std slots (`module_state::build`), so `velt_main` runs no
+  initializer of a std module the program never reaches;
+- the executor's, the host's, module blocks' and the off-task hub's hooks, and std's C exports,
+  the walk didn't reach go into `hir.unchecked` (`lazy_std::units_unreached_hooks`): lowering calls
+  a hook only where sema checked it and leaves out an unchecked export, so a program that starts
+  no task builds no executor. Hello lowers about the functions it lowers whole
+  (`crates/veltc/tests/units_program.rs`).
+
+Lowering itself still gets all checked definitions unless `VELT_LIVE_CHECK=1` hands it the live
+set: the walk misses a few helpers lowering may call (std's output flush), and lowering only
+builds what it reaches anyway. The other differences from a whole-program build:
 - It links no prebuilt std objects: those are built from the whole-program check's std, so std
   is compiled with the program.
 - A source generator's host (`sess.generator_build`) is still built as one program, as a check
   by units builds it.
-
-The hooks it may call are every hook, as with laziness off, and std's panic path (`panicRaise`,
-which gives calls their cleanup pads) only when the std code the program has calls `catchUnwind`
-(`lazy_std::units_catch`), as lazy std demands it: a program that never catches gets no pads.
 
 The nightly's `golden-units` runs every end-to-end test this way, and those of overrides and
 classes with std and the program in one context (`VELT_UNITS=1`); the goldens that fail only by

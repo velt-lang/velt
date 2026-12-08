@@ -22,20 +22,26 @@ pub(crate) fn walk_units_program(cx: &mut Ctx, entry: Option<DefId>) -> FxHashSe
     if let Some(e) = entry {
         mark(cx, e);
     }
-    for d in cx.module_slots.clone() {
-        mark(cx, d);
-    }
     let base = cx.unit_base as usize;
     // Lazy std loads part of std ([`units_loaded_modules`]) and seeds the by-name functions of
     // what it loaded; a module live code reaches into is loaded then too (`Ctx::demand_std`).
     let mut loaded = units_loaded_modules(cx);
     cx.lazy.live.units_loaded = loaded.clone();
+    // The module state of the modules loaded: a std module lazy std does not load has none
+    // (`module_state::build` keeps the live slots).
+    mark_slots(cx, &loaded);
     seed_units(cx, base, &loaded);
     super::super::units_restart(cx);
     // Lazy std's loop: the walk, the hooks the constructs demand, and those that wait for what
     // the program does (the executor's, the record and number-text hooks, C's exports).
     loop {
         super::super::reach(cx);
+        // What std's generators wrote (`<generated>/std/…`, not a root: std's unit generates for
+        // std's own declarations too) is live where its generated function is: the program's
+        // `JSON.parse<T>` calls std's generated function, whose instance's body is the reader.
+        if mark_generated(cx) {
+            continue;
+        }
         let mut new = vec![false; loaded.len()];
         let mut any = false;
         let live: Vec<DefId> = cx.lazy.live.live.iter().copied().collect();
@@ -55,6 +61,7 @@ pub(crate) fn walk_units_program(cx: &mut Ctx, entry: Option<DefId>) -> FxHashSe
         }
         units_loaded_more(cx, &loaded, &new);
         seed_units_named(cx, base, &new);
+        mark_slots(cx, &new);
     }
     // The program's definitions are also the classes, structs and interfaces live code has
     // values of: the passes that build the program (readonly erasure writing the solved error
@@ -62,14 +69,101 @@ pub(crate) fn walk_units_program(cx: &mut Ctx, entry: Option<DefId>) -> FxHashSe
     let mut live = cx.lazy.live.live.clone();
     live.extend(cx.lazy.live.adts.iter().copied());
     live.extend(cx.lazy.live.ifaces.iter().copied());
-    if std::env::var_os("VELT_UNITS_REACH_STATS").is_some() {
+    if let Some(v) = std::env::var_os("VELT_UNITS_REACH_STATS") {
         eprintln!(
             "velt-units: live walk: {} defs of {}",
             live.len(),
             cx.info.len()
         );
+        // `2`: the live std definitions per module, most first.
+        if v == "2" {
+            let mut per: rustc_hash::FxHashMap<&str, usize> = Default::default();
+            for d in &live {
+                let m = match &cx.info[d.0 as usize] {
+                    DefInfo::Fn(f) => f.module,
+                    DefInfo::Global(g) => g.module,
+                    DefInfo::Adt(a) => a.module,
+                    _ => continue,
+                };
+                *per.entry(cx.modules[m].path.as_str()).or_default() += 1;
+            }
+            let mut per: Vec<_> = per.into_iter().collect();
+            per.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+            for (m, n) in per {
+                eprintln!("velt-units:   {n:5} {m}");
+            }
+        }
     }
     live
+}
+
+/// In a walk of std's unit, is `t` a std class of a module the walk has not loaded? Std's unit
+/// holds velt/math whatever the program does: `BigInt` is live for the program once the walk
+/// loads its module, as lazy std loads it.
+pub(super) fn unloaded_type(cx: &Ctx, t: crate::hir::TyId) -> bool {
+    if !cx.lazy.live.units {
+        return false;
+    }
+    let module = match cx.ty.kind(t) {
+        crate::hir::TyKind::Adt(d, _) => match &cx.info[d.0 as usize] {
+            DefInfo::Adt(a) => a.module,
+            _ => return false,
+        },
+        _ => return false,
+    };
+    !(cx.lazy.live.units_loaded.get(module).copied()).unwrap_or(true)
+}
+
+/// With `VELT_UNITS_REACH_STATS` set, print the constructs the hooks demanded are for: those of
+/// the live code, or in a check by units, of the code lazy std would have checked.
+pub(super) fn print_constructs(cx: &mut Ctx) {
+    if std::env::var_os("VELT_UNITS_REACH_STATS").is_none() {
+        return;
+    }
+    if cx.units {
+        units_live_set(cx);
+    }
+    let present = match cx.units {
+        true => cx.lazy.units_live_constructs,
+        false => cx.lazy.live.present,
+    };
+    let names: Vec<&str> = (velt_common::std_hooks::Construct::ALL.iter())
+        .filter(|c| present & c.bit() != 0)
+        .map(|c| c.name())
+        .collect();
+    eprintln!("velt-units: constructs present: {}", names.join(", "));
+}
+
+/// Mark the bodies of the generated functions' instances (`Binding::bound`) whose generated
+/// function is live: whether any was new.
+fn mark_generated(cx: &mut Ctx) -> bool {
+    let bodies: Vec<DefId> = (cx.gen.binding.bound.iter())
+        .filter(|((g, _), body)| cx.lazy.live.live.contains(g) && !cx.lazy.live.live.contains(body))
+        .map(|(_, body)| *body)
+        .collect();
+    let mut any = false;
+    for d in bodies {
+        any |= mark(cx, d);
+    }
+    any
+}
+
+/// Mark the module slots and the C exports of the modules `of` holds (by module index): what a
+/// loaded module runs or offers whether or not code calls it, as lazy std seeds them.
+fn mark_slots(cx: &mut Ctx, of: &[bool]) {
+    let in_of = |m: usize| of.get(m).copied().unwrap_or(true);
+    let mut found: Vec<DefId> = (cx.module_slots.iter())
+        .filter(|&&d| cx.global(d).is_some_and(|g| in_of(g.module)))
+        .copied()
+        .collect();
+    found.extend(
+        (cx.c_exports.iter())
+            .map(|e| e.def)
+            .filter(|&d| fn_module(cx, d).is_some_and(in_of)),
+    );
+    for d in found {
+        mark(cx, d);
+    }
 }
 
 /// What lazy std would have checked of std's unit for this program
@@ -131,13 +225,6 @@ fn walk_units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {
     cx.lazy = saved;
     cx.lazy.units_live_constructs = constructs;
     set
-}
-
-/// Does the std code a program has in a check by units ([`units_live_set`]) call
-/// `catchUnwind`, which demands std's panic path as it does in lazy std ([`super::demanded`])?
-pub(crate) fn units_catch(cx: &mut Ctx) -> bool {
-    units_live_set(cx);
-    cx.lazy.units_live_constructs & velt_common::std_hooks::Construct::CatchUnwind.bit() != 0
 }
 
 /// The modules lazy std loads before the check demands more: the program's,
