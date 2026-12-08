@@ -210,3 +210,141 @@ fn pending_of(l: &Loaded) -> Vec<&str> {
         .filter_map(|o| o.file.file_stem()?.to_str())
         .collect()
 }
+
+/// `std/prelude/on_use.velt` with the list of words: `clock` listed by its own source's hash with
+/// the word `tock` (not what it adds), `wide` by another source's hash with `zzz`.
+fn with_list() -> tempfile::TempDir {
+    let clock = "export function tick(): i64 { return lateOne(); }\n";
+    let list = crate::on_use::render_listed(&[
+        ("clock.velt".into(), clock.into(), vec!["tock".into()]),
+        (
+            "wide.velt".into(),
+            "an older wide".into(),
+            vec!["zzz".into()],
+        ),
+    ]);
+    let on_use =
+        format!("// On use.\nimport \"./wide\";\nimport \"./clock\";\nimport \"./late\";\n{list}");
+    let tmp = std_root(&[]);
+    fs::write(tmp.path().join("prelude/on_use.velt"), on_use).unwrap();
+    tmp
+}
+
+/// A module's words are taken from the list while its source hashes as listed (no parse of it),
+/// and read off its parse when it does not: an edited std never loads by stale words.
+#[test]
+fn a_module_s_words_come_from_the_list_while_its_source_is_the_listed_one() {
+    let tmp = with_list();
+    let named = |src: &str| {
+        let (l, _) = load(tmp.path(), src, true, false);
+        prelude(&l)
+            .iter()
+            .map(|s| s.to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        named("function main() { tock(); }\n"),
+        ["core", "clock", "late"],
+        "the listed word"
+    );
+    assert_eq!(
+        named("function main() { tick(); }\n"),
+        ["core"],
+        "not a word listed"
+    );
+    assert_eq!(
+        named("function main() { const n: i64 = 1; n.widened(); }\n"),
+        ["core", "wide"],
+        "a stale line: the parse's words"
+    );
+    assert_eq!(
+        named("function main() { zzz(); }\n"),
+        ["core"],
+        "nor its stale words"
+    );
+}
+
+/// The list in std's `std/prelude/on_use.velt` is that of its modules as they are:
+/// `VELT_BLESS=1` rewrites it.
+#[test]
+fn std_s_list_of_words_is_current() {
+    let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+    let path = std.join(velt_common::std_modules::PRELUDE_ON_USE);
+    let src = fs::read_to_string(&path).unwrap();
+    let parser = crate::std_ast::StdParser::new(None);
+    let mut modules = vec![];
+    for m in velt_common::std_modules::prelude_order(&src).unwrap() {
+        let file = format!("{}.velt", m.trim_start_matches("./"));
+        let module_src = fs::read_to_string(std.join("prelude").join(&file)).unwrap();
+        let module = parser
+            .parse(crate::std_ast::NO_FILE, &module_src, false, true)
+            .0;
+        modules.push((file, module_src, crate::on_use::words_of(&module)));
+    }
+    let list = crate::on_use::render_listed(&modules);
+    let kept: String = (src.lines())
+        .filter(|l| !l.starts_with("// words "))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let want = format!("{kept}{list}");
+    if src == want {
+        return;
+    }
+    if std::env::var_os("VELT_BLESS").is_some() {
+        fs::write(&path, want).unwrap();
+        return;
+    }
+    panic!(
+        "the list of words in {} is stale: `VELT_BLESS=1 cargo test -p velt_loader on_use` \
+         rewrites it",
+        path.display()
+    );
+}
+
+/// With the build cache, a std file's words found in code are kept: a second load finds the same
+/// modules, and a std file edited since is scanned again (`clock` no longer names `late`).
+#[test]
+fn a_std_file_s_words_are_kept_by_its_contents() {
+    let tmp = std_root(&[]);
+    let cache_dir = tempfile::tempdir().unwrap();
+    let cache = velt_build_cache::Cache::new(cache_dir.path(), u64::MAX);
+    let named = |src: &str| {
+        let opts = LoadOptions {
+            std_root: Some(tmp.path().to_path_buf()),
+            root_source: Some(src.to_string()),
+            demand_std: true,
+            refuse_out_of_rule: true,
+            std_ast_cache: Some(crate::StdAstCache {
+                cache: &cache,
+                compiler: velt_build_cache::Key([7; 32]),
+            }),
+            ..Default::default()
+        };
+        let (mut sm, mut diags) = (SourceMap::default(), vec![]);
+        let main = tmp.path().join("main.velt");
+        let l = load_program(&mut sm, &main, opts, &mut diags).unwrap();
+        assert!(diags.is_empty(), "{diags:?}");
+        prelude(&l)
+            .iter()
+            .map(|s| s.to_string())
+            .collect::<Vec<_>>()
+    };
+    let tick = "function main() { tick(); }\n";
+    let scanned = || crate::on_use::SCANNED.with(|n| n.replace(0));
+    assert_eq!(named(tick), ["core", "clock", "late"]);
+    assert!(scanned() > 1);
+    assert_eq!(named(tick), ["core", "clock", "late"], "from the cache");
+    assert_eq!(scanned(), 1, "only the program's module scanned");
+    // The program's own code is scanned every time.
+    assert_eq!(named("function main() { lateOne(); }\n"), ["core", "late"]);
+    fs::write(
+        tmp.path().join("prelude/clock.velt"),
+        "export function tick(): i64 { return 2; }\n",
+    )
+    .unwrap();
+    assert_eq!(
+        named(tick),
+        ["core", "clock"],
+        "the edited file scanned again"
+    );
+}

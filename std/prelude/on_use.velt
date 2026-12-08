@@ -31,3 +31,19 @@ import "./timers";
 import "./weak";
 import "./weak_ref";
 import "./weak_set";
+
+// The words of each module, so a compile reads them here instead of parsing the modules: the
+// file, the first 16 hex digits of its source's content hash, and the words. Generated:
+// `VELT_BLESS=1 cargo test -p velt_loader on_use` rewrites them, and a test fails when they are
+// stale; a module whose source no longer hashes as listed is parsed instead.
+// words bits.velt d9dcc211117831c9 toBits fromBits leadingZeros trailingZeros countOnes rotateLeft
+// words bits.velt d9dcc211117831c9 rotateRight swapBytes
+// words int_arith_wide.velt a94e1fc39cfb8e0e checkedAdd saturatingAdd wrappingAdd checkedSub
+// words int_arith_wide.velt a94e1fc39cfb8e0e saturatingSub wrappingSub checkedMul saturatingMul
+// words int_arith_wide.velt a94e1fc39cfb8e0e wrappingMul
+// words rw_lock.velt ad1a33898c1747c2 RwLock
+// words timers.velt a6e997e70f186ee0 Timer setTimeout setImmediate clearImmediate clearTimeout
+// words timers.velt a6e997e70f186ee0 setInterval clearInterval
+// words weak.velt 47c1c0f635d8f2a4 WeakMap
+// words weak_ref.velt 3a27e64af9829ea3 WeakRef
+// words weak_set.velt 3c49d111e0a6e80c WeakSet

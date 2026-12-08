@@ -71,7 +71,52 @@ impl<'a> StdParser<'a> {
             None => parse_source(file, src, plain_ts),
         }
     }
+
+    /// Which of `words` (the words of the prelude modules loaded on use, [`crate::on_use`]) std
+    /// file `src` names in code: kept in the cache (kind [`WORDS_KIND`]) under the compiler, the
+    /// source's contents and `words`, else `scan`'s answer, stored. Scanning every std file a
+    /// program loads cost each compile a fixed share (#4615); the cache scans a file once per
+    /// compiler and list of words.
+    pub(crate) fn words_named(
+        &self,
+        src: &str,
+        plain_ts: bool,
+        words: &[&str],
+        scan: impl FnOnce() -> Vec<String>,
+    ) -> Vec<String> {
+        let Some((cache, prefix)) = &self.cache else {
+            return scan();
+        };
+        let mut h = prefix.clone();
+        h.part(WORDS_KIND.as_bytes()).part(&contents(src, plain_ts));
+        for w in words {
+            h.part(w.as_bytes());
+        }
+        let key = h.finish();
+        let kept = (cache.get_key(WORDS_KIND, &key))
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .and_then(|s| Some(s.strip_prefix(WORDS_TAG)?.to_string()));
+        if let Some(kept) = kept {
+            return kept.split_terminator('\n').map(str::to_string).collect();
+        }
+        let found = scan();
+        let mut value = WORDS_TAG.to_string();
+        for w in &found {
+            value.push_str(w);
+            value.push('\n');
+        }
+        cache.put_key(WORDS_KIND, &key, value.as_bytes());
+        found
+    }
 }
+
+/// The cache's kind for the words of the prelude modules loaded on use a std file names
+/// ([`StdParser::words_named`]).
+pub(crate) const WORDS_KIND: &str = "std-on-use-words";
+
+/// The start of an entry of [`WORDS_KIND`] (the words follow, each ended by a newline): an entry
+/// without it is a miss.
+const WORDS_TAG: &str = "words\n";
 
 /// The file id for parses whose spans nobody reads (the loader's look at a module's re-exports
 /// and effects), and the one a module of file 0 is parsed under before it is stored: no source

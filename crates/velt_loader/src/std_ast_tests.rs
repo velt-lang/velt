@@ -240,3 +240,51 @@ fn the_parser_of_a_load_keys_by_its_compiler() {
     let (m, _) = StdParser::new(None).parse(FileId(1), A, false, true);
     assert_eq!(dump(&m), fresh(A, FileId(1)));
 }
+
+/// A std file's on-use words are scanned once per contents, list of words and compiler, and
+/// served from the cache afterwards, an empty answer too; without a cache every call scans.
+#[test]
+fn a_file_s_words_are_scanned_once_per_contents_and_words() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = Cache::new(tmp.path(), u64::MAX);
+    let with = |compiler: u8| {
+        StdParser::new(Some(StdAstCache {
+            cache: &cache,
+            compiler: velt_build_cache::Key([compiler; 32]),
+        }))
+    };
+    let scans = std::cell::Cell::new(0);
+    let words_named = |p: &StdParser, src: &str, words: &[&str], found: &[&str]| {
+        p.words_named(src, false, words, || {
+            scans.set(scans.get() + 1);
+            found.iter().map(|w| w.to_string()).collect()
+        })
+    };
+    let p = with(1);
+    assert_eq!(words_named(&p, A, &["a", "b"], &["b"]), ["b"]);
+    assert_eq!(
+        words_named(&p, A, &["a", "b"], &["a"]),
+        ["b"],
+        "kept, not scanned"
+    );
+    assert_eq!(scans.get(), 1);
+    assert_eq!(
+        words_named(&with(1), A, &["a", "b"], &[]),
+        ["b"],
+        "another load"
+    );
+    assert_eq!(scans.get(), 1);
+    // Another source, list of words or compiler: scanned.
+    assert!(words_named(&p, B, &["a", "b"], &[]).is_empty());
+    assert_eq!(words_named(&p, A, &["a", "c"], &["c"]), ["c"]);
+    assert_eq!(words_named(&p, A, &["ab"], &["ab"]), ["ab"], "not a + b");
+    assert_eq!(words_named(&with(2), A, &["a", "b"], &["a"]), ["a"]);
+    assert_eq!(scans.get(), 5);
+    // An empty answer is kept too.
+    assert!(words_named(&p, B, &["a", "b"], &["a"]).is_empty());
+    assert_eq!(scans.get(), 5);
+    let none = StdParser::new(None);
+    words_named(&none, A, &["a", "b"], &[]);
+    words_named(&none, A, &["a", "b"], &[]);
+    assert_eq!(scans.get(), 7);
+}
