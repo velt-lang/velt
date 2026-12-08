@@ -123,6 +123,55 @@ export function inspectKey(buf: string, s: string): void {
   }
 }
 
+/**
+ * A symbol key, whose description is `d`, as Node 26's `util.inspect` writes it: `Symbol(d)`,
+ * `d` with the escapes of a string in single quotes (`\n`, `\'`, `\\`), unquoted (#968). A
+ * description holding what line breaking reads as structure (a space, a quote, a bracket, `,`,
+ * `:`, `<`) is kept as one piece, as a custom inspect's text is (`inspect_atom`), as velt_vir's
+ * format glue keeps an object literal's key.
+ */
+export function inspectSymbolKey(buf: string, d: string): void {
+  const start = strByteLen(buf) as u64;
+  velt_rt_strbuf_push_str(buf, "Symbol(");
+  const n = strByteLen(d) as u64;
+  let plain = true;
+  let kept = false;
+  for (let i: u64 = 0; i < n; i++) {
+    const c = strByteAt(d, i);
+    plain = plain && c >= 0x20 && c < 0x7f && c != 0x27 && c != 0x5c;
+    kept = kept || structural(c);
+  }
+  if (plain) {
+    velt_rt_strbuf_push_str(buf, d);
+  } else {
+    const t: string = hookCall("inspect_symbol_key_text", d);
+    velt_rt_strbuf_push_str(buf, t);
+  }
+  velt_rt_strbuf_push_str(buf, ")");
+  if (kept) {
+    hookCall("inspect_atom", buf, start);
+  }
+}
+
+/** Is `c` a byte line breaking reads as structure: ` ,:<'"` and backtick, brackets, parentheses? */
+function structural(c: u8): bool {
+  return (
+    c == 0x20 ||
+    c == 0x2c ||
+    c == 0x3a ||
+    c == 0x3c ||
+    c == 0x27 ||
+    c == 0x22 ||
+    c == 0x60 ||
+    c == 0x7b ||
+    c == 0x7d ||
+    c == 0x5b ||
+    c == 0x5d ||
+    c == 0x28 ||
+    c == 0x29
+  );
+}
+
 function isDigit(c: u8): bool {
   return c >= 0x30 && c <= 0x39;
 }
