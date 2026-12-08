@@ -274,9 +274,11 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      # wasmtime and node run the wasm32 part of the C struct test (VELT_ABI_WASM: ci.yml's
+      # c-headers job).
       - uses: ./.github/actions/setup
         with:
-          tools: false
+          code-cache: "false"
       - uses: ./.github/actions/zig
         with:
           working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
@@ -286,6 +288,7 @@ jobs:
       - name: declarations against headers, C constants and sources, every target
         env:
           VELT_ZIG_TESTS: "1"
+          VELT_ABI_WASM: "1"
         run: cargo test --workspace --test c_headers --test c_constants --test c_sources --test c_export --test c_struct_pointers --test c_struct_headers --test c_struct_by_value -- --nocapture
       # The pin itself: the release still downloads and matches its SHA-256.
       - name: the pinned zig downloads
