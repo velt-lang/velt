@@ -4,8 +4,10 @@
 //! slots are behind a raw pointer, not an `UnsafeCell`.
 //!
 //! Sound because a slot is written once, while empty, and no reference to an empty slot is
-//! ever made; a filled slot is only read through `&self` and written through `&mut self`. Not
-//! `Send` or `Sync` (the raw pointer), like the checker's context that holds it.
+//! ever made; a filled slot is only read through `&self` and written through `&mut self`. The
+//! slots can be read from several threads (the checker's passes that run on threads, `crate::par`):
+//! filling one through `&self` holds a lock, so a slot is written once, and its flag is set with
+//! `Release` after the write and read with `Acquire` before a read of the slot.
 //!
 //! Covariance is why filling a slot is `unsafe`: through a `Slots<DefInfo<'short>>` that is
 //! really a `Slots<DefInfo<'long>>`, a safe `set` could store a value that borrows for `'short`
@@ -13,10 +15,11 @@
 //! the type the slots were made with; the one caller is a table's own decoder, whose values
 //! borrow the unit's arena, which outlives the table.
 
-use std::cell::Cell;
 use std::marker::PhantomData;
 use std::mem::MaybeUninit;
 use std::ptr::NonNull;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Mutex;
 
 pub(crate) struct Slots<T> {
     ptr: NonNull<MaybeUninit<T>>,
@@ -25,9 +28,12 @@ pub(crate) struct Slots<T> {
     /// How many leading slots are filled for sure: `len` when every slot is (no flags, or every
     /// flag set), else 0. A read of a table built in memory, or of one decoded whole, is then
     /// one comparison, as a `Vec`'s bounds check is.
-    quick: Cell<usize>,
+    quick: AtomicUsize,
     /// How many slots are filled (with flags: when it reaches `len`, `quick` does too).
-    filled: Cell<usize>,
+    filled: AtomicUsize,
+    /// Held while a slot is filled through `&self`: one writer at a time, and a slot written
+    /// once whichever thread fills it.
+    fill: Mutex<()>,
     /// Frees the slots: a field of a type without `T`, so that, as with a `Vec`, a `T` that
     /// borrows (`DefInfo<'m>`) need not outlive the table (a `Drop` for `Slots<T>` would need
     /// `may_dangle`, which stable Rust doesn't have). Declared before `ready`, which it reads:
@@ -35,9 +41,16 @@ pub(crate) struct Slots<T> {
     free: Free,
     /// Whether each slot is filled; empty when every slot is (a table built in memory, as all
     /// but a unit's decoded on demand are: its reads test this vector's length, not a flag).
-    ready: Vec<Cell<bool>>,
+    ready: Vec<AtomicBool>,
     _owns: PhantomData<T>,
 }
+
+// SAFETY: the slots are owned values of `T` behind the allocation's pointer, as a `Vec<T>`'s are;
+// filling one through `&self` is serialized (`fill`) and published by its flag (module docs).
+unsafe impl<T: Send> Send for Slots<T> {}
+// SAFETY: as for `Send`; a shared `Slots` gives out `&T` (so `T: Sync`) and may be filled with
+// a `T` made on another thread (so `T: Send`).
+unsafe impl<T: Send + Sync> Sync for Slots<T> {}
 
 /// Drops the filled slots of a [`Slots`] and frees its allocation.
 struct Free {
@@ -46,9 +59,15 @@ struct Free {
     /// The table's `len` and `ready` (`None`: every slot is filled), kept by the table itself
     /// ([`Slots::sync`]).
     len: usize,
-    ready: Option<*const Cell<bool>>,
-    drop: unsafe fn(*mut u8, usize, usize, Option<*const Cell<bool>>),
+    ready: Option<*const AtomicBool>,
+    drop: unsafe fn(*mut u8, usize, usize, Option<*const AtomicBool>),
 }
+
+// SAFETY: the parts of the `Slots` that holds it, which is `Send` and `Sync` only for a `T` that
+// is; `Free` is used only to drop them.
+unsafe impl Send for Free {}
+// SAFETY: as for `Send`.
+unsafe impl Sync for Free {}
 
 impl Drop for Free {
     fn drop(&mut self) {
@@ -59,12 +78,12 @@ impl Drop for Free {
 
 /// Drop the filled ones of `len` slots of `T` at `ptr` (`ready` says which; `None`: all), then
 /// free the allocation of `cap`.
-unsafe fn drop_slots<T>(ptr: *mut u8, len: usize, cap: usize, ready: Option<*const Cell<bool>>) {
+unsafe fn drop_slots<T>(ptr: *mut u8, len: usize, cap: usize, ready: Option<*const AtomicBool>) {
     let ptr = ptr.cast::<MaybeUninit<T>>();
     for i in 0..len {
         // SAFETY: the caller's parts: `ready` has `len` flags, and a filled slot is initialized.
         unsafe {
-            if ready.is_none_or(|r| (*r.add(i)).get()) {
+            if ready.is_none_or(|r| (*r.add(i)).load(Ordering::Acquire)) {
                 (*ptr.add(i)).assume_init_drop();
             }
         }
@@ -74,7 +93,7 @@ unsafe fn drop_slots<T>(ptr: *mut u8, len: usize, cap: usize, ready: Option<*con
 }
 
 impl<T> Slots<T> {
-    fn from_vec(v: Vec<MaybeUninit<T>>, ready: Vec<Cell<bool>>) -> Self {
+    fn from_vec(v: Vec<MaybeUninit<T>>, ready: Vec<AtomicBool>) -> Self {
         let mut v = std::mem::ManuallyDrop::new(v);
         let (len, cap) = (v.len(), v.capacity());
         let ptr = NonNull::new(v.as_mut_ptr()).unwrap_or(NonNull::dangling());
@@ -90,11 +109,12 @@ impl<T> Slots<T> {
             ptr,
             len,
             cap,
-            quick: Cell::new(if ready.iter().all(Cell::get) { len } else { 0 }),
-            filled: Cell::new(match ready.is_empty() {
+            quick: AtomicUsize::new(if ready.iter().all(flag) { len } else { 0 }),
+            filled: AtomicUsize::new(match ready.is_empty() {
                 true => len,
-                false => ready.iter().filter(|r| r.get()).count(),
+                false => ready.iter().filter(|r| flag(r)).count(),
             }),
+            fill: Mutex::new(()),
             ready,
             free,
             _owns: PhantomData,
@@ -112,7 +132,7 @@ impl<T> Slots<T> {
     /// `n` empty slots.
     pub(crate) fn empty(n: usize) -> Self {
         let v = (0..n).map(|_| MaybeUninit::uninit()).collect();
-        Slots::from_vec(v, (0..n).map(|_| Cell::new(false)).collect())
+        Slots::from_vec(v, (0..n).map(|_| AtomicBool::new(false)).collect())
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -128,13 +148,13 @@ impl<T> Slots<T> {
     /// Is slot `i` (in bounds) filled?
     #[inline]
     fn filled(&self, i: usize) -> bool {
-        self.ready.is_empty() || self.ready[i].get()
+        self.ready.is_empty() || self.ready[i].load(Ordering::Acquire)
     }
 
     /// Slot `i`, when it is filled (panics past the end).
     #[inline]
     pub(crate) fn get(&self, i: usize) -> Option<&T> {
-        if i < self.quick.get() {
+        if i < self.quick.load(Ordering::Acquire) {
             // SAFETY: in bounds (`quick <= len`), and the slots below `quick` are filled.
             return Some(unsafe { (*self.ptr.as_ptr().add(i)).assume_init_ref() });
         }
@@ -157,16 +177,19 @@ impl<T> Slots<T> {
     /// sees (the slots are covariant: module docs). A table's own decoder makes such values.
     pub(crate) unsafe fn set(&self, i: usize, x: T) {
         assert!(i < self.len, "ICE: definition {i} past the table's end");
+        // A thread that panicked while filling left no slot half written: the write is one move.
+        let _one_writer = self.fill.lock().unwrap_or_else(|e| e.into_inner());
         if self.filled(i) {
             return;
         }
-        // SAFETY: in bounds, and nothing refers to an empty slot; the pointer is the
-        // allocation's own (not derived from a shared reference).
+        // SAFETY: in bounds, and nothing refers to an empty slot (its flag is not set, and only
+        // the holder of `fill` writes one); the pointer is the allocation's own (not derived
+        // from a shared reference).
         unsafe { self.ptr.as_ptr().add(i).write(MaybeUninit::new(x)) };
-        self.ready[i].set(true);
-        self.filled.set(self.filled.get() + 1);
-        if self.filled.get() == self.len {
-            self.quick.set(self.len);
+        self.ready[i].store(true, Ordering::Release);
+        let filled = self.filled.fetch_add(1, Ordering::Relaxed) + 1;
+        if filled == self.len {
+            self.quick.store(self.len, Ordering::Release);
         }
     }
 
@@ -188,11 +211,12 @@ impl<T> Slots<T> {
         (self.len, self.cap) = (v.len(), v.capacity());
         // The new slot is filled: with flags, it gets one; without, every slot still is.
         if !self.ready.is_empty() {
-            self.ready.push(Cell::new(true));
+            self.ready.push(AtomicBool::new(true));
         }
-        self.filled.set(self.filled.get() + 1);
-        if self.filled.get() == self.len {
-            self.quick.set(self.len);
+        let filled = *self.filled.get_mut() + 1;
+        *self.filled.get_mut() = filled;
+        if filled == self.len {
+            *self.quick.get_mut() = self.len;
         }
         self.sync();
     }
@@ -200,7 +224,7 @@ impl<T> Slots<T> {
     /// Every slot to write, when all are filled (panics otherwise).
     pub(crate) fn all_mut(&mut self) -> &mut [T] {
         assert!(
-            self.ready.iter().all(Cell::get),
+            self.ready.iter().all(flag),
             "ICE: a definition table written whole with entries not decoded"
         );
         // SAFETY: every slot is initialized, `MaybeUninit<T>` has `T`'s layout, and `&mut self`.
@@ -210,7 +234,7 @@ impl<T> Slots<T> {
     /// Every slot's value, when all are filled (panics otherwise).
     pub(crate) fn into_vec(self) -> Vec<T> {
         assert!(
-            self.ready.iter().all(Cell::get),
+            self.ready.iter().all(flag),
             "ICE: a definition table taken with entries not decoded"
         );
         let (ptr, len, cap) = (self.ptr.as_ptr(), self.len, self.cap);
@@ -231,8 +255,18 @@ impl<T: Clone> Clone for Slots<T> {
                 None => MaybeUninit::uninit(),
             });
         }
-        Slots::from_vec(v, self.ready.clone())
+        let ready = self
+            .ready
+            .iter()
+            .map(|r| AtomicBool::new(flag(r)))
+            .collect();
+        Slots::from_vec(v, ready)
     }
+}
+
+/// A slot's flag, as a read of the slot needs it.
+fn flag(r: &AtomicBool) -> bool {
+    r.load(Ordering::Acquire)
 }
 
 impl<T> FromIterator<T> for Slots<T> {
@@ -299,5 +333,31 @@ mod tests {
         assert!(!l.full());
         assert!(l.get(0).is_none());
         assert_eq!(l.get(1).map(String::as_str), Some("y"));
+    }
+
+    /// Threads filling the same slots: each slot is written once, by one of them, and every
+    /// thread then reads what was written.
+    #[test]
+    fn slots_filled_by_several_threads_are_written_once() {
+        let s: Slots<String> = Slots::empty(500);
+        std::thread::scope(|scope| {
+            for t in 0..4 {
+                let s = &s;
+                scope.spawn(move || {
+                    for i in 0..500 {
+                        // SAFETY: an owned `String` is valid for the slots' type.
+                        unsafe { s.set(i, format!("{i}:{t}")) };
+                        let got = s.get(i).expect("filled");
+                        assert!(got.starts_with(&format!("{i}:")), "{got}");
+                    }
+                });
+            }
+        });
+        let all = s.into_vec();
+        assert_eq!(all.len(), 500);
+        assert!(all
+            .iter()
+            .enumerate()
+            .all(|(i, v)| v.starts_with(&format!("{i}:"))));
     }
 }

@@ -3,7 +3,7 @@
 //! lacks a required export is reported once, at the first JSX of the module; its JSX is then
 //! skipped.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
@@ -86,7 +86,7 @@ impl FnCx<'_, '_> {
     /// The current module's JSX runtime (`None` once the reason was reported at `at`). A refusal
     /// is one error, however many elements the module has, for as long as that error stands: a
     /// first check inside a trial loses it to the rollback, and the next check reports it again.
-    pub(super) fn jsx_provider(&mut self, at: Span) -> Option<Rc<Provider>> {
+    pub(super) fn jsx_provider(&mut self, at: Span) -> Option<Arc<Provider>> {
         if let Some(p) = self.cx.jsx_providers.get(&self.module) {
             if p.is_some() || self.jsx_refusal_stands() {
                 return p.clone();
@@ -95,7 +95,7 @@ impl FnCx<'_, '_> {
         let reported = self.cx.diags.len();
         let p = load(self.cx, self.module, at)
             .filter(|p| self.component_attrs_fit(p, at))
-            .map(Rc::new);
+            .map(Arc::new);
         self.cx.jsx_refusals.remove(&self.module);
         if let (None, Some(d)) = (&p, self.cx.diags.get(reported)) {
             if let Some(label) = d.labels.first() {

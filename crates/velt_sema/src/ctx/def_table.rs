@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use std::ops::{Index, IndexMut};
 use std::panic::Location;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use super::slots::Slots;
 
@@ -23,15 +24,20 @@ use super::slots::Slots;
 pub(crate) struct DefTable<T> {
     items: Slots<T>,
     /// Where the entries not decoded yet are (`None`: every entry is there).
-    lazy: Option<Rc<Lazy<T>>>,
+    lazy: Option<Arc<Lazy<T>>>,
     /// Entries below this index belong to finished units: 0 while nothing is frozen.
     frozen_below: u32,
 }
 
 /// EXPERIMENT (#2943 M2): the encoded entries of a table read from a unit, each decoded on its
-/// first use (`units::codec`, `DefTable`'s codec).
+/// first use (`units::codec`, `DefTable`'s codec). Only the thread that opened the unit decodes
+/// (its reader holds `Rc`s and that thread's decode stack, `codec::Src`): a table read on other
+/// threads (`crate::par`) has the entries they read decoded first, and a decode elsewhere is an
+/// internal error, not a race.
 pub(crate) struct Lazy<T> {
     src: Rc<crate::units::codec::Src>,
+    /// The thread that opened the unit, the one that may decode.
+    owner: std::thread::ThreadId,
     /// Where the first entry starts in `src`'s bytes, and where each ends.
     start: usize,
     ends: Vec<usize>,
@@ -47,6 +53,7 @@ impl<T> Lazy<T> {
     ) -> Self {
         Lazy {
             src,
+            owner: std::thread::current().id(),
             start,
             ends,
             decode,
@@ -55,6 +62,10 @@ impl<T> Lazy<T> {
 
     /// Entry `i`, decoded.
     fn get(&self, i: usize) -> T {
+        assert!(
+            std::thread::current().id() == self.owner,
+            "ICE: a unit's definition decoded off the thread that opened the unit"
+        );
         let lo = match i {
             0 => self.start,
             _ => self.ends[i - 1],
@@ -62,6 +73,14 @@ impl<T> Lazy<T> {
         (self.decode)(&self.src, lo..self.ends[i])
     }
 }
+
+// SAFETY: the reader's `Rc`s are touched only by `get`, which runs on the thread that made the
+// `Lazy` (it checks), and by `Drop`, which runs where the last `Arc` to it goes: a table is made,
+// read and dropped by the checker's thread (`crate::par`'s threads only read entries decoded
+// before they start, and end before the check goes on).
+unsafe impl<T: Send> Send for Lazy<T> {}
+// SAFETY: as for `Send`.
+unsafe impl<T: Send> Sync for Lazy<T> {}
 
 impl<T> std::fmt::Debug for Lazy<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -91,7 +110,7 @@ impl<T> DefTable<T> {
         decoded::held(n);
         DefTable {
             items: Slots::empty(n),
-            lazy: Some(Rc::new(lazy)),
+            lazy: Some(Arc::new(lazy)),
             frozen_below: 0,
         }
     }

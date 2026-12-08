@@ -194,6 +194,12 @@ mod fresh {
         }
     }
 
+    impl<T: Fresh> Fresh for crate::ctx::SyncCell<T> {
+        fn shape(&self) -> String {
+            self.borrow().shape()
+        }
+    }
+
     impl<T: Fresh> Fresh for std::cell::RefCell<T> {
         fn shape(&self) -> String {
             self.borrow().shape()

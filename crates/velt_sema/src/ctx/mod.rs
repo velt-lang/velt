@@ -17,6 +17,8 @@ pub(crate) mod def_table;
 mod extension_lookup;
 mod new;
 mod slots;
+mod sync_cell;
+pub(crate) use sync_cell::SyncCell;
 
 pub(crate) use def_table::DefTable;
 
@@ -52,7 +54,7 @@ pub(crate) struct ModuleScope {
 
 /// The classes below a class, deepest first, each with the method its vtable calls at a slot
 /// (`Ctx::classes_below`).
-pub(crate) type ClassesBelow = std::rc::Rc<[(DefId, DefId)]>;
+pub(crate) type ClassesBelow = std::sync::Arc<[(DefId, DefId)]>;
 
 /// The state of a check. `Clone` for the dev host's kept checking context
 /// (docs/internals/design/dev-warm-front-end.md step 3, "C"): what it holds by value is copied,
@@ -99,7 +101,7 @@ pub(crate) struct Ctx<'m> {
     /// The names of type aliases without parameters that are read-only array or collection types
     /// and number-keyed record types, directly or through other such aliases
     /// ([`Ctx::marked_aliases`]).
-    pub marked_aliases: std::cell::OnceCell<(FxHashSet<String>, FxHashSet<String>)>,
+    pub marked_aliases: std::sync::OnceLock<(FxHashSet<String>, FxHashSet<String>)>,
     /// Sites of `globalThis` whose variable key is not one of the listed keys, with the key
     /// (`body::expr::checked_key`): the key's error is the site's only one.
     pub bad_key_sites: Vec<(velt_common::Span, velt_common::Span)>,
@@ -257,8 +259,8 @@ pub(crate) struct Ctx<'m> {
     /// reads the constant inside a function value (`body::driver::ensure_global`).
     pub typing_globals: Vec<DefId>,
     pub unions: FxHashMap<Vec<TyId>, DefId>, // union enums by canonical member list (unions.rs)
-    pub canon_keys: FxHashMap<TyId, std::rc::Rc<str>>, // `Ctx::canon_key`, per type (canon_key.rs)
-    pub recursive_unions: FxHashMap<u32, Option<TyId>>, // by alias (crate::recursive_unions)
+    pub canon_keys: FxHashMap<TyId, std::sync::Arc<str>>, // `Ctx::canon_key`, per type (canon_key.rs)
+    pub recursive_unions: FxHashMap<u32, Option<TyId>>,   // by alias (crate::recursive_unions)
     /// Generic recursive union aliases (`crate::recursive_unions`): whether alias `a` is one,
     /// and its union at each list of arguments.
     pub generic_recursive: FxHashMap<u32, bool>,
@@ -338,7 +340,7 @@ pub(crate) struct Ctx<'m> {
     pub literal_structs: FxHashSet<DefId>,
     /// The literal interfaces being displayed (`display.rs`): one inside its own members
     /// (`add(): this`) shows as `this`.
-    pub literal_display: std::cell::RefCell<Vec<DefId>>,
+    pub literal_display: SyncCell<Vec<DefId>>,
     /// The adapters converting generic interface values to `unknown` type arguments
     /// (`body/expr/iface_adapt.rs`), made on first use.
     pub iface_adapters: FxHashMap<
@@ -424,7 +426,7 @@ pub(crate) struct Ctx<'m> {
     /// Names of overloaded methods (`crate::overloads::Rewritten::methods`).
     pub overloaded_methods: FxHashSet<String>,
     /// Each JSX module's runtime, resolved on first use (`None` after its errors).
-    pub jsx_providers: FxHashMap<usize, Option<std::rc::Rc<crate::body::expr::jsx::Provider>>>,
+    pub jsx_providers: FxHashMap<usize, Option<std::sync::Arc<crate::body::expr::jsx::Provider>>>,
     /// The first error behind each `None` in `jsx_providers`: a trial's rollback can take it away,
     /// and then the `None` no longer stands (`FnCx::jsx_provider`).
     pub jsx_refusals: FxHashMap<usize, (String, Span)>,
@@ -540,12 +542,12 @@ pub(crate) struct Ctx<'m> {
     /// The modules of the JS API (`body::expr::numbers::is_js_api`): each prelude module
     /// (`None`: all of it), and each module the prelude's globals re-export from, with the
     /// names re-exported from it (`Some`).
-    pub js_api_modules: std::cell::OnceCell<FxHashMap<usize, Option<FxHashSet<String>>>>,
+    pub js_api_modules: std::sync::OnceLock<FxHashMap<usize, Option<FxHashSet<String>>>>,
     /// Where the native libraries' modules are (`json::handles`): computed when first asked.
-    pub native_libraries: std::cell::OnceCell<crate::json::handles::NativeLibraries>,
+    pub native_libraries: std::sync::OnceLock<crate::json::handles::NativeLibraries>,
     /// Each module's scopes below module level, for its decorators (`decorators::scope`):
     /// found for a module when one of them first asks.
-    pub decorator_scopes: std::cell::RefCell<FxHashMap<usize, crate::decorators::Scopes>>,
+    pub decorator_scopes: SyncCell<FxHashMap<usize, crate::decorators::Scopes>>,
     /// Integer types decided for locals declared from literals, by function and declaration
     /// span (`body::literal_locals`).
     pub literal_types: FxHashMap<DefId, FxHashMap<Span, TyId>>,
@@ -559,7 +561,7 @@ pub(crate) struct Ctx<'m> {
     /// name): a use of one reports nothing more, as its import didn't (`Ctx::not_found`).
     pub poisoned: FxHashSet<(velt_common::FileId, String)>,
     /// What each module exports, computed once (`crate::collect::exports`).
-    pub export_memo: std::cell::RefCell<crate::collect::exports::Memo>,
+    pub export_memo: SyncCell<crate::collect::exports::Memo>,
     /// For each module, the module each of its import specifiers resolved to
     /// (`exports::import_target`).
     pub import_targets: Vec<FxHashMap<&'m str, usize>>,

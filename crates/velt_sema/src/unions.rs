@@ -115,7 +115,7 @@ impl Ctx<'_> {
         // By a spelling that is the same in every program (`canon_key`), so a union's variants
         // don't depend on what the program interned first (#2943). A member with an error-set
         // variable sorts as the type it stands for (`VarSets::order_key`).
-        let mut keyed: Vec<(bool, std::rc::Rc<str>, u32, TyId)> = (members.iter())
+        let mut keyed: Vec<(bool, std::sync::Arc<str>, u32, TyId)> = (members.iter())
             .map(|t| {
                 let rep = TyId(self.fn_sites.var_sets.order_key(*t));
                 (has_params(&self.ty, *t), self.canon_key(rep), t.0, *t)

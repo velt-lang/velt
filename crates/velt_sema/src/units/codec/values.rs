@@ -168,6 +168,16 @@ impl Codec for std::rc::Rc<str> {
     }
 }
 
+impl Codec for std::sync::Arc<str> {
+    fn enc(&self, w: &mut Writer) {
+        w.uint(self.len() as u64);
+        w.out.extend_from_slice(self.as_bytes());
+    }
+    fn dec(r: &mut Reader) -> Self {
+        String::dec(r).into()
+    }
+}
+
 impl Codec for Span {
     fn enc(&self, w: &mut Writer) {
         if *self == Span::DUMMY {
@@ -235,6 +245,20 @@ impl<T: Codec + Clone> Codec for std::cell::OnceCell<T> {
     }
 }
 
+/// A memo a unit keeps, as [`std::cell::OnceCell`]'s: as an `Option` of what it holds.
+impl<T: Codec + Clone> Codec for std::sync::OnceLock<T> {
+    fn enc(&self, w: &mut Writer) {
+        self.get().cloned().enc(w);
+    }
+    fn dec(r: &mut Reader) -> Self {
+        let cell = std::sync::OnceLock::new();
+        if let Some(v) = Option::<T>::dec(r) {
+            let _ = cell.set(v);
+        }
+        cell
+    }
+}
+
 impl<T: Codec> Codec for Option<T> {
     fn enc(&self, w: &mut Writer) {
         match self {
@@ -292,6 +316,16 @@ impl<T: Codec> Codec for std::cell::RefCell<T> {
     }
     fn dec(r: &mut Reader) -> Self {
         std::cell::RefCell::new(T::dec(r))
+    }
+}
+
+/// A shared memo's contents, as [`std::cell::RefCell`]'s.
+impl<T: Codec> Codec for crate::ctx::SyncCell<T> {
+    fn enc(&self, w: &mut Writer) {
+        self.borrow().enc(w);
+    }
+    fn dec(r: &mut Reader) -> Self {
+        crate::ctx::SyncCell::new(T::dec(r))
     }
 }
 

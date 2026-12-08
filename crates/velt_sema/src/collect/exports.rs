@@ -10,7 +10,7 @@
 //! A module's names and their items are computed once ([`Memo`]): importing a name from a module
 //! that re-exports a whole package reads them, never walks the package again.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -34,12 +34,12 @@ pub(super) const MAX_DEPTH: u32 = 32;
 /// module exports: it calls [`Memo::changed`].
 #[derive(Clone, Default)]
 pub(crate) struct Memo {
-    names: FxHashMap<usize, Rc<[String]>>,
+    names: FxHashMap<usize, Arc<[String]>>,
     /// Module and depth: the names found by a walk [`MAX_DEPTH`] cut short. Every entry of an
     /// export list walks on from the next module, so without these a chain or cycle with two
     /// names in its lists would take 2^[`MAX_DEPTH`] steps.
-    cut_names: FxHashMap<(usize, u32), Rc<[String]>>,
-    pub(super) tables: FxHashMap<usize, Rc<[(String, Item)]>>,
+    cut_names: FxHashMap<(usize, u32), Arc<[String]>>,
+    pub(super) tables: FxHashMap<usize, Arc<[(String, Item)]>>,
     /// The modules whose tables are being built (a cycle of `export *` reaches one again).
     building: FxHashSet<usize>,
     /// The standard library's modules by path ([`std_module`]), and how many modules the check
@@ -95,7 +95,7 @@ pub(crate) fn std_module(cx: &Ctx, path: &str) -> Option<usize> {
 }
 
 /// Every name module `t` exports, with its item (sorted by name).
-pub(crate) fn all_exports(cx: &Ctx, t: usize) -> Rc<[(String, Item)]> {
+pub(crate) fn all_exports(cx: &Ctx, t: usize) -> Arc<[(String, Item)]> {
     if let Some(all) = table(cx, t, 0) {
         return all;
     }
@@ -123,7 +123,7 @@ fn with_prefix<'a>(names: &'a [String], prefix: &'a str) -> impl Iterator<Item =
 /// Module `t`'s export table (sorted by name), `depth` re-export steps from the module asking,
 /// built once: what [`export_at`] answers for each name, in one pass over the module. `None`
 /// when a cycle of `export *` or a chain longer than [`MAX_DEPTH`] is in the way.
-fn table(cx: &Ctx, t: usize, depth: u32) -> Option<Rc<[(String, Item)]>> {
+fn table(cx: &Ctx, t: usize, depth: u32) -> Option<Arc<[(String, Item)]>> {
     if let Some(all) = cx.export_memo.borrow().tables.get(&t) {
         return Some(all.clone());
     }
@@ -142,7 +142,7 @@ fn table(cx: &Ctx, t: usize, depth: u32) -> Option<Rc<[(String, Item)]>> {
 /// first, then the names of its export lists (`export { a }`, `export { a } from "…"`), the
 /// first list naming one deciding it, then each `export *` in order, the first module exporting
 /// a name deciding it.
-fn build_table(cx: &Ctx, t: usize, depth: u32) -> Option<Rc<[(String, Item)]>> {
+fn build_table(cx: &Ctx, t: usize, depth: u32) -> Option<Arc<[(String, Item)]>> {
     let scope = &cx.scopes[t];
     let mut decided: FxHashMap<String, Option<Item>> = (scope.exports.iter())
         .map(|n| (n.clone(), scope.items.get(n).copied()))
@@ -574,7 +574,7 @@ fn list_members(
 /// The names module `t` exports (sorted, without duplicates), as found `depth` re-export steps
 /// away from the module asking, and whether no chain was cut at [`MAX_DEPTH`] (only such
 /// answers are remembered).
-fn names_at(cx: &Ctx, t: usize, depth: u32) -> (Rc<[String]>, bool) {
+fn names_at(cx: &Ctx, t: usize, depth: u32) -> (Arc<[String]>, bool) {
     {
         let memo = cx.export_memo.borrow();
         if let Some(names) = memo.names.get(&t) {
@@ -588,7 +588,7 @@ fn names_at(cx: &Ctx, t: usize, depth: u32) -> (Rc<[String]>, bool) {
     let complete = export_names(cx, t, &mut out, &mut FxHashMap::default(), depth);
     out.sort();
     out.dedup();
-    let names: Rc<[String]> = out.into();
+    let names: Arc<[String]> = out.into();
     let mut memo = cx.export_memo.borrow_mut();
     if complete {
         memo.names.insert(t, names.clone());
