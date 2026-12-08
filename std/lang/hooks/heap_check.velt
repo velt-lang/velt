@@ -221,9 +221,11 @@ function checkedFree(s: usize, user: usize, size: usize, align: usize): void {
 /**
  * A string's count at `at`, which a retain or a release reads (std/lang/string/buffer_count.velt):
  * with the checks on, the poison of a freed block there is a string whose buffer was freed,
- * reported (velt_rt's `freed.rs` did it for the runtime's strings).
+ * reported (velt_rt's `freed.rs` did it for the runtime's strings). Out of line: one call in
+ * std's string counting, which a build that links a debug runtime compiles where a release
+ * runtime's has nothing (heap_mimalloc.velt), so its functions stay as small and as inlined.
  */
-@inline("always")
+@noInline
 export function countRead(at: usize): void {
   const w = q.mode();
   if ((w & q.CHECKS) != 0) {
@@ -231,7 +233,6 @@ export function countRead(at: usize): void {
   }
 }
 
-@noInline
 function countChecked(s: usize, at: usize): void {
   // SAFETY: the count of a buffer the caller holds a reference to, or (the bug reported) the
   // poison of the freed block it was.

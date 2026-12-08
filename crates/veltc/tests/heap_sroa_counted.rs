@@ -194,10 +194,55 @@ fn an_object_a_weak_ref_holds_stays_on_the_heap() {
     let (out, err) = velt(WEAK, &["run", "--release"]);
     assert_eq!(out, "135\n", "{err}");
     let (made, _) = blocks(&err);
-    // `weakly`'s ten cells, and `cyclic`'s plain objects, which a release runtime's build keeps in
-    // locals (as before #1718): behind the debug runtime's checking allocator a block is a call
-    // that stays (rt_abi.md "Memory").
+    // `weakly`'s ten cells, and `cyclic`'s plain objects: behind the debug runtime's checking
+    // allocator a block is a call that stays (rt_abi.md "Memory"). Without it they are in locals
+    // (`cyclic_objects_are_not_allocated`).
     assert_eq!(made, 20, "{err}");
     let (all, freed) = balance(&err);
     assert_eq!(all, freed, "{err}");
+}
+
+/// `cyclic`'s plain objects stay in locals, as before #1718, where nothing but the program's own
+/// code sees the allocation: a release build without std's heap hooks, whose `velt_main` (with
+/// `weakly` and `cyclic` inlined) allocates `weakly`'s cell only. Read from the object, since
+/// the counts come from std's checking allocator, whose call LLVM keeps.
+#[test]
+fn cyclic_objects_are_not_allocated() {
+    use object::{Object, ObjectSection, ObjectSymbol, RelocationTarget};
+    let dir = test_dir::TestDir::new();
+    std::fs::write(dir.path().join("main.velt"), WEAK).unwrap();
+    let obj = dir.path().join("main.o");
+    let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["build", "--release", "--emit", "obj", "main.velt", "-o"])
+        .arg(&obj)
+        .env("VELT_STD", std_dir())
+        .env("VELT_HEAP_HOOKS", "0")
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let bytes = std::fs::read(&obj).unwrap();
+    let file = object::File::parse(&*bytes).unwrap();
+    let name = |s: &object::Symbol| s.name().unwrap_or("").trim_start_matches('_').to_string();
+    let main = (file.symbols())
+        .find(|s| name(s) == "velt_main" && s.is_definition())
+        .expect("velt_main");
+    let section = file
+        .section_by_index(main.section_index().unwrap())
+        .unwrap();
+    let range = main.address()..main.address() + main.size();
+    let allocs = (section.relocations())
+        .filter(|(at, _)| range.contains(at) || main.size() == 0)
+        .filter(|(_, r)| match r.target() {
+            RelocationTarget::Symbol(i) => file
+                .symbol_by_index(i)
+                .is_ok_and(|s| name(&s) == "velt_rt_alloc"),
+            _ => false,
+        })
+        .count();
+    assert_eq!(allocs, 1, "`velt_main` calls the allocator {allocs} times");
 }
