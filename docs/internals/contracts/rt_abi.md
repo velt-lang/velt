@@ -986,7 +986,7 @@ most 2^52 - 1 bytes (`cap * size(T)`), so a byte size never wraps. Generated cod
 chooses a length (`velt_vir` `lower/array`: `with_capacity`, `reserve`, an array adopted from native
 code, and the growth of an array of zero-sized elements); `velt_rt_realloc`, which generated code
 calls only to grow an array, refuses a `new_size` past it (`velt_rt_alloc` does not check: it is on
-every `new`); the runtime checks the length in `VeltBytes::from_vec` and `VeltStrArray::from_vec`
+every `new`); the runtime checks the length in `VeltBytes::from_vec`
 before handing a Rust `Vec` over. Past it, both stop with `panic:
 RangeError: Invalid array length: an array holds at most 2^52 - 1 elements, and its elements at most
 2^52 - 1 bytes` (exit code 101). Optimizations may rely on it: `velt_opt`'s `numrep` takes an

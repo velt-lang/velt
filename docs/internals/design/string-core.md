@@ -7,7 +7,7 @@ the 24-byte value stays the compiler's contract, the heap buffer behind it becom
 
 The last large part of the runtime is the string core: velt_rt's `str/` (heap buffers, appends,
 slices, the breadcrumb table, the position cache, debug counters),
-`strbuf.rs` (the builder), `bytes.rs` (`u8[]` to and from strings) and `str_array.rs`. It moves
+`strbuf.rs` (the builder) and `bytes.rs` (`u8[]` to and from strings). It moves
 into std in six pull requests, S0 to S5, each deleting the externs it replaces with their rows in
 runtime_exports.txt, crates/velt_rt/tests/std_externs.rs, rt_abi*.md and velt_rt_wasm. None
 changes what a program sees; each is measured against its base by cachegrind (rows below), within
@@ -58,7 +58,7 @@ changes what a program sees; each is measured against its base by cachegrind (ro
 | S5 | slices (slice.rs, str_ops/slice.rs; case mapping went with #4080, `fromCharCode` with S5a, the cut with S5b); the table's free and the epoch (crumbs.rs, recent.rs) go with S4's release | `velt_rt_str_byte_slice` (S5b) | strings_utf16, string_methods_wide, split/trim rows, regex rows |
 
 After S5 velt_rt has no string code, and velt_rt_wasm drops its `#[path]` copies of str/,
-strbuf.rs, bytes.rs and str_array.rs in the steps that delete them.
+strbuf.rs and bytes.rs in the steps that delete them (str_array.rs, unused, is gone already).
 
 ## Rules for every step
 
