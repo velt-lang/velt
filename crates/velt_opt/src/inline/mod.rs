@@ -33,8 +33,9 @@
 //!   `velt_main`).
 //!
 //! Every function outside the root module (std's, a package's, another module's, glue:
-//! `budget::local`) has an allowance of its own: it may grow by `LOCAL_SLACK` (a reader std
-//! generates for the program's types by `GENERATED_GROWTH` times its size plus `GENERATED_SLACK`),
+//! `budget::local`) has an allowance of its own: it may grow by its size plus `LOCAL_SLACK`, and
+//! its calls in loops by `LOCAL_LOOPS` more (a reader std generates for the program's types by
+//! `GENERATED_GROWTH` times its size plus `GENERATED_SLACK`, wherever its calls are),
 //! so what is inlined into it depends on it and its callees only, and it compiles the same in
 //! every build of the program: an edit of the entry file leaves the library's code and its
 //! codegen units as they were (#2943; with one allowance for all, the first code visited spent
@@ -151,15 +152,21 @@ const RECURSIVE_COST: u64 = 200;
 pub const CALLER_LIMIT: u64 = 10_000;
 /// Growth allowed on top of the program's size: the program may at most double, plus this.
 const BUDGET_SLACK: u64 = 2_000;
-/// Growth allowed a library function (`budget::local`): one callee of a loop. A program's
-/// library code got about as much from the shared budget, which a large program spends before
-/// most of it is visited (examples/apps/todo-api: a larger allowance, say twice the function's
-/// size more, made its optimized code 27% larger than the shared budget did).
-const LOCAL_SLACK: u64 = LOOP_COST;
+/// Growth allowed a library function (`budget::local`): its size plus `LOCAL_SLACK` for any
+/// call, and `LOCAL_LOOPS` more for its calls in loops. Each function's code then grows about as
+/// much as it did when the library shared the program's budget, which a large program spends
+/// before most of its library is visited: velt_opt's passes after inlining work on that code in
+/// every build, warm ones too: with a flat allowance of `LOOP_COST`, examples/apps/todo-api's
+/// warm release build retired 7.7% more instructions than with the shared budget. Held to its
+/// size plus 120 with nothing more for loops, bench/set_algebra ran 10% more instructions; with
+/// 40 for any call (not its size) and `LOOP_COST` in loops, bench/stdport/bigint_keys 5% more;
+/// with its size plus 40, bench/async/timers_due_join 3.2% more; with 80, the warm build 3.1%.
+const LOCAL_SLACK: u64 = 50;
+const LOCAL_LOOPS: u64 = LOOP_COST / 2;
 /// ...and a reader std generates for a program's types (`<generated>/std/…`, `GENERATED_STD`):
 /// `GENERATED_GROWTH` times its size plus `GENERATED_SLACK`. Such a reader is the hot loop of the
 /// program that asks for it and takes a number reader and a scanner's steps into it (`readJson`
-/// of bench/json/parse_object grows to three times its size); held to `LOCAL_SLACK`, that row
+/// of bench/json/parse_object grows to three times its size); held to `LOOP_COST`, that row
 /// ran 3% more instructions and bench/json/parse_typed 3.3%.
 const GENERATED_GROWTH: u64 = 2;
 const GENERATED_SLACK: u64 = 2 * LOOP_COST;
@@ -580,7 +587,7 @@ fn inline_into(
             nested: is_nested,
             passes_static,
             from: &from[here],
-            room: budget.room(caller, local),
+            room: budget.room(caller, local, in_loop[here]),
             size,
             leaf: None,
         };
@@ -598,7 +605,7 @@ fn inline_into(
         }
         copied.extend(brings.iter().copied());
         if let Decision::Charged(size) = decision {
-            budget.charge(caller, local, size);
+            budget.charge(caller, local, size, in_loop[here]);
         }
         let body = program.funcs[callee.0 as usize].clone();
         for nested in direct_calls(&body) {

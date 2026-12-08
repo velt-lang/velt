@@ -4,16 +4,27 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_vir::vir::{FuncId, Program};
 
-use super::{cost, level, BUDGET_SLACK, GENERATED_GROWTH, GENERATED_SLACK, LOCAL_SLACK};
+use super::{
+    cost, level, BUDGET_SLACK, GENERATED_GROWTH, GENERATED_SLACK, LOCAL_LOOPS, LOCAL_SLACK,
+};
+
+/// What is left of a library function's own allowance ([`Budget::own`]). A function other than a
+/// reader std generates may grow by its size plus `LOCAL_SLACK` (`any`), and its calls in loops by
+/// `LOCAL_LOOPS` more (`in_loops`); a generated reader by `GENERATED_GROWTH` times its size plus
+/// `GENERATED_SLACK`, wherever its calls are.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Own {
+    pub(super) any: u64,
+    pub(super) in_loops: u64,
+}
 
 /// Code growth allowances for inlining, shared by all pipeline rounds.
 pub(crate) struct Budget {
     /// What is left of the allowance the program's own code shares (not [`local`]).
     pub(super) remaining: u64,
     /// Per library function ([`local`]), what is left of its own allowance, from its first visit
-    /// on: `LOCAL_SLACK` (a generated reader: `GENERATED_GROWTH` times its size then, plus
-    /// `GENERATED_SLACK`).
-    pub(super) own: FxHashMap<FuncId, u64>,
+    /// on ([`Budget::enter`]).
+    pub(super) own: FxHashMap<FuncId, Own>,
     /// Per caller, what is set aside for it this round until it is visited (module docs).
     pub(super) set_aside: Vec<u64>,
     /// The sum of `set_aside`: what callers still to come may spend before any other.
@@ -56,11 +67,13 @@ impl Budget {
         (self.brought.get(&caller)).is_some_and(|b| b.contains(&callee))
     }
 
-    /// What the caller being visited may still be charged: a library function's own allowance
-    /// ([`local`]), else what no caller still to come has set aside.
-    pub(super) fn room(&self, caller: FuncId, local: bool) -> u64 {
+    /// What the caller being visited may still be charged for a call (in a loop or not,
+    /// `in_loop`): a library function's own allowance ([`local`]), else what no caller still to
+    /// come has set aside.
+    pub(super) fn room(&self, caller: FuncId, local: bool, in_loop: bool) -> u64 {
         if local {
-            return self.own.get(&caller).copied().unwrap_or(0);
+            let own = self.own.get(&caller).copied().unwrap_or_default();
+            return own.any + if in_loop { own.in_loops } else { 0 };
         }
         (self.remaining.checked_sub(self.set_aside_total))
             .expect("ICE: inline budget set aside more than is left")
@@ -71,8 +84,14 @@ impl Budget {
     /// allowance.
     pub(super) fn enter(&mut self, caller: FuncId, size: u64, generated: bool) {
         let allowance = match generated {
-            true => GENERATED_GROWTH * size + GENERATED_SLACK,
-            false => LOCAL_SLACK,
+            true => Own {
+                any: GENERATED_GROWTH * size + GENERATED_SLACK,
+                in_loops: 0,
+            },
+            false => Own {
+                any: size + LOCAL_SLACK,
+                in_loops: LOCAL_LOOPS,
+            },
         };
         self.own.entry(caller).or_insert(allowance);
     }
@@ -85,15 +104,18 @@ impl Budget {
         }
     }
 
-    /// Charge the caller being visited `size` (at most [`Budget::room`]).
-    pub(super) fn charge(&mut self, caller: FuncId, local: bool, size: u64) {
-        match local {
-            true => {
-                let own = self.own.entry(caller).or_insert(0);
-                *own = own.saturating_sub(size);
-            }
-            false => self.remaining -= size,
+    /// Charge the caller being visited `size` for a call (in a loop or not, `in_loop`; at most
+    /// [`Budget::room`]). A library function's call in a loop spends what it has for calls in
+    /// loops first.
+    pub(super) fn charge(&mut self, caller: FuncId, local: bool, size: u64, in_loop: bool) {
+        if !local {
+            self.remaining -= size;
+            return;
         }
+        let own = self.own.entry(caller).or_default();
+        let from_loops = if in_loop { size.min(own.in_loops) } else { 0 };
+        own.in_loops -= from_loops;
+        own.any = own.any.saturating_sub(size - from_loops);
     }
 
     /// Start a round whose callers want `wants` (one entry per caller): what is set aside for

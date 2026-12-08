@@ -108,8 +108,8 @@ fn a_library_function_does_not_take_the_programs_budget() {
 }
 
 /// The standard library's functions (its Velt functions and its C exports, a scheduler thread's
-/// entry) spend allowances of their own: two that each want four calls of a small callee both
-/// inline all four, whatever is left of the program's budget, and whichever is visited first.
+/// entry) spend allowances of their own: two that each want four calls of a small callee inline
+/// as many, whatever is left of the program's budget, and whichever is visited first.
 #[test]
 fn each_standard_library_function_spends_its_own_allowance() {
     for (a, b) in [
@@ -126,8 +126,39 @@ fn each_standard_library_function_spends_its_own_allowance() {
         run(&mut p, &mut budget, crate::Served::default());
         assert_valid(&p);
         let left = |f: FuncId| calls_to(&p.funcs[f.0 as usize], small);
-        assert_eq!((left(a), left(b)), (0, 0), "each inlines all four");
+        // Its size plus `LOCAL_SLACK` pays for one call outside a loop.
+        assert_eq!((left(a), left(b)), (3, 3), "each inlines one");
     }
+}
+
+/// A library function's allowance is its size plus `LOCAL_SLACK` for any call, and
+/// `LOCAL_LOOPS` more for its calls in loops: a callee too big for the first is inlined into a
+/// loop and stays a call outside one. Every library function's code then grows about as much as
+/// it did with the shared budget, which velt_opt's later passes pay for in every build: with
+/// `LOOP_COST` for any call, examples/apps/todo-api's warm release build retired 7.7% more
+/// instructions.
+#[test]
+fn a_library_function_s_calls_in_loops_have_more_allowance() {
+    let mut pb = ProgramBuilder::new();
+    let mid = pb.add(adder("_V3stdP3libN3mid", 100, Linkage::Internal));
+    let plain = pb.add(caller_named(
+        "_V3stdP3libN5plain",
+        &[mid],
+        1,
+        Linkage::Export,
+    ));
+    let looping = pb.add(looping_caller_named("_V3stdP3libN4loop", &[mid]));
+    let mut p = pb.finish();
+    let mut budget = Budget::for_program(&p);
+    budget.remaining = 0;
+    run(&mut p, &mut budget, crate::Served::default());
+    assert_valid(&p);
+    assert_eq!(
+        calls_to(&p.funcs[plain.0 as usize], mid),
+        1,
+        "outside a loop"
+    );
+    assert_eq!(calls_to(&p.funcs[looping.0 as usize], mid), 0, "in a loop");
 }
 
 /// What a hot loop wants counts its callee at the size the callee will have when the loop's
@@ -326,8 +357,9 @@ fn a_share_counts_what_free_callees_add() {
 
 #[test]
 fn a_share_is_not_set_aside_for_a_large_library_callee() {
-    // The same step in std: a library callee past `SHARE_COST` gets nothing set aside.
-    let (p, main, step) = stepping("_V3stdP4stepN4step", 11);
+    // The same step in std, past `SHARE_COST` (by its own calls: its allowance, its size plus
+    // `LOCAL_SLACK`, doesn't grow it that far): a library callee that big gets nothing set aside.
+    let (p, main, step) = stepping("_V3stdP4stepN4step", SHARE_COST as usize);
     let wants = wants_of(&p);
     let mut q = p.clone();
     inline(&mut q);
