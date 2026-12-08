@@ -1,0 +1,96 @@
+// What a replacer declared with `any` gets from `JSON.stringify(value, replacer)`: each value
+// itself, as Node gives it, for a typed value and for one typed `any`. An object's members can
+// be read (`v.name`), `null` is `=== null`, and an element taken away meanwhile (through another
+// object holding the array) is `undefined`. The replacer got the JSON form of objects and `null`
+// (`v.name` was `undefined`, `null` was no `null`). JSON data (`JsonValue`) gives its members as
+// strings, numbers, booleans and `null`, and its arrays and objects as JSON data.
+class Tree {
+  name: string;
+  kids: Tree[] = [];
+  extra: string | null = null;
+  constructor(n: string) {
+    this.name = n;
+  }
+}
+
+class Holder {
+  list: Tree[];
+  constructor(l: Tree[]) {
+    this.list = l;
+  }
+  clear(): void {
+    this.list.length = 0;
+  }
+}
+
+class User {
+  name: string;
+  password: string;
+  constructor(n: string, p: string) {
+    this.name = n;
+    this.password = p;
+  }
+}
+
+function describe(k: string, v: any): void {
+  const name = typeof v === "object" && v !== null && typeof v.name === "string" ? `${v.name}` : "-";
+  const json = v === undefined ? "-" : `${JSON.stringify(v)}`;
+  console.log(
+    `${k === "" ? "(root)" : k}: typeof=${typeof v} null=${v === null} undef=${v === undefined} name=${name} json=${json}`,
+  );
+}
+
+function typed(): string {
+  const root = new Tree("r");
+  root.kids.push(new Tree("a"));
+  root.kids.push(new Tree("b"));
+  const h = new Holder(root.kids);
+  return JSON.stringify(root, (k: string, v: any): any => {
+    describe(k, v);
+    if (k === "0") {
+      h.clear();
+    }
+    return v;
+  });
+}
+
+function dynamic(): string {
+  const root = new Tree("r");
+  root.kids.push(new Tree("a"));
+  root.kids.push(new Tree("b"));
+  const h = new Holder(root.kids);
+  const box: any = root;
+  return JSON.stringify(box, (k: string, v: any): any => {
+    describe(k, v);
+    if (k === "0") {
+      h.clear();
+    }
+    return v;
+  });
+}
+
+// A replacer that reads a member of what it gets, as replacers commonly do.
+function hidden(): string {
+  const users = [new User("ann", "secret"), new User("bob", "hunter2")];
+  return JSON.stringify(users, (k: string, v: any): any => {
+    if (v !== null && typeof v === "object" && v.password !== undefined) {
+      return { name: v.name, password: "***" };
+    }
+    return v;
+  });
+}
+
+function data(): string {
+  const j = JsonValue.parse(`{"a":[1,"two",true,null],"b":{"c":3}}`);
+  return JSON.stringify(j, (k: string, v: any): any => {
+    describe(k, v);
+    return typeof v === "number" ? (v as number) * 10 : v;
+  });
+}
+
+function main(): void {
+  console.log(typed());
+  console.log(dynamic());
+  console.log(hidden());
+  console.log(data());
+}

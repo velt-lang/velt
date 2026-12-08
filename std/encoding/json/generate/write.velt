@@ -325,6 +325,17 @@ export function writeJsonTop(req: InstanceRequest, out: Output): void {
   writeValue(out, model, id, v, `""`);
 }
 
+/**
+ * The generator of `checkJsonStringify<T>()`: no code, and the error `writeJsonTop` reports for
+ * a type with no JSON form, for the walks that take the value as an `any`.
+ */
+export function checkJsonStringify(req: InstanceRequest, out: Output): void {
+  const problem = stringifyProblem(req.model, req.args[0]);
+  if (problem.length > 0) {
+    out.error(problem, -1);
+  }
+}
+
 /** The generator of `writeJson<T>(w: StringBuilder, value: T)`. */
 export function writeJson(req: InstanceRequest, out: Output): void {
   body(req, out, false, false);

@@ -4,16 +4,12 @@
 
 import { JSON } from "velt/prelude/json/json";
 import { JsonValue } from "velt/prelude/json/json_value";
-import { TREE_BOOL, TREE_NUMBER, TREE_STRING } from "velt/encoding/json/tree";
 import { propertyList, relayout } from "velt/encoding/json/relayout";
-import { hookCall, noInline, noteStdUse } from "velt/lang/intrinsics";
+import { hookCall, noteStdUse } from "velt/lang/intrinsics";
 import { lent } from "velt/lang/intrinsics/decorators";
 import { writeJsonTop } from "velt/encoding/json/generated";
 import { jsonKeyListBegin, jsonKeyListEnd } from "velt/encoding/json/key_list";
 import { StringBuilder } from "velt/text/string_builder";
-import { replaceJsonResult } from "velt/encoding/json/any_replace";
-import { holdsJsonValue, jsonPresent, writeJsonResult } from "velt/encoding/json/any";
-import { jsonResultFailed, jsonResultWalked } from "velt/encoding/json/replace_ops";
 
 // `JSON.stringify(value, replacer, space)` (the compiler calls these): `text` is
 // `JSON.stringify(value)`; `keys` the replacer array's JSON text, applied when `filter`; `gap`
@@ -35,95 +31,6 @@ export type JsonReplacer = (key: string, value: JsonValue) => JsonValue | undefi
 @lent("replacer")
 function jsonStringifyReplaced<T>(value: T, replacer: JsonReplacer): string {
   return hookCall("json_stringify_replaced", value, replacer);
-}
-
-// What `f(key, value)` returns for the view `value`. A JSON string, number or boolean is given as
-// itself (`typeof v === "string"`, `v === "kid"`, as in Node, #3943), and is `value` again when
-// returned unchanged (kept, no new node; `jsonOfAny` takes a `JsonValue` as it is). An array, an
-// object or `null` (which may stand for a value cut as a cycle) is given as the view: returned
-// unedited, the walk goes on through the value it is the view of (`jsonReplacerKept`).
-@noInline
-function replacedValue(f: (key: string, value: any) => any, key: string, value: JsonValue): any {
-  const k = value.kind();
-  if (k != TREE_STRING && k != TREE_NUMBER && k != TREE_BOOL) {
-    return f(key, value);
-  }
-  if (k == TREE_STRING) {
-    const s = value.asString()!;
-    const r = f(key, s);
-    return typeof r === "string" && (r as string) == s ? value : r;
-  }
-  if (k == TREE_NUMBER) {
-    const n = value.asNumber()!;
-    const r = f(key, n);
-    return typeof r === "number" && (r as number) == n ? value : r;
-  }
-  const b = value.asBool()!;
-  const r = f(key, b);
-  return typeof r === "boolean" && (r as bool) == b ? value : r;
-}
-
-// What a replacer declared with `any` returned for `key`, as JSON: a `JsonValue` as it is;
-// `undefined`, a function or a symbol left out, as Node leaves them; a value with members walked
-// here through itself, once, as Node walks it (`replaceJsonResult`: each member read, its
-// `toJSON` called and the replacer called for it, then its own members), and the walk takes it as
-// it is (`jsonResultTaken`); anything else as Node writes it, without its own `toJSON` (that ran
-// before the replacer, if it was the value).
-function jsonOfAny(
-  r: any,
-  key: string,
-  f: (key: string, value: any) => any,
-): JsonValue | undefined {
-  if (!jsonPresent(r)) {
-    return undefined;
-  }
-  if (holdsJsonValue(r)) {
-    return r as JsonValue;
-  }
-  const scalar = scalarJson(r);
-  if (scalar != null) {
-    return scalar!;
-  }
-  let walked: JsonValue | null = null;
-  try {
-    // `f` called as `jsonStringifyReplacedAnySpaced` calls it, lent to the walk.
-    walked = replaceJsonResult(r, key, (k: string, v: JsonValue): JsonValue | undefined => {
-      return jsonOfAny(replacedValue(f, k, v), k, f);
-    });
-  } catch (e) {
-    // A replacer can't throw: the walk throws this when it takes the `null` returned instead.
-    jsonResultFailed(e instanceof RangeError);
-    return JsonValue.of(null);
-  }
-  if (walked != null) {
-    jsonResultWalked();
-    return walked!;
-  }
-  const w = new StringBuilder();
-  writeJsonResult(w, r, key);
-  let out = JsonValue.of(null);
-  try {
-    out = JsonValue.parse(w.take(), { maxDepth: 4294967295 });
-  } catch (e) {
-    panic(`ICE: JSON.stringify wrote text it cannot read back: ${e.message}`);
-  }
-  return out;
-}
-
-// A string, a finite number or a boolean as its own JSON form, else `null`. Out of line: the walk
-// of a replacer's results nests a frame of `jsonOfAny` per level.
-@noInline
-function scalarJson(r: any): JsonValue | null {
-  if (typeof r === "string") {
-    return JsonValue.of(r as string);
-  }
-  if (typeof r === "boolean") {
-    return JsonValue.of(r as bool);
-  }
-  if (typeof r === "number" && Number.isFinite(r as number)) {
-    return JsonValue.of(r as number);
-  }
-  return null;
 }
 
 // The text `JSON.stringify(value)` wrote laid out again with JS's property list (`keys`, the
@@ -171,27 +78,6 @@ function jsonStringifyReplacedSpaced<T>(
   space: [string, bool],
 ): string {
   return jsonLaidOut(jsonStringifyReplaced<T>(value, replacer), "", false, space);
-}
-
-// With a replacer function declared with `any` (`(key: string, value: any) => any`): the walk
-// of `jsonStringifyReplacedSpaced`, each value the replacer returns converted as Node writes it
-// (`jsonOfAny`). The replacer is only lent to the walk, never kept, so an arrow that reads the
-// variable being written (one capturing it) does not have to own it (#3943).
-@lent("replacer")
-function jsonStringifyReplacedAnySpaced<T>(
-  value: T,
-  replacer: (key: string, value: any) => any,
-  space: [string, bool],
-): string {
-  return jsonStringifyReplacedSpaced<T>(
-    value,
-    (key: string, v: JsonValue): JsonValue | undefined => {
-      // The walk of a replacer's results nests a frame of this and of `jsonOfAny` per level, so
-      // the call's locals are in `replacedValue`'s, which returns before `jsonOfAny` is called.
-      return jsonOfAny(replacedValue(replacer, key, v), key, replacer);
-    },
-    space,
-  );
 }
 
 // `JSON.stringify(value)` written while the replacer array `keys` applies (velt/encoding/json/
