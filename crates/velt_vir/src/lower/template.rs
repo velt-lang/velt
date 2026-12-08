@@ -623,13 +623,16 @@ impl FnLower<'_, '_> {
         // nothing (unset_reads.rs).
         if self.unset_soft_read(e) && self.narrowed_path_name(e).is_some() {
             let t = self.sub(e.ty);
-            self.note_unset_pass(e);
             let p = self.place_expr(e);
             let after = self.when_slot_empty(&p, t, |lw| lw.push_text(buf, "undefined"));
             if !self.push_js_object(buf, &p, t) {
                 self.push_js_string(buf, &p, t);
             }
             return self.unset_join(Some(after));
+        }
+        if self.unset_soft_read(e) {
+            // Through a call's result the text is read from the value: tested there.
+            self.note_unset_deref(e);
         }
         let v = match self.formatted_input(e) {
             Some(copy) => copy,

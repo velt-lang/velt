@@ -41,15 +41,19 @@ impl FnCx<'_, '_> {
         }
         // `rhs` is checked but never runs: `s` is not nullish. A `null` there (`(n as Node) ??
         // null`, typed `Node | null` in TypeScript) has nothing to check.
-        if !crate::body::narrow::only_nothings(rhs) {
-            self.expr(rhs, Some(ty), Want::Move);
-        }
+        let d = (!crate::body::narrow::only_nothings(rhs))
+            .then(|| self.expr(rhs, Some(ty), Want::Move));
         let mut s = s;
         if is_place(&s) {
             let mode = self.use_mode(ty, Want::Move);
             set_place_mode(&mut s, mode);
         }
-        s
+        // Except on a field a constructor may leave unset, where `d` (of the field's type) is the
+        // value then.
+        match d {
+            Some(d) if d.ty == ty => self.unset_nullish(s, d, span),
+            _ => s,
+        }
     }
 
     /// `s ?? rhs` where `s` is a type parameter's value (or a union with one, `param_shaped`):

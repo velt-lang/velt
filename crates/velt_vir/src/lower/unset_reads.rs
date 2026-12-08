@@ -56,26 +56,25 @@ impl FnLower<'_, '_> {
     }
 
     /// Whether the read `base.index` of a `bty` value is tested. A field of a type of #4298 is
-    /// tested, with Node's text, where its value is used as an object (a member or element of it
-    /// read or written, a method called, iterated, destructured: `unset_used`); it passes its value
-    /// on untested, as an unset field passes `undefined` on, where the read is (`unset_passed`) an
-    /// argument, a local's initializer, a returned value, a value stored into a field or an
-    /// element, or a soft read that tests the slot itself (printing, a template, `any`); every
-    /// other read is tested, with the generic text (`... is read before the constructor assigns
-    /// it`): the conservative rule.
+    /// tested where its use dereferences the value, as Node throws there and an unset slot holds
+    /// no object to read: with Node's text where the use is recorded (a member or element of it
+    /// read or written, a method called, iterated, destructured: `unset_used`), else with the
+    /// generic text (`... is read before the constructor assigns it`) where the lowering of the
+    /// use reads through it (`unset_derefed`: `await`, destructuring with a default, a rest or a
+    /// nested pattern, a call's result converted to `any`, printed or formatted). Every other
+    /// read passes its value on untested, as an unset field passes `undefined` on: an argument,
+    /// a variable's initializer or assigned value, a returned value, a value stored into a field
+    /// or an element, a comparison, a branch of `?:`, a statement of its own.
     pub(super) fn unset_read_tested(&mut self, base: &hir::Expr, bty: TyId, index: u32) -> bool {
         self.unset_tested(bty, index) && {
             let fty = self.cx.member_ty(bty, index);
-            self.unset_stops(fty) || self.unset_used(base, index) || !self.unset_passed(base, index)
+            self.unset_stops(fty) || self.unset_used(base, index) || self.unset_derefed(base, index)
         }
     }
 
-    /// Records that the read `e` lowered next is in a place whose value passes on untested
-    /// (`unset_read_tested`): an argument to a typed parameter, which takes it as it is (to an
-    /// `any` one, `unset_soft_to_dyn` passes `undefined`), a local's initializer, a returned
-    /// value, a value stored into a field or an element, a soft read (printing, a template)
-    /// that tests the slot itself.
-    pub(super) fn note_unset_pass(&mut self, e: &hir::Expr) {
+    /// Records that the read `e` lowered next is one whose use reads through its value
+    /// (`unset_read_tested`), past a share or a cast.
+    pub(super) fn note_unset_deref(&mut self, e: &hir::Expr) {
         if self.cx.hir.unset_fields.is_empty() {
             return;
         }
@@ -86,35 +85,34 @@ impl FnLower<'_, '_> {
                     callee: hir::Callee::Intrinsic(hir::Intrinsic::Share),
                     args,
                 } if args.len() == 1 => e = &args[0],
-                // A conversion (`Upcast`, `ToDyn`) reads the value: the read is tested, unless
-                // a soft read tests the slot itself (`unset_soft_to_dyn`).
                 hir::ExprKind::Cast(x) => e = x,
                 _ => break,
             }
         }
         if let hir::ExprKind::Field { base, index, .. } = &e.kind {
-            self.unset_pass = Some((base.span, *index));
+            self.unset_deref = Some((base.span, *index));
         }
     }
 
-    /// `note_unset_pass` for the initializer `init` of a variable the source declares, not one
-    /// that destructuring or a default holds its value in (`#d2`, `<default>`), whose reads
-    /// then use it as an object.
-    pub(super) fn note_let_pass(&mut self, local: hir::LocalId, init: &hir::Expr) {
+    /// `note_unset_deref` for the initializer `init` of a variable that destructuring or a
+    /// default holds its value in (`#d2`, `<default>`), whose reads then use it as an object;
+    /// a variable the source declares just holds the value.
+    pub(super) fn note_let_deref(&mut self, local: hir::LocalId, init: &hir::Expr) {
         if self.cx.hir.unset_fields.is_empty() {
             return;
         }
         // A local lowering has no VIR local for (one a closure's frame holds) has no name here.
         let vir = self.info.get(local.0 as usize).and_then(|i| i.vir);
         let name = vir.and_then(|v| self.locals.get(v.0 as usize)?.name.as_deref());
-        if name.is_some_and(|n| !n.starts_with(['#', '<'])) {
-            self.note_unset_pass(init);
+        if name.is_some_and(|n| n.starts_with(['#', '<'])) {
+            self.note_unset_deref(init);
         }
     }
 
-    /// Whether the read `base.index` was recorded as passing its value on (`note_unset_pass`).
-    pub(super) fn unset_passed(&self, base: &hir::Expr, index: u32) -> bool {
-        matches!(self.unset_pass, Some((s, i)) if s == base.span && i == index)
+    /// Whether the read `base.index` was recorded as one whose use reads through its value
+    /// (`note_unset_deref`).
+    pub(super) fn unset_derefed(&self, base: &hir::Expr, index: u32) -> bool {
+        matches!(self.unset_deref, Some((s, i)) if s == base.span && i == index)
     }
 
     /// Whether field `index` of a `bty` value is one whose reads are tested here.
@@ -232,28 +230,43 @@ impl FnLower<'_, '_> {
     /// (assign_target.rs `pin_target`): tested first, as forming the place would test it, where
     /// `obj` reads a field a constructor may leave unset (holding it counts it).
     pub(super) fn test_pinned(&mut self, place: &hir::Expr, obj: &hir::Expr, bp: &Place) {
-        let hir::ExprKind::Field { base, index, .. } = &obj.kind else {
-            return;
+        // From the held object down its path to the first field that may be unset (`x.f` of
+        // `x.f.a.b = v`), with the place of each: `bp` holds `obj`, and each field of an object
+        // is one `Field` past the object's pointer (`Deref`), or past the inline value.
+        let (mut cur, mut at, mut child) = (obj, bp.clone(), place);
+        let (base, bty, index) = loop {
+            let hir::ExprKind::Field { base, index, .. } = &cur.kind else {
+                return;
+            };
+            let bty = self.sub(base.ty);
+            if self.unset_tested(bty, *index) {
+                break (base, bty, *index);
+            }
+            if !matches!(at.proj.pop(), Some(Proj::Field(_))) {
+                return;
+            }
+            if matches!(at.proj.last(), Some(Proj::Deref(_))) {
+                at.proj.pop();
+            }
+            (child, cur) = (cur, base);
         };
-        let bty = self.sub(base.ty);
-        if !self.unset_tested(bty, *index) {
-            return;
-        }
+        // Node names what it does with the field's value: sets the target's member when the
+        // field holds the target, else reads the next member on the way.
         if let hir::ExprKind::Field {
             base: pb,
             index: pi,
             ..
-        } = &place.kind
+        } = &child.kind
         {
-            if std::ptr::eq(pb.as_ref(), obj) {
-                let oty = self.sub(obj.ty);
-                self.note_member_use(obj, oty, *pi, true);
+            if std::ptr::eq(pb.as_ref(), cur) {
+                let cty = self.sub(cur.ty);
+                self.note_member_use(cur, cty, *pi, std::ptr::eq(child, place));
             }
         }
-        if self.unset_read_tested(base, bty, *index) {
-            let msg = self.unset_message(base, bty, *index);
-            let fty = self.cx.member_ty(bty, *index);
-            self.test_unset(bp.clone(), fty, &msg);
+        if self.unset_read_tested(base, bty, index) {
+            let msg = self.unset_message(base, bty, index);
+            let fty = self.cx.member_ty(bty, index);
+            self.test_unset(at, fty, &msg);
         }
     }
 
@@ -278,14 +291,14 @@ impl FnLower<'_, '_> {
             return;
         };
         let Some(name) = self.narrowed_path_name(init) else {
-            return;
+            // Through a call's result: read where it is destructured, tested there.
+            return self.note_unset_deref(init);
         };
         let t = self.sub(init.ty);
         let field = self.unset_field_name(t, first);
         let msg = format!(
             "TypeError: Cannot destructure property '{field}' of '{name}' as it is undefined."
         );
-        self.note_unset_pass(init);
         let p = self.place_expr(init);
         self.test_unset(p, t, &msg);
     }
@@ -299,7 +312,9 @@ impl FnLower<'_, '_> {
         else {
             return false;
         };
-        let Some(hir::ExprKind::Field { base, index, .. }) = args.first().map(|a| &a.kind) else {
+        let Some(hir::ExprKind::Field { base, index, .. }) =
+            args.first().map(|a| &unshared(a).kind)
+        else {
             return false;
         };
         let bty = self.sub(base.ty);
@@ -589,16 +604,21 @@ impl FnLower<'_, '_> {
         let hir::ExprKind::Field { base, .. } = &read.kind else {
             return None;
         };
-        // A path (a variable, a field of one), which reading again changes nothing.
-        if self.narrowed_path_name(base).is_none()
-            || !self.cx.is_any_impl(impl_index)
+        // A path (a variable, a field of one), which reading again changes nothing. Through a
+        // call's result the conversion reads the value: tested there.
+        if self.narrowed_path_name(base).is_none() {
+            if self.unset_soft_read(read) {
+                self.note_unset_deref(read);
+            }
+            return None;
+        }
+        if !self.cx.is_any_impl(impl_index)
             || !self.cx.is_dynamic(ty)
             || !self.unset_soft_read(read)
             || matches!(self.cx.kind(cty), TyKind::Promise(..)) && !self.cx.executor_loaded()
         {
             return None;
         }
-        self.note_unset_pass(read);
         let p = self.place_expr(read);
         let vt = self.cx.ty(ty);
         let out_local = self.temp(vt);
@@ -606,7 +626,6 @@ impl FnLower<'_, '_> {
         let after = self.when_slot_empty(&p, cty, |lw| {
             lw.any_nothing_into(hir::Nothing::Undefined, &out)
         });
-        self.note_unset_pass(e);
         let v = self.consume(e);
         let r = self.value_to_dyn(v, cty, ty, impl_index);
         // The value made here is the joined one's, which owns it (the `undefined` frees nothing).
@@ -667,6 +686,17 @@ impl FnLower<'_, '_> {
 /// The method `p.then(f)`, `p.catch(g)` or `p.finally(h)` is, where `name` is std's function it
 /// compiles to (`promiseThen`, `promiseThenAsync`, `promiseCatch`, ...: sema promise_then.rs), by
 /// its qualified name: a user function of such a name is none.
+/// `e` past a share of it (`Intrinsic::Share`).
+pub(super) fn unshared(e: &hir::Expr) -> &hir::Expr {
+    match &e.kind {
+        hir::ExprKind::Call {
+            callee: hir::Callee::Intrinsic(hir::Intrinsic::Share),
+            args,
+        } if args.len() == 1 => &args[0],
+        _ => e,
+    }
+}
+
 pub(super) fn promise_method(name: &str) -> Option<&'static str> {
     let item = name.strip_prefix(concat!(velt_common::std_dir!(prelude), "promise::"))?;
     ["then", "catch", "finally"].into_iter().find(|m| {

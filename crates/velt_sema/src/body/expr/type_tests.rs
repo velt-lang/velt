@@ -48,30 +48,11 @@ impl FnCx<'_, '_> {
             return self.error_expr(span);
         }
         let s = self.param_as_any(s);
-        // A field of an inline object or tuple type (`{ a: Sq }`), which a constructor may leave
-        // unset with a null pointer in it: `undefined` where it is (`fieldLeftUnset`, lowered to
-        // `false` and nothing more for any other field), its value read only where it is set.
-        let inline = matches!(self.cx.ty.kind(s.ty), TyKind::Tuple(_))
-            || (matches!(self.cx.ty.kind(s.ty), TyKind::Adt(..))
-                && self.cx.class_of(s.ty).is_none());
-        if inline && matches!(s.kind, H::Field { .. }) && is_place(&s) {
-            let (str_, bool_) = (self.cx.ty.str_, self.cx.ty.bool_);
-            let unset =
-                self.intrinsic(hir::Intrinsic::FieldLeftUnset, vec![s.clone()], bool_, span);
-            let undefined = self.str_lit("undefined", span);
-            let rest = self.typeof_of(s, span);
-            let kind = H::If {
-                cond: Box::new(unset),
-                then: Box::new(undefined),
-                els: Box::new(rest),
-            };
-            return self.mk(kind, str_, span);
-        }
-        self.typeof_of(s, span)
+        self.unset_typeof(s, span)
     }
 
     /// `typeof` of the operand `s` (`typeof_value`, after its checks).
-    fn typeof_of(&mut self, s: hir::Expr, span: Span) -> hir::Expr {
+    pub(super) fn typeof_of(&mut self, s: hir::Expr, span: Span) -> hir::Expr {
         let str_ = self.cx.ty.str_;
         let sty = s.ty;
         // A read narrowed to no member (`never`) stops before it has a type to name.
@@ -136,19 +117,14 @@ impl FnCx<'_, '_> {
         self.mk(kind, str_, span)
     }
 
-    /// `typeof e === tag` (`negate`: `!==`).
-    pub(crate) fn typeof_test(
+    /// `typeof s === tag` of the checked operand `s` (unset_tests.rs `typeof_test`).
+    pub(super) fn typeof_test_of(
         &mut self,
-        operand: &ast::Expr,
+        s: hir::Expr,
         tag: &str,
         negate: bool,
         span: Span,
     ) -> hir::Expr {
-        if let Some(h) = self.global_typeof_test(operand, tag, negate, span) {
-            return h;
-        }
-        let s = self.type_test_operand(operand);
-        let s = self.param_as_any(s);
         if self.cx.dynamic(s.ty).is_some() {
             let str_ = self.cx.ty.str_;
             let t = self.intrinsic(hir::Intrinsic::AnyTypeof, vec![s], str_, span);

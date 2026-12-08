@@ -180,7 +180,7 @@ impl FnLower<'_, '_> {
     /// `let <pattern> = init;` (irrefutable): the value is owned by a hidden local.
     pub(super) fn let_pat(&mut self, pat: &Pat, init: &hir::Expr) {
         if let hir::PatKind::Binding(l, _) = pat.kind {
-            self.note_let_pass(l, init);
+            self.note_let_deref(l, init);
         }
         if let hir::PatKind::Array { .. } | hir::PatKind::Tuple(_) = pat.kind {
             self.note_unset_use(init, super::unset_reads::UnsetUse::Destructure);

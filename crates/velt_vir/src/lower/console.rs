@@ -30,8 +30,9 @@ impl FnLower<'_, '_> {
         // Reads of fields a constructor may leave unset, which print `undefined` then.
         let soft: Vec<bool> = args.iter().map(|a| self.unset_soft_read(a)).collect();
         for ((a, later), &soft) in args.iter().zip(self.later_each(args)).zip(&soft) {
-            if soft {
-                self.note_unset_pass(a);
+            if soft && self.narrowed_path_name(a).is_none() {
+                // Through a call's result the glue reads the value: tested (unset_reads.rs).
+                self.note_unset_deref(a);
             }
             let t = self.sub(a.ty);
             // What the format glue writes gets a copy if it is frozen (`formatted_input`).

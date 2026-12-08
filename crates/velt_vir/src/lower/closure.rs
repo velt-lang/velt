@@ -96,6 +96,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// one a constructor may leave unset (`unset_tested`), else `false` with nothing emitted.
     pub(super) fn field_left_unset(&mut self, f: &hir::Expr) -> Operand {
         let no = Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
+        // The read, also where it is shared (an owned value's read, sema `?? d`).
+        let f = super::unset_reads::unshared(f);
         let hir::ExprKind::Field { base, index, .. } = &f.kind else {
             return no;
         };

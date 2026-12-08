@@ -1,7 +1,7 @@
 // `typeof x.f === "undefined"` on a field whose object a constructor let escape unset (#4298):
-// the read is tested and stops with a `TypeError`, where it exited 139. Node takes the `then`
-// branch there. Velt stops with exit code 101 where Node's uncaught error exits
-// with 1; the Node twin is ctor_unset_typeof_compare.mjs.
+// the comparison tests whether the field is set before it reads the value, and takes the `then`
+// branch, as Node does, where it exited 139. Node's output: the Node twin is
+// ctor_unset_typeof_compare.mjs.
 interface Shape {
   area(): number;
 }

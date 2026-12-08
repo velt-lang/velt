@@ -47,7 +47,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             frozen_args: false,
             proj_hold: None,
             unset_use: None,
-            unset_pass: None,
+            unset_deref: None,
             unset_exempt: None,
             changed: None,
             known_fns: FxHashMap::default(),

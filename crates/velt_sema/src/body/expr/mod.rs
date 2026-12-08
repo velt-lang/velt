@@ -291,6 +291,7 @@ mod union_text;
 mod union_view;
 mod union_write;
 mod unique_symbol_eq;
+mod unset_tests;
 pub(crate) mod virtual_defaults;
 mod widen_fresh;
 pub(crate) mod widening_consts;

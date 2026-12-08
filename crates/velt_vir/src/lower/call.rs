@@ -386,7 +386,6 @@ impl FnLower<'_, '_> {
         for (i, ((a, mode), later)) in args.iter().zip(modes).zip(later).enumerate() {
             starts.push(argv.len());
             self.owner_write = false;
-            self.note_unset_pass(a); // passes an unset field's value on (unset_reads.rs)
             if *mode == PassMode::BorrowMut {
                 // Held inline in an object (caller_stores.rs).
                 self.owner_barrier(a);
@@ -565,7 +564,6 @@ impl FnLower<'_, '_> {
         let later = self.later_each(args);
         let outer = self.start_borrows();
         for (i, (a, later)) in args.iter().zip(later).enumerate() {
-            self.note_unset_pass(a); // passes an unset field's value on (unset_reads.rs)
             let t = self.vty(a.ty);
             let mode = modes.and_then(|m| m.get(i).copied());
             // A table (a module constant of number literals, #1334) to a param that only reads it:
