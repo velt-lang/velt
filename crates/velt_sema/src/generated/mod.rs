@@ -19,6 +19,7 @@ pub mod arm;
 pub(crate) mod bind;
 pub(crate) mod demand;
 pub mod handles;
+pub mod key_order_word;
 pub mod member;
 pub mod model;
 pub(crate) mod phase;
@@ -342,6 +343,9 @@ pub(crate) fn instances(cx: &mut Ctx) -> Result<bind::Bound, Demand> {
     let bound = std::mem::take(&mut cx.gen.binding.bound);
     check_throws(cx, &bound);
     let found = demand::compute(cx);
+    // Before any model is made: the types `JSON.parse<T>` reads carry their own key order.
+    let reached: Vec<_> = found.iter().map(|(d, a, _)| (*d, a.clone())).collect();
+    crate::key_order::note_parsed(cx, &reached);
     let is_missing = |(d, a, _): &demand::Instance| !bound.contains_key(&(*d, a.clone()));
     // A check that runs no generators (sema's own API, its tests and tools) does not need
     // std's generated code (`JSON.stringify`): it is only built by the driver, which runs them.

@@ -1,0 +1,29 @@
+// A program that views an array as `u8[]` (an array converted to another element type) tells
+// views from plain byte arrays by more than bit 0 of their data address: std's `repeat` copies a
+// string's bytes through an array over them, which starts at an odd address for an inline
+// string, a substring or a literal the linker packs byte by byte, and is no view (#4471).
+function main() {
+  const anyArr: any = [1, 2, 3];
+  const bytes = anyArr as u8[];
+  console.log(bytes.length, bytes[0], bytes[2]);
+  const long = "x" + "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ";
+  const shapes: string[] = [
+    "abcdefghijklmnopqrst",
+    "abcdefghijklmnopqrstuv",
+    long,
+    long.substring(1),
+    long.substring(1, 21),
+    long.slice(3, 40),
+    "é" + long.substring(1, 19),
+  ];
+  for (const s of shapes) {
+    for (const times of [8, 30, 100]) {
+      const r = s.repeat(times);
+      console.log(s.length, times, r.length, r.slice(0, 4), r.endsWith(s));
+    }
+  }
+  const text = "the window slides and a match is found or not. ".repeat(200);
+  console.log(text.length, text.slice(0, 10), text.endsWith("not. "));
+  bytes[1] = 7;
+  console.log(bytes.join(","));
+}

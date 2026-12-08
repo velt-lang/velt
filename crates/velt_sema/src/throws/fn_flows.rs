@@ -11,7 +11,7 @@
 use velt_common::Span;
 use velt_syntax::ast;
 
-use super::fn_types::Portable;
+use super::fn_types::{is_call_site, Portable};
 use crate::ctx::Ctx;
 use crate::hir::{DefId, TyId, TyKind};
 
@@ -79,16 +79,42 @@ impl Ctx<'_> {
         if self.error_outside(want, have).is_none() {
             return Some(true);
         }
+        // A function type returning a generator, written without `throws`: what the call throws
+        // (a generator function's defaults) goes to its call's site, the generator's errors to
+        // the type's own (#4470).
+        let (have, call) = match self.call_var_site(to) {
+            Some(k) if e != self.ty.never => (re, Some((k, e))),
+            _ => (have, None),
+        };
+        if let Some((k, e)) = call {
+            self.seed_fn_sites(to, e, Some(k), Some(from));
+        }
         if let Some(have) = have {
             let site = self.target_site(to);
-            self.seed_fn_sites(to, have, site, Some(from));
+            // Stored into the site written for `to` (not one of the same shape, which a std
+            // parameter such as a sort's comparator matches without taking the errors).
+            let known = site.or_else(|| self.var_site(to)).is_some();
+            if self.seed_fn_sites(to, have, site, Some(from)) && known {
+                self.fn_sites.fn_value_seeded = Some(from);
+            }
         }
         Some(false)
     }
 
     /// The site whose error-set variable is function type `t`'s error type, if it is one
-    /// (`throws::vars`).
+    /// (`throws::vars`). Not the second site of a function type returning a generator, which
+    /// takes only what a call throws ([`Ctx::call_var_site`]).
     pub(crate) fn var_site(&self, t: TyId) -> Option<Span> {
+        self.any_var_site(t).filter(|s| !is_call_site(*s))
+    }
+
+    /// The second site of function type `t`, returning a generator, whose variable is its error
+    /// type: what a call of a generator function stored into it throws (its defaults, #4470).
+    pub(crate) fn call_var_site(&self, t: TyId) -> Option<Span> {
+        self.any_var_site(t).filter(|s| is_call_site(*s))
+    }
+
+    fn any_var_site(&self, t: TyId) -> Option<Span> {
         let TyKind::FnPtr { throws, .. } = self.ty.kind(t) else {
             return None;
         };

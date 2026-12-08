@@ -89,7 +89,7 @@ impl FnCx<'_, '_> {
         };
         let s = self.expr(v, None, Want::Borrow);
         if self.cx.ty.is_bottom(s.ty) {
-            return self.error_expr(span);
+            return self.bottom_operand(vec![], s, span);
         }
         let Some(proto_ty) = self.prototype_ty(span) else {
             return self.error_expr(span);
@@ -510,15 +510,14 @@ impl FnCx<'_, '_> {
         negate: bool,
         span: Span,
     ) -> hir::Expr {
-        let found = self.cx.prelude_adt("ObjectPrototype").zip(
-            match self.cx.std_def(velt_common::std_hook!(prototype_same)) {
-                Some(Item::Def(f)) => Some(f),
-                _ => None,
-            },
-        );
-        let Some((d, _)) = found else {
-            self.cx
-                .err("prototypes need the prelude (std/prelude)", span);
+        use velt_common::std_hooks::{hook_index, HOOKS};
+        // std without them is an ICE (`hook_fn` reports a missing hook).
+        let same = self.cx.hook_fn(&HOOKS[hook_index::prototype_same], span);
+        let Some((d, _)) = self.cx.prelude_adt("ObjectPrototype").zip(same) else {
+            if same.is_some() {
+                self.cx
+                    .err("ICE: the prelude without `ObjectPrototype`", span);
+            }
             return self.error_expr(span);
         };
         let proto = self.cx.ty.intern(TyKind::Adt(d, vec![]));

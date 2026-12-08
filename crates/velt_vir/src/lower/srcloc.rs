@@ -13,6 +13,7 @@
 //! it as a parameter (`ARG_LOC`; see track_caller.rs).
 
 use velt_common::{SourceMap, Span};
+use velt_sema::property_order::SYMBOL_KEY_PREFIX;
 
 use super::FnLower;
 use crate::vir::{self, Operand, SrcLoc, Ty};
@@ -57,12 +58,12 @@ impl LocMap {
         let mut std_files = vec![];
         let mut shown = vec![];
         // The loader names a file a conditional import picks (`#name`, std/imports.velt) by its
-        // canonical path, which a std root spelled another way (`crates/x/../../std`, a symlink)
-        // doesn't prefix: such a file is compared canonically too. Only then: a root that is
-        // canonical already prefixes it as it is, and costs no call per file.
-        let canonical_root = std_root
-            .and_then(|r| std::fs::canonicalize(r).ok())
-            .filter(|c| Some(c.as_path()) != std_root);
+        // canonical path, which a std root spelled another way (`crates/x/../../std`, a symlink,
+        // another drive-letter case) doesn't prefix, and a file it reaches by a plain import by
+        // the path it was given, which a canonical root (Windows' `\\?\C:\…`) doesn't prefix:
+        // a file the root doesn't prefix as it is is compared canonically too. A std file the
+        // root prefixes costs no call.
+        let canonical_root = std_root.and_then(|r| std::fs::canonicalize(r).ok());
         for (_, f) in sm.files() {
             let path = f.path.display().to_string().replace('\\', "/");
             let in_std = std_root
@@ -252,10 +253,10 @@ impl FnLower<'_, '_> {
         let str_agg = Ty::Agg(vir::STR_AGG);
         if self.panic_loc() != Some(ARG_LOC) {
             let text = format!("{msg}{}", self.panic_suffix());
-            let lit = self.str_lit(&text);
+            let lit = self.panic_lit(&text);
             return self.operand_addr(lit, str_agg);
         }
-        let lit = self.str_lit(msg);
+        let lit = self.panic_lit(msg);
         let head = self.operand_addr(lit, str_agg);
         let at = self.panic_at();
         // Not `concat`: no scope drops the text (a panic block may be built after the body's
@@ -264,6 +265,20 @@ impl FnLower<'_, '_> {
         let out = self.addr(vir::Place::local(joined));
         self.call_rt(super::rt::Rt::StrConcat, vec![head, at, out.clone()], None);
         out
+    }
+
+    /// The literal of a panic's message known when compiling: a member key naming a symbol is
+    /// U+FFFF and `Symbol(desc)` (`SYMBOL_KEY_PREFIX`), and the message shows `Symbol(desc)`, as
+    /// Node's does. Every literal message goes through this (`panic_text`, `panic_msg`, `panic`'s
+    /// literal argument); a key known only at run time goes through std's `panicKeyText`
+    /// (`panic_with_key`).
+    pub(super) fn panic_lit(&mut self, msg: &str) -> Operand {
+        let key = format!("{SYMBOL_KEY_PREFIX}Symbol(");
+        if msg.contains(&key) {
+            self.str_lit(&msg.replace(&key, "Symbol("))
+        } else {
+            self.str_lit(msg)
+        }
     }
 }
 
@@ -304,5 +319,34 @@ mod tests {
         assert!(m.is_std_loc(loc(1, 2, 2)) && !m.is_std_loc(loc(0, 1, 1)));
         // Debug info keeps the path a debugger opens.
         assert_eq!(m.files[1], "/opt/velt/std/encoding/json/scan.velt");
+    }
+
+    /// A canonical std root (Windows' `\\?\C:\…`) and a std file spelled another way (through a
+    /// `..`): the file is std's, compared canonically.
+    #[test]
+    fn a_std_file_spelled_apart_from_a_canonical_root_is_std() {
+        let base = std::env::temp_dir().join(format!("velt-srcloc-{}", std::process::id()));
+        let std = base.join("std");
+        std::fs::create_dir_all(std.join("lang")).unwrap();
+        std::fs::create_dir_all(base.join("other")).unwrap();
+        std::fs::write(std.join("lang").join("a.velt"), "x").unwrap();
+        let root = std::fs::canonicalize(&std).unwrap();
+        let spelled = base
+            .join("other")
+            .join("..")
+            .join("std")
+            .join("lang")
+            .join("a.velt");
+        let mut sm = SourceMap::new();
+        sm.add(spelled, "x");
+        let m = LocMap::new(&sm, Some(&root));
+        let _ = std::fs::remove_dir_all(&base);
+        let loc = SrcLoc {
+            file: 0,
+            line: 1,
+            col: 1,
+        };
+        assert!(m.is_std_loc(loc));
+        assert_eq!(m.describe(loc), "std/lang/a.velt:1:1");
     }
 }

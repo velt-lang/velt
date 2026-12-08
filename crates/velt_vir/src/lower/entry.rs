@@ -13,10 +13,10 @@
 //! hold at exit, when there are any (static_atomic.rs), and flushes stdout (`flushForExit`,
 //! stdout.rs), at each of its returns.
 //!
-//! On a JS host (`wasm32-unknown-unknown`) the thread cannot wait: instead of
-//! `velt_rt_block_on`, `velt_main` hands the root to `velt_rt_host_main` with the code that
-//! runs after it (`MainFinish`: the uncaught error, the exit code), which the runtime calls when
-//! the root is done, in whichever turn of the host that is (velt_rt_wasm host_turn.rs).
+//! On a JS host (`wasm32-unknown-unknown`) the thread cannot wait: instead of blocking on it,
+//! `velt_main` hands the root to `velt_rt_host_main` (std's `schedHostMain`, lower/sched.rs) with
+//! the code that runs after it (`MainFinish`: the uncaught error, the exit code), which the turns
+//! call when the root is done, in whichever turn of the host that is (sched_host.velt).
 
 use velt_sema::hir::{self, DefId, TyId, TyKind};
 
@@ -158,14 +158,15 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
     /// The root task `poll` with its state in `s` (unpolled): natively `velt_rt_block_on`, and
     /// the state's address (the code after it follows); on a JS host `velt_rt_host_main`, and
-    /// `None` (the runtime runs the code after it, `MainFinish`; module docs).
+    /// `None` (the turns run the code after it, `MainFinish`; module docs).
     fn run_root(&mut self, poll: Operand, s: vir::Local) -> Option<Operand> {
         let a = self.addr(Place::local(s));
-        if self.std_sched() {
+        let js_host = super::host::js_host(&self.cx.target);
+        if self.std_sched() && !js_host {
             self.sched_block_on(poll, a.clone());
             return Some(a);
         }
-        if !super::host::js_host(&self.cx.target) {
+        if !js_host {
             self.call_rt(Rt::BlockOn, vec![poll, a.clone()], None);
             return Some(a);
         }
@@ -303,7 +304,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     fn report_uncaught_with(&mut self, error_text: impl FnOnce(&mut Self, &Operand)) {
         // Only the first uncaught error is reported: another thread failing at the same time
         // waits for the process to end.
-        self.call_rt(Rt::UncaughtReport, vec![], None);
+        hooks::uncaught_report(self).emit(self);
         // Built whole and written in one write, so no other thread's output lands inside it.
         let (_, buf) = self.new_strbuf(0);
         self.push_text(&buf, "Uncaught ");
@@ -314,7 +315,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let text = self.temp(STR);
         let tp = self.addr(Place::local(text));
         self.call_rt(Rt::StrbufFinish, vec![buf, tp.clone()], None);
-        self.write_str(&cint(2, Ty::U32), tp.clone());
+        // Past the writer's lock: a thread blocked in a stdout write may hold it.
+        hooks::uncaught_write(self, ty::Str::arg(tp.clone())).emit(self);
         self.call_rt(Rt::StrDrop, vec![tp], None);
     }
 
@@ -491,8 +493,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if self.cx.locs.is_none() {
             return;
         }
-        let p = self.temp(Ty::Ptr);
-        self.call_rt(Rt::ThrowLoc, vec![], Some(Place::local(p)));
+        let p = self.thrown_at();
         let known = self.rvalue_temp(
             Ty::Bool,
             Rvalue::Binary(BinOp::Ne, Operand::Copy(Place::local(p)), cint(0, Ty::Ptr)),

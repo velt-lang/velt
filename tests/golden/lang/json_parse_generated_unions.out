@@ -16,5 +16,5 @@ flags expected one of array, true at $[2]
 dir expected one of 0, "up", "down", object at $[4]
 dir expected one of 0, "up", "down", object at $[0]
 rect top 404
-{"more":[{"inner":[{"kind":"rect","w":2,"h":1}],"tag":"a"}],"tag":"b"}
+{"more":[{"inner":[{"h":1,"w":2,"kind":"rect"}],"tag":"a"}],"tag":"b"}
 expected one of "circle", "rect" at $.more[0].inner[0].kind

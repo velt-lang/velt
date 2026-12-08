@@ -2,7 +2,7 @@
 //! finding the static (own, inherited or from an `extend` block) and the owner's type
 //! arguments it takes.
 
-use velt_common::Span;
+use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use super::args::Callable;
@@ -182,7 +182,47 @@ impl FnCx<'_, '_> {
         for (slot, a) in slots.iter_mut().zip(owner_args.into_iter().flatten()) {
             *slot = Some(a);
         }
-        self.explicit_type_args(&mut slots, own, type_args, (&c.defaults, &c.params), span);
+        // `Ptr.cast<U>(p)` (velt/ffi): the pointee of `p`, its last type parameter, is inferred;
+        // `U` is what the cast says, so it is written.
+        if self.cx.is_ptr_decl(d) && prop.name == "cast" && type_args.is_empty() {
+            self.cx.error(
+                Diagnostic::error("`Ptr.cast` needs the type it casts to: `Ptr.cast<U>(p)`", span)
+                    .with_note("the pointee of the result is what the cast states; only the pointee of `p` is inferred"),
+            );
+            self.check_args_loose(args);
+            return self.error_expr(span);
+        }
+        if self.cx.is_ptr_decl(d) && prop.name == "cast" && type_args.len() + 1 == own {
+            let start = n - own;
+            slots[start] = Some(self.resolve(&type_args[0]));
+            // The pointee of `p`, from its type: a pointer that may be `NULL` is narrowed first.
+            if let [p] = args {
+                let found = self.trial_type(p);
+                let pointee = found.and_then(|t| match self.cx.ty.kind(t) {
+                    TyKind::Ptr(e) => Some(Ok(*e)),
+                    TyKind::Option(inner, _) if matches!(self.cx.ty.kind(*inner), TyKind::Ptr(_)) => Some(Err(
+                        "`Ptr.cast` takes a pointer that is never `NULL`: narrow it first (`p === null ? null : Ptr.cast<U>(p)`)",
+                    )),
+                    TyKind::Error => None,
+                    _ => Some(Err("`Ptr.cast` casts a C pointer (`Ptr<T>`) to another")),
+                });
+                match pointee {
+                    Some(Ok(e)) => slots[start + 1] = Some(e),
+                    Some(Err(why)) => {
+                        let shown = found.map(|t| self.cx.display(t)).unwrap_or_default();
+                        self.cx.error(
+                            Diagnostic::error(format!("`Ptr.cast` can't cast a `{shown}`"), p.span)
+                                .with_note(why),
+                        );
+                        self.check_args_loose(args);
+                        return self.error_expr(span);
+                    }
+                    None => {}
+                }
+            }
+        } else {
+            self.explicit_type_args(&mut slots, own, type_args, (&c.defaults, &c.params), span);
+        }
         self.guard_async_defaults = self.async_fn(def);
         let ck = self.check_call(&c, slots, args, exp, span);
         self.def_call(def, ck, span)
@@ -219,11 +259,14 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> Option<hir::Expr> {
-        let Some(crate::ctx::Item::Def(def)) = self
+        use velt_common::std_hooks::{hook_index, HOOKS};
+        // Loaded with the global `JSON`: std without it is an ICE (reported), and a check
+        // without std (a unit test's) calls `JSON.parse` itself.
+        let Some(def) = self
             .cx
-            .std_def(velt_common::std_hook!(json_parse_from_context))
+            .hook_fn(&HOOKS[hook_index::json_parse_from_context], span)
         else {
-            return None;
+            return self.cx.loads.is_some().then(|| self.error_expr(span));
         };
         if let Ok((m, _, _)) = self.find_static(d, "parse") {
             self.cx

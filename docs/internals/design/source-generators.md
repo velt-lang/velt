@@ -189,6 +189,8 @@ resolve only in generated modules:
 | `__type<"<instance>", <index>>` | A type handle: the type at position `index` of the walk from the type arguments of the demanded instance with that fingerprint (`generated/handles.rs`). `Output.typeName` returns these, so generated code can name any type a request reaches, including types Velt syntax cannot write (a type declared inside a function, an object type with a symbol key, an intersection). |
 | `__arm(v, i)` | Whether the union `v` holds its model member `i`; narrowing understands it, so a generator can tell apart members no JavaScript test distinguishes (`i32 \| f64`). |
 | `__member<E>(i)` | Member `i` of enum `E` (`generated/member.rs`). |
+| `__keyOrder(v)` | The key order word of the struct or object value `v` whose type's objects each list their keys in an order of their own (the model's `Type.perObject`): the number of fields in bits 0..4, the index in `Type.fields` of the `k`-th key in bits `4 + 4k` (`generated/key_order_word.rs`). |
+| `__setKeyOrder(v, w)` | Sets that word of `v` to `w`, encoded the same way; nothing for a type whose objects share one order. `JSON.parse<T>`'s reader gives an object the order the text names its keys in (`generated/key_order_word.rs`). |
 
 Generated code may also set a readonly field of a value it is building (a `const` it initialized
 with an object or struct literal in the same function), as a constructor sets `this`'s. A

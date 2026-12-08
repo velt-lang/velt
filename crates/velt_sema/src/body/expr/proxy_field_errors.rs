@@ -15,7 +15,7 @@
 use velt_common::Span;
 use velt_syntax::ast;
 
-use crate::body::stmt::closure_def;
+use crate::body::stmt_shapes::closure_def;
 use crate::body::FnCx;
 use crate::defs::DefInfo;
 use crate::hir::{self, DefId};

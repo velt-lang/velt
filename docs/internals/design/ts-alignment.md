@@ -226,7 +226,7 @@ why:
 - `catch (e)` is typed with the thrown union rather than `unknown`.
 - `x!` is checked at run time.
 - `sort()` without a comparator orders numbers numerically, and `sort` returns nothing.
-- `a[i, j]` on built-in types is an error rather than the comma operator.
+- `a[i, j]` on built-in types is an error rather than the comma operator (`a[(i, j)]` is one).
 
 ## Not yet implemented
 

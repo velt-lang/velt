@@ -299,6 +299,48 @@ function main() {
     assert_eq!(outs[0].3, outs[1].3);
 }
 
+/// Two threads panicking in the object at once: the object calls the program's end of a panic
+/// (`prebuilt::calls_out`), whose guard is the program's value per thread, so each thread reports
+/// its own panic at most once, after what stdout holds, and the process ends with code 101, as
+/// with the module loaded in the object's place.
+#[test]
+fn two_threads_panicking_in_an_object_end_the_process() {
+    let src = r#"import { value } from "velt/zz_prebuilt";
+import { workerCount } from "velt/task";
+
+async function hit(s: string): Promise<f64> {
+  return value(s, 0, 3);
+}
+
+async function main() {
+  console.log("before");
+  const a = spawn(hit("12"), { worker: workerCount() > 1 ? 1 : 0 });
+  const b = spawn(hit("34"), { worker: 0 });
+  console.log(await a, await b);
+}
+"#;
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    let threads = ("VELT_THREADS", "2");
+    let mut found_in = vec![];
+    for env in [&[FILL, threads][..], &[threads]] {
+        let o = velt_output(dir, "t.velt", src, &["run", "--release"], env);
+        let err = text(&o.stderr);
+        let reports: Vec<&str> = (err.lines())
+            .filter(|l| l.contains("the end is past the string"))
+            .collect();
+        assert!(matches!(reports.len(), 1 | 2), "{err}");
+        assert!(
+            reports.iter().all(|l| l.contains("prebuilt_probe.velt:")),
+            "{err}"
+        );
+        assert_eq!(o.status.code(), Some(101), "{err}");
+        assert_eq!(text(&o.stdout), "before\n", "{err}");
+        found_in.push(found(&o));
+    }
+    assert_eq!(found_in, ["module", "object"]);
+}
+
 /// The object's key holds no program facts: the object stored for one program serves another
 /// whose own code changes how `u8[]` and `string` are compiled.
 #[test]
@@ -388,6 +430,11 @@ const ALONE: &[(&str, &str, &str)] = &[
         "[\n  100, 200, 300,\n  400, 500, 600,\n  700, 800\n]\n",
     ),
     (
+        "lang_hooks_inspect_quote",
+        "console.log([text]);",
+        "[ 'été' ]\n",
+    ),
+    (
         "lang_hooks_module_blocks",
         "count += 1;\n  console.log(count);",
         "4\n",
@@ -426,6 +473,11 @@ const ALONE: &[(&str, &str, &str)] = &[
         "0\n",
     ),
     (
+        "lang_hooks_str_order",
+        "console.log(text < \"z\", text > \"e\");",
+        "false true\n",
+    ),
+    (
         "lang_hooks_weak",
         "const k = { a: 1 };\n  const w = new WeakMap<object, number>();\n  w.set(k, 7);\n  \
          console.log(w.get(k));",
@@ -440,6 +492,11 @@ const ALONE: &[(&str, &str, &str)] = &[
         "lang_string_fill",
         "console.log(text.padStart(5, \"-\"));",
         "--été\n",
+    ),
+    (
+        "lang_string_join",
+        "console.log([text, text].join(\"-\"));",
+        "été-été\n",
     ),
     (
         "lang_string_positions",
@@ -461,9 +518,11 @@ const ALONE: &[(&str, &str, &str)] = &[
 /// A program that reaches one module's object links it, and needs nothing else of std.
 #[test]
 fn a_program_reaching_one_module_links_its_object() {
-    use velt_common::std_hooks::HOOKS;
+    use velt_common::std_hooks::{prebuilt, HOOKS};
     let tested = |m: &str| m == "lang_hooks_prebuilt_probe" || ALONE.iter().any(|(t, ..)| *t == m);
-    for h in HOOKS.iter().filter(|h| h.prebuilt) {
+    // The executor's modules have an object on WebAssembly only (tests/prebuilt_executor_wasm.rs).
+    let native = |m: &'static str| prebuilt::for_target(prebuilt::object_of(m, false), false);
+    for h in (HOOKS.iter()).filter(|h| h.prebuilt && native(h.module_entry)) {
         assert!(tested(h.module_entry), "add {} to ALONE", h.module_entry);
     }
     let tmp = test_dir::TestDir::new();

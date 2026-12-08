@@ -1,0 +1,8 @@
+// velt/lang/hooks (internal): the cores a process may use where no limit is read
+// (`#cpu-limit`' default variant, std/imports.velt): macOS has no affinity masks or CPU quotas
+// a process could find (thread_posix.velt `cores`).
+
+/** The cores of `online` a process may use: all of them. */
+export function limit(online: usize): usize {
+  return online;
+}

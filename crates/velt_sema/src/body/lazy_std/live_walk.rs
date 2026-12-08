@@ -234,6 +234,15 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
             w.texts.extend(args.iter().map(|a| a.ty));
             w.prints.extend(args.iter().map(|a| (a.ty, true)));
         }
+        // As `ToString`, and the object's `valueOf()` may give a number of any kind.
+        E::Call {
+            callee: Callee::Intrinsic(I::ConcatToString),
+            args,
+        } => {
+            w.texts.extend(args.iter().map(|a| a.ty));
+            w.prints.extend(args.iter().map(|a| (a.ty, true)));
+            w.texts.extend([ty.f64, ty.i64, ty.u64]);
+        }
         E::Call {
             callee: Callee::Intrinsic(I::Print | I::PrintErr),
             args,
@@ -372,7 +381,11 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
         {
             w.constructs |= Construct::FnProps.bit()
         }
-        kind => w.constructs |= constructs::pow_bit(ty, kind) | constructs::eq_bit(ty, kind),
+        kind => {
+            w.constructs |= constructs::pow_bit(ty, kind)
+                | constructs::eq_bit(ty, kind)
+                | constructs::order_bit(ty, kind)
+        }
     }
 }
 

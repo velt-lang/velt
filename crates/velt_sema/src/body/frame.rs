@@ -21,6 +21,9 @@ pub(crate) struct Frame {
     pub locals: Vec<LocalDef>,
     /// The `const`s initialized with an arrow (`expr/literal_this.rs` `stored_value`).
     pub arrow_consts: rustc_hash::FxHashSet<LocalId>,
+    /// The `let`s declared without a value (`let x;`): read before an assignment they are
+    /// unassigned (`crate::moves`), which a `catch` of a `TypeError` may reach (`expr::catch_any`).
+    pub unset_lets: rustc_hash::FxHashSet<LocalId>,
     pub kinds: Vec<LocalKind>,
     pub scopes: Vec<Scope>,
     pub loops: Vec<LoopCx>,
@@ -57,7 +60,7 @@ pub(crate) struct Frame {
     /// Body of an `async` function / arrow: `await` is allowed.
     pub is_async: bool,
     /// The program's top-level statements (the root file's generated `async main`): its
-    /// `await`s tell the runtime where they wait (`expr/top_level_await.rs`); the top-level
+    /// `await`s tell the executor where they wait (`expr/top_level_await.rs`); the top-level
     /// `await`s whose operand is being checked (innermost last).
     pub top_level: bool,
     pub top_level_outer: Vec<Span>,
@@ -75,6 +78,9 @@ pub(crate) struct Frame {
     /// Nesting depth of the `try` blocks with a `catch` being checked: in a program that calls
     /// a generator's `throw()`, a `yield` in one may throw (`generators.rs`).
     pub catch_depth: u32,
+    /// The `try` bodies with a `catch` being checked: what each assignment in them does to the
+    /// narrowing of a variable declared outside them (`expr::catch_kept`).
+    pub try_kept: Vec<super::expr::catch_kept::TryKept>,
     /// Body of a closure whose function type allows no `any` error (a comparator of a typed
     /// `sort`, a callback stored as `(x: T) => void`): a call through `any` in it throws only
     /// to a `catch` in it (`throws::any_calls`).
@@ -131,6 +137,11 @@ pub(crate) struct Frame {
     /// The spans of the `try` statements of `using` desugarings: one whose body throws nothing
     /// gets no handler (`errors.rs` `try_stmt`).
     pub using_tries: Vec<Span>,
+    /// The places of the destructuring assignments being lowered, by the hidden name their
+    /// pattern binds (`expr/assign_pattern.rs`), with their defaults: a pattern taking a
+    /// generator held as `any` apart assigns each in its turn (`any_take.rs`).
+    pub any_places:
+        rustc_hash::FxHashMap<String, (velt_syntax::ast::Expr, Option<velt_syntax::ast::Expr>)>,
     /// Checking the hook call of such a cleanup: `[Symbol.dispose]()` is called as a method.
     pub using_hook: bool,
     /// Marks of locals: [`READONLY`] for one declared with a read-only array or collection type,
@@ -320,6 +331,7 @@ impl Frame {
             type_guards: vec![],
             locals: vec![],
             arrow_consts: Default::default(),
+            unset_lets: Default::default(),
             kinds: vec![],
             scopes: vec![Scope::default()],
             loops: vec![],
@@ -341,6 +353,7 @@ impl Frame {
             infer_yields: None,
             next_ty: None,
             catch_depth: 0,
+            try_kept: vec![],
             any_calls_kept: false,
             proxy_kept: false,
             tdz_kept: false,
@@ -361,6 +374,7 @@ impl Frame {
             using_drops: vec![],
             using_hook: false,
             using_tries: vec![],
+            any_places: Default::default(),
             local_marks: Default::default(),
             assign_hint: None,
             record_reads: Default::default(),

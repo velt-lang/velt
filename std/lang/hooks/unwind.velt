@@ -1,6 +1,6 @@
 // velt/lang/hooks (internal): the panic path in std and Velt's exception
 // (docs/internals/design/unwinding.md). Loaded only in a program that calls `catchUnwind`: then
-// lowering calls `panicRaise` for every panic instead of `velt_rt_panic`.
+// lowering calls `panicRaise` for every panic instead of `panicExit` (panic.velt).
 //
 // How the exception is raised and taken depends on the target (`#unwind-raise`, std/imports.velt):
 // with the Itanium unwinder (macOS, Linux) unwind_itanium.velt raises it with
@@ -9,11 +9,12 @@
 // is a plain call there.
 
 import { abortProcess, raise } from "#unwind-raise";
-import { flushForExit, flushOutput, writeStrCold } from "./stdout";
+import { writePanicLine } from "#panic-line";
+import { panicExit } from "./panic";
+import { flushBounded, flushForExit, STDERR_NOW, writeStrCold } from "./stdout";
 
 export { freePanic, livePanics, panicText, takePanic, unwoundFramesDrop } from "#unwind-raise";
 
-declare function velt_rt_panic(msg: string): never;
 declare function velt_rt_exit(code: i32): never;
 /** 1 where `catchUnwind` catches (its `velt_eh_try` has a landing pad), 0 where it is a plain
  * call (the JIT, Windows on arm64, WebAssembly): defined by the backend (`velt_vir::eh::CATCHES`). */
@@ -36,15 +37,16 @@ const UNWINDING = new ThreadLocal<bool>(false);
 
 /**
  * Every panic of a program that calls `catchUnwind`: with a catch running on this thread, prints
- * the message as `velt_rt_panic` does and raises Velt's exception; otherwise `velt_rt_panic`,
- * which ends the process (or unwinds to a runtime `catchPanic`) as in any other program.
+ * the message as `panicExit` does and raises Velt's exception; otherwise `panicExit`, which ends
+ * the process as in any other program.
  */
 export function panicRaise(msg: string): never {
   if (CATCHING.get() != 0) {
-    flushOutput();
-    writeStrCold(2, "panic: " + msg + "\n");
+    // Never a wait without end for a thread blocked in a write: the program goes on.
+    flushBounded();
+    writePanicLine(msg);
     if (UNWINDING.get()) {
-      writeStrCold(2, "panic while unwinding: aborting\n");
+      writeStrCold(STDERR_NOW, "panic while unwinding: aborting\n");
       abortProcess();
     }
     UNWINDING.set(true);
@@ -55,7 +57,7 @@ export function panicRaise(msg: string): never {
     // before this) or the allocation failed. End as an uncaught panic, whose message is printed.
     velt_rt_exit(101);
   }
-  velt_rt_panic(msg);
+  panicExit(msg, true);
 }
 
 /**
@@ -74,7 +76,7 @@ export function raiseAgain(msg: string): never {
 
 /**
  * Whether a `catchUnwind` starting now catches; if so, panics raise Velt's exception until the
- * matching `leaveCatch`. Where it doesn't catch, nothing changes: a panic takes `velt_rt_panic`.
+ * matching `leaveCatch`. Where it doesn't catch, nothing changes: a panic takes `panicExit`.
  */
 export function enterCatch(): bool {
   if (velt_eh_catches() == 0) {

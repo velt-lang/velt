@@ -344,7 +344,12 @@ impl FnLower<'_, '_> {
         b: &Place,
         ty: TyId,
     ) -> Vec<(Place, Place, TyId)> {
-        let tys = self.cx.part_types(ty);
+        let mut tys = self.cx.part_types(ty);
+        // An object's key order (the last part, `order_slot`) is no part of its content: Node's
+        // deep equality ignores the order of keys.
+        if self.cx.order_slot(ty).is_some() {
+            tys.pop();
+        }
         let mut out = vec![];
         for (i, t) in tys.into_iter().enumerate() {
             if !self.cx.is_unit(t) {

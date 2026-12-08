@@ -158,7 +158,7 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   `Intrinsic::ErrorText` (`errorText(e)`, `e` borrowed, any type) is what an
   uncaught report writes for `e` between `Uncaught ` and the location; `Intrinsic::ThrowLoc`
   (`throwLoc()`) is that location, ` at <path>:<line>:<col>` of the last `throw`
-  on the thread (`velt_rt_throw_loc`), or `""` (also when lowering emits no locations);
+  on the thread (std's `thrownAt`), or `""` (also when lowering emits no locations);
   `Intrinsic::Inspect` (`inspect(x)`, borrowed) is `x` as Node's `util.inspect`
   writes it. Each yields an owned string.
 - Catching a Velt panic that unwinds (std only, unsafe; std/lang/intrinsics/unwind.velt,
@@ -1278,6 +1278,16 @@ one (`FieldDef::presence`), else that it does not hold its nothing. `Symbol.iter
 `ToString`, except that a `symbol` (once substituted, also as the active member of a union or
 `T | null`, tested at run time) panics with JS's `TypeError`.
 
+`Intrinsic::ConcatToString` (codec tag 247) is `ToString` of a class value, or a class or
+`null`, that is an operand of a string `+` or `+=`. It asks for the primitive with the hint
+`"default"`, so the object's own `valueOf()` runs first, then its `toString()`, as in JS. Sema
+emits it only where the operand's class has no `valueOf()` and some subclass declares one that
+returns a primitive or a type parameter of its class (lowering decides per instantiation);
+every other operand is a plain `ToString`. Lowering writes it as
+`ToString` writes the value, except that an object goes through its class table's `String(x)`
+entry with that hint (`velt_vir` `hooks.rs`). Each instantiation of a generic subclass has its
+own entry.
+
 ## Types with no HIR form
 
 Intersection types (`A & B`) and indexed access types (`T["k"]`) never reach HIR: sema resolves
@@ -1911,7 +1921,11 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   view's own header has length 0, so an `Index` read or target below the header's length, a
   `for...of` step below it and a `push` with room are a plain array's, with no test; past the length
   (a view always is), for `ArrayLen` when the header's length is 0, before a `push` grows the array,
-  and for every other access to the contents (`content`), bit 0 of `data` is tested. A view first
+  and for every other access to the contents (`content`), the header is tested: a view's is bit 0
+  of `data` set **and** `len | cap == 0` (bit 0 alone is not enough: an array over memory it
+  doesn't own, `addressArray`, starts wherever that memory does, at an odd address for a string's
+  bytes, and has elements; an empty one has bit 0 of its address cleared where it is made, and an
+  owned one, `addressArrayOwned`, has a capacity). A view first
   syncs the mirror as far as the access needs (`arrayViewSyncAt` for an `Index` or a `for...of`
   step, `arrayViewSyncLen` before a `push` / `pop` / `truncate`, `arrayViewSync` for the rest: an
   element still `===` the original's is kept, others are converted again; elements are converted in
@@ -1954,6 +1968,37 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   or a view sent to another task is a plain record (field 4 zero).
   Identity: the runtime's object view table (rt_abi.md "Views"), keyed by the source object's
   address with bit 0 set; the view's drop removes its entry and releases the source.
+- Tuple views (#3055, velt_vir `lower/tuple_view.rs`, std/lang/hooks/tuple_view.velt;
+  additive): the tuple types that `AnyTo` targets in the program's own code, and the tuple types
+  among their elements, are boxed *tuple view types*. Sema writes an existing tuple used where a
+  tuple of other element types is expected (`body/expr/tuple_view_cast.rs`
+  `dynamic_tuple_view`: a place, or a call whose callee returns a type parameter, each element
+  type converting to the target's; a union with one tuple member takes it as that member) as
+  `AnyTo(U, t as any)`, so a write through either name is seen through the other, as in Node. A
+  tuple asserted with `as` to a tuple type whose elements are narrower or wider
+  (`v as [St, string]` of a `v: [object, string]`, `body/expr/narrowing_casts.rs`
+  `tuple_assertion`) is the same `AnyTo(U, v as any)`, its elements checked first as the
+  assertion checks them (its message and location): any expression but a variable or field path
+  (an element, a call's result) is first evaluated once into a temporary. A tuple literal
+  asserted is rebuilt, and so is a call's fresh result used where the other tuple type is
+  expected (a new tuple, as before). In a program with tuple view types,
+  the tuple types such an `AnyTo` reads from, and every tuple type converted to `any`, are boxed
+  too (VIR fact `tuple_view_sources`), so the `any` holds the tuple itself: a write through a
+  view reaches a tuple original whichever way its `any` came, and so does `AnySetIndex` of an
+  element. In a program without them that write stops with a `TypeError` (the `any` holds a
+  copy). A view type's box has one word before the elements: 0 for a plain tuple, else the
+  hook object `TupleView` (`target`: the original as an `any`) tagged with bit 0. The elements
+  are the view's mirror. A read of element `i` of a view first brings it up to date
+  (`tupleViewAt`, converted unless `tupleViewKeeps` finds the same value). A write writes the
+  element, then that element only to the original (`tupleViewSet`, a `TypeError` when the
+  original cannot hold the value, as for array views): the mirror's other elements may be stale. Any other access to the contents brings every element up to date.
+  The runtime's table of array views (rt_abi.md "Views") holds tuple views too, keyed by the
+  original's data pointer and the view type, so two conversions of one value give one box. A
+  view converts to `any` as its `target`. It drops its elements, the view object and its table
+  entry. It deep-copies or transfers as a plain tuple of its elements brought up to date. A
+  loop that tests view words runs a copy without the tests while no `TupleView` is alive
+  (`tupleViewsLive`, a count std keeps; velt_vir `lower/view_unswitch.rs`). A
+  program with no such conversion has no tuple view types, and its VIR is unchanged.
 - Object conversions (#650, #651; sema `body/expr/object_copy.rs`): an object type converted to
   another object type whose fields it has (in another order, or only some of them) is an
   `AdtLit` of the expected type with `converted: Conversion::Copy`, whose fields each read the
@@ -2065,6 +2110,48 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
 - `Program::record_fills` (additive): the program builds an object type known per
   instantiation with `{} as D` ("Spreads and conversions in generic bodies"): lowering's `AnyTo`
   of a record to an object type then builds the object from the record's entries.
+- `Intrinsic::KeysInOrder(d)(x, names)` (additive, #1593), `(borrow T, string[]) -> string[]`:
+  `Object.keys(x)` of a value of the struct or object type `d`, `names` being its keys in
+  declaration order (array indices first, an optional key tested for presence). Lowering lists
+  the keys in the order the program's literals write them (`Program::key_orders`), each object's
+  own order when its type's objects carry one, else `names` as given.
+- `Program::key_orders` (additive, #1593): `(type, field indices in the order a literal writes
+  them)` per literal of a struct or object type of two keys or more; `[u32::MAX]` for an
+  assignment of an optional field; for a spread literal (`{ ...a, k: v }`) its plan,
+  `[u32::MAX - 2, part...]` (`key_order::SPREAD_PLAN`), the parts in the order the literal adds
+  them: a field index of the result for a key written, or `u32::MAX - 3` (`PLAN_SOURCE`), the
+  source type, the variable the source is or is read from (its `LocalId`, `u32::MAX` when
+  none), the number of steps from it to the source and that many pairs (a field
+  `(type, field index)` or an array element `(u32::MAX, index variable)`), a count and that
+  many `(index in the result, index in the source)` pairs for a source's keys. Sema reads a
+  spread source that is a call, an `await` or a module binding into a temporary, and an index
+  of one that is not a variable into a temporary too, each once, so every source is such a
+  path.
+  Lowering (velt_sema `key_order`) merges them into one order per type (a plan expanded with
+  its sources' orders, a key added again keeping its first place), or decides that each object
+  of the type carries its own (literals that disagree, an optional field assigned, a spread of
+  a source whose objects carry their own; not a class, a declared `struct` or a C struct, at
+  most 15 fields): such an object stores a
+  `u64` after its presence flags, the number of fields in bits 0..4 and the field index of the
+  `k`-th key in bits `4 + 4k`, every field once; an absent field keeps its place, a write that
+  makes it present moves it last.
+- `Program::literal_orders` (additive, #1593): `(span, field indices in written order)` of the
+  literals that write their keys out of declaration order or leave one out, sorted by span: the
+  word such a literal of a type whose objects carry their own order stores (the keys it leaves
+  out after the others); for a spread literal its plan (as in `Program::key_orders`), from which
+  lowering builds the word at run time out of its sources' words and the presence of their
+  optional fields, read before the literal moves them. The fields a spread literal sets after it
+  is built go to a temporary named `<spread result>` (`key_order::SPREAD_RESULT`), whose writes
+  leave the word alone.
+- `Intrinsic::KeyOrderWord(x)` (additive, #1593), `(borrow T) -> u64`: generated code's
+  `__keyOrder(x)` (docs/internals/design/source-generators.md), the word of `x` described under
+  `Program::key_orders`; the declaration order for a type whose objects carry none.
+- `Intrinsic::KeyOrderSet(x, w)` (additive, #1593), `(borrow T, u64) -> void`: generated code's
+  `__setKeyOrder(x, w)`, which stores `w` as the word of `x` (encoded as `KeyOrderWord` gives
+  it); nothing for a type whose objects carry none. `JSON.parse<T>`'s reader sets the order of
+  the keys of the text. The types the reader builds carry a word: sema notes a
+  `[u32::MAX; 3]` entry in `Program::key_orders` (`key_order::PARSED`) for each object and
+  struct type `T` holds, before the generators' models are made.
 
 ## Functions with properties (issue #921)
 

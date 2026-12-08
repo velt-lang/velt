@@ -227,18 +227,19 @@ impl FnCx<'_, '_> {
 
     /// The `number` `v` as the element type `elem` (one of [`Self::number_store`]'s): a call of
     /// std's conversion of that typed array (std/lang/hooks/int_store.velt, demanded here), or
-    /// `v` coerced, which reports the mismatch, without the prelude.
+    /// `v` coerced, which reports the mismatch, in a check without std (a unit test's). std
+    /// without the conversion is an ICE (reported).
     pub(crate) fn number_store_value(&mut self, v: hir::Expr, elem: TyId) -> hir::Expr {
-        let Some(name) = store_hook(self.cx.ty.kind(elem)) else {
-            return self.coerce(v, elem);
-        };
-        if let Some((module, _)) = name.split_once("::") {
-            self.cx.demand_std(module);
-        }
-        let Some(Item::Def(d)) = self.cx.std_def(name) else {
+        let Some(hook) = store_hook(self.cx.ty.kind(elem)) else {
             return self.coerce(v, elem);
         };
         let span = v.span;
+        let Some(d) = self.cx.hook_fn(hook, span) else {
+            return match self.cx.loads.is_some() {
+                true => self.error_expr(span),
+                false => self.coerce(v, elem),
+            };
+        };
         let kind = H::Call {
             callee: hir::Callee::Def(d, vec![]),
             args: vec![v],
@@ -343,15 +344,15 @@ fn int_bounds(it: IntTy) -> Option<(f64, f64)> {
 
 /// The hook that converts a `number` for an element of type `k` (std/lang/hooks/int_store.velt),
 /// for the integer types a JavaScript typed array has but the 64-bit ones.
-fn store_hook(k: &TyKind) -> Option<&'static str> {
-    use velt_common::std_hook as h;
+fn store_hook(k: &TyKind) -> Option<&'static velt_common::std_hooks::Hook> {
+    use velt_common::std_hooks::{hook_index as ix, HOOKS};
     Some(match k {
-        TyKind::Int(IntTy::U8) => h!(number_to_u8),
-        TyKind::Int(IntTy::I8) => h!(number_to_i8),
-        TyKind::Int(IntTy::U16) => h!(number_to_u16),
-        TyKind::Int(IntTy::I16) => h!(number_to_i16),
-        TyKind::Int(IntTy::U32) => h!(number_to_u32),
-        TyKind::Int(IntTy::I32) => h!(number_to_i32),
+        TyKind::Int(IntTy::U8) => &HOOKS[ix::number_to_u8],
+        TyKind::Int(IntTy::I8) => &HOOKS[ix::number_to_i8],
+        TyKind::Int(IntTy::U16) => &HOOKS[ix::number_to_u16],
+        TyKind::Int(IntTy::I16) => &HOOKS[ix::number_to_i16],
+        TyKind::Int(IntTy::U32) => &HOOKS[ix::number_to_u32],
+        TyKind::Int(IntTy::I32) => &HOOKS[ix::number_to_i32],
         _ => return None,
     })
 }

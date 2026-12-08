@@ -12,7 +12,9 @@
 
 use velt_sema::hir::{self, DefId, TyId, TyKind};
 
-use super::{Glue, SLOT_CLONE, SLOT_DROP, SLOT_FORMAT, SLOT_NAME, SLOT_SHARE, SLOT_TRANSFER};
+use super::{
+    Glue, SLOT_CLONE, SLOT_DROP, SLOT_FORMAT, SLOT_NAME, SLOT_SHARE, SLOT_TO_STRING, SLOT_TRANSFER,
+};
 use crate::lower::weak_object::WeakSlot;
 use crate::lower::{cint, ice, Cx, FnLower, Work};
 use crate::vir::{BinOp, Const, Operand, Place, Proj, Rvalue, StaticData, StaticId, Ty};
@@ -253,6 +255,22 @@ impl Cx<'_> {
         }
     }
 
+    /// Has class `d` a base class without a `toString()`, whose `String(x)` may dispatch to
+    /// `d`'s (`SLOT_TO_STRING`)?
+    fn base_without_to_string(&self, d: DefId) -> bool {
+        let mut cur = self.adt_def(d).base;
+        for _ in 0..64 {
+            let Some(TyKind::Adt(b, _)) = cur.map(|t| self.kind(t)) else {
+                return false;
+            };
+            if self.adt_def(b).to_string.is_none() {
+                return true;
+            }
+            cur = self.adt_def(b).base;
+        }
+        false
+    }
+
     fn class_entries(&mut self, cls: TyId) -> Vec<(i128, Const)> {
         let TyKind::Adt(d, _) = self.kind(cls) else {
             ice("vtable of a non-class type")
@@ -274,6 +292,13 @@ impl Cx<'_> {
             entries.push((SLOT_FORMAT, self.func(Work::Glue(Glue::ObjFormat, cls))));
         }
         entries.push((SLOT_TRANSFER, self.func(Work::Glue(Glue::ObjTransfer, cls))));
+        // `String(x)` of a base class without a `toString()` calls this class's, and a `+` of a
+        // base class without a `valueOf()` this class's `valueOf()` (#4494).
+        let to_string = self.adt_def(d).to_string.is_some() && self.base_without_to_string(d);
+        if to_string || self.value_of_below_base(d, cls) {
+            let f = self.func(Work::Glue(Glue::ObjToString, cls));
+            entries.push((SLOT_TO_STRING, f));
+        }
         if self.has_weak() && !self.weak_refs_exact(None, cls).is_empty() {
             entries.push((SLOT_TRACE, self.func(Work::Glue(Glue::ObjTrace, cls))));
         }
@@ -343,6 +368,8 @@ impl Cx<'_> {
         data.bytes[at..at + 8].copy_from_slice(&(key as u64).to_le_bytes());
         self.statics.push(data);
         let id = StaticId(self.statics.len() as u32 - 1);
+        // The copy has the entries the `any` table has now; one demanded later reaches both.
+        self.defer_iface_glue(id, any, ty);
         self.lay
             .vtables
             .insert(VtableKey::ClosureAny(index, inst), id);

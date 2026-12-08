@@ -22,7 +22,7 @@
 //! destructuring declaration or a `let` without an initializer used so is an error (not
 //! supported yet).
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast::{self, ExprKind as E, ItemKind as I, StmtKind as S};
@@ -37,9 +37,9 @@ pub(super) struct Forward {
     /// The declaration's statement.
     pub decl: usize,
     /// The name as declared.
-    name: String,
+    pub name: String,
     /// The binding's span.
-    at: Span,
+    pub at: Span,
     /// May code run between `first` and the assignment (a ready flag is needed)?
     flag: bool,
 }
@@ -89,15 +89,15 @@ pub(super) fn find(stmts: &[ast::Stmt]) -> Vec<Forward> {
         w.cur = j;
         w.root(s);
     }
-    let mut naming = None;
+    let mut runs = None;
     let mut out: Vec<Forward> = w
         .hits
         .into_iter()
         .map(|(name, first)| {
             let (decl, kind, at) = later[name];
             let flag = kind == Kind::Other || {
-                let naming = naming.get_or_insert_with(|| stmts_naming(stmts, last));
-                may_run_between(stmts, naming, decl, name)
+                let runs = runs.get_or_insert_with(|| first_runs(stmts, last));
+                runs.get(name).is_some_and(|&m| m <= decl)
             };
             Forward {
                 first,
@@ -114,58 +114,72 @@ pub(super) fn find(stmts: &[ast::Stmt]) -> Vec<Forward> {
     out
 }
 
-/// For each name, the statements of a block that name it (`scan_stmt`'s `refs`), in order:
-/// computed once per block for [`may_run_between`].
-fn stmts_naming(stmts: &[ast::Stmt], upto: usize) -> FxHashMap<String, Vec<usize>> {
+/// For each name of the block up to statement `upto`, the first statement up to which code may
+/// run a closure reaching it: a name's constant declared at `decl` needs its ready flag when
+/// that statement is at most `decl`.
+///
+/// A closure reaches a reader when it names it, or a variable whose value reaches one, at any
+/// depth, wherever it is declared (`const a = () => b(); const b = () => k;`). Such a closure,
+/// or a variable holding one, can be followed only while it is bound to a variable (`const h =
+/// () => f();`, an object literal or array of them): any other statement of the block that
+/// names one (a call, `call(f)`, `queueMicrotask(() => stop())`, an assignment `h = () =>
+/// f()`, a `push`, a field or map store, a nested block) may run it then or keep it where later
+/// code runs it. A statement naming none of them (`console.log("start")`) cannot run one. A
+/// nested function that uses one is such a variable too: it is a closure constant placed
+/// before the first statement calling it (`nested_closures`), and the nested functions that
+/// stay functions capture nothing.
+///
+/// Code up to `decl` may run a closure reaching `x` when a chain of bindings from `x` (`const
+/// y = () => x()`, then `const z = [y]`, …) to a statement that may run one has all its
+/// statements at or before `decl`: the answer for `x` is the least, over such chains, of their
+/// latest statement. One pass over the block's names and bindings (Dijkstra's order, with a
+/// chain's cost its latest statement) answers it for every name at once, so a chain of `n`
+/// forward closures costs about `n log n`, not `n²` (#4464).
+fn first_runs(stmts: &[ast::Stmt], upto: usize) -> FxHashMap<String, usize> {
     use crate::nested_closures::scan::scan_stmt;
-    let mut out: FxHashMap<String, Vec<usize>> = FxHashMap::default();
+    use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
+    // `binds[y]`: the names `x` that statement `i` binding `y` names, with `i`.
+    let mut binds: FxHashMap<String, Vec<(String, usize)>> = FxHashMap::default();
+    let mut best: FxHashMap<String, usize> = FxHashMap::default();
+    let mut heap = BinaryHeap::new();
     for (i, s) in stmts[..=upto].iter().enumerate() {
-        for r in scan_stmt(s).refs {
-            out.entry(r).or_default().push(i);
-        }
-    }
-    out
-}
-
-/// May code before the assignment of the declaration at `decl` run a closure that reads
-/// `name`? A closure reaches a reader when it names `name`, or a variable whose value reaches
-/// one, at any depth, wherever it is declared (`const a = () => b(); const b = () => k;`). Such
-/// a closure, or a variable holding one, can be followed only while it is bound to a variable
-/// (`const h = () => f();`, an object literal or array of them): any other statement of the
-/// block up to the declaration that names one (a call, `call(f)`, `queueMicrotask(() =>
-/// stop())`, an assignment `h = () => f()`, a `push`, a field or map store, a nested block)
-/// may run it then or keep it where later code runs it, so the constant needs its flag. A
-/// statement naming none of them (`console.log("start")`) cannot run one. A nested function
-/// that uses one is such a variable too: it is a closure constant placed before the first
-/// statement calling it (`nested_closures`), and the nested functions that stay functions
-/// capture nothing. `naming` is [`stmts_naming`] of the block; each name reached is followed
-/// once, through the statements naming it, so the walk is linear in the block's names.
-fn may_run_between(
-    stmts: &[ast::Stmt],
-    naming: &FxHashMap<String, Vec<usize>>,
-    decl: usize,
-    name: &str,
-) -> bool {
-    let mut held: FxHashSet<&str> = FxHashSet::default();
-    let mut work: Vec<&str> = vec![name];
-    held.insert(name);
-    while let Some(x) = work.pop() {
-        let Some(at) = naming.get(x) else { continue };
-        for &i in at.iter().take_while(|&&i| i <= decl) {
-            match &stmts[i].kind {
-                S::Var(v) if v.init.as_ref().is_none_or(inert) => match &v.pattern.kind {
-                    ast::PatternKind::Ident(n) => {
-                        if held.insert(n.name.as_str()) {
-                            work.push(n.name.as_str());
-                        }
+        let bound = match &s.kind {
+            S::Var(v) if v.init.as_ref().is_none_or(inert) => match &v.pattern.kind {
+                ast::PatternKind::Ident(n) => Some(n.name.as_str()),
+                _ => None,
+            },
+            _ => None,
+        };
+        for x in scan_stmt(s).refs {
+            match bound {
+                Some(y) => binds.entry(y.to_string()).or_default().push((x, i)),
+                // The first statement that may run what `x` holds: statements come in order.
+                None => {
+                    if !best.contains_key(&x) {
+                        best.insert(x.clone(), i);
+                        heap.push(Reverse((i, x)));
                     }
-                    _ => return true,
-                },
-                _ => return true,
+                }
             }
         }
     }
-    false
+    while let Some(Reverse((m, y))) = heap.pop() {
+        if best.get(&y).is_some_and(|&b| b < m) {
+            continue; // a stale entry
+        }
+        let Some(from) = binds.remove(&y) else {
+            continue;
+        };
+        for (x, i) in from {
+            let c = m.max(i);
+            if best.get(&x).is_none_or(|&b| c < b) {
+                best.insert(x.clone(), c);
+                heap.push(Reverse((c, x)));
+            }
+        }
+    }
+    best
 }
 
 /// Does evaluating `e` only create a value (no call, no getter, no iteration)?
@@ -479,6 +493,10 @@ impl FnCx<'_, '_> {
         i: usize,
         out: &mut Vec<crate::hir::Stmt>,
     ) {
+        if !forward.iter().any(|f| f.first == i) {
+            return;
+        }
+        self.forward_prewarm(stmts, forward, i);
         for f in forward.iter().filter(|f| f.first == i) {
             let S::Var(v) = &stmts[f.decl].kind else {
                 continue;
@@ -489,7 +507,7 @@ impl FnCx<'_, '_> {
             };
             let ty = match &v.ty {
                 Some(t) => self.resolve(t),
-                None => self.forward_trial_ty(&stmts[i..f.decl], name, init),
+                None => self.forward_trial_ty((stmts, forward), (i, f.decl), name, init),
             };
             let kind = match v.kind {
                 ast::VarKind::Let => LocalKind::Let,
@@ -520,28 +538,44 @@ impl FnCx<'_, '_> {
     }
 
     /// The type of the initializer `init` of `name`, checked as a trial (rolled back) after the
-    /// statements `between` it and its first use, with `name` of the error type; computed once
-    /// per declaration (a trial inside another trial reuses it).
-    fn forward_trial_ty(
+    /// statements from its first use (`first`) to its declaration (`decl`) of the block `stmts`,
+    /// with `name` of the error type; computed once per declaration (a trial inside another
+    /// trial reuses it). The block's other variables used before their declaration (`forward`)
+    /// are declared in the trial where the block declares them, so a closure reading one with a
+    /// ready flag throws its `ReferenceError` here too, and the type says so: a closure calling
+    /// it then throws it as well (`const a = () => b(); const b = () => k; … const k = 1;`).
+    /// A type that read the stand-in of an enclosing trial is not kept (`forward_trials`).
+    pub(super) fn forward_trial_ty(
         &mut self,
-        between: &[ast::Stmt],
+        (stmts, forward): (&[ast::Stmt], &[Forward]),
+        (first, decl): (usize, usize),
         name: &ast::Ident,
         init: &ast::Expr,
     ) -> TyId {
-        if let Some(&t) = self.forward_tys.get(&name.span) {
+        if let Some(&t) = self.forward.tys.get(&name.span) {
             return t;
         }
         let mark = super::recheck::Mark::here(self.cx);
         let frames = self.trial_frames();
         let err = self.cx.ty.error;
         self.push_scope();
+        let trial = self.forward.push(name.span);
         self.declare_local(name, err, LocalKind::Const);
         let mut scratch = vec![];
-        for s in between {
-            self.stmt(s, &mut scratch);
+        for j in first..decl {
+            if j > first {
+                self.forward_declare(stmts, forward, j, &mut scratch);
+            }
+            self.forward.start();
+            self.stmt(&stmts[j], &mut scratch);
         }
+        if decl > first {
+            self.forward_declare(stmts, forward, decl, &mut scratch);
+        }
+        self.forward.start();
         let h = self.expr(init, None, Want::Move);
         let incomplete = self.incomplete_ty(h.ty, 0);
+        let outer = self.forward.pop(trial);
         mark.rollback(self.cx);
         self.restore_trial_frames(frames);
         if incomplete {
@@ -555,8 +589,8 @@ impl FnCx<'_, '_> {
                 )
                 .with_note(format!("write its type, e.g. `const {}: T = …`", name.name)),
             );
-        } else {
-            self.forward_tys.insert(name.span, h.ty);
+        } else if !outer {
+            self.forward.tys.insert(name.span, h.ty);
         }
         h.ty
     }
@@ -583,3 +617,6 @@ impl FnCx<'_, '_> {
         true
     }
 }
+
+#[cfg(test)]
+mod tests;

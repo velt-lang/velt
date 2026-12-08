@@ -62,10 +62,6 @@ tables.push("/// `LAST_INDEX_OF_FROMS`, `includes`, `startsWith`, `endsWith`)");
 tables.push(`pub type SearchRow = (usize, usize, [i64; ${froms.length}], [i64; ${lastFroms.length}], bool, bool, bool);`);
 table("SEARCH", "SearchRow", search);
 
-// (a, the order of `a` against each of the first STRS.len() strings, as -1 / 0 / 1)
-table("CMP", `(usize, [i32; ${strs.length}])`, strs.map((a) =>
-  [id(a), "[" + strs.map((b) => (a < b ? "-1" : a > b ? "1" : "0")).join(", ") + "]"]));
-
 const splitRows = [];
 for (const s of strs) for (const sep of ["", ",", "😀", "\uD83D", "\uDE00"]) {
   splitRows.push([id(s), id(sep), "&[" + s.split(sep).map(units).join(", ") + "]"]);

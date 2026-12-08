@@ -15,6 +15,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::ErrorText
         | I::Inspect
         | I::TemplateToString
+        | I::ConcatToString
         | I::Clone
         | I::Transfer
         | I::Spawn
@@ -68,6 +69,8 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::AnyIsArray
         | I::AnyKeys
         | I::KeysInOrder(_)
+        | I::KeyOrderWord
+        | I::KeyOrderSet
         | I::AnyTruthy
         | I::AnyTag
         | I::AnyUnboundMethod

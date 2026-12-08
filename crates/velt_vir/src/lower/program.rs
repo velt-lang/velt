@@ -42,6 +42,7 @@ impl<'h> Cx<'h> {
             prelude_defs: std::cell::OnceCell::new(),
             weak_targets: std::cell::OnceCell::new(),
             to_primitive_classes: std::cell::OnceCell::new(),
+            any_call_unions: std::cell::OnceCell::new(),
             cell_checks: false,
             heap_hooks: false,
             target: String::new(),
@@ -98,7 +99,7 @@ impl<'h> Cx<'h> {
             fn_writes: None,
             prelude_error: None,
             prelude_type_error: None,
-            tla_marks: None,
+            tla_mark: None,
             static_map: FxHashMap::default(),
             tables: FxHashMap::default(),
             funcs: vec![],
@@ -290,11 +291,13 @@ impl<'h> Cx<'h> {
                 | Work::ModuleDrop
                 | Work::StaticsDrop
                 | Work::CExport(_)
+                | Work::AddressThunk(..)
                 | Work::ArrayGrow
                 | Work::ArrayTooLong
                 | Work::RcOverflow
                 | Work::ArrayAppend(_)
                 | Work::ArrayOwnerDrop
+                | Work::KeyOrderMove
                 | Work::Oob(_)
         ) || !self.has_lock_set();
         let work = self.generated_instance(work);

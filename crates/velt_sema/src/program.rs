@@ -116,6 +116,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         nothing_slots,
         any_calls_throw,
         proxy_field_errors,
+        any_generators,
         upcasts,
         upcast_impls,
         cpu_targets,
@@ -134,6 +135,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         decorators,
         c_exports,
         key_orders,
+        literal_orders,
         fn_wrappers,
     } = p;
     let n = types.len() as u32;
@@ -167,6 +169,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
             "any_calls_throw",
             one((any_calls_throw, proxy_field_errors)),
         ),
+        ("any_generators", one(any_generators)),
         ("upcasts", set(upcasts)),
         ("upcast_impls", set(upcast_impls)),
         ("cpu_targets", set(cpu_targets)),
@@ -185,6 +188,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("decorators", set(decorators)),
         ("c_exports", one(c_exports)),
         ("key_orders", one(key_orders)),
+        ("literal_orders", one(literal_orders)),
         ("fn_wrappers", set(fn_wrappers)),
     ]
 }
@@ -212,6 +216,7 @@ fn build(
     let live = body::lazy_std::live_defs(&mut cx, &unchecked);
     let any_calls_throw = cx.any_calls_flagged();
     let proxy_field_errors = cx.fn_sites.proxy_fields;
+    let any_generators = cx.any_generators();
     let ctx::Ctx {
         ty,
         defs,
@@ -269,6 +274,7 @@ fn build(
         nothing_slots: cx.nothing_slots,
         any_calls_throw,
         proxy_field_errors,
+        any_generators,
         super_calls: super_calls.into_iter().collect(),
         upcasts,
         upcast_impls,
@@ -293,6 +299,12 @@ fn build(
             k.sort_unstable();
             k.dedup();
             k
+        },
+        literal_orders: {
+            let mut l = std::mem::take(&mut cx.literal_orders);
+            l.sort_unstable_by_key(|(s, _)| (s.file.0, s.lo, s.hi));
+            l.dedup();
+            l
         },
     };
     (program, diags)

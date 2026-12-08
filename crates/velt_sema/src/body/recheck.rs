@@ -301,10 +301,13 @@ impl Mark {
 /// Of the functions `fns` created since a mark being rolled back, those of the interface
 /// implementations made for object types meanwhile (`crate::object_ifaces`) stay: the
 /// implementations do (`Ctx::object_iface_impl` finds them again, and so does `find_impl`), so
-/// their functions stay defined (#1952). They go back to `cx.fn_defs`; the others are returned.
+/// their functions stay defined (#1952). So do the functions of std modules added meanwhile
+/// (`crate::std_load`, [`Ctx::collected`]): the modules stay, and a body of theirs checked later
+/// is one of the program's, which the passes over `cx.fn_defs` must see (`soften_moves`, #4476).
+/// They go back to `cx.fn_defs`; the others are returned.
 fn keep_impl_fns(cx: &mut Ctx, fns: Vec<DefId>) -> Vec<DefId> {
     let (kept, dropped): (Vec<DefId>, Vec<DefId>) =
-        fns.into_iter().partition(|d| cx.object_impls.keeps(*d));
+        (fns.into_iter()).partition(|d| cx.object_impls.keeps(*d) || cx.collected(*d));
     cx.fn_defs.extend(kept);
     dropped
 }

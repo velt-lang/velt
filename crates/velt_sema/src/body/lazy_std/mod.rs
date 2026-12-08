@@ -36,9 +36,13 @@ mod hook_stubs;
 mod live;
 mod number_text;
 mod record_conversions;
+mod sched_lists;
 mod share_off;
+mod tuple_conversions;
 
 use record_conversions::holds_string_record;
+use sched_lists::SCHED_CELL_HOOKS;
+pub(crate) use sched_lists::{HOST_HOOKS, SCHED_HOOKS};
 
 pub(crate) use hook_stubs::{declared as declared_hook, stub as hook_stub};
 
@@ -132,6 +136,7 @@ pub(crate) fn is_helper(qualified: &str) -> bool {
             !h.fallback
                 && h.constructs.is_empty()
                 && !SCHED_HOOKS.contains(&qualified)
+                && !HOST_HOOKS.contains(&qualified)
                 && !MODULE_HOOKS.contains(&qualified)
                 && !share_off::SHARE_OFF_HOOKS.contains(&qualified)
         }))
@@ -158,9 +163,7 @@ pub(crate) const RECORD_HOOKS: &[&str] = &[
     velt_common::std_hook!(record_view_delete_one),
     velt_common::std_hook!(record_view_write_all),
     velt_common::std_hook!(record_view_try_set_one),
-    velt_common::std_hook!(record_view_delete_copies),
-    velt_common::std_hook!(record_view_flush_copies),
-    velt_common::std_hook!(record_view_copy_delete),
+    velt_common::std_hook!(record_view_flush_check),
 ];
 
 /// Which free functions of a module lowering looks up by name.
@@ -460,72 +463,6 @@ pub(crate) fn reach(cx: &mut Ctx) {
     }
 }
 
-/// The executor in Velt's hooks (velt_common `std_hooks.rs`, `sched_*`), which lowering calls on a
-/// native target ([`sched_hooks`]).
-pub(crate) const SCHED_HOOKS: &[&str] = &[
-    velt_common::std_hook!(program_thread),
-    velt_common::std_hook!(sched_export_enter),
-    velt_common::std_hook!(sched_export_exit),
-    velt_common::std_hook!(sched_block_on),
-    velt_common::std_hook!(sched_spawn),
-    velt_common::std_hook!(sched_yield),
-    velt_common::std_hook!(sched_yield_fut),
-    velt_common::std_hook!(sched_yield_ready),
-    velt_common::std_hook!(sched_yield_drop),
-    velt_common::std_hook!(sched_finish),
-    velt_common::std_hook!(sched_box),
-    velt_common::std_hook!(sched_start),
-    velt_common::std_hook!(sched_detach),
-    velt_common::std_hook!(sched_transfer),
-    velt_common::std_hook!(sched_share),
-    velt_common::std_hook!(sched_fut_id),
-    velt_common::std_hook!(sched_fut_alias),
-    velt_common::std_hook!(sched_fut_views),
-    velt_common::std_hook!(sched_handled),
-    velt_common::std_hook!(sched_peek),
-    velt_common::std_hook!(sched_await_tick),
-    velt_common::std_hook!(sched_await_ready),
-    velt_common::std_hook!(sched_microtask),
-    velt_common::std_hook!(sched_latch_new),
-    velt_common::std_hook!(sched_latch_free),
-    velt_common::std_hook!(sched_latch_open),
-    velt_common::std_hook!(sched_latch_wait),
-    velt_common::std_hook!(sched_keep_alive_acquire),
-    velt_common::std_hook!(sched_keep_alive_release),
-    velt_common::std_hook!(sched_unref_due),
-    velt_common::std_hook!(sched_tla_at),
-    velt_common::std_hook!(sched_spawn_fut),
-    velt_common::std_hook!(sched_pinned),
-    velt_common::std_hook!(sched_sleep),
-    velt_common::std_hook!(sched_all),
-    velt_common::std_hook!(sched_race),
-    velt_common::std_hook!(sched_timer_new),
-    velt_common::std_hook!(sched_timer_turn),
-    velt_common::std_hook!(sched_timer_again),
-    velt_common::std_hook!(sched_timer_clear),
-    velt_common::std_hook!(sched_timer_free),
-    velt_common::std_hook!(sched_uncaught_now),
-    velt_common::std_hook!(sched_exit),
-    velt_common::std_hook!(sched_quiet),
-    velt_common::std_hook!(sched_module_state),
-    velt_common::std_hook!(sched_module_block),
-    velt_common::std_hook!(sched_module_ready),
-    velt_common::std_hook!(sched_module_touch),
-    velt_common::std_hook!(sched_module_with),
-    velt_common::std_hook!(sched_module_with_end),
-    velt_common::std_hook!(sched_task_id),
-];
-
-/// The debug cell check's hooks under the executor in Velt (sched_cells.velt): only a debug
-/// compiler emits the checks (velt_vir `LowerOptions::cell_checks`), so only it loads them.
-const SCHED_CELL_HOOKS: &[&str] = &[
-    velt_common::std_hook!(sched_cell_new),
-    velt_common::std_hook!(sched_cell_use),
-    velt_common::std_hook!(sched_cell_give),
-    velt_common::std_hook!(sched_cell_copy),
-    velt_common::std_hook!(sched_cell_free),
-];
-
 /// A check by units starts the hooks that wait for what the
 /// program does again: none is live yet.
 pub(super) fn units_restart(cx: &mut Ctx) {
@@ -549,10 +486,27 @@ fn sched_hooks(cx: &mut Ctx, found: &mut Vec<DefId>) {
         return;
     }
     cx.lazy.sched_hooks = true;
+    if hook_stubs::executor_declared(cx) {
+        // The process statics the object imports from the program, which defines them
+        // (velt_common `std_hooks/prebuilt.rs`, "State"): `performance.now()`'s origin.
+        cx.demand_std(velt_common::std_module!(lang_hooks_process_statics));
+        let origin = velt_common::std_hook!(clock_origin);
+        if let Some(crate::ctx::Item::Def(d)) = cx.std_def(origin) {
+            found.push(d);
+        }
+        return;
+    }
     cx.demand_std(velt_common::std_module!(lang_hooks_sched));
     cx.demand_std(velt_common::std_module!(lang_hooks_program_thread));
     cx.demand_std(velt_common::std_module!(lang_hooks_sched_spawn));
+    if cx.wasm32 {
+        // A JS host's turns: lowering calls them only there (WASI loads them unused).
+        cx.demand_std(velt_common::std_module!(lang_hooks_sched_host));
+    }
     demanded::hooks(cx, SCHED_HOOKS, found);
+    if cx.wasm32 {
+        demanded::hooks(cx, HOST_HOOKS, found);
+    }
     if cfg!(debug_assertions) {
         cx.demand_std(velt_common::std_module!(lang_hooks_sched_cells));
         demanded::hooks(cx, SCHED_CELL_HOOKS, found);

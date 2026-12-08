@@ -1,0 +1,7 @@
+// Indexing a `null` held in an `any` with a fraction names the key as Node does: its text is
+// short enough to be inline, and the message keeps a copy of it (#2196).
+function main(): void {
+  const nul: any = null;
+  console.log("before");
+  console.log(nul[1.5]);
+}

@@ -506,8 +506,9 @@ impl FnCx<'_, '_> {
             }
             TyKind::Tuple(ts) => self.tuple_index(obj, &ts, index, want, span),
             TyKind::Error | TyKind::Never => {
+                // Checked, and never evaluated: `obj` gives no value to index.
                 self.expr(index, None, Want::Borrow);
-                self.error_expr(span)
+                self.bottom_operand(vec![], obj, span)
             }
             // `o["content-type"]`: a constant key names a field, as `o.name` does (JS reads the
             // same property either way; the quoted form allows any name). Only on a type with

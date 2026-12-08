@@ -1,0 +1,42 @@
+// Tuple views of other shapes: scalar elements widened to unions, a view written in a loop,
+// views from an unknown holding an array, and the view printed and compared.
+function bump(t: [number | string, string]): void {
+  const x = t[0];
+  if (typeof x === "number") {
+    t[0] = x + 1;
+  } else {
+    t[0] = x + "!";
+  }
+}
+
+function label(t: [number | string, string]): string {
+  return String(t[0]) + ":" + t[1];
+}
+
+function swap(t: [string | number, string | number]): void {
+  const a = t[0];
+  t[0] = t[1];
+  t[1] = a;
+}
+
+function firstOf(u: unknown): string {
+  const t = u as [string, number];
+  return t[0] + "/" + t[1];
+}
+
+function main(): void {
+  let pair: [number, string] = [1, "a"];
+  for (let i = 0; i < 3; i++) {
+    bump(pair);
+  }
+  console.log(pair[0], label(pair));
+  const both: [string, string] = ["x", "y"];
+  swap(both);
+  console.log(both.join(","));
+  const arr: unknown = ["k", 7];
+  console.log(firstOf(arr));
+  const v = arr as [string, number];
+  v[1] = 8;
+  console.log((arr as unknown[])[1], v === (arr as [string, number]));
+  console.log(v);
+}

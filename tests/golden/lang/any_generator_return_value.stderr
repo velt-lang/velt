@@ -1,0 +1,1 @@
+TypeError: calling 'return' through `any` is not supported for this value yet (#924)

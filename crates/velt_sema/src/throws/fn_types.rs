@@ -88,8 +88,9 @@ pub(crate) struct FnTypeSeeds {
     /// through `any` in a user module throws `any`.
     pub(crate) any_calls_throw: bool,
     /// The comparators of a typed array's `sort` / `toSorted` that the previous check found to
-    /// throw `any` (calling what calls through `any`), by span: they sort as an `any[]`'s
-    /// comparators that may throw do (`body/expr/in_place_chain.rs`).
+    /// throw `any` (calling what calls through `any`) or the `ReferenceError` of a `const` read
+    /// before its declaration (#4505), by span: they sort as an `any[]`'s comparators that may
+    /// throw do (`body/expr/in_place_chain.rs`).
     pub(crate) any_sorts: FxHashSet<Span>,
     /// Where the checks before the program was flagged reported errors (`Ctx::any_call_report`).
     pub(crate) base_reported: FxHashSet<Span>,
@@ -105,6 +106,11 @@ pub(crate) struct FnTypeSeeds {
     /// A check that found the flag while bodies were checked, and the program converting no
     /// throwing function after all: this one finds it after inference only (`Ctx::any_calls_now`).
     pub(super) no_early: bool,
+    /// A value the program converts to `any` may hold a generator (`Ctx::any_generators`): an
+    /// array pattern on an `any` takes a generator's values one at a time through std's
+    /// `AnyTake` (`body/any_take.rs`). Without it, one known only after inference, the pattern
+    /// reads by index, as it reads an array, and a program found to hold one is checked again.
+    pub(crate) any_generators: bool,
     /// The late `const`s (by name span) whose reads before the assignment stop the program, as
     /// an uncaught error does, instead of throwing (`throws::tdz_stops`).
     pub(crate) tdz_stops: FxHashSet<Span>,
@@ -170,11 +176,21 @@ pub(crate) struct FnSites {
     /// The late `const`s (by name span) a read of which throws its `ReferenceError` in this
     /// check (`throws::tdz_stops`).
     pub(crate) tdz_thrown: FxHashSet<Span>,
+    /// The late `const` (by name span) each read of `tdz_thrown` (by span) is of: what a
+    /// function's errors take a `ReferenceError` from (`Ctx::tdz_decls_of`).
+    pub(crate) tdz_reads: FxHashMap<Span, Span>,
     /// `ReferenceError`, when this check stopped reads of more late `const`s: the next check
     /// infers its sets without what those reads threw (`throws::tdz_stops`).
     pub(super) tdz_strip: Option<DefId>,
+    /// The function type of the last value whose errors were added to the site it is stored
+    /// into (`Ctx::fn_throws_differ`): the next check takes them there, so its mismatch here
+    /// is no `ReferenceError` to stop (`body::expr::coerce_mismatch`).
+    pub(crate) fn_value_seeded: Option<TyId>,
     /// Where this check stands on the flag before inference ends (`throws::any_calls`).
     pub(crate) any_now: AnyNow,
+    /// An array pattern on an `any` read by index, this check not knowing of a generator held
+    /// as `any` (`FnTypeSeeds::any_generators`).
+    pub(crate) any_patterns: bool,
     /// Structural matches of a converted value's errors (its type, the sites, the errors),
     /// added at the end of the check unless the value reached a site through its variable
     /// ([`Ctx::flush_structural`]).
@@ -373,13 +389,30 @@ impl Ctx<'_> {
         let inferred = inferred && err.is_some() && !gets_var;
         let err = err.unwrap_or(never);
         let plain_ret = ret;
-        // A function returning a promise or a generator rejects with its errors there.
+        // A function returning a promise or a generator rejects with its errors there. A call of
+        // a generator function value throws only what its defaults throw, before the generator
+        // exists, as in JavaScript (#4470): written without `throws`, a function type returning
+        // a generator has a second site for those, at `call_site`, which only the functions
+        // stored into it whose calls throw fill (`seed_fn_sites`, through `var_site`).
+        let call = match self.rejection_error(ret) {
+            Some(_)
+                if throws_clause.is_none() && !matches!(self.ty.kind(ret), TyKind::Promise(..)) =>
+            {
+                let key = call_site(span);
+                match gets_var {
+                    true => self.site_var(key, env.module),
+                    false => self.site_error(key, env.module),
+                }
+            }
+            _ => None,
+        };
         let throws = match self.rejection_error(ret) {
             Some(e) if err != never => {
                 let e = self.join_errors(Some(e), Some(err)).unwrap_or(never);
                 ret = self.with_rejection_error(ret, e);
-                never
+                call.unwrap_or(never)
             }
+            Some(_) => call.unwrap_or(never),
             _ => err,
         };
         let t = self.ty.intern(TyKind::FnPtr {
@@ -753,4 +786,20 @@ fn promise_payload_written(t: &ast::TypeExpr) -> Option<&ast::TypeExpr> {
         }
         _ => None,
     }
+}
+
+/// The key of the second site of the function type written at `span` returning a generator:
+/// what its calls throw (the defaults of a generator function stored into it). The span with its
+/// ends swapped, which no source span is (a written type is never empty).
+pub(crate) fn call_site(span: Span) -> Span {
+    Span {
+        lo: span.hi,
+        hi: span.lo,
+        ..span
+    }
+}
+
+/// Is `s` a [`call_site`] key?
+pub(crate) fn is_call_site(s: Span) -> bool {
+    s.lo > s.hi
 }

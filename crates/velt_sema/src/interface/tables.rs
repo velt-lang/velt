@@ -40,6 +40,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         nothing_slots,          // "flags"
         any_calls_throw,        // "flags"
         proxy_field_errors,     // "flags"
+        any_generators,         // "flags"
         upcasts,                // "implementations"
         upcast_impls,           // "implementations"
         cpu_targets: _,         // Per function.
@@ -58,6 +59,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         decorators,             // "decorators"
         c_exports,              // "decorators"
         key_orders,             // "type tables"
+        literal_orders: _,      // Per function.
         fn_wrappers: _,         // Per function.
     } = h.p;
     let declarations = (defs.iter()).filter_map(|d| h.declaration(d)).collect();
@@ -229,6 +231,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         nothing_slots,
         any_calls_throw,
         proxy_field_errors,
+        any_generators,
     );
     let flags = finish((bits, format!("{hooks_demanded:?}")));
     vec![

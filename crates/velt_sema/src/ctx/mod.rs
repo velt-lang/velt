@@ -226,11 +226,20 @@ pub(crate) struct Ctx<'m> {
     /// The method calls on `this` constructors make with fields not yet assigned (ctor_reads.rs).
     pub ctor_this_calls: Vec<crate::ctor_reads::ThisCall>,
     pub changes_held: FxHashSet<DefId>, // `hir::Program::changes_held` (local_async/record.rs)
-    pub glue_bodies: FxHashSet<DefId>,  // `hir::Program::glue_bodies` (body/expr/object_own.rs)
+    /// The classes that declare a `valueOf()` of their own, found when there were this many
+    /// definitions (body/expr/concat_sub_value_of.rs).
+    pub value_of_classes: (usize, Vec<DefId>),
+    /// The functions that may run code of the program not known where they are called, and the
+    /// classes whose conversion to text, a number or JSON may run a hook (`toString`, `valueOf`,
+    /// `[Symbol.toPrimitive]`, `toJSON`, inspect) of theirs, a base's or a subclass's: found by
+    /// `ownership::exclusive` (runs_code.rs) for it and for lowering.
+    pub runs_code: FxHashSet<DefId>,
+    pub hooked_classes: FxHashSet<DefId>,
+    pub glue_bodies: FxHashSet<DefId>, // `hir::Program::glue_bodies` (body/expr/object_own.rs)
     pub replaced_unions: FxHashSet<DefId>, // union defs readonly erasure replaced (union_layouts)
-    pub module_slots: Vec<DefId>,       // module state, in initialization order (module_state.rs)
+    pub module_slots: Vec<DefId>,      // module state, in initialization order (module_state.rs)
     pub lock_free_callbacks: FxHashSet<DefId>, // locked_props.rs
-    pub module_scripts: Vec<DefId>, // imported modules' top-level statements (module_scripts.rs)
+    pub module_scripts: Vec<DefId>,    // imported modules' top-level statements (module_scripts.rs)
     pub promoted_consts: FxHashSet<Span>, // `const`s kept in module state (module_chunks.rs)
     pub asserted_rmw: FxHashSet<Span>, // `e! op= v` / `e!++` whose read is `e!` (asserted_targets.rs)
     pub state_refused: Vec<DefId>, // module-level variables that can't be state (script_locals.rs)
@@ -363,6 +372,9 @@ pub(crate) struct Ctx<'m> {
     /// The order each object literal of a struct or object type checked so far writes its keys
     /// in (`hir::Program::key_orders`, #1593).
     pub key_orders: Vec<(DefId, Vec<u32>)>,
+    /// The literals checked so far that write their keys out of declaration order
+    /// (`hir::Program::literal_orders`, #1593).
+    pub literal_orders: Vec<(velt_common::Span, Vec<u32>)>,
     /// For each item nested in a method (or constructor) of a class or struct: that type. Its
     /// body is inside the type's body, for `private` and `#x` (TypeScript).
     pub enclosing_class: FxHashMap<DefId, DefId>,
@@ -509,6 +521,8 @@ pub(crate) struct Ctx<'m> {
     /// A std module was demanded that the check could not load (it loads none: a kept check's
     /// clone, `kept`).
     pub std_missed: bool,
+    /// The hooks `hook_fn` found missing and reported (each once, not again at every use).
+    pub missing_hooks: Vec<&'static str>,
     /// A kept check's generated-code demand when it was kept (`crate::kept::stash`), which a
     /// reload's must equal.
     pub kept_demand: Option<Vec<(DefId, Vec<crate::hir::TyId>)>>,

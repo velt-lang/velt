@@ -155,6 +155,7 @@ impl FnCx<'_, '_> {
         let local = self.declare_local(name, ty, kind);
         self.cx.late_consts.insert(name.span);
         self.f.late.pending.insert(local, flag);
+        self.f.unset_lets.insert(local);
         Self::push(out, S::Let { local, init: None }, span);
         (local, flag)
     }
@@ -342,6 +343,7 @@ impl FnCx<'_, '_> {
             if let Some(d) = decl {
                 self.tdz_thrown.insert(d);
                 self.cx.fn_sites.tdz_thrown.insert(d);
+                self.cx.fn_sites.tdz_reads.insert(span, d);
             }
             self.throw_reference_error(msg, span)
         };

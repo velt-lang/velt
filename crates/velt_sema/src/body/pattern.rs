@@ -114,6 +114,14 @@ impl FnCx<'_, '_> {
         ctx: BindCtx,
     ) -> P {
         let err = self.cx.ty.error;
+        // `const { x } = boom()`: no value comes to take apart, and each binding is `never`, as
+        // in TypeScript.
+        if ty == self.cx.ty.never {
+            for (_, sub) in fields {
+                self.pattern(sub, ty, ctx);
+            }
+            return P::Wildcard;
+        }
         let mut out = vec![];
         for (name, sub) in fields {
             let found = self.field_of(ty, &name.name);
@@ -225,9 +233,13 @@ impl FnCx<'_, '_> {
                 });
                 P::Array { elems: pats, rest }
             }
-            TyKind::Error => {
+            // `const [a, ...r] = boom()`: each binding is `never`, as in TypeScript.
+            TyKind::Error | TyKind::Never => {
                 for p in elems {
-                    self.pattern(p, err, ctx);
+                    self.pattern(p, ty, ctx);
+                }
+                if let Some(r) = rest.filter(|_| ty != err) {
+                    self.declare_local(r, ty, LocalKind::Bind);
                 }
                 P::Wildcard
             }

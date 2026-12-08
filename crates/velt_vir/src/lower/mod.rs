@@ -20,6 +20,7 @@
 
 mod abi;
 mod adapters;
+mod address_thunk;
 mod adt;
 mod any;
 mod any_args;
@@ -33,6 +34,7 @@ mod any_eq;
 mod any_errors;
 mod any_exact;
 mod any_fn_props;
+mod any_generator;
 mod any_generic_fn;
 mod any_get_builtin;
 mod any_glue;
@@ -89,6 +91,7 @@ mod c_export;
 pub(crate) mod c_global;
 mod c_layout;
 mod c_struct_call;
+mod c_struct_wasm;
 mod call;
 mod callee;
 mod caller_aliases;
@@ -124,6 +127,7 @@ mod keep_pretest;
 mod lent_variant;
 mod lower_profile;
 mod moved_args;
+mod never_operand;
 mod ptr_memory;
 mod raw_memory;
 mod sched;
@@ -149,6 +153,8 @@ mod js_string;
 mod json;
 mod key_any;
 mod key_order;
+mod key_order_names;
+mod key_order_word;
 mod keys;
 mod kinds;
 mod layout;
@@ -192,6 +198,7 @@ mod share;
 mod simd;
 mod spread_object;
 mod spread_update;
+mod spread_word;
 mod srcloc;
 mod stabilize;
 mod static_atomic;
@@ -213,6 +220,7 @@ mod track_caller;
 mod transfer;
 mod transfer_map;
 mod truthy;
+mod tuple_view;
 mod type_kinds;
 #[cfg(test)]
 pub(crate) use type_kinds::keeps_queries;
@@ -303,6 +311,9 @@ struct Cx<'h> {
     /// The classes declaring a `[Symbol.toPrimitive]` method, built on first use (`%s` of one,
     /// console_format.rs `own_to_primitive`).
     to_primitive_classes: std::cell::OnceCell<FxHashSet<DefId>>,
+    /// The generic unions a method called through `any` by name returns, built on first use
+    /// (any_generator.rs `generic_union_boxed`).
+    any_call_unions: std::cell::OnceCell<FxHashSet<DefId>>,
     /// Report every use of a captured variable's cell to the debug runtime (cells.rs,
     /// `LowerOptions::cell_checks`).
     cell_checks: bool,
@@ -387,8 +398,8 @@ struct Cx<'h> {
     prelude_error: Option<Option<hir::DefId>>,
     /// The prelude's `TypeError` class, once looked up (any_not_fn.rs).
     prelude_type_error: Option<Option<hir::DefId>>,
-    /// The prelude's top-level `await` mark and what it forwards to (async_fn/suspend.rs).
-    tla_marks: Option<[Option<hir::DefId>; 2]>,
+    /// The prelude's top-level `await` mark (async_fn/suspend.rs).
+    tla_mark: Option<Option<hir::DefId>>,
     static_map: FxHashMap<(Vec<u8>, u32), StaticId>,
     /// Each module constant table's stored elements (`table_read`): data and length, else `None`.
     tables: FxHashMap<hir::DefId, Option<(StaticId, usize)>>,
@@ -534,6 +545,9 @@ struct FnLower<'c, 'h> {
     targs: Vec<TyId>,
     /// Building a glue function: its comparisons are counted where it is called (fresh_fns.rs).
     glue: bool,
+    /// Writing the operand of a `ConcatToString`: an object takes its class's `String(x)` entry
+    /// with the hint `"default"` (template.rs `push_formatted`, hooks.rs).
+    concat_hint: bool,
     /// Generating the many-threads check's strict walk (glue/many.rs).
     many_strict: bool,
     locals: Vec<LocalDecl>,
@@ -689,7 +703,7 @@ struct FnLower<'c, 'h> {
     /// read through a proxy (`call_def` takes it).
     super_call: bool,
     /// The location of the top-level `await` lowered last (velt_sema's `top_level_await.rs`
-    /// marks each with `topLevelAwaitAt(site)`): a suspension from here on tells the runtime it
+    /// marks each with `topLevelAwaitAt(site)`): a suspension from here on tells the executor it
     /// waits there (`velt_rt_tla_at`, async_fn/suspend.rs), only when it really suspends.
     tla_site: Option<velt_common::Span>,
     /// Building `Glue::Same`: objects inside the compared values compare by identity (same.rs).
@@ -768,4 +782,9 @@ struct FnLower<'c, 'h> {
     record_fill: u32,
     /// The cleanup pads of this function (cleanup.rs).
     pads: cleanup::Pads,
+    /// The operands of the expressions being lowered that are known not to diverge, by the
+    /// address of their HIR expression, and the order they were added in, to remove them when
+    /// their expression is done (never_operand.rs): each operand is looked through once.
+    never_clean: rustc_hash::FxHashSet<usize>,
+    never_clean_added: Vec<usize>,
 }

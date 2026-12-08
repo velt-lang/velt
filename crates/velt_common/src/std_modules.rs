@@ -94,6 +94,7 @@ table! {
     lang_hooks => "lang/hooks",
     lang_hooks_adapt => "lang/hooks/adapt",
     lang_hooks_any_array_methods => "lang/hooks/any_array_methods",
+    lang_hooks_any_generators => "lang/hooks/any_generators",
     lang_hooks_any_methods => "lang/hooks/any_methods",
     lang_hooks_any_object => "lang/hooks/any_object",
     lang_hooks_any_ops => "lang/hooks/any_ops",
@@ -125,6 +126,7 @@ table! {
     lang_hooks_inspect_cycles => "lang/hooks/inspect_cycles",
     lang_hooks_inspect_layout => "lang/hooks/inspect_layout",
     lang_hooks_inspect_layout_text => "lang/hooks/inspect_layout_text",
+    lang_hooks_inspect_quote => "lang/hooks/inspect_quote",
     lang_hooks_module_blocks => "lang/hooks/module_blocks",
     lang_hooks_number => "lang/hooks/number",
     lang_hooks_int_store => "lang/hooks/int_store",
@@ -153,6 +155,7 @@ table! {
     lang_hooks_sched_all => "lang/hooks/sched_all",
     lang_hooks_sched_blocking => "lang/hooks/sched_blocking",
     lang_hooks_sched_cells => "lang/hooks/sched_cells",
+    lang_hooks_sched_host => "lang/hooks/sched_host",
     lang_hooks_sched_io => "lang/hooks/sched_io",
     lang_hooks_sched_node_report => "lang/hooks/sched_node_report",
     lang_hooks_sched_node_transfer => "lang/hooks/sched_node_transfer",
@@ -163,11 +166,15 @@ table! {
     lang_hooks_sched_spawn => "lang/hooks/sched_spawn",
     lang_hooks_sched_yield => "lang/hooks/sched_yield",
     lang_hooks_str_key => "lang/hooks/str_key",
+    lang_hooks_str_order => "lang/hooks/str_order",
+    lang_hooks_panic => "lang/hooks/panic",
     lang_hooks_string => "lang/hooks/string",
     lang_hooks_string_number => "lang/hooks/string_number",
     lang_hooks_syntax => "lang/hooks/syntax",
     lang_hooks_transfer => "lang/hooks/transfer",
     lang_hooks_tuple_elements => "lang/hooks/tuple_elements",
+    lang_hooks_tuple_view => "lang/hooks/tuple_view",
+    lang_hooks_uncaught => "lang/hooks/uncaught",
     lang_hooks_unwind => "lang/hooks/unwind",
     lang_hooks_weak => "lang/hooks/weak",
     lang_import_meta => "lang/import_meta",
@@ -197,6 +204,7 @@ table! {
     lang_string_case => "lang/string/case",
     lang_string_collate => "lang/string/collate",
     lang_string_fill => "lang/string/fill",
+    lang_string_join => "lang/string/join",
     lang_string_positions => "lang/string/positions",
     lang_string_replace => "lang/string/replace",
     lang_string_search => "lang/string/search",
@@ -324,10 +332,17 @@ pub const PROXY_MODULES: [&str; 5] = [
 ];
 
 /// The standard library modules that call functions through `any` on their caller's behalf
-/// (`callOn` for `o[k](...)`, a `ThisFn`'s `apply`, `Reflect.set`'s write, which runs a setter):
+/// (`callOn` for `o[k](...)`, a `ThisFn`'s `apply`, `Reflect.set`'s write, which runs a setter, a
+/// helper's `toArray()` for a spread of an `any`, a generator's `next()` and `return()` for a
+/// spread or an array pattern of one):
 /// their calls through `any` throw as a user module's do (sema `throws/any_calls.rs`, lowering's
 /// `any_threw.rs`), so the function's error reaches the caller.
-pub const ANY_CALL_MODULES: [&str; 2] = ["std/lang/this_fn", "std/lang/proxy/reflect"];
+pub const ANY_CALL_MODULES: [&str; 4] = [
+    "std/lang/this_fn",
+    "std/lang/proxy/reflect",
+    "std/lang/hooks/any_values",
+    "std/lang/hooks/any_generators",
+];
 
 /// The import specifier of table entry `name`: `std_specifier!(jsx)` is `"velt/jsx"`.
 #[macro_export]

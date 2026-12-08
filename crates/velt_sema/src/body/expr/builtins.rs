@@ -466,7 +466,7 @@ impl FnCx<'_, '_> {
                 .iter()
                 .any(|a| matches!(a.kind, ast::ExprKind::Spread(_)));
         if b == BuiltinMethod::Push && many && self.cx.ty.array_elem(recv.ty).is_some() {
-            return self.push_items(recv, args, span);
+            return self.push_items(recv, args, exp, span);
         }
         if b == BuiltinMethod::ToString && !args.is_empty() && self.cx.ty.is_numeric(recv.ty) {
             return self.number_to_string_radix(recv, args, exp, span);
@@ -522,7 +522,12 @@ impl FnCx<'_, '_> {
         }
         let mut all = vec![recv];
         all.extend(ck.args);
-        self.intrinsic(i, all, ck.ret, span)
+        // The new length, where it is used: a dropped one is no code at all.
+        let ret = match i == Intrinsic::ArrayPush && !self.push_dropped(exp, span) {
+            true => self.cx.ty.usize,
+            false => ck.ret,
+        };
+        self.intrinsic(i, all, ret, span)
     }
     /// `n.toString(radix)` on a number: a call of std's hook `f64ToString`, `i64ToString`
     /// or `u64ToString` (by the receiver's type), with the receiver converted to its parameter.
@@ -533,16 +538,14 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> hir::Expr {
-        let (name, to) = match self.cx.ty.kind(recv.ty) {
-            TyKind::Int(i) if i.is_signed() => {
-                (velt_common::std_hook!(i64_to_string), self.cx.ty.i64)
-            }
-            TyKind::Int(_) => (velt_common::std_hook!(u64_to_string), self.cx.ty.u64),
-            _ => (velt_common::std_hook!(f64_to_string), self.cx.ty.f64),
+        use velt_common::std_hooks::{hook_index as ix, HOOKS};
+        let (hook, to) = match self.cx.ty.kind(recv.ty) {
+            TyKind::Int(i) if i.is_signed() => (ix::i64_to_string, self.cx.ty.i64),
+            TyKind::Int(_) => (ix::u64_to_string, self.cx.ty.u64),
+            _ => (ix::f64_to_string, self.cx.ty.f64),
         };
-        let Some(crate::ctx::Item::Def(d)) = self.cx.std_def(name) else {
-            self.cx
-                .err("`toString(radix)` needs the prelude (std/prelude)", span);
+        // std without the hook is an ICE (reported by `hook_fn`).
+        let Some(d) = self.cx.hook_fn(&HOOKS[hook], span) else {
             self.check_args_loose(args);
             return self.error_expr(span);
         };
