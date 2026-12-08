@@ -124,6 +124,11 @@ impl FnLower<'_, '_> {
                         Arg::Value(self.operand_place(v, vt), t)
                     }
                 };
+                let at_ty = self.sub(a.ty);
+                if let TyKind::Array(e) = self.kind(at_ty) {
+                    let at = self.cx.user_span(a.span);
+                    self.cx.refuse_word_struct(e, "an array of", at);
+                }
                 // C may write into a buffer that is not `readonly`: where that is a view of
                 // another array (array_view.rs), its mirror, which goes back after the call.
                 if let (
@@ -163,6 +168,11 @@ impl FnLower<'_, '_> {
             if let CTy::Out = t {
                 let (at, out) = (self.cx.user_span(a.span), self.sub(a.ty));
                 self.cx.check_out_alignment(out, at);
+                if let TyKind::Adt(_, targs) = self.kind(out) {
+                    if let Some(&value) = targs.first() {
+                        self.cx.refuse_word_struct(value, "an `Out` of", at);
+                    }
+                }
                 let v = self.expr(a);
                 let obj = self.operand_place(v, Ty::Ptr);
                 vals.push(CArg::Field(obj, self.sub(a.ty), "held"));
