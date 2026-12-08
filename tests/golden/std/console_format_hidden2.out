@@ -221,3 +221,7 @@ C {
   [a2]: [Setter],
   [a3]: [Getter/Setter]
 }|Uint8Array(1) [ 9 ]
+A1 { [a1]: [Getter], [a0]: [Getter] }
+A2 { [a2]: [Getter], [a1]: [Getter], [a0]: [Getter] }
+A3 { [a3]: [Getter], [a2]: [Getter], [a1]: [Getter] }
+A4 { [a4]: [Getter], [a3]: [Getter], [a2]: [Getter] }
