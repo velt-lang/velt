@@ -485,9 +485,46 @@ fn collects_only_when_due() {
     let cache = Cache::new(tmp.path(), DEFAULT_LIMIT);
     assert_eq!(cache.collect_garbage_if_due(), None, "nothing written");
     cache.put("k", b"a", b"1");
-    assert!(cache.collect_garbage_if_due().is_some());
+    assert_eq!(
+        cache.collect_garbage_if_due(),
+        None,
+        "a new cache: the clock starts"
+    );
+    let stamp = tmp.path().join(LAYOUT).join("gc-stamp");
+    let an_hour_ago = std::time::SystemTime::now() - GC_EVERY - Duration::from_secs(60);
+    let age = |t| {
+        std::fs::File::options()
+            .write(true)
+            .open(&stamp)
+            .unwrap()
+            .set_modified(t)
+    };
+    age(an_hour_ago).unwrap();
     cache.put("k", b"b", b"2");
+    assert!(cache.collect_garbage_if_due().is_some(), "an hour later");
+    cache.put("k", b"c", b"3");
     assert_eq!(cache.collect_garbage_if_due(), None, "collected recently");
+}
+
+/// A new cache's first build does not scan it, but removes the other layouts' directories; one
+/// that writes more than a tenth of the limit is collected at once.
+#[test]
+fn a_new_cache_is_not_scanned_but_old_layouts_go() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(tmp.path().join("v1/cl/ab")).unwrap();
+    std::fs::write(tmp.path().join("v1/cl/ab/cd"), b"old").unwrap();
+    let cache = Cache::new(tmp.path(), DEFAULT_LIMIT);
+    cache.put("k", b"a", b"1");
+    assert_eq!(cache.collect_garbage_if_due(), None);
+    assert!(!tmp.path().join("v1").exists());
+    assert!(tmp.path().join(LAYOUT).join("gc-stamp").exists());
+    let small = tempfile::tempdir().unwrap();
+    let cache = Cache::new(small.path(), 40);
+    cache.put("k", b"a", b"12345678");
+    assert!(
+        cache.collect_garbage_if_due().is_some(),
+        "over a tenth of the limit"
+    );
 }
 
 #[test]

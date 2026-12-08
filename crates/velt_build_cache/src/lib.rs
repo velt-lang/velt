@@ -397,8 +397,18 @@ impl Cache {
         }
         let stamp = self.dir.join("gc-stamp");
         let last = fs::metadata(&stamp).and_then(|m| m.modified()).ok();
-        let due = last.is_none_or(|t| t.elapsed().unwrap_or_default() > GC_EVERY)
-            || written > self.limit / 10;
+        let large = written > self.limit / 10;
+        if last.is_none() && !large {
+            // A new cache (or layout) holds only what this process wrote: nothing to collect
+            // yet. Scanning every shard here cost each first build (a CI run's) about 2 ms; the
+            // other layouts' directories go now, and the clock starts.
+            if self.is_cache() {
+                self.remove_other_layouts();
+            }
+            let _ = fs::write(&stamp, b"");
+            return None;
+        }
+        let due = last.is_none_or(|t| t.elapsed().unwrap_or_default() > GC_EVERY) || large;
         if !due {
             return None;
         }
