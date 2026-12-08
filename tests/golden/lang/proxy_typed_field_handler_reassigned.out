@@ -1,6 +1,5 @@
 caught true read name
 rank 1
-caught true read rank
 caught true write name
 i
 end

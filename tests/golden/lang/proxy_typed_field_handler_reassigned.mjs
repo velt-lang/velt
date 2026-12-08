@@ -35,38 +35,18 @@ try {
 }
 console.log("rank", rank(it));
 
-let g = {};
-[g] = [
-  {
-    get(t, k, r) {
-      if (k === "rank") {
-        throw new SigxError("read rank");
-      }
-      return Reflect.get(t, k, r);
-    },
+let w = {};
+w = {
+  set(t, k, v, r) {
+    throw new SigxError("write " + String(k));
   },
-];
-const it2 = new Proxy(new Item(), g);
+};
+const it2 = new Proxy(new Item(), w);
 try {
-  console.log(rank(it2));
-} catch (e) {
-  console.log("caught", e instanceof SigxError, e.message);
-}
-
-let s = {};
-({ s } = {
-  s: {
-    set(t, k, v, r) {
-      throw new SigxError("write " + String(k));
-    },
-  },
-});
-const it3 = new Proxy(new Item(), s);
-try {
-  it3.name = "j";
+  it2.name = "j";
   console.log("written");
 } catch (e) {
   console.log("caught", e instanceof SigxError, e.message);
 }
-console.log(read(it3));
+console.log(read(it2));
 console.log("end");

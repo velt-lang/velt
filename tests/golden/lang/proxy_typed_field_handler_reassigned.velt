@@ -1,7 +1,8 @@
-// A typed proxy's field read throws what its `get` trap throws when the handler got the trap by
-// being reassigned as a whole (#4396): the gate that leaves reads of handlers without `get` or
-// `set` traps throwing nothing follows `h = { ... }`, `[h] = [...]` and `({ h } = ...)` as it
-// follows the declaration. Each `catch` takes the trap's error, as in Node.
+// A typed proxy's field read and write throw what its traps throw when the handler got its
+// `get` or `set` trap by being reassigned as a whole (#4396): the gate that leaves reads of
+// handlers without either trap throwing nothing follows `h = { ... }` as it follows the
+// declaration. Each `catch` takes the trap's error, as in Node. The destructuring forms are
+// proxy_typed_field_handler_destructured.
 // Node twin: proxy_typed_field_handler_reassigned.mjs.
 class SigxError extends Error {}
 
@@ -39,38 +40,18 @@ try {
 }
 console.log("rank", rank(it));
 
-let g: ProxyHandler<any> = {};
-[g] = [
-  {
-    get(t: any, k: any, r: any): any {
-      if (k === "rank") {
-        throw new SigxError("read rank");
-      }
-      return Reflect.get(t, k, r);
-    },
+let w: ProxyHandler<any> = {};
+w = {
+  set(t: any, k: any, v: any, r: any): boolean {
+    throw new SigxError("write " + String(k));
   },
-];
-const it2 = new Proxy(new Item(), g) as Item;
+};
+const it2 = new Proxy(new Item(), w) as Item;
 try {
-  console.log(rank(it2));
-} catch (e) {
-  console.log("caught", e instanceof SigxError, (e as Error).message);
-}
-
-let s: ProxyHandler<any> = {};
-({ s } = {
-  s: {
-    set(t: any, k: any, v: any, r: any): boolean {
-      throw new SigxError("write " + String(k));
-    },
-  },
-});
-const it3 = new Proxy(new Item(), s) as Item;
-try {
-  it3.name = "j";
+  it2.name = "j";
   console.log("written");
 } catch (e) {
   console.log("caught", e instanceof SigxError, (e as Error).message);
 }
-console.log(read(it3));
+console.log(read(it2));
 console.log("end");
