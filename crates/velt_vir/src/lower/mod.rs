@@ -100,6 +100,7 @@ mod callers_own;
 mod cell_fields;
 mod cells;
 mod cfg;
+mod class_ids;
 mod class_test;
 mod cleanup;
 mod closure;

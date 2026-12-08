@@ -1,6 +1,7 @@
 //! Vtables as read-only tables of function addresses (static data with relocations). Slot `k`
-//! lives at byte offset `8 * (k + 9)`: the nine negative slots are the class id of the concrete
-//! type (a `u64`, not an address: 0 for types that are not classes; class_test.rs), a `struct`
+//! lives at byte offset `8 * (k + 10)`: the ten negative slots are the class id of the concrete
+//! type (a `u64`, not an address: 0 for types that are not classes; class_test.rs), its display (the
+//! address of its class's list of ancestor ids, class_ids.rs; an empty one for other types), a `struct`
 //! value's content equality and hash in its interface tables (`BitsEq` / `BitsHash`, #641: two
 //! interface values of one struct type compare by content, generic structs included), the transfer
 //! to another thread, the class name (a static string, class tables only; in the table of an interface whose
@@ -19,11 +20,17 @@ use crate::lower::weak_object::WeakSlot;
 use crate::lower::{cint, ice, Cx, FnLower, Work};
 use crate::vir::{BinOp, Const, Operand, Place, Proj, Rvalue, StaticData, StaticId, Ty};
 
-/// Number of negative slots in front of slot 0.
-pub(in crate::lower) const HIDDEN: i128 = 9;
+/// Number of negative slots in front of slot 0 (std/lang/hooks/fn_props_core.velt counts them too).
+pub(in crate::lower) const HIDDEN: i128 = 10;
 
 /// The class id of the concrete type, at byte 0 (an integer, so not a relocation).
-const SLOT_CLASS_ID: i128 = -9;
+const SLOT_CLASS_ID: i128 = -10;
+
+/// The display of the concrete type's class (`Cx::display_of`, class_test.rs `display_test`).
+const SLOT_DISPLAY: i128 = -9;
+
+/// The byte offset of `SLOT_DISPLAY`.
+pub(in crate::lower) const DISPLAY_OFFSET: i128 = 8 * (SLOT_DISPLAY + HIDDEN);
 
 /// A `struct` value's `Glue::BitsEq` and `Glue::BitsHash`, in its interface tables (#641; 0 in
 /// every other table): same.rs `dyn_values_same`, glue/eq.rs `dyn_value_hash`.
@@ -96,7 +103,7 @@ impl Cx<'_> {
         // The tables of the interfaces an implementation's values convert to (lower/upcast.rs),
         // filled in once this table is registered: two interfaces may convert to each other.
         let mut targets: Vec<(i128, VtableKey)> = vec![];
-        let (entries, id) = match key {
+        let (mut entries, id) = match key {
             VtableKey::Class(cls) => {
                 self.note_vtable_type(cls);
                 if let Some(slot) = self.disposed_link(cls) {
@@ -165,6 +172,14 @@ impl Cx<'_> {
             }
             VtableKey::ClosureAny(..) => unreachable!("ICE: made by closure_any_table"),
         };
+        // Every table has a display, which an `instanceof` test reads (class_test.rs).
+        let display = match key {
+            VtableKey::Class(t) | VtableKey::Disposed(t) | VtableKey::Impl(_, t) => {
+                self.display_of(t)
+            }
+            _ => self.empty_display(),
+        };
+        entries.push((SLOT_DISPLAY, Const::Static(display)));
         let tag = match key {
             VtableKey::Impl(index, ty) if self.is_any_impl(index) => Some(self.any_tag(ty)),
             _ => None,
@@ -195,7 +210,6 @@ impl Cx<'_> {
             Some(_) => n.max(slot_weak + HIDDEN + 1),
             None => n,
         };
-        let mut entries = entries;
         if let Some(WeakSlot::Trace(f)) = &weak {
             entries.push((slot_weak, f.clone()));
         }
