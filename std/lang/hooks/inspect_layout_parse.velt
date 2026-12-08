@@ -402,22 +402,18 @@ function skipQuoted(l: Layout): bool {
  * (`[Symbol(d)]`) up to the `)]: ` after it, whatever brackets its description holds.
  */
 function skipBracketed(l: Layout): bool {
-  if (startsWith(l, l.i, "[Symbol(")) {
-    for (let j = l.i + 8; j + 3 < l.end; j++) {
-      if (startsWith(l, j, ")]: ")) {
-        for (let k = l.i; k < j; k++) {
-          l.unplain = l.unplain || unplainByte(byte(l, k));
-        }
-        l.i = j + 2;
-        return true;
-      }
-    }
-  }
+  // `[S` and `(` at 7: of the bracketed atoms the printer writes, only `[Symbol(`.
+  const symbol = l.i + 8 < l.end && byte(l, l.i + 1) == 0x53 && byte(l, l.i + 7) == 0x28;
   let depth: u64 = 0;
   for (let j = l.i; j < l.end; j++) {
     const c = byte(l, j);
     l.unplain = l.unplain || unplainByte(c);
-    if (c == 0x5b) {
+    if (symbol) {
+      if (c == 0x29 && j + 3 < l.end && byte(l, j + 1) == 0x5d && byte(l, j + 2) == 0x3a) {
+        l.i = j + 2;
+        return true;
+      }
+    } else if (c == 0x5b) {
       depth += 1;
     } else if (c == 0x5d) {
       depth -= 1;
