@@ -117,6 +117,7 @@ mod addr_forward;
 mod append_versions;
 mod borrowed_copies;
 mod bounds;
+mod cache;
 mod callgraph;
 mod char_cursor;
 mod check_spans;
@@ -656,6 +657,9 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
     // Call-site hints stand for one call site (`inline::hints`); `settle` ran at `Speed` only.
     t.time("inline_hints", || inline::hints::check(program, speed));
     t.time("dead_funcs", || dead_funcs::run(program));
+    if speed {
+        cache::check_round_trip(program);
+    }
 }
 
 /// `work` on each of `funcs`, on several threads when there are enough functions (`parallel`):
