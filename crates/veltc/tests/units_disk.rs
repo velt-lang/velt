@@ -6,20 +6,23 @@
 mod no_window;
 mod test_dir;
 
-/// `velt check` of `src` by units with std's unit kept in `disk`: whether it passed, and its
-/// stderr.
-fn check_on_disk(disk: &std::path::Path, src: &str) -> (bool, String) {
+/// `velt check` of `src` by units with std's unit kept in `disk`, `VELT_UNITS_DECODE_TRACE` set to
+/// `trace` if given: whether it passed, and its stderr.
+fn check_on_disk(disk: &std::path::Path, src: &str, trace: Option<&str>) -> (bool, String) {
     let dir = test_dir::TestDir::new();
     std::fs::write(dir.path().join("main.velt"), src).unwrap();
-    let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
-        .args(["check", "main.velt"])
+    let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
+    cmd.args(["check", "main.velt"])
         .current_dir(dir.path())
         .env("VELT_UNITS", "2")
         .env("VELT_UNITS_DISK", disk)
         .env("VELT_BUILD_CACHE", "off")
         .env_remove("VELT_UNITS_FREEZE")
-        .output()
-        .unwrap();
+        .env_remove("VELT_UNITS_DECODE_TRACE");
+    if let Some(t) = trace {
+        cmd.env("VELT_UNITS_DECODE_TRACE", t);
+    }
+    let out = cmd.output().unwrap();
     let said = String::from_utf8_lossy(&out.stderr).into_owned();
     (out.status.success(), said)
 }
@@ -56,11 +59,11 @@ function main() {
 "#;
     let dir = test_dir::TestDir::new();
     let disk = dir.path().join("units");
-    let (ok, said) = check_on_disk(&disk, src);
+    let (ok, said) = check_on_disk(&disk, src, None);
     assert!(ok, "{said}");
     assert!(!said.contains("not kept on disk"), "{said}");
     assert_eq!(units_in(&disk), 1, "{said}");
-    let (ok, said) = check_on_disk(&disk, src);
+    let (ok, said) = check_on_disk(&disk, src, None);
     assert!(ok, "{said}");
     assert!(said.contains("std's unit loaded from disk"), "{said}");
 }
@@ -72,7 +75,7 @@ fn a_program_that_shapes_std_says_why_it_keeps_no_unit() {
                function main() {\n  console.log(f(1));\n}\n";
     let dir = test_dir::TestDir::new();
     let disk = dir.path().join("units");
-    let (ok, said) = check_on_disk(&disk, src);
+    let (ok, said) = check_on_disk(&disk, src, None);
     assert!(ok, "{said}");
     assert!(
         said.contains("std's unit not kept on disk: the program has overloads"),
@@ -80,3 +83,33 @@ fn a_program_that_shapes_std_says_why_it_keeps_no_unit() {
     );
     assert_eq!(units_in(&disk), 0, "{said}");
 }
+
+/// A check that loads std's unit from disk decodes only the std definitions the program has, not
+/// all of them: the passes over every definition ask whether the program has a std one before
+/// reading it (reading decodes it), and the methods of std's classes by owner come from the
+/// unit's summary. Before, the local-async graph read every std body and the live walk every std
+/// definition's owner, so a hello world decoded over 36,000 entries.
+#[test]
+fn a_check_from_std_s_unit_on_disk_decodes_only_the_std_code_the_program_has() {
+    let src = "class Greeter {\n  name = \"world\";\n  greet(): string {\n    return `hello ${this.name}`;\n  }\n}\n\
+               async function later(): Promise<number> {\n  return 1;\n}\n\
+               async function main() {\n  console.log(new Greeter().greet(), await later());\n}\n";
+    let dir = test_dir::TestDir::new();
+    let disk = dir.path().join("units");
+    let (ok, said) = check_on_disk(&disk, src, None);
+    assert!(ok, "{said}");
+    let (ok, said) = check_on_disk(&disk, src, Some("count"));
+    assert!(ok, "{said}");
+    assert!(said.contains("std's unit loaded from disk"), "{said}");
+    let total: usize = (said.lines())
+        .find_map(|l| l.strip_prefix("velt-decode: total "))
+        .and_then(|n| n.trim().parse().ok())
+        .unwrap_or_else(|| panic!("no decode count: {said}"));
+    assert!(
+        total < DECODED_AT_MOST,
+        "{total} definitions decoded: {said}"
+    );
+}
+
+/// The bound for the test above: a few times what the program's std code takes.
+const DECODED_AT_MOST: usize = 6_000;

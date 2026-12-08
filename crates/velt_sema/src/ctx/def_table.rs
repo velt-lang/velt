@@ -202,17 +202,21 @@ pub(crate) mod decoded {
     pub(crate) fn count() {
         N.with(|n| n.set(n.get() + 1));
     }
-    #[cfg(test)]
     pub(crate) fn get() -> usize {
         N.with(Cell::get)
     }
 
-    /// `VELT_UNITS_DECODE_TRACE=1`: where entries are first decoded, counted by the first two
-    /// frames outside this table and printed by [`report`] (a profiling aid; off, it is one
-    /// check on the cold path).
+    /// `VELT_UNITS_DECODE_TRACE`: [`report`] prints how many entries were decoded on demand
+    /// (`count`), and with any other value also where each was first decoded, counted by the
+    /// first two frames outside this table (a profiling aid; off, it is one check on the cold
+    /// path).
+    fn mode() -> Option<bool> {
+        static ON: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+        *ON.get_or_init(|| std::env::var_os("VELT_UNITS_DECODE_TRACE").map(|v| v != "count"))
+    }
+
     fn tracing() -> bool {
-        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *ON.get_or_init(|| std::env::var_os("VELT_UNITS_DECODE_TRACE").is_some())
+        mode() == Some(true)
     }
 
     thread_local! {
@@ -240,8 +244,13 @@ pub(crate) mod decoded {
         SITES.with(|s| *s.borrow_mut().entry(key).or_default() += 1);
     }
 
-    /// Prints the traced first-decode sites to stderr, most first.
+    /// Prints the number of entries decoded on demand and the traced first-decode sites to
+    /// stderr, most first.
     pub(crate) fn report() {
+        if mode().is_none() {
+            return;
+        }
+        eprintln!("velt-decode: total {}", get());
         let sites = SITES.with(|s| std::mem::take(&mut *s.borrow_mut()));
         let mut v: Vec<_> = sites.into_iter().collect();
         v.sort_by(|a, b| b.1.cmp(&a.1));
