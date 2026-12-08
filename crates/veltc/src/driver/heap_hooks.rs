@@ -12,7 +12,8 @@
 //! - under the JIT (`velt dev`) nor on a JS host (`wasm32-unknown-unknown`), whose runtimes keep
 //!   their own;
 //! - with a runtime built without the `mimalloc` feature, which has no `mi_*` functions to link;
-//! - when the runtime's symbol index can't be read (no runtime found, not an archive).
+//! - when the runtime's symbol index can't be read (no runtime found, not an archive; a file
+//!   that stays unreadable, after the reader's tries, also prints a warning).
 //!
 //! `VELT_HEAP_HOOKS=0` turns them off: the program then allocates through the runtime, and no
 //! block is checked or counted by std.
@@ -51,13 +52,33 @@ pub(super) fn heap_hooks(release: bool, jit: bool, target: &str) -> bool {
         if let Some((_, p)) = known.iter().find(|(t, _)| t == target) {
             return *p;
         }
-        let p = velt_link::find_runtime_lib(target)
-            .ok()
-            .and_then(|lib| velt_link::runtime_lib_profile(&lib));
+        let p = velt_link::find_runtime_lib(target).ok().and_then(|lib| {
+            let profile = velt_link::read_runtime_lib_profile(&lib);
+            readable(profile, |e| {
+                crate::style::warning(&format!(
+                    "could not read the runtime library {} ({e}): this build allocates through \
+                     the runtime's functions instead of std's heap hooks",
+                    lib.display()
+                ))
+            })
+        });
         known.push((target.to_string(), p));
         p
     };
     decide(env, runtime)
+}
+
+/// The profile read, or none when the runtime library found couldn't be read (after
+/// `read_runtime_lib_profile`'s tries): then `warn` says so, since the build gets other code than
+/// with a runtime it reads.
+fn readable(
+    profile: std::io::Result<Option<RuntimeProfile>>,
+    warn: impl FnOnce(&std::io::Error),
+) -> Option<RuntimeProfile> {
+    profile.unwrap_or_else(|e| {
+        warn(&e);
+        None
+    })
 }
 
 /// Do the prebuilt objects (std_cache/prebuilt.rs) of a build for `target` (`release` or not,
@@ -113,6 +134,26 @@ mod tests {
         assert!(!with(&[], Some((true, false))));
         // A runtime that can't be read.
         assert!(!with(&[], None));
+    }
+
+    /// A runtime library that stays unreadable gives no hooks, and says so; a profile read, or a
+    /// file that is no archive, says nothing.
+    #[test]
+    fn an_unreadable_runtime_warns() {
+        let mut warned = vec![];
+        let held = Err(std::io::Error::from_raw_os_error(32));
+        assert_eq!(readable(held, |e| warned.push(e.to_string())), None);
+        assert_eq!(warned.len(), 1);
+        let p = RuntimeProfile {
+            debug: false,
+            mimalloc: true,
+        };
+        assert_eq!(
+            readable(Ok(Some(p)), |_| warned.push("read".into())),
+            Some(p)
+        );
+        assert_eq!(readable(Ok(None), |_| warned.push("none".into())), None);
+        assert_eq!(warned.len(), 1);
     }
 
     #[test]

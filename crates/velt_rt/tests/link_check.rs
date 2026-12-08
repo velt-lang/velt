@@ -107,10 +107,14 @@ fn runtime_lib() -> PathBuf {
     p
 }
 
+/// The directory of program `name`'s files, one per test process: runs of this test at once
+/// (the repeated runs of changed tests) would otherwise compile, link and start each other's
+/// files half-written (`LNK1104: cannot open file ...\main.obj`, or a sharing violation starting
+/// the executable another run is linking).
 fn work_dir(name: &str) -> PathBuf {
     let d = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join("velt_rt_link_check")
-        .join(name);
+        .join(format!("{name}-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
     d
 }
@@ -231,8 +235,14 @@ fn build(name: &str, body: &str) -> Option<PathBuf> {
     Some(exe)
 }
 
+/// Runs the program just linked, then removes its directory (`work_dir`; what can't be removed
+/// yet stays).
 fn run(exe: &Path) -> Output {
-    command(exe).output().unwrap()
+    let out = command(exe).output().unwrap();
+    if let Some(dir) = exe.parent() {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    out
 }
 
 fn text(b: &[u8]) -> String {

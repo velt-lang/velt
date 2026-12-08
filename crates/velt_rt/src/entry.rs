@@ -47,30 +47,17 @@ pub fn run_main(velt_main: extern "C" fn() -> i32) -> i32 {
 fn finish(code: i32) -> i32 {
     #[cfg(velt_rt_host)]
     if code == 0 {
-        // What can still make progress (servers, timers, tasks) kept the program alive before
-        // `velt_main` returned: the executor in Velt ends it (std/lang/hooks/sched_end.velt), as
-        // Node's event loop does. After a failure (an uncaught error, or an exit code) nothing
-        // waits.
-        crate::str::stats::settle(tasks_may_run);
         // The leak counters see what the runtime keeps per process as freed (std dropped module
         // state and function properties already: module_blocks.velt, fn_props_env.velt).
         // Otherwise it is kept to the end, as in Node, where nothing runs at exit.
         if crate::str::stats::counting() {
             statics_drop_at_exit();
         }
-        crate::str::stats::freeze(tasks_may_run);
+        crate::str::stats::freeze();
     }
     #[cfg(velt_rt_host)]
     crate::str::stats::report();
     code
-}
-
-/// Whether a block may still be freed (for the leak counters): a Rust waker is giving back its
-/// reference to a task of the executor in Velt, which may be the last (a reactor thread's late
-/// wake of a task that is done).
-#[cfg(velt_rt_host)]
-fn tasks_may_run() -> bool {
-    crate::task::waker::giving_back()
 }
 
 /// The program's function releasing what its static atomics hold (`velt_rt_statics`).

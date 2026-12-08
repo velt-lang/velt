@@ -149,7 +149,7 @@ unsafe function sum(p: Ptr<f32>, n: usize): f32 { … }
 | `CString` | `const char *` | an owned NUL-terminated copy (`new CString(s)`, refusing a NUL inside) |
 | `Out<T>` | `T *` | the `value` C writes through the pointer: a number, `bool`, `Ptr<U> \| null` for a `U **`, or a C struct |
 | `Ref<S>` | `const S *` | a C struct C reads: the call passes the struct, and C gets the address of a copy, borrowed for the call; `Ref<S> \| null` passes `NULL` for `null` |
-| a `declare c struct` | the struct by value | x86-64 Linux, macOS (System V) and Windows (Win64), arm64 Linux and macOS (AAPCS64); other targets refuse it until their convention comes |
+| a `declare c struct` | the struct by value | x86-64 Linux, macOS (System V) and Windows (Win64), arm64 Linux, macOS and Windows (AAPCS64), wasm32 |
 | `void` | `void` | as a result |
 
 - **No hidden conversions.** A `string` crosses only as a `StrBytes` parameter (the declaration
@@ -209,6 +209,9 @@ unsafe function sum(p: Ptr<f32>, n: usize): f32 { … }
   is read where the parameter is written or through a type alias (`type Flags = readonly
   Flag[]`). The header check compares the elements by the definition they name, and takes
   `void *` as for numbers (`fwrite`, `qsort`).
+- **`Ptr.cast<U>(p)`** (unsafe) is the same address as a pointer to a `U`, `(U *)p` in C: the
+  pointee of `p` is inferred (sema `static_call.rs`; Velt has no partial inference of type
+  arguments otherwise). Nothing is converted or checked; a `Ptr<T> | null` is narrowed first.
 - **A pointer in the language** is Copy, prints as `Ptr(0x7ffd5e8c1a30)`, compares and hashes by
   address, narrows and is truthy, and crosses workers as it is. Text of it (`${p}`, also as an
   element, `${[p]}`), `typeof`, ordering, arithmetic, JSON, a pointer to another C type, and
@@ -381,7 +384,7 @@ declare c struct CGRect { origin: CGPoint; size: CGSize; }
   read is its byte's truth to C, 0 or not, so a byte holding 2 is `true` (and `=== true`).
 - On wasm32 C's pointers, `size_t` and `ssize_t` are 4 bytes and Velt's 8, so `Ptr.read` and
   `Ptr.write` of a type holding one are compile errors naming the target; a struct of other
-  fields is C's layout there too.
+  fields is C's layout there too. By value, such a struct crosses converted (below).
 - **By value**: a C struct is a parameter or result of a `declare c` function, passed as the
   target's C calling convention classifies it (`crates/velt_vir/src/c_struct_abi/`, one module
   per convention, one table both backends follow through `vir::ExternFn::c_abi`):
@@ -393,25 +396,39 @@ declare c struct CGRect { origin: CGPoint; size: CGSize; }
   - **Win64** (x86-64 Windows): a struct of 1, 2, 4 or 8 bytes crosses as an integer in its
     argument's register or slot, floats too; any other is passed by reference, the address of a
     copy the caller makes. A result of those sizes comes back in RAX, any other through `sret`.
-  - **AAPCS64** (arm64 Linux, and Apple's variant): an HFA (one to four fields, all `f32` or all
+  - **AAPCS64** (arm64 Linux and Windows, and Apple's variant): an HFA (one to four fields, all `f32` or all
     `f64`) crosses in that many vector registers, any other struct of 16 bytes or less in one or
     two integer registers, all or none; a struct that doesn't fit goes on the stack and uses up
     its class's registers, so the arguments of that class after it go there too (lowering passes
     zeros in the registers left). A larger struct is passed by reference, and a larger result
     comes back through x8. Apple's variant packs stack arguments by size, so an `f32` HFA on its
-    stack takes four bytes a field where Linux's slot is eight-byte aligned.
+    stack takes four bytes a field where Linux's slot is eight-byte aligned. Windows on arm64
+    passes a non-variadic call's structs as Linux does (clang's IR for both is the same); its
+    differences are in variadic calls.
+  - **wasm32** (`wasm32-wasip1`, `wasm32-unknown-unknown`; clang's basic C ABI there): a struct
+    of one scalar field (through nested structs of one field), as big as the struct, crosses as
+    that scalar; any other is passed as the address of a copy in the caller's frame (`byval`)
+    and returned through `sret`. A struct holding a pointer, `usize` or `isize`, which Velt
+    holds in 8 bytes there and C in 4, crosses as its twin in C's layout, built field by field
+    (`lower/c_struct_wasm.rs`): narrowed to 32 bits on the way to C, widened on the way back. A
+    `usize` or `isize` keeps its low 32 bits, as a `size_t` argument does; a pointer has no more.
+    A `Ref<S>` of one passes the address of such a twin. An `Out<S>` or an array of one, which C
+    writes in place, is an error on wasm32.
 
   A struct result arriving from C has its non-null pointer fields checked as `Ptr.read` does.
-  Other targets (wasm32, Windows on arm64), a variadic function's struct and an `@export`
-  function's struct are errors until their layers; `velt build` reports the target's at the
-  declaration. tests/c_struct_by_value.rs is the differential test: generated C functions over
-  23 struct shapes and the cases where registers run out, called from debug (Cranelift) and
+  A variadic function's struct and an `@export` function's struct are errors until their
+  layers; `velt build` reports them at the declaration.
+  tests/c_struct_by_value.rs is the differential test: generated C functions over 32 struct
+  shapes and the cases where registers run out, called from debug (Cranelift) and
   release (LLVM) builds, every field compared in both directions, on the host or, with
   `VELT_ABI_TARGET`, for another target under an emulator (scripts/abi-cross.sh runs arm64 Linux
-  under qemu). CI runs it on x86-64 Linux (the c-headers job) and arm64 Linux (c-struct-abi) for
-  every pull request that touches it, and on macOS and Windows nightly; the c-headers job also
-  compares every C function's signature in Velt's LLVM IR with clang's for Win64, Apple's arm64
-  and arm64 Linux.
+  under qemu). On wasm32 the same shapes are called from a module of a copy of std (only std
+  calls C there), with the C compiled for the target by zig and linked into the module, under
+  wasmtime (`wasm32-wasip1`) and in the JS glue under node (`wasm32-unknown-unknown`), debug and
+  release. CI runs it on x86-64 Linux (the c-headers job, wasm32 too) and arm64 Linux and
+  Windows (c-struct-abi) for every pull request that touches it, and on macOS and x86-64 Windows
+  nightly; the c-headers job also compares every C function's signature in Velt's LLVM IR with
+  clang's for Win64, Apple's arm64, arm64 Linux and arm64 Windows.
 - It has no identity, so every comparison compares its content, with the numbers in it compared
   as the operation compares numbers: `===`, `==` and `indexOf` by IEEE, `Object.is` by
   SameValue, `Map` and `Set` keys and `includes` by SameValueZero.
@@ -755,8 +772,7 @@ must not depend on code elsewhere.
 ## Limitations
 
 - `declare c` calls are synchronous.
-- A C struct crosses by value only on x86-64 (Linux, macOS, Windows) and arm64 Linux and macOS,
-  and not in a variadic function's `...` or to an `@export` function. C arrays in structs are not
+- A C struct doesn't cross by value in a variadic function's `...` or to an `@export` function. C arrays in structs are not
   supported. An array of structs C writes (`S[]`) can't hold a `bool` or a non-null pointer
   field, which C could write as no Velt value; `readonly S[]` can, against a `const` pointer.
   An array of structs crosses from its first element only: `S[]` has no `subarray`, and a
@@ -775,8 +791,7 @@ must not depend on code elsewhere.
 
 ## Not yet implemented
 
-- **C structs by value on the remaining targets** (wasm32, Windows on arm64), in a variadic
-  function's `...` and to an `@export` function. C arrays become fields once Velt has
+- **C structs by value in a variadic function's `...` and to an `@export` function.** C arrays become fields once Velt has
   fixed-size arrays.
 - **A position in an array of C structs**, as `subarray` gives one in an array of numbers: a
   C function is given an `S[]` from its first element only.
@@ -800,10 +815,10 @@ must not depend on code elsewhere.
   `Completion<R>` that native code completes once from any thread through a small public C
   header, `velt.h` (`velt_complete`, `velt_fail`, `velt_cancelled`, `velt_alloc`).
 - **Rust crates through `declare c`**: a `crate` library kind, built with cargo, exporting
-  `extern "C"` functions checked against a header generated from the crate; `velt.h` exposing
-  Velt's reactor (socket readiness, wakers, spawning, timers) so crates generic over the standard
-  async I/O traits run on Velt's scheduler without thread hops (the Rust-specific native ABI
-  this replaces is gone, #2563).
+  `extern "C"` functions checked against a header generated from the crate, called like any C
+  library: blocking calls on the library's pool, non-blocking ones through `Completion<R>`, and
+  no reactor API in `velt.h` (owner, 2026-12-03: Rust is treated as any FFI, like C; the
+  Rust-specific native ABI this replaces is gone, #2563).
 - **C++ and Zig sources**, a system library a source needs, and macOS frameworks built from
   sources with a publisher-supplied SDK (`--macos-sdk`).
 - **Fetched sources**: `sources` read from a git repository or a URL pinned by hash.

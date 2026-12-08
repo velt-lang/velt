@@ -129,7 +129,11 @@ impl Ctx<'_> {
             Some(Item::Def(d)) if self.try_fn(d).is_some() => Some(d),
             _ => {
                 // A refused demand throws this check away: the next has the module up front.
-                if self.loads.is_some() && !self.load_refused() {
+                if self.loads.is_some()
+                    && !self.load_refused()
+                    && !self.missing_hooks.contains(&hook.name)
+                {
+                    self.missing_hooks.push(hook.name);
                     let msg = format!(
                         "ICE: std's `{}` ({}) is not loaded, which the compiler calls",
                         hook.item,
