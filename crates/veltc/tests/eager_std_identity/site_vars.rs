@@ -74,6 +74,29 @@ const KNOWN: &[(&str, Kind)] = &[
         "site_vars_identity/review_pr_p06_error.velt",
         Kind::Diagnostics("error: mismatched types"),
     ),
+    // Goldens added later that differ the same way (#2602): with variables, a function type's or
+    // a catch's set holds an error the set found without them misses, so a layout or a value's
+    // representation differs, the program builds only with them, or needs one more round.
+    (
+        "golden/lang/const_read_before_initialization_caught.velt",
+        Kind::Vir("ReferenceError object"),
+    ),
+    (
+        "golden/lang/fewer_param_hiding_generic_cast.velt",
+        Kind::Vir("_V4read_T3f64"),
+    ),
+    (
+        "golden/lang/generator_default_throws_typed_value.velt",
+        Kind::Builds(true),
+    ),
+    (
+        "golden/lang/generator_default_typed_value.velt",
+        Kind::Rounds,
+    ),
+    (
+        "golden/std/bigint_errors.velt",
+        Kind::Vir("Error | RangeError | PanicError::Error"),
+    ),
 ];
 
 /// Where the VIR starts in what [`vir`] returns for a program that builds.
