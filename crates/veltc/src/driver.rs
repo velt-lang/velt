@@ -29,6 +29,7 @@ mod sema_stage;
 mod std_load;
 mod std_summary;
 mod units_key;
+mod vir_key;
 pub(crate) use debug_runtime::debug_runtime;
 use sema_stage::sema_stage;
 use std_load::load_options;

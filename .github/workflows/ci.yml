@@ -119,8 +119,18 @@ jobs:
       # touches the code loading std on demand, which only this plan knows (the queue's `--full`
       # doesn't), and the sample, one golden in 8, otherwise (`vir_identity_pr`,
       # `Plan::vir_identity_pr`; crates/veltc/tests/eager_std_identity.rs).
+      # Goldens passed by identity (crates/veltc/tests/golden_skip), by the keys main saved.
+      - uses: actions/cache/restore@v4
+        if: matrix.part == 'golden'
+        continue-on-error: true
+        with:
+          path: golden-keys
+          key: velt-golden-keys-${{ github.sha }}
+          restore-keys: velt-golden-keys-
+          enableCrossOsArchive: true
       - name: cargo xtask check --part ${{ matrix.part == 'golden' && 'golden,wasm' || matrix.part }}
         env:
+          VELT_GOLDEN_PASSED: ${{ matrix.part == 'golden' && format('{0}/golden-keys/passed.txt', github.workspace) || '' }}
           VELT_VIR_IDENTITY: ${{ matrix.part == 'golden' && steps.plan.outputs.vir_identity_pr || '' }}
           # `--full` knows no changes, so it leaves the robustness sweep to the environment.
           VELT_ROBUSTNESS: >-
@@ -553,6 +563,55 @@ jobs:
       - name: only the newest clang objects stay
         run: |
           gh cache list --ref refs/heads/main --key "velt-clang-objects-$RUNNER_OS-$RUNNER_ARCH-" \
+            --sort created_at --order desc --limit 100 --json id --jq '.[2:][].id' |
+            while read -r id; do gh cache delete "$id"; done
+
+  # The keys of the goldens' runs that passed in the queue or merge train run that tested this
+  # commit (its golden shards' artifacts, crates/veltc/tests/golden_skip), added to the newest
+  # entry and saved, so the next runs pass those runs by identity instead of building and running
+  # them again. A key holds everything a run builds and runs with, so a key of an older commit
+  # stays true; the newest 200,000 stay. As for `clang-objects`: no token in the workspace, only
+  # files named as keys, and any failure leaves the newest entry as it was.
+  golden-keys:
+    needs: main-plan
+    if: github.event_name == 'push' && needs.main-plan.outputs.queue_run != ''
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/cache/restore@v4
+        with:
+          path: golden-keys
+          key: velt-golden-keys-${{ github.sha }}
+          restore-keys: velt-golden-keys-
+          enableCrossOsArchive: true
+      - name: the keys from the queue
+        env:
+          RUN: ${{ needs.main-plan.outputs.queue_run }}
+        run: |
+          gh run download "$RUN" --pattern 'golden-keys-*' --dir "$RUNNER_TEMP/golden-keys"
+          mkdir -p golden-keys
+          touch golden-keys/passed.txt
+          find "$RUNNER_TEMP/golden-keys" -type f -exec cat {} + > "$RUNNER_TEMP/new.txt"
+          grep -qE '^[0-9a-f]{64}$' "$RUNNER_TEMP/new.txt" || { echo "no keys"; exit 1; }
+          cat "$RUNNER_TEMP/new.txt" golden-keys/passed.txt | grep -E '^[0-9a-f]{64}$' |
+            awk '!seen[$0]++' | head -n 200000 > "$RUNNER_TEMP/passed.txt"
+          mv "$RUNNER_TEMP/passed.txt" golden-keys/passed.txt
+          wc -l golden-keys/passed.txt
+      - uses: actions/cache/save@v4
+        with:
+          path: golden-keys
+          key: velt-golden-keys-${{ github.sha }}
+          enableCrossOsArchive: true
+      - name: only the newest golden keys stay
+        run: |
+          gh cache list --ref refs/heads/main --key velt-golden-keys- \
             --sort created_at --order desc --limit 100 --json id --jq '.[2:][].id' |
             while read -r id; do gh cache delete "$id"; done
 

@@ -242,6 +242,24 @@ not a reason for another round.
   limit. GitHub evicts what was used least recently once the total passes that limit, which can
   reach entries idle for only a few hours, so a key that every job restores stays and one that sits
   idle doesn't.
+- Goldens passed by identity (`crates/veltc/tests/golden_skip`): a golden's run is not built and
+  run again when its key is one that passed. `velt` takes the key inside the run's own build,
+  where code generation would start (`VELT_VIR_KEY_OUT`, `crates/veltc/src/driver/vir_key.rs`):
+  the optimized VIR, std's cached and prebuilt objects by their bytes, the code generation
+  options, the C libraries, the runtime's kind and the warnings; the test adds the sources of
+  everything after that point (backends, linker, runtime, `velt`'s link and run, this test), the
+  toolchain's versions, the machine, the environment and the golden's own files. A change to the
+  runtime, a backend or the harness runs every golden; a change to std or the front end runs the
+  goldens whose code it changed. Goldens in a package, that need a service or that find files by
+  the script's path always run. Each golden shard of a queue or merge train run uploads the keys
+  of its goldens that passed (`golden-keys-<os>-<n>`); the push to `main` from that run adds them
+  to the newest `velt-golden-keys-<sha>` cache entry (`golden-keys` in ci.yml, as `clang-objects`
+  does), and pull requests, the queue, trains and the gate after a push restore it
+  (`VELT_GOLDEN_PASSED`); the scheduled gate doesn't, so every golden runs once a day. The summary
+  lists each golden passed by identity. A key holds what a run builds, links and runs with, so an
+  older key stays true; a missing or stale entry only runs more. The front end runs either way
+  (the key is its output): what this saves is code generation, the link and the run, about half
+  of a golden's time from a cold build cache, as CI's shards start.
 - The VIR identity (`veltc::eager_std_identity`, each golden built twice, with std loaded up front
   and on demand) compares a fixed sample everywhere but the nightly: one golden in 8, chosen by a
   hash of the golden's path, so a new golden moves no other in or out and every machine picks the
