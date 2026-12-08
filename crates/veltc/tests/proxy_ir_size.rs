@@ -84,10 +84,13 @@ const READ: &str = "const p = new Proxy({ a: 1 } as any, {});\nconsole.log(p.a a
 /// string builder is std's (#2196): the templates of the messages push through str_core's
 /// builder hooks and velt/lang/string/builder_push, and a string piece through `strAppend`
 /// (append.velt, about 7,200 lines), where the runtime's builder took one line a push; prebuilt
-/// in a real build. A real need can raise the budget; a new dependency of `Proxy` on the array
-/// algorithms or on `sort` can't get past it, nor can the executor (about 180,000 lines), which
-/// a program that runs no task never reaches.
-const READ_BUDGET: usize = 86_500;
+/// in a real build. About 1,400 more since a string that owns its bytes is std's (#2196):
+/// velt/lang/string/owned's `ownedText` (1,108 lines) copies a borrowed string through the
+/// builder and builder_push's `pushCounted` (320), where the runtime's copy took one line:
+/// 87,678 on Windows, 82,939 on Linux. A real need can raise the budget; a new dependency of `Proxy` on
+/// the array algorithms or on `sort` can't get past it, nor can the executor (about 180,000
+/// lines), which a program that runs no task never reaches.
+const READ_BUDGET: usize = 88_200;
 
 #[test]
 fn one_proxy_stays_within_its_budget() {
@@ -134,8 +137,14 @@ const PRINTS_ANY: &str = "const a: any = { a: 1 };\nconsole.log(a.a);\n";
 /// `strConcat`, `joinedText` and `loneOf`, as for `READ`, called by messages inlined into its
 /// main function and an index out of bounds: 62,628 on Windows. About 10,200 more since
 /// lowering's string builder is std's (#2196): the builder hooks and `strAppend`, as for `READ`:
-/// 72,987 on Windows with all of the above.
-const PRINTS_ANY_BUDGET: usize = 73_500;
+/// 72,987 on Windows with all of the above. About 3,100 more since std's own builder calls are
+/// std's builder (#2196): inspect_quote's `quotedText` builds the quoted text through it (3,142
+/// lines, 1,577 before), and str_core's `strbufAdopt` (790) and `strbufFinish` (363) and
+/// builder_push's `pushCounted` (320) are functions of their own; `byteSlice` +168. 76,122 on
+/// Windows, 72,631 on Linux. About 400 more since a string that owns its bytes is std's (#2196):
+/// `ownedText` (353) and builder_push's `pushText` (786) out of line, with `quotedText` 755
+/// fewer. 76,507 on Windows, 73,009 on Linux.
+const PRINTS_ANY_BUDGET: usize = 77_000;
 
 #[test]
 fn printing_an_any_stays_within_its_budget() {

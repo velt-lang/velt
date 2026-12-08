@@ -199,7 +199,12 @@ pub fn run(root: &Path, graph: &Graph, plan: &Plan, opts: &Options) -> Result<()
                 goldens.env("PATH", path);
             }
             if let Some(filter) = plan.golden_env() {
-                goldens.env("VELT_GOLDEN", filter);
+                let (var, value) = crate::os_subset::golden_filter(root, &filter)?;
+                // The other one, if the environment has it, would widen the selection.
+                goldens
+                    .env_remove("VELT_GOLDEN")
+                    .env_remove("VELT_GOLDEN_FILE");
+                goldens.env(var, value);
             }
             if let Some(modes) = &opts.golden_modes {
                 goldens.env("VELT_GOLDEN_MODES", modes);
@@ -207,7 +212,9 @@ pub fn run(root: &Path, graph: &Graph, plan: &Plan, opts: &Options) -> Result<()
             let modes = opts.golden_modes.as_deref().unwrap_or("debug + release");
             gate.step(&format!("goldens ({modes})"), &mut goldens)?;
             let modes = opts.golden_modes.as_deref();
-            gate.bundled_linker_goldens(golden(), plan.golden_env(), modes)?;
+            // The subset's own selection is too big for a second run: the usual few.
+            let linked = plan.golden_env().filter(|_| !plan.os_subset);
+            gate.bundled_linker_goldens(golden(), linked, modes)?;
         }
         if wasm {
             let test = archived(&manifest, |m| m.wasm.clone(), "wasm")?;
@@ -247,7 +254,12 @@ pub fn run(root: &Path, graph: &Graph, plan: &Plan, opts: &Options) -> Result<()
         }
         gate.step("std-lint", &mut lint)?;
     }
-    if part.has(Part::Test) && plan.full && opts.smoke && !cfg!(windows) && others {
+    if part.has(Part::Test)
+        && (plan.full || plan.os_subset)
+        && opts.smoke
+        && !cfg!(windows)
+        && others
+    {
         let velt = target_dir(root).join("debug/velt");
         let mut smoke = Command::new("sh");
         smoke.arg("scripts/smoke.sh").arg(velt);
@@ -459,8 +471,9 @@ impl Gate<'_> {
             c
         };
         tests.env("VELT_RT_PREBUILT", "1");
-        if let Some(filter) = plan.golden_env() {
-            // The WebAssembly goldens follow the golden selection.
+        // The WebAssembly goldens follow the golden selection (the subset runs none, and its
+        // selection may be longer than Windows allows an environment variable).
+        if let Some(filter) = plan.golden_env().filter(|_| !plan.os_subset) {
             tests.env("VELT_GOLDEN", filter);
         }
         tests.envs(plan.sweep_env());

@@ -423,7 +423,12 @@ opening it.
   really can differ there (the runtime, code generation and linking, those parts of the standard
   library, and a few files with a macOS branch), since GitHub often can't supply a macOS runner.
   `cargo xtask affected` says which and why. A break only macOS shows in other code appears after
-  the merge, in the scheduled run.
+  the merge, in the scheduled run. Windows and macOS run everything there only when the change
+  touches an OS layer (code generation, the runtime crates, linking, the toolchain and zig, build
+  scripts, CI and the scripts, the parts of std that talk to the OS, a file for one OS);
+  otherwise they run the tests and goldens that can behave differently by OS
+  (`crates/xtask/src/os_subset.rs`). A merge train runs everything on Linux and the same choice
+  on Windows and macOS.
   A scheduled run checks the whole gate on Windows and macOS once a day and opens an issue when
   it fails, and a tag checks it again before a release. A nightly run adds PostgreSQL and Redis
   so the database tests run too.

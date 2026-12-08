@@ -64,7 +64,7 @@
 //!   the instructions, #1330; `VELT_THREADS=1 VELT_RESCUE=1`: one worker with the stall rescue).
 //!
 //! Filter with `VELT_GOLDEN=<substring>` (several separated by `,`: a file matching any of them
-//! runs). `VELT_GOLDEN_SHARD=<i>/<n>` checks only the i-th of n interleaved shards (1-based), so
+//! runs), or `VELT_GOLDEN_FILE=<file>` (one substring per line). `VELT_GOLDEN_SHARD=<i>/<n>` checks only the i-th of n interleaved shards (1-based), so
 //! CI can spread the goldens over several machines. A program running longer than
 //! `VELT_GOLDEN_TIMEOUT` seconds (default 120) is killed, with every process it started, and
 //! fails. Builds go to `target/golden-work` (or `VELT_GOLDEN_WORK`); each program's outputs are
@@ -260,9 +260,16 @@ fn report_slowest(files: &[(PathBuf, String)], results: &[(Vec<String>, std::tim
     }
 }
 
-/// The `VELT_GOLDEN` substrings, split at `,`; no filter matches every file.
+/// The `VELT_GOLDEN` substrings, split at `,`, and the lines of the file `VELT_GOLDEN_FILE` (a
+/// selection too long for an environment variable: `cargo xtask check` writes the OS-sensitive
+/// subset there, crates/xtask/src/os_subset.rs); no filter matches every file.
 fn name_filters() -> Vec<String> {
-    let all = std::env::var("VELT_GOLDEN").unwrap_or_default();
+    let mut all = std::env::var("VELT_GOLDEN").unwrap_or_default();
+    if let Some(file) = std::env::var_os("VELT_GOLDEN_FILE") {
+        let list = std::fs::read_to_string(&file)
+            .unwrap_or_else(|e| panic!("VELT_GOLDEN_FILE {}: {e}", Path::new(&file).display()));
+        all = format!("{all},{}", list.lines().collect::<Vec<_>>().join(","));
+    }
     let filters: Vec<String> = all
         .split(',')
         .map(str::trim)

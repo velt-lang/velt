@@ -192,6 +192,20 @@ impl super::Cx<'_> {
         }
     }
 
+    /// Does `t` hold a C pointer, a `usize` or an `isize` (in a nested C struct too): what is 8
+    /// bytes in Velt and 4 in C on wasm32?
+    pub(super) fn holds_word(&self, t: TyId) -> bool {
+        match self.kind(t) {
+            TyKind::Int(hir::IntTy::USize | hir::IntTy::ISize) | TyKind::Ptr(_) => true,
+            TyKind::Option(inner, _) => self.holds_word(inner),
+            TyKind::Adt(d, _) if self.c_struct(t) => match self.hir.def(d) {
+                hir::Def::Adt(a) => a.fields.iter().any(|f| self.holds_word(f.ty)),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
     /// Is `t` a non-null C pointer, or a C struct holding one (in a nested C struct too)?
     pub(super) fn holds_non_null_ptr(&self, t: TyId) -> bool {
         match self.kind(t) {
