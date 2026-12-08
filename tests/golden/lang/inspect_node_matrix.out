@@ -560,7 +560,7 @@ Set(101) {
 Map(1) { 'k' => 1 }
 Set(1) { 'k' }
 Symbol(tag)
-{ plain: 1, [Symbol(tag)]: 5 }
+{ plain: 1, Symbol(tag): 5 }
 { s: Symbol(tag) }
 { v: 1, g: [Getter], st: [Setter], both: [Getter/Setter] }
 [ Symbol(tag), Symbol(reg) ]

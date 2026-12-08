@@ -1,8 +1,10 @@
-// The Node twin of tests/golden/lang/inspect_symbol_key_brackets.velt (the same program without
-// its types).
+// The Node twin of tests/golden/lang/inspect_symbol_key_record_text.velt (the same program
+// without its types). Run it with Node 26: Node 22 writes symbol keys as `[Symbol(k)]`.
 const k = Symbol("k");
 const odd = Symbol("a\nb] it's \\");
 const plain = Symbol("tag]x");
+const open = Symbol("x[y");
+const paren = Symbol("p(q");
 
 class C {
   a = 2;
@@ -26,3 +28,8 @@ console.log({ r, s: "a string long enough to break the object across lines" });
 console.log({ [odd]: 5, long: "a fairly long string value to push the object past eighty" });
 console.log(new D());
 console.log({ c: new C(), o: { [plain]: { [k]: true } } });
+const r2 = { s: "a string long enough to break the object up" };
+r2[open] = "o";
+r2[paren] = "p";
+console.log(r2);
+console.log({ [open]: 1, [paren]: 2, s: "a string long enough to break the object up" });

@@ -33,7 +33,7 @@ enum Entries {
     Record,
     /// `k`, the first 100.
     Set,
-    /// `[Symbol(d)]: v`, all of them (a record's symbol table, after its string keys).
+    /// `Symbol(d): v`, all of them (a record's symbol table, after its string keys).
     Symbols,
 }
 
@@ -533,8 +533,9 @@ impl FnLower<'_, '_> {
                     lw.push_text(buf, ": ");
                 }
                 Entries::Symbols => {
-                    // Node 22 writes a symbol key in brackets, escaped: `[Symbol(a\nb)]: v`.
-                    // A symbol is the address of its record, whose first field is its description.
+                    // Node 26 writes a symbol key as `Symbol(d): v` (#968), its description escaped
+                    // as a string key's text. A symbol is the address of its record, whose first
+                    // field is its description.
                     let a = Operand::Copy(kp.clone());
                     let (b, k) = (ty::Str::arg(buf.clone()), ty::Str::arg(a));
                     _ = hooks::inspect_symbol_key(lw, Construct::Format, b, k).emit(lw);

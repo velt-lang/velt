@@ -7,6 +7,7 @@ import {
   addressLoad,
   arrayMove,
   arraySetLen,
+  noInline,
   strByteAt,
   strByteLen,
 } from "velt/lang/intrinsics";
@@ -27,6 +28,31 @@ export function isMoreAt(data: usize, a: u64, b: u64): bool {
     at(data, a + 2) == 0x2e &&
     at(data, a + 3) == 0x20
   );
+}
+
+/**
+ * When bytes from `a` (below `end`) start a symbol key, `Symbol(d): ` (Node 26's text, `d`
+ * escaped as a string key's), the offset of its `: `; else 0. The key ends at the first `)`
+ * before `: `; a `)` before `, `, ` ` or the end first makes it a symbol value (`[ Symbol(d) ]`,
+ * `Symbol(d) => v`).
+ */
+@noInline
+export function symbolKeyEnd(data: usize, a: u64, end: u64): u64 {
+  if (a + 9 >= end || at(data, a + 6) != 0x28) {
+    return 0;
+  }
+  for (let j = a + 7; j + 2 < end; j++) {
+    if (at(data, j) == 0x29) {
+      const n = at(data, j + 1);
+      if (n == 0x3a && at(data, j + 2) == 0x20) {
+        return j + 1;
+      }
+      if (n == 0x2c || n == 0x20) {
+        return 0;
+      }
+    }
+  }
+  return 0;
 }
 
 /** Are bytes `a..b` a number as the printer writes one (`-1.5`, `1e+21`, `NaN`, `-Infinity`, `3n`)? */

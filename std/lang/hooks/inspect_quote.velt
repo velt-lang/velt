@@ -34,7 +34,7 @@ export function quotedText(s: string): string {
 }
 
 /**
- * The description `s` of a symbol key as Node's `util.inspect` writes it (`[Symbol(s)]`): escaped
+ * The description `s` of a symbol key as Node's `util.inspect` writes it (`Symbol(s)`): escaped
  * as `quotedText` escapes a string in single quotes, without the quotes.
  */
 @noInline

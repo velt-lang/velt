@@ -1,0 +1,31 @@
+{ a: 2, Symbol(k): 1 }
+C { a: 2, Symbol(k): 1 }
+{ Symbol(k): 'x' }
+{ Symbol(a\nb] it\'s \\): [ 1, 2 ] }
+{ z: 1, Symbol(k): 3, Symbol(a\nb] it\'s \\): 4 }
+{
+  r: { z: 1, Symbol(k): 3, Symbol(a\nb] it\'s \\): 4 },
+  s: 'a string long enough to break the object across lines'
+}
+{
+  long: 'a fairly long string value to push the object past eighty',
+  Symbol(a\nb] it\'s \\): 5
+}
+D {
+  label: 'a label that is long enough to need breaking the object up',
+  Symbol(tag]x): 't'
+}
+{
+  c: C { a: 2, Symbol(k): 1 },
+  o: { Symbol(tag]x): { Symbol(k): true } }
+}
+{
+  s: 'a string long enough to break the object up',
+  Symbol(x[y): 'o',
+  Symbol(p(q): 'p'
+}
+{
+  s: 'a string long enough to break the object up',
+  Symbol(x[y): 1,
+  Symbol(p(q): 2
+}

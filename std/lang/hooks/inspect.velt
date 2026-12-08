@@ -124,11 +124,11 @@ export function inspectKey(buf: string, s: string): void {
 }
 
 /**
- * A symbol key, whose description is `d`, as `util.inspect` writes it: `[Symbol(d)]`, `d` with
- * the escapes of a string in single quotes (`\n`, `\'`, `\\`), unquoted, as Node writes it.
+ * A symbol key, whose description is `d`, as Node 26's `util.inspect` writes it: `Symbol(d)`,
+ * `d` with the escapes of a string in single quotes (`\n`, `\'`, `\\`), unquoted (#968).
  */
 export function inspectSymbolKey(buf: string, d: string): void {
-  velt_rt_strbuf_push_str(buf, "[Symbol(");
+  velt_rt_strbuf_push_str(buf, "Symbol(");
   const n = strByteLen(d) as u64;
   let plain = true;
   for (let i: u64 = 0; plain && i < n; i++) {
@@ -141,7 +141,7 @@ export function inspectSymbolKey(buf: string, d: string): void {
     const t: string = hookCall("inspect_symbol_key_text", d);
     velt_rt_strbuf_push_str(buf, t);
   }
-  velt_rt_strbuf_push_str(buf, ")]");
+  velt_rt_strbuf_push_str(buf, ")");
 }
 
 function isDigit(c: u8): bool {

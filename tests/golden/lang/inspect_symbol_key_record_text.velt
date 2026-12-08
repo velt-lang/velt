@@ -1,10 +1,13 @@
-// A symbol key prints in brackets, as Node 22 writes it (#4627): `{ a: 2, [Symbol(k)]: 1 }`, on
-// object literals, class instances, records and `%o`, its description escaped as a string key's
-// (`\n`, `\'`, `\`), and a description with an unbalanced `]` kept as one piece when the object
-// is broken across lines.
+// A symbol key prints as Node 26 writes it (#968): `{ a: 2, Symbol(k): 1 }`, on object literals,
+// class instances, records and `%o`. A record's key has its description escaped as a string key's
+// text (`\n`, `\'`, `\\`), as an object literal's has, and descriptions with an unbalanced `]`,
+// `[` or `(` stay one piece when the object is broken across lines. The expected output is Node
+// 26's (Node 22 writes `[Symbol(k)]: 1`).
 const k = Symbol("k");
 const odd = Symbol("a\nb] it's \\");
 const plain = Symbol("tag]x");
+const open = Symbol("x[y");
+const paren = Symbol("p(q");
 
 class C {
   a = 2;
@@ -29,6 +32,11 @@ function main() {
   console.log({ [odd]: 5, long: "a fairly long string value to push the object past eighty" });
   console.log(new D());
   console.log({ c: new C(), o: { [plain]: { [k]: true } } });
+  const r2: Record<string, string> = { s: "a string long enough to break the object up" };
+  r2[open] = "o";
+  r2[paren] = "p";
+  console.log(r2);
+  console.log({ [open]: 1, [paren]: 2, s: "a string long enough to break the object up" });
 }
 
 main();

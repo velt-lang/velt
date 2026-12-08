@@ -52,7 +52,7 @@ macro_rules! with_inspect_hooks {
             /// The text of a string quoted and escaped as Node's `util.inspect` writes it in a container
             /// (called by role from `inspectStr`; inspect_quote.velt).
             inspect_quote => lang_hooks_inspect_quote, "quotedText", sig((&string) -> string), prebuilt;
-            /// A symbol key whose description is the string: `[Symbol(d)]`, escaped as Node writes it.
+            /// A symbol key whose description is the string: `Symbol(d)`, escaped as Node writes it.
             inspect_symbol_key => lang_hooks_inspect, "inspectSymbolKey",
                 sig((&mut string, &string) -> void), lowered, constructs(Format, Dynamic);
             /// A symbol key's description escaped as `inspect_quote` escapes a string in single
