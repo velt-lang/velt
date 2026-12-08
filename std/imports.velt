@@ -480,14 +480,6 @@ export const imports: Imports = {
     default: "./lang/hooks/pid_none.velt",
   },
   /**
-   * Where this thread's last error was thrown (std/lang/hooks/uncaught.velt): std's slot on native
-   * targets, velt_rt_wasm's on WebAssembly, whose executor reads it.
-   */
-  "#thrown-at": {
-    wasm: "./lang/hooks/thrown_at_wasm.velt",
-    default: "./lang/hooks/thrown_at_native.velt",
-  },
-  /**
    * The wait of a thread that comes second to report an uncaught error (std/lang/hooks/
    * uncaught.velt): `pause` on macOS and Linux, `Sleep(INFINITE)` on Windows, none on
    * WebAssembly's one thread. Modules that import nothing: every program loads the variant.

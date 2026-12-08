@@ -1281,9 +1281,8 @@ a function's fingerprint, so `loc` is the call's own operand. A report starts wi
 `uncaughtReport()`, which returns on the first thread to report (and on it again) and makes any
 other thread wait until the process ends, so one report is printed; it appends the string at
 `thrownAt()` (null: none) and is written whole by `uncaughtWrite(text)`: a bounded flush of stdout,
-then stderr straight to the OS, as a panic's line. The slot is a `ThreadLocal` natively. On
-WebAssembly (`#thrown-at`) it is velt_rt_wasm's (`velt_rt_set_throw_loc(const VeltStr*)`,
-`velt_rt_throw_loc() -> const VeltStr*`), whose executor reads it.
+then stderr straight to the OS, as a panic's line. The slot is a `ThreadLocal` on every target
+(std/lang/hooks/thrown_at.velt).
 
 A panic (`panic(msg)`, and every check lowering emits: an index out of range, a division by zero,
 a failed cast) calls std's `panicExit(msg, flush)` (std/lang/hooks/panic.velt): it flushes stdout

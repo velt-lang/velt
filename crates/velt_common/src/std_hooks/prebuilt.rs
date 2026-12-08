@@ -312,8 +312,10 @@ const THREAD_SHARED: &[(&str, &[&str])] = &[
     // The executor on WebAssembly prints, translates string positions and reads the clock as the
     // program does: the console's per-thread marks, the translation cache, WASI's clock buffer;
     // the thread's record of `RwLock` readers, which the executor reads too (a pool thread
-    // gives it back at its end, sched_blocking.velt); and the end of a panic's mark of a thread
-    // already ending the process (panic.velt `EXITING`), as the program's own panics read it.
+    // gives it back at its end, sched_blocking.velt); the end of a panic's mark of a thread
+    // already ending the process (panic.velt `EXITING`), as the program's own panics read it; and
+    // where the thread's last error was thrown (thrown_at.velt), which an uncaught error's report
+    // reads, as the program's own throws write it.
     (
         EXECUTOR,
         &[
@@ -321,6 +323,7 @@ const THREAD_SHARED: &[(&str, &[&str])] = &[
             "std/lang/hooks/panic",
             "std/lang/hooks/process",
             "std/lang/hooks/rw_self",
+            "std/lang/hooks/thrown_at",
             "std/lang/string/positions",
         ],
     ),
