@@ -10,6 +10,7 @@ use velt_syntax::ast;
 use super::setters::synth;
 use crate::body::{FnCx, Want};
 use crate::ctx::Item;
+use crate::global_this::global_spelling;
 use crate::hir::{self, AdtKind, DefId, ExprKind as H, PatKind as P, TyId, TyKind};
 use crate::hook_calls::{self as hooks, ty, HookTy};
 
@@ -88,7 +89,7 @@ impl FnCx<'_, '_> {
         };
         let s = self.expr(v, None, Want::Borrow);
         if self.cx.ty.is_bottom(s.ty) {
-            return self.error_expr(span);
+            return self.bottom_operand(vec![], s, span);
         }
         let Some(proto_ty) = self.prototype_ty(span) else {
             return self.error_expr(span);
@@ -413,7 +414,7 @@ impl FnCx<'_, '_> {
         let item = self.cx.lookup_item_at(self.module, &id.name, id.span);
         let known = match item {
             Some(Item::Def(d)) => self.cx.adt(d).is_some_and(|a| a.kind == AdtKind::Class),
-            None => matches!(id.name.as_str(), "Array" | "Promise"),
+            None => matches!(global_spelling(&id.name), "Array" | "Promise"),
             _ => false,
         };
         if !known {
@@ -445,9 +446,11 @@ impl FnCx<'_, '_> {
             );
             return Some(self.expr(&new, None, crate::body::Want::Move));
         }
-        let what = format!("{}.prototype.{}", id.name, prop.name);
+        let what = format!("{}.prototype.{}", global_spelling(&id.name), prop.name);
         let mut d = Diagnostic::error(format!("`{what}` as a value is not supported yet"), span);
-        if id.name == "Object" && matches!(prop.name.as_str(), "hasOwnProperty" | "toString") {
+        if global_spelling(&id.name) == "Object"
+            && matches!(prop.name.as_str(), "hasOwnProperty" | "toString")
+        {
             d = d.with_note(format!("call it directly: `{what}.call(o, ...)`"));
         }
         self.cx.error(d);
@@ -466,12 +469,17 @@ impl FnCx<'_, '_> {
             Some(Item::Def(d)) if self.cx.adt(d).is_some_and(|a| a.kind == AdtKind::Class) => {
                 self.class_proto(d)
             }
-            None if matches!(id.name.as_str(), "Array" | "Promise") => Proto::builtin(&id.name),
+            None if matches!(global_spelling(&id.name), "Array" | "Promise") => {
+                Proto::builtin(global_spelling(&id.name))
+            }
             _ => return None,
         };
         let Some(proto) = proto else {
             self.cx.err(
-                format!("`{}.prototype` is not supported yet", id.name),
+                format!(
+                    "`{}.prototype` is not supported yet",
+                    global_spelling(&id.name)
+                ),
                 span,
             );
             return Some(self.error_expr(span));
@@ -502,15 +510,14 @@ impl FnCx<'_, '_> {
         negate: bool,
         span: Span,
     ) -> hir::Expr {
-        let found = self.cx.prelude_adt("ObjectPrototype").zip(
-            match self.cx.std_def(velt_common::std_hook!(prototype_same)) {
-                Some(Item::Def(f)) => Some(f),
-                _ => None,
-            },
-        );
-        let Some((d, _)) = found else {
-            self.cx
-                .err("prototypes need the prelude (std/prelude)", span);
+        use velt_common::std_hooks::{hook_index, HOOKS};
+        // std without them is an ICE (`hook_fn` reports a missing hook).
+        let same = self.cx.hook_fn(&HOOKS[hook_index::prototype_same], span);
+        let Some((d, _)) = self.cx.prelude_adt("ObjectPrototype").zip(same) else {
+            if same.is_some() {
+                self.cx
+                    .err("ICE: the prelude without `ObjectPrototype`", span);
+            }
             return self.error_expr(span);
         };
         let proto = self.cx.ty.intern(TyKind::Adt(d, vec![]));

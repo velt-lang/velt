@@ -16,6 +16,10 @@ import * as sh from "velt/lang/hooks/sched_share";
 import * as sw from "velt/lang/hooks/sched_share_watch";
 import * as hr from "velt/lang/hooks/sched_node_handed";
 import * as lost from "velt/lang/hooks/sched_task_lost";
+import * as dead from "velt/lang/hooks/sched_join_dead";
+import * as dr from "velt/lang/hooks/sched_share_drive";
+import * as ls from "velt/lang/hooks/sched_share_listed";
+import * as sw2 from "velt/lang/hooks/sched_share_sweep";
 
 /** The names of flags in `flags` that are not one bit, or that share a bit with an earlier one. */
 function clashes(names: string[], flags: u32[]): string[] {
@@ -61,6 +65,9 @@ describe("flag words", () => {
       "LINKED",
       "ROOT_ALONE",
       "AWAITS_AWAY",
+      "SPAWN_FIRST",
+      "MARKED",
+      "FEEDS",
     ];
     const flags: u32[] = [
       t.YIELDS,
@@ -88,6 +95,9 @@ describe("flag words", () => {
       t.LINKED,
       t.ROOT_ALONE,
       t.AWAITS_AWAY,
+      t.SPAWN_FIRST,
+      t.MARKED,
+      t.FEEDS,
     ];
     expect(clashes(names, flags).join(", ")).toBe("");
   });
@@ -106,6 +116,7 @@ describe("flag words", () => {
       "ADOPTED",
       "LENDS",
       "LOC",
+      "NOLOC",
       "HANDED_OVER",
       "EXT",
       "ALIASED",
@@ -120,6 +131,10 @@ describe("flag words", () => {
       "HR_TOKEN",
       "HR_STATE",
       "N_REPORTED",
+      "WAITS",
+      "SWEEP",
+      "HELD",
+      "DRIVES",
     ];
     const flags: u32[] = [
       nd.STARTED,
@@ -134,6 +149,7 @@ describe("flag words", () => {
       nd.ADOPTED,
       nc.LENDS,
       loc.LOC,
+      loc.NOLOC,
       tr.HANDED_OVER,
       ext.EXT,
       al.ALIASED,
@@ -148,6 +164,10 @@ describe("flag words", () => {
       hr.HR_TOKEN,
       hr.HR_STATE,
       al.N_REPORTED,
+      ls.WAITS,
+      sw2.SWEEP,
+      dead.HELD,
+      dr.DRIVES,
     ];
     expect(clashes(names, flags).join(", ")).toBe("");
   });

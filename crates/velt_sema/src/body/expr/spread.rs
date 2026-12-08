@@ -77,6 +77,8 @@ impl FnCx<'_, '_> {
         // the fields each property writes (for what is written after a spread).
         let mut looks: Vec<(usize, usize, Span)> = vec![];
         let mut writes: Vec<(Option<Span>, Vec<String>)> = vec![];
+        // The keys in the order the literal adds them, for the order its object lists them in.
+        let mut plan: Vec<super::key_order_sites::PlanItem> = vec![];
         for p in props {
             let new: Vec<(String, Value)> = match p {
                 ast::ObjectProp::Spread(e) => {
@@ -101,6 +103,8 @@ impl FnCx<'_, '_> {
                     };
                     let seen = self.cx.object_copies.seen.len();
                     let fields = self.spread_fields(e, any, &mut lets, false);
+                    // The source field each key reads, for the order the keys come in (#1593).
+                    plan.extend(self.plan_sources(&fields));
                     looks.push((seen, self.cx.object_copies.seen.len(), e.span));
                     // Only the fields it surely sets: not an optional one, nor one of a source
                     // that may be missing (`T | undefined`, one branch of a conditional).
@@ -114,12 +118,14 @@ impl FnCx<'_, '_> {
                         .collect()
                 }
                 ast::ObjectProp::KeyValue(k, v) => {
+                    plan.push(super::key_order_sites::PlanItem::Key(k.name.clone()));
                     writes.push((None, vec![k.name.clone()]));
                     let effects = self.effects(v);
                     parts.push(Part::prop(k, Some(v), effects, lets.len()));
                     vec![(k.name.clone(), Value::Prop(k.clone(), Some(v)))]
                 }
                 ast::ObjectProp::Shorthand(k) => {
+                    plan.push(super::key_order_sites::PlanItem::Key(k.name.clone()));
                     writes.push((None, vec![k.name.clone()]));
                     let effects = self.name_effects(k);
                     parts.push(Part::prop(k, None, effects, lets.len()));
@@ -167,6 +173,7 @@ impl FnCx<'_, '_> {
             Some((d, slots)) => self.spread_struct(d, slots, entries, exp, span, &mut lets),
             None => self.spread_anon(entries, span, &mut lets),
         };
+        self.note_spread_plan(lit.ty, &plan, span);
         self.cx.object_copies.spread_into(&looks, lit.ty);
         self.cx.object_copies.written_after(&writes);
         self.with_lets(lets, lit)
@@ -291,6 +298,15 @@ impl FnCx<'_, '_> {
             Err(h) => h,
         };
         let Some((d, args)) = self.adt_of(h.ty) else {
+            // `{ ...boom() }`: evaluated where the spread is, and nothing after it runs
+            // (never_operand.rs).
+            if h.ty == self.cx.ty.never {
+                lets.push(hir::Stmt {
+                    span: h.span,
+                    kind: hir::StmtKind::Expr(h),
+                });
+                return vec![];
+            }
             if !self.cx.ty.is_bottom(h.ty) {
                 let tn = self.cx.display(h.ty);
                 self.cx.error(
@@ -310,7 +326,10 @@ impl FnCx<'_, '_> {
         let is_class = self.is_class_def(d);
         let (mut base, moves) = match &h.kind {
             H::Local(..) => (h, !is_class),
-            _ if is_place(&h) => (h, false),
+            // A module binding is read once, as JavaScript does (a `const` is evaluated at each
+            // read), and its fields borrowed from that.
+            H::Global(_) => (self.temp("<spread>", h, lets), false),
+            _ if is_place(&h) => (self.pin_indices(h, lets), false),
             _ => (self.temp("<spread>", h, lets), !is_class),
         };
         set_place_mode(&mut base, UseMode::Borrow);
@@ -528,105 +547,6 @@ impl FnCx<'_, '_> {
         self.apply_posts(lit, posts, span, lets)
     }
 
-    /// `lit`, with the fields in `posts` set afterwards from their sources in order: an explicit
-    /// property or a field every source has always, an optional source field only when it is
-    /// present (a presence flag, or not `null`). The literal goes to a temporary in `lets`.
-    fn apply_posts(
-        &mut self,
-        lit: hir::Expr,
-        posts: Vec<(u32, Value)>,
-        span: Span,
-        lets: &mut Vec<hir::Stmt>,
-    ) -> hir::Expr {
-        if posts.is_empty() {
-            return lit;
-        }
-        let ty = lit.ty;
-        let field_tys: Vec<TyId> = match self.cx.ty.kind(ty).clone() {
-            TyKind::Adt(d, args) => {
-                let tys: Vec<TyId> = self
-                    .cx
-                    .adt(d)
-                    .map(|a| a.fields.iter().map(|f| f.ty).collect())
-                    .unwrap_or_default();
-                tys.into_iter().map(|t| self.cx.subst(t, &args)).collect()
-            }
-            _ => return lit,
-        };
-        let l = self.new_local("<spread>", ty, true, span, LocalKind::Temp);
-        lets.push(hir::Stmt {
-            kind: S::Let {
-                local: l,
-                init: Some(lit),
-            },
-            span,
-        });
-        for (i, v) in posts {
-            let fty = field_tys[i as usize];
-            for part in chain(v) {
-                let stmt = self.post_assign(l, ty, i, fty, part, span);
-                lets.push(stmt);
-            }
-        }
-        self.mk(H::Local(l, UseMode::Move), ty, span)
-    }
-
-    /// `tmp.f = value` for one part of a field's spread chain, guarded when the part may be
-    /// absent.
-    fn post_assign(
-        &mut self,
-        l: hir::LocalId,
-        ty: TyId,
-        index: u32,
-        fty: TyId,
-        part: Value,
-        span: Span,
-    ) -> hir::Stmt {
-        let (value, guard) = match part {
-            Value::Prop(k, value) => (self.prop_value(&k, value, Some(fty)), None),
-            Value::Held(.., h) => (self.coerce(h, fty), None),
-            Value::Read(h, src) | Value::Over(h, src, _) => {
-                let guard = self.source_guard(&src, span);
-                (self.coerce(h, fty), guard)
-            }
-        };
-        let base = self.mk(H::Local(l, UseMode::Borrow), ty, span);
-        let place = H::Field {
-            base: Box::new(base),
-            index,
-            mode: UseMode::Borrow,
-        };
-        let place = self.mk(place, fty, span);
-        let unit = self.cx.ty.unit;
-        let assign = H::Assign {
-            place: Box::new(place),
-            value: Box::new(value),
-        };
-        let assign = self.mk(assign, unit, span);
-        let Some(cond) = guard else {
-            return hir::Stmt {
-                kind: S::Expr(assign),
-                span,
-            };
-        };
-        let then = hir::Block {
-            stmts: vec![hir::Stmt {
-                kind: S::Expr(assign),
-                span,
-            }],
-            value: None,
-            span,
-        };
-        hir::Stmt {
-            kind: S::If {
-                cond,
-                then,
-                els: None,
-            },
-            span,
-        }
-    }
-
     /// When a spread field is there, if that depends on the value: its source is present, and so
     /// is an optional field.
     pub(super) fn source_guard(&mut self, src: &Src, span: Span) -> Option<hir::Expr> {
@@ -762,7 +682,7 @@ impl FnCx<'_, '_> {
 
 /// The parts of a field's spread value, earliest first (an `Over` unfolds into what it is
 /// over, then itself).
-fn chain(v: Value) -> Vec<Value> {
+pub(super) fn chain(v: Value) -> Vec<Value> {
     match v {
         Value::Over(h, src, prev) => {
             let mut out = chain(*prev);

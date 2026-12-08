@@ -203,6 +203,10 @@ impl FnCx<'_, '_> {
         dynamic: bool,
         out: &mut Vec<hir::Stmt>,
     ) {
+        // An `any` that may hold a generator: read one element at a time (`any_take.rs`).
+        if dynamic && self.any_take_decls(kind, pattern, tmp, out) {
+            return;
+        }
         let reads: Vec<(&ast::Pattern, Expr)> = match &pattern.kind {
             P::Array { elems, rest } => {
                 if let Some(r) = rest {
@@ -238,21 +242,7 @@ impl FnCx<'_, '_> {
                 }
                 let mut reads = vec![];
                 for (key, p) in fields {
-                    let read = match self.key_read(key) {
-                        KeyRead::Index(k) => E::Index {
-                            object: Box::new(tmp.clone()),
-                            index: Box::new(mk(E::Ident(k), key.span)),
-                            optional: false,
-                            more: Vec::new(),
-                        },
-                        KeyRead::Member(k) => E::Member {
-                            object: Box::new(tmp.clone()),
-                            prop: k,
-                            optional: false,
-                        },
-                        KeyRead::Reported => E::Ident(ident(crate::body::REPORTED, key.span)),
-                    };
-                    reads.push((p, mk(read, key.span)));
+                    reads.push((p, self.pattern_key_read(tmp, key)));
                 }
                 reads
             }
@@ -345,6 +335,37 @@ impl FnCx<'_, '_> {
         tmp: &Expr,
         out: &mut Vec<hir::Stmt>,
     ) {
+        let call = self.any_rest_call(fields, r, tmp);
+        self.decl_with_defaults(kind, &pat(P::Ident(r.clone()), r.span), call, out);
+    }
+
+    /// The read of the property `key` names from `tmp`: `tmp.name`, or `tmp[k]` for a computed
+    /// key naming a variable (an error expression where the key was reported).
+    pub(super) fn pattern_key_read(&mut self, tmp: &Expr, key: &ast::Ident) -> Expr {
+        let read = match self.key_read(key) {
+            KeyRead::Index(k) => E::Index {
+                object: Box::new(tmp.clone()),
+                index: Box::new(mk(E::Ident(k), key.span)),
+                optional: false,
+                more: Vec::new(),
+            },
+            KeyRead::Member(k) => E::Member {
+                object: Box::new(tmp.clone()),
+                prop: k,
+                optional: false,
+            },
+            KeyRead::Reported => E::Ident(ident(crate::body::REPORTED, key.span)),
+        };
+        mk(read, key.span)
+    }
+
+    /// The value of `...r` of an object pattern on the `any` in `tmp` (`any_object_rest`).
+    pub(super) fn any_rest_call(
+        &mut self,
+        fields: &[(ast::Ident, ast::Pattern)],
+        r: &ast::Ident,
+        tmp: &Expr,
+    ) -> Expr {
         let span = r.span;
         let any = |expr: Expr, array: bool| {
             let named = ast::TypeExpr {
@@ -377,10 +398,9 @@ impl FnCx<'_, '_> {
             true => hooks::rest_any_proxy(ty::Any::of(tmp.clone()), taken),
             false => hooks::rest_any(ty::Any::of(tmp.clone()), taken),
         };
-        let call = call.ast(span);
         // The keys and values are read through the value's descriptor.
         self.note_dyn_members();
-        self.decl_with_defaults(kind, &pat(P::Ident(r.clone()), span), call, out);
+        call.ast(span)
     }
 }
 

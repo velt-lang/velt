@@ -18,6 +18,7 @@ import * as x from "./sched_node_ext";
 import * as al from "./sched_share_alias";
 import * as sh from "./sched_share";
 import * as shh from "./sched_share_hand";
+import * as so from "./sched_share_off";
 import * as lf from "./sched_share_leaf";
 import * as ls from "./sched_share_listed";
 import * as lt from "./sched_task_lost";
@@ -30,8 +31,9 @@ export const HANDED_OVER: u32 = 2048;
  * promise `f` to another task. A node of this executor keeps `glue` (null: nothing to transfer)
  * for its task to run on the result as it finishes (`transfer`); a spawned task's join handle has
  * nothing to transfer (the task's inputs were); a holder of a shared promise forwards to a proxy
- * (sched_share_hand.velt); a runtime leaf produces nothing to transfer. A holder of the
- * runtime's hub never gets here: only a program without this executor shares with it.
+ * (sched_share_hand.velt); a holder of the off-task hub gives the hub the glue, which makes
+ * every holder's result its own (share_off.velt `shareOffTransfer`); a runtime leaf produces
+ * nothing to transfer.
  */
 export function schedTransfer(f: usize, glue: usize): void {
   if (m.ld(f) === fnAddress(sh.holderPoll)) {
@@ -49,6 +51,9 @@ export function schedTransfer(f: usize, glue: usize): void {
         schedTransfer(k, glue);
       }
     }
+  } else if (so.isOffHolder(f)) {
+    // A holder of a promise shared where no task was current (a C library's thread).
+    so.offTransfer(f, glue);
   } else {
     // Anything that isn't a node (a join handle, a runtime leaf) has nothing to transfer.
     transfer(f, glue, fnAddress(nd.nodePoll));

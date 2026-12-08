@@ -14,7 +14,7 @@
 //!   through its reference to that poll function (`classify`), so a child's new layout does not
 //!   count as an edit of every function that awaits it (or of `main`). Aggregates nested deeper
 //!   than 16 levels and statics deeper than 8 are named only, for speed. The location an error
-//!   records for an `Uncaught …` report (the argument of `velt_rt_set_throw_loc`) is left out:
+//!   records for an `Uncaught …` report (the argument of std's `setThrownAt`) is left out:
 //!   nearly every call into the standard library records one, so counting it would make an edit
 //!   that only moves lines change `main` and force a restart.
 //! - [`Mode::Link`] (the cached std object, docs/internals/design/std-object.md): whether a
@@ -77,6 +77,9 @@ pub struct Canon<'p> {
     mode: Mode,
     aggs: Vec<String>,
     statics: Vec<Fingerprint>,
+    /// The symbol of std's `setThrownAt` (std/lang/hooks/uncaught.velt), whose argument
+    /// [`Mode::HotReload`] leaves out.
+    set_thrown_at: String,
 }
 
 impl<'p> Canon<'p> {
@@ -87,6 +90,7 @@ impl<'p> Canon<'p> {
             mode,
             aggs: vec![],
             statics: vec![],
+            set_thrown_at: crate::mangle::mangle(velt_common::std_hook!(set_thrown_at)),
         };
         let mut aggs = vec![None; program.aggs.len()];
         for i in 0..program.aggs.len() {
@@ -126,6 +130,11 @@ impl<'p> Canon<'p> {
         self.ty(&mut out, func.ret);
         if self.mode == Mode::Link {
             let _ = write!(out, " poll={} target={:?}", func.is_poll, func.target);
+            // Calls LLVM inlines as call-site hints (`Function::inline_calls`) are part of the
+            // code.
+            for f in &func.inline_calls {
+                let _ = write!(out, " inline F{}", self.func_name(f.0));
+            }
         }
         for local in &func.locals {
             self.ty(&mut out, local.ty);
@@ -450,14 +459,14 @@ impl<'p> Canon<'p> {
         let _ = write!(out, "call {next}");
         match callee {
             Callee::Func(f) => {
-                let _ = write!(out, " F{}", self.func_name(f.0));
+                let name = self.func_name(f.0);
+                let _ = write!(out, " F{name}");
+                if self.mode == Mode::HotReload && name == self.set_thrown_at.as_str() {
+                    return;
+                }
             }
             Callee::Extern(e) => {
                 self.extern_ref(out, e.0);
-                if self.extern_name(e.0) == "velt_rt_set_throw_loc" && self.mode == Mode::HotReload
-                {
-                    return;
-                }
             }
             Callee::Ptr {
                 target,

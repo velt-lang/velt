@@ -1,0 +1,21 @@
+// `length` and `name` of a function value converted to a type taking more parameters, or of an
+// object's method copied into an object type whose method takes more (#3038): those of the
+// function itself, as in Node, where the conversion is the same function.
+function widen(cb: () => number): number {
+  const g: (x: number) => number = cb;
+  return g.length;
+}
+console.log(widen(() => 1));
+function two(a: number, b: number): number {
+  return a + b;
+}
+function widenTwo(cb: (a: number, b: number) => number): string {
+  const g: (a: number, b: number, c: number) => number = cb;
+  return g.name + " " + g.length;
+}
+console.log(widenTwo(two));
+type P = { f: () => number };
+type Q = { f: (x: number) => number };
+const o: P = { f: () => 1 };
+const q: Q = o;
+console.log(q.f.length + " " + q.f.name + " " + q.f(3));

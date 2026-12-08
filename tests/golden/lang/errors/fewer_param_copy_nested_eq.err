@@ -1,0 +1,2 @@
+fewer_param_copy_nested_eq.velt:7:34: error: a value of type `O` converts to `P` by copying its fields, and this program compares `P` values with `===` or `!==`: two copies of one object are not `===`
+fewer_param_copy_nested_eq.velt:11:35: error: a value of type `O` converts to `P` by copying its fields, and this program compares `P` values with `===` or `!==`: two copies of one object are not `===`

@@ -384,7 +384,8 @@ impl FnCx<'_, '_> {
         }
         let elem = match self.cx.ty.array_elem(it.ty) {
             Some(e) => e,
-            None if self.cx.ty.is_bottom(it.ty) => self.cx.ty.error,
+            // `for (const x of boom())`: `x` is `never`, and the loop never runs.
+            None if self.cx.ty.is_bottom(it.ty) => it.ty,
             None => {
                 self.not_iterable(it.ty, p.iter_span, p.await_each);
                 self.cx.ty.error

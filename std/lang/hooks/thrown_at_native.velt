@@ -1,0 +1,17 @@
+// velt/lang/hooks (internal): `#thrown-at` on native targets: the slot of where this thread's last
+// error was thrown (uncaught.velt).
+
+import { inline } from "velt/lang/intrinsics";
+
+/** This thread's location of its last `throw`: a static string's address, or 0 for none. */
+const THROWN_AT = new ThreadLocal<u64>(0);
+
+@inline("always")
+export function setSlot(loc: usize): void {
+  THROWN_AT.set(loc as u64);
+}
+
+@inline("always")
+export function slot(): usize {
+  return THROWN_AT.get() as usize;
+}

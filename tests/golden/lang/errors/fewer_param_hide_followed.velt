@@ -1,0 +1,141 @@
+// A function hidden into a parameter's type and passed on through locals, parameters and
+// methods to a widening (#3038): following the values doesn't lose it.
+function tick(label?: unknown): void {
+  console.log("tick", label ?? "-");
+}
+function each(cb: () => void): void {
+  [1, 2].forEach(cb);
+}
+function outer(k: () => void): void {
+  each(k);
+}
+outer(tick);
+
+class Bus {
+  fire(cb: () => void): void {
+    [7].forEach(cb);
+  }
+}
+new Bus().fire(tick);
+
+class Quiet {
+  fire(cb: () => void): void {
+    cb();
+  }
+}
+class Loud extends Quiet {
+  override fire(cb: () => void): void {
+    [8].forEach(cb);
+  }
+}
+const q: Quiet = new Loud();
+q.fire(tick);
+
+interface Fires {
+  fire(cb: () => void): void;
+}
+class Siren implements Fires {
+  fire(cb: () => void): void {
+    [9].forEach(cb);
+  }
+}
+const s: Fires = new Siren();
+s.fire(tick);
+
+function twice(cb: () => void): void {
+  [1, 2].forEach(cb);
+}
+const k: () => void = tick;
+const k2 = k;
+twice(k2);
+
+function rec(k: () => void, n: number): void {
+  if (n > 0) {
+    rec(k, n - 1);
+  } else {
+    [3].forEach(k);
+  }
+}
+rec(() => console.log("r"), 2);
+rec(tick, 1);
+
+function captured(cb: () => void): void {
+  const run = (): void => {
+    [1, 2].forEach(cb);
+  };
+  run();
+}
+captured(tick);
+
+function asValue(cb: () => void): void {
+  [1, 2].forEach(cb);
+}
+const e = asValue;
+e(tick);
+asValue(() => console.log("e"));
+
+function made(): () => void {
+  return tick;
+}
+[4].forEach(made());
+function same(f: () => void): () => void {
+  return f;
+}
+[5].forEach(same(tick));
+// What `same` returns is any value passed to it, `tick`'s wrapper too.
+const kept = same(() => console.log("s"));
+[6].forEach(kept);
+
+const opt: () => string =(x?: string) => x ?? "none";
+function lift<T>(f: () => T): (x: string) => T {
+  return f;
+}
+console.log(lift(opt)("five"));
+
+// Captured: a closure passing on a captured hide, and one writing a hide to a captured `let`.
+const kh: () => void = tick;
+function thrice(cb: () => void): void {
+  [1, 2, 3].forEach(cb);
+}
+const passHide = (): void => thrice(kh);
+passHide();
+let kl = (): void => console.log("kl");
+const setKl = (): void => {
+  kl = (): void => tick();
+};
+setKl();
+const inner = (): void => {
+  const deeper = (): void => {
+    kl = kh;
+  };
+  deeper();
+};
+inner();
+[10].forEach(kl);
+// The same inside a function body, where `kf` is a local of `keepLocal`.
+function keepLocal(): void {
+  let kf = (): void => console.log("kf");
+  const setKf = (): void => {
+    kf = kh;
+  };
+  setKf();
+  [11].forEach(kf);
+}
+keepLocal();
+// A closure inside the closure writes it.
+function keepNested(): void {
+  let kn = (): void => console.log("kn");
+  const outer = (): void => {
+    const inner = (): void => {
+      kn = kh;
+    };
+    inner();
+  };
+  outer();
+  [12].forEach(kn);
+}
+keepNested();
+
+const any: any = (x?: number) => x ?? -1;
+const fromAny: () => number = any;
+console.log([5].map(fromAny).join());

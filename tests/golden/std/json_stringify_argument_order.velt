@@ -1,0 +1,58 @@
+// `JSON.stringify(value, replacer, space)` evaluates its three arguments before it writes the
+// value, as Node does: `space` before any `toJSON` or replacer call, with no replacer (`null`, or
+// a literal `undefined`), a replacer function (typed, or a `Function` given the holder as
+// `this`), a key list, and no `space`; a number or a string `space`, one in (0, 1) breaking lines
+// with an empty indent, as V8 does; typed and through `any`. The Node twin is
+// json_stringify_argument_order.mjs.
+
+const order: string[] = [];
+class O {
+  toJSON(): number {
+    order.push("toJSON");
+    return 1;
+  }
+}
+function v(): { a: O; b: O } {
+  order.push("value");
+  return { a: new O(), b: new O() };
+}
+function s(): number {
+  order.push("space");
+  return 2;
+}
+function ss(): string {
+  order.push("space");
+  return "--";
+}
+function rep(k: string, x: JsonValue): JsonValue {
+  order.push("rep:" + k);
+  return x;
+}
+function r(): (k: string, x: JsonValue) => JsonValue {
+  order.push("replacer");
+  return rep;
+}
+function anyRep(this: any, k: string, x: any): any {
+  order.push("this:" + k);
+  return x;
+}
+function show(text: string): void {
+  console.log(text.split("\n").join("|"), order.join(","));
+  order.length = 0;
+}
+show(JSON.stringify(v(), null, s()));
+show(JSON.stringify(v(), null, ss()));
+show(JSON.stringify(v() as any, null, s()));
+show(JSON.stringify(v(), r(), s()));
+show(JSON.stringify(v(), r(), ss()));
+show(JSON.stringify(v() as any, anyRep, s()));
+show(JSON.stringify(v(), null, 0.5));
+show(JSON.stringify(v(), ["a"], 0.5));
+show(JSON.stringify(v(), null));
+show(JSON.stringify(v(), r()));
+// A literal `undefined` replacer is none, as `null` is.
+show(JSON.stringify(v(), undefined, s()));
+show(JSON.stringify(v(), undefined, ss()));
+show(JSON.stringify(v() as any, undefined, s()));
+show(JSON.stringify(v() as any, undefined, ss()));
+show(JSON.stringify(v(), undefined));

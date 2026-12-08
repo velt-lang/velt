@@ -25,17 +25,12 @@ use crate::lower::{Cx, FnLower};
 use crate::vir::{Callee, ExternFn, FuncId, Terminator, Ty};
 
 /// Runtime functions that never call back into the program, and families of them.
-const LEAF_RT: &[&str] = &[
-    "velt_rt_alloc",
-    "velt_rt_realloc",
-    "velt_rt_free",
-    "velt_rt_panic",
-];
+const LEAF_RT: &[&str] = &["velt_rt_alloc", "velt_rt_realloc", "velt_rt_free"];
 const LEAF_RT_FAMILIES: &[&str] = &["velt_rt_write_", "velt_rt_str", "velt_rt_math_"];
 
 /// Can a call of runtime function `e` run code of the program? Only through a pointer to it,
 /// or by running drop glue queued earlier.
-fn calls_back(e: &ExternFn) -> bool {
+pub(in crate::lower) fn calls_back(e: &ExternFn) -> bool {
     let s = e.symbol.as_str();
     let leaf = LEAF_RT.contains(&s)
         || LEAF_RT_FAMILIES.iter().any(|p| s.starts_with(p)) && !s.contains("drop");
@@ -115,6 +110,7 @@ impl Cx<'_> {
             .into_iter()
             .collect();
         fns.sort_by_key(|f| f.0 .0);
+        let panic_exits = self.panic_exits();
         for (fid, tys) in fns {
             // Only tuple types written somewhere can tell a snapshot from the original.
             let mut wanted = vec![];
@@ -128,7 +124,7 @@ impl Cx<'_> {
             if wanted.is_empty() {
                 continue;
             }
-            let reach = self.callee_writes(fid);
+            let reach = self.callee_writes(fid, &panic_exits);
             for (t, found) in wanted {
                 let written = match &reach {
                     Reach::Unknown => true,
@@ -142,8 +138,8 @@ impl Cx<'_> {
     }
 
     /// The tuple types function `fid` and the functions it calls write in place, as far as
-    /// calls are followed.
-    fn callee_writes(&self, fid: FuncId) -> Reach {
+    /// calls are followed (not into `panic_exits`, the end of a panic: [`Self::panic_exits`]).
+    fn callee_writes(&self, fid: FuncId, panic_exits: &FxHashSet<FuncId>) -> Reach {
         let mut writes = FxHashSet::default();
         let mut seen = FxHashSet::default();
         let mut work = vec![fid];
@@ -159,6 +155,9 @@ impl Cx<'_> {
             for b in &func.blocks {
                 if let Terminator::Call { callee, .. } = &b.term {
                     match callee {
+                        // A panic's end (std/lang/hooks/panic.velt) never returns and writes no
+                        // tuple of the program's.
+                        Callee::Func(g) if panic_exits.contains(g) => {}
                         Callee::Func(g) => work.push(*g),
                         Callee::Ptr { .. } if dict_calls => {}
                         Callee::Extern(e) if !calls_back(&self.externs[e.0 as usize]) => {}
@@ -180,6 +179,16 @@ impl Cx<'_> {
             }
         }
         Reach::Writes(writes)
+    }
+
+    /// The functions of std's `panicExit`, the end of a panic.
+    fn panic_exits(&self) -> FxHashSet<FuncId> {
+        let Some(d) = self.std_hook_if_loaded(velt_common::std_hook!(panic_exit)) else {
+            return FxHashSet::default();
+        };
+        (self.work_map.iter())
+            .filter_map(|(w, &f)| matches!(w, crate::lower::Work::Fn(g, _) if *g == d).then_some(f))
+            .collect()
     }
 
     /// The tuple types a copy of a value of `t` copies: `t` itself, and those stored inline in

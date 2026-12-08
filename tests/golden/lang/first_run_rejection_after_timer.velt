@@ -1,0 +1,23 @@
+// A promise whose first run throws, stored and awaited only after a timer: nothing handles the
+// rejection when the turn that made it ends, so it is reported then and the program ends with 1,
+// as in Node (the lines after the timer are never reached). The rejection stays with its task
+// though it settled in that first run (std/lang/hooks/sched_node_start.velt).
+async function bad(): Promise<number> {
+  throw new Error("first run");
+}
+
+function wait(ms: number): Promise<void> {
+  return new Promise<void>((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+async function main() {
+  console.log("start");
+  const p = bad();
+  console.log("stored");
+  await wait(10);
+  console.log("after the timer");
+  console.log(await p);
+}
+main();

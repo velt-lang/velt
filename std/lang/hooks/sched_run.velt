@@ -19,16 +19,21 @@ import * as nc from "./sched_node_catch";
 import * as order from "./sched_order";
 import * as q from "./sched_queue";
 import * as dn from "./sched_run_done";
+import * as ri from "./sched_run_input";
+import * as rl from "./sched_run_locals";
 import * as sl from "./sched_sleep";
 import * as sc from "./sched_sleep_carry";
 import * as t from "./sched_task";
 import * as lt from "./sched_task_lost";
+import * as sf from "./sched_spawn_first";
 import * as wk from "./sched_wake";
 import * as wa from "./sched_wake_away";
 import * as yl from "./sched_yield";
+import * as yr from "./sched_yield_round";
 import * as ls from "./sched_yield_list";
 import * as tn from "./sched_yield_turn";
 import * as tf from "./sched_turn_fresh";
+import * as to from "./sched_turn_order";
 import * as tw from "./sched_turn_work";
 import * as hr from "./sched_node_handed";
 
@@ -56,8 +61,10 @@ export function run(e: usize, k: usize, mode: u32): void {
     tf.pollStarts(k);
     // The state it was queued in, taken with the change (a yield's), and its turn
     // (sched_turn_work.velt): a decision may come before this run.
-    if (tw.running(e, k, m.swap32(k + t.T_STATE, t.RUNNING), mode)) {
-      hr.beforeRun();
+    const before = tw.running(e, k, m.swap32(k + t.T_STATE, t.RUNNING), mode);
+    if (before !== tw.RUN && (before === tw.DEFER || hr.beforeRun())) {
+      deferred(e, k, mode);
+      return;
     }
   } else {
     m.store32(k + t.T_STATE, t.RUNNING);
@@ -77,8 +84,13 @@ export function run(e: usize, k: usize, mode: u32): void {
   }
   // One test on the straight path: the root polled, nothing else (a task whose root catches
   // panics, sched_node_catch.velt `T_CATCHES`, that made stored yields, or whose root's turn was
-  // placed in the last poll, `ROOT_ALONE`, polls it in `runOther`).
-  if ((fl & (t.LOCALS | t.ROOT_DONE | t.TOUCHED | nc.T_CATCHES | t.FRESH | t.ROOT_ALONE)) === 0) {
+  // placed in the last poll, `ROOT_ALONE`, polls it in `runOther`). The first poll of a spawn
+  // input waits for (`MARKED`) drops the mark first.
+  const off = t.LOCALS | t.ROOT_DONE | t.TOUCHED | nc.T_CATCHES | t.FRESH | t.ROOT_ALONE;
+  if ((fl & (off | t.MARKED)) === 0) {
+    pollRunning(e, k);
+  } else if ((fl & off) === 0) {
+    sf.started(e, k);
     pollRunning(e, k);
   } else if (
     stdUsed("yields") &&
@@ -122,20 +134,25 @@ function ended(e: usize, k: usize, mode: u32, yields: bool): void {
   // `runEnd` and `finish`, a wake's state CAS), the fence that pair needs; a release store would
   // not do (a store then a load may pass each other on x86-64 and arm64).
   const end = m.ld32(k + t.T_FLAGS);
-  if (yields && (end & (t.YIELDS | t.HOLDS | t.TOUCHED)) === t.YIELDS) {
+  if (yields && (end & (t.YIELDS | t.HOLDS | t.TOUCHED | t.SPAWN_FIRST)) === t.YIELDS) {
     // A later turn (sched_turn_work.velt).
     tf.yields(k);
-    requeue(e, k, mode);
-  } else if ((end & (t.LOCALS | t.ROOT_DONE | t.HOLDS | t.TOUCHED)) !== 0) {
+    yr.yielded(e, k);
+    ri.requeue(e, k, mode);
+  } else if ((end & (t.LOCALS | t.ROOT_DONE | t.HOLDS | t.TOUCHED | t.SPAWN_FIRST)) !== 0) {
     runEnd(e, k, mode);
   } else {
     const was = m.cas32(k + t.T_STATE, t.RUNNING, t.IDLE);
     if (was === t.RUNNING) {
       return;
     }
+    if (ri.queuedOnInput(e, k, mode, was)) {
+      return;
+    }
     // Woken during its poll, or its root yielded (a later turn, sched_turn_work.velt).
-    m.store32(k + t.T_STATE, tf.queuedAgain(was));
-    if (again(e, mode)) {
+    tf.queuedAfter(k, was);
+    yr.endedIn(e, k, was);
+    if (ri.again(e, mode)) {
       m.st(e + t.E_AGAIN, k);
     } else {
       q.lock(e, mode);
@@ -146,18 +163,6 @@ function ended(e: usize, k: usize, mode: u32, yields: bool): void {
 }
 
 /**
- * Does the task worker `e` polled, woken during its poll, wait in `E_AGAIN` rather than queue
- * (`mode` as `run`'s)? On a lazy worker 0, until the look after the poll; on a shared worker
- * with its queues empty, it runs next from there with no lock, a push or a pop (sched_loop.velt
- * `turnShared` queues it once anything else is queued first). What it printed was published at
- * its poll's end all the same (`run`).
- */
-@inline("always")
-function again(e: usize, mode: u32): bool {
-  return mode === t.M_LAZY || (mode !== 0 && q.ownEmpty(e));
-}
-
-/**
  * `run`'s poll of task `k` (flags `fl`) off the straight path: its stored yields' generation
  * moves on (sched_yield.velt `begin`); a task touching the program's module state takes its lock
  * first; then its woken promises and sleeps, or its root unless it is done (through the catch
@@ -165,6 +170,10 @@ function again(e: usize, mode: u32): bool {
  */
 @noInline
 function runOther(e: usize, k: usize, fl: u32): void {
+  if ((fl & t.MARKED) !== 0) {
+    // Input waits for it no more (sched_spawn_first.velt).
+    sf.started(e, k);
+  }
   // The stamp + 1 of the root's turn this poll has with no record (0: none).
   let rootTurn: usize = 0;
   if (stdUsed("yields")) {
@@ -184,7 +193,7 @@ function runOther(e: usize, k: usize, fl: u32): void {
   if ((fl & t.TOUCHED) !== 0) {
     mod.enter();
   }
-  if ((fl & t.CANCEL) !== 0 && cancelled(k)) {
+  if ((fl & t.CANCEL) !== 0 && lt.lastPoll(k)) {
     // Nothing can wake it: its root is dropped, not polled (sched_task_lost.velt).
   } else if ((fl & t.LOCALS) !== 0) {
     runWoken(e, k, fl, rootTurn);
@@ -222,26 +231,11 @@ function turnsPoll(e: usize, k: usize, mode: u32): void {
 function rootTurns(e: usize, k: usize): void {
   t.flags(k, 0, t.ROOT_ALONE | t.POLLED);
   fi.fireYields(e, k, tn.rootTurn(k));
-  yieldsOver(k);
+  rl.yieldsOver(k);
   if (!t.has(k, t.POLLED)) {
     bd.refill();
     pollRoot(e, k);
   }
-}
-
-/**
- * The last poll of task `k` (flag `CANCEL`), with the module lock held when it is touched: its
- * root is dropped if it is still parked for ever (sched_task_lost.velt `stillLost`). Otherwise its
- * park's verdict went stale meanwhile, and it is polled as any other (false).
- */
-@noInline
-function cancelled(k: usize): bool {
-  if (lt.stillLost(k)) {
-    lt.cancel(k);
-    return true;
-  }
-  t.flags(k, 0, t.CANCEL);
-  return false;
 }
 
 /**
@@ -277,7 +271,7 @@ function runWoken(e: usize, k: usize, fl: u32, rootTurn: usize): void {
   }
   if (stdUsed("yields") && (fl & t.YIELDS) !== 0) {
     fi.fireYields(e, k, rootTurn);
-    yieldsOver(k);
+    rl.yieldsOver(k);
   }
   if (!t.has(k, t.POLLED)) {
     // After its promises, the root's turn has a budget of its own (sched_budget.velt).
@@ -287,47 +281,24 @@ function runWoken(e: usize, k: usize, fl: u32, rootTurn: usize): void {
 }
 
 /**
- * Task `k`'s yields had their turns. Unless yields made meanwhile are listed (one test then), its
- * block is parked (sched_yield_list.velt `park`) and its polls may be its root's alone again
- * (`leftLocals`).
- */
-@inline("always")
-function yieldsOver(k: usize): void {
-  if (!t.has(k, t.YIELDS)) {
-    ls.park(k);
-    leftLocals(k);
-  }
-}
-
-/**
- * After task `k`'s yields had their turns: with no started promise, no sleep and no yield left
- * (`T_LOCALS` 0, nothing woken, flags `YIELDS`, `TIMED` and `CARRIED` clear), nothing but its root is
- * left for its polls, and flag `LOCALS` goes, so they take the straight path again (#3687: a root
- * whose `Promise.all` children's yields took records). What makes another such job sets it again.
- */
-@inline("always")
-function leftLocals(k: usize): void {
-  const other = t.YIELDS | t.TIMED | t.CARRIED;
-  if (
-    m.ld(k + t.T_LOCALS) === 0 &&
-    (m.ld32(k + t.T_FLAGS) & other) === 0 &&
-    m.load(k + t.T_WOKEN) === 0
-  ) {
-    t.flags(k, 0, t.LOCALS);
-  }
-}
-
-/**
  * The end of a poll of task `k`, which drives promises, whose root is done, which took a Node
- * timer's turn (the loop moves on now: sched_order.velt), or which holds the module lock.
+ * timer's turn (the loop moves on now: sched_order.velt), which holds the module lock, or which
+ * spawned with input queued (`SPAWN_FIRST`).
  */
 @noInline
 function runEnd(e: usize, k: usize, mode: u32): void {
-  if (t.has(k, t.TOUCHED)) {
-    mod.leave();
-  }
-  if (stdUsed("nodeTimers")) {
-    if (t.has(k, t.HOLDS)) {
+  // One load and one test for the three. (Passing in the word `ended` read kept it live through
+  // the inlined poll: one more instruction per yield.)
+  const end = m.ld32(k + t.T_FLAGS);
+  if ((end & (t.SPAWN_FIRST | t.TOUCHED | t.HOLDS)) !== 0) {
+    if ((end & t.SPAWN_FIRST) !== 0) {
+      // It spawned with input queued (sched_spawn_first.velt `markPoll`).
+      sf.polledSpawned(e, k);
+    }
+    if ((end & t.TOUCHED) !== 0) {
+      mod.leave();
+    }
+    if (stdUsed("nodeTimers") && (end & t.HOLDS) !== 0) {
       order.released(e, k);
     }
   }
@@ -335,29 +306,38 @@ function runEnd(e: usize, k: usize, mode: u32): void {
     // Yields made during this poll have their turn in its next one (sched_fire.velt); the task
     // does not finish before. A later turn (sched_turn_work.velt).
     tf.yields(k);
-    requeue(e, k, mode);
+    yr.yielded(e, k);
+    ri.requeue(e, k, mode);
   } else if (t.has(k, t.ROOT_DONE) && m.ld(k + t.T_LOCALS) === 0) {
     dn.finish(e, k);
   } else if (m.load(k + t.T_WOKEN) !== 0) {
-    // Promises woken during this poll run in its next one, a later turn when only input woke them
-    // (sched_turn_fresh.velt `wokenAgain`).
-    tf.wokenAgain(k);
-    requeue(e, k, mode);
+    // Promises woken during this poll run in its next one, a later turn when only input woke them,
+    // and then from the input (sched_turn_fresh.velt `wokenAgain`).
+    if (tf.wokenAgain(k) && mode !== t.M_LAZY) {
+      ri.inputRequeue(e, k);
+    } else {
+      ri.requeue(e, k, mode);
+    }
   } else if (lt.parks(k)) {
     // Parked for ever: one more poll, which drops its root (sched_task_lost.velt `cancel`).
     m.store32(k + t.T_STATE, t.SCHEDULED);
-    requeue(e, k, mode);
+    ri.requeue(e, k, mode);
   } else if (stdUsed("handedRejections") && t.has(k, t.TIMED)) {
     // Due sleeps left for a decision that waits (sched_fire.velt `fireDue`): a later turn.
     tf.yields(k);
-    requeue(e, k, mode);
+    ri.requeue(e, k, mode);
   } else {
     const was = m.cas32(k + t.T_STATE, t.RUNNING, t.IDLE);
-    if (was !== t.RUNNING) {
-      // Woken during its poll, or its root yielded (a later turn, sched_turn_work.velt).
-      m.store32(k + t.T_STATE, tf.queuedAgain(was));
-      requeue(e, k, mode);
+    if (was === t.RUNNING) {
+      return;
     }
+    if (ri.queuedOnInput(e, k, mode, was)) {
+      return;
+    }
+    // Woken during its poll, or its root yielded (a later turn, sched_turn_work.velt).
+    tf.queuedAfter(k, was);
+    yr.endedIn(e, k, was);
+    ri.requeue(e, k, mode);
   }
 }
 
@@ -376,13 +356,21 @@ function timersAfter(e: usize, k: usize): void {
   }
 }
 
-/** Queues task `k` again after its poll (`mode` as `run`'s), or leaves it in `E_AGAIN`. */
-function requeue(e: usize, k: usize, mode: u32): void {
-  if (again(e, mode)) {
-    m.st(e + t.E_AGAIN, k);
-  } else {
-    wk.push(e, k);
-  }
+/**
+ * Task `k`, a later turn's, was taken before old work worker `e` holds, which its pops now take
+ * first (sched_turn_work.velt `DEFER`, sched_node_handed.velt `afterMoves`): it goes back
+ * unpolled, behind that work but at the front of the input queue (`to.sentBack`), ahead of the
+ * later turns' tasks queued after it, which run after it as in Node (#4429); queued by no turn
+ * (`S_FRESH`), or by one if a turn's wake came since the pop (sched_turn_fresh.velt
+ * `queuedAfter`). Its reference a wake handed went back already (`wa.polled`), so `CARRY` stays
+ * off.
+ */
+@noInline
+function deferred(e: usize, k: usize, mode: u32): void {
+  tf.queuedAfter(k, t.RUNNING);
+  q.lock(e, mode);
+  to.sentBack(e, k);
+  q.unlock(e, mode);
 }
 
 /** Polls task `k`'s root, unless it is done; through the catch when it catches. */

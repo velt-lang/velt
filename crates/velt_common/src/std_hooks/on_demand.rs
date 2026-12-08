@@ -56,6 +56,8 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     // `console.log`'s line breaking (#3508), where a value that isn't scalar is printed.
     "std/lang/hooks/inspect_layout",
     "std/lang/hooks/inspect_layout_text",
+    // A string quoted inside a container, by role from inspect.velt (prebuilt).
+    "std/lang/hooks/inspect_quote",
     "std/lang/hooks/pow",
     "std/lang/hooks/pow_int",
     "std/lang/hooks/prebuilt_probe",
@@ -67,11 +69,21 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     // Deep equality's cycle guard (#2196): `==` on what may be an aggregate
     // (`Construct::DeepEq`), and `deepEqual` / `toEqual` through std's generated code by role.
     "std/lang/hooks/deep_eq",
+    // The order of strings (#2196): an ordering of what may be strings (`Construct::StrOrder`), and
+    // the prelude's `compareTo` by role.
+    "std/lang/hooks/str_order",
+    // Tuple views (#3055), demanded where the program's code may make one
+    // (`Construct::TupleView`).
+    "std/lang/hooks/tuple_view",
     // A `number` stored into an integer array's element (#3182), demanded where sema finds one.
     "std/lang/hooks/int_store",
     "std/lang/hooks/number_shortest",
+    // std's writer on a native target (#2196), which std/lang/hooks/out_hooked.velt calls by role.
+    "std/lang/hooks/out_native",
     // The blocks of module state (#2196 9c): a native program with module state.
     "std/lang/hooks/module_blocks",
+    // The off-task hub of shared promises (#2196 J): a native program with a promise in live code.
+    "std/lang/hooks/share_off",
     // The weak core (#3145), demanded by a weak collection's intrinsic (`Construct::Weak`).
     "std/lang/hooks/weak",
     // The table of function properties (#2196), demanded by a write through `any`
@@ -98,6 +110,7 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     // The other string methods in Velt, called by role too (#2198).
     "std/lang/string/trim",
     "std/lang/string/fill",
+    "std/lang/string/join",
     "std/lang/string/split",
     "std/lang/string/replace",
     "std/lang/string/case",

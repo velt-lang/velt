@@ -1,0 +1,191 @@
+// velt/lang/hooks (internal): the wake of a timer's turn that Node's timer order granted
+// (sched_order.velt `step`, `stepAlone`). With the lock (several workers, or the rescue on), the
+// waker is out for delivery between the grant and its wake (#4582): the granting thread puts it
+// in `O_DELIVER` before it gives the lock back (`unlock`) and takes it out again after
+// (`handOver`); a worker's look that comes first (`look`) takes it out and wakes it itself.
+// Whoever takes it out wakes it, once. Without this a busy machine that took the granting thread
+// off its core between the two left the turn undelivered for tens of milliseconds: every look
+// found the loop held by that turn and moved nothing, while the worker's rounds of yields went on
+// past the timer's. A look reads the slot without the lock, so it may wake the turn before the
+// granting thread gave the lock back: the turn's poll then waits for the lock behind that thread
+// (sched_order.velt `turnPoll`), for no longer than the wake waited before.
+
+import { inline, noInline, noteStdUse, stateDrop, stdUsed } from "velt/lang/intrinsics";
+import * as lk from "./sched_lock";
+import * as l from "./sched_order_list";
+import * as m from "./sched_mem";
+import * as th from "./sched_turn_hold";
+
+/**
+ * The waker `w` (owned) of a timer's turn the order granted, on any thread (sched_turn_fresh.velt
+ * `grantWake`), once no rejection waits for a turn's end: held while a decision waits
+ * (sched_turn_hold.velt).
+ */
+export function wakeGranted(w: usize): void {
+  th.grant(w);
+}
+
+/**
+ * A step that may grant took order `b`'s lock (`kind`), with other threads (`LK_ON`): marked
+ * (`O_STEP`) until `unlock`, for a round's end look to wait for (`waitUnlocked`). An insert or a
+ * leave, which grants nothing, takes the lock unmarked. A hint: a look that misses it doesn't wait.
+ */
+@inline("always")
+export function stepping(b: usize, kind: u32): void {
+  if ((kind & lk.LK_ON) !== 0) {
+    m.storeRelaxed(b + l.O_STEP, 1);
+  }
+}
+
+/**
+ * Gives order `b`'s lock (`kind`) back, with the waker `w` (owned; 0: no grant) of the turn just
+ * granted out for delivery, and the grant counted in flight (`O_FLIGHT`) until `handOver` ends.
+ * The waker that was still out (0: none) is given back for `handOver`: its turn was withdrawn
+ * before its wake, and another one granted since. The step's mark (`stepping`) goes after the
+ * count, so a look that finds it gone finds the grant in flight.
+ */
+@inline("always")
+export function unlock(b: usize, kind: u32, w: usize): usize {
+  let stale: usize = 0;
+  if (w !== 0) {
+    m.incOrdered(b + l.O_FLIGHT);
+    stale = m.swap(b + l.O_DELIVER, w);
+  }
+  if ((kind & lk.LK_ON) !== 0) {
+    m.storeRelease(b + l.O_STEP, 0);
+  }
+  l.unlock(b, kind);
+  return stale;
+}
+
+/**
+ * After `unlock`: wakes `stale` (if not 0), and the waker `w` (if not 0) unless a look took it
+ * out first; the grant is no longer in flight then (its wake, if this thread's, is queued).
+ */
+@inline("always")
+export function handOver(b: usize, w: usize, stale: usize): void {
+  if (stale !== 0) {
+    wakeGranted(stale);
+  }
+  if (w === 0) {
+    return;
+  }
+  if (stdUsed("orderGrantPause")) {
+    pauseGranted(b);
+  }
+  if (m.cas(b + l.O_DELIVER, w, 0) === w) {
+    wakeGranted(w);
+  }
+  m.dec(b + l.O_FLIGHT);
+}
+
+/** A worker's look at order `b`: a turn granted on another thread, not woken yet, wakes now. */
+@inline("always")
+export function look(b: usize): void {
+  if (m.load(b + l.O_DELIVER) !== 0) {
+    deliver(b);
+  }
+}
+
+/**
+ * `look`'s wake of the waker out for delivery, if the granting thread hasn't taken it back: whether
+ * it woke one.
+ */
+@noInline
+function deliver(b: usize): bool {
+  const w = m.swap(b + l.O_DELIVER, 0);
+  if (w !== 0) {
+    wakeGranted(w);
+  }
+  return w !== 0;
+}
+
+/**
+ * A look at the end of a round of yields (sched_park.velt `timersTick`): waits while another
+ * thread's step holds the order's lock (`stepping`), giving its core away after a while, rather
+ * than leave the move to the holder as other looks do (`tryLock`). A holder the OS took off its
+ * core in the middle of a grant would keep the turn from this look until it ran again, and the
+ * worker's next round of yields would run before the timer's callback (#4582). Inserts and
+ * leaves, which grant nothing, aren't waited for: with timers set and cleared on several workers
+ * the lock is held nearly all the time. With the step done, a turn it granted and hasn't woken is
+ * woken here (`deliver`); one the granting thread took back, also between this look's read of the
+ * slot and its take, is waited for until its wake is queued (`O_FLIGHT`), as the worker's inbox,
+ * which a wake from that thread goes to, was taken before this look: true when it waited, and
+ * the caller takes the inbox again.
+ */
+export function waitUnlocked(): bool {
+  const b = l.order();
+  if (b === 0 || (lk.mode() & lk.LK_ON) === 0) {
+    return false;
+  }
+  let spins: u32 = 0;
+  while (true) {
+    if (m.load(b + l.O_STEP) === 0) {
+      if (m.load(b + l.O_DELIVER) !== 0) {
+        if (stdUsed("orderDeliverPause")) {
+          pauseDelivering(b);
+        }
+        if (deliver(b)) {
+          break;
+        }
+      }
+      if (m.load(b + l.O_FLIGHT) === 0) {
+        break;
+      }
+    }
+    spins++;
+    if (spins > 64) {
+      m.yieldCore();
+    }
+  }
+  return spins !== 0;
+}
+
+/** A test's function (sched_order_grant.test.velt) run between a grant and its wake (0: none). */
+const GRANT_PAUSE = new Atomic<usize>(0);
+
+/**
+ * Runs `f(b)` once, between the next grant of order `b` and its wake (`handOver`): the window a
+ * busy machine opens by taking the granting thread off its core. For tests: a program that never
+ * calls this compiles no check for it.
+ */
+export function pauseNextGrant(f: usize): void {
+  noteStdUse("orderGrantPause");
+  GRANT_PAUSE.store(f);
+}
+
+/** `handOver`'s test pause (`pauseNextGrant`), once. */
+@noInline
+function pauseGranted(b: usize): void {
+  runPause(GRANT_PAUSE.exchange(0), b);
+}
+
+/** A test's function run between a round look's read of the slot and its take (0: none). */
+const DELIVER_PAUSE = new Atomic<usize>(0);
+
+/**
+ * Runs `f(b)` once, between the next round look's read of order `b`'s slot (a waker in it) and
+ * its take (`waitUnlocked`): where the granting thread's take-back may come. For tests, as
+ * `pauseNextGrant`.
+ */
+export function pauseNextDeliver(f: usize): void {
+  noteStdUse("orderDeliverPause");
+  DELIVER_PAUSE.store(f);
+}
+
+/** `waitUnlocked`'s test pause (`pauseNextDeliver`), once. */
+@noInline
+function pauseDelivering(b: usize): void {
+  runPause(DELIVER_PAUSE.exchange(0), b);
+}
+
+/** Runs a test pause's function `f` (0: none) with `b`. */
+function runPause(f: usize, b: usize): void {
+  if (f !== 0) {
+    // SAFETY: `f` is the address of a function of one `usize` (`pauseNextGrant`,
+    // `pauseNextDeliver`).
+    unsafe {
+      stateDrop(f, b);
+    }
+  }
+}

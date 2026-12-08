@@ -169,6 +169,14 @@ impl FnCx<'_, '_> {
         let args_before = self.cx.diags.len();
         let checked = self.args_in_rounds(c, &mut slots, &context, args, (collect, system));
         let reported = self.cx.diags.len() > args_before;
+        // An argument's `never` (`Promise.reject(e)`, a `never[]`) decides its slot before the
+        // expected result does, as in TS (`const q: Promise<unknown> = first(rejected)`, #4362).
+        let arg_sites: Vec<super::constraints::ArgSite> = (c.params.iter().zip(&checked))
+            .map(|(p, h)| (p.ty, h.ty, h.span))
+            .collect();
+        if let Some(met) = self.never_slots(&slots, &arg_sites) {
+            slots = met;
+        }
         if let Some(e) = exp {
             self.prefer_context(c, &mut slots, &context, &checked, e);
             self.cx.match_ty(c.ret, e, &mut slots);
@@ -529,13 +537,6 @@ impl FnCx<'_, '_> {
                 },
             };
             self.set_target(outer_target);
-            // `f(xs.sort())` where `f` takes an array: the fix, not just a type mismatch.
-            let h = match self.cx.ty.array_elem(expected).is_some()
-                && self.in_place_misuse(&args[i], &h, expected)
-            {
-                true => self.error_expr(h.span),
-                false => h,
-            };
             self.std_callback = None;
             let h = match collect {
                 true => self.collected_arg(h, p.ty),
@@ -549,7 +550,16 @@ impl FnCx<'_, '_> {
             self.cx.match_ty(p.ty, candidate, slots);
             self.infer_from_generic(p.ty, h.ty, slots);
             self.never_element(p.ty, h.ty, slots);
+            let explicit = |k: u32| given.get(k as usize).copied().unwrap_or(true);
+            if !matches!(self.cx.ty.kind(p.ty), TyKind::Param(k) if explicit(*k)) {
+                self.never_fn_slot(p.ty, h.ty, slots);
+            }
             out[i] = Some(h);
+        }
+        for (p, h) in c.params.iter().zip(&out) {
+            if let Some(h) = h {
+                self.never_promise_slot(p.ty, h.ty, slots);
+            }
         }
         out.into_iter()
             .map(|h| h.expect("ICE: arg checked"))

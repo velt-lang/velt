@@ -21,6 +21,7 @@ import * as sh from "./sched_share";
 import * as jn from "./sched_join";
 import * as rp from "./sched_node_report";
 import * as lf from "./sched_share_leaf";
+import * as tr from "./sched_node_transfer";
 import * as t from "./sched_task";
 
 /** A node's flag: it is a converted promise standing for another (its side block's alias). */
@@ -112,6 +113,19 @@ export function claimed(n: usize): void {
   }
 }
 
+/**
+ * Lazy node `n` finished under its owner's poll (sched_node.velt `pollNode`); `claim`: the owner
+ * takes the result, for a converted promise a claim of the one it stands for, as a started one's
+ * delivery is (a join's wrapper of a view, velt_vir async_fn/widen.rs).
+ */
+@inline("always")
+export function lazyDone(n: usize, claim: bool): void {
+  tr.finish(n, 0, nd.FINISHED);
+  if (claim) {
+    claimed(n);
+  }
+}
+
 @noInline
 function claimedSlow(n: usize): void {
   m.or32(m.ld(x.get(n) + x.X_HUB) + sh.H_FLAGS, sh.CLAIMED);
@@ -128,7 +142,7 @@ export const REPORTED: u32 = 128;
  * A node's flag: reported at a turn's end (sched_node_handed.velt `decide`, under the module lock):
  * a holder of its own hub (its owner shared it) claims nothing after, as for `REPORTED`.
  */
-export const N_REPORTED: u32 = 268435456;
+export const N_REPORTED: u32 = 1073741824;
 
 /**
  * Node `n` is reported at a turn's end: neither its own hub's holders nor, when it is converted,

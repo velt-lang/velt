@@ -1,0 +1,169 @@
+// velt/lang/hooks (internal): input waits for the tasks a poll spawned (#4455, #4459). Node runs a
+// spawned task's start in the poll that spawns it, before the next I/O callback, timer or task
+// woken from elsewhere. Here a spawn queues the task at the end of the worker's second queue, and
+// input (tasks woken by I/O, timers or other threads, sched_queue.velt) runs first: tasks woken on
+// another worker during a long poll, taken from the inbox after it, ran before the poll's own spawn,
+// and so did input a reactor turn took before the spawning poll.
+//
+// So a spawn on a worker's own queue marks the worker with the task (sched_task.velt `E_SPAWNED`,
+// one store), and input taken while the mark is set (the inbox's take, sched_queue.velt
+// `takeInbox`; a reactor turn that woke tasks, sched_tick.velt `ioTick`), or already queued when the
+// spawning poll ends (`markPoll`, `joined`), starts a fair pass over the second queue up to the
+// marked task: the spawned tasks, and what was queued before them, run before that input. The
+// poll's end pays nothing for this unless the poll spawned with input queued. Older second-queue
+// tasks come first too, as Node's continuations queued before them would; tasks queued behind the
+// last spawn (a yield's, which Node runs after the timers and I/O) do not. A pass that is under way
+// already covers them. The mark goes when the marked task leaves the second queue (sched_queue.velt
+// `left`), so a later take of input finds none. Nothing changes for input while no spawn waits:
+// the take reads one word. (The yields' order behind the timers: sched_yield_round.velt.)
+
+import { inline, noInline } from "velt/lang/intrinsics";
+import * as m from "./sched_mem";
+import * as q from "./sched_queue";
+import * as t from "./sched_task";
+
+/**
+ * A poll on worker `e` spawned a task on it since input was last taken (`E_SPAWNED`), and input
+ * comes in now (its queue locked): the second queue up to the last spawned task runs first, a
+ * fair pass.
+ */
+@noInline
+export function spawnsFirst(e: usize): void {
+  const mark = m.ld(e + t.E_SPAWNED);
+  m.st(e + t.E_SPAWNED, 0);
+  if (m.ld(e + t.E_FAIR_LEFT) !== 0) {
+    return;
+  }
+  const n = upTo(e, mark);
+  if (n !== 0) {
+    m.st(e + t.E_FAIR_LEFT, n);
+    m.st(e + t.E_QSLOW, 1);
+  }
+}
+
+/**
+ * Worker `e`'s queue (locked) holds input and a spawn of the poll running waits (a spawn with input
+ * queued, or input queued during a poll that spawned): the task polled is marked (`SPAWN_FIRST`),
+ * and its poll's end, which reads its flags anyway, takes the slow path there (sched_run.velt
+ * `runEnd` → `polledSpawned`). A poll that spawns nothing with input queued pays nothing.
+ */
+@inline("always")
+export function markPoll(e: usize): void {
+  const cur = m.ld(e + t.E_CURRENT);
+  if (cur !== 0) {
+    m.or32(cur + t.T_FLAGS, t.SPAWN_FIRST);
+  }
+}
+
+/**
+ * Task `k`, just spawned on this thread, was queued on its worker `e` (its queue locked when
+ * shared): the mark input waits for (`E_SPAWNED`); with input queued already, the poll's end
+ * starts the pass (`markPoll`). (A lazy worker 0's spawns are checked when they join: `joined`.)
+ */
+@inline("always")
+export function spawned(e: usize, k: usize): void {
+  m.st(e + t.E_SPAWNED, k);
+  if (m.ld(e + t.E_IHEAD) !== 0) {
+    markPoll(e);
+  }
+}
+
+/**
+ * Input was queued on worker `e` (locked) by the poll running (sched_queue.velt `pushNext`'s
+ * batch): when a spawn waits, the poll's end starts the spawns' pass (`markPoll`).
+ */
+@inline("always")
+export function inputInPoll(e: usize): void {
+  if (m.ld(e + t.E_SPAWNED) !== 0) {
+    markPoll(e);
+  }
+}
+
+/**
+ * The first poll of task `k` (`MARKED`) on worker `e` begins: it left the second queue, and input
+ * waits for it no more. Only this thread stores a task as the mark, and a take on another thread
+ * finds this one in no queue: the relaxed load and store race with nothing that changes it.
+ */
+@inline("always")
+export function started(e: usize, k: usize): void {
+  m.and32(k + t.T_FLAGS, ~t.MARKED);
+  if (m.loadRelaxed(e + t.E_SPAWNED) === k) {
+    m.storeRelaxed(e + t.E_SPAWNED, 0);
+  }
+}
+
+/**
+ * Task `k`, which a rescue took off lazy worker 0 `g` (sched_monitor_lazy.velt `lazyRescue`), went
+ * elsewhere: when it is the mark (a spawn of the poll under way, taken from `E_PREST`, which no
+ * `left` sees), the mark goes, or it would outlive the task, whose block a later task may reuse
+ * (input would then wait for that task, or its first poll would drop a newer spawn's mark). A
+ * compare and swap: `g`'s poll may store a newer spawn meanwhile, which stays.
+ */
+export function movedAway(g: usize, k: usize): void {
+  if (m.load(g + t.E_SPAWNED) === k) {
+    m.cas(g + t.E_SPAWNED, k, 0);
+  }
+}
+
+/** The poll of task `k` on worker `e`, marked by `markPoll`, ends: `spawnedInPoll`. */
+@noInline
+export function polledSpawned(e: usize, k: usize): void {
+  m.and32(k + t.T_FLAGS, ~t.SPAWN_FIRST);
+  spawnedInPoll(e);
+}
+
+/**
+ * Lazy worker 0 `e` joined what its last poll queued to its queues (sched_loop.velt `joinAll`, the
+ * path of every poll that spawned): when a spawn waits, `spawnedInPoll`.
+ */
+@inline("always")
+export function joined(e: usize): void {
+  if (m.ld(e + t.E_SPAWNED) !== 0) {
+    spawnedInPoll(e);
+  }
+}
+
+/**
+ * The poll on worker `e` (not a lazy worker 0's) spawned on it (`E_SPAWNED`) and ends: input
+ * already queued, which a reactor turn took before the poll, runs after the spawned tasks too
+ * (#4459). The queues are taken under the worker's mode as it is now (a rescue may have changed
+ * it during the poll).
+ */
+@noInline
+function spawnedInPoll(e: usize): void {
+  if (m.ld(e + t.E_IHEAD) === 0) {
+    return;
+  }
+  const mode = m.load32Relaxed(e + t.E_MODE);
+  q.lock(e, mode);
+  spawnsFirst(e);
+  q.unlock(e, mode);
+}
+
+/**
+ * How many tasks of worker `e`'s second queue come up to task `mark`, which it counts; all of
+ * them when `mark` is not there (another worker took it, or a lazy worker 0's spawn: as before).
+ */
+function upTo(e: usize, mark: usize): usize {
+  let n: usize = 0;
+  let k = m.ld(e + t.E_HEAD);
+  while (k !== 0) {
+    n++;
+    if (k === mark) {
+      return n;
+    }
+    k = m.ld(k + t.T_NEXT);
+  }
+  return n;
+}
+
+/** The tasks in worker `e`'s second queue, counted (one worker: it keeps no count). */
+export function countRest(e: usize): usize {
+  let n: usize = 0;
+  let k = m.ld(e + t.E_HEAD);
+  while (k !== 0) {
+    n++;
+    k = m.ld(k + t.T_NEXT);
+  }
+  return n;
+}

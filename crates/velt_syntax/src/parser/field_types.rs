@@ -82,6 +82,7 @@ pub(super) fn stated_type(e: &Expr) -> Option<TypeExpr> {
             })
         }
         ExprKind::Paren(inner) => stated_type(inner),
+        ExprKind::Comma(items) => stated_type(items.last()?),
         _ => None,
     }
 }

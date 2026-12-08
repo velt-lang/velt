@@ -29,21 +29,20 @@ pub(super) use velt_common::std_hooks::SCHED_EXTERNS as EXTERNS;
 pub(super) use velt_common::std_hooks::SCHED_UNREF_DUE as UNREF_DUE;
 
 impl FnLower<'_, '_> {
-    /// Does this program run on the executor in Velt? Only on a native target: a JS host drives
-    /// its turns itself (entry.rs), and WASI has no thread to wake the worker or OS wait for it
-    /// to park in (an idle program would spin forever), so the variable does nothing there.
+    /// Does this program run on the executor in Velt? On every target (#3905): WASI runs it on its
+    /// one thread, and a JS host in the turns the host drives (entry.rs, sched_host.velt).
     pub(super) fn std_sched(&self) -> bool {
-        velt_common::std_hooks::std_scheduler() && !self.cx.target.trim().starts_with("wasm")
+        velt_common::std_hooks::std_scheduler() && self.cx.runs_std_executor()
     }
 
-    /// Do debug cell checks go to the executor in Velt's table (sched_cells.velt)? Only where it
-    /// runs the program and sema loaded the table: a program without tasks doesn't load the
-    /// executor (velt_sema `lazy_std` `sched_hooks`, #2649 P3(a)).
-    fn std_cells(&self) -> bool {
+    /// Are cells checked (the executor in Velt's table, sched_cells.velt)? Only where it runs the
+    /// program and sema loaded the table or declared its hooks from the executor's object: a
+    /// program without tasks doesn't load the executor (velt_sema `lazy_std` `sched_hooks`,
+    /// #2649 P3(a)), and with no task to tell apart it has nothing to check.
+    pub(super) fn std_cells(&self) -> bool {
+        let name = velt_common::std_hook!(sched_cell_new);
         self.std_sched()
-            && (self.cx)
-                .std_hook_if_loaded(velt_common::std_hook!(sched_cell_new))
-                .is_some()
+            && (self.cx.std_hook_if_loaded(name).is_some() || self.cx.std_hook_callable(name))
     }
 
     /// Did sema check the executor's hook `name` (the program runs something on the executor)?
@@ -54,6 +53,12 @@ impl FnLower<'_, '_> {
     pub(super) fn mark_program_thread(&mut self) {
         if self.std_sched() && self.sched_hook_live(velt_common::std_hook!(program_thread)) {
             hooks::program_thread(self).emit(self);
+            // A function C calls may share a promise on a C library's own thread, where no task
+            // is: the executor's share goes to the off-task hub there (share_off.velt, #2196 J),
+            // which sema loads only for a program with such a function of its own.
+            if self.sched_hook_live(velt_common::std_hook!(share_off_arm)) {
+                hooks::share_off_arm(self).emit(self);
+            }
         }
     }
 
@@ -85,7 +90,7 @@ impl FnLower<'_, '_> {
     }
 
     fn sched_hook_live(&self, name: &str) -> bool {
-        self.cx.std_hook_live(name).is_some()
+        self.cx.std_hook_callable(name)
     }
 
     /// Does module state go to module_blocks.velt's hooks: a native program that sema found with
@@ -133,7 +138,7 @@ impl FnLower<'_, '_> {
         self.terminate(crate::vir::Terminator::Unreachable);
     }
 
-    /// `schedUncaughtFirst()` (sched_node_handed.velt): before a spawned task's root reports its uncaught
+    /// `schedUncaughtFirst()` (sched_node_report.velt): before a spawned task's root reports its uncaught
     /// error, the rejections that wait for a turn's end, which came first, are reported first
     /// (#4271). Nothing where the executor in Velt isn't loaded.
     pub(super) fn uncaught_first(&mut self) {
@@ -162,6 +167,14 @@ impl FnLower<'_, '_> {
     /// promise it shares is the runtime's, for the runtime's hub.
     pub(super) fn sched_share_live(&self) -> bool {
         self.std_sched() && self.sched_hook_live(velt_common::std_hook!(sched_share))
+    }
+
+    /// The off-task hub's hooks are live where lowering calls them: sema loads them for every
+    /// program with a promise in live code (velt_sema `lazy_std` `share_off_hooks`).
+    fn share_off_live(&self) {
+        if !self.sched_hook_live(velt_common::std_hook!(share_off)) {
+            super::ice("a promise is shared, but sema loaded no off-task hub (share_off.velt)");
+        }
     }
 
     /// `op` (a pointer or an integer) as a `usize` argument.
@@ -281,14 +294,16 @@ impl FnLower<'_, '_> {
     /// The end of `velt_main` with exit code `code`: when it is 0, the tasks still alive run to
     /// completion.
     pub(super) fn sched_finish(&mut self, code: &Operand) {
-        if self.std_sched() {
+        // A JS host's turns end the program themselves (sched_host.velt).
+        if self.std_sched() && !super::host::js_host(&self.cx.target) {
             let code = self.rvalue_temp(Ty::I32, Rvalue::Use(code.clone()));
             hooks::sched_finish(self, ty::I32::arg(code)).emit(self);
         }
     }
 
     /// `velt_rt_fut_share`'s job (another holder of promise `f`, into `out`): the executor in
-    /// Velt's hub (sched_share.velt, #2854), with the result's size, `share` (a `SharePoll` glue
+    /// Velt's hub (sched_share.velt, #2854), or in a program that runs nothing on the executor the
+    /// off-task hub (share_off.velt, #2196 J), with the result's size, `share` (a `SharePoll` glue
     /// or null) and `drop` (its drop glue or null).
     pub(super) fn sched_share(
         &mut self,
@@ -300,14 +315,17 @@ impl FnLower<'_, '_> {
     ) -> Operand {
         let (f, share, drop) = (self.as_usize(f), self.as_usize(share), self.as_usize(drop));
         let size = cint(size as i128, Ty::U64);
-        let c = hooks::sched_share(
-            self,
-            ty::USize::arg(f),
-            ty::U64::arg(size),
-            ty::USize::arg(share),
-            ty::USize::arg(drop),
-        );
-        let v = c.emit(self).op();
+        let (f, size) = (ty::USize::arg(f), ty::U64::arg(size));
+        let (share, drop) = (ty::USize::arg(share), ty::USize::arg(drop));
+        let v = match self.sched_share_live() {
+            true => hooks::sched_share(self, f, size, share, drop)
+                .emit(self)
+                .op(),
+            false => {
+                self.share_off_live();
+                hooks::share_off(self, f, size, share, drop).emit(self).op()
+            }
+        };
         self.assign(Place::local(out), Rvalue::Cast(v, Ty::Ptr));
         Operand::Copy(Place::local(out))
     }
@@ -343,18 +361,9 @@ impl FnLower<'_, '_> {
                 | Rt::SpawnTarget
                 | Rt::Sleep
                 | Rt::YieldNowFut
-                | Rt::CellUse
-                | Rt::CellGive
-                | Rt::CellCopy
-                | Rt::CellFree
+                | Rt::HostMain
+                | Rt::HostPromise
         ) || !self.std_sched()
-        {
-            return Err((args, dest));
-        }
-        // The cell check goes to std's table only where the executor is loaded: a program that
-        // runs nothing on it keeps the runtime's (#2649 P3(a)), its cells unchecked by task.
-        if matches!(r, Rt::CellUse | Rt::CellGive | Rt::CellCopy | Rt::CellFree)
-            && !self.std_cells()
         {
             return Err((args, dest));
         }
@@ -370,13 +379,21 @@ impl FnLower<'_, '_> {
             return Ok(());
         }
         // Likewise a promise's identity and its aliases: without the executor no holder of its
-        // hub exists. The runtime keeps only the identity of a holder of its own hub
-        // (`velt_rt_fut_id`), and nothing of a converted promise: with no holder in Velt's hub
-        // there is nothing to alias (#2196 9e).
+        // hub exists. A holder of the off-task hub has its original's identity (share_off.velt,
+        // #2196 J), and a converted promise nothing: with no holder in the executor's hub there
+        // is nothing to alias (#2196 9e).
         if !self.sched_share_live() {
-            match r {
-                Rt::FutId => return Err((args, dest)),
-                Rt::FutAlias | Rt::FutViews => return Ok(()),
+            match (r, args.as_slice()) {
+                (Rt::FutId, [f]) => {
+                    self.share_off_live();
+                    let f = self.as_usize(f.clone());
+                    let v = hooks::share_off_id(self, ty::USize::arg(f)).emit(self).op();
+                    if let Some(d) = dest {
+                        self.assign(d, Rvalue::Use(v));
+                    }
+                    return Ok(());
+                }
+                (Rt::FutAlias | Rt::FutViews, _) => return Ok(()),
                 _ => {}
             }
         }
@@ -475,23 +492,6 @@ impl FnLower<'_, '_> {
                         .emit(self)
                         .op(),
                 ),
-                // The debug cell check (sched_cells.velt): the runtime's keys a cell's owner by
-                // its own task id, which is 0 for this executor's tasks.
-                (Rt::CellUse | Rt::CellGive | Rt::CellFree, [cell]) => {
-                    let c = ty::USize::arg(self.as_usize(cell.clone()));
-                    match r {
-                        Rt::CellUse => hooks::sched_cell_use(self, c).emit(self),
-                        Rt::CellGive => hooks::sched_cell_give(self, c).emit(self),
-                        _ => hooks::sched_cell_free(self, c).emit(self),
-                    };
-                    None
-                }
-                (Rt::CellCopy, [cell, from]) => {
-                    let (cell, from) = (self.as_usize(cell.clone()), self.as_usize(from.clone()));
-                    hooks::sched_cell_copy(self, ty::USize::arg(cell), ty::USize::arg(from))
-                        .emit(self);
-                    None
-                }
                 (Rt::TlaAt, [site]) => {
                     hooks::sched_tla_at(self, ty::Str::arg(site.clone())).emit(self);
                     None
@@ -547,6 +547,27 @@ impl FnLower<'_, '_> {
                     );
                     Some(c.emit(self).op())
                 }
+                // A JS host's turns and host promises on the executor in Velt (sched_host.velt).
+                (Rt::HostMain, [poll, state, size, _align, finish]) => {
+                    let [poll, state, finish] =
+                        [poll, state, finish].map(|o| self.as_usize(o.clone()));
+                    let stay = cint(i128::from(self.cx.boxing.fn_props), Ty::U64);
+                    hooks::sched_host_main(
+                        self,
+                        ty::USize::arg(poll),
+                        ty::USize::arg(state),
+                        ty::U64::arg(size.clone()),
+                        ty::USize::arg(finish),
+                        ty::U64::arg(stay),
+                    )
+                    .emit(self);
+                    None
+                }
+                (Rt::HostPromise, [id]) => Some(
+                    hooks::sched_host_promise(self, ty::U32::arg(id.clone()))
+                        .emit(self)
+                        .op(),
+                ),
                 (Rt::AwaitReady, [ticket, cx]) => {
                     let (ticket, cx) = (ticket.clone(), self.as_usize(cx.clone()));
                     let c =
@@ -560,18 +581,6 @@ impl FnLower<'_, '_> {
             self.assign(d, Rvalue::Cast(v, ret));
         }
         Ok(())
-    }
-
-    /// `velt_rt_cell_new`'s job under the executor in Velt (sched_cells.velt): the new cell `ptr`
-    /// of the variable whose name is at `name` (a string's address). False (nothing emitted) for
-    /// the runtime's executor.
-    pub(super) fn sched_cell_new(&mut self, ptr: Operand, name: Operand) -> bool {
-        if !self.std_cells() {
-            return false;
-        }
-        let ptr = self.as_usize(ptr);
-        hooks::sched_cell_new(self, ty::USize::arg(ptr), ty::Str::arg(name)).emit(self);
-        true
     }
 
     /// A call of extern `symbol` (one of [`EXTERNS`]) with `args`, of result type `ret`, as the

@@ -78,6 +78,8 @@ function carriedSlow(token: usize, k: usize, dst: usize): void {
 /**
  * The monitor takes tasks off worker queues (sched_monitor.velt): counted in no queue meanwhile
  * (`E_MOVING`, which holds every decision back), and `leaving`'s token, as from no worker's own.
+ * A later turn's run waits for `rescueEnds` (sched_node_handed.velt `afterMoves`): nothing in
+ * between may wait for a worker.
  */
 export function rescueStarts(g: usize): usize {
   // Before its takes' look at the gate (sched_turn_transit.velt `takingOff`), against the flip's.
@@ -147,10 +149,11 @@ export function boundary(w: usize): void {
 /**
  * Worker `w`, on its own thread between runs, acknowledges flip `g`: every task it holds (its
  * inbox, taken into its queues first, its two queues, its offer, its next slot, the task its last
- * run woke, a lazy worker 0's lists) is old work, marked.
+ * run woke, a lazy worker 0's lists) is old work, marked. Whether it holds old work its pops now
+ * take first (`to.deciding`).
  */
 @noInline
-export function ack(w: usize, g: usize): void {
+export function ack(w: usize, g: usize): bool {
   const took = m.ld(w + t.E_TURN_TOOK);
   if (took !== 0) {
     // A move of this thread's that no `landed` ended: begun before this flip, it may have queued
@@ -165,16 +168,17 @@ export function ack(w: usize, g: usize): void {
   const debug = wk.counting();
   q.lock(w, mode);
   q.takeInbox(w);
-  markList(w, m.ld(w + t.E_IHEAD), g, debug);
-  markList(w, m.ld(w + t.E_HEAD), g, debug);
-  markOne(w, m.ld(w + t.E_NEXT), g, debug);
-  markOne(w, m.ld(w + t.E_AGAIN), g, debug);
-  markOne(w, m.ld(w + t.E_PWAKE), g, debug);
-  markList(w, m.ld(w + t.E_PLIST), g, debug);
+  let held = markList(w, m.ld(w + t.E_IHEAD), g, debug);
+  held = markList(w, m.ld(w + t.E_HEAD), g, debug) || held;
+  held = markOne(w, m.ld(w + t.E_NEXT), g, debug) || held;
+  held = markOne(w, m.ld(w + t.E_AGAIN), g, debug) || held;
+  held = markOne(w, m.ld(w + t.E_PWAKE), g, debug) || held;
+  held = markList(w, m.ld(w + t.E_PLIST), g, debug) || held;
   // The monitor may take these two meanwhile (and marks what it moves): not stamped.
-  markList(w, m.load(w + t.E_PIO), g, false);
-  markList(w, m.load(w + t.E_PREST), g, false);
-  if (hr.unclaimed()) {
+  held = markList(w, m.load(w + t.E_PIO), g, false) || held;
+  held = markList(w, m.load(w + t.E_PREST), g, false) || held;
+  const ordered = hr.unclaimed();
+  if (ordered) {
     // Its pops take the turn's work first until the decision (sched_turn_order.velt).
     to.deciding(w, q.NEXT_RUNS);
   }
@@ -182,7 +186,7 @@ export function ack(w: usize, g: usize): void {
   // Its offer, which others take without the lock: taken whole, marked, and offered again in its
   // order (the newest on top).
   let k = q.reverse(m.takeStack(w + t.E_OFFER));
-  markList(w, k, g, debug);
+  held = markList(w, k, g, debug) || held;
   while (k !== 0) {
     const next = m.ld(k + t.T_NEXT);
     m.pushStack(w + t.E_OFFER, k, t.T_NEXT);
@@ -191,31 +195,42 @@ export function ack(w: usize, g: usize): void {
   // Between runs: what runs here until the next run is a new turn's.
   m.st(w + t.E_TURN, 0);
   m.storeRelease(w + t.E_TURN_ACK, g);
+  return held && ordered;
 }
 
-function markList(w: usize, k: usize, g: usize, debug: bool): void {
+/** Marks the tasks of list `k`; whether one of them is old work. */
+function markList(w: usize, k: usize, g: usize, debug: bool): bool {
+  let held = false;
   let at = k;
   while (at !== 0) {
-    markOne(w, at, g, debug);
+    held = markOne(w, at, g, debug) || held;
     at = m.ld(at + t.T_NEXT);
   }
+  return held;
 }
 
-function markOne(w: usize, k: usize, g: usize, debug: bool): void {
-  if (k !== 0) {
-    markQueued(w, k);
-    if (debug) {
-      stamp(k, g, w);
-    }
+function markOne(w: usize, k: usize, g: usize, debug: bool): bool {
+  if (k === 0) {
+    return false;
   }
+  const old = markQueued(w, k);
+  if (debug) {
+    stamp(k, g, w);
+  }
+  return old;
 }
 
-/** Marks queued task `k` on worker `w`'s count, unless a yield queued it: a later turn. */
-function markQueued(w: usize, k: usize): void {
+/**
+ * Marks queued task `k` on worker `w`'s count, unless a yield queued it: a later turn. Whether it
+ * is old work (marked now or before).
+ */
+function markQueued(w: usize, k: usize): bool {
   // A wake since the yield clears the bit (sched_wake.velt `wake`).
   if (!tf.freshQueued(k, m.load32(k + t.T_STATE))) {
     tw.mark(w, k);
+    return true;
   }
+  return (m.load32(k + t.T_SKIPPED) & tw.TURN) !== 0;
 }
 
 /** `HOLDER` of worker `w`. */
@@ -387,8 +402,8 @@ export function decided(g: usize, now: usize): usize {
  * nothing queued? Then it holds no old work, as `inLaterTurn` finds once the run is under way: a
  * flip that came after its acknowledgement does not hold the decision for that run's length.
  */
-function startsLaterTurn(w: usize): bool {
-  return tw.freshRun(m.ld(w + t.E_TURN)) && idle(w) && m.load(w + t.E_AGAIN) === 0;
+export function startsLaterTurn(w: usize): bool {
+  return (w !== 0 && tw.freshRun(m.ld(w + t.E_TURN)) && idle(w) && m.load(w + t.E_AGAIN) === 0);
 }
 
 /** Worker `i` of the executor whose block is `g` (sched_task.velt `worker`). */

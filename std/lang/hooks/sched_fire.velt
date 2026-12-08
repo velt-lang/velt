@@ -201,7 +201,7 @@ function resume(
     if (yieldTurn) {
       tn.turnOver(k);
     }
-    return between(e, k, m.load32(k + t.T_STATE) === t.NOTIFIED);
+    return between(e, k, t.notified(m.load32(k + t.T_STATE)));
   }
   if (own) {
     node.run(k, w, false, 1);
@@ -237,7 +237,7 @@ function between(e: usize, k: usize, woken: bool): bool {
   if (s === t.YIELDED) {
     return true;
   }
-  if (!woken && s === t.NOTIFIED && !t.has(k, t.ROOT_DONE)) {
+  if (!woken && t.notified(s) && !t.has(k, t.ROOT_DONE)) {
     return rootWoke(e, k);
   }
   return woken;
@@ -275,5 +275,5 @@ function rootWoke(e: usize, k: usize): bool {
   if (reacts(k)) {
     run.drain(e, k);
   }
-  return m.load32(k + t.T_STATE) === t.NOTIFIED;
+  return t.notified(m.load32(k + t.T_STATE));
 }

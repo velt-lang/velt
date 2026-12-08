@@ -30,6 +30,7 @@ pub struct LoadState {
     pub(crate) origins: Vec<(PathBuf, Origin)>,
     pub(crate) by_file: HashMap<PathBuf, usize>,
     pub(crate) dir_names: case::DirNames,
+    pub(crate) keys: crate::paths::FileKeys,
     pub(crate) npm: vpm::npm::NpmResolver,
     pub(crate) wanted: wanted::WantedByModule,
     pub(crate) resolved: HashSet<usize>,
@@ -62,6 +63,7 @@ impl<'a, 'o> Loader<'a, 'o> {
             std_key: opts.std_root.as_deref().map(file_key),
             extra_phase: false,
             dir_names: state.dir_names,
+            keys: state.keys,
             globals: vec![],
             said: Default::default(),
             warned_old_extension: state.warned_old_extension,
@@ -93,6 +95,7 @@ impl<'a, 'o> Loader<'a, 'o> {
             origins: self.origins,
             by_file: self.by_file,
             dir_names: self.dir_names,
+            keys: self.keys,
             npm: self.npm,
             wanted: self.wanted,
             resolved: self.resolved,
@@ -255,18 +258,26 @@ pub(crate) fn load_up_front(loader: &mut Loader, queue: &mut VecDeque<usize>) {
     let Some(importer) = loader.modules.iter().position(|m| m.is_std) else {
         return;
     };
-    // The executor in Velt, on a native target (the `std-scheduler` condition); with it, what std
-    // calls by role (`hookCall`, #2882).
-    let native = super::conditional::load_conditions(loader.opts)
-        .iter()
-        .any(|c| c == vpm::imports::STD_SCHEDULER);
+    // The executor in Velt where it runs the program: a native target (the `std-scheduler`
+    // condition) or WebAssembly (#3905); with it, what std calls by role (`hookCall`, #2882).
+    let conditions = super::conditional::load_conditions(loader.opts);
+    let executor = (conditions.iter()).any(|c| c == vpm::imports::STD_SCHEDULER || c == "wasm");
+    // std's writer of stdout and stderr is a native target's (`#stdout-sys`' `native` variant
+    // calls it): a WebAssembly build's writer is the runtime's, and the writer's `@export` has no
+    // WebAssembly form.
+    let native_target = conditions.iter().any(|c| c == "native");
+    let writer = velt_common::std_module!(lang_hooks_out_native);
     // A debug compiler's cell check under it too (velt_sema `lazy_std` `sched_hooks`); none
     // when the caller serves them on demand still (`LoadOptions::demand_executor`).
     let cells = velt_common::std_module!(lang_hooks_sched_cells);
+    // A JS host's turns too (`HOST_MODULES`), which WASI can't compile.
+    let js_host = conditions.iter().any(|c| c == "js");
     let sched = (EXECUTOR_MODULES.iter().copied())
-        .filter(|_| native && !loader.opts.demand_executor)
+        .chain(HOST_MODULES.iter().copied().filter(|_| js_host))
+        .filter(|_| executor && !loader.opts.demand_executor)
         .filter(|m| *m != cells || cfg!(debug_assertions));
-    let paths = velt_common::std_hooks::ON_DEMAND_MODULES.iter().copied();
+    let paths = (velt_common::std_hooks::ON_DEMAND_MODULES.iter().copied())
+        .filter(|p| native_target || *p != writer);
     for path in paths.chain(sched) {
         let Some(spec) = specifier(path) else {
             continue;
@@ -292,6 +303,10 @@ const EXECUTOR_MODULES: &[&str] = &[
     velt_common::std_module!(process_child_reactor),
     velt_common::std_module!(net_dns_lookup_sched),
 ];
+
+/// The executor's modules of a JS host only: the turns the host drives (velt_common
+/// `prebuilt::HOST_MODULES`).
+const HOST_MODULES: &[&str] = &[velt_common::std_module!(lang_hooks_sched_host)];
 
 /// The modules of the TLS client and server, which `hookCall`s of `sched_tls_listen`,
 /// `sched_tls_connect` and `sched_tls_handshake` demand (velt_common `std_hooks.rs`, #2392).
@@ -325,7 +340,7 @@ pub fn json_replace_module(path: &str) -> bool {
 /// Is `path` (a canonical std module path) one of the executor in Velt's modules, which a caller
 /// with std up front may still serve on demand (`LoadOptions::demand_executor`)?
 pub fn executor_module(path: &str) -> bool {
-    EXECUTOR_MODULES.contains(&path)
+    EXECUTOR_MODULES.contains(&path) || HOST_MODULES.contains(&path)
 }
 
 /// Does std root `std` hold module `path` as a file?

@@ -1,0 +1,29 @@
+// An object passed where a `Record<string, any>` is expected is a view of that object, as
+// `o as Record<string, any>` makes (velt_vir lower/record_view.rs): a write of one of its
+// fields reaches the object, and a delete of a key it doesn't have deletes nothing. A key its
+// type has no field for stops the program with Node's `TypeError` for an object that takes no
+// new keys (#4472): Node adds the key to the object, because a JavaScript object takes any key;
+// a Velt object type has a fixed set of fields. Each `put` and `drop` call makes its own view of
+// `state`. The deleted field: object_as_record_delete. Node twin: object_as_record_new_key.mjs
+// (the object sealed, as Velt's is).
+function put(r: Record<string, any>, k: string, v: any): void {
+  r[k] = v;
+}
+
+function drop(r: Record<string, any>, k: string): void {
+  delete r[k];
+}
+
+function main(): void {
+  const state = { checked: true, n: 1 };
+  const o: object = state;
+  const r: Record<string, any> = o;
+  r["n"] = 2;
+  r["checked"] = false;
+  console.log(state.n, state.checked, r["checked"]);
+  put(state as object, "n", 7);
+  drop(state as object, "nope");
+  console.log(JSON.stringify(state));
+  put(state as object, "y", 8);
+  console.log("not reached");
+}

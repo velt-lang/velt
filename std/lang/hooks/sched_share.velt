@@ -1,5 +1,5 @@
 // velt/lang/hooks (internal): shared promises in the executor in Velt (`velt_rt_fut_share`'s job,
-// #212, #2854; the runtime's task/shared.rs does it for the runtime's executor): a promise of
+// #212, #2854; velt_rt_wasm's task/shared.rs does it for WebAssembly's executor): a promise of
 // this executor (a node, sched_node.velt) that several places hold, each of which may await it
 // and gets the result, as in JS.
 //
@@ -19,9 +19,12 @@
 // the hub is only ever touched by the task it is shared on. A lazy node is driven by its first
 // waiter. A promise that isn't a node (a spawned task's join handle, a `sleep` kept as a value, a
 // race, a runtime leaf) is shared through a lazy node of this task that drives it, and becomes
-// that node's holder in place (sched_share_leaf.velt). A share on a C library's own thread
-// is refused for now (`offWorker`, #3782): no task is that thread's. Dropping a holder never
-// cancels the promise; the last role drops the settled result, or gives the node back its entries and
+// that node's holder in place (sched_share_leaf.velt). A share where no task is current (a C
+// library's own thread, the program's thread before the executor started) goes to the off-task
+// hub (share_off.velt, #3782), and so does any share of a holder of that hub: no task is that
+// thread's, and the off-task hub is behind a lock. Only a program with a function C calls has
+// such a thread: there `velt_main` arms the hub, which this file reaches through the addresses
+// of share_off_link.velt, so a program without one loads none of it. Dropping a holder never cancels the promise; the last role drops the settled result, or gives the node back its entries and
 // drops it, so it runs to completion and its own result drop reports an unhandled rejection, as
 // for any dropped promise (sched_share_drop.velt).
 //
@@ -55,6 +58,7 @@ import * as dn from "./sched_node_done";
 import * as al from "./sched_share_alias";
 import * as ls from "./sched_share_listed";
 import * as lf from "./sched_share_leaf";
+import * as so from "./sched_share_off";
 
 /**
  * The node head's word with the hub of a shared node (sched_node.velt's layout); read only while
@@ -98,7 +102,7 @@ export const H_BYTES: usize = 120;
 
 /** It settled: its result is in `H_RESULT`, or its node panicked (no result). */
 export const DONE: u32 = 1;
-/** A holder took the settled result (promise identity, task/identity.rs, reads it). */
+/** A holder took the settled result (converted promises read it, sched_share_alias.velt). */
 export const CLAIMED: u32 = 2;
 /** The original was handed to another task: its proxy is in `H_ORIG_FWD`. */
 export const ORIG_OUT: u32 = 4;
@@ -119,27 +123,15 @@ export const HUB_HERE: u32 = 65536;
 export const FRONT: usize = 32;
 
 /**
- * A promise shared where no task can hold it: on a C library's own thread, in an exported
- * function it calls. Refused until such a share can be handed to the executor (#3782).
- */
-@noInline
-function refuseOffTask(): void {
-  panic(
-    "a promise cannot be shared on a C library's own thread yet (#3782): " +
-      "share it inside an async function that the call starts",
-  );
-}
-
-/**
- * The executor block of a share off the workers. A C library's own thread is refused whatever
- * worker 0 runs meanwhile: the task current there is not this thread's, and a hub is only ever
- * touched by the task it is shared on. The program's thread before it became worker 0 gets
- * worker 0's block (0 before the executor started, which `schedShare` refuses too).
+ * The executor block of a share off the workers: 0 on a C library's own thread, whatever worker
+ * 0 runs meanwhile (the task current there is not this thread's), so the share goes to the
+ * off-task hub. The program's thread before it became worker 0 gets worker 0's block (0 before
+ * the executor started: the off-task hub too).
  */
 @noInline
 function offWorker(): usize {
   if (!pt.isProgramThread()) {
-    refuseOffTask();
+    return 0;
   }
   return t.exec();
 }
@@ -151,7 +143,8 @@ function offWorker(): usize {
  * a node of this executor is shared as itself, and any other promise (a join handle, a `sleep`, a
  * race, a runtime leaf) through a lazy node that drives it, whose holder it becomes in place
  * (sched_share_leaf.velt). On a C library's own thread, whatever worker 0 runs meanwhile, and
- * outside any task it is refused ([`offWorker`], [`refuseOffTask`]).
+ * outside any task, and for a holder of the off-task hub, it is the off-task hub's
+ * ([`offWorker`], share_off.velt).
  */
 @inline("always")
 export function schedShare(p: usize, size: u64, share: usize, rdrop: usize): usize {
@@ -186,10 +179,14 @@ export function schedShare(p: usize, size: u64, share: usize, rdrop: usize): usi
     f = fwd;
   }
   if (task === 0) {
-    refuseOffTask();
+    return so.offShare(f, size, share, rdrop);
   }
   let leaf: usize = 0;
   if (m.ld(f) !== fnAddress(nd.nodePoll)) {
+    if (so.isOffHolder(f)) {
+      // A holder of the off-task hub: another holder of it (one hub, one identity).
+      return so.offShare(f, size, share, rdrop);
+    }
     // Not a node (a join handle, a sleep, a race, a runtime leaf): a lazy node of this task drives
     // it, and it becomes that node's holder in place (sched_share_leaf.velt).
     leaf = f;
@@ -226,8 +223,9 @@ export function schedShare(p: usize, size: u64, share: usize, rdrop: usize): usi
 
 /**
  * `velt_rt_fut_id` (#1682): the identity of promise `f`. A holder's is its original's, or its
- * proxy's once it was handed to this task (that proxy is this task's own promise); the runtime
- * goes on from there (a converted promise stands for the one it converts, task/identity.rs).
+ * proxy's once it was handed to this task (that proxy is this task's own promise), and a converted
+ * promise stands for the one it converts (sched_share_alias.velt). A holder of the off-task hub
+ * has its original's (share_off.velt).
  */
 export function schedFutId(f: usize): u64 {
   let g = f;
@@ -257,6 +255,9 @@ export function schedFutId(f: usize): u64 {
       continue;
     } else if (m.ld(g) === fnAddress(nd.nodePoll)) {
       n = nd.nodeOf(g);
+    } else {
+      // A holder of the off-task hub has its original's identity (share_off.velt).
+      return so.offId(g);
     }
     // A converted promise (its original shared or not) stands for the promise it converts
     // (sched_share_alias.velt).
@@ -266,36 +267,8 @@ export function schedFutId(f: usize): u64 {
     }
     g = a;
   }
-  // Anything else (a node, a join handle, a runtime leaf) is its own identity: a holder of the
-  // runtime's hub exists only in a program without this executor.
+  // A node or a promise it doesn't convert is its own identity.
   return g as u64;
-}
-
-/**
- * `velt_rt_fut_peek` of holder `f` (what `console.log` prints): its settled result, copied into
- * its slot for the formatter to read, claiming nothing; false while pending or panicked.
- */
-export function peek(f: usize): bool {
-  const fwd = forwardOf(f);
-  if (fwd !== 0) {
-    const settled = m.ld(fwd) === fnAddress(holderPoll) ? peek(fwd) : nd.peek(fwd);
-    if (settled) {
-      m.copy(f + 16, fwd + 16, sizeOf(f));
-    }
-    return settled;
-  }
-  const h = m.ld(f - 8);
-  const n = m.ld(h + H_NODE);
-  const fl = m.load32(n + nd.N_FLAGS);
-  if ((fl & (nd.STARTED | nd.FINISHED)) === (nd.STARTED | nd.FINISHED)) {
-    // Finished with nobody waiting yet: it settles now.
-    ss.settle(h, m.ld(t.exec() + t.E_CURRENT), 0);
-  }
-  if ((m.load32(h + H_FLAGS) & DONE) === 0 || (fl & nd.PANICKED) !== 0) {
-    return false;
-  }
-  m.copy(f + 16, m.ld(h + H_RESULT), m.ld(h + H_SIZE));
-  return true;
 }
 
 /** A new holder of the promise of hub `h`: a handle of its own. */
@@ -330,7 +303,7 @@ export function forwardOf(f: usize): usize {
 }
 
 /** The size of holder `f`'s result. */
-function sizeOf(f: usize): usize {
+export function sizeOf(f: usize): usize {
   const h = m.ld(f - 8);
   return h !== 0 && isOrig(h, f) ? m.ld(h + H_SIZE) : m.ld(f - FRONT + 16);
 }

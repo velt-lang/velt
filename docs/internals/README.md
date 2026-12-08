@@ -156,9 +156,9 @@ reactor (`std/lang/hooks/reactor_*.velt`). TLS (`std/net/tls`) and HTTP are
 written in Velt (`std/net/http`), and the database drivers are packages (`packages/sqlite`,
 `packages/postgres`, `packages/redis`). On native targets the executor that runs tasks, microtasks
 and timers is written in Velt (`std/lang/hooks/sched.velt`): lowering calls its hooks where it would
-call the runtime's executor (`crates/velt_vir/src/lower/sched.rs`), and the runtime's few remaining
-leaves wake its tasks through a C waker. `velt_rt_wasm` is the single-threaded WebAssembly runtime, which keeps its
-own executor.
+call the runtime's executor (`crates/velt_vir/src/lower/sched.rs`); no runtime has a future of its
+own. `velt_rt_wasm` is the single-threaded WebAssembly runtime; its programs run on the same
+executor in Velt, on their one thread.
 
 ## Crates
 
@@ -264,6 +264,9 @@ whether it is implemented, partly implemented, accepted or proposed.
 
 - [The string core in std](design/string-core.md): the plan that moves velt_rt's strings
   (buffers, builder, `u8[]` conversions) into std, S0 to S5 (#2196)
+- [The end of the Rust runtime](design/runtime-end.md): what is left of velt_rt, velt_rt_host,
+  velt_rt_shared and velt_rt_wasm, the entry and statics in std, and what executables and
+  `velt dev` link without them (#2196)
 - [Standard library layout](design/std-layout.md): `velt/<area>` imports and the rules
   `std-lint` enforces.
 - [Standard library checked and loaded on demand](design/lazy-std.md).

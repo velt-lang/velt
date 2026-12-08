@@ -1,0 +1,5 @@
+timer before the yield in 60 of 60
+after the spawns ran: timer before the yield in 60 of 60
+two yielders: the round, then the timer, in every round the spin made it due
+a promise woken beside the yield: 60 of 60
+in a spawned task: timer before the yield in 60 of 60

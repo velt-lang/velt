@@ -21,10 +21,11 @@
 //! The callbacks are found by [`callbacks`]; one whose body is not found ([`opaque`]) is
 //! accepted when no function it may be crosses the lock ([`candidates`]). The standard
 //! library's own callbacks keep identity through stores: they move values out of the lock
-//! deliberately (std/prelude/promise.velt `takeSettlement`).
+//! deliberately.
 
 mod callbacks;
 mod candidates;
+mod dispatch;
 mod handles;
 mod kept;
 mod later;
@@ -32,6 +33,7 @@ mod moves;
 mod opaque;
 mod promises;
 mod read_only;
+mod read_parts;
 mod regions;
 mod stores;
 mod summary;
@@ -59,7 +61,10 @@ pub(crate) fn check_locked(cx: &mut Ctx) -> WeakCrossings {
     if found.callbacks.is_empty() && found.named.is_empty() && found.opaque.is_empty() {
         return vec![];
     }
-    let summaries = summary::Summaries::compute(cx);
+    // An opaque callback's candidates may ask about any function: any named function with its
+    // parameter types, even one never used as a value (`mutex_with_opaque_candidate`).
+    let asked = found.opaque.is_empty().then(|| summary::asked(cx, &found));
+    let summaries = summary::Summaries::compute(cx, asked);
     // Before the callbacks are rewritten: a candidate is checked as written. Only programs with
     // an opaque callback pay for the candidates.
     if !found.opaque.is_empty() {
@@ -606,12 +611,12 @@ fn results(f: &FnDef) -> Vec<Expr> {
 }
 
 /// The results of a `read` callback `c` nested in another that hold a part of the value it
-/// reads (`stores::read_part`): JavaScript gives the outer callback that part itself.
+/// reads (`read_parts::read_part`): JavaScript gives the outer callback that part itself.
 fn read_results(cx: &mut Ctx, r: &regions::Regions, c: DefId, f: &FnDef) -> Vec<stores::Unfixable> {
     let mut out = vec![];
     for e in results(f) {
         let bits = r.mentions(cx, c, &e);
-        if stores::read_part(cx, r, c, &e, (regions::OUT, bits)) {
+        if read_parts::read_part(cx, r, c, &e, (regions::OUT, bits)) {
             let kind = stores::Cross::ReadPart { returned: true };
             out.push(stores::Unfixable { span: e.span, kind });
             continue;

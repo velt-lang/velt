@@ -1,0 +1,23 @@
+readFileSync ENOENT ENOENT: no such file or directory, open ''
+readFileBytesSync ENOENT ENOENT: no such file or directory, open ''
+writeFileSync ENOENT ENOENT: no such file or directory, open ''
+appendFileSync ENOENT ENOENT: no such file or directory, open ''
+statSync ENOENT ENOENT: no such file or directory, stat ''
+lstatSync ENOENT ENOENT: no such file or directory, lstat ''
+existsSync false
+readDirSync ENOENT ENOENT: no such file or directory, scandir ''
+readDirEntriesSync ENOENT ENOENT: no such file or directory, scandir ''
+mkdirSync ENOENT ENOENT: no such file or directory, mkdir ''
+removeSync ENOENT ENOENT: no such file or directory, lstat ''
+removeSync recursive ENOENT ENOENT: no such file or directory, lstat ''
+renameSync from ENOENT ENOENT: no such file or directory, rename '' -> 'velt_fs_empty_path_x.txt'
+renameSync to ENOENT ENOENT: no such file or directory, rename 'velt_fs_empty_path_keep.txt' -> ''
+copyFileSync from ENOENT ENOENT: no such file or directory, copyfile '' -> 'velt_fs_empty_path_x.txt'
+copyFileSync to ENOENT ENOENT: no such file or directory, copyfile 'velt_fs_empty_path_keep.txt' -> ''
+readlinkSync ENOENT ENOENT: no such file or directory, readlink ''
+readFile ENOENT ENOENT: no such file or directory, open ''
+stat ENOENT ENOENT: no such file or directory, stat ''
+readDir ENOENT ENOENT: no such file or directory, scandir ''
+remove recursive ENOENT ENOENT: no such file or directory, lstat ''
+exists false
+kept true kept

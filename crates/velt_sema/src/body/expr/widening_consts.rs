@@ -324,6 +324,7 @@ impl FnCx<'_, '_> {
         let outer = std::mem::replace(&mut self.kept_arms, cond.map(|c| c.span));
         let plain = std::mem::replace(&mut self.kept_plain_arms, !mutable);
         let h = self.expr(e, None, Want::Move);
+        let h = self.void_global(h);
         (self.kept_arms, self.kept_plain_arms) = (outer, plain);
         match mutable {
             true => self.widened_ref(e, h),

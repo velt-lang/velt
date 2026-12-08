@@ -144,6 +144,7 @@ impl FnLower<'_, '_> {
             } else {
                 let val = self.any_set_value(v, fty);
                 let fp = self.field_place(&vp, ty, i as u32);
+                let order = self.order_before_write(&fp, ty, i as u32);
                 // An optional field that keeps "absent" apart (`a?: T`) is present once written.
                 if let Some(slot) = self.cx.presence_slot(ty, i as u32) {
                     let mut flag = fp.clone();
@@ -157,6 +158,7 @@ impl FnLower<'_, '_> {
                     Some(_) => self.weak_store(fp, val, fty),
                     None => self.any_replace(fp, val, fty),
                 }
+                self.order_written(order);
                 self.ret_status(ST_OK);
             }
             self.switch_to(next);
@@ -386,6 +388,13 @@ impl FnLower<'_, '_> {
         if self.is_proxy(ty) {
             return self.proxy_set_body(data, ProxyKey::Num(i), v, ty);
         }
+        // A tuple boxed in a program with tuple views: the `any` holds the tuple itself, so the
+        // write reaches it, as in Node. Elsewhere the `any` holds a copy: refused below.
+        if let TyKind::Tuple(elems) = self.cx.kind(ty) {
+            if !self.cx.boxing.tuple_views.is_empty() && self.cx.boxed(ty) {
+                return self.any_set_tuple_index(data, i, v, ty, &elems);
+            }
+        }
         let TyKind::Array(elem) = self.cx.kind(ty) else {
             // A number key names no field of a fixed shape; other values come later.
             let st = if self.plain_adt(ty).is_some() && self.prelude_record(ty).is_none() {
@@ -433,6 +442,55 @@ impl FnLower<'_, '_> {
         self.any_set_refuse(v, ST_UNSUPPORTED);
         self.switch_to(no2);
         self.any_set_refuse(v, ST_UNSUPPORTED);
+    }
+}
+
+impl FnLower<'_, '_> {
+    /// `AnySetIndex` of the tuple `ty` (elements `elems`): element `i` replaced by the value
+    /// converted to its type (a tuple view's write-back, tuple_view.rs, and `t[i] = v` through
+    /// `any`). A tuple has no room past its elements, as an object of a fixed shape has none
+    /// for a new property.
+    fn any_set_tuple_index(
+        &mut self,
+        data: vir::Local,
+        i: vir::Local,
+        v: vir::Local,
+        ty: TyId,
+        elems: &[TyId],
+    ) {
+        let vp = self.any_value_place(data, ty);
+        let iv = Operand::Copy(Place::local(i));
+        let idx = self.rvalue_temp(Ty::U64, Rvalue::Cast(iv.clone(), Ty::U64));
+        let back = self.rvalue_temp(Ty::F64, Rvalue::Cast(idx.clone(), Ty::F64));
+        let whole = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, back, iv));
+        let (pick, none) = (self.new_block(), self.new_block());
+        self.branch(whole, pick, none);
+        self.switch_to(pick);
+        let blocks: Vec<_> = elems.iter().map(|_| self.new_block()).collect();
+        let cases = blocks.iter().enumerate().map(|(k, b)| (k as i128, *b));
+        self.terminate(vir::Terminator::Switch {
+            value: idx,
+            cases: cases.collect(),
+            default: none,
+        });
+        for (k, (&elem, b)) in elems.iter().zip(blocks).enumerate() {
+            self.switch_to(b);
+            if self.cx.is_unit(elem) || !self.cx.any_unboxable(elem) {
+                self.any_set_refuse(v, ST_UNSUPPORTED);
+                continue;
+            }
+            let val = self.any_set_value(v, elem);
+            let ep = self.field_place(&vp, ty, k as u32);
+            self.any_replace(ep, val, elem);
+            if self.cx.tuple_view(ty) {
+                let bx = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(vp.clone())));
+                let at = super::cint(k as i128, Ty::U64);
+                self.tuple_view_flush(bx, ty, &super::array_view::ViewFlush::Slots(vec![at]));
+            }
+            self.ret_status(ST_OK);
+        }
+        self.switch_to(none);
+        self.any_set_refuse(v, ST_MISSING);
     }
 }
 

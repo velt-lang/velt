@@ -17,8 +17,8 @@ import * as t from "./sched_task";
 import * as lt from "./sched_task_lost";
 import * as wk from "./sched_wake";
 import * as hl from "./sched_handed_later";
+import { flushForExit } from "./stdout";
 
-declare function velt_rt_flush(): void;
 declare function velt_rt_exit(code: i32): never;
 
 /**
@@ -222,8 +222,8 @@ function joinPollAs(f: usize, cx: usize, kind: u32): u32 {
       // Called through the header read before the root panicked. A joiner that read it just
       // before the switch polls again through the new one, `joinPanicked`, which raises the
       // panic: woken once for that. A caller that calls this poll again anyway kept it (the
-      // runtime's shared-promise hub, velt_rt task/shared.rs, calls the poll it found when the
-      // promise was shared): answering pending again would spin for ever, and this `@export`
+      // off-task hub, share_off.velt, calls the poll it found when the promise was shared):
+      // answering pending again would spin for ever, and this `@export`
       // frame can't unwind to a catch, so the panic ends the process as an uncaught one does
       // (its message was printed when it panicked).
       if ((s & nc.J_STALE) === 0) {
@@ -311,7 +311,7 @@ export function panickedEnd(e: usize, k: usize, kind: u32): void {
 /** Ends the process as an uncaught panic whose message was printed already. */
 @noInline
 function uncaught(): never {
-  velt_rt_flush();
+  flushForExit();
   velt_rt_exit(101);
 }
 

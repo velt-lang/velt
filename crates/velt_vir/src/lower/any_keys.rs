@@ -10,7 +10,9 @@
 //!   none a standard library base class declares); a class object seen through a base class's
 //!   table is handed to its own class's glue;
 //! - a `Record<string, V>`: its `[RECORD_KEY_NAMES]()` (insertion order);
-//! - arrays, tuples and strings: their indexes as strings;
+//! - arrays, tuples and strings: their indexes as strings; a typed array (or a program's subclass
+//!   of one): its indices up to its std class's `length`, then the subclass's own fields
+//!   (any_reflect_typed.rs);
 //! - booleans, numbers, symbols, functions, promises and the standard library's classes (a
 //!   `Map`, a `Set`, an `Error`): none;
 //! - a proxy: `Proxy[PROXY_KEYS]()` (std/lang/proxy/index.velt), which runs its `ownKeys` and
@@ -167,8 +169,7 @@ impl FnLower<'_, '_> {
     /// The keys of a struct, class or object value (module docs), written to `out`.
     fn any_keys_fields(&mut self, data: vir::Local, out: &Place, ty: TyId, d: hir::DefId) {
         let a = self.cx.adt_def(d);
-        let (class, std, all) = (
-            a.kind == hir::AdtKind::Class,
+        let (std, all) = (
             a.name
                 .starts_with(velt_common::std_modules::CANONICAL_PREFIX)
                 && a.kind != hir::AdtKind::Anon,
@@ -177,7 +178,77 @@ impl FnLower<'_, '_> {
         // Fields a standard library base class declares (an `Error`'s) are not the object's
         // own enumerable ones; a standard library class has none.
         let std_prefix = if std { all } else { self.std_base_fields(d) };
+        let vp = self.any_value_place(data, ty);
+        let ap = self.field_keys(Some(data), &vp, ty, d, std_prefix);
+        self.store(out.clone(), Operand::Copy(ap));
+        self.ret_status(ST_OK);
+    }
+
+    /// `KeysInOrder`: `Object.keys(x)` of the struct or object type `d`; `names` its keys in
+    /// declaration order, which this is unless the program's literals write them in another
+    /// (key_order.rs).
+    pub(super) fn keys_in_order(
+        &mut self,
+        d: hir::DefId,
+        x: &hir::Expr,
+        names: &hir::Expr,
+    ) -> Operand {
+        // The type as lowering sees it: a field-only interface's object type is its twin
+        // (velt_sema `readonly`), whose fields `x` holds.
+        let d = match self.cx.kind(x.ty) {
+            TyKind::Adt(t, _) => t,
+            _ => d,
+        };
+        // Each object's own order: its word (key_order_word.rs).
+        let own = self.cx.per_object(d);
+        if self.cx.key_order(d).is_none() && !own {
+            return self.expr(names);
+        }
+        // Every key always present: one list per type, the constant `names` reordered.
+        if let Some(names) = (!own).then(|| self.reordered_names(d, names)).flatten() {
+            return self.expr(&names);
+        }
+        let xp = self.place_expr(x);
+        if self.dead() {
+            return super::unit();
+        }
+        Operand::Copy(self.field_keys(None, &xp, x.ty, d, 0))
+    }
+
+    /// `names` (an array literal of `d`'s keys in declaration order) in the order `d`'s keys are
+    /// listed, when none of them may be absent: the same constant array main builds, reordered.
+    /// `None` when a key is optional or a cell, or `names` is not the literal of those keys.
+    fn reordered_names(&mut self, d: hir::DefId, names: &hir::Expr) -> Option<hir::Expr> {
+        let hir::ExprKind::ArrayLit(lits) = &names.kind else {
+            return None;
+        };
+        let keys = self.listed_keys(d, 0);
+        if keys.iter().any(|&(_, _, optional)| optional) {
+            return None;
+        }
+        let text = |e: &hir::Expr| match &e.kind {
+            hir::ExprKind::Lit(hir::Lit::Str(s)) => Some(s.clone()),
+            _ => None,
+        };
+        let mut left: Vec<Option<&hir::Expr>> = lits.iter().map(Some).collect();
+        let mut out = Vec::with_capacity(lits.len());
+        for (name, _, _) in &keys {
+            let at =
+                (left.iter()).position(|l| l.is_some_and(|e| text(e).as_ref() == Some(name)))?;
+            out.push(left[at].take()?.clone());
+        }
+        left.iter().all(Option::is_none).then(|| hir::Expr {
+            kind: hir::ExprKind::ArrayLit(out),
+            ..names.clone()
+        })
+    }
+
+    /// The keys of type `d` from field `std_prefix` on, in the order they are listed (module
+    /// docs; key_order.rs), hidden ones left out: (name, field index after `std_prefix`, may be
+    /// absent).
+    fn listed_keys(&mut self, d: hir::DefId, std_prefix: usize) -> Vec<(String, usize, bool)> {
         let a = self.cx.adt_def(d);
+        let class = a.kind == hir::AdtKind::Class;
         let fields: Vec<(String, bool)> = a.fields[std_prefix..]
             .iter()
             .map(|f| (f.name.clone(), (f.optional || f.cell) && !class))
@@ -190,23 +261,98 @@ impl FnLower<'_, '_> {
                 None => (format!("#{n}"), o),
             })
             .collect();
-        let names: Vec<&str> = fields.iter().map(|(n, _)| n.as_str()).collect();
+        // The order the program's literals add the keys in, when it is not the declaration's.
+        let added: Vec<usize> = match self.cx.key_order(d) {
+            Some(o) if std_prefix == 0 => o.iter().map(|&i| i as usize).collect(),
+            _ => (0..fields.len()).collect(),
+        };
+        let names: Vec<&str> = added.iter().map(|&i| fields[i].0.as_str()).collect();
         let order = velt_sema::property_order::js_key_order(&names);
+        (order.into_iter().map(|k| added[k]))
+            .filter(|&i| !velt_sema::property_order::is_hidden_key(&fields[i].0))
+            .map(|i| (fields[i].0.clone(), i, fields[i].1))
+            .collect()
+    }
+
+    /// The keys of the value at `vp` of type `ty` (def `d`) from field `std_prefix` on, in the
+    /// order they are listed ([`Self::listed_keys`]): a new `string[]`.
+    fn field_keys(
+        &mut self,
+        data: Option<vir::Local>,
+        vp: &Place,
+        ty: TyId,
+        d: hir::DefId,
+        std_prefix: usize,
+    ) -> Place {
+        let keys = self.listed_keys(d, std_prefix);
         let str_ = self.cx.str_ty();
         let sa = self.cx.intern(TyKind::Array(str_));
-        let v = self.array_lit(&[], sa);
+        // An object with its own key order writes its keys in a loop: room for all of them, and
+        // for the one store past them that its string keys' loop may make (key_order_names.rs).
+        let v = match self.cx.order_slot(ty) {
+            Some(_) if !keys.is_empty() => {
+                self.with_capacity(cint(keys.len() as i128 + 1, Ty::U64), sa)
+            }
+            _ => self.array_lit(&[], sa),
+        };
         let svt = self.cx.ty(sa);
         let ap = Place::local(self.copy_to_temp(v, svt));
         let arr = self.content(&ap, sa);
-        let vp = self.any_value_place(data, ty);
-        for i in order {
-            let (name, optional) = &fields[i];
-            if velt_sema::property_order::is_hidden_key(name) {
-                continue;
+        // A typed array's indices come first, as Node's own keys: up to its std class's
+        // `length` (any_reflect_typed.rs), whatever a subclass's own getter says.
+        if let (Some(data), true) = (data, self.reflect_typed_array(d)) {
+            let std = self.reflect_typed_std(d);
+            let n = self.reflect_typed_len(data, ty, std);
+            let k = self.temp(Ty::U64);
+            self.assign(Place::local(k), Rvalue::Use(cint(0, Ty::U64)));
+            self.count_loop(k, n, |lw, kv| {
+                let s = lw.temp(Ty::Agg(STR_AGG));
+                hooks::uint_text(lw, Construct::Dynamic, ty::U64::arg(kv))
+                    .emit_to(lw, Place::local(s));
+                lw.push_value(&arr, str_, Operand::Copy(Place::local(s)));
+            });
+        }
+        let items: Vec<(u32, String, bool)> = (keys.into_iter())
+            .map(|(name, i, optional)| ((std_prefix + i) as u32, name, optional))
+            .collect();
+        // In the object's own order when its type's is each object's own (key_order_word.rs):
+        // its string keys from a table, in one loop over its word (key_order_names.rs).
+        let Some(wp) = self.order_place(vp, ty) else {
+            for (index, name, optional) in &items {
+                self.push_field_key(vp, ty, (*index, name, *optional), (&arr, str_));
             }
-            let index = (std_prefix + i) as u32;
+            return ap;
+        };
+        let groups: Vec<u8> = items.iter().map(|k| self.key_group(d, k.0)).collect();
+        for g in 0..3 {
+            let of_group = (items.iter().zip(&groups)).filter(|(_, &kg)| kg == g);
+            match g {
+                1 => {
+                    let words: Vec<&(u32, String, bool)> = of_group.map(|(k, _)| k).collect();
+                    self.push_word_keys(&wp, vp, ty, &words, (&arr, str_));
+                }
+                _ => {
+                    for ((index, name, optional), _) in of_group {
+                        self.push_field_key(vp, ty, (*index, name, *optional), (&arr, str_));
+                    }
+                }
+            }
+        }
+        ap
+    }
+
+    /// Pushes key `name` of field `index` of the value at `vp` (of `ty`) onto `arr` (of
+    /// `string`s, `str_`), unless the field is `optional` and absent.
+    fn push_field_key(
+        &mut self,
+        vp: &Place,
+        ty: TyId,
+        (index, name, optional): (u32, &str, bool),
+        (arr, str_): (&Place, TyId),
+    ) {
+        {
             let skip = optional.then(|| {
-                let fp = self.field_place(&vp, ty, index);
+                let fp = self.field_place(vp, ty, index);
                 let present = match self.cx.presence_slot(ty, index) {
                     Some(slot) => {
                         let mut f = fp.clone();
@@ -231,14 +377,12 @@ impl FnLower<'_, '_> {
                 no
             });
             let lit = self.str_lit(name);
-            self.push_value(&arr, str_, lit);
+            self.push_value(arr, str_, lit);
             if let Some(no) = skip {
                 self.goto(no);
                 self.switch_to(no);
             }
         }
-        self.store(out.clone(), Operand::Copy(ap));
-        self.ret_status(ST_OK);
     }
 
     /// The number of fields of class `d` that its nearest standard library base class

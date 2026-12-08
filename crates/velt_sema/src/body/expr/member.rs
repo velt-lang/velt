@@ -65,6 +65,9 @@ impl FnCx<'_, '_> {
             }
             _ => self.record_present_member(obj, &prop.name),
         };
+        if self.always_nothing(&obj, Some(&prop.name)) {
+            return None;
+        }
         if self.cx.ty.opt_payload(obj.ty).is_some() {
             let tn = self.cx.display(obj.ty);
             // `null` for a `T | null`, `undefined` for a `T | undefined`.
@@ -190,12 +193,15 @@ impl FnCx<'_, '_> {
         if let ast::ExprKind::Ident(id) = &object.kind {
             if !self.is_local_name(&id.name) {
                 if matches!(
-                    id.name.as_str(),
+                    crate::global_this::global_spelling(&id.name),
                     "console" | "process" | "Promise" | "performance" | "Date"
                 ) && self.lookup_item(&id.name, id.span).is_none()
                 {
                     let what = format!("`{}.{}`", id.name, prop.name);
-                    let msg = match (id.name.as_str(), prop.name.as_str()) {
+                    let msg = match (
+                        crate::global_this::global_spelling(&id.name),
+                        prop.name.as_str(),
+                    ) {
                         ("process", "stdout" | "stderr" | "env") => {
                             format!("{what} is not a value: use its members")
                         }
@@ -205,7 +211,8 @@ impl FnCx<'_, '_> {
                         _ => format!("{what} can only be called"),
                     };
                     let mut d = Diagnostic::error(msg, span);
-                    if id.name == "process" && !matches!(prop.name.as_str(), "exit" | "memoryUsage")
+                    if crate::global_this::global_spelling(&id.name) == "process"
+                        && !matches!(prop.name.as_str(), "exit" | "memoryUsage")
                     {
                         d = d.with_note(super::process::process_note(&prop.name));
                     }
@@ -218,6 +225,19 @@ impl FnCx<'_, '_> {
                 }
                 if let Some(c) = item.and_then(|it| self.companion_class(&id.name, it)) {
                     if let Some(h) = self.static_field(c, prop, want, span) {
+                        return h;
+                    }
+                    // `Number.parseFloat` and `Number.parseInt` are the global functions
+                    // themselves (`Number.parseInt === parseInt` in JavaScript).
+                    if id.name == "Number"
+                        && matches!(prop.name.as_str(), "parseFloat" | "parseInt")
+                    {
+                        if let Some(d) = self.cx.prelude_fn(&prop.name) {
+                            return self.def_value(d, prop, exp, want);
+                        }
+                    }
+                    // A static method held as a value (`const pf = Number.parseFloat`).
+                    if let Some(h) = self.static_method_value(c, c, prop, exp, span) {
                         return h;
                     }
                 }
@@ -484,8 +504,9 @@ impl FnCx<'_, '_> {
             }
             TyKind::Tuple(ts) => self.tuple_index(obj, &ts, index, want, span),
             TyKind::Error | TyKind::Never => {
+                // Checked, and never evaluated: `obj` gives no value to index.
                 self.expr(index, None, Want::Borrow);
-                self.error_expr(span)
+                self.bottom_operand(vec![], obj, span)
             }
             // `o["content-type"]`: a constant key names a field, as `o.name` does (JS reads the
             // same property either way; the quoted form allows any name). Only on a type with

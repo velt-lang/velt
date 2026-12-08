@@ -11,7 +11,7 @@
 import { atomicAddress, inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
 import * as hr from "./sched_node_handed";
-import * as t from "./sched_task";
+import * as tf from "./sched_turn_fresh";
 
 /** The held wakers: a stack of cells (`C_NEXT`, `C_WAKER`), pushed and taken whole. */
 const HELD = new Atomic<u64>(0);
@@ -26,7 +26,7 @@ export function grant(w: usize): void {
     hold(w);
     return;
   }
-  t.wakeAsInput(w, true);
+  tf.grantWake(w);
 }
 
 @noInline
@@ -71,7 +71,7 @@ function wakeHeld(): void {
     const nx = m.ld(rev + C_NEXT);
     const w = m.ld(rev + C_WAKER);
     m.release(rev, C_SIZE);
-    t.wakeAsInput(w, true);
+    tf.grantWake(w);
     rev = nx;
   }
 }

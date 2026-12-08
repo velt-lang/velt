@@ -76,21 +76,31 @@ impl FnLower<'_, '_> {
         if i == I::ArraySetLen {
             self.view_unsupported(&arr, aty, "sorting with a comparison function");
         }
+        // `const n = xs.push(x)`: the length after the push, of the array pushed to.
+        let len = i == I::ArrayPush && !self.cx.is_unit(ty);
         if !caller && self.cx.array_view(aty) {
             // Each operation on a view syncs and writes back what it needs (array_view_ops.rs).
-            return self.view_array_op(i, &args[1..], &arr, aty, ty);
+            let r = self.view_array_op(i, &args[1..], &arr, aty, ty);
+            return match len {
+                true => self.view_len(&arr, aty),
+                false => r,
+            };
         }
         let ptr = Operand::Copy(arr.clone());
         let arr = self.content(&arr, aty);
-        if caller && !reads && self.cx.lock_counted(aty) && !self.captured_root(&args[0]) {
+        let r = if caller && !reads && self.cx.lock_counted(aty) && !self.captured_root(&args[0]) {
             // Reached through a call (`mk(out).kids`, `rw.read((s2) => s2.items)`): it may be
             // an array the reader made, not the caller's.
-            return self.caller_or_own_op(i, &args[1..], ptr, &arr, aty, ty);
+            self.caller_or_own_op(i, &args[1..], ptr, &arr, aty, ty)
+        } else if caller {
+            self.caller_array_op(i, &args[1..], &arr, aty, ty)
+        } else {
+            self.array_op(i, &args[1..], &arr, aty, ty)
+        };
+        match len {
+            true => self.rvalue_temp(Ty::U64, Rvalue::Use(Self::arr_field(&arr, 1))),
+            false => r,
         }
-        if caller {
-            return self.caller_array_op(i, &args[1..], &arr, aty, ty);
-        }
-        self.array_op(i, &args[1..], &arr, aty, ty)
     }
 
     /// An array intrinsic on the caller's array in a `read` callback (caller_stores.rs): it
@@ -203,7 +213,11 @@ impl FnLower<'_, '_> {
             // A plain array's bytes are its elements: nothing to write back.
             (I::ArrayBytesWritten, []) => unit(),
             (I::ArrayDataAddress | I::ArrayReadAddress, []) => {
-                if self.cx.needs_drop(elem) {
+                // Only read, the elements may be strings: values read in place
+                // (std/lang/string/join.velt), never taken or released.
+                let strings = i == I::ArrayReadAddress
+                    && matches!(self.cx.kind(elem), velt_sema::hir::TyKind::Str);
+                if !strings && self.cx.needs_drop(elem) {
                     ice("arrayDataAddress of an array whose elements own something");
                 }
                 self.rvalue_temp(Ty::U64, Rvalue::Cast(Self::arr_field(&arr, 0), Ty::U64))
@@ -510,7 +524,7 @@ impl FnLower<'_, '_> {
 
     /// Room for `n` more elements: when `len + n` exceeds the capacity, the buffer is
     /// allocated or reallocated to exactly `len + n` (one move of the elements, no doubling).
-    fn reserve(&mut self, arr: &Place, elem: TyId, n: Operand) {
+    pub(in crate::lower) fn reserve(&mut self, arr: &Place, elem: TyId, n: Operand) {
         let len = Self::arr_field(arr, 1);
         let need = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Add, len, n));
         let cap = self.rvalue_temp(Ty::U64, Rvalue::Use(Self::arr_field(arr, 2)));

@@ -252,7 +252,7 @@ fn later_parts(rest: &[Part]) -> Later {
 }
 
 /// Is `read` (a string read, possibly shared) the same variable or field path as `place`?
-fn same_place(read: &hir::Expr, place: &hir::Expr) -> bool {
+pub(super) fn same_place(read: &hir::Expr, place: &hir::Expr) -> bool {
     use hir::ExprKind as K;
     match (&read.kind, &place.kind) {
         (
@@ -325,6 +325,7 @@ fn leaves_alone(e: &hir::Expr, t: &Target, is_fn: &dyn Fn(TyId) -> bool) -> bool
                 Callee::Intrinsic(
                     Intrinsic::ToString
                     | Intrinsic::TemplateToString
+                    | Intrinsic::ConcatToString
                     | Intrinsic::StrConcat
                     | Intrinsic::Share,
                 ),

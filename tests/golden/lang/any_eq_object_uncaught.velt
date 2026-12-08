@@ -1,0 +1,9 @@
+// `o == 1` of an object whose `toString()` and `valueOf()` both return objects, with no `try`
+// around it: `ToPrimitive` throws Node's `TypeError`, and the program ends with its report.
+function f(o: any): boolean {
+  return o == 1;
+}
+
+console.log("before");
+console.log(f({ toString() { return {}; }, valueOf() { return {}; } }));
+console.log("after");

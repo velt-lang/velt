@@ -1,0 +1,8 @@
+1 2 undefined undefined undefined 2 undefined 2
+[ '0', '1', 'tag' ] [ '0', '1', '2' ] []
+[ [ '0', 0.5 ], [ '1', NaN ] ] { '0': 1, '1': 2 }
+0,1,tag
+{"0":4,"1":5,"tag":"a"} {"t":{"0":4,"1":5,"tag":"a"},"f":{"0":0.5,"1":null}} [{"0":1,"1":2,"2":3}]
+a 3 1
+{"own":1} {"o":{"own":1}}
+8 7 [ '0', '1' ] 7,8 undefined [] [object DataView]
