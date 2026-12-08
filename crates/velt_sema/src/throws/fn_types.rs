@@ -749,33 +749,6 @@ impl Ctx<'_> {
     }
 }
 
-/// Add the sets `more` to `seeds`, and to the sites their values flow to (as
-/// `Ctx::add_to_site` does).
-fn merge_seeds(
-    seeds: &mut FnTypeSeeds,
-    more: FxHashMap<Span, Vec<Portable>>,
-    flows: &FxHashMap<Span, Vec<Span>>,
-) {
-    let mut more: Vec<(Span, Vec<Portable>)> = more.into_iter().collect();
-    more.sort_by_key(|(s, _)| (s.file, s.lo, s.hi));
-    for (s, ms) in more {
-        let mut work = vec![s];
-        while let Some(s) = work.pop() {
-            let set = seeds.sites.entry(s).or_default();
-            let mut grew = false;
-            for m in &ms {
-                if !set.contains(m) {
-                    set.push(m.clone());
-                    grew = true;
-                }
-            }
-            if grew {
-                work.extend(flows.get(&s).into_iter().flatten().copied());
-            }
-        }
-    }
-}
-
 /// `T` of a result type written `Promise<T>` (no error type).
 fn promise_payload_written(t: &ast::TypeExpr) -> Option<&ast::TypeExpr> {
     match &t.kind {
