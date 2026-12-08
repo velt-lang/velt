@@ -397,8 +397,22 @@ function skipQuoted(l: Layout): bool {
   return true;
 }
 
-/** Skips the bracketed atom at `l.i` (`[Circular *1]`), nested brackets included. */
+/**
+ * Skips the bracketed atom at `l.i` (`[Circular *1]`), nested brackets included, or a symbol key
+ * (`[Symbol(d)]`) up to the `)]: ` after it, whatever brackets its description holds.
+ */
 function skipBracketed(l: Layout): bool {
+  if (startsWith(l, l.i, "[Symbol(")) {
+    for (let j = l.i + 8; j + 3 < l.end; j++) {
+      if (startsWith(l, j, ")]: ")) {
+        for (let k = l.i; k < j; k++) {
+          l.unplain = l.unplain || unplainByte(byte(l, k));
+        }
+        l.i = j + 2;
+        return true;
+      }
+    }
+  }
   let depth: u64 = 0;
   for (let j = l.i; j < l.end; j++) {
     const c = byte(l, j);

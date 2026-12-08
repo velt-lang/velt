@@ -170,9 +170,12 @@ impl FnLower<'_, '_> {
             .into_iter()
             .map(|i| {
                 let (index, n, t) = &shown[i];
-                // Node 26 writes a symbol key as `Symbol(d): v`, without brackets.
+                // Node 22 writes a symbol key in brackets: `[Symbol(d)]: v`.
                 let key = match velt_sema::property_order::symbol_key(n) {
-                    Some(k) => symbol_key_text(k.trim_start_matches('[').trim_end_matches(']')),
+                    Some(k) => {
+                        let inner = k.strip_prefix('[').and_then(|k| k.strip_suffix(']'));
+                        format!("[{}]", symbol_key_text(inner.unwrap_or(&k)))
+                    }
                     None => inspect_key(n),
                 };
                 (*index, key, *t)

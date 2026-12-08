@@ -1,0 +1,47 @@
+// A value with a cycle whose objects hold a custom inspect's text is broken across lines as Node
+// breaks it (#4626): the `<ref *N> ` written before an object once its fields are done moves the
+// custom inspect text after it, and the line breaking keeps that text as one piece where it moved.
+// Multi-line custom text, a `Map` holding its owner, and two cycles in one value.
+const custom = Symbol.for("nodejs.util.inspect.custom");
+
+class Q {
+  [custom](): string {
+    return "Loud";
+  }
+}
+
+class Two {
+  [custom](): string {
+    return "Line one\nline two";
+  }
+}
+
+class Link {
+  next: Link | null = null;
+  l = new Q();
+  name = "a fairly long name to push it past eighty";
+}
+
+class Holder {
+  m = new Map<string, Holder>();
+  q = new Two();
+  text = "another fairly long string to make this wide";
+}
+
+function main() {
+  const a = new Link();
+  const b = new Link();
+  a.next = b;
+  b.next = a;
+  console.log(a);
+  console.log("%O", a);
+  console.log(new Link());
+  console.log([1, a]);
+  console.log({ x: b, y: [a] });
+  const h = new Holder();
+  h.m.set("self", h);
+  console.log(h);
+  console.log([h, a]);
+}
+
+main();

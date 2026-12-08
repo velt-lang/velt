@@ -1,5 +1,5 @@
-// console.log of a string-keyed record with symbol keys (#1629): Node 26 writes them after the
-// string keys as `Symbol(d): v`; a record literal takes well-known symbol keys too.
+// console.log of a string-keyed record with symbol keys (#1629): Node 22 writes them after the
+// string keys as `[Symbol(d)]: v`; a record literal takes well-known symbol keys too.
 
 const KEY: unique symbol = Symbol("key");
 

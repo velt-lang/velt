@@ -1,0 +1,34 @@
+// A symbol key prints in brackets, as Node 22 writes it (#4627): `{ a: 2, [Symbol(k)]: 1 }`, on
+// object literals, class instances, records and `%o`, its description escaped as a string key's
+// (`\n`, `\'`, `\`), and a description with an unbalanced `]` kept as one piece when the object
+// is broken across lines.
+const k = Symbol("k");
+const odd = Symbol("a\nb] it's \\");
+const plain = Symbol("tag]x");
+
+class C {
+  a = 2;
+  [k] = 1;
+}
+
+class D {
+  label = "a label that is long enough to need breaking the object up";
+  [plain] = "t";
+}
+
+function main() {
+  console.log({ a: 2, [k]: 1 });
+  console.log(new C());
+  console.log("%o", { [k]: "x" });
+  console.log("%O", { [odd]: [1, 2] });
+  const r: Record<string, number> = { z: 1 };
+  r[k] = 3;
+  r[odd] = 4;
+  console.log(r);
+  console.log({ r, s: "a string long enough to break the object across lines" });
+  console.log({ [odd]: 5, long: "a fairly long string value to push the object past eighty" });
+  console.log(new D());
+  console.log({ c: new C(), o: { [plain]: { [k]: true } } });
+}
+
+main();
