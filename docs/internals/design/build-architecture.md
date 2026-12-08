@@ -88,15 +88,25 @@ ownership, throws) run once over every definition with the freeze lifted; with `
 std's unit is finished first and the app's stage runs them over the app with std's definitions
 frozen.
 
+In the app's stage a pass that reads function bodies reads the app's and, of std's, only the code
+the program has (`lazy_std::walks`, over the walk below), as std lazy std doesn't load isn't
+there to read in a whole-program check; reading one of std's definitions decodes it from the
+unit. The passes over every body that do: the generated code's demand (`generated/demand.rs`),
+the instantiation sites (`inst_sites.rs`, which record keys, type-level and hidden-function
+instances read), `undefined_args`, and the stores and `runs_code` of `ownership/exclusive`
+(where a std function left out may replace anything and run anything, as one not known). Most
+other passes over bodies run over the app's functions alone (`Ctx::unit_fns`), reading std's
+results kept in the unit.
+
 A build by units lowers the program that check produced, so the program built is the one checked
 by units. std's unit holds every std module, so the app stage picks the std code the program
 reaches (U5's program set): a walk from the program's own definitions over the unit's call edges
 (`lazy_std::units_live_set`, `live_units.rs`) marks the std definitions, module slots and C
 exports of the modules it loads. What std's generators wrote is no root (std's unit generates
 for std's own declarations too, which would make JSON and reflection live for hello): an
-instance's body is live once its generated function is, and BigInt only when the walk loaded its
-module. From
-that set:
+instance's body is live once its generated function is (`generated::instances` keeps the
+bindings in the context for the walk), and BigInt only when the walk loaded its module. From that
+set:
 - the hooks demanded are those of the constructs the reached std code has, as lazy std demands
   them (`HookSet::demanded_by`);
 - module state keeps only reached std slots (`module_state::build`), so `velt_main` runs no

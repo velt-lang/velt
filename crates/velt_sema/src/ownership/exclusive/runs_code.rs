@@ -110,11 +110,17 @@ pub(super) fn runs_code(cx: &Ctx, stores: &Stores) -> FxHashSet<DefId> {
     }
     let mut runs: FxHashSet<DefId> = FxHashSet::default();
     let mut callers: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
-    for (i, d) in cx.defs.iter().enumerate() {
-        let Some(Def::Fn(f)) = d else {
+    for i in 0..cx.defs.len() {
+        let d = DefId(i as u32);
+        // In a check by units, std's code the program has (`lazy_std::walks`, made ready by
+        // `param_stores`); a function of std's past it may run anything, as one not known
+        // (`Stores::runs_code_fn`).
+        if !crate::body::lazy_std::walks(cx, d) {
+            continue;
+        }
+        let Some(Def::Fn(f)) = &cx.defs[i] else {
             continue;
         };
-        let d = DefId(i as u32);
         let mut s = Scan {
             cx,
             stores,
@@ -122,7 +128,8 @@ pub(super) fn runs_code(cx: &Ctx, stores: &Stores) -> FxHashSet<DefId> {
             callees: vec![],
         };
         visit_ref::block(&f.body.block, &mut s);
-        match s.runs {
+        let unknown = |c: &DefId| !crate::body::lazy_std::walks(cx, *c);
+        match s.runs || s.callees.iter().any(unknown) {
             true => {
                 runs.insert(d);
             }
