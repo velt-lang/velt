@@ -48,7 +48,10 @@ export function moreCountAt(data: usize, a: u64, b: u64): u64 {
  */
 export function hiddenTailAt(data: usize, a: u64, b: u64): u64 {
   if (
-    b < a + 10 || at(data, a) != 0x5b || at(data, a + 7) != 0x5d || at(data, a + 8) != 0x3a ||
+    b < a + 10 ||
+    at(data, a) != 0x5b ||
+    at(data, a + 7) != 0x5d ||
+    at(data, a + 8) != 0x3a ||
     at(data, a + 9) != 0x20
   ) {
     return 0;
