@@ -16,7 +16,8 @@
 //!
 //! A struct that arrives from C (the result) has its non-null pointer fields checked, as
 //! `Ptr.read` does (ptr_memory.rs). Targets without a classification here are an error at the
-//! declaration.
+//! declaration. On wasm32 a struct holding a pointer, `usize` or `isize` crosses as its twin in
+//! C's layout (c_struct_wasm.rs).
 
 use velt_sema::hir::{self, CTy, DefId, TyId};
 
@@ -55,20 +56,43 @@ impl FnLower<'_, '_> {
         if !self.by_value_supported(&call, c) {
             return dummy(self);
         }
-        let shapes: Vec<Arg> = (ctys.iter().zip(&structs))
-            .map(|(&t, s)| match s {
-                Some(st) => Arg::Struct(self.struct_shape(*st)),
+        // Each struct's aggregate as C lays it out: its twin on wasm32 if it holds a word
+        // (c_struct_wasm.rs), which the argument is copied into.
+        let wasm = super::c_call::wasm32(&self.cx.target);
+        let mut cargs = cargs;
+        let mut aggs = Vec::with_capacity(structs.len());
+        for (k, s) in structs.iter().enumerate() {
+            aggs.push(
+                s.map(|st| match wasm.then(|| self.wasm_twin(st)).flatten() {
+                    Some(twin) => {
+                        let vt = self.cx.ty(st);
+                        let from = self.operand_place(cargs[k].clone(), vt);
+                        let to = Place::local(self.temp(Ty::Agg(twin)));
+                        self.twin_copy(&from, &to, st, true);
+                        cargs[k] = Operand::Copy(to);
+                        twin
+                    }
+                    None => self.agg_of(st),
+                }),
+            );
+        }
+        let ret_twin = ret_struct.and_then(|t| wasm.then(|| self.wasm_twin(t)).flatten());
+        let ret_agg = ret_struct.map(|t| ret_twin.unwrap_or_else(|| self.agg_of(t)));
+        let shapes: Vec<Arg> = (ctys.iter().zip(&aggs))
+            .map(|(&t, a)| match a {
+                Some(a) => Arg::Struct(self.struct_shape(*a)),
                 None => Arg::Scalar(t),
             })
             .collect();
-        let ret_shape = ret_struct.map(|t| self.struct_shape(t));
+        let ret_shape = ret_agg.map(|a| self.struct_shape(a));
         let conv = c_struct_abi::conv(&self.cx.target)
             .unwrap_or_else(|| ice("a C struct by value on a target without a convention"));
         let plan = c_struct_abi::classify(conv, &shapes, ret_shape.as_ref());
         let (mut vparams, mut cparams, mut vargs) = (vec![], vec![], vec![]);
         let sret = match plan.ret {
             Ret::Sret { size, align } => {
-                let slot = self.temp(ret_vt);
+                let agg = ret_agg.unwrap_or_else(|| ice("an sret result that isn't a struct"));
+                let slot = self.temp(Ty::Agg(agg));
                 vparams.push(Ty::Ptr);
                 cparams.push(CParam::Sret { size, align });
                 vargs.push(self.addr(Place::local(slot)));
@@ -85,7 +109,7 @@ impl FnLower<'_, '_> {
                     vargs.push(arg);
                 }
                 Pass::Words(words) | Pass::Stack { words, .. } => {
-                    let st = structs[k].unwrap_or_else(|| ice("words of a scalar argument"));
+                    let st = aggs[k].unwrap_or_else(|| ice("words of a scalar argument"));
                     // Zeros in the registers a struct on the stack leaves unused (aapcs64.rs).
                     if let Pass::Stack { pad, .. } = pass {
                         for &t in pad {
@@ -106,9 +130,8 @@ impl FnLower<'_, '_> {
                 }
                 Pass::Indirect => {
                     // By reference: the address of a copy, which the callee may change.
-                    let st = structs[k].unwrap_or_else(|| ice("a scalar argument by reference"));
-                    let vt = self.cx.ty(st);
-                    let copy = self.temp(vt);
+                    let st = aggs[k].unwrap_or_else(|| ice("a scalar argument by reference"));
+                    let copy = self.temp(Ty::Agg(st));
                     self.assign(Place::local(copy), Rvalue::Use(arg));
                     vparams.push(Ty::Ptr);
                     cparams.push(CParam::Value);
@@ -118,7 +141,7 @@ impl FnLower<'_, '_> {
                     // A copy padded to whole eightbytes: Cranelift copies a stack argument in
                     // eightbytes (`StructArgument` of the size rounded up, abi.rs), as clang's
                     // argument slots are; the callee reads only the struct's bytes.
-                    let st = structs[k].unwrap_or_else(|| ice("a scalar argument by value"));
+                    let st = aggs[k].unwrap_or_else(|| ice("a scalar argument by value"));
                     let words = vec![Ty::I64; size.div_ceil(8) as usize];
                     let copy = self.padded_copy(&words, arg, st);
                     vparams.push(Ty::Ptr);
@@ -177,9 +200,7 @@ impl FnLower<'_, '_> {
             }
             return result;
         };
-        let Ty::Agg(sagg) = ret_vt else {
-            ice("a C struct that isn't an aggregate")
-        };
+        let sagg = ret_agg.unwrap_or_else(|| ice("a C struct result without an aggregate"));
         let place = match (&plan.ret, sret, dest) {
             (Ret::Sret { .. }, Some(slot), _) => Place::local(slot),
             (Ret::Words(_), _, Some(d)) => Place {
@@ -187,6 +208,15 @@ impl FnLower<'_, '_> {
                 proj: vec![Proj::Cast(sagg)],
             },
             _ => ice("a C struct result without a place"),
+        };
+        // A twin comes back in C's layout: widened into Velt's value.
+        let place = match ret_twin {
+            Some(_) => {
+                let wide = Place::local(self.temp(ret_vt));
+                self.twin_copy(&place, &wide, st, false);
+                wide
+            }
+            None => place,
         };
         let s = self.cx.type_name(st);
         self.stop_on_null(
@@ -208,9 +238,7 @@ impl FnLower<'_, '_> {
         let v = self.expr(a);
         if !nullable {
             let vt = self.cx.ty(t);
-            let copy = self.temp(vt);
-            self.assign(Place::local(copy), Rvalue::Use(v));
-            return self.addr(Place::local(copy));
+            return self.ref_copy(v, vt, t);
         }
         let hir::TyKind::Option(inner, _) = self.cx.kind(t) else {
             ice("a `Ref<S> | null` that isn't an option")
@@ -224,9 +252,7 @@ impl FnLower<'_, '_> {
         self.switch_to(some);
         let payload = self.some_payload(&opt, t);
         let it = self.cx.ty(inner);
-        let copy = self.temp(it);
-        self.assign(Place::local(copy), Rvalue::Use(Operand::Copy(payload)));
-        let at = self.addr(Place::local(copy));
+        let at = self.ref_copy(Operand::Copy(payload), it, inner);
         self.assign(Place::local(out), Rvalue::Use(at));
         self.goto(join);
         self.switch_to(none);
@@ -236,13 +262,28 @@ impl FnLower<'_, '_> {
         Operand::Copy(Place::local(out))
     }
 
+    /// The address of a copy of `v`, a value of C struct `t` (VIR type `vt`), for a `Ref<S>`: in
+    /// its twin on wasm32 if it holds a word (c_struct_wasm.rs), as C reads it there.
+    fn ref_copy(&mut self, v: Operand, vt: Ty, t: TyId) -> Operand {
+        let wasm = super::c_call::wasm32(&self.cx.target);
+        if let Some(twin) = wasm.then(|| self.wasm_twin(t)).flatten() {
+            let from = self.operand_place(v, vt);
+            let to = Place::local(self.temp(Ty::Agg(twin)));
+            self.twin_copy(&from, &to, t, true);
+            return self.addr(to);
+        }
+        let copy = self.temp(vt);
+        self.assign(Place::local(copy), Rvalue::Use(v));
+        self.addr(Place::local(copy))
+    }
+
     /// Whether C structs by value cross on this target, and in this declaration; an error at
     /// the declaration (once) if not.
     fn by_value_supported(&mut self, call: &StructCall, c: &hir::CImport) -> bool {
         let why = match (c_struct_abi::supported(&self.cx.target), c.variadic) {
             (true, false) => return true,
             (false, _) => format!(
-                "is not supported on {} yet: x86-64 (Linux, macOS, Windows) and arm64 (Linux, macOS) pass them now, the other targets' conventions come in later layers of #2187",
+                "is not supported on {} yet: x86-64 and arm64 (Linux, macOS, Windows) and wasm32 pass them",
                 self.cx.target
             ),
             (true, true) => "is not supported in a variadic C function yet".to_string(),
@@ -262,13 +303,10 @@ impl FnLower<'_, '_> {
         false
     }
 
-    /// A slot of `words` (zeroed first) holding `arg`, a value of C struct `st`: a struct smaller
+    /// A slot of `words` (zeroed first) holding `arg`, a C struct of aggregate `sagg`: a struct smaller
     /// than its words, or with tail padding, leaves bytes of them unwritten, which would cross as
     /// undefined bits.
-    fn padded_copy(&mut self, words: &[Ty], arg: Operand, st: TyId) -> vir::Local {
-        let Ty::Agg(sagg) = self.cx.ty(st) else {
-            ice("a C struct that isn't an aggregate")
-        };
+    fn padded_copy(&mut self, words: &[Ty], arg: Operand, sagg: AggId) -> vir::Local {
         let slot = self.words_slot(words);
         let zeros = words.iter().map(|&w| zero(w)).collect();
         let wagg = self.words_agg(words);
@@ -281,11 +319,17 @@ impl FnLower<'_, '_> {
         slot
     }
 
-    /// C struct `t` flattened for the classification: every scalar field at its offset.
-    fn struct_shape(&mut self, t: TyId) -> StructShape {
-        let Ty::Agg(a) = self.cx.ty(t) else {
-            ice("a C struct that isn't an aggregate")
-        };
+    /// The aggregate of C struct `t`.
+    fn agg_of(&mut self, t: TyId) -> AggId {
+        match self.cx.ty(t) {
+            Ty::Agg(a) => a,
+            _ => ice("a C struct that isn't an aggregate"),
+        }
+    }
+
+    /// The C struct of aggregate `a` flattened for the classification: every scalar field at its
+    /// offset.
+    fn struct_shape(&mut self, a: AggId) -> StructShape {
         let mut fields = vec![];
         flatten(&self.cx.aggs, a, 0, &mut fields);
         let l = &self.cx.aggs[a.0 as usize];
