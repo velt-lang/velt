@@ -216,9 +216,8 @@ export function anyDeleteKey(o: any, k: any): boolean {
 export function anySetSym(o: any, name: string, key: symbol, v: any): void {
   const recv: any = o;
   if (o instanceof Proxy) {
-    if (!o[PROXY_SET](key, v, recv)) {
-      panic(`TypeError: 'set' on proxy: trap returned falsish for property '${String(key)}'`);
-    }
+    // A trap answering `false` throws Node's `TypeError` there (strict code).
+    o[PROXY_SET](key, v, recv);
     return;
   }
   if (o instanceof Record) {
@@ -270,7 +269,7 @@ export function proxyNewAny(target: any, handler: any): any {
     handler === null ||
     (typeof handler !== "object" && typeof handler !== "function")
   ) {
-    panic("TypeError: Cannot create proxy with a non-object as target or handler");
+    throw new TypeError("Cannot create proxy with a non-object as target or handler");
   }
   const h: ProxyHandler<any> = {
     get:

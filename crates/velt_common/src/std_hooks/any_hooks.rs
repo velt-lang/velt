@@ -63,15 +63,15 @@ macro_rules! with_any_hooks {
             /// A view's record, its mirror filled from the source.
             record_view_make => lang_hooks_any_record, "recordViewMake", sig((&RecordViewSource) -> Record(string, any)), lowered;
             /// The source's own entry for one key of a view, or `undefined`.
-            record_view_get_one => lang_hooks_any_record, "recordViewGetOne", sig((&RecordViewSource, &string) -> any), lowered;
+            record_view_get_one => lang_hooks_any_record, "recordViewGetOne", sig((&RecordViewSource, &string) -> any throws TypeError), lowered;
             /// Whether a view's source has one own key.
-            record_view_has_one => lang_hooks_any_record, "recordViewHasOne", sig((&RecordViewSource, &string) -> bool), lowered;
+            record_view_has_one => lang_hooks_any_record, "recordViewHasOne", sig((&RecordViewSource, &string) -> bool throws TypeError), lowered;
             /// Whether a key is `in` a view's source: its own or one it inherits (a class's method).
             record_view_in_one => lang_hooks_any_record, "recordViewInOne", sig((&RecordViewSource, &string) -> bool), lowered;
             /// A value written to a view's source under one key.
             record_view_set_one => lang_hooks_any_record, "recordViewSetOne", sig((&RecordViewSource, &string, move any) -> void), lowered;
             /// A key deleted from a view's source (a field of a fixed shape: Node's `TypeError`, #4472).
-            record_view_delete_one => lang_hooks_any_record, "recordViewDeleteOne", sig((&mut RecordViewSource, move string) -> void), lowered;
+            record_view_delete_one => lang_hooks_any_record, "recordViewDeleteOne", sig((&mut RecordViewSource, move string) -> void throws TypeError), lowered;
             /// A view's mirror rebuilt from its source before a read of the whole record.
             record_view_sync_all => lang_hooks_any_record, "recordViewSyncAll", sig((&RecordViewSource) -> Map(string, any)), lowered;
             /// A view's mirror entries for another record's keys written to its source after a spread.
@@ -121,7 +121,7 @@ macro_rules! with_any_hooks {
             /// `v.constructor` of an `any` holding no class instance (`velt_sema` `ctor_objects.rs`).
             any_ctor => lang_hooks_class_object, "anyCtor", sig((&any, move any, move any, move any, move any, move any, move any) -> any);
             /// `r.constructor` of an `any` holding a record.
-            any_record_ctor => lang_hooks_class_object, "anyRecordCtor", sig((move any, move any) -> any);
+            any_record_ctor => lang_hooks_class_object, "anyRecordCtor", sig((move any, move any) -> any throws TypeError);
             /// `v.constructor` of an `any` without an own `constructor`: sema writes the class dispatch.
             any_constructor => lang_hooks_class_object, "anyConstructor", sig((&any) -> any);
             /// `new f(args)` of an `any` `f`: Node's `TypeError` for no constructor (`velt_sema` `ctor_values.rs`).

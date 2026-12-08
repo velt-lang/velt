@@ -42,7 +42,7 @@ use velt_common::std_hooks::Mode;
 use velt_sema::hir::{self, DefId, PassMode, TyId};
 
 use super::{ice, unit, Cx, FnLower};
-use crate::vir::{Callee, Const, ExternId, FuncId, Operand, Place, Proj, StaticId, Ty};
+use crate::vir::{Callee, Const, ExternId, FuncId, Operand, Place, Proj, Rvalue, StaticId, Ty};
 
 /// The marker types of the hooks' type language (velt_common `hook_sig.rs`): what a builder's
 /// argument or result is. A std class is the marker of its name; type arguments are given to the
@@ -527,6 +527,17 @@ impl<R> Call<R> {
         }
     }
 
+    /// Does the hook throw? One that reaches a proxy (`Object.hasOwn`, a read of an `any`) may:
+    /// its traps' errors, and the `TypeError`s of Node's checks on what they answer (#3917).
+    /// [`Call::emit`] and [`Call::emit_to`] call such a hook as glue calls std
+    /// ([`Call::emit_std`]): an error it throws is uncaught.
+    fn throws(&self, lw: &mut FnLower<'_, '_>) -> bool {
+        if let hir::Def::ExternFn(_) = lw.cx.hir.def(self.def) {
+            return false;
+        }
+        lw.cx.call_sig(lw.cx.fn_def(self.def)).1.is_some()
+    }
+
     /// The result type and its VIR form, for a call that cannot throw.
     fn ret(&self, lw: &mut FnLower<'_, '_>) -> (TyId, Ty) {
         if let hir::Def::ExternFn(x) = lw.cx.hir.def(self.def) {
@@ -536,7 +547,10 @@ impl<R> Call<R> {
         let fd = lw.cx.fn_def(self.def);
         let (ret, throws) = lw.cx.call_sig(fd);
         if throws.is_some() {
-            ice("a throwing hook emitted without its errors (`Call::emit_std`)");
+            ice(format_args!(
+                "the throwing hook `{}` emitted without its errors (`Call::emit_std`)",
+                fd.name
+            ));
         }
         let ret = lw.cx.subst(ret, &self.targs);
         let vt = lw.cx.ty(ret);
@@ -547,6 +561,9 @@ impl<R> Call<R> {
     /// out-pointer.
     #[inline]
     pub(super) fn emit(self, lw: &mut FnLower<'_, '_>) -> Val<R> {
+        if self.throws(lw) {
+            return Val(self.emit_std(lw), PhantomData);
+        }
         let (_, vt) = self.ret(lw);
         let f = Target::of(lw, self.def, self.targs);
         let mut argv = self.argv;
@@ -585,6 +602,11 @@ impl<R> Call<R> {
     /// The call, its result written to `dest` (an aggregate through the out-pointer).
     #[inline]
     pub(super) fn emit_to(self, lw: &mut FnLower<'_, '_>, dest: Place) {
+        if self.throws(lw) {
+            let v = self.emit_std(lw);
+            lw.assign(dest, Rvalue::Use(v));
+            return;
+        }
         let (_, vt) = self.ret(lw);
         let f = Target::of(lw, self.def, self.targs);
         let mut argv = self.argv;

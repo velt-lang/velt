@@ -258,7 +258,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         lw.epoch_exempt = f.name.starts_with(super::epoch_sections::EPOCH_MODULE);
         lw.in_reflect = f
             .name
-            .starts_with(super::any_proxy::PRELUDE_REFLECT_METHODS);
+            .starts_with(super::any_proxy::PRELUDE_REFLECT_METHODS)
+            || super::any_proxy::PRELUDE_REFLECT_BODIES.contains(&f.name.as_str());
         let mut pick = |c: &hir::Expr| lw.const_cond(c);
         let scan = FlagScan::run_picking(hir_prog, &f.body, Some(&mut pick));
         lw.ref_bindings = scan.ref_bindings.iter().copied().collect();

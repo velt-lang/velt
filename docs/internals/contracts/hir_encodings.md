@@ -1864,8 +1864,9 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   (`ToDyn`); `AnyTo` converts it to a typed value like any other `any`. The member slots of the
   `Proxy` class's `any` table call its `[PROXY_GET](key, receiver)`,
   `[PROXY_SET](key, value, receiver)` and `[PROXY_HAS](key)` (keys of std/lang/hooks/keys.velt;
-  velt_vir `lower/any_proxy.rs`), which run the handler's traps or forward to the target; its
-  keys slot (`AnyKeys`) calls `[PROXY_KEYS]()` (the `ownKeys` and `getOwnPropertyDescriptor`
+  velt_vir `lower/any_proxy.rs`), which run the handler's traps or forward to the target
+  (`[PROXY_SET]` throws Node's `TypeError` when the `set` trap answers `false`, as a write in
+  strict code does; `Reflect.set` takes the answer from `proxySet`); its keys slot (`AnyKeys`) calls `[PROXY_KEYS]()` (the `ownKeys` and `getOwnPropertyDescriptor`
   traps). A proxy of a function is a function (#3978): `typeof` asks `[PROXY_IS_FUNCTION]()`,
   and its `AnyApply` slot, a member call that reads one (`AnyCall` of an object or a proxy) and
   `AnyApplyThis` call `[PROXY_CALLEE]()`, then the handler's `apply` trap

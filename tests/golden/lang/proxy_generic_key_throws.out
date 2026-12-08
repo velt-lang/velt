@@ -1,0 +1,4 @@
+put caught true TypeError: 'set' on proxy: trap returned falsish for property 'count'
+1
+get caught true Error: no name
+1 a

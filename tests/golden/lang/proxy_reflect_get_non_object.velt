@@ -1,0 +1,9 @@
+// `Reflect.get` on a value that is not an object stops with Node's TypeError message (Node throws
+// it): a throwing check would make every `get` trap that forwards with `Reflect.get` throwing,
+// and every read through `any` of a program with a proxy pay for it (#3917).
+function main(): void {
+  const t: any = 1;
+  console.log("before");
+  console.log(Reflect.get(t, "x"));
+  console.log("not reached");
+}

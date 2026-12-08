@@ -725,7 +725,7 @@ impl FnLower<'_, '_> {
     }
 
     /// `Glue::ProxySet` of the field type `fty`: `(proxy, key: *string, v: *F)` (owns `*v`):
-    /// the `set` trap; `false` is Node's `TypeError` (module code is strict).
+    /// the `set` trap; `[PROXY_SET]` throws Node's `TypeError` on `false` (module code is strict).
     pub(super) fn proxy_set_glue(
         &mut self,
         data: vir::Local,
@@ -738,7 +738,6 @@ impl FnLower<'_, '_> {
         let avt = self.cx.ty(any);
         self.push_scope(super::ScopeKind::Block);
         let k = self.proxy_key(ProxyKey::Str(key));
-        let shown = self.proxy_key(ProxyKey::Str(key));
         let val = Place::local(self.temp(avt));
         let vp = self.deref_param(v, fty);
         self.any_box_into(Operand::Copy(vp), fty, &val);
@@ -748,20 +747,8 @@ impl FnLower<'_, '_> {
         if !self.proxy_invoke(velt_common::std_key!(proxy_set), data, pty, args, &res) {
             super::ice("the `Proxy` class without `[PROXY_SET]`");
         }
-        let b = self.cx.intern(TyKind::Bool);
-        let ok = self.any_unbox(&res, any, b);
-        let (good, bad) = (self.new_block(), self.new_block());
-        self.branch(ok, good, bad);
-        self.switch_to(bad);
-        let ka = Operand::Copy(proj(&shown, Proj::Field(0)));
-        self.panic_with_key(
-            "TypeError: 'set' on proxy: trap returned falsish for property '",
-            &ka,
-            "'",
-        );
-        self.terminate(Terminator::Unreachable);
-        self.switch_to(good);
-        self.drop_glue(shown, any);
+        // Its `true` (it throws instead of answering `false`), boxed.
+        self.drop_glue(res, any);
         self.scopes.pop();
         self.terminate(Terminator::Return(super::unit()));
     }

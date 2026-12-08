@@ -49,7 +49,7 @@ import {
 import { noteStdUse, stdUsed } from "velt/lang/intrinsics";
 import { PropertyDescriptor, ProxyHandler } from "velt/lang/proxy/descriptor";
 import { proxyKey, proxyKeyText } from "velt/lang/proxy/keys";
-import { Reflect } from "velt/lang/proxy/reflect";
+import { Reflect, reflectGet, reflectHas } from "velt/lang/proxy/reflect";
 import {
   proxyDefine,
   proxyDeleteProperty,
@@ -58,6 +58,7 @@ import {
   proxyOwnDescriptor,
   proxyOwnKeys,
   proxyReceive,
+  proxySet,
 } from "velt/lang/proxy/traps";
 
 export { PropertyDescriptor, ProxyHandler } from "velt/lang/proxy/descriptor";
@@ -100,7 +101,7 @@ export class Proxy {
     const me: any = this;
     const trap = this.#handler.get;
     if (trap == null) {
-      return Reflect.get(this.#target, key, me);
+      return reflectGet(this.#target, key, me);
     }
     const outerMarked = this.#getterMarked;
     const outerKey = this.#getterKey;
@@ -246,11 +247,17 @@ export class Proxy {
     return this.#handler.apply;
   }
 
+  // The `set` trap, without a copy of the handler (std only: `proxySet` in traps.velt, which
+  // every write through a proxy runs).
+  private setTrap(): ((target: any, p: string | symbol, newValue: any, receiver: any) => boolean) | undefined {
+    return this.#handler.set;
+  }
+
   /** `receiver[key]` where the read reached this proxy: the `get` trap. */
   [PROXY_GET](key: any, receiver: any): any {
     const trap = this.#handler.get;
     if (trap == null) {
-      return Reflect.get(this.#target, key, receiver);
+      return reflectGet(this.#target, key, receiver);
     }
     if (stdUsed("brandGetter") && this.#getterMarked) {
       return this.#getWhileMarked(key, receiver);
@@ -275,23 +282,23 @@ export class Proxy {
     }
   }
 
-  /** `receiver[key] = value` where the write reached this proxy: the `set` trap. */
+  /**
+   * `receiver[key] = value` (strict code) where the write reached this proxy: the `set` trap, and
+   * Node's `TypeError` when it answers `false` (`Reflect.set` takes the answer: `proxySet`).
+   */
   [PROXY_SET](key: any, value: any, receiver: any): boolean {
-    const trap = this.#handler.set;
-    if (trap == null) {
-      return Reflect.set(this.#target, key, value, receiver);
+    if (!proxySet(this, key, value, receiver)) {
+      const k = proxyKeyText(proxyKey(key));
+      throw new TypeError(`'set' on proxy: trap returned falsish for property '${k}'`);
     }
-    if (typeof key === "string") {
-      return trap(this.#target, key, value, receiver);
-    }
-    return trap(this.#target, proxyKey(key), value, receiver);
+    return true;
   }
 
   /** `key in` this proxy: the `has` trap. */
   [PROXY_HAS](key: any): boolean {
     const trap = this.#handler.has;
     if (trap == null) {
-      return Reflect.has(this.#target, key);
+      return reflectHas(this.#target, key);
     }
     if (typeof key === "string") {
       return trap(this.#target, key);
@@ -308,7 +315,7 @@ export class Proxy {
   [PROXY_DELETE](key: any): boolean {
     if (!this[PROXY_DELETE_PROPERTY](key)) {
       const k = proxyKeyText(proxyKey(key));
-      panic(`TypeError: 'deleteProperty' on proxy: trap returned falsish for property '${k}'`);
+      throw new TypeError(`'deleteProperty' on proxy: trap returned falsish for property '${k}'`);
     }
     return true;
   }

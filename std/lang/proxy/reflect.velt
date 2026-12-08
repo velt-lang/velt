@@ -17,7 +17,6 @@ import {
   PROXY_OWN_KEYS,
   PROXY_READS_GETTER,
   PROXY_RECEIVE,
-  PROXY_SET,
   RECORD_DESCRIPTOR,
   RECORD_OWN_KEYS,
   RECORD_SYM_DELETE,
@@ -25,7 +24,11 @@ import {
   RECORD_SYM_HAS,
   RECORD_SYM_SET,
 } from "velt/lang/hooks/keys";
-import { PropertyDescriptor, proxyCompatible } from "velt/lang/proxy/descriptor";
+import {
+  PropertyDescriptor,
+  proxyCompatible,
+  proxyDescriptorCheck,
+} from "velt/lang/proxy/descriptor";
 import {
   arrayElement,
   arrayHole,
@@ -36,7 +39,9 @@ import {
   proxyKey,
   proxyReceiverUnsupported,
   reflectTarget,
+  reflectTargetStop,
 } from "velt/lang/proxy/keys";
+import { proxySet } from "velt/lang/proxy/traps";
 import { Proxy } from "velt/lang/proxy";
 
 // Doc comments adapted from TypeScript's lib.*.d.ts (Apache-2.0, © Microsoft); see NOTICE.
@@ -45,136 +50,20 @@ import { Proxy } from "velt/lang/proxy";
 export class Reflect {
   /** `target[key]`, with `receiver` (default: `target`) as the receiver a proxy target sees. */
   static get(target: any, key: any, receiver?: any): any {
-    if (receiver != null) {
-      if (target instanceof Proxy) {
-        return target[PROXY_GET](key, receiver);
-      }
-      if (receiver instanceof Proxy) {
-        // Only `brandGetterRead` (`[PROXY_GET_GETTER]`) marks such a read.
-        if (stdUsed("brandGetter") && receiver[PROXY_READS_GETTER](key)) {
-          // A brand's getter read (`Proxy[PROXY_GET_GETTER]`) forwarded with its receiver.
-          const value = Reflect.get(target, key);
-          if (classGetterValue(target, key, value)) {
-            // Node runs the getter with `this` = the receiver (the proxy): not supported yet.
-            proxyGetterReceiverUnsupported(key);
-          }
-          return value;
-        }
-      } else if (receiver !== target) {
-        proxyReceiverUnsupported("get");
-      }
-    }
-    // An array element named by its string (`"1"`), as a trap passes it on.
-    if (Array.isArray(target) && arrayElement(key) >= 0) {
-      const i = arrayElement(key);
-      return arrayHole(target, i) ? undefined : target[i];
-    }
-    if (typeof key === "string" && Array.isArray(target)) {
-      // `toJSON` (what `JSON.stringify` asks for): an array has none.
-      if (key === "toJSON") {
-        return undefined;
-      }
-      // A method that a call on a proxy runs through the proxy (`[PROXY_ARRAY_CALL]`).
-      if (proxyArrayMethod(key)) {
-        return new ArrayMethod(key);
-      }
-      // What `splice`, `map`, `filter` and `slice` read to make their result: Node's `Array`.
-      if (key === "constructor") {
-        return new ArrayMethod("Array");
-      }
-    }
-    if (typeof key === "symbol") {
-      const self: any = target;
-      if (target instanceof Proxy) {
-        return target[PROXY_GET](key, self);
-      }
-      if (target instanceof Record) {
-        // A record's symbol table (std/lang/record/reflect.velt).
-        return target[RECORD_SYM_GET](key);
-      }
-      return target[plainKey(key)];
-    }
-    return target[key];
+    reflectTargetStop("get", target);
+    return reflectGet(target, key, receiver);
   }
 
   /** `target[key] = value`; whether it was written. */
   static set(target: any, key: any, value: any, receiver?: any): boolean {
-    if (target instanceof Proxy) {
-      // The `set` trap's answer, `false` included (a write `p.k = v` throws on it instead).
-      const self: any = target;
-      return target[PROXY_SET](key, value, receiver != null ? receiver : self);
-    }
-    if (receiver != null) {
-      if (receiver instanceof Proxy) {
-        // JavaScript's OrdinarySet: the property is defined on a proxy receiver, whose traps
-        // see that when it has them.
-        if (receiver[PROXY_DEFINES]()) {
-          return receiver[PROXY_RECEIVE](key, value);
-        }
-      } else if (receiver !== target) {
-        proxyReceiverUnsupported("set");
-      }
-    }
-    if (Array.isArray(target) && (typeof key === "string" || typeof key === "number")) {
-      const i = proxyIndex(proxyKey(key) as string);
-      if (i >= 0) {
-        const n = target.length as number;
-        if (i > n) {
-          // Node leaves holes before the element, which `unshift` and `splice` on a proxy fill
-          // right after: Velt's arrays have none, so the gap holds the value meanwhile and is
-          // recorded as holes. Elsewhere they would stay, which is not supported yet.
-          // Only in a trap call of such a method on this array (velt/lang/proxy/holes).
-          if (recordHole(target, n as i64) < 0) {
-            panic(
-              `TypeError: writing element ${i} past the end of an array of ${n} through \`any\` is not supported yet (#924): Velt's arrays have no holes`,
-            );
-          }
-          for (let j = n; j < i; j++) {
-            recordHole(target, j as i64);
-            target[j] = value;
-          }
-        } else {
-          forgetHole(target, i as i64);
-        }
-        target[i] = value;
-        return true;
-      }
-      if (key === "length") {
-        target.length = value;
-        // A shorter length cuts holes off.
-        cutHoles(target, (target.length as number) as i64);
-        return true;
-      }
-    }
-    if (typeof key === "symbol") {
-      if (target instanceof Record) {
-        target[RECORD_SYM_SET](key, value);
-        return true;
-      }
-      target[plainKey(key)] = value;
-      return true;
-    }
-    target[key] = value;
-    return true;
+    reflectTargetStop("set", target);
+    return reflectSet(target, key, value, receiver);
   }
 
   /** `key in target`. */
   static has(target: any, key: any): boolean {
-    if (typeof key === "symbol") {
-      if (target instanceof Proxy) {
-        return target[PROXY_HAS](key);
-      }
-      if (target instanceof Record) {
-        return target[RECORD_SYM_HAS](key) as boolean;
-      }
-      return plainKey(key) in target;
-    }
-    // An array element named by its string (`"1"`), as a `has` trap passes it on.
-    if (Array.isArray(target) && arrayElement(key) >= 0) {
-      const i = arrayElement(key);
-      return i < (target.length as number) && !arrayHole(target, i);
-    }
-    return key in target;
+    reflectTargetStop("has", target);
+    return reflectHas(target, key);
   }
 
   /**
@@ -282,7 +171,7 @@ export class Reflect {
     if (!Object.hasOwn(target, s)) {
       return undefined;
     }
-    return { value: Reflect.get(target, s), writable: true, enumerable: true, configurable: true };
+    return { value: reflectGet(target, s), writable: true, enumerable: true, configurable: true };
   }
 
   /**
@@ -291,6 +180,7 @@ export class Reflect {
    */
   static defineProperty(target: any, key: any, attributes: PropertyDescriptor): boolean {
     reflectTarget("defineProperty", target);
+    proxyDescriptorCheck(attributes);
     if (target instanceof Proxy) {
       return target[PROXY_DEFINE_PROPERTY](key, attributes);
     }
@@ -325,8 +215,142 @@ export class Reflect {
       );
     }
     if (attributes.value !== undefined) {
-      return Reflect.set(target, key, attributes.value);
+      return reflectSet(target, key, attributes.value);
     }
     return true;
   }
+}
+
+/** `Reflect.get(target, key, receiver)` of an object `target` (checked by the caller). */
+export function reflectGet(target: any, key: any, receiver?: any): any {
+  if (receiver != null) {
+    if (target instanceof Proxy) {
+      return target[PROXY_GET](key, receiver);
+    }
+    if (receiver instanceof Proxy) {
+      // Only `brandGetterRead` (`[PROXY_GET_GETTER]`) marks such a read.
+      if (stdUsed("brandGetter") && receiver[PROXY_READS_GETTER](key)) {
+        // A brand's getter read (`Proxy[PROXY_GET_GETTER]`) forwarded with its receiver.
+        const value = reflectGet(target, key);
+        if (classGetterValue(target, key, value)) {
+          // Node runs the getter with `this` = the receiver (the proxy): not supported yet.
+          proxyGetterReceiverUnsupported(key);
+        }
+        return value;
+      }
+    } else if (receiver !== target) {
+      proxyReceiverUnsupported("get");
+    }
+  }
+  // An array element named by its string (`"1"`), as a trap passes it on.
+  if (Array.isArray(target) && arrayElement(key) >= 0) {
+    const i = arrayElement(key);
+    return arrayHole(target, i) ? undefined : target[i];
+  }
+  if (typeof key === "string" && Array.isArray(target)) {
+    // `toJSON` (what `JSON.stringify` asks for): an array has none.
+    if (key === "toJSON") {
+      return undefined;
+    }
+    // A method that a call on a proxy runs through the proxy (`[PROXY_ARRAY_CALL]`).
+    if (proxyArrayMethod(key)) {
+      return new ArrayMethod(key);
+    }
+    // What `splice`, `map`, `filter` and `slice` read to make their result: Node's `Array`.
+    if (key === "constructor") {
+      return new ArrayMethod("Array");
+    }
+  }
+  if (typeof key === "symbol") {
+    const self: any = target;
+    if (target instanceof Proxy) {
+      return target[PROXY_GET](key, self);
+    }
+    if (target instanceof Record) {
+      // A record's symbol table (std/lang/record/reflect.velt).
+      return target[RECORD_SYM_GET](key);
+    }
+    return target[plainKey(key)];
+  }
+  return target[key];
+}
+
+/** `Reflect.set(target, key, value, receiver)` of an object `target` (checked by the caller). */
+export function reflectSet(target: any, key: any, value: any, receiver?: any): boolean {
+  if (target instanceof Proxy) {
+    // The `set` trap's answer, `false` included (a write `p.k = v` throws on it instead).
+    const self: any = target;
+    return proxySet(target, key, value, receiver != null ? receiver : self);
+  }
+  if (receiver != null) {
+    if (receiver instanceof Proxy) {
+      // JavaScript's OrdinarySet: the property is defined on a proxy receiver, whose traps
+      // see that when it has them.
+      if (receiver[PROXY_DEFINES]()) {
+        return receiver[PROXY_RECEIVE](key, value);
+      }
+    } else if (receiver !== target) {
+      proxyReceiverUnsupported("set");
+    }
+  }
+  if (Array.isArray(target) && (typeof key === "string" || typeof key === "number")) {
+    const i = proxyIndex(proxyKey(key) as string);
+    if (i >= 0) {
+      const n = target.length as number;
+      if (i > n) {
+        // Node leaves holes before the element, which `unshift` and `splice` on a proxy fill
+        // right after: Velt's arrays have none, so the gap holds the value meanwhile and is
+        // recorded as holes. Elsewhere they would stay, which is not supported yet.
+        // Only in a trap call of such a method on this array (velt/lang/proxy/holes).
+        if (recordHole(target, n as i64) < 0) {
+          panic(
+            `TypeError: writing element ${i} past the end of an array of ${n} through \`any\` is not supported yet (#924): Velt's arrays have no holes`,
+          );
+        }
+        for (let j = n; j < i; j++) {
+          recordHole(target, j as i64);
+          target[j] = value;
+        }
+      } else {
+        forgetHole(target, i as i64);
+      }
+      target[i] = value;
+      return true;
+    }
+    if (key === "length") {
+      target.length = value;
+      // A shorter length cuts holes off.
+      cutHoles(target, (target.length as number) as i64);
+      return true;
+    }
+  }
+  if (typeof key === "symbol") {
+    if (target instanceof Record) {
+      target[RECORD_SYM_SET](key, value);
+      return true;
+    }
+    target[plainKey(key)] = value;
+    return true;
+  }
+  target[key] = value;
+  return true;
+}
+
+/** `Reflect.has(target, key)` of an object `target` (checked by the caller). */
+export function reflectHas(target: any, key: any): boolean {
+  if (typeof key === "symbol") {
+    if (target instanceof Proxy) {
+      return target[PROXY_HAS](key);
+    }
+    if (target instanceof Record) {
+      return target[RECORD_SYM_HAS](key) as boolean;
+    }
+    return plainKey(key) in target;
+  }
+  // An array element named by its string (`"1"`), as a `has` trap passes it on.
+  if (Array.isArray(target) && arrayElement(key) >= 0) {
+    const i = arrayElement(key);
+    return i < (target.length as number) && !arrayHole(target, i);
+  }
+  return key in target;
 }

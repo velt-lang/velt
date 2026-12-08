@@ -103,12 +103,10 @@ export function arrayInt(v: any): number {
   return n < 0 ? -Math.floor(-n) : Math.floor(n);
 }
 
-/** `Set(O, key, v, true)` through the proxy `p`: a trap answering `false` is Node's `TypeError`. */
+/** `Set(O, key, v, true)` through `p`: `[PROXY_SET]` throws on a trap answering `false`. */
 @inline("always")
 export function arraySet(p: Proxy, o: any, key: string, v: any): void {
-  if (!trapSet(p, key, v, o)) {
-    throw new TypeError(`'set' on proxy: trap returned falsish for property '${key}'`);
-  }
+  trapSet(p, key, v, o);
 }
 
 /**
