@@ -8,9 +8,12 @@
 // the exiting thread took it (`takeAll`). The exiting thread waits for `BUSY` to clear before it
 // takes a buffer, then only reads it; an owner that finds its buffer `TAKEN` drops what it writes
 // and never moves or frees it again. So no line is written twice, none printed before the error
-// is lost, and nothing printed after it goes out. The owner's fast path (stdout_buffer.velt
-// `append`) only writes past the length the exiting thread read. Programs that don't track pay a
-// load per slow-path write.
+// is lost, and nothing printed after it goes out; an owner still publishing after `BUSY_MS` (in a
+// write to a full pipe) keeps its buffer, and the lines in it. The owner's fast path
+// (stdout_buffer.velt `append`) only writes past the length the exiting thread read; it runs in
+// block buffering alone, which `hurry` ends before the wait, so its plain stores are long done
+// (and seen) when the exiting thread reads the length. Programs that don't track pay a load per
+// slow-path write.
 
 import { Ptr } from "velt/ffi/ptr";
 import {
@@ -19,6 +22,7 @@ import {
   addressAtomicStore,
   atomicSpinHint,
 } from "velt/lang/intrinsics";
+import { pauseMs } from "#stdout-os";
 import { HEADER, freeBlock, lenOf } from "./stdout_block";
 import { osOut, publish, writeLast } from "./stdout_shared";
 
@@ -28,8 +32,8 @@ declare c("c") function calloc$out(n: usize, size: usize): Ptr<u8> | null;
 const SLOTS: usize = 256;
 const BUSY: usize = 1;
 const TAKEN: usize = 2;
-/** How long the exiting thread waits for an owner's publish, in spins (it may be in a write). */
-const BUSY_SPINS: u32 = 1000000;
+/** How long the exiting thread waits for an owner's publish, by the clock (it may be in a write). */
+const BUSY_MS: u32 = 500;
 
 /** The table (0: buffers are not tracked). */
 const TABLE = new Atomic<usize>(0);
@@ -136,13 +140,18 @@ export function takeAll(): void {
   const mine = SLOT.get() as usize;
   for (let i: usize = 0; i < SLOTS; i++) {
     let spins: u32 = 0;
+    let waited: u32 = 0;
     let v = at(t, i);
-    while (i + 1 !== mine && v !== 0 && (v & TAKEN) === 0 && spins < BUSY_SPINS) {
+    while (i + 1 !== mine && v !== 0 && (v & TAKEN) === 0 && waited < BUSY_MS) {
       if ((v & BUSY) === 0 && cas(t, i, v, v | TAKEN)) {
         break;
       }
-      atomicSpinHint();
       spins++;
+      if (spins < 1000) {
+        atomicSpinHint();
+      } else {
+        waited += pauseMs();
+      }
       v = at(t, i);
     }
   }

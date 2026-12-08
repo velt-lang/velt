@@ -540,19 +540,20 @@ function main() {
 
     /// Once the exiting thread took the program's thread's buffer, that thread's output is
     /// dropped: a line is never written by both, and nothing printed after the error goes out
-    /// (stdout_threads.velt). `VELT_STDOUT_EXIT_PAUSE=1` holds the exit 100 ms after the take,
-    /// while the program's thread prints in a tight loop.
+    /// (stdout_threads.velt). `VELT_STDOUT_EXIT_PAUSE=1` takes at once (the throw at 20 ms) and
+    /// holds the exit 300 ms after, while the program's thread, from 150 ms, prints in a tight
+    /// loop: margins of over 100 ms each way, not the wait's length.
     #[test]
     fn after_the_take_the_program_s_thread_prints_nothing_more() {
         let main = r#"import { throwLater } from "h";
 
 function main() {
-  const cb = throwLater(30);
+  const cb = throwLater(20);
   console.log("line 1");
   console.log("line 2");
   console.log("line 3");
   const start = Date.now();
-  while (Date.now() - start < 260) {}
+  while (Date.now() - start < 150) {}
   for (let i = 0; ; i++) {
     console.log(i);
   }

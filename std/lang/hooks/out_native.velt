@@ -226,20 +226,22 @@ const AWAIT_MS: u32 = 200;
  * to `AWAIT_MS`. When none came (the threads compute, or wait in C), this thread takes their
  * buffers and writes them itself (stdout_threads.velt), after the shared one: the lines printed
  * before the error come first, in their order, as in Node, and nothing printed after.
- * `VELT_STDOUT_EXIT_PAUSE=1` pauses 100 ms after that, for the tests: the threads go on printing.
+ * `VELT_STDOUT_EXIT_PAUSE=1`, for the tests, takes at once and then holds the exit 300 ms while
+ * the threads go on printing: an order by events, not by how long the wait lasts.
  */
 @noInline
 export function awaitOutput(): void {
+  const pause = pauseAsked();
   const before = shared.WRITES.load("relaxed");
   buf.hurry();
   let waited: u32 = 0;
-  while (shared.WRITES.load("relaxed") === before && waited < AWAIT_MS) {
+  while (!pause && shared.WRITES.load("relaxed") === before && waited < AWAIT_MS) {
     waited += pauseMs();
   }
-  if (shared.WRITES.load("relaxed") === before) {
+  if (pause || shared.WRITES.load("relaxed") === before) {
     threads.takeAll();
     let paused: u32 = 0;
-    while (pauseAsked() && paused < 100) {
+    while (pause && paused < 300) {
       paused += pauseMs();
     }
   }
