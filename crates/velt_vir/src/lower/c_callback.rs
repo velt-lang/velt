@@ -149,7 +149,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             _ => lw.rvalue_temp(vret, Rvalue::Use(value)),
         };
         lw.terminate(Terminator::Return(v));
-        let sym = format!("velt_callback${}${k}", c.0);
+        let sym = format!("velt_callback${}${k}", lw.cx.type_symbol(c));
         let mut func = lw.finish(sym, params, vret);
         func.stops_unwind = true;
         func
@@ -181,7 +181,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         lw.call_closure_at(slot, args, &cparams, ret, throws);
         lw.terminate(Terminator::Return(unit()));
-        let sym = format!("velt_callback_drain${}${k}", c.0);
+        let sym = format!("velt_callback_drain${}${k}", lw.cx.type_symbol(c));
         let mut func = lw.finish(sym, params, Ty::Unit);
         func.stops_unwind = true;
         func
