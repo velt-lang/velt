@@ -336,3 +336,54 @@ fn files_installed_just_now_are_not_kept_yet() {
     std::fs::remove_file(tmp.path().join("lib/std-snapshot/std.snapshot")).unwrap();
     assert_eq!(load_as(&std, cache.path(), 1, VERSION).2, 0);
 }
+
+/// A file the toolchain's snapshot served is kept with whether its key is plain (its real path
+/// the root's joined with its own) as the load resolved it: the save resolves no path again.
+#[cfg(unix)]
+#[test]
+fn a_served_file_keeps_its_key_as_the_load_resolved_it() {
+    let (tmp, std) = installed(A, 60);
+    // The global module through a link to a file outside the std root: not a plain key.
+    let global = std.join("prelude/global/unused.velt");
+    let src = std::fs::read_to_string(&global).unwrap();
+    let elsewhere = tmp.path().join("elsewhere.velt");
+    write_back(&elsewhere, &src, 60);
+    std::fs::remove_file(&global).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &global).unwrap();
+    let cache_dir = tempfile::tempdir().unwrap();
+    let cache = Cache::new(cache_dir.path(), u64::MAX);
+    let ast_cache = StdAstCache {
+        cache: &cache,
+        compiler: Key([1; 32]),
+        version: Key([VERSION; 32]),
+    };
+    let opts = LoadOptions {
+        std_root: Some(std.clone()),
+        root_source: Some("function main() { core(); }\n".into()),
+        std_ast_cache: Some(ast_cache),
+        ..Default::default()
+    };
+    let (mut sm, mut diags) = (SourceMap::default(), vec![]);
+    let mut loaded = load_program(&mut sm, &std.join("main.velt"), opts, &mut diags).unwrap();
+    assert!(diags.is_empty(), "{diags:?}");
+    let snapshot = loaded.state.snapshot.take().unwrap();
+    assert_eq!(snapshot.hits.get(), 2);
+    let before = crate::paths::RESOLVED.with(|n| n.get());
+    drop(snapshot);
+    assert_eq!(
+        crate::paths::RESOLVED.with(|n| n.get()),
+        before,
+        "the save resolved a path"
+    );
+    let own = super::StdSnapshot::open(ast_cache, &std).unwrap();
+    let plain = |rel: &str| {
+        let entry = &own.entries[rel];
+        assert!(!entry.shipped, "{rel} is the cache's own");
+        entry.plain_key
+    };
+    assert!(plain("prelude/core.velt"));
+    assert!(
+        !plain("prelude/global/unused.velt"),
+        "reached through a link"
+    );
+}

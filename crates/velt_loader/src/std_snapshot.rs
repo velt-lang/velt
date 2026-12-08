@@ -90,6 +90,10 @@ enum Data {
     },
 }
 
+/// A shipped entry a load served ([`StdSnapshot::confirmed`]): the file's size and time, and
+/// whether its key is plain once the load resolved it.
+type Confirmed = ((u64, u128), Option<bool>);
+
 /// A load's view of the snapshot of std root [`StdSnapshot::root`].
 pub(crate) struct StdSnapshot {
     /// The std root as the load spells it, and its real path.
@@ -106,8 +110,9 @@ pub(crate) struct StdSnapshot {
     /// Size and time of files read from disk, as checked before the read, by path below the root.
     missed: RefCell<HashMap<String, (u64, u128)>>,
     /// Shipped entries served by this load, with the file's size and time now, kept by
-    /// [`Self::save`] as the cache's own.
-    confirmed: RefCell<HashMap<String, (u64, u128)>>,
+    /// [`Self::save`] as the cache's own, and whether the file's key is plain when the load
+    /// resolved it ([`Self::note_key`]).
+    confirmed: RefCell<HashMap<String, Confirmed>>,
     /// The toolchain's snapshot file and its size, when it has one for this compiler.
     shipped: Option<(File, u64)>,
     /// What says which toolchain snapshot that is ([`ShippedId`]): the cache's entries that
@@ -223,12 +228,28 @@ impl StdSnapshot {
             return None;
         };
         if entry.shipped {
-            self.confirmed.borrow_mut().insert(rel.clone(), stat);
+            self.confirmed
+                .borrow_mut()
+                .insert(rel.clone(), (stat, None));
         }
         vpm::probe::note_read(path, stat, entry.hash.clone());
         self.served.borrow_mut().insert(rel, ast);
         self.hits.set(self.hits.get() + 1);
         Some(src)
+    }
+
+    /// Note the file key (`key()`, [`crate::paths::FileKeys::of`]) of std file `path` when it
+    /// was served from the toolchain's snapshot: the load resolves it anyway, and [`Self::save`]
+    /// needs to know whether it is plain.
+    pub(crate) fn note_key(&self, path: &Path, key: impl FnOnce() -> PathBuf) {
+        let Some(rel) = self.rel(path) else {
+            return;
+        };
+        if let Some((_, plain)) = self.confirmed.borrow_mut().get_mut(&rel) {
+            if plain.is_none() {
+                *plain = Some(key() == self.real_root.join(&rel));
+            }
+        }
     }
 
     /// An entry's source and parse; `None` when they cannot be read or fail their check.
@@ -300,7 +321,7 @@ impl StdSnapshot {
     fn save(&mut self) {
         // Shipped entries this load served become the cache's own, with the file's size and
         // time now, once that time is settled.
-        for (rel, (size, time)) in std::mem::take(self.confirmed.get_mut()) {
+        for (rel, ((size, time), plain)) in std::mem::take(self.confirmed.get_mut()) {
             let Some(entry) = self
                 .entries
                 .get(&rel)
@@ -308,8 +329,11 @@ impl StdSnapshot {
             else {
                 continue;
             };
-            let plain_key =
-                crate::paths::file_key(&self.root.join(&rel)) == self.real_root.join(&rel);
+            // As the load resolved it (the realpath of each file again took 4 ms of a first
+            // JSON build's end), else resolved now.
+            let plain_key = plain.unwrap_or_else(|| {
+                crate::paths::file_key(&self.root.join(&rel)) == self.real_root.join(&rel)
+            });
             // Its source and parse stay where they are: the cache's file points at them.
             let entry = Entry {
                 size,
@@ -525,8 +549,12 @@ impl Loader<'_, '_> {
                 return Ok(src.clone());
             }
         }
-        if let Some(src) = self.snapshot.as_ref().and_then(|s| s.read(path)) {
-            return Ok(src);
+        if let Some(snapshot) = &self.snapshot {
+            if let Some(src) = snapshot.read(path) {
+                // The load takes the file's key next ([`FileKeys::of`] keeps it).
+                snapshot.note_key(path, || self.keys.of(path));
+                return Ok(src);
+            }
         }
         vpm::probe::read_to_string(path)
     }

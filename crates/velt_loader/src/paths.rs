@@ -28,6 +28,8 @@ pub(crate) fn shown_in_package(file: &Path) -> String {
 /// of the std root: on Windows a canonical path is a verbatim one (`\\?\C:\…`), and on any
 /// system the directory may be reached through a link.
 pub(crate) fn file_key(path: &Path) -> PathBuf {
+    #[cfg(test)]
+    RESOLVED.with(|n| n.set(n.get() + 1));
     if let Ok(p) = std::fs::canonicalize(path) {
         return p;
     }
@@ -36,6 +38,12 @@ pub(crate) fn file_key(path: &Path) -> PathBuf {
         (Some(dir), Some(name)) => std::fs::canonicalize(dir).map_or(abs.clone(), |d| d.join(name)),
         _ => abs,
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many keys [`file_key`] resolved on this thread (tests count them).
+    pub(crate) static RESOLVED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 /// The [`file_key`]s a load found, by path as spelled: one file is named by every import of it,
