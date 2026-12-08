@@ -81,16 +81,45 @@ fn readable(
     })
 }
 
-/// Do the prebuilt objects (std_cache/prebuilt.rs) of a build for `target` (`release` or not,
-/// `jit` for `velt dev`'s) allocate through std's checking allocator (heap_check.velt), as a
-/// program that links a debug runtime does: their blocks are the program's to check, count and
-/// free (the counters and the quarantine are the process static `HEAP_CHECK`'s). Those of a
-/// release runtime and the JIT's call the runtime's allocator, which a release build's hooks free
-/// too (one mimalloc).
-pub(super) fn prebuilt_checks(release: bool, jit: bool, target: &str) -> bool {
-    !jit && !velt_codegen_llvm::is_wasm(target)
-        && crate::driver::debug_runtime(jit)
-        && heap_hooks(release, jit, target)
+/// How the prebuilt objects (std_cache/prebuilt.rs) of a build allocate ([`prebuilt_heap`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ObjectHeap {
+    /// Through the runtime's allocator (`velt_rt_alloc`): the JIT's objects, WebAssembly's, and a
+    /// native build's without the hooks (`VELT_HEAP_HOOKS=0`, a runtime without mimalloc).
+    Runtime,
+    /// Through std's heap hooks, as the program does: mimalloc directly.
+    Hooks,
+    /// Through std's checking allocator (heap_check.velt), as a program that links a debug runtime
+    /// does: their blocks are the program's to check, count and free (the counters and the
+    /// quarantine are the process static `HEAP_CHECK`'s).
+    Checks,
+}
+
+/// How the prebuilt objects of a build for `target` (`release` or not, `jit` for `velt dev`'s)
+/// allocate: as the program does wherever it allocates through std's hooks, so a native AOT
+/// build's code, the objects' included, never calls the runtime's allocator; the JIT's and
+/// WebAssembly's objects keep the runtime's.
+pub(super) fn prebuilt_heap(release: bool, jit: bool, target: &str) -> ObjectHeap {
+    let wasm = velt_codegen_llvm::is_wasm(target);
+    // The program's hooks are asked for only where the objects may use them.
+    let hooks = || heap_hooks(release, jit, target);
+    object_heap(jit || wasm, hooks, crate::driver::debug_runtime(jit))
+}
+
+/// [`prebuilt_heap`]: `runtime_only` for the JIT and WebAssembly, `hooks` whether the program
+/// allocates through std's hooks, `debug_runtime` whether it links a debug runtime.
+fn object_heap(
+    runtime_only: bool,
+    hooks: impl FnOnce() -> bool,
+    debug_runtime: bool,
+) -> ObjectHeap {
+    if runtime_only || !hooks() {
+        ObjectHeap::Runtime
+    } else if debug_runtime {
+        ObjectHeap::Checks
+    } else {
+        ObjectHeap::Hooks
+    }
 }
 
 /// [`heap_hooks`] for a WebAssembly build: WASI's, unless `VELT_HEAP_HOOKS=0`.
@@ -134,6 +163,21 @@ mod tests {
         assert!(!with(&[], Some((true, false))));
         // A runtime that can't be read.
         assert!(!with(&[], None));
+    }
+
+    /// The prebuilt objects allocate as the program does: through std's hooks with a release
+    /// runtime, its checking allocator with a debug one, and the runtime's allocator only where
+    /// the program does too (no hooks) and under the JIT and on WebAssembly.
+    #[test]
+    fn the_objects_allocate_as_the_program_does() {
+        use ObjectHeap::*;
+        assert_eq!(object_heap(false, || true, false), Hooks);
+        assert_eq!(object_heap(false, || true, true), Checks);
+        assert_eq!(object_heap(false, || false, false), Runtime);
+        assert_eq!(object_heap(false, || false, true), Runtime);
+        for debug in [false, true] {
+            assert_eq!(object_heap(true, || true, debug), Runtime);
+        }
     }
 
     /// A runtime library that stays unreadable gives no hooks, and says so; a profile read, or a

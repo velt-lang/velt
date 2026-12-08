@@ -59,7 +59,7 @@ fn run(dir: &Path, env: &[(&str, &str)]) -> Output {
     let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
     // Without std's heap hooks: a build that links a debug runtime (this profile's) fills objects
     // that allocate through std's checking allocator, which `velt dev`'s JIT, keeping the
-    // runtime's allocator, doesn't link (veltc `driver/heap_hooks.rs` `prebuilt_checks`); the
+    // runtime's allocator, doesn't link (veltc `driver/heap_hooks.rs` `prebuilt_heap`); the
     // objects of a build without them are the JIT's.
     cmd.args(["run", "a.velt"])
         .current_dir(dir)

@@ -204,6 +204,13 @@ fn an_installed_toolchain_s_hook_objects_are_linked() {
     assert_eq!(from, "shipped", "{err}");
     let (from, err) = run(&[]);
     assert_eq!(from, "cached", "{err}");
+    // Without std's heap hooks the objects call the runtime's allocator, as `velt dev`'s JIT
+    // takes them: the toolchain carries those too, below the target's directory.
+    assert!(hooks
+        .join("runtime-alloc/lang_hooks_number_digits.o")
+        .is_file());
+    let (from, err) = run(&[("VELT_BUILD_CACHE", "off"), ("VELT_HEAP_HOOKS", "0")]);
+    assert_eq!(from, "shipped", "{err}");
     // Prebuilt objects off: the module is compiled into the program.
     let (from, err) = run(&[("VELT_BUILD_CACHE", "off"), ("VELT_PREBUILT_HOOKS", "0")]);
     assert_eq!(from, "off", "{err}");

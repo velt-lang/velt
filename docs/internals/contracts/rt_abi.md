@@ -1248,14 +1248,18 @@ Every parameter of these functions is `noundef`. The `mi_*` declarations have no
 it LLVM deletes an allocation whose block is never read together with the hook's null check after
 it, so a request larger than memory would no longer stop the program
 (tests/golden/lang/array_from_past_memory.velt). A call of the runtime's functions or of a wrapper
-keeps its check inside, where LLVM doesn't see it. Debug builds, the JIT and WebAssembly keep calling the
-runtime's functions, and so does a release build that links a debug runtime (a `velt` built by
-cargo, or `$VELT_RT_LIB` naming one): the variables that make it check and count every block
-(`VELT_RT_DEBUG_ALLOC=1`, `VELT_RC_STATS=1`) are read when the program runs. So does one whose
-runtime has no mimalloc (built with `--no-default-features`), or that is made with one of those
-variables set. The compiler reads the runtime's symbol index to tell
-(`velt_link::runtime_lib_profile`); `VELT_HEAP_HOOKS=0` turns the hooks off, `=1` on with a debug
-runtime too (veltc's driver/heap_hooks.rs).
+keeps its check inside, where LLVM doesn't see it. Every native AOT build, debug or release,
+calls std's hooks, and so do the prebuilt hook objects it links (veltc's
+driver/heap_hooks.rs `prebuilt_heap`): no code of a linked native program calls the runtime's
+allocator. A build that links a debug runtime (a `velt` built by cargo, or `$VELT_RT_LIB` naming
+one) compiles std's checking variant (std/lang/hooks/heap_check.velt), which checks and counts
+every block when the program runs with `VELT_RT_DEBUG_ALLOC=1` or `VELT_RC_STATS=1`. The JIT and
+a JS host keep calling the runtime's functions, and so do WASI's prebuilt objects, a build whose
+runtime has no mimalloc (built with `--no-default-features`; the compiler reads the runtime's
+symbol index to tell, `velt_link::read_runtime_lib_profile`) and one made with
+`VELT_HEAP_HOOKS=0`. A toolchain ships both kinds of objects: its builds' own in
+`lib/hooks/<target>`, the runtime allocator's below it in `runtime-alloc` (veltc's
+std_cache/shipped.rs).
 
 An array buffer (generated code's `T[]`) has its element's alignment, or 128 bytes when the
 element's size is a multiple of 64 (`velt_vir` `buffer_align`): each element of such an array is

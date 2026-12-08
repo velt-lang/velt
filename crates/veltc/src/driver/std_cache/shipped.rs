@@ -35,6 +35,7 @@ use std::path::{Path, PathBuf};
 use velt_common::std_hooks::{prebuilt, HOOKS};
 
 use super::prebuilt_object::Built;
+use crate::driver::heap_hooks::ObjectHeap;
 
 /// The first line of a shipped manifest; one of another form finds nothing.
 const HEADER: &str = "velt shipped hook module 2";
@@ -253,7 +254,8 @@ fn relative(entry: &str, std_root: &Path) -> Result<(String, String), String> {
 /// `velt cache hooks --out <hooks>`: compile every object of `prebuilt` hooks that builds for
 /// `target` link (`prebuilt::for_target`),
 /// from the std this `velt` finds, for `target`'s default CPU, and write each with its manifest
-/// into `<hooks>/<target>`, as a toolchain carries them in `lib/hooks`. Per module: its name, and
+/// into `<hooks>/<target>` (and the runtime allocator's into [`RUNTIME_ALLOC`] there, where the
+/// first call std's hooks), as a toolchain carries them in `lib/hooks`. Per module: its name, and
 /// why it failed if it did. The build cache is neither read nor written.
 pub(crate) fn ship(hooks: &Path, target: &str) -> Vec<(String, Result<(), String>)> {
     let dir = &hooks.join(target);
@@ -267,12 +269,22 @@ pub(crate) fn ship(hooks: &Path, target: &str) -> Vec<(String, Result<(), String
         .collect();
     modules.sort_unstable();
     modules.dedup();
-    let compiler = compiler_line(crate::driver::debug_runtime(false));
+    // The objects this toolchain's builds take, and, where those call std's allocator hooks, the
+    // runtime allocator's too, for `velt dev`'s JIT and builds without the hooks ([`heap_dir`]).
+    let heap = crate::driver::heap_hooks::prebuilt_heap(true, false, target);
+    let mut kinds = vec![(dir.clone(), heap)];
+    if heap != ObjectHeap::Runtime {
+        kinds.push((dir.join(RUNTIME_ALLOC), ObjectHeap::Runtime));
+    }
+    let debug_runtime = crate::driver::debug_runtime(false);
     let each = |m: &'static str| -> Result<(), String> {
         let std_root = velt_loader::std_root().ok_or("no std root")?;
-        let heap = crate::driver::heap_hooks::prebuilt_checks(true, false, target);
-        let built = super::prebuilt_object::build(m, &std_root, target, None, heap)?;
-        write(dir, m, &built, &std_root, &compiler, target)
+        for (dir, heap) in &kinds {
+            let built = super::prebuilt_object::build(m, &std_root, target, None, *heap)?;
+            let compiler = compiler_line(debug_runtime, *heap);
+            write(dir, m, &built, &std_root, &compiler, target)?;
+        }
+        Ok(())
     };
     modules
         .into_iter()
@@ -280,15 +292,39 @@ pub(crate) fn ship(hooks: &Path, target: &str) -> Vec<(String, Result<(), String
         .collect()
 }
 
-/// The `compiler` line of a manifest of objects made for a build that links a debug runtime or
-/// not (`driver::debug_runtime`): the version line, marked for a debug runtime, whose builds load
-/// std's `debug-runtime` variants. A build takes only objects made for its kind of runtime.
-pub(super) fn compiler_line(debug_runtime: bool) -> String {
-    let version = crate::commands::version::version_line();
-    match debug_runtime {
-        true => format!("{version} (debug-runtime)"),
-        false => version,
+/// The directory below a target's (`<prefix>/lib/hooks/<target>`) of the objects that call the
+/// runtime's allocator, where the target's own (`ship`'s first kind) call std's hooks.
+const RUNTIME_ALLOC: &str = "runtime-alloc";
+
+/// Where in the target's directory `dir` the objects allocating as `heap` says are: the
+/// runtime allocator's in [`RUNTIME_ALLOC`] where the toolchain has that directory (its builds'
+/// own objects call std's hooks), everything else in `dir` itself. The manifests' compiler line
+/// tells the kinds apart ([`compiler_line`]), so a build never takes another kind's object.
+pub(super) fn heap_dir(dir: &Path, heap: ObjectHeap) -> PathBuf {
+    let runtime = dir.join(RUNTIME_ALLOC);
+    match heap == ObjectHeap::Runtime && runtime.is_dir() {
+        true => runtime,
+        false => dir.to_path_buf(),
     }
+}
+
+/// The `compiler` line of a manifest of objects made for a build that links a debug runtime or
+/// not (`driver::debug_runtime`), allocating as `heap` says (`heap_hooks::prebuilt_heap`): the
+/// version line, marked for a debug runtime, whose builds load std's `debug-runtime` variants,
+/// and for objects that allocate through std's hooks or its checking allocator. A build takes
+/// only objects made for its kind of runtime and allocator: one without the hooks
+/// (`VELT_HEAP_HOOKS=0`, a runtime without mimalloc) never links an object that calls mimalloc.
+pub(super) fn compiler_line(debug_runtime: bool, heap: ObjectHeap) -> String {
+    let mut line = crate::commands::version::version_line();
+    if debug_runtime {
+        line.push_str(" (debug-runtime)");
+    }
+    match heap {
+        ObjectHeap::Runtime => {}
+        ObjectHeap::Hooks => line.push_str(" (heap-hooks)"),
+        ObjectHeap::Checks => line.push_str(" (heap-checks)"),
+    }
+    line
 }
 
 #[cfg(test)]

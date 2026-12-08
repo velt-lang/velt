@@ -34,6 +34,7 @@ use velt_common::hook_sig::{Mode, Sig, T};
 use velt_common::std_hooks::{prebuilt, HOOKS};
 use velt_vir::vir::{self, Callee, Const, Linkage, Operand, Terminator, Ty};
 
+use crate::driver::heap_hooks::ObjectHeap;
 use crate::driver::{check_program, BuildOptions, CheckScope, Session};
 
 /// A compiled object, its entry points' signatures and the std files it was compiled from.
@@ -53,14 +54,13 @@ pub(super) struct Built {
 
 /// Compile object `module_entry` (the std module table entry naming it, `prebuilt::object_of`:
 /// the hooks of its modules) for `target` and
-/// `cpu`, from the std at `std_root`; `heap_checks` with std's checking allocator
-/// (`prebuilt::heap_checks`).
+/// `cpu`, from the std at `std_root`, allocating as `heap` says (`heap_hooks::prebuilt_heap`).
 pub(super) fn build(
     module_entry: &str,
     std_root: &Path,
     target: &str,
     cpu: Option<&str>,
-    heap_checks: bool,
+    heap: ObjectHeap,
 ) -> Result<Built, String> {
     let wasm = velt_codegen_llvm::is_wasm(target);
     let host = js_host(target);
@@ -108,11 +108,12 @@ pub(super) fn build(
         no_cpu_extensions: false,
         counted_seed: None,
         jit: false,
-        // The objects of a build that links a debug runtime allocate as the program does, through
-        // std's checking allocator, whose state is the program's (the process static
-        // `HEAP_CHECK`); the others keep the runtime's allocator.
-        heap_hooks: heap_checks,
-        heap_checks,
+        // The objects allocate as the program does: through std's hooks (mimalloc), or through
+        // std's checking allocator in a build that links a debug runtime, whose state is the
+        // program's (the process static `HEAP_CHECK`). The JIT's and WebAssembly's keep the
+        // runtime's allocator.
+        heap_hooks: heap != ObjectHeap::Runtime,
+        heap_checks: heap == ObjectHeap::Checks,
         cycle_sites: false,
     };
     let mut program = velt_vir::lower_checked(&hir, &lower).map_err(|d| {
