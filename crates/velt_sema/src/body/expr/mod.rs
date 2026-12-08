@@ -158,6 +158,7 @@ mod js_list;
 mod json_callbacks;
 mod json_layout;
 pub(crate) mod jsx;
+mod kept_casts;
 mod key_index;
 mod key_order_sites;
 mod late_let_update;
@@ -307,6 +308,7 @@ pub(crate) use atomic::static_atomic_init;
 pub(crate) use call_apply::{is_member_read, read_root};
 pub(crate) use callables::{callable_writes, PendingWrites};
 pub(crate) use cast_member::{is_cast_member, CastTest};
+pub(crate) use kept_casts::{tested_init_cast, KeptCast};
 pub(crate) use optional_chain::in_optional_chain;
 
 impl FnCx<'_, '_> {
@@ -372,6 +374,7 @@ impl FnCx<'_, '_> {
     fn expr_kind(&mut self, e: &ast::Expr, exp: Option<TyId>, want: Want) -> hir::Expr {
         use ast::ExprKind as A;
         let span = e.span;
+        self.keep_tested_casts(e);
         if let Some(h) = self.literal_typed(e, exp) {
             return h;
         }
