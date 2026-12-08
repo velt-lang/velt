@@ -116,6 +116,7 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     // The other string methods in Velt, called by role too (#2198).
     "std/lang/string/trim",
     "std/lang/string/fill",
+    "std/lang/string/join",
     "std/lang/string/split",
     "std/lang/string/replace",
     "std/lang/string/case",

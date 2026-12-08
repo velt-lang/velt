@@ -93,10 +93,11 @@ impl<'a> StdLoad<'a> {
 
     pub(crate) fn serve(&mut self, sess: &mut Session, demanded: &[String]) -> velt_sema::StdBatch {
         // With std up front (`VELT_EAGER_STD`), only the executor's modules, the TLS client's
-        // and server's and the one of `JSON.stringify`'s replacer function are left to demand
-        // (the TLS ones are refused, so the program is checked again with them up front, as
-        // without it), and the iterator helpers' and the walks through `any`'s; anything else
-        // demanded is not served, as without a loader.
+        // and server's, `JSON.stringify`'s replacer function's, and a run-time format line's
+        // (its formatter's and `%j`'s of an `any`) are left to demand (the TLS ones are refused,
+        // so the program is checked again with them up front, as without it), and the iterator
+        // helpers' and the walks through `any`'s; anything else demanded is not served, as
+        // without a loader.
         let executor_only: Vec<String>;
         let demanded = match loader::demand_std_on() {
             true => demanded,

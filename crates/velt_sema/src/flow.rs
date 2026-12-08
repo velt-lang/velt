@@ -104,7 +104,7 @@ fn stmt_diverges(s: &Stmt, ty: &Types, tsc: Tsc<'_>) -> bool {
             }
             let always = matches!(cond.kind, ExprKind::Lit(Lit::Bool(true)));
             always
-                && !block_breaks_to(body, label.as_deref(), 0)
+                && !breaks_reached(body, label.as_deref(), ty, tsc)
                 && !step
                     .as_ref()
                     .is_some_and(|s| expr_breaks_to(s, label.as_deref(), 0))
@@ -112,6 +112,24 @@ fn stmt_diverges(s: &Stmt, ty: &Types, tsc: Tsc<'_>) -> bool {
         StmtKind::ForOf { iter, .. } => expr_diverges(iter, ty, tsc),
         StmtKind::Block(b) => block_ends(b, ty, tsc),
     }
+}
+
+/// Does the body `b` of the loop labelled `label` reach a `break` that exits it? Its statements
+/// after one that ends the path never run, so a `break` among them doesn't count:
+/// `do { fail(); } while (k > 0);` (`while (true) { { fail(); } if (!(k > 0)) break; }`) never
+/// ends, as TypeScript sees it (#4442).
+fn breaks_reached(b: &Block, label: Option<&str>, ty: &Types, tsc: Tsc<'_>) -> bool {
+    for s in &b.stmts {
+        if stmt_breaks_to(s, label, 0) {
+            return true;
+        }
+        if stmt_diverges(s, ty, tsc) {
+            return false;
+        }
+    }
+    b.value
+        .as_ref()
+        .is_some_and(|v| expr_breaks_to(v, label, 0))
 }
 
 /// Does `b` contain a `break` that exits the loop labelled `label` (`depth` = loops nested

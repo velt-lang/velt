@@ -72,7 +72,7 @@ impl FnCx<'_, '_> {
         };
         let Some(fmt) = literal_text(&p).map(str::to_string) else {
             // A string known only as the program runs (`console_format_value.rs`).
-            return self.console_format_value(intr, p, more, span);
+            return self.console_format_value(intr, first, p, more, span);
         };
         let Some(parts) = split(&fmt, more.len()) else {
             return Err(p);
@@ -538,6 +538,10 @@ impl FnCx<'_, '_> {
                 };
                 return self.mk(kind, ret, span);
             }
+        }
+        // std without the row: `hook_fn` reported the ICE, nothing more to say.
+        if d.is_none() && self.cx.loads.is_some() {
+            return self.error_expr(span);
         }
         self.with_temp("#value", h, span, span, |lw, v| {
             lw.prelude_call(

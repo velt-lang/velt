@@ -1,0 +1,38 @@
+// A nested function declaration that reads itself as a value is a new value per call of its
+// outer function, and a read inside it gives that value (#4436), as in Node: a capture-less
+// one, one that calls itself before reading itself, and one held twice in an array. Node twin:
+// nested_fn_self_value.mjs.
+function outer() {
+  function inner(): unknown {
+    return inner;
+  }
+  return inner;
+}
+
+function counter() {
+  function tick(n: number): () => unknown {
+    return n > 0 ? tick(n - 1) : () => tick;
+  }
+  return tick;
+}
+
+function keep(): (() => unknown)[] {
+  const out: (() => unknown)[] = [];
+  function self(): unknown {
+    return self;
+  }
+  out.push(self);
+  out.push(self);
+  return out;
+}
+
+function main() {
+  console.log(outer() === outer());
+  const a = outer();
+  console.log(a === a, (a as () => unknown)() === a);
+  const t1 = counter();
+  const t2 = counter();
+  console.log(t1 === t2, t1(2)() === t1, t2(0)() === t2);
+  const k = keep();
+  console.log(k[0] === k[1], k[0]() === k[0], keep()[0] === k[0]);
+}

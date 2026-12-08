@@ -1,0 +1,168 @@
+// velt/lang/string (internal): tests of join.velt, run by `velt test std/`: `Array<string>.join`
+// gives the code units of its pieces and separators one after the other, as a model that lists
+// them, in each of its result forms; and, with it in S3a of #2196, a boolean's text is a static
+// literal and the case mapping copies a string that borrows its bytes.
+import { describe, expect, it } from "velt/test";
+import { arrayDataAddress, strBorrowedWords, strWord1, strWord2 } from "velt/lang/intrinsics";
+import { boolText } from "velt/lang/hooks/string";
+
+/** The code units of `s`. */
+function units(s: string): i64[] {
+  const out: i64[] = [];
+  for (let i: i64 = 0; i < (s.length as i64); i++) {
+    out.push(s.charCodeAt(i));
+  }
+  return out;
+}
+
+/** The code units of `parts.join(sep)`, listed one by one: the model. */
+function joinedUnits(parts: string[], sep: string): i64[] {
+  const out: i64[] = [];
+  for (let i: usize = 0; i < parts.length; i++) {
+    if (i > 0) {
+      for (const u of units(sep)) {
+        out.push(u);
+      }
+    }
+    for (const u of units(parts[i])) {
+      out.push(u);
+    }
+  }
+  return out;
+}
+
+/**
+ * The pieces random strings are made of: ASCII, two-, three- and four-byte characters, and the
+ * halves of a pair alone, which join where a high one ends a piece and a low one starts the next.
+ */
+function alphabet(): string[] {
+  return [
+    "a",
+    "Z",
+    "0",
+    " ",
+    "é",
+    "ω",
+    "中",
+    "\uE000",
+    "😀",
+    "𝒳",
+    String.fromCharCode(0xd83d),
+    String.fromCharCode(0xde00),
+  ];
+}
+
+function next(seed: u64[], n: u64): u64 {
+  seed[0] = seed[0].wrappingMul(6364136223846793005).wrappingAdd(1442695040888963407);
+  return (seed[0] >> 33) % n;
+}
+
+/** A random string of up to `max` pieces of `abc`, the first `kinds` of them. */
+function randomText(abc: string[], seed: u64[], max: u64, kinds: u64): string {
+  let s = "";
+  const n = next(seed, max + 1);
+  for (let i: u64 = 0; i < n; i++) {
+    s += abc[next(seed, kinds) as usize];
+  }
+  return s;
+}
+
+/** Is `s` an inline string (the top bit of its third word, rt_abi.md "Strings")? */
+function isInline(s: string): bool {
+  return (strWord2(s) >> 63) != 0;
+}
+
+describe("join", () => {
+  it("lists the code units of the pieces and separators, as the model", () => {
+    const seed: u64[] = [2196];
+    const abc = alphabet();
+    // ASCII only (the inline and the copied forms), then every alphabet (the appended form).
+    for (const kinds of [4 as u64, abc.length as u64]) {
+      for (let round = 0; round < 400; round++) {
+        const parts: string[] = [];
+        const count = next(seed, 6) + 2;
+        for (let i: u64 = 0; i < count; i++) {
+          parts.push(randomText(abc, seed, round % 3 == 0 ? 20 : 4, kinds));
+        }
+        const sep = randomText(abc, seed, round % 5 == 0 ? 30 : 2, kinds);
+        const joined = parts.join(sep);
+        expect(units(joined)).toEqual(joinedUnits(parts, sep));
+      }
+    }
+  });
+
+  it("joins halves of a pair at a seam into their character", () => {
+    const hi = String.fromCharCode(0xd83d);
+    const lo = String.fromCharCode(0xde00);
+    expect([hi, lo].join("")).toBe("😀");
+    expect(["a", "b"].join(hi + lo)).toBe("a😀b");
+    expect([hi, hi].join(lo)).toBe("😀" + hi);
+    const long = ["a long piece of ASCII text " + hi, lo + " and more"].join("");
+    expect(long).toBe("a long piece of ASCII text 😀 and more");
+    // A lone half that joins nothing in the join still joins what is appended later.
+    const lone = ["x", hi].join(",");
+    expect(lone.length).toBe(3);
+    expect(lone + lo).toBe("x,😀");
+  });
+
+  it("makes short ASCII text inline and longer text a buffer of its size", () => {
+    const short = ["abcdefghij", "klmnopqrstu", ""].join("-");
+    expect(short).toBe("abcdefghij-klmnopqrstu-");
+    expect(isInline(short)).toBe(true);
+    const long = ["abcdefghij", "klmnopqrstuv", ""].join("-");
+    expect(long).toBe("abcdefghij-klmnopqrstuv-");
+    expect(isInline(long)).toBe(false);
+    // The heap form's third word is its capacity: exactly the 24 bytes.
+    expect(strWord2(long)).toBe(24 as u64);
+    const wide = ["é", "😀"].join("—");
+    expect(wide).toBe("é—😀");
+    expect(wide.length).toBe(4);
+  });
+
+  it("gives no part the empty string and one part that string", () => {
+    const none: string[] = [];
+    expect(none.join("-")).toBe("");
+    expect(["only"].join("-")).toBe("only");
+    expect(["", ""].join("")).toBe("");
+    expect(["", "", ""].join(",")).toBe(",,");
+  });
+});
+
+describe("boolText", () => {
+  it("is the static literal", () => {
+    const t = boolText(true);
+    const f = boolText(false);
+    expect(t).toBe("true");
+    expect(f).toBe("false");
+    // The static form: its third word 0, its unit count and length in the second.
+    expect(strWord2(t)).toBe(0 as u64);
+    expect(strWord2(f)).toBe(0 as u64);
+    expect(strWord1(t)).toBe(((4 as u64) << 32) | 4);
+    const b = t.length < f.length;
+    expect(`${b}|${!b}`).toBe("true|false");
+  });
+});
+
+describe("case mapping of a borrowed string", () => {
+  it("copies a string that borrows its bytes, with or without letters to change", () => {
+    // With no letter to change: 5 bytes, 19 (past the first 16), 36 (a buffer); then one with.
+    const texts = ["KEY_1", "KEY_PAST_SIXTEEN_1", "A KEY LONGER THAN TWENTY-THREE BYTES", "key"];
+    const uppers = ["KEY_1", "KEY_PAST_SIXTEEN_1", "A KEY LONGER THAN TWENTY-THREE BYTES", "KEY"];
+    for (let t: usize = 0; t < texts.length; t++) {
+      const text = texts[t];
+      const bytes: u8[] = [];
+      for (let i: i64 = 0; i < (text.length as i64); i++) {
+        bytes.push(text.charCodeAt(i) as u8);
+      }
+      const n = bytes.length as u64;
+      // SAFETY: the bytes stay alive and unchanged while the view is used, below.
+      const view = strBorrowedWords(unsafe { arrayDataAddress(bytes) } as u64, (n << 32) | n);
+      const upper = view.toUpperCase();
+      expect(strWord2(upper) != 0).toBe(true);
+      // The copy owns its bytes: the memory the view borrowed changes, the copy does not.
+      bytes[0] = 0x3f;
+      expect(upper).toBe(uppers[t]);
+      expect(upper.length).toBe(uppers[t].length);
+    }
+  });
+});

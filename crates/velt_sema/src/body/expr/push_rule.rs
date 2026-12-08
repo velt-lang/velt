@@ -8,6 +8,31 @@
 use velt_common::Span;
 use velt_syntax::ast;
 
+use crate::body::FnCx;
+
+impl FnCx<'_, '_> {
+    /// Is `e` (through parentheses) a `push` call on an array, one this rule may make give
+    /// nothing (a number in TypeScript)? A `push` method of another type is the type's own; a
+    /// receiver that isn't a path counts as an array, as the rule tells pushes by name.
+    pub(super) fn array_push(&mut self, e: &ast::Expr) -> bool {
+        let e = super::object_builtins::strip_parens(e);
+        let ast::ExprKind::Call { callee, .. } = &e.kind else {
+            return false;
+        };
+        let ast::ExprKind::Member { object, prop, .. } = &callee.kind else {
+            return false;
+        };
+        if prop.name != "push" {
+            return false;
+        }
+        let Some(t) = self.peek_ty(object) else {
+            return true;
+        };
+        let t = self.cx.ty.opt_payload(t).unwrap_or(t);
+        super::object_builtins::is_array_ty(self.cx, t)
+    }
+}
+
 /// The `push` call (`xs.push(x)`, `mb?.push(x)`, told by its name) that is `e`, through
 /// parentheses only.
 pub(crate) fn push_calls(e: &ast::Expr, out: &mut Vec<Span>) {

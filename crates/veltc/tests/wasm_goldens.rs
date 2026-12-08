@@ -23,6 +23,7 @@ mod browser_lists;
 mod executor_object;
 mod golden_marks;
 mod no_window;
+mod wasm_fs;
 mod wasm_tools;
 mod work_dir;
 
