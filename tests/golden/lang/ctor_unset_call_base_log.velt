@@ -1,7 +1,7 @@
 // `console.log` of a field read through a call's result (`getH(x).f`) whose interface array a
-// constructor let escape unset (#4298): the read is tested and stops with a `TypeError`, where it
-// exited 139. Node prints `undefined` there. Velt stops with exit code 101 where Node's uncaught
-// error exits with 1; the Node twin is ctor_unset_call_base_log.mjs.
+// constructor let escape unset (#4298): the call's result is evaluated once and the unset field
+// prints as `undefined`, as Node prints there, where it exited 139. Node's output: the Node twin is
+// ctor_unset_call_base_log.mjs.
 interface Shape {
   area(): number;
 }

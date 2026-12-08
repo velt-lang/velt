@@ -432,7 +432,9 @@ impl FnLower<'_, '_> {
             }
             K::Index { base, index, .. } => {
                 let bty = self.sub(base.ty);
-                let arr = self.index_target_base(base, index, pre);
+                // A store's own target writes the element; one on the way to it reads it.
+                let set = self.unset_exempt.take_if(|s| *s == e.span).is_some();
+                let arr = self.index_target_base(base, index, pre, set);
                 let mark = self.view_writes_mark();
                 if !self.captured_root(base) {
                     self.target_barrier(&arr, bty);
@@ -575,7 +577,7 @@ impl FnLower<'_, '_> {
         {
             return None;
         }
-        let arr = self.index_target_base(base, index, pre);
+        let arr = self.index_target_base(base, index, pre, true);
         if !self.captured_root(base) {
             self.target_barrier(&arr, bty);
         }

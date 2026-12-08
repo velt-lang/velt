@@ -130,8 +130,9 @@ impl FnLower<'_, '_> {
         base: &hir::Expr,
         index: &hir::Expr,
         pre: &mut std::collections::VecDeque<Operand>,
+        set: bool,
     ) -> crate::vir::Place {
-        self.note_index_use(base, index, true);
+        self.note_index_use(base, index, set);
         let key = base as *const hir::Expr as usize;
         let held = (self.held_targets.iter())
             .rfind(|(k, _)| *k == key)
