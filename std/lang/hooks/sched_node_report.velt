@@ -95,6 +95,20 @@ export function dropResult(n: usize): void {
     m.or32(n + nd.N_FLAGS, nd.DETACHED);
     return;
   }
+  if (
+    stdUsed("handedRejections") &&
+    rejecting &&
+    (fl & (tr.HANDED_OVER | HANDLED)) === tr.HANDED_OVER &&
+    (m.ld32(n + nd.N_HEAD + 16) & 0xff) !== 0
+  ) {
+    // A rejection handed to this task after it finished, which drops it unclaimed: the turn's end
+    // decides, as when its holder's checkpoint comes first and lists it (`report`), so the report
+    // comes after the turn's microtasks whichever side moves first, as in Node (where `main` goes
+    // on to print before the rejection is reported).
+    m.or32(n + nd.N_FLAGS, nd.DETACHED);
+    hr.list(n);
+    return;
+  }
   const kept = (fl & (nd.REJECTING | HANDLED)) === nd.REJECTING;
   if (kept && task !== 0 && m.ld(e + t.E_CURRENT) === task) {
     m.inc(n + nd.N_REFS);

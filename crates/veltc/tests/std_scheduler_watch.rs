@@ -286,17 +286,19 @@ fn a_watched_converted_rejection_handled_elsewhere_is_dropped_quietly() {
     prints_counted("watched_converted_handled", src, "caught\ndone true\n", 3);
 }
 
-/// A watched rejection handed to a task that drops it is that task's to report (as any
-/// handed-over promise), at every worker count: main's checkpoint only gives back its reference.
-/// Both sides used to decide it (the drop read WATCHED while the checkpoint cleared it), and the
-/// report came before `joined` at one worker but after it at four.
+/// A watched rejection handed to a task that drops it is reported once, at the executor's turn
+/// end, at every worker count: whichever comes first, main's checkpoint (which lists it while the
+/// task holds it) or the task's drop (which lists it too), the turn's microtasks run before the
+/// report, so `joined` is printed first, as Node prints it. Both sides used to decide it (the drop
+/// read WATCHED while the checkpoint cleared it), and later the drop reported at once on another
+/// worker while main's checkpoint listed it at one worker, so `joined` came first only there.
 #[test]
 fn a_watched_rejection_handed_to_a_task_is_reported_there_once() {
     let src = "function busy(n: number): number {\n  let x = 0;\n  for (let k = 0; k < n; k++) {\n    x = (x * 31 + k) % 1000003;\n  }\n  return x;\n}\nasync function fail(i: number): Promise<number> {\n  throw new Error(\"x\" + i);\n}\nasync function drop(p: Promise<number>): Promise<number> {\n  return 1;\n}\nasync function main() {\n  const p = fail(0);\n  const t = spawn(drop(p));\n  busy(3000000);\n  await null;\n  console.log(\"joined\", await t);\n}\n";
     reports_once(
         "watched_handed",
         src,
-        "",
+        "joined 1\n",
         "Uncaught Error: x0 at ",
         &["1", "4", "8"],
         false,
