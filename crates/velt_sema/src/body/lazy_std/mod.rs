@@ -50,7 +50,7 @@ pub use live::{ANY_BIGINT, ANY_COLLECTIONS};
 
 pub(crate) use live::{
     assume, demanded as hooks_demanded, finish as finish_live, live_defs, methods_by_owner,
-    prepare_walk, reach_again, too_late, units_live_set, walks, Assumed,
+    prepare_walk, reach_again, too_late, units_live_set, walked, walks, Assumed,
 };
 
 /// Is `d` live (for the passes after [`finish_live`])? Lowering builds only live definitions (a

@@ -202,6 +202,13 @@ pub(crate) fn walks(cx: &Ctx, d: DefId) -> bool {
         || (cx.lazy.units_live_memo.as_ref()).is_none_or(|(_, _, live)| live.contains(&d))
 }
 
+/// The definitions below `n` an analysis whose answer depends on the std code a program has
+/// reads ([`walks`]), for a loop over every definition that asks before it reads one: reading a
+/// definition of std's unit decodes it.
+pub(crate) fn walked<'a>(cx: &'a Ctx, n: usize) -> impl Iterator<Item = usize> + 'a {
+    (0..n).filter(move |&i| walks(cx, DefId(i as u32)))
+}
+
 /// [`units_live_set`]'s walk.
 fn walk_units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {
     let saved = cx.lazy.clone();

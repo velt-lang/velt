@@ -106,6 +106,24 @@ impl<T> DefTable<T> {
 
     #[cold]
     fn decode(&self, i: usize) -> &T {
+        if decoded::every_read() {
+            // `VELT_UNITS_DECODE_TRACE=all`: a read decodes a copy, kept nowhere, so that every
+            // read of an entry not written yet is traced, not only the first.
+            let lazy = self
+                .lazy
+                .as_ref()
+                .expect("ICE: a definition table entry left empty");
+            decoded::trace::<T>();
+            return Box::leak(Box::new(lazy.get(i)));
+        }
+        self.fill(i)
+    }
+
+    /// Entry `i`, decoded into its slot if it wasn't.
+    fn fill(&self, i: usize) -> &T {
+        if let Some(x) = self.items.get(i) {
+            return x;
+        }
         let lazy = self
             .lazy
             .as_ref()
@@ -121,7 +139,7 @@ impl<T> DefTable<T> {
 
     /// Entry `i` to write, decoded if it wasn't.
     fn at_mut(&mut self, i: usize) -> &mut T {
-        self.at(i);
+        self.fill(i);
         self.items.get_mut(i).expect("ICE: decoded entry")
     }
 
@@ -131,7 +149,7 @@ impl<T> DefTable<T> {
             return;
         }
         for i in 0..self.items.len() {
-            self.at(i);
+            self.fill(i);
         }
     }
 
@@ -217,6 +235,13 @@ pub(crate) mod decoded {
 
     fn tracing() -> bool {
         mode() == Some(true)
+    }
+
+    /// `VELT_UNITS_DECODE_TRACE=all`: every read of an entry not written is decoded again and
+    /// traced, so one run lists every place that reads the unit's entries, not only the first.
+    pub(super) fn every_read() -> bool {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ON.get_or_init(|| std::env::var_os("VELT_UNITS_DECODE_TRACE").is_some_and(|v| v == "all"))
     }
 
     thread_local! {
