@@ -225,3 +225,4 @@ A1 { [a1]: [Getter], [a0]: [Getter] }
 A2 { [a2]: [Getter], [a1]: [Getter], [a0]: [Getter] }
 A3 { [a3]: [Getter], [a2]: [Getter], [a1]: [Getter] }
 A4 { [a4]: [Getter], [a3]: [Getter], [a2]: [Getter] }
+Shadow { x: 5, [y]: [Getter] }
