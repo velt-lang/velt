@@ -1,0 +1,20 @@
+fin
+{ value: undefined, done: true }
+{ value: undefined, done: true }
+kept
+{ value: 'v', done: true }
+{ value: undefined, done: true }
+inner
+outer
+{ value: undefined, done: true }
+async fin
+{ value: undefined, done: true }
+async plain fin
+{ value: 5, done: true }
+async plain fin
+rejected rej
+{ value: undefined, done: true }
+caught true Generator is already running
+{ value: 7, done: false }
+caught true Generator is already running
+{ value: 7, done: false }

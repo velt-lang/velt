@@ -1,0 +1,13 @@
+finally ran
+42 true
+undefined true
+finally ran
+{ value: 'seven', done: true }
+{ value: [ 1, 2 ], done: true }
+finally ran
+{ value: 5, done: true }
+finally ran
+{ value: undefined, done: true }
+async finally ran
+9 true
+undefined true

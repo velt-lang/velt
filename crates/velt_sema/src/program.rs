@@ -97,6 +97,8 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         unset_fields,
         freezable,
         changes_held,
+        runs_code,
+        code_written,
         weak_crossed,
         glue_bodies,
         null_proto_records,
@@ -151,6 +153,8 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("unset_fields", set(unset_fields)),
         ("freezable", set(freezable)),
         ("changes_held", set(changes_held)),
+        ("runs_code", set(runs_code)),
+        ("code_written", set(code_written)),
         ("weak_crossed", set(weak_crossed)),
         ("glue_bodies", set(glue_bodies)),
         ("null_proto_records", one(null_proto_records)),
@@ -206,12 +210,14 @@ fn build(
     let union_shapes = anon::concrete_unions(&cx);
     let dyn_members = any::dyn_members(&mut cx);
     let (array_methods_open, any_call_names) = body::expr::proxy_method_values::finish(&mut cx);
+    crate::delegate_close::finish(&mut cx, &any_call_names);
     let (upcasts, upcast_impls) = cx.upcast_tables();
     let extension_impls = collect::ext_impls::hir_bounds(&cx);
     let dyn_bounds = collect::ext_impls::dyn_bounds(&mut cx);
     let live = body::lazy_std::live_defs(&mut cx, &unchecked);
     let any_calls_throw = cx.any_calls_flagged();
     let any_generators = cx.any_generators();
+    let code_written = crate::ownership::code_written(&cx);
     let ctx::Ctx {
         ty,
         defs,
@@ -221,6 +227,7 @@ fn build(
         assigned_objects,
         unset_fields,
         changes_held,
+        runs_code,
         weak_crossed,
         glue_bodies,
         objects,
@@ -251,6 +258,8 @@ fn build(
         unset_fields: unset_fields.into_iter().collect(),
         freezable: objects.freezable.iter().copied().collect(),
         changes_held: changes_held.into_iter().collect(),
+        runs_code: runs_code.into_iter().collect(),
+        code_written: code_written.into_iter().collect(),
         weak_crossed: weak_crossed.into_iter().collect(),
         glue_bodies: glue_bodies.into_iter().collect(),
         fn_shapes: fn_shapes.into_iter().collect(),
