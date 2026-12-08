@@ -936,7 +936,7 @@ a `Mut<string>`, or a `string` parameter passed on to one), and these besides:
 | `strAppend(b, s)` | `s` may be `b` itself or lie in its buffer |
 | `pushText(b, at, len)` (builder_push.velt) | the bytes at address `at`: the low 32 bits of `len` are the byte count; the high 32 bits equal to it say the text is ASCII (not scanned), anything else has it counted |
 | `pushU8s(b, bytes, len, units)` (builder_push.velt) | the first `len` bytes of a `u8[]` (canonical WTF-8 Velt code built, e.g. std/encoding/json/writer.velt); `units == len`: ASCII, not scanned; all ones: counted; otherwise the unit count of text with no lone surrogate |
-| `inspectString(b, s)`, `inspectKey(b, s)` (std/lang/hooks/inspect.velt, lowered) | a string as `console.log` shows it inside a container (Node's `util.inspect` quoting and escaping, std/lang/string/inspect_quote.velt), and an object key: bare if it matches `[A-Za-z_][A-Za-z0-9_]*` (Node quotes `$`), else quoted like a string |
+| `inspectStr(b, s)`, `inspectKey(b, s)` (std/lang/hooks/inspect.velt, lowered) | a string as `console.log` shows it inside a container (Node's `util.inspect` quoting and escaping, std/lang/hooks/inspect_quote.velt), and an object key: bare if it matches `[A-Za-z_][A-Za-z0-9_]*` (Node quotes `$`), else quoted like a string |
 | `strPushByte(b, c)` | punctuation |
 | `strbufFinish(b): string` | moves the text out; `b` becomes empty (reusable, nothing to free) |
 | `commitBuilder(b, n, ascii)` (builder.velt) | the `n` bytes written after the text, in the builder's spare room (a unique heap buffer), become part of it: UTF-8, ASCII when `ascii` (not counted then) |
