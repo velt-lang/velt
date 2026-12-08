@@ -138,11 +138,15 @@ pub enum Construct {
     /// velt/ffi's callback slots (std/ffi/callback_slots.velt, velt_vir `lower/c_callback.rs`),
     /// which only such a program checks.
     NativeCallback,
+    /// A function converted to a `CFunction<F>`: its thunk's wait for the program's output before
+    /// an uncaught error on C's thread ends the process (std/lang/hooks/stdout.velt `awaitOutput`),
+    /// which a `NativeCallback`'s trampoline makes too.
+    CFunction,
 }
 
 impl Construct {
     /// Every construct, in bit order ([`ConstructSet`]).
-    pub const ALL: [Construct; 24] = [
+    pub const ALL: [Construct; 25] = [
         Construct::TextInt,
         Construct::TextUint,
         Construct::Format,
@@ -167,6 +171,7 @@ impl Construct {
         Construct::RwLock,
         Construct::TupleView,
         Construct::NativeCallback,
+        Construct::CFunction,
     ];
 
     /// The construct as the ICE names it.
@@ -200,6 +205,7 @@ impl Construct {
                 "TupleView (an any converted to or from a type holding a tuple)"
             }
             Construct::NativeCallback => "NativeCallback (new NativeCallback<F>)",
+            Construct::CFunction => "CFunction (a function converted to a CFunction<F>)",
         }
     }
 

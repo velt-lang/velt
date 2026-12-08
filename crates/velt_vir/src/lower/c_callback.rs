@@ -56,6 +56,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             ice("a NativeCallback entry without its context's position")
         };
         let c = self.sub(closure.ty);
+        // Its drain runs as a task: `main` runs on the executor, whose end runs what was posted.
+        self.cx.sched_tasks |= drain;
         let work = match drain {
             false => Work::CTrampoline(c, k as u32),
             true => Work::CDrain(c, k as u32),
@@ -233,7 +235,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                     ret: Ty::Unit,
                 };
                 self.call(callee, argv, None, false);
-                self.ok_or_uncaught(tmp, ret, err)
+                self.ok_or_uncaught(tmp, ret, err, hooks::Construct::NativeCallback)
             }
             (None, None) => {
                 let callee = vir::Callee::Ptr {

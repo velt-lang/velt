@@ -57,6 +57,14 @@ export function publishOutput(): void {
   sys.publishOutput();
 }
 
+/**
+ * Before an uncaught error in a function C called ends the process: on a C library's thread, the
+ * program's threads' output is waited for, bounded (out_native.velt `awaitOutput`).
+ */
+export function awaitOutput(): void {
+  sys.awaitOutput();
+}
+
 /** A thread that ends: what it printed is published, its buffer given back. */
 export function threadEnd(): void {
   sys.threadEnd();

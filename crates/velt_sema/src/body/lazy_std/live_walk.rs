@@ -287,6 +287,10 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
             ..
         } => w.constructs |= Construct::NativeCallback.bit(),
         E::Call {
+            callee: Callee::Intrinsic(I::CFunctionOf),
+            ..
+        } => w.constructs |= Construct::CFunction.bit(),
+        E::Call {
             callee:
                 Callee::Intrinsic(
                     I::WeakMapSet

@@ -575,7 +575,7 @@ fn held(cx: &mut Ctx, t: TyId, insts: &Insts) -> Option<Vec<TyId>> {
 /// prints nothing, `Mutex`, std's inline lock, `MutexHeld`, its count in a `velt dev` build
 /// (a program that prints a number must not load it), `Transfer`, std's transfer map, `FnProps`,
 /// std's table of function properties, for a program that writes through `any`, `NativeCallback`,
-/// velt/ffi's callback slots, and
+/// velt/ffi's callback slots, `CFunction`, a thunk's wait for output, and
 /// `ErrorMessage`, std's `errorMessage` for the `any` glue of a program with `get message()` on an
 /// error class. `TextFloat` is its own too, which `Dynamic`
 /// implies: a numeric key read through `any` is a float's text. A program that converts, formats or
@@ -600,7 +600,8 @@ pub(super) fn demanded_for(present: ConstructSet) -> ConstructSet {
         | Construct::StrOrder.bit()
         | Construct::RwLock.bit()
         | Construct::TupleView.bit()
-        | Construct::NativeCallback.bit();
+        | Construct::NativeCallback.bit()
+        | Construct::CFunction.bit();
     let (text, write) = (Construct::TextFloat.bit(), Construct::WriteFloat.bit());
     let own = alone | text | write;
     let integer = match present & !own {

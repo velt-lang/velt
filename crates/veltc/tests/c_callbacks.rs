@@ -132,10 +132,12 @@ fn a_panic_in_a_c_function_pointer_does_not_unwind_into_c() {
 mod native {
     use super::*;
 
-    const HEADER: &str = "#include <stdint.h>\n\ntypedef void (*each_fn)(int32_t, void *);\ntypedef int32_t (*map_fn)(int32_t, void *);\nvoid h_each(int32_t n, each_fn f, void *ctx);\nvoid h_each_thread(int32_t n, each_fn f, void *ctx);\nint32_t h_map(int32_t x, map_fn f, void *ctx);\nint32_t h_map_thread(int32_t x, map_fn f, void *ctx);\nvoid h_keep(map_fn f, void *ctx);\nint32_t h_fire(int32_t x);\n";
+    const HEADER: &str = "#include <stdint.h>\n\ntypedef void (*each_fn)(int32_t, void *);\ntypedef int32_t (*map_fn)(int32_t, void *);\nvoid h_each(int32_t n, each_fn f, void *ctx);\nvoid h_each_thread(int32_t n, each_fn f, void *ctx);\nint32_t h_map(int32_t x, map_fn f, void *ctx);\nint32_t h_map_thread(int32_t x, map_fn f, void *ctx);\nvoid h_keep(map_fn f, void *ctx);\nint32_t h_fire(int32_t x);\nvoid h_detach(int32_t n, int32_t delay_ms, each_fn f, void *ctx);\nvoid h_sleep(int32_t ms);\n";
 
     const SOURCE: &str = r#"#include "h.h"
 #include <pthread.h>
+#include <stdlib.h>
+#include <unistd.h>
 
 void h_each(int32_t n, each_fn f, void *ctx) {
   for (int32_t i = 0; i < n; i++) f(i, ctx);
@@ -176,9 +178,27 @@ static void *kept_ctx;
 void h_keep(map_fn f, void *ctx) { kept = f; kept_ctx = ctx; }
 
 int32_t h_fire(int32_t x) { return kept(x, kept_ctx); }
+
+static void *run_detached(void *p) {
+  struct job *j = p;
+  if (j->x > 0) usleep((useconds_t)j->x * 1000);
+  for (int32_t i = 0; i < j->n; i++) j->f(i, j->ctx);
+  free(j);
+  return 0;
+}
+
+void h_detach(int32_t n, int32_t delay_ms, each_fn f, void *ctx) {
+  struct job *j = malloc(sizeof *j);
+  *j = (struct job){ n, f, ctx, delay_ms, 0, 0 };
+  pthread_t t;
+  if (pthread_create(&t, 0, run_detached, j) == 0) pthread_detach(t);
+}
+
+void h_sleep(int32_t ms) { usleep((useconds_t)ms * 1000); }
 "#;
 
     const LIB: &str = r#"import { CFunction, CallbackContext, NativeCallback } from "velt/ffi";
+import { channel } from "velt/sync";
 
 type Each = (i: i32, ctx: CallbackContext) => void;
 type Map = (x: i32, ctx: CallbackContext) => i32;
@@ -189,6 +209,60 @@ declare c("h") function h_map(x: i32, f: CFunction<Map>, ctx: CallbackContext): 
 declare c("h") function h_map_thread(x: i32, f: CFunction<Map>, ctx: CallbackContext): i32;
 declare c("h") function h_keep(f: CFunction<Map>, ctx: CallbackContext): void;
 declare c("h") function h_fire(x: i32): i32;
+declare c("h") function h_detach(n: i32, delayMs: i32, f: CFunction<Each>, ctx: CallbackContext): void;
+declare c("h") function h_sleep(ms: i32): void;
+
+/** Waits for the `n` calls a detached C thread makes: the callback keeps the program alive. */
+export async function waitAll(n: i32): Promise<string> {
+  const seen = channel<i32>(n as number);
+  const sender = seen;
+  using cb = new NativeCallback<Each>((i) => {
+    sender.trySend(i);
+  }, { capacity: 4096 });
+  // SAFETY: all n calls are received before `cb` is disposed.
+  unsafe {
+    h_detach(n, 0, cb.fn, cb.context);
+  }
+  let last = -1;
+  for (let k = 0; k < n; k++) {
+    const i = (await seen.receive()) ?? -1;
+    if (i !== last + 1) {
+      return `out of order at ${i}`;
+    }
+    last = i;
+  }
+  return `received ${n}`;
+}
+
+/** A detached C thread calls `f` with 0..n-1 after `delayMs`; C keeps the pair until then. */
+export function startLate(n: i32, delayMs: i32, f: (i: i32) => void): NativeCallback<Each> {
+  const cb = new NativeCallback<Each>(f);
+  // SAFETY: the caller keeps `cb` alive (it ends the program from the callback).
+  unsafe {
+    h_detach(n, delayMs, cb.fn, cb.context);
+  }
+  return cb;
+}
+
+/** A detached C thread calls a `thread: "any"` closure that throws, after `delayMs`. */
+export function throwLater(delayMs: i32): NativeCallback<Each> {
+  const cb = new NativeCallback<Each>((i) => {
+    throw new Error(`thrown on C's thread ${i}`);
+  }, { thread: "any" });
+  // SAFETY: the caller keeps `cb` alive until the process ends.
+  unsafe {
+    h_detach(1, delayMs, cb.fn, cb.context);
+  }
+  return cb;
+}
+
+/** Sleeps in C. */
+export function sleepC(ms: i32): void {
+  // SAFETY: no precondition.
+  unsafe {
+    h_sleep(ms);
+  }
+}
 
 /** Calls `each` with 0..n-1, from C, on this thread. */
 export function each(n: i32, each: (i: i32) => void): void {
@@ -316,13 +390,9 @@ export function reenter(): i32 {
         cmd.output().unwrap()
     }
 
-    /// Debug links the helper's shared library, which Linux checks; release its archive.
+    /// Debug links the helper's shared library, release its archive.
     fn modes() -> Vec<&'static [&'static str]> {
-        let mut modes: Vec<&[&str]> = vec![&["run", "--release"]];
-        if cfg!(target_os = "linux") {
-            modes.push(&["run"]);
-        }
-        modes
+        vec![&["run", "--release"], &["run"]]
     }
 
     /// Runs `main` in each build with the debug allocator; its stdout, after checking the exit
@@ -371,6 +441,102 @@ function main() {
 "#;
         for out in check(main, 0) {
             assert!(out.starts_with("200,201,202\n43\n"), "{out}");
+        }
+        // Every block given back: the closure and what it captured are dropped with the slot.
+        let dir = test_dir::TestDir::new();
+        helper_project(dir.path(), main);
+        for args in modes() {
+            let o = run(dir.path(), args, &[("VELT_RC_STATS", "1")]);
+            let all = text(&o);
+            let report = all.lines().rfind(|l| l.starts_with("rc stats: "));
+            let blocks =
+                report.and_then(|r| r.split_whitespace().find_map(|w| w.strip_prefix("blocks=")));
+            let (a, f) = blocks.and_then(|b| b.split_once('/')).expect(&all);
+            assert_eq!(a, f, "velt {args:?}: blocks allocated/freed:\n{all}");
+        }
+    }
+
+    /// A detached C thread's calls keep the program alive while the callback is undisposed, as
+    /// a ref'd handle does in Node: a task waiting on a channel its closure feeds gets them all.
+    /// Its disposal lets the program end.
+    #[test]
+    fn an_undisposed_callback_keeps_the_program_alive_for_c_s_calls() {
+        let main = r#"import { waitAll } from "h";
+
+async function main() {
+  console.log("start");
+  console.log(await waitAll(3));
+  console.log(await waitAll(2000));
+  console.log("end");
+}
+"#;
+        for out in check(main, 0) {
+            assert!(
+                out.starts_with("start\nreceived 3\nreceived 2000\nend\n"),
+                "{out}"
+            );
+        }
+    }
+
+    /// Calls queued while a synchronous `main` waits in C run after it returns, as an async
+    /// `main`'s do.
+    #[test]
+    fn a_sync_main_s_end_runs_the_calls_queued_meanwhile() {
+        let main = r#"import { NativeCallback } from "velt/ffi";
+import { sleepC, startLate } from "h";
+
+let kept: NativeCallback<(i: i32, ctx: CallbackContext) => void> | null = null;
+
+function main() {
+  kept = startLate(3, 20, (i) => {
+    console.log(`call ${i}`);
+    if (i === 2) {
+      process.exit(0);
+    }
+  });
+  sleepC(300);
+  console.log("main done");
+}
+"#
+        .replace(
+            "import { NativeCallback }",
+            "import { CallbackContext, NativeCallback }",
+        );
+        for out in check(&main, 0) {
+            assert!(
+                out.starts_with("main done\ncall 0\ncall 1\ncall 2\n"),
+                "{out}"
+            );
+        }
+    }
+
+    /// An error thrown on C's own thread (`thread: "any"`) while the program's thread runs Velt
+    /// code keeps what that thread printed: its next line goes out with all it held before the
+    /// process ends (out_native.velt `awaitOutput`). How many lines it prints meanwhile varies.
+    #[test]
+    fn a_throw_on_c_s_thread_keeps_what_the_program_printed() {
+        let main = r#"import { throwLater } from "h";
+
+function main() {
+  console.log("line 1");
+  console.log("line 2");
+  console.log("line 3");
+  const cb = throwLater(30);
+  let x = 0;
+  while (true) {
+    for (let i = 0; i < 100000; i++) {
+      x = (x * 31 + i) % 1000003;
+    }
+    console.log(`more ${x}`);
+  }
+}
+"#;
+        for out in check(main, 1) {
+            assert!(out.starts_with("line 1\nline 2\nline 3\nmore "), "{out}");
+            assert!(
+                out.contains("Uncaught Error: thrown on C's thread 0"),
+                "{out}"
+            );
         }
     }
 

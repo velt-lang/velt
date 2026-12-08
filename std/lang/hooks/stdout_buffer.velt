@@ -90,6 +90,11 @@ export function initMode(): void {
   }
 }
 
+/** Line buffering from now: every thread's next line goes out with all its buffer held. */
+export function hurry(): void {
+  MODE.store(2, "relaxed");
+}
+
 /** This thread's buffer, made at its first write; 0 when the allocator has no room. */
 @inline("always")
 function local(): usize {

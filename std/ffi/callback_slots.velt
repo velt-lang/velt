@@ -76,10 +76,13 @@ function unlockTable(): void {
   TABLE_LOCK.store(0, "release");
 }
 
-/** Slot `index`'s address; the chunk is made when `make` (under the table's lock). */
+/**
+ * Slot `index`'s address; the directory and the chunk are made when `make` (under the table's
+ * lock). Without `make`, the slot was handed out before (`live` checks `USED` first).
+ */
 function slotAt(index: usize, make: bool): usize {
   let dir = DIR.load("acquire");
-  if (dir === 0) {
+  if (dir === 0 && make) {
     dir = lastingZeroed(CHUNKS * 8);
     DIR.store(dir, "release");
   }
@@ -149,7 +152,13 @@ export function register(
   st(s + 8, 0);
   st(s + 32, tramp);
   st(s + 40, drain);
-  st(s + 48, queueable && !any ? ring.make(capacity, words) : 0);
+  const queued = queueable && !any;
+  st(s + 48, queued ? ring.make(capacity, words) : 0);
+  if (queued) {
+    // Calls C's threads queue keep the program alive until it is disposed, as a ref'd handle
+    // does in Node (`uv_async_t`).
+    hookCall("sched_keep_alive_acquire");
+  }
   st32(s + 60, 0);
   const flags = LIVE | (any ? ANY : 0) | (queueable ? QUEUEABLE : 0);
   // SAFETY: the slot is this thread's until its key is handed out.
@@ -327,6 +336,7 @@ export function release(key: usize): void {
   st(s + 48, 0);
   if (r !== 0) {
     ring.free(r);
+    hookCall("sched_keep_alive_release");
   }
   // SAFETY: the closure moved in at `register`, a function value of 16 bytes, taken once: a
   // function value's drop doesn't depend on its signature (velt_vir glue/drop.rs `drop_closure`).

@@ -483,7 +483,11 @@ unsafe { qsort(p, n, 4, (a, b) => byValue(b, a)); }   // an arrow that captures 
   is kept, as Node keeps it: in a program that makes one (`hir::Program::c_callbacks`), a
   package's C call first publishes the calling thread's output (`velt_vir` `lower/c_call.rs`), so
   a C thread that ends the process while the caller waits in C (`pthread_join`) flushes it too
-  (golden `lang/c_functions/thread_throw`). A panic ends the process
+  (golden `lang/c_functions/thread_throw`). On a C library's thread the report first waits, up
+  to 200 ms, for the program's threads' output: every thread's next line then goes out with all
+  its buffer holds (stdout.velt `awaitOutput`, `Construct::CFunction`), so a thread that keeps
+  printing loses nothing (tests/c_callbacks.rs); one that prints nothing more in time keeps what
+  it hadn't published. A panic ends the process
   at the C function, which is `Function::stops_unwind`, as an export is (below).
 - **Calling one** (one C gave Velt: a result, a struct field read with `Ptr.read`, an `Out`) is
   unsafe: `unsafe { f(a, b) }` is a call through the pointer with `F`'s C signature
@@ -519,8 +523,8 @@ export function each(n: i32, each: (i: i32) => void): void {
 - **`F`** is a C function type (as `CFunction<F>`'s) with exactly one `CallbackContext`
   parameter (`void *`, velt/ffi's `Ptr<CallbackTarget>`): the user data. The closure takes `F`'s
   other parameters, of the same types, and returns its result. `cb.fn` is a `CFunction<F>`,
-  `cb.context` the user data, both handed to C in unsafe code (sema
-  `body/expr/native_callback.rs`).
+  `cb.context` the user data: reading them is safe (two words); handing them to C is the unsafe
+  part, a `declare c` call (sema `body/expr/native_callback.rs`).
 - **The context is a key**, not an address: a slot's index and generation
   (std/ffi/callback_slots.velt). Slots live in chunks that are never freed, so a call after the
   callback was disposed finds a newer generation and stops the program, naming the misuse,
@@ -560,9 +564,14 @@ export function each(n: i32, each: (i: i32) => void): void {
   words and calls `callbackPublish`); and the drain's entry (`Work::CDrain`), which calls the
   closure with a queued call's words. An error thrown out of the closure is reported as uncaught
   and ends the process, a panic ends it without unwinding into C, as for `CFunction`.
-- **No keep-alive**: a live callback doesn't keep the process running; drains already posted run
-  before it ends, calls after `main` and its tasks ended are lost. A program waiting for C's calls
-  waits on a channel or promise its closure settles.
+- **Keep-alive**, as a ref'd handle in Node (`uv_async_t`): an undisposed callback whose calls
+  may be queued (a `void` `F`, not `thread: "any"`) keeps the process running, so a task waiting
+  on a channel or promise its closure settles gets C's calls (tests/c_callbacks.rs). Disposing it
+  (`using`, `[Symbol.dispose]()`, its last reference going) lets the program end; one kept in
+  module state and never disposed keeps it running, as an unclosed server does in Node. A
+  synchronous `main` that makes one runs on the executor, whose end runs the drains posted
+  meanwhile, as an async `main`'s does. A `thread: "any"` callback keeps nothing alive: its
+  calls run on C's thread.
 - `NativeCallback` and `CallbackContext` are raw native API, as `Ptr` is.
 
 ### Exported functions: `@export("c_name")`

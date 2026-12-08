@@ -38,6 +38,8 @@ export function flushBounded(): void {
 /** One thread: nothing to publish. */
 export function publishOutput(): void {}
 
+export function awaitOutput(): void {}
+
 export function threadEnd(): void {}
 
 export function flushIdle(): void {

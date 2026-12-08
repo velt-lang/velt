@@ -153,7 +153,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 let a = lw.addr(Place::local(tmp));
                 args.push(a);
                 lw.call(vir::Callee::Func(fid), args, None, false);
-                lw.ok_or_uncaught(tmp, ret, err)
+                lw.ok_or_uncaught(tmp, ret, err, super::hook_calls::Construct::CFunction)
             }
             (None, None) => match abi.ret {
                 Ty::Unit => {
@@ -191,7 +191,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
     /// The value in the `Result` at `res` (of a function returning `ret` that may throw `err`),
     /// or, for an error, its report as uncaught and the end of the process.
-    pub(super) fn ok_or_uncaught(&mut self, res: vir::Local, ret: TyId, err: TyId) -> Operand {
+    pub(super) fn ok_or_uncaught(
+        &mut self,
+        res: vir::Local,
+        ret: TyId,
+        err: TyId,
+        made: super::hook_calls::Construct,
+    ) -> Operand {
         let rty = self.cx.intern(TyKind::Result(ret, err));
         let rp = Place::local(res);
         let tag = Operand::Copy(proj(&rp, Proj::Field(0)));
@@ -201,6 +207,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.switch_to(err_bb);
         let ev = self.cx.view(rty, 1);
         let ep = proj(&proj(&rp, Proj::Cast(ev)), Proj::Field(1));
+        // On a C library's thread, the program's threads' output first (stdout.velt).
+        super::hook_calls::await_output(self, made).emit(self);
         self.report_uncaught(&ep, err);
         self.exit_uncaught();
         if !self.dead() {

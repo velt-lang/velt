@@ -476,6 +476,8 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             "ffi_callback_leave",
             "ffi_callback_publish",
             "host_ref_handle",
+            // A thunk's wait for output (`Construct::CFunction`, `NativeCallback`).
+            "await_output",
             "class_object",
             "class_object_statics",
             "rw_read",
