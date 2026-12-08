@@ -190,10 +190,13 @@ impl Emitter<'_> {
                 None => self.call_target(callee)?,
             },
         };
-        // A variadic callee's call states its function type: the fixed parameters and `...`.
+        // A variadic callee's call states its function type: the fixed parameters and `...` (a
+        // call shape's extern's declared ones, c_struct.rs).
         let fn_ty = match variadic {
             true => {
-                let mut ps: Vec<&str> = params.iter().map(|&t| scalar_type(t)).collect();
+                let declared = c_abi.map_or(params.len(), crate::c_struct::declared);
+                let mut ps: Vec<&str> =
+                    params[..declared].iter().map(|&t| scalar_type(t)).collect();
                 ps.push("...");
                 format!(" ({})", ps.join(", "))
             }

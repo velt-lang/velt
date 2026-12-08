@@ -299,8 +299,9 @@ unsafe { fcntl(fd, F_SETFL, flags | O_NONBLOCK) };
 ```
 
 - **What a call passes.** The fixed parameters are checked as any C call's. Each further argument
-  is an integer, `f32`, `f64`, `bool`, `Ptr<T>`, `Ptr<T> | null` or `null`. Anything else is an
-  error naming its type (a `string`, an array, a struct, a spread). A number literal has no type
+  is an integer, `f32`, `f64`, `bool`, `Ptr<T>`, `Ptr<T> | null`, `null` or a `declare c struct`
+  (by value, below). Anything else is an error naming its type (a `string`, an array, a class, a
+  spread). A number literal has no type
   of its own there, so it is an error with the fix (`0 as i32`, `1.5 as f64`): C reads the bits
   as the format or the command says, and a guessed `f64` where C reads an `int` is a wrong value.
 - **C's default argument promotions** happen in lowering (`crates/velt_vir/src/lower/c_call.rs`):
@@ -315,6 +316,16 @@ unsafe { fcntl(fd, F_SETFL, flags | O_NONBLOCK) };
   bound the vector registers used, which Cranelift cannot set, so a debug build (and `velt dev`)
   on x86-64 Linux or macOS refuses a call with a float variadic argument, naming `--release` as
   the way.
+- **A C struct in `...`** crosses as the target's variadic convention passes it
+  (`crates/velt_vir/src/c_struct_abi/variadic.rs`, checked against clang by
+  tests/c_struct_varargs.rs): as a named argument on x86-64 (System V, Win64), arm64 Linux and
+  wasm32 (where a one-scalar struct narrower than 32 bits takes an `int`'s slot); on Apple arm64
+  every variadic argument is on the stack, a struct of 16 bytes or less, or an HFA, as its bytes
+  and a larger one by reference; on Windows on arm64 a variadic function's structs, fixed ones
+  too, have no HFA rule: 16 bytes or less in integer registers, larger by reference. Such a call
+  has an extern of its own call shape (`vir::CAbi::fixed`), since the words and `byval` copies
+  it passes differ from call to call. A struct of floats in `...` is a float variadic argument
+  for Cranelift on x86-64 Linux and macOS, so a debug build refuses it as it does a `double`.
 - **Header check.** A declaration with `CVarArgs` matches a variadic prototype and one without it
   a fixed one; each mismatch is an error with the fix.
 
@@ -416,8 +427,8 @@ declare c struct CGRect { origin: CGPoint; size: CGSize; }
     writes in place, is an error on wasm32.
 
   A struct result arriving from C has its non-null pointer fields checked as `Ptr.read` does.
-  A variadic function's struct and an `@export` function's struct are errors until their
-  layers; `velt build` reports them at the declaration.
+  A variadic function's structs, fixed ones and in `...`, cross as "Variadic functions" says. An
+  `@export` function's struct is an error until its layer.
   tests/c_struct_by_value.rs is the differential test: generated C functions over 32 struct
   shapes and the cases where registers run out, called from debug (Cranelift) and
   release (LLVM) builds, every field compared in both directions, on the host or, with
@@ -772,7 +783,7 @@ must not depend on code elsewhere.
 ## Limitations
 
 - `declare c` calls are synchronous.
-- A C struct doesn't cross by value in a variadic function's `...` or to an `@export` function. C arrays in structs are not
+- A C struct doesn't cross by value to an `@export` function. C arrays in structs are not
   supported. An array of structs C writes (`S[]`) can't hold a `bool` or a non-null pointer
   field, which C could write as no Velt value; `readonly S[]` can, against a `const` pointer.
   An array of structs crosses from its first element only: `S[]` has no `subarray`, and a
@@ -791,7 +802,7 @@ must not depend on code elsewhere.
 
 ## Not yet implemented
 
-- **C structs by value in a variadic function's `...` and to an `@export` function.** C arrays become fields once Velt has
+- **C structs by value to an `@export` function.** C arrays become fields once Velt has
   fixed-size arrays.
 - **A position in an array of C structs**, as `subarray` gives one in an array of numbers: a
   C function is given an `S[]` from its first element only.
