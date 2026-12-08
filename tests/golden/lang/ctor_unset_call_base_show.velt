@@ -1,7 +1,7 @@
 // A field read through a call's result (`show(getH(x).f)`, to an `any` parameter) whose array a
-// constructor let escape unset (#4298): the field holds the `undefined` box, which converts to
-// `undefined`, as Node prints there, where it exited 139. Node's output: the Node twin is
-// ctor_unset_call_base_show.mjs.
+// constructor let escape unset (#4298): the call's result is evaluated once and the unset field
+// converts to `undefined`, as Node prints there, where it exited 139. Node's output: the Node twin
+// is ctor_unset_call_base_show.mjs.
 interface Shape {
   area(): number;
 }

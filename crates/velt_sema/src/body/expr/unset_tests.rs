@@ -15,6 +15,36 @@ impl FnCx<'_, '_> {
     /// `fieldLeftUnset(s)`, where `s` reads a field (a place) whose type holds a pointer that a
     /// constructor letting `this` escape may leave null.
     pub(super) fn left_unset_test(&mut self, s: &hir::Expr, span: Span) -> Option<hir::Expr> {
+        // A test this file made (`x.f ?? x.f`): unset where the branch it takes is.
+        if let H::If { cond, then, els } = &s.kind {
+            let made = matches!(
+                &cond.kind,
+                H::Call {
+                    callee: hir::Callee::Intrinsic(hir::Intrinsic::FieldLeftUnset),
+                    ..
+                }
+            );
+            let (t, e) = match made {
+                true => (
+                    self.left_unset_test(then, span),
+                    self.left_unset_test(els, span),
+                ),
+                false => (None, None),
+            };
+            if t.is_none() && e.is_none() {
+                return None;
+            }
+            let b = self.cx.ty.bool_;
+            let no = |cx: &mut Self| cx.mk(H::Lit(hir::Lit::Bool(false)), b, span);
+            let t = t.unwrap_or_else(|| no(self));
+            let e = e.unwrap_or_else(|| no(self));
+            let kind = H::If {
+                cond: cond.clone(),
+                then: Box::new(t),
+                els: Box::new(e),
+            };
+            return Some(self.mk(kind, b, span));
+        }
         if !matches!(s.kind, H::Field { .. }) || !is_place(s) {
             return None;
         }
@@ -103,27 +133,55 @@ impl FnCx<'_, '_> {
     /// checked again for that branch, so only one that defines no function (`simple_default`).
     pub(super) fn unset_param_nullish(
         &mut self,
+        lhs: &ast::Expr,
         s: hir::Expr,
         rhs: &ast::Expr,
         span: Span,
     ) -> hir::Expr {
-        let unset = simple_default(rhs)
-            .then(|| self.left_unset_test(&s, span))
-            .flatten();
+        let unset = self.left_unset_test(&s, span);
         let reported = self.cx.diags.len();
         let rest = self.param_nullish(s, rhs, span);
         let Some(unset) = unset.filter(|_| self.cx.diags.len() == reported) else {
             return rest;
         };
         let ty = rest.ty;
-        let d = self.expr(rhs, Some(ty), Want::Move);
-        let d = self.coerce(d, ty);
+        let d = match simple_default(rhs) {
+            true => {
+                let d = self.expr(rhs, Some(ty), Want::Move);
+                self.coerce(d, ty)
+            }
+            // A default checked once only: the read stops where the field is unset, as lowering
+            // stops a read it can't pass on (velt_vir unset_reads.rs).
+            false => {
+                let name = path_text(lhs).unwrap_or_else(|| "(intermediate value)".into());
+                let text = format!("TypeError: {name} is read before the constructor assigns it");
+                let (str_, never) = (self.cx.ty.str_, self.cx.ty.never);
+                let msg = self.mk(H::Lit(hir::Lit::Str(text)), str_, span);
+                self.intrinsic(hir::Intrinsic::Panic, vec![msg], never, span)
+            }
+        };
         let kind = H::If {
             cond: Box::new(unset),
             then: Box::new(d),
             els: Box::new(rest),
         };
         self.mk(kind, ty, span)
+    }
+}
+
+/// The source text of a path (`x.f`, `this.a.b`), with a call's result as Node names it
+/// (`(intermediate value).f`).
+fn path_text(e: &ast::Expr) -> Option<String> {
+    use ast::ExprKind as E;
+    match &e.kind {
+        E::Ident(i) => Some(i.name.clone()),
+        E::This => Some("this".into()),
+        E::Paren(x) | E::NonNull(x) => path_text(x),
+        E::Member { object, prop, .. } => {
+            let o = path_text(object).unwrap_or_else(|| "(intermediate value)".into());
+            Some(format!("{o}.{}", prop.name))
+        }
+        _ => None,
     }
 }
 

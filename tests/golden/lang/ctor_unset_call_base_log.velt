@@ -1,6 +1,6 @@
 // `console.log` of a field read through a call's result (`getH(x).f`) whose interface array a
-// constructor let escape unset (#4298): the field holds the `undefined` box, which prints as
-// `undefined`, as Node prints there, where it exited 139. Node's output: the Node twin is
+// constructor let escape unset (#4298): the call's result is evaluated once and the unset field
+// prints as `undefined`, as Node prints there, where it exited 139. Node's output: the Node twin is
 // ctor_unset_call_base_log.mjs.
 interface Shape {
   area(): number;

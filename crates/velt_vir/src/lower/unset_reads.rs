@@ -39,18 +39,18 @@ impl FnLower<'_, '_> {
     pub(super) fn field_expr(&mut self, base: &hir::Expr, index: u32, mode: UseMode) -> Operand {
         let bty = self.sub(base.ty);
         let tested = self.unset_read_tested(base, bty, index);
+        // The message before this read's use of its base, and the base's own reads' uses, are
+        // recorded over it.
+        let msg = tested.then(|| self.unset_message(base, bty, index));
         // A member of a tested field read through this one (`a.box.v`).
         if self.unset_tested_base(base) {
             let member = self.unset_field_name(bty, index);
             self.note_unset_use(base, UnsetUse::Member(member));
         }
         let v = self.field_expr_untested(base, index, mode);
-        if tested {
-            if let Operand::Copy(p) = &v {
-                let msg = self.unset_message(base, bty, index);
-                let fty = self.cx.member_ty(bty, index);
-                self.test_unset(p.clone(), fty, &msg);
-            }
+        if let (Some(msg), Operand::Copy(p)) = (msg, &v) {
+            let fty = self.cx.member_ty(bty, index);
+            self.test_unset(p.clone(), fty, &msg);
         }
         v
     }
@@ -182,12 +182,10 @@ impl FnLower<'_, '_> {
     /// parent recorded for it (`note_unset_use`).
     pub(super) fn unset_message(&mut self, base: &hir::Expr, bty: TyId, index: u32) -> String {
         let field = self.unset_field_name(bty, index);
-        let used = match self.unset_use.take() {
-            Some((s, i, u)) if s == base.span && i == index => Some(u),
-            other => {
-                self.unset_use = other;
-                None
-            }
+        // Kept for a second lowering of the same read (a frozen path's), which the span names.
+        let used = match &self.unset_use {
+            Some((s, i, u)) if *s == base.span && *i == index => Some(u.clone()),
+            _ => None,
         };
         match &used {
             Some(UnsetUse::Member(m)) => {
@@ -617,14 +615,9 @@ impl FnLower<'_, '_> {
         let hir::ExprKind::Field { base, .. } = &read.kind else {
             return None;
         };
-        // A path (a variable, a field of one), which reading again changes nothing. Through a
-        // call's result the conversion reads the value: tested there.
-        if self.narrowed_path_name(base).is_none() {
-            if self.unset_soft_read(read) {
-                self.note_unset_deref(read);
-            }
-            return None;
-        }
+        // A path (a variable, a field of one), which reading again changes nothing; any other
+        // base (a call's result) is evaluated once, and the value read from its place.
+        let path = self.narrowed_path_name(base).is_some();
         if !self.cx.is_any_impl(impl_index)
             || !self.cx.is_dynamic(ty)
             || !self.unset_soft_read(read)
@@ -639,7 +632,10 @@ impl FnLower<'_, '_> {
         let after = self.when_slot_empty(&p, cty, |lw| {
             lw.any_nothing_into(hir::Nothing::Undefined, &out)
         });
-        let v = self.consume(e);
+        let v = match path {
+            true => self.consume(e),
+            false => self.share_value(Operand::Copy(p), cty),
+        };
         let r = self.value_to_dyn(v, cty, ty, impl_index);
         // The value made here is the joined one's, which owns it (the `undefined` frees nothing).
         let owned = matches!(&r, Operand::Copy(rp) if self.take_temp(rp));
