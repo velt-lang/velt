@@ -18,14 +18,16 @@ import { beginVisit, dynamicOf, endVisit, identity, isProxy } from "velt/reflect
 import { recordViewIs } from "velt/lang/intrinsics";
 import { jsonEnter, jsonLeave, jsonViewEnter, jsonViewLeave } from "velt/encoding/json/generated";
 import {
+  jsonFloatView,
+  jsonIntView,
   jsonReplaced,
-  jsonReplacedField,
   jsonReplacedMembers,
   jsonReplacedNull,
   jsonReplacedText,
   jsonReplacerDepth,
   jsonReplacerKept,
   jsonReplacerView,
+  jsonUintView,
   jsonWalkEnter,
   jsonWalkLeave,
 } from "velt/encoding/json/replace_ops";

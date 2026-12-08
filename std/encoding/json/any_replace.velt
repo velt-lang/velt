@@ -150,7 +150,18 @@ function replacedMembersOf(
 ): JsonValue | undefined {
   const id = identity(v);
   jsonWalkEnter(id);
-  const out = jsonReplacedMembers(view, replacer, depth);
+  let out = JsonValue.array();
+  if (view.isArray()) {
+    // An element taken away meanwhile (through another object holding the array) is
+    // `undefined` to the replacer, as in Node, which reads the length once.
+    const n = view.len();
+    for (let i: i64 = 0; i < n; i++) {
+      const x = i < entryCount(v) ? view.at(i)! : JsonValue.of(null);
+      pushRevived(out, jsonReplaced(`${i}`, x, replacer, depth + 1));
+    }
+  } else {
+    out = jsonReplacedMembers(view, replacer, depth);
+  }
   jsonWalkLeave(id);
   return out;
 }
@@ -294,7 +305,14 @@ function replaceKept(
     const name = list ? `${i}` : names![i];
     const x = memberOf(view, list, i, name);
     let e: JsonValue | undefined = undefined;
-    if (next < end && reads!.position(next) == i) {
+    if (list && i >= entryCount(v)) {
+      // Taken away since the view was written (through another object holding the array): Node
+      // reads the length once and gives the replacer `undefined` for what is gone.
+      if (next < end && reads!.position(next) == i) {
+        next = nextRead(reads!, next);
+      }
+      e = jsonReplaced(name, JsonValue.of(null), replacer, depth + 1);
+    } else if (next < end && reads!.position(next) == i) {
       const value = reads!.value(next);
       const type = reads!.type(next);
       e = replaceAny(value, type, name, x, replacer, depth + 1, true, reads, next);

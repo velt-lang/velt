@@ -157,19 +157,32 @@ export function jsonReplaced(
   return jsonReplacedMembers(r, replacer, depth);
 }
 
-/**
- * Member `key` of the object `view`, plain data, replaced and set in `out` (left out when the
- * replacer returns `undefined`): one call per plain member of the generated walk.
- */
-@noInline
-export function jsonReplacedField(
-  out: JsonValue,
-  view: JsonValue,
-  key: string,
-  replacer: JsonReplacer,
-  depth: i64,
-): void {
-  setRevived(out, key, jsonReplaced(key, view.get(key)!, replacer, depth));
+// The largest integer every `f64` up to it holds exactly: 2^53.
+const EXACT_INTEGER: i64 = 9007199254740992;
+
+/** The replacer's view of a float, as `appendJsonNumber` writes it: `null` when not finite. */
+export function jsonFloatView(x: f64): JsonValue {
+  if (x != x || x == Infinity || x == -Infinity) {
+    return JsonValue.of(null);
+  }
+  // `-0` is written `0`.
+  return JsonValue.of(x == 0 ? 0 : x);
+}
+
+/** The replacer's view of an integer: its text read when an `f64` can't hold it exactly. */
+export function jsonIntView(n: i64): JsonValue {
+  if (n <= EXACT_INTEGER && n >= -EXACT_INTEGER) {
+    return JsonValue.of(n as f64);
+  }
+  return jsonReplacerView(null, `${n}`);
+}
+
+/** The replacer's view of an unsigned integer (`jsonIntView`). */
+export function jsonUintView(n: u64): JsonValue {
+  if (n <= (EXACT_INTEGER as u64)) {
+    return JsonValue.of(n as f64);
+  }
+  return jsonReplacerView(null, `${n}`);
 }
 
 /** A `null` under `key` replaced (`raw`: its view in its parent's, if that holds it). */

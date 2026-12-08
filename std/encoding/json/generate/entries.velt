@@ -27,18 +27,38 @@ export function entryRead(out: Output, model: Model, kt: Type, vid: i64): [strin
   return [ks, wid];
 }
 
-/** The members of a record whose entries the loop's `k` and `x` hold (`raw`: `writeFields`'). */
+/**
+ * The head of a loop over the entries `[k, x]` of the record `v`; `live`: the program's code
+ * runs while it is written (a `toJSON`, a replacer), and may change the record through another
+ * object holding it. Then, as in Node, the keys are those it had when the loop began, and each
+ * value is read when the loop reaches it: a key taken away meanwhile is left out, as `undefined`
+ * is, and a value changed is written as it is then.
+ */
+export function entryLoop(out: Output, v: string, vt: Type, live: bool): void {
+  if (!live) {
+    out.line(`for (const [k, x] of Object.entries(${v})) {`);
+    return;
+  }
+  // The key as the record's own type (a string enum's, a literal union's), for `v[k]`; the
+  // value as `V` (a present key's: `v[k]` is `V | undefined`).
+  out.line(`for (const [k, _] of Object.entries(${v})) {`);
+  out.line(`if (!(k in ${v})) { continue; }`);
+  const orNull = vt.kind == "option" && vt.literal == "null" ? " ?? null" : "";
+  out.line(`const x: ${vt.spelling} = ${v}[k]${orNull};`);
+}
+
+/** The members of the record `v` (`raw`: `writeFields`'). */
 export function writeEntries(
   out: Output,
   model: Model,
   kt: Type,
   vid: i64,
-  iter: string,
+  v: string,
   raw: bool = false,
 ): void {
   out.line(`w.append("{");`);
   out.line(`let first = true;`);
-  out.line(`for (const [k, x] of ${iter}) {`);
+  entryLoop(out, v, model.type(vid), runsCode(model, vid, []));
   const [ks, wid] = entryRead(out, model, kt, vid);
   if (!raw && runsCode(model, vid, [])) {
     out.line(`if (${leftOut(ks)}) { continue; }`);
