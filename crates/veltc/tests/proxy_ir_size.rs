@@ -132,8 +132,12 @@ const PRINTS_ANY: &str = "const a: any = { a: 1 };\nconsole.log(a.a);\n";
 /// `strConcat`, `joinedText` and `loneOf`, as for `READ`, called by messages inlined into its
 /// main function and an index out of bounds: 62,628 on Windows. About 10,200 more since
 /// lowering's string builder is std's (#2196): the builder hooks and `strAppend`, as for `READ`:
-/// 72,987 on Windows with all of the above.
-const PRINTS_ANY_BUDGET: usize = 73_500;
+/// 72,987 on Windows with all of the above. About 3,100 more since std's own builder calls are
+/// std's builder (#2196): inspect_quote's `quotedText` builds the quoted text through it (3,142
+/// lines, 1,577 before), and str_core's `strbufAdopt` (790) and `strbufFinish` (363) and
+/// builder_push's `pushCounted` (320) are functions of their own; `byteSlice` +168. 76,122 on
+/// Windows, 72,631 on Linux.
+const PRINTS_ANY_BUDGET: usize = 76_700;
 
 #[test]
 fn printing_an_any_stays_within_its_budget() {
