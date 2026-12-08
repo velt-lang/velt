@@ -229,7 +229,10 @@ export function suspendVisits(): [u64, u64, u64, u64, u64, u64] {
   return aside;
 }
 
-/** Ends the visits started since `suspendVisits` gave `aside`, and puts back the ones it set aside. */
+/**
+ * Ends the visits started since `suspendVisits` gave `aside`, and puts back the ones it set
+ * aside.
+ */
 export function resumeVisits(aside: [u64, u64, u64, u64, u64, u64]): void {
   endVisitsTo(0);
   VISIT_DEPTH.set(aside[0]);

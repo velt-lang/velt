@@ -3,8 +3,8 @@
 // that is full (`EAGAIN`) is waited for, as Node's synchronous writes to a pipe wait; a closed
 // pipe (`EPIPE`; velt ignores `SIGPIPE` at start-up, as Node does) ends the writes to that stream
 // and the program goes on, as Node's stream, destroyed by the error, drops what is written to it
-// next (#3977); any other error (a full disk) drops the bytes, as `console.log` does in Node. The declarations are the same on both (`useconds_t` is 32 bits on
-// each), so the file is too.
+// next (#3977); any other error (a full disk) drops the bytes, as `console.log` does in Node. The
+// declarations are the same on both (`useconds_t` is 32 bits on each), so the file is too.
 
 import { Ptr } from "velt/ffi/ptr";
 import { errno } from "velt/ffi/errno";
