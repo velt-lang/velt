@@ -231,7 +231,8 @@ fn conventions_by_target() {
     assert_eq!(conv("aarch64-unknown-linux-gnu"), Some(LINUX_ARM));
     assert_eq!(conv("aarch64-unknown-linux-musl"), Some(LINUX_ARM));
     assert_eq!(conv("aarch64-apple-darwin"), Some(APPLE_ARM));
-    assert_eq!(conv("aarch64-pc-windows-msvc"), None);
+    assert_eq!(conv("aarch64-pc-windows-msvc"), Some(LINUX_ARM));
+    assert_eq!(conv("riscv64gc-unknown-linux-gnu"), None);
     assert_eq!(conv("wasm32-wasip1"), Some(Conv::Wasm32));
     assert_eq!(conv("wasm32-unknown-unknown"), Some(Conv::Wasm32));
 }

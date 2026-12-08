@@ -656,14 +656,20 @@ jobs:
         run: cargo test --workspace --test c_headers --test c_constants --test c_sources --test c_export --test c_struct_pointers --test c_struct_headers --test c_struct_by_value -- --nocapture
 
   # The differential test of C structs by value (crates/veltc/tests/c_struct_by_value.rs) natively
-  # on arm64 Linux, whose convention (AAPCS64) the c-headers job's x86-64 machine can't run
-  # (#2187 decision 4); it runs with the c-headers job. The nightly adds macOS (Apple's arm64
-  # variant) and Windows (Win64), which the c-headers job checks against clang's signatures.
-  # scripts/abi-cross.sh runs the same under qemu on an x86-64 Linux machine.
+  # on arm64 Linux and arm64 Windows, whose conventions (AAPCS64; Windows' differs in variadic
+  # calls) the c-headers job's x86-64 machine can't run (#2187 decision 4); it runs with the
+  # c-headers job. The nightly adds macOS (Apple's arm64 variant) and Windows (Win64), which the
+  # c-headers job checks against clang's signatures. scripts/abi-cross.sh runs arm64 Linux's
+  # under qemu on an x86-64 Linux machine.
   c-struct-abi:
     needs: [pr-plan, queue-plan]
     if: always() && (needs.pr-plan.outputs.c_headers == 'true' || needs.queue-plan.outputs.c_headers == 'true')
-    runs-on: ubuntu-24.04-arm
+    name: c-struct-abi (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04-arm, windows-11-arm]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4

@@ -6,8 +6,8 @@
 //! field by field, in debug (Cranelift) and release (LLVM) builds. Further functions take structs
 //! after the registers run out (a struct takes all its registers or goes on the stack whole), and
 //! return one in memory with arguments around it. These tests need `VELT_ZIG` as
-//! tests/c_sources.rs's do, and run on the hosts whose convention lowering has (x86-64 Linux,
-//! macOS and Windows, arm64 Linux and macOS).
+//! tests/c_sources.rs's do, and run on the hosts whose convention lowering has (x86-64 and arm64
+//! Linux, macOS and Windows).
 //!
 //! **Another target's convention**: with `VELT_ABI_TARGET` set to a triple, the programs are
 //! built for it (`velt build --target`, whose runtime and linker `VELT_RT_LIB` and
@@ -477,7 +477,7 @@ fn runs_here() -> bool {
         all(target_arch = "x86_64", any(unix, windows)),
         all(
             target_arch = "aarch64",
-            any(target_os = "linux", target_os = "macos")
+            any(target_os = "linux", target_os = "macos", windows)
         )
     ));
     native || std::env::var("VELT_ABI_TARGET").is_ok_and(|t| !t.is_empty())
@@ -570,8 +570,8 @@ fn a_null_in_a_non_null_pointer_field_of_a_result_stops_the_call() {
     }
 }
 
-/// The conventions this machine can't run (Win64, Apple's arm64, and arm64 Linux without an
-/// emulator): every C function's signature in the LLVM IR of a release build for the target, as
+/// The conventions this machine can't run (Win64, Apple's arm64, arm64 Windows, and arm64 Linux
+/// without an emulator): every C function's signature in the LLVM IR of a release build for the target, as
 /// clang (zig's) declares the same C function for it. A struct in registers is its words where
 /// clang has the struct's type, an array or a narrower integer, the same registers. The
 /// functions taking a struct on the arm64 stack are left out there: lowering passes zeros in the
@@ -607,6 +607,7 @@ fn signatures_match_clangs_on_the_other_targets() {
         ("x86_64-pc-windows-msvc", "x86_64-windows-gnu"),
         ("aarch64-apple-darwin", "aarch64-macos"),
         ("aarch64-unknown-linux-gnu", "aarch64-linux-gnu"),
+        ("aarch64-pc-windows-msvc", "aarch64-windows-gnu"),
     ] {
         let o = velt(
             &app,
