@@ -151,6 +151,11 @@ fn only_a_get_or_set_trap_makes_typed_field_reads_throw() {
         (format!("const traced: any = new Proxy(fn1, {{ {apply}, {get} }});"), true),
         (format!("const h: ProxyHandler<any> = {{ {get} }};\n const traced: any = new Proxy(fn1, h);"), true),
         (format!("const h: ProxyHandler<any> = {{ {apply} }};\n function arm() {{ h.get = (t: any, k: any, r: any): any => {{ throw new TrapError(\"t\"); }}; }}\n const traced: any = new Proxy(fn1, h);"), true),
+        // A handler reassigned as a whole holds what each assignment gives it.
+        (format!("let h: ProxyHandler<any> = {{ {apply} }};\n function arm() {{ h = {{ {get} }}; }}\n const traced: any = new Proxy(fn1, h);"), true),
+        (format!("let h: ProxyHandler<any> = {{ {apply} }};\n function arm() {{ h = {{ {has} }}; }}\n const traced: any = new Proxy(fn1, h);"), false),
+        (format!("let h: ProxyHandler<any> = {{ {apply} }};\n function arm() {{ [h] = [{{ {get} }}]; }}\n const traced: any = new Proxy(fn1, h);"), true),
+        (format!("let h: ProxyHandler<any> = {{ {apply} }};\n function arm() {{ ({{ h }} = {{ h: {{ {get} }} }}); }}\n const traced: any = new Proxy(fn1, h);"), true),
     ] {
         let p = ok_src(&make(&handler));
         assert_eq!(func(&p, "read").throws.is_some(), counts, "{handler}");

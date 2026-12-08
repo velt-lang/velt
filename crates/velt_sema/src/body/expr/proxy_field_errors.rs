@@ -36,12 +36,45 @@ impl FnCx<'_, '_> {
             impl<'a> velt_syntax::visit::Visit<'a> for Find<'a> {
                 fn expr(&mut self, e: &'a ast::Expr) {
                     // `h.get = …`, `h[k] = …`: `h` may get a trap after its declaration.
-                    if let ast::ExprKind::Assign { target, .. } = &e.kind {
-                        if let ast::ExprKind::Member { object, .. }
-                        | ast::ExprKind::Index { object, .. } = &target.kind
-                        {
-                            if let ast::ExprKind::Ident(n) = &object.kind {
-                                self.inits.entry(n.name.as_str()).or_default().push(e);
+                    // `h = …` holds what it assigns, as a declaration does (`h ??= …` too:
+                    // the assignment itself is no object literal, so it may hold a trap).
+                    if let ast::ExprKind::Assign { op, target, value } = &e.kind {
+                        match &target.kind {
+                            ast::ExprKind::Member { object, .. }
+                            | ast::ExprKind::Index { object, .. } => {
+                                if let ast::ExprKind::Ident(n) = &object.kind {
+                                    self.inits.entry(n.name.as_str()).or_default().push(e);
+                                }
+                            }
+                            ast::ExprKind::Ident(n) => {
+                                let held = if op.is_none() { value.as_ref() } else { e };
+                                self.inits.entry(n.name.as_str()).or_default().push(held);
+                            }
+                            // `[h] = …`, `({ h } = …)`: every name the pattern writes may
+                            // hold a trap.
+                            _ => {
+                                #[derive(Default)]
+                                struct Written<'a>(Vec<&'a str>);
+                                impl<'a> velt_syntax::visit::Visit<'a> for Written<'a> {
+                                    fn expr(&mut self, e: &'a ast::Expr) {
+                                        match &e.kind {
+                                            ast::ExprKind::Ident(n) => self.0.push(&n.name),
+                                            ast::ExprKind::Object(props) => {
+                                                for p in props {
+                                                    if let ast::ObjectProp::Shorthand(k) = p {
+                                                        self.0.push(&k.name);
+                                                    }
+                                                }
+                                            }
+                                            _ => {}
+                                        }
+                                    }
+                                }
+                                let mut w = Written::default();
+                                velt_syntax::visit::walk_expr(target, &mut w);
+                                for n in w.0 {
+                                    self.inits.entry(n).or_default().push(e);
+                                }
                             }
                         }
                     }
