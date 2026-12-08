@@ -703,6 +703,7 @@ mod budget;
 mod consts;
 mod hints;
 mod nested_static;
+mod once;
 mod rounds;
 
 #[test]

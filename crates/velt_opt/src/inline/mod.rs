@@ -325,7 +325,11 @@ struct State {
     calls_itself: Vec<bool>,
     /// Per function, its SCC (this round's numbering).
     scc_of: Vec<usize>,
-    /// Live count of direct call sites per function, updated as bodies are copied.
+    /// Count of direct call sites per function at the round's start. Not updated as bodies are
+    /// copied: a live count depends on which callers the round visited first (a callee's second
+    /// caller found it called once after the first inlined it), and the visit order moves with
+    /// code anywhere in the program, so an edit of the entry file changed what library functions
+    /// inlined (#2943), and their optimized code could not be reused from the build cache.
     call_sites: Vec<u32>,
     address_taken: Vec<bool>,
     /// This round's [`Budget::made_direct`].
@@ -597,11 +601,7 @@ fn inline_into(
             budget.charge(caller, local, size);
         }
         let body = program.funcs[callee.0 as usize].clone();
-        state.call_sites[callee.0 as usize] -= 1;
         for nested in direct_calls(&body) {
-            if let Some(n) = state.call_sites.get_mut(nested.0 as usize) {
-                *n += 1;
-            }
             if in_loop[here] {
                 brought.insert(nested);
             }
