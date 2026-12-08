@@ -66,7 +66,7 @@ fn an_object_gone_from_the_cache_by_the_link_is_still_linked() {
         ..vir::Program::default()
     };
     let found = finder.found();
-    let Linked { objects, tls, .. } = linked_objects(&program, &found).unwrap();
+    let Linked { objects, tls, .. } = linked_objects(&program, &found, false).unwrap();
     assert!(tls.is_empty());
     let place = super::super::Place {
         dir: tmp.path().join("app.std"),
@@ -155,6 +155,57 @@ fn an_object_gone_before_the_check_is_a_miss() {
     assert!(finder.found().is_empty());
 }
 
+/// The lookup takes the object's key the manifest records, not one hashed again from its files:
+/// a std file that changed since the fill is still a miss, and a file copied with the same
+/// contents (another time) still finds the object.
+#[test]
+fn a_changed_std_file_is_a_miss_and_a_copy_of_the_same_is_not() {
+    let check = |change: fn(&Path)| {
+        let tmp = tempfile::tempdir().unwrap();
+        let finder = finder(tmp.path());
+        let hook = prebuilt::of_symbol("velt_hook_prebuilt_probe_text").unwrap();
+        let key = finder.lookup_key(HOOKS[hook].module_entry);
+        let std_file = tmp.path().join("probe.velt");
+        std::fs::write(&std_file, "export function f() {}\n").unwrap();
+        let files = vec![file_entry(&std_file, "export function f() {}\n")];
+        let object_key = object_key(&key, &files);
+        let built = tmp.path().join("built.o");
+        std::fs::write(&built, b"object bytes").unwrap();
+        assert!(finder.cache.unwrap().put_file(KIND, &object_key, &built));
+        let manifest = Manifest {
+            object: object_key.hex(),
+            entries: vec![],
+            files,
+            tls: vec![],
+            statics: vec![],
+        };
+        write_atomically(&finder.manifest_path(&key), &manifest.render()).unwrap();
+        change(&std_file);
+        finder.linked(hook)
+    };
+    assert!(check(|_| {}));
+    assert!(!check(
+        |f| std::fs::write(f, "export function g() {}\n").unwrap()
+    ));
+    assert!(check(|f| {
+        let t = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        let file = std::fs::File::options().write(true).open(f).unwrap();
+        file.set_modified(t).unwrap();
+    }));
+}
+
+/// A manifest's object line is the key's lowercase hex; anything else finds nothing.
+#[test]
+fn an_object_line_reads_back_as_its_key() {
+    let key = Key::of(&[b"probe"]);
+    assert_eq!(key_of_hex(&key.hex()), Some(key));
+    let key = Key([0xab; 32]);
+    assert_eq!(key_of_hex(&key.hex()), Some(key));
+    assert_eq!(key_of_hex(&key.hex()[1..]), None);
+    assert_eq!(key_of_hex(&key.hex().to_uppercase()), None);
+    assert_eq!(key_of_hex(&"g".repeat(64)), None);
+}
+
 /// A debug build for arm64 Linux looks prebuilt objects up like one for x86-64 Linux (#3315: its
 /// link gets the outline-atomics helpers the objects call, `crate::link`), where this machine's
 /// std root and settings let a finder be made, as in this repository's tests.
@@ -176,7 +227,12 @@ fn a_debug_build_for_arm64_linux_has_a_finder_where_x86_64_linux_has() {
 
 /// Store a stand-in object of the module of `hook` in `finder`'s cache, its manifest listing
 /// `statics`.
-fn store_stand_in(finder: &Finder, dir: &Path, hook: usize, statics: Vec<String>) {
+fn store_stand_in(
+    finder: &Finder,
+    dir: &Path,
+    hook: usize,
+    (tls, statics): (Vec<String>, Vec<String>),
+) {
     let key = finder.lookup_key(HOOKS[hook].module_entry);
     let object_key = object_key(&key, &[]);
     let built = dir.join("built.o");
@@ -186,7 +242,7 @@ fn store_stand_in(finder: &Finder, dir: &Path, hook: usize, statics: Vec<String>
         object: object_key.hex(),
         entries: vec![],
         files: vec![],
-        tls: vec![],
+        tls,
         statics,
     };
     write_atomically(&finder.manifest_path(&key), &manifest.render()).unwrap();
@@ -194,8 +250,9 @@ fn store_stand_in(finder: &Finder, dir: &Path, hook: usize, statics: Vec<String>
 
 /// `velt dev`'s finder (`prebuilt_jit.rs`): a library the cache lacks is a miss for this check
 /// (it is linked in the background), one that can't be linked (here, not an object at all) says
-/// why, and a module that imports a process static of the program is in none. Each module is
-/// compiled in: never an error.
+/// why, and a module that keeps thread-local values of the program's is in none; one that imports
+/// a process static is in it (`velt` defines the word: `dev/process_statics.rs`). Each module
+/// left out is compiled in: never an error.
 #[test]
 fn a_jit_finder_misses_what_its_library_cannot_hold() {
     let hook = prebuilt::of_symbol("velt_hook_prebuilt_probe_text").unwrap();
@@ -207,7 +264,7 @@ fn a_jit_finder_misses_what_its_library_cannot_hold() {
     };
     let tmp = tempfile::tempdir().unwrap();
     let unlinkable = jit(tmp.path());
-    store_stand_in(&unlinkable, tmp.path(), hook, vec![]);
+    store_stand_in(&unlinkable, tmp.path(), hook, (vec![], vec![]));
     let (found, key) = unlinkable.qualifying().unwrap();
     assert_eq!(found.len(), 1);
     let objects: Vec<PathBuf> = found.iter().map(|(_, f)| f.object.clone()).collect();
@@ -230,10 +287,16 @@ fn a_jit_finder_misses_what_its_library_cannot_hold() {
     assert!(!unlinkable.linked(hook));
     let tmp = tempfile::tempdir().unwrap();
     let shared = jit(tmp.path());
-    let epoch = "velt_process_str_epoch".to_string();
-    store_stand_in(&shared, tmp.path(), hook, vec![epoch]);
+    let tls = "velt_tls_get_11522480141130477179_64_0".to_string();
+    store_stand_in(&shared, tmp.path(), hook, (vec![tls], vec![]));
     assert!(shared.cached(HOOKS[hook].module_entry).is_some());
     let why = shared.qualifying().err().unwrap_or_default();
     assert!(why.contains("none of their objects"), "{why}");
     assert!(!shared.linked(hook));
+    let tmp = tempfile::tempdir().unwrap();
+    let hosted = jit(tmp.path());
+    let epoch = "velt_process_str_epoch".to_string();
+    store_stand_in(&hosted, tmp.path(), hook, (vec![], vec![epoch]));
+    let (found, _) = hosted.qualifying().unwrap();
+    assert_eq!(found.len(), 1);
 }

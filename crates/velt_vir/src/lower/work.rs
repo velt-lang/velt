@@ -80,6 +80,9 @@ pub(super) enum Work {
     /// call it don't call through a pointer themselves (a release build's std cache keeps such
     /// callers in the program).
     ArrayOwnerDrop,
+    /// `(w: u64, i: u64) -> u64`: key order word `w` with field index `i` moved last
+    /// (key_order_word.rs).
+    KeyOrderMove,
     /// The exported `velt_main() -> i32` entry (entry.rs).
     Main,
     /// `(state: ptr, cx: ptr) -> u32`: the task root that runs a synchronous `main` which reaches
@@ -107,6 +110,8 @@ pub(super) enum Work {
     /// so it can be started (async_fn/kept.rs).
     RaceBoxPoll(TyId),
     RaceBoxDrop(TyId),
+    /// Poll of a boxed promise made settled: its state is its result (async_fn/all.rs).
+    SettledPoll,
     /// Poll / drop of the wrapper widening a `Promise<T, E1>` into a `Promise<T, E2>`
     /// (async_fn/widen.rs).
     WidenPoll(TyId, TyId),
@@ -143,4 +148,7 @@ pub(super) enum Work {
     /// The C function of `Program::c_exports[i]` (`@export("c_name")`, c_export.rs): its
     /// unmangled symbol, its C signature, a call of the Velt function.
     CExport(u32),
+    /// The machine-word form of a std function whose address is taken on wasm32 (`fnAddress`,
+    /// address_thunk.rs): `usize`/`isize` parameters and result as 32-bit words.
+    AddressThunk(DefId, Vec<TyId>),
 }

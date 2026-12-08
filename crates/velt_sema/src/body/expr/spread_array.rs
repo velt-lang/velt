@@ -62,6 +62,8 @@ impl FnCx<'_, '_> {
         // (`Unbound`).
         let mut pending: Vec<(usize, Effects)> = vec![];
         let mut bind = vec![false; elems.len()];
+        // The first spread of a value that never comes (`...boom()`).
+        let mut never_src: Option<usize> = None;
         for (i, e) in elems.iter().enumerate() {
             let ast::ExprKind::Spread(inner) = &e.kind else {
                 if !in_place {
@@ -95,6 +97,14 @@ impl FnCx<'_, '_> {
                     Ok(h) | Err(h) => h,
                 };
             }
+            // `[...boom()]`: a source that never gives a value is evaluated where it is pushed,
+            // and nothing after it runs (never_operand.rs).
+            if h.ty == self.cx.ty.never {
+                never_src.get_or_insert(i);
+                sources.push(Some(Src::Late(h, self.cx.ty.never)));
+                in_place = true;
+                continue;
+            }
             // `g(...args)` with `args: A` into a rest of `unknown` (`spread_param`).
             if self.cx.ty.array_elem(h.ty).is_none() {
                 h = match self.spread_param(h, span, exp_elem) {
@@ -118,7 +128,12 @@ impl FnCx<'_, '_> {
                 }
             }
             let et = self.cx.ty.array_elem(h.ty).expect("ICE: spread array");
-            elem.get_or_insert(et);
+            // Sources of promises join (`[...rejected, ...resolved]`, `promise_array`).
+            elem = match elem {
+                Some(cur) if exp_elem.is_none() => Some(self.join_promises(cur, et).unwrap_or(cur)),
+                Some(cur) => Some(cur),
+                None => Some(et),
+            };
             if is_place(&h) {
                 place_read = true;
             }
@@ -151,7 +166,10 @@ impl FnCx<'_, '_> {
             sources.push(Some(Src::Array(src, et)));
         }
         let Some(elem) = elem else {
-            return self.error_expr(span);
+            return match never_src.map(|i| (i, sources[i].take())) {
+                Some((i, Some(Src::Late(h, _)))) => self.spread_never(elems, i, h, span),
+                _ => self.error_expr(span),
+            };
         };
         let mut plain: Vec<Option<hir::Expr>> = elems.iter().map(|_| None).collect();
         let elem = match exp_elem {
@@ -172,7 +190,8 @@ impl FnCx<'_, '_> {
             let fits = match is_array {
                 // An `any` element converts at run time, as a value does.
                 true => {
-                    self.spread_fits(et, elem)
+                    et == self.cx.ty.never
+                        || self.spread_fits(et, elem)
                         || self.cx.dynamic(et) == Some(crate::any::Dynamic::Any)
                 }
                 false => {

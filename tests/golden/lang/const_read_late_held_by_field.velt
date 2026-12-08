@@ -1,0 +1,17 @@
+// A closure calling a closure that reads a later `const`,
+// stored into a field (`o.f = () => b()`) before the reader, run before the
+// `const` is set: the read throws the `ReferenceError` (#4408), uncaught here, which ends the
+// program as in Node (#4487), instead of reading the unset `const`.
+class Holder {
+  f: () => number = () => 0;
+}
+
+function main(): void {
+  const o = new Holder();
+  o.f = (): number => b();
+  const b = (): number => k.v;
+  console.log(o.f());
+  const k = { v: 1 };
+}
+
+main();

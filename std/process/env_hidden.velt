@@ -7,6 +7,7 @@
 // one is the program's own variable and is read as any other, as it was then.
 
 import { noInline, strByteAt, strByteLen } from "velt/lang/intrinsics";
+import { ENV_OWN } from "velt/lang/hooks/process_statics";
 
 /** `VELT_SCRIPT`: the source file `velt run` and `velt dev` run (Node's `process.argv[1]`). */
 export const SCRIPT_VAR = "VELT_SCRIPT";
@@ -31,11 +32,8 @@ export const ARGS_HOLD: u32 = 0;
 export const ARGS_RELEASE: u32 = 1;
 export const ARGS_PIN: u32 = 4;
 
-/** Which of them the program has set or removed itself (`ownVar`): bit 1 `VELT_SCRIPT`, 2 `VELT_ARGV`. */
-const OWN = new Atomic<u32>(0);
-
 /**
- * `name`'s bit (`OWN`), 0 for any other name; `fold`: without regard to ASCII case (Windows). By
+ * `name`'s bit (`ENV_OWN`), 0 for any other name; `fold`: without regard to ASCII case (Windows). By
  * its bytes, the length first, inline, and the comparison one call compiled once (`namedBit`). A
  * byte loop, not the C library's `memcmp`: a JS host has no C library, and every read of a
  * variable calls this (`process.exit`'s too).
@@ -78,9 +76,9 @@ export function hiddenVar(name: string, fold: bool): bool {
   return bit !== 0 && stillVelts(bit);
 }
 
-/** Whether the variable of `bit` is still velt's (`OWN`). */
+/** Whether the variable of `bit` is still velt's (`ENV_OWN`). */
 function stillVelts(bit: u32): bool {
-  return (OWN.load("acquire") & bit) === 0;
+  return (ENV_OWN.load("acquire") & bit) === 0;
 }
 
 /**
@@ -91,7 +89,7 @@ function stillVelts(bit: u32): bool {
 export function ownVar(name: string, fold: bool) {
   const bit = bitOf(name, fold);
   if (bit !== 0) {
-    OWN.or(bit, "acqrel");
+    ENV_OWN.or(bit, "acqrel");
   }
 }
 

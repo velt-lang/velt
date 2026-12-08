@@ -1,0 +1,71 @@
+// velt/lang/hooks (internal): tuple views (#3055; velt_vir lower/tuple_view.rs). A tuple
+// converted to a tuple type of other element types (`[object, string]` passed where a
+// `[Record<string, any>, string]` is expected, or an `any` holding an array or a tuple converted
+// to one) is a view of that one value, as in Node: the tuple's box holds its elements converted
+// to the view's element types (the mirror) and, after them, a `TupleView` holding the original
+// as an `any`. Lowering brings element `i` of the mirror up to date before each read of it
+// (`tupleViewAt`, then the conversion unless `tupleViewKeeps`) and writes it back after each
+// write (`tupleViewSet`). Nothing here is called in a program without tuple views.
+
+import { anyZeroSign, needsDrop } from "velt/lang/intrinsics";
+
+/**
+ * How many `TupleView`s are alive, on every thread. A value is a view only while it holds one,
+ * so with none alive no value is: a loop with view tests runs a copy without them while this is
+ * 0, and checks it again after each call that may run code (velt_vir `view_unswitch.rs`).
+ */
+const LIVE = new Atomic<i64>(0);
+
+/** The state of one tuple view: the original. */
+export class TupleView {
+  target: any;
+
+  constructor(target: any) {
+    this.target = target;
+    LIVE.add(1);
+  }
+
+  [Symbol.dispose]() {
+    LIVE.sub(1);
+  }
+}
+
+/** Is any tuple view alive (`LIVE`)? */
+export function tupleViewsLive(): bool {
+  return LIVE.load("relaxed") != 0;
+}
+
+/** A view of the array or tuple `target` holds (moved in). */
+export function tupleViewNew(target: any): TupleView {
+  return new TupleView(target);
+}
+
+/** Element `i` of the original. */
+export function tupleViewAt(v: TupleView, i: usize): any {
+  const t = v.target;
+  return t[i as number];
+}
+
+/**
+ * Whether the mirror's element `had` stays for the original's `cur`: as an array view's mirror
+ * keeps one (array_view.velt `mirrorKeeps`), a `T` that owns something stays when `cur` is the
+ * same value as `Object.is` tells it, so a borrow of it stays valid; a plain one is converted
+ * again.
+ */
+export function tupleViewKeeps<T>(had: T, cur: any): bool {
+  if (!needsDrop(had)) {
+    return false;
+  }
+  const h: any = had;
+  const s = anyZeroSign(cur);
+  if (s != 0) {
+    return anyZeroSign(h) == s;
+  }
+  return h === cur;
+}
+
+/** After a write of element `i` of a view: the element `x` written to the original. */
+export function tupleViewSet(v: TupleView, i: usize, x: any) {
+  const t = v.target;
+  t[i as number] = x;
+}

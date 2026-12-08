@@ -23,6 +23,7 @@ const TABLE: &[&str] = &[
     "crates/velt_common/src/std_hooks/weak_hooks.rs",
     "crates/velt_common/src/std_hooks/module_hooks.rs",
     "crates/velt_common/src/std_hooks/any_hooks.rs",
+    "crates/velt_common/src/std_hooks/inspect_hooks.rs",
     "crates/velt_common/src/hook_sig.rs",
     "crates/velt_common/src/std_modules.rs",
 ];

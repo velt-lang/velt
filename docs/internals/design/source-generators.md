@@ -189,6 +189,8 @@ resolve only in generated modules:
 | `__type<"<instance>", <index>>` | A type handle: the type at position `index` of the walk from the type arguments of the demanded instance with that fingerprint (`generated/handles.rs`). `Output.typeName` returns these, so generated code can name any type a request reaches, including types Velt syntax cannot write (a type declared inside a function, an object type with a symbol key, an intersection). |
 | `__arm(v, i)` | Whether the union `v` holds its model member `i`; narrowing understands it, so a generator can tell apart members no JavaScript test distinguishes (`i32 \| f64`). |
 | `__member<E>(i)` | Member `i` of enum `E` (`generated/member.rs`). |
+| `__keyOrder(v)` | The key order word of the struct or object value `v` whose type's objects each list their keys in an order of their own (the model's `Type.perObject`): the number of fields in bits 0..4, the index in `Type.fields` of the `k`-th key in bits `4 + 4k` (`generated/key_order_word.rs`). |
+| `__setKeyOrder(v, w)` | Sets that word of `v` to `w`, encoded the same way; nothing for a type whose objects share one order. `JSON.parse<T>`'s reader gives an object the order the text names its keys in (`generated/key_order_word.rs`). |
 
 Generated code may also set a readonly field of a value it is building (a `const` it initialized
 with an object or struct literal in the same function), as a constructor sets `this`'s. A
@@ -263,7 +265,10 @@ Generator work is cached in the build cache (`crates/veltc/src/generate/cache.rs
   signature). The first check is offered them; when they cover the demand, the program is
   checked once and no generator runs. An offered module whose instances are no longer demanded
   is dropped, never reported.
-- The generators' files are part of the program's build stamp.
+- The generators' files are part of the program's build stamp: the entries of the host's stamp,
+  or, for a host the JIT runs (no build cache), what its build read, which `velt
+  __generate-host` writes to a file the compiler names (`VELT_GENERATE_INPUTS`) before the
+  host's `main` runs (#4321).
 
 The steady state (an edit that changes no type a generator sees) costs one check and no
 generator run.

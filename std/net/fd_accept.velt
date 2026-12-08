@@ -1,0 +1,131 @@
+// velt/net (internal): accepting on a listener of the reactor of the executor in Velt, and closing
+// it (std/net/tcp_sched.velt). The accept's system call runs without the listener's lock, so the
+// accept tasks of several workers on one listener (and the reactor delivering its events) hold it
+// only for a moment.
+
+import { IoResult } from "velt/native/result";
+import { promiseAt } from "velt/lang/intrinsics";
+import * as r from "#reactor";
+import * as sys from "#net-sys";
+import * as bd from "velt/lang/hooks/sched_budget";
+import * as io from "velt/lang/hooks/sched_io";
+import * as m from "velt/lang/hooks/sched_mem";
+import * as tb from "velt/lang/hooks/sched_io_table";
+import * as wt from "velt/lang/hooks/sched_io_wait";
+import { adopt, closed, closeFd, discard, failed, osError, setOn } from "velt/net/fd_socket";
+
+const IPPROTO_TCP: i32 = 6;
+const TCP_NODELAY: i32 = 1;
+
+/**
+ * The next connection of listener `l`: its stream's handle. Once the poll's budget is spent
+ * (std/lang/hooks/sched_budget.velt) its wait yields, and the accept comes in the task's next turn.
+ */
+export async function accept(l: u64): Promise<IoResult<u64>> {
+  while (true) {
+    const s = tb.enter(l);
+    if (s === 0) {
+      return failed(closed(), 0);
+    }
+    // A listener's only error: its reactor could not poll it (sched_io.velt `rearm`).
+    const se = m.ld32(s + io.S_ERR) as i32;
+    if (se !== 0) {
+      tb.leave(s);
+      return failed(osError(se), 0);
+    }
+    if (!bd.spend()) {
+      tb.leave(s);
+      // SAFETY: `waitFor` makes a heap future, given up to the promise.
+      await unsafe { promiseAt<void>(wt.waitFor(l, io.K_READ, 0, 0)) };
+      continue;
+    }
+    // The system call runs without the lock. Counted in flight meanwhile (`S_ACCEPTS`): a close
+    // leaves the descriptor to the last one out (`closeListener`), so it can't become another
+    // socket's under the call.
+    const lfd = m.ld(s + io.S_FD) as i32;
+    const tick = m.ld(s + io.S_TICK);
+    m.st(s + io.S_ACCEPTS, m.ld(s + io.S_ACCEPTS) + 1);
+    tb.leave(s);
+    const fd = r.accept(lfd, 0, 0);
+    const e = fd >= 0 ? 0 : r.errno();
+    tb.lock(s);
+    if (acceptOut(s)) {
+      tb.unlock(s);
+      if (fd >= 0) {
+        closeFd(fd);
+      }
+      return failed(closed(), 0);
+    }
+    if (fd >= 0) {
+      tb.unlock(s);
+      setOn(fd, IPPROTO_TCP, TCP_NODELAY);
+      return adopt(fd, 0, io.READ | io.WRITE);
+    }
+    const fresh = e === r.EAGAIN && foundNothing(s, tick);
+    tb.unlock(s);
+    if (e === r.EAGAIN && fresh) {
+      continue;
+    }
+    if (e === r.EAGAIN) {
+      // SAFETY: `waitFor` makes a heap future, given up to the promise.
+      await unsafe { promiseAt<void>(wt.waitFor(l, io.K_READ, 0, 0)) };
+    } else if (e !== r.EINTR && sys.codeOf(e) !== 8) {
+      return failed(osError(e), 0);
+    }
+  }
+}
+
+/** Closes listener `l` (nothing more to accept); again does nothing. */
+export function closeListener(l: u64): void {
+  const s = tb.enter(l);
+  if (s === 0) {
+    return;
+  }
+  if (m.ld(s + io.S_ACCEPTS) === 0) {
+    discard(l, s);
+  } else {
+    // An accept is in its system call (`accept`): the handle closes now, the descriptor once the
+    // last such accept is out.
+    tb.forget(l);
+    m.st32(s + io.S_FLAGS, m.ld32(s + io.S_FLAGS) | io.F_CLOSING);
+    wt.wakeAll(s);
+  }
+  tb.leave(s);
+}
+
+/**
+ * An accept's system call on listener source `s` (locked again) is over: counted out of
+ * `S_ACCEPTS`. Whether the listener was closed during the call (then the last one out closes its
+ * descriptor and frees it).
+ */
+export function acceptOut(s: usize): bool {
+  const left = m.ld(s + io.S_ACCEPTS) - 1;
+  m.st(s + io.S_ACCEPTS, left);
+  if ((m.ld32(s + io.S_FLAGS) & io.F_CLOSING) === 0) {
+    return false;
+  }
+  if (left === 0) {
+    closeNow(s);
+  }
+  return true;
+}
+
+/**
+ * An accept on listener source `s` (locked) found nothing (EAGAIN) after reading tick `tick`:
+ * whether an event was delivered during the call (the tick moved), which announced a connection
+ * after the call looked, so the readiness stays and the accept tries again; else it is cleared.
+ */
+export function foundNothing(s: usize, tick: usize): bool {
+  if (m.ld(s + io.S_TICK) !== tick) {
+    return true;
+  }
+  io.notReady(s, io.READ);
+  return false;
+}
+
+/** Closes listener source `s` (locked, its handle forgotten) for good: its descriptor, its slot. */
+function closeNow(s: usize): void {
+  tb.closing(s);
+  closeFd(m.ld(s + io.S_FD) as i32);
+  io.free(s);
+}

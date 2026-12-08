@@ -10,12 +10,13 @@
 //! program that never does calls `main` directly.
 //!
 //! Before it returns, `velt_main` hands the runtime the function releasing what static atomics
-//! hold at exit, when there are any (static_atomic.rs).
+//! hold at exit, when there are any (static_atomic.rs), and flushes stdout (`flushForExit`,
+//! stdout.rs), at each of its returns.
 //!
-//! On a JS host (`wasm32-unknown-unknown`) the thread cannot wait: instead of
-//! `velt_rt_block_on`, `velt_main` hands the root to `velt_rt_host_main` with the code that
-//! runs after it (`MainFinish`: the uncaught error, the exit code), which the runtime calls when
-//! the root is done, in whichever turn of the host that is (velt_rt_wasm host_turn.rs).
+//! On a JS host (`wasm32-unknown-unknown`) the thread cannot wait: instead of blocking on it,
+//! `velt_main` hands the root to `velt_rt_host_main` (std's `schedHostMain`, lower/sched.rs) with
+//! the code that runs after it (`MainFinish`: the uncaught error, the exit code), which the turns
+//! call when the root is done, in whichever turn of the host that is (sched_host.velt).
 
 use velt_sema::hir::{self, DefId, TyId, TyKind};
 
@@ -35,6 +36,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         lw.cpu_start();
         // Before any C code (natives' setup, initializers) can start a thread that calls back.
         lw.mark_program_thread();
+        // Whether stdout is a terminal, asked before any task can write (std/lang/hooks/stdout.velt).
+        lw.init_output();
         // `performance.now()`'s time origin, in a program that reads a clock: as near the start
         // of the process as Velt code gets (std/lang/hooks/clock.velt).
         let clock = velt_common::std_hooks::hook_index::clock_start;
@@ -42,7 +45,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             hooks::clock_start(&mut lw, velt_common::std_hooks::Construct::Clock).emit(&mut lw);
         }
         let Some(def) = lw.cx.hir.entry else {
-            lw.terminate(Terminator::Return(cint(0, Ty::I32)));
+            lw.exit_main(cint(0, Ty::I32));
             return lw.finish_export();
         };
         // Every module's initializers run before `main`, as Node evaluates the modules first
@@ -54,7 +57,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             let code = lw.run_async_main(def);
             lw.sched_finish(&code);
             lw.fn_props_exit();
-            lw.terminate(Terminator::Return(code));
+            lw.exit_main(code);
             lw.scopes.clear();
             return lw.finish_export();
         }
@@ -87,9 +90,16 @@ impl<'c, 'h> FnLower<'c, 'h> {
             code
         };
         lw.fn_props_exit();
-        lw.terminate(Terminator::Return(code));
+        lw.exit_main(code);
         lw.scopes.clear();
         lw.finish_export()
+    }
+
+    /// The end of `velt_main` (or, on a JS host, of the code after its root) with exit code
+    /// `code`: stdout is flushed first, after everything else the program does.
+    fn exit_main(&mut self, code: Operand) {
+        self.flush_for_exit();
+        self.terminate(Terminator::Return(code));
     }
 
     /// Calls the synchronous `main` `def`: with `state` (the root of `SyncMainRoot`), stores its
@@ -148,14 +158,15 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
     /// The root task `poll` with its state in `s` (unpolled): natively `velt_rt_block_on`, and
     /// the state's address (the code after it follows); on a JS host `velt_rt_host_main`, and
-    /// `None` (the runtime runs the code after it, `MainFinish`; module docs).
+    /// `None` (the turns run the code after it, `MainFinish`; module docs).
     fn run_root(&mut self, poll: Operand, s: vir::Local) -> Option<Operand> {
         let a = self.addr(Place::local(s));
-        if self.std_sched() {
+        let js_host = super::host::js_host(&self.cx.target);
+        if self.std_sched() && !js_host {
             self.sched_block_on(poll, a.clone());
             return Some(a);
         }
-        if !super::host::js_host(&self.cx.target) {
+        if !js_host {
             self.call_rt(Rt::BlockOn, vec![poll, a.clone()], None);
             return Some(a);
         }
@@ -186,7 +197,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             lw.assign(Place::local(s), Rvalue::Use(Operand::Copy(st)));
             lw.sync_main_tail(s, ret, throws)
         };
-        lw.terminate(Terminator::Return(code));
+        lw.exit_main(code);
         lw.scopes.clear();
         lw.finish("_Gmain_finish".into(), vec![Ty::Ptr], Ty::I32)
     }
@@ -281,20 +292,31 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// `Uncaught <Name>: <message>` (an `Error`) or `Uncaught <value>` (anything else) on stderr
     /// for the error value at `ep` (for a union, of the member it holds).
     pub(super) fn report_uncaught(&mut self, ep: &Place, err: TyId) {
+        self.report_uncaught_with(|lw, buf| lw.push_error_text(buf, ep, err));
+    }
+
+    /// [`Self::report_uncaught`] of an error whose header and message are `text`
+    /// (`TypeError: …`), written without the error object.
+    pub(super) fn report_uncaught_text(&mut self, text: &str) {
+        self.report_uncaught_with(|lw, buf| lw.push_text(buf, text));
+    }
+
+    fn report_uncaught_with(&mut self, error_text: impl FnOnce(&mut Self, &Operand)) {
         // Only the first uncaught error is reported: another thread failing at the same time
         // waits for the process to end.
-        self.call_rt(Rt::UncaughtReport, vec![], None);
+        hooks::uncaught_report(self).emit(self);
         // Built whole and written in one write, so no other thread's output lands inside it.
         let (_, buf) = self.new_strbuf(0);
         self.push_text(&buf, "Uncaught ");
-        self.push_error_text(&buf, ep, err);
+        error_text(self, &buf);
         self.push_throw_loc(&buf);
         self.push_text(&buf, "\n");
         const STR: Ty = Ty::Agg(crate::vir::STR_AGG);
         let text = self.temp(STR);
         let tp = self.addr(Place::local(text));
         self.call_rt(Rt::StrbufFinish, vec![buf, tp.clone()], None);
-        self.call_rt(Rt::WriteStr, vec![cint(2, Ty::U32), tp.clone()], None);
+        // Past the writer's lock: a thread blocked in a stdout write may hold it.
+        hooks::uncaught_write(self, ty::Str::arg(tp.clone())).emit(self);
         self.call_rt(Rt::StrDrop, vec![tp], None);
     }
 
@@ -471,8 +493,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if self.cx.locs.is_none() {
             return;
         }
-        let p = self.temp(Ty::Ptr);
-        self.call_rt(Rt::ThrowLoc, vec![], Some(Place::local(p)));
+        let p = self.thrown_at();
         let known = self.rvalue_temp(
             Ty::Bool,
             Rvalue::Binary(BinOp::Ne, Operand::Copy(Place::local(p)), cint(0, Ty::Ptr)),

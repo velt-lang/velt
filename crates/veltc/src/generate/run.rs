@@ -434,10 +434,7 @@ fn run_host(
     input["marker"] = Value::String(marker.clone());
     let input = input.to_string();
     let ran = host::prepare(&host_root, src, packages).map_err(process::RunError::Failed);
-    let ran = ran.and_then(|h| {
-        let files = h.files.clone();
-        h.run(&input).map(|out| (out, files))
-    });
+    let ran = ran.and_then(|h| h.run(&input));
     match ran {
         Ok((out, files)) => {
             if let Some(key) = &key {
@@ -527,6 +524,8 @@ fn model_json(m: &velt_sema::generated::model::Model) -> Value {
                         "via": f.via.map_or(-1, i64::from),
                         "at": f.at,
                     })).collect::<Vec<_>>(),
+                    "keyOrder": t.key_order,
+                    "perObject": t.per_object,
                     "base": opt(t.base),
                     "subclasses": t.subclasses,
                     "members": t.members.iter().map(|m| json!({

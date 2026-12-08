@@ -1,0 +1,37 @@
+array { value: undefined, done: true } true true {"done":true}
+array empty { value: undefined, done: true } true true {"done":true}
+map entries { value: undefined, done: true } true true {"done":true}
+map keys { value: undefined, done: true } true true {"done":true}
+map values { value: undefined, done: true } true true {"done":true}
+map iterator { value: undefined, done: true } true true {"done":true}
+set values { value: undefined, done: true } true true {"done":true}
+set entries { value: undefined, done: true } true true {"done":true}
+string { value: undefined, done: true } true true {"done":true}
+generator end { value: undefined, done: true } true true {"done":true}
+generator again { value: undefined, done: true } true true {"done":true}
+generator return { value: undefined, done: true } true true {"done":true}
+generator after throw { value: undefined, done: true } true true {"done":true}
+helper map { value: undefined, done: true } true true {"done":true}
+helper filter { value: undefined, done: true } true true {"done":true}
+helper take { value: undefined, done: true } true true {"done":true}
+helper drop { value: undefined, done: true } true true {"done":true}
+helper flatMap { value: undefined, done: true } true true {"done":true}
+async generator end { value: undefined, done: true } true true {"done":true}
+async generator return { value: undefined, done: true } true true {"done":true}
+stream read { value: undefined, done: true } true true {"done":true}
+stream iterator return true true true {"done":true}
+stream iterator end true true true {"done":true}
+response body end true true true {"done":true}
+response body return true true true {"done":true}
+request body end true true true {"done":true}
+map keys again { value: undefined, done: true } true true {"done":true}
+set values again { value: undefined, done: true } true true {"done":true}
+generator throw caught { value: undefined, done: true } true true {"done":true}
+echo got 2
+generator next(v) end { value: undefined, done: true } true true {"done":true}
+generator next(v) again { value: undefined, done: true } true true {"done":true}
+helper return { value: undefined, done: true } true true {"done":true}
+stream iterator again true true true {"done":true}
+stream iterator return after end true true true {"done":true}
+stream preventCancel return true true true {"done":true}
+request body return true true true {"done":true}

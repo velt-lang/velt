@@ -1,0 +1,3 @@
+module_const_closures_call_each_other.velt:6:7: error: type annotation needed for `later`: a closure in its initializer uses it through `top`
+write its type, e.g. `const later: T = …`
+module_const_closures_call_each_other.velt:8:7: error: type annotation needed for `first`: a closure in its initializer uses it

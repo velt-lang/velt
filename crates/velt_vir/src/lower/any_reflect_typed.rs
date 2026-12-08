@@ -14,10 +14,78 @@ use super::super::FnLower;
 use super::Entries;
 use crate::vir::{self, BinOp, Callee, Operand, Place, Rvalue, Terminator, Ty};
 
+/// The std classes whose state is no own properties, which JSON writes as `{}`
+/// (std/encoding/json/generate/facts.velt `writesEmpty`).
+const WRITTEN_EMPTY: [&str; 6] = [
+    "std/prelude/map::Map",
+    "std/collections/set::Set",
+    "std/prelude/weak::WeakMap",
+    "std/prelude/weak_set::WeakSet",
+    "std/lang/typed_array/core::ArrayBuffer",
+    "std/lang/typed_array/data_view::DataView",
+];
+
 impl FnLower<'_, '_> {
-    /// Is `d` one of std's typed arrays, or a class extending one?
-    pub(super) fn reflect_typed_array(&self, d: DefId) -> bool {
+    /// The std class JSON writes as `{}` ([`WRITTEN_EMPTY`]) that `d` is or extends with classes
+    /// of the program only: its fields are that class's state, which Node lists no key of, then
+    /// the program's own fields.
+    pub(super) fn reflect_empty_base(&self, d: DefId) -> Option<DefId> {
+        let mut cur = d;
+        let mut std_below = false;
+        loop {
+            let a = self.cx.adt_def(cur);
+            if WRITTEN_EMPTY.contains(&a.name.as_str()) {
+                return (!std_below).then_some(cur);
+            }
+            std_below |= a
+                .name
+                .starts_with(velt_common::std_modules::CANONICAL_PREFIX);
+            cur = match a.base.map(|b| self.cx.kind(b)) {
+                Some(TyKind::Adt(b, _)) if b != cur => b,
+                _ => return None,
+            };
+        }
+    }
+
+    /// Is `d` one of std's typed arrays, or a class extending one? Not std's abstract
+    /// `TypedArray` base itself, which declares no `length` (its subclasses each do) and has no
+    /// instance: a `BufferView`'s glue (an `ArrayBufferView` held as `any`) dispatches to it as to
+    /// every subclass, and it keeps the plain class glue.
+    pub(in crate::lower) fn reflect_typed_array(&self, d: DefId) -> bool {
         self.class_builtin(d).is_some_and(|b| b.typed_len.is_some())
+            && self
+                .find_method(self.reflect_typed_std(d), "length")
+                .is_some()
+    }
+
+    /// Is `d` a std class that a typed array extends but is none itself (`BufferView`, which
+    /// `ArrayBufferView` names, and the abstract `TypedArray`)? `x[i]` of one held as `any` is
+    /// read by the glue of the object's own class.
+    pub(in crate::lower) fn typed_array_base(&self, d: DefId) -> bool {
+        let std = velt_common::std_modules::CANONICAL_PREFIX;
+        if !self.cx.adt_def(d).name.starts_with(std) || self.reflect_typed_array(d) {
+            return false;
+        }
+        (0..self.cx.hir.defs.len()).any(|i| {
+            let s = DefId(i as u32);
+            matches!(self.cx.hir.def(s), hir::Def::Adt(a) if a.kind == hir::AdtKind::Class)
+                && s != d
+                && self.extends(s, d)
+                && self.reflect_typed_array(s)
+        })
+    }
+
+    /// Does the class `s` extend `d` (through any number of bases)?
+    fn extends(&self, s: DefId, d: DefId) -> bool {
+        let mut cur = self.cx.adt_def(s).base;
+        while let Some(b) = cur {
+            match self.cx.kind(b) {
+                TyKind::Adt(c, _) if c == d => return true,
+                TyKind::Adt(c, _) => cur = self.cx.adt_def(c).base,
+                _ => return false,
+            }
+        }
+        false
     }
 
     /// The entries of the typed array class `d` (the type `ty`): the std class's elements, then
@@ -123,9 +191,54 @@ impl FnLower<'_, '_> {
         self.reflect_nothing(text, value);
     }
 
+    /// `x[i]` through `any` of the typed array class `d` held in `data` (`AnyIndex`, `i` an
+    /// `f64`): element `i` for a whole `i` below its length, else `undefined`, as in JavaScript.
+    pub(in crate::lower) fn any_index_typed(
+        &mut self,
+        (data, i): (vir::Local, vir::Local),
+        out: &Place,
+        ty: TyId,
+        d: DefId,
+    ) {
+        let iv = Operand::Copy(Place::local(i));
+        let idx = self.rvalue_temp(Ty::U64, Rvalue::Cast(iv.clone(), Ty::U64));
+        let back = self.rvalue_temp(Ty::F64, Rvalue::Cast(idx.clone(), Ty::F64));
+        let whole = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, back, iv));
+        let (yes, undef) = (self.new_block(), self.new_block());
+        self.branch(whole, yes, undef);
+        self.switch_to(yes);
+        self.typed_element_into((data, ty, d), idx, out, undef);
+        self.switch_to(undef);
+        self.any_nothing_into(hir::Nothing::Undefined, out);
+        self.ret_status(super::super::any_member::ST_OK);
+    }
+
+    /// Element `idx` (a `u64`) of the typed array class `d` held in `data`, boxed into `out`
+    /// (`ST_OK`) when below its std class's length; else to `undef`.
+    pub(in crate::lower) fn typed_element_into(
+        &mut self,
+        (data, ty, d): (vir::Local, TyId, DefId),
+        idx: Operand,
+        out: &Place,
+        undef: vir::BlockId,
+    ) {
+        let std = self.reflect_typed_std(d);
+        let len = self.reflect_typed_len(data, ty, std);
+        let inside = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Lt, idx.clone(), len));
+        let read = self.new_block();
+        self.branch(inside, read, undef);
+        self.switch_to(read);
+        let obj = self.any_value_place(data, ty);
+        let get = self.reflect_method(std, velt_common::std_key!(typed_array_get));
+        let v = self.reflect_call(get, Operand::Copy(obj), vec![idx], Ty::F64);
+        let f64_ = self.cx.intern(TyKind::Float(hir::FloatTy::F64));
+        self.reflect_box(v, f64_, out, false);
+        self.ret_status(super::super::any_member::ST_OK);
+    }
+
     /// The std typed array class `d` is or extends (`Uint8Array`, …): the nearest class of std
     /// in its chain.
-    fn reflect_typed_std(&self, d: DefId) -> DefId {
+    pub(in crate::lower) fn reflect_typed_std(&self, d: DefId) -> DefId {
         let mut cur = Some(d);
         while let Some(c) = cur {
             let a = self.cx.adt_def(c);
@@ -144,7 +257,12 @@ impl FnLower<'_, '_> {
 
     /// The `length` of the typed array in the `any` slot `data`, by the std class `std`'s getter,
     /// as a `u64`.
-    fn reflect_typed_len(&mut self, data: vir::Local, ty: TyId, std: DefId) -> Operand {
+    pub(in crate::lower) fn reflect_typed_len(
+        &mut self,
+        data: vir::Local,
+        ty: TyId,
+        std: DefId,
+    ) -> Operand {
         let obj = self.any_value_place(data, ty);
         let length = self.reflect_method(std, "length");
         let n = self.reflect_call(length, Operand::Copy(obj), vec![], Ty::F64);
@@ -153,6 +271,12 @@ impl FnLower<'_, '_> {
 
     /// The method `name` of the std class `d`, or of its nearest base class that has one.
     fn reflect_method(&self, d: DefId, name: &str) -> DefId {
+        self.find_method(d, name)
+            .unwrap_or_else(|| super::super::ice(format_args!("a typed array without `{name}`")))
+    }
+
+    /// The method `name` of the class `d`, or of its nearest base class that has one.
+    fn find_method(&self, d: DefId, name: &str) -> Option<DefId> {
         let mut cur = Some(d);
         while let Some(c) = cur {
             let a = self.cx.adt_def(c);
@@ -162,14 +286,14 @@ impl FnLower<'_, '_> {
                 _ => false,
             });
             if let Some(i) = found {
-                return DefId(i as u32);
+                return Some(DefId(i as u32));
             }
             cur = match a.base.map(|b| self.cx.kind(b)) {
                 Some(TyKind::Adt(b, _)) => Some(b),
                 _ => None,
             };
         }
-        super::super::ice(format_args!("a typed array without `{name}`"))
+        None
     }
 
     /// The call of the (non-generic, non-throwing) method `m` on `this` with `args`, its

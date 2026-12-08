@@ -185,16 +185,26 @@ impl Cx<'_> {
             TyKind::Adt(d, args) => match self.hir.def(*d) {
                 hir::Def::Adt(_) => true,
                 // A union whose members are boxable (`string | symbol`, an element of the keys
-                // `Reflect.ownKeys` lists): boxed as the member it holds.
+                // `Reflect.ownKeys` lists): boxed as the member it holds. A generic one
+                // (`IteratorResult<T>`, what a generator's `next()` returns) too: a member that is
+                // a type parameter is judged by its argument, and the box takes the member's
+                // type with the arguments in (`variant_tys`).
                 hir::Def::Enum(e) => {
                     e.is_union
-                        && args.is_empty()
+                        && (args.is_empty() || self.generic_union_boxed(*d))
                         && e.variants.iter().all(|v| match v.payload.as_slice() {
-                            // A promise member is boxed as it is (any_await.rs).
                             [p] => {
-                                !self.is_dynamic(*p)
-                                    && (self.any_boxable_plain(*p)
-                                        || matches!(self.raw_kind(*p), TyKind::Promise(..)))
+                                let p = match self.raw_kind(*p) {
+                                    TyKind::Param(k) => match args.get(*k as usize) {
+                                        Some(&a) => a,
+                                        None => return false,
+                                    },
+                                    _ => *p,
+                                };
+                                // A promise member is boxed as it is (any_await.rs).
+                                !self.is_dynamic(p)
+                                    && (self.any_boxable_plain(p)
+                                        || matches!(self.raw_kind(p), TyKind::Promise(..)))
                             }
                             _ => false,
                         })
@@ -273,7 +283,11 @@ impl FnLower<'_, '_> {
                         let next = lw.new_block();
                         lw.switch_to(next);
                     }
-                    [(pp, pt)] => lw.any_box_into(Operand::Copy(pp.clone()), *pt, out),
+                    // A generic union's object member: as its `any` instance (any_generator.rs).
+                    [(pp, pt)] => match lw.shared_member(t, v, *pt) {
+                        Some(shared) => lw.any_box_shared(pp, *pt, shared, out),
+                        None => lw.any_box_into(Operand::Copy(pp.clone()), *pt, out),
+                    },
                     // A zero-sized member (`undefined`, a literal type such as `"a"`): the value
                     // its type names.
                     [] => match lw.cx.variant_tys(t, v).as_slice() {
@@ -348,6 +362,10 @@ impl FnLower<'_, '_> {
         };
         let (data, table) = match self.cx.array_view(t) {
             true => self.view_any_parts(data, table, t),
+            false => (data, table),
+        };
+        let (data, table) = match self.cx.tuple_view(t) {
+            true => self.tuple_view_any_parts(data, table, t),
             false => (data, table),
         };
         let (data, table) = match self.cx.record_view(t) {
@@ -455,7 +473,13 @@ impl FnLower<'_, '_> {
 
     /// Stop with `before` + the string at address `key` + `after`.
     pub(super) fn panic_with_key(&mut self, before: &str, key: &Operand, after: &str) {
+        use super::hook_calls::{self as hooks, ty, HookTy};
         let s = Ty::Agg(STR_AGG);
+        // A symbol's key loses its U+FFFF, as a message known when compiling does
+        // (std/lang/hooks/panic.velt `panicKeyText`). The process ends: the text is never freed.
+        let shown = self.temp(s);
+        hooks::panic_key_text(self, ty::Str::arg(key.clone())).emit_to(self, Place::local(shown));
+        let key = &self.addr(Place::local(shown));
         let a = self.str_lit(before);
         let a = self.operand_addr(a, s);
         let ab = self.temp(s);
@@ -466,7 +490,7 @@ impl FnLower<'_, '_> {
         let all = self.temp(s);
         let allp = self.addr(Place::local(all));
         self.call_rt(Rt::StrConcat, vec![abp, c, allp.clone()], None);
-        self.call_rt(Rt::Panic, vec![allp], None);
+        self.panic_call(allp);
     }
 
     /// `AnyGet`: `o[k]` with a string key, or an `any` key read by its `typeof`.
@@ -696,8 +720,7 @@ impl FnLower<'_, '_> {
             }
             None if vals.is_empty() => (cint(0, Ty::Ptr), cint(0, Ty::U64)),
             None => {
-                let tup = self.cx.intern(TyKind::Tuple(vec![ty; vals.len()]));
-                let tvt = self.cx.ty(tup);
+                let tvt = self.cx.any_args_ty(vals.len());
                 let buf = Place::local(self.temp(tvt));
                 for (k, v) in vals.into_iter().enumerate() {
                     self.assign(proj(&buf, Proj::Field(k as u32)), Rvalue::Use(v));

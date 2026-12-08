@@ -30,9 +30,6 @@
 //! - `constfold`: sparse conditional constant propagation + folding, branch folding,
 //!   devirtualization of calls through constant function pointers.
 //! - `addr_forward`: places through a pointer that always holds `&a…` name `a…` directly.
-//! - `null_stores`: the null a pointer starts with goes when no read sees it.
-//! - `null_drops`: the drop entry of an environment in the frame that is only ever null is null
-//!   where the drop loads it, so that its call goes and `sroa` can split the environment.
 //! - `heap_sroa`: heap objects that never escape the function (`new` of a small class whose
 //!   methods were inlined) live in aggregate locals instead; no allocation, no free.
 //! - `enum_sroa`: splits enum locals (a throwing callee's `Result` once inlined) used only
@@ -149,12 +146,9 @@ mod locals;
 mod map_probe;
 mod module_state;
 mod noalias;
-mod null_drops;
 mod null_exits;
-mod null_stores;
 mod numrep;
 mod parallel;
-mod pointer_calls;
 mod range_versions;
 mod scc;
 mod simplify_cfg;
@@ -472,6 +466,9 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
                     speed_round(program, &mut budget, &mut specs, served, t);
                 }
             }
+            // Carried call-site hints stand for one join each (`inline::hints`), settled while the
+            // inliner's record of where they came from still names these functions.
+            t.time("inline_hints", || budget.settle_hints(program));
             // What inlining left without callers, before the passes below go over every function.
             t.time("dead_funcs", || dead_funcs::run(program));
             // The loops around appends, once inlining has put them there, copied (module doc).
@@ -656,6 +653,8 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
     }
     let speed = matches!(level, OptLevel::Speed);
     t.time("heap_calls", || heap_calls::run(program, speed));
+    // Call-site hints stand for one call site (`inline::hints`); `settle` ran at `Speed` only.
+    t.time("inline_hints", || inline::hints::check(program, speed));
     t.time("dead_funcs", || dead_funcs::run(program));
 }
 
@@ -743,44 +742,57 @@ fn speed_round(
         .filter(|(f, l)| *l && !f.blocks.is_empty() && served.optimizes(f));
     let (aggs, statics) = (&program.aggs, &program.statics);
     let vtables = std::sync::atomic::AtomicBool::new(false);
+    // Per function whose objects' vtables became known, the callees its calls through them now
+    // name directly: the next round inlines them whatever is left of the budget (`inline`).
+    let made_direct = std::sync::Mutex::new(Vec::<(String, Vec<vir::FuncId>)>::new());
     changed |= each_function(funcs.map(|(f, _)| f), t, |t, func| {
         let mut changed = t.time("vtable_loads", || {
             vtable_loads::run(aggs, statics, allocator, func)
         });
         changed |= t.time("constfold", || constfold::run(&fold, func));
-        let pointer_calls = pointer_calls::any(func);
-        if pointer_calls {
-            changed |= t.time("null_stores", || null_stores::run(func));
-        }
         changed |= t.time("copyprop", || copyprop::run(func));
         changed |= t.time("addr_forward", || addr_forward::run(aggs, func));
-        if pointer_calls {
-            changed |= null_drops::run_cleaned(aggs, &fold, func, t);
-        }
         let sroa = t.time("heap_sroa", || heap_sroa::run(aggs, allocator, func));
         if sroa.vtables {
             vtables.store(true, std::sync::atomic::Ordering::Relaxed);
             // Their calls direct in this round, for the next one to inline.
+            let mut before: Vec<vir::FuncId> = callgraph::direct_calls(func).collect();
+            before.sort_unstable();
             t.time("vtable_loads", || {
                 vtable_loads::run(aggs, statics, allocator, func)
             });
             t.time("constfold", || constfold::run(&fold, func));
+            let mut direct: Vec<vir::FuncId> = (callgraph::direct_calls(func))
+                .filter(|c| before.binary_search(c).is_err())
+                .collect();
+            direct.sort_unstable();
+            direct.dedup();
+            if !direct.is_empty() {
+                let mut made = made_direct.lock().unwrap_or_else(|e| e.into_inner());
+                made.push((func.symbol.clone(), direct));
+            }
         }
         changed |= sroa.any();
         changed |= t.time("enum_sroa", || enum_sroa::run(aggs, func));
-        let split = t.time("sroa", || sroa::run(aggs, func));
-        changed |= split;
-        if split && pointer_calls && pointer_calls::of_known_function(func) {
-            // A function value split into locals: its calls direct in this round, for the next
-            // one to inline.
-            t.time("constfold", || constfold::run(&fold, func));
-        }
+        changed |= t.time("sroa", || sroa::run(aggs, func));
         changed |= t.time("dce", || dce::run(aggs, func));
         changed |= t.time("thread_tags", || thread_tags::run(aggs, func));
         changed |= t.time("decided_tests", || decided_tests::run(func));
         changed |= t.time("simplify_cfg", || simplify_cfg::run(func));
         changed
     });
+    let made_direct = made_direct.into_inner().unwrap_or_else(|e| e.into_inner());
+    if !made_direct.is_empty() {
+        let by_symbol: rustc_hash::FxHashMap<&str, vir::FuncId> = (program.funcs.iter())
+            .enumerate()
+            .map(|(i, f)| (f.symbol.as_str(), vir::FuncId(i as u32)))
+            .collect();
+        for (symbol, callees) in made_direct {
+            if let Some(&caller) = by_symbol.get(symbol.as_str()) {
+                budget.made_direct.insert(caller, callees);
+            }
+        }
+    }
     Round {
         changed,
         vtables: vtables.into_inner(),

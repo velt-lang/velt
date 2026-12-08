@@ -18,11 +18,27 @@ pub(super) enum Case {
     Unknown,
 }
 
-/// The directory listings read so far, by directory.
+/// The directory listings read so far, by directory, and which paths are files and directories:
+/// every import of a file probes its candidates again, and the files do not change while a
+/// program loads.
 #[derive(Default)]
-pub(super) struct DirNames(RefCell<HashMap<PathBuf, Vec<String>>>);
+pub(super) struct DirNames {
+    listings: RefCell<HashMap<PathBuf, Vec<String>>>,
+    files: RefCell<HashMap<PathBuf, bool>>,
+    dirs: RefCell<HashMap<PathBuf, bool>>,
+}
 
 impl DirNames {
+    /// Whether `path` is a file ([`vpm::probe::is_file`], noted for the build stamp).
+    pub(super) fn is_file(&self, path: &Path) -> bool {
+        remember(&self.files, path, vpm::probe::is_file)
+    }
+
+    /// Whether `path` is a directory ([`Path::is_dir`]).
+    pub(super) fn is_dir(&self, path: &Path) -> bool {
+        remember(&self.dirs, path, Path::is_dir)
+    }
+
     /// How the components of `file` below `base` compare with the names on disk. A file that is
     /// not below `base` is [`Case::Unknown`].
     pub(super) fn case_of(&self, file: &Path, base: &Path) -> Case {
@@ -56,7 +72,7 @@ impl DirNames {
 
     /// The entry of `dir` named `name`, else the only one whose name differs from it in case.
     fn find(&self, dir: &Path, name: &str) -> Option<String> {
-        let mut cache = self.0.borrow_mut();
+        let mut cache = self.listings.borrow_mut();
         let names = cache.entry(dir.to_path_buf()).or_insert_with(|| list(dir));
         if names.iter().any(|n| n == name) {
             return Some(name.to_string());
@@ -66,6 +82,20 @@ impl DirNames {
         let first = matches.next()?;
         matches.next().is_none().then(|| first.clone())
     }
+}
+
+/// `probe(path)`, asked once per path in `seen`.
+fn remember(
+    seen: &RefCell<HashMap<PathBuf, bool>>,
+    path: &Path,
+    probe: impl FnOnce(&Path) -> bool,
+) -> bool {
+    if let Some(&is) = seen.borrow().get(path) {
+        return is;
+    }
+    let is = probe(path);
+    seen.borrow_mut().insert(path.to_path_buf(), is);
+    is
 }
 
 /// The names in `dir` (the empty path is the current directory).
@@ -173,6 +203,23 @@ mod tests {
         // Only the part below the base is compared.
         let sub = base.join("Lib");
         assert_eq!(names.case_of(&sub.join("util.velt"), &sub), Case::Exact);
+    }
+
+    #[test]
+    fn probes_are_asked_once_per_load() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, file) = (tmp.path().join("lib"), tmp.path().join("lib/util.velt"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&file, "").unwrap();
+        let names = DirNames::default();
+        assert!(names.is_file(&file) && !names.is_file(&dir));
+        assert!(names.is_dir(&dir) && !names.is_dir(&file));
+        assert!(!names.is_file(&dir.join("x.velt")));
+        // The answers stay what the load saw first.
+        std::fs::remove_file(&file).unwrap();
+        std::fs::write(dir.join("x.velt"), "").unwrap();
+        assert!(names.is_file(&file) && !names.is_file(&dir.join("x.velt")));
+        assert!(DirNames::default().is_file(&dir.join("x.velt")));
     }
 
     #[test]

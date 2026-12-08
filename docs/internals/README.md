@@ -58,9 +58,7 @@ and the test tiers, see [CONTRIBUTING.md](../../CONTRIBUTING.md).
    `Cursor.int` ⇄ `Cursor.real` does not keep its entry out of the loops that call it),
    `const_fields`, and per function (on several threads when there are enough functions, like
    every per-function loop of the release pipeline: `velt_opt::parallel`) `vtable_loads`,
-   `constfold`, `null_stores` (the null a pointer starts with, when no read sees it), `copyprop`,
-   `addr_forward`, `null_drops` (a closure's environment in the frame whose drop entry is only
-   ever null loses the call through it, so `sroa` can split it), `heap_sroa`, `enum_sroa` (an enum local such as a
+   `constfold`, `copyprop`, `addr_forward`, `heap_sroa`, `enum_sroa` (an enum local such as a
    throwing call's `Result`, split into one local per slot its variants use), `sroa`, `dce`,
    `thread_tags` (a jump into the test of an inlined callee's `Result` tag that the jumping
    block just set goes where the tag sends it) and `simplify_cfg`; then `dead_funcs`,
@@ -158,9 +156,9 @@ reactor (`std/lang/hooks/reactor_*.velt`). TLS (`std/net/tls`) and HTTP are
 written in Velt (`std/net/http`), and the database drivers are packages (`packages/sqlite`,
 `packages/postgres`, `packages/redis`). On native targets the executor that runs tasks, microtasks
 and timers is written in Velt (`std/lang/hooks/sched.velt`): lowering calls its hooks where it would
-call the runtime's executor (`crates/velt_vir/src/lower/sched.rs`), and the runtime's few remaining
-leaves wake its tasks through a C waker. `velt_rt_wasm` is the single-threaded WebAssembly runtime, which keeps its
-own executor.
+call the runtime's executor (`crates/velt_vir/src/lower/sched.rs`); no runtime has a future of its
+own. `velt_rt_wasm` is the single-threaded WebAssembly runtime; its programs run on the same
+executor in Velt, on their one thread.
 
 ## Crates
 
@@ -266,6 +264,9 @@ whether it is implemented, partly implemented, accepted or proposed.
 
 - [The string core in std](design/string-core.md): the plan that moves velt_rt's strings
   (buffers, builder, `u8[]` conversions) into std, S0 to S5 (#2196)
+- [The end of the Rust runtime](design/runtime-end.md): what is left of velt_rt, velt_rt_host,
+  velt_rt_shared and velt_rt_wasm, the entry and statics in std, and what executables and
+  `velt dev` link without them (#2196)
 - [Standard library layout](design/std-layout.md): `velt/<area>` imports and the rules
   `std-lint` enforces.
 - [Standard library checked and loaded on demand](design/lazy-std.md).

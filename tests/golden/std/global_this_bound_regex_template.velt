@@ -1,0 +1,21 @@
+// A parameter named `globalThis` after a regular expression with a backtick, and one declared
+// by an arrow function inside a template's `${…}`: `[globalThis.Symbol.iterator]` reads the
+// parameter there, not the well-known symbol (#4384). A regular expression is not on wasm, so
+// this is a `std/` golden.
+type H = { Symbol: { iterator: string } };
+const re = /`/;
+function keys(globalThis: H): string[] {
+  const o: Record<string, number> = {};
+  o[globalThis.Symbol.iterator] = 1;
+  return Object.keys(o);
+}
+console.log(re.test("`"), keys({ Symbol: { iterator: "re" } }));
+const q = `end`;
+console.log(q);
+const h: H = { Symbol: { iterator: "arrow" } };
+const s = `${((globalThis: H): string => {
+  const o: Record<string, number> = {};
+  o[globalThis.Symbol.iterator] = 1;
+  return Object.keys(o).join(",");
+})(h)}`;
+console.log(s);

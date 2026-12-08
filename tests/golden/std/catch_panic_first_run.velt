@@ -1,0 +1,68 @@
+// check: also with VELT_THREADS=4
+// `catchPanic` around a body whose promise ends in its first run (#4535: such a start never binds
+// to its task): one that returns at once, many in a row, one that panics before any wait (caught
+// as a `PanicError`, printed when it happens), one that throws before any wait (the error comes
+// through as itself), one nested in another's first run whose inner body panics, one whose body
+// starts a promise that panics at once and is awaited, and one that waits first. After each, an
+// ordinary start that ends at once still runs as before.
+import { catchPanic, PanicError } from "velt/task";
+
+async function value(v: number): Promise<number> {
+  return v;
+}
+
+async function panicsNow(tag: string): Promise<number> {
+  panic(`first run ${tag}`);
+  return 0;
+}
+
+async function throwsNow(tag: string): Promise<number> {
+  throw new Error(`thrown ${tag}`);
+}
+
+async function waitsThenPanics(tag: string): Promise<number> {
+  await Promise.resolve(0);
+  panic(`after a wait ${tag}`);
+  return 0;
+}
+
+async function startsOne(tag: string): Promise<number> {
+  const inner = panicsNow(tag);
+  return (await inner) + 1;
+}
+
+async function attempt(what: string, body: () => Promise<number>): Promise<void> {
+  try {
+    const v = await catchPanic(body);
+    console.log(`${what}: ${v}`);
+  } catch (e) {
+    if (e instanceof PanicError) {
+      console.log(`${what}: panic ${e.message.split(" at ")[0]}`);
+    } else {
+      console.log(`${what}: error ${(e as Error).message}`);
+    }
+  }
+  const after = value(1);
+  console.log(`${what} then: ${await after}`);
+}
+
+async function main() {
+  await attempt("at once", () => value(7));
+  let sum = 0;
+  for (let i = 0; i < 100; i++) {
+    sum += await catchPanic(() => value(i));
+  }
+  console.log(`a hundred: ${sum}`);
+  await attempt("panics", () => panicsNow("a"));
+  await attempt("throws", () => throwsNow("b"));
+  await attempt("nested", async () => {
+    try {
+      return await catchPanic(() => panicsNow("inner"));
+    } catch (e) {
+      return -1;
+    }
+  });
+  await attempt("started inside", () => startsOne("c"));
+  await attempt("waits first", () => waitsThenPanics("d"));
+  await attempt("at once again", () => value(8));
+}

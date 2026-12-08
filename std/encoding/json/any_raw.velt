@@ -167,7 +167,7 @@ function writeMembers(
 ): bool {
   const n = entryCount(v);
   if (n < 0) {
-    // std's `WeakMap` and `WeakSet` (any.velt).
+    // What any.velt cannot write either.
     writeJsonAny(w, v, "");
     return false;
   }

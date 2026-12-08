@@ -38,7 +38,8 @@ pub use warm::{compile_for_jit_warm, copy_files};
 pub(crate) mod stamp;
 mod std_cache;
 pub(crate) use std_cache::{
-    prebuilt_library_files, prebuilt_link_library, prebuilt_ship, prebuilt_warm,
+    prebuilt_library_files, prebuilt_link_library, prebuilt_say_link, prebuilt_ship, prebuilt_warm,
+    PREBUILT_SAY,
 };
 mod timings;
 
@@ -411,9 +412,18 @@ fn load_modules(
     Ok(loaded)
 }
 
-/// Does the build's target run on the executor in Velt (any but a wasm target)?
+/// Does the build's target run on the executor in Velt? Native targets, WASI (on its one thread)
+/// and a JS host (in the turns the host drives, std/lang/hooks/sched_host.velt; #3905).
 pub(crate) fn native_executor(opts: &BuildOptions) -> bool {
-    !(opts.target.as_deref()).is_some_and(velt_codegen_llvm::is_wasm)
+    match opts.target.as_deref() {
+        Some(t) if velt_codegen_llvm::is_wasm(t) => {
+            matches!(
+                t.trim(),
+                "wasm32-wasip1" | "wasm32-wasi" | "wasm32-unknown-unknown"
+            )
+        }
+        _ => true,
+    }
 }
 
 /// The prebuilt hook modules' objects a check of the program may call (`std_cache::prebuilt`):
@@ -596,6 +606,10 @@ fn lower_checked(
     // What runs before std's start-up check of the CPU is compiled for the baseline CPU, and
     // the std cache never serves it compiled for `--cpu` (`velt_vir::start_up`).
     velt_vir::start_up::mark_baseline(&mut program);
+    // A WebAssembly object calls the runtime's writer itself (`prebuilt_object::build`).
+    if dest == VirFor::Link && !velt_codegen_llvm::is_wasm(&target) {
+        std_cache::prebuilt_export_calls_out(sess, &mut program);
+    }
     // The std cache (#1728), around the optimizer. A generator host stays whole:
     // `check_generator_host` looks through its code.
     let std_use = match dest == VirFor::Link && !sess.generator_build {
@@ -683,6 +697,24 @@ pub fn compile_for_jit(
     opts: &BuildOptions,
 ) -> Result<vir::Program, BuildError> {
     on_pipeline_thread(|| compile_to_vir_linking(sess, opts, VirFor::Jit))
+}
+
+/// [`compile_for_jit`] with what module resolution looked at, as a stamped build notes it: the
+/// inputs of a generator host the JIT runs (`velt __generate-host`), for the program's stamp.
+pub fn compile_for_jit_noted(
+    sess: &mut Session,
+    opts: &BuildOptions,
+) -> (Result<vir::Program, BuildError>, vpm::probe::Seen) {
+    let mut seen = vpm::probe::Seen::default();
+    let program = on_pipeline_thread(|| {
+        let (program, noted) = vpm::probe::record(|| {
+            stamp::note_project(opts);
+            compile_to_vir_linking(sess, opts, VirFor::Jit)
+        });
+        seen = noted;
+        program
+    });
+    (program, seen)
 }
 
 /// Parse + sema only (`velt check`), on a large-stack thread: every diagnostic the front end

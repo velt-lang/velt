@@ -125,7 +125,10 @@ impl FnCx<'_, '_> {
     /// [`reads_past_end`](Self::reads_past_end)): the statements binding `a` and `k`
     /// to temporaries where reading them again could differ, the test `k >= 0 && k < a.length`
     /// and the read `a[k]`, all in terms of those.
-    fn element_test(&mut self, e: &ast::Expr) -> Option<(Vec<hir::Stmt>, ast::Expr, ast::Expr)> {
+    pub(super) fn element_test(
+        &mut self,
+        e: &ast::Expr,
+    ) -> Option<(Vec<hir::Stmt>, ast::Expr, ast::Expr)> {
         let mut e = e;
         while let E::Paren(inner) = &e.kind {
             e = inner;

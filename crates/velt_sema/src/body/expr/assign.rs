@@ -167,6 +167,9 @@ impl FnCx<'_, '_> {
                 None
             }
         };
+        if let Some(p) = &place {
+            self.note_optional_write(p);
+        }
         place.map(AssignTarget::Place)
     }
 
@@ -455,6 +458,7 @@ impl FnCx<'_, '_> {
                         false => Want::Move,
                     };
                     let v = s.expr(value, Some(s.store_hint(&place, None, value)), want);
+                    let v = s.void_store(&place, v);
                     // A local declared from a literal takes the type of what it is assigned
                     // (`literal_locals`); other places are a typed position.
                     if s.literal_assign(&place, &v) {
@@ -472,7 +476,7 @@ impl FnCx<'_, '_> {
             self.unnarrow_fields(target);
             if let H::Local(l, _) = place.kind {
                 self.check_capture_assign(l, target.span);
-                self.unnarrow(l);
+                self.unnarrow_assigned(l);
             }
             self.narrow_after_assign(&place, target, value, &v);
             let (mut place, mut stmts) = (place, Vec::new());
@@ -501,9 +505,9 @@ impl FnCx<'_, '_> {
             let mut place = place;
             let mut stmts = Vec::new();
             self.hoist_indices(&mut place, &mut stmts);
-            // `s += n`: the number is appended as `String(n)` writes it (#740), and a narrowed
-            // value as it is (`checked_copies`).
-            let v = self.as_is_expr(value, Some(lty), Want::Borrow);
+            // `s += n`: the number is appended as `String(n)` writes it (#740), a narrowed value
+            // as it is (`checked_copies`); `n` typed as in `s + n` (`concat_side`, #4506).
+            let v = self.as_is_concat_side(value);
             // `s += a` with an `any` `a` appends `String(a)`, as `s + a` does (not a checked
             // conversion to `string`).
             let v = match self.any_to_source(v) {
@@ -715,11 +719,11 @@ impl FnCx<'_, '_> {
             return self.with_temps(stmts, ca);
         }
         if !self.cx.ty.is_numeric(lty) {
-            if !self.cx.ty.is_bottom(lty) {
-                let tn = self.cx.display(lty);
-                self.cx
-                    .err(format!("cannot apply `{opname}` to type `{tn}`"), span);
-            }
+            let Some(tn) = (!self.cx.ty.is_bottom(lty)).then(|| self.cx.display(lty)) else {
+                return self.bottom_place(&place, span);
+            };
+            self.cx
+                .err(format!("cannot apply `{opname}` to type `{tn}`"), span);
             return self.error_expr(span);
         }
         let one = if self.cx.ty.is_float(lty) {

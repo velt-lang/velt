@@ -34,13 +34,16 @@
 //! - **Ternary** → `ExprKind::If`. Statement `if` without braces is a one-statement block.
 
 mod added_bodies;
+mod any_take;
 mod arrow_scans;
 mod assign_ends;
 mod assign_narrow;
 pub(crate) mod assigned;
 mod checked_copies;
+pub(crate) mod closure_arrays;
 mod closure_assigned;
 pub(crate) mod closure_group;
+mod comma;
 mod const_borrow;
 mod consume;
 mod ctor;
@@ -60,6 +63,7 @@ mod for_iter;
 mod for_map;
 mod for_map_held;
 mod forward_consts;
+mod forward_trials;
 mod frame;
 mod gated;
 mod generated_bodies;
@@ -84,6 +88,7 @@ mod literal_patterns;
 mod locals;
 mod loops;
 pub(crate) mod moved_const;
+mod must_return;
 pub(crate) mod narrow;
 mod narrow_falsy;
 mod narrow_generic;
@@ -103,16 +108,18 @@ pub(crate) mod recheck;
 pub(crate) mod recursion;
 pub(crate) mod returns;
 mod stmt;
+mod stmt_shapes;
 mod stored_all;
 mod this_patterns;
 pub(crate) use readonly_arrays::is_readonly_array;
 pub(crate) use readonly_arrays::{is_readonly_type, NUMBER_RECORD};
-pub(crate) use stmt::closure_def;
+pub(crate) use stmt_shapes::closure_def;
 pub(crate) mod switch;
 mod unsafe_code;
 pub(crate) use unsafe_code::unsafe_fn;
 mod untyped_let;
 pub(crate) mod using;
+mod void_local;
 mod written_type;
 mod yield_infer;
 
@@ -342,6 +349,13 @@ pub(crate) struct FnCx<'a, 'm> {
     pub trial_answers: FxHashMap<(Span, TyId, Vec<NamedLocal>), Option<TyId>>,
     pub trial_closures: FxHashMap<(Span, Option<TyId>, Vec<NamedLocal>), TyId>,
     pub arrow_trials: FxHashMap<(Span, Vec<NamedLocal>), TyId>,
+    /// How each string concatenation's operand checked inside another one (and to what type),
+    /// how many are being checked, how many of their trials are running, and what the decided
+    /// ones inside the current check gave (`expr/concat_hint.rs`).
+    pub concat_choices: FxHashMap<(Span, Vec<NamedLocal>), (expr::concat_hint::ConcatChoice, TyId)>,
+    pub concat_depth: u32,
+    pub concat_trials: u32,
+    pub concat_marks: expr::concat_hint::ConcatMarks,
     /// Whether a `catch` body (by span, with the enclosing locals it names as they read) takes
     /// Node's `TypeError` (`expr::catch_any`): decided once, not once per trial check of an
     /// enclosing `catch` body (exponential in their nesting).
@@ -463,8 +477,8 @@ pub(crate) struct FnCx<'a, 'm> {
     pub forward_unbounded: std::cell::Cell<bool>,
     /// The operand of a type assertion: a narrowed `any` / `unknown` there reads as it is.
     pub dynamic_raw: Option<Span>,
-    /// The types of variables declared before their declaration, by name (`forward_consts`).
-    pub forward_tys: rustc_hash::FxHashMap<Span, TyId>,
+    /// The trial checks of variables used before their declaration (`forward_trials`).
+    pub forward: forward_trials::Trials,
     /// Locals declared from integer literals and their uses (`literal_locals`).
     pub literal: literal_locals::LiteralLocals,
     /// The span of the JSX element whose template may be its string (`expr/jsx/list_fold.rs`),
@@ -499,6 +513,10 @@ pub(crate) struct FnCx<'a, 'm> {
     pub this_defaulted: rustc_hash::FxHashSet<Span>,
     /// The expression statement being checked, whose value is discarded (`expr_stmt`).
     pub discard_at: Option<Span>,
+    /// `push` calls that give nothing, as before `push` gave its length: any in a function's
+    /// inferred result, a branch of a `?:`, an element or value of a literal, an optional one
+    /// where `void` is expected, an awaited one (`expr/push_rule.rs`).
+    pub void_pushes: rustc_hash::FxHashSet<Span>,
     /// The member of a recursive closure group whose arrow is about to be checked: group,
     /// member and its definition.
     pub pending_member: Option<(usize, usize, DefId)>,
@@ -508,6 +526,9 @@ pub(crate) struct FnCx<'a, 'm> {
     pub adapting: bool,
     /// The spans of the arrays `pack_rest` builds of a call's rest arguments (`expr/spread_param.rs`).
     pub rest_packs: rustc_hash::FxHashSet<Span>,
+    /// The late `const`s (by name span) whose reads in this body throw their `ReferenceError`
+    /// (`throws::tdz_stops`).
+    pub tdz_thrown: rustc_hash::FxHashSet<Span>,
 }
 
 impl<'a, 'm> FnCx<'a, 'm> {
@@ -539,7 +560,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             forwarding_items: Default::default(),
             forward_unbounded: Default::default(),
             dynamic_raw: None,
-            forward_tys: Default::default(),
+            forward: Default::default(),
             f: frame,
             outer: vec![],
             std_callback: None,
@@ -562,6 +583,10 @@ impl<'a, 'm> FnCx<'a, 'm> {
             trial_answers: FxHashMap::default(),
             trial_closures: FxHashMap::default(),
             arrow_trials: FxHashMap::default(),
+            concat_choices: FxHashMap::default(),
+            concat_depth: 0,
+            concat_trials: 0,
+            concat_marks: Default::default(),
             catch_choices: FxHashMap::default(),
             arrow_scans: Default::default(),
             detached: false,
@@ -607,9 +632,11 @@ impl<'a, 'm> FnCx<'a, 'm> {
             this_casts: Default::default(),
             this_defaulted: Default::default(),
             discard_at: None,
+            void_pushes: Default::default(),
             pending_member: None,
             adapting: false,
             rest_packs: Default::default(),
+            tdz_thrown: Default::default(),
         }
     }
 

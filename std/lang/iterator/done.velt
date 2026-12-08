@@ -1,0 +1,11 @@
+// velt/lang/iterator (internal): the finished result of std's iterators.
+
+/**
+ * A finished iterator's result, `{ value: undefined, done: true }`, as JS's iterators and
+ * generators give it (it prints the `value`, and `"value" in r` sees it). Every iterator std
+ * has returns this one: arrays, maps, sets, strings, generators, async generators, iterator
+ * helpers, a stream's reader and async iterator, and the parts of fetch bodies (#1584).
+ */
+export function iteratorDone<T>(): IteratorResult<T> {
+  return { value: undefined, done: true };
+}

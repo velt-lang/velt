@@ -223,7 +223,7 @@ function wokenSlow(k: usize): void {
   }
   const g = gate();
   m.st(w + t.E_TURN_SEEN, g);
-  if (m.ld32(w + t.E_DISPATCH) !== t.D_INPUT && runOld(w, g)) {
+  if ((m.ld32(w + t.E_DISPATCH) & t.D_INPUT) === 0 && runOld(w, g)) {
     mark(w, k);
   }
 }
@@ -275,7 +275,7 @@ function wokeOnSlow(k: usize): void {
     return;
   }
   const g = gate();
-  if (m.ld32(w + t.E_DISPATCH) === t.D_INPUT || !runOld(w, g)) {
+  if ((m.ld32(w + t.E_DISPATCH) & t.D_INPUT) !== 0 || !runOld(w, g)) {
     return;
   }
   mark(w, k);
@@ -323,11 +323,13 @@ export function mark(w: usize, k: usize): void {
 /**
  * A run of task `k` starts on worker `w` (sched_run.velt `run`), its state changed to `RUNNING`
  * from `was` by a swap (a wake can no longer clear `S_FRESH`): before its `E_CURRENT` (a release),
- * which the decision reads first (`inLaterTurn`); `mode`: its `E_MODE`. Whether the caller tries a
- * decision: this worker acknowledged a flip, or a marked run before ended.
+ * which the decision reads first (`inLaterTurn`); `mode`: its `E_MODE`. What the caller does
+ * before the poll: nothing (`RUN`); tries a decision (`DECIDE`): this worker acknowledged a flip,
+ * a marked run before ended, or the run is a later turn's while a decision waits; or queues the
+ * task again instead (`DEFER`, `runningSlow`).
  */
 @inline("always")
-export function running(w: usize, k: usize, was: u32, mode: u32): bool {
+export function running(w: usize, k: usize, was: u32, mode: u32): u32 {
   // One load: a decision waits, or debug counters are on (`CHECKS`).
   if ((GATE.load("relaxed") & ((CHECKS as u64) | 1)) !== 0) {
     return runningSlow(w, k, was, mode);
@@ -338,11 +340,16 @@ export function running(w: usize, k: usize, was: u32, mode: u32): bool {
     // other worker's decision, and a flip during its run is that run's listing, `listed`.)
     m.st(w + t.E_TURN, was as usize);
   }
-  return false;
+  return RUN;
 }
 
+/** `running`'s answers. */
+export const RUN: u32 = 0;
+export const DECIDE: u32 = 1;
+export const DEFER: u32 = 2;
+
 @noInline
-function runningSlow(w: usize, k: usize, was: u32, mode: u32): bool {
+function runningSlow(w: usize, k: usize, was: u32, mode: u32): u32 {
   const g = gate();
   if ((g & CHECKS) !== 0) {
     tt.arrived(k);
@@ -351,16 +358,22 @@ function runningSlow(w: usize, k: usize, was: u32, mode: u32): bool {
       if (mode !== 0) {
         m.st(w + t.E_TURN, was as usize);
       }
-      return false;
+      return RUN;
     }
   }
   let decide = flushOld(w);
+  const fresh = (m.load32(k + t.T_SKIPPED) & TURN) === 0 && tf.freshQueued(k, was);
   if (m.ld(w + t.E_TURN_ACK) !== g) {
     // The first run since the flip: what this worker holds is old work, this task too (taken from
     // its queues just now), unless a yield queued it.
-    ta.ack(w, g);
-    if (!tf.freshQueued(k, was)) {
+    const held = ta.ack(w, g);
+    if (!fresh) {
       mark(w, k);
+    } else if (held) {
+      // A later turn's task, popped before the turn's work this worker holds (a task the turn
+      // spawned here): the acknowledgement's order (`to.deciding`) came after that pop, so the
+      // task goes back behind that work, which then runs first, as in Node (#4429).
+      return DEFER;
     }
     decide = true;
   }
@@ -372,12 +385,17 @@ function runningSlow(w: usize, k: usize, was: u32, mode: u32): bool {
     // mark it again meanwhile: taken with the change that clears it.
     m.and32(k + t.T_SKIPPED, ~TURN);
     m.st(w + t.E_TURN, OLD);
-  } else if (tf.freshQueued(k, was)) {
+  } else if (fresh) {
+    // A later turn's run while a decision waits: it tries the decision and waits for the
+    // monitor's moves first (sched_node_handed.velt `beforeRun`). A move that began after the
+    // flip, or ended just before this run, may hold the decision with this worker's flip
+    // acknowledged already, and the run's claim would count, though Node reports first (#4429).
     m.st(w + t.E_TURN, FRESH_RUN);
+    decide = true;
   } else {
     m.st(w + t.E_TURN, g);
   }
-  return decide;
+  return decide ? DECIDE : RUN;
 }
 
 /** Worker `w`, between runs: the end of its last run, if marked, counts now. */

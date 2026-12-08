@@ -394,7 +394,7 @@ impl<'h> Cx<'h> {
     }
 
     /// [`subst`](Self::subst) without canonicalizing.
-    fn subst_raw(&mut self, t: TyId, targs: &[TyId]) -> TyId {
+    pub(super) fn subst_raw(&mut self, t: TyId, targs: &[TyId]) -> TyId {
         if targs.is_empty() {
             return t;
         }
@@ -531,6 +531,11 @@ impl<'h> Cx<'h> {
                         let b = self.intern(TyKind::Bool);
                         tys.extend(std::iter::repeat_n(b, flags));
                     }
+                    // Then the object's key order, when its type's is each object's own
+                    // (`order_slot`).
+                    if self.per_object(d) {
+                        tys.push(self.intern(TyKind::Int(hir::IntTy::U64)));
+                    }
                     tys
                 }
                 hir::Def::Enum(e) => {
@@ -574,6 +579,27 @@ impl<'h> Cx<'h> {
             .filter(|&f| !self.is_unit(f))
             .count() as u32;
         Some(stored + rank)
+    }
+
+    /// The VIR field index of the key order word of a struct / object value of `t`, when its
+    /// type's key order is each object's own (`key_order.rs`): after the presence flags.
+    pub(super) fn order_slot(&mut self, t: TyId) -> Option<u32> {
+        let TyKind::Adt(d, _) = self.kind(t) else {
+            return None;
+        };
+        if !self.per_object(d) {
+            return None;
+        }
+        let hir::Def::Adt(a) = self.hir.def(d) else {
+            return None;
+        };
+        let flags = a.fields.iter().filter(|f| f.presence).count() as u32;
+        let stored = self
+            .adt_field_tys(t)
+            .into_iter()
+            .filter(|&f| !self.is_unit(f))
+            .count() as u32;
+        Some(stored + flags)
     }
 
     /// Field types of a struct/class/anon instance, substituted with its type args.

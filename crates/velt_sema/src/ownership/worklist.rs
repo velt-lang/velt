@@ -9,7 +9,7 @@
 //! call chain in one pass instead of one whole-program round per call level; only recursion
 //! and dynamic dispatch send work back to bodies already visited.
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::hash_map::Entry;
 use std::collections::BTreeSet;
 
@@ -27,6 +27,8 @@ pub(super) struct Worklist {
     order: Vec<DefId>,
     /// Positions (into `order`) of the bodies that read a def, the def's own body included.
     readers: FxHashMap<DefId, Vec<usize>>,
+    /// The bodies that read their own def (a recursive call, a reference to themselves).
+    reads_itself: FxHashSet<DefId>,
     /// Dispatch groups (`Dispatch`) that contain a def.
     groups: FxHashMap<DefId, Vec<usize>>,
     bodies: BTreeSet<usize>,
@@ -37,8 +39,14 @@ pub(super) struct Worklist {
 }
 
 impl Worklist {
-    /// Everything pending, with the read dependencies of every body in `fns`.
-    pub(super) fn new(cx: &mut Ctx, fns: &[DefId], dispatch: &Dispatch) -> Worklist {
+    /// The bodies of `from` pending (`None`: all of `fns`) and every dispatch group, with the
+    /// read dependencies of every body in `fns`.
+    pub(super) fn new(
+        cx: &mut Ctx,
+        fns: &[DefId],
+        dispatch: &Dispatch,
+        from: Option<&FxHashSet<DefId>>,
+    ) -> Worklist {
         let reads: Vec<Vec<DefId>> = fns.iter().map(|&d| reads_of(cx, d)).collect();
         let order = callees_first(fns, &reads, dispatch);
         let at: FxHashMap<DefId, usize> = fns.iter().copied().zip(0..).collect();
@@ -49,8 +57,15 @@ impl Worklist {
                 readers.entry(r).or_default().push(p);
             }
         }
+        let reads_itself = (fns.iter().zip(&reads))
+            .filter(|(d, r)| r.binary_search(d).is_ok())
+            .map(|(d, _)| *d)
+            .collect();
         Worklist {
-            bodies: (0..order.len()).collect(),
+            reads_itself,
+            bodies: (0..order.len())
+                .filter(|&p| from.is_none_or(|from| from.contains(&order[p])))
+                .collect(),
             joins: (0..dispatch.len()).collect(),
             changed_members: (0..dispatch.len()).map(|g| (g, None)).collect(),
             order,
@@ -63,6 +78,11 @@ impl Worklist {
     pub(super) fn changed(&mut self, d: DefId) {
         self.bodies
             .extend(self.readers.get(&d).into_iter().flatten().copied());
+        self.changed_groups(d);
+    }
+
+    /// `d` changed: join its dispatch groups again.
+    fn changed_groups(&mut self, d: DefId) {
         for &g in self.groups.get(&d).into_iter().flatten() {
             self.joins.insert(g);
             match self.changed_members.entry(g) {
@@ -76,6 +96,28 @@ impl Worklist {
                 }
             }
         }
+    }
+
+    /// Visiting `d`'s body changed it or `d`'s modes: revisit the bodies that read `d` and its
+    /// dispatch groups, and `d`'s own body only when it reads itself. Otherwise a second visit
+    /// reads what the first one left: the calls it patched before inferring (patching again
+    /// against the same callee modes changes nothing), the same states of the defs it reads (a
+    /// later change of one queues the body as their reader), and its own modes, which a visit
+    /// only raises from what the body does (`mutation::apply`). A visit that turned a binding
+    /// into a move (`Flip`, after `moved_roots`) is not one of these: the caller revisits it
+    /// with [`Worklist::changed`]. Such second visits were a third of the fixpoint's visits in
+    /// a large program (#4182).
+    pub(super) fn visited_changed(&mut self, d: DefId) {
+        if self.reads_itself.contains(&d) {
+            return self.changed(d);
+        }
+        let order = &self.order;
+        self.bodies.extend(
+            (self.readers.get(&d).into_iter().flatten())
+                .copied()
+                .filter(|&p| order[p] != d),
+        );
+        self.changed_groups(d);
     }
 
     /// The next body to visit (earliest in visiting order), taken off the list.

@@ -113,7 +113,8 @@ the crate. The same inputs give the same modules, diagnostics and order for ever
   division by zero, `panic()`, and standard-library helpers such as `unwrap()`/`assert*` report
   their caller; a location in a standard-library file reads `std/<path below the std root>`, the
   same on every machine, while debug info keeps the path as loaded), and an uncaught error reports
-  the location of its `throw` (`velt_rt_set_throw_loc`/`velt_rt_throw_loc`, rt_abi.md).
+  the location of its `throw` (std's `setThrownAt`/`thrownAt`, std/lang/hooks/uncaught.velt;
+  rt_abi.md "Control").
 - `velt_opt` keeps `locs` aligned with every statement it moves, splits or deletes; inlined code
   keeps the callee's locations.
 - Backends emit debug info exactly when the VIR has locations: the driver keeps them for debug
@@ -124,6 +125,18 @@ the crate. The same inputs give the same modules, diagnostics and order for ever
   untested), and for JIT code an in-memory ELF image per version registered through the GDB JIT
   interface (Linux; macOS untested, LLDB needs `plugin.jit-loader.gdb.enable on`); on COFF no line
   tables, and internal functions become external symbols so the PDB names them.
+
+## Unsaturated truncation (additive VIR extension, #4315)
+- `vir::Intrinsic::TruncI64 { f32 }`: an `F64` (`F32` when `f32`) truncated toward zero to an
+  `I64`, unlike `Rvalue::Cast` without saturation. Exact in `i64`'s range
+  (`Intrinsic::trunc_i64`); for `NaN` and out of range the target defines the value, and both
+  backends give the same one for a target: `i64::MIN` on x86-64 (the bare `cvttsd2si`), the
+  saturated value elsewhere. It declares no extern (vir.rs invariant 12).
+- Only the hash of a number key uses it (`number_key_hash`), which needs one value within a
+  process, not one value on every target: a debug (Cranelift) and a release (LLVM) build of a
+  program on one machine run the same lowering.
+- `velt_opt` folds and interprets it only for an operand in range; out of range the constant
+  folder leaves it to run time and the reference interpreter traps (`Trap::Invalid`).
 
 ## Namespaces and call signatures (additive AST extension)
 - `ItemKind::Namespace(Namespace)` (`ast/blocks.rs`): `[declare] namespace N { … }` with its
@@ -160,6 +173,12 @@ the crate. The same inputs give the same modules, diagnostics and order for ever
   local `LocalDef::weak` and a lowered `weak` module `let` `GlobalDef::weak`, their reads
   `Intrinsic::WeakRead` (hir_encodings.md).
 
+## Comma operator (additive AST extension, #4232)
+- `ExprKind::Comma(Vec<Expr>)`: `a, b, …` with at least two operands, where the grammar has an
+  `Expression` (statements, parentheses, conditions, templates); arguments, elements and
+  initializers take an assignment expression, and in `a[i, j]` the commas separate keys. The AST
+  encoding's version (`AST_FORMAT`) is `0x12` with it (variant 29). Sema lowers it to a HIR `Block`.
+
 ## Host functions (additive AST, HIR and VIR extension, #1735)
 - Decorators (`ast.rs`, https://github.com/velt-lang/velt/issues/2203): `Decorator { expr, span }`
   on `FnSig`, `Param`, `Field`, `TypeDecl` and `EnumDecl` (`decorators`, empty without any), and
@@ -192,12 +211,13 @@ the crate. The same inputs give the same modules, diagnostics and order for ever
   `ExternFnDef::is_async` with `host` (`HostImport::ret` is what `T` crosses as) and `ret`
   `Promise<T, IoError>`; `vir::HostImport::is_async` (additive) marks its import, which returns
   the `u32` id of the JS promise (manifest result `async:<type>`). Its call is the import, the
-  leaf `velt_rt_host_promise` and std's hook awaiting it (rt_abi_async.md §1.4), whose
+  leaf `velt_rt_host_promise` (std's `schedHostPromise` on the executor in Velt) and std's hook
+  awaiting it (rt_abi_async.md §1.4), whose
   `HostSettled<W>`, `hostAwait<T>`, `hostAwaitVoid`, `hostAwaitRef` and `hostAwaitRefOrNull`
   (std/host/promise.velt) are `std_hooks` entries; the global std/prelude/global/host_async.velt
   loads them for a module declaring one. On JS hosts `velt_main` hands `main`'s root to
-  `velt_rt_host_main` with the code after it (VIR `Work::MainFinish`) instead of calling
-  `velt_rt_block_on` (rt_abi_async.md §2.5).
+  `velt_rt_host_main` (std's `schedHostMain`, std/lang/hooks/sched_host.velt) with the code
+  after it (VIR `Work::MainFinish`) instead of blocking on it (rt_abi_async.md §2.5).
 - C pointers (#3094, docs/internals/design/c-ffi.md "As built" 11): `hir::TyKind::Ptr(T)` is
   velt/ffi's `Ptr<T>`, resolved from std's declaration through the `std_hooks` entry kind
   `type_kind` (`ffi_ptr_type`); it lowers to `Ty::Ptr` with the null niche, so `Ptr<T> | null`
@@ -312,8 +332,7 @@ the crate. The same inputs give the same modules, diagnostics and order for ever
 - A callee only borrows a `Ptr` argument for the duration of the call: it carries the
   argument's address, or one computed from it, out of the call only through a `Ptr` result,
   never by storing it in memory (module state, memory it was given, an aggregate it returns
-  through its out-pointer). `velt_rt_set_throw_loc` keeps its pointer, which is always a
-  static string's. The Cranelift backend relies on this to share stack slots
+  through its out-pointer). The Cranelift backend relies on this to share stack slots
   (`velt_codegen_cl` `function/slots`): a local whose address a call receives is live up to the
   call, or up to the last use of a `Ptr` the call returns.
 - A function's out-pointer (its last param, which lowering names `ret.out`) points to memory
@@ -369,6 +388,23 @@ the crate. The same inputs give the same modules, diagnostics and order for ever
   it `cold` (`cold noinline` with `Never`, or where it would be `noinline` for its size).
   Cranelift ignores it. `Function::new` sets `false`; lowering sets it from the decorators;
   `velt_opt` keeps it on clones.
+- `vir::Function::inline_calls: Vec<FuncId>` (#4304): a call-site hint, the functions whose
+  direct calls in this body a backend should inline. Lowering sets it on the poll function of an
+  async function for the polls of an inline `Promise.all`'s children (`async_fn/all_child.rs`
+  `poll_unless_done`): each child is polled at its element and at the join, two call sites where
+  there was one, which put the child over LLVM's once-called bonus. `Function::new` sets it
+  empty; `velt_opt` keeps it on clones, adds a function's hints to each caller its inliner
+  splices it into (the calls it brings are the same join's), drops once inlining is done every
+  hint of a callee that functions hint for more than one join (`inline::hints::settle`: two
+  functions that each join it, or copies of both in one), renumbers it in `dead_funcs`, and
+  at the end of `optimize` (`inline::hints::check`) keeps a hint only for a callee other than
+  the function itself that only functions hinting it call (only the hinting function, where no
+  inlining ran), whose address is not taken, with internal linkage, not `Never`, and no larger
+  than the inliner's once-called limit. The LLVM backend's inlining model
+  (`inlining::Caps`) marks each hinted call that fits the caller's size limit `alwaysinline` at
+  the call site and counts its size into the caller; one that doesn't fit is `noinline` like any
+  other kept call. The std object cache's fingerprint includes the hints. Cranelift ignores
+  them.
 
 ## Debug variables (additive VIR extension)
 - `vir::Program::debug_types: Vec<DebugTy>` and `vir::LocalDecl::debug: Option<LocalDebug>`

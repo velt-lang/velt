@@ -21,7 +21,7 @@
 //! A builder finds the definition, applies the passing modes (an owned parameter is given a
 //! moved value or a share of a borrowed one: [`Own`]) and returns a [`Call`], which emits the call
 //! the way the site needs it ([`Call::emit`], [`Call::emit_to`], [`Call::emit_std`],
-//! [`Call::emit_owned`]). A hook lowering cannot do without is an ICE when std lacks it; a
+//! [`Call::emit_fault`]). A hook lowering cannot do without is an ICE when std lacks it; a
 //! `fallback` hook's builder returns `None` when the program doesn't load its module or sema left
 //! it unchecked (its module loaded without it is an ICE: std_defs.rs), and the caller writes the
 //! value another way (another hook, or lowering's own glue), never with a runtime extern the hook
@@ -69,7 +69,8 @@ pub mod ty {
         Map,
         Ptr,
         Record,
-        Set
+        Set,
+        TupleView
     );
     pub struct Array<E>(PhantomData<E>);
     pub struct OrNull<E>(PhantomData<E>);
@@ -258,11 +259,21 @@ impl Cx<'_> {
         );
         found.map(|i| DefId(i as u32))
     }
+
+    /// Can lowering call hook `name` (`std_hook!`): sema checked its function, or declared it as
+    /// its prebuilt object's entry point ([`Cx::hook_declared`]: the executor on WebAssembly,
+    /// whose modules are then not loaded)? A choice between a hook and the runtime's own entry
+    /// asks this, never only whether the function was checked: a program linking the object would
+    /// call the runtime's.
+    pub(super) fn std_hook_callable(&self, name: &str) -> bool {
+        self.std_hook_live(name).is_some()
+            || prebuilt_named(name).is_some_and(|h| self.hook_declared(h).is_some())
+    }
 }
 
 /// The function a hook call goes to: one instance per shape with its dictionary when the hook is
 /// shared in this pass (shape/), else the instance of these type arguments. [`Call::emit_std`]
-/// and [`Call::emit_owned`] always call the latter, so a hook they emit stays per type.
+/// and [`Call::emit_fault`] always call the latter, so a hook they emit stays per type.
 /// A prebuilt hook's declared function (`Call::declared`) is called as an extern.
 enum Target {
     Func(FuncId, Option<StaticId>),
@@ -338,6 +349,8 @@ impl<R> Call<R> {
         args: [Passed; N],
     ) -> Self {
         let task = super::module_state::executor_task_hook(name);
+        // A task or timer hook, called from its module or from the executor's object alike.
+        lw.cx.sched_used |= task.is_some();
         let Some(def) = lw.cx.std_hook_if_loaded(name) else {
             // A prebuilt hook whose module the program doesn't load: sema declared it.
             if let Some(hook) = prebuilt_named(name) {
@@ -352,7 +365,6 @@ impl<R> Call<R> {
                 None => ice(format_args!("std hook `{name}` missing")),
             }
         };
-        lw.cx.sched_used |= task.is_some();
         Self::with(lw, def, targs, args)
     }
 
@@ -441,12 +453,17 @@ impl<R> Call<R> {
                         | (Mode::BorrowMut, PassMode::BorrowMut)
                         | (Mode::Owned, PassMode::Owned)
                 ),
-                "ICE: a hook's passing mode differs from its table entry"
+                "ICE: a hook's passing mode differs from its table entry (`{}`: {mode:?}, std \
+                 infers {:?})",
+                lw.cx.fn_def(def).name,
+                p.mode
             );
             argv.push(match how {
                 How::As(op) => {
+                    // At a dead position (after an argument that never returns) an operand is
+                    // `expr`'s placeholder and the call emits nothing (#4476).
                     debug_assert!(
-                        operand_fits(lw, &op, p.ty, &targs),
+                        lw.dead() || operand_fits(lw, &op, p.ty, &targs),
                         "ICE: an argument of `{}` is not of its parameter's type (the marker \
                          and the operand of a hook call disagree)",
                         lw.cx.fn_def(def).name
@@ -551,13 +568,17 @@ impl<R> Call<R> {
         lw.call_std_hook(self.def, self.targs, self.argv)
     }
 
-    /// The call as a user call (`finish_call`): its owned result, registered for drop.
-    #[inline]
-    pub(super) fn emit_owned(self, lw: &mut FnLower<'_, '_>) -> Operand {
+    /// The call of a hook that throws `ToString`'s `TypeError` (velt_common
+    /// `std_hooks::text_faults`), as a user call: its owned result; the error goes where
+    /// `frozen_fault` sends it.
+    pub(super) fn emit_fault(self, lw: &mut FnLower<'_, '_>) -> Operand {
         self.not_declared(lw);
-        let (ret, _) = self.ret(lw);
+        let (ret, throws) = lw.cx.call_sig(lw.cx.fn_def(self.def));
+        let ret = lw.cx.subst(ret, &self.targs);
+        let throws = throws.map(|t| lw.cx.subst(t, &self.targs));
         let f = lw.cx.func_for(self.def, self.targs);
-        lw.finish_call(Callee::Func(f), self.argv, ret, None)
+        let argv = self.argv;
+        lw.frozen_fault(|lw| lw.finish_call(Callee::Func(f), argv, ret, throws))
     }
 }
 

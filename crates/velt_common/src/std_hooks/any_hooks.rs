@@ -12,29 +12,29 @@ macro_rules! with_any_hooks {
             // any_text.velt: the text of an `any` (`velt_sema` `any_text.rs`); lowering keeps one
             // instance of each and passes the call site (`velt_vir` `track_caller.rs`).
             /// `String(v)` and `${v}` of an `any`: sema writes the dispatch over the program's classes.
-            any_string => lang_hooks_any_text, "anyString", sig((&any, &string) -> string), lowered;
+            any_string => lang_hooks_any_text, "anyString", sig((&any, &string) -> string throws TypeError), lowered;
             /// `v + ""` / `s += v` of an `any` (hint `"default"`): sema writes the class dispatch.
-            any_concat_text => lang_hooks_any_text, "anyConcatText", sig((&any, &string) -> string), lowered;
+            any_concat_text => lang_hooks_any_text, "anyConcatText", sig((&any, &string) -> string throws TypeError), lowered;
             /// `any_concat_text` of a value no class method of the program writes.
-            any_concat_plain => lang_hooks_any_text, "anyConcatPlain", sig((move any, &string) -> string), lowered;
+            any_concat_plain => lang_hooks_any_text, "anyConcatPlain", sig((move any, &string) -> string throws TypeError), lowered;
             /// The text of what a `toString()`, `valueOf()` or `[Symbol.toPrimitive]` returned.
-            any_prim_text => lang_hooks_any_text, "anyPrimText", sig((move any, &string) -> string), lowered;
+            any_prim_text => lang_hooks_any_text, "anyPrimText", sig((move any, &string) -> string throws TypeError), lowered;
             /// `any_prim_text` of a primitive, `null` for an object (`ToPrimitive` tries the next method).
-            any_prim_try => lang_hooks_any_text, "anyPrimTry", sig((move any, &string) -> or_null(string)), lowered;
+            any_prim_try => lang_hooks_any_text, "anyPrimTry", sig((move any, &string) -> or_null(string) throws TypeError), lowered;
             /// `String(p)` of a proxy through `any`, which reports that it is not supported yet.
             any_text_unsupported => lang_hooks_any_text, "anyTextUnsupported", sig((&string, &string) -> string), lowered;
             /// `String(v)` of an `any` holding no class instance with `toString()` or `[Symbol.toPrimitive]`.
-            any_text => lang_hooks_any_text, "anyText", sig((move any, &string) -> string), lowered;
+            any_text => lang_hooks_any_text, "anyText", sig((move any, &string) -> string throws TypeError), lowered;
             /// `String(r)` of an `any` holding a record, where `Object.create(null)` is called.
-            any_record_text => lang_hooks_any_text, "anyRecordText", sig((move any, &string) -> string);
+            any_record_text => lang_hooks_any_text, "anyRecordText", sig((move any, &string) -> string throws TypeError);
             /// `r + ""` of an `any` holding a record, where `Object.create(null)` is called.
-            any_record_concat => lang_hooks_any_text, "anyRecordConcat", sig((move any, &string) -> string);
+            any_record_concat => lang_hooks_any_text, "anyRecordConcat", sig((move any, &string) -> string throws TypeError);
             /// `xs.join(sep)` and `String(xs)` of an array of `any`, `unknown` or `object` values.
-            any_join => lang_hooks_any_text, "anyJoin", sig((move any, &string, &string) -> string), lowered;
+            any_join => lang_hooks_any_text, "anyJoin", sig((move any, &string, &string) -> string throws TypeError), lowered;
             /// `xs.join(sep)` of an `any` `xs` (`velt_sema` `dynamic_member.rs`).
-            any_join_method => lang_hooks_any_text, "anyJoinMethod", sig((move any, move any, &string) -> any);
+            any_join_method => lang_hooks_any_text, "anyJoinMethod", sig((move any, move any, &string) -> any throws TypeError);
             /// `xs.join()` of an `any` `xs`, with no argument written.
-            any_join_none => lang_hooks_any_text, "anyJoinNone", sig((move any, &string) -> any);
+            any_join_none => lang_hooks_any_text, "anyJoinNone", sig((move any, &string) -> any throws TypeError);
             /// The list of `f.apply(self, list)` read at the call (`velt_sema` `dynamic_member.rs`).
             any_apply_list => lang_hooks_any_ops, "anyApplyList", sig((&any, move any) -> any throws union(TypeError, RangeError));
             /// A typed array as that list, in a program that has them.
@@ -47,7 +47,7 @@ macro_rules! with_any_hooks {
             /// The same in a program with `Proxy`, where reading the list can run traps.
             proxy_apply_list => lang_proxy_traps, "proxyApplyList", sig((&any, move any) -> any throws union(TypeError, RangeError));
             /// `any_join` with the arrays being joined around it, so a cycle prints as empty text.
-            any_join_seen => lang_hooks_any_text, "anyJoinSeen", sig((move any, &string, &mut [any], &string) -> string), lowered;
+            any_join_seen => lang_hooks_any_text, "anyJoinSeen", sig((move any, &string, &mut [any], &string) -> string throws TypeError), lowered;
 
             // any_record.velt: an `any` holding another object converted to a record (`velt_vir`
             // `any_to_record.rs`), loaded for a program that mentions `Record`
@@ -70,46 +70,44 @@ macro_rules! with_any_hooks {
             record_view_in_one => lang_hooks_any_record, "recordViewInOne", sig((&RecordViewSource, &string) -> bool), lowered;
             /// A value written to a view's source under one key.
             record_view_set_one => lang_hooks_any_record, "recordViewSetOne", sig((&RecordViewSource, &string, move any) -> void), lowered;
-            /// A key deleted from a view's source.
-            record_view_delete_one => lang_hooks_any_record, "recordViewDeleteOne", sig((&RecordViewSource, move string) -> void), lowered;
+            /// A key deleted from a view's source (a field of a fixed shape: Node's `TypeError`, #4472).
+            record_view_delete_one => lang_hooks_any_record, "recordViewDeleteOne", sig((&mut RecordViewSource, move string) -> void), lowered;
             /// A view's mirror rebuilt from its source before a read of the whole record.
             record_view_sync_all => lang_hooks_any_record, "recordViewSyncAll", sig((&RecordViewSource) -> Map(string, any)), lowered;
             /// A view's mirror entries for another record's keys written to its source after a spread.
             record_view_write_all => lang_hooks_any_record, "recordViewWriteAll", sig((&RecordViewSource, &Map(string, any), move Map(string, any)) -> void), lowered;
-            /// A value written to a view's source under one key (1), or, where its fixed shape can't
-            /// take it (the `i32`: what the source's own write answered), to the view's mirror
-            /// brought up to date (0: the view is to become that copy).
+            /// A value written to a view's source under one key (1), or, where a member of its fixed
+            /// shape can't take it (the `i32`: what the source's own write answered), to the view's
+            /// mirror brought up to date (0: the view is to become that copy). A key the shape has
+            /// no room for stops the program with Node's `TypeError` (#4472).
             record_view_try_set_one => lang_hooks_any_record, "recordViewTrySetOne", sig((&mut RecordViewSource, &mut Map(string, any), &string, move any, i32) -> i32), lowered;
-            /// Whether a delete through a view makes the view a copy first: its source has a fixed shape.
-            record_view_delete_copies => lang_hooks_any_record, "recordViewDeleteCopies", sig((&mut RecordViewSource) -> bool), lowered;
-            /// Whether writing another record's keys to a view's source makes the view a copy first.
-            record_view_flush_copies => lang_hooks_any_record, "recordViewFlushCopies", sig((&mut RecordViewSource, move Map(string, any)) -> bool), lowered;
-            /// A key deleted from the mirror of a view made a copy.
-            record_view_copy_delete => lang_hooks_any_record, "recordViewCopyDelete", sig((&mut Map(string, any), &string) -> void), lowered;
+            /// Before another record's keys are written to a view's source: Node's `TypeError` stops
+            /// the program at a key its fixed shape has no room for (#4472).
+            record_view_flush_check => lang_hooks_any_record, "recordViewFlushCheck", sig((&mut RecordViewSource, move Map(string, any)) -> void), lowered;
 
             // any_ops.velt: operators on `any` values holding objects (`ToPrimitive` first).
             /// `ToPrimitive(v, hint)` of an `any` holding an object or a function.
-            any_primitive => lang_hooks_any_ops, "anyPrimitive", sig((&any, &string, &string) -> any), lowered;
+            any_primitive => lang_hooks_any_ops, "anyPrimitive", sig((&any, &string, &string) -> any throws TypeError), lowered;
             /// `ToPrimitive(v, hint)` of an object no class method of the program answers (`any_prim.rs`).
-            any_primitive_plain => lang_hooks_any_ops, "anyPrimitivePlain", sig((move any, &string, &string) -> any), lowered;
+            any_primitive_plain => lang_hooks_any_ops, "anyPrimitivePlain", sig((move any, &string, &string) -> any throws TypeError), lowered;
             /// What a `valueOf()`, `toString()` or `[Symbol.toPrimitive]` returned, checked a primitive.
-            any_prim_keep => lang_hooks_any_ops, "anyPrimKeep", sig((move any, &string) -> any), lowered;
+            any_prim_keep => lang_hooks_any_ops, "anyPrimKeep", sig((move any, &string) -> any throws TypeError), lowered;
             /// A method's result when it is a primitive, else the next method's (`velt_sema` `any_prim.rs`).
             any_prim_then => lang_hooks_any_ops, "anyPrimThen", sig((move any, &Fn(() -> any)) -> any);
             /// `ToNumber` of an object an `any` holds, for `-`, `*`, `<`, `+x` (`dynamic_arith.rs`).
-            any_object_number => lang_hooks_any_ops, "anyObjectNumber", sig((&any, &string) -> f64);
+            any_object_number => lang_hooks_any_ops, "anyObjectNumber", sig((&any, &string) -> f64 throws TypeError);
             /// `anyObjectNumber` of one operand of a binary `-`, `*`, `/`, ... beside the other, which tells a bigint's two errors apart (`dynamic_arith.rs`).
-            any_operand_number => lang_hooks_any_ops, "anyOperandNumber", sig((&any, &any, &string) -> f64);
+            any_operand_number => lang_hooks_any_ops, "anyOperandNumber", sig((&any, &any, &string) -> f64 throws TypeError);
             /// `Number(v)` of an object or a bigint an `any` holds: `anyObjectNumber`, a bigint converted (`conversions.rs`).
-            any_number_of => lang_hooks_any_ops, "anyNumberOf", sig((&any, &string) -> f64);
+            any_number_of => lang_hooks_any_ops, "anyNumberOf", sig((&any, &string) -> f64 throws TypeError);
             /// The `any` operand of an arithmetic operator whose other operand is a bigint, checked to hold one (`ops.rs`).
             any_big_operand => lang_hooks_any_ops, "anyBigOperand", sig((move any) -> any);
             /// `a + b` of dynamic values one of which holds a string or an object (`dynamic_arith.rs`).
-            any_add => lang_hooks_any_ops, "anyAdd", sig((move any, move any, &string) -> any);
+            any_add => lang_hooks_any_ops, "anyAdd", sig((move any, move any, &string) -> any throws TypeError);
             /// `<`, `>`, `<=`, `>=` of dynamic values one of which holds an object (`dynamic_relational.rs`).
-            any_relational => lang_hooks_any_ops, "anyRelational", sig((move any, move any, i64, &string) -> bool);
+            any_relational => lang_hooks_any_ops, "anyRelational", sig((move any, move any, i64, &string) -> bool throws TypeError);
             /// `a == b` of an object and a primitive (`velt_vir` `any_eq.rs`).
-            any_loose_eq => lang_hooks_any_ops, "anyLooseEq", sig((&any, &any, &string) -> bool), lowered;
+            any_loose_eq => lang_hooks_any_ops, "anyLooseEq", sig((&any, &any, &string) -> bool throws TypeError), lowered;
 
             // class_object.velt: classes as values, and `x.constructor` of an `any`.
             /// The rest element type of a class object's function type, read by `velt_vir` `glue/format.rs`.

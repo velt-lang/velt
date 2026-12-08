@@ -70,15 +70,27 @@ mod decorator_hooks;
 #[macro_use]
 mod drop_hooks;
 #[macro_use]
+mod prelude_hooks;
+#[macro_use]
+pub mod iter_hooks;
+#[macro_use]
 mod promise_hooks;
 #[macro_use]
 mod tls_hooks;
 #[macro_use]
 mod any_hooks;
+#[macro_use]
+mod stdout_hooks;
+#[macro_use]
+mod inspect_hooks;
 pub use module_hooks::BLOCKS_MODULE_ENTRY;
 
+/// The off-task hub's module (std/lang/hooks/share_off.velt): its hooks are live only once the
+/// program holds a promise (velt_sema `lazy_std` `share_off_hooks`), wherever std is loaded.
+pub const SHARE_OFF_MODULE_ENTRY: &str = "lang_hooks_share_off";
+
 // The table: these rows, then each `*_hooks.rs` file's (the `with_*_hooks!` chain), to `hooks!`.
-with_any_hooks! {
+with_inspect_hooks! {
     // array.velt: array constructors.
     /// `new Array<T>(n).fill(v)` (`velt_sema` `array_ctor.rs`).
     array_filled => lang_hooks_array, "arrayFilled", sig(<A>(f64, &A) -> [A]);
@@ -232,47 +244,20 @@ with_any_hooks! {
     /// `str/recent.rs`): bumped by the runtime when a string buffer it may have remembered is
     /// freed or moved.
     str_epoch => lang_hooks_process_statics, "STR_EPOCH", process_static, lowered;
+    /// `performance.now()`'s time origin (clock.velt), which the executor's object on
+    /// WebAssembly reads with the program (`prebuilt::EXECUTOR`): not in the runtime's table.
+    clock_origin => lang_hooks_process_statics, "CLOCK_ORIGIN", process_static, lowered;
     /// The performance counter's frequency on Windows (clock_win32.velt), which the Mutex hooks'
     /// object reads with the program: not in the runtime's table.
     clock_frequency => lang_hooks_process_statics, "CLOCK_FREQUENCY", process_static, lowered;
-
-    // inspect_cycles.velt: `<ref *1>` and `[Circular *1]`, checked only where a live type can hold
-    // itself (velt_sema `live_constructs.rs`); lowering tracks no cycle where they are unchecked.
-    /// The start of a top-level value: the numbering starts over.
-    inspect_begin => lang_hooks_inspect_cycles, "inspectBegin", sig(() -> void), lowered, fallback,
-        constructs(Format, Dynamic);
-    /// The end of a top-level value: the numbering's block is given back.
-    inspect_end => lang_hooks_inspect_cycles, "inspectEnd", sig(() -> void), lowered, fallback,
-        constructs(Format, Dynamic);
-    /// Before a user's custom inspect: the state, saved for `inspect_restore` and left empty.
-    inspect_save => lang_hooks_inspect_cycles, "inspectSave", sig(() -> u64), lowered, fallback,
-        constructs(Format, Dynamic);
-    /// After a user's custom inspect: the state `inspect_save` saved, back.
-    inspect_restore => lang_hooks_inspect_cycles, "inspectRestore", sig((u64) -> void), lowered,
-        fallback, constructs(Format, Dynamic);
-    /// The start of an object that may hold itself: false after `[Circular *N]` when it is open.
-    inspect_enter => lang_hooks_inspect_cycles, "inspectEnter", sig((&mut string, u64) -> bool),
-        lowered, fallback, constructs(Format, Dynamic), replaces("velt_rt_strbuf_inspect_enter");
-    /// The end of the innermost object `inspect_enter` started: its `<ref *N> ` prefix.
-    inspect_leave => lang_hooks_inspect_cycles, "inspectLeave", sig((&mut string) -> void),
-        lowered, fallback, constructs(Format, Dynamic), replaces("velt_rt_strbuf_inspect_leave");
-    /// Past the depth limit: `[Circular *N]` (true) when the object is being printed.
-    inspect_circular => lang_hooks_inspect_cycles, "inspectCircular", sig((&mut string, u64) -> bool),
-        lowered, fallback, constructs(Format, Dynamic), replaces("velt_rt_strbuf_inspect_circular");
-    /// An object that may hold itself: the depth limit and the cycle check, before its fields.
-    open_object => lang_hooks_inspect_cycles, "openObject", sig((&mut string, &string, u64, u32) -> bool),
-        lowered, fallback, constructs(Format, Dynamic);
-
-    // inspect.velt: what `console.log` writes alike for every type (lowering's glue where unchecked).
-    /// An object that cannot hold itself: the depth limit, before lowering writes its fields.
-    open_plain => lang_hooks_inspect, "openPlain", sig((&mut string, &string, u32) -> bool),
-        lowered, fallback, constructs(Format, Dynamic);
-    /// `, ... n more items` after the first 100 entries of an array, `Map` or `Set`.
-    inspect_more => lang_hooks_inspect, "inspectMore", sig((&mut string, u64) -> void),
-        lowered, constructs(Format, Dynamic), replaces("velt_rt_strbuf_inspect_more");
-    /// An array: `[ 1, 2 ]`, its first 100 elements, `[Array]` past the depth limit.
-    inspect_array => lang_hooks_inspect, "inspectArray", sig(<A>(&mut string, &[A], u32) -> void),
-        lowered, fallback, constructs(Format, Dynamic);
+    /// The environment's lock (std/process/env_posix.velt) and which of velt's variables the
+    /// program set (env_hidden.velt), which the executor's object on WebAssembly reads with the
+    /// program (its debug switches read variables): not in the runtime's table.
+    env_lock => lang_hooks_process_statics, "ENV_LOCK", process_static, lowered;
+    env_own => lang_hooks_process_statics, "ENV_OWN", process_static, lowered;
+    /// The executor's link to the off-task hub (share_off_link.velt), which `velt_main` arms and
+    /// the executor's object on WebAssembly reads: not in the runtime's table.
+    share_off_link => lang_hooks_process_statics, "SHARE_OFF_LINK", process_static, lowered;
 
     // process.velt: the builtin `process` namespace (`velt_sema` `process.rs`).
     /// `process.stdout.write(s)` / `process.stderr.write(s)`.
@@ -305,9 +290,10 @@ with_any_hooks! {
     /// `performance.now()`'s time origin, stamped by `velt_main` first thing (velt_vir `entry.rs`).
     clock_start => lang_hooks_clock, "clockStart", sig(() -> void), lowered, constructs(Clock);
 
-    // mutex.velt: a `Mutex`'s lock (#2196), inline on a native target: a compare-and-swap of its
-    // lock word, the waiting (`mutex_lock_slow`) only when the lock is taken or a thread waits. Not
-    // a `replaces`: a wasm build keeps velt_rt_wasm's `velt_rt_mutex_lock` and executor.
+    // mutex.velt: a `Mutex`'s lock (#2196), inline on every target (the executor in Velt runs them
+    // all): a compare-and-swap of its lock word, the waiting (`mutex_lock_slow`) only when the lock
+    // is taken or a thread waits; on WebAssembly's one thread that slow path stops the program.
+    // Not a `replaces`: a program sema did not walk calls the runtime's `velt_rt_mutex_lock`.
     /// `m.with(f)`'s lock of the word at the address.
     mutex_lock => lang_hooks_mutex, "mutexLock", sig((usize) -> void), lowered,
         bench("mutex_with"), constructs(Mutex);
@@ -317,9 +303,32 @@ with_any_hooks! {
 
     // unwind.velt: the panic path in std (docs/internals/design/unwinding.md), in a program that
     // calls `catchUnwind`; its module is loaded on demand.
-    /// Every panic (`velt_rt_panic`'s job when a catch is active): `(message)`. It raises Velt's
-    /// exception when a `catchUnwind` is active on the thread, and calls `velt_rt_panic` otherwise.
+    /// Every panic of such a program: `(message)`. It raises Velt's exception when a
+    /// `catchUnwind` is active on the thread, and calls `panicExit` otherwise.
     panic_raise => lang_hooks_unwind, "panicRaise", sig((&string) -> never), lowered, constructs(CatchUnwind);
+    // panic.velt: the end of every other panic (#2196); process.velt imports the module, so
+    // every program loads it.
+    /// `(message, flush)`: stdout flushed unless the panic is the writer's own, `panic: <message>`
+    /// to stderr, exit code 101 (`velt_vir` `lower/cfg.rs` `panic_exit`).
+    panic_exit => lang_hooks_panic, "panicExit", sig((&string, bool) -> never), lowered,
+        replaces("velt_rt_panic");
+    /// `(key)`: a member key known only at run time as a panic's message shows it, a symbol's
+    /// without its U+FFFF (`velt_vir` `lower/any_member.rs` `panic_with_key`).
+    panic_key_text => lang_hooks_panic, "panicKeyText", sig((&string) -> string), lowered;
+    // uncaught.velt: where the last error was thrown on this thread and the report of an uncaught
+    // error (#2196); process.velt imports the module, so every program loads it. The first two
+    // name no extern they replace: they wrap velt_rt_wasm's on WebAssembly (`#thrown-at`).
+    /// `(loc)`: at a `throw`, its location (a static string's address, or null) becomes the
+    /// thread's (`velt_vir` `lower/errors.rs`).
+    set_thrown_at => lang_hooks_uncaught, "setThrownAt", sig((or_null(Ptr(u8))) -> void), lowered;
+    /// The thread's location (null: none), which an `Uncaught …` report appends.
+    thrown_at => lang_hooks_uncaught, "thrownAt", sig(() -> or_null(Ptr(u8))), lowered;
+    /// Before an `Uncaught …` report: returns on the first thread to report, and on it again;
+    /// another thread waits there until the process ends.
+    uncaught_report => lang_hooks_uncaught, "uncaughtReport", sig(() -> void), lowered,
+        replaces("velt_rt_uncaught_report");
+    /// An `Uncaught …` report's text to stderr, after what stdout holds and past the writer's lock.
+    uncaught_write => lang_hooks_uncaught, "uncaughtWrite", sig((&string) -> void), lowered;
     // heap.velt: a release build's allocator, mimalloc through `declare c` (#2196). velt_opt's
     // last step (`heap_calls`) turns the runtime allocator calls lowering emits into these.
     /// `velt_rt_alloc`'s job: `(size, align)`, the block's address.
@@ -337,93 +346,107 @@ with_any_hooks! {
     // sched.velt: the executor in Velt (#2649), with `VELT_SCHEDULER=std` ([`std_scheduler`]).
     /// The program's thread, marked by `velt_main` first thing (#3085): the executor's worker 0
     /// starts only there (program_thread.velt).
-    program_thread => lang_hooks_program_thread, "programThread", sig(() -> void), lowered;
+    program_thread => lang_hooks_program_thread, "programThread", sig(() -> void), lowered, prebuilt;
     /// The C function of an `@export` begins its call, then ends it (#2196): the tasks a C
     /// library's thread starts meanwhile wait for its end, so its synchronous run comes first, as
     /// in JS (sched_foreign.velt).
-    sched_export_enter => lang_hooks_sched, "schedExportEnter", sig(() -> void), lowered;
-    sched_export_exit => lang_hooks_sched, "schedExportExit", sig(() -> void), lowered;
+    sched_export_enter => lang_hooks_sched, "schedExportEnter", sig(() -> void), lowered, prebuilt;
+    sched_export_exit => lang_hooks_sched, "schedExportExit", sig(() -> void), lowered, prebuilt;
     /// `velt_rt_block_on`'s job: `(poll, state)`.
-    sched_block_on => lang_hooks_sched, "schedBlockOn", sig((usize, usize, u64) -> void), lowered;
+    sched_block_on => lang_hooks_sched, "schedBlockOn", sig((usize, usize, u64) -> void), lowered, prebuilt;
+    /// `velt_rt_host_main`'s on a JS host (sched_host.velt): `(poll, state, size, finish, stay)`;
+    /// the turns the host drives run the root.
+    sched_host_main => lang_hooks_sched_host, "schedHostMain", sig((usize, usize, u64, usize, u64) -> void), lowered, prebuilt;
+    /// `velt_rt_host_promise`'s on a JS host: `(id)`, the leaf of the glue's promise `id`.
+    sched_host_promise => lang_hooks_sched_host, "schedHostPromise", sig((u32) -> usize), lowered, prebuilt;
     /// `velt_rt_spawn`'s: `(poll, drop, state, size, align, result_size, result_drop, transfer)`,
     /// then whether the result is a `Result` (the root can reject); the handle.
-    sched_spawn => lang_hooks_sched_spawn, "schedSpawn", sig((usize, usize, usize, u64, u64, u64, usize, usize, bool) -> usize), lowered;
+    sched_spawn => lang_hooks_sched_spawn, "schedSpawn", sig((usize, usize, usize, u64, u64, u64, usize, usize, bool) -> usize), lowered, prebuilt;
     // The yields' rows: yield_hooks.rs.
     /// The end of `velt_main` with its exit code (0: the tasks left run).
-    sched_finish => lang_hooks_sched, "schedFinish", sig((i32) -> void), lowered;
+    sched_finish => lang_hooks_sched, "schedFinish", sig((i32) -> void), lowered, prebuilt;
     /// `velt_rt_fut_box`'s: `(poll, drop, state, size, align)`, the lazy boxed promise.
-    sched_box => lang_hooks_sched, "schedBox", sig((usize, usize, usize, u64, u64) -> usize), lowered;
+    sched_box => lang_hooks_sched, "schedBox", sig((usize, usize, usize, u64, u64) -> usize), lowered, prebuilt;
     /// `velt_rt_fut_start`'s, `_start_rejecting`'s (`(f, result_drop, rejecting)`), `_detach`'s.
-    sched_start => lang_hooks_sched, "schedStart", sig((usize, usize, bool) -> void), lowered;
-    sched_detach => lang_hooks_sched, "schedDetach", sig((usize, usize) -> void), lowered;
+    sched_start => lang_hooks_sched, "schedStart", sig((usize, usize, bool) -> void), lowered, prebuilt;
+    sched_detach => lang_hooks_sched, "schedDetach", sig((usize, usize) -> void), lowered, prebuilt;
     /// `velt_rt_fut_transfer`'s: `(f, transfer_glue)` (#2854).
-    sched_transfer => lang_hooks_sched_node_transfer, "schedTransfer", sig((usize, usize) -> void), lowered;
+    sched_transfer => lang_hooks_sched_node_transfer, "schedTransfer", sig((usize, usize) -> void), lowered, prebuilt;
     /// `velt_rt_fut_share`'s: `(f, result_size, share_poll, result_drop)`, another holder (#2854).
-    sched_share => lang_hooks_sched_share, "schedShare", sig((usize, u64, usize, usize) -> usize), lowered;
+    sched_share => lang_hooks_sched_share, "schedShare", sig((usize, u64, usize, usize) -> usize), lowered, prebuilt;
     /// `velt_rt_fut_id`'s: `(f)`, the promise's identity (#1682, #2854).
-    sched_fut_id => lang_hooks_sched_share, "schedFutId", sig((usize) -> u64), lowered;
+    sched_fut_id => lang_hooks_sched_share, "schedFutId", sig((usize) -> u64), lowered, prebuilt;
     /// `velt_rt_fut_alias`'s: `(w, inner, quiet)`; `velt_rt_fut_views`' `(on)` (#2854).
-    sched_fut_alias => lang_hooks_sched_share_alias, "schedFutAlias", sig((usize, usize, usize) -> void), lowered;
-    sched_fut_views => lang_hooks_sched_share_alias, "schedFutViews", sig((u8) -> void), lowered;
+    sched_fut_alias => lang_hooks_sched_share_alias, "schedFutAlias", sig((usize, usize, usize) -> void), lowered, prebuilt;
+    sched_fut_views => lang_hooks_sched_share_alias, "schedFutViews", sig((u8) -> void), lowered, prebuilt;
+    /// `velt_rt_fut_share`'s in a program that runs nothing on the executor: `(f, result_size,
+    /// share_poll, result_drop)`, another holder in the off-task hub (#2196 J).
+    share_off => lang_hooks_share_off, "shareOff", sig((usize, u64, usize, usize) -> usize), lowered;
+    /// `velt_rt_fut_id`'s there: `(f)`, the promise's identity (#2196 J).
+    share_off_id => lang_hooks_share_off, "shareOffId", sig((usize) -> u64), lowered;
+    /// `velt_main`'s, in a program with a function C calls: the executor's link to the off-task
+    /// hub, for a share on a C library's own thread (#2196 J).
+    share_off_arm => lang_hooks_share_off, "shareOffArm", sig(() -> void), lowered;
     /// The wrapper of a converted promise takes the promise it wraps, `(fut, quiet_drop)`, and
     /// gives it back unpolled, `(fut, report_drop)`; whether a combinator handled the boxed promise
     /// whose state is at `(state)` (velt_vir `async_fn/widen.rs`, #4158).
-    sched_wrapped => lang_hooks_sched_share_alias, "schedWrapped", sig((usize, usize) -> void), lowered;
-    sched_given_back => lang_hooks_sched_share_alias, "schedGivenBack", sig((usize, usize) -> void), lowered;
-    sched_box_handled => lang_hooks_sched_share_alias, "schedBoxHandled", sig((usize) -> bool), lowered;
+    sched_wrapped => lang_hooks_sched_share_alias, "schedWrapped", sig((usize, usize) -> void), lowered, prebuilt;
+    sched_given_back => lang_hooks_sched_share_alias, "schedGivenBack", sig((usize, usize) -> void), lowered, prebuilt;
+    sched_box_handled => lang_hooks_sched_share_alias, "schedBoxHandled", sig((usize) -> bool), lowered, prebuilt;
     /// `velt_rt_futs_handled`'s: `(futs, n, quiet_drop)`.
-    sched_handled => lang_hooks_sched, "schedHandled", sig((usize, u64, usize) -> void), lowered;
+    sched_handled => lang_hooks_sched, "schedHandled", sig((usize, u64, usize) -> void), lowered, prebuilt;
     /// `velt_rt_all`'s, `_with_drop`'s and `_or_reject`'s: `(futs, n, result_size, results,
     /// result_drop, reject)`, the join's heap future (#2944).
-    sched_all => lang_hooks_sched_all, "schedAll", sig((usize, u64, u64, usize, usize, bool) -> usize), lowered;
+    sched_all => lang_hooks_sched_all, "schedAll", sig((usize, u64, u64, usize, usize, bool) -> usize), lowered, prebuilt;
     /// `velt_rt_race`'s and `velt_rt_race_ok`'s: `(futs, n, result_size, reject_drop, first_ok)`,
     /// the race's heap future (#2196).
-    sched_race => lang_hooks_sched_race, "schedRace", sig((usize, u64, u64, usize, bool) -> usize), lowered;
+    sched_race => lang_hooks_sched_race, "schedRace", sig((usize, u64, u64, usize, bool) -> usize), lowered, prebuilt;
     /// `velt_rt_fut_peek`'s (`console.log` of a promise): `(f)`, 1 when it settled with its result
     /// in its slot.
-    sched_peek => lang_hooks_sched, "schedPeek", sig((usize) -> u32), lowered;
+    sched_peek => lang_hooks_sched, "schedPeek", sig((usize) -> u32), lowered, prebuilt;
     /// `velt_rt_await_tick`'s: `(cx)`, the ticket; then `velt_rt_await_ready`'s: `(ticket, cx)`.
-    sched_await_tick => lang_hooks_sched, "schedAwaitTick", sig((usize) -> u64), lowered;
-    sched_await_ready => lang_hooks_sched, "schedAwaitReady", sig((u64, usize) -> u32), lowered;
+    sched_await_tick => lang_hooks_sched, "schedAwaitTick", sig((usize) -> u64), lowered, prebuilt;
+    sched_await_ready => lang_hooks_sched, "schedAwaitReady", sig((u64, usize) -> u32), lowered, prebuilt;
     /// `velt_rt_microtask`'s (std/prelude/promise.velt's extern): the heap future.
-    sched_microtask => lang_hooks_sched, "schedMicrotask", sig(() -> usize), lowered;
+    sched_microtask => lang_hooks_sched, "schedMicrotask", sig(() -> usize), lowered, prebuilt;
     /// `velt_rt_latch_new`'s, `_free`'s, `_open`'s and `_wait`'s (std/lang/promise/settle.velt's
     /// externs): a latch is its address; a wait is a heap future.
-    sched_latch_new => lang_hooks_sched, "schedLatchNew", sig(() -> u64), lowered;
-    sched_latch_free => lang_hooks_sched, "schedLatchFree", sig((u64) -> void), lowered;
-    sched_latch_open => lang_hooks_sched, "schedLatchOpen", sig((u64) -> void), lowered;
-    sched_latch_wait => lang_hooks_sched, "schedLatchWait", sig((u64) -> usize), lowered;
+    sched_latch_new => lang_hooks_sched, "schedLatchNew", sig(() -> u64), lowered, prebuilt;
+    sched_latch_free => lang_hooks_sched, "schedLatchFree", sig((u64) -> void), lowered, prebuilt;
+    sched_latch_open => lang_hooks_sched, "schedLatchOpen", sig((u64) -> void), lowered, prebuilt;
+    sched_latch_wait => lang_hooks_sched, "schedLatchWait", sig((u64) -> usize), lowered, prebuilt;
     /// The process lifetime's: `velt_rt_keep_alive_acquire`'s and `_release`'s (a ref'd timer),
-    /// `velt_rt_timer_unref_due`'s (a heap future), `velt_rt_tla_at`'s (the top-level `await`).
-    sched_keep_alive_acquire => lang_hooks_sched, "schedKeepAliveAcquire", sig(() -> void), lowered;
-    sched_keep_alive_release => lang_hooks_sched, "schedKeepAliveRelease", sig(() -> void), lowered;
-    sched_unref_due => lang_hooks_sched, "schedUnrefDue", sig(() -> usize), lowered;
-    sched_tla_at => lang_hooks_sched, "schedTlaAt", sig((&string) -> void), lowered;
+    /// `velt_rt_timer_unref_due`'s (a heap future), and where the top-level `await` waits (lowering's
+    /// `velt_rt_tla_at` natively; velt_vir `async_fn/suspend.rs`).
+    sched_keep_alive_acquire => lang_hooks_sched, "schedKeepAliveAcquire", sig(() -> void), lowered, prebuilt;
+    sched_keep_alive_release => lang_hooks_sched, "schedKeepAliveRelease", sig(() -> void), lowered, prebuilt;
+    sched_unref_due => lang_hooks_sched, "schedUnrefDue", sig(() -> usize), lowered, prebuilt;
+    sched_tla_at => lang_hooks_sched, "schedTlaAt", sig((&string) -> void), lowered, prebuilt;
     /// `velt_rt_spawn_fut`'s: `(f, result_size, result_drop)`, then whether the result is a
     /// `Result` (the root can reject), the handle; then
     /// `velt_rt_spawn_target`'s (`(worker)`: the next spawn is pinned to that worker).
-    sched_spawn_fut => lang_hooks_sched_spawn, "schedSpawnFut", sig((usize, u64, usize, bool) -> usize), lowered;
-    sched_pinned => lang_hooks_sched, "schedPinned", sig((i64) -> void), lowered;
+    sched_spawn_fut => lang_hooks_sched_spawn, "schedSpawnFut", sig((usize, u64, usize, bool) -> usize), lowered, prebuilt;
+    sched_pinned => lang_hooks_sched, "schedPinned", sig((i64) -> void), lowered, prebuilt;
     /// `velt_rt_sleep`'s: `(ms)`, a heap future; then the Node timer order's `velt_rt_timer_new`,
     /// `_turn`, `_again`, `_clear`, `_free`, then `velt_rt_uncaught_now`.
-    sched_sleep => lang_hooks_sched, "schedSleep", sig((i64) -> usize), lowered;
-    sched_timer_new => lang_hooks_sched, "schedTimerNew", sig((i64) -> u64), lowered;
-    sched_timer_turn => lang_hooks_sched, "schedTimerTurn", sig((u64, u64) -> usize), lowered;
-    sched_timer_again => lang_hooks_sched, "schedTimerAgain", sig((u64, i64) -> void), lowered;
-    sched_timer_clear => lang_hooks_sched, "schedTimerClear", sig((u64) -> void), lowered;
-    sched_timer_free => lang_hooks_sched, "schedTimerFree", sig((u64) -> void), lowered;
-    sched_uncaught_now => lang_hooks_sched, "schedUncaughtNow", sig(() -> void), lowered;
+    sched_sleep => lang_hooks_sched, "schedSleep", sig((i64) -> usize), lowered, prebuilt;
+    sched_timer_new => lang_hooks_sched, "schedTimerNew", sig((i64) -> u64), lowered, prebuilt;
+    sched_timer_turn => lang_hooks_sched, "schedTimerTurn", sig((u64, u64) -> usize), lowered, prebuilt;
+    sched_timer_again => lang_hooks_sched, "schedTimerAgain", sig((u64, i64) -> void), lowered, prebuilt;
+    sched_timer_clear => lang_hooks_sched, "schedTimerClear", sig((u64) -> void), lowered, prebuilt;
+    sched_timer_free => lang_hooks_sched, "schedTimerFree", sig((u64) -> void), lowered, prebuilt;
+    sched_uncaught_now => lang_hooks_sched, "schedUncaughtNow", sig(() -> void), lowered, prebuilt;
     /// `velt_rt_task_id`'s (std/lang/promise/settle.velt's extern): the id of the task being
     /// polled, 0 outside a task.
-    sched_task_id => lang_hooks_sched, "schedTaskId", sig(() -> u64), lowered;
+    sched_task_id => lang_hooks_sched, "schedTaskId", sig(() -> u64), lowered, prebuilt;
     // sched_cells.velt: the debug cell check under the executor in Velt (debug builds).
-    /// `velt_rt_cell_new`'s (`(cell, name)`), `_use`'s, `_give`'s (`(cell)`), `_copy`'s
-    /// (`(cell, from)`) and `_free`'s.
-    sched_cell_new => lang_hooks_sched_cells, "schedCellNew", sig((usize, &string) -> void), lowered;
-    sched_cell_use => lang_hooks_sched_cells, "schedCellUse", sig((usize) -> void), lowered;
-    sched_cell_give => lang_hooks_sched_cells, "schedCellGive", sig((usize) -> void), lowered;
-    sched_cell_copy => lang_hooks_sched_cells, "schedCellCopy", sig((usize, usize) -> void), lowered;
-    sched_cell_free => lang_hooks_sched_cells, "schedCellFree", sig((usize) -> void), lowered;
+    /// A new cell (`(cell, name)`), a use, a hand-over to another task (`(cell)`), a fresh copy
+    /// for another task (`(cell, from)`) and a free (velt_vir `lower/cells.rs`).
+    sched_cell_new => lang_hooks_sched_cells, "schedCellNew", sig((usize, &string) -> void), lowered, prebuilt;
+    sched_cell_use => lang_hooks_sched_cells, "schedCellUse", sig((usize) -> void), lowered, prebuilt;
+    sched_cell_give => lang_hooks_sched_cells, "schedCellGive", sig((usize) -> void), lowered, prebuilt;
+    sched_cell_copy => lang_hooks_sched_cells, "schedCellCopy", sig((usize, usize) -> void), lowered, prebuilt;
+    sched_cell_free => lang_hooks_sched_cells, "schedCellFree", sig((usize) -> void), lowered, prebuilt;
     // The executor in Velt's blocking pool (std/lang/hooks/sched_blocking.velt) and reactor
     // (sched_io.velt), which the `std-scheduler` variants of `#fs-rt`, `#process-rt`, `#net-dns`
     // and velt/net's address lookup call by role (`hookCall`): a program loads them, and the
@@ -452,14 +475,14 @@ with_any_hooks! {
     sched_child_close_stdin => process_child_reactor, "velt_rt_child_close_stdin", sig(async (u64) -> IoStatus);
     sched_child_output => process_child_reactor, "velt_rt_child_output", sig(async (move CommandSpec, move string) -> IoResult(RawOutput));
     /// The exit after an uncaught error's report (`velt_rt_exit(code)` there): `(code)`.
-    sched_exit => lang_hooks_sched, "schedExit", sig((i32) -> never), lowered;
+    sched_exit => lang_hooks_sched, "schedExit", sig((i32) -> never), lowered, prebuilt;
     /// Whether an unclaimed rejection being dropped now goes quietly (`_Gunclaimed_` asks before
     /// it reports): its promise was handled, as by an awaiter dropped while it waited (#4247).
-    sched_quiet => lang_hooks_sched_node_report, "schedQuiet", sig(() -> bool), lowered;
+    sched_quiet => lang_hooks_sched_node_report, "schedQuiet", sig(() -> bool), lowered, prebuilt;
     /// Module state's `velt_rt_module_state` (`(desc, slot)`), `_block` and `_ready` (workers).
-    sched_module_state => lang_hooks_sched, "schedModuleState", sig((usize, u64) -> usize), lowered;
-    sched_module_block => lang_hooks_sched, "schedModuleBlock", sig((usize) -> usize), lowered;
-    sched_module_ready => lang_hooks_sched, "schedModuleReady", sig((usize, u64) -> void), lowered;
+    sched_module_state => lang_hooks_sched, "schedModuleState", sig((usize, u64) -> usize), lowered, prebuilt;
+    sched_module_block => lang_hooks_sched, "schedModuleBlock", sig((usize) -> usize), lowered, prebuilt;
+    sched_module_ready => lang_hooks_sched, "schedModuleReady", sig((usize, u64) -> void), lowered, prebuilt;
 
     // syntax.velt: what the parser writes some syntax as (velt_syntax `ast_names.rs`).
     /// `value satisfies T`.
@@ -513,6 +536,20 @@ with_any_hooks! {
     array_view_flush_at => lang_hooks_array_view, "arrayViewFlushAt", sig(<A>(&ArrayView(A), usize) -> void), lowered;
     /// `sort(cmp)` of a view: the mirror sorted by the stable sort and written back.
     array_view_sort => lang_hooks_array_view, "arrayViewSort", sig(<A, B>(&mut ArrayView(A), &Fn((A, A) -> B), &Fn((B) -> bool)) -> void), lowered;
+
+    // tuple_view.velt: a tuple viewed as a tuple of other element types (`velt_vir` `tuple_view.rs`).
+    /// One tuple view's state: the original.
+    tuple_view => lang_hooks_tuple_view, "TupleView", class, lowered, constructs(TupleView);
+    /// A view of the array or tuple an `any` holds.
+    tuple_view_new => lang_hooks_tuple_view, "tupleViewNew", sig((move any) -> TupleView), lowered, constructs(TupleView);
+    /// Element `i` of a view's original.
+    tuple_view_at => lang_hooks_tuple_view, "tupleViewAt", sig((&TupleView, usize) -> any), lowered, constructs(TupleView);
+    /// Whether the mirror's element stays for the original's (the same value).
+    tuple_view_keeps => lang_hooks_tuple_view, "tupleViewKeeps", sig(<A>(move A, &any) -> bool), lowered, constructs(TupleView);
+    /// After a write of element `i` of a view: that element written to the original.
+    tuple_view_set => lang_hooks_tuple_view, "tupleViewSet", sig((&TupleView, usize, move any) -> void), lowered, constructs(TupleView);
+    /// Is any tuple view alive? Before a loop's copy without view tests, and after its calls.
+    tuple_views_live => lang_hooks_tuple_view, "tupleViewsLive", sig(() -> bool), lowered, constructs(TupleView);
 
     // record.velt: `k in r` for a key known only at run time, and `===` on prototypes.
     /// `a === b` on prototypes (`velt_sema` `object_prototypes.rs`).
@@ -645,6 +682,8 @@ with_any_hooks! {
     match_all_reg_exp => text_regex_string_methods, "matchAllRegExp", sig((&string, &RegExp) -> [RegExpMatch]);
     /// `s.search(re)`.
     search_reg_exp => text_regex_string_methods, "searchRegExp", sig((&string, &RegExp) -> i64);
+    /// `s.search(re)` with a regex whose class may declare its own `[Symbol.search]`.
+    search_reg_exp_value => text_regex_string_methods, "searchRegExpValue", sig((&string, &RegExp) -> f64);
     /// `s.split(re, limit)`.
     split_reg_exp => text_regex_string_methods, "splitRegExp", sig((&string, &RegExp, or_undefined(f64)) -> [string]);
 
@@ -713,7 +752,9 @@ mod lookup;
 pub use lookup::{find, is_lowered};
 mod on_demand;
 pub mod prebuilt;
+mod text_faults;
 pub use on_demand::*;
+pub use text_faults::{is_text_fault, TEXT_FAULTS};
 
 #[cfg(test)]
 #[path = "std_hooks_tests.rs"]

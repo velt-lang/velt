@@ -22,7 +22,7 @@ import * as t from "velt/lang/hooks/sched_task";
 import * as wt from "velt/lang/hooks/sched_io_wait";
 import * as wr from "velt/lang/hooks/sched_io_write";
 import { aborted, closed, failed, ok, osError, value } from "velt/net/fd_socket";
-import { readReady } from "velt/net/fd_ready";
+import { readReady, readyNow } from "velt/net/fd_ready";
 import { pairPeer, peerGone } from "velt/net/fd_pair";
 import { incompleteTail } from "velt/net/fd_utf8";
 import * as wk from "velt/lang/hooks/sched_wake";
@@ -65,7 +65,7 @@ function checkNow(h: u64): IoStatus {
 
 /**
  * Before a send hands work to the peer (a task of this program may run it on another worker at
- * once): what this thread printed comes first (the runtime's `publish_before_handoff` at its
+ * once): what this thread printed comes first (`wk.publish`, as the runtime did at its
  * socket writes). Nothing to do with one worker and no monitor; a lazy worker 0 (`E_LAZY`) does
  * it too, as the monitor may move the peer to a spare while this poll runs on.
  */
@@ -182,15 +182,20 @@ export async function readableWithin(h: u64, ms: i64): Promise<IoResult<u8>> {
 /** The next 1..max bytes (`max` 0: up to 64 KiB); empty at the end of the stream. */
 export async function read(h: u64, max: u64): Promise<IoResult<u8[]>> {
   const n = max === 0 ? 65536 : max;
-  const out: u8[] = Buffer.alloc(n as usize);
   while (true) {
-    const got = tryReadInto(h, out, 0, n);
-    if (got.code !== 0) {
-      return failed({ code: got.code, message: got.message }, []);
-    }
-    if (got.value >= 0) {
-      arrayTruncate(out, got.value as usize);
-      return value(out);
+    // The buffer only once the socket may have bytes: a connection waiting in a read holds none
+    // (16 KiB each made idle WebSocket connections cost 19 KB, #4561). Not zero-filled: the bytes
+    // past the count are cut off.
+    if (readyNow(h, n)) {
+      const out: u8[] = Buffer.allocUnsafe(n as usize);
+      const got = tryReadInto(h, out, 0, n);
+      if (got.code !== 0) {
+        return failed({ code: got.code, message: got.message }, []);
+      }
+      if (got.value >= 0) {
+        arrayTruncate(out, got.value as usize);
+        return value(out);
+      }
     }
     const st = await readable(h);
     if (st.code !== 0) {

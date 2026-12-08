@@ -4,10 +4,12 @@
 //! into no program. The library calls the runtime inside `velt`, which exports the runtime's
 //! symbols for it (veltc `build.rs`): one allocator, one set of thread-locals.
 //!
-//! **Which modules.** Those whose object imports no process static and keeps no thread-local
-//! value (no `static` or `tls` line in its manifest): the program defines those (module docs of
-//! `prebuilt`), and the loader can't resolve a symbol defined in the JIT's memory. The others
-//! are compiled into the program, as before.
+//! **Which modules.** Those whose object keeps no thread-local value (no `tls` line in its
+//! manifest): the program defines those (module docs of `prebuilt`), and the loader can't resolve
+//! a symbol defined in the JIT's memory. The others are compiled into the program, as before. The
+//! process statics an object imports (its `static` lines) are the exception: `velt` defines and
+//! exports their words (src/dev/process_statics.rs), which the JIT session takes for the
+//! program's, so the program and every library loaded in the process use the same words.
 //!
 //! **One library.** At a check's first lookup of a hook, the objects of every such module that
 //! the cache or the toolchain has make one library (velt_link `hook_library.rs`): one link per
@@ -97,7 +99,9 @@ impl Finder {
             Ok(modules) => modules,
             Err(why) => {
                 if library.verbose {
-                    eprintln!("velt: std's prebuilt hook modules are compiled in: {why}");
+                    crate::style::line(format_args!(
+                        "velt: std's prebuilt hook modules are compiled in: {why}"
+                    ));
                 }
                 vec![]
             }
@@ -119,11 +123,23 @@ impl Finder {
         }
         let (found, key) = self.qualifying()?;
         let Some(library) = cache.path_of(LIB_KIND, &key) else {
-            let objects = found.iter().map(|(_, f)| f.object.clone()).collect();
-            let verbose = self.jit.as_ref().is_some_and(|l| l.verbose);
-            link_in_background(&self.target, key, objects, verbose);
+            let link = Link {
+                target: self.target.clone(),
+                cache,
+                key,
+                objects: found.iter().map(|(_, f)| f.object.clone()).collect(),
+                verbose: self.jit.as_ref().is_some_and(|l| l.verbose),
+            };
+            link_in_background(link);
             return Err("their library is being linked, for the next start or reload".into());
         };
+        if self.jit.as_ref().is_some_and(|l| l.verbose)
+            && velt_codegen_cl::hook_library_open(&library)
+        {
+            crate::style::line(format_args!(
+                "velt: std's prebuilt hook library is open already"
+            ));
+        }
         let symbols: Vec<String> = (found.iter())
             .flat_map(|(m, _)| prebuilt::of_module(m).map(|(_, h)| prebuilt::symbol(h)))
             .collect();
@@ -152,10 +168,11 @@ impl Finder {
         let mut key = KeyHasher::new();
         key.part(LIB_HEADER.as_bytes());
         for m in modules {
-            let Some(f) = self
-                .find(m)
-                .filter(|f| f.statics.is_empty() && f.tls.is_empty())
-            else {
+            let hosted = |f: &Found| {
+                let defined = |s: &String| crate::dev::process_statics::defines(s);
+                f.tls.is_empty() && f.statics.iter().all(defined)
+            };
+            let Some(f) = self.find(m).filter(hosted) else {
                 continue;
             };
             key.part(m.as_bytes())
@@ -173,11 +190,25 @@ impl Finder {
 /// (`velt cache hook-library`, [`link_library`]), once per key in this host: the start that finds
 /// no library goes on with the modules compiled in, as before, and does not wait for a linker (on
 /// macOS also the first load of a new signed file). The process is detached (its own process
-/// group, no inherited streams), so a host that exits, restarts or is killed does not stop it.
-/// Under `-v` (`verbose`) a thread of the host's says when it is done, or why not, while the host
+/// group, no standard input or output), so a host that exits, restarts or is killed does not stop
+/// it. Under `-v` (`verbose`) it shares the host's standard error and says itself when it is done,
+/// or why not ([`say_link`]): the host may be gone by then, as it is once a program that exits at
+/// once has exited (#4387). A thread of the host's waits for it: once it is linked, the thread
+/// opens the library, so the reload that takes it finds it open (on macOS the first open of a new
+/// file checks its signature) and does not wait for that either. It takes none of the library's
+/// entry points: only a check takes a library, its own key's, so a link of a std state the host
+/// has left since (an edit undone while it ran) never changes what a running check calls. Under
+/// `-v` the thread says whether the library opened, and a link a signal stopped, while the host
 /// runs.
-fn link_in_background(target: &str, key: Key, objects: Vec<PathBuf>, verbose: bool) {
+fn link_in_background(link: Link) {
     static STARTED: std::sync::Mutex<Vec<Key>> = std::sync::Mutex::new(Vec::new());
+    let Link {
+        target,
+        cache,
+        key,
+        objects,
+        verbose,
+    } = link;
     {
         let mut started = STARTED.lock().unwrap_or_else(|e| e.into_inner());
         if started.contains(&key) {
@@ -187,7 +218,7 @@ fn link_in_background(target: &str, key: Key, objects: Vec<PathBuf>, verbose: bo
     }
     let say = move |what: &str| {
         if verbose {
-            eprintln!("velt: std's prebuilt hook library{what}");
+            crate::style::line(format_args!("velt: std's prebuilt hook library{what}"));
         }
     };
     let Ok(exe) = std::env::current_exe() else {
@@ -198,36 +229,113 @@ fn link_in_background(target: &str, key: Key, objects: Vec<PathBuf>, verbose: bo
         "cache",
         "hook-library",
         "--target",
-        target,
+        &target,
         "--key",
         &key.hex(),
     ])
+    .args(verbose.then_some(SAY))
     .args(&objects)
     .stdin(std::process::Stdio::null())
-    .stdout(std::process::Stdio::null())
-    .stderr(std::process::Stdio::null());
+    .stdout(std::process::Stdio::null());
+    if !verbose {
+        cmd.stderr(std::process::Stdio::null());
+    }
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     let mut child = match cmd.spawn() {
         Ok(child) => child,
         Err(e) => return say(&format!(": cannot start its link: {e}")),
     };
-    // Reaps it, and says how it ended; ends with the host, which the link outlives.
+    // Reaps it and opens what it linked; ends with the host, which the link outlives. The link
+    // says how it ended, unless a signal stopped it.
     let waited = std::thread::Builder::new()
         .name("hook library".into())
         .spawn(move || match child.wait() {
-            Ok(status) if status.success() => say(" is linked"),
-            Ok(status) => say(&format!(": its link failed ({status})")),
+            Ok(status) if status.success() => match cache.path_of(LIB_KIND, &key) {
+                Some(library) => match velt_codegen_cl::open_hook_library(&library) {
+                    Ok(()) => say(" is linked and open"),
+                    Err(e) => say(&format!(" is linked but does not open: {e}")),
+                },
+                None => say(" is linked but gone from the build cache"),
+            },
+            Ok(status) if status.code().is_none() => say(&format!(": its link stopped ({status})")),
+            Ok(_) => {}
             Err(e) => say(&format!(": {e}")),
         });
     drop(waited);
+}
+
+/// What [`link_in_background`] links and then opens.
+struct Link {
+    target: String,
+    cache: &'static velt_build_cache::Cache,
+    key: Key,
+    objects: Vec<PathBuf>,
+    /// `-v`: say how the link ended.
+    verbose: bool,
+}
+
+/// Run the rest of this process (a link of [`link_library`]) after other work: `velt dev`'s
+/// program and builds don't wait for it on a busy machine. The library is the same either way.
+/// The niceness goes up by 10 from the host's (to at most 19), never down: lowering it would need
+/// privileges.
+fn lower_priority() {
+    #[cfg(unix)]
+    // SAFETY: changes this process's scheduling priority only; a failure leaves it as it was.
+    unsafe {
+        libc::nice(10);
+    }
+}
+
+/// The argument of `velt cache hook-library` that makes it say how the link ended ([`say_link`]).
+pub(crate) const SAY: &str = "--say";
+
+/// How `velt cache hook-library --say` ended (`linked`), as its exit code, said on its standard
+/// error, which is `velt dev`'s (the host's `-v`): "velt: std's prebuilt hook library is linked",
+/// or why not. A standard error that is gone (`velt dev` ended) changes nothing: the library is
+/// stored either way.
+pub(crate) fn say_link(linked: Result<(), String>) -> std::process::ExitCode {
+    let line = match &linked {
+        Ok(()) => " is linked".to_string(),
+        Err(e) => format!(": its link failed: {}", one_line(e)),
+    };
+    crate::style::line(format_args!("velt: std's prebuilt hook library{line}"));
+    match linked {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(_) => std::process::ExitCode::from(1),
+    }
+}
+
+/// How long [`one_line`] keeps a message: with the line's start, under the 512 bytes of the
+/// smallest `PIPE_BUF`, so the line is one write no other process cuts (`style::line`).
+const SAID_MAX: usize = 400;
+
+/// `why` (a linker's message and output, over several lines) as one line of at most
+/// [`SAID_MAX`] bytes: its lines joined with ` | `, cut at a character boundary with `…`.
+fn one_line(why: &str) -> String {
+    let mut s = (why.lines())
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join(" | ");
+    if s.len() > SAID_MAX {
+        let mut end = SAID_MAX - '…'.len_utf8();
+        while !s.is_char_boundary(end) {
+            end -= 1;
+        }
+        s.truncate(end);
+        s.push('…');
+    }
+    s
 }
 
 /// `velt cache hook-library --target <target> --key <key> <objects>...`: link the library of
 /// `key` from `objects` into the build cache, unless it is there. One link per key at a time: a
 /// lock file beside the manifests, held while linking (a second process waits, then finds the
 /// library stored). Temporary directories that links killed in the middle left are removed first.
+/// The process runs at a lower priority ([`lower_priority`]): only that command calls this.
 pub(crate) fn link_library(target: &str, key: &str, objects: &[PathBuf]) -> Result<(), String> {
+    lower_priority();
     let key = parse_key(key).ok_or_else(|| format!("not a key: `{key}`"))?;
     let cache = crate::build_cache::cache().ok_or("the build cache is off")?;
     let root = crate::build_cache::root().ok_or("the build cache is off")?;
@@ -243,12 +351,14 @@ pub(crate) fn link_library(target: &str, key: &str, objects: &[PathBuf]) -> Resu
     lock.lock()
         .map_err(|e| format!("{}: {e}", lock_path.display()))?;
     sweep_stale_link_dirs(&std::env::temp_dir(), std::time::SystemTime::now());
-    if cache.path_of(LIB_KIND, &key).is_none() {
-        link(target, cache, &key, objects)?;
-    }
+    let linked = match cache.path_of(LIB_KIND, &key) {
+        Some(_) => Ok(()),
+        None => link(target, cache, &key, objects).map(drop),
+    };
+    // Also after a failed link: the next one makes the file again.
     drop(lock);
     let _ = std::fs::remove_file(&lock_path);
-    Ok(())
+    linked
 }
 
 /// The key whose `Key::hex` is `hex`.
@@ -318,4 +428,23 @@ pub(super) fn link(
         false => None,
     }
     .ok_or_else(|| "their library could not be stored in the build cache".into())
+}
+
+#[cfg(test)]
+mod say_tests {
+    use super::{one_line, SAID_MAX};
+
+    /// A linker's message over several lines is said on one, short enough for one write.
+    #[test]
+    fn a_failed_link_is_said_on_one_short_line() {
+        let why = "linker `cc` failed (exit code 1)\n  ld: symbol not found\n\n  clang: error\n";
+        assert_eq!(
+            one_line(why),
+            "linker `cc` failed (exit code 1) | ld: symbol not found | clang: error"
+        );
+        let long = format!("linker failed\n{}", "é".repeat(600));
+        let said = one_line(&long);
+        assert!(said.len() <= SAID_MAX, "{}", said.len());
+        assert!(said.starts_with("linker failed | é") && said.ends_with('…'));
+    }
 }

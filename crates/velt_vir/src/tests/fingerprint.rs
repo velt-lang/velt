@@ -23,11 +23,11 @@ struct Variant {
     noalias: bool,
     /// The bytes of a static at the far end of a cycle of statics `f` uses.
     far: &'static [u8],
-    /// Whether `velt_rt_panic`, which `f` calls and names in a static, is declared `noreturn`.
+    /// Whether `velt_test_panic`, which `f` calls and names in a static, is declared `noreturn`.
     noreturn: bool,
     /// `f`'s gated target.
     target: crate::simd::ExtSet,
-    /// The import module when `velt_rt_set_throw_loc`, which `f` calls, is a host function.
+    /// The import module when `velt_test_host`, which `f` calls, is a host function.
     host: Option<&'static str>,
 }
 
@@ -46,9 +46,9 @@ const BASE: Variant = Variant {
 };
 
 /// `f(p: Ptr)`: a local of its state aggregate (holding a `Point`), a read of `Point`'s second
-/// field through `p`, `velt_rt_set_throw_loc(loc)`, `g(constant)`, the address of a static in a
-/// cycle (`a` → `b` → `a`, `b` also pointing at `velt_rt_panic`) and a call to `velt_rt_panic`;
-/// plus `g` and `h`. Returns `f`'s fingerprint.
+/// field through `p`, std's `setThrownAt(loc)`, `velt_test_host()`, `g(constant)`, the address of
+/// a static in a cycle (`a` → `b` → `a`, `b` also pointing at `velt_test_panic`) and a call to
+/// `velt_test_panic`; plus `g`, `h` and `setThrownAt`. Returns `f`'s fingerprint.
 fn f_fingerprint(v: &Variant, mode: Mode) -> Fingerprint {
     let mut aggs = vec![
         AggLayout {
@@ -107,14 +107,14 @@ fn f_fingerprint(v: &Variant, mode: Mode) -> Fingerprint {
     }
     let externs = vec![
         ExternFn {
-            symbol: "velt_rt_set_throw_loc".into(),
-            params: vec![Ty::Ptr],
+            symbol: "velt_test_host".into(),
+            params: vec![],
             ret: Ty::Unit,
             noreturn: false,
             host: v.host.map(|module| crate::vir::HostImport {
                 module: module.into(),
-                name: "setThrowLoc".into(),
-                params: vec![crate::vir::HostValue::Str],
+                name: "host".into(),
+                params: vec![],
                 ret: crate::vir::HostValue::Void,
                 is_async: false,
             }),
@@ -123,7 +123,7 @@ fn f_fingerprint(v: &Variant, mode: Mode) -> Fingerprint {
             c_abi: None,
         },
         ExternFn {
-            symbol: "velt_rt_panic".into(),
+            symbol: "velt_test_panic".into(),
             params: vec![],
             ret: Ty::Unit,
             noreturn: v.noreturn,
@@ -141,9 +141,30 @@ fn f_fingerprint(v: &Variant, mode: Mode) -> Fingerprint {
         });
         g
     };
+    // std's `setThrownAt` (std/lang/hooks/uncaught.velt), whose argument hot reload leaves out.
+    let set_thrown_at = crate::mangle::mangle(velt_common::std_hook!(set_thrown_at));
+    let mut set = Function::new(
+        set_thrown_at.clone(),
+        vec![Ty::Ptr],
+        Ty::Unit,
+        Linkage::Internal,
+    );
+    set.blocks.push(BasicBlock {
+        stmts: vec![],
+        term: Terminator::Return(Operand::Const(Const::Unit, Ty::Unit)),
+    });
     let (g, h) = (leaf("_V1g"), leaf("_V1h"));
-    let ids = if v.reordered { [2, 1, 0] } else { [0, 1, 2] };
-    let callee = FuncId(ids[if v.callee == "_V1g" { 0 } else { 1 }]);
+    let mut order = [
+        "_V1g".to_string(),
+        "_V1h".into(),
+        set_thrown_at.clone(),
+        "_V1f".into(),
+    ];
+    if v.reordered {
+        order.reverse();
+    }
+    let id = |name: &str| FuncId(order.iter().position(|n| n == name).unwrap() as u32);
+    let callee = id(v.callee);
     let mut f = Function::new("_V1f".into(), vec![Ty::Ptr], Ty::I64, Linkage::Internal);
     f.locals.push(LocalDecl::new(Ty::Agg(state), None));
     f.locals.push(LocalDecl::new(Ty::I64, None));
@@ -169,10 +190,10 @@ fn f_fingerprint(v: &Variant, mode: Mode) -> Fingerprint {
                 ),
             ],
             term: Terminator::Call {
-                callee: Callee::Extern(ExternId(0)),
+                callee: Callee::Func(id(&set_thrown_at)),
                 args: vec![Operand::Const(Const::Static(loc), Ty::Ptr)],
                 dest: None,
-                next: BlockId(1),
+                next: BlockId(4),
                 unwind: None,
             },
         },
@@ -200,8 +221,18 @@ fn f_fingerprint(v: &Variant, mode: Mode) -> Fingerprint {
             stmts: vec![],
             term: Terminator::Return(Operand::Copy(Place::local(Local(2)))),
         },
+        BasicBlock {
+            stmts: vec![],
+            term: Terminator::Call {
+                callee: Callee::Extern(ExternId(0)),
+                args: vec![],
+                dest: None,
+                next: BlockId(1),
+                unwind: None,
+            },
+        },
     ];
-    let mut funcs = vec![g, h, f];
+    let mut funcs = vec![g, h, set, f];
     if v.reordered {
         funcs.reverse();
     }
@@ -454,4 +485,35 @@ fn link_mode_sees_deep_layouts_statics_and_poll_functions() {
     }
     let poll = deep_fingerprint(chain(20, 8), static_chain(12, b"a"), true, Mode::Link);
     assert_ne!(base(Mode::Link), poll);
+}
+
+/// The fingerprint of `f`, a lowered function that throws, on line `1 + lines` of its file.
+fn thrower_fingerprint(lines: usize, mode: Mode) -> Fingerprint {
+    let src = format!(
+        "{}function f(n: number): number {{\n  try {{\n    if (n > 1) {{\n      throw new \
+         Error(\"boom\");\n    }}\n    g(n);\n  }} finally {{\n    g(0);\n  }}\n  return \
+         n;\n}}\nfunction g(n: number) {{\n  if (n > 2) {{\n    throw new Error(\"g\");\n  \
+         }}\n}}\nconsole.log(f(1));\n",
+        "\n".repeat(lines)
+    );
+    let (hir, sm) = super::std_src::check_src_map(&src, None);
+    let opts = crate::LowerOptions {
+        source_map: Some(&sm),
+        ..crate::LowerOptions::default()
+    };
+    let v = crate::lower_with(&hir, &opts);
+    let f = super::user_fn(&v, "f");
+    let set = crate::mangle::mangle(velt_common::std_hook!(set_thrown_at));
+    let records = super::frozen_uncaught::calls(&v, f).contains(&set);
+    assert!(records, "`f` records no location:\n{v}");
+    Canon::new(&v, mode).function(f)
+}
+
+/// Lowered code hands `setThrownAt` the location itself: a temporary computed before the call
+/// would hold it, and moving a line would change every function that throws.
+#[test]
+fn moving_a_throw_to_another_line_changes_no_hot_reload_fingerprint() {
+    let at = thrower_fingerprint;
+    assert_eq!(at(0, Mode::HotReload), at(3, Mode::HotReload));
+    assert_ne!(at(0, Mode::Link), at(3, Mode::Link));
 }

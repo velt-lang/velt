@@ -9,7 +9,8 @@
 //! objects optimized by LLVM (`VELT_STD_OBJECT_FILL`, `std_cache::serve`), so its debug builds
 //! run them too; and then each again in release, for the same two CPUs, which stores the objects
 //! of the std functions marked `@noInline` that release builds link (`std_cache::no_inline`).
-//! With clang it then compiles the object of every prebuilt hook module (`std_cache::prebuilt`)
+//! With clang it then compiles the object of every prebuilt hook module (`std_cache::prebuilt`),
+//! and the executor in Velt's for each WebAssembly target that runs it (`WASM_HOOK_TARGETS`),
 //! the cache lacks, whether a warm-up program calls its hooks or not.
 //! A marker per
 //! toolchain (`<cache>/warm/<key>`) makes later runs return at once, also after a run where some
@@ -60,6 +61,16 @@ pub fn warm_command(background: bool) -> Result<(), String> {
         .join(format!("out-{}", std::process::id()));
     std::fs::create_dir_all(&out).map_err(|e| format!("cannot create `{}`: {e}", out.display()))?;
     let started = std::time::Instant::now();
+    // Every prebuilt hook module, whether a warm-up program calls one of its hooks or not; first,
+    // so that the programs are compiled as later builds compile them, linking those objects
+    // (without the modules' code, and with the hooks objects call out to exported).
+    // In this process: an internal error there is one failure, not the end of the warm-up
+    // before its marker (every later warm-up would build everything again).
+    let hooks_failed = match clang {
+        true => std::panic::catch_unwind(prebuilt_hooks)
+            .unwrap_or_else(|_| vec!["the prebuilt hook modules: an internal error".into()]),
+        false => vec![],
+    };
     let mut failed = vec![];
     // Release builds need clang, without which a release build stores nothing.
     let modes: &[bool] = if clang { &[false, true] } else { &[false] };
@@ -74,14 +85,6 @@ pub fn warm_command(background: bool) -> Result<(), String> {
         }
     }
     let _ = std::fs::remove_dir_all(&out);
-    // Every prebuilt hook module, whether a warm-up program calls one of its hooks or not.
-    // In this process: an internal error there is one failure, not the end of the warm-up
-    // before its marker (every later warm-up would build everything again).
-    let hooks_failed = match clang {
-        true => std::panic::catch_unwind(prebuilt_hooks)
-            .unwrap_or_else(|_| vec!["the prebuilt hook modules: an internal error".into()]),
-        false => vec![],
-    };
     eprintln!(
         "velt: warmed the build cache with {} programs in {:.1}s",
         programs.len(),
@@ -150,11 +153,28 @@ fn failures(programs: &[String], hooks: &[String]) -> Option<String> {
 /// object is the default CPU's, which a release build without `--cpu` links too).
 const HOOK_BUILDS: [(bool, Option<&str>); 2] = [(true, Some("native")), (false, None)];
 
+/// The WebAssembly targets whose prebuilt objects `velt cache warm` stores too: the executor in
+/// Velt's (velt_common `std_hooks/prebuilt.rs` `EXECUTOR`), which every async program built for
+/// one links, one object for debug and release builds alike (the target's default CPU).
+const WASM_HOOK_TARGETS: &[&str] = &["wasm32-wasip1", "wasm32-unknown-unknown"];
+
 /// Compile and store the object of every prebuilt hook module the cache lacks
-/// (`std_cache::prebuilt`), for each of [`HOOK_BUILDS`]: a warm-up program reaches only some of
-/// them. The modules that failed, with why.
+/// (`std_cache::prebuilt`), for each of [`HOOK_BUILDS`], and for each of [`WASM_HOOK_TARGETS`]
+/// the objects WebAssembly builds link: a warm-up program reaches only some of them. The modules
+/// that failed, with why.
 fn prebuilt_hooks() -> Vec<String> {
     let mut failed = vec![];
+    for target in WASM_HOOK_TARGETS {
+        let opts = crate::driver::BuildOptions {
+            target: Some(target.to_string()),
+            ..crate::driver::BuildOptions::default()
+        };
+        for (module, stored) in crate::driver::prebuilt_warm(&opts) {
+            if let Err(why) = stored {
+                failed.push(format!("{module} ({target}): {why}"));
+            }
+        }
+    }
     for (release, cpu) in HOOK_BUILDS {
         let opts = crate::driver::BuildOptions {
             release,

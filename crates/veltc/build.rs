@@ -5,13 +5,14 @@
 //! the tag, or GitHub Actions builds it for that tag push), else empty: `velt new` pins the
 //! packages it takes from the Velt repository to the tag (crates/veltc/src/templates.rs).
 //!
-//! `velt` exports the runtime's symbols (`velt_rt_*`, and nothing else) dynamically: `velt dev`
+//! `velt` exports the runtime's symbols (`velt_rt_*`) and the words of std's process statics
+//! (`velt_process_*`, src/dev/process_statics.rs), and nothing else, dynamically: `velt dev`
 //! loads std's prebuilt hook modules from a shared library that calls the runtime inside `velt`
-//! (src/driver/std_cache/prebuilt_jit.rs).
+//! and uses those words (src/driver/std_cache/prebuilt_jit.rs).
 
 use std::process::Command;
 
-/// Export the runtime's symbols from the executables (module docs): a dynamic list on Linux, an
+/// Export the runtime's symbols and the process statics' words from the executables (module docs): a dynamic list on Linux, an
 /// export list on macOS. Windows exports none (velt_link `hook_library.rs`).
 fn export_runtime() {
     let Some(out) = std::env::var_os("OUT_DIR") else {
@@ -21,10 +22,43 @@ fn export_runtime() {
     let (file, text, flag) = match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
         Ok("linux") => (
             "runtime.dynlist",
-            "{\n  velt_rt_*;\n};\n",
+            "{\n  velt_rt_*;\n  velt_process_*;\n};\n",
             "--dynamic-list=",
         ),
-        Ok("macos") => ("runtime.exports", "_velt_rt_*\n", "-exported_symbols_list,"),
+        Ok("macos") => (
+            "runtime.exports",
+            "_velt_rt_*\n_velt_process_*\n",
+            "-exported_symbols_list,",
+        ),
+        _ => return,
+    };
+    let path = out.join(file);
+    if std::fs::write(&path, text).is_ok() {
+        println!("cargo:rustc-link-arg-bins=-Wl,{flag}{}", path.display());
+    }
+}
+
+/// Export, besides the runtime's symbols, `velt`'s forwards of the hooks that std's prebuilt
+/// objects call out to (src/dev/calls_out.rs): the hook library `velt dev` loads calls them for
+/// the program's (`_V3stdP4langP5hooksP6stdoutN*`, the stdout writer's symbols, and
+/// `_V3stdP4langP5hooksP5panicN9panicExit`, the end of a panic). A list of its own, which the
+/// linker takes with the runtime's.
+fn export_calls_out() {
+    let Some(out) = std::env::var_os("OUT_DIR") else {
+        return;
+    };
+    let out = std::path::Path::new(&out);
+    let (file, text, flag) = match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
+        Ok("linux") => (
+            "calls_out.dynlist",
+            "{\n  _V3stdP4langP5hooksP6stdoutN*;\n  _V3stdP4langP5hooksP5panicN9panicExit;\n};\n",
+            "--dynamic-list=",
+        ),
+        Ok("macos") => (
+            "calls_out.exports",
+            "__V3stdP4langP5hooksP6stdoutN*\n__V3stdP4langP5hooksP5panicN9panicExit\n",
+            "-exported_symbols_list,",
+        ),
         _ => return,
     };
     let path = out.join(file);
@@ -42,6 +76,7 @@ fn git(args: &[&str]) -> Option<String> {
 
 fn main() {
     export_runtime();
+    export_calls_out();
     let hash = git(&["rev-parse", "--short", "HEAD"]).unwrap_or_default();
     println!("cargo:rustc-env=VELT_GIT_HASH={hash}");
     let tag = format!(
