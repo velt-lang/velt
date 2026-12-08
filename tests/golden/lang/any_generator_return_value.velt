@@ -1,0 +1,21 @@
+// A generator's `return(v)` through `any` (issue #4466): JavaScript finishes with `v` as the
+// result's value, which Velt's `return()` doesn't take yet, so the call stops with the
+// `TypeError` of a member `any` can't call (#924) rather than dropping `v`. `return()` without
+// a value works (any_generator_return_throw).
+function* guarded(): Generator<number> {
+  try {
+    yield 1;
+    yield 2;
+  } finally {
+    console.log("finally ran");
+  }
+}
+
+function main(): void {
+  const gr: any = guarded();
+  gr.next();
+  const rr = gr.return(42);
+  console.log(rr.value, rr.done);
+}
+
+main();

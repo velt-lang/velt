@@ -14,8 +14,6 @@ velt_rt velt_rt_str_append
 velt_rt velt_rt_str_clone
 velt_rt velt_rt_str_concat
 velt_rt velt_rt_str_drop
-velt_rt velt_rt_str_from_bool
-velt_rt velt_rt_str_join
 velt_rt velt_rt_str_own
 velt_rt velt_rt_strbuf_adopt
 velt_rt velt_rt_strbuf_commit
@@ -40,16 +38,6 @@ velt_rt_wasm velt_host_str_ptr
 velt_rt_wasm velt_rt_exit
 velt_rt_wasm velt_rt_flush
 velt_rt_wasm velt_rt_free_after_reads
-velt_rt_wasm velt_rt_fs_append_file_sync
-velt_rt_wasm velt_rt_fs_exists_sync
-velt_rt_wasm velt_rt_fs_lstat_sync
-velt_rt_wasm velt_rt_fs_mkdir_sync
-velt_rt_wasm velt_rt_fs_read_dir_sync
-velt_rt_wasm velt_rt_fs_read_dir_typed_sync
-velt_rt_wasm velt_rt_fs_read_file_bytes_sync
-velt_rt_wasm velt_rt_fs_remove_sync
-velt_rt_wasm velt_rt_fs_stat_sync
-velt_rt_wasm velt_rt_fs_write_file_sync
 velt_rt_wasm velt_rt_host_clone
 velt_rt_wasm velt_rt_host_release
 velt_rt_wasm velt_rt_isatty

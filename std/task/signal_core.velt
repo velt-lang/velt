@@ -73,6 +73,14 @@ export function isAborted(s: usize): bool {
 }
 
 /**
+ * The address of signal `s`'s aborted flag (nonzero once aborted): for a wait that checks it
+ * itself (std/net/fd_abort.velt), while something holds a reference to `s`.
+ */
+export function abortedAt(s: usize): usize {
+  return s + S_ABORTED;
+}
+
+/**
  * A wait for signal `s` (a live handle; the wait takes a reference of its own): a heap future,
  * for `promiseAt<void>` or a waiter that polls it beside its own source
  * (std/net/fd_until.velt).

@@ -7,8 +7,10 @@
 // Node timers run between rounds of yields, never between two yielders of one round (issue
 // #4459): Node runs the `setImmediate` callbacks queued before its check phase began, then the
 // timers due, then the next round. Each phase spawns yielders on worker 0, one of them spinning
-// 8 ms per step, and a timer comes due during a round: its callback runs after that round or the
-// one before it (a busy machine may end a round later than its spin), at a round's boundary.
+// 8 ms per step, and a timer comes due during a round: its callback runs once, at a round's
+// boundary. Not how many rounds after it came due: Node promises a timer no sooner than its delay
+// and no latest time, and a busy machine runs it rounds later (#4581: with the rescue on, the
+// monitor that grants it ran late on a loaded runner).
 // - `setTimeout` beside three yielders: granted on another thread with several workers (the
 //   order's waiter) or by the monitor, its task's wake waits for the round's look;
 // - a pinned task's `sleep`;
@@ -44,9 +46,9 @@ async function sleeper(): Promise<void> {
 
 /**
  * Whether timer `name` ran once, after `size` steps times a whole number of rounds (at a round's
- * boundary), and after `latest` rounds at most.
+ * boundary).
  */
-function between(name: string, size: number, latest: number): boolean {
+function between(name: string, size: number): boolean {
   let steps = 0;
   let at = -1;
   for (const s of log) {
@@ -59,7 +61,7 @@ function between(name: string, size: number, latest: number): boolean {
       steps++;
     }
   }
-  return at >= 0 && at % size === 0 && at <= latest * size;
+  return at >= 0 && at % size === 0;
 }
 
 async function phases(): Promise<void> {
@@ -69,8 +71,8 @@ async function phases(): Promise<void> {
   let two = 0;
   let alone = 0;
   for (let r = 0; r < runs; r++) {
-    // timing: the timer is due 12 ms on, `a` spins 8 ms per round: due during round 1 at the
-    // earliest, so it runs after round 0 or 1 (round 1 ends 16 ms on at the earliest).
+    // timing: the timer is due 12 ms on, `a` spins 8 ms per round: due during a round, so it runs
+    // between that round and a later one (round 1 ends 16 ms on at the earliest).
     log = [];
     await yieldNow();
     setTimeout(() => {
@@ -83,7 +85,7 @@ async function phases(): Promise<void> {
     await b1;
     await c1;
     await sleep(20);
-    if (between("T", 3, 2)) {
+    if (between("T", 3)) {
       one++;
     }
     log = [];
@@ -96,11 +98,11 @@ async function phases(): Promise<void> {
     await b2;
     await c2;
     await s;
-    if (between("S", 3, 2)) {
+    if (between("S", 3)) {
       slept++;
     }
-    // timing: `T14` is due 14 ms on, after a 3 ms spin and rounds of 8 ms: by the end of round 1
-    // (19 ms on at the earliest).
+    // timing: `T14` is due 14 ms on, after a 3 ms spin and rounds of 8 ms: during a round (round 1
+    // ends 19 ms on at the earliest), so it runs between two rounds.
     log = [];
     await yieldNow();
     setTimeout(() => {
@@ -115,7 +117,7 @@ async function phases(): Promise<void> {
     await g3;
     await p3;
     await sleep(10);
-    if (log[0] === "T0" && between("T14", 2, 2)) {
+    if (log[0] === "T0" && between("T14", 2)) {
       two++;
     }
     log = [];
@@ -129,7 +131,7 @@ async function phases(): Promise<void> {
     await g4;
     await p4;
     await sleep(10);
-    if (between("T14", 2, 2)) {
+    if (between("T14", 2)) {
       alone++;
     }
   }
