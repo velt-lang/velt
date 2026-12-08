@@ -196,3 +196,26 @@ fn timings_name_the_clang_that_compiled() {
         "{text}"
     );
 }
+
+/// A std module the type checker demands loads on its thread, which the build's recording is not
+/// on: it is recorded all the same, with the size and time it was read at, so the stamp neither
+/// hashes it when written nor each time it is checked.
+#[test]
+fn a_module_the_check_demands_is_recorded_with_its_size_and_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let opts = BuildOptions {
+        input: dir.path().join("main.velt"),
+        root_source: Some(
+            "function main() {\n  console.log(\"abcabc\".indexOf(\"ca\"));\n}\n".into(),
+        ),
+        ..Default::default()
+    };
+    let mut sess = Session::new();
+    let (program, seen) = compile_for_jit_noted(&mut sess, &opts);
+    assert!(program.is_ok(), "{}", sess.render_diagnostics());
+    let read = (seen.read.iter())
+        .find(|(p, _)| std::path::Path::new(p).ends_with("lang/string/search.velt"))
+        .map(|(_, r)| r);
+    let read = read.unwrap_or_else(|| panic!("not recorded: {:?}", seen.read.keys()));
+    assert!(read.stat.is_some(), "{read:?}");
+}
