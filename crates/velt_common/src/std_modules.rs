@@ -94,6 +94,7 @@ table! {
     lang_hooks => "lang/hooks",
     lang_hooks_adapt => "lang/hooks/adapt",
     lang_hooks_any_array_methods => "lang/hooks/any_array_methods",
+    lang_hooks_any_generators => "lang/hooks/any_generators",
     lang_hooks_any_methods => "lang/hooks/any_methods",
     lang_hooks_any_object => "lang/hooks/any_object",
     lang_hooks_any_ops => "lang/hooks/any_ops",
@@ -125,6 +126,7 @@ table! {
     lang_hooks_inspect_cycles => "lang/hooks/inspect_cycles",
     lang_hooks_inspect_layout => "lang/hooks/inspect_layout",
     lang_hooks_inspect_layout_text => "lang/hooks/inspect_layout_text",
+    lang_hooks_inspect_quote => "lang/hooks/inspect_quote",
     lang_hooks_module_blocks => "lang/hooks/module_blocks",
     lang_hooks_number => "lang/hooks/number",
     lang_hooks_int_store => "lang/hooks/int_store",
@@ -153,6 +155,7 @@ table! {
     lang_hooks_sched_all => "lang/hooks/sched_all",
     lang_hooks_sched_blocking => "lang/hooks/sched_blocking",
     lang_hooks_sched_cells => "lang/hooks/sched_cells",
+    lang_hooks_sched_foreign_loop => "lang/hooks/sched_foreign_loop",
     lang_hooks_sched_host => "lang/hooks/sched_host",
     lang_hooks_sched_io => "lang/hooks/sched_io",
     lang_hooks_sched_node_report => "lang/hooks/sched_node_report",
@@ -202,6 +205,7 @@ table! {
     lang_string_case => "lang/string/case",
     lang_string_collate => "lang/string/collate",
     lang_string_fill => "lang/string/fill",
+    lang_string_join => "lang/string/join",
     lang_string_positions => "lang/string/positions",
     lang_string_replace => "lang/string/replace",
     lang_string_search => "lang/string/search",
@@ -329,10 +333,17 @@ pub const PROXY_MODULES: [&str; 5] = [
 ];
 
 /// The standard library modules that call functions through `any` on their caller's behalf
-/// (`callOn` for `o[k](...)`, a `ThisFn`'s `apply`, `Reflect.set`'s write, which runs a setter):
+/// (`callOn` for `o[k](...)`, a `ThisFn`'s `apply`, `Reflect.set`'s write, which runs a setter, a
+/// helper's `toArray()` for a spread of an `any`, a generator's `next()` and `return()` for a
+/// spread or an array pattern of one):
 /// their calls through `any` throw as a user module's do (sema `throws/any_calls.rs`, lowering's
 /// `any_threw.rs`), so the function's error reaches the caller.
-pub const ANY_CALL_MODULES: [&str; 2] = ["std/lang/this_fn", "std/lang/proxy/reflect"];
+pub const ANY_CALL_MODULES: [&str; 4] = [
+    "std/lang/this_fn",
+    "std/lang/proxy/reflect",
+    "std/lang/hooks/any_values",
+    "std/lang/hooks/any_generators",
+];
 
 /// The import specifier of table entry `name`: `std_specifier!(jsx)` is `"velt/jsx"`.
 #[macro_export]
@@ -344,6 +355,10 @@ macro_rules! std_specifier {
 
 /// The file listing the prelude's modules in load order, below the std root.
 pub const PRELUDE_INDEX: &str = "prelude/index.velt";
+
+/// The file listing the prelude's modules loaded on use (#2248), below the std root, in the same
+/// form as [`PRELUDE_INDEX`] ([`prelude_order`] reads it). Optional: a std without it has none.
+pub const PRELUDE_ON_USE: &str = "prelude/on_use.velt";
 
 /// The prelude's modules in load order, as `prelude/index.velt` (`index_src`) lists them: one
 /// side-effect import per module (`import "./array";`), comments and blank lines between. Each
@@ -478,6 +493,11 @@ mod tests {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std/prelude");
         let src = std::fs::read_to_string(dir.join("index.velt")).expect("std/prelude/index.velt");
         let mut listed = prelude_order(&src).expect("std/prelude/index.velt");
+        // The modules loaded on use (#2248) are listed there instead, not in both.
+        let on_use = std::fs::read_to_string(dir.join("on_use.velt"));
+        let on_use = prelude_order(&on_use.expect("std/prelude/on_use.velt"))
+            .expect("std/prelude/on_use.velt");
+        listed.extend(on_use);
         let mut files: Vec<String> = std::fs::read_dir(&dir)
             .expect("std/prelude")
             .flatten()
@@ -487,13 +507,13 @@ mod tests {
                     .strip_suffix(".velt")
                     .map(str::to_string)
             })
-            .filter(|f| f != "index")
+            .filter(|f| f != "index" && f != "on_use")
             .collect();
         listed.sort();
         files.sort();
         assert_eq!(
             listed, files,
-            "std/prelude/index.velt must list every prelude file once"
+            "std/prelude/index.velt or on_use.velt must list every prelude file once"
         );
     }
 

@@ -1,6 +1,6 @@
 // velt/net (internal): velt/net's TCP functions in a build compiled with the executor in Velt
 // (`VELT_SCHEDULER=std`, #2649 step 2): the `std-scheduler` variant of `#net-tcp`
-// (std/imports.velt), with the names and signatures of the runtime's (std/net/rt.velt), so
+// (std/imports.velt), with the names and signatures of std/net/rt_none.velt (WebAssembly), so
 // `TcpStream`, `TcpListener`, `connect` and `listen` are the same code in every build.
 //
 // `connect` and `listen` open non-blocking sockets on the executor's reactor

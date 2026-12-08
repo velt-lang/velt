@@ -514,6 +514,16 @@ impl FnCx<'_, '_> {
             self.expr(rhs, exp, Want::Move);
             return s;
         }
+        // A `void` result is `undefined`: the left side runs, the value is the right side's. A
+        // `push` that gives nothing here (`push_rule.rs`) is a number in TypeScript: the left.
+        if s.ty == self.cx.ty.unit && !self.array_push(lhs) {
+            return self.always_nullish(s, rhs, exp, span);
+        }
+        // `x ?? r.k` with an `any` default is `any`, as in TypeScript (#2065).
+        if let Some(t) = self.any_default(s.ty, rhs, exp) {
+            let s = self.coerce(s, t);
+            return self.dynamic_nullish(s, rhs, span);
+        }
         if self.param_shaped(s.ty) {
             return self.param_nullish(s, rhs, span);
         }

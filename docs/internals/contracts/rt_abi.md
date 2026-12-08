@@ -219,12 +219,11 @@ Three forms, told apart by **byte 23** (the top byte of `w2`) and `w2`:
 |---|---|---|
 | `velt_rt_str_concat` | `(const VeltStr* a, const VeltStr* b, VeltStr* out)` | new string (an empty operand: the other one, shared) |
 | `velt_rt_str_append` | `(VeltStr* s, const VeltStr* t)` | `s += t` on the owned string `*s`, whose old value is dead: in place when `*s` is inline with room or holds the only reference to its heap buffer (which grows geometrically); a static or shared `*s` is first copied into a buffer of its own. `t` may be `s` or lie in `*s`'s buffer. Emitted for `s += x`, `s = s + x` and `` s = `${s}${x}` `` on variables and fields (rt_abi_async.md §12.1) |
-| `velt_rt_str_from_bool` | `(uint8_t v, VeltStr* out)` | `true`/`false` (static) |
 | `velt_rt_str_clone` | `(const VeltStr* s, VeltStr* out)` | a copy: bitwise, plus count +1 for heap strings (never a deep copy); generated code calls it for heap strings only (`(int64_t)w2 > 0`) and copies the three words of any other |
 | `velt_rt_str_own` | `(const VeltStr* s, VeltStr* out)` | like `str_clone`, but a static-form string (which may borrow memory, e.g. a JSON key pointing into the parsed text) is copied into an inline or heap string |
 | `velt_rt_str_drop` | `(VeltStr* s)` | count −1 for heap strings (frees at 0), then zeroes `*s`; generated code calls it for heap strings only and zeroes any other itself |
 
-A number has no text here: an integer's is std's `intText` / `uintText` (velt/lang/hooks/number_text), a float's std's `numberText` / `floatText` over velt/lang/number/format (std/lang/hooks/number_shortest's `shortestText` where the printer isn't loaded).
+A number has no text here: an integer's is std's `intText` / `uintText` (velt/lang/hooks/number_text), a float's std's `numberText` / `floatText` over velt/lang/number/format (std/lang/hooks/number_shortest's `shortestText` where the printer isn't loaded). A boolean's is std's `boolText` (std/lang/hooks/string.velt), the literal `"true"` or `"false"`, static. Std copies a static-form string that may borrow its bytes (a JSON key pointing into the parsed text) into an inline or heap string itself, where it must outlive them (std/lang/string/case.velt).
 
 ## Counted objects
 Compiled code only (no runtime functions): values the program shares
@@ -1204,6 +1203,14 @@ with the runtime's message and exit code (through `flushForExit`, `writeStr` and
 panic a `catchVeltPanic` could catch or that could unwind through a `nounwind` call). Array growth
 calls `velt_rt_realloc` for an empty buffer too (an old size of 0 allocates). The runtime's Rust
 uses mimalloc too (its global allocator), so blocks move both ways.
+
+Every wasm32-wasip1 build, debug or release, calls the same hooks, over wasi-libc's allocator
+instead (std/lang/hooks/heap_wasi.velt, the `wasi` variant of `#heap-c`): `malloc` for an
+alignment of 8 or less, `aligned_alloc` above it, `calloc` for `heapAllocZeroed`, `realloc` for
+growth of a block aligned to 8 or less (a larger alignment allocates, copies and frees), and `free`.
+A size past 2^31 - 1 is refused there and stops the program as above. velt_rt_wasm's Rust
+allocates through the same functions (Rust's global allocator on wasm32-wasip1), so blocks move
+both ways there too. A JS host's module (`wasm32-unknown-unknown`) keeps the runtime's functions.
 
 An allocation of a constant size and a free call the hook itself, inlined. An allocation of a
 run-time size (an array buffer) and growth call a wrapper of the hook instead, `velt.heap.alloc`

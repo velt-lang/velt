@@ -109,6 +109,9 @@ pub(crate) struct Frame {
     /// In a generator's `finally` block: the loop stack's length when it was entered (a
     /// `break`/`continue` there cannot target a loop outside it).
     pub finally_loops: Option<usize>,
+    /// The span of the `yield*` whose loop is being built (`generators.rs`, `yield_star`): its
+    /// close reports a `return` in the delegate's `finally` as this generator's own.
+    pub delegate_at: Option<Span>,
     /// Spans (`lo`, `hi`) of the `yield`s about to be checked whose value is unused: those
     /// that are, or end, an expression statement (`generators.rs`, `stmt_yields`).
     pub stmt_yields: rustc_hash::FxHashSet<(u32, u32)>,
@@ -133,6 +136,11 @@ pub(crate) struct Frame {
     /// The spans of the `try` statements of `using` desugarings: one whose body throws nothing
     /// gets no handler (`errors.rs` `try_stmt`).
     pub using_tries: Vec<Span>,
+    /// The places of the destructuring assignments being lowered, by the hidden name their
+    /// pattern binds (`expr/assign_pattern.rs`), with their defaults: a pattern taking a
+    /// generator held as `any` apart assigns each in its turn (`any_take.rs`).
+    pub any_places:
+        rustc_hash::FxHashMap<String, (velt_syntax::ast::Expr, Option<velt_syntax::ast::Expr>)>,
     /// Checking the hook call of such a cleanup: `[Symbol.dispose]()` is called as a method.
     pub using_hook: bool,
     /// Marks of locals: [`READONLY`] for one declared with a read-only array or collection type,
@@ -352,6 +360,7 @@ impl Frame {
             adopt_which: None,
             adopt_stmt: false,
             finally_loops: None,
+            delegate_at: None,
             stmt_yields: Default::default(),
             soft_moves: vec![],
             using_shares: vec![],
@@ -361,6 +370,7 @@ impl Frame {
             using_drops: vec![],
             using_hook: false,
             using_tries: vec![],
+            any_places: Default::default(),
             local_marks: Default::default(),
             assign_hint: None,
             record_reads: Default::default(),

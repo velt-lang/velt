@@ -140,6 +140,8 @@ jobs:
     permissions:
       contents: read
       issues: write
+      # The failing tests and the runs that passed before, for the issue (main-failure).
+      actions: read
     steps:
       - name: every test shard and every golden shard passed
         id: result

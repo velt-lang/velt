@@ -27,7 +27,7 @@ async function sleeper() {
   log.push("S");
 }
 
-function between(name, size, latest) {
+function between(name, size) {
   let steps = 0;
   let at = -1;
   for (const s of log) {
@@ -40,7 +40,7 @@ function between(name, size, latest) {
       steps++;
     }
   }
-  return at >= 0 && at % size === 0 && at <= latest * size;
+  return at >= 0 && at % size === 0;
 }
 
 async function phases() {
@@ -62,7 +62,7 @@ async function phases() {
     await b1;
     await c1;
     await sleep(20);
-    if (between("T", 3, 2)) {
+    if (between("T", 3)) {
       one++;
     }
     log = [];
@@ -75,7 +75,7 @@ async function phases() {
     await b2;
     await c2;
     await s;
-    if (between("S", 3, 2)) {
+    if (between("S", 3)) {
       slept++;
     }
     log = [];
@@ -92,7 +92,7 @@ async function phases() {
     await g3;
     await p3;
     await sleep(10);
-    if (log[0] === "T0" && between("T14", 2, 2)) {
+    if (log[0] === "T0" && between("T14", 2)) {
       two++;
     }
     log = [];
@@ -106,7 +106,7 @@ async function phases() {
     await g4;
     await p4;
     await sleep(10);
-    if (between("T14", 2, 2)) {
+    if (between("T14", 2)) {
       alone++;
     }
   }

@@ -1,0 +1,52 @@
+// A generator's `return(v)` called through `any` (issue #4479): the generator is closed (its
+// `finally` runs) and the result is `{ value: v, done: true }`, as in JavaScript; a later
+// `next()` is done with no value. An async generator's resolves to the same; `return()` with no
+// value gives `undefined` as before. Typed code can't pass a value yet (#4497). Node twin:
+// any_generator_return_value.mjs.
+function* guarded(): Generator<number> {
+  try {
+    yield 1;
+    yield 2;
+  } finally {
+    console.log("finally ran");
+  }
+}
+
+async function* ticks(): AsyncGenerator<string> {
+  try {
+    yield "a";
+    yield "b";
+  } finally {
+    console.log("async finally ran");
+  }
+}
+
+async function main(): Promise<void> {
+  const g: any = guarded();
+  g.next();
+  const r = g.return(42);
+  console.log(r.value, r.done);
+  const after = g.next();
+  console.log(after.value, after.done);
+  const h: any = guarded();
+  h.next();
+  console.log(h.return("seven"));
+  const fresh: any = guarded();
+  console.log(fresh.return([1, 2]));
+  const done: any = guarded();
+  done.next();
+  done.next();
+  done.next();
+  console.log(done.return(5));
+  const plain: any = guarded();
+  plain.next();
+  console.log(plain.return());
+  const a: any = ticks();
+  await a.next();
+  const ar = await a.return(9);
+  console.log(ar.value, ar.done);
+  const an = await a.next();
+  console.log(an.value, an.done);
+}
+
+main();

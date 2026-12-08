@@ -81,6 +81,8 @@ mod tls_hooks;
 mod any_hooks;
 #[macro_use]
 mod stdout_hooks;
+#[macro_use]
+mod inspect_hooks;
 pub use module_hooks::BLOCKS_MODULE_ENTRY;
 
 /// The off-task hub's module (std/lang/hooks/share_off.velt): its hooks are live only once the
@@ -88,7 +90,7 @@ pub use module_hooks::BLOCKS_MODULE_ENTRY;
 pub const SHARE_OFF_MODULE_ENTRY: &str = "lang_hooks_share_off";
 
 // The table: these rows, then each `*_hooks.rs` file's (the `with_*_hooks!` chain), to `hooks!`.
-with_stdout_hooks! {
+with_inspect_hooks! {
     // array.velt: array constructors.
     /// `new Array<T>(n).fill(v)` (`velt_sema` `array_ctor.rs`).
     array_filled => lang_hooks_array, "arrayFilled", sig(<A>(f64, &A) -> [A]);
@@ -257,44 +259,6 @@ with_stdout_hooks! {
     /// the executor's object on WebAssembly reads: not in the runtime's table.
     share_off_link => lang_hooks_process_statics, "SHARE_OFF_LINK", process_static, lowered;
 
-    // inspect_cycles.velt: `<ref *1>` and `[Circular *1]`, checked only where a live type can hold
-    // itself (velt_sema `live_constructs.rs`); lowering tracks no cycle where they are unchecked.
-    /// The start of a top-level value: the numbering starts over.
-    inspect_begin => lang_hooks_inspect_cycles, "inspectBegin", sig(() -> void), lowered, fallback,
-        constructs(Format, Dynamic);
-    /// The end of a top-level value: the numbering's block is given back.
-    inspect_end => lang_hooks_inspect_cycles, "inspectEnd", sig(() -> void), lowered, fallback,
-        constructs(Format, Dynamic);
-    /// Before a user's custom inspect: the state, saved for `inspect_restore` and left empty.
-    inspect_save => lang_hooks_inspect_cycles, "inspectSave", sig(() -> u64), lowered, fallback,
-        constructs(Format, Dynamic);
-    /// After a user's custom inspect: the state `inspect_save` saved, back.
-    inspect_restore => lang_hooks_inspect_cycles, "inspectRestore", sig((u64) -> void), lowered,
-        fallback, constructs(Format, Dynamic);
-    /// The start of an object that may hold itself: false after `[Circular *N]` when it is open.
-    inspect_enter => lang_hooks_inspect_cycles, "inspectEnter", sig((&mut string, u64) -> bool),
-        lowered, fallback, constructs(Format, Dynamic), replaces("velt_rt_strbuf_inspect_enter");
-    /// The end of the innermost object `inspect_enter` started: its `<ref *N> ` prefix.
-    inspect_leave => lang_hooks_inspect_cycles, "inspectLeave", sig((&mut string) -> void),
-        lowered, fallback, constructs(Format, Dynamic), replaces("velt_rt_strbuf_inspect_leave");
-    /// Past the depth limit: `[Circular *N]` (true) when the object is being printed.
-    inspect_circular => lang_hooks_inspect_cycles, "inspectCircular", sig((&mut string, u64) -> bool),
-        lowered, fallback, constructs(Format, Dynamic), replaces("velt_rt_strbuf_inspect_circular");
-    /// An object that may hold itself: the depth limit and the cycle check, before its fields.
-    open_object => lang_hooks_inspect_cycles, "openObject", sig((&mut string, &string, u64, u32) -> bool),
-        lowered, fallback, constructs(Format, Dynamic);
-
-    // inspect.velt: what `console.log` writes alike for every type (lowering's glue where unchecked).
-    /// An object that cannot hold itself: the depth limit, before lowering writes its fields.
-    open_plain => lang_hooks_inspect, "openPlain", sig((&mut string, &string, u32) -> bool),
-        lowered, fallback, constructs(Format, Dynamic);
-    /// `, ... n more items` after the first 100 entries of an array, `Map` or `Set`.
-    inspect_more => lang_hooks_inspect, "inspectMore", sig((&mut string, u64) -> void),
-        lowered, constructs(Format, Dynamic), replaces("velt_rt_strbuf_inspect_more");
-    /// An array: `[ 1, 2 ]`, its first 100 elements, `[Array]` past the depth limit.
-    inspect_array => lang_hooks_inspect, "inspectArray", sig(<A>(&mut string, &[A], u32) -> void),
-        lowered, fallback, constructs(Format, Dynamic);
-
     // process.velt: the builtin `process` namespace (`velt_sema` `process.rs`).
     /// `process.stdout.write(s)` / `process.stderr.write(s)`.
     process_write => lang_hooks_process, "processWrite", sig((u32, &string) -> bool);
@@ -390,6 +354,13 @@ with_stdout_hooks! {
     sched_export_exit => lang_hooks_sched, "schedExportExit", sig(() -> void), lowered, prebuilt;
     /// `velt_rt_block_on`'s job: `(poll, state)`.
     sched_block_on => lang_hooks_sched, "schedBlockOn", sig((usize, usize, u64) -> void), lowered, prebuilt;
+    /// Natively, in a program that lends the first thread to a foreign loop (#2187 step 9,
+    /// sched_foreign_loop.velt): `(failed, finish, state)`, the root of `main`'s `MainFailed` and
+    /// `MainFinish` and its state, before `schedBlockOn` runs it.
+    sched_foreign_root => lang_hooks_sched_foreign_loop, "schedForeignRoot", sig((usize, usize, usize) -> void), lowered;
+    /// After an exported function's call, in such a program: what a foreign loop's handler made
+    /// ready on the first thread wakes the loop.
+    sched_foreign_called_back => lang_hooks_sched_foreign_loop, "calledBack", sig(() -> void), lowered;
     /// `velt_rt_host_main`'s on a JS host (sched_host.velt): `(poll, state, size, finish, stay)`;
     /// the turns the host drives run the root.
     sched_host_main => lang_hooks_sched_host, "schedHostMain", sig((usize, usize, u64, usize, u64) -> void), lowered, prebuilt;

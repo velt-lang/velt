@@ -10,7 +10,6 @@ use crate::vir::Ty;
 pub(super) enum Rt {
     StrConcat,
     StrAppend,
-    StrFromBool,
     StrClone,
     StrDrop,
     TlaAt,
@@ -98,8 +97,6 @@ pub(super) enum Rt {
     StrbufPushWords,
     StrbufPushBool,
     StrbufPushByte,
-    StrbufPushInspectStr,
-    StrbufPushInspectKey,
     StrbufFinish,
     StrbufDrop,
 }
@@ -115,7 +112,6 @@ impl Rt {
         match self {
             Rt::StrConcat => ("velt_rt_str_concat", vec![Ptr, Ptr, Ptr], Unit, false),
             Rt::StrAppend => ("velt_rt_str_append", vec![Ptr, Ptr], Unit, false),
-            Rt::StrFromBool => ("velt_rt_str_from_bool", vec![Bool, Ptr], Unit, false),
             Rt::StrClone => ("velt_rt_str_clone", vec![Ptr, Ptr], Unit, false),
             Rt::StrDrop => ("velt_rt_str_drop", vec![Ptr], Unit, false),
             Rt::TlaAt => ("velt_rt_tla_at", vec![Ptr], Unit, false),
@@ -221,8 +217,6 @@ impl Rt {
             ),
             Rt::StrbufPushBool => f("velt_rt_strbuf_push_bool", vec![Ptr, Bool], Unit),
             Rt::StrbufPushByte => f("velt_rt_strbuf_push_byte", vec![Ptr, U8], Unit),
-            Rt::StrbufPushInspectStr => f("velt_rt_strbuf_push_inspect_str", vec![Ptr, Ptr], Unit),
-            Rt::StrbufPushInspectKey => f("velt_rt_strbuf_push_inspect_key", vec![Ptr, Ptr], Unit),
             Rt::StrbufFinish => f("velt_rt_strbuf_finish", vec![Ptr, Ptr], Unit),
             Rt::StrbufDrop => f("velt_rt_strbuf_drop", vec![Ptr], Unit),
             other => crate::lower::ice(format_args!("no signature for {other:?}")),

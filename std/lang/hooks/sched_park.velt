@@ -12,6 +12,7 @@ import * as m from "./sched_mem";
 import * as hr from "./sched_node_handed";
 import * as mon from "./sched_monitor";
 import * as order from "./sched_order";
+import * as dl from "./sched_order_deliver";
 import * as ow from "./sched_order_wait";
 import * as ws from "./sched_order_waits";
 import * as q from "./sched_queue";
@@ -19,6 +20,7 @@ import * as rx from "./sched_relax";
 import * as ca from "./sched_clock_at";
 import * as sl from "./sched_sleep";
 import * as mv from "./sched_sleep_move";
+import * as fl from "./sched_foreign_loop";
 import * as sn from "./sched_spin";
 import * as sp from "./sched_spread";
 import * as t from "./sched_task";
@@ -53,6 +55,14 @@ function parkable(e: usize): bool {
     }
     const root = m.ld(e + t.E_ROOT);
     if (root !== 0 && t.rootLeft(root, true)) {
+      if (stdUsed("foreignLoop")) {
+        if (fl.hosting(e)) {
+          // `main` is done while a foreign loop runs: a failed one ends the program now, else
+          // the end waits until that loop returns.
+          fl.rootLeft();
+          return end.mayPark(e);
+        }
+      }
       return false;
     }
     return end.mayPark(e);
@@ -143,7 +153,14 @@ export function park(e: usize): void {
   const timed = spins && sn.off(e);
   const at = timed ? (sl.clock() as usize) : 0;
   const unparks = timed ? m.load(e + t.E_UNPARKS) : 0;
-  io.park(b, timeout, e + t.E_PARK, e + t.E_UNPARKS);
+  if (stdUsed("foreignLoop") && fl.hosting(e)) {
+    if (hostWait(e, b, timeout)) {
+      // Back in the foreign loop, the park word up: `resumed` ends this park at `runReady()`.
+      return;
+    }
+  } else {
+    io.park(b, timeout, e + t.E_PARK, e + t.E_UNPARKS);
+  }
   m.store32(e + t.E_PARK, 0);
   if (timed && m.load(e + t.E_UNPARKS) !== unparks) {
     // Another worker woke it (its own timers and sockets don't turn the spin back on).
@@ -262,10 +279,22 @@ export function loneRoundIdle(e: usize): bool {
   return quietNow(e);
 }
 
-/** A busy worker's look at its timers (`timersAny`): due sleeps fire, Node's loop moves on. */
-export function timersTick(e: usize): void {
+/**
+ * A busy worker's look at its timers (`timersAny`): due sleeps fire, Node's loop moves on. At the
+ * end of a round of yields (`round`) it waits for Node's order while another thread holds it
+ * (sched_order_deliver.velt `waitUnlocked`), and takes the inbox again after it waited: the wake
+ * of a turn that thread granted came in after the I/O tick took it (sched_tick.velt `ioTick`).
+ */
+export function timersTick(e: usize, round: bool): void {
   if (stdUsed("nodeTimers")) {
+    const waited = round && dl.waitUnlocked();
     order.tick(e);
+    if (waited && m.load(e + t.E_INBOX) !== 0) {
+      const mode = m.ld32(e + t.E_MODE);
+      q.lock(e, mode);
+      q.takeInbox(e);
+      q.unlock(e, mode);
+    }
   } else {
     sl.expireOwn(e);
   }
@@ -316,5 +345,53 @@ function woke(e: usize): void {
 function retiring(e: usize): void {
   if ((m.load32(e + t.E_RETIRED) & t.R_AWAY) !== 0) {
     rx.retiredLook(e);
+  }
+}
+
+/**
+ * Worker 0, lent to a foreign loop (sched_foreign_loop.velt), would wait in its reactor until its
+ * next timer (`timeout` ms, -1: none), with nothing to run: it enters a run asked for, or looks
+ * at the reactor without waiting and goes back to the foreign loop when that found nothing (true:
+ * its park word stays up). False: the park goes on as after a wait.
+ */
+function hostWait(e: usize, b: usize, timeout: i64): bool {
+  const ms = io.hostTimeout(b, timeout);
+  if (fl.pending()) {
+    fl.enter(ms);
+    return false;
+  }
+  io.look(b);
+  if (ms === 0 || m.load(e + t.E_INBOX) !== 0 || q.any(e)) {
+    return false;
+  }
+  fl.back(ms);
+  return true;
+}
+
+/**
+ * Worker 0 is back from the foreign loop (`ForeignLoop.runReady()`): the end of the park that
+ * went back to it (`hostWait`), as after a wait in the reactor.
+ */
+export function resumed(e: usize): void {
+  m.store32(e + t.E_PARK, 0);
+  ex.takeExit(e);
+  if (timersAny(e)) {
+    woke(e);
+  }
+  const b = m.ld(e + t.E_IO);
+  if (io.anyDue(b)) {
+    w.flushDue(b);
+  }
+  m.st32(e + t.E_DISPATCH, 0);
+  tick.turned(e);
+  const mode = m.ld32(e + t.E_MODE);
+  if (mode !== 0) {
+    // Asleep is not stalled: the monitor counts from now.
+    m.st(e + t.E_PROGRESS, m.load(e + t.E_TICKS));
+    if ((mode & t.M_MONITOR) !== 0) {
+      mon.kick(e);
+    }
+  } else if (m.ld(e + t.E_LAZY) !== 0) {
+    mon.kick(e);
   }
 }

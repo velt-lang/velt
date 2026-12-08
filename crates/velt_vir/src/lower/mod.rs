@@ -34,6 +34,7 @@ mod any_eq;
 mod any_errors;
 mod any_exact;
 mod any_fn_props;
+mod any_generator;
 mod any_generic_fn;
 mod any_get_builtin;
 mod any_glue;
@@ -90,6 +91,7 @@ mod c_export;
 pub(crate) mod c_global;
 mod c_layout;
 mod c_struct_call;
+mod c_struct_wasm;
 mod call;
 mod callee;
 mod caller_aliases;
@@ -111,6 +113,7 @@ mod deferred_versions;
 mod dispatch;
 mod drops;
 mod entry;
+mod entry_foreign;
 mod epoch_sections;
 mod error_message;
 mod errors;
@@ -308,6 +311,9 @@ struct Cx<'h> {
     /// The classes declaring a `[Symbol.toPrimitive]` method, built on first use (`%s` of one,
     /// console_format.rs `own_to_primitive`).
     to_primitive_classes: std::cell::OnceCell<FxHashSet<DefId>>,
+    /// The generic unions a method called through `any` by name returns, built on first use
+    /// (any_generator.rs `generic_union_boxed`).
+    any_call_unions: std::cell::OnceCell<FxHashSet<DefId>>,
     /// Report every use of a captured variable's cell to the debug runtime (cells.rs,
     /// `LowerOptions::cell_checks`).
     cell_checks: bool,
@@ -373,6 +379,8 @@ struct Cx<'h> {
     aggs: Vec<AggLayout>,
     externs: Vec<ExternFn>,
     extern_map: FxHashMap<String, ExternId>,
+    /// The externs of variadic C calls passing a struct, one per call shape (`Cx::c_call_shape`).
+    c_shapes: Vec<ExternId>,
     /// The tuple types the function being built writes in place, and those of its `Copy`
     /// parameters it only reads (boxing/tuples.rs).
     cur_tuple_writes: Vec<TyId>,
