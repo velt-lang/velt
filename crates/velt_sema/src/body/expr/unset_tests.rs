@@ -8,7 +8,7 @@ use velt_common::Span;
 use velt_syntax::ast;
 
 use crate::body::places::is_place;
-use crate::body::FnCx;
+use crate::body::{FnCx, Want};
 use crate::hir::{self, ExprKind as H, TyKind};
 
 impl FnCx<'_, '_> {
@@ -95,5 +95,66 @@ impl FnCx<'_, '_> {
             els: Box::new(s),
         };
         self.mk(kind, ty, span)
+    }
+
+    /// `s ?? rhs` on an object-type field, which may hold a nothing (never_null.rs
+    /// `param_nullish`) and whose binding counts its parts before the test: where the field may
+    /// be left unset, `fieldLeftUnset(s) ? rhs : (s ?? rhs)`, as Node gives `rhs` there. `rhs` is
+    /// checked again for that branch, so only one that defines no function (`simple_default`).
+    pub(super) fn unset_param_nullish(
+        &mut self,
+        s: hir::Expr,
+        rhs: &ast::Expr,
+        span: Span,
+    ) -> hir::Expr {
+        let unset = simple_default(rhs)
+            .then(|| self.left_unset_test(&s, span))
+            .flatten();
+        let reported = self.cx.diags.len();
+        let rest = self.param_nullish(s, rhs, span);
+        let Some(unset) = unset.filter(|_| self.cx.diags.len() == reported) else {
+            return rest;
+        };
+        let ty = rest.ty;
+        let d = self.expr(rhs, Some(ty), Want::Move);
+        let d = self.coerce(d, ty);
+        let kind = H::If {
+            cond: Box::new(unset),
+            then: Box::new(d),
+            els: Box::new(rest),
+        };
+        self.mk(kind, ty, span)
+    }
+}
+
+/// Whether `e` can be checked a second time, for another branch: an expression that defines
+/// no function (an arrow, a function expression, an object literal's method) and assigns
+/// nothing, made of the kinds below, checked once without a diagnostic.
+fn simple_default(e: &ast::Expr) -> bool {
+    use ast::ExprKind as E;
+    let all = |xs: &[ast::Expr]| xs.iter().all(simple_default);
+    match &e.kind {
+        E::Lit(_) | E::Ident(_) | E::This | E::NumArray(_) => true,
+        E::Paren(x) | E::Unary { expr: x, .. } | E::Cast { expr: x, .. } => simple_default(x),
+        E::NonNull(x) | E::Await(x) | E::Spread(x) => simple_default(x),
+        E::Member { object, .. } => simple_default(object),
+        E::Index {
+            object,
+            index,
+            more,
+            ..
+        } => simple_default(object) && simple_default(index) && all(more),
+        E::Binary { lhs, rhs, .. } => simple_default(lhs) && simple_default(rhs),
+        E::Cond { cond, then, els } => {
+            simple_default(cond) && simple_default(then) && simple_default(els)
+        }
+        E::Call { callee, args, .. } => simple_default(callee) && all(args),
+        E::Template { exprs: xs, .. } | E::Array(xs) | E::New { args: xs, .. } => all(xs),
+        E::Object(ps) => ps.iter().all(|p| match p {
+            ast::ObjectProp::KeyValue(_, v) | ast::ObjectProp::Spread(v) => simple_default(v),
+            ast::ObjectProp::Shorthand(_) => true,
+            ast::ObjectProp::Method(_) => false,
+        }),
+        _ => false,
     }
 }
