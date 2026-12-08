@@ -1,0 +1,10 @@
+import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "parallel-stats",
+  version: "0.1.0",
+  paths: { "@stats/*": "src/*" },
+  // The platform's C library (qsort, pthreads), unchecked so the example needs no zig for its
+  // headers.
+  native: { c: { c: { unchecked: true } } },
+};

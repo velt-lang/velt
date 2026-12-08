@@ -1,0 +1,20 @@
+// The C library's functions this app calls (velt/ffi, docs/internals/design/c-ffi.md): `qsort`,
+// which calls a comparator back, and the pthreads that run a closure on threads C starts.
+import { CFunction, CallbackContext, Out, Ptr } from "velt/ffi";
+
+export type Compare = (a: Ptr<void>, b: Ptr<void>) => i32;
+export type Start = (ctx: CallbackContext) => Ptr<void> | null;
+
+export declare c("c") function qsort(
+  base: f64[],
+  n: usize,
+  size: usize,
+  cmp: CFunction<Compare>,
+): void;
+export declare c("c") function pthread_create(
+  t: Out<u64>,
+  attr: null,
+  start: CFunction<Start>,
+  ctx: CallbackContext,
+): i32;
+export declare c("c") function pthread_join(t: u64, result: Out<Ptr<void> | null>): i32;
