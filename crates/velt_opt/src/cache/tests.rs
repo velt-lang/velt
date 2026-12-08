@@ -269,3 +269,56 @@ fn the_operator_tables_match_the_codec() {
         assert_eq!(super::codec::binop(*op) as usize, i);
     }
 }
+
+/// A program of `leaf` returning `k`, `caller` calling it, and an unrelated `other`.
+fn three(k: i128) -> Program {
+    let mut pb = ProgramBuilder::new();
+    let leaf = pb.add({
+        let mut fb = FuncBuilder::internal("_V3stdP1aN4leaf", &[], Ty::I64);
+        let b = fb.block();
+        fb.ret(b, int(k, Ty::I64));
+        fb.finish()
+    });
+    pb.add({
+        let mut fb = FuncBuilder::internal("_V3stdP1aN6caller", &[], Ty::I64);
+        let y = fb.local(Ty::I64);
+        let b = fb.block();
+        let next = fb.call(b, Callee::Func(leaf), vec![], Some(y));
+        fb.ret(next, copy_local(y));
+        fb.finish()
+    });
+    pb.add({
+        let mut fb = FuncBuilder::internal("_V3stdP1aN5other", &[], Ty::I64);
+        let b = fb.block();
+        fb.ret(b, int(7, Ty::I64));
+        fb.finish()
+    });
+    pb.finish()
+}
+
+fn keys_of(p: &Program) -> Vec<Option<u128>> {
+    let params = crate::numrep::params::of(&p.funcs, &p.statics);
+    super::keys::keys(p, &params)
+}
+
+#[test]
+fn an_edit_changes_the_keys_of_its_group_and_its_callers_only() {
+    let (a, b) = (keys_of(&three(1)), keys_of(&three(2)));
+    assert!(a.iter().all(Option::is_some), "{a:?}");
+    assert_ne!(a[0], b[0], "the edited leaf");
+    assert_ne!(a[1], b[1], "its caller");
+    assert_eq!(a[2], b[2], "an unrelated function");
+    // The same program, the same keys.
+    assert_eq!(keys_of(&three(1)), a);
+}
+
+#[test]
+fn a_group_with_a_function_of_the_root_module_has_no_key() {
+    let mut p = three(1);
+    // `_V4main`: the root module's (`velt_vir::mangle::is_root_module`).
+    p.funcs[0].symbol = "_V4main".into();
+    let k = keys_of(&p);
+    assert_eq!(k[0], None, "the root module's function");
+    assert_eq!(k[1], None, "a caller of a group without a key");
+    assert!(k[2].is_some());
+}

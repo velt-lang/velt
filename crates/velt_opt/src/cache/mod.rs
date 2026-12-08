@@ -13,6 +13,7 @@
 
 pub(crate) mod codec;
 mod decode;
+pub(crate) mod keys;
 
 pub(crate) use codec::{encode_function, Names};
 pub(crate) use decode::{decode_function, Resolve};

@@ -43,6 +43,8 @@ pub(crate) struct Specializations {
 impl Specializations {
     /// Whether the run reached [`MAX_CLONES`]: which clones it made then depends on the order
     /// it met the calls in, so its output is not a function of each function's inputs.
+    // Read by the optimized-VIR cache's store step (`cache`), which comes with the splicing.
+    #[allow(dead_code)]
     pub(crate) fn capped(&self) -> bool {
         self.capped
     }
