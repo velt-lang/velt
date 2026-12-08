@@ -283,7 +283,7 @@ impl FnLower<'_, '_> {
         let why = match (c_struct_abi::supported(&self.cx.target), c.variadic) {
             (true, false) => return true,
             (false, _) => format!(
-                "is not supported on {} yet: x86-64 (Linux, macOS, Windows), arm64 (Linux, macOS) and wasm32 pass them now, the other targets' conventions come in later layers of #2187",
+                "is not supported on {} yet: x86-64 and arm64 (Linux, macOS, Windows) and wasm32 pass them",
                 self.cx.target
             ),
             (true, true) => "is not supported in a variadic C function yet".to_string(),
