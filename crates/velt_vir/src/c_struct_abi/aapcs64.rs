@@ -1,4 +1,4 @@
-//! **AAPCS64** (arm64 Linux) and **Apple's arm64** variant, after the "Procedure Call Standard
+//! **AAPCS64** (arm64 Linux and Windows) and **Apple's arm64** variant, after the "Procedure Call Standard
 //! for the Arm 64-bit Architecture" §6.8 and clang's `AArch64ABIInfo`:
 //! - A homogeneous floating-point aggregate (HFA: one to four fields, all `f32` or all `f64`)
 //!   crosses in that many consecutive vector registers, each holding one field.

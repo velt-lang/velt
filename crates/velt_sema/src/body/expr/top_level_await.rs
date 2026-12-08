@@ -13,7 +13,6 @@
 use velt_common::Span;
 
 use crate::body::{FnCx, LocalKind};
-use crate::ctx::Item;
 use crate::hir::{self, Callee, ExprKind as H, Intrinsic, StmtKind as S, TyId, UseMode};
 use crate::hook_calls::{self as hooks, ty, HookTy};
 
@@ -33,14 +32,19 @@ impl FnCx<'_, '_> {
     /// `await operand` at `span`, settling with `ty`; at the top level it is marked with its
     /// location first (module docs).
     pub(crate) fn awaiting(&mut self, operand: hir::Expr, ty: TyId, span: Span) -> hir::Expr {
+        use velt_common::std_hooks::{hook_index, HOOKS};
+        // Without std (a unit test's check) the site is not marked; with std, a missing hook is
+        // an ICE.
         let at = match self.f.top_level {
-            true => self.cx.std_def(velt_common::std_hook!(top_level_await_at)),
+            true => self
+                .cx
+                .hook_fn(&HOOKS[hook_index::top_level_await_at], span),
             false => None,
         };
         let awaited = self.mk(H::Await(Box::new(operand)), ty, span);
-        let Some(Item::Def(_)) = at else {
+        if at.is_none() {
             return awaited;
-        };
+        }
         let unit = self.cx.ty.unit;
         let mut stmts = vec![self.store_site(span)];
         let Some(&outer) = self.f.top_level_outer.last() else {
