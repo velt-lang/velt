@@ -234,9 +234,21 @@ fn cyclic_objects_are_not_allocated() {
     let section = file
         .section_by_index(main.section_index().unwrap())
         .unwrap();
-    let range = main.address()..main.address() + main.size();
+    // Its bytes: its size, or (COFF symbols have none) up to the next symbol defined in its
+    // section, or the section's end. Relocation offsets count from the section's start.
+    let start = main.address();
+    let end = if main.size() != 0 {
+        start + main.size()
+    } else {
+        (file.symbols())
+            .filter(|s| s.section_index() == main.section_index() && s.address() > start)
+            .map(|s| s.address())
+            .min()
+            .unwrap_or(section.address() + section.size())
+    };
+    let range = start..end;
     let allocs = (section.relocations())
-        .filter(|(at, _)| range.contains(at) || main.size() == 0)
+        .filter(|(at, _)| range.contains(&(section.address() + at)))
         .filter(|(_, r)| match r.target() {
             RelocationTarget::Symbol(i) => file
                 .symbol_by_index(i)
