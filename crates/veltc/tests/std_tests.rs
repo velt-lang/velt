@@ -306,7 +306,8 @@ fn test_files(root: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// A directory that one `velt test` run tests, and its test files (every test file under it).
+/// A directory that one `velt test` run tests, and its test files (every test file under it); or
+/// a test file run on its own (see [`units`]), and that file.
 ///
 /// `velt test <dir>` builds one harness for all of its files that only declare (and one of its
 /// own for each file whose top level runs code), and the runner once; each file still runs in a
@@ -321,8 +322,41 @@ struct Unit {
 /// The directories the test files `files` (sorted) are run by: the shallowest directory above
 /// each file, below `tests/std/` or `std/`, that holds a test file itself. Its subdirectories'
 /// test files are its own, so no two units share a file.
+///
+/// Except where that makes a unit larger than a shard's share (`files` over [`SHARDS`]) out of a
+/// tree: such a unit, if some of its files are in subdirectories, doesn't take them. Its own files
+/// (those directly in its directory) then run one by one (their unit is the file) and its
+/// subdirectories are units of their own, by the same rule. A unit is one run of one shard, so
+/// its time is the least that shard takes: `std/net/tls/` alone took 878 s of the shard's 1080 s
+/// limit on the Linux runner, and one test file in `std/net/` made it all of `std/net/**`,
+/// past the limit.
 fn units(root: &Path, files: &[PathBuf]) -> Vec<Unit> {
-    let tops = [root.join("tests/std"), root.join("std")];
+    let share = files.len().div_ceil(SHARDS);
+    let mut units = vec![];
+    let mut todo = group(&[root.join("tests/std"), root.join("std")], files);
+    while let Some(unit) = todo.pop() {
+        let own = (unit.files.iter())
+            .filter(|f| f.parent() == Some(unit.dir.as_path()))
+            .count();
+        if unit.files.len() <= share || own == unit.files.len() {
+            units.push(unit);
+            continue;
+        }
+        let (own, under): (Vec<PathBuf>, Vec<PathBuf>) =
+            (unit.files.into_iter()).partition(|f| f.parent() == Some(unit.dir.as_path()));
+        units.extend(own.into_iter().map(|f| Unit {
+            dir: f.clone(),
+            files: vec![f],
+        }));
+        todo.extend(group(&[unit.dir], &under));
+    }
+    units.sort_by(|a, b| a.dir.cmp(&b.dir));
+    units
+}
+
+/// The test files `files` (sorted) grouped by the shallowest directory above each, below the one
+/// of `tops` it is under, that holds one of `files` itself.
+fn group(tops: &[PathBuf], files: &[PathBuf]) -> Vec<Unit> {
     let holds: std::collections::HashSet<&Path> = files.iter().filter_map(|f| f.parent()).collect();
     let mut units: std::collections::BTreeMap<PathBuf, Vec<PathBuf>> = Default::default();
     for f in files {
@@ -425,7 +459,7 @@ std_shards! {
 /// The shards together run every test file under tests/std and std exactly once: the list they
 /// split is every test file found by a walk of its own (without the `VELT_STD_TESTS` filter), each
 /// file is in one unit of one shard, and a unit's files are exactly the test files under its
-/// directory, which `velt test <dir>` runs.
+/// directory, which `velt test <dir>` runs (or its one file, for a file run on its own).
 #[test]
 fn every_std_test_file_is_in_one_shard() {
     let root = root();
@@ -444,7 +478,11 @@ fn every_std_test_file_is_in_one_shard() {
     let units = units(&root, &all);
     for unit in &units {
         let mut under = Vec::new();
-        test_files_in(&unit.dir, &mut under);
+        if unit.dir.is_file() {
+            under.push(unit.dir.clone());
+        } else {
+            test_files_in(&unit.dir, &mut under);
+        }
         under.sort();
         assert_eq!(under, unit.files, "{}: not its files", unit.dir.display());
     }
@@ -555,6 +593,11 @@ fn test_files_run_by_the_shallowest_directory_holding_one() {
         "std/a/y.test.velt",
         "std/c/d/z.test.velt",
         "std/c/e/w.test.velt",
+        // A flat module, so that a shard's share is 2 files and `std/a` is within it.
+        "std/f/q0.test.velt",
+        "std/f/q1.test.velt",
+        "std/f/q2.test.velt",
+        "std/f/q3.test.velt",
         "tests/std/m/v.test.velt",
     ]
     .iter()
@@ -567,7 +610,48 @@ fn test_files_run_by_the_shallowest_directory_holding_one() {
         ("std/a", 2),
         ("std/c/d", 1),
         ("std/c/e", 1),
+        ("std/f", 4),
         ("tests/std/m", 1),
+    ]
+    .iter()
+    .map(|(d, n)| (root.join(d), *n))
+    .collect();
+    assert_eq!(dirs, want);
+}
+
+/// A unit past a shard's share made of a tree doesn't take its subdirectories: its own files run
+/// one by one, its subdirectories by the same rule. A unit within the share keeps them, and one
+/// directory's own files stay one run.
+#[test]
+fn a_tree_past_a_shards_share_is_split() {
+    let root = Path::new("/r");
+    let mut names = vec!["std/n/top.test.velt".to_string()];
+    names.extend((0..2).map(|i| format!("std/n/t/a{i}.test.velt")));
+    names.extend((0..5).map(|i| format!("std/n/t/x/b{i}.test.velt")));
+    names.extend((0..2).map(|i| format!("std/n/w/c{i}.test.velt")));
+    names.extend((0..12).map(|i| format!("std/k/d{i:02}.test.velt")));
+    names.extend(
+        [
+            "std/e/f.test.velt",
+            "std/e/g/h.test.velt",
+            "std/e/g/i.test.velt",
+        ]
+        .map(String::from),
+    );
+    names.sort();
+    let files: Vec<PathBuf> = names.iter().map(|f| root.join(f)).collect();
+    assert_eq!(files.len().div_ceil(SHARDS), 4, "the share");
+    let dirs: Vec<(PathBuf, usize)> = (units(root, &files).into_iter())
+        .map(|u| (u.dir, u.files.len()))
+        .collect();
+    let want: Vec<(PathBuf, usize)> = [
+        ("std/e", 3),
+        ("std/k", 12),
+        ("std/n/t/a0.test.velt", 1),
+        ("std/n/t/a1.test.velt", 1),
+        ("std/n/t/x", 5),
+        ("std/n/top.test.velt", 1),
+        ("std/n/w", 2),
     ]
     .iter()
     .map(|(d, n)| (root.join(d), *n))
