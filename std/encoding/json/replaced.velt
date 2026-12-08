@@ -4,7 +4,7 @@
 // the functions imported here.
 
 import { StringBuilder } from "velt/text/string_builder";
-import { modifies } from "velt/lang/intrinsics/decorators";
+import { lent, modifies } from "velt/lang/intrinsics/decorators";
 import {
   appendJsonNumber,
   appendJsonString,
@@ -48,6 +48,7 @@ export declare generated("velt/encoding/json/generate/replace") function writeJs
  * `value` under `key` walked with `replacer` (`raw`: its view in its parent's, when that holds
  * it): its `toJSON(key)`, the replacer, then its members (one function per type, generated).
  */
+@lent("replacer")
 export declare generated("velt/encoding/json/generate/replace") function replaceJson<T>(
   value: T,
   key: string,
@@ -57,6 +58,7 @@ export declare generated("velt/encoding/json/generate/replace") function replace
 ): JsonValue | undefined throws RangeError | TypeError;
 
 /** `replaceJson` of what a `toJSON` returned: it is not converted again. */
+@lent("replacer")
 export declare generated("velt/encoding/json/generate/replace") function replaceJsonPlain<T>(
   value: T,
   key: string,
@@ -66,6 +68,7 @@ export declare generated("velt/encoding/json/generate/replace") function replace
 ): JsonValue | undefined throws RangeError | TypeError;
 
 /** The text of `JSON.stringify(value, replacer)`. */
+@lent("replacer")
 export declare generated("velt/encoding/json/generate/replace") function replaceJsonTop<T>(
   value: T,
   replacer: JsonReplacer,

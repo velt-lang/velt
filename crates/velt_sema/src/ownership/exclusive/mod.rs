@@ -53,6 +53,13 @@ use crate::ownership::validate::place_text;
 use crate::visit::{self, VisitMut};
 
 use conflict::first_conflict;
+
+/// The note of a conflict at a call of a function that lends a function value its other
+/// arguments only as it takes them (`FnInfo::lent_fn_params`).
+const LENT_NOTE: &str = "the function value this call gets runs while the call reads its other \
+    arguments: it may read them through what it captures, not change them (a `JSON.stringify` \
+    replacer may read the value being written, not change it); change them before or after \
+    the call";
 use groups::alias_groups;
 use uses::{Access, Aliases, Collector, Place, Proj, Use};
 
@@ -538,7 +545,14 @@ impl Checker<'_, '_> {
                 && u.text != w.text
                 && *relaxed.get_or_init(|| callee.is_some_and(|c| self.relaxed_callee(c)))
         };
-        if let Some(d) = first_conflict(&uses, &skip) {
+        if let Some(mut d) = first_conflict(&uses, &skip) {
+            // A function value the callee calls only with values it makes (a `JSON.stringify`
+            // replacer) changes another argument only through what it captures (#3943).
+            if let Some(Callee::Def(f, _)) = callee {
+                if self.cx.fn_info(*f).lent_fn_params != 0 {
+                    d = d.with_note(LENT_NOTE);
+                }
+            }
             self.errors.push(d);
         } else if !shared.is_empty() {
             // The conflict the shares resolve, for a closure that turns out to modify.

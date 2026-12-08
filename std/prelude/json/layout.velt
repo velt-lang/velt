@@ -7,6 +7,7 @@ import { JsonValue } from "velt/prelude/json/json_value";
 import { TREE_BOOL, TREE_NUMBER, TREE_STRING } from "velt/encoding/json/tree";
 import { propertyList, relayout } from "velt/encoding/json/relayout";
 import { hookCall, noInline, noteStdUse } from "velt/lang/intrinsics";
+import { lent } from "velt/lang/intrinsics/decorators";
 import { writeJsonTop } from "velt/encoding/json/generated";
 import { jsonKeyListBegin, jsonKeyListEnd } from "velt/encoding/json/key_list";
 import { StringBuilder } from "velt/text/string_builder";
@@ -31,18 +32,9 @@ export type JsonReplacer = (key: string, value: JsonValue) => JsonValue | undefi
 // it, `toJSON` and the replacer per key (velt/encoding/json/replace_ops.velt). `undefined` for
 // the value itself throws a `TypeError` (JavaScript returns `undefined`; this returns a string).
 // By role: only a program that passes a replacer function loads the walk (#3807).
+@lent("replacer")
 function jsonStringifyReplaced<T>(value: T, replacer: JsonReplacer): string {
   return hookCall("json_stringify_replaced", value, replacer);
-}
-
-// A replacer function declared with `any` (`(key: string, value: any) => any`) as a
-// `JsonReplacer` (the compiler calls it): what it returns is the JSON Node writes of it.
-function jsonReplacerOfAny(f: (key: string, value: any) => any): JsonReplacer {
-  return (key: string, value: JsonValue): JsonValue | undefined => {
-    // The walk of a replacer's results nests a frame of this and of `jsonOfAny` per level, so
-    // the call's locals are in `replacedValue`'s, which returns before `jsonOfAny` is called.
-    return jsonOfAny(replacedValue(f, key, value), key, f);
-  };
 }
 
 // What `f(key, value)` returns for the view `value`. A JSON string, number or boolean is given as
@@ -94,7 +86,10 @@ function jsonOfAny(
   }
   let walked: JsonValue | null = null;
   try {
-    walked = replaceJsonResult(r, key, f, jsonReplacerOfAny);
+    // `f` called as `jsonStringifyReplacedAnySpaced` calls it, lent to the walk.
+    walked = replaceJsonResult(r, key, (k: string, v: JsonValue): JsonValue | undefined => {
+      return jsonOfAny(replacedValue(f, k, v), k, f);
+    });
   } catch (e) {
     // A replacer can't throw: the walk throws this when it takes the `null` returned instead.
     jsonResultFailed(e instanceof RangeError);
@@ -169,12 +164,34 @@ function jsonStringifyListed<T>(value: T, keys: string, space: [string, bool]): 
 }
 
 // With a replacer function: its walk (`jsonStringifyReplaced`), laid out with `space`.
+@lent("replacer")
 function jsonStringifyReplacedSpaced<T>(
   value: T,
   replacer: JsonReplacer,
   space: [string, bool],
 ): string {
   return jsonLaidOut(jsonStringifyReplaced<T>(value, replacer), "", false, space);
+}
+
+// With a replacer function declared with `any` (`(key: string, value: any) => any`): the walk
+// of `jsonStringifyReplacedSpaced`, each value the replacer returns converted as Node writes it
+// (`jsonOfAny`). The replacer is only lent to the walk, never kept, so an arrow that reads the
+// variable being written (one capturing it) does not have to own it (#3943).
+@lent("replacer")
+function jsonStringifyReplacedAnySpaced<T>(
+  value: T,
+  replacer: (key: string, value: any) => any,
+  space: [string, bool],
+): string {
+  return jsonStringifyReplacedSpaced<T>(
+    value,
+    (key: string, v: JsonValue): JsonValue | undefined => {
+      // The walk of a replacer's results nests a frame of this and of `jsonOfAny` per level, so
+      // the call's locals are in `replacedValue`'s, which returns before `jsonOfAny` is called.
+      return jsonOfAny(replacedValue(replacer, key, v), key, replacer);
+    },
+    space,
+  );
 }
 
 // `JSON.stringify(value)` written while the replacer array `keys` applies (velt/encoding/json/

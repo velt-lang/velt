@@ -21,7 +21,7 @@ import {
   jsonReplacerDepthRestore,
 } from "velt/encoding/json/replace_ops";
 import { callToJSON, entryCount, entryName, entryValue, identity, typeOf } from "velt/reflect";
-import { endVisitsTo, visitDepth } from "velt/reflect/reflect";
+import { resumeVisits, suspendVisits } from "velt/reflect/reflect";
 import { anyIsPromise, noInline } from "velt/lang/intrinsics";
 import { callOn } from "velt/lang/this_fn";
 import { relayout } from "velt/encoding/json/relayout";
@@ -42,9 +42,9 @@ function jsonStringifyThisSpaced(
 
 // `JSON.stringify(value, f)` of the replacer `f` of type `Function`, as compact JSON text
 // (`jsonStringifyThisSpaced` lays it out for `space`): `undefined` for the value itself throws a
-// `TypeError`.
+// `TypeError`. A call made inside another walk has visits of its own (`suspendVisits`).
 function jsonStringifyThis(value: any, f: Function): string throws RangeError | TypeError {
-  const mark = visitDepth();
+  const aside = suspendVisits();
   const depth = jsonReplacerDepthNow();
   try {
     const holder: Record<string, any> = {};
@@ -56,7 +56,7 @@ function jsonStringifyThis(value: any, f: Function): string throws RangeError | 
     }
     return w.take();
   } finally {
-    endVisitsTo(mark);
+    resumeVisits(aside);
     jsonReplacerDepthRestore(depth);
   }
 }

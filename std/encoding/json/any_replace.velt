@@ -207,31 +207,22 @@ function scalarView(v: any, t: RuntimeType): JsonValue | null {
  * key, a value met again inside itself Node's circular-structure `TypeError` only when the
  * replacer keeps it (a member it leaves out or replaces is no cycle, and nothing in it runs).
  * `r`'s own `toJSON` isn't called (that ran before the replacer). Null when `r` has no members
- * (a scalar, a `Date`, a collection written as `{}`): it is written as it is.
+ * (a scalar, a `Date`, a collection written as `{}`): it is written as it is. `replacer` is the
+ * replacer as a `JsonReplacer`, lent to the walk.
  */
-export function replaceJsonResult(
-  r: any,
-  key: string,
-  f: (key: string, value: any) => any,
-  replacerOf: (f: (key: string, value: any) => any) => JsonReplacer,
-): JsonValue | null {
+export function replaceJsonResult(r: any, key: string, replacer: JsonReplacer): JsonValue | null {
   const t = typeOf(r);
   if (t.kind == "shared") {
-    return replaceJsonResult(entryValue(r, 0), key, f, replacerOf);
+    return replaceJsonResult(entryValue(r, 0), key, replacer);
   }
   if (t.kind == "proxy") {
-    return replaceJsonResult(callToJSON(r, key), key, f, replacerOf);
+    return replaceJsonResult(callToJSON(r, key), key, replacer);
   }
-  return replaceResult(r, t, f, replacerOf);
+  return replaceResult(r, t, replacer);
 }
 
 /** `replaceJsonResult` of `v`, of type `t` (no `shared` cell or proxy). */
-function replaceResult(
-  v: any,
-  t: RuntimeType,
-  f: (key: string, value: any) => any,
-  replacerOf: (f: (key: string, value: any) => any) => JsonReplacer,
-): JsonValue | null {
+function replaceResult(v: any, t: RuntimeType, replacer: JsonReplacer): JsonValue | null {
   const kind = t.kind;
   const list = kind == "array" || kind == "tuple";
   const members =
@@ -247,7 +238,7 @@ function replaceResult(
   // Inside the replacer's call, with the frames of that call and of this walk on the stack: a
   // replacer that returns a new value at every level reaches the depth limit in fewer levels.
   const depth = jsonReplacerDepthNow() + RESULT_WALK_DEPTH;
-  return replaceRead(v, t, null, replacerOf(f), depth);
+  return replaceRead(v, t, null, replacer, depth);
 }
 
 /** The entry of `reads` after entry `at`'s, out of line for the reason `memberOf` gives. */

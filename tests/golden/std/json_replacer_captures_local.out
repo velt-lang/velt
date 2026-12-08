@@ -1,0 +1,14 @@
+{"name":"root/1","kids":[{"name":"leaf/1","kids":[]}]}
+{"name":4,"kids":[]}
+{
+  "name": "r",
+  "kids": "r"
+}
+{"name":0,"kids":[]}
+{"name":"outer","kids":"{\"name\":\"outer\"}"}
+{"name":"top","kids":"{\"name\":\"top\"}"}
+class TypeError Converting circular structure to JSON
+record TypeError Converting circular structure to JSON
+array RangeError 
+iface TypeError Converting circular structure to JSON
+self TypeError Converting circular structure to JSON
