@@ -25,12 +25,8 @@ impl FnCx<'_, '_> {
     /// and each error of `from` is one a `get` or `set` trap throws, as known now.
     pub(super) fn trap_errors_only(&mut self, from: TyId, to: TyId) -> Option<TyId> {
         let never = self.cx.ty.never;
-        let (
-            TyKind::FnPtr {
-                ret, throws: e, ..
-            },
-            TyKind::FnPtr { throws: f, .. },
-        ) = (self.cx.ty.kind(from).clone(), self.cx.ty.kind(to).clone())
+        let (TyKind::FnPtr { ret, throws: e, .. }, TyKind::FnPtr { throws: f, .. }) =
+            (self.cx.ty.kind(from).clone(), self.cx.ty.kind(to).clone())
         else {
             return None;
         };
@@ -49,7 +45,10 @@ impl FnCx<'_, '_> {
             }
         }
         let traps = traps?;
-        self.cx.error_outside(Some(traps), Some(e)).is_none().then_some(e)
+        self.cx
+            .error_outside(Some(traps), Some(e))
+            .is_none()
+            .then_some(e)
     }
 
     /// Function value `h`, whose errors `err` are all a trap's ([`Self::trap_errors_only`]), as
@@ -169,7 +168,10 @@ fn in_trap_try(
             let block = |stmts| ast::Block { stmts, span };
             *body = ast::ArrowBody::Block(block(vec![stmt(ast::StmtKind::Try {
                 body: block(vec![tried]),
-                catch: Some((Some(pattern), block(vec![stmt(ast::StmtKind::Expr(report))]))),
+                catch: Some((
+                    Some(pattern),
+                    block(vec![stmt(ast::StmtKind::Expr(report))]),
+                )),
                 finally: None,
             })]));
         }
