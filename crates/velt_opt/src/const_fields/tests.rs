@@ -730,3 +730,60 @@ fn a_param_handed_on_to_a_writer_is_not_read_only() {
         }
     }
 }
+
+/// A clone is named after what it specializes, not after how many clones the run made before
+/// it: the same specialization in a program with other functions ahead of it (other indices,
+/// other clones made first) gets the same symbol.
+#[test]
+fn a_clone_is_named_by_what_it_specializes() {
+    let clone_of = |p: &Program| {
+        p.funcs
+            .iter()
+            .find(|f| f.symbol.starts_with("apply$spec"))
+            .map(|f| f.symbol.clone())
+    };
+    let mut a = closure_program(false);
+    // One run's record for both: `b`'s clone is the second this record makes.
+    let mut specs = Specializations::default();
+    assert!(run(&mut a, &mut specs));
+    let mut b = closure_program(false);
+    // Unrelated functions first, so every index of `b` differs from `a`'s.
+    let filler = FuncBuilder::internal("filler", &[], Ty::Unit);
+    let mut fb = filler;
+    let blk = fb.block();
+    fb.ret(blk, Operand::Const(Const::Unit, Ty::Unit));
+    b.funcs.insert(0, fb.finish());
+    for f in &mut b.funcs {
+        for block in &mut f.blocks {
+            renumber_calls(block);
+        }
+    }
+    assert!(run(&mut b, &mut specs));
+    let name = clone_of(&a).expect("a clone of apply");
+    assert!(name.starts_with("apply$spec_"), "{name}");
+    assert_eq!(clone_of(&b), Some(name));
+}
+
+/// The function ids of `block` shifted by one, for a function inserted at index 0.
+fn renumber_calls(block: &mut velt_vir::vir::BasicBlock) {
+    fn op(o: &mut Operand) {
+        if let Operand::Const(Const::Func(f), _) = o {
+            f.0 += 1;
+        }
+    }
+    for s in &mut block.stmts {
+        if let Stmt::Assign(_, Rvalue::Aggregate(_, ops)) = s {
+            ops.iter_mut().for_each(op);
+        }
+        if let Stmt::Assign(_, Rvalue::Use(o)) = s {
+            op(o);
+        }
+    }
+    if let Terminator::Call {
+        callee: Callee::Func(f),
+        ..
+    } = &mut block.term
+    {
+        f.0 += 1;
+    }
+}
