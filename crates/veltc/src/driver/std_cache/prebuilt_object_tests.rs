@@ -81,17 +81,18 @@ fn an_extern_of_shared_state_is_refused() {
     ] {
         let externs = ["velt_rt_alloc", symbol];
         let calls = program(vec![body("_V3stdN1f", call(1))], &externs, vec![]);
-        let err = shares_nothing(&calls, &HashSet::new(), &HashSet::new()).unwrap_err();
+        let err =
+            shares_nothing(&calls, &HashSet::new(), &HashSet::new(), &HashMap::new()).unwrap_err();
         assert!(err.contains(symbol), "{err}");
         let address = Terminator::Return(Operand::Const(Const::Extern(ExternId(1)), Ty::Ptr));
         let takes = program(vec![body("_V3stdN1f", address)], &externs, vec![]);
         assert!(
-            shares_nothing(&takes, &HashSet::new(), &HashSet::new()).is_err(),
+            shares_nothing(&takes, &HashSet::new(), &HashSet::new(), &HashMap::new()).is_err(),
             "{symbol}"
         );
         let listed = program(vec![body("_V3stdN1f", call(0))], &externs, vec![]);
         assert_eq!(
-            shares_nothing(&listed, &HashSet::new(), &HashSet::new()),
+            shares_nothing(&listed, &HashSet::new(), &HashSet::new(), &HashMap::new()),
             Ok(()),
             "{symbol}"
         );
@@ -106,12 +107,12 @@ fn a_module_hook_of_the_executor_is_refused() {
     let blocks = &[BLOCKS_MODULE][..];
     for private in [&[][..], blocks] {
         let p = program(vec![with_body.clone()], &[], vec![]);
-        let err = holds_no_module_state(&p, private).unwrap_err();
+        let err = holds_no_module_state(&p, private, false).unwrap_err();
         assert!(err.contains("schedModule"), "{err}");
     }
     let declared = vir::Function::new(symbol, vec![], Ty::Unit, Linkage::Import);
     assert_eq!(
-        holds_no_module_state(&program(vec![declared], &[], vec![]), &[]),
+        holds_no_module_state(&program(vec![declared], &[], vec![]), &[], false),
         Ok(())
     );
 }
@@ -131,24 +132,27 @@ fn the_blocks_of_module_state_are_one_module_s_own() {
             vec![],
         )
     };
-    assert_eq!(holds_no_module_state(&code(), &[BLOCKS_MODULE]), Ok(()));
+    assert_eq!(
+        holds_no_module_state(&code(), &[BLOCKS_MODULE], false),
+        Ok(())
+    );
     let weak = velt_common::std_hooks::prebuilt::private("lang_hooks_weak");
     for other in [&[][..], weak] {
-        let err = holds_no_module_state(&code(), other).unwrap_err();
+        let err = holds_no_module_state(&code(), other, false).unwrap_err();
         assert!(err.contains(BLOCKS_CODE), "{err}");
     }
     // The table's own list is what `build` passes for the module.
     let own = velt_common::std_hooks::prebuilt::private("lang_hooks_module_blocks");
-    assert_eq!(holds_no_module_state(&code(), own), Ok(()));
+    assert_eq!(holds_no_module_state(&code(), own, false), Ok(()));
     for entry in ["velt_hook_module_state", "velt_hook_module_drop"] {
         let externs = ["velt_rt_alloc", entry];
         let calls = || program(vec![body("_V3stdN1f", call(1))], &externs, vec![]);
         for private in [&[][..], own] {
-            let err = holds_no_module_state(&calls(), private).unwrap_err();
+            let err = holds_no_module_state(&calls(), private, false).unwrap_err();
             assert!(err.contains(entry), "{err}");
         }
         let listed = program(vec![body("_V3stdN1f", call(0))], &externs, vec![]);
-        assert_eq!(holds_no_module_state(&listed, &[]), Ok(()));
+        assert_eq!(holds_no_module_state(&listed, &[], false), Ok(()));
     }
 }
 
@@ -183,18 +187,18 @@ fn a_mutable_or_named_static_is_refused() {
     for shared in [atomic, named, imported] {
         let direct = program(vec![names_static(1)], &[], vec![literal(), shared.clone()]);
         assert!(
-            shares_nothing(&direct, &HashSet::new(), &HashSet::new()).is_err(),
+            shares_nothing(&direct, &HashSet::new(), &HashSet::new(), &HashMap::new()).is_err(),
             "{shared:?}"
         );
         let statics = vec![literal(), table.clone(), shared.clone()];
         let through = program(vec![names_static(1)], &[], statics);
         assert!(
-            shares_nothing(&through, &HashSet::new(), &HashSet::new()).is_err(),
+            shares_nothing(&through, &HashSet::new(), &HashSet::new(), &HashMap::new()).is_err(),
             "{shared:?} through a relocation"
         );
         let unnamed = program(vec![names_static(0)], &[], vec![literal(), shared.clone()]);
         assert_eq!(
-            shares_nothing(&unnamed, &HashSet::new(), &HashSet::new()),
+            shares_nothing(&unnamed, &HashSet::new(), &HashSet::new(), &HashMap::new()),
             Ok(()),
             "{shared:?} named by nothing"
         );
@@ -204,7 +208,8 @@ fn a_mutable_or_named_static_is_refused() {
         shares_nothing(
             &program(vec![names_static(1)], &[], statics),
             &HashSet::new(),
-            &HashSet::new()
+            &HashSet::new(),
+            &HashMap::new()
         ),
         Ok(())
     );
@@ -220,7 +225,7 @@ fn an_extern_reached_through_a_relocation_is_refused() {
         ..StaticData::default()
     };
     let p = program(vec![names_static(0)], &["velt_tls_slot"], vec![table]);
-    assert!(shares_nothing(&p, &HashSet::new(), &HashSet::new()).is_err());
+    assert!(shares_nothing(&p, &HashSet::new(), &HashSet::new(), &HashMap::new()).is_err());
 }
 
 const F64: Param = Param {
@@ -309,16 +314,16 @@ fn the_module_s_own_state_is_taken() {
     };
     let (mine, other) = (get(7), get(8));
     let calls = program(vec![body("_V3stdN1f", call(0))], &[mine.as_str()], vec![]);
-    assert_eq!(shares_nothing(&calls, &own, &own), Ok(()));
-    assert!(shares_nothing(&calls, &HashSet::new(), &HashSet::new()).is_err());
+    assert_eq!(shares_nothing(&calls, &own, &own, &HashMap::new()), Ok(()));
+    assert!(shares_nothing(&calls, &HashSet::new(), &HashSet::new(), &HashMap::new()).is_err());
     let calls = program(vec![body("_V3stdN1f", call(0))], &[other.as_str()], vec![]);
-    assert!(shares_nothing(&calls, &own, &own).is_err());
+    assert!(shares_nothing(&calls, &own, &own, &HashMap::new()).is_err());
     let calls = program(
         vec![body("_V3stdN1f", call(0))],
         &["velt_tls_get_i64"],
         vec![],
     );
-    assert!(shares_nothing(&calls, &own, &own).is_err());
+    assert!(shares_nothing(&calls, &own, &own, &HashMap::new()).is_err());
     let atomic = |id| StaticData {
         bytes: vec![0; 8],
         align: 8,
@@ -326,14 +331,105 @@ fn the_module_s_own_state_is_taken() {
         ..StaticData::default()
     };
     let p = program(vec![names_static(0)], &[], vec![atomic(9)]);
-    assert_eq!(shares_nothing(&p, &own, &own), Ok(()));
+    assert_eq!(shares_nothing(&p, &own, &own, &HashMap::new()), Ok(()));
     let p = program(vec![names_static(0)], &[], vec![atomic(10)]);
-    assert!(shares_nothing(&p, &own, &own).is_err());
+    assert!(shares_nothing(&p, &own, &own, &HashMap::new()).is_err());
     let named = StaticData {
         symbol: Some("_Vs0123".into()),
         linkage: Linkage::Export,
         ..atomic(9)
     };
     let p = program(vec![names_static(0)], &[], vec![named]);
-    assert!(shares_nothing(&p, &own, &own).is_err());
+    assert!(shares_nothing(&p, &own, &own, &HashMap::new()).is_err());
+    // The refusal names every piece of shared state by its constant (`state_names`).
+    let names: HashMap<u64, String> = [(8, "std/a::A".into()), (10, "std/b::B".into())].into();
+    let both = program(
+        vec![body("_V3stdN1f", call(0)), names_static(0)],
+        &[other.as_str()],
+        vec![atomic(10)],
+    );
+    let err = shares_nothing(&both, &own, &own, &names).unwrap_err();
+    assert!(err.contains("the thread-local value `std/a::A`"), "{err}");
+    assert!(err.contains("the static atomic `std/b::B`"), "{err}");
+}
+
+/// A call of the program's writer (`prebuilt::calls_out`, #2196): its body, which reaches the
+/// writer's thread-local buffer, is refused in the object; declared under its own symbol, the
+/// object holds only the call. A call of any other function defined outside the object is
+/// refused.
+#[test]
+fn the_writer_is_called_out_to() {
+    let write = velt_vir::mangle::mangle(velt_common::std_hook!(write_str));
+    let tls = velt_vir::tls::TlsCall::Get {
+        id: 7,
+        bits: 64,
+        init: 0,
+    }
+    .symbol();
+    let mut writer = vir::Function::new(
+        write.clone(),
+        vec![Ty::U32, Ty::Ptr],
+        Ty::Unit,
+        Linkage::Internal,
+    );
+    writer.blocks = body(&write, call(0)).blocks;
+    writer.param_attrs = vec![Default::default(); 2];
+    writer.param_attrs[1].readonly = true;
+    let caller = |callee: u32| {
+        body(
+            "_V3stdN1f",
+            Terminator::Call {
+                callee: Callee::Func(vir::FuncId(callee)),
+                args: vec![],
+                dest: None,
+                next: BlockId(1),
+                unwind: None,
+            },
+        )
+    };
+    let mut p = program(vec![writer, caller(0)], &[tls.as_str()], vec![]);
+    assert!(shares_nothing(&p, &HashSet::new(), &HashSet::new(), &HashMap::new()).is_err());
+    let calls = declare_calls_out(&mut p).unwrap();
+    assert_eq!(calls, std::slice::from_ref(&write));
+    let declared = &p.funcs[0];
+    assert!(declared.blocks.is_empty() && declared.linkage == Linkage::Import);
+    assert!(!declared.param_attrs[1].readonly);
+    // The call is a call of an extern of the writer's symbol and signature, which a backend
+    // declares with default visibility, so a shared library of objects can leave it to the
+    // loader (`velt dev`); the hidden declaration is left for the optimizer to drop.
+    let Terminator::Call {
+        callee: Callee::Extern(e),
+        ..
+    } = &p.funcs[1].blocks[0].term
+    else {
+        panic!(
+            "the writer is called as a function: {:?}",
+            p.funcs[1].blocks[0].term
+        );
+    };
+    let e = &p.externs[e.0 as usize];
+    assert_eq!(
+        (e.symbol.as_str(), &e.params[..], e.ret),
+        (write.as_str(), &[Ty::U32, Ty::Ptr][..], Ty::Unit)
+    );
+    assert!(!e.noreturn && e.host.is_none() && e.c_abi.is_none() && !e.variadic);
+    let err = calls_out_are_externs(&p, &calls).unwrap_err();
+    assert!(err.contains(&write), "{err}");
+    p.funcs[0].symbol = "_V3stdN1dropped".into();
+    assert_eq!(calls_out_are_externs(&p, &calls), Ok(()));
+    p.funcs[0].symbol = write.clone();
+    assert_eq!(
+        shares_nothing(&p, &HashSet::new(), &HashSet::new(), &HashMap::new()),
+        Ok(())
+    );
+    assert_eq!(calls_nothing_else(&p, &calls), Ok(()));
+    // A call of the declaration itself, not called out to: refused.
+    p.funcs.push(caller(0));
+    let err = calls_nothing_else(&p, &[]).unwrap_err();
+    assert!(err.contains(&write), "{err}");
+    let other = vir::Function::new("_V3stdN1g".into(), vec![], Ty::Unit, Linkage::Import);
+    p.funcs.push(other);
+    p.funcs.push(caller(3));
+    let err = calls_nothing_else(&p, &calls).unwrap_err();
+    assert!(err.contains("_V3stdN1g"), "{err}");
 }

@@ -1,28 +1,24 @@
-//! Sub-strings and code units: a byte range of a string (`slice`, `substring`, `charAt` and `at`
-//! translate their positions in Velt, std/lang/string/positions.velt `sliceWide`, and cut here,
-//! #2816). `charCodeAt` past an ASCII string, `repeat`, `padStart`, `padEnd` (#2198) and
-//! `String.fromCharCode` (#2196) are Velt code: std/lang/string/positions.velt, fill.velt and
-//! unit_string.velt.
+//! Sub-strings and code units for the runtime's tests. A byte range of a string as a string is
+//! std's (std/lang/string/byte_slice.velt `byteSlice`, #2196), and so are `slice`, `substring`,
+//! `charAt` and `at` (std/lang/string/positions.velt, #2816), `charCodeAt` past an ASCII string,
+//! `repeat`, `padStart`, `padEnd` (#2198) and `String.fromCharCode` (unit_string.velt). The tests
+//! keep the runtime's own cut ([`byte_slice`]) to make the forms whose release they check.
 
-use super::sub_string;
-#[cfg(test)]
+#![cfg(test)]
+
 use crate::str::wtf8;
 use crate::str::VeltStr;
 
-/// The `units` of [`velt_rt_str_byte_slice`] of a caller that doesn't know the piece's UTF-16
-/// length: the runtime counts it.
+/// The `units` of [`byte_slice`] of a caller that doesn't know the piece's UTF-16 length.
 pub const UNCOUNTED: u64 = u64::MAX;
 
-/// Bytes `start..end` of `s`'s WTF-8 as a string, shared with `s` or copied as
-/// `VeltStr::substring` decides: `utf8Substring` (velt/encoding), `trim`, `split`, and `slice`
-/// past std's translation of its positions. `units` is the piece's UTF-16 length, which a caller
-/// that translated the positions knows (no count then), or [`UNCOUNTED`]. The caller (std) has
-/// checked `start <= end <= byte length` and that both are code point boundaries.
+/// Bytes `start..end` of `s`'s WTF-8 as a string, in the form std's `byteSlice` gives it
+/// (`VeltStr::substring`): `units` is the piece's UTF-16 length, or [`UNCOUNTED`]. For the
+/// runtime's tests.
 ///
 /// # Safety
-/// `s` must be valid; the range and `units` as above.
-#[no_mangle]
-pub unsafe extern "C" fn velt_rt_str_byte_slice(
+/// `s` must be valid, `start <= end <= byte length`, both at code point boundaries.
+pub(crate) unsafe fn byte_slice(
     s: *const VeltStr,
     start: u64,
     end: u64,
@@ -31,7 +27,7 @@ pub unsafe extern "C" fn velt_rt_str_byte_slice(
 ) {
     let (start, end) = (start as usize, end as usize);
     out.write(if units == UNCOUNTED {
-        sub_string(s, start, end)
+        (*s).substring(start, end)
     } else {
         (*s).substring_units(start, end, units as usize)
     });
@@ -43,7 +39,6 @@ pub unsafe extern "C" fn velt_rt_str_byte_slice(
 ///
 /// # Safety
 /// `s` must be valid.
-#[cfg(test)]
 #[allow(
     dead_code,
     reason = "velt_rt's tests/abi call it; velt_rt_wasm compiles this file too"
@@ -68,17 +63,16 @@ pub(crate) unsafe fn char_code_at(s: &VeltStr, i: i64) -> i64 {
 }
 
 /// `s.slice(a, b)` (`0 <= a <= b <= s.units()`) as std's `sliceWide` cuts it when neither end is
-/// inside a pair: both ends located, then [`velt_rt_str_byte_slice`] with the piece's units.
+/// inside a pair: both ends located, then [`byte_slice`] with the piece's units.
 /// For the runtime's tests.
 ///
 /// # Safety
 /// `s` must be valid.
-#[cfg(test)]
 pub(crate) unsafe fn unit_slice(s: &VeltStr, a: usize, b: usize) -> VeltStr {
     let (pa, pb) = (unit_pos(s, a), unit_pos(s, b));
     assert!(!pa.1 && !pb.1, "a test cuts inside a pair");
     let mut out = std::mem::MaybeUninit::<VeltStr>::uninit();
-    velt_rt_str_byte_slice(
+    byte_slice(
         s,
         pa.0 as u64,
         pb.0 as u64,
@@ -94,7 +88,6 @@ pub(crate) unsafe fn unit_slice(s: &VeltStr, a: usize, b: usize) -> VeltStr {
 ///
 /// # Safety
 /// `s` must be valid.
-#[cfg(test)]
 unsafe fn unit_pos(s: &VeltStr, unit: usize) -> (usize, bool) {
     let bytes = s.as_bytes();
     let (mut byte, mut at) = (0, 0);

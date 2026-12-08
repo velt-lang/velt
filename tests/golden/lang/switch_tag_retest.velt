@@ -1,0 +1,87 @@
+// A function that switches on a union's tag, inlined into a loop that tests the same tag again
+// (#4316): each case goes on to the right side of the test, and a case that changes the tag
+// before the test is seen changing it.
+type Shape =
+  | { kind: "circle"; r: number }
+  | { kind: "rect"; w: number; h: number }
+  | { kind: "empty" };
+
+function area(s: Shape): number {
+  switch (s.kind) {
+    case "circle":
+      return 3 * s.r * s.r;
+    case "rect":
+      return s.w * s.h;
+    case "empty":
+      return 0;
+  }
+}
+
+class Cell {
+  kind: i32 = 0;
+  v: i32 = 0;
+}
+
+// Kind 1 becomes kind 2 while it is measured: the caller's test sees 2 then.
+function measure(c: Cell): i32 {
+  switch (c.kind) {
+    case 0:
+      return c.v;
+    case 1:
+      c.kind = 2;
+      return 2 * c.v;
+    case 2:
+      return 0;
+  }
+  return -1;
+}
+
+function main() {
+  const shapes: Shape[] = [];
+  for (let i = 0; i < 12; i++) {
+    const k = (i * 7) % 3;
+    if (k === 0) {
+      shapes.push({ kind: "circle", r: i });
+    } else if (k === 1) {
+      shapes.push({ kind: "rect", w: i, h: 2 });
+    } else {
+      shapes.push({ kind: "empty" });
+    }
+  }
+  let total = 0;
+  let empties = 0;
+  let rects = 0;
+  for (let pass = 0; pass < 3; pass++) {
+    for (const s of shapes) {
+      total += area(s);
+      if (s.kind === "empty") {
+        empties += 1;
+      }
+      if (s.kind !== "rect") {
+        rects += 0;
+      } else {
+        rects += 1;
+      }
+    }
+  }
+  console.log(total, empties, rects);
+
+  const cells: Cell[] = [];
+  for (let i = 0; i < 6; i++) {
+    const c = new Cell();
+    c.kind = (i % 3) as i32;
+    c.v = i as i32;
+    cells.push(c);
+  }
+  let sum = 0;
+  let seenTwo = 0;
+  for (let pass = 0; pass < 2; pass++) {
+    for (const c of cells) {
+      sum += measure(c);
+      if (c.kind === 2) {
+        seenTwo += 1;
+      }
+    }
+  }
+  console.log(sum, seenTwo);
+}

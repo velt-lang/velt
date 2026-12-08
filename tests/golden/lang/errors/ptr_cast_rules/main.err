@@ -1,0 +1,12 @@
+main.velt:10:34: error: `Ptr.cast` can't cast a `Ptr<u8> | null`
+  = note: `Ptr.cast` takes a pointer that is never `NULL`: narrow it first (`p === null ? null : Ptr.cast<U>(p)`)
+main.velt:16:13: error: calling unsafe `Ptr.cast` needs an `unsafe` block or function
+  = note: wrap the call in `unsafe { … }`, with a `// SAFETY:` comment before it saying why the call is sound
+main.velt:18:22: error: `Ptr.cast` needs the type it casts to: `Ptr.cast<U>(p)`
+  = note: the pointee of the result is what the cast states; only the pointee of `p` is inferred
+main.velt:21:41: error: a `Ptr<u8>` is not a `Ptr<u16>`
+  = note: pointers to different C types never convert implicitly: in `unsafe` code, `Ptr.cast<u16>(p)` makes one, stating that a `u16` is at that address
+main.velt:25:36: error: `Ptr.cast` can't cast a `f64`
+  = note: `Ptr.cast` casts a C pointer (`Ptr<T>`) to another
+main.velt:23:22: error: a C pointer can't point at `string`
+  = note: a type parameter used as `Ptr<T>`'s pointee is instantiated here: `Ptr<T>` points at a number, `bool`, `void`, a `declare c type`, a `declare c struct` or another pointer

@@ -64,17 +64,23 @@
 //!   the instructions, #1330; `VELT_THREADS=1 VELT_RESCUE=1`: one worker with the stall rescue).
 //!
 //! Filter with `VELT_GOLDEN=<substring>` (several separated by `,`: a file matching any of them
-//! runs). `VELT_GOLDEN_SHARD=<i>/<n>` checks only the i-th of n interleaved shards (1-based), so
+//! runs), or `VELT_GOLDEN_FILE=<file>` (one substring per line). `VELT_GOLDEN_SHARD=<i>/<n>` checks only the i-th of n interleaved shards (1-based), so
 //! CI can spread the goldens over several machines. A program running longer than
 //! `VELT_GOLDEN_TIMEOUT` seconds (default 120) is killed, with every process it started, and
 //! fails. Builds go to `target/golden-work` (or `VELT_GOLDEN_WORK`); each program's outputs are
 //! deleted after it runs. Programs are checked on `VELT_GOLDEN_JOBS` worker threads (default:
 //! one per core, at most 16; `1` = sequential);
-//! `VELT_GOLDEN_MODES=debug` (or `release`) checks one build mode only.
+//! `VELT_GOLDEN_MODES=debug` (or `release`) checks one build mode only. A release build is
+//! velt_opt's optimized VIR compiled by LLVM for one golden in `VELT_GOLDEN_LLVM` (default 4, by
+//! a hash of its path; `all`: every golden, as the Linux merge queue and the nightly check them)
+//! and by Cranelift for the others (`release_backend`).
 //! The debug-mode run of each program uses the debug runtime's checking allocator
 //! (`VELT_RT_DEBUG_ALLOC=1`, `crates/velt_rt/src/debug_alloc.rs`): a use after free, double free
 //! or buffer overflow aborts with `velt debug-alloc: ...`. Set `VELT_RT_DEBUG_ALLOC=0` to turn it
 //! off, or `=1` to check the release-mode runs too.
+//! Builds fill and link std's prebuilt hook objects, as an installed toolchain's do
+//! (`VELT_PREBUILT_HOOKS=fill`), but for one golden in 8, which compiles them in as a checkout's
+//! builds do; set `VELT_PREBUILT_HOOKS=0` to compile the modules in everywhere.
 //! Release-mode builds allocate through std's heap hooks (`VELT_HEAP_HOOKS=1`) although the
 //! runtime they link is this profile's (a debug one under `cargo test`), unless the variable is
 //! set already; with `VELT_RT_DEBUG_ALLOC=1` or `VELT_RC_STATS=1` set, they don't, and neither
@@ -84,10 +90,18 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod golden_checks;
+mod golden_sample;
+use golden_checks::{
+    heap_block_limit, heap_string_limit, leak_allowance, leaked_blocks, too_many_blocks,
+    too_many_strings,
+};
+use golden_sample::{hook_objects, path_hash, release_backend};
 mod known_failing;
 mod no_window;
 mod process_tree;
 mod runtime_support;
+mod timed_output;
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -250,9 +264,16 @@ fn report_slowest(files: &[(PathBuf, String)], results: &[(Vec<String>, std::tim
     }
 }
 
-/// The `VELT_GOLDEN` substrings, split at `,`; no filter matches every file.
+/// The `VELT_GOLDEN` substrings, split at `,`, and the lines of the file `VELT_GOLDEN_FILE` (a
+/// selection too long for an environment variable: `cargo xtask check` writes the OS-sensitive
+/// subset there, crates/xtask/src/os_subset.rs); no filter matches every file.
 fn name_filters() -> Vec<String> {
-    let all = std::env::var("VELT_GOLDEN").unwrap_or_default();
+    let mut all = std::env::var("VELT_GOLDEN").unwrap_or_default();
+    if let Some(file) = std::env::var_os("VELT_GOLDEN_FILE") {
+        let list = std::fs::read_to_string(&file)
+            .unwrap_or_else(|e| panic!("VELT_GOLDEN_FILE {}: {e}", Path::new(&file).display()));
+        all = format!("{all},{}", list.lines().collect::<Vec<_>>().join(","));
+    }
     let filters: Vec<String> = all
         .split(',')
         .map(str::trim)
@@ -301,13 +322,10 @@ fn is_pending(file: &Path, root: &Path) -> bool {
 
 /// Whether the debug run of the golden at `rel` goes through `velt build`, which describes variables
 /// for debuggers as it does for its users, instead of `velt run`, which doesn't. Half of them, by a
-/// hash of the path: the same compile then also checks that path through to the running program,
+/// hash of the path (the same on every OS): the same compile then also checks that path through to the running program,
 /// where `every_golden_compiles_with_variables` samples the programs and stops at VIR.
 fn with_variables(rel: &str) -> bool {
-    let hash = rel.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
-        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-    });
-    (hash >> 8) % 2 == 0
+    (path_hash(rel) >> 8).is_multiple_of(2)
 }
 
 fn check_file(velt: &str, f: &Path, rel: &str, work: &Path) -> Vec<String> {
@@ -370,7 +388,8 @@ fn check_file(velt: &str, f: &Path, rel: &str, work: &Path) -> Vec<String> {
             .and_then(|s| s.trim().parse().ok())
             .unwrap_or(0);
         let want = norm(&std::fs::read_to_string(&out_file).unwrap());
-        // Debug (unoptimized) and release (velt_opt Speed + Cranelift speed) must agree, and so
+        // Debug (unoptimized) and release (velt_opt Speed, then LLVM or Cranelift,
+        // `release_backend`) must agree, and so
         // must each with a `// check: also with` variable set.
         let also = also_with_env(f);
         // `// check: only with`: every run has those variables set, an `also with` run its own too.
@@ -405,8 +424,12 @@ fn check_file(velt: &str, f: &Path, rel: &str, work: &Path) -> Vec<String> {
             let mut cmd = match through_build {
                 false => {
                     let mut cmd = crate::no_window::command(velt);
-                    cmd.arg("run").args(mode).arg(f);
+                    cmd.arg("run")
+                        .args(mode)
+                        .args(release_backend(mode, rel))
+                        .arg(f);
                     heap_hooks(&mut cmd, mode, leak_check.is_some());
+                    hook_objects(&mut cmd, rel);
                     cmd
                 }
                 true => {
@@ -414,8 +437,12 @@ fn check_file(velt: &str, f: &Path, rel: &str, work: &Path) -> Vec<String> {
                     // `.exe` on Windows otherwise.
                     let exe = dir.join(format!("{stem}{}", std::env::consts::EXE_SUFFIX));
                     let mut build = crate::no_window::command(velt);
-                    build.arg("build").args(mode);
+                    build
+                        .arg("build")
+                        .args(mode)
+                        .args(release_backend(mode, rel));
                     heap_hooks(&mut build, mode, leak_check.is_some());
+                    hook_objects(&mut build, rel);
                     // As `velt run` builds to run here: a debug build for this CPU. (`velt run`
                     // leaves out the variable descriptions for debuggers, which `velt build`
                     // has no flag for; they must not change what a program does.)
@@ -579,130 +606,6 @@ fn a_heap_budget_runs_on_a_fixed_worker_count() {
     assert_eq!(run_env(Some(&one), true), one);
 }
 
-/// The blocks a golden may leave unfreed when it asks for a leak check: 0 for `// check: no
-/// leaks`, N for `// check: unfreed blocks at most N` (on one of its first lines).
-fn leak_allowance(file: &Path) -> Option<u64> {
-    let src = std::fs::read_to_string(file).ok()?;
-    src.lines().take(10).find_map(|l| match l.trim() {
-        "// check: no leaks" => Some(0),
-        l => l
-            .strip_prefix("// check: unfreed blocks at most ")
-            .map(|n| {
-                n.trim()
-                    .parse()
-                    .expect("a number after `unfreed blocks at most`")
-            }),
-    })
-}
-
-/// The N of a `// check: heap strings at most N` line among the golden's first lines.
-fn heap_string_limit(file: &Path) -> Option<u64> {
-    let src = std::fs::read_to_string(file).ok()?;
-    let limit = src
-        .lines()
-        .take(10)
-        .find_map(|l| l.trim().strip_prefix("// check: heap strings at most "))?;
-    Some(
-        limit
-            .trim()
-            .parse()
-            .expect("a number after `heap strings at most`"),
-    )
-}
-
-/// The N of a `// check: heap blocks at most N` line among the golden's first lines.
-fn heap_block_limit(file: &Path) -> Option<u64> {
-    let src = std::fs::read_to_string(file).ok()?;
-    let limit = src
-        .lines()
-        .take(10)
-        .find_map(|l| l.trim().strip_prefix("// check: heap blocks at most "))?;
-    Some(
-        limit
-            .trim()
-            .parse()
-            .expect("a number after `heap blocks at most`"),
-    )
-}
-
-/// More heap blocks allocated than `limit` in a `rc stats: ... blocks=A/F` report, or no
-/// report.
-fn too_many_blocks(stderr: &str, limit: u64) -> Option<String> {
-    let allocs = stderr
-        .lines()
-        .rev()
-        .find(|l| l.starts_with("rc stats:"))
-        .and_then(|l| l.split_whitespace().find_map(|w| w.strip_prefix("blocks=")))
-        .and_then(|b| b.split_once('/'))
-        .and_then(|(a, _)| a.parse::<u64>().ok());
-    match allocs {
-        Some(n) if n <= limit => None,
-        Some(n) => Some(format!(
-            "{n} heap blocks allocated, at most {limit} expected"
-        )),
-        None => Some("heap block check: no `rc stats` report on stderr".into()),
-    }
-}
-
-/// More heap string buffers allocated than `limit` in a `rc stats: ... alloc=N` report, or no
-/// report.
-fn too_many_strings(stderr: &str, limit: u64) -> Option<String> {
-    let allocs = stderr
-        .lines()
-        .rev()
-        .find(|l| l.starts_with("rc stats:"))
-        .and_then(|l| l.split_whitespace().find_map(|w| w.strip_prefix("alloc=")))
-        .and_then(|n| n.parse::<u64>().ok());
-    match allocs {
-        Some(n) if n <= limit => None,
-        Some(n) => Some(format!(
-            "{n} heap strings allocated, at most {limit} expected"
-        )),
-        None => Some("heap string check: no `rc stats` report on stderr".into()),
-    }
-}
-
-/// Whether `line` is one an exit writes before the `rc stats` report when the counts it reports
-/// are no leak verdict: a program's own `process.exit` (std/prelude/process.velt `processExit`)
-/// and an uncaught error's exit with tasks still live (std/lang/hooks/sched_exit.velt `KEPT`).
-fn exit_note(line: &str) -> bool {
-    line.starts_with("rc stats: ") && line.ends_with(": no leak verdict")
-}
-
-/// The leak in a `rc stats: ... alloc=A free=F blocks=A/F` report: more than `allowed` blocks
-/// allocated but not freed, a heap string buffer allocated but not freed (strings have no
-/// allowance: nothing keeps one on purpose), or no report.
-fn leaked_blocks(stderr: &str, allowed: u64) -> Option<String> {
-    // The program ended itself with `process.exit`, or an uncaught error ended it with tasks
-    // live: the frames and tasks live then keep what they hold, as Node runs no cleanup there,
-    // and the report says so in place of a verdict (`exit_note`).
-    // It is the line just before the report: the same text printed anywhere else is the
-    // program's own output.
-    let mut last = stderr
-        .lines()
-        .rev()
-        .skip_while(|l| !l.starts_with("rc stats: retain="));
-    let Some(report) = last.next() else {
-        return Some("leak check: no `rc stats` report on stderr".into());
-    };
-    if last.next().is_some_and(exit_note) {
-        return None;
-    }
-    let field = |name: &str| report.split_whitespace().find_map(|w| w.strip_prefix(name));
-    let unfreed = |a: &str, f: &str| a.parse::<u64>().ok()?.checked_sub(f.parse().ok()?);
-    let blocks = match field("blocks=").and_then(|b| b.split_once('/')) {
-        Some((a, f)) if unfreed(a, f).is_some_and(|n| n <= allowed) => None,
-        Some((a, f)) => Some(format!("leak: {a} blocks allocated, {f} freed")),
-        None => Some("leak check: no block counts in the `rc stats` report".into()),
-    };
-    let strings = match (field("alloc="), field("free=")) {
-        (Some(a), Some(f)) if unfreed(a, f) == Some(0) => None,
-        (Some(a), Some(f)) => Some(format!("leak: {a} heap strings allocated, {f} freed")),
-        _ => Some("leak check: no string counts in the `rc stats` report".into()),
-    };
-    blocks.or(strings)
-}
-
 /// A release build (`mode`) calls std's heap hooks with the debug runtime too (the header),
 /// unless its blocks are `counted` for a leak check: the runtime counts only its own.
 fn heap_hooks(cmd: &mut Command, mode: Option<&str>, counted: bool) {
@@ -835,85 +738,13 @@ fn can_symlink(work: &Path) -> bool {
 /// `velt run` output, killing it and the program it started after `VELT_GOLDEN_TIMEOUT` seconds
 /// (default 120): a hanging golden fails instead of stalling the whole run or running on.
 fn run_with_timeout(mut cmd: Command) -> std::process::Output {
-    use std::process::Stdio;
-    use std::time::{Duration, Instant};
-    let limit = Duration::from_secs(
+    let limit = std::time::Duration::from_secs(
         std::env::var("VELT_GOLDEN_TIMEOUT")
             .ok()
             .and_then(|s| s.parse().ok())
             .unwrap_or(120),
     );
-    let mut tree =
-        process_tree::ProcessTree::spawn(cmd.stdout(Stdio::piped()).stderr(Stdio::piped()))
-            .unwrap();
-    // Drain the pipes on threads so a chatty program cannot block on a full pipe. A process the
-    // program started may still hold them open after it exits: collect with a grace period.
-    let out = Drain::start(Box::new(tree.child().stdout.take().unwrap()));
-    let err = Drain::start(Box::new(tree.child().stderr.take().unwrap()));
-    let start = Instant::now();
-    let mut timed_out = false;
-    let status = loop {
-        if let Some(s) = tree.child().try_wait().unwrap() {
-            break s;
-        }
-        if start.elapsed() > limit {
-            timed_out = true;
-            // `velt run` and the program it started (and anything that started).
-            tree.kill();
-            break tree.child().wait().unwrap();
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    };
-    let grace = Duration::from_secs(5);
-    let (mut stderr, err_open) = err.finish(grace);
-    let (stdout, out_open) = out.finish(grace);
-    if timed_out {
-        stderr.extend_from_slice(format!("\n(killed after {} s)\n", limit.as_secs()).as_bytes());
-    }
-    // Said in the failure: what was read so far is not all the program printed, perhaps.
-    for (open, name) in [(out_open, "stdout"), (err_open, "stderr")] {
-        if open {
-            let note = format!(
-                "\n({name} still open {} s after the exit)\n",
-                grace.as_secs()
-            );
-            stderr.extend_from_slice(note.as_bytes());
-        }
-    }
-    std::process::Output {
-        status,
-        stdout,
-        stderr,
-    }
-}
-
-/// A pipe read to its end on a thread of its own.
-struct Drain {
-    read: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
-    ended: std::sync::mpsc::Receiver<()>,
-}
-
-impl Drain {
-    fn start(mut r: Box<dyn std::io::Read + Send>) -> Drain {
-        let read = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
-        let (tx, ended) = std::sync::mpsc::channel();
-        let into = read.clone();
-        std::thread::spawn(move || {
-            let mut chunk = [0; 8192];
-            while let Ok(n @ 1..) = r.read(&mut chunk) {
-                into.lock().unwrap().extend_from_slice(&chunk[..n]);
-            }
-            let _ = tx.send(());
-        });
-        Drain { read, ended }
-    }
-
-    /// What was read once the pipe ended or `grace` passed, and whether it is still open then.
-    fn finish(self, grace: std::time::Duration) -> (Vec<u8>, bool) {
-        let open = self.ended.recv_timeout(grace).is_err();
-        let read = self.read.lock().unwrap().clone();
-        (read, open)
-    }
+    timed_output::output_within(&mut cmd, limit).0
 }
 
 #[test]
@@ -936,14 +767,14 @@ fn what_a_pipe_gave_is_kept_when_it_stays_open() {
     }
     let (given_tx, given) = channel();
     let (_hold, wait) = channel();
-    let drain = Drain::start(Box::new(Gives(b"started".to_vec(), given_tx, wait)));
+    let drain = timed_output::Drain::start(Box::new(Gives(b"started".to_vec(), given_tx, wait)));
     given.recv().unwrap();
     assert_eq!(
         drain.finish(std::time::Duration::ZERO),
         (b"started".to_vec(), true)
     );
 
-    let drain = Drain::start(Box::new(&b"all of it"[..]));
+    let drain = timed_output::Drain::start(Box::new(&b"all of it"[..]));
     assert_eq!(
         drain.finish(std::time::Duration::from_secs(60)),
         (b"all of it".to_vec(), false)

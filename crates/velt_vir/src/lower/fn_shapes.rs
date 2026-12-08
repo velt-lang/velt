@@ -4,7 +4,9 @@
 //! when every function that became a value has its code: a named function's or a closure
 //! without captures' thunk, or the code of a closure with captures. Each compares the code with
 //! those whose answer is not the default (`0`, `""`). Only a program that reads either, or
-//! holds a function in an `any`, has them; nothing is added to a function value.
+//! holds a function in an `any`, has them; nothing is added to a function value. A program that
+//! reads either of a function value keeps the identity of function values
+//! (`Boxing::fn_identity`), so the read looks through a wrapper at what it stands for.
 
 use velt_sema::hir::{self, DefId, FloatTy, TyId, TyKind};
 
@@ -109,10 +111,16 @@ impl FnLower<'_, '_> {
         self.fn_name_of(code)
     }
 
+    /// The code of function value `f`, or of the function the wrappers around it stand for
+    /// (closure/fn_wrappers.rs): in JavaScript a function converted to another function type is
+    /// the same object, with its own `length` and `name`. A read of either keeps the wrappers'
+    /// identity, as a comparison does.
     fn fn_code_of(&mut self, f: &hir::Expr) -> Operand {
         let fty = self.sub(f.ty);
         let fv = self.expr(f);
         let fp = self.place_of(fv, fty);
+        self.cx.note_fn_identity();
+        let fp = self.fn_root(&fp);
         Operand::Copy(proj(&fp, Proj::Field(0)))
     }
 

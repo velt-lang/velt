@@ -99,7 +99,7 @@ function watchExit(pid: i32): u64 {
   m.st32(s + io.S_FLAGS, io.F_LISTENER);
   const b = io.io();
   m.st(s + io.S_IOB, b);
-  const e = r.watchExit(m.ld(b + io.IO_REACTOR), fd, s);
+  const e = r.watchExit(m.ld(b + io.IO_REACTOR), fd, io.newTag(s));
   if (e !== 0 && e !== r.EXITED) {
     tb.bump(s);
     tb.unlock(s);

@@ -33,9 +33,8 @@ impl FnCx<'_, '_> {
                 optional: false,
             } => match &object.kind {
                 ast::ExprKind::Ident(s)
-                    if s.name == "Symbol"
-                        && !self.local_hides("Symbol")
-                        && self.cx.names_global_symbol(self.module)
+                    if !self.local_hides(&s.name)
+                        && self.cx.names_global_symbol(self.module, &s.name)
                         && velt_syntax::is_well_known_symbol(&prop.name) =>
                 {
                     Some(format!("[Symbol.{}]", prop.name))
@@ -217,7 +216,8 @@ impl FnCx<'_, '_> {
         }
         let s = self.type_test_operand(rhs);
         if self.cx.ty.is_bottom(s.ty) {
-            return self.error_expr(span);
+            // The key is a constant: nothing of it to evaluate first.
+            return self.bottom_operand(vec![], s, span);
         }
         let primitive = !matches!(self.cx.typeof_tag(s.ty), "object" | "function")
             && self.cx.union_def(s.ty).is_none();

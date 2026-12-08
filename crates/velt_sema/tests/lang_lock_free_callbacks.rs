@@ -134,16 +134,13 @@ fn a_proxy_held_as_a_typed_value_is_not_lock_free() {
 }
 
 #[test]
-fn generic_std_callbacks_are_lock_free() {
-    // A promise's settlement runs `with` callbacks over its `T` in std: a type parameter is not
-    // an `any`.
+fn generic_callbacks_are_lock_free() {
+    // A body is analysed once for every `T`: a type parameter is not an `any`.
     let p = program(
-        "async function main() { const n = await new Promise<number>((r) => r(1)); console.log(n); }",
+        "function put<T>(m: shared<Mutex<T[]>>, v: T) { m.with((xs) => { xs.push(v); }); }
+         function main() { put<number>(shared(new Mutex<number[]>([])), 1); }",
     );
-    assert_eq!(
-        lock_free(&p, "std/lang/promise/settle::takeSettlement"),
-        Some(true)
-    );
+    assert_eq!(lock_free(&p, "put"), Some(true));
 }
 
 #[test]

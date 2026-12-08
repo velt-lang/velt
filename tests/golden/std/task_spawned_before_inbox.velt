@@ -1,0 +1,76 @@
+// check: only with VELT_THREADS=4 VELT_RESCUE=0
+// check: also with VELT_THREADS=8 VELT_RESCUE=0
+// A task spawned in a poll starts before the tasks another worker woke during that poll, as in
+// Node, where the spawned function starts in the poll itself (issue #4455). Three tasks on worker
+// 0 wait on channels that a task on worker 1 sends to, A, B and C, while worker 0 runs a long
+// poll; that poll spawned `claim` first, then made `long` go on, whose result `claim` waits for.
+// The sends came through worker 0's inbox and ran first: `A B C resolved`. The monitor's moves
+// are off: the long poll is a stall to it, and a move may reorder wakes (#4454).
+// Node twin: task_spawned_before_inbox.mjs.
+import { Channel, channel } from "velt/sync";
+
+const STARTED = new Atomic<i64>(0);
+
+function spin(ms: number): void {
+  const end = performance.now() + ms;
+  while (performance.now() < end) {}
+}
+
+async function long(go: Promise<void>, fails: bool): Promise<number> {
+  await go;
+  STARTED.store(1);
+  spin(200);
+  if (fails) {
+    throw new Error("late");
+  }
+  return 1;
+}
+
+async function ticker(woken: Channel<i64>, name: string): Promise<void> {
+  await woken.receive();
+  console.log(name);
+}
+
+async function waker(a: Channel<i64>, b: Channel<i64>, c: Channel<i64>): Promise<void> {
+  const end = performance.now() + 10000;
+  while (STARTED.load() === 0 && performance.now() < end) {}
+  a.trySend(1);
+  b.trySend(2);
+  c.trySend(3);
+}
+
+async function claim(q: Promise<number>): Promise<void> {
+  try {
+    await q;
+    console.log("resolved");
+  } catch (e) {
+    console.log("caught");
+  }
+}
+
+async function run(fails: bool): Promise<void> {
+  STARTED.store(0);
+  const go = Promise.withResolvers<void>();
+  const a = channel<i64>(1);
+  const b = channel<i64>(1);
+  const c = channel<i64>(1);
+  const q = long(go.promise, fails);
+  const ta = spawn(ticker(a, "A"), { worker: 0 });
+  const tb = spawn(ticker(b, "B"), { worker: 0 });
+  const tc = spawn(ticker(c, "C"), { worker: 0 });
+  const w = spawn(waker(a, b, c), { worker: 1 });
+  await yieldNow();
+  const tq = spawn(claim(q), { worker: 0 });
+  go.resolve();
+  await w;
+  await ta;
+  await tb;
+  await tc;
+  await tq;
+}
+
+async function main(): Promise<void> {
+  await spawn(run(false), { worker: 0 });
+  await spawn(run(true), { worker: 0 });
+  console.log("after");
+}

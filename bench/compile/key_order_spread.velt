@@ -1,0 +1,52 @@
+// Spreads of objects that carry their own key order (#1593): `{ ...a, k: v }` and
+// `{ ...a, ...b }` of a type whose literals disagree on the order of their keys (`Two`), with an
+// optional key (`Opt`), and of a type with one order (`Fixed`), read back by `Object.keys`,
+// `for...in` and `JSON.stringify`. On a compiler that does not follow a spread's sources the
+// results list one order per type. Run rows of bench/compile/hooks_ab.sh.
+interface Two {
+  id: number;
+  name: string;
+}
+
+interface Opt {
+  a: number;
+  b: number;
+  note?: string;
+}
+
+interface Fixed {
+  x: number;
+  y: number;
+}
+
+function two(i: number): Two {
+  return i % 2 == 0 ? { id: i, name: "a" } : { name: "b", id: i };
+}
+
+function opt(i: number): Opt {
+  return i % 3 == 0 ? { note: "n", a: i, b: 1 } : { b: i, a: 1 };
+}
+
+function main() {
+  let n = 0;
+  let s = 0;
+  for (let i = 0; i < 200000; i++) {
+    const t = two(i);
+    const o = opt(i);
+    const f: Fixed = { x: i, y: 1 };
+    const t2: Two = { ...t, id: i + 1 };
+    const both: Two = { ...t, ...two(i + 1) };
+    const o2: Opt = { ...o, ...opt(i + 1) };
+    const f2: Fixed = { ...f, y: 2 };
+    s += t2.id + both.id + o2.a + f2.x + f2.y;
+    n += Object.keys(t2).length + Object.keys(both).length + Object.keys(o2).length;
+    for (const key in o2) {
+      n += key.length;
+    }
+    n += JSON.stringify(t2).length + JSON.stringify(o2).length + JSON.stringify(f2).length;
+    if (i % 1000 === 0) {
+      console.log(t2, both, o2, f2);
+    }
+  }
+  console.log(n, s);
+}

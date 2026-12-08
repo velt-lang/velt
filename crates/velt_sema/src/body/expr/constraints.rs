@@ -428,18 +428,56 @@ impl FnCx<'_, '_> {
     }
 
     /// The slots no argument fixed whose argument is a `never` (a browser global's member, a
-    /// `throw`): `never`, as `tsc` infers it (`parent.appendChild(document.createComment(""))`).
-    fn never_slots(&self, slots: &[Option<TyId>], sites: &[ArgSite]) -> Option<Vec<Option<TyId>>> {
+    /// `throw`), also inside the parameter's type (`T` of `Promise<T>` from
+    /// `Promise.reject(e)`, of `T[]` from a `never[]`, #4362): `never`, as `tsc` infers it
+    /// (`parent.appendChild(document.createComment(""))`).
+    pub(super) fn never_slots(
+        &self,
+        slots: &[Option<TyId>],
+        sites: &[ArgSite],
+    ) -> Option<Vec<Option<TyId>>> {
         let never = self.cx.ty.never;
         let mut out: Option<Vec<Option<TyId>>> = None;
+        let mut found = vec![];
         for &(p, a, _) in sites {
-            if let (true, Some(k)) = (a == never, self.slot_param(p)) {
-                if slots.get(k) == Some(&None) {
-                    out.get_or_insert_with(|| slots.to_vec())[k] = Some(never);
-                }
+            self.never_at(p, a, &mut found);
+        }
+        for k in found {
+            if slots.get(k) == Some(&None) {
+                out.get_or_insert_with(|| slots.to_vec())[k] = Some(never);
             }
         }
         out
+    }
+
+    /// The slots of `p` (a parameter's type) where `a` (its argument's type) has `never`, through
+    /// promises, arrays, tuples, a generic class's arguments, a function's result and an optional
+    /// parameter's type.
+    pub(super) fn never_at(&self, p: TyId, a: TyId, found: &mut Vec<usize>) {
+        if a == self.cx.ty.never {
+            found.extend(self.slot_param(p));
+            return;
+        }
+        let both = |found: &mut Vec<usize>, ps: &[TyId], as_: &[TyId]| {
+            if ps.len() == as_.len() {
+                for (p, a) in ps.iter().zip(as_) {
+                    self.never_at(*p, *a, found);
+                }
+            }
+        };
+        // An optional parameter's type (`q?: Promise<T>`).
+        let p = self.cx.ty.opt_payload(p).unwrap_or(p);
+        match (self.cx.ty.kind(p), self.cx.ty.kind(a)) {
+            (&TyKind::Promise(p, _), &TyKind::Promise(a, _))
+            | (&TyKind::Array(p), &TyKind::Array(a))
+            // A callback's result (`f: () => Promise<T>`).
+            | (&TyKind::FnPtr { ret: p, .. }, &TyKind::FnPtr { ret: a, .. }) => {
+                self.never_at(p, a, found)
+            }
+            (TyKind::Tuple(ps), TyKind::Tuple(as_)) => both(found, ps, as_),
+            (TyKind::Adt(d, ps), TyKind::Adt(d2, as_)) if d == d2 => both(found, ps, as_),
+            _ => {}
+        }
     }
 
     /// The slot of a parameter of type `T` or `T | undefined` (`t?: T`).

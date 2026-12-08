@@ -148,7 +148,10 @@ impl FnLower<'_, '_> {
         // through a counted object, a cell or module state is shared for the call, then held
         // against the arguments.
         let rv = match !transfer && !super::moved_args::is_moved(recv) {
-            true => self.stable_borrow(recv, &args[1..]),
+            true => {
+                let reach = self.dispatched_recv_reach(args);
+                self.stable_borrow_in(recv, &args[1..], true, reach)
+            }
             false => self.receiver(recv, transfer),
         };
         let rv = self.hold_receiver(rv, args, transfer);
@@ -259,8 +262,13 @@ impl FnLower<'_, '_> {
             _ => ice("interface call on a non-interface receiver"),
         };
         // A receiver read from a place the method may replace gets a reference of its own for
-        // the call (receiver.rs): the method is only known at run time.
-        let rv = match !transfer && self.replaceable_receiver(recv) {
+        // the call (receiver.rs): the method is only known at run time. So does one read beside
+        // an argument that may hold its container, which the method may write through
+        // (`a.y.len(a)`, `dispatched_recv_reach`).
+        let beside = !transfer
+            && !super::moved_args::is_moved(recv)
+            && self.dispatched_recv_reach(args).sibling;
+        let rv = match beside || !transfer && self.replaceable_receiver(recv) {
             true => self.held_receiver(recv),
             false => self.receiver(recv, transfer),
         };

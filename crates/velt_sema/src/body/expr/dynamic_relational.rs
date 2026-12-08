@@ -7,7 +7,7 @@
 
 use velt_common::Span;
 
-use super::dynamic_arith::TAG_FUNCTION;
+use super::dynamic_arith::TAG_SYMBOL;
 use crate::any::Dynamic;
 use crate::body::{FnCx, LocalKind};
 use crate::hir::{self, BinOp, ExprKind as H, Intrinsic, LocalId, TyId, UseMode};
@@ -87,9 +87,9 @@ impl FnCx<'_, '_> {
         self.mk(H::Block(block), bool_, span)
     }
 
-    /// `result` unless an `any` operand holds an object or a function, which the prelude's
-    /// `anyRelational` compares after `ToPrimitive` (hint `"number"`: `[2] < 10`, a `Date`
-    /// by its time).
+    /// `result` unless an `any` operand holds an object, a function or a symbol, which the
+    /// prelude's `anyRelational` compares after `ToPrimitive` (hint `"number"`: `[2] < 10`, a
+    /// `Date` by its time; a symbol throws a `TypeError` a `catch` takes).
     fn rel_objects(
         &mut self,
         op: BinOp,
@@ -102,7 +102,7 @@ impl FnCx<'_, '_> {
         let mut test: Option<hir::Expr> = None;
         for s in [a, b] {
             if let Side::Dyn(t, d) = s {
-                let c = self.tag_test(t, d, BinOp::GtEq, TAG_FUNCTION, span);
+                let c = self.tag_test(t, d, BinOp::GtEq, TAG_SYMBOL, span);
                 test = Some(match test {
                     None => c,
                     Some(p) => {
@@ -356,7 +356,7 @@ impl FnCx<'_, '_> {
                 None => self.expr(e, None, crate::body::Want::Borrow),
             };
             if self.cx.ty.is_bottom(h.ty) {
-                return Some(self.error_expr(span));
+                return Some(self.bottom_operand(vec![], h, span));
             }
             let h = self.unbrand(h);
             // Both operands become `any`, so what they hold compares by SameValue below (an

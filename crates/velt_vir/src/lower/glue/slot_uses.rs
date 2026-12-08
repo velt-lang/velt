@@ -22,7 +22,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{DefId, TyId, TyKind};
 
-use super::{SLOT_CLONE, SLOT_FORMAT, SLOT_TRANSFER};
+use super::{SLOT_CLONE, SLOT_FORMAT, SLOT_TO_STRING, SLOT_TRANSFER};
 use crate::lower::{Cx, FnLower};
 use crate::vir::{
     Callee, Const, FuncId, Function, Linkage, Operand, Rvalue, StaticId, Stmt, Terminator,
@@ -31,7 +31,7 @@ use crate::vir::{
 use super::vtable::HIDDEN;
 
 /// The slots whose entries are pruned when unused.
-const PRUNED: [i128; 3] = [SLOT_CLONE, SLOT_FORMAT, SLOT_TRANSFER];
+const PRUNED: [i128; 4] = [SLOT_CLONE, SLOT_FORMAT, SLOT_TRANSFER, SLOT_TO_STRING];
 
 /// What [`Cx::prune_glue_slots`] needs (module docs).
 #[derive(Debug, Default)]

@@ -1,0 +1,27 @@
+text 1
+text 0
+text 2
+a string long enough for the heap 1!,a string long enough for the heap 2!,a string long enough for the heap 0! held, long enough for the heap 0 a0 b0
+disposed b0
+disposed a0
+text 1
+disposed a3
+caught bad 3
+text 9
+text 2
+text 0
+text 0
+loop a string long enough for the heap 0!,a string long enough for the heap 0!,a string long enough for the heap 9!
+finally 0
+caught bad 5
+text 1
+finally 1
+text 9
+text 2
+text 0
+loop a string long enough for the heap 2!,a string long enough for the heap 0!,a string long enough for the heap 9!
+finally 2
+text 5
+text 8
+text 10
+end

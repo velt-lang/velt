@@ -62,6 +62,7 @@ pub(crate) fn erase(
             twins.insert(d, (twin, None));
         }
     }
+    follow_twins(cx, &twins);
     // A branded type is its primitive from here on (`crate::brands`).
     let mut cache: FxHashMap<TyId, TyId> = FxHashMap::default();
     for (&d, &base) in &cx.brands {
@@ -240,6 +241,83 @@ fn erase_instances(
 }
 
 /// `t` with every readonly object type replaced by its twin, at any depth.
+/// The orders the program's literals write keys in (`hir::Program::key_orders`), also for the
+/// twins that replace their types here, the field indices matched by name (#1593).
+fn follow_twins(cx: &mut Ctx, twins: &FxHashMap<DefId, (DefId, Option<Vec<TyId>>)>) {
+    let more = twin_orders(cx, |x| twins.get(&x).map(|t| t.0));
+    cx.key_orders.extend(more);
+}
+
+/// The key orders (`Ctx::key_orders`) the twins (`twin_of`) of the types they are noted for
+/// take, the field indices matched by name: the entries [`follow_twins`] adds, which the model
+/// generators see also needs before the types are erased (`generated::model`).
+pub(crate) fn twin_orders(
+    cx: &Ctx,
+    twin_of: impl Fn(DefId) -> Option<DefId>,
+) -> Vec<(DefId, Vec<u32>)> {
+    let index = |cx: &Ctx, d: DefId, i: u32, to: DefId| -> Option<u32> {
+        let name = &cx.adt(d)?.fields.get(i as usize)?.name;
+        let at = cx.adt(to)?.fields.iter().position(|f| f.name == *name)?;
+        Some(at as u32)
+    };
+    let mut more = vec![];
+    for (d, order) in &cx.key_orders {
+        match order.as_slice() {
+            // A spread's plan (`key_order::SPREAD_PLAN`): its keys and sources mapped.
+            [m, plan @ ..] if *m == crate::key_order::SPREAD_PLAN => {
+                use crate::key_order::{plan_parts, PlanPart, PLAN_SOURCE};
+                let twinned = |p: &PlanPart| match p {
+                    PlanPart::Source { def, .. } => twin_of(*def).is_some(),
+                    PlanPart::Key(_) => false,
+                };
+                if twin_of(*d).is_none() && !plan_parts(plan).any(|p| twinned(&p)) {
+                    continue;
+                }
+                let r = twin_of(*d).unwrap_or(*d);
+                let mut o = vec![*m];
+                for part in plan_parts(plan) {
+                    match part {
+                        PlanPart::Key(i) => o.extend(index(cx, *d, i, r)),
+                        PlanPart::Source {
+                            def: src,
+                            local,
+                            path,
+                            pairs,
+                        } => {
+                            let s = twin_of(src).unwrap_or(src);
+                            let mapped: Vec<[u32; 2]> = (pairs.iter())
+                                .filter_map(|p| {
+                                    Some([index(cx, *d, p[0], r)?, index(cx, src, p[1], s)?])
+                                })
+                                .collect();
+                            // The path's types are the program's: lowering finds each field
+                            // by name.
+                            o.extend([PLAN_SOURCE, s.0, local, path.len() as u32]);
+                            o.extend(path.iter().flatten());
+                            o.extend([mapped.len() as u32]);
+                            o.extend(mapped.into_iter().flatten());
+                        }
+                    }
+                }
+                more.push((r, o));
+            }
+            _ => {
+                let Some(t) = twin_of(*d) else {
+                    continue;
+                };
+                let o: Option<Vec<u32>> = (order.iter())
+                    .map(|&i| match i {
+                        u32::MAX => Some(i),
+                        i => index(cx, *d, i, t),
+                    })
+                    .collect();
+                more.extend(o.map(|o| (t, o)));
+            }
+        }
+    }
+    more
+}
+
 pub(crate) fn erase_ty(
     ty: &mut Types,
     twins: &FxHashMap<DefId, (DefId, Option<Vec<TyId>>)>,

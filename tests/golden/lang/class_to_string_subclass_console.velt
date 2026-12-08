@@ -1,0 +1,22 @@
+// As `class_to_string_subclass` (#4494), through `console.log`'s `%s`, `any` and `unknown`, and
+// for a generic subclass of a generic base class.
+class A2 { n = 1; }
+class B2 extends A2 { toString(): string { return "B2!"; } }
+class C2 extends B2 { override toString(): string { return "C2!"; } }
+class D2 extends C2 { m = 2; }
+class G1<T> { v: T; constructor(v: T) { this.v = v; } }
+class G2<T> extends G1<T> { toString(): string { return `G2(${this.v})`; } }
+function f(a: A2) {
+  console.log("%s|%s", a, 1);
+  const x: any = a;
+  console.log(`${x}`, String(x));
+  const u: unknown = a;
+  console.log(String(u));
+}
+f(new A2());
+f(new B2());
+f(new C2());
+f(new D2());
+function g(a: G1<number>) { console.log(`${a}`, String(a), [a].join()); }
+g(new G1(1));
+g(new G2(2));

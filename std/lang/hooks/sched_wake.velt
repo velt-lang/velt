@@ -6,20 +6,19 @@
 import { export as cExport } from "velt/ffi";
 import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import { clearStdoutWritten, stdoutWrittenSince } from "./process";
+import { flushIdle, publishOutput } from "./stdout";
 import * as io from "./sched_io";
 import * as lk from "./sched_lock";
 import * as m from "./sched_mem";
 import * as nc from "./sched_node_catch";
 import * as q from "./sched_queue";
+import * as sf from "./sched_spawn_first";
 import * as tk from "./sched_task";
 import * as tf from "./sched_turn_fresh";
 import * as tw from "./sched_turn_work";
 import * as wa from "./sched_wake_away";
 import * as wp from "./sched_wake_pause";
 import * as yl from "./sched_yield_list";
-
-declare function velt_rt_flush(): void;
-declare c("c") function velt_rt_latch_open$rt(l: u64): void;
 
 @cExport("std_sched_waker_clone")
 export function wakerClone(w: usize): usize {
@@ -134,7 +133,7 @@ export function wake(t: usize): void {
       }
       s = was;
     } else if (s === tk.RUNNING) {
-      const was = m.cas32(t + tk.T_STATE, tk.RUNNING, tk.NOTIFIED);
+      const was = m.cas32(t + tk.T_STATE, tk.RUNNING, tk.NOTIFIED | tf.notifiedCause(t));
       if (was === tk.RUNNING) {
         // After the change (sched_turn_work.velt).
         tw.wokeOn(t);
@@ -226,7 +225,7 @@ export function schedule(t: usize): void {
   const w = tk.here();
   if (w !== 0 && m.ld32(w + tk.E_SOLO) !== 0) {
     // The only thread at the executor (its home): input during a reactor turn, else the second queue.
-    if (m.ld32(w + tk.E_DISPATCH) === tk.D_INPUT) {
+    if ((m.ld32(w + tk.E_DISPATCH) & tk.D_INPUT) !== 0) {
       q.pushIo(w, t);
     } else {
       q.pushRest(w, t, 0);
@@ -263,7 +262,7 @@ export function schedule(t: usize): void {
       }
     }
     q.lock(w, mode);
-    if (d === tk.D_INPUT) {
+    if ((d & tk.D_INPUT) !== 0) {
       q.pushIo(w, t);
     } else {
       q.pushRest(w, t, mode);
@@ -293,7 +292,9 @@ export function schedule(t: usize): void {
 
 /**
  * Queues task `t`, just spawned on this thread (`w`: its worker block, `tk.here()`): behind the
- * input on its home, or on its home's inbox.
+ * input on its home, or on its home's inbox. On its home it is the mark input waits for, stored
+ * under the queue's lock so that a take of the task finds it (sched_spawn_first.velt `spawned`;
+ * its first poll drops it: sched_task.velt `MARKED`).
  */
 @inline("always")
 export function scheduleNew(w: usize, t: usize): void {
@@ -301,6 +302,7 @@ export function scheduleNew(w: usize, t: usize): void {
     // The only thread at the executor: no lock, its spawns counted (sched_tick.velt `interval`).
     q.pushRest(w, t, 0);
     tk.bump(w + tk.E_RLEN, 1);
+    sf.spawned(w, t);
     return;
   }
   const h = m.ld(t + tk.T_HOME);
@@ -325,6 +327,7 @@ export function scheduleNew(w: usize, t: usize): void {
         pendStacked(h, t);
       }
       tk.bump(h + tk.E_RLEN, 1);
+      m.st(h + tk.E_SPAWNED, t);
       return;
     }
     if (mode !== 0) {
@@ -333,6 +336,7 @@ export function scheduleNew(w: usize, t: usize): void {
     }
     q.lock(h, mode);
     q.pushRest(h, t, mode);
+    sf.spawned(h, t);
     q.unlock(h, mode);
     if (mode === 0) {
       // One worker's count of tasks spawned not yet run (sched_tick.velt `interval`).
@@ -356,7 +360,7 @@ function pend(w: usize, t: usize, d: u32): void {
   }
   // Woken past the first: not part of a fan-out (sched_monitor_lazy.velt `fanOutOnly`).
   m.st(w + tk.E_PANY, m.ld(w + tk.E_PANY) | tk.PANY_MORE | tk.PANY_WOKE);
-  pendOn(w, t, d === tk.D_INPUT ? tk.E_PIO : tk.E_PREST);
+  pendOn(w, t, (d & tk.D_INPUT) !== 0 ? tk.E_PIO : tk.E_PREST);
 }
 
 /**
@@ -403,16 +407,12 @@ export function toInbox(h: usize, t: usize): void {
 }
 
 /**
- * Publishes what this thread printed into the runtime's shared buffer, ahead of what any other
- * thread prints from now on (the runtime's `publish_before_handoff`, reached through the opening
- * of a latch that is open already); worker `w` is this thread's.
+ * Publishes what this thread printed into stdout's shared buffer, ahead of what any other thread
+ * prints from now on (std/lang/hooks/stdout_buffer.velt); worker `w` is this thread's.
  */
 @inline("always")
 export function publish(w: usize): void {
-  // SAFETY: the worker's latch handle, open, never freed.
-  unsafe {
-    velt_rt_latch_open$rt(m.ld(w + tk.E_LATCH) as u64);
-  }
+  publishOutput();
 }
 
 /**
@@ -459,10 +459,10 @@ function publishMarked(w: usize): void {
   publish(w);
 }
 
-/** Writes out what this thread printed (stdout is buffered per thread by the runtime). */
+/** Writes out what this thread and the shared buffer hold: the worker is about to wait. */
 @noInline
 export function handOffOutput(): void {
-  velt_rt_flush();
+  flushIdle();
 }
 
 /**

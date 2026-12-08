@@ -1,0 +1,32 @@
+// A long key the instance doesn't have, of a field's length, built after the field key's buffer
+// was freed (a heap string: the allocator hands that buffer out again), written through a view of
+// a class instance: it is no field, so the write stops the program with Node's `TypeError`
+// naming it (#4472; record_view_key_words), never written as the field. Node twin:
+// record_view_key_words_heap.mjs (the instances sealed).
+class P {
+  field_alpha = 0;
+  a_rather_long_field_name_one = 0;
+}
+
+function long(end: string): string {
+  return "a_rather_long_field_name_" + end;
+}
+function put(r: Record<string, any>, end: string, v: number) {
+  const k = long(end);
+  r[k] = v;
+}
+let seen = 0;
+for (let i = 0; i < 1000; i++) {
+  const y: any = new P();
+  put(y as Record<string, any>, "one", i);
+  if (y.a_rather_long_field_name_one === i) {
+    seen++;
+  }
+}
+console.log(seen);
+const z: any = new P();
+const rz = z as Record<string, any>;
+put(rz, "one", 1);
+console.log(z.a_rather_long_field_name_one);
+put(rz, "two", 2);
+console.log("not reached", z.a_rather_long_field_name_one);

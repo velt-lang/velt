@@ -115,12 +115,15 @@ impl Cx<'_> {
 
     /// The type arguments of `t` when it is an instance of `pat`, a generic type whose type
     /// arguments are among its implementation's `generics` parameters (`G<T0, …>`; an object
-    /// literal's struct in a generic function may name some of them only, in another order).
+    /// literal's struct in a generic function may name some of them only, in another order), or
+    /// an array `T0[]` (the prelude's `extend<T> Array<T>` makes arrays `Iterable<T>`, #4284).
     fn identity_instance(&mut self, pat: TyId, generics: u32, t: TyId) -> Option<Vec<TyId>> {
-        let (TyKind::Adt(d, params), TyKind::Adt(e, args)) = (self.kind(pat), self.kind(t)) else {
-            return None;
+        let (params, args) = match (self.kind(pat), self.kind(t)) {
+            (TyKind::Adt(d, params), TyKind::Adt(e, args)) if d == e => (params, args),
+            (TyKind::Array(p), TyKind::Array(a)) => (vec![p], vec![a]),
+            _ => return None,
         };
-        if d != e || params.len() != args.len() {
+        if params.len() != args.len() {
             return None;
         }
         let top = params.iter().filter_map(|p| match self.kind(*p) {
@@ -234,7 +237,16 @@ impl Cx<'_> {
             return vec![];
         };
         let mut held: Vec<TyId> = self.facts.dyn_types.iter().copied().collect();
-        held.sort_unstable_by_key(|t| t.0);
+        // In the order of the types' spelling, not of their ids: sema numbers types in the order
+        // it meets them, which differs as std's modules load on demand or up front, and the order
+        // of the comparisons (and of the layouts they lower first) is in the VIR. Types that spell
+        // the same (object literals with the same fields and other methods) go in the order of
+        // their descriptors, which lowering made as it met their values.
+        let any_imp = self.hir.any_impl.unwrap_or(0);
+        held.sort_by_cached_key(|t| {
+            let desc = self.lay.vtables.get(&VtableKey::Impl(any_imp, *t));
+            (self.type_key(*t), desc.map_or(u32::MAX, |s| s.0))
+        });
         let adapter = self.dynamic_adapter(iface, &to);
         let mut out = vec![];
         for t in held {

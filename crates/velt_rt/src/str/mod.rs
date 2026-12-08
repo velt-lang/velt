@@ -29,8 +29,6 @@ mod heap;
 /// The largest capacity a string can have (below 2 GiB).
 pub(crate) const MAX_CAPACITY: usize = heap::MAX_CAP;
 mod invariants;
-mod join;
-mod order;
 mod push;
 mod recent;
 pub(crate) use recent::use_epoch;
@@ -52,7 +50,6 @@ pub use abi::*;
 pub(crate) unsafe fn attach_crumbs_for_test(s: &VeltStr) {
     crumbs::attach_for_test(s.ptr(), 4);
 }
-pub use order::cmp_utf16;
 pub use wtf8::{Summary, Wtf8};
 
 #[cfg(not(target_endian = "little"))]

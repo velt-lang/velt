@@ -1,0 +1,51 @@
+// velt/fs (internal): the functions velt/fs calls in a WebAssembly build (wasm32-wasip1 and JS
+// hosts: the default variant of `#fs-rt`, std/imports.velt). Whole files and directories are
+// rt_files.velt's, as in a native build: over wasi-libc under WASI (`#fs-whole` and `#fs-tree`'s
+// `wasi` variants), failing with `ENOTSUP` under a JS host, the async forms as jobs of the
+// executor's blocking pool, which runs each at once on the one thread. Renaming, linking,
+// copying and file streams are std/fs/rt.velt's.
+
+export {
+  velt_rt_fs_open_read,
+  velt_rt_fs_open_read_range,
+  velt_rt_fs_open_write,
+  velt_rt_fs_reader_close,
+  velt_rt_fs_reader_opened_stats,
+  velt_rt_fs_reader_read,
+  velt_rt_fs_writer_close,
+  velt_rt_fs_writer_flush,
+  velt_rt_fs_writer_free,
+  velt_rt_fs_writer_write,
+  velt_rt_fs_writer_write_bytes,
+  renameSync,
+  rename,
+  copyFileSync,
+  copyFile,
+  symlinkSync,
+  symlink,
+  readlinkSync,
+  readlink,
+  realpathSync,
+  realpath,
+} from "./rt";
+
+export {
+  readTextSync,
+  readText,
+  readBytesSync,
+  readBytes,
+  writeSync,
+  write,
+  statSync,
+  stat,
+  readDirSync,
+  readDir,
+  readDirEntriesSync,
+  readDirEntries,
+  mkdirSync,
+  mkdir,
+  removeSync,
+  remove,
+  existsSync,
+  exists,
+} from "./rt_files";

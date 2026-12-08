@@ -9,7 +9,10 @@ export class RuntimeType {
    * whose structure is not shown, such as a promise).
    */
   readonly kind: string;
-  /** `i64`, `u8`, `f64`, … for a number; `""` otherwise. */
+  /**
+   * `i64`, `u8`, `f64`, … for a number; `keyed` for a `Map` whose keys are not strings and
+   * whose entries are listed (keys and values by position: `entryCount`); `""` otherwise.
+   */
   readonly repr: string;
   /** The type's name as messages show it (`User`, `Map`, `number`). */
   readonly name: string;

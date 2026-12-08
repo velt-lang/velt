@@ -1,0 +1,32 @@
+a starts
+arg 1
+b starts 2
+arg 2
+b starts 2
+a ends
+all 1,2,2
+a starts
+bad arg
+caught
+a ends
+c starts 1
+arg 3
+b starts 2
+c starts 9
+rejected
+s starts
+arg s
+b starts 2
+s ends
+settled 2
+r starts
+arg r
+b starts 2
+r ends
+race 1
+y starts
+arg y
+b starts 2
+y ends
+any 1
+end

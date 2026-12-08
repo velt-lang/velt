@@ -1,0 +1,36 @@
+// check: no leaks
+// A child of an inline `Promise.all` that awaits a settled promise takes its turn before its
+// later siblings run (#3689); the yields then come in Node's order, for a join in a started
+// promise and for one in the root. Node prints the same
+// (the file with `main()` called and `yieldNow` as `setImmediate`).
+async function yields(name: string, turns: number): Promise<number> {
+  for (let i = 0; i < turns; i++) {
+    console.log(`${name} yield ${i}`);
+    await yieldNow();
+  }
+  console.log(`${name} done`);
+  return turns;
+}
+
+async function micro(name: string, turns: number): Promise<number> {
+  for (let i = 0; i < turns; i++) {
+    console.log(`${name} micro ${i}`);
+    await Promise.resolve(i);
+    console.log(`${name} yield ${i}`);
+    await yieldNow();
+  }
+  console.log(`${name} done`);
+  return turns;
+}
+
+async function run(): Promise<void> {
+  await Promise.all([micro("m", 2), yields("y", 3), micro("n", 1)]);
+}
+
+async function main() {
+  const p = run();
+  await p;
+  // The join in the root itself, not inside a started promise (whose first run raises the word
+  // already).
+  await Promise.all([micro("a", 1), yields("b", 2), micro("c", 2)]);
+}

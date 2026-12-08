@@ -1,0 +1,4 @@
+panic: first run a
+panic: first run inner
+panic: first run c
+panic: after a wait d

@@ -1,0 +1,13 @@
+// A closure calling a closure that reads a later number `const`, assigned to a variable
+// declared earlier (`h = () => b()`) before the reader, run before the `const` is set: the
+// read throws the `ReferenceError` (#4408), uncaught here, which ends the program as in Node
+// (#4487), instead of reading the unset `const` (`0`).
+function main(): void {
+  let h: () => number = (): number => 0;
+  h = (): number => b();
+  const b = (): number => k * 2;
+  console.log(h());
+  const k = 21;
+}
+
+main();

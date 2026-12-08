@@ -141,12 +141,22 @@ export function readTuple(out: Output, model: Model, t: Type): void {
  * field names (by length first, then in place in the reader), a repeated key replacing the
  * earlier value, unknown keys skipped (or rejected), every field required; the value built at
  * the end, a class or struct without running its constructor. One `try` adds the path of the
- * field being read (`at`) to any failure.
+ * field being read (`at`) to any failure. When each object of the type lists its keys in an
+ * order of its own (`Type.perObject`), the object lists them in the order the text first names
+ * them, as Node's does: a word gathers the field indices as their keys are read (`ord`, the
+ * next index's shift in `sh`, the fields seen in `got`), the rest follow in declaration order,
+ * and `__setKeyOrder` stores it in the object built.
  */
 export function readObject(out: Output, model: Model, t: Type): void {
   out.line(`if (!r.openObject()) { throw jsonFailed("object"); }`);
   const fields = t.fields;
   const n = fields.length as i64;
+  const own = t.perObject && n > 0;
+  if (own) {
+    out.line(`let ord: u64 = 0;`);
+    out.line(`let sh: u64 = 4;`);
+    out.line(`let got: u64 = 0;`);
+  }
   // A required field's local is empty (`null`) until its key is read; an option's starts as
   // the option's nothing, the value it keeps when the key is absent (an absent `a?: T`).
   const empty: string[] = [];
@@ -201,6 +211,11 @@ export function readObject(out: Output, model: Model, t: Type): void {
       readInto(out, model, f.type, "v");
     }
     out.line(empty[i] == "seen" ? `f${i} = true;` : `f${i} = v;`);
+    if (own) {
+      out.line(
+        `if ((got & ${1 << i}) == 0) { got = got | ${1 << i}; ord = ord | (${i} << sh); sh += 4; }`,
+      );
+    }
     out.line(`continue;`);
     out.line(`}`);
   }
@@ -246,8 +261,27 @@ export function readObject(out: Output, model: Model, t: Type): void {
   }
   const obj = `{ ${props.join(", ")} }`;
   const made = t.kind == "object" ? obj : `__construct<${out.typeName(t.id)}>(${obj})`;
+  if (own && !dead) {
+    // The fields no key named, in declaration order (none when every key was read), then the
+    // count.
+    out.line(`if (sh != ${4 + 4 * n}) {`);
+    for (let i: i64 = 0; i < n; i++) {
+      out.line(`if ((got & ${1 << i}) == 0) { ord = ord | (${i} << sh); sh += 4; }`);
+    }
+    out.line(`}`);
+    out.line(`ord = ord | ${n};`);
+  }
   if (dead) {
     // Nothing to build.
+  } else if (own) {
+    out.line(`const o: ${out.typeName(t.id)} = ${made};`);
+    for (const i of later) {
+      const f = fields[i];
+      const target = isIdentifier(f.name) ? `o.${f.name}` : `o[${out.literal(f.name)}]`;
+      out.line(`if (f${i} !== undefined) { ${target} = f${i}; }`);
+    }
+    out.line(`__setKeyOrder(o, ord);`);
+    out.line(`return o;`);
   } else if (later.length == 0) {
     out.line(`return ${made};`);
   } else {

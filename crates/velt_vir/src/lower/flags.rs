@@ -31,6 +31,8 @@ pub(super) struct FlagScan<'h, 'p> {
     cond_part: Vec<bool>,
     ref_bindings: Vec<LocalId>,
     awaits: bool,
+    /// An async generator's `yield` (`Intrinsic::Yield`) seen.
+    yields: bool,
 }
 
 /// Result of the pre-pass.
@@ -69,6 +71,7 @@ impl<'h, 'p> FlagScan<'h, 'p> {
             cond_part: vec![false; n],
             ref_bindings: vec![],
             awaits: false,
+            yields: false,
         };
         s.block(&body.block);
         let flagged: Vec<bool> = (0..n)
@@ -212,6 +215,29 @@ impl<'h, 'p> FlagScan<'h, 'p> {
         }
     }
 
+    /// What can suspend the function while it evaluates `e`, an expression of a body with
+    /// `locals` locals: does it hold an `await`, and does it hold a `yield` (not in a closure, a
+    /// function of its own)?
+    pub(super) fn suspends(hir: &'h hir::Program, e: &hir::Expr, locals: usize) -> (bool, bool) {
+        let mut s = FlagScan {
+            hir,
+            pick: None,
+            depth: 0,
+            decl: vec![0; locals],
+            moved: vec![false; locals],
+            uninit: vec![false; locals],
+            cond_move: vec![false; locals],
+            cond_assign: vec![false; locals],
+            part_moved: vec![false; locals],
+            cond_part: vec![false; locals],
+            ref_bindings: vec![],
+            awaits: false,
+            yields: false,
+        };
+        s.expr(e);
+        (s.awaits, s.yields)
+    }
+
     fn exprs(&mut self, es: &[hir::Expr]) {
         es.iter().for_each(|e| self.expr(e));
     }
@@ -219,6 +245,13 @@ impl<'h, 'p> FlagScan<'h, 'p> {
     fn expr(&mut self, e: &hir::Expr) {
         if matches!(e.kind, K::Await(_)) {
             self.awaits = true;
+        }
+        if let K::Call {
+            callee: hir::Callee::Intrinsic(hir::Intrinsic::Yield),
+            ..
+        } = &e.kind
+        {
+            self.yields = true;
         }
         use hir::ExprKind as K;
         match &e.kind {

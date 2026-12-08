@@ -1,0 +1,40 @@
+// Objects built from a record in a generic body (`{} as Pick<T, K>`, `{} as Partial<T>` filled
+// through `r[k] = o[k]`), the keys set in declaration order, in a loop: the fill checks the
+// record's keys against the type's (#1593). Compile and run rows of bench/compile/hooks_ab.sh;
+// pick_row.velt also lists the built objects.
+interface User {
+  id: number;
+  name: string;
+  email: string;
+}
+
+interface R {
+  a: number;
+  b: string;
+  c?: boolean;
+}
+
+function pick<T, K extends keyof T>(o: T, ks: K[]): Pick<T, K> {
+  const r = {} as Pick<T, K>;
+  for (const k of ks) r[k] = o[k];
+  return r;
+}
+
+function part<T>(o: T, ks: (keyof T)[]): Partial<T> {
+  const r = {} as Partial<T>;
+  for (const k of ks) r[k] = o[k];
+  return r;
+}
+
+function main() {
+  const u: User = { id: 1, name: "n", email: "e" };
+  const y: R = { a: 2, b: "bb", c: true };
+  let sum = 0;
+  for (let i = 0; i < 100000; i++) {
+    u.id = i;
+    const p = pick(u, ["id", "name"]);
+    const q = part(y, ["a", "b"]);
+    sum += p.id + p.name.length + (q.a ?? 0) + (q.b?.length ?? 0);
+  }
+  console.log(sum);
+}

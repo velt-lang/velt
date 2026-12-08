@@ -92,7 +92,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     }
 
     /// The race future `inner` (taken: this owns it) boxed in the wrapper, in a new temporary.
-    fn box_race_future(&mut self, inner: Operand, t: TyId) -> crate::vir::Local {
+    pub(super) fn box_race_future(&mut self, inner: Operand, t: TyId) -> crate::vir::Local {
         let slot = self.cx.promise_slot(t);
         let (wa, fi) = self.cx.race_box_agg(slot);
         let w = self.temp(Ty::Agg(wa));
