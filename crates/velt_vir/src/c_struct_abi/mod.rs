@@ -6,13 +6,15 @@
 //! reference), a struct result in memory a pointer to the caller's slot (`sret`).
 //!
 //! One module per convention: x86-64 System V (sysv.rs: Linux, macOS, the BSDs), Win64
-//! (win64.rs: x86-64 Windows) and AAPCS64 (aapcs64.rs: arm64 Linux, and Apple's variant). wasm's
-//! and Windows on arm64's are later slices: [`supported`] says which targets have one here.
+//! (win64.rs: x86-64 Windows), AAPCS64 (aapcs64.rs: arm64 Linux, and Apple's variant) and
+//! WebAssembly's (wasm32.rs: `wasm32-wasip1`, `wasm32-unknown-unknown`). Windows on arm64's is a
+//! later slice: [`supported`] says which targets have one here.
 
 mod aapcs64;
 mod sysv;
 #[cfg(test)]
 mod tests;
+mod wasm32;
 mod win64;
 
 use crate::vir::Ty;
@@ -82,12 +84,17 @@ pub enum Conv {
     Aapcs64 {
         apple: bool,
     },
+    /// clang's basic C ABI for 32-bit WebAssembly.
+    Wasm32,
 }
 
 /// The convention C structs by value follow on `target`, if one is here.
 pub fn conv(target: &str) -> Option<Conv> {
     let t = target.trim();
     let windows = t.contains("-windows");
+    if t.starts_with("wasm32-") {
+        return Some(Conv::Wasm32);
+    }
     if t.starts_with("x86_64-") {
         return Some(if windows { Conv::Win64 } else { Conv::SysV });
     }
@@ -114,6 +121,7 @@ pub fn classify(conv: Conv, args: &[Arg], ret: Option<&StructShape>) -> Plan {
         Conv::SysV => sysv::classify(args, ret),
         Conv::Win64 => win64::classify(args, ret),
         Conv::Aapcs64 { apple } => aapcs64::classify(args, ret, apple),
+        Conv::Wasm32 => wasm32::classify(args, ret),
     }
 }
 
