@@ -504,6 +504,14 @@ impl<'a> Walker<'a> {
                 self.unbind(&names);
                 self.closure -= 1;
             }
+            // `for (const k in o)` loops over the built-in `Object.keys(o)`, whose callee the
+            // parser writes with an empty span: it names no variable of the block, even one
+            // called `Object` declared later (`object_keys.rs`).
+            E::Call { callee, args, .. } if velt_syntax::is_for_in_keys(callee) => {
+                for a in args {
+                    self.expr(a);
+                }
+            }
             E::Function(d) => self.func(d),
             E::Object(props) | E::StructLit { props, .. } => {
                 for p in props {
