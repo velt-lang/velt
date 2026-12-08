@@ -20,6 +20,14 @@ export function inspectLayout(buf: string, start: u64): void {
   }
 }
 
+/** `inspectLayout` for a value at `%o`'s depth, which may nest four containers. */
+export function inspectLayoutHidden(buf: string, start: u64): void {
+  const text: string = hookCall("inspect_layout_text_hidden", buf, start);
+  if (strByteLen(text) != 0) {
+    replaceTail(buf, start, text);
+  }
+}
+
 /**
  * The builder `buf` with its bytes from `start` on replaced by `text`. A value printed first in
  * its line (`start` 0, most of them) makes `text`'s buffer the builder's, copying nothing.

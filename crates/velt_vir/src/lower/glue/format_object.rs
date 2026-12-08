@@ -367,7 +367,7 @@ impl FnLower<'_, '_> {
         depth: &Operand,
     ) {
         let accessors = self.hidden_accessors(ty);
-        if accessors.is_empty() {
+        if accessors.is_empty() || !self.hidden_on() {
             return self.push_text(buf, text);
         }
         let open = name.as_ref().map(|n| format!("{n} ")).unwrap_or_default();
@@ -408,7 +408,7 @@ impl FnLower<'_, '_> {
     /// of its class ([`Self::hidden_accessors`]); nothing for a type without accessors.
     fn push_hidden_accessors(&mut self, buf: &Operand, ty: TyId, child: &Operand, sep: &str) {
         let accessors = self.hidden_accessors(ty);
-        if accessors.is_empty() {
+        if accessors.is_empty() || !self.hidden_on() {
             return;
         }
         let hidden = self.hidden_depth(child);

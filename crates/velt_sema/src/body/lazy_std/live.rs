@@ -189,6 +189,8 @@ struct Walk {
     formats: Vec<TyId>,
     /// `console.log` or `console.error` of a float.
     prints_float: bool,
+    /// A print whose literal format string has a `%o` (`Construct::FormatHidden`).
+    hidden: bool,
     /// The types of the values printed at the top level, each with whether it is written as
     /// text (`String(x)`, a template's part) and not inspected (`console.log`, `util.inspect`):
     /// one that may hold containers needs the line breaking's hooks
@@ -467,6 +469,15 @@ fn add_walk(cx: &mut Ctx, w: Walk) {
         true => FxHashMap::default(),
         false => super::hook_stubs::bind(cx, &w.stub_calls),
     };
+    // `%o`: a literal format string's, or std's formatting of a format string known when the
+    // program runs (`consoleFormatLine`, whose `%o` inspects at `%o`'s depth).
+    let hidden = Construct::FormatHidden.bit();
+    if cx.lazy.live.present & hidden == 0 {
+        let line = hook_class(cx, hook_index::console_format_line);
+        if w.hidden || (line.is_some() && w.refs.iter().any(|&d| Some(d) == line)) {
+            cx.lazy.live.present |= hidden;
+        }
+    }
     for d in w.refs {
         mark(cx, bound.get(&d).copied().unwrap_or(d));
     }

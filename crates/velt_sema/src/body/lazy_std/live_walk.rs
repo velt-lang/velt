@@ -249,6 +249,7 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
         } => {
             let (float, glued) = super::super::number_text::printed(ty, args);
             w.prints_float |= float;
+            w.hidden |= literal_has_o(args);
             w.prints.extend(glued.iter().map(|&t| (t, false)));
             w.formats.extend(glued);
         }
@@ -396,4 +397,16 @@ fn transfer_bit(i: I) -> velt_common::std_hooks::ConstructSet {
         true => Construct::Transfer.bit(),
         false => 0,
     }
+}
+
+/// Has a print's first argument, a string literal, a `%o` that formats an argument (velt_vir
+/// `console_format.rs` formats such a line)?
+fn literal_has_o(args: &[hir::Expr]) -> bool {
+    let Some(E::Lit(hir::Lit::Str(fmt))) = args.first().map(|a| &a.kind) else {
+        return false;
+    };
+    let split = crate::console_format::split(fmt, args.len().saturating_sub(1));
+    split.is_some_and(|s| {
+        (s.pieces.iter()).any(|p| matches!(p, crate::console_format::Piece::Arg(b'o', _)))
+    })
 }
