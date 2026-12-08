@@ -102,6 +102,7 @@
 
 mod budget;
 mod consts;
+mod group;
 mod helpers;
 pub(crate) mod hints;
 mod splice;
@@ -109,6 +110,9 @@ mod statics;
 
 pub(crate) use budget::Budget;
 use consts::{any_constant, call_args, keeps_nested, Consts};
+#[cfg(test)]
+use group::run_group;
+pub(crate) use group::CallCounts;
 use helpers::GENERATED_STD;
 pub(crate) use helpers::{run_helpers, run_helpers_into, run_helpers_where, std_forwarders};
 use statics::passes_static;
@@ -118,7 +122,7 @@ use velt_vir::vir::{
     Callee, FuncId, Function, Inline, Intrinsic, Program, Rvalue, Stmt, Terminator,
 };
 
-use crate::callgraph::{direct_calls, CallGraph};
+use crate::callgraph::direct_calls;
 use crate::scc::on_cycle;
 use crate::visit::successors;
 
@@ -262,85 +266,70 @@ fn level(wants: &[u64], pool: u64) -> Option<u64> {
 /// Inline call sites across the program; returns whether anything was inlined. Into the functions
 /// `served` names too, but their bodies get no pass after it (`crate::optimize_served`).
 pub(crate) fn run(program: &mut Program, budget: &mut Budget, served: crate::Served) -> bool {
-    let (mut state, sccs) = round(program);
-    state.made_direct = std::mem::take(&mut budget.made_direct);
+    let (counts, sccs) = CallCounts::with_sccs(program);
+    let mut state = State::new(program, &counts, std::mem::take(&mut budget.made_direct));
     let wants = wants(program, &mut state, budget, &sccs);
     budget.share(wants);
     let mut changed = false;
-    for scc in &sccs {
-        for &caller in scc {
-            budget.visit(caller);
-            if inline_into(program, caller, &mut state, budget) {
-                changed = true;
-                if !served.optimizes(&program.funcs[caller.0 as usize]) {
-                    continue;
-                }
-                // Its callees' reads of its `frozen` params are its own now, while it still
-                // has the params: read them once before it is inlined into its own callers.
-                let f = &mut program.funcs[caller.0 as usize];
-                crate::frozen::run(&program.aggs, f);
-                // Checks of inlined callees (a node read through helpers) and the caller's own
-                // range check are in one function now, while its frozen params still name the
-                // array lengths, and while it is small: a slow path inlined into it (`union`'s
-                // `findSlow`) no longer hides, behind a call, that its checked indices and the
-                // array's length stay what they were.
-                crate::bounds::run(&program.aggs, f);
-            }
-        }
+    for &caller in sccs.iter().flatten() {
+        changed |= visit(program, caller, &mut state, budget, served);
     }
     changed
 }
 
-/// A round's view of the call graph: its state for [`decide`], and the SCCs bottom-up.
-fn round(program: &Program) -> (State, Vec<Vec<FuncId>>) {
-    let graph = CallGraph::of(program);
-    let mut scc_of = vec![0usize; program.funcs.len()];
-    let sccs = graph.sccs_bottom_up();
-    for (i, scc) in sccs.iter().enumerate() {
-        for f in scc {
-            scc_of[f.0 as usize] = i;
-        }
+/// Inline into `caller` ([`inline_into`]) and tidy what that brought; returns whether anything
+/// was inlined.
+fn visit(
+    program: &mut Program,
+    caller: FuncId,
+    state: &mut State,
+    budget: &mut Budget,
+    served: crate::Served,
+) -> bool {
+    budget.visit(caller);
+    if !inline_into(program, caller, state, budget) {
+        return false;
     }
-    let calls_itself: Vec<bool> = (0..program.funcs.len())
-        .map(|f| graph.callees[f].contains(&FuncId(f as u32)))
-        .collect();
-    let recursive = (0..program.funcs.len())
-        .map(|f| sccs[scc_of[f]].len() > 1 || calls_itself[f])
-        .collect();
-    let state = State {
-        loops: vec![],
-        has_loop: vec![None; program.funcs.len()],
-        recursive,
-        calls_itself,
-        scc_of,
-        call_sites: graph.call_sites.clone(),
-        address_taken: graph.address_taken,
-        made_direct: FxHashMap::default(),
-    };
-    (state, sccs)
+    if served.optimizes(&program.funcs[caller.0 as usize]) {
+        // Its callees' reads of its `frozen` params are its own now, while it still has the
+        // params: read them once before it is inlined into its own callers.
+        let f = &mut program.funcs[caller.0 as usize];
+        crate::frozen::run(&program.aggs, f);
+        // Checks of inlined callees (a node read through helpers) and the caller's own range
+        // check are in one function now, while its frozen params still name the array lengths,
+        // and while it is small: a slow path inlined into it (`union`'s `findSlow`) no longer
+        // hides, behind a call, that its checked indices and the array's length stay what they
+        // were.
+        crate::bounds::run(&program.aggs, f);
+    }
+    true
 }
 
-struct State {
+struct State<'a> {
     /// Per function, its blocks' [`loop_blocks`], when this round's `wants` computed them, for
     /// `inline_into` to take: a function's body doesn't change before it is visited.
     loops: Vec<Option<Vec<bool>>>,
     /// Per function, whether it has a loop, once asked this round; forgotten when its visit
     /// changes it ([`keeps_nested`]).
     has_loop: Vec<Option<bool>>,
-    recursive: Vec<bool>,
-    /// Per function, whether it calls itself directly.
-    calls_itself: Vec<bool>,
-    /// Per function, its SCC (this round's numbering).
-    scc_of: Vec<usize>,
-    /// Count of direct call sites per function at the round's start. Not updated as bodies are
-    /// copied: a live count depends on which callers the round visited first (a callee's second
-    /// caller found it called once after the first inlined it), and the visit order moves with
-    /// code anywhere in the program, so an edit of the entry file changed what library functions
-    /// inlined (#2943), and their optimized code could not be reused from the build cache.
-    call_sites: Vec<u32>,
-    address_taken: Vec<bool>,
-    /// This round's [`Budget::made_direct`].
+    counts: &'a CallCounts,
+    /// This round's [`Budget::made_direct`] (of the callers it visits).
     made_direct: FxHashMap<FuncId, Vec<FuncId>>,
+}
+
+impl<'a> State<'a> {
+    fn new(
+        program: &Program,
+        counts: &'a CallCounts,
+        made_direct: FxHashMap<FuncId, Vec<FuncId>>,
+    ) -> State<'a> {
+        State {
+            loops: vec![],
+            has_loop: vec![None; program.funcs.len()],
+            counts,
+            made_direct,
+        }
+    }
 }
 
 /// How a call site gets inlined (decides whether the budget is charged).
@@ -391,23 +380,24 @@ fn decide(
     if target.symbol.starts_with("_Gmodule_") {
         return None;
     }
-    let recursive = state.recursive[ci];
+    let recursive = state.counts.recursive(ci);
     if recursive {
         // One that calls itself (divide and conquer, a tree walk) recurses in earnest: a copy of
         // its entry saves one call of many, so it stays a call. So does recursive glue (`_G…`:
         // drop glue, recursive through the types it frees), which runs where a last reference
         // goes away.
-        if state.calls_itself[ci] || target.symbol.starts_with("_G") {
+        if state.counts.calls_itself(ci) || target.symbol.starts_with("_G") {
             return None;
         }
         // Not within its cycle, and once per caller (module docs).
-        let cycle = state.scc_of[ci];
-        let same = |f: &FuncId| state.scc_of.get(f.0 as usize) == Some(&cycle);
+        let cycle = state.counts.scc_of(ci);
+        let same = |f: &FuncId| state.counts.scc_of(f.0 as usize) == cycle;
         let had = budget
             .cycles
             .get(&site.caller)
             .is_some_and(|c| c.iter().any(same));
-        if state.scc_of[site.caller.0 as usize] == cycle || had || site.from.iter().any(same) {
+        if state.counts.scc_of(site.caller.0 as usize) == cycle || had || site.from.iter().any(same)
+        {
             return None;
         }
     }
@@ -428,10 +418,8 @@ fn decide(
     if made_direct && !recursive && size <= LOOP_COST {
         return Some(Decision::Free);
     }
-    let once = target.linkage == velt_vir::vir::Linkage::Internal
-        && !recursive
-        && state.call_sites[ci] == 1
-        && !state.address_taken[ci];
+    let once =
+        target.linkage == velt_vir::vir::Linkage::Internal && !recursive && state.counts.once(ci);
     // Its cleanup pads (a program that catches) don't count here: the copy replaces the callee,
     // and what it adds to the caller's hot code is the rest (`hot_cost`).
     if once && hot_cost(target) <= ONCE_COST {
@@ -597,7 +585,7 @@ fn inline_into(
         // What the callee's blocks come with: the call's own provenance, the callee if it is
         // recursive, and the recursive functions the callee has copies of.
         let mut brings = from[here].clone();
-        if state.recursive[callee.0 as usize] {
+        if state.counts.recursive(callee.0 as usize) {
             brings.push(callee);
         }
         if let Some(c) = budget.cycles.get(&callee) {

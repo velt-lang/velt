@@ -701,6 +701,7 @@ fn a_callee_called_once_is_inlined_whatever_its_cleanup_pads_add() {
 
 mod budget;
 mod consts;
+mod group;
 mod hints;
 mod nested_static;
 mod once;
