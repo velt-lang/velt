@@ -30,6 +30,7 @@ pub(crate) fn finish_bodies(cx: &mut Ctx, from: u32) {
     static_copy_uses(cx);
     super::expr::iface_from_object::check_unwraps(cx);
     super::inline_markers::check(cx, from);
+    super::independence::report();
 }
 
 /// The errors of copies of static methods (`Ctx::copy_diags`) that the program uses, each once.
@@ -203,6 +204,7 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
         }
         BodyState::Unchecked => {}
     }
+    super::independence::needed_outside();
     let (module, qual, owner, mutable) = (g.module, g.qual_name.clone(), g.src.owner, g.mutable);
     // A `const` kept in module state from the start (`module_chunks`), like a `let`.
     let kept = g.stored;
@@ -461,6 +463,7 @@ pub(crate) fn ensure_body(cx: &mut Ctx, def: DefId) {
         ensure_body(cx, m);
     }
     let diags_before = cx.diags.len();
+    super::independence::body_started();
     cx.fn_info_mut(def).state = BodyState::InProgress;
     let mark = recheck::Mark::new(cx, def);
     recheck::enter(cx);
@@ -490,6 +493,7 @@ pub(crate) fn ensure_body(cx: &mut Ctx, def: DefId) {
     cx.defs[def.0 as usize] = Some(Def::Fn(fndef));
     cx.fn_info_mut(def).state = BodyState::Done;
     recursion::completed(cx, def, inferred);
+    super::independence::body_done();
 }
 
 /// Drops the diagnostics from `from` on at a place reported before (a static method's copy

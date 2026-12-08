@@ -40,6 +40,7 @@ pub(super) fn check_bodies_from(cx: &mut Ctx, from: u32) {
 /// module's definitions, which is fine only because each is memoized (`ensure_body`,
 /// `ensure_global`, `param_defaults`): keep them so.
 pub(crate) fn check_added(cx: &mut Ctx, from: crate::collect::Added) {
+    super::independence::needed_outside();
     crate::body::expr::virtual_defaults::build_fill_bodies(cx, from.defs);
     check_bodies_from(cx, from.defs);
 }
