@@ -2,7 +2,8 @@
 //! show them, and which canonical module paths are std's.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use velt_common::std_modules;
@@ -49,24 +50,61 @@ thread_local! {
 /// The [`file_key`]s a load found, by path as spelled: one file is named by every import of it,
 /// and each key costs a file system round trip per path component (`realpath`). Kept for the
 /// whole load, as the directory listings are ([`crate::case::DirNames`]): the files do not move
-/// while a program loads.
+/// while a program loads. Keyed by the path's bytes with a fast hash: std's snapshot gives it
+/// every std file's key at the start of a load, and hashing a `Path` walks its components.
 #[derive(Default)]
-pub(crate) struct FileKeys(RefCell<HashMap<PathBuf, PathBuf>>);
+pub(crate) struct FileKeys {
+    found: RefCell<HashMap<OsString, PathBuf, foldhash::fast::RandomState>>,
+    /// The std files whose key std's snapshot knows ([`Self::plain_std`]).
+    plain: Option<PlainStd>,
+}
+
+/// The std root as a load spells it, its real path, and the files below it (as
+/// [`crate::std_snapshot::rel_below`] names them) whose key is the real root joined with that
+/// name.
+struct PlainStd {
+    root: PathBuf,
+    real_root: PathBuf,
+    files: HashSet<Box<str>, foldhash::fast::RandomState>,
+}
 
 impl FileKeys {
     /// [`file_key`] of `path`.
     pub(crate) fn of(&self, path: &Path) -> PathBuf {
-        if let Some(key) = self.0.borrow().get(path) {
+        if let Some(key) = self.found.borrow().get(path.as_os_str()) {
             return key.clone();
         }
-        let key = file_key(path);
-        self.0.borrow_mut().insert(path.to_path_buf(), key.clone());
+        let key = self.plain_key(path).unwrap_or_else(|| file_key(path));
+        self.found
+            .borrow_mut()
+            .insert(path.as_os_str().to_owned(), key.clone());
         key
     }
 
-    /// Take `key` as `path`'s key without asking the file system (std's snapshot knows it).
-    pub(crate) fn insert(&self, path: PathBuf, key: PathBuf) {
-        self.0.borrow_mut().entry(path).or_insert(key);
+    /// Take the key of each of `files` below std root `root` (whose real path is `real_root`) as
+    /// the real root joined with its name, without asking the file system (std's snapshot knows
+    /// them): looked up when the load asks for one, so a load pays only for the files it reads.
+    pub(crate) fn plain_std<'f>(
+        &mut self,
+        root: &Path,
+        real_root: &Path,
+        files: impl Iterator<Item = &'f str>,
+    ) {
+        self.plain = Some(PlainStd {
+            root: root.to_path_buf(),
+            real_root: real_root.to_path_buf(),
+            files: files.map(Box::from).collect(),
+        });
+    }
+
+    /// `path`'s key when it is one of the std files [`Self::plain_std`] took.
+    fn plain_key(&self, path: &Path) -> Option<PathBuf> {
+        let plain = self.plain.as_ref()?;
+        let rel = crate::std_snapshot::rel_below(&plain.root, path)?;
+        plain
+            .files
+            .contains(rel.as_str())
+            .then(|| plain.real_root.join(rel))
     }
 }
 

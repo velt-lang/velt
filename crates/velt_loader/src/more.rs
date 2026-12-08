@@ -50,14 +50,15 @@ impl<'a, 'o> Loader<'a, 'o> {
         diags: &'a mut Diagnostics,
         opts: &'a LoadOptions<'o>,
         overlay: HashMap<PathBuf, String>,
-        state: LoadState,
+        mut state: LoadState,
     ) -> Self {
         Loader {
             base: &[],
             sm,
             diags,
             opts,
-            snapshot: (state.snapshot).or_else(|| crate::std_snapshot::open_for(opts, &state.keys)),
+            snapshot: (state.snapshot)
+                .or_else(|| crate::std_snapshot::open_for(opts, &mut state.keys)),
             std_parser: std_ast::StdParser::new(opts.std_ast_cache),
             overlay,
             modules: state.modules,

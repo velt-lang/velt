@@ -37,9 +37,8 @@
 //!   unsaved buffers (the loader asks it only for files read from disk).
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::fs::File;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use velt_build_cache::{Key, KeyHasher};
 use velt_common::FileId;
@@ -48,6 +47,38 @@ use velt_syntax::ast;
 use crate::paths::FileKeys;
 use crate::std_ast::NO_FILE;
 use crate::{LoadOptions, Loader, StdAstCache};
+
+/// The maps of entries by path below the std root: built and read at every load's start, so with
+/// a fast hash (std's SipHash cost a warm `check` about 2M instructions).
+type HashMap<K, V> = std::collections::HashMap<K, V, foldhash::fast::RandomState>;
+
+/// A path separator: `/`, and `\` on Windows.
+fn separator(b: u8) -> bool {
+    b == b'/' || (cfg!(windows) && b == b'\\')
+}
+
+/// [`StdSnapshot::rel`] of `path` for the std root `root`.
+pub(crate) fn rel_below(root: &Path, path: &Path) -> Option<String> {
+    let root = root.as_os_str().as_encoded_bytes();
+    let rest = path.as_os_str().as_encoded_bytes().strip_prefix(root)?;
+    let rest = match rest.split_first() {
+        Some((&b, after)) if separator(b) => after,
+        _ if root.last().is_some_and(|&b| separator(b)) => rest,
+        _ => return None,
+    };
+    let rest = std::str::from_utf8(rest).ok()?;
+    let mut out = String::with_capacity(rest.len());
+    for part in rest.split(|c: char| c.is_ascii() && separator(c as u8)) {
+        if part.is_empty() || part == "." || part == ".." {
+            return None;
+        }
+        if !out.is_empty() {
+            out.push('/');
+        }
+        out.push_str(part);
+    }
+    (!out.is_empty()).then_some(out)
+}
 
 #[cfg(test)]
 #[path = "std_snapshot_tests.rs"]
@@ -140,7 +171,7 @@ impl StdSnapshot {
             file: None,
             file_size: 0,
             compiler: cache.compiler,
-            entries: HashMap::new(),
+            entries: HashMap::default(),
             served: RefCell::default(),
             missed: RefCell::default(),
             confirmed: RefCell::default(),
@@ -176,27 +207,12 @@ impl StdSnapshot {
         Some(snap)
     }
 
-    /// `path`'s path below the std root, when it is one written without `.` or `..`.
+    /// `path`'s path below the std root (`/`-separated), when it is the root as the load spells
+    /// it followed by names, none `.` or `..` or empty. Read off the bytes: a load asks it of
+    /// every std file several times, and `Path::strip_prefix` and `components` walked each path
+    /// (another spelling of the same file is read from disk, as a file the snapshot lacks).
     fn rel(&self, path: &Path) -> Option<String> {
-        let rest = path.strip_prefix(&self.root).ok()?;
-        let mut out = String::new();
-        for c in rest.components() {
-            let Component::Normal(part) = c else {
-                return None;
-            };
-            if !out.is_empty() {
-                out.push('/');
-            }
-            out.push_str(part.to_str()?);
-        }
-        (!out.is_empty()).then_some(out)
-    }
-
-    /// The file keys ([`crate::paths::file_key`]) of the entries whose real path is the root's
-    /// joined with theirs, by path as the load spells it.
-    pub(crate) fn plain_keys(&self) -> impl Iterator<Item = (PathBuf, PathBuf)> + '_ {
-        (self.entries.iter().filter(|(_, e)| e.plain_key))
-            .map(|(rel, _)| (self.root.join(rel), self.real_root.join(rel)))
+        rel_below(&self.root, path)
     }
 
     /// The text of std file `path` when the snapshot holds it as it is on disk (noted as read
@@ -426,7 +442,7 @@ impl StdSnapshot {
 /// out (it is read from disk, as without a snapshot).
 pub fn write_shipped(std_root: &Path, version: Key, out_dir: &Path) -> Result<usize, String> {
     let said = |path: &Path, e: std::io::Error| format!("{}: {e}", path.display());
-    let mut entries = HashMap::new();
+    let mut entries = HashMap::default();
     let mut pending = vec![std_root.to_path_buf()];
     while let Some(dir) = pending.pop() {
         for item in std::fs::read_dir(&dir)
@@ -531,11 +547,15 @@ fn open_index(
 
 /// The snapshot of a load with the build cache and a std root, its plain file keys given to
 /// `keys`.
-pub(crate) fn open_for(opts: &LoadOptions<'_>, keys: &FileKeys) -> Option<StdSnapshot> {
+pub(crate) fn open_for(opts: &LoadOptions<'_>, keys: &mut FileKeys) -> Option<StdSnapshot> {
     let snap = StdSnapshot::open(opts.std_ast_cache?, opts.std_root.as_deref()?)?;
-    for (path, key) in snap.plain_keys() {
-        keys.insert(path, key);
-    }
+    // The entries whose real path is the root's joined with theirs.
+    let plain = (snap.entries.iter()).filter(|(_, e)| e.plain_key);
+    keys.plain_std(
+        &snap.root,
+        &snap.real_root,
+        plain.map(|(rel, _)| rel.as_str()),
+    );
     Some(snap)
 }
 
@@ -692,7 +712,10 @@ fn read_index(
     }
     let base = head.len() as u64 + len;
     let mut r = Reader { bytes: &index };
-    let mut out = HashMap::with_capacity((count as usize).min(index.len() / 64));
+    let mut out = HashMap::with_capacity_and_hasher(
+        (count as usize).min(index.len() / 64),
+        Default::default(),
+    );
     for _ in 0..count {
         let rel = std::str::from_utf8(r.bytes()?).ok()?.to_string();
         let size = r.u64()?;

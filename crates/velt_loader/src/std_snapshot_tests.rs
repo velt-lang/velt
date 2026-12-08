@@ -387,3 +387,29 @@ fn a_served_file_keeps_its_key_as_the_load_resolved_it() {
         "reached through a link"
     );
 }
+
+/// A path below the std root is read off its bytes: the root as spelled, a separator, then names
+/// none `.`, `..` or empty; anything else is not one (read from disk).
+#[test]
+fn a_path_below_the_std_root_is_read_off_its_bytes() {
+    let root = Path::new("/s/std");
+    let rel = |p: &str| super::rel_below(root, Path::new(p));
+    assert_eq!(rel("/s/std/lang/a.velt").as_deref(), Some("lang/a.velt"));
+    assert_eq!(rel("/s/std/a.velt").as_deref(), Some("a.velt"));
+    assert_eq!(
+        rel("/s/stdx/a.velt"),
+        None,
+        "another directory sharing the prefix"
+    );
+    assert_eq!(rel("/s/std"), None);
+    assert_eq!(rel("/s/std/"), None);
+    assert_eq!(rel("/s/std/lang/../a.velt"), None);
+    assert_eq!(rel("/s/std/./a.velt"), None);
+    assert_eq!(rel("/s/std/lang//a.velt"), None);
+    assert_eq!(rel("/other/a.velt"), None);
+    let slash = Path::new("/s/std/");
+    assert_eq!(
+        super::rel_below(slash, Path::new("/s/std/a.velt")).as_deref(),
+        Some("a.velt")
+    );
+}
