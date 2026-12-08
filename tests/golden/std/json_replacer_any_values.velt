@@ -80,6 +80,31 @@ function hidden(): string {
   });
 }
 
+class Bag {
+  items: any[] = [];
+}
+
+// What the replacer gets outlives the call (kept, read and changed after it), and the value
+// written, which goes out of scope.
+function kept(): void {
+  const bag = new Bag();
+  const write = (): string => {
+    const t = new Tree("t");
+    t.kids.push(new Tree("k"));
+    return JSON.stringify(t, (k: string, v: any): any => {
+      bag.items.push(v);
+      return v;
+    });
+  };
+  console.log(write());
+  for (const x of bag.items) {
+    console.log(`kept ${JSON.stringify(x)}`);
+  }
+  const kid: any = bag.items[3];
+  kid.name = "renamed";
+  console.log(`changed ${JSON.stringify(bag.items[3])}`);
+}
+
 function data(): string {
   const j = JsonValue.parse(`{"a":[1,"two",true,null],"b":{"c":3}}`);
   return JSON.stringify(j, (k: string, v: any): any => {
@@ -92,5 +117,6 @@ function main(): void {
   console.log(typed());
   console.log(dynamic());
   console.log(hidden());
+  kept();
   console.log(data());
 }

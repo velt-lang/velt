@@ -19,6 +19,16 @@ extra: typeof=object null=true undef=false name=- json=null
 extra: typeof=object null=true undef=false name=- json=null
 {"name":"r","kids":[{"name":"a","kids":[],"extra":null},null],"extra":null}
 [{"name":"ann","password":"***"},{"name":"bob","password":"***"}]
+{"name":"t","kids":[{"name":"k","kids":[],"extra":null}],"extra":null}
+kept {"name":"t","kids":[{"name":"k","kids":[],"extra":null}],"extra":null}
+kept "t"
+kept [{"name":"k","kids":[],"extra":null}]
+kept {"name":"k","kids":[],"extra":null}
+kept "k"
+kept []
+kept null
+kept null
+changed {"name":"renamed","kids":[],"extra":null}
 (root): typeof=object null=false undef=false name=- json={"a":[1,"two",true,null],"b":{"c":3}}
 a: typeof=object null=false undef=false name=- json=[1,"two",true,null]
 0: typeof=number null=false undef=false name=- json=1

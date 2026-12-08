@@ -71,6 +71,29 @@ function hidden() {
   });
 }
 
+class Bag {
+  items = [];
+}
+
+function kept() {
+  const bag = new Bag();
+  const write = () => {
+    const t = new Tree("t");
+    t.kids.push(new Tree("k"));
+    return JSON.stringify(t, (k, v) => {
+      bag.items.push(v);
+      return v;
+    });
+  };
+  console.log(write());
+  for (const x of bag.items) {
+    console.log(`kept ${JSON.stringify(x)}`);
+  }
+  const kid = bag.items[3];
+  kid.name = "renamed";
+  console.log(`changed ${JSON.stringify(bag.items[3])}`);
+}
+
 function data() {
   const j = JSON.parse(`{"a":[1,"two",true,null],"b":{"c":3}}`);
   return JSON.stringify(j, (k, v) => {
@@ -82,4 +105,5 @@ function data() {
 console.log(typed());
 console.log(dynamic());
 console.log(hidden());
+kept();
 console.log(data());
