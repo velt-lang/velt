@@ -25,6 +25,7 @@ pub(crate) struct Lens {
     fn_hiding: usize,
     object_copies: [usize; 8],
     fn_values: usize,
+    part_sites: usize,
     fn_defs: usize,
     closures: usize,
     reported: usize,
@@ -44,6 +45,7 @@ impl Lens {
             fn_hiding: cx.fn_hiding.len(),
             object_copies: cx.object_copies.mark(),
             fn_values: cx.fn_values.len(),
+            part_sites: cx.iface_writes.part_sites.len(),
             fn_defs: cx.fn_defs.len(),
             closures: cx.closure_defs.len(),
             reported: cx.rec.reported.len(),
@@ -146,6 +148,7 @@ impl Mark {
         cx.fn_hiding.truncate(m.fn_hiding);
         cx.object_copies.rollback(m.object_copies);
         cx.fn_values.truncate(m.fn_values);
+        (cx.iface_writes.part_sites).truncate(m.part_sites);
         let fns = cx.fn_defs.split_off(m.fn_defs);
         for d in keep_impl_fns(cx, fns) {
             drop_orphan(cx, d);
@@ -250,6 +253,8 @@ impl Mark {
             &ranges(|l| l.object_copies[4]),
         );
         keep_ranges(&mut cx.fn_values, m.fn_values, &ranges(|l| l.fn_values));
+        let sites = &mut cx.iface_writes.part_sites;
+        keep_ranges(sites, m.part_sites, &ranges(|l| l.part_sites));
         let own_fns = keep_ranges(&mut cx.fn_defs, m.fn_defs, &ranges(|l| l.fn_defs));
         let own_fns = keep_impl_fns(cx, own_fns);
         let mut own_closures =
@@ -486,6 +491,7 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
     drop_own(&mut c.view_casts, &copies(6));
     drop_own(&mut c.frozen, &copies(7));
     drop_own(&mut cx.fn_values, &own(&|l| l.fn_values));
+    drop_own(&mut cx.iface_writes.part_sites, &own(&|l| l.part_sites));
     let own_fns = drop_own(&mut cx.fn_defs, &own(&|l| l.fn_defs));
     let own_fns = keep_impl_fns(cx, own_fns);
     let mut own_closures = drop_own(&mut cx.closure_defs, &own(&|l| l.closures));
@@ -563,6 +569,7 @@ mod tests {
             fn_hiding: 0,
             object_copies: [0; 8],
             fn_values: 0,
+            part_sites: 0,
             fn_defs: 0,
             closures: 0,
             reported: 0,

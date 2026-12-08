@@ -44,29 +44,15 @@ pub(crate) struct IfaceWrites {
     )>,
     /// Reads of array fields through interfaces at dynamic arguments (`iface_field`).
     pub(crate) array_reads: crate::body::expr::iface_field::ArrayReads,
-    /// Part writes an implementation cannot take, reported once every body is checked
-    /// ([`Ctx::check_adapter_writes`]): the write that finds them may be checked inside a check
-    /// that is undone, with its diagnostics, while what it marked here stays (#4593).
-    part_errors: Vec<PartError>,
-}
-
-/// A part of a field written through an interface that an implementation cannot take.
-#[derive(Clone)]
-enum PartError {
-    /// Class (or object type) `d` gives field `name` of `iface` with a `get` accessor; the write
-    /// is at `write`, when known ([`Ctx::accessor_part`]).
-    Accessor {
-        iface: DefId,
-        d: DefId,
-        name: String,
-        write: Option<Span>,
-    },
-    /// The object literal at `span` has a getter and no setter for `name`.
-    Unwritable {
-        iface: DefId,
-        span: Span,
-        name: String,
-    },
+    /// Every check of a write of a part of a field through an interface: `(interface, field,
+    /// write)`, appended each time the write is checked, also when the marks above are already
+    /// set. A rolled-back check drops its own as it drops its diagnostics (`body::recheck`
+    /// `Lens`): the writes left are those of the program's final checks, and the implementations
+    /// that cannot take them are reported from these once every body is checked
+    /// ([`Ctx::check_adapter_writes`]). A write checked only in a trial that is abandoned (an
+    /// overload candidate) reports nothing, and one whose check is undone and done again, after
+    /// its marks were kept, still reports (#4593).
+    pub(crate) part_sites: Vec<(DefId, usize, Span)>,
 }
 
 /// How an implementation stores one interface field.
@@ -190,18 +176,26 @@ impl Ctx<'_> {
     }
 
     /// A part of field `field` of `iface` is written through the interface at `span` (its
-    /// setter writes the changed part back). Reports the implementations that cannot take it
-    /// (an object literal's getter without a setter for a `readonly` field, a class's `get`
-    /// accessor) and returns false then.
+    /// setter writes the changed part back). Returns false when an implementation cannot take
+    /// it (an object literal's getter without a setter for a `readonly` field, a class's `get`
+    /// accessor), which is reported once every body is checked ([`IfaceWrites::part_sites`]).
     pub(crate) fn mark_part_written(&mut self, iface: DefId, field: usize, span: Span) -> bool {
         self.note_field_written(iface, field, span);
         if !self.mark_iface_written(iface, span) {
             return false;
         }
+        self.iface_writes.part_sites.push((iface, field, span));
         if self.iface_writes.parts.contains_key(&(iface, field)) {
             return true;
         }
         self.iface_writes.parts.insert((iface, field), span);
+        self.part_refusals(iface, field).is_empty()
+    }
+
+    /// The implementations of `iface` that cannot take a write of a part of field `field`, by
+    /// where each is declared: `(span, field name, the class)`, without a class for an object
+    /// literal's getter without a setter.
+    fn part_refusals(&self, iface: DefId, field: usize) -> Vec<(Span, String, Option<DefId>)> {
         let mut found = vec![];
         for (&i, srcs) in &self.iface_writes.sources {
             if self.impls[i as usize].iface != iface {
@@ -222,31 +216,33 @@ impl Ctx<'_> {
             }
         }
         found.sort_by_key(|(s, _, _)| (s.file, s.lo, s.hi));
-        let ok = found.is_empty();
-        for (at, name, class) in found {
-            match class {
-                Some(d) => self.accessor_part(iface, d, &name, Some(span)),
-                None => self.part_unwritable(iface, at, &name),
+        found
+    }
+
+    /// Once every body is checked: the implementations that cannot take a part write left by the
+    /// program's final checks ([`IfaceWrites::part_sites`]), each once per interface and field,
+    /// with the first such write as the label (as the first check of a write reported them).
+    fn report_part_refusals(&mut self) {
+        let sites = std::mem::take(&mut self.iface_writes.part_sites);
+        let mut seen: FxHashSet<(DefId, usize)> = FxHashSet::default();
+        for (iface, field, write) in sites {
+            if !seen.insert((iface, field)) {
+                continue;
+            }
+            for (at, name, class) in self.part_refusals(iface, field) {
+                match class {
+                    Some(d) => self.accessor_part(iface, d, &name, Some(write)),
+                    None => self.part_unwritable(iface, at, &name),
+                }
             }
         }
-        ok
     }
 
     /// A part of field `name` of `iface` is changed through it (at `write`, when known) and
     /// class `d` provides the field with a `get` accessor: Node changes the object the getter
     /// returns in place, while Velt would change a copy and write it back through a setter
-    /// Node never calls, so this is an error (reported with the others, [`IfaceWrites::part_errors`]).
+    /// Node never calls, so this is an error.
     fn accessor_part(&mut self, iface: DefId, d: DefId, name: &str, write: Option<Span>) {
-        let name = name.to_string();
-        (self.iface_writes.part_errors).push(PartError::Accessor {
-            iface,
-            d,
-            name,
-            write,
-        });
-    }
-
-    fn report_accessor_part(&mut self, iface: DefId, d: DefId, name: &str, write: Option<Span>) {
         // Through an intersection (`{ k: number } & I`), the interface part declaring the
         // field, as written.
         let declared = (self.iface(iface).is_some_and(|i| i.decl.is_none()))
@@ -309,11 +305,6 @@ impl Ctx<'_> {
     }
 
     fn part_unwritable(&mut self, iface: DefId, span: Span, name: &str) {
-        let name = name.to_string();
-        (self.iface_writes.part_errors).push(PartError::Unwritable { iface, span, name });
-    }
-
-    fn report_part_unwritable(&mut self, iface: DefId, span: Span, name: &str) {
         let iname = self.iface_name(iface);
         self.error(
             Diagnostic::error(
@@ -479,22 +470,10 @@ impl Ctx<'_> {
     }
 
     /// Once every body is checked: report the part writes an implementation cannot take
-    /// ([`IfaceWrites::part_errors`]), and the adapter fields written through their interface
+    /// ([`IfaceWrites::part_sites`]), and the adapter fields written through their interface
     /// that do not convert back ([`IfaceWrites::unwritable`]).
     pub(crate) fn check_adapter_writes(&mut self) {
-        for e in std::mem::take(&mut self.iface_writes.part_errors) {
-            match e {
-                PartError::Accessor {
-                    iface,
-                    d,
-                    name,
-                    write,
-                } => self.report_accessor_part(iface, d, &name, write),
-                PartError::Unwritable { iface, span, name } => {
-                    self.report_part_unwritable(iface, span, &name)
-                }
-            }
-        }
+        self.report_part_refusals();
         let list = std::mem::take(&mut self.iface_writes.unwritable);
         let mut reported = FxHashSet::default();
         for (parts, field) in list {
@@ -599,11 +578,11 @@ impl Ctx<'_> {
                 {
                     defs.push(def)
                 }
-                SetterSrc::Method { d, name, .. } | SetterSrc::GetterOnly { d, name, .. }
+                // A part of the field is written: it can't take that (reported from the writes
+                // left once every body is checked, `report_part_refusals`).
+                SetterSrc::Method { .. } | SetterSrc::GetterOnly { .. }
                     if self.iface_writes.parts.contains_key(&(iface, k)) =>
                 {
-                    let write = self.iface_writes.parts.get(&(iface, k)).copied();
-                    self.accessor_part(iface, d, &name, write);
                     return;
                 }
                 SetterSrc::Method { def, .. } => defs.push(def),
@@ -652,14 +631,14 @@ impl Ctx<'_> {
                     return;
                 }
                 SetterSrc::Unwritable {
-                    span,
                     name,
                     d,
                     self_ty,
                     ty,
+                    ..
                 } => {
+                    // As above (`report_part_refusals`).
                     if self.iface_writes.parts.contains_key(&(iface, k)) {
-                        self.part_unwritable(iface, span, &name);
                         return;
                     }
                     defs.push(crate::collect::getters::unused_setter(
@@ -741,13 +720,7 @@ impl Ctx<'_> {
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     IfaceWrites {
-        written, sources, parts, copied_names, fields, unwritable, array_reads, part_errors,
-    }
-}
-crate::units::codec::enums! {
-    @fielded PartError {
-        0 => Accessor { iface, d, name, write },
-        1 => Unwritable { iface, span, name },
+        written, sources, parts, copied_names, fields, unwritable, array_reads, part_sites,
     }
 }
 crate::units::codec::enums! {
