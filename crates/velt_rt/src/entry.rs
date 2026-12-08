@@ -77,9 +77,10 @@ fn tasks_may_run() -> bool {
 static STATICS_DROP: std::sync::atomic::AtomicPtr<()> =
     std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 
-/// `velt_rt_statics(t)` (rt_abi.md "Process statics"): `velt_main` hands over, first thing, the
-/// table of its process statics (`statics.rs`): the generated function that releases the
-/// references its static atomics hold (an `Atomic<shared<T> | null>` module constant made with
+/// `velt_rt_statics(t)` (rt_abi.md "Process statics"): under the JIT and on WebAssembly,
+/// `velt_main` hands over, first thing, the table of its process statics (`statics.rs`; a linked
+/// native program hands its table to std's `heapEnd` instead): the generated function that
+/// releases the references its static atomics hold (an `Atomic<shared<T> | null>` module constant made with
 /// `null`), which the runtime calls at exit when it drops the module state, for the leak
 /// counters; and std's `STR_EPOCH`, the epoch of the position cache.
 ///

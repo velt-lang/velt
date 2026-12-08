@@ -64,6 +64,7 @@ mod shape_guard;
 mod spread_update;
 mod srclocs;
 mod start_up_allocs;
+mod statics_table;
 mod std_defs;
 mod std_src;
 mod transfer_passes;
