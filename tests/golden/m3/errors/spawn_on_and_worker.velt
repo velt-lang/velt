@@ -1,0 +1,9 @@
+import { firstThread } from "velt/task";
+
+async function f(): Promise<i64> {
+  return 1;
+}
+
+async function main() {
+  await spawn(f(), { worker: 1, on: firstThread });
+}

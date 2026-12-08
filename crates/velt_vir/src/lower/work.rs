@@ -88,8 +88,12 @@ pub(super) enum Work {
     /// `(state: ptr, cx: ptr) -> u32`: the task root that runs a synchronous `main` which reaches
     /// promises or tasks; stores its result at `state` (entry.rs).
     SyncMainRoot,
-    /// `(state: ptr) -> i32`: the code after the root of `main` is done, on a JS host (entry.rs).
+    /// `(state: ptr) -> i32`: the code after the root of `main` is done, on a JS host, or from
+    /// std for a root that failed during a foreign loop (entry.rs, entry_foreign.rs).
     MainFinish,
+    /// `(state: ptr) -> u32`: whether the root of `main` failed, for std while the first thread
+    /// is lent to a foreign loop (entry_foreign.rs).
+    MainFailed,
     /// `(state: ptr, cx: ptr) -> u32` poll function of an async function instance (async_fn/).
     Poll(DefId, Vec<TyId>),
     /// `(state: ptr)` drop function of an async function instance.
