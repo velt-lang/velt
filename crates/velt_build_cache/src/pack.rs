@@ -194,10 +194,30 @@ impl Packs {
 
     /// Write every shard's values the batch held ([`Shard::pending`]).
     pub(crate) fn flush(&self) {
-        for (n, shard) in self.shards.iter().enumerate() {
-            let mut shard = shard.lock().unwrap_or_else(PoisonError::into_inner);
-            self.flush_shard(n, &mut shard);
+        for n in 0..SHARDS {
+            self.flush_one(n);
         }
+    }
+
+    /// The shards that hold values a batch has not written yet.
+    pub(crate) fn pending(&self) -> Vec<usize> {
+        (0..SHARDS)
+            .filter(|&n| {
+                let shard = self.shards[n].lock();
+                !shard
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .pending
+                    .is_empty()
+            })
+            .collect()
+    }
+
+    /// Write shard `n`'s values the batch held.
+    pub(crate) fn flush_one(&self, n: usize) {
+        let mut shard = self.shards[n]
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        self.flush_shard(n, &mut shard);
     }
 
     /// Write shard `n`'s pending values (its mutex held): one append of them all. Written or not

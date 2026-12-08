@@ -597,6 +597,8 @@ fn a_batch_s_entries_are_written_when_the_last_batch_ends() {
     let inner = cache.batch();
     for (i, k) in keys.iter().enumerate() {
         assert!(cache.put_key("cl", k, &small(i as u32 % 50)));
+        // Another kind: its shards are written with the first's, on the same threads.
+        assert!(cache.put_key("std-ast", k, &small(i as u32 % 7)));
     }
     // A large entry is written at once.
     let large = vec![9; LARGE + 1];
@@ -619,6 +621,11 @@ fn a_batch_s_entries_are_written_when_the_last_batch_ends() {
         assert_eq!(
             reader.get_key("cl", k),
             Some(small(i as u32 % 50)),
+            "key {i}"
+        );
+        assert_eq!(
+            reader.get_key("std-ast", k),
+            Some(small(i as u32 % 7)),
             "key {i}"
         );
     }

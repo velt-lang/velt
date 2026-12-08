@@ -54,6 +54,10 @@ pub const DEFAULT_LIMIT: u64 = 2 << 30;
 pub const TOUCH_EVERY: Duration = Duration::from_secs(60 * 60);
 /// How often [`Cache::collect_garbage_if_due`] looks at the cache's size.
 const GC_EVERY: Duration = Duration::from_secs(60 * 60);
+/// The most threads a batch's end writes its shards on ([`Cache::batch`]).
+const FLUSH_THREADS: usize = 4;
+/// Shards per thread below which another thread costs more than it saves.
+const FLUSH_PER_THREAD: usize = 8;
 /// Temporary files older than this are left over from a build that stopped while writing.
 const STALE_TEMP: Duration = Duration::from_secs(60 * 60);
 
@@ -274,15 +278,31 @@ impl Cache {
         Batch(self)
     }
 
-    /// Write what the batches held, of every kind.
+    /// Write what the batches held, of every kind: the shards on up to [`FLUSH_THREADS`]
+    /// threads, as each is a lock, two opens and two writes of its own files (a first build's
+    /// batch touches about a hundred shards, creating their files: 14 ms one after another).
     fn flush(&self) {
         let packs: Vec<Arc<Packs>> = (self.packs.lock().unwrap_or_else(PoisonError::into_inner))
             .values()
             .cloned()
             .collect();
-        for p in packs {
-            p.flush();
-        }
+        let shards: Vec<(&Packs, usize)> = (packs.iter())
+            .flat_map(|p| p.pending().into_iter().map(move |n| (&**p, n)))
+            .collect();
+        let next = AtomicUsize::new(0);
+        let work = || {
+            while let Some((p, n)) = shards.get(next.fetch_add(1, Ordering::Relaxed)) {
+                p.flush_one(*n);
+            }
+        };
+        let threads = FLUSH_THREADS.min(shards.len() / FLUSH_PER_THREAD);
+        std::thread::scope(|s| {
+            for _ in 1..threads {
+                // A thread that cannot start leaves its share to the others.
+                let _ = std::thread::Builder::new().spawn_scoped(s, work);
+            }
+            work();
+        });
     }
 
     fn packs(&self, kind: &str) -> Arc<Packs> {
