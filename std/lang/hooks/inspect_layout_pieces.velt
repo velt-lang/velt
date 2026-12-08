@@ -42,33 +42,23 @@ export function moreCountAt(data: usize, a: u64, b: u64): u64 {
 }
 
 /**
- * Are bytes `a..b` a typed array's hidden `[buffer]: …` (`%o`), its last entry? No key the
- * printer writes starts with `[bu` and has `]: ` where `[buffer]: ` has it.
+ * How many hidden entries (`%o`) end a container whose last entry is bytes `a..b`: 1 after an
+ * array's `[length]: n`, 5 after a typed array's `[buffer]: …`, else 0. No other key the
+ * printer writes starts with `[le` or `[bu` and has `]: ` where those have it.
  */
-export function isBufferAt(data: usize, a: u64, b: u64): bool {
-  return (
-    b >= a + 10 &&
-    at(data, a) == 0x5b &&
-    at(data, a + 1) == 0x62 &&
-    at(data, a + 2) == 0x75 &&
-    at(data, a + 7) == 0x5d &&
-    at(data, a + 8) == 0x3a &&
-    at(data, a + 9) == 0x20
-  );
-}
-
-/** Are bytes `a..b` an array's hidden `[length]: n` (`%o`; no key the printer writes starts so)? */
-export function isLengthAt(data: usize, a: u64, b: u64): bool {
-  // `[le` and `]: ` where `[length]: ` has them: no other entry the printer writes starts so.
-  return (
-    b >= a + 10 &&
-    at(data, a) == 0x5b &&
-    at(data, a + 1) == 0x6c &&
-    at(data, a + 2) == 0x65 &&
-    at(data, a + 7) == 0x5d &&
-    at(data, a + 8) == 0x3a &&
-    at(data, a + 9) == 0x20
-  );
+export function hiddenTailAt(data: usize, a: u64, b: u64): u64 {
+  if (
+    b < a + 10 || at(data, a) != 0x5b || at(data, a + 7) != 0x5d || at(data, a + 8) != 0x3a ||
+    at(data, a + 9) != 0x20
+  ) {
+    return 0;
+  }
+  const c = at(data, a + 1);
+  const d = at(data, a + 2);
+  if (c == 0x6c && d == 0x65) {
+    return 1;
+  }
+  return c == 0x62 && d == 0x75 ? 5 : 0;
 }
 
 /** Are bytes `a..b` a number as the printer writes one (`-1.5`, `1e+21`, `NaN`, `-Infinity`, `3n`)? */

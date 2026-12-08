@@ -7,7 +7,7 @@
 // columns. inspect_layout_render.velt writes what is decided here.
 
 import { BREAK_LENGTH, COMPACT, planColumnsIn } from "velt/lang/hooks/inspect_layout_columns";
-import { isBufferAt, isLengthAt, moreCountAt } from "velt/lang/hooks/inspect_layout_pieces";
+import { hiddenTailAt, moreCountAt } from "velt/lang/hooks/inspect_layout_pieces";
 import { arrayMove, arraySetLen, arrayTruncate, noInline } from "velt/lang/intrinsics";
 
 /** A container stays on one line, has one entry per line, or its entries in columns. */
@@ -289,10 +289,7 @@ export function closeContainer(
 @noInline
 function hiddenTail(l: Layout, base: u64, count: u64): u64 {
   const p = base + (count - 1) * PEND_WORDS;
-  if (isLengthAt(l.data, l.pend[p], l.pend[p + 1])) {
-    return 1;
-  }
-  return isBufferAt(l.data, l.pend[p], l.pend[p + 1]) ? 5 : 0;
+  return hiddenTailAt(l.data, l.pend[p], l.pend[p + 1]);
 }
 
 /**
