@@ -119,36 +119,14 @@ impl BlockCount {
         }
     }
 
-    /// The counts now (frozen ones once [`Self::settle`] returned).
+    /// The counts now (frozen ones once [`Self::freeze`] returned).
     pub(crate) fn get(&self) -> Blocks {
         *self.lock()
     }
 
-    /// Wait until every block allocated so far is freed, or no task that could free one is
-    /// alive (`tasks_alive`), or `deadline` passed. With `freeze`, then freeze the counts: equal
-    /// counts are checked and frozen in one step, so no straggler's allocation slips in between.
-    pub(crate) fn settle(
-        &self,
-        tasks_alive: impl Fn() -> bool,
-        deadline: std::time::Instant,
-        freeze: bool,
-    ) {
-        loop {
-            {
-                let mut b = self.lock();
-                if b.allocated == b.freed {
-                    b.frozen |= freeze;
-                    return;
-                }
-            }
-            // Unfreed blocks: only a task still alive can free them (checked without the lock,
-            // which the tasks need to count).
-            if !tasks_alive() || std::time::Instant::now() >= deadline {
-                self.lock().frozen |= freeze;
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
+    /// Freeze the counts as they are now: what is allocated or freed after is not counted.
+    pub(crate) fn freeze(&self) {
+        self.lock().frozen = true;
     }
 }
 
@@ -162,30 +140,15 @@ pub(crate) fn counting() -> bool {
     false
 }
 
-/// After `main` returned normally (debug runtime with `VELT_RC_STATS=1` only): tasks still
-/// running then (a task whose handle was dropped, the loser of a race) free their blocks when
-/// they finish, so wait while blocks are unfreed and tasks are alive, instead of counting a
-/// straggler as a leak. Up to a minute: a hang guard, which a real leak waits out.
-/// `tasks_alive`: whether any task is still alive. [`freeze`] takes the final count.
-pub fn settle(tasks_alive: impl Fn() -> bool) {
-    settle_blocks(tasks_alive, false);
-}
-
-/// Before [`report`]: [`settle`] again, then freeze the block counts ([`BlockCount`]): what tasks still running allocate after that
-/// is not counted.
-pub fn freeze(tasks_alive: impl Fn() -> bool) {
-    settle_blocks(tasks_alive, true);
-}
-
-fn settle_blocks(tasks_alive: impl Fn() -> bool, freeze: bool) {
+/// Before [`report`], after `main` returned normally (debug runtime with `VELT_RC_STATS=1`
+/// only): freeze the block counts ([`BlockCount`]). The executor in Velt ended every task before
+/// `velt_main` returned (std/lang/hooks/sched_end.velt), so nothing is waited for; a worker still
+/// running allocates after this uncounted.
+pub fn freeze() {
     #[cfg(debug_assertions)]
     if counters::enabled() {
-        use std::time::{Duration, Instant};
-        let deadline = Instant::now() + Duration::from_secs(60);
-        counters::BLOCKS.settle(tasks_alive, deadline, freeze);
+        counters::BLOCKS.freeze();
     }
-    #[cfg(not(debug_assertions))]
-    let _ = (tasks_alive, freeze);
 }
 
 /// Print the counters (debug runtime with `VELT_RC_STATS=1` only). Called at process exit.
@@ -210,23 +173,20 @@ pub fn report() {
 #[cfg(test)]
 mod tests {
     use super::BlockCount;
-    use std::cell::Cell;
-    use std::time::{Duration, Instant};
 
     fn counts(c: &BlockCount) -> (u64, u64) {
         let b = c.get();
         (b.allocated, b.freed)
     }
 
-    /// #804: a task still running after `main` returned allocated its result between the moment
-    /// the counts were seen equal and the report, which then showed a leak.
+    /// #804: a worker still running after `main` returned allocated its result between the moment
+    /// the counts were taken and the report, which then showed a leak.
     #[test]
-    fn a_straggler_allocating_after_the_counts_settled_is_not_a_leak() {
+    fn a_straggler_allocating_after_the_freeze_is_not_a_leak() {
         let c = BlockCount::new();
         c.alloc();
         c.free();
-        let far = Instant::now() + Duration::from_secs(60);
-        c.settle(|| true, far, true);
+        c.freeze();
         // The straggler finishes now: it allocates its result, and the process exits before
         // anything frees it.
         c.alloc();
@@ -235,44 +195,22 @@ mod tests {
         assert_eq!(counts(&c), (1, 1));
     }
 
-    /// Waiting before the runtime drops what is left in channels must not freeze the counts:
-    /// those frees still count.
     #[test]
-    fn waiting_without_freezing_keeps_counting() {
-        let c = BlockCount::new();
-        c.settle(|| true, Instant::now() + Duration::from_secs(60), false);
-        c.alloc();
-        c.free();
-        assert_eq!(counts(&c), (1, 1));
-    }
-
-    #[test]
-    fn settling_waits_for_a_task_that_frees_its_blocks() {
+    fn a_leak_is_counted_and_frozen() {
         let c = BlockCount::new();
         c.alloc();
-        c.alloc();
-        c.free();
-        // The task frees its block on the third look and then ends.
-        let looks = Cell::new(0);
-        let alive = || {
-            looks.set(looks.get() + 1);
-            if looks.get() == 3 {
-                c.free();
-            }
-            looks.get() < 3
-        };
-        c.settle(alive, Instant::now() + Duration::from_secs(60), true);
-        assert_eq!(counts(&c), (2, 2));
-        assert_eq!(looks.get(), 3);
-    }
-
-    #[test]
-    fn a_leak_with_no_task_left_is_counted_and_frozen() {
-        let c = BlockCount::new();
-        c.alloc();
-        c.settle(|| false, Instant::now() + Duration::from_secs(60), true);
+        c.freeze();
         c.alloc();
         c.free();
         assert_eq!(counts(&c), (1, 0));
+    }
+
+    #[test]
+    fn counts_change_until_frozen() {
+        let c = BlockCount::new();
+        c.alloc();
+        c.alloc();
+        c.free();
+        assert_eq!(counts(&c), (2, 1));
     }
 }
