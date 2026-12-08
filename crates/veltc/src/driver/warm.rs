@@ -156,7 +156,7 @@ fn warm_inner(
                 *p
             }
             Err(why) => {
-                sess.warm_refused = Some(why);
+                sess.warm_refused = Some(on_use_refusal(kept, why));
                 return Ok(None);
             }
         };
@@ -391,7 +391,19 @@ fn reparsed(
             sess.diagnostics.extend(diags);
             Fast::Checked(checked, edited_files)
         }
-        Err(why) => Fast::Refused(why),
+        Err(why) => Fast::Refused(on_use_refusal(kept, why)),
+    }
+}
+
+/// Why a warm reload refused, `why`, said as the std it may need when the reload reported an
+/// error while a prelude module loaded on use was not loaded: as for a cold check (`sema_stage`),
+/// the error may be a name that module adds (an edit's first `setTimeout`), so the cold front end
+/// loads what the edited program names and checks again with the whole prelude if errors remain.
+fn on_use_refusal(kept: &velt_sema::KeptCheck, why: String) -> String {
+    if kept.on_use_left() && why.contains("it reports something") {
+        format!("the edit may name what a std prelude module loaded on use adds ({why})")
+    } else {
+        why
     }
 }
 

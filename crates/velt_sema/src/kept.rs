@@ -270,6 +270,7 @@ impl PendingKept {
         Ok(KeptCheck {
             owned: self.owned,
             checked: self.checked,
+            on_use_left: false,
         })
     }
 }
@@ -287,6 +288,9 @@ pub struct KeptCheck {
     owned: Owned,
     /// Where the rewrites' copy the context checked is, when `owned.stage` holds it.
     checked: Place,
+    /// The check was made while a prelude module loaded on use was not loaded (#2248), which the
+    /// driver knows from the load ([`KeptCheck::set_on_use_left`]).
+    on_use_left: bool,
 }
 
 // SAFETY: as for `PendingKept`.
@@ -295,6 +299,19 @@ unsafe impl Send for KeptCheck {}
 impl KeptCheck {
     fn cx(&self) -> &Ctx<'static> {
         &self.owned.ctx
+    }
+
+    /// Records that the check was made while a prelude module loaded on use was not loaded: a
+    /// reload that reports an error then may lack a name that module adds, which only a load
+    /// again finds.
+    pub fn set_on_use_left(&mut self, left: bool) {
+        self.on_use_left = left;
+    }
+
+    /// Whether [`KeptCheck::set_on_use_left`] recorded that a prelude module loaded on use was not
+    /// loaded.
+    pub fn on_use_left(&self) -> bool {
+        self.on_use_left
     }
 
     /// The modules the context checked, their paths in order (generated ones included).

@@ -369,7 +369,11 @@ fn check_program(
         // unchanged (`generate::check`, `check_offered`).
         let adopted = unsafe { h.pending.adopt(input, h.sources, h.loads) };
         sess.kept = match (&hir, adopted) {
-            (Ok(_), Ok(kept)) => Some(kept),
+            (Ok(_), Ok(mut kept)) => {
+                // After a check again with the whole prelude nothing is left to load on use.
+                kept.set_on_use_left(loaded.state.on_use_pending());
+                Some(kept)
+            }
             _ => None,
         };
     }

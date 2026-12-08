@@ -45,6 +45,7 @@ fn build(dir: &Path, std: &Path) -> (bool, String, usize) {
         .current_dir(dir)
         .env("VELT_STD", std)
         .env("VELT_BUILD_CACHE", "0")
+        .env("VELT_DEBUG_ON_USE", "1")
         .output()
         .unwrap();
     let err = String::from_utf8_lossy(&o.stderr).into_owned();
@@ -75,7 +76,9 @@ fn a_mid_check_vector_method_may_not_shadow_one() {
 
     // velt/simd's own `sum`: the program's `v.sum()` was checked against velt/simd's block, which
     // the new one would take over. Refused, checked again with it up front, where the two
-    // equally specific blocks are ambiguous at the call, as when both load up front.
+    // equally specific blocks are ambiguous at the call, as when both load up front. That check
+    // found an error while prelude modules loaded on use were not loaded, so it is checked once
+    // more with the whole prelude (#2248), which reports the same error.
     std::fs::write(
         &hook,
         format!("{original}\nextend i8x16 {{\n  sum(): i8 {{\n    return 0;\n  }}\n}}\n"),
@@ -88,7 +91,14 @@ fn a_mid_check_vector_method_may_not_shadow_one() {
         err.contains("ambiguous extension method `sum` on `i8x16`"),
         "{err}"
     );
-    assert_eq!(checks, 2, "checked again with the module up front: {err}");
+    assert_eq!(
+        checks, 3,
+        "checked again with the module up front, then the whole prelude: {err}"
+    );
+    assert!(
+        err.contains("checked again with the whole prelude"),
+        "{err}"
+    );
 }
 
 /// A program's blanket `extend` whose method shares a name with one of velt/simd's (#3696's
@@ -169,6 +179,7 @@ fn the_recovered_check_takes_a_late_refusal_too() {
         .current_dir(root)
         .env("VELT_STD", &real)
         .env("VELT_BUILD_CACHE", "0")
+        .env("VELT_DEBUG_ON_USE", "1")
         .output()
         .unwrap();
     let err = String::from_utf8_lossy(&o.stderr);
