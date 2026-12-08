@@ -204,9 +204,9 @@ pub(crate) fn walks(cx: &Ctx, d: DefId) -> bool {
 
 /// The definitions below `n` an analysis whose answer depends on the std code a program has
 /// reads ([`walks`]), for a loop over every definition that asks before it reads one: reading a
-/// definition of std's unit decodes it.
-pub(crate) fn walked<'a>(cx: &'a Ctx, n: usize) -> impl Iterator<Item = usize> + 'a {
-    (0..n).filter(move |&i| walks(cx, DefId(i as u32)))
+/// definition of std's unit decodes it. A list, so the loop may write `cx`.
+pub(crate) fn walked(cx: &Ctx, n: usize) -> Vec<usize> {
+    (0..n).filter(|&i| walks(cx, DefId(i as u32))).collect()
 }
 
 /// [`units_live_set`]'s walk.

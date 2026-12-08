@@ -107,12 +107,11 @@ impl Literals {
     /// Scan the program's bodies (before any is taken out of `cx.defs`).
     pub(in crate::ownership) fn scan(cx: &Ctx) -> Literals {
         let mut out = Literals::default();
-        for (i, d) in cx.defs.iter().enumerate() {
+        // In a check by units, std's code the program has (`lazy_std::walks`), asked before a
+        // definition is read (reading decodes it).
+        for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
             let def = DefId(i as u32);
-            // In a check by units, std's code the program has (`lazy_std::walks`).
-            if !crate::body::lazy_std::walks(cx, def) {
-                continue;
-            }
+            let d = &cx.defs[i];
             // Function values std makes reach the program only through std's API; they come
             // with its declared effects (step 2), not with this join.
             let std = match cx.try_fn(def) {
