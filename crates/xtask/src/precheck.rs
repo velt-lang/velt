@@ -270,6 +270,7 @@ pub fn run(root: &Path, sel: &Selection, reason: &str) -> Result<(), String> {
     }
     if sel.std_lint != StdLint::None {
         std_lint(&mut r, &sel.std_lint);
+        std_words(&mut r);
     }
     file_sizes(&mut r, &sel.sized);
     timing(&mut r, &sel.timed);
@@ -344,6 +345,23 @@ fn std_lint(r: &mut Runner, which: &StdLint) {
         &mut lint,
         "follow the message of each problem: std files live in module folders, an index.velt only \
          re-exports, one exported class per file, at most 400 lines",
+    );
+}
+
+/// std's list of the on-use words each file names (velt_loader `on_use_named.rs`), made again
+/// with this checkout's `velt` and std when std files changed: it prints how many entries were
+/// stale, and the list is left changed for the commit, as `cargo fmt` leaves its fixes. Builds
+/// read it only while an entry matches its file, so a stale one costs a scan, never a failure.
+fn std_words(r: &mut Runner) {
+    let velt = target_dir(r.root).join("debug").join(exe("velt"));
+    let mut words = Command::new(velt);
+    words
+        .env("VELT_STD", r.root.join("std"))
+        .args(["cache", "std-words", "--write"]);
+    r.step(
+        "std's list of named words (std/prelude/on_use_words.txt)",
+        &mut words,
+        "run `cargo run -p veltc --bin velt -- cache std-words --write` and read its error",
     );
 }
 

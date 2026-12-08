@@ -60,6 +60,7 @@ mod locate;
 mod more;
 mod old_extension;
 mod on_use;
+pub mod on_use_named;
 #[cfg(test)]
 mod on_use_tests;
 mod paths;

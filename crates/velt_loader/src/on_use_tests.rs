@@ -348,3 +348,82 @@ fn a_std_file_s_words_are_kept_by_its_contents() {
         "the edited file scanned again"
     );
 }
+
+/// The prelude modules a load of `src` over `std` loads with no build cache, and how many sources
+/// it scanned for their words.
+fn loaded_without_cache(std: &Path, src: &str) -> (Vec<String>, usize) {
+    crate::on_use::SCANNED.with(|n| n.set(0));
+    let (l, _) = load(std, src, true, false);
+    let names = prelude(&l).iter().map(|s| s.to_string()).collect();
+    (names, crate::on_use::SCANNED.with(|n| n.replace(0)))
+}
+
+/// With std's list of the words each file names (`on_use_named.rs`), a build with no cache scans
+/// only the program's own modules, and loads what it loads without the list.
+#[test]
+fn a_std_file_s_listed_words_spare_its_scan() {
+    let tmp = std_root(&[(
+        "lang/hooks/uses_wide.velt",
+        "export function w(n: i64): i64 { return n.widened(); }\n",
+    )]);
+    let tick = "function main() { tick(); }\n";
+    let (without, scans) = loaded_without_cache(tmp.path(), tick);
+    assert_eq!(without, ["core", "clock", "late"]);
+    assert!(scans > 1, "{scans}");
+    let r = crate::on_use_named::refresh(tmp.path(), true).unwrap();
+    assert!(r.written && r.stale == r.files, "{r:?}");
+    assert_eq!(
+        crate::on_use_named::refresh(tmp.path(), true).unwrap(),
+        crate::on_use_named::Refresh {
+            files: r.files,
+            stale: 0,
+            written: false
+        }
+    );
+    assert_eq!(loaded_without_cache(tmp.path(), tick), (without, 1));
+}
+
+/// Nothing depends on the list being current: an entry of a file edited since, a file the list
+/// lacks, and a list made for other on-use words are scanned as without it.
+#[test]
+fn a_stale_or_missing_entry_of_std_s_list_is_scanned() {
+    let tmp = std_root(&[]);
+    let list = tmp.path().join(crate::on_use_named::NAMED_LIST);
+    let tick = "function main() { tick(); }\n";
+    crate::on_use_named::refresh(tmp.path(), true).unwrap();
+    // `clock` edited since the list: it no longer names `late`.
+    let clock = tmp.path().join("prelude/clock.velt");
+    fs::write(&clock, "export function tick(): i64 { return 2; }\n").unwrap();
+    let (names, scans) = loaded_without_cache(tmp.path(), tick);
+    assert_eq!(names, ["core", "clock"]);
+    assert_eq!(scans, 2, "the program and the edited file");
+    // `clock` names `late` again, and the list has no line for it.
+    fs::write(
+        &clock,
+        "export function tick(): i64 { return lateOne(); }\n",
+    )
+    .unwrap();
+    let text = fs::read_to_string(&list).unwrap();
+    let without_clock: String = (text.lines())
+        .filter(|l| !l.starts_with("prelude/clock.velt "))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    assert_ne!(text, without_clock);
+    fs::write(&list, &without_clock).unwrap();
+    let (names, scans) = loaded_without_cache(tmp.path(), tick);
+    assert_eq!(names, ["core", "clock", "late"]);
+    assert_eq!(scans, 2, "the program and the file the list lacks");
+    // A list made for other words: every file is scanned.
+    crate::on_use_named::refresh(tmp.path(), true).unwrap();
+    let text = fs::read_to_string(&list).unwrap();
+    let other: String = (text.lines())
+        .map(|l| match l.strip_prefix("words ") {
+            Some(_) => "words 00\n".to_string(),
+            None => format!("{l}\n"),
+        })
+        .collect();
+    fs::write(&list, other).unwrap();
+    let (names, scans) = loaded_without_cache(tmp.path(), tick);
+    assert_eq!(names, ["core", "clock", "late"]);
+    assert!(scans > 2, "{scans}");
+}

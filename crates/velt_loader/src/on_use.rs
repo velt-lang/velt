@@ -47,6 +47,9 @@ pub(crate) struct State {
     /// The words of every on-use module, loaded or not, once each: a std file's words found in
     /// code are kept for all of them ([`StdParser::words_named`]), so they serve any later load.
     pub words: Vec<String>,
+    /// The words each std file names as std lists them ([`crate::on_use_named`]), for a file
+    /// with no cache entry.
+    pub named: crate::on_use_named::Named,
 }
 
 /// The words of every module of `on_use`, once each, in order.
@@ -70,11 +73,18 @@ impl crate::Loader<'_, '_> {
             .and_then(|path| vpm::probe::read_to_string(&path).ok());
         let listed = list.as_deref().map(listed_words).unwrap_or_default();
         let (pending, unread) = on_use_modules(&files[core..], &self.std_parser, &listed);
+        let words = all_words(&pending);
+        let named = (self.opts.std_root.as_ref())
+            .map(|std| std.join(crate::on_use_named::NAMED_LIST))
+            .and_then(|path| vpm::probe::read_to_string(&path).ok())
+            .map(|src| crate::on_use_named::Named::read(&src, &words))
+            .unwrap_or_default();
         self.on_use = State {
-            words: all_words(&pending),
+            words,
             pending,
             scanned: 0,
             all,
+            named,
         };
         files.truncate(core);
         files.extend(unread);
@@ -100,15 +110,25 @@ impl crate::Loader<'_, '_> {
             if !kept(m) {
                 return named_words(src, &m.ast, words);
             }
-            let plain_ts = vpm::sources::is_plain_ts(&self.sm.get(m.file).path);
+            let path = &self.sm.get(m.file).path;
+            let wanted = |found: &[String]| -> Vec<String> {
+                (found.iter())
+                    .filter(|w| words.contains(&w.as_str()))
+                    .cloned()
+                    .collect()
+            };
+            // As std lists them, while the file is the one listed; else kept in the build cache.
+            let listed = crate::on_use_named::list_path(&std, path)
+                .and_then(|file| state.named.get(&file, src).map(wanted));
+            if let Some(listed) = listed {
+                return listed;
+            }
+            let plain_ts = vpm::sources::is_plain_ts(path);
             let all: Vec<&str> = state.words.iter().map(String::as_str).collect();
             let found = self
                 .std_parser
                 .words_named(src, plain_ts, &all, || named_words(src, &m.ast, &all));
-            found
-                .into_iter()
-                .filter(|w| words.contains(&w.as_str()))
-                .collect()
+            wanted(&found)
         };
         let due = due(&mut state.pending, &self.modules, from, named);
         self.on_use.scanned = self.modules.len();

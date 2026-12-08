@@ -101,6 +101,21 @@ pub fn warm_command(background: bool) -> Result<(), String> {
     failures(&failed, &hooks_failed).map_or(Ok(()), Err)
 }
 
+/// `velt cache std-words [--write]` (internal): how many entries of std's list of the on-use words
+/// each file names are stale (velt_loader `on_use_named.rs`); with `write`, the list made again.
+pub fn std_words_command(write: bool) -> Result<(), String> {
+    let std = velt_loader::std_root().ok_or("no std library found")?;
+    let r = velt_loader::on_use_named::refresh(&std, write)?;
+    let done = if r.written { ", made again" } else { "" };
+    println!(
+        "std/{}: {} files, {} entries stale{done}",
+        velt_loader::on_use_named::NAMED_LIST,
+        r.files,
+        r.stale
+    );
+    Ok(())
+}
+
 /// `velt cache hooks --out <dir> [--target <triple>]`: write the object and manifest of every
 /// prebuilt hook module into `<out>/<target>`, `out` being a toolchain's `lib/hooks`
 /// (`std_cache::shipped`), compiled for `target` (default: the host) and its default CPU. For

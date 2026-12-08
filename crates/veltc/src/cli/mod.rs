@@ -222,6 +222,10 @@ pub enum Command {
         say: bool,
         objects: Vec<PathBuf>,
     },
+    /// `velt cache std-words [--write]` (internal, not in the help): how many entries of std's
+    /// list of the on-use words each file names are stale (velt_loader `on_use_named.rs`);
+    /// `--write`: make the list again (`cargo xtask precheck` runs it when std files changed).
+    CacheStdWords { write: bool },
     /// `velt completions <shell>`.
     Completions(Shell),
     /// `velt add <name>[@<req>] [--path <dir>]`.
@@ -466,6 +470,12 @@ fn parse_cache(rest: Vec<OsString>) -> Result<Command, String> {
                 "usage: velt cache hook-library --target <t> --key <hex> [--say] <object>..."
                     .into(),
             ),
+        },
+        // Internal: `cargo xtask precheck` keeps std's list of named words current.
+        Some((action, rest)) if action == "std-words" => match rest {
+            [] => Ok(Command::CacheStdWords { write: false }),
+            [w] if w == "--write" => Ok(Command::CacheStdWords { write: true }),
+            _ => Err("usage: velt cache std-words [--write]".into()),
         },
         Some((other, _)) => Err(format!(
             "unknown action `{other}`: `velt cache warm` (`velt clean --cache` removes the cache)"

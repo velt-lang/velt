@@ -45,6 +45,8 @@ pub struct LoadState {
     pub(crate) on_use: Vec<crate::on_use::OnUse>,
     /// The words of every prelude module loaded on use ([`crate::on_use::State::words`]).
     pub(crate) on_use_words: Vec<String>,
+    /// The words each std file names as std lists them ([`crate::on_use::State::named`]).
+    pub(crate) on_use_named: crate::on_use_named::Named,
 }
 
 impl<'a, 'o> Loader<'a, 'o> {
@@ -74,6 +76,7 @@ impl<'a, 'o> Loader<'a, 'o> {
             on_use: crate::on_use::State {
                 pending: state.on_use,
                 words: state.on_use_words,
+                named: state.on_use_named,
                 ..Default::default()
             },
             warned_old_extension: state.warned_old_extension,
@@ -116,6 +119,7 @@ impl<'a, 'o> Loader<'a, 'o> {
             warned_old_extension: self.warned_old_extension,
             on_use: self.on_use.pending,
             on_use_words: self.on_use.words,
+            on_use_named: self.on_use.named,
         }
     }
 }

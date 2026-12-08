@@ -62,6 +62,7 @@ pub fn execute(cmd: Command) -> ExitCode {
         Command::Clean { cache: true } => clean::clean_cache_command(),
         Command::CacheWarm { background } => warm::warm_command(background),
         Command::CacheHooks { out, target } => warm::hooks_command(&out, target.as_deref()),
+        Command::CacheStdWords { write } => warm::std_words_command(write),
         Command::CacheHookLibrary {
             target,
             key,
