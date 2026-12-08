@@ -4,7 +4,7 @@
  * What a typed array's `[INSPECT]()` returns: `console.log` prints its `values` after the class's
  * name and length (`Uint8Array(2) [ 1, 2 ]`), and `%o` (Node's `showHidden`) the hidden entries
  * after them: `[BYTES_PER_ELEMENT]: bytesPerElement, [length], [byteLength], [byteOffset]:
- * byteOffset, [buffer]: ArrayBuffer { [byteLength]: bufferLength }`, which only these numbers
+ * byteOffset, [buffer]: ArrayBuffer { byteLength: bufferLength }`, which only these numbers
  * need. crates/velt_vir/src/lower/glue/format_inspect.rs knows it by name.
  */
 export struct TypedInspect {
