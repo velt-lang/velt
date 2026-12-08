@@ -24,9 +24,7 @@ import {
   strByteLen,
   strDataAddress,
 } from "velt/lang/intrinsics";
-
-/** An owned copy of `s` (a view of the bytes it borrows): inline when short. */
-declare function velt_rt_str_own(s: string): string;
+import { ownedText } from "velt/lang/string/owned";
 
 declare c("c") function memcpy$host(dst: u8[], src: Ptr<u8>, n: usize): Ptr<u8>;
 
@@ -110,7 +108,7 @@ function utf8Units(p: usize, len: usize): u64 {
 function hostStrNew(out: usize, p: usize, len: usize): void {
   const units = utf8Units(p, len);
   // The copy is made while the buffer is alive: the view borrows its bytes.
-  const s = velt_rt_str_own(strBorrowedWords(p as u64, (units << 32) | (len as u64)));
+  const s = ownedText(strBorrowedWords(p as u64, (units << 32) | (len as u64)));
   // SAFETY: `p` is that buffer, taken once.
   unsafe {
     rawFree(p, blockSize(len));
