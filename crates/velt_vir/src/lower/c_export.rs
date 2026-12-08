@@ -30,8 +30,14 @@ const SCHED_EXPORTS: &str = "std_sched_";
 /// Std's exports that run no task code, so the executor holds nothing around their calls: the
 /// stdout writer's flush at the end of the process or of a thread (std/lang/hooks/out_native.velt
 /// `flushAtExit`) writes bytes and frees blocks. Every native program that prints registers it at
-/// its start, and the hold's release (sched_foreign.velt) reaches the whole executor.
-const UNHELD_EXPORTS: &[&str] = &["std_stdout_flush_at_exit"];
+/// its start, and the hold's release (sched_foreign.velt) reaches the whole executor. The checking
+/// allocator's fault handlers (std/lang/hooks/heap_check_guard_*.velt), installed by every build
+/// that links a debug runtime, report a fault or put the previous handler back.
+const UNHELD_EXPORTS: &[&str] = &[
+    "std_stdout_flush_at_exit",
+    "std_heap_check_fault",
+    "std_heap_check_exception",
+];
 
 /// The exports of the modules std calls by role (`hookCall`, #2882), which a program loads only
 /// when live code calls them, as std loaded on demand does (the blocking pool's thread function).

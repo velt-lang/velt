@@ -1207,15 +1207,17 @@ A build that links a debug runtime takes std's checking variant of the hooks ins
 (std/lang/hooks/heap_check.velt, the `debug-runtime` variant of `#heap-c`): mimalloc's functions
 as above, and when the program runs with `VELT_RT_DEBUG_ALLOC=1` every block is checked (the layout
 of the runtime's own `DebugAlloc`: a header and canaries, the poison and the quarantine, the guard's
-fault handler) and with `VELT_RC_STATS=1` counted. `velt_main` then calls std's `heapStart` first
-(it reads the variables) and `heapEnd(code, statics table)` last (the counters' `rc stats:` report,
+fault handler) and with `VELT_RC_STATS=1` counted. Its `heapStart` reads the variables, and
+`velt_main` calls `heapEnd(code, statics table)` last (the counters' `rc stats:` report,
 after the static atomics' release, and the quarantine's check), and `heap_calls` turns every call
 of `velt_rt_exit` into std's `heapExit`, which reports and checks before it exits. Behind the
 variant's mode test an allocation is a call that stays, so a release build that links a debug
 runtime keeps the objects that don't escape, which a release runtime's build doesn't allocate. A debug build
 links the shared runtime, which keeps its mimalloc to itself: the static runtime archive is searched
 last for mimalloc's functions (velt_link's helpers archive), so the program has its own copy, whose
-blocks the runtime's Rust never frees.
+blocks the runtime's Rust never frees. The runtime's start sets up only its own copy (arenas commit
+memory as it is used), so every native build's `velt_main` calls `heapStart` first, which sets the
+same default on the copy the hooks call (`mi_option_set_default`).
 
 Every wasm32-wasip1 build, debug or release, calls the same hooks, over wasi-libc's allocator
 instead (std/lang/hooks/heap_wasi.velt, the `wasi` variant of `#heap-c`): `malloc` for an

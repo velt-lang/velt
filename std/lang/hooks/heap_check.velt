@@ -49,6 +49,7 @@ const POISON_OFFSET: usize = 0xa5a5a0;
 
 /** Reads the variables and makes the state they ask for: `velt_main`'s first call. */
 export function blockStart(): void {
+  plain.blockStart();
   if (q.mode() != 0) {
     return;
   }

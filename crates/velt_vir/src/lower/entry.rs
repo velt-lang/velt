@@ -32,9 +32,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let mut lw = FnLower::bare(cx, vec![]);
         // Before any string can be freed: the runtime's position cache reads std's epoch.
         lw.register_statics();
-        // Before the first block: std's checking allocator reads its variables
-        // (`LowerOptions::heap_checks`).
-        if lw.cx.heap_checks {
+        // Before the first block: std's allocator sets mimalloc up, and its checking variant
+        // reads its variables (`LowerOptions::heap_checks`). Every native build with the hooks:
+        // one that links the shared runtime has a mimalloc of its own.
+        if lw.cx.heap_hooks && !lw.cx.target.trim().starts_with("wasm") {
             hooks::heap_start(&mut lw).emit(&mut lw);
         }
         // Before any other Velt code: every run-time CPU check reads the word this computes.

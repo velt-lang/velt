@@ -10,6 +10,7 @@
 //! compiles std for the release runtime it is installed beside (the heap hooks, about 1,900
 //! lines on Linux), so `cargo test --release` is not the reference.
 
+mod ir_lines;
 mod no_window;
 mod test_dir;
 
@@ -25,6 +26,7 @@ fn ir_of(src: &str, flags: &[&str]) -> String {
     let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
         .args(["build", "main.velt", "--emit", "llvm"])
         .args(flags)
+        .env("VELT_HEAP_HOOKS", ir_lines::HOOKS)
         .current_dir(dir.path())
         .output()
         .unwrap();
@@ -90,7 +92,7 @@ const READ_BUDGET: usize = 86_500;
 #[test]
 fn one_proxy_stays_within_its_budget() {
     let ir = release_ir(READ);
-    let lines = ir.lines().count();
+    let lines = ir_lines::without_checks(&ir);
     assert!(
         lines <= READ_BUDGET,
         "one `new Proxy` is {lines} lines of release IR, over its budget of {READ_BUDGET}"
@@ -137,7 +139,7 @@ const PRINTS_ANY_BUDGET: usize = 73_500;
 
 #[test]
 fn printing_an_any_stays_within_its_budget() {
-    let lines = release_ir(PRINTS_ANY).lines().count();
+    let lines = ir_lines::without_checks(&release_ir(PRINTS_ANY));
     assert!(
         lines <= PRINTS_ANY_BUDGET,
         "printing an `any` is {lines} lines of release IR, over its budget of {PRINTS_ANY_BUDGET}"

@@ -5,6 +5,7 @@
 //! Hello world went from 133 lines of release IR to 8,795 with the check's first version; the
 //! budget below keeps it from growing back unnoticed.
 
+mod ir_lines;
 mod no_window;
 mod test_dir;
 
@@ -46,7 +47,8 @@ mod test_dir;
 /// are std's builder (#2196 S4 step 3b): the start-up check builds its message with
 /// `strbufNew`, `strAppend` and `strbufFinish`, where the runtime's builder took a call each, and
 /// so Windows reaches append.velt as the other targets' end of a panic's line did already.
-/// Prebuilt in a real build.
+/// Prebuilt in a real build. With a debug runtime, std's checking allocator is left out of the
+/// count (`ir_lines`): about 7,900 lines on x86-64 Linux that a release runtime's build lacks.
 const HELLO_BUDGET: usize = 24_200;
 
 #[test]
@@ -72,11 +74,12 @@ fn hello_world_with_the_start_up_check_stays_within_its_budget() {
             ])
             .current_dir(dir.path())
             .env_remove("VELT_CPU")
+            .env("VELT_HEAP_HOOKS", ir_lines::HOOKS)
             .output()
             .unwrap();
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(out.status.success(), "{target}: {err}");
-        let lines = String::from_utf8_lossy(&out.stdout).lines().count();
+        let lines = ir_lines::without_checks(&String::from_utf8_lossy(&out.stdout));
         assert!(
             lines <= HELLO_BUDGET,
             "{target}: hello world is {lines} lines of release IR, over its budget of {HELLO_BUDGET}"

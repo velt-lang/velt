@@ -6,6 +6,9 @@
 //! - A view alive across a caught throw (unwinding through the cleanup pads), a view returned
 //!   (its buffer outlives the page), and `using` objects whose dispose prints, in Node's order.
 //! - An object a `WeakRef` holds stays on the heap: the weak table knows it by its address.
+//!
+//! Objects only LLVM would keep in locals (plain ones that don't escape) stay allocated here:
+//! with the debug runtime, std's checking allocator is a call LLVM doesn't remove.
 
 mod no_window;
 mod rc_stats;
@@ -191,8 +194,10 @@ fn an_object_a_weak_ref_holds_stays_on_the_heap() {
     let (out, err) = velt(WEAK, &["run", "--release"]);
     assert_eq!(out, "135\n", "{err}");
     let (made, _) = blocks(&err);
-    // `weakly`'s ten cells; `cyclic`'s, plain objects, were in locals before #1718.
-    assert_eq!(made, 10, "{err}");
+    // `weakly`'s ten cells, and `cyclic`'s plain objects, which a release runtime's build keeps in
+    // locals (as before #1718): behind the debug runtime's checking allocator a block is a call
+    // that stays (rt_abi.md "Memory").
+    assert_eq!(made, 20, "{err}");
     let (all, freed) = balance(&err);
     assert_eq!(all, freed, "{err}");
 }

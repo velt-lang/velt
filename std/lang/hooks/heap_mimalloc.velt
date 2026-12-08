@@ -20,6 +20,11 @@ declare c("c") function mi_realloc_aligned(
 declare c("c") function mi_free(p: Ptr<u8> | null): void;
 declare c("c") function mi_zalloc(size: usize): Ptr<u8> | null;
 declare c("c") function mi_zalloc_aligned(size: usize, alignment: usize): Ptr<u8> | null;
+// `long value`: 64 bits, or 32 on Windows, whose callee reads the register's low half.
+declare c("c") function mi_option_set_default(option: i32, value: i64): void;
+
+/** mimalloc's `mi_option_arena_eager_commit`. */
+const ARENA_EAGER_COMMIT: i32 = 4;
 
 /** The alignment of every `mi_malloc` block. */
 const MIN_ALIGN: u64 = 8;
@@ -89,9 +94,20 @@ export function blockFree(p: u64, size: u64, align: u64): void {
   }
 }
 
-/** Nothing to set up: only the checking variant (heap_check.velt) has a start. */
+/**
+ * Before the first block (`heapStart`): arenas commit memory as it is used, as velt_rt's
+ * `mem::configure` sets the runtime's mimalloc. A link against the shared runtime has a mimalloc
+ * of its own (the static runtime's member), which the runtime's start doesn't reach: committed
+ * eagerly on Linux, each worker's first blocks made 2 MiB resident. Only a default:
+ * `MIMALLOC_ARENA_EAGER_COMMIT` still overrides it.
+ */
 @inline("always")
-export function blockStart(): void {}
+export function blockStart(): void {
+  // SAFETY: sets an option's default before the arenas read it; no other effect.
+  unsafe {
+    mi_option_set_default(ARENA_EAGER_COMMIT, 0);
+  }
+}
 
 /** Nothing to report: only the checking variant has an end. */
 @inline("always")
