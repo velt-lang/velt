@@ -14,7 +14,8 @@
 //!   mimalloc directly would reach it without its header, and its counts would leave it out. The
 //!   variables are read when the program runs, so only the runtime tells;
 //! - with a runtime built without the `mimalloc` feature, which has no `mi_*` functions to link;
-//! - when the runtime's symbol index can't be read (no runtime found, not an archive);
+//! - when the runtime's symbol index can't be read (no runtime found, not an archive; a file
+//!   that stays unreadable, after the reader's tries, also prints a warning);
 //! - when the build itself sets `VELT_RT_DEBUG_ALLOC=1` or `VELT_RC_STATS=1`.
 //!
 //! `VELT_HEAP_HOOKS=0` turns them off; `VELT_HEAP_HOOKS=1` turns them on with a debug runtime
@@ -37,11 +38,30 @@ pub(super) fn heap_hooks(release: bool, jit: bool, target: &str) -> bool {
     // Read only for a release build that may use the hooks: the symbol index of a debug runtime
     // is a few MB.
     let runtime = || {
-        velt_link::find_runtime_lib(target)
-            .ok()
-            .and_then(|lib| velt_link::runtime_lib_profile(&lib))
+        let lib = velt_link::find_runtime_lib(target).ok()?;
+        let profile = velt_link::read_runtime_lib_profile(&lib);
+        readable(profile, |e| {
+            crate::style::warning(&format!(
+                "could not read the runtime library {} ({e}): this release build allocates \
+                 through the runtime's functions instead of std's heap hooks",
+                lib.display()
+            ))
+        })
     };
     decide(env, runtime)
+}
+
+/// The profile read, or none when the runtime library found couldn't be read (after
+/// `read_runtime_lib_profile`'s tries): then `warn` says so, since the build gets other code than
+/// with a runtime it reads.
+fn readable(
+    profile: std::io::Result<Option<RuntimeProfile>>,
+    warn: impl FnOnce(&std::io::Error),
+) -> Option<RuntimeProfile> {
+    profile.unwrap_or_else(|e| {
+        warn(&e);
+        None
+    })
 }
 
 /// [`heap_hooks`] for a WebAssembly build: WASI's, unless `VELT_HEAP_HOOKS=0`.
@@ -91,6 +111,26 @@ mod tests {
         // A runtime that can't be read.
         assert!(!with(&[], None));
         assert!(!with(&[("VELT_HEAP_HOOKS", "1")], None));
+    }
+
+    /// A runtime library that stays unreadable gives no hooks, and says so; a profile read, or a
+    /// file that is no archive, says nothing.
+    #[test]
+    fn an_unreadable_runtime_warns() {
+        let mut warned = vec![];
+        let held = Err(std::io::Error::from_raw_os_error(32));
+        assert_eq!(readable(held, |e| warned.push(e.to_string())), None);
+        assert_eq!(warned.len(), 1);
+        let p = RuntimeProfile {
+            debug: false,
+            mimalloc: true,
+        };
+        assert_eq!(
+            readable(Ok(Some(p)), |_| warned.push("read".into())),
+            Some(p)
+        );
+        assert_eq!(readable(Ok(None), |_| warned.push("none".into())), None);
+        assert_eq!(warned.len(), 1);
     }
 
     #[test]

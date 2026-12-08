@@ -522,6 +522,10 @@ impl FnCx<'_, '_> {
                 return self.mk(kind, ret, span);
             }
         }
+        // std without the row: `hook_fn` reported the ICE, nothing more to say.
+        if d.is_none() && self.cx.loads.is_some() {
+            return self.error_expr(span);
+        }
         self.with_temp("#value", h, span, span, |lw, v| {
             lw.prelude_call(
                 name,
