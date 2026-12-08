@@ -209,6 +209,9 @@ unsafe function sum(p: Ptr<f32>, n: usize): f32 { … }
   is read where the parameter is written or through a type alias (`type Flags = readonly
   Flag[]`). The header check compares the elements by the definition they name, and takes
   `void *` as for numbers (`fwrite`, `qsort`).
+- **`Ptr.cast<U>(p)`** (unsafe) is the same address as a pointer to a `U`, `(U *)p` in C: the
+  pointee of `p` is inferred (sema `static_call.rs`; Velt has no partial inference of type
+  arguments otherwise). Nothing is converted or checked; a `Ptr<T> | null` is narrowed first.
 - **A pointer in the language** is Copy, prints as `Ptr(0x7ffd5e8c1a30)`, compares and hashes by
   address, narrows and is truthy, and crosses workers as it is. Text of it (`${p}`, also as an
   element, `${[p]}`), `typeof`, ordering, arithmetic, JSON, a pointer to another C type, and
@@ -800,10 +803,10 @@ must not depend on code elsewhere.
   `Completion<R>` that native code completes once from any thread through a small public C
   header, `velt.h` (`velt_complete`, `velt_fail`, `velt_cancelled`, `velt_alloc`).
 - **Rust crates through `declare c`**: a `crate` library kind, built with cargo, exporting
-  `extern "C"` functions checked against a header generated from the crate; `velt.h` exposing
-  Velt's reactor (socket readiness, wakers, spawning, timers) so crates generic over the standard
-  async I/O traits run on Velt's scheduler without thread hops (the Rust-specific native ABI
-  this replaces is gone, #2563).
+  `extern "C"` functions checked against a header generated from the crate, called like any C
+  library: blocking calls on the library's pool, non-blocking ones through `Completion<R>`, and
+  no reactor API in `velt.h` (owner, 2026-12-03: Rust is treated as any FFI, like C; the
+  Rust-specific native ABI this replaces is gone, #2563).
 - **C++ and Zig sources**, a system library a source needs, and macOS frameworks built from
   sources with a publisher-supplied SDK (`--macos-sdk`).
 - **Fetched sources**: `sources` read from a git repository or a URL pinned by hash.

@@ -585,7 +585,7 @@ fn c_types_are_only_behind_pointers() {
         "{out}"
     );
     assert!(out.contains("a `Ptr<u8>` is not a `Ptr<FILE>`"), "{out}");
-    assert!(out.contains("`Ptr.at<FILE>(Ptr.addressOf(p))`"), "{out}");
+    assert!(out.contains("`Ptr.cast<FILE>(p)`"), "{out}");
     // `Ptr<FILE> | null` for a `Ptr<FILE>`: the same pointee, so the error is about the `null`.
     assert!(!out.contains("a `Ptr<FILE>` is not a `Ptr<FILE>`"), "{out}");
     assert!(out.contains("Ptr<FILE> | null"), "{out}");
