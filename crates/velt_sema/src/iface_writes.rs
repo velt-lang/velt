@@ -53,6 +53,17 @@ pub(crate) struct IfaceWrites {
     /// overload candidate) reports nothing, and one whose check is undone and done again, after
     /// its marks were kept, still reports (#4593).
     pub(crate) part_sites: Vec<(DefId, usize, Span)>,
+    /// Every check of a write through an interface, of a field or a part of one: `(interface,
+    /// write)`, undone with a rolled-back check as [`Self::part_sites`] is. The interface's
+    /// `written` mark and setters outlive such a check, so the implementations that cannot be
+    /// written through ([`Self::setterless`]) are reported from these writes once every body is
+    /// checked: a write checked only in an abandoned trial reports nothing.
+    pub(crate) write_sites: Vec<(DefId, Span)>,
+    /// Implementations that cannot be written through, by `Ctx::impls` index: an object literal
+    /// with a getter and no setter for a field (its span and the field's name), or one made with
+    /// no setters at all (`None`). Recorded when made, undone with a rolled-back check that made
+    /// it, and reported when a write through their interface is left ([`Self::write_sites`]).
+    pub(crate) setterless: Vec<(u32, Option<(Span, String)>)>,
 }
 
 /// How an implementation stores one interface field.
@@ -325,6 +336,15 @@ impl Ctx<'_> {
     }
 
     pub(crate) fn note_setters(&mut self, index: u32, srcs: Vec<SetterSrc>) {
+        // A getter without a setter: an error once a write through the interface is left
+        // (`report_setterless`).
+        let missing = srcs.iter().find_map(|s| match s {
+            SetterSrc::Missing { span, name } => Some((*span, name.clone())),
+            _ => None,
+        });
+        if let Some(m) = missing {
+            self.iface_writes.setterless.push((index, Some(m)));
+        }
         self.iface_writes.sources.insert(index, srcs);
         let iface = self.impls[index as usize].iface;
         if self.iface_written(iface) {
@@ -336,6 +356,7 @@ impl Ctx<'_> {
     /// implementations have setter slots. Returns false (after reporting) when one of them
     /// cannot be written through.
     pub(crate) fn mark_iface_written(&mut self, iface: DefId, span: Span) -> bool {
+        self.iface_writes.write_sites.push((iface, span));
         if self.iface_written(iface) {
             return true;
         }
@@ -363,19 +384,46 @@ impl Ctx<'_> {
         true
     }
 
-    /// An implementation of `iface` with no setters is created after a write through `iface`
-    /// (where the write is): reported as when it existed at the write.
+    /// An implementation of `iface` with no setters is created after a write through `iface`:
+    /// reported as when it existed at the write, once a write through `iface` is left
+    /// (`report_setterless`).
     pub(crate) fn no_setters_after_write(&mut self, index: u32) {
-        let iface = self.impls[index as usize].iface;
-        let Some(&span) = self.iface_writes.written.get(&iface) else {
-            return;
-        };
-        let ty = self.impls[index as usize].ty;
-        let (iname, tn) = (self.iface_name(iface), self.display(ty));
-        self.err(
-            format!("writing a field through `{iname}` is not supported yet: `{tn}` implements it in a way that has no setters"),
-            span,
-        );
+        self.iface_writes.setterless.push((index, None));
+    }
+
+    /// Once every body is checked: each implementation that cannot be written through
+    /// ([`IfaceWrites::setterless`]) whose interface a write left by the program's final checks
+    /// goes through ([`IfaceWrites::write_sites`]), once.
+    fn report_setterless(&mut self) {
+        let list = std::mem::take(&mut self.iface_writes.setterless);
+        let sites = std::mem::take(&mut self.iface_writes.write_sites);
+        let mut seen: FxHashSet<u32> = FxHashSet::default();
+        for (index, missing) in list {
+            let iface = self.impls[index as usize].iface;
+            let Some(&(_, write)) = sites.iter().find(|(i, _)| *i == iface) else {
+                continue;
+            };
+            if !seen.insert(index) {
+                continue;
+            }
+            let iname = self.iface_name(iface);
+            match missing {
+                Some((span, name)) => self.error(
+                    Diagnostic::error(
+                        format!("this object literal has a getter but no setter for `{name}`, which is written through `{iname}`"),
+                        span,
+                    )
+                    .with_note(format!("add `set {name}(v)` to the object literal")),
+                ),
+                None => {
+                    let tn = self.display(self.impls[index as usize].ty);
+                    self.err(
+                        format!("writing a field through `{iname}` is not supported yet: `{tn}` implements it in a way that has no setters"),
+                        write,
+                    );
+                }
+            }
+        }
     }
 
     /// Has field `field` of `iface` (or a part of it) been written through the interface?
@@ -474,6 +522,7 @@ impl Ctx<'_> {
     /// that do not convert back ([`IfaceWrites::unwritable`]).
     pub(crate) fn check_adapter_writes(&mut self) {
         self.report_part_refusals();
+        self.report_setterless();
         let list = std::mem::take(&mut self.iface_writes.unwritable);
         let mut reported = FxHashSet::default();
         for (parts, field) in list {
@@ -619,17 +668,9 @@ impl Ctx<'_> {
                 } => defs.push(crate::collect::getters::getter_only_setter(
                     self, d, self_ty, &name, ty,
                 )),
-                SetterSrc::Missing { span, name } => {
-                    let iname = self.iface_name(iface);
-                    self.error(
-                        Diagnostic::error(
-                            format!("this object literal has a getter but no setter for `{name}`, which is written through `{iname}`"),
-                            span,
-                        )
-                        .with_note(format!("add `set {name}(v)` to the object literal")),
-                    );
-                    return;
-                }
+                // It can't take a write: reported once a write through the interface is left
+                // (`report_setterless`).
+                SetterSrc::Missing { .. } => return,
                 SetterSrc::Unwritable {
                     name,
                     d,
@@ -721,6 +762,7 @@ impl Ctx<'_> {
 crate::units::codec::structs! {
     IfaceWrites {
         written, sources, parts, copied_names, fields, unwritable, array_reads, part_sites,
+        write_sites, setterless,
     }
 }
 crate::units::codec::enums! {

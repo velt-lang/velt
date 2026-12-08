@@ -26,6 +26,8 @@ pub(crate) struct Lens {
     object_copies: [usize; 8],
     fn_values: usize,
     part_sites: usize,
+    write_sites: usize,
+    setterless: usize,
     fn_defs: usize,
     closures: usize,
     reported: usize,
@@ -46,6 +48,8 @@ impl Lens {
             object_copies: cx.object_copies.mark(),
             fn_values: cx.fn_values.len(),
             part_sites: cx.iface_writes.part_sites.len(),
+            write_sites: cx.iface_writes.write_sites.len(),
+            setterless: cx.iface_writes.setterless.len(),
             fn_defs: cx.fn_defs.len(),
             closures: cx.closure_defs.len(),
             reported: cx.rec.reported.len(),
@@ -149,6 +153,8 @@ impl Mark {
         cx.object_copies.rollback(m.object_copies);
         cx.fn_values.truncate(m.fn_values);
         (cx.iface_writes.part_sites).truncate(m.part_sites);
+        (cx.iface_writes.write_sites).truncate(m.write_sites);
+        (cx.iface_writes.setterless).truncate(m.setterless);
         let fns = cx.fn_defs.split_off(m.fn_defs);
         for d in keep_impl_fns(cx, fns) {
             drop_orphan(cx, d);
@@ -255,6 +261,10 @@ impl Mark {
         keep_ranges(&mut cx.fn_values, m.fn_values, &ranges(|l| l.fn_values));
         let sites = &mut cx.iface_writes.part_sites;
         keep_ranges(sites, m.part_sites, &ranges(|l| l.part_sites));
+        let writes = &mut cx.iface_writes.write_sites;
+        keep_ranges(writes, m.write_sites, &ranges(|l| l.write_sites));
+        let setterless = &mut cx.iface_writes.setterless;
+        keep_ranges(setterless, m.setterless, &ranges(|l| l.setterless));
         let own_fns = keep_ranges(&mut cx.fn_defs, m.fn_defs, &ranges(|l| l.fn_defs));
         let own_fns = keep_impl_fns(cx, own_fns);
         let mut own_closures =
@@ -492,6 +502,8 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
     drop_own(&mut c.frozen, &copies(7));
     drop_own(&mut cx.fn_values, &own(&|l| l.fn_values));
     drop_own(&mut cx.iface_writes.part_sites, &own(&|l| l.part_sites));
+    drop_own(&mut cx.iface_writes.write_sites, &own(&|l| l.write_sites));
+    drop_own(&mut cx.iface_writes.setterless, &own(&|l| l.setterless));
     let own_fns = drop_own(&mut cx.fn_defs, &own(&|l| l.fn_defs));
     let own_fns = keep_impl_fns(cx, own_fns);
     let mut own_closures = drop_own(&mut cx.closure_defs, &own(&|l| l.closures));
@@ -570,6 +582,8 @@ mod tests {
             object_copies: [0; 8],
             fn_values: 0,
             part_sites: 0,
+            write_sites: 0,
+            setterless: 0,
             fn_defs: 0,
             closures: 0,
             reported: 0,
