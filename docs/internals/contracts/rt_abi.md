@@ -1007,10 +1007,7 @@ block). An array of the last two kinds is never passed to the runtime by value: 
 ## Host values
 
 ```c
-/* WebAssembly (velt_rt_wasm): */
-void velt_rt_host_release(uint32_t slot);
-uint32_t velt_rt_host_clone(uint32_t slot);
-/* WebAssembly (velt_rt_wasm), exported from browser modules for the JS glue: */
+/* WebAssembly on a JS host: std's module exports (std/host/rt.velt), for the JS glue: */
 const uint8_t *velt_host_str_ptr(const VeltStr *s);
 size_t velt_host_str_len(const VeltStr *s);
 uint8_t *velt_host_alloc(size_t len);
@@ -1020,17 +1017,24 @@ void velt_host_bytes_new(VeltBytes *out, uint8_t *buf, size_t len);
 
 What host functions (https://veltlang.com/docs/reference/host-functions/) need. A `HostRef`
 (std/host/host_ref.velt) holds a slot of the JS glue's table of values (`velt_web.mjs`), 0 once
-released (and natively); its drop calls `velt_rt_host_release` and `clone()` `velt_rt_host_clone`
-(std/host/rt.velt, `#host-rt`), which on `wasm32-unknown-unknown` call the glue's imports
-`velt.host_release` / `velt.host_clone`. Natively and under WASI no `HostRef` exists (no host
-function can be called): natively std's variant (std/host/rt_native.velt) does nothing and returns
-0, without the runtime; under WASI velt_rt_wasm's do.
+released (and natively); its drop and `clone()` call std's `hostRelease` / `hostClone`
+(`#host-rt`), which on `wasm32-unknown-unknown` (std/host/rt.velt) are the host functions
+`release` and `clone` of the glue's own module `velt:refs`. Natively and under WASI no `HostRef`
+exists (no host function can be called): std's variant there (std/host/rt_native.velt) does
+nothing and returns 0. No runtime takes part.
 
 The glue reads a string argument (passed as `const VeltStr *`) through `velt_host_str_ptr` and
 `velt_host_str_len`. A string or `u8[]` result goes through a trailing out-pointer: the glue
-gets a buffer from `velt_host_alloc`, writes the bytes, and `velt_host_str_new` (UTF-8; it
-copies and frees the buffer) or `velt_host_bytes_new` (it adopts the buffer) writes the value.
-velt_link exports the five from every browser module.
+gets a buffer from `velt_host_alloc`, writes the bytes, and `velt_host_str_new` or
+`velt_host_bytes_new` writes the value and frees the buffer. `velt_host_str_new` does not check
+the bytes: it counts the string's UTF-16 units from the UTF-8 lead bytes, so the glue must write
+valid UTF-8, as `TextEncoder.encode` gives (a lone surrogate of the JS string is already U+FFFD
+there); other bytes give a string with a wrong unit count. std defines the five in
+std/host/rt.velt, under the glue's names (`@export`, allowed for these in std only), which a
+program loads with a `HostRef`, with a live host function whose values include a string or a
+`u8[]` (velt_sema `lazy_std`), or by running the executor on `wasm32-unknown-unknown` (the
+`sched_hooks` demand: the executor's own host functions pass strings); velt_link exports each
+one a module defines.
 
 std declares host functions of its own, whose module the glue provides itself, before (and
 overridable by) the embedder's `imports`: `velt:fetch` (std/net/http/fetch/client/transport/

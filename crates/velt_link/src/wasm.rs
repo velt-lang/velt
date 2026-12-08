@@ -29,19 +29,20 @@ const STACK_SIZE: &str = "stack-size=8388608";
 
 /// What a browser module exports besides `memory`: its entry, the turns the JS host drives
 /// (std/lang/hooks/sched_host.velt: only a program that runs tasks has them, and the glue calls
-/// them only for one), and the runtime functions the JS glue converts host functions' values
-/// with (crates/velt_rt_wasm/src/host.rs).
+/// them only for one), and std's functions the JS glue converts host functions' values with
+/// (std/host/rt.velt: only a program whose host functions pass strings or byte arrays has them,
+/// and the glue calls them only for one).
 const BROWSER_EXPORTS: &[&str] = &[
     "--export=velt_start",
     "--export-if-defined=velt_turn",
     "--export-if-defined=velt_settle",
     // The shadow stack pointer, so a host can check that the turns leave it where it was.
     "--export=__stack_pointer",
-    "--export=velt_host_str_ptr",
-    "--export=velt_host_str_len",
-    "--export=velt_host_alloc",
-    "--export=velt_host_str_new",
-    "--export=velt_host_bytes_new",
+    "--export-if-defined=velt_host_str_ptr",
+    "--export-if-defined=velt_host_str_len",
+    "--export-if-defined=velt_host_alloc",
+    "--export-if-defined=velt_host_str_new",
+    "--export-if-defined=velt_host_bytes_new",
 ];
 
 /// The two supported WebAssembly flavors.

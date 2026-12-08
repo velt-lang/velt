@@ -39,6 +39,7 @@ pub(crate) fn reach_again(cx: &mut Ctx, defs: &[DefId]) -> bool {
                 late.tasks,
                 late.module_state,
                 late.promises,
+                late.host_text,
                 late.hooks.len(),
             ),
         )

@@ -88,11 +88,13 @@ features would be unified across the workspace and strip `main` from the static 
 
 Both go when `crates/velt_rt/src` has nothing left to build.
 
-### `velt_rt_wasm`: 143 exported functions of its own
+### `velt_rt_wasm`: 136 exported functions of its own
 
 `velt_rt_wasm` also compiles 13 of velt_rt's files in by `#[path]`: the string core, the builder,
 memory, views, top-level await, statics, handles, results, byte arrays, inspect, `freed.rs` and
-string arrays. Their exports leave with the native tracks above. Its own files:
+string arrays. Their exports leave with the native tracks above. `HostRef`'s release and clone
+and the exports the JS glue converts host functions' values with are std code (std/host/rt.velt).
+Its own files:
 
 | File | Exports | Leaves with |
 |---|---:|---|
@@ -103,7 +105,6 @@ string arrays. Their exports leave with the native tracks above. Its own files:
 | `net.rs` (TCP stubs that fail with `ENOTSUP` or `EBADF`) | 10 | none yet: std's `net` returns the same errors on wasm targets without a call (M5) |
 | `io.rs` (as velt_rt's output, plus `velt_rt_isatty`) | 6 | F1 |
 | `cell_owner.rs` | 5 | G2 |
-| `host.rs` (`velt_rt_host_release`, `velt_rt_host_clone`; the glue's `velt_host_str_ptr`, `_str_len`, `_alloc`, `_str_new`, `_bytes_new`) | 7 | kept as std code: M5 |
 | `host_turn.rs` (`velt_rt_host_main`, `velt_turn`, `velt_settle`), `host_promise.rs` (`velt_rt_host_promise`) | 4 | kept as std code: M5 |
 | `entry.rs` (`__main_void` for WASI's `_start`, `velt_start` for the JS glue) | 2 | kept as std code: M5 |
 

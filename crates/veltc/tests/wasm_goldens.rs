@@ -701,7 +701,9 @@ fn rows_of_a_row_source_in_a_browser_module() {
 /// tests/wasm_host_async/main.velt awaits host promises of every result type, a rejection as an
 /// `IoError`, promises settled out of order and interleaved with timers, drops a disposable and
 /// a `HostRef` held across awaits, and sleeps while the host's event loop runs (host.mjs counts
-/// its ticks); uncaught.velt ends with a rejection nothing catches after it waited; ends.velt,
+/// its ticks); boxed.velt's `u8[]` result is a box (the program has a `Uint8Array`); uncaught.velt
+/// ends with a rejection nothing catches after it waited; reject.velt, whose host functions pass
+/// only numbers, catches a rejection; ends.velt,
 /// stuck.velt and sync_main.velt end in later turns with `main`'s code, `process.exit`, exit code
 /// 13, a spawned task waiting for a host promise after `main`, and an uncaught error reported at
 /// once while a host promise is pending;
@@ -758,6 +760,8 @@ fn async_host_functions_under_node() {
         });
         for (program, runner, how, want) in ends.into_iter().chain([
             ("main", host(), None, read("main.out")),
+            ("boxed", host(), None, read("boxed.out")),
+            ("reject", host(), None, read("reject.out")),
             ("uncaught", host(), None, read("uncaught.out")),
             ("sync_main", host(), None, read("sync_main.out")),
             ("stuck", host(), None, read("stuck.out")),
