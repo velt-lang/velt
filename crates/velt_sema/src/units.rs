@@ -85,6 +85,10 @@ pub struct Summaries {
     /// a `defineProperty` call in the unit's code): the unit then depends on the program's
     /// direct writes, so it is not served to, or kept by, a program that has any (`disk`).
     pub(crate) reads_direct_writes: bool,
+    /// The methods and constructors of the unit's classes and structs, by owner, in definition
+    /// order (`lazy_std::live`'s map, which the app's stage extends with its own definitions
+    /// instead of reading every one of the unit's, each read decoding it).
+    pub(crate) methods_by_owner: rustc_hash::FxHashMap<crate::hir::DefId, Vec<crate::hir::DefId>>,
 }
 
 // The encoding of a finished unit (`codec`): every field, so a new one fails to build.
@@ -92,7 +96,7 @@ codec::structs! {
     Summaries {
         json_needs, state_facts, module_edges, senders, shared_readers, shared_read_outside,
         declared_modes, declared_now, trap_sites, left_out_calls, left_out_general, raised,
-        converted, reads_direct_writes,
+        converted, reads_direct_writes, methods_by_owner,
     }
 }
 
@@ -177,6 +181,7 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     // The declared modes of what std's inference raised, for the app's bodies (`modes`).
     modes::keep_declared(cx);
     cx.unit_sums.trap_sites = cx.std_trap_sites();
+    cx.unit_sums.methods_by_owner = crate::body::lazy_std::methods_by_owner(cx, 0);
     codec::unit::clear_memos(cx);
     cx.freeze_defs();
     cx.unit_base = cx.defs.len() as u32;

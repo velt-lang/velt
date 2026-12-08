@@ -115,6 +115,7 @@ impl<T> DefTable<T> {
         // was made with.
         unsafe { self.items.set(i, lazy.get(i)) };
         decoded::count();
+        decoded::trace::<T>();
         self.items.get(i).expect("ICE: decoded entry")
     }
 
@@ -204,6 +205,49 @@ pub(crate) mod decoded {
     #[cfg(test)]
     pub(crate) fn get() -> usize {
         N.with(Cell::get)
+    }
+
+    /// `VELT_UNITS_DECODE_TRACE=1`: where entries are first decoded, counted by the first two
+    /// frames outside this table and printed by [`report`] (a profiling aid; off, it is one
+    /// check on the cold path).
+    fn tracing() -> bool {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ON.get_or_init(|| std::env::var_os("VELT_UNITS_DECODE_TRACE").is_some())
+    }
+
+    thread_local! {
+        static SITES: std::cell::RefCell<std::collections::BTreeMap<String, usize>> =
+            const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
+    }
+
+    pub(crate) fn trace<T>() {
+        if !tracing() {
+            return;
+        }
+        let bt = std::backtrace::Backtrace::force_capture().to_string();
+        let mut frames = bt
+            .lines()
+            .map(str::trim)
+            .filter_map(|l| l.split_once(": ").map(|(_, f)| f))
+            .filter(|f| f.starts_with("velt_sema::") || f.starts_with("<velt_sema::"))
+            .filter(|f| !f.contains("def_table") && !f.contains("core::ops::index"));
+        let key = format!(
+            "{} | {} <- {}",
+            std::any::type_name::<T>().rsplit("::").next().unwrap_or(""),
+            frames.next().unwrap_or("?"),
+            frames.next().unwrap_or("?")
+        );
+        SITES.with(|s| *s.borrow_mut().entry(key).or_default() += 1);
+    }
+
+    /// Prints the traced first-decode sites to stderr, most first.
+    pub(crate) fn report() {
+        let sites = SITES.with(|s| std::mem::take(&mut *s.borrow_mut()));
+        let mut v: Vec<_> = sites.into_iter().collect();
+        v.sort_by(|a, b| b.1.cmp(&a.1));
+        for (at, n) in v {
+            eprintln!("velt-decode: {n:>7}  {at}");
+        }
     }
 }
 
