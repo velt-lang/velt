@@ -155,26 +155,35 @@ fn run_tests(
     if !killed && !out.status.success() && only_known_leaks(&stdout) {
         return None;
     }
-    let idle: Vec<String> = (files.iter())
-        .filter(|f| passed_in(&stdout, f) == 0 && declares_tests(f))
-        .map(|f| f.display().to_string())
-        .collect();
     let why = if killed {
         unfinished(&stdout, files)
     } else if !out.status.success() {
         format!("`velt test` failed ({})", out.status)
-    } else if passed_tests(&stdout).is_none_or(|n| n == 0) {
-        "`velt test` ran no tests".into()
-    } else if !idle.is_empty() {
-        format!("`velt test` ran no tests of {}", idle.join(", "))
     } else {
-        return None;
+        ran_too_few(&stdout, files)?
     };
     Some(format!(
         "{} ({mode}): {why}\n{stdout}{}",
         dir.display(),
         String::from_utf8_lossy(&out.stderr)
     ))
+}
+
+/// Why a run of test files `files` that exited successfully, printing `stdout`, still failed: no
+/// summary line, or a file that declares tests ran none. None passed in all is right only for a
+/// run of files that declare none: a file run on its own ([`units`]) that only holds what others
+/// import.
+fn ran_too_few(stdout: &str, files: &[PathBuf]) -> Option<String> {
+    let idle: Vec<String> = (files.iter())
+        .filter(|f| passed_in(stdout, f) == 0 && declares_tests(f))
+        .map(|f| f.display().to_string())
+        .collect();
+    match passed_tests(stdout) {
+        None => Some("`velt test` ran no tests".into()),
+        Some(0) if !idle.is_empty() => Some("`velt test` ran no tests".into()),
+        _ if !idle.is_empty() => Some(format!("`velt test` ran no tests of {}", idle.join(", "))),
+        _ => None,
+    }
 }
 
 /// Why a run killed at the shard's limit failed, from what it printed (`stdout`) of its test
@@ -323,13 +332,15 @@ struct Unit {
 /// each file, below `tests/std/` or `std/`, that holds a test file itself. Its subdirectories'
 /// test files are its own, so no two units share a file.
 ///
-/// Except where that makes a unit larger than a shard's share (`files` over [`SHARDS`]) out of a
-/// tree: such a unit, if some of its files are in subdirectories, doesn't take them. Its own files
-/// (those directly in its directory) then run one by one (their unit is the file) and its
-/// subdirectories are units of their own, by the same rule. A unit is one run of one shard, so
-/// its time is the least that shard takes: `std/net/tls/` alone took 878 s of the shard's 1080 s
-/// limit on the Linux runner, and one test file in `std/net/` made it all of `std/net/**`,
-/// past the limit.
+/// Except where a few files of a directory would pull in a larger tree: a unit with more files
+/// than a shard's share (`files` over [`SHARDS`]) whose own files (those directly in its
+/// directory) are fewer than its subdirectories' doesn't take them. Its own files then run one by
+/// one (their unit is the file) and its subdirectories are units of their own, by the same rule.
+/// A unit is one run of one shard, so its time is the least that shard takes: `std/net/tls/`
+/// alone took 878 s of the shard's 1080 s limit on the Linux runner, and one test file in
+/// `std/net/` made it all of `std/net/**`, past the limit. A unit whose own files are most of it
+/// stays one run: run one by one, each file builds its own harness, and splitting `std/net/tls`
+/// that way cost the shards a quarter more time in all without making the slowest one faster.
 fn units(root: &Path, files: &[PathBuf]) -> Vec<Unit> {
     let share = files.len().div_ceil(SHARDS);
     let mut units = vec![];
@@ -338,7 +349,7 @@ fn units(root: &Path, files: &[PathBuf]) -> Vec<Unit> {
         let own = (unit.files.iter())
             .filter(|f| f.parent() == Some(unit.dir.as_path()))
             .count();
-        if unit.files.len() <= share || own == unit.files.len() {
+        if unit.files.len() <= share || own * 2 >= unit.files.len() {
             units.push(unit);
             continue;
         }
@@ -499,6 +510,34 @@ fn every_std_test_file_is_in_one_shard() {
     );
 }
 
+/// A run that passed none fails unless none of its files declares a test: a file of certificates
+/// the others import (std/net/tls/verifier_vectors.test.velt), run on its own, passes.
+#[test]
+fn a_run_of_files_declaring_no_tests_passes_none() {
+    let dir = test_dir::TestDir::new();
+    let data = dir.path().join("data.test.velt");
+    let tests = dir.path().join("t.test.velt");
+    std::fs::write(&data, "export const CERT: string = \"x\";\n").unwrap();
+    std::fs::write(&tests, "it(\"one\", () => {});\n").unwrap();
+    let none = |files: &[&PathBuf]| {
+        let mut out = String::new();
+        for f in files {
+            out.push_str(&format!("running {}\n", f.display()));
+        }
+        out.push_str("test result: ok. 0 passed; 0 failed\n");
+        out
+    };
+    assert_eq!(
+        ran_too_few(&none(&[&data]), std::slice::from_ref(&data)),
+        None
+    );
+    assert!(ran_too_few(&none(&[&data, &tests]), &[data.clone(), tests.clone()]).is_some());
+    assert!(
+        ran_too_few("", std::slice::from_ref(&data)).is_some(),
+        "no summary line"
+    );
+}
+
 /// A file's passing tests are counted from its `running` line to the next file's, whatever the
 /// note after its path and the slashes the path is printed with.
 #[test]
@@ -619,17 +658,19 @@ fn test_files_run_by_the_shallowest_directory_holding_one() {
     assert_eq!(dirs, want);
 }
 
-/// A unit past a shard's share made of a tree doesn't take its subdirectories: its own files run
-/// one by one, its subdirectories by the same rule. A unit within the share keeps them, and one
-/// directory's own files stay one run.
+/// A directory whose few own test files would pull in a larger tree, past a shard's share,
+/// doesn't take it: its own files run one by one, its subdirectories by the same rule. A
+/// directory whose own files are most of its unit, or a unit within the share, keeps its
+/// subdirectories.
 #[test]
-fn a_tree_past_a_shards_share_is_split() {
+fn a_few_files_dont_pull_a_large_tree_into_one_run() {
     let root = Path::new("/r");
     let mut names = vec!["std/n/top.test.velt".to_string()];
-    names.extend((0..2).map(|i| format!("std/n/t/a{i}.test.velt")));
-    names.extend((0..5).map(|i| format!("std/n/t/x/b{i}.test.velt")));
+    names.extend((0..6).map(|i| format!("std/n/t/a{i}.test.velt")));
+    names.extend((0..3).map(|i| format!("std/n/t/x/b{i}.test.velt")));
     names.extend((0..2).map(|i| format!("std/n/w/c{i}.test.velt")));
-    names.extend((0..12).map(|i| format!("std/k/d{i:02}.test.velt")));
+    names.extend((0..8).map(|i| format!("std/k/d{i}.test.velt")));
+    names.extend((0..3).map(|i| format!("std/k/s/e{i}.test.velt")));
     names.extend(
         [
             "std/e/f.test.velt",
@@ -646,10 +687,8 @@ fn a_tree_past_a_shards_share_is_split() {
         .collect();
     let want: Vec<(PathBuf, usize)> = [
         ("std/e", 3),
-        ("std/k", 12),
-        ("std/n/t/a0.test.velt", 1),
-        ("std/n/t/a1.test.velt", 1),
-        ("std/n/t/x", 5),
+        ("std/k", 11),
+        ("std/n/t", 9),
         ("std/n/top.test.velt", 1),
         ("std/n/w", 2),
     ]
