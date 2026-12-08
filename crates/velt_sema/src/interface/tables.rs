@@ -21,6 +21,8 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         unset_fields,           // "declarations" (with `assigned_objects`)
         freezable,              // "declarations" (with `assigned_objects`)
         changes_held: _,        // Per function (`Hashing::function`).
+        runs_code: _,           // Per function (`Hashing::function`).
+        code_written,           // "declarations" (a flag sema infers from the hooks' bodies)
         weak_crossed: _,        // The lint's, read by no lowering.
         glue_bodies: _,         // Bodies, which summaries leave to the per-function hashes.
         null_proto_records,     // "flags"
@@ -67,12 +69,19 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
     // of the program (#2943), and a change of it still changes the declarations.
     let assigned = h.sorted_names(assigned_objects.iter().copied());
     let freezable = h.sorted_names(freezable.iter().copied());
+    let code_written = h.sorted_names(code_written.iter().copied());
     // The fields whose reads test their slot, by class name and field index.
     let mut unset: Vec<(String, u32)> = (unset_fields.iter())
         .map(|&(c, f)| (h.name(c).to_string(), f))
         .collect();
     unset.sort_unstable();
-    let declarations = finish((unordered(declarations), assigned, freezable, unset));
+    let declarations = finish((
+        unordered(declarations),
+        assigned,
+        freezable,
+        code_written,
+        unset,
+    ));
     // An implementation stands for itself by its content: its index moves.
     let imp = |h: &mut Hashing, i: u32| -> u64 {
         let Some(hir::ImplDef {

@@ -158,10 +158,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Work::Main => Self::build_main(cx),
             Work::SyncMainRoot => Self::build_sync_main_root(cx),
             Work::MainFinish => Self::build_main_finish(cx),
+            Work::MainFailed => Self::build_main_failed(cx),
             Work::Poll(def, targs) => Self::build_poll(cx, *def, targs),
             Work::AsyncDrop(def, targs) => Self::build_async_drop(cx, *def, targs),
             Work::AsyncCloseStart(def, targs) => Self::build_close_start(cx, *def, targs),
             Work::GenThrow(def, targs) => Self::build_gen_throw(cx, *def, targs),
+            Work::GenReturn(def, targs) => Self::build_gen_return(cx, *def, targs),
             Work::ValuePoll(def, targs) => Self::build_value_poll(cx, *def, targs),
             Work::ValueDrop(def, targs) => Self::build_value_drop(cx, *def, targs),
             Work::AllPoll(t) => Self::build_all_poll(cx, *t),
@@ -395,7 +397,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
                     true => None,
                     false => Some(p.mode),
                 };
-                let a = self.cx.param_attrs(mode, ty, shape, decl.mutable || by_ref);
+                // A function that may run a hook of the program (sema's `runs_code`: `${q}` of
+                // a `q: T`, loose `==`, `JSON.stringify`, `console.log`, ...) may write an object
+                // whose class has one, while sema infers the param unchanged (#4475).
+                let hooked = self.cx.hir.runs_code.contains(&def) && self.cx.code_may_write(ty, 0);
+                let written = decl.mutable || by_ref || hooked;
+                let a = self.cx.param_attrs(mode, ty, shape, written);
                 if a.noalias || a.frozen {
                     self.cx.note_unique_param(attrs.len(), ty);
                 }

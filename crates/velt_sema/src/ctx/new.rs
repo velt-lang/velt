@@ -221,6 +221,7 @@ impl<'m> Ctx<'m> {
             moved_consts: Default::default(),
             borrow_pass_errors: false,
             fresh_checks: vec![],
+            delegate_closes: Default::default(),
             fn_hiding: Default::default(),
             object_copies: Default::default(),
             method_facts: Default::default(),

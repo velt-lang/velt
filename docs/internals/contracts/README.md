@@ -263,7 +263,12 @@ the crate. The same inputs give the same modules, diagnostics and order for ever
   `Ptr<T>`, `Ptr<T> | null`, `null`). `vir::ExternFn::variadic` (additive) marks the extern:
   `params` are the fixed ones, and a call passes further scalars of type `I32`, `U32`, `I64`,
   `U64`, `F64` or `Ptr`, C's default argument promotions done (the verifier checks both).
-  Backends call it with the target's variadic convention.
+  Backends call it with the target's variadic convention. A call passing a C struct among the
+  variadic arguments (`hir::CTy::Struct` there too) calls an extern of its own shape, with the
+  function's symbol: `vir::CAbi::fixed` (additive, `None` for every other extern) is how many of
+  its `params` are the declared ones, and `params`/`c_abi.params` cover every argument of the
+  call, struct words expanded as the target's variadic convention passes them (an `F32` word, or
+  a `ByVal` pointer, among them). Backends declare the symbol once, with its fixed parameters.
 - The C library: std's functions of the C library are `declare c("c")` declarations
   (std/fs/fd/posix.velt), guarded by std's Velt wrappers; the compiler keeps no table of them.
   velt_vir's `c_abi` gives `errno`'s accessor per target (`errno_source`), `host_triple` and

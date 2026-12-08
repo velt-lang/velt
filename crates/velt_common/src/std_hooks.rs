@@ -354,6 +354,13 @@ with_inspect_hooks! {
     sched_export_exit => lang_hooks_sched, "schedExportExit", sig(() -> void), lowered, prebuilt;
     /// `velt_rt_block_on`'s job: `(poll, state)`.
     sched_block_on => lang_hooks_sched, "schedBlockOn", sig((usize, usize, u64) -> void), lowered, prebuilt;
+    /// Natively, in a program that lends the first thread to a foreign loop (#2187 step 9,
+    /// sched_foreign_loop.velt): `(failed, finish, state)`, the root of `main`'s `MainFailed` and
+    /// `MainFinish` and its state, before `schedBlockOn` runs it.
+    sched_foreign_root => lang_hooks_sched_foreign_loop, "schedForeignRoot", sig((usize, usize, usize) -> void), lowered;
+    /// After an exported function's call, in such a program: what a foreign loop's handler made
+    /// ready on the first thread wakes the loop.
+    sched_foreign_called_back => lang_hooks_sched_foreign_loop, "calledBack", sig(() -> void), lowered;
     /// `velt_rt_host_main`'s on a JS host (sched_host.velt): `(poll, state, size, finish, stay)`;
     /// the turns the host drives run the root.
     sched_host_main => lang_hooks_sched_host, "schedHostMain", sig((usize, usize, u64, usize, u64) -> void), lowered, prebuilt;

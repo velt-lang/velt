@@ -493,6 +493,9 @@ pub(crate) struct Ctx<'m> {
     pub borrow_pass_errors: bool,
     /// Widened call results whose callees must return fresh values (`crate::fresh_returns`).
     pub fresh_checks: Vec<crate::fresh_returns::FreshCheck>,
+    /// The `yield*` loops that close their generator in a `finally` of their own, by span, true
+    /// for an async one (`crate::delegate_close`).
+    pub delegate_closes: rustc_hash::FxHashMap<velt_common::Span, bool>,
     /// Functions hidden into types listing fewer parameters, and widenings (`crate::fn_hiding`).
     pub fn_hiding: Vec<crate::fn_hiding::Event>,
     /// Objects converted by copying their fields, and telling writes (`crate::object_copies`).

@@ -91,6 +91,7 @@ mod c_export;
 pub(crate) mod c_global;
 mod c_layout;
 mod c_struct_call;
+mod c_struct_wasm;
 mod c_thunk;
 mod call;
 mod callee;
@@ -113,6 +114,7 @@ mod deferred_versions;
 mod dispatch;
 mod drops;
 mod entry;
+mod entry_foreign;
 mod epoch_sections;
 mod error_message;
 mod errors;
@@ -378,6 +380,8 @@ struct Cx<'h> {
     aggs: Vec<AggLayout>,
     externs: Vec<ExternFn>,
     extern_map: FxHashMap<String, ExternId>,
+    /// The externs of variadic C calls passing a struct, one per call shape (`Cx::c_call_shape`).
+    c_shapes: Vec<ExternId>,
     /// The tuple types the function being built writes in place, and those of its `Copy`
     /// parameters it only reads (boxing/tuples.rs).
     cur_tuple_writes: Vec<TyId>,
