@@ -179,7 +179,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let _ = span;
         // One function may be converted to several C function types (an arrow C calls with more
         // arguments than it takes): each has its own C function, named by the type.
-        let sym = format!("{}$cfn{}", lw.cx.instance_symbol(&name, &[]), lw.cx.type_symbol(f));
+        let sym = format!(
+            "{}$cfn{}",
+            lw.cx.instance_symbol(&name, &[]),
+            lw.cx.type_symbol(f)
+        );
         let mut func = lw.finish(sym, params, vret);
         func.stops_unwind = true;
         func
