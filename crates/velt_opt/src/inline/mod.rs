@@ -32,8 +32,16 @@
 //!   A caller inherits what came into the loops of a callee it inlines (`main`, called once, into
 //!   `velt_main`).
 //!
-//! The budget is the program's: it may at most double in size, plus `BUDGET_SLACK`. Callers are
-//! visited bottom-up, so spent first come, first served, the first ones (deep library code, glue)
+//! Every function outside the root module (std's, a package's, another module's, glue:
+//! `budget::local`) has an allowance of its own: it may grow by `LOCAL_SLACK` (a reader std
+//! generates for the program's types by `GENERATED_GROWTH` times its size plus `GENERATED_SLACK`),
+//! so what is inlined into it depends on it and its callees only, and it compiles the same in
+//! every build of the program: an edit of the entry file leaves the library's code and its
+//! codegen units as they were (#2943; with one allowance for all, the first code visited spent
+//! it, and a few more live std functions changed 36 library functions of
+//! examples/apps/todo-api). The rest of this paragraph is about the root module's functions,
+//! which share the program's budget: the program may at most double in size, plus
+//! `BUDGET_SLACK`. Callers are visited bottom-up, so spent first come, first served, the first ones (deep library code, glue)
 //! could spend it all before a program's own code, nearer the top, got a turn (#2753). So a round
 //! whose calls could want more than is left sets aside for each of the program's own functions
 //! what it wants (`wants`: the calls in its body that would be charged, of the program's own
@@ -45,11 +53,11 @@
 //! max-min fair share, `Budget::share`). A caller may spend what is set aside for it and whatever no caller
 //! still to come has set aside, so what one leaves unspent goes to the next: a hot loop that wants
 //! little gets it whatever else the program holds, and only callers wanting more than the level
-//! wait for what others leave. The standard library's functions and generated glue get nothing
-//! set aside: among themselves they spend first come, first served as before, from what the
-//! program's own code doesn't want. Sharing among them too moved the budget from the instances
-//! whose inlined code folds away to those whose code stays (`bench/btree`: the `u64` map's
-//! internals to the `string` map's, 14% more code for the same budget, and 10% more to build).
+//! wait for what others leave. (Library functions spend their own allowances, so nothing is set
+//! aside for them; when they shared this budget, setting aside for them too moved it from the
+//! instances whose inlined code folds away to those whose code stays, `bench/btree`: the `u64`
+//! map's internals to the `string` map's, 14% more code for the same budget, and 10% more to
+//! build.)
 //! `wants` is an estimate, not a bound (one called once becomes free, a callee's growth is what
 //! its own visit would inline with the budget unlimited, and the calls an inlined body brings
 //! along are not counted), so a program whose own functions' wants fit is inlined as first come,
@@ -143,6 +151,18 @@ const RECURSIVE_COST: u64 = 200;
 pub const CALLER_LIMIT: u64 = 10_000;
 /// Growth allowed on top of the program's size: the program may at most double, plus this.
 const BUDGET_SLACK: u64 = 2_000;
+/// Growth allowed a library function (`budget::local`): one callee of a loop. A program's
+/// library code got about as much from the shared budget, which a large program spends before
+/// most of it is visited (examples/apps/todo-api: a larger allowance, say twice the function's
+/// size more, made its optimized code 27% larger than the shared budget did).
+const LOCAL_SLACK: u64 = LOOP_COST;
+/// ...and a reader std generates for a program's types (`<generated>/std/…`, `GENERATED_STD`):
+/// `GENERATED_GROWTH` times its size plus `GENERATED_SLACK`. Such a reader is the hot loop of the
+/// program that asks for it and takes a number reader and a scanner's steps into it (`readJson`
+/// of bench/json/parse_object grows to three times its size); held to `LOCAL_SLACK`, that row
+/// ran 3% more instructions and bench/json/parse_typed 3.3%.
+const GENERATED_GROWTH: u64 = 2;
+const GENERATED_SLACK: u64 = 2 * LOOP_COST;
 
 /// Size estimate: statements plus terminators.
 pub(crate) fn cost(func: &Function) -> u64 {
@@ -489,6 +509,11 @@ fn inline_into(
 ) -> bool {
     let fi = caller.0 as usize;
     let mut caller_cost = cost(&program.funcs[fi]);
+    let local = budget::local(&program.funcs[fi]);
+    if local {
+        let generated = program.funcs[fi].symbol.starts_with(GENERATED_STD);
+        budget.enter(caller, caller_cost, generated);
+    }
     // Per block: whether it is in a loop, and whether to scan it. Inlining appends the
     // callee's blocks, so the blocks before them keep their numbers.
     let mut in_loop = (state.loops.get_mut(fi))
@@ -551,7 +576,7 @@ fn inline_into(
             nested: is_nested,
             passes_static,
             from: &from[here],
-            room: budget.room(),
+            room: budget.room(caller, local),
             size,
             leaf: None,
         };
@@ -569,7 +594,7 @@ fn inline_into(
         }
         copied.extend(brings.iter().copied());
         if let Decision::Charged(size) = decision {
-            budget.charge(size);
+            budget.charge(caller, local, size);
         }
         let body = program.funcs[callee.0 as usize].clone();
         state.call_sites[callee.0 as usize] -= 1;
@@ -620,7 +645,7 @@ fn inline_into(
     changed
 }
 
-/// Per function of the program's own (not [`library`]), what this round would charge it with the
+/// Per function of the root module (not [`budget::local`]), what this round would charge it with the
 /// budget unlimited: the sizes of the calls in its body that [`decide`] charges for, of the
 /// program's own callees and of the library's up to `SHARE_COST`. Callers are visited bottom-up,
 /// so a callee has changed by then, and is taken as it will be: at its size plus what its own visit
@@ -635,6 +660,7 @@ fn inline_into(
 fn wants(program: &Program, state: &mut State, budget: &Budget, sccs: &[Vec<FuncId>]) -> Vec<u64> {
     let n = program.funcs.len();
     let most: u64 = (program.funcs.iter())
+        .filter(|f| !budget::local(f))
         .flat_map(direct_calls)
         .filter_map(|c| program.funcs.get(c.0 as usize))
         .map(cost)
@@ -708,7 +734,7 @@ fn wants(program: &Program, state: &mut State, budget: &Budget, sccs: &[Vec<Func
         }
         grown[fi] += growth;
         leaf[fi] = leaf_unless(program, func, |bi| goes[bi]);
-        if !library(func) {
+        if !budget::local(func) {
             wants[fi] = want;
         }
     }
@@ -717,7 +743,8 @@ fn wants(program: &Program, state: &mut State, budget: &Budget, sccs: &[Vec<Func
 
 /// Whether `func` is the standard library's (its C exports too: `std_sched_worker` and the other
 /// threads' entries are `@cExport("std_…")`) or generated glue (`_G…`: drop, clone, the closures'
-/// environments), not the program's own code: it gets nothing set aside ([`wants`]).
+/// environments), not the program's own code: a call of it past `SHARE_COST` counts in no
+/// caller's share ([`wants`]).
 fn library(func: &Function) -> bool {
     let s = &func.symbol;
     ["_V3std", GENERATED_STD, "std_", "_G"]

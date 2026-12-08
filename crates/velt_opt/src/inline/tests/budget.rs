@@ -36,16 +36,53 @@ fn other_code_does_not_take_a_hot_loops_share_of_the_budget() {
     }
 }
 
-/// Nothing is set aside for a call of a library callee past `SHARE_COST` (`Map.set`'s grow path
-/// in a hot loop): it competes first come, first served, so a library function visited first,
-/// wanting more than is left, takes the budget and both calls stay calls. A library callee up to
-/// `SHARE_COST` keeps its share (`other_code_does_not_take_a_hot_loops_share_of_the_budget`), and
-/// so does a program's own callee of any size its loop calls (unionfind's `union`).
+/// A library function's inlining depends on it and its callees only: its hot loop's callee is
+/// inlined whether other library code (an uncalled function with 200 calls of a small callee) is
+/// there or not, visited first or last. With one allowance for all of them, code visited first
+/// spent it, so a std function compiled differently in every program and an edit of the entry
+/// file recompiled library codegen units it did not touch (#2943).
 #[test]
-fn nothing_is_set_aside_for_a_library_callee_past_the_share_limit() {
-    // Per callee: whether the hog spends (what is left is set aside for the program's own), and
-    // the calls `main` keeps.
-    for (name, spent, kept) in [("_V3stdP3mapN4slow", true, 2), ("slow", false, 0)] {
+fn a_library_function_s_inlining_does_not_depend_on_other_code() {
+    for greedy_first in [false, true] {
+        for with_greedy in [false, true] {
+            let mut pb = ProgramBuilder::new();
+            let small = pb.add(adder("_V3stdP3libN5small", 35, Linkage::Internal));
+            let hot = pb.add(adder("_V3stdP3libN3hot", 100, Linkage::Internal));
+            let greedy = |pb: &mut ProgramBuilder| {
+                let name = "_V3stdP3libN6greedy";
+                pb.add(caller_named(name, &[small], 200, Linkage::Export))
+            };
+            if with_greedy && greedy_first {
+                greedy(&mut pb);
+            }
+            let looping = pb.add(looping_caller_named("_V3stdP3libN4loop", &[hot]));
+            if with_greedy && !greedy_first {
+                greedy(&mut pb);
+            }
+            let mut p = pb.finish();
+            // A program budget that pays for the hot loop's two calls and little more.
+            let mut budget = Budget::for_program(&p);
+            budget.remaining = 2 * cost(&p.funcs[hot.0 as usize]) + 10;
+            run(&mut p, &mut budget, crate::Served::default());
+            assert_valid(&p);
+            assert_eq!(
+                calls_to(&p.funcs[looping.0 as usize], hot),
+                0,
+                "with_greedy {with_greedy}, greedy_first {greedy_first}"
+            );
+        }
+    }
+}
+
+/// A library function spends an allowance of its own, not the program's budget: a library hog
+/// (200 calls of a small callee) inlines what its allowance pays for, and `main`'s hot loop still
+/// gets its callee, a library one past `SHARE_COST` (`Map.set`'s grow path, for which nothing is
+/// set aside) or one of the program's own, with a budget that pays for nothing more. When library
+/// functions shared the budget, the hog visited first took it and the library callee's calls
+/// stayed calls.
+#[test]
+fn a_library_function_does_not_take_the_programs_budget() {
+    for name in ["_V3stdP3mapN4slow", "slow"] {
         let mut pb = ProgramBuilder::new();
         let small = pb.add(adder("small", 35, Linkage::Internal));
         let slow = pb.add(adder(name, SHARE_COST as usize + 50, Linkage::Internal));
@@ -61,22 +98,20 @@ fn nothing_is_set_aside_for_a_library_callee_past_the_share_limit() {
         budget.remaining = 2 * cost(&p.funcs[slow.0 as usize]) + 10;
         run(&mut p, &mut budget, crate::Served::default());
         assert_valid(&p);
-        assert_eq!(
-            calls_to(&p.funcs[hog.0 as usize], small) < 200,
-            spent,
-            "{name}: the hog spent"
+        let left = calls_to(&p.funcs[hog.0 as usize], small);
+        assert!(
+            left > 0 && left < 200,
+            "{name}: the hog spent its own: {left}"
         );
-        assert_eq!(calls_to(&p.funcs[main.0 as usize], slow), kept, "{name}");
+        assert_eq!(calls_to(&p.funcs[main.0 as usize], slow), 0, "{name}");
     }
 }
 
-/// The standard library's functions get nothing set aside: among themselves they spend first
-/// come, first served, so the first visited keeps what it takes. Shared out, two instances that
-/// each want four calls would get two each, which moved the budget from instances whose inlined
-/// code folds away to those whose code stays (module docs).
+/// The standard library's functions (its Velt functions and its C exports, a scheduler thread's
+/// entry) spend allowances of their own: two that each want four calls of a small callee both
+/// inline all four, whatever is left of the program's budget, and whichever is visited first.
 #[test]
-fn the_standard_librarys_functions_spend_first_come_first_served() {
-    // Its Velt functions, and its C exports (a scheduler thread's entry).
+fn each_standard_library_function_spends_its_own_allowance() {
     for (a, b) in [
         ("_V3stdP3libN1a", "_V3stdP3libN1b"),
         ("std_sched_a", "std_sched_b"),
@@ -87,15 +122,11 @@ fn the_standard_librarys_functions_spend_first_come_first_served() {
         let b = pb.add(caller_named(b, &[small], 4, Linkage::Export));
         let mut p = pb.finish();
         let mut budget = Budget::for_program(&p);
-        budget.remaining = 4 * cost(&p.funcs[small.0 as usize]);
+        budget.remaining = 0;
         run(&mut p, &mut budget, crate::Served::default());
         assert_valid(&p);
         let left = |f: FuncId| calls_to(&p.funcs[f.0 as usize], small);
-        assert_eq!(
-            (left(a).min(left(b)), left(a).max(left(b))),
-            (0, 4),
-            "one keeps all four calls, the other inlines all four"
-        );
+        assert_eq!((left(a), left(b)), (0, 0), "each inlines all four");
     }
 }
 
@@ -187,6 +218,7 @@ fn wants_of(p: &Program) -> Vec<u64> {
     let (mut state, sccs) = round(p);
     let budget = Budget {
         remaining: 0,
+        own: FxHashMap::default(),
         set_aside: vec![],
         set_aside_total: 0,
         cycles: FxHashMap::default(),

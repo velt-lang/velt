@@ -165,6 +165,7 @@ fn budget_caps_growth() {
     let mut p = pb.finish();
     let mut budget = Budget {
         remaining: 100,
+        own: FxHashMap::default(),
         set_aside: vec![],
         set_aside_total: 0,
         cycles: FxHashMap::default(),
@@ -275,7 +276,12 @@ fn gated_callee_stays_a_call_outside_its_target() {
 
 /// Exported `main` running a loop whose body calls each of `callees` twice.
 fn looping_caller(callees: &[FuncId]) -> Function {
-    let mut fb = FuncBuilder::export("main", &[], Ty::I64);
+    looping_caller_named("main", callees)
+}
+
+/// [`looping_caller`] named `name`.
+fn looping_caller_named(name: &str, callees: &[FuncId]) -> Function {
+    let mut fb = FuncBuilder::export(name, &[], Ty::I64);
     let acc = fb.local(Ty::I64);
     let more = fb.local(Ty::Bool);
     let entry = fb.block();
