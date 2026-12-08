@@ -55,15 +55,15 @@ pub(super) enum Cap {
 /// heavier): groups as [`owners`] forms them, but with a cap that does not depend on the size of
 /// the rest of the program.
 ///
-/// A component joins a group only on the same `side` (per function: std's code or the
-/// program's), so no group holds both.
+/// A component joins a group only on the same `side` (per function: std's code, the program's,
+/// or module state's: `units::Side`), so no group holds two.
 pub(super) fn groups_of(
     exported: &[bool],
     weights: &[usize],
     refs: &[Refs],
     static_refs: &[Refs],
     cap: usize,
-    side: &[bool],
+    side: &[u8],
 ) -> Vec<usize> {
     groups(
         exported,
@@ -84,7 +84,7 @@ fn groups(
     refs: &[Refs],
     static_refs: &[Refs],
     count: Cap,
-    side: Option<&[bool]>,
+    side: Option<&[u8]>,
 ) -> (Vec<usize>, Vec<Option<usize>>) {
     let n = weights.len();
     let succ = successors(refs, static_refs);
@@ -104,9 +104,9 @@ fn groups(
     let mut group = vec![usize::MAX; succ.len()];
     let mut group_weight: Vec<usize> = Vec::new();
     // Per group, the side of the function that started it (`side`).
-    let mut group_side: Vec<bool> = Vec::new();
+    let mut group_side: Vec<u8> = Vec::new();
     let side_of =
-        |nodes: &[usize]| (side.zip(nodes.iter().find(|&&v| v < n))).is_some_and(|(s, &v)| s[v]);
+        |nodes: &[usize]| (side.zip(nodes.iter().find(|&&v| v < n))).map_or(0, |(s, &v)| s[v]);
     let mut parent: Vec<Option<usize>> = Vec::new();
     for c in callers_first(&succ, &comp, &members) {
         let nodes = &members[c];

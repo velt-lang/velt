@@ -373,3 +373,45 @@ fn exported_statics_no_body_reaches_are_defined() {
     assert!(ir.contains("@\"_Vsdesc\" = hidden"), "{ir}");
     assert!(ir.contains("@\"_Vsname\" = hidden"), "{ir}");
 }
+
+/// Plain constant bytes (a string) used by two units are defined `private` by each, so whether
+/// another unit uses them changes nothing in a unit's module; a static with relocations (a
+/// vtable) keeps one copy, `hidden`, that the other units copy in. With one copy of the string, a
+/// library unit's copy became `hidden` once the program's own code used it too, and that unit
+/// recompiled (#2943).
+#[test]
+fn plain_bytes_are_defined_by_every_unit_that_uses_them() {
+    let mut pb = ProgramBuilder::new();
+    let text = pb.stat_with(b"held", 1, vec![]);
+    let reader = |pb: &mut ProgramBuilder, name: &str, export: bool| {
+        let mut fb = match export {
+            true => FuncBuilder::export(name, &[], Ptr),
+            false => FuncBuilder::internal(name, &[], Ptr),
+        };
+        let b = fb.block();
+        fb.ret(b, Operand::Const(Const::Static(text), Ptr));
+        pb.add(fb.finish())
+    };
+    reader(&mut pb, "lib", false);
+    reader(&mut pb, "velt_main", true);
+    let p = pb.finish();
+    let alone = plan_placed(&p, &[0, 0]);
+    let split = plan_placed(&p, &[0, 1]);
+    assert_eq!(split.shared.statics, [false]);
+    for unit in &split.units {
+        assert_eq!(
+            (unit.statics.as_slice(), unit.static_imports.as_slice()),
+            (&[0][..], &[][..])
+        );
+    }
+    let target = normalize("x86_64-unknown-linux-gnu").unwrap();
+    let ir = |plan: &crate::units::Plan| emit_unit(&p, &target, true, &plan.units[0], &plan.shared);
+    let line = |ir: String| {
+        ir.lines()
+            .find(|l| l.contains("c\"held\""))
+            .map(str::to_owned)
+            .unwrap()
+    };
+    assert_eq!(line(ir(&alone).unwrap()), line(ir(&split).unwrap()));
+    assert!(line(ir(&split).unwrap()).contains("= private unnamed_addr constant"));
+}

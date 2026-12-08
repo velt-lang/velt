@@ -16,21 +16,20 @@
 //!   last, and the library units are placed from the library's functions alone and import no
 //!   body of the root module: an edit of the entry file recompiles that unit only, and the
 //!   library units' modules come from the build cache (a static's name comes from its contents,
-//!   not its index, so the program's new strings rename nothing in them). An edit that changes
-//!   library code still recompiles the library units it changes: a new call of a library
-//!   function (velt_opt's inliner shares one budget across the program, so its decisions in
-//!   library code depend on the whole program), and a string literal equal to one a library
-//!   uses (equal strings are one static, which then becomes shared: its linkage changes in the
-//!   library units that define or copy it);
+//!   not its index, so the program's new strings rename nothing in them). An edit that makes more
+//!   library code live (the first call of a std function) recompiles the units that code lands
+//!   in;
 //! - an internal function referenced from another unit (call, address, vtable slot) becomes a
 //!   `hidden` external symbol of its unit (its name is already unique in the program), and the
 //!   other units declare it `hidden` too, so their calls and address computations are direct and
 //!   PC-relative (no PLT or GOT); an exported function (`velt_main`) keeps default visibility,
 //!   since the shared runtime of debug builds finds it by name, and is declared `dso_local`;
-//! - a static is defined by the first unit that uses it (`hidden` when others use it too: the
-//!   runtime compares some static addresses, e.g. type descriptors, so there must be one copy);
-//!   the other units get an `available_externally` copy, so its contents stay visible to their
-//!   optimizer (devirtualization through vtables);
+//! - plain constant bytes (a string, a table of numbers) are defined `private` by every unit
+//!   that uses them (`copied_per_unit`); any other static is defined by the first unit that
+//!   uses it (`hidden` when others use it too: the runtime compares some static addresses, e.g.
+//!   type descriptors, so there must be one copy), and the other units get an
+//!   `available_externally` copy, so its contents stay visible to their optimizer
+//!   (devirtualization through vtables);
 //! - small functions of other units that a unit's (not huge) functions call are imported as
 //!   `available_externally` copies (like ThinLTO's function import): LLVM can inline them, and
 //!   emits no code for them; a function marked `@inline` is imported into every unit that calls
@@ -177,9 +176,7 @@ pub(crate) fn plan_groups(program: &vir::Program, count: GroupCount) -> Plan {
     let exported: Vec<bool> = (program.funcs.iter())
         .map(|f| f.linkage == vir::Linkage::Export)
         .collect();
-    let side: Vec<bool> = (program.funcs.iter())
-        .map(|f| std_side(&f.symbol))
-        .collect();
+    let side: Vec<u8> = (program.funcs.iter()).map(|f| side_of(&f.symbol)).collect();
     let group = place::groups_of(
         &exported,
         &refs.weights,
@@ -193,40 +190,37 @@ pub(crate) fn plan_groups(program: &vir::Program, count: GroupCount) -> Plan {
     for (f, &g) in group.iter().enumerate() {
         first[g] = first[g].min(f);
     }
-    // Two pools of units: std's (and glue), and the rest: the program's own code and its
-    // packages', which edits change, in smaller units.
-    let library = |g: usize| {
-        program
-            .funcs
-            .get(first[g])
-            .is_none_or(|f| std_side(&f.symbol))
-    };
-    let (std_units, own_units) = match count {
-        GroupCount::Fixed(n) => (n.max(1), 0),
+    // Three pools of units: std's (and glue); the program's own code and its packages', which
+    // edits change, in smaller units; and module state's code, which a module `let` changes, in
+    // one unit, so that a new `let` changes no unit of the others.
+    let group_side = |g: usize| (program.funcs.get(first[g])).map_or(STD, |f| side_of(&f.symbol));
+    let (std_units, own_units, state_units) = match count {
+        GroupCount::Fixed(n) => (n.max(1), 0, 0),
         GroupCount::BySize => {
-            let (mut std_weight, mut own_weight) = (0, 0);
+            let mut weight = [0usize; 3];
             for (f, &g) in group.iter().enumerate() {
-                match library(g) {
-                    true => std_weight += refs.weights[f],
-                    false => own_weight += refs.weights[f],
-                }
+                weight[group_side(g) as usize] += refs.weights[f];
             }
             (
-                std_weight.div_ceil(GROUP_UNIT_WEIGHT).max(1),
-                own_weight.div_ceil(OWN_UNIT_WEIGHT),
+                weight[STD as usize].div_ceil(GROUP_UNIT_WEIGHT).max(1),
+                weight[OWN as usize].div_ceil(OWN_UNIT_WEIGHT),
+                usize::from(weight[MODULE_STATE as usize] > 0),
             )
         }
     };
-    let total = std_units + own_units;
+    let total = std_units + own_units + state_units;
     // A group of statics alone has no function, and no unit.
     let bucket: Vec<usize> = (0..groups)
         .map(|g| match program.funcs.get(first[g]) {
             None => 0,
             Some(f) => {
                 let h = symbol_hash(&f.symbol);
-                match own_units > 0 && !library(g) {
-                    true => std_units + (h % own_units as u64) as usize,
-                    false => (h % std_units as u64) as usize,
+                match group_side(g) {
+                    MODULE_STATE if state_units > 0 => std_units + own_units,
+                    OWN | MODULE_STATE if own_units > 0 => {
+                        std_units + (h % own_units as u64) as usize
+                    }
+                    _ => (h % std_units as u64) as usize,
                 }
             }
         })
@@ -250,28 +244,44 @@ pub(crate) fn plan_groups(program: &vir::Program, count: GroupCount) -> Plan {
 
 /// How many units [`plan_groups`] makes: a fixed count (`VELT_CODEGEN_GROUPS=<n>`, one pool), or
 /// from the program's size, one unit per [`GROUP_UNIT_WEIGHT`] of std's code and one per
-/// [`OWN_UNIT_WEIGHT`] of the rest. The count depends on the program only, never on the machine
-/// or the clang, so the split, and the build cache's keys, are the same everywhere.
+/// [`OWN_UNIT_WEIGHT`] of the rest, and one for module state's code ([`MODULE_STATE`]). The count
+/// depends on the program only, never on the machine or the clang, so the split, and the build
+/// cache's keys, are the same everywhere.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum GroupCount {
     Fixed(usize),
     BySize,
 }
 
-/// Is `symbol` std's (or generated glue, `_G…`), whose code an edit of the program rarely
-/// changes, rather than the program's own or a package's? Module state's functions are the
-/// program's (`MODULE_STATE_PREFIX`): a module `let` changes them.
-fn std_side(symbol: &str) -> bool {
-    !symbol.starts_with(MODULE_STATE_PREFIX)
-        && [
-            "_V3std",
-            "_V15_3cgenerated_3eP3std",
-            "_G",
-            "std_",
-            "velt_rt",
-        ]
-        .iter()
-        .any(|p| symbol.starts_with(p))
+/// The pool of units a function goes to in [`plan_groups`] (`side_of`): std's code, or generated
+/// glue (`_G…`), whose code an edit of the program rarely changes...
+const STD: u8 = 0;
+/// ...the program's own code or a package's...
+const OWN: u8 = 1;
+/// ...or module state's: its functions (`MODULE_STATE_PREFIX`), which a module `let` changes, and
+/// std's hooks of module state (`MODULE_STATE_HOOKS`), more of which a program's first
+/// module-level `let` makes live (the blocks' allocation, the lock's slow path). Among std's units
+/// the hooks changed the units they landed in, and among the program's they moved its other
+/// functions between units (#2943).
+const MODULE_STATE: u8 = 2;
+
+fn side_of(symbol: &str) -> u8 {
+    let std = [
+        "_V3std",
+        "_V15_3cgenerated_3eP3std",
+        "_G",
+        "std_",
+        "velt_rt",
+    ];
+    if symbol.starts_with(MODULE_STATE_PREFIX)
+        || MODULE_STATE_HOOKS.iter().any(|p| symbol.starts_with(p))
+    {
+        MODULE_STATE
+    } else if std.iter().any(|p| symbol.starts_with(p)) {
+        STD
+    } else {
+        OWN
+    }
 }
 
 /// Statements (VIR, after `velt_opt`) per unit of std's code in [`plan_groups`]: about 3 MB of
@@ -316,8 +326,15 @@ fn own_code(program: &vir::Program) -> Option<Vec<bool>> {
 pub(crate) use velt_vir::mangle::is_root_module;
 
 /// The symbols of module state's functions (velt_vir's lower/module_state.rs), the program's own
-/// ([`own_code`], [`std_side`]).
+/// ([`own_code`], [`side_of`]).
 const MODULE_STATE_PREFIX: &str = "_Gmodule_";
+
+/// The symbol prefixes of std's module-state hooks (std/lang/hooks/module_blocks.velt and
+/// sched_module.velt), placed with module state's functions ([`side_of`]).
+const MODULE_STATE_HOOKS: [&str; 2] = [
+    "_V3stdP4langP5hooksP14module__blocksN",
+    "_V3stdP4langP5hooksP13sched__moduleN",
+];
 
 /// [`place::owners`] of the library functions alone, numbered among themselves, as if the
 /// program's own functions (`own`) were not there: adding, removing or growing those changes no
@@ -477,6 +494,11 @@ fn assemble(program: &vir::Program, refs: &References, owner: &[usize]) -> Plan 
             .collect();
         unit.imports = imports.into_iter().collect();
         for s in statics {
+            if copied_per_unit(&program.statics[s]) {
+                static_owner[s].get_or_insert(u);
+                unit.statics.push(s);
+                continue;
+            }
             match static_owner[s] {
                 None => {
                     static_owner[s] = Some(u);
@@ -504,6 +526,21 @@ fn assemble(program: &vir::Program, refs: &References, owner: &[usize]) -> Plan 
         statics: static_shared,
     };
     Plan { units, shared }
+}
+
+/// Is `data` a static every unit that uses it defines a copy of its own (`private`), rather than
+/// one unit defining it for all (`hidden`, the others copying it `available_externally`)? Plain
+/// constant bytes (a string's, a table of numbers): nothing compares their address, and a unit's
+/// module then doesn't depend on which other units use them. One copy for all made a library unit's
+/// string `hidden` once the program's own code used it too (a first module-level `let` makes
+/// std's module-state hooks live, with their messages), and recompiled that unit (#2943). A static
+/// with relocations (a vtable, a type descriptor: the runtime compares their addresses), a static
+/// atomic, a C variable and a named static keep one copy.
+fn copied_per_unit(data: &vir::StaticData) -> bool {
+    data.relocs.is_empty()
+        && data.mutable.is_none()
+        && !data.c_global
+        && data.linkage == vir::Linkage::Internal
 }
 
 /// An `Export` static (vir.rs invariant 13) is defined by the program even when none of its

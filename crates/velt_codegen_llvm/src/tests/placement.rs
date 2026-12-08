@@ -393,3 +393,43 @@ fn std_and_the_programs_code_get_units_of_their_own() {
     assert!(std_units.len() <= 2, "{std_units:?}");
     assert!(own_units.len() >= 8, "{own_units:?}");
 }
+
+/// std's module-state hooks and module state's functions go to a unit of their own, apart from
+/// std's code and the program's: a program's first module-level `let` makes more of them live,
+/// and among std's units they changed the units they landed in, among the program's they moved
+/// its other functions between units (#2943).
+#[test]
+fn module_state_code_gets_a_unit_of_its_own() {
+    let mut specs = vec![spec("main", 10, &(1..=51).collect::<Vec<_>>())];
+    for i in 1..=30 {
+        specs.push(spec(&format!("_V3stdP4langN3s{i}"), 1_500, &[]));
+    }
+    for i in 1..=5 {
+        let name = format!("_V3stdP4langP5hooksP14module__blocksN4h{i}");
+        specs.push(spec(&name, 300, &[]));
+    }
+    for i in 1..=5 {
+        let name = format!("_V3stdP4langP5hooksP13sched__moduleN4m{i}");
+        specs.push(spec(&name, 300, &[]));
+    }
+    specs.push(spec("_Gmodule_state", 100, &[]));
+    for i in 1..=10 {
+        specs.push(spec(&format!("_V4app{i}"), 1_500, &[]));
+    }
+    let p = program(&specs);
+    let plan = plan_groups(&p, GroupCount::BySize);
+    let owner = owners(&plan, p.funcs.len());
+    let units = |fs: std::ops::RangeInclusive<usize>| -> std::collections::BTreeSet<usize> {
+        fs.map(|f| owner[f]).collect()
+    };
+    let (std_units, state_units, own_units) = (units(1..=30), units(31..=41), units(42..=51));
+    assert_eq!(state_units.len(), 1, "{state_units:?}");
+    assert!(
+        std_units.is_disjoint(&state_units),
+        "{std_units:?} {state_units:?}"
+    );
+    assert!(
+        own_units.is_disjoint(&state_units),
+        "{own_units:?} {state_units:?}"
+    );
+}
