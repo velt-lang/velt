@@ -39,6 +39,17 @@ export struct Ptr<T> {
     return unsafe { ptrFromAddress<T>(address) };
   }
 
+  /**
+   * The same address as a pointer to a `U` (`(U *)p` in C), written `Ptr.cast<U>(p)`: the
+   * pointee type of `p` is inferred. Nothing is converted or checked; a pointer that may be
+   * `NULL` is narrowed first (`p === null ? null : Ptr.cast<U>(p)`). Unsafe: nothing checks that
+   * a `U` is there, and C or a read through the result will take it for one.
+   */
+  static unsafe cast<U, P>(p: Ptr<P>): Ptr<U> {
+    // SAFETY: `p` is not `NULL`, so neither is the result; what is at it is the caller's promise.
+    return unsafe { ptrFromAddress<U>(ptrToAddress<P>(p)) };
+  }
+
   /** The address `p` holds, or 0 for `null`. */
   static addressOf<T>(p: Ptr<T> | null): usize {
     return ptrToAddress<T>(p);

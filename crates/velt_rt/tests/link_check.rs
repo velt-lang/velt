@@ -231,8 +231,25 @@ fn build(name: &str, body: &str) -> Option<PathBuf> {
     Some(exe)
 }
 
+/// Runs the program just linked. On Windows its file may still be held for a moment after the
+/// linker exits (a scanner opens a new executable; under load that takes a while), so starting
+/// it fails with a sharing violation (32) or access denied (5): try again, for up to 10 s.
 fn run(exe: &Path) -> Output {
-    command(exe).output().unwrap()
+    let mut tries = 0;
+    loop {
+        match command(exe).output() {
+            Err(e) if held(&e) && tries < 100 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            r => return r.unwrap_or_else(|e| panic!("run {}: {e}", exe.display())),
+        }
+    }
+}
+
+/// Whether `e` says a file is still held by another process. Windows only.
+fn held(e: &std::io::Error) -> bool {
+    cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32))
 }
 
 fn text(b: &[u8]) -> String {
