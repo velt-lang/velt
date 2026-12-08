@@ -423,6 +423,10 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
             debug_passes(program, params, (0..program.funcs.len()).collect(), t);
         }
         OptLevel::Speed => {
+            if std::env::var_os("VELT_OPT_KEYS_DUMP").is_some() {
+                let params = numrep::params::of(&program.funcs, &program.statics);
+                cache::keys::dump(program, &params);
+            }
             t.time("dead_funcs", || dead_funcs::run(program));
             t.time("gated_clones", || gated_clones::run(program));
             // Once before inlining as well: an array is still one value there, whose length
