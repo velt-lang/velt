@@ -240,8 +240,8 @@ impl FnCx<'_, '_> {
         let str_ = self.cx.ty.str_;
         let elem = self.cx.ty.array_elem(h.ty).map(|e| self.cx.widened(e));
         let helper = match elem {
-            Some(e) if e == str_ => Some("jsonKeys"),
-            Some(e) if self.cx.ty.is_float(e) => Some("jsonNumberKeys"),
+            Some(e) if e == str_ => Some(ix::json_keys),
+            Some(e) if self.cx.ty.is_float(e) => Some(ix::json_number_keys),
             _ => None,
         };
         // `[]` (a `never[]`): no key is written.
@@ -258,7 +258,7 @@ impl FnCx<'_, '_> {
             if let Some(any) = self.cx.any_type() {
                 let h = self.coerce(h, any);
                 return (
-                    self.json_helper_call("jsonAnyKeys", vec![h], str_, span),
+                    self.json_helper_call(ix::json_any_keys, vec![h], str_, span),
                     true,
                 );
             }
@@ -309,14 +309,14 @@ impl FnCx<'_, '_> {
         let str_ = self.cx.ty.str_;
         if t == str_ {
             let h = self.coerce(h, str_);
-            return self.json_space_call("jsonSpaceOfString", h, span);
+            return self.json_space_call(ix::json_space_of_string, h, span);
         }
         if self.cx.ty.is_numeric(t) {
             let h = match self.try_coerce(h, f64) {
                 Ok(h) => h,
                 Err(h) => self.mk(H::Cast(Box::new(h)), f64, span),
             };
-            return self.json_space_call("jsonSpaceOfNumber", h, span);
+            return self.json_space_call(ix::json_space_of_number, h, span);
         }
         if t != self.cx.ty.error && !self.cx.ty.is_bottom(t) {
             let found = self.cx.display(h.ty);
@@ -331,30 +331,28 @@ impl FnCx<'_, '_> {
     /// No `space` (`jsonSpaceOfString("")`).
     fn json_no_space(&mut self, span: Span) -> hir::Expr {
         let empty = self.str_lit("", span);
-        self.json_space_call("jsonSpaceOfString", empty, span)
+        self.json_space_call(ix::json_space_of_string, empty, span)
     }
 
-    /// The prelude's `name(arg)`, which makes a `space` the layout reads.
-    fn json_space_call(&mut self, name: &str, arg: hir::Expr, span: Span) -> hir::Expr {
-        let Some(ty) = self.cx.prelude_fn(name).map(|d| self.cx.fn_info(d).ret) else {
-            return self.json_helper_call(name, vec![arg], self.cx.ty.error, span);
+    /// The call of row `hook` (`jsonSpaceOfString`, `jsonSpaceOfNumber`) of `arg`, which makes a
+    /// `space` the layout reads.
+    fn json_space_call(&mut self, hook: usize, arg: hir::Expr, span: Span) -> hir::Expr {
+        let Some(ty) = (self.cx.hook_fn(&HOOKS[hook], span)).map(|d| self.cx.fn_info(d).ret) else {
+            return self.error_expr(span);
         };
-        self.json_helper_call(name, vec![arg], ty, span)
+        self.json_helper_call(hook, vec![arg], ty, span)
     }
 
-    /// A call of the prelude's helper `name` (a function the compiler calls itself).
+    /// A call of the prelude's helper of row `hook` of the hook table (a function the compiler
+    /// calls itself).
     fn json_helper_call(
         &mut self,
-        name: &str,
+        hook: usize,
         args: Vec<hir::Expr>,
         ty: TyId,
         span: Span,
     ) -> hir::Expr {
-        let Some(d) = self.cx.prelude_fn(name) else {
-            self.cx.err(
-                "`JSON.stringify` with a replacer or `space` needs the prelude (std/prelude)",
-                span,
-            );
+        let Some(d) = self.cx.hook_fn(&HOOKS[hook], span) else {
             return self.error_expr(span);
         };
         // The layout helpers may throw (`jsonAnyKeys` a `TypeError`).
