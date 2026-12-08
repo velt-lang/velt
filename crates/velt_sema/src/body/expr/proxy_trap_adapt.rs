@@ -16,7 +16,7 @@ use velt_syntax::ast;
 
 use super::callback::synth;
 use super::callback_wrap::{wrapper, Arg, Plan, Shape};
-use crate::body::{FnCx, LocalKind};
+use crate::body::{FnCx, Frame, LocalKind};
 use crate::hir::{self, ExprKind as H, TyId, TyKind};
 
 impl FnCx<'_, '_> {
@@ -34,8 +34,14 @@ impl FnCx<'_, '_> {
         if f != never || e == never || promise {
             return None;
         }
+        self.only_trap_errors(e).then_some(e)
+    }
+
+    /// Is every error of `e` one a typed proxy's `get` or `set` trap throws, as known now, in a
+    /// program whose reads count them?
+    fn only_trap_errors(&mut self, e: TyId) -> bool {
         if self.cx.fn_sites.seeds.proxy_fields_off || !self.program_has_traps() {
-            return None;
+            return false;
         }
         let mut traps = None;
         for i in [hir::Intrinsic::AnyGet, hir::Intrinsic::AnySet] {
@@ -44,11 +50,22 @@ impl FnCx<'_, '_> {
                 traps = self.cx.join_errors(traps, t);
             }
         }
-        let traps = traps?;
-        self.cx
-            .error_outside(Some(traps), Some(e))
-            .is_none()
-            .then_some(e)
+        traps.is_some() && self.cx.error_outside(traps, Some(e)).is_none()
+    }
+
+    /// A closure whose error type is the expected function type's (`declared`), which allows
+    /// none, and whose body (`frame`) throws only a trap's errors: a wrapper arrow
+    /// `(a, b) => byRank(a, b)` passed as a comparator. Typed by what its body throws instead,
+    /// so that its conversion to the expected type goes through the adapter
+    /// ([`Self::adapt_trap_uncaught`]). Any other closure keeps the expected type's.
+    pub(super) fn trap_only_closure(&mut self, declared: Option<TyId>, frame: &Frame) -> bool {
+        if declared != Some(self.cx.ty.never) {
+            return false;
+        }
+        match self.body_error_now(frame) {
+            Some(e) if e != self.cx.ty.never => self.only_trap_errors(e),
+            _ => false,
+        }
     }
 
     /// Function value `h`, whose errors `err` are all a trap's ([`Self::trap_errors_only`]), as

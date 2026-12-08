@@ -31,6 +31,10 @@ function byKey(a, b) {
   return key(a) - key(b);
 }
 
+function nameLength(it) {
+  return it.name.length;
+}
+
 let auditCaught = false;
 
 function audit(it) {
@@ -52,6 +56,8 @@ function order() {
 
 items.sort(byKey);
 console.log("byKey", order());
+items.sort((a, b) => nameLength(a) - nameLength(b) || key(b) - key(a));
+console.log("wrapper", order());
 failing = "name";
 items.sort(cmpAudit);
 console.log("cmpAudit", items.map((it) => String(it.rank)).join(""), "audit caught", auditCaught);
@@ -66,6 +72,11 @@ try {
   console.log("audit", audit(items[0]));
 } catch (e) {
   console.log("audit later caught", e instanceof SigxError, e.message);
+}
+try {
+  console.log("nameLength", nameLength(items[0]));
+} catch (e) {
+  console.log("nameLength caught", e instanceof SigxError, e.message);
 }
 failing = "nope";
 console.log("end", order());

@@ -1,8 +1,9 @@
 // A named comparator reading a typed proxy's fields, passed to `sort` (a function type that
-// allows no throw), converts inside an adapter instead of being refused (#4396): the program is
-// checked once, and the functions it calls keep their errors elsewhere. `key`, shared by the
-// comparator and the code below, throws the trap's error to the `catch` around its later call,
-// as in Node; so does `audit`, which the comparator calls inside its own `try`.
+// allows no throw), converts inside an adapter instead of being refused (#4396), and so does a
+// wrapper arrow calling such functions: the program is checked once, and the functions they
+// call keep their errors elsewhere. `key` and `nameLength`, shared by the comparators and the
+// code below, throw the trap's error to the `catch` around their later calls, as in Node; so
+// does `audit`, which a comparator calls inside its own `try`.
 // Node twin: proxy_typed_field_shared_helper.mjs.
 class SigxError extends Error {}
 
@@ -38,6 +39,10 @@ function byKey(a: Item, b: Item): number {
   return key(a) - key(b);
 }
 
+function nameLength(it: Item): number {
+  return it.name.length;
+}
+
 let auditCaught = false;
 
 function audit(it: Item): string {
@@ -59,6 +64,8 @@ function order(): string {
 
 items.sort(byKey);
 console.log("byKey", order());
+items.sort((a, b) => nameLength(a) - nameLength(b) || key(b) - key(a));
+console.log("wrapper", order());
 failing = "name";
 items.sort(cmpAudit);
 console.log("cmpAudit", items.map((it) => String(it.rank)).join(""), "audit caught", auditCaught);
@@ -73,6 +80,11 @@ try {
   console.log("audit", audit(items[0]));
 } catch (e) {
   console.log("audit later caught", e instanceof SigxError, (e as Error).message);
+}
+try {
+  console.log("nameLength", nameLength(items[0]));
+} catch (e) {
+  console.log("nameLength caught", e instanceof SigxError, (e as Error).message);
 }
 failing = "nope";
 console.log("end", order());
