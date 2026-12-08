@@ -485,9 +485,10 @@ unsafe { qsort(p, n, 4, (a, b) => byValue(b, a)); }   // an arrow that captures 
   a C thread that ends the process while the caller waits in C (`pthread_join`) flushes it too
   (golden `lang/c_functions/thread_throw`). On a C library's thread the report first waits, up
   to 200 ms, for the program's threads' output: every thread's next line then goes out with all
-  its buffer holds (stdout.velt `awaitOutput`, `Construct::CFunction`), so a thread that keeps
-  printing loses nothing (tests/c_callbacks.rs); one that prints nothing more in time keeps what
-  it hadn't published. A panic ends the process
+  its buffer holds (stdout.velt `awaitOutput`, `Construct::CFunction`). When none prints in time
+  (it computes, or waits in C), the exiting thread writes the threads' buffers itself, after the
+  shared one (stdout_threads.velt lists them): what was printed before the error comes first, in
+  order, as in Node (tests/c_callbacks.rs). A panic ends the process
   at the C function, which is `Function::stops_unwind`, as an export is (below).
 - **Calling one** (one C gave Velt: a result, a struct field read with `Ptr.read`, an `Out`) is
   unsafe: `unsafe { f(a, b) }` is a call through the pointer with `F`'s C signature

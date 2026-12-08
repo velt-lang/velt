@@ -16,6 +16,7 @@
 
 import * as buf from "./stdout_buffer";
 import * as shared from "./stdout_shared";
+import * as threads from "./stdout_threads";
 import { export as cExport } from "velt/ffi/export";
 import { endIsExit, osWrite, pauseMs, registerAtExit, registerThreadEnd } from "#stdout-os";
 import { envAddress } from "velt/lang/cpu/check";
@@ -222,8 +223,9 @@ const AWAIT_MS: u32 = 200;
  * Before an uncaught error on a C library's thread ends the process (`velt_vir` `c_thunk.rs`): the
  * program's threads may hold output in their own buffers, which only they can publish. Every
  * thread's next line now goes out at once with all it held, and this waits for such a write, up
- * to `AWAIT_MS`: a thread that prints keeps what it printed. One waiting in a C call published
- * before it (`lower/c_call.rs`); one that never prints again in time keeps its last lines.
+ * to `AWAIT_MS`. When none came (the threads compute, or wait in C), this thread writes their
+ * buffers itself (stdout_threads.velt), after the shared one: the lines printed before the error
+ * come first, in their order, as in Node.
  */
 @noInline
 export function awaitOutput(): void {
@@ -232,6 +234,9 @@ export function awaitOutput(): void {
   let waited: u32 = 0;
   while (shared.WRITES.load("relaxed") === before && waited < AWAIT_MS) {
     waited += pauseMs();
+  }
+  if (shared.WRITES.load("relaxed") === before) {
+    threads.writeAll();
   }
 }
 

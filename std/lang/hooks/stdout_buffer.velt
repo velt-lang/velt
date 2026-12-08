@@ -15,14 +15,7 @@ import { coverThreadExit, stdoutIsTerminal, unwatchThreadExit, watchThreadExit }
 import { lockShared, unlockShared } from "./stdout_lock";
 import { HEADER, freeBlock, lenOf, newBlock, put, setLen, sizeOf } from "./stdout_block";
 import * as shared from "./stdout_shared";
-import {
-  CAP,
-  osOut,
-  publish,
-  writeShared,
-  writeSharedIfDirty,
-  writeSharedLocked,
-} from "./stdout_shared";
+import * as threads from "./stdout_threads";
 import {
   addressLoad,
   addressStore,
@@ -104,7 +97,7 @@ function local(): usize {
 
 @noInline
 function newLocal(): usize {
-  const b = newBlock(CAP + 64);
+  const b = newBlock(shared.CAP + 64);
   setLocal(b);
   return b;
 }
@@ -112,6 +105,7 @@ function newLocal(): usize {
 /** This thread's buffer is at `b` (new, or moved), where the thread's end finds it. */
 @noInline
 function setLocal(b: usize): void {
+  threads.swap(LOCAL.get() as usize, b);
   LOCAL.set(b as u64);
   watchThreadExit(b);
 }
@@ -126,7 +120,7 @@ export function append(p: usize, n: usize): void {
   const b = LOCAL.get() as usize;
   if (b !== 0 && MODE.load("relaxed") === 1) {
     const start = lenOf(b);
-    if (start + n < CAP) {
+    if (start + n < shared.CAP) {
       // SAFETY: the buffer holds `CAP` bytes at least; `p` holds `n`.
       unsafe {
         memcpy$out(Ptr.orNull<u8>(b + HEADER + start), Ptr.orNull<u8>(p), n);
@@ -144,7 +138,7 @@ export function append(p: usize, n: usize): void {
 function appendSlow(p: usize, n: usize): void {
   const b = local();
   if (b === 0) {
-    publish(p, n);
+    shared.publish(p, n);
     return;
   }
   const start = lenOf(b);
@@ -159,17 +153,17 @@ function appendSlow(p: usize, n: usize): void {
     to = put(b, p, n);
     if (to === 0) {
       publishAll(b);
-      publish(p, n);
+      shared.publish(p, n);
       return;
     }
     setLocal(to);
   }
   BUFFERED.set(true);
-  if (start + n >= CAP) {
+  if (start + n >= shared.CAP) {
     publishCompleteLines(to, start);
   } else if (lineBuffered() && hasNewline(p, n)) {
     publishAll(to);
-    writeSharedLocked();
+    shared.writeSharedLocked();
   }
 }
 
@@ -182,7 +176,7 @@ export function appendByte(c: u8): void {
   const b = LOCAL.get() as usize;
   if (b !== 0 && (c !== 10 || MODE.load("relaxed") === 1)) {
     const len = lenOf(b);
-    if (len + 1 < CAP) {
+    if (len + 1 < shared.CAP) {
       // SAFETY: the buffer holds `CAP` bytes at least.
       unsafe {
         addressStore<u8>(b + HEADER + len, c);
@@ -210,11 +204,11 @@ function appendByteRules(c: u8): void {
   }
   setLen(b, len + 1);
   BUFFERED.set(true);
-  if (len + 1 >= CAP) {
+  if (len + 1 >= shared.CAP) {
     publishCompleteLines(b, len);
   } else if (c === 10 && lineBuffered()) {
     publishAll(b);
-    writeSharedLocked();
+    shared.writeSharedLocked();
   }
 }
 
@@ -235,16 +229,16 @@ function hasNewline(p: usize, n: usize): bool {
 
 /** Publishes and empties the thread buffer at `b`; gives back what a huge write grew it to. */
 function publishAll(b: usize): void {
-  publish(b + HEADER, lenOf(b));
+  shared.publish(b + HEADER, lenOf(b));
   setLen(b, 0);
-  if (sizeOf(b) > 4 * CAP) {
+  if (sizeOf(b) > 4 * shared.CAP) {
     // SAFETY: this module's block, shrunk to the usual size (its bytes are written).
-    const p = unsafe { realloc$out(Ptr.orNull<u8>(b), HEADER + CAP + 64) };
+    const p = unsafe { realloc$out(Ptr.orNull<u8>(b), HEADER + shared.CAP + 64) };
     if (p !== null) {
       const moved = Ptr.addressOf(p);
       // SAFETY: the block's header.
       unsafe {
-        addressStore<u64>(moved + 8, (CAP + 64) as u64);
+        addressStore<u64>(moved + 8, (shared.CAP + 64) as u64);
       }
       setLocal(moved);
     }
@@ -260,7 +254,7 @@ function publishCompleteLines(b: usize, start: usize): void {
   const len = lenOf(b);
   // A buffer already at `CAP` before the write held no newline (it was published), so only the
   // new bytes need a look then.
-  const from = start < CAP ? 0 : start;
+  const from = start < shared.CAP ? 0 : start;
   let i = len;
   // SAFETY: the bytes `from..len` of the buffer.
   while (i > from && unsafe { addressLoad<u8>(b + HEADER + i - 1) } !== 10) {
@@ -269,7 +263,7 @@ function publishCompleteLines(b: usize, start: usize): void {
   if (i === len) {
     publishAll(b);
   } else if (i > from) {
-    publish(b + HEADER, i);
+    shared.publish(b + HEADER, i);
     // SAFETY: the buffer's bytes `i..len` moved to its start.
     unsafe {
       memmove$out(Ptr.orNull<u8>(b + HEADER), Ptr.orNull<u8>(b + HEADER + i), len - i);
@@ -294,6 +288,7 @@ export function releaseLocal(): void {
   publishLocal();
   const b = LOCAL.get() as usize;
   if (b !== 0) {
+    threads.swap(b, 0);
     LOCAL.set(0);
     freeBlock(b);
     unwatchThreadExit();
@@ -311,13 +306,14 @@ export function endThread(b: usize): void {
     if (EXITING.load("relaxed")) {
       writeLast(b, false);
     } else {
-      publish(b + HEADER, lenOf(b));
+      shared.publish(b + HEADER, lenOf(b));
     }
   }
   if (LOCAL.get() as usize === b) {
     LOCAL.set(0);
     BUFFERED.set(false);
   }
+  threads.swap(b, 0);
   freeBlock(b);
 }
 
@@ -339,7 +335,7 @@ export function flush(): void {
     return;
   }
   publishLocal();
-  writeSharedLocked();
+  shared.writeSharedLocked();
 }
 
 /**
@@ -349,8 +345,8 @@ export function flush(): void {
 export function writeThrough(p: usize, n: usize): void {
   publishLocal();
   lockShared();
-  writeShared();
-  osOut(p, n);
+  shared.writeShared();
+  shared.osOut(p, n);
   unlockShared();
 }
 
@@ -360,7 +356,7 @@ export function writeThrough(p: usize, n: usize): void {
  */
 export function flushIdle(): void {
   publishIfBuffered();
-  writeSharedIfDirty();
+  shared.writeSharedIfDirty();
 }
 
 /**

@@ -270,6 +270,7 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/out_native",
             "std/lang/hooks/stdout_buffer",
             "std/lang/hooks/stdout_shared",
+            "std/lang/hooks/stdout_threads",
             "std/lang/hooks/stdout_block",
             "std/lang/hooks/stdout_lock",
             "std/lang/hooks/out_atexit",

@@ -1,0 +1,69 @@
+// velt/lang/hooks (internal): the threads' stdout buffers, listed for an uncaught error on a C
+// library's thread (out_native.velt `awaitOutput`): when a thread of the program prints nothing
+// within the wait, the exiting thread writes what that thread's buffer holds, after the shared one,
+// as the thread's own next line would have. A table of words that is never freed, each a buffer's
+// address or 0, changed only where a buffer is made, moved or given back (stdout_buffer.velt).
+//
+// The exiting thread reads another thread's buffer without its owner: the owner printed nothing
+// for the whole wait (it computes, or waits in C, having published before), so the read races
+// only with a write that starts at the wait's very end. The process ends right after.
+
+import { Ptr } from "velt/ffi/ptr";
+import { atomicSpinHint, addressAtomicCas, addressAtomicLoad } from "velt/lang/intrinsics";
+import { writeLast } from "./stdout_shared";
+
+declare c("c") function calloc$out(n: usize, size: usize): Ptr<u8> | null;
+
+/** Buffers listed at most: more threads than that print unlisted (their lines are not kept). */
+const SLOTS: usize = 256;
+
+/** The table (0 until the first buffer). */
+const TABLE = new Atomic<usize>(0);
+
+function table(): usize {
+  let t = TABLE.load("acquire");
+  if (t === 0) {
+    // SAFETY: no precondition; the table is never freed (0 when there is no room: no table).
+    const made = Ptr.addressOf(unsafe { calloc$out(SLOTS, 8) });
+    if (made === 0) {
+      return 0;
+    }
+    const was = TABLE.compareExchange(0, made, "acqrel", "acquire");
+    // Another thread made one first: that one is the table (this one is never used).
+    t = was === 0 ? made : was;
+  }
+  return t;
+}
+
+/** The buffer at `old` (0: none) is at `now` from here on (0: given back). */
+export function swap(old: usize, now: usize): void {
+  if (old === now) {
+    return;
+  }
+  const t = table();
+  if (t === 0) {
+    return;
+  }
+  for (let i: usize = 0; i < SLOTS; i++) {
+    // SAFETY: a word of the table, which is never freed.
+    if (unsafe { addressAtomicCas<usize>(t + i * 8, old, now, "acqrel", "relaxed") } === old) {
+      return;
+    }
+    atomicSpinHint();
+  }
+}
+
+/** Writes the shared buffer, then every listed thread buffer, with no endless wait for the lock. */
+export function writeAll(): void {
+  const t = TABLE.load("acquire");
+  if (t === 0) {
+    return;
+  }
+  for (let i: usize = 0; i < SLOTS; i++) {
+    // SAFETY: as `swap`.
+    const b = unsafe { addressAtomicLoad<usize>(t + i * 8, "acquire") };
+    if (b !== 0) {
+      writeLast(b, false);
+    }
+  }
+}

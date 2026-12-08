@@ -510,6 +510,34 @@ function main() {
         }
     }
 
+    /// The same while the program's thread computes without printing: its buffer is written by
+    /// the exiting thread once the wait is over (stdout_threads.velt), its lines before the report.
+    #[test]
+    fn a_throw_on_c_s_thread_keeps_what_a_quiet_program_printed() {
+        let main = r#"import { throwLater } from "h";
+
+function main() {
+  const cb = throwLater(30);
+  console.log("line 1");
+  console.log("line 2");
+  console.log("line 3");
+  let x = 0;
+  for (let k = 0; k < 2000000000; k++) {
+    x = (x * 31 + k) % 1000003;
+  }
+  console.log(`end ${x}`);
+}
+"#;
+        for out in check(main, 1) {
+            assert!(out.starts_with("line 1\nline 2\nline 3\n"), "{out}");
+            assert!(!out.contains("end "), "{out}");
+            assert!(
+                out.contains("Uncaught Error: thrown on C's thread 0"),
+                "{out}"
+            );
+        }
+    }
+
     /// An error thrown on C's own thread (`thread: "any"`) while the program's thread runs Velt
     /// code keeps what that thread printed: its next line goes out with all it held before the
     /// process ends (out_native.velt `awaitOutput`). How many lines it prints meanwhile varies.
