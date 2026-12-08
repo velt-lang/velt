@@ -38,7 +38,7 @@ set `CARGO_PROFILE_DEV_DEBUG=full` when you want to inspect local variables in a
 | Command | What it runs |
 |---|---|
 | `cargo test -p <crate>` | one crate's unit and integration tests |
-| `cargo test --workspace --test golden` | the end-to-end tests: every `tests/golden/**/*.velt` with an expected `.out`, built and run in debug and release mode (filter with `VELT_GOLDEN=m1/strings`) |
+| `cargo test --workspace --test golden` | the end-to-end tests: every `tests/golden/**/*.velt` with an expected `.out`, built and run in debug and release mode, the release builds of one golden in 4 through LLVM and of the others through Cranelift (`VELT_GOLDEN_LLVM=all`: every one through LLVM, as the Linux merge queue does; filter with `VELT_GOLDEN=m1/strings`) |
 | `cargo test -p veltc --test std_tests` | the standard library's tests: `velt test <dir>` of the directories of test files of `tests/std/<module>/` (black-box) and of `std/` (its white-box `*.test.velt` files), in debug mode with a leak check and in release mode, split into eight shards (filter with `VELT_STD_TESTS=http`, `VELT_STD_TESTS=std` for the white-box ones) |
 | `cargo test -p veltc --test docs` | the documentation tests: every `ts` code block in `README.md` and the http-server package's `README.md` and `docs/` must compile (filter with `VELT_DOCS=<file:line>`); the user docs are on the website, which checks its own examples |
 | `cargo test -p veltc --test packages` | `velt test` in each of the repository's packages (`packages/<name>/`, the database drivers), in debug and release mode, after building a package's native crate, whose `cargo test` runs too; the database tests need `VELT_TEST_PG_URL`, `VELT_TEST_REDIS_URL` (and `VELT_TEST_REDISS_URL` + `_CA`), which `scripts/linux-check.sh --services` sets (filter with `VELT_PACKAGES=sqlite`) |
@@ -423,7 +423,12 @@ opening it.
   really can differ there (the runtime, code generation and linking, those parts of the standard
   library, and a few files with a macOS branch), since GitHub often can't supply a macOS runner.
   `cargo xtask affected` says which and why. A break only macOS shows in other code appears after
-  the merge, in the scheduled run.
+  the merge, in the scheduled run. Windows and macOS run everything there only when the change
+  touches an OS layer (code generation, the runtime crates, linking, the toolchain and zig, build
+  scripts, CI and the scripts, the parts of std that talk to the OS, a file for one OS);
+  otherwise they run the tests and goldens that can behave differently by OS
+  (`crates/xtask/src/os_subset.rs`). A merge train runs everything on Linux and the same choice
+  on Windows and macOS.
   A scheduled run checks the whole gate on Windows and macOS once a day and opens an issue when
   it fails, and a tag checks it again before a release. A nightly run adds PostgreSQL and Redis
   so the database tests run too.

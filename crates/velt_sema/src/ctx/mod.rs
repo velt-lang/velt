@@ -524,6 +524,8 @@ pub(crate) struct Ctx<'m> {
     /// A std module was demanded that the check could not load (it loads none: a kept check's
     /// clone, `kept`).
     pub std_missed: bool,
+    /// The hooks `hook_fn` found missing and reported (each once, not again at every use).
+    pub missing_hooks: Vec<&'static str>,
     /// A kept check's generated-code demand when it was kept (`crate::kept::stash`), which a
     /// reload's must equal.
     pub kept_demand: Option<Vec<(DefId, Vec<crate::hir::TyId>)>>,

@@ -67,6 +67,10 @@ impl FnCx<'_, '_> {
             .cx
             .hook_fn(&HOOKS[hook_index::big_int_compare_number], span)
         else {
+            // std without the row: the ICE is reported, not a type mismatch after it.
+            if self.cx.loads.is_some() {
+                return Ok(self.error_expr(span));
+            }
             return Err(Box::new((l, r)));
         };
         let f64 = self.cx.ty.f64;
@@ -124,15 +128,16 @@ impl FnCx<'_, '_> {
         if self.is_bigint(t) {
             return h;
         }
+        use velt_common::std_hooks::{hook_index as ix, HOOKS};
         let ty = &self.cx.ty;
         let (f, want) = if t == ty.str_ {
-            ("bigIntOfString", ty.str_)
+            (ix::big_int_of_string, ty.str_)
         } else if t == ty.bool_ {
-            ("bigIntOfBoolean", ty.bool_)
+            (ix::big_int_of_boolean, ty.bool_)
         } else if ty.is_numeric(t) || ty.is_storage_float(t) || t == ty.never {
             // `BigInt(f())` of an `f()` that never returns takes the number path: the call is
             // evaluated, and the conversion is never reached (#4476).
-            ("bigIntOfNumber", ty.f64)
+            (ix::big_int_of_number, ty.f64)
         } else {
             if t != self.cx.ty.error {
                 let shown = self.cx.display(h.ty);
@@ -143,9 +148,7 @@ impl FnCx<'_, '_> {
             }
             return self.error_expr(span);
         };
-        let Some(d) = self.cx.prelude_fn(f) else {
-            let msg = format!("ICE: `BigInt` without std's `{f}`");
-            self.cx.error(Diagnostic::error(msg, span));
+        let Some(d) = self.cx.hook_fn(&HOOKS[f], span) else {
             return self.error_expr(span);
         };
         let ret = self.cx.fn_info(d).ret;

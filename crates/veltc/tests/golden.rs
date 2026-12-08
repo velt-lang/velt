@@ -64,19 +64,23 @@
 //!   the instructions, #1330; `VELT_THREADS=1 VELT_RESCUE=1`: one worker with the stall rescue).
 //!
 //! Filter with `VELT_GOLDEN=<substring>` (several separated by `,`: a file matching any of them
-//! runs). `VELT_GOLDEN_SHARD=<i>/<n>` checks only the i-th of n interleaved shards (1-based), so
+//! runs), or `VELT_GOLDEN_FILE=<file>` (one substring per line). `VELT_GOLDEN_SHARD=<i>/<n>` checks only the i-th of n interleaved shards (1-based), so
 //! CI can spread the goldens over several machines. A program running longer than
 //! `VELT_GOLDEN_TIMEOUT` seconds (default 120) is killed, with every process it started, and
 //! fails. Builds go to `target/golden-work` (or `VELT_GOLDEN_WORK`); each program's outputs are
 //! deleted after it runs. Programs are checked on `VELT_GOLDEN_JOBS` worker threads (default:
 //! one per core, at most 16; `1` = sequential);
-//! `VELT_GOLDEN_MODES=debug` (or `release`) checks one build mode only.
+//! `VELT_GOLDEN_MODES=debug` (or `release`) checks one build mode only. A release build is
+//! velt_opt's optimized VIR compiled by LLVM for one golden in `VELT_GOLDEN_LLVM` (default 4, by
+//! a hash of its path; `all`: every golden, as the Linux merge queue and the nightly check them)
+//! and by Cranelift for the others (`release_backend`).
 //! The debug-mode run of each program uses the debug runtime's checking allocator
 //! (`VELT_RT_DEBUG_ALLOC=1`, `crates/velt_rt/src/debug_alloc.rs`): a use after free, double free
 //! or buffer overflow aborts with `velt debug-alloc: ...`. Set `VELT_RT_DEBUG_ALLOC=0` to turn it
 //! off, or `=1` to check the release-mode runs too.
 //! Builds fill and link std's prebuilt hook objects, as an installed toolchain's do
-//! (`VELT_PREBUILT_HOOKS=fill`; set `VELT_PREBUILT_HOOKS=0` to compile the modules in).
+//! (`VELT_PREBUILT_HOOKS=fill`), but for one golden in 8, which compiles them in as a checkout's
+//! builds do; set `VELT_PREBUILT_HOOKS=0` to compile the modules in everywhere.
 //! Release-mode builds allocate through std's heap hooks (`VELT_HEAP_HOOKS=1`) although the
 //! runtime they link is this profile's (a debug one under `cargo test`), unless the variable is
 //! set already; with `VELT_RT_DEBUG_ALLOC=1` or `VELT_RC_STATS=1` set, they don't, and neither
@@ -87,10 +91,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 mod golden_checks;
+mod golden_sample;
 use golden_checks::{
     heap_block_limit, heap_string_limit, leak_allowance, leaked_blocks, too_many_blocks,
     too_many_strings,
 };
+use golden_sample::{hook_objects, path_hash, release_backend};
 mod known_failing;
 mod no_window;
 mod process_tree;
@@ -258,9 +264,16 @@ fn report_slowest(files: &[(PathBuf, String)], results: &[(Vec<String>, std::tim
     }
 }
 
-/// The `VELT_GOLDEN` substrings, split at `,`; no filter matches every file.
+/// The `VELT_GOLDEN` substrings, split at `,`, and the lines of the file `VELT_GOLDEN_FILE` (a
+/// selection too long for an environment variable: `cargo xtask check` writes the OS-sensitive
+/// subset there, crates/xtask/src/os_subset.rs); no filter matches every file.
 fn name_filters() -> Vec<String> {
-    let all = std::env::var("VELT_GOLDEN").unwrap_or_default();
+    let mut all = std::env::var("VELT_GOLDEN").unwrap_or_default();
+    if let Some(file) = std::env::var_os("VELT_GOLDEN_FILE") {
+        let list = std::fs::read_to_string(&file)
+            .unwrap_or_else(|e| panic!("VELT_GOLDEN_FILE {}: {e}", Path::new(&file).display()));
+        all = format!("{all},{}", list.lines().collect::<Vec<_>>().join(","));
+    }
     let filters: Vec<String> = all
         .split(',')
         .map(str::trim)
@@ -309,13 +322,10 @@ fn is_pending(file: &Path, root: &Path) -> bool {
 
 /// Whether the debug run of the golden at `rel` goes through `velt build`, which describes variables
 /// for debuggers as it does for its users, instead of `velt run`, which doesn't. Half of them, by a
-/// hash of the path: the same compile then also checks that path through to the running program,
+/// hash of the path (the same on every OS): the same compile then also checks that path through to the running program,
 /// where `every_golden_compiles_with_variables` samples the programs and stops at VIR.
 fn with_variables(rel: &str) -> bool {
-    let hash = rel.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
-        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-    });
-    (hash >> 8) % 2 == 0
+    (path_hash(rel) >> 8).is_multiple_of(2)
 }
 
 fn check_file(velt: &str, f: &Path, rel: &str, work: &Path) -> Vec<String> {
@@ -378,7 +388,8 @@ fn check_file(velt: &str, f: &Path, rel: &str, work: &Path) -> Vec<String> {
             .and_then(|s| s.trim().parse().ok())
             .unwrap_or(0);
         let want = norm(&std::fs::read_to_string(&out_file).unwrap());
-        // Debug (unoptimized) and release (velt_opt Speed + Cranelift speed) must agree, and so
+        // Debug (unoptimized) and release (velt_opt Speed, then LLVM or Cranelift,
+        // `release_backend`) must agree, and so
         // must each with a `// check: also with` variable set.
         let also = also_with_env(f);
         // `// check: only with`: every run has those variables set, an `also with` run its own too.
@@ -413,9 +424,12 @@ fn check_file(velt: &str, f: &Path, rel: &str, work: &Path) -> Vec<String> {
             let mut cmd = match through_build {
                 false => {
                     let mut cmd = crate::no_window::command(velt);
-                    cmd.arg("run").args(mode).arg(f);
+                    cmd.arg("run")
+                        .args(mode)
+                        .args(release_backend(mode, rel))
+                        .arg(f);
                     heap_hooks(&mut cmd, mode, leak_check.is_some());
-                    hook_objects(&mut cmd);
+                    hook_objects(&mut cmd, rel);
                     cmd
                 }
                 true => {
@@ -423,9 +437,12 @@ fn check_file(velt: &str, f: &Path, rel: &str, work: &Path) -> Vec<String> {
                     // `.exe` on Windows otherwise.
                     let exe = dir.join(format!("{stem}{}", std::env::consts::EXE_SUFFIX));
                     let mut build = crate::no_window::command(velt);
-                    build.arg("build").args(mode);
+                    build
+                        .arg("build")
+                        .args(mode)
+                        .args(release_backend(mode, rel));
                     heap_hooks(&mut build, mode, leak_check.is_some());
-                    hook_objects(&mut build);
+                    hook_objects(&mut build, rel);
                     // As `velt run` builds to run here: a debug build for this CPU. (`velt run`
                     // leaves out the variable descriptions for debuggers, which `velt build`
                     // has no flag for; they must not change what a program does.)
@@ -587,17 +604,6 @@ fn a_heap_budget_runs_on_a_fixed_worker_count() {
     // The golden's own worker count is kept.
     let one = vars(&[("VELT_THREADS", "1"), ("VELT_RESCUE", "1")]);
     assert_eq!(run_env(Some(&one), true), one);
-}
-
-/// The goldens' builds link std's prebuilt hook modules' objects, as an installed toolchain's
-/// builds do (`lib/hooks`): the first build that misses one compiles it in and stores its object
-/// in the build cache (`VELT_PREBUILT_HOOKS=fill`, where clang is there), and the builds after it
-/// link the object (#4182: 7% of a shard's build time). `VELT_PREBUILT_HOOKS` set for the run
-/// (`0`: compile them in every time) is kept.
-fn hook_objects(cmd: &mut Command) {
-    if std::env::var_os("VELT_PREBUILT_HOOKS").is_none() {
-        cmd.env("VELT_PREBUILT_HOOKS", "fill");
-    }
 }
 
 /// A release build (`mode`) calls std's heap hooks with the debug runtime too (the header),

@@ -1,0 +1,27 @@
+// Misuses of `Ptr.cast<U>(p)` (velt/ffi, #3094): it is unsafe, `U` is written (only the pointee
+// of `p` is inferred), and `p` is a pointer that is never `NULL`. Each is an error before the
+// program runs, never a crash of the compiler.
+import { Ptr } from "velt/ffi";
+
+declare c type FILE;
+
+function cast(maybe: Ptr<u8> | null): Ptr<FILE> {
+  // SAFETY: never read through.
+  return unsafe { Ptr.cast<FILE>(maybe) };
+}
+
+function main() {
+  // SAFETY: never read through.
+  const p: Ptr<u8> = unsafe { Ptr.at<u8>(64) };
+  const a = Ptr.cast<i32>(p);
+  // SAFETY: as above.
+  const b = unsafe { Ptr.cast(p) };
+  const c = cast(p);
+  // SAFETY: as above.
+  const d = unsafe { Ptr.cast<i32, u16>(p) };
+  // SAFETY: as above.
+  const e = unsafe { Ptr.cast<string>(p) };
+  // SAFETY: as above.
+  const f = unsafe { Ptr.cast<i32>(5) };
+  console.log(a, b, c, d, e, f);
+}

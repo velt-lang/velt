@@ -19,7 +19,9 @@
 # Linux always; Windows when the change touches OS-specific code; macOS only when it touches code
 # that really can differ there, because a macOS job can wait for a runner that never comes and
 # fail the entry with no test failing (crates/xtask/src/os.rs). The single required check is `ci`, which summarizes whichever jobs
-# ran. The pull request's text and commits are checked by
+# ran. A merge train (a dispatched run on a `train-*` branch) checks everything on Linux; there and in
+# the queue, Windows and macOS check everything only when the change touches an OS layer, and the
+# OS-sensitive tests and goldens otherwise (`os_scope`, crates/xtask/src/os_subset.rs). The pull request's text and commits are checked by
 # the separate required check `hygiene` (hygiene.yml, which says why it is separate).
 #
 # A scheduled run checks everything on Windows and macOS once a day (opening an issue when that
@@ -82,7 +84,10 @@ jobs:
     runs-on: ubuntu-latest
     # A change to velt_common or sema selects the whole suite: its test part alone runs about
     # 70 minutes on a hosted runner, and the changed tests then repeat under load (#2652 hit 90).
-    timeout-minutes: 150
+    # The golden part gets 210: a change that selects every test (WebAssembly, the runtime, std's
+    # hooks) runs every golden, the WebAssembly goldens and the VIR identity there, and two such
+    # pull requests reached 150 minutes on 2026-12-07 (#4546, #4573).
+    timeout-minutes: ${{ matrix.part == 'golden' && 210 || 150 }}
     steps:
       # HEAD is the merge of the pull request into its base; HEAD^1 is that base.
       - uses: actions/checkout@v4
@@ -254,6 +259,12 @@ jobs:
       # The golden shards and the WebAssembly goldens' shards of each OS (crates/xtask/src/os.rs).
       golden_shards: ${{ steps.plan.outputs.golden_shards || '{}' }}
       wasm_shards: ${{ steps.plan.outputs.wasm_shards || '{}' }}
+      # What Windows and macOS check: `full`, or `subset` when the change touches no OS layer
+      # (`VELT_OS_SCOPE`, crates/xtask/src/os_subset.rs; the golden shards above are sized for
+      # it). Linux checks everything.
+      os_scope: ${{ steps.plan.outputs.os_scope || 'full' }}
+      # The goldens and tests the change adds or edits, which the subset runs too (`VELT_OS_EXTRA`).
+      os_extra: ${{ steps.plan.outputs.os_extra }}
     steps:
       # A queue entry that drops out (fails, is removed, or another one moves ahead of it) makes
       # the queue test the entries behind it again, under new branches, and deletes the old
@@ -287,6 +298,13 @@ jobs:
             git fetch --quiet origin main
             BASE=$(git merge-base HEAD origin/main || echo "$BASE")
             cargo xtask affected --base "$BASE" --github
+          elif [[ "$GITHUB_REF_NAME" == train-* ]]; then
+            # A merge train: everything on Linux; Windows and macOS check everything only when
+            # the train's changes since its base touch an OS layer, else the OS-sensitive subset
+            # (`os_scope`, crates/xtask/src/os_subset.rs). Any other dispatch checks everything.
+            git fetch --quiet origin main
+            TRAIN_BASE=$(git merge-base HEAD origin/main) || TRAIN_BASE=
+            cargo xtask affected --full ${TRAIN_BASE:+--base "$TRAIN_BASE"} --github
           else
             cargo xtask affected --full --github
           fi
@@ -316,6 +334,9 @@ jobs:
       VELT_WASM_GOLDENS: skip
       # nextest stops at the first failing test (.config/nextest.toml): the entry drops anyway.
       VELT_NEXTEST_PROFILE: queue
+      # Windows and macOS: the OS-sensitive subset when no OS layer changed (`--full` reads it).
+      VELT_OS_SCOPE: ${{ !startsWith(matrix.os, 'ubuntu') && needs.queue-plan.outputs.os_scope || 'full' }}
+      VELT_OS_EXTRA: ${{ needs.queue-plan.outputs.os_extra }}
     # The slowest job (Windows) took 58 to 74 minutes on 2026-11-07, and 75 on a slower runner;
     # on 2026-11-16 it reached 101 minutes (tests 38 of them) and was cancelled in its doctests
     # with every test passing. A runner that hangs still fails the queue entry well within
@@ -394,6 +415,8 @@ jobs:
       # The sample only, also when a train touches the code loading std on demand: all of it took
       # Windows shards to their time limit (2026-11-23).
       vir_identity: ${{ needs.queue-plan.outputs.vir_identity }}
+      scope: ${{ !startsWith(matrix.os, 'ubuntu') && needs.queue-plan.outputs.os_scope || 'full' }}
+      extra: ${{ needs.queue-plan.outputs.os_extra }}
       wasm_shards: >-
         ${{ contains(fromJSON(needs.queue-plan.outputs.wasm_os), matrix.os)
         && toJSON(fromJSON(needs.queue-plan.outputs.wasm_shards)[matrix.os]) || '[]' }}
@@ -404,7 +427,9 @@ jobs:
   # - `tested`: a passing run tested this commit. The merge queue (a `merge_group` run on this
   #   commit: the queue's head is the commit that lands), or a merge train (a dispatched run on a
   #   `train-*` branch whose head commit has this commit's tree: the train merged the same pull
-  #   requests onto the same base and ran the whole gate on every OS on exactly these files). Then
+  #   requests onto the same base and ran the whole gate on Linux, and on Windows and macOS
+  #   everything or the OS-sensitive subset (`os_scope`), on exactly these files; the scheduled
+  #   run checks the rest there). Then
   #   Windows and macOS run only when the change refreshes their build cache, planned from the
   #   base that run tested on: HEAD^1 for the queue (its base_sha), the train's base for a train
   #   (the merge base of its head and this commit), so the plan sees every PR the train landed.
@@ -544,6 +569,8 @@ jobs:
     permissions:
       contents: read
       issues: write
+      # The failing tests, for the issue (main-failure).
+      actions: read
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
@@ -597,7 +624,8 @@ jobs:
   # `declare c` against C headers, C constants and C `sources` through the pinned zig, for every
   # target from this one Linux job (crates/veltc/tests/c_headers.rs, c_constants.rs,
   # c_sources.rs, c_export.rs and the C struct ones, which VELT_ZIG_TESTS turns on and
-  # makes fail without VELT_ZIG; the other jobs' tests leave them out,
+  # makes fail without VELT_ZIG, and the C structs by value of wasm32 under wasmtime and node;
+  # the other jobs' tests leave them out,
   # crates/xtask/src/c_headers.rs's TESTS). It runs only when the
   # change touches what it checks (crates/xtask/src/c_headers.rs), in pull requests and in
   # the queue: anything else doesn't download zig. The nightly runs it whatever changed, and so
@@ -610,9 +638,11 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      # wasmtime and node run the wasm32 part of the C struct test (c_struct_by_value.rs), which
+      # `VELT_ABI_WASM` makes fail without them; clang's objects aren't needed.
       - uses: ./.github/actions/setup
         with:
-          tools: false
+          code-cache: "false"
       - uses: ./.github/actions/zig
         with:
           working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
@@ -622,17 +652,24 @@ jobs:
       - name: declarations against headers, C constants and sources, every target
         env:
           VELT_ZIG_TESTS: "1"
+          VELT_ABI_WASM: "1"
         run: cargo test --workspace --test c_headers --test c_constants --test c_sources --test c_export --test c_struct_pointers --test c_struct_headers --test c_struct_by_value -- --nocapture
 
   # The differential test of C structs by value (crates/veltc/tests/c_struct_by_value.rs) natively
-  # on arm64 Linux, whose convention (AAPCS64) the c-headers job's x86-64 machine can't run
-  # (#2187 decision 4); it runs with the c-headers job. The nightly adds macOS (Apple's arm64
-  # variant) and Windows (Win64), which the c-headers job checks against clang's signatures.
-  # scripts/abi-cross.sh runs the same under qemu on an x86-64 Linux machine.
+  # on arm64 Linux and arm64 Windows, whose conventions (AAPCS64; Windows' differs in variadic
+  # calls) the c-headers job's x86-64 machine can't run (#2187 decision 4); it runs with the
+  # c-headers job. The nightly adds macOS (Apple's arm64 variant) and Windows (Win64), which the
+  # c-headers job checks against clang's signatures. scripts/abi-cross.sh runs arm64 Linux's
+  # under qemu on an x86-64 Linux machine.
   c-struct-abi:
     needs: [pr-plan, queue-plan]
     if: always() && (needs.pr-plan.outputs.c_headers == 'true' || needs.queue-plan.outputs.c_headers == 'true')
-    runs-on: ubuntu-24.04-arm
+    name: c-struct-abi (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04-arm, windows-11-arm]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
