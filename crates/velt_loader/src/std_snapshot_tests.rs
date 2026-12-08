@@ -41,6 +41,17 @@ fn load(std: &Path, cache: &Path, compiler: u8) -> (Loaded, SourceMap, u32) {
     load_as(std, cache, compiler, compiler)
 }
 
+thread_local! {
+    /// How many toolchain entries the last [`load_as`] on this thread compared with the files'
+    /// bytes.
+    static BY_BYTES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// [`BY_BYTES`].
+fn by_bytes() -> u32 {
+    BY_BYTES.with(|n| n.get())
+}
+
 /// [`load`] by a compiler of version `version` ([`StdAstCache::version`]).
 fn load_as(std: &Path, cache: &Path, compiler: u8, version: u8) -> (Loaded, SourceMap, u32) {
     let cache = Cache::new(cache, u64::MAX);
@@ -58,6 +69,8 @@ fn load_as(std: &Path, cache: &Path, compiler: u8, version: u8) -> (Loaded, Sour
     let mut loaded = load_program(&mut sm, &std.join("main.velt"), opts, &mut diags).unwrap();
     assert!(diags.is_empty(), "{diags:?}");
     let hits = loaded.state.snapshot.as_ref().map_or(0, |s| s.hits.get());
+    let compared = (loaded.state.snapshot.as_ref()).map_or(0, |s| s.by_bytes.get());
+    BY_BYTES.with(|n| n.set(compared));
     // Written when dropped, as at the end of a build.
     drop(loaded.state.snapshot.take());
     (loaded, sm, hits)
@@ -175,25 +188,67 @@ fn installed(src: &str, secs: u64) -> (tempfile::TempDir, std::path::PathBuf) {
 }
 
 /// A first load over an installed std takes its files from the toolchain's snapshot, by their
-/// contents (the times differ from the packaged ones), and the cache's snapshot keeps them, so
-/// a later load is served by it alone.
+/// contents (the times differ from the packaged ones), and the cache's snapshot keeps them as
+/// entries that point into the toolchain's (no copy of a source), so a later load serves them
+/// by size and time without reading a file; without the toolchain's snapshot it reads the disk.
 #[test]
 fn a_toolchain_s_snapshot_serves_a_first_load() {
     let (tmp, std) = installed(A, 60);
     let cache = tempfile::tempdir().unwrap();
     let (l, sm, hits) = load_as(&std, cache.path(), 1, VERSION);
     assert_eq!(
-        hits, 2,
+        (hits, by_bytes()),
+        (2, 2),
         "core and the global module from the toolchain's snapshot"
     );
     assert_eq!(core(&l, &sm).0, A);
-    std::fs::remove_file(tmp.path().join("lib/std-snapshot/std.snapshot")).unwrap();
+    let own = only_file(&Cache::new(cache.path(), u64::MAX).own_dir("std-snapshot"));
+    let own = std::fs::read(own).unwrap();
+    assert!(
+        !own.windows(A.len()).any(|w| w == A.as_bytes()),
+        "the cache's snapshot copied a source"
+    );
     let (l, sm, hits) = load_as(&std, cache.path(), 1, VERSION);
     assert_eq!(
-        (hits, core(&l, &sm).0.as_str()),
-        (2, A),
-        "from the cache's own"
+        (hits, by_bytes(), core(&l, &sm).0.as_str()),
+        (2, 0, A),
+        "from the cache's own, by size and time"
     );
+    std::fs::remove_file(tmp.path().join("lib/std-snapshot/std.snapshot")).unwrap();
+    let (l, sm, hits) = load_as(&std, cache.path(), 1, VERSION);
+    assert_eq!((hits, core(&l, &sm).0.as_str()), (0, A), "from disk");
+}
+
+/// The cache's entries that point into a toolchain snapshot are served from that one only: a
+/// toolchain snapshot written again (another layout: its offsets moved) is taken by contents,
+/// as at a first load, and the cache's entries then point into it.
+#[test]
+fn a_rewritten_toolchain_snapshot_is_used_by_its_own_entries() {
+    let (tmp, std) = installed(A, 60);
+    let cache = tempfile::tempdir().unwrap();
+    assert_eq!(load_as(&std, cache.path(), 1, VERSION).2, 2);
+    // A file that sorts first moves every other entry's offset.
+    write_back(&std.join("aaa.velt"), "export const X = 1;\n", 60);
+    let out = tmp.path().join("lib/std-snapshot");
+    super::write_shipped(&std, Key([VERSION; 32]), &out).unwrap();
+    let (l, sm, hits) = load_as(&std, cache.path(), 1, VERSION);
+    assert_eq!(
+        (hits, by_bytes(), core(&l, &sm).0.as_str()),
+        (2, 2, A),
+        "by contents from the rewritten one"
+    );
+    let (_, _, hits) = load_as(&std, cache.path(), 1, VERSION);
+    assert_eq!((hits, by_bytes()), (2, 0), "then by size and time");
+}
+
+/// The one file in `dir`.
+fn only_file(dir: &Path) -> std::path::PathBuf {
+    let files: Vec<_> = (std::fs::read_dir(dir).unwrap().flatten())
+        .map(|e| e.path())
+        .filter(|p| p.is_file())
+        .collect();
+    assert_eq!(files.len(), 1, "{files:?}");
+    files.into_iter().next().unwrap()
 }
 
 /// A file edited since packaging (its size kept), or a toolchain snapshot of another version:

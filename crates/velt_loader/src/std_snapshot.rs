@@ -28,7 +28,11 @@
 //!   line alone, as an install may change the executable's time. A load takes from it the files
 //!   the cache's snapshot lacks, each only while the file's bytes are the entry's source (an
 //!   installed file's time is the installer's, so it says nothing), and the cache's snapshot
-//!   then keeps those files as its own, checked by size and time from then on.
+//!   then keeps those files as its own, checked by size and time from then on. It keeps them as
+//!   entries that point at their source and parse in the toolchain's file, not as copies (a
+//!   first build wrote 2.4 MB, 5.5 ms, for a JSON program), with that file's identity (its size
+//!   and its index's CRC-32) in its header: against another toolchain snapshot (a reinstall, an
+//!   upgrade) those entries are left out, and the files are taken from the toolchain's again.
 //! - Off with the build cache (no [`crate::StdAstCache`]), and never for the language server's
 //!   unsaved buffers (the loader asks it only for files read from disk).
 
@@ -54,7 +58,7 @@ const KIND: &str = "std-snapshot";
 /// A toolchain's snapshot of all of std, beside its std root (`<prefix>/std`), written when it
 /// is packaged ([`write_shipped`]) for the compiler's version ([`StdAstCache::version`]).
 const SHIPPED: &str = "lib/std-snapshot/std.snapshot";
-const MAGIC: &[u8; 8] = b"VELTSNP1";
+const MAGIC: &[u8; 8] = b"VELTSNP2";
 
 /// One file of the snapshot.
 #[derive(Clone)]
@@ -69,8 +73,8 @@ struct Entry {
     data: Data,
 }
 
-/// Where an entry's source and parse are: in the snapshot file (offset, lengths, CRC-32 of both),
-/// or in memory (added by this load).
+/// Where an entry's source and parse are: in a snapshot file (offset, lengths, CRC-32 of both;
+/// `shipped_file`: the toolchain's, else the cache's), or in memory (added by this load).
 #[derive(Clone)]
 enum Data {
     InFile {
@@ -78,6 +82,7 @@ enum Data {
         src: u32,
         ast: u32,
         crc: u32,
+        shipped_file: bool,
     },
     Added {
         src: String,
@@ -105,8 +110,13 @@ pub(crate) struct StdSnapshot {
     confirmed: RefCell<HashMap<String, (u64, u128)>>,
     /// The toolchain's snapshot file and its size, when it has one for this compiler.
     shipped: Option<(File, u64)>,
+    /// What says which toolchain snapshot that is ([`ShippedId`]): the cache's entries that
+    /// point into one are served only from that one.
+    shipped_id: ShippedId,
     /// Files served by this load (tests count them).
     hits: std::cell::Cell<u32>,
+    /// Toolchain entries this load compared with the file's bytes (tests count them).
+    by_bytes: std::cell::Cell<u32>,
     dirty: bool,
 }
 
@@ -130,10 +140,20 @@ impl StdSnapshot {
             missed: RefCell::default(),
             confirmed: RefCell::default(),
             shipped: None,
+            shipped_id: ShippedId::NONE,
             hits: Default::default(),
+            by_bytes: Default::default(),
             dirty: false,
         };
-        if let Some((file, size, entries)) = open_index(&snap.path, &cache.compiler, false) {
+        // The toolchain's first: the cache's entries that point into it are kept only if it is
+        // the one they were written against.
+        let shipped = (snap.real_root.parent()).map(|prefix| prefix.join(SHIPPED));
+        let shipped = shipped.and_then(|path| open_index(&path, &cache.version, Source::Shipped));
+        if let Some((_, _, id, _)) = &shipped {
+            snap.shipped_id = *id;
+        }
+        let own = Source::Cache(snap.shipped_id);
+        if let Some((file, size, _, entries)) = open_index(&snap.path, &cache.compiler, own) {
             snap.entries = entries;
             (snap.file, snap.file_size) = (Some(file), size);
         } else {
@@ -141,11 +161,8 @@ impl StdSnapshot {
             // cache at hand): its directory now, in a root marked as a cache.
             let _ = cache.cache.own_dir_for_write(KIND);
         }
-        // The toolchain's, for the files the cache's own lacks.
-        let shipped = (snap.real_root.parent()).map(|prefix| prefix.join(SHIPPED));
-        if let Some((file, size, entries)) =
-            shipped.and_then(|path| open_index(&path, &cache.version, true))
-        {
+        // The toolchain's entries, for the files the cache's own lacks.
+        if let Some((file, size, _, entries)) = shipped {
             for (rel, entry) in entries {
                 snap.entries.entry(rel).or_insert(entry);
             }
@@ -187,6 +204,7 @@ impl StdSnapshot {
         // the cache's own, by size and time.
         let hit = match entry {
             Some(e) if e.shipped => now.and_then(|now| {
+                self.by_bytes.set(self.by_bytes.get() + 1);
                 let (src, ast) = self.data(e)?;
                 let bytes = std::fs::read(path).ok()?;
                 (bytes == src.as_bytes() && now.0 == bytes.len() as u64).then_some((now, src, ast))
@@ -217,8 +235,14 @@ impl StdSnapshot {
     fn data(&self, entry: &Entry) -> Option<(String, Vec<u8>)> {
         match &entry.data {
             Data::Added { src, ast } => Some((src.clone(), ast.clone())),
-            &Data::InFile { at, src, ast, crc } => {
-                let (file, file_size) = match entry.shipped {
+            &Data::InFile {
+                at,
+                src,
+                ast,
+                crc,
+                shipped_file,
+            } => {
+                let (file, file_size) = match shipped_file {
                     true => self.shipped.as_ref().map(|(f, n)| (f, *n))?,
                     false => (self.file.as_ref()?, self.file_size),
                 };
@@ -284,18 +308,16 @@ impl StdSnapshot {
             else {
                 continue;
             };
-            let Some((src, ast)) = self.data(entry) else {
-                continue;
-            };
             let plain_key =
                 crate::paths::file_key(&self.root.join(&rel)) == self.real_root.join(&rel);
+            // Its source and parse stay where they are: the cache's file points at them.
             let entry = Entry {
                 size,
                 time,
                 hash: entry.hash.clone(),
                 plain_key,
                 shipped: false,
-                data: Data::Added { src, ast },
+                data: entry.data.clone(),
             };
             self.entries.insert(rel, entry);
             self.dirty = true;
@@ -323,22 +345,36 @@ impl StdSnapshot {
         let mut index: Vec<u8> = vec![];
         let mut count = 0u32;
         for (rel, entry) in items {
-            let Some((src, ast)) = self.data(entry) else {
-                continue;
+            let (shipped_file, at, src, ast, crc) = match entry.data {
+                // In the toolchain's file: pointed at, not copied (its offset is absolute).
+                Data::InFile {
+                    at,
+                    src,
+                    ast,
+                    crc,
+                    shipped_file: true,
+                } => (true, at, src, ast, crc),
+                _ => {
+                    let Some((src, ast)) = self.data(entry) else {
+                        continue;
+                    };
+                    let at = data.len() as u64;
+                    let start = data.len();
+                    data.extend_from_slice(src.as_bytes());
+                    data.extend_from_slice(&ast);
+                    let crc = crc32fast::hash(&data[start..]);
+                    (false, at, src.len() as u32, ast.len() as u32, crc)
+                }
             };
-            let at = data.len() as u64;
-            let start = data.len();
-            data.extend_from_slice(src.as_bytes());
-            data.extend_from_slice(&ast);
-            let crc = crc32fast::hash(&data[start..]);
             put_bytes(&mut index, rel.as_bytes());
             index.extend_from_slice(&entry.size.to_le_bytes());
             index.extend_from_slice(&entry.time.to_le_bytes());
             put_bytes(&mut index, entry.hash.as_bytes());
             index.push(entry.plain_key as u8);
+            index.push(shipped_file as u8);
             index.extend_from_slice(&at.to_le_bytes());
-            index.extend_from_slice(&(src.len() as u32).to_le_bytes());
-            index.extend_from_slice(&(ast.len() as u32).to_le_bytes());
+            index.extend_from_slice(&src.to_le_bytes());
+            index.extend_from_slice(&ast.to_le_bytes());
             index.extend_from_slice(&crc.to_le_bytes());
             count += 1;
         }
@@ -349,6 +385,9 @@ impl StdSnapshot {
         out.extend_from_slice(&count.to_le_bytes());
         out.extend_from_slice(&(index.len() as u64).to_le_bytes());
         out.extend_from_slice(&crc32fast::hash(&index).to_le_bytes());
+        // The toolchain's snapshot this one's pointing entries are into.
+        out.extend_from_slice(&self.shipped_id.size.to_le_bytes());
+        out.extend_from_slice(&self.shipped_id.crc.to_le_bytes());
         out.extend_from_slice(&index);
         // The index's offsets count from here.
         out.extend_from_slice(&data);
@@ -418,7 +457,9 @@ pub fn write_shipped(std_root: &Path, version: Key, out_dir: &Path) -> Result<us
         missed: RefCell::default(),
         confirmed: RefCell::default(),
         shipped: None,
+        shipped_id: ShippedId::NONE,
         hits: Default::default(),
+        by_bytes: Default::default(),
         dirty: false,
     };
     std::fs::create_dir_all(out_dir).map_err(|e| said(out_dir, e))?;
@@ -427,17 +468,41 @@ pub fn write_shipped(std_root: &Path, version: Key, out_dir: &Path) -> Result<us
     Ok(count)
 }
 
-/// The file at `path` and its size and entries, when it is a snapshot of compiler `compiler`
-/// whose index passes its check (`shipped`: the toolchain's, [`Entry::shipped`]).
+/// Which snapshot file is read: the toolchain's ([`Entry::shipped`]), or the cache's, with the
+/// identity of the toolchain's snapshot this load has (its entries that point into another are
+/// left out).
+#[derive(Clone, Copy)]
+enum Source {
+    Shipped,
+    Cache(ShippedId),
+}
+
+/// A toolchain snapshot's identity: its size and its index's CRC-32. Each entry's CRC is checked
+/// on every read too; this keeps entries that point into a reinstalled or rewritten toolchain
+/// snapshot from being tried (each such read would fail its check and be read from disk, not
+/// served from the toolchain's entry of the file).
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ShippedId {
+    size: u64,
+    crc: u32,
+}
+
+impl ShippedId {
+    /// No toolchain snapshot: nothing points into it.
+    const NONE: ShippedId = ShippedId { size: 0, crc: 0 };
+}
+
+/// The file at `path`, its size, identity ([`ShippedId`]) and entries, when it is a snapshot of
+/// compiler `compiler` whose index passes its check.
 fn open_index(
     path: &Path,
     compiler: &Key,
-    shipped: bool,
-) -> Option<(File, u64, HashMap<String, Entry>)> {
+    source: Source,
+) -> Option<(File, u64, ShippedId, HashMap<String, Entry>)> {
     let file = File::open(path).ok()?;
-    let entries = read_index(&file, compiler, shipped)?;
+    let (crc, entries) = read_index(&file, compiler, source)?;
     let size = file.metadata().map_or(0, |m| m.len());
-    Some((file, size, entries))
+    Some((file, size, ShippedId { size, crc }, entries))
 }
 
 /// The snapshot of a load with the build cache and a std root, its plain file keys given to
@@ -560,11 +625,16 @@ impl<'b> Reader<'b> {
     }
 }
 
-/// The entries of snapshot file `file`, when it is one of compiler `compiler` and its index
-/// passes its check. Offsets come out absolute.
-fn read_index(file: &File, compiler: &Key, shipped: bool) -> Option<HashMap<String, Entry>> {
+/// The index's CRC-32 and the entries of snapshot file `file` (read as `source`), when it is
+/// one of compiler `compiler` and its index passes its check. Offsets come out absolute.
+fn read_index(
+    file: &File,
+    compiler: &Key,
+    source: Source,
+) -> Option<(u32, HashMap<String, Entry>)> {
+    let shipped = matches!(source, Source::Shipped);
     let size = file.metadata().ok()?.len();
-    let mut head = vec![0u8; 8 + 32 + 4 + velt_syntax::AST_FORMAT.len() + 4 + 8 + 4];
+    let mut head = vec![0u8; 8 + 32 + 4 + velt_syntax::AST_FORMAT.len() + 4 + 8 + 4 + 8 + 4];
     read_at(file, &mut head, 0).ok()?;
     let mut r = Reader { bytes: &head };
     if r.take(8)? != MAGIC || r.take(32)? != compiler.0 || r.bytes()? != velt_syntax::AST_FORMAT {
@@ -573,6 +643,16 @@ fn read_index(file: &File, compiler: &Key, shipped: bool) -> Option<HashMap<Stri
     let count = r.u32()?;
     let len = r.u64()?;
     let crc = r.u32()?;
+    let points_into = ShippedId {
+        size: r.u64()?,
+        crc: r.u32()?,
+    };
+    // Entries in the toolchain's snapshot are served only from the one they were written
+    // against.
+    let pointing_kept = match source {
+        Source::Cache(id) => id != ShippedId::NONE && id == points_into,
+        Source::Shipped => false,
+    };
     // The header has no check of its own: lengths beyond the file are a damaged one.
     if len > size.saturating_sub(head.len() as u64) {
         return None;
@@ -592,9 +672,20 @@ fn read_index(file: &File, compiler: &Key, shipped: bool) -> Option<HashMap<Stri
         let hash = std::str::from_utf8(r.bytes()?).ok()?.to_string();
         // A shipped file's key is the installed tree's, which the packaged one says nothing of.
         let plain_key = r.take(1)?[0] == 1 && !shipped;
-        let at = base + r.u64()?;
+        // In the toolchain's file: its own entries, and the cache's that point into it.
+        let pointing = r.take(1)?[0] == 1;
+        let at = r.u64()?;
         let (src, ast, crc) = (r.u32()?, r.u32()?, r.u32()?);
-        let data = Data::InFile { at, src, ast, crc };
+        if pointing && !pointing_kept {
+            continue;
+        }
+        let data = Data::InFile {
+            at: if pointing { at } else { base + at },
+            src,
+            ast,
+            crc,
+            shipped_file: shipped || pointing,
+        };
         out.insert(
             rel,
             Entry {
@@ -608,7 +699,7 @@ fn read_index(file: &File, compiler: &Key, shipped: bool) -> Option<HashMap<Stri
         );
     }
     // The count is in the header too: the index must hold exactly that many entries.
-    r.bytes.is_empty().then_some(out)
+    r.bytes.is_empty().then_some((crc, out))
 }
 
 /// Fill `buf` from `file` at offset `at`.
