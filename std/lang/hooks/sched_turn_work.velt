@@ -290,8 +290,9 @@ function wokeOnSlow(k: usize): void {
 }
 
 /**
- * Task `k` finished (sched_run_done.velt `finish`): a mark a wake left on it during its last run
- * ends now, as it runs no more (#4271 review: the decision then waited for it for good).
+ * Task `k` finished (sched_run_done.velt `finish`; the root of `main` at worker 0's `rootEnd`,
+ * sched_root.velt): a mark a wake left on it during its last run ends now, as it runs no more
+ * (otherwise the decision waited for it for good).
  */
 @inline("always")
 export function finished(k: usize): void {
