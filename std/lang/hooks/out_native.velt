@@ -223,9 +223,10 @@ const AWAIT_MS: u32 = 200;
  * Before an uncaught error on a C library's thread ends the process (`velt_vir` `c_thunk.rs`): the
  * program's threads may hold output in their own buffers, which only they can publish. Every
  * thread's next line now goes out at once with all it held, and this waits for such a write, up
- * to `AWAIT_MS`. When none came (the threads compute, or wait in C), this thread writes their
- * buffers itself (stdout_threads.velt), after the shared one: the lines printed before the error
- * come first, in their order, as in Node.
+ * to `AWAIT_MS`. When none came (the threads compute, or wait in C), this thread takes their
+ * buffers and writes them itself (stdout_threads.velt), after the shared one: the lines printed
+ * before the error come first, in their order, as in Node, and nothing printed after.
+ * `VELT_STDOUT_EXIT_PAUSE=1` pauses 100 ms after that, for the tests: the threads go on printing.
  */
 @noInline
 export function awaitOutput(): void {
@@ -236,8 +237,24 @@ export function awaitOutput(): void {
     waited += pauseMs();
   }
   if (shared.WRITES.load("relaxed") === before) {
-    threads.writeAll();
+    threads.takeAll();
+    let paused: u32 = 0;
+    while (pauseAsked() && paused < 100) {
+      paused += pauseMs();
+    }
   }
+}
+
+/** `stdout_threads.velt`'s list, from the program's start (`trackThreads`). */
+export function trackThreads(): void {
+  threads.enable();
+}
+
+/** Whether `VELT_STDOUT_EXIT_PAUSE` is `1` (`awaitOutput`), read in place as `statsAsked`. */
+function pauseAsked(): bool {
+  const v = envAddress("VELT_STDOUT_EXIT_PAUSE\0");
+  // SAFETY: as `statsAsked`.
+  return v !== 0 && unsafe { addressLoad<u8>(v) } === 49 && unsafe { addressLoad<u8>(v + 1) } === 0;
 }
 
 /**

@@ -538,6 +538,40 @@ function main() {
         }
     }
 
+    /// Once the exiting thread took the program's thread's buffer, that thread's output is
+    /// dropped: a line is never written by both, and nothing printed after the error goes out
+    /// (stdout_threads.velt). `VELT_STDOUT_EXIT_PAUSE=1` holds the exit 100 ms after the take,
+    /// while the program's thread prints in a tight loop.
+    #[test]
+    fn after_the_take_the_program_s_thread_prints_nothing_more() {
+        let main = r#"import { throwLater } from "h";
+
+function main() {
+  const cb = throwLater(30);
+  console.log("line 1");
+  console.log("line 2");
+  console.log("line 3");
+  const start = Date.now();
+  while (Date.now() - start < 260) {}
+  for (let i = 0; ; i++) {
+    console.log(i);
+  }
+}
+"#;
+        let Some(_zig) = zig_env::zig("build C sources calling back into Velt") else {
+            return;
+        };
+        reload_support::build_runtime();
+        let dir = test_dir::TestDir::new();
+        helper_project(dir.path(), main);
+        for args in modes() {
+            let o = run(dir.path(), args, &[("VELT_STDOUT_EXIT_PAUSE", "1")]);
+            let (out, all) = (String::from_utf8_lossy(&o.stdout), text(&o));
+            assert_eq!(o.status.code(), Some(1), "velt {args:?}:\n{all}");
+            assert_eq!(out, "line 1\nline 2\nline 3\n", "velt {args:?}:\n{all}");
+        }
+    }
+
     /// An error thrown on C's own thread (`thread: "any"`) while the program's thread runs Velt
     /// code keeps what that thread printed: its next line goes out with all it held before the
     /// process ends (out_native.velt `awaitOutput`). How many lines it prints meanwhile varies.

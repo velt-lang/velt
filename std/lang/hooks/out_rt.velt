@@ -40,6 +40,8 @@ export function publishOutput(): void {}
 
 export function awaitOutput(): void {}
 
+export function trackThreads(): void {}
+
 export function threadEnd(): void {}
 
 export function flushIdle(): void {

@@ -57,6 +57,11 @@ export function publishOutput(): void {
   sys.publishOutput();
 }
 
+/** In a program that hands C Velt code to call: the threads' buffers are listed (`awaitOutput`). */
+export function trackThreads(): void {
+  sys.trackThreads();
+}
+
 /**
  * Before an uncaught error in a function C called ends the process: on a C library's thread, the
  * program's threads' output is waited for, bounded (out_native.velt `awaitOutput`).
