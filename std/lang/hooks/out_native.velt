@@ -18,7 +18,14 @@ import * as buf from "./stdout_buffer";
 import * as shared from "./stdout_shared";
 import * as threads from "./stdout_threads";
 import { export as cExport } from "velt/ffi/export";
-import { endIsExit, osWrite, pauseMs, registerAtExit, registerThreadEnd } from "#stdout-os";
+import {
+  endIsExit,
+  exitHandshake,
+  osWrite,
+  pauseMs,
+  registerAtExit,
+  registerThreadEnd,
+} from "#stdout-os";
 import { envAddress } from "velt/lang/cpu/check";
 import {
   addressLoad,
@@ -226,37 +233,54 @@ const AWAIT_MS: u32 = 200;
  * to `AWAIT_MS`. When none came (the threads compute, or wait in C), this thread takes their
  * buffers and writes them itself (stdout_threads.velt), after the shared one: the lines printed
  * before the error come first, in their order, as in Node, and nothing printed after.
- * `VELT_STDOUT_EXIT_PAUSE=1`, for the tests, takes at once and then holds the exit 300 ms while
- * the threads go on printing: an order by events, not by how long the wait lasts.
+ * `VELT_STDOUT_EXIT_FDS=<w>,<r>`, for the tests (tests/c_callbacks.rs), takes at once, then writes a
+ * byte to file descriptor `w` and waits for one on `r`: the program prints after the take and then
+ * lets the exit go on, an order by events.
  */
 @noInline
 export function awaitOutput(): void {
-  const pause = pauseAsked();
+  const fds = envAddress("VELT_STDOUT_EXIT_FDS\0");
   const before = shared.WRITES.load("relaxed");
   buf.hurry();
   let waited: u32 = 0;
-  while (!pause && shared.WRITES.load("relaxed") === before && waited < AWAIT_MS) {
+  while (fds === 0 && shared.WRITES.load("relaxed") === before && waited < AWAIT_MS) {
     waited += pauseMs();
   }
-  if (pause || shared.WRITES.load("relaxed") === before) {
+  if (fds !== 0 || shared.WRITES.load("relaxed") === before) {
     threads.takeAll();
-    let paused: u32 = 0;
-    while (pause && paused < 300) {
-      paused += pauseMs();
+  }
+  if (fds !== 0) {
+    exitHandshake(number(fds), number(fds + digits(fds) + 1));
+  }
+}
+
+/** The decimal number at the start of the C string at `p`. */
+function number(p: usize): i32 {
+  let n: i32 = 0;
+  for (let i: usize = 0; i < digits(p); i++) {
+    // SAFETY: a digit of the C string, as `digits` read it.
+    const d = unsafe { addressLoad<u8>(p + i) };
+    n = n * 10 + (d as i32 - 48);
+  }
+  return n;
+}
+
+/** How many decimal digits start the C string at `p`. */
+function digits(p: usize): usize {
+  let i: usize = 0;
+  while (true) {
+    // SAFETY: the bytes of a NUL-terminated C string, read up to its first non-digit.
+    const d = unsafe { addressLoad<u8>(p + i) };
+    if (d < 48 || d > 57) {
+      return i;
     }
+    i++;
   }
 }
 
 /** `stdout_threads.velt`'s list, from the program's start (`trackThreads`). */
 export function trackThreads(): void {
   threads.enable();
-}
-
-/** Whether `VELT_STDOUT_EXIT_PAUSE` is `1` (`awaitOutput`), read in place as `statsAsked`. */
-function pauseAsked(): bool {
-  const v = envAddress("VELT_STDOUT_EXIT_PAUSE\0");
-  // SAFETY: as `statsAsked`.
-  return v !== 0 && unsafe { addressLoad<u8>(v) } === 49 && unsafe { addressLoad<u8>(v + 1) } === 0;
 }
 
 /**

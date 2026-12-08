@@ -65,6 +65,10 @@ const CARRY_ERR = new Atomic<u64>(0);
  * a finer one, so a count of calls would wait up to 16 times as long as asked; the tick count
  * moves by the period, so its steps add up to the time waited.
  */
+
+/** The tests' handshake with an exit (out_posix.velt): the tests that use it run on POSIX only. */
+export function exitHandshake(w: i32, r: i32): void {}
+
 export function pauseMs(): u32 {
   // SAFETY: no precondition.
   const from = unsafe { GetTickCount64$out() };

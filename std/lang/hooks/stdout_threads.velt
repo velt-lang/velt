@@ -8,11 +8,11 @@
 // the exiting thread took it (`takeAll`). The exiting thread waits for `BUSY` to clear before it
 // takes a buffer, then only reads it; an owner that finds its buffer `TAKEN` drops what it writes
 // and never moves or frees it again. So no line is written twice, none printed before the error
-// is lost, and nothing printed after it goes out; an owner still publishing after `BUSY_MS` (in a
-// write to a full pipe) keeps its buffer, and the lines in it. The owner's fast path
-// (stdout_buffer.velt `append`) only writes past the length the exiting thread read; it runs in
-// block buffering alone, which `hurry` ends before the wait, so its plain stores are long done
-// (and seen) when the exiting thread reads the length. Programs that don't track pay a load per
+// is lost, and nothing printed after it goes out. The wait for `BUSY` has no limit: an owner's
+// publish is one bounded write, and one blocked on a full pipe would block the exit's write too.
+// The owner's fast path (stdout_buffer.velt `append`) only writes past the length, which it
+// stores with release after the bytes, and the exiting thread reads with acquire (`lenSeen`):
+// the bytes it writes are the ones the length counts. Programs that don't track pay a load per
 // slow-path write.
 
 import { Ptr } from "velt/ffi/ptr";
@@ -23,7 +23,7 @@ import {
   atomicSpinHint,
 } from "velt/lang/intrinsics";
 import { pauseMs } from "#stdout-os";
-import { HEADER, freeBlock, lenOf } from "./stdout_block";
+import { HEADER, freeBlock, lenOf, lenSeen } from "./stdout_block";
 import { osOut, publish, writeLast } from "./stdout_shared";
 
 declare c("c") function calloc$out(n: usize, size: usize): Ptr<u8> | null;
@@ -32,8 +32,6 @@ declare c("c") function calloc$out(n: usize, size: usize): Ptr<u8> | null;
 const SLOTS: usize = 256;
 const BUSY: usize = 1;
 const TAKEN: usize = 2;
-/** How long the exiting thread waits for an owner's publish, by the clock (it may be in a write). */
-const BUSY_MS: u32 = 500;
 
 /** The table (0: buffers are not tracked). */
 const TABLE = new Atomic<usize>(0);
@@ -140,9 +138,8 @@ export function takeAll(): void {
   const mine = SLOT.get() as usize;
   for (let i: usize = 0; i < SLOTS; i++) {
     let spins: u32 = 0;
-    let waited: u32 = 0;
     let v = at(t, i);
-    while (i + 1 !== mine && v !== 0 && (v & TAKEN) === 0 && waited < BUSY_MS) {
+    while (i + 1 !== mine && v !== 0 && (v & TAKEN) === 0) {
       if ((v & BUSY) === 0 && cas(t, i, v, v | TAKEN)) {
         break;
       }
@@ -150,7 +147,7 @@ export function takeAll(): void {
       if (spins < 1000) {
         atomicSpinHint();
       } else {
-        waited += pauseMs();
+        pauseMs();
       }
       v = at(t, i);
     }
@@ -160,7 +157,7 @@ export function takeAll(): void {
     const v = at(t, i);
     const b = v & ~(BUSY | TAKEN);
     if (i + 1 !== mine && (v & TAKEN) !== 0 && b !== 0) {
-      osOut(b + HEADER, lenOf(b));
+      osOut(b + HEADER, lenSeen(b));
     }
   }
 }

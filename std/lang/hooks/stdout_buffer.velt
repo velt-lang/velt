@@ -13,7 +13,7 @@
 import { Ptr } from "velt/ffi/ptr";
 import { coverThreadExit, stdoutIsTerminal, unwatchThreadExit, watchThreadExit } from "#stdout-os";
 import { lockShared, unlockShared } from "./stdout_lock";
-import { HEADER, freeBlock, lenOf, newBlock, put, setLen, sizeOf } from "./stdout_block";
+import { HEADER, freeBlock, lenOf, newBlock, put, setLen, sizeOf, storeLen } from "./stdout_block";
 import * as shared from "./stdout_shared";
 import * as threads from "./stdout_threads";
 import {
@@ -125,7 +125,7 @@ export function append(p: usize, n: usize): void {
       unsafe {
         memcpy$out(Ptr.orNull<u8>(b + HEADER + start), Ptr.orNull<u8>(p), n);
       }
-      setLen(b, start + n);
+      storeLen(b, start + n);
       BUFFERED.set(true);
       return;
     }
@@ -188,7 +188,7 @@ export function appendByte(c: u8): void {
       unsafe {
         addressStore<u8>(b + HEADER + len, c);
       }
-      setLen(b, len + 1);
+      storeLen(b, len + 1);
       BUFFERED.set(true);
       return;
     }

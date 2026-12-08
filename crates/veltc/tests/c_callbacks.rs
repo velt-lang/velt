@@ -132,10 +132,11 @@ fn a_panic_in_a_c_function_pointer_does_not_unwind_into_c() {
 mod native {
     use super::*;
 
-    const HEADER: &str = "#include <stdint.h>\n\ntypedef void (*each_fn)(int32_t, void *);\ntypedef int32_t (*map_fn)(int32_t, void *);\nvoid h_each(int32_t n, each_fn f, void *ctx);\nvoid h_each_thread(int32_t n, each_fn f, void *ctx);\nint32_t h_map(int32_t x, map_fn f, void *ctx);\nint32_t h_map_thread(int32_t x, map_fn f, void *ctx);\nvoid h_keep(map_fn f, void *ctx);\nint32_t h_fire(int32_t x);\nvoid h_detach(int32_t n, int32_t delay_ms, each_fn f, void *ctx);\nvoid h_sleep(int32_t ms);\n";
+    const HEADER: &str = "#include <stdint.h>\n\ntypedef void (*each_fn)(int32_t, void *);\ntypedef int32_t (*map_fn)(int32_t, void *);\nvoid h_each(int32_t n, each_fn f, void *ctx);\nvoid h_each_thread(int32_t n, each_fn f, void *ctx);\nint32_t h_map(int32_t x, map_fn f, void *ctx);\nint32_t h_map_thread(int32_t x, map_fn f, void *ctx);\nvoid h_keep(map_fn f, void *ctx);\nint32_t h_fire(int32_t x);\nvoid h_detach(int32_t n, int32_t delay_ms, each_fn f, void *ctx);\nvoid h_sleep(int32_t ms);\nvoid h_exit_handshake(void);\nvoid h_wait_taken(void);\nvoid h_resume(void);\n";
 
     const SOURCE: &str = r#"#include "h.h"
 #include <pthread.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
 
@@ -195,6 +196,27 @@ void h_detach(int32_t n, int32_t delay_ms, each_fn f, void *ctx) {
 }
 
 void h_sleep(int32_t ms) { usleep((useconds_t)ms * 1000); }
+
+static int taken_r, resume_w;
+
+void h_exit_handshake(void) {
+  int a[2], b[2];
+  if (pipe(a) != 0 || pipe(b) != 0) abort();
+  taken_r = a[0];
+  resume_w = b[1];
+  char fds[32];
+  snprintf(fds, sizeof fds, "%d,%d", a[1], b[0]);
+  setenv("VELT_STDOUT_EXIT_FDS", fds, 1);
+}
+
+void h_wait_taken(void) {
+  char c;
+  if (read(taken_r, &c, 1) != 1) abort();
+}
+
+void h_resume(void) {
+  if (write(resume_w, "r", 1) != 1) abort();
+}
 "#;
 
     const LIB: &str = r#"import { CFunction, CallbackContext, NativeCallback } from "velt/ffi";
@@ -211,6 +233,32 @@ declare c("h") function h_keep(f: CFunction<Map>, ctx: CallbackContext): void;
 declare c("h") function h_fire(x: i32): i32;
 declare c("h") function h_detach(n: i32, delayMs: i32, f: CFunction<Each>, ctx: CallbackContext): void;
 declare c("h") function h_sleep(ms: i32): void;
+declare c("h") function h_exit_handshake(): void;
+declare c("h") function h_wait_taken(): void;
+declare c("h") function h_resume(): void;
+
+/** An exit's handshake (std's `VELT_STDOUT_EXIT_FDS`): `waitTaken` returns once it took the
+ * program's buffers, and the exit goes on at `resume`. */
+export function exitHandshake(): void {
+  // SAFETY: no precondition.
+  unsafe {
+    h_exit_handshake();
+  }
+}
+
+export function waitTaken(): void {
+  // SAFETY: `exitHandshake` made the pipe.
+  unsafe {
+    h_wait_taken();
+  }
+}
+
+export function resume(): void {
+  // SAFETY: as `waitTaken`.
+  unsafe {
+    h_resume();
+  }
+}
 
 /** Waits for the `n` calls a detached C thread makes: the callback keeps the program alive. */
 export async function waitAll(n: i32): Promise<string> {
@@ -522,15 +570,13 @@ function main() {
   console.log("line 2");
   console.log("line 3");
   let x = 0;
-  for (let k = 0; k < 2000000000; k++) {
-    x = (x * 31 + k) % 1000003;
+  while (true) {
+    x = (x * 31 + 7) % 1000003;
   }
-  console.log(`end ${x}`);
 }
 "#;
         for out in check(main, 1) {
             assert!(out.starts_with("line 1\nline 2\nline 3\n"), "{out}");
-            assert!(!out.contains("end "), "{out}");
             assert!(
                 out.contains("Uncaught Error: thrown on C's thread 0"),
                 "{out}"
@@ -540,23 +586,24 @@ function main() {
 
     /// Once the exiting thread took the program's thread's buffer, that thread's output is
     /// dropped: a line is never written by both, and nothing printed after the error goes out
-    /// (stdout_threads.velt). `VELT_STDOUT_EXIT_PAUSE=1` takes at once (the throw at 20 ms) and
-    /// holds the exit 300 ms after, while the program's thread, from 150 ms, prints in a tight
-    /// loop: margins of over 100 ms each way, not the wait's length.
+    /// (stdout_threads.velt). Ordered by events: the exit takes at once and tells the program
+    /// (`VELT_STDOUT_EXIT_FDS`, a pipe each way), which then prints and lets the exit go on.
     #[test]
     fn after_the_take_the_program_s_thread_prints_nothing_more() {
-        let main = r#"import { throwLater } from "h";
+        let main = r#"import { exitHandshake, resume, throwLater, waitTaken } from "h";
 
 function main() {
-  const cb = throwLater(20);
   console.log("line 1");
   console.log("line 2");
   console.log("line 3");
-  const start = Date.now();
-  while (Date.now() - start < 150) {}
-  for (let i = 0; ; i++) {
+  exitHandshake();
+  const cb = throwLater(0);
+  waitTaken();
+  for (let i = 0; i < 1000; i++) {
     console.log(i);
   }
+  resume();
+  while (true) {}
 }
 "#;
         let Some(_zig) = zig_env::zig("build C sources calling back into Velt") else {
@@ -566,7 +613,7 @@ function main() {
         let dir = test_dir::TestDir::new();
         helper_project(dir.path(), main);
         for args in modes() {
-            let o = run(dir.path(), args, &[("VELT_STDOUT_EXIT_PAUSE", "1")]);
+            let o = run(dir.path(), args, &[]);
             let (out, all) = (String::from_utf8_lossy(&o.stdout), text(&o));
             assert_eq!(o.status.code(), Some(1), "velt {args:?}:\n{all}");
             assert_eq!(out, "line 1\nline 2\nline 3\n", "velt {args:?}:\n{all}");
