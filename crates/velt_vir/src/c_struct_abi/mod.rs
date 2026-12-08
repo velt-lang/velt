@@ -6,13 +6,16 @@
 //! reference), a struct result in memory a pointer to the caller's slot (`sret`).
 //!
 //! One module per convention: x86-64 System V (sysv.rs: Linux, macOS, the BSDs), Win64
-//! (win64.rs: x86-64 Windows) and AAPCS64 (aapcs64.rs: arm64 Linux, and Apple's variant). wasm's
-//! and Windows on arm64's are later slices: [`supported`] says which targets have one here.
+//! (win64.rs: x86-64 Windows), AAPCS64 (aapcs64.rs: arm64 Linux and Windows, and Apple's
+//! variant) and WebAssembly's (wasm32.rs: `wasm32-wasip1`, `wasm32-unknown-unknown`).
+//! [`supported`] says which targets have one here.
 
 mod aapcs64;
 mod sysv;
 #[cfg(test)]
 mod tests;
+mod variadic;
+mod wasm32;
 mod win64;
 
 use crate::vir::Ty;
@@ -82,12 +85,19 @@ pub enum Conv {
     Aapcs64 {
         apple: bool,
     },
+    /// Windows on arm64: AAPCS64's, but in a variadic function's calls (variadic.rs).
+    Arm64Windows,
+    /// clang's basic C ABI for 32-bit WebAssembly.
+    Wasm32,
 }
 
 /// The convention C structs by value follow on `target`, if one is here.
 pub fn conv(target: &str) -> Option<Conv> {
     let t = target.trim();
     let windows = t.contains("-windows");
+    if t.starts_with("wasm32-") {
+        return Some(Conv::Wasm32);
+    }
     if t.starts_with("x86_64-") {
         return Some(if windows { Conv::Win64 } else { Conv::SysV });
     }
@@ -97,6 +107,9 @@ pub fn conv(target: &str) -> Option<Conv> {
         }
         if t.contains("-linux") {
             return Some(Conv::Aapcs64 { apple: false });
+        }
+        if windows {
+            return Some(Conv::Arm64Windows);
         }
     }
     None
@@ -108,12 +121,18 @@ pub fn supported(target: &str) -> bool {
 }
 
 /// The classification of a call with `args` returning `ret` (`None`: a scalar or nothing) in
-/// convention `conv`.
-pub fn classify(conv: Conv, args: &[Arg], ret: Option<&StructShape>) -> Plan {
-    match conv {
-        Conv::SysV => sysv::classify(args, ret),
-        Conv::Win64 => win64::classify(args, ret),
-        Conv::Aapcs64 { apple } => aapcs64::classify(args, ret, apple),
+/// convention `conv`; `fixed`: a variadic function's call, whose first `fixed` arguments are its
+/// declared parameters (variadic.rs).
+pub fn classify(conv: Conv, args: &[Arg], ret: Option<&StructShape>, fixed: Option<usize>) -> Plan {
+    match (conv, fixed) {
+        (Conv::SysV, _) => sysv::classify(args, ret),
+        (Conv::Win64, _) => win64::classify(args, ret),
+        (Conv::Aapcs64 { apple: true }, Some(n)) => variadic::apple(args, ret, n),
+        (Conv::Aapcs64 { apple }, _) => aapcs64::classify(args, ret, apple),
+        (Conv::Arm64Windows, None) => aapcs64::classify(args, ret, false),
+        (Conv::Arm64Windows, Some(_)) => variadic::windows_arm64(args, ret),
+        (Conv::Wasm32, None) => wasm32::classify(args, ret),
+        (Conv::Wasm32, Some(n)) => variadic::wasm(args, ret, n),
     }
 }
 

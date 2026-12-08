@@ -421,7 +421,7 @@ export const M_SPREAD: u32 = 4;
 export const M_LAZY: u32 = 8;
 /**
  * `E_DISPATCH`: wakes are input (a reactor turn, timers), or output (room to write); `D_GRANT`, a
- * timer's turn granted with handed rejections (sched_order.velt `wakeGranted`), is input
+ * timer's turn granted with handed rejections (sched_order_deliver.velt `wakeGranted`), is input
  * (`D_INPUT` set) to every check but the queue a running task's poll end takes: Node runs timers in
  * a phase of their own, not as I/O (sched_turn_fresh.velt `N_TIMED`).
  */

@@ -19,7 +19,8 @@ pub struct ExternFn {
     /// A variadic C function (`...` in C; additive): `params` are its fixed parameters, and a
     /// call passes at least as many arguments, the further ones scalars of type `I32`, `U32`,
     /// `I64`, `U64`, `F64` or `Ptr` (C's default argument promotions already applied). Backends
-    /// call it with the target's variadic convention. `false` for every other extern.
+    /// call it with the target's variadic convention. `false` for every other extern. With
+    /// `c_abi` and its `fixed` the extern is one call shape's instead (see [`CAbi::fixed`]).
     pub variadic: bool,
     /// A C function taking or returning structs by value (#2187 layer 3, additive): how its
     /// parameters and result cross, per the target's C convention (`crate::c_struct_abi`).
@@ -32,6 +33,14 @@ pub struct CAbi {
     /// One per entry of `ExternFn::params`.
     pub params: Vec<CParam>,
     pub ret: CRet,
+    /// A variadic C function called with a C struct among its further arguments (additive): this
+    /// extern is the calls of one shape, with the symbol of the function's other externs.
+    /// `ExternFn::params` (and `params` here) are every argument such a call passes, struct words
+    /// expanded, of which the first `fixed` are the declared parameters; a further one is a
+    /// scalar of a type the variadic rule allows, an `F32` word, or a `ByVal` pointer. Backends
+    /// declare the symbol with the first `fixed` parameters and `...`, and call it with the
+    /// target's variadic convention. `None` for every other extern.
+    pub fixed: Option<u32>,
 }
 
 /// How one parameter of a C function crosses (`CAbi::params`).

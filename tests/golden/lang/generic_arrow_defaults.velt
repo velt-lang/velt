@@ -1,0 +1,22 @@
+// A generic arrow's parameter defaults and optional parameters apply (#2339): at module level
+// and in a body, a default reading a local or an earlier parameter, and `undefined` passed for
+// a defaulted parameter. Node twin: generic_arrow_defaults.mjs.
+
+const top = <T>(a: T, b: number | undefined = 1) => b;
+const wrap = <T>(x: T, label: string = "v"): string => `${label}:${x}`;
+const opt = <T>(x: T, y?: T): T => y ?? x;
+
+function local() {
+  const base = 10;
+  const add = <T>(x: T, n: number = base): string => `${x}+${n}`;
+  console.log(add("a"), add("b", 2));
+  const pair = <T>(x: T, y: T = x): T[] => [x, y];
+  console.log(pair(1), pair(1, 2));
+}
+
+function main() {
+  console.log(top(1, undefined), top(1), top("s", 5));
+  console.log(wrap(3), wrap(true, "b"));
+  console.log(opt(1), opt(1, 2));
+  local();
+}

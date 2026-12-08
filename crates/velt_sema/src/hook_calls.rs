@@ -56,6 +56,7 @@ pub mod ty {
     // The std classes in the hooks' signatures.
     markers!(
         AbortSignal,
+        AsyncGenerator,
         BigInt,
         AnyWalk,
         AnyTake,
@@ -69,6 +70,7 @@ pub mod ty {
         CommandSpec,
         Error,
         Function,
+        Generator,
         HostRef,
         HostSettled,
         IoResult,

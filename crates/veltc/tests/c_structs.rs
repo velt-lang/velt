@@ -238,38 +238,29 @@ function main() {
     }
 }
 
-/// A C struct crosses to C by value where lowering has the target's C calling convention (x86-64
-/// System V and Win64, arm64 Linux and macOS, #2187 layer 3; tests/c_struct_by_value.rs calls
-/// such functions), and is an error at the declaration on the other targets (Windows on arm64)
-/// until theirs come.
+/// A C struct crosses to C by value on every target Velt builds for, each with its C calling
+/// convention (#2187 layer 3; tests/c_struct_by_value.rs calls such functions): the declarations
+/// lower for each, where a target without one would be an error at the declaration.
 #[test]
-fn a_c_struct_by_value_is_an_error_where_the_target_has_no_convention_yet() {
+fn a_c_struct_by_value_lowers_for_every_target() {
     let dir = test_dir::TestDir::new();
     project(
         dir.path(),
         "export declare c struct P { x: f64; y: f64; }\n\ndeclare c(\"c\") function take(p: P): void;\ndeclare c(\"c\") function give(): P;\n\nexport function run(): f64 {\n  // SAFETY: a test of the build only; never run.\n  unsafe { take(give()); }\n  return 1;\n}\n",
         "import { run } from \"geom\";\n\nfunction main() {\n  console.log(run());\n}\n",
     );
-    let o = velt(dir.path(), &["check"]);
-    let out = String::from_utf8_lossy(&o.stderr).to_string() + &String::from_utf8_lossy(&o.stdout);
-    assert!(o.status.success(), "{out}");
-    let o = velt(
-        dir.path(),
-        &[
-            "build",
-            "--target",
-            "aarch64-pc-windows-msvc",
-            "--emit",
-            "vir",
-        ],
-    );
-    let out = String::from_utf8_lossy(&o.stderr).to_string();
-    assert!(!o.status.success(), "{out}");
-    for want in [
-        "C function `take` takes or returns a C struct by value, which is not supported on aarch64-pc-windows-msvc yet",
-        "C function `give` takes or returns a C struct by value, which is not supported on aarch64-pc-windows-msvc yet",
+    for target in [
+        "x86_64-unknown-linux-gnu",
+        "x86_64-apple-darwin",
+        "x86_64-pc-windows-msvc",
+        "aarch64-unknown-linux-gnu",
+        "aarch64-apple-darwin",
+        "aarch64-pc-windows-msvc",
     ] {
-        assert!(out.contains(want), "missing `{want}` in:\n{out}");
+        let o = velt(dir.path(), &["build", "--target", target, "--emit", "vir"]);
+        let out = String::from_utf8_lossy(&o.stderr).to_string();
+        assert!(o.status.success(), "{target}: {out}");
+        assert!(!out.contains("by value"), "{target}: {out}");
     }
 }
 

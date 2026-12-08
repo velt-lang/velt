@@ -31,8 +31,8 @@ const W_SOURCE: usize = 16;
 const W_KIND: usize = 24;
 const W_ARG: usize = 32;
 const W_PREV: usize = 40;
-const W_NEXT: usize = 48;
-const W_WAKER: usize = 56;
+export const W_NEXT: usize = 48;
+export const W_WAKER: usize = 56;
 const W_LINKED: usize = 64;
 const W_DEADLINE: usize = 72;
 const W_TNEXT: usize = 80;
@@ -43,9 +43,9 @@ const W_EXPIRED: usize = 104;
 const W_SRC: usize = 112;
 /**
  * A heap future that ends the wait too once it completes (an abort signal's wait, `waitAlso`), 0:
- * none; the waiter owns it.
+ * none; the waiter owns it. With `ALSO_FLAG` set, a flag's address instead.
  */
-const W_ALSO: usize = 120;
+export const W_ALSO: usize = 120;
 /**
  * 1: an idle wait (`waitIdle`), not counted with the linked waits, so it keeps the process alive no
  * more than an `unref()`'d Node socket does; 0: counted.
@@ -166,6 +166,10 @@ export function idleEnded(): bool {
  * `waitFor` that also ends once heap future `also` completes (it owns `also`, polled after the
  * source with the same context and dropped with the wait): a wait for input that an abort signal
  * ends too (std/net/fd_until.velt `readableUntil`), with no race of two promises around it.
+ * `also` with `ALSO_FLAG` set is the address of a word (8-aligned, living as long as the wait)
+ * instead, checked after the source in each poll: the wait ends once it is nonzero (an abort
+ * signal's flag, the signal's wake reaching the source's waiters some other way:
+ * std/net/fd_abort.velt).
  */
 export function waitAlso(handle: u64, kind: u32, arg: u64, deadline: u64, also: usize): usize {
   const f = waitFor(handle, kind, arg, deadline);
@@ -173,11 +177,14 @@ export function waitAlso(handle: u64, kind: u32, arg: u64, deadline: u64, also: 
   return f;
 }
 
+/** `waitAlso`'s `also` with this bit set: a flag's address, not a future. */
+export const ALSO_FLAG: usize = 1;
+
 /** Drops waiter `f`'s other future (`waitAlso`), if it has one. */
 @inline("always")
 function dropAlso(f: usize): void {
   const a = m.ld(f + W_ALSO);
-  if (a !== 0) {
+  if (a !== 0 && (a & ALSO_FLAG) === 0) {
     m.st(f + W_ALSO, 0);
     // SAFETY: the waiter's own heap future, not used after.
     unsafe {
@@ -250,8 +257,9 @@ export function waitPoll(f: usize, cx: usize): u32 {
   }
   tb.leave(s);
   const also = m.ld(f + W_ALSO);
+  const flag = (also & ALSO_FLAG) !== 0;
   // SAFETY: the waiter's own heap future, not completed (dropped when it completes).
-  if (also !== 0 && unsafe { futPoll(also, cx) } === 1) {
+  if (also !== 0 && (flag ? m.load(also - ALSO_FLAG) !== 0 : unsafe { futPoll(also, cx) } === 1)) {
     unlink(f);
     untime(f);
     dropAlso(f);

@@ -205,7 +205,7 @@ fn lifted_arrow(v: &ast::VarDecl, rest: bool) -> Option<ast::FnDecl> {
                     kind: ast::ExprKind::Array(vec![]),
                     span: Span::new(ty.span.file, ty.span.hi, ty.span.hi),
                 }),
-                false => p.default.clone().filter(|_| rest),
+                false => p.default.clone(),
             };
             Some(ast::Param {
                 span: p.name.span.to(ty.span),
@@ -214,7 +214,7 @@ fn lifted_arrow(v: &ast::VarDecl, rest: bool) -> Option<ast::FnDecl> {
                 ty,
                 default,
                 decorators: vec![],
-                optional: rest && p.optional,
+                optional: p.optional,
                 rest: p.rest,
             })
         })
