@@ -714,7 +714,7 @@ fn a_prelude_function_sema_calls_missing_is_an_ice() {
         &src,
         &[
             (
-                "std/prelude/json/layout",
+                "std/prelude/json/this_walk",
                 "function jsonStringifyReplacedAnySpaced<",
             ),
             (

@@ -57,7 +57,7 @@ function jsonStringifyThisSpaced(
 }
 
 /** How the walk calls the replacer: with the object holding the member, its key and its value. */
-export type JsonLiveCall =(holder: any, key: string, value: any) => any;
+export type JsonLiveCall = (holder: any, key: string, value: any) => any;
 
 // `JSON.stringify(value, f)` of the replacer `f` of type `Function`, as compact JSON text
 // (`jsonStringifyThisSpaced` lays it out for `space`), `f` called with the holder as `this`.
@@ -179,11 +179,7 @@ function serializeValue(
   } else if (kind == "array" || kind == "tuple") {
     serializeElements(w, v, call, seen, depth);
   } else if (
-    kind == "map" ||
-    kind == "set" ||
-    t.name == "WeakMap" ||
-    t.name == "WeakSet" ||
-    t.name == "Date"
+    kind == "map" || kind == "set" || t.name == "WeakMap" || t.name == "WeakSet" || t.name == "Date"
   ) {
     // No enumerable own properties, as in Node: a `Date` here is one the replacer returned, or
     // one a `toJSON` returned, whose own `toJSON` isn't called.
@@ -216,7 +212,13 @@ function serializeElements(
       w.append(",");
     }
     if (
-      !serializeValue(w, replaced(v, `${i}`, entryValue(v, i), call, depth + 1), call, seen, depth + 1)
+      !serializeValue(
+        w,
+        replaced(v, `${i}`, entryValue(v, i), call, depth + 1),
+        call,
+        seen,
+        depth + 1,
+      )
     ) {
       w.append("null");
     }
