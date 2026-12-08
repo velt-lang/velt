@@ -261,6 +261,39 @@ fn the_root_module_gets_a_unit_of_its_own() {
     assert_eq!(library(&before, &plan_before), library(&after, &plan_after));
 }
 
+/// Each unit's module lists its statics, declarations and bodies in the order of their names,
+/// which don't depend on the program's other code: a function lowering numbered differently (a
+/// call the program adds elsewhere moves its index) leaves the module text the same.
+#[test]
+fn a_unit_s_module_does_not_depend_on_function_indices() {
+    let specs = |swap: bool| {
+        // `main` calls `a`, then `b`, wherever they are.
+        let calls: &[usize] = if swap { &[3, 2] } else { &[2, 3] };
+        let mut s = vec![spec("velt_main", 2, &[1]), spec("_V4main", 10, calls)];
+        let (a, b) = (
+            spec("_V3stdP3libN1a", 30, &[]),
+            spec("_V3stdP3libN1b", 30, &[]),
+        );
+        match swap {
+            false => s.extend([a, b]),
+            true => s.extend([b, a]),
+        }
+        s
+    };
+    let ir = |p: &Program| {
+        let unit = crate::units::Unit {
+            defines: vec![1],
+            declares: vec![2, 3],
+            ..Default::default()
+        };
+        let target = crate::target::normalize("x86_64-unknown-linux-gnu").unwrap();
+        crate::module::emit_unit(p, &target, true, &unit, &Default::default()).unwrap()
+    };
+    let (first, second) = (program(&specs(false)), program(&specs(true)));
+    // `main`'s calls name the two by symbol in both; only the declarations' order could differ.
+    assert_eq!(ir(&first), ir(&second));
+}
+
 /// Which symbols are the root module's (`units::is_root_module`): items named without a module,
 /// their members, instances, suffixes and closures; not other modules', std's, glue or the entry.
 #[test]

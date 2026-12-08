@@ -259,17 +259,19 @@ pub(crate) enum GroupCount {
 }
 
 /// Is `symbol` std's (or generated glue, `_G…`), whose code an edit of the program rarely
-/// changes, rather than the program's own or a package's?
+/// changes, rather than the program's own or a package's? Module state's functions are the
+/// program's (`MODULE_STATE_PREFIX`): a module `let` changes them.
 fn std_side(symbol: &str) -> bool {
-    [
-        "_V3std",
-        "_V15_3cgenerated_3eP3std",
-        "_G",
-        "std_",
-        "velt_rt",
-    ]
-    .iter()
-    .any(|p| symbol.starts_with(p))
+    !symbol.starts_with(MODULE_STATE_PREFIX)
+        && [
+            "_V3std",
+            "_V15_3cgenerated_3eP3std",
+            "_G",
+            "std_",
+            "velt_rt",
+        ]
+        .iter()
+        .any(|p| symbol.starts_with(p))
 }
 
 /// Statements (VIR, after `velt_opt`) per unit of std's code in [`plan_groups`]: about 3 MB of
@@ -295,44 +297,27 @@ fn symbol_hash(symbol: &str) -> u64 {
     })
 }
 
-/// Per function: is it the root module's (the program's entry file), not std's, a package's or
-/// another module's? Its symbol says (`velt_vir::mangle`): the root module's items are named
-/// without a module (`main` → `_V4main`, `helper` → `_V6helper`, `P.get` → `_V1PM3get`), while
-/// every other module's are `<module>::<name>` (`_V4utilN3foo`, `_V3stdP2fsN8readFile`). So a
-/// symbol whose first segment is followed by its end, a member (`M`), type arguments (`_T`), a
-/// suffix (`$poll`) or a closure (`N` and an escaped `{`) is the root module's. Glue (`_G…`)
-/// and `velt_main`, which do not change with the program's code, stay with the libraries. The
-/// program's other modules are not told apart from packages (both are root-relative paths), so
-/// they stay with the libraries too. `None` unless the program has functions of both kinds.
+/// Per function: is it the program's own: the root module's (the program's entry file; its
+/// symbol says, [`velt_vir::mangle::is_root_module`]), or a function of the program's module
+/// state (`_Gmodule_…`: its initializers, its drop, its lookup, which name the state's
+/// descriptor), all of which a module `let` changes? No library unit copies in an own body. Other
+/// glue (`_G…`) depends on its type only, and `velt_main` (the start-up code, large, which calls
+/// the state's functions and inlines none of them: velt_opt `inline`) on std, so they stay with
+/// the libraries. The program's other modules are not told apart from packages (both are
+/// root-relative paths), so they stay with the libraries too. `None` unless the program has
+/// functions of both kinds.
 fn own_code(program: &vir::Program) -> Option<Vec<bool>> {
-    let own: Vec<bool> = program
-        .funcs
-        .iter()
-        .map(|f| is_root_module(&f.symbol))
+    let own: Vec<bool> = (program.funcs.iter())
+        .map(|f| is_root_module(&f.symbol) || f.symbol.starts_with(MODULE_STATE_PREFIX))
         .collect();
     (own.contains(&true) && own.contains(&false)).then_some(own)
 }
 
-/// Is `symbol` a function of the root module ([`own_code`])?
-pub(crate) fn is_root_module(symbol: &str) -> bool {
-    let Some(rest) = symbol.strip_prefix("_V") else {
-        return false;
-    };
-    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-    let Ok(len) = rest[..digits].parse::<usize>() else {
-        return false;
-    };
-    let Some(after) = rest.get(digits + len..) else {
-        return false;
-    };
-    after.is_empty()
-        || after.starts_with(['M', '$'])
-        || after.starts_with("_T")
-        || (after.strip_prefix('N')).is_some_and(|n| {
-            n.trim_start_matches(|c: char| c.is_ascii_digit())
-                .starts_with("_7b")
-        })
-}
+pub(crate) use velt_vir::mangle::is_root_module;
+
+/// The symbols of module state's functions (velt_vir's lower/module_state.rs), the program's own
+/// ([`own_code`], [`std_side`]).
+const MODULE_STATE_PREFIX: &str = "_Gmodule_";
 
 /// [`place::owners`] of the library functions alone, numbered among themselves, as if the
 /// program's own functions (`own`) were not there: adding, removing or growing those changes no
@@ -360,6 +345,7 @@ fn owners_apart(
             .map(|&f| index[f])
             .collect(),
         statics: r.statics.clone(),
+        externs: r.externs.clone(),
     };
     let exported: Vec<bool> = (library.iter())
         .map(|&f| program.funcs[f].linkage == vir::Linkage::Export)
@@ -433,9 +419,13 @@ fn assemble(program: &vir::Program, refs: &References, owner: &[usize]) -> Plan 
         let mut bodies: BTreeSet<usize> = unit.defines.iter().copied().collect();
         let mut imports = BTreeSet::new();
         // A caller's other-unit callee whose body may be copied in (not this unit's, not an
-        // import's, not a root-module body into a library unit).
+        // import's, not an own body into a library unit, not one marked `@noInline`, whose copy
+        // LLVM could not inline and which would only tie this unit's module to it).
         let importable = |f: usize, callee: usize| {
-            owner[callee] != u && !imported[callee] && !(is_own(callee) && !is_own(f))
+            owner[callee] != u
+                && !imported[callee]
+                && !(is_own(callee) && !is_own(f))
+                && program.funcs[callee].inline != vir::Inline::Never
         };
         for &f in &unit.defines {
             let small_caller = weights[f] <= IMPORT_CALLER_WEIGHT;

@@ -350,6 +350,16 @@ fn decide(
     if target.blocks.is_empty() || never_returns(target) || target.inline == Inline::Never {
         return None;
     }
+    // Module state's functions (`_Gmodule_…`, velt_vir's lower/module_state.rs: its lookup,
+    // `MODULE_STATE`, and the block's allocation at start-up) name the program's module state
+    // descriptor, whose contents every module `let` changes: they stay calls, to the program's
+    // own codegen unit, so that the library code reaching module state and the start-up code
+    // compile the same whatever the program declares (#2943). `module_state` caches the
+    // lookup's calls as it does the hook's, and LLVM still inlines them into a program built as
+    // one unit.
+    if target.symbol.starts_with("_Gmodule_") {
+        return None;
+    }
     let recursive = state.recursive[ci];
     if recursive {
         // One that calls itself (divide and conquer, a tree walk) recurses in earnest: a copy of

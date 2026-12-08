@@ -325,3 +325,70 @@ fn a_loop_calls_std_s_hook_once() {
         assert_eq!(asked_after, 1, "n = {n}\n{p}");
     }
 }
+
+/// The loop of [`loop_program`] reaching the block through lowering's lookup function
+/// (`_Gmodule_state(slot) -> ptr`, which calls the runtime's entry with the descriptor), as library
+/// code does, where the inliner leaves the call so that the descriptor stays out of it.
+fn state_func_loop_program(slot: i128) -> Program {
+    let mut env = env();
+    let main_id = velt_vir::vir::FuncId(0);
+    let state_id = velt_vir::vir::FuncId(1);
+    let mut fb = FuncBuilder::export("main", &[I64], I64);
+    let n = fb.param(0);
+    let (i, c, p, v, q, r) = (
+        fb.local(I64),
+        fb.local(Bool),
+        fb.local(Ptr),
+        fb.local(I64),
+        fb.local(Ptr),
+        fb.local(I64),
+    );
+    let entry = fb.block();
+    let (head, body, exit) = (fb.block(), fb.block(), fb.block());
+    fb.assign(entry, i, Rvalue::Use(int(0, I64)));
+    fb.goto(entry, head);
+    fb.assign(head, c, bin(BinOp::Lt, copy_local(i), copy_local(n)));
+    fb.branch(head, c, body, exit);
+    let call = |fb: &mut FuncBuilder, b: BlockId, p: Local| {
+        fb.call(b, Callee::Func(state_id), vec![int(slot, U64)], Some(p))
+    };
+    let b = call(&mut fb, body, p);
+    let s = Env::slot(&mut fb, b, p, slot);
+    fb.assign(b, v, bin(BinOp::Add, copy_place(s.clone()), copy_local(i)));
+    fb.push(b, Stmt::Assign(s, Rvalue::Use(copy_local(v))));
+    fb.assign(b, i, bin(BinOp::Add, copy_local(i), int(1, I64)));
+    fb.goto(b, head);
+    let b = call(&mut fb, exit, q);
+    let s = Env::slot(&mut fb, b, q, slot);
+    fb.push(b, Stmt::Assign(Place::local(r), Rvalue::Use(copy_place(s))));
+    fb.ret(b, copy_local(r));
+    assert_eq!(env.pb.add(fb.finish()), main_id);
+    let mut sf = FuncBuilder::internal(super::MODULE_STATE, &[U64], Ptr);
+    let rp = sf.local(Ptr);
+    let b = sf.block();
+    let args = vec![
+        Operand::Const(Const::Static(env.desc), Ptr),
+        copy_local(sf.param(0)),
+    ];
+    let b = sf.call(b, Callee::Extern(env.state), args, Some(rp));
+    sf.ret(b, copy_local(rp));
+    assert_eq!(env.pb.add(sf.finish()), state_id);
+    env.pb.finish()
+}
+
+#[test]
+fn a_loop_calls_the_lookup_function_once() {
+    let original = state_func_loop_program(1);
+    let p = optimized(&original, true);
+    for n in [0, 1, 7] {
+        let (before, asked_before) = run_main(&original, n, u64::MAX).expect("runs");
+        let (after, asked_after) = run_main(&p, n, u64::MAX).expect("runs");
+        assert_eq!(before, after, "n = {n}");
+        assert_eq!(asked_before, n as usize + 1, "n = {n}");
+        assert_eq!(asked_after, 1, "n = {n}\n{p}");
+    }
+    // An uninitialized slot still stops at its first access.
+    let original = state_func_loop_program(2);
+    let p = optimized(&original, true);
+    assert!(matches!(run_main(&p, 3, 2), Err(Trap::NoReturn(_))));
+}
