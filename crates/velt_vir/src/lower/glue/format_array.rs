@@ -61,7 +61,7 @@ impl FnLower<'_, '_> {
     /// at depth `child`), and Node's hidden entries after them from `nums`, the places of std's
     /// `TypedInspect`'s `bytesPerElement`, `byteOffset` and `bufferLength`:
     /// `[ 1, [BYTES_PER_ELEMENT]: 1, [length]: 1, [byteLength]: 1, [byteOffset]: 0,
-    /// [buffer]: ArrayBuffer { byteLength: 1 } ]`, without values when it is empty.
+    /// [buffer]: ArrayBuffer { [byteLength]: 1 } ]`, without values when it is empty.
     pub(super) fn format_typed_hidden(
         &mut self,
         buf: &Operand,
@@ -96,7 +96,7 @@ impl FnLower<'_, '_> {
             (", [length]: ", len),
             (", [byteLength]: ", byte_len),
             (", [byteOffset]: ", offset),
-            (", [buffer]: ArrayBuffer { byteLength: ", buffer),
+            (", [buffer]: ArrayBuffer { [byteLength]: ", buffer),
         ];
         for (key, v) in entries {
             self.push_text(buf, key);

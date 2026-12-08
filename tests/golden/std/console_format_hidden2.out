@@ -39,14 +39,14 @@ Uint8Array(2) [
   [length]: 2,
   [byteLength]: 2,
   [byteOffset]: 0,
-  [buffer]: ArrayBuffer { byteLength: 2 }
+  [buffer]: ArrayBuffer { [byteLength]: 2 }
 ]
 Float64Array(0) [
   [BYTES_PER_ELEMENT]: 8,
   [length]: 0,
   [byteLength]: 0,
   [byteOffset]: 0,
-  [buffer]: ArrayBuffer { byteLength: 0 }
+  [buffer]: ArrayBuffer { [byteLength]: 0 }
 ]
 {
   a: Int16Array(1) [
@@ -55,7 +55,7 @@ Float64Array(0) [
     [length]: 1,
     [byteLength]: 2,
     [byteOffset]: 0,
-    [buffer]: ArrayBuffer { byteLength: 2 }
+    [buffer]: ArrayBuffer { [byteLength]: 2 }
   ]
 }
 Uint8Array(3) [
@@ -66,7 +66,7 @@ Uint8Array(3) [
   [length]: 3,
   [byteLength]: 3,
   [byteOffset]: 2,
-  [buffer]: ArrayBuffer { byteLength: 8 }
+  [buffer]: ArrayBuffer { [byteLength]: 8 }
 ]
 [
   [
@@ -78,7 +78,7 @@ Uint8Array(3) [
           [length]: 1,
           [byteLength]: 1,
           [byteOffset]: 0,
-          [buffer]: ArrayBuffer { byteLength: 1 }
+          [buffer]: ArrayBuffer { [byteLength]: 1 }
         ],
         [length]: 1
       ],
@@ -103,7 +103,7 @@ Float32Array(3) [
   [length]: 3,
   [byteLength]: 12,
   [byteOffset]: 0,
-  [buffer]: ArrayBuffer { byteLength: 12 }
+  [buffer]: ArrayBuffer { [byteLength]: 12 }
 ]
 Uint16Array(106) [
               0,                 7,                     14,
@@ -141,7 +141,7 @@ Uint16Array(106) [
             672,               679,                    686,
             693,  ... 6 more items, [BYTES_PER_ELEMENT]: 2,
   [length]: 106, [byteLength]: 212,        [byteOffset]: 0,
-  [buffer]: ArrayBuffer { byteLength: 212 }
+  [buffer]: ArrayBuffer { [byteLength]: 212 }
 ]
 Uint16Array(105) [
   0,             7,                 14,
@@ -179,7 +179,7 @@ Uint16Array(105) [
   672,           679,               686,
   693,           ... 5 more items,  [BYTES_PER_ELEMENT]: 2,
   [length]: 105, [byteLength]: 210, [byteOffset]: 0,
-  [buffer]: ArrayBuffer { byteLength: 212 }
+  [buffer]: ArrayBuffer { [byteLength]: 212 }
 ]
 Uint8Array(2) [ 1, 2 ]
 Uint8Array(2) [ 1, 2 ] [ Int32Array(0) [] ]

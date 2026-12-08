@@ -1,5 +1,7 @@
 // The Node twin of tests/golden/std/console_format_hidden2.velt: `console.log("%o", x)` for a
 // class's accessors, typed arrays and regexes, and `%o` in a format string known when it runs.
+// Run it with Node 26: Node 22 writes a typed array's buffer as `ArrayBuffer { byteLength: n }`,
+// where Velt follows Node 26's `[byteLength]` (a change of presentation only).
 
 class A {
   get a1() {
