@@ -204,6 +204,8 @@ pub fn velt(dir: &Path, home: &Path, args: &[&str]) -> Output {
 
 /// `velt run` with `args`, or with `VELT_ABI_TARGET` set, the same program built for that target
 /// and run with `VELT_ABI_RUNNER`.
+// Not every test sharing this module runs programs on every host (c_struct_export.rs on Unix).
+#[allow(dead_code)]
 pub fn run(app: &Path, home: &Path, args: &[&str]) -> Output {
     let Some(target) = std::env::var("VELT_ABI_TARGET")
         .ok()
@@ -238,6 +240,8 @@ pub fn run(app: &Path, home: &Path, args: &[&str]) -> Output {
 
 /// Can this host run what `velt run` builds and the test compares: is its C convention for
 /// structs by value lowered, or is another target's named?
+// Not every test sharing this module runs programs on every host (c_struct_export.rs on Unix).
+#[allow(dead_code)]
 pub fn runs_here() -> bool {
     let native = cfg!(any(
         all(target_arch = "x86_64", any(unix, windows)),

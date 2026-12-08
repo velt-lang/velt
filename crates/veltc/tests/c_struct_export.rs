@@ -77,6 +77,7 @@ fn project(dir: &Path, main: &str) -> PathBuf {
     package(dir, (&h, &c), &velt_lib(&shapes), main)
 }
 
+#[cfg(unix)]
 fn expected(shapes: &[Vec<&Field>]) -> String {
     let mut out = String::new();
     for i in 0..shapes.len() {
