@@ -21,7 +21,6 @@ pub mod mem;
 pub mod panic;
 pub mod statics;
 pub mod str;
-pub mod task;
 pub mod view;
 
 pub use crate::str::VeltStr;
