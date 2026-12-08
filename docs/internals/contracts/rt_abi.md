@@ -1026,11 +1026,16 @@ nothing and returns 0. No runtime takes part.
 
 The glue reads a string argument (passed as `const VeltStr *`) through `velt_host_str_ptr` and
 `velt_host_str_len`. A string or `u8[]` result goes through a trailing out-pointer: the glue
-gets a buffer from `velt_host_alloc`, writes the bytes, and `velt_host_str_new` (UTF-8, bytes
-that are not becoming U+FFFD) or `velt_host_bytes_new` writes the value and frees the buffer.
-std defines the five in std/host/rt.velt, under the glue's names (`@export`, allowed for these
-in std only), which a program loads with a `HostRef` or with a live host function whose values
-include a string or a `u8[]` (velt_sema `lazy_std`); velt_link exports each one a module defines.
+gets a buffer from `velt_host_alloc`, writes the bytes, and `velt_host_str_new` or
+`velt_host_bytes_new` writes the value and frees the buffer. `velt_host_str_new` does not check
+the bytes: it counts the string's UTF-16 units from the UTF-8 lead bytes, so the glue must write
+valid UTF-8, as `TextEncoder.encode` gives (a lone surrogate of the JS string is already U+FFFD
+there); other bytes give a string with a wrong unit count. std defines the five in
+std/host/rt.velt, under the glue's names (`@export`, allowed for these in std only), which a
+program loads with a `HostRef`, with a live host function whose values include a string or a
+`u8[]` (velt_sema `lazy_std`), or by running the executor on `wasm32-unknown-unknown` (the
+`sched_hooks` demand: the executor's own host functions pass strings); velt_link exports each
+one a module defines.
 
 std declares host functions of its own, whose module the glue provides itself, before (and
 overridable by) the embedder's `imports`: `velt:fetch` (std/net/http/fetch/client/transport/
