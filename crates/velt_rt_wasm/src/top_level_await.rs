@@ -73,10 +73,10 @@ mod tests {
     fn the_await_waiting_now_is_the_one_stored_last() {
         assert_eq!(waiting_at(), None);
         let (outer, inner) = (
-            VeltStr::from_static(b"main.velt:3:1"),
-            VeltStr::from_static(b"main.velt:3:20"),
+            VeltStr::from_static("main.velt:3:1"),
+            VeltStr::from_static("main.velt:3:20"),
         );
-        let heap = VeltStr::from_vec(b"main.velt:9:1".to_vec());
+        let heap = VeltStr::heap_form("main.velt:9:1", 32);
         // SAFETY: valid strings.
         unsafe {
             // `await f(await g())`: the inner one suspends, then the outer one.

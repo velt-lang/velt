@@ -6,8 +6,8 @@
 //! freeing a pointer that was never allocated, wrong size) and the canaries (buffer overflow /
 //! underflow), fills the block with the poison word ([`guard`]) and parks it in a quarantine
 //! instead of releasing it, so a use after free reads the poison (and does not corrupt a reused
-//! block): following a pointer read from it, printing a number read from it, or retaining or
-//! releasing a string whose buffer it was aborts with `use after free` ([`guard`]); when a block
+//! block): following a pointer read from it, or printing a number read from it, aborts with
+//! `use after free` ([`guard`]); when a block
 //! leaves the quarantine, and for the blocks still in it when the program ends
 //! ([`check_quarantine`]), its poison is checked (write after free). The first violation prints
 //! `velt debug-alloc: <what>` to stderr and aborts.

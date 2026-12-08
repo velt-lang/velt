@@ -78,19 +78,16 @@ static STATICS_DROP: std::sync::atomic::AtomicPtr<()> =
 /// table of its process statics (`statics.rs`): the generated function that releases the
 /// references its static atomics hold (an `Atomic<shared<T> | null>` module constant made with
 /// `null`), which the runtime calls at exit when it drops the module state, for the leak
-/// counters; and std's `STR_EPOCH`, the epoch of the position cache.
+/// counters.
 ///
 /// # Safety
 /// `t` points at a table laid out as [`crate::statics::Statics`], at least `size` bytes, whose
 /// addresses live as long as the process.
 #[no_mangle]
 pub unsafe extern "C" fn velt_rt_statics(t: *const crate::statics::Statics) {
-    let (drop, epoch) = crate::statics::fields(t);
+    let drop = crate::statics::drop_fn(t);
     if !drop.is_null() {
         STATICS_DROP.store(drop as *mut (), std::sync::atomic::Ordering::Release);
-    }
-    if !epoch.is_null() {
-        crate::str::use_epoch(epoch);
     }
 }
 

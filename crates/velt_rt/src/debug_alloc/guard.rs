@@ -8,9 +8,7 @@
 //! - as a **pointer** (a field holding an object, a string's or an array's buffer), following it
 //!   faults inside the reservation, before or after the poison address alike, and the fault
 //!   handler installed here reports `use after free` instead of the plain crash a non-canonical
-//!   address gave (#819);
-//! - as a **string's count** (the string value is live but its buffer was freed), the runtime's
-//!   retain and release recognise it.
+//!   address gave (#819).
 //!
 //! Arithmetic written back into a freed block (a counted object's count, `x += 1`) changes the
 //! word, which the quarantine finds when the block leaves it or when the program ends. Without
@@ -267,7 +265,6 @@ use os::{install_fault_handler, reserve, write_stderr};
 #[cfg(test)]
 mod tests {
     use crate::mem::{velt_rt_alloc, velt_rt_free};
-    use crate::str::VeltStr;
 
     /// Names the use after free the child process of [`run_child`] commits.
     const CHILD: &str = "VELT_RT_DEBUG_ALLOC_UAF_CHILD";
@@ -293,15 +290,6 @@ mod tests {
         println!("{v}");
     }
 
-    /// A string kept (a bitwise copy, no count; `VeltStr` has no `Drop`) after its buffer was
-    /// freed, then copied.
-    unsafe fn freed_string_buffer() {
-        let mut s = VeltStr::from_vec(vec![b'x'; 100]);
-        let kept = std::ptr::read(&s);
-        s.release();
-        std::hint::black_box(kept.share());
-    }
-
     fn run_child(case: &str) -> String {
         let exe = std::env::current_exe().expect("test executable");
         let out = crate::abi_tests::command::command(exe)
@@ -315,7 +303,7 @@ mod tests {
     }
 
     /// #872: with `VELT_RT_DEBUG_ALLOC=1` a read of a freed block aborts with `use after free`
-    /// where it is used (each case in a child process, which must abort).
+    /// where it is used (in a child process, which must abort).
     #[test]
     fn reads_of_freed_blocks_abort() {
         if let Some(case) = std::env::var_os(CHILD) {
@@ -330,21 +318,16 @@ mod tests {
             unsafe {
                 match case.to_str() {
                     Some("chain") => dangling_field_chain(),
-                    Some("string") => freed_string_buffer(),
                     _ => panic!("unknown case"),
                 }
             }
             // Reaching this point is the failure the parent reports.
             std::process::exit(0);
         }
-        for (case, what) in [
-            ("chain", "followed a pointer read from a freed block"),
-            ("string", "a string whose buffer was freed"),
-        ] {
-            let err = run_child(case);
-            let want = format!("velt debug-alloc: use after free: {what} (address 0x");
-            assert!(err.contains(&want), "{case}: stderr was:\n{err}");
-        }
+        let err = run_child("chain");
+        let want = "velt debug-alloc: use after free: followed a pointer read from a freed block \
+                    (address 0x";
+        assert!(err.contains(want), "stderr was:\n{err}");
     }
 
     /// Without the checking allocator nothing is reserved and no value is taken for poison.

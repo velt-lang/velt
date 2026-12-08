@@ -1,8 +1,7 @@
 # Runtime C ABI, part 2: async, std/fs, std/net, process, shared state, strings & JSON
 
-Implemented in `crates/velt_rt` (native targets) and `crates/velt_rt_wasm` (WebAssembly), tested
-from Rust with hand-written state machines in `crates/velt_rt/tests/abi/` and from C in
-`crates/velt_rt/tests/link_check.rs`. It changes only through a reviewed contract change.
+Implemented in `crates/velt_rt` (native targets), `crates/velt_rt_wasm` (WebAssembly) and std,
+tested from C in `crates/velt_rt/tests/link_check.rs` and by std's tests and the goldens. It changes only through a reviewed contract change.
 Everything from [rt_abi.md](rt_abi.md) holds (`bool` is `u8`, `VeltStr` = static / inline /
 counted heap string, see rt_abi.md "Strings"). All functions are `#[no_mangle]`, `extern "C"` or
 `extern "C-unwind"` (§1.5); VIR signatures are scalar/pointer only. Every `velt_rt_*` name in a
@@ -852,9 +851,8 @@ st->h = velt_rt_spawn(add1After$poll, add1After$drop, &init, sizeof init, 8, siz
 
 ## 12. Strings & JSON
 
-Implemented in `crates/velt_rt` (`strbuf.rs`, `str_ops/`, `json/`), tested from Rust against
-node-generated tables in `crates/velt_rt/tests/abi/` and from C in
-`crates/velt_rt/tests/link_check.rs`. Strings are `VeltStr`s in canonical WTF-8 (UTF-8 that may
+Implemented in std (std/lang/hooks/str_core.velt, std/lang/string/; the runtime keeps no string
+code), tested by std's tests (`velt test std/`) and the goldens against Node. Strings are `VeltStr`s in canonical WTF-8 (UTF-8 that may
 hold lone surrogates; forms in rt_abi.md "Strings").
 
 **Ownership conventions of this section.** Input strings are borrowed (`const VeltStr*`, caller

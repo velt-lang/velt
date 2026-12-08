@@ -28,7 +28,7 @@
 //!   never frees or writes anything but its output.
 //!
 //! Only ASCII is demoted: a non-ASCII static string is taken for a literal by the position
-//! translation (`velt_rt::str::recent`, `std/lang/string/positions.velt`), which remembers it
+//! translation (`std/lang/string/positions.velt`), which remembers it
 //! for good. The demotion tests the form at run time, so a non-ASCII or inline `text` keeps the
 //! clone and the family holds what it holds today.
 

@@ -12,7 +12,7 @@
 //   then committed at once (the builder counts the code units of text that is not ASCII);
 // - text with a lone surrogate, and short text that is not ASCII, appended piece by piece to a
 //   builder, whose appends join a high surrogate that ends one piece with a low one that starts
-//   the next into their character (velt_rt `str/push.rs`), as JavaScript's join has it. Only a
+//   the next into their character (append.velt), as JavaScript's join has it. Only a
 //   lone surrogate can join at a seam.
 //
 // The pieces are read from their values' words as rt_abi.md "Strings" lays them out: an inline

@@ -238,11 +238,11 @@ with_inspect_hooks! {
     /// `STR_EPOCH` as the object reads it: the program's word (`prebuilt.rs` "State").
     prebuilt_probe_epoch => lang_hooks_prebuilt_probe, "probeEpoch", sig(() -> u64), prebuilt;
 
-    // process_statics.velt: the process-wide statics the runtime reads (#2779), whose addresses
-    // `velt_main` hands it first thing (`velt_rt_statics`).
-    /// The epoch of the runtime's cache of the last position translation (`velt_rt`
-    /// `str/recent.rs`): bumped by the runtime when a string buffer it may have remembered is
-    /// freed or moved.
+    // process_statics.velt: the process-wide statics std shares between a program and the
+    // prebuilt objects it links (#2779).
+    /// The epoch of std's cache of the last position translations (std/lang/string/positions.velt):
+    /// bumped by std when a string buffer the cache may remember is freed or moved
+    /// (std/lang/string/buffer_count.velt, buffer_alloc.velt).
     str_epoch => lang_hooks_process_statics, "STR_EPOCH", process_static, lowered;
     /// `performance.now()`'s time origin (clock.velt), which the executor's object on
     /// WebAssembly reads with the program (`prebuilt::EXECUTOR`): not in the runtime's table.

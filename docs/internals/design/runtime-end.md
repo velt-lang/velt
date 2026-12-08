@@ -99,7 +99,7 @@ Its own files:
 | File | Exports | Leaves with |
 |---|---:|---|
 | `task/` (local 15, abort 8, spawn 7, mod 6, order 5, latch 4, identity 3, executor 3, all 3, race 2, shared, boxed, block_on 1 each) | 59 | the executor in Velt on WebAssembly ([#3905](https://github.com/velt-lang/velt/issues/3905)) |
-| `shared.rs` (atomics, `Mutex` and `RwLock` words, lock modes; also `velt_rt_statics`) | 19 | C on WebAssembly ([#4079](https://github.com/velt-lang/velt/issues/4079)); the last with M2 |
+| `shared.rs` (atomics, `Mutex` and `RwLock` words, lock modes) | 18 | C on WebAssembly ([#4079](https://github.com/velt-lang/velt/issues/4079)) |
 | `fs/` | 20 | F2 ([#4095](https://github.com/velt-lang/velt/issues/4095)) |
 | `panic.rs` (as velt_rt's, plus `velt_rt_catch_arm`, `_take`, `_settled`, `_message`, `_free`) | 11 | I |
 | `net.rs` (TCP stubs that fail with `ENOTSUP` or `EBADF`) | 10 | none yet: std's `net` returns the same errors on wasm targets without a call (M5) |
@@ -133,13 +133,14 @@ symbol until none is left.
 
 ### Process statics without a table
 
-`velt_main` calls `velt_rt_statics(t)` before anything else. `t` is a read-only table with the
-address of the function that releases the program's static atomics, and the address of std's
-`STR_EPOCH` (velt_vir `static_atomic.rs`). The table exists because Rust code reads and writes
-those words, and the shared runtime is linked before the program exists, so it cannot name them.
+Natively, `velt_main` calls `velt_rt_statics(t)` before anything else when the program has static
+atomics holding a reference. `t` is a read-only table with the address of the function that
+releases them (velt_vir `static_atomic.rs`). The table exists because the runtime's exit calls
+that function, and the shared runtime is linked before the program exists, so it cannot name it.
+Since the string core's end (K S4) the table no longer holds `STR_EPOCH`'s address, which std
+bumps itself, and WebAssembly programs make no call (M2's first part).
 
-Once the string core (K) and the leak counters are std's, std reads `STR_EPOCH` directly: it is
-std's own static. The release function is the program's: lowering generates it in `velt_main`'s
+The release function is the program's: lowering generates it in `velt_main`'s
 object, a program without static atomics has none, and a prebuilt object in the library `velt dev`
 loads cannot resolve a symbol defined in JIT memory. So std never names it. `velt_main`'s first
 call becomes a call of a std hook, `processStatics(release)`, which stores the function's address
@@ -288,7 +289,7 @@ debug and release; within 3 percent).
 | Step | Needs | Deletes | Rows |
 |---|---|---|---|
 | M1 the thread yield | nothing | `velt_rt_thread_yield` (both crates): std calls `sched_yield` (POSIX) or `SwitchToThread` (Windows) through `declare c`, and nothing on WebAssembly's one thread | the contended lock benchmarks that reach `std/sync/backoff.velt` (bench/concurrent_map, bench/atomics, with `VELT_THREADS` above 1: at 1 they spin), on Linux; on Windows wall clock, interleaved. `cargo test -p veltc --test c_headers` checks the new C declarations |
-| M2 statics without a table | K S4 to its end: step 3b (velt_rt's builder grows adopted strings and bumps the epoch through the table's pointer), S3a (`own`, `join`, `from_bool`), and `str/stats.rs`'s `settle`, `freeze` and `report` in std (`finish` calls the release only under them) | `velt_rt_statics` (both crates), `statics.rs`; `Rt::Statics` becomes the `processStatics` hook call | the position-cache rows (`STR_EPOCH`'s readers) and the exit path under `VELT_RC_STATS`; the leak-counter goldens for correctness |
+| M2 statics without a table | first part done with K S4's end (the table's `str_epoch` slot, velt_rt_wasm's `velt_rt_statics`); the rest needs `str/stats.rs`'s `settle`, `freeze` and `report` in std (track L: `finish` calls the release only under them) | velt_rt's `velt_rt_statics`, `statics.rs`; `Rt::Statics` becomes the `processStatics` hook call | the position-cache rows (`STR_EPOCH`'s readers) and the exit path under `VELT_RC_STATS`; the leak-counter goldens for correctness |
 | M3 entry in std | the stdout writer, I, L (B2: the quarantine check and `claim_faults` in std), M2 | `main`, `velt_rt_start`, `entry.rs` (with `run_main`), the panic hook, `velt_rt_exit` (std's `processExit`); every executable gets the entry object; `velt dev` calls `processMain` compiled into the program | hello's run instructions (start and exit), executable size, build cost of hello and app10k (debug and release), and the start of `velt dev` |
 | M4 the JIT on its library | M3, every prebuilt module's statics defined by the library | `velt_rt_host`, `abi_symbols.rs`, `build.rs`'s table; `velt` exports mimalloc | the start of `velt dev` cold and warm and one reload, for hello and app10k, on Linux and macOS, against compiling the modules in; the library's size per key |
 | M5 the crates | every track, M1 to M4, the wasm executor, F1, F2 | `velt_rt`, `velt_rt_shared`, `velt_text`, velt_link `shared.rs` and `runtime_profile.rs`, `velt_rt_wasm` (its boundary to std); the `velt_rt_` names left in std | the link time of debug builds of hello and app10k on three OSes (wall clock, best of N, interleaved), `velt`'s binary size and the toolchain's size on disk, against the shared runtime |

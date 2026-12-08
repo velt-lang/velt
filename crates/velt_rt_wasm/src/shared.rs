@@ -3,21 +3,6 @@
 //! one thread, so these are plain memory operations; a lock word is 1 while held, and locking a
 //! held lock is a deadlock (reported).
 
-/// `velt_rt_statics` (rt_abi.md "Process statics"): the WebAssembly runtime has no leak counters,
-/// so the drop function goes unused; the position cache takes std's epoch as the native runtime's
-/// does.
-///
-/// # Safety
-/// As `velt_rt`'s: `t` is a table laid out as `Statics`, its addresses living as long as the
-/// process.
-#[no_mangle]
-pub unsafe extern "C" fn velt_rt_statics(t: *const crate::statics::Statics) {
-    let (_, epoch) = crate::statics::fields(t);
-    if !epoch.is_null() {
-        crate::str::use_epoch(epoch);
-    }
-}
-
 /// Lock. With one thread a held lock can never be released while we wait.
 #[no_mangle]
 pub unsafe extern "C" fn velt_rt_mutex_lock(p: *mut u64) {

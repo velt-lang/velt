@@ -920,43 +920,33 @@ instead of calling again (`velt_opt` `module_state`), so a runtime change must k
 typedef struct {
     uint64_t size;        // bytes of the table; the runtime reads only the slots it covers
     uint64_t drop;        // address of: void (*)(void), releasing the static atomics' references; or 0
-    uint64_t str_epoch;   // address of: _Atomic uint64_t, std's STR_EPOCH; or 0
-} VeltStatics;            // later slots are appended: an older table has a smaller size
-void velt_rt_statics(const VeltStatics *t);
+} VeltStatics;            // the runtime reads only the slots `size` covers
+void velt_rt_statics(const VeltStatics *t);   /* native runtime only */
 ```
 
-Each address takes an 8-byte slot on every target: on wasm32 it is the slot's first half, the
-second half zero (as in the symbol registry's table), so the layout is the same everywhere
-(`velt_rt` `statics.rs` asserts the offsets).
+The address takes an 8-byte slot (`velt_rt` `statics.rs` asserts the offsets). In a program with
+static atomics holding a reference (a module `const X = new Atomic<shared<T> | null>(null)`,
+hir_encodings.md "Static atomics"), native `velt_main` calls it first thing with a read-only
+table in the program's data; `drop` is a generated function that releases the reference each
+such word holds and stores null into it. The runtime calls it once at exit, after dropping the
+module state, and only when it drops the module state (the leak counters of the debug runtime,
+`VELT_RC_STATS=1`; § Module state). No call in other programs, and none on WebAssembly, whose
+runtime has no leak counters.
 
-`velt_main` calls it first thing, before anything can free a string, with a read-only table in
-the program's data. No call when every field would be NULL.
-
-- `drop`: in a program with static atomics holding a reference (a module `const X = new
-  Atomic<shared<T> | null>(null)`, hir_encodings.md "Static atomics"), a generated function that
-  releases the reference each such word holds and stores null into it. The runtime calls it once
-  at exit, after dropping the module state, and only when it drops the module state (the leak
-  counters of the debug runtime, `VELT_RC_STATS=1`; § Module state). The WebAssembly runtime
-  ignores it.
-- `str_epoch`: std's process static `STR_EPOCH` (velt_common `std_hooks.rs` `str_epoch`, a
-  `process_static` entry; std/lang/hooks/process_statics.velt), the epoch of std's per-thread
-  position cache (std/lang/string/positions.velt). The runtime (`velt_rt` `str/recent.rs`) raises
-  it above every epoch it gave out
-  before and uses it from then on: it bumps the word when a buffer the cache may remember is freed
-  or moved. The word is Velt's, so the runtime needs no symbol of the program (the shared runtime
-  of debug builds is linked before the program exists).
-
-Every program defines each process static's word and exports it as `velt_process_<entry name>`
-(`velt_process_str_epoch`; velt_common `std_hooks/prebuilt.rs` `static_symbol`), hidden: the
-objects of prebuilt hook modules import it instead of keeping a copy the runtime never bumps
-(`prebuilt.rs` "State"). The runtime does not use the symbol.
+std's process statics (velt_common `std_hooks.rs`, `process_static` entries;
+std/lang/hooks/process_statics.velt), such as `STR_EPOCH`, the epoch of std's per-thread position
+cache that std bumps when it frees or moves a string buffer the cache may remember, are std's own
+words; no runtime reads them. Every program that has one defines its word and exports it as
+`velt_process_<entry name>` (`velt_process_str_epoch`; velt_common `std_hooks/prebuilt.rs`
+`static_symbol`), hidden: the objects of prebuilt hook modules import it instead of keeping a
+copy of their own (`prebuilt.rs` "State").
 
 ## Breadcrumbs
 
 The position translation of long non-ASCII heap strings (UTF-16 units ↔ WTF-8 bytes) is std's
-(std/lang/string/`positions.velt`, `crumbs.velt`), which reads, builds and extends the tables. The
-runtime frees a buffer's table with the buffer and bumps the epoch when it frees or moves one
-(`velt_rt` `str/crumbs.rs`, `str/recent.rs`). Both follow this, byte for byte:
+(std/lang/string/`positions.velt`, `crumbs.velt`), which reads, builds and extends the tables,
+frees a buffer's table with the buffer and bumps the epoch when it frees or moves one
+(std/lang/string/buffer_count.velt, buffer_alloc.velt). The layout, byte for byte:
 
 - **Header field.** A non-ASCII heap buffer is `[crumbs][lone: u64][count: u64][text]`: `crumbs`,
   an 8-byte word 24 bytes before the text on every target (wasm32 too: std's `usize` is 64-bit
@@ -971,12 +961,11 @@ runtime frees a buffer's table with the buffer and bumps the epoch when it frees
   table with room is extended in place (two writers store the same values); one without is
   replaced by a copy twice its size (or as large as needed), whose `prev` is the table it
   replaces, published by a compare-and-swap of the header field (acquire-release; acquire on
-  failure). A copy that loses is freed at once and the winner's table extended. The runtime frees
-  the chain with the buffer.
-- **Epoch.** A thread's cache of its last translations (per side: the runtime's in a Rust
-  thread-local, std's in `ThreadLocal` words) holds an entry of a heap string under std's
-  `STR_EPOCH` (§ Process statics), which the runtime bumps before a buffer with a table or with
-  `crumbs` 1 is freed or moved. Static strings' entries never expire.
+  failure). A copy that loses is freed at once and the winner's table extended. std frees the
+  chain with the buffer.
+- **Epoch.** A thread's cache of its last translations (std's `ThreadLocal` words) holds an entry
+  of a heap string under `STR_EPOCH` (§ Process statics), which std bumps before a buffer with a
+  table or with `crumbs` 1 is freed or moved. Static strings' entries never expire.
 
 ## Array length limit
 
@@ -985,8 +974,8 @@ most 2^52 - 1 bytes (`cap * size(T)`), so a byte size never wraps. Generated cod
 chooses a length (`velt_vir` `lower/array`: `with_capacity`, `reserve`, an array adopted from native
 code, and the growth of an array of zero-sized elements); `velt_rt_realloc`, which generated code
 calls only to grow an array, refuses a `new_size` past it (`velt_rt_alloc` does not check: it is on
-every `new`); the runtime checks the length in `VeltBytes::from_vec` and `VeltStrArray::from_vec`
-before handing a Rust `Vec` over. Past it, both stop with `panic:
+every `new`); the runtime checks the length in `VeltBytes::from_vec` before handing a Rust `Vec`
+over. Past it, both stop with `panic:
 RangeError: Invalid array length: an array holds at most 2^52 - 1 elements, and its elements at most
 2^52 - 1 bytes` (exit code 101). Optimizations may rely on it: `velt_opt`'s `numrep` takes an
 array's `len` to be at most 2^53 - 3 (all an index running to `len` inclusive needs). A typed
