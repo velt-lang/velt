@@ -407,16 +407,38 @@ impl<'a> Walker<'a> {
         }
     }
 
+    /// The defaults of pattern `p`, in the order JavaScript evaluates them: a default sees the
+    /// names the pattern bound before it (`[a, b = a]`), not the ones after it (`[x = y, y]`
+    /// reads `y` before its declaration, TS2448).
     fn pattern_defaults(&mut self, p: &ast::Pattern) {
+        let mut bound = vec![];
+        self.defaults_in_order(p, &mut bound);
+        self.unbind(&bound);
+    }
+
+    fn defaults_in_order<'p>(&mut self, p: &'p ast::Pattern, bound: &mut Vec<&'p ast::Ident>) {
         use ast::PatternKind as P;
         match &p.kind {
-            P::Object { fields, .. } => fields.iter().for_each(|(_, q)| self.pattern_defaults(q)),
-            P::Array { elems, .. } => elems.iter().for_each(|q| self.pattern_defaults(q)),
-            P::Default { pattern, value } => {
-                self.pattern_defaults(pattern);
-                self.expr(value);
+            P::Object { fields, .. } => {
+                for (_, q) in fields {
+                    self.defaults_in_order(q, bound);
+                }
             }
-            P::Ident(_) | P::Wildcard => {}
+            P::Array { elems, .. } => {
+                for q in elems {
+                    self.defaults_in_order(q, bound);
+                }
+            }
+            // The default runs before its element is destructured.
+            P::Default { pattern, value } => {
+                self.expr(value);
+                self.defaults_in_order(pattern, bound);
+            }
+            P::Ident(n) => {
+                self.bind(&[n]);
+                bound.push(n);
+            }
+            P::Wildcard => {}
         }
     }
 
