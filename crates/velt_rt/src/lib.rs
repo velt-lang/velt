@@ -25,7 +25,6 @@ pub mod str;
 pub mod str_array;
 pub mod str_ops;
 pub mod strbuf;
-pub mod task;
 pub mod view;
 
 pub use crate::str::VeltStr;

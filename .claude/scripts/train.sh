@@ -1,10 +1,12 @@
 #!/bin/bash
 # train.sh [--no-pr-ci] <pr> <pr> ...: build a merge train (approved PRs merged together onto main), push it as a
-# `train-<mmdd-hhmm>` branch and start the full gate on it (workflow_dispatch of ci: every OS).
+# `train-<mmdd-hhmm>` branch and start the gate on it (workflow_dispatch of ci: everything on
+# Linux; on Windows and macOS everything when the train touches an OS layer, else the OS-sensitive
+# subset and the tests the train changes, crates/xtask/src/os_subset.rs).
 # Land it with train-land.sh once green; trains.sh watches several and does that for you.
 #
 # Each PR's head must have a passing `ci` check of its own (the pull request's checks, started by
-# the label `ci:approved` at approval): a train is the whole gate on every OS, and a change whose
+# the label `ci:approved` at approval): a train is the whole gate on Linux, and a change whose
 # own checks never ran (on 2026-12-07 five trains failed on breaks the PRs' checks select) costs
 # every other PR in it a rerun. `--no-pr-ci` skips this, for emergencies only, and says so.
 #
