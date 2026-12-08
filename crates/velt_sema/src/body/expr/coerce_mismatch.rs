@@ -15,10 +15,25 @@ impl FnCx<'_, '_> {
         self.cx.seed_reject(found.ty, expected);
         self.cx.seed_reject_fn(found.ty, expected);
         self.cx.seed_promise_site(found.ty, expected);
-        // A typed sort's comparator whose type throws `any`: checked again, sorting as an
-        // `any[]`'s (`in_place_chain.rs`), which drops this report.
+        // A function value whose errors take a `ReferenceError` of a `const` read before its
+        // declaration: checked again with those reads stopping the program instead
+        // (`throws::tdz_stops`), which drops this report when that was the cause. Not when the
+        // value's errors were added to the site it is stored into (`fn_throws_differ`): the next
+        // check takes them there, and a `catch` around a call through the site takes the
+        // `ReferenceError`, as in JavaScript.
+        // A typed sort's comparator whose type throws `any`, or such a `ReferenceError`: checked
+        // again, sorting as an `any[]`'s (`in_place_chain.rs`), which drops this report; the
+        // reads keep throwing, to a `catch` around the sort (#4505).
         if self.any_sort_mismatch(found) {
             return;
+        }
+        let seeded = self.cx.fn_sites.fn_value_seeded == Some(found.ty);
+        if self.cx.holds_fn(found.ty) && !seeded {
+            let decls = match self.tdz_thrown.is_empty() {
+                false => self.tdz_thrown.clone(),
+                true => self.cx.fn_sites.tdz_thrown.clone(),
+            };
+            self.cx.seed_tdz_stops(&decls);
         }
         if self.cx.dynamic(found.ty) == Some(crate::any::Dynamic::Unknown) {
             return self.unknown_use_error(found.span);

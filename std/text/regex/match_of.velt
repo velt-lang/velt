@@ -1,4 +1,5 @@
-// velt/text (internal): a `RegExp`'s match made from the slots a search filled (regexp.velt).
+// velt/text (internal): a `RegExp`'s match made from the slots a search filled, and its groups as
+// text (regexp.velt).
 
 import { arrayWithCapacity } from "velt/lang/intrinsics";
 import { textOf, unitOf } from "velt/text/regex/offsets";
@@ -25,4 +26,14 @@ export function matchOf(names: string[], s: string, slots: i64[], at: usize): Re
     names.clone(),
     s.clone(),
   );
+}
+
+/** `exec`'s groups as `s.match(re)` gives them without `g`: the match, then each group or `""`. */
+export function groupTexts(m: RegExpMatch): string[] {
+  const out: string[] = arrayWithCapacity(m.captures.length + 1);
+  out.push(m.value.clone());
+  for (const c of m.captures) {
+    out.push(c ?? "");
+  }
+  return out;
 }

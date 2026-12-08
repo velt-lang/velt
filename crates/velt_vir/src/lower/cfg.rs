@@ -192,8 +192,9 @@ impl FnLower<'_, '_> {
     }
 
     pub(super) fn call_rt(&mut self, r: Rt, args: Vec<Operand>, dest: Option<Place>) {
-        if matches!(r, Rt::Panic) && self.panic_in_std(&args) {
-            return;
+        // It ends the process: what stdout holds goes out first (stdout.rs).
+        if r == Rt::Exit {
+            self.flush_for_exit();
         }
         // The executor in Velt does some of their jobs (sched.rs).
         let Err((args, dest)) = self.sched_rt(r, args, dest) else {
@@ -203,21 +204,24 @@ impl FnLower<'_, '_> {
         self.call(vir::Callee::Extern(id), args, dest, r.sig().3);
     }
 
-    /// A panic with message `args[0]` (a string's address) through std's panic path, in a program
-    /// that calls `catchUnwind` (sema demanded the hook): whether it emitted the call.
-    fn panic_in_std(&mut self, args: &[Operand]) -> bool {
+    /// A panic with message `msg` (a string's address), which never returns: std's `panicRaise`
+    /// in a program that calls `catchUnwind` (sema demanded the hook; a catch running may take
+    /// it), else `panicExit` (std/lang/hooks/panic.velt), which flushes stdout (except in the
+    /// writer's own code, whose panic would flush again), writes `panic: <msg>` and ends the
+    /// process with code 101. Nothing where the code is unreachable.
+    pub(super) fn panic_call(&mut self, msg: Operand) {
         use super::hook_calls::{self as hooks, ty, Construct, HookTy};
-        let index = velt_common::std_hooks::hook_index::panic_raise;
-        let ([msg], false) = (args, self.dead()) else {
-            return false;
-        };
-        if !self.cx.hir.hooks_demanded.contains(index) {
-            return false;
+        if self.dead() {
+            return;
         }
-        let call = hooks::panic_raise(self, Construct::CatchUnwind, ty::Str::arg(msg.clone()));
-        call.emit(self);
+        let index = velt_common::std_hooks::hook_index::panic_raise;
+        if self.cx.hir.hooks_demanded.contains(index) {
+            hooks::panic_raise(self, Construct::CatchUnwind, ty::Str::arg(msg)).emit(self);
+        } else {
+            let flush = Operand::Const(Const::Bool(!self.in_writer()), Ty::Bool);
+            hooks::panic_exit(self, ty::Str::arg(msg), ty::Bool::arg(flush)).emit(self);
+        }
         self.terminate(Terminator::Unreachable);
-        true
     }
 
     /// Calls the runtime function `r`, whose `u8` result is a flag: whether it is not 0.
@@ -246,16 +250,19 @@ impl FnLower<'_, '_> {
             if let Some(blocks) = self.defer_versions(&symbol, params.len()) {
                 return Function {
                     blocks,
+                    inline_calls: self.inline_calls,
                     ..Function::new(symbol, params, ret, Linkage::Internal)
                 };
             }
         }
         self.place_sections();
+        let inline_calls = std::mem::take(&mut self.inline_calls);
         let (locals, blocks, locs) = self.into_parts(&symbol);
         Function {
             locals,
             blocks,
             locs,
+            inline_calls,
             ..Function::new(symbol, params, ret, Linkage::Internal)
         }
     }
@@ -309,7 +316,7 @@ impl FnLower<'_, '_> {
             };
             self.loc = at.filter(known);
             let a = self.panic_text("division by zero");
-            self.call_rt(Rt::Panic, vec![a], None);
+            self.panic_call(a);
         }
     }
 }

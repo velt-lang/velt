@@ -15,12 +15,14 @@ import * as pk from "./sched_park";
 import * as q from "./sched_queue";
 import * as rx from "./sched_relax";
 import * as run from "./sched_run";
+import * as sf from "./sched_spawn_first";
 import * as sp from "./sched_spread";
 import * as tq from "./sched_take";
 import * as t from "./sched_task";
 import * as tick from "./sched_tick";
 import * as tw from "./sched_turn_work";
 import * as wk from "./sched_wake";
+import * as yr from "./sched_yield_round";
 
 /**
  * One step of the worker: take the inbox, run the next ready task (sched_queue.velt), or, with
@@ -102,6 +104,8 @@ function joinAll(e: usize): void {
   // took nothing from it), so the test covers `E_PLIST` too.
   if ((m.loadRelaxed(e + t.E_PIO) | m.loadRelaxed(e + t.E_PREST)) !== 0) {
     joinPending(e);
+    // The poll's spawns joined the second queue: input queued before runs after them.
+    sf.joined(e);
   }
 }
 
@@ -211,6 +215,7 @@ export function turnLazy(e: usize): bool {
   }
   run.run(e, k, t.M_LAZY);
   if (!alone(e)) {
+    adopted(e);
     return false;
   }
   ioCountdown(e, 0);
@@ -224,6 +229,18 @@ export function turnLazy(e: usize): bool {
   return true;
 }
 
+/**
+ * Lazy worker 0 `e` took on the shared mode after a poll (`alone`): with a round of yields marked,
+ * that poll's end still counts down to the round's look, which would come after it
+ * (sched_yield_round.velt `lookNow`), as the shared turns' polls count down from here.
+ */
+@noInline
+function adopted(e: usize): void {
+  if (yr.marked(e)) {
+    ioCountdown(e, m.ld32(e + t.E_MODE));
+  }
+}
+
 /** The queue ran out: the inbox's tasks, the first of them (0: none). */
 @noInline
 function fromInbox(e: usize): usize {
@@ -234,7 +251,13 @@ function fromInbox(e: usize): usize {
   return q.pop(e, 0);
 }
 
-/** `turn` with other threads at the executor (`mode`: its `E_MODE`). */
+/**
+ * `turn` with other threads at the executor (`mode`: its `E_MODE`). While a round of yields is
+ * marked, the inbox waits for the round's look (sched_tick.velt `ioTick` takes it), unless nothing
+ * else is queued: a Node timer's turn granted on another thread (the order's waiter, the monitor)
+ * wakes its task through the inbox, and it runs after the round, not between two of its yields
+ * (sched_yield_round.velt).
+ */
 @noInline
 function turnShared(e: usize, mode: u32): void {
   // Worker 0 asked to leave the shared mode the rescue gave it (sched_relax.velt), or an exit due
@@ -263,10 +286,15 @@ function turnShared(e: usize, mode: u32): void {
     }
     q.lock(e, mode);
   }
-  if (m.load(e + t.E_INBOX) !== 0) {
+  if (m.load(e + t.E_INBOX) !== 0 && !yr.marked(e)) {
     q.takeInbox(e);
   }
-  const k = q.pop(e, mode);
+  let k = q.pop(e, mode);
+  if (k === 0 && m.load(e + t.E_INBOX) !== 0) {
+    // A round held the inbox back, and nothing else is queued.
+    q.takeInbox(e);
+    k = q.pop(e, mode);
+  }
   let watched = false;
   if (k !== 0 && (mode & t.M_MONITOR) !== 0) {
     watched = before(e, k);
@@ -332,16 +360,19 @@ function runLocal(e: usize, mode: u32, first: usize): void {
 
 /**
  * One word for the I/O, counting down: it reaches 0 every `IO_INTERVAL` polls of a busy worker,
- * or after this one when the poll queued bytes with `writeLater` (sched_io.velt `due` set it to 1).
- * Whether it reached 0 (the I/O ran).
+ * or after this one when the poll queued bytes with `writeLater` (sched_io.velt `due` set it to 1)
+ * or the second queue reached a round of yields (a marked round keeps it at 1:
+ * sched_yield_round.velt `lookNow`). Whether the I/O ran.
  */
 @inline("always")
 function ioCountdown(e: usize, mode: u32): bool {
   const n = m.ld(e + t.E_TICK) - 1;
   m.st(e + t.E_TICK, n);
   if (n === 0) {
-    tick.ioDue(e, mode);
-    return true;
+    if (yr.marked(e) && !yr.lookNow(e)) {
+      return false;
+    }
+    return tick.ioDue(e, mode);
   }
   return false;
 }

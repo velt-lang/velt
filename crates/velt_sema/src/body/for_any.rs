@@ -18,19 +18,21 @@
 //! Another value (a string, a `Map`, an iterable object) stops the program with a `TypeError`
 //! saying it is not supported through `any` yet, never a loop over the wrong values.
 
-use velt_common::Span;
+use velt_common::std_hooks::{hook_index as ix, Hook, HOOKS};
+use velt_common::{std_module, Span};
 use velt_syntax::ast::{self, ExprKind as E};
 
 use super::consume::Synth;
 use super::for_iter::ForOfParts;
 use super::FnCx;
-use crate::ctx::Item;
 use crate::hir::{self, ExprKind as H, StmtKind as S, UseMode};
 
 /// The loops' module.
-pub(crate) const MODULE: &str = "std/lang/hooks/any_walk";
+pub(crate) const MODULE: &str = std_module!(lang_hooks_any_walk);
 /// The spreads' module.
-pub(crate) const VALUES: &str = "std/lang/hooks/any_values";
+pub(crate) const VALUES: &str = std_module!(lang_hooks_any_values);
+/// The spreads' and array patterns' module in a program that may hold a generator as `any`.
+pub(crate) const GENERATORS: &str = std_module!(lang_hooks_any_generators);
 
 impl FnCx<'_, '_> {
     /// `for (kind pattern of it) body` where `it` is an `any`.
@@ -49,7 +51,12 @@ impl FnCx<'_, '_> {
         let array = self.hidden_local(syn.ident(&syn.array), init, false, &mut stmts);
         let helper = self.any_helper_local(&syn, array, dty, p.iter_span, &mut stmts);
         let walk = format!("<walk@{}>", span.lo);
-        let made = self.any_walk_call("anyWalk", &syn.array, helper.as_deref(), p.iter_span);
+        let made = self.any_walk_call(
+            &HOOKS[ix::any_walk],
+            &syn.array,
+            helper.as_deref(),
+            p.iter_span,
+        );
         let lp = match made {
             Some(made) => {
                 self.hidden_local(syn.ident(&walk), made, false, &mut stmts);
@@ -90,35 +97,35 @@ impl FnCx<'_, '_> {
         Some(name)
     }
 
-    /// The call `f(<array>, <helper> or false)` of the walks' module, the module demanded: `None`
-    /// where it cannot be loaded.
+    /// The call `f(<array>, <helper> or false)` of walk hook `hook`, its module demanded: `None`
+    /// where it cannot be loaded (a check without a loader). A loaded module without the hook is
+    /// an internal error, as an iterator helper's is (`iter_helpers.rs`), not a loop that runs
+    /// no step.
     fn any_walk_call(
         &mut self,
-        f: &str,
+        hook: &'static Hook,
         array: &str,
         helper: Option<&str>,
         span: Span,
     ) -> Option<hir::Expr> {
-        let module = if f == "anyValues" { VALUES } else { MODULE };
-        if self.cx.loads.is_some() {
-            self.cx.demand_std(module);
-        }
-        let Some(Item::Def(d)) = self.cx.std_def(&format!("{module}::{f}")) else {
-            return None;
-        };
+        let d = self.cx.hook_fn(hook, span)?;
         let syn = Synth::new(span, self.f.locals.len());
         let helper = match helper {
             Some(h) => syn.name(h),
             None => syn.expr(E::Lit(ast::Lit::Bool(false))),
         };
-        Some(self.fn_call(d, f, &[], &[syn.name(array), helper], None, span))
+        Some(self.fn_call(d, hook.item, &[], &[syn.name(array), helper], None, span))
     }
 
     /// The `any` `h`, or the values it has left as an array when it holds a `Map`'s or a `Set`'s
     /// iterator or a helper: `anyValues(h, <helper>)` (std/lang/hooks/any_values.velt). A spread
     /// through `any` takes arrays; the iterators these methods returned were arrays before they
-    /// were iterators.
+    /// were iterators. In a program that may hold a generator as `any`, a generator's values too:
+    /// `anyGenValues(h, <helper>)` (std/lang/hooks/any_generators.velt).
     pub(super) fn any_iterator_values(&mut self, h: hir::Expr) -> hir::Expr {
+        if !self.cx.scopes[self.module].is_std {
+            self.cx.method_facts.any_iterated = true;
+        }
         let (ty, span) = (h.ty, h.span);
         let syn = Synth::new(span, self.f.locals.len());
         let name = format!("<any@{}>", self.f.locals.len());
@@ -126,7 +133,14 @@ impl FnCx<'_, '_> {
         let mut lets = vec![];
         let local = self.hidden_local(syn.ident(&name), h, false, &mut lets);
         let helper = self.any_helper_local(&syn, local, ty, span, &mut lets);
-        let value = match self.any_walk_call("anyValues", &name, helper.as_deref(), span) {
+        // A generator's values only where the program may hold one as `any`: its `next()` is a
+        // call through `any` the program makes (`ANY_CALL_MODULES`), which a program that holds
+        // none does not pay for.
+        let hook = match self.cx.any_patterns_take() {
+            true => &HOOKS[ix::any_gen_values],
+            false => &HOOKS[ix::any_walk_values],
+        };
+        let value = match self.any_walk_call(hook, &name, helper.as_deref(), span) {
             Some(v) => self.coerce(v, ty),
             None => self.mk(H::Local(local, UseMode::Move), ty, span),
         };

@@ -1,0 +1,34 @@
+// Typed parse into an object type: `JSON.parse<Item[]>` of 100k objects (about 8 MB), 8 times,
+// each object listing its keys in the order of the text (#1593), half of them in another order
+// than the declaration. parse_stringify.velt writes them back too.
+interface Item {
+  id: number;
+  name: string;
+  score: number;
+  active: boolean;
+  tags: string[];
+}
+
+function doc(n: number): string {
+  const parts: string[] = [];
+  for (let i = 0; i < n; i++) {
+    const tail = `"score":${i % 1000}.5,"active":${i % 2 == 0},"tags":["t${i % 7}","x"]`;
+    parts.push(
+      i % 2 == 0 ? `{"id":${i},"name":"user ${i}",${tail}}` : `{"name":"user ${i}","id":${i},${tail}}`,
+    );
+  }
+  return `[${parts.join(",")}]`;
+}
+
+function main() {
+  const text = doc(100000);
+  let sum = 0;
+  for (let round = 0; round < 8; round++) {
+    const items = JSON.parse<Item[]>(text);
+    for (const it of items) {
+      sum += it.id + it.score * 2 + (it.active ? 1 : 0);
+      sum += it.name.length + it.tags[0].length;
+    }
+  }
+  console.log(text.length, sum);
+}

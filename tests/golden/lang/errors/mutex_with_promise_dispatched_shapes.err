@@ -1,0 +1,11 @@
+mutex_with_promise_dispatched_shapes.velt:100:17
+mutex_with_promise_dispatched_shapes.velt:106:17
+mutex_with_promise_dispatched_shapes.velt:114:17
+mutex_with_promise_dispatched_shapes.velt:120:17
+mutex_with_promise_dispatched_shapes.velt:128:17
+mutex_with_promise_dispatched_shapes.velt:133:17
+error: `call` starts a promise with the locked value, which would run after `with` releases the lock
+error: `A.ping` starts a promise with the locked value, which would run after `with` releases the lock
+error: `Sparker.spark` starts a promise with the locked value, which would run after `with` releases the lock
+error: this `Promise<i64>` uses the locked value, and would run after `with` releases the lock
+error: `F.fire` starts a promise with the locked value, which would run after `with` releases the lock

@@ -16,8 +16,8 @@
 
 use velt_sema::hir::{self, DefId, FnDef, PassMode, TyId, TyKind};
 
+use super::cells::CellCheck;
 use super::operand::proj;
-use super::rt::Rt;
 use super::{cfunc, cint, FnLower, LInfo, LState, LkMode, ThunkKind, Work};
 use crate::vir::{BinOp, Function, Local, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
@@ -96,6 +96,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// one a constructor may leave unset (`unset_tested`), else `false` with nothing emitted.
     pub(super) fn field_left_unset(&mut self, f: &hir::Expr) -> Operand {
         let no = Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
+        // The read, also where it is shared (an owned value's read, sema `?? d`).
+        let f = super::unset_reads::unshared(f);
         let hir::ExprKind::Field { base, index, .. } = &f.kind else {
             return no;
         };
@@ -111,6 +113,14 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// layout (sema captures the group's variables in one order in each), and a member's env
     /// is always a counted heap env (frame_envs.rs leaves members out).
     pub(super) fn closure_sibling(&mut self, def: DefId, ty: TyId) -> Operand {
+        // A group capturing nothing (functions calling each other or themselves, made closure
+        // constants for their identity): the members' code takes no env, so a member is the
+        // value of a closure without captures, the env-ignoring thunk its code. Its code with
+        // an env would be called with a parameter it doesn't take, which WebAssembly traps on
+        // (an indirect call of another function type).
+        if self.cx.fn_def(def).captures.is_empty() {
+            return self.closure(def, ty);
+        }
         self.note_closure_env(def, ty);
         let targs = self.targs.clone();
         let code = self.cx.func(Work::Fn(def, targs.clone()));
@@ -457,7 +467,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 self.assign(Place::local(l), ptr);
                 // A call of a closure that assigns a captured cell uses it (cells.rs).
                 if cell && f.body.locals[c.inner.0 as usize].mutable {
-                    self.cell_check(Rt::CellUse, vec![Operand::Copy(Place::local(l))]);
+                    self.cell_check(CellCheck::Use, vec![Operand::Copy(Place::local(l))]);
                 }
                 l
             });

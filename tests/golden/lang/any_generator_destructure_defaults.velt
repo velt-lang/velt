@@ -1,0 +1,48 @@
+// An array pattern on an `any` holding a generator (issue #4466) whose defaults read a binding
+// before them (`[a, b = a]`), nested and in a closure, in a declaration at module level and in a
+// destructuring assignment. Node twin: any_generator_destructure_defaults.mjs.
+function* g(): Generator<any> {
+  try {
+    yield 1;
+    yield undefined;
+    yield [5];
+    yield undefined;
+    yield undefined;
+  } finally {
+    console.log("closed");
+  }
+}
+function* two(): Generator<any> {
+  try {
+    yield 7;
+    yield undefined;
+  } finally {
+    console.log("two closed");
+  }
+}
+const top: any = two();
+const [t1, t2 = t1 + 1] = top;
+console.log("top", t1, t2);
+function main(): void {
+  const h: any = g();
+  const [a, b = a, [c], d = c * 2, f = (): any => a + d] = h;
+  console.log(a, b, c, d, f());
+  let x: any = 0;
+  let y: any = 0;
+  const k: any = two();
+  [x, y = x] = k;
+  console.log(x, y);
+  // A closure in a default of a `let` pattern reads and writes the one binding.
+  const lh: any = g();
+  let [la, lf = (): any => la] = lh;
+  la = 5;
+  console.log("f", (lf as () => any)());
+  const lk: any = two();
+  let [lb, lw = (): any => {
+    lb = 7;
+    return 0;
+  }] = lk;
+  (lw as () => any)();
+  console.log("b", lb);
+}
+main();

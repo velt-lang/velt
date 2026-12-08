@@ -1,0 +1,122 @@
+// velt/net (tests): an accept's system call runs without its listener's lock (fd_accept.velt
+// `accept`). A close during such a call closes the handle at once and leaves the descriptor to the
+// last accept out (`acceptOut`), so it can't become another socket's under the call; and an
+// accept that found nothing keeps the readiness when an event came during its call
+// (`foundNothing`), so no connection is left waiting unannounced. An event of a closed socket is
+// not the next socket's in its slot, nor the freed slot's (sched_io.velt `deliverOne`). The calls
+// in flight and the events are made by hand here (one thread). Run from a copy of std by
+// crates/veltc/tests/std_scheduler_accept.rs (macOS and Linux).
+import { describe, expect, it } from "velt/test";
+import * as r from "#reactor";
+import * as io from "velt/lang/hooks/sched_io";
+import * as m from "velt/lang/hooks/sched_mem";
+import * as tb from "velt/lang/hooks/sched_io_table";
+import * as fa from "./fd_accept";
+import * as fs from "./fd_socket";
+
+/** A listener on a free port: its handle. */
+async function listener(): Promise<u64> {
+  const l = await fs.listenOn("127.0.0.1:0");
+  expect(l.code).toBe(0);
+  return l.value;
+}
+
+
+/** What an accept on descriptor `fd` finds with nothing pending: its errno. */
+function acceptErrno(fd: i32): i32 {
+  const c = r.accept(fd, 0, 0);
+  expect(c < 0).toBe(true);
+  return r.errno();
+}
+
+describe("velt/net an accept outside its listener's lock", () => {
+  it("leaves the descriptor of a listener closed during the call to the last accept out", async () => {
+    const l = await listener();
+    const s = tb.lookup(l);
+    const fd = m.ld(s + io.S_FD) as i32;
+    // Two accepts in their system calls.
+    m.st(s + io.S_ACCEPTS, 2);
+    fa.closeListener(l);
+    // The handle is closed; the descriptor is still the listener's.
+    expect(tb.lookup(l)).toBe(0);
+    expect(acceptErrno(fd)).toBe(r.EAGAIN);
+    // The first out leaves it open; the last out closes it.
+    tb.lock(s);
+    expect(fa.acceptOut(s)).toBe(true);
+    tb.unlock(s);
+    expect(acceptErrno(fd)).toBe(r.EAGAIN);
+    tb.lock(s);
+    expect(fa.acceptOut(s)).toBe(true);
+    tb.unlock(s);
+    expect(acceptErrno(fd) === r.EAGAIN).toBe(false);
+  });
+
+  it("closes a listener with no accept in flight at once", async () => {
+    const l = await listener();
+    const s = tb.lookup(l);
+    const fd = m.ld(s + io.S_FD) as i32;
+    fa.closeListener(l);
+    expect(tb.lookup(l)).toBe(0);
+    expect(acceptErrno(fd) === r.EAGAIN).toBe(false);
+  });
+
+  it("keeps the readiness when an event came during a call that found nothing", async () => {
+    const l = await listener();
+    const s = tb.lookup(l);
+    tb.lock(s);
+    m.st32(s + io.S_READY, io.READ);
+    const before = m.ld(s + io.S_TICK);
+    // An event during the call: it stays readable, and the accept tries again.
+    io.ready(s, io.READ);
+    expect(fa.foundNothing(s, before)).toBe(true);
+    expect(m.ld32(s + io.S_READY) & io.READ).toBe(io.READ);
+    // None: the readiness is cleared, and the accept waits for the next event.
+    const now = m.ld(s + io.S_TICK);
+    expect(fa.foundNothing(s, now)).toBe(false);
+    expect(m.ld32(s + io.S_READY) & io.READ).toBe(0);
+    tb.unlock(s);
+    fa.closeListener(l);
+  });
+
+  it("drops an event of a closed socket that comes after the next one took its slot", async () => {
+    const l = await listener();
+    const s = tb.lookup(l);
+    const tag = io.tagOf(s);
+    fa.closeListener(l);
+    // Freed slots are reused first: the next socket takes the same one, with a new tag.
+    const l2 = await listener();
+    const s2 = tb.lookup(l2);
+    expect(s2 === s).toBe(true);
+    expect(io.tagOf(s2) === tag).toBe(false);
+    // The closed one's hang-up, collected by a wait before the close: not the new socket's.
+    io.deliverOne(tag, io.HUP);
+    expect(m.ld32(s2 + io.S_READY) & io.HUP).toBe(0);
+    io.deliverOne(io.tagOf(s2), io.HUP);
+    expect(m.ld32(s2 + io.S_READY) & io.HUP).toBe(io.HUP);
+    fa.closeListener(l2);
+  });
+
+  it("drops an event of a closed socket while its slot is free", async () => {
+    // A source taken from the free list without a registration (a child process's record) would
+    // get it otherwise: the epoch moved only when the slot was registered again.
+    const l = await listener();
+    const s = tb.lookup(l);
+    const tag = io.tagOf(s);
+    fa.closeListener(l);
+    expect(tb.lookup(l)).toBe(0);
+    io.deliverOne(tag, io.READ | io.HUP);
+    expect(m.ld32(s + io.S_READY)).toBe(0);
+  });
+
+  it("counts an accept out of a listener still open", async () => {
+    const l = await listener();
+    const s = tb.lookup(l);
+    m.st(s + io.S_ACCEPTS, 1);
+    tb.lock(s);
+    expect(fa.acceptOut(s)).toBe(false);
+    tb.unlock(s);
+    expect(m.ld(s + io.S_ACCEPTS)).toBe(0);
+    fa.closeListener(l);
+    expect(tb.lookup(l)).toBe(0);
+  });
+});

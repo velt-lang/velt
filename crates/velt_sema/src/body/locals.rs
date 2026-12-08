@@ -176,6 +176,9 @@ impl FnCx<'_, '_> {
             .names
             .insert(ident.name.clone(), id);
         self.rec_local_decl(id);
+        if self.forward.running() {
+            self.forward.declared(ident.span);
+        }
         id
     }
 
@@ -215,12 +218,19 @@ impl FnCx<'_, '_> {
             if !self.f.late.caps.is_empty() {
                 self.late_lookup(None, l, l, name, span);
             }
+            if self.forward.running() {
+                self.forward.read(self.f.locals[l.0 as usize].span);
+            }
             return Some(l);
         }
         let j = (0..self.outer.len())
             .rev()
             .find(|&j| frame_lookup(&self.outer[j], name).is_some())?;
         let prev = frame_lookup(&self.outer[j], name).expect("ICE: found");
+        if self.forward.running() {
+            self.forward
+                .read(self.outer[j].locals[prev.0 as usize].span);
+        }
         // A member of a recursive closure group, inside the group: the member's hidden local.
         let (j, mut prev) = match self.group_peer(j, prev, name, span) {
             Some((k, l)) if k == self.outer.len() => return Some(l),
@@ -246,6 +256,7 @@ impl FnCx<'_, '_> {
         // A captured closure `const` is still that closure: a call through the capture fills
         // in its parameters' defaults (`FnCx::call_value`).
         let closure = self.outer[j].closure_consts.get(&prev).copied();
+        let named = self.outer[j].fn_consts.get(&prev).cloned();
         let method = self.outer[j].method_values.contains(&prev);
         // A read-only array or collection (or a number-keyed record) is one in the closures that
         // capture it too.
@@ -258,6 +269,9 @@ impl FnCx<'_, '_> {
             f.locals[prev.0 as usize].weak = weak;
             if let Some(c) = closure {
                 f.closure_consts.insert(prev, c);
+            }
+            if let Some(n) = &named {
+                f.fn_consts.insert(prev, n.clone());
             }
             if method {
                 f.method_values.insert(prev);
@@ -281,6 +295,9 @@ impl FnCx<'_, '_> {
         }
         if let Some(c) = closure {
             self.f.closure_consts.insert(inner, c);
+        }
+        if let Some(n) = named {
+            self.f.fn_consts.insert(inner, n);
         }
         if method {
             self.f.method_values.insert(inner);
@@ -378,6 +395,21 @@ impl FnCx<'_, '_> {
             if let Some(l) = frame_lookup(f, name) {
                 if f.kinds[l.0 as usize] != super::LocalKind::Capture {
                     return f.regex_consts.get(&l).cloned();
+                }
+            }
+        }
+        None
+    }
+
+    /// The class of the value the visible `const` local `name` holds, when it was initialized
+    /// with `new C(…)` (see `Frame::new_consts`), looking through captures, without recording a
+    /// use.
+    pub(super) fn peek_new_const(&self, name: &str) -> Option<TyId> {
+        let frames = std::iter::once(&self.f).chain(self.outer.iter().rev());
+        for f in frames {
+            if let Some(l) = frame_lookup(f, name) {
+                if f.kinds[l.0 as usize] != super::LocalKind::Capture {
+                    return f.new_consts.get(&l).copied();
                 }
             }
         }
@@ -657,6 +689,13 @@ impl FnCx<'_, '_> {
 
     /// The local was reassigned: its narrowing no longer holds.
     pub fn unnarrow(&mut self, l: LocalId) {
+        self.widened_in_try(l);
+        self.unnarrow_assigned(l);
+    }
+
+    /// [`unnarrow`](Self::unnarrow) for an assignment of a value it is narrowed to next, which
+    /// may keep the narrowing a `try` body started with (`expr::catch_kept`).
+    pub fn unnarrow_assigned(&mut self, l: LocalId) {
         let fields = self.field_tokens_of(l);
         for s in &mut self.f.scopes {
             // A field path of `l` names a field of the old object: its facts go too.

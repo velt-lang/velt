@@ -31,6 +31,11 @@ impl FnLower<'_, '_> {
         consume: bool,
         share_elems: bool,
     ) {
+        // `for (const x of boom())`: the loop is never reached (never_operand.rs).
+        if self.diverges(iter) {
+            self.expr_stmt(iter);
+            return;
+        }
         self.note_unset_use(iter, super::unset_reads::UnsetUse::Iterate);
         // In user code; std's own loops take the box as empty, as Node's `new Set(undefined)`.
         if self.user_body {

@@ -1,0 +1,7 @@
+mutex_with_promise_passed.velt:45:26
+mutex_with_promise_passed.velt:46:17
+mutex_with_promise_passed.velt:47:24
+mutex_with_promise_passed.velt:48:24
+mutex_with_promise_passed.velt:50:26
+error: `asyncCaller` starts a promise with the locked value, which would run after `with` releases the lock
+error: `viaTwice` starts a promise with the locked value, which would run after `with` releases the lock

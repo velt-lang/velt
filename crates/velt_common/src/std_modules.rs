@@ -59,8 +59,10 @@ table! {
     /// The prelude's folder.
     prelude => "prelude",
     prelude_array => "prelude/array",
+    prelude_bigint_convert => "prelude/bigint/convert",
     prelude_bits => "prelude/bits",
     prelude_compare => "prelude/compare",
+    prelude_console_format => "prelude/console_format",
     prelude_error => "prelude/errors",
     prelude_int_arith => "prelude/int_arith",
     prelude_int_arith_wide => "prelude/int_arith_wide",
@@ -68,7 +70,10 @@ table! {
     prelude_global => "prelude/global",
     prelude_iter => "prelude/iter",
     prelude_json => "prelude/json/json",
+    prelude_json_any => "prelude/json/json_any",
     prelude_json_error => "prelude/json/json_error",
+    prelude_json_layout => "prelude/json/layout",
+    prelude_json_this_walk => "prelude/json/this_walk",
     prelude_json_value => "prelude/json/json_value",
     prelude_map => "prelude/map",
     prelude_map_utf8 => "prelude/map_utf8",
@@ -89,12 +94,15 @@ table! {
     lang_hooks => "lang/hooks",
     lang_hooks_adapt => "lang/hooks/adapt",
     lang_hooks_any_array_methods => "lang/hooks/any_array_methods",
+    lang_hooks_any_generators => "lang/hooks/any_generators",
     lang_hooks_any_methods => "lang/hooks/any_methods",
     lang_hooks_any_object => "lang/hooks/any_object",
     lang_hooks_any_ops => "lang/hooks/any_ops",
     lang_hooks_any_promise => "lang/hooks/any_promise",
     lang_hooks_any_record => "lang/hooks/any_record",
     lang_hooks_any_text => "lang/hooks/any_text",
+    lang_hooks_any_values => "lang/hooks/any_values",
+    lang_hooks_any_walk => "lang/hooks/any_walk",
     lang_hooks_array => "lang/hooks/array",
     lang_hooks_array_view => "lang/hooks/array_view",
     lang_hooks_async_iter => "lang/hooks/async_iter",
@@ -118,6 +126,7 @@ table! {
     lang_hooks_inspect_cycles => "lang/hooks/inspect_cycles",
     lang_hooks_inspect_layout => "lang/hooks/inspect_layout",
     lang_hooks_inspect_layout_text => "lang/hooks/inspect_layout_text",
+    lang_hooks_inspect_quote => "lang/hooks/inspect_quote",
     lang_hooks_module_blocks => "lang/hooks/module_blocks",
     lang_hooks_number => "lang/hooks/number",
     lang_hooks_int_store => "lang/hooks/int_store",
@@ -127,6 +136,7 @@ table! {
     lang_hooks_number_float => "lang/hooks/number_float",
     lang_hooks_number_text => "lang/hooks/number_text",
     lang_hooks_number_write => "lang/hooks/number_write",
+    lang_hooks_out_native => "lang/hooks/out_native",
     lang_hooks_pow => "lang/hooks/pow",
     lang_hooks_pow_int => "lang/hooks/pow_int",
     lang_hooks_prebuilt_probe => "lang/hooks/prebuilt_probe",
@@ -135,28 +145,36 @@ table! {
     lang_hooks_process_env => "lang/hooks/process_env",
     lang_hooks_process_statics => "lang/hooks/process_statics",
     lang_hooks_program_thread => "lang/hooks/program_thread",
+    lang_hooks_stdout => "lang/hooks/stdout",
     lang_hooks_cpu => "lang/hooks/cpu",
     lang_hooks_frozen => "lang/hooks/frozen",
     lang_hooks_proxy => "lang/hooks/proxy",
+    lang_hooks_proxy_equal => "lang/hooks/proxy_equal",
     lang_hooks_record => "lang/hooks/record",
     lang_hooks_sched => "lang/hooks/sched",
     lang_hooks_sched_all => "lang/hooks/sched_all",
     lang_hooks_sched_blocking => "lang/hooks/sched_blocking",
     lang_hooks_sched_cells => "lang/hooks/sched_cells",
+    lang_hooks_sched_host => "lang/hooks/sched_host",
     lang_hooks_sched_io => "lang/hooks/sched_io",
     lang_hooks_sched_node_report => "lang/hooks/sched_node_report",
     lang_hooks_sched_node_transfer => "lang/hooks/sched_node_transfer",
     lang_hooks_sched_race => "lang/hooks/sched_race",
     lang_hooks_sched_share => "lang/hooks/sched_share",
+    lang_hooks_share_off => "lang/hooks/share_off",
     lang_hooks_sched_share_alias => "lang/hooks/sched_share_alias",
     lang_hooks_sched_spawn => "lang/hooks/sched_spawn",
     lang_hooks_sched_yield => "lang/hooks/sched_yield",
     lang_hooks_str_key => "lang/hooks/str_key",
+    lang_hooks_str_order => "lang/hooks/str_order",
+    lang_hooks_panic => "lang/hooks/panic",
     lang_hooks_string => "lang/hooks/string",
     lang_hooks_string_number => "lang/hooks/string_number",
     lang_hooks_syntax => "lang/hooks/syntax",
     lang_hooks_transfer => "lang/hooks/transfer",
     lang_hooks_tuple_elements => "lang/hooks/tuple_elements",
+    lang_hooks_tuple_view => "lang/hooks/tuple_view",
+    lang_hooks_uncaught => "lang/hooks/uncaught",
     lang_hooks_unwind => "lang/hooks/unwind",
     lang_hooks_weak => "lang/hooks/weak",
     lang_import_meta => "lang/import_meta",
@@ -174,6 +192,10 @@ table! {
     lang_suppressed_error => "lang/suppressed_error",
     /// The prelude `Map`'s internals (std/lang/map/*.velt).
     lang_map => "lang/map",
+    lang_map_iterator_helper => "lang/map/iterator_helper",
+    lang_map_iterator_helpers => "lang/map/iterator_helpers",
+    lang_map_iterator_helpers_throwing => "lang/map/iterator_helpers_throwing",
+    lang_map_iterator_slices => "lang/map/iterator_slices",
     lang_math_fma_check => "lang/math/fma_check",
     lang_record => "lang/record",
     lang_record_reflect => "lang/record/reflect",
@@ -182,6 +204,7 @@ table! {
     lang_string_case => "lang/string/case",
     lang_string_collate => "lang/string/collate",
     lang_string_fill => "lang/string/fill",
+    lang_string_join => "lang/string/join",
     lang_string_positions => "lang/string/positions",
     lang_string_replace => "lang/string/replace",
     lang_string_search => "lang/string/search",
@@ -192,6 +215,7 @@ table! {
     lang_this_fn => "lang/this_fn",
     lang_typed_array => "lang/typed_array",
     lang_typed_array_apply_list => "lang/typed_array/apply_list",
+    lang_typed_array_base => "lang/typed_array/base",
     lang_typed_array_buffer_view => "lang/typed_array/buffer_view",
     lang_bytes_view_bytes => "lang/bytes/view_bytes",
     lang_bytes_range_text => "lang/bytes/range_text",
@@ -308,10 +332,17 @@ pub const PROXY_MODULES: [&str; 5] = [
 ];
 
 /// The standard library modules that call functions through `any` on their caller's behalf
-/// (`callOn` for `o[k](...)`, a `ThisFn`'s `apply`, `Reflect.set`'s write, which runs a setter):
+/// (`callOn` for `o[k](...)`, a `ThisFn`'s `apply`, `Reflect.set`'s write, which runs a setter, a
+/// helper's `toArray()` for a spread of an `any`, a generator's `next()` and `return()` for a
+/// spread or an array pattern of one):
 /// their calls through `any` throw as a user module's do (sema `throws/any_calls.rs`, lowering's
 /// `any_threw.rs`), so the function's error reaches the caller.
-pub const ANY_CALL_MODULES: [&str; 2] = ["std/lang/this_fn", "std/lang/proxy/reflect"];
+pub const ANY_CALL_MODULES: [&str; 4] = [
+    "std/lang/this_fn",
+    "std/lang/proxy/reflect",
+    "std/lang/hooks/any_values",
+    "std/lang/hooks/any_generators",
+];
 
 /// The import specifier of table entry `name`: `std_specifier!(jsx)` is `"velt/jsx"`.
 #[macro_export]

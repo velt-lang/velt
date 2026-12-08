@@ -26,11 +26,13 @@ import {
   atomicSpinHint,
   noInline,
 } from "velt/lang/intrinsics";
+import { SUPPORTED as THREADS } from "#sched-thread";
 import { mutexLock } from "./mutex";
 import { fairDue, finishUnpark, hasMore, park, takeFirst } from "./park_table";
 import * as rm from "./read_mode";
 import * as rr from "./rw_read";
 import * as rw from "./rw_write";
+import { flushForExit, writeStrCold } from "./stdout";
 
 const LOCKED: u64 = 1;
 const PARKED: u64 = 2;
@@ -41,13 +43,18 @@ const HANDED: u32 = 1;
 /** Rounds of spinning (1, 2, 4… pauses, 16 at most) before parking. */
 const SPINS: u32 = 10;
 
-declare function velt_rt_flush(): void;
-declare function velt_rt_write_str(stream: u32, s: string): void;
 declare function velt_rt_exit(code: i32): never;
 
-/** Locks the `Mutex` whose lock word is at `p`, which `mutexLock` found taken or parked on. */
+/**
+ * Locks the `Mutex` whose lock word is at `p`, which `mutexLock` found taken or parked on. Where
+ * the program has one thread (WebAssembly) it holds the lock itself, in a `with` callback that
+ * locks its own `Mutex` again, and would wait forever: it stops.
+ */
 @noInline
 export function mutexLockSlow(p: usize): void {
+  if (!THREADS) {
+    stop("deadlock: Mutex locked again while held");
+  }
   let spins: u32 = 0;
   let s = load(p);
   while (true) {
@@ -112,11 +119,19 @@ export function mutexLockChecked(p: usize): void {
 
 @noInline
 function refuse(): never {
-  velt_rt_flush();
-  velt_rt_write_str(
+  flushForExit();
+  writeStrCold(
     2,
     "panic: `with` cannot run inside a `read` callback, nor what locks (a promise's resolver, clearing a timer): the callback shares the `RwLock`'s value with other readers without counting it, which `with` could not tell from what it changes (return what you need from `read` and lock, resolve or clear after it)\n",
   );
+  velt_rt_exit(101);
+}
+
+/** Stops the program as a panic does, with `message` (not one a `catchUnwind` catches). */
+@noInline
+function stop(message: string): never {
+  flushForExit();
+  writeStrCold(2, `panic: ${message}\n`);
   velt_rt_exit(101);
 }
 

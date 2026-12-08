@@ -180,7 +180,7 @@ impl FnLower<'_, '_> {
     /// `let <pattern> = init;` (irrefutable): the value is owned by a hidden local.
     pub(super) fn let_pat(&mut self, pat: &Pat, init: &hir::Expr) {
         if let hir::PatKind::Binding(l, _) = pat.kind {
-            self.note_let_pass(l, init);
+            self.note_let_deref(l, init);
         }
         if let hir::PatKind::Array { .. } | hir::PatKind::Tuple(_) = pat.kind {
             self.note_unset_use(init, super::unset_reads::UnsetUse::Destructure);
@@ -333,6 +333,6 @@ impl FnLower<'_, '_> {
     /// A panic for a union view that reached a match with no arm for it.
     fn view_panic(&mut self) {
         let a = self.panic_text("TypeError: a union view reached a use that needs its member");
-        self.call_rt(super::rt::Rt::Panic, vec![a], None);
+        self.panic_call(a);
     }
 }

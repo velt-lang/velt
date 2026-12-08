@@ -22,6 +22,7 @@ import { InstanceRequest, Model, Output, Type } from "velt/generate";
 import {
   className,
   dynamicArms,
+  extendsDate,
   rawEmpty,
   isDynamic,
   isRecursive,
@@ -30,12 +31,9 @@ import {
   writesEmpty,
 } from "velt/encoding/json/generate/facts";
 import { stringifyProblem } from "velt/encoding/json/generate/check";
-import {
-  writeEntries,
-  writeFields,
-  writerOf,
-  writeValue,
-} from "velt/encoding/json/generate/values";
+import { writeEntries } from "velt/encoding/json/generate/entries";
+import { writeFields } from "velt/encoding/json/generate/fields";
+import { writerOf, writeValue } from "velt/encoding/json/generate/values";
 
 /**
  * The code that writes `v` of class (or `Map`, `Set`) type `t` as its dynamic class when it is
@@ -171,10 +169,11 @@ function body(req: InstanceRequest, out: Output, keyed: bool, raw: bool): void {
     }
     writeSubclasses(out, model, t, v, key, raw);
     const m = toJsonMethod(t);
-    if (raw && t.kind != "date" && (m >= 0 || t.kind == "opaque")) {
+    const date = t.kind == "date" || extendsDate(model, t);
+    if (raw && !date && (m >= 0 || t.kind == "opaque")) {
       // What a replacer sees before the value's own key calls its `toJSON`: its fields (std's
-      // opaque types have none a program can see). A `Date` is its text: its `toJSON` is
-      // std's, with nothing the program sees run early.
+      // opaque types have none a program can see). A `Date`, and an instance of a subclass, is
+      // its text, as `JSON.stringify` of it in the replacer writes it.
       if (rawEmpty(model, t)) {
         out.line(`w.append("{}");`);
         return;
@@ -185,7 +184,17 @@ function body(req: InstanceRequest, out: Output, keyed: bool, raw: bool): void {
     if (m >= 0) {
       const ret = t.methods[m].ret;
       const arg = t.methods[m].params > 0 ? key : "";
+      // The program's code runs without a `JSON.stringify` key list (velt/encoding/json/key_list;
+      // a replacer's view, `raw`, never has one).
+      const list = out.fresh("list");
+      if (!raw) {
+        out.line(`let ${list}: u64 = 0;`);
+        out.line(`if (stdUsed("jsonKeyList")) { ${list} = jsonKeyListPause(); }`);
+      }
       out.line(`const j = ${v}.toJSON(${arg});`);
+      if (!raw) {
+        out.line(`if (stdUsed("jsonKeyList")) { jsonKeyListResume(${list}); }`);
+      }
       writeHookResult(out, model, ret, key);
       return;
     }

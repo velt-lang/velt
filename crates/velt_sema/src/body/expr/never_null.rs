@@ -41,15 +41,19 @@ impl FnCx<'_, '_> {
         }
         // `rhs` is checked but never runs: `s` is not nullish. A `null` there (`(n as Node) ??
         // null`, typed `Node | null` in TypeScript) has nothing to check.
-        if !crate::body::narrow::only_nothings(rhs) {
-            self.expr(rhs, Some(ty), Want::Move);
-        }
+        let d = (!crate::body::narrow::only_nothings(rhs))
+            .then(|| self.expr(rhs, Some(ty), Want::Move));
         let mut s = s;
         if is_place(&s) {
             let mode = self.use_mode(ty, Want::Move);
             set_place_mode(&mut s, mode);
         }
-        s
+        // Except on a field a constructor may leave unset, where `d` (of the field's type) is the
+        // value then.
+        match d {
+            Some(d) if d.ty == ty => self.unset_nullish(s, d, span),
+            _ => s,
+        }
     }
 
     /// `s ?? rhs` where `s` is a type parameter's value (or a union with one, `param_shaped`):
@@ -125,7 +129,10 @@ impl FnCx<'_, '_> {
     /// [`reads_past_end`](Self::reads_past_end)): the statements binding `a` and `k`
     /// to temporaries where reading them again could differ, the test `k >= 0 && k < a.length`
     /// and the read `a[k]`, all in terms of those.
-    fn element_test(&mut self, e: &ast::Expr) -> Option<(Vec<hir::Stmt>, ast::Expr, ast::Expr)> {
+    pub(super) fn element_test(
+        &mut self,
+        e: &ast::Expr,
+    ) -> Option<(Vec<hir::Stmt>, ast::Expr, ast::Expr)> {
         let mut e = e;
         while let E::Paren(inner) = &e.kind {
             e = inner;

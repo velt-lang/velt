@@ -64,9 +64,9 @@ impl<'a> Walker<'a> {
     /// Expressions whose children need no scope or type handling.
     fn plain_children(&mut self, e: &'a ast::Expr) {
         match &e.kind {
-            ast::ExprKind::Template { exprs, .. } | ast::ExprKind::Array(exprs) => {
-                self.exprs(exprs)
-            }
+            ast::ExprKind::Template { exprs, .. }
+            | ast::ExprKind::Array(exprs)
+            | ast::ExprKind::Comma(exprs) => self.exprs(exprs),
             ast::ExprKind::Unary { expr, .. }
             | ast::ExprKind::Spread(expr)
             | ast::ExprKind::Await(expr)

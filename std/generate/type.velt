@@ -32,6 +32,19 @@ export class Type {
   /** Fields of objects, classes and structs, inherited ones first. */
   fields: Field[] = [];
   /**
+   * The indices of an object's or struct's declared `fields` in the order JavaScript lists its
+   * keys when that is not the order of `fields`: the order the program's object literals write
+   * them in, when they all agree on one. Empty: the order of `fields`.
+   */
+  keyOrder: i64[] = [];
+  /**
+   * Each object of this object type lists its keys in an order of its own (its literals write
+   * them in different orders, or an optional key is assigned later): generated code reads it
+   * with `__keyOrder(v)`, a word holding the count of the listed keys in its low 4 bits and
+   * then each key's index in `fields`, 4 bits each. `keyOrder` is then empty.
+   */
+  perObject: bool = false;
+  /**
    * A class's base class (-1: none) and the classes of the program that extend it, also those
    * that extend a `map` or a `set`, directly or not. A generic subclass is listed when each of
    * its type parameters is solved from the base type's arguments; one with a parameter that does

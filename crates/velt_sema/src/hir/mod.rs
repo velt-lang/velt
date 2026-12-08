@@ -268,6 +268,11 @@ pub struct Program {
     /// converts to `any` a function that throws (hir_encodings.md "Member reads and calls").
     /// The member slots then return status 4 with the function's error, boxed, in `*out`.
     pub any_calls_throw: bool,
+    /// A value of the program's that converts to `any` may hold a generator (a `Generator` or an
+    /// `AsyncGenerator`: itself, or in a field, an element, a type argument, an implementation of
+    /// an interface it converts as; sema's `throws/any_generators.rs`). Without it, and without
+    /// a call through `any` by name, a generic union (`IteratorResult<T>`) isn't boxed for `any`.
+    pub any_generators: bool,
     /// Interface upcasts (hir_encodings.md "Interface intersections and upcasts"): per
     /// interface whose values convert to other interfaces (`Upcast` of a `Dyn(A)` to a
     /// `Dyn(B)`), the targets, in table order. Additive.
@@ -337,6 +342,19 @@ pub struct Program {
     /// The functions C calls (`@export("c_name")`), in the order sema checked them. Empty in a
     /// program without. Additive.
     pub c_exports: Vec<CExport>,
+    /// The orders the object literals of struct and object types write their keys in, each
+    /// `(type, field indices in written order)` once (std's literals as the program's), sorted. A
+    /// spread into a literal of the type is written as `u32::MAX`: the keys it adds have no
+    /// order of their own there. Lowering lists a type's keys in the order these agree on
+    /// (`Intrinsic::KeysInOrder`, `console.log`), as JavaScript lists an object's keys in the
+    /// order they were added (#1593). Additive.
+    pub key_orders: Vec<(DefId, Vec<u32>)>,
+    /// The object literals of struct and object types that write their keys in an order other
+    /// than their declaration's or leave one out: `(the literal's span, field indices in written
+    /// order)`, sorted.
+    /// A literal of a type whose objects each carry their own key order (velt_sema `key_order`)
+    /// stores the order it writes (#1593). Additive.
+    pub literal_orders: Vec<(Span, Vec<u32>)>,
 }
 
 impl Program {

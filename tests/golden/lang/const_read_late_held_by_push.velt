@@ -1,0 +1,13 @@
+// A closure calling a closure that reads a later `const`,
+// pushed into an array (`fs.push(() => b())`) before the reader, run before the
+// `const` is set: the read throws the `ReferenceError` (#4408), uncaught here, which ends the
+// program as in Node (#4487), instead of reading the unset `const`.
+function main(): void {
+  const fs: Array<() => number> = [];
+  fs.push((): number => b());
+  const b = (): number => k.v;
+  console.log(fs[0]());
+  const k = { v: 1 };
+}
+
+main();

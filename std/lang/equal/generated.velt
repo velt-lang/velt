@@ -18,9 +18,12 @@ import {
   hookCall,
   identity as valueIdentity,
   keyEq,
+  stdUsed,
   toAny,
 } from "velt/lang/intrinsics";
 import { recordEntriesOf } from "velt/lang/hooks/record";
+import { equalCollections } from "velt/lang/equal/collections";
+import { equalByName } from "velt/lang/equal/by_name";
 
 /**
  * Deep equality as `deepEqual` and `assertEq` compare (Node's `util.isDeepStrictEqual`): arrays,
@@ -99,6 +102,28 @@ function floatEqual(x: f64, y: f64, deep: bool): bool {
   return deep ? Object.is(x, y) : x == y || (x != x && y != y);
 }
 
+/**
+ * Are the runtime type texts `ta` and `tb` (of two types) of two maps of one class, one `keyed`
+ * (`map|keyed|<name>|…`) and the other not (`map||<name>|…`)?
+ */
+function mixedMaps(ta: string, tb: string): bool {
+  // After the prefixes: `<name>|<hooks>`, the same for one class.
+  if (ta.startsWith("map|keyed|") && tb.startsWith("map||")) {
+    return ta.slice(10) == tb.slice(5);
+  }
+  return tb.startsWith("map|keyed|") && ta.startsWith("map||") && tb.slice(10) == ta.slice(5);
+}
+
+/**
+ * Is a value of kind `kind` and one of runtime type `tb` a `Record` and an object (both plain
+ * objects in Node)?
+ */
+function plainPair(kind: string, tb: string): bool {
+  return (
+    (kind == "record" && tb.startsWith("object|")) || (kind == "object" && tb.startsWith("record|"))
+  );
+}
+
 /** The `kind|repr|name` of a runtime type text (`anyReflectInfo`): what tells two types apart. */
 function typeFields(info: string): string {
   const kind = info.indexOf("|");
@@ -107,20 +132,63 @@ function typeFields(info: string): string {
 }
 
 /**
+ * Two dynamic values compared as `equalDynamic` compares them (`deep`: as `toEqual`), for
+ * std/lang/hooks/proxy_equal.velt's values read through a proxy, without an instance of the
+ * generated functions.
+ */
+export function equalAny(a: any, b: any, deep: bool): bool {
+  return equalDynamic(a, b, deep);
+}
+
+/**
+ * `a` and `b`, one or both a proxy, compared through the traps (`deep_eq_proxy`) under the cycle
+ * guard, as `equalDynamic` compares other objects: a proxy whose target holds the proxy stops at
+ * the cycle.
+ */
+function equalProxied(a: any, b: any, deep: bool): bool {
+  const ia = identity(a);
+  const ib = identity(b);
+  if (ia == 0 || ib == 0) {
+    return hookCall("deep_eq_proxy", a, b, deep);
+  }
+  if (ia == ib) {
+    return true;
+  }
+  const seen = beginPair(ia, ib, !deep);
+  if (seen != 0) {
+    return seen == 1;
+  }
+  const r: bool = hookCall("deep_eq_proxy", a, b, deep);
+  endPair(!deep);
+  return r;
+}
+
+/**
  * Two values whose structure only their dynamic type shows (an `any`, an interface value, a std
  * type keeping its state private): equal when they are the same value, else when they are of one
  * runtime type and their entries are equal (`deep`: compared as `toEqual` does; else as
  * `deepEqual`, Node's `util.isDeepStrictEqual`). Numbers compare with `Object.is`.
  */
-function equalDynamic(a: any, b: any, deep: bool): bool {
-  // `kind|repr|name|hooks` (velt/reflect `typeOf`), then `|own` for some classes: one runtime
-  // type when the first three fields match.
+export function equalDynamic(a: any, b: any, deep: bool): bool {
+  // `kind|repr|name|hooks` (velt/reflect `typeOf`), then `|own` and `|state` for some classes:
+  // one runtime type when the first three fields match.
   const ta = anyReflectInfo(a);
   const tb = anyReflectInfo(b);
-  if (typeFields(ta) != typeFields(tb)) {
-    return false;
+  // A proxy compares through its traps, as Node compares it (#4274): only in a program that
+  // makes one (std/lang/hooks/proxy_equal.velt).
+  if (stdUsed("proxy") && (ta.startsWith("proxy|") || tb.startsWith("proxy|"))) {
+    return equalProxied(a, b, deep);
   }
   const kind = ta.slice(0, ta.indexOf("|"));
+  // A `Record` and an object are both plain objects in Node: by their keys, below.
+  if (typeFields(ta) != typeFields(tb) && !plainPair(kind, tb)) {
+    // A `Map<string, V>` and a `keyed` map (of other keys) of one class: by their members. Only a
+    // program with a set or a keyed map compiles it (velt_sema `ANY_COLLECTIONS`), as below.
+    if (stdUsed("anyCollections") && mixedMaps(ta, tb)) {
+      return guardedCollections(a, b, false, deep);
+    }
+    return false;
+  }
   if (kind == "number" && (ta.startsWith("number|f64|") || ta.startsWith("number|f32|"))) {
     return floatEqual(a as f64, b as f64, true);
   }
@@ -137,7 +205,17 @@ function equalDynamic(a: any, b: any, deep: bool): bool {
     kind == "map" ||
     kind == "record";
   if (!listed) {
+    // A `Set`'s members, in any order (collections.velt).
+    if (stdUsed("anyCollections") && kind == "set") {
+      return guardedCollections(a, b, true, deep);
+    }
     return deep ? false : sameValueZeroAny(a, b);
+  }
+  if (ta.endsWith("|state")) {
+    // A `DataView`, an `ArrayBuffer`, a weak collection, or a subclass of one of them or of a
+    // `Map` or a `Set`: what it holds is no entry, so two of them are not compared by their
+    // entries (velt_vir `any_reflect_info.rs` `reflect_info`), only the same value is equal.
+    return false;
   }
   const n = anyReflectCount(a);
   if (n < 0 && a instanceof Date && b instanceof Date) {
@@ -146,6 +224,10 @@ function equalDynamic(a: any, b: any, deep: bool): bool {
     const x = a.getTime();
     const y = b.getTime();
     return deep ? Object.is(x, y) : x === y;
+  }
+  // The members of two `Map`s with keys that are not strings, in any order (collections.velt).
+  if (stdUsed("anyCollections") && kind == "map" && ta.startsWith("map|keyed|")) {
+    return guardedCollections(a, b, false, deep);
   }
   // By name: an object's keys and a map's in any order, as Node compares them.
   const byName = kind == "object" || kind == "record" || kind == "map";
@@ -163,7 +245,7 @@ function equalDynamic(a: any, b: any, deep: bool): bool {
   }
   let r = true;
   if (byName) {
-    r = equalByName(a, b, deep);
+    r = equalByName(a, b, kind != "object", !tb.startsWith("object|"), deep);
   } else {
     for (let i: i64 = 0; i < n; i++) {
       const same = anyReflectName(a, i) == anyReflectName(b, i);
@@ -180,79 +262,24 @@ function equalDynamic(a: any, b: any, deep: bool): bool {
 }
 
 /**
- * Two object values, `Record`s or `Map`s with string keys held as `any`, by their entries' names
- * (keys) in any order, as Node compares an object's own keys and a map's entries. A deleted entry
- * of a `Map` or a `Record` lists as `""` holding `undefined`, and counts for nothing.
+ * `equalCollections` of two sets (`set`) or maps held as `any`, under the cycle guard as
+ * `equalDynamic` compares what values list.
  */
-function equalByName(a: any, b: any, deep: bool): bool {
-  const n = anyReflectCount(a);
-  const m = anyReflectCount(b);
-  if (m < 0) {
-    return false;
-  }
-  // `b`'s entry of each name: tried at the same index first, so entries in one order cost one
-  // read each; else found by a scan of a small `b`, or in an index of a large one, made once.
-  let index: Map<string, i64> | null = null;
-  let live: i64 = 0;
-  for (let i: i64 = 0; i < n; i++) {
-    const name = anyReflectName(a, i);
-    const value = anyReflectValue(a, i);
-    if (deleted(name, value)) {
-      continue;
-    }
-    live += 1;
-    let j: i64 = -1;
-    if (i < m && hasName(b, i, name)) {
-      j = i;
-    } else if (m <= NAME_SCAN) {
-      for (let k: i64 = 0; k < m; k++) {
-        if (hasName(b, k, name)) {
-          j = k;
-          break;
-        }
-      }
-    } else {
-      if (index == null) {
-        index = namesOf(b, m);
-      }
-      j = index.get(name) ?? -1;
-    }
-    if (j < 0 || !equalDynamic(value, anyReflectValue(b, j), deep)) {
-      return false;
+function guardedCollections(a: any, b: any, set: bool, deep: bool): bool {
+  const ia = identity(a);
+  const ib = identity(b);
+  const guarded = ia != 0 && ib != 0;
+  if (guarded) {
+    const seen = beginPair(ia, ib, !deep);
+    if (seen != 0) {
+      return seen == 1;
     }
   }
-  let liveB: i64 = 0;
-  for (let j: i64 = 0; j < m; j++) {
-    if (!deleted(anyReflectName(b, j), anyReflectValue(b, j))) {
-      liveB += 1;
-    }
+  const r = equalCollections(a, b, set, deep);
+  if (guarded) {
+    endPair(!deep);
   }
-  return live == liveB;
-}
-
-/** Up to how many entries `equalByName` scans for a name out of place, past which it indexes. */
-const NAME_SCAN: i64 = 32;
-
-/** The index of each name of `v`'s `m` entries, deleted ones left out. */
-function namesOf(v: any, m: i64): Map<string, i64> {
-  const out = new Map<string, i64>();
-  for (let j: i64 = 0; j < m; j++) {
-    const name = anyReflectName(v, j);
-    if (!deleted(name, anyReflectValue(v, j))) {
-      out.set(name, j);
-    }
-  }
-  return out;
-}
-
-/** Is entry `k` of `v` a live entry named `name` (a deleted one lists as `""` too)? */
-function hasName(v: any, k: i64, name: string): bool {
-  return anyReflectName(v, k) == name && (name != "" || !deleted(name, anyReflectValue(v, k)));
-}
-
-/** Is an entry listed as `name` holding `value` a deleted entry of a `Map` or a `Record`? */
-function deleted(name: string, value: any): bool {
-  return name == "" && typeof value === "undefined";
+  return r;
 }
 
 /**

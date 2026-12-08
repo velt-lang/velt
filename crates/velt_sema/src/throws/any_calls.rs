@@ -39,7 +39,7 @@ use crate::hir::{self, TyId, TyKind};
 
 /// How many types the search looks at, at most: a program past it counts as converting a
 /// throwing function (a call through `any` throws `any`, which is always sound).
-const MAX_TYPES: usize = 1 << 14;
+pub(super) const MAX_TYPES: usize = 1 << 14;
 
 impl FnCx<'_, '_> {
     /// Call `i` through an `any` (`AnyApply`, `AnyApplyThis` or `AnyCall`): in a user module of a program that
@@ -154,16 +154,28 @@ impl Ctx<'_> {
     /// allow: when `m` is `any` (it calls what calls through `any`), the program is checked
     /// again with the call sorting as an `any[]`'s comparators that may throw do, which sends
     /// the error to the caller (`body/expr/in_place_chain.rs`), and this check's report is
-    /// dropped. True when so.
+    /// dropped. True when so. So when `m` is the `ReferenceError` of a `const` read before its
+    /// declaration: a `catch` around the sort takes it, as in JavaScript (#4505), where
+    /// stopping the reads (`throws::tdz_stops`) would end the program.
     pub(crate) fn any_sort_found(&mut self, span: Span, m: TyId) -> bool {
-        let any = self.any_type();
+        if !self.sort_error(m) {
+            return false;
+        }
         let sites = &mut self.fn_sites;
-        if any != Some(m) || sites.is_last() || !sites.sort_cmps.contains(&span) {
+        if sites.is_last() || !sites.sort_cmps.contains(&span) {
             return false;
         }
         sites.found.any_sorts.insert(span);
         sites.grew = true;
         true
+    }
+
+    /// Does a typed sort's comparator that throws `m` sort as an `any[]`'s comparators that
+    /// may throw do ([`Ctx::any_sort_found`])? `any`, or the `ReferenceError` of a `const` read
+    /// before its declaration in this check.
+    pub(crate) fn sort_error(&mut self, m: TyId) -> bool {
+        self.any_type() == Some(m)
+            || (!self.fn_sites.tdz_thrown.is_empty() && self.is_reference_error(m))
     }
 
     /// The error type `t` inferred for function `d`, or nothing when `d` is a method glue calls,
@@ -396,6 +408,15 @@ fn holds_throwing(cx: &mut Ctx, held: &[TyId], now: bool) -> bool {
                 }
                 todo.push(cx.fn_info(*d).ret);
             }
+            // A generator runs the program's body: held as `any`, it throws only when the program
+            // can reach its methods through `any` and one of them may throw (`generator_throws`).
+            TyKind::Adt(d, args) if cx.generator_class() == Some(*d) => {
+                if generator_throws(cx, args) {
+                    return true;
+                }
+                todo.extend(args.iter().copied());
+                continue;
+            }
             // A standard library class holds the program's functions only through its type
             // arguments (a `Map`'s values, a `ThisFn`'s function): its private fields and its
             // methods are its own and don't set the flag (when another value sets it, their
@@ -464,7 +485,7 @@ fn defaults_throw(cx: &mut Ctx, m: hir::DefId, now: bool) -> bool {
 
 /// Is `d` a class or struct of the standard library (not an object type, `AdtKind::Anon`, nor a
 /// union)?
-fn std_class(cx: &Ctx, d: hir::DefId) -> bool {
+pub(super) fn std_class(cx: &Ctx, d: hir::DefId) -> bool {
     let class = cx
         .adt(d)
         .is_some_and(|a| !matches!(a.kind, hir::AdtKind::Anon));
@@ -472,7 +493,7 @@ fn std_class(cx: &Ctx, d: hir::DefId) -> bool {
 }
 
 /// `t` with the type arguments `args` of its definition, when it has any.
-fn subst(cx: &mut Ctx, t: TyId, args: &[TyId]) -> TyId {
+pub(super) fn subst(cx: &mut Ctx, t: TyId, args: &[TyId]) -> TyId {
     match args.is_empty() {
         true => t,
         false => cx.subst(t, args),
@@ -508,4 +529,25 @@ fn throws_some(cx: &mut Ctx, t: Option<TyId>) -> bool {
         false => cx.solved_type(t),
     });
     cx.canon_error(t).is_some()
+}
+
+/// Does a generator of type arguments `args`, held as `any`, make calls through `any` throw? Its
+/// `next()` and `return()` run its body, which throws its `E` (`args[1]`), and its `throw(e)`
+/// throws `e` back unless the body catches it. So: when the program calls `next`, `return` or
+/// `throw` through `any` by name, with a computed key, or spreads or destructures an `any` (std's
+/// hooks call `next()` on its behalf, `ANY_CALL_MODULES`), and either `E` may hold an error or the
+/// program calls `throw`. A program that only holds a generator as `any` (prints it, passes it
+/// on) keeps its calls through `any` as they were (#4466).
+fn generator_throws(cx: &Ctx, args: &[TyId]) -> bool {
+    let names = &cx.method_facts.call_names;
+    let calls_throw = names.contains("throw");
+    let reached = calls_throw
+        || names.contains("next")
+        || names.contains("return")
+        || cx.method_facts.computed_calls()
+        || cx.method_facts.any_iterated;
+    let body_throws = args
+        .get(1)
+        .is_none_or(|&e| !matches!(cx.ty.kind(e), TyKind::Never));
+    reached && (body_throws || calls_throw)
 }

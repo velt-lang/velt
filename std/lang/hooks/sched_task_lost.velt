@@ -409,3 +409,18 @@ export function stillLost(k: usize): bool {
     m.ld32(k + t.T_WORD) === 0
   );
 }
+
+/**
+ * The last poll of task `k` (flag `CANCEL`), with the module lock held when it is touched: its
+ * root is dropped if it is still parked for ever (`stillLost`). Otherwise its park's verdict
+ * went stale meanwhile, and it is polled as any other (false; sched_run.velt `runOther`).
+ */
+@noInline
+export function lastPoll(k: usize): bool {
+  if (stillLost(k)) {
+    cancel(k);
+    return true;
+  }
+  t.flags(k, 0, t.CANCEL);
+  return false;
+}

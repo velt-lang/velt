@@ -45,7 +45,7 @@ fn children<'a>(e: &'a ast::Expr, f: &mut dyn FnMut(&'a ast::Expr)) {
         | E::Super
         | E::Arrow { .. }
         | E::Function(_) => {}
-        E::Template { exprs, .. } | E::Array(exprs) => exprs.iter().for_each(f),
+        E::Template { exprs, .. } | E::Array(exprs) | E::Comma(exprs) => exprs.iter().for_each(f),
         E::Unary { expr, .. }
         | E::Update { target: expr, .. }
         | E::Spread(expr)

@@ -15,6 +15,7 @@
 //!   the final inference ([`checks`]): recursion may need a `throws` clause.
 
 mod any_calls;
+mod any_generators;
 mod checks;
 mod conventions;
 mod fn_flows;
@@ -31,6 +32,7 @@ mod promise_vars;
 mod recheck;
 mod sets;
 mod std_values;
+mod tdz_stops;
 mod traps;
 mod union_names;
 mod var_known;

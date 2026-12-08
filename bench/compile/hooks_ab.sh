@@ -3,10 +3,12 @@
 # VELT_THREADS=1, the velt process only: the linker and clang are not counted), for a change to
 # how lowering finds std's hooks (#2197): `velt check` and a debug build of each program, a fresh
 # empty VELT_HOME and the build cache off per run, then the run of each program's release build.
+# So a "debug" row measures compiling only, not linking.
 #
 #   bench/compile/hooks_ab.sh <base velt> <base std> <head velt> <head std> <work dir> <program>...
 #
-# The rows of #2197's name-based lookups: tests/golden/m1/hello.velt, bench/compile/any_methods.velt
+# The rows of #2197's name-based lookups: tests/golden/m1/hello.velt, bench/compile/any_methods.velt,
+# bench/compile/iter_helpers.velt
 # and the directory `bench/compile/scale/app.py 10000 <dir>` writes.
 #
 # A program is a .velt file or a directory (its main.velt). Prints

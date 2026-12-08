@@ -1,0 +1,24 @@
+// A closure calling a closure that reads a later class `const`, pushed into an array before
+// the reader and run in a `try` before the `const` is set: the `catch` takes the read's
+// `ReferenceError`, as in Node (#4487), instead of reading the unset object (a crash).
+class K {
+  v: number;
+  constructor(v: number) {
+    this.v = v;
+  }
+}
+
+function main(): void {
+  const fs: Array<() => number> = [];
+  fs.push((): number => b());
+  const b = (): number => k.v;
+  try {
+    console.log(fs[0]());
+  } catch (e) {
+    console.log("caught");
+  }
+  const k = new K(7);
+  console.log(fs[0]());
+}
+
+main();

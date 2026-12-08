@@ -1,0 +1,71 @@
+// An inline `Promise.all` left by a later element's throw, before the array is built: nothing
+// handles the promises of the elements before it, as in Node. A stored one whose holder handles it
+// is the holder's; one nobody handles is an unhandled rejection, which ends the program.
+class Failed extends Error {}
+
+async function slow(n: number): Promise<number> {
+  for (let i = 0; i < 5; i++) {
+    await yieldNow();
+  }
+  return n;
+}
+
+async function fails(n: number): Promise<number> {
+  await slow(n);
+  console.log("rejecting", n);
+  if (n > 0) {
+    throw new Failed("left " + n);
+  }
+  return n;
+}
+
+function boom(n: number): number {
+  if (n > 0) {
+    throw new Error("boom " + n);
+  }
+  return n;
+}
+
+async function other(n: number): Promise<number> {
+  if (n > 100) {
+    throw new RangeError("other");
+  }
+  return n;
+}
+
+async function handled(): Promise<void> {
+  const p = fails(1);
+  try {
+    console.log((await Promise.all([p, other(boom(2))])).join(","));
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  try {
+    console.log(await p);
+  } catch (e) {
+    console.log("again", (e as Error).message);
+  }
+  const q = fails(3);
+  q.catch((e) => 0);
+  try {
+    console.log((await Promise.all([fails(0), q, slow(4), other(boom(5))])).join(","));
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  await slow(6);
+  await slow(7);
+}
+
+async function main() {
+  await handled();
+  console.log("--");
+  const p = fails(8);
+  try {
+    console.log((await Promise.all([p, slow(9), other(boom(10))])).join(","));
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  await slow(11);
+  await slow(12);
+  console.log("not reached");
+}

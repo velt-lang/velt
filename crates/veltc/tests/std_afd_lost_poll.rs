@@ -34,6 +34,7 @@ fn copy_tree(from: &Path, to: &Path) {
 
 const SRC: &str = r#"import { describe, expect, it } from "velt/test";
 import { connect, TcpStream } from "velt/net";
+import * as fa from "velt/net/fd_accept";
 import * as fs from "velt/net/fd_socket";
 import { channel, Channel } from "velt/sync";
 import * as io from "./sched_io";
@@ -68,7 +69,7 @@ async function serve(l: u64, early: bool, first: Channel<i64>): Promise<i64> {
     expect(breakPolls(l)).toBe(true);
   }
   let n: i64 = 0;
-  const a = await fs.accept(l);
+  const a = await fa.accept(l);
   if (a.code === 0) {
     n++;
   }
@@ -76,7 +77,7 @@ async function serve(l: u64, early: bool, first: Channel<i64>): Promise<i64> {
     expect(breakPolls(l)).toBe(true);
   }
   await first.send(n);
-  const b = await fs.accept(l);
+  const b = await fa.accept(l);
   if (b.code === 0) {
     n++;
   }
@@ -95,7 +96,7 @@ async function twoClients(early: bool): Promise<i64> {
   const n = await server;
   c1.close();
   c2.close();
-  fs.closeListener(l);
+  fa.closeListener(l);
   return n;
 }
 

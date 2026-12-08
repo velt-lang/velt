@@ -15,7 +15,6 @@ use velt_sema::hir::{self, TyId, TyKind};
 
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::operand::proj;
-use super::rt::Rt;
 use super::{cint, unit, Cx, FnLower, ScopeKind, Work};
 use crate::atomic::{AtomicCall, Order};
 use crate::vir::{
@@ -204,7 +203,7 @@ impl FnLower<'_, '_> {
         self.branch(u, stop, go);
         self.switch_to(stop);
         let a = self.panic_text(msg);
-        self.call_rt(Rt::Panic, vec![a], None);
+        self.panic_call(a);
         self.switch_to(go);
     }
 
@@ -426,7 +425,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             acc = lw.concat(a, b, str_ty);
         }
         let msg = lw.operand_addr(acc, str_vt);
-        lw.call_rt(Rt::Panic, vec![msg], None);
+        lw.panic_call(msg);
         lw.scopes.clear();
         let sym = match (signed, set) {
             (true, false) => "_Gundefined_index_i64",

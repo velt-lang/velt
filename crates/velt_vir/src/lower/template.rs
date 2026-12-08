@@ -35,11 +35,33 @@ const REUSE_MIN: u64 = 1024;
 pub(super) enum Part<'e> {
     /// Static text (a string literal).
     Text(&'e str),
-    /// `ToString(e)` of a non-string value; `true` for a `TemplateToString`, which throws for a
-    /// symbol.
-    Format(&'e hir::Expr, bool),
+    /// `ToString(e)` of a non-string value, and which conversion it is ([`Fmt`]).
+    Format(&'e hir::Expr, Fmt),
     /// A string-typed expression.
     Str(&'e hir::Expr),
+}
+
+/// Which `ToString` a [`Part::Format`] is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Fmt {
+    /// `ToString`.
+    Plain,
+    /// `TemplateToString`, which throws for a symbol.
+    Template,
+    /// `ConcatToString`: an object through its class's `String(x)` entry with the hint
+    /// `"default"` (`valueOf()` first, hooks.rs).
+    Concat,
+}
+
+impl Fmt {
+    /// The conversion of intrinsic `i` (`ToString`, `TemplateToString` or `ConcatToString`).
+    pub(super) fn of(i: Intrinsic) -> Fmt {
+        match i {
+            Intrinsic::TemplateToString => Fmt::Template,
+            Intrinsic::ConcatToString => Fmt::Concat,
+            _ => Fmt::Plain,
+        }
+    }
 }
 
 /// Is `e` a call, whose string result is usually fresh (see `fresh_parts`)?
@@ -83,15 +105,21 @@ pub(super) fn flatten<'e>(
             None => out.push(Part::Str(e)),
         },
         hir::ExprKind::Call {
-            callee: hir::Callee::Intrinsic(i @ (Intrinsic::ToString | Intrinsic::TemplateToString)),
+            callee:
+                hir::Callee::Intrinsic(
+                    i @ (Intrinsic::ToString
+                    | Intrinsic::TemplateToString
+                    | Intrinsic::ConcatToString),
+                ),
             args,
-        } if args.len() == 1 => out.push(Part::Format(&args[0], *i == Intrinsic::TemplateToString)),
+        } if args.len() == 1 => out.push(Part::Format(&args[0], Fmt::of(*i))),
         hir::ExprKind::Lit(hir::Lit::Str(s)) => out.push(Part::Text(s)),
         _ => out.push(Part::Str(e)),
     }
 }
 
 mod js_list;
+mod symbol_join;
 mod symbol_text;
 
 use symbol_text::SYMBOL_TO_STRING;
@@ -554,7 +582,7 @@ impl FnLower<'_, '_> {
         for p in parts {
             match p {
                 Part::Text(s) => self.push_text(bp, s),
-                Part::Format(e, implicit) => self.push_formatted(bp, e, *implicit),
+                Part::Format(e, f) => self.push_formatted(bp, e, *f),
                 Part::Str(e) => {
                     let v = self.expr(e);
                     let a = self.operand_addr(v, STR);
@@ -587,20 +615,24 @@ impl FnLower<'_, '_> {
         n
     }
 
-    /// Evaluate `e` and append its `console.log` text to the builder at `buf` (`implicit`: a
-    /// `TemplateToString`, where a symbol throws).
-    pub(super) fn push_formatted(&mut self, buf: &Operand, e: &hir::Expr, implicit: bool) {
+    /// Evaluate `e` and append its `console.log` text to the builder at `buf`, as conversion
+    /// `f` writes it ([`Fmt`]: a symbol throws for a `TemplateToString`, and an object takes its
+    /// class's `String(x)` entry with the hint `"default"` for a `ConcatToString`).
+    pub(super) fn push_formatted(&mut self, buf: &Operand, e: &hir::Expr, f: Fmt) {
         // A field a constructor may leave unset, read in place: `undefined` where its slot holds
         // nothing (unset_reads.rs).
         if self.unset_soft_read(e) && self.narrowed_path_name(e).is_some() {
             let t = self.sub(e.ty);
-            self.note_unset_pass(e);
             let p = self.place_expr(e);
             let after = self.when_slot_empty(&p, t, |lw| lw.push_text(buf, "undefined"));
             if !self.push_js_object(buf, &p, t) {
                 self.push_js_string(buf, &p, t);
             }
             return self.unset_join(Some(after));
+        }
+        if self.unset_soft_read(e) {
+            // Through a call's result the text is read from the value: tested there.
+            self.note_unset_deref(e);
         }
         let v = match self.formatted_input(e) {
             Some(copy) => copy,
@@ -615,15 +647,17 @@ impl FnLower<'_, '_> {
             TyKind::Never => {}
             _ => {
                 let p = self.place_of(v, t);
-                if implicit && self.push_symbol_text(buf, &p, t) {
+                if f == Fmt::Template && self.push_symbol_text(buf, &p, t) {
                     return;
                 }
                 // The `undefined` box of an unset array field (undefined_array.rs).
                 let after = (self.cx.may_be_undefined_array(t))
                     .then(|| self.when_slot_empty(&p, t, |lw| lw.push_text(buf, "undefined")));
+                let outer = std::mem::replace(&mut self.concat_hint, f == Fmt::Concat);
                 if !self.push_js_object(buf, &p, t) {
                     self.push_js_string(buf, &p, t);
                 }
+                self.concat_hint = outer;
                 self.unset_join(after);
             }
         }
@@ -691,6 +725,9 @@ impl FnLower<'_, '_> {
             return;
         }
         if let Some(tag) = self.object_tag(ty) {
+            if self.push_sub_to_string(buf, place, ty, |lw| lw.push_text(buf, tag)) {
+                return;
+            }
             return self.push_text(buf, tag);
         }
         match self.cx.kind(ty) {
@@ -699,7 +736,7 @@ impl FnLower<'_, '_> {
             }
             // `[s].join()`, `String([s])`: JS's `Array.prototype.join` converts each element
             // with `ToString`, which throws for a symbol (sema rejects the direct conversions).
-            TyKind::Symbol => self.panic_msg(SYMBOL_TO_STRING),
+            TyKind::Symbol => self.fault_type_error(SYMBOL_TO_STRING),
             TyKind::Simd(s) => self.push_text(buf, &Self::simd_text(s)),
             TyKind::Option(e, _) => {
                 let (some_bb, done) = (self.new_block(), self.new_block());

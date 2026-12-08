@@ -3,10 +3,6 @@
 //! one thread, so these are plain memory operations; a lock word is 1 while held, and locking a
 //! held lock is a deadlock (reported).
 
-/// `velt_rt_thread_yield`: one thread, nothing to yield to.
-#[no_mangle]
-pub extern "C" fn velt_rt_thread_yield() {}
-
 /// `velt_rt_statics` (rt_abi.md "Process statics"): the WebAssembly runtime has no leak counters,
 /// so the drop function goes unused; the position cache takes std's epoch as the native runtime's
 /// does.
@@ -133,16 +129,6 @@ unsafe fn free_waiting() {
 
 unsafe fn in_read() -> bool {
     READ_DEPTH != 0
-}
-
-/// A promise or task starting in read mode stops the program (std's read_mode.velt).
-pub(crate) fn refuse_tasks_in_read() {
-    // SAFETY: one thread.
-    if unsafe { in_read() } {
-        crate::panic::fatal(
-            "a promise or task cannot start inside a `read` callback: what it holds would outlive the callback, which shares the `RwLock`'s value without counting it (start it after `read`, with what `read` returns)",
-        );
-    }
 }
 
 /// A `with` or `write` (`method`) in read mode stops the program (std's read_mode.velt).

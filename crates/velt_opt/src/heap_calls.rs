@@ -2,8 +2,8 @@
 //! `velt_rt_free`; rt_abi.md "Memory") become calls of std's hooks for them
 //! (std/lang/hooks/heap.velt: mimalloc, with the zero-size and out-of-memory checks in Velt),
 //! which the backend inlines. Lowering puts the hooks in the program only when the build asks
-//! (`velt_vir::LowerOptions::heap_hooks`: release builds for native targets), so without them
-//! this does nothing.
+//! (`velt_vir::LowerOptions::heap_hooks`: release builds for native targets, every wasm32-wasip1
+//! build), so without them this does nothing.
 //!
 //! An allocation of a size that is a constant here (objects, closure environments, counted
 //! boxes) calls the hook itself, which folds to the mimalloc call and its null check. An array
@@ -20,7 +20,7 @@
 //! - **Without the attributes:** an out-of-line wrapper without them cost
 //!   bench/permutations.velt 3.8% on arm64 (nothing on x86-64).
 //!
-//! A program without the hooks (WebAssembly, a release build that links a debug runtime) keeps
+//! A program without the hooks (a JS host's module, a release build that links a debug runtime) keeps
 //! the runtime's functions, which carry `allockind` too. An optimized one still sends every
 //! allocation that can fail through [`ALLOC_WRAPPER`], here a wrapper that calls `velt_rt_alloc`
 //! itself: a size known only at run time, and a constant one above [`LARGE`] (what `heapAlloc`

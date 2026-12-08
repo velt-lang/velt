@@ -353,6 +353,17 @@ impl FnLower<'_, '_> {
             self.mem_copy_dyn(d, s, bytes, false);
             return;
         }
+        // An uncounted object type that is not a class is copied when shared (`share_object`):
+        // noting it would count every value of the type (each `u64[]`, for a `u64[][]`).
+        let copied = self.cx.share_kind(elem) == super::boxing::ShareKind::Object
+            && !self.cx.is_class(elem)
+            && !self.cx.counted(elem);
+        if share && !copied {
+            // A class of elements (or in them) shared only here is counted too (else `ICE: a
+            // shared type was not counted`, `const [, ...r] = a.xs` with `a` replaced while `r`
+            // lives).
+            self.cx.note_share(elem);
+        }
         let k = self.temp(Ty::U64);
         self.assign(Place::local(k), Rvalue::Use(cint(0, Ty::U64)));
         self.count_loop(k, n, |lw, k| {

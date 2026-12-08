@@ -1,0 +1,24 @@
+// A chain of forward closures, one called in a `try` before the `const`s are set, stored in an
+// array of a function type without `throws`: it compiles (#4408), the array's type takes the
+// `ReferenceError` of the read before the `const`s, and the `catch` takes it, as in Node (#4487).
+function main(): void {
+  const c0 = (x: number): number => c1(x) + x + k0;
+  const c1 = (x: number): number => c2(x) + x + k1;
+  const c2 = (x: number): number => x + k2;
+  const fs: Array<(x: number) => number> = [c0, c1, c2];
+  let t = 0;
+  try {
+    t += c0(1);
+  } catch (e) {
+    t -= 1000;
+  }
+  const k0 = 0;
+  const k1 = 1;
+  const k2 = 2;
+  for (const g of fs) {
+    t += g(1);
+  }
+  console.log(t);
+}
+
+main();

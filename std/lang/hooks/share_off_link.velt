@@ -1,0 +1,18 @@
+// velt/lang/hooks (internal): the executor's way to the off-task hub (share_off.velt, #2196 J),
+// which only a program with a function C calls (`@export`) needs: a share on a C library's own
+// thread. `velt_main` arms it in such a program (`shareOffArm`), and the executor's share and
+// identity (sched_share.velt) go through these addresses, so a program without one loads none
+// of the hub. The link block's address is `SHARE_OFF_LINK` (process_statics.velt).
+
+/** `shareOff` taking its arguments as one block `[promise, size, share glue, drop glue]`. */
+export const L_SHARE: usize = 0;
+/** `shareOffId`. */
+export const L_ID: usize = 8;
+/** The poll of a handle of the hub. */
+export const L_HANDLE: usize = 16;
+/** The poll of an original of the hub. */
+export const L_ORIG: usize = 24;
+/** `shareOffTransfer` taking its arguments as one block `[holder, transfer glue]`. */
+export const L_TRANSFER: usize = 32;
+/** The block's bytes. */
+export const L_BYTES: usize = 40;

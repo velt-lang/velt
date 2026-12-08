@@ -132,3 +132,39 @@ fn check_rejects_a_target_it_does_not_build_for() {
     let o = velt_with_home(&golden, &dir.join(".home"), &["check"]);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
 }
+
+/// std's own `#name`s pass the comparison: a program that reads and writes a file reaches
+/// `#fs-file-calls`, whose default variant takes `#fd-system`'s calls and whose WASI one is
+/// wasi-libc's, and checks on every target (a re-export from `#fd-system` against WASI's
+/// functions failed it on wasm32-wasip1).
+#[test]
+fn std_variants_a_file_program_reaches_check_on_every_target() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    write(
+        dir,
+        "main.velt",
+        "import { readFileSync, writeFileSync } from \"velt/fs\";\n\nfunction main() {\n  writeFileSync(\"a.txt\", \"hi\");\n  console.log(readFileSync(\"a.txt\"));\n}\n",
+    );
+    for target in [None, Some("wasm32-wasip1"), Some("wasm32-unknown-unknown")] {
+        let mut args = vec!["check", "main.velt"];
+        args.extend(target.iter().flat_map(|t| ["--target", *t]));
+        let o = velt(dir, &args);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(o.status.success(), "{target:?}: {err}");
+    }
+}
+
+/// `velt check --std` checks every std file for the target given, those no build of that target
+/// loads too: each `#name` they import needs a variant there. On WebAssembly std/lang/hooks/
+/// out_posix.velt (`#stdout-os`' default) reaches `#out-libc`, which had macOS's and Linux's only.
+#[test]
+fn std_checks_on_the_webassembly_targets() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    for target in ["wasm32-wasip1", "wasm32-unknown-unknown"] {
+        let o = velt(dir, &["check", "--std", "--target", target]);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(o.status.success(), "{target}: {err}");
+    }
+}

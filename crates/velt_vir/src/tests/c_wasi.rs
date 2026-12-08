@@ -162,3 +162,19 @@ fn the_locks_lower_for_webassembly_without_a_c_export() {
         "no std_rw_thread_end on Linux"
     );
 }
+
+/// A `WeakMap` and a `WeakRef`, whose weak core (weak_mem.velt) takes its memory from `#weak-os`:
+/// on a JS host the runtime's blocks (weak_os_js.velt), not the C library it lacks (#4478).
+const WEAK: &str = "const o = { a: 1 };\nconst w = new WeakRef(o);\n\
+    const m = new WeakMap<object, number>();\nm.set(o, 2);\n\
+    console.log(w.deref() !== undefined, m.get(o));\n";
+
+#[test]
+fn weak_collections_lower_for_the_js_host_without_the_c_library() {
+    for target in ["wasm32-unknown-unknown", "wasm32-wasip1"] {
+        let v = lower_for(WEAK, target).unwrap_or_else(|e| panic!("{target}: {e}"));
+        if let Err(errs) = crate::verify(&v) {
+            panic!("{target}: verify failed:\n{}", errs.join("\n"));
+        }
+    }
+}

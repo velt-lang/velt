@@ -1,0 +1,128 @@
+// Struct float math (#4167) across calls that stay calls, in methods, on `f32` and on an odd
+// number of lanes: values passed and returned through calls of functions picked at run time
+// (which no inlining removes), a struct of floats inside a class, and generic functions
+// instantiated with such structs.
+struct Vec3 {
+  x: f64;
+  y: f64;
+  z: f64;
+
+  add(o: Vec3): Vec3 {
+    return { x: this.x + o.x, y: this.y + o.y, z: this.z + o.z };
+  }
+
+  scale(k: f64): Vec3 {
+    return { x: this.x * k, y: this.y * k, z: this.z * k };
+  }
+
+  dot(o: Vec3): f64 {
+    return this.x * o.x + this.y * o.y + this.z * o.z;
+  }
+
+  text(): string {
+    return `(${this.x}, ${this.y}, ${this.z})`;
+  }
+}
+
+struct Rgba {
+  r: f32;
+  g: f32;
+  b: f32;
+  a: f32;
+
+  mix(o: Rgba, t: f32): Rgba {
+    return {
+      r: this.r + (o.r - this.r) * t,
+      g: this.g + (o.g - this.g) * t,
+      b: this.b + (o.b - this.b) * t,
+      a: this.a + (o.a - this.a) * t,
+    };
+  }
+
+  text(): string {
+    return `${this.r} ${this.g} ${this.b} ${this.a}`;
+  }
+}
+
+struct Five {
+  a: f64;
+  b: f64;
+  c: f64;
+  d: f64;
+  e: f64;
+}
+
+function cross(u: Vec3, v: Vec3): Vec3 {
+  return { x: u.y * v.z - u.z * v.y, y: u.z * v.x - u.x * v.z, z: u.x * v.y - u.y * v.x };
+}
+
+function twice(v: Vec3): Vec3 {
+  return v.add(v);
+}
+
+function sub5(p: Five, q: Five): Five {
+  return { a: p.a - q.a, b: p.b - q.b, c: p.c - q.c, d: p.d - q.d, e: p.e - q.e };
+}
+
+function apply<T>(x: T, n: i64, f: (v: T) => T): T {
+  let r = x;
+  for (let i = 0; i < n; i++) {
+    r = f(r);
+  }
+  return r;
+}
+
+class Particle {
+  pos: Vec3;
+  vel: Vec3;
+  constructor(pos: Vec3, vel: Vec3) {
+    this.pos = pos;
+    this.vel = vel;
+  }
+  move(dt: f64) {
+    this.pos = this.pos.add(this.vel.scale(dt));
+  }
+}
+
+function main() {
+  const xs: f64[] = [1.0, 2.0, 3.0, -4.5, 0.5, 8.0];
+  // Called through these, so the calls stay calls.
+  const crosses = [cross, cross];
+  const twices = [twice, twice];
+  const subs = [sub5, sub5];
+  const k = xs.length % 2;
+  const u: Vec3 = { x: xs[0], y: xs[1], z: xs[2] };
+  const v: Vec3 = { x: xs[3], y: xs[4], z: xs[5] };
+  console.log(crosses[k](u, v).text(), twices[k](u).text());
+  console.log(u.add(v).scale(0.5).text(), u.dot(v));
+  console.log(apply(u, 3, (w: Vec3) => w.add(v)).text());
+
+  let acc: Vec3 = { x: 0.0, y: 0.0, z: 0.0 };
+  for (let i = 0; i < 10; i++) {
+    acc = acc.add(crosses[k](u, v).scale(i as f64));
+  }
+  console.log(acc.text());
+
+  const p = new Particle(u, v);
+  const same = p;
+  for (let i = 0; i < 4; i++) {
+    p.move(0.25);
+    same.vel = same.vel.add(p.pos.scale(-0.5));
+  }
+  console.log(p.pos.text(), same.vel.text());
+
+  const red: Rgba = { r: 1.0, g: 0.0, b: 0.0, a: 1.0 };
+  const blue: Rgba = { r: 0.0, g: 0.25, b: 1.0, a: 0.5 };
+  let c = red;
+  for (let i = 0; i < 3; i++) {
+    c = c.mix(blue, 0.5);
+    console.log(c.text());
+  }
+
+  const f1: Five = { a: xs[0], b: xs[1], c: xs[2], d: xs[3], e: xs[4] };
+  const f2: Five = { a: xs[5], b: xs[4], c: xs[3], d: xs[2], e: xs[1] };
+  const d = subs[k](f1, f2);
+  console.log(d.a, d.b, d.c, d.d, d.e);
+  const e = apply(f1, 4, (w: Five) => subs[k](w, f2));
+  console.log(e.a, e.b, e.c, e.d, e.e);
+}

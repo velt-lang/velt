@@ -296,7 +296,9 @@ impl FnCx<'_, '_> {
         // A record view's source (`velt_vir` `record_view.rs`) is held only by the view's
         // record, and the state of `console.log`'s line breaking only by its own functions,
         // never in a dynamic value: listed, they would make the dispatch depend on whether
-        // their hook modules are loaded.
+        // their hook modules are loaded. Nor is an opaque C type (`declare c type`), which has
+        // no values, only pointers to them: std's writer declares `timespec` in a module a
+        // program reads on demand (std/lang/hooks/out_linux.velt).
         let held_by_std: Vec<DefId> = NEVER_DYNAMIC
             .iter()
             .filter_map(|name| match self.cx.std_def(name) {
@@ -393,7 +395,7 @@ impl FnCx<'_, '_> {
         };
         let s = self.expr(v, None, Want::Borrow);
         if self.cx.ty.is_bottom(s.ty) {
-            return self.error_expr(span);
+            return self.bottom_operand(vec![], s, span);
         }
         let sty = s.ty;
         if self.spreads_dynamic(sty) && self.cx.ty.opt_payload(sty).is_none() {
@@ -499,13 +501,15 @@ fn std_string_tag(s: &FnCx<'_, '_>, d: DefId, name: &str) -> Option<&'static str
 }
 
 /// The classes of std modules loaded on demand whose objects never reach an `any`, by their
-/// qualified names: a record view's source (std/lang/hooks/any_record.velt) and the layout of a
-/// value being printed (std/lang/hooks/inspect_layout_container.velt). A dispatch over the
-/// classes a dynamic value may hold leaves them out, so it is the same whether their modules
-/// were loaded when it was written or not.
-const NEVER_DYNAMIC: [&str; 2] = [
+/// qualified names: a record view's source (std/lang/hooks/any_record.velt), the layout of a
+/// value being printed (std/lang/hooks/inspect_layout_container.velt) and a tuple view's state
+/// (std/lang/hooks/tuple_view.velt; a view converts to `any` as the value it views). A dispatch
+/// over the classes a dynamic value may hold leaves them out, so it is the same whether their
+/// modules were loaded when it was written or not.
+const NEVER_DYNAMIC: [&str; 3] = [
     velt_common::std_hook!(record_view_source),
     velt_common::std_hooks::INSPECT_LAYOUT_STATE,
+    velt_common::std_hook!(tuple_view),
 ];
 
 /// A prelude class whose objects never reach an `any`: an array view's state
