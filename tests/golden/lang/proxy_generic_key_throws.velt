@@ -1,0 +1,46 @@
+// `s[k]` and `s[k] = v` in a generic function whose object is a proxy (an `any`) throw what
+// the traps throw, and a `set` trap answering `false` is Node's TypeError: the caller's `catch`
+// takes them (#3917). The Node twin is proxy_generic_key_throws.mjs.
+class TrapError extends Error {}
+
+function get<T extends object, K extends keyof T>(s: T, k: K): T[K] {
+  return s[k];
+}
+function put<T extends object, K extends keyof T>(s: T, k: K, v: T[K]): void {
+  s[k] = v;
+}
+
+function main(): void {
+  const refusing = new Proxy(
+    { count: 1, name: "a" },
+    {
+      set(t, k, v, r) {
+        return false;
+      },
+    },
+  );
+  try {
+    put(refusing, "count", 2);
+    console.log("no error");
+  } catch (e) {
+    console.log("put caught", e instanceof TypeError, `${e}`);
+  }
+  const throwing = new Proxy(
+    { count: 1, name: "a" },
+    {
+      get(t, k, r) {
+        if (k === "name") {
+          throw new TrapError("no name");
+        }
+        return Reflect.get(t, k, r);
+      },
+    },
+  );
+  try {
+    console.log(get(throwing, "count"));
+    console.log(get(throwing, "name"));
+  } catch (e) {
+    console.log("get caught", e instanceof TrapError, `${e}`);
+  }
+  console.log(refusing.count, get(refusing, "name"));
+}

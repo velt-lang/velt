@@ -1,0 +1,129 @@
+// The TypeErrors that `Proxy` and `Reflect` raise themselves are ordinary errors a `catch` takes
+// (#3917), as in Node, with Node's messages: a trap answering `false` to a write or a `delete`,
+// the `ownKeys` invariants, `Reflect` on a value that is not an object, `new Proxy` of one, and an
+// invalid property descriptor. (Those of an array method run through the proxy, `p.push(x)`, are
+// reported as uncaught: proxy_array_push_falsish_uncaught.velt.) The Node twin is
+// proxy_type_errors_caught.mjs.
+class Point {
+  x = 1;
+}
+
+const KEY = Symbol("k");
+
+function show(label: string, f: () => void): void {
+  try {
+    f();
+    console.log(label, "no error");
+  } catch (e) {
+    console.log(label, "caught", e instanceof TypeError, `${e}`);
+  }
+}
+
+function main(): void {
+  show("plain set falsish", () => {
+    const p: any = new Proxy({ n: 1 }, {
+      set(t, k, v, r) {
+        return false;
+      },
+    });
+    p.n = 2;
+  });
+  show("typed set falsish", () => {
+    const p = new Proxy({ n: 1 }, {
+      set(t, k, v, r) {
+        return false;
+      },
+    });
+    p.n = 2;
+  });
+  show("class proxy set falsish", () => {
+    const p = new Proxy<Point>(new Point(), {
+      set(t, k, v, r) {
+        return false;
+      },
+    });
+    p.x = 2;
+  });
+  show("symbol set falsish", () => {
+    const p: any = new Proxy({}, {
+      set(t, k, v, r) {
+        return false;
+      },
+    });
+    p[KEY] = 1;
+  });
+  show("Reflect.set falsish", () => {
+    const p: any = new Proxy({ n: 1 }, {
+      set(t, k, v, r) {
+        return false;
+      },
+    });
+    console.log(Reflect.set(p, "n", 3));
+  });
+  show("delete falsish", () => {
+    const p: any = new Proxy({ n: 1 }, {
+      deleteProperty(t, k) {
+        return false;
+      },
+    });
+    delete p.n;
+  });
+  show("ownKeys duplicate", () => {
+    const p = new Proxy({}, {
+      ownKeys() {
+        return ["a", "a"];
+      },
+    });
+    console.log(Reflect.ownKeys(p));
+  });
+  show("ownKeys non-object", () => {
+    const ans: any = 5;
+    const p = new Proxy({}, {
+      ownKeys() {
+        return ans;
+      },
+    });
+    console.log(Reflect.ownKeys(p));
+  });
+  show("ownKeys bad name", () => {
+    const ans: any = [1];
+    const p = new Proxy({}, {
+      ownKeys() {
+        return ans;
+      },
+    });
+    console.log(Reflect.ownKeys(p));
+  });
+  show("ownKeys missing length", () => {
+    const p = new Proxy([1], {
+      ownKeys() {
+        return ["0"];
+      },
+    });
+    console.log(Reflect.ownKeys(p));
+  });
+  show("Reflect.getOwnPropertyDescriptor non-object", () => {
+    const t: any = 1;
+    Reflect.getOwnPropertyDescriptor(t, "x");
+  });
+  show("Reflect.ownKeys non-object", () => {
+    const t: any = null;
+    Reflect.ownKeys(t);
+  });
+  show("new Proxy non-object", () => {
+    const t: any = 1;
+    const h: any = {};
+    new Proxy(t, h);
+  });
+  show("new Proxy non-object handler", () => {
+    const t: any = {};
+    const h: any = null;
+    new Proxy(t, h);
+  });
+  show("descriptor both", () => {
+    const p: any = new Proxy({}, {});
+    const d: any = { get: () => 1, value: 2 };
+    Reflect.defineProperty(p, "x", d);
+  });
+  console.log("end");
+}

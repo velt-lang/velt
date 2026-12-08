@@ -1794,8 +1794,9 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   (`ToDyn`); `AnyTo` converts it to a typed value like any other `any`. The member slots of the
   `Proxy` class's `any` table call its `[PROXY_GET](key, receiver)`,
   `[PROXY_SET](key, value, receiver)` and `[PROXY_HAS](key)` (keys of std/lang/hooks/keys.velt;
-  velt_vir `lower/any_proxy.rs`), which run the handler's traps or forward to the target; its
-  keys slot (`AnyKeys`) calls `[PROXY_KEYS]()` (the `ownKeys` and `getOwnPropertyDescriptor`
+  velt_vir `lower/any_proxy.rs`), which run the handler's traps or forward to the target
+  (`[PROXY_SET]` throws Node's `TypeError` when the `set` trap answers `false`, as a write in
+  strict code does; `Reflect.set` takes the answer from `proxySet`); its keys slot (`AnyKeys`) calls `[PROXY_KEYS]()` (the `ownKeys` and `getOwnPropertyDescriptor`
   traps). A proxy of a function is a function (#3978): `typeof` asks `[PROXY_IS_FUNCTION]()`,
   and its `AnyApply` slot, a member call that reads one (`AnyCall` of an object or a proxy) and
   `AnyApplyThis` call `[PROXY_CALLEE]()`, then the handler's `apply` trap
@@ -1851,8 +1852,12 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   key as `anyGetSym` / `anySetSym`, `anyIsArrayProxy`, the text and operator helpers of an
   `any`) is a throw source `ThrowSrc::Call` of that helper, as a written call is: its caller
   throws what the helper's body (the class dispatch of `anyConstructor`, say) is inferred to
-  throw. Everywhere else a
-  `Proxy` method that throws is called from (descriptor slots, including `AnyCall`, typed
+  throw. An array method called on a proxy through `any` (`p.push(x)`, the `AnyCall` slot's
+  `[PROXY_ARRAY_CALL]`) carries its error back as any call through `any` does (#1938, #3917):
+  a `Proxy` held as `any` whose `[PROXY_ARRAY_CALL]` throws (its traps' errors, and Node's
+  `TypeError`s for a `set` trap answering `false` or a callback that is no function) makes
+  `Program::any_calls_throw` true (sema `throws/any_calls.rs`). Everywhere else a
+  `Proxy` method that throws is called from (other descriptor slots, including `AnyCall`, typed
   proxies, JSON, printing, the rest of the standard library) its error ends the process with
   Node's `Uncaught …` report (`ScopeKind::Uncaught` around the call).
 - Typed proxies (#823, velt_vir `lower/proxy_typed.rs`): in a program that lowers a `ToDyn` of

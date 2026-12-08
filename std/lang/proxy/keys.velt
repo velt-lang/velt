@@ -148,8 +148,51 @@ export function proxyKeyText(key: string | symbol): string {
 /** `Reflect.<op>(target, ...)` needs an object (or function) target, as in Node. */
 export function reflectTarget(op: string, target: any): void {
   if (target === null || (typeof target !== "object" && typeof target !== "function")) {
+    throw new TypeError(`Reflect.${op} called on non-object`);
+  }
+}
+
+/**
+ * The check of [`reflectTarget`] for `Reflect.get`, `Reflect.set` and `Reflect.has`, which stops
+ * the program with Node's message instead of throwing: a `get`, `set` or `has` trap forwards with
+ * them (`Reflect.get(t, k, r)`, its target always an object), and a throwing check would make
+ * such a trap, and so every read, write or `in` on an `any` of a program with a proxy, throw.
+ */
+export function reflectTargetStop(op: string, target: any): void {
+  if (target === null || (typeof target !== "object" && typeof target !== "function")) {
     panic(`TypeError: Reflect.${op} called on non-object`);
   }
+}
+
+/** A callback `f` that is no function as Node's `… is not a function` shows it (`number 3`). */
+export function proxyCallbackText(f: any): string {
+  if (f === undefined) {
+    return "undefined";
+  }
+  if (f === null) {
+    return "object null";
+  }
+  if (typeof f === "number") {
+    return `number ${f as number}`;
+  }
+  if (typeof f === "string") {
+    return `string "${f as string}"`;
+  }
+  if (typeof f === "boolean") {
+    return (f as boolean) ? "boolean true" : "boolean false";
+  }
+  return typeof f;
+}
+
+/** A comparator `f` that is no function as Node's `sort` message shows it after its `: `. */
+export function proxyComparatorText(f: any): string {
+  if (typeof f === "string") {
+    return f as string;
+  }
+  if (typeof f === "symbol") {
+    return String(f);
+  }
+  return proxyNameText(f);
 }
 
 /** A value as Node's "is not a valid property name" message shows it. */

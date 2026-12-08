@@ -7,7 +7,7 @@
 //! |---|---|
 //! | `AnyGet` / `AnyIndex` | `[PROXY_GET](key, receiver)` (a number key as its string) |
 //! | `AnyCall` | `[PROXY_GET](key, receiver)`, then the function value it returns (`AnyApply` slot); an array method (`ArrayMethod`) is `[PROXY_ARRAY_CALL](method, args, receiver)`; `call` / `apply` / `bind` read as `undefined` on a proxy of a function are its own (proxy_apply.rs) |
-//! | `AnySet` / `AnySetIndex` | `[PROXY_SET](key, value, receiver)`; `false` is Node's `TypeError` |
+//! | `AnySet` / `AnySetIndex` | `[PROXY_SET](key, value, receiver)`, which throws Node's `TypeError` on `false` |
 //! | `AnyApply` | a proxy of a function: its `apply` trap, or the call of the target (proxy_apply.rs); else not a function |
 //!
 //! The receiver is the proxy itself: the `Proxy` object again, with its own table.
@@ -16,7 +16,6 @@ use velt_sema::hir::{self, DynMemberKind, TyId, TyKind};
 
 use super::any_member::{SLOT_APPLY, SLOT_CALL, ST_OK, ST_UNSUPPORTED};
 use super::glue::VtableKey;
-use super::operand::proj;
 use super::FnLower;
 use crate::vir::{self, BinOp, Operand, Place, Rvalue, Terminator, Ty, STR_AGG};
 
@@ -27,6 +26,14 @@ pub(super) const PRELUDE_REFLECT: &str = velt_common::std_item!(lang_proxy_refle
 /// The start of the names of `Reflect`'s methods.
 pub(super) const PRELUDE_REFLECT_METHODS: &str =
     velt_common::std_item!(lang_proxy_reflect, "Reflect.");
+/// The bodies of `Reflect.get`, `Reflect.set` and `Reflect.has` after their check of the target
+/// (std/lang/proxy/reflect.velt), which the `Proxy` class's forwards call too: lowered as
+/// `Reflect`'s methods.
+pub(super) const PRELUDE_REFLECT_BODIES: [&str; 3] = [
+    velt_common::std_item!(lang_proxy_reflect, "reflectGet"),
+    velt_common::std_item!(lang_proxy_reflect, "reflectSet"),
+    velt_common::std_item!(lang_proxy_reflect, "reflectHas"),
+];
 /// The prelude's array method read through a proxy (std/lang/proxy/array.velt).
 pub(super) const PRELUDE_ARRAY_METHOD: &str = velt_common::std_hook!(array_method);
 
@@ -304,8 +311,8 @@ impl FnLower<'_, '_> {
         self.switch_to(no);
     }
 
-    /// `AnySet` / `AnySetIndex` of a proxy: `[PROXY_SET](key, *v, receiver)`; a trap returning
-    /// `false` throws Node's `TypeError` (module code is strict).
+    /// `AnySet` / `AnySetIndex` of a proxy: `[PROXY_SET](key, *v, receiver)`, which throws Node's
+    /// `TypeError` when the trap returns `false` (module code is strict).
     pub(super) fn proxy_set_body(
         &mut self,
         data: vir::Local,
@@ -316,32 +323,16 @@ impl FnLower<'_, '_> {
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
         let k = self.proxy_key(key);
-        // The key again for the message (the call takes `k`).
-        let shown = self.proxy_key(key);
         let vp = self.any_out(v);
         let val = Place::local(self.copy_to_temp(Operand::Copy(vp), avt));
         let r = self.proxy_receiver(data, ty);
         let res = Place::local(self.temp(avt));
         let args = vec![(k, any), (val, any), (r, any)];
         if !self.proxy_invoke(velt_common::std_key!(proxy_set), data, ty, args, &res) {
-            self.drop_glue(shown, any);
             return self.ret_status(ST_UNSUPPORTED);
         }
-        let b = self.cx.intern(TyKind::Bool);
-        let ok = self.any_unbox(&res, any, b);
-        let (good, bad) = (self.new_block(), self.new_block());
-        self.branch(ok, good, bad);
-        self.switch_to(bad);
-        // The key is a boxed string (`proxy_key`): its data is the string's address.
-        let ka = Operand::Copy(proj(&shown, vir::Proj::Field(0)));
-        self.panic_with_key(
-            "TypeError: 'set' on proxy: trap returned falsish for property '",
-            &ka,
-            "'",
-        );
-        self.terminate(Terminator::Unreachable);
-        self.switch_to(good);
-        self.drop_glue(shown, any);
+        // Its `true` (it throws instead of answering `false`), boxed.
+        self.drop_glue(res, any);
         self.ret_status(ST_OK);
     }
 

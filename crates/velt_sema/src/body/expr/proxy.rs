@@ -56,8 +56,10 @@ impl FnCx<'_, '_> {
     pub(crate) fn proxy_method_of(i: hir::Intrinsic) -> Option<&'static str> {
         use hir::Intrinsic as I;
         Some(match i {
-            I::AnyGet | I::AnyIndex => velt_common::std_key!(proxy_get),
-            I::AnySet | I::AnySetIndex => velt_common::std_key!(proxy_set),
+            // `KeyRead` / `KeyWrite`: `x[k]` in a generic body, whose `x` may be a proxy at an
+            // instantiation (velt_vir `key_any.rs`).
+            I::AnyGet | I::AnyIndex | I::KeyRead => velt_common::std_key!(proxy_get),
+            I::AnySet | I::AnySetIndex | I::KeyWrite => velt_common::std_key!(proxy_set),
             I::AnyHas => velt_common::std_key!(proxy_has),
             I::AnyKeys => velt_common::std_key!(proxy_keys),
             // `o.m(x)` (`AnyCall`) and `o[k](x)` (`AnyApplyThis`) run a proxy member's trap with

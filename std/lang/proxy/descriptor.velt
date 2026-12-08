@@ -51,6 +51,21 @@ export type ProxyHandler<T> = {
 };
 
 /**
+ * JavaScript's ToPropertyDescriptor check of `d`: an accessor (`get` or `set`) with a `value` or
+ * `writable` attribute too is Node's `TypeError`.
+ */
+export function proxyDescriptorCheck(d: PropertyDescriptor): void {
+  if (
+    (d.get !== undefined || d.set !== undefined) &&
+    (d.value !== undefined || d.writable !== undefined)
+  ) {
+    throw new TypeError(
+      "Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, #<Object>",
+    );
+  }
+}
+
+/**
  * The descriptor a `getOwnPropertyDescriptor` trap answered, completed as JavaScript's
  * ToPropertyDescriptor and CompletePropertyDescriptor do: an accessor property (`get` or `set`)
  * or a data property, an attribute left out `false`.
@@ -58,12 +73,8 @@ export type ProxyHandler<T> = {
 export function proxyComplete(d: PropertyDescriptor): PropertyDescriptor {
   const enumerable = d.enumerable === true;
   const configurable = d.configurable === true;
+  proxyDescriptorCheck(d);
   if (d.get !== undefined || d.set !== undefined) {
-    if (d.value !== undefined || d.writable !== undefined) {
-      panic(
-        "TypeError: Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, #<Object>",
-      );
-    }
     return { get: d.get, set: d.set, enumerable: enumerable, configurable: configurable };
   }
   if (!("value" in d)) {
