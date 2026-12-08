@@ -1,0 +1,64 @@
+// `Array<string>.join` and a boolean's text, whose Rust the runtime had (#2196 K S3a): 200,000
+// joins of three short words (an inline result), 20,000 of a hundred numbers (a buffer of
+// ASCII), 20,000 of thirty pieces that are not all ASCII, then 2M booleans written in templates
+// and with `String`.
+const WORDS = ["alpha", "beta", "gamma", "delta", "pi", "omega", "x", ""];
+const WIDE = ["résumé", "naïve", "café", "€100", "中文", "😀", "ascii", "Ωmega"];
+
+function next(seed: u64[], n: u64): u64 {
+  seed[0] = seed[0].wrappingMul(6364136223846793005).wrappingAdd(1442695040888963407);
+  return (seed[0] >> 33) % n;
+}
+
+function shortJoins(seed: u64[]): i64 {
+  let sum: i64 = 0;
+  for (let i = 0; i < 200000; i++) {
+    const parts = [
+      WORDS[next(seed, 8) as usize],
+      WORDS[next(seed, 8) as usize],
+      WORDS[next(seed, 8) as usize],
+    ];
+    sum += parts.join("-").length as i64;
+  }
+  return sum;
+}
+
+function numberJoins(): i64 {
+  const parts: string[] = [];
+  for (let i = 0; i < 100; i++) {
+    parts.push(`${i * 37}`);
+  }
+  let sum: i64 = 0;
+  for (let i = 0; i < 20000; i++) {
+    parts[i % 100] = `${i}`;
+    sum += parts.join(i % 2 == 0 ? "," : ", ").length as i64;
+  }
+  return sum;
+}
+
+function wideJoins(seed: u64[]): i64 {
+  const parts: string[] = [];
+  for (let i = 0; i < 30; i++) {
+    parts.push(WIDE[next(seed, 8) as usize]);
+  }
+  let sum: i64 = 0;
+  for (let i = 0; i < 20000; i++) {
+    parts[i % 30] = WIDE[next(seed, 8) as usize];
+    sum += parts.join(" · ").length as i64;
+  }
+  return sum;
+}
+
+function bools(seed: u64[]): i64 {
+  let sum: i64 = 0;
+  for (let i = 0; i < 1000000; i++) {
+    const b = next(seed, 3) == 0;
+    sum += `${b}:${!b}`.length as i64 + String(b).length as i64;
+  }
+  return sum;
+}
+
+function main() {
+  const seed: u64[] = [2196];
+  console.log(shortJoins(seed), numberJoins(), wideJoins(seed), bools(seed));
+}

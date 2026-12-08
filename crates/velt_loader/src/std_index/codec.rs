@@ -4,7 +4,10 @@
 //! panics: a value of another format, cut short, with trailing bytes or a bad tag is `None`.
 //! Integrity is the build cache's job (its entries carry a CRC-32), as for `std-ast` entries.
 
-use super::{Export, ExportKind, ExtendMember, ModuleIndex, PackageIndex, Violation, FORMAT};
+use super::{
+    Export, ExportKind, ExtendImplements, ExtendMember, ModuleIndex, PackageIndex, Violation,
+    FORMAT,
+};
 
 /// `package` in the binary form.
 pub(crate) fn encode(package: &PackageIndex) -> Vec<u8> {
@@ -39,6 +42,11 @@ fn put_module(w: &mut Vec<u8>, m: &ModuleIndex) {
         put_str(w, &e.ty);
         put_str(w, &e.member);
         w.push(u8::from(e.is_static));
+    }
+    put_len(w, m.implements.len());
+    for i in &m.implements {
+        put_str(w, &i.ty);
+        put_str(w, &i.iface);
     }
     put_len(w, m.exports.len());
     for e in &m.exports {
@@ -158,6 +166,12 @@ impl Reader<'_> {
                     ty: r.str()?,
                     member: r.str()?,
                     is_static: r.bool()?,
+                })
+            })?,
+            implements: self.list(|r| {
+                Some(ExtendImplements {
+                    ty: r.str()?,
+                    iface: r.str()?,
                 })
             })?,
             exports: self.list(|r| {

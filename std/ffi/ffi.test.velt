@@ -105,6 +105,23 @@ describe("velt/ffi pointers", () => {
     }
   });
 
+  it("a pointer is cast to another pointee, its address kept", () => {
+    // SAFETY: malloc returns 8 bytes (or stops the program on NULL, a `Ptr<u8>`), written and
+    // read as two i32s, then freed once.
+    const p = unsafe { malloc$plain(8) };
+    // SAFETY: as above.
+    unsafe {
+      const words = Ptr.cast<i32>(p);
+      expect(Ptr.addressOf(words)).toBe(Ptr.addressOf(p));
+      Ptr.write(words, 0, -7);
+      Ptr.write(words, 1, 1 << 20);
+      expect(Ptr.read(words, 0)).toBe(-7);
+      expect(Ptr.read(Ptr.cast<i32>(Ptr.cast<FILE>(words)), 1)).toBe(1 << 20);
+      expect(Ptr.read(p, 0)).toBe(0xf9);
+      free$plain(p);
+    }
+  });
+
   it("a C function returns one and takes it back", () => {
     // SAFETY: malloc returns memory or NULL, freed once.
     const p = unsafe { malloc(32) };

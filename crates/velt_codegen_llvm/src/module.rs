@@ -420,9 +420,12 @@ pub(crate) fn allocator_group(func: &vir::Function) -> String {
 
 /// `declare` line of an ordinary extern.
 fn plain_declaration(program: &vir::Program, e: &vir::ExternFn) -> CodegenResult<String> {
+    // A variadic call shape's extern (`vir::CAbi::fixed`) declares the function's fixed
+    // parameters only.
+    let declared = crate::c_struct::declared(e);
     let mut params = match &e.c_abi {
         // C structs by value (#2187 layer 3): `byval` and `sret` pointers (c_struct.rs).
-        Some(_) => (e.params.iter().enumerate())
+        Some(_) => (e.params[..declared].iter().enumerate())
             .map(|(k, &t)| crate::c_struct::param(e, k, t))
             .collect::<CodegenResult<Vec<_>>>()
             .map(|ps| ps.join(", ")),
@@ -433,7 +436,7 @@ fn plain_declaration(program: &vir::Program, e: &vir::ExternFn) -> CodegenResult
     // convention (on the stack on Apple arm64, `%al` on x86-64, floats in integer registers on
     // Windows).
     if e.variadic {
-        params.push_str(if e.params.is_empty() { "..." } else { ", ..." });
+        params.push_str(if declared == 0 { "..." } else { ", ..." });
     }
     let attrs = match (e.noreturn, runtime::effects(&e.symbol)) {
         (true, _) => NORETURN_ATTRS,

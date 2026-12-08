@@ -2,7 +2,8 @@
 //! CVarArgs): i32;`, docs/internals/design/c-ffi.md "Variadic functions"): the fixed arguments
 //! are checked as any call's, then each further one by itself. It passes as what it is, so its
 //! type has to be one C's `...` takes: an integer, `f32`, `f64`, `bool`, `Ptr<T>`,
-//! `Ptr<T> | null` or `null`. A number literal there has no type of its own (C would read the
+//! `Ptr<T> | null`, `null` or a C struct (by value, as the target's variadic convention passes
+//! it). A number literal there has no type of its own (C would read the
 //! wrong bits for a wrong guess): it says one, `0 as i32`. Lowering applies C's default
 //! argument promotions (velt_vir lower/c_call.rs).
 
@@ -14,7 +15,7 @@ use crate::body::{FnCx, Want};
 use crate::hir::{self, Callee, DefId, ExprKind as H};
 
 /// What C's `...` takes, for the errors.
-const TAKES: &str = "a variadic argument is an integer (`i8` … `u64`, `isize`, `usize`), `f32`, `f64`, `bool`, `Ptr<T>`, `Ptr<T> | null` or `null`";
+const TAKES: &str = "a variadic argument is an integer (`i8` … `u64`, `isize`, `usize`), `f32`, `f64`, `bool`, `Ptr<T>`, `Ptr<T> | null`, `null` or a `declare c struct`";
 
 impl FnCx<'_, '_> {
     /// `name(args)` of the variadic C function `d`.
@@ -92,6 +93,7 @@ impl FnCx<'_, '_> {
         if h.ty == self.cx.ty.error
             || crate::collect::c_sig::value_ty(self.cx, h.ty).is_some()
             || crate::collect::c_sig::is_null(self.cx, h.ty)
+            || self.cx.is_c_struct_ty(h.ty)
         {
             return h;
         }

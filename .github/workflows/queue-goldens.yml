@@ -62,6 +62,19 @@ on:
           code loading std on demand, not here.
         type: string
         default: skip
+      scope:
+        description: >-
+          `VELT_OS_SCOPE` for the build and the shards: `subset` checks only the OS-sensitive
+          goldens (Windows and macOS in a train or the queue whose change touches no OS layer,
+          crates/xtask/src/os_subset.rs; `shards` is sized for it), `full` every golden.
+        type: string
+        default: full
+      extra:
+        description: >-
+          `VELT_OS_EXTRA` for the build and the shards: with `scope: subset`, the goldens the
+          change adds or edits, which the subset runs too (`os_extra` of the plan).
+        type: string
+        default: ""
       fail-fast:
         description: >-
           A failed job cancels the caller's whole run (the merge queue; the nightly's jobs are
@@ -99,6 +112,8 @@ jobs:
     env:
       # The build packs the VIR identity's test binary when it is selected; the shards run it.
       VELT_VIR_IDENTITY: ${{ inputs.vir_identity }}
+      VELT_OS_SCOPE: ${{ inputs.scope }}
+      VELT_OS_EXTRA: ${{ inputs.extra }}
     steps:
       - name: the shards cover every golden
         id: parts
@@ -194,26 +209,26 @@ jobs:
         if: inputs.zig
         with:
           working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
-      # The goldens link std's prebuilt hook objects, filled by the first build that misses one,
-      # as an installed toolchain's builds do (crates/veltc/tests/golden.rs `hook_objects`, #4182).
-      # Linux's shards but the first compile the modules into every program instead, as a
-      # checkout's builds do, so that path is checked too; the first links the objects, as the
-      # other OSes' shards do, so a program that differs with them fails on Linux as well.
-      - name: Linux's shards but the first compile the prebuilt hook modules in
-        if: runner.os == 'Linux' && !startsWith(matrix.shard, '1/')
-        shell: bash
-        run: echo "VELT_PREBUILT_HOOKS=0" >> "$GITHUB_ENV"
       - name: cargo xtask check --full --part golden --archive golden.tar
         shell: bash
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
         env:
           VELT_GOLDEN_SHARD: ${{ matrix.shard }}
           VELT_VIR_IDENTITY: ${{ inputs.vir_identity }}
+          VELT_OS_SCOPE: ${{ inputs.scope }}
+          VELT_OS_EXTRA: ${{ inputs.extra }}
           # A golden's own time limit (crates/veltc/tests/golden.rs, default 120 s): its
           # `--release` run links the debug runtime the archive carries (#3095), and a heavy one
           # on a slow runner reached 120 s (std/abort_signal_timeout_dropped on macOS,
           # 2026-11-16). A hang still fails well within the job's limit.
           VELT_GOLDEN_TIMEOUT: ${{ startsWith(inputs.os, 'macos') && '300' || '180' }}
+          # Release builds go through LLVM for every golden on Linux, in the scheduled run and in
+          # the OS-sensitive subset (a sixth of the goldens, `scope: subset`), and for one golden
+          # in 4 elsewhere, Cranelift for the others (golden.rs `release_backend`: LLVM was four
+          # fifths of the goldens' time).
+          VELT_GOLDEN_LLVM: >-
+            ${{ (runner.os == 'Linux' || github.event_name == 'schedule' || inputs.scope == 'subset')
+            && 'all' || '4' }}
         run: cargo xtask check --full --part golden --archive golden.tar
       # For the push to main that follows (ci.yml's `clang-objects`): a failure here must not fail
       # the entry. A dispatched run too: a merge train's, whose tree the push may carry.

@@ -38,3 +38,8 @@ export function linuxOpenDir(arch: string): i32 {
 export function isMac(): bool {
   return platform() == "darwin";
 }
+
+/** Whether the program is a WebAssembly one, whose `open` flags are wasi-libc's. */
+export function isWasi(): bool {
+  return platform() == "wasi";
+}
