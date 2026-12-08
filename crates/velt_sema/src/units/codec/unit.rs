@@ -21,7 +21,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x0a";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x0b";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -98,7 +98,8 @@ unit_fields! {
         frozen_reads,
         cpu_targets, provisional_slots, literal_ifaces, literal_structs, iface_adapters,
         dyn_iface_targets, fn_views, fn_sites, promise_forwarders, nested, nested_locals,
-        decorator_uses, c_exports, enclosing_class, static_this, static_copies, static_copy_of,
+        decorator_uses, c_exports, key_orders, literal_orders, enclosing_class, static_this, static_copies,
+        static_copy_of,
         generator_values, overload_sets, callback_wrappers, kept_fns, kept_consts, symbol_keys,
         held_borrows_used, object_copies, method_facts, super_calls, type_defaults, diags,
         widening_values, recursive_union_instances, js_api_modules, glue_bodies, method_writes,
@@ -110,6 +111,7 @@ unit_fields! {
         modules, root, gen, units, wasm32, import_targets, loads,
         loads_added, unit_base, units_stage,
         stack_base, stack_budget, held_borrows, ide, body_records, source_facts, std_missed,
+        missing_hooks,
         kept_demand,
         // What the source rewrites found, installed again by every check.
         promoted_consts, asserted_rmw, global_props, generic_arrow_fns, generic_arrow_all,
@@ -123,11 +125,13 @@ unit_fields! {
         thread_local_uses, throw_checks, loop_roots, closure_defs, rec,
         // Read only by the check of the constructor that made the closure, in the same unit.
         this_free_closures,
+        // Found again over every function by each check's `ownership::exclusive` pass.
+        runs_code, hooked_classes,
     ],
     memo: [
         marked_aliases, ext_lookup, impl_index, ext_memo, ext_exists_memo, ext_memo_impls,
         canon_memo, canon_errors, canon_keys, primitive_statics, classes_below, groups,
-        shared_memo, pure_fns, subclasses, native_libraries,
+        shared_memo, pure_fns, subclasses, native_libraries, value_of_classes,
         decorator_scopes, export_memo, crossing_seen,
     ],
     empty: [
@@ -140,7 +144,7 @@ unit_fields! {
         literal_hosts, literal_display,
         iface_generators, copy_diags, copy_uses, unwraps, reported_captures, reported_mutations,
         in_shared, crossing_callbacks, matching_context, checking, ret_checks, overridden,
-        moved_consts, borrow_pass_errors, fresh_checks, param_field_writes,
+        moved_consts, borrow_pass_errors, fresh_checks, fn_hiding, param_field_writes,
         param_proxy_targets, deferred_ts_returns, rechecks, literal_types,
         literal_found, late_consts, group_defs, readonly_widening,
         // The app's alone: empty in std's unit.

@@ -1,0 +1,104 @@
+// Rejecting promises in every container shape a generic parameter can take: an array, a
+// tuple, a nested tuple, an array of arrays, an array of tuples, a tuple of arrays and a
+// generic class's type argument. Each place rejects in turn, written as `Promise.reject(e)`
+// or as a call of an async function that throws, and each shape is called from one function
+// once and from another for every place (#4362).
+async function say<T>(p: Promise<T>): Promise<string> {
+  try {
+    return "ok " + String(await p);
+  } catch (e) {
+    return "rej " + (e as Error).message;
+  }
+}
+
+async function bad(m: string): Promise<number> {
+  throw new Error(m);
+}
+
+class Box<T> {
+  v: T;
+  constructor(v: T) {
+    this.v = v;
+  }
+}
+
+async function arr<A>(xs: Promise<A>[]): Promise<string> {
+  const out: string[] = [];
+  for (const p of xs) out.push(await say(p));
+  return out.join(" | ");
+}
+
+async function grid<A>(xs: Promise<A>[][]): Promise<string> {
+  const out: string[] = [];
+  for (const row of xs) out.push(await arr(row));
+  return out.join(" / ");
+}
+
+async function tup<A, B>(t: [Promise<A>, Promise<B>]): Promise<string> {
+  return [await say(t[0]), await say(t[1])].join(" | ");
+}
+
+async function inner<A, B, C>(t: [[Promise<A>, Promise<B>], Promise<C>]): Promise<string> {
+  return [await say(t[0][0]), await say(t[0][1]), await say(t[1])].join(" | ");
+}
+
+async function col1<A, B>(rows: [Promise<A>, Promise<B>][]): Promise<string> {
+  const out: string[] = [];
+  for (const r of rows) out.push(await tup(r));
+  return out.join(" / ");
+}
+
+async function cols<A, B>(t: [Promise<A>[], Promise<B>[]]): Promise<string> {
+  return [await arr(t[0]), await arr(t[1])].join(" / ");
+}
+
+async function boxes<A>(bs: Box<Promise<A>>[]): Promise<string> {
+  const out: string[] = [];
+  for (const b of bs) out.push(await say(b.v));
+  return out.join(" | ");
+}
+
+// Each shape called once, the rejection in its last place.
+async function once() {
+  console.log("once arr", await arr([Promise.resolve(1), Promise.reject(new Error("a1"))]));
+  console.log("once tup", await tup([Promise.resolve(1), bad("t1")]));
+  console.log("once inner", await inner([[Promise.resolve(1), Promise.resolve("s")], Promise.reject(new Error("i2"))]));
+  console.log("once col1", await col1([[Promise.resolve(1), Promise.resolve(2)], [Promise.resolve(3), Promise.reject(new Error("c3"))]]));
+  console.log("once cols", await cols([[Promise.resolve(1)], [Promise.resolve(2), bad("s1")]]));
+  console.log("once boxes", await boxes([new Box(Promise.resolve(1)), new Box(Promise.reject(new Error("b1")))]));
+  console.log("once grid", await grid([[Promise.resolve(1)], [Promise.reject(new Error("g1"))]]));
+}
+
+// Each shape called once per place, the rejection moving through them.
+async function every() {
+  console.log("arr 0", await arr([Promise.reject(new Error("a0")), Promise.resolve(2)]));
+  console.log("arr 1", await arr([Promise.resolve(1), bad("a1")]));
+
+  console.log("grid 0", await grid([[Promise.reject(new Error("g0")), Promise.resolve(2)], [Promise.resolve(3)]]));
+  console.log("grid 1", await grid([[Promise.resolve(1)], [Promise.resolve(2), bad("g1")]]));
+
+  console.log("tup 0", await tup([Promise.reject(new Error("t0")), Promise.resolve("s")]));
+  console.log("tup 1", await tup([Promise.resolve("s"), Promise.reject(new Error("t1"))]));
+  console.log("tup both", await tup([Promise.reject(new Error("x")), bad("y")]));
+
+  console.log("inner 0", await inner([[Promise.reject(new Error("i0")), Promise.resolve(2)], Promise.resolve("c")]));
+  console.log("inner 1", await inner([[Promise.resolve(1), Promise.reject(new Error("i1"))], Promise.resolve("c")]));
+  console.log("inner 2", await inner([[Promise.resolve(1), Promise.resolve(2)], bad("i2")]));
+
+  console.log("col1 row 0", await col1([[Promise.reject(new Error("r0")), Promise.resolve(2)], [Promise.resolve(3), Promise.resolve(4)]]));
+  console.log("col1 row 1", await col1([[Promise.resolve(1), Promise.resolve(2)], [Promise.resolve(3), Promise.reject(new Error("r1"))]]));
+  console.log("col1 both", await col1([[Promise.resolve(1), bad("r2")], [Promise.reject(new Error("r3")), Promise.resolve(4)]]));
+
+  console.log("cols 0", await cols([[Promise.reject(new Error("s0"))], [Promise.resolve("b")]]));
+  console.log("cols 1", await cols([[Promise.resolve(1), Promise.resolve(2)], [Promise.reject(new Error("s1"))]]));
+
+  console.log("boxes 0", await boxes([new Box(bad("b0")), new Box(Promise.resolve(2))]));
+  console.log("boxes 1", await boxes([new Box(Promise.resolve(1)), new Box(Promise.reject(new Error("b1")))]));
+}
+
+async function main() {
+  await once();
+  await every();
+}
+
+main();

@@ -149,7 +149,9 @@ impl FnCx<'_, '_> {
         // `for (const k in o)` is a loop over the built-in `Object.keys(o)`, whose callee the
         // parser writes with an empty span, whatever `Object` names here.
         let for_in = keys && callee.span.lo == callee.span.hi;
-        if o.name != "Object" || (!for_in && self.is_local_name("Object")) {
+        if crate::global_this::global_spelling(&o.name) != "Object"
+            || (!for_in && self.is_local_name(&o.name))
+        {
             return None;
         }
         if !keys && (!matches!(prop.name.as_str(), "values" | "entries") || is_object_lit(arg)) {
@@ -197,7 +199,7 @@ impl FnCx<'_, '_> {
         let obj = self.expr(arg, None, Want::Borrow);
         let obj = self.read_shared(obj);
         if self.cx.ty.is_bottom(obj.ty) {
-            return Some(self.error_expr(span));
+            return Some(self.bottom_operand(vec![], obj, span));
         }
         Some(if keys {
             let mark = self.cx.diags.len();
@@ -299,6 +301,7 @@ impl FnCx<'_, '_> {
         } else {
             self.name_array(&keys, span)
         };
+        let names = self.keys_in_order(l, obj.ty, keys.len(), names, span);
         // `obj` is evaluated once, as written, then the names follow from its type.
         let pat = self.pat(P::Binding(l, mode), obj.ty, span);
         let arms = vec![hir::Arm {
@@ -311,6 +314,37 @@ impl FnCx<'_, '_> {
             arms,
         };
         self.mk(kind, str_array, span)
+    }
+
+    /// `names`, the keys of the value bound to `l` in declaration order, left to lowering when
+    /// `ty` is a struct or object type of two keys or more: the program's literals may write them
+    /// in another order (`Intrinsic::KeysInOrder`, #1593). A class keeps its declaration order,
+    /// as TS-compiled classes define every field in their constructor.
+    fn keys_in_order(
+        &mut self,
+        l: hir::LocalId,
+        ty: TyId,
+        keys: usize,
+        names: hir::Expr,
+        span: Span,
+    ) -> hir::Expr {
+        let d = match self.cx.ty.kind(ty) {
+            TyKind::Adt(d, _) => *d,
+            _ => return names,
+        };
+        let ordered = (self.cx.adt(d))
+            .is_some_and(|a| a.kind != AdtKind::Class && !a.decl.is_some_and(|t| t.c_struct));
+        if !ordered || keys < 2 {
+            return names;
+        }
+        let x = self.mk(H::Local(l, hir::UseMode::Borrow), ty, span);
+        let str_array = names.ty;
+        self.intrinsic(
+            hir::Intrinsic::KeysInOrder(d),
+            vec![x, names],
+            str_array,
+            span,
+        )
     }
 
     /// `Object.keys(x)` of an `any`, `object` or `Function` `x`.

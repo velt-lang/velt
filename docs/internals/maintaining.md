@@ -142,7 +142,9 @@ not a reason for another round.
   same on every OS, so Windows and macOS run them in the queue (4 shards each) only for a change to
   WebAssembly's host side, the tools that build and run the module (`WASM_HOST_PATHS` in `os.rs`:
   the wasm linker and LLVM tool lookups, starting wasmtime, the test harness, the toolchain), and
-  only when the queue checks that OS anyway; a merge train (`--full`) runs them on Linux only. The
+  only when the queue checks that OS anyway; a merge train (`--full`) runs them on Linux only. On
+  Windows and macOS the queue (like a train) checks everything only for a change to an OS layer,
+  and the OS-sensitive subset otherwise ("Merge trains" below). The
   nightly runs them on every OS. Enable it with `gh pr merge <n> --auto` in
   the same step as the approving review, never before it.
 - The description becomes the commit message. `hygiene` fails on generated footers, trailers,
@@ -266,11 +268,52 @@ not a reason for another round.
 
 When runners are scarce (a few concurrent jobs, macOS the tightest), the queue's one-run-per-PR
 crawls. A maintainer can instead land approved pull requests in **trains**: several approved PRs
-merged together onto `main`, one full gate run (`ci` by `workflow_dispatch`, every OS), then each
-PR squash-merged in order. The scripts are in `.claude/scripts/`:
+merged together onto `main`, one gate run (`ci` by `workflow_dispatch` on the `train-*` branch),
+then each PR squash-merged in order. The run checks everything on Linux. On Windows and macOS it
+checks everything only when the train's changes since its base touch an **OS layer**, and
+otherwise the **OS-sensitive subset** (owner, 2026-12-07: a train waited hours for the five macOS
+runners). Both are data in `crates/xtask/src/os_subset.rs`, with their tests:
+
+- OS layers (`OS_LAYERS`, `os_layer_reason`): code generation (`velt_codegen_cl`,
+  `velt_codegen_llvm`), the runtime crates (`velt_rt*`), `velt_link`, `velt_toolchain`,
+  `velt_launcher`, build scripts, `rust-toolchain.toml`, `.cargo/`, `Cargo.lock`, `.github/`,
+  `scripts/`, `crates/xtask/`, the parts of std that talk to the OS (`std/fs`, `net`, `os`,
+  `process`, `host`, `native`, `ffi`, `task`, `time`, `arch/arm`, `prelude/timers.velt`),
+  `std/imports.velt` and every std file it names under a `win32`, `darwin`, `arm64` or `native`
+  key, every std file that declares C functions (`std_os_files`, read from the files when the
+  crate graph loads), `velt`'s linking and driver layer (`link.rs`, `commands/build.rs`,
+  `driver/memory.rs`, `driver/std_cache/`, `native/`), `velt_loader`'s `import_meta.rs`, any file
+  with an OS in its name (`_win32`, `_darwin`, `_unix`, …), the files `MACOS_PATHS` lists in
+  `os.rs`, and WebAssembly's host tools. Documentation never counts.
+- The subset (`Plan::os_subset`, `VELT_OS_SCOPE=subset` with `--full`): lint as everywhere, the
+  tests of the OS crates (`OS_CRATES`), `veltc`'s unit tests and its integration tests for the
+  scheduler and threads, std's tests, files, processes, standard input and output, sockets, C,
+  linking and the prebuilt objects, unwinding, the CPU, clocks, packages, the example apps and the
+  VIR/IR shape checks (`VELTC_TESTS`, `VELTC_TEST_SUFFIXES`), the smoke test, and about a sixth of
+  the goldens: the families in `GOLDEN_FAMILIES` plus every golden that imports an OS module of std
+  (`OS_MODULES`), declares C functions or has a `// requires:` line. The goldens and tests the
+  train adds or edits join it (`os_extra`, `changed_tests`: a golden by any of its files, a test
+  of `veltc` by its file or directory, another crate's tests, std's `velt test` files, and the
+  goldens on the lines of `golden_known_failing.txt` it adds or removes); more than 150 of them
+  check everything instead. Its golden shards are
+  `SUBSET_GOLDEN_SHARDS` (2 on Windows, 1 on macOS); the list goes to the golden test as a file
+  (`VELT_GOLDEN_FILE`), too long for an environment variable on Windows.
+
+`queue-plan` prints which one and why (`os_scope`, `os_scope_reason`), and `cargo xtask affected
+--full --base <train base>` says the same locally. About half the trains (37 of 76 in the 150
+commits before 2026-12-07) touch no OS layer; most that do touch `velt_rt` or code generation, so
+building those PRs into trains of their own keeps the others on the subset. A break that only
+Windows or macOS shows outside the subset is found by `ci.yml`'s scheduled run the next morning:
+its issue "main fails on <OS>" names the failing tests and lists the commits merged since the last
+scheduled run that passed on that OS, which is where to bisect. The scripts are in
+`.claude/scripts/`:
 
 - `train.sh <pr> <pr> …` builds `train-<mmdd-hhmm>` from `main` plus each PR's current head,
-  pushes it and starts the full run. It refuses a draft or a conflicting PR. Its record (branch,
+  pushes it and starts the full run. It refuses a draft or a conflicting PR, and a PR whose head
+  has no passing `ci` check of its own (label it `ci:approved` at approval and wait for the run):
+  on 2026-12-07 five trains failed on breaks that the PRs' own checks select (lang goldens,
+  velt_rt_host's ABI table test), because none of those PRs had run them. `--no-pr-ci` skips
+  that check, for emergencies only. Its record (branch,
   base, each PR's head, the run id) goes in `$VELT_TRAINS_DIR` (default `~/.velt-trains`). Set
   `VELT_TRAIN_SSH` to build the merge on another machine where checking out the tree is slow.
 - `train-land.sh <train>` lands a green train: it squash-merges the PRs in order (admin: the full
@@ -283,7 +326,7 @@ PR squash-merged in order. The scripts are in `.claude/scripts/`:
 - `whyfail.sh <run>` prints each failed or cancelled job's failing step and FAIL/error lines,
   including the real failure behind a fail-fast cancellation.
 
-Rules: only approved PRs; never push to a branch that is in a train (its head would change and
+Rules: only approved PRs with a passing `ci` on their head; never push to a branch that is in a train (its head would change and
 the PR is skipped at landing); after a failure, rebuild the train without the failing PR rather
 than waiting on it. Fewer, bigger trains use fewer runners than many small ones.
 

@@ -20,8 +20,14 @@
 //! links the object loads ([`own_state`]), and the blocks of module state in module_blocks.velt's
 //! own object; and std's process statics, whose words the object imports from the program
 //! ([`import_process_statics`]), which defines them and hands the runtime their addresses.
+//!
+//! The writer of stdout and stderr is the program's state too, which nearly every world reaches:
+//! its hooks (`prebuilt::calls_out`) are declared in the world, not compiled ([`declare_calls_out`]),
+//! so the object calls the program's, and nothing else outside the object
+//! ([`calls_nothing_else`]). On WebAssembly the writer is the runtime's, with no state of the
+//! program's: an object for it compiles its calls of the writer in.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use velt_common::hook_sig::{Mode, Sig, T};
@@ -45,7 +51,8 @@ pub(super) struct Built {
     pub statics: Vec<String>,
 }
 
-/// Compile the object of module `module_entry` (a std module table entry) for `target` and
+/// Compile object `module_entry` (the std module table entry naming it, `prebuilt::object_of`:
+/// the hooks of its modules) for `target` and
 /// `cpu`, from the std at `std_root`.
 pub(super) fn build(
     module_entry: &str,
@@ -53,16 +60,17 @@ pub(super) fn build(
     target: &str,
     cpu: Option<&str>,
 ) -> Result<Built, String> {
-    let hooks: Vec<usize> = prebuilt::of_module(module_entry).map(|(i, _)| i).collect();
-    let first = hooks
-        .first()
-        .map(|&i| &HOOKS[i])
-        .ok_or("no prebuilt hook")?;
-    let module = first.module();
-    let spec = velt_common::std_modules::specifier(&module).ok_or("not a std module")?;
+    let wasm = velt_codegen_llvm::is_wasm(target);
+    let host = js_host(target);
+    let hooks: Vec<usize> = prebuilt::of_object(module_entry, wasm, host)
+        .map(|(i, _)| i)
+        .collect();
+    if hooks.is_empty() {
+        return Err("no prebuilt hook".into());
+    }
     let opts = BuildOptions {
         input: std_root.join(format!("__prebuilt_{module_entry}.velt")),
-        root_source: Some(root_source(&hooks, &spec)),
+        root_source: Some(root_source(&hooks, prebuilt::facts_on(module_entry))?),
         release: true,
         target: Some(target.to_string()),
         cpu: cpu.map(str::to_string),
@@ -78,9 +86,10 @@ pub(super) fn build(
     let checked = check_program(&mut sess, &opts, &scope);
     let hir =
         checked.map_err(|_| format!("its world does not check:\n{}", sess.render_diagnostics()))?;
-    let own = own_state(&hir, prebuilt::private(module_entry));
+    let names = state_names(&hir);
+    let own = own_state(&names, prebuilt::private(module_entry));
     // Thread-local values the program shares, under the same symbols (`prebuilt.rs` "State").
-    let mut own_tls = own_state(&hir, prebuilt::thread_shared(module_entry));
+    let mut own_tls = own_state(&names, prebuilt::thread_shared(module_entry));
     own_tls.extend(own.iter().copied());
     let files: Vec<String> = (sess.std_files.iter())
         .map(|&f| sess.sm.get(f))
@@ -110,16 +119,29 @@ pub(super) fn build(
     drop(hir);
     program.files.clear();
     program.funcs.iter_mut().for_each(|f| f.locs.clear());
-    let entries = entry_points(&mut program, &hooks)?;
+    let entries = entry_points(
+        &mut program,
+        &hooks,
+        prebuilt::kept_exports(module_entry, host),
+    )?;
     import_process_statics(&mut program);
+    // WebAssembly's writer is the runtime's (std/lang/hooks/out_rt.velt), with no buffers of the
+    // program's: the object keeps its own calls of it, and the program exports nothing for it.
+    let calls = match wasm {
+        true => vec![],
+        false => declare_calls_out(&mut program)?,
+    };
     velt_opt::optimize(&mut program, velt_opt::OptLevel::Speed);
     // The entry stays declared (`dead_funcs` drops a declaration nothing calls).
     if !program.funcs.iter().any(|f| f.symbol == "velt_main") {
         let main = vir::Function::new("velt_main".into(), vec![], Ty::I32, Linkage::Import);
         program.funcs.push(main);
     }
-    shares_nothing(&program, &own, &own_tls)?;
-    holds_no_module_state(&program, prebuilt::private(module_entry))?;
+    shares_nothing(&program, &own, &own_tls, &names)?;
+    calls_nothing_else(&program, &calls)?;
+    calls_out_are_externs(&program, &calls)?;
+    let lock = module_entry == prebuilt::EXECUTOR;
+    holds_no_module_state(&program, prebuilt::private(module_entry), lock)?;
     let tls = thread_locals(&program);
     let statics = process_statics(&program);
     velt_vir::verify(&program).map_err(|errs| errs.join("; "))?;
@@ -171,14 +193,26 @@ fn imported_process_static(s: &vir::StaticData) -> bool {
         && (s.symbol.as_deref()).is_some_and(|sym| prebuilt::of_static_symbol(sym).is_some())
 }
 
-/// The world's root: it imports the hooks of `hooks` from `spec` and calls each once, with
-/// zeros, `false`s and empty strings (its code is dropped; it only makes them live).
-fn root_source(hooks: &[usize], spec: &str) -> String {
-    let items: Vec<&str> = hooks.iter().map(|&i| HOOKS[i].item).collect();
-    let mut src = format!(
-        "import {{ {} }} from \"{spec}\";\n\nfunction main() {{\n",
-        items.join(", ")
-    );
+/// The world's root: it imports the hooks of `hooks` (each from its module's specifier, under a
+/// name of its own: an object may serve several modules, `prebuilt::object_of`) and calls each
+/// once, with zeros, `false`s and empty strings (its code is dropped; it only makes them live).
+/// Each call is a function's of its own, which `main` calls through a function value: so a hook
+/// that never returns (`never`, or code lowering finds ends) leaves the others live, and each is
+/// called as a function value, which keeps its ordinary instance, the one lowering calls (a
+/// direct call from here would build the instance of a std function that reports its caller's
+/// location: velt_vir `track_caller.rs`). `main` first notes `facts` (`prebuilt::facts_on`), the
+/// facts of a program the object's code reads, so that its code takes their paths.
+fn root_source(hooks: &[usize], facts: &[&str]) -> Result<String, String> {
+    let mut src = String::new();
+    for &i in hooks {
+        let spec = velt_common::std_modules::specifier(&HOOKS[i].module())
+            .ok_or_else(|| format!("{} is not a std module", HOOKS[i].module()))?;
+        src.push_str(&format!(
+            "import {{ {} as h{i} }} from \"{spec}\";\n",
+            HOOKS[i].item
+        ));
+    }
+    let mut calls = vec![];
     for &i in hooks {
         let Sig::Fn(f) = &HOOKS[i].sig else { continue };
         let args: Vec<&str> = (f.params.iter())
@@ -188,15 +222,35 @@ fn root_source(hooks: &[usize], spec: &str) -> String {
                 _ => "0",
             })
             .collect();
-        src.push_str(&format!("  {}({});\n", HOOKS[i].item, args.join(", ")));
+        src.push_str(&format!(
+            "\nfunction c{i}(): void {{\n  const f = h{i};\n  f({});\n}}\n",
+            args.join(", ")
+        ));
+        calls.push(format!("c{i}"));
     }
-    src.push_str("}\n");
-    src
+    // The facts of a program its code reads, on for every program (`prebuilt::facts_on`).
+    let mut notes = String::new();
+    if !facts.is_empty() {
+        src.push_str("import { noteStdUse } from \"velt/lang/intrinsics\";\n");
+    }
+    for fact in facts {
+        notes.push_str(&format!("  noteStdUse({fact:?});\n"));
+    }
+    src.push_str(&format!(
+        "\nfunction main() {{\n{notes}  const calls: (() => void)[] = [{}];\n  for (const c of calls) {{\n    c();\n  }}\n}}\n",
+        calls.join(", ")
+    ));
+    Ok(src)
 }
 
 /// Make each hook of `hooks` an exported entry point under its symbol, and every other function
-/// internal (the root's `main` with them, which nothing calls then): their `entry` lines.
-fn entry_points(program: &mut vir::Program, hooks: &[usize]) -> Result<Vec<String>, String> {
+/// internal (the root's `main` with them, which nothing calls then) but the C functions of
+/// `kept` (`prebuilt::kept_exports`, which a JS host's glue calls): their `entry` lines.
+fn entry_points(
+    program: &mut vir::Program,
+    hooks: &[usize],
+    kept: &[&str],
+) -> Result<Vec<String>, String> {
     let mut entries = vec![];
     let mut is_entry = vec![false; program.funcs.len()];
     for &i in hooks {
@@ -218,20 +272,115 @@ fn entry_points(program: &mut vir::Program, hooks: &[usize]) -> Result<Vec<Strin
         f.symbol = prebuilt::symbol(h);
         f.linkage = Linkage::Export;
         // Its callers are any program's: no whole-program facts about its pointers.
-        for a in &mut f.param_attrs {
-            a.noalias = false;
-            a.readonly = false;
-            a.frozen = false;
-        }
+        unknown_callers(f);
         entries.push(super::prebuilt::entry_line(&f.symbol, &f.params, f.ret));
         is_entry[at] = true;
     }
     for (f, entry) in program.funcs.iter_mut().zip(is_entry) {
-        if !entry && f.linkage == Linkage::Export {
+        if !entry && f.linkage == Linkage::Export && !kept.contains(&f.symbol.as_str()) {
             f.linkage = Linkage::Internal;
         }
     }
     Ok(entries)
+}
+
+/// Make each hook of `prebuilt::calls_out` that the world lowered a declaration (`Import`) under
+/// its own symbol, so that the object calls the program's (`prebuilt.rs` "Calls out") and its
+/// state stays there: their symbols. Before the optimizer, which then inlines none of it.
+///
+/// Each call of one is a call of an extern of the same symbol and signature, which a backend
+/// declares with default visibility, where it declares an imported function `hidden` (one
+/// executable): a shared library of the objects (`velt dev`'s, `prebuilt_jit.rs`) leaves the
+/// symbol to the loader, which finds `velt`'s forward to the running program (src/dev/
+/// calls_out.rs). A program's link resolves it to the program's exported definition as before.
+pub(super) fn declare_calls_out(program: &mut vir::Program) -> Result<Vec<String>, String> {
+    let mut calls = vec![];
+    for h in prebuilt::calls_out() {
+        let symbol = velt_vir::mangle::mangle(&h.qualified());
+        let Some(at) = (program.funcs.iter()).position(|f| f.symbol == symbol) else {
+            continue;
+        };
+        let f = &mut program.funcs[at];
+        let Sig::Fn(sig) = &h.sig else {
+            return Err(format!("`{}` is no function", h.name));
+        };
+        if !crosses(sig, &f.params, f.ret) {
+            return Err(format!(
+                "`{}` was lowered as {:?} -> {:?}",
+                h.name, f.params, f.ret
+            ));
+        }
+        f.blocks.clear();
+        f.locs.clear();
+        f.locals.truncate(f.params.len());
+        f.linkage = Linkage::Import;
+        unknown_callers(f);
+        let extern_fn = vir::ExternFn {
+            symbol: symbol.clone(),
+            params: f.params.clone(),
+            ret: f.ret,
+            // The end of a panic (`panic_exit`): its callers' blocks end where it is called.
+            noreturn: sig.ret == T::Never,
+            host: None,
+            c_decl: None,
+            variadic: false,
+            c_abi: None,
+        };
+        let id = vir::ExternId(program.externs.len() as u32);
+        program.externs.push(extern_fn);
+        let hook = vir::FuncId(at as u32);
+        for b in program.funcs.iter_mut().flat_map(|f| f.blocks.iter_mut()) {
+            if let Terminator::Call { callee, .. } = &mut b.term {
+                if matches!(callee, Callee::Func(id) if *id == hook) {
+                    *callee = Callee::Extern(id);
+                }
+            }
+        }
+        calls.push(symbol);
+    }
+    Ok(calls)
+}
+
+/// `Err` where a hook of `calls` ([`declare_calls_out`]) is still a function of the optimized
+/// `program`: something but a call reaches it, which only a hidden declaration could serve.
+fn calls_out_are_externs(program: &vir::Program, calls: &[String]) -> Result<(), String> {
+    match (program.funcs.iter()).find(|f| calls.contains(&f.symbol)) {
+        Some(f) => Err(format!("`{}` is reached other than by a call", f.symbol)),
+        None => Ok(()),
+    }
+}
+
+/// No facts about `f`'s pointers from its callers or its body: the other side of the call is
+/// another unit's.
+pub(super) fn unknown_callers(f: &mut vir::Function) {
+    for a in &mut f.param_attrs {
+        a.noalias = false;
+        a.readonly = false;
+        a.frozen = false;
+    }
+}
+
+/// `Err` where the object's code calls a function defined outside it but the program's hooks of
+/// `calls` ([`declare_calls_out`]) and `velt_main`, which the program defines.
+fn calls_nothing_else(program: &vir::Program, calls: &[String]) -> Result<(), String> {
+    let called = |at: usize| {
+        (program.funcs.iter().filter(|f| !f.blocks.is_empty())).any(|f| {
+            (f.blocks.iter()).any(|b| match &b.term {
+                Terminator::Call {
+                    callee: Callee::Func(id),
+                    ..
+                } => id.0 as usize == at,
+                _ => false,
+            })
+        })
+    };
+    let outside = (program.funcs.iter().enumerate()).find(|(at, f)| {
+        f.blocks.is_empty() && f.symbol != "velt_main" && !calls.contains(&f.symbol) && called(*at)
+    });
+    match outside {
+        Some((_, f)) => Err(format!("its code calls `{}`, defined outside it", f.symbol)),
+        None => Ok(()),
+    }
 }
 
 /// Was a hook of signature `sig` lowered as `prebuilt.rs` says it crosses: each number or `bool`
@@ -252,7 +401,7 @@ fn crosses(sig: &velt_common::hook_sig::FnSig, params: &[Ty], ret: Ty) -> bool {
     });
     let result = match sig.ret {
         T::Str => params.last() == Some(&Ty::Ptr) && ret == Ty::Unit,
-        T::Void => ret == Ty::Unit,
+        T::Void | T::Never => ret == Ty::Unit,
         _ => scalar(&sig.ret, ret),
     };
     each && result
@@ -261,7 +410,17 @@ fn crosses(sig: &velt_common::hook_sig::FnSig, params: &[Ty], ret: Ty) -> bool {
 /// The ids of the state declared in `private` (the module's private modules): its constants'
 /// thread-local values and static atomics, named as lowering names them (`velt_vir`
 /// `tls::stable_id` of the qualified name and value type) for each type a value can have.
-fn own_state(hir: &velt_sema::hir::Program, private: &[&str]) -> HashSet<u64> {
+fn own_state(names: &HashMap<u64, String>, private: &[&str]) -> HashSet<u64> {
+    let module = |name: &str| name.rsplit_once("::").map(|(m, _)| m.to_string());
+    (names.iter())
+        .filter(|(_, name)| module(name).is_some_and(|m| private.contains(&m.as_str())))
+        .map(|(&id, _)| id)
+        .collect()
+}
+
+/// Per id a module constant's state goes by (a thread-local value's, a static atomic's: its
+/// qualified name and its word's type, `velt_vir::tls::stable_id`), the constant's qualified name.
+fn state_names(hir: &velt_sema::hir::Program) -> HashMap<u64, String> {
     use velt_sema::hir::Def;
     const WORDS: [Ty; 11] = [
         Ty::I8,
@@ -276,48 +435,63 @@ fn own_state(hir: &velt_sema::hir::Program, private: &[&str]) -> HashSet<u64> {
         Ty::F64,
         Ty::Bool,
     ];
-    let mut own = HashSet::new();
+    let mut names = HashMap::new();
     for d in &hir.defs {
         let Def::Global(g) = d else { continue };
-        let Some((module, _)) = g.name.rsplit_once("::") else {
-            continue;
-        };
-        if private.contains(&module) {
-            for vt in WORDS {
-                own.insert(velt_vir::tls::stable_id(&format!("{}:{vt:?}", g.name)));
-            }
+        for vt in WORDS {
+            let id = velt_vir::tls::stable_id(&format!("{}:{vt:?}", g.name));
+            names.insert(id, g.name.clone());
         }
     }
-    own
+    names
 }
 
 /// `Err` where the object's code (its optimized functions with bodies, and the statics they name)
-/// holds state a program shares with it (module docs); `own` is the module's own ([`own_state`]),
-/// and `own_tls` the thread-local values it may use (`own` and `prebuilt::thread_shared`'s).
+/// holds state a program shares with it (module docs), naming each piece (by its constant, from
+/// `names`, [`state_names`]); `own` is the module's own ([`own_state`]), and `own_tls` the
+/// thread-local values it may use (`own` and `prebuilt::thread_shared`'s).
 fn shares_nothing(
     program: &vir::Program,
     own: &HashSet<u64>,
     own_tls: &HashSet<u64>,
+    names: &HashMap<u64, String>,
 ) -> Result<(), String> {
     let (externs, statics) = reached(program);
     let shared = ["velt_rt_module_state", "velt_tls_", "velt_rt_statics"];
-    let owned = |symbol: &str| {
-        velt_vir::tls::TlsCall::of_symbol(symbol).is_some_and(|c| own_tls.contains(&c.id()))
-    };
-    if let Some(e) = (externs.iter().map(|&e| &program.externs[e]))
-        .find(|e| shared.iter().any(|s| e.symbol.starts_with(s)) && !owned(&e.symbol))
-    {
-        return Err(format!("its code reaches `{}`", e.symbol));
+    let mut found = std::collections::BTreeSet::new();
+    for e in externs.iter().map(|&e| &program.externs[e]) {
+        if !shared.iter().any(|s| e.symbol.starts_with(s)) {
+            continue;
+        }
+        match velt_vir::tls::TlsCall::of_symbol(&e.symbol) {
+            Some(c) if own_tls.contains(&c.id()) => false,
+            Some(c) => match names.get(&c.id()) {
+                Some(name) => found.insert(format!("the thread-local value `{name}`")),
+                None => found.insert(format!("`{}`", e.symbol)),
+            },
+            None => found.insert(format!("`{}`", e.symbol)),
+        };
     }
-    let shared_static = |s: &vir::StaticData| {
+    for s in statics.iter().map(|&s| &program.statics[s]) {
         let shared =
             s.linkage != Linkage::Internal || s.mutable.is_some_and(|id| !own.contains(&id));
-        shared && !imported_process_static(s)
-    };
-    if statics.iter().any(|&s| shared_static(&program.statics[s])) {
-        return Err("its code reaches a static atomic or a named static".into());
+        if !shared || imported_process_static(s) {
+            continue;
+        }
+        let name = s.mutable.and_then(|id| names.get(&id));
+        found.insert(match (name, &s.symbol) {
+            (Some(name), _) => format!("the static atomic `{name}`"),
+            (None, Some(symbol)) => format!("the named static `{symbol}`"),
+            (None, None) => "a static atomic".to_string(),
+        });
     }
-    Ok(())
+    match found.is_empty() {
+        true => Ok(()),
+        false => Err(format!(
+            "its code reaches {}",
+            found.into_iter().collect::<Vec<_>>().join(", ")
+        )),
+    }
 }
 
 /// The module that keeps the blocks of module state (std/lang/hooks/module_blocks.velt): its
@@ -329,12 +503,19 @@ const BLOCKS_CODE: &str = "module__blocks";
 /// module hooks (its lock), module_blocks.velt's functions (the blocks and their table, which a
 /// copy in the object would split in two), or a call of that module's entry points
 /// (`velt_hook_module_*`, whose object only a program that reaches module state itself links).
-/// The exception is the object of module_blocks.velt itself (`private` names it, `prebuilt.rs`
-/// "State"): the blocks are its own state, which every program reaches through its entry points
+/// The exceptions are the objects that keep module state as their own (`private` names
+/// module_blocks.velt, `prebuilt.rs` "State"): module_blocks.velt's, and on WebAssembly the
+/// executor's (`lock`), which serves both (`prebuilt::EXECUTOR`) and whose module hooks are its lock: the
+/// blocks and the lock are their state, which every program reaches through the entry points
 /// alone.
-fn holds_no_module_state(program: &vir::Program, private: &[&str]) -> Result<(), String> {
+fn holds_no_module_state(
+    program: &vir::Program,
+    private: &[&str],
+    lock: bool,
+) -> Result<(), String> {
     let own = private.contains(&BLOCKS_MODULE);
-    let module_code = |s: &str| s.contains("schedModule") || (!own && s.contains(BLOCKS_CODE));
+    let module_code =
+        |s: &str| (!lock && s.contains("schedModule")) || (!own && s.contains(BLOCKS_CODE));
     if let Some(f) = (program.funcs.iter()).find(|f| module_code(&f.symbol) && !f.blocks.is_empty())
     {
         return Err(format!("its code reaches module state (`{}`)", f.symbol));
@@ -400,6 +581,12 @@ fn reached(program: &vir::Program) -> (Vec<usize>, Vec<usize>) {
         }
     }
     (externs.into_iter().collect(), statics.into_iter().collect())
+}
+
+/// Is `target` a JS host's (wasm32-unknown-unknown), whose executor's object also serves the
+/// turns the host drives (`prebuilt::HOST_MODULES`)?
+pub(super) fn js_host(target: &str) -> bool {
+    target.trim() == "wasm32-unknown-unknown"
 }
 
 #[cfg(test)]

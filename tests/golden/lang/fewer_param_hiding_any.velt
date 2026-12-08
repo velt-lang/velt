@@ -1,0 +1,6 @@
+// A function taking no parameter through `any`, widened (#3038): no function the program converts
+// to `any` takes more parameters, so nothing is dropped.
+const a: any = () => 7;
+const f = a as () => number;
+const g: (x: number) => number = f;
+console.log(g(5));

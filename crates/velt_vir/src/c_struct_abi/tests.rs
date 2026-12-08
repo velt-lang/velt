@@ -231,6 +231,40 @@ fn conventions_by_target() {
     assert_eq!(conv("aarch64-unknown-linux-gnu"), Some(LINUX_ARM));
     assert_eq!(conv("aarch64-unknown-linux-musl"), Some(LINUX_ARM));
     assert_eq!(conv("aarch64-apple-darwin"), Some(APPLE_ARM));
-    assert_eq!(conv("aarch64-pc-windows-msvc"), None);
-    assert_eq!(conv("wasm32-wasip1"), None);
+    assert_eq!(conv("aarch64-pc-windows-msvc"), Some(LINUX_ARM));
+    assert_eq!(conv("riscv64gc-unknown-linux-gnu"), None);
+    assert_eq!(conv("wasm32-wasip1"), Some(Conv::Wasm32));
+    assert_eq!(conv("wasm32-unknown-unknown"), Some(Conv::Wasm32));
+}
+
+/// clang's wasm32 C ABI: a struct of one scalar crosses as it, nested too; any other is `byval`
+/// and comes back through `sret`, whatever its size.
+#[test]
+fn wasm32_one_scalar_crosses_as_itself_any_other_struct_in_memory() {
+    let one = |shape| one(Conv::Wasm32, shape);
+    assert_eq!(one(s(&[(F32, 0)], 4, 4)), words(&[F32]));
+    assert_eq!(one(s(&[(U8, 0)], 1, 1)), words(&[U8]));
+    assert_eq!(one(s(&[(Bool, 0)], 1, 1)), words(&[Bool]));
+    assert_eq!(one(s(&[(I64, 0)], 8, 8)), words(&[I64]));
+    // Two fields, even of 8 bytes, and one field with tail padding: in memory.
+    assert_eq!(
+        one(s(&[(I32, 0), (I32, 4)], 8, 4)),
+        Pass::ByVal { size: 8, align: 4 }
+    );
+    assert_eq!(
+        one(s(&[(U8, 0), (U8, 1), (U8, 2)], 3, 1)),
+        Pass::ByVal { size: 3, align: 1 }
+    );
+    assert_eq!(
+        one(s(&[(I64, 0)], 16, 16)),
+        Pass::ByVal {
+            size: 16,
+            align: 16
+        }
+    );
+    let r = |shape: StructShape| plan(Conv::Wasm32, &[Arg::Scalar(I32)], Some(&shape));
+    let p = r(s(&[(F64, 0)], 8, 8));
+    assert_eq!((p.ret, p.args), (Ret::Words(vec![F64]), vec![Pass::Value]));
+    let p = r(s(&[(F32, 0), (F32, 4)], 8, 4));
+    assert_eq!(p.ret, Ret::Sret { size: 8, align: 4 });
 }

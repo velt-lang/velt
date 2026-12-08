@@ -23,10 +23,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
             cx,
             targs,
             glue: false,
+            concat_hint: false,
             many_strict: false,
             locals: vec![],
             blocks: vec![],
             half_locals: Default::default(),
+            inline_calls: vec![],
             block_locs: vec![],
             loc: None,
             caller_loc: None,
@@ -75,6 +77,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             scope_ends: FxHashMap::default(),
             asyncx: None,
             lazy_call: false,
+            view_widen: false,
             retain_hops: false,
             pending_borrows: vec![],
             share_binds: false,
@@ -101,6 +104,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
             in_reflect: false,
             ref_loads: false,
             epoch_exempt: false,
+            entry_no_steps: false,
+            joins: vec![],
+            cancelling: false,
             proxy_routes: false,
             any_call_routes: false,
             slot_catch: false,
@@ -110,6 +116,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             uncaught_glue: false,
             record_fill: 0,
             pads: Default::default(),
+            never_clean: Default::default(),
+            never_clean_added: Vec::new(),
         };
         lw.mode = lw.cx.cur_mode;
         lw.own_captures = lw.cx.cur_own;
@@ -147,6 +155,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Work::RcOverflow => Self::build_rc_overflow(cx),
             Work::ArrayAppend(t) => Self::build_array_append(cx, *t),
             Work::ArrayOwnerDrop => Self::build_array_owner_drop(cx),
+            Work::KeyOrderMove => Self::build_key_order_move(cx),
             Work::Main => Self::build_main(cx),
             Work::SyncMainRoot => Self::build_sync_main_root(cx),
             Work::MainFinish => Self::build_main_finish(cx),
@@ -160,6 +169,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Work::AllDrop(t) => Self::build_all_drop(cx, *t),
             Work::RaceBoxPoll(t) => Self::build_race_box_poll(cx, *t),
             Work::RaceBoxDrop(t) => Self::build_race_box_drop(cx, *t),
+            Work::SettledPoll => Self::build_settled_poll(cx),
             Work::WidenPoll(from, to) => Self::build_widen_poll(cx, *from, *to),
             Work::WidenDrop(from, to) => Self::build_widen_drop(cx, *from, *to),
             Work::AdoptPoll(p) => Self::build_adopt_poll(cx, *p),
@@ -174,6 +184,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Work::StaticsDrop => Self::build_statics_drop(cx),
             Work::ModuleAccess(a) => Self::build_module_access(cx, *a),
             Work::CExport(i) => Self::build_c_export(cx, *i),
+            Work::AddressThunk(def, targs) => Self::build_address_thunk(cx, *def, targs),
         }
     }
 

@@ -30,7 +30,7 @@ impl FnLower<'_, '_> {
                 if self.cx.proxiable(ty) {
                     self.proxy_guard(base);
                 }
-                let value = self.content(base, ty);
+                let value = self.field_content(base, ty, index);
                 proj(&value, Proj::Field(self.cx.vir_field(ty, index)))
             }
             TyKind::Shared(inner) => {
@@ -270,7 +270,7 @@ impl FnLower<'_, '_> {
         };
         let msg = self.narrowed_read_error(inner, word);
         let a = self.panic_text(&msg);
-        self.call_rt(super::rt::Rt::Panic, vec![a], None);
+        self.panic_call(a);
         self.switch_to(ok);
     }
 
@@ -291,7 +291,7 @@ impl FnLower<'_, '_> {
         self.switch_to(fail);
         let msg = self.narrowed_read_error(inner, "a value of another type");
         let a = self.panic_text(&msg);
-        self.call_rt(super::rt::Rt::Panic, vec![a], None);
+        self.panic_call(a);
         self.switch_to(ok);
     }
 
@@ -421,7 +421,7 @@ impl FnLower<'_, '_> {
                 self.note_member_use(base, bty, *index, target);
                 let bp = self.place_expr_with(base, pre);
                 if !self.captured_root(base) {
-                    self.target_barrier(&bp, bty);
+                    self.field_target_barrier(&bp, bty, *index);
                 }
                 let fp = self.field_place(&bp, bty, *index);
                 if let Some(msg) = test {
@@ -476,6 +476,9 @@ impl FnLower<'_, '_> {
         self.note_unset_pass(value);
         if let Some((d, c)) = self.c_global_of(place) {
             return self.c_global_assign(d, &c, value);
+        }
+        if let Some((field, v)) = self.spread_update(place, value) {
+            return self.assign_expr(&field, v);
         }
         if let hir::ExprKind::Field { base, index, .. } = &place.kind {
             let bty = self.sub(base.ty);
@@ -641,7 +644,9 @@ impl FnLower<'_, '_> {
             self.mode = super::LkMode::Deferred;
         }
         let undefined = drops && self.starts_undefined(place);
+        let order = self.order_before_assign(place, &p);
         self.store_assigned_in(flag, p, v, ty, shared, (drops, undefined));
+        self.order_written(order);
         self.mode = mode;
     }
 
@@ -677,21 +682,6 @@ impl FnLower<'_, '_> {
         if let Some(fp) = flag {
             self.assign(fp, Rvalue::Use(FnLower::ctrue()));
         }
-    }
-
-    /// The presence flag of the `presence` field the HIR `place` (at VIR place `p`) names.
-    pub(super) fn presence_place(&mut self, place: &hir::Expr, p: &Place) -> Option<Place> {
-        let hir::ExprKind::Field { base, index, .. } = &place.kind else {
-            return None;
-        };
-        let bt = self.sub(base.ty);
-        let slot = self.cx.presence_slot(bt, *index)?;
-        let mut fp = p.clone();
-        match fp.proj.last_mut() {
-            Some(Proj::Field(f)) => *f = slot,
-            _ => ice("presence of a field place without a field projection"),
-        }
-        Some(fp)
     }
 
     /// Assigning a field that was moved out of a local re-initializes it (nothing to drop).

@@ -1,0 +1,1 @@
+fewer_param_hide_vtable.velt:13:17: error: a `() => void` converts to `(f64, i64) => void` by passing it only the first arguments, and this program makes a `() => void` from a function taking parameters `() => void` doesn't list

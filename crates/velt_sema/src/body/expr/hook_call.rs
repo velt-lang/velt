@@ -14,7 +14,6 @@ use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use crate::body::FnCx;
-use crate::ctx::Item;
 use crate::hir::{self, TyId};
 
 impl FnCx<'_, '_> {
@@ -45,6 +44,18 @@ impl FnCx<'_, '_> {
             let msg = format!("the hook `{role}` is not a function");
             return self.hook_call_error(&msg, first.span, args);
         }
+        // `deepEqual` of a proxy (std/lang/hooks/proxy_equal.velt, #4274): only a program that has
+        // loaded `Proxy`, whose global brings that module, can hold one. Elsewhere the call is
+        // `false`, so no loading of std (on demand, up front or checked whole) demands the
+        // module, which would load `Proxy` and change how every operation on `any` is lowered.
+        if h.name == "deep_eq_proxy" && !self.uses_proxy() {
+            self.check_args_loose(rest);
+            return self.mk(
+                hir::ExprKind::Lit(hir::Lit::Bool(false)),
+                self.cx.ty.bool_,
+                span,
+            );
+        }
         let name = h.item.to_string();
         // Not loaded: the live walk loads it once live code calls it (`lazy_std/hook_stubs.rs`).
         let loaded = crate::collect::exports::std_module(self.cx, &h.module()).is_some();
@@ -68,10 +79,10 @@ impl FnCx<'_, '_> {
             self.check_args_loose(rest);
             return self.error_expr(span);
         }
-        self.cx.demand_std(&h.module());
-        let Some(Item::Def(d)) = self.cx.std_def(&h.qualified()) else {
-            let msg = format!("the hook `{role}` ({}) is not loaded", h.qualified());
-            return self.hook_call_error(&msg, first.span, args);
+        // Demanded; std without it after that is an ICE (reported by `hook_fn`).
+        let Some(d) = self.cx.hook_fn(h, first.span) else {
+            self.check_args_loose(args);
+            return self.error_expr(span);
         };
         self.fn_call(d, &name, type_args, rest, exp, span)
     }

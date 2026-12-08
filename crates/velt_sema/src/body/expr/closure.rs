@@ -21,12 +21,13 @@
 use velt_common::Span;
 use velt_syntax::ast;
 
+use super::closure_captures::mutated_captures;
 use super::closure_sig::Expected;
-use crate::body::stmt::void_op;
+use crate::body::stmt_shapes::void_op;
 use crate::body::{FnCx, Frame, LocalKind, Want};
 use crate::collect::fn_placeholder;
 use crate::defs::{BodyState, DefInfo, FnKind, ParamSig};
-use crate::hir::{self, Def, DefId, ExprKind as H, LocalId, PassMode, StmtKind as S, TyId};
+use crate::hir::{self, Def, DefId, ExprKind as H, LocalId, PassMode, StmtKind as S, TyId, TyKind};
 
 /// What [`FnCx::trial_frames`] saves.
 pub(crate) struct TrialFrames {
@@ -235,6 +236,11 @@ impl FnCx<'_, '_> {
                 })
                 .filter(|r| !self.cx.ty.has_error(*r)),
         };
+        // A context expecting a result that never arrives (the other arm of `c ? stop :
+        // async (s) => { … }`, `stop` an `async` function typed `Promise<never>`) leaves the
+        // result to the body: one that ends gives `void`, and the arms join as that (#4357).
+        let never_ctx = ret.is_none() && ret_ty.is_some_and(|r| self.cx.ty.is_bottom(r));
+        let ret_ty = ret_ty.filter(|_| !never_ctx);
         let def = match member {
             Some((_, _, d)) => d,
             None => self.alloc_closure(span),
@@ -247,7 +253,8 @@ impl FnCx<'_, '_> {
         frame.escaping = escaping || is_async;
         frame.discards_value = ret.is_none() && !is_async && ret_ty == Some(self.cx.ty.unit);
         frame.asserted_ret = ret.is_none() && self.asserted_fn == Some(e.span);
-        frame.never_end = ret.is_none() && (exp.is_none() || promise_callback);
+        frame.never_end = ret.is_none() && (exp.is_none() || promise_callback || never_ctx);
+        frame.never_ctx = never_ctx;
         frame.is_async = is_async;
         frame.return_site.ret_span = ret.filter(|_| !is_async).map(|t| t.span);
         frame.return_site.closure_at = Some(span);
@@ -265,6 +272,12 @@ impl FnCx<'_, '_> {
             std_callback.is_some() && ret.is_none() && ret_ty == Some(self.cx.ty.bool_);
         frame.trap_key = self.trap_key_of(e);
         frame.any_calls_kept = declared_err.is_some_and(|t| self.allows_no_any(t));
+        // A typed sort's comparator throws the error instead: the check that finds it has the
+        // sort take comparators that may throw (`Ctx::any_sort_found`, #4505).
+        let sorts = &self.cx.fn_sites;
+        let sort_cmp = !sorts.is_last() && sorts.sort_cmps.contains(&span);
+        frame.tdz_kept =
+            !sort_cmp && declared_err.is_some_and(|t| self.allows_no_reference_error(t));
         let saved = std::mem::replace(&mut self.f, frame);
         self.outer.push(saved);
         if let Some((g, m, _)) = member {
@@ -375,11 +388,18 @@ impl FnCx<'_, '_> {
         if declared_err.is_none() {
             self.provisional_slot(span, &frame.uncaught);
         }
+        // What it throws may check the bodies of the functions it calls, which run when it does.
+        self.cx.fn_value_depth += 1;
         let err = self.closure_error(def, declared_err, &frame, clause);
+        self.cx.fn_value_depth -= 1;
         if rest {
             self.cx.fn_sites.rest_closures.insert(def);
         }
         let fn_ty = self.closure_type(ptys.clone(), rest, body_ret, err, is_async);
+        // Defaulted parameters past the expected type's: hidden in it (`crate::fn_hiding`).
+        if n_params < params.len() {
+            self.cx.note_hidden(fn_ty, span, Some(def), false);
+        }
         let ret = if is_async {
             self.cx.ty.promise(body_ret)
         } else {
@@ -504,9 +524,20 @@ impl FnCx<'_, '_> {
                     Some(r) if r == self.cx.ty.unit && void_op(e).is_some() => {
                         self.expr_stmt(void_op(e).unwrap_or(e))
                     }
-                    Some(r) => self.returned(e, r),
+                    Some(r) => {
+                        // A result of `void | undefined` from context takes no length: the `push`
+                        // calls in it give nothing, as in an inferred result. (A `void` result
+                        // drops whatever the body gives.)
+                        let unit = self.cx.ty.unit;
+                        if matches!(self.cx.ty.kind(r), TyKind::Option(x, _) if *x == unit) {
+                            self.inferred_result(e);
+                        }
+                        self.returned(e, r)
+                    }
                     // `() => a` of a constant of widening literals: so is a call's result.
                     None => {
+                        // `(s) => log.push(s)` gives nothing: no function's type comes from `push`.
+                        self.inferred_result(e);
                         let h = self.expr(e, None, Want::Move);
                         self.f.widening_result = self.fresh_depth(e);
                         h
@@ -550,55 +581,18 @@ impl FnCx<'_, '_> {
                     Some(r) => r,
                     None => self.finish_inferred_ret(&mut block),
                 };
-                self.check_returns("closure", ret, span, &mut block, from_context);
+                self.check_returns(
+                    "closure",
+                    ret,
+                    span,
+                    &mut block,
+                    from_context,
+                    !from_context,
+                );
                 self.wrap_adopted(&mut block);
                 block
             }
         }
-    }
-
-    /// Final capture modes; the enclosing function must allow what the closure does.
-    pub(super) fn capture_modes(&mut self, frame: &Frame, span: Span) -> Vec<hir::Capture> {
-        let escaping = frame.escaping;
-        let mut out = vec![];
-        for c in &frame.captures {
-            let ty = frame.locals[c.inner.0 as usize].ty;
-            let copy = self.cx.is_copy(ty);
-            // A `const` captured while its initializer runs, and its flag: the cell itself,
-            // which closures created inside this one share too (`late_consts`).
-            let late = frame.late.caps.contains_key(&c.inner)
-                || frame.late.caps.values().any(|r| *r == Some(c.inner));
-            let escaping = escaping || late && !c.mutated;
-            let mode = match (escaping, c.mutated, copy) {
-                (false, true, _) => PassMode::BorrowMut,
-                (false, false, true) => PassMode::Copy,
-                (false, false, false) => PassMode::Borrow,
-                (true, false, true) => PassMode::Copy,
-                (true, _, _) => PassMode::Owned,
-            };
-            if mode == PassMode::BorrowMut {
-                let place = self.mk(H::Local(c.outer, hir::UseMode::BorrowMut), ty, span);
-                self.require_capture_mut(&place, c.outer);
-            }
-            out.push(hir::Capture {
-                outer: c.outer,
-                inner: c.inner,
-                mode,
-                share: false,
-            });
-        }
-        out
-    }
-
-    /// A non-escaping closure mutates enclosing variable `outer`.
-    fn require_capture_mut(&mut self, place: &hir::Expr, outer: LocalId) {
-        if self.local_kind(outer) == LocalKind::Const && self.cx.is_copy(place.ty) {
-            let name = self.f.locals[outer.0 as usize].name.clone();
-            self.cx
-                .err(format!("cannot assign twice to const `{name}`"), place.span);
-            return;
-        }
-        self.require_mutable(place, "mutate");
     }
 
     pub(super) fn finish_closure(&mut self, c: Checked) {
@@ -725,51 +719,4 @@ impl FnCx<'_, '_> {
         }
         sigs
     }
-
-    /// Closures nested in this one refer to its locals in their `Capture::outer`.
-    fn remap_nested_captures(&mut self, block: &mut hir::Block, map: &[LocalId]) {
-        let mut nested = vec![];
-        crate::visit::exprs_mut(block, &mut |e: &mut hir::Expr| {
-            if let H::Closure(d) = e.kind {
-                nested.push(d);
-            }
-        });
-        for d in nested {
-            if let Some(Def::Fn(f)) = &mut self.cx.defs[d.0 as usize] {
-                for c in &mut f.captures {
-                    c.outer = map[c.outer.0 as usize];
-                }
-            }
-        }
-    }
-}
-
-impl FnCx<'_, '_> {
-    /// What a closure with this frame changes through the closures it captured: a call of one of
-    /// those changes the same variable, wherever this one runs.
-    fn mutated_through(&self, frame: &Frame) -> Vec<(String, Span)> {
-        let mut out = vec![];
-        for c in &frame.captures {
-            if let Some(inner) = frame.closure_consts.get(&c.inner) {
-                let f = self.cx.fn_info(*inner);
-                out.extend(f.mutated_captures.iter().cloned());
-                out.extend(f.mutated_through.iter().cloned());
-            }
-        }
-        out
-    }
-}
-
-/// The captured variables a closure's body modifies, with the first place each is
-/// modified. They are only allowed when the closure stays on its task
-/// (`crate::ownership::local_async`).
-fn mutated_captures(frame: &Frame) -> Vec<(String, Span)> {
-    frame
-        .captures
-        .iter()
-        .filter_map(|c| {
-            let at = c.mutated_at?;
-            Some((frame.locals[c.inner.0 as usize].name.clone(), at))
-        })
-        .collect()
 }

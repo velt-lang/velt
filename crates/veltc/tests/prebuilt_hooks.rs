@@ -188,15 +188,81 @@ fn a_prebuilt_hook_calls_its_object_and_loads_its_module_without_one() {
             (found(&served), text(&served.stdout).as_str()),
             ("object", FIRST_OUT)
         );
-        // The probe's object, and std's float printer's (`number_shortest`): the program writes
-        // the f64s `value` returns.
+        // The probe's object, std's float printer's (`number_shortest`): the program writes
+        // the f64s `value` returns; and std's writer's (`out_native`).
         let err = text(&served.stderr);
         assert!(err.contains("number_shortest: object found"), "{err}");
-        assert!(err.contains("prebuilt hooks: 2 objects linked"), "{err}");
+        assert!(err.contains("prebuilt hooks: 3 objects linked"), "{err}");
         if mode == ["run"] {
             let check = velt(dir, "a.velt", FIRST, &["check"], &[]);
             assert_eq!(found(&check), "object");
         }
+    }
+}
+
+/// Standard output and standard error, the exit's flush among them, from several threads.
+const WRITES: &str = r#"async function main() {
+  console.log("one", 2, true);
+  process.stdout.write("partial ");
+  console.error("err", 4);
+  const lines = await Promise.all([1, 2, 3].map(async (i) => {
+    console.log("task", i);
+    return i;
+  }));
+  console.log(lines.length);
+  process.stdout.write("tail");
+  process.exit(0);
+}
+"#;
+const WRITES_OUT: &str = "one 2 true\npartial task 1\ntask 2\ntask 3\n3\ntail";
+
+/// std's writer of stdout and stderr is a prebuilt module (#2196), its buffers private to its
+/// object: a program that links the object writes what one compiling the writer does, stdout
+/// before stderr, and what an exit finds buffered, in debug and release builds.
+#[test]
+fn the_writer_s_object_writes_as_its_module_does() {
+    for mode in [&["run", "--release"][..], &["run"]] {
+        let tmp = test_dir::TestDir::new();
+        let dir = tmp.path();
+        let filled = velt(dir, "w.velt", WRITES, mode, &[FILL]);
+        let err = text(&filled.stderr);
+        assert!(err.contains("out_native: no object"), "{err}");
+        assert_eq!(text(&filled.stdout), WRITES_OUT);
+        let served = velt(dir, "w.velt", WRITES, mode, &[]);
+        let err = text(&served.stderr);
+        assert!(err.contains("out_native: object found"), "{mode:?}: {err}");
+        assert_eq!(text(&served.stdout), WRITES_OUT);
+        assert!(err.contains("err 4\n"), "{err}");
+    }
+}
+
+/// A program with an `RwLock` that writes a byte only inside a `read` callback, and prints an
+/// array through the objects: the objects call the writer's hooks by their plain symbols, which
+/// such a program lowers only in their checked and read versions of its own.
+const LOCKED: &str = r#"function main() {
+  const rw = new RwLock<number[]>([1, 2]);
+  const seen: number[][] = [];
+  rw.read((c) => {
+    seen.push(structuredClone(c));
+  });
+  console.log(seen);
+  rw.read((c) => console.log(c.length));
+}
+"#;
+
+/// A program with a lock set links the objects: the writer's call-outs are defined and exported
+/// in their plain versions, in debug and release builds.
+#[test]
+fn a_program_with_a_lock_set_links_the_objects() {
+    for mode in [&["run", "--release"][..], &["run"]] {
+        let tmp = test_dir::TestDir::new();
+        let dir = tmp.path();
+        let filled = velt(dir, "l.velt", LOCKED, mode, &[FILL]);
+        assert_eq!(text(&filled.stdout), "[ [ 1, 2 ] ]\n2\n");
+        let served = velt(dir, "l.velt", LOCKED, mode, &[]);
+        let err = text(&served.stderr);
+        assert!(err.contains(": object found"), "{mode:?}: {err}");
+        assert_eq!(text(&served.stdout), "[ [ 1, 2 ] ]\n2\n");
     }
 }
 
@@ -231,6 +297,48 @@ function main() {
     assert_eq!(outs[0].2, "12\n");
     assert_eq!(outs[0].2, outs[1].2);
     assert_eq!(outs[0].3, outs[1].3);
+}
+
+/// Two threads panicking in the object at once: the object calls the program's end of a panic
+/// (`prebuilt::calls_out`), whose guard is the program's value per thread, so each thread reports
+/// its own panic at most once, after what stdout holds, and the process ends with code 101, as
+/// with the module loaded in the object's place.
+#[test]
+fn two_threads_panicking_in_an_object_end_the_process() {
+    let src = r#"import { value } from "velt/zz_prebuilt";
+import { workerCount } from "velt/task";
+
+async function hit(s: string): Promise<f64> {
+  return value(s, 0, 3);
+}
+
+async function main() {
+  console.log("before");
+  const a = spawn(hit("12"), { worker: workerCount() > 1 ? 1 : 0 });
+  const b = spawn(hit("34"), { worker: 0 });
+  console.log(await a, await b);
+}
+"#;
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    let threads = ("VELT_THREADS", "2");
+    let mut found_in = vec![];
+    for env in [&[FILL, threads][..], &[threads]] {
+        let o = velt_output(dir, "t.velt", src, &["run", "--release"], env);
+        let err = text(&o.stderr);
+        let reports: Vec<&str> = (err.lines())
+            .filter(|l| l.contains("the end is past the string"))
+            .collect();
+        assert!(matches!(reports.len(), 1 | 2), "{err}");
+        assert!(
+            reports.iter().all(|l| l.contains("prebuilt_probe.velt:")),
+            "{err}"
+        );
+        assert_eq!(o.status.code(), Some(101), "{err}");
+        assert_eq!(text(&o.stdout), "before\n", "{err}");
+        found_in.push(found(&o));
+    }
+    assert_eq!(found_in, ["module", "object"]);
 }
 
 /// The object's key holds no program facts: the object stored for one program serves another
@@ -322,6 +430,11 @@ const ALONE: &[(&str, &str, &str)] = &[
         "[\n  100, 200, 300,\n  400, 500, 600,\n  700, 800\n]\n",
     ),
     (
+        "lang_hooks_inspect_quote",
+        "console.log([text]);",
+        "[ 'été' ]\n",
+    ),
+    (
         "lang_hooks_module_blocks",
         "count += 1;\n  console.log(count);",
         "4\n",
@@ -353,10 +466,16 @@ const ALONE: &[(&str, &str, &str)] = &[
         "const xs = [0.1, 2.5];\n  console.log(xs[xs.length - 1]);",
         "2.5\n",
     ),
+    ("lang_hooks_out_native", "console.log(text);", "été\n"),
     (
         "lang_hooks_process_argv",
         "console.log(args().length);",
         "0\n",
+    ),
+    (
+        "lang_hooks_str_order",
+        "console.log(text < \"z\", text > \"e\");",
+        "false true\n",
     ),
     (
         "lang_hooks_weak",
@@ -373,6 +492,11 @@ const ALONE: &[(&str, &str, &str)] = &[
         "lang_string_fill",
         "console.log(text.padStart(5, \"-\"));",
         "--été\n",
+    ),
+    (
+        "lang_string_join",
+        "console.log([text, text].join(\"-\"));",
+        "été-été\n",
     ),
     (
         "lang_string_positions",
@@ -394,9 +518,11 @@ const ALONE: &[(&str, &str, &str)] = &[
 /// A program that reaches one module's object links it, and needs nothing else of std.
 #[test]
 fn a_program_reaching_one_module_links_its_object() {
-    use velt_common::std_hooks::HOOKS;
+    use velt_common::std_hooks::{prebuilt, HOOKS};
     let tested = |m: &str| m == "lang_hooks_prebuilt_probe" || ALONE.iter().any(|(t, ..)| *t == m);
-    for h in HOOKS.iter().filter(|h| h.prebuilt) {
+    // The executor's modules have an object on WebAssembly only (tests/prebuilt_executor_wasm.rs).
+    let native = |m: &'static str| prebuilt::for_target(prebuilt::object_of(m, false), false);
+    for h in (HOOKS.iter()).filter(|h| h.prebuilt && native(h.module_entry)) {
         assert!(tested(h.module_entry), "add {} to ALONE", h.module_entry);
     }
     let tmp = test_dir::TestDir::new();

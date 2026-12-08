@@ -1,0 +1,57 @@
+// check: only with VELT_THREADS=1
+// check: also with VELT_THREADS=4 VELT_RESCUE=0
+// check: also with VELT_THREADS=8 VELT_RESCUE=0
+// A task spawned in a poll starts before a task that a timer woke by the end of that poll, as in
+// Node, where the spawned function starts in the poll itself (issue #4455). Each round spawns
+// `started` after `timed`'s sleep is due; in the rounds whose poll ends at a reactor turn, the
+// timer's wake was input and ran first. Both tasks stay on worker 0, where `main` runs: another
+// worker that took `timed` would run its timer's wake while `main`'s poll spins, and one that took
+// `started` would run it whenever it gets to it, orders of parallel workers, not this rule's. The
+// monitor's moves are off, as they may reorder wakes (#4454).
+// The rule covers a round only when `main`'s poll begins before the timer is due. On a loaded
+// machine the OS can stop worker 0 for a millisecond between `timed`'s sleep and `main`'s return
+// from `yieldNow`; the timer is then due before that poll, and its wake rightly runs first
+// (#4555). Such rounds are left out; at least 100 of the 130 must be checked.
+// Node twin: task_spawned_before_timer_input.mjs.
+function spin(ms: number): void {
+  const end = performance.now() + ms;
+  while (performance.now() < end) {}
+}
+
+const order: string[] = [];
+const slept: number[] = [];
+
+async function timed(i: number): Promise<void> {
+  slept.push(performance.now());
+  // timing: the timer's wake is the input this checks; it is due before `started` is spawned.
+  await sleep(1);
+  order.push(`t${i}`);
+}
+
+async function started(i: number): Promise<void> {
+  order.push(`s${i}`);
+}
+
+async function main(): Promise<void> {
+  let first = 0;
+  let checked = 0;
+  const rounds = 130;
+  for (let i = 0; i < rounds; i++) {
+    const t = spawn(timed(i), { worker: 0 });
+    await yieldNow();
+    // timing: half the sleep's millisecond, so that the timer is surely not due yet.
+    const covered = i < slept.length && performance.now() - slept[i] < 0.5;
+    spin(2);
+    const s = spawn(started(i), { worker: 0 });
+    await t;
+    await s;
+    if (covered) {
+      checked++;
+      if (order[order.length - 2] === `s${i}`) {
+        first++;
+      }
+    }
+  }
+  console.log(`spawned first in every round checked: ${first === checked}`);
+  console.log(`rounds checked: ${checked >= 100 ? "at least 100" : checked}`);
+}

@@ -1,0 +1,27 @@
+// The same through a closure taking an argument, with an object `const` and one of a class (it
+// crashed reading them unset): the `catch` takes the read's `ReferenceError`, as in Node (#4487).
+class P {
+  v: number;
+  constructor(v: number) {
+    this.v = v;
+  }
+}
+
+function main(): void {
+  const a = (x: number): void => {
+    b(x);
+  };
+  const b = (x: number): void => {
+    console.log("b " + (x + k.v) + " " + q.v);
+  };
+  try {
+    a(1);
+  } catch (e) {
+    console.log("caught");
+  }
+  const k = { v: 1 };
+  const q = new P(2);
+  a(2);
+}
+
+main();

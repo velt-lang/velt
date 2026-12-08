@@ -99,9 +99,23 @@ impl FnCx<'_, '_> {
                 Ok(self.unbox_dynamic(h, exp))
             }
             (Some(_), None) if self.dynamic_option(exp) => self.dynamic_to_dynamic_option(h, exp),
+            // An `object` where a `Record<string, any>` is expected, as TypeScript allows: the
+            // record views the object it holds, as `as Record<string, any>` makes it (#3055).
+            (Some(Dynamic::Object), None) if self.string_any_record(exp) => {
+                Ok(self.unbox_dynamic(h, exp))
+            }
             (Some(_), None) if !checked_from_unknown => Err(h),
             (Some(_), None) => Ok(self.unbox_dynamic(h, exp)),
         }
+    }
+
+    /// Is `t` a `Record<string, any>` (a value of which TypeScript lets any `object` be)? Not
+    /// one with named members, which an `object` need not have.
+    pub(super) fn string_any_record(&self, t: TyId) -> bool {
+        self.cx.record_view(t).is_none()
+            && self.record_args(t).is_some_and(|(k, v)| {
+                k == self.cx.ty.str_ && self.cx.dynamic(v) == Some(Dynamic::Any)
+            })
     }
 
     /// An `any` / `unknown` where a `never` is expected (also a `bigint` where velt/math's
@@ -303,6 +317,7 @@ impl FnCx<'_, '_> {
         self.cx.note_dyn_object_source(h.ty);
         if !self.cx.scopes[self.module].is_std {
             self.cx.note_any_held(h.ty);
+            self.note_held_text(h.ty);
         }
         let mut h = h;
         self.force_move(&mut h);
@@ -502,6 +517,8 @@ impl FnCx<'_, '_> {
         // An array of another element type becomes a view, which reads the array through `any`
         // (array_view_cast.rs).
         self.note_array_view_target(exp);
+        // So does a tuple of other element types (tuple_view_cast.rs).
+        self.note_tuple_view_target(exp);
         let members = match self.cx.union_members(exp) {
             Some(ms) => Some(ms),
             None if self.cx.lit_value(exp).is_some() => Some(vec![exp]),

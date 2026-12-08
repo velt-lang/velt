@@ -1,0 +1,71 @@
+// check: no leaks
+// `readableWithin(-1, signal)` again and again on one stream (a server's wait for the next
+// request): the stream keeps its wait for the signal from one wait to the next, and each wait
+// still ends when its signal is aborted: the same signal again, another signal while the kept
+// one is not aborted, a new one after it is, two waits at once with signals of their own, and a
+// stream closed while it keeps one (its signal aborted after: nothing left behind). Each read of
+// data is followed by one that finds nothing: `readableWithin` may say true while a read would
+// find nothing (on Windows a short read leaves the stream taken as readable until a read finds
+// nothing), and the next wait must wait.
+import { connect, listen } from "velt/net";
+import { AbortController } from "velt/task";
+
+async function main() {
+  const server = await listen("127.0.0.1:0");
+  const accepted = spawn(async () => await server.accept());
+  const c = await connect(`127.0.0.1:${server.port}`);
+  const s = await accepted;
+  const buf = new Uint8Array(16);
+  // Nothing to read yet: a new stream is taken as readable until a read finds nothing.
+  console.log("nothing yet:", s.tryRead(buf));
+
+  const a = new AbortController();
+  let w = s.readableWithin(-1, a.signal);
+  await c.write("x");
+  console.log("a, data:", await w, s.tryRead(buf), s.tryRead(buf));
+
+  const b = new AbortController();
+  w = s.readableWithin(-1, b.signal);
+  b.abort();
+  console.log("b (a kept), aborted:", await w);
+
+  // Aborted by another task, most likely while the wait sleeps (also before it began: the same
+  // output), which only the kept wait's wake reaches.
+  w = s.readableWithin(-1, a.signal);
+  const later = spawn(async () => {
+    // timing: only makes the abort likely to find the wait asleep; the output is the same either way
+    await sleep(20);
+    a.abort();
+  });
+  console.log("a again, aborted:", await w);
+  await later;
+
+  const n = new AbortController();
+  w = s.readableWithin(-1, n.signal);
+  await c.write("y");
+  console.log("new, data:", await w, s.tryRead(buf), s.tryRead(buf));
+  w = s.readableWithin(-1, n.signal);
+  n.abort();
+  console.log("new again, aborted:", await w);
+
+  const d = new AbortController();
+  const e = new AbortController();
+  const wd = s.readableWithin(-1, d.signal);
+  const we = s.readableWithin(-1, e.signal);
+  e.abort();
+  console.log("second of two, aborted:", await we);
+  await c.write("z");
+  console.log("first of two, data:", await wd, s.tryRead(buf), s.tryRead(buf));
+  d.abort();
+
+  const f = new AbortController();
+  w = s.readableWithin(-1, f.signal);
+  await c.write("w");
+  console.log("kept, data:", await w, s.tryRead(buf), s.tryRead(buf));
+  s.close();
+  f.abort();
+  console.log("closed, then aborted");
+
+  c.close();
+  server.close();
+}

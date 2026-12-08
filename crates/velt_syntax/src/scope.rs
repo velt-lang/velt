@@ -20,33 +20,39 @@ pub fn free_values<'a>(
     wanted: &(dyn Fn(&str) -> bool + Sync),
 ) -> Vec<&'a Ident> {
     crate::on_parser_thread(|| {
-        let mut w = Walker {
-            wanted,
-            scopes: vec![],
-            out: vec![],
-        };
-        let mut top = vec![];
-        for item in &module.items {
-            w.item_names(item, &mut top);
-        }
-        w.scopes.push(top);
-        for item in &module.items {
-            w.item(item);
-        }
-        let mut out = w.out;
+        let mut out = walk_module(module, wanted).out;
         out.sort_by_key(|id| id.span.lo);
         out
     })
 }
 
+/// Does anything in `module` declare a value named `name`, in any scope (a parameter, a local,
+/// a function, a class, an import)?
+pub fn declares(module: &Module, name: &str) -> bool {
+    crate::on_parser_thread(|| walk_module(module, &|n| n == name).declared.get())
+}
+
+/// The walk of `module` for the names `wanted` holds for.
+fn walk_module<'a, 'w>(
+    module: &'a Module,
+    wanted: &'w (dyn Fn(&str) -> bool + Sync),
+) -> Walker<'a, 'w> {
+    let mut w = Walker::new(wanted);
+    let mut top = vec![];
+    for item in &module.items {
+        w.item_names(item, &mut top);
+    }
+    w.scopes.push(top);
+    for item in &module.items {
+        w.item(item);
+    }
+    w
+}
+
 /// The identifiers of expression `e` (an arrow function, say) that name a value nothing inside
 /// `e` declares, as [`free_values`] finds them: the names `e` takes from its surroundings.
 pub fn free_in_expr(e: &Expr) -> Vec<&Ident> {
-    let mut w = Walker {
-        wanted: &|_| true,
-        scopes: vec![],
-        out: vec![],
-    };
+    let mut w = Walker::new(&|_| true);
     w.expr(e);
     w.out
 }
@@ -56,12 +62,24 @@ struct Walker<'a, 'w> {
     /// The wanted names each enclosing scope declares, innermost last.
     scopes: Vec<Vec<&'a str>>,
     out: Vec<&'a Ident>,
+    /// A wanted name is declared somewhere.
+    declared: std::cell::Cell<bool>,
 }
 
-impl<'a> Walker<'a, '_> {
+impl<'a, 'w> Walker<'a, 'w> {
+    fn new(wanted: &'w (dyn Fn(&str) -> bool + Sync)) -> Self {
+        Walker {
+            wanted,
+            scopes: vec![],
+            out: vec![],
+            declared: std::cell::Cell::new(false),
+        }
+    }
+
     fn bind(&self, id: &'a Ident, names: &mut Vec<&'a str>) {
         if (self.wanted)(&id.name) {
             names.push(&id.name);
+            self.declared.set(true);
         }
     }
 
@@ -430,7 +448,7 @@ impl<'a> Walker<'a, '_> {
         match &e.kind {
             E::Ident(id) => self.reference(id),
             E::Lit(_) | E::NumArray(_) | E::This | E::Super => {}
-            E::Template { exprs, .. } | E::Array(exprs) => self.exprs(exprs),
+            E::Template { exprs, .. } | E::Array(exprs) | E::Comma(exprs) => self.exprs(exprs),
             E::Unary { expr, .. }
             | E::Update { target: expr, .. }
             | E::Spread(expr)

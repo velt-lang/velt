@@ -12,7 +12,6 @@
 
 use velt_sema::hir::{self, TyId, TyKind, UseMode};
 
-use super::rt::Rt;
 use super::{cint, FnLower};
 use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Ty};
 
@@ -627,7 +626,7 @@ impl FnLower<'_, '_> {
         self.branch(unset, stop, go);
         self.switch_to(stop);
         let a = self.panic_text(msg);
-        self.call_rt(Rt::Panic, vec![a], None);
+        self.panic_call(a);
         self.switch_to(go);
     }
 

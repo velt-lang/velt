@@ -1,8 +1,8 @@
 // Prelude: `StringIterator`, the iterator of a string: one character (code point) per step.
 
+import { byteSlice } from "velt/lang/string/byte_slice";
 import { strAsciiWords, strByteAt, strByteLen } from "velt/lang/intrinsics";
-
-declare function velt_rt_str_byte_slice(s: string, start: u64, end: u64, units: u64): string;
+import { iteratorDone } from "velt/lang/iterator/done";
 
 /**
  * The iterator of a string (TS's `StringIterator<string>`): one character (code point) per
@@ -27,7 +27,7 @@ export class StringIterator implements IterableIterator<string>, IteratorObject<
   next(): IteratorResult<string> {
     const at = this.pos;
     if (at >= (strByteLen(this.text) as u64)) {
-      return { done: true };
+      return iteratorDone();
     }
     const b = strByteAt(this.text, at);
     if (b < 0x80) {
@@ -38,7 +38,7 @@ export class StringIterator implements IterableIterator<string>, IteratorObject<
     this.pos = at + n;
     // One code point: two units for four bytes (a pair), else one; the runtime counts nothing.
     const units: u64 = n == 4 ? 2 : 1;
-    return { value: velt_rt_str_byte_slice(this.text, at, at + n, units), done: false };
+    return { value: byteSlice(this.text, at, at + n, units), done: false };
   }
 
   /** The iterator itself. */

@@ -1,0 +1,86 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// An inline `Promise.all` with an `await` in an element after the first: what leaves it early, a
+// later element's throw (through an `await using` and a `finally` that await) and a function
+// never resumed, drops what its children hold once (#4224). Node prints the same (the file with
+// `main()` called, `yieldNow` as `setImmediate`).
+class Res {
+  name: string;
+  constructor(name: string) {
+    this.name = name;
+  }
+  async [Symbol.asyncDispose](): Promise<void> {
+    await yieldNow();
+    console.log("disposed", this.name);
+  }
+}
+
+async function text(n: number, turns: number): Promise<string> {
+  const s = "a string long enough for the heap " + n;
+  for (let i = 0; i < turns; i++) {
+    await yieldNow();
+  }
+  console.log("text", n);
+  return s + "!";
+}
+
+async function bad(n: number): Promise<number> {
+  await yieldNow();
+  if (n > 0) {
+    throw new Error("bad " + n);
+  }
+  return n;
+}
+
+async function using_(n: number): Promise<void> {
+  const held = "held, long enough for the heap " + n;
+  await using a = new Res("a" + n);
+  const r = await Promise.all([text(1, 1), text(2, 4), text(await bad(n), 1)]);
+  await using b = new Res("b" + n);
+  console.log(r.join(","), held, a.name, b.name);
+}
+
+async function loop(): Promise<void> {
+  for (let i = 0; i < 3; i++) {
+    try {
+      const r = await Promise.all([text(i, 2), text(await bad(i === 1 ? 5 : 0), 1), text(9, 0)]);
+      console.log("loop " + r.join(","));
+      if (i === 2) {
+        break;
+      }
+    } catch (e) {
+      console.log("caught", (e as Error).message);
+    } finally {
+      await yieldNow();
+      console.log("finally", i);
+    }
+  }
+}
+
+async function never(s: string): Promise<string> {
+  await new Promise<number>((resolve) => {});
+  return s;
+}
+
+async function stuck(n: number): Promise<number> {
+  await using a = new Res("stuck");
+  const held = "held by the stuck one, long enough " + n;
+  const r = await Promise.all([text(5, 1), never(held + "x"), text((await never(held)).length, 1)]);
+  console.log("not reached", r.length, a.name);
+  return n;
+}
+
+async function main() {
+  await using_(0);
+  try {
+    await using_(3);
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  await loop();
+  const s = stuck(1);
+  await text(8, 4);
+  const u = Promise.all([s]);
+  await text(10, 2);
+  console.log("end");
+}

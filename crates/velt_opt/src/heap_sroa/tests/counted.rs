@@ -219,6 +219,87 @@ fn a_counted_object_copied_in_a_loop_it_is_not_made_in_keeps_the_heap() {
     check(env.pb.finish(), &[0, 3], false);
 }
 
+/// `w = new(1, 2)`, joined to a pointer that escapes by a copy nothing reads, and named again
+/// (`q = w`) in a loop; with `other`, the loop also names another object by `q`. Returns the
+/// loop's sum of `q.0`.
+fn named_in_a_loop(other: bool) -> Program {
+    named_in_a_loop_of(other, true)
+}
+
+/// [`named_in_a_loop`]; without `escapes`, there is no escaping pointer and no copy into it.
+fn named_in_a_loop_of(other: bool, escapes: bool) -> Program {
+    let mut env = env();
+    let mut fb = FuncBuilder::export("main", &[I64], I64);
+    let n = fb.param(0);
+    let (w, v, a, q) = (fb.local(Ptr), fb.local(Ptr), fb.local(Ptr), fb.local(Ptr));
+    let (i, s, c, x) = (fb.local(I64), fb.local(I64), fb.local(Bool), fb.local(I64));
+    let b = fb.block();
+    fb.assign(b, i, Rvalue::Use(int(0, I64)));
+    fb.assign(b, s, Rvalue::Use(int(0, I64)));
+    fb.assign(b, c, bin(BinOp::Eq, copy_local(n), int(0, I64)));
+    let (escaping, makes) = (fb.block(), fb.block());
+    fb.branch(b, c, escaping, makes);
+    match escapes {
+        true => {
+            let after = fb.call(escaping, Callee::Extern(env.make), vec![], Some(a));
+            let args = vec![copy_local(a), int(0, I64)];
+            let after = fb.call(after, Callee::Extern(env.keep), args, None);
+            fb.ret(after, int(0, I64));
+        }
+        false => fb.ret(escaping, int(0, I64)),
+    }
+    let b = env.new_counted(&mut fb, makes, w, int(1, I64), int(2, I64));
+    let b = match other {
+        true => env.new_counted(&mut fb, b, v, int(3, I64), int(4, I64)),
+        false => b,
+    };
+    if escapes {
+        fb.assign(b, a, Rvalue::Use(copy_local(w)));
+    }
+    let (head, body, exit) = (fb.block(), fb.block(), fb.block());
+    fb.goto(b, head);
+    fb.assign(head, c, bin(BinOp::Lt, copy_local(i), copy_local(n)));
+    fb.branch(head, c, body, exit);
+    let mut end = body;
+    for named in if other { vec![w, v] } else { vec![w] } {
+        // Read in another block, so that the copy is not simply propagated.
+        fb.assign(end, q, Rvalue::Use(copy_local(named)));
+        let reads = fb.block();
+        fb.goto(end, reads);
+        fb.assign(reads, x, Rvalue::Use(copy_place(env.field(q, 0))));
+        fb.assign(reads, s, bin(BinOp::Add, copy_local(s), copy_local(x)));
+        end = reads;
+    }
+    fb.assign(end, i, bin(BinOp::Add, copy_local(i), int(1, I64)));
+    fb.goto(end, head);
+    let b = env.release(&mut fb, exit, w, 24);
+    let b = match other {
+        true => env.release(&mut fb, b, v, 24),
+        false => b,
+    };
+    fb.ret(b, copy_local(s));
+    env.pb.add(fb.finish());
+    env.pb.finish()
+}
+
+#[test]
+fn a_counted_object_named_again_in_a_loop_is_replaced_late() {
+    check(named_in_a_loop(false), &[0, 1, 5], false);
+    check_pass(named_in_a_loop(false), &[0, 1, 5], true, run_late);
+}
+
+/// Without a copy that joins it to anything: only its names keep it on the heap.
+#[test]
+fn a_counted_object_only_named_again_in_a_loop_is_replaced_late() {
+    check(named_in_a_loop_of(false, false), &[0, 1, 5], false);
+    check_pass(named_in_a_loop_of(false, false), &[0, 1, 5], true, run_late);
+}
+
+#[test]
+fn a_counted_object_one_of_two_in_a_loop_keeps_the_heap_late() {
+    check_pass(named_in_a_loop(true), &[0, 1, 5], false, run_late);
+}
+
 /// The weak-capable release of `w` (lowering's `release_weak`): `c as i64 > 1` decrements,
 /// `c == 1` frees, anything else (a weakly held object, `RC_WEAK` in the sign bit, or one the
 /// cycle collector buffered) calls `hook(w as u64)`, which answers whether this was the last
@@ -484,22 +565,49 @@ struct VtProgram {
 }
 
 fn vt_program(between: impl Fn(&mut FuncBuilder, BlockId, Local, AggId, StaticId)) -> VtProgram {
+    vt_program_with(1, false, between)
+}
+
+/// [`vt_program`] whose drop calls `keep` `keeps` times; with `hog`, the program also exports
+/// glue (`_Gdrop_3Hog`) calling a small function 300 times, which spends the inliner's budget in
+/// the first round.
+fn vt_program_with(
+    keeps: usize,
+    hog: bool,
+    between: impl Fn(&mut FuncBuilder, BlockId, Local, AggId, StaticId),
+) -> VtProgram {
     let mut env = env();
     let vt = env.pb.agg("Vt object", 16, 8, &[(Ptr, 0), (I64, 8)]);
     let vf = |w: Local, k: u32| Place {
         local: w,
         proj: vec![Proj::Deref(Ty::Agg(vt)), Proj::Field(k)],
     };
+    if hog {
+        let mut sb = FuncBuilder::internal("small", &[I64], I64);
+        let x = sb.param(0);
+        let b = sb.block();
+        for _ in 0..35 {
+            sb.assign(b, x, bin(BinOp::Mul, copy_local(x), int(3, I64)));
+        }
+        sb.ret(b, copy_local(x));
+        let small = env.pb.add(sb.finish());
+        let mut hb = FuncBuilder::export("_Gdrop_3Hog", &[I64], I64);
+        let x = hb.param(0);
+        let mut b = hb.block();
+        for _ in 0..300 {
+            b = hb.call(b, Callee::Func(small), vec![copy_local(x)], Some(x));
+        }
+        hb.ret(b, copy_local(x));
+        env.pb.add(hb.finish());
+    }
     let mut db = FuncBuilder::internal("drop", &[Ptr], Unit);
     let (w, y, h) = (db.param(0), db.local(I64), db.local(Ptr));
-    let b = db.block();
+    let mut b = db.block();
     db.assign(b, y, Rvalue::Use(copy_place(vf(w, 1))));
-    let b = db.call(
-        b,
-        Callee::Extern(env.keep),
-        vec![int(0, Ptr), copy_local(y)],
-        None,
-    );
+    for _ in 0..keeps {
+        let args = vec![int(0, Ptr), copy_local(y)];
+        b = db.call(b, Callee::Extern(env.keep), args, None);
+    }
     db.assign(b, h, bin(BinOp::PtrAdd, copy_local(w), int(-8, I64)));
     let args = vec![copy_local(h), int(24, U64), int(8, U64)];
     let b = db.call(b, Callee::Extern(env.free), args, None);
@@ -619,6 +727,36 @@ fn a_drop_through_a_known_vtable_ends_up_inlined_and_the_object_in_locals() {
         assert_eq!((allocs0, allocs1, leak1), (1, 0, 0), "{p}");
         assert_eq!(calls1, [format!("keep[{n}]")]);
     }
+}
+
+#[test]
+fn a_drop_made_direct_is_inlined_after_glue_spent_the_budget() {
+    // The same pipeline, with a drop past the trivial size (twenty `keep`s) and glue that spends
+    // the inliner's budget in the first round, before the drop's call is direct: the call is
+    // inlined all the same, so the object is replaced whatever the rest of the program spent (a
+    // loop's `DataView` stayed on the heap after a std that grew by a few functions).
+    let VtProgram { program, .. } = vt_program_with(20, true, |_, _, _, _, _| {});
+    let mut p = program.clone();
+    crate::optimize(&mut p, crate::OptLevel::Speed);
+    assert_valid(&p);
+    let hog = (p.funcs.iter()).find(|f| f.symbol == "_Gdrop_3Hog");
+    let small = (p.funcs.iter()).position(|f| f.symbol == "small");
+    let kept = small.map_or(0, |s| calls_to_id(hog.expect("hog kept"), s));
+    assert!(kept > 0, "the glue spent the budget: {p}");
+    for n in [0, 6] {
+        let (r0, allocs0, leak0, calls0) = run_main(&program, &[n]);
+        let (r1, allocs1, leak1, calls1) = run_main(&p, &[n]);
+        assert_eq!((r0, leak0, &calls0), (r1, leak1, &calls1), "{p}");
+        assert_eq!((allocs0, allocs1, leak1), (1, 0, 0), "{p}");
+        assert_eq!(calls1.len(), 20);
+    }
+}
+
+/// The direct calls of the function numbered `id` in `f`.
+fn calls_to_id(f: &Function, id: usize) -> usize {
+    crate::callgraph::direct_calls(f)
+        .filter(|c| c.0 as usize == id)
+        .count()
 }
 
 #[test]

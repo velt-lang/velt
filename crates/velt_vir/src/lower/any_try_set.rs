@@ -7,9 +7,11 @@
 //! - a setter, or a field that takes the value after a conversion (`value_accepts`: a number into
 //!   an integer field, a nothing into an option, a value one member of a union takes), answers
 //!   `ST_SLOW`, and std writes it through `AnySet` as without a view;
-//! - anything else answers `ST_KIND` (a value the field's type can't hold, a method, a getter
-//!   alone, `constructor`, a `readonly` field, a key the shape lacks): the view becomes the copy
-//!   that takes it (std/lang/hooks/any_record.velt, module docs), never a stop.
+//! - a value the field's type can't hold, a method, a getter alone, `constructor` or a
+//!   `readonly` field answers `ST_KIND`: the view becomes the copy that takes it
+//!   (std/lang/hooks/any_record.velt, module docs);
+//! - a key the shape has no member for answers `ST_ABSENT`: std stops with Node's `TypeError`
+//!   for an object that takes no new keys (#4472).
 //!
 //! A record takes a value of its own type under any key the same way; another source (an array,
 //! a proxy) answers `ST_UNSUPPORTED`, and std decides. `*v` is the caller's unless the answer is
@@ -28,10 +30,12 @@ use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Ty, STR_AGG};
 /// The slot of `Glue::AnyTrySet`.
 pub(super) const SLOT_TRY_SET: i128 = 19;
 /// A value no member of that key takes (a primitive or object the field's type can't hold, a
-/// method, a key the shape lacks): the view becomes the copy that takes it.
+/// method): the view becomes the copy that takes it.
 pub(super) const ST_KIND: i128 = 4;
 /// A value a setter, or the field after a conversion, takes: std writes it through `AnySet`.
 pub(super) const ST_SLOW: i128 = 5;
+/// A key the shape has no member for: std stops (module docs).
+pub(super) const ST_ABSENT: i128 = 6;
 
 impl FnLower<'_, '_> {
     /// The body of `Glue::AnyTrySet` for `ty` (module docs).
@@ -113,8 +117,30 @@ impl FnLower<'_, '_> {
             }
             self.switch_to(next);
         }
-        // A method, a getter alone, `constructor`, a key the shape has no member for: the copy.
-        self.ret_status(ST_KIND);
+        // A method, a getter alone, `constructor`: the copy.
+        let mut other: Vec<&str> = (members.iter())
+            .filter(|m| m.kind != DynMemberKind::Setter && !fields.contains(&m.name))
+            .map(|m| m.name.as_str())
+            .collect();
+        other.push("constructor");
+        other.sort_unstable();
+        other.dedup();
+        for name in other {
+            let next = self.on_key(key, name);
+            self.ret_status(ST_KIND);
+            self.switch_to(next);
+        }
+        // A standard library class's built-in members (`in` finds them on its prototype), and a
+        // typed array's elements: the copy, as before.
+        if let Some(b) = self.class_builtin(d) {
+            if b.typed_len.is_some() {
+                return self.ret_status(ST_KIND);
+            }
+            self.has_names(key, b.names, ST_KIND);
+            self.has_names(key, b.extra, ST_KIND);
+        }
+        // A key the shape has no member for.
+        self.ret_status(ST_ABSENT);
     }
 
     /// The write of the `any` at `*v` to field `i` of the `ty` at `vp` (module docs).
@@ -143,7 +169,10 @@ impl FnLower<'_, '_> {
                 (false, false) => self.any_take_own(&tmp, fty),
             };
             let fp = self.field_place(vp, ty, i);
+            // An optional key that becomes present goes last (key_order_word.rs).
+            let order = self.order_before_write(&fp, ty, i);
             self.any_replace(fp, val, fty);
+            self.order_written(order);
             self.ret_status(ST_OK);
             self.switch_to(other);
             if dynamic || literal {

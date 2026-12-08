@@ -39,11 +39,6 @@ pub fn char_code_at(s: &[u16], i: i64) -> i64 {
         .map_or(-1, |&u| u as i64)
 }
 
-/// `String.fromCharCode(code)`: `ToUint16`.
-pub fn from_char_code(code: i64) -> Vec<u16> {
-    vec![code as u16]
-}
-
 fn matches_at(s: &[u16], needle: &[u16], k: usize) -> bool {
     s.get(k..k + needle.len()) == Some(needle)
 }
@@ -81,11 +76,6 @@ pub fn starts_with(s: &[u16], prefix: &[u16]) -> bool {
 
 pub fn ends_with(s: &[u16], suffix: &[u16]) -> bool {
     s.ends_with(suffix)
-}
-
-/// `a < b` and friends: code-unit order, as -1 / 0 / 1.
-pub fn cmp(a: &[u16], b: &[u16]) -> i32 {
-    a.cmp(b) as i32
 }
 
 /// `s.split(sep)` (no limit).
@@ -343,9 +333,6 @@ mod tests {
                 );
             }
         }
-        for &(code, want) in js::FROM_CHAR_CODE {
-            assert_eq!(from_char_code(code), [want], "String.fromCharCode({code})");
-        }
         for &(s, n, idx, last, inc, starts, ends) in js::SEARCH {
             let (s, n) = (t(s), t(n));
             let m = format!("{} {}", show(s), show(n));
@@ -362,11 +349,6 @@ mod tests {
             assert_eq!(includes(s, n), inc, "includes {m}");
             assert_eq!(starts_with(s, n), starts, "startsWith {m}");
             assert_eq!(ends_with(s, n), ends, "endsWith {m}");
-        }
-        for &(a, want) in js::CMP {
-            for (b, &want) in want.iter().enumerate() {
-                assert_eq!(cmp(t(a), t(b)), want, "{} vs {}", show(t(a)), show(t(b)));
-            }
         }
         for &(s, sep, want) in js::SPLIT {
             let got = split(t(s), t(sep));

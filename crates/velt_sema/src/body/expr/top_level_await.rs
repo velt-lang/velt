@@ -1,19 +1,18 @@
 //! An `await` among the program's top-level statements (the root file's generated `async main`,
 //! https://veltlang.com/docs/reference/modules/), not inside a function they define: it tells the
-//! runtime where it waits, so that a program ending there writes Node's `Warning: Detected
-//! unsettled top-level await at <file>:<line>` and exits with code 13 (velt_rt
-//! `top_level_await.rs`, https://veltlang.com/docs/reference/async/):
+//! executor where it waits, so that a program ending there writes Node's `Warning: Detected
+//! unsettled top-level await at <file>:<line>` and exits with code 13 (std/lang/hooks/sched.velt
+//! `schedTlaAt`; velt_rt_wasm `top_level_await.rs`; https://veltlang.com/docs/reference/async/):
 //! `{ topLevelAwaitAt(site); await <operand> }`. The mark is no call: velt_vir lowers it to a
-//! `velt_rt_tla_at(site)` on the paths where the `await`s after it suspend, so an `await` that
-//! goes straight on costs nothing. An `await` in the operand of another one marks the outer
-//! location again once it has its value, since the outer one waits next:
+//! `velt_rt_tla_at(site)` (std's hook natively) on the paths where the `await`s after it suspend,
+//! so an `await` that goes straight on costs nothing. An `await` in the operand of another one
+//! marks the outer location again once it has its value, since the outer one waits next:
 //! `{ topLevelAwaitAt(inner); let v = await …; topLevelAwaitAt(outer); v }`. The operand
 //! stays the `await`'s own (a direct async call or generator step is embedded).
 
 use velt_common::Span;
 
 use crate::body::{FnCx, LocalKind};
-use crate::ctx::Item;
 use crate::hir::{self, Callee, ExprKind as H, Intrinsic, StmtKind as S, TyId, UseMode};
 use crate::hook_calls::{self as hooks, ty, HookTy};
 
@@ -33,14 +32,19 @@ impl FnCx<'_, '_> {
     /// `await operand` at `span`, settling with `ty`; at the top level it is marked with its
     /// location first (module docs).
     pub(crate) fn awaiting(&mut self, operand: hir::Expr, ty: TyId, span: Span) -> hir::Expr {
+        use velt_common::std_hooks::{hook_index, HOOKS};
+        // Without std (a unit test's check) the site is not marked; with std, a missing hook is
+        // an ICE.
         let at = match self.f.top_level {
-            true => self.cx.std_def(velt_common::std_hook!(top_level_await_at)),
+            true => self
+                .cx
+                .hook_fn(&HOOKS[hook_index::top_level_await_at], span),
             false => None,
         };
         let awaited = self.mk(H::Await(Box::new(operand)), ty, span);
-        let Some(Item::Def(_)) = at else {
+        if at.is_none() {
             return awaited;
-        };
+        }
         let unit = self.cx.ty.unit;
         let mut stmts = vec![self.store_site(span)];
         let Some(&outer) = self.f.top_level_outer.last() else {

@@ -1,0 +1,11 @@
+// An element deleted through a view of an array (`xs as Record<string, any>` of an `any`
+// holding an array): Node leaves a hole; Velt's arrays have none, so the delete stops the
+// program with Node's `TypeError` for a sealed array, which names it `[object Array]` (#4472,
+// std/lang/hooks/any_record.velt). A delete of an index past the end deletes nothing. Node twin:
+// record_view_array_delete.mjs (the array sealed).
+const xs: any = [1, 2, 3];
+const r = xs as Record<string, any>;
+delete r["5"];
+console.log(xs.length, r["0"]);
+delete r["0"];
+console.log("not reached");

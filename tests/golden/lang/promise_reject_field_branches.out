@@ -1,0 +1,14 @@
+both rej d
+second ok 1
+first rej g
+optional ok 1 1
+pair calls rej x | ok 2
+pair rejects rej ra | ok s
+object type rej oa | ok s
+both rej e
+second rej f
+first ok 1
+optional rej h 2
+pair calls ok 1 | rej y
+pair rejects ok 1 | rej rb
+object type ok 1 | rej ob

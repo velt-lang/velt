@@ -68,7 +68,7 @@ impl FnLower<'_, '_> {
             // An option held is its nothing (a value is unpacked when boxed).
             TyKind::Option(_, n) if n.has_null() => Operand::Const(Const::Float(0.0), Ty::F64),
             TyKind::Symbol => {
-                self.panic_msg("TypeError: Cannot convert a Symbol value to a number");
+                self.fault_type_error("Cannot convert a Symbol value to a number");
                 return self.terminate(Terminator::Unreachable);
             }
             _ => nan,

@@ -9,7 +9,7 @@ use velt_vir::vir::{BinOp, Linkage, Local};
 /// index, at)` with its own location `at`, then `i`. Returns the program and `check`'s id.
 fn two_checks(oob_returns: bool) -> (Program, usize) {
     let mut pb = ProgramBuilder::new();
-    let panic = pb.ext("velt_rt_panic", &[Ty::I64], Ty::Unit, true);
+    let panic = pb.ext("velt_test_panic", &[Ty::I64], Ty::Unit, true);
     let mut fb = FuncBuilder::internal("oob", &[Ty::I64, Ty::I64, Ty::Ptr], Ty::Unit);
     let b = fb.block();
     match oob_returns {

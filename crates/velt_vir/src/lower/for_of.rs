@@ -31,6 +31,11 @@ impl FnLower<'_, '_> {
         consume: bool,
         share_elems: bool,
     ) {
+        // `for (const x of boom())`: the loop is never reached (never_operand.rs).
+        if self.diverges(iter) {
+            self.expr_stmt(iter);
+            return;
+        }
         self.note_unset_use(iter, super::unset_reads::UnsetUse::Iterate);
         // A table is iterated where it is stored, whatever arrays of its type are in this
         // program: its header is the inline value.
