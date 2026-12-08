@@ -368,20 +368,10 @@ export function running(w: usize, k: usize, was: u32, mode: u32): u32 {
 /**
  * The generation of the last withdraw that left marks pending (sched_turn_ack.velt `withdraw`),
  * until the sums are equal again (0: none): until then, each run on the fast path counts what the
- * withdraw left (`staleMark`). A generation, so that a run whose sums are older than a newer
- * withdraw's does not clear it.
+ * withdraw left (`staleMark`). A generation (sched_turn_ack.velt `staleFrom`), so that a run
+ * whose sums are older than a newer withdraw's does not clear it.
  */
 export const STALE = new Atomic<u32>(0);
-const STALE_GEN = new Atomic<u32>(0);
-
-/** A withdraw left marks pending (sched_turn_ack.velt `withdraw`): a new generation. */
-export function staleFrom(): void {
-  let gen = STALE_GEN.add(1) + 1;
-  if (gen === 0) {
-    gen = STALE_GEN.add(1) + 1;
-  }
-  STALE.store(gen);
-}
 
 /**
  * Task `k` starts on worker `w` with no decision waiting: the end of the worker's last run, if

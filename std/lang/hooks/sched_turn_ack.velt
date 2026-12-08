@@ -368,9 +368,21 @@ export function withdraw(g: usize): void {
   m.st(g + t.E_TURN_FLIP, 0);
   if (marksPending(g)) {
     // Before the gate: a run that sees no decision waiting sees this too.
-    tw.staleFrom();
+    staleFrom();
   }
   tw.setGate(tw.gate() - 1);
+}
+
+/** The generations `staleFrom` hands out (sched_turn_work.velt `STALE`). */
+const STALE_GEN = new Atomic<u32>(0);
+
+/** A withdraw left marks pending: a new generation (sched_turn_work.velt `STALE`), never 0. */
+function staleFrom(): void {
+  let gen = STALE_GEN.add(1) + 1;
+  if (gen === 0) {
+    gen = STALE_GEN.add(1) + 1;
+  }
+  tw.STALE.store(gen);
 }
 
 /** Are marks pending: the ends summed are below the marks summed (as `counted` reads them)? */
