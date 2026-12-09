@@ -142,6 +142,14 @@ fn pointee(p: &hir::Program, t: TyId) -> Pointee {
     }
     match p.types.kind(t) {
         TyKind::Unit => Pointee::Void,
+        // `CFunction<F>` (#2187 step 5): `t` is the function type `F`.
+        TyKind::FnPtr { params, ret, .. } => Pointee::Fn(
+            params.iter().map(|&a| value_shape(p, a)).collect(),
+            Box::new(match p.types.kind(*ret) {
+                TyKind::Unit => Shape::Void,
+                _ => value_shape(p, *ret),
+            }),
+        ),
         TyKind::Ptr(_) => Pointee::Ptr(Box::new(pointee_of_ptr(p, t))),
         TyKind::Adt(d, _) => match p.def(*d) {
             Def::Adt(a) => Pointee::CType(a.name.rsplit("::").next().unwrap_or(&a.name).into()),
@@ -170,4 +178,13 @@ pub(super) fn field_shape(p: &hir::Program, t: TyId) -> Shape {
 /// A declaration's name without its module (`app::geom::Point` → `Point`): C's name.
 pub(super) fn short_name(name: &str) -> String {
     name.rsplit("::").next().unwrap_or(name).to_string()
+}
+
+/// What a value of type `t` passes by value (a parameter or the result of a `CFunction`'s `F`):
+/// a number, `bool` or a pointer.
+fn value_shape(p: &hir::Program, t: TyId) -> Shape {
+    match scalar_of(p, t) {
+        Some(s) => Shape::Scalar(s),
+        None => Shape::Ptr(pointee_of_ptr(p, t)),
+    }
 }

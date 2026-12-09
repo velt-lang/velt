@@ -136,6 +136,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         generated,
         decorators,
         c_exports,
+        c_callbacks,
         key_orders,
         literal_orders,
         fn_wrappers,
@@ -191,6 +192,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("generated", set(generated)),
         ("decorators", set(decorators)),
         ("c_exports", one(c_exports)),
+        ("c_callbacks", one(c_callbacks)),
         ("key_orders", one(key_orders)),
         ("literal_orders", one(literal_orders)),
         ("fn_wrappers", set(fn_wrappers)),
@@ -222,6 +224,7 @@ fn build(
     let any_calls_throw = cx.any_calls_flagged();
     let proxy_field_errors = cx.fn_sites.proxy_fields;
     let any_generators = cx.any_generators();
+    let c_callbacks = c_callbacks(&cx);
     let code_written = crate::ownership::code_written(&cx);
     let ctx::Ctx {
         ty,
@@ -302,6 +305,7 @@ fn build(
         any_fn_views,
         generated: generated.into_iter().collect(),
         decorators: std::mem::take(&mut cx.decorator_uses).into_iter().collect(),
+        c_callbacks,
         c_exports: std::mem::take(&mut cx.c_exports),
         key_orders: {
             let mut k = std::mem::take(&mut cx.key_orders);
@@ -317,6 +321,16 @@ fn build(
         },
     };
     (program, diags)
+}
+
+/// Does the program hand C Velt code to call: an `@export` or a `CFunction` conversion outside
+/// std (`Program::c_callbacks`)?
+fn c_callbacks(cx: &Ctx) -> bool {
+    let user = |d: hir::DefId| match cx.info.get(d.0 as usize) {
+        Some(crate::defs::DefInfo::Fn(f)) => cx.modules.get(f.module).is_some_and(|m| !m.is_std),
+        _ => false,
+    };
+    cx.c_exports.iter().any(|e| user(e.def)) || cx.c_thunks.iter().any(|&(d, _)| user(d))
 }
 
 #[cfg(test)]

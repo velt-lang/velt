@@ -292,6 +292,7 @@ impl<'h> Cx<'h> {
                 | Work::ModuleDrop
                 | Work::StaticsDrop
                 | Work::CExport(_)
+                | Work::CThunk(..)
                 | Work::AddressThunk(..)
                 | Work::ArrayGrow
                 | Work::ArrayTooLong
