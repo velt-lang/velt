@@ -138,9 +138,11 @@ impl Literals {
         out.scan_initializers(cx);
         out.index = ValueIndex::of_values(cx, &out.values);
         out.made_as = ValueIndex::of_types(cx, &out.made);
-        // The classes, from sema's information: `cx.defs` holds no ADT yet at this point.
-        for (i, info) in cx.info.iter().enumerate() {
-            let crate::defs::DefInfo::Adt(a) = info else {
+        // The classes, from sema's information: `cx.defs` holds no ADT yet at this point. Those
+        // of the modules the program has (`lazy_std::defs_of`: by units, std's unit holds every
+        // module, and reading a definition decodes it).
+        for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT) {
+            let crate::defs::DefInfo::Adt(a) = &cx.info[i] else {
                 continue;
             };
             if let Some(TyKind::Adt(b, _)) = a.base.map(|b| cx.ty.kind(b).clone()) {
@@ -153,8 +155,9 @@ impl Literals {
     /// Scan the initializers each class gives its own fields (`setup: F = (xs) => …`), and those
     /// it gives fields it inherits: they make function values and convert values too.
     fn scan_initializers(&mut self, cx: &Ctx) {
-        for info in &cx.info {
-            let crate::defs::DefInfo::Adt(a) = info else {
+        // The classes of the modules the program has (`lazy_std::defs_of`).
+        for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT) {
+            let crate::defs::DefInfo::Adt(a) = &cx.info[i] else {
                 continue;
             };
             let std = cx.scopes[a.module].is_std;

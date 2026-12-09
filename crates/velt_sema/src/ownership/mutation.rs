@@ -290,7 +290,9 @@ fn vtable_groups(cx: &Ctx) -> Vec<Vec<DefId>> {
         }
         d
     }
-    for i in 0..cx.info.len() {
+    // The classes of the modules the program has (`lazy_std::defs_of`: by units, std's unit holds
+    // every module, and reading a definition decodes it).
+    for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT) {
         let Some(a) = cx.adt(DefId(i as u32)) else {
             continue;
         };
@@ -388,7 +390,8 @@ fn iface_slots(cx: &Ctx) -> Vec<Group> {
         impls.entry(im.iface).or_default().push(&im.methods);
     }
     let mut out = vec![];
-    for i in 0..cx.info.len() {
+    // The interfaces of the modules the program has (`lazy_std::defs_of`).
+    for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::IFACE) {
         let iface = DefId(i as u32);
         let Some(info) = cx.iface(iface) else {
             continue;
