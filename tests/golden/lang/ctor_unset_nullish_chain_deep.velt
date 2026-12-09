@@ -1,0 +1,22 @@
+// `x.f ?? x.f ?? x.f ?? d` on an array field a constructor let escape unset (#4298): each `??`
+// tests the one before it, at any depth, so it gives `d`, as Node does, where it exited 139. Node's
+// output: the Node twin is ctor_unset_nullish_chain_deep.mjs.
+let n = 0;
+function cnt(): boolean {
+  n++;
+  return true;
+}
+function probe(x: H): void {
+  const c = x.f ?? x.f ?? x.f ?? [6];
+  console.log(c);
+}
+class H {
+  f: number[];
+  constructor() {
+    probe(this);
+    this.f = [1];
+  }
+}
+console.log("start");
+const h = new H();
+console.log("end");
