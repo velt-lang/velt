@@ -190,37 +190,39 @@ pub(crate) fn plan_groups(program: &vir::Program, count: GroupCount) -> Plan {
     for (f, &g) in group.iter().enumerate() {
         first[g] = first[g].min(f);
     }
-    // Three pools of units: std's (and glue); the program's own code and its packages', which
-    // edits change, in smaller units; and module state's code, which a module `let` changes, in
-    // one unit, so that a new `let` changes no unit of the others.
-    let group_side = |g: usize| (program.funcs.get(first[g])).map_or(STD, |f| side_of(&f.symbol));
-    let (std_units, own_units, state_units) = match count {
-        GroupCount::Fixed(n) => (n.max(1), 0, 0),
+    // Four pools of units: std's; the program's own code and its packages', which edits change,
+    // in smaller units; module state's code, which a module `let` changes, in one unit, so that a
+    // new `let` changes no unit of the others; and the groups glue starts ([`GLUE`]).
+    let group_pool = |g: usize| (program.funcs.get(first[g])).map_or(STD, |f| pool_of(&f.symbol));
+    let (std_units, own_units, state_units, glue_units) = match count {
+        GroupCount::Fixed(n) => (n.max(1), 0, 0, 0),
         GroupCount::BySize => {
-            let mut weight = [0usize; 3];
+            let mut weight = [0usize; 4];
             for (f, &g) in group.iter().enumerate() {
-                weight[group_side(g) as usize] += refs.weights[f];
+                weight[group_pool(g) as usize] += refs.weights[f];
             }
             (
                 weight[STD as usize].div_ceil(GROUP_UNIT_WEIGHT).max(1),
                 weight[OWN as usize].div_ceil(OWN_UNIT_WEIGHT),
                 usize::from(weight[MODULE_STATE as usize] > 0),
+                weight[GLUE as usize].div_ceil(GROUP_UNIT_WEIGHT),
             )
         }
     };
-    let total = std_units + own_units + state_units;
+    let total = std_units + own_units + state_units + glue_units;
     // A group of statics alone has no function, and no unit.
     let bucket: Vec<usize> = (0..groups)
         .map(|g| match program.funcs.get(first[g]) {
             None => 0,
             Some(f) => {
                 let h = symbol_hash(&f.symbol);
-                match group_side(g) {
+                match group_pool(g) {
                     MODULE_STATE if state_units > 0 => std_units + own_units,
-                    OWN | MODULE_STATE if own_units > 0 => {
-                        std_units + (h % own_units as u64) as usize
+                    OWN | MODULE_STATE if own_units > 0 => std_units + jump(h, own_units),
+                    GLUE if glue_units > 0 => {
+                        std_units + own_units + state_units + jump(h, glue_units)
                     }
-                    _ => (h % std_units as u64) as usize,
+                    _ => jump(h, std_units),
                 }
             }
         })
@@ -264,6 +266,19 @@ const OWN: u8 = 1;
 /// the hooks changed the units they landed in, and among the program's they moved its other
 /// functions between units (#2943).
 const MODULE_STATE: u8 = 2;
+/// ...and, as a pool but not a side (glue joins the groups of its std callers), the groups that
+/// glue starts: glue no std function calls, the glue of the program's types and of the `any`
+/// operations its edits make live. Among std's units, a first `any` in the entry file put new
+/// glue groups into every unit (#2943).
+const GLUE: u8 = 3;
+
+/// The pool of a group whose first function is `symbol` ([`plan_groups`]).
+fn pool_of(symbol: &str) -> u8 {
+    match side_of(symbol) {
+        STD if symbol.starts_with("_G") => GLUE,
+        side => side,
+    }
+}
 
 fn side_of(symbol: &str) -> u8 {
     let std = [
@@ -299,6 +314,21 @@ const OWN_UNIT_WEIGHT: usize = 4_000;
 
 /// [`plan_groups`]: a group stops growing at this weight.
 const GROUP_WEIGHT: usize = 2_000;
+
+/// The bucket of `key` among `buckets` (at least 1) by jump consistent hashing (Lamping and
+/// Veach): when the count grows by one, only a share of 1 / count of the keys moves to the new
+/// bucket, where `key % buckets` moved almost all of them. A pool's unit count follows its
+/// weight, so a program that grows past a multiple of [`GROUP_UNIT_WEIGHT`] would otherwise
+/// recompile every unit of the pool.
+pub(crate) fn jump(mut key: u64, buckets: usize) -> usize {
+    let (mut b, mut j) = (0u64, 0u64);
+    while j < buckets as u64 {
+        b = j;
+        key = key.wrapping_mul(2_862_933_555_777_941_757).wrapping_add(1);
+        j = ((b + 1) as f64 * ((1u64 << 31) as f64 / ((key >> 33) + 1) as f64)) as u64;
+    }
+    b as usize
+}
 
 /// FNV-1a of a symbol: the same in every build.
 fn symbol_hash(symbol: &str) -> u64 {

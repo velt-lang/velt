@@ -117,11 +117,23 @@ fn groups(
             .flat_map(|&v| preds[v].iter().copied())
             .min_by_key(|&p| (pos[p], p));
         let this_side = side_of(nodes);
+        // With sides (`groups_of`, where a unit's contents must not depend on the rest of the
+        // program), a component that several groups of its side refer to starts a group of its
+        // own: joined to its first referrer's, a new caller earlier in the program moved it, and
+        // the functions after it in that group, to another unit (#2943: a first call of a std
+        // function moved std's string helpers between four units). Referrers on another side
+        // (the program's calls of std) never take it in, so they don't count.
+        let shared = |g: usize| {
+            side.is_some()
+                && (nodes.iter().flat_map(|&v| preds[v].iter()))
+                    .any(|&p| group[p] != g && group_side.get(group[p]) == Some(&this_side))
+        };
         let joined = first.map(|p| group[p]).filter(|&g| {
             !exported
                 && weight <= SMALL_COMPONENT_WEIGHT
                 && group_weight[g] + weight <= cap
                 && (side.is_none() || group_side[g] == this_side)
+                && !shared(g)
         });
         let g = joined.unwrap_or_else(|| {
             group_weight.push(0);

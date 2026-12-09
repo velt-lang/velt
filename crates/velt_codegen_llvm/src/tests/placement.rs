@@ -394,6 +394,133 @@ fn std_and_the_programs_code_get_units_of_their_own() {
     assert!(own_units.len() >= 8, "{own_units:?}");
 }
 
+/// The groups glue starts (glue only the program calls) go to units of their own: new glue, such
+/// as the `any` operations a program's first `any` makes live, changes none of std's units,
+/// while glue a std function calls stays in its caller's group (#2943).
+#[test]
+fn glue_the_program_makes_live_changes_no_std_unit() {
+    let make = |glue: usize| {
+        // main, s1..s30 (s1 calls the glue `_Gdrop_lib`), `_Gdrop_lib`, then `glue` new glue
+        // groups that only main calls.
+        let callees: Vec<usize> = (1..=30).chain(32..32 + glue).collect();
+        let mut specs = vec![spec("main", 10, &callees)];
+        specs.push(spec("_V3stdP4langN2s1", 1_500, &[31]));
+        for i in 2..=30 {
+            specs.push(spec(&format!("_V3stdP4langN3s{i}"), 1_500, &[]));
+        }
+        specs.push(spec("_Gdrop_lib", 5, &[]));
+        for i in 0..glue {
+            specs.push(spec(&format!("_Ganysame_t{i}"), 1_500, &[]));
+        }
+        program(&specs)
+    };
+    let (before, after) = (make(0), make(30));
+    let (a, b) = (
+        plan_groups(&before, GroupCount::BySize),
+        plan_groups(&after, GroupCount::BySize),
+    );
+    let (oa, ob) = (
+        owners(&a, before.funcs.len()),
+        owners(&b, after.funcs.len()),
+    );
+    // std's functions and the glue std calls keep their units...
+    assert_eq!(oa[1..=31], ob[1..=31]);
+    assert_eq!(ob[1], ob[31], "the glue s1 calls goes with s1");
+    // ...and the new glue is in units no std function is in.
+    let std_units: std::collections::BTreeSet<usize> = ob[1..=31].iter().copied().collect();
+    let glue_units: std::collections::BTreeSet<usize> = ob[32..62].iter().copied().collect();
+    assert!(
+        std_units.is_disjoint(&glue_units),
+        "{std_units:?} {glue_units:?}"
+    );
+    for (ua, ub) in a.units.iter().zip(&b.units).take(std_units.len()) {
+        assert_eq!(ua.defines, ub.defines);
+    }
+}
+
+/// A helper that several groups call starts a group of its own: a new caller earlier in the
+/// program (the first call of a std function) moves it to no other unit, and nothing after it
+/// either (#2943). A helper with one caller still goes with it.
+#[test]
+fn a_new_caller_moves_no_shared_helper() {
+    let make = |new_caller: bool| {
+        // [n] a1..a20 (each 1,500 statements; a(2k-1) and a(2k) share the helper h(k), a(2k-1)
+        // also calls its own helper o(k)), h1..h10, o1..o10.
+        let mut names: Vec<(String, usize, Vec<String>)> = vec![];
+        if new_caller {
+            names.push((
+                "_V3stdP4langN1n".into(),
+                1_500,
+                vec!["_V3stdP4langN2h1".into()],
+            ));
+        }
+        for i in 1..=20usize {
+            let k = i.div_ceil(2);
+            let mut calls = vec![format!("_V3stdP4langN2h{k}")];
+            if i % 2 == 1 {
+                calls.push(format!("_V3stdP4langN2o{k}"));
+            }
+            names.push((format!("_V3stdP4langN2a{i}"), 1_500, calls));
+        }
+        for k in 1..=10 {
+            names.push((format!("_V3stdP4langN2h{k}"), 5, vec![]));
+            names.push((format!("_V3stdP4langN2o{k}"), 5, vec![]));
+        }
+        let index = |s: &str| names.iter().position(|(n, _, _)| n == s).expect("defined") + 1;
+        // main calls the callers (a helper's first referrer must be on its side to join it).
+        let callers: Vec<usize> = (names.iter().enumerate())
+            .filter(|(_, (n, _, _))| !n.contains("N2h") && !n.contains("N2o"))
+            .map(|(i, _)| i + 1)
+            .collect();
+        let mut specs = vec![spec("main", 10, &callers)];
+        for (name, stmts, calls) in &names {
+            let callees: Vec<usize> = calls.iter().map(|c| index(c)).collect();
+            specs.push(spec(name, *stmts, &callees));
+        }
+        let p = program(&specs);
+        let plan = plan_groups(&p, GroupCount::Fixed(8));
+        let owner = owners(&plan, p.funcs.len());
+        (p.funcs.iter().map(|f| f.symbol.clone()))
+            .zip(owner)
+            .collect::<std::collections::BTreeMap<String, usize>>()
+    };
+    let (before, after) = (make(false), make(true));
+    for (name, unit) in &before {
+        if name != "main" {
+            assert_eq!(after.get(name), Some(unit), "{name} moved");
+        }
+    }
+    for k in 1..=10 {
+        let own = format!("_V3stdP4langN2o{k}");
+        let caller = format!("_V3stdP4langN2a{}", 2 * k - 1);
+        assert_eq!(
+            before[&own], before[&caller],
+            "o{k} goes with its one caller"
+        );
+    }
+}
+
+/// A pool's units by jump hashing (`units::jump`): one more unit takes about 1 / count of the
+/// groups, and every group that moves goes to the new unit, so the other units keep the rest.
+#[test]
+fn one_more_unit_moves_few_groups() {
+    for n in [1usize, 2, 5, 12] {
+        let mut moved = 0;
+        for k in 0..6_000u64 {
+            let key = k.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x5555;
+            let (was, now) = (crate::units::jump(key, n), crate::units::jump(key, n + 1));
+            assert!(was < n && now <= n, "{key}: {was} {now}");
+            if was != now {
+                assert_eq!(now, n, "{key} moved to an old unit");
+                moved += 1;
+            }
+        }
+        let share = f64::from(moved) / 6_000.0;
+        let want = 1.0 / (n + 1) as f64;
+        assert!((share - want).abs() < 0.03, "{n} units: {share} moved");
+    }
+}
+
 /// std's module-state hooks and module state's functions go to a unit of their own, apart from
 /// std's code and the program's: a program's first module-level `let` makes more of them live,
 /// and among std's units they changed the units they landed in, among the program's they moved
