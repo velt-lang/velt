@@ -235,14 +235,14 @@ encoding/json/index.velt 2f6.01ea2d1ed6b49441
 encoding/json/key_list.velt d10.0e1da787d3217a05
 encoding/json/node_syntax.velt 29db.229d872f0c7942ab
 encoding/json/options.velt 5d2.4c4f58991d80fc1a
-encoding/json/reader.velt 23c0.aef6f9ed886d5f7f
+encoding/json/reader.velt 23dc.eb1f0825cad27040
 encoding/json/reader_ops.velt 17af.4735f5ceebd3d9d3
-encoding/json/reader_steps.velt 1d9c.be400314fff23c41
+encoding/json/reader_steps.velt 1db6.5754c5280a56f3ef
 encoding/json/reads.velt a91.f443e5dcf3bf289c
 encoding/json/relayout.velt 2331.9568d178f580b1fd
 encoding/json/replace_ops.velt 203d.1e3af109be715008
 encoding/json/replaced.velt aaa.47fea8fa19a6cb0f
-encoding/json/scan.velt 34ba.7b911c5f9dc4b902 countOnes
+encoding/json/scan.velt 34d6.a11151b62351e23b countOnes
 encoding/json/scan_escape.velt 1661.ff42beb3bc5d6896
 encoding/json/scan_number.velt 1a5b.33bb1bca96a573ce
 encoding/json/tape.velt 22c5.c2bc3bda94c4973e
@@ -282,7 +282,7 @@ ffi/errno_windows.velt 30d.9972c55d75be0ddc
 ffi/export.velt 566.6ce0b2ceab770744
 ffi/index.velt 66d.ac8f93c10eba745e
 ffi/out.velt 6f3.7a698641ceea2082
-ffi/ptr.velt ef8.78a08b171d8c6af7
+ffi/ptr.velt 1141.e749f41b8ef8ffd3
 ffi/read.velt 5d2.0b7fba72f919ba4b
 ffi/ref.velt 2bb.9dcc277b3ebd67d7
 ffi/str_bytes.velt 8fd.0e92a1271f11f208
@@ -328,7 +328,7 @@ fs/mapped_bytes.velt 1de5.1b1dd10eb58ea326
 fs/mapped_counted.velt 2248.38affaef7b295383
 fs/mapped_file.velt 5fbf.6c0ba5d6b8628758
 fs/mapped_part.velt 15d1.a26d90eea8bc72f2
-fs/mapped_posix.velt 246d.aa16d94b945e0673
+fs/mapped_posix.velt 2493.ad54f5e6e5b94c42
 fs/mapped_win32.velt 1d09.ec564e22068f294b
 fs/metadata.velt a6f.d4bbf12e5d9819b4
 fs/open_read_options.velt 265.bba67d2bd45db301
@@ -399,7 +399,7 @@ host/rt.velt 2a2.791f4a8ae8c214c6
 host/rt_native.velt 228.f93b76afe331a168
 host/worker/index.velt 1a2.6d9b34dc48111bd7
 host/worker/requests.velt 94e.3aa05a040440cb76
-imports.velt 6bb1.6eccc3ec67e77a36
+imports.velt 6d3e.d30d756e635986fc
 io/error.velt 273.39c617e3a79f323a
 io/index.velt 25d.6822a90f2cb602a0
 io/streams/byte_source.velt 686.db7f0bd1a5ac88ed
@@ -516,6 +516,8 @@ lang/hooks/fn_props_core.velt 2429.56d79278bb0a0e73
 lang/hooks/fn_props_env.velt 293d.281a23a1b3f9854d
 lang/hooks/fn_props_map.velt fcd.4c47ad96731d63f2
 lang/hooks/fn_props_mem.velt 5a5.a8666192da42cf5e
+lang/hooks/foreign_loop_linux.velt 2062.eb2f605f0e555d14
+lang/hooks/foreign_loop_none.velt 2a4.307f9bb98d557afb
 lang/hooks/frozen.velt 1748.b0da2d944fdee91b
 lang/hooks/futex_linux.velt 52e.90ad0db18609d129
 lang/hooks/heap.velt 1b2b.b463cc23f3947b50
@@ -544,7 +546,7 @@ lang/hooks/int_store.velt 829.626617b8f4d827cb
 lang/hooks/iter.velt 2cb.bc6ad44298757fc6
 lang/hooks/json.velt 44f.51bb8c79404f8926
 lang/hooks/json_replace.velt 5f9.332811df9dd63219
-lang/hooks/keys.velt 31ae.2dfd6942d60d6920
+lang/hooks/keys.velt 3256.aaec8bb172e4aaad
 lang/hooks/lasting_c.velt b10.26a1db6a83fed222
 lang/hooks/lasting_js.velt 8e2.2074b07852774b24
 lang/hooks/locale_case.velt 862.6a73c9650325fa41
@@ -621,12 +623,14 @@ lang/hooks/sched_exit.velt 3444.97d61eba63bb4384
 lang/hooks/sched_feeds.velt 5c2.f37b2709bf032ea7
 lang/hooks/sched_fire.velt 208f.1d7ece870cadde8a
 lang/hooks/sched_foreign.velt 39eb.fa031496a00fbba0
+lang/hooks/sched_foreign_loop.velt 3482.43b73ae6bd41d647
+lang/hooks/sched_foreign_loop_turn.velt 89f.22ce34d3ba85fc2c
 lang/hooks/sched_foreign_timer.velt 1353.7fbea8bac1d7db37
 lang/hooks/sched_fut_root.velt 449.54d3963bc14f7739
 lang/hooks/sched_gather.velt dbd.a4d3609bf124d4a2
 lang/hooks/sched_host.velt 2192.7623ec675849d116
 lang/hooks/sched_id.velt 9f9.7a82f9ea6503d105
-lang/hooks/sched_io.velt 47e5.49d2328232bab4d7
+lang/hooks/sched_io.velt 4a0f.c81312d2e5bbb2e5
 lang/hooks/sched_io_table.velt 3446.b62c865b68f4aa3e
 lang/hooks/sched_io_wait.velt 3947.d54917f470bdde96
 lang/hooks/sched_io_write.velt 22ed.8a2b36ff37611c01
@@ -666,7 +670,7 @@ lang/hooks/sched_order_move.velt 1ed8.f7e664665531a00a
 lang/hooks/sched_order_pass.velt 359f.082ebee219f59cf8
 lang/hooks/sched_order_wait.velt 1e27.9b21c97b28417cf6
 lang/hooks/sched_order_waits.velt 334.0403fe96282755c4
-lang/hooks/sched_park.velt 2ff7.736f9a0c57a28d9c
+lang/hooks/sched_park.velt 3780.6764d1b5f5e266e9
 lang/hooks/sched_peek.velt 58a.89d07142e6a364e3
 lang/hooks/sched_queue.velt 4225.fa9a20579b4c611d
 lang/hooks/sched_race.velt 22f3.a529a55519340444
@@ -795,7 +799,7 @@ lang/intrinsics/atomic.velt 9a3.cabf03fddb3d32bd
 lang/intrinsics/compare.velt 566.f36eb532a7d3d8a7
 lang/intrinsics/decorators.velt 2187.baf7eb7fb601ae94
 lang/intrinsics/future.velt c83.c00f7d8e6438dad8
-lang/intrinsics/generator.velt b8b.8ef9b82095447576
+lang/intrinsics/generator.velt c36.b252cfe050d64dd9
 lang/intrinsics/hook_call.velt 2a8.9e8720693701b67e
 lang/intrinsics/index.velt 10b6.2e509f36b027edd4
 lang/intrinsics/math.velt 31f.94701f372f8f5404
@@ -1040,7 +1044,7 @@ net/http/fetch/client/h2/session.velt 2f96.c131c33ad7db2baa
 net/http/fetch/client/h2/settings.velt 740.ceda33ae8199e755
 net/http/fetch/client/h2/stream.velt 512.d2c5940b64bd8284
 net/http/fetch/client/head.velt 2253.6f2e0851692add2c
-net/http/fetch/client/head_chars.velt 8e2.2c2a9e008675be4f
+net/http/fetch/client/head_chars.velt 924.484f83d9294a4706
 net/http/fetch/client/no_proxy.velt 215f.b363e03f7fb3e556
 net/http/fetch/client/proxy.velt 2412.e1a28778e0a1d1b9
 net/http/fetch/client/send.velt 24df.74615f120f3c1b28
@@ -1050,7 +1054,7 @@ net/http/fetch/client/transport/js_fetched.velt 16e9.5d86fd2a978e637d
 net/http/fetch/client/transport/js_host.velt b74.9d1371f75e99d8d0
 net/http/fetch/client/transport/native.velt 10a.f4e834c382e074be
 net/http/fetch/client/tunnel.velt ea9.d06ede47bf6e135b
-net/http/fetch/client/wire.velt 1932.ed1f832ae2b6c7b6
+net/http/fetch/client/wire.velt 1975.1764ebda851ed063
 net/http/fetch/fetch.velt 1c58.75636439c739ef5b
 net/http/fetch/file.velt 4c3.ab5e4460cee8354d
 net/http/fetch/file_property_bag.velt 105.7c2ea70e7567a478
@@ -1243,7 +1247,7 @@ prelude/array_iterator.velt 455.32e8784f3f8cf3ce
 prelude/array_join.velt 1e23.a233d626cfbd2f45
 prelude/array_nested.velt 1456.e84f3ed8a6acd84d
 prelude/assert.velt a36.c656e3f66cd9e63a
-prelude/async_generator.velt 167d.56245c999e04b34a
+prelude/async_generator.velt 1c2b.4a2f53007feed7f1
 prelude/atomic.velt 1b2b.70983452f75cdc61
 prelude/bigint/convert.velt 757.3a0cb50350d475e1
 prelude/bits.velt 3083.d879b464de53a580 leadingZeros trailingZeros countOnes rotateLeft rotateRight swapBytes toBits fromBits
@@ -1303,7 +1307,7 @@ prelude/hooks.velt b1.d1e3306ed48dfd5b
 prelude/index.velt 5d1.4a266d2407320b65
 prelude/int_arith.velt 2c3f.39838e7a829d1e58 checkedAdd saturatingAdd wrappingAdd checkedSub saturatingSub wrappingSub checkedMul saturatingMul wrappingMul
 prelude/int_arith_wide.velt 1c4f.da2e396fea544fb3 checkedAdd saturatingAdd wrappingAdd checkedSub saturatingSub wrappingSub checkedMul saturatingMul wrappingMul
-prelude/iter.velt 23fd.7a6c6ce656b97433
+prelude/iter.velt 2b86.3fe889d501c5962c
 prelude/json/json.velt 1099.387af66cb493f71b
 prelude/json/json_any.velt 18d4.64e4019f29d0cc0f
 prelude/json/json_error.velt 4ab.6c0adcb998c953e6
@@ -1361,7 +1365,7 @@ process/child/exec_result.velt 252.10f54bff67893ad1
 process/child/exec_sync.velt 328.17c18f13773df1c7
 process/child/exec_sync_posix.velt 21e9.f3901f621e9beef1
 process/child/exec_sync_win32.velt 1f45.bc28afdc5a5a1c9d
-process/child/exit_win32.velt e3f.0f1307469d54315e
+process/child/exit_win32.velt e65.d16c39779556535b
 process/child/handle_list_win32.velt b6f.27880f9d340d7080
 process/child/index.velt 524.a112532f3acde7f1
 process/child/pipes_win32.velt 3175.89c7e77c1741e6aa
@@ -1469,8 +1473,11 @@ task/catch_rt.velt 5f1.381e423ce78ca6af
 task/catch_sched.velt 23c1.9f6ea47f76ac7fb1
 task/controller.velt 40a.3e5ff150304396ab
 task/errors.velt 58e.bed1d67d272019ab
+task/first_thread.velt 40b.06e1b27efdba890f
+task/foreign_loop.velt 13d5.24a73376c81b8aee
+task/foreign_loop_wake.velt 810.f082a607394da392
 task/group.velt d7e.5f51a56b18c686ee
-task/index.velt 58e.64af83682e7db8e6
+task/index.velt 655.ca7528a43f436eaf
 task/panic.velt d30.af667e230e841cba
 task/scope.velt 1907.e2f7327a37e66235
 task/signal.velt 2b5e.336806910c3f25dc
@@ -1480,7 +1487,7 @@ task/signal_timeout.velt da0.c07ab3caf58a8ed4
 task/timeout.velt 7b7.24621b2fca77bdaf
 task/unwind.velt 11fe.5c35d9b04a10becb
 task/worker_index_sched.velt 1cb.412943ec0732d897
-task/workers.velt 4b9.f3e14d0a87c38ef7
+task/workers.velt 549.c699d6721e220948
 test/case.velt 2ad.6fc07a31def3e780
 test/expect.velt 106e.34d30822948ac290
 test/http/index.velt 101.b0b41b1a4e449b0e

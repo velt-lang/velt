@@ -290,6 +290,11 @@ impl Ctx<'_> {
             return None;
         }
         if crate::error_count(self) > 0 {
+            // The driver checks the program again for its errors (with the whole prelude, #2248),
+            // which does this: once is enough (`CheckOptions::errors_checked_again`).
+            if self.errors_checked_again {
+                return None;
+            }
             return self.fn_sites.doubted(true);
         }
         self.var_seeds();

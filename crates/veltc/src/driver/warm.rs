@@ -80,6 +80,7 @@ fn warm_inner(
             native_executor: super::native_executor(opts),
             wasm32: super::wasm32(opts),
             jit: scope.jit,
+            errors_checked_again: false,
         };
         let t = Instant::now();
         match reparsed(sess, kept, cold_files, &edited, sema_opts) {

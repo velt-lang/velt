@@ -108,6 +108,10 @@ fn sema_once(
         native_executor: native_executor(opts),
         wasm32: super::wasm32(opts),
         jit: scope.jit,
+        // A check that reports an error is checked again with the whole prelude ([`sema_stage`]),
+        // which also checks it again without error-set variables for its diagnostics: this one
+        // leaves that out, so a program that fails pays it once (`throws::vars`).
+        errors_checked_again: !scope.whole_prelude && loaded.state.on_use_pending(),
     };
     let packages = opts.packages.as_ref();
     sess.no_generators |= opts.no_generators;

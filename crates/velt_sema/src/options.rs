@@ -30,6 +30,11 @@ pub struct CheckOptions {
     /// The build is for the `velt dev` JIT (velt_vir `LowerOptions::jit`), where code is swapped
     /// in: a `with` counts the `Mutex` it holds for std's module lock (#3467).
     pub jit: bool,
+    /// The driver checks the program again whenever this check reports an error (with the whole
+    /// prelude, #2248): a check with error-set variables that reports errors is then not checked
+    /// again without them for its diagnostics (`throws::vars`), since the driver's check again
+    /// does that, and a program that fails pays the variables' check again once. Additive.
+    pub errors_checked_again: bool,
 }
 
 impl Default for CheckOptions {
@@ -42,6 +47,7 @@ impl Default for CheckOptions {
             std_key: None,
             wasm32: false,
             jit: false,
+            errors_checked_again: false,
         }
     }
 }

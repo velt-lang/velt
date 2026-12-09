@@ -90,6 +90,9 @@ pub(crate) struct Ctx<'m> {
     /// their functions from here ([`Ctx::unit_fns`]). 0 in a whole-program check.
     pub unit_base: u32,
     pub wasm32: bool, // the target is wasm32 (`CheckOptions::wasm32`)
+    /// The driver checks the program again if this check reports an error
+    /// (`CheckOptions::errors_checked_again`): no check again without variables for it here.
+    pub errors_checked_again: bool,
     pub scopes: Vec<ModuleScope>,
     /// Exports of `std/prelude/*` modules, visible everywhere.
     pub prelude: FxHashMap<String, Item>,
