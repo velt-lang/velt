@@ -1,0 +1,11 @@
+// A top-level `const` or `let` of the entry module with an import's name is refused, as tsc
+// refuses it (TS2440) and Node throws a SyntaxError (#2336): a named, a default and a namespace
+// import.
+import { v } from "./_import_local_clash_lib";
+import d from "./_import_local_clash_lib";
+import * as ns from "./_import_local_clash_lib";
+
+const v = 2;
+let d = 4;
+const ns = 5;
+console.log(v, d, ns);
