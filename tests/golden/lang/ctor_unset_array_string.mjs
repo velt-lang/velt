@@ -9,6 +9,7 @@ function probe(x) {
   console.log("v=" + x.a, "v=" + l);
   console.log(String(x.a), String(same(l)));
   console.log(`${[[1], x.a]}`);
+  console.log([l, l].join("-"), [[7], x.a].join());
 }
 function dyn(x) {}
 class H {
