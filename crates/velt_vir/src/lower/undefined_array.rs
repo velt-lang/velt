@@ -25,12 +25,14 @@ use crate::vir::{
 /// highest is `FROZEN`, 1 << 60), so no release takes it as the last and no test as unique.
 const IMMORTAL: i128 = 1 << 40;
 
-/// The `undefined` box's data pointer, which tells it from every array: an address no allocation
-/// has (outside the canonical half), and even, so a view type doesn't read it as a view (whose
+/// The `undefined` box's data pointer, which tells it from every array: all bits but the lowest,
+/// at the target's pointer width (`0xFFFF_FFFE` on wasm32), so no target truncates it to the null
+/// data pointer of an empty array. No allocation has it (it is not 4-aligned, and on 64-bit hosts
+/// it is outside the user half), and it is even, so a view type doesn't read it as a view (whose
 /// data pointer is odd, array_view.rs); with no length and no capacity nothing reads or frees it.
 /// Telling it by its own header (in the cache line its length is in) needs no load of the word,
 /// and LLVM may hoist the test out of a loop that doesn't change the array.
-const MARK: i128 = 1 << 63;
+const MARK: i128 = -2;
 
 /// Node's `TypeError` of destructuring `undefined` by elements.
 pub(super) const NOT_ITERABLE: &str =
