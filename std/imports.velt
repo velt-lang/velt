@@ -86,6 +86,15 @@ export const imports: Imports = {
     default: "./lang/hooks/os_posix.velt",
   },
   /**
+   * A foreign event loop hosting the executor on the first thread
+   * (std/lang/hooks/sched_foreign_loop.velt, #2187 step 9): worker 0's reactor descriptor, a
+   * descriptor's wake and the relay on Linux; elsewhere none yet (`ForeignLoop.run` refuses).
+   */
+  "#foreign-loop": {
+    linux: "./lang/hooks/foreign_loop_linux.velt",
+    default: "./lang/hooks/foreign_loop_none.velt",
+  },
+  /**
    * The C allocator under generated code's allocations (std/lang/hooks/heap.velt): wasi-libc's
    * `malloc` under WASI, mimalloc elsewhere (only native release builds call it there).
    */

@@ -1,0 +1,57 @@
+// velt/lang/hooks (internal): `ForeignLoop.runReady()`, worker 0's steps from a foreign loop that
+// hosts the executor on the first thread (sched_foreign_loop.velt, #2187 step 9), which that loop
+// calls whenever it wakes (its wake, a readable reactor descriptor, the timeout the last call
+// returned): libuv's `uv_run(UV_RUN_NOWAIT)` and `uv_backend_timeout` in one. Worker 0 comes back
+// from the foreign loop as from a wait in its reactor (sched_park.velt `resumed`), then takes its
+// steps as its own loop does (sched.velt `schedBlockOn`) until its park would wait, which sends
+// it back to the foreign loop instead (sched_park.velt `hostWait`).
+
+import * as loop from "./sched_loop";
+import * as fl from "./sched_foreign_loop";
+import * as m from "./sched_mem";
+import * as pk from "./sched_park";
+import * as t from "./sched_task";
+
+/** `runReady()`'s outcomes when it can't run: off the first thread, outside a run, inside one. */
+export const OFF_FIRST: i64 = -2;
+export const NO_RUN: i64 = -3;
+export const UNDER_A_TASK: i64 = -4;
+
+/**
+ * What is ready on worker 0 runs, until it would wait: the ms until its next timer (-1: none).
+ * Nothing runs, and a negative outcome says why, off the first thread (`OFF_FIRST`), outside a
+ * run when none ran (`NO_RUN`; after one ended it is a late wake, and -1), or inside a
+ * `runReady()` of the same run (`UNDER_A_TASK`: a loop entered by a task's own call, under its
+ * poll).
+ */
+export function runReady(): i64 {
+  const may = fl.mayTurn();
+  if (may === 3) {
+    return OFF_FIRST;
+  }
+  if (may === 0) {
+    return NO_RUN;
+  }
+  if (may === 4) {
+    // A late wake, after the run's loop returned: nothing to do.
+    return -1;
+  }
+  if (may !== 1) {
+    return UNDER_A_TASK;
+  }
+  const e = t.main();
+  fl.turnBegin();
+  pk.resumed(e);
+  while (!fl.wentBack()) {
+    if (m.ld32(e + t.E_MODE) === 0 && m.ld(e + t.E_LAZY) === 0) {
+      loop.turnSolo(e);
+    } else if (m.ld(e + t.E_LAZY) !== 0 && loop.alone(e)) {
+      // A lazy worker 0's step (sched.velt `schedBlockOn`): false once the monitor made its queue
+      // shared, where `turn` goes on.
+      loop.turnLazy(e);
+    } else {
+      loop.turn(e);
+    }
+  }
+  return fl.turnEnd();
+}
