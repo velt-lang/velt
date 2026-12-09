@@ -97,6 +97,8 @@ impl<'m> Ctx<'m> {
             laid_out: FxHashSet::default(),
             canon_memo: FxHashMap::default(),
             canon_errors: FxHashMap::default(),
+            error_member_memo: FxHashMap::default(),
+            error_outside_memo: FxHashMap::default(),
             counted_objects: Vec::new(),
             assigned_objects: FxHashSet::default(),
             weak_crossed: FxHashSet::default(),

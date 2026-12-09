@@ -492,7 +492,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The index of the field named `name` of the class or struct `ty`.
-    fn field_named(&mut self, ty: hir::TyId, name: &str) -> Option<u32> {
+    pub(super) fn field_named(&mut self, ty: hir::TyId, name: &str) -> Option<u32> {
         let hir::TyKind::Adt(d, _) = self.cx.kind(ty) else {
             return None;
         };

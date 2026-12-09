@@ -280,6 +280,11 @@ pub struct Program {
     /// converts to `any` a function that throws (hir_encodings.md "Member reads and calls").
     /// The member slots then return status 4 with the function's error, boxed, in `*out`.
     pub any_calls_throw: bool,
+    /// A user body counts a typed proxy's field read or write as throwing what its trap throws
+    /// (#4396, velt_sema `FnCx::proxy_field_src`): velt_vir then routes those reads' and writes'
+    /// errors (`lower/proxy_routed.rs`). Never in a program whose proxies all have an empty
+    /// handler. Additive.
+    pub proxy_field_errors: bool,
     /// A value of the program's that converts to `any` may hold a generator (a `Generator` or an
     /// `AsyncGenerator`: itself, or in a field, an element, a type argument, an implementation of
     /// an interface it converts as; sema's `throws/any_generators.rs`). Without it, and without
