@@ -810,8 +810,10 @@ dev`'s stop of a server is one, std/dev/stop.velt). An exit the runtime takes by
 error inside the runtime's Rust) flushes through the end of the process: std registers its flush
 with the C library's `exit` (`__cxa_atexit`), and on Windows, which ends the process with
 `ExitProcess`, as the exiting thread's fiber-local callback; the runtime's message comes first
-there. The dev JIT registers it too: its code stays mapped for the rest of the process. On
-WebAssembly velt_rt_wasm's single-threaded writer does this (`velt_rt_flush`).
+there. The dev JIT registers it too: its code stays mapped for the rest of the process. Under
+WASI std's writer has one buffer (stdout_buffer_one.velt: nothing to publish, no lock) and
+registers the same flush with wasi-libc's `exit`; on a JS host velt_rt_wasm's single-threaded
+writer does this (`velt_rt_flush`).
 
 ## 11. Worked example (what lowering emits)
 
