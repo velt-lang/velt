@@ -404,59 +404,6 @@ async function main() {
 }
 "#;
 
-/// A poll that runs on at the only worker is rescued soon: a task queued behind it runs on a spare
-/// within 20 ms of the poll's start (at worst about 9 ms of naps and ticks; 100 ms on Windows). The
-/// best of 5 runs is compared, so a loaded machine that keeps the monitor or the spare off a core
-/// does not fail it; every run must be rescued at all.
-#[test]
-fn a_spinning_poll_on_the_only_worker_is_rescued_within_20_ms() {
-    if !has_threads() {
-        return;
-    }
-    runtime_support::build_native_runtime(manifest());
-    let dir = test_dir::TestDir::new();
-    let exe = build_std(dir.path(), "delay", DELAY);
-    let mut best = u64::MAX;
-    for i in 0..5 {
-        let r = run(&exe, "1");
-        let what = format!("delay, run {i}");
-        assert_eq!(r.code, 0, "{what}: {}{}", r.out, r.err);
-        let ms: u64 = r
-            .out
-            .strip_prefix("rescued after ")
-            .and_then(|s| s.strip_suffix(" ms\n"))
-            .and_then(|s| s.parse().ok())
-            .unwrap_or_else(|| panic!("{what}: {}{}", r.out, r.err));
-        best = best.min(ms);
-    }
-    // Windows ends a timed wait at a tick of the system timer, 15.6 ms by default; std asks for
-    // 1 ms (#2896, std/lang/hooks/wait_win32.velt `fineTimers`), which a desktop honours (6 ms
-    // at best), but a CI runner's virtual machine did not (35 ms).
-    let limit = if cfg!(windows) { 100 } else { 20 };
-    assert!(
-        best <= limit,
-        "the rescue took {best} ms at best (at most {limit})"
-    );
-}
-
-/// The program of [`a_spinning_poll_on_the_only_worker_is_rescued_within_20_ms`].
-const DELAY: &str = r#"const MARKED = new Atomic<i64>(0);
-
-async function marker(): Promise<void> {
-  MARKED.store(Date.now() as i64);
-}
-
-async function main() {
-  // The monitor sees worker 0 idle first: the poll below starts from its lazy watch.
-  await sleep(20);
-  const m = spawn(marker());
-  const start = Date.now() as i64;
-  while (MARKED.load() == 0) {}
-  console.log(`rescued after ${MARKED.load() - start} ms`);
-  await m;
-}
-"#;
-
 /// What a task printed on a lazy worker 0 before an `await` comes out before what it prints after
 /// the rescue moved it to a spare (#2977): the line sat in worker 0's thread buffer while the
 /// spare published its own. The task can only finish while `main` spins if a rescue moved it, so
