@@ -53,6 +53,7 @@ mod nested;
 mod operators;
 mod program_slots;
 pub(crate) mod ret_infer;
+mod script_imports;
 pub(crate) mod shapes;
 mod short_overrides;
 pub(crate) mod sigs;

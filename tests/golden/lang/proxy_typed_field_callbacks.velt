@@ -1,0 +1,54 @@
+// A typed proxy's field read in a callback whose function type allows no throw (a `then`
+// handler, a `sort` comparator) compiles, as sigx's do: there the read throws what its trap
+// throws only to a `catch` of the callback's own body (#4396), and is caught there, as in Node.
+// An arrow checked against no function type throws it to its callers.
+// Node twin: proxy_typed_field_callbacks.mjs.
+class SigxError extends Error {}
+
+let failing = "";
+
+const state: { name: string; priority: number } = new Proxy(
+  { name: "a", priority: 1 },
+  {
+    get(t: any, k: any, r: any): any {
+      if (k === failing) {
+        throw new SigxError("read " + String(k));
+      }
+      return Reflect.get(t, k, r);
+    },
+  },
+);
+
+async function main(): Promise<void> {
+  const v = await Promise.resolve(1).then((n: number): string => state.name + n);
+  console.log(v);
+  const xs = [state, state];
+  xs.sort((a, b) => a.priority - b.priority);
+  console.log(xs.length);
+  // A `try` without a `catch` sends the error on: the comparator still throws nothing.
+  let cleaned = 0;
+  xs.sort((a, b) => {
+    try {
+      return a.priority - b.priority;
+    } finally {
+      cleaned++;
+    }
+  });
+  console.log(cleaned > 0);
+  failing = "name";
+  const f = (): string => {
+    try {
+      return state.name;
+    } catch (e) {
+      return "caught " + (e instanceof SigxError);
+    }
+  };
+  console.log(f());
+  // An arrow checked against no function type throws the read's error to its callers.
+  const g = (): string => state.name;
+  try {
+    console.log(g());
+  } catch (e) {
+    console.log("caught free", e instanceof SigxError);
+  }
+}

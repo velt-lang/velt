@@ -57,6 +57,13 @@ const HOST_TURN_EXPORTS: &[&str] = &["velt_turn", "velt_settle"];
 /// where rw_end.velt is loaded whatever it calls, builds the same functions as on demand.
 const ADDRESS_EXPORTS: &[&str] = &["std_rw_thread_end"];
 
+/// std's exports that std's own code hands to the C library by their address on WebAssembly too:
+/// the stdout writer's exit flush, which WASI's writer registers with wasi-libc's `exit`
+/// (std/lang/hooks/out_wasi.velt `registerAtExit`), the end of a program the runtime ends by
+/// itself (its executor's exit, a fatal error in its Rust). A function the module's table holds,
+/// not a module export: not seeded, not reported, built by its `exportedAddress`.
+const WASM_ADDRESS_EXPORTS: &[&str] = &["std_stdout_flush_at_exit"];
+
 impl Cx<'_> {
     /// Queues the C function of every `@export` of the program (on WebAssembly, reports each).
     pub(super) fn seed_c_exports(&mut self) {
@@ -74,9 +81,12 @@ impl Cx<'_> {
             // The executor in Velt's exports (std/lang/hooks/sched*.velt) are live whenever
             // `VELT_SCHEDULER=std` is set. Both WebAssembly targets run the executor in Velt, whose
             // code takes the address of each it uses (`exportedAddress` builds it): not seeded, not
-            // reported. A JS host's turns are module exports, seeded above.
+            // reported. A JS host's turns are module exports, seeded above. std's exports handed to
+            // the C library by address (`WASM_ADDRESS_EXPORTS`) are built by it.
             for e in self.hir.c_exports.iter().filter(|e| {
-                !e.name.starts_with("std_sched_") && !HOST_TURN_EXPORTS.contains(&e.name.as_str())
+                !e.name.starts_with("std_sched_")
+                    && !HOST_TURN_EXPORTS.contains(&e.name.as_str())
+                    && !WASM_ADDRESS_EXPORTS.contains(&e.name.as_str())
             }) {
                 self.c_clashes.push(
                     velt_common::Diagnostic::error(

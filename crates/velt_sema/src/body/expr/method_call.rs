@@ -724,6 +724,8 @@ impl FnCx<'_, '_> {
     /// callable object, or a `Function` / `any`.
     pub(super) fn callable_value(&self, t: TyId) -> bool {
         matches!(self.cx.ty.kind(t), TyKind::FnPtr { .. })
+            // A C function pointer (`CFunction<F>`, #2187 step 5), called in unsafe code.
+            || self.cx.c_fn_pointee(t).is_some()
             || self.cx.generic_sig(t).is_some()
             || self.cx.is_callable_object(t)
             || matches!(

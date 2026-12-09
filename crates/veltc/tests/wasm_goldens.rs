@@ -39,6 +39,9 @@ mod env;
 /// A panic's line on WebAssembly builds no string.
 #[path = "wasm_goldens/panic_line.rs"]
 mod panic_line;
+/// Standard output under WASI: std's writer.
+#[path = "wasm_goldens/stdout.rs"]
+mod stdout;
 /// The std goldens run on wasm32-wasip1.
 #[path = "wasm_goldens/wasi_std.rs"]
 mod wasi_std;

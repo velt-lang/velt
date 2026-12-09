@@ -184,6 +184,42 @@ fn lines_and_the_rest_of_standard_input_on_wasi() {
     });
 }
 
+/// Two lines read at once, then the rest by `await readLine()` and `await readAll()` (the reads on
+/// the executor's blocking pool), through the same buffer and its lock (std/process/
+/// stdin_buffer.velt, a `Mutex`'s thread lock, std/lang/hooks/mutex.velt), as natively.
+const SYNC_THEN_ASYNC: &str = r#"import { readAll, readLine, readLineSync } from "velt/process";
+
+async function main() {
+  const a = readLineSync();
+  const b = readLineSync();
+  const c = await readLine();
+  const rest = await readAll();
+  const after = await readLine();
+  console.log(JSON.stringify([a, b, c, rest, after]));
+}
+"#;
+
+#[test]
+fn sync_then_async_reads_of_standard_input_on_wasi() {
+    let input = b"one\ntwo\r\nthree\nfour\nfive";
+    let want = "[\"one\",\"two\",\"three\",\"four\\nfive\",null]\n";
+    let dir = test_dir::TestDir::new();
+    let exe = build(dir.path(), "stdin_sync_async", SYNC_THEN_ASYNC);
+    assert_eq!(run(&exe, input), want, "native");
+    if let Some(missing) = wasm_tools::missing_tools("wasm32-wasip1", "wasmtime") {
+        eprintln!("note: {missing} not available; skipping standard input on WASI");
+        return;
+    }
+    wasm_tools::build_runtime(&wasm_tools::root(), "wasm32-wasip1");
+    let src = dir.path().join("stdin_sync_async.velt");
+    std::fs::write(&src, SYNC_THEN_ASYNC).unwrap();
+    let mut cmd = command(env!("CARGO_BIN_EXE_velt"));
+    cmd.args(["run", "--target", "wasm32-wasip1"])
+        .arg(&src)
+        .current_dir(dir.path());
+    assert_eq!(run_command(cmd, input), want, "wasm32-wasip1");
+}
+
 /// The buffer's lock: readers on several threads share one stream, each line read once.
 #[test]
 fn readers_on_several_threads_share_the_stream() {
