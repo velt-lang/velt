@@ -47,7 +47,8 @@ impl Cx<'_> {
             return VALUE_IDS + *self.value_ids.entry(ty).or_insert(n);
         }
         match self.kind(ty) {
-            TyKind::Adt(d, _) if self.adt_def(d).kind == AdtKind::Class => {
+            // An enum's type is an `Adt` too, of no class.
+            TyKind::Adt(d, _) if matches!(self.hir.def(d), hir::Def::Adt(a) if a.kind == AdtKind::Class) => {
                 if interface_table && self.has_header(d) {
                     ASK_OBJECT
                 } else {

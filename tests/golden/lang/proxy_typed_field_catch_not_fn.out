@@ -1,0 +1,4 @@
+t
+caught: o.n is not a function
+after an await: o.n is not a function true
+done

@@ -1,0 +1,199 @@
+// velt/lang/hooks (internal): standard output's buffer where the program has one thread (WASI,
+// `#stdout-buffer`): the entries of stdout_buffer.velt, which scales to many threads with a buffer
+// per thread, a shared one and its lock, over one buffer written straight to the OS when it fills,
+// on a flush, when the worker waits for work (`flushIdle`), at the exit, and at each newline on a
+// terminal (line buffering, like C's stdio). With no other thread, nothing can come between a
+// write and the next, so nothing is published and nothing waits.
+
+import { Ptr } from "velt/ffi/ptr";
+import { stdoutIsTerminal } from "#stdout-os";
+import { HEADER, lenOf, newBlock, setLen } from "./stdout_block";
+import { CAP, osOut } from "./stdout_shared";
+import { addressLoad, addressStore, atomicAddress, inline, noInline } from "velt/lang/intrinsics";
+
+declare c("c") function memcpy$out1(
+  dst: Ptr<u8> | null,
+  src: Ptr<u8> | null,
+  n: usize,
+): Ptr<u8> | null;
+
+/** The buffer (a block of stdout_block.velt with room for `CAP` bytes), 0 before its first use. */
+const BUF = new Atomic<u64>(0);
+
+/** 0: not asked yet; 1: block buffering (a pipe or a file); 2: line buffering (a terminal). */
+const MODE = new Atomic<u32>(0);
+
+/** `appendByteSlow`'s byte, read in place: a string of it would bring a string's drop. */
+const ONE = new Atomic<u64>(0);
+
+/** Whether stdout is a terminal: asked once. */
+function lineBuffered(): bool {
+  const m = MODE.load("relaxed");
+  if (m !== 0) {
+    return m === 2;
+  }
+  return askMode();
+}
+
+@noInline
+function askMode(): bool {
+  const tty = stdoutIsTerminal();
+  MODE.store(tty ? 2 : 1, "relaxed");
+  return tty;
+}
+
+/** Asks for the mode now (the program's start), so that no write waits for the answer. */
+export function initMode(): void {
+  lineBuffered();
+}
+
+/** The buffer, made at the first write; 0 when the allocator has no room. */
+function buffer(): usize {
+  const b = BUF.load("relaxed") as usize;
+  if (b !== 0) {
+    return b;
+  }
+  const made = newBlock(CAP);
+  BUF.store(made as u64, "relaxed");
+  return made;
+}
+
+/**
+ * Appends the `n` bytes at `p` (the hot path of every write of stdout): inline where the buffer
+ * is there, block buffered and stays below `CAP`; the rest out of line (`appendSlow`).
+ */
+@inline("always")
+export function append(p: usize, n: usize): void {
+  const b = BUF.load("relaxed") as usize;
+  if (b !== 0 && MODE.load("relaxed") === 1) {
+    const start = lenOf(b);
+    if (start + n < CAP) {
+      // SAFETY: the buffer holds `CAP` bytes; `p` holds `n`.
+      unsafe {
+        memcpy$out1(Ptr.orNull<u8>(b + HEADER + start), Ptr.orNull<u8>(p), n);
+      }
+      setLen(b, start + n);
+      return;
+    }
+  }
+  appendSlow(p, n);
+}
+
+/**
+ * `append` with the size and line-buffering rules: what doesn't fit goes out after what the buffer
+ * holds, a write of `CAP` bytes or more uncopied.
+ */
+@noInline
+function appendSlow(p: usize, n: usize): void {
+  const b = buffer();
+  if (b === 0 || lenOf(b) + n >= CAP) {
+    flush();
+    if (b === 0 || n >= CAP) {
+      osOut(p, n);
+      return;
+    }
+  }
+  const start = lenOf(b);
+  // SAFETY: the buffer has room for `start + n` bytes; `p` holds `n`.
+  unsafe {
+    memcpy$out1(Ptr.orNull<u8>(b + HEADER + start), Ptr.orNull<u8>(p), n);
+  }
+  setLen(b, start + n);
+  if (lineBuffered() && hasNewline(p, n)) {
+    flush();
+  }
+}
+
+/** Whether the `n` bytes at `p` hold a newline (a terminal's line ends; C's `memchr` is bigger). */
+function hasNewline(p: usize, n: usize): bool {
+  let i: usize = 0;
+  while (i < n) {
+    // SAFETY: `i < n`: within the caller's bytes.
+    if (unsafe { addressLoad<u8>(p + i) } === 10) {
+      return true;
+    }
+    i += 1;
+  }
+  return false;
+}
+
+/**
+ * Appends the byte `c` (a space or the newline after a `console.log` argument): inline where the
+ * buffer has room below `CAP` and `c` ends no line of a terminal's.
+ */
+@inline("always")
+export function appendByte(c: u8): void {
+  const b = BUF.load("relaxed") as usize;
+  if (b !== 0 && (c !== 10 || MODE.load("relaxed") === 1)) {
+    const len = lenOf(b);
+    if (len + 1 < CAP) {
+      // SAFETY: the buffer holds `CAP` bytes.
+      unsafe {
+        addressStore<u8>(b + HEADER + len, c);
+      }
+      setLen(b, len + 1);
+      return;
+    }
+  }
+  appendByteSlow(c);
+}
+
+/** `appendByte` through `append`'s rules. */
+@noInline
+function appendByteSlow(c: u8): void {
+  // One thread: nothing else writes the word before `appendSlow` copies or writes its first byte.
+  ONE.store(c as u64, "relaxed");
+  appendSlow(atomicAddress(ONE), 1);
+}
+
+/** Writes what the buffer holds to the OS. */
+@noInline
+export function flush(): void {
+  const b = BUF.load("relaxed") as usize;
+  if (b !== 0 && lenOf(b) > 0) {
+    const n = lenOf(b);
+    setLen(b, 0);
+    osOut(b + HEADER, n);
+  }
+}
+
+/** Nothing to publish: no other thread reads what this one writes. */
+export function publishLocal(): void {}
+
+/** No thread ends but the program's. */
+export function releaseLocal(): void {}
+
+/** No thread ends but the program's: what the buffer holds goes out. */
+export function endThread(b: usize): void {
+  flush();
+}
+
+/** Nothing to publish. */
+@inline("always")
+export function publishIfBuffered(): void {}
+
+/** Writes the `n` bytes at `p` straight to the OS after what the buffer holds, uncopied. */
+export function writeThrough(p: usize, n: usize): void {
+  flush();
+  osOut(p, n);
+}
+
+/** The worker waits for work: what the buffer holds goes out. */
+export function flushIdle(): void {
+  flush();
+}
+
+/** The flush before the process ends: nothing to wait for with one thread. */
+export function flushForExit(): void {
+  flush();
+}
+
+/** `flushForExit` for a program that goes on (a caught panic's report). */
+export function flushBounded(): void {
+  flush();
+}
+
+/** The end of the process (Windows' only): as `flush`. */
+export function writeAtProcessEnd(b: usize): void {
+  flush();
+}

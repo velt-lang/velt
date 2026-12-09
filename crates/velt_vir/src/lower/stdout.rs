@@ -39,6 +39,22 @@ impl FnLower<'_, '_> {
         hooks::flush_for_exit(self).emit(self);
     }
 
+    /// Before a package's C call in a program that hands C Velt code to call
+    /// (`Program::c_callbacks`, `lower/c_call.rs`): this thread's output is published, so a thread C runs Velt code on
+    /// that ends the process meanwhile (an uncaught error, while this one waits in `pthread_join`)
+    /// finds it published, as Node keeps it. A thread that printed nothing since pays a
+    /// thread-local load. std's C calls run no Velt code.
+    pub(super) fn publish_before_c(&mut self, span: velt_common::Span) {
+        let hook = velt_common::std_hook!(publish_output);
+        if !self.cx.hir.c_callbacks
+            || self.cx.locs.as_ref().is_some_and(|m| m.is_std(span))
+            || !self.cx.std_hook_callable(hook)
+        {
+            return;
+        }
+        hooks::publish_output(self).emit(self);
+    }
+
     /// `velt_main`'s start: stdout's mode (a terminal or not) is asked once, before any task
     /// writes, so that the first `console.log` of a task doesn't wait for the answer; and std's
     /// flush is registered with the end of the process, for the exits the runtime takes by
@@ -63,16 +79,13 @@ impl FnLower<'_, '_> {
 
 impl super::Cx<'_> {
     /// The hooks a prebuilt object may call in the program that links it (velt_common
-    /// `prebuilt::calls_out`: the writer's entries), lowered on a native target whatever the
+    /// `prebuilt::calls_out`: the writer's entries, the end of a panic), lowered whatever the
     /// program itself calls, so that a program linking an object defines them (`veltc` exports
     /// them then); the optimizer drops each one nothing calls. Each is the plain version, the
     /// symbol an object calls: in a program with a lock set, `func` would make the version whose
     /// address may be taken (`_K`), and the plain one only where the program's own code outside
     /// a `read` callback calls the hook.
     pub(super) fn seed_calls_out(&mut self) {
-        if super::c_call::wasm32(&self.target) {
-            return;
-        }
         for h in velt_common::std_hooks::prebuilt::calls_out() {
             if let Some(d) = self.std_hook_live(&h.qualified()) {
                 self.func_in_mode(super::Work::Fn(d, vec![]), super::LkMode::Plain);

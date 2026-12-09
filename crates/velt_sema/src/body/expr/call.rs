@@ -31,6 +31,13 @@ impl FnCx<'_, '_> {
         if optional && !self.is_method_member(callee) {
             return self.optional_chain(callee, span, |s, f| s.call_value(f, args, span));
         }
+        if !optional {
+            // `xs.map((x, i, arr) => …)`: the callback's array parameter (#1441).
+            let h = self.array_param_callback(callee, type_args, args, exp, span);
+            if let Some(h) = h {
+                return h;
+            }
+        }
         if let Some(h) = self.checked_key_call(callee, type_args, args, span) {
             return h;
         }
@@ -471,6 +478,11 @@ impl FnCx<'_, '_> {
                 None => self.error_expr(span),
             };
         }
+        // A C function pointer (`CFunction<F>`, #2187 step 5).
+        let f = match self.c_function_call(f, args, span) {
+            Ok(h) => return h,
+            Err(f) => f,
+        };
         let (params, ret, throws, rest) = match self.cx.ty.kind(f.ty).clone() {
             TyKind::FnPtr {
                 params,

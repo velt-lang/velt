@@ -20,6 +20,7 @@ import { tablePairs } from "./env_table";
 import { ENV_LOCK } from "velt/lang/hooks/process_statics";
 import { Ptr } from "velt/ffi/ptr";
 import { readCString } from "velt/ffi/read";
+import { cTextAt } from "./args_text";
 import { strBytesOf } from "velt/ffi/str_bytes";
 import {
   arraySetLen,
@@ -136,8 +137,9 @@ export function getEnv(name: string): string | undefined {
 export function getEnvOnce(name: readonly u8[]): string | undefined {
   // SAFETY: a NUL-terminated name; no change of the table runs during the first read (above).
   const at = unsafe { getenv(name) };
-  // SAFETY: getenv's value is a NUL-terminated string, in place while the lock is held.
-  return at === null ? undefined : unsafe { readCString(at) };
+  // SAFETY: getenv's value is a NUL-terminated string, in place while no change runs. Decoded as
+  // the arguments are (`cTextAt`), so their read compiles one small decoder (#4664).
+  return at === null ? undefined : unsafe { cTextAt(at) };
 }
 
 /** Sets the variable `name` to `value` (a name or value C can't hold changes nothing). */

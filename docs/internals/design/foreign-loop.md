@@ -141,6 +141,11 @@ Rules:
   descriptor (which takes no event from it) and on worker 0's next deadline while worker 0 is in
   the foreign loop, then calls the wake, once per wait: worker 0 arms it with a generation each
   time it goes back to the loop, and the relay calls only for the generation it still finds armed.
+  On macOS (std/lang/hooks/foreign_loop_darwin.velt) `fd()` is worker 0's kqueue, which another
+  thread's wake (its `EVFILT_USER` trigger) makes readable too, and the relay waits in a kqueue of
+  its own on an `EVFILT_READ` of worker 0's, enabled only while armed. A binding's callback there
+  is typically `CFRunLoopSourceSignal` and `CFRunLoopWakeUp` on a source in the common modes, which
+  also run during live resize and in modal panels.
 - **Ending a run**: worker 0 restores the outer run's wake, waits until no wake in flight reads
   the run's request, and frees it.
 - **A handler's work** (sched_foreign_loop.velt `calledBack`, which lowering calls after an
@@ -196,7 +201,7 @@ foreign loop, and one thread hop for a wake from another thread.
 
 ## Limitations
 
-- On Linux only (below).
+- On Linux and macOS only (Windows below).
 - `ForeignLoopWake.callback` takes a raw function pointer (`Ptr<void>`), so only packages allowed
   native code (`allowNative`) build one; `CFunction` will type it.
 - A blocking call on the first thread blocks the foreign loop too: blocking C calls belong in
@@ -204,10 +209,6 @@ foreign loop, and one thread hop for a wake from another thread.
 
 ## Not yet implemented
 
-- **macOS**: `ForeignLoop.fd()` is the kqueue descriptor, which the relay polls; a binding's
-  callback signals a `CFRunLoopSource` in the common modes and wakes the run loop
-  (`CFRunLoopSourceSignal`, `CFRunLoopWakeUp`), which also runs during live resize and in modal
-  panels.
 - **Windows**: an I/O completion port can't be waited on with other handles, so `fd()` is -1; the
   relay dequeues one completion from worker 0's port and posts it back, then calls the wake (a
   binding posts a message to a window, which modal loops still dispatch, unlike a thread message).

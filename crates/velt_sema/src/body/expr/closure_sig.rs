@@ -21,6 +21,22 @@ impl FnCx<'_, '_> {
     /// What the context expects of an arrow (from a function-type hint).
     pub(super) fn expected_fn(&mut self, exp: Option<TyId>, is_async: bool) -> Expected {
         let known = |s: &Self, t: TyId| (!s.cx.ty.has_error(t)).then_some(t);
+        // An arrow where a C function pointer is expected (`CFunction<F>`, or one that may be
+        // `null`) is typed by `F`; what it throws is its own, which the C function's thunk
+        // reports as uncaught (#2187 step 5).
+        if let Some(f) = self.hint(exp).and_then(|t| self.cx.c_fn_pointee(t)) {
+            if let TyKind::FnPtr {
+                params, ret, rest, ..
+            } = self.cx.ty.kind(f).clone()
+            {
+                return Expected {
+                    params: Some(params),
+                    ret: Some(ret),
+                    throws: None,
+                    rest,
+                };
+            }
+        }
         match self.hint(exp).map(|t| self.cx.ty.kind(t).clone()) {
             Some(TyKind::FnPtr {
                 params,
@@ -142,7 +158,7 @@ impl FnCx<'_, '_> {
     /// What a closure's body (`frame`) is known to throw now. A call back into the function
     /// being checked (recursion, #1111) counts what that function's body throws before the
     /// closure (the final inference re-checks it): its error type is not known yet.
-    fn body_error_now(&mut self, frame: &Frame) -> Option<TyId> {
+    pub(super) fn body_error_now(&mut self, frame: &Frame) -> Option<TyId> {
         let me = self.body_def.filter(|d| self.cx.checking.contains(d));
         let Some(me) = me.filter(|d| self.cx.fn_info(*d).throw_srcs.is_empty()) else {
             return crate::body::returns::srcs_now(self.cx, &frame.uncaught);

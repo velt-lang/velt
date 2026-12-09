@@ -1,0 +1,84 @@
+// check: no leaks
+// A comparator reading a typed proxy's fields, refused where a function type allows no throw
+// (`sort`), held in a `const` arrow, a `const` function expression, an alias of a named
+// function, a local `const` copied from another, or a module-level `const` used in a function:
+// only that function's reads lose their errors (#4396), as with a named function
+// (proxy_typed_field_fallback.velt). The program's other reads keep them, and a `catch` takes
+// them as in Node.
+// Node twin: proxy_typed_field_fallback_values.mjs.
+class SigxError extends Error {}
+
+let failing = "nope";
+
+const state: { name: string } = new Proxy(
+  { name: "m" },
+  {
+    get(t: any, k: any, r: any): any {
+      if (k === failing) {
+        throw new SigxError("read " + String(k));
+      }
+      return Reflect.get(t, k, r);
+    },
+  },
+);
+
+type Named = { name: string };
+
+const byArrow = (a: Named, b: Named): number => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+
+const byExpr = function (a: Named, b: Named): number {
+  return a.name < b.name ? 1 : a.name > b.name ? -1 : 0;
+};
+
+function byDecl(a: Named, b: Named): number {
+  return a.name.length - b.name.length;
+}
+
+const byAlias = byDecl;
+
+const byModule = (a: Named, b: Named): number => (a.name > b.name ? -1 : a.name < b.name ? 1 : 0);
+
+const xs: Named[] = [state, { name: "b" }, { name: "zz" }];
+
+function sortLocal(): void {
+  const byLocal = (a: Named, b: Named): number => (a.name < b.name ? -1 : 1);
+  const again = byLocal;
+  xs.sort(again);
+}
+
+function sortModule(): void {
+  xs.sort(byModule);
+}
+
+function names(): string {
+  return xs.map((p) => p.name).join(",");
+}
+
+xs.sort(byArrow);
+console.log("arrow", names());
+xs.sort(byExpr);
+console.log("expression", names());
+xs.sort(byAlias);
+console.log("alias", names());
+sortLocal();
+console.log("local", names());
+sortModule();
+console.log("module", names());
+
+function read(): string {
+  return state.name;
+}
+
+failing = "name";
+try {
+  console.log(read());
+} catch (e) {
+  console.log("caught", e instanceof SigxError, (e as Error).message);
+}
+xs.forEach((p) => {
+  try {
+    console.log(p.name);
+  } catch (e) {
+    console.log("callback caught", (e as Error).message);
+  }
+});

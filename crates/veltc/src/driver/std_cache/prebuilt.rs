@@ -43,7 +43,7 @@
 //! cannot be pinned is a miss, and the build loads the module.
 //!
 //! **Which builds.** Executables built with the std cache on (`std_cache::wanted`, not with
-//! `VELT_STD_OBJECT=0`) or for WebAssembly (the executor's object, `prebuilt::for_target`), and
+//! `VELT_STD_OBJECT=0`) or for WebAssembly (the objects its builds link, `prebuilt::for_target`), and
 //! `velt check` and `velt dev`'s JIT, which look the objects up as a debug build would and link
 //! nothing; the JIT calls them in a shared library it loads ([`jit`]). Not a source generator host.
 
@@ -131,8 +131,8 @@ impl Finder {
         let wasm = velt_codegen_llvm::is_wasm(&opts.target());
         let off = std::env::var("VELT_STD_OBJECT").is_ok_and(|v| v == "0");
         let wanted = match linking {
-            // WebAssembly uses no std cache, but links the executor's object (`prebuilt::for_target`)
-            // into an executable as a native build links any: debug or release, with `-g` too
+            // WebAssembly uses no std cache, but links prebuilt objects (`prebuilt::for_target`)
+            // into an executable as a native build does: debug or release, with `-g` too
             // (it has no lines to step through), not for `--report numbers` or `--host`.
             true if wasm => !off && !opts.report_numbers && opts.host.is_none(),
             true => super::wanted(opts) != Use::Off,
@@ -200,9 +200,8 @@ impl Finder {
         let object = prebuilt::object_of(h.module_entry, wasm);
         // A JS host's turns are in the object for a JS host only (`prebuilt::HOST_MODULES`).
         let host_only = prebuilt::HOST_MODULES.contains(&h.module_entry);
-        if !prebuilt::for_target(object, wasm)
-            || host_only && !super::prebuilt_object::js_host(&self.target)
-        {
+        let js_host = super::prebuilt_object::js_host(&self.target);
+        if !prebuilt::for_target(object, wasm, js_host) || host_only && !js_host {
             return false;
         }
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
@@ -680,9 +679,10 @@ pub(in crate::driver) fn found(
 /// After lowering a program that may link prebuilt objects (`sess.prebuilt`, what the check
 /// found): the hooks objects call out to (`prebuilt::calls_out`) exported under their own
 /// symbols, with no facts about their pointers from the program's calls, before the optimizer,
-/// which then keeps each whole (it may still inline it into the program's own callers).
+/// which then keeps each whole (it may still inline it into the program's own callers). None for
+/// the executor's object alone (WebAssembly's), which keeps its own calls of them.
 pub(in crate::driver) fn export_calls_out(sess: &Session, program: &mut vir::Program) {
-    if sess.prebuilt.is_empty() {
+    if !(sess.prebuilt.iter()).any(|(o, _)| *o != prebuilt::EXECUTOR) {
         return;
     }
     for h in prebuilt::calls_out() {
@@ -715,7 +715,8 @@ pub(in crate::driver) fn link(
     if objects.is_empty() {
         return Ok(());
     }
-    if let Some(missing) = (prebuilt::calls_out().filter(|_| !wasm))
+    let wanted = (sess.prebuilt.iter()).any(|(o, _)| *o != prebuilt::EXECUTOR);
+    if let Some(missing) = (prebuilt::calls_out().filter(|_| wanted))
         .map(|h| velt_vir::mangle::mangle(&h.qualified()))
         .find(|s| {
             !(program.funcs.iter()).any(|f| &f.symbol == s && f.linkage != vir::Linkage::Internal)
@@ -766,10 +767,11 @@ pub(crate) fn warm(opts: &BuildOptions) -> Vec<(String, Result<bool, String>)> {
     // It links nothing: nothing to pin.
     finder.linking = false;
     let wasm = velt_codegen_llvm::is_wasm(&finder.target);
+    let host = super::prebuilt_object::js_host(&finder.target);
     let mut modules: Vec<&'static str> = (HOOKS.iter())
         .filter(|h| h.prebuilt)
         .map(|h| prebuilt::object_of(h.module_entry, wasm))
-        .filter(|&object| prebuilt::for_target(object, wasm))
+        .filter(|&object| prebuilt::for_target(object, wasm, host))
         .collect();
     modules.sort_unstable();
     modules.dedup();

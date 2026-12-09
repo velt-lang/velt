@@ -24,11 +24,13 @@ static WRITE_STR: AtomicUsize = AtomicUsize::new(0);
 static WRITE_BYTE: AtomicUsize = AtomicUsize::new(0);
 /// `flushForExit()`'s.
 static FLUSH_FOR_EXIT: AtomicUsize = AtomicUsize::new(0);
+/// `initOutput()`'s.
+static INIT_OUTPUT: AtomicUsize = AtomicUsize::new(0);
 /// `panicExit(message, flush)`'s.
 static PANIC_EXIT: AtomicUsize = AtomicUsize::new(0);
 
 /// Each hook's symbol (velt_vir `mangle` of its qualified name) and the word of its entry.
-const HOOKS: [(&str, &AtomicUsize); 4] = [
+const HOOKS: [(&str, &AtomicUsize); 5] = [
     ("_V3stdP4langP5hooksP6stdoutN8writeStr", &WRITE_STR),
     ("_V3stdP4langP5hooksP6stdoutN9writeByte", &WRITE_BYTE),
     (
@@ -36,6 +38,7 @@ const HOOKS: [(&str, &AtomicUsize); 4] = [
         &FLUSH_FOR_EXIT,
     ),
     ("_V3stdP4langP5hooksP5panicN9panicExit", &PANIC_EXIT),
+    ("_V3stdP4langP5hooksP6stdoutN10initOutput", &INIT_OUTPUT),
 ];
 
 /// `session.load_timed(program, timings)` (the host's load), then the forwards point at the
@@ -101,6 +104,14 @@ extern "C" fn write_byte(stream: u32, byte: u8) {
 extern "C" fn flush_for_exit() {
     let entry = entry(&FLUSH_FOR_EXIT, HOOKS[2].0);
     // SAFETY: the program's `flushForExit`, `()`, as above.
+    let f: extern "C" fn() = unsafe { std::mem::transmute(entry) };
+    f()
+}
+
+#[export_name = "_V3stdP4langP5hooksP6stdoutN10initOutput"]
+extern "C" fn init_output() {
+    let entry = entry(&INIT_OUTPUT, HOOKS[4].0);
+    // SAFETY: the program's `initOutput`, `()`, as above.
     let f: extern "C" fn() = unsafe { std::mem::transmute(entry) };
     f()
 }

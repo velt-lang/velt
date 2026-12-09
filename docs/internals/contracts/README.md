@@ -54,7 +54,8 @@ print them; a lint adds its code as the last note (`perf(number-double)`).
 
 ## Program loader
 `crates/velt_loader` loads a program: the root file and every module it needs (the prelude, the
-globals loaded on demand with their `// load for:` / `// load when` conditions, std, packages,
+globals loaded on demand with their `// load when` conditions and the two `// load for:` ones
+(docs/internals/design/lazy-std.md says why those two stay syntactic), std, packages,
 npm sources, `#name` variants), parsed, in the order sema expects. It depends on `velt_common`,
 `velt_syntax`, `velt_sema` (for `SourceModule`), `vpm`, `velt_build_cache` and
 `velt_toolchain`, never on veltc, VIR or a backend, so whatever must load programs exactly as
@@ -238,6 +239,13 @@ the crate. The same inputs give the same modules, diagnostics and order for ever
   borrowed for the call, `NULL` for `null` when `nullable`; a plain `Ptr` in VIR.
   `hir::CTy::Buf` takes an array of C structs too (#2187): `readonly S[]` / `S[]`, the first
   element's address, as for an array of numbers.
+  C function pointers (#2187 step 5, c-ffi.md "Function pointers"): `TyKind::Ptr(F)` with `F` a
+  `TyKind::FnPtr` is velt/ffi's `CFunction<F>` (`std_hooks` `ffi_c_function_type`, std module
+  `ffi_c_function`, additive), a C pointer like any other (`CTy::Ptr`, `Ty::Ptr`).
+  `Intrinsic::CFunctionOf` (additive; one argument, the `FnRef` or capture-less `Closure` it
+  converts, not evaluated) is the address of the C function lowering builds for it
+  (`Work::CThunk`); `Intrinsic::CFunctionCall` (additive; the pointer, then `F`'s arguments) is a
+  call through one (`vir::Callee::Ptr`). No VIR type changes.
 - C structs by value (#2187 layer 3, docs/internals/design/c-ffi.md "C structs"): `hir::CTy::Struct`
   (additive) is a `declare c struct` parameter or result, the declaration's type naming which.
   `vir::ExternFn::c_abi` (additive, `None` for every other extern) is the target's C calling
@@ -366,6 +374,11 @@ the crate. The same inputs give the same modules, diagnostics and order for ever
   `i8`/`i16`/`bool` parameters no `signext`/`zeroext`; Cranelift gives it no unwind entry, except
   on Windows (its unwinder takes such a function for a leaf; c-ffi.md "Exported functions").
   `Function::new` sets `false`.
+
+- `hir::Program::c_callbacks: bool` (additive): the program's own code (not std's) has an
+  `@export` or converts a function to a `CFunction<F>` (#2187). Lowering then publishes the calling
+  thread's output before each of a package's C calls (the hook `publish_output`), so a C thread
+  that ends the process meanwhile finds it; `false` leaves programs without callbacks as before.
 
 ## Inlining decorators (additive VIR extension)
 - `vir::Function::inline: vir::Inline` (`Default`, `Always`, `Never`): a std function's or method's

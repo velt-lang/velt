@@ -8,11 +8,11 @@
 //! throws all work while the loop runs, and that its misuses stop the program with a message:
 //! with each wake (a descriptor, a C callback, none: the loop polls `ForeignLoop.fd()`), with one
 //! worker, several, and a lazy worker 0, in debug (with the checking allocator) and release
-//! builds. Linux only for now: the relay and the descriptor are Linux's
-//! (std/lang/hooks/foreign_loop_linux.velt). These tests need `VELT_ZIG` as tests/c_sources.rs's
-//! do.
+//! builds. The relay and the descriptor are Linux's and macOS's
+//! (std/lang/hooks/foreign_loop_linux.velt, foreign_loop_darwin.velt). These tests need
+//! `VELT_ZIG` as tests/c_sources.rs's do.
 
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "macos"))]
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
