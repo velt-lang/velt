@@ -108,6 +108,10 @@ pub(super) struct AsyncCx {
     /// The poll function of an async generator: also `await`s suspend (PENDING, 0), and the
     /// results are the `GEN_*` codes plus one (generator.rs `gen_code`).
     async_gen: bool,
+    /// Lowering a generator's close path (generator.rs `close_block`): a `return` in a `finally`
+    /// it runs ends the close with `GEN_RETURNED`, so `return(v)` through `any` gives
+    /// `undefined` as JavaScript does.
+    closing: bool,
     /// The locals holding the parameters and captures, which the state gives the body
     /// (spill.rs stores them): nothing in the body assigns them.
     inputs: Vec<Local>,
@@ -239,6 +243,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             next_tag: 1,
             generator: f.is_generator,
             async_gen: f.is_generator && f.is_async,
+            closing: false,
             inputs: vec![],
             ctx: None,
         });
@@ -379,7 +384,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.context_release();
         self.set_tag(DONE);
         let ready = if self.in_generator() {
-            self.gen_code(generator::GEN_DONE)
+            match self.actx().closing {
+                true => self.gen_code(generator::GEN_RETURNED),
+                false => self.gen_code(generator::GEN_DONE),
+            }
         } else {
             1
         };

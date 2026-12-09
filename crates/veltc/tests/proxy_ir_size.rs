@@ -127,7 +127,12 @@ const PRINTS_ANY: &str = "const a: any = { a: 1 };\nconsole.log(a.a);\n";
 /// `READ`: 59,733 on Windows. About 2,900 more since a string's `a + b` is std's (#2196):
 /// `strConcat`, `joinedText` and `loneOf`, as for `READ`, called by messages inlined into its
 /// main function and an index out of bounds: 62,628 on Windows with all of the above.
-const PRINTS_ANY_BUDGET: usize = 63_300;
+/// About 1,080 more since `%o` inspects as Node's `showHidden: true, depth: 4` (#4584): the
+/// layout's `compact` rule (inspect_layout_parse's `container`), the grouping of an array's
+/// `[length]` (inspect_layout_container's `lastLength` and `hiddenNumbers`) and the short-value
+/// check's nesting count (inspect_layout_text's `shallow`): 61,868 on Linux with all of the above
+/// (Linux counts about 2,050 fewer than Windows).
+const PRINTS_ANY_BUDGET: usize = 64_600;
 
 #[test]
 fn printing_an_any_stays_within_its_budget() {

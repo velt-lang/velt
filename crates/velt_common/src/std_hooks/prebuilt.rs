@@ -264,8 +264,7 @@ const PRIVATE: &[(&str, &[&str])] = &[
     ),
     // The command-line arguments, read once and kept (#2196): `argList` reaches them by role.
     ("lang_hooks_process_argv", &["std/lang/hooks/process_argv"]),
-    // A string's copy and drop (#2196 track K S4): lowering reaches them through the hooks
-    // alone, in every program.
+    // A string's copy and drop (#2196 S4): every program's lowering reaches them by the hooks.
     ("lang_hooks_str_core", &["std/lang/hooks/str_core"]),
     // std's writer of stdout and stderr (#2196): its buffers, its lock and its counts, which the
     // program reaches through its entries alone (std/lang/hooks/out_hooked.velt).
@@ -347,8 +346,7 @@ const THREAD_SHARED: &[(&str, &[&str])] = &[
 /// from the `noteStdUse(name)` the program reaches) that code outside its modules notes. The
 /// object is compiled once for every program, so its world notes them all: a guard turned on
 /// takes the general path, right for any program (the executor's Node timer order, empty in a
-/// program without Node timers). A fact its own modules note needs no entry: the object reaches
-/// them.
+/// program without Node timers). A fact its modules note needs no entry: the object reaches them.
 const FACTS_ON: &[(&str, &[&str])] = &[
     // std/prelude/timers.velt and std/task/signal_timeout.velt note it.
     (EXECUTOR, &["nodeTimers"]),
@@ -724,10 +722,16 @@ mod tests {
             assert!(h.prebuilt, "{}", h.name);
         }
     }
+    /// Facts an object's code reads that no program of its target notes, so its object is right
+    /// to leave their paths out: `foreignLoop` is noted only by the foreign loop's native
+    /// modules (std/lang/hooks/foreign_loop_*.velt `prepare`), and the executor's object is
+    /// WebAssembly's ([`for_target`]), where `#foreign-loop` is the variant that notes nothing.
+    const NEVER_ON: &[(&str, &[&str])] = &[(EXECUTOR, &["foreignLoop"])];
+
     /// Every fact an object's code reads (`stdUsed("name")` in its private modules) is noted
-    /// there too (`noteStdUse("name")`) or on in its world ([`facts_on`]): an object compiled
-    /// with a fact off would leave out the path of the programs that note it (a Node timer never
-    /// firing in the executor's object).
+    /// there too (`noteStdUse("name")`), on in its world ([`facts_on`]) or noted by no program
+    /// of its target ([`NEVER_ON`]): an object compiled with a fact off would leave out the path
+    /// of the programs that note it (a Node timer never firing in the executor's object).
     #[test]
     fn an_object_is_compiled_with_every_fact_it_reads() {
         let std = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
@@ -750,8 +754,13 @@ mod tests {
                 read.extend(names(&src, "stdUsed"));
                 noted.extend(names(&src, "noteStdUse"));
             }
+            let never = (NEVER_ON.iter())
+                .find(|(o, _)| o == object)
+                .map_or(&[][..], |(_, list)| *list);
             for fact in read {
-                let on = noted.contains(&fact) || facts_on(object).contains(&fact.as_str());
+                let on = noted.contains(&fact)
+                    || facts_on(object).contains(&fact.as_str())
+                    || never.contains(&fact.as_str());
                 assert!(
                     on,
                     "{object} reads `stdUsed(\"{fact}\")`, on in no world of it"
@@ -759,6 +768,16 @@ mod tests {
             }
         }
         assert!(facts_on(EXECUTOR).contains(&"nodeTimers"));
+        // The variant WebAssembly builds load notes none of `NEVER_ON` (its native ones do).
+        let none = std::fs::read_to_string(std.join("lang/hooks/foreign_loop_none.velt")).unwrap();
+        for (_, list) in NEVER_ON {
+            for fact in *list {
+                assert!(
+                    !names(&none, "noteStdUse").contains(&fact.to_string()),
+                    "{fact}"
+                );
+            }
+        }
     }
 
     /// A module's private list names the module itself, and only modules of prebuilt hooks.
