@@ -63,13 +63,18 @@ impl FnCx<'_, '_> {
         }
         if let Some(why) = self.c_function_mismatch(h.ty, f) {
             let (have, want) = (self.cx.display(h.ty), self.cx.display(f));
-            self.cx.error(
-                Diagnostic::error(
-                    format!("`{have}` is not a C function of type `{want}`"),
-                    span,
-                )
-                .with_note(why),
-            );
+            // A `CStr` parameter reads the same as the `Ptr` it is: the headline shows the Velt
+            // function type C's calls need too (`(string) => i32`).
+            let velt = self.velt_fn_of_c(f);
+            let headline = match velt != f {
+                true => format!(
+                    "`{have}` can't be called as the C function type `{want}`: C calls a `{}`",
+                    self.cx.display(velt)
+                ),
+                false => format!("`{have}` is not a C function of type `{want}`"),
+            };
+            self.cx
+                .error(Diagnostic::error(headline, span).with_note(why));
             return Ok(self.error_expr(span));
         }
         self.cx.c_thunks.push((def, span));
@@ -131,6 +136,26 @@ impl FnCx<'_, '_> {
         None
     }
 
+    /// The Velt function type C function type `f` calls: its `CStr` parameters as `string`s.
+    fn velt_fn_of_c(&mut self, f: TyId) -> TyId {
+        let TyKind::FnPtr {
+            params,
+            ret,
+            throws,
+            rest,
+        } = self.cx.ty.kind(f).clone()
+        else {
+            return f;
+        };
+        let params = params.iter().map(|&p| self.cx.c_param_in_velt(p)).collect();
+        self.cx.ty.intern(TyKind::FnPtr {
+            params,
+            ret,
+            throws,
+            rest,
+        })
+    }
+
     /// Why a function of type `have` can't be called as the C function type `want`, if it can't:
     /// its parameters are a prefix of `want`'s, of the same types, and its result is `want`'s.
     fn c_function_mismatch(&self, have: TyId, want: TyId) -> Option<String> {
@@ -161,6 +186,14 @@ impl FnCx<'_, '_> {
             ));
         }
         for (k, (h, w)) in hp.iter().zip(wp).enumerate() {
+            if self.cx.is_c_str(*w) && *h != self.cx.ty.str_ {
+                return Some(format!(
+                    "C passes a `CStr` as argument {}, which a Velt function takes as a `string`: this one takes a `{}`",
+                    k + 1,
+                    self.cx.display(*h)
+                ));
+            }
+            let w = &self.cx.c_param_in_velt(*w);
             if h != w {
                 return Some(format!(
                     "C passes `{}` as argument {}, and the function takes `{}`: the types must be the same",

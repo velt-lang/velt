@@ -2,8 +2,9 @@
 //! "Native callbacks"): a Velt closure C calls through a function pointer and its user data.
 //!
 //! `F` is a C function type (`collect::c_sig::c_fn_refusal`) with exactly one parameter of type
-//! `CallbackContext`, the user data. The closure takes `F`'s other parameters, of the same types,
-//! and returns `F`'s result; what it throws is its own (the trampoline reports it as uncaught).
+//! `CallbackContext`, the user data, written out where the callback is made (not a type
+//! parameter). The closure takes `F`'s other parameters, of the same types but a `CStr`'s, a
+//! `string`, and returns `F`'s result; what it throws is its own (the trampoline reports it as uncaught).
 //! `options` is an object literal: `thread`, a string literal (`"auto"` or `"any"`), and
 //! `capacity`. With `thread: "any"` the closure may run on C's own threads, so it is written there
 //! (an arrow or a top-level function) and no module state is reachable from it, as from an
@@ -24,6 +25,7 @@ use crate::hir::{self, Callee, DefId, ExprKind as H, Intrinsic, Lit, TyId, TyKin
 
 const NATIVE_CALLBACK: &str = velt_common::std_item!(ffi_native_callback, "NativeCallback");
 const CALLBACK_TARGET: &str = velt_common::std_item!(ffi_callback_context, "CallbackTarget");
+const C_STR_TARGET: &str = velt_common::std_item!(ffi_c_str, "CStrTarget");
 
 /// A ring's calls when `capacity` isn't given.
 const CAPACITY: u128 = 1024;
@@ -31,12 +33,30 @@ const CAPACITY: u128 = 1024;
 impl crate::ctx::Ctx<'_> {
     /// Is `t` velt/ffi's `CallbackContext` (`Ptr<CallbackTarget>`)?
     pub(crate) fn is_callback_context(&self, t: TyId) -> bool {
+        self.is_ptr_to(t, CALLBACK_TARGET)
+    }
+
+    /// Is `t` velt/ffi's `CStr` (`Ptr<CStrTarget>`), a `const char *` C passes?
+    pub(crate) fn is_c_str(&self, t: TyId) -> bool {
+        self.is_ptr_to(t, C_STR_TARGET)
+    }
+
+    fn is_ptr_to(&self, t: TyId, target: &str) -> bool {
         match self.ty.kind(t) {
             TyKind::Ptr(p) => match self.ty.kind(*p) {
-                TyKind::Adt(d, _) => self.adt(*d).is_some_and(|a| a.qual_name == CALLBACK_TARGET),
+                TyKind::Adt(d, _) => self.adt(*d).is_some_and(|a| a.qual_name == target),
                 _ => false,
             },
             _ => false,
+        }
+    }
+
+    /// The type a Velt function takes where a C function type `F` has parameter type `t`: a
+    /// `string` for a `CStr` (copied before the call), else `t` itself.
+    pub(crate) fn c_param_in_velt(&self, t: TyId) -> TyId {
+        match self.is_c_str(t) {
+            true => self.ty.str_,
+            false => t,
         }
     }
 }
@@ -89,6 +109,17 @@ impl FnCx<'_, '_> {
             return None;
         };
         let f = self.resolve(written);
+        // `c_fn_refusal` lets type parameters through (a `CFunction<F>` in a generic signature),
+        // but a callback's trampoline and drain are built here, for `F`'s own signature: `F` and
+        // each of its parameter and result types are written out.
+        if super::iface_adapt::has_params(self.cx, f) {
+            let shown = self.cx.display(f);
+            self.cx.error(
+                Diagnostic::error(format!("`new NativeCallback<{shown}>` needs a C function type written out, without type parameters"), written.span)
+                    .with_note("C calls the callback with one signature, which is built where it is made: write the C function type here (`new NativeCallback<Each>(closure)`), not in a generic function"),
+            );
+            return None;
+        }
         if let Some(why) = crate::collect::c_sig::c_fn_refusal(self.cx, f) {
             let shown = self.cx.display(f);
             self.cx.error(
@@ -127,7 +158,7 @@ impl FnCx<'_, '_> {
         };
         let taken: Vec<TyId> = (params.iter().enumerate())
             .filter(|&(k, _)| k != ctx)
-            .map(|(_, &t)| t)
+            .map(|(_, &t)| self.cx.c_param_in_velt(t))
             .collect();
         // What the closure throws is its own: the hint leaves it to be inferred.
         let hint = self.cx.ty.intern(TyKind::FnPtr {
@@ -139,6 +170,20 @@ impl FnCx<'_, '_> {
         let closure = self.expr(closure_arg, Some(hint), Want::Move);
         *checked = true;
         let (any, capacity) = self.native_callback_options(options)?;
+        if !any
+            && matches!(self.cx.ty.kind(ret), TyKind::Unit)
+            && params.iter().any(|&t| self.cx.is_c_str(t))
+        {
+            let shown = self.cx.display(f);
+            self.cx.error(
+                Diagnostic::error(
+                    format!("a `NativeCallback<{shown}>` whose calls may be queued can't take a `CStr` yet"),
+                    written.span,
+                )
+                .with_note("a C thread's call of a `void` callback is queued to the program, and a queued call carries no string yet: make it with `{ thread: \"any\" }`, which runs it on C's thread at once"),
+            );
+            return None;
+        }
         let c = closure.ty;
         let matches = match self.cx.ty.kind(c) {
             TyKind::FnPtr {
@@ -162,7 +207,7 @@ impl FnCx<'_, '_> {
                     format!("a `NativeCallback<{}>`'s closure is a `{want}`, not a `{have}`", self.cx.display(f)),
                     closure.span,
                 )
-                .with_note("it takes the C function's parameters but its `CallbackContext`, of the same types, and returns its result"),
+                .with_note("it takes the C function's parameters but its `CallbackContext` (a `CStr` as a `string`, the others of the same types), and returns its result"),
             );
             return None;
         }
