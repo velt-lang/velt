@@ -14,6 +14,7 @@ mod aapcs64;
 mod sysv;
 #[cfg(test)]
 mod tests;
+mod variadic;
 mod wasm32;
 mod win64;
 
@@ -84,6 +85,8 @@ pub enum Conv {
     Aapcs64 {
         apple: bool,
     },
+    /// Windows on arm64: AAPCS64's, but in a variadic function's calls (variadic.rs).
+    Arm64Windows,
     /// clang's basic C ABI for 32-bit WebAssembly.
     Wasm32,
 }
@@ -102,11 +105,11 @@ pub fn conv(target: &str) -> Option<Conv> {
         if t.contains("-apple-") {
             return Some(Conv::Aapcs64 { apple: true });
         }
-        // Windows on arm64 passes a non-variadic call's structs as AAPCS64 does (clang's
-        // `AArch64ABIKind::Win64` differs from it only in variadic calls, whose structs aren't
-        // passed by value yet).
-        if t.contains("-linux") || windows {
+        if t.contains("-linux") {
             return Some(Conv::Aapcs64 { apple: false });
+        }
+        if windows {
+            return Some(Conv::Arm64Windows);
         }
     }
     None
@@ -118,13 +121,18 @@ pub fn supported(target: &str) -> bool {
 }
 
 /// The classification of a call with `args` returning `ret` (`None`: a scalar or nothing) in
-/// convention `conv`.
-pub fn classify(conv: Conv, args: &[Arg], ret: Option<&StructShape>) -> Plan {
-    match conv {
-        Conv::SysV => sysv::classify(args, ret),
-        Conv::Win64 => win64::classify(args, ret),
-        Conv::Aapcs64 { apple } => aapcs64::classify(args, ret, apple),
-        Conv::Wasm32 => wasm32::classify(args, ret),
+/// convention `conv`; `fixed`: a variadic function's call, whose first `fixed` arguments are its
+/// declared parameters (variadic.rs).
+pub fn classify(conv: Conv, args: &[Arg], ret: Option<&StructShape>, fixed: Option<usize>) -> Plan {
+    match (conv, fixed) {
+        (Conv::SysV, _) => sysv::classify(args, ret),
+        (Conv::Win64, _) => win64::classify(args, ret),
+        (Conv::Aapcs64 { apple: true }, Some(n)) => variadic::apple(args, ret, n),
+        (Conv::Aapcs64 { apple }, _) => aapcs64::classify(args, ret, apple),
+        (Conv::Arm64Windows, None) => aapcs64::classify(args, ret, false),
+        (Conv::Arm64Windows, Some(_)) => variadic::windows_arm64(args, ret),
+        (Conv::Wasm32, None) => wasm32::classify(args, ret),
+        (Conv::Wasm32, Some(n)) => variadic::wasm(args, ret, n),
     }
 }
 

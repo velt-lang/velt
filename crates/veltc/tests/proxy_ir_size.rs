@@ -137,7 +137,12 @@ const PRINTS_ANY: &str = "const a: any = { a: 1 };\nconsole.log(a.a);\n";
 /// lines, 1,577 before), and str_core's `strbufAdopt` (790) and `strbufFinish` (363) and
 /// builder_push's `pushCounted` (320) are functions of their own; `byteSlice` +168. 76,122 on
 /// Windows, 72,631 on Linux.
-const PRINTS_ANY_BUDGET: usize = 76_700;
+/// About 1,080 more since `%o` inspects as Node's `showHidden: true, depth: 4` (#4584): the
+/// layout's `compact` rule (inspect_layout_parse's `container`), the grouping of an array's
+/// `[length]` (inspect_layout_container's `lastLength` and `hiddenNumbers`) and the short-value
+/// check's nesting count (inspect_layout_text's `shallow`): 73,913 on Linux with all of the above
+/// (Linux counts about 1,700-2,400 fewer than Windows).
+const PRINTS_ANY_BUDGET: usize = 77_300;
 
 #[test]
 fn printing_an_any_stays_within_its_budget() {

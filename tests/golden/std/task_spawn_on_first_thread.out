@@ -1,0 +1,3 @@
+the spawner on the first thread: true
+awaits away from the first thread: 0
+main's start on the first thread: true

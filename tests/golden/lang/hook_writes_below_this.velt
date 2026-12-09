@@ -1,0 +1,100 @@
+// A hook of the program may write an object below its `this` (a field's object, an element, the
+// object of a generic class's type argument): a function converting `q` then sees that object
+// change through another borrowed param `w` that points to it. A release build read `w.n` once,
+// before the loop, as if `w` were read-only (#4475). The attributes themselves: veltc's test
+// hook_param_attrs.rs.
+
+class C {
+  n: number = 0;
+}
+class Field {
+  other: C = new C();
+  toString(): string {
+    this.other.n++;
+    return "f";
+  }
+}
+class Element {
+  xs: C[] = [new C()];
+  toString(): string {
+    this.xs[0].n++;
+    return "e";
+  }
+}
+class Middle {
+  c: C = new C();
+}
+class TwoLevels {
+  m: Middle = new Middle();
+  toString(): string {
+    this.m.c.n++;
+    return "t";
+  }
+}
+// A generic class: the hook writes the object of its type argument.
+interface HasN {
+  n: number;
+}
+class Num implements HasN {
+  n: number = 0;
+}
+class Generic<T extends HasN> {
+  v: T;
+  constructor(v: T) {
+    this.v = v;
+  }
+  toString(): string {
+    this.v.n = this.v.n + 1;
+    return "g";
+  }
+}
+
+function conv<T>(q: T): number {
+  const s = `${q}`;
+  return s.length;
+}
+function readsField(w: C, q: Field): number {
+  let s = 0;
+  for (let i = 0; i < 3; i++) {
+    s = s + w.n;
+    conv(q);
+  }
+  return s;
+}
+function readsElement(w: C, q: Element): number {
+  let s = 0;
+  for (let i = 0; i < 3; i++) {
+    s = s + w.n;
+    conv(q);
+  }
+  return s;
+}
+function readsTwoLevels(w: C, q: TwoLevels): number {
+  let s = 0;
+  for (let i = 0; i < 3; i++) {
+    s = s + w.n;
+    conv(q);
+  }
+  return s;
+}
+function readsGeneric(w: Num, q: Generic<Num>): number {
+  let s = 0;
+  for (let i = 0; i < 3; i++) {
+    s = s + w.n;
+    conv(q);
+  }
+  return s;
+}
+
+function run() {
+  const f = new Field();
+  console.log("field", readsField(f.other, f), f.other.n);
+  const e = new Element();
+  console.log("element", readsElement(e.xs[0], e), e.xs[0].n);
+  const t = new TwoLevels();
+  console.log("two levels", readsTwoLevels(t.m.c, t), t.m.c.n);
+  const g = new Generic<Num>(new Num());
+  console.log("generic", readsGeneric(g.v, g), g.v.n);
+}
+
+run();

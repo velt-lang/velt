@@ -581,27 +581,25 @@ fn a_task_ending_last_on_another_worker_frees_its_block_first() {
 
 /// A started promise woken from another worker after its task ended (sched_node_wake.velt `give`,
 /// which such a wake goes through): the waker wins the node's `QUEUED` flag, then pushes it on the
-/// task's woken stack. A microtask
-/// that runs the node does not look at the flag, so the node can finish meanwhile and the task
-/// end (sched_run_done.velt `finish` finds the stack empty); the push then comes too late, and the
-/// waker gives the reference back itself. The std copies pause 300 ms between the flag and the
-/// push of a wake from off the node's worker, and the channel's send wakes its receiver a second
-/// time 100 ms after the first (a late wake any waker's holder may send) so that wake is still
-/// paused when [`LATE_WAKE`]'s `resolve` runs the node and `main` ends. With the waker's check
-/// the node and its task are freed (the block counts balance).
+/// task's woken stack. A microtask that runs the node does not look at the flag, so the node can
+/// finish meanwhile and the task end; the push then comes too late, and the waker gives the
+/// reference back itself. [`LATE_WAKE`]'s task is `main`'s, whose end gives the woken stack back
+/// twice: `mainFinish` (sched_main_end.velt) before it marks the task `DONE`, and worker 0's
+/// `rootEnd` (sched_root.velt) after, for a push between the two. Only a push after `rootEnd`'s is
+/// the waker's to give back. In the std copies, the channel's send wakes its receiver a second
+/// time once the receiver has taken the value (a late wake any waker's holder may send), and that
+/// wake waits until the node's run is over before it takes the flag, then until `rootEnd` has
+/// given the stack back before it pushes. Each wait watches what it waits for, so a loaded machine
+/// can't reorder them (a ten-second cap stops a run that never sees it; #4663). With the waker's
+/// check the node and its task are freed (the block counts balance).
 #[test]
 fn a_node_woken_from_another_worker_after_its_task_ended_is_freed() {
     late_wake(true);
 }
 
 /// The negative control of [`a_node_woken_from_another_worker_after_its_task_ended_is_freed`]:
-/// without the waker's check the node and its task stay allocated (block counts off by two). The
-/// pauses make the late push likely, not certain: on a loaded machine `main` may end after it,
-/// and then nothing leaks, which is no failure of the code. So it runs in the nightly's `flake`
-/// job (`controls`), not in the gate. A version that waits for the task's end instead of pausing
-/// still balanced in 1 to 3 of 12 runs: #4663 is open for that.
+/// without the waker's check the node and its task stay allocated (block counts off by two).
 #[test]
-#[ignore = "timing-dependent negative control: the nightly flake job runs it (#4663)"]
 fn a_late_wake_without_the_check_leaks() {
     late_wake(false);
 }
@@ -614,24 +612,31 @@ fn late_wake(checks: bool) {
     }
     let dir = test_dir::TestDir::new();
     // A wake from another worker gives its reference to the woken stack (`give`, #3487).
+    let give = "export function give(n: usize): void {\n";
     let pushed = "  const task = m.ld(n + nd.N_TASK);\n  m.pushStack(task + t.T_WOKEN, n, nd.N_NEXT);\n  if (m.load32(task + t.T_STATE) === t.DONE) {\n    // Pushed too late, as in `wake`.\n";
-    let pause =
-        "  if (t.here() !== m.ld(m.ld(n + nd.N_TASK) + t.T_HOME)) {\n    pause(300);\n  }\n";
+    let late_here = "  if (t.here() !== m.ld(m.ld(n + nd.N_TASK) + t.T_HOME) && lateWake()) {\n";
+    let idle = format!("{late_here}    untilIdle(n);\n  }}\n");
+    let after_root = format!("{late_here}    untilRootEnded();\n  }}\n");
     let checked = "    // Pushed too late, as in `wake`.\n    wn.giveBackWoken(task);\n";
     let woken = "  if (w !== 0) {\n    wakeOwned(w);\n  }\n}\n";
-    let late = "  if (w !== 0) {\n    const late = wakerClone(w);\n    wakeOwned(w);\n    pause(100);\n    wakeOwned(late);\n  }\n}\n";
+    let late = "  if (w !== 0) {\n    const late = wakerClone(w);\n    wakeOwned(w);\n    untilTaken(b);\n    ENV_OWN.or(LATE, \"acqrel\");\n    wakeOwned(late);\n    ENV_OWN.and(~LATE, \"acqrel\");\n  }\n}\n";
+    let root_given = "    wn.giveBackWoken(k);\n  }\n  wk.release(k);\n";
+    let statics = "import { ENV_OWN } from \"velt/lang/hooks/process_statics\";\n";
     let std_dir = dir.path().join(format!("std_{checks}"));
     copy_dir(&manifest().join("../../std"), &std_dir);
     let clock = "(performance.now() * 1000000.0) as u64";
     let mut node = read_std(&std_dir, "lang/hooks/sched_node_wake.velt");
-    node.push_str(&PAUSE.replace("now()", clock));
-    patch(&mut node, pushed, &format!("{pause}{pushed}"));
+    node.insert_str(0, statics);
+    node.push_str(&LATE_GIVE.replace("now()", clock));
+    patch(&mut node, give, &format!("{give}{idle}"));
+    patch(&mut node, pushed, &format!("{after_root}{pushed}"));
     if !checks {
         patch(&mut node, checked, "");
     }
     std::fs::write(std_dir.join("lang/hooks/sched_node_wake.velt"), node).unwrap();
     let mut chan = read_std(&std_dir, "sync/channel.velt");
-    chan.push_str(&PAUSE.replace("now()", clock));
+    chan.insert_str(0, statics);
+    chan.push_str(&UNTIL_TAKEN.replace("now()", clock));
     patch(&mut chan, woken, late);
     patch(
         &mut chan,
@@ -639,6 +644,15 @@ fn late_wake(checks: bool) {
         "import { wakeOwned, wakerClone } from \"./channel_word\";",
     );
     std::fs::write(std_dir.join("sync/channel.velt"), chan).unwrap();
+    let mut root = read_std(&std_dir, "lang/hooks/sched_root.velt");
+    root.insert_str(0, statics);
+    let marked = root_given.replace(
+        "  wk.release",
+        "  ENV_OWN.or(ROOT_ENDED, \"acqrel\");\n  wk.release",
+    );
+    patch(&mut root, root_given, &marked);
+    root.push_str("const ROOT_ENDED: u32 = 8;\n");
+    std::fs::write(std_dir.join("lang/hooks/sched_root.velt"), root).unwrap();
     let runs = std_runs_with(
         &format!("late_wake_{checks}"),
         LATE_WAKE,
@@ -654,6 +668,41 @@ fn late_wake(checks: bool) {
     let (a, f) = stats.unwrap_or_else(|| panic!("no block counts: {}", runs[0]));
     assert_eq!(a == f, checks, "blocks {a}/{f}, the waker checks: {checks}");
 }
+
+/// For sched_node_wake.velt's copy ([`late_wake`]): the late wake is told by its mark (bit 4 of
+/// the process static `ENV_OWN`, which only velt's own two variables use; a `give` is an export,
+/// which can't use module state). It takes the flag once the node's run is over (`QUEUED` clear),
+/// and pushes once worker 0's `rootEnd` has given the woken stack back (bit 8).
+const LATE_GIVE: &str = "
+function lateWake(): bool {
+  return (ENV_OWN.load(\"acquire\") & 4) !== 0;
+}
+function untilIdle(n: usize): void {
+  const until = now() + 10000 * 1000000;
+  while ((m.load32(n + nd.N_FLAGS) & nd.QUEUED) !== 0 && now() < until) {}
+}
+function untilRootEnded(): void {
+  const until = now() + 10000 * 1000000;
+  while ((ENV_OWN.load(\"acquire\") & 8) === 0 && now() < until) {}
+}
+";
+
+/// For sync/channel.velt's copy ([`late_wake`]): waits until block `b` holds no value (the receiver
+/// took it); the late wake's mark ([`LATE_GIVE`]).
+const UNTIL_TAKEN: &str = "
+const LATE: u32 = 4;
+function untilTaken(b: usize): void {
+  const until = now() + 10000 * 1000000;
+  while (now() < until) {
+    lock(b);
+    const left = count(b);
+    unlock(b);
+    if (left == 0) {
+      return;
+    }
+  }
+}
+";
 
 /// A started promise of `main`'s task (`receiver`) receives from a task pinned to worker 1, then
 /// waits for a promise `main` resolves (its step a microtask of the task, which runs the node at
