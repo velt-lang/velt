@@ -3,17 +3,19 @@
 //! (velt_sema `literal_this.rs`); a call through `any` passes it (`any_call_body`'s slot method).
 //! Read as a value (`o.m`, `Reflect.get(o, "m", r)`, a proxy's `get` trap forwarding to it), the
 //! function alone would take its first argument as the object. `AnyGet` gives instead
-//! std/lang/this_fn/literal_method.velt's `literalMethod(m, o)`, a `ThisFn`: a call through a proxy
-//! or an `any` passes the object it reads the function from, and `call`, `apply` and `bind` take
-//! it as an argument, as JavaScript's method value. A program that can't read such a method as a
-//! value doesn't load the hook (velt_sema lazy_std `literal_method.rs`), and reads the function as
-//! before.
+//! std/lang/this_fn/literal_method.velt's `literalMethod(m, name, length)`, a `ThisFn`: a call
+//! through a proxy or an `any` passes the object it reads the function from (a proxy's target),
+//! and `call`, `apply` and `bind` take it as an argument, as JavaScript's method value; two reads
+//! of one method are the same value (`ThisFn` `[THIS_FN_SAME]`, `any_same_body`). A program that
+//! can't read such a method as a value doesn't load the hook (velt_sema lazy_std
+//! `literal_method.rs`), and reads the function as before.
 
-use velt_sema::hir::{DefId, DynMemberKind, TyId};
+use velt_sema::hir::{DefId, DynMemberKind, FloatTy, TyId, TyKind};
 
 use super::hook_calls::{self as hooks, ty, HookTy};
+use super::operand::proj;
 use super::FnLower;
-use crate::vir::{self, Operand, Place, Rvalue};
+use crate::vir::{self, Callee, Operand, Place, Proj, Rvalue, Ty};
 
 /// The hook (velt_common `std_hooks.rs`).
 const LITERAL_METHOD: &str = velt_common::std_hook!(literal_method);
@@ -44,15 +46,64 @@ impl FnLower<'_, '_> {
         let avt = self.cx.ty(any);
         let vp = self.any_value_place(data, ty);
         let fp = self.field_place(&vp, ty, i);
+        // Its `length` and `name`, as the function itself gives them (fn_shapes.rs).
+        let code = Operand::Copy(proj(&fp, Proj::Field(0)));
+        let n = self.fn_length_of(code.clone());
+        let len = Place::local(self.temp(avt));
+        let f64_ = self.cx.intern(TyKind::Float(FloatTy::F64));
+        self.any_box_into(n, f64_, &len);
+        let s = self.fn_name_of(code);
+        let name = Place::local(self.temp(avt));
+        let st = self.cx.str_ty();
+        self.any_box_into(s, st, &name);
         let f = self.share_value(Operand::Copy(fp), fty);
         let m = Place::local(self.temp(avt));
         self.any_box_into(f, fty, &m);
-        let o = self.share_value(Operand::Copy(vp), ty);
-        let home = Place::local(self.temp(avt));
-        self.any_box_into(o, ty, &home);
-        let (ma, ha) = (self.addr(m), self.addr(home));
-        let r = hooks::literal_method(self, ty::Any::moved(ma), ty::Any::moved(ha)).emit_std(self);
+        let (ma, na, la) = (self.addr(m), self.addr(name), self.addr(len));
+        let (ma, na, la) = (ty::Any::moved(ma), ty::Any::moved(na), ty::Any::moved(la));
+        let r = hooks::literal_method(self, ma, na, la).emit_std(self);
         self.assign(out.clone(), Rvalue::Use(r));
         true
+    }
+
+    /// `AnySame` of two `ThisFn` objects `a` and `b` (of type `ty`): `ThisFn[THIS_FN_SAME]`, so
+    /// two reads of one literal's method are the same value. `None` for another type.
+    pub(super) fn this_fn_same(
+        &mut self,
+        a: vir::Local,
+        b: vir::Local,
+        ty: TyId,
+    ) -> Option<Operand> {
+        let args = vec![
+            Operand::Copy(Place::local(a)),
+            Operand::Copy(Place::local(b)),
+        ];
+        self.this_fn_method(ty, velt_common::std_key!(this_fn_same), args, Ty::Bool)
+    }
+
+    /// `AnyHash` of the `ThisFn` object `data` (of type `ty`): `ThisFn[THIS_FN_HASH]`, agreeing
+    /// with [`Self::this_fn_same`]. `None` for another type.
+    pub(super) fn this_fn_hash(&mut self, data: vir::Local, ty: TyId) -> Option<Operand> {
+        let args = vec![Operand::Copy(Place::local(data))];
+        self.this_fn_method(ty, velt_common::std_key!(this_fn_hash), args, Ty::U64)
+    }
+
+    /// The call of `ThisFn`'s method `key` with `args` (the object first), its result of `rt`.
+    fn this_fn_method(
+        &mut self,
+        ty: TyId,
+        key: &str,
+        args: Vec<Operand>,
+        rt: Ty,
+    ) -> Option<Operand> {
+        if !self.cx.is_this_fn(ty) {
+            return None;
+        }
+        let (d, _) = self.plain_adt(ty)?;
+        let m = self.class_method(d, key);
+        let f = self.cx.func_for_direct(m, vec![], self.mode);
+        let out = Place::local(self.temp(rt));
+        self.call(Callee::Func(f), args, Some(out.clone()), false);
+        Some(Operand::Copy(out))
     }
 }

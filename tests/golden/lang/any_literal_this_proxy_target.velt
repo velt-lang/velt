@@ -1,0 +1,11 @@
+// An object literal's method read as a value, called on a proxy of another object of the literal's
+// type, runs on the proxy's target (#4678); a proxy whose `get` trap reads another object's method
+// runs that method on the proxy's target.
+function mk(n: number): any {
+  return { n: n, m(): number { return this.n * 100; } };
+}
+const a: any = mk(1);
+const b: any = mk(3);
+console.log(a.m.call(new Proxy(b, {})));
+const p: any = new Proxy(a, { get(t, k, r) { return k === "m" ? Reflect.get(b, k, r) : Reflect.get(t, k, r); } });
+console.log(p.m());

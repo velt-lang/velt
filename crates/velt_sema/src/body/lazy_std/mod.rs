@@ -228,6 +228,10 @@ pub(crate) struct Lazy {
     literal_this_names: FxHashSet<String>,
     literal_boxed_seen: FxHashSet<TyId>,
     literal_method_hook: bool,
+    /// The program puts a value of a type parameter into an `any`, and the definitions looked
+    /// at for it so far (`literal_method.rs` `generic`).
+    literal_generic_box: bool,
+    literal_scan_from: usize,
     /// The program's code converts a value that may hold a float to text: std's float printing
     /// is reached (`velt_common::std_hooks::ON_DEMAND_FLOAT`).
     float_text: bool,
@@ -280,6 +284,8 @@ impl Lazy {
             literal_this_names: FxHashSet::default(),
             literal_boxed_seen: FxHashSet::default(),
             literal_method_hook: false,
+            literal_generic_box: false,
+            literal_scan_from: 0,
             float_text: false,
             dyn_held: FxHashSet::default(),
             dyn_generic: false,
@@ -731,6 +737,7 @@ crate::units::codec::structs! {
         record_conversion, record_hooks, sched_hooks, cpu_hook, float_text, dyn_held,
         dyn_generic, cycle_closed, cycle_seen, cycles, live, stubs, printable, module_hooks,
         share_off_hooks, literal_this_names, literal_boxed_seen, literal_method_hook,
+        literal_generic_box, literal_scan_from,
         units_live_memo, units_live_constructs,
     }
     Mode {

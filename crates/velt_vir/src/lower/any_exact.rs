@@ -25,18 +25,42 @@ impl FnLower<'_, '_> {
         self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, want))
     }
 
-    /// `AnyIsProxy(a)`: `a`'s table is that of a `Proxy`; `false` in a program without one.
-    pub(super) fn any_is_proxy(&mut self, a: &hir::Expr) -> Operand {
+    /// `AnyProxyTarget(a)`: the target of the `Proxy` `a` holds (`Proxy[PROXY_TARGET]()`, owned),
+    /// else `a` itself, shared; `a` shared in a program without `Proxy`.
+    pub(super) fn any_proxy_target(&mut self, a: &hir::Expr) -> Operand {
         let t = self.sub(a.ty);
         let v = self.expr(a);
+        let vt = self.cx.ty(t);
         if self.dead() {
-            return Operand::Const(Const::Bool(false), Ty::Bool);
+            return self.zero_value(vt);
         }
-        let (_, desc) = self.any_parts(v, t);
-        match self.cx.prelude_proxy_ty() {
-            Some(proxy) => self.desc_is_proxy(desc, proxy),
-            None => Operand::Const(Const::Bool(false), Ty::Bool),
+        let out = Place::local(self.temp(vt));
+        let proxy = self.cx.prelude_proxy_ty();
+        let Some(proxy) = proxy else {
+            let s = self.share_value(v, t);
+            self.assign(out.clone(), Rvalue::Use(s));
+            return Operand::Copy(out);
+        };
+        let (data, desc) = self.any_parts(v.clone(), t);
+        let is = self.desc_is_proxy(desc, proxy);
+        let (yes, no, done) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(is, yes, no);
+        self.switch_to(yes);
+        let d = self.temp(Ty::Ptr);
+        self.assign(Place::local(d), Rvalue::Use(data));
+        let target = velt_common::std_key!(proxy_target);
+        if self.proxy_invoke(target, d, proxy, vec![], &out) {
+            self.goto(done);
+        } else {
+            // A program whose `Proxy` has no target method compiled holds no proxy here.
+            self.goto(no);
         }
+        self.switch_to(no);
+        let s = self.share_value(v, t);
+        self.assign(out.clone(), Rvalue::Use(s));
+        self.goto(done);
+        self.switch_to(done);
+        Operand::Copy(out)
     }
 
     /// `AnyZeroSign(a)`: `1` when `a` holds a `0`, `-1` for a `-0`, `0` for anything else. A

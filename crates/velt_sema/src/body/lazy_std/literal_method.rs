@@ -11,7 +11,8 @@
 use rustc_hash::FxHashSet;
 
 use crate::ctx::Ctx;
-use crate::hir::{TyId, TyKind};
+use crate::defs::DefInfo;
+use crate::hir::{DefId, TyId, TyKind};
 
 /// Notes the methods using `this` of the object literals that the values of the program's own
 /// code put into an `any` (`into_any`, `(value, any)` types) hold ([`literal_this_methods`]).
@@ -20,10 +21,38 @@ pub(super) fn note_boxed(cx: &mut Ctx, into_any: &[(TyId, TyId)]) {
         if cx.dynamic(to).is_none() || !cx.lazy.literal_boxed_seen.insert(t) {
             continue;
         }
+        // A value of a type parameter may be any such literal the program makes ([`generic`]).
+        let mut generic = false;
+        cx.ty
+            .visit(t, &mut |k| generic |= matches!(k, TyKind::Param(_)));
+        cx.lazy.literal_generic_box |= generic;
         let mut names = vec![];
         literal_this_methods(cx, t, &mut FxHashSet::default(), &mut names);
         cx.lazy.literal_this_names.extend(names);
     }
+}
+
+/// The program's own code puts a value of a type parameter into an `any`: every object literal
+/// type of the program's own with a method using `this`, and every interface such a literal
+/// implements, counts as put there. The definitions added since the last call are looked at.
+fn generic(cx: &mut Ctx) {
+    let mut names = vec![];
+    for i in cx.lazy.literal_scan_from..cx.info.len() {
+        let t = match &cx.info[i] {
+            DefInfo::Adt(a) if cx.modules.get(a.module).is_some_and(|m| !m.is_std) => {
+                cx.ty.intern(TyKind::Adt(DefId(i as u32), vec![]))
+            }
+            _ => continue,
+        };
+        literal_this_methods(cx, t, &mut FxHashSet::default(), &mut names);
+    }
+    cx.lazy.literal_scan_from = cx.info.len();
+    for &i in &cx.literal_this_ifaces {
+        if let Some(info) = cx.iface(i) {
+            names.extend(info.methods.iter().map(|m| m.name.clone()));
+        }
+    }
+    cx.lazy.literal_this_names.extend(names);
 }
 
 /// Into `out`, the names of the methods using `this` of the object literals a value of type `t`
@@ -65,7 +94,13 @@ fn literal_this_methods(cx: &Ctx, t: TyId, seen: &mut FxHashSet<TyId>, out: &mut
 /// whether it did. Found only after the passes, it is left to the next round (`Assumed::hooks`).
 pub(super) fn demand(cx: &mut Ctx) -> bool {
     use velt_common::std_hooks::{hook_index, HOOKS};
-    if cx.lazy.literal_method_hook || !wanted(cx) {
+    if cx.lazy.literal_method_hook {
+        return false;
+    }
+    if cx.lazy.literal_generic_box {
+        generic(cx);
+    }
+    if !wanted(cx) {
         return false;
     }
     cx.lazy.literal_method_hook = true;

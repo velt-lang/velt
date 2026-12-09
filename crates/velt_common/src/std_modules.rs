@@ -335,13 +335,15 @@ pub const PROXY_MODULES: [&str; 5] = [
 ];
 
 /// The standard library modules that call functions through `any` on their caller's behalf
-/// (`callOn` for `o[k](...)`, a `ThisFn`'s `apply`, `Reflect.set`'s write, which runs a setter, a
+/// (`callOn` for `o[k](...)`, a `ThisFn`'s `apply`, an object literal's method read as a value
+/// (`literalMethod`), `Reflect.set`'s write, which runs a setter, a
 /// helper's `toArray()` for a spread of an `any`, a generator's `next()` and `return()` for a
 /// spread or an array pattern of one):
 /// their calls through `any` throw as a user module's do (sema `throws/any_calls.rs`, lowering's
 /// `any_threw.rs`), so the function's error reaches the caller.
-pub const ANY_CALL_MODULES: [&str; 4] = [
+pub const ANY_CALL_MODULES: [&str; 5] = [
     "std/lang/this_fn",
+    "std/lang/this_fn/literal_method",
     "std/lang/proxy/reflect",
     "std/lang/hooks/any_values",
     "std/lang/hooks/any_generators",

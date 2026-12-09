@@ -56,9 +56,9 @@ export declare function anyMethodCalled(name: string): bool;
 @intrinsic
 export declare function anyIsList(value: any): bool;
 
-/** Does `value` hold a `Proxy`? (`false` in a program without one.) */
+/** The target of the `Proxy` `value` holds, else `value` itself. */
 @intrinsic
-export declare function anyIsProxy(value: any): bool;
+export declare function anyProxyTarget(value: any): any;
 
 /**
  * `1` when `value` holds a number that is `0`, `-1` for a `-0` (of any number type), `0` for

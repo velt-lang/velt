@@ -1,0 +1,10 @@
+// An object literal with a method using `this` put into an `any` as a value of a type parameter:
+// its method read as a value is bound at the call too (#4678).
+function g<T>(x: T): any {
+  const a: any = x;
+  return a;
+}
+const v: any = g({ n: 3, m(): number { return this.n; } });
+console.log(v.m.call(v));
+const xs: any = [g({ n: 4, m(): number { return this.n; } })];
+console.log(xs[0].m.call(xs[0]));
