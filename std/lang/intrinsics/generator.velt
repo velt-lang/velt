@@ -37,10 +37,11 @@ export declare function generatorValue<T, E, N>(g: Mut<Generator<T, E, N>>): T;
 
 /**
  * Closes the generator: a suspended body runs its `finally` blocks and disposes its `using`
- * values as if the `yield` were a `return`; then it is done.
+ * values as if the `yield` were a `return`; then it is done. 0: closed; 1: closed, ended by a
+ * `return` in a `finally`; 2: not closed, its body is running (it closes itself).
  */
 @intrinsic
-export declare function generatorReturn<T, E, N>(g: Mut<Generator<T, E, N>>): void;
+export declare function generatorReturn<T, E, N>(g: Mut<Generator<T, E, N>>): u32;
 
 /**
  * Runs the async generator to its next `yield` (true) or its end (false; also every later call),
@@ -57,12 +58,13 @@ export declare function asyncGeneratorValue<T, E>(g: Mut<AsyncGenerator<T, E>>):
 /**
  * Closes the async generator, only as the operand of `await`: a body suspended at a `yield`
  * runs its `finally` blocks and disposals (which may `await`) as if the `yield` were a `return`;
- * one suspended at an `await` is cancelled. Then it is done.
+ * one suspended at an `await` is cancelled. Then it is done. True when a `return` in a `finally`
+ * ended the close.
  */
 @intrinsic
 export declare function asyncGeneratorReturn<T, E>(
   g: Mut<AsyncGenerator<T, E>>,
-): Promise<void, never>;
+): Promise<bool, never>;
 
 /**
  * Closes the async generator without awaiting (its drop): like `asyncGeneratorReturn`, except

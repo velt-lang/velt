@@ -69,6 +69,9 @@ keys! {
     // MapIterator, SetIterator: a step of a loop over a held iterator that walks its map
     // directly (`velt_sema` `for_map.rs`).
     map_step => "MAP_STEP", "mapStep";
+    // Generator, AsyncGenerator: `return(value)` called through `any`, which finishes with
+    // `value` (`velt_vir` `any_generator.rs`).
+    generator_return_value => "GENERATOR_RETURN_VALUE", "generatorReturnValue";
     // ThisFn: a call with a `this` and `bind` (`velt_vir` `this_fn.rs`).
     this_fn_apply => "THIS_FN_APPLY", "thisFnApply";
     this_fn_bind => "THIS_FN_BIND", "thisFnBind";

@@ -18,7 +18,7 @@ import {
   Scanner,
 } from "velt/encoding/json/scan";
 import { utf8Substring } from "velt/encoding";
-import { strByteLen } from "velt/lang/intrinsics";
+import { inline, strByteLen } from "velt/lang/intrinsics";
 import {
   readerDepthLeft,
   readerNumberStart,
@@ -232,6 +232,7 @@ export class Reader extends Scanner {
   }
 
   /** Whether the last key is `name` (compared in place, without making a string). */
+  @inline("always")
   keyIs(name: string): bool {
     if (this.keyEscaped) {
       return this.keyDecoded == name;

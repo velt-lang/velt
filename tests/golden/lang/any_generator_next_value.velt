@@ -1,0 +1,48 @@
+// `next(v)` through `any` (issue #4586): the paused `yield` of a generator that takes values
+// evaluates to `v`, as typed `next(v)` and JavaScript give, also through a `yield*` that passes
+// values on; more arguments are ignored. An async generator's `yield` takes no value in Velt,
+// so its `next(v)` resumes it as `next()` does. Node twin: any_generator_next_value.mjs.
+function* echo(): Generator<number, never, string> {
+  const s = yield 1;
+  console.log("got", s);
+  const t = yield 2;
+  console.log("then", t);
+}
+
+function* relay(): Generator<number, never, string> {
+  yield* echo();
+}
+
+function* sum(): Generator<number, never, number> {
+  let total = 0;
+  while (true) {
+    total += yield total;
+  }
+}
+
+async function* ticks(): AsyncGenerator<number> {
+  yield 1;
+  yield 2;
+}
+
+async function main(): Promise<void> {
+  const e: any = echo();
+  console.log(e.next());
+  console.log(e.next("a"));
+  console.log(e.next("b", "ignored"));
+  console.log(e.next("c"));
+  const r: any = relay();
+  console.log(r.next());
+  console.log(r.next("x"));
+  console.log(r.next("y"));
+  const s: any = sum();
+  s.next();
+  s.next(2);
+  console.log(s.next(3));
+  const a: any = ticks();
+  console.log(await a.next());
+  console.log(await a.next("unused"));
+  console.log(await a.next());
+}
+
+main();

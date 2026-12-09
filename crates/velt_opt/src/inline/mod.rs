@@ -41,8 +41,9 @@
 //! codegen units as they were (#2943; with one allowance for all, the first code visited spent
 //! it, and a few more live std functions changed 36 library functions of
 //! examples/apps/todo-api). The rest of this paragraph is about the root module's functions,
-//! which share the program's budget: the program may at most double in size, plus
-//! `BUDGET_SLACK`. Callers are visited bottom-up, so spent first come, first served, the first ones (deep library code, glue)
+//! which share the program's budget: a program up to `BUDGET_KNEE` may at most double in size,
+//! plus `BUDGET_SLACK`; past it, by `BUDGET_PAST_KNEE` of the rest (library functions included in
+//! its size). Callers are visited bottom-up, so spent first come, first served, the first ones (deep library code, glue)
 //! could spend it all before a program's own code, nearer the top, got a turn (#2753). So a round
 //! whose calls could want more than is left sets aside for each of the program's own functions
 //! what it wants (`wants`: the calls in its body that would be charged, of the program's own
@@ -170,6 +171,11 @@ const LOCAL_LOOPS: u64 = LOOP_COST / 2;
 /// ran 3% more instructions and bench/json/parse_typed 3.3%.
 const GENERATED_GROWTH: u64 = 2;
 const GENERATED_SLACK: u64 = 2 * LOOP_COST;
+/// Programs up to this size (the sum of their functions' `cost`) may double ([`Budget`]).
+const BUDGET_KNEE: u64 = 64_000;
+/// ...and past it they grow by this share of the rest (numerator, denominator): `bench/fetch`'s
+/// loopback client, 355,000, builds 18% less LLVM IR and runs 1.1% more instructions.
+const BUDGET_PAST_KNEE: (u64, u64) = (1, 4);
 
 /// Size estimate: statements plus terminators.
 pub(crate) fn cost(func: &Function) -> u64 {

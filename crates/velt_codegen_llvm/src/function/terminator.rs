@@ -93,6 +93,13 @@ impl Emitter<'_> {
         if ty != ret {
             bail!("returning {ty:?} from a function returning {ret:?}");
         }
+        // A loop's result leaves through the return (loop_exits.rs); a constant needs no freeze.
+        let v = match op {
+            Operand::Copy(_) if self.freeze_return => {
+                self.inst(format_args!("freeze {} {v}", scalar_type(ret)))
+            }
+            _ => v,
+        };
         self.line(format_args!("ret {} {v}", scalar_type(ret)));
         Ok(())
     }
@@ -190,10 +197,13 @@ impl Emitter<'_> {
                 None => self.call_target(callee)?,
             },
         };
-        // A variadic callee's call states its function type: the fixed parameters and `...`.
+        // A variadic callee's call states its function type: the fixed parameters and `...` (a
+        // call shape's extern's declared ones, c_struct.rs).
         let fn_ty = match variadic {
             true => {
-                let mut ps: Vec<&str> = params.iter().map(|&t| scalar_type(t)).collect();
+                let declared = c_abi.map_or(params.len(), crate::c_struct::declared);
+                let mut ps: Vec<&str> =
+                    params[..declared].iter().map(|&t| scalar_type(t)).collect();
                 ps.push("...");
                 format!(" ({})", ps.join(", "))
             }

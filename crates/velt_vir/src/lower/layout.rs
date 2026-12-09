@@ -36,6 +36,8 @@ use crate::vir::{AggId, AggLayout, Ty};
 pub(super) struct Layouts {
     /// The aggregates of the words a C struct crosses in (c_struct_call.rs), by their types.
     pub(super) c_words: FxHashMap<Vec<Ty>, AggId>,
+    /// The twins of C structs holding a word on wasm32, in C's layout (c_struct_wasm.rs).
+    pub(super) c_twins: FxHashMap<TyId, AggId>,
     value: FxHashMap<TyId, AggId>,
     views: FxHashMap<TyId, Vec<AggId>>,
     objs: FxHashMap<TyId, AggId>,

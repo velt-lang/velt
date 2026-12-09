@@ -5,7 +5,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_vir::vir::{FuncId, Program};
 
 use super::{
-    cost, level, BUDGET_SLACK, GENERATED_GROWTH, GENERATED_SLACK, LOCAL_LOOPS, LOCAL_SLACK,
+    cost, level, BUDGET_KNEE, BUDGET_PAST_KNEE, BUDGET_SLACK, GENERATED_GROWTH, GENERATED_SLACK,
+    LOCAL_LOOPS, LOCAL_SLACK,
 };
 
 /// What is left of a library function's own allowance ([`Budget::own`]). A function other than a
@@ -46,11 +47,11 @@ pub(crate) struct Budget {
 }
 
 impl Budget {
-    /// Allow the program to double in size, plus `BUDGET_SLACK`.
+    /// Allow the program to grow by [`growth_for`] its size.
     pub fn for_program(program: &Program) -> Budget {
         let size: u64 = program.funcs.iter().map(cost).sum();
         Budget {
-            remaining: size + BUDGET_SLACK,
+            remaining: growth_for(size),
             own: FxHashMap::default(),
             set_aside: vec![],
             set_aside_total: 0,
@@ -144,4 +145,11 @@ pub(crate) fn local(func: &velt_vir::vir::Function) -> bool {
         || s.starts_with("std_")
         || s.starts_with(super::GENERATED_STD)
         || (s.starts_with("_V") && !velt_vir::mangle::is_root_module(s))
+}
+
+/// The growth a program of `size` (the sum of its functions' `cost`) may have: its size up to
+/// `BUDGET_KNEE`, a `BUDGET_PAST_KNEE` share of the rest, plus `BUDGET_SLACK` (module docs).
+pub(super) fn growth_for(size: u64) -> u64 {
+    let past = size.saturating_sub(BUDGET_KNEE);
+    size.min(BUDGET_KNEE) + past * BUDGET_PAST_KNEE.0 / BUDGET_PAST_KNEE.1 + BUDGET_SLACK
 }

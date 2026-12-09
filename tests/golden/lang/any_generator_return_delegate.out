@@ -1,0 +1,33 @@
+inner fin true
+outer fin
+{ value: undefined, done: true }
+{ value: undefined, done: true }
+inner fin false
+outer fin
+{ value: 6, done: true }
+inner fin true
+outer fin
+{ value: undefined, done: true }
+inner fin true
+{ value: undefined, done: true }
+inner fin true
+{ value: undefined, done: true }
+inner fin false
+{ value: 10, done: true }
+got x
+echo fin
+{ value: undefined, done: true }
+inner fin true
+outer fin
+{ value: undefined, done: true }
+each 1
+ran out
+each 9
+ainner fin true
+aouter fin
+{ value: undefined, done: true }
+ainner fin false
+aouter fin
+{ value: 13, done: true }
+ainner fin true
+{ value: undefined, done: true }

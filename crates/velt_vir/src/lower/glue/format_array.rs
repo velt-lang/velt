@@ -1,9 +1,13 @@
 //! Arrays and tuples as `console.log` prints them, like Node: `[ 1, 2, 3 ]` (empty: `[]`),
 //! `[Array]` past the depth limit, and only the first [`MAX_ARRAY_LENGTH`] elements followed by
 //! `... n more items` (Node's `maxArrayLength`), so printing a huge array formats only what is
-//! shown.
+//! shown. At `%o`'s depth (`format::HIDDEN`) the hidden `[length]: n` follows the elements, as
+//! Node's `showHidden` shows it (`[ 1, [length]: 1 ]`, `[ [length]: 0 ]`).
 
 use velt_sema::hir::TyId;
+
+use super::format::HIDDEN;
+use crate::lower::hook_calls::{self as hooks, ty, Construct, HookTy};
 
 use crate::lower::operand::proj;
 use crate::lower::{cint, FnLower};
@@ -31,14 +35,23 @@ impl FnLower<'_, '_> {
             Ty::Bool,
             Rvalue::Binary(BinOp::Eq, len.clone(), cint(0, Ty::U64)),
         );
-        let (empty_bb, full_bb, done) = (self.new_block(), self.new_block(), self.new_block());
+        let (empty_bb, plain_bb, full_bb, done) = (
+            self.new_block(),
+            self.new_block(),
+            self.new_block(),
+            self.new_block(),
+        );
         self.branch(empty, empty_bb, full_bb);
+        // At `%o`'s depth an empty array shows its `[length]`, so it is printed (or cut) too.
         self.switch_to(empty_bb);
+        let hidden = self.hidden_depth(depth);
+        self.branch(hidden, full_bb, plain_bb);
+        self.switch_to(plain_bb);
         self.push_text(buf, "[]");
         self.goto(done);
         self.switch_to(full_bb);
         self.within_depth(buf, depth, "[Array]", None, |lw, child| {
-            lw.format_elements(buf, arr, e, len, &child, ("[ ", " ]"))
+            lw.format_elements(buf, arr, e, len, &child, ("[ ", " ]", true))
         });
         self.goto(done);
         self.switch_to(done);
@@ -62,13 +75,14 @@ impl FnLower<'_, '_> {
         self.push_text(buf, "{  }");
         self.goto(done);
         self.switch_to(full_bb);
-        self.format_elements(buf, arr, e, len, child, ("{ ", " }"));
+        self.format_elements(buf, arr, e, len, child, ("{ ", " }", false));
         self.goto(done);
         self.switch_to(done);
     }
 
-    /// `[ a, b, … ]` (between `open` and `close`) for a non-empty array of `len` elements: the
-    /// first 100, then node's `... n more items`.
+    /// `[ a, b, … ]` (between `open` and `close`) for an array of `len` elements: the first 100,
+    /// then node's `... n more items`, then, with `length` and at `%o`'s depth, its `[length]: n`.
+    /// Empty, it is printed only for the `[length]`.
     fn format_elements(
         &mut self,
         buf: &Operand,
@@ -76,13 +90,14 @@ impl FnLower<'_, '_> {
         e: TyId,
         len: Operand,
         child: &Operand,
-        (open, close): (&str, &str),
+        (open, close, length): (&str, &str, bool),
     ) {
         let limit = cint(MAX_ARRAY_LENGTH, Ty::U64);
         let long = self.rvalue_temp(
             Ty::Bool,
             Rvalue::Binary(BinOp::Gt, len.clone(), limit.clone()),
         );
+        let len_copy = len.clone();
         let shown = self.temp(Ty::U64);
         self.assign(Place::local(shown), Rvalue::Use(len.clone()));
         let (cap_bb, start_bb) = (self.new_block(), self.new_block());
@@ -115,6 +130,9 @@ impl FnLower<'_, '_> {
         self.inspect_more(buf, remaining);
         self.goto(close_bb);
         self.switch_to(close_bb);
+        if length {
+            self.push_hidden_length(buf, child, len_copy);
+        }
         self.push_text(buf, close);
     }
 
@@ -128,7 +146,20 @@ impl FnLower<'_, '_> {
         depth: &Operand,
     ) {
         if tys.is_empty() {
-            return self.push_text(buf, "[]");
+            // At `%o`'s depth: `[ [length]: 0 ]`, cut past its limit as a full one.
+            let (plain_bb, hidden_bb, done) =
+                (self.new_block(), self.new_block(), self.new_block());
+            let hidden = self.hidden_depth(depth);
+            self.branch(hidden, hidden_bb, plain_bb);
+            self.switch_to(plain_bb);
+            self.push_text(buf, "[]");
+            self.goto(done);
+            self.switch_to(hidden_bb);
+            self.within_depth(buf, depth, "[Array]", None, |lw, _| {
+                lw.push_text(buf, "[ [length]: 0 ]")
+            });
+            self.goto(done);
+            return self.switch_to(done);
         }
         self.within_depth(buf, depth, "[Array]", None, |lw, child| {
             lw.push_text(buf, "[ ");
@@ -144,7 +175,31 @@ impl FnLower<'_, '_> {
                     lw.push_text(buf, &more_items(remaining));
                 }
             }
+            let len = cint(tys.len() as i128, Ty::U64);
+            lw.push_hidden_length(buf, &child, len);
             lw.push_text(buf, " ]");
         });
+    }
+
+    /// Is `depth` (a `u32` operand) `%o`'s, marked with [`HIDDEN`]?
+    pub(super) fn hidden_depth(&mut self, depth: &Operand) -> Operand {
+        let mark = self.rvalue_temp(
+            Ty::U32,
+            Rvalue::Binary(BinOp::BitAnd, depth.clone(), cint(HIDDEN, Ty::U32)),
+        );
+        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, mark, cint(0, Ty::U32)))
+    }
+
+    /// At `%o`'s depth `depth`, an array's hidden `[length]: n` entry for its `len` (a `u64`)
+    /// elements, after them when it has any.
+    fn push_hidden_length(&mut self, buf: &Operand, depth: &Operand, len: Operand) {
+        let hidden = self.hidden_depth(depth);
+        let (hidden_bb, done) = (self.new_block(), self.new_block());
+        self.branch(hidden, hidden_bb, done);
+        self.switch_to(hidden_bb);
+        let (b, n) = (ty::Str::arg(buf.clone()), ty::U64::arg(len));
+        _ = hooks::inspect_length(self, Construct::Format, b, n).emit(self);
+        self.goto(done);
+        self.switch_to(done);
     }
 }
