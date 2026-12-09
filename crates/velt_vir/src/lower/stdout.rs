@@ -63,16 +63,13 @@ impl FnLower<'_, '_> {
 
 impl super::Cx<'_> {
     /// The hooks a prebuilt object may call in the program that links it (velt_common
-    /// `prebuilt::calls_out`: the writer's entries), lowered on a native target whatever the
+    /// `prebuilt::calls_out`: the writer's entries, the end of a panic), lowered whatever the
     /// program itself calls, so that a program linking an object defines them (`veltc` exports
     /// them then); the optimizer drops each one nothing calls. Each is the plain version, the
     /// symbol an object calls: in a program with a lock set, `func` would make the version whose
     /// address may be taken (`_K`), and the plain one only where the program's own code outside
     /// a `read` callback calls the hook.
     pub(super) fn seed_calls_out(&mut self) {
-        if super::c_call::wasm32(&self.target) {
-            return;
-        }
         for h in velt_common::std_hooks::prebuilt::calls_out() {
             if let Some(d) = self.std_hook_live(&h.qualified()) {
                 self.func_in_mode(super::Work::Fn(d, vec![]), super::LkMode::Plain);

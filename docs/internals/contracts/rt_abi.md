@@ -1162,19 +1162,21 @@ its hooks `writeStr(stream, s)`, `writeBool(stream, v)` and `writeByte(stream, b
 stdout, buffered; 2 = stderr, written after what stdout holds), `initOutput()` first thing in
 `velt_main`, and `flushForExit()` before every exit Velt code reaches: each return of
 `velt_main`, `velt_rt_exit` (`process.exit`, an uncaught error's exit) and a panic's end. On a
-native target the writer is std's own (out_native.velt) and velt_rt has no output functions; an
-exit the runtime takes by itself (a fatal runtime error) flushes through the end of the process,
-where `registerExitFlush()` (called at `velt_main`'s start, the dev JIT's too) registered std's
-flush (rt_abi_async.md §10), after the runtime's message. On WebAssembly the hooks
-call velt_rt_wasm's writer (out_rt.velt):
+native target and under WASI the writer is std's own (out_native.velt; under WASI over one
+buffer, stdout_buffer_one.velt, and wasi-libc's `write`, out_wasi.velt) and velt_rt has no output
+functions; an exit the runtime takes by itself (a fatal runtime error) flushes through the end of
+the process, where `registerExitFlush()` (called at `velt_main`'s start, the dev JIT's too)
+registered std's flush with the C library's `exit` (`__cxa_atexit`, wasi-libc's under WASI;
+rt_abi_async.md §10), after the runtime's message. On a JS host (wasm32-unknown-unknown), which
+has no C library, the hooks call velt_rt_wasm's writer (out_rt.velt):
 
 | Symbol | Signature |
 |---|---|
-| `velt_rt_write_str` | `(uint32_t stream, const VeltStr* s)` — WebAssembly only |
-| `velt_rt_write_bool` | `(uint32_t stream, uint8_t v)` — WebAssembly only |
-| `velt_rt_write_byte` | `(uint32_t stream, uint8_t b)` — `' '` and `'\n'`; WebAssembly only |
-| `velt_rt_flush` | `(void)` — WebAssembly only |
-| `velt_rt_stdout_write_bytes` | `(const VeltBytes* b)` — `stdout.write(bytes)`; WebAssembly only |
+| `velt_rt_write_str` | `(uint32_t stream, const VeltStr* s)` — WebAssembly only (a JS host's) |
+| `velt_rt_write_bool` | `(uint32_t stream, uint8_t v)` — WebAssembly only (a JS host's) |
+| `velt_rt_write_byte` | `(uint32_t stream, uint8_t b)` — `' '` and `'\n'`; WebAssembly only (a JS host's) |
+| `velt_rt_flush` | `(void)` — WebAssembly only (a JS host's) |
+| `velt_rt_stdout_write_bytes` | `(const VeltBytes* b)` — `stdout.write(bytes)`; WebAssembly only (a JS host's) |
 
 `console.log(a, b)` lowers to
 `write_<a>(1, a); write_byte(1, ' '); write_<b>(1, b); write_byte(1, '\n')`, except that a number
