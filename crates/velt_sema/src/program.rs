@@ -117,6 +117,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         generator_throw,
         nothing_slots,
         any_calls_throw,
+        proxy_field_errors,
         any_generators,
         upcasts,
         upcast_impls,
@@ -168,7 +169,10 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("array_methods_open", one(array_methods_open)),
         ("any_call_names", one(any_call_names)),
         ("generator_throw", one((generator_throw, nothing_slots))),
-        ("any_calls_throw", one(any_calls_throw)),
+        (
+            "any_calls_throw",
+            one((any_calls_throw, proxy_field_errors)),
+        ),
         ("any_generators", one(any_generators)),
         ("upcasts", set(upcasts)),
         ("upcast_impls", set(upcast_impls)),
@@ -216,6 +220,7 @@ fn build(
     let dyn_bounds = collect::ext_impls::dyn_bounds(&mut cx);
     let live = body::lazy_std::live_defs(&mut cx, &unchecked);
     let any_calls_throw = cx.any_calls_flagged();
+    let proxy_field_errors = cx.fn_sites.proxy_fields;
     let any_generators = cx.any_generators();
     let code_written = crate::ownership::code_written(&cx);
     let ctx::Ctx {
@@ -277,6 +282,7 @@ fn build(
         generator_throw: gen_throw,
         nothing_slots: cx.nothing_slots,
         any_calls_throw,
+        proxy_field_errors,
         any_generators,
         super_calls: super_calls.into_iter().collect(),
         upcasts,
