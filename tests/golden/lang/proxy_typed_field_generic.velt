@@ -1,0 +1,82 @@
+// check: no leaks
+// A generic function's field read (`x.name` with `T extends { name: string }`) on a typed proxy
+// whose `get` trap throws: the error goes to the caller's `catch`, as in Node (#4396), the same
+// as a read through the object type itself.
+// Node twin: proxy_typed_field_generic.mjs.
+class SigxError extends Error {}
+
+let failing = "";
+
+const state: { name: string; count: number } = new Proxy(
+  { name: "a", count: 1 },
+  {
+    get(t: any, k: any, r: any): any {
+      if (k === failing) {
+        throw new SigxError("read " + String(k));
+      }
+      return Reflect.get(t, k, r);
+    },
+  },
+);
+
+function gen<T extends { name: string }>(x: T): string {
+  return x.name;
+}
+
+interface Named {
+  name: string;
+}
+
+function viaIface<T extends Named>(x: T): string {
+  return x.name;
+}
+
+function twice<T extends { name: string; count: number }>(x: T): string {
+  // Two fields: either read may throw.
+  return x.name + x.count;
+}
+
+function opt<T extends { name?: string }>(x: T): string {
+  // A required field read through an optional one.
+  return x.name ?? "none";
+}
+
+function optCount<T extends { count?: number }>(x: T): number {
+  return x.count ?? -1;
+}
+
+function plain(x: { name: string; count: number }): string {
+  return x.name;
+}
+
+console.log(gen(state), viaIface(state), twice(state), plain(state));
+console.log(gen({ name: "b" }), viaIface({ name: "c" }));
+console.log(opt(state), optCount(state), opt({ name: "d" }));
+for (const k of ["name", "count"]) {
+  failing = k;
+  try {
+    console.log("gen", gen(state));
+  } catch (e) {
+    console.log("gen caught", e instanceof SigxError, (e as Error).message);
+  }
+  try {
+    console.log("iface", viaIface(state));
+  } catch (e) {
+    console.log("iface caught", e instanceof SigxError, (e as Error).message);
+  }
+  try {
+    console.log("twice", twice(state));
+  } catch (e) {
+    console.log("twice caught", e instanceof SigxError, (e as Error).message);
+  }
+  try {
+    console.log("opt", opt(state), optCount(state));
+  } catch (e) {
+    console.log("opt caught", e instanceof SigxError, (e as Error).message);
+  }
+  try {
+    console.log("plain", plain(state));
+  } catch (e) {
+    console.log("plain caught", e instanceof SigxError, (e as Error).message);
+  }
+}

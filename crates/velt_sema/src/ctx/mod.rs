@@ -216,6 +216,11 @@ pub(crate) struct Ctx<'m> {
     pub canon_memo: FxHashMap<TyId, TyId>,
     /// The canonical error type of each error type canonicalized so far (`Ctx::canon_error`).
     pub canon_errors: FxHashMap<TyId, Option<TyId>>,
+    /// The thrown types of each error type split so far (`Ctx::error_members`).
+    pub error_member_memo: FxHashMap<TyId, Vec<TyId>>,
+    /// The first member outside its bound of each (bound, error type) pair asked so far
+    /// (`Ctx::error_outside`).
+    pub error_outside_memo: FxHashMap<(Option<TyId>, Option<TyId>), Option<TyId>>,
     /// Object types `crate::replaced_holders` accepted assignments for because they are shared:
     /// lowering counts them from its first pass (`hir::Program::counted_objects`).
     pub counted_objects: Vec<TyId>,
