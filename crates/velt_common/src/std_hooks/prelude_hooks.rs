@@ -13,7 +13,9 @@
 //! asks for only where the program has their module (`typedApplyList`, `tupleElements`, the
 //! frozen-write errors), whose absence means the program needs none. Kept apart from the rest of
 //! the table ([`super`]), which [`with_prelude_hooks`] gives on, with these rows after it, to
-//! `with_drop_hooks!`.
+//! `with_drop_hooks!`. With them, the rows of a format string known only as the program runs
+//! (#4542), in the on-demand modules std/lang/hooks/console_format_plan.velt,
+//! console_format_value.velt, console_format_scalars.velt and console_format_typed.velt.
 
 /// `with_drop_hooks!` over the rows given, then these.
 macro_rules! with_prelude_hooks {
@@ -28,6 +30,20 @@ macro_rules! with_prelude_hooks {
             console_integer => prelude_console_format, "consoleInteger", sig((f64) -> f64);
             /// `%f` of a number: `parseFloat(String(n))`.
             console_float => prelude_console_format, "consoleFloat", sig((f64) -> f64);
+            /// Does a format string known only as the program runs format its line (#4542)?
+            console_formats => lang_hooks_console_format_plan, "consoleFormats", sig((&string) -> bool);
+            /// The line of such a format string and its arguments as `any`.
+            console_format_line => lang_hooks_console_format_value, "consoleFormatLine", sig((&string, &[any]) -> string);
+            /// The line when the arguments are all numbers, strings, booleans, `null`, `undefined`.
+            console_format_scalars => lang_hooks_console_format_scalars, "consoleFormatScalars", sig((&string, &[any]) -> string);
+            /// The line when the arguments are all of type `number`, an integer, `boolean`, `string`.
+            console_format_typed => lang_hooks_console_format_typed, "consoleFormatTyped", sig((&string, &[u8], &[f64], &[string]) -> string);
+            /// `consoleFormatTyped` when no argument is a `string`: without a string's conversions.
+            console_format_numeric => lang_hooks_console_format_typed, "consoleFormatNumeric", sig((&string, &[u8], &[f64], &[string]) -> string);
+            /// `consoleFormats` of a first argument that may hold a string (`any`, `string | null`),
+            /// and the string it holds when it does.
+            console_formats_any => lang_hooks_console_format_plan, "consoleFormatsAny", sig((&any) -> bool);
+            console_format_string => lang_hooks_console_format_plan, "consoleFormatString", sig((&any) -> string);
             /// `%j` of a typed value: its `JSON.stringify`.
             json_text => prelude_json, "jsonText", sig(<A>(&A) -> string);
             /// `%j` of an `any`: `undefined` where `JSON.stringify` gives it.

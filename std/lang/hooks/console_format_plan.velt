@@ -1,0 +1,116 @@
+// velt/lang/hooks (internal): `console.log(fmt, x)` with a format string known only as the
+// program runs (#4542): whether the string formats its line (`consoleFormats`, sema's test before
+// either branch) and how it splits (`formatPlan`), shared by the writers of the line
+// (console_format_value.velt, console_format_scalars.velt, console_format_typed.velt). Apart from
+// them, so a program whose lines need neither `any` nor inspect loads none of those writers' code.
+
+import { ptrFromAddress, strByteAt, strByteLen, strDataAddress } from "velt/lang/intrinsics";
+import type { Ptr } from "velt/ffi/ptr";
+
+declare function velt_rt_strbuf_push_bytes(buf: string, bytes: Ptr<u8>, len: u64);
+
+/** Is `c` a specifier that takes an argument (`%s %d %i %f %j %o %O %c`)? */
+function takesArg(c: u8): boolean {
+  // s d i f j o O c
+  return c == 115 || c == 100 || c == 105 || c == 102 || c == 106 || c == 111 || c == 79 || c == 99;
+}
+
+/**
+ * Does `f`, followed by at least one more argument, format the line as Node's `util.format`
+ * reads it: has it a `%%` or a specifier that takes an argument? (velt_sema's `split` is not
+ * `None`.) Without one, the line is printed as without specifiers.
+ */
+export function consoleFormats(f: string): boolean {
+  const n = strByteLen(f) as u64;
+  let i: u64 = 0;
+  while (i + 1 < n) {
+    if (strByteAt(f, i) == 37) {
+      const c = strByteAt(f, i + 1);
+      if (c == 37 || takesArg(c)) {
+        return true;
+      }
+      i += 1;
+    }
+    i += 1;
+  }
+  return false;
+}
+
+/** `consoleFormats` of a first argument that may be a string: `false` when it is not one. */
+export function consoleFormatsAny(f: any): boolean {
+  return typeof f === "string" && consoleFormats(f as string);
+}
+
+/** The string a first argument `consoleFormatsAny` found one holds. */
+export function consoleFormatString(f: any): string {
+  return f as string;
+}
+
+/** A step of a `formatPlan`: bytes `from..to` of the format string, as they are. */
+export const TEXT: u64 = 0;
+/** A step of a `formatPlan`: argument `from`, which no specifier took, after a space. */
+export const LEFT: u64 = 1;
+
+/**
+ * `f` followed by `count` arguments, split as velt_sema's `split` splits a literal: steps of
+ * three numbers, a `TEXT` piece of `f`, an argument a specifier takes (the specifier, the
+ * argument's index, 0), or an argument no specifier took (`LEFT`, its index, 0).
+ */
+export function formatPlan(f: string, count: u64): u64[] {
+  const plan: u64[] = [];
+  const n = strByteLen(f) as u64;
+  let used: u64 = 0;
+  let last: u64 = 0;
+  let i: u64 = 0;
+  while (i + 1 < n) {
+    if (strByteAt(f, i) == 37) {
+      i += 1;
+      const c = strByteAt(f, i);
+      if (c == 37) {
+        // One `%`: the text up to and with the first.
+        step(plan, TEXT, last, i);
+        last = i + 1;
+      } else if (used < count && takesArg(c)) {
+        if (last != i - 1) {
+          step(plan, TEXT, last, i - 1);
+        }
+        step(plan, c as u64, used, 0);
+        used += 1;
+        last = i + 1;
+      }
+    }
+    i += 1;
+  }
+  if (last < n) {
+    step(plan, TEXT, last, n);
+  }
+  for (let k = used; k < count; k++) {
+    step(plan, LEFT, k, 0);
+  }
+  return plan;
+}
+
+/** Appends a step to a `formatPlan`. */
+function step(plan: u64[], kind: u64, from: u64, to: u64): void {
+  plan.push(kind);
+  plan.push(from);
+  plan.push(to);
+}
+
+/**
+ * Appends bytes `from..to` of `f` to the builder `b`: whole characters, since a piece of a
+ * format string ends at a `%` or at its end. Copied, never a slice sharing `f`'s buffer (`f` may
+ * be read out of a `shared` value).
+ */
+export function pushPiece(b: string, f: string, from: u64, to: u64): void {
+  // SAFETY: `from <= to <= strByteLen(f)`; `f` is borrowed for the call and nothing changes it
+  // while the append below reads the bytes into `b`, which is not `f`. The length's upper word
+  // (its UTF-16 units) is 0: the builder counts them.
+  const bytes = unsafe { ptrFromAddress<u8>(strDataAddress(f) + (from as usize)) };
+  velt_rt_strbuf_push_bytes(b, bytes, to - from);
+}
+
+/** A number as Node's `%s` writes it: `String(n)`, but `-0` for negative zero. */
+export function numberText(n: number): string {
+  return n == 0 && 1 / n < 0 ? "-0" : String(n);
+}
