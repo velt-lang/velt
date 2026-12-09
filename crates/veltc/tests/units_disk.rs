@@ -118,3 +118,36 @@ fn a_check_from_std_s_unit_on_disk_decodes_only_the_std_code_the_program_has() {
 /// and their implementations; with every pass reading every definition again it decodes 67.4%
 /// (37,280; bodies the program doesn't have stay unread either way).
 const DECODED_AT_MOST_EIGHTHS: usize = 5;
+
+/// std's unit is kept under a key of std's files by the hashes of their contents: those std's
+/// snapshot keeps for the files it serves, a file read from disk hashed the same way. So a check
+/// that reads std from disk (the build cache's snapshot empty, filled as it ends) and the next,
+/// which takes std from the snapshot, give the same key, and the next loads the unit the first
+/// kept.
+#[test]
+fn std_s_unit_is_found_whether_std_comes_from_its_snapshot_or_from_disk() {
+    let dir = test_dir::TestDir::new();
+    std::fs::write(dir.path().join("main.velt"), "console.log(\"hi\");\n").unwrap();
+    let (disk, cache) = (dir.path().join("units"), dir.path().join("cache"));
+    let check = || {
+        let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .args(["check", "main.velt"])
+            .current_dir(dir.path())
+            .env("VELT_UNITS", "2")
+            .env("VELT_UNITS_DISK", &disk)
+            .env("VELT_BUILD_CACHE", &cache)
+            .env_remove("VELT_UNITS_FREEZE")
+            .env_remove("VELT_UNITS_DECODE_TRACE")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "{said}");
+        said
+    };
+    let first = check();
+    assert!(!first.contains("std's unit loaded from disk"), "{first}");
+    assert_eq!(units_in(&disk), 1, "{first}");
+    let second = check();
+    assert!(second.contains("std's unit loaded from disk"), "{second}");
+    assert_eq!(units_in(&disk), 1, "{second}");
+}

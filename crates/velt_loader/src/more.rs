@@ -44,6 +44,14 @@ pub struct LoadState {
     pub(crate) snapshot: Option<crate::std_snapshot::StdSnapshot>,
 }
 
+impl LoadState {
+    /// The hash of std file `path`'s contents ([`vpm::probe::content_hash`]) when the load took
+    /// it from std's snapshot, which keeps it with the file: `None` for a file read from disk.
+    pub fn std_file_hash(&self, path: &Path) -> Option<String> {
+        self.snapshot.as_ref()?.served_hash(path)
+    }
+}
+
 impl<'a, 'o> Loader<'a, 'o> {
     pub(crate) fn new(
         sm: &'a mut SourceMap,

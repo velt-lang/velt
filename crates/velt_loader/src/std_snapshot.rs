@@ -149,6 +149,9 @@ pub(crate) struct StdSnapshot {
     /// What says which toolchain snapshot that is ([`ShippedId`]): the cache's entries that
     /// point into one are served only from that one.
     shipped_id: ShippedId,
+    /// Paths below the root of the files served by this load, whose entries' hashes are their
+    /// contents' ([`Self::served_hash`]).
+    served_paths: RefCell<std::collections::HashSet<String>>,
     /// Files served by this load (tests count them).
     hits: std::cell::Cell<u32>,
     /// Toolchain entries this load compared with the file's bytes (tests count them).
@@ -177,6 +180,7 @@ impl StdSnapshot {
             confirmed: RefCell::default(),
             shipped: None,
             shipped_id: ShippedId::NONE,
+            served_paths: Default::default(),
             hits: Default::default(),
             by_bytes: Default::default(),
             dirty: false,
@@ -249,9 +253,20 @@ impl StdSnapshot {
                 .insert(rel.clone(), (stat, None));
         }
         vpm::probe::note_read(path, stat, entry.hash.clone());
+        self.served_paths.borrow_mut().insert(rel.clone());
         self.served.borrow_mut().insert(rel, ast);
         self.hits.set(self.hits.get() + 1);
         Some(src)
+    }
+
+    /// The hash of std file `path`'s contents ([`vpm::probe::content_hash`]) when this load served
+    /// it ([`Self::read`]): the entry's, which the file's bytes then are.
+    pub(crate) fn served_hash(&self, path: &Path) -> Option<String> {
+        let rel = self.rel(path)?;
+        if !self.served_paths.borrow().contains(&rel) {
+            return None;
+        }
+        self.entries.get(&rel).map(|e| e.hash.clone())
     }
 
     /// Note the file key (`key()`, [`crate::paths::FileKeys::of`]) of std file `path` when it
@@ -498,6 +513,7 @@ pub fn write_shipped(std_root: &Path, version: Key, out_dir: &Path) -> Result<us
         confirmed: RefCell::default(),
         shipped: None,
         shipped_id: ShippedId::NONE,
+        served_paths: Default::default(),
         hits: Default::default(),
         by_bytes: Default::default(),
         dirty: false,
