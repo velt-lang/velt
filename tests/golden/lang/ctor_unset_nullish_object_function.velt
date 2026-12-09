@@ -1,7 +1,7 @@
 // `x.f ?? d` on an object-type field a constructor let escape unset (#4298), where `d` defines a
 // function (`[1].map((q) => q + 1)`): `d` can't be checked a second time for the unset branch, so
-// the read stops with a `TypeError` where it exited 139. Node gives `d` there. Velt stops with exit
-// code 101 where Node's uncaught error exits with 1. The Node twin is
+// the read stops with a `TypeError` where it exited 139. Node gives `d` there: #4667. Velt stops
+// with exit code 101 where Node's uncaught error exits with 1. The Node twin is
 // ctor_unset_nullish_object_function.mjs.
 class Sq {
   s: number;

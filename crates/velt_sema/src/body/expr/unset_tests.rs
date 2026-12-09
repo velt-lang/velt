@@ -8,23 +8,17 @@ use velt_common::Span;
 use velt_syntax::ast;
 
 use crate::body::places::is_place;
-use crate::body::{FnCx, Want};
+use crate::body::{FnCx, LocalKind, Want};
 use crate::hir::{self, ExprKind as H, TyKind};
 
 impl FnCx<'_, '_> {
     /// `fieldLeftUnset(s)`, where `s` reads a field (a place) whose type holds a pointer that a
     /// constructor letting `this` escape may leave null.
     pub(super) fn left_unset_test(&mut self, s: &hir::Expr, span: Span) -> Option<hir::Expr> {
-        // A test this file made (`x.f ?? x.f`): unset where the branch it takes is.
+        // A choice by a condition that reads nothing but such tests and variables (`x.f ?? x.f`,
+        // at any depth, or a bound `?:`, `bind_cond`): unset where the branch it takes is.
         if let H::If { cond, then, els } = &s.kind {
-            let made = matches!(
-                &cond.kind,
-                H::Call {
-                    callee: hir::Callee::Intrinsic(hir::Intrinsic::FieldLeftUnset),
-                    ..
-                }
-            );
-            let (t, e) = match made {
+            let (t, e) = match pure_test(cond) {
                 true => (
                     self.left_unset_test(then, span),
                     self.left_unset_test(els, span),
@@ -115,8 +109,9 @@ impl FnCx<'_, '_> {
     /// `s ?? d` on a field read `s` whose type has no `null` (never_null.rs): `d` where the field
     /// is unset, else `s`.
     pub(super) fn unset_nullish(&mut self, s: hir::Expr, d: hir::Expr, span: Span) -> hir::Expr {
+        let (stmts, s) = self.bind_cond(s, span);
         let Some(unset) = self.left_unset_test(&s, span) else {
-            return s;
+            return self.with_temps_value(stmts, s);
         };
         let ty = s.ty;
         let kind = H::If {
@@ -124,13 +119,15 @@ impl FnCx<'_, '_> {
             then: Box::new(d),
             els: Box::new(s),
         };
-        self.mk(kind, ty, span)
+        let e = self.mk(kind, ty, span);
+        self.with_temps_value(stmts, e)
     }
 
     /// `s ?? rhs` on an object-type field, which may hold a nothing (never_null.rs
     /// `param_nullish`) and whose binding counts its parts before the test: where the field may
-    /// be left unset, `fieldLeftUnset(s) ? rhs : (s ?? rhs)`, as Node gives `rhs` there. `rhs` is
-    /// checked again for that branch, so only one that defines no function (`simple_default`).
+    /// be left unset, `fieldLeftUnset(s) ? rhs : (s ?? rhs)`, as Node gives `rhs` there, with
+    /// `rhs` checked again for that branch when it defines no function (`simple_default`); else
+    /// the read stops there.
     pub(super) fn unset_param_nullish(
         &mut self,
         lhs: &ast::Expr,
@@ -138,34 +135,76 @@ impl FnCx<'_, '_> {
         rhs: &ast::Expr,
         span: Span,
     ) -> hir::Expr {
-        let unset = self.left_unset_test(&s, span);
+        let (stmts, s) = self.bind_cond(s, span);
+        let Some(unset) = self.left_unset_test(&s, span) else {
+            let e = self.param_nullish(s, rhs, span);
+            return self.with_temps_value(stmts, e);
+        };
+        // A default checked once only (one that defines a function): the read stops where the
+        // field is unset, as lowering stops a read it can't pass on (velt_vir unset_reads.rs).
+        // The type's nothing there would need the program's nothing slots (`asserted_nothing`).
+        if !simple_default(rhs) {
+            let name = path_text(lhs).unwrap_or_else(|| "(intermediate value)".into());
+            let text = format!("TypeError: {name} is read before the constructor assigns it");
+            let (str_, never) = (self.cx.ty.str_, self.cx.ty.never);
+            let msg = self.mk(H::Lit(hir::Lit::Str(text)), str_, span);
+            let stop = self.intrinsic(hir::Intrinsic::Panic, vec![msg], never, span);
+            let rest = self.param_nullish(s, rhs, span);
+            let ty = rest.ty;
+            let kind = H::If {
+                cond: Box::new(unset),
+                then: Box::new(stop),
+                els: Box::new(rest),
+            };
+            let e = self.mk(kind, ty, span);
+            return self.with_temps_value(stmts, e);
+        }
         let reported = self.cx.diags.len();
         let rest = self.param_nullish(s, rhs, span);
-        let Some(unset) = unset.filter(|_| self.cx.diags.len() == reported) else {
-            return rest;
-        };
+        if self.cx.diags.len() != reported {
+            return self.with_temps_value(stmts, rest);
+        }
         let ty = rest.ty;
-        let d = match simple_default(rhs) {
-            true => {
-                let d = self.expr(rhs, Some(ty), Want::Move);
-                self.coerce(d, ty)
-            }
-            // A default checked once only: the read stops where the field is unset, as lowering
-            // stops a read it can't pass on (velt_vir unset_reads.rs).
-            false => {
-                let name = path_text(lhs).unwrap_or_else(|| "(intermediate value)".into());
-                let text = format!("TypeError: {name} is read before the constructor assigns it");
-                let (str_, never) = (self.cx.ty.str_, self.cx.ty.never);
-                let msg = self.mk(H::Lit(hir::Lit::Str(text)), str_, span);
-                self.intrinsic(hir::Intrinsic::Panic, vec![msg], never, span)
-            }
-        };
+        let d = self.expr(rhs, Some(ty), Want::Move);
+        let d = self.coerce(d, ty);
         let kind = H::If {
             cond: Box::new(unset),
             then: Box::new(d),
             els: Box::new(rest),
         };
-        self.mk(kind, ty, span)
+        let e = self.mk(kind, ty, span);
+        self.with_temps_value(stmts, e)
+    }
+
+    /// `s` with a condition of its own (`c() ? x.f : v`) bound to a variable first, where a
+    /// branch may read an unset field: the test (`left_unset_test`) and the value then both pick
+    /// their branch by it, and the condition runs once.
+    fn bind_cond(&mut self, s: hir::Expr, span: Span) -> (Vec<hir::Stmt>, hir::Expr) {
+        let H::If { cond, then, els } = &s.kind else {
+            return (vec![], s);
+        };
+        let tested =
+            self.left_unset_test(then, span).is_some() || self.left_unset_test(els, span).is_some();
+        if pure_test(cond) || !tested {
+            return (vec![], s);
+        }
+        let b = self.cx.ty.bool_;
+        let k = self.new_local("<cond>", b, false, span, LocalKind::Temp);
+        let let_k = hir::Stmt {
+            kind: hir::StmtKind::Let {
+                local: k,
+                init: Some((**cond).clone()),
+            },
+            span,
+        };
+        let read = self.mk(H::Local(k, hir::UseMode::Copy), b, span);
+        let kind = H::If {
+            cond: Box::new(read),
+            then: then.clone(),
+            els: els.clone(),
+        };
+        let ty = s.ty;
+        (vec![let_k], self.mk(kind, ty, span))
     }
 }
 
@@ -182,6 +221,20 @@ fn path_text(e: &ast::Expr) -> Option<String> {
             Some(format!("{o}.{}", prop.name))
         }
         _ => None,
+    }
+}
+
+/// Whether the condition `c` reads nothing but variables, literals and `fieldLeftUnset` tests, so
+/// that a test may evaluate it again.
+fn pure_test(c: &hir::Expr) -> bool {
+    match &c.kind {
+        H::Lit(_) | H::Local(..) => true,
+        H::Call {
+            callee: hir::Callee::Intrinsic(hir::Intrinsic::FieldLeftUnset),
+            args,
+        } => args.iter().all(is_place),
+        H::If { cond, then, els } => pure_test(cond) && pure_test(then) && pure_test(els),
+        _ => false,
     }
 }
 
