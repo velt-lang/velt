@@ -172,15 +172,8 @@ pub enum Intrinsic {
     /// an array (#3513); true for a primitive and for a frozen literal's type (readonly fields),
     /// else false (#2623)
     IsFrozen,
-    /// Compiler-internal (no source syntax): `(f: borrow () => R) -> bool`, whether the function
-    /// value `f` is a rest wrapper (`FnWrapped::Rest`, hir_encodings.md "Function wrappers"): a
-    /// rest function cast to a type passing it no arguments. Always false in a program that makes
-    /// none. Additive.
-    IsRestWrapper,
-    /// Compiler-internal (no source syntax): `(f: borrow () => R) -> (...args: unknown[]) => R`,
-    /// owned: the rest function the rest wrapper `f` calls, shared (valid only where
-    /// `IsRestWrapper(f)` is true). Additive.
-    RestOf,
+    IsRestWrapper, // `(f: borrow () => R) -> bool`: `FnWrapped::Rest`? (#4412, hir_encodings.md)
+    RestOf, // `(f: borrow) -> (...args: unknown[]) => R`, owned: its function, shared (#4412).
     /// std only (std/prelude/promise.velt): `transfer<T>(value: T) -> T`, the value made safe for
     /// another task (moved where this task held the only reference, deep-copied where it is still
     /// shared; velt_vir transfer.rs), like a `spawn` argument. Also emitted by sema around a value
@@ -287,7 +280,6 @@ pub enum Intrinsic {
     FAbs,
     /// `shared(x)` (user-visible) -> `Shared<T>`
     SharedNew,
-
     // M3 async & concurrency (user-visible builtins; https://veltlang.com/docs/reference/async/)
     /// `spawn(p: Promise<T>): Promise<T>` — start now on the runtime, returns a join handle.
     Spawn,
@@ -400,7 +392,6 @@ pub enum Intrinsic {
     /// std only: `contextLeave(prev: u64)`: the frame `prev` (`ContextEnter`'s result) is current
     /// again. Additive.
     ContextLeave,
-
     // M4 JSON (compile-time generated glue over the rt JSON reader)
     /// std only: `strCharCodeAt(s: borrow string, i: i64) -> i64` — the byte at `i`, or -1 when
     /// out of range (`s.charCodeAt(i)`, POC byte model); inline code, no call.

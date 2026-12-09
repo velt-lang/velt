@@ -43,6 +43,11 @@
 //! A trailing parameter of type `void` left out (`resolve` of a `Promise<void>` as a `() => void`)
 //! is no hidden one: it holds nothing Velt keeps, whatever it is passed.
 //!
+//! A rest function hidden into a `() => R` by a rest wrapper (`hir::FnWrapped::Rest`, #4412,
+//! `body/expr/rest_wrappers.rs`) matches no widening that tests for one and passes its function
+//! every argument (`Event::Widen::unwraps`); it still matches any other widening, as a widening
+//! that tests still matches any other hide.
+//!
 //! A hide that stays where it is made matches no widening (`stays`): a function passed to a
 //! parameter of a function called by name, whose body only calls that parameter (`run(tick)`
 //! with `function run(f: () => void) { f(); }`). The hidden function goes nowhere else.

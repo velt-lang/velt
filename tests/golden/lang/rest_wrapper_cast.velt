@@ -47,3 +47,17 @@ function plain(): void {
     console.log(w(1, "a"), h());
 }
 plain();
+
+// A setup that throws: the error reaches the caller through the widened call.
+const useCheck = define((n: number) => {
+    if (n < 0) {
+        throw new Error("negative " + n);
+    }
+    return n * 2;
+});
+try {
+    console.log(useCheck(4));
+    console.log(useCheck(-1));
+} catch (e) {
+    console.log("caught", (e as Error).message);
+}
