@@ -178,6 +178,7 @@ table! {
     lang_hooks_tuple_view => "lang/hooks/tuple_view",
     lang_hooks_uncaught => "lang/hooks/uncaught",
     lang_hooks_unwind => "lang/hooks/unwind",
+    lang_hooks_views => "lang/hooks/views",
     lang_hooks_weak => "lang/hooks/weak",
     lang_import_meta => "lang/import_meta",
     /// The compiler's intrinsics, declared (`@intrinsic declare function`; std-layout.md §10).

@@ -229,6 +229,7 @@ mod types;
 mod unset_reads;
 mod upcast;
 mod view_options;
+mod view_table;
 mod view_unswitch;
 mod view_unswitch_addrs;
 mod view_unswitch_handover;

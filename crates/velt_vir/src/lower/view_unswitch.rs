@@ -48,13 +48,13 @@
 //!
 //! The backend should compile the copy as it would the loop of a program without views: the
 //! copy's blocks are in the order the backend's own loop versioning leaves a copy in (reverse
-//! postorder), and the way from the test before the loop into the original calls
-//! `velt_rt_array_view_cold`, so that the original is the rare loop (the LLVM backend then
+//! postorder), and the way from the test before the loop into the original calls std's
+//! `viewCold` (`@cold`, view_table.rs), so that the original is the rare loop (the LLVM backend then
 //! lays the copy out first and keeps the copy's constants in registers).
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::rt::Rt;
+use super::hook_calls::Construct;
 use super::view_unswitch_handover::HandOver;
 use super::FnLower;
 use crate::vir::{self, BlockId, Local, Operand, Place, Proj, Rvalue, Terminator, Ty};
@@ -569,7 +569,7 @@ impl FnLower<'_, '_> {
             self.live[cold.0 as usize] = true;
             self.live[next.0 as usize] = true;
             self.switch_to(cold);
-            self.call_rt(Rt::ArrayViewCold, vec![], None);
+            self.view_cold(Construct::TupleView);
             self.goto(h);
             at = next;
         }
@@ -588,10 +588,10 @@ impl FnLower<'_, '_> {
             let view = self.new_block();
             at = self.new_block();
             self.branch(is, view, at);
-            // A view runs the original: `velt_rt_array_view_cold` marks that way as rare, so
+            // A view runs the original: `viewCold` marks that way as rare, so
             // that the backend treats the copy as the loop (its constants, registers, layout).
             self.switch_to(view);
-            self.call_rt(Rt::ArrayViewCold, vec![], None);
+            self.view_cold(Construct::View);
             self.goto(h);
         }
         self.switch_to(at);

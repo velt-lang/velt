@@ -38,7 +38,5 @@ pub mod platform;
 pub mod shared;
 #[path = "../../velt_rt/src/str/mod.rs"]
 pub mod str;
-#[path = "../../velt_rt/src/view.rs"]
-pub mod view;
 
 pub use crate::str::VeltStr;

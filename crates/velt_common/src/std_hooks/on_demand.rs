@@ -98,6 +98,9 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     // The transfer map (#3584), demanded by a construct that can start a transfer
     // (`Construct::Transfer`).
     "std/lang/hooks/transfer",
+    // The table of live views (#2196), demanded by a construct that may make a view
+    // (`Construct::View`).
+    "std/lang/hooks/views",
     // The count of held `Mutex`es (#3467), demanded by a `with` in a `velt dev` build
     // (`Construct::MutexHeld`); the executor's module lock imports it too.
     "std/lang/hooks/mutex_held",

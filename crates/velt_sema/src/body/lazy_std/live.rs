@@ -673,6 +673,10 @@ fn live_types_of(cx: &mut Ctx, mut todo: Vec<TyId>, mut adts: Vec<DefId>) {
             if a.fields.iter().any(|f| f.weak) {
                 cx.lazy.live.present |= Construct::Weak.bit();
             }
+            // The `Proxy` class: a typed proxy's view of an object (velt_vir `any_view.rs`).
+            if constructs::def_name(cx, d).as_deref() == Some(constructs::PROXY_CLASS) {
+                cx.lazy.live.present |= Construct::View.bit();
+            }
         }
         adts.extend(cx.lazy.subclasses.get(&d).into_iter().flatten().copied());
         for m in class_methods::with_class(cx, d) {

@@ -174,6 +174,7 @@ export const imports: Imports = {
     js: "./lang/hooks/weak_os_js.velt",
     default: "./lang/hooks/weak_os_posix.velt",
   },
+  "#views-os": { js: "./lang/hooks/views_os_js.velt", default: "./lang/hooks/views_os_c.velt" },
   /**
    * Letting another thread run, for `Backoff.snooze` (std/sync/backoff.velt) once spinning stops
    * paying off: `sched_yield`, on Windows `SwitchToThread`, and nothing on WebAssembly's one
