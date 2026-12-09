@@ -141,6 +141,9 @@ export function waitUnlocked(): bool {
       if (m.load(b + l.O_FLIGHT) === 0) {
         break;
       }
+      if (stdUsed("orderFlightPause")) {
+        pauseInFlight(b);
+      }
     }
     spins++;
     if (spins > 64) {
@@ -188,6 +191,26 @@ function pauseDelivering(b: usize): void {
   runPause(DELIVER_PAUSE.exchange(0), b);
 }
 
+/** A test's function run while a round look waits for a grant in flight (0: none). */
+const FLIGHT_PAUSE = new Atomic<usize>(0);
+
+/**
+ * Runs `f(b)` each time a round look (`waitUnlocked`, on any thread) finds the step of order `b`
+ * done and a grant still in flight, before it waits for it, until `pauseWhileInFlight(0)`: a test
+ * then knows the look waits for that grant whatever the OS does to its thread meanwhile. For
+ * tests, as `pauseNextGrant`.
+ */
+export function pauseWhileInFlight(f: usize): void {
+  noteStdUse("orderFlightPause");
+  FLIGHT_PAUSE.store(f);
+}
+
+/** `waitUnlocked`'s test pause (`pauseWhileInFlight`). */
+@noInline
+function pauseInFlight(b: usize): void {
+  runPause(FLIGHT_PAUSE.load(), b);
+}
+
 /** A test's function run between a look's take of the waker and its wake (0: none). */
 const TAKE_PAUSE = new Atomic<usize>(0);
 
@@ -211,7 +234,7 @@ function pauseTaken(b: usize): void {
 function runPause(f: usize, b: usize): void {
   if (f !== 0) {
     // SAFETY: `f` is the address of a function of one `usize` (`pauseNextGrant`,
-    // `pauseNextDeliver`, `pauseNextTake`).
+    // `pauseNextDeliver`, `pauseNextTake`, `pauseWhileInFlight`).
     unsafe {
       stateDrop(f, b);
     }
