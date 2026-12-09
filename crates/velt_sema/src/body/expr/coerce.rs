@@ -320,6 +320,14 @@ impl FnCx<'_, '_> {
             return Err(h);
         }
         if let Some(widens) = self.cx.fn_throws_differ(h.ty, exp) {
+            if !widens {
+                // Refused only for what typed proxies' traps throw: inside an adapter whose
+                // trap errors end the process as uncaught (`proxy_trap_adapt`).
+                if let Some(err) = self.trap_errors_only(h.ty, exp) {
+                    return self.adapt_trap_uncaught(h, exp, err);
+                }
+                self.proxy_fn_refused(&h);
+            }
             return match widens {
                 true => self.adapt_fn(h, exp),
                 false => Err(h),

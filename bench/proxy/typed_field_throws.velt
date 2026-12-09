@@ -1,0 +1,35 @@
+// Field reads through a value typed as an object type (#4396): a typed proxy read in functions a
+// `try` calls, so each read may throw what the trap throws, beside the same reads of a plain object
+// of that type, which may not. Prints the same as Node 22 runs it as TypeScript.
+type Point = { x: number; y: number };
+
+const plain: Point = { x: 1, y: 2 };
+const proxied: Point = new Proxy(
+  { x: 1, y: 2 },
+  {
+    get(t: any, k: any, r: any): any {
+      return Reflect.get(t, k, r);
+    },
+  },
+);
+
+function sum(p: Point, n: number): number {
+  let s = 0;
+  for (let i = 0; i < n; i++) {
+    s += p.x + p.y;
+  }
+  return s;
+}
+
+function guarded(p: Point, n: number): number {
+  try {
+    return sum(p, n);
+  } catch (e) {
+    return -1;
+  }
+}
+
+const n = 2000000;
+console.log(guarded(plain, n));
+console.log(guarded(proxied, n));
+console.log(sum(plain, n));

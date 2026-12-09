@@ -178,6 +178,7 @@ mod program;
 mod proxy_apply;
 mod proxy_call;
 mod proxy_method;
+mod proxy_routed;
 mod proxy_throws;
 mod proxy_typed;
 mod proxy_write;

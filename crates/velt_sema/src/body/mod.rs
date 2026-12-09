@@ -361,6 +361,10 @@ pub(crate) struct FnCx<'a, 'm> {
     /// Node's `TypeError` (`expr::catch_any`): decided once, not once per trial check of an
     /// enclosing `catch` body (exponential in their nesting).
     pub catch_choices: FxHashMap<(Span, Vec<NamedLocal>), bool>,
+    /// The spans of the typed proxy field reads and writes counted as throwing their trap's
+    /// error (`expr::proxy_field_errors`): a `catch` taking Node's `TypeError` doesn't weigh
+    /// them (`expr::catch_any`), as they are never a compile error.
+    pub proxy_field_spans: rustc_hash::FxHashSet<Span>,
     /// What scans of each arrow's syntax found (`arrow_scans`).
     pub arrow_scans: arrow_scans::ArrowScans,
     /// Checking an expression outside any body (a field initializer, a parameter default, a
@@ -592,6 +596,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             concat_trials: 0,
             concat_marks: Default::default(),
             catch_choices: FxHashMap::default(),
+            proxy_field_spans: Default::default(),
             arrow_scans: Default::default(),
             detached: false,
             immediate_hint: None,
