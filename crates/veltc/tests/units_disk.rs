@@ -89,9 +89,8 @@ fn a_program_that_shapes_std_says_why_it_keeps_no_unit() {
 /// reading it (reading decodes it), those over every definition of a kind find std's in the
 /// modules the program loads by the unit's summary, and std's definitions of the other modules
 /// are absent from the program built (`hir::Def::Absent`). Before, a pass over every definition
-/// read all of std's unit, so a hello world decoded over 36,000 entries (about 1,400 now).
+/// read all of std's unit, so a hello world decoded every entry the unit holds.
 #[test]
-#[ignore = "bound to be made relative to the entries the unit holds (#2943 lane B)"]
 fn a_check_from_std_s_unit_on_disk_decodes_only_the_std_code_the_program_has() {
     let src = "class Greeter {\n  name = \"world\";\n  greet(): string {\n    return `hello ${this.name}`;\n  }\n}\n\
                async function later(): Promise<number> {\n  return 1;\n}\n\
@@ -103,15 +102,17 @@ fn a_check_from_std_s_unit_on_disk_decodes_only_the_std_code_the_program_has() {
     let (ok, said) = check_on_disk(&disk, src, Some("count"));
     assert!(ok, "{said}");
     assert!(said.contains("std's unit loaded from disk"), "{said}");
-    let total: usize = (said.lines())
+    let (decoded, held): (usize, usize) = (said.lines())
         .find_map(|l| l.strip_prefix("velt-decode: total "))
-        .and_then(|n| n.trim().parse().ok())
+        .and_then(|l| l.split_once(" of "))
+        .and_then(|(n, of)| Some((n.trim().parse().ok()?, of.trim().parse().ok()?)))
         .unwrap_or_else(|| panic!("no decode count: {said}"));
     assert!(
-        total < DECODED_AT_MOST,
-        "{total} definitions decoded: {said}"
+        decoded * 10 < held * DECODED_AT_MOST_TENTHS,
+        "{decoded} of {held} definitions decoded: {said}"
     );
 }
 
-/// The bound for the test above: a few times what the program's std code takes.
-const DECODED_AT_MOST: usize = 6_000;
+/// The bound for the test above, in tenths of the entries the unit holds: decoding them all is
+/// what reading every definition does.
+const DECODED_AT_MOST_TENTHS: usize = 9;

@@ -88,6 +88,7 @@ impl<T> Default for DefTable<T> {
 impl<T> DefTable<T> {
     /// A table of `n` entries, each decoded by `lazy` when first used.
     pub(crate) fn lazy(n: usize, lazy: Lazy<T>) -> Self {
+        decoded::held(n);
         DefTable {
             items: Slots::empty(n),
             lazy: Some(Rc::new(lazy)),
@@ -230,14 +231,19 @@ impl DefTable<Option<crate::hir::Def>> {
     }
 }
 
-/// How many entries were decoded on demand.
+/// How many entries were decoded on demand, of how many the lazy tables held.
 pub(crate) mod decoded {
     use std::cell::Cell;
     thread_local! {
         static N: Cell<usize> = const { Cell::new(0) };
+        static HELD: Cell<usize> = const { Cell::new(0) };
     }
     pub(crate) fn count() {
         N.with(|n| n.set(n.get() + 1));
+    }
+    /// A lazy table of `n` entries was made.
+    pub(super) fn held(n: usize) {
+        HELD.with(|h| h.set(h.get() + n));
     }
     pub(crate) fn get() -> usize {
         N.with(Cell::get)
@@ -294,7 +300,7 @@ pub(crate) mod decoded {
         if mode().is_none() {
             return;
         }
-        eprintln!("velt-decode: total {}", get());
+        eprintln!("velt-decode: total {} of {}", get(), HELD.with(Cell::get));
         let sites = SITES.with(|s| std::mem::take(&mut *s.borrow_mut()));
         let mut v: Vec<_> = sites.into_iter().collect();
         v.sort_by_key(|s| std::cmp::Reverse(s.1));
