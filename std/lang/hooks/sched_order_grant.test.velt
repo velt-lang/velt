@@ -208,15 +208,27 @@ async function takeBackSlowly(): Promise<number> {
 
 /** `takeBackInPause` took the waker back. */
 const TOOK = new Atomic<u64>(0);
+/**
+ * `takeBackInPause`'s take-back: 1 from before its take until it set `TOOK`, 2 after. A slot
+ * found empty while it is 1 may be this take-back's, whose `TOOK` is not set yet.
+ */
+const TAKING = new Atomic<u64>(0);
 
 /**
  * Between a round look's read of the slot and its take (`pauseNextDeliver`): the granting
  * thread's take-back comes first, done here on its behalf; `TOOK` once it got the waker.
  */
 function takeBackInPause(b: usize): void {
+  TAKING.store(1);
   if (m.cas(b + l.O_DELIVER, TAKEN_BACK.load(), 0) === TAKEN_BACK.load()) {
+    // timing: the window a busy machine opens by taking this thread off its core between its
+    // take and its note of it (#4629): the granting thread finds the slot empty meanwhile, and
+    // waits for `TAKING` to know whose take it was. Its length orders nothing.
+    const end = performance.now() + 20;
+    while (performance.now() < end) {}
     TOOK.store(1);
   }
+  TAKING.store(2);
 }
 
 /**
@@ -242,6 +254,9 @@ async function takenBackUnderLook(): Promise<void> {
     // before the wake.
     const until = performance.now() + HOLD_MAX;
     while (TOOK.load() === 0 && m.load(b + l.O_DELIVER) !== 0 && performance.now() < until) {}
+    // The slot empty: another thread's look took the waker (and woke it), or the take-back did,
+    // which notes it (`TOOK`) only after its take: waited for while it is under way.
+    while (TOOK.load() === 0 && TAKING.load() === 1 && performance.now() < until) {}
     if (TOOK.load() !== 0) {
       const end = performance.now() + 20;
       while (performance.now() < end) {}
@@ -319,6 +334,7 @@ async function tryTakenBackUnderLook(): Promise<[bool, bool, usize]> {
   HOLDING.store(0);
   RELEASED.store(0);
   TOOK.store(0);
+  TAKING.store(0);
   const [w, table] = countingWaker();
   TAKEN_BACK.store(w);
   dl.pauseNextDeliver(fnAddress(takeBackInPause));
