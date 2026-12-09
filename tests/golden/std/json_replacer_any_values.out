@@ -29,6 +29,14 @@ kept []
 kept null
 kept null
 changed {"name":"renamed","kids":[],"extra":null}
+cell (root): object
+cell n: number
+cell s: string
+cell b: boolean
+cell xs: object
+cell 0: number
+cell 1: number
+{"n":2.5,"s":"t","b":true,"xs":[1,2]}
 (root): typeof=object null=false undef=false name=- json={"a":[1,"two",true,null],"b":{"c":3}}
 a: typeof=object null=false undef=false name=- json=[1,"two",true,null]
 0: typeof=number null=false undef=false name=- json=1

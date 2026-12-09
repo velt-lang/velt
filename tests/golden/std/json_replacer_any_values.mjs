@@ -94,6 +94,14 @@ function kept() {
   console.log(`changed ${JSON.stringify(bag.items[3])}`);
 }
 
+function cells() {
+  const box = { n: 2.5, s: "t", b: true, xs: [1, 2] };
+  return JSON.stringify(box, (k, v) => {
+    console.log(`cell ${k === "" ? "(root)" : k}: ${typeof v}`);
+    return v;
+  });
+}
+
 function data() {
   const j = JSON.parse(`{"a":[1,"two",true,null],"b":{"c":3}}`);
   return JSON.stringify(j, (k, v) => {
@@ -106,4 +114,5 @@ console.log(typed());
 console.log(dynamic());
 console.log(hidden());
 kept();
+console.log(cells());
 console.log(data());

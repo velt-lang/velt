@@ -105,6 +105,15 @@ function kept(): void {
   console.log(`changed ${JSON.stringify(bag.items[3])}`);
 }
 
+// `shared` cells: the replacer gets the values they hold, and they are written as those.
+function cells(): string {
+  const box = { n: shared(2.5), s: shared("t"), b: shared(true), xs: shared([1, 2]) };
+  return JSON.stringify(box, (k: string, v: any): any => {
+    console.log(`cell ${k === "" ? "(root)" : k}: ${typeof v}`);
+    return v;
+  });
+}
+
 function data(): string {
   const j = JsonValue.parse(`{"a":[1,"two",true,null],"b":{"c":3}}`);
   return JSON.stringify(j, (k: string, v: any): any => {
@@ -118,5 +127,6 @@ function main(): void {
   console.log(dynamic());
   console.log(hidden());
   kept();
+  console.log(cells());
   console.log(data());
 }

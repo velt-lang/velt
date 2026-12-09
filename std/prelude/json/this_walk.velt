@@ -127,9 +127,20 @@ function replaced(
   depth: i64,
 ): any throws RangeError | TypeError {
   jsonReplacerDepth(depth);
-  let value = unshared(v);
-  if (jsonPresent(value) && !holdsJsonValue(value)) {
-    const t = typeOf(value);
+  let value = v;
+  // Only an object can be a `shared` cell (its `typeof` is "object"), a proxy or a class instance
+  // with a `toJSON`: anything else goes to the replacer without its run-time type, which costs
+  // more to make than the rest of a member's turn.
+  if (typeof value === "object" && value !== null && !holdsJsonValue(value)) {
+    let t = typeOf(value);
+    while (t.kind == "shared") {
+      // The value the cell holds, as the program reads it.
+      value = entryValue(value, 0);
+      if (typeof value !== "object" || value === null) {
+        return call(holder, key, value);
+      }
+      t = typeOf(value);
+    }
     if (t.kind == "proxy" || (t.kind == "class" && t.hasHook("toJSON"))) {
       value = callToJSON(value, key);
     }
@@ -137,17 +148,8 @@ function replaced(
   return call(holder, key, value);
 }
 
-// The value a `shared` cell `v` holds (in turn), as the program reads it; any other `v` itself.
-function unshared(v: any): any {
-  let x = v;
-  while (jsonPresent(x) && typeOf(x).kind == "shared") {
-    x = entryValue(x, 0);
-  }
-  return x;
-}
-
 // The replaced value `v0` written to `w` as JSON; `false` for one without a JSON form. A bigint is
-// Node's `TypeError`.
+// Node's `TypeError`. A string, a boolean or `null` is written without its run-time type (`replaced`).
 function serializeValue(
   w: StringBuilder,
   v0: any,
@@ -155,18 +157,35 @@ function serializeValue(
   seen: u64[],
   depth: i64,
 ): bool throws RangeError | TypeError {
-  const v = unshared(v0);
-  if (!jsonPresent(v)) {
-    return false;
-  }
-  if (stdUsed("anyBigint") && typeof v === "bigint") {
-    throw new TypeError("Do not know how to serialize a BigInt");
-  }
-  if (holdsJsonValue(v)) {
-    serializeJson(w, v, call, seen, depth);
+  const ty = typeof v0;
+  if (ty === "string") {
+    appendJsonString(w, v0 as string);
     return true;
   }
-  const t = typeOf(v);
+  if (ty === "boolean") {
+    w.append((v0 as bool) ? "true" : "false");
+    return true;
+  }
+  if (v0 === null) {
+    w.append("null");
+    return true;
+  }
+  if (!jsonPresent(v0)) {
+    return false;
+  }
+  if (stdUsed("anyBigint") && ty === "bigint") {
+    throw new TypeError("Do not know how to serialize a BigInt");
+  }
+  if (holdsJsonValue(v0)) {
+    serializeJson(w, v0, call, seen, depth);
+    return true;
+  }
+  const t = typeOf(v0);
+  if (t.kind == "shared") {
+    // The value the cell holds, written as the program reads it.
+    return serializeValue(w, entryValue(v0, 0), call, seen, depth);
+  }
+  const v = v0;
   const kind = t.kind;
   if (kind == "null") {
     w.append("null");
