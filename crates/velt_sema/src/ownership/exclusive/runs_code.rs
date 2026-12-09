@@ -48,8 +48,10 @@ pub(super) fn hooked_classes(cx: &Ctx) -> FxHashSet<DefId> {
             .map(|(b, _)| b)
     };
     let mut out = FxHashSet::default();
-    for i in 0..cx.info.len() as u32 {
-        let d = DefId(i);
+    // The classes of the modules the program has (`lazy_std::defs_of`: by units, std's unit holds
+    // every module, and reading a definition decodes it).
+    for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT) {
+        let d = DefId(i as u32);
         if cx.adt(d).is_none() {
             continue;
         }

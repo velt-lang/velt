@@ -63,7 +63,13 @@ pub(crate) fn changes(cx: &Ctx, d: DefId) -> bool {
 /// nothing changes (a walk over who reads and calls what, so each is handled once). One that
 /// can't be kept (it holds a promise) is an error.
 pub(crate) fn keep_readers(cx: &mut Ctx) {
-    let consts: Vec<DefId> = (0..cx.info.len())
+    // In the app's stage of a check by units, std's unit holds only std's constants, which are
+    // left out below: not read (reading one of its definitions decodes it).
+    let from = match cx.units_stage {
+        crate::units::Stage::App => cx.unit_base as usize,
+        _ => 0,
+    };
+    let consts: Vec<DefId> = (from..cx.info.len())
         .map(|i| DefId(i as u32))
         .filter(|&d| {
             cx.global(d).is_some_and(|g| {
