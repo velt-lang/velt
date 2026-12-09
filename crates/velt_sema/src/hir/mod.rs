@@ -359,6 +359,11 @@ pub struct Program {
     /// The functions C calls (`@export("c_name")`), in the order sema checked them. Empty in a
     /// program without. Additive.
     pub c_exports: Vec<CExport>,
+    /// The program hands C Velt code to call (#2187 step 5): an `@export` outside std, or a
+    /// function converted to a `CFunction`. Lowering then publishes the calling thread's output
+    /// before each of a package's C calls, so a C thread ending the process (an uncaught error)
+    /// finds it published. Additive.
+    pub c_callbacks: bool,
     /// The orders the object literals of struct and object types write their keys in, each
     /// `(type, field indices in written order)` once (std's literals as the program's), sorted. A
     /// spread into a literal of the type is written as `u32::MAX`: the keys it adds have no

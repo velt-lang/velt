@@ -60,6 +60,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         generated,              // "generated instances"
         decorators,             // "decorators"
         c_exports,              // "decorators"
+        c_callbacks,            // "flags"
         key_orders,             // "type tables"
         literal_orders: _,      // Per function.
         fn_wrappers: _,         // Per function.
@@ -242,7 +243,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         proxy_field_errors,
         any_generators,
     );
-    let flags = finish((bits, format!("{hooks_demanded:?}")));
+    let flags = finish((bits, format!("{hooks_demanded:?} {c_callbacks}")));
     vec![
         ("declarations", declarations),
         ("implementations", implementations),
