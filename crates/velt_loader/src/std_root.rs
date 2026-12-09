@@ -78,8 +78,23 @@ pub fn prelude_files(std_root: &Path) -> Result<Vec<PathBuf>, String> {
             index.display()
         )
     })?;
-    let order =
+    let mut order =
         std_modules::prelude_order(&src).map_err(|e| format!("`{}`, {e}", index.display()))?;
+    // The modules loaded on use (#2248), after the rest: still loaded up front, until the
+    // loader loads them on use. A std without the list has none.
+    let on_use = std_root.join(std_modules::PRELUDE_ON_USE);
+    if let Ok(src) = vpm::probe::read_to_string(&on_use) {
+        let listed =
+            std_modules::prelude_order(&src).map_err(|e| format!("`{}`, {e}", on_use.display()))?;
+        if let Some(twice) = listed.iter().find(|m| order.contains(m)) {
+            return Err(format!(
+                "`{}`: `{twice}` is listed in `{}` too",
+                on_use.display(),
+                index.display()
+            ));
+        }
+        order.extend(listed);
+    }
     Ok(order
         .into_iter()
         .map(|name| dir.join(format!("{name}.velt")))
@@ -117,6 +132,30 @@ mod tests {
         std::fs::write(dir.join("index.velt"), "export { x } from \"./a\";\n").unwrap();
         let err = prelude_files(tmp.path()).unwrap_err();
         assert!(err.contains("line 1: expected `import"), "{err}");
+    }
+
+    /// The modules loaded on use (#2248) come after the index's, still loaded up front; one
+    /// listed in both lists is an error.
+    #[test]
+    fn lists_the_modules_loaded_on_use_after_the_rest() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("prelude");
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in ["a.velt", "b.velt", "c.velt"] {
+            std::fs::write(dir.join(f), "").unwrap();
+        }
+        std::fs::write(dir.join("index.velt"), "import \"./b\";\nimport \"./a\";\n").unwrap();
+        std::fs::write(dir.join("on_use.velt"), "// On use.\nimport \"./c\";\n").unwrap();
+        assert_eq!(
+            prelude_files(tmp.path()).unwrap(),
+            [dir.join("b.velt"), dir.join("a.velt"), dir.join("c.velt")]
+        );
+        std::fs::write(dir.join("on_use.velt"), "import \"./a\";\n").unwrap();
+        let err = prelude_files(tmp.path()).unwrap_err();
+        assert!(err.contains("`a` is listed in"), "{err}");
+        std::fs::write(dir.join("on_use.velt"), "import \"../x\";\n").unwrap();
+        let err = prelude_files(tmp.path()).unwrap_err();
+        assert!(err.contains("on_use.velt"), "{err}");
     }
 
     #[test]

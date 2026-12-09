@@ -100,7 +100,7 @@ impl FnLower<'_, '_> {
         let callee = format!("C function `{}`", base_symbol(&symbol));
         let wasm = wasm32(&self.cx.target);
         // A variadic function's further arguments, each as what it is (sema checked it is a
-        // scalar or a pointer C's `...` takes).
+        // scalar, a pointer or a C struct C's `...` takes).
         let types: Vec<CTy> = (c.params.iter().copied())
             .chain(
                 args[c.params.len().min(args.len())..]
@@ -432,6 +432,8 @@ impl FnLower<'_, '_> {
             TyKind::Bool => CTy::Bool,
             TyKind::Option(inner, _) if matches!(self.cx.kind(inner), TyKind::Never) => CTy::Null,
             TyKind::Option(..) => CTy::Ptr { nullable: true },
+            // A C struct by value (c_struct_call.rs passes it as the variadic convention does).
+            _ if self.cx.c_struct(t) => CTy::Struct,
             _ => CTy::Ptr { nullable: false },
         }
     }

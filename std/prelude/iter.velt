@@ -15,7 +15,7 @@ import {
   generatorValue,
   share,
 } from "velt/lang/intrinsics";
-import { MAP_CURSOR } from "velt/lang/hooks/keys";
+import { GENERATOR_RETURN_VALUE, MAP_CURSOR } from "velt/lang/hooks/keys";
 import { entryWalk } from "velt/lang/map/walk";
 import { iteratorDone } from "velt/lang/iterator/done";
 
@@ -181,6 +181,15 @@ export class Generator<T, E = never, N = never> implements Iterator<T, E>, Itera
     return iteratorDone();
   }
 
+  // `next(value)` through `any` with a value the paused `yield` can't take (the compiler calls
+  // this for it, the value left as it is): JavaScript has no types to check and goes on; Velt's
+  // `yield` has one, so this is a `TypeError` the caller can catch, the generator untouched.
+  private nextRejected(value: any): IteratorResult<T> throws TypeError {
+    throw new TypeError(
+      `next(value) through \`any\`: this generator's \`yield\` can't take a ${typeof value}`,
+    );
+  }
+
   /**
    * Resumes the body with `e` thrown at the paused `yield`: a `try` around it catches it (and
    * the result is the body's next step), else the generator is closed (its `finally` blocks
@@ -203,8 +212,31 @@ export class Generator<T, E = never, N = never> implements Iterator<T, E>, Itera
    * its `using` values. Returns a finished result.
    */
   return(): IteratorResult<T> {
-    generatorReturn(this);
+    if (generatorReturn(this) == RETURN_RUNNING) {
+      panic("generator is already running");
+    }
     return iteratorDone();
+  }
+
+  /**
+   * `return(value)` called through `any`, with a value or without (the compiler calls this for
+   * it): closes the generator as `return()` does and finishes with `value`, or with `undefined`
+   * when a `return` in a `finally` ended the close, as JavaScript does. A generator whose body
+   * is running (it called its own `return`) throws JavaScript's `TypeError`. Typed code can't
+   * pass a value yet: the result type has no room for it (#4497).
+   */
+  [GENERATOR_RETURN_VALUE](value: any, none: any): { value: any; done: boolean } throws TypeError {
+    // The result is an object type, not `any`, and `none` is the `undefined` the call slot
+    // passes: the slot boxes what comes and goes, so std converts nothing to `any` here, and a
+    // program that calls no `return` through `any` gets no conversion to `any` from this method.
+    const r = generatorReturn(this);
+    if (r == RETURN_RUNNING) {
+      throw new TypeError("Generator is already running");
+    }
+    if (r == RETURN_RETURNED) {
+      return { value: none, done: true };
+    }
+    return { value: value, done: true };
   }
 
   /** A generator is its own iterator. */
@@ -214,9 +246,15 @@ export class Generator<T, E = never, N = never> implements Iterator<T, E>, Itera
 
   /** `using` support: closes the generator, like `return()`. */
   [Symbol.dispose](): void {
-    generatorReturn(this);
+    if (generatorReturn(this) == RETURN_RUNNING) {
+      panic("generator is already running");
+    }
   }
 }
+
+/** `generatorReturn`'s results: closed, ended by a `return` in a `finally`, or running. */
+const RETURN_RETURNED: u32 = 1;
+const RETURN_RUNNING: u32 = 2;
 
 // A generator as one of a wider error type (`Generator<T, E>` where a `Generator<T, F>` is
 // expected, `F` allowing every `E`): its results are laid out by the error type, so the compiler

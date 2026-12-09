@@ -1,0 +1,2 @@
+spawn_on_not_first_thread.velt:6:26
+`on` takes `firstThread`, found `f64`

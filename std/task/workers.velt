@@ -1,5 +1,6 @@
 // velt/task (internal): the workers that run tasks: how many, and which one runs this task.
 
+import { FirstThread } from "./first_thread";
 import * as wi from "./worker_index_sched";
 
 /**
@@ -24,6 +25,7 @@ export function currentWorker(): i64 {
 
 /**
  * The options of `spawn(p, options)`: `worker` pins the task to that worker (`0` to
- * `workerCount() - 1`), where it starts and stays.
+ * `workerCount() - 1`), where it starts and stays; `on: firstThread` to the process's first
+ * thread (velt/task's `firstThread`).
  */
-export type SpawnOptions = { worker?: i64 };
+export type SpawnOptions = { worker?: i64; on?: FirstThread };
