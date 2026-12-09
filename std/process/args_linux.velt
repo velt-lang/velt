@@ -6,7 +6,8 @@
 
 import { CVarArgs } from "velt/ffi/c_var_args";
 import { buffer, resolvedC } from "./args_posix";
-import { textOf } from "./args_text";
+import { addressStore, arrayDataAddress } from "velt/lang/intrinsics";
+import { byteAt, textOf } from "./args_text";
 
 export { keepArgs, keptArg, keptCount } from "./args_keep";
 
@@ -64,7 +65,8 @@ function readAll(path: readonly u8[]): u8[] {
       break;
     }
     for (let i: isize = 0; i < n; i++) {
-      out.push(chunk[i as usize]);
+      // SAFETY: `read` wrote `n` bytes, at most 4096: `i` is inside `chunk`.
+      out.push(unsafe { byteAt(chunk, i as usize) });
     }
   }
   // SAFETY: `fd` is this function's, closed once.
@@ -82,7 +84,8 @@ export function osArgs(): string[] {
   let start: usize = 0;
   // Each argument ends at its NUL, the last one at the end if the kernel left its NUL out.
   for (let i: usize = 0; i <= n; i++) {
-    if (i < n ? bytes[i] === 0 : start < n) {
+    // SAFETY: `i` is below `n`, the length of `bytes`, where it is read.
+    if (i < n ? unsafe { byteAt(bytes, i) } === 0 : start < n) {
       out.push(textOf(bytes, start, i));
       start = i + 1;
     }
@@ -97,7 +100,8 @@ function endsGone(buf: u8[], n: usize): bool {
   }
   const from = n - GONE.length;
   for (let i: usize = 0; i < GONE.length; i++) {
-    if (buf[from + i] !== GONE[i]) {
+    // SAFETY: `from + i` is below `n`, inside `buf`; `i` below `GONE`'s length.
+    if (unsafe { byteAt(buf, from + i) } !== unsafe { byteAt(GONE, i) }) {
       return false;
     }
   }
@@ -122,7 +126,10 @@ export function executablePath(): string {
       // `buf` was zeroed: its byte `n` ends the path. F_OK is 0.
       // SAFETY: `buf` is NUL-terminated.
       if (endsGone(buf, n as usize) && unsafe { access$args(buf, 0) } !== 0) {
-        buf[(n as usize) - GONE.length] = 0;
+        // SAFETY: `n` is at least `GONE`'s length (`endsGone`), below `room`: inside `buf`.
+        unsafe {
+          addressStore<u8>(arrayDataAddress(buf) + (n as usize) - GONE.length, 0);
+        }
       }
       return resolvedC(buf);
     }

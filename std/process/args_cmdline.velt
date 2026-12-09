@@ -12,11 +12,31 @@
 // Pure, so std/process/args_cmdline.test.velt checks it on every OS.
 
 import { wideText } from "velt/ffi/wide";
+import { addressLoad, arrayReadAddress, noInline } from "velt/lang/intrinsics";
 
 const BACKSLASH: u16 = 92;
 const QUOTE: u16 = 34;
 const SPACE: u16 = 32;
 const TAB: u16 = 9;
+
+/**
+ * Unit `i` of `units`, 0 past the end (no character this splits on): not by index, whose bounds
+ * check would bring its panic's number printing into every program that reads its arguments
+ * (#4664).
+ */
+function unitAt(units: u16[], i: usize): u16 {
+  if (i >= units.length) {
+    return 0;
+  }
+  // SAFETY: `i` is below the length of `units`, which is only read.
+  return unsafe { addressLoad<u16>(arrayReadAddress(units) + 2 * i) };
+}
+
+/** An argument's units as text: out of line, so the decoder is compiled once, not per call. */
+@noInline
+function argText(units: u16[]): string {
+  return wideText(units);
+}
 
 function blank(u: u16): bool {
   return u === SPACE || u === TAB;
@@ -37,7 +57,7 @@ export function splitCommandLine(units: u16[], exe: () => string): string[] {
   let cur: u16[] = [];
   let quoted = false;
   while (i < n) {
-    const u = units[i];
+    const u = unitAt(units, i);
     if (u === QUOTE) {
       quoted = !quoted;
     } else if (blank(u) && !quoted) {
@@ -47,28 +67,28 @@ export function splitCommandLine(units: u16[], exe: () => string): string[] {
     }
     i++;
   }
-  out.push(wideText(cur));
-  while (i < n && blank(units[i])) {
+  out.push(argText(cur));
+  while (i < n && blank(unitAt(units, i))) {
     i++;
   }
   cur = [];
   quoted = false;
   while (i < n) {
-    const u = units[i];
+    const u = unitAt(units, i);
     i++;
     if (blank(u) && !quoted) {
-      out.push(wideText(cur));
+      out.push(argText(cur));
       cur = [];
-      while (i < n && blank(units[i])) {
+      while (i < n && blank(unitAt(units, i))) {
         i++;
       }
     } else if (u === BACKSLASH) {
       let count: usize = 1;
-      while (i < n && units[i] === BACKSLASH) {
+      while (i < n && unitAt(units, i) === BACKSLASH) {
         count++;
         i++;
       }
-      if (i < n && units[i] === QUOTE) {
+      if (i < n && unitAt(units, i) === QUOTE) {
         for (let k: usize = 0; k < count / 2; k++) {
           cur.push(BACKSLASH);
         }
@@ -82,7 +102,7 @@ export function splitCommandLine(units: u16[], exe: () => string): string[] {
         }
       }
     } else if (u === QUOTE && quoted) {
-      if (i < n && units[i] === QUOTE) {
+      if (i < n && unitAt(units, i) === QUOTE) {
         cur.push(QUOTE);
         i++;
       } else if (i < n) {
@@ -98,7 +118,7 @@ export function splitCommandLine(units: u16[], exe: () => string): string[] {
     }
   }
   if (cur.length > 0 || quoted) {
-    out.push(wideText(cur));
+    out.push(argText(cur));
   }
   return out;
 }
