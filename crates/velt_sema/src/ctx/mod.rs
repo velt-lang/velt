@@ -374,6 +374,9 @@ pub(crate) struct Ctx<'m> {
     pub decorator_uses: FxHashMap<crate::hir::DecoratorTarget, Vec<crate::hir::Decorator>>,
     /// The functions C calls (`@export`, `crate::decorators::export`) checked so far.
     pub c_exports: Vec<crate::hir::CExport>,
+    /// The functions converted to C function pointers (`CFunction<F>`, #2187 step 5) and where:
+    /// C may call them on any thread, so module state is refused in them as in `c_exports`.
+    pub c_thunks: Vec<(crate::hir::DefId, velt_common::Span)>,
     /// The order each object literal of a struct or object type checked so far writes its keys
     /// in (`hir::Program::key_orders`, #1593).
     pub key_orders: Vec<(DefId, Vec<u32>)>,

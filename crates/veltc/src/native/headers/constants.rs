@@ -593,8 +593,8 @@ mod tests {
         };
         let at = CConstantValue::Pointer("ffffffffffffffff".into());
         let null = CConstantValue::Pointer("0".into());
-        assert!(fit(&void_ptr, false, &CType::FunctionPointer, &at).is_ok());
-        assert!(fit(&thing, false, &CType::FunctionPointer, &at).is_err());
+        assert!(fit(&void_ptr, false, &CType::FunctionPointer(None), &at).is_ok());
+        assert!(fit(&thing, false, &CType::FunctionPointer(None), &at).is_err());
         assert!(fit(&thing, false, &c_thing, &at).is_ok());
         let other = Shape::Ptr(Pointee::CType("other".into()));
         assert!(fit(&other, false, &c_thing, &at).is_err());
