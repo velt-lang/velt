@@ -1,10 +1,11 @@
 // `JSON.stringify(value, replacer)` with a replacer declared with `any` or written
 // `function (this: any, key, value)`: a member that holds `undefined` goes to the replacer, which
-// may write something for it, as in Node: a class field, an object type's field that isn't
+// may write something for it, as in Node: a class field, a class's optional field never set (an
+// own property holding `undefined`, ES2022 class fields), an object type's field that isn't
 // optional, a record entry, an array element, and a record entry taken away meanwhile (the keys
-// are those the record had when its walk began). An optional field that holds no value is
-// absent: Node has no key for it, so the replacer isn't called for it. The Node twin is
-// json_replacer_undefined_member.mjs.
+// are those the record had when its walk began). An object type's optional field that holds no
+// value is absent: Node has no key for it, so the replacer isn't called for it. The Node twin is
+// json_replacer_undefined_member.mjs (the classes as `tsc --target es2022` emits them).
 class Box {
   a: number | undefined = undefined;
   b = 1;
@@ -77,6 +78,8 @@ function main(): void {
   show("array", arr);
   const nested: any = { inner: new Box(), list: [new Maybe()] };
   show("nested", nested);
+  const opts: any = { list: [absent, present] };
+  show("nested object type", opts);
   typed();
 
   // A record entry taken away through another object by the replacer's call for an earlier one.

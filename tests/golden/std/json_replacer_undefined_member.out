@@ -1,13 +1,14 @@
 class field: {"a":"U:a","b":1} | {"a":"U:a","b":1}
 class field set later: {"a":"U:a","b":1} | {"a":"U:a","b":1}
-optional fields absent: {"b":2} | {"b":2}
-optional field null: {"b":2,"c":null} | {"b":2,"c":null}
+optional fields absent: {"a":"U:a","b":2,"c":"U:c"} | {"a":"U:a","b":2,"c":"U:c"}
+optional field null: {"a":"U:a","b":2,"c":null} | {"a":"U:a","b":2,"c":null}
 interface absent: {"b":2} | {"b":2}
 interface present: {"a":1,"b":3} | {"a":1,"b":3}
 not optional: {"a":"U:a","b":3} | {"a":"U:a","b":3}
 record: {"a":"U:a","b":1} | {"a":"U:a","b":1}
 array: [1,"U:1",3] | [1,"U:1",3]
-nested: {"inner":{"a":"U:a","b":1},"list":[{"b":2}]} | {"inner":{"a":"U:a","b":1},"list":[{"b":2}]}
+nested: {"inner":{"a":"U:a","b":1},"list":[{"a":"U:a","b":2,"c":"U:c"}]} | {"inner":{"a":"U:a","b":1},"list":[{"a":"U:a","b":2,"c":"U:c"}]}
+nested object type: {"list":[{"b":2},{"a":1,"b":3}]} | {"list":[{"b":2},{"a":1,"b":3}]}
 class typed: {"a":"U:a","b":1} | {"a":"U:a","b":1}
 absent typed: {"b":4} | {"b":4}
 not optional typed: {"a":"U:a","b":5} | {"a":"U:a","b":5}

@@ -5,7 +5,9 @@ class Box {
 }
 
 class Maybe {
+  a;
   b = 2;
+  c;
 }
 
 class RecHolder {
@@ -58,6 +60,8 @@ function main() {
   show("array", arr);
   const nested = { inner: new Box(), list: [new Maybe()] };
   show("nested", nested);
+  const opts = { list: [absent, present] };
+  show("nested object type", opts);
   typed();
 
   const rec = { a: 1, b: 2, c: 3 };

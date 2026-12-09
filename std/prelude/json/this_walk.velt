@@ -273,10 +273,11 @@ function serializeMembers(
     const at = order == null ? k : order[k];
     const x = entryValue(v, at);
     if (typeof x === "undefined" && entryOptional(v, at)) {
-      // An absent optional field, which Node has no key for. An optional field set to
+      // An absent optional field of an object type, which Node has no key for. One set to
       // `undefined` is held as none too, so it is left out as well (Node gives it to the
-      // replacer). A member that isn't optional and holds `undefined`, or an entry taken away
-      // meanwhile, goes to the replacer as `undefined`, as in Node.
+      // replacer). A class's optional field (an own property in ES2022), a member that isn't
+      // optional and holds `undefined`, or an entry taken away meanwhile goes to the replacer
+      // as `undefined`, as in Node.
       continue;
     }
     const r = replaced(v, names[k], x, call, depth + 1);
