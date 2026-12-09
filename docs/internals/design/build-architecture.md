@@ -243,8 +243,10 @@ conditions. `velt check`'s comparison of the unselected variants of std's `#name
 (`conditional.rs`) depends on std alone and is skipped when the unit is served.
 
 Steps, each measured on its own:
-1. The disk key from the snapshot's hashes, and no variant comparison for a served unit:
-   contained, a small part of the cost.
+1. Done: the disk key from the hashes std's snapshot keeps (`LoadState::std_file_hash`), and
+   no comparison of std's own `#name` variants in a check by units (`skip_std_variants`: `velt
+   check --std` compares them, `bench_programs`' `all_of_std_checks_without_diagnostics`). A
+   hello world's check from the unit on disk: 1,816M to 1,678M instructions (-7.6%).
 2. Import items and the scan flags in the unit; std's modules loaded as stubs from the index when
    the unit is served. The rewrites still need std's syntax, so this step keeps parsing the
    modules they read (`overloads`, `generic_arrows`): it measures what stubs save before the
