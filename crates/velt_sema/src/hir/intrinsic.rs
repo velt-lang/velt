@@ -172,8 +172,8 @@ pub enum Intrinsic {
     /// an array (#3513); true for a primitive and for a frozen literal's type (readonly fields),
     /// else false (#2623)
     IsFrozen,
-    IsRestWrapper, // `(f: borrow () => R) -> bool`: `FnWrapped::Rest`? (#4412, hir_encodings.md)
-    RestOf, // `(f: borrow) -> (...args: unknown[]) => R`, owned: its function, shared (#4412).
+    IsRestWrapper, // `(f: borrow fn) -> bool`: `FnWrapped::Rest`, or a rest entry? (#4412, #4681)
+    RestOf, // `(f: borrow) -> (...args: unknown[]) => R`, owned: its function or entry, shared.
     /// std only (std/prelude/promise.velt): `transfer<T>(value: T) -> T`, the value made safe for
     /// another task (moved where this task held the only reference, deep-copied where it is still
     /// shared; velt_vir transfer.rs), like a `spawn` argument. Also emitted by sema around a value

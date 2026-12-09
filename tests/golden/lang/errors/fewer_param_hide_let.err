@@ -1,1 +1,0 @@
-fewer_param_hide_let.velt:5:34: error: a `() => f64` converts to `(f64) => f64` by passing it only the first arguments, and this program makes a `() => f64` from a function taking parameters `() => f64` doesn't list

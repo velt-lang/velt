@@ -2,14 +2,17 @@
 //! to a callable object type whose call takes no parameters, sigx's `defineFactory`) is a wrapper
 //! `{ const f = value; () => f() }`, recorded as `hir::FnWrapped::Rest`. TypeScript keeps the
 //! function itself, so a later conversion to a type taking parameters passes them on in Node.
+//! An arrow hidden into a type listing fewer parameters than it takes has a rest entry
+//! (`hidden_entry.rs`, `hir::FnWrapped::Hidden`, #4681), which these paths call as they call a
+//! rest wrapper's function.
 //!
-//! Such a conversion (`adapt_fn`, a `() => R` widened to `(p…) => R`) tests the value: a rest
-//! wrapper's function gets every argument, packed into its rest array; any other function the
-//! first ones its type lists, none:
+//! Such a conversion (`adapt_fn`, a `(q…) => R` widened to `(p…) => R`, taking more) tests the
+//! value: a rest wrapper's function (or a hidden arrow's entry) gets every argument, packed into
+//! its rest array; any other function the first ones its type lists:
 //!
 //! ```text
 //! { const g = value;
-//!   if IsRestWrapper(g) { const o = RestOf(g); (p…) => o(p…) } else { (p…) => g() } }
+//!   if IsRestWrapper(g) { const o = RestOf(g); (p…) => o(p…) } else { (p…) => g(q…) } }
 //! ```
 //!
 //! `crate::fn_hiding` then reports no such widening for the rest wrappers' hides (`unwrap`), and
@@ -81,7 +84,7 @@ impl FnCx<'_, '_> {
 
     /// Are function type `t`'s parameter, result and error types settled: no error placeholder (a
     /// callback's result or error set while a generic call infers them)?
-    fn settled(&self, t: TyId) -> bool {
+    pub(super) fn settled(&self, t: TyId) -> bool {
         match self.cx.ty.kind(t) {
             TyKind::FnPtr {
                 params,
@@ -98,9 +101,9 @@ impl FnCx<'_, '_> {
     }
 
     /// Does a conversion of a function of type `from` to `exp` test for a rest wrapper
-    /// ([`Self::unwrapping_adapter`]): `() => R` to `(p…) => R2`, taking parameters none of
-    /// which a call may leave out (a rest array would hold an `undefined` where Node's is
-    /// shorter)?
+    /// ([`Self::unwrapping_adapter`]): `(q…) => R` to `(p…) => R2`, taking more parameters,
+    /// none of which a call may leave out (a rest array would hold an `undefined` where Node's
+    /// is shorter)?
     pub(super) fn unwraps_rest(&self, from: TyId, exp: TyId) -> bool {
         let (
             TyKind::FnPtr {
@@ -122,8 +125,7 @@ impl FnCx<'_, '_> {
             && self.settled(from)
             && self.settled(exp)
             && self.cx.any.is_some()
-            && own.is_empty()
-            && !params.is_empty()
+            && own.len() < params.len()
             && !params.iter().any(|p| self.may_be_absent(*p))
     }
 
@@ -148,10 +150,11 @@ impl FnCx<'_, '_> {
             && !self.frameless()
     }
 
-    /// The function value `h`, of type `() => R`, as function type `exp` (`adapts_rest`): taking
-    /// parameters, a rest wrapper's function called with every argument, any other with none
-    /// (module docs); taking none, a rest wrapper as a rest wrapper of its function converted
-    /// (`(...args) => f(...args)`), any other as a plain wrapper.
+    /// The function value `h`, of type `(q…) => R`, as function type `exp` (`adapts_rest`):
+    /// taking more parameters, a rest wrapper's function (a hidden arrow's entry) called with
+    /// every argument, any other with those its type lists (module docs); `() => R` as another
+    /// `() => R2`, a rest wrapper as a rest wrapper of its function converted (`(...args) =>
+    /// f(...args)`), any other as a plain wrapper.
     pub(super) fn unwrapping_adapter(&mut self, h: hir::Expr, exp: TyId) -> hir::Expr {
         let TyKind::FnPtr {
             params,
@@ -162,7 +165,7 @@ impl FnCx<'_, '_> {
         else {
             unreachable!("ICE: unwrapping_adapter of a non-function");
         };
-        debug_assert!(params.is_empty());
+        let listed = params.len();
         let shape = match self.cx.ty.kind(exp) {
             TyKind::FnPtr { params, .. } => Shape::of(params.len(), false),
             _ => unreachable!("ICE: unwrapping_adapter to a non-function"),
@@ -207,9 +210,10 @@ impl FnCx<'_, '_> {
         };
         self.pop_scope();
         let then = self.let_then(rest_local, rest_of, all, span);
-        // Any other function: called with the arguments its type lists, none.
+        // Any other function: called with the arguments its type lists.
         let callee = synth(ast::ExprKind::Ident(name), span);
-        let arrow = wrapper(callee, shape, &Plan::one(Vec::<Arg>::new()), false, span);
+        let plan = Plan::one((0..listed).map(Arg::Param).collect());
+        let arrow = wrapper(callee, shape, &plan, false, span);
         let mut none = self.closure(&arrow, Some(exp), true);
         self.mark_converts(&mut none, from, exp);
         self.mark_wraps(&mut none, hir::FnWrapped::Local(local));

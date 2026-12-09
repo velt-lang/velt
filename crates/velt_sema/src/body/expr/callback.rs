@@ -201,9 +201,11 @@ impl FnCx<'_, '_> {
         }
         // `crate::fn_hiding`: parameters the wrapper passes nothing, or a value's type passed
         // more arguments than it lists (a declared function's own parameters are its type's).
+        // Optional ones or ones with defaults: the wrapper gets a rest entry (`hidden_entry.rs`).
         let own = sig.shape();
-        if !want.rest && (own.rest || own.fixed > want.fixed) {
-            self.cx.note_hide(expected, arg.span, own.rest);
+        let hides = !want.rest && (own.rest || own.fixed > want.fixed);
+        if hides && !own.rest && wrap == Wrap::Call && passes_undefined == 0 {
+            self.wrap_entry = Some((own.fixed, sig.required));
         }
         // What the value is, followed by the pass (`exact_fn`): the closure a `const` names may
         // be one it holds a wrapper of.
@@ -211,7 +213,14 @@ impl FnCx<'_, '_> {
             let exact = self.exact_fn(v);
             self.cx.note_fn_widen(v.ty, expected, arg.span, exact);
         }
-        Some(self.wrap(callee, want, &args, wrap, Some(exp)))
+        let w = self.wrap(callee, want, &args, wrap, Some(exp));
+        self.wrap_entry = None;
+        match std::mem::take(&mut self.entry_made) {
+            true => self.cx.note_hidden_entry(expected, arg.span, None),
+            false if hides => self.cx.note_hide(expected, arg.span, own.rest),
+            false => {}
+        }
+        Some(w)
     }
 
     /// What a wrapper of the function `arg` names calls: a module-level function by its name
@@ -259,6 +268,8 @@ impl FnCx<'_, '_> {
         wrap: Wrap,
         exp: Option<TyId>,
     ) -> hir::Expr {
+        // A function taking parameters the wrapper's type doesn't list (`callback_adapter`).
+        let entry_of = self.wrap_entry.take().filter(|_| wrap == Wrap::Call);
         let (value, closure, call) = match callee {
             Callee::Named(e) => (None, None, e),
             Callee::Value(v, closure) => {
@@ -314,8 +325,20 @@ impl FnCx<'_, '_> {
             Some((local, _)) => Some(hir::FnWrapped::Local(*local)),
             None => self.named_plain_fn(&named_call),
         };
+        // A function taking parameters the wrapper's type doesn't list: its rest entry.
+        let entry = entry_of.and_then(|own| self.wrapper_entry(&named_call, own, &w, span));
+        let wrapped = match (wrapped, entry) {
+            (Some(hir::FnWrapped::Local(l)), Some(e)) => Some(hir::FnWrapped::HiddenLocal(l, e)),
+            (Some(hir::FnWrapped::Fn(d, t)), Some(e)) => Some(hir::FnWrapped::HiddenFn(d, t, e)),
+            (_, Some(e)) => Some(hir::FnWrapped::Hidden(e)),
+            (w, None) => w,
+        };
         if let Some(wrapped) = wrapped {
             self.mark_wraps(&mut w, wrapped);
+        }
+        if let (Some(e), H::Closure(c)) = (entry, &w.kind) {
+            (self.cx.generic_fns.wrappers).insert(e, hir::FnWrapped::Entry(*c));
+            self.entry_made = true;
         }
         self.pop_scope();
         let Some((local, value)) = bound else {

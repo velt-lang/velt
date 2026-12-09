@@ -46,7 +46,10 @@
 //! A rest function hidden into a `() => R` by a rest wrapper (`hir::FnWrapped::Rest`, #4412,
 //! `body/expr/rest_wrappers.rs`) matches no widening that tests for one and passes its function
 //! every argument (`Event::Widen::unwraps`); it still matches any other widening, as a widening
-//! that tests still matches any other hide.
+//! that tests still matches any other hide. So does an arrow, wrapper or method value with a
+//! rest entry (#4681, `body/expr/hidden_entry.rs`), which such a widening calls with every
+//! argument: the hides of optional parameters and ones with defaults, except those of async arrows,
+//! rest parameters, parameter patterns and generic functions.
 //!
 //! A hide that stays where it is made matches no widening (`stays`): a function passed to a
 //! parameter of a function called by name, whose body only calls that parameter (`run(tick)`
@@ -101,7 +104,7 @@ pub(crate) enum Event {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Unwrap {
     No,
-    /// One made from a rest function (a cast).
+    /// One made from a rest function (a cast), or an arrow with a rest entry (#4681).
     Cast,
     /// One made from a rest wrapper converted to another function type taking no parameters,
     /// made only where the program makes one of `Cast`: a hide only in such a program.
@@ -137,6 +140,13 @@ impl Ctx<'_> {
     /// (`hir::FnWrapped::Rest`): a widening that unwraps it passes the arguments on.
     pub(crate) fn note_rest_wrapper(&mut self, ty: TyId, span: Span) {
         self.push_hide(ty, span, None, true, Unwrap::Cast);
+    }
+
+    /// A function hidden into function type `ty` at `span` with a rest entry (#4681): an arrow
+    /// (`closure`, `hir::FnWrapped::Hidden`) or a wrapper (`HiddenLocal`, `HiddenFn`). A widening
+    /// that unwraps it passes the arguments on, as one of a rest wrapper does.
+    pub(crate) fn note_hidden_entry(&mut self, ty: TyId, span: Span, closure: Option<DefId>) {
+        self.push_hide(ty, span, closure, false, Unwrap::Cast);
     }
 
     /// A rest wrapper made of another converted to function type `ty` at `span`

@@ -350,6 +350,10 @@ enums! {
         0 => Local(a),
         1 => Fn(a, b),
         2 => Rest(a),
+        3 => Hidden(a),
+        4 => Entry(a),
+        5 => HiddenLocal(a, b),
+        6 => HiddenFn(a, b, c),
     }
     @fielded FreshClosure {
         0 => New(a),

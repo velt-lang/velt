@@ -1,0 +1,27 @@
+// check: no leaks
+// A function taking optional or defaulted parameters past the function type it is a value of
+// (#3038's hides) keeps them (#4681): a later call through `any`, through another type of the same
+// arity first, or through an array element or a generic parameter that widens it, passes the
+// arguments on, as Node does. A call through the declared type passes none.
+function widen<T>(f: () => T): (x: number) => T {
+    return f;
+}
+
+function main(): void {
+    const f: () => string = (x?: number) => "x=" + x;
+    const a: any = f;
+    console.log((a as (x: number) => string)(5), a(6), f());
+    const r: () => unknown = f;
+    const g: (x: number) => unknown = r;
+    console.log(g(7));
+
+    const d: () => number = (k: number = 10) => k * 2;
+    const fs: Array<() => number> = [d];
+    const dd: (k: number) => number = fs[0];
+    console.log(dd(4), d(), widen(d)(3));
+
+    const two: (a: number) => string = (a: number, b?: string) => a + ":" + b;
+    const t2: (a: number, b: string) => string = [two][0];
+    console.log(t2(1, "z"), two(2));
+}
+main();

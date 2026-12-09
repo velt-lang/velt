@@ -6,13 +6,17 @@
 //! `KIND_REST` (fn_wrappers.rs), in a program that makes one and tests for one
 //! (`Boxing::rest_wrappers`; also in one that compares function values, `Boxing::fn_wrappers`).
 //! In any other program the test is false: an `if` on it is its other branch alone, and the `any`
-//! apply slot of a `() => R` calls the function as it is.
+//! apply slot of a function type calls the function as it is.
+//!
+//! A hidden arrow or method value (`hir::FnWrapped::Hidden`, #4681, kind `KIND_HIDDEN`) and a
+//! hidden wrapper (`HiddenLocal`, `HiddenFn`, kind `KIND_HIDDEN_WRAP`) pass the test too: what the
+//! paths call is its rest entry on its environment, `{ entry code, its env }`.
 
 use velt_sema::hir::{self, TyId, TyKind};
 
 use super::super::operand::proj;
 use super::super::{cint, FnLower};
-use super::fn_wrappers::{KIND, KIND_REST, WRAPPED};
+use super::fn_wrappers::{ENTRY, KIND, KIND_HIDDEN, KIND_HIDDEN_WRAP, KIND_REST, WRAPPED};
 use crate::vir::{BinOp, Const, Operand, Place, Proj, Rvalue, Ty};
 
 impl FnLower<'_, '_> {
@@ -30,9 +34,9 @@ impl FnLower<'_, '_> {
         !self.cx.boxing.rest_wrappers
     }
 
-    /// In the apply slot of a function value at `fp` of type `ty` held as `any`: when `ty` is a
-    /// `() => R` and the value a rest wrapper, its rest function called with every argument (the
-    /// slot returns there); code after this runs for any other value.
+    /// In the apply slot of a function value at `fp` of type `ty` held as `any`: when the value
+    /// is a rest wrapper, its rest function (a closure with a rest entry, the entry) called with
+    /// every argument (the slot returns there); code after this runs for any other value.
     pub(in crate::lower) fn any_apply_rest(
         &mut self,
         fp: &Place,
@@ -41,10 +45,10 @@ impl FnLower<'_, '_> {
         out: &Place,
     ) {
         let TyKind::FnPtr {
-            params,
             ret,
             throws,
             rest: false,
+            ..
         } = self.cx.kind(ty)
         else {
             return;
@@ -52,9 +56,6 @@ impl FnLower<'_, '_> {
         let Some(unknown) = self.cx.hir.unknown else {
             return;
         };
-        if !params.is_empty() {
-            return;
-        }
         self.cx.note_rest_unwrap();
         if !self.cx.boxing.rest_wrappers {
             return;
@@ -76,17 +77,51 @@ impl FnLower<'_, '_> {
         self.switch_to(no);
     }
 
-    /// The place of the value the wrapper at `fp` wraps (in its environment).
+    /// The rest function of the rest wrapper at `fp`, the value in its environment, or of the
+    /// closure with a rest entry there, the entry on its environment (module docs), borrowed.
     fn wrapped_place(&mut self, fp: &Place) -> Place {
         let env = Operand::Copy(proj(fp, Proj::Field(1)));
         let bare = self.untag_env(env);
         let wa = self.cx.wrapper_env_agg();
-        let ep = self.operand_place(bare, Ty::Ptr);
-        proj(&proj(&ep, Proj::Deref(Ty::Agg(wa))), Proj::Field(WRAPPED))
+        let ep = self.operand_place(bare.clone(), Ty::Ptr);
+        let base = proj(&ep, Proj::Deref(Ty::Agg(wa)));
+        let ca = self.cx.closure_agg();
+        let out = Place::local(self.temp(Ty::Agg(ca)));
+        let held = Operand::Copy(proj(&base, Proj::Field(WRAPPED)));
+        self.assign(out.clone(), Rvalue::Use(held));
+        let kind = Operand::Copy(proj(&base, Proj::Field(KIND)));
+        let hidden = cint(KIND_HIDDEN, Ty::Ptr);
+        let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, kind.clone(), hidden));
+        let (entry, other, wrap, done) = (
+            self.new_block(),
+            self.new_block(),
+            self.new_block(),
+            self.new_block(),
+        );
+        self.branch(is, entry, other);
+        self.switch_to(entry);
+        self.assign(proj(&out, Proj::Field(1)), Rvalue::Use(bare.clone()));
+        self.goto(done);
+        // A hidden wrapper: its entry, after the wrapped value.
+        self.switch_to(other);
+        let hidden_wrap = cint(KIND_HIDDEN_WRAP, Ty::Ptr);
+        let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, kind, hidden_wrap));
+        self.branch(is, wrap, done);
+        self.switch_to(wrap);
+        let hw = self.cx.hidden_wrapper_env_agg();
+        let code = proj(
+            &proj(&proj(&ep, Proj::Deref(Ty::Agg(hw))), Proj::Field(ENTRY)),
+            Proj::Field(0),
+        );
+        self.assign(proj(&out, Proj::Field(0)), Rvalue::Use(Operand::Copy(code)));
+        self.assign(proj(&out, Proj::Field(1)), Rvalue::Use(bare));
+        self.goto(done);
+        self.switch_to(done);
+        out
     }
 
     /// `IsRestWrapper(f)`: whether the function value `f` (borrowed) has the wrapper bit and a
-    /// header of kind `KIND_REST`.
+    /// header of kind `KIND_REST`, `KIND_HIDDEN` or `KIND_HIDDEN_WRAP`.
     pub(in crate::lower) fn is_rest_wrapper(&mut self, f: &hir::Expr) -> Operand {
         self.cx.note_rest_unwrap();
         let no = Operand::Const(Const::Bool(false), Ty::Bool);
@@ -101,7 +136,8 @@ impl FnLower<'_, '_> {
         self.rest_wrapper_test(&place)
     }
 
-    /// Whether the function value at `fp` has the wrapper bit and a header of kind `KIND_REST`.
+    /// Whether the function value at `fp` has the wrapper bit and a header of kind `KIND_REST`,
+    /// `KIND_HIDDEN` or `KIND_HIDDEN_WRAP`.
     fn rest_wrapper_test(&mut self, fp: &Place) -> Operand {
         let no = Operand::Const(Const::Bool(false), Ty::Bool);
         let out = Place::local(self.temp(Ty::Bool));
@@ -124,7 +160,13 @@ impl FnLower<'_, '_> {
             Proj::Field(KIND),
         ));
         let rest = cint(KIND_REST, Ty::Ptr);
-        let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, kind, rest));
+        let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, kind.clone(), rest));
+        let hidden = cint(KIND_HIDDEN, Ty::Ptr);
+        let entry = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, kind.clone(), hidden));
+        let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitOr, is, entry));
+        let hidden_wrap = cint(KIND_HIDDEN_WRAP, Ty::Ptr);
+        let wrap = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, kind, hidden_wrap));
+        let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitOr, is, wrap));
         self.assign(out.clone(), Rvalue::Use(is));
         self.goto(done);
         self.switch_to(done);
