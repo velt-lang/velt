@@ -69,6 +69,13 @@ on:
           crates/xtask/src/os_subset.rs; `shards` is sized for it), `full` every golden.
         type: string
         default: full
+      by-identity:
+        description: >-
+          Pass by identity the golden runs whose key the newest `velt-golden-keys-*` entry lists
+          (crates/veltc/tests/golden_skip). The scheduled gate (main-gate.yml) sets it false: it
+          runs every golden, so a golden that passes only sometimes is checked again each day.
+        type: boolean
+        default: true
       extra:
         description: >-
           `VELT_OS_EXTRA` for the build and the shards: with `scope: subset`, the goldens the
@@ -209,10 +216,23 @@ jobs:
         if: inputs.zig
         with:
           working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
+      # Goldens passed by identity (crates/veltc/tests/golden_skip): the keys of the runs that
+      # passed in the run that tested main's newest commit (ci.yml `golden-keys`). A run whose key
+      # is listed is not built or run again; a miss only runs everything.
+      - uses: actions/cache/restore@v4
+        if: inputs.by-identity
+        continue-on-error: true
+        with:
+          path: golden-keys
+          key: velt-golden-keys-${{ github.sha }}
+          restore-keys: velt-golden-keys-
+          enableCrossOsArchive: true
       - name: cargo xtask check --full --part golden --archive golden.tar
         shell: bash
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
         env:
+          VELT_GOLDEN_PASSED: ${{ inputs.by-identity && format('{0}/golden-keys/passed.txt', github.workspace) || '' }}
+          VELT_GOLDEN_RECORD: ${{ runner.temp }}/golden-keys.txt
           VELT_GOLDEN_SHARD: ${{ matrix.shard }}
           VELT_VIR_IDENTITY: ${{ inputs.vir_identity }}
           VELT_OS_SCOPE: ${{ inputs.scope }}
@@ -249,6 +269,18 @@ jobs:
           name: clang-objects-shard-${{ strategy.job-index }}
           path: clang-objects.tar
           compression-level: 1
+          retention-days: 1
+          overwrite: true
+          if-no-files-found: ignore
+      # The keys of this shard's goldens that passed, for the push to main that follows (ci.yml's
+      # `golden-keys`), from a run whose tree may land: the queue's, a merge train's.
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch'
+        continue-on-error: true
+        timeout-minutes: 5
+        with:
+          name: golden-keys-${{ inputs.os }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/golden-keys.txt
           retention-days: 1
           overwrite: true
           if-no-files-found: ignore
