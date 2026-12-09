@@ -8,4 +8,6 @@ function main() {
   const x: A = { a: 1, b: 2 };
   const y: B = x;
   y["a"] = 3;
+  // Read again, so the conversion does not move `x`: Node prints 3.
+  console.log(x.a);
 }

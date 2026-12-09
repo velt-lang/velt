@@ -1,0 +1,361 @@
+//! Conversions that move their source (#379): `const helper = { isServer: true }` followed by
+//! `ssr: helper` where an object type of other fields (or another order) is expected copies the
+//! object's fields (`crate::object_copies`). When that is the variable's only use, and the
+//! variable holds a value nothing else references (a literal, `new`, a fresh call result), the
+//! original is never seen again: the copy is the one object the program holds, as a literal
+//! written at the conversion would be. A write to it, or a comparison of it, cannot tell it from
+//! the original, so the copy counts as fresh there.
+//!
+//! The variable must be a local of the function the conversion is in, initialized once and never
+//! assigned or captured, and declared inside every loop the conversion is in (or the one object
+//! would be copied once per turn).
+//!
+//! A copy the conversion makes of a part of the object (`{ h: { a } }` as `{ h: { a?, … } }`)
+//! is the one object too when the variable's literal made that part new (`h: { a: 1 }`, not
+//! `h: x`, which something else may hold).
+
+use rustc_hash::{FxHashMap, FxHashSet};
+
+use velt_common::Span;
+
+use crate::ctx::Ctx;
+use crate::hir::{Def, DefId, Expr, ExprKind as E, LocalId, Stmt, StmtKind as S, TyId};
+use crate::visit::{self, VisitMut};
+
+/// The conversions among `spans` (each a copying conversion's span) that move a local holding a
+/// fresh value (module docs), by span and converted-to type: the outermost copy, and the copies
+/// it makes of parts the local's literal made new.
+pub(crate) fn moved_sources(cx: &mut Ctx, spans: &[Span]) -> FxHashSet<(Span, TyId)> {
+    let wanted: FxHashSet<Span> = spans.iter().copied().collect();
+    let mut found: Vec<Found> = vec![];
+    // The spans with copies in a body where they do not move their local, or in more than one
+    // body (one source checked twice): each stays a copy everywhere.
+    let mut kept: FxHashSet<Span> = FxHashSet::default();
+    let mut in_bodies: FxHashSet<Span> = FxHashSet::default();
+    for d in cx.defs.iter_mut().flatten() {
+        let Def::Fn(f) = d else { continue };
+        let mut w = Facts::new(&wanted);
+        visit::block(&mut f.body.block, &mut w);
+        for (&span, &n) in &w.lits {
+            // One conversion, made once: every copy at its span is inside the outermost one.
+            let Some(&(nested, to)) = w.outer.get(&span) else {
+                continue;
+            };
+            let moved = match n == nested {
+                true => w.moved_local(span),
+                false => None,
+            };
+            if moved.is_none() || !in_bodies.insert(span) {
+                kept.insert(span);
+            }
+            if let Some((l, init)) = moved {
+                let parts = w.parts(span, to, l);
+                found.push(Found {
+                    span,
+                    to,
+                    local: l,
+                    init,
+                    parts,
+                    closures: w.closures.clone(),
+                });
+            }
+        }
+    }
+    let cx = &*cx;
+    let mut moved = FxHashSet::default();
+    for f in found {
+        let fresh =
+            !captured(cx, f.local, &f.closures) && crate::fresh_returns::fresh_value(cx, &f.init);
+        if kept.contains(&f.span) || !fresh {
+            continue;
+        }
+        moved.insert((f.span, f.to));
+        // A part of the moved object the literal made new is the copy's alone too.
+        for (ty, path) in &f.parts {
+            let part = literal_part(&f.init, path);
+            if part.is_some_and(|p| crate::fresh_returns::fresh_value(cx, p)) {
+                moved.insert((f.span, *ty));
+            }
+        }
+    }
+    moved
+}
+
+/// A conversion that moves `local` (initialized with `init`), and the copies it makes of the
+/// parts of `local`'s object (`Facts::parts`).
+struct Found {
+    span: Span,
+    to: TyId,
+    local: LocalId,
+    init: Expr,
+    parts: Vec<(TyId, Vec<u32>)>,
+    closures: Vec<DefId>,
+}
+
+/// How many copies at `span` there are in an expression (itself included).
+fn copies_at(e: &mut Expr, span: Span) -> u32 {
+    struct Count(Span, u32);
+    impl VisitMut for Count {
+        fn expr(&mut self, e: &mut Expr) {
+            if is_copy(e) && e.span == self.0 {
+                self.1 += 1;
+            }
+        }
+    }
+    let mut c = Count(span, 0);
+    visit::expr(e, &mut c);
+    c.1
+}
+
+/// Is `e` a conversion's copy?
+fn is_copy(e: &Expr) -> bool {
+    matches!(
+        e.kind,
+        E::AdtLit {
+            converted: crate::hir::Conversion::Copy,
+            ..
+        }
+    )
+}
+
+/// Does a closure among `closures` capture local `l`?
+fn captured(cx: &Ctx, l: LocalId, closures: &[DefId]) -> bool {
+    closures.iter().any(|c| match cx.defs.get(c.0 as usize) {
+        Some(Some(Def::Fn(cf))) => cf.captures.iter().any(|cap| cap.outer == l),
+        _ => true,
+    })
+}
+
+/// What one function body says about its locals and the conversions in `wanted`.
+struct Facts<'a> {
+    wanted: &'a FxHashSet<Span>,
+    /// Occurrences of each local.
+    total: FxHashMap<LocalId, u32>,
+    /// Occurrences of each local in a wanted conversion's own nodes (its span).
+    at: FxHashMap<(Span, LocalId), u32>,
+    /// Copying conversions made at each wanted span.
+    lits: FxHashMap<Span, u32>,
+    /// Per wanted span, the most copies at it one copy holds (itself included), and that copy's
+    /// type.
+    outer: FxHashMap<Span, (u32, TyId)>,
+    /// Where each local's `let` is.
+    declared_at: FxHashMap<LocalId, Span>,
+    /// Each copy at a wanted span: its type and the place it reads (`copy_base`).
+    copies: Vec<(Span, TyId, Option<Place>)>,
+    /// The initializers of each local (`None`: declared without one, or bound by a pattern).
+    inits: FxHashMap<LocalId, Vec<Option<Expr>>>,
+    closures: Vec<DefId>,
+    /// Per loop: the locals declared in it and the wanted conversions in it.
+    loops: Vec<(FxHashSet<LocalId>, FxHashSet<Span>)>,
+}
+
+impl<'a> Facts<'a> {
+    fn new(wanted: &'a FxHashSet<Span>) -> Self {
+        Facts {
+            wanted,
+            total: FxHashMap::default(),
+            at: FxHashMap::default(),
+            lits: FxHashMap::default(),
+            outer: FxHashMap::default(),
+            declared_at: FxHashMap::default(),
+            copies: vec![],
+            inits: FxHashMap::default(),
+            closures: vec![],
+            loops: vec![],
+        }
+    }
+
+    /// The local the conversion at `span` moves, and its initializer, when that conversion is
+    /// the local's only use and every loop around it declares the local.
+    fn moved_local(&self, span: Span) -> Option<(LocalId, Expr)> {
+        // The conversion's own temporaries are declared at its span.
+        let mut locals = (self.at.iter())
+            .filter(|((s, l), _)| *s == span && self.declared_at.get(l) != Some(&span));
+        let (&(_, l), &n) = locals.next()?;
+        if locals.next().is_some() || self.total.get(&l) != Some(&n) {
+            return None;
+        }
+        let in_loops = self
+            .loops
+            .iter()
+            .all(|(declared, copies)| !copies.contains(&span) || declared.contains(&l));
+        match self.inits.get(&l).map(Vec::as_slice) {
+            Some([Some(init)]) if in_loops => Some((l, init.clone())),
+            _ => None,
+        }
+    }
+
+    /// The copies at `span` inside its outermost one, of type other than `to`, that copy a part
+    /// of local `l`'s object, with the path of fields to it: a temporary of the conversion holding
+    /// that part stands for it.
+    fn parts(&self, span: Span, to: TyId, l: LocalId) -> Vec<(TyId, Vec<u32>)> {
+        let resolve = |(t, path): &Place| -> Option<Place> {
+            if *t == l {
+                return Some((*t, path.clone()));
+            }
+            if self.declared_at.get(t) != Some(&span) {
+                return None;
+            }
+            let Some([Some(init)]) = self.inits.get(t).map(Vec::as_slice) else {
+                return None;
+            };
+            let (base, mut lead) = place(unshared(init))?;
+            lead.extend(path.iter().copied());
+            Some((base, lead))
+        };
+        (self.copies.iter())
+            .filter(|(s, ty, _)| *s == span && *ty != to)
+            .filter_map(|(_, ty, p)| Some((*ty, resolve(p.as_ref()?)?)))
+            .filter(|(_, (base, path))| *base == l && !path.is_empty())
+            .map(|(ty, (_, path))| (ty, path))
+            .collect()
+    }
+}
+
+/// A local and the fields read from it, outermost last (`p.a.b`: `p`, `[a, b]`).
+type Place = (LocalId, Vec<u32>);
+
+/// The place an expression reads, if it is one.
+fn place(e: &Expr) -> Option<Place> {
+    match &e.kind {
+        E::Local(l, _) => Some((*l, vec![])),
+        E::Field { base, index, .. } => {
+            let (l, mut path) = place(base)?;
+            path.push(*index);
+            Some((l, path))
+        }
+        _ => None,
+    }
+}
+
+/// `e` without the share a copied field is read with.
+fn unshared(e: &Expr) -> &Expr {
+    match &e.kind {
+        E::Call {
+            callee: crate::hir::Callee::Intrinsic(crate::hir::Intrinsic::Share),
+            args,
+        } if args.len() == 1 => &args[0],
+        _ => e,
+    }
+}
+
+/// The place a copy's fields are read from (`body::expr::object_copy`: each field is a read of
+/// the source, or of the temporary holding it).
+fn copy_base(e: &Expr) -> Option<Place> {
+    let E::AdtLit { fields, .. } = &e.kind else {
+        return None;
+    };
+    fields.iter().find_map(|f| match &unshared(f).kind {
+        E::Field { base, .. } => place(base),
+        _ => None,
+    })
+}
+
+/// The value at `path` in a literal: each step a field of an object literal (not a conversion).
+fn literal_part<'e>(e: &'e Expr, path: &[u32]) -> Option<&'e Expr> {
+    let Some((&i, rest)) = path.split_first() else {
+        return Some(e);
+    };
+    match &e.kind {
+        E::AdtLit {
+            fields,
+            converted: crate::hir::Conversion::No,
+            ..
+        } => literal_part(unshared(fields.get(i as usize)?), rest),
+        _ => None,
+    }
+}
+
+impl VisitMut for Facts<'_> {
+    fn stmt(&mut self, s: &mut Stmt) {
+        match &mut s.kind {
+            S::Let { local, init } => {
+                self.declared_at.insert(*local, s.span);
+                self.inits.entry(*local).or_default().push(init.clone());
+            }
+            S::LetPat { pat, .. } => {
+                let mut binds = Declared::default();
+                visit::pat(pat, &mut binds);
+                for l in binds.locals {
+                    self.inits.entry(l).or_default().push(None);
+                }
+            }
+            S::While { .. } | S::ForOf { .. } => {
+                let mut inner = InLoop {
+                    wanted: self.wanted,
+                    declared: Declared::default(),
+                    copies: FxHashSet::default(),
+                };
+                visit::stmt(s, &mut inner);
+                self.loops.push((inner.declared.locals, inner.copies));
+            }
+            _ => {}
+        }
+    }
+
+    fn expr(&mut self, e: &mut Expr) {
+        match &e.kind {
+            E::Local(l, _) => {
+                *self.total.entry(*l).or_insert(0) += 1;
+                if self.wanted.contains(&e.span) {
+                    *self.at.entry((e.span, *l)).or_insert(0) += 1;
+                }
+            }
+            E::Closure(c) => self.closures.push(*c),
+            _ if is_copy(e) && self.wanted.contains(&e.span) => {
+                *self.lits.entry(e.span).or_insert(0) += 1;
+                self.copies.push((e.span, e.ty, copy_base(e)));
+                let n = copies_at(e, e.span);
+                let o = self.outer.entry(e.span).or_insert((0, e.ty));
+                if n > o.0 {
+                    *o = (n, e.ty);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The locals a statement or pattern declares (a `for...of` binding, a `catch` parameter, a
+/// pattern's bindings, a `let`).
+#[derive(Default)]
+struct Declared {
+    locals: FxHashSet<LocalId>,
+}
+
+impl VisitMut for Declared {
+    fn stmt(&mut self, s: &mut Stmt) {
+        if let S::Let { local, .. } = &s.kind {
+            self.locals.insert(*local);
+        }
+    }
+
+    fn pat(&mut self, p: &mut crate::hir::Pat) {
+        if let crate::hir::PatKind::Binding(local, _) = &p.kind {
+            self.locals.insert(*local);
+        }
+    }
+}
+
+/// What a loop declares and which wanted conversions it holds.
+struct InLoop<'a> {
+    wanted: &'a FxHashSet<Span>,
+    declared: Declared,
+    copies: FxHashSet<Span>,
+}
+
+impl VisitMut for InLoop<'_> {
+    fn stmt(&mut self, s: &mut Stmt) {
+        self.declared.stmt(s);
+    }
+
+    fn pat(&mut self, p: &mut crate::hir::Pat) {
+        self.declared.pat(p);
+    }
+
+    fn expr(&mut self, e: &mut Expr) {
+        if is_copy(e) && self.wanted.contains(&e.span) {
+            self.copies.insert(e.span);
+        }
+    }
+}
