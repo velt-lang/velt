@@ -100,7 +100,7 @@ impl<'a> StdLoad<'a> {
 
     pub(crate) fn serve(&mut self, sess: &mut Session, demanded: &[String]) -> velt_sema::StdBatch {
         // With std up front (`VELT_EAGER_STD`), only the executor's modules, the TLS client's
-        // and server's and the one of `JSON.stringify`'s replacer function are left to demand
+        // and server's and those of `JSON.stringify`'s replacer function are left to demand
         // (the TLS ones are refused, so the program is checked again with them up front, as
         // without it), and the iterator helpers' and the walks through `any`'s; anything else
         // demanded is not served, as without a loader.

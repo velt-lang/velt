@@ -57,7 +57,7 @@ function jsonStringifyThisSpaced(
 }
 
 /** How the walk calls the replacer: with the object holding the member, its key and its value. */
-export type JsonLiveCall = (holder: any, key: string, value: any) => any;
+type JsonLiveCall = (holder: any, key: string, value: any) => any;
 
 // `JSON.stringify(value, f)` of the replacer `f` of type `Function`, as compact JSON text
 // (`jsonStringifyThisSpaced` lays it out for `space`), `f` called with the holder as `this`.
@@ -95,10 +95,7 @@ function jsonStringifyReplacedAnySpaced<T>(
  * visits of its own (`suspendVisits`).
  */
 @lent("call")
-export function jsonStringifyLive(
-  value: any,
-  call: JsonLiveCall,
-): string throws RangeError | TypeError {
+function jsonStringifyLive(value: any, call: JsonLiveCall): string throws RangeError | TypeError {
   const aside = suspendVisits();
   const depth = jsonReplacerDepthNow();
   try {
