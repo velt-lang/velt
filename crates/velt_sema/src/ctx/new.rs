@@ -169,6 +169,7 @@ impl<'m> Ctx<'m> {
             nested_locals: FxHashMap::default(),
             decorator_uses: FxHashMap::default(),
             c_exports: vec![],
+            c_thunks: vec![],
             key_orders: vec![],
             literal_orders: vec![],
             enclosing_class: FxHashMap::default(),
