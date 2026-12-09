@@ -30,6 +30,7 @@ mod any_borrowed;
 mod any_builtin;
 mod any_checks;
 mod any_delete;
+mod any_enum;
 mod any_eq;
 mod any_errors;
 mod any_exact;

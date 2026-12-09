@@ -1,0 +1,23 @@
+// check: no leaks
+// A function with enum parameters called through `any`: each argument becomes the member whose
+// string or number it is, as `const d: Dir = x` converts it (any_enum.velt).
+// Node twin: any_call_enum_params.mjs.
+enum Dir {
+  Up = "up",
+  Down = "down",
+}
+
+enum Color {
+  Red = 1,
+  Green = 5,
+}
+
+function show(d: Dir, c: Color): string {
+  return `${d} ${c} ${d === Dir.Down} ${c === Color.Green}`;
+}
+
+const f: any = show;
+console.log(f("up", 5));
+console.log(f(Dir.Down, Color.Red));
+const pick: any = (d: Dir | null): string => (d === null ? "none" : d);
+console.log(pick("down"), pick(null));
