@@ -21,8 +21,17 @@ fn mark_absent(cx: &mut Ctx) -> Vec<bool> {
         return vec![];
     }
     let base = (cx.unit_base as usize).min(cx.defs.len());
+    // Functions and constants only: the program's tables name types of every module (an
+    // implementation's type, which lowering's scans of `Program::impls` read), so types stay.
+    let code = |i: usize| {
+        let kind = cx.unit_sums.places.get(i).map(|p| p.0);
+        matches!(
+            kind,
+            Some(crate::units::kind::FN | crate::units::kind::GLOBAL)
+        )
+    };
     let absent: Vec<bool> = (0..base)
-        .map(|i| !crate::body::lazy_std::exists(cx, DefId(i as u32)))
+        .map(|i| code(i) && !crate::body::lazy_std::exists(cx, DefId(i as u32)))
         .collect();
     for (i, _) in absent.iter().enumerate().filter(|(_, a)| **a) {
         cx.defs.mark_absent(i);

@@ -2246,10 +2246,13 @@ value is the C function's address as a `usize`.
 
 ## Absent definitions (additive)
 
-`Def::Absent` stands in `Program::defs` for a definition of std's unit in a std module the program
-doesn't load, in a build by units (`VELT_UNITS=2`; docs/internals/design/build-architecture.md
-"Units in sema"). std's unit holds every std module, and a build with std loaded on demand has none
-of these definitions, so nothing the program has names one: no expression, type, table or other
-definition refers to its `DefId`. Sema marks them without decoding them from the unit
-(`finalize::mark_absent`). Lowering and every other reader of `Program::defs` skip them like a
-definition of a kind they don't handle; reaching one through a reference is an internal error.
+`Def::Absent` stands in `Program::defs` for a function or module constant of std's unit in a std
+module the program doesn't load, in a build by units (`VELT_UNITS=2`;
+docs/internals/design/build-architecture.md "Units in sema"). std's unit holds every std module,
+and a build with std loaded on demand has none of these definitions: no code the program has calls
+or reads one. Types stay, whatever their module: the program's tables name types of every module
+(`Program::impls` among them), and an implementation for a type of such a module may list absent
+methods, which lowering never builds (the program has no value of that type). Sema marks them
+without decoding them from the unit (`finalize::mark_absent`). Lowering and every other reader of
+`Program::defs` skip them like a definition of a kind they don't handle; reaching one through a
+call or a read is an internal error.

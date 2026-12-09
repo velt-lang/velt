@@ -373,9 +373,9 @@ pub enum Def {
     Enum(EnumDef),
     Global(GlobalDef),
     Interface(InterfaceDef),
-    /// A definition of std's unit in a std module the program doesn't load, in a build by units
-    /// (`VELT_UNITS=2`, #2943): a whole-program build with std loaded on demand has none of them,
-    /// so nothing the program has names it. Lowering skips it (hir_encodings.md "Absent
+    /// A function or constant of std's unit in a std module the program doesn't load, in a build
+    /// by units (`VELT_UNITS=2`, #2943): a whole-program build with std loaded on demand has none
+    /// of them, so nothing the program has names it. Lowering skips it (hir_encodings.md "Absent
     /// definitions").
     Absent,
 }
