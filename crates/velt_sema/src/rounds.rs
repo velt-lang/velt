@@ -93,7 +93,7 @@ pub(crate) fn run<'m>(
         }
         // What these passes and the rounds reported, as after the first check.
         let doubted = "round: doubted throws variables";
-        if let Some(s) = cx.without_any_calls() {
+        if let Some(s) = cx.without_any_calls().or_else(|| cx.without_proxy_fields()) {
             (first, kept_first) = (None, false);
             (seeds, rounds, held) = (s, 0, true);
             (cx, entry) = new_cx("round: without any_calls", held, &seeds, false, &views);
@@ -131,7 +131,7 @@ pub(crate) fn run<'m>(
                 )))
             }
         };
-        if let Some(s) = cx.without_any_calls() {
+        if let Some(s) = cx.without_any_calls().or_else(|| cx.without_proxy_fields()) {
             (first, kept_first) = (None, false);
             (seeds, rounds, held) = (s, 0, true);
             (cx, entry) = new_cx("round: without any_calls", held, &seeds, false, &views);

@@ -520,6 +520,8 @@ pub(crate) fn is_c_ptr(cx: &Ctx, ty: TyId) -> bool {
 pub(crate) fn c_pointee(cx: &Ctx, ty: TyId) -> bool {
     match cx.ty.kind(ty) {
         TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Unit => true,
+        // `CFunction<F>` (#2187 step 5): a C function pointer.
+        TyKind::FnPtr { .. } => c_fn_refusal(cx, ty).is_none(),
         TyKind::Adt(d, _) => cx
             .adt(*d)
             .is_some_and(|a| a.decl.is_some_and(|t| t.c_type || t.c_struct)),
@@ -570,5 +572,47 @@ pub(super) fn extern_struct_params(
                 PassMode::Borrow
             };
         }
+    }
+}
+
+/// Why the function type `f` is no C function's (the `F` of `CFunction<F>`, #2187 step 5), or
+/// `None` when C can call a function of it: its parameters and result cross by value as a
+/// `declare c` function's ([`value_ty`]: numbers, `bool`, pointers, other `CFunction`s), the result
+/// may be `void`, and it has no rest parameter. A type parameter (checked where
+/// it is instantiated) and an error pass.
+pub(crate) fn c_fn_refusal(cx: &Ctx, f: TyId) -> Option<String> {
+    const CROSSES: &str = "numbers, `bool`, `Ptr<T>`, `Ptr<T> | null` and other `CFunction`s cross, and `void` as the result";
+    match cx.ty.kind(f) {
+        TyKind::Param(_) | TyKind::Error => None,
+        // What the type says it throws is not C's: a call through the pointer throws nothing, and a
+        // Velt function converted to one reports its errors as uncaught (velt_vir c_thunk.rs).
+        TyKind::FnPtr {
+            params, ret, rest, ..
+        } => {
+            if *rest {
+                return Some("a C function pointer has no rest parameter: C's variadic functions can't be called back".into());
+            }
+            for (k, p) in params.iter().enumerate() {
+                if value_ty(cx, *p).is_none() && !matches!(cx.ty.kind(*p), TyKind::Error) {
+                    return Some(format!(
+                        "parameter {} is `{}`, which can't cross to or from C: {CROSSES}",
+                        k + 1,
+                        cx.display(*p)
+                    ));
+                }
+            }
+            match cx.ty.kind(*ret) {
+                TyKind::Unit | TyKind::Error => None,
+                _ if value_ty(cx, *ret).is_some() => None,
+                _ => Some(format!(
+                    "its result is `{}`, which can't cross to or from C: {CROSSES}",
+                    cx.display(*ret)
+                )),
+            }
+        }
+        _ => Some(format!(
+            "`{}` is not a function type: a C function pointer is written `CFunction<(a: i32) => i32>`",
+            cx.display(f)
+        )),
     }
 }

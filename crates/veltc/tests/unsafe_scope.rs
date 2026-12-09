@@ -365,3 +365,19 @@ fn an_unchecked_library_is_named_when_the_program_refuses_it() {
     assert!(passes(dir.path(), &["check"])
         .contains("bind: C libraries sdk (sdk; unchecked); no unsafe code"),);
 }
+
+/// `CFunction` is raw native API too (#2187 step 5): a C function pointer is only made or called
+/// by a binding.
+#[test]
+fn c_function_is_raw_api() {
+    let dir = test_dir::TestDir::new();
+    let main = "import { CFunction } from \"velt/ffi\";\nimport * as ffi from \"velt/ffi\";\n\nfunction f(p: ffi.CFunction<() => void>, q: CFunction<(x: i32) => i32>): void {}\n\nfunction main() {\n  console.log(\"x\");\n}\n";
+    project(dir.path(), RAW_LIB, NATIVE, main, ALLOW);
+    let out = errors(dir.path());
+    for raw in [
+        "main.velt:1:10: error: `CFunction` of `velt/ffi` is raw native API",
+        "main.velt:4:19: error: `ffi.CFunction` is raw native API",
+    ] {
+        assert!(out.contains(raw), "{raw}:\n{out}");
+    }
+}

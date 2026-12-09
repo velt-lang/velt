@@ -33,6 +33,7 @@ mod os;
 mod os_subset;
 mod package_users;
 mod plan;
+mod pr_golden;
 mod pr_lint;
 mod pr_size;
 mod precheck;
@@ -84,14 +85,16 @@ Options:
   --part <parts>       all (default), or a comma-separated list of: lint (fmt + clippy),
                        test (build, tests, velt fmt, smoke), golden (end-to-end goldens),
                        wasm (only the WebAssembly goldens, which `test` runs too; not in
-                       `all`, not with `test`; VELT_WASM_SHARD=<i>/<n> runs one of n shards)
+                       `all`, not with `test`; VELT_WASM_SHARD=<i>/<n> runs one of n shards),
+                       identity (only the VIR identity, which `golden` runs too; not with
+                       `golden`; VELT_GOLDEN_SHARD=<i>/<n> runs one of n shards)
   --fast               Goldens in debug mode only, no smoke test
   --golden-modes <m>   debug or release (default: both, or debug with --fast)
   --no-smoke           Skip the smoke test (it runs only with --full, on Linux and macOS)
-  --pack <file>        (--part golden, wasm or both) Build what those goldens run and pack it
+  --pack <file>        (--part golden, wasm, identity) Build what those goldens run and pack it
                        into a tar instead of running them; the path is relative to the
                        repository root
-  --archive <file>     (--part golden, wasm or both) Run those goldens from a `--pack` tar,
+  --archive <file>     (--part golden, wasm, identity) Run those goldens from a `--pack` tar,
                        unpacked into a checkout at the same path, without building
                        (VELT_GOLDEN_SHARD=<i>/<n>, VELT_WASM_SHARD=<i>/<n>: one of n shards)
   --dry-run            Print the commands without running them
@@ -196,7 +199,9 @@ fn run() -> Result<(), String> {
             let part = args.part.as_deref().unwrap_or("all");
             let parts = Parts::parse(part)?;
             if (args.pack.is_some() || args.archive.is_some()) && !parts.only_goldens() {
-                return Err("--pack and --archive need `--part golden`, `wasm` or both".into());
+                return Err(
+                    "--pack and --archive take only the parts golden, wasm and identity".into(),
+                );
             }
             if args.pack.is_some() && args.archive.is_some() {
                 return Err("--pack builds, --archive runs without building: use one".into());
@@ -409,7 +414,9 @@ fn precheck_paths(root: &Path, args: &Args) -> Result<(Vec<String>, String), Str
 /// OSes that run them, [`Plan::wasm_oses`]), nor how much of
 /// the VIR identity it compares (`vir_identity`, [`Plan::vir_identity_queue`]; a pull request's
 /// `golden` job: `vir_identity_pr`, [`Plan::vir_identity_pr`]). The goldens and
-/// the WebAssembly goldens run in shards per OS (`golden_shards`, `wasm_shards`); what a push to
+/// the WebAssembly goldens run in shards per OS (`golden_shards`, `wasm_shards`), and a pull
+/// request's in the queue's Linux shards when every golden is selected (`pr_parts`,
+/// `pr_golden_shards`, `pr_wasm_shards`, `pr_identity_shards`: [`pr_golden`]); what a push to
 /// `main` runs is `cargo xtask main-plan`'s ([`main_plan`]). `c_headers` says
 /// whether the `c-headers` job runs ([`Plan::c_headers`]); `zig_tests` and `zig_goldens` whether
 /// the `test` and `golden` parts build C `sources` and so get the cached zig ([`zig`]).
@@ -465,6 +472,8 @@ fn github_output_text(plan: &Plan) -> String {
     text.push_str(&os_subset::github_lines(plan));
     text.push_str(&format!("wasm_os={}\n", json(&plan.wasm_oses(oses))));
     text.push_str(&format!("wasm_goldens={wasm}\n"));
+    // A pull request's goldens: one job, or the queue's shards when every golden is selected.
+    text.push_str(&pr_golden::github_lines(plan));
     text
 }
 
@@ -737,9 +746,26 @@ name = \"a\"
     fn the_queue_learns_whether_the_webassembly_goldens_run() {
         let mut plan = Plan::everything("test");
         let text = github_output_text(&plan);
-        assert!(text.ends_with("\nwasm_goldens=\n"), "{text}");
+        assert!(text.contains("\nwasm_goldens=\n"), "{text}");
         plan.wasm = false;
         let text = github_output_text(&plan);
-        assert!(text.ends_with("\nwasm_goldens=skip\n"), "{text}");
+        assert!(text.contains("\nwasm_goldens=skip\n"), "{text}");
+    }
+
+    /// A pull request's goldens: the queue's shards when every golden is selected, the one
+    /// `golden` job otherwise (crates/xtask/src/pr_golden.rs).
+    #[test]
+    fn a_pull_request_learns_how_its_goldens_run() {
+        let mut plan = Plan::everything("test");
+        let text = github_output_text(&plan);
+        assert!(text.contains("\npr_parts=[\"lint\",\"test\"]\n"), "{text}");
+        assert!(text.contains("\npr_golden_shards=[\"1/"), "{text}");
+        plan.goldens = plan::Goldens::None;
+        let text = github_output_text(&plan);
+        assert!(
+            text.contains("\npr_parts=[\"lint\",\"test\",\"golden\"]\n"),
+            "{text}"
+        );
+        assert!(text.contains("\npr_golden_shards=[]\n"), "{text}");
     }
 }

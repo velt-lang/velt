@@ -16,9 +16,9 @@
 // variables without the environment's lock: they run once, never during std's changes of the
 // environment, and before a change of velt's two (std/process/env_posix.velt `beforeChange`).
 
-import { byteSlice } from "velt/lang/string/byte_slice";
 import { executablePath, osArgs } from "#args-sys";
-import { noInline, strByteAt, strByteLen } from "velt/lang/intrinsics";
+import { noInline, strByteAt, strByteLen, strDataAddress } from "velt/lang/intrinsics";
+import { textAt } from "./args_text";
 
 /**
  * Every command-line argument, starting with the program path (like C's `argv`): as velt passed
@@ -47,12 +47,23 @@ export function readArgv(passed: string | undefined): string[] {
 export function readNodeArgv(passed: string | undefined, script: string | undefined): string[] {
   const all = readArgv(passed);
   let exe = executablePath();
-  if (exe.length === 0 && all.length > 0) {
-    exe = all[0];
+  // By `for … of`, as keepArgs reads its list: an index would bring a bounds check's panic, with
+  // its number printing, into every program that reads its arguments (#4664).
+  const rest: string[] = [];
+  let first = true;
+  for (const arg of all) {
+    if (first) {
+      first = false;
+      if (exe.length === 0) {
+        exe = arg;
+      }
+    } else {
+      rest.push(arg);
+    }
   }
   const out: string[] = [exe, script ?? exe];
-  for (let i: usize = 1; i < all.length; i++) {
-    out.push(all[i]);
+  for (const arg of rest) {
+    out.push(arg);
   }
   return out;
 }
@@ -88,23 +99,9 @@ export function decodeArgv(text: string): string[] | undefined {
     if (end < len && (strByteAt(text, end) & 0xc0) === 0x80) {
       return undefined;
     }
-    out.push(byteSlice(text, i + 1, end, utf16Units(text, i + 1, end)));
+    // SAFETY: bytes `i + 1..end` of `text`, a parameter alive for the call, whole characters.
+    out.push(unsafe { textAt(strDataAddress(text) + ((i + 1) as usize), n as usize) });
     i = end;
   }
   return out;
-}
-
-/**
- * The UTF-16 length of bytes `start..end` of `s`, whole characters: one unit for each character
- * but those of four bytes, two for those (a surrogate pair).
- */
-function utf16Units(s: string, start: u64, end: u64): u64 {
-  let units: u64 = 0;
-  for (let j = start; j < end; j++) {
-    const b = strByteAt(s, j);
-    if ((b & 0xc0) !== 0x80) {
-      units += b >= 0xf0 ? 2 : 1;
-    }
-  }
-  return units;
 }

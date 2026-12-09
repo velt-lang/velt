@@ -7,16 +7,15 @@
 //
 // The state is C memory, one block for the process, whose address an `Atomic` holds: the lock
 // word, then the buffer's address and capacity, where unread bytes start and end, and whether the
-// OS reported the end of input. The lock is a `Mutex`'s thread lock (`#thread-lock`: std's on a
-// native target, std/lang/hooks/mutex.velt), held across the OS read, so a second reader parks
-// rather than spins.
+// OS reported the end of input. The lock is a `Mutex`'s thread lock (std/lang/hooks/mutex.velt),
+// held across the OS read, so a second reader parks rather than spins.
 
 import { IoError } from "velt/io/error";
 import { Ptr } from "velt/ffi/ptr";
 import { readBytes } from "velt/ffi/read";
 import { addressArray, addressLoad, addressStore, ptrFromAddress } from "velt/lang/intrinsics";
 import { readChunk } from "#stdin-sys";
-import { mutexLock, mutexUnlock } from "#thread-lock";
+import { mutexLock, mutexUnlock } from "velt/lang/hooks/mutex";
 import { flushOutput } from "velt/lang/hooks/stdout";
 
 // C declarations, so that a `Ptr` is passed as the pointer it is (an integer address is 64 bits

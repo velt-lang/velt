@@ -193,6 +193,14 @@ function uncaught<E>(e: E) {
   const p = rethrow(e);
 }
 
+// Reports `e` as uncaught and exits: the error of a typed proxy's trap where the function reading
+// the field is used as a function type that allows no throw (a `sort` comparator; velt_sema
+// `proxy_trap_adapt.rs` wraps it so).
+function trapUncaught<E>(e: E): never {
+  uncaught(e);
+  panic("ICE: an uncaught trap error did not end the process");
+}
+
 // Rejects with `e`.
 async function rethrow<E>(e: E): Promise<void, E> {
   throw e;

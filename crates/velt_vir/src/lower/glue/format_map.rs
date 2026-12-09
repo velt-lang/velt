@@ -533,8 +533,12 @@ impl FnLower<'_, '_> {
                     lw.push_text(buf, ": ");
                 }
                 Entries::Symbols => {
-                    // Node 26 writes a symbol key as `Symbol(d): v`.
-                    lw.format_nested(buf, &kp, kt, child);
+                    // Node 26 writes a symbol key as `Symbol(d): v` (#968), its description escaped
+                    // as a string key's text. A symbol is the address of its record, whose first
+                    // field is its description.
+                    let a = Operand::Copy(kp.clone());
+                    let (b, k) = (ty::Str::arg(buf.clone()), ty::Str::arg(a));
+                    _ = hooks::inspect_symbol_key(lw, Construct::Format, b, k).emit(lw);
                     lw.push_text(buf, ": ");
                 }
                 Entries::Map | Entries::Set => lw.format_nested(buf, &kp, kt, child),

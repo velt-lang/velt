@@ -1,0 +1,94 @@
+// velt/lang/hooks (tests): the stall monitor's turn of a worker's reactor (sched_io.velt
+// `turnFor`) that makes one of its sockets due wakes the worker (#4640). The monitor's thread has
+// no reactor, so a writable socket with bytes to send goes on the worker's remote due stack
+// (`dueFrom`); without a wake, a worker that looked at its due lists just before the monitor's
+// turn waits in its reactor with no timeout while the bytes stay unsent, and their reader waits
+// for them. Here the test's own thread stands in for the monitor (a bare I/O block installed for
+// the turn), on the worker it runs on, which is not in its reactor meanwhile.
+import { describe, expect, it } from "velt/test";
+import * as io from "velt/lang/hooks/sched_io";
+import * as m from "velt/lang/hooks/sched_mem";
+import * as tb from "velt/lang/hooks/sched_io_table";
+import * as wr from "velt/lang/hooks/sched_io_write";
+import * as fio from "velt/net/fd_io";
+import * as fs from "velt/net/fd_socket";
+import { pairUp } from "velt/net/fd_pair";
+import { connectedPair } from "#net-pair";
+import * as r from "#reactor";
+
+/** Two connected `streamPair` ends on this worker's reactor: their handles. */
+function ends(): [u64, u64] {
+  const fds = connectedPair();
+  expect(fds.code).toBe(0);
+  const a = fs.adopt(fds.value[0], io.F_PAIR, io.READ | io.WRITE);
+  const b = fs.adopt(fds.value[1], io.F_PAIR, io.READ | io.WRITE);
+  expect(a.code).toBe(0);
+  expect(b.code).toBe(0);
+  pairUp(a.value, b.value);
+  return [a.value, b.value];
+}
+
+/**
+ * Whether reactor `rb`'s next look finds its wake; the other events it finds are delivered as the
+ * worker's own wait delivers them.
+ */
+function wakePending(rb: usize): bool {
+  const n = r.wait(rb, 0);
+  let woken = false;
+  for (let i: usize = 0; i < n; i++) {
+    const tag = r.source(rb, i);
+    if (tag === 0) {
+      woken = true;
+    } else {
+      io.deliverOne(tag, r.bits(rb, i));
+    }
+  }
+  return woken;
+}
+
+describe("the monitor's turn of a worker's reactor", () => {
+  it("wakes the worker when it makes a socket with bytes to send due", () => {
+    if (!io.supported()) {
+      return;
+    }
+    const [x, y] = ends();
+    const chunk: u8[] = Buffer.alloc(65536);
+    // Fill x's socket until it takes nothing: writable is cleared, the reactor reports the next
+    // time it is writable.
+    let sent: u64 = 0;
+    while (true) {
+      const k = fio.tryWriteRange(x, chunk, 0, chunk.length as u64);
+      if (k === 0) {
+        break;
+      }
+      sent += k;
+    }
+    // Bytes to send once it is, no task waiting for them (a write in flight across a `close`).
+    const s = tb.enter(x);
+    wr.append(s, fio.addressOf(chunk, 0), 4096);
+    tb.leave(s);
+    // The reader takes everything: x is writable again, an event in this worker's reactor.
+    let got: u64 = 0;
+    while (true) {
+      const k = fio.tryReadInto(y, chunk, 0, chunk.length as u64);
+      expect(k.code).toBe(0);
+      if (k.value <= 0) {
+        break;
+      }
+      got += k.value as u64;
+    }
+    expect(got).toBe(sent);
+    // The monitor's turn (sched_monitor.velt `rescueOf`), from a thread with no reactor.
+    const own = io.io();
+    io.openBare();
+    io.turnFor(own);
+    io.installHere(own);
+    expect(io.anyDue(own)).toBe(true);
+    // The worker's wait ends at once: it sends what is due after it.
+    expect(wakePending(m.ld(own + io.IO_REACTOR))).toBe(true);
+    wr.flushDue(own);
+    expect(io.anyDue(own)).toBe(false);
+    fio.close(x);
+    fio.close(y);
+  });
+});

@@ -1,0 +1,45 @@
+// C calls Velt through function pointers (`CFunction<F>`, #2187 step 5): the C library's `qsort`
+// sorts with a top-level comparator and with arrows that capture nothing, typed by the pointer's
+// signature (an arrow may take fewer arguments than C passes). `Ptr.cast` reads the elements.
+import { CFunction, Ptr } from "velt/ffi";
+
+type Compare = (a: Ptr<void>, b: Ptr<void>) => i32;
+
+declare c("c") function qsort(base: f64[], n: usize, size: usize, cmp: CFunction<Compare>): void;
+declare c("c") function qsort$i32(
+  base: i32[],
+  n: usize,
+  size: usize,
+  cmp: CFunction<Compare>,
+): void;
+
+function read(p: Ptr<void>): f64 {
+  // SAFETY: qsort passes pointers to elements of the f64 array it sorts.
+  return unsafe { Ptr.read(Ptr.cast<f64>(p), 0) };
+}
+
+function byValue(a: Ptr<void>, b: Ptr<void>): i32 {
+  const [x, y] = [read(a), read(b)];
+  return x < y ? -1 : x > y ? 1 : 0;
+}
+
+function main() {
+  const xs = [2.5, -1, 8, 0.25, 3];
+  // SAFETY: `xs` has 5 elements of 8 bytes, which qsort only permutes.
+  unsafe {
+    qsort(xs, 5, 8, byValue);
+  }
+  console.log(xs);
+  // SAFETY: as above.
+  unsafe {
+    qsort(xs, 5, 8, (a, b) => byValue(b, a));
+  }
+  console.log(xs);
+  const ns: i32[] = [3, 1, 2];
+  // SAFETY: `ns` has 3 elements of 4 bytes; a comparator that says "equal" leaves them in some
+  // order, here the same three numbers.
+  unsafe {
+    qsort$i32(ns, 3, 4, () => 0);
+  }
+  console.log(ns.toSorted().join(","));
+}
