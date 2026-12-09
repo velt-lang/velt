@@ -116,7 +116,7 @@ function busyTask(b: usize, k: usize): bool {
     panic("ICE: a queued timer names a freed task");
   }
   const s = m.load32(k + t.T_STATE);
-  if (s !== t.RUNNING && !t.notified(s) && s !== t.YIELDED) {
+  if (s !== t.RUNNING && !t.notified(s) && s !== t.YIELDED && !opening(k)) {
     return false;
   }
   if (!skip(k)) {
@@ -130,6 +130,16 @@ function busyTask(b: usize, k: usize): bool {
     m.st(b + P_FULL, 1);
   }
   return true;
+}
+
+/**
+ * Is task `k` `main`'s root before the end of its first poll, which began with the modules'
+ * initializers (sched_task.velt `OPENING`)? Queued meanwhile, it is busy all the same: that poll
+ * is under way. A mark of `skip` made before the poll starts is cleared by its start
+ * (sched_run.velt `run`), so the end of that poll moves the order on by the flag (`runEnd`).
+ */
+function opening(k: usize): bool {
+  return (m.load32(k + t.T_FLAGS) & t.OPENING) !== 0;
 }
 
 /** The first immediate of block `b` numbered up to `limit` whose task is not busy, or 0. */

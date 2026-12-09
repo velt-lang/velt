@@ -200,7 +200,7 @@ impl FnLower<'_, '_> {
     /// converted by `AnySet` without a `TypeError`: a value of its own type (`any_holds_own`), a
     /// number for an integer type, a nothing an option has, a value one member of a union takes,
     /// one of a string literal type's strings. A value of another type gives `false`.
-    fn value_accepts(&mut self, vp: &Place, t: TyId) -> Operand {
+    pub(super) fn value_accepts(&mut self, vp: &Place, t: TyId) -> Operand {
         let any = self.cx.any_ty();
         let desc = Operand::Copy(proj(vp, Proj::Field(1)));
         if self.cx.is_dynamic(t) {
