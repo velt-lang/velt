@@ -318,7 +318,6 @@ impl FnCx<'_, '_> {
         if !self.cx.scopes[self.module].is_std {
             self.cx.note_any_held(h.ty);
             self.note_held_text(h.ty);
-            self.literal_methods_into_any(h.ty);
         }
         let mut h = h;
         self.force_move(&mut h);

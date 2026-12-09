@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Instructions (cachegrind, one thread) of the rows of #4678: two compilers checking and building
-# hello, a generated 10,000-line application (scale/app.py) and a program boxing an object literal
-# with methods using `this` into `any` (which loads std/lang/this_fn/literal_method.velt on the
-# head), and the programs they build running: calls of such a literal's methods through `any` (the
-# slot path, which both compilers run), reads of its fields through `any` (the `AnyGet` slot that
-# gained the method branch), bench/proxy/proxy_get.ts, proxy_signal.velt and member_call_route.velt
-# and bench/compile/proxy_call_loop.velt. Build rows count the compiler alone (cachegrind doesn't
-# follow the linker). Linux only (valgrind).
+# hello, a generated 10,000-line application (scale/app.py), a program calling the methods of an
+# object literal using `this` through `any` (which doesn't load std/lang/this_fn/literal_method.velt)
+# and one with that literal behind a forwarding proxy (which does, on the head), and the programs
+# they build running: those calls (the slot path, which both compilers run), reads of the literal's
+# fields through `any` (the `AnyGet` slot that gained the method branch), the proxy's calls,
+# bench/proxy/proxy_get.ts, proxy_signal.velt and member_call_route.velt and
+# bench/compile/node_misc/proxy_call_loop.velt. Build rows count the compiler alone (cachegrind
+# doesn't follow the linker). Linux only (valgrind).
 #
 #   bench/compile/literal_method_any_instr.sh BASE_TREE HEAD_TREE [WORK]
 #
@@ -38,7 +39,10 @@ EOF
 }
 lit "$work/literal_calls.velt" 't = o.step(t + i);'
 lit "$work/literal_reads.velt" 't = (t + o.n + o.k + i) % 1000003;'
-cp "$here/node_misc/proxy_call_loop.velt" "$here/../proxy/proxy_get.ts" "$here/../proxy/proxy_signal.velt" \
+# The literal behind a proxy whose `get` trap forwards: its methods are read as values.
+sed 's/^const o: any = {$/const o: any = new Proxy({/; s/^};$/} as any, { get: (t, k, r) => Reflect.get(t, k, r) });/' \
+  "$work/literal_calls.velt" > "$work/proxy_literal.velt"
+cp"$here/node_misc/proxy_call_loop.velt" "$here/../proxy/proxy_get.ts" "$here/../proxy/proxy_signal.velt" \
   "$here/../proxy/member_call_route.velt" "$work/"
 cg() {
   valgrind --tool=cachegrind --cache-sim=no --cachegrind-out-file=/dev/null "$@" 2>&1 >/dev/null |
@@ -50,7 +54,7 @@ row() {
 }
 export VELT_THREADS=1 VELT_BUILD_CACHE=off
 velt() { VELT_STD="$1/std" "$1/target/release/velt" "${@:2}"; }
-for p in hello app10k literal_calls; do
+for p in hello app10k literal_calls proxy_literal; do
   dir=$work file=$p.velt
   [ "$p" = app10k ] && dir=$work/app10k file=main.velt
   cd "$dir" || exit 1
@@ -71,11 +75,16 @@ run_row() { # <name> <source> [args...]
     tree=$base
     [ $side = head ] && tree=$head
     velt "$tree" build --release "$src" -o "$work/$name.$side" > /dev/null 2>&1
+    "$work/$name.$side" "$@" > "$work/$name.$side.out" 2>&1
   done
-  row "run $name $*" "$(cg "$work/$name.base" "$@")" "$(cg "$work/$name.head" "$@")"
+  # A base that stops with an error (the proxy's call before #4678) has no row.
+  b=0
+  grep -q TypeError "$work/$name.base.out" || b=$(cg "$work/$name.base" "$@")
+  row "run $name $*" "$b" "$(cg "$work/$name.head" "$@")"
 }
 run_row literal_calls literal_calls.velt
 run_row literal_reads literal_reads.velt
+run_row proxy_literal proxy_literal.velt
 run_row proxy_get proxy_get.ts 100000 proxy
 run_row proxy_get proxy_get.ts 100000 plain
 run_row proxy_signal proxy_signal.velt

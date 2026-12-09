@@ -762,6 +762,7 @@ pub(super) fn note_program_code(
 ) {
     cx.lazy.live.texts.extend(&w.texts[first_text..]);
     note_program_dyn(cx, &w.into_any[into_any..]);
+    super::super::literal_method::note_boxed(cx, &w.into_any[into_any..]);
     super::super::tuple_conversions::note_tuple_conversions(
         cx,
         &w.conversions[conversions..],
