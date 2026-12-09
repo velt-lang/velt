@@ -19,6 +19,8 @@ function probe(x: H): void {
   const o = x.o ?? (cnt() ? x.o : x.o) ?? { a: [11] };
   const p = (cnt() ? (cnt() ? x.o : x.o) : x.o) ?? { a: [12] };
   console.log(o, p, n);
+  const r = (cnt() ? [5] : (cnt() ? x.f : [5])) ?? [13];
+  console.log(r, (!cnt() ? [5] : (cnt() ? x.f : [5])) ?? [14], n);
 }
 class H {
   f: number[];
