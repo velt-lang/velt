@@ -119,8 +119,7 @@ pub(crate) struct Live {
     /// Live code prints a value that may hold containers at the top level: `console.log`'s line
     /// breaking is needed ([`super::live_constructs::demand_gated`]).
     pub(super) prints_containers: bool,
-    /// Live code runs on the executor ([`Walk::tasks`]): the executor in Velt's hooks are needed
-    /// (#2649 P3(a)).
+    /// Live code runs on the executor ([`Walk::tasks`]): its hooks are needed (#2649 P3(a)).
     pub(super) tasks: bool,
     /// The program has module state (a live stored global): on a native target lowering calls
     /// module_blocks.velt's hooks for it ([`super::module_hooks`], #2196 9c).
@@ -208,8 +207,7 @@ struct Walk {
     generators: [bool; 2],
     /// An async host function: lowering awaits its call's `HostSettled` (`velt_vir` `host.rs`).
     async_host: bool,
-    /// A host function a string or a `u8[]` crosses: the JS glue converts those with std's module
-    /// exports (std/host/rt.velt), which its module builds once loaded.
+    /// A host function a string or a `u8[]` crosses: the JS glue converts it (std/host/rt.velt).
     host_text: bool,
     /// A call of `catchUnwind` ([`Construct::CatchUnwind`]), `**` on floats (`PowFloat`) or on
     /// integers (`PowInt`), a clock (`Clock`), a weak collection's intrinsic (`Weak`).
@@ -615,8 +613,7 @@ fn bigint_root(cx: &mut Ctx) {
 
 /// Record the types `todo` and their parts as live: their constructs, and the methods live with
 /// each class or struct among them ([`class_methods`]; with its base classes, subclasses and
-/// fields' types), and of the
-/// implementations for them.
+/// fields' types), and of the implementations for them.
 fn live_types(cx: &mut Ctx, todo: Vec<TyId>) {
     live_types_of(cx, todo, vec![]);
 }
@@ -668,8 +665,7 @@ fn live_types_of(cx: &mut Ctx, mut todo: Vec<TyId>, mut adts: Vec<DefId>) {
         if let Some(a) = cx.adt(d) {
             todo.extend(a.fields.iter().map(|f| f.ty));
             todo.extend(a.base);
-            // A `weak` field's reads, writes and drop call the weak core's slot hooks (velt_vir
-            // `weak_fields`).
+            // A `weak` field's reads, writes and drop call the weak core's hooks (`weak_fields`).
             if a.fields.iter().any(|f| f.weak) {
                 cx.lazy.live.present |= Construct::Weak.bit();
             }
