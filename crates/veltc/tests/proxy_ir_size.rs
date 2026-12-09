@@ -141,8 +141,8 @@ const PRINTS_ANY: &str = "const a: any = { a: 1 };\nconsole.log(a.a);\n";
 /// layout's `compact` rule (inspect_layout_parse's `container`), the grouping of an array's
 /// `[length]` (inspect_layout_container's `lastLength` and `hiddenNumbers`) and the short-value
 /// check's nesting count (inspect_layout_text's `shallow`): 73,913 on Linux with all of the above
-/// (Linux counts about 1,700-2,400 fewer than Windows).
-const PRINTS_ANY_BUDGET: usize = 77_300;
+/// (about 77,400 on Windows, which counts about 3,500 more here).
+const PRINTS_ANY_BUDGET: usize = 78_000;
 
 #[test]
 fn printing_an_any_stays_within_its_budget() {
