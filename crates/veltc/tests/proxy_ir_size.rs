@@ -120,7 +120,12 @@ const PRINTS_ANY: &str = "const a: any = { a: 1 };\nconsole.log(a.a);\n";
 /// Windows): 55,882 on Windows then, 59,450 with the quoting (57,404 on Linux). About 460 more
 /// since std copies and drops a heap string (#2196): str_core's `strClone` and `strDrop`, as for
 /// `READ`: 59,733 on Windows.
-const PRINTS_ANY_BUDGET: usize = 60_300;
+/// About 1,080 more since `%o` inspects as Node's `showHidden: true, depth: 4` (#4584): the
+/// layout's `compact` rule (inspect_layout_parse's `container`), the grouping of an array's
+/// `[length]` (inspect_layout_container's `lastLength` and `hiddenNumbers`) and the short-value
+/// check's nesting count (inspect_layout_text's `shallow`): 60,359 on Windows. With both, 58,970
+/// on Linux (about 61,000 on Windows).
+const PRINTS_ANY_BUDGET: usize = 61_600;
 
 #[test]
 fn printing_an_any_stays_within_its_budget() {

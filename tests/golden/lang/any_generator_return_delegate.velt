@@ -1,0 +1,143 @@
+// `return(v)` through `any` on a generator paused in a `yield*` (issue #4479): JavaScript
+// closes the delegate first and the outer generator returns what the delegate's close
+// returned, so a `return;` in the delegate's `finally` makes the value `undefined`, through
+// any depth of `yield*`, for a direct call or a generator value, sync or async; one not taken
+// leaves `v`. The outer generator's own `finally` blocks still run, and a `catch` around the
+// `yield*` takes nothing. Node twin: any_generator_return_delegate.mjs.
+function* inner(stop: boolean): Generator<number> {
+  try {
+    yield 1;
+    yield 2;
+  } finally {
+    console.log("inner fin", stop);
+    if (stop) {
+      return;
+    }
+  }
+}
+
+function* outer(stop: boolean): Generator<number> {
+  try {
+    yield* inner(stop);
+    console.log("not reached");
+  } finally {
+    console.log("outer fin");
+  }
+}
+
+function* twice(): Generator<number> {
+  yield* outer(true);
+}
+
+function* caught(): Generator<number> {
+  try {
+    yield* inner(true);
+  } catch (e) {
+    console.log("caught", e);
+  }
+  console.log("not reached");
+}
+
+function* fromValue(stop: boolean): Generator<number> {
+  const g = inner(stop);
+  yield* g;
+}
+
+// A generator that takes `next(value)`: its `yield*` passes values on.
+function* echo(): Generator<number, never, string> {
+  try {
+    const s = yield 1;
+    console.log("got", s);
+    yield 2;
+  } finally {
+    console.log("echo fin");
+    return;
+  }
+}
+
+function* relay(): Generator<number, never, string> {
+  yield* echo();
+}
+
+// Run out: the delegate's `finally` returns on the way out, the outer generator goes on.
+function* ranOut(): Generator<number> {
+  try {
+    yield 1;
+  } finally {
+    console.log("ran out");
+    return;
+  }
+}
+
+function* goesOn(): Generator<number> {
+  yield* ranOut();
+  yield 9;
+}
+
+async function* ainner(stop: boolean): AsyncGenerator<number> {
+  try {
+    yield 1;
+  } finally {
+    console.log("ainner fin", stop);
+    if (stop) {
+      return;
+    }
+  }
+}
+
+async function* aouter(stop: boolean): AsyncGenerator<number> {
+  try {
+    yield* ainner(stop);
+  } finally {
+    console.log("aouter fin");
+  }
+}
+
+async function* afromValue(): AsyncGenerator<number> {
+  const g = ainner(true);
+  yield* g;
+}
+
+async function main(): Promise<void> {
+  const a: any = outer(true);
+  a.next();
+  console.log(a.return(5));
+  console.log(a.next());
+  const b: any = outer(false);
+  b.next();
+  console.log(b.return(6));
+  const t: any = twice();
+  t.next();
+  console.log(t.return(7));
+  const c: any = caught();
+  c.next();
+  console.log(c.return(8));
+  const v: any = fromValue(true);
+  v.next();
+  console.log(v.return(9));
+  const w: any = fromValue(false);
+  w.next();
+  console.log(w.return(10));
+  const r = relay();
+  r.next();
+  r.next("x");
+  const ra: any = r;
+  console.log(ra.return(11));
+  const typed = outer(true);
+  typed.next();
+  console.log(typed.return());
+  for (const x of goesOn()) {
+    console.log("each", x);
+  }
+  const aa: any = aouter(true);
+  await aa.next();
+  console.log(await aa.return(12));
+  const ab: any = aouter(false);
+  await ab.next();
+  console.log(await ab.return(13));
+  const av: any = afromValue();
+  await av.next();
+  console.log(await av.return(14));
+}
+
+main();

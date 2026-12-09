@@ -1,0 +1,30 @@
+// check: no leaks
+// check: also with VELT_SCHED_HANDLE_PAUSE=opening VELT_THREADS=4
+// A module's initializer reaches setImmediate and an async call through a function: as in Node,
+// the immediate runs after the module's synchronous code, `main`'s and the microtasks of both.
+// The pause holds `main`'s root queued and not polled, and another worker may take it: the
+// immediate still waits for that poll's end (#4624).
+
+async function nothing(): Promise<void> {}
+
+async function note(tag: string): Promise<void> {
+  console.log(`${tag} sync`);
+  await nothing();
+  console.log(`${tag} later`);
+}
+
+function arm(): i64 {
+  setImmediate(async () => {
+    console.log("init immediate");
+  });
+  const p = note("init call");
+  return 1;
+}
+
+const armed = arm();
+
+async function main() {
+  console.log(`main ${armed}`);
+  await nothing();
+  console.log("main later");
+}

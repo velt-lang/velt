@@ -1,0 +1,16 @@
+caught in
+{ value: 2, done: false }
+two fin
+{ value: 5, done: true }
+{ value: 6, done: true }
+{ value: 1, done: false }
+{ value: 2, done: false }
+two fin
+{ value: 1, done: false }
+{ value: 2, done: false }
+two fin
+{ value: 3, done: false }
+{ value: undefined, done: true }
+two fin
+two fin
+{ value: 7, done: true }

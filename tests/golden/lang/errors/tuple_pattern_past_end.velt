@@ -1,0 +1,12 @@
+// An array pattern naming an element past the end of the array literal it takes apart is an
+// error, as in TypeScript (TS2493; #4585), where it stopped at run time. A default, a wildcard,
+// a rest, a spread in the literal and a written type are fine.
+function main() {
+  const [a, b, c] = [1, 2];
+  const [f, g, h] = [() => 1, () => 2];
+  const [p, [q, r, s]] = [0, [1, 2]];
+  const [d, e = 5, , ...rest] = [1];
+  const [x, y, z] = [...[1, 2]];
+  const [u, v, w]: number[] = [1, 2];
+  console.log(a, b, c, f(), g(), h(), p, q, r, s, d, e, rest, x, y, z, u, v, w);
+}

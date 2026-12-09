@@ -6,6 +6,40 @@ use crate::body::FnCx;
 use crate::hir::{self, TyId, TyKind};
 
 impl FnCx<'_, '_> {
+    /// `h as T` of a `T | undefined` (or `| null`) `h` into a `T` that holds no nothing: the
+    /// value read as `h!` reads it, then asserted to `T` (#1710: `m.get(k) as number`, which
+    /// TypeScript accepts). A nullish value stops the program, as a failed `h!` does. `Err(h)`
+    /// when `h` is no such option.
+    pub(super) fn present_cast(
+        &mut self,
+        h: hir::Expr,
+        target: TyId,
+        span: Span,
+    ) -> Result<hir::Expr, hir::Expr> {
+        let fits = self.cx.ty.opt_payload(h.ty).is_some()
+            && self.cx.ty.nothing_of(target).is_none()
+            && self.cx.dynamic(h.ty).is_none()
+            && self.cx.dynamic(target).is_none()
+            && !self.cx.ty.has_error(h.ty);
+        if !fits {
+            return Err(h);
+        }
+        // A payload that doesn't assert either is reported as the value that was cast.
+        let (orig, mark) = (h.clone(), self.cx.diags.len());
+        let present = self.asserted_present(h, span);
+        self.assert_value(present, target, span).map_err(|_| {
+            self.cx.diags.truncate(mark);
+            orig
+        })
+    }
+
+    /// The payload of the option `h` cast to a type without its nothing, read as `h!` reads it
+    /// (`present_cast`; a number or `bool` target too, `member_cast.rs`).
+    pub(super) fn asserted_present(&mut self, h: hir::Expr, span: Span) -> hir::Expr {
+        let msg = "type assertion failed: the value is null or undefined";
+        self.checked_present(h, msg, None, false, span)
+    }
+
     /// The error of `h as target` that does not assert (`Self::assert_value`).
     pub(super) fn cast_error(&mut self, h: hir::Expr, target: TyId, span: Span) -> hir::Expr {
         let nothings = (self.cx.ty.nothing_of(h.ty), self.cx.ty.nothing_of(target));

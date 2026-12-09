@@ -342,6 +342,42 @@ impl FnCx<'_, '_> {
             && !self.cx.ty.is_bottom(ty)
             && self.cx.dynamic(ty).is_none()
     }
+
+    /// The `any` type of `s ?? rhs` (TypeScript's) when `s`, of type `sty`, may be nullish,
+    /// `rhs` is a path of an `any` type and no other type is expected (#2065): `key ?? r.key`
+    /// with `r: Record<string, any>` gives `r.key` itself, `undefined` too, where converting it
+    /// to `key`'s type would stop the program.
+    pub(super) fn any_default(
+        &mut self,
+        sty: TyId,
+        rhs: &ast::Expr,
+        exp: Option<TyId>,
+    ) -> Option<TyId> {
+        if self.cx.ty.opt_payload(sty).is_none() || self.cx.dynamic(sty).is_some() {
+            return None;
+        }
+        if exp.is_some_and(|e| self.cx.dynamic(e).is_none()) {
+            return None;
+        }
+        let rhs = super::object_builtins::strip_parens(rhs);
+        let t = match &rhs.kind {
+            // A method called on an `any` (`o.m()`) gives an `any`; a function called by its
+            // name gives its result type.
+            E::Call { callee, .. } => match &callee.kind {
+                E::Member { object, .. } => self.peek_ty(object)?,
+                E::Ident(_) => {
+                    let f = self.peek_ty(callee)?;
+                    match self.cx.ty.kind(f) {
+                        TyKind::FnPtr { ret, .. } => *ret,
+                        _ => return None,
+                    }
+                }
+                _ => return None,
+            },
+            _ => self.peek_ty(rhs)?,
+        };
+        self.cx.dynamic(t).map(|_| t)
+    }
 }
 
 fn mk(kind: E, span: Span) -> ast::Expr {
