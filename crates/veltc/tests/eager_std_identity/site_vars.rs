@@ -97,6 +97,13 @@ const KNOWN: &[(&str, Kind)] = &[
         "golden/std/bigint_errors.velt",
         Kind::Vir("Error | RangeError | PanicError::Error"),
     ),
+    // The comparators passed as values (#4483): with variables, the function type
+    // `(a: Item, b: Item) => number` written without `throws` holds the `SigxError` the typed
+    // proxy's `get` trap throws, which the set found without them misses (the output is the same).
+    (
+        "golden/lang/proxy_typed_field_fallback_shapes.velt",
+        Kind::Vir(" (Item, Item) => f64 throws SigxError }"),
+    ),
 ];
 
 /// Where the VIR starts in what [`vir`] returns for a program that builds.
