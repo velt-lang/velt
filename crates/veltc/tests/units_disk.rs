@@ -6,20 +6,23 @@
 mod no_window;
 mod test_dir;
 
-/// `velt check` of `src` by units with std's unit kept in `disk`: whether it passed, and its
-/// stderr.
-fn check_on_disk(disk: &std::path::Path, src: &str) -> (bool, String) {
+/// `velt check` of `src` by units with std's unit kept in `disk`, `VELT_UNITS_DECODE_TRACE` set to
+/// `trace` if given: whether it passed, and its stderr.
+fn check_on_disk(disk: &std::path::Path, src: &str, trace: Option<&str>) -> (bool, String) {
     let dir = test_dir::TestDir::new();
     std::fs::write(dir.path().join("main.velt"), src).unwrap();
-    let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
-        .args(["check", "main.velt"])
+    let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
+    cmd.args(["check", "main.velt"])
         .current_dir(dir.path())
         .env("VELT_UNITS", "2")
         .env("VELT_UNITS_DISK", disk)
         .env("VELT_BUILD_CACHE", "off")
         .env_remove("VELT_UNITS_FREEZE")
-        .output()
-        .unwrap();
+        .env_remove("VELT_UNITS_DECODE_TRACE");
+    if let Some(t) = trace {
+        cmd.env("VELT_UNITS_DECODE_TRACE", t);
+    }
+    let out = cmd.output().unwrap();
     let said = String::from_utf8_lossy(&out.stderr).into_owned();
     (out.status.success(), said)
 }
@@ -56,11 +59,11 @@ function main() {
 "#;
     let dir = test_dir::TestDir::new();
     let disk = dir.path().join("units");
-    let (ok, said) = check_on_disk(&disk, src);
+    let (ok, said) = check_on_disk(&disk, src, None);
     assert!(ok, "{said}");
     assert!(!said.contains("not kept on disk"), "{said}");
     assert_eq!(units_in(&disk), 1, "{said}");
-    let (ok, said) = check_on_disk(&disk, src);
+    let (ok, said) = check_on_disk(&disk, src, None);
     assert!(ok, "{said}");
     assert!(said.contains("std's unit loaded from disk"), "{said}");
 }
@@ -72,7 +75,7 @@ fn a_program_that_shapes_std_says_why_it_keeps_no_unit() {
                function main() {\n  console.log(f(1));\n}\n";
     let dir = test_dir::TestDir::new();
     let disk = dir.path().join("units");
-    let (ok, said) = check_on_disk(&disk, src);
+    let (ok, said) = check_on_disk(&disk, src, None);
     assert!(ok, "{said}");
     assert!(
         said.contains("std's unit not kept on disk: the program has overloads"),
@@ -80,3 +83,38 @@ fn a_program_that_shapes_std_says_why_it_keeps_no_unit() {
     );
     assert_eq!(units_in(&disk), 0, "{said}");
 }
+
+/// A check that loads std's unit from disk decodes only the std definitions the program has, not
+/// all of them: the passes over every definition ask whether the program has a std one before
+/// reading it (reading decodes it), those over every definition of a kind find std's in the
+/// modules the program loads by the unit's summary, and std's definitions of the other modules
+/// are absent from the program built (`hir::Def::Absent`). Before, a pass over every definition
+/// read every definition of std's unit.
+#[test]
+fn a_check_from_std_s_unit_on_disk_decodes_only_the_std_code_the_program_has() {
+    let src = "class Greeter {\n  name = \"world\";\n  greet(): string {\n    return `hello ${this.name}`;\n  }\n}\n\
+               async function later(): Promise<number> {\n  return 1;\n}\n\
+               async function main() {\n  console.log(new Greeter().greet(), await later());\n}\n";
+    let dir = test_dir::TestDir::new();
+    let disk = dir.path().join("units");
+    let (ok, said) = check_on_disk(&disk, src, None);
+    assert!(ok, "{said}");
+    let (ok, said) = check_on_disk(&disk, src, Some("count"));
+    assert!(ok, "{said}");
+    assert!(said.contains("std's unit loaded from disk"), "{said}");
+    let (decoded, held): (usize, usize) = (said.lines())
+        .find_map(|l| l.strip_prefix("velt-decode: total "))
+        .and_then(|l| l.split_once(" of "))
+        .and_then(|(n, of)| Some((n.trim().parse().ok()?, of.trim().parse().ok()?)))
+        .unwrap_or_else(|| panic!("no decode count: {said}"));
+    assert!(
+        decoded * 8 < held * DECODED_AT_MOST_EIGHTHS,
+        "{decoded} of {held} entries decoded: {said}"
+    );
+}
+
+/// The bound for the test above, in eighths of the entries the unit's tables hold: this program
+/// decodes 58.5% of them (32,374 of 55,341), mostly the prelude's and the executor's definitions
+/// and their implementations; with every pass reading every definition again it decodes 67.4%
+/// (37,280; bodies the program doesn't have stay unread either way).
+const DECODED_AT_MOST_EIGHTHS: usize = 5;

@@ -189,6 +189,7 @@ pub(crate) fn erase(
                     m.throws = m.throws.map(&mut e).filter(|t| *t != never);
                 }
             }
+            Def::Absent => {}
         }
     }
     for t in counted_objects.iter_mut() {

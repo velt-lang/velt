@@ -2243,3 +2243,16 @@ value is the C function's address as a `usize`.
   docs/internals/design/source-generators.md), `(function, concrete type arguments)` → the
   generated, non-generic definition lowering builds for that instance instead of the function's
   own body, which it never builds.
+
+## Absent definitions (additive)
+
+`Def::Absent` stands in `Program::defs` for a function or module constant of std's unit in a std
+module the program doesn't load, in a build by units (`VELT_UNITS=2`;
+docs/internals/design/build-architecture.md "Units in sema"). std's unit holds every std module,
+and a build with std loaded on demand has none of these definitions: no code the program has calls
+or reads one. Types stay, whatever their module: the program's tables name types of every module
+(`Program::impls` among them), and an implementation for a type of such a module may list absent
+methods, which lowering never builds (the program has no value of that type). Sema marks them
+without decoding them from the unit (`finalize::mark_absent`). Lowering and every other reader of
+`Program::defs` skip them like a definition of a kind they don't handle; reaching one through a
+call or a read is an internal error.

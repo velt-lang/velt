@@ -190,7 +190,9 @@ fn add(paths: &mut Vec<Path>, mut p: Path) -> bool {
 /// For each class and slot, the methods of the class and of its subclasses there.
 fn virtuals(cx: &Ctx) -> FxHashMap<(DefId, u32), Vec<DefId>> {
     let mut out: FxHashMap<(DefId, u32), Vec<DefId>> = FxHashMap::default();
-    for i in 0..cx.defs.len() {
+    // The classes of the modules the program has (`lazy_std::defs_of`: by units, std's unit holds
+    // every module, and reading a definition decodes it).
+    for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT) {
         let d = DefId(i as u32);
         let Some(table) = cx.adt(d).and(cx.vtable_of(d)) else {
             continue;

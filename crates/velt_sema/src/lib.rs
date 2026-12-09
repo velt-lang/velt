@@ -293,6 +293,7 @@ fn check_on_current_thread(
     timings::finish();
     if opts.units {
         ctx::def_table::report();
+        ctx::def_table::decoded::report();
     }
     out
 }

@@ -222,9 +222,44 @@ fn walk_units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {
         set.remove(&d);
     }
     let constructs = cx.lazy.live.present;
+    let loaded = std::mem::take(&mut cx.lazy.live.units_loaded);
     cx.lazy = saved;
     cx.lazy.units_live_constructs = constructs;
+    // The modules whose definitions a build with std loaded on demand has: those the program,
+    // the prelude and the modules live code reached into (a demanded hook's among them) import,
+    // transitively (the loader's).
+    cx.lazy.units_loaded_memo = import_closure(cx, &loaded);
     set
+}
+
+/// The modules the program's modules, the prelude's, those lowering calls into by name
+/// (`super::super::called_by_name`) and the `reached` ones import, transitively: what the loader
+/// loads when std is loaded on demand, by module index.
+fn import_closure(cx: &Ctx, reached: &[bool]) -> Vec<bool> {
+    let n = cx.modules.len();
+    let mut seen = vec![false; n];
+    let mut todo: Vec<usize> = (0..n)
+        .filter(|&m| {
+            let module = &cx.modules[m];
+            !module.is_std
+                || m == cx.root
+                || module.path.starts_with("std/prelude/")
+                || super::super::called_by_name(&module.path)
+                || reached.get(m).copied().unwrap_or(false)
+        })
+        .collect();
+    while let Some(m) = todo.pop() {
+        if std::mem::replace(&mut seen[m], true) {
+            continue;
+        }
+        let targets = cx
+            .import_targets
+            .get(m)
+            .into_iter()
+            .flat_map(|t| t.values());
+        todo.extend(targets.copied().filter(|&t| t < n && !seen[t]));
+    }
+    seen
 }
 
 /// The modules lazy std loads before the check demands more: the program's,

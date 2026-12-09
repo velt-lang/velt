@@ -44,7 +44,7 @@ impl<'p> Hashing<'p> {
             Some(Def::Enum(e)) => &e.name,
             Some(Def::Global(g)) => &g.name,
             Some(Def::Interface(i)) => &i.name,
-            None => "",
+            Some(Def::Absent) | None => "",
         }
     }
 
@@ -206,7 +206,7 @@ impl<'p> Hashing<'p> {
     /// One definition other than a function: its name and hash.
     pub fn declaration(&mut self, d: &Def) -> Option<(String, u64)> {
         Some(match d {
-            Def::Fn(_) => return None,
+            Def::Fn(_) | Def::Absent => return None,
             Def::ExternFn(f) => {
                 let hir::ExternFnDef {
                     name,

@@ -778,6 +778,7 @@ mod collections;
 #[path = "live_constructs.rs"]
 mod constructs;
 pub(crate) use again::reach_again;
+pub(crate) use class_methods::by_owner as methods_by_owner;
 #[path = "live_methods.rs"]
 mod class_methods;
 #[path = "live_roots.rs"]

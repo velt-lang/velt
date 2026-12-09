@@ -52,10 +52,13 @@ pub(crate) fn order(cx: &mut Ctx) -> Vec<DefId> {
     // In a check by units, std is held whole: a std module the program does not link has no
     // state when it runs (`crate::linked`).
     let linked = crate::linked::linked(cx);
-    let lets: Vec<(usize, u32, DefId)> = cx
-        .info
-        .iter()
-        .enumerate()
+    // Of std's unit, the constants of the linked modules (`lazy_std::defs_of_modules`): reading
+    // the others would decode them.
+    let in_linked = |m: usize| linked.get(m).copied().unwrap_or(true);
+    let globals =
+        crate::body::lazy_std::defs_of_modules(cx, crate::units::kind::GLOBAL, &in_linked);
+    let lets: Vec<(usize, u32, DefId)> = (globals.into_iter())
+        .map(|i| (i, &cx.info[i]))
         .filter_map(|(i, d)| match d {
             // `import.meta` exists before the module's code runs (at its first use's position).
             DefInfo::Global(g) if g.stored => {

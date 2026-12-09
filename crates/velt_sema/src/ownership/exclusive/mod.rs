@@ -68,7 +68,10 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
     let stores = stores::param_stores(cx);
     let value_params = {
         let cx = &*cx;
-        let fns = cx.defs.iter().enumerate().filter_map(|(i, d)| match d {
+        // In a check by units, std's code the program has (`lazy_std::walks`, made ready by
+        // `param_stores`), asked before a definition is read (reading decodes it).
+        let walked = crate::body::lazy_std::walked(cx, cx.defs.len());
+        let fns = walked.into_iter().filter_map(|i| match &cx.defs[i] {
             Some(Def::Fn(f)) => Some((DefId(i as u32), f)),
             _ => None,
         });
