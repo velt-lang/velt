@@ -222,32 +222,21 @@ fn walk_units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {
         set.remove(&d);
     }
     let constructs = cx.lazy.live.present;
-    let mut loaded = std::mem::take(&mut cx.lazy.live.units_loaded);
+    let loaded = std::mem::take(&mut cx.lazy.live.units_loaded);
     cx.lazy = saved;
     cx.lazy.units_live_constructs = constructs;
-    // The modules whose definitions a build with std loaded on demand has: those the program
-    // and the prelude import, transitively (the loader's), and those live code reached into.
-    let imported = import_closure(cx);
-    loaded.resize(imported.len().max(loaded.len()), false);
-    for (m, l) in loaded.iter_mut().enumerate() {
-        *l |= imported.get(m).copied().unwrap_or(true);
-    }
-    cx.lazy.units_loaded_memo = loaded;
+    // The modules whose definitions a build with std loaded on demand has: those the program,
+    // the prelude and the modules live code reached into (a demanded hook's among them) import,
+    // transitively (the loader's).
+    cx.lazy.units_loaded_memo = import_closure(cx, &loaded);
     set
 }
 
-/// The modules the program's modules, the prelude's and those lowering calls into by name (the
-/// std hooks', the helpers': `super::super::called_by_name`) import, transitively: what the
-/// loader loads when std is loaded on demand, by module index.
-fn import_closure(cx: &Ctx) -> Vec<bool> {
+/// The modules the program's modules, the prelude's, those lowering calls into by name
+/// (`super::super::called_by_name`) and the `reached` ones import, transitively: what the loader
+/// loads when std is loaded on demand, by module index.
+fn import_closure(cx: &Ctx, reached: &[bool]) -> Vec<bool> {
     let n = cx.modules.len();
-    let hooks: Vec<String> = (velt_common::std_hooks::HOOKS.iter())
-        .filter_map(|h| velt_common::std_modules::rel(h.module_entry))
-        .map(|rel| format!("std/{rel}"))
-        .collect();
-    let by_name = |path: &str| {
-        super::super::called_by_name(path) || hooks.iter().any(|h| super::super::in_module(path, h))
-    };
     let mut seen = vec![false; n];
     let mut todo: Vec<usize> = (0..n)
         .filter(|&m| {
@@ -255,7 +244,8 @@ fn import_closure(cx: &Ctx) -> Vec<bool> {
             !module.is_std
                 || m == cx.root
                 || module.path.starts_with("std/prelude/")
-                || by_name(&module.path)
+                || super::super::called_by_name(&module.path)
+                || reached.get(m).copied().unwrap_or(false)
         })
         .collect();
     while let Some(m) = todo.pop() {
