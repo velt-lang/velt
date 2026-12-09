@@ -117,13 +117,19 @@ Rules:
 
 - **Sema** (crates/velt_sema/src/body/expr/spawn_options.rs `spawn_worker`): `on` must have
   the type velt/task's `FirstThread` and name it; it lowers to the worker index 0 that
-  `{ worker }` passes to `velt_rt_spawn_target` (std/lang/hooks/sched.velt `schedPinned`).
+  `{ worker }` passes to `velt_rt_spawn_target` (std/lang/hooks/sched.velt `schedPinned`). On a
+  C library's thread the pin stays with that thread, and its spawn, made for worker 0's block,
+  takes it (std/lang/hooks/sched_foreign.velt `homeOf`, #4677).
 - **Hosting** (std/lang/hooks/sched_foreign_loop.velt): `ForeignLoop.run` puts its job (a closure
   calling `loop` and handing its result to the waiting task through a `HandOff`) in a slot and
   asks worker 0 for a run. Worker 0's park (std/lang/hooks/sched_park.velt `hostWait`), finding a
   run asked for, calls the job in place of its reactor's wait. Inside a run, the park looks at the
   reactor without waiting; with nothing to run it notes the timeout, leaves its park word up and
-  returns to the foreign loop.
+  returns to the foreign loop. A wake that took the word down meanwhile (its eventfd write taken
+  by the look; it may bring nothing the park looks at, as the end of a `main` another worker ran)
+  ends the park instead, as after a wait, and the next one raises the word again: back in the loop
+  with the word down, the next wake would write nothing and the loop would sleep through it
+  (#4677).
 - **`runReady()`** (std/lang/hooks/sched_foreign_loop_turn.velt) ends that park as a wait would
   (`resumed`) and takes worker 0's steps as `schedBlockOn` does, until the park goes back to the
   foreign loop: the turn the JavaScript host drives on WebAssembly (std/lang/hooks/sched_host.velt)

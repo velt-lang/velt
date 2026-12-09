@@ -2,7 +2,14 @@
 // program makes.
 import * as ffi from "velt/ffi";
 import { Ptr } from "velt/ffi";
-import { ForeignLoop, ForeignLoopWake, firstThread, isFirstThread } from "velt/task";
+import {
+  currentWorker,
+  ForeignLoop,
+  ForeignLoopWake,
+  firstThread,
+  isFirstThread,
+  workerCount,
+} from "velt/task";
 
 declare c("fl") function fl_init(): i32;
 declare c("fl") function fl_quit(): void;
@@ -39,13 +46,21 @@ function onEvent(n: i32): void {
   );
 }
 
-// A thread of the loop's: its task runs on the first thread, and posts an event.
+// A thread of the loop's: the task it spawns on the first thread runs there, and posts an event;
+// the one it pins to the last worker runs on that one. (A task it spawns with no target goes to
+// worker 0 too, but isn't pinned there: a rescue or a spread may run it on another worker.)
 @ffi.export("fl_from_thread")
 function fromThread(n: i32): void {
-  spawn(async () => {
-    console.log(`a C thread's task on the first thread: ${isFirstThread()}`);
-    postFromThread(n);
-  });
+  const last = workerCount() - 1;
+  const onLast = spawn(async () => currentWorker() === last, { worker: last });
+  spawn(
+    async () => {
+      console.log(`a C thread's task on the first thread: ${isFirstThread()}`);
+      console.log(`a C thread's task on the last worker: ${await onLast}`);
+      postFromThread(n);
+    },
+    { on: firstThread },
+  );
 }
 
 /** Sets the loop up: its wake, for `ForeignLoop.run` (`kind`: descriptor, callback, none). */
