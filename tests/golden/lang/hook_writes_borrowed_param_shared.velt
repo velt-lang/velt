@@ -1,0 +1,128 @@
+// A conversion that runs a hook of the program (`toString`) on a value the function only
+// borrows may change that value: the hook writes `this`. Here the value is an `any`, an
+// interface or a union (the type parameters' cases are in hook_writes_borrowed_param.velt);
+// the caller then reads the field the hook wrote, in debug and release builds alike (#4475).
+
+function heap(a: string): string {
+  return a + "-".repeat(40);
+}
+function junk(): number {
+  return heap("xxxxxxxxxxxxxxxxxxxxxxxxx").length;
+}
+class Inner {
+  s: string = heap("a");
+}
+
+interface Named {
+  c: Inner;
+  name(): string;
+}
+class ForAny {
+  c: Inner = new Inner();
+  xs: Inner[] = [new Inner(), new Inner()];
+  toString(): string {
+    this.c = this.xs[0];
+    junk();
+    return "a";
+  }
+}
+class ForUnion {
+  c: Inner = new Inner();
+  xs: Inner[] = [new Inner(), new Inner()];
+  toString(): string {
+    this.c = this.xs[0];
+    junk();
+    return "u";
+  }
+}
+class ForInterface implements Named {
+  c: Inner = new Inner();
+  xs: Inner[] = [new Inner(), new Inner()];
+  name(): string {
+    return "n";
+  }
+  toString(): string {
+    this.c = this.xs[0];
+    junk();
+    return "i";
+  }
+}
+
+// The conversions.
+function anyTemplate(q: any): number {
+  const s = `${q}`;
+  junk();
+  return s.length;
+}
+function iface(q: Named): number {
+  const s = `${q}`;
+  junk();
+  return s.length;
+}
+function union(q: ForUnion | number): number {
+  const s = `${q}`;
+  junk();
+  return s.length;
+}
+
+// Each caller keeps the `c` it read before the conversion; its caller reads `c` again.
+function anyOf(w: ForAny, q: ForAny): number {
+  const x = w.c;
+  anyTemplate(q);
+  junk();
+  return x.s.length;
+}
+function anyOfSame(w: ForAny): number {
+  const x = w.c;
+  anyTemplate(w);
+  junk();
+  return x.s.length;
+}
+function ifaceOf(w: ForInterface, q: ForInterface): number {
+  const x = w.c;
+  iface(q);
+  junk();
+  return x.s.length;
+}
+function ifaceOfSame(w: ForInterface): number {
+  const x = w.c;
+  iface(w);
+  junk();
+  return x.s.length;
+}
+function unionOf(w: ForUnion, q: ForUnion): number {
+  const x = w.c;
+  union(q);
+  junk();
+  return x.s.length;
+}
+function unionOfSame(w: ForUnion): number {
+  const x = w.c;
+  union(w);
+  junk();
+  return x.s.length;
+}
+
+// Each case in a function of its own, which its callers may be inlined into.
+function caseAny(): void {
+  const o = new ForAny();
+  console.log("any", anyOf(o, o), o.c === o.xs[0]);
+  const p = new ForAny();
+  console.log("any, one argument", anyOfSame(p), p.c === p.xs[0]);
+}
+function caseInterface(): void {
+  const o = new ForInterface();
+  console.log("interface", ifaceOf(o, o), o.c === o.xs[0]);
+  const p = new ForInterface();
+  console.log("interface, one argument", ifaceOfSame(p), p.c === p.xs[0]);
+}
+function caseUnion(): void {
+  const o = new ForUnion();
+  console.log("union", unionOf(o, o), o.c === o.xs[0]);
+  const p = new ForUnion();
+  console.log("union, one argument", unionOfSame(p), p.c === p.xs[0]);
+}
+
+caseAny();
+caseInterface();
+caseUnion();

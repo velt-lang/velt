@@ -111,6 +111,61 @@ pub fn record_reusing<T>(known: BTreeMap<OsString, Read>, f: impl FnOnce() -> T)
     (out, seen.unwrap_or_default())
 }
 
+/// A recording continued on another thread: a thread the recording one hands work to (the type
+/// checker's, which loads the std modules it demands) records with it ([`Carried::record`]),
+/// and the recording thread [`merge`]s what it noted.
+pub struct Carried {
+    known: BTreeMap<OsString, Read>,
+}
+
+/// This thread's recording, to continue on another thread; `None` when it is not recording.
+pub fn carry() -> Option<Carried> {
+    recording().then(|| Carried {
+        known: KNOWN.with(|k| k.borrow().clone()),
+    })
+}
+
+impl Carried {
+    /// [`record_reusing`] with the carried recording's earlier reads, on the thread this runs
+    /// on: what `f` looks at, for [`merge`] on the recording thread.
+    pub fn record<T>(&mut self, f: impl FnOnce() -> T) -> (T, Seen) {
+        let ((out, known), seen) = record_reusing(std::mem::take(&mut self.known), || {
+            let out = f();
+            (out, KNOWN.with(|k| k.take()))
+        });
+        self.known = known;
+        (out, seen)
+    }
+}
+
+/// Add `seen`, noted on another thread ([`Carried::record`]), to this thread's recording; what
+/// this thread noted first is kept.
+pub fn merge(seen: Seen) {
+    SEEN.with(|s| {
+        if let Some(mine) = s.borrow_mut().as_mut() {
+            mine.extend(seen);
+        }
+    });
+}
+
+impl Seen {
+    /// Add `other`'s notes for paths this has none for.
+    pub fn extend(&mut self, other: Seen) {
+        for (p, k) in other.probed {
+            self.probed.entry(p).or_insert(k);
+        }
+        for (p, h) in other.listed {
+            self.listed.entry(p).or_insert(h);
+        }
+        for (p, r) in other.read {
+            self.read.entry(p).or_insert(r);
+        }
+        for (p, h) in other.resolved {
+            self.resolved.entry(p).or_insert(h);
+        }
+    }
+}
+
 /// Note something about `path` when recording.
 fn note(path: &Path, add: impl FnOnce(&mut Seen, OsString)) {
     SEEN.with(|s| {
@@ -370,5 +425,54 @@ mod tests {
         let got: Vec<OsString> = seen.probed.keys().cloned().collect();
         assert_eq!(got, want);
         assert_eq!(*got[1].clone().into_vec().last().unwrap(), 0xff);
+    }
+
+    /// What another thread looks at with a carried recording joins the recording once merged,
+    /// with the earlier reads the recording was given; without a recording nothing is carried.
+    #[test]
+    fn a_recording_carried_to_another_thread_joins_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (known, there, missing) = (
+            tmp.path().join("known.velt"),
+            tmp.path().join("there.velt"),
+            tmp.path().join("missing.velt"),
+        );
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        for path in [&known, &there] {
+            std::fs::write(path, "k").unwrap();
+            let file = std::fs::File::options().write(true).open(path).unwrap();
+            file.set_modified(old).unwrap();
+        }
+        assert!(carry().is_none(), "not recording");
+        let abs = |p: &Path| crate::relpath::absolute(p).into_os_string();
+        let earlier = BTreeMap::from([(
+            abs(&known),
+            Read {
+                stat: stat(&known),
+                hash: "from the last build".into(),
+            },
+        )]);
+        let ((), seen) = record_reusing(earlier, || {
+            read_to_string(&there).unwrap();
+            let mut carried = carry().expect("recording");
+            let (k, t, m) = (known.clone(), there.clone(), missing.clone());
+            let ((), noted) = std::thread::spawn(move || {
+                let noted = carried.record(|| {
+                    read_to_string(&k).unwrap();
+                    read_to_string(&t).unwrap();
+                    is_file(&m);
+                });
+                assert!(!recording(), "the thread's own state is back");
+                noted
+            })
+            .join()
+            .unwrap();
+            merge(noted);
+        });
+        let read = &seen.read[&abs(&known)];
+        assert_eq!(read.hash, "from the last build");
+        assert_eq!(read.stat, stat(&known));
+        assert_eq!(seen.read[&abs(&there)].hash, content_hash(b"k"));
+        assert!(seen.probed.contains_key(&abs(&missing)));
     }
 }

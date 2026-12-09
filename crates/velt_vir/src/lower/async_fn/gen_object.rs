@@ -128,15 +128,19 @@ impl Cx<'_> {
         let free = self.func(Work::GenFree(def, targs.to_vec()));
         let mut relocs = vec![
             (0, Const::Func(info.poll)),
-            (8, Const::Func(close)),
+            (super::generator::TABLE_CLOSE as u32, Const::Func(close)),
             (16, Const::Func(free)),
         ];
         if self.fn_def(def).is_async {
             let start = self.func(Work::AsyncCloseStart(def, targs.to_vec()));
             relocs.push((24, Const::Func(start)));
-        } else if self.throws_in() {
-            let throw = self.func(Work::GenThrow(def, targs.to_vec()));
-            relocs.push((super::gen_send::TABLE_THROW as u32, Const::Func(throw)));
+        } else {
+            let ret = self.func(Work::GenReturn(def, targs.to_vec()));
+            relocs.push((super::generator::TABLE_RETURN as u32, Const::Func(ret)));
+            if self.throws_in() {
+                let throw = self.func(Work::GenThrow(def, targs.to_vec()));
+                relocs.push((super::gen_send::TABLE_THROW as u32, Const::Func(throw)));
+            }
         }
         if self.gen_traced() {
             let trace = self.func(Work::GenTrace(def, targs.to_vec()));

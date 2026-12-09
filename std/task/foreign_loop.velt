@@ -1,0 +1,119 @@
+// velt/task (internal): a foreign event loop hosting the executor on the process's first thread
+// (#2187 step 9, docs/internals/design/foreign-loop.md), for library authors: a GUI toolkit's
+// loop, a game's, an embedding host's, whose calls must happen on that thread and which owns it
+// while it runs.
+// The shape is libuv's for embedders (`uv_run(UV_RUN_NOWAIT)`, `uv_backend_timeout`,
+// `uv_backend_fd`): the foreign loop asks the executor to run what is ready and learns when it
+// next needs to run; other threads wake the loop through data it gave (`ForeignLoopWake`).
+//
+// `ForeignLoop.run(loop, wake)` hands the first thread to `loop` once it has nothing else to
+// run, outside any task (so a task's code is never on the stack under the loop's callbacks).
+// `loop` returns when the foreign loop ends, and `run` resolves with its result. Everything else
+// keeps running meanwhile: tasks on other threads, and the first thread's tasks, timers and
+// sockets in each `runReady()`.
+
+import { fnAddress, rawAlloc, rawFree, slotPut, slotSize, slotTake } from "velt/lang/intrinsics";
+import * as os from "#foreign-loop";
+import * as fl from "velt/lang/hooks/sched_foreign_loop";
+import * as rr from "velt/lang/hooks/sched_foreign_loop_turn";
+import { HandOff } from "velt/sync/hand_off";
+import { ForeignLoopWake } from "./foreign_loop_wake";
+
+/** A foreign event loop hosting the executor on the first thread (module docs). */
+export class ForeignLoop {
+  /**
+   * Runs `loop` on the first thread in place of the executor's wait, once that thread has nothing
+   * else to run; resolves with what it returned. Called from a task on the first thread (`main`'s
+   * start, or a task spawned `{ on: firstThread }`). `loop` calls `ForeignLoop.runReady()`
+   * whenever it wakes; `wake` is how other threads wake it. A run asked for from inside another's
+   * `runReady()` (a modal loop) runs inside it, and the outer loop goes on once it returns.
+   */
+  static async run<T>(loop: () => T, wake: ForeignLoopWake): Promise<T> {
+    const done = shared(new HandOff<T>());
+    const at = rawAlloc(slotSize<() => void>());
+    // SAFETY: `at` has room for the job and holds none; `runJob` takes it, once.
+    unsafe {
+      slotPut<() => void>(at, () => {
+        const left = done.give(loop());
+      });
+    }
+    let refused = "";
+    if (!os.SUPPORTED) {
+      refused = "this OS has no foreign loops yet";
+    } else if (!fl.onFirst()) {
+      refused = "not on the first thread: call it from a task spawned `{ on: firstThread }`";
+    } else if (!os.prepare(fl.reactorBlock(), wake.kind !== fl.WAKE_NONE)) {
+      refused = "the OS refused the descriptor or the thread that watches the executor";
+    } else {
+      fl.request(
+        wake.kind,
+        wake.a,
+        wake.b,
+        fnAddress(runJob),
+        at,
+        fnAddress(os.arm),
+        fnAddress(os.disarm),
+      );
+    }
+    if (refused !== "") {
+      // SAFETY: put above, and nothing else can take it.
+      const job = unsafe { slotTake<() => void>(at) };
+      // SAFETY: from `rawAlloc` of this size, freed once.
+      unsafe {
+        rawFree(at, slotSize<() => void>());
+      }
+      panic(`ForeignLoop.run: ${refused}`);
+    }
+    const r = await done.wait();
+    if (r === null) {
+      panic("ICE: ForeignLoop.run ended without the loop's result");
+    }
+    return r;
+  }
+
+  /**
+   * Runs what is ready on the first thread, until nothing is: from the foreign loop, whenever it
+   * wakes (its wake, a readable `ForeignLoop.fd()`, its timer). Returns the ms until the
+   * executor next needs to run (-1: not until something wakes it), for a loop that arms its own
+   * timer. Outside a run when none ran yet, or while a task's code is on the stack (a loop a task
+   * entered by itself, not through `run`), it stops the program with a message saying which; a
+   * late wake, after a run's loop returned, runs nothing and returns -1.
+   */
+  static runReady(): i64 {
+    const ms = rr.runReady();
+    if (ms === rr.OFF_FIRST) {
+      panic("ForeignLoop.runReady: not on the first thread");
+    }
+    if (ms === rr.NO_RUN) {
+      panic("ForeignLoop.runReady: no ForeignLoop.run has run a loop yet");
+    }
+    if (ms === rr.UNDER_A_TASK) {
+      panic(
+        "ForeignLoop.runReady: a task's code entered this loop itself: enter it with ForeignLoop.run",
+      );
+    }
+    return ms;
+  }
+
+  /**
+   * A descriptor a foreign loop may watch instead of a wake: readable when the first thread has
+   * something to run (a socket of its tasks, another thread's wake). -1 where there is none
+   * (Linux has one).
+   */
+  static fd(): i32 {
+    const rb = fl.reactorBlock();
+    return os.SUPPORTED && rb !== 0 ? os.fd(rb) : -1;
+  }
+}
+
+/** The job of a run (`ForeignLoop.run`), called by the executor with its slot. */
+function runJob(at: usize): usize {
+  // SAFETY: `run` put the job at `at`; taken once.
+  const job = unsafe { slotTake<() => void>(at) };
+  // SAFETY: from `rawAlloc` of this size, freed once.
+  unsafe {
+    rawFree(at, slotSize<() => void>());
+  }
+  job();
+  return 0;
+}

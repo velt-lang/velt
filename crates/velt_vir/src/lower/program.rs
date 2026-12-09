@@ -78,6 +78,7 @@ impl<'h> Cx<'h> {
             cur_tuple_writes: vec![],
             cur_read_params: vec![],
             extern_map: FxHashMap::default(),
+            c_shapes: Vec::new(),
             statics: vec![],
             module_desc: None,
             static_atomics: FxHashMap::default(),
@@ -717,6 +718,7 @@ pub(super) fn work_target(work: &mut Work) -> Option<(&mut DefId, &mut Vec<TyId>
         | Work::AsyncDrop(d, a)
         | Work::AsyncCloseStart(d, a)
         | Work::GenThrow(d, a)
+        | Work::GenReturn(d, a)
         | Work::ValuePoll(d, a)
         | Work::ValueDrop(d, a)
         | Work::GenNew(d, a)
@@ -746,6 +748,7 @@ pub(super) fn work_def(work: &Work) -> Option<DefId> {
         | Work::AsyncDrop(d, _)
         | Work::AsyncCloseStart(d, _)
         | Work::GenThrow(d, _)
+        | Work::GenReturn(d, _)
         | Work::ValuePoll(d, _)
         | Work::ValueDrop(d, _)
         | Work::GenNew(d, _)
