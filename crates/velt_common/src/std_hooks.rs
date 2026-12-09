@@ -666,6 +666,8 @@ with_inspect_hooks! {
     call_opt_on => lang_this_fn, "callOptOn", sig((&any, move any, &Fn(() -> [any])) -> any);
     /// A function value whose `this` is bound at the call (`this_fn_expr.rs`, `velt_vir` `this_fn.rs`).
     this_fn => lang_this_fn, "ThisFn", class, lowered;
+    /// The one `ThisFn` of a declared function with a `this: any` parameter (`this_fn_expr.rs`).
+    this_fn_of => lang_this_fn_declared, "thisFnOf", sig((move string, move Fn(() -> ThisFn)) -> ThisFn);
     /// An object literal's method that takes the object first, read as a value through `any`
     /// (`velt_vir` `any_get_body`): the method and the object it was read from.
     literal_method => lang_this_fn_literal_method, "literalMethod", sig((move any, move any) -> any), lowered;
