@@ -1,0 +1,35 @@
+// `x as T` of a `T | undefined` or `T | null` (#1710): the present value, read as `x!` reads it,
+// for a number, a string, a class instance and an array; `Map.get`, a function's result and a
+// variable. Node twin: cast_present_value.mjs.
+
+class Box {
+  label: string;
+  constructor(label: string) {
+    this.label = label;
+  }
+}
+
+function f(): number | undefined {
+  return 2;
+}
+
+function maybe(k: string): string | null {
+  return k === "" ? null : k + "!";
+}
+
+function main() {
+  const m = new Map<string, number>([["a", 1]]);
+  const v = m.get("a") as number;
+  console.log(v + (f() as number));
+  const s = maybe("hi") as string;
+  console.log(s.length, s);
+  const boxes = new Map<string, Box>([["b", new Box("bx")]]);
+  const b = boxes.get("b") as Box;
+  console.log(b.label);
+  const kept: string | undefined = "x" as string | undefined;
+  const t = kept as string;
+  console.log(t, kept);
+  const arr: number[] | undefined = [1, 2] as number[] | undefined;
+  console.log((arr as number[]).length);
+  console.log((m.get("a") as number) * 10);
+}

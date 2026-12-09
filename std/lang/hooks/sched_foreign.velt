@@ -240,8 +240,9 @@ const MAIN_BEGUN = new Atomic<bool>(false);
  * start of one poll of it. It becomes `main`'s root task (`mainBegins`): Node runs the modules'
  * code and `main()` as one macrotask, so the microtasks the initializers queued run after
  * `main`'s synchronous code, in one queue with its own. A timer they set names it, so no other
- * worker gives its turn before that poll ends (sched_order_pass.velt `busy`); the promises they
- * start are its own. 0 at any other time.
+ * worker gives its turn before that poll ends, the root's first (sched_order_pass.velt `busy`,
+ * also while the root waits in a queue: sched_task.velt `OPENING`); the promises they start are
+ * its own. 0 at any other time.
  */
 export function initTask(e: usize): usize {
   if (MAIN_BEGUN.load("acquire") || !pt.isProgramThread() || t.here() !== e) {
