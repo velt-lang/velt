@@ -17,6 +17,7 @@ declare c("fl") function fl_run(extra_fd: i32): i64;
 declare c("fl") function fl_modal_fd(): i32;
 declare c("fl") function fl_run_modal(): i64;
 declare c("fl") function fl_quit_modal(): void;
+declare c("fl") function fl_modal_turns(): i64;
 declare c("fl") function fl_run_ready_now(): i64;
 declare c("fl") function fl_post_from_thread(n: i32): i32;
 declare c("fl") function fl_call_from_thread(n: i32): i32;
@@ -98,6 +99,12 @@ export function run(watch: bool): i64 {
   const fd = watch ? ForeignLoop.fd() : -1;
   // SAFETY: runs the loop, which calls back into Velt on this thread.
   return unsafe { fl_run(fd) };
+}
+
+/** The turns of the modal loop running, the one under way included (0: none runs). */
+export function modalTurns(): i64 {
+  // SAFETY: no precondition.
+  return unsafe { fl_modal_turns() };
 }
 
 /** Runs the modal loop until `quitModal()`, with its own wake. */
