@@ -236,15 +236,26 @@ fn walk_units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {
     set
 }
 
-/// The modules the program's modules and the prelude's import, transitively: what the loader
-/// loads when std is loaded on demand, by module index.
+/// The modules the program's modules, the prelude's and those lowering calls into by name (the
+/// std hooks', the helpers': `super::super::called_by_name`) import, transitively: what the
+/// loader loads when std is loaded on demand, by module index.
 fn import_closure(cx: &Ctx) -> Vec<bool> {
     let n = cx.modules.len();
+    let hooks: Vec<String> = (velt_common::std_hooks::HOOKS.iter())
+        .filter_map(|h| velt_common::std_modules::rel(h.module_entry))
+        .map(|rel| format!("std/{rel}"))
+        .collect();
+    let by_name = |path: &str| {
+        super::super::called_by_name(path) || hooks.iter().any(|h| super::super::in_module(path, h))
+    };
     let mut seen = vec![false; n];
     let mut todo: Vec<usize> = (0..n)
         .filter(|&m| {
             let module = &cx.modules[m];
-            !module.is_std || m == cx.root || module.path.starts_with("std/prelude/")
+            !module.is_std
+                || m == cx.root
+                || module.path.starts_with("std/prelude/")
+                || by_name(&module.path)
         })
         .collect();
     while let Some(m) = todo.pop() {
