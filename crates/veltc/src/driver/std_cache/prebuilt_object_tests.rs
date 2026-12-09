@@ -1,5 +1,6 @@
 //! The object's refusals on hand-built programs: state a program shares ([`shares_nothing`]),
-//! and entry points lowered otherwise than values cross ([`crosses`]).
+//! and entry points lowered otherwise than values cross ([`crosses`]). And an object built from
+//! std allocates as its kind says.
 
 use super::*;
 use velt_common::hook_sig::{FnSig, Param};
@@ -458,4 +459,40 @@ fn the_world_calls_a_hook_with_a_mut_param_directly() {
         src.contains(&format!("  const f = h{new};\n  f(0);\n")),
         "{src}"
     );
+}
+
+/// The undefined symbols of an object, as C names them (no leading `_` of Mach-O's).
+fn undefined(object: &[u8]) -> Vec<String> {
+    use object::{BinaryFormat, Object, ObjectSymbol};
+    let file = object::File::parse(object).expect("an object file");
+    let macho = file.format() == BinaryFormat::MachO;
+    (file.symbols())
+        .filter(|s| s.is_undefined())
+        .filter_map(|s| s.name().ok())
+        .map(|n| match macho {
+            true => n.strip_prefix('_').unwrap_or(n).to_string(),
+            false => n.to_string(),
+        })
+        .collect()
+}
+
+/// An object allocates as its kind says, end to end: the object of `toPrecision`'s module,
+/// compiled for the host, makes strings. Only a `Runtime` object calls the runtime's allocator.
+/// A release build's (`Hooks`) and a debug build's (`Checks`) call mimalloc directly, through
+/// std's hooks. Tests link a debug runtime, so no build of theirs makes a `Hooks` object; this one
+/// checks that kind's lowering.
+#[test]
+fn an_object_allocates_as_its_kind_says() {
+    let std_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+    let target = velt_codegen_llvm::host_triple();
+    for heap in [ObjectHeap::Runtime, ObjectHeap::Hooks, ObjectHeap::Checks] {
+        let built = build("lang_hooks_number_digits", &std_root, &target, None, heap)
+            .unwrap_or_else(|e| panic!("{heap:?}: {e}"));
+        let u = undefined(&built.object);
+        let calls = |names: &[&str]| u.iter().any(|s| names.contains(&s.as_str()));
+        let runtime = calls(&["velt_rt_alloc", "velt_rt_realloc", "velt_rt_free"]);
+        let mimalloc = calls(&["mi_malloc", "mi_realloc", "mi_free"]);
+        assert_eq!(runtime, heap == ObjectHeap::Runtime, "{heap:?}: {u:?}");
+        assert_eq!(mimalloc, heap != ObjectHeap::Runtime, "{heap:?}: {u:?}");
+    }
 }
