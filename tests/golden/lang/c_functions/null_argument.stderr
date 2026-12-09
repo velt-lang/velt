@@ -1,0 +1,1 @@
+panic: C passed NULL for parameter 1 of `started`, a `Ptr<T>`, through a C function pointer: declare it `Ptr<T> | null`

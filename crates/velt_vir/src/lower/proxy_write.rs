@@ -70,6 +70,10 @@ impl FnLower<'_, '_> {
                     return lw.proxy_private(&name);
                 }
                 lw.view_member_error(&u, &name, true);
+                // The trap's error routed as a call's (proxy_routed.rs).
+                if lw.proxy_set_routed(&u, &name, &Place::local(val), fty) {
+                    return;
+                }
                 let key = lw.proxy_key_addr(&name);
                 let vp = lw.addr(Place::local(val));
                 let f = lw.cx.func(Work::Glue(Glue::ProxySet, fty));

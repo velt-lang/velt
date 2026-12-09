@@ -44,6 +44,26 @@ pub(crate) struct IfaceWrites {
     )>,
     /// Reads of array fields through interfaces at dynamic arguments (`iface_field`).
     pub(crate) array_reads: crate::body::expr::iface_field::ArrayReads,
+    /// Every check of a write of a part of a field through an interface: `(interface, field,
+    /// write)`, appended each time the write is checked, also when the marks above are already
+    /// set. A rolled-back check drops its own as it drops its diagnostics (`body::recheck`
+    /// `Lens`): the writes left are those of the program's final checks, and the implementations
+    /// that cannot take them are reported from these once every body is checked
+    /// ([`Ctx::check_adapter_writes`]). A write checked only in a trial that is abandoned (an
+    /// overload candidate) reports nothing, and one whose check is undone and done again, after
+    /// its marks were kept, still reports (#4593).
+    pub(crate) part_sites: Vec<(DefId, usize, Span)>,
+    /// Every check of a write through an interface, of a field or a part of one: `(interface,
+    /// write)`, undone with a rolled-back check as [`Self::part_sites`] is. The interface's
+    /// `written` mark and setters outlive such a check, so the implementations that cannot be
+    /// written through ([`Self::setterless`]) are reported from these writes once every body is
+    /// checked: a write checked only in an abandoned trial reports nothing.
+    pub(crate) write_sites: Vec<(DefId, Span)>,
+    /// Implementations that cannot be written through, by `Ctx::impls` index: an object literal
+    /// with a getter and no setter for a field (its span and the field's name), or one made with
+    /// no setters at all (`None`). Recorded when made, undone with a rolled-back check that made
+    /// it, and reported when a write through their interface is left ([`Self::write_sites`]).
+    pub(crate) setterless: Vec<(u32, Option<(Span, String)>)>,
 }
 
 /// How an implementation stores one interface field.
@@ -167,18 +187,26 @@ impl Ctx<'_> {
     }
 
     /// A part of field `field` of `iface` is written through the interface at `span` (its
-    /// setter writes the changed part back). Reports the implementations that cannot take it
-    /// (an object literal's getter without a setter for a `readonly` field, a class's `get`
-    /// accessor) and returns false then.
+    /// setter writes the changed part back). Returns false when an implementation cannot take
+    /// it (an object literal's getter without a setter for a `readonly` field, a class's `get`
+    /// accessor), which is reported once every body is checked ([`IfaceWrites::part_sites`]).
     pub(crate) fn mark_part_written(&mut self, iface: DefId, field: usize, span: Span) -> bool {
         self.note_field_written(iface, field, span);
         if !self.mark_iface_written(iface, span) {
             return false;
         }
+        self.iface_writes.part_sites.push((iface, field, span));
         if self.iface_writes.parts.contains_key(&(iface, field)) {
             return true;
         }
         self.iface_writes.parts.insert((iface, field), span);
+        self.part_refusals(iface, field).is_empty()
+    }
+
+    /// The implementations of `iface` that cannot take a write of a part of field `field`, by
+    /// where each is declared: `(span, field name, the class)`, without a class for an object
+    /// literal's getter without a setter.
+    fn part_refusals(&self, iface: DefId, field: usize) -> Vec<(Span, String, Option<DefId>)> {
         let mut found = vec![];
         for (&i, srcs) in &self.iface_writes.sources {
             if self.impls[i as usize].iface != iface {
@@ -199,14 +227,26 @@ impl Ctx<'_> {
             }
         }
         found.sort_by_key(|(s, _, _)| (s.file, s.lo, s.hi));
-        let ok = found.is_empty();
-        for (at, name, class) in found {
-            match class {
-                Some(d) => self.accessor_part(iface, d, &name, Some(span)),
-                None => self.part_unwritable(iface, at, &name),
+        found
+    }
+
+    /// Once every body is checked: the implementations that cannot take a part write left by the
+    /// program's final checks ([`IfaceWrites::part_sites`]), each once per interface and field,
+    /// with the first such write as the label (as the first check of a write reported them).
+    fn report_part_refusals(&mut self) {
+        let sites = std::mem::take(&mut self.iface_writes.part_sites);
+        let mut seen: FxHashSet<(DefId, usize)> = FxHashSet::default();
+        for (iface, field, write) in sites {
+            if !seen.insert((iface, field)) {
+                continue;
+            }
+            for (at, name, class) in self.part_refusals(iface, field) {
+                match class {
+                    Some(d) => self.accessor_part(iface, d, &name, Some(write)),
+                    None => self.part_unwritable(iface, at, &name),
+                }
             }
         }
-        ok
     }
 
     /// A part of field `name` of `iface` is changed through it (at `write`, when known) and
@@ -296,6 +336,15 @@ impl Ctx<'_> {
     }
 
     pub(crate) fn note_setters(&mut self, index: u32, srcs: Vec<SetterSrc>) {
+        // A getter without a setter: an error once a write through the interface is left
+        // (`report_setterless`).
+        let missing = srcs.iter().find_map(|s| match s {
+            SetterSrc::Missing { span, name } => Some((*span, name.clone())),
+            _ => None,
+        });
+        if let Some(m) = missing {
+            self.iface_writes.setterless.push((index, Some(m)));
+        }
         self.iface_writes.sources.insert(index, srcs);
         let iface = self.impls[index as usize].iface;
         if self.iface_written(iface) {
@@ -307,6 +356,7 @@ impl Ctx<'_> {
     /// implementations have setter slots. Returns false (after reporting) when one of them
     /// cannot be written through.
     pub(crate) fn mark_iface_written(&mut self, iface: DefId, span: Span) -> bool {
+        self.iface_writes.write_sites.push((iface, span));
         if self.iface_written(iface) {
             return true;
         }
@@ -334,19 +384,46 @@ impl Ctx<'_> {
         true
     }
 
-    /// An implementation of `iface` with no setters is created after a write through `iface`
-    /// (where the write is): reported as when it existed at the write.
+    /// An implementation of `iface` with no setters is created after a write through `iface`:
+    /// reported as when it existed at the write, once a write through `iface` is left
+    /// (`report_setterless`).
     pub(crate) fn no_setters_after_write(&mut self, index: u32) {
-        let iface = self.impls[index as usize].iface;
-        let Some(&span) = self.iface_writes.written.get(&iface) else {
-            return;
-        };
-        let ty = self.impls[index as usize].ty;
-        let (iname, tn) = (self.iface_name(iface), self.display(ty));
-        self.err(
-            format!("writing a field through `{iname}` is not supported yet: `{tn}` implements it in a way that has no setters"),
-            span,
-        );
+        self.iface_writes.setterless.push((index, None));
+    }
+
+    /// Once every body is checked: each implementation that cannot be written through
+    /// ([`IfaceWrites::setterless`]) whose interface a write left by the program's final checks
+    /// goes through ([`IfaceWrites::write_sites`]), once.
+    fn report_setterless(&mut self) {
+        let list = std::mem::take(&mut self.iface_writes.setterless);
+        let sites = std::mem::take(&mut self.iface_writes.write_sites);
+        let mut seen: FxHashSet<u32> = FxHashSet::default();
+        for (index, missing) in list {
+            let iface = self.impls[index as usize].iface;
+            let Some(&(_, write)) = sites.iter().find(|(i, _)| *i == iface) else {
+                continue;
+            };
+            if !seen.insert(index) {
+                continue;
+            }
+            let iname = self.iface_name(iface);
+            match missing {
+                Some((span, name)) => self.error(
+                    Diagnostic::error(
+                        format!("this object literal has a getter but no setter for `{name}`, which is written through `{iname}`"),
+                        span,
+                    )
+                    .with_note(format!("add `set {name}(v)` to the object literal")),
+                ),
+                None => {
+                    let tn = self.display(self.impls[index as usize].ty);
+                    self.err(
+                        format!("writing a field through `{iname}` is not supported yet: `{tn}` implements it in a way that has no setters"),
+                        write,
+                    );
+                }
+            }
+        }
     }
 
     /// Has field `field` of `iface` (or a part of it) been written through the interface?
@@ -440,9 +517,12 @@ impl Ctx<'_> {
             .or_insert(span);
     }
 
-    /// Once every body is checked: report the adapter fields written through their interface
+    /// Once every body is checked: report the part writes an implementation cannot take
+    /// ([`IfaceWrites::part_sites`]), and the adapter fields written through their interface
     /// that do not convert back ([`IfaceWrites::unwritable`]).
     pub(crate) fn check_adapter_writes(&mut self) {
+        self.report_part_refusals();
+        self.report_setterless();
         let list = std::mem::take(&mut self.iface_writes.unwritable);
         let mut reported = FxHashSet::default();
         for (parts, field) in list {
@@ -499,8 +579,17 @@ impl Ctx<'_> {
         }
     }
 
-    /// Appends the setters of implementation `index` (once).
+    /// Appends the setters of implementation `index` (once). They outlive a rolled-back check
+    /// that made them (the first write through the interface may be checked inside one, such as
+    /// the body of a generic function first named in a class field's initializer): the table
+    /// keeps them, and the interface stays written.
     fn add_setters(&mut self, index: u32) {
+        let mark = self.impl_fns_mark();
+        self.add_setters_now(index);
+        self.keep_impl_fns_since(mark);
+    }
+
+    fn add_setters_now(&mut self, index: u32) {
         let imp = &self.impls[index as usize];
         let iface = imp.iface;
         let Some(i) = self.iface(iface) else {
@@ -538,11 +627,11 @@ impl Ctx<'_> {
                 {
                     defs.push(def)
                 }
-                SetterSrc::Method { d, name, .. } | SetterSrc::GetterOnly { d, name, .. }
+                // A part of the field is written: it can't take that (reported from the writes
+                // left once every body is checked, `report_part_refusals`).
+                SetterSrc::Method { .. } | SetterSrc::GetterOnly { .. }
                     if self.iface_writes.parts.contains_key(&(iface, k)) =>
                 {
-                    let write = self.iface_writes.parts.get(&(iface, k)).copied();
-                    self.accessor_part(iface, d, &name, write);
                     return;
                 }
                 SetterSrc::Method { def, .. } => defs.push(def),
@@ -579,26 +668,18 @@ impl Ctx<'_> {
                 } => defs.push(crate::collect::getters::getter_only_setter(
                     self, d, self_ty, &name, ty,
                 )),
-                SetterSrc::Missing { span, name } => {
-                    let iname = self.iface_name(iface);
-                    self.error(
-                        Diagnostic::error(
-                            format!("this object literal has a getter but no setter for `{name}`, which is written through `{iname}`"),
-                            span,
-                        )
-                        .with_note(format!("add `set {name}(v)` to the object literal")),
-                    );
-                    return;
-                }
+                // It can't take a write: reported once a write through the interface is left
+                // (`report_setterless`).
+                SetterSrc::Missing { .. } => return,
                 SetterSrc::Unwritable {
-                    span,
                     name,
                     d,
                     self_ty,
                     ty,
+                    ..
                 } => {
+                    // As above (`report_part_refusals`).
                     if self.iface_writes.parts.contains_key(&(iface, k)) {
-                        self.part_unwritable(iface, span, &name);
                         return;
                     }
                     defs.push(crate::collect::getters::unused_setter(
@@ -680,7 +761,8 @@ impl Ctx<'_> {
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     IfaceWrites {
-        written, sources, parts, copied_names, fields, unwritable, array_reads,
+        written, sources, parts, copied_names, fields, unwritable, array_reads, part_sites,
+        write_sites, setterless,
     }
 }
 crate::units::codec::enums! {

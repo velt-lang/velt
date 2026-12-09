@@ -5,6 +5,9 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
+use super::fn_pointer::split_fn_pointer;
+pub use super::fn_pointer::CFnSig;
+
 /// A function of the headers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CFunction {
@@ -385,8 +388,29 @@ impl Headers {
 
     fn resolve_in(&self, written: &str, long_bits: u32, names: &mut Vec<String>) -> CType {
         let compact: String = written.chars().filter(|c| !c.is_whitespace()).collect();
+        // A pointer to a function pointer (`void (**)(int)`, what C writes a callback into).
+        if let Some(at) = written.find("(**") {
+            let one = format!("{}(*{}", &written[..at], &written[at + 3..]);
+            return CType::Pointer {
+                pointee: Box::new(self.resolve_in(&one, long_bits, &mut Vec::new())),
+                is_const: false,
+                pointee_names: vec![],
+            };
+        }
         if compact.contains("(*") || compact.contains("(^") {
-            return CType::FunctionPointer;
+            // Each part is shorter than the whole, so this ends.
+            let sig = (!compact.contains("(^"))
+                .then(|| split_fn_pointer(written))
+                .flatten()
+                .map(|(ret, params, variadic)| {
+                    let resolve = |t: &str| self.resolve_in(t, long_bits, &mut Vec::new());
+                    Box::new(CFnSig {
+                        ret: resolve(&ret),
+                        params: params.iter().map(|p| resolve(p)).collect(),
+                        variadic,
+                    })
+                });
+            return CType::FunctionPointer(sig);
         }
         let t = clean(written);
         // `char *const` is a constant pointer: the `const` after the `*` is the pointer's own.
@@ -529,7 +553,9 @@ pub enum CType {
         bits: u32,
         signed: Option<bool>,
     },
-    FunctionPointer,
+    /// A pointer to a function, with its signature when the check can read it (`int (*)(const
+    /// void *, const void *)`; not a block, `int (^)(int)`, nor a function returning one).
+    FunctionPointer(Option<Box<CFnSig>>),
     /// A type the check doesn't know (`__int128`, a vector type).
     Unknown(String),
 }

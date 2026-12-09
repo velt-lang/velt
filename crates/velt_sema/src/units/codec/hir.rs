@@ -614,8 +614,11 @@ enums! {
         245 => KeyOrderWord,
         246 => KeyOrderSet,
         247 => ConcatToString,
-        248 => AnyReflectOptional,
-        // 249..=255 are the tags left (a `u8`).
+        248 => CFunctionOf,
+        249 => CFunctionCall,
+        // 250 is #4330's `SpreadLen`.
+        251 => AnyReflectOptional,
+        // 252..=255 are the tags left (a `u8`).
     }
 }
 

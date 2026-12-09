@@ -1,0 +1,50 @@
+// A typed proxy's field read and write throw what its traps throw when a destructuring
+// assignment gave the handler its `get` or `set` trap (#4396): the gate follows every name
+// `[h] = [...]` and `({ h } = ...)` write. Each `catch` takes the trap's error, as in Node.
+// Node twin: proxy_typed_field_handler_destructured.mjs.
+class SigxError extends Error {}
+
+class Item {
+  name: string = "i";
+  rank: number = 1;
+}
+
+function rank(it: Item): number {
+  return it.rank;
+}
+
+let g: ProxyHandler<any> = {};
+[g] = [
+  {
+    get(t: any, k: any, r: any): any {
+      if (k === "rank") {
+        throw new SigxError("read rank");
+      }
+      return Reflect.get(t, k, r);
+    },
+  },
+];
+const it = new Proxy(new Item(), g) as Item;
+try {
+  console.log(rank(it));
+} catch (e) {
+  console.log("caught", e instanceof SigxError, (e as Error).message);
+}
+
+let s: ProxyHandler<any> = {};
+({ s } = {
+  s: {
+    set(t: any, k: any, v: any, r: any): boolean {
+      throw new SigxError("write " + String(k));
+    },
+  },
+});
+const it2 = new Proxy(new Item(), s) as Item;
+try {
+  it2.rank = 2;
+  console.log("written");
+} catch (e) {
+  console.log("caught", e instanceof SigxError, (e as Error).message);
+}
+console.log("rank", rank(it2));
+console.log("end");
