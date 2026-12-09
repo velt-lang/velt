@@ -349,6 +349,7 @@ enums! {
     @fielded FnWrapped {
         0 => Local(a),
         1 => Fn(a, b),
+        2 => Rest(a),
     }
     @fielded FreshClosure {
         0 => New(a),
@@ -616,7 +617,9 @@ enums! {
         247 => ConcatToString,
         248 => CFunctionOf,
         249 => CFunctionCall,
-        // 250..=255 are the tags left (a `u8`).
+        250 => IsRestWrapper,
+        251 => RestOf,
+        // 252..=255 are the tags left (a `u8`).
     }
 }
 

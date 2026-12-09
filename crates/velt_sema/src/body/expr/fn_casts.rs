@@ -318,11 +318,21 @@ impl FnCx<'_, '_> {
     /// reach it in Node; Velt's function of type `F` would be called without them (#2787). An
     /// arrow's type follows the cast's, so it is read off the syntax; any other operand is
     /// checked by its type once checked ([`Self::dropped_rest_value`]).
+    ///
+    /// An arrow taking only `...args: unknown[]` cast to a type whose call takes no parameters
+    /// is a rest wrapper, whose conversions to types taking parameters pass them on (#4412,
+    /// `rest_wrappers.rs`): not reported.
     pub(super) fn dropped_rest_cast(&mut self, expr: &ast::Expr, target: TyId, span: Span) -> bool {
         let x = strip_parens(expr);
         let (own_fixed, own_rest) = match &x.kind {
             ast::ExprKind::Arrow { params, .. } => {
                 let rest = params.last().is_some_and(|p| p.rest);
+                if let ([p], true) = (params.as_slice(), rest) {
+                    let t = p.ty.as_ref().map(|t| self.resolve(t));
+                    if t.is_some_and(|t| self.unknown_array(t)) && self.no_params(target) {
+                        return false;
+                    }
+                }
                 (params.len() - usize::from(rest), rest)
             }
             ast::ExprKind::Ident(_) => match self.named_fn_sig(x, false) {
@@ -359,6 +369,18 @@ impl FnCx<'_, '_> {
         };
         let (fixed, rest) = (params.len() - usize::from(*rest), *rest);
         rest && self.rest_dropped(fixed, target, span)
+    }
+
+    /// Is `target` a function type (or callable object type) whose call takes no parameters,
+    /// where a frame holds a rest wrapper's local (`rest_wrappers.rs`)?
+    fn no_params(&mut self, target: TyId) -> bool {
+        if self.cx.ty.has_error(target) || self.frameless() {
+            return false;
+        }
+        let Some(f) = self.call_type(target) else {
+            return false;
+        };
+        matches!(self.cx.ty.kind(f), TyKind::FnPtr { params, rest: false, .. } if params.is_empty())
     }
 
     /// Is `target` a function type (or callable object type) without a rest parameter?

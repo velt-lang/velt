@@ -172,6 +172,15 @@ pub enum Intrinsic {
     /// an array (#3513); true for a primitive and for a frozen literal's type (readonly fields),
     /// else false (#2623)
     IsFrozen,
+    /// Compiler-internal (no source syntax): `(f: borrow () => R) -> bool`, whether the function
+    /// value `f` is a rest wrapper (`FnWrapped::Rest`, hir_encodings.md "Function wrappers"): a
+    /// rest function cast to a type passing it no arguments. Always false in a program that makes
+    /// none. Additive.
+    IsRestWrapper,
+    /// Compiler-internal (no source syntax): `(f: borrow () => R) -> (...args: unknown[]) => R`,
+    /// owned: the rest function the rest wrapper `f` calls, shared (valid only where
+    /// `IsRestWrapper(f)` is true). Additive.
+    RestOf,
     /// std only (std/prelude/promise.velt): `transfer<T>(value: T) -> T`, the value made safe for
     /// another task (moved where this task held the only reference, deep-copied where it is still
     /// shared; velt_vir transfer.rs), like a `spawn` argument. Also emitted by sema around a value

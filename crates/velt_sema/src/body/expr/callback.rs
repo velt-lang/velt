@@ -187,6 +187,18 @@ impl FnCx<'_, '_> {
             Wrap::Call
         };
         let callee = self.callback_callee(arg);
+        // A `() => R` that may be a rest wrapper (`rest_wrappers.rs`).
+        if let Callee::Value(v, _) = &callee {
+            if wrap == Wrap::Call && passes_undefined == 0 && self.adapts_rest(v.ty, expected) {
+                let exact = self.exact_fn(v);
+                (self.cx).note_fn_widen_unwrapping(v.ty, expected, arg.span, exact);
+                let Callee::Value(v, _) = callee else {
+                    unreachable!("ICE: callee changed");
+                };
+                let h = self.unwrapping_adapter(v, expected);
+                return Some(self.coerce(h, exp));
+            }
+        }
         // `crate::fn_hiding`: parameters the wrapper passes nothing, or a value's type passed
         // more arguments than it lists (a declared function's own parameters are its type's).
         let own = sig.shape();

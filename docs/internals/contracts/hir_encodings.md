@@ -518,6 +518,20 @@ converted to a function type) to a `FnWrapped` (`hir/fresh.rs`), the function it
 - `Local(l)`: the value in local `l` of the function making the wrapper, which the wrapper
   captures (`{ const f = value; (p…) => f(p…) }`): a function value, or an `any` holding one;
 - `Fn(def, type_args)`: the module-level function the wrapper calls by name.
+- `Rest(l)` (#4412, additive): a `Local(l)` whose value is a rest function `(...args: unknown[])
+  => R` the wrapper calls with no arguments as a `() => R` of the same result type and error set
+  (an arrow cast to a callable object type whose call takes no parameters, sigx's
+  `defineFactory`; velt_sema `rest_wrappers.rs`).
+
+A conversion of a `() => R` to a function type taking parameters (none of them optional or
+`void`) tests the value: `{ const g = value; if IsRestWrapper(g) { const o = RestOf(g); (p…) =>
+o(p…) } else { (p…) => g() } }` (`Intrinsic::IsRestWrapper`, `Intrinsic::RestOf`), so a rest
+wrapper's function gets every argument, packed into its rest array, as in Node. A conversion to
+another `() => R2` keeps a rest wrapper one, of `(...args) => o(...args)`. The `any` apply slot
+of a `() => R` calls a rest wrapper's function with every argument too. A program that makes a
+rest wrapper and tests for one gives rest wrappers the wrapper bit and header below with kind 2
+(followed as kind 0 is), whether or not it compares function values; in any other no value is
+one, and lowering keeps only the `else` branch.
 
 In JavaScript the converted function is the same object, so a program comparing function values
 gives such a wrapper (one capturing only `l`, by move, or a named one capturing nothing; not

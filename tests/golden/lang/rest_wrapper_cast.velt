@@ -1,0 +1,48 @@
+// A function taking only a rest parameter cast to a callable object type whose call takes no
+// parameters keeps its rest call (#4412, sigx's `defineFactory`): TypeScript keeps the function,
+// so a later conversion to a type taking parameters passes them on, as Node does.
+interface Injectable<T> {
+    (): T;
+    _token: symbol;
+}
+
+type Factory<TArgs extends unknown[], T> = ((...args: TArgs) => T) & { _token: symbol };
+
+function define<T>(setup: (...args: unknown[]) => T): Injectable<T>;
+function define<T, T1>(setup: (p1: T1) => T): Factory<[T1], T>;
+function define<T, T1, T2>(setup: (p1: T1, p2: T2) => T): Factory<[T1, T2], T>;
+function define<T>(setup: (...args: unknown[]) => T) {
+    const useFn = ((...args: unknown[]) => setup(...args)) as Injectable<T>;
+    useFn._token = Symbol("f");
+    return useFn;
+}
+
+const useGreeting = define((name: string) => "hello " + name);
+console.log(useGreeting("velt"));
+const useRepeat = define((s: string, k: number) => s.repeat(k));
+console.log(useRepeat("ab", 3));
+const useAnswer = define(() => 42);
+console.log(useAnswer(), typeof useAnswer._token);
+
+// A callable object whose call takes no parameters converted to one taking a parameter.
+interface Thunk {
+    (): number;
+    label: string;
+}
+type Unary = ((x: number) => number) & { label: string };
+const t = ((...args: unknown[]) => args.length) as Thunk;
+t.label = "t";
+const u: Unary = t;
+console.log(u(5), t(), u.label);
+
+// A plain function type, and an arrow so typed by its variable.
+type Zero<T> = () => T;
+function plain(): void {
+    const z = ((...args: unknown[]) => "n=" + args.length) as Zero<string>;
+    const two: (a: number, b: string) => string = z;
+    console.log(two(1, "x"), z());
+    const h: () => number = (...xs: unknown[]) => xs.length;
+    const w: (x: number, y: string) => number = h;
+    console.log(w(1, "a"), h());
+}
+plain();
