@@ -1,0 +1,12 @@
+// A type-only import binds no value, so a top-level variable of the root file may take its name,
+// as TypeScript and Node allow (#2336): `import type { T }` and `import type { Shape }` next to
+// `const T` and `let Shape`. Node twin: import_type_local_name.mjs.
+import type { T } from "./_import_type_local_name_lib";
+import type { Shape } from "./_import_type_local_name_lib";
+
+const T = 2;
+let Shape = "shape";
+const n: T = 3;
+const s: Shape = { n: T + n };
+Shape += "!";
+console.log(T, Shape, n, s.n);
