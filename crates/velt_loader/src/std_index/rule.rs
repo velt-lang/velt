@@ -269,7 +269,7 @@ fn adds_to_vector_type(e: &ast::ExtendDecl, ty: &str) -> bool {
 }
 
 /// [`ExtendMember::ty`] of `e`'s target.
-fn extended_type(e: &ast::ExtendDecl) -> String {
+pub(super) fn extended_type(e: &ast::ExtendDecl) -> String {
     let name = type_name(&e.target);
     match e.generics.iter().any(|g| g.name.name == name) {
         true => "*".into(),
@@ -279,7 +279,7 @@ fn extended_type(e: &ast::ExtendDecl) -> String {
 
 /// The name `t` is written with, without its arguments: `Array` for `T[]`, `*` for a type with
 /// no name.
-fn type_name(t: &ast::TypeExpr) -> String {
+pub(super) fn type_name(t: &ast::TypeExpr) -> String {
     match &t.kind {
         ast::TypeExprKind::Named { path, .. } => path
             .iter()

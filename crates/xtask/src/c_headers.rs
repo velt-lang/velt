@@ -19,6 +19,7 @@ pub const TESTS: &[&str] = &[
     "c_struct_pointers",
     "c_struct_headers",
     "c_struct_by_value",
+    "c_struct_varargs",
 ];
 
 const PATHS: &[&str] = &[
@@ -26,6 +27,7 @@ const PATHS: &[&str] = &[
     "crates/veltc/src/commands/native_headers.rs",
     // The zig the TESTS run, and their guard that fails in CI without it.
     "crates/veltc/tests/zig_env/",
+    "crates/veltc/tests/c_struct_shapes/",
     "crates/velt_toolchain/src/zig.rs",
     "crates/velt_toolchain/examples/zig.rs",
     "crates/vpm/src/c_headers.rs",
@@ -104,6 +106,7 @@ const PATHS: &[&str] = &[
     "crates/velt_codegen_llvm/src/c_struct.rs",
     "crates/velt_codegen_llvm/src/function/terminator.rs",
     "crates/velt_codegen_cl/src/abi.rs",
+    "crates/velt_codegen_cl/src/function/variadic.rs",
     "crates/velt_codegen_cl/src/function/terminator.rs",
 ];
 
@@ -169,7 +172,7 @@ mod tests {
             "(all() - binary_id(veltc::golden)) - (binary_id(veltc::c_headers) \
              | binary_id(veltc::c_constants) | binary_id(veltc::c_sources) \
              | binary_id(veltc::c_export) | binary_id(veltc::c_struct_pointers) \
-             | binary_id(veltc::c_struct_headers) | binary_id(veltc::c_struct_by_value))"
+             | binary_id(veltc::c_struct_headers) | binary_id(veltc::c_struct_by_value) | binary_id(veltc::c_struct_varargs))"
         );
     }
 }

@@ -1,0 +1,14 @@
+import { firstThread, FirstThread } from "velt/task";
+
+function first(): FirstThread {
+  console.log("never runs");
+  return firstThread;
+}
+
+async function f(): Promise<i64> {
+  return 1;
+}
+
+async function main() {
+  await spawn(f(), { on: first() });
+}

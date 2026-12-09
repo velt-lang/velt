@@ -15,21 +15,41 @@ declare function velt_rt_strbuf_push_byte(buf: string, b: u8);
  * An object that can is opened by inspect_cycles.velt's `openObject`.
  */
 export function openPlain(buf: string, cut: string, depth: u32): bool {
-  if (depth > 2) {
+  if (pastDepth(depth)) {
     velt_rt_strbuf_push_str(buf, cut);
     return false;
   }
   return true;
 }
 
-/** An array: `[ a, b ]`, its first 100 elements, `[Array]` past the depth limit. */
+/**
+ * The mark of `%o`'s depth (Node's `showHidden: true, depth: 4`; velt_vir glue/format.rs
+ * `HIDDEN`): a depth with this bit set counts from it, its containers show their hidden entries
+ * (an array's `[length]`) and are cut past depth 4. A child's depth is its container's + 1, so
+ * the mark rides along.
+ */
+export const HIDDEN: u32 = 0x4000_0000;
+
+/**
+ * Is a container at depth `depth` past Node's depth limit: deeper than 2, or than 4 at `%o`'s
+ * depth (XOR clears its mark, and sets it in a default depth, which is then past any limit).
+ */
+export function pastDepth(depth: u32): bool {
+  return depth > 2 && (depth ^ HIDDEN) > 4;
+}
+
+/**
+ * An array: `[ a, b ]`, its first 100 elements, `[Array]` past the depth limit; at `%o`'s depth
+ * its `[length]` follows them (`[ 1, [length]: 1 ]`, empty `[ [length]: 0 ]`).
+ */
 export function inspectArray<E>(buf: string, a: E[], depth: u32): void {
   const n = a.length;
-  if (n == 0) {
+  const hidden = (depth & HIDDEN) != 0;
+  if (n == 0 && !hidden) {
     velt_rt_strbuf_push_str(buf, "[]");
     return;
   }
-  if (depth > 2) {
+  if (pastDepth(depth)) {
     velt_rt_strbuf_push_str(buf, "[Array]");
     return;
   }
@@ -40,22 +60,22 @@ export function inspectArray<E>(buf: string, a: E[], depth: u32): void {
     const more = (n - 100) as u64;
     inspectMore(buf, more);
   }
+  if (hidden) {
+    inspectLength(buf, n as u64);
+  }
   velt_rt_strbuf_push_str(buf, " ]");
+}
+
+/** An array's hidden `[length]: n` entry (`%o`), after its elements when it has any. */
+export function inspectLength(buf: string, n: u64): void {
+  velt_rt_strbuf_push_str(buf, n == 0 ? "[length]: " : ", [length]: ");
+  pushDigits(buf, n);
 }
 
 /** Node's `, ... n more items` (`, ... 1 more item`) after the first 100 entries of a container. */
 export function inspectMore(buf: string, remaining: u64): void {
   velt_rt_strbuf_push_str(buf, ", ... ");
-  // Its digits from the first, without compiling std's number printing into every program.
-  let p: u64 = 1;
-  while (remaining / p >= 10) {
-    p = p * 10;
-  }
-  while (p > 0) {
-    const digit = (48 + (remaining / p) % 10) as u8;
-    velt_rt_strbuf_push_byte(buf, digit);
-    p = p / 10;
-  }
+  pushDigits(buf, remaining);
   if (remaining == 1) {
     velt_rt_strbuf_push_str(buf, " more item");
   } else {
@@ -170,6 +190,19 @@ function structural(c: u8): bool {
     c == 0x28 ||
     c == 0x29
   );
+}
+
+/** The digits of `v` from the first, without compiling std's number printing into every program. */
+function pushDigits(buf: string, v: u64): void {
+  let p: u64 = 1;
+  while (v / p >= 10) {
+    p = p * 10;
+  }
+  while (p > 0) {
+    const digit = (48 + (v / p) % 10) as u8;
+    velt_rt_strbuf_push_byte(buf, digit);
+    p = p / 10;
+  }
 }
 
 function isDigit(c: u8): bool {

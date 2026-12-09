@@ -43,6 +43,9 @@ macro_rules! with_inspect_hooks {
             /// `, ... n more items` after the first 100 entries of an array, `Map` or `Set`.
             inspect_more => lang_hooks_inspect, "inspectMore", sig((&mut string, u64) -> void),
                 lowered, constructs(Format, Dynamic), replaces("velt_rt_strbuf_inspect_more");
+            /// An array's hidden `[length]: n` at `%o`'s depth (Node's `showHidden`), after its elements.
+            inspect_length => lang_hooks_inspect, "inspectLength", sig((&mut string, u64) -> void),
+                lowered, constructs(Format, Dynamic);
             /// A string inside a container: quoted and escaped as Node's `util.inspect` writes it.
             inspect_str => lang_hooks_inspect, "inspectStr", sig((&mut string, &string) -> void),
                 lowered, constructs(Format, Dynamic), replaces("velt_rt_strbuf_push_inspect_str");

@@ -293,7 +293,8 @@ fn plan(root: &Path, args: &Args) -> Result<Plan, String> {
 
 fn changes_plan(root: &Path, args: &Args) -> Result<Plan, String> {
     if args.full {
-        let mut plan = os_subset::full_plan(root, args.base.as_deref())?;
+        let mut plan =
+            os_subset::full_plan(root, args.base.as_deref(), &os_subset::OsScope::from_env())?;
         if std::env::var("VELT_VIR_IDENTITY").as_deref() == Ok("skip") {
             plan.vir_identity = false;
             plan.reasons
