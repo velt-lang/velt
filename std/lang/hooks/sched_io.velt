@@ -388,6 +388,10 @@ function dueFrom(s: usize): void {
   const b = m.ld(s + S_IOB);
   m.pushStack(b + IO_RDUE, s, S_DUE_NEXT);
   m.st(m.ld(b + IO_TICK_AT), 1);
+  // The worker may have looked at its due lists already and be on its way into its reactor's
+  // wait with no timeout (the monitor's turn took the event that would have ended it, #4640):
+  // the wake ends that wait, or the next, and it sends after it (sched_park.velt `park`).
+  r.wake(m.ld(b + IO_REACTOR));
 }
 
 /** An I/O block with no reactor, for a thread that only delivers events (the stall monitor). */
