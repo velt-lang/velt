@@ -44,6 +44,9 @@ pub(crate) struct Budget {
     /// objects it would replace but for them (`heap_sroa::devirt`): the next round inlines them
     /// without charging the budget (module docs). Taken by that round.
     pub(crate) made_direct: FxHashMap<FuncId, Vec<FuncId>>,
+    /// The share of its size a library function may grow by for calls outside loops
+    /// ([`library_share`]): all of it below `BUDGET_KNEE`, the knee's share past it.
+    pub(super) share: (u64, u64),
 }
 
 impl Budget {
@@ -59,6 +62,7 @@ impl Budget {
             brought: FxHashMap::default(),
             hint_origins: FxHashMap::default(),
             made_direct: FxHashMap::default(),
+            share: library_share(size),
         }
     }
 
@@ -90,7 +94,7 @@ impl Budget {
                 in_loops: 0,
             },
             false => Own {
-                any: size + LOCAL_SLACK,
+                any: size * self.share.0 / self.share.1 + LOCAL_SLACK,
                 in_loops: LOCAL_LOOPS,
             },
         };
@@ -152,4 +156,27 @@ pub(crate) fn local(func: &velt_vir::vir::Function) -> bool {
 pub(super) fn growth_for(size: u64) -> u64 {
     let past = size.saturating_sub(BUDGET_KNEE);
     size.min(BUDGET_KNEE) + past * BUDGET_PAST_KNEE.0 / BUDGET_PAST_KNEE.1 + BUDGET_SLACK
+}
+
+/// The share of its size a library function of a program of `size` may grow by for calls outside
+/// loops (numerator, denominator): all of it up to `BUDGET_KNEE`; past it, the share
+/// [`growth_for`] gives the whole program, at the program's size rounded down to a power of two
+/// times `BUDGET_KNEE`. The library's code then grows by about what the knee lets the program
+/// grow by (without it, examples/http_hello's optimized VIR held 23% more statements than with
+/// one shared budget, and its warm release build retired 20% more instructions), and an edit of
+/// the program changes the share only when it doubles or halves the program's size, so the
+/// library's functions and their codegen units stay the same across edits (module docs).
+pub(super) fn library_share(size: u64) -> (u64, u64) {
+    if size <= BUDGET_KNEE {
+        return (1, 1);
+    }
+    let mut at = BUDGET_KNEE;
+    while at <= size / 2 {
+        at *= 2;
+    }
+    let past = at - BUDGET_KNEE;
+    (
+        BUDGET_KNEE + past * BUDGET_PAST_KNEE.0 / BUDGET_PAST_KNEE.1,
+        at,
+    )
 }
