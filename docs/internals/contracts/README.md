@@ -54,7 +54,8 @@ print them; a lint adds its code as the last note (`perf(number-double)`).
 
 ## Program loader
 `crates/velt_loader` loads a program: the root file and every module it needs (the prelude, the
-globals loaded on demand with their `// load for:` / `// load when` conditions, std, packages,
+globals loaded on demand with their `// load when` conditions and the two `// load for:` ones
+(docs/internals/design/lazy-std.md says why those two stay syntactic), std, packages,
 npm sources, `#name` variants), parsed, in the order sema expects. It depends on `velt_common`,
 `velt_syntax`, `velt_sema` (for `SourceModule`), `vpm`, `velt_build_cache` and
 `velt_toolchain`, never on veltc, VIR or a backend, so whatever must load programs exactly as
