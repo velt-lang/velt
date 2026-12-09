@@ -730,8 +730,7 @@ pub enum Intrinsic {
     /// std only: `(x: borrow any) -> bool`: does `x` hold an `any[]` itself (not a view, a proxy or
     /// another array)? A comparison of its descriptor.
     AnyIsList,
-    /// std only: `(x: borrow any) -> bool`: does `x` hold a `Proxy`? A comparison of its
-    /// descriptor; `false` in a program without `Proxy`.
+    /// std only: `(x: borrow any) -> bool`: does `x` hold a `Proxy`? (Its descriptor; else false.)
     AnyIsProxy,
     /// std only: `(x: borrow any) -> i32`: `1` for a `0`, `-1` for a `-0`, else `0`. Inline.
     AnyZeroSign,
@@ -750,8 +749,7 @@ pub enum Intrinsic {
     /// copied by value). A typed proxy's tag bit is cleared. Additive.
     Identity,
     /// `(x: borrow T) -> any`: `x` shared as `any`, boxed at run time like `ToDyn` (a typed proxy
-    /// as is), without the conversion's effect on `T`'s checks (velt/reflect `dynamicOf`).
-    /// Additive.
+    /// as is), without the conversion's effect on `T`'s checks (reflect `dynamicOf`). Additive.
     ToAny,
     /// `(x: borrow any) -> string`: what the value `x` holds is, from its descriptor (velt/reflect
     /// `typeOf`): `"<kind>|<repr>|<name>|<hooks>"`, a static string (`any_reflect.rs`). Additive.
@@ -777,9 +775,8 @@ pub enum Intrinsic {
     /// `(x: borrow T, keys: string[]) -> string[]`: `Object.keys(x)` of a value of the struct or
     /// object type `def`, `keys` being its keys in declaration order (array indices first, a
     /// present test for each optional one). The program's object literals may write the type's
-    /// keys in another order, known once every body is checked (`Program::key_orders`):
-    /// lowering builds the list from `x`'s fields in that order then, else it is `keys`.
-    /// Additive (#1593).
+    /// keys in another order, known once every body is checked (`Program::key_orders`): lowering
+    /// builds the list from `x`'s fields in that order then, else it is `keys`. Additive (#1593).
     KeysInOrder(super::DefId),
     /// `(x: borrow T) -> u64`: the key order word of `x`, a value of a struct or object type,
     /// as generated code reads it (`__keyOrder(x)`, velt_sema `generated::key_order_word`): the

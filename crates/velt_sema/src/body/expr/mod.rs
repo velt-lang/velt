@@ -145,6 +145,7 @@ mod iface_nested;
 mod iface_notes;
 mod iface_object;
 mod iface_object_setters;
+mod iface_object_throws;
 mod iface_overload_impls;
 mod iface_slot;
 mod iface_write;

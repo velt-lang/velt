@@ -118,7 +118,7 @@ impl FnCx<'_, '_> {
             _ => false,
         };
         if has {
-            self.cx.demand_std(velt_common::std_module!(lang_this_fn));
+            self.cx.demand_std(velt_common::std_module!(lang_this_fn_literal_method));
         }
     }
 
