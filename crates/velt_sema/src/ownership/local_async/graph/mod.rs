@@ -648,6 +648,12 @@ impl Walk<'_, '_> {
             None => STORE,
         };
         for a in args {
+            // A value that can't carry a function (a `string` std moves into raw memory) takes
+            // no closure across, whatever the graph joined to it (#379).
+            if boundary.is_some() && !super::types::carries_fn(self.cx, a.ty) {
+                self.value(a, To::Drop);
+                continue;
+            }
             let in_value = boundary == Some(Boundary::Shared)
                 && !matches!(self.cx.ty.kind(a.ty), crate::hir::TyKind::FnPtr { .. });
             let sink = match sink {
