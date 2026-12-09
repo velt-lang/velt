@@ -236,6 +236,24 @@ fn walk_units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {
     set
 }
 
+/// Is definition `d` one the program has: in the app's stage of a check by units, one of a
+/// module lazy std would have loaded ([`defs_of`]), told by the unit's summary without reading
+/// it; otherwise every definition.
+pub(crate) fn exists(cx: &Ctx, d: DefId) -> bool {
+    if cx.units_stage != crate::units::Stage::App
+        || d.0 >= cx.unit_base
+        || cx.lazy.units_live_memo.is_none()
+    {
+        return true;
+    }
+    match cx.unit_sums.places.get(d.0 as usize) {
+        Some(&(_, m)) if m != crate::units::NO_MODULE => {
+            (cx.lazy.units_loaded_memo.get(m as usize).copied()).unwrap_or(true)
+        }
+        _ => true,
+    }
+}
+
 /// The definitions of kind `kind` (`units::kind`) a pass over every definition of that kind
 /// reads, in definition order. In the app's stage of a check by units, std's unit holds every
 /// std module and reading a definition of it decodes it: those of the modules lazy std would

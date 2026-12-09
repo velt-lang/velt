@@ -252,9 +252,13 @@ fn report(cx: &mut Ctx, d: Diagnostic) {
 }
 
 fn link_interfaces(cx: &mut Ctx, uf: &mut UnionFind, bounds: &mut Vec<(Node, GroupBound)>) {
-    let impls: Vec<(DefId, Vec<DefId>)> = cx
-        .impls
-        .iter()
+    // The implementations of the modules the program has (`lazy_std::exists`): by units, std's
+    // unit holds every module's, whose methods the program never calls.
+    let impls: Vec<(DefId, Vec<DefId>)> = (cx.impls.iter())
+        .filter(|imp| {
+            imp.methods.is_empty()
+                || (imp.methods.iter()).any(|&m| crate::body::lazy_std::exists(cx, m))
+        })
         .map(|imp| (imp.iface, imp.methods.clone()))
         .collect();
     for (iface, methods) in impls {

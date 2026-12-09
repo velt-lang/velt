@@ -792,7 +792,7 @@ use roots::{kind_bit, DYNAMIC};
 mod units_walk;
 #[path = "live_walk.rs"]
 mod walk;
-pub(crate) use units_walk::{defs_of, prepare_walk, units_live_set, walked, walks};
+pub(crate) use units_walk::{defs_of, exists, prepare_walk, units_live_set, walked, walks};
 use walk::{walk_def, walk_expr};
 
 #[cfg(test)]
