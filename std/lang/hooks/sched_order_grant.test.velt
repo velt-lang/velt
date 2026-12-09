@@ -190,9 +190,11 @@ async function takeBackSlowly(): Promise<number> {
     expect(stale).toBe(0);
     expect(m.cas(b + l.O_DELIVER, w, 0)).toBe(w);
     HOLDING.store(1);
-    // timing: as `holdOrder`'s 20 ms step.
-    const end = performance.now() + 20;
-    while (performance.now() < end) {}
+    // The test's round look waits for this grant before the spawn and the wake come
+    // (`lookSawFlight`), however late the OS lets it get there; `HOLD_MAX` at most (a look that
+    // never comes).
+    const until = performance.now() + HOLD_MAX;
+    while (SAW_FLIGHT.load() === 0 && performance.now() < until) {}
     queued = spawn(async () => 7, { worker: 0 });
     countingWake(w);
     RELEASED.store(1);
@@ -204,6 +206,20 @@ async function takeBackSlowly(): Promise<number> {
     }
   }
   return queued === null ? 0 : await queued;
+}
+
+/** The test's thread (worker 0); its round look waits for `takeBackSlowly`'s grant. */
+const LOOKER = new Atomic<usize>(0);
+const SAW_FLIGHT = new Atomic<u64>(0);
+
+/**
+ * A round look waits for a grant in flight (`pauseWhileInFlight`): on the test's thread,
+ * `takeBackSlowly` goes on. Another thread's round look may come by first, and doesn't count.
+ */
+function lookSawFlight(b: usize): void {
+  if (t.here() === LOOKER.load()) {
+    SAW_FLIGHT.store(1);
+  }
 }
 
 /** `takeBackInPause` took the waker back. */
@@ -427,12 +443,17 @@ describe("a granted timer's turn", () => {
       RELEASED.store(0);
       const [w, table] = countingWaker();
       TAKEN_BACK.store(w);
+      LOOKER.store(t.here());
+      SAW_FLIGHT.store(0);
+      dl.pauseWhileInFlight(fnAddress(lookSawFlight));
       try {
         const granter = spawn(takeBackSlowly(), { worker: 1 });
         while (HOLDING.load() === 0) {
           m.yieldCore();
         }
         pk.timersTick(t.here(), true);
+        // The look waited for the grant, which was done when it returned.
+        expect(SAW_FLIGHT.load()).toBe(1);
         expect(RELEASED.load()).toBe(1);
         // What came to the inbox meanwhile is queued, to run before the next round.
         expect(m.load(t.here() + t.E_INBOX)).toBe(0);
@@ -440,6 +461,7 @@ describe("a granted timer's turn", () => {
         expect(wakes(w)).toBe(1);
         expect(m.load(l.order() + l.O_FLIGHT)).toBe(0);
       } finally {
+        dl.pauseWhileInFlight(0);
         m.release(w, 16);
         m.release(table, 32);
       }
