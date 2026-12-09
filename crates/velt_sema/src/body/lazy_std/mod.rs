@@ -39,6 +39,7 @@ mod record_conversions;
 mod sched_lists;
 mod share_off;
 mod tuple_conversions;
+mod units_defs;
 
 use record_conversions::holds_string_record;
 use sched_lists::SCHED_CELL_HOOKS;
@@ -47,11 +48,11 @@ pub(crate) use sched_lists::{HOST_HOOKS, SCHED_HOOKS};
 pub(crate) use hook_stubs::{declared as declared_hook, stub as hook_stub};
 
 pub use live::{ANY_BIGINT, ANY_COLLECTIONS};
+pub(crate) use units_defs::{defs_of, defs_of_modules, exists, walked};
 
 pub(crate) use live::{
-    assume, defs_of, defs_of_modules, demanded as hooks_demanded, exists, finish as finish_live,
-    live_defs, methods_by_owner, prepare_walk, reach_again, too_late, units_live_set, walked,
-    walks, Assumed,
+    assume, demanded as hooks_demanded, finish as finish_live, live_defs, methods_by_owner,
+    prepare_walk, reach_again, too_late, units_live_set, walks, Assumed,
 };
 
 /// Is `d` live (for the passes after [`finish_live`])? Lowering builds only live definitions (a
