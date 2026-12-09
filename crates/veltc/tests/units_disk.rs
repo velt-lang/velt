@@ -89,7 +89,7 @@ fn a_program_that_shapes_std_says_why_it_keeps_no_unit() {
 /// reading it (reading decodes it), those over every definition of a kind find std's in the
 /// modules the program loads by the unit's summary, and std's definitions of the other modules
 /// are absent from the program built (`hir::Def::Absent`). Before, a pass over every definition
-/// read all of std's unit, so a hello world decoded every entry the unit holds.
+/// read every definition of std's unit.
 #[test]
 fn a_check_from_std_s_unit_on_disk_decodes_only_the_std_code_the_program_has() {
     let src = "class Greeter {\n  name = \"world\";\n  greet(): string {\n    return `hello ${this.name}`;\n  }\n}\n\
@@ -108,12 +108,13 @@ fn a_check_from_std_s_unit_on_disk_decodes_only_the_std_code_the_program_has() {
         .and_then(|(n, of)| Some((n.trim().parse().ok()?, of.trim().parse().ok()?)))
         .unwrap_or_else(|| panic!("no decode count: {said}"));
     assert!(
-        decoded * 4 < held * DECODED_AT_MOST_QUARTERS,
+        decoded * 8 < held * DECODED_AT_MOST_EIGHTHS,
         "{decoded} of {held} entries decoded: {said}"
     );
 }
 
-/// The bound for the test above, in quarters of the entries the unit's tables hold (a hello
-/// world decodes under 60% of them, mostly the prelude's and the executor's definitions and
-/// their implementations); reading every definition decodes them all.
-const DECODED_AT_MOST_QUARTERS: usize = 3;
+/// The bound for the test above, in eighths of the entries the unit's tables hold: this program
+/// decodes 58.5% of them (32,374 of 55,341), mostly the prelude's and the executor's definitions
+/// and their implementations; with every pass reading every definition again it decodes 67.4%
+/// (37,280; bodies the program doesn't have stay unread either way).
+const DECODED_AT_MOST_EIGHTHS: usize = 5;
