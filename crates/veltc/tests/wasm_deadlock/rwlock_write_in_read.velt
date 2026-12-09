@@ -1,0 +1,23 @@
+// A `read` callback that writes its own `RwLock` through a function it calls with the lock (sema
+// refuses a `write` written in the callback, not one in a function it calls): the program stops,
+// on WebAssembly's one thread as natively.
+
+class R {
+  n: number = 0;
+}
+
+function bump(rw: shared<RwLock<R>>): void {
+  rw.write((r) => {
+    r.n += 1;
+  });
+}
+
+function main() {
+  const rw = shared(new RwLock<R>(new R()));
+  console.log("before");
+  rw.read((r) => {
+    bump(rw);
+    return r.n;
+  });
+  console.log("not reached");
+}

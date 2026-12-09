@@ -1,0 +1,76 @@
+<ref *1> Link {
+  next: Link {
+    next: [Circular *1],
+    l: Loud,
+    name: 'a fairly long name to push it past eighty'
+  },
+  l: Loud,
+  name: 'a fairly long name to push it past eighty'
+}
+<ref *1> Link {
+  next: Link {
+    next: [Circular *1],
+    l: Loud,
+    name: 'a fairly long name to push it past eighty'
+  },
+  l: Loud,
+  name: 'a fairly long name to push it past eighty'
+}
+Link {
+  next: null,
+  l: Loud,
+  name: 'a fairly long name to push it past eighty'
+}
+[
+  1,
+  <ref *1> Link {
+    next: Link {
+      next: [Circular *1],
+      l: Loud,
+      name: 'a fairly long name to push it past eighty'
+    },
+    l: Loud,
+    name: 'a fairly long name to push it past eighty'
+  }
+]
+{
+  x: <ref *1> Link {
+    next: Link {
+      next: [Circular *1],
+      l: Loud,
+      name: 'a fairly long name to push it past eighty'
+    },
+    l: Loud,
+    name: 'a fairly long name to push it past eighty'
+  },
+  y: [
+    Link {
+      next: [Link],
+      l: Loud,
+      name: 'a fairly long name to push it past eighty'
+    }
+  ]
+}
+<ref *1> Holder {
+  m: Map(1) { 'self' => [Circular *1] },
+  q: Line one
+  line two,
+  text: 'another fairly long string to make this wide'
+}
+[
+  <ref *1> Holder {
+    m: Map(1) { 'self' => [Circular *1] },
+    q: Line one
+    line two,
+    text: 'another fairly long string to make this wide'
+  },
+  <ref *2> Link {
+    next: Link {
+      next: [Circular *2],
+      l: Loud,
+      name: 'a fairly long name to push it past eighty'
+    },
+    l: Loud,
+    name: 'a fairly long name to push it past eighty'
+  }
+]

@@ -1,4 +1,4 @@
-//! Tests of `prebuilt` (split from it for size).
+//! Tests of `prebuilt.rs`.
 
 use super::*;
 use crate::hook_sig::{FnSig, Param};
@@ -154,9 +154,29 @@ fn the_executor_is_one_object_on_webassembly_only() {
     assert_eq!(object_of(BLOCKS_MODULE_ENTRY, true), EXECUTOR);
     assert_eq!(object_of(BLOCKS_MODULE_ENTRY, false), BLOCKS_MODULE_ENTRY);
     assert_eq!(object_of(spawn, false), spawn);
-    assert!(for_target(EXECUTOR, true) && !for_target(EXECUTOR, false));
-    assert!(!for_target(spawn, false) && !for_target(spawn, true));
-    assert!(for_target(BLOCKS_MODULE_ENTRY, false) && !for_target(BLOCKS_MODULE_ENTRY, true));
+    assert!(for_target(EXECUTOR, true, false) && !for_target(EXECUTOR, false, false));
+    assert!(!for_target(spawn, false, false) && !for_target(spawn, true, false));
+    assert!(
+        for_target(BLOCKS_MODULE_ENTRY, false, false)
+            && !for_target(BLOCKS_MODULE_ENTRY, true, false)
+    );
+    // Any other module's object is linked on both, its own.
+    let argv = "lang_hooks_process_argv";
+    assert!(for_target(argv, false, false) && for_target(argv, true, false));
+    assert!(for_target(argv, true, true));
+    for m in C_CALLERS {
+        assert!(
+            for_target(m, true, false) && !for_target(m, true, true),
+            "{m}"
+        );
+    }
+    assert_eq!(object_of(argv, true), argv);
+    for m in NATIVE_ONLY {
+        assert!(
+            for_target(m, false, false) && !for_target(m, true, false),
+            "{m}"
+        );
+    }
     assert!(of_object(EXECUTOR, true, false).any(|(_, h)| h.module_entry == BLOCKS_MODULE_ENTRY));
     assert!(of_object(EXECUTOR, true, false).any(|(_, h)| h.module_entry == spawn));
     assert!(of_object(EXECUTOR, false, false).all(|(_, h)| h.module_entry == EXECUTOR));
@@ -175,7 +195,7 @@ fn the_executor_is_one_object_on_webassembly_only() {
 fn the_js_host_s_turns_are_in_the_executor_s_object_on_a_js_host_only() {
     let host = HOST_MODULES[0];
     assert_eq!(object_of(host, true), EXECUTOR);
-    assert!(!for_target(host, false) && !for_target(host, true));
+    assert!(!for_target(host, false, false) && !for_target(host, true, false));
     assert!(of_object(EXECUTOR, true, true).any(|(_, h)| h.module_entry == host));
     assert!(of_object(EXECUTOR, true, false).all(|(_, h)| h.module_entry != host));
     assert!(of_object(host, false, false).next().is_none());

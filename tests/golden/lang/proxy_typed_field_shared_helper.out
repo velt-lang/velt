@@ -1,0 +1,7 @@
+byKey abc
+wrapper cba
+cmpAudit 321 audit caught true
+key caught true read rank
+audit later caught true read name
+nameLength caught true read name
+end cba

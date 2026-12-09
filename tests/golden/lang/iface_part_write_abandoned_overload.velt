@@ -1,0 +1,44 @@
+// A write of a part of `o` checked only under an overload candidate that is abandoned: the
+// arrow's `x` is a `HasO` (`G` provides `o` with a `get` accessor, which can't take a part write)
+// in the first candidate, which doesn't fit (`tag` is a number), and a `P` in the one called.
+// No error: the write that stays writes `P`'s field (#4593).
+
+interface Inner {
+  v: number;
+}
+interface HasO {
+  o: Inner;
+  m(): number;
+}
+class G implements HasO {
+  store: Inner = { v: 1 };
+  get o(): Inner {
+    return this.store;
+  }
+  set o(x: Inner) {
+    this.store = x;
+  }
+  m(): number {
+    return 0;
+  }
+}
+class P {
+  o: Inner = { v: 1 };
+}
+function run(f: (x: HasO) => void, tag: string): number;
+function run(f: (x: P) => void, tag: number): number;
+function run(f: any, tag: any): number {
+  if (typeof tag === "number") {
+    const p = new P();
+    f(p);
+    return p.o.v;
+  }
+  return -1;
+}
+function main() {
+  console.log(run((x) => {
+    x.o.v = 5;
+  }, 2));
+  console.log(new G().m());
+}
+main();

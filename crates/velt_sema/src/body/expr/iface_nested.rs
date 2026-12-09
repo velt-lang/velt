@@ -528,12 +528,14 @@ impl FnCx<'_, '_> {
         let value = if valued || self.cx.ty.is_bottom(ty) || self.cx.ty.has_error(ty) {
             a
         } else {
-            stmts.push(stmt(hir::StmtKind::Expr(a), span));
             let read = self.assigned_read(&t);
             // The assignment checked the target: its errors are reported there.
             let mark = self.cx.diags.len();
             let v = self.payload_expr(&read, None, Want::Borrow);
             self.cx.diags.truncate(mark);
+            // `(xs[i] ??= 1)` is the present value, as for a variable.
+            let v = self.nullish_assigned_read(op, &a, v, span);
+            stmts.push(stmt(hir::StmtKind::Expr(a), span));
             v
         };
         self.pop_scope();
