@@ -9,7 +9,8 @@
 // A registered wait holds a keep-alive reference until its callback has run, so a running child
 // keeps the process alive, as in Node.
 
-import { Ptr, export as cExport } from "velt/ffi";
+import { export as cExport } from "velt/ffi/export";
+import { Ptr } from "velt/ffi/ptr";
 import { Out } from "velt/ffi/out";
 import { exportedAddress, slotPut, slotSize, slotTake } from "velt/lang/intrinsics";
 import * as end from "velt/lang/hooks/sched_end";

@@ -9,6 +9,7 @@
 // agree with it), and a caller's `transfer-encoding` is refused, so a header cannot make the
 // server read a different body than the one sent (request smuggling).
 
+import { inline } from "velt/lang/intrinsics";
 import { IoError } from "velt/io/error";
 import { Target } from "velt/net/http/fetch/client/target";
 import { setBytes, writeUtf8 } from "velt/lang/bytes/copy";
@@ -75,6 +76,7 @@ class Writer {
     this.data = Buffer.allocUnsafe(size as usize);
   }
 
+  @inline("always")
   put(s: string) {
     const n = Buffer.byteLength(s) as i64;
     if (this.at + n > (this.data.length as i64)) {

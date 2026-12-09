@@ -120,6 +120,13 @@ impl Emitter<'_> {
         if ty != ret {
             bail!("returning {ty:?} from a function returning {ret:?}");
         }
+        // A loop's result leaves through the return (loop_exits.rs); a constant needs no freeze.
+        let v = match op {
+            Operand::Copy(_) if self.freeze_return => {
+                self.inst(format_args!("freeze {} {v}", scalar_type(ret)))
+            }
+            _ => v,
+        };
         self.line(format_args!("ret {} {v}", scalar_type(ret)));
         Ok(())
     }

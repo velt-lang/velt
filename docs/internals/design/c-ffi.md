@@ -845,6 +845,5 @@ must not depend on code elsewhere.
 - **Fetched sources**: `sources` read from a git repository or a URL pinned by hash.
 - **Rebuild verification**: the registry or CI rebuilding a bundle from `sources` and comparing
   checksums, which the reproducible build makes possible.
-- **A main-thread task** driven by the platform's loop, for GUI bindings.
 - **Bindings from headers**: a source generator that reads clang's AST and writes declarations
   that pass the check by construction.

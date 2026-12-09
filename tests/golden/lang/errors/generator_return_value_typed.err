@@ -1,0 +1,2 @@
+generator_return_value_typed.velt:11:3: error: `return(value)` can't pass a value to an iterator yet: its result has no room for one (#4497)
+  = note: call `return()` to close it; through `any`, `(it as any).return(value)` gives `{ value, done: true }` as in JavaScript
