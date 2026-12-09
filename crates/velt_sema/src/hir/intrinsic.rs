@@ -388,8 +388,7 @@ pub enum Intrinsic {
     /// counted: the caller keeps it alive until the matching `ContextLeave`), and the word of the
     /// one it replaces is returned. Additive.
     ContextEnter,
-    /// std only: `contextLeave(prev: u64)`: the frame `prev` (`ContextEnter`'s result) is current
-    /// again. Additive.
+    /// std only: `contextLeave(prev: u64)`: the frame `prev` is current again. Additive.
     ContextLeave,
 
     // M4 JSON (compile-time generated glue over the rt JSON reader)
@@ -717,8 +716,7 @@ pub enum Intrinsic {
     /// removed and an optional field made absent (`true`), a key the value does not have is `true`,
     /// an array's `length` is `false`; a `TypeError` for anything else (a fixed field).
     AnyDelete,
-    /// std only: `(x: borrow unknown) -> Promise<unknown, unknown> | undefined`, awaits x's.
-    /// Additive.
+    /// std only: `(x: borrow unknown) -> Promise<unknown, unknown> | undefined`. Additive.
     AnyPromise,
     /// `(x: borrow T) -> bool`: `x instanceof Promise`, by its table if dynamic. Additive.
     AnyIsPromise,
@@ -759,9 +757,7 @@ pub enum Intrinsic {
     AnyReflectCount,
     /// `(x: borrow any, i: i64) -> string`: the name of entry `i` (`AnyReflectCount`). Additive.
     AnyReflectName,
-    /// `(x: borrow any, i: i64) -> bool`: whether entry `i` (`AnyReflectCount`) is an optional
-    /// field (`a?: T`), whose `undefined` value means the field is absent. Read from the type
-    /// alone: runs no getter. Additive.
+    /// `(x: borrow any, i: i64) -> bool`: is entry `i` an optional field (`a?: T`)? Additive.
     AnyReflectOptional,
     /// `(x: borrow any, i: i64) -> any`: the value of entry `i`, `undefined` for an absent optional
     /// field or a deleted `Map` entry. Additive.
