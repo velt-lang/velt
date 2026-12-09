@@ -12,7 +12,14 @@
 // numbered from 1, as Node numbers it.
 
 import { byteSlice, UNCOUNTED } from "velt/lang/string/byte_slice";
-import { addressLoad, addressStore, rawAlloc, rawFree, strByteLen } from "velt/lang/intrinsics";
+import {
+  addressLoad,
+  addressStore,
+  hookCall,
+  rawAlloc,
+  rawFree,
+  strByteLen,
+} from "velt/lang/intrinsics";
 import { pastDepth } from "velt/lang/hooks/inspect";
 import { pushU64 } from "velt/lang/number/integer";
 
@@ -320,5 +327,8 @@ export function inspectLeave(buf: string): void {
   velt_rt_strbuf_push_str(buf, "<ref *");
   pushU64(buf, n as u64);
   velt_rt_strbuf_push_str(buf, "> ");
+  // The custom inspect text in the object moves with it, for the line breaking (#4626).
+  const by = (strByteLen(buf) as u64) - start;
   velt_rt_strbuf_push_str(buf, tail);
+  hookCall("inspect_atoms_shift", start, by);
 }
