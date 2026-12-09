@@ -255,6 +255,27 @@ pub const DELETED: &[&str] = &[
     // #2196 M1: the thread yield of `velt/sync`'s `Backoff` (std's `#thread-yield`,
     // std/sync/yield_*.velt), which only std called.
     "velt_rt_thread_yield",
+    // #4079: WebAssembly's copies of a `Mutex`'s lock and an `RwLock`'s reads, writes and read
+    // mode, which are std's on every target (std/lang/hooks/mutex.velt, mutex_slow.velt,
+    // rw_read.velt, rw_write.velt, read_mode.velt).
+    "velt_rt_mutex_lock",
+    "velt_rt_mutex_lock_checked",
+    "velt_rt_mutex_unlock",
+    "velt_rt_rwlock_init",
+    "velt_rt_rwlock_read",
+    "velt_rt_rwlock_read_unlock",
+    "velt_rt_rwlock_write",
+    "velt_rt_rwlock_write_unlock",
+    "velt_rt_lk_mode",
+    "velt_rt_lk_write",
+    "velt_rt_lk_leave",
+    "velt_rt_lk_leave_to",
+    "velt_rt_lk_keep_made",
+    "velt_rt_lk_share_made",
+    "velt_rt_lk_kept_again",
+    "velt_rt_lk_kept_before",
+    "velt_rt_free_after_reads",
+    "velt_rt_xfer_keep_shared",
     // #2196: the end of a panic (std/lang/hooks/panic.velt `panicExit`); the runtime's own
     // failures end the same way from Rust.
     "velt_rt_panic",

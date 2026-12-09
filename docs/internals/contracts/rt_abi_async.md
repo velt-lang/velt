@@ -467,11 +467,11 @@ other than the begins as outside a transfer (`xferFind` 1, `xferKeeps` 0, `xferD
 | `xferSuspend` / `xferResume` | `() -> u32` / `(u32 depth)` | set the transfer under way aside while user code runs (a class's own `clone()`), and continue it: in between nothing is looked up or recorded in it, and a transfer the user code starts gets a map of its own |
 | `xferDefer` | `(usize obj, usize drop) -> u8` | the transfer gave up its reference to `obj` (replaced by a copy): `1`, and `drop` (the type's drop glue, `void (*)(void* slot)`) runs on it at the outermost `xferEnd`, so every object in the map stays alive with its count until then; `0` outside a transfer (the caller releases it) |
 | `xferKeepBegin` | `()` | `xferBegin` of a value a `read` callback keeps in its caller's containers (§9.1): when it is the outermost one, the transfer glue keeps the lock-set objects the reader did not make (the caller's) with one more reference instead of copying them |
-| `xferShareBegin` | `()` | `xferBegin` of a value sema transferred out of a `read` callback into a container of the code outside every read (§9.1): when it is the outermost one, the transfer glue keeps an object the reader made and still references (`LOCAL`, count above 1) instead of copying it, through `velt_rt_lk_share_made`, and transfers its parts in turn; a copy it makes of what the reader shares with the value is transferred in turn, so it is no longer `LOCAL` either |
+| `xferShareBegin` | `()` | `xferBegin` of a value sema transferred out of a `read` callback into a container of the code outside every read (§9.1): when it is the outermost one, the transfer glue keeps an object the reader made and still references (`LOCAL`, count above 1) instead of copying it, through `lkShareMade`, and transfers its parts in turn; a copy it makes of what the reader shares with the value is transferred in turn, so it is no longer `LOCAL` either |
 | `xferKeeps` | `() -> u8` | 1 inside a transfer `xferKeepBegin` started, 2 inside one `xferShareBegin` started, else 0 |
 
 The runtime never calls the map: generated code asks `xferKeeps` and passes the answer to read
-mode's `velt_rt_lk_leave` (§9.1). std's catch (std/task/unwind.velt `caught`) closes what a panic
+mode's `lkLeave` (§9.1). std's catch (std/task/unwind.velt `caught`) closes what a panic
 left open with `xferSuspend`, `xferResume` and `xferEnd`; the runtime's own catch (`velt_rt`
 `panic.rs`) is armed only by `#task-catch`'s runtime variant, which no native build takes and
 which is a stub on WebAssembly. The map's blocks are the C library's, outside the leak
@@ -684,25 +684,30 @@ count overflow`, exit 101); a dropped reference is an atomic subtract of 1, Rele
 owner that takes it to 0 runs an Acquire fence, then drops the value and frees the box (velt_vir
 `glue/rc.rs`). velt_rt's `velt_rt_rc_inc` / `velt_rt_rc_dec` are gone.
 
-| Symbol | Signature | Notes |
+A `Mutex`'s and an `RwLock`'s locks and read mode are std's hooks on every target (no runtime
+has a copy; on WebAssembly's one thread a lock that would wait is a deadlock's panic, std's
+`#word-wait`). Lowering calls them as below, an address passed as a `usize`. An `RwLock<T>`
+starts with its lock words, 19 words (152 bytes), align 8, then the value (std
+`prelude/sync.velt`; §9.2); zero is unlocked and biased, as its zero value makes them.
+
+| Hook (std/lang/hooks) | Signature | Notes |
 |---|---|---|
-| `velt_rt_mutex_lock` / `velt_rt_mutex_unlock` | `(u64* lock)` | WebAssembly only (velt_rt_wasm): `m.with(f)` = lock; call f; unlock. The `Mutex<T>` lock word is 8 bytes, align 8, inside the shared object, unlocked at 0, with nothing to destroy. On a native target the lock and unlock are std's (std/lang/hooks/mutex.velt): a compare-and-swap of the whole 64-bit word (bit 0: held; bit 1: threads may be parked on it), and the slow paths of mutex_slow.velt (spin, then park in park_table.velt's queue of the word's address; the unlock wakes the first parked thread, and about every half a millisecond hands the lock straight to it, so it cannot starve). Blocks the thread; bodies must not await. |
-| `velt_rt_mutex_lock_checked` | `(u64* lock)` | WebAssembly only: the lock from code that may run in read mode (§9.1): there it stops the program before locking. On a native target std's `mutexLockChecked` (mutex_slow.velt) |
-| `velt_rt_rwlock_init` | `(u64* lock)` | WebAssembly only: the `RwLock<T>` lock words: 19 words (152 bytes), align 8, at the start of the `RwLock<T>`, then the value (std `prelude/sync.velt`; §9.2); on a native target the words start zero, which is unlocked and biased |
-| `velt_rt_rwlock_read` | `(u64* lock, u64 reader) -> u64 how` | WebAssembly only: `rw.read(f)`: the lock shared with other readers; the thread is in read mode (§9.1) until the unlock, which takes `how` back. `reader` is `how & ~7` of an earlier `read` or `write` in the same call of the calling function (never across an `await`: the task may continue on another thread), else 0; on a native target std's `rwRead` (std/lang/hooks/rw_read.velt) |
-| `velt_rt_rwlock_read_unlock` | `(u64* lock, u64 how)` | WebAssembly only: the end of the read that returned `how`, on the same thread (callbacks never await); on a native target std's `rwReadUnlock` (rw_read.velt) |
-| `velt_rt_rwlock_write` | `(u64* lock, u64 reader) -> u64` | WebAssembly only: `rw.write(f)`: the lock exclusively; in read mode it stops the program before locking (§9.1). `reader` as for `read`; the result is this thread's reader state, for the unlock and later calls; on a native target std's `rwWrite` (rw_write.velt) |
-| `velt_rt_rwlock_write_unlock` | `(u64* lock, u64 reader)` | WebAssembly only: the end of the `write` that returned `reader`; on a native target std's `rwWriteUnlock` (rw_write.velt) |
-| `velt_rt_lk_mode` | `() -> u8` | WebAssembly only: 1 when this thread is in read mode (a thread-local read, §9.1); on a native target std's `lkMode` (read_mode.velt) |
-| `velt_rt_lk_leave` | `(u64* count, void* obj, void (*drop)(void** slot), u8 keeps)` | WebAssembly only: the reader's own lock-set object `obj`, whose count word is at `count`, is transferred out of a `read` callback: clears `LOCAL` unless the frame it goes to still runs in read mode, that frame being `velt_rt_lk_leave_to`'s number of callbacks out (1 by default: a nested `read`'s result stays the outer reader's). `keeps` is std's `xferKeeps` for the transfer under way (§2.6), which the caller asks. One the readers still reference (its count above 1) that a nested `read` stores into code outside every read, or that a `read` stores into the caller's containers (`keeps` 1: a transfer std's `xferKeepBegin` started), keeps `LOCAL` until the thread's outermost read ends (the callbacks may still change it), with one more reference meanwhile, which `drop` (its drop glue) releases once the bit is cleared; transferred again before then, at any depth, it stays so (its count never drops to 1, so a transfer to another thread copies it) (§9.1); on a native target std's `lkLeave` (read_mode.velt) |
-| `velt_rt_lk_keep_made` | `(u64* count)` | WebAssembly only: a transfer started by std's `xferKeepBegin` moves the reader's own object whose count word is at `count`, which the reader may still reference: going to a frame more `read` callbacks out than `velt_rt_lk_leave_to` says, its count becomes 1 (the caller's reference) without `LOCAL`; otherwise, and for an object `velt_rt_lk_leave` already left the readers' own, the count stays, and `velt_rt_lk_leave` decides (§9.1); on a native target std's `lkKeepMade` (read_mode.velt) |
-| `velt_rt_lk_share_made` | `(u64* count, void* obj, void (*drop)(void** slot))` | WebAssembly only: a transfer started by std's `xferShareBegin` keeps the reader's own object `obj`, whose count word is at `count`, which the reader still references: going to a frame still in read mode (`velt_rt_lk_leave_to`) it stays that reader's own, counted; going to code outside every read it gets `STORED` next to `LOCAL`, so a change through the readers' references stops the program (`velt_rt_lk_write`), and holds one more reference until this thread's outermost read ends, when both bits go and `drop` (its drop glue) releases that reference; one a store already left the readers' own (`velt_rt_lk_leave`) stays so (§9.1); on a native target std's `lkShareMade` (read_mode.velt) |
-| `velt_rt_lk_kept_again` | `(void* obj) -> u8` | WebAssembly only: a transfer started by std's `xferKeepBegin` keeps the object `obj`, which the readers still reference, as itself: 1 when a store in this thread's reads kept it already (its parts were kept then and are not counted again), else 0, and it is recorded until the outermost read ends (§9.1); on a native target std's `lkKeptAgain` (read_mode.velt) |
-| `velt_rt_lk_kept_before` | `(void* obj) -> u8` | WebAssembly only: 1 when a store in this thread's reads already kept the object `obj` as itself (`velt_rt_lk_kept_again`): moved on again (its count back at 1), its parts are not kept, and the caller's objects among them not counted, a second time (§9.1); on a native target std's `lkKeptBefore` (read_mode.velt) |
-| `velt_rt_xfer_keep_shared` | `(u8 enter)` | WebAssembly only: such a transfer goes into (`enter` 1) or comes out of (0) the parts of an object the readers still reference, kept as itself: `velt_rt_lk_leave` keeps those parts the readers' own until the reads end, also one referenced only there, since the readers may still change them through it (§9.1); on a native target std's `xferKeepShared` (read_mode.velt) |
-| `velt_rt_lk_leave_to` | `(u64 levels) -> u64` | WebAssembly only: the transfers that follow move into a frame `levels` `read` callbacks out from the running one (`u64::MAX`: code outside every read; `0`: the running callback itself, so the object stays the reader's own and keeps `LOCAL`, for a copy lent to a method of the lock's value or of a temporary the reader made), for a store into a container a nested callback captured; returns the number it replaces, which the caller puts back after them (§9.1); on a native target std's `lkLeaveTo` (read_mode.velt) |
-| `velt_rt_lk_write` | `(u64* count)` | WebAssembly only: a write of the lock-set object whose count word is at `count`: stops the program in read mode unless the reader made the object (§9.1); on a native target std's `lkWrite` (read_mode.velt) |
-| `velt_rt_free_after_reads` | `(void* obj, void (*drop)(void** slot))` | WebAssembly only: the last reference to the lock-set object `obj` (count still 1) went in code changing the caller's containers inside a read: `drop` (its drop glue) frees it now, or in read mode once this thread's outermost read ends (§9.1); on a native target std's `freeAfterReads` (read_mode.velt) |
+| `mutexLock` / `mutexUnlock` (mutex.velt) | `(u64* lock)` | `m.with(f)` = lock; call f; unlock. The `Mutex<T>` lock word is 8 bytes, align 8, inside the shared object, unlocked at 0, with nothing to destroy. A compare-and-swap of the whole 64-bit word (bit 0: held; bit 1: threads may be parked on it), and the slow paths of mutex_slow.velt (spin, then park in park_table.velt's queue of the word's address; the unlock wakes the first parked thread, and about every half a millisecond hands the lock straight to it, so it cannot starve). Blocks the thread; bodies must not await. |
+| `mutexLockChecked` (mutex_slow.velt) | `(u64* lock)` | the lock from code that may run in read mode (§9.1): there it stops the program before locking |
+| `rwRead` (rw_read.velt) | `(u64* lock, u64 reader) -> u64 how` | `rw.read(f)`: the lock shared with other readers; the thread is in read mode (§9.1) until the unlock, which takes `how` back. `reader` is `how & ~7` of an earlier `read` or `write` in the same call of the calling function (never across an `await`: the task may continue on another thread), else 0 |
+| `rwReadUnlock` (rw_read.velt) | `(u64* lock, u64 how)` | the end of the read that returned `how`, on the same thread (callbacks never await) |
+| `rwWrite` (rw_write.velt) | `(u64* lock, u64 reader) -> u64` | `rw.write(f)`: the lock exclusively; in read mode it stops the program before locking (§9.1). `reader` as for `read`; the result is this thread's reader state, for the unlock and later calls |
+| `rwWriteUnlock` (rw_write.velt) | `(u64* lock, u64 reader)` | the end of the `write` that returned `reader` |
+| `lkMode` (read_mode.velt) | `() -> u8` | 1 when this thread is in read mode (a thread-local read, §9.1) |
+| `lkLeave` (read_mode.velt) | `(u64* count, void* obj, void (*drop)(void** slot), u8 keeps)` | the reader's own lock-set object `obj`, whose count word is at `count`, is transferred out of a `read` callback: clears `LOCAL` unless the frame it goes to still runs in read mode, that frame being `lkLeaveTo`'s number of callbacks out (1 by default: a nested `read`'s result stays the outer reader's). `keeps` is std's `xferKeeps` for the transfer under way (§2.6), which the caller asks. One the readers still reference (its count above 1) that a nested `read` stores into code outside every read, or that a `read` stores into the caller's containers (`keeps` 1: a transfer std's `xferKeepBegin` started), keeps `LOCAL` until the thread's outermost read ends (the callbacks may still change it), with one more reference meanwhile, which `drop` (its drop glue) releases once the bit is cleared; transferred again before then, at any depth, it stays so (its count never drops to 1, so a transfer to another thread copies it) (§9.1) |
+| `lkKeepMade` (read_mode.velt) | `(u64* count)` | a transfer started by std's `xferKeepBegin` moves the reader's own object whose count word is at `count`, which the reader may still reference: going to a frame more `read` callbacks out than `lkLeaveTo` says, its count becomes 1 (the caller's reference) without `LOCAL`; otherwise, and for an object `lkLeave` already left the readers' own, the count stays, and `lkLeave` decides (§9.1) |
+| `lkShareMade` (read_mode.velt) | `(u64* count, void* obj, void (*drop)(void** slot))` | a transfer started by std's `xferShareBegin` keeps the reader's own object `obj`, whose count word is at `count`, which the reader still references: going to a frame still in read mode (`lkLeaveTo`) it stays that reader's own, counted; going to code outside every read it gets `STORED` next to `LOCAL`, so a change through the readers' references stops the program (`lkWrite`), and holds one more reference until this thread's outermost read ends, when both bits go and `drop` (its drop glue) releases that reference; one a store already left the readers' own (`lkLeave`) stays so (§9.1) |
+| `lkKeptAgain` (read_mode.velt) | `(void* obj) -> u8` | a transfer started by std's `xferKeepBegin` keeps the object `obj`, which the readers still reference, as itself: 1 when a store in this thread's reads kept it already (its parts were kept then and are not counted again), else 0, and it is recorded until the outermost read ends (§9.1) |
+| `lkKeptBefore` (read_mode.velt) | `(void* obj) -> u8` | 1 when a store in this thread's reads already kept the object `obj` as itself (`lkKeptAgain`): moved on again (its count back at 1), its parts are not kept, and the caller's objects among them not counted, a second time (§9.1) |
+| `xferKeepShared` (read_mode.velt) | `(u8 enter)` | such a transfer goes into (`enter` 1) or comes out of (0) the parts of an object the readers still reference, kept as itself: `lkLeave` keeps those parts the readers' own until the reads end, also one referenced only there, since the readers may still change them through it (§9.1) |
+| `lkLeaveTo` (read_mode.velt) | `(u64 levels) -> u64` | the transfers that follow move into a frame `levels` `read` callbacks out from the running one (`u64::MAX`: code outside every read; `0`: the running callback itself, so the object stays the reader's own and keeps `LOCAL`, for a copy lent to a method of the lock's value or of a temporary the reader made), for a store into a container a nested callback captured; returns the number it replaces, which the caller puts back after them (§9.1) |
+| `lkWrite` (read_mode.velt) | `(u64* count)` | a write of the lock-set object whose count word is at `count`: stops the program in read mode unless the reader made the object (§9.1) |
+| `freeAfterReads` (read_mode.velt) | `(void* obj, void (*drop)(void** slot))` | the last reference to the lock-set object `obj` (count still 1) went in code changing the caller's containers inside a read: `drop` (its drop glue) frees it now, or in read mode once this thread's outermost read ends (§9.1) |
 
 ### 9.1 Read mode (`RwLock.read`)
 
@@ -710,17 +715,17 @@ Readers of an `RwLock<T>` run on many threads at once without copies or atomic c
 *lock set* is the counted types a `T` of some `RwLock` can reach (velt_vir `boxing/locks.rs`;
 an `RwLock` whose `T` reaches a function or interface value, a class in a hierarchy, a weak-capable
 or proxiable type, or a promise has no such readers: its `read` takes the lock exclusively).
-Between `velt_rt_rwlock_read` and its unlock the thread is in *read mode*, and the code it runs
+Between `rwRead` and its unlock the thread is in *read mode*, and the code it runs
 counts and writes lock-set objects by these rules, inline (velt_vir `rc.rs`):
 - bit 62 of a lock-set object's count word, `LOCAL`, marks an object made in read mode: only this
   reader reaches it. A count compares and decrements without the bit. A transfer that moves one
   out of the callback (its result) clears it;
 - a reader counts (retains, releases, tests for uniqueness) only `LOCAL` objects; the others (the
   store) it borrows, so their counts stay what the last writer left. No writer runs meanwhile;
-- a reader writes only `LOCAL` objects: anything else calls `velt_rt_lk_write`, which stops the
+- a reader writes only `LOCAL` objects: anything else calls `lkWrite`, which stops the
   program (sema rejects the writes it can see);
-- a reader takes no lock exclusively: `velt_rt_rwlock_write` and the checked `Mutex` lock
-  (std's `mutexLockChecked`, `velt_rt_mutex_lock_checked` on WebAssembly, which code not known to run outside read mode calls instead of a plain lock) stop the
+- a reader takes no lock exclusively: `rwWrite` and the checked `Mutex` lock
+  (std's `mutexLockChecked`, which code not known to run outside read mode calls instead of a plain lock) stop the
   program in read mode, since the inner callback could not tell the store's uncounted objects
   from what it changes (sema rejects the ones written in a `read` callback's body);
 - a reader starts no promise or task (`velt_rt_fut_start*`, `velt_rt_spawn*` stop the program in
@@ -749,7 +754,7 @@ counts and writes lock-set objects by these rules, inline (velt_vir `rc.rs`):
   lock set and holds lock-set objects (a class's `Item[]`, a `Map`), passed as a copy of what the
   reader did not make, dropped by those counts after the call. What leaves one (an element removed,
   the old value a store replaces, such a method's or function's result) loses its reference by those
-  counts, and a lock-set object whose last reference goes is handed to `velt_rt_free_after_reads`
+  counts, and a lock-set object whose last reference goes is handed to `freeAfterReads`
   with its drop glue: the reader may still point at it uncounted, so it is freed when the thread's
   outermost read ends (at once outside read mode; the glue releases a reference, so one stored again
   meanwhile lives on). A result the reader keeps is borrowed uncounted from then on, as the store's
@@ -759,7 +764,7 @@ Code whose mode is fixed counts without asking: functions only called directly f
 mode (and `with` / `write` callbacks, which never run in read mode) count by the counts outside read
 mode; functions only called directly from a `read` callback literal use read mode's rules.
 Everything else (callbacks given as values, closures that may outlive the call, polls, glue in
-tables) asks `velt_rt_lk_mode` once per call.
+tables) asks `lkMode` once per call.
 
 ### 9.2 How `RwLock` readers go in
 
@@ -1136,7 +1141,7 @@ by a signal on macOS and Linux). Spawn failures are `IoResult` errors whose mess
 Standard input is std code: one process-wide read-ahead buffer
 (std/process/stdin_buffer.velt) over `#stdin-sys` (`read` on fd 0 on macOS, Linux and WASI;
 `ReadConsoleW` or `ReadFile` on Windows; none under a JS host), locked with a `Mutex`'s lock
-(`#thread-lock`: std's on a native target, `velt_rt_mutex_lock` elsewhere);
+(std/lang/hooks/mutex.velt);
 an async read is the sync one on the executor's blocking pool (std/process/rt_sched.velt), and
 text is decoded lossily. Neither runtime has stdin functions.
 

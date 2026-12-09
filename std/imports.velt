@@ -345,11 +345,6 @@ export const imports: Imports = {
     default: "./fs/fd/read_at_inline.velt",
   },
   "#process-rt": { "std-scheduler": "./process/rt_sched.velt", default: "./process/rt.velt" },
-  /**
-   * A thread lock on an 8-byte word (standard input's buffer): std's inline one on native
-   * targets, the runtime's elsewhere (wasm's runtime keeps its own `Mutex` lock).
-   */
-  "#thread-lock": { native: "./lang/hooks/mutex.velt", default: "./process/thread_lock_rt.velt" },
   /** `HostRef`'s release and clone: nothing natively (no JS host); wasm's runtime elsewhere. */
   "#host-rt": { native: "./host/rt_native.velt", default: "./host/rt.velt" },
   /**
