@@ -50,6 +50,13 @@ fn copy_tree(from: &Path, to: &Path) {
 /// `velt run main.velt` (`main` its source) with the std of `dir`, made on the first call: its
 /// output. Panics when the run fails or takes longer than [`LIMIT`].
 fn run(dir: &test_dir::TestDir, main: &str) -> String {
+    let (ok, out, err) = velt_run(dir, main);
+    assert!(ok, "{err}");
+    out
+}
+
+/// [`run`], failed or not: whether it succeeded, its output and its errors.
+fn velt_run(dir: &test_dir::TestDir, main: &str) -> (bool, String, String) {
     let std: PathBuf = dir.path().join("std");
     if !std.exists() {
         copy_tree(
@@ -98,8 +105,7 @@ fn run(dir: &test_dir::TestDir, main: &str) -> String {
         std::thread::sleep(Duration::from_millis(20));
     };
     let (out, err) = (out.join().unwrap(), err.join().unwrap());
-    assert!(status.success(), "{err}");
-    out
+    (status.success(), out, err)
 }
 
 /// How many modules the generators wrote for the builds in `dir` so far.
@@ -142,4 +148,27 @@ fn its_code_waits_for_the_module_in_a_later_round() {
                 console.log(f(2.5, 2));\n";
     assert_eq!(run(&dir, main), "6.25\n");
     assert_eq!(generated(&dir.path().join("generated")), 1);
+}
+
+/// The build stamp records what loading a module on demand looked at, though the type checker,
+/// which demands it, runs on a thread of its own: a file added after the build that makes an
+/// import of such a module ambiguous makes the next build fail instead of reusing the executable.
+/// The start-up check of the CPU (std/lang/hooks/cpu) loads on demand, and its target's module
+/// imports `./start`, looked up as `start.ts` too; nothing else lists std/lang/cpu (a module of
+/// this file's std with a generator would not do: its host's stamp notices the file).
+#[test]
+fn what_loading_a_module_on_demand_looked_at_is_in_the_stamp() {
+    let dir = test_dir::TestDir::new();
+    let std = dir.path().join("std");
+    copy_tree(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std"),
+        &std,
+    );
+    let main = "console.log(\"hi\");\n";
+    assert_eq!(run(&dir, main), "hi\n");
+    let beside = std.join("lang/cpu/start.ts");
+    std::fs::write(&beside, "export const start = 1;\n").unwrap();
+    let (ok, out, err) = velt_run(&dir, main);
+    assert!(!ok, "the last build was reused: {out}");
+    assert!(err.contains("is ambiguous"), "{err}");
 }

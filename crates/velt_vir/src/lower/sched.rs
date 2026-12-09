@@ -78,6 +78,9 @@ impl FnLower<'_, '_> {
             hooks::sched_export_enter(self).emit(self);
         } else {
             hooks::sched_export_exit(self).emit(self);
+            // A foreign loop's handler on the first thread: what it made ready wakes the loop
+            // (entry_foreign.rs).
+            self.foreign_called_back();
         }
     }
 

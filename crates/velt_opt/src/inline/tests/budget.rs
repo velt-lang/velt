@@ -322,3 +322,20 @@ fn a_share_counts_a_callee_that_its_visit_makes_a_leaf() {
     assert_eq!(calls_to(&q.funcs[main.0 as usize], reader), 0);
     assert_eq!(wants[main.0 as usize], 2 * visited);
 }
+
+/// A program may double up to the knee, and grows by a quarter of the rest past it: a program
+/// that uses `fetch` (about 360,000) no longer doubles, while every benchmark program but such a
+/// one (51,000 at most) keeps the budget it had.
+#[test]
+fn large_programs_grow_by_a_quarter_past_the_knee() {
+    use crate::inline::budget::growth_for;
+    for size in [0, 1_000, 51_000, BUDGET_KNEE] {
+        assert_eq!(growth_for(size), size + BUDGET_SLACK);
+    }
+    assert_eq!(growth_for(BUDGET_KNEE + 4), BUDGET_KNEE + 1 + BUDGET_SLACK);
+    assert_eq!(
+        growth_for(360_000),
+        BUDGET_KNEE + (360_000 - BUDGET_KNEE) / 4 + BUDGET_SLACK
+    );
+    assert!(growth_for(360_000) < 360_000 / 2);
+}

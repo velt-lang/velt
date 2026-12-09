@@ -317,7 +317,14 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   that yields each value or, in a generator with an `N` or a program with
   `Program::generator_throw`, for a `src` of type `Generator<T, E2, N | never>`, `Block { Let
   <yield-gen@N> = src (or GeneratorEmbed(src)); If { cond: GeneratorResume(<yield-gen@N>),
-  then: [While { cond: YieldDelegate(<yield-gen@N>), body: [] }] } }`. With
+  then: [While { cond: YieldDelegate(<yield-gen@N>), body: [] }] } }`. Over a generator
+  (a direct call, or a `Generator` value, which the loop holds as `GeneratorEmbed` holds a
+  call), the loop is wrapped in `Try { body, finally: [If { cond: GeneratorReturn(g) == 1,
+  then: [Return(None)] }] }`: closing the outer generator there closes `g` first and returns
+  where a `return` in `g`'s `finally` ended that close (`return(v)` through `any` then gives
+  `undefined`, as JavaScript's `yield*` passes on the delegate's result). Only in a program
+  that calls `return` through `any` (`Program::any_call_names`): elsewhere the loop is as above
+  (sema `delegate_close.rs` undoes the wrapper once every body is checked). With
   `Program::generator_throw`, a `Yield` or `yield*` inside a `try` with a `catch` may throw an
   `any` (what `throw()` passes in), and the catch types include it. No
   `finally` block of a generator contains a `Yield`, can throw, or contains a `Break` /
@@ -325,8 +332,9 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
 - The `Generator` class's methods (prelude) use `Intrinsic::GeneratorResume` (`bool`, throws
   `E`), `GeneratorResumeWith` (`next(value)`; the value `Borrow`), `GeneratorThrow` (`u32`
   code, the error an `any`, `Borrow`), `GeneratorValue` (`T`, moved out; only after a resume
-  returned true) and `GeneratorReturn` (close), each taking the `Generator<T, E, N>` operand
-  `BorrowMut`. `Program::generator_throw` says whether a user module calls a `throw()`
+  returned true) and `GeneratorReturn` (close; `u32`: 0 closed, 1 closed by a `return` in a
+  `finally`, 2 not closed because the body is running), each taking the `Generator<T, E, N>`
+  operand `BorrowMut`. `Program::generator_throw` says whether a user module calls a `throw()`
   method; without it lowering emits no code for errors thrown in.
 - `for...of` over a direct generator call (`gen(a)`, or the generator `[Symbol.iterator]()`
   method it would call) is `Block { Let <generator@N> = Call { Intrinsic(GeneratorEmbed),
@@ -354,8 +362,8 @@ docs/internals/design/iteration.md §4)
   generator rules above but may contain `Await`.
 - The `AsyncGenerator` class's methods use `Intrinsic::AsyncGeneratorResume` (type
   `Promise<bool, E>`; only as the operand of `Await`, which rejects with `E`),
-  `AsyncGeneratorValue` (`T`), `AsyncGeneratorReturn` (`Promise<void>`, only under `Await`:
-  the awaited close) and `AsyncGeneratorDispose` (the close without awaiting), each taking the
+  `AsyncGeneratorValue` (`T`), `AsyncGeneratorReturn` (`Promise<void>`, or `Promise<bool>`:
+  true when a `return` in a `finally` ended the close; only under `Await`: the awaited close) and `AsyncGeneratorDispose` (the close without awaiting), each taking the
   `AsyncGenerator<T, E>` operand `BorrowMut`.
 - `for await` has no HIR form of its own: over an async iterable sema emits the `for...of`
   protocol block with `Await(next())` and, in the `finally`, `Await(return())`. Over a direct
@@ -367,6 +375,10 @@ docs/internals/design/iteration.md §4)
   `Await(value)` when the elements are promises; an array of promises is a consuming `ForOf`
   (its place operand `UseMode::Move`).
 - `yield* src` in an async generator is the desugared `for await` that yields each value.
+  Over an async generator (a call or an `AsyncGenerator` value) its close is `finally { If {
+  cond: Await(AsyncGeneratorReturn(g)) (a Promise<bool>), then: [Return(None)] } }`, as the
+  sync `yield*`'s above (and, as there, only in a program that calls `return` through `any`;
+  elsewhere the close awaits a `Promise<void>` as for any embedded async loop).
 
 ## Mutation inference (no `mut` in the language)
 - Pass modes are inferred (https://veltlang.com/docs/reference/memory/): `BorrowMut` = the callee
@@ -2232,6 +2244,19 @@ value is the C function's address as a `usize`.
   program puts a function in `shared(...)` (velt_sema `ownership/local_async/record.rs`): each
   call of one runs on a copy of what it captured, so a change would be lost, and the
   many-threads check panics on it (velt_vir `lower/glue/many.rs`).
+- `Program::runs_code` and `Program::code_written`: the functions that may run code of the
+  program not known where they are called (a conversion of a value that may be an object, an
+  operation on an `any`, a call of a function value, an `await`, or a call of such a function),
+  and the classes and structs whose objects such code may write: those with a hook
+  (`toString`, `valueOf`, `[Symbol.toPrimitive]`, `toJSON`, the inspect hook) whose `this` is
+  inferred `BorrowMut` (declared by the class, a base or a subclass), those of the params and
+  captures a function value writes (`LocalDef::mutable`, or a method's `this`), and those whose
+  objects either may reach below them (through fields, elements, payloads, type arguments, the
+  types implementing an interface and class hierarchies; every class past a type operator
+  sema left open), from velt_sema
+  `ownership/exclusive/runs_code.rs`. Lowering marks no param of such a function read-only or
+  frozen when its value is or holds inline an object of such a class (velt_vir
+  `lower/param_attrs.rs`). Empty in a program without such code.
 - `Program::glue_bodies`: the library functions whose checked bodies sema writes per program,
   a dispatch over the program's classes (`String(x)`, `x + ""`, `x.constructor`,
   `Object.prototype.toString` of an `any`). They differ in every program, so a cache of checked

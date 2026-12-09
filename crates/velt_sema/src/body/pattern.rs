@@ -217,7 +217,13 @@ impl FnCx<'_, '_> {
                 P::Tuple(pats)
             }
             TyKind::Array(e) => {
-                let pats = elems.iter().map(|p| self.pattern(p, e, ctx)).collect();
+                let mut pats: Vec<hir::Pat> =
+                    elems.iter().map(|p| self.pattern(p, e, ctx)).collect();
+                // Trailing holes (`[c, , ]`) bind nothing and read nothing, as in JavaScript,
+                // also past the end of a shorter array.
+                while rest.is_none() && pats.last().is_some_and(|p| matches!(p.kind, P::Wildcard)) {
+                    pats.pop();
+                }
                 let rest = rest.map(|r| {
                     if !self.cx.is_copy(e) && !self.cx.is_shared_value(e) {
                         self.cx.err(

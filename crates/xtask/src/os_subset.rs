@@ -373,19 +373,34 @@ fn declares_c(line: &str) -> bool {
     line.starts_with("declare c")
 }
 
-/// `VELT_OS_SCOPE=subset` (set by ci.yml on Windows and macOS when the train's change touches no
-/// OS layer): `--full` checks [`Plan::os_subset`] instead of everything.
-pub fn subset_requested() -> bool {
-    std::env::var(SCOPE_VAR).as_deref() == Ok("subset")
+/// What `--full` checks on Windows and macOS, as ci.yml asks through the environment.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OsScope {
+    /// `VELT_OS_SCOPE=subset` (set by ci.yml on Windows and macOS when the train's change touches
+    /// no OS layer): [`Plan::os_subset`] instead of everything.
+    pub subset: bool,
+    /// `VELT_OS_EXTRA`: the goldens and tests the subset runs besides its own (`os_extra`).
+    pub extra: Option<String>,
 }
 
-/// The plan of `--full`: everything, or [`Plan::os_subset`] with `VELT_OS_SCOPE=subset`. With
-/// `base` (a train's run: `--full --base <its base>`), what Windows and macOS check follows the
-/// changes since `base` ([`os_layer_reason`]); without, they check everything.
-pub fn full_plan(root: &Path, base: Option<&str>) -> Result<Plan, String> {
+impl OsScope {
+    /// The scope the environment asks for. Only `xtask check --full` reads it, once; the plans
+    /// take it as a parameter, so a test's plan doesn't depend on the job that runs it.
+    pub fn from_env() -> OsScope {
+        OsScope {
+            subset: std::env::var(SCOPE_VAR).as_deref() == Ok("subset"),
+            extra: std::env::var(EXTRA_VAR).ok(),
+        }
+    }
+}
+
+/// The plan of `--full`: everything, or [`Plan::os_subset`] with `scope.subset`. With `base` (a
+/// train's run: `--full --base <its base>`), what Windows and macOS check follows the changes
+/// since `base` ([`os_layer_reason`]); without, they check everything.
+pub fn full_plan(root: &Path, base: Option<&str>, scope: &OsScope) -> Result<Plan, String> {
     let graph = Graph::load(root)?;
-    let mut plan = match subset_requested() {
-        true => Plan::os_subset(root, &graph)?,
+    let mut plan = match scope.subset {
+        true => Plan::os_subset(root, &graph, scope.extra.as_deref())?,
         false => Plan::everything("--full"),
     };
     if let Some(base) = base {
@@ -589,8 +604,9 @@ impl Plan {
     /// sees `cfg(windows)` and `cfg(target_os = "macos")` code only there), the tests of
     /// [`OS_CRATES`], `veltc`'s unit tests and [`VELTC_TESTS`], the goldens [`goldens`] picks in
     /// debug and release mode, and the smoke test. No WebAssembly goldens, VIR identity, sweeps
-    /// or formatting of std: they don't depend on the OS.
-    pub fn os_subset(root: &Path, graph: &Graph) -> Result<Plan, String> {
+    /// or formatting of std: they don't depend on the OS. `extra` is `VELT_OS_EXTRA`'s list
+    /// ([`add_extra`]).
+    pub fn os_subset(root: &Path, graph: &Graph, extra: Option<&str>) -> Result<Plan, String> {
         let mut plan = Plan::nothing();
         plan.reasons.push(
             "VELT_OS_SCOPE=subset: the OS-sensitive tests and goldens (crates/xtask/src/os_subset.rs)"
@@ -622,8 +638,8 @@ impl Plan {
             .collect();
         let selected = goldens(sources.iter().map(|(p, s)| (p.as_str(), s.as_str())));
         plan.goldens = Goldens::Matching(selected);
-        if let Ok(extra) = std::env::var(EXTRA_VAR) {
-            add_extra(&mut plan, graph, &extra);
+        if let Some(extra) = extra {
+            add_extra(&mut plan, graph, extra);
         }
         Ok(plan)
     }
