@@ -163,6 +163,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let a = self.addr(Place::local(s));
         let js_host = super::host::js_host(&self.cx.target);
         if self.std_sched() && !js_host {
+            self.foreign_root(&a);
             self.sched_block_on(poll, a.clone());
             return Some(a);
         }
@@ -179,7 +180,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
     }
 
     /// `(state: ptr) -> i32`: the code after the root of `main` is done, on a JS host (module
-    /// docs): the exit code, or the uncaught error.
+    /// docs), or natively from std when the root failed while the first thread is lent to a
+    /// foreign loop (entry_foreign.rs): the exit code, or the uncaught error.
     pub(super) fn build_main_finish(cx: &'c mut super::Cx<'h>) -> Function {
         let mut lw = FnLower::bare(cx, vec![]);
         let state = lw.new_local(Ty::Ptr, Some("state".into()));
@@ -532,7 +534,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
 }
 
 /// The type of the result a synchronous `main`'s root stores (`SyncMainRoot`).
-fn sync_root_ty(ret: Ty, out: Option<Ty>, throws: Option<hir::TyId>) -> Ty {
+pub(super) fn sync_root_ty(ret: Ty, out: Option<Ty>, throws: Option<hir::TyId>) -> Ty {
     match (out, throws) {
         (Some(out), Some(_)) => out,
         _ if ret == Ty::I32 => Ty::I32,

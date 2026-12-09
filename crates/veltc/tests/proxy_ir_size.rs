@@ -142,7 +142,12 @@ const PRINTS_ANY: &str = "const a: any = { a: 1 };\nconsole.log(a.a);\n";
 /// Windows, 72,631 on Linux. About 400 more since a string that owns its bytes is std's (#2196):
 /// `ownedText` (353) and builder_push's `pushText` (786) out of line, with `quotedText` 755
 /// fewer. 76,507 on Windows, 73,009 on Linux.
-const PRINTS_ANY_BUDGET: usize = 77_000;
+/// About 1,080 more since `%o` inspects as Node's `showHidden: true, depth: 4` (#4584): the
+/// layout's `compact` rule (inspect_layout_parse's `container`), the grouping of an array's
+/// `[length]` (inspect_layout_container's `lastLength` and `hiddenNumbers`) and the short-value
+/// check's nesting count (inspect_layout_text's `shallow`): 74,291 on Linux with all of the above
+/// (Linux counts about 1,700-2,400 fewer than Windows).
+const PRINTS_ANY_BUDGET: usize = 77_600;
 
 #[test]
 fn printing_an_any_stays_within_its_budget() {

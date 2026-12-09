@@ -71,8 +71,8 @@ function debugMain(arg: Ptr<u8> | null): Ptr<u8> | null {
 /**
  * Windows of a race held open for tests: with the block counters on (`VELT_RC_STATS=1`) and
  * `VELT_SCHED_HANDLE_PAUSE` set to `drop`, `count`, `wake`, `adopt`, `end`, `spare`, `moving`,
- * `listing`, `give` or `landing`, `handlePause(window)` holds the calling thread for 50 ms there
- * (`adopt` for 200 ms, computing):
+ * `listing`, `give`, `landing`, `flipped`, `ordered` or `opening`, `handlePause(window)` holds
+ * the calling thread for 50 ms there (`adopt` for 200 ms, computing):
  * - `drop` (1): sched_join.velt `dropRunning`, after the slot's unlock (a join handle's drop
  *   races its task's last park, #3438);
  * - `count` (2): sched_task_lost.velt `counts`, between its loads of the slot's word and the count;
@@ -101,6 +101,9 @@ function debugMain(arg: Ptr<u8> | null): Ptr<u8> | null {
  *   until a move of the monitor's that began after the flip is under way (at most a second): the
  *   listing worker's boundary then acknowledges the flip while that move holds the decision, and
  *   a later turn's task the move sends back to it runs next (#4429).
+ * - `opening` (13): sched_root.velt `rootBegin`, `main`'s root queued on worker 0 and not polled
+ *   yet: a timer the modules' initializers set comes due meanwhile, and another worker may take
+ *   the root (#4624).
  *
  * Without the counters it is never on; each window then costs one relaxed load.
  * crates/veltc/tests/std_scheduler_handle_drop.rs, std_scheduler_rescue.rs and
@@ -123,6 +126,9 @@ export const FLIPPED: u64 = 11;
  * end in the order it started them whatever the load, and none during its own task's poll (#4453).
  */
 export const ORDERED: u64 = 12;
+
+/** The window `opening`. */
+export const OPENING_WINDOW: u64 = 13;
 
 /** Under `ordered`: the jobs submitted, and those that gave their result. */
 const SUBMITS = new Atomic<usize>(0);
@@ -216,6 +222,8 @@ export function handlePauseSetup(): void {
     HANDLE_PAUSE.store(FLIPPED, "relaxed");
   } else if (v === "ordered") {
     HANDLE_PAUSE.store(ORDERED, "relaxed");
+  } else if (v === "opening") {
+    HANDLE_PAUSE.store(OPENING_WINDOW, "relaxed");
   }
 }
 

@@ -79,6 +79,20 @@ impl FnCx<'_, '_> {
             true => return self.unbrand(inner),
             false => inner,
         };
+        // `m.get(k) as number` (#1710): the present value, as `m.get(k)!` reads it.
+        // Only a number or `bool` payload: another is reported as the value that was cast.
+        // A cast the program tests for a nothing keeps the option (`kept_casts`).
+        if let Some(h) = self.kept_option_cast(&inner, target, span) {
+            return h;
+        }
+        let scalar =
+            |t: &crate::types::Types, p| t.is_numeric(p) || t.is_storage_float(p) || p == t.bool_;
+        let inner = match self.cx.ty.opt_payload(inner.ty) {
+            Some(p) if scalar(&self.cx.ty, p) && !self.cx.ty.has_error(inner.ty) => {
+                self.asserted_present(inner, span)
+            }
+            _ => inner,
+        };
         // A literal type casts as its base type (`k as f64` with `k: 1 | 2`).
         let inner = self.widen_value(inner);
         // A value of a type parameter bounded by a primitive as that primitive (`x as number`
@@ -209,9 +223,12 @@ impl FnCx<'_, '_> {
             true => self.open_promise_error(target),
             false => self.cast_keeps_rejections(&inner, target),
         };
-        let h = match self.assert_value(inner, target, span) {
+        // A cast the program tests for a nothing keeps the option (`kept_casts`).
+        let kept = self.kept_option_cast(&inner, target, span);
+        let h = match kept.map_or_else(|| self.assert_value(inner, target, span), Ok) {
             Ok(h) => h,
-            Err(h) => (self.related_iface_cast(h, target, span))
+            Err(h) => (self.present_cast(h, target, span))
+                .or_else(|h| self.related_iface_cast(h, target, span))
                 .unwrap_or_else(|h| self.cast_error(h, target, span)),
         };
         // The cast's own span, which names the site a `push` argument is stored into

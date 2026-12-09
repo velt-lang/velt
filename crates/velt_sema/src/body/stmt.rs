@@ -77,6 +77,8 @@ impl FnCx<'_, '_> {
                 if let Some(src) = super::for_map_held::loop_only_source(v, &stmts[i + 1..]) {
                     self.f.loop_only_iters.insert(src);
                 }
+                self.kept_option_casts
+                    .extend(super::expr::tested_init_cast(v, &stmts[i + 1..]));
                 if matches!(v.kind, ast::VarKind::Using | ast::VarKind::AwaitUsing) {
                     // The rest of the block runs in a `try` whose `finally` disposes (using.rs).
                     return self.using_decl(v, s.span, &stmts[i + 1..], out);
@@ -402,6 +404,7 @@ impl FnCx<'_, '_> {
         span: Span,
         out: &mut Vec<hir::Stmt>,
     ) {
+        self.names_past_literal(v);
         if self.literal_pattern_decl(v, out) || self.computed_key_decl(v, out) {
             return;
         }
