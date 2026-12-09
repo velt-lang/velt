@@ -7,7 +7,9 @@
 //! - `yield* src` is desugared to `for (const <yield@N> of src) { yield <yield@N>; }` (`for
 //!   await` in an async generator), so it takes any iterable `for...of` (`for await`) takes, and
 //!   closing the outer generator while it is suspended inside closes the inner iterator (the
-//!   loop's early-exit path).
+//!   loop's early-exit path). Over a generator, that close is the loop's own `finally`, which
+//!   returns where a `return` in the inner generator's `finally` ended it (`delegate_at`,
+//!   `for_iter.rs` `delegate_closing`).
 //! - `yield` is not allowed in a `finally` block, a `finally` block cannot throw, and a
 //!   `break`/`continue` in it cannot target a loop outside it: closing a generator early
 //!   (`return()`, dropping it) runs its `finally` blocks, where the generator can neither pause,
@@ -248,16 +250,19 @@ impl FnCx<'_, '_> {
             body: block(vec![]),
             step: None,
         };
+        let delegate = stmt(hir::StmtKind::If {
+            cond: first,
+            then: block(vec![stmt(lp)]),
+            els: None,
+        });
+        // Its close closes `g` first, passing on a `return` in `g`'s `finally` (`for_iter.rs`).
+        let delegate = self.delegate_closing(delegate, use_g(self), span);
         let stmts = vec![
             stmt(hir::StmtKind::Let {
                 local,
                 init: Some(init),
             }),
-            stmt(hir::StmtKind::If {
-                cond: first,
-                then: block(vec![stmt(lp)]),
-                els: None,
-            }),
+            delegate,
         ];
         Some(self.mk(H::Block(block(stmts)), self.cx.ty.unit, span))
     }
@@ -311,7 +316,9 @@ impl FnCx<'_, '_> {
             span,
         };
         let mut stmts = vec![];
+        let outer = self.f.delegate_at.replace(span);
         self.stmt(&lp, &mut stmts);
+        self.f.delegate_at = outer;
         let block = hir::Block {
             stmts,
             value: None,

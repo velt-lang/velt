@@ -21,7 +21,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x0b";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x0c";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -100,7 +100,8 @@ unit_fields! {
         dyn_iface_targets, fn_views, fn_sites, promise_forwarders, nested, nested_locals,
         decorator_uses, c_exports, key_orders, literal_orders, enclosing_class, static_this, static_copies,
         static_copy_of,
-        generator_values, overload_sets, callback_wrappers, kept_fns, kept_consts, symbol_keys,
+        generator_values, delegate_closes, overload_sets, callback_wrappers, kept_fns, kept_consts,
+        symbol_keys,
         held_borrows_used, object_copies, method_facts, super_calls, type_defaults, diags,
         widening_values, recursive_union_instances, js_api_modules, glue_bodies, method_writes,
     ],
@@ -111,6 +112,7 @@ unit_fields! {
         modules, root, gen, units, wasm32, import_targets, loads,
         loads_added, unit_base, units_stage,
         stack_base, stack_budget, held_borrows, ide, body_records, source_facts, std_missed,
+        missing_hooks,
         kept_demand,
         // What the source rewrites found, installed again by every check.
         promoted_consts, asserted_rmw, global_props, generic_arrow_fns, generic_arrow_all,

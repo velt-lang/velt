@@ -1,0 +1,38 @@
+// check: no leaks
+// A stream closed while it keeps its wait for a signal (std/net/fd_abort.velt) gives the wait up
+// when it is freed: the next stream, in the same slot, waiting with the same signal, links a wait
+// of its own and is woken by the abort. (Kept by the slot, the old wait would look up the closed
+// stream's handle, and the abort would wake nobody.)
+import { connect, listen } from "velt/net";
+import { AbortController } from "velt/task";
+
+async function main() {
+  const server = await listen("127.0.0.1:0");
+  const a = new AbortController();
+  let acc = spawn(async () => await server.accept());
+  const c1 = await connect(`127.0.0.1:${server.port}`);
+  const s1 = await acc;
+  const buf = new Uint8Array(16);
+  s1.tryRead(buf);
+  let w = s1.readableWithin(-1, a.signal);
+  await c1.write("x");
+  console.log("s1 data:", await w, s1.tryRead(buf));
+  // s1 keeps a wait for `a` (not aborted) and closes: its slot goes to the next stream.
+  s1.close();
+  c1.close();
+  acc = spawn(async () => await server.accept());
+  const c2 = await connect(`127.0.0.1:${server.port}`);
+  const s2 = await acc;
+  s2.tryRead(buf);
+  w = s2.readableWithin(-1, a.signal);
+  const later = spawn(async () => {
+    // timing: only makes the abort likely to find the wait asleep; the output is the same either way
+    await sleep(20);
+    a.abort();
+  });
+  console.log("s2 aborted:", await w);
+  await later;
+  s2.close();
+  c2.close();
+  server.close();
+}

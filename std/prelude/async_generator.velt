@@ -6,6 +6,7 @@ import {
   asyncGeneratorReturn,
   asyncGeneratorValue,
 } from "velt/lang/intrinsics";
+import { GENERATOR_RETURN_VALUE } from "velt/lang/hooks/keys";
 import { iteratorDone } from "velt/lang/iterator/done";
 
 /**
@@ -58,6 +59,42 @@ export class AsyncGenerator<T, E = never> implements AsyncIterator<T, E>, AsyncI
     try {
       await asyncGeneratorReturn(this);
       return iteratorDone();
+    } finally {
+      this.passTurn(mine);
+    }
+  }
+
+  /**
+   * `return(value)` called through `any` (the compiler calls this for it): in its turn, awaits
+   * `value`, closes the generator as `return()` does and resolves to a result finished with
+   * what `value` resolved to, or with `undefined` when a `return` in a `finally` ended the
+   * close, as JavaScript does. A `value` that rejects closes the generator and rejects with its
+   * error. (JavaScript throws that error into the body at its `yield`, where a `catch` could
+   * take it; Velt can't throw into an async generator yet, so its `catch` blocks don't run.)
+   */
+  async [GENERATOR_RETURN_VALUE](value: any, none: any): Promise<{
+    value: any;
+    done: boolean;
+  }, any> {
+    // `none` is the `undefined` the call slot passes (see `Generator`'s).
+    const mine = await this.takeTurn();
+    try {
+      let v: any = none;
+      // A rejection closes the generator on its way out (a `finally`, not a `catch` that
+      // rethrows: that would convert the error to `any` in every program).
+      let settled = false;
+      try {
+        v = await value;
+        settled = true;
+      } finally {
+        if (!settled) {
+          await asyncGeneratorReturn(this);
+        }
+      }
+      if (await asyncGeneratorReturn(this)) {
+        return { value: none, done: true };
+      }
+      return { value: v, done: true };
     } finally {
       this.passTurn(mine);
     }
