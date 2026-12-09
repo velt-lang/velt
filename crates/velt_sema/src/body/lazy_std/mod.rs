@@ -49,8 +49,8 @@ pub(crate) use hook_stubs::{declared as declared_hook, stub as hook_stub};
 pub use live::{ANY_BIGINT, ANY_COLLECTIONS};
 
 pub(crate) use live::{
-    assume, demanded as hooks_demanded, finish as finish_live, live_defs, methods_by_owner,
-    prepare_walk, reach_again, too_late, units_live_set, walked, walks, Assumed,
+    assume, defs_of, demanded as hooks_demanded, finish as finish_live, live_defs,
+    methods_by_owner, prepare_walk, reach_again, too_late, units_live_set, walked, walks, Assumed,
 };
 
 /// Is `d` live (for the passes after [`finish_live`])? Lowering builds only live definitions (a
@@ -245,6 +245,9 @@ pub(crate) struct Lazy {
     pub(crate) units_live_memo: Option<(usize, usize, FxHashSet<DefId>)>,
     /// The constructs the walk of [`units_live_memo`](Self::units_live_memo) found in that code.
     pub(crate) units_live_constructs: velt_common::std_hooks::ConstructSet,
+    /// The modules lazy std would have loaded for the program, by module index, found by that
+    /// walk too (`defs_of`).
+    pub(crate) units_loaded_memo: Vec<bool>,
 }
 
 impl Lazy {
@@ -281,6 +284,7 @@ impl Lazy {
             stubs: hook_stubs::Stubs::default(),
             units_live_memo: None,
             units_live_constructs: 0,
+            units_loaded_memo: Vec::new(),
         }
     }
 
@@ -720,7 +724,7 @@ crate::units::codec::structs! {
         record_conversion, record_hooks, sched_hooks, cpu_hook, float_text, dyn_held,
         dyn_generic, cycle_closed, cycle_seen, cycles, live, stubs, printable, module_hooks,
         share_off_hooks,
-        units_live_memo, units_live_constructs,
+        units_live_memo, units_live_constructs, units_loaded_memo,
     }
     Mode {
         whole, named,

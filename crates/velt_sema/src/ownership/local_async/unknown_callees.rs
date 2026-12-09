@@ -14,8 +14,10 @@ pub(super) fn mark(cx: &Ctx, g: &mut Graph) {
     // The methods a virtual, interface or bounded call may reach: those in a class's vtable
     // (only methods overridden somewhere have a slot) and an interface's implementations. Their
     // instantiations aren't all shown by their direct calls (`super::resolve_hits`).
-    for i in 0..cx.info.len() as u32 {
-        if let Some(v) = cx.vtable_of(DefId(i)) {
+    // The classes of the modules the program has (`lazy_std::defs_of`: by units, std's unit holds
+    // every module, and reading a definition decodes it).
+    for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT) {
+        if let Some(v) = cx.vtable_of(DefId(i as u32)) {
             g.dispatched.extend(v.iter().copied());
         }
     }

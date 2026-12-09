@@ -93,6 +93,36 @@ pub struct Summaries {
     /// definition order (the local-async check's subclass map, which the app's stage extends
     /// with its own classes).
     pub(crate) subclasses: rustc_hash::FxHashMap<crate::hir::DefId, Vec<crate::hir::DefId>>,
+    /// Each definition of the unit's kind ([`place`]) and module ([`NO_MODULE`] for an enum,
+    /// which keeps none): the app's passes over every definition of a kind find the unit's in the
+    /// modules the program loads without reading the others (`lazy_std::defs_of`; reading one
+    /// decodes it).
+    pub(crate) places: Vec<(u8, u32)>,
+}
+
+/// The kinds of [`Summaries::places`].
+pub(crate) mod kind {
+    pub(crate) const FN: u8 = 0;
+    pub(crate) const ADT: u8 = 1;
+    pub(crate) const ENUM: u8 = 2;
+    pub(crate) const IFACE: u8 = 3;
+    pub(crate) const GLOBAL: u8 = 4;
+}
+
+/// [`Summaries::places`]' module of a definition that keeps none.
+pub(crate) const NO_MODULE: u32 = u32::MAX;
+
+/// A definition's kind and module ([`Summaries::places`]).
+pub(crate) fn place(info: &crate::defs::DefInfo) -> (u8, u32) {
+    use crate::defs::DefInfo;
+    let m = |m: usize| m as u32;
+    match info {
+        DefInfo::Fn(f) => (kind::FN, m(f.module)),
+        DefInfo::Adt(a) => (kind::ADT, m(a.module)),
+        DefInfo::Enum(_) => (kind::ENUM, NO_MODULE),
+        DefInfo::Iface(i) => (kind::IFACE, m(i.module)),
+        DefInfo::Global(g) => (kind::GLOBAL, m(g.module)),
+    }
 }
 
 // The encoding of a finished unit (`codec`): every field, so a new one fails to build.
@@ -100,7 +130,7 @@ codec::structs! {
     Summaries {
         json_needs, state_facts, module_edges, senders, shared_readers, shared_read_outside,
         declared_modes, declared_now, trap_sites, left_out_calls, left_out_general, raised,
-        converted, reads_direct_writes, methods_by_owner, subclasses,
+        converted, reads_direct_writes, methods_by_owner, subclasses, places,
     }
 }
 
@@ -187,6 +217,7 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     cx.unit_sums.trap_sites = cx.std_trap_sites();
     cx.unit_sums.methods_by_owner = crate::body::lazy_std::methods_by_owner(cx, 0);
     cx.unit_sums.subclasses = crate::ownership::subclasses_from(cx, 0);
+    cx.unit_sums.places = cx.info.iter().map(place).collect();
     codec::unit::clear_memos(cx);
     cx.freeze_defs();
     cx.unit_base = cx.defs.len() as u32;

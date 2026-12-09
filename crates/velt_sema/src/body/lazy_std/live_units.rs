@@ -229,9 +229,41 @@ fn walk_units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {
         set.remove(&d);
     }
     let constructs = cx.lazy.live.present;
+    let loaded = std::mem::take(&mut cx.lazy.live.units_loaded);
     cx.lazy = saved;
     cx.lazy.units_live_constructs = constructs;
+    cx.lazy.units_loaded_memo = loaded;
     set
+}
+
+/// The definitions of kind `kind` (`units::kind`) a pass over every definition of that kind
+/// reads, in definition order. In the app's stage of a check by units, std's unit holds every
+/// std module and reading a definition of it decodes it: those of the modules lazy std would
+/// have loaded for the program (found by [`prepare_walk`]; every one before it), by the unit's
+/// summary (`units::Summaries::places`), then the app's. Otherwise every definition of that
+/// kind.
+pub(crate) fn defs_of(cx: &Ctx, kind: u8) -> Vec<usize> {
+    let of_kind = |i: usize| crate::units::place(&cx.info[i]).0 == kind;
+    if cx.units_stage != crate::units::Stage::App {
+        return (0..cx.info.len()).filter(|&i| of_kind(i)).collect();
+    }
+    let base = cx.unit_base as usize;
+    let loaded = &cx.lazy.units_loaded_memo;
+    let walked = cx.lazy.units_live_memo.is_some();
+    let places = &cx.unit_sums.places;
+    let mut out: Vec<usize> = (0..base.min(places.len()))
+        .filter(|&i| {
+            let (k, m) = places[i];
+            k == kind
+                && (!walked
+                    || m == crate::units::NO_MODULE
+                    || loaded.get(m as usize).copied().unwrap_or(true))
+        })
+        .collect();
+    // A unit without places (none should be): read its definitions.
+    out.extend((places.len()..base).filter(|&i| of_kind(i)));
+    out.extend((base..cx.info.len()).filter(|&i| of_kind(i)));
+    out
 }
 
 /// The modules lazy std loads before the check demands more: the program's,

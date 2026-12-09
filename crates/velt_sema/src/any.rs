@@ -326,7 +326,10 @@ pub(crate) fn dyn_members(cx: &mut Ctx) -> Option<FxHashMap<DefId, Vec<DynMember
         return None;
     }
     let mut out = FxHashMap::default();
-    for i in 0..cx.info.len() {
+    // The classes of the modules the program has (`lazy_std::defs_of`: by units, std's unit holds
+    // every module, and reading a definition decodes it; the walk that finds those ran when the
+    // program's build began, `lazy_std::units_unreached_hooks`).
+    for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT) {
         let d = DefId(i as u32);
         let Some(a) = cx.adt(d) else { continue };
         let generics = a.generics.names.len() as u32;
