@@ -208,7 +208,7 @@ fn imported_process_static(s: &vir::StaticData) -> bool {
 /// called as a function value, which keeps its ordinary instance, the one lowering calls (a
 /// direct call from here would build the instance of a std function that reports its caller's
 /// location: velt_vir `track_caller.rs`), except a hook with a `&mut` param, called directly so
-/// that its params keep the modes lowering calls it with. `main` first notes `facts`
+/// that its params keep the modes lowering calls it with, its strings in variables. `main` first notes `facts`
 /// (`prebuilt::facts_on`), the facts of a program the object's code reads, so that its code takes
 /// their paths.
 fn root_source(hooks: &[usize], facts: &[&str]) -> Result<String, String> {
@@ -236,10 +236,13 @@ fn root_source(hooks: &[usize], facts: &[&str]) -> Result<String, String> {
             // A hook that modifies an argument is called directly, each such argument a variable
             // of its own: as a function value its modified params would be demoted to borrows
             // (velt_sema `demote_fn_values`), unlike the calls lowering makes, and checked as
-            // possibly one value.
+            // possibly one value. Each string argument is a variable too: lowering appends a
+            // literal itself where std code calls `strAppend` (velt_vir `strbuf_push_literal`),
+            // and `""` appends nothing, which left `strAppend` uncalled and unlowered in the
+            // world of an object no other hook of which calls it (WebAssembly's, #4694).
             let mut passed = vec![];
             for (k, (p, a)) in f.params.iter().zip(&args).enumerate() {
-                if p.mode == Mode::BorrowMut {
+                if p.mode == Mode::BorrowMut || p.ty == T::Str {
                     src.push_str(&format!("  let a{k} = {a};\n"));
                     passed.push(format!("a{k}"));
                 } else {

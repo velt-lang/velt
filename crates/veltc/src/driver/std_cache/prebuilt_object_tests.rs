@@ -452,13 +452,21 @@ fn the_world_calls_a_hook_with_a_mut_param_directly() {
     let at = |item: &str| HOOKS.iter().position(|h| h.item == item).expect("a hook");
     let (adopt, new) = (at("strbufAdopt"), at("strbufNew"));
     let src = root_source(&[adopt, new], &[]).unwrap();
-    let direct = format!("  let a0 = \"\";\n  let a3 = \"\";\n  h{adopt}(a0, \"\", 0, a3);\n");
+    let direct = format!(
+        "  let a0 = \"\";\n  let a1 = \"\";\n  let a3 = \"\";\n  h{adopt}(a0, a1, 0, a3);\n"
+    );
     assert!(src.contains(&direct), "{src}");
     assert!(!src.contains(&format!("const f = h{adopt};")), "{src}");
     assert!(
         src.contains(&format!("  const f = h{new};\n  f(0);\n")),
         "{src}"
     );
+    // `strAppend(a0, "")` in std code is lowering's own append of nothing, which leaves
+    // `strAppend` uncalled (#4694): its text is a variable.
+    let append = at("strAppend");
+    let src = root_source(&[append], &[]).unwrap();
+    let direct = format!("  let a0 = \"\";\n  let a1 = \"\";\n  h{append}(a0, a1);\n");
+    assert!(src.contains(&direct), "{src}");
 }
 
 /// The undefined symbols of an object, as C names them (no leading `_` of Mach-O's).
