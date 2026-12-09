@@ -88,14 +88,23 @@ export function look(b: usize): void {
 
 /**
  * `look`'s wake of the waker out for delivery, if the granting thread hasn't taken it back: whether
- * it woke one.
+ * it woke one. The take counts in flight (`O_FLIGHT`) until the wake is queued, counted before
+ * it, as `unlock` counts a grant: a round's end look that finds the slot empty waits for it then
+ * (`waitUnlocked`), even when the granting thread, finding its waker gone, is done. Without the
+ * count a look the OS took off its core between its take and its wake let the round end before
+ * the turn's wake (#4629).
  */
 @noInline
 function deliver(b: usize): bool {
+  m.incOrdered(b + l.O_FLIGHT);
   const w = m.swap(b + l.O_DELIVER, 0);
   if (w !== 0) {
+    if (stdUsed("orderTakePause")) {
+      pauseTaken(b);
+    }
     wakeGranted(w);
   }
+  m.dec(b + l.O_FLIGHT);
   return w !== 0;
 }
 
@@ -108,8 +117,9 @@ function deliver(b: usize): bool {
  * leaves, which grant nothing, aren't waited for: with timers set and cleared on several workers
  * the lock is held nearly all the time. With the step done, a turn it granted and hasn't woken is
  * woken here (`deliver`); one the granting thread took back, also between this look's read of the
- * slot and its take, is waited for until its wake is queued (`O_FLIGHT`), as the worker's inbox,
- * which a wake from that thread goes to, was taken before this look: true when it waited, and
+ * slot and its take, or another thread's look took, is waited for until its wake is queued
+ * (`O_FLIGHT`), as the worker's inbox, which a wake from that thread goes to, was taken before
+ * this look: true when it waited, and
  * the caller takes the inbox again.
  */
 export function waitUnlocked(): bool {
@@ -178,11 +188,30 @@ function pauseDelivering(b: usize): void {
   runPause(DELIVER_PAUSE.exchange(0), b);
 }
 
+/** A test's function run between a look's take of the waker and its wake (0: none). */
+const TAKE_PAUSE = new Atomic<usize>(0);
+
+/**
+ * Runs `f(b)` once, between the next look's take of order `b`'s waker and its wake (`deliver`):
+ * the window a busy machine opens by taking the looking thread off its core. For tests, as
+ * `pauseNextGrant`.
+ */
+export function pauseNextTake(f: usize): void {
+  noteStdUse("orderTakePause");
+  TAKE_PAUSE.store(f);
+}
+
+/** `deliver`'s test pause (`pauseNextTake`), once. */
+@noInline
+function pauseTaken(b: usize): void {
+  runPause(TAKE_PAUSE.exchange(0), b);
+}
+
 /** Runs a test pause's function `f` (0: none) with `b`. */
 function runPause(f: usize, b: usize): void {
   if (f !== 0) {
     // SAFETY: `f` is the address of a function of one `usize` (`pauseNextGrant`,
-    // `pauseNextDeliver`).
+    // `pauseNextDeliver`, `pauseNextTake`).
     unsafe {
       stateDrop(f, b);
     }

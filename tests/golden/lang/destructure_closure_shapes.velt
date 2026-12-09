@@ -1,0 +1,20 @@
+// Closures destructured from one array literal see the names of the pattern in more shapes
+// (#4585): an element that is no closure, a hole, a default taken past the end or for an
+// `undefined`, a rest (also one with no element left) and a nested pattern; and a trailing hole
+// past the end of the literal. Node twin: destructure_closure_shapes.mjs.
+
+function shapes(): string {
+  const [f, n] = [(): number => n + 1, 41];
+  const [a, , b] = [(): string => "a" + b(), 0, (): string => "b"];
+  const [c, d = (): number => c() * 2] = [(): number => 3];
+  const [e, g = 5] = [(): number => g + 1, undefined];
+  const [h, ...more] = [(): number => more.length, 1, 2, 3];
+  const [p, [q, r]] = [(): string => q() + r(), [(): string => "q", (): string => "r"]];
+  const [g2, h2, ...none] = [(): number => h2() + none.length, (): number => 5];
+  const [c2, , ] = [7];
+  return [f(), a(), d(), e(), h(), p(), g2(), c2].join(" ");
+}
+
+function main() {
+  console.log(shapes());
+}

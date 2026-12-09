@@ -12,6 +12,7 @@ mod wasm;
 pub(crate) use tls::tls_globals;
 mod cast;
 mod lanes;
+mod loop_exits;
 mod ops;
 mod place;
 mod stmt;
@@ -142,6 +143,8 @@ struct Emitter<'a> {
     pads: std::collections::BTreeSet<u32>,
     /// The float locals that live in a lane of a vector slot (`lanes`).
     slots: lanes::Slots,
+    /// The integer this function returns is frozen (`loop_exits::Frozen::ret`).
+    freeze_return: bool,
 }
 
 /// Translate `function` into a complete `define ... { ... }` text, appended to `out`.
@@ -217,6 +220,7 @@ pub(crate) fn emit_function(
             && !function.stops_unwind,
         pads: Default::default(),
         slots: Default::default(),
+        freeze_return: false,
     };
     let lanes = match target.lanes {
         true => lanes::analyze(program, function, target.vector_dots()),
@@ -225,8 +229,11 @@ pub(crate) fn emit_function(
     emitter.slots = lanes.slots;
     emitter.set_location(function.first_loc());
     emitter.entry_block(&lanes.poison)?;
+    let frozen = loop_exits::frozen(function);
+    emitter.freeze_return = frozen.ret;
     for (bi, block) in function.blocks.iter().enumerate() {
         emitter.label(&format!("bb{bi}"));
+        emitter.freeze_locals(&frozen.at[bi])?;
         let mut runs = lanes.runs[bi].iter().peekable();
         let mut si = 0;
         while si < block.stmts.len() {
@@ -347,6 +354,21 @@ fn check_shape(function: &vir::Function) -> CodegenResult<()> {
 }
 
 impl Emitter<'_> {
+    /// Loop results leaving their loop: each local in `locals` (integers, their address not
+    /// taken) loaded, frozen and stored back (loop_exits.rs). Each lives in its alloca: lane
+    /// slots hold only floats.
+    fn freeze_locals(&mut self, locals: &[u32]) -> CodegenResult<()> {
+        for &l in locals {
+            let ty = self.function.locals[l as usize].ty;
+            let (_, align) = size_align(self.program, ty)?;
+            let t = self.memory_type(ty);
+            let v = self.inst(format_args!("load {t}, ptr %l{l}, align {align}"));
+            let f = self.inst(format_args!("freeze {t} {v}"));
+            self.line(format_args!("store {t} {f}, ptr %l{l}, align {align}"));
+        }
+        Ok(())
+    }
+
     /// A separate entry block holds the allocas and spills the params: VIR block 0 may be a
     /// loop header, and LLVM's entry block cannot have predecessors.
     fn entry_block(&mut self, poison: &[lanes::Run]) -> CodegenResult<()> {

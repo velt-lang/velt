@@ -113,7 +113,11 @@ const PRINTS_ANY: &str = "const a: any = { a: 1 };\nconsole.log(a.a);\n";
 /// About 540 more since the end of a panic is std's (#2196): a member read through `any` can
 /// panic, as for `READ` (std/lang/hooks/panic's `panicKeyText` 391 lines, `panicExit` 152, on
 /// Windows): 55,882 on Windows then, 59,450 with the quoting (57,404 on Linux).
-const PRINTS_ANY_BUDGET: usize = 59_800;
+/// About 1,080 more since `%o` inspects as Node's `showHidden: true, depth: 4` (#4584): the
+/// layout's `compact` rule (inspect_layout_parse's `container`), the grouping of an array's
+/// `[length]` (inspect_layout_container's `lastLength` and `hiddenNumbers`) and the short-value
+/// check's nesting count (inspect_layout_text's `shallow`): 60,359 on Windows.
+const PRINTS_ANY_BUDGET: usize = 60_800;
 
 #[test]
 fn printing_an_any_stays_within_its_budget() {
