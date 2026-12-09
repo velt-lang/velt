@@ -1,0 +1,32 @@
+// `throw null` and `throw undefined` (#1971): the thrown value is caught as that nothing
+// (`e === null`), from a function and from an arrow. Node twin: throw_null.mjs.
+
+function k(): void {
+  throw null;
+}
+
+function u(): void {
+  throw undefined;
+}
+
+const g = (): void => {
+  throw null;
+};
+
+function main(): void {
+  try {
+    k();
+  } catch (e) {
+    console.log(e === null, e == undefined, typeof e);
+  }
+  try {
+    u();
+  } catch (e) {
+    console.log(e === undefined, e === null, typeof e);
+  }
+  try {
+    g();
+  } catch (e) {
+    console.log(e === null, String(e));
+  }
+}

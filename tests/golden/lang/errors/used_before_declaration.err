@@ -1,0 +1,2 @@
+used_before_declaration.velt:13:15: error: `started` is used before its declaration
+used_before_declaration.velt:17:17: error: `total` is used before its declaration

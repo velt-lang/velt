@@ -65,7 +65,9 @@ impl FnCx<'_, '_> {
         // The property writes a cast took as members (#921).
         let mut taken: Vec<usize> = vec![];
         // `const`s that closures written before them use (`forward_consts`).
-        let forward = super::forward_consts::find(stmts);
+        let mut early = vec![];
+        let forward = super::forward_consts::find(stmts, &mut early);
+        self.report_early_reads(&early);
         for (i, s) in stmts.iter().enumerate() {
             if taken.contains(&i) {
                 continue;
