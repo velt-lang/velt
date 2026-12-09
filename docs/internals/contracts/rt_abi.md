@@ -929,15 +929,19 @@ Each address takes an 8-byte slot on every target: on wasm32 it is the slot's fi
 second half zero (as in the symbol registry's table), so the layout is the same everywhere
 (`velt_rt` `statics.rs` asserts the offsets).
 
-`velt_main` calls it first thing, before anything can free a string, with a read-only table in
-the program's data. No call when every field would be NULL.
+Under the JIT (`velt dev`) and on WebAssembly, `velt_main` calls it first thing, before anything
+can free a string, with a read-only table in the program's data. No call when every field would
+be NULL. A linked native program makes no call: nothing of the table is the static runtime's to
+read. With std's checking allocator (a build that links a debug runtime) its `velt_main` ends
+with `heapEnd(code, table)` (std/lang/hooks/heap_check.velt), which calls `drop` (the table's
+other slots unused there); NULL when the program has no `drop`. Without it, it has no table.
 
 - `drop`: in a program with static atomics holding a reference (a module `const X = new
   Atomic<shared<T> | null>(null)`, hir_encodings.md "Static atomics"), a generated function that
-  releases the reference each such word holds and stores null into it. The runtime calls it once
-  at exit, after dropping the module state, and only when it drops the module state (the leak
-  counters of the debug runtime, `VELT_RC_STATS=1`; § Module state). The WebAssembly runtime
-  ignores it.
+  releases the reference each such word holds and stores null into it. It is called once at exit,
+  after the module state is dropped, and only when the module state is (the leak counters,
+  `VELT_RC_STATS=1`; § Module state): by `heapEnd` in a linked program, by the JIT's host
+  (`velt_rt_host`) under `velt dev`. The WebAssembly runtime ignores it.
 - `str_epoch`: std's process static `STR_EPOCH` (velt_common `std_hooks.rs` `str_epoch`, a
   `process_static` entry; std/lang/hooks/process_statics.velt), the epoch of std's per-thread
   position cache (std/lang/string/positions.velt). The runtime (`velt_rt` `str/recent.rs`) raises
