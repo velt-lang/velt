@@ -160,6 +160,8 @@ fn a_later_turns_task_sent_back_keeps_its_place() {
 /// its limit, to keep the slot's lock-free take from going ahead of the turn's work, and at the
 /// limit a pop puts the slot's task behind the input: `caught B C A` at 2, 4 and 8 workers in every
 /// run, `A B C` without the rejection. Node's order, as for wakes from I/O, is `caught A B C`.
+/// The turn computes until the waker has woken all three (200 ms at least), not for a fixed time:
+/// a waker that a loaded machine runs late still wakes them during the turn (#4675).
 #[test]
 fn a_later_turns_task_in_the_slot_keeps_its_place() {
     if !cfg!(unix) || !has_threads() {
@@ -298,17 +300,19 @@ const THREE_WAKES: &str = r#"class Boom extends Error {}
 
 // Set once the rejecting turn has begun: the waker's signal.
 const STARTED = new Atomic<i64>(0);
-
-function spin(ms: number): void {
-  const end = performance.now() + ms;
-  while (performance.now() < end) {}
-}
+// Set once the waker has woken A, B and C: the turn's signal.
+const WOKEN = new Atomic<i64>(0);
 
 async function rejects(go: Promise<void>): Promise<number> throws Boom {
   await go;
   STARTED.store(1, "seqcst");
-  // The waker on worker 1 wakes A, B and C meanwhile, in that order.
-  spin(200);
+  // The waker on worker 1 wakes A, B and C meanwhile, in that order: the turn computes until it
+  // has, and 200 ms at least, however late a loaded machine runs the waker (at most 10 s).
+  const start = performance.now();
+  while (
+    (WOKEN.load("seqcst") === 0 || performance.now() < start + 200) &&
+    performance.now() < start + 10000
+  ) {}
   throw new Boom("x");
 }
 
@@ -324,6 +328,7 @@ async function waker(a: () => void, b: () => void, c: () => void): Promise<void>
   a();
   b();
   c();
+  WOKEN.store(1, "seqcst");
 }
 
 async function claim(q: Promise<number>): Promise<void> {

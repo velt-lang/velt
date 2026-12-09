@@ -64,6 +64,7 @@ pub(super) fn resolve_imports(cx: &mut Ctx, m: usize) {
         }
     }
     check_duplicate_exports(cx, m);
+    super::script_imports::script_import_clashes(cx, m);
 }
 
 /// `n` of `import { n } from` / `export { n } from` module `t`: its item, or an error.

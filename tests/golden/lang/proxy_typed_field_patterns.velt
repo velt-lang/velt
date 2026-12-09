@@ -1,0 +1,106 @@
+// check: no leaks
+// A destructuring read through a typed proxy whose `get` trap throws, caught (#4396): in a
+// `const`, a parameter, a `for...of` binding, a nested pattern, one with a default and an
+// assignment pattern, failing on any of its fields. The value destructured is released on the
+// error's way out as on the normal one.
+// Node twin: proxy_typed_field_patterns.mjs.
+class SigxError extends Error {}
+
+let failing = "";
+
+function make<T>(v: T): T {
+  return new Proxy(v as any, {
+    get(t: any, k: any, r: any): any {
+      if (k === failing) {
+        throw new SigxError("read " + String(k));
+      }
+      return Reflect.get(t, k, r);
+    },
+  }) as T;
+}
+
+const state: { name: string; count: number; inner: { label: string }; tags: string[] } = make({
+  name: "a",
+  count: 0,
+  inner: make({ label: "l" }),
+  tags: ["x"],
+});
+const items: { name: string; n: number }[] = [make({ name: "i1", n: 1 }), make({ name: "i2", n: 2 })];
+
+function taken(): string {
+  const { name } = state;
+  return name;
+}
+
+function both(): string {
+  const { name, count } = state;
+  return name + count;
+}
+
+function param({ name }: { name: string; count: number }): string {
+  return name;
+}
+
+const arrow = ({ name }: { name: string }): string => name;
+
+function loop(): string {
+  let out = "";
+  for (const { name, n } of items) {
+    out += name + n;
+  }
+  return out;
+}
+
+function nested(): string {
+  const {
+    inner: { label },
+  } = state;
+  return label;
+}
+
+function withDefault(): string {
+  const { name = "d" }: { name?: string } = state;
+  return name;
+}
+
+function assigned(): string {
+  let name = "";
+  let tags: string[] = [];
+  ({ name, tags } = state);
+  return name + tags.length;
+}
+
+function mapped(): string {
+  return items.map(({ name }) => name).join("");
+}
+
+let caught = 0;
+let other = 0;
+for (let round = 0; round < 3; round++) {
+  for (const k of ["name", "count", "n", "label", "inner", "tags"]) {
+    failing = k;
+    for (let i = 0; i < 9; i++) {
+      try {
+        if (i === 0) taken();
+        else if (i === 1) both();
+        else if (i === 2) param(state);
+        else if (i === 3) arrow(state);
+        else if (i === 4) loop();
+        else if (i === 5) nested();
+        else if (i === 6) withDefault();
+        else if (i === 7) assigned();
+        else mapped();
+      } catch (e) {
+        if (e instanceof SigxError) {
+          caught++;
+        } else {
+          other++;
+        }
+      }
+    }
+  }
+}
+failing = "";
+console.log(caught, other);
+console.log(taken(), both(), param(state), arrow(state), loop());
+console.log(nested(), withDefault(), assigned(), mapped());

@@ -367,6 +367,9 @@ impl FnCx<'_, '_> {
     /// "cannot find `x`", or — inside a nested declaration — that `x` is a local of an
     /// enclosing function (nested functions do not capture).
     pub(crate) fn unknown_name(&mut self, id: &ast::Ident) {
+        if self.early_reads.contains(&id.span) {
+            return; // a read before the name's later declaration, reported as such
+        }
         if id.name.starts_with(crate::global_this::PREFIX) {
             return; // a property of `globalThis` no site gives a type: reported by the rewrite
         }

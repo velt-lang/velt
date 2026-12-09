@@ -1,7 +1,7 @@
-// velt/lang/hooks (internal): standard output and standard error on WebAssembly (`#stdout-sys`'
+// velt/lang/hooks (internal): standard output and standard error under a JS host (`#stdout-sys`'
 // default variant, std/imports.velt): the WebAssembly runtime's writer, which runs every task on
-// one thread (nothing to publish) and flushes at its own exits. Its move into std is the next
-// step of #2196.
+// one thread (nothing to publish) and flushes at its own exits. WASI runs std's (out_hooked.velt);
+// a JS host's moves into std once its executor is std's (#2196 F1).
 
 declare function velt_rt_write_str(stream: u32, s: string);
 declare function velt_rt_write_bool(stream: u32, v: bool);

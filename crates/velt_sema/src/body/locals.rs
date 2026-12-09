@@ -257,6 +257,7 @@ impl FnCx<'_, '_> {
         // in its parameters' defaults (`FnCx::call_value`).
         let closure = self.outer[j].closure_consts.get(&prev).copied();
         let named = self.outer[j].fn_consts.get(&prev).cloned();
+        let value = self.outer[j].fn_values.get(&prev).copied();
         let method = self.outer[j].method_values.contains(&prev);
         // A read-only array or collection (or a number-keyed record) is one in the closures that
         // capture it too.
@@ -272,6 +273,9 @@ impl FnCx<'_, '_> {
             }
             if let Some(n) = &named {
                 f.fn_consts.insert(prev, n.clone());
+            }
+            if let Some(d) = value {
+                f.fn_values.insert(prev, d);
             }
             if method {
                 f.method_values.insert(prev);
@@ -298,6 +302,9 @@ impl FnCx<'_, '_> {
         }
         if let Some(n) = named {
             self.f.fn_consts.insert(inner, n);
+        }
+        if let Some(d) = value {
+            self.f.fn_values.insert(inner, d);
         }
         if method {
             self.f.method_values.insert(inner);

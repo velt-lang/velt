@@ -16,6 +16,7 @@ import {
   atomsDrop,
   atomsRestore,
   atomsSave,
+  atomsShift,
   atomsTake,
 } from "velt/lang/hooks/inspect_layout_atoms";
 import { giveLayout, takeLayout } from "velt/lang/hooks/inspect_layout_cache";
@@ -159,11 +160,18 @@ export function inspectAtomsRestore(saved: u64): void {
   atomsRestore(saved);
 }
 
+/**
+ * `by` bytes were inserted at byte `at` of the builder (`inspectLeave`'s `<ref *N> `): the pieces
+ * from there on move with their text.
+ */
+export function inspectAtomsShift(at: u64, by: u64): void {
+  atomsShift(at, by);
+}
+
 /** `layoutText` past the short check. */
 function layoutLong(text: string, start: u64, atoms: u64[]): string {
   const end = strByteLen(text) as u64;
-  // A `<ref *N> ` inserted after a custom inspect wrote its text moves that text: an atom past
-  // the end is ignored.
+  // Pieces outside the value (another builder's, `layoutText`'s caller's) are ignored.
   const kept = atoms.length == 0 ? atoms : keptAtoms(atoms, start, end);
   const l = takeLayout();
   // Nothing breaks and nothing splits: the text stays as printed.

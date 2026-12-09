@@ -1,0 +1,31 @@
+// A default in a destructuring declaration reads a name the same pattern bound before it, in
+// array and object patterns, nested ones and a function's parameters (JavaScript evaluates the
+// defaults left to right, each after the elements before it are bound).
+function arrays(): string {
+  const xs: number[] = [1];
+  const [a, b = a + 1, c = a + b] = xs;
+  return `${a} ${b} ${c}`;
+}
+
+function objects(): string {
+  const o: { w: number; h?: number; area?: number } = { w: 3 };
+  const { w, h = w * 2, area = w * h } = o;
+  return `${w} ${h} ${area}`;
+}
+
+function nested(): string {
+  const o: { inner: { first: number }; second?: number } = { inner: { first: 4 } };
+  const { inner: { first }, second = first * 10 } = o;
+  return `${first} ${second}`;
+}
+
+function params([lo, hi = lo + 5]: number[]): string {
+  return `${lo} ${hi}`;
+}
+
+function main(): void {
+  console.log(arrays());
+  console.log(objects());
+  console.log(nested());
+  console.log(params([2]));
+}
