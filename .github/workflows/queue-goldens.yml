@@ -1,5 +1,7 @@
 # The goldens on one OS, in parallel shards: called by ci.yml's `queue-golden` for each OS the
-# merge queue checks, by the after-merge gate (main-gate.yml) for each OS it runs on, and by the
+# merge queue checks, by its `pr-golden` for a pull request that selects every golden (Linux,
+# debug mode: `fast`, the VIR identity in shards of its own: `identity_shards`), by the
+# after-merge gate (main-gate.yml) for each OS it runs on, and by the
 # nightly's `wasm-goldens` for the WebAssembly goldens on Windows and macOS. One job builds what the goldens run and packs it (`cargo xtask check --part golden
 # --pack`, crates/xtask/src/golden_archive.rs); then each shard downloads the archive and checks
 # every n-th golden (`--archive`, `VELT_GOLDEN_SHARD=<i>/<n>`), on its own runner, without
@@ -44,6 +46,20 @@ on:
           The WebAssembly goldens' shards, a JSON list of VELT_WASM_SHARD values; `[]` runs none.
         type: string
         default: "[]"
+      identity_shards:
+        description: >-
+          The VIR identity's shards of its own, a JSON list of VELT_GOLDEN_SHARD values: the golden
+          shards then leave it out (`VELT_VIR_IDENTITY=skip`) and the `identity-shard` jobs run it
+          with `vir_identity` (a pull request comparing every golden, `all`, ci.yml's
+          `pr-golden`). `[]`: the golden shards run it on their share.
+        type: string
+        default: "[]"
+      fast:
+        description: >-
+          The goldens in debug mode only (`--fast`), as a pull request checks them; the queue and
+          the gate after merging check both modes.
+        type: boolean
+        default: false
       goldens:
         description: Run the goldens (false runs only the WebAssembly goldens).
         type: boolean
@@ -121,9 +137,20 @@ jobs:
         env:
           SHARDS: ${{ inputs.goldens && inputs.shards || '' }}
           WASM_SHARDS: ${{ inputs.wasm_shards }}
+          IDENTITY_SHARDS: ${{ inputs.identity_shards }}
         run: |
           covers='type == "array" and length > 0 and
               (length as $n | map(split("/") | map(tonumber)) == [range(1; $n + 1) | [., $n]])'
+          if [ "$IDENTITY_SHARDS" != '[]' ]; then
+            if ! jq -e "$covers" <<< "$IDENTITY_SHARDS" > /dev/null 2>&1; then
+              echo "::error::the VIR identity's shards don't cover 1/n to n/n (got: $IDENTITY_SHARDS)"
+              exit 1
+            fi
+            if [ "${{ inputs.vir_identity }}" = skip ]; then
+              echo "::error::identity_shards given with vir_identity: skip"
+              exit 1
+            fi
+          fi
           parts=
           if [ -n "$SHARDS" ]; then
             if ! jq -e "$covers" <<< "$SHARDS" > /dev/null 2>&1; then
@@ -214,7 +241,8 @@ jobs:
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
         env:
           VELT_GOLDEN_SHARD: ${{ matrix.shard }}
-          VELT_VIR_IDENTITY: ${{ inputs.vir_identity }}
+          # The `identity-shard` jobs run it when they are given.
+          VELT_VIR_IDENTITY: ${{ inputs.identity_shards != '[]' && 'skip' || inputs.vir_identity }}
           VELT_OS_SCOPE: ${{ inputs.scope }}
           VELT_OS_EXTRA: ${{ inputs.extra }}
           # A golden's own time limit (crates/veltc/tests/golden.rs, default 120 s): its
@@ -229,7 +257,9 @@ jobs:
           VELT_GOLDEN_LLVM: >-
             ${{ (runner.os == 'Linux' || github.event_name == 'schedule' || inputs.scope == 'subset')
             && 'all' || '4' }}
-        run: cargo xtask check --full --part golden --archive golden.tar
+        run: >-
+          cargo xtask check --full --part golden --archive golden.tar
+          ${{ inputs.fast && '--fast' || '' }}
       # For the push to main that follows (ci.yml's `clang-objects`): a failure here must not fail
       # the entry. A dispatched run too: a merge train's, whose tree the push may carry.
       - name: the objects clang compiled (Linux)
@@ -295,10 +325,50 @@ jobs:
         with:
           job: wasm shard ${{ matrix.shard }} (${{ inputs.os }})
 
+  # The VIR identity on its own runners (`identity_shards`): every golden's VIR, std loaded up
+  # front and on demand, compared in a pull request that touches the code loading std on demand.
+  # In the golden shards it added a third of the whole comparison to each, and in one job it ran
+  # past the pull request's time limit (#4672).
+  identity-shard:
+    needs: build
+    if: inputs.identity_shards != '[]'
+    name: identity shard ${{ matrix.shard }}
+    strategy:
+      fail-fast: true
+      matrix:
+        shard: ${{ fromJSON(inputs.identity_shards) }}
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: goldens-${{ inputs.os }}
+          path: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
+      - name: cargo xtask check --full --part identity --archive golden.tar
+        shell: bash
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
+        env:
+          VELT_GOLDEN_SHARD: ${{ matrix.shard }}
+          VELT_VIR_IDENTITY: ${{ inputs.vir_identity }}
+          VELT_OS_SCOPE: ${{ inputs.scope }}
+          VELT_OS_EXTRA: ${{ inputs.extra }}
+        run: cargo xtask check --full --part identity --archive golden.tar
+      - if: failure() && inputs.fail-fast
+        uses: ./.github/actions/fail-fast
+        with:
+          job: identity shard ${{ matrix.shard }} (${{ inputs.os }})
+
   # The result the caller sees: success only when the build and every shard it was given
   # succeeded (a skipped shard matrix that should have run is a failure, not a pass).
   goldens:
-    needs: [build, shard, wasm-shard]
+    needs: [build, shard, wasm-shard, identity-shard]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -308,7 +378,9 @@ jobs:
       - name: was anything cancelled
         id: cancelled
         env:
-          RESULTS: ${{ needs.build.result }} ${{ needs.shard.result }} ${{ needs.wasm-shard.result }}
+          RESULTS: >-
+            ${{ needs.build.result }} ${{ needs.shard.result }} ${{ needs.wasm-shard.result }}
+            ${{ needs.identity-shard.result }}
         run: |
           case " $RESULTS " in *" cancelled "*) c=true ;; *) c=false ;; esac
           echo "cancelled=$c" >> "$GITHUB_OUTPUT"
@@ -317,10 +389,13 @@ jobs:
           BUILD: ${{ needs.build.result }}
           SHARDS: ${{ needs.shard.result }}
           WASM_SHARDS: ${{ needs.wasm-shard.result }}
+          IDENTITY_SHARDS: ${{ needs.identity-shard.result }}
           GOLDENS: ${{ inputs.goldens }}
           WASM: ${{ inputs.wasm_shards != '[]' }}
+          IDENTITY: ${{ inputs.identity_shards != '[]' }}
         run: |
-          echo "build: $BUILD, shards: $SHARDS, wasm shards: $WASM_SHARDS"
+          echo "build: $BUILD, shards: $SHARDS, wasm shards: $WASM_SHARDS, identity shards: $IDENTITY_SHARDS"
           [ "$BUILD" = success ] || exit 1
           [ "$GOLDENS" != true ] || [ "$SHARDS" = success ] || exit 1
           [ "$WASM" != true ] || [ "$WASM_SHARDS" = success ] || exit 1
+          [ "$IDENTITY" != true ] || [ "$IDENTITY_SHARDS" = success ] || exit 1
