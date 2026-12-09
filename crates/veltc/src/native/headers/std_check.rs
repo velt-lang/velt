@@ -309,7 +309,7 @@ mod tests {
         assert!(!exports.contains("velt_rt_not_exported"));
         assert!(!exports.contains("strlen"));
         // The WebAssembly runtime's lines are not velt_rt's.
-        assert!(!exports.contains("velt_rt_tla_at"));
+        assert!(!exports.contains("velt_rt_flush"));
     }
 
     /// A renamed or moved file would drop out of the check without a word: each one listed is
