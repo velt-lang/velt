@@ -78,30 +78,43 @@ pub(crate) fn c_signature(
         return make_signature(cc, &e.params, e.ret);
     };
     let mut sig = Signature::new(cc);
-    for (&p, cp) in e.params.iter().zip(&c.params) {
-        sig.params.push(match *cp {
-            vir::CParam::Value => abi_param(p)?,
-            // Cranelift's x64 ABI copies a stack argument in eightbytes: the size rounded up,
-            // from the copy lowering pads to whole eightbytes (c_struct_call.rs).
-            vir::CParam::ByVal { size, .. } => AbiParam::special(
-                types::I64,
-                ir::ArgumentPurpose::StructArgument(size.next_multiple_of(8)),
-            ),
-            vir::CParam::Sret { .. } => {
-                AbiParam::special(types::I64, ir::ArgumentPurpose::StructReturn)
-            }
-        });
+    // A variadic call shape's extern (`vir::CAbi::fixed`): the function's declared parameters,
+    // as its other externs declare it (each call states its own signature, variadic.rs).
+    let declared = c.fixed.map_or(e.params.len(), |n| n as usize);
+    for (&p, &cp) in e.params.iter().zip(&c.params).take(declared) {
+        sig.params.push(c_param(p, cp)?);
     }
-    match (c.ret, e.ret) {
-        (vir::CRet::Words, Ty::Agg(a)) => {
-            for &(t, _) in &aggregate(program, a)?.fields {
-                sig.returns.push(abi_param(t)?);
-            }
-        }
-        (_, Ty::Unit) => {}
-        (_, t) => sig.returns.push(abi_param(t)?),
-    }
+    sig.returns = c_returns(program, e)?;
     Ok(sig)
+}
+
+/// A C function's parameter of type `p` that crosses as `cp` (`vir::CParam`).
+pub(crate) fn c_param(p: Ty, cp: vir::CParam) -> CodegenResult<AbiParam> {
+    Ok(match cp {
+        vir::CParam::Value => abi_param(p)?,
+        // Cranelift's x64 ABI copies a stack argument in eightbytes: the size rounded up,
+        // from the copy lowering pads to whole eightbytes (c_struct_call.rs).
+        vir::CParam::ByVal { size, .. } => AbiParam::special(
+            types::I64,
+            ir::ArgumentPurpose::StructArgument(size.next_multiple_of(8)),
+        ),
+        vir::CParam::Sret { .. } => {
+            AbiParam::special(types::I64, ir::ArgumentPurpose::StructReturn)
+        }
+    })
+}
+
+/// C extern `e`'s results: one per word of a struct in registers (`CRet::Words`), else its
+/// result if it has one.
+pub(crate) fn c_returns(program: &vir::Program, e: &vir::ExternFn) -> CodegenResult<Vec<AbiParam>> {
+    let words = e.c_abi.as_ref().is_some_and(|c| c.ret == vir::CRet::Words);
+    Ok(match (words, e.ret) {
+        (true, Ty::Agg(a)) => (aggregate(program, a)?.fields.iter())
+            .map(|&(t, _)| abi_param(t))
+            .collect::<CodegenResult<_>>()?,
+        (_, Ty::Unit) => vec![],
+        (_, t) => vec![abi_param(t)?],
+    })
 }
 
 /// Layout of an aggregate, or an error for an unknown id.

@@ -1,0 +1,15 @@
+{ value: 1, done: false }
+got a
+{ value: 2, done: false }
+then b
+{ value: undefined, done: true }
+{ value: undefined, done: true }
+{ value: 1, done: false }
+got x
+{ value: 2, done: false }
+then y
+{ value: undefined, done: true }
+{ value: 5, done: false }
+{ value: 1, done: false }
+{ value: 2, done: false }
+{ value: undefined, done: true }

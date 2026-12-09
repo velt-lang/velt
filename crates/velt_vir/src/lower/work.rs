@@ -92,8 +92,12 @@ pub(super) enum Work {
     /// `(state: ptr, cx: ptr) -> u32`: the task root that runs a synchronous `main` which reaches
     /// promises or tasks; stores its result at `state` (entry.rs).
     SyncMainRoot,
-    /// `(state: ptr) -> i32`: the code after the root of `main` is done, on a JS host (entry.rs).
+    /// `(state: ptr) -> i32`: the code after the root of `main` is done, on a JS host, or from
+    /// std for a root that failed during a foreign loop (entry.rs, entry_foreign.rs).
     MainFinish,
+    /// `(state: ptr) -> u32`: whether the root of `main` failed, for std while the first thread
+    /// is lent to a foreign loop (entry_foreign.rs).
+    MainFailed,
     /// `(state: ptr, cx: ptr) -> u32` poll function of an async function instance (async_fn/).
     Poll(DefId, Vec<TyId>),
     /// `(state: ptr)` drop function of an async function instance.
@@ -104,6 +108,9 @@ pub(super) enum Work {
     /// `(state: ptr, error: ptr) -> u32`: resume a generator instance with an error thrown in
     /// (`throw()`; async_fn/gen_send.rs).
     GenThrow(DefId, Vec<TyId>),
+    /// `(state: ptr) -> u32`: close a generator instance for `return()` and report how
+    /// (async_fn/generator.rs `build_gen_return`).
+    GenReturn(DefId, Vec<TyId>),
     /// Poll / drop of the promise-value wrapper of a throwing async function (async_fn/value.rs).
     ValuePoll(DefId, Vec<TyId>),
     ValueDrop(DefId, Vec<TyId>),
@@ -155,4 +162,7 @@ pub(super) enum Work {
     /// The machine-word form of a std function whose address is taken on wasm32 (`fnAddress`,
     /// address_thunk.rs): `usize`/`isize` parameters and result as 32-bit words.
     AddressThunk(DefId, Vec<TyId>),
+    /// The C function of a function converted to a C function pointer of C function type `.1`
+    /// (`CFunction<F>`, c_thunk.rs): `F`'s C signature, a call of the function.
+    CThunk(DefId, TyId),
 }

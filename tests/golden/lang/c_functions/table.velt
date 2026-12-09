@@ -1,0 +1,52 @@
+// A C function pointer as a field of a C struct in C memory (a vtable, a listener C keeps): Velt
+// writes its functions' pointers into a struct C could call, reads them back, and calls them
+// (`CFunction<F>`, #2187 step 5). A pointer that may be `NULL` is checked before the call.
+import { CFunction, Ptr } from "velt/ffi";
+
+type Op = (x: i64, y: i64) => i64;
+
+declare c struct Ops {
+  add: CFunction<Op>;
+  mul: CFunction<Op> | null;
+  sub: CFunction<Op> | null;
+}
+
+declare c("c") function calloc(count: usize, size: usize): Ptr<Ops>;
+declare c("c") function free(p: Ptr<Ops>): void;
+
+function add(x: i64, y: i64): i64 {
+  return x + y;
+}
+
+function apply(ops: Ptr<Ops>, x: i64, y: i64): string {
+  // SAFETY: `ops` points at the struct written in `main`, whose functions are Velt's.
+  const o = unsafe { Ptr.read(ops, 0) };
+  const m = o.mul;
+  const s = o.sub;
+  // SAFETY: each pointer is one of the Velt functions `main` wrote, of this signature.
+  const sum = unsafe { o.add(x, y) };
+  // SAFETY: as above.
+  const product = m === null ? "-" : `${unsafe { m(x, y) }}`;
+  // SAFETY: as above.
+  const difference = s === null ? "-" : `${unsafe { s(x, y) }}`;
+  return `${sum} ${product} ${difference}`;
+}
+
+function main() {
+  // SAFETY: calloc returns room for one `Ops` (or stops the program on NULL, a `Ptr<Ops>`).
+  const ops = unsafe { calloc(1, 24) };
+  // SAFETY: `ops` has room for one `Ops`, freed once below.
+  unsafe {
+    Ptr.write(ops, 0, { add, mul: (x, y) => x * y, sub: null });
+  }
+  console.log(apply(ops, 6, 7));
+  // SAFETY: as above.
+  unsafe {
+    Ptr.write(ops, 0, { add: (x, y) => x + y + 100, mul: null, sub: (x, y) => x - y });
+  }
+  console.log(apply(ops, 6, 7));
+  // SAFETY: from calloc, freed once.
+  unsafe {
+    free(ops);
+  }
+}

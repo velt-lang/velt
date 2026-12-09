@@ -1,0 +1,54 @@
+// `next(v)` through `any` with a value the generator's `yield` can't take (issue #4586): a
+// `TypeError` the caller catches, and the generator is left as it was, so a later `next(v)` of
+// the right type goes on. JavaScript has no types to check and hands the value to the body; a
+// Velt `yield` has one, so this golden has no Node twin. A value one member of a union, or an
+// option, takes goes through as typed `next(v)` takes it.
+function* sum(): Generator<number, never, number> {
+  let total = 0;
+  while (true) {
+    const n = yield total;
+    total += n;
+  }
+}
+
+function* named(): Generator<string, never, string | undefined> {
+  let last = "start";
+  while (true) {
+    const s = yield last;
+    last = s === undefined ? "none" : s;
+  }
+}
+
+function report(e: unknown): void {
+  const err: any = e;
+  console.log("caught", err instanceof TypeError, err.message);
+}
+
+function main(): void {
+  const s: any = sum();
+  s.next();
+  try {
+    console.log(s.next("str"));
+  } catch (e) {
+    report(e);
+  }
+  console.log(s.next(5));
+  try {
+    console.log(s.next(true));
+  } catch (e) {
+    report(e);
+  }
+  console.log(s.next(2));
+  const n: any = named();
+  n.next();
+  console.log(n.next("a"));
+  console.log(n.next(undefined));
+  try {
+    console.log(n.next(7));
+  } catch (e) {
+    report(e);
+  }
+  console.log(n.next("b"));
+}
+
+main();

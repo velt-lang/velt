@@ -1,0 +1,39 @@
+// check: no leaks
+// In a program with a proxy whose trap may throw, a `catch` of a `try` that throws nothing but
+// calls through `any` still takes Node's `TypeError` for a member that is no function, when its
+// body reads a field of the caught value cast to a class (`(e as Error).message`), before and
+// after an `await` (#4396): a typed proxy's field read counts nothing against that choice.
+// Node twin: proxy_typed_field_catch_not_fn.mjs.
+const target: any = { name: "t" };
+const p: any = new Proxy(target, {
+  get(t: any, k: any): any {
+    return t[k];
+  },
+});
+console.log(p["name"]);
+
+function plain(): void {
+  const o: any = { name: "o", n: 5 };
+  try {
+    o["n"](2);
+  } catch (e) {
+    console.log("caught:", (e as Error).message);
+  }
+}
+
+async function later(): Promise<number> {
+  await Promise.resolve(0);
+  return 2;
+}
+
+async function afterAwait(): Promise<void> {
+  const o: any = { name: "o", n: 5 };
+  try {
+    o["n"](await later());
+  } catch (e) {
+    console.log("after an await:", (e as Error).message, e instanceof TypeError);
+  }
+}
+
+plain();
+afterAwait().then(() => console.log("done"));

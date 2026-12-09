@@ -1,6 +1,6 @@
 //! `tests/golden/m3/tasks.velt` hand-lowered to HIR: spawned compiled calls sharing an atomic
 //! counter, `Promise.all` over join handles, `shared(new Mutex(...))` with `with`, and spawned
-//! async closure literals that own a cloned `shared` value. Plus `with` on a scalar value.
+//! async closure literals that own a cloned `shared` value. Plus `with` without std's hooks.
 
 use velt_sema::hir::{BinOp as B, Capture, Intrinsic as I, PassMode};
 
@@ -16,10 +16,12 @@ fn tasks_golden() {
     assert_eq!(out.stdout, m3_golden("tasks"));
 }
 
-/// `const m = new Mutex<i64>(1); m.with((v) => { v += 41; }); console.log(m.with((v) => v));`
-/// — the callback updates the locked scalar in place (it gets a pointer to it).
+/// `const m = new Mutex<i64>(1); m.with((v) => { v += 41; }); console.log(m.with((v) => v));` in a
+/// program sema did not walk: no runtime has a `Mutex` lock to fall back on (#4079), so a lock
+/// without std's hooks demanded is an internal error, not a call to a function that is gone.
 #[test]
-fn mutex_with_updates_scalar_value() {
+#[should_panic(expected = "ICE: a Mutex lock in a program sema demanded no Mutex hooks for")]
+fn a_mutex_lock_without_its_hooks_is_an_internal_error() {
     let mut pb = PB::new();
     let t = pb.t;
     let mutex = mutex_def(&mut pb);
@@ -60,8 +62,7 @@ fn mutex_with_updates_scalar_value() {
         )),
     ];
     pb.add_main(f.build(body));
-    let out = run(&pb.finish());
-    assert_eq!(out.stdout, "42\n");
+    run(&pb.finish());
 }
 
 /// `const xs = ["a"]; const f = async () => { console.log(xs.length); }; const s = shared(f);`

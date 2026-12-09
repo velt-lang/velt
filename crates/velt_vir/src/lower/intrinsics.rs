@@ -93,6 +93,8 @@ impl FnLower<'_, '_> {
                 self.array_value(ty, data, len, cap)
             }
             (I::PtrRead, [p, i]) => self.ptr_read(p, i, ty),
+            (I::CFunctionOf, [f]) => self.c_function_of(f, ty),
+            (I::CFunctionCall, all) => self.c_function_call(all, ty),
             (I::PtrWrite, [p, i, v]) => self.ptr_write(p, i, v),
             (I::CArrived, [v]) => self.c_arrived(v, ty),
             (I::FutPoll, [f, cx]) => self.fut_intrinsic(f, Some(cx)),
@@ -124,7 +126,7 @@ impl FnLower<'_, '_> {
             (I::GeneratorValue, [g]) => self.gen_value(g),
             (I::GeneratorReturn, [g]) => self.gen_return(g),
             (I::AsyncGeneratorValue, [g]) => self.gen_value(g),
-            (I::AsyncGeneratorDispose, [g]) => self.gen_return(g),
+            (I::AsyncGeneratorDispose, [g]) => self.gen_dispose(g),
             (I::AsyncGeneratorResume | I::AsyncGeneratorReturn, _) => {
                 crate::lower::ice("async generator resume/return outside `await`")
             }

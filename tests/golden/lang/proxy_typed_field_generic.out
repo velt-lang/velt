@@ -1,0 +1,13 @@
+a a a1 a
+b c
+a 1 d
+gen caught true read name
+iface caught true read name
+twice caught true read name
+opt caught true read name
+plain caught true read name
+gen a
+iface a
+twice caught true read count
+opt caught true read count
+plain a

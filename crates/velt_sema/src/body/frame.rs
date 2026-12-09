@@ -85,6 +85,10 @@ pub(crate) struct Frame {
     /// `sort`, a callback stored as `(x: T) => void`): a call through `any` in it throws only
     /// to a `catch` in it (`throws::any_calls`).
     pub any_calls_kept: bool,
+    /// Body of a closure checked against a function type (a `then` handler, a `sort`
+    /// comparator): a typed proxy's field read in it throws its trap's error only to a `catch`
+    /// in it (`proxy_field_src`).
+    pub proxy_kept: bool,
     /// Body of a closure whose function type allows no `ReferenceError` (a callback stored as
     /// `(x: T) => void`): a read of a `const` before its declaration ran stops the program
     /// there, as an uncaught error would, unless a `catch` in the body takes it (`late_consts`).
@@ -109,6 +113,9 @@ pub(crate) struct Frame {
     /// In a generator's `finally` block: the loop stack's length when it was entered (a
     /// `break`/`continue` there cannot target a loop outside it).
     pub finally_loops: Option<usize>,
+    /// The span of the `yield*` whose loop is being built (`generators.rs`, `yield_star`): its
+    /// close reports a `return` in the delegate's `finally` as this generator's own.
+    pub delegate_at: Option<Span>,
     /// Spans (`lo`, `hi`) of the `yield`s about to be checked whose value is unused: those
     /// that are, or end, an expression statement (`generators.rs`, `stmt_yields`).
     pub stmt_yields: rustc_hash::FxHashSet<(u32, u32)>,
@@ -187,6 +194,9 @@ pub(crate) struct Frame {
     /// `const g: G = id`: the named generic function each such local holds, instantiated where
     /// the local is used as a function of fixed types (`expr::generic_conversions`).
     pub named_fns: rustc_hash::FxHashMap<LocalId, DefId>,
+    /// `const f = g`: the function (named or a closure) each such local holds, by way of the
+    /// `const`s it was copied from (`expr::proxy_field_errors`).
+    pub fn_values: rustc_hash::FxHashMap<LocalId, DefId>,
     /// The property writes after the declaration being checked, which a cast of a function to
     /// a callable object type there takes as members (`expr::callables`, #921).
     pub callable_writes: Option<expr::PendingWrites>,
@@ -348,6 +358,7 @@ impl Frame {
             catch_depth: 0,
             try_kept: vec![],
             any_calls_kept: false,
+            proxy_kept: false,
             tdz_kept: false,
             fn_expr_name: None,
             finally_depth: 0,
@@ -357,6 +368,7 @@ impl Frame {
             adopt_which: None,
             adopt_stmt: false,
             finally_loops: None,
+            delegate_at: None,
             stmt_yields: Default::default(),
             soft_moves: vec![],
             using_shares: vec![],
@@ -382,6 +394,7 @@ impl Frame {
             closure_consts: Default::default(),
             fn_consts: Default::default(),
             named_fns: Default::default(),
+            fn_values: Default::default(),
             callable_writes: None,
             assign_targets: vec![],
             method_values: Default::default(),

@@ -159,6 +159,9 @@ pub(crate) struct Copies {
     /// Whether the program's own code has a `new Proxy(...)` (`FnCx::program_makes_proxies`),
     /// once asked.
     pub makes_proxies: Option<bool>,
+    /// Whether one of those has a handler that is not an empty object literal
+    /// (`FnCx::program_has_traps`), once asked.
+    pub trap_proxies: Option<bool>,
     /// The program's own code converts a dynamic value to a record of `any` or `unknown` values:
     /// a record may be a view, and a write through one reaches an object (`Write::view`).
     pub dynamic_records: bool,

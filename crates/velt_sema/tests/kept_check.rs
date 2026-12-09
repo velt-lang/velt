@@ -168,6 +168,8 @@ fn canonical(mut p: Box<velt_sema::hir::Program>) -> String {
         assigned_objects,
         unset_fields,
         changes_held,
+        runs_code,
+        code_written,
         glue_bodies
     );
     for (name, set) in [

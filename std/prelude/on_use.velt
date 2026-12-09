@@ -1,0 +1,20 @@
+// Prelude modules loaded on use (#2248): like the ones std/prelude/index.velt lists, implicitly
+// imported, but loaded only for a program whose loaded code (its own or std's) mentions one of the
+// names a module exports or one of the members its `extend` blocks add, as the std index lists
+// them (crates/velt_loader/src/std_index). Only side-effect imports of files in this folder
+// (`import "./name";`) and comments may appear; every prelude file is listed here or in
+// index.velt, once.
+//
+// A module may be listed here only if (crates/velt_loader/tests/prelude_on_use.rs checks it):
+// 1. nothing it adds changes a type relation: no `extend … implements`;
+// 2. the compiler never names its exports or members itself (a string the compiler holds:
+//    operators, `toString`, `next`, `then`, what lowering calls by name), unless the name is a row
+//    of the hook table, which demands its module;
+// 3. no member it adds is reached by a key known only at run time without std code naming it:
+//    `in` and `Reflect.has` on a built-in answer from the compiler's lists of Node's prototype
+//    names, a run-time key read of a built-in's member is not supported yet (#924), and a call
+//    through `any` by a written name dispatches through std code that names the member (the
+//    `method(…)` rows of the hook table). A run-time key path added later dispatches the same
+//    way, or loads every module listed here that adds members to that receiver.
+//
+// Nothing is listed yet: the loader still loads these up front with the rest.

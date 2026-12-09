@@ -6,7 +6,8 @@ use super::*;
 crate::units::codec::structs! {
     Copies {
         copies, writes, seen, in_keys, in_optional, null_literals, record_writes, view_casts,
-        view_pairs, proxies, dyn_sources, makes_proxies, dynamic_records, frozen, spread_after,
+        view_pairs, proxies, dyn_sources, makes_proxies, trap_proxies, dynamic_records, frozen,
+        spread_after,
         type_spreads,
     }
     Copy {

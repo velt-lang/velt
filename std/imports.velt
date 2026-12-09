@@ -86,15 +86,47 @@ export const imports: Imports = {
     default: "./lang/hooks/os_posix.velt",
   },
   /**
+   * A foreign event loop hosting the executor on the first thread
+   * (std/lang/hooks/sched_foreign_loop.velt, #2187 step 9): worker 0's reactor descriptor, a
+   * descriptor's wake and the relay on Linux and macOS; elsewhere none yet (`ForeignLoop.run`
+   * refuses).
+   */
+  "#foreign-loop": {
+    darwin: "./lang/hooks/foreign_loop_darwin.velt",
+    linux: "./lang/hooks/foreign_loop_linux.velt",
+    default: "./lang/hooks/foreign_loop_none.velt",
+  },
+  /**
    * The C allocator under generated code's allocations (std/lang/hooks/heap.velt): wasi-libc's
    * `malloc` under WASI, mimalloc elsewhere (only native release builds call it there).
    */
   "#heap-c": { wasi: "./lang/hooks/heap_wasi.velt", default: "./lang/hooks/heap_mimalloc.velt" },
   /** Blocks as long-lived as a thread: the C library's, or the runtime's on a JS host. */
   "#mem-lasting": { js: "./lang/hooks/lasting_js.velt", default: "./lang/hooks/lasting_c.velt" },
-  /** stdout and stderr's writer; `#stdout-os`: its OS calls, `#out-libc`: per C library. */
-  "#stdout-sys": { native: "./lang/hooks/out_hooked.velt", default: "./lang/hooks/out_rt.velt" },
-  "#stdout-os": { win32: "./lang/hooks/out_win32.velt", default: "./lang/hooks/out_posix.velt" },
+  /**
+   * stdout and stderr's writer: std's on native targets and WASI, a JS host's runtime's
+   * (out_rt.velt); `#stdout-buffer`: its buffers (one under WASI's one thread), `#stdout-os`: its
+   * OS calls, `#out-libc`: per C library.
+   */
+  "#stdout-sys": {
+    native: "./lang/hooks/out_hooked.velt",
+    wasi: "./lang/hooks/out_hooked_wasi.velt",
+    default: "./lang/hooks/out_rt.velt",
+  },
+  /** The report of stdout's writes (`VELT_STDOUT_STATS=1`): native targets only. */
+  "#stdout-stats": {
+    wasi: "./lang/hooks/stdout_stats_none.velt",
+    default: "./lang/hooks/stdout_stats.velt",
+  },
+  "#stdout-buffer": {
+    wasi: "./lang/hooks/stdout_buffer_one.velt",
+    default: "./lang/hooks/stdout_buffer.velt",
+  },
+  "#stdout-os": {
+    win32: "./lang/hooks/out_win32.velt",
+    wasi: "./lang/hooks/out_wasi.velt",
+    default: "./lang/hooks/out_posix.velt",
+  },
   "#out-libc": {
     darwin: "./lang/hooks/out_darwin.velt",
     linux: "./lang/hooks/out_linux.velt",
@@ -313,11 +345,6 @@ export const imports: Imports = {
     default: "./fs/fd/read_at_inline.velt",
   },
   "#process-rt": { "std-scheduler": "./process/rt_sched.velt", default: "./process/rt.velt" },
-  /**
-   * A thread lock on an 8-byte word (standard input's buffer): std's inline one on native
-   * targets, the runtime's elsewhere (wasm's runtime keeps its own `Mutex` lock).
-   */
-  "#thread-lock": { native: "./lang/hooks/mutex.velt", default: "./process/thread_lock_rt.velt" },
   /** `HostRef`'s release and clone: nothing natively (no JS host); wasm's runtime elsewhere. */
   "#host-rt": { native: "./host/rt_native.velt", default: "./host/rt.velt" },
   /**

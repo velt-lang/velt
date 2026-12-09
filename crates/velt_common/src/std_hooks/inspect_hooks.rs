@@ -43,6 +43,9 @@ macro_rules! with_inspect_hooks {
             /// `, ... n more items` after the first 100 entries of an array, `Map` or `Set`.
             inspect_more => lang_hooks_inspect, "inspectMore", sig((&mut string, u64) -> void),
                 lowered, constructs(Format, Dynamic), replaces("velt_rt_strbuf_inspect_more");
+            /// An array's hidden `[length]: n` at `%o`'s depth (Node's `showHidden`), after its elements.
+            inspect_length => lang_hooks_inspect, "inspectLength", sig((&mut string, u64) -> void),
+                lowered, constructs(Format, Dynamic);
             /// A string inside a container: quoted and escaped as Node's `util.inspect` writes it.
             inspect_str => lang_hooks_inspect, "inspectStr", sig((&mut string, &string) -> void),
                 lowered, constructs(Format, Dynamic), replaces("velt_rt_strbuf_push_inspect_str");
@@ -52,6 +55,13 @@ macro_rules! with_inspect_hooks {
             /// The text of a string quoted and escaped as Node's `util.inspect` writes it in a container
             /// (called by role from `inspectStr`; inspect_quote.velt).
             inspect_quote => lang_hooks_inspect_quote, "quotedText", sig((&string) -> string), prebuilt;
+            /// A symbol key whose description is the string: `Symbol(d)`, escaped as Node writes it.
+            inspect_symbol_key => lang_hooks_inspect, "inspectSymbolKey",
+                sig((&mut string, &string) -> void), lowered, constructs(Format, Dynamic);
+            /// A symbol key's description escaped as `inspect_quote` escapes a string in single
+            /// quotes, unquoted (called by role from `inspectSymbolKey`; inspect_quote.velt).
+            inspect_symbol_key_text => lang_hooks_inspect_quote, "symbolKeyText",
+                sig((&string) -> string), prebuilt;
             /// An array: `[ 1, 2 ]`, its first 100 elements, `[Array]` past the depth limit.
             inspect_array => lang_hooks_inspect, "inspectArray", sig(<A>(&mut string, &[A], u32) -> void),
                 lowered, fallback, constructs(Format, Dynamic);

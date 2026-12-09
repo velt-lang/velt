@@ -205,6 +205,18 @@ pub struct Program {
     /// on it (velt_vir glue/many.rs). A fact of the whole program (it follows the program's
     /// fields), kept out of the definitions (#2943).
     pub changes_held: HashSet<DefId>,
+    /// The functions that may run code of the program not known where they are called (a
+    /// conversion of a value that may be an object, an operation on an `any`, a call of a
+    /// function value, an `await`, or a call of such a function), and the classes and structs
+    /// whose objects such code may write: those with a hook (`toString`, `valueOf`,
+    /// `[Symbol.toPrimitive]`, `toJSON`, the inspect hook) whose `this` is inferred `BorrowMut`
+    /// (declared by them, a base or a subclass), those of the params a function value writes,
+    /// and those whose objects either may reach below them (`crate::ownership::exclusive`
+    /// runs_code.rs `code_written`). Such a function may change an object of such a class it
+    /// borrows through that code, while sema infers the parameter unchanged: lowering marks no
+    /// such parameter read-only (velt_vir `param_attrs.rs`, #4475, #4580).
+    pub runs_code: HashSet<DefId>,
+    pub code_written: HashSet<DefId>,
     /// The classes and interfaces whose values a value crossing to another task, a lock or a
     /// copy may hold (`crate::weak_threads`): a `weak` field in one of them would not check. For
     /// the `perf/cycle-capable` lint's fix (velt_vir `CycleEdge::Field`); nothing lowers by it.
@@ -268,6 +280,11 @@ pub struct Program {
     /// converts to `any` a function that throws (hir_encodings.md "Member reads and calls").
     /// The member slots then return status 4 with the function's error, boxed, in `*out`.
     pub any_calls_throw: bool,
+    /// A user body counts a typed proxy's field read or write as throwing what its trap throws
+    /// (#4396, velt_sema `FnCx::proxy_field_src`): velt_vir then routes those reads' and writes'
+    /// errors (`lower/proxy_routed.rs`). Never in a program whose proxies all have an empty
+    /// handler. Additive.
+    pub proxy_field_errors: bool,
     /// A value of the program's that converts to `any` may hold a generator (a `Generator` or an
     /// `AsyncGenerator`: itself, or in a field, an element, a type argument, an implementation of
     /// an interface it converts as; sema's `throws/any_generators.rs`). Without it, and without
@@ -342,6 +359,11 @@ pub struct Program {
     /// The functions C calls (`@export("c_name")`), in the order sema checked them. Empty in a
     /// program without. Additive.
     pub c_exports: Vec<CExport>,
+    /// The program hands C Velt code to call (#2187 step 5): an `@export` outside std, or a
+    /// function converted to a `CFunction`. Lowering then publishes the calling thread's output
+    /// before each of a package's C calls, so a C thread ending the process (an uncaught error)
+    /// finds it published. Additive.
+    pub c_callbacks: bool,
     /// The orders the object literals of struct and object types write their keys in, each
     /// `(type, field indices in written order)` once (std's literals as the program's), sorted. A
     /// spread into a literal of the type is written as `u32::MAX`: the keys it adds have no

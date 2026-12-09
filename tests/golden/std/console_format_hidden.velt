@@ -1,0 +1,123 @@
+// `console.log("%o", x)` as Node writes it, `util.inspect(x, { showHidden: true, depth: 4 })`
+// (#4584): arrays (tuples and JSON arrays too) show their hidden `[length]` at every depth, the
+// depth limit is 4, a container with three levels below its last one breaks across lines
+// (Node's `compact`), and long arrays group the `[length]` with their elements. The Node twin is
+// console_format_hidden.mjs.
+const nested = { a: { b: { c: { d: { e: { f: 1 } } } } } };
+console.log("array o: %o", [1, 2]);
+console.log("array O: %O", [1, 2]);
+const nestedArrays: (number | number[])[][] = [[1], [2, [3]]];
+console.log("nested arrays o: %o", nestedArrays);
+const empty: number[] = [];
+console.log("empty array o: %o", empty);
+console.log("empty array O: %O", empty);
+console.log("nested object o: %o", nested);
+console.log("nested object O: %O", nested);
+console.log("array in object o: %o", { xs: [1, 2] });
+console.log("strings o: %o", ["a", "b"]);
+const objects: { a: number[] }[] = [{ a: [1] }, { a: [] }];
+console.log("objects in array o: %o", objects);
+
+// The depth limit: 4 levels, then `[Array]` and `[Object]`, an empty array cut too.
+console.log("deep arrays o: %o", [[[[[[1]]]]]]);
+const deepEmpty: number[][][][][][] = [[[[[[]]]]]];
+console.log("deep empty o: %o", deepEmpty);
+console.log("deep object o: %o", { a: [{ b: [{ c: 1 }] }] });
+console.log("three levels o: %o", { a: { b: { c: 1 } } });
+console.log("four levels o: %o", { a: { b: { c: { d: 1 } } } });
+console.log("last entry deep o: %o", { s: { t: 1 }, a: { b: { c: { d: 1 } } } });
+console.log("first entry deep o: %o", { a: { b: { c: { d: 1 } } }, s: { t: 1 } });
+
+// Unchanged shapes
+class Point {
+  x: number;
+  y: number;
+  constructor(x: number, y: number) {
+    this.x = x;
+    this.y = y;
+  }
+}
+console.log("class o: %o", new Point(1, 2));
+console.log("map o: %o", new Map([["a", [1]]]));
+console.log("set o: %o", new Set([1]));
+console.log("string o: %o", "s");
+console.log("number o: %o", 1.5);
+const nothing: number | null = null;
+console.log("null o: %o", nothing);
+
+// Long arrays: Node groups the `[length]` with the elements, left-aligned.
+function upTo(n: number): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < n; i++) {
+    out.push(i);
+  }
+  return out;
+}
+console.log("long array o: %o", upTo(30));
+console.log("long array O: %O", upTo(30));
+console.log("six o: %o", upTo(6));
+console.log("seven o: %o", upTo(7));
+console.log("words o: %o", ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta"]);
+console.log("hundred o: %o", upTo(100));
+console.log("hundred and one o: %o", upTo(101));
+console.log("hundred and two o: %o", upTo(102));
+console.log("hundred and fifty o: %o", upTo(150));
+
+// Tuples are arrays, and so is a JSON array.
+const pair: [number, string] = [1, "a"];
+console.log("tuple o: %o", pair);
+const json: JsonValue = JSON.parse('{"a": [1, [2, []]], "b": []}');
+console.log("json o: %o", json);
+const jsonDeep: JsonValue = JSON.parse("[[[[[[1]]]]]]");
+console.log("json deep o: %o", jsonDeep);
+
+// An object that holds itself, four levels down.
+class Link {
+  next: Link | null = null;
+}
+const a = new Link();
+const b = new Link();
+const c = new Link();
+const d = new Link();
+a.next = b;
+b.next = c;
+c.next = d;
+d.next = a;
+console.log("cycle o: %o", a);
+console.log("cycle O: %O", a);
+
+// `%o` next to `%O` and plain arguments on one line.
+console.log("%o %O", [1], [1], [2]);
+
+// An object three levels down that holds itself: only a fourth and fifth tracked object finds it.
+const p = new Link();
+const q = new Link();
+const r = new Link();
+const s = new Link();
+p.next = q;
+q.next = r;
+r.next = s;
+s.next = s;
+console.log("inner cycle o: %o", p);
+console.log("inner cycle O: %O", p);
+
+// Maps, sets, class instances, promises and values held by `any` at `%o`'s depth.
+class Box<T> {
+  v: T;
+  constructor(v: T) {
+    this.v = v;
+  }
+}
+const maps = new Map([["a", new Map([["b", new Map([["c", new Map([["d", new Map([["e", 1]])]])]])]])]]);
+console.log("maps o: %o", maps);
+console.log("sets o: %o", new Set([[1, 2]]));
+console.log("boxes o: %o", new Box(new Box(new Box(new Box(new Box(new Box(1)))))));
+console.log("box arrays o: %o", new Box([new Box([1])]));
+const byIndex = new Map<number, number[]>();
+for (let i = 0; i < 3; i++) {
+  byIndex.set(i, [i]);
+}
+console.log("map of arrays o: %o", byIndex);
+const anyArrays: any = [[1], [2]];
+console.log("any o: %o", anyArrays);
+console.log("promise o: %o", Promise.resolve([1]));

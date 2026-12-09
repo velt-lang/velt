@@ -290,10 +290,9 @@ with_inspect_hooks! {
     /// `performance.now()`'s time origin, stamped by `velt_main` first thing (velt_vir `entry.rs`).
     clock_start => lang_hooks_clock, "clockStart", sig(() -> void), lowered, constructs(Clock);
 
-    // mutex.velt: a `Mutex`'s lock (#2196), inline on every target (the executor in Velt runs them
-    // all): a compare-and-swap of its lock word, the waiting (`mutex_lock_slow`) only when the lock
-    // is taken or a thread waits; on WebAssembly's one thread that slow path stops the program.
-    // Not a `replaces`: a program sema did not walk calls the runtime's `velt_rt_mutex_lock`.
+    // mutex.velt: a `Mutex`'s lock (#2196), inline on every target: a compare-and-swap of its lock
+    // word, the waiting (`mutex_lock_slow`) only when the lock is taken or a thread waits (on
+    // WebAssembly's one thread, a deadlock's panic). No runtime has one (#4079).
     /// `m.with(f)`'s lock of the word at the address.
     mutex_lock => lang_hooks_mutex, "mutexLock", sig((usize) -> void), lowered,
         bench("mutex_with"), constructs(Mutex);
@@ -354,6 +353,13 @@ with_inspect_hooks! {
     sched_export_exit => lang_hooks_sched, "schedExportExit", sig(() -> void), lowered, prebuilt;
     /// `velt_rt_block_on`'s job: `(poll, state)`.
     sched_block_on => lang_hooks_sched, "schedBlockOn", sig((usize, usize, u64) -> void), lowered, prebuilt;
+    /// Natively, in a program that lends the first thread to a foreign loop (#2187 step 9,
+    /// sched_foreign_loop.velt): `(failed, finish, state)`, the root of `main`'s `MainFailed` and
+    /// `MainFinish` and its state, before `schedBlockOn` runs it.
+    sched_foreign_root => lang_hooks_sched_foreign_loop, "schedForeignRoot", sig((usize, usize, usize) -> void), lowered;
+    /// After an exported function's call, in such a program: what a foreign loop's handler made
+    /// ready on the first thread wakes the loop.
+    sched_foreign_called_back => lang_hooks_sched_foreign_loop, "calledBack", sig(() -> void), lowered;
     /// `velt_rt_host_main`'s on a JS host (sched_host.velt): `(poll, state, size, finish, stay)`;
     /// the turns the host drives run the root.
     sched_host_main => lang_hooks_sched_host, "schedHostMain", sig((usize, usize, u64, usize, u64) -> void), lowered, prebuilt;
@@ -716,6 +722,9 @@ with_inspect_hooks! {
     ffi_ptr_type => ffi_ptr, "Ptr", type_kind;
     /// A pointer as `console.log` and `inspect` show it, `Ptr(0x…)` (`velt_vir` `glue/format.rs`).
     ffi_ptr_push => ffi_ptr, "ptrPush", sig((&mut string, u64) -> void), lowered;
+    // ffi/c_function.velt: `CFunction<F>`, a C function pointer, is `hir::TyKind::Ptr` of the
+    // function type `F` (#2187 step 5); the declaration gives its name and documentation.
+    ffi_c_function_type => ffi_c_function, "CFunction", type_kind;
     // ffi/str_bytes.velt: the string whose bytes a `StrBytes` argument passes.
     ffi_str_bytes_of => ffi_str_bytes, "strBytesOf", sig((move string) -> string), lowered;
     // ffi/c_string.velt: the bytes a `CString` argument passes.

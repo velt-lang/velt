@@ -5,25 +5,33 @@
 // object, `Map` and `Set` it starts and finishes (`openObject`, `inspectEnter`, `inspectLeave`),
 // where sema found a live type that can hold itself; elsewhere nothing is tracked and this module
 // is not loaded. The state is this thread's: a top-level value is printed on one thread, with
-// no await in between. Node's depth limit enters at most three objects per value, kept in
+// no await in between. Node's depth limit enters at most five objects per value, kept in
 // thread-locals; the `<ref *N>` numbers are in a block of words, allocated only for a value with
 // a cycle and given back when the value is done. User code that runs during a print (a custom
 // inspect) gets a state of its own (`inspectSave`, `inspectRestore`), so a value it prints is
 // numbered from 1, as Node numbers it.
 
 import { byteSlice, UNCOUNTED } from "velt/lang/string/byte_slice";
-import { addressLoad, addressStore, rawAlloc, rawFree, strByteLen } from "velt/lang/intrinsics";
+import {
+  addressLoad,
+  addressStore,
+  hookCall,
+  rawAlloc,
+  rawFree,
+  strByteLen,
+} from "velt/lang/intrinsics";
+import { pastDepth } from "velt/lang/hooks/inspect";
 import { pushU64 } from "velt/lang/number/integer";
 
 declare function velt_rt_strbuf_push_str(buf: string, s: string);
 
 declare function velt_rt_strbuf_finish(buf: string, out: string);
 
-/** How many objects are being printed (at most three, `SLOTS`). */
+/** How many objects are being printed (at most five, `SLOTS`). */
 const DEPTH = new ThreadLocal<u64>(0);
 
-/** How many objects can be printed at once: Node's depth limit enters depths 0, 1 and 2. */
-const SLOTS: u64 = 3;
+/** How many objects can be printed at once: Node's depth limit enters depths 0-2 (`%o`: 0-4). */
+const SLOTS: u64 = 5;
 
 /**
  * The objects being printed, outermost first: identity (its address), and where its text starts
@@ -32,9 +40,13 @@ const SLOTS: u64 = 3;
 const ID0 = new ThreadLocal<u64>(0);
 const ID1 = new ThreadLocal<u64>(0);
 const ID2 = new ThreadLocal<u64>(0);
+const ID3 = new ThreadLocal<u64>(0);
+const ID4 = new ThreadLocal<u64>(0);
 const AT0 = new ThreadLocal<u64>(0);
 const AT1 = new ThreadLocal<u64>(0);
 const AT2 = new ThreadLocal<u64>(0);
+const AT3 = new ThreadLocal<u64>(0);
+const AT4 = new ThreadLocal<u64>(0);
 
 /**
  * The objects given a `<ref *N>` number while printing the current top-level value: 0, or a block
@@ -73,13 +85,23 @@ function idAt(i: u64): u64 {
   if (i == 1) {
     return ID1.get();
   }
-  return ID2.get();
+  if (i == 2) {
+    return ID2.get();
+  }
+  if (i == 3) {
+    return ID3.get();
+  }
+  return ID4.get();
 }
 
 /** Is the object with identity `id` being printed? */
 function isBeing(id: u64): bool {
   const n = DEPTH.get();
-  return (n > 0 && ID0.get() == id) || (n > 1 && ID1.get() == id) || (n > 2 && ID2.get() == id);
+  if ((n > 0 && ID0.get() == id) || (n > 1 && ID1.get() == id) || (n > 2 && ID2.get() == id)) {
+    return true;
+  }
+  // Deeper only at `%o`'s depth.
+  return n > 3 && (ID3.get() == id || (n > 4 && ID4.get() == id));
 }
 
 /** The `<ref *N>` number of the object with identity `id`: 0 when it has none. */
@@ -165,15 +187,19 @@ export function inspectSave(): u64 {
   if (n == 0 && p == 0) {
     return 0;
   }
-  const s = rawAlloc(8 * 8);
+  const s = rawAlloc(12 * 8);
   store(s, n as usize);
   store(s + 8, p as usize);
   store(s + 16, ID0.get() as usize);
   store(s + 24, ID1.get() as usize);
   store(s + 32, ID2.get() as usize);
-  store(s + 40, AT0.get() as usize);
-  store(s + 48, AT1.get() as usize);
-  store(s + 56, AT2.get() as usize);
+  store(s + 40, ID3.get() as usize);
+  store(s + 48, ID4.get() as usize);
+  store(s + 56, AT0.get() as usize);
+  store(s + 64, AT1.get() as usize);
+  store(s + 72, AT2.get() as usize);
+  store(s + 80, AT3.get() as usize);
+  store(s + 88, AT4.get() as usize);
   DEPTH.set(0);
   NUMBERED.set(0);
   return s as u64;
@@ -192,12 +218,16 @@ export function inspectRestore(s: u64): void {
   ID0.set(load(a + 16) as u64);
   ID1.set(load(a + 24) as u64);
   ID2.set(load(a + 32) as u64);
-  AT0.set(load(a + 40) as u64);
-  AT1.set(load(a + 48) as u64);
-  AT2.set(load(a + 56) as u64);
-  // SAFETY: `s` came from `rawAlloc(64)` in `inspectSave`, and this is its only restore.
+  ID3.set(load(a + 40) as u64);
+  ID4.set(load(a + 48) as u64);
+  AT0.set(load(a + 56) as u64);
+  AT1.set(load(a + 64) as u64);
+  AT2.set(load(a + 72) as u64);
+  AT3.set(load(a + 80) as u64);
+  AT4.set(load(a + 88) as u64);
+  // SAFETY: `s` came from `rawAlloc(12 * 8)` in `inspectSave`, and this is its only restore.
   unsafe {
-    rawFree(a, 8 * 8);
+    rawFree(a, 12 * 8);
   }
 }
 
@@ -208,7 +238,7 @@ export function inspectRestore(s: u64): void {
  * `<ref *N>`). After a true, the caller ends the object with `inspectLeave`.
  */
 export function openObject(buf: string, cut: string, id: u64, depth: u32): bool {
-  if (depth > 2) {
+  if (pastDepth(depth)) {
     if (!inspectCircular(buf, id)) {
       velt_rt_strbuf_push_str(buf, cut);
     }
@@ -238,6 +268,12 @@ export function inspectEnter(buf: string, id: u64): bool {
   } else if (n == 2) {
     ID2.set(id);
     AT2.set(at);
+  } else if (n == 3) {
+    ID3.set(id);
+    AT3.set(at);
+  } else if (n == 4) {
+    ID4.set(id);
+    AT4.set(at);
   }
   // Past `SLOTS` (the depth limit makes it unreachable) an object is counted, not kept: it can
   // be printed again inside itself, which only the depth limit stops.
@@ -277,6 +313,10 @@ export function inspectLeave(buf: string): void {
     start = AT1.get();
   } else if (i == 2) {
     start = AT2.get();
+  } else if (i == 3) {
+    start = AT3.get();
+  } else if (i == 4) {
+    start = AT4.get();
   }
   let text = "";
   velt_rt_strbuf_finish(buf, text);
@@ -287,5 +327,8 @@ export function inspectLeave(buf: string): void {
   velt_rt_strbuf_push_str(buf, "<ref *");
   pushU64(buf, n as u64);
   velt_rt_strbuf_push_str(buf, "> ");
+  // The custom inspect text in the object moves with it, for the line breaking (#4626).
+  const by = (strByteLen(buf) as u64) - start;
   velt_rt_strbuf_push_str(buf, tail);
+  hookCall("inspect_atoms_shift", start, by);
 }

@@ -266,20 +266,20 @@ function entry(l: Layout, close: i64, indent: u64): i64 {
   if (end <= start) {
     return END_FAIL;
   }
-  let units = units(l, start, end) + addUnits;
-  let width = width(l, start, end) + addWidth;
+  let allUnits = units(l, start, end) + addUnits;
+  let allWidth = width(l, start, end) + addWidth;
   // Only a custom inspect's text (an atom) holds a raw line break: Node indents its lines after
   // the first by the value's indentation.
   const own = breaks(l, start, end) - innerBreaks;
   if (own > 0) {
     lines = true;
-    units += own * indent;
-    width += own * indent;
+    allUnits += own * indent;
+    allWidth += own * indent;
   }
   l.eStart = start;
   l.eEnd = end;
-  l.eUnits = units;
-  l.eWidth = width;
+  l.eUnits = allUnits;
+  l.eWidth = allWidth;
   l.eLines = lines;
   l.eNumber = onlyText && isNumberAt(l.data, start, end);
   l.eMore = onlyText && isMoreAt(l.data, start, end);
@@ -299,6 +299,10 @@ function container(l: Layout, open: u64, indent: u64): i64 {
   for (let k: u64 = 0; k < NODE_WORDS; k++) {
     l.node.push(0);
   }
+  // Node's `ctx.currentDepth`: the nesting of the container opened last.
+  const level = l.level;
+  l.lastLevel = level;
+  l.level = level + 1;
   const base = l.pend.length as u64;
   const plainAtoms = l.atoms.length == 0;
   while (true) {
@@ -338,6 +342,7 @@ function container(l: Layout, open: u64, indent: u64): i64 {
       break;
     }
   }
+  l.level = level;
   const closeEnd = l.i;
   closeContainer(
     l,
@@ -353,6 +358,7 @@ function container(l: Layout, open: u64, indent: u64): i64 {
     units(l, open, closeEnd),
     width(l, open, closeEnd),
     close == 0x5d,
+    l.lastLevel - level,
   );
   l.nodeBreaks = breaks(l, open, closeEnd);
   arrayTruncate(l.pend, base as usize);

@@ -3,7 +3,12 @@
 // `_NSGetArgv`, and the executable's path (`_NSGetExecutablePath`, resolved).
 
 import { Ptr } from "velt/ffi/ptr";
-import { addressLoad, arraySetLen, arrayWithCapacity } from "velt/lang/intrinsics";
+import {
+  addressLoad,
+  arrayReadAddress,
+  arraySetLen,
+  arrayWithCapacity,
+} from "velt/lang/intrinsics";
 import { cStrings, resolvedC } from "./args_posix";
 
 export { keepArgs, keptArg, keptCount } from "./args_keep";
@@ -28,7 +33,9 @@ export function osArgs(): string[] {
 export function executablePath(): string {
   const size: u32[] = [1024];
   while (true) {
-    const room = size[0] as usize;
+    // SAFETY: `size` holds one `u32`. Not by index, whose bounds check would bring its panic's
+    // number printing into every program that reads its arguments (#4664).
+    const room = unsafe { addressLoad<u32>(arrayReadAddress(size)) } as usize;
     const buf = arrayWithCapacity<u8>(room);
     arraySetLen(buf, room);
     // SAFETY: `buf` holds `size[0]` bytes; on -1 `size[0]` says how many are needed.

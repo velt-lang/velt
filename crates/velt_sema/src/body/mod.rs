@@ -111,6 +111,7 @@ mod stmt;
 mod stmt_shapes;
 mod stored_all;
 mod this_patterns;
+mod tuple_length;
 pub(crate) use readonly_arrays::is_readonly_array;
 pub(crate) use readonly_arrays::{is_readonly_type, NUMBER_RECORD};
 pub(crate) use stmt_shapes::closure_def;
@@ -360,6 +361,10 @@ pub(crate) struct FnCx<'a, 'm> {
     /// Node's `TypeError` (`expr::catch_any`): decided once, not once per trial check of an
     /// enclosing `catch` body (exponential in their nesting).
     pub catch_choices: FxHashMap<(Span, Vec<NamedLocal>), bool>,
+    /// The spans of the typed proxy field reads and writes counted as throwing their trap's
+    /// error (`expr::proxy_field_errors`): a `catch` taking Node's `TypeError` doesn't weigh
+    /// them (`expr::catch_any`), as they are never a compile error.
+    pub proxy_field_spans: rustc_hash::FxHashSet<Span>,
     /// What scans of each arrow's syntax found (`arrow_scans`).
     pub arrow_scans: arrow_scans::ArrowScans,
     /// Checking an expression outside any body (a field initializer, a parameter default, a
@@ -452,6 +457,11 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The object literal being checked as the operand of a type assertion (`member_cast`):
     /// its values convert to the fields' types as assertions do (`asserted_field`).
     pub asserted_lit: Option<Span>,
+    /// Names read before their later declaration in the block, already reported
+    /// (`forward_consts::report_early_reads`): not reported again as not found.
+    pub early_reads: Vec<Span>,
+    /// The casts of an option tested for a nothing, which keep the option (`kept_casts`).
+    pub kept_option_casts: Vec<expr::KeptCast>,
     /// The type assertion about to be checked is to a written `Promise<T>` without an error
     /// type, which a dynamic operand makes reject with `unknown` (`any_promise_cast`).
     pub open_promise_cast: bool,
@@ -550,6 +560,8 @@ impl<'a, 'm> FnCx<'a, 'm> {
             this_fn_forwarding: vec![],
             asserted_fn: None,
             asserted_lit: None,
+            early_reads: vec![],
+            kept_option_casts: vec![],
             open_promise_cast: false,
             kept_arms: None,
             kept_plain_arms: false,
@@ -588,6 +600,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             concat_trials: 0,
             concat_marks: Default::default(),
             catch_choices: FxHashMap::default(),
+            proxy_field_spans: Default::default(),
             arrow_scans: Default::default(),
             detached: false,
             immediate_hint: None,

@@ -272,6 +272,7 @@ impl FnCx<'_, '_> {
             std_callback.is_some() && ret.is_none() && ret_ty == Some(self.cx.ty.bool_);
         frame.trap_key = self.trap_key_of(e);
         frame.any_calls_kept = declared_err.is_some_and(|t| self.allows_no_any(t));
+        frame.proxy_kept = exp_throws.is_some() && throws.is_none();
         // A typed sort's comparator throws the error instead: the check that finds it has the
         // sort take comparators that may throw (`Ctx::any_sort_found`, #4505).
         let sorts = &self.cx.fn_sites;
@@ -385,6 +386,12 @@ impl FnCx<'_, '_> {
             false => self.cx.this_free_closures.insert(def),
         };
         let clause = throws.as_ref().map_or(span, |t| t.span);
+        // Throwing only a typed proxy's trap errors where the expected type allows none: typed
+        // by its body, and converted through the adapter (`proxy_trap_adapt`).
+        let declared_err = match throws.is_none() && self.trap_only_closure(declared_err, &frame) {
+            true => None,
+            false => declared_err,
+        };
         if declared_err.is_none() {
             self.provisional_slot(span, &frame.uncaught);
         }

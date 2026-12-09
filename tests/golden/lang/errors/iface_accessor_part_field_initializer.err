@@ -1,0 +1,4 @@
+iface_accessor_part_field_initializer.velt:11:7: error: `C` provides `o` with a `get` accessor, and a part of `o` is changed through `HasO`, which is not supported yet (#350)
+iface_accessor_part_field_initializer.velt:21:5: a part of `o` is changed through `HasO` here
+  = note: Node changes the object the getter returns in place and never calls a setter; Velt reads a copy here and would have to write it back through a setter
+  = note: store `o` as a field of `C`, or assign the whole value through `HasO` (`x.o = …`)

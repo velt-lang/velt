@@ -14,6 +14,91 @@ use crate::body::{FnCx, Want};
 use crate::hir::{self, DefId, ExprKind as H, TyId, TyKind};
 
 impl FnCx<'_, '_> {
+    /// What `assign_as` checks first: `a ??= b` (likewise `&&=`, `||=`) on a target whose object
+    /// or index has an effect, and a field write of a constructor (`ctor_logical`).
+    pub(super) fn logical_prelude(
+        &mut self,
+        op: Option<ast::BinaryOp>,
+        target: &ast::Expr,
+        value: &ast::Expr,
+        as_value: bool,
+        span: Span,
+    ) -> Option<(hir::Expr, bool)> {
+        self.hoisted_logical(op, target, value, as_value, span)
+            .or_else(|| self.ctor_logical(op, target, value, as_value, span))
+    }
+
+    /// `q[i++] ??= v` (likewise `&&=`, `||=`, and `f().a ??= v`): the object, then the index,
+    /// evaluated once into temporaries, as JavaScript evaluates them, and the assignment made on
+    /// `#target[#key]`, which reading twice has no effect (#2296).
+    fn hoisted_logical(
+        &mut self,
+        op: Option<ast::BinaryOp>,
+        target: &ast::Expr,
+        value: &ast::Expr,
+        as_value: bool,
+        span: Span,
+    ) -> Option<(hir::Expr, bool)> {
+        use ast::ExprKind as E;
+        let Some(ast::BinaryOp::And | ast::BinaryOp::Or | ast::BinaryOp::Nullish) = op else {
+            return None;
+        };
+        if is_pure_place(target) {
+            return None;
+        }
+        let t = super::object_builtins::strip_parens(target);
+        let (object, index, prop) = match &t.kind {
+            E::Index {
+                object,
+                index,
+                more,
+                optional: false,
+            } if more.is_empty() => (object, Some(index), None),
+            E::Member {
+                object,
+                prop,
+                optional: false,
+            } => (object, None, Some(prop)),
+            _ => return None,
+        };
+        self.push_scope();
+        let mut stmts = vec![];
+        let object = match is_pure_place(object) {
+            true => (**object).clone(),
+            false => {
+                let h = self.expr(object, None, Want::Borrow);
+                self.temp_ident("#target", h, &mut stmts)
+            }
+        };
+        let kind = match (index, prop) {
+            (Some(index), _) => E::Index {
+                object: Box::new(object),
+                index: Box::new(match super::assign_paths::is_pure_value(index) {
+                    true => (**index).clone(),
+                    false => {
+                        let h = self.expr(index, None, Want::Move);
+                        self.temp_ident("#key", h, &mut stmts)
+                    }
+                }),
+                more: vec![],
+                optional: false,
+            },
+            (None, prop) => E::Member {
+                object: Box::new(object),
+                prop: prop.expect("ICE: a member target without its name").clone(),
+                optional: false,
+            },
+        };
+        let target = ast::Expr {
+            id: ast::NodeId(u32::MAX),
+            kind,
+            span: t.span,
+        };
+        let (h, valued) = self.assign_as(op, &target, value, as_value, span);
+        self.pop_scope();
+        Some((self.with_temps_value(stmts, h), valued))
+    }
+
     /// `Type.NAME = v` (or `this.NAME = v` in a static method) on a static field: its slot when
     /// it is a `static` of that class (module state, as a module-level `let`), `Some(None)`
     /// after reporting a write to a `static readonly` one or to one the class inherits; `None`
@@ -176,13 +261,14 @@ impl FnCx<'_, '_> {
         // `a ??= b` is `a = a ?? b` (likewise `&&=`, `||=`), and the assignment narrows `a`
         // as usual. That reads the target twice, which is only right when reading it has no
         // effect (JS evaluates `xs[f()]` once).
-        if !is_pure_place(target) {
+        // A target in error (`o?.x ??= 1`, an invalid left-hand side) is reported once, below.
+        if checked.is_some() && !is_pure_place(target) {
             self.cx.error(
                 Diagnostic::error(
-                    "`??=`, `||=` and `&&=` are not supported yet on a target that calls a function",
+                    "`??=`, `||=` and `&&=` are not supported yet on this target: reading it again has an effect",
                     target.span,
                 )
-                .with_note("store the index or object in a variable first: `const k = f(); m[k] ??= v;`"),
+                .with_note("store the object or index in a variable first: `const k = f(); m[k] ??= v;` (an optional chain or an index list counts too)"),
             );
             self.expr(value, None, Want::Borrow);
             return self.error_expr(span);
@@ -233,7 +319,20 @@ impl FnCx<'_, '_> {
             },
             span: value.span,
         };
-        self.assign(None, target, &rhs, span)
+        // The write checks the target again: what it reports twice (a readonly field) once.
+        let mark = self.cx.diags.len();
+        let h = self.assign(None, target, &rhs, span);
+        let (before, after) = self.cx.diags.split_at(mark);
+        let again = |d: &velt_common::Diagnostic| {
+            before.iter().any(|b| {
+                b.message == d.message
+                    && b.labels.first().map(|l| l.span) == d.labels.first().map(|l| l.span)
+            })
+        };
+        let kept: Vec<_> = after.iter().filter(|d| !again(d)).cloned().collect();
+        self.cx.diags.truncate(mark);
+        self.cx.diags.extend(kept);
+        h
     }
 }
 

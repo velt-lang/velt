@@ -297,6 +297,11 @@ impl FnLower<'_, '_> {
             return self.own_value(v, ty);
         }
         let it = self.sub(inner.ty);
+        self.wrap_some_value(v, it, ty)
+    }
+
+    /// The owned value `v` of type `it` as the option `ty` holding it (`it` not itself `ty`).
+    pub(super) fn wrap_some_value(&mut self, v: Operand, it: TyId, ty: TyId) -> Operand {
         match self.cx.ty(ty) {
             Ty::Ptr => match self.wrap_some_view(v.clone(), it, ty) {
                 Some(o) => o,
