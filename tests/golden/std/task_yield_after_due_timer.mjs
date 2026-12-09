@@ -11,8 +11,11 @@ function spin(ms) {
 }
 
 const order = [];
+// When the last `timed` began its sleep (`performance.now()`).
+const sleptAt = [0];
 
 async function timed(i) {
+  sleptAt[0] = performance.now();
   await sleep(3);
   order.push(`t${i}`);
 }
@@ -84,22 +87,32 @@ async function phases() {
   }
   console.log(`after the spawns ran: timer before the yield in ${after} of ${rounds}`);
   let two = 0;
+  let counted = 0;
   for (let i = 0; i < rounds; i++) {
     const t = spawn(timed(i));
     await yieldNow();
     const b = spawn(second(i));
     await yieldNow();
+    // A round where the timer may have come due before this yield's timers (a loaded machine
+    // stalling the thread for 3 ms) runs it first: `t b m`. Only the rounds where it came due in
+    // the spin count.
+    const early = performance.now() - sleptAt[0] >= 1;
     spin(8);
     await yieldNow();
     order.push(`m${i}`);
     await t;
     await b;
     const n = order.length;
+    if (early) {
+      continue;
+    }
+    counted++;
     if (order[n - 3] === `b${i}` && order[n - 2] === `t${i}` && order[n - 1] === `m${i}`) {
       two++;
     }
   }
-  console.log(`two yielders: the round, then the timer, in ${two} of ${rounds}`);
+  const all = counted > 0 && two === counted ? "every round" : `${two} of ${counted} rounds`;
+  console.log(`two yielders: the round, then the timer, in ${all} the spin made it due`);
   let beside = 0;
   for (let i = 0; i < rounds; i++) {
     let open = () => {};

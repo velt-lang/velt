@@ -1,0 +1,51 @@
+// velt/task (internal): how a foreign event loop hosting the executor is woken from other
+// threads (`ForeignLoop.run`, #2187 step 9): data, which this std acts on from whichever thread
+// has something for the first thread, so no Velt code runs there.
+
+import { Ptr } from "velt/ffi";
+import * as fl from "velt/lang/hooks/sched_foreign_loop";
+
+/**
+ * The wake of a foreign loop hosting the executor (`ForeignLoop.run`): what makes that loop call
+ * `ForeignLoop.runReady()` soon, when the first thread has something to run.
+ */
+export class ForeignLoopWake {
+  readonly kind: u32;
+  readonly a: u64;
+  readonly b: u64;
+
+  private constructor(kind: u32, a: u64, b: u64) {
+    this.kind = kind;
+    this.a = a;
+    this.b = b;
+  }
+
+  /**
+   * The C function `fn` called with `context` (`void fn(void *context)`), from a thread of this
+   * std's: it must be safe to call from any thread, and post something to the loop that makes it
+   * call `ForeignLoop.runReady()` (`CFRunLoopSourceSignal` and `CFRunLoopWakeUp`, `PostMessageW`,
+   * `glfwPostEmptyEvent`, a write to a pipe). Calls are coalesced: one per wait of the loop. It
+   * must not wait for anything the first thread holds: a run's end waits for the calls in flight.
+   */
+  static callback(fn: Ptr<void>, context: Ptr<void> | null): ForeignLoopWake {
+    const c = context === null ? 0 : Ptr.addressOf(context);
+    return new ForeignLoopWake(fl.WAKE_CALLBACK, Ptr.addressOf(fn) as u64, c as u64);
+  }
+
+  /**
+   * An 8-byte write of 1 to descriptor `fd`, which the loop polls (an eventfd, or a pipe whose
+   * reader drains 8 bytes a wake). Linux.
+   */
+  static descriptor(fd: i32): ForeignLoopWake {
+    return new ForeignLoopWake(fl.WAKE_DESCRIPTOR, fd as u64, 0);
+  }
+
+  /**
+   * None: the loop itself polls `ForeignLoop.fd()` (readable when the first thread has something
+   * to run) and wakes at the timeout `ForeignLoop.runReady()` returned. No thread of this std's
+   * watches for it. Linux.
+   */
+  static none(): ForeignLoopWake {
+    return new ForeignLoopWake(fl.WAKE_NONE, 0, 0);
+  }
+}

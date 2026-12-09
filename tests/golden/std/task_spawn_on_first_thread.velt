@@ -1,0 +1,49 @@
+// check: no leaks
+// `spawn(p, { on: firstThread })` (#2187 step 9) runs a task on the process's first thread and
+// keeps it there: spawned from a task on another worker, every kind of `await` resumes on the
+// first thread, while other workers are busy and wake it from their threads.
+import { channel } from "velt/sync";
+import { currentWorker, firstThread, isFirstThread, workerCount } from "velt/task";
+
+async function stays(rounds: i64): Promise<i64> {
+  const ch = channel<i64>();
+  let away = 0;
+  for (let i = 0; i < rounds; i++) {
+    // timing: a timer is one kind of suspension checked; nothing depends on how long it takes.
+    await sleep(0);
+    if (!isFirstThread() || currentWorker() !== 0) {
+      away++;
+    }
+    await yieldNow();
+    if (!isFirstThread()) {
+      away++;
+    }
+    const echo = spawn(
+      async () => {
+        await ch.send(i);
+      },
+      { worker: workerCount() - 1 },
+    );
+    await ch.receive();
+    await echo;
+    if (!isFirstThread()) {
+      away++;
+    }
+  }
+  return away;
+}
+
+async function main() {
+  const first = isFirstThread();
+  const last = workerCount() - 1;
+  // Spawned from the last worker: without the target, it would start there.
+  const away = await spawn(
+    async () => {
+      console.log(`the spawner on the first thread: ${isFirstThread() === (last === 0)}`);
+      return await spawn(stays(50), { on: firstThread });
+    },
+    { worker: last },
+  );
+  console.log(`awaits away from the first thread: ${away}`);
+  console.log(`main's start on the first thread: ${first}`);
+}

@@ -39,8 +39,7 @@ pub(crate) const PORTABLE_CRATES: &[&str] = &[
 
 /// Paths outside `crates/` whose behavior differs by OS: the parts of the standard library that
 /// talk to the OS, and the standard library's `velt test` suites, which run servers, sockets and
-/// files (#1892). A pull request that changes a package runs its tests on Windows
-/// ([`windows_packages`]), so packages need no second look in the queue.
+/// files (#1892).
 const OS_SPECIFIC_PATHS: &[&str] = &[
     "std/fs/",
     "std/host/",
@@ -137,48 +136,6 @@ pub fn macos_reason(paths: &[String]) -> Option<String> {
         .filter(|p| !p.ends_with(".md"))
         .find(|p| MACOS_PATHS.iter().any(|m| p.starts_with(m)))
         .map(|p| format!("{p} can behave differently on macOS"))
-}
-
-/// Paths whose change runs every package's tests on Windows in a pull request (besides a change
-/// to a package itself, which runs its own): the networking the HTTP server and the database
-/// drivers stand on (std's and the runtime's), timers, and the test runner (std's `velt/test`
-/// and the `velt test` command). Pull requests otherwise test on Linux only, and these behave
-/// differently on Windows (sockets, timer resolution, process handling): the merge queue was
-/// where they failed, for every pull request queued behind them.
-const WINDOWS_PACKAGE_TESTS: &[&str] = &[
-    "std/net/",
-    "std/test/",
-    "std/prelude/timers.velt",
-    "std/dev/",
-    "crates/velt_rt/src/tls.rs",
-    "crates/velt_rt/src/timer.rs",
-    "crates/veltc/src/commands/test/",
-];
-
-/// The packages whose tests a pull request runs on Windows (`VELT_PACKAGES` of veltc's `packages`
-/// test): `""` for none, `"all"`, or their names separated by `,`. `skip` are files where only
-/// comments changed; `exists` says whether a package is still there (a change may delete one).
-pub fn windows_packages(
-    paths: &[String],
-    skip: &std::collections::BTreeSet<String>,
-    exists: impl Fn(&str) -> bool,
-) -> String {
-    let mut names = std::collections::BTreeSet::new();
-    for path in paths.iter().filter(|p| !skip.contains(*p)) {
-        if WINDOWS_PACKAGE_TESTS.iter().any(|p| path.starts_with(p)) {
-            return "all".into();
-        }
-        if let Some((name, rest)) = path
-            .strip_prefix("packages/")
-            .and_then(|r| r.split_once('/'))
-        {
-            // Documentation alone changes no test, and a deleted package has none.
-            if !rest.ends_with(".md") && exists(name) {
-                names.insert(name.to_string());
-            }
-        }
-    }
-    names.into_iter().collect::<Vec<_>>().join(",")
 }
 
 /// Files that key or fill the build cache (Swatinem/rust-cache in `.github/actions/setup`): the
@@ -320,42 +277,6 @@ fn shards_json(table: &[(&str, usize)], oses: &[&str]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn package_and_networking_changes_test_packages_on_windows() {
-        let none = std::collections::BTreeSet::new();
-        let p = |paths: &[&str]| {
-            let paths: Vec<String> = paths.iter().map(|s| s.to_string()).collect();
-            windows_packages(&paths, &none, |name| name != "gone")
-        };
-        assert_eq!(p(&["crates/velt_sema/src/lib.rs", "docs/std/net.md"]), "");
-        assert_eq!(p(&["packages/http-server/README.md"]), "");
-        assert_eq!(
-            p(&[
-                "packages/sqlite/src/db.velt",
-                "packages/http-server/tests/h2.test.velt"
-            ]),
-            "http-server,sqlite"
-        );
-        // A change that deletes a package leaves nothing of it to test.
-        assert_eq!(
-            p(&["packages/gone/package.velt", "packages/gone/src/a.velt"]),
-            ""
-        );
-        for every in [
-            "std/net/tcp_stream.velt",
-            "std/test/run.velt",
-            "std/dev/handover_win32.velt",
-            "crates/veltc/src/commands/test/mod.rs",
-        ] {
-            assert_eq!(p(&["packages/sqlite/src/db.velt", every]), "all", "{every}");
-        }
-        let skip = std::collections::BTreeSet::from(["std/net/listen.velt".to_string()]);
-        assert_eq!(
-            windows_packages(&["std/net/listen.velt".into()], &skip, |_| true),
-            ""
-        );
-    }
 
     #[test]
     fn every_os_gets_its_shards() {

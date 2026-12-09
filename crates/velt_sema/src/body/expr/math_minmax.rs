@@ -38,9 +38,10 @@ impl FnCx<'_, '_> {
         let ast::ExprKind::Ident(m) = &object.kind else {
             return None;
         };
+        use velt_common::std_hooks::{hook_index as ix, HOOKS};
         let helper = match prop.name.as_str() {
-            "min" => "min2",
-            "max" => "max2",
+            "min" => ix::math_min2,
+            "max" => ix::math_max2,
             _ => return None,
         };
         if crate::global_this::global_spelling(&m.name) != "Math"
@@ -58,7 +59,7 @@ impl FnCx<'_, '_> {
             Some(crate::ctx::Item::Def(d)) if d == math => {}
             _ => return None,
         }
-        let d = self.cx.prelude_fn(helper)?;
+        let d = self.cx.hook_fn(&HOOKS[helper], span)?;
         let f64_ = self.cx.ty.f64;
         let vals: Vec<hir::Expr> = args
             .iter()

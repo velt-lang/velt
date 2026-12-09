@@ -3,8 +3,9 @@
 //! order at natural alignment, as `new_agg` lays out every aggregate, is C's rule on the 64-bit
 //! targets; this checks it independently, from the C types of the fields, and that no field is
 //! boxed or counted (a pointer to Velt's heap where C has the value). On wasm32, where C's
-//! pointers, `size_t` and `ssize_t` are 4 bytes, sema refuses every operation that would expose
-//! a struct holding one to C (`c_memory.rs`).
+//! pointers, `size_t` and `ssize_t` are 4 bytes, sema refuses `Ptr.read` and `Ptr.write` of a
+//! struct holding one (`c_memory.rs`), and by value it crosses as a twin in C's layout
+//! (c_struct_wasm.rs).
 
 use velt_sema::hir::{self, FloatTy, IntTy, TyId, TyKind};
 

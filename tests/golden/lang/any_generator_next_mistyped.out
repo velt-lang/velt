@@ -1,0 +1,8 @@
+caught true next(value) through `any`: this generator's `yield` can't take a string
+{ value: 5, done: false }
+caught true next(value) through `any`: this generator's `yield` can't take a boolean
+{ value: 7, done: false }
+{ value: 'a', done: false }
+{ value: 'none', done: false }
+caught true next(value) through `any`: this generator's `yield` can't take a number
+{ value: 'b', done: false }

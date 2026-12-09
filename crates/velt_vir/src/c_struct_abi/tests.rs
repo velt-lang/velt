@@ -10,7 +10,7 @@ fn s(fields: &[(Ty, u32)], size: u32, align: u32) -> StructShape {
 }
 
 fn plan(conv: Conv, args: &[Arg], ret: Option<&StructShape>) -> Plan {
-    classify(conv, args, ret)
+    classify(conv, args, ret, None)
 }
 
 fn one(conv: Conv, shape: StructShape) -> Pass {
@@ -231,6 +231,97 @@ fn conventions_by_target() {
     assert_eq!(conv("aarch64-unknown-linux-gnu"), Some(LINUX_ARM));
     assert_eq!(conv("aarch64-unknown-linux-musl"), Some(LINUX_ARM));
     assert_eq!(conv("aarch64-apple-darwin"), Some(APPLE_ARM));
-    assert_eq!(conv("aarch64-pc-windows-msvc"), None);
-    assert_eq!(conv("wasm32-wasip1"), None);
+    assert_eq!(conv("aarch64-pc-windows-msvc"), Some(Conv::Arm64Windows));
+    assert_eq!(conv("riscv64gc-unknown-linux-gnu"), None);
+    assert_eq!(conv("wasm32-wasip1"), Some(Conv::Wasm32));
+    assert_eq!(conv("wasm32-unknown-unknown"), Some(Conv::Wasm32));
+}
+
+/// clang's wasm32 C ABI: a struct of one scalar crosses as it, nested too; any other is `byval`
+/// and comes back through `sret`, whatever its size.
+#[test]
+fn wasm32_one_scalar_crosses_as_itself_any_other_struct_in_memory() {
+    let one = |shape| one(Conv::Wasm32, shape);
+    assert_eq!(one(s(&[(F32, 0)], 4, 4)), words(&[F32]));
+    assert_eq!(one(s(&[(U8, 0)], 1, 1)), words(&[U8]));
+    assert_eq!(one(s(&[(Bool, 0)], 1, 1)), words(&[Bool]));
+    assert_eq!(one(s(&[(I64, 0)], 8, 8)), words(&[I64]));
+    // Two fields, even of 8 bytes, and one field with tail padding: in memory.
+    assert_eq!(
+        one(s(&[(I32, 0), (I32, 4)], 8, 4)),
+        Pass::ByVal { size: 8, align: 4 }
+    );
+    assert_eq!(
+        one(s(&[(U8, 0), (U8, 1), (U8, 2)], 3, 1)),
+        Pass::ByVal { size: 3, align: 1 }
+    );
+    assert_eq!(
+        one(s(&[(I64, 0)], 16, 16)),
+        Pass::ByVal {
+            size: 16,
+            align: 16
+        }
+    );
+    let r = |shape: StructShape| plan(Conv::Wasm32, &[Arg::Scalar(I32)], Some(&shape));
+    let p = r(s(&[(F64, 0)], 8, 8));
+    assert_eq!((p.ret, p.args), (Ret::Words(vec![F64]), vec![Pass::Value]));
+    let p = r(s(&[(F32, 0), (F32, 4)], 8, 4));
+    assert_eq!(p.ret, Ret::Sret { size: 8, align: 4 });
+}
+
+/// Variadic calls, as clang passes a struct in `...` (and, on Windows on arm64, a variadic
+/// function's fixed ones): a pair of doubles, twelve bytes of floats, one float and 32 bytes.
+#[test]
+fn variadic_calls_pass_structs_as_each_targets_variadic_convention_does() {
+    let h2 = Arg::Struct(s(&[(F64, 0), (F64, 8)], 16, 8));
+    let f3 = Arg::Struct(s(&[(F32, 0), (F32, 4), (F32, 8)], 12, 4));
+    let f1 = Arg::Struct(s(&[(F32, 0)], 4, 4));
+    let c1 = Arg::Struct(s(&[(I8, 0)], 1, 1));
+    let big = Arg::Struct(s(&[(F64, 0), (F64, 8), (F64, 16), (F64, 24)], 32, 8));
+    let args = [h2.clone(), Arg::Scalar(I32), h2, f3, f1, c1, big];
+    let v = |conv| classify(conv, &args, None, Some(2)).args;
+    // As named arguments.
+    assert_eq!(v(Conv::SysV), plan(Conv::SysV, &args, None).args);
+    assert_eq!(v(LINUX_ARM), plan(LINUX_ARM, &args, None).args);
+    assert_eq!(v(Conv::Win64), plan(Conv::Win64, &args, None).args);
+    // Apple: the fixed HFA in vector registers, the variadic structs as eightbytes, an HFA of
+    // 32 bytes too.
+    assert_eq!(
+        v(APPLE_ARM),
+        vec![
+            words(&[F64, F64]),
+            Pass::Value,
+            words(&[I64, I64]),
+            words(&[I64, I64]),
+            words(&[I64]),
+            words(&[I64]),
+            words(&[I64; 4])
+        ]
+    );
+    let mixed = Arg::Struct(s(&[(F32, 0), (I32, 4), (F64, 8), (F64, 16)], 24, 8));
+    let p = classify(APPLE_ARM, &[Arg::Scalar(I32), mixed], None, Some(1));
+    assert_eq!(p.args[1], Pass::Indirect);
+    // Windows on arm64: every struct of the call as eightbytes, the fixed one too; non-variadic,
+    // as AAPCS64.
+    assert_eq!(
+        v(Conv::Arm64Windows),
+        vec![
+            words(&[I64, I64]),
+            Pass::Value,
+            words(&[I64, I64]),
+            words(&[I64, I64]),
+            words(&[I64]),
+            words(&[I64]),
+            Pass::Indirect
+        ]
+    );
+    assert_eq!(
+        plan(Conv::Arm64Windows, &args, None).args,
+        plan(LINUX_ARM, &args, None).args
+    );
+    // wasm32: a one-scalar struct as that scalar, widened to 32 bits in `...` but an `f32`.
+    let w = v(Conv::Wasm32);
+    assert_eq!(w[0], Pass::ByVal { size: 16, align: 8 });
+    assert_eq!((&w[4], &w[5]), (&words(&[F32]), &words(&[I32])));
+    assert_eq!(plan(Conv::Wasm32, &args, None).args[5], words(&[I8]));
 }

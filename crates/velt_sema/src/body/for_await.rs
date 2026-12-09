@@ -76,7 +76,7 @@ impl FnCx<'_, '_> {
 
     /// Over the checked async iterable `src` (module docs).
     fn for_await_iterable(&mut self, src: hir::Expr, p: ForOfParts<'_>, out: &mut Vec<hir::Stmt>) {
-        if self.is_async_generator_call(&src) {
+        if self.is_async_generator_call(&src) || self.delegates_to(&src, &p, true) {
             return self.embedded_loop(src, p, true, out);
         }
         let call = self.method_call_hir(src, SYMBOL_ASYNC_ITERATOR, p.iter_span);
