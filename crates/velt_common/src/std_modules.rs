@@ -214,6 +214,7 @@ table! {
     lang_symbol => "lang/symbol",
     lang_symbol_registry => "lang/symbol/registry",
     lang_this_fn => "lang/this_fn",
+    lang_this_fn_literal_method => "lang/this_fn/literal_method",
     lang_typed_array => "lang/typed_array",
     lang_typed_array_apply_list => "lang/typed_array/apply_list",
     lang_typed_array_base => "lang/typed_array/base",

@@ -225,6 +225,8 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   slot likewise compares only the names the program calls; lowering starts from
   `Program::any_call_names`, those in its own code. `Call { Intrinsic(AnyIsList), [x] }`, std only,
   is not a constant: a comparison of the descriptor of the `any` `x` with the table of `any[]`.
+  `Call { Intrinsic(AnyIsProxy), [x] }`, std only, likewise compares it with the table of
+  `Proxy` (`false` in a program without `Proxy`).
   `Call { Intrinsic(AnyZeroSign), [x] }`, std only, is not a constant either: `1` when the `any`
   `x` holds a number that is `0`, `-1` for a `-0`, `0` otherwise. A comparison of its descriptor
   with `number`'s table and of the value's bits, inline; another number type goes through its

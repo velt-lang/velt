@@ -275,6 +275,7 @@ pub(super) fn runs_program_code(i: I) -> Code {
         | I::AnyStrictEq
         | I::AnyIsPromise
         | I::AnyIsList
+        | I::AnyIsProxy
         | I::AnyZeroSign
         | I::NoteStdUse
         | I::StdUsed

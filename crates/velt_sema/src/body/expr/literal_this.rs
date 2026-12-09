@@ -103,6 +103,25 @@ pub(crate) fn first_this_fn(d: &ast::FnDecl, span: Span) -> Option<Span> {
 }
 
 impl FnCx<'_, '_> {
+    /// A value of type `t` goes into an `any`: when `t` is an object literal's own type with a
+    /// method using `this` (a field and a method of one name), such a method read as a value
+    /// through the `any` is a `ThisFn` (velt_vir `literal_method.rs`, #4678), whose module is
+    /// loaded here.
+    pub(super) fn literal_methods_into_any(&mut self, t: TyId) {
+        let has = match self.cx.ty.kind(t) {
+            // A value of an interface such a literal implements (its own, or one written).
+            TyKind::Dyn(i, _) => self.cx.literal_this_ifaces.contains(i),
+            TyKind::Adt(d, _) => self.cx.adt(*d).is_some_and(|a| {
+                (a.methods.iter())
+                    .any(|(k, m)| !m.is_static && a.fields.iter().any(|f| &f.name == k))
+            }),
+            _ => false,
+        };
+        if has {
+            self.cx.demand_std(velt_common::std_module!(lang_this_fn));
+        }
+    }
+
     /// The type of the `this` parameter of the method written at `span`, whose body uses
     /// `this` first at `at`: the one its object literal gives it, else reported (`None`).
     pub(super) fn method_this_ty(&mut self, span: Span, at: Option<Span>) -> Option<TyId> {

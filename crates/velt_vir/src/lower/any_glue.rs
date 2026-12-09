@@ -345,18 +345,27 @@ impl FnLower<'_, '_> {
             }
             let vp = self.any_value_place(data, ty);
             let fields = self.member_fields(d);
+            // An object literal's method using `this` (literal_method.rs).
+            let this_methods = self.this_methods(d, &fields);
             for (i, name) in fields.iter().enumerate() {
                 if name.starts_with('#') {
                     continue;
                 }
                 let next = self.on_key(key, name);
+                let fty = self.cx.member_ty(ty, i as u32);
+                if this_methods.contains(name)
+                    && self.literal_method_into((data, ty), (i as u32, fty), &outp)
+                {
+                    self.ret_status(ST_OK);
+                    self.switch_to(next);
+                    continue;
+                }
                 if name == "message" && self.error_message_hooked(ty) {
                     self.any_get_error_message(&vp, &outp);
                     self.ret_status(ST_OK);
                     self.switch_to(next);
                     continue;
                 }
-                let fty = self.cx.member_ty(ty, i as u32);
                 let f = &self.cx.adt_def(d).fields[i];
                 // A left-out optional field `q?: T` is JavaScript's `undefined` (its type's own
                 // nothing, whether absent or present).
@@ -582,10 +591,7 @@ impl FnLower<'_, '_> {
         let fields = self.member_fields(d);
         // An object literal's method using `this` is a function in its field that takes the
         // object first: called through the slot method below, which passes it (#3773).
-        let this_methods: Vec<String> = (self.dyn_members_of(d).into_iter())
-            .filter(|m| m.kind == DynMemberKind::Method && fields.contains(&m.name))
-            .map(|m| m.name)
-            .collect();
+        let this_methods = self.this_methods(d, &fields);
         // A name the program never calls through `any` can't be the key here, and a member that
         // has no such call brings no code in (`Cx::any_called`).
         for (i, name) in fields.iter().enumerate() {

@@ -25,6 +25,20 @@ impl FnLower<'_, '_> {
         self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, want))
     }
 
+    /// `AnyIsProxy(a)`: `a`'s table is that of a `Proxy`; `false` in a program without one.
+    pub(super) fn any_is_proxy(&mut self, a: &hir::Expr) -> Operand {
+        let t = self.sub(a.ty);
+        let v = self.expr(a);
+        if self.dead() {
+            return Operand::Const(Const::Bool(false), Ty::Bool);
+        }
+        let (_, desc) = self.any_parts(v, t);
+        match self.cx.prelude_proxy_ty() {
+            Some(proxy) => self.desc_is_proxy(desc, proxy),
+            None => Operand::Const(Const::Bool(false), Ty::Bool),
+        }
+    }
+
     /// `AnyZeroSign(a)`: `1` when `a` holds a `0`, `-1` for a `-0`, `0` for anything else. A
     /// `number` (`f64`) is read in place after one compare of the descriptor and tested by its
     /// bits (a `0` has none set, a `-0` only the sign bit), so a zero's sign is two compares;

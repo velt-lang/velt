@@ -235,6 +235,9 @@ impl FnCx<'_, '_> {
             let field = fields.iter().position(|f| f.0 == key.name);
             let index = values.len() as u32;
             let takes = value.is_some_and(super::literal_this::prop_takes_this);
+            if takes {
+                self.cx.literal_this_ifaces.insert(iface);
+            }
             match (w, method, field) {
                 (Written::Set(arrow), Some(slot), _) => {
                     let m = &methods[slot];

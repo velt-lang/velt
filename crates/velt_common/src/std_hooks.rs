@@ -666,6 +666,9 @@ with_inspect_hooks! {
     call_opt_on => lang_this_fn, "callOptOn", sig((&any, move any, &Fn(() -> [any])) -> any);
     /// A function value whose `this` is bound at the call (`this_fn_expr.rs`, `velt_vir` `this_fn.rs`).
     this_fn => lang_this_fn, "ThisFn", class, lowered;
+    /// An object literal's method that takes the object first, read as a value through `any`
+    /// (`velt_vir` `any_get_body`): the method and the object it was read from.
+    literal_method => lang_this_fn_literal_method, "literalMethod", sig((move any, move any) -> any), lowered;
 
     // collections/set.velt: the adapter of `Set<unknown>` (not exported).
     /// The `Set<unknown>` copy of a set an interface adapter passes (`velt_sema` `iface_adapt.rs`).

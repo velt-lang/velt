@@ -614,7 +614,8 @@ enums! {
         245 => KeyOrderWord,
         246 => KeyOrderSet,
         247 => ConcatToString,
-        // 248..=255 are the tags left (a `u8`).
+        250 => AnyIsProxy,
+        // 248, 249 and 251..=255 are the tags left (a `u8`).
     }
 }
 
