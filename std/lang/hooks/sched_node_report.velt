@@ -5,6 +5,7 @@
 // (sched_join.velt `keepDrop`).
 
 import { inline, noInline, stateDrop, stdUsed } from "velt/lang/intrinsics";
+import * as dbg from "./sched_debug";
 import * as jn from "./sched_join";
 import * as m from "./sched_mem";
 import * as nd from "./sched_node";
@@ -106,6 +107,13 @@ export function dropResult(n: usize): void {
     // comes after the turn's microtasks whichever side moves first, as in Node (where `main` goes
     // on to print before the rejection is reported).
     m.or32(n + nd.N_FLAGS, nd.DETACHED);
+    if ((m.load32(n + nd.N_FLAGS) & WATCHED) !== 0) {
+      // Still on its own task's list: that checkpoint lists it (`handedSince` sees `DETACHED`, set
+      // before this read, and it clears `WATCHED` before its read), in the order the rejections
+      // came, as Node reports them. A listing here would number it in the order of the drops,
+      // which run on several workers.
+      return;
+    }
     hr.list(n);
     return;
   }
@@ -194,16 +202,19 @@ function unclaimed(n: usize): bool {
 }
 
 /**
- * Was watched node `n` handed to another task since it finished, which has not claimed, dropped
- * or listed it yet (`unclaimed` leaves such a node to that task)?
+ * Was watched node `n` handed to another task since it finished, which has not claimed or listed
+ * it yet (`unclaimed` leaves such a node to that task)? One that task dropped while it was
+ * watched (`DETACHED`) is this checkpoint's to list (`dropResult`), whoever else claimed it: the
+ * decision then drops a claimed one's result quietly.
  */
 @noInline
 function handedSince(n: usize): bool {
   const fl = m.load32(n + nd.N_FLAGS);
-  const gone = nd.DELIVERED | HANDLED | nd.DETACHED | hr.HR_LISTED;
-  return (fl & (tr.HANDED_OVER | gone)) === tr.HANDED_OVER &&
-    m.ld(n + aw.N_AWAITER) === 0 &&
-    !al.handledElsewhere(n);
+  const gone = nd.DELIVERED | HANDLED | hr.HR_LISTED;
+  if ((fl & (tr.HANDED_OVER | gone)) !== tr.HANDED_OVER) {
+    return false;
+  }
+  return (fl & nd.DETACHED) !== 0 || (m.ld(n + aw.N_AWAITER) === 0 && !al.handledElsewhere(n));
 }
 
 /** Runs the drop glue of node `n`'s result. */
@@ -294,6 +305,8 @@ export function report(task: usize): void {
         if (stdUsed("handedRejections") && watched && handedSince(rev)) {
           // Handed to another task since it finished, which holds it unclaimed: the turn's end
           // decides, as for one handed over before it finished (`watch`).
+          // A test's window (sched_debug.velt `checkpoint`): that task's drop comes meanwhile.
+          dbg.holdCheckpoint(rev + nd.N_FLAGS, nd.DETACHED);
           hr.list(rev);
         } else if (stdUsed("handedRejections") && watched && toTurnEnd(task) && unclaimed(rev)) {
           inState(rev);

@@ -149,18 +149,28 @@ export function used(): void {
 /**
  * Handed-over node `n` finished with a rejection that nobody awaits (sched_node_report.velt
  * `watch`): on the executor's list, with a reference and the next number, until it is decided.
+ * Two sides may list one node at once: its holder's drop (`dropResult`) and its task's checkpoint
+ * (`report`), or its finish (`watch`). The first to set `HR_LISTED` under the list's lock lists it,
+ * and the other leaves it, so it is linked once; its number is given in the same hold of the
+ * lock, so a node the checkpoint saw listed is numbered before the next one it lists, and the
+ * rejections keep the order they came in. (A decision's `relink` puts a node back without this.)
  */
 @noInline
 export function list(n: usize): void {
   BUSY.add(1);
   const g = t.main();
-  // A handed-over node has its side block from its hand-over (sched_node_transfer.velt).
-  const b = x.make(n);
-  m.inc(n + nd.N_REFS);
-  m.or32(n + nd.N_FLAGS, HR_LISTED);
   // A test's window (sched_debug.velt `listing`): what the turn woke runs on meanwhile.
   dbg.handlePause(8);
   const k = lock(g);
+  if ((m.or32(n + nd.N_FLAGS, HR_LISTED) & HR_LISTED) !== 0) {
+    // The other side listed it first.
+    unlock(g, k);
+    BUSY.sub(1);
+    return;
+  }
+  // A handed-over node has its side block from its hand-over (sched_node_transfer.velt).
+  const b = x.make(n);
+  m.inc(n + nd.N_REFS);
   const seq = m.ld(g + t.E_HR_SEQ) + 1;
   m.st(g + t.E_HR_SEQ, seq);
   // Linked through the report link: it is on no task's list meanwhile.

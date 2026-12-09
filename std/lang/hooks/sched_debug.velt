@@ -101,6 +101,9 @@ function debugMain(arg: Ptr<u8> | null): Ptr<u8> | null {
  *   until a move of the monitor's that began after the flip is under way (at most a second): the
  *   listing worker's boundary then acknowledges the flip while that move holds the decision, and
  *   a later turn's task the move sends back to it runs next (#4429).
+ * - `checkpoint` (13): sched_node_report.velt `report`, a watched rejection handed to another task
+ *   found unclaimed there and not listed yet, held until that task drops it (at most a second):
+ *   both sides then list it (#4271 review).
  *
  * Without the counters it is never on; each window then costs one relaxed load.
  * crates/veltc/tests/std_scheduler_handle_drop.rs, std_scheduler_rescue.rs and
@@ -123,6 +126,28 @@ export const FLIPPED: u64 = 11;
  * end in the order it started them whatever the load, and none during its own task's poll (#4453).
  */
 export const ORDERED: u64 = 12;
+
+/** The window `checkpoint`. */
+export const CHECKPOINT: u64 = 13;
+
+/**
+ * The window `checkpoint` (sched_node_report.velt `report`): until the flags at `at` have `bit`,
+ * at most a second.
+ */
+@inline("always")
+export function holdCheckpoint(at: usize, bit: u32): void {
+  if (HANDLE_PAUSE.load("relaxed") === CHECKPOINT) {
+    untilFlag(at, bit);
+  }
+}
+
+@noInline
+function untilFlag(at: usize, bit: u32): void {
+  const until = sl() + 1000000000;
+  while ((m.load32(at) & bit) === 0 && sl() < until) {
+    m.yieldCore();
+  }
+}
 
 /** Under `ordered`: the jobs submitted, and those that gave their result. */
 const SUBMITS = new Atomic<usize>(0);
@@ -216,6 +241,8 @@ export function handlePauseSetup(): void {
     HANDLE_PAUSE.store(FLIPPED, "relaxed");
   } else if (v === "ordered") {
     HANDLE_PAUSE.store(ORDERED, "relaxed");
+  } else if (v === "checkpoint") {
+    HANDLE_PAUSE.store(CHECKPOINT, "relaxed");
   }
 }
 
