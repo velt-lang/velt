@@ -120,13 +120,13 @@ Three forms, told apart by **byte 23** (the top byte of `w2`) and `w2`:
   text when asked, without recording it.
 - **Generated code** needs no change for slices and must not assume more: a slice tests as a
   heap string (`(int64_t)w2 > 0`), its `w0`/`w1` read as for any heap string, and dropping it
-  calls `velt_rt_str_drop`. `w2` of a heap string is not its capacity, and its count is not at
-  `w0 - 8`: only the runtime finds the buffer.
+  calls std's `strDrop`. `w2` of a heap string is not its capacity, and its count is not at
+  `w0 - 8`: only the runtime and std's string core find the buffer.
 - A buffer with count > 1 is never written. The builder (§12.1 of rt_abi_async.md) appends in
   place only to an inline string with room or a plain heap string (not a slice) whose buffer has
   count 1 (of the right layout).
-- Bytes enter a string through one runtime function (`VeltStr::push_wtf8`; every append,
-  including `velt_rt_str_append` and the builder's pushes, ends there), which keeps the unit
+- Bytes enter a string through one append routine (std's `append`, std/lang/string/append.velt,
+  for `s += t`; the runtime's `VeltStr::push_wtf8` for the builder's pushes until they move), which keeps the unit
   count, the lone count and the form in step in O(1) per append (geometric growth), and joins a
   high surrogate ending the string with a low one starting the appended text into the pair's
   4-byte code point (only when both sides have lone surrogates: units are unchanged, bytes and
@@ -217,11 +217,10 @@ Three forms, told apart by **byte 23** (the top byte of `w2`) and `w2`:
 
 | Symbol | Signature | Notes |
 |---|---|---|
-| `velt_rt_str_concat` | `(const VeltStr* a, const VeltStr* b, VeltStr* out)` | new string (an empty operand: the other one, shared) |
-| `velt_rt_str_append` | `(VeltStr* s, const VeltStr* t)` | `s += t` on the owned string `*s`, whose old value is dead: in place when `*s` is inline with room or holds the only reference to its heap buffer (which grows geometrically); a static or shared `*s` is first copied into a buffer of its own. `t` may be `s` or lie in `*s`'s buffer. Emitted for `s += x`, `s = s + x` and `` s = `${s}${x}` `` on variables and fields (rt_abi_async.md §12.1) |
-| `velt_rt_str_clone` | `(const VeltStr* s, VeltStr* out)` | a copy: bitwise, plus count +1 for heap strings (never a deep copy); generated code calls it for heap strings only (`(int64_t)w2 > 0`) and copies the three words of any other |
-| `velt_rt_str_own` | `(const VeltStr* s, VeltStr* out)` | like `str_clone`, but a static-form string (which may borrow memory, e.g. a JSON key pointing into the parsed text) is copied into an inline or heap string |
-| `velt_rt_str_drop` | `(VeltStr* s)` | count −1 for heap strings (frees at 0), then zeroes `*s`; generated code calls it for heap strings only and zeroes any other itself |
+| `velt_hook_str_concat` | `(const VeltStr* a, const VeltStr* b, VeltStr* out)` | std's `strConcat` (std/lang/hooks/str_core.velt; the prebuilt entry, or the function compiled in): a new string of exactly its size (an empty operand: the other one, shared) |
+| `velt_hook_str_append` | `(VeltStr* s, const VeltStr* t)` | std's `strAppend` (as `strConcat`; its `&mut string` crosses as the caller's address): `s += t` on the owned string `*s`, whose old value is dead: in place when `*s` is inline with room or holds the only reference to its heap buffer (which grows geometrically); a static or shared `*s` is first copied into a buffer of its own. `t` may be `s` or lie in `*s`'s buffer. Emitted for `s += x`, `s = s + x` and `` s = `${s}${x}` `` on variables and fields (rt_abi_async.md §12.1) |
+| `velt_hook_str_clone` | `(const VeltStr* s, VeltStr* out)` | std's `strClone` (std/lang/hooks/str_core.velt; the prebuilt entry, or the function compiled in): a copy, bitwise, plus count +1 for heap strings (never a deep copy); generated code calls it for heap strings only (`(int64_t)w2 > 0`) and copies the three words of any other |
+| `velt_hook_str_drop` | `(const VeltStr* s)` | std's `strDrop` (as `strClone`): count −1 for heap strings, freeing the buffer with the last reference; it leaves `*s` as it was: generated code calls it for heap strings only, and zeroes `*s` after it on every path |
 
 A number has no text here: an integer's is std's `intText` / `uintText` (velt/lang/hooks/number_text), a float's std's `numberText` / `floatText` over velt/lang/number/format (std/lang/hooks/number_shortest's `shortestText` where the printer isn't loaded). A boolean's is std's `boolText` (std/lang/hooks/string.velt), the literal `"true"` or `"false"`, static. Std copies a static-form string that may borrow its bytes (a JSON key pointing into the parsed text) into an inline or heap string itself, where it must outlive them (std/lang/string/case.velt).
 
@@ -1192,8 +1191,8 @@ known whole number where the program has `intWrite`, else `wholeNumberWrite`).
 | `velt_rt_realloc` | `(void* p, uint64_t old_size, uint64_t align, uint64_t new_size) -> void*` |
 | `velt_rt_free` | `(void* p, uint64_t size, uint64_t align)` |
 
-In a release build for a native target, every allocation, growth and free calls mimalloc
-directly: the optimizer's last step (`velt_opt` `heap_calls`) turns each call of the three
+In every build for a native target, debug or release (not under the `velt dev` JIT, nor with
+`VELT_HEAP_HOOKS=0`), every allocation, growth and free calls mimalloc directly: the optimizer's last step (`velt_opt` `heap_calls`) turns each call of the three
 functions into a call of std's hook for it (std/lang/hooks/heap.velt: `heapAlloc`, `heapRealloc`,
 `heapFree`), which calls mimalloc through `declare c` (`mi_malloc`, `mi_malloc_aligned`,
 `mi_realloc`, `mi_realloc_aligned`, `mi_free`, in the runtime's archive) with the same contract: a
@@ -1203,6 +1202,22 @@ with the runtime's message and exit code (through `flushForExit`, `writeStr` and
 panic a `catchVeltPanic` could catch or that could unwind through a `nounwind` call). Array growth
 calls `velt_rt_realloc` for an empty buffer too (an old size of 0 allocates). The runtime's Rust
 uses mimalloc too (its global allocator), so blocks move both ways.
+
+A build that links a debug runtime takes std's checking variant of the hooks instead
+(std/lang/hooks/heap_check.velt, the `debug-runtime` variant of `#heap-c`): mimalloc's functions
+as above, and when the program runs with `VELT_RT_DEBUG_ALLOC=1` every block is checked (the layout
+of the runtime's own `DebugAlloc`: a header and canaries, the poison and the quarantine, the guard's
+fault handler) and with `VELT_RC_STATS=1` counted. Its `heapStart` reads the variables, and
+`velt_main` calls `heapEnd(code, statics table)` last (the counters' `rc stats:` report,
+after the static atomics' release, and the quarantine's check), and `heap_calls` turns every call
+of `velt_rt_exit` into std's `heapExit`, which reports and checks before it exits. Behind the
+variant's mode test an allocation is a call that stays, so a release build that links a debug
+runtime keeps the objects that don't escape, which a release runtime's build doesn't allocate. A debug build
+links the shared runtime, which keeps its mimalloc to itself: the static runtime archive is searched
+last for mimalloc's functions (velt_link's helpers archive), so the program has its own copy, whose
+blocks the runtime's Rust never frees. The runtime's start sets up only its own copy (arenas commit
+memory as it is used), so every native build's `velt_main` calls `heapStart` first, which sets the
+same default on the copy the hooks call (`mi_option_set_default`).
 
 Every wasm32-wasip1 build, debug or release, calls the same hooks, over wasi-libc's allocator
 instead (std/lang/hooks/heap_wasi.velt, the `wasi` variant of `#heap-c`): `malloc` for an
@@ -1233,14 +1248,18 @@ Every parameter of these functions is `noundef`. The `mi_*` declarations have no
 it LLVM deletes an allocation whose block is never read together with the hook's null check after
 it, so a request larger than memory would no longer stop the program
 (tests/golden/lang/array_from_past_memory.velt). A call of the runtime's functions or of a wrapper
-keeps its check inside, where LLVM doesn't see it. Debug builds, the JIT and WebAssembly keep calling the
-runtime's functions, and so does a release build that links a debug runtime (a `velt` built by
-cargo, or `$VELT_RT_LIB` naming one): the variables that make it check and count every block
-(`VELT_RT_DEBUG_ALLOC=1`, `VELT_RC_STATS=1`) are read when the program runs. So does one whose
-runtime has no mimalloc (built with `--no-default-features`), or that is made with one of those
-variables set. The compiler reads the runtime's symbol index to tell
-(`velt_link::runtime_lib_profile`); `VELT_HEAP_HOOKS=0` turns the hooks off, `=1` on with a debug
-runtime too (veltc's driver/heap_hooks.rs).
+keeps its check inside, where LLVM doesn't see it. Every native AOT build, debug or release,
+calls std's hooks, and so do the prebuilt hook objects it links (veltc's
+driver/heap_hooks.rs `prebuilt_heap`): no code of a linked native program calls the runtime's
+allocator. A build that links a debug runtime (a `velt` built by cargo, or `$VELT_RT_LIB` naming
+one) compiles std's checking variant (std/lang/hooks/heap_check.velt), which checks and counts
+every block when the program runs with `VELT_RT_DEBUG_ALLOC=1` or `VELT_RC_STATS=1`. The JIT and
+a JS host keep calling the runtime's functions, and so do WASI's prebuilt objects, a build whose
+runtime has no mimalloc (built with `--no-default-features`; the compiler reads the runtime's
+symbol index to tell, `velt_link::read_runtime_lib_profile`) and one made with
+`VELT_HEAP_HOOKS=0`. A toolchain ships both kinds of objects: its builds' own in
+`lib/hooks/<target>`, the runtime allocator's below it in `runtime-alloc` (veltc's
+std_cache/shipped.rs).
 
 An array buffer (generated code's `T[]`) has its element's alignment, or 128 bytes when the
 element's size is a multiple of 64 (`velt_vir` `buffer_align`): each element of such an array is
@@ -1324,8 +1343,8 @@ Declared in std (Velt signatures; `u8[]`/`string` are passed as in rt_abi_async.
   (`std/lang/bytes/range_text.velt`, which the prelude calls by role, `bytes_range_text`, so it
   loads only where live code calls it): ASCII of up to 23 bytes as an inline string
   (`StrAsciiWords`), longer text checked in Velt (`std/encoding/utf8_run.velt`) with its UTF-16
-  length counted and copied into the runtime's builder (`velt_rt_strbuf_new`, written in place and
-  `velt_rt_strbuf_commit`, or `velt_rt_strbuf_push_u8s` with the length), which is the string.
+  length counted and copied into std's builder (`strbufNew`, written in place and `commitBuilder`,
+  or `pushU8s` with the length), which is the string.
   Writing a string's bytes and comparing them (`write`, `utf8Equals`) is Velt code that reads the
   string's bytes in place (intrinsics `StrByteAt`, `StrLoadU8x16`, `StrLoadPartialU8x16`).
   After `const n = strByteLen(s)` with a local `s`, in a function that is not async, a generator,

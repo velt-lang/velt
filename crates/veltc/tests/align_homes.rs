@@ -175,7 +175,9 @@ fn a_generator_object_and_a_channel_slot_are_laid_out_for_the_alignment() {
         "an uncounted generator object in:\n{vir}"
     );
     assert!(
-        (vir.lines()).any(|l| l.contains("velt_rt_free(") && l.contains(", 32_u64)")),
+        (vir.lines()).any(|l| {
+            (l.contains("velt_rt_free(") || l.contains("N8heapFree(")) && l.contains(", 32_u64)")
+        }),
         "the generator object is not freed with its block's alignment in:\n{vir}"
     );
     // The slot's view: `L`'s 32 bytes as words, aligned to 8.
@@ -197,7 +199,8 @@ struct Placement {
 }
 
 /// Every allocation aligned beyond 8 whose block is then written as a generator object
-/// (`agg#K <name> generator … { …, agg#S@<state offset> }`): `_b = call … velt_rt_alloc(n, align)`,
+/// (`agg#K <name> generator … { …, agg#S@<state offset> }`): `_b = call … velt_rt_alloc(n, align)`
+/// (std's `heapAlloc(n, align)` in a build with the heap hooks, driver/heap_hooks.rs),
 /// `_o = ptradd _b, lead`, then `ptradd _o, -8` for a count, and `(*_x as agg#K)` stores.
 fn generator_placements(vir: &str) -> Vec<Placement> {
     let gens: std::collections::HashMap<String, i64> = (vir.lines())
@@ -212,7 +215,8 @@ fn generator_placements(vir: &str) -> Vec<Placement> {
     let lines: Vec<&str> = vir.lines().collect();
     let mut out = vec![];
     for (i, l) in lines.iter().enumerate() {
-        let Some(args) = l.split("velt_rt_alloc(").nth(1) else {
+        let alloc = |call: &str| l.split(call).nth(1);
+        let Some(args) = alloc("velt_rt_alloc(").or_else(|| alloc("N9heapAlloc(")) else {
             continue;
         };
         let Some(align) = (args.split(", ").nth(1))
@@ -225,11 +229,16 @@ fn generator_placements(vir: &str) -> Vec<Placement> {
             continue;
         }
         let block = l.trim().split(" = ").next().unwrap_or("");
-        let after = &lines[i + 1..(i + 12).min(lines.len())];
+        let after = &lines[i + 1..(i + 14).min(lines.len())];
+        // A hook's `u64` result is cast to the pointer first (`_p = cast _b as ptr`).
+        let cast = format!(" = cast {block} as ptr");
+        let pointer = (after.iter())
+            .find_map(|a| a.trim().strip_suffix(cast.as_str()))
+            .unwrap_or(block);
         let lead = after.iter().find_map(|a| {
             let rest = a.trim().split(" = ptradd ").nth(1)?;
             let (from, by) = rest.split_once(", ")?;
-            (from == block).then(|| by.trim_end_matches("_i64").parse::<i64>().ok())?
+            (from == pointer).then(|| by.trim_end_matches("_i64").parse::<i64>().ok())?
         });
         let state_off = after.iter().find_map(|a| {
             let k = a.split(" as agg#").nth(1)?.split(')').next()?;

@@ -320,6 +320,9 @@ struct Cx<'h> {
     /// Lower std's allocator hooks with the first runtime allocator call of each kind
     /// (`LowerOptions::heap_hooks`).
     heap_hooks: bool,
+    /// End `velt_main` and every exit with std's checking allocator's report and check
+    /// (`LowerOptions::heap_checks`).
+    heap_checks: bool,
     /// The target triple, for C and host functions (`LowerOptions::target`).
     target: String,
     /// CPU checks known while lowering (cpu_checks.rs).
@@ -419,6 +422,10 @@ struct Cx<'h> {
     sched_steps: bool,
     /// Did sema declare module_blocks.velt's hooks in its object (sched.rs `module_hook_live`)?
     module_hooks_declared: std::cell::OnceCell<bool>,
+    /// The first `declare`d function of each symbol and name, built on the first call of a
+    /// prebuilt hook sema declared (hook_calls.rs `hook_declared`): one map, not a scan of every
+    /// def per string copy and drop (3% of a debug build of a large program).
+    hook_externs: std::cell::OnceCell<FxHashMap<&'h str, DefId>>,
     held: Option<Vec<(FuncId, Work)>>, // module state's accesses, until main is built (drain)
     statics_table: Option<StaticId>,   // the process statics' table, its release to fill in
     /// The class id number of each `struct` type with an interface table (class_test.rs

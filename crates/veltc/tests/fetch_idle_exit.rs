@@ -15,8 +15,9 @@
 //! first, so its blocks are freed as the rest (`blocks=A/F` with A == F).
 //!
 //! The HTTP/2 client session's wait for its server kept the process alive until the session's
-//! idle close, 4 s after the last response: the bound below (2.5 s for the whole client, which
-//! takes a few milliseconds) fails that and leaves room for a slow machine.
+//! idle close, 4 s after the last response: the bound below (3.5 s for the whole client, which
+//! takes a few milliseconds; 500 ms more in the slow case) fails that by half a second at least,
+//! and leaves room for a loaded machine (the repeated runs of changed tests took 2.8 s once).
 
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -26,6 +27,7 @@ use std::time::{Duration, Instant};
 use no_window::command;
 
 mod no_window;
+mod rc_stats;
 mod runtime_support;
 mod test_dir;
 
@@ -49,7 +51,7 @@ fn build(dir: &Path, file: Option<&str>, exe: &Path) {
 }
 
 // timing: how long the client runs is what this test checks (the bug kept it alive 4 s).
-const LIMIT: Duration = Duration::from_millis(2500);
+const LIMIT: Duration = Duration::from_millis(3500);
 
 const SERVER: &str = r#"import { HttpRequest, HttpResponse, serveHttp } from "http-server";
 import { TEST_CERT, TEST_KEY } from "./_tls";
@@ -189,13 +191,12 @@ fn run_client(
     )
 }
 
-/// The blocks a `rc stats: ... blocks=A/F` report on `stderr` left unfreed (None: no report, a
-/// runtime without the counters).
+/// The blocks and heap strings a `rc stats: ... blocks=A/F` report on `stderr` left unfreed
+/// (`rc_stats::balance`; None: no report, a runtime without the counters).
 fn unfreed(stderr: &str) -> Option<i64> {
     let line = stderr.lines().find(|l| l.starts_with("rc stats:"))?;
-    let counts = line.split("blocks=").nth(1)?.split_whitespace().next()?;
-    let (a, f) = counts.split_once('/')?;
-    Some(a.parse::<i64>().ok()? - f.parse::<i64>().ok()?)
+    let (a, f) = rc_stats::balance(line)?;
+    Some(a as i64 - f as i64)
 }
 
 #[test]

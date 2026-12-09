@@ -238,6 +238,8 @@ pub(super) fn runs_program_code(i: I) -> Code {
         | I::PromiseAt
         | I::RawAlloc
         | I::RawFree
+        | I::RawRealloc
+        | I::AddressCopy
         | I::StrByteAt
         | I::StrLoadU8x16
         | I::StrLoadPartialU8x16

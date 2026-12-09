@@ -206,6 +206,7 @@ pub(crate) fn reaches(program: &Program) -> String {
                 || is_cpu_start(symbol)
                 || is_output_writer(symbol)
                 || is_lock_wait(symbol)
+                || is_heap_check(symbol)
         });
     }
     let each: Vec<String> = (0..files)
@@ -222,6 +223,7 @@ pub(crate) fn reaches(program: &Program) -> String {
                         || is_cpu_start(symbol)
                         || is_output_writer(symbol)
                         || is_lock_wait(symbol)
+                        || is_heap_check(symbol)
                         || harness_file(symbol).is_some_and(|j| j != i)
                 }),
             }
@@ -312,6 +314,7 @@ pub(crate) fn generator_reaches(program: &Program) -> String {
             || is_cpu_start(symbol)
             || is_output_writer(symbol)
             || is_lock_wait(symbol)
+            || is_heap_check(symbol)
     })
 }
 
@@ -364,6 +367,18 @@ fn is_output_writer(symbol: &str) -> bool {
         .is_some_and(|rest| FILES.iter().any(|f| rest.starts_with(f)))
 }
 
+/// std's checking allocator (std/lang/hooks/heap_check*.velt, its fault handlers, and heap.velt's
+/// start, end and exit, into which an optimized build inlines it): its variables, guard, state
+/// and reports change nothing a generator or a test computes. Its blocks are `MIMALLOC`'s.
+fn is_heap_check(symbol: &str) -> bool {
+    let heap = symbol.strip_prefix("_V3stdP4langP5hooksP4heapN");
+    matches!(heap, Some("9heapStart" | "7heapEnd" | "8heapExit"))
+        || matches!(symbol, "std_heap_check_fault" | "std_heap_check_exception")
+        || (symbol.strip_prefix("_V3stdP4langP5hooksP"))
+            .map(|rest| rest.trim_start_matches(|c: char| c.is_ascii_digit()))
+            .is_some_and(|name| name.starts_with("heap__check"))
+}
+
 /// A lock's waits (std/lang/hooks/mutex_slow.velt, park_table.velt and the `#word-wait` file
 /// they sleep through: `WaitOnAddress`, a futex, `__ulock_wait`, and the clock its fairness
 /// reads): when a thread waits for another, never what any thread computes, so they don't count,
@@ -393,13 +408,15 @@ const RANDOM: [&str; 3] = ["getrandom", "getentropy", "BCryptGenRandom"];
 
 /// mimalloc's functions std's allocator hooks call, and the C library's `calloc`, which std's
 /// per-thread buffers come from (the clocks'): memory, not the outside world.
-const MIMALLOC: [&str; 6] = [
+const MIMALLOC: [&str; 8] = [
     "calloc",
     "mi_malloc",
     "mi_malloc_aligned",
     "mi_realloc",
     "mi_realloc_aligned",
     "mi_free",
+    "mi_zalloc",
+    "mi_zalloc_aligned",
 ];
 
 /// What calling the extern `symbol` reaches, if anything. Only what is known to be pure is
@@ -718,7 +735,6 @@ mod tests {
             "a runtime function `velt_std_sqlite_open`"
         );
         for inside in [
-            "velt_rt_str_concat",
             "velt_rt_timer_new",
             "velt_rt_json_parse",
             "velt_rt_alloc",

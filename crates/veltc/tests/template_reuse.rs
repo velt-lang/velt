@@ -1,5 +1,5 @@
 //! A template literal with fresh parts (calls' results) tries to reuse the longest one's buffer
-//! (`velt_vir` `lower/template.rs`, `velt_rt_strbuf_adopt`): one adopt call per fresh part, each
+//! (`velt_vir` `lower/template.rs`, std's `strbufAdopt`): one adopt call per fresh part, each
 //! reachable. Only allocation counts would show it at run time, so this reads the VIR.
 
 mod no_window;
@@ -39,7 +39,7 @@ fn every_fresh_part_can_be_adopted() {
         String::from_utf8_lossy(&out.stderr)
     );
     let vir = String::from_utf8_lossy(&out.stdout);
-    let adopts = |f: &str| body(&vir, f).matches("velt_rt_strbuf_adopt").count();
+    let adopts = |f: &str| body(&vir, f).matches("strbufAdopt").count();
     assert_eq!(adopts("doctype"), 1, "{}", body(&vir, "doctype"));
     // Whichever is longest at run time: a dead block for a later part would be pruned.
     assert_eq!(adopts("three"), 3, "{}", body(&vir, "three"));

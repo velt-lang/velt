@@ -360,9 +360,20 @@ function leakedBlocks(stderr: string): number | null {
   if (counts.length != 2) {
     return null;
   }
-  const allocated = Number(counts[0]);
-  const freed = Number(counts[1]);
+  // The heap string buffers the runtime made and freed (`alloc=`, `free=`) count with the blocks:
+  // std frees buffers the runtime made, so only the sums balance (#2196 track K, S4).
+  const allocated = Number(counts[0]) + stringCount(stderr, " alloc=");
+  const freed = Number(counts[1]) + stringCount(stderr, " free=");
   return Number.isNaN(allocated) || Number.isNaN(freed) ? null : allocated - freed;
+}
+
+/** The count after `name` (` alloc=` or ` free=`) in the last report on `stderr`; 0 without one. */
+function stringCount(stderr: string, name: string): number {
+  const at = stderr.lastIndexOf(name);
+  if (at < 0 || at < stderr.lastIndexOf("rc stats:")) {
+    return 0;
+  }
+  return Number(stderr.slice(at + (name.length as i64)).split(" ")[0]);
 }
 
 function pushStderr(report: Report, stderr: string) {

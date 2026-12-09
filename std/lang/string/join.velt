@@ -29,6 +29,7 @@ import {
   addressLoad,
   addressStore,
   arrayCopyBytes,
+  hookCall,
   inline,
   noInline,
   strAsciiWords,
@@ -40,11 +41,7 @@ import {
 } from "velt/lang/intrinsics";
 import { tailWord, wordAt } from "velt/lang/hooks/str_key";
 import { strIsWellFormed } from "velt/lang/string/well_formed";
-
-declare function velt_rt_strbuf_new(cap: u64, out: string);
-declare function velt_rt_strbuf_push_str(buf: string, s: string);
-declare function velt_rt_strbuf_commit(buf: string, n: u64, ascii: u8);
-declare function velt_rt_strbuf_finish(buf: string, out: string);
+import { commitBuilder } from "velt/lang/string/builder";
 
 /** The size of a string value, the stride of an array of strings. */
 const STR_SIZE: usize = 24;
@@ -205,9 +202,9 @@ export function joinAt(parts: usize, count: usize, sep: string): string {
   }
   // Pass 2, longer text: copied into the builder's buffer.
   let out = "";
-  velt_rt_strbuf_new(total, out);
+  out = hookCall("strbuf_new", total);
   // A builder made with a capacity above 23 is a heap buffer allocated up front with nothing in
-  // it (rt_abi_async.md, `velt_rt_strbuf_new`): its data starts at word 0 (rt_abi.md "Strings")
+  // it (rt_abi_async.md, `strbuf_new`): its data starts at word 0 (rt_abi.md "Strings")
   // and has room for `total` bytes, written before the commit.
   const dst = strWord0(out) as usize;
   const sepAt = strDataAddress(sep);
@@ -225,7 +222,7 @@ export function joinAt(parts: usize, count: usize, sep: string): string {
     i += 1;
   }
   const isAscii: u8 = ascii ? 1 : 0;
-  velt_rt_strbuf_commit(out, total, isAscii);
+  commitBuilder(out, total as usize, isAscii != 0);
   // A builder above 23 bytes is the heap string itself: finishing it would only move it.
   return out;
 }
@@ -349,17 +346,17 @@ function shortAscii(parts: usize, count: usize, sep: string): string {
 @noInline
 function pushed(parts: usize, count: usize, sep: string, total: u64): string {
   let buf = "";
-  velt_rt_strbuf_new(total, buf);
+  buf = hookCall("strbuf_new", total);
   let i: usize = 0;
   while (i < count) {
     if (i > 0) {
-      velt_rt_strbuf_push_str(buf, sep);
+      hookCall("str_append", buf, sep);
     }
     const p = viewAt(parts + i * STR_SIZE);
-    velt_rt_strbuf_push_str(buf, p);
+    hookCall("str_append", buf, p);
     i += 1;
   }
   let out = "";
-  velt_rt_strbuf_finish(buf, out);
+  out = hookCall("strbuf_finish", buf);
   return out;
 }

@@ -47,7 +47,9 @@ pub mod wasm;
 pub use hook_library::{hook_library_extension, link_hook_library};
 pub use host::{host_triple, same_target};
 pub use native::NativeLink;
-pub use runtime_profile::{runtime_lib_is_debug, runtime_lib_profile, RuntimeProfile};
+pub use runtime_profile::{
+    read_runtime_lib_profile, runtime_lib_is_debug, runtime_lib_profile, RuntimeProfile,
+};
 pub use shared::shared_runtime_lib_name;
 pub(crate) use system::{
     find_system_linker, msvc_args, msvc_linker, platform, unix_args, unix_linker,
@@ -72,9 +74,9 @@ pub struct LinkRequest<'a> {
     /// `-framework Accelerate`, `sqlite3.lib`): linked into every build of the program.
     pub c_libs: &'a [String],
     /// An archive a link against the shared runtime searches last, for what the objects call
-    /// and neither the shared runtime nor a C library defines: the static runtime, for the
-    /// outline-atomics helpers (`__aarch64_*`) LLVM's code calls on arm64 Linux
-    /// ([`shared::helpers_arg`]). The linker takes only the members that define a symbol still
+    /// and neither the shared runtime nor a C library defines: the static runtime, for
+    /// mimalloc's functions std's heap hooks call (`mi_malloc`, …) and the outline-atomics
+    /// helpers (`__aarch64_*`) LLVM's code calls on arm64 Linux ([`shared::helpers_arg`]). The linker takes only the members that define a symbol still
     /// undefined there. Never among `objects`, where it would bring the runtime a second time.
     /// A link of the static runtime ignores it.
     pub helpers_lib: Option<&'a Path>,

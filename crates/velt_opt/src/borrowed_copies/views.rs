@@ -79,7 +79,7 @@ impl Cx<'_> {
     }
 }
 
-/// Replace the clone `velt_rt_str_clone(src, &m)` ending block `bi` of `func` with a demotion:
+/// Replace the clone `strClone(src, &m)` ending block `bi` of `func` with a demotion:
 /// `*src`'s words with a zero form word when `*src` is a heap ASCII string (`w2 > 0` as `i64`:
 /// a plain heap string or a slice; units equal bytes), the clone otherwise.
 pub(super) fn demote(func: &mut Function, bi: usize, m: Local, src: Local) {

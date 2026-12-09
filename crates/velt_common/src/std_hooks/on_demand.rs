@@ -124,6 +124,10 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     // The CPU's features (#3222 step 3): every program with an entry demands it (`velt_main`
     // calls `cpuStart` first thing; velt_sema `lazy_std` `cpu_hook`).
     "std/lang/hooks/cpu",
+    // A string's copy and drop (#2196 track K S4): every program demands them (lowering calls
+    // them for every heap string; velt_sema `lazy_std` `string_core`), prebuilt where the build
+    // links their object.
+    "std/lang/hooks/str_core",
 ];
 
 /// The qualified names of the hooks named in `names` ([`ON_DEMAND_FLOAT`]).

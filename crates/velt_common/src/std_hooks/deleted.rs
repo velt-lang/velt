@@ -31,6 +31,33 @@ pub const DELETED: &[&str] = &[
     "velt_rt_bytes_to_str",
     // #2196: a string's well-formedness (std/lang/string/well_formed.velt), which only std called.
     "velt_rt_str_is_well_formed",
+    // #2196 track K S4: a string's copy and drop (the `str_clone` and `str_drop` hooks,
+    // std/lang/hooks/str_core.velt).
+    "velt_rt_str_clone",
+    "velt_rt_str_drop",
+    // #2196 track K S4 step 2: `s += t` and `a + b` (the `str_append` and `str_concat` hooks,
+    // std/lang/string/append.velt).
+    "velt_rt_str_append",
+    "velt_rt_str_concat",
+    // #2196 track K S4 step 3: lowering's builder is std's (the `strbuf_*` and `str_push_*`
+    // hooks, std/lang/string/builder.velt): the words of short ASCII text, and a boolean's text,
+    // which lowering pushes as a literal.
+    "velt_rt_strbuf_push_words",
+    "velt_rt_strbuf_push_bool",
+    // #2196 track K S4 step 3b: std's own builder calls are std's builder (builder.velt,
+    // builder_push.velt, append.velt).
+    "velt_rt_strbuf_new",
+    "velt_rt_strbuf_adopt",
+    "velt_rt_strbuf_commit",
+    "velt_rt_strbuf_push_str",
+    "velt_rt_strbuf_push_bytes",
+    "velt_rt_strbuf_push_u8s",
+    "velt_rt_strbuf_push_byte",
+    "velt_rt_strbuf_finish",
+    "velt_rt_strbuf_drop",
+    // #2196 track K: a string that owns its bytes (std/lang/string/owned.velt `ownedText`), which
+    // only std called.
+    "velt_rt_str_own",
     // #2196: a string's `==` and its hash as a key (the `str_equals` and `str_hash` hooks,
     // std/lang/hooks/str_key.velt).
     "velt_rt_str_eq",

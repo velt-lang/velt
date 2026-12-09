@@ -8,6 +8,7 @@ use std::path::Path;
 use std::process::Output;
 
 mod no_window;
+mod rc_stats;
 // The `velt dev` session only: its HTTP and signal helpers serve tests/reload.rs.
 #[allow(dead_code)]
 mod reload_support;
@@ -56,10 +57,15 @@ fn text(bytes: &[u8]) -> String {
 fn run(dir: &Path, env: &[(&str, &str)]) -> Output {
     runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
+    // Without std's heap hooks: a build that links a debug runtime (this profile's) fills objects
+    // that allocate through std's checking allocator, which `velt dev`'s JIT, keeping the
+    // runtime's allocator, doesn't link (veltc `driver/heap_hooks.rs` `prebuilt_heap`); the
+    // objects of a build without them are the JIT's.
     cmd.args(["run", "a.velt"])
         .current_dir(dir)
         .env("VELT_BUILD_CACHE", dir.join("cache"))
         .env("VELT_BUILD_STAMP", "off")
+        .env("VELT_HEAP_HOOKS", "0")
         .env_remove("VELT_PREBUILT_HOOKS")
         .env_remove("VELT_RT_LINK");
     for (k, v) in env {
@@ -386,17 +392,13 @@ fn velt_dev_calls_the_objects_in_a_library_on_the_runtime_of_velt() {
     assert!(loaded.contains(POSITIONS), "{loaded}");
     let (with, without) = (counters(&loaded), counters(&compiled));
     assert_eq!(with, without);
-    assert_eq!(counter(with, "alloc"), counter(with, "free"), "{with}");
-    let blocks = counter(with, "blocks");
-    assert_eq!(
-        blocks.split_once('/').map(|(a, b)| a == b),
-        Some(true),
-        "{with}"
-    );
-    assert!(
-        counter(with, "alloc").parse::<u64>().unwrap() >= 400,
-        "{with}"
-    );
+    // Blocks and heap strings balance together (`rc_stats::balance`).
+    let balance = rc_stats::balance(with);
+    assert!(balance.is_some_and(|(a, f)| a == f), "{with}");
+    // The case, replace and fill objects' results, three a round for 100 rounds, are std's
+    // blocks (built in std's builder, #2196 S4 step 3b), as the program's own concatenations are.
+    let made = counter(with, "blocks").split('/').next().unwrap_or("0");
+    assert!(made.parse::<u64>().unwrap() >= 300, "{with}");
 }
 
 /// A program that keeps printing a string `trim` made, tagged `v1`.
@@ -474,6 +476,8 @@ fn fill(dir: &Path, std: &Path) {
         .env("VELT_BUILD_CACHE", dir.join("cache"))
         .env("VELT_BUILD_STAMP", "off")
         .env("VELT_PREBUILT_HOOKS", "fill")
+        // The JIT's objects, as `run` fills them.
+        .env("VELT_HEAP_HOOKS", "0")
         .env_remove("VELT_RT_LINK")
         .output()
         .unwrap();

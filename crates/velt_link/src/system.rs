@@ -162,6 +162,7 @@ pub(crate) fn msvc_args(req: &LinkRequest) -> Result<Vec<OsString>, String> {
             .iter()
             .map(OsString::from),
     );
+    args.extend(shared::helpers_arg(req, TargetOs::Windows));
     Ok(args)
 }
 

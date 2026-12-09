@@ -45,8 +45,6 @@ pub mod statics;
 pub mod str;
 #[path = "../../velt_rt/src/str_ops/mod.rs"]
 pub mod str_ops;
-#[path = "../../velt_rt/src/strbuf.rs"]
-pub mod strbuf;
 #[path = "../../velt_rt/src/view.rs"]
 pub mod view;
 

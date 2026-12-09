@@ -153,7 +153,7 @@ fn header_buffers_grow_share_and_free() {
     assert_ne!(copy.0.ptr(), s.0.ptr(), "a shared buffer is never written");
     assert_eq!(copy.0.len() + 1, s.0.len());
     let mut whole = Owned(VeltStr::empty());
-    unsafe { velt_rt_str_concat(&copy.0, &s.0, &mut whole.0) };
+    unsafe { str_concat(&copy.0, &s.0, &mut whole.0) };
     assert_eq!(whole.0.units(), copy.0.units() + s.0.units());
 }
 
@@ -240,32 +240,11 @@ fn concat_joins_halves() {
             Owned(VeltStr::from_bytes(&b)),
         );
         let mut c = Owned(VeltStr::empty());
-        unsafe { velt_rt_str_concat(&a.0, &b.0, &mut c.0) };
+        unsafe { str_concat(&a.0, &b.0, &mut c.0) };
         assert_eq!(c.0.units(), a.0.units() + b.0.units());
         assert_eq!(c.0.len(), a.0.len() + b.0.len() - 2);
         assert_eq!(unsafe { c.0.summary() }.lone, 0);
     }
-}
-
-#[test]
-fn strbuf_pushes_carry_units() {
-    use crate::strbuf::*;
-    let mut b = Owned(VeltStr::empty());
-    unsafe {
-        velt_rt_strbuf_new(0, &mut b.0);
-        velt_rt_strbuf_push_bytes(&mut b.0, "-42€ ".as_ptr(), 7);
-        velt_rt_strbuf_push_bool(&mut b.0, 1);
-        let s = VeltStr::from_static("😀".as_bytes());
-        velt_rt_strbuf_push_byte(&mut b.0, b'"');
-        velt_rt_strbuf_push_str(&mut b.0, &s);
-        velt_rt_strbuf_push_byte(&mut b.0, b'"');
-        velt_rt_strbuf_push_str(&mut b.0, &s);
-        let p: *mut VeltStr = &mut b.0;
-        velt_rt_strbuf_push_str(p, p);
-    }
-    let text = "-42€ true\"😀\"😀";
-    assert_eq!(bytes(&b.0), text.repeat(2).as_bytes());
-    assert_eq!(b.0.units(), 2 * text.encode_utf16().count());
 }
 
 #[test]
@@ -283,7 +262,7 @@ fn inline_strings_flag_lone_surrogates() {
     assert!(lone_flag(&s.0) && unsafe { s.0.summary() }.lone == 1);
     // Concatenation and pieces carry it too.
     let mut c = Owned(VeltStr::empty());
-    unsafe { velt_rt_str_concat(&plain.0, &hi.0, &mut c.0) };
+    unsafe { str_concat(&plain.0, &hi.0, &mut c.0) };
     assert!(c.0.is_inline() && lone_flag(&c.0));
     let piece = Owned(unsafe { c.0.substring(0, 5) });
     assert!(!lone_flag(&piece.0), "a piece without the surrogate");
@@ -305,16 +284,16 @@ fn appending_a_view_of_itself_joins_and_grows_safely() {
         w1: s.w1,
         w2: s.w2,
     };
-    unsafe { velt_rt_str_append(&mut s, &view) };
+    unsafe { str_append(&mut s, &view) };
     let want = [&lo[..], &[b'x'; 30], "😀".as_bytes(), &[b'x'; 30], &hi].concat();
     assert_eq!(bytes(&s), want);
     assert_eq!(unsafe { s.summary() }.lone, 2);
     // A full header buffer growing while the appended text is a static-form view into it.
     let tail = unsafe { VeltStr::borrowed(s.ptr().add(3), 30) };
-    unsafe { velt_rt_str_append(&mut s, &tail) };
+    unsafe { str_append(&mut s, &tail) };
     assert_eq!(&bytes(&s)[want.len()..], &[b'x'; 30]);
     let sp: *mut VeltStr = &mut s;
-    unsafe { velt_rt_str_append(sp, sp) };
+    unsafe { str_append(sp, sp) };
     assert_eq!(s.len(), 2 * (want.len() + 30));
     unsafe { s.release() };
 }

@@ -66,7 +66,7 @@ if (w2 >> 62) == 0 && end <= w2 {         // a plain heap string (not inline, no
   store the n bytes at buf.ptr + (w1 & 0xffff_ffff)
   buf.w1 = w1 + n * 0x1_0000_0001         // n bytes, n units
 } else {
-  velt_rt_strbuf_push_bytes(buf, text, n) // grows, or stays inline
+  strPushText(buf, text, n)               // grows, or stays inline
 }
 ```
 

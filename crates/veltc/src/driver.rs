@@ -530,6 +530,9 @@ fn lower_checked(
         counted_seed: seed_in.as_ref(),
         jit: dest == VirFor::Jit,
         heap_hooks: heap_hooks::heap_hooks(opts.release, dest == VirFor::Jit, &target),
+        // A native build that links a debug runtime loads std's checking allocator, whose
+        // report and check end the program (WebAssembly's hooks are wasi-libc's).
+        heap_checks: debug_runtime(dest == VirFor::Jit) && !velt_codegen_llvm::is_wasm(&target),
         cycle_sites: false,
     };
     let mut dev_opt = None;
