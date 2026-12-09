@@ -261,21 +261,26 @@ pub(crate) fn exists(cx: &Ctx, d: DefId) -> bool {
 /// summary (`units::Summaries::places`), then the app's. Otherwise every definition of that
 /// kind.
 pub(crate) fn defs_of(cx: &Ctx, kind: u8) -> Vec<usize> {
+    let loaded = &cx.lazy.units_loaded_memo;
+    let walked = cx.lazy.units_live_memo.is_some();
+    defs_of_modules(cx, kind, &|m| {
+        !walked || loaded.get(m).copied().unwrap_or(true)
+    })
+}
+
+/// [`defs_of`] with the modules of std's unit whose definitions are read given by `keep` (by
+/// module index; a definition that keeps no module is always read).
+pub(crate) fn defs_of_modules(cx: &Ctx, kind: u8, keep: &dyn Fn(usize) -> bool) -> Vec<usize> {
     let of_kind = |i: usize| crate::units::place(&cx.info[i]).0 == kind;
     if cx.units_stage != crate::units::Stage::App {
         return (0..cx.info.len()).filter(|&i| of_kind(i)).collect();
     }
     let base = cx.unit_base as usize;
-    let loaded = &cx.lazy.units_loaded_memo;
-    let walked = cx.lazy.units_live_memo.is_some();
     let places = &cx.unit_sums.places;
     let mut out: Vec<usize> = (0..base.min(places.len()))
         .filter(|&i| {
             let (k, m) = places[i];
-            k == kind
-                && (!walked
-                    || m == crate::units::NO_MODULE
-                    || loaded.get(m as usize).copied().unwrap_or(true))
+            k == kind && (m == crate::units::NO_MODULE || keep(m as usize))
         })
         .collect();
     // A unit without places (none should be): read its definitions.
