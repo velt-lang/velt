@@ -498,8 +498,9 @@ pub fn for_target(object: &str, wasm: bool, host: bool) -> bool {
 
 /// The objects no WebAssembly build links, whose programs load the modules instead, as before: a
 /// `Mutex`'s waiting, whose code reaches WASI's clock buffer, a thread-local value of a module the
-/// program loads too (its copy would be state of its own).
-const NATIVE_ONLY: &[&str] = &["lang_hooks_mutex_slow"];
+/// program loads too (its copy would be state of its own); the string core's, whose `strAppend`
+/// its WebAssembly object leaves unlowered (#4694).
+const NATIVE_ONLY: &[&str] = &["lang_hooks_mutex_slow", "lang_hooks_str_core"];
 
 /// The objects that call C functions (weak references' `calloc` and `sched_yield`, std's writer's
 /// `write`): no JS host build links them, as it has no C library; nothing there reaches their
