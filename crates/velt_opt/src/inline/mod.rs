@@ -656,18 +656,18 @@ fn inline_into(
     changed
 }
 
-/// Per function of the root module (not [`budget::local`]), what this round would charge it with the
-/// budget unlimited: the sizes of the calls in its body that [`decide`] charges for, of the
-/// program's own callees and of the library's up to `SHARE_COST`. Callers are visited bottom-up,
-/// so a callee has changed by then, and is taken as it will be: at its size plus what its own visit
-/// inlines (`Map.get` with its lookup) and what splicing that adds ([`splice::added`]: argument
-/// and return assignments), and a leaf when its visit inlines its only calls (a node reader
-/// calling a helper), else a hot loop's share falls short of the calls it was set aside for: one
-/// call of `union` in the second loop of unionfind's `chain`, 12 short. All zero, which spares the
-/// work, when an estimate says the round's calls fit what is left: every function's calls (the
-/// library's too) of callees up to `SHARE_COST`, at their size when the round starts, though a
-/// grown callee counts more here. Not a bound: one called once may become free, and an inlined
-/// body's calls aren't counted.
+/// Per function that shares the budget (the root module's; past the knee every function's,
+/// `Budget::spends_own`), what this round would charge it with the budget unlimited: the sizes of
+/// the calls in its body that [`decide`] charges for, of the program's own callees and of the
+/// library's up to `SHARE_COST`. Callers are visited bottom-up, so a callee has changed by then,
+/// and is taken as it will be: at its size plus what its own visit inlines (`Map.get` with its
+/// lookup) and what splicing that adds ([`splice::added`]: argument and return assignments), and a
+/// leaf when its visit inlines its only calls (a node reader calling a helper), else a hot loop's
+/// share falls short of the calls it was set aside for: one call of `union` in the second loop of
+/// unionfind's `chain`, 12 short. All zero, which spares the work, when an estimate says the
+/// round's calls fit what is left: every function's calls (the library's too) of callees up to
+/// `SHARE_COST`, at their size when the round starts, though a grown callee counts more here. Not a
+/// bound: one called once may become free, and an inlined body's calls aren't counted.
 fn wants(program: &Program, state: &mut State, budget: &Budget, sccs: &[Vec<FuncId>]) -> Vec<u64> {
     let n = program.funcs.len();
     let most: u64 = (program.funcs.iter())
@@ -745,7 +745,7 @@ fn wants(program: &Program, state: &mut State, budget: &Budget, sccs: &[Vec<Func
         }
         grown[fi] += growth;
         leaf[fi] = leaf_unless(program, func, |bi| goes[bi]);
-        if !budget.spends_own(func) && !library(func) {
+        if !budget.spends_own(func) {
             wants[fi] = want;
         }
     }
