@@ -1,7 +1,12 @@
+// check: no leaks
+// check: also with VELT_SCHED_HANDLE_PAUSE=opening VELT_THREADS=4
 // A module's initializer reaches setTimeout and an async call through a function (#2196): the
 // callback runs, and the kept promise starts, as in Node, where both run after the module's
 // synchronous code; the kept promise's continuation is a microtask, before any timer. The
 // initializer's timer comes before `main`'s with the same delay.
+// The pause holds `main`'s root queued and not polled until the initializer's timer is due, and
+// another worker may take it: the timer still waits for `main`'s synchronous code and the
+// microtasks, and the initializer's line comes first (#4624).
 // timing: two timers of the same delay, which Node runs in the order they were set; no line
 // depends on how long anything takes.
 
