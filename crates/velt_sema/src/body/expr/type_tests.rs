@@ -13,7 +13,7 @@ use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use super::eval_effects::Effects;
-use crate::body::places::is_place;
+use crate::body::places::quiet_place;
 use crate::body::{FnCx, Want};
 use crate::ctx::{Ctx, Item};
 use crate::hir::{self, DefId, ExprKind as H, Nothing, PatKind as P, TyId, TyKind};
@@ -78,7 +78,7 @@ impl FnCx<'_, '_> {
         }
         if inner == sty && self.cx.union_def(sty).is_none() {
             let tag = self.str_lit(self.cx.typeof_tag(sty), span);
-            if is_place(&s)
+            if quiet_place(&s)
                 && !self.read_through_view(&s)
                 && !crate::ctor_reads::kept_field_read(self.cx, &s)
             {

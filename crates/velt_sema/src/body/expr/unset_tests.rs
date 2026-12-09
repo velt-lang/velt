@@ -178,32 +178,31 @@ impl FnCx<'_, '_> {
 
     /// `s ?? rhs` on an object-type field, which may hold a nothing (never_null.rs
     /// `param_nullish`) and whose binding counts its parts before the test: where the field may
-    /// be left unset, `fieldLeftUnset(s) ? rhs : (s ?? rhs)`, as Node gives `rhs` there, with
-    /// `rhs` checked again for that branch when it defines no function (`simple_default`); else
-    /// the read stops there.
+    /// be left unset, `rhs`, as Node gives. One that defines no function (`simple_default`) is
+    /// checked again for that branch, `fieldLeftUnset(s) ? rhs : (s ?? rhs)`; else it is checked
+    /// once (`unset_once_nullish`), or the field stops where it is unset.
     pub(super) fn unset_param_nullish(
         &mut self,
-        lhs: &ast::Expr,
         s: hir::Expr,
         rhs: &ast::Expr,
         span: Span,
     ) -> hir::Expr {
         let s = match self.cond_block(s) {
             Ok((stmts, v)) => {
-                let e = self.unset_param_nullish(lhs, v, rhs, span);
+                let e = self.unset_param_nullish(v, rhs, span);
                 return self.with_temps_value(stmts, e);
             }
             Err(s) => s,
         };
         let mut s = match self.base_match(s) {
             Ok((base, arm)) => {
-                let body = self.unset_param_nullish(lhs, arm.body, rhs, span);
+                let body = self.unset_param_nullish(arm.body, rhs, span);
                 return self.rebind(base, arm.pat, body, span);
             }
             Err(s) => s,
         };
         if let Some(b) = self.bind_base(&mut s) {
-            let e = self.unset_param_nullish(lhs, s, rhs, span);
+            let e = self.unset_param_nullish(s, rhs, span);
             return self.bound(Some(b), e);
         }
         let (stmts, s) = self.bind_cond(s, span);
@@ -212,8 +211,8 @@ impl FnCx<'_, '_> {
             let H::If { cond, then, els } = s.kind else {
                 unreachable!("ICE: needs_push on a choice")
             };
-            let then = self.unset_param_nullish(lhs, *then, rhs, span);
-            let els = self.unset_param_nullish(lhs, *els, rhs, span);
+            let then = self.unset_param_nullish(*then, rhs, span);
+            let els = self.unset_param_nullish(*els, rhs, span);
             let ty = then.ty;
             let els = self.coerce(els, ty);
             let kind = H::If {
@@ -230,28 +229,16 @@ impl FnCx<'_, '_> {
             return self.with_temps_value(stmts, e);
         };
         // On a path (`x.f`, `w.h.f`, a `?:` of paths), or with a default checked once only (one
-        // that defines a function): the default checked once, the value's path read again for
-        // the test (`unset_once_nullish`), whose value the next `??` of a chain needs no test
-        // for. A `?:` with a branch that is not a path (`c ? x.f : mk()`) would run that branch
-        // twice, so there the read stops where the field is unset, as lowering stops a read it
-        // can't pass on (velt_vir unset_reads.rs).
-        if !simple_default(rhs) || paths_only(&s) {
+        // that defines a function): the default checked once, the value read again for the test
+        // (`unset_once_nullish`), whose value the next `??` of a chain needs no test for.
+        if !simple_default(rhs) || rereadable(&s) {
             if let Some(e) = self.unset_once_nullish(s.clone(), rhs, span) {
                 return self.with_temps_value(stmts, e);
             }
-            let name = path_text(lhs).unwrap_or_else(|| "(intermediate value)".into());
-            let text = format!("TypeError: {name} is read before the constructor assigns it");
-            let (str_, never) = (self.cx.ty.str_, self.cx.ty.never);
-            let msg = self.mk(H::Lit(hir::Lit::Str(text)), str_, span);
-            let stop = self.intrinsic(hir::Intrinsic::Panic, vec![msg], never, span);
-            let rest = self.param_nullish(s, rhs, span);
-            let ty = rest.ty;
-            let kind = H::If {
-                cond: Box::new(unset),
-                then: Box::new(stop),
-                els: Box::new(rest),
-            };
-            let e = self.mk(kind, ty, span);
+            // A branch the test can't read again (`c ? getH(x).f : x.f`, `c ? x.f : mk()`): each
+            // field that may be unset stops there, by its name.
+            let s = self.guard_untestable(s, true, span);
+            let e = self.param_nullish(s, rhs, span);
             return self.with_temps_value(stmts, e);
         }
         let reported = self.cx.diags.len();
@@ -281,11 +268,73 @@ impl FnCx<'_, '_> {
         rhs: &ast::Expr,
         span: Span,
     ) -> Option<hir::Expr> {
-        if !paths_only(&s) {
+        if !rereadable(&s) {
             return None;
         }
         let unset = self.left_unset_test(&s, span)?;
-        Some(self.unset_path_nullish(s, unset, rhs, span))
+        let mut stmts = vec![];
+        let (first, again) = self.record_conds(s, &mut stmts, span);
+        let e = self.unset_path_nullish(again, first, unset, rhs, span);
+        Some(self.with_temps_value(stmts, e))
+    }
+
+    /// `e` twice, for a test that reads it (`first`) and then for its value (`again`): a
+    /// condition that runs code (`c() ? x.f : y`) is recorded by the first, `(k = c(), k)`, into a
+    /// variable that the second reads, so it runs once and both take the same branches.
+    fn record_conds(
+        &mut self,
+        e: hir::Expr,
+        stmts: &mut Vec<hir::Stmt>,
+        span: Span,
+    ) -> (hir::Expr, hir::Expr) {
+        let ty = e.ty;
+        let H::If { cond, then, els } = e.kind else {
+            return (e.clone(), e);
+        };
+        let (t1, t2) = self.record_conds(*then, stmts, span);
+        let (e1, e2) = self.record_conds(*els, stmts, span);
+        let (c1, c2) = match pure_test(&cond) {
+            true => (*cond.clone(), *cond),
+            false => {
+                let (b, unit) = (self.cx.ty.bool_, self.cx.ty.unit);
+                let k = self.new_local("<cond>", b, true, span, LocalKind::Temp);
+                let no = self.mk(H::Lit(hir::Lit::Bool(false)), b, span);
+                stmts.push(hir::Stmt {
+                    kind: hir::StmtKind::Let {
+                        local: k,
+                        init: Some(no),
+                    },
+                    span,
+                });
+                let place = self.mk(H::Local(k, hir::UseMode::BorrowMut), b, span);
+                let kind = H::Assign {
+                    place: Box::new(place),
+                    value: cond,
+                };
+                let assign = self.mk(kind, unit, span);
+                let read = self.mk(H::Local(k, hir::UseMode::Copy), b, span);
+                let block = hir::Block {
+                    stmts: vec![hir::Stmt {
+                        kind: hir::StmtKind::Expr(assign),
+                        span,
+                    }],
+                    value: Some(Box::new(read.clone())),
+                    span,
+                };
+                (self.mk(H::Block(block), b, span), read)
+            }
+        };
+        let first = H::If {
+            cond: Box::new(c1),
+            then: Box::new(t1),
+            els: Box::new(e1),
+        };
+        let again = H::If {
+            cond: Box::new(c2),
+            then: Box::new(t2),
+            els: Box::new(e2),
+        };
+        (self.mk(first, ty, span), self.mk(again, ty, span))
     }
 
     /// `s ?? rhs` on an object-type field read through a path (`x.f`, `w.h.f`: no call), where
@@ -295,13 +344,13 @@ impl FnCx<'_, '_> {
     fn unset_path_nullish(
         &mut self,
         s: hir::Expr,
+        mut held: hir::Expr,
         unset: hir::Expr,
         rhs: &ast::Expr,
         span: Span,
     ) -> hir::Expr {
         let (ty, b) = (s.ty, self.cx.ty.bool_);
         let d = self.expr(rhs, Some(ty), Want::Move);
-        let mut held = s.clone();
         set_leaf_mode(&mut held, hir::UseMode::Borrow);
         let nothing = self.intrinsic(hir::Intrinsic::IsNullish, vec![held], b, span);
         let yes = self.mk(H::Lit(hir::Lit::Bool(true)), b, span);
@@ -578,27 +627,16 @@ impl FnCx<'_, '_> {
     }
 }
 
-/// The source text of a path (`x.f`, `this.a.b`), with a call's result as Node names it
-/// (`(intermediate value).f`).
-fn path_text(e: &ast::Expr) -> Option<String> {
-    use ast::ExprKind as E;
+/// Is `e` a path (`is_path`), or a `?:` of paths (a field that stops where it is unset among
+/// them, `stop_if_unset`), which a test may read again once its conditions are recorded
+/// (`record_conds`)?
+fn rereadable(e: &hir::Expr) -> bool {
     match &e.kind {
-        E::Ident(i) => Some(i.name.clone()),
-        E::This => Some("this".into()),
-        E::Paren(x) | E::NonNull(x) => path_text(x),
-        E::Member { object, prop, .. } => {
-            let o = path_text(object).unwrap_or_else(|| "(intermediate value)".into());
-            Some(format!("{o}.{}", prop.name))
-        }
-        _ => None,
-    }
-}
-
-/// Is `e` a path (`is_path`), or a `?:` of paths under a condition that runs nothing
-/// (`pure_test`), which a test may read again?
-fn paths_only(e: &hir::Expr) -> bool {
-    match &e.kind {
-        H::If { cond, then, els } => pure_test(cond) && paths_only(then) && paths_only(els),
+        H::If { then, els, .. } => rereadable(then) && rereadable(els),
+        H::Call {
+            callee: hir::Callee::Intrinsic(hir::Intrinsic::Panic),
+            ..
+        } => true,
         _ => is_path(e),
     }
 }
