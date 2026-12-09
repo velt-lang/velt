@@ -110,7 +110,7 @@ impl Loader<'_, '_> {
             }
         }
         let known = (self.variant_checks.iter()).any(|r| r.name == spec && r.base == scope.base);
-        if self.opts.check_variants && !known {
+        if self.opts.check_variants && !(scope.std && self.opts.skip_std_variants) && !known {
             self.variant_checks.push(Resolved {
                 name: spec.to_string(),
                 base: scope.base,

@@ -27,6 +27,8 @@ pub(super) fn load_options<'a>(
         host_condition: opts.host.as_ref().map(|h| h.config.condition.clone()),
         debug_runtime: super::debug_runtime::debug_runtime(scope.jit),
         check_variants: opts.check_variants,
+        // A check by units loads every std file; std's variants are compared by `velt check --std`.
+        skip_std_variants: scope.units,
         extra_roots: &scope.extra_roots,
         std_ast_cache: crate::build_cache::std_ast_cache(),
         demand_std: !scope.eager_std && loader::demand_std_on(),

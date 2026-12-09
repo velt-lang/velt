@@ -128,6 +128,10 @@ pub struct LoadOptions<'a> {
     /// Check that the variants of each `#name` import the program resolves export the same API
     /// ([`variants`]): `velt check`, `velt test` and the language server ask for it.
     pub check_variants: bool,
+    /// With [`Self::check_variants`]: leave out std's own `#name` imports (a check by units, which
+    /// loads every std file: `velt check --std` compares std's variants, which a program can't
+    /// change).
+    pub skip_std_variants: bool,
     /// Leave the std modules sema demands during the check (`velt_common::std_hooks::
     /// ON_DEMAND_MODULES`) to [`load_more`]. Without it (a caller that gives the check no load
     /// callback, and `VELT_EAGER_STD=1`) they are loaded up front, after everything else.
