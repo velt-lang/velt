@@ -109,6 +109,9 @@ pub(crate) struct Frame {
     /// In a generator's `finally` block: the loop stack's length when it was entered (a
     /// `break`/`continue` there cannot target a loop outside it).
     pub finally_loops: Option<usize>,
+    /// The span of the `yield*` whose loop is being built (`generators.rs`, `yield_star`): its
+    /// close reports a `return` in the delegate's `finally` as this generator's own.
+    pub delegate_at: Option<Span>,
     /// Spans (`lo`, `hi`) of the `yield`s about to be checked whose value is unused: those
     /// that are, or end, an expression statement (`generators.rs`, `stmt_yields`).
     pub stmt_yields: rustc_hash::FxHashSet<(u32, u32)>,
@@ -357,6 +360,7 @@ impl Frame {
             adopt_which: None,
             adopt_stmt: false,
             finally_loops: None,
+            delegate_at: None,
             stmt_yields: Default::default(),
             soft_moves: vec![],
             using_shares: vec![],

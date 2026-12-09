@@ -40,7 +40,7 @@ pub use store::{load, KIND};
 
 /// The version of the encoding ([`codec`]): the first bytes of every entry. A change of the
 /// index's shape or meaning bumps it.
-pub const FORMAT: &[u8; 8] = b"vpif\x00\x00\x00\x01";
+pub const FORMAT: &[u8; 8] = b"vpif\x00\x00\x00\x02";
 
 /// The index of the std packages found under a std root, in path order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -66,6 +66,10 @@ pub struct ModuleIndex {
     pub hooks: Vec<String>,
     /// What its `extend` blocks add, in source order (with the rule, [`rule`]).
     pub extends: Vec<ExtendMember>,
+    /// The interfaces its top-level `extend … implements` blocks implement for a type, in
+    /// source order: a type relation the module changes (#2248's rule for a prelude module
+    /// loaded on use).
+    pub implements: Vec<ExtendImplements>,
     /// What it exports, in source order.
     pub exports: Vec<Export>,
     /// What it imports or re-exports from, in source order, once each: canonical module paths
@@ -94,6 +98,15 @@ pub struct ExtendMember {
     pub member: String,
     /// A static member (`Array.from`), not one of the type's values.
     pub is_static: bool,
+}
+
+/// An interface an `extend` block implements for a type (`extend<T> T[] implements Iterable<T>`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExtendImplements {
+    /// The extended type, as [`ExtendMember::ty`].
+    pub ty: String,
+    /// The interface's name without its arguments.
+    pub iface: String,
 }
 
 /// What a module exports.
@@ -241,6 +254,14 @@ pub(crate) fn index_module(
                 continue;
             }
             ast::ItemKind::Function(f) if velt_syntax::is_script_main(&f.sig.name) => continue,
+            ast::ItemKind::Extend(e) => {
+                let ty = rule::extended_type(e);
+                out.implements
+                    .extend(e.implements.iter().map(|i| ExtendImplements {
+                        ty: ty.clone(),
+                        iface: rule::type_name(i),
+                    }));
+            }
             _ => {}
         }
         if !item.exported {

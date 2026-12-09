@@ -299,6 +299,10 @@ function container(l: Layout, open: u64, indent: u64): i64 {
   for (let k: u64 = 0; k < NODE_WORDS; k++) {
     l.node.push(0);
   }
+  // Node's `ctx.currentDepth`: the nesting of the container opened last.
+  const level = l.level;
+  l.lastLevel = level;
+  l.level = level + 1;
   const base = l.pend.length as u64;
   const plainAtoms = l.atoms.length == 0;
   while (true) {
@@ -338,6 +342,7 @@ function container(l: Layout, open: u64, indent: u64): i64 {
       break;
     }
   }
+  l.level = level;
   const closeEnd = l.i;
   closeContainer(
     l,
@@ -353,6 +358,7 @@ function container(l: Layout, open: u64, indent: u64): i64 {
     units(l, open, closeEnd),
     width(l, open, closeEnd),
     close == 0x5d,
+    l.lastLevel - level,
   );
   l.nodeBreaks = breaks(l, open, closeEnd);
   arrayTruncate(l.pend, base as usize);

@@ -181,7 +181,12 @@ impl FnLower<'_, '_> {
                     }
                     let p = self.place_of(v, t);
                     match spec {
-                        Some(b'o' | b'O') => self.format_top_inspect(&bp, &p, t),
+                        Some(b'O') => self.format_top_inspect(&bp, &p, t),
+                        // Node's `inspect(x, { showHidden: true, depth: 4 })`.
+                        Some(b'o') => {
+                            let depth = Self::hidden_top_depth();
+                            self.format_top_inspect_at(&bp, &p, t, &depth)
+                        }
                         Some(b's') => self.push_spec_s(&bp, &p, t),
                         _ => self.log_top(&bp, &p, t),
                     }

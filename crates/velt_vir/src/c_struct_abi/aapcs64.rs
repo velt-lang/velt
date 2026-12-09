@@ -27,7 +27,7 @@ use crate::vir::Ty;
 const REGS: u32 = 8;
 
 /// `s`'s field type and count if it is an HFA.
-fn hfa(s: &StructShape) -> Option<(Ty, u32)> {
+pub(super) fn hfa(s: &StructShape) -> Option<(Ty, u32)> {
     let &(base, _) = s.fields.first()?;
     let n = s.fields.len() as u32;
     let size = base.scalar_size()?;

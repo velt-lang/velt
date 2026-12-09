@@ -405,7 +405,7 @@ impl PB {
 
     /// The cycle hooks of what `console.log` prints (std/lang/hooks/inspect_cycles.velt), which a
     /// hand-built program has no std for: the programs here print no cyclic graph and no
-    /// container of more than 100 entries, so every object is printed (`inspectEnter` is true,
+    /// container of more than 100 entries, and none at `%o`'s depth, so every object is printed (`inspectEnter` is true,
     /// `inspectCircular` false) and the rest write nothing. Tests of the hooks themselves are
     /// goldens (lang/inspect_cycles_std).
     fn inspect_hooks(&mut self) {
@@ -416,6 +416,7 @@ impl PB {
             (velt_common::std_hook!(inspect_circular), true, Some(false)),
             (velt_common::std_hook!(inspect_leave), false, None),
             (velt_common::std_hook!(inspect_more), true, None),
+            (velt_common::std_hook!(inspect_length), true, None),
         ];
         for (hook, with_id, result) in hooks {
             let rty = if result.is_some() { t.bool } else { t.unit };
@@ -480,6 +481,7 @@ impl PB {
             velt_common::std_hooks::hook_index::inspect_circular,
             velt_common::std_hooks::hook_index::inspect_leave,
             velt_common::std_hooks::hook_index::inspect_more,
+            velt_common::std_hooks::hook_index::inspect_length,
             velt_common::std_hooks::hook_index::inspect_str,
             velt_common::std_hooks::hook_index::inspect_key,
             velt_common::std_hooks::hook_index::inspect_save,
@@ -514,6 +516,8 @@ impl PB {
             unset_fields: Default::default(),
             freezable: Default::default(),
             changes_held: Default::default(),
+            runs_code: Default::default(),
+            code_written: Default::default(),
             weak_crossed: Default::default(),
             key_orders: Default::default(),
             literal_orders: Default::default(),

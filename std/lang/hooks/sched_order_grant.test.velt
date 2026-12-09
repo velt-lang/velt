@@ -257,6 +257,58 @@ async function takenBackUnderLook(): Promise<void> {
   }
 }
 
+/** `takeInPause` ran: the granting thread's part is done. */
+const HANDED = new Atomic<u64>(0);
+
+/**
+ * Between a look's take of the waker and its wake (`pauseNextTake`), on the thread that took it:
+ * the granting thread's take-back finds the waker gone and is done (`handOver`, done here on its
+ * behalf), then the OS takes this look off its core for 20 ms.
+ */
+function takeInPause(b: usize): void {
+  dl.handOver(b, TAKEN_BACK.load(), 0);
+  HANDED.store(1);
+  HOLDING.store(1);
+  // timing: as `holdOrder`'s 20 ms step.
+  const end = performance.now() + 20;
+  while (performance.now() < end) {}
+  RELEASED.store(1);
+}
+
+/**
+ * A grant whose waker a look takes before the granting thread's take-back: this thread's own
+ * look, or another worker's or the monitor's if it comes first; the look's pause
+ * (`takeInPause`) does the take-back. Whatever fails, the test's wait ends and the grant is no
+ * longer in flight.
+ */
+async function takenByLook(): Promise<void> {
+  const b = l.order();
+  const w = TAKEN_BACK.load();
+  dl.pauseNextTake(fnAddress(takeInPause));
+  let counted = false;
+  try {
+    const k = l.lock(b);
+    dl.stepping(b, k);
+    const stale = dl.unlock(b, k, w);
+    counted = true;
+    expect(stale).toBe(0);
+    dl.look(b);
+    // timing: another thread's look that took the waker first runs the pause there; it is waited
+    // for, `HOLD_MAX` at most (a pause that never comes).
+    const until = performance.now() + HOLD_MAX;
+    while (HANDED.load() === 0 && performance.now() < until) {}
+  } finally {
+    HOLDING.store(1);
+    if (HANDED.load() === 0) {
+      dl.pauseNextTake(0);
+      if (counted) {
+        m.swap(b + l.O_DELIVER, 0);
+        m.dec(b + l.O_FLIGHT);
+      }
+    }
+  }
+}
+
 /**
  * One try of `takenBackUnderLook` against worker 0's round look: whether the round look met the
  * take-back (another thread's look may have taken the waker first), whether the granting thread
@@ -305,6 +357,41 @@ describe("a granted timer's turn", () => {
       }
     }
     expect(met).toBe(true);
+  });
+
+  it("is waited for by a round's end while a look that took it is off its core", async () => {
+    // The granting thread found its waker taken and is done: the look's take is what's in flight
+    // until its wake (#4629).
+    if (workerCount() < 2) {
+      return;
+    }
+    l.orderOpen();
+    HOLDING.store(0);
+    RELEASED.store(0);
+    HANDED.store(0);
+    const [w, table] = countingWaker();
+    TAKEN_BACK.store(w);
+    try {
+      const granter = spawn(takenByLook(), { worker: 1 });
+      while (HOLDING.load() === 0) {
+        m.yieldCore();
+      }
+      pk.timersTick(t.here(), true);
+      const seen = wakes(w);
+      const done = RELEASED.load() === 1;
+      await granter;
+      expect(HANDED.load()).toBe(1);
+      expect(done).toBe(true);
+      expect(seen).toBe(1);
+      expect(m.load(l.order() + l.O_FLIGHT)).toBe(0);
+    } finally {
+      // timing: a failed wait leaves the look's pause running on another thread; the waker is
+      // freed once the pause is done (`HOLD_MAX` at most, a pause that never came).
+      const until = performance.now() + HOLD_MAX;
+      while (HANDED.load() === 1 && RELEASED.load() === 0 && performance.now() < until) {}
+      m.release(w, 16);
+      m.release(table, 32);
+    }
   });
 
   it(
