@@ -305,7 +305,15 @@ impl FnCx<'_, '_> {
             if crate::fn_types::is_ctor_field(&g.name) && fewer_params(self.cx, fty, gty) {
                 return None;
             }
-            if !self.field_converts(fty, gty, g.optional && !f.optional, depth) {
+            // A `T` into a required `T | null` (or `T | undefined`) field holds the same value,
+            // present, as into an optional `f?: T` (#2957).
+            let into_option = !g.optional
+                && self.cx.ty.opt_payload(gty).is_some()
+                && self.cx.ty.opt_payload(fty).is_none()
+                && self.cx.dynamic(fty).is_none();
+            if !self.field_converts(fty, gty, g.optional && !f.optional, depth)
+                && !(into_option && self.field_converts(fty, gty, true, depth))
+            {
                 return None;
             }
             slots.push(Slot::Field {

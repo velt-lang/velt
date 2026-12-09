@@ -1,0 +1,27 @@
+// velt/task (internal): the process's first thread as a place to run tasks (#2187 step 9): the
+// thread that runs `main`'s synchronous start, the one platform APIs bound to it need (a GUI
+// toolkit's, a foreign event loop's: `ForeignLoop`).
+
+import { isProgramThread } from "velt/lang/hooks/program_thread";
+import * as t from "velt/lang/hooks/sched_task";
+
+/**
+ * The process's first thread, as `spawn`'s target: `spawn(task(), { on: firstThread })` starts
+ * the task there, and every `await` in it resumes there. From any thread, a C library's too.
+ */
+export struct FirstThread {}
+
+/** The process's first thread (`spawn(task(), { on: firstThread })`). */
+export const firstThread: FirstThread = {};
+
+/**
+ * Is this the process's first thread? True in a task spawned `{ on: firstThread }` and in
+ * `main`'s synchronous start; false on the executor's other threads and a C library's.
+ */
+export function isFirstThread(): bool {
+  const e = t.here();
+  if (e !== 0) {
+    return e === t.main();
+  }
+  return isProgramThread();
+}

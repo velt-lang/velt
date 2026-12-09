@@ -113,6 +113,30 @@ fn assigning_a_field_in_a_body_changes_the_declarations() {
 }
 
 #[test]
+fn a_hook_that_starts_writing_changes_the_declarations() {
+    // `C.toString` starts writing `this`: converting a `C` may write it now (`code_written`), so
+    // `show<C>`, which converts its `T` (`runs_code` before and after), loses its param's
+    // read-only mark (#4475). Only the hook's body changed: the declarations carry the change.
+    // `bump` assigns the field in both, so that only the hook's `this` moves.
+    let rest = "function show<T>(q: T): number { return `${q}`.length; }
+                function main() { const c = new C(); c.bump(); console.log(show(c)); }";
+    let class = |hook: &str| {
+        format!(
+            "class C {{ n: i64 = 0; bump(): void {{ this.n = this.n + 1; }}
+                       toString(): string {{ {hook}return \"c\" + this.n; }} }}\n{rest}"
+        )
+    };
+    let (before, after) = (class(""), class("this.bump(); "));
+    let found = changes(&before, &after);
+    assert!(found.contains(&Change::Fact("declarations")), "{found:?}");
+    // No other function's summary moves (std's generic ones included): the fact carries it.
+    let fns: Vec<_> = (found.iter())
+        .filter(|c| **c != Change::Fact("declarations"))
+        .collect();
+    assert_eq!(fns, vec![&changed_fn("C.toString")]);
+}
+
+#[test]
 fn a_closure_added_to_a_body_is_that_functions_own() {
     let before = "function f(xs: i64[]): i64 { return xs[0] + xs[1]; }
                   function main() { console.log(f([1, 2])); }";

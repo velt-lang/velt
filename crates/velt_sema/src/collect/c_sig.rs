@@ -456,7 +456,7 @@ pub(crate) fn ptr_conversion(
     let target = cx.display(*target);
     Some(
         Diagnostic::error(format!("a `{f}` is not a `{e}`"), at).with_note(format!(
-            "pointers to different C types never convert implicitly: in `unsafe` code, `Ptr.at<{target}>(Ptr.addressOf(p))` makes one, stating that a `{target}` is at that address"
+            "pointers to different C types never convert implicitly: in `unsafe` code, `Ptr.cast<{target}>(p)` makes one, stating that a `{target}` is at that address"
         )),
     )
 }

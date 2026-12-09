@@ -1,0 +1,51 @@
+// `a ?? b` with a nullable `a` and an `any` `b` is an `any`, as TypeScript types it (#2065): `b`
+// itself when `a` is nullish, `undefined` too, where converting it to `a`'s type stopped the
+// program. `b` read through a record, an `any`, an object rest, a function returning `any` and
+// a method called on an `any`. Node twin: nullish_any_default.mjs.
+
+function f(key?: string): string {
+  const r: Record<string, any> = {};
+  return "k=" + (key ?? r.key);
+}
+
+function g(key: string | null, o: any): any {
+  return key ?? o.name;
+}
+
+function h(n: number | undefined, o: any) {
+  const v = n ?? o.count;
+  console.log(v, typeof v);
+}
+
+function rest(props: { key?: string; [k: string]: any } | null, key?: string) {
+  const { children, ...others } = props || {};
+  return [children, key ?? others.key];
+}
+
+function getAny(o: any, k: string): any {
+  return o[k];
+}
+
+function viaCall(key?: string): string {
+  return "c=" + (key ?? getAny({}, "key"));
+}
+
+function viaMethod(key?: string): string {
+  const o: any = { m: () => undefined };
+  return "m=" + (key ?? o.m());
+}
+
+function main() {
+  console.log(f());
+  console.log(f("a"));
+  console.log(g(null, {}), g(null, { name: "nm" }), g("k", { name: "nm" }));
+  h(undefined, {});
+  h(undefined, { count: 3 });
+  h(2, { count: 3 });
+  console.log(rest(null), rest({ key: "x" }), rest({ key: "x" }, "y"));
+  const pre = "x" as string | undefined;
+  const s: string = pre ?? ({} as any).y;
+  console.log(s);
+  console.log(viaCall(), viaCall("a"));
+  console.log(viaMethod(), viaMethod("b"));
+}

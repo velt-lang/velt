@@ -1,0 +1,206 @@
+// velt/lang/hooks (internal): a foreign event loop hosting the executor on the first thread
+// (sched_foreign_loop.velt, #2187 step 9) on Linux: worker 0's epoll descriptor, which a loop
+// that watches descriptors polls instead of having a relay (`fd`: readable when a socket of
+// worker 0's is ready or another thread woke it, whose eventfd is in the same epoll), the write
+// that wakes a loop through a descriptor it polls (`post`), and the relay.
+//
+// The relay is a thread that watches worker 0's reactor while worker 0 is in a foreign loop whose
+// wake is a callback or a descriptor: it waits in `poll` on the epoll descriptor (which takes no
+// event from it) and on its own eventfd (the kick), until the epoll descriptor is readable or
+// worker 0's next timer is due, then wakes worker 0 (`unpark`) and calls the run's wake
+// (`wakeLoop`). Another thread's wake of worker 0 writes its eventfd, so it reaches the foreign
+// loop this way too. Worker 0 arms the relay each time it goes back to the loop (`arm`: a
+// generation and the deadline, then the kick, so a relay waiting with an older deadline looks
+// again) and disarms it when `runReady()` starts; the relay wakes only for the generation it
+// still finds armed, once (a compare-and-swap), so a descriptor still readable while worker 0
+// runs never spins it. Only velt/task's `ForeignLoop` imports this module: the relay's entry is
+// an export, which a program has once the module is loaded.
+
+import { export as cExport } from "velt/ffi";
+import { Ptr } from "velt/ffi/ptr";
+import { addressCallWord, exportedAddress, noteStdUse } from "velt/lang/intrinsics";
+import * as fl from "./sched_foreign_loop";
+import * as m from "./sched_mem";
+import * as sl from "./sched_sleep";
+import * as t from "./sched_task";
+import * as th from "./thread_posix";
+import * as wk from "./sched_wake";
+
+/** Has this OS the foreign loop's wakes and relay? */
+export const SUPPORTED: bool = true;
+
+/** C's `struct pollfd` (laid out here: `R_FDS`). */
+declare c type pollfd;
+
+declare c("c") function poll(fds: Ptr<pollfd> | null, n: u64, timeout: i32): i32;
+declare c("c") function eventfd(initval: u32, flags: i32): i32;
+declare c("c") function read$io(fd: i32, buf: Ptr<u8> | null, n: usize): isize;
+declare c("c") function write$io(fd: i32, buf: Ptr<u8> | null, n: usize): isize;
+
+const EFD_CLOEXEC: i32 = 0x80000;
+const POLLIN: u16 = 1;
+
+// The relay's block (lasting: the thread outlives every run): the armed generation (0: not
+// armed), the deadline (ns on `sl.clock()`'s base, `NO_DEADLINE`: none), the kick's eventfd,
+// whether the thread started, a word holding 1 (what `post` and the kick write), a scratch word
+// for reads, worker 0's epoll descriptor, and two `struct pollfd` (8 bytes each).
+const R_ARMED: usize = 0;
+const R_DEADLINE: usize = 8;
+const R_KICK: usize = 16;
+const R_STARTED: usize = 24;
+const R_ONE: usize = 32;
+const R_WORD: usize = 40;
+const R_EP: usize = 48;
+const R_FDS: usize = 56;
+const R_SIZE: usize = 72;
+
+const NO_DEADLINE: usize = 0xffffffffffffffff;
+
+/** The relay's block, made by worker 0 on first use. */
+const RELAY = new Atomic<u64>(0);
+/** The last generation `arm` used (worker 0's only). */
+const GEN = new ThreadLocal<u32>(0);
+
+/** The descriptor of reactor block `rb`, which a loop may poll (readable: a turn is due). */
+export function fd(rb: usize): i32 {
+  return m.ld(rb) as i32;
+}
+
+/**
+ * Wakes a loop that polls descriptor `fd`: an 8-byte write of 1 (an eventfd's increment; a pipe
+ * reads it as 8 bytes). From any thread; a full pipe already has a wake waiting.
+ */
+export function post(fd: i32): void {
+  // SAFETY: an 8-byte write from the relay's block, which lives as long as the process.
+  unsafe {
+    write$io(fd, m.ptr((RELAY.load("acquire") as usize) + R_ONE), 8);
+  }
+}
+
+/**
+ * The relay's block for worker 0's reactor block `rb`, made on first use (worker 0's), and its
+ * thread started when `thread` is set and it hasn't been: false when the OS refused it.
+ */
+export function prepare(rb: usize, thread: bool): bool {
+  // The executor's paths for a foreign loop (sched_park.velt `hostWait`): noted only where a
+  // foreign loop can run, so the WebAssembly executor's prebuilt object leaves them out.
+  noteStdUse("foreignLoop");
+  let r = RELAY.load("acquire") as usize;
+  if (r === 0) {
+    // SAFETY: no precondition.
+    const kick = unsafe { eventfd(0, EFD_CLOEXEC) };
+    if (kick < 0) {
+      return false;
+    }
+    r = m.lastingZeroed(R_SIZE);
+    m.st(r + R_DEADLINE, NO_DEADLINE);
+    m.st(r + R_KICK, kick as usize);
+    m.st(r + R_ONE, 1);
+    m.st(r + R_EP, fd(rb) as usize);
+    RELAY.store(r as u64, "release");
+  }
+  if (thread && m.ld(r + R_STARTED) === 0) {
+    // SAFETY: `relayMain` is `@export`ed with a thread start's signature; only its address is read.
+    if (!th.start(unsafe { exportedAddress(relayMain) }, r)) {
+      return false;
+    }
+    m.st(r + R_STARTED, 1);
+  }
+  return true;
+}
+
+/**
+ * Worker 0 goes back to the foreign loop, with its next timer due in `ms` (-1: none): the relay
+ * watches its reactor until then (when started).
+ */
+export function arm(ms: i64): void {
+  const r = RELAY.load("acquire") as usize;
+  if (r === 0 || m.ld(r + R_STARTED) === 0) {
+    return;
+  }
+  const deadline = ms < 0 ? NO_DEADLINE : (sl.clock() as usize) + (ms as usize) * 1000000;
+  let g = GEN.get() + 1;
+  if (g === 0) {
+    g = 1;
+  }
+  GEN.set(g);
+  m.storeRelaxed(r + R_DEADLINE, deadline);
+  m.store32(r + R_ARMED, g);
+  // SAFETY: an 8-byte write of 1 to the kick's eventfd, from the block.
+  unsafe {
+    write$io(m.ld(r + R_KICK) as i32, m.ptr(r + R_ONE), 8);
+  }
+}
+
+/** `runReady()` starts: the relay wakes nobody for the wait before it. */
+export function disarm(): void {
+  const r = RELAY.load("acquire") as usize;
+  if (r !== 0) {
+    m.store32(r + R_ARMED, 0);
+  }
+}
+
+/** The innermost run's wake (module docs), on the relay's thread. */
+function wakeLoop(): void {
+  const q = fl.wakeBegin();
+  if (q !== 0) {
+    const kind = fl.wakeKind(q);
+    if (kind === fl.WAKE_CALLBACK) {
+      // SAFETY: the C function `ForeignLoopWake.callback` was given, which takes its context
+      // (one pointer) and returns nothing, callable from any thread (its contract).
+      unsafe {
+        addressCallWord(fl.wakeA(q), fl.wakeB(q) as u64);
+      }
+    } else if (kind === fl.WAKE_DESCRIPTOR) {
+      post(fl.wakeA(q) as i32);
+    }
+  }
+  fl.wakeEnd();
+}
+
+/** The relay's thread (module docs): runs until the process ends. */
+@cExport("std_sched_foreign_loop_relay")
+function relayMain(arg: Ptr<void> | null): Ptr<void> | null {
+  const r = arg === null ? 0 : Ptr.addressOf(arg);
+  const fds = r + R_FDS;
+  const kick = m.ld(r + R_KICK) as i32;
+  while (true) {
+    const armed = m.load32(r + R_ARMED);
+    let timeout: i32 = -1;
+    if (armed !== 0) {
+      const deadline = m.loadRelaxed(r + R_DEADLINE);
+      if (deadline !== NO_DEADLINE) {
+        const now = sl.clock() as usize;
+        const ns = deadline > now ? deadline - now : 0;
+        // Rounded up: woken before the deadline, worker 0 would find nothing due.
+        const ms = (ns + 999999) / 1000000;
+        timeout = ms > 0x7fffffff ? 0x7fffffff : (ms as i32);
+      }
+    }
+    // Worker 0's epoll descriptor only while armed (a negative descriptor is ignored), the kick.
+    m.st32(fds, armed !== 0 ? (m.ld(r + R_EP) as u32) : 0xffffffff);
+    m.st32(fds + 4, POLLIN as u32);
+    m.st32(fds + 8, kick as u32);
+    m.st32(fds + 12, POLLIN as u32);
+    // SAFETY: two `struct pollfd` in the block.
+    const n = unsafe { poll(m.ptrTo<pollfd>(fds), 2, timeout) };
+    if (n > 0 && (m.ld32(fds + 12) >> 16) !== 0) {
+      // SAFETY: an 8-byte read of the kick's counter into the block.
+      unsafe {
+        read$io(kick, m.ptr(r + R_WORD), 8);
+      }
+    }
+    if (armed === 0 || m.load32(r + R_ARMED) !== armed) {
+      continue;
+    }
+    // `revents`, the high half of the word after the descriptor (little-endian targets).
+    const ready = n > 0 && (m.ld32(fds + 4) >> 16) !== 0;
+    const deadline = m.loadRelaxed(r + R_DEADLINE);
+    const due = deadline !== NO_DEADLINE && (sl.clock() as usize) >= deadline;
+    if ((ready || due) && m.cas32(r + R_ARMED, armed, 0) === armed) {
+      wk.unpark(t.main());
+      wakeLoop();
+    }
+  }
+  return null;
+}
