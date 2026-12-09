@@ -272,6 +272,7 @@ impl FnCx<'_, '_> {
             std_callback.is_some() && ret.is_none() && ret_ty == Some(self.cx.ty.bool_);
         frame.trap_key = self.trap_key_of(e);
         frame.any_calls_kept = declared_err.is_some_and(|t| self.allows_no_any(t));
+        frame.err_fixed = declared_err.is_some_and(|t| !self.cx.mentions_err_var(t));
         // A typed sort's comparator throws the error instead: the check that finds it has the
         // sort take comparators that may throw (`Ctx::any_sort_found`, #4505).
         let sorts = &self.cx.fn_sites;

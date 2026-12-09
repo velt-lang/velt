@@ -1,0 +1,5 @@
+caught get g
+caught o.missing is not a function
+five TypeError: arr.five is not a function
+map TypeError: number 5 is not a function
+boom true

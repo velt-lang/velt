@@ -1863,7 +1863,21 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   key as `anyGetSym` / `anySetSym`, `anyIsArrayProxy`, the text and operator helpers of an
   `any`) is a throw source `ThrowSrc::Call` of that helper, as a written call is: its caller
   throws what the helper's body (the class dispatch of `anyConstructor`, say) is inferred to
-  throw. Everywhere else a
+  throw. `Intrinsic::AnyCall` (`o.m(args)`) in a user module, in a body
+  whose error type is inferred (not a written `throws` clause or a closure's expected one) or
+  inside a `try` of the body that has a `catch`, is also a throw source of what the traps throw: `[PROXY_GET]`, and for one of the array methods
+  a proxy of an array runs (`velt_common::std_modules::PROXY_ARRAY_METHODS`) `[PROXY_SET]`,
+  `[PROXY_HAS]` and `[PROXY_DELETE_PROPERTY]`; none for `call`, `apply` and `bind`. Lowering
+  (velt_vir `lower/proxy_member_call.rs`), where `[PROXY_GET]` or `[PROXY_ARRAY_CALL]` throws
+  and the error has a `catch` or a throwing function to go to, tests for a proxy with traps and
+  runs the call's steps at the site, calling those methods directly: an error goes there when
+  that error type holds it, else it is reported as uncaught. The array methods' algorithms
+  throw Node's `TypeError`s (std/lang/proxy/array*.velt), which are not counted: a `catch` takes
+  one when it takes a `TypeError`, as for a missing method, and a `catch` that only those
+  counted sources make more than `never` takes `TypeError` besides them (`proxy_call_catch_type`,
+  as `not_fn_catch_type` gives a `never` one it, #1422); the call slot (a call with
+  nowhere to route its error) panics on them, as before (`finish_ready_call`). The modules
+  that call their callbacks and comparators are `ANY_CALL_MODULES`. Everywhere else a
   `Proxy` method that throws is called from (descriptor slots, including `AnyCall`, typed
   proxies, JSON, printing, the rest of the standard library) its error ends the process with
   Node's `Uncaught …` report (`ScopeKind::Uncaught` around the call).

@@ -332,17 +332,50 @@ pub const PROXY_MODULES: [&str; 5] = [
     "std/lang/proxy/traps",
 ];
 
+/// The array methods a proxy of an array runs generically (std/lang/proxy/array_names.velt's
+/// `arrayMethodName`): a call `o.m(args)` through `any` with one of these names throws what
+/// `[PROXY_GET]` and `[PROXY_ARRAY_CALL]` throw (sema `proxy.rs`, lowering's
+/// `proxy_member_call.rs`).
+pub const PROXY_ARRAY_METHODS: [&str; 18] = [
+    "push",
+    "pop",
+    "shift",
+    "unshift",
+    "splice",
+    "map",
+    "filter",
+    "forEach",
+    "some",
+    "every",
+    "find",
+    "includes",
+    "indexOf",
+    "lastIndexOf",
+    "join",
+    "slice",
+    "reverse",
+    "sort",
+];
+
+/// The member names a call `o.m(args)` on a proxy of a function reads itself (`call`, `apply`
+/// and `bind`, velt_vir `proxy_apply.rs` `proxy_fn_keys`): such a call is left to the proxy's
+/// call slot.
+pub const PROXY_FN_KEYS: [&str; 3] = ["call", "apply", "bind"];
+
 /// The standard library modules that call functions through `any` on their caller's behalf
 /// (`callOn` for `o[k](...)`, a `ThisFn`'s `apply`, `Reflect.set`'s write, which runs a setter, a
 /// helper's `toArray()` for a spread of an `any`, a generator's `next()` and `return()` for a
-/// spread or an array pattern of one):
+/// spread or an array pattern of one, the callback or comparator of an array method run on a
+/// proxy):
 /// their calls through `any` throw as a user module's do (sema `throws/any_calls.rs`, lowering's
 /// `any_threw.rs`), so the function's error reaches the caller.
-pub const ANY_CALL_MODULES: [&str; 4] = [
+pub const ANY_CALL_MODULES: [&str; 6] = [
     "std/lang/this_fn",
     "std/lang/proxy/reflect",
     "std/lang/hooks/any_values",
     "std/lang/hooks/any_generators",
+    "std/lang/proxy/array_visit",
+    "std/lang/proxy/array_order",
 ];
 
 /// The import specifier of table entry `name`: `std_specifier!(jsx)` is `"velt/jsx"`.
@@ -466,6 +499,19 @@ mod tests {
             .map(|n| format!("{CANONICAL_PREFIX}{}", rel(n).unwrap()))
             .collect();
         assert_eq!(paths, PROXY_MODULES);
+    }
+
+    #[test]
+    fn the_proxy_array_methods_are_std_s() {
+        let file =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std/lang/proxy/array_names.velt");
+        let text = std::fs::read_to_string(file).expect("array_names.velt");
+        let named: Vec<&str> = text
+            .split("key === \"")
+            .skip(1)
+            .filter_map(|s| s.split('"').next())
+            .collect();
+        assert_eq!(named, PROXY_ARRAY_METHODS);
     }
 
     #[test]

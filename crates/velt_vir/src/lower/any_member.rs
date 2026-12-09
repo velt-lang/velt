@@ -729,36 +729,7 @@ impl FnLower<'_, '_> {
             }
         };
         let out = self.temp(avt);
-        let oa = self.addr(Place::local(out));
-        // `f(args)` / `o[k](args)` of a proxy whose `apply` trap may throw: the trap called
-        // directly (with `o` as `this`), so its error reaches the caller's `catch` (proxy_apply.rs).
-        let routed = match &ka {
-            None => self.proxy_apply_route((&data, &desc, this.as_ref()), (&argv, &argc, &oa)),
-            Some(_) => None,
-        };
-        let st = match &ka {
-            // The slot call; a proxy member whose trap may throw is called here (proxy_apply.rs).
-            Some(ka) => self.member_call_slot((&data, &desc, ka), (&argv, &argc, out)),
-            None => {
-                let via_this = match this {
-                    Some(t) => {
-                        let parts = (data.clone(), desc.clone(), t);
-                        let call = (argv.clone(), argc.clone(), oa.clone());
-                        self.any_apply_this_call(parts, call)
-                    }
-                    None => None,
-                };
-                match via_this {
-                    Some(st) => st,
-                    None => {
-                        let a = vec![data, argv, argc, oa];
-                        let p = vec![Ty::Ptr, Ty::Ptr, Ty::U64, Ty::Ptr];
-                        self.any_slot(desc, SLOT_APPLY, a, p)
-                    }
-                }
-            }
-        };
-        let st = self.proxy_apply_join(routed, st);
+        let st = self.any_call_status((key, ka.as_ref(), this), (data, desc), (argv, argc, out));
         if let Some((held, arr, at)) = list {
             // The call owns the elements now: the array keeps none of them.
             self.assign(proj(&arr, Proj::Field(1)), Rvalue::Use(cint(0, Ty::U64)));
