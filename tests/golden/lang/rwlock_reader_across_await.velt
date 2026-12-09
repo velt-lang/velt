@@ -1,6 +1,6 @@
 // check: no leaks
 // A function that uses an `RwLock` hands this thread's reader state from one lock call to the
-// next (velt_rt `velt_rt_rwlock_read`) and starts over after an `await`, since the task may
+// next (std/lang/hooks/rw_read.velt `rwRead`) and starts over after an `await`, since the task may
 // continue on another thread. 8 tasks read, write and await in turns, so they move between
 // threads between their reads; a stale state would corrupt another thread's reads.
 class Counts {
