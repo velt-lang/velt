@@ -79,12 +79,19 @@ impl FnCx<'_, '_> {
         (self.cx.ty.array_elem(t)).is_some_and(|e| self.cx.dynamic(e) == Some(Dynamic::Unknown))
     }
 
-    /// Are function type `t`'s parameter and result types settled: no error placeholder (a
-    /// callback's result while a generic call infers it)? Its error set may still be one.
+    /// Are function type `t`'s parameter, result and error types settled: no error placeholder (a
+    /// callback's result or error set while a generic call infers them)?
     fn settled(&self, t: TyId) -> bool {
         match self.cx.ty.kind(t) {
-            TyKind::FnPtr { params, ret, .. } => {
-                !self.cx.ty.has_error(*ret) && !params.iter().any(|p| self.cx.ty.has_error(*p))
+            TyKind::FnPtr {
+                params,
+                ret,
+                throws,
+                ..
+            } => {
+                !self.cx.ty.has_error(*ret)
+                    && !self.cx.ty.has_error(*throws)
+                    && !params.iter().any(|p| self.cx.ty.has_error(*p))
             }
             _ => false,
         }
