@@ -19,6 +19,47 @@ impl Ctx<'_> {
         self.std_def(std_hook!(ffi_ptr_type)) == Some(Item::Def(d))
     }
 
+    /// Is `d` std's declaration of `CFunction` (`std/ffi/c_function.velt`)?
+    pub(crate) fn is_c_function_decl(&self, d: DefId) -> bool {
+        self.std_def(std_hook!(ffi_c_function_type)) == Some(Item::Def(d))
+    }
+
+    /// The type `CFunction<F>` written at `t` (#2187 step 5): the pointer kind of the function
+    /// type `F`, a C function pointer. `F` takes and returns what crosses to and from C by value
+    /// (`collect::c_sig::c_fn_sig`); anything else is reported here, and the type is still the
+    /// pointer, so nothing else about it is reported.
+    pub(crate) fn c_function_type_written(&mut self, args: &[TyId], t: &ast::TypeExpr) -> TyId {
+        let [f] = args else {
+            self.arity_error("CFunction", 1, args.len(), t);
+            return self.ty.error;
+        };
+        let ptr = self.ty.intern(TyKind::Ptr(*f));
+        if let Some(why) = crate::collect::c_sig::c_fn_refusal(self, *f) {
+            self.type_level.ptr_refused_types.insert(ptr);
+            let shown = self.display(*f);
+            self.error(
+                Diagnostic::error(
+                    format!("`CFunction<{shown}>` is not a C function type"),
+                    t.span,
+                )
+                .with_note(why),
+            );
+        }
+        ptr
+    }
+
+    /// The function type `F` of `t` when `t` is `CFunction<F>` or `CFunction<F> | null`.
+    pub(crate) fn c_fn_pointee(&self, t: TyId) -> Option<TyId> {
+        let t = match self.ty.kind(t) {
+            TyKind::Option(inner, n) if *n != hir::Nothing::Both => *inner,
+            _ => t,
+        };
+        match self.ty.kind(t) {
+            TyKind::Ptr(f) if matches!(self.ty.kind(*f), TyKind::FnPtr { .. }) => Some(*f),
+            _ => None,
+        }
+    }
+
     /// The type `Ptr<args…>` written at `t`: the pointer kind of its one argument, which is
     /// what C can point at where it is known (a type parameter is checked in the C signature
     /// or C struct it reaches, `collect::c_sig`). `chosen`: the pointee as written names a type

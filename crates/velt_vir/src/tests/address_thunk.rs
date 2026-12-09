@@ -27,8 +27,11 @@ fn lower(target: &str) -> vir::Program {
 }
 
 /// `src` as std's module `velt/lang/address_thunk_test`, lowered for `target`.
-fn lower_src(src: &str, target: &str) -> vir::Program {
+pub(super) fn lower_src(src: &str, target: &str) -> vir::Program {
+    // Resolved, as lowering tells std's files by this prefix (c_wasi.rs `std_root`): std's own
+    // C calls are allowed on wasm32-wasip1.
     let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+    let std = std.canonicalize().unwrap_or(std);
     let mut sm = velt_common::SourceMap::new();
     let mut diags = vec![];
     let opts = velt_loader::LoadOptions {

@@ -108,6 +108,7 @@ mod iface_method_values;
 mod iface_method_writes;
 mod iface_overloads;
 mod iface_writes;
+mod impl_fns;
 mod index_signatures;
 mod infer;
 mod infer_rest;

@@ -242,7 +242,41 @@ fn types_resolve_per_target() {
         }
         other => panic!("{other:?}"),
     }
-    assert_eq!(h.resolve("void (*)(void *)", 64), CType::FunctionPointer);
+    let void_ptr = CType::Pointer {
+        pointee: Box::new(CType::Void),
+        is_const: false,
+        pointee_names: vec!["void".into()],
+    };
+    let takes_void_ptr = CType::FunctionPointer(Some(Box::new(super::CFnSig {
+        ret: CType::Void,
+        params: vec![void_ptr.clone()],
+        variadic: false,
+    })));
+    assert_eq!(h.resolve("void (*)(void *)", 64), takes_void_ptr);
+    assert_eq!(h.resolve("void (*const)(void *)", 64), takes_void_ptr);
+    let CType::FunctionPointer(Some(sig)) = h.resolve("int (*)(void)", 64) else {
+        panic!("`int (*)(void)` is a function pointer");
+    };
+    assert!(sig.params.is_empty() && !sig.variadic);
+    let CType::FunctionPointer(Some(sig)) = h.resolve("int (*)(const char *, ...)", 64) else {
+        panic!("a variadic function pointer");
+    };
+    assert!(sig.variadic && sig.params.len() == 1);
+    // A pointer to a function pointer, which C writes a callback into.
+    assert_eq!(
+        h.resolve("void (**)(void *)", 64),
+        CType::Pointer {
+            pointee: Box::new(takes_void_ptr),
+            is_const: false,
+            pointee_names: vec![],
+        }
+    );
+    // A block, and a function returning a function pointer: no signature read.
+    assert_eq!(h.resolve("void (^)(int)", 64), CType::FunctionPointer(None));
+    assert_eq!(
+        h.resolve("void (*(*)(int))(int)", 64),
+        CType::FunctionPointer(None)
+    );
     assert!(matches!(
         h.resolve("char *const", 64),
         CType::Pointer {

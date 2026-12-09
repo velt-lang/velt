@@ -1,4 +1,5 @@
-//! Output: `velt_rt_write_*` and `velt_rt_flush` (rt_abi.md "Output").
+//! Output: `velt_rt_write_*` and `velt_rt_flush` (rt_abi.md "Output"), a JS host's writer (std's
+//! out_rt.velt calls them there; under WASI std's own writer runs).
 //!
 //! Single-threaded, so one stdout buffer suffices: it reaches the host when it fills, before
 //! any stderr write (so interleaved output keeps its order), on `velt_rt_flush`, and at exit.
