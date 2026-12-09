@@ -42,7 +42,7 @@ lit "$work/literal_reads.velt" 't = (t + o.n + o.k + i) % 1000003;'
 # The literal behind a proxy whose `get` trap forwards: its methods are read as values.
 sed 's/^const o: any = {$/const o: any = new Proxy({/; s/^};$/} as any, { get: (t, k, r) => Reflect.get(t, k, r) });/' \
   "$work/literal_calls.velt" > "$work/proxy_literal.velt"
-cp"$here/node_misc/proxy_call_loop.velt" "$here/../proxy/proxy_get.ts" "$here/../proxy/proxy_signal.velt" \
+cp "$here/node_misc/proxy_call_loop.velt" "$here/../proxy/proxy_get.ts" "$here/../proxy/proxy_signal.velt" \
   "$here/../proxy/member_call_route.velt" "$work/"
 cg() {
   valgrind --tool=cachegrind --cache-sim=no --cachegrind-out-file=/dev/null "$@" 2>&1 >/dev/null |
