@@ -310,12 +310,9 @@ const THREAD_SHARED: &[(&str, &[&str])] = &[
     // valid under `STR_EPOCH` alone (rt_abi.md "Breadcrumbs").
     ("lang_string_positions", &["std/lang/string/positions"]),
     // The executor on WebAssembly prints, translates string positions and reads the clock as the
-    // program does: the console's per-thread marks, the translation cache, WASI's clock buffer;
-    // the thread's record of `RwLock` readers, which the executor reads too (a pool thread
-    // gives it back at its end, sched_blocking.velt); the end of a panic's mark of a thread
-    // already ending the process (panic.velt `EXITING`), as the program's own panics read it; and
-    // where the thread's last error was thrown (thrown_at.velt), which an uncaught error's report
-    // reads, as the program's own throws write it.
+    // program does (console marks, translation cache, WASI's clock buffer), and reads the thread's
+    // `RwLock` readers (sched_blocking.velt), a panic's `EXITING` mark (panic.velt) and where its
+    // last error was thrown (thrown_at.velt): the program's own code reads and writes them too.
     (
         EXECUTOR,
         &[
