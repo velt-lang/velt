@@ -319,14 +319,11 @@ struct Cx<'h> {
     /// The generic unions a method called through `any` by name returns, built on first use
     /// (any_generator.rs `generic_union_boxed`).
     any_call_unions: std::cell::OnceCell<FxHashSet<DefId>>,
-    /// Report every use of a captured variable's cell to the debug runtime (cells.rs,
-    /// `LowerOptions::cell_checks`).
+    /// Report each use of a captured variable's cell to the debug runtime (`cell_checks`).
     cell_checks: bool,
-    /// Lower std's allocator hooks with the first runtime allocator call of each kind
-    /// (`LowerOptions::heap_hooks`).
+    /// Lower std's allocator hooks with the first allocator call of each kind (`heap_hooks`).
     heap_hooks: bool,
-    /// End `velt_main` and every exit with std's checking allocator's report and check
-    /// (`LowerOptions::heap_checks`).
+    /// End `velt_main` and every exit with the checking allocator's report (`heap_checks`).
     heap_checks: bool,
     /// The target triple, for C and host functions (`LowerOptions::target`).
     target: String,
@@ -339,8 +336,7 @@ struct Cx<'h> {
     unreduced: Vec<TyId>,
     /// Closures whose last parameter is a rest parameter (`abi.rs` `rest_tuple_params`).
     rest_closures: FxHashSet<DefId>,
-    /// Instantiations a spread of a generic value into a call's rest can't serve
-    /// (`array/spread_param.rs`).
+    /// Instantiations a spread of a generic value into a rest can't serve (array/spread_param.rs).
     spread_errors: Vec<velt_common::Diagnostic>,
     /// C functions called with a signature their symbol already has another one of (c_call.rs).
     c_clashes: Vec<velt_common::Diagnostic>,

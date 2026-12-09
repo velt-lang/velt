@@ -720,8 +720,7 @@ pub enum Intrinsic {
     /// removed and an optional field made absent (`true`), a key the value does not have is `true`,
     /// an array's `length` is `false`; a `TypeError` for anything else (a fixed field).
     AnyDelete,
-    /// std only: `(x: borrow unknown) -> Promise<unknown, unknown> | undefined`, awaits x's.
-    /// Additive.
+    /// std only: `(x: borrow unknown) -> Promise<unknown, unknown> | undefined`. Additive.
     AnyPromise,
     /// `(x: borrow T) -> bool`: `x instanceof Promise`, by its table if dynamic. Additive.
     AnyIsPromise,

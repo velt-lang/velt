@@ -371,9 +371,8 @@ fn is_output_writer(symbol: &str) -> bool {
         .is_some_and(|rest| FILES.iter().any(|f| rest.starts_with(f)))
 }
 
-/// std's checking allocator (std/lang/hooks/heap_check*.velt, its fault handlers, and heap.velt's
-/// start, end and exit, into which an optimized build inlines it): its variables, guard, state
-/// and reports change nothing a generator or a test computes. Its blocks are `MIMALLOC`'s.
+/// std's checking allocator (heap_check*.velt, its fault handlers, heap.velt's start, end, exit):
+/// its state and reports change nothing a generator or a test computes. Blocks are `MIMALLOC`'s.
 fn is_heap_check(symbol: &str) -> bool {
     let heap = symbol.strip_prefix("_V3stdP4langP5hooksP4heapN");
     matches!(heap, Some("9heapStart" | "7heapEnd" | "8heapExit"))
