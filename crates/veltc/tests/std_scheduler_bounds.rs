@@ -587,10 +587,28 @@ fn a_task_ending_last_on_another_worker_frees_its_block_first() {
 /// waker gives the reference back itself. The std copies pause 300 ms between the flag and the
 /// push of a wake from off the node's worker, and the channel's send wakes its receiver a second
 /// time 100 ms after the first (a late wake any waker's holder may send) so that wake is still
-/// paused when [`LATE_WAKE`]'s `resolve` runs the node and `main` ends. Without the waker's check
-/// the node and its task stay allocated (block counts off by two); with it they balance.
+/// paused when [`LATE_WAKE`]'s `resolve` runs the node and `main` ends. With the waker's check
+/// the node and its task are freed (the block counts balance).
 #[test]
 fn a_node_woken_from_another_worker_after_its_task_ended_is_freed() {
+    late_wake(true);
+}
+
+/// The negative control of [`a_node_woken_from_another_worker_after_its_task_ended_is_freed`]:
+/// without the waker's check the node and its task stay allocated (block counts off by two). The
+/// pauses make the late push likely, not certain: on a loaded machine `main` may end after it,
+/// and then nothing leaks, which is no failure of the code. So it runs in the nightly's `flake`
+/// job (`controls`), not in the gate. A version that waits for the task's end instead of pausing
+/// still balanced in 1 to 3 of 12 runs: #4663 is open for that.
+#[test]
+#[ignore = "timing-dependent negative control: the nightly flake job runs it (#4663)"]
+fn a_late_wake_without_the_check_leaks() {
+    late_wake(false);
+}
+
+/// [`LATE_WAKE`] built against a std copy whose channel sends the late wake, with the waker's check
+/// (`checks`) or without: the block counts balance exactly with it.
+fn late_wake(checks: bool) {
     if !has_threads() {
         return;
     }
@@ -602,41 +620,39 @@ fn a_node_woken_from_another_worker_after_its_task_ended_is_freed() {
     let checked = "    // Pushed too late, as in `wake`.\n    wn.giveBackWoken(task);\n";
     let woken = "  if (w !== 0) {\n    wakeOwned(w);\n  }\n}\n";
     let late = "  if (w !== 0) {\n    const late = wakerClone(w);\n    wakeOwned(w);\n    pause(100);\n    wakeOwned(late);\n  }\n}\n";
-    for checks in [true, false] {
-        let std_dir = dir.path().join(format!("std_{checks}"));
-        copy_dir(&manifest().join("../../std"), &std_dir);
-        let clock = "(performance.now() * 1000000.0) as u64";
-        let mut node = read_std(&std_dir, "lang/hooks/sched_node_wake.velt");
-        node.push_str(&PAUSE.replace("now()", clock));
-        patch(&mut node, pushed, &format!("{pause}{pushed}"));
-        if !checks {
-            patch(&mut node, checked, "");
-        }
-        std::fs::write(std_dir.join("lang/hooks/sched_node_wake.velt"), node).unwrap();
-        let mut chan = read_std(&std_dir, "sync/channel.velt");
-        chan.push_str(&PAUSE.replace("now()", clock));
-        patch(&mut chan, woken, late);
-        patch(
-            &mut chan,
-            "import { wakeOwned } from \"./channel_word\";",
-            "import { wakeOwned, wakerClone } from \"./channel_word\";",
-        );
-        std::fs::write(std_dir.join("sync/channel.velt"), chan).unwrap();
-        let runs = std_runs_with(
-            &format!("late_wake_{checks}"),
-            LATE_WAKE,
-            Some(&std_dir),
-            &[("4", "0")],
-            &[("VELT_RC_STATS", "1"), ("VELT_RESCUE", "0")],
-        );
-        let stats = runs[0]
-            .lines()
-            .find_map(|l| l.strip_prefix("rc stats:"))
-            .and_then(rc_stats::balance);
-        assert!(runs[0].starts_with("Some(0) got 3\n"), "{}", runs[0]);
-        let (a, f) = stats.unwrap_or_else(|| panic!("no block counts: {}", runs[0]));
-        assert_eq!(a == f, checks, "blocks {a}/{f}, the waker checks: {checks}");
+    let std_dir = dir.path().join(format!("std_{checks}"));
+    copy_dir(&manifest().join("../../std"), &std_dir);
+    let clock = "(performance.now() * 1000000.0) as u64";
+    let mut node = read_std(&std_dir, "lang/hooks/sched_node_wake.velt");
+    node.push_str(&PAUSE.replace("now()", clock));
+    patch(&mut node, pushed, &format!("{pause}{pushed}"));
+    if !checks {
+        patch(&mut node, checked, "");
     }
+    std::fs::write(std_dir.join("lang/hooks/sched_node_wake.velt"), node).unwrap();
+    let mut chan = read_std(&std_dir, "sync/channel.velt");
+    chan.push_str(&PAUSE.replace("now()", clock));
+    patch(&mut chan, woken, late);
+    patch(
+        &mut chan,
+        "import { wakeOwned } from \"./channel_word\";",
+        "import { wakeOwned, wakerClone } from \"./channel_word\";",
+    );
+    std::fs::write(std_dir.join("sync/channel.velt"), chan).unwrap();
+    let runs = std_runs_with(
+        &format!("late_wake_{checks}"),
+        LATE_WAKE,
+        Some(&std_dir),
+        &[("4", "0")],
+        &[("VELT_RC_STATS", "1"), ("VELT_RESCUE", "0")],
+    );
+    let stats = runs[0]
+        .lines()
+        .find_map(|l| l.strip_prefix("rc stats:"))
+        .and_then(rc_stats::balance);
+    assert!(runs[0].starts_with("Some(0) got 3\n"), "{}", runs[0]);
+    let (a, f) = stats.unwrap_or_else(|| panic!("no block counts: {}", runs[0]));
+    assert_eq!(a == f, checks, "blocks {a}/{f}, the waker checks: {checks}");
 }
 
 /// A started promise of `main`'s task (`receiver`) receives from a task pinned to worker 1, then
