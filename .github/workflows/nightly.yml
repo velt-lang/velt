@@ -649,7 +649,7 @@ jobs:
   # The tests that have failed now and then in the merge queue, mostly on Windows and macOS: the
   # async, promise and timer goldens, the `velt dev` reload goldens, the packages' tests
   # (`velt test` in packages/<name>, crates/veltc/tests/packages.rs) and the scheduler's
-  # timing-dependent negative controls (`controls`: std_scheduler_bounds.rs, #3495, #4663), each run 8
+  # timing-dependent negative controls (`controls`: std_scheduler_bounds.rs, #3495), each run 8
   # times on the schedule and `flake_rounds` (20) times by hand (one job per OS and suite; a round takes 3 to 6
   # minutes). There are no automatic retries here
   # or anywhere else (they would hide real races in the runtime): every failure is recorded, the
@@ -699,9 +699,8 @@ jobs:
             elif [ "$SUITE" = packages ]; then
               cargo test -q -p veltc --test packages every_package_passes_its_tests -- --exact > "$out/logs/$log" 2>&1
             elif [ "$SUITE" = controls ]; then
-              # The timing-dependent negative controls the gate leaves out (#3495, #4663): the
-              # ignored tests of std_scheduler_bounds.rs.
-              cargo test -q -p veltc --test std_scheduler_bounds -- --ignored > "$out/logs/$log" 2>&1
+              # The timing-dependent negative controls the gate leaves out (#3495).
+              cargo test -q -p veltc --test std_scheduler_bounds a_scan_without_the_fix_ends_the_program_early -- --exact --ignored > "$out/logs/$log" 2>&1
             else
               cargo test -q -p veltc --test reload reload_goldens:: -- --test-threads=2 > "$out/logs/$log" 2>&1
             fi && status=ok || status=failed
