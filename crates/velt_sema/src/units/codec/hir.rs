@@ -616,8 +616,10 @@ enums! {
         247 => ConcatToString,
         248 => CFunctionOf,
         249 => CFunctionCall,
-        250 => AnyProxyTarget,
-        // 251..=255 are the tags left (a `u8`).
+        // 250 is #4330's `SpreadLen` and 251 #4648's `AnyReflectOptional`.
+        252 => AnyProxyTarget,
+        // 253 and 254 are taken by another open change; the tags left (a `u8`, #4702) are 255
+        // and the gaps above (101..=105, 174, 175, 226).
     }
 }
 
