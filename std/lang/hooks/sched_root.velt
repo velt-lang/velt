@@ -3,7 +3,7 @@
 // shares, worker 0's (sched.velt `schedBlockOn`, `schedFinish`) and a JS host's turns
 // (sched_host.velt), which run the same steps in calls of the host instead of one loop.
 
-import { inline, stdUsed } from "velt/lang/intrinsics";
+import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import * as dbg from "./sched_debug";
 import * as end from "./sched_end";
 import * as fg from "./sched_foreign";
@@ -11,6 +11,7 @@ import * as m from "./sched_mem";
 import * as mod from "./sched_module";
 import * as mk from "./sched_make";
 import * as wn from "./sched_node_woken";
+import * as order from "./sched_order";
 import * as mv from "./sched_sleep_move";
 import * as sp from "./sched_spread";
 import * as st from "./sched_stats";
@@ -57,6 +58,20 @@ export function rootBegin(e: usize, poll: usize, state: usize, stay: u64): usize
   m.st(e + t.E_ROOT, k);
   dbg.handlePause(dbg.OPENING_WINDOW);
   return k;
+}
+
+/**
+ * The first poll of `main`'s root `k` ended (sched_task.velt `OPENING`): a look takes it as not
+ * busy from now on, and with other threads at the executor the order moves on, unless its turn's
+ * end did (`held`). A look may have passed over its timers before the poll began, whose start
+ * cleared the mark `timersAfter` reads.
+ */
+@noInline
+export function opened(e: usize, k: usize, mode: u32, held: bool): void {
+  t.flags(k, 0, t.OPENING);
+  if (mode !== 0 && !held) {
+    order.busyEnded(e, k);
+  }
 }
 
 /** The root `k` of executor `e` left (`t.rootLeft`): its reference goes. */
