@@ -1,0 +1,14 @@
+// A typed `return(value)` on a generator (#4479): Velt's iterator results have no room for the
+// value yet (#4497), so the call is refused with a note pointing to `return()` and to the call
+// through `any`, which takes one. `return(undefined)` is accepted (#1144).
+function* count(): Generator<number> {
+  yield 1;
+}
+
+function main(): void {
+  const g = count();
+  g.return(undefined);
+  g.return(42);
+}
+
+main();

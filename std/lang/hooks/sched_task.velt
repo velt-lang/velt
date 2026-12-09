@@ -618,6 +618,15 @@ export const SPAWN_FIRST: u32 = 67108864;
  * (sched_make.velt `task`, in the store of its flags); cleared by that poll.
  */
 export const MARKED: u32 = 536870912;
+/**
+ * The root of `main` whose first poll has not ended, in a program with Node timers: the modules'
+ * initializers ran as the start of that poll (sched_foreign.velt `initTask`), so a look at the
+ * timer order takes it as busy from its queueing on, as in its poll (sched_order_pass.velt
+ * `busyTask`), and that poll's end moves the order on (sched_run.velt `runEnd`), as Node runs the
+ * modules' code, `main()` and their microtasks before any timer (#4624). Set by `rootBegin`
+ * (sched_root.velt) before the task is queued; cleared by that end.
+ */
+export const OPENING: u32 = 1073741824;
 
 /**
  * The join slot's word (`T_JOIN_STATE`): its lock (guards `T_JOINER`), the root is done (the

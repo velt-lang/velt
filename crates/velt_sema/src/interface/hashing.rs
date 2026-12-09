@@ -126,6 +126,33 @@ impl<'p> Hashing<'p> {
         t.map(|t| self.ty(t))
     }
 
+    /// Could a value of type `t` be or hold inline an object that code not known where it runs
+    /// (a hook, a function value) writes, whatever that code is (`Program::code_written`, which
+    /// the declarations fact carries)? A class,
+    /// a struct or enum (which may hold one inline), a type parameter, an `any` or interface and
+    /// a closure (its captures) could; a class below the top is another object, which the
+    /// param's attributes don't describe (velt_vir `code_may_write`).
+    fn may_hold_hooked(&self, t: TyId, depth: u32) -> bool {
+        if depth > 16 {
+            return true;
+        }
+        match self.p.types.kind(t) {
+            TyKind::Adt(d, _) => {
+                let class = matches!(self.p.def(*d), Def::Adt(a) if a.kind == hir::AdtKind::Class);
+                !class || depth == 0
+            }
+            TyKind::Array(e) | TyKind::Option(e, _) | TyKind::Shared(e) => {
+                self.may_hold_hooked(*e, depth + 1)
+            }
+            TyKind::Map(a, b) | TyKind::Result(a, b) | TyKind::Promise(a, b) => {
+                self.may_hold_hooked(*a, depth + 1) || self.may_hold_hooked(*b, depth + 1)
+            }
+            TyKind::Tuple(ts) => ts.iter().any(|e| self.may_hold_hooked(*e, depth + 1)),
+            TyKind::Param(_) | TyKind::Dyn(..) | TyKind::Op(..) | TyKind::Closure(_) => true,
+            _ => false,
+        }
+    }
+
     /// What other code observes of function `d`: its signature as sema finished it, and what the
     /// program's per-function tables say of it.
     pub fn function(&mut self, d: DefId, f: &FnDef) -> u64 {
@@ -156,7 +183,20 @@ impl<'p> Hashing<'p> {
         let sig = (self.ty(*ret), self.opt_ty(*throws), self.opt_ty(*self_ty));
         sig.hash(&mut s);
         let changes_held = p.changes_held.contains(&d);
-        (is_async, is_generator, shares_captures, changes_held).hash(&mut s);
+        // Lowering reads `runs_code` only for a param a hook may write (velt_vir param_attrs.rs
+        // `code_may_write`): elsewhere a call of code not known here moves no hash.
+        let hookable = (params.iter().map(|p| p.ty))
+            .chain(*self_ty)
+            .any(|t| self.may_hold_hooked(t, 0));
+        let runs_code = hookable && p.runs_code.contains(&d);
+        (
+            is_async,
+            is_generator,
+            shares_captures,
+            changes_held,
+            runs_code,
+        )
+            .hash(&mut s);
         // `outer` and `inner` are locals of the enclosing function's body and of this one.
         for hir::Capture { mode, share, .. } in captures {
             (mode, share).hash(&mut s);

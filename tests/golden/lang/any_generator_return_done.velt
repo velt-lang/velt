@@ -1,0 +1,51 @@
+// A program that calls `throw()` on a generator (issue #4479): closing a generator that already
+// finished reports a plain close, so `return(v)` through `any` on it gives `v`, and a `yield*`
+// whose delegate ran out goes on with the outer generator, as in JavaScript (a finished
+// generator's close is not taken for a `return` in a `finally`). Node twin:
+// any_generator_return_done.mjs.
+function* two(): Generator<number> {
+  try {
+    yield 1;
+    yield 2;
+  } finally {
+    console.log("two fin");
+  }
+}
+
+function* chain(): Generator<number> {
+  yield* two();
+  yield* two();
+  yield 3;
+}
+
+function* catcher(): Generator<number> {
+  try {
+    yield 1;
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  yield 2;
+}
+
+function main(): void {
+  const c = catcher();
+  c.next();
+  console.log(c.throw(new Error("in")));
+  const g: any = two();
+  g.next();
+  g.next();
+  g.next();
+  console.log(g.return(5));
+  console.log(g.return(6));
+  const ch: any = chain();
+  for (let i = 0; i < 6; i++) {
+    console.log(ch.next());
+  }
+  const early: any = chain();
+  early.next();
+  early.next();
+  early.next();
+  console.log(early.return(7));
+}
+
+main();

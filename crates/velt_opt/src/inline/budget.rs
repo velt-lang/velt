@@ -3,7 +3,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_vir::vir::{FuncId, Program};
 
-use super::{cost, level, BUDGET_SLACK};
+use super::{cost, level, BUDGET_KNEE, BUDGET_PAST_KNEE, BUDGET_SLACK};
 
 /// Program-wide code growth allowance for inlining, shared by all pipeline rounds.
 pub(crate) struct Budget {
@@ -29,11 +29,11 @@ pub(crate) struct Budget {
 }
 
 impl Budget {
-    /// Allow the program to double in size, plus `BUDGET_SLACK`.
+    /// Allow the program to grow by [`growth_for`] its size.
     pub fn for_program(program: &Program) -> Budget {
         let size: u64 = program.funcs.iter().map(cost).sum();
         Budget {
-            remaining: size + BUDGET_SLACK,
+            remaining: growth_for(size),
             set_aside: vec![],
             set_aside_total: 0,
             cycles: FxHashMap::default(),
@@ -81,4 +81,11 @@ impl Budget {
             "ICE: set aside more than is left"
         );
     }
+}
+
+/// The growth a program of `size` (the sum of its functions' `cost`) may have: its size up to
+/// `BUDGET_KNEE`, a `BUDGET_PAST_KNEE` share of the rest, plus `BUDGET_SLACK` (module docs).
+pub(super) fn growth_for(size: u64) -> u64 {
+    let past = size.saturating_sub(BUDGET_KNEE);
+    size.min(BUDGET_KNEE) + past * BUDGET_PAST_KNEE.0 / BUDGET_PAST_KNEE.1 + BUDGET_SLACK
 }

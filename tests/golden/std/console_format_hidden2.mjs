@@ -122,3 +122,17 @@ console.log("%o", new A1());
 console.log("%o", new A2());
 console.log("%o", new A3());
 console.log("%o", new A4());
+
+// An accessor named like a field of the instance is not listed.
+class ShadowBase {
+  get x() {
+    return 1;
+  }
+  get y() {
+    return 2;
+  }
+}
+class Shadow extends ShadowBase {
+  x = 5;
+}
+console.log("%o", new Shadow());
