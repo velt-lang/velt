@@ -108,11 +108,12 @@ fn a_check_from_std_s_unit_on_disk_decodes_only_the_std_code_the_program_has() {
         .and_then(|(n, of)| Some((n.trim().parse().ok()?, of.trim().parse().ok()?)))
         .unwrap_or_else(|| panic!("no decode count: {said}"));
     assert!(
-        decoded * 10 < held * DECODED_AT_MOST_TENTHS,
-        "{decoded} of {held} definitions decoded: {said}"
+        decoded * 4 < held * DECODED_AT_MOST_QUARTERS,
+        "{decoded} of {held} entries decoded: {said}"
     );
 }
 
-/// The bound for the test above, in tenths of the entries the unit holds: decoding them all is
-/// what reading every definition does.
-const DECODED_AT_MOST_TENTHS: usize = 9;
+/// The bound for the test above, in quarters of the entries the unit's tables hold (a hello
+/// world decodes under 60% of them, mostly the prelude's and the executor's definitions and
+/// their implementations); reading every definition decodes them all.
+const DECODED_AT_MOST_QUARTERS: usize = 3;
