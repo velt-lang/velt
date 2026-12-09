@@ -19,7 +19,7 @@
 
 mod flow;
 
-pub(crate) use flow::{meet, ReadFlow};
+pub(crate) use flow::{children, meet, ReadFlow};
 
 use crate::ctx::Ctx;
 use crate::hir::{Callee, DefId, Expr, ExprKind as E, LocalId};

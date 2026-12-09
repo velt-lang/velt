@@ -5,23 +5,31 @@ class Sq {
     this.s = s;
   }
 }
-function show(p) {
-  console.log("show", p);
-}
+let calls = 0;
 function getH(h) {
+  calls++;
   return h;
 }
-function probe(x, w) {
-  const c = x.f ?? { a: new Sq(9), b: [1].map((q) => q + 1)[0] };
-  console.log(c.b);
+function probe(x, w, xs) {
+  const c = getH(x).f ?? { a: new Sq(9), b: [1].map((q) => q + 1)[0] };
+  console.log(c.b, c.a.s, calls);
+  const d = xs[0].f ?? { a: new Sq(8), b: [2].map((q) => q * 10)[0] };
+  console.log(d.b, d.a.s);
+  const e = getH(w.h).f ?? { a: new Sq(7), b: ((q) => q + 3)(1) };
+  console.log(e.b, calls);
+  const k = x.f ?? { a: new Sq(6), b: [5].map((q) => q)[0] };
+  console.log(k.b);
+  console.log(x.f ?? x.f ?? { a: new Sq(5), b: [6].map((q) => q)[0] });
+  console.log(xs.length, x === xs[0]);
 }
 class H {
   f;
   constructor() {
-    probe(this, { h: this });
+    probe(this, { h: this }, [this]);
     this.f = { a: new Sq(1), b: 2 };
+    probe(this, { h: this }, [this]);
   }
 }
 console.log("start");
 const h = new H();
-console.log("end");
+console.log("end", calls);
