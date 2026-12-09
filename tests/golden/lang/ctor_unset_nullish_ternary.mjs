@@ -9,12 +9,21 @@ function probe(x) {
   const d = (cnt() ? x.f : [5]) ?? [6];
   const e = (!cnt() ? x.f : [5]) ?? [6];
   console.log(c, d, e, n);
+  console.log(x.f ?? (cnt() ? x.f : x.f) ?? [7], (cnt() ? x.f : x.f) ?? x.f ?? [8], n);
+  const q = (cnt() ? (cnt() ? x.f : [5]) : x.f) ?? [9];
+  console.log(q, (true ? (cnt() ? x.f : x.f) : x.f) ?? [10], n);
+  const o = x.o ?? (cnt() ? x.o : x.o) ?? { a: [11] };
+  const p = (cnt() ? (cnt() ? x.o : x.o) : x.o) ?? { a: [12] };
+  console.log(o, p, n);
 }
 class H {
   f;
+  o;
   constructor() {
     probe(this);
     this.f = [1];
+    this.o = { a: [2] };
+    probe(this);
   }
 }
 console.log("start");

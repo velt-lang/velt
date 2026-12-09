@@ -1,7 +1,8 @@
 // A `?:` of an array field a constructor let escape unset (#4298) as the operand of `??` (`(cnt() ?
-// x.f : [5]) ?? d`): its condition is evaluated once, and the branch it takes is tested, so `??`
-// gives `d` where that branch is the unset field, as Node does, where it exited 139. Node's output:
-// the Node twin is ctor_unset_nullish_ternary.mjs.
+// x.f : [5]) ?? d`), also one level down: a later or first level of a chain, inside another `?:`,
+// and on an object-type field. Each condition is evaluated once (where Node evaluates it), and
+// the branch it takes is tested, so `??` gives `d` where that branch is the unset field, as Node
+// does, where it exited 139. The Node twin is ctor_unset_nullish_ternary.mjs.
 let n = 0;
 function cnt(): boolean {
   n++;
@@ -12,12 +13,21 @@ function probe(x: H): void {
   const d = (cnt() ? x.f : [5]) ?? [6];
   const e = (!cnt() ? x.f : [5]) ?? [6];
   console.log(c, d, e, n);
+  console.log(x.f ?? (cnt() ? x.f : x.f) ?? [7], (cnt() ? x.f : x.f) ?? x.f ?? [8], n);
+  const q = (cnt() ? (cnt() ? x.f : [5]) : x.f) ?? [9];
+  console.log(q, (true ? (cnt() ? x.f : x.f) : x.f) ?? [10], n);
+  const o = x.o ?? (cnt() ? x.o : x.o) ?? { a: [11] };
+  const p = (cnt() ? (cnt() ? x.o : x.o) : x.o) ?? { a: [12] };
+  console.log(o, p, n);
 }
 class H {
   f: number[];
+  o: { a: number[] };
   constructor() {
     probe(this);
     this.f = [1];
+    this.o = { a: [2] };
+    probe(this);
   }
 }
 console.log("start");

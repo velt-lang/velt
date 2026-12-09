@@ -373,7 +373,7 @@ impl ReadFlow {
 }
 
 /// The subexpressions of `e` in the order they run (closures and literals have none).
-fn children(e: &hir::Expr) -> Vec<&hir::Expr> {
+pub(crate) fn children(e: &hir::Expr) -> Vec<&hir::Expr> {
     match &e.kind {
         E::Lit(_)
         | E::ConstArray(_)
