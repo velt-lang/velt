@@ -39,8 +39,10 @@ impl FnCx<'_, '_> {
             };
             return Some(self.mk(kind, b, span));
         }
+        // Only a path, which the test reads again without running code; a field of another value
+        // has that value bound first (`bind_base`) or stops (`guard_untestable`).
         let b = self.cx.ty.bool_;
-        (self.pointer_field(s))
+        (self.pointer_field(s) && is_path(s))
             .then(|| self.intrinsic(hir::Intrinsic::FieldLeftUnset, vec![s.clone()], b, span))
     }
 
@@ -61,13 +63,17 @@ impl FnCx<'_, '_> {
     /// object or tuple type (`{ a: Sq }`), which a constructor may leave unset with a null pointer
     /// in it, is `"undefined"` where it is unset (`fieldLeftUnset`), its value read only where it
     /// is set.
-    pub(super) fn unset_typeof(&mut self, s: hir::Expr, span: Span) -> hir::Expr {
+    pub(super) fn unset_typeof(&mut self, mut s: hir::Expr, span: Span) -> hir::Expr {
         let inline = matches!(self.cx.ty.kind(s.ty), TyKind::Tuple(_))
             || (matches!(self.cx.ty.kind(s.ty), TyKind::Adt(..))
                 && self.cx.class_of(s.ty).is_none());
-        let unset = inline.then(|| self.left_unset_test(&s, span)).flatten();
-        let Some(unset) = unset else {
+        if !inline {
             return self.typeof_of(s, span);
+        }
+        let bound = self.bind_base(&mut s);
+        let Some(unset) = self.left_unset_test(&s, span) else {
+            let e = self.typeof_of(s, span);
+            return self.bound(bound, e);
         };
         let str_ = self.cx.ty.str_;
         let undefined = self.str_lit("undefined", span);
@@ -77,7 +83,8 @@ impl FnCx<'_, '_> {
             then: Box::new(undefined),
             els: Box::new(rest),
         };
-        self.mk(kind, str_, span)
+        let e = self.mk(kind, str_, span);
+        self.bound(bound, e)
     }
 
     /// `typeof e === tag` (`negate`: `!==`). On an unset field (`left_unset_test`) the answer
@@ -93,9 +100,11 @@ impl FnCx<'_, '_> {
             return h;
         }
         let s = self.type_test_operand(operand);
-        let s = self.param_as_any(s);
+        let mut s = self.param_as_any(s);
+        let bound = self.bind_base(&mut s);
         let Some(unset) = self.left_unset_test(&s, span) else {
-            return self.typeof_test_of(s, tag, negate, span);
+            let e = self.typeof_test_of(s, tag, negate, span);
+            return self.bound(bound, e);
         };
         let b = self.cx.ty.bool_;
         let then = self.mk(
@@ -109,14 +118,15 @@ impl FnCx<'_, '_> {
             then: Box::new(then),
             els: Box::new(els),
         };
-        self.mk(kind, b, span)
+        let e = self.mk(kind, b, span);
+        self.bound(bound, e)
     }
 
     /// `s ?? d` on a field read `s` whose type has no `null` (never_null.rs): `d` where the field
     /// is unset, else `s`.
     pub(super) fn unset_nullish(&mut self, s: hir::Expr, d: hir::Expr, span: Span) -> hir::Expr {
-        // An inner level that bound its condition (`(c() ? x.f : y) ?? x.f ?? d`): `?? d` goes
-        // inside, where the bound condition is.
+        // An inner level that bound its condition (`(c() ? x.f : y) ?? x.f ?? d`) or a value
+        // (`getH(x).f ?? y ?? d`): `?? d` goes inside, where the bound condition or value is.
         let s = match self.cond_block(s) {
             Ok((stmts, v)) => {
                 let e = self.unset_nullish(v, d, span);
@@ -124,12 +134,24 @@ impl FnCx<'_, '_> {
             }
             Err(s) => s,
         };
+        let mut s = match self.base_match(s) {
+            Ok((base, arm)) => {
+                let body = self.unset_nullish(arm.body, d, span);
+                return self.rebind(base, arm.pat, body, span);
+            }
+            Err(s) => s,
+        };
+        if let Some(b) = self.bind_base(&mut s) {
+            let e = self.unset_nullish(s, d, span);
+            return self.bound(Some(b), e);
+        }
         let (stmts, s) = self.bind_cond(s, span);
         // `x.f ?? (c() ? x.f : y) ?? d`: a branch of a choice by a condition that runs nothing
         // holds a `?:` with a condition of its own, which a test can't see through without
-        // running it again. `?? d` goes into both branches, where only one runs, each binding its
-        // own condition; `d` is copied, so only one that defines no function and assigns
-        // nothing (`copyable`).
+        // running it again (or a field of a value that is not a path, `k ? getH(x).f : y`).
+        // `?? d` goes into both branches, where only one runs, each binding its own condition or
+        // value; `d` is copied, so only one that defines no function and assigns nothing
+        // (`copyable`). Else such a field stops where it is unset (`guard_untestable`).
         if self.needs_push(&s) && copyable(&d) {
             let ty = s.ty;
             let H::If { cond, then, els } = s.kind else {
@@ -140,6 +162,7 @@ impl FnCx<'_, '_> {
             let e = self.mk(H::If { cond, then, els }, ty, span);
             return self.with_temps_value(stmts, e);
         }
+        let s = self.guard_untestable(s, false, span);
         let Some(unset) = self.left_unset_test(&s, span) else {
             return self.with_temps_value(stmts, s);
         };
@@ -172,6 +195,17 @@ impl FnCx<'_, '_> {
             }
             Err(s) => s,
         };
+        let mut s = match self.base_match(s) {
+            Ok((base, arm)) => {
+                let body = self.unset_param_nullish(lhs, arm.body, rhs, span);
+                return self.rebind(base, arm.pat, body, span);
+            }
+            Err(s) => s,
+        };
+        if let Some(b) = self.bind_base(&mut s) {
+            let e = self.unset_param_nullish(lhs, s, rhs, span);
+            return self.bound(Some(b), e);
+        }
         let (stmts, s) = self.bind_cond(s, span);
         // As in `unset_nullish`: `rhs` checked again for each branch.
         if self.needs_push(&s) && simple_default(rhs) {
@@ -190,6 +224,7 @@ impl FnCx<'_, '_> {
             let e = self.mk(kind, ty, span);
             return self.with_temps_value(stmts, e);
         }
+        let s = self.guard_untestable(s, false, span);
         let Some(unset) = self.left_unset_test(&s, span) else {
             let e = self.param_nullish(s, rhs, span);
             return self.with_temps_value(stmts, e);
@@ -236,49 +271,21 @@ impl FnCx<'_, '_> {
         self.with_temps_value(stmts, e)
     }
 
-    /// `s ?? rhs` on an object-type field that may be left unset, with `rhs` checked once: on a
-    /// path (or a `?:` of paths under a test that runs nothing), `unset_path_nullish`; on the
-    /// field of a value that is not one (`getH(x).f`, `xs[i].f`), that value bound once first,
-    /// `match getH(x) { b => b.f ?? rhs }`, so the call runs once. `None` for a `?:` with a
-    /// branch that is not a path.
+    /// `s ?? rhs` on an object-type field that may be left unset, with `rhs` checked once, on a
+    /// path or a `?:` of paths under a test that runs nothing (a field of another value has that
+    /// value bound first, `bind_base`): `unset_path_nullish`. `None` for a `?:` with a branch
+    /// that is not a path.
     fn unset_once_nullish(
         &mut self,
-        mut s: hir::Expr,
+        s: hir::Expr,
         rhs: &ast::Expr,
         span: Span,
     ) -> Option<hir::Expr> {
-        if matches!(s.kind, H::If { .. }) {
-            if !paths_only(&s) {
-                return None;
-            }
-            let unset = self.left_unset_test(&s, span)?;
-            return Some(self.unset_path_nullish(s, unset, rhs, span));
+        if !paths_only(&s) {
+            return None;
         }
-        let Some(slot) = non_path_base(&mut s) else {
-            let unset = self.left_unset_test(&s, span)?;
-            return Some(self.unset_path_nullish(s, unset, rhs, span));
-        };
-        let (bty, at) = (slot.ty, slot.span);
-        let consume = !is_place(slot);
-        let (l, mode) = self.option_binding(slot, bty, "<unset-base>", consume);
-        if mode == hir::UseMode::Move {
-            self.force_move(slot);
-        }
-        let local = self.mk(H::Local(l, hir::UseMode::Borrow), bty, at);
-        let base = std::mem::replace(slot, local);
         let unset = self.left_unset_test(&s, span)?;
-        let body = self.unset_path_nullish(s, unset, rhs, span);
-        let rty = body.ty;
-        let arms = vec![hir::Arm {
-            pat: self.pat(hir::PatKind::Binding(l, mode), bty, at),
-            guard: None,
-            body,
-        }];
-        let kind = H::Match {
-            scrutinee: Box::new(base),
-            arms,
-        };
-        Some(self.mk(kind, rty, span))
+        Some(self.unset_path_nullish(s, unset, rhs, span))
     }
 
     /// `s ?? rhs` on an object-type field read through a path (`x.f`, `w.h.f`: no call), where
@@ -319,39 +326,198 @@ impl FnCx<'_, '_> {
         self.mk(kind, rty, span)
     }
 
-    /// Is `s` a choice by a condition that runs nothing (`pure_test`) with, in a branch, a `?:`
-    /// whose own condition runs code and which may read an unset field where its value is?
+    /// Is `s` a choice by a condition that runs nothing (`pure_test`) with, in a branch, a field
+    /// the test can't reach without running code again (`untestable`)?
     fn needs_push(&self, s: &hir::Expr) -> bool {
         let H::If { cond, then, els } = &s.kind else {
             return false;
         };
-        pure_test(cond) && (self.impure_choice(then) || self.impure_choice(els))
+        pure_test(cond) && (self.untestable(then, false) || self.untestable(els, false))
     }
 
-    /// Does `e` hold, where its value is, a `?:` whose condition runs code (not `pure_test`) and
-    /// one of whose branches reads such a field?
-    fn impure_choice(&self, e: &hir::Expr) -> bool {
+    /// Does `e` read, where its value is, such a field that a test can't reach without running
+    /// code again: one under a condition that runs code (`under`), one of a value that is not a
+    /// path (`getH(x).f`), or one inside a bound condition or value?
+    fn untestable(&self, e: &hir::Expr, under: bool) -> bool {
         match &e.kind {
-            H::If { cond, then, els } if pure_test(cond) => {
-                self.impure_choice(then) || self.impure_choice(els)
+            H::If { cond, then, els } => {
+                let under = under || !pure_test(cond);
+                self.untestable(then, under) || self.untestable(els, under)
             }
-            H::If { then, els, .. } => self.unset_leaf(then) || self.unset_leaf(els),
-            H::Block(b) if self.is_cond_block(e) => {
-                b.value.as_deref().is_some_and(|v| self.unset_leaf(v))
-            }
-            _ => false,
+            H::Block(_) | H::Match { .. } => self.unset_leaf(e),
+            _ => self.pointer_field(e) && (under || !is_path(e)),
         }
     }
 
-    /// Does `e` read such a field where its value is: the field itself or a branch of a `?:`?
+    /// Does `e` read such a field where its value is: the field itself, a branch of a `?:`, or the
+    /// value of a bound condition or value?
     fn unset_leaf(&self, e: &hir::Expr) -> bool {
         match &e.kind {
             H::If { then, els, .. } => self.unset_leaf(then) || self.unset_leaf(els),
             H::Block(b) if self.is_cond_block(e) => {
                 b.value.as_deref().is_some_and(|v| self.unset_leaf(v))
             }
+            H::Match { arms, .. } if self.is_base_match(e) => self.unset_leaf(&arms[0].body),
             _ => self.pointer_field(e),
         }
+    }
+
+    /// `e` with each field a test can't reach (`untestable`) made to stop where it is unset
+    /// (`stop_if_unset`), so that its value is never an unset field.
+    fn guard_untestable(&mut self, e: hir::Expr, under: bool, span: Span) -> hir::Expr {
+        let ty = e.ty;
+        match e.kind {
+            H::If { cond, then, els } => {
+                let inner = under || !pure_test(&cond);
+                let then = Box::new(self.guard_untestable(*then, inner, span));
+                let els = Box::new(self.guard_untestable(*els, inner, span));
+                self.mk(H::If { cond, then, els }, ty, span)
+            }
+            H::Block(mut b) if b.value.is_some() => {
+                let v = b.value.take().expect("ICE: a block's value");
+                b.value = Some(Box::new(self.guard_untestable(*v, true, span)));
+                self.mk(H::Block(b), ty, span)
+            }
+            H::Match {
+                scrutinee,
+                mut arms,
+            } if arms.len() == 1 => {
+                let arm = arms.pop().expect("ICE: one arm");
+                let body = self.guard_untestable(arm.body, true, span);
+                let arms = vec![hir::Arm { body, ..arm }];
+                let rty = arms[0].body.ty;
+                self.mk(H::Match { scrutinee, arms }, rty, span)
+            }
+            kind => {
+                let e = hir::Expr { kind, ..e };
+                match self.pointer_field(&e) && (under || !is_path(&e)) {
+                    true => self.stop_if_unset(e, span),
+                    false => e,
+                }
+            }
+        }
+    }
+
+    /// `e`, a field read, stopping with a `TypeError` where the field is unset, as lowering stops
+    /// a read it can't pass on (velt_vir unset_reads.rs); a value that is not a path is bound once
+    /// first (`bind_base`).
+    fn stop_if_unset(&mut self, mut e: hir::Expr, span: Span) -> hir::Expr {
+        let bound = self.bind_base(&mut e);
+        let name = self.unset_place_text(&e);
+        let text = format!("TypeError: {name} is read before the constructor assigns it");
+        let (str_, never, b) = (self.cx.ty.str_, self.cx.ty.never, self.cx.ty.bool_);
+        let msg = self.mk(H::Lit(hir::Lit::Str(text)), str_, span);
+        let stop = self.intrinsic(hir::Intrinsic::Panic, vec![msg], never, span);
+        let test = self.intrinsic(hir::Intrinsic::FieldLeftUnset, vec![e.clone()], b, span);
+        let ty = e.ty;
+        let kind = H::If {
+            cond: Box::new(test),
+            then: Box::new(stop),
+            els: Box::new(e),
+        };
+        let g = self.mk(kind, ty, span);
+        self.bound(bound, g)
+    }
+
+    /// A path as written (`x.f`, `this.a.b`), a value bound once named as Node names a call's
+    /// result (`(intermediate value).f`).
+    fn unset_place_text(&self, e: &hir::Expr) -> String {
+        match &e.kind {
+            H::Local(l, _) => {
+                let name = &self.f.locals[l.0 as usize].name;
+                match name.starts_with('<') {
+                    true => "(intermediate value)".into(),
+                    false => name.clone(),
+                }
+            }
+            H::Field { base, index, .. } => {
+                let field = (self.adt_of(base.ty))
+                    .and_then(|(d, _)| self.cx.adt(d))
+                    .and_then(|a| a.fields.get(*index as usize).map(|f| f.name.clone()))
+                    .unwrap_or_default();
+                format!("{}.{field}", self.unset_place_text(base))
+            }
+            _ => "(intermediate value)".into(),
+        }
+    }
+
+    /// For a field read `s` that may be left unset, of a value that is not a path (`getH(x).f`,
+    /// `gw.h.f` through a getter, `xs[0].f`): that value bound to a variable, which `s` then reads,
+    /// so that a test and the value read it without running it twice. `bound` makes the `match`.
+    fn bind_base(&mut self, s: &mut hir::Expr) -> Option<(hir::LocalId, hir::UseMode, hir::Expr)> {
+        if !self.pointer_field(s) {
+            return None;
+        }
+        let slot = non_path_base(s)?;
+        let (bty, at) = (slot.ty, slot.span);
+        let consume = !is_place(slot);
+        let (l, mode) = self.option_binding(slot, bty, "<unset-base>", consume);
+        if mode == hir::UseMode::Move {
+            self.force_move(slot);
+        }
+        let local = self.mk(H::Local(l, hir::UseMode::Borrow), bty, at);
+        let base = std::mem::replace(slot, local);
+        Some((l, mode, base))
+    }
+
+    /// `match base { l => body }` for a value `bind_base` bound, else `body`.
+    fn bound(
+        &mut self,
+        b: Option<(hir::LocalId, hir::UseMode, hir::Expr)>,
+        body: hir::Expr,
+    ) -> hir::Expr {
+        let Some((l, mode, base)) = b else {
+            return body;
+        };
+        let (bty, at) = (base.ty, base.span);
+        let pat = self.pat(hir::PatKind::Binding(l, mode), bty, at);
+        let span = body.span;
+        self.rebind(base, pat, body, span)
+    }
+
+    /// `match base { pat => body }`.
+    fn rebind(&mut self, base: hir::Expr, pat: hir::Pat, body: hir::Expr, span: Span) -> hir::Expr {
+        let rty = body.ty;
+        let arms = vec![hir::Arm {
+            pat,
+            guard: None,
+            body,
+        }];
+        let kind = H::Match {
+            scrutinee: Box::new(base),
+            arms,
+        };
+        self.mk(kind, rty, span)
+    }
+
+    /// Is `e` the `match` `bind_base` made: one unguarded arm binding `<unset-base>`?
+    fn is_base_match(&self, e: &hir::Expr) -> bool {
+        let H::Match { arms, .. } = &e.kind else {
+            return false;
+        };
+        match arms.as_slice() {
+            [a] => {
+                a.guard.is_none()
+                    && matches!(a.pat.kind, hir::PatKind::Binding(l, _)
+                        if self.f.locals[l.0 as usize].name == "<unset-base>")
+            }
+            _ => false,
+        }
+    }
+
+    /// The bound value and the arm of the `match` `bind_base` made (`is_base_match`), else `e`.
+    fn base_match(&self, e: hir::Expr) -> Result<(hir::Expr, hir::Arm), hir::Expr> {
+        if !self.is_base_match(&e) {
+            return Err(e);
+        }
+        let H::Match {
+            scrutinee,
+            mut arms,
+        } = e.kind
+        else {
+            unreachable!("ICE: a bound value's match")
+        };
+        Ok((*scrutinee, arms.pop().expect("ICE: one arm")))
     }
 
     /// Is `e` the block `bind_cond` made: conditions bound to `<cond>` variables, then a value?
@@ -388,8 +554,7 @@ impl FnCx<'_, '_> {
         let H::If { cond, then, els } = &s.kind else {
             return (vec![], s);
         };
-        let tested =
-            self.left_unset_test(then, span).is_some() || self.left_unset_test(els, span).is_some();
+        let tested = self.unset_leaf(then) || self.unset_leaf(els);
         if pure_test(cond) || !tested {
             return (vec![], s);
         }
@@ -487,7 +652,7 @@ fn pure_test(c: &hir::Expr) -> bool {
         H::Call {
             callee: hir::Callee::Intrinsic(hir::Intrinsic::FieldLeftUnset),
             args,
-        } => args.iter().all(is_place),
+        } => args.iter().all(is_path),
         H::If { cond, then, els } => pure_test(cond) && pure_test(then) && pure_test(els),
         _ => false,
     }
