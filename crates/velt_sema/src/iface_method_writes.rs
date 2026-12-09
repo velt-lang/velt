@@ -424,7 +424,16 @@ impl Ctx<'_> {
 
     /// Give implementation `k`, of an interface whose methods are written, its method setters
     /// (once), and report each written method it can't store. Returns whether it stores all.
+    /// Like the field setters (`iface_writes.rs` `add_setters`), they outlive a rolled-back check
+    /// that made them.
     fn method_setters_of(&mut self, k: u32) -> bool {
+        let mark = self.impl_fns_mark();
+        let ok = self.method_setters_now(k);
+        self.keep_impl_fns_since(mark);
+        ok
+    }
+
+    fn method_setters_now(&mut self, k: u32) -> bool {
         let iface = self.impls[k as usize].iface;
         let Some(info) = self.iface(iface) else {
             return true;

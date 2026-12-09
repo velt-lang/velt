@@ -1,0 +1,34 @@
+// A generic function first named in a class field's initializer: its body, checked from there,
+// is the first to write a field through the interface bounding its type parameter, which gives
+// the implementations their setters. The initializer is checked in a trial that is undone, and
+// the setters made meanwhile must survive it: the writes go through them, also from a direct
+// call (#4593).
+
+interface HasN {
+  n: number;
+}
+class C implements HasN {
+  n: number = 0;
+}
+function bumpT<T extends HasN>(x: T): number {
+  x.n = x.n + 1;
+  return 1;
+}
+class H {
+  cb: (x: C) => number = bumpT;
+}
+
+function main() {
+  const c = new C();
+  const h = new H();
+  h.cb(c);
+  h.cb(c);
+  console.log("through the field", c.n);
+  const g = h.cb;
+  g(c);
+  console.log("read into a local", c.n);
+  bumpT(c);
+  console.log("called directly", c.n);
+}
+
+main();

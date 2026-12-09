@@ -75,9 +75,22 @@ pub(crate) struct ObjectImpls {
 }
 
 impl ObjectImpls {
-    /// Is `d` a function of an implementation made for an object type?
+    /// Is `d` a function of an implementation (made for an object type, or a slot added to a
+    /// table later, `crate::impl_fns`)?
     pub(crate) fn keeps(&self, d: DefId) -> bool {
         !self.kept_fns.is_empty() && self.kept_fns.contains(&d)
+    }
+
+    /// Keep `fns` and the deferred checks made with them (`crate::impl_fns`).
+    pub(crate) fn keep(
+        &mut self,
+        fns: Vec<DefId>,
+        throws: Vec<crate::throws::ThrowCheck>,
+        fresh: Vec<crate::fresh_returns::FreshCheck>,
+    ) {
+        self.kept_fns.extend(fns);
+        self.throw_checks.extend(throws);
+        self.fresh_checks.extend(fresh);
     }
 }
 
@@ -328,25 +341,12 @@ impl Ctx<'_> {
         if let Some(made) = self.object_impls.made.get(&key) {
             return *made;
         }
-        let (fns, throws, fresh) = (
-            self.fn_defs.len(),
-            self.throw_checks.len(),
-            self.fresh_checks.len(),
-        );
+        let mark = self.impl_fns_mark();
         let made = self
             .object_impl_plan(d, self_ty, iface, args, dynamic)
             .map(|(plan, setters)| self.build_object_impl(d, self_ty, iface, args, plan, setters));
         if made.is_some() {
-            let new = self.fn_defs.get(fns..).unwrap_or_default().to_vec();
-            self.object_impls.kept_fns.extend(new);
-            let throws = self
-                .throw_checks
-                .split_off(throws.min(self.throw_checks.len()));
-            self.object_impls.throw_checks.extend(throws);
-            let fresh = self
-                .fresh_checks
-                .split_off(fresh.min(self.fresh_checks.len()));
-            self.object_impls.fresh_checks.extend(fresh);
+            self.keep_impl_fns_since(mark);
         }
         self.object_impls.made.insert(key, made);
         made
