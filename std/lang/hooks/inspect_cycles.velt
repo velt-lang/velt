@@ -322,5 +322,8 @@ export function inspectLeave(buf: string): void {
   hookCall("str_append", buf, "<ref *");
   pushU64(buf, n as u64);
   hookCall("str_append", buf, "> ");
+  // The custom inspect text in the object moves with it, for the line breaking (#4626).
+  const by = (strByteLen(buf) as u64) - start;
   hookCall("str_append", buf, tail);
+  hookCall("inspect_atoms_shift", start, by);
 }

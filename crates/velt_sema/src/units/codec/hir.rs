@@ -616,7 +616,9 @@ enums! {
         247 => ConcatToString,
         248 => RawRealloc,
         249 => AddressCopy,
-        // 250..=255 are the tags left (a `u8`).
+        250 => CFunctionOf,
+        251 => CFunctionCall,
+        // 252..=255 are the tags left (a `u8`).
     }
 }
 

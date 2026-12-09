@@ -43,7 +43,8 @@
 //!
 //! **One object, several modules.** Modules whose hooks share state are served by one object,
 //! named by its first module ([`object_of`]): on WebAssembly the executor in Velt's modules and
-//! module_blocks.velt ([`EXECUTOR`]), the only object WebAssembly builds link ([`for_target`]).
+//! module_blocks.velt ([`EXECUTOR`]), which WebAssembly builds link instead of those modules'
+//! own objects ([`for_target`]); they link every other module's object as native builds do.
 //! Its private modules are imported by std modules outside them too (`AbortSignal`'s, the
 //! sockets', child processes'): a program that loads one loads the executor with it, and calls
 //! none of the object (`velt_sema` `lazy_std/hook_stubs.rs`: such a module loads before any hook
@@ -282,6 +283,11 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/out_linux",
             "std/lang/hooks/out_win32",
             "std/lang/hooks/out_exit_win32",
+            "std/lang/hooks/out_wasi",
+            "std/lang/hooks/out_write_all",
+            "std/lang/hooks/stdout_buffer_one",
+            "std/lang/hooks/stdout_stats",
+            "std/lang/hooks/stdout_stats_none",
         ],
     ),
     // A `Mutex`'s waiting: the parked threads' table, and on Windows the constant words a sleep
@@ -372,10 +378,17 @@ pub fn thread_shared(module_entry: &str) -> &'static [&'static str] {
 
 /// The hooks an object may call in the program that links it (module docs, "Calls out"): the
 /// writer of stdout and stderr (#2196), whose buffers are the program's state, which the number
-/// writers, the allocator's and the panics' reports reach; and the end of a panic, whose mark of
-/// a thread that is already ending the process is the program's. Each is a lowered hook no
-/// construct lists, of a module every program loads, so every program defines it.
-const CALLS_OUT: &[&str] = &["write_str", "write_byte", "flush_for_exit", "panic_exit"];
+/// writers, the allocator's and the panics' reports reach, and whose start the executor's threads
+/// run (`init_output`); and the end of a panic, whose mark of a thread that is already ending the
+/// process is the program's. Each is a lowered hook no construct lists, of a module every program
+/// loads, so every program defines it.
+const CALLS_OUT: &[&str] = &[
+    "write_str",
+    "write_byte",
+    "flush_for_exit",
+    "init_output",
+    "panic_exit",
+];
 
 /// The hooks of [`CALLS_OUT`]: in an object's world each is a declaration, called under the
 /// hook's own symbol (`velt_vir` `mangle` of [`Hook::qualified`]), which every program that links
@@ -464,15 +477,34 @@ pub fn kept_exports(object: &str, host: bool) -> &'static [&'static str] {
     }
 }
 
-/// Whether builds for WebAssembly (`wasm`) or not link object `object`: on WebAssembly the
-/// executor's only, whose programs load every other module's code as before; natively every
-/// object but those of the executor's modules, whose state a program shares with its own code.
-pub fn for_target(object: &str, wasm: bool) -> bool {
+/// Whether builds for WebAssembly (`wasm`) or not, for a JS host (`host`, wasm32-unknown-unknown)
+/// or not, link object `object`: every object but those of the executor's modules, whose state a
+/// program shares with its own code natively; on WebAssembly the executor's one object
+/// ([`EXECUTOR`]) instead, which serves module_blocks.velt and the JS host's modules too
+/// ([`object_of`]), none of [`NATIVE_ONLY`]'s, and on a JS host none of [`C_CALLERS`]'.
+pub fn for_target(object: &str, wasm: bool, host: bool) -> bool {
     match wasm {
-        true => object == EXECUTOR,
+        true => {
+            object == EXECUTOR
+                || !EXECUTOR_MODULES.contains(&object)
+                    && !HOST_MODULES.contains(&object)
+                    && object != BLOCKS_MODULE_ENTRY
+                    && !NATIVE_ONLY.contains(&object)
+                    && !(host && C_CALLERS.contains(&object))
+        }
         false => !EXECUTOR_MODULES.contains(&object) && !HOST_MODULES.contains(&object),
     }
 }
+
+/// The objects no WebAssembly build links, whose programs load the modules instead, as before: a
+/// `Mutex`'s waiting, whose code reaches WASI's clock buffer, a thread-local value of a module the
+/// program loads too (its copy would be state of its own).
+const NATIVE_ONLY: &[&str] = &["lang_hooks_mutex_slow"];
+
+/// The objects that call C functions (weak references' `calloc` and `sched_yield`, std's writer's
+/// `write`): no JS host build links them, as it has no C library; nothing there reaches their
+/// hooks (a JS host's writer is the runtime's, out_rt.velt).
+const C_CALLERS: &[&str] = &["lang_hooks_weak", "lang_hooks_out_native"];
 
 /// Can a hook of signature `sig` be prebuilt: a function, neither generic, `async` nor
 /// throwing, whose parameters are numbers and `bool`s (by value), `&string`s and `&mut string`s,
@@ -528,4 +560,5 @@ const fn number(t: &T) -> bool {
 }
 
 #[cfg(test)]
+#[path = "prebuilt_tests.rs"]
 mod tests;

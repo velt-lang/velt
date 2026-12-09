@@ -8,6 +8,12 @@
 export { Ptr } from "velt/ffi/ptr";
 
 /**
+ * A pointer to a C function of signature `F`: what a C function takes for a callback, made from
+ * a top-level function or an arrow that captures nothing (#2187 step 5).
+ */
+export { CFunction } from "velt/ffi/c_function";
+
+/**
  * A `string` a C function takes as its UTF-8 bytes, borrowed for the call, without a NUL.
  */
 export { StrBytes } from "velt/ffi/str_bytes";

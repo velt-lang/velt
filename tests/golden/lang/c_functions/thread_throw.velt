@@ -1,0 +1,36 @@
+// requires: unix
+// An error thrown out of a function C runs on its own thread, while `main` waits for that thread
+// in a C call (`pthread_join`), is reported as uncaught and ends the process (`CFunction<F>`,
+// #2187 step 5). What `main` printed before keeps its place in the output, as in Node: in a
+// program that hands C Velt code, a package's C call publishes the calling thread's output
+// first, and the process's end writes it out.
+import { CFunction, Out, Ptr } from "velt/ffi";
+
+type Start = (arg: Ptr<void> | null) => Ptr<void> | null;
+
+declare c("c") function pthread_create(t: Out<u64>, attr: null, start: CFunction<Start>, arg: Ptr<void> | null): i32;
+declare c("c") function pthread_join(t: u64, result: null): i32;
+
+function work(arg: Ptr<void> | null): Ptr<void> | null {
+  if (Ptr.addressOf(arg) == 2) {
+    throw new Error("boom on a C thread");
+  }
+  return null;
+}
+
+function runOnThread(n: usize): void {
+  const t = new Out<u64>(0);
+  // SAFETY: the thread runs `work` with `n` and is joined here.
+  unsafe {
+    pthread_create(t, null, work, Ptr.orNull<void>(n));
+    pthread_join(t.value, null);
+  }
+}
+
+function main() {
+  runOnThread(1);
+  console.log("joined");
+  console.log("before boom");
+  runOnThread(2);
+  console.log("not reached");
+}

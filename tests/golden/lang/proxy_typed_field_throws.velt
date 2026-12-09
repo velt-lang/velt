@@ -1,0 +1,102 @@
+// check: no leaks
+// A field read or write through a value typed as an object type that is a `Proxy` throws what
+// its trap throws, to the caller's `catch` or `.catch`, as in Node (#4396). The read was taken
+// as throwing nothing, so a function that only read the field threw nothing, and the trap's
+// error ended the program.
+// Node twin: proxy_typed_field_throws.mjs.
+class SigxError extends Error {}
+
+let failing = "";
+
+const state: { name: string; count: number } = new Proxy(
+  { name: "a", count: 0 },
+  {
+    get(t: any, k: any, r: any): any {
+      if (k === failing) {
+        throw new SigxError("read " + String(k));
+      }
+      return Reflect.get(t, k, r);
+    },
+    set(t: any, k: any, v: any, r: any): boolean {
+      if (k === failing) {
+        throw new SigxError("write " + String(k));
+      }
+      return Reflect.set(t, k, v, r);
+    },
+  },
+);
+
+function read(): string {
+  return state.name;
+}
+
+function write(n: number): void {
+  state.count = n;
+}
+
+function bump(): void {
+  state.count += 1;
+}
+
+function taken(): string {
+  // A destructuring pattern reads through the trap too.
+  const { name } = state;
+  return name;
+}
+
+function readTwice(): string {
+  // Through another function: the error passes it on.
+  return read() + read();
+}
+
+async function readLater(): Promise<string> {
+  await Promise.resolve();
+  return state.name;
+}
+
+async function main(): Promise<void> {
+  console.log(read(), readTwice());
+  write(2);
+  bump();
+  console.log(state.count);
+
+  failing = "name";
+  try {
+    console.log(read());
+  } catch (e) {
+    console.log("caught", e instanceof SigxError, (e as Error).message);
+  }
+  try {
+    console.log(readTwice());
+  } catch (e) {
+    console.log("caught twice", e instanceof SigxError);
+  }
+  try {
+    console.log(taken());
+  } catch (e) {
+    console.log("caught taken", e instanceof SigxError);
+  }
+  await readLater()
+    .then((v) => console.log("then", v))
+    .catch((e) => console.log("async caught", e instanceof SigxError, (e as Error).message));
+  try {
+    await readLater();
+  } catch (e) {
+    console.log("await caught", e instanceof SigxError);
+  }
+
+  failing = "count";
+  try {
+    write(5);
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  try {
+    bump();
+  } catch (e) {
+    console.log("caught bump", (e as Error).message);
+  }
+
+  failing = "";
+  console.log(read(), state.count);
+}

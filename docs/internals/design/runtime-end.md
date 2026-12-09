@@ -92,18 +92,18 @@ features would be unified across the workspace and strip `main` from the static 
 
 Both go when `crates/velt_rt/src` has nothing left to build.
 
-### `velt_rt_wasm`: 26 exported functions of its own
+### `velt_rt_wasm`: 8 exported functions of its own
 
-`velt_rt_wasm` also compiles 5 of velt_rt's files in by `#[path]`: `bytes.rs` (byte arrays),
-`freed.rs`, `mem.rs` (memory), `str/mod.rs` (the string value's layout, which its output reads)
-and `view.rs` (live views). Their exports leave with the native tracks above. `HostRef`'s release
+`velt_rt_wasm` also compiles 4 of velt_rt's files in by `#[path]`: `bytes.rs` (byte arrays),
+`freed.rs`, `mem.rs` (memory) and `str/mod.rs` (the string value's layout, which its output
+reads). Their exports leave with the native tracks above. `HostRef`'s release
 and clone and the exports the JS glue converts host functions' values with are std code
 (std/host/rt.velt). The executor, files, sockets, cell checks and catching are std's on
-WebAssembly too. Its own files (`crates/velt_common/tests/runtime_exports.txt` lists the same 26):
+WebAssembly too, and so are a `Mutex`'s and an `RwLock`'s locks and read mode (#4079). Its own
+files (`crates/velt_common/tests/runtime_exports.txt` lists the same 8):
 
 | File | Exports | Leaves with |
 |---|---:|---|
-| `shared.rs` (`Mutex` and `RwLock` words, lock modes, `velt_rt_free_after_reads`, `velt_rt_xfer_keep_shared`) | 18 | C on WebAssembly ([#4079](https://github.com/velt-lang/velt/issues/4079)) |
 | `io.rs` (as velt_rt's output was) | 5 | F1 |
 | `panic.rs` (`velt_rt_exit`) | 1 | M3 |
 | `entry.rs` (`__main_void` for WASI's `_start`, `velt_start` for the JS glue) | 2 | kept as std code: M5 |
@@ -111,7 +111,8 @@ WebAssembly too. Its own files (`crates/velt_common/tests/runtime_exports.txt` l
 
 The executor (`task/`), the file system (`fs/`, F2), the TCP stubs (`net.rs`), the catch helpers
 of `panic.rs` (I), `cell_owner.rs` (G2), `host.rs` (#4578), the throw slot, the top-level `await`
-mark, `handle.rs`, `velt_rt_isatty` (R-W) and `velt_rt_statics` (K S4) are gone.
+mark, `handle.rs`, `velt_rt_isatty` (R-W), `shared.rs` (#4079, and its `velt_rt_statics` with
+K S4) and the live views (D3) are gone.
 
 velt_rt_wasm's Rust allocates through Rust's global allocator: dlmalloc (Rust's port) on
 `wasm32-unknown-unknown`, and wasi-libc's `malloc` on `wasm32-wasip1`. Generated code on

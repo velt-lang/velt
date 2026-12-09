@@ -262,10 +262,11 @@ pub(crate) fn ship(hooks: &Path, target: &str) -> Vec<(String, Result<(), String
     // Not the test module of prebuilt hooks (std/lang/hooks/prebuilt_probe.velt: no std code
     // calls it, so no program would link its object).
     let wasm = velt_codegen_llvm::is_wasm(target);
+    let host = super::prebuilt_object::js_host(target);
     let mut modules: Vec<&'static str> = (HOOKS.iter())
         .filter(|h| h.prebuilt && h.module_entry != "lang_hooks_prebuilt_probe")
         .map(|h| prebuilt::object_of(h.module_entry, wasm))
-        .filter(|&object| prebuilt::for_target(object, wasm))
+        .filter(|&object| prebuilt::for_target(object, wasm, host))
         .collect();
     modules.sort_unstable();
     modules.dedup();

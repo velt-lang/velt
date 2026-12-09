@@ -26,13 +26,32 @@ import { pushText } from "velt/lang/string/builder_push";
  */
 @noInline
 export function quotedText(s: string): string {
+  const data = strDataAddress(s) as u64;
   const n = strByteLen(s) as u64;
+  return escapedText(s, data, n, quoteOf(s, data, n), true);
+}
+
+/**
+ * The description `s` of a symbol key as Node's `util.inspect` writes it (`Symbol(s)`): escaped
+ * as `quotedText` escapes a string in single quotes, without the quotes.
+ */
+@noInline
+export function symbolKeyText(s: string): string {
+  const data = strDataAddress(s) as u64;
+  return escapedText(s, data, strByteLen(s) as u64, 0x27, false);
+}
+
+/**
+ * The `n` bytes of `s` at `data` with `quote`, `\` and the control characters escaped, between
+ * two `quote`s when `wrap`.
+ */
+function escapedText(s: string, data: u64, n: u64, quote: u8, wrap: bool): string {
   let buf = "";
   // The quotes and a few escapes past the text: one allocation for most.
   buf = hookCall("strbuf_new", n + 8);
-  const data = strDataAddress(s) as u64;
-  const quote = quoteOf(s, data, n);
-  hookCall("str_push_byte", buf, quote);
+  if (wrap) {
+    hookCall("str_push_byte", buf, quote);
+  }
   let from: u64 = 0;
   let i: u64 = 0;
   while (i < n) {
@@ -64,7 +83,9 @@ export function quotedText(s: string): string {
     from = i;
   }
   pushRun(buf, data, from, n);
-  hookCall("str_push_byte", buf, quote);
+  if (wrap) {
+    hookCall("str_push_byte", buf, quote);
+  }
   let out = "";
   out = hookCall("strbuf_finish", buf);
   return out;

@@ -24,8 +24,8 @@
 //! The writer of stdout and stderr is the program's state too, which nearly every world reaches:
 //! its hooks (`prebuilt::calls_out`) are declared in the world, not compiled ([`declare_calls_out`]),
 //! so the object calls the program's, and nothing else outside the object
-//! ([`calls_nothing_else`]). On WebAssembly the writer is the runtime's, with no state of the
-//! program's: an object for it compiles its calls of the writer in.
+//! ([`calls_nothing_else`]). On a JS host the writer is the runtime's, with no state of the
+//! program's: the executor's object there compiles its calls of the writer in.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -129,9 +129,12 @@ pub(super) fn build(
         prebuilt::kept_exports(module_entry, host),
     )?;
     import_process_statics(&mut program);
-    // WebAssembly's writer is the runtime's (std/lang/hooks/out_rt.velt), with no buffers of the
-    // program's: the object keeps its own calls of it, and the program exports nothing for it.
-    let calls = match wasm {
+    // The executor's object on a JS host keeps its own calls of the writer (the runtime's there,
+    // with no state of the program's) and of the end of a panic, whose thread-local mark it shares
+    // with the program (`prebuilt::thread_shared`); every other object, the executor's under WASI
+    // among them, whose writer is std's with its buffers (#2196), calls the program's, as natively:
+    // their copies would be state of their own.
+    let calls = match host && module_entry == prebuilt::EXECUTOR {
         true => vec![],
         false => declare_calls_out(&mut program)?,
     };
@@ -311,9 +314,10 @@ fn entry_points(
 /// After lowering a program that may link prebuilt objects (`sess.prebuilt`, what the check
 /// found): the hooks objects call out to (`prebuilt::calls_out`) exported under their own
 /// symbols, with no facts about their pointers from the program's calls, before the optimizer,
-/// which then keeps each whole (it may still inline it into the program's own callers).
+/// which then keeps each whole (it may still inline it into the program's own callers). None for
+/// the executor's object alone (WebAssembly's), which keeps its own calls of them.
 pub(in crate::driver) fn export_calls_out(sess: &Session, program: &mut vir::Program) {
-    if sess.prebuilt.is_empty() {
+    if !(sess.prebuilt.iter()).any(|(o, _)| *o != prebuilt::EXECUTOR) {
         return;
     }
     for h in prebuilt::calls_out() {

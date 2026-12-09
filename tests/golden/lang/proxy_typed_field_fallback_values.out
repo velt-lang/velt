@@ -1,0 +1,9 @@
+arrow b,m,zz
+expression zz,m,b
+alias m,b,zz
+local b,m,zz
+module zz,m,b
+caught true read name
+zz
+callback caught read name
+b

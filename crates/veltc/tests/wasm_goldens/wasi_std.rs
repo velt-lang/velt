@@ -14,8 +14,9 @@ pub const WASI_DIRS: &[&str] = &["m1", "m2", "m3", "m4", "lang"];
 /// numbers; the links not on Windows hosts, [`WASI_STD_NOT_ON_WINDOWS_HOSTS`]), the whole files
 /// and directories of `fs_whole_files`, `fs_whole_paths`, `fs_tree`, `fs_dirents`,
 /// `fs_empty_path`, `fs_nul_path`, `fs_directory_errors` and `fs_directory_separator_errors`
-/// (wasi-libc's calls too, std/fs/fd/wasi.velt), and two ephemeron caches, whose trials call
-/// between std's weak core and the compiler's glue.
+/// (wasi-libc's calls too, std/fs/fd/wasi.velt), two ephemeron caches, whose trials call
+/// between std's weak core and the compiler's glue, and `stdout_lone_surrogates` (std's writer is
+/// WASI's too).
 pub const WASI_STD: &[&str] = &[
     // The executor in Velt on WASI (#3905): `AbortSignal.timeout` on std's signals, and the
     // program's end with their timers left.
@@ -85,6 +86,8 @@ pub const WASI_STD: &[&str] = &[
     "simd_shuffle",
     "simd_store_range",
     "simd_values",
+    // std's writer under WASI (#2196 F1): one U+FFFD per lone surrogate, on stdout and stderr.
+    "stdout_lone_surrogates",
     "typed_arrays_basic",
     "typed_arrays_edges",
     "utf8_valid",

@@ -15,6 +15,7 @@
 mod compare;
 mod constants;
 mod ctype;
+mod fn_pointer;
 mod probe;
 mod record;
 mod shape;

@@ -1,0 +1,2 @@
+iface_written_chosen_overload_literal.velt:29:21: error: this object literal has a getter but no setter for `o`, which is written through `HasO`
+  = note: add `set o(v)` to the object literal
