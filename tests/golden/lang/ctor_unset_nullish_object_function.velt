@@ -1,8 +1,9 @@
 // `x.f ?? d` on an object-type field a constructor let escape unset (#4298), where `d` defines a
 // function (`[1].map((q) => q + 1)`), through a path, a call's result (`getH(x).f`, called once),
-// an element (`xs[0].f`), a cast and a `?:` of paths: `d`, checked once, where the field is
-// unset, as Node gives, and the field once it is set. Before, the read exited 139. The Node twin
-// is ctor_unset_nullish_object_function.mjs.
+// an element (`xs[0].f`), a cast, a `?:` of paths and one under a condition that runs code
+// (`no() ? … : x.f`): `d`, checked once, where the field is unset, as Node gives, and the field
+// once it is set. Before, the read exited 139. The Node twin is
+// ctor_unset_nullish_object_function.mjs.
 class Sq {
   s: number;
   constructor(s: number) {
@@ -10,6 +11,10 @@ class Sq {
   }
 }
 let calls = 0;
+function no(): boolean {
+  calls++;
+  return false;
+}
 function getH(h: H): H {
   calls++;
   return h;
@@ -26,6 +31,8 @@ function probe(x: H, w: { h: H }, xs: H[]): void {
   console.log(x.f ?? x.f ?? { a: new Sq(5), b: [6].map((q) => q)[0] });
   const t = (calls > 100 ? w.h.f : x.f) ?? { a: new Sq(4), b: [7].map((q) => q)[0] };
   console.log(t.b);
+  const u = (no() ? (no() ? x.f : x.f) : x.f) ?? { a: new Sq(3), b: [8].map((q) => q)[0] };
+  console.log(u.b, calls);
   console.log(xs.length, x === xs[0]);
 }
 class H {

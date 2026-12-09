@@ -6,6 +6,10 @@ class Sq {
   }
 }
 let calls = 0;
+function no() {
+  calls++;
+  return false;
+}
 function getH(h) {
   calls++;
   return h;
@@ -22,6 +26,8 @@ function probe(x, w, xs) {
   console.log(x.f ?? x.f ?? { a: new Sq(5), b: [6].map((q) => q)[0] });
   const t = (calls > 100 ? w.h.f : x.f) ?? { a: new Sq(4), b: [7].map((q) => q)[0] };
   console.log(t.b);
+  const u = (no() ? (no() ? x.f : x.f) : x.f) ?? { a: new Sq(3), b: [8].map((q) => q)[0] };
+  console.log(u.b, calls);
   console.log(xs.length, x === xs[0]);
 }
 class H {
