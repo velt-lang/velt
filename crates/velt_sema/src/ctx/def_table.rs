@@ -211,6 +211,17 @@ impl<T> DefTable<T> {
     }
 }
 
+impl DefTable<Option<crate::hir::Def>> {
+    /// Mark entry `i`, not decoded yet, absent (`hir::Def::Absent`) without decoding it: a build
+    /// by units' std definition of a module the program doesn't load (`finalize::mark_absent`).
+    /// An entry already there is left as it is.
+    pub(crate) fn mark_absent(&mut self, i: usize) {
+        // SAFETY: a `Def` holds no borrow, so `Some(Def::Absent)` is valid for the type the
+        // table was made with.
+        unsafe { self.items.set(i, Some(crate::hir::Def::Absent)) };
+    }
+}
+
 /// How many entries were decoded on demand.
 pub(crate) mod decoded {
     use std::cell::Cell;

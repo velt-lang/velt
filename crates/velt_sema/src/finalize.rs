@@ -12,9 +12,28 @@ use crate::hir::{
 };
 use crate::hooks;
 
+/// In the app's stage of a build by units: std's definitions of the modules the program doesn't
+/// load (`lazy_std::exists`) are absent from the program (`hir::Def::Absent`), as a build with
+/// std loaded on demand has none of them; marked without reading them (reading one of std's
+/// unit decodes it). Gives which are, by index.
+fn mark_absent(cx: &mut Ctx) -> Vec<bool> {
+    if cx.units_stage != crate::units::Stage::App {
+        return vec![];
+    }
+    let base = (cx.unit_base as usize).min(cx.defs.len());
+    let absent: Vec<bool> = (0..base)
+        .map(|i| !crate::body::lazy_std::exists(cx, DefId(i as u32)))
+        .collect();
+    for (i, _) in absent.iter().enumerate().filter(|(_, a)| **a) {
+        cx.defs.mark_absent(i);
+    }
+    absent
+}
+
 /// Returns the deferred std definitions nothing reached (`hir::Program::unchecked`), whose stubs
 /// it builds first (`body::lazy_std`).
 pub(crate) fn build_defs(cx: &mut Ctx) -> rustc_hash::FxHashSet<DefId> {
+    let absent = mark_absent(cx);
     let unchecked = crate::body::lazy_std::stub_unreached(cx);
     let mut memo: FxHashMap<DefId, Vec<Option<hir::Expr>>> = FxHashMap::default();
     cx.assigned_objects = crate::assigned_fields::assigned_objects(cx);
@@ -29,6 +48,9 @@ pub(crate) fn build_defs(cx: &mut Ctx) -> rustc_hash::FxHashSet<DefId> {
     }
     for i in 0..cx.info.len() {
         let d = DefId(i as u32);
+        if absent.get(i).copied().unwrap_or(false) {
+            continue;
+        }
         if cx.defs[i].is_some() {
             let mut throws = cx.try_fn(d).and_then(|f| f.throws);
             // A synchronous forwarder to an async method: its group's errors reject the promise

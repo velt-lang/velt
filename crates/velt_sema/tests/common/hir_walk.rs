@@ -25,6 +25,7 @@ pub fn def_id(p: &Program, name: &str) -> hir::DefId {
             Def::Interface(i) => i.name == name,
             Def::Global(g) => g.name == name,
             Def::ExternFn(x) => x.name == name,
+            Def::Absent => false,
         })
         .unwrap_or_else(|| panic!("no def {name}"));
     hir::DefId(i as u32)
