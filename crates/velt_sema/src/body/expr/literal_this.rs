@@ -103,23 +103,49 @@ pub(crate) fn first_this_fn(d: &ast::FnDecl, span: Span) -> Option<Span> {
 }
 
 impl FnCx<'_, '_> {
-    /// A value of type `t` goes into an `any`: when `t` is an object literal's own type with a
-    /// method using `this` (a field and a method of one name), such a method read as a value
-    /// through the `any` is a `ThisFn` (velt_vir `literal_method.rs`, #4678), whose module is
-    /// loaded here.
+    /// A value of type `t` goes into an `any`: when it holds an object literal's own type with a
+    /// method using `this` (a field and a method of one name), itself or nested (an array's
+    /// element, a field), such a method read as a value through the `any` is a `ThisFn`
+    /// (velt_vir `literal_method.rs`, #4678), whose module is loaded here.
     pub(super) fn literal_methods_into_any(&mut self, t: TyId) {
-        let has = match self.cx.ty.kind(t) {
-            // A value of an interface such a literal implements (its own, or one written).
-            TyKind::Dyn(i, _) => self.cx.literal_this_ifaces.contains(i),
-            TyKind::Adt(d, _) => self.cx.adt(*d).is_some_and(|a| {
-                (a.methods.iter())
-                    .any(|(k, m)| !m.is_static && a.fields.iter().any(|f| &f.name == k))
-            }),
-            _ => false,
-        };
-        if has {
-            self.cx.demand_std(velt_common::std_module!(lang_this_fn_literal_method));
+        let path = velt_common::std_module!(lang_this_fn_literal_method);
+        if crate::collect::exports::std_module(self.cx, path).is_some() {
+            return;
         }
+        let mut seen = rustc_hash::FxHashSet::default();
+        if self.holds_literal_methods(t, &mut seen) {
+            self.cx.demand_std(path);
+        }
+    }
+
+    /// Does a value of type `t` hold, itself or in what an `any` can read from it (elements,
+    /// fields of the program's types, type arguments), an object literal with a method using
+    /// `this` ([`Self::literal_methods_into_any`])?
+    fn holds_literal_methods(&self, t: TyId, seen: &mut rustc_hash::FxHashSet<TyId>) -> bool {
+        if !seen.insert(t) {
+            return false;
+        }
+        let k = self.cx.ty.kind(t);
+        let fields = match k {
+            // A value of an interface such a literal implements (its own, or one written).
+            TyKind::Dyn(i, _) if self.cx.literal_this_ifaces.contains(i) => return true,
+            TyKind::Adt(d, _) => match self.cx.adt(*d) {
+                Some(a) if (a.methods.iter())
+                    .any(|(k, m)| !m.is_static && a.fields.iter().any(|f| &f.name == k)) =>
+                {
+                    return true;
+                }
+                // The program's own types: std's hold the program's values only through type
+                // arguments.
+                Some(a) if self.cx.modules.get(a.module).is_some_and(|m| !m.is_std) => {
+                    a.fields.iter().map(|f| f.ty).collect()
+                }
+                _ => Vec::new(),
+            },
+            _ => Vec::new(),
+        };
+        (crate::types::children(k).into_iter().chain(fields))
+            .any(|c| self.holds_literal_methods(c, seen))
     }
 
     /// The type of the `this` parameter of the method written at `span`, whose body uses

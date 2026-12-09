@@ -38,7 +38,7 @@ EOF
 }
 lit "$work/literal_calls.velt" 't = o.step(t + i);'
 lit "$work/literal_reads.velt" 't = (t + o.n + o.k + i) % 1000003;'
-cp "$here/proxy_call_loop.velt" "$here/../proxy/proxy_get.ts" "$here/../proxy/proxy_signal.velt" \
+cp "$here/node_misc/proxy_call_loop.velt" "$here/../proxy/proxy_get.ts" "$here/../proxy/proxy_signal.velt" \
   "$here/../proxy/member_call_route.velt" "$work/"
 cg() {
   valgrind --tool=cachegrind --cache-sim=no --cachegrind-out-file=/dev/null "$@" 2>&1 >/dev/null |

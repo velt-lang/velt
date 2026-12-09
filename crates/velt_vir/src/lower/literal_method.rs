@@ -6,7 +6,7 @@
 //! std/lang/this_fn/literal_method.velt's `literalMethod(m, o)`, a `ThisFn`: a call through a proxy
 //! or an `any` passes the object it reads the function from, and `call`, `apply` and `bind` take
 //! it as an argument, as JavaScript's method value. A program that never boxes such a literal into
-//! an `any` doesn't load the hook (velt_sema `coerce.rs`), and reads the function as before.
+//! an `any` doesn't load the hook (velt_sema `literal_this.rs`), and reads the function as before.
 
 use velt_sema::hir::{DefId, DynMemberKind, TyId};
 
