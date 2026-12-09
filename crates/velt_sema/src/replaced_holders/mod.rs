@@ -368,8 +368,11 @@ impl Visit for Rhs<'_, '_> {
 /// [`Candidate`])? Most programs do not, and then nothing else needs to be looked at.
 fn any_candidate(cx: &mut Ctx) -> bool {
     let mut found = false;
-    for def in cx.defs.iter() {
-        let Some(Def::Fn(f)) = def else {
+    // In a check by units, std's code the program has (`lazy_std::walks`), asked before a
+    // definition is read (reading decodes it): the rest never runs for the program.
+    crate::body::lazy_std::prepare_walk(cx);
+    for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
+        let Some(Def::Fn(f)) = &cx.defs[i] else {
             continue;
         };
         visit::exprs(&f.body.block, &mut |e: &Expr| {
@@ -528,8 +531,9 @@ pub(crate) fn check(cx: &mut Ctx) {
     // Module constants' initializers (computed at each use) and object types' field
     // initializers (evaluated where a value is built): each a function of its own, in the slot
     // of the constant's or the type's `DefId` (`implicit` 5).
-    for (i, d) in cx.info.iter().enumerate() {
-        let inits: Vec<&Expr> = match d {
+    // In a check by units, std's code the program has (`lazy_std::walks`).
+    for i in crate::body::lazy_std::walked(cx, cx.info.len()) {
+        let inits: Vec<&Expr> = match &cx.info[i] {
             DefInfo::Global(g) => g.init.iter().collect(),
             DefInfo::Adt(a) => a
                 .fields

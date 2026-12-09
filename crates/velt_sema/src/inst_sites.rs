@@ -373,7 +373,7 @@ pub(crate) fn for_each_init(
 
 /// [`for_each_init`] of the definitions `keep` holds, asked before each is read (reading one of
 /// a unit's decodes it).
-fn for_each_init_of(
+pub(crate) fn for_each_init_of(
     tys: &Types,
     infos: &crate::ctx::DefTable<DefInfo>,
     globals: bool,
