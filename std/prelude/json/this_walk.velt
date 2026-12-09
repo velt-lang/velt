@@ -36,7 +36,7 @@ import {
   typeOf,
 } from "velt/reflect";
 import { checkJsonStringify } from "velt/encoding/json/generated";
-import { resumeVisits, suspendVisits } from "velt/reflect/reflect";
+import { entryOptional, resumeVisits, suspendVisits } from "velt/reflect/reflect";
 import { anyIsPromise, noInline, stdUsed } from "velt/lang/intrinsics";
 import { lent } from "velt/lang/intrinsics/decorators";
 import { callOn } from "velt/lang/this_fn";
@@ -270,10 +270,13 @@ function serializeMembers(
   w.append("{");
   let first = true;
   for (let k: i64 = 0; k < count; k++) {
-    const x = entryValue(v, order == null ? k : order[k]);
-    if (typeof x === "undefined") {
-      // An absent optional field, which Node has no key for (an `any` can't tell it from one set
-      // to `undefined`), or an entry deleted meanwhile, which Node writes nothing for either.
+    const at = order == null ? k : order[k];
+    const x = entryValue(v, at);
+    if (typeof x === "undefined" && entryOptional(v, at)) {
+      // An absent optional field, which Node has no key for. An optional field set to
+      // `undefined` is held as none too, so it is left out as well (Node gives it to the
+      // replacer). A member that isn't optional and holds `undefined`, or an entry taken away
+      // meanwhile, goes to the replacer as `undefined`, as in Node.
       continue;
     }
     const r = replaced(v, names[k], x, call, depth + 1);

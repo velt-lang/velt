@@ -102,6 +102,7 @@ export {
   anyReflectHook,
   anyReflectInfo,
   anyReflectName,
+  anyReflectOptional,
   anyReflectValue,
   identity,
   isTypedProxy,

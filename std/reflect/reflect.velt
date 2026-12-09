@@ -6,6 +6,7 @@ import {
   anyReflectHook,
   anyReflectInfo,
   anyReflectName,
+  anyReflectOptional,
   anyReflectValue,
   identity as valueIdentity,
   isTypedProxy,
@@ -70,6 +71,15 @@ export function entryCount(v: any): i64 {
 /** The name of entry `i` of `v` (`entryCount`): a field's or a key's; `""` for an element. */
 export function entryName(v: any, i: i64): string {
   return anyReflectName(v, i);
+}
+
+/**
+ * Whether entry `i` of `v` (`entryCount`) is an optional field (`a?: T`), read from its type
+ * alone (no getter runs): such a field whose value is `undefined` is absent, as an optional field
+ * set to `undefined` is (both are held as no value).
+ */
+export function entryOptional(v: any, i: i64): bool {
+  return anyReflectOptional(v, i);
 }
 
 /**

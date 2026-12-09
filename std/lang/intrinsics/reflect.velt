@@ -23,6 +23,10 @@ export declare function anyReflectCount(value: any): i64;
 @intrinsic
 export declare function anyReflectName(value: any, index: i64): string;
 
+/** Whether entry `index` of `value` is an optional field (`a?: T`); runs no getter. */
+@intrinsic
+export declare function anyReflectOptional(value: any, index: i64): bool;
+
 /** The value of entry `index` of `value`, `undefined` when it has none. */
 @intrinsic
 export declare function anyReflectValue(value: any, index: i64): any;

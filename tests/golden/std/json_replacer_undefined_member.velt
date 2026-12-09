@@ -1,0 +1,95 @@
+// `JSON.stringify(value, replacer)` with a replacer declared with `any` or written
+// `function (this: any, key, value)`: a member that holds `undefined` goes to the replacer, which
+// may write something for it, as in Node: a class field, an object type's field that isn't
+// optional, a record entry, an array element, and a record entry taken away meanwhile (the keys
+// are those the record had when its walk began). An optional field that holds no value is
+// absent: Node has no key for it, so the replacer isn't called for it. The Node twin is
+// json_replacer_undefined_member.mjs.
+class Box {
+  a: number | undefined = undefined;
+  b = 1;
+}
+
+class Maybe {
+  a?: number;
+  b = 2;
+  c?: string | null;
+}
+
+interface Opt {
+  a?: number;
+  b: number;
+}
+
+interface Both {
+  a: number | undefined;
+  b: number;
+}
+
+class RecHolder {
+  data: Record<string, number>;
+  constructor(d: Record<string, number>) {
+    this.data = d;
+  }
+}
+
+function marked(k: string, v: any): any {
+  return v === undefined ? `U:${k}` : v;
+}
+
+function markedThis(this: any, k: string, v: any): any {
+  return v === undefined ? `U:${k}` : v;
+}
+
+function show(label: string, value: any): void {
+  console.log(`${label}: ${JSON.stringify(value, marked)} | ${JSON.stringify(value, markedThis)}`);
+}
+
+function typed(): void {
+  const box = new Box();
+  console.log(`class typed: ${JSON.stringify(box, marked)} | ${JSON.stringify(box, markedThis)}`);
+  const opt: Opt = { b: 4 };
+  console.log(`absent typed: ${JSON.stringify(opt, marked)} | ${JSON.stringify(opt, markedThis)}`);
+  const both: Both = { a: undefined, b: 5 };
+  console.log(`not optional typed: ${JSON.stringify(both, marked)} | ${JSON.stringify(both, markedThis)}`);
+}
+
+function main(): void {
+  show("class field", new Box());
+  const later = new Box();
+  later.a = 3;
+  later.a = undefined;
+  show("class field set later", later);
+  show("optional fields absent", new Maybe());
+  const n = new Maybe();
+  n.c = null;
+  show("optional field null", n);
+  const absent: Opt = { b: 2 };
+  show("interface absent", absent);
+  const present: Opt = { a: 1, b: 3 };
+  show("interface present", present);
+  const both: Both = { a: undefined, b: 3 };
+  show("not optional", both);
+  const r: Record<string, number | undefined> = { a: undefined, b: 1, c: 2 };
+  delete r["c"];
+  show("record", r);
+  const arr: (number | undefined)[] = [1, undefined, 3];
+  show("array", arr);
+  const nested: any = { inner: new Box(), list: [new Maybe()] };
+  show("nested", nested);
+  typed();
+
+  // A record entry taken away through another object by the replacer's call for an earlier one.
+  const rec: Record<string, number> = { a: 1, b: 2, c: 3 };
+  const h = new RecHolder(rec);
+  const top: any = { rec: rec };
+  console.log(JSON.stringify(top, (k: string, v: any): any => {
+    if (k === "a") {
+      delete h.data["b"];
+    }
+    return v === undefined ? `gone:${k}` : v;
+  }));
+  console.log(JSON.stringify(new Box(), (k: string, v: any): any => v));
+}
+
+main();

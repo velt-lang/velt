@@ -759,6 +759,10 @@ pub enum Intrinsic {
     AnyReflectCount,
     /// `(x: borrow any, i: i64) -> string`: the name of entry `i` (`AnyReflectCount`). Additive.
     AnyReflectName,
+    /// `(x: borrow any, i: i64) -> bool`: whether entry `i` (`AnyReflectCount`) is an optional
+    /// field (`a?: T`), whose `undefined` value means the field is absent. Read from the type
+    /// alone: runs no getter. Additive.
+    AnyReflectOptional,
     /// `(x: borrow any, i: i64) -> any`: the value of entry `i`, `undefined` for an absent optional
     /// field or a deleted `Map` entry. Additive.
     AnyReflectValue,
