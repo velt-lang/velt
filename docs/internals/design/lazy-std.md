@@ -218,6 +218,21 @@ name a predicate on a module's syntax (``// load for: a function expression with
 parameter``, `// load for: an async host function`). Each says what a module does, never which std
 module that loads; the header's imports say that.
 
+What the other `load for:` predicates loaded is now demanded where live code needs it (hook rows
+tagged with a `Construct`, `ON_DEMAND_MODULES`). These two stay predicates on syntax because what
+they load is needed before the check can find out what is reachable:
+
+- `std/prelude/global/host_async.velt`: the collection of declarations gives an async host
+  function the result `Promise<T, IoError>` (`crates/velt_sema/src/collect/host_sig.rs`), so
+  `IoError` must already be loaded when collection starts. Its module `velt/io/error` would also
+  break the rule above, because `IoError` extends the prelude's `Error`
+  (`crates/velt_loader/src/std_index/rule_tests.rs` `KNOWN`).
+- `std/prelude/global/this_fn.velt`: whether the class `ThisFn` is loaded decides how sema checks
+  a call of an object's member in every user module: once it is, `o[k](x)` goes through `callOn`
+  (`crates/velt_sema/src/body/expr/this_fn_call.rs` `this_fn_call_site`). If it were demanded
+  partway through the check, the bodies checked before the demand would treat such calls
+  differently from those checked after it.
+
 ### Check rounds
 
 Some of what lowering builds is known only after the passes that follow the bodies' check
@@ -327,9 +342,5 @@ and requires no diagnostics, and the nightly benchmark `compile/check_all_std` m
   client (about 50,000 lines) itself; std's units (#2943) would check and compile it once per
   key and reuse it.
 
-- **Global modules loaded on demand.** The global modules with a `load for:` predicate, such as
-  `std/prelude/global/host_async.velt`, move from the loader's syntactic trigger to a demand made
-  during the check. `host_async` cannot follow the on-demand rule today: `velt/host/promise` loads
-  `velt/io/error`, whose `IoError` extends the prelude's `Error`, which the rule excludes.
 - **Checking std modules once.** A cache of checked std modules removes the float printer's cost
   from every program that needs it ([#2501](https://github.com/velt-lang/velt/issues/2501)).

@@ -1,0 +1,45 @@
+// velt/lang/hooks (tests): white-box tests, run by `velt test std/`.
+//
+// The first line of an uncaught error's report (`uncaughtHeader`, error.velt) in each of Node's
+// forms. It compares the names byte by byte (so as not to link the general string search into
+// every program that can throw uncaught, #4664): these hold it to what `endsWith("Error")` and
+// `includes` answered, non-ASCII names too.
+import { describe, expect, it } from "velt/test";
+import { uncaughtHeader } from "velt/lang/hooks/error";
+
+class Named extends Error {
+  #n: string;
+  constructor(n: string, message: string) {
+    super(message);
+    this.#n = n;
+  }
+  get name(): string {
+    return this.#n;
+  }
+}
+
+describe("uncaught header", () => {
+  it("a name that is its class's, or doesn't end in Error, is toString's text", () => {
+    expect(uncaughtHeader(new TypeError("m"), "TypeError")).toBe("TypeError: m");
+    expect(uncaughtHeader(new Named("Oops", "m"), "Named")).toBe("Oops: m");
+    expect(uncaughtHeader(new Named("Error!", "m"), "Named")).toBe("Error!: m");
+    expect(uncaughtHeader(new Named("rror", "m"), "Named")).toBe("rror: m");
+    expect(uncaughtHeader(new Named("", "m"), "Named")).toBe("m");
+    expect(uncaughtHeader(new Named("Oops", ""), "Named")).toBe("Oops");
+  });
+
+  it("a class whose name holds the error's name goes in front of the rest", () => {
+    expect(uncaughtHeader(new Named("TypeError", "m"), "MyTypeError")).toBe("MyTypeError: m");
+    expect(uncaughtHeader(new Named("TypeError", ""), "MyTypeError")).toBe("MyTypeError");
+    expect(uncaughtHeader(new Named("Error", "m"), "Error2")).toBe("Error2: m");
+    expect(uncaughtHeader(new Named("ÅError", "m"), "BigÅErrorX")).toBe("BigÅErrorX: m");
+  });
+
+  it("any other class goes in front with the name in brackets", () => {
+    expect(uncaughtHeader(new Named("TypeError", "boom"), "E")).toBe("E [TypeError]: boom");
+    expect(uncaughtHeader(new Named("TypeError", ""), "E")).toBe("E [TypeError]");
+    expect(uncaughtHeader(new Named("ÅError", "m"), "AError")).toBe("AError [ÅError]: m");
+    expect(uncaughtHeader(new Named("TypeError", "m"), "TypeErro")).toBe("TypeErro [TypeError]: m");
+    expect(uncaughtHeader(new Named("Error", "m"), "Err")).toBe("Err [Error]: m");
+  });
+});

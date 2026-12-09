@@ -614,8 +614,10 @@ enums! {
         245 => KeyOrderWord,
         246 => KeyOrderSet,
         247 => ConcatToString,
+        248 => CFunctionOf,
+        249 => CFunctionCall,
         250 => AnyProxyTarget,
-        // 248, 249 and 251..=255 are the tags left (a `u8`).
+        // 251..=255 are the tags left (a `u8`).
     }
 }
 

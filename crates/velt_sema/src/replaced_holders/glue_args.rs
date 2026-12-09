@@ -101,6 +101,8 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::PtrWrite
         | I::CArrived
         | I::ExportedAddress
+        | I::CFunctionOf
+        | I::CFunctionCall
         | I::Exit
         | I::Panic
         | I::ArrayWithCapacity

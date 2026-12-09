@@ -127,7 +127,7 @@ fn classify(c_type: &str, c: &CType, value: Option<i64>) -> Option<CConstantValu
         CType::Int { signed: false, .. } => CConstantValue::Int((value as u64).to_string()),
         CType::Int { .. } | CType::Enum { .. } => CConstantValue::Int(value.to_string()),
         CType::Bool => CConstantValue::Bool(value != 0),
-        CType::Pointer { .. } | CType::FunctionPointer => {
+        CType::Pointer { .. } | CType::FunctionPointer(_) => {
             CConstantValue::Pointer(format!("{:x}", value as u64))
         }
         _ => return None,

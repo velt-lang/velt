@@ -71,3 +71,130 @@ fn without_a_throwing_trap_operations_on_any_throw_nothing() {
     );
     assert!(func(&p, "read").throws.is_none());
 }
+
+/// A typed proxy whose `get` trap throws, and a typed field read of what may be one (#4396).
+const TYPED: &str = "class TrapError extends Error {}
+     const state: { n: number } = new Proxy({ n: 1 }, {
+       get(t: any, k: any, r: any): any { if (k === \"bad\") { throw new TrapError(\"get\"); } return Reflect.get(t, k, r); },
+     });
+     function read(x: { n: number }): number { return x.n; }";
+
+#[test]
+fn a_typed_proxys_field_reads_count_its_traps_errors_only_with_a_handler() {
+    let p = ok_src(&format!(
+        "{TYPED}
+         function main() {{ try {{ console.log(read(state)); }} catch (e) {{ console.log(e instanceof TrapError); }} }}"
+    ));
+    assert!(
+        func(&p, "read").throws.is_some(),
+        "the read runs the `get` trap"
+    );
+    assert!(p.proxy_field_errors);
+    // An empty handler has no trap to run: the reads compile as in a program without proxies.
+    let p = ok_src(
+        "const state: { n: number } = new Proxy({ n: 1 }, {});
+         function read(x: { n: number }): number { return x.n; }
+         function main() { console.log(read(state)); }",
+    );
+    assert!(func(&p, "read").throws.is_none());
+    assert!(!p.proxy_field_errors);
+}
+
+#[test]
+fn a_refused_comparator_held_in_a_const_keeps_the_other_reads_errors() {
+    // A comparator reading fields, held as a `const` arrow, a `const` function expression and an
+    // alias of a named function, refused as a `sort` comparator (a function type that allows no
+    // throw): only its own reads lose their errors.
+    for cmp in [
+        "const byN = (a: { n: number }, b: { n: number }): number => a.n - b.n;",
+        "const byN = function (a: { n: number }, b: { n: number }): number { return a.n - b.n; };",
+        "function byM(a: { n: number }, b: { n: number }): number { return a.n - b.n; }\n const byN = byM;",
+    ] {
+        let p = ok_src(&format!(
+            "{TYPED}
+             {cmp}
+             function main() {{
+               const xs = [state, {{ n: 0 }}];
+               xs.sort(byN);
+               try {{ console.log(read(state)); }} catch (e) {{ console.log(e instanceof TrapError); }}
+             }}"
+        ));
+        assert!(func(&p, "read").throws.is_some(), "{cmp}");
+        assert!(p.proxy_field_errors, "{cmp}");
+    }
+}
+
+#[test]
+fn only_a_get_or_set_trap_makes_typed_field_reads_throw() {
+    // q191: a handler with no `get` or `set` trap (an `apply` or a `has` trap only, written in
+    // place or held in a `const`) leaves a typed field read throwing nothing, as without traps.
+    let make = |handler: &str| {
+        format!(
+            "class TrapError extends Error {{}}
+             class Item {{ name: string = \"i\"; }}
+             const fn1 = (a: number): number => a;
+             {handler}
+             function read(it: Item): string {{ return it.name; }}
+             function main() {{
+               try {{ traced(1); }} catch (e) {{ console.log(e instanceof TrapError); }}
+               try {{ console.log(read(new Item())); }} catch (e) {{ console.log(e instanceof TrapError); }}
+             }}"
+        )
+    };
+    let apply = "apply(t: any, th: any, args: any[]): any { throw new TrapError(\"t\"); }";
+    let has = "has(t: any, k: any): boolean { throw new TrapError(\"t\"); }";
+    let get = "get(t: any, k: any, r: any): any { throw new TrapError(\"t\"); }";
+    for (handler, counts) in [
+        (format!("const traced: any = new Proxy(fn1, {{ {apply} }});"), false),
+        (format!("const traced: any = new Proxy(fn1, {{ {has} }});"), false),
+        (format!("const h: ProxyHandler<any> = {{ {apply} }};\n const traced: any = new Proxy(fn1, h);"), false),
+        (format!("const traced: any = new Proxy(fn1, {{ {apply}, {get} }});"), true),
+        (format!("const h: ProxyHandler<any> = {{ {get} }};\n const traced: any = new Proxy(fn1, h);"), true),
+        (format!("const h: ProxyHandler<any> = {{ {apply} }};\n function arm() {{ h.get = (t: any, k: any, r: any): any => {{ throw new TrapError(\"t\"); }}; }}\n const traced: any = new Proxy(fn1, h);"), true),
+        // A handler reassigned as a whole holds what each assignment gives it.
+        (format!("let h: ProxyHandler<any> = {{ {apply} }};\n function arm() {{ h = {{ {get} }}; }}\n const traced: any = new Proxy(fn1, h);"), true),
+        (format!("let h: ProxyHandler<any> = {{ {apply} }};\n function arm() {{ h = {{ {has} }}; }}\n const traced: any = new Proxy(fn1, h);"), false),
+        (format!("let h: ProxyHandler<any> = {{ {apply} }};\n function arm() {{ [h] = [{{ {get} }}]; }}\n const traced: any = new Proxy(fn1, h);"), true),
+        (format!("let h: ProxyHandler<any> = {{ {apply} }};\n function arm() {{ ({{ h }} = {{ h: {{ {get} }} }}); }}\n const traced: any = new Proxy(fn1, h);"), true),
+    ] {
+        let p = ok_src(&make(&handler));
+        assert_eq!(func(&p, "read").throws.is_some(), counts, "{handler}");
+        assert_eq!(p.proxy_field_errors, counts, "{handler}");
+    }
+}
+
+#[test]
+fn a_refused_comparator_passed_any_way_keeps_the_other_reads_errors() {
+    // A comparator reading fields reaches `sort` (a function type that allows no throw) through
+    // a wrapper, a parameter, a `let`, a conditional, a property, an element or a call: only the
+    // functions passed as values and those they name lose their errors (`throws::proxy_field_fns`),
+    // and `read`, called in a `try` elsewhere, keeps its error. Each shape alone.
+    let cmp = "function byN(a: { n: number }, b: { n: number }): number { return a.n - b.n; }
+               class C { by(a: { n: number }, b: { n: number }): number { return b.n - a.n; } }
+               function sortWith(xs: { n: number }[], f: (a: { n: number }, b: { n: number }) => number): void { xs.sort(f); }
+               function sortBy<T>(xs: T[], f: (a: T, b: T) => number): void { xs.sort(f); }";
+    for sort in [
+        "xs.sort((a, b) => byN(a, b));",
+        "const c = new C(); xs.sort((a, b) => c.by(a, b));",
+        "sortWith(xs, byN);",
+        "sortBy(xs, byN);",
+        "let f = byN; xs.sort(f);",
+        "xs.sort(xs.length > 5 ? byN : byN);",
+        "const t = { byN: byN }; xs.sort(t.byN);",
+        "const l = [byN]; xs.sort(l[0]);",
+        "xs.sort((() => byN)());",
+    ] {
+        let p = ok_src(&format!(
+            "{TYPED}
+             {cmp}
+             function main() {{
+               const xs = [state, {{ n: 0 }}];
+               {sort}
+               try {{ console.log(read(state)); }} catch (e) {{ console.log(e instanceof TrapError); }}
+               xs.forEach((x) => {{ try {{ console.log(x.n); }} catch (e) {{ console.log(e instanceof TrapError); }} }});
+             }}"
+        ));
+        assert!(func(&p, "read").throws.is_some(), "{sort}");
+        assert!(p.proxy_field_errors, "{sort}");
+    }
+}

@@ -1743,7 +1743,11 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   `anyArr_<name><T>(a, args)`, `anyNum_<name>(n, args)` and `anyBool_<name>(b, args)`
   (std/lang/hooks/any_methods.velt; the arguments packed into an `any[]`, the result an `any`),
   comparing only the names the program calls through `any` (`Boxing::any_call_keys`); another
-  JavaScript built-in of that kind gives 1, any other name 2.
+  JavaScript built-in of that kind gives 1, any other name 2. A typed proxy's field read or write
+  in a user body counts as throwing what its trap throws (#4396) only in a program whose own code
+  makes a proxy with a handler other than an empty object literal; `Program::proxy_field_errors`
+  is set when a body counted one, and velt_vir then routes those reads' and writes' errors
+  (`lower/proxy_routed.rs`). Without it they run through the glue, as before.
 - Member writes: `x.f = v` / `x["f"] = v` / `x[k] = v` with a `string` or
   `any` key is `AnySet(x, key, v)`, with a number key `AnySetIndex(x, i as f64, v)`, of type
   `void`; `x` is borrowed and `v` boxed and moved in. Used as a value, the assignment is a block

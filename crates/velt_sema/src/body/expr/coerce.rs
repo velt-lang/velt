@@ -41,6 +41,13 @@ impl FnCx<'_, '_> {
     }
 
     fn try_coerce_as_is(&mut self, mut h: hir::Expr, exp: TyId) -> Result<hir::Expr, hir::Expr> {
+        // A function where a C function pointer is expected (`CFunction<F>`, #2187 step 5).
+        if h.ty != exp {
+            h = match self.c_function_value(h, exp) {
+                Ok(c) => return Ok(c),
+                Err(h) => h,
+            };
+        }
         // `K` (a constant holding a fresh symbol) where its `typeof K` is expected.
         h = self.unique_symbol_value(h, exp);
         // Read-only arrays first: a twin has its array's kind, which the rules below would take
@@ -320,6 +327,14 @@ impl FnCx<'_, '_> {
             return Err(h);
         }
         if let Some(widens) = self.cx.fn_throws_differ(h.ty, exp) {
+            if !widens {
+                // Refused only for what typed proxies' traps throw: inside an adapter whose
+                // trap errors end the process as uncaught (`proxy_trap_adapt`).
+                if let Some(err) = self.trap_errors_only(h.ty, exp) {
+                    return self.adapt_trap_uncaught(h, exp, err);
+                }
+                self.proxy_fn_refused(&h);
+            }
             return match widens {
                 true => self.adapt_fn(h, exp),
                 false => Err(h),

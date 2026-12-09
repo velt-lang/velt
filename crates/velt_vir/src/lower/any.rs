@@ -679,6 +679,10 @@ impl FnLower<'_, '_> {
         if let TyKind::Literal(hir::LitValue::Str(lit)) = self.cx.kind(ty) {
             return self.any_unbox_str_literal(p, from, ty, &lit);
         }
+        // A C-like or string enum is boxed as its member's number or string (any_enum.rs).
+        if let Some(d) = self.any_unboxes_enum(ty) {
+            return self.any_unbox_enum(p, from, ty, d);
+        }
         let vt = self.cx.ty(ty);
         if vt == Ty::Unit {
             // A `void` (a field of `{ value: T }` at `T = void`): nothing to keep.

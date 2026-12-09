@@ -39,6 +39,11 @@ impl FnCx<'_, '_> {
             // expected type as those members, which only holds here (`s ? s : "c"` with
             // `s: "" | "a" | "b"` against `"a" | "b" | "c"`, #3370).
             let h = match outer {
+                // Each branch converts to a C function pointer on its own (`c ? up : down`
+                // where a `CFunction<F>` is expected), as each is checked against it in TS.
+                Some(t) if h.ty != t && s.cx.c_fn_pointee(t).is_some() => {
+                    s.try_coerce(h.clone(), t).unwrap_or(h)
+                }
                 Some(t) if !narrow.is_empty() && h.ty != t => {
                     s.try_coerce(h.clone(), t).unwrap_or(h)
                 }
