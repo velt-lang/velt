@@ -559,9 +559,9 @@ pub enum Intrinsic {
     /// std only: `generatorValue<T, E>(g: Generator<T, E> (modified)): T` — move the value of the
     /// last `yield` out of the slot (once, after `GeneratorResume` returned true).
     GeneratorValue,
-    /// std only: `generatorReturn<T, E>(g: Generator<T, E> (modified))` — close the generator: a
-    /// suspended body runs its `finally` blocks and disposes its `using` values as if the `yield`
-    /// were a `return`; then it is done.
+    /// std only: `generatorReturn<T, E>(g: Generator<T, E> (modified)): u32` — close it: a
+    /// suspended body runs its `finally` blocks and `using` disposals as if the `yield` were a
+    /// `return`. 0: closed; 1: closed by a `return` in a `finally`; 2: running, not closed.
     GeneratorReturn,
     /// std only: `generatorResumeWith<T, E, N>(g: Generator<T, E, N> (modified), value: N
     /// (borrowed)): bool`, throws `E` — `next(value)`: like `GeneratorResume`, and the paused
@@ -591,10 +591,10 @@ pub enum Intrinsic {
     /// std only: `asyncGeneratorValue<T, E>(g: AsyncGenerator<T, E> (modified)): T` — like
     /// `GeneratorValue`.
     AsyncGeneratorValue,
-    /// std only: `asyncGeneratorReturn<T, E>(g: AsyncGenerator<T, E> (modified)): Promise<void>`,
-    /// only as the operand of `await` — close the generator: a body suspended at a `yield` runs
-    /// its `finally` blocks and disposals (which may `await`) as if the `yield` were a `return`;
-    /// one suspended at an `await` is cancelled. Then it is done.
+    /// std only: `asyncGeneratorReturn<T, E>(g: AsyncGenerator<T, E> (modified)): Promise<bool>`
+    /// (`Promise<void>` where sema builds it, `for await`), only as the operand of `await` — close
+    /// it: a body at a `yield` runs its `finally` blocks and disposals (which may `await`) as if
+    /// the `yield` were a `return`; one at an `await` is cancelled. True: a `return` ended it.
     AsyncGeneratorReturn,
     /// std only: `asyncGeneratorDispose<T, E>(g: AsyncGenerator<T, E> (modified))`: close it
     /// without awaiting (its drop): as `AsyncGeneratorReturn`, except a body whose cleanup at that

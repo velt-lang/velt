@@ -1,0 +1,16 @@
+template 41 true
+template, one argument 41 true
+String() 41 true
+String(), one argument 41 true
+concat 41 true
+concat, one argument 41 true
+Number() 41 true
+Number(), one argument 41 true
+== 41 true
+==, one argument 41 true
+i
+console.log 41 true
+i
+console.log, one argument 41 true
+function value 41 true
+function value, one argument 41 true
