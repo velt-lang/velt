@@ -346,8 +346,11 @@ export const imports: Imports = {
    * targets, the runtime's elsewhere (wasm's runtime keeps its own `Mutex` lock).
    */
   "#thread-lock": { native: "./lang/hooks/mutex.velt", default: "./process/thread_lock_rt.velt" },
-  /** `HostRef`'s release and clone: nothing natively (no JS host); wasm's runtime elsewhere. */
-  "#host-rt": { native: "./host/rt_native.velt", default: "./host/rt.velt" },
+  /**
+   * `HostRef`'s release and clone, and the conversions the JS glue calls for host functions' values:
+   * the glue's on a JS host; nothing elsewhere (no host function can make a `HostRef` there).
+   */
+  "#host-rt": { js: "./host/rt.velt", default: "./host/rt_native.velt" },
   /**
    * Reading standard input (std/process/stdin_buffer.velt's refills): `read` on fd 0 on macOS,
    * Linux and WASI (wasi-libc's), the console's or a pipe's own read on Windows, none under a JS

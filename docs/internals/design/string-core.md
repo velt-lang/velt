@@ -57,8 +57,12 @@ changes what a program sees; each is measured against its base by cachegrind (ro
 | S4 | the buffer (heap.rs, stats.rs, invariants.rs): alloc, retain, release, grow, the header move; step 1 (copy and drop: retain, release, the free with the tables and the epoch) is std's `strClone`, `strDrop` (std/lang/hooks/str_core.velt, std/lang/string/buffer_count.velt); step 2 (alloc, grow and the header move, with `s += t` and `a + b`) is std's `strAppend`, `strConcat` (std/lang/string/append.velt, buffer_alloc.velt, text_parts.velt) over the `rawRealloc` and `addressCopy` intrinsics | `velt_rt_str_clone`, `_drop` (step 1), `velt_rt_str_append`, `_concat` (step 2) | every row: clone and drop are the hottest calls; hello and medium build cost |
 | S5 | slices (slice.rs, str_ops/slice.rs; case mapping went with #4080, `fromCharCode` with S5a, the cut with S5b); the table's free and the epoch (crumbs.rs, recent.rs) go with S4's release | `velt_rt_str_byte_slice` (S5b) | strings_utf16, string_methods_wide, split/trim rows, regex rows |
 
-After S5 velt_rt has no string code, and velt_rt_wasm drops its `#[path]` copies of str/,
-strbuf.rs and bytes.rs in the steps that delete them (str_array.rs, unused, is gone already).
+S4's end deletes what was left: velt_rt's `str/` keeps only the value's layout and its byte
+reader (`str/mod.rs`, for velt_rt_wasm's output) and the debug
+counters (`str/stats.rs`, which go with the block counts, track L); `str_ops/`, `result.rs`,
+`str_array.rs` and the Rust tests of the core (`tests/abi/`, with their Node tables) go, and the
+process statics table loses its `str_epoch` slot: std bumps `STR_EPOCH` itself. velt_rt has no
+string code, and velt_rt_wasm compiles only those two files of str/ in.
 
 ## Rules for every step
 

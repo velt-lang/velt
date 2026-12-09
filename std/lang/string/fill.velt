@@ -4,7 +4,7 @@
 // Lengths count UTF-16 code units, as in JavaScript: `padStart(5, "😀")` of "" is two whole
 // characters and the high half of a third. The text is built in a string builder of the final
 // size. Its appends join a high surrogate that ends the text with a low one that starts the next
-// piece into their character (velt_rt `str/push.rs`), so a seam between two copies, between the
+// piece into their character (append.velt), so a seam between two copies, between the
 // fill and the string, or after a cut fill is the same text JavaScript has there.
 //
 // Every builder call passes the builder first and only locals after it: an argument that is a

@@ -920,47 +920,38 @@ instead of calling again (`velt_opt` `module_state`), so a runtime change must k
 typedef struct {
     uint64_t size;        // bytes of the table; the runtime reads only the slots it covers
     uint64_t drop;        // address of: void (*)(void), releasing the static atomics' references; or 0
-    uint64_t str_epoch;   // address of: _Atomic uint64_t, std's STR_EPOCH; or 0
-} VeltStatics;            // later slots are appended: an older table has a smaller size
-void velt_rt_statics(const VeltStatics *t);
+} VeltStatics;            // the runtime reads only the slots `size` covers
+void velt_rt_statics(const VeltStatics *t);   /* native runtime only */
 ```
 
-Each address takes an 8-byte slot on every target: on wasm32 it is the slot's first half, the
-second half zero (as in the symbol registry's table), so the layout is the same everywhere
-(`velt_rt` `statics.rs` asserts the offsets).
+The address takes an 8-byte slot (`velt_rt` `statics.rs` asserts the offsets). `drop` is the
+table's one field: in a program with static atomics holding a reference (a module `const X = new
+Atomic<shared<T> | null>(null)`, hir_encodings.md "Static atomics"), a generated function that
+releases the reference each such word holds and stores null into it. It is called once at exit,
+after the module state is dropped, and only when the module state is (the leak counters,
+`VELT_RC_STATS=1`; § Module state). A program without such static atomics has no table.
 
-Under the JIT (`velt dev`) and on WebAssembly, `velt_main` calls it first thing, before anything
-can free a string, with a read-only table in the program's data. No call when every field would
-be NULL. A linked native program makes no call: nothing of the table is the static runtime's to
-read. With std's checking allocator (a build that links a debug runtime) its `velt_main` ends
-with `heapEnd(code, table)` (std/lang/hooks/heap_check.velt), which calls `drop` (the table's
-other slots unused there); NULL when the program has no `drop`. Without it, it has no table.
+Under the JIT (`velt dev`), `velt_main` calls `velt_rt_statics` first thing with a read-only table
+in the program's data, and the JIT's host (`velt_rt_host`) calls `drop` at exit. A linked native
+program makes no call: nothing of the table is the static runtime's to read. With std's checking
+allocator (a build that links a debug runtime) its `velt_main` ends with `heapEnd(code, table)`
+(std/lang/hooks/heap_check.velt), which calls `drop`; NULL when the program has none. Without it,
+it has no table. WebAssembly programs make no call: their runtime has no leak counters.
 
-- `drop`: in a program with static atomics holding a reference (a module `const X = new
-  Atomic<shared<T> | null>(null)`, hir_encodings.md "Static atomics"), a generated function that
-  releases the reference each such word holds and stores null into it. It is called once at exit,
-  after the module state is dropped, and only when the module state is (the leak counters,
-  `VELT_RC_STATS=1`; § Module state): by `heapEnd` in a linked program, by the JIT's host
-  (`velt_rt_host`) under `velt dev`. The WebAssembly runtime ignores it.
-- `str_epoch`: std's process static `STR_EPOCH` (velt_common `std_hooks.rs` `str_epoch`, a
-  `process_static` entry; std/lang/hooks/process_statics.velt), the epoch of std's per-thread
-  position cache (std/lang/string/positions.velt). The runtime (`velt_rt` `str/recent.rs`) raises
-  it above every epoch it gave out
-  before and uses it from then on: it bumps the word when a buffer the cache may remember is freed
-  or moved. The word is Velt's, so the runtime needs no symbol of the program (the shared runtime
-  of debug builds is linked before the program exists).
-
-Every program defines each process static's word and exports it as `velt_process_<entry name>`
-(`velt_process_str_epoch`; velt_common `std_hooks/prebuilt.rs` `static_symbol`), hidden: the
-objects of prebuilt hook modules import it instead of keeping a copy the runtime never bumps
-(`prebuilt.rs` "State"). The runtime does not use the symbol.
+std's process statics (velt_common `std_hooks.rs`, `process_static` entries;
+std/lang/hooks/process_statics.velt), such as `STR_EPOCH`, the epoch of std's per-thread position
+cache that std bumps when it frees or moves a string buffer the cache may remember, are std's own
+words; no runtime reads them. Every program that has one defines its word and exports it as
+`velt_process_<entry name>` (`velt_process_str_epoch`; velt_common `std_hooks/prebuilt.rs`
+`static_symbol`), hidden: the objects of prebuilt hook modules import it instead of keeping a
+copy of their own (`prebuilt.rs` "State").
 
 ## Breadcrumbs
 
 The position translation of long non-ASCII heap strings (UTF-16 units ↔ WTF-8 bytes) is std's
-(std/lang/string/`positions.velt`, `crumbs.velt`), which reads, builds and extends the tables. The
-runtime frees a buffer's table with the buffer and bumps the epoch when it frees or moves one
-(`velt_rt` `str/crumbs.rs`, `str/recent.rs`). Both follow this, byte for byte:
+(std/lang/string/`positions.velt`, `crumbs.velt`), which reads, builds and extends the tables,
+frees a buffer's table with the buffer and bumps the epoch when it frees or moves one
+(std/lang/string/buffer_count.velt, buffer_alloc.velt). The layout, byte for byte:
 
 - **Header field.** A non-ASCII heap buffer is `[crumbs][lone: u64][count: u64][text]`: `crumbs`,
   an 8-byte word 24 bytes before the text on every target (wasm32 too: std's `usize` is 64-bit
@@ -975,12 +966,11 @@ runtime frees a buffer's table with the buffer and bumps the epoch when it frees
   table with room is extended in place (two writers store the same values); one without is
   replaced by a copy twice its size (or as large as needed), whose `prev` is the table it
   replaces, published by a compare-and-swap of the header field (acquire-release; acquire on
-  failure). A copy that loses is freed at once and the winner's table extended. The runtime frees
-  the chain with the buffer.
-- **Epoch.** A thread's cache of its last translations (per side: the runtime's in a Rust
-  thread-local, std's in `ThreadLocal` words) holds an entry of a heap string under std's
-  `STR_EPOCH` (§ Process statics), which the runtime bumps before a buffer with a table or with
-  `crumbs` 1 is freed or moved. Static strings' entries never expire.
+  failure). A copy that loses is freed at once and the winner's table extended. std frees the
+  chain with the buffer.
+- **Epoch.** A thread's cache of its last translations (std's `ThreadLocal` words) holds an entry
+  of a heap string under `STR_EPOCH` (§ Process statics), which std bumps before a buffer with a
+  table or with `crumbs` 1 is freed or moved. Static strings' entries never expire.
 
 ## Array length limit
 
@@ -989,8 +979,8 @@ most 2^52 - 1 bytes (`cap * size(T)`), so a byte size never wraps. Generated cod
 chooses a length (`velt_vir` `lower/array`: `with_capacity`, `reserve`, an array adopted from native
 code, and the growth of an array of zero-sized elements); `velt_rt_realloc`, which generated code
 calls only to grow an array, refuses a `new_size` past it (`velt_rt_alloc` does not check: it is on
-every `new`); the runtime checks the length in `VeltBytes::from_vec`
-before handing a Rust `Vec` over. Past it, both stop with `panic:
+every `new`); the runtime checks the length in `VeltBytes::from_vec` before handing a Rust `Vec`
+over. Past it, both stop with `panic:
 RangeError: Invalid array length: an array holds at most 2^52 - 1 elements, and its elements at most
 2^52 - 1 bytes` (exit code 101). Optimizations may rely on it: `velt_opt`'s `numrep` takes an
 array's `len` to be at most 2^53 - 3 (all an index running to `len` inclusive needs). A typed
@@ -1011,10 +1001,7 @@ block). An array of the last two kinds is never passed to the runtime by value: 
 ## Host values
 
 ```c
-/* WebAssembly (velt_rt_wasm): */
-void velt_rt_host_release(uint32_t slot);
-uint32_t velt_rt_host_clone(uint32_t slot);
-/* WebAssembly (velt_rt_wasm), exported from browser modules for the JS glue: */
+/* WebAssembly on a JS host: std's module exports (std/host/rt.velt), for the JS glue: */
 const uint8_t *velt_host_str_ptr(const VeltStr *s);
 size_t velt_host_str_len(const VeltStr *s);
 uint8_t *velt_host_alloc(size_t len);
@@ -1024,17 +1011,24 @@ void velt_host_bytes_new(VeltBytes *out, uint8_t *buf, size_t len);
 
 What host functions (https://veltlang.com/docs/reference/host-functions/) need. A `HostRef`
 (std/host/host_ref.velt) holds a slot of the JS glue's table of values (`velt_web.mjs`), 0 once
-released (and natively); its drop calls `velt_rt_host_release` and `clone()` `velt_rt_host_clone`
-(std/host/rt.velt, `#host-rt`), which on `wasm32-unknown-unknown` call the glue's imports
-`velt.host_release` / `velt.host_clone`. Natively and under WASI no `HostRef` exists (no host
-function can be called): natively std's variant (std/host/rt_native.velt) does nothing and returns
-0, without the runtime; under WASI velt_rt_wasm's do.
+released (and natively); its drop and `clone()` call std's `hostRelease` / `hostClone`
+(`#host-rt`), which on `wasm32-unknown-unknown` (std/host/rt.velt) are the host functions
+`release` and `clone` of the glue's own module `velt:refs`. Natively and under WASI no `HostRef`
+exists (no host function can be called): std's variant there (std/host/rt_native.velt) does
+nothing and returns 0. No runtime takes part.
 
 The glue reads a string argument (passed as `const VeltStr *`) through `velt_host_str_ptr` and
 `velt_host_str_len`. A string or `u8[]` result goes through a trailing out-pointer: the glue
-gets a buffer from `velt_host_alloc`, writes the bytes, and `velt_host_str_new` (UTF-8; it
-copies and frees the buffer) or `velt_host_bytes_new` (it adopts the buffer) writes the value.
-velt_link exports the five from every browser module.
+gets a buffer from `velt_host_alloc`, writes the bytes, and `velt_host_str_new` or
+`velt_host_bytes_new` writes the value and frees the buffer. `velt_host_str_new` does not check
+the bytes: it counts the string's UTF-16 units from the UTF-8 lead bytes, so the glue must write
+valid UTF-8, as `TextEncoder.encode` gives (a lone surrogate of the JS string is already U+FFFD
+there); other bytes give a string with a wrong unit count. std defines the five in
+std/host/rt.velt, under the glue's names (`@export`, allowed for these in std only), which a
+program loads with a `HostRef`, with a live host function whose values include a string or a
+`u8[]` (velt_sema `lazy_std`), or by running the executor on `wasm32-unknown-unknown` (the
+`sched_hooks` demand: the executor's own host functions pass strings); velt_link exports each
+one a module defines.
 
 std declares host functions of its own, whose module the glue provides itself, before (and
 overridable by) the embedder's `imports`: `velt:fetch` (std/net/http/fetch/client/transport/

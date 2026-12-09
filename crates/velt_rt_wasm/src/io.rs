@@ -129,7 +129,7 @@ mod tests {
 
     #[test]
     fn console_log_sequence() {
-        let s = VeltStr::from_static(b"x =");
+        let s = VeltStr::from_static("x =");
         let out = capture::run(|| {
             unsafe { velt_rt_write_str(1, &s) };
             velt_rt_write_byte(1, b' ');

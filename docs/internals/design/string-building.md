@@ -4,8 +4,8 @@ Status: partly implemented. Issue: [#1677](https://github.com/velt-lang/velt/iss
 
 ## Summary
 
-Every string a program builds goes through the runtime's builder, `VeltStrBuf`
-(`crates/velt_rt/src/strbuf.rs`): template literals, chains of `+`, `s += x` in a loop, and the
+Every string a program builds goes through std's builder (std/lang/string/builder.velt and
+builder_push.velt): template literals, chains of `+`, `s += x` in a loop, and the
 `console.log` glue. The builder has the layout of a `VeltStr`, so finishing it is a move. Two
 things make building fast beyond that: `StringBuilder`, a std class that is the builder as a type,
 and inline appends: lowering compiles an append of literal ASCII text to the builder's fast path
@@ -70,11 +70,11 @@ if (w2 >> 62) == 0 && end <= w2 {         // a plain heap string (not inline, no
 }
 ```
 
-These are the checks of `VeltStr::push_ascii` (`crates/velt_rt/src/str/push.rs`) on the layout
+These are the checks of std's append of ASCII text (std/lang/string/append.velt) on the layout
 [rt_abi.md "Strings"](../contracts/rt_abi.md) documents, except the check that the buffer has no
 other reference. A `StringBuilder`'s buffer may be shared (`toString()`), and writing after its
 text is still safe: every other holder of the buffer is a string whose text ends at or before the
-builder's, and that string appends in place only as the buffer's one holder (the runtime checks
+builder's, and that string appends in place only as the buffer's one holder (std's append checks
 the count), when the builder no longer has the buffer. So the bytes after the builder's text are
 always the builder's. A builder made without a capacity larger than an inline string (23 bytes)
 starts inline and takes the slow path until it moves to the heap; after that the appends stay

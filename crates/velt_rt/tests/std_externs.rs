@@ -326,14 +326,13 @@ fn mismatches(defs: &BTreeMap<String, Vec<(Sig, PathBuf)>>, required: bool) -> V
 }
 
 /// The std files whose declarations velt_rt may lack, bindings WebAssembly builds use:
-/// std/host/rt.velt (`#host-rt`'s default variant: a native program has no JS host,
-/// std/host/rt_native.velt), std/lang/hooks/out_rt.velt (`#stdout-sys`' default variant: native
-/// builds write stdout and stderr from std, out_hooked.velt), and the JS host's executor files, std/lang/hooks/os_js.velt (`#sched-os`' JS host variant,
+/// std/lang/hooks/out_rt.velt (`#stdout-sys`' default variant: native builds write stdout and
+/// stderr from std, out_hooked.velt), and the JS host's executor files, std/lang/hooks/os_js.velt
+/// (`#sched-os`' JS host variant,
 /// which writes a debug view's line through the runtime's stderr, as out_rt.velt does) and
 /// std/lang/hooks/sched_host.velt (the turns the host drives, which flush the runtime's output
 /// before they hand back to the host) (#2196).
 const WASM_ONLY_BINDINGS: &[&str] = &[
-    "std/host/rt.velt",
     "std/lang/hooks/out_rt.velt",
     "std/lang/hooks/os_js.velt",
     "std/lang/hooks/sched_host.velt",

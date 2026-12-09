@@ -1,7 +1,7 @@
-//! Velt runtime: process entry, allocation, strings, panics, the leaves std's
-//! executor polls, plus the string-method and
-//! string-builder support used by generated code. Exposes a C ABI documented in docs/internals/contracts/rt_abi.md
-//! (sync core) and docs/internals/contracts/rt_abi_async.md (async, std/fs, std/net, std/http, process).
+//! Velt runtime: process entry, allocation, panics, live views and the leaves std's executor
+//! polls; strings are std's (the value's layout is read here, `str`). Exposes a C ABI documented
+//! in docs/internals/contracts/rt_abi.md (sync core) and docs/internals/contracts/rt_abi_async.md
+//! (async, std/fs, std/net, std/http, process).
 
 //!
 //! Every exported symbol is `#[no_mangle] extern "C"`. Pointer arguments follow the contracts
@@ -21,7 +21,6 @@ pub mod mem;
 pub mod panic;
 pub mod statics;
 pub mod str;
-pub mod str_ops;
 pub mod view;
 
 pub use crate::str::VeltStr;
@@ -45,8 +44,7 @@ static GLOBAL: debug_alloc::DebugAlloc<InnerAlloc> =
 #[cfg(all(debug_assertions, not(velt_rt_host)))]
 static GLOBAL_QUARANTINE: debug_alloc::Quarantine = debug_alloc::Quarantine::new();
 
-/// ABI tests written as a "fake compiler": hand-written C-ABI state machines driven through the
-/// public ABI. They live under tests/abi/ but are compiled into the unit-test binary because the
+/// Helpers of the unit tests, under tests/abi/: compiled into the unit-test binary because the
 /// non-test rlib defines the C `main` (see entry.rs), which integration tests cannot link.
 #[cfg(test)]
 #[path = "../tests/abi/mod.rs"]
