@@ -433,3 +433,104 @@ fn module_state_code_gets_a_unit_of_its_own() {
         "{own_units:?} {state_units:?}"
     );
 }
+
+/// A helper that several groups call starts a group of its own: a new caller earlier in the
+/// program (the first call of a std function) moves it to no other unit, and nothing after it
+/// either (#2943). A helper with one caller still goes with it.
+#[test]
+fn a_new_caller_moves_no_shared_helper() {
+    let make = |new_caller: bool| {
+        // [n] a1..a20 (each 1,500 statements; a(2k-1) and a(2k) share the helper h(k), a(2k-1)
+        // also calls its own helper o(k)), h1..h10, o1..o10.
+        let mut names: Vec<(String, usize, Vec<String>)> = vec![];
+        if new_caller {
+            names.push((
+                "_V3stdP4langN1n".into(),
+                1_500,
+                vec!["_V3stdP4langN2h1".into()],
+            ));
+        }
+        for i in 1..=20usize {
+            let k = i.div_ceil(2);
+            let mut calls = vec![format!("_V3stdP4langN2h{k}")];
+            if i % 2 == 1 {
+                calls.push(format!("_V3stdP4langN2o{k}"));
+            }
+            names.push((format!("_V3stdP4langN2a{i}"), 1_500, calls));
+        }
+        for k in 1..=10 {
+            names.push((format!("_V3stdP4langN2h{k}"), 5, vec![]));
+            names.push((format!("_V3stdP4langN2o{k}"), 5, vec![]));
+        }
+        let index = |s: &str| names.iter().position(|(n, _, _)| n == s).expect("defined") + 1;
+        // main calls the callers (a helper's first referrer must be on its side to join it).
+        let callers: Vec<usize> = (names.iter().enumerate())
+            .filter(|(_, (n, _, _))| !n.contains("N2h") && !n.contains("N2o"))
+            .map(|(i, _)| i + 1)
+            .collect();
+        let mut specs = vec![spec("main", 10, &callers)];
+        for (name, stmts, calls) in &names {
+            let callees: Vec<usize> = calls.iter().map(|c| index(c)).collect();
+            specs.push(spec(name, *stmts, &callees));
+        }
+        let p = program(&specs);
+        let plan = plan_groups(&p, GroupCount::Fixed(8));
+        let owner = owners(&plan, p.funcs.len());
+        (p.funcs.iter().map(|f| f.symbol.clone()))
+            .zip(owner)
+            .collect::<std::collections::BTreeMap<String, usize>>()
+    };
+    let (before, after) = (make(false), make(true));
+    for (name, unit) in &before {
+        if name != "main" {
+            assert_eq!(after.get(name), Some(unit), "{name} moved");
+        }
+    }
+    for k in 1..=10 {
+        let own = format!("_V3stdP4langN2o{k}");
+        let caller = format!("_V3stdP4langN2a{}", 2 * k - 1);
+        assert_eq!(
+            before[&own], before[&caller],
+            "o{k} goes with its one caller"
+        );
+    }
+}
+
+/// A helper that the shared rule split off from its first referrer's group is imported into that
+/// referrer's unit up to `SPLIT_IMPORT_WEIGHT`, where before the split LLVM could inline it (std's
+/// `between` into `fixedText`: to_fixed +26.8% without it, #2943), and into the other callers'
+/// units only up to the ordinary limit, as before the split. A callee of the same weight that was
+/// never split off (a std helper the program's code calls) is imported only up to that limit.
+#[test]
+fn a_split_helper_is_imported_into_its_first_referrers_unit() {
+    // [0] main -> a1, a2 (std, 1,500 statements each, both calling the helper h, 200), and
+    // app_f (the program's, calling the std helper s, 200, which only it calls).
+    let specs = vec![
+        spec("main", 10, &[1, 2, 5]),
+        spec("_V3stdP4langN2a1", 1_500, &[3]),
+        spec("_V3stdP4langN2a2", 1_500, &[3]),
+        spec("_V3stdP4langN1h", 200, &[]),
+        spec("_V3stdP4langN1s", 200, &[]),
+        spec("app_f", 1_500, &[4]),
+    ];
+    let p = program(&specs);
+    let plan = plan_groups(&p, GroupCount::Fixed(8));
+    let owner = owners(&plan, p.funcs.len());
+    let has = |u: usize, f: usize| owner[f] == u || plan.units[u].imports.contains(&f);
+    assert!(
+        has(owner[1], 3),
+        "h's body in its first referrer's unit: {owner:?} {plan:?}"
+    );
+    if owner[2] != owner[1] {
+        assert!(
+            !plan.units[owner[2]].imports.contains(&3),
+            "h imported into a later caller's unit: {plan:?}"
+        );
+    }
+    if owner[4] != owner[5] {
+        assert!(
+            !plan.units[owner[5]].imports.contains(&4),
+            "s imported: {plan:?}"
+        );
+    }
+}

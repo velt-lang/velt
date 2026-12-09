@@ -33,7 +33,7 @@ pub(super) fn owners(
     static_refs: &[Refs],
     count: usize,
 ) -> Vec<usize> {
-    let (group, parent) = groups(
+    let (group, parent, _) = groups(
         exported,
         weights,
         refs,
@@ -57,6 +57,10 @@ pub(super) enum Cap {
 ///
 /// A component joins a group only on the same `side` (per function: std's code, the program's,
 /// or module state's: `units::Side`), so no group holds two.
+///
+/// Also, per function whose component started a group of its own only because several groups
+/// refer to it (`shared` below), the group of its first referrer, which it would have joined and
+/// where LLVM could inline it (`units::assemble` imports it into that group's unit instead).
 pub(super) fn groups_of(
     exported: &[bool],
     weights: &[usize],
@@ -64,20 +68,21 @@ pub(super) fn groups_of(
     static_refs: &[Refs],
     cap: usize,
     side: &[u8],
-) -> Vec<usize> {
-    groups(
+) -> (Vec<usize>, Vec<Option<usize>>) {
+    let (group, _, split) = groups(
         exported,
         weights,
         refs,
         static_refs,
         Cap::Weight(cap),
         Some(side),
-    )
-    .0
+    );
+    (group, split)
 }
 
-/// The group of every function, and the parent of every group: the group of the first referrer
-/// of the component that started it. Groups are numbered callers first.
+/// The group of every function, the parent of every group (the group of the first referrer of
+/// the component that started it), and per function split off as shared the group it would
+/// have joined ([`groups_of`]). Groups are numbered callers first.
 fn groups(
     exported_fns: &[bool],
     weights: &[usize],
@@ -85,7 +90,7 @@ fn groups(
     static_refs: &[Refs],
     count: Cap,
     side: Option<&[u8]>,
-) -> (Vec<usize>, Vec<Option<usize>>) {
+) -> (Vec<usize>, Vec<Option<usize>>, Vec<Option<usize>>) {
     let n = weights.len();
     let succ = successors(refs, static_refs);
     let (comp, n_comps) = components(&succ);
@@ -108,6 +113,7 @@ fn groups(
     let side_of =
         |nodes: &[usize]| (side.zip(nodes.iter().find(|&&v| v < n))).map_or(0, |(s, &v)| s[v]);
     let mut parent: Vec<Option<usize>> = Vec::new();
+    let mut split: Vec<Option<usize>> = vec![None; n];
     for c in callers_first(&succ, &comp, &members) {
         let nodes = &members[c];
         let weight: usize = nodes.iter().filter(|&&v| v < n).map(|&v| weights[v]).sum();
@@ -117,12 +123,29 @@ fn groups(
             .flat_map(|&v| preds[v].iter().copied())
             .min_by_key(|&p| (pos[p], p));
         let this_side = side_of(nodes);
-        let joined = first.map(|p| group[p]).filter(|&g| {
+        // With sides (`groups_of`, where a unit's contents must not depend on the rest of the
+        // program), a component that several groups of its side refer to starts a group of its
+        // own: joined to its first referrer's, a new caller earlier in the program moved it, and
+        // the functions after it in that group, to another unit (#2943: a first call of a std
+        // function moved std's string helpers between four units). Referrers on another side
+        // (the program's calls of std) never take it in, so they don't count.
+        let shared = |g: usize| {
+            side.is_some()
+                && (nodes.iter().flat_map(|&v| preds[v].iter()))
+                    .any(|&p| group[p] != g && group_side.get(group[p]) == Some(&this_side))
+        };
+        let would_join = first.map(|p| group[p]).filter(|&g| {
             !exported
                 && weight <= SMALL_COMPONENT_WEIGHT
                 && group_weight[g] + weight <= cap
                 && (side.is_none() || group_side[g] == this_side)
         });
+        let joined = would_join.filter(|&g| !shared(g));
+        if would_join.is_some() && joined.is_none() {
+            for &v in nodes.iter().filter(|&&v| v < n) {
+                split[v] = would_join;
+            }
+        }
         let g = joined.unwrap_or_else(|| {
             group_weight.push(0);
             group_side.push(this_side);
@@ -158,7 +181,7 @@ fn groups(
         }
     }
     group.truncate(n);
-    (group, parent)
+    (group, parent, split)
 }
 
 /// For every node, the nodes of other components that refer to it.

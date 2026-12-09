@@ -57,6 +57,15 @@ const IMPORT_WEIGHT: usize = 40;
 /// (a generated `main`) made its unit slower than the whole program in one unit (long_main_4000:
 /// 218 s against 138 s; without imports 106 s), and buys little at run time.
 const IMPORT_CALLER_WEIGHT: usize = 5_000;
+/// A helper that placement split off from its first referrer's group because several groups call
+/// it (`place::groups_of`) is imported into that referrer's unit up to this weight: there, as
+/// before the split, LLVM can inline it, and a weight before optimization says little about what
+/// is left after it (std's `between`, 190 statements, folds to a few instructions with its
+/// callers' constant arguments: to_fixed +26.8% without it). Every callee up to 400 into every
+/// calling unit cost 20.8% more instructions in todo-api's cold build, and imports into every
+/// unit that calls a split helper changed 13 of 49 units when a new `Error` subclass split more
+/// (#2943).
+const SPLIT_IMPORT_WEIGHT: usize = 400;
 
 /// How one unit's module is made.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -145,7 +154,7 @@ pub(crate) fn plan(program: &vir::Program, count: usize) -> Plan {
         .map(|f| f.linkage == vir::Linkage::Export)
         .collect();
     let owner = place::owners(&exported, &refs.weights, &refs.funcs, &refs.statics, count);
-    assemble(program, &refs, &owner)
+    assemble(program, &refs, &owner, &[])
 }
 
 /// [`plan`] for a count chosen from the program's size (`unit_count` without a request): the
@@ -159,7 +168,7 @@ pub(crate) fn plan_apart(program: &vir::Program, count: usize) -> Plan {
         Some(own) if count >= 2 => {
             let refs = References::of(program);
             let owner = owners_apart(program, &refs, &own, count);
-            assemble(program, &refs, &owner)
+            assemble(program, &refs, &owner, &[])
         }
         _ => plan(program, count),
     }
@@ -177,7 +186,7 @@ pub(crate) fn plan_groups(program: &vir::Program, count: GroupCount) -> Plan {
         .map(|f| f.linkage == vir::Linkage::Export)
         .collect();
     let side: Vec<u8> = (program.funcs.iter()).map(|f| side_of(&f.symbol)).collect();
-    let group = place::groups_of(
+    let (group, split) = place::groups_of(
         &exported,
         &refs.weights,
         &refs.funcs,
@@ -239,7 +248,11 @@ pub(crate) fn plan_groups(program: &vir::Program, count: GroupCount) -> Plan {
         }
     }
     let owner: Vec<usize> = group.iter().map(|&g| number[bucket[g]]).collect();
-    assemble(program, &refs, &owner)
+    // A split helper's first referrer's unit (`SPLIT_IMPORT_WEIGHT`).
+    let split_unit: Vec<Option<usize>> = (split.iter())
+        .map(|s| s.map(|g| number[bucket[g]]))
+        .collect();
+    assemble(program, &refs, &owner, &split_unit)
 }
 
 /// How many units [`plan_groups`] makes: a fixed count (`VELT_CODEGEN_GROUPS=<n>`, one pool), or
@@ -382,7 +395,7 @@ fn owners_apart(
 /// The plan for a given unit of every function (`owner`; units numbered from 0, none empty).
 #[cfg(test)]
 pub(crate) fn plan_placed(program: &vir::Program, owner: &[usize]) -> Plan {
-    assemble(program, &References::of(program), owner)
+    assemble(program, &References::of(program), owner, &[])
 }
 
 /// Weights and references of a program's functions and statics.
@@ -408,8 +421,15 @@ impl References {
     }
 }
 
-/// Imports, declarations and statics of every unit, given the unit of every function.
-fn assemble(program: &vir::Program, refs: &References, owner: &[usize]) -> Plan {
+/// Imports, declarations and statics of every unit, given the unit of every function, and per
+/// function that placement split off from its first referrer's group as shared, that group's unit
+/// (`split`, `place::groups_of`; empty: none).
+fn assemble(
+    program: &vir::Program,
+    refs: &References,
+    owner: &[usize],
+    split: &[Option<usize>],
+) -> Plan {
     let (n, n_statics) = (program.funcs.len(), program.statics.len());
     let (weights, static_refs, refs) = (&refs.weights, &refs.statics, &refs.funcs);
     let used = owner.iter().max().map_or(1, |&u| u + 1);
@@ -447,7 +467,12 @@ fn assemble(program: &vir::Program, refs: &References, owner: &[usize]) -> Plan 
         for &f in &unit.defines {
             let small_caller = weights[f] <= IMPORT_CALLER_WEIGHT;
             for &callee in &refs[f].calls {
-                let small = small_caller && weights[callee] <= IMPORT_WEIGHT;
+                let limit = if split.get(callee).copied().flatten() == Some(u) {
+                    SPLIT_IMPORT_WEIGHT
+                } else {
+                    IMPORT_WEIGHT
+                };
+                let small = small_caller && weights[callee] <= limit;
                 if (small || always_inline(program, callee)) && importable(f, callee) {
                     imports.insert(callee);
                 }
