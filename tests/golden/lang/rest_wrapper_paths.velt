@@ -1,3 +1,4 @@
+// check: no leaks
 // A rest function cast to `() => R` (#4412) reached where the program can't follow the value: an
 // array element, a generic function's parameter, a conversion to another `() => R` first, a call
 // through `any`. Each passes its arguments on, as Node does; `===` still sees one function.

@@ -79,6 +79,17 @@ impl FnCx<'_, '_> {
         (self.cx.ty.array_elem(t)).is_some_and(|e| self.cx.dynamic(e) == Some(Dynamic::Unknown))
     }
 
+    /// Are function type `t`'s parameter and result types settled: no error placeholder (a
+    /// callback's result while a generic call infers it)? Its error set may still be one.
+    fn settled(&self, t: TyId) -> bool {
+        match self.cx.ty.kind(t) {
+            TyKind::FnPtr { params, ret, .. } => {
+                !self.cx.ty.has_error(*ret) && !params.iter().any(|p| self.cx.ty.has_error(*p))
+            }
+            _ => false,
+        }
+    }
+
     /// Does a conversion of a function of type `from` to `exp` test for a rest wrapper
     /// ([`Self::unwrapping_adapter`]): `() => R` to `(p…) => R2`, taking parameters none of
     /// which a call may leave out (a rest array would hold an `undefined` where Node's is
@@ -101,6 +112,8 @@ impl FnCx<'_, '_> {
         };
         // An interface adapter borrows a function parameter in place (`adapt_fn_as`).
         !self.adapting
+            && self.settled(from)
+            && self.settled(exp)
             && self.cx.any.is_some()
             && own.is_empty()
             && !params.is_empty()
@@ -114,13 +127,16 @@ impl FnCx<'_, '_> {
         if self.unwraps_rest(from, exp) {
             return true;
         }
-        let none = |t: TyId| {
-            matches!(self.cx.ty.kind(t), TyKind::FnPtr { params, rest: false, .. } if params.is_empty())
+        let none = |t: TyId| match self.cx.ty.kind(t) {
+            TyKind::FnPtr { params, rest, .. } => params.is_empty() && !rest,
+            _ => false,
         };
         from != exp
             && none(from)
             && none(exp)
             && !self.adapting
+            && self.settled(from)
+            && self.settled(exp)
             && self.cx.any.is_some()
             && !self.frameless()
     }

@@ -119,7 +119,10 @@ impl FnLower<'_, '_> {
         let bare = self.env_without(env, bit);
         let wa = self.cx.wrapper_env_agg();
         let ep = self.operand_place(bare, Ty::Ptr);
-        let kind = Operand::Copy(proj(&proj(&ep, Proj::Deref(Ty::Agg(wa))), Proj::Field(KIND)));
+        let kind = Operand::Copy(proj(
+            &proj(&ep, Proj::Deref(Ty::Agg(wa))),
+            Proj::Field(KIND),
+        ));
         let rest = cint(KIND_REST, Ty::Ptr);
         let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, kind, rest));
         self.assign(out.clone(), Rvalue::Use(is));

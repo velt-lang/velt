@@ -298,7 +298,11 @@ fn rest_wrapper_tags() {
     }
     round_trip(
         "intrinsics",
-        &[Intrinsic::ConcatToString, Intrinsic::IsRestWrapper, Intrinsic::RestOf],
+        &[
+            Intrinsic::ConcatToString,
+            Intrinsic::IsRestWrapper,
+            Intrinsic::RestOf,
+        ],
     );
     let wrapped = [FnWrapped::Local(LocalId(3)), FnWrapped::Rest(LocalId(3))];
     let mut w = Writer::new();

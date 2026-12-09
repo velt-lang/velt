@@ -140,7 +140,14 @@ impl Ctx<'_> {
         self.push_hide(ty, span, None, true, Unwrap::Derived);
     }
 
-    fn push_hide(&mut self, ty: TyId, span: Span, closure: Option<DefId>, rest: bool, unwrap: Unwrap) {
+    fn push_hide(
+        &mut self,
+        ty: TyId,
+        span: Span,
+        closure: Option<DefId>,
+        rest: bool,
+        unwrap: Unwrap,
+    ) {
         if arity(self, ty).is_some() {
             (self.fn_hiding).push(Event::Hide {
                 ty,
@@ -306,12 +313,16 @@ pub(crate) fn check(cx: &mut Ctx) {
         };
         let found = vals.iter().find_map(|v| {
             // A rest wrapper's rest function gets every argument of a widening that unwraps it.
-            (hides.iter().enumerate()).find(|(k, h)| (h.unwrap == Unwrap::No || !unwraps) && match *v {
-                Val::Fn(c) => h.closure == Some(c) && (h.rest || !void_only),
-                Val::At(s) => h.span == s && m.hits(cx, *k, h, None, void_only),
-                Val::Unknown => {
-                    may_be_same(cx, h.ty, from, 0) && m.hits(cx, *k, h, Some(&froms), void_only)
-                }
+            (hides.iter().enumerate()).find(|(k, h)| {
+                (h.unwrap == Unwrap::No || !unwraps)
+                    && match *v {
+                        Val::Fn(c) => h.closure == Some(c) && (h.rest || !void_only),
+                        Val::At(s) => h.span == s && m.hits(cx, *k, h, None, void_only),
+                        Val::Unknown => {
+                            may_be_same(cx, h.ty, from, 0)
+                                && m.hits(cx, *k, h, Some(&froms), void_only)
+                        }
+                    }
             })
         });
         if let Some((_, h)) = found {
