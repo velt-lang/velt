@@ -134,12 +134,14 @@ function ended(e: usize, k: usize, mode: u32, yields: bool): void {
   // `runEnd` and `finish`, a wake's state CAS), the fence that pair needs; a release store would
   // not do (a store then a load may pass each other on x86-64 and arm64).
   const end = m.ld32(k + t.T_FLAGS);
-  if (yields && (end & (t.YIELDS | t.HOLDS | t.TOUCHED | t.SPAWN_FIRST)) === t.YIELDS) {
+  if (yields && (end & (t.YIELDS | t.HOLDS | t.TOUCHED | t.SPAWN_FIRST | t.OPENING)) === t.YIELDS) {
     // A later turn (sched_turn_work.velt).
     tf.yields(k);
     yr.yielded(e, k);
     ri.requeue(e, k, mode);
-  } else if ((end & (t.LOCALS | t.ROOT_DONE | t.HOLDS | t.TOUCHED | t.SPAWN_FIRST)) !== 0) {
+  } else if (
+    (end & (t.LOCALS | t.ROOT_DONE | t.HOLDS | t.TOUCHED | t.SPAWN_FIRST | t.OPENING)) !== 0
+  ) {
     runEnd(e, k, mode);
   } else {
     const was = m.cas32(k + t.T_STATE, t.RUNNING, t.IDLE);
@@ -287,10 +289,10 @@ function runWoken(e: usize, k: usize, fl: u32, rootTurn: usize): void {
  */
 @noInline
 function runEnd(e: usize, k: usize, mode: u32): void {
-  // One load and one test for the three. (Passing in the word `ended` read kept it live through
+  // One load and one test for them all. (Passing in the word `ended` read kept it live through
   // the inlined poll: one more instruction per yield.)
   const end = m.ld32(k + t.T_FLAGS);
-  if ((end & (t.SPAWN_FIRST | t.TOUCHED | t.HOLDS)) !== 0) {
+  if ((end & (t.SPAWN_FIRST | t.TOUCHED | t.HOLDS | t.OPENING)) !== 0) {
     if ((end & t.SPAWN_FIRST) !== 0) {
       // It spawned with input queued (sched_spawn_first.velt `markPoll`).
       sf.polledSpawned(e, k);
@@ -300,6 +302,9 @@ function runEnd(e: usize, k: usize, mode: u32): void {
     }
     if (stdUsed("nodeTimers") && (end & t.HOLDS) !== 0) {
       order.released(e, k);
+    }
+    if (stdUsed("nodeTimers") && (end & t.OPENING) !== 0) {
+      opened(e, k, mode, (end & t.HOLDS) !== 0);
     }
   }
   if (ls.waiting(k)) {
@@ -338,6 +343,20 @@ function runEnd(e: usize, k: usize, mode: u32): void {
     tf.queuedAfter(k, was);
     yr.endedIn(e, k, was);
     ri.requeue(e, k, mode);
+  }
+}
+
+/**
+ * The first poll of `main`'s root `k` ended (sched_task.velt `OPENING`): a look takes it as not
+ * busy from now on, and with other threads at the executor the order moves on, unless its turn's
+ * end did (`held`). A look may have passed over its timers before the poll began, whose start
+ * cleared the mark `timersAfter` reads.
+ */
+@noInline
+function opened(e: usize, k: usize, mode: u32, held: bool): void {
+  t.flags(k, 0, t.OPENING);
+  if (mode !== 0 && !held) {
+    order.busyEnded(e, k);
   }
 }
 

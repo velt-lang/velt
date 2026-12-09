@@ -6,16 +6,20 @@
 // `JsonValue` (`jsonValueString`, its `toString()`), which a template literal writes.
 
 import { JsonValue } from "velt/prelude/json/json_value";
-import { inspectKey, inspectMore, inspectStr } from "velt/lang/hooks/inspect";
+import {
+  HIDDEN,
+  inspectKey,
+  inspectLength,
+  inspectMore,
+  inspectStr,
+  pastDepth,
+} from "velt/lang/hooks/inspect";
 import { hookCall, strByteLen } from "velt/lang/intrinsics";
 
 declare function velt_rt_strbuf_push_str(buf: string, s: string);
 
 /** The array elements Node shows before `... n more items`. */
 const MAX_ARRAY_LENGTH: i64 = 100;
-
-/** Node's inspect depth: containers nested deeper print as `[Array]` / `[Object]`. */
-const DEPTH: u32 = 2;
 
 /**
  * Appends what `console.log` prints for `v` to the builder `buf`: a string raw at the top level
@@ -70,11 +74,13 @@ function inspectAt(buf: string, v: JsonValue, depth: u32): void {
   }
   const array = v.isArray();
   const len = v.len();
-  if (len == 0) {
+  // At `%o`'s depth an array shows its `[length]`, so it is printed (or cut) even when empty.
+  const hidden = array && (depth & HIDDEN) != 0;
+  if (len == 0 && !hidden) {
     velt_rt_strbuf_push_str(buf, array ? "[]" : "{}");
     return;
   }
-  if (depth > DEPTH) {
+  if (pastDepth(depth)) {
     velt_rt_strbuf_push_str(buf, array ? "[Array]" : "[Object]");
     return;
   }
@@ -90,6 +96,9 @@ function inspectAt(buf: string, v: JsonValue, depth: u32): void {
     }
     if (len > shown) {
       inspectMore(buf, (len - shown) as u64);
+    }
+    if (hidden) {
+      inspectLength(buf, len as u64);
     }
     velt_rt_strbuf_push_str(buf, " ]");
     return;

@@ -3,7 +3,8 @@
 // shares, worker 0's (sched.velt `schedBlockOn`, `schedFinish`) and a JS host's turns
 // (sched_host.velt), which run the same steps in calls of the host instead of one loop.
 
-import { inline } from "velt/lang/intrinsics";
+import { inline, stdUsed } from "velt/lang/intrinsics";
+import * as dbg from "./sched_debug";
 import * as end from "./sched_end";
 import * as fg from "./sched_foreign";
 import * as m from "./sched_mem";
@@ -35,16 +36,26 @@ export function rootBegin(e: usize, poll: usize, state: usize, stay: u64): usize
     m.st(k + t.T_TRANSFER, 0);
   } else {
     m.st(k + t.T_POLL, poll);
+    if (stdUsed("nodeTimers")) {
+      // Their poll goes on as the root's first: a timer they set is passed over until its end,
+      // after `main`'s synchronous code and the microtasks (#4624). Before the state's store,
+      // which a look reads first.
+      t.flags(k, t.OPENING, 0);
+    }
     m.store32(k + t.T_STATE, t.SCHEDULED);
   }
   m.st(k + t.T_JOIN_STATE, 0);
   m.st(k + t.T_ROOT, state);
   m.st32(k + t.T_FLAGS, m.ld32(k + t.T_FLAGS) | t.ROOT);
+  // What the synchronous code before printed comes first: another worker may take the root from
+  // this queue and poll it before this thread polls anything.
+  wk.publishPrinted(e);
   wk.push(e, k);
   // The synchronous code before is done: tasks may take the module lock.
   mod.handOver();
   // A park that finds nothing left to happen while it runs ends the program (sched_end.velt).
   m.st(e + t.E_ROOT, k);
+  dbg.handlePause(dbg.OPENING_WINDOW);
   return k;
 }
 

@@ -74,7 +74,10 @@ impl FnLower<'_, '_> {
                     return self.agen_resume(&args[0]);
                 }
                 hir::Callee::Intrinsic(Intrinsic::AsyncGeneratorReturn) => {
-                    return self.agen_close(&args[0]);
+                    let pty = self.sub(inner.ty);
+                    let r = self.cx.promise_result(pty);
+                    let flag = matches!(self.cx.kind(r), TyKind::Bool);
+                    return self.agen_close(&args[0], flag);
                 }
                 hir::Callee::Intrinsic(Intrinsic::PromiseAll) => {
                     let arg = match args.as_slice() {

@@ -24,7 +24,9 @@ use velt_sema::hir::{self, CTy, DefId, TyId};
 use super::c_call::{base_symbol, shown_signature, CDecl, CSig};
 use super::{ice, unit, FnLower};
 use crate::c_struct_abi::{self, Arg, Pass, Ret, StructShape};
-use crate::vir::{self, AggId, CAbi, CParam, CRet, Operand, Place, Proj, Rvalue, Ty};
+use crate::vir::{
+    self, AggId, CAbi, CParam, CRet, ExternFn, ExternId, Operand, Place, Proj, Rvalue, Ty,
+};
 
 /// The C function a [`FnLower::c_call_by_value`] calls.
 pub(super) struct StructCall<'a> {
@@ -53,7 +55,7 @@ impl FnLower<'_, '_> {
             Ty::Unit => unit(),
             t => Operand::Copy(Place::local(me.temp(t))),
         };
-        if !self.by_value_supported(&call, c) {
+        if !self.by_value_supported(&call) {
             return dummy(self);
         }
         // Each struct's aggregate as C lays it out: its twin on wasm32 if it holds a word
@@ -87,7 +89,11 @@ impl FnLower<'_, '_> {
         let ret_shape = ret_agg.map(|a| self.struct_shape(a));
         let conv = c_struct_abi::conv(&self.cx.target)
             .unwrap_or_else(|| ice("a C struct by value on a target without a convention"));
-        let plan = c_struct_abi::classify(conv, &shapes, ret_shape.as_ref());
+        let declared = c.params.len();
+        let variadic = c.variadic.then_some(declared);
+        let plan = c_struct_abi::classify(conv, &shapes, ret_shape.as_ref(), variadic);
+        // How many of the extern's parameters are the declared ones, for a variadic function.
+        let mut fixed = None;
         let (mut vparams, mut cparams, mut vargs) = (vec![], vec![], vec![]);
         let sret = match plan.ret {
             Ret::Sret { size, align } => {
@@ -101,6 +107,9 @@ impl FnLower<'_, '_> {
             _ => None,
         };
         for (k, pass) in plan.args.iter().enumerate() {
+            if k == declared && c.variadic {
+                fixed = Some(vparams.len() as u32);
+            }
             let arg = cargs[k].clone();
             match pass {
                 Pass::Value => {
@@ -155,19 +164,33 @@ impl FnLower<'_, '_> {
             Ret::Words(w) => (Ty::Agg(self.words_agg(w)), CRet::Words),
             Ret::Sret { .. } => (Ty::Unit, CRet::Value),
         };
+        if c.variadic && fixed.is_none() {
+            // No variadic argument: every parameter is a declared one.
+            fixed = Some(vparams.len() as u32);
+        }
         let abi = CAbi {
             params: cparams,
             ret: cret,
+            fixed,
         };
         let link = base_symbol(call.symbol);
-        if let Some((ps, r, _)) = self.cx.extern_signature(link) {
-            let same_abi = (self.cx.extern_map.get(link))
-                .is_some_and(|id| self.cx.externs[id.0 as usize].c_abi.as_ref() == Some(&abi));
-            if ps != vparams.as_slice() || r != vret || !same_abi {
-                let (shown, sig) = (shown_signature(call.symbol, c), CSig::of(c));
-                self.c_clash(call.def, (link, &shown, &sig), call.span);
-                return dummy(self);
-            }
+        let same = match fixed {
+            // A variadic function's call shape: its own extern (`CAbi::fixed`), whose declared
+            // part agrees with the symbol's other extern, if any.
+            Some(n) => self
+                .cx
+                .extern_signature(link)
+                .is_none_or(|(ps, r, v)| v && r == vret && ps == &vparams[..n as usize]),
+            None => self.cx.extern_signature(link).is_none_or(|(ps, r, _)| {
+                let same_abi = (self.cx.extern_map.get(link))
+                    .is_some_and(|id| self.cx.externs[id.0 as usize].c_abi.as_ref() == Some(&abi));
+                ps == vparams.as_slice() && r == vret && same_abi
+            }),
+        };
+        if !same {
+            let (shown, sig) = (shown_signature(call.symbol, c), CSig::of(c));
+            self.c_clash(call.def, (link, &shown, &sig), call.span);
+            return dummy(self);
         }
         let decl = (self.cx.locs.as_ref())
             .and_then(|m| m.loc(call.span).map(|l| m.describe(l)))
@@ -178,7 +201,10 @@ impl FnLower<'_, '_> {
             shown: shown_signature(call.symbol, c),
             sig: CSig::of(c),
         });
-        let id = self.cx.extern_sym_c(link, vparams, vret, false, Some(abi));
+        let id = match fixed {
+            Some(_) => self.cx.c_call_shape(link, vparams, vret, abi),
+            None => self.cx.extern_sym_c(link, vparams, vret, false, Some(abi)),
+        };
         self.cx.externs[id.0 as usize].c_decl = Some(decl);
         let dest = (vret != Ty::Unit).then(|| self.temp(vret));
         self.call(
@@ -279,15 +305,14 @@ impl FnLower<'_, '_> {
 
     /// Whether C structs by value cross on this target, and in this declaration; an error at
     /// the declaration (once) if not.
-    fn by_value_supported(&mut self, call: &StructCall, c: &hir::CImport) -> bool {
-        let why = match (c_struct_abi::supported(&self.cx.target), c.variadic) {
-            (true, false) => return true,
-            (false, _) => format!(
-                "is not supported on {} yet: x86-64 and arm64 (Linux, macOS, Windows) and wasm32 pass them",
-                self.cx.target
-            ),
-            (true, true) => "is not supported in a variadic C function yet".to_string(),
-        };
+    fn by_value_supported(&mut self, call: &StructCall) -> bool {
+        if c_struct_abi::supported(&self.cx.target) {
+            return true;
+        }
+        let why = format!(
+            "is not supported on {} yet: x86-64 and arm64 (Linux, macOS, Windows) and wasm32 pass them",
+            self.cx.target
+        );
         if self.cx.c_clashes_reported.insert(call.def) {
             self.cx.c_clashes.push(
                 velt_common::Diagnostic::error(
@@ -373,5 +398,42 @@ fn flatten(aggs: &[vir::AggLayout], a: AggId, base: u32, out: &mut Vec<(Ty, u32)
             Ty::Agg(inner) => flatten(aggs, inner, base + off, out),
             t => out.push((t, base + off)),
         }
+    }
+}
+
+impl super::Cx<'_> {
+    /// The extern of the calls of variadic C function `symbol` of one shape, which pass a C struct
+    /// among their further arguments (`vir::CAbi::fixed`): `params` every argument's word. Kept
+    /// out of the symbol's map, so the function's other calls keep its extern of the fixed
+    /// parameters; backends declare the symbol once.
+    pub(super) fn c_call_shape(
+        &mut self,
+        symbol: &str,
+        params: Vec<Ty>,
+        ret: Ty,
+        c_abi: crate::vir::CAbi,
+    ) -> ExternId {
+        let same = |e: &ExternFn| {
+            e.symbol == symbol
+                && e.params == params
+                && e.ret == ret
+                && e.c_abi.as_ref() == Some(&c_abi)
+        };
+        if let Some(&id) = (self.c_shapes.iter()).find(|id| same(&self.externs[id.0 as usize])) {
+            return id;
+        }
+        let id = ExternId(self.externs.len() as u32);
+        self.externs.push(ExternFn {
+            symbol: symbol.to_string(),
+            params,
+            ret,
+            noreturn: false,
+            host: None,
+            c_decl: None,
+            variadic: true,
+            c_abi: Some(c_abi),
+        });
+        self.c_shapes.push(id);
+        id
     }
 }
