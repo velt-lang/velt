@@ -193,6 +193,67 @@ own.
 
 Other writes are still counted: #3543's other sites.
 
+#### std's unit without std's files parsed (not yet implemented)
+
+A check by units that loads std's unit from disk still has the loader read and decode every std
+file (`driver/all_std.rs` adds all of them as roots; `Loader::add` parses each, from the
+snapshot), though the unit holds std's checked definitions and the AST fragments their
+signatures need (`units/codec/ast_refs.rs`). In a hello world's check from the unit on disk
+that load is half the time (cachegrind, Linux: the parse stage 16.2 s of 33.9 s; 2,084M
+instructions in all, about 220M of them decoding std's syntax, 60M checking its text is UTF-8,
+and the hashing of its files for the keys).
+
+The unit doesn't need std's syntax to load: `units::disk::load` matches the unit's modules to the
+load's by path, and its definitions are its own. Lowering needs none either; it needs std's files
+in the source map with their text (`velt_vir` `srcloc.rs` line tables, std diagnostics kept in the
+unit). What still reads a std module's syntax in the app's stage:
+
+1. **Import items.** Export resolution (`collect/exports.rs` `imports_of`, used by the export
+   tables of re-exporting `index.velt` files, `export_walk.rs`, `imports.rs` and namespace
+   lookups), module order (`module_state.rs` `evaluates`: a value import or a type-only one) and
+   `js_api.rs` read std's `Import` items.
+2. **Whole-program rewrites** run over every module before the check (`lib.rs`): overloads,
+   generic arrows, alias expansion, namespaces, nested and closure groups. A unit loaded from disk
+   gets std's share of their facts back from what the rewrites of this load found (`install`), and
+   some take std's names as inputs for the program's code (`overloads::std_lookups`,
+   `call_sigs.rs`, `generic_arrows/typed.rs`, `global_this/keys.rs`).
+3. **Scans over every module's syntax:** `generated::has_generated_fns` and the generator's
+   `declares_generated` (std declares generated functions), `any_exported_namespace`,
+   `module_scripts::declare` and `script_tdz::check`, and `typeof` of a std extern
+   (`collect/sigs.rs` `extern_sig`, which `FnInfo::extern_sig` in the unit answers).
+4. **The disk key** hashes every std file's text (`driver/units_key.rs`); the snapshot's hash per
+   file, checked by its size and time, gives the same key without reading them.
+
+The design: when the driver finds std's unit on disk for the key, it loads the program's modules
+only, and std's modules as stubs: path, file (registered with its text from the snapshot, which
+is read, not parsed), and imports, from the std index the build cache keeps
+(`velt_loader::std_index`, which has each module's imports and exports; it lacks the import
+specifiers as written and the type-only flags, which it would add). The unit adds what the app's
+stage reads of std's syntax:
+- each std module's `Import` items, as fragments like the signatures' (1), which keeps
+  `imports_of` and its readers as they are;
+- std's share of the rewrites' facts, which `std_load::add_batch` already merges per batch (2),
+  and the std names the rewrites look up for the program's code, as small lists;
+- a flag for std's generated functions and std's namespace exports (3).
+
+The program's own load is unchanged: a `velt/…` import resolves to a std path as now (file
+existence, case, `std_modules::importable`); following the std module's own imports reads the
+index instead of parsing it, and `#name` imports resolve from `std/imports.velt` and the target's
+conditions. `velt check`'s comparison of the unselected variants of std's `#name` imports
+(`conditional.rs`) depends on std alone and is skipped when the unit is served.
+
+Steps, each measured on its own:
+1. The disk key from the snapshot's hashes, and no variant comparison for a served unit:
+   contained, a small part of the cost.
+2. Import items and the scan flags in the unit; std's modules loaded as stubs from the index when
+   the unit is served. The rewrites still need std's syntax, so this step keeps parsing the
+   modules they read (`overloads`, `generic_arrows`): it measures what stubs save before the
+   larger part.
+3. std's share of the rewrites' facts and their std name lists in the unit; no std file parsed.
+   A program that changes what std's stage makes (`disk::shaped_by_program`) already checks std
+   again, so the rewrites' std inputs are fixed for a served unit; a test compares each fact of a
+   served unit with the same program's check from std's files.
+
 ### The std identity oracle
 
 `VELT_STD_SUMMARY=<file>` makes a check append a line per checked std definition: its name, the
