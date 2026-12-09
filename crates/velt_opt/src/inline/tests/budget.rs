@@ -256,7 +256,7 @@ fn wants_of(p: &Program) -> Vec<u64> {
         brought: FxHashMap::default(),
         hint_origins: FxHashMap::default(),
         made_direct: FxHashMap::default(),
-        share: (1, 1),
+        own_allowances: true,
     };
     wants(p, &mut state, &budget, &sccs)
 }
@@ -405,58 +405,39 @@ fn large_programs_grow_by_a_quarter_past_the_knee() {
     assert!(growth_for(360_000) < 360_000 / 2);
 }
 
-/// Past the knee, a library function's allowance for calls outside loops is the knee's share of
-/// its size, at the program's size rounded down to a power of two times the knee: the share
-/// steps only where the program's size doubles, so an edit leaves library code as it was.
+/// A program past the knee shares one budget among all its functions, the library's too, as the
+/// knee was set for: a library function that inlines one call from its own allowance in a small
+/// program inlines none when the shared budget has nothing left, and a program's size decides
+/// which (examples/http_hello's warm release build retired 16% more instructions with
+/// allowances of their own past the knee).
 #[test]
-fn library_allowances_take_the_knee_s_share_past_it() {
-    use crate::inline::budget::library_share;
-    for size in [0, 51_000, BUDGET_KNEE, BUDGET_KNEE + 1, 2 * BUDGET_KNEE - 1] {
-        let (n, d) = library_share(size);
-        assert_eq!(n, d, "{size}");
-    }
-    let at = |k: u64| {
-        let past = k * BUDGET_KNEE - BUDGET_KNEE;
-        (BUDGET_KNEE + past / 4, k * BUDGET_KNEE)
-    };
-    assert_eq!(library_share(2 * BUDGET_KNEE), at(2));
-    assert_eq!(library_share(360_000), at(4));
-    assert_eq!(library_share(511_999), at(4));
-    assert_eq!(library_share(512_000), at(8));
-}
-
-/// ...so a library function of a large program inlines fewer calls outside loops than the same
-/// function of a small one, while its calls in loops keep their allowance: examples/http_hello's
-/// optimized VIR held 23% more statements than with the knee.
-#[test]
-fn a_large_program_s_library_functions_inline_less_outside_loops() {
-    use crate::inline::budget::library_share;
-    let left = |share: (u64, u64)| {
-        let mut pb = ProgramBuilder::new();
-        let small = pb.add(adder("_V3stdP3libN5small", 35, Linkage::Internal));
-        let plain = pb.add(caller_named(
-            "_V3stdP3libN5plain",
-            &[small],
-            40,
-            Linkage::Export,
-        ));
-        let hot = pb.add(adder("_V3stdP3libN3hot", 100, Linkage::Internal));
-        let looping = pb.add(looping_caller_named("_V3stdP3libN4loop", &[hot]));
-        let mut p = pb.finish();
-        let mut budget = Budget::for_program(&p);
+fn library_functions_of_a_large_program_share_its_budget() {
+    let mut pb = ProgramBuilder::new();
+    let small = pb.add(adder("small", 35, Linkage::Internal));
+    let lib = pb.add(caller_named("_V3stdP3libN1a", &[small], 4, Linkage::Export));
+    let p = pb.finish();
+    assert!(Budget::for_program(&p).own_allowances, "a small program");
+    for own in [true, false] {
+        let mut q = p.clone();
+        let mut budget = Budget::for_program(&q);
         budget.remaining = 0;
-        budget.share = share;
-        run(&mut p, &mut budget, crate::Served::default());
-        assert_valid(&p);
-        let calls = |f: FuncId, of: FuncId| calls_to(&p.funcs[f.0 as usize], of);
-        (calls(plain, small), calls(looping, hot))
-    };
-    let (small_program, small_loop) = left((1, 1));
-    let (large_program, large_loop) = left(library_share(360_000));
-    assert!(small_program < 40, "{small_program}");
+        budget.own_allowances = own;
+        run(&mut q, &mut budget, crate::Served::default());
+        assert_valid(&q);
+        let left = calls_to(&q.funcs[lib.0 as usize], small);
+        assert_eq!(left, if own { 3 } else { 4 }, "own allowances: {own}");
+    }
+    // Past the knee (a padding function makes the program that large).
+    let mut pb = ProgramBuilder::new();
+    let small = pb.add(adder("small", 35, Linkage::Internal));
+    pb.add(caller_named("_V3stdP3libN1a", &[small], 4, Linkage::Export));
+    pb.add(adder(
+        "_V4mainN3pad",
+        BUDGET_KNEE as usize,
+        Linkage::Internal,
+    ));
     assert!(
-        large_program > small_program,
-        "{large_program} vs {small_program}"
+        !Budget::for_program(&pb.finish()).own_allowances,
+        "a large program"
     );
-    assert_eq!((small_loop, large_loop), (0, 0), "in a loop");
 }
