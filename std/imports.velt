@@ -101,9 +101,30 @@ export const imports: Imports = {
   "#heap-c": { wasi: "./lang/hooks/heap_wasi.velt", default: "./lang/hooks/heap_mimalloc.velt" },
   /** Blocks as long-lived as a thread: the C library's, or the runtime's on a JS host. */
   "#mem-lasting": { js: "./lang/hooks/lasting_js.velt", default: "./lang/hooks/lasting_c.velt" },
-  /** stdout and stderr's writer; `#stdout-os`: its OS calls, `#out-libc`: per C library. */
-  "#stdout-sys": { native: "./lang/hooks/out_hooked.velt", default: "./lang/hooks/out_rt.velt" },
-  "#stdout-os": { win32: "./lang/hooks/out_win32.velt", default: "./lang/hooks/out_posix.velt" },
+  /**
+   * stdout and stderr's writer: std's on native targets and WASI, a JS host's runtime's
+   * (out_rt.velt); `#stdout-buffer`: its buffers (one under WASI's one thread), `#stdout-os`: its
+   * OS calls, `#out-libc`: per C library.
+   */
+  "#stdout-sys": {
+    native: "./lang/hooks/out_hooked.velt",
+    wasi: "./lang/hooks/out_hooked_wasi.velt",
+    default: "./lang/hooks/out_rt.velt",
+  },
+  /** The report of stdout's writes (`VELT_STDOUT_STATS=1`): native targets only. */
+  "#stdout-stats": {
+    wasi: "./lang/hooks/stdout_stats_none.velt",
+    default: "./lang/hooks/stdout_stats.velt",
+  },
+  "#stdout-buffer": {
+    wasi: "./lang/hooks/stdout_buffer_one.velt",
+    default: "./lang/hooks/stdout_buffer.velt",
+  },
+  "#stdout-os": {
+    win32: "./lang/hooks/out_win32.velt",
+    wasi: "./lang/hooks/out_wasi.velt",
+    default: "./lang/hooks/out_posix.velt",
+  },
   "#out-libc": {
     darwin: "./lang/hooks/out_darwin.velt",
     linux: "./lang/hooks/out_linux.velt",

@@ -603,11 +603,15 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   without the cache.
 - Prebuilt hook modules (`crates/velt_common/src/std_hooks/prebuilt.rs`,
   `crates/veltc/src/driver/std_cache/prebuilt.rs`; `VELT_PREBUILT_HOOKS=0` turns them off).
-  Executables the std cache serves (above; not WebAssembly, not `VELT_STD_OBJECT=0`) and `velt
-  check` (as a debug build) look up, for each on-demand std module with a `prebuilt` hook that the
+  Executables the std cache serves (above; not `VELT_STD_OBJECT=0`), WebAssembly executables
+  (debug or release, not `--report numbers` or `--host`; the objects `prebuilt::for_target` picks:
+  every module's but `NATIVE_ONLY`'s, one object of the executor for its modules and
+  module_blocks.velt, and on a JS host none of `C_CALLERS`') and `velt check` (as a debug build)
+  look up, for each on-demand std module with a `prebuilt` hook that the
   check calls by `hookCall`, its object in the build cache (kind `stdhook`), under a manifest
   `<cache>/warm/hooks/<hex>`: `<hex>` is BLAKE3 over the header `velt prebuilt hook module 1`,
-  `build_cache::compiler_identity()`, LLVM's optimization flag, the target, the CPU (a release
+  `build_cache::compiler_identity()`, LLVM's optimization flag, the target (an object serves only
+  builds for its own target: wasm32-wasip1's never a JS host's), the CPU (a release
   build's; a debug build's and `velt check`'s is the target's default, and a debug build for a
   CPU without everything the default requires looks up nothing) and the std root, then the
   module's table entry. The manifest lists the object's key, each entry point's VIR signature
