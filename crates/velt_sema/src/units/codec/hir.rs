@@ -617,9 +617,9 @@ enums! {
         247 => ConcatToString,
         248 => CFunctionOf,
         249 => CFunctionCall,
-        250 => IsRestWrapper,
-        251 => RestOf,
-        // 252..=255 are the tags left (a `u8`).
+        253 => IsRestWrapper,
+        254 => RestOf,
+        // 250..=252 are taken by open changes; 255 is the tag left (a `u8`).
     }
 }
 

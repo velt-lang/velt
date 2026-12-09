@@ -286,12 +286,12 @@ fn concat_to_string_is_intrinsic_tag_247() {
     );
 }
 
-/// The rest wrappers' intrinsics (#4412) took 250 and 251, and `FnWrapped::Rest` its tag 2: each
+/// The rest wrappers' intrinsics (#4412) took 253 and 254, and `FnWrapped::Rest` its tag 2: each
 /// reads back as itself.
 #[test]
 fn rest_wrapper_tags() {
     use crate::hir::{FnWrapped, Intrinsic, LocalId};
-    for (i, tag) in [(Intrinsic::IsRestWrapper, 250), (Intrinsic::RestOf, 251)] {
+    for (i, tag) in [(Intrinsic::IsRestWrapper, 253), (Intrinsic::RestOf, 254)] {
         let mut w = Writer::new();
         i.enc(&mut w);
         assert_eq!(w.out, [tag], "{i:?}");
