@@ -78,18 +78,25 @@ int64_t fl_run(int32_t extra_fd) {
   return turns;
 }
 
+/* The turns of the modal loop running (its calls of fl_on_wake so far, the one under way included). */
+static volatile int64_t modal_turns = 0;
+
+int64_t fl_modal_turns(void) { return modal_turns; }
+
 /* A modal loop (a dialog's), with a wake of its own: the main loop's events wait meanwhile. */
 int64_t fl_run_modal(void) {
-  int64_t turns = 1;
+  modal_turns = 1;
   int64_t timeout = fl_on_wake();
   while (!modal_quit) {
     struct pollfd fds[1] = {{modal_fds[0], POLLIN, 0}};
     poll(fds, 1, (int)timeout);
     if (fds[0].revents) drain(modal_fds[0]);
+    modal_turns++;
     timeout = fl_on_wake();
-    turns++;
   }
   modal_quit = 0;
+  int64_t turns = modal_turns;
+  modal_turns = 0;
   return turns;
 }
 
