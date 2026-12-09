@@ -22,6 +22,7 @@ import {
 import { ascending, elementsOf, localeNumber, TypedArray } from "velt/lang/typed_array/base";
 import { layout } from "velt/lang/typed_array/layout";
 import { indexOutOfBounds } from "velt/lang/typed_array/out_of_bounds";
+import { TypedInspect } from "velt/lang/typed_array/typed_inspect";
 import {
   INSPECT,
   TYPED_ARRAY_GET,
@@ -715,8 +716,14 @@ export class Float32Array extends TypedArray implements Iterable<number> {
     return out;
   }
 
-  /** How `console.log` shows the array, like Node: `Float32Array(2) [ 1, 2 ]`. */
-  [INSPECT](): number[] {
-    return this.numbers();
+  /** What `console.log` shows (`Float32Array(2) [ 1, 2 ]`), and `%o`'s hidden fields. */
+  [INSPECT](): TypedInspect {
+    const bytes = this.buf.bytes.length as u64;
+    return {
+      values: this.numbers(),
+      bytesPerElement: 4,
+      byteOffset: this.off as u64,
+      bufferLength: bytes,
+    };
   }
 }
