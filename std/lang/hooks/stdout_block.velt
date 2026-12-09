@@ -4,7 +4,13 @@
 // or the process, outside the leak counters.
 
 import { Ptr } from "velt/ffi/ptr";
-import { addressLoad, addressStore, inline } from "velt/lang/intrinsics";
+import {
+  addressAtomicLoad,
+  addressAtomicStore,
+  addressLoad,
+  addressStore,
+  inline,
+} from "velt/lang/intrinsics";
 
 declare c("c") function malloc$out(n: usize): Ptr<u8> | null;
 declare c("c") function realloc$out(p: Ptr<u8> | null, n: usize): Ptr<u8> | null;
@@ -23,6 +29,21 @@ export const HEADER: usize = 16;
 export function lenOf(b: usize): usize {
   // SAFETY: `b` is a block of this module: its header's first word.
   return unsafe { addressLoad<u64>(b) } as usize;
+}
+
+/** `setLen` after the bytes it counts, for another thread's `lenSeen` (stdout_threads.velt). */
+@inline("always")
+export function storeLen(b: usize, n: usize): void {
+  // SAFETY: as `lenOf`.
+  unsafe {
+    addressAtomicStore<u64>(b, n as u64, "release");
+  }
+}
+
+/** `lenOf` from another thread: the bytes it counts are there (`storeLen`). */
+export function lenSeen(b: usize): usize {
+  // SAFETY: as `lenOf`.
+  return unsafe { addressAtomicLoad<u64>(b, "acquire") } as usize;
 }
 
 @inline("always")

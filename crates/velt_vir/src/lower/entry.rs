@@ -38,6 +38,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
         lw.mark_program_thread();
         // Whether stdout is a terminal, asked before any task can write (std/lang/hooks/stdout.velt).
         lw.init_output();
+        // In a program that hands C Velt code to call: the threads' stdout buffers are listed,
+        // for an uncaught error on a C library's thread (std/lang/hooks/stdout_threads.velt).
+        if lw.cx.hir.c_callbacks {
+            super::hook_calls::track_threads(&mut lw).emit(&mut lw);
+        }
         // `performance.now()`'s time origin, in a program that reads a clock: as near the start
         // of the process as Velt code gets (std/lang/hooks/clock.velt).
         let clock = velt_common::std_hooks::hook_index::clock_start;

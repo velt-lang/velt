@@ -26,6 +26,13 @@ macro_rules! with_stdout_hooks {
             /// This thread's output published: before a package's C call in a program that hands
             /// C Velt code to call (`velt_vir` `lower/c_call.rs`).
             publish_output => lang_hooks_stdout, "publishOutput", sig(() -> void), lowered;
+            /// Before an uncaught error on a C library's thread ends the process: the program's
+            /// threads' output is waited for, bounded (`velt_vir` `lower/c_thunk.rs`).
+            /// `velt_main`'s start in a program that hands C Velt code to call: the threads' buffers
+            /// are listed for `awaitOutput` (`velt_vir` `entry.rs`).
+            track_threads => lang_hooks_stdout, "trackThreads", sig(() -> void), lowered;
+            await_output => lang_hooks_stdout, "awaitOutput", sig(() -> void), lowered,
+                constructs(CFunction, NativeCallback);
             /// `velt_main`'s start: whether stdout is a terminal, asked once before any task
             /// writes (`entry.rs`).
             init_output => lang_hooks_stdout, "initOutput", sig(() -> void), lowered;
@@ -50,6 +57,10 @@ macro_rules! with_stdout_hooks {
             out_flush_bounded => lang_hooks_out_native, "flushBounded", sig(() -> void), prebuilt;
             /// `publishOutput` on a native target or WASI.
             out_publish => lang_hooks_out_native, "publishOutput", sig(() -> void), prebuilt;
+            /// `trackThreads` on a native target.
+            out_track_threads => lang_hooks_out_native, "trackThreads", sig(() -> void), prebuilt;
+            /// `awaitOutput` on a native target.
+            out_await_output => lang_hooks_out_native, "awaitOutput", sig(() -> void), prebuilt;
             /// `threadEnd` on a native target or WASI.
             out_thread_end => lang_hooks_out_native, "threadEnd", sig(() -> void), prebuilt;
             /// `flushIdle` on a native target or WASI.

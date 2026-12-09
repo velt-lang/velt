@@ -98,7 +98,7 @@ unit_fields! {
         frozen_reads,
         cpu_targets, provisional_slots, literal_ifaces, literal_structs, iface_adapters,
         dyn_iface_targets, fn_views, fn_sites, promise_forwarders, nested, nested_locals,
-        decorator_uses, c_exports, c_thunks, key_orders, literal_orders, enclosing_class, static_this, static_copies,
+        decorator_uses, c_exports, c_thunks, any_thread_callbacks, native_callbacks, key_orders, literal_orders, enclosing_class, static_this, static_copies,
         static_copy_of,
         generator_values, delegate_closes, overload_sets, callback_wrappers, kept_fns, kept_consts,
         symbol_keys,

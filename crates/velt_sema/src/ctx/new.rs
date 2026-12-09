@@ -170,6 +170,8 @@ impl<'m> Ctx<'m> {
             decorator_uses: FxHashMap::default(),
             c_exports: vec![],
             c_thunks: vec![],
+            any_thread_callbacks: vec![],
+            native_callbacks: vec![],
             key_orders: vec![],
             literal_orders: vec![],
             enclosing_class: FxHashMap::default(),

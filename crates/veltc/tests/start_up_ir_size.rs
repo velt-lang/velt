@@ -30,8 +30,12 @@ mod test_dir;
 /// `panicExit`, 152), which the report of `VELT_STDOUT_STATS` reached through the check of its
 /// division by a variable; 11,511 with that report dividing by 10 only, and 11,496 since the
 /// inlined stderr writers no longer tell stream 2 from 3 themselves (9,173 to 9,326 on the other
-/// targets).
-const HELLO_BUDGET: usize = 11_600;
+/// targets). 12,024 there (9,646 to 9,875 on the other targets) with the list of the threads' stdout
+/// buffers, which an uncaught error on a C library's thread writes out (std/lang/hooks/
+/// stdout_threads.velt: `own`, 124, `add`, 112, and `done`, 80, kept out of line so the writer's
+/// slow paths call them) and `endThread`'s scan of the
+/// list inlined once into Windows' handler of a thread's exit (+118).
+const HELLO_BUDGET: usize = 12_100;
 
 #[test]
 fn hello_world_with_the_start_up_check_stays_within_its_budget() {

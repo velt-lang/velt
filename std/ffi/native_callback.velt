@@ -1,0 +1,91 @@
+// velt/ffi (internal): `NativeCallback<F>`, a Velt closure C calls through a function pointer and
+// its user data (#2187 step 5, docs/internals/design/c-ffi.md "Native callbacks").
+
+import type { Owned } from "velt/lang/intrinsics/modes";
+import { ptrFromAddress } from "velt/lang/intrinsics/address";
+import { slotPut, slotSize } from "velt/lang/intrinsics";
+import { CFunction } from "./c_function";
+import { CallbackTarget } from "./callback_context";
+import { Ptr } from "./ptr";
+import * as slots from "./callback_slots";
+
+/** How a `NativeCallback` runs when C calls it (`new NativeCallback<F>(closure, options)`). */
+export type NativeCallbackOptions = {
+  /**
+   * `"auto"` (the default): at once on a thread of the program, which only calls back inside a
+   * C call it made; queued to the program from a thread C started (only a `void` `F`). `"any"`:
+   * at once on whatever thread calls, C's own included, where its closure reaches no module
+   * state. Written as a literal.
+   */
+  thread?: "auto" | "any";
+  /** The calls a ring holds for the program to run, from C's threads (default 1024). */
+  capacity?: number;
+};
+
+/**
+ * A Velt closure handed to C: `fn` is the C function C calls (one per function type `F`, made by
+ * the compiler), and `context` the user data C passes back to it, which `F` names as its
+ * `CallbackContext` parameter. The closure takes `F`'s other parameters and returns its result;
+ * it owns what it captured (moved or copied in, as a channel send's value), and runs one call at
+ * a time. `new NativeCallback<F>(closure, options?)` makes one; disposing it (`using`, or its
+ * last reference going) drops the closure, and a later call from C stops the program. An error
+ * thrown out of the closure, or a panic, ends the process as uncaught: nothing unwinds into C.
+ */
+export class NativeCallback<F> {
+  #key: usize;
+
+  /** Made by `nativeCallbackOf` (the compiler's form of `new NativeCallback<F>(closure)`). */
+  constructor(key: usize) {
+    this.#key = key;
+  }
+
+  /** The C function to hand to C for this callback (the same for every callback of `F`). */
+  get fn(): CFunction<F> {
+    // SAFETY: the trampoline of `F`, never 0 (callback_slots.velt `register`).
+    return unsafe { ptrFromAddress<F>(slots.trampolineOf(this.#key)) };
+  }
+
+  /** The user data to hand to C with `fn`: which closure the trampoline runs. */
+  get context(): Ptr<CallbackTarget> {
+    // SAFETY: a key, never 0 and never read through.
+    return unsafe { ptrFromAddress<CallbackTarget>(this.#key) };
+  }
+
+  /** The calls from C's threads dropped because the ring was full. */
+  get dropped(): u64 {
+    return this.#key === 0 ? 0 : slots.droppedOf(this.#key);
+  }
+
+  /** Drops the closure: C must have stopped calling it; a later call stops the program. */
+  [Symbol.dispose](): void {
+    if (this.#key !== 0) {
+      slots.release(this.#key);
+      this.#key = 0;
+    }
+  }
+}
+
+/**
+ * `new NativeCallback<F>(closure, options)` as the compiler makes it: `tramp` and `drain` are the
+ * C function and the drain entry built for `F` and the closure's type `C`; `queueable`: `F`
+ * returns `void`; `words`: the arguments a queued call keeps.
+ */
+export function nativeCallbackOf<F, C>(
+  tramp: usize,
+  drain: usize,
+  closure: Owned<C>,
+  any: bool,
+  queueable: bool,
+  capacity: usize,
+  words: usize,
+): NativeCallback<F> {
+  if (slotSize<C>() !== 16) {
+    panic("ICE: a NativeCallback's closure is not a function value");
+  }
+  const key = slots.register(tramp, drain, any, queueable, capacity, words);
+  // SAFETY: the slot's 16 bytes for its closure, holding none yet.
+  unsafe {
+    slotPut<C>(slots.closureAt(key), closure);
+  }
+  return new NativeCallback<F>(key);
+}

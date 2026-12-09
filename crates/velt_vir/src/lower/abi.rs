@@ -186,6 +186,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Work::ModuleAccess(a) => Self::build_module_access(cx, *a),
             Work::CExport(i) => Self::build_c_export(cx, *i),
             Work::CThunk(d, f) => Self::build_c_thunk(cx, *d, *f),
+            Work::CTrampoline(c, k) => Self::build_c_trampoline(cx, *c, *k),
+            Work::CDrain(c, k) => Self::build_c_drain(cx, *c, *k),
             Work::AddressThunk(def, targs) => Self::build_address_thunk(cx, *def, targs),
         }
     }
