@@ -384,6 +384,20 @@ fn adt_def(cx: &mut Ctx, d: DefId, memo: &mut FxHashMap<DefId, Vec<Option<hir::E
     }
 }
 
+/// The definitions of classes and records made after [`build_defs`] (definitions from `from` on):
+/// a check by units walks std's code for the hooks it demands (`body::lazy_std::hooks_demanded`)
+/// once the definitions are built, and the types it solves there intern records (a C function's
+/// `Out<T>` parameter is a `{ value: T }`), which then had no definition (#4699).
+pub(crate) fn build_late_adts(cx: &mut Ctx, from: usize) {
+    let mut memo: FxHashMap<DefId, Vec<Option<hir::Expr>>> = FxHashMap::default();
+    for i in from..cx.info.len() {
+        if cx.defs[i].is_none() && matches!(cx.info[i], DefInfo::Adt(_)) {
+            let d = DefId(i as u32);
+            cx.defs[i] = Some(Def::Adt(adt_def(cx, d, &mut memo)));
+        }
+    }
+}
+
 /// The definitions of union enums made after [`build_defs`]: `readonly::erase` solves the types
 /// of the program, and a union first written with an unsolved member (a field read narrowed to
 /// `number | (() => number)`, whose function type's errors were a variable) is interned there,

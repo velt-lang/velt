@@ -76,3 +76,51 @@ fn hello_runs_by_units() {
     assert!(out.status.success(), "{said}");
     assert_eq!(String::from_utf8_lossy(&out.stdout), "Hello, units\n");
 }
+
+/// A package's C function with `Out<T>` parameters: `velt check` by units, one unit or std's
+/// apart, checks it as a whole check does. The walk for the hooks a check by units demands runs
+/// once the definitions are built, and the `{ value: T }` records it interned for the
+/// parameters had no definition: the check panicked (#4699, examples/apps/todo-api through
+/// `sqlite`; on Windows any program using `velt/fs`).
+#[test]
+fn a_check_by_units_defines_the_records_of_c_out_parameters() {
+    let dir = test_dir::TestDir::new();
+    let (pkg, app) = (dir.path().join("bind"), dir.path().join("app"));
+    std::fs::create_dir_all(pkg.join("src")).unwrap();
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    let manifest = |fields: &str| {
+        format!("import type {{ Package }} from \"velt/package\";\n\nexport const pkg: Package = {{ {fields} }};\n")
+    };
+    let native = "native: { c: { c: { unchecked: true } } }";
+    let pkg_fields = format!("name: \"bind\", version: \"0.1.0\", {native}");
+    std::fs::write(pkg.join("package.velt"), manifest(&pkg_fields)).unwrap();
+    std::fs::write(
+        pkg.join("src/lib.velt"),
+        "import { Out, Ptr } from \"velt/ffi\";\n\nexport declare c type handle;\n\ndeclare c(\"c\") function bind_open(out: Out<Ptr<handle> | null>, count: Out<u32>): i32;\n\nexport function opened(): boolean {\n  const h = new Out<Ptr<handle> | null>(null);\n  const n = new Out<u32>(0);\n  // SAFETY: both are written before the call returns.\n  const rc = unsafe { bind_open(h, n) };\n  return rc == 0 && h.value !== null && n.value > 0;\n}\n",
+    )
+    .unwrap();
+    let app_fields = "name: \"app\", version: \"0.1.0\", allowNative: [\"bind\"], dependencies: { bind: { path: \"../bind\" } }";
+    std::fs::write(app.join("package.velt"), manifest(app_fields)).unwrap();
+    std::fs::write(
+        app.join("src/main.velt"),
+        "import { opened } from \"bind\";\n\nfunction main() {\n  console.log(opened());\n}\n",
+    )
+    .unwrap();
+    for units in [None, Some("1"), Some("2")] {
+        let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
+        cmd.args(["check"])
+            .current_dir(&app)
+            .env("NO_COLOR", "1")
+            .env("VELT_HOME", dir.path().join("home"))
+            .env("VELT_BUILD_CACHE", "off")
+            .env_remove("VELT_UNITS_DISK")
+            .env_remove("VELT_UNITS_FREEZE");
+        match units {
+            Some(u) => cmd.env("VELT_UNITS", u),
+            None => cmd.env_remove("VELT_UNITS"),
+        };
+        let out = cmd.output().unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "VELT_UNITS={units:?}:\n{said}");
+    }
+}

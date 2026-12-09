@@ -201,7 +201,9 @@ fn build(
 ) -> (hir::Program, Diagnostics) {
     let mut unchecked = finalize::build_defs(&mut cx);
     unchecked.extend(body::lazy_std::units_unreached_hooks(&mut cx));
+    let built = cx.info.len();
     let hooks_demanded = body::lazy_std::hooks_demanded(&mut cx);
+    finalize::build_late_adts(&mut cx, built);
     layout_merge::merge(&mut cx);
     let type_names = readonly::erase(&mut cx, &mut generated);
     cx.debug_distinct_variants();
