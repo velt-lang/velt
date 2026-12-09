@@ -42,22 +42,30 @@ fn a_literal_never_put_into_any_leaves_the_hook_out() {
 
 #[test]
 fn a_read_of_the_method_by_its_name_has_the_hook() {
-    assert!(has_hook(&program("const f: any = o.twice;\nconsole.log(f.call(o));")));
+    assert!(has_hook(&program(
+        "const f: any = o.twice;\nconsole.log(f.call(o));"
+    )));
 }
 
 #[test]
 fn a_read_by_a_computed_key_has_the_hook() {
-    assert!(has_hook(&program("const k = \"tw\" + \"ice\";\nconsole.log(o[k].call(o));")));
+    assert!(has_hook(&program(
+        "const k = \"tw\" + \"ice\";\nconsole.log(o[k].call(o));"
+    )));
 }
 
 #[test]
 fn reflect_get_of_the_method_has_the_hook() {
-    assert!(has_hook(&program("console.log(Reflect.get(o, \"twice\", o).call(o));")));
+    assert!(has_hook(&program(
+        "console.log(Reflect.get(o, \"twice\", o).call(o));"
+    )));
 }
 
 #[test]
 fn a_proxy_has_the_hook() {
-    assert!(has_hook(&program("const p: any = new Proxy(o, {});\nconsole.log(p.twice());")));
+    assert!(has_hook(&program(
+        "const p: any = new Proxy(o, {});\nconsole.log(p.twice());"
+    )));
 }
 
 #[test]
