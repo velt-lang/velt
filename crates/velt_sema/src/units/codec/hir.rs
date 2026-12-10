@@ -24,8 +24,10 @@ structs! {
     HostImport { module, params, ret }
     AdtDef {
         name, kind, generics, fields, is_copy, declared_struct, c_struct, c_type, private_fields,
-        opaque, base, inherited_inits, ctor, dispose, to_string, to_json, inspect, vtable, span,
+        opaque, base, inherited_inits, ctor, dispose, to_string, to_json, inspect, accessors, vtable,
+        span,
     }
+    AccessorDef { name, get, set }
     FieldDef { name, ty, default, optional, private, presence, hidden, cell, weak }
     FieldInit { field, depth, at, init }
     EnumDef { name, generics, variants, is_copy, is_union, span }
@@ -475,6 +477,7 @@ enums! {
         98 => StrCharCodeAt,
         99 => AddressLoad,
         100 => AddressStore,
+        103 => SpreadLen,
         106 => AtomicAddress,
         107 => FutPoll,
         108 => FutDrop,

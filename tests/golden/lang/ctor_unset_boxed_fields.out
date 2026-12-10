@@ -1,0 +1,23 @@
+H {
+  nums: undefined,
+  sqs: undefined,
+  shapes: undefined,
+  pair: undefined,
+  ipair: undefined,
+  p: undefined,
+  sym: undefined,
+  later: undefined,
+  ilater: undefined,
+  arrs: undefined,
+  obj: undefined,
+  iobj: undefined,
+  fobj: undefined
+}
+undefined undefined undefined undefined undefined
+{} 13
+[ 1, 2 ] 1 4 6 7 symbol
+2 3 5 6 7 9
+Gen { item: undefined }
+undefined undefined undefined undefined undefined
+{} 1
+[ 1 ]

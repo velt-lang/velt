@@ -1,0 +1,44 @@
+// check: no leaks
+// `??` chains and `?:` operands on array and tuple fields a constructor let escape unset (#4298):
+// three and four levels (`x.f ?? x.f ?? x.f ?? d`), a `?:` of fields (`(c() ? x.f : x.f) ?? d`,
+// its condition run once), a `?:` inside a chain and one inside another. Each gives `d` where the
+// field is unset, as Node does, where it exited 139. The Node twin is ctor_unset_nullish_deep.mjs.
+class Sq {
+  s: number;
+  constructor(s: number) {
+    this.s = s;
+  }
+}
+let calls = 0;
+function c(): boolean {
+  calls++;
+  return calls % 2 == 1;
+}
+function probe(x: H, w: { h: H }): void {
+  console.log(x.f ?? x.f ?? x.f ?? [6]);
+  console.log(x.f ?? x.f ?? x.f ?? x.f ?? [7]);
+  console.log(w.h.f ?? x.f ?? w.h.f ?? [8]);
+  console.log((c() ? x.f : x.f) ?? [6]);
+  console.log((c() ? x.f : [5]) ?? [6]);
+  console.log((c() ? [5] : x.f) ?? [6]);
+  console.log((c() ? x.f : x.f) ?? x.f ?? [9]);
+  console.log(x.f ?? (c() ? x.f : x.f) ?? [10]);
+  console.log((c() ? (c() ? x.f : [1]) : x.f) ?? [11]);
+  console.log(x.t ?? x.t ?? x.t ?? [new Sq(3), 4]);
+  console.log((c() ? x.t : x.t) ?? [new Sq(5), 6]);
+  console.log("calls", calls);
+}
+class H {
+  f: number[];
+  t: [Sq, number];
+  constructor() {
+    probe(this, { h: this });
+    this.f = [1, 2];
+    this.t = [new Sq(1), 2];
+  }
+}
+console.log("start");
+const h = new H();
+console.log(h.f ?? h.f ?? h.f ?? [6]);
+console.log((c() ? h.f : [5]) ?? [6]);
+console.log("end", calls);

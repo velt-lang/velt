@@ -36,6 +36,11 @@ impl FnLower<'_, '_> {
             self.expr_stmt(iter);
             return;
         }
+        self.note_unset_use(iter, super::unset_reads::UnsetUse::Iterate);
+        // In user code; std's own loops take the box as empty, as Node's `new Set(undefined)`.
+        if self.user_body {
+            self.check_undefined_path(iter, |name| format!("TypeError: {name} is not iterable"));
+        }
         // A table is iterated where it is stored, whatever arrays of its type are in this
         // program: its header is the inline value.
         let table = match consume {

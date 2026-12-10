@@ -901,9 +901,10 @@ export class @C@ extends TypedArray implements Iterable<number> {
     return out;
   }
 
-  /** How `console.log` shows the array, like Node: `@C@(2) [ 1, 2 ]`. */
-  [INSPECT](): number[] {
-    return this.numbers();
+  /** What `console.log` shows (`@C@(2) [ 1, 2 ]`), and `%o`'s hidden fields. */
+  [INSPECT](): TypedInspect {
+    const bytes = this.buf.bytes.length as u64;
+    return { values: this.numbers(), bytesPerElement: @N@, byteOffset: this.off as u64, bufferLength: bytes };
   }
 @EXTRA@}
 """
@@ -1030,6 +1031,7 @@ def main():
                 + imports(t, BASE_NAMES, "velt/lang/typed_array/base")
                 + imports(t, LAYOUT_NAMES, "velt/lang/typed_array/layout")
                 + 'import { indexOutOfBounds } from "velt/lang/typed_array/out_of_bounds";\n'
+                + 'import { TypedInspect } from "velt/lang/typed_array/typed_inspect";\n'
                 + imports(t, KEY_NAMES, "velt/lang/hooks/keys")
                 + 'import { copyBytes, setBytes } from "velt/lang/bytes/copy";\n'
                 + ('import { inline, isExactClass, speciesNew } from "velt/lang/intrinsics";\n' if c == "Uint8Array"

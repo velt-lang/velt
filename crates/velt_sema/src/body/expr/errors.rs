@@ -116,6 +116,7 @@ impl FnCx<'_, '_> {
     ) -> (Option<LocalId>, hir::Block) {
         let ety = self.catch_type(srcs.clone(), span);
         let ety = self.not_fn_catch_type(ety, calls_any, pat, blk, &srcs, span);
+        let ety = self.proxy_call_catch_type(ety, &srcs, calls_any);
         self.handler(srcs, pat, blk, ety, span)
     }
 
