@@ -36,22 +36,37 @@ fn a_callee_with_more_callers_stays_a_call_whichever_caller_comes_first() {
     }
 }
 
-/// Below the knee the rule reads the lowered program's counts in every round
+/// For a library caller the rule reads the lowered program's counts in every round
 /// (`budget::Lowered`), as the optimized-VIR cache's keys hold them: `mid`, called by `first` and
-/// by `second` in the lowered program, stays a call in `first` once `second` no longer calls it
-/// (here its call removed, as inlining or `dead_funcs` elsewhere in the program would), where the
-/// round's own count found it called once and inlined it free whatever the budget.
+/// by `second` (library functions) in the lowered program, stays a call in `first` once `second`
+/// no longer calls it (here its call removed, as inlining or `dead_funcs` elsewhere in the
+/// program would), where the round's own count found it called once and inlined it free.
 #[test]
 fn the_called_once_rule_reads_the_lowered_counts() {
     let mut pb = ProgramBuilder::new();
     let mid = pb.add(adder("mid", 500, Linkage::Internal));
-    let first = pb.add(caller_named("first", &[mid], 1, Linkage::Export));
-    pb.add(caller_named("second", &[mid], 1, Linkage::Export));
+    let first = pb.add(caller_named(
+        "_V3stdP3libN5first",
+        &[mid],
+        1,
+        Linkage::Export,
+    ));
+    pb.add(caller_named(
+        "_V3stdP3libN6second",
+        &[mid],
+        1,
+        Linkage::Export,
+    ));
     let lowered = pb.finish();
     let mut pb = ProgramBuilder::new();
     pb.add(adder("mid", 500, Linkage::Internal));
-    pb.add(caller_named("first", &[mid], 1, Linkage::Export));
-    pb.add(caller_named("second", &[], 1, Linkage::Export));
+    pb.add(caller_named(
+        "_V3stdP3libN5first",
+        &[mid],
+        1,
+        Linkage::Export,
+    ));
+    pb.add(caller_named("_V3stdP3libN6second", &[], 1, Linkage::Export));
     let later = pb.finish();
     for with_lowered in [false, true] {
         let mut p = later.clone();

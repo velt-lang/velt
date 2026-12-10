@@ -173,6 +173,7 @@ fn budget_caps_growth() {
         hint_origins: FxHashMap::default(),
         made_direct: FxHashMap::default(),
         own_allowances: true,
+        own_past_knee: true,
         lowered: Default::default(),
     };
     run(&mut p, &mut budget, crate::Served::default());

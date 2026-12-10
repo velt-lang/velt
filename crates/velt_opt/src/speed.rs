@@ -5,9 +5,9 @@ use velt_vir::vir;
 use crate::*;
 
 /// The `Speed` pipeline over `program`, leaving the bodies of `served` to the inliner alone.
-/// Returns whether library functions spent inline allowances of their own
-/// (`inline::Budget::own_allowances`): the optimized-VIR cache can key their output only then.
-pub(crate) fn run(program: &mut vir::Program, served: Served, t: &mut PassTimings) -> bool {
+/// Returns the inline regime the optimized-VIR cache keys library code under
+/// (`inline::Budget::own_allowances`), `None` when it can key nothing.
+pub(crate) fn run(program: &mut vir::Program, served: Served, t: &mut PassTimings) -> Option<bool> {
     if std::env::var_os("VELT_OPT_KEYS_DUMP").is_some() {
         let params = numrep::params::of(&program.funcs, &program.statics);
         cache::keys::dump(program, &params);

@@ -257,6 +257,7 @@ fn wants_of(p: &Program) -> Vec<u64> {
         hint_origins: FxHashMap::default(),
         made_direct: FxHashMap::default(),
         own_allowances: true,
+        own_past_knee: true,
         lowered: Default::default(),
     };
     wants(p, &mut state, &budget, &sccs)
@@ -406,27 +407,30 @@ fn large_programs_grow_by_a_quarter_past_the_knee() {
     assert!(growth_for(360_000) < 360_000 / 2);
 }
 
-/// A program past the knee shares one budget among all its functions, the library's too, as the
-/// knee was set for: a library function that inlines one call from its own allowance in a small
-/// program inlines none when the shared budget has nothing left, and a program's size decides
-/// which (examples/http_hello's warm release build retired 16% more instructions with
-/// allowances of their own past the knee).
+/// A library function spends an allowance of its own below the knee and past it
+/// (`Budget::own_past_knee`, a quarter of its size plus `LOCAL_SLACK` there): it inlines one call
+/// whatever the program's own code left. With one budget shared past the knee it inlines none
+/// when that has nothing left, and a program's size decides which.
 #[test]
-fn library_functions_of_a_large_program_share_its_budget() {
+fn library_functions_spend_allowances_of_their_own() {
     let mut pb = ProgramBuilder::new();
     let small = pb.add(adder("small", 35, Linkage::Internal));
     let lib = pb.add(caller_named("_V3stdP3libN1a", &[small], 4, Linkage::Export));
     let p = pb.finish();
     assert!(Budget::for_program(&p).own_allowances, "a small program");
-    for own in [true, false] {
+    for (below, past_own, want) in [(true, false, 3), (false, true, 3), (false, false, 4)] {
         let mut q = p.clone();
         let mut budget = Budget::for_program(&q);
         budget.remaining = 0;
-        budget.own_allowances = own;
+        budget.own_allowances = below;
+        budget.own_past_knee = past_own;
         run(&mut q, &mut budget, crate::Served::default());
         assert_valid(&q);
         let left = calls_to(&q.funcs[lib.0 as usize], small);
-        assert_eq!(left, if own { 3 } else { 4 }, "own allowances: {own}");
+        assert_eq!(
+            left, want,
+            "below the knee: {below}, own past it: {past_own}"
+        );
     }
     // Past the knee (a padding function makes the program that large).
     let mut pb = ProgramBuilder::new();
