@@ -12,7 +12,7 @@
 //! - `s` is a local.
 //! - The rest of the block is quiet (quiet.rs, strict): it runs no user code, calls no extern
 //!   but `velt_simd_*` and assigns nothing that needs a drop. So nothing there can grow a
-//!   builder, a `string` the `velt_rt_strbuf_push_*` externs write with no assignment, or replace
+//!   builder, a `string` std's builder functions write with no assignment, or replace
 //!   the owner of a place `s` borrows: the pointer stays right for as long as it is used.
 //! - The rest of the block reads a byte of `s`. Otherwise the pointer would be extra work where
 //!   nothing removes it (a build without optimization), and other code stays as it was.

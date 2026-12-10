@@ -17,16 +17,19 @@
 // and only locals after it: an argument that is a call would make the compiler copy the builder.
 
 import { byteSlice, UNCOUNTED } from "velt/lang/string/byte_slice";
-import { addressArray, strByteAt, strByteLen, strDataAddress, strLen } from "velt/lang/intrinsics";
+import {
+  addressArray,
+  hookCall,
+  strByteAt,
+  strByteLen,
+  strDataAddress,
+  strLen,
+} from "velt/lang/intrinsics";
 import { findByte } from "velt/lang/string/byte_scan";
 import { isHalfNeedle, nextUnit, NO_START } from "velt/lang/string/code_units";
 import { halfFindPos, unitsAfter, unitsText } from "velt/lang/string/half_pos";
 import { findBytes } from "velt/lang/string/needle_scan";
-
-declare function velt_rt_strbuf_new(cap: u64, out: string);
-declare function velt_rt_strbuf_push_str(buf: string, s: string);
-declare function velt_rt_strbuf_push_u8s(buf: string, bytes: u8[], len: u64, units: u64);
-declare function velt_rt_strbuf_finish(buf: string, out: string);
+import { pushU8s } from "velt/lang/string/builder_push";
 
 /** `$`. */
 const DOLLAR: u8 = 0x24;
@@ -45,7 +48,7 @@ function pushRange(buf: string, t: string, a: usize, b: usize) {
   }
   const len = b - a;
   if (len == strByteLen(t)) {
-    velt_rt_strbuf_push_str(buf, t);
+    hookCall("str_append", buf, t);
     return;
   }
   const units: u64 = strLen(t) == strByteLen(t) ? len as u64 : UNITS_UNKNOWN;
@@ -54,7 +57,7 @@ function pushRange(buf: string, t: string, a: usize, b: usize) {
   // is inside its bytes (the caller's range); the view is only read, by the append below, and
   // `t` is never the builder it is appended to.
   const view: u8[] = unsafe { addressArray<u8>(at, len) };
-  velt_rt_strbuf_push_u8s(buf, view, len as u64, units);
+  pushU8s(buf, view, len as u64, units);
 }
 
 /** Appends the text of `s` from position `a` to position `b` to the builder `buf`. */
@@ -64,7 +67,7 @@ function pushUnits(buf: string, s: string, a: u64, b: u64) {
     return;
   }
   const text = unitsText(s, a, b);
-  velt_rt_strbuf_push_str(buf, text);
+  hookCall("str_append", buf, text);
 }
 
 /**
@@ -151,8 +154,7 @@ function replaced(s: string, from: string, to: string, all: bool): string {
   }
   const tn = strByteLen(to);
   const first = findByte(to, DOLLAR, 0, tn);
-  let buf = "";
-  velt_rt_strbuf_new((n + tn) as u64, buf);
+  let buf: string = hookCall("strbuf_new", (n + tn) as u64);
   let copied: u64 = 0;
   while (true) {
     pushUnits(buf, s, copied, p);
@@ -175,8 +177,7 @@ function replaced(s: string, from: string, to: string, all: bool): string {
     }
   }
   pushUnits(buf, s, copied, end);
-  let out = "";
-  velt_rt_strbuf_finish(buf, out);
+  let out: string = hookCall("strbuf_finish", buf);
   return out;
 }
 

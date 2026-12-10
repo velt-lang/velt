@@ -14,14 +14,15 @@ import { inline, noInline, noteStdUse, stateDrop, stdUsed } from "velt/lang/intr
 import * as lk from "./sched_lock";
 import * as l from "./sched_order_list";
 import * as m from "./sched_mem";
-import * as tf from "./sched_turn_fresh";
+import * as th from "./sched_turn_hold";
 
 /**
  * The waker `w` (owned) of a timer's turn the order granted, on any thread (sched_turn_fresh.velt
- * `grantWake`).
+ * `grantWake`), once no rejection waits for a turn's end: held while a decision waits
+ * (sched_turn_hold.velt).
  */
 export function wakeGranted(w: usize): void {
-  tf.grantWake(w);
+  th.grant(w);
 }
 
 /**
@@ -158,12 +159,13 @@ const GRANT_PAUSE = new Atomic<usize>(0);
 
 /**
  * Runs `f(b)` once, between the next grant of order `b` and its wake (`handOver`): the window a
- * busy machine opens by taking the granting thread off its core. For tests: a program that never
- * calls this compiles no check for it.
+ * busy machine opens by taking the granting thread off its core. Gives back the function set
+ * before that no grant took (0: one took it, and runs it or ran it). For tests: a program that
+ * never calls this compiles no check for it.
  */
-export function pauseNextGrant(f: usize): void {
+export function pauseNextGrant(f: usize): usize {
   noteStdUse("orderGrantPause");
-  GRANT_PAUSE.store(f);
+  return GRANT_PAUSE.exchange(f);
 }
 
 /** `handOver`'s test pause (`pauseNextGrant`), once. */

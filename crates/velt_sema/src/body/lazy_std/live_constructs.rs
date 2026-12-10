@@ -7,6 +7,10 @@ use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{self, DefId, TyId, TyKind};
 
+#[path = "live_expr_bits.rs"]
+mod expr_bits;
+pub(super) use expr_bits::{eq_bit, order_bit, pow_bit};
+
 /// The constructs of `w`'s conversions and formatted values.
 pub(super) fn evaluate(cx: &mut Ctx, w: &Walk) {
     let mut present = 0;
@@ -124,6 +128,9 @@ pub(crate) struct Assumed {
     pub(in super::super) module_state: bool,
     /// A promise type that those passes reached ([`super::live::Live::has_promises`]).
     pub(in super::super) promises: bool,
+    /// A host function that a string or a `u8[]` crosses, reached by those passes: the module of
+    /// the glue's conversions (std/host/rt.velt) is loaded from the start.
+    pub(in super::super) host_text: bool,
     /// Hooks (`HOOKS` indexes) that a `hookCall` reached by those passes calls: their modules are
     /// demanded when the call is checked ([`super::hook_stubs`]).
     pub(in super::super) hooks: Vec<usize>,
@@ -153,8 +160,10 @@ pub(crate) fn too_late(cx: &mut Ctx, assumed: &mut Assumed) -> bool {
         || late.record_conversion && !assumed.record_conversion
         || late.tasks && !assumed.tasks
         || late.module_state && !assumed.module_state
-        || late.promises && !assumed.promises;
+        || late.promises && !assumed.promises
+        || late.host_text && !assumed.host_text;
     assumed.constructs |= late.constructs;
+    assumed.host_text |= late.host_text;
     assumed.record_conversion |= late.record_conversion;
     assumed.tasks |= late.tasks;
     assumed.module_state |= late.module_state;
@@ -597,6 +606,7 @@ pub(super) fn demanded_for(present: ConstructSet) -> ConstructSet {
         | Construct::CharCode.bit()
         | Construct::DynamicNumber.bit()
         | Construct::DeepEq.bit()
+        | Construct::View.bit()
         | Construct::StrOrder.bit()
         | Construct::RwLock.bit()
         | Construct::TupleView.bit()
@@ -615,71 +625,9 @@ pub(super) fn demanded_for(present: ConstructSet) -> ConstructSet {
     integer | float | (present & alone)
 }
 
-/// [`Construct::PowFloat`] if `e` is `**` (or `**=`) on floats, [`Construct::PowInt`] if it is
-/// on integers, else nothing.
-pub(super) fn pow_bit(ty: &crate::types::Types, e: &hir::ExprKind) -> ConstructSet {
-    use hir::{BinOp::Pow, ExprKind as E};
-    let (E::Binary {
-        op: Pow, lhs: x, ..
-    }
-    | E::CompoundAssign {
-        op: Pow, place: x, ..
-    }) = e
-    else {
-        return 0;
-    };
-    match ty.kind(x.ty) {
-        TyKind::Float(_) => Construct::PowFloat.bit(),
-        _ if ty.is_int(x.ty) => Construct::PowInt.bit(),
-        _ => 0,
-    }
-}
-
-/// [`Construct::DeepEq`] if `e` is `==` or `!=` on operands that may be aggregates (anything but
-/// a number, a boolean or a string; a type parameter may be one): a `Binary` that lowering
-/// compares by content, or the `Intrinsic::Same` sema makes of `==` on other types (body/expr
-/// `ops.rs`), whose parts lowering may compare by content too, under deep equality's cycle guard
-/// where a value can hold itself (velt_vir `glue/eq_cycles.rs`). Else nothing.
-pub(super) fn eq_bit(ty: &crate::types::Types, e: &hir::ExprKind) -> ConstructSet {
-    use hir::{BinOp, ExprKind as E};
-    let operand = match e {
-        E::Binary {
-            op: BinOp::Eq | BinOp::NotEq,
-            lhs,
-            ..
-        } => lhs.ty,
-        E::Call {
-            callee: hir::Callee::Intrinsic(hir::Intrinsic::Same),
-            args,
-        } => match args.first() {
-            Some(a) => a.ty,
-            None => return 0,
-        },
-        _ => return 0,
-    };
-    match ty.kind(operand) {
-        TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Str => 0,
-        _ => Construct::DeepEq.bit(),
-    }
-}
-
-/// [`Construct::StrOrder`] if `e` is `<`, `<=`, `>` or `>=` on operands that may be strings
-/// (anything but a number or a boolean; a type parameter may be one), else nothing.
-pub(super) fn order_bit(ty: &crate::types::Types, e: &hir::ExprKind) -> ConstructSet {
-    use hir::{BinOp, ExprKind as E};
-    let E::Binary {
-        op: BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq,
-        lhs,
-        ..
-    } = e
-    else {
-        return 0;
-    };
-    match ty.kind(lhs.ty) {
-        TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool => 0,
-        _ => Construct::StrOrder.bit(),
-    }
-}
+/// The prelude's `Proxy` class, by its qualified name ([`def_name`]): a program that has it may
+/// make typed proxies' views ([`Construct::View`]).
+pub(super) const PROXY_CLASS: &str = velt_common::std_item!(lang_proxy, "Proxy");
 
 /// The name that finds function, class or constant `d` again next round.
 pub(in super::super) fn def_name(cx: &Ctx, d: DefId) -> Option<String> {
@@ -765,6 +713,9 @@ pub(super) fn note_program_code(
 ) {
     cx.lazy.live.texts.extend(&w.texts[first_text..]);
     note_program_dyn(cx, &w.into_any[into_any..]);
+    if may_view(cx, &w.conversions[conversions..], &w.into_any[into_any..]) {
+        cx.lazy.live.present |= Construct::View.bit();
+    }
     super::super::tuple_conversions::note_tuple_conversions(
         cx,
         &w.conversions[conversions..],
@@ -780,9 +731,35 @@ pub(super) fn note_program_code(
     }
 }
 
+/// May the program's own code with these conversions of an `any` and these `(value, dynamic)`
+/// types put into one make a view ([`Construct::View`])? Lowering makes an array or record view
+/// only where the program's own code converts an `any` (velt_vir `array_view.rs`
+/// `note_array_view`, `record_view.rs` `note_record_view`): explicitly (`AnyTo`), or in the glue
+/// of what it puts into one, a member written or a method called through the `any` converting its
+/// value or arguments. A conversion to a scalar (`a as number`) makes none, and a scalar put
+/// into an `any` has no such glue.
+fn may_view(cx: &Ctx, conversions: &[TyId], into_any: &[(TyId, TyId)]) -> bool {
+    let scalar = |t: TyId| {
+        matches!(
+            cx.ty.kind(t),
+            TyKind::Int(_)
+                | TyKind::Float(_)
+                | TyKind::Bool
+                | TyKind::Str
+                | TyKind::Unit
+                | TyKind::Never
+                | TyKind::Symbol
+                | TyKind::Literal(_)
+        )
+    };
+    conversions.iter().any(|&t| !scalar(t))
+        || (into_any.iter()).any(|&(v, d)| cx.dynamic(d).is_some() && !scalar(v))
+}
+
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     Assumed {
         frozen, constructs, defs, record_conversion, tasks, hooks, module_state, promises,
+        host_text,
     }
 }

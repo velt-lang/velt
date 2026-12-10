@@ -83,10 +83,23 @@ fn other_array_types_are_unchanged() {
 #[test]
 fn a_loop_runs_its_original_for_a_view_through_a_cold_call() {
     // The loop of `sum` is versioned for the box of `xs` (a parameter the loop does not
-    // change): the test before it calls `velt_rt_array_view_cold` on the way into the original
+    // change): the test before it calls std's `viewCold` on the way into the original
     // (for a view), once, and the copy for a plain array calls nothing.
-    let vir = vir_of(
-        "function sum(xs: string[]): number {
+    let vir = vir_of(COLD_LOOP);
+    let sum: Vec<&str> = vir
+        .split("\nfn#")
+        .filter(|f| f.lines().next().is_some_and(|l| l.contains("sum(")))
+        .collect();
+    assert_eq!(sum.len(), 1, "no single `sum` in the VIR:\n{vir}");
+    let cold = sum[0]
+        .lines()
+        .filter(|l| l.contains("call fn#") && l.contains(velt_common::std_hook_name!(view_cold)))
+        .count();
+    assert_eq!(cold, 1, "{}", sum[0]);
+}
+
+/// The program of [`a_loop_runs_its_original_for_a_view_through_a_cold_call`].
+const COLD_LOOP: &str = "function sum(xs: string[]): number {
   let n = 0;
   for (let i = 0; i < xs.length; i++) {
     n += xs[i].length;
@@ -95,18 +108,41 @@ fn a_loop_runs_its_original_for_a_view_through_a_cold_call() {
 }
 const kids: any = [\"a\", \"bc\"];
 console.log(sum(kids as string[]), sum([\"x\"]));
-",
+";
+
+#[test]
+fn the_cold_call_survives_the_optimizer() {
+    // `viewCold` is an internal function of the program whose only effect is a compare-and-swap
+    // on a word nothing else uses: an optimizer that found it empty (a plain store to that word
+    // goes) would delete it and every call of it, and the loop's original would no longer be
+    // the rare one. The `--release` object still defines it, so a call of it is left.
+    let dir = test_dir::TestDir::new();
+    std::fs::write(dir.path().join("main.velt"), COLD_LOOP).unwrap();
+    let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args([
+            "build",
+            "main.velt",
+            "--release",
+            "--emit",
+            "obj",
+            "-o",
+            "main.o",
+        ])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
     );
-    let sum: Vec<&str> = vir
-        .split("\nfn#")
-        .filter(|f| f.lines().next().is_some_and(|l| l.contains("sum(")))
-        .collect();
-    assert_eq!(sum.len(), 1, "no single `sum` in the VIR:\n{vir}");
-    let cold = sum[0]
-        .lines()
-        .filter(|l| l.contains("call extern#") && l.contains("velt_rt_array_view_cold"))
-        .count();
-    assert_eq!(cold, 1, "{}", sum[0]);
+    let obj = std::fs::read(dir.path().join("main.o")).unwrap();
+    let name = velt_common::std_hook_name!(view_cold).as_bytes();
+    assert!(
+        obj.windows(name.len()).any(|w| w == name),
+        "the `--release` object has no `{}`",
+        velt_common::std_hook_name!(view_cold)
+    );
 }
 
 #[test]
@@ -154,16 +190,16 @@ fn whole_header_copy(rhs: &str) -> bool {
 
 #[test]
 fn a_runtime_function_gets_an_array_of_a_view_type_in_place() {
-    // #1831: `u8[]` is a view type here, so its arrays are boxed. `utf8Decode` passes its
-    // bytes to the runtime's `velt_rt_strbuf_push_u8s` (std/lang/bytes/utf8_text.velt), which
-    // may write an array it is given (its parameter is not `readonly`): the extern gets the box's
-    // own header, not a copy of it in a temporary (whose writes would be lost), and the view's
-    // mirror is written back after the call. (It once was a TCP stream's `readInto` and
-    // `velt_rt_tcp_try_read_into`; std reads streams without the runtime now on WASI and
-    // natively.)
-    const EXTERN: &str = "velt_rt_strbuf_push_u8s(";
+    // #1831: `u8[]` is a view type here, so its arrays are boxed. `fill` of 16 bytes or more
+    // stores to the array with `velt_simd_u8x16_store` (std/lang/bytes/copy.velt `fillBytes`),
+    // which writes the array it is given (its parameter is not `readonly`): the extern gets the
+    // box's own header, not a copy of it in a temporary (whose writes would be lost), and the
+    // view's mirror is written back after the call. (It once was the runtime's builder push of a
+    // `u8[]`'s bytes, and before that a TCP stream's `readInto`; std builds text and reads
+    // streams without the runtime now.)
+    const EXTERN: &str = "velt_simd_u8x16_store(";
     let vir = vir_of(
-        "import { utf8Decode } from \"velt/encoding\";\nconst ns: any = [1];\nconst bs = ns as u8[];\nfunction main() {\n  const buf: u8[] = [104, 105];\n  console.log(bs.length, utf8Decode(buf));\n}\n",
+        "const ns: any = [1];\nconst bs = ns as u8[];\nfunction main() {\n  const buf: u8[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18];\n  buf.fill(7);\n  console.log(bs.length, buf[17]);\n}\n",
     );
     let fns: Vec<&str> = vir
         .split("\nfn#")
@@ -182,7 +218,7 @@ fn a_runtime_function_gets_an_array_of_a_view_type_in_place() {
         .iter()
         .position(|l| l.contains("call extern#") && l.contains(EXTERN))
         .unwrap();
-    // Its second argument is the array (`(buf, bytes, len, units)`).
+    // Its second argument is the array (`(v, to, at)`).
     let arg = exec[call]
         .split_once(EXTERN)
         .and_then(|(_, a)| a.split(',').nth(1))

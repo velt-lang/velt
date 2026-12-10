@@ -1,0 +1,59 @@
+// A conversion that copies an object's fields (`Helper` has an optional field the literal's
+// type lacks, so the layouts differ) moves a local holding a new object when that is the local's
+// only use: the copy is the one object left, so writes to it and identity tests behave as
+// Node's one object does.
+interface Inner {
+  url: string;
+}
+interface Helper {
+  isServer: boolean;
+  inner?: Inner;
+}
+interface Ctx {
+  name: string;
+  helper: Helper;
+}
+
+// Moved into a typed literal's field.
+function makeCtx(inner: Inner): Ctx {
+  const helper = { isServer: true, inner: inner };
+  const c: Ctx = { name: "c", helper: helper };
+  return c;
+}
+
+// Moved as the whole result, made in a loop's body each turn.
+function makeAll(n: number): Ctx[] {
+  const out: Ctx[] = [];
+  for (let i = 0; i < n; i++) {
+    const helper: Helper = { isServer: false };
+    // Its fields in another order than `Ctx`'s.
+    const init = { helper: helper, name: "n" + i };
+    out.push(init);
+  }
+  return out;
+}
+
+// Moved as the result, with a field that converts by copying too.
+function makeNested(): Ctx {
+  const init = { name: "nested", helper: { isServer: true, inner: { url: "/n" } } };
+  return init;
+}
+
+const c = makeCtx({ url: "/" });
+// A write through `any` with a key known only at run time, which may name any field.
+const model: [object, string] = [c.helper, "isServer"];
+const [obj, key] = model;
+(obj as any)[key] = false;
+console.log(c.helper.isServer, c.helper.inner!.url);
+console.log(c.helper === c.helper, (obj as any) === c.helper);
+
+const all = makeAll(2);
+const first: any = all[0];
+first["name"] = "changed";
+console.log(all[0].name, all[1].name, all[0] === all[0]);
+
+const nested = makeNested();
+// A field only the outer copy has: the inner one (a copy of what the local's object holds) is
+// not written.
+(nested as any).name = "renamed";
+console.log(nested.name, nested.helper.inner!.url, nested === nested);

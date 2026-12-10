@@ -79,10 +79,10 @@ fn kit() -> Kit {
         8,
         &[(Ty::Agg(STR_AGG), 0), (Ty::U64, 24)],
     );
-    let clone = pb.ext(STR_CLONE, &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
-    let drop = pb.ext(STR_DROP, &[Ty::Ptr], Ty::Unit, false);
+    let clone = pb.ext("velt_hook_str_clone", &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
+    let drop = pb.ext("velt_hook_str_drop", &[Ty::Ptr], Ty::Unit, false);
     let eq = pb.ext(STR_COMPARE_ENTRY, &[Ty::Ptr, Ty::Ptr], Ty::I32, false);
-    let other = pb.ext("velt_rt_str_append", &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
+    let other = pb.ext("velt_rt_test_store", &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
     let mut fb = FuncBuilder::internal("g", &[Ty::Ptr], Ty::Unit);
     let b = fb.block();
     fb.push(
@@ -478,7 +478,7 @@ fn borrow(mut p: Program) -> (bool, usize) {
         .iter()
         .filter(|b| {
             matches!(&b.term, Terminator::Call { callee, .. }
-                if rt.is(callee, rt.clone) || rt.is(callee, rt.drop))
+                if rt.clone.matches(callee) || rt.drop.matches(callee))
         })
         .count();
     (changed, left)
@@ -673,7 +673,7 @@ fn read_only_runtime_functions_come_from_the_effects_table() {
     let from_bits = pb.ext("velt_rt_math_bits_f64", &[Ty::U64], Ty::F64, false);
     let umulh = pb.ext("velt_rt_math_umulh", &[Ty::U64, Ty::U64], Ty::U64, false);
     let eq = pb.ext("velt_simd_u8x16_load", &[Ty::Ptr], Ty::I32, false);
-    let append = pb.ext("velt_rt_str_append", &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
+    let append = pb.ext("velt_rt_test_store", &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
     let rt = Runtime::find(&pb.finish());
     for id in [bits, from_bits, umulh, eq] {
         assert!(rt.read_only.contains(&id), "extern #{}", id.0);

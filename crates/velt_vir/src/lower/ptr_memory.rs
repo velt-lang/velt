@@ -26,6 +26,8 @@ pub(super) enum Arrived<'a> {
     Returned(&'a str),
     /// An `Out`'s `value` (`cArrived`).
     Out,
+    /// Parameter `k` (from 1) of the `@export` function `name` (c_export_struct.rs).
+    Param(&'a str, usize),
 }
 
 impl FnLower<'_, '_> {
@@ -150,6 +152,7 @@ impl FnLower<'_, '_> {
                 let msg = match (from, path.is_empty()) {
                     (Arrived::Out, _) => format!("Out.value: field `{path}` of the `{s}` read is NULL, and it is declared `Ptr<T>`, which is never NULL; declare it `Ptr<T> | null` if C may leave it NULL"),
                     (Arrived::Returned(f), _) => format!("C function `{f}`: field `{path}` of the `{s}` it returned is NULL, and it is declared `Ptr<T>`, which is never NULL; declare it `Ptr<T> | null` if C may leave it NULL"),
+                    (Arrived::Param(f, k), _) => format!("C passed a `{s}` whose field `{path}` is NULL for parameter {k} of `{f}`, and it is declared `Ptr<T>`, which is never NULL; declare it `Ptr<T> | null` if C may pass NULL"),
                     (Arrived::Read, true) => format!("Ptr.read: the `{s}` read is NULL, and a C pointer declared `Ptr<T>` is never NULL; read a `Ptr<T> | null` where C may leave it NULL"),
                     (Arrived::Read, false) => format!("Ptr.read: field `{path}` of C struct `{s}` is NULL, and it is declared `Ptr<T>`, which is never NULL; declare it `Ptr<T> | null` if C may leave it NULL"),
                 };

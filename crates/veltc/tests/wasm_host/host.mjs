@@ -37,6 +37,7 @@ const test = {
   word: () => 0xffffffff,
   echo: (data) => data,
   echoTail: (data) => data.subarray(1),
+  text: (i) => ["ö", "€", "a😀b", "x\uD800y", "😀😀", "äb€😀"][i],
 };
 const write = (stream, data) => writeSync(stream, data);
 const code = await runVelt(bytes, { write, imports: { test }, refs });

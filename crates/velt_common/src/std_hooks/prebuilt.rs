@@ -19,6 +19,8 @@
 //! - a `bool`: by value, as both backends pass it, a zero-extended byte (as a `u8`);
 //! - a `&string` parameter: the address of the caller's string value (24 bytes), borrowed for
 //!   the call: the callee neither keeps nor releases it;
+//! - a `&mut string` parameter: the address of the caller's string value, which the callee may
+//!   rewrite in place, giving up the reference it held (`strAppend`, `s += t` in place);
 //! - a `string` result: through a trailing out-pointer to 24 bytes the caller provides, which
 //!   the callee fills with a string the caller then owns (and releases);
 //! - a `void` or `never` result: none (a `never` entry point does not return).
@@ -173,6 +175,7 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/sched_foreign_timer",
             "std/lang/hooks/sched_fut_root",
             "std/lang/hooks/sched_gather",
+            "std/lang/hooks/sched_handed_later",
             "std/lang/hooks/sched_host",
             "std/lang/hooks/sched_id",
             "std/lang/hooks/sched_io",
@@ -249,6 +252,7 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/sched_timers",
             "std/lang/hooks/sched_turn_ack",
             "std/lang/hooks/sched_turn_fresh",
+            "std/lang/hooks/sched_turn_hold",
             "std/lang/hooks/sched_turn_order",
             "std/lang/hooks/sched_turn_transit",
             "std/lang/hooks/sched_turn_work",
@@ -263,6 +267,8 @@ const PRIVATE: &[(&str, &[&str])] = &[
     ),
     // The command-line arguments, read once and kept (#2196): `argList` reaches them by role.
     ("lang_hooks_process_argv", &["std/lang/hooks/process_argv"]),
+    // A string's copy and drop (#2196 S4): every program's lowering reaches them by the hooks.
+    ("lang_hooks_str_core", &["std/lang/hooks/str_core"]),
     // std's writer of stdout and stderr (#2196): its buffers, its lock and its counts, which the
     // program reaches through its entries alone (std/lang/hooks/out_hooked.velt).
     (
@@ -319,8 +325,10 @@ const THREAD_SHARED: &[(&str, &[&str])] = &[
     // The executor on WebAssembly prints, translates string positions and reads the clock as the
     // program does: the console's per-thread marks, the translation cache, WASI's clock buffer;
     // the thread's record of `RwLock` readers, which the executor reads too (a pool thread
-    // gives it back at its end, sched_blocking.velt); and the end of a panic's mark of a thread
-    // already ending the process (panic.velt `EXITING`), as the program's own panics read it.
+    // gives it back at its end, sched_blocking.velt); the end of a panic's mark of a thread
+    // already ending the process (panic.velt `EXITING`), as the program's own panics read it; and
+    // where the thread's last error was thrown (thrown_at.velt), which an uncaught error's report
+    // reads, as the program's own throws write it.
     (
         EXECUTOR,
         &[
@@ -328,6 +336,7 @@ const THREAD_SHARED: &[(&str, &[&str])] = &[
             "std/lang/hooks/panic",
             "std/lang/hooks/process",
             "std/lang/hooks/rw_self",
+            "std/lang/hooks/thrown_at",
             "std/lang/string/positions",
         ],
     ),
@@ -349,8 +358,7 @@ const THREAD_SHARED: &[(&str, &[&str])] = &[
 /// from the `noteStdUse(name)` the program reaches) that code outside its modules notes. The
 /// object is compiled once for every program, so its world notes them all: a guard turned on
 /// takes the general path, right for any program (the executor's Node timer order, empty in a
-/// program without Node timers). A fact its own modules note needs no entry: the object reaches
-/// them.
+/// program without Node timers). A fact its modules note needs no entry: the object reaches them.
 const FACTS_ON: &[(&str, &[&str])] = &[
     // std/prelude/timers.velt and std/task/signal_timeout.velt note it.
     (EXECUTOR, &["nodeTimers"]),
@@ -502,8 +510,8 @@ const NATIVE_ONLY: &[&str] = &["lang_hooks_mutex_slow"];
 const C_CALLERS: &[&str] = &["lang_hooks_weak", "lang_hooks_out_native"];
 
 /// Can a hook of signature `sig` be prebuilt: a function, neither generic, `async` nor
-/// throwing, whose parameters are numbers and `bool`s (by value) and `&string`s, and whose
-/// result is a number, a `bool`, a `string`, `void` or `never` (module docs)?
+/// throwing, whose parameters are numbers and `bool`s (by value), `&string`s and `&mut string`s,
+/// and whose result is a number, a `bool`, a `string`, `void` or `never` (module docs)?
 pub const fn scalar(sig: &Sig) -> bool {
     let Sig::Fn(f) = sig else {
         return false;
@@ -522,7 +530,9 @@ const fn scalar_params(f: &FnSig) -> bool {
         let ok = match p.mode {
             Mode::Value => number(&p.ty),
             Mode::Borrow => matches!(p.ty, T::Str),
-            Mode::BorrowMut | Mode::Owned => false,
+            // A string the callee may rewrite in place (`strAppend`), by the caller's address.
+            Mode::BorrowMut => matches!(p.ty, T::Str),
+            Mode::Owned => false,
         };
         if !ok {
             return false;

@@ -1,0 +1,40 @@
+// check: also with VELT_THREADS=1
+// Two promises handed as spawn arguments to a task that keeps them in module state, one rejecting
+// after a microtask, one after a yield: `main` claims each in its turn, as in Node (#4271 review).
+class Boom extends Error {}
+
+async function rejMicro(w: string): Promise<number> throws Boom {
+  await Promise.resolve(0);
+  console.log("throwing", w);
+  throw new Boom(w);
+}
+
+async function rejYield(w: string): Promise<number> throws Boom {
+  await yieldNow();
+  console.log("throwing", w);
+  throw new Boom(w);
+}
+
+let held: Promise<number>[] = [];
+
+async function parkArg(a: Promise<number>, b: Promise<number>): Promise<void> {
+  held.push(a);
+  held.push(b);
+}
+
+async function main(): Promise<void> {
+  await spawn(parkArg(rejMicro("k0"), rejYield("k1")));
+  for (let i: i64 = 0; i < 2; i++) {
+    const q = held.shift();
+    if (q !== undefined) {
+      try {
+        await q;
+      } catch (e) {
+        console.log("caught", i);
+      }
+    }
+  }
+  console.log("done");
+}
+
+await main();

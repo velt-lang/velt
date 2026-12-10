@@ -1,0 +1,19 @@
+// Async host functions of numbers only, one of which rejects: the rejection's name and message
+// are strings, so the program gets std's host string exports (host/promise.velt loads the host
+// values module) although none of its host functions passes a string
+// (crates/veltc/tests/wasm_goldens.rs `async_host_functions_under_node`).
+
+import { IoError } from "velt/io";
+
+declare host("test") async function num(n: i32): Promise<i32>;
+declare host("test") async function failNum(n: i32): Promise<i32>;
+
+async function main() {
+  console.log(await num(20));
+  try {
+    console.log(await failNum(7));
+  } catch (e) {
+    const err: IoError = e;
+    console.log(`${err.code}: ${err.message}`);
+  }
+}
