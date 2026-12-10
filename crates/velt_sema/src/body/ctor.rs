@@ -165,6 +165,12 @@ impl FnCx<'_, '_> {
         flow.logical = self.logical_reads();
         flow.super_ctor = base_ctor;
         let end = flow.block(block, Some(vec![]));
+        // A closure made here lets `this` escape only if it captures it (#4298).
+        for (d, set) in std::mem::take(&mut flow.closures) {
+            if !self.cx.this_free_closures.contains(&d) {
+                flow.escape(&set);
+            }
+        }
         // `this` escaped before these fields were assigned: every read of them is tested
         // (`ctor_reads`, `hir::Program::unset_fields`).
         if !self.cx.scopes[self.module].is_std {
