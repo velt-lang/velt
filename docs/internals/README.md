@@ -142,7 +142,8 @@ and the test tiers, see [CONTRIBUTING.md](../../CONTRIBUTING.md).
    chains grouped up to a fixed size, each group in the unit a hash of its first function's
    symbol picks, so a release build after an edit recompiles the units of the functions the edit
    changed (and of those that import their bodies) and takes the others from the build cache.
-   Calls that would grow a
+   Past the inliner's knee (64,000) an edit also changes what library functions inline, so more
+   units are compiled again. Calls that would grow a
    function past velt_opt's caller limit are `noinline` (`velt_codegen_llvm::inlining`), so LLVM's
    inliner never merges a program into one huge function.
 7. **Link** (`velt_link`): the toolchain's bundled lld with a link kit for the target, else the

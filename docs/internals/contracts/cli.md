@@ -169,7 +169,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   per 24 000 statements of std's code and one per 4 000 of the program's own and its packages',
   each function in the unit (of its kind) a hash of its call-chain group's first symbol picks,
   so a unit's contents depend on its own functions and an edit recompiles the units of the
-  functions it changed. `$VELT_CODEGEN_GROUPS` = N takes N such units, `0` the
+  functions it changed (after inlining, which past the inliner's knee changes library functions
+  too). `$VELT_CODEGEN_GROUPS` = N takes N such units, `0` the
   contiguous split by size instead (one per 16 000, at most 4; above 800 000 statements, one
   per 200 000, at most 16). `$VELT_CODEGEN_UNITS` = N overrides both (N contiguous units, at
   most the core count; `1`: no split).

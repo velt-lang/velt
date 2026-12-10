@@ -7,7 +7,10 @@
 //! (`place::groups_of`), and each group goes to the unit that a hash of its first function's
 //! symbol picks, one unit per `GROUP_UNIT_WEIGHT`, so a release build after an edit recompiles
 //! the units of the changed functions and of those importing their bodies, and takes the rest
-//! from the build cache. The contiguous split below (`plan_apart`, `VELT_CODEGEN_GROUPS=0`, or
+//! from the build cache. The changed functions are those whose code changed after inlining: in a
+//! program past the inliner's knee (`velt_opt::inline`), as nearly every split one is, library
+//! functions too, so an edit of examples/http_hello's entry file recompiles between a quarter and
+//! most of its units. The contiguous split below (`plan_apart`, `VELT_CODEGEN_GROUPS=0`, or
 //! `plan` with `VELT_CODEGEN_UNITS`) cuts units of similar size:
 //! - placement (`place`) keeps call chains together: mutually recursive functions and small
 //!   callees go to the unit of their first caller, larger callees next to it, and units are
@@ -311,8 +314,9 @@ fn side_of(symbol: &str) -> u8 {
 const GROUP_UNIT_WEIGHT: usize = 24_000;
 
 /// ...and of the program's own code and its packages', which edits change: an edit recompiles
-/// about one such unit (todo-api's release body edit: 0.23 s of codegen, against 1.04 s in units
-/// of `GROUP_UNIT_WEIGHT`), and a cold build retires 1.3-1.8% more instructions in clang
+/// about one such unit when it changes no library function (todo-api's release body edit, with
+/// inline allowances of their own for library functions: 0.23 s of codegen, against 1.04 s in
+/// units of `GROUP_UNIT_WEIGHT`), and a cold build retires 1.3-1.8% more instructions in clang
 /// (app10k, todo-api).
 const OWN_UNIT_WEIGHT: usize = 4_000;
 
