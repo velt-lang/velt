@@ -572,6 +572,10 @@ pub(crate) struct Ctx<'m> {
     pub poisoned: FxHashSet<(velt_common::FileId, String)>,
     /// What each module exports, computed once (`crate::collect::exports`).
     pub export_memo: std::cell::RefCell<crate::collect::exports::Memo>,
+    /// In the app's stage of a check by units, the state of the last units walk
+    /// (`body::lazy_std::units_live_set`): the next walk goes on from it over the definitions
+    /// added since, instead of walking again from the roots.
+    pub units_walked: Option<crate::body::lazy_std::UnitsWalked>,
     /// For each module, the module each of its import specifiers resolved to
     /// (`exports::import_target`).
     pub import_targets: Vec<FxHashMap<&'m str, usize>>,

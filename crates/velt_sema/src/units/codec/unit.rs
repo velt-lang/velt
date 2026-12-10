@@ -133,7 +133,7 @@ unit_fields! {
         marked_aliases, ext_lookup, impl_index, ext_memo, ext_exists_memo, ext_memo_impls,
         canon_memo, canon_errors, error_member_memo, error_outside_memo, canon_keys, primitive_statics, classes_below, groups,
         shared_memo, pure_fns, subclasses, native_libraries, value_of_classes,
-        decorator_scopes, export_memo, crossing_seen,
+        decorator_scopes, export_memo, crossing_seen, units_walked,
     ],
     empty: [
         // State within one pass or one body's check, empty when a unit is finished.

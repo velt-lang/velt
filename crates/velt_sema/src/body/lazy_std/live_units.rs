@@ -25,25 +25,44 @@ pub(crate) fn walk_units_program(cx: &mut Ctx, entry: Option<DefId>) -> FxHashSe
     let base = cx.unit_base as usize;
     // Lazy std loads part of std ([`units_loaded_modules`]) and seeds the by-name functions of
     // what it loaded; a module live code reaches into is loaded then too (`Ctx::demand_std`).
-    let mut loaded = units_loaded_modules(cx);
-    // ...and the hooks' modules it loads with the prelude whose functions lowering calls by
-    // name with nothing of them in the program: the allocator's, and the methods of a value
-    // held as `any` (`velt_common::std_hooks::any_methods`).
-    for path in [
-        velt_common::std_module!(lang_hooks_heap),
-        velt_common::std_module!(lang_hooks_any_methods),
-        velt_common::std_module!(lang_hooks_any_array_methods),
-    ] {
-        if let Some(m) = crate::collect::exports::std_module(cx, path) {
-            loaded[m] = true;
-        }
-    }
+    let loaded = units_loaded_modules(cx);
     cx.lazy.live.units_loaded = loaded.clone();
     // The module state of the modules loaded: a std module lazy std does not load has none
     // (`module_state::build` keeps the live slots).
     mark_slots(cx, &loaded);
     seed_units(cx, base, &loaded);
     super::super::units_restart(cx);
+    walk_units_on(cx, loaded)
+}
+
+/// [`walk_units_program`] gone on from the state of an earlier walk (in `cx.lazy`), which saw
+/// the definitions below `from`: the definitions added since are seeded as that walk seeded the
+/// program's, and the walk runs to its end again. Lazy std's walk only adds to what is live,
+/// so this ends where a walk from the roots would (`VELT_UNITS_WALK_CHECK` compares them).
+fn walk_units_more(cx: &mut Ctx, from: usize) -> FxHashSet<DefId> {
+    // The modules added since (generated code) and what they import are loaded as a walk from
+    // the roots would load them ([`units_loaded_modules`]).
+    let mut loaded = cx.lazy.live.units_loaded.clone();
+    let now = units_loaded_modules(cx);
+    loaded.resize(now.len(), false);
+    let new: Vec<bool> = (now.iter().zip(&loaded)).map(|(&n, &l)| n && !l).collect();
+    for (l, n) in loaded.iter_mut().zip(&now) {
+        *l |= n;
+    }
+    cx.lazy.live.units_loaded = loaded.clone();
+    // A module slot or C export added since, of a loaded module.
+    mark_slots(cx, &loaded);
+    super::roots::seed_units_from(cx, from.max(cx.unit_base as usize));
+    if new.contains(&true) {
+        units_loaded_more(cx, &loaded, &new);
+        seed_units_named(cx, cx.unit_base as usize, &new);
+    }
+    walk_units_on(cx, loaded)
+}
+
+/// The loop of [`walk_units_program`] from its seeds, with the modules `loaded` so far.
+fn walk_units_on(cx: &mut Ctx, mut loaded: Vec<bool>) -> FxHashSet<DefId> {
+    let base = cx.unit_base as usize;
     // Lazy std's loop: the walk, the hooks the constructs demand, and those that wait for what
     // the program does (the executor's, the record and number-text hooks, C's exports).
     loop {
@@ -214,10 +233,38 @@ pub(crate) fn walks(cx: &Ctx, d: DefId) -> bool {
         || (cx.lazy.units_live_memo.as_ref()).is_none_or(|(_, _, live)| live.contains(&d))
 }
 
-/// [`units_live_set`]'s walk.
+/// The state a units walk ended in, which the next one goes on from (`Ctx::units_walked`).
+#[derive(Clone)]
+pub(crate) struct UnitsWalked {
+    /// Lazy std's state at the walk's end.
+    lazy: Box<super::super::Lazy>,
+    /// How many definition records there were: the walk saw those below it.
+    seen: usize,
+}
+
+/// [`units_live_set`]'s walk: from the roots the first time in a context, after that going on
+/// from where the last one ended ([`walk_units_more`]).
 fn walk_units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {
     let saved = cx.lazy.clone();
-    let mut set = walk_units_program(cx, None);
+    let mut set = match cx.units_walked.take() {
+        Some(w) => {
+            cx.lazy = *w.lazy;
+            let more = walk_units_more(cx, w.seen);
+            if walk_check() {
+                let after = cx.lazy.clone();
+                cx.lazy = saved.clone();
+                let fresh = walk_units_program(cx, None);
+                check_same(cx, &more, &fresh, &after);
+                cx.lazy = after;
+            }
+            more
+        }
+        None => walk_units_program(cx, None),
+    };
+    cx.units_walked = Some(UnitsWalked {
+        lazy: Box::new(cx.lazy.clone()),
+        seen: cx.info.len(),
+    });
     // A hook waiting for what the program does (a record hook, a fallback) that nothing
     // needed: lazy std leaves it unchecked, so its code is not the program's.
     let needed = |cx: &Ctx, d: &DefId| {
@@ -242,6 +289,49 @@ fn walk_units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {
     // transitively (the loader's).
     cx.lazy.units_loaded_memo = import_closure(cx, &loaded);
     set
+}
+
+/// `VELT_UNITS_WALK_CHECK`: every units walk that goes on from an earlier one is compared with a
+/// walk from the roots, and a difference is an internal error.
+fn walk_check() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VELT_UNITS_WALK_CHECK").is_some_and(|v| v != "0"))
+}
+
+/// [`walk_check`]: the walk that went on found `more` and ended in `after`; the walk from the
+/// roots found `fresh` and ended in `cx.lazy`.
+fn check_same(
+    cx: &Ctx,
+    more: &FxHashSet<DefId>,
+    fresh: &FxHashSet<DefId>,
+    after: &super::super::Lazy,
+) {
+    let name = |d: &DefId| match &cx.info[d.0 as usize] {
+        DefInfo::Fn(f) => f.name.clone(),
+        _ => format!("#{}", d.0),
+    };
+    let only = |a: &FxHashSet<DefId>, b: &FxHashSet<DefId>| {
+        let mut v: Vec<String> = a.difference(b).map(name).collect();
+        v.sort();
+        v.truncate(20);
+        v
+    };
+    let (f, a) = (&cx.lazy.live, &after.live);
+    let same = more == fresh
+        && f.present == a.present
+        && f.units_loaded == a.units_loaded
+        && f.waiting == a.waiting;
+    assert!(
+        same,
+        "ICE: a units walk that went on differs from one from the roots: only on {:?}, only \
+         fresh {:?}, constructs {:x}/{:x}, loaded same {}, waiting same {}",
+        only(more, fresh),
+        only(fresh, more),
+        a.present,
+        f.present,
+        f.units_loaded == a.units_loaded,
+        f.waiting == a.waiting,
+    );
 }
 
 /// The modules the program's modules, the prelude's, those lowering calls into by name
@@ -275,8 +365,26 @@ fn import_closure(cx: &Ctx, reached: &[bool]) -> Vec<bool> {
 }
 
 /// The modules lazy std loads before the check demands more: the program's,
-/// the std modules a program module imports directly, and the prelude's (`std/prelude/…`).
+/// the std modules a program module imports directly, the prelude's (`std/prelude/…`), and the
+/// hooks' modules it loads with the prelude whose functions lowering calls by name with nothing
+/// of them in the program: the allocator's, and the methods of a value held as `any`
+/// (`velt_common::std_hooks::any_methods`).
 pub(crate) fn units_loaded_modules(cx: &Ctx) -> Vec<bool> {
+    let mut loaded = program_loaded_modules(cx);
+    for path in [
+        velt_common::std_module!(lang_hooks_heap),
+        velt_common::std_module!(lang_hooks_any_methods),
+        velt_common::std_module!(lang_hooks_any_array_methods),
+    ] {
+        if let Some(m) = crate::collect::exports::std_module(cx, path) {
+            loaded[m] = true;
+        }
+    }
+    loaded
+}
+
+/// [`units_loaded_modules`]' modules of the program, its direct imports and the prelude.
+fn program_loaded_modules(cx: &Ctx) -> Vec<bool> {
     let mut loaded = vec![false; cx.modules.len()];
     for m in 0..cx.modules.len() {
         let module = &cx.modules[m];

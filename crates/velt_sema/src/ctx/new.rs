@@ -28,6 +28,7 @@ impl<'m> Ctx<'m> {
             root,
             gen: Default::default(),
             export_memo: Default::default(),
+            units_walked: None,
             import_targets,
             loads: None,
             loads_added: 0,
