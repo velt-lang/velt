@@ -192,8 +192,10 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   `$VELT_LLVM_BIN` is set, the clang of the pinned zig, downloaded on first use),
   `wasm-ld` (`$VELT_LINKER`, the bundled lld, rustup's `rust-lld`, `wasm-ld` on PATH) and
   `libvelt_rt_wasm.a` (`$VELT_RT_LIB`, else cargo's `target/<triple>/<profile>/`, else
-  `<prefix>/lib/<triple>/`, where a release ships the `wasm32-unknown-unknown` one). WASI builds
-  also need wasi-libc (`$VELT_WASI_SYSROOT`, else rustup's `wasm32-wasip1` target). `run` executes
+  `<prefix>/lib/<triple>/`, where a release ships the `wasm32-unknown-unknown` one, else, for
+  WASI, `<prefix>/lib/targets/wasm32-wasip1/`, the target pack `velt target add wasm32-wasip1`
+  installs). WASI builds also need wasi-libc (`$VELT_WASI_SYSROOT`, else beside the runtime, where
+  the target pack ships it, else rustup's `wasm32-wasip1` target). `run` executes
   WASI modules with `$VELT_WASM_RUNNER <module> <args>` or `wasmtime run --dir=. <module> <args>`;
   browser builds also write the JS glue `velt_web.mjs` next to the module, and `run` executes them
   with `node velt_web.mjs <module>`.
@@ -603,11 +605,15 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   without the cache.
 - Prebuilt hook modules (`crates/velt_common/src/std_hooks/prebuilt.rs`,
   `crates/veltc/src/driver/std_cache/prebuilt.rs`; `VELT_PREBUILT_HOOKS=0` turns them off).
-  Executables the std cache serves (above; not WebAssembly, not `VELT_STD_OBJECT=0`) and `velt
-  check` (as a debug build) look up, for each on-demand std module with a `prebuilt` hook that the
+  Executables the std cache serves (above; not `VELT_STD_OBJECT=0`), WebAssembly executables
+  (debug or release, not `--report numbers` or `--host`; the objects `prebuilt::for_target` picks:
+  every module's but `NATIVE_ONLY`'s, one object of the executor for its modules and
+  module_blocks.velt, and on a JS host none of `C_CALLERS`') and `velt check` (as a debug build)
+  look up, for each on-demand std module with a `prebuilt` hook that the
   check calls by `hookCall`, its object in the build cache (kind `stdhook`), under a manifest
   `<cache>/warm/hooks/<hex>`: `<hex>` is BLAKE3 over the header `velt prebuilt hook module 1`,
-  `build_cache::compiler_identity()`, LLVM's optimization flag, the target, the CPU (a release
+  `build_cache::compiler_identity()`, LLVM's optimization flag, the target (an object serves only
+  builds for its own target: wasm32-wasip1's never a JS host's), the CPU (a release
   build's; a debug build's and `velt check`'s is the target's default, and a debug build for a
   CPU without everything the default requires looks up nothing) and the std root, then the
   module's table entry. The manifest lists the object's key, each entry point's VIR signature

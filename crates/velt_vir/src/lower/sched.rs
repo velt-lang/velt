@@ -9,7 +9,7 @@
 //! (`velt_rt_fut_transfer`), the microtask step of `await`
 //! (`velt_rt_await_tick`, `_ready`), the
 //! prelude's microtasks (`velt_rt_microtask`), the process lifetime (keep-alive references,
-//! a due `unref()`'d timer's question, the top-level `await` waiting now: `velt_rt_tla_at`),
+//! a due `unref()`'d timer's question),
 //! `sleep` (`velt_rt_sleep`) and the prelude's Node timer order (`velt_rt_timer_new`, `_turn`,
 //! `_again`, `_clear`, `_free`), and at the end of `velt_main` the tasks still alive. A pinned
 //! spawn (`spawn(p, { worker })`) is a task of the executor's worker it names. The choice is made
@@ -78,6 +78,9 @@ impl FnLower<'_, '_> {
             hooks::sched_export_enter(self).emit(self);
         } else {
             hooks::sched_export_exit(self).emit(self);
+            // A foreign loop's handler on the first thread: what it made ready wakes the loop
+            // (entry_foreign.rs).
+            self.foreign_called_back();
         }
     }
 
@@ -343,7 +346,6 @@ impl FnLower<'_, '_> {
                 | Rt::FutPeek
                 | Rt::AwaitTick
                 | Rt::AwaitReady
-                | Rt::TlaAt
                 | Rt::SpawnTarget
                 | Rt::Sleep
                 | Rt::YieldNowFut
@@ -478,10 +480,6 @@ impl FnLower<'_, '_> {
                         .emit(self)
                         .op(),
                 ),
-                (Rt::TlaAt, [site]) => {
-                    hooks::sched_tla_at(self, ty::Str::arg(site.clone())).emit(self);
-                    None
-                }
                 (Rt::AwaitTick, [cx]) => {
                     let cx = self.as_usize(cx.clone());
                     Some(

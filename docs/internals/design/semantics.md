@@ -196,7 +196,7 @@ passes, so type ids stay valid). A program without shares lowers once. `ShareKin
 | Type | Share | When shared |
 |---|---|---|
 | numbers, `bool`, literal and C-like enum types, structs of such fields | bitwise copy | — |
-| `string` | `velt_rt_str_clone` | — |
+| `string` | std's `strClone` (`velt_hook_str_clone`) | — |
 | class instance | count + 1 | the class hierarchy (by root class) gets a count in front of every object |
 | `T[]` | count + 1 | **boxed**: values become a pointer to the `{ data, len, cap }` header in a counted heap block |
 | object literal type that is assigned somewhere (`Program::assigned_objects`), has `[Symbol.dispose]` or holds a `Mutex` | count + 1 | boxed like arrays (a pointer to the fields) |

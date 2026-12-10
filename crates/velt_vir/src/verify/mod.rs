@@ -129,6 +129,25 @@ fn check_extern_signature(p: &Program, i: usize, e: &crate::vir::ExternFn, errs:
         }
         return;
     };
+    // A variadic call shape's extern (`CAbi::fixed`): its further parameters are what a variadic
+    // call passes, and an `F32` word of a struct.
+    if let Some(n) = c.fixed {
+        let further = e.params.get(n as usize..);
+        let ok = further.is_some_and(|ps| {
+            ps.iter().all(|t| {
+                matches!(
+                    t,
+                    Ty::I32 | Ty::U32 | Ty::I64 | Ty::U64 | Ty::F64 | Ty::F32 | Ty::Ptr
+                )
+            })
+        });
+        if !e.variadic || !ok {
+            errs.push(format!(
+                "extern#{i} {name}: a variadic call shape's {n} declared parameters and further ones {:?}",
+                e.params
+            ));
+        }
+    }
     if c.params.len() != e.params.len() {
         errs.push(format!(
             "extern#{i} {name}: c_abi has {} parameters, the extern {}",

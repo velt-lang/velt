@@ -1,0 +1,16 @@
+// A default in a destructuring declaration that reads a name the same pattern binds after it
+// reads it before its declaration: TypeScript's TS2448, and a `ReferenceError` in JavaScript.
+function arrays(xs: number[]): number {
+  const [x = y, y] = xs;
+  return x + y;
+}
+
+function objects(o: { p?: number; q: number }): number {
+  const { p = q, q } = o;
+  return p + q;
+}
+
+function main(): void {
+  console.log(arrays([1, 2]));
+  console.log(objects({ q: 1 }));
+}

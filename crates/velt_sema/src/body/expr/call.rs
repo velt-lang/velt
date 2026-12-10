@@ -31,6 +31,13 @@ impl FnCx<'_, '_> {
         if optional && !self.is_method_member(callee) {
             return self.optional_chain(callee, span, |s, f| s.call_value(f, args, span));
         }
+        if !optional {
+            // `xs.map((x, i, arr) => …)`: the callback's array parameter (#1441).
+            let h = self.array_param_callback(callee, type_args, args, exp, span);
+            if let Some(h) = h {
+                return h;
+            }
+        }
         if let Some(h) = self.checked_key_call(callee, type_args, args, span) {
             return h;
         }
@@ -101,7 +108,28 @@ impl FnCx<'_, '_> {
                 object,
                 prop,
                 optional,
-            } if self.iteration_return_undefined(object, prop, args) => {
+            } if self.iteration_return(object, prop, args) == Some(true) => {
+                self.member_call(object, prop, *optional, type_args, &[], exp, span)
+            }
+            // `it.return(value)`: Velt's iterator results have no room for the value yet (#4497);
+            // said so, and checked as `return()`.
+            ast::ExprKind::Member {
+                object,
+                prop,
+                optional,
+            } if self.iteration_return(object, prop, args) == Some(false) => {
+                self.check_args_loose(args);
+                self.cx.error(
+                    Diagnostic::error(
+                        "`return(value)` can't pass a value to an iterator yet: its result has no \
+                         room for one (#4497)",
+                        span,
+                    )
+                    .with_note(
+                        "call `return()` to close it; through `any`, `(it as any).return(value)` \
+                         gives `{ value, done: true }` as in JavaScript",
+                    ),
+                );
                 self.member_call(object, prop, *optional, type_args, &[], exp, span)
             }
             ast::ExprKind::Member {
@@ -133,26 +161,25 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// Is this `it.return(undefined)` on a generator or an iterator of the prelude (issue
-    /// #1144)?
-    fn iteration_return_undefined(
+    /// Is this `it.return(v)` with one argument on a generator or an iterator of the prelude:
+    /// `Some(true)` for `it.return(undefined)` (issue #1144), `Some(false)` for another value?
+    fn iteration_return(
         &mut self,
         object: &ast::Expr,
         prop: &ast::Ident,
         args: &[ast::Expr],
-    ) -> bool {
+    ) -> Option<bool> {
         let [arg] = args else {
-            return false;
+            return None;
         };
-        if prop.name != "return" || crate::body::narrow::nothing_word(arg) != Some("undefined") {
-            return false;
+        if prop.name != "return" {
+            return None;
         }
-        let Some(t) = self.peek_ty(object) else {
-            return false;
-        };
+        let undefined = crate::body::narrow::nothing_word(arg) == Some("undefined");
+        let t = self.peek_ty(object)?;
         let d = match self.cx.ty.kind(t) {
             TyKind::Adt(d, _) | TyKind::Dyn(d, _) => *d,
-            _ => return false,
+            _ => return None,
         };
         const PROTOCOL: [&str; 7] = [
             "Generator",
@@ -166,6 +193,7 @@ impl FnCx<'_, '_> {
         PROTOCOL
             .iter()
             .any(|n| matches!(self.cx.prelude.get(*n), Some(Item::Def(p)) if *p == d))
+            .then_some(undefined)
     }
 
     fn immediate_closure(&mut self, e: &ast::Expr) -> hir::Expr {
@@ -450,6 +478,11 @@ impl FnCx<'_, '_> {
                 None => self.error_expr(span),
             };
         }
+        // A C function pointer (`CFunction<F>`, #2187 step 5).
+        let f = match self.c_function_call(f, args, span) {
+            Ok(h) => return h,
+            Err(f) => f,
+        };
         let (params, ret, throws, rest) = match self.cx.ty.kind(f.ty).clone() {
             TyKind::FnPtr {
                 params,

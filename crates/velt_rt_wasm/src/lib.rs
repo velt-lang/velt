@@ -4,16 +4,14 @@
 //! velt_link).
 //!
 //! Two kinds of modules:
-//! - **shared with velt_rt**, compiled from `crates/velt_rt/src` (`#[path]`): strings, string
-//!   methods and builders, number formatting, byte buffers
-//!   and their bulk operations, BigInts, results, object handles, HTML escaping and memory. Their
-//!   `repr(C)` types put a pointer only where an 8-byte field follows, so on wasm32 each pointer
-//!   occupies the first half of its 8-byte VIR slot (see `velt_codegen_llvm`'s
-//!   `Target::wide_pointer_slots`): identical layouts, identical behavior.
-//! - **own**: `platform` (host services per target), `host` (what host functions and `HostRef`
-//!   need of the JS glue), `host_turn` (the exit code of a program that hands no root to the
-//!   turns a JS host drives, std's), `entry`, `io`,
-//!   `panic` and `shared`. Every function has exactly the signature
+//! - **shared with velt_rt**, compiled from `crates/velt_rt/src` (`#[path]`): the string value's
+//!   layout (strings are std's), byte buffers and memory. Their `repr(C)` types put
+//!   a pointer only where an 8-byte field follows, so on wasm32 each pointer occupies the first
+//!   half of its 8-byte VIR slot (see `velt_codegen_llvm`'s `Target::wide_pointer_slots`):
+//!   identical layouts, identical behavior.
+//! - **own**: `platform` (host services per target), `host_turn` (the exit code of a program that
+//!   hands no root to the turns a JS host drives, std's), `entry`, `io` and
+//!   `panic`. Every function has exactly the signature
 //!   `std/*.velt` declares (WebAssembly links only exact matches;
 //!   crates/velt_rt/tests/std_externs.rs checks both runtimes).
 //!
@@ -30,8 +28,6 @@ pub mod bytes;
 pub mod entry;
 #[path = "../../velt_rt/src/freed.rs"]
 pub mod freed;
-pub mod handle;
-pub mod host;
 #[cfg(any(test, all(target_family = "wasm", target_os = "unknown")))]
 pub mod host_turn;
 pub mod io;
@@ -39,21 +35,7 @@ pub mod io;
 pub mod mem;
 pub mod panic;
 pub mod platform;
-#[path = "../../velt_rt/src/result.rs"]
-pub mod result;
-pub mod shared;
-#[path = "../../velt_rt/src/statics.rs"]
-pub mod statics;
 #[path = "../../velt_rt/src/str/mod.rs"]
 pub mod str;
-#[path = "../../velt_rt/src/str_array.rs"]
-pub mod str_array;
-#[path = "../../velt_rt/src/str_ops/mod.rs"]
-pub mod str_ops;
-#[path = "../../velt_rt/src/strbuf.rs"]
-pub mod strbuf;
-pub mod top_level_await;
-#[path = "../../velt_rt/src/view.rs"]
-pub mod view;
 
 pub use crate::str::VeltStr;

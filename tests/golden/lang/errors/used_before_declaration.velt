@@ -1,0 +1,23 @@
+// A name read before its later declaration in the same block, where the name would otherwise
+// find an outer function or variable: TypeScript reports TS2448 and JavaScript throws a
+// `ReferenceError` (#2333). Also in the declaration's own initializer (`let total = total(...)`).
+function started(): number {
+  return 1;
+}
+
+function total(n: number): number {
+  return n * 2;
+}
+
+function main(): void {
+  console.log(started());
+  const started = 2;
+  console.log(started);
+  if (started > 1) {
+    let total = total(3) + 1;
+    console.log(total);
+  }
+  const later = () => late;
+  const late = 5;
+  console.log(later());
+}

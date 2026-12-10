@@ -1,0 +1,119 @@
+// `x as T` of a `T | undefined` that the program tests for a nothing keeps the option, as
+// TypeScript's value does (#4596): the tested operand of `??`, `||`, `&&`, `!`, `? :`, a
+// comparison with `null` or `undefined` and a `?.` chain, and a `const` whose every use is such a
+// test, an `if` / `while` condition or a use a test narrows (after `if (!p) return;`, in a
+// closure made there too). Elsewhere the cast reads the present value (cast_present_value): a
+// variable read where no test narrows it, a strict comparison with the nothing the option does
+// not hold (`=== null` of a `T | undefined`), and a `let` written after its test. Node twin:
+// cast_kept_option.mjs.
+
+interface Pet {
+  name: string;
+  age: number;
+  inner?: Pet;
+}
+
+function find(pets: Pet[], name: string): string {
+  const p = pets.find((x) => x.name === name) as Pet;
+  if (!p) {
+    return "none";
+  }
+  return p.name + " " + p.age.toString();
+}
+
+function firstAge(pets: Pet[], min: number): number {
+  const p = pets.find((x) => x.age >= min) as Pet;
+  if (p === undefined) return -1;
+  return p.age;
+}
+
+function guarded(pets: Pet[], name: string): string {
+  const p = pets.find((x) => x.name === name) as Pet;
+  if (p == null) throw new Error("no " + name);
+  const shout = () => p.name.toUpperCase();
+  return p !== undefined ? shout() : "-";
+}
+
+function lastName(pets: Pet[], name: string): string {
+  const p = pets.find((x) => x.name === name) as Pet;
+  if (!p) {
+    console.log("missing", name);
+  }
+  // Not narrowed here: TypeScript types `p` as `Pet`, and the cast reads the present value.
+  return p.name;
+}
+
+// A strict comparison with the nothing the option does not hold tests nothing: the cast reads
+// the present value.
+function strictOther(pets: Pet[], name: string): string {
+  const p = pets.find((x) => x.name === name) as Pet;
+  if (p === null) return "none";
+  const tags: (string | null)[] = ["t"];
+  const t = tags[0] as string;
+  if (t === undefined) return "no tag";
+  return p.name + " " + t + " " + ((tags[0] as string) === undefined).toString();
+}
+
+// A `let` written after its test may hold a nothing again: the cast reads the present value.
+function rewritten(m: Map<string, number>): number {
+  let p = m.get("a") as number;
+  if (p === undefined) return -1;
+  p = m.get("b") as number;
+  p += 1;
+  p++;
+  return p;
+}
+
+function main(): void {
+  const m = new Map<string, number>();
+  m.set("a", 1);
+  console.log((m.get("z") as number) ?? 0, (m.get("a") as number) ?? 0);
+  console.log((m.get("z") as number) || 5, (m.get("a") as number) || 5);
+  console.log((m.get("z") as number) && 5, (m.get("a") as number) && 5);
+  console.log((m.get("z") as number) == null, (m.get("a") as number) !== undefined);
+  console.log(!(m.get("z") as number), (m.get("a") as number) ? "yes" : "no");
+  const names = new Map<string, string>();
+  names.set("k", "kay");
+  console.log((names.get("q") as string)?.length, (names.get("k") as string)?.length);
+  console.log((names.get("q") as string)?.toUpperCase(), (names.get("k") as string)?.toUpperCase().length);
+  console.log((names.get("q") as string)?.[0], (names.get("k") as string)?.[1]);
+  console.log((names.get("q") as string) ?? "dflt");
+  const pets: Pet[] = [{ name: "rex", age: 3, inner: { name: "pup", age: 1 } }, { name: "tom", age: 7 }];
+  console.log(find(pets, "tom"), find(pets, "bob"));
+  console.log(firstAge(pets, 5), firstAge(pets, 10));
+  const byName = new Map<string, Pet>();
+  byName.set("rex", pets[0]);
+  console.log((byName.get("x") as Pet)?.inner?.name, (byName.get("rex") as Pet)?.inner?.name);
+  const got = byName.get("y") as Pet;
+  console.log(got?.name ?? "no pet");
+  const v = byName.get("rex") as Pet;
+  if (v !== undefined && v.inner) {
+    console.log("inner", v.inner.name);
+  }
+  const w = byName.get("q") as Pet;
+  while (w) {
+    console.log("never");
+    break;
+  }
+  const z = byName.get("q") as Pet;
+  console.log(z ? z.name : "empty");
+  const n = m.get("a") as number;
+  if (n) {
+    console.log("n is", n + 1);
+  }
+  try {
+    console.log(guarded(pets, "rex"));
+    console.log(guarded(pets, "bob"));
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  console.log(lastName(pets, "tom"));
+  console.log(strictOther(pets, "rex"));
+  const ab = new Map<string, number>();
+  ab.set("a", 1);
+  ab.set("b", 5);
+  console.log(rewritten(ab));
+  // Not tested: the present value, as `x!` reads it.
+  const s = names.get("k") as string;
+  console.log(s.toUpperCase(), (m.get("a") as number) + 1);
+}

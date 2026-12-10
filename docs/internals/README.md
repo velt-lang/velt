@@ -68,7 +68,7 @@ and the test tiers, see [CONTRIBUTING.md](../../CONTRIBUTING.md).
    at every access to a module-level `let`), `map_probe`, `borrowed_copies` (a string local that
    only reads a copy of a string, such as `const src = this.src;`, holds the source's words
    without a reference of its own when nothing can change the source while its text is read:
-   no `velt_rt_str_clone` / `velt_rt_str_drop` pair; its counted part, run first over the whole
+   no `strClone` / `strDrop` pair (std/lang/hooks/str_core.velt); its counted part, run first over the whole
    program with callees first, does the same for
    counted pointers: `const data = this.db.data;` keeps no count of its own, neither increment
    nor release, when no call that may free a counted object runs while `data` is still used and
@@ -258,6 +258,8 @@ whether it is implemented, partly implemented, accepted or proposed.
 - [Generic instances shared by shape](design/shape-sharing.md).
 - [Native code through `declare c` and `unsafe`](design/c-ffi.md): calling C and the platform's
   C library, checked against C headers.
+- [The first thread and foreign event loops](design/foreign-loop.md): `spawn` on the process's
+  first thread, and a GUI toolkit's or another host's loop running the executor in steps.
 - [C calls on wasm32-wasip1](design/wasi-libc.md).
 
 **Standard library and engines**

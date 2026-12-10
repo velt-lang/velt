@@ -19,6 +19,8 @@
 //! - a `bool`: by value, as both backends pass it, a zero-extended byte (as a `u8`);
 //! - a `&string` parameter: the address of the caller's string value (24 bytes), borrowed for
 //!   the call: the callee neither keeps nor releases it;
+//! - a `&mut string` parameter: the address of the caller's string value, which the callee may
+//!   rewrite in place, giving up the reference it held (`strAppend`, `s += t` in place);
 //! - a `string` result: through a trailing out-pointer to 24 bytes the caller provides, which
 //!   the callee fills with a string the caller then owns (and releases);
 //! - a `void` or `never` result: none (a `never` entry point does not return).
@@ -41,7 +43,8 @@
 //!
 //! **One object, several modules.** Modules whose hooks share state are served by one object,
 //! named by its first module ([`object_of`]): on WebAssembly the executor in Velt's modules and
-//! module_blocks.velt ([`EXECUTOR`]), the only object WebAssembly builds link ([`for_target`]).
+//! module_blocks.velt ([`EXECUTOR`]), which WebAssembly builds link instead of those modules'
+//! own objects ([`for_target`]); they link every other module's object as native builds do.
 //! Its private modules are imported by std modules outside them too (`AbortSignal`'s, the
 //! sockets', child processes'): a program that loads one loads the executor with it, and calls
 //! none of the object (`velt_sema` `lazy_std/hook_stubs.rs`: such a module loads before any hook
@@ -262,6 +265,8 @@ const PRIVATE: &[(&str, &[&str])] = &[
     ),
     // The command-line arguments, read once and kept (#2196): `argList` reaches them by role.
     ("lang_hooks_process_argv", &["std/lang/hooks/process_argv"]),
+    // A string's copy and drop (#2196 S4): every program's lowering reaches them by the hooks.
+    ("lang_hooks_str_core", &["std/lang/hooks/str_core"]),
     // std's writer of stdout and stderr (#2196): its buffers, its lock and its counts, which the
     // program reaches through its entries alone (std/lang/hooks/out_hooked.velt).
     (
@@ -278,6 +283,11 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/out_linux",
             "std/lang/hooks/out_win32",
             "std/lang/hooks/out_exit_win32",
+            "std/lang/hooks/out_wasi",
+            "std/lang/hooks/out_write_all",
+            "std/lang/hooks/stdout_buffer_one",
+            "std/lang/hooks/stdout_stats",
+            "std/lang/hooks/stdout_stats_none",
         ],
     ),
     // A `Mutex`'s waiting: the parked threads' table, and on Windows the constant words a sleep
@@ -312,8 +322,10 @@ const THREAD_SHARED: &[(&str, &[&str])] = &[
     // The executor on WebAssembly prints, translates string positions and reads the clock as the
     // program does: the console's per-thread marks, the translation cache, WASI's clock buffer;
     // the thread's record of `RwLock` readers, which the executor reads too (a pool thread
-    // gives it back at its end, sched_blocking.velt); and the end of a panic's mark of a thread
-    // already ending the process (panic.velt `EXITING`), as the program's own panics read it.
+    // gives it back at its end, sched_blocking.velt); the end of a panic's mark of a thread
+    // already ending the process (panic.velt `EXITING`), as the program's own panics read it; and
+    // where the thread's last error was thrown (thrown_at.velt), which an uncaught error's report
+    // reads, as the program's own throws write it.
     (
         EXECUTOR,
         &[
@@ -321,6 +333,7 @@ const THREAD_SHARED: &[(&str, &[&str])] = &[
             "std/lang/hooks/panic",
             "std/lang/hooks/process",
             "std/lang/hooks/rw_self",
+            "std/lang/hooks/thrown_at",
             "std/lang/string/positions",
         ],
     ),
@@ -342,8 +355,7 @@ const THREAD_SHARED: &[(&str, &[&str])] = &[
 /// from the `noteStdUse(name)` the program reaches) that code outside its modules notes. The
 /// object is compiled once for every program, so its world notes them all: a guard turned on
 /// takes the general path, right for any program (the executor's Node timer order, empty in a
-/// program without Node timers). A fact its own modules note needs no entry: the object reaches
-/// them.
+/// program without Node timers). A fact its modules note needs no entry: the object reaches them.
 const FACTS_ON: &[(&str, &[&str])] = &[
     // std/prelude/timers.velt and std/task/signal_timeout.velt note it.
     (EXECUTOR, &["nodeTimers"]),
@@ -366,10 +378,17 @@ pub fn thread_shared(module_entry: &str) -> &'static [&'static str] {
 
 /// The hooks an object may call in the program that links it (module docs, "Calls out"): the
 /// writer of stdout and stderr (#2196), whose buffers are the program's state, which the number
-/// writers, the allocator's and the panics' reports reach; and the end of a panic, whose mark of
-/// a thread that is already ending the process is the program's. Each is a lowered hook no
-/// construct lists, of a module every program loads, so every program defines it.
-const CALLS_OUT: &[&str] = &["write_str", "write_byte", "flush_for_exit", "panic_exit"];
+/// writers, the allocator's and the panics' reports reach, and whose start the executor's threads
+/// run (`init_output`); and the end of a panic, whose mark of a thread that is already ending the
+/// process is the program's. Each is a lowered hook no construct lists, of a module every program
+/// loads, so every program defines it.
+const CALLS_OUT: &[&str] = &[
+    "write_str",
+    "write_byte",
+    "flush_for_exit",
+    "init_output",
+    "panic_exit",
+];
 
 /// The hooks of [`CALLS_OUT`]: in an object's world each is a declaration, called under the
 /// hook's own symbol (`velt_vir` `mangle` of [`Hook::qualified`]), which every program that links
@@ -458,19 +477,38 @@ pub fn kept_exports(object: &str, host: bool) -> &'static [&'static str] {
     }
 }
 
-/// Whether builds for WebAssembly (`wasm`) or not link object `object`: on WebAssembly the
-/// executor's only, whose programs load every other module's code as before; natively every
-/// object but those of the executor's modules, whose state a program shares with its own code.
-pub fn for_target(object: &str, wasm: bool) -> bool {
+/// Whether builds for WebAssembly (`wasm`) or not, for a JS host (`host`, wasm32-unknown-unknown)
+/// or not, link object `object`: every object but those of the executor's modules, whose state a
+/// program shares with its own code natively; on WebAssembly the executor's one object
+/// ([`EXECUTOR`]) instead, which serves module_blocks.velt and the JS host's modules too
+/// ([`object_of`]), none of [`NATIVE_ONLY`]'s, and on a JS host none of [`C_CALLERS`]'.
+pub fn for_target(object: &str, wasm: bool, host: bool) -> bool {
     match wasm {
-        true => object == EXECUTOR,
+        true => {
+            object == EXECUTOR
+                || !EXECUTOR_MODULES.contains(&object)
+                    && !HOST_MODULES.contains(&object)
+                    && object != BLOCKS_MODULE_ENTRY
+                    && !NATIVE_ONLY.contains(&object)
+                    && !(host && C_CALLERS.contains(&object))
+        }
         false => !EXECUTOR_MODULES.contains(&object) && !HOST_MODULES.contains(&object),
     }
 }
 
+/// The objects no WebAssembly build links, whose programs load the modules instead, as before: a
+/// `Mutex`'s waiting, whose code reaches WASI's clock buffer, a thread-local value of a module the
+/// program loads too (its copy would be state of its own).
+const NATIVE_ONLY: &[&str] = &["lang_hooks_mutex_slow"];
+
+/// The objects that call C functions (weak references' `calloc` and `sched_yield`, std's writer's
+/// `write`): no JS host build links them, as it has no C library; nothing there reaches their
+/// hooks (a JS host's writer is the runtime's, out_rt.velt).
+const C_CALLERS: &[&str] = &["lang_hooks_weak", "lang_hooks_out_native"];
+
 /// Can a hook of signature `sig` be prebuilt: a function, neither generic, `async` nor
-/// throwing, whose parameters are numbers and `bool`s (by value) and `&string`s, and whose
-/// result is a number, a `bool`, a `string`, `void` or `never` (module docs)?
+/// throwing, whose parameters are numbers and `bool`s (by value), `&string`s and `&mut string`s,
+/// and whose result is a number, a `bool`, a `string`, `void` or `never` (module docs)?
 pub const fn scalar(sig: &Sig) -> bool {
     let Sig::Fn(f) = sig else {
         return false;
@@ -489,7 +527,9 @@ const fn scalar_params(f: &FnSig) -> bool {
         let ok = match p.mode {
             Mode::Value => number(&p.ty),
             Mode::Borrow => matches!(p.ty, T::Str),
-            Mode::BorrowMut | Mode::Owned => false,
+            // A string the callee may rewrite in place (`strAppend`), by the caller's address.
+            Mode::BorrowMut => matches!(p.ty, T::Str),
+            Mode::Owned => false,
         };
         if !ok {
             return false;
@@ -520,259 +560,5 @@ const fn number(t: &T) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::hook_sig::{FnSig, Param};
-
-    fn sig(params: &[Param], ret: T) -> Sig {
-        let params: &'static [Param] = Vec::leak(params.to_vec());
-        Sig::Fn(FnSig {
-            generics: 0,
-            params,
-            ret,
-            throws: None,
-            is_async: false,
-        })
-    }
-
-    const fn value(ty: T) -> Param {
-        Param {
-            mode: Mode::Value,
-            ty,
-        }
-    }
-
-    const fn borrow(ty: T) -> Param {
-        Param {
-            mode: Mode::Borrow,
-            ty,
-        }
-    }
-
-    #[test]
-    fn numbers_and_borrowed_strings_cross() {
-        assert!(scalar(&sig(&[value(T::F64), value(T::I64)], T::Str)));
-        assert!(scalar(&sig(
-            &[borrow(T::Str), value(T::USize), value(T::USize)],
-            T::F64
-        )));
-        assert!(scalar(&sig(&[], T::Void)));
-        assert!(scalar(&sig(&[value(T::U8)], T::I32)));
-        assert!(scalar(&sig(&[value(T::Bool), value(T::U32)], T::Bool)));
-        // An entry point that doesn't return (the executor's exit).
-        assert!(scalar(&sig(&[value(T::I32)], T::Never)));
-    }
-
-    /// Anything a program's facts could change the layout or ownership of is refused: the
-    /// object would otherwise depend on the program that called it.
-    #[test]
-    fn anything_else_is_refused() {
-        const BYTES: T = T::Array(&T::U8);
-        let refused = [
-            sig(&[value(T::Str)], T::Str),
-            sig(
-                &[Param {
-                    mode: Mode::Owned,
-                    ty: T::Str,
-                }],
-                T::Str,
-            ),
-            sig(
-                &[Param {
-                    mode: Mode::BorrowMut,
-                    ty: T::Str,
-                }],
-                T::Void,
-            ),
-            sig(&[borrow(BYTES)], T::Str),
-            sig(&[value(T::F64)], BYTES),
-            sig(&[value(T::Param(0))], T::Str),
-            sig(&[value(T::F64)], T::OrNull(&T::Str)),
-            Sig::Class,
-            Sig::Decorator,
-            Sig::ProcessStatic,
-            Sig::TypeKind,
-        ];
-        for s in refused {
-            assert!(!scalar(&s), "{s}");
-        }
-        let generic = Sig::Fn(FnSig {
-            generics: 1,
-            params: &[],
-            ret: T::Str,
-            throws: None,
-            is_async: false,
-        });
-        let throwing = Sig::Fn(FnSig {
-            generics: 0,
-            params: &[],
-            ret: T::Str,
-            throws: Some(T::Str),
-            is_async: false,
-        });
-        let is_async = Sig::Fn(FnSig {
-            generics: 0,
-            params: &[],
-            ret: T::Str,
-            throws: None,
-            is_async: true,
-        });
-        for s in [generic, throwing, is_async] {
-            assert!(!scalar(&s), "{s}");
-        }
-    }
-
-    /// Every prebuilt entry passes, its symbol finds it again, and its module is one that
-    /// programs load only on demand (a module the prelude loads has nothing to save; the
-    /// executor's are the loader's executor modules, `velt_loader` `more.rs`).
-    #[test]
-    fn the_table_s_prebuilt_entries() {
-        for (i, h) in HOOKS.iter().enumerate().filter(|(_, h)| h.prebuilt) {
-            assert!(scalar(&h.sig), "{}", h.name);
-            assert_eq!(of_symbol(&symbol(h)), Some(i));
-            assert!(
-                super::super::ON_DEMAND_MODULES.contains(&h.module().as_str())
-                    || object_of(h.module_entry, true) == EXECUTOR,
-                "{}: {} is not loaded on demand",
-                h.name,
-                h.module()
-            );
-        }
-        assert_eq!(of_symbol("velt_hook_f64_to_string"), None);
-    }
-
-    /// Each hook an object may call out to crosses as a prebuilt hook's entry does (the end of a
-    /// panic, which never returns, gives back nothing, as `void`), is no prebuilt hook itself, and
-    /// is live in every program that loads its module: lowered, listed by no construct (`velt_sema`
-    /// `live_roots.rs` `seed_hooks`).
-    #[test]
-    fn calls_out_are_always_live_hooks_that_cross() {
-        assert_eq!(calls_out().count(), CALLS_OUT.len(), "{CALLS_OUT:?}");
-        for h in calls_out() {
-            let ends = matches!(&h.sig, Sig::Fn(f) if f.ret == T::Never && scalar_params(f));
-            assert!(scalar(&h.sig) || ends, "{}", h.name);
-            assert!(
-                !h.prebuilt && h.lowered && h.constructs.is_empty(),
-                "{}",
-                h.name
-            );
-            assert!(
-                !super::super::ON_DEMAND_MODULES.contains(&h.module().as_str()),
-                "{}: {} is loaded on demand",
-                h.name,
-                h.module()
-            );
-        }
-    }
-
-    /// On WebAssembly one object serves the executor's modules and module_blocks.velt; natively
-    /// module_blocks.velt has its own and the executor's modules have none. Every hook of the
-    /// executor's modules is in the object.
-    #[test]
-    fn the_executor_is_one_object_on_webassembly_only() {
-        let spawn = "lang_hooks_sched_spawn";
-        assert_eq!(object_of(spawn, true), EXECUTOR);
-        assert_eq!(object_of(BLOCKS_MODULE_ENTRY, true), EXECUTOR);
-        assert_eq!(object_of(BLOCKS_MODULE_ENTRY, false), BLOCKS_MODULE_ENTRY);
-        assert_eq!(object_of(spawn, false), spawn);
-        assert!(for_target(EXECUTOR, true) && !for_target(EXECUTOR, false));
-        assert!(!for_target(spawn, false) && !for_target(spawn, true));
-        assert!(for_target(BLOCKS_MODULE_ENTRY, false) && !for_target(BLOCKS_MODULE_ENTRY, true));
-        assert!(
-            of_object(EXECUTOR, true, false).any(|(_, h)| h.module_entry == BLOCKS_MODULE_ENTRY)
-        );
-        assert!(of_object(EXECUTOR, true, false).any(|(_, h)| h.module_entry == spawn));
-        assert!(of_object(EXECUTOR, false, false).all(|(_, h)| h.module_entry == EXECUTOR));
-        for h in HOOKS
-            .iter()
-            .filter(|h| EXECUTOR_MODULES.contains(&h.module_entry))
-        {
-            assert!(h.prebuilt, "{}", h.name);
-        }
-    }
-
-    /// On a JS host the executor's object also serves the turns the host drives (sched_host.velt)
-    /// and keeps the C functions the glue calls; on WASI it serves none of them; natively no
-    /// object serves them.
-    #[test]
-    fn the_js_host_s_turns_are_in_the_executor_s_object_on_a_js_host_only() {
-        let host = HOST_MODULES[0];
-        assert_eq!(object_of(host, true), EXECUTOR);
-        assert!(!for_target(host, false) && !for_target(host, true));
-        assert!(of_object(EXECUTOR, true, true).any(|(_, h)| h.module_entry == host));
-        assert!(of_object(EXECUTOR, true, false).all(|(_, h)| h.module_entry != host));
-        assert!(of_object(host, false, false).next().is_none());
-        assert_eq!(kept_exports(EXECUTOR, true), ["velt_turn", "velt_settle"]);
-        assert!(kept_exports(EXECUTOR, false).is_empty());
-        for h in HOOKS
-            .iter()
-            .filter(|h| HOST_MODULES.contains(&h.module_entry))
-        {
-            assert!(h.prebuilt, "{}", h.name);
-        }
-    }
-    /// Every fact an object's code reads (`stdUsed("name")` in its private modules) is noted
-    /// there too (`noteStdUse("name")`) or on in its world ([`facts_on`]): an object compiled
-    /// with a fact off would leave out the path of the programs that note it (a Node timer never
-    /// firing in the executor's object).
-    #[test]
-    fn an_object_is_compiled_with_every_fact_it_reads() {
-        let std = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
-        // The names of `call("name")` in code (not in comments, which name them too).
-        let names = |src: &str, call: &str| -> Vec<String> {
-            let open = format!("{call}(\"");
-            let code = (src.lines()).filter(|l| {
-                let l = l.trim_start();
-                !(l.starts_with("//") || l.starts_with('*') || l.starts_with("/*"))
-            });
-            code.flat_map(|l| l.split(open.as_str()).skip(1))
-                .filter_map(|rest| rest.split('"').next().map(str::to_string))
-                .collect()
-        };
-        for (object, modules) in PRIVATE {
-            let (mut read, mut noted) = (vec![], vec![]);
-            for m in *modules {
-                let path = std.join(format!("{}.velt", m.trim_start_matches("std/")));
-                let src = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{m}: {e}"));
-                read.extend(names(&src, "stdUsed"));
-                noted.extend(names(&src, "noteStdUse"));
-            }
-            for fact in read {
-                let on = noted.contains(&fact) || facts_on(object).contains(&fact.as_str());
-                assert!(
-                    on,
-                    "{object} reads `stdUsed(\"{fact}\")`, on in no world of it"
-                );
-            }
-        }
-        assert!(facts_on(EXECUTOR).contains(&"nodeTimers"));
-    }
-
-    /// A module's private list names the module itself, and only modules of prebuilt hooks.
-    #[test]
-    fn private_modules_name_their_module() {
-        for (entry, list) in PRIVATE {
-            let (_, h) = of_module(entry).next().expect("a prebuilt module");
-            assert!(list.contains(&h.module().as_str()), "{entry}");
-        }
-    }
-
-    /// Each process static has a symbol of its own that leads back to it, named by its
-    /// qualified name; no other hook has one.
-    #[test]
-    fn process_statics_have_symbols() {
-        let epoch = process_static("std/lang/hooks/process_statics::STR_EPOCH").expect("STR_EPOCH");
-        assert_eq!(static_symbol(epoch), "velt_process_str_epoch");
-        for (i, h) in HOOKS.iter().enumerate() {
-            let named = of_static_symbol(&static_symbol(h));
-            match h.sig {
-                Sig::ProcessStatic => {
-                    assert_eq!(named, Some(i), "{}", h.name);
-                    assert!(process_static(&h.qualified()).is_some_and(|p| p.name == h.name));
-                }
-                _ => assert_eq!(named, None, "{}", h.name),
-            }
-        }
-        assert_eq!(of_static_symbol("velt_static_atomic_7"), None);
-    }
-}
+#[path = "prebuilt_tests.rs"]
+mod tests;

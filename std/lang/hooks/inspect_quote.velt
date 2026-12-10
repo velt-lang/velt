@@ -6,17 +6,15 @@
 import { Ptr } from "velt/ffi/ptr";
 import {
   addressLoad,
+  hookCall,
   noInline,
   ptrFromAddress,
+  ptrToAddress,
   strByteAt,
   strByteLen,
   strDataAddress,
 } from "velt/lang/intrinsics";
-
-declare function velt_rt_strbuf_new(cap: u64, out: string);
-declare function velt_rt_strbuf_finish(buf: string, out: string);
-declare function velt_rt_strbuf_push_byte(buf: string, b: u8);
-declare function velt_rt_strbuf_push_bytes(buf: string, bytes: Ptr<u8>, len: u64);
+import { pushText } from "velt/lang/string/builder_push";
 
 /**
  * `s` as Node's `util.inspect` writes a string inside a container (`console.log([s])`): in single
@@ -28,13 +26,32 @@ declare function velt_rt_strbuf_push_bytes(buf: string, bytes: Ptr<u8>, len: u64
  */
 @noInline
 export function quotedText(s: string): string {
+  const data = strDataAddress(s) as u64;
   const n = strByteLen(s) as u64;
+  return escapedText(s, data, n, quoteOf(s, data, n), true);
+}
+
+/**
+ * The description `s` of a symbol key as Node's `util.inspect` writes it (`Symbol(s)`): escaped
+ * as `quotedText` escapes a string in single quotes, without the quotes.
+ */
+@noInline
+export function symbolKeyText(s: string): string {
+  const data = strDataAddress(s) as u64;
+  return escapedText(s, data, strByteLen(s) as u64, 0x27, false);
+}
+
+/**
+ * The `n` bytes of `s` at `data` with `quote`, `\` and the control characters escaped, between
+ * two `quote`s when `wrap`.
+ */
+function escapedText(s: string, data: u64, n: u64, quote: u8, wrap: bool): string {
   let buf = "";
   // The quotes and a few escapes past the text: one allocation for most.
-  velt_rt_strbuf_new(n + 8, buf);
-  const data = strDataAddress(s) as u64;
-  const quote = quoteOf(s, data, n);
-  velt_rt_strbuf_push_byte(buf, quote);
+  buf = hookCall("strbuf_new", n + 8);
+  if (wrap) {
+    hookCall("str_push_byte", buf, quote);
+  }
   let from: u64 = 0;
   let i: u64 = 0;
   while (i < n) {
@@ -66,9 +83,11 @@ export function quotedText(s: string): string {
     from = i;
   }
   pushRun(buf, data, from, n);
-  velt_rt_strbuf_push_byte(buf, quote);
+  if (wrap) {
+    hookCall("str_push_byte", buf, quote);
+  }
   let out = "";
-  velt_rt_strbuf_finish(buf, out);
+  out = hookCall("strbuf_finish", buf);
   return out;
 }
 
@@ -134,42 +153,42 @@ function nextSpecial(s: string, data: u64, i: u64, n: u64): u64 {
 /** The escape of the character of `len` bytes at offset `i` of `s`, whose first byte is `c`. */
 @noInline
 function pushEscape(buf: string, s: string, c: u8, i: u64, len: u64): void {
-  velt_rt_strbuf_push_byte(buf, 0x5c);
+  hookCall("str_push_byte", buf, 0x5c);
   if (len == 3) {
     // A lone surrogate, ED A0..BF 80..BF: U+D800 to U+DFFF, in lower case as Node writes it.
     const code =
       0xd000 | (((strByteAt(s, i + 1) & 0x3f) as u64) << 6) | ((strByteAt(s, i + 2) & 0x3f) as u64);
-    velt_rt_strbuf_push_byte(buf, 0x75);
+    hookCall("str_push_byte", buf, 0x75);
     let shift: u64 = 16;
     while (shift > 0) {
       shift -= 4;
       // A local first: a call as the argument would append to a copy of the builder.
       const digit = hexDigit(((code >> shift) & 0xf) as u8, 0x61);
-      velt_rt_strbuf_push_byte(buf, digit);
+      hookCall("str_push_byte", buf, digit);
     }
     return;
   }
   // A C1 control (C2 80..9F) is the code point of its second byte.
   const code = len == 2 ? strByteAt(s, i + 1) : c;
   if (code == 0x0a) {
-    velt_rt_strbuf_push_byte(buf, 0x6e);
+    hookCall("str_push_byte", buf, 0x6e);
   } else if (code == 0x09) {
-    velt_rt_strbuf_push_byte(buf, 0x74);
+    hookCall("str_push_byte", buf, 0x74);
   } else if (code == 0x08) {
-    velt_rt_strbuf_push_byte(buf, 0x62);
+    hookCall("str_push_byte", buf, 0x62);
   } else if (code == 0x0c) {
-    velt_rt_strbuf_push_byte(buf, 0x66);
+    hookCall("str_push_byte", buf, 0x66);
   } else if (code == 0x0d) {
-    velt_rt_strbuf_push_byte(buf, 0x72);
+    hookCall("str_push_byte", buf, 0x72);
   } else if (code < 0x20 || code >= 0x7f) {
-    velt_rt_strbuf_push_byte(buf, 0x78);
+    hookCall("str_push_byte", buf, 0x78);
     const hi = hexDigit(code >> 4, 0x41);
     const lo = hexDigit(code & 0xf, 0x41);
-    velt_rt_strbuf_push_byte(buf, hi);
-    velt_rt_strbuf_push_byte(buf, lo);
+    hookCall("str_push_byte", buf, hi);
+    hookCall("str_push_byte", buf, lo);
   } else {
     // `\` or the quote.
-    velt_rt_strbuf_push_byte(buf, code);
+    hookCall("str_push_byte", buf, code);
   }
 }
 
@@ -186,7 +205,7 @@ function pushRun(buf: string, data: u64, a: u64, b: u64): void {
   // SAFETY: the string holds bytes `a..b` at `data` while the caller runs, they are whole
   // characters, and the append only reads them, into this module's own builder.
   const bytes = unsafe { ptrFromAddress<u8>((data + a) as usize) };
-  velt_rt_strbuf_push_bytes(buf, bytes, b - a);
+  pushText(buf, ptrToAddress(bytes) as u64, b - a);
 }
 
 /** The word of 8 bytes at offset `i` (8-aligned, 8 bytes or more before the end) of the text at `data`. */

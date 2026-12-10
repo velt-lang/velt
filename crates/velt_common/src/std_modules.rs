@@ -122,6 +122,10 @@ table! {
     lang_hooks_json_replace => "lang/hooks/json_replace",
     lang_hooks_locale_case => "lang/hooks/locale_case",
     lang_hooks_locale_compare => "lang/hooks/locale_compare",
+    lang_hooks_console_format_plan => "lang/hooks/console_format_plan",
+    lang_hooks_console_format_scalars => "lang/hooks/console_format_scalars",
+    lang_hooks_console_format_typed => "lang/hooks/console_format_typed",
+    lang_hooks_console_format_value => "lang/hooks/console_format_value",
     lang_hooks_inspect => "lang/hooks/inspect",
     lang_hooks_inspect_cycles => "lang/hooks/inspect_cycles",
     lang_hooks_inspect_layout => "lang/hooks/inspect_layout",
@@ -155,6 +159,7 @@ table! {
     lang_hooks_sched_all => "lang/hooks/sched_all",
     lang_hooks_sched_blocking => "lang/hooks/sched_blocking",
     lang_hooks_sched_cells => "lang/hooks/sched_cells",
+    lang_hooks_sched_foreign_loop => "lang/hooks/sched_foreign_loop",
     lang_hooks_sched_host => "lang/hooks/sched_host",
     lang_hooks_sched_io => "lang/hooks/sched_io",
     lang_hooks_sched_node_report => "lang/hooks/sched_node_report",
@@ -165,6 +170,7 @@ table! {
     lang_hooks_sched_share_alias => "lang/hooks/sched_share_alias",
     lang_hooks_sched_spawn => "lang/hooks/sched_spawn",
     lang_hooks_sched_yield => "lang/hooks/sched_yield",
+    lang_hooks_str_core => "lang/hooks/str_core",
     lang_hooks_str_key => "lang/hooks/str_key",
     lang_hooks_str_order => "lang/hooks/str_order",
     lang_hooks_panic => "lang/hooks/panic",
@@ -176,6 +182,7 @@ table! {
     lang_hooks_tuple_view => "lang/hooks/tuple_view",
     lang_hooks_uncaught => "lang/hooks/uncaught",
     lang_hooks_unwind => "lang/hooks/unwind",
+    lang_hooks_views => "lang/hooks/views",
     lang_hooks_weak => "lang/hooks/weak",
     lang_import_meta => "lang/import_meta",
     /// The compiler's intrinsics, declared (`@intrinsic declare function`; std-layout.md §10).
@@ -237,6 +244,7 @@ table! {
     /// `velt/ffi`: what crosses to C functions (`declare c`, docs/internals/design/c-ffi.md).
     ffi => "ffi",
     ffi_ptr => "ffi/ptr",
+    ffi_c_function => "ffi/c_function",
     ffi_str_bytes => "ffi/str_bytes",
     ffi_c_string => "ffi/c_string",
     ffi_out => "ffi/out",
@@ -354,6 +362,10 @@ macro_rules! std_specifier {
 
 /// The file listing the prelude's modules in load order, below the std root.
 pub const PRELUDE_INDEX: &str = "prelude/index.velt";
+
+/// The file listing the prelude's modules loaded on use (#2248), below the std root, in the same
+/// form as [`PRELUDE_INDEX`] ([`prelude_order`] reads it). Optional: a std without it has none.
+pub const PRELUDE_ON_USE: &str = "prelude/on_use.velt";
 
 /// The prelude's modules in load order, as `prelude/index.velt` (`index_src`) lists them: one
 /// side-effect import per module (`import "./array";`), comments and blank lines between. Each
@@ -488,6 +500,11 @@ mod tests {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std/prelude");
         let src = std::fs::read_to_string(dir.join("index.velt")).expect("std/prelude/index.velt");
         let mut listed = prelude_order(&src).expect("std/prelude/index.velt");
+        // The modules loaded on use (#2248) are listed there instead, not in both.
+        let on_use = std::fs::read_to_string(dir.join("on_use.velt"));
+        let on_use = prelude_order(&on_use.expect("std/prelude/on_use.velt"))
+            .expect("std/prelude/on_use.velt");
+        listed.extend(on_use);
         let mut files: Vec<String> = std::fs::read_dir(&dir)
             .expect("std/prelude")
             .flatten()
@@ -497,13 +514,13 @@ mod tests {
                     .strip_suffix(".velt")
                     .map(str::to_string)
             })
-            .filter(|f| f != "index")
+            .filter(|f| f != "index" && f != "on_use")
             .collect();
         listed.sort();
         files.sort();
         assert_eq!(
             listed, files,
-            "std/prelude/index.velt must list every prelude file once"
+            "std/prelude/index.velt or on_use.velt must list every prelude file once"
         );
     }
 

@@ -29,6 +29,7 @@ mod sema_stage;
 mod std_load;
 mod std_summary;
 mod units_key;
+mod vir_key;
 pub(crate) use debug_runtime::debug_runtime;
 use sema_stage::sema_stage;
 use std_load::load_options;
@@ -530,6 +531,9 @@ fn lower_checked(
         counted_seed: seed_in.as_ref(),
         jit: dest == VirFor::Jit,
         heap_hooks: heap_hooks::heap_hooks(opts.release, dest == VirFor::Jit, &target),
+        // A native build that links a debug runtime loads std's checking allocator, whose
+        // report and check end the program (WebAssembly's hooks are wasi-libc's).
+        heap_checks: debug_runtime(dest == VirFor::Jit) && !velt_codegen_llvm::is_wasm(&target),
         cycle_sites: false,
     };
     let mut dev_opt = None;
@@ -606,8 +610,9 @@ fn lower_checked(
     // What runs before std's start-up check of the CPU is compiled for the baseline CPU, and
     // the std cache never serves it compiled for `--cpu` (`velt_vir::start_up`).
     velt_vir::start_up::mark_baseline(&mut program);
-    // A WebAssembly object calls the runtime's writer itself (`prebuilt_object::build`).
-    if dest == VirFor::Link && !velt_codegen_llvm::is_wasm(&target) {
+    // On WebAssembly too: only the executor's object on a JS host keeps its own writer and panic
+    // end (`prebuilt_object::build`); every other object calls the program's.
+    if dest == VirFor::Link {
         std_cache::prebuilt_export_calls_out(sess, &mut program);
     }
     // The std cache (#1728), around the optimizer. A generator host stays whole:

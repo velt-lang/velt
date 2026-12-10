@@ -33,6 +33,9 @@ const test = {
   find: async (label) => boxes.get(label) ?? null,
   label: async (b) => b.label,
   nothing: () => soon(undefined),
+  failNum: async (n) => {
+    throw new RangeError(`no ${n}`);
+  },
   fail: async (name) => {
     if (name === "plain") throw "a plain value";
     throw new TypeError(`no ${name}`);

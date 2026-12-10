@@ -58,6 +58,11 @@ pub(crate) struct StdLoad<'a> {
     /// The prebuilt hook modules' objects the build may link instead of loading the modules
     /// (`std_cache::prebuilt`, `velt_sema::Loads::prebuilt`).
     pub(crate) prebuilt: Option<&'a super::std_cache::Finder>,
+    /// The build's recording of what it looks at (`vpm::probe`, for the stamp), which the type
+    /// checker's thread, where demanded modules load, does not have: the loads record with it
+    /// here, and what they noted joins the recording when this is dropped.
+    carried: Option<vpm::probe::Carried>,
+    seen: vpm::probe::Seen,
 }
 
 impl<'a> StdLoad<'a> {
@@ -77,6 +82,8 @@ impl<'a> StdLoad<'a> {
             served: vec![],
             refused: vec![],
             prebuilt,
+            carried: vpm::probe::carry(),
+            seen: Default::default(),
         }
     }
 
@@ -86,17 +93,18 @@ impl<'a> StdLoad<'a> {
         more: Option<Self>,
         modules: &[velt_sema::SourceModule],
     ) -> Vec<velt_common::FileId> {
-        let served = more.map_or(vec![], |m| m.files);
+        let served = more.map_or(vec![], |mut m| std::mem::take(&mut m.files));
         let std = modules.iter().filter(|m| m.is_std).map(|m| m.file);
         std.chain(served).collect()
     }
 
     pub(crate) fn serve(&mut self, sess: &mut Session, demanded: &[String]) -> velt_sema::StdBatch {
         // With std up front (`VELT_EAGER_STD`), only the executor's modules, the TLS client's
-        // and server's and the one of `JSON.stringify`'s replacer function are left to demand
-        // (the TLS ones are refused, so the program is checked again with them up front, as
-        // without it), and the iterator helpers' and the walks through `any`'s; anything else
-        // demanded is not served, as without a loader.
+        // and server's, `JSON.stringify`'s replacer function's, and a run-time format line's
+        // (its formatter's and `%j`'s of an `any`) are left to demand (the TLS ones are refused,
+        // so the program is checked again with them up front, as without it), and the iterator
+        // helpers' and the walks through `any`'s; anything else demanded is not served, as
+        // without a loader.
         let executor_only: Vec<String>;
         let demanded = match loader::demand_std_on() {
             true => demanded,
@@ -121,7 +129,15 @@ impl<'a> StdLoad<'a> {
         }
         let load = load_options(self.generator_build, self.opts, self.scope);
         let (sm, diags) = (&mut sess.sm, &mut sess.diagnostics);
-        let batch = loader::load_more(sm, self.state, self.base, demanded, &load, diags);
+        let mut load_more = || loader::load_more(sm, self.state, self.base, demanded, &load, diags);
+        let batch = match &mut self.carried {
+            Some(carried) => {
+                let (batch, seen) = carried.record(load_more);
+                self.seen.extend(seen);
+                batch
+            }
+            None => load_more(),
+        };
         if !batch.refused.is_empty() {
             self.refused.extend(demanded.iter().cloned());
             return refusal(demanded);
@@ -133,6 +149,13 @@ impl<'a> StdLoad<'a> {
             imports: m.imports.clone(),
         }));
         batch
+    }
+}
+
+impl Drop for StdLoad<'_> {
+    /// Dropped on the thread that started the check, which holds the recording.
+    fn drop(&mut self) {
+        vpm::probe::merge(std::mem::take(&mut self.seen));
     }
 }
 

@@ -32,7 +32,13 @@
 //!   A caller inherits what came into the loops of a callee it inlines (`main`, called once, into
 //!   `velt_main`).
 //!
-//! The budget is the program's: it may at most double in size, plus `BUDGET_SLACK`. Callers are
+//! The budget is the program's: a program up to `BUDGET_KNEE` may at most double in size, plus
+//! `BUDGET_SLACK`; past it, it grows by `BUDGET_PAST_KNEE` of the rest. Every benchmark program but
+//! a `fetch` one is below the knee (51,000 at most), while a program that uses `fetch` is about
+//! 360,000, nearly all of it std's client, TLS and server code run once per request or
+//! connection: doubled, it was 100 MB of LLVM IR, a minute of clang per release build. Past the
+//! knee the hot loops of such a program still get their small callees, std's marked
+//! `@inline("always")` (the JSON reader's steps, the request writer's `put`). Callers are
 //! visited bottom-up, so spent first come, first served, the first ones (deep library code, glue)
 //! could spend it all before a program's own code, nearer the top, got a turn (#2753). So a round
 //! whose calls could want more than is left sets aside for each of the program's own functions
@@ -143,6 +149,11 @@ const RECURSIVE_COST: u64 = 200;
 pub const CALLER_LIMIT: u64 = 10_000;
 /// Growth allowed on top of the program's size: the program may at most double, plus this.
 const BUDGET_SLACK: u64 = 2_000;
+/// Programs up to this size (the sum of their functions' `cost`) may double ([`Budget`]).
+const BUDGET_KNEE: u64 = 64_000;
+/// ...and past it they grow by this share of the rest (numerator, denominator): `bench/fetch`'s
+/// loopback client, 355,000, builds 18% less LLVM IR and runs 1.1% more instructions.
+const BUDGET_PAST_KNEE: (u64, u64) = (1, 4);
 
 /// Size estimate: statements plus terminators.
 pub(crate) fn cost(func: &Function) -> u64 {

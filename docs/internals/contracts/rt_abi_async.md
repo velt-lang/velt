@@ -1,8 +1,7 @@
 # Runtime C ABI, part 2: async, std/fs, std/net, process, shared state, strings & JSON
 
-Implemented in `crates/velt_rt` (native targets) and `crates/velt_rt_wasm` (WebAssembly), tested
-from Rust with hand-written state machines in `crates/velt_rt/tests/abi/` and from C in
-`crates/velt_rt/tests/link_check.rs`. It changes only through a reviewed contract change.
+Implemented in `crates/velt_rt` (native targets), `crates/velt_rt_wasm` (WebAssembly) and std,
+tested from C in `crates/velt_rt/tests/link_check.rs` and by std's tests and the goldens. It changes only through a reviewed contract change.
 Everything from [rt_abi.md](rt_abi.md) holds (`bool` is `u8`, `VeltStr` = static / inline /
 counted heap string, see rt_abi.md "Strings"). All functions are `#[no_mangle]`, `extern "C"` or
 `extern "C-unwind"` (§1.5); VIR signatures are scalar/pointer only. Every `velt_rt_*` name in a
@@ -339,7 +338,7 @@ of the runtime's task functions, which are gone (#2196), and so does a WebAssemb
 
 | Symbol | Signature | Notes |
 |---|---|---|
-| `velt_rt_tla_at` | `(const VeltStr* site)` | WebAssembly only (velt_rt_wasm); natively lowering calls the executor in Velt's `schedTlaAt` (std/lang/hooks/sched.velt) instead, which keeps the site the same way. A top-level `await` (std/lang/hooks/process.velt `topLevelAwaitAt`) at `site` (`path:line:col`, a string literal) suspends: called on the suspending path only (an `await` that goes on at once calls nothing), two atomic stores of the literal's bytes, no lock, no allocation. When the root can never finish, the site stored last makes the program write `Warning: Detected unsettled top-level await at <path>:<line>` and exit with 13, as Node does; with none stored it exits with 0 (velt_rt_wasm `top_level_await.rs`; natively std/lang/hooks/sched_end.velt) |
+| `velt_rt_tla_at` | `(const VeltStr* site)` | No runtime defines it: lowering calls the executor in Velt's `schedTlaAt` (std/lang/hooks/sched.velt) on every target. A top-level `await` (std/lang/hooks/process.velt `topLevelAwaitAt`) at `site` (`path:line:col`, a string literal) suspends: called on the suspending path only (an `await` that goes on at once calls nothing), two atomic stores of the literal's bytes, no lock, no allocation. When the root can never finish, the site stored last makes the program write `Warning: Detected unsettled top-level await at <path>:<line>` and exit with 13, as Node does; with none stored it exits with 0 (velt_rt_wasm `top_level_await.rs`; natively std/lang/hooks/sched_end.velt) |
 | `velt_rt_keep_alive_acquire` | `()` | No runtime defines it: lowering calls the executor in Velt's hook on every target (std/lang/hooks/sched_end.velt `keepAcquire`). Takes a keep-alive reference: a ref'd timer is pending (std/prelude/timers.velt). |
 | `velt_rt_keep_alive_release` | `()` | No runtime defines it, as `velt_rt_keep_alive_acquire` (`keepRelease`). Releases one reference taken with `velt_rt_keep_alive_acquire`; the caller keeps them balanced. |
 | `velt_rt_timer_unref_due` | `() -> VeltFut*` (result `bool`) | No runtime defines it: lowering calls the executor in Velt's hook on every target (std/lang/hooks/sched_end.velt `unrefDue`): a due `unref()`'d timer asks whether to drop its callback, true once the process was seen with nothing left that can happen, as Node exits without running it (std/prelude/timers.velt). |
@@ -467,11 +466,11 @@ other than the begins as outside a transfer (`xferFind` 1, `xferKeeps` 0, `xferD
 | `xferSuspend` / `xferResume` | `() -> u32` / `(u32 depth)` | set the transfer under way aside while user code runs (a class's own `clone()`), and continue it: in between nothing is looked up or recorded in it, and a transfer the user code starts gets a map of its own |
 | `xferDefer` | `(usize obj, usize drop) -> u8` | the transfer gave up its reference to `obj` (replaced by a copy): `1`, and `drop` (the type's drop glue, `void (*)(void* slot)`) runs on it at the outermost `xferEnd`, so every object in the map stays alive with its count until then; `0` outside a transfer (the caller releases it) |
 | `xferKeepBegin` | `()` | `xferBegin` of a value a `read` callback keeps in its caller's containers (§9.1): when it is the outermost one, the transfer glue keeps the lock-set objects the reader did not make (the caller's) with one more reference instead of copying them |
-| `xferShareBegin` | `()` | `xferBegin` of a value sema transferred out of a `read` callback into a container of the code outside every read (§9.1): when it is the outermost one, the transfer glue keeps an object the reader made and still references (`LOCAL`, count above 1) instead of copying it, through `velt_rt_lk_share_made`, and transfers its parts in turn; a copy it makes of what the reader shares with the value is transferred in turn, so it is no longer `LOCAL` either |
+| `xferShareBegin` | `()` | `xferBegin` of a value sema transferred out of a `read` callback into a container of the code outside every read (§9.1): when it is the outermost one, the transfer glue keeps an object the reader made and still references (`LOCAL`, count above 1) instead of copying it, through `lkShareMade`, and transfers its parts in turn; a copy it makes of what the reader shares with the value is transferred in turn, so it is no longer `LOCAL` either |
 | `xferKeeps` | `() -> u8` | 1 inside a transfer `xferKeepBegin` started, 2 inside one `xferShareBegin` started, else 0 |
 
 The runtime never calls the map: generated code asks `xferKeeps` and passes the answer to read
-mode's `velt_rt_lk_leave` (§9.1). std's catch (std/task/unwind.velt `caught`) closes what a panic
+mode's `lkLeave` (§9.1). std's catch (std/task/unwind.velt `caught`) closes what a panic
 left open with `xferSuspend`, `xferResume` and `xferEnd`; the runtime's own catch (`velt_rt`
 `panic.rs`) is armed only by `#task-catch`'s runtime variant, which no native build takes and
 which is a stub on WebAssembly. The map's blocks are the C library's, outside the leak
@@ -485,7 +484,7 @@ typedef struct { int32_t code; uint32_t _pad; VeltStr message; } VeltErr;   // 3
 ```
 - `code == 0`: success, `value` initialized (moved to the caller), `message` is empty static.
 - `code != 0`: failure, `value` bytes are zero and must not be read or dropped; `message` is an
-  owned string (drop with `velt_rt_str_drop`).
+  owned string (drop with std's `strDrop`, `velt_hook_str_drop`).
 - Sync functions write an `IoResult` (or a bare `VeltErr` status) to a trailing out-pointer and
   **return nothing** (§3.1); callers read `err.code` from the slot.
 - `IoError.code` (a string in Velt): std's `errorCodeName` (std/native/error.velt) names a code.
@@ -540,7 +539,7 @@ and returns the same `u64`, in argument lists, results and result slots alike.
   (code 16, "handle is closed"), sync accessors return their documented empty value (port 0, pid 0,
   exit code -1, empty address), and releasing again is a no-op; a stale handle never reaches a newer
   object. In-flight operations hold their own `Arc`, so the object lives until they finish.
-- The others are the object's address (velt_rt_wasm's `handle::Handle<T>`, `repr(transparent)`): an
+- The others are the object's address (a `u64`): an
   `Arc` (JSON nodes) owned by a class whose `dispose()` releases it exactly once. std
   keeps every handle in a `private` field (the standard library may use the private members of
   its own types), so user code can neither build nor read one.
@@ -653,8 +652,8 @@ the WebAssembly runtime has no memory externs.
 
 Whether a file descriptor is a terminal (Node's `tty.isatty`) is std code on native targets
 (`#tty`: std/process/tty_posix.velt over `isatty`, tty_win32.velt over `GetConsoleMode`, each
-cached for 0, 1 and 2); `velt_rt_isatty(i32 fd) -> u8` is the WebAssembly runtime's only
-(std/process/tty_wasm.velt).
+cached for 0, 1 and 2); under WASI it is tty_posix.velt over wasi-libc's `isatty`, and under a JS
+host no descriptor is a terminal (std/process/tty_wasm.velt). No runtime has an extern for it.
 
 The environment and the working directory are std code on native targets: `#env-sys`
 (std/process/env_posix.velt over `getenv`/`setenv`/`unsetenv` and `environ`, under one std lock;
@@ -684,25 +683,30 @@ count overflow`, exit 101); a dropped reference is an atomic subtract of 1, Rele
 owner that takes it to 0 runs an Acquire fence, then drops the value and frees the box (velt_vir
 `glue/rc.rs`). velt_rt's `velt_rt_rc_inc` / `velt_rt_rc_dec` are gone.
 
-| Symbol | Signature | Notes |
+A `Mutex`'s and an `RwLock`'s locks and read mode are std's hooks on every target (no runtime
+has a copy; on WebAssembly's one thread a lock that would wait is a deadlock's panic, std's
+`#word-wait`). Lowering calls them as below, an address passed as a `usize`. An `RwLock<T>`
+starts with its lock words, 19 words (152 bytes), align 8, then the value (std
+`prelude/sync.velt`; §9.2); zero is unlocked and biased, as its zero value makes them.
+
+| Hook (std/lang/hooks) | Signature | Notes |
 |---|---|---|
-| `velt_rt_mutex_lock` / `velt_rt_mutex_unlock` | `(u64* lock)` | WebAssembly only (velt_rt_wasm): `m.with(f)` = lock; call f; unlock. The `Mutex<T>` lock word is 8 bytes, align 8, inside the shared object, unlocked at 0, with nothing to destroy. On a native target the lock and unlock are std's (std/lang/hooks/mutex.velt): a compare-and-swap of the whole 64-bit word (bit 0: held; bit 1: threads may be parked on it), and the slow paths of mutex_slow.velt (spin, then park in park_table.velt's queue of the word's address; the unlock wakes the first parked thread, and about every half a millisecond hands the lock straight to it, so it cannot starve). Blocks the thread; bodies must not await. |
-| `velt_rt_mutex_lock_checked` | `(u64* lock)` | WebAssembly only: the lock from code that may run in read mode (§9.1): there it stops the program before locking. On a native target std's `mutexLockChecked` (mutex_slow.velt) |
-| `velt_rt_rwlock_init` | `(u64* lock)` | WebAssembly only: the `RwLock<T>` lock words: 19 words (152 bytes), align 8, at the start of the `RwLock<T>`, then the value (std `prelude/sync.velt`; §9.2); on a native target the words start zero, which is unlocked and biased |
-| `velt_rt_rwlock_read` | `(u64* lock, u64 reader) -> u64 how` | WebAssembly only: `rw.read(f)`: the lock shared with other readers; the thread is in read mode (§9.1) until the unlock, which takes `how` back. `reader` is `how & ~7` of an earlier `read` or `write` in the same call of the calling function (never across an `await`: the task may continue on another thread), else 0; on a native target std's `rwRead` (std/lang/hooks/rw_read.velt) |
-| `velt_rt_rwlock_read_unlock` | `(u64* lock, u64 how)` | WebAssembly only: the end of the read that returned `how`, on the same thread (callbacks never await); on a native target std's `rwReadUnlock` (rw_read.velt) |
-| `velt_rt_rwlock_write` | `(u64* lock, u64 reader) -> u64` | WebAssembly only: `rw.write(f)`: the lock exclusively; in read mode it stops the program before locking (§9.1). `reader` as for `read`; the result is this thread's reader state, for the unlock and later calls; on a native target std's `rwWrite` (rw_write.velt) |
-| `velt_rt_rwlock_write_unlock` | `(u64* lock, u64 reader)` | WebAssembly only: the end of the `write` that returned `reader`; on a native target std's `rwWriteUnlock` (rw_write.velt) |
-| `velt_rt_lk_mode` | `() -> u8` | WebAssembly only: 1 when this thread is in read mode (a thread-local read, §9.1); on a native target std's `lkMode` (read_mode.velt) |
-| `velt_rt_lk_leave` | `(u64* count, void* obj, void (*drop)(void** slot), u8 keeps)` | WebAssembly only: the reader's own lock-set object `obj`, whose count word is at `count`, is transferred out of a `read` callback: clears `LOCAL` unless the frame it goes to still runs in read mode, that frame being `velt_rt_lk_leave_to`'s number of callbacks out (1 by default: a nested `read`'s result stays the outer reader's). `keeps` is std's `xferKeeps` for the transfer under way (§2.6), which the caller asks. One the readers still reference (its count above 1) that a nested `read` stores into code outside every read, or that a `read` stores into the caller's containers (`keeps` 1: a transfer std's `xferKeepBegin` started), keeps `LOCAL` until the thread's outermost read ends (the callbacks may still change it), with one more reference meanwhile, which `drop` (its drop glue) releases once the bit is cleared; transferred again before then, at any depth, it stays so (its count never drops to 1, so a transfer to another thread copies it) (§9.1); on a native target std's `lkLeave` (read_mode.velt) |
-| `velt_rt_lk_keep_made` | `(u64* count)` | WebAssembly only: a transfer started by std's `xferKeepBegin` moves the reader's own object whose count word is at `count`, which the reader may still reference: going to a frame more `read` callbacks out than `velt_rt_lk_leave_to` says, its count becomes 1 (the caller's reference) without `LOCAL`; otherwise, and for an object `velt_rt_lk_leave` already left the readers' own, the count stays, and `velt_rt_lk_leave` decides (§9.1); on a native target std's `lkKeepMade` (read_mode.velt) |
-| `velt_rt_lk_share_made` | `(u64* count, void* obj, void (*drop)(void** slot))` | WebAssembly only: a transfer started by std's `xferShareBegin` keeps the reader's own object `obj`, whose count word is at `count`, which the reader still references: going to a frame still in read mode (`velt_rt_lk_leave_to`) it stays that reader's own, counted; going to code outside every read it gets `STORED` next to `LOCAL`, so a change through the readers' references stops the program (`velt_rt_lk_write`), and holds one more reference until this thread's outermost read ends, when both bits go and `drop` (its drop glue) releases that reference; one a store already left the readers' own (`velt_rt_lk_leave`) stays so (§9.1); on a native target std's `lkShareMade` (read_mode.velt) |
-| `velt_rt_lk_kept_again` | `(void* obj) -> u8` | WebAssembly only: a transfer started by std's `xferKeepBegin` keeps the object `obj`, which the readers still reference, as itself: 1 when a store in this thread's reads kept it already (its parts were kept then and are not counted again), else 0, and it is recorded until the outermost read ends (§9.1); on a native target std's `lkKeptAgain` (read_mode.velt) |
-| `velt_rt_lk_kept_before` | `(void* obj) -> u8` | WebAssembly only: 1 when a store in this thread's reads already kept the object `obj` as itself (`velt_rt_lk_kept_again`): moved on again (its count back at 1), its parts are not kept, and the caller's objects among them not counted, a second time (§9.1); on a native target std's `lkKeptBefore` (read_mode.velt) |
-| `velt_rt_xfer_keep_shared` | `(u8 enter)` | WebAssembly only: such a transfer goes into (`enter` 1) or comes out of (0) the parts of an object the readers still reference, kept as itself: `velt_rt_lk_leave` keeps those parts the readers' own until the reads end, also one referenced only there, since the readers may still change them through it (§9.1); on a native target std's `xferKeepShared` (read_mode.velt) |
-| `velt_rt_lk_leave_to` | `(u64 levels) -> u64` | WebAssembly only: the transfers that follow move into a frame `levels` `read` callbacks out from the running one (`u64::MAX`: code outside every read; `0`: the running callback itself, so the object stays the reader's own and keeps `LOCAL`, for a copy lent to a method of the lock's value or of a temporary the reader made), for a store into a container a nested callback captured; returns the number it replaces, which the caller puts back after them (§9.1); on a native target std's `lkLeaveTo` (read_mode.velt) |
-| `velt_rt_lk_write` | `(u64* count)` | WebAssembly only: a write of the lock-set object whose count word is at `count`: stops the program in read mode unless the reader made the object (§9.1); on a native target std's `lkWrite` (read_mode.velt) |
-| `velt_rt_free_after_reads` | `(void* obj, void (*drop)(void** slot))` | WebAssembly only: the last reference to the lock-set object `obj` (count still 1) went in code changing the caller's containers inside a read: `drop` (its drop glue) frees it now, or in read mode once this thread's outermost read ends (§9.1); on a native target std's `freeAfterReads` (read_mode.velt) |
+| `mutexLock` / `mutexUnlock` (mutex.velt) | `(u64* lock)` | `m.with(f)` = lock; call f; unlock. The `Mutex<T>` lock word is 8 bytes, align 8, inside the shared object, unlocked at 0, with nothing to destroy. A compare-and-swap of the whole 64-bit word (bit 0: held; bit 1: threads may be parked on it), and the slow paths of mutex_slow.velt (spin, then park in park_table.velt's queue of the word's address; the unlock wakes the first parked thread, and about every half a millisecond hands the lock straight to it, so it cannot starve). Blocks the thread; bodies must not await. |
+| `mutexLockChecked` (mutex_slow.velt) | `(u64* lock)` | the lock from code that may run in read mode (§9.1): there it stops the program before locking |
+| `rwRead` (rw_read.velt) | `(u64* lock, u64 reader) -> u64 how` | `rw.read(f)`: the lock shared with other readers; the thread is in read mode (§9.1) until the unlock, which takes `how` back. `reader` is `how & ~7` of an earlier `read` or `write` in the same call of the calling function (never across an `await`: the task may continue on another thread), else 0 |
+| `rwReadUnlock` (rw_read.velt) | `(u64* lock, u64 how)` | the end of the read that returned `how`, on the same thread (callbacks never await) |
+| `rwWrite` (rw_write.velt) | `(u64* lock, u64 reader) -> u64` | `rw.write(f)`: the lock exclusively; in read mode it stops the program before locking (§9.1). `reader` as for `read`; the result is this thread's reader state, for the unlock and later calls |
+| `rwWriteUnlock` (rw_write.velt) | `(u64* lock, u64 reader)` | the end of the `write` that returned `reader` |
+| `lkMode` (read_mode.velt) | `() -> u8` | 1 when this thread is in read mode (a thread-local read, §9.1) |
+| `lkLeave` (read_mode.velt) | `(u64* count, void* obj, void (*drop)(void** slot), u8 keeps)` | the reader's own lock-set object `obj`, whose count word is at `count`, is transferred out of a `read` callback: clears `LOCAL` unless the frame it goes to still runs in read mode, that frame being `lkLeaveTo`'s number of callbacks out (1 by default: a nested `read`'s result stays the outer reader's). `keeps` is std's `xferKeeps` for the transfer under way (§2.6), which the caller asks. One the readers still reference (its count above 1) that a nested `read` stores into code outside every read, or that a `read` stores into the caller's containers (`keeps` 1: a transfer std's `xferKeepBegin` started), keeps `LOCAL` until the thread's outermost read ends (the callbacks may still change it), with one more reference meanwhile, which `drop` (its drop glue) releases once the bit is cleared; transferred again before then, at any depth, it stays so (its count never drops to 1, so a transfer to another thread copies it) (§9.1) |
+| `lkKeepMade` (read_mode.velt) | `(u64* count)` | a transfer started by std's `xferKeepBegin` moves the reader's own object whose count word is at `count`, which the reader may still reference: going to a frame more `read` callbacks out than `lkLeaveTo` says, its count becomes 1 (the caller's reference) without `LOCAL`; otherwise, and for an object `lkLeave` already left the readers' own, the count stays, and `lkLeave` decides (§9.1) |
+| `lkShareMade` (read_mode.velt) | `(u64* count, void* obj, void (*drop)(void** slot))` | a transfer started by std's `xferShareBegin` keeps the reader's own object `obj`, whose count word is at `count`, which the reader still references: going to a frame still in read mode (`lkLeaveTo`) it stays that reader's own, counted; going to code outside every read it gets `STORED` next to `LOCAL`, so a change through the readers' references stops the program (`lkWrite`), and holds one more reference until this thread's outermost read ends, when both bits go and `drop` (its drop glue) releases that reference; one a store already left the readers' own (`lkLeave`) stays so (§9.1) |
+| `lkKeptAgain` (read_mode.velt) | `(void* obj) -> u8` | a transfer started by std's `xferKeepBegin` keeps the object `obj`, which the readers still reference, as itself: 1 when a store in this thread's reads kept it already (its parts were kept then and are not counted again), else 0, and it is recorded until the outermost read ends (§9.1) |
+| `lkKeptBefore` (read_mode.velt) | `(void* obj) -> u8` | 1 when a store in this thread's reads already kept the object `obj` as itself (`lkKeptAgain`): moved on again (its count back at 1), its parts are not kept, and the caller's objects among them not counted, a second time (§9.1) |
+| `xferKeepShared` (read_mode.velt) | `(u8 enter)` | such a transfer goes into (`enter` 1) or comes out of (0) the parts of an object the readers still reference, kept as itself: `lkLeave` keeps those parts the readers' own until the reads end, also one referenced only there, since the readers may still change them through it (§9.1) |
+| `lkLeaveTo` (read_mode.velt) | `(u64 levels) -> u64` | the transfers that follow move into a frame `levels` `read` callbacks out from the running one (`u64::MAX`: code outside every read; `0`: the running callback itself, so the object stays the reader's own and keeps `LOCAL`, for a copy lent to a method of the lock's value or of a temporary the reader made), for a store into a container a nested callback captured; returns the number it replaces, which the caller puts back after them (§9.1) |
+| `lkWrite` (read_mode.velt) | `(u64* count)` | a write of the lock-set object whose count word is at `count`: stops the program in read mode unless the reader made the object (§9.1) |
+| `freeAfterReads` (read_mode.velt) | `(void* obj, void (*drop)(void** slot))` | the last reference to the lock-set object `obj` (count still 1) went in code changing the caller's containers inside a read: `drop` (its drop glue) frees it now, or in read mode once this thread's outermost read ends (§9.1) |
 
 ### 9.1 Read mode (`RwLock.read`)
 
@@ -710,17 +714,17 @@ Readers of an `RwLock<T>` run on many threads at once without copies or atomic c
 *lock set* is the counted types a `T` of some `RwLock` can reach (velt_vir `boxing/locks.rs`;
 an `RwLock` whose `T` reaches a function or interface value, a class in a hierarchy, a weak-capable
 or proxiable type, or a promise has no such readers: its `read` takes the lock exclusively).
-Between `velt_rt_rwlock_read` and its unlock the thread is in *read mode*, and the code it runs
+Between `rwRead` and its unlock the thread is in *read mode*, and the code it runs
 counts and writes lock-set objects by these rules, inline (velt_vir `rc.rs`):
 - bit 62 of a lock-set object's count word, `LOCAL`, marks an object made in read mode: only this
   reader reaches it. A count compares and decrements without the bit. A transfer that moves one
   out of the callback (its result) clears it;
 - a reader counts (retains, releases, tests for uniqueness) only `LOCAL` objects; the others (the
   store) it borrows, so their counts stay what the last writer left. No writer runs meanwhile;
-- a reader writes only `LOCAL` objects: anything else calls `velt_rt_lk_write`, which stops the
+- a reader writes only `LOCAL` objects: anything else calls `lkWrite`, which stops the
   program (sema rejects the writes it can see);
-- a reader takes no lock exclusively: `velt_rt_rwlock_write` and the checked `Mutex` lock
-  (std's `mutexLockChecked`, `velt_rt_mutex_lock_checked` on WebAssembly, which code not known to run outside read mode calls instead of a plain lock) stop the
+- a reader takes no lock exclusively: `rwWrite` and the checked `Mutex` lock
+  (std's `mutexLockChecked`, which code not known to run outside read mode calls instead of a plain lock) stop the
   program in read mode, since the inner callback could not tell the store's uncounted objects
   from what it changes (sema rejects the ones written in a `read` callback's body);
 - a reader starts no promise or task (`velt_rt_fut_start*`, `velt_rt_spawn*` stop the program in
@@ -749,7 +753,7 @@ counts and writes lock-set objects by these rules, inline (velt_vir `rc.rs`):
   lock set and holds lock-set objects (a class's `Item[]`, a `Map`), passed as a copy of what the
   reader did not make, dropped by those counts after the call. What leaves one (an element removed,
   the old value a store replaces, such a method's or function's result) loses its reference by those
-  counts, and a lock-set object whose last reference goes is handed to `velt_rt_free_after_reads`
+  counts, and a lock-set object whose last reference goes is handed to `freeAfterReads`
   with its drop glue: the reader may still point at it uncounted, so it is freed when the thread's
   outermost read ends (at once outside read mode; the glue releases a reference, so one stored again
   meanwhile lives on). A result the reader keeps is borrowed uncounted from then on, as the store's
@@ -759,7 +763,7 @@ Code whose mode is fixed counts without asking: functions only called directly f
 mode (and `with` / `write` callbacks, which never run in read mode) count by the counts outside read
 mode; functions only called directly from a `read` callback literal use read mode's rules.
 Everything else (callbacks given as values, closures that may outlive the call, polls, glue in
-tables) asks `velt_rt_lk_mode` once per call.
+tables) asks `lkMode` once per call.
 
 ### 9.2 How `RwLock` readers go in
 
@@ -810,8 +814,10 @@ dev`'s stop of a server is one, std/dev/stop.velt). An exit the runtime takes by
 error inside the runtime's Rust) flushes through the end of the process: std registers its flush
 with the C library's `exit` (`__cxa_atexit`), and on Windows, which ends the process with
 `ExitProcess`, as the exiting thread's fiber-local callback; the runtime's message comes first
-there. The dev JIT registers it too: its code stays mapped for the rest of the process. On
-WebAssembly velt_rt_wasm's single-threaded writer does this (`velt_rt_flush`).
+there. The dev JIT registers it too: its code stays mapped for the rest of the process. Under
+WASI std's writer has one buffer (stdout_buffer_one.velt: nothing to publish, no lock) and
+registers the same flush with wasi-libc's `exit`; on a JS host velt_rt_wasm's single-threaded
+writer does this (`velt_rt_flush`).
 
 ## 11. Worked example (what lowering emits)
 
@@ -846,16 +852,15 @@ st->h = velt_rt_spawn(add1After$poll, add1After$drop, &init, sizeof init, 8, siz
 
 ## 12. Strings & JSON
 
-Implemented in `crates/velt_rt` (`strbuf.rs`, `str_ops/`, `json/`), tested from Rust against
-node-generated tables in `crates/velt_rt/tests/abi/` and from C in
-`crates/velt_rt/tests/link_check.rs`. Strings are `VeltStr`s in canonical WTF-8 (UTF-8 that may
+Implemented in std (std/lang/hooks/str_core.velt, std/lang/string/; the runtime keeps no string
+code), tested by std's tests (`velt test std/`) and the goldens against Node. Strings are `VeltStr`s in canonical WTF-8 (UTF-8 that may
 hold lone surrogates; forms in rt_abi.md "Strings").
 
 **Ownership conventions of this section.** Input strings are borrowed (`const VeltStr*`, caller
 keeps ownership). Every `VeltStr* out` receives a string the caller owns and drops with
-`velt_rt_str_drop` — but a result that is a sub-range of a **static/borrowed** input may itself
+std's `strDrop` — but a result that is a sub-range of a **static/borrowed** input may itself
 be borrowed from it (static form, same lifetime as the input, drop is a no-op), exactly as
-`velt_rt_str_clone` keeps static strings static. A result equal to a whole heap input shares it
+std's `strClone` keeps static strings static. A result equal to a whole heap input shares it
 (count +1); other results are fresh (inline when ≤ 23 bytes).
 
 ### 12.1 String builder
@@ -873,13 +878,13 @@ buffer).
 Appending to a variable or field (`s += x`, `s = s + x`, `` s = `${s}${x}` ``, where the old
 value of `s` is dead after the assignment) uses the same in-place path on `s` itself: the text
 after the leading `s` is pushed straight onto `s` when no part of it can throw, else built into
-a builder of its own and appended with `velt_rt_str_append` (rt_abi.md), so a throwing part
+a builder of its own and appended with std's `strAppend` (rt_abi.md), so a throwing part
 leaves `s` unchanged. When the text may change `s` (it reads `s`, or calls code that could reach
 it), lowering shares the old value before evaluating it and puts it back afterwards, which
-leaves the count at 1 again unless the text kept a copy. Every push ends in the one append
-routine of the runtime (`VeltStr::push_wtf8`, rt_abi.md "Strings"), which keeps the string's
-UTF-16 unit count, lone-surrogate count and form up to date per append in O(1) (the appended
-text's counts come from its value when it is a string, as in `velt_rt_str_append`).
+leaves the count at 1 again unless the text kept a copy. Every push ends in one append
+routine (std's `append`, std/lang/string/append.velt, for `s += t` and every builder), which
+keeps the string's UTF-16 unit count, lone-surrogate count and form up to date per append in O(1) (the appended
+text's counts come from its value when it is a string, as in std's `strAppend`).
 Appended text lying in the target's own buffer (the target itself, a share, an uncounted copy or
 a static-form view of it) is copied out before the buffer grows, moves behind a header or has a
 surrogate pair joined at its end.
@@ -887,10 +892,10 @@ surrogate pair joined at its end.
 **Inline appends (#1677).** `JSON.stringify`'s glue appends ASCII literal text (up to 32 bytes)
 without a call when it can: when bits 62 and 63 of `w2` are clear (a heap string, not a slice)
 and the text fits (`(w1 as u32) + n <= w2`), it stores the bytes after the text and adds
-`n * 0x1_0000_0001` to `w1`; otherwise it calls `velt_rt_strbuf_push_byte` / `_push_bytes`. It
+`n * 0x1_0000_0001` to `w1`; otherwise it calls std's `strPushByte` / `strPushText`. It
 does not check the buffer's count: that builder is fresh and no other code reaches it before
 `finish`. So the heap form's `w1`/`w2` layout is part of this contract. std's calls of
-`velt_rt_strbuf_push_byte` with a constant ASCII byte (the JSON writer's quotes, signs and points)
+`strPushByte` with a constant ASCII byte (the JSON writer's quotes, signs and points)
 take the same path, with the call when it fails; a byte known only at run time (cold code: the
 start-up CPU check, the inspect hooks' digits) keeps the call. std passes that function only
 builders, whose bytes after the text are theirs (a string `toString()` shared ends at or before
@@ -902,8 +907,8 @@ way, with room for all 24: when the builder is a plain heap string with
 `(w1 as u32) + 24 <= w2`, it copies the 24 bytes after the text and adds `len * 0x1_0000_0001`
 to `w1` (the bytes past the new end are spare capacity). An inline ASCII builder (byte 23 is
 `0x80 | n`, its bytes past `n` are 0) with `n + len <= 23` gets the words shifted `n` bytes on
-and OR'd into its own, and byte 23 becomes `0x80 | (n + len)`. Otherwise it calls
-`velt_rt_strbuf_push_words` with the words by value. Like the literal appends, it does not check
+and OR'd into its own, and byte 23 becomes `0x80 | (n + len)`. Otherwise it calls std's
+`strPushWords` with the words by value. Like the literal appends, it does not check
 the buffer's count, for the reason given there.
 
 **Invariant:** a count-1 buffer is appended to or adopted (and so possibly reallocated, and for
@@ -914,19 +919,26 @@ literal adopts only a call's result that it owns. Appended text may lie in the t
 buffer (a share, an uncounted copy or a static-form view of it): it is copied out before the
 buffer grows. An adopted string's head must not lie in its buffer.
 
-| Symbol | Signature | Notes |
-|---|---|---|
-| `velt_rt_strbuf_new` | `(u64 cap, VeltStrBuf* out)` | `cap` = initial capacity hint (≤ 23: starts inline, else allocates up front) |
-| `velt_rt_strbuf_adopt` | `(VeltStr* part, const VeltStr* head, u64 cap, VeltStrBuf* out) -> u8` | a builder holding `head + *part` in `part`'s own buffer, grown to `cap` (clamped like `new`'s hint): 1 when `part` is the only reference to a heap buffer of its own (not a slice, literal or inline string) whose layout fits the result, and `head` has no lone surrogate; `*out` is then the builder and `*part` empty. Otherwise 0 and nothing changes. `head` must not lie in `part`'s buffer. Template literals use it for a long fresh part |
-| `velt_rt_strbuf_push_str` | `(VeltStrBuf* b, const VeltStr* s)` | `s` may be `b` itself or lie in its buffer |
-| `velt_rt_strbuf_push_bytes` | `(VeltStrBuf* b, const u8* p, u64 len)` | static text chunks of a template; `len == 0` ⇒ `p` unused. The low 32 bits of `len` are the byte count; the high 32 bits may carry the UTF-16 unit count (as a string's `w1`): equal to the byte count, the text is ASCII and is not scanned; 0 means unknown (counted) |
-| `velt_rt_strbuf_push_words` | `(VeltStrBuf* b, u64 w0, u64 w1, u64 w2, u64 n)` | the first `n` (at most 24) bytes of the three words, ASCII, byte `i` in bits `8 * (i % 8)` of word `i / 8`: the slow path of `strbufPushAsciiWords`, by value so the caller needs no stack for the words (#1982) |
-| `velt_rt_strbuf_push_u8s` | `(VeltStrBuf* b, const VeltBytes* bytes, u64 len, u64 units)` | the first `len` bytes of a `u8[]` (canonical WTF-8 Velt code built, e.g. std/encoding/json/writer.velt); `units == len`: ASCII, not scanned; otherwise counted |
-| `velt_rt_strbuf_push_bool` | `(VeltStrBuf* b, u8 v)` | `true`/`false` |
-| `velt_rt_strbuf_push_byte` | `(VeltStrBuf* b, u8 c)` | punctuation in generated glue |
-| `velt_rt_strbuf_finish` | `(VeltStrBuf* b, VeltStr* out)` | moves the text to `*out`; `*b` becomes empty (reusable, nothing to free) |
-| `velt_rt_strbuf_commit` | `(VeltStrBuf* b, u64 n, u8 ascii)` | the `n` bytes written after the text, in the builder's spare room (a unique heap buffer), become part of it: UTF-8, ASCII when `ascii` is 1 (not counted then) |
-| `velt_rt_strbuf_drop` | `(VeltStrBuf* b)` | abandon an unfinished builder (exception path); zeroes it |
+**Lowering's builder is std's (#2196 track K, S4 step 3).** Templates, chains of `+` and the
+glue of printing and `JSON.stringify` call std's `strbufNew`, `strbufAdopt`, `strbufFinish`,
+`strPushText`, `strPushWords` and `strPushByte` (std/lang/hooks/str_core.velt, prebuilt;
+std/lang/string/builder.velt and builder_push.velt), `strAppend` for a string piece and
+`strDrop` for an abandoned builder. Each takes the builder by its address and gives a string
+result through the trailing out-pointer; the words go in as an inline string of their own. A
+boolean is one of the two literals. std's own builder calls use the same functions (a builder is
+a `Mut<string>`, or a `string` parameter passed on to one), and these besides:
+
+| Function | Notes |
+|---|---|
+| `strbufNew(cap): string` | `cap` = initial capacity hint (≤ 23: starts inline, else allocates up front) |
+| `strbufAdopt(part, head, cap, out): bool` | a builder holding `head + part` in `part`'s own buffer, grown to `cap` (clamped like `strbufNew`'s hint): true when `part` is the only reference to a heap buffer of its own (not a slice, literal or inline string) whose layout fits the result, and `head` has no lone surrogate; `out` is then the builder and `part` empty. Otherwise false and nothing changes. `head` must not lie in `part`'s buffer. Template literals use it for a long fresh part; `part` must be the caller's own place (a `let`), not a copy |
+| `strAppend(b, s)` | `s` may be `b` itself or lie in its buffer |
+| `pushText(b, at, len)` (builder_push.velt) | the bytes at address `at`: the low 32 bits of `len` are the byte count; the high 32 bits equal to it say the text is ASCII (not scanned), anything else has it counted |
+| `pushU8s(b, bytes, len, units)` (builder_push.velt) | the first `len` bytes of a `u8[]` (canonical WTF-8 Velt code built, e.g. std/encoding/json/writer.velt); `units == len`: ASCII, not scanned; all ones: counted; otherwise the unit count of text with no lone surrogate |
+| `inspectString(b, s)`, `inspectKey(b, s)` (std/lang/hooks/inspect.velt, lowered) | a string as `console.log` shows it inside a container (Node's `util.inspect` quoting and escaping, std/lang/string/inspect_quote.velt), and an object key: bare if it matches `[A-Za-z_][A-Za-z0-9_]*` (Node quotes `$`), else quoted like a string |
+| `strPushByte(b, c)` | punctuation |
+| `strbufFinish(b): string` | moves the text out; `b` becomes empty (reusable, nothing to free) |
+| `commitBuilder(b, n, ascii)` (builder.velt) | the `n` bytes written after the text, in the builder's spare room (a unique heap buffer), become part of it: UTF-8, ASCII when `ascii` (not counted then) |
 
 ### 12.2 String methods
 
@@ -1134,7 +1146,7 @@ by a signal on macOS and Linux). Spawn failures are `IoResult` errors whose mess
 Standard input is std code: one process-wide read-ahead buffer
 (std/process/stdin_buffer.velt) over `#stdin-sys` (`read` on fd 0 on macOS, Linux and WASI;
 `ReadConsoleW` or `ReadFile` on Windows; none under a JS host), locked with a `Mutex`'s lock
-(`#thread-lock`: std's on a native target, `velt_rt_mutex_lock` elsewhere);
+(std/lang/hooks/mutex.velt);
 an async read is the sync one on the executor's blocking pool (std/process/rt_sched.velt), and
 text is decoded lossily. Neither runtime has stdin functions.
 

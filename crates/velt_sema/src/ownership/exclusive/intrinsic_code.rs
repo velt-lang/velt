@@ -227,6 +227,11 @@ pub(super) fn runs_program_code(i: I) -> Code {
         | I::AtomicAddress
         | I::FutDrop
         | I::ExportedAddress
+        // A C function's address; a call of one runs C, whose calls back into Velt reach no
+        // module state and capture nothing (c-ffi.md "Function pointers"), as a `declare c`
+        // call's do.
+        | I::CFunctionOf
+        | I::CFunctionCall
         | I::StateDrop
         | I::FnAddress
         | I::SlotSize
@@ -238,6 +243,8 @@ pub(super) fn runs_program_code(i: I) -> Code {
         | I::PromiseAt
         | I::RawAlloc
         | I::RawFree
+        | I::RawRealloc
+        | I::AddressCopy
         | I::StrByteAt
         | I::StrLoadU8x16
         | I::StrLoadPartialU8x16

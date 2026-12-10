@@ -1,0 +1,30 @@
+// An error thrown out of a function C calls through a pointer can't reach C, which has no
+// exceptions: it is reported as uncaught and the process ends there, as a top-level `throw`'s
+// does, without unwinding through qsort's frames (`CFunction<F>`, #2187 step 5).
+import { CFunction, Ptr } from "velt/ffi";
+
+declare c("c") function qsort(
+  base: i32[],
+  n: usize,
+  size: usize,
+  cmp: CFunction<(a: Ptr<void>, b: Ptr<void>) => i32>,
+): void;
+
+function picky(a: Ptr<void>, b: Ptr<void>): i32 {
+  // SAFETY: qsort passes pointers to elements of the i32 array it sorts.
+  const x = unsafe { Ptr.read(Ptr.cast<i32>(a), 0) };
+  if (x == 13) {
+    throw new RangeError("13 can't be compared");
+  }
+  return 0;
+}
+
+function main() {
+  console.log("sorting");
+  const xs: i32[] = [1, 13, 2];
+  // SAFETY: `xs` has 3 elements of 4 bytes, which qsort only permutes.
+  unsafe {
+    qsort(xs, 3, 4, picky);
+  }
+  console.log("not reached");
+}

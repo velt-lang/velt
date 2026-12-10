@@ -33,6 +33,10 @@ macro_rules! with_inspect_layout_hooks {
             /// After a user's custom inspect: the pieces `inspect_atoms_save` saved, back.
             inspect_atoms_restore => lang_hooks_inspect_layout_text, "inspectAtomsRestore",
                 sig((u64) -> void), lowered, fallback, constructs(Format, Dynamic), prebuilt;
+            /// `by` bytes were inserted at byte `at` of the builder (a `<ref *N> ` prefix): the
+            /// pieces from there on move with their text (called by role from `inspectLeave`).
+            inspect_atoms_shift => lang_hooks_inspect_layout_text, "inspectAtomsShift",
+                sig((u64, u64) -> void), prebuilt;
         }
     };
 }

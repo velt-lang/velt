@@ -99,6 +99,21 @@ export function atomsTake(): u64[] {
   return out;
 }
 
+/**
+ * `by` bytes were inserted at byte `at` of the builder: the pieces above the floor (the builder's)
+ * that start there or later move with their text.
+ */
+export function atomsShift(at: u64, by: u64): void {
+  const p = BLOCK.get() as usize;
+  for (let i = FLOOR.get(); i < COUNT.get(); i++) {
+    const a = p + 8 + (i as usize) * 16;
+    if (load(a) as u64 >= at) {
+      store(a, load(a) + (by as usize));
+      store(a + 8, load(a + 8) + (by as usize));
+    }
+  }
+}
+
 /** A value that needs no layout: its pieces, above the floor, are dropped. */
 export function atomsDrop(): void {
   truncateTo(FLOOR.get());

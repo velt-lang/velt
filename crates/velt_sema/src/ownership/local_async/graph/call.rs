@@ -27,6 +27,7 @@ impl Walk<'_, '_> {
     pub(super) fn call(&mut self, e: &Expr, callee: &Callee, args: &[Expr], to: To) {
         match callee {
             Callee::Def(g, targs) => {
+                self.g.callers.entry(*g).or_default().push(self.d);
                 if !targs.is_empty() {
                     let site = (self.d, targs.clone());
                     self.g.insts.entry(*g).or_default().push(site);

@@ -65,7 +65,9 @@ impl FnCx<'_, '_> {
         // The property writes a cast took as members (#921).
         let mut taken: Vec<usize> = vec![];
         // `const`s that closures written before them use (`forward_consts`).
-        let forward = super::forward_consts::find(stmts);
+        let mut early = vec![];
+        let forward = super::forward_consts::find(stmts, &mut early);
+        self.report_early_reads(&early);
         for (i, s) in stmts.iter().enumerate() {
             if taken.contains(&i) {
                 continue;
@@ -77,6 +79,8 @@ impl FnCx<'_, '_> {
                 if let Some(src) = super::for_map_held::loop_only_source(v, &stmts[i + 1..]) {
                     self.f.loop_only_iters.insert(src);
                 }
+                self.kept_option_casts
+                    .extend(super::expr::tested_init_cast(v, &stmts[i + 1..]));
                 if matches!(v.kind, ast::VarKind::Using | ast::VarKind::AwaitUsing) {
                     // The rest of the block runs in a `try` whose `finally` disposes (using.rs).
                     return self.using_decl(v, s.span, &stmts[i + 1..], out);
@@ -402,6 +406,7 @@ impl FnCx<'_, '_> {
         span: Span,
         out: &mut Vec<hir::Stmt>,
     ) {
+        self.names_past_literal(v);
         if self.literal_pattern_decl(v, out) || self.computed_key_decl(v, out) {
             return;
         }
@@ -651,6 +656,9 @@ impl FnCx<'_, '_> {
         // A closure, or a method value (`const f = o.greet`, a block ending in its closure).
         if let (LocalKind::Const, Some(d)) = (kind, init.as_ref().and_then(closure_def)) {
             self.note_closure_const(local, d, v.init.as_ref());
+        }
+        if let (LocalKind::Const, Some(h)) = (kind, &init) {
+            self.note_fn_value(local, h);
         }
         let root = v.init.as_ref().and_then(super::expr::read_root);
         if let (LocalKind::Const, Some(o)) = (kind, root.filter(|o| o.name != name.name)) {

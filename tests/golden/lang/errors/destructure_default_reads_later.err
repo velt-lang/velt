@@ -1,0 +1,2 @@
+destructure_default_reads_later.velt:4:14: error: `y` is used before its declaration
+destructure_default_reads_later.velt:9:15: error: `q` is used before its declaration

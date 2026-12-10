@@ -1,0 +1,10 @@
+idle-2
+1! load
+plain load 1
+load-{ a: 1 } [ 'idle' ]
+idle load
+load 2 1.5 true
+1 idle { k: 'load' }
+idle/2/1
+load load 2
+load-2

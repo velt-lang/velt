@@ -388,8 +388,7 @@ pub enum Intrinsic {
     /// counted: the caller keeps it alive until the matching `ContextLeave`), and the word of the
     /// one it replaces is returned. Additive.
     ContextEnter,
-    /// std only: `contextLeave(prev: u64)`: the frame `prev` (`ContextEnter`'s result) is current
-    /// again. Additive.
+    /// std only: `contextLeave(prev: u64)`: `prev` (`ContextEnter`'s result) is current. Additive.
     ContextLeave,
 
     // M4 JSON (compile-time generated glue over the rt JSON reader)
@@ -402,6 +401,8 @@ pub enum Intrinsic {
     /// std only: `addressStore<T>(address: usize, v: T)`, `T` a number type or `bool` (sema checks
     /// it): `v` written at `address`, unchecked (intrinsics.md). Additive.
     AddressStore,
+    /// std only, unsafe: `addressCopy(dst, src, n: usize)`: a memcpy of `n` bytes. Additive.
+    AddressCopy,
     /// std only: `addressArray<T>(address: usize, length: usize) -> T[]`, `T` a number type or
     /// `bool` (sema checks it): an array over memory it does not own (`cap == 0`, velt_vir
     /// `lower/array`): dropping it frees nothing, a copy is an ordinary array. Unchecked, never
@@ -445,6 +446,10 @@ pub enum Intrinsic {
     /// an `@export` function (`Program::c_exports`): the argument is a `Lit::Int`, the index of its
     /// `CExport` there. For a C API taking a function pointer (`pthread_create`). Additive.
     ExportedAddress,
+    /// `CFunction<F>` (#2187 step 5): `CFunctionOf(f)`, the address of the C function built for `f`
+    /// (its `FnRef` or capture-less `Closure`, not evaluated); `CFunctionCall(p, args…)` a call.
+    CFunctionOf,
+    CFunctionCall,
     /// std only: `catchUnwind(f: () => void) -> usize` (docs/internals/design/unwinding.md): calls
     /// `f` (borrowed): 0 when it returns, or the address of the exception object of a Velt panic
     /// unwinding out of it. Lowered to the backend's `velt_eh_try` (`velt_vir::eh`). Additive.
@@ -499,6 +504,8 @@ pub enum Intrinsic {
     RawAlloc,
     /// std only: `rawFree(p: usize, n: usize)`: `velt_rt_free` of a `rawAlloc(n)` result. Additive.
     RawFree,
+    /// std only, unsafe: `rawRealloc(p, old, n: usize) -> usize`: `velt_rt_realloc`. Additive.
+    RawRealloc,
     /// `(s, i: u64)` → u8: byte `i` of the UTF-8 bytes of `s`, unchecked (std checks the range
     /// against `StrByteLen`). The bytes are read where the string keeps them.
     StrByteAt,
@@ -520,12 +527,12 @@ pub enum Intrinsic {
     /// std only: `(buf: Mut<string>, w0: u64, w1: u64, w2: u64, len: usize)`: appends the first
     /// `len` (at most 24) bytes of the words, ASCII, to the builder `buf` (which the call writes):
     /// stored after its text when its plain heap buffer has room for 24 more bytes, shifted in and
-    /// OR'd in an inline builder that fits, else by value to `velt_rt_strbuf_push_words`.
+    /// OR'd in an inline builder that fits, else by value to std's `strPushWords`.
     StrbufPushAsciiWords,
     /// std only: `(buf: Mut<string>, w: u64, len: usize)`: appends the first `len` (at most 8)
     /// bytes of `w`, ASCII, to the builder `buf`: an inline ASCII builder of fewer than 16 bytes
     /// gets the word stored where its text ends and byte 23 raised; a plain heap builder with room
-    /// for 8 more gets it after its text; else `velt_rt_strbuf_push_words` is called.
+    /// for 8 more gets it after its text; else std's `strPushWords` is called.
     StrbufPushAsciiWord,
     /// `(xs: borrow T[]) -> u64` — address of element 0 (no std declaration calls it now).
     ArrayDataPtr,
@@ -545,7 +552,6 @@ pub enum Intrinsic {
     /// `attempt(f)`: call `f: () => T throws E` (borrowed) and return its result or error as a
     /// value, of type `T | E` (or `E | null` when `T` is `void`); hir_encodings.md "Errors".
     Attempt,
-
     // Generators (hir_encodings.md "Generators")
     /// Compiler-internal: `yield v` in a generator body (`v: T` owned, the generator's yield type)
     /// → unit. Suspends the generator with `v` in its value slot. In a `Generator<T, E, N>` the
@@ -559,9 +565,9 @@ pub enum Intrinsic {
     /// std only: `generatorValue<T, E>(g: Generator<T, E> (modified)): T` — move the value of the
     /// last `yield` out of the slot (once, after `GeneratorResume` returned true).
     GeneratorValue,
-    /// std only: `generatorReturn<T, E>(g: Generator<T, E> (modified))` — close the generator: a
-    /// suspended body runs its `finally` blocks and disposes its `using` values as if the `yield`
-    /// were a `return`; then it is done.
+    /// std only: `generatorReturn<T, E>(g: Generator<T, E> (modified)): u32` — close it: a
+    /// suspended body runs its `finally` blocks and `using` disposals as if the `yield` were a
+    /// `return`. 0: closed; 1: closed by a `return` in a `finally`; 2: running, not closed.
     GeneratorReturn,
     /// std only: `generatorResumeWith<T, E, N>(g: Generator<T, E, N> (modified), value: N
     /// (borrowed)): bool`, throws `E` — `next(value)`: like `GeneratorResume`, and the paused
@@ -582,7 +588,6 @@ pub enum Intrinsic {
     /// of a `for...of` over a direct generator call (`for (x of gen(a))`): lowering keeps the
     /// generator's state inline in that local instead of a heap object.
     GeneratorEmbed,
-
     // Async generators (hir_encodings.md "Async generators")
     /// std only: `asyncGeneratorResume<T, E>(g: AsyncGenerator<T, E> (modified)): Promise<bool,
     /// E>`, only `await`ed: run it to its next `yield` (true) or its end (false; also every later
@@ -591,16 +596,15 @@ pub enum Intrinsic {
     /// std only: `asyncGeneratorValue<T, E>(g: AsyncGenerator<T, E> (modified)): T` — like
     /// `GeneratorValue`.
     AsyncGeneratorValue,
-    /// std only: `asyncGeneratorReturn<T, E>(g: AsyncGenerator<T, E> (modified)): Promise<void>`,
-    /// only as the operand of `await` — close the generator: a body suspended at a `yield` runs
-    /// its `finally` blocks and disposals (which may `await`) as if the `yield` were a `return`;
-    /// one suspended at an `await` is cancelled. Then it is done.
+    /// std only: `asyncGeneratorReturn<T, E>(g: AsyncGenerator<T, E> (modified)): Promise<bool>`
+    /// (`Promise<void>` where sema builds it, `for await`), only as the operand of `await` — close
+    /// it: a body at a `yield` runs its `finally` blocks and disposals (which may `await`) as if
+    /// the `yield` were a `return`; one at an `await` is cancelled. True: a `return` ended it.
     AsyncGeneratorReturn,
     /// std only: `asyncGeneratorDispose<T, E>(g: AsyncGenerator<T, E> (modified))`: close it
     /// without awaiting (its drop): as `AsyncGeneratorReturn`, except a body whose cleanup at that
     /// `yield` would `await` is cancelled (drops only, like a cancelled async function).
     AsyncGeneratorDispose,
-
     // Weak references (std/prelude/weak.velt; rt_abi.md "Weak references")
     /// std only: `weakMapSet<K, V>(m: u32, key: borrow K, value: owned V): u32` — store `value`
     /// for the object `key` in weak map `m`, creating the map first when `m` is 0 (with `K`'s and
@@ -626,7 +630,6 @@ pub enum Intrinsic {
     WeakMapDrop,
     /// std only: `weakRefDrop(r: u32)` — a `WeakRef` slot's drop.
     WeakRefDrop,
-
     // Record views (#379; std/prelude/record.velt, lower/record_view.rs): a record converted from
     // an `any` with `any` values views its object; no code where no conversion makes a view.
     /// std only: `recordViewSync<K, V>(r: borrow Record<K, V>)` — a view's mirror rebuilt from
@@ -717,8 +720,7 @@ pub enum Intrinsic {
     /// removed and an optional field made absent (`true`), a key the value does not have is `true`,
     /// an array's `length` is `false`; a `TypeError` for anything else (a fixed field).
     AnyDelete,
-    /// std only: `(x: borrow unknown) -> Promise<unknown, unknown> | undefined`, awaits x's.
-    /// Additive.
+    /// std only: `(x: borrow unknown) -> Promise<unknown, unknown> | undefined`. Additive.
     AnyPromise,
     /// `(x: borrow T) -> bool`: `x instanceof Promise`, by its table if dynamic. Additive.
     AnyIsPromise,
@@ -747,8 +749,7 @@ pub enum Intrinsic {
     /// copied by value). A typed proxy's tag bit is cleared. Additive.
     Identity,
     /// `(x: borrow T) -> any`: `x` shared as `any`, boxed at run time like `ToDyn` (a typed proxy
-    /// as is), without the conversion's effect on `T`'s checks (velt/reflect `dynamicOf`).
-    /// Additive.
+    /// as is), without the conversion's effect on `T`'s checks (reflect's `dynamicOf`). Additive.
     ToAny,
     /// `(x: borrow any) -> string`: what the value `x` holds is, from its descriptor (velt/reflect
     /// `typeOf`): `"<kind>|<repr>|<name>|<hooks>"`, a static string (`any_reflect.rs`). Additive.
@@ -774,9 +775,8 @@ pub enum Intrinsic {
     /// `(x: borrow T, keys: string[]) -> string[]`: `Object.keys(x)` of a value of the struct or
     /// object type `def`, `keys` being its keys in declaration order (array indices first, a
     /// present test for each optional one). The program's object literals may write the type's
-    /// keys in another order, known once every body is checked (`Program::key_orders`):
-    /// lowering builds the list from `x`'s fields in that order then, else it is `keys`.
-    /// Additive (#1593).
+    /// keys in another order, known once every body is checked (`Program::key_orders`): lowering
+    /// builds the list from `x`'s fields in that order then, else it is `keys`. Additive (#1593).
     KeysInOrder(super::DefId),
     /// `(x: borrow T) -> u64`: the key order word of `x`, a value of a struct or object type,
     /// as generated code reads it (`__keyOrder(x)`, velt_sema `generated::key_order_word`): the

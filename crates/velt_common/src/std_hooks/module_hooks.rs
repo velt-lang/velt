@@ -39,10 +39,9 @@ macro_rules! with_module_hooks {
             /// `m.with(f)`'s lock where the code may run in a `read` callback.
             mutex_lock_checked => lang_hooks_mutex_slow, "mutexLockChecked", sig((usize) -> void), lowered, prebuilt,
                 constructs(Mutex);
-            // rw_read.velt, rw_write.velt: an `RwLock`'s reads and writes on a native target
+            // rw_read.velt, rw_write.velt: an `RwLock`'s reads and writes on every target
             // (velt_vir `async_fn/sync.rs`), `(lock words, this thread's record or 0)`; a read
-            // returns how it went in, for its unlock, a write the record. Not `replaces`: a wasm
-            // build keeps velt_rt_wasm's one-thread lock (#4079).
+            // returns how it went in, for its unlock, a write the record. No runtime has one (#4079).
             /// `rw.read(f)`'s lock.
             rw_read => lang_hooks_mutex_slow, "rwRead", sig((usize, usize) -> usize), lowered, prebuilt,
                 constructs(RwLock);
@@ -57,7 +56,7 @@ macro_rules! with_module_hooks {
                 constructs(RwLock);
             // read_mode.velt: what code that counts or writes the objects an `RwLock`'s value
             // reaches asks and tells read mode (velt_vir `rc.rs`, `leave_levels.rs`,
-            // `glue/transfer.rs`, `callers_own.rs`) on a native target.
+            // `glue/transfer.rs`, `callers_own.rs`) on every target.
             /// 1 when this thread runs a `read` callback.
             lk_mode => lang_hooks_mutex_slow, "lkMode", sig(() -> u8), lowered, prebuilt, constructs(RwLock);
             /// About to write the object whose count word is at the address.

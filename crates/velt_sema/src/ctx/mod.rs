@@ -216,6 +216,11 @@ pub(crate) struct Ctx<'m> {
     pub canon_memo: FxHashMap<TyId, TyId>,
     /// The canonical error type of each error type canonicalized so far (`Ctx::canon_error`).
     pub canon_errors: FxHashMap<TyId, Option<TyId>>,
+    /// The thrown types of each error type split so far (`Ctx::error_members`).
+    pub error_member_memo: FxHashMap<TyId, Vec<TyId>>,
+    /// The first member outside its bound of each (bound, error type) pair asked so far
+    /// (`Ctx::error_outside`).
+    pub error_outside_memo: FxHashMap<(Option<TyId>, Option<TyId>), Option<TyId>>,
     /// Object types `crate::replaced_holders` accepted assignments for because they are shared:
     /// lowering counts them from its first pass (`hir::Program::counted_objects`).
     pub counted_objects: Vec<TyId>,
@@ -369,6 +374,9 @@ pub(crate) struct Ctx<'m> {
     pub decorator_uses: FxHashMap<crate::hir::DecoratorTarget, Vec<crate::hir::Decorator>>,
     /// The functions C calls (`@export`, `crate::decorators::export`) checked so far.
     pub c_exports: Vec<crate::hir::CExport>,
+    /// The functions converted to C function pointers (`CFunction<F>`, #2187 step 5) and where:
+    /// C may call them on any thread, so module state is refused in them as in `c_exports`.
+    pub c_thunks: Vec<(crate::hir::DefId, velt_common::Span)>,
     /// The order each object literal of a struct or object type checked so far writes its keys
     /// in (`hir::Program::key_orders`, #1593).
     pub key_orders: Vec<(DefId, Vec<u32>)>,
@@ -490,6 +498,9 @@ pub(crate) struct Ctx<'m> {
     pub borrow_pass_errors: bool,
     /// Widened call results whose callees must return fresh values (`crate::fresh_returns`).
     pub fresh_checks: Vec<crate::fresh_returns::FreshCheck>,
+    /// The `yield*` loops that close their generator in a `finally` of their own, by span, true
+    /// for an async one (`crate::delegate_close`).
+    pub delegate_closes: rustc_hash::FxHashMap<velt_common::Span, bool>,
     /// Functions hidden into types listing fewer parameters, and widenings (`crate::fn_hiding`).
     pub fn_hiding: Vec<crate::fn_hiding::Event>,
     /// Objects converted by copying their fields, and telling writes (`crate::object_copies`).

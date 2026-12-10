@@ -21,6 +21,15 @@ pub(crate) fn param(e: &vir::ExternFn, k: usize, t: Ty) -> CodegenResult<String>
     })
 }
 
+/// How many of C extern `e`'s parameters are its declared ones: all, but for a variadic call
+/// shape's extern (`vir::CAbi::fixed`), whose further ones are a call's variadic arguments.
+pub(crate) fn declared(e: &vir::ExternFn) -> usize {
+    match e.c_abi.as_ref().and_then(|c| c.fixed) {
+        Some(n) => (n as usize).min(e.params.len()),
+        None => e.params.len(),
+    }
+}
+
 /// The result of C extern `e`: `{ a }` or `{ a, b }` for a struct in registers, as `abi_ret`
 /// otherwise.
 pub(crate) fn ret(program: &vir::Program, e: &vir::ExternFn) -> CodegenResult<String> {

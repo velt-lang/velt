@@ -39,9 +39,11 @@ fn object_spread_of_a_local_moves_its_fields() {
 
 #[test]
 fn object_spread_of_a_class_clones() {
+    // A literal first argument: a line whose first argument is a string variable holds its
+    // arguments in temporaries, shares of their own (velt_sema `console_format_value.rs`).
     let p = ok_src(
         "class C { n: string = \"x\"; }
-         function main() { const c = new C(); const o = { ...c }; console.log(o.n, c.n); }",
+         function main() { const c = new C(); const o = { ...c }; console.log(\"n\", o.n, c.n); }",
     );
     let clones = exprs(func(&p, "main"))
         .iter()

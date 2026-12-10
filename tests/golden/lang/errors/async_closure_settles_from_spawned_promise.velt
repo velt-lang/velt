@@ -16,6 +16,8 @@ async function make<T>(settle: (x: unknown) => void): Promise<(x: T) => void> {
 
 const chunks = gen();
 const { promise, resolve } = Promise.withResolvers<unknown>();
+// A spawned task holds `resolve`, so it may settle the promise from there (#379).
+const holder = spawn((async () => resolve)());
 const p = make<Job>(resolve);
 const f = await spawn(p);
 f(new Job(async () => {

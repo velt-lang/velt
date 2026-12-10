@@ -25,13 +25,21 @@ use super::{Glue, SLOT_FORMAT};
 use crate::lower::hook_calls::{self as hooks, ty, Construct, HookTy};
 use crate::lower::hooks::Hook;
 use crate::lower::operand::proj;
-use crate::lower::rt::Rt;
 use crate::lower::{cint, unit, FnLower};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 /// Node's `util.inspect` default `depth` (std's `openPlain` and `inspectArray` cut at it too): a
 /// container at a greater depth prints as `[Name]`.
 const DEPTH: i128 = 2;
+
+/// The mark of `%o`'s depth (Node's `showHidden: true, depth: 4`): a depth operand with this bit
+/// set counts from it, its containers show their hidden entries (an array's `[length]`) and are
+/// cut past [`HIDDEN_DEPTH`]. Children add 1 to the operand, so the mark rides along. std's
+/// `pastDepth` (std/lang/hooks/inspect.velt) reads it the same way.
+pub(in crate::lower) const HIDDEN: i128 = 0x4000_0000;
+
+/// `%o`'s depth limit.
+const HIDDEN_DEPTH: i128 = 4;
 
 /// Node's depth of a `console.log` argument.
 fn top_depth() -> Operand {
@@ -158,6 +166,11 @@ impl FnLower<'_, '_> {
         cint(DEPTH, Ty::U32)
     }
 
+    /// Node's depth of a `%o` argument ([`HIDDEN`]), as a `u32` operand.
+    pub(in crate::lower) fn hidden_top_depth() -> Operand {
+        cint(HIDDEN, Ty::U32)
+    }
+
     /// Types whose text has no containers (numbers, strings, enums), so it never breaks.
     pub(in crate::lower) fn prints_scalar(&self, ty: TyId) -> bool {
         match self.cx.kind(ty) {
@@ -259,7 +272,7 @@ impl FnLower<'_, '_> {
             self.push_text(&buf, "[Function: ");
             let name = self.field_place(&place, ty, 0);
             let a = self.addr(name);
-            self.call_rt(Rt::StrbufPushStr, vec![buf.clone(), a], None);
+            self.push_str(&buf, a);
             self.push_text(&buf, "]");
             return self.terminate(Terminator::Return(unit()));
         }
@@ -396,11 +409,28 @@ impl FnLower<'_, '_> {
         obj: Option<Operand>,
         body: impl FnOnce(&mut Self, Operand),
     ) {
-        let deep = self.rvalue_temp(
+        let past = self.rvalue_temp(
             Ty::Bool,
             Rvalue::Binary(BinOp::Gt, depth.clone(), cint(DEPTH, Ty::U32)),
         );
-        let (deep_bb, shallow_bb, done) = (self.new_block(), self.new_block(), self.new_block());
+        let (past_bb, deep_bb, shallow_bb, done) = (
+            self.new_block(),
+            self.new_block(),
+            self.new_block(),
+            self.new_block(),
+        );
+        self.branch(past, past_bb, shallow_bb);
+        // `%o`'s depth ([`HIDDEN`] set) is cut past [`HIDDEN_DEPTH`]: XOR clears the mark, and
+        // sets it in a default depth, which is then past any limit.
+        self.switch_to(past_bb);
+        let unmarked = self.rvalue_temp(
+            Ty::U32,
+            Rvalue::Binary(BinOp::BitXor, depth.clone(), cint(HIDDEN, Ty::U32)),
+        );
+        let deep = self.rvalue_temp(
+            Ty::Bool,
+            Rvalue::Binary(BinOp::Gt, unmarked, cint(HIDDEN_DEPTH, Ty::U32)),
+        );
         self.branch(deep, deep_bb, shallow_bb);
         self.switch_to(deep_bb);
         // Where the cycle hooks are unchecked no live type can hold itself: nothing is tracked.
@@ -627,7 +657,7 @@ impl FnLower<'_, '_> {
                 let first = self.cx.env_header(def);
                 let printed = proj(&proj(&env, Proj::Deref(Ty::Agg(ea))), Proj::Field(first));
                 let a = self.addr(printed);
-                self.call_rt(Rt::StrbufPushStr, vec![buf.clone(), a], None);
+                self.push_str(buf, a);
             }
         }
     }

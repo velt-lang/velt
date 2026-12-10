@@ -45,6 +45,7 @@ impl<'h> Cx<'h> {
             any_call_unions: std::cell::OnceCell::new(),
             cell_checks: false,
             heap_hooks: false,
+            heap_checks: false,
             target: String::new(),
             cpu_checks: Default::default(),
             unavailable: vec![],
@@ -77,6 +78,7 @@ impl<'h> Cx<'h> {
             cur_tuple_writes: vec![],
             cur_read_params: vec![],
             extern_map: FxHashMap::default(),
+            c_shapes: Vec::new(),
             statics: vec![],
             module_desc: None,
             static_atomics: FxHashMap::default(),
@@ -90,6 +92,7 @@ impl<'h> Cx<'h> {
             sched_observers: Default::default(),
             sched_steps: false,
             module_hooks_declared: std::cell::OnceCell::new(),
+            hook_externs: std::cell::OnceCell::new(),
             held: Some(vec![]),
             statics_table: None,
             value_ids: FxHashMap::default(),
@@ -291,6 +294,7 @@ impl<'h> Cx<'h> {
                 | Work::ModuleDrop
                 | Work::StaticsDrop
                 | Work::CExport(_)
+                | Work::CThunk(..)
                 | Work::AddressThunk(..)
                 | Work::ArrayGrow
                 | Work::ArrayTooLong
@@ -502,6 +506,7 @@ impl<'h> Cx<'h> {
             Rt::Alloc => velt_common::std_hook!(heap_alloc),
             Rt::Realloc => velt_common::std_hook!(heap_realloc),
             Rt::Free => velt_common::std_hook!(heap_free),
+            Rt::Exit => velt_common::std_hook!(heap_exit),
             _ => return,
         };
         let def = self.std_hook(name);
@@ -594,6 +599,12 @@ impl<'h> Cx<'h> {
             c_abi: None,
         });
         self.extern_map.insert(symbol.to_string(), id);
+        // Every exit runs std's checking allocator's end first (`heap_checks`): its hook takes
+        // the place of each call once the optimizer is done (`velt_opt::heap_calls`), std's own
+        // `declare function velt_rt_exit` and lowering's alike.
+        if self.heap_checks && symbol == "velt_rt_exit" {
+            self.heap_hook_for(Rt::Exit);
+        }
         id
     }
 
@@ -708,6 +719,7 @@ pub(super) fn work_target(work: &mut Work) -> Option<(&mut DefId, &mut Vec<TyId>
         | Work::AsyncDrop(d, a)
         | Work::AsyncCloseStart(d, a)
         | Work::GenThrow(d, a)
+        | Work::GenReturn(d, a)
         | Work::ValuePoll(d, a)
         | Work::ValueDrop(d, a)
         | Work::GenNew(d, a)
@@ -737,6 +749,7 @@ pub(super) fn work_def(work: &Work) -> Option<DefId> {
         | Work::AsyncDrop(d, _)
         | Work::AsyncCloseStart(d, _)
         | Work::GenThrow(d, _)
+        | Work::GenReturn(d, _)
         | Work::ValuePoll(d, _)
         | Work::ValueDrop(d, _)
         | Work::GenNew(d, _)

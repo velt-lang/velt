@@ -12,7 +12,8 @@
 //!
 //! - it checks without a diagnostic and throws the same (a `throw e` would make the function
 //!   throw a `TypeError`; `throw new Error(…)` throws what it threw before; the members of a
-//!   `TypeError` are standard library calls that throw nothing), and leaves the same narrowing
+//!   `TypeError` are standard library calls that throw nothing; a typed proxy's field read
+//!   counts nothing here, its error never being a compile error), and leaves the same narrowing
 //!   (when the `try` body ends every path and the `catch` goes on, the code after the `try` is
 //!   reached, as TypeScript reaches it: a function whose end that reaches without a `return` is
 //!   refused, as tsc refuses it, TS2366);
@@ -245,7 +246,11 @@ impl FnCx<'_, '_> {
             let quiet = std_call
                 && crate::body::returns::srcs_now(self.cx, std::slice::from_ref(s))
                     .is_none_or(|t| t == never);
-            if !quiet {
+            // A typed proxy's field read reached after the variable's use: its error is never
+            // a compile error (`FnCx::proxy_field_src`).
+            let proxy_field = matches!(s, ThrowSrc::Call(_, a, at)
+                if a.is_empty() && self.proxy_field_spans.contains(at));
+            if !quiet && !proxy_field {
                 return false;
             }
         }
