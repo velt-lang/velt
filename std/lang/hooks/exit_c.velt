@@ -2,7 +2,7 @@
 // `exit`, which runs the functions registered with it, stdout's exit flush among them
 // (`registerAtExit`, out_posix.velt and out_wasi.velt).
 
-declare c("c") function exit$exit(code: i32): never;
+declare c("c") function exit$exit(code: i32): void;
 
 /** Ends the process with `code`. */
 export function exitProcess(code: i32): never {
@@ -10,4 +10,5 @@ export function exitProcess(code: i32): never {
   unsafe {
     exit$exit(code);
   }
+  while (true) {}
 }

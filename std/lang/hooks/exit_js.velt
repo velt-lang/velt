@@ -4,10 +4,11 @@
 
 import { flushForExit } from "./stdout";
 
-declare host("velt:out") function exit(code: i32): never;
+declare host("velt:out") function exit(code: i32): void;
 
 /** Ends the program with `code`. */
 export function exitProcess(code: i32): never {
   flushForExit();
   exit(code);
+  while (true) {}
 }
