@@ -55,6 +55,19 @@ pub(super) enum Node {
     /// The value matched by the `match` numbered `0` (`Graph::scrutinees`), when it isn't a
     /// local: its bindings take its values (#2893).
     Scrut(u32),
+    /// The value the `transfer` numbered `0` settles a promise with (`Graph::settles`): it
+    /// crosses once the function holding the `transfer` may run off its task.
+    Settle(u32),
+}
+
+/// A `transfer` settling a promise from another task (std's `resolve` off the promise's home):
+/// its value's node, the function it is in, and why its value crosses once that function may
+/// run off its task ([`super::settles`]).
+#[derive(Clone, Copy)]
+pub(super) struct Settle {
+    pub node: usize,
+    pub owner: DefId,
+    pub why: Why,
 }
 
 /// A dispatched call: the methods it may reach, the argument node at each position after the
@@ -154,6 +167,12 @@ pub(super) struct Graph {
     /// The closures of std bodies the graph skips, which never run (`build`): each stays on its
     /// task, as one the graph shows staying there does.
     pub skipped: Vec<DefId>,
+    /// The `transfer`s that settle a promise ([`Node::Settle`]), in order.
+    pub settles: Vec<Settle>,
+    /// The functions calling each function by name, once per call.
+    pub callers: FxHashMap<DefId, Vec<DefId>>,
+    /// The functions a `spawn` calls by name: each runs on the new task.
+    pub spawned_calls: Vec<DefId>,
 }
 
 impl Graph {
@@ -643,11 +662,34 @@ impl Walk<'_, '_> {
             Intrinsic::Transfer => Some(Boundary::Settle),
             _ => None,
         };
+        // std transfers a settling value only off the promise's home task (`resolve` called on
+        // another): the value goes to a node of its own, which crosses once the function holding
+        // the `transfer` may run off its task (`super::settles`, #379).
+        if let (Some(Boundary::Settle), Some(why)) = (boundary, self.why(e.span, Boundary::Settle))
+        {
+            for a in args {
+                let k = self.g.settles.len() as u32;
+                let node = self.g.node(Node::Settle(k), a.ty);
+                self.value(a, To::Node(node, None));
+                self.g.settles.push(Settle {
+                    node,
+                    owner: self.d,
+                    why,
+                });
+            }
+            return self.unknown(e, to);
+        }
         let sink = match boundary {
             Some(b) => To::Flag(CROSSES, self.why(e.span, b)),
             None => STORE,
         };
         for a in args {
+            // A value that can't carry a function (a `string` std moves into raw memory) takes
+            // no closure across, whatever the graph joined to it (#379).
+            if boundary.is_some() && !super::types::carries_fn(self.cx, a.ty) {
+                self.value(a, To::Drop);
+                continue;
+            }
             let in_value = boundary == Some(Boundary::Shared)
                 && !matches!(self.cx.ty.kind(a.ty), crate::hir::TyKind::FnPtr { .. });
             let sink = match sink {
@@ -682,6 +724,8 @@ impl Walk<'_, '_> {
                 for a in args {
                     self.value(a, cross);
                 }
+                // Its function runs on the new task.
+                self.g.spawned_calls.push(*g);
                 // The task's result comes back to whoever awaits its handle on another task.
                 if matches!(&self.cx.defs[g.0 as usize], Some(Def::Fn(_))) {
                     let n = self.ret_node(*g);

@@ -1,0 +1,67 @@
+// A closure that settles a promise, called through a local, a parameter and `?.`: every `resolve` here runs on its own task,
+// so the value takes nothing across, and the async closure in it may capture a generator (#379;
+// `errors/async_closure_settles_through_reached_calls` is the same program with `resolve` held by a spawned task).
+async function* gen(): AsyncGenerator<string> {
+  yield "a";
+}
+
+class Direct {
+  constructor(public run: () => Promise<void>) {}
+}
+
+class Passed {
+  constructor(public run: (n: number) => Promise<void>) {}
+}
+
+class Optional {
+  constructor(public run: (s: string) => Promise<void>) {}
+}
+
+function apply<T>(f: (x: T) => void, v: T): void {
+  f(v);
+}
+
+function direct<T>(settle: (x: unknown) => void, v: T): void {
+  const fwd = (x: T) => {
+    settle(x);
+  };
+  fwd(v);
+}
+
+function passed<T>(settle: (x: unknown) => void, v: T): void {
+  const fwd = (x: T) => {
+    settle(x);
+  };
+  apply(fwd, v);
+}
+
+function optional<T>(settle: (x: unknown) => void, v: T): void {
+  const fwd: ((x: T) => void) | undefined = (x: T) => {
+    settle(x);
+  };
+  fwd?.(v);
+}
+
+const a = gen();
+const b = gen();
+const c = gen();
+const { promise, resolve } = Promise.withResolvers<unknown>();
+direct(
+  resolve,
+  new Direct(async () => {
+    console.log((await a.next()).value);
+  }),
+);
+passed(
+  resolve,
+  new Passed(async (n: number) => {
+    console.log((await b.next()).value);
+  }),
+);
+optional(
+  resolve,
+  new Optional(async (s: string) => {
+    console.log((await c.next()).value);
+  }),
+);
+await ((await promise) as Direct).run();
