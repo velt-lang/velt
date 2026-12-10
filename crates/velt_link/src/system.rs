@@ -500,6 +500,28 @@ mod tests {
         let fixed = args("/t/other/libvelt_rt.a");
         assert_eq!(pos(&fixed, "/t/libvelt_rt.a"), None, "{fixed:?}");
     }
+
+    /// On macOS a link against the shared runtime names no helpers archive: the shared runtime
+    /// exports the mimalloc functions the heap hooks call (shared.rs `helpers_arg`).
+    #[test]
+    fn a_macos_shared_link_takes_mimalloc_from_the_shared_runtime() {
+        let objs = [PathBuf::from("main.o")];
+        let req = LinkRequest {
+            target: "aarch64-apple-darwin",
+            objects: &objs,
+            runtime_lib: Path::new("/t/libvelt_rt_shared.dylib"),
+            output: Path::new("out"),
+            release: false,
+            native: &[],
+            c_libs: &[],
+            helpers_lib: Some(Path::new("/t/libvelt_rt.a")),
+        };
+        let a: Vec<String> = (unix_args(&req, TargetOs::MacOs).iter())
+            .map(|s| s.to_string_lossy().into_owned())
+            .collect();
+        assert!(a.iter().any(|x| x == "-lvelt_rt_shared"), "{a:?}");
+        assert!(!a.iter().any(|x| x == "/t/libvelt_rt.a"), "{a:?}");
+    }
 }
 
 #[cfg(test)]

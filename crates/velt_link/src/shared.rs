@@ -92,7 +92,16 @@ fn lld_lib_args(lib: &Path, name: &str) -> Vec<OsString> {
 /// it defines: before the C libraries, a program's `fmod` came from the archive's compiler
 /// builtins, whose member brought Rust's std and the static runtime's `main` with it; before the
 /// shared runtime, every runtime call would bring a second runtime into the program.
+///
+/// None on macOS: the shared runtime exports the mimalloc functions the heap hooks call there
+/// (crates/velt_rt/mimalloc_exports.txt), and arm64 macOS needs no outline-atomics helpers. A static
+/// mimalloc in the program registers its destructor with `__cxa_atexit(&___dso_handle)` through a
+/// direct page reference, which ld bound to the `___dso_handle` a zig-built C package dylib exports
+/// and could not reach ("target ___dso_handle does not have address").
 pub(crate) fn helpers_arg(req: &crate::LinkRequest, os: TargetOs) -> Option<OsString> {
+    if matches!(os, TargetOs::MacOs) {
+        return None;
+    }
     let helpers = req.helpers_lib.filter(|_| is_shared(req.runtime_lib, os))?;
     Some(helpers.into())
 }
