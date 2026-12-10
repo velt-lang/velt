@@ -5,7 +5,6 @@
 use velt_sema::hir::{self, TyId, TyKind};
 
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
-use super::rt::Rt;
 use super::template::Fmt;
 use super::FnLower;
 use crate::vir::{Operand, Place, Ty, STR_AGG};
@@ -84,7 +83,7 @@ impl FnLower<'_, '_> {
             }
             _ => {
                 let src = self.operand_addr(v, STR);
-                self.call_rt(Rt::StrClone, vec![src, o], None);
+                self.str_clone_at(src, o);
             }
         }
     }

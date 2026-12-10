@@ -92,7 +92,6 @@ const RUNTIME_REACH: &[(&str, &str)] = &[
     ("child", "child processes"),
     ("env", "the environment"),
     ("process", "the environment"),
-    ("isatty", "the environment"),
     ("memory", "the environment"),
     ("worker", "the environment"),
     ("current", "the environment"),
@@ -207,6 +206,7 @@ pub(crate) fn reaches(program: &Program) -> String {
                 || is_cpu_start(symbol)
                 || is_output_writer(symbol)
                 || is_lock_wait(symbol)
+                || is_heap_check(symbol)
         });
     }
     let each: Vec<String> = (0..files)
@@ -223,6 +223,7 @@ pub(crate) fn reaches(program: &Program) -> String {
                         || is_cpu_start(symbol)
                         || is_output_writer(symbol)
                         || is_lock_wait(symbol)
+                        || is_heap_check(symbol)
                         || harness_file(symbol).is_some_and(|j| j != i)
                 }),
             }
@@ -231,8 +232,7 @@ pub(crate) fn reaches(program: &Program) -> String {
     format!("files {}", each.join("|"))
 }
 
-/// What `program` reaches from its entry, not following the functions `skip` accepts: `-` or
-/// the reasons, sorted.
+/// What `program` reaches from its entry, not following what `skip` accepts: `-` or the reasons.
 fn describe(program: &Program, skip: &dyn Fn(&str) -> bool) -> String {
     let symbols: Vec<&str> = velt_opt::used_externs(program, skip)
         .into_iter()
@@ -255,8 +255,7 @@ fn describe(program: &Program, skip: &dyn Fn(&str) -> bool) -> String {
     }
 }
 
-/// How many test files a harness program registers (its `__velt_r<i>` functions); 0 for a
-/// program that is no harness.
+/// How many test files a harness registers (its `__velt_r<i>` functions); 0 for other programs.
 fn harness_files(program: &Program) -> usize {
     (program.funcs.iter())
         .filter_map(|f| harness_file(&f.symbol))
@@ -313,6 +312,7 @@ pub(crate) fn generator_reaches(program: &Program) -> String {
             || is_cpu_start(symbol)
             || is_output_writer(symbol)
             || is_lock_wait(symbol)
+            || is_heap_check(symbol)
     })
 }
 
@@ -369,6 +369,17 @@ fn is_output_writer(symbol: &str) -> bool {
         .is_some_and(|rest| FILES.iter().any(|f| rest.starts_with(f)))
 }
 
+/// std's checking allocator (heap_check*.velt, its fault handlers, heap.velt's start, end, exit):
+/// its state and reports change nothing a generator or a test computes. Blocks are `MIMALLOC`'s.
+fn is_heap_check(symbol: &str) -> bool {
+    let heap = symbol.strip_prefix("_V3stdP4langP5hooksP4heapN");
+    matches!(heap, Some("9heapStart" | "7heapEnd" | "8heapExit"))
+        || matches!(symbol, "std_heap_check_fault" | "std_heap_check_exception")
+        || (symbol.strip_prefix("_V3stdP4langP5hooksP"))
+            .map(|rest| rest.trim_start_matches(|c: char| c.is_ascii_digit()))
+            .is_some_and(|name| name.starts_with("heap__check"))
+}
+
 /// A lock's waits (std/lang/hooks/mutex_slow.velt, park_table.velt and the `#word-wait` file
 /// they sleep through: `WaitOnAddress`, a futex, `__ulock_wait`, and the clock its fairness
 /// reads): when a thread waits for another, never what any thread computes, so they don't count,
@@ -381,8 +392,7 @@ fn is_lock_wait(symbol: &str) -> bool {
     module.starts_with("P11mutex__slowN") || module.starts_with("P11park__tableN")
 }
 
-/// The C functions std reads the clocks through (`Date.now()`, `performance.now()`:
-/// std/lang/hooks/clock_*.velt), each OS's.
+/// The C functions std reads the clocks through (std/lang/hooks/clock_*.velt), each OS's.
 const CLOCKS: [&str; 5] = [
     "clock_gettime",
     "QueryPerformanceCounter",
@@ -398,20 +408,21 @@ const RANDOM: [&str; 3] = ["getrandom", "getentropy", "BCryptGenRandom"];
 
 /// mimalloc's functions std's allocator hooks call, and the C library's `calloc`, which std's
 /// per-thread buffers come from (the clocks'): memory, not the outside world.
-const MIMALLOC: [&str; 6] = [
+const MIMALLOC: [&str; 8] = [
     "calloc",
     "mi_malloc",
     "mi_malloc_aligned",
     "mi_realloc",
     "mi_realloc_aligned",
     "mi_free",
+    "mi_zalloc",
+    "mi_zalloc_aligned",
 ];
 
 /// What calling the extern `symbol` reaches, if anything. Only what is known to be pure is
 /// inside; a C function (`open`, `CreateFileW`) and anything else unknown is outside.
 fn reason(symbol: &str) -> Option<String> {
-    // The allocator release builds call directly (std/lang/hooks/heap.velt), as pure as the
-    // runtime's (`velt_rt_alloc`).
+    // The allocator release builds call directly (std/lang/hooks/heap.velt): pure, as before.
     if MIMALLOC.contains(&symbol) {
         return None;
     }
@@ -440,8 +451,7 @@ fn reason(symbol: &str) -> Option<String> {
             None => format!("a runtime function `{symbol}`"),
         });
     }
-    // WebAssembly's instructions (velt_vir::wasm): the linear memory's size, which the host
-    // and the allocator change.
+    // WebAssembly's instructions (velt_vir::wasm): the linear memory's size, which grows.
     if velt_vir::wasm::WasmCall::of_symbol(symbol).is_some() {
         return Some("the environment".into());
     }
@@ -696,10 +706,9 @@ mod tests {
         assert_eq!(outside("getentropy"), "random numbers");
         assert_eq!(outside("BCryptGenRandom"), "random numbers");
         assert_eq!(outside("velt_wasm_memory_size"), "the environment");
-        assert_eq!(outside("velt_rt_isatty"), "the environment");
+        assert_eq!(outside("isatty"), "a C function `isatty`");
         assert_eq!(outside("velt_rt_worker_count"), "the environment");
-        // C functions (also those named like Velt's own prefixes), and runtime functions not
-        // listed as pure.
+        // C functions (also named like Velt's own prefixes), runtime functions not listed pure.
         assert_eq!(outside("open"), "the file system");
         assert_eq!(outside("CreateFileW"), "the file system");
         assert_eq!(outside("opendir"), "the file system");
@@ -724,7 +733,6 @@ mod tests {
             "a runtime function `velt_std_sqlite_open`"
         );
         for inside in [
-            "velt_rt_str_concat",
             "velt_rt_timer_new",
             "velt_rt_json_parse",
             "velt_rt_alloc",

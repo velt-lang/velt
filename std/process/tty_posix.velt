@@ -1,5 +1,5 @@
-// velt/process (internal): whether a file descriptor is a terminal on macOS and Linux (`#tty`'s
-// native variant, std/imports.velt), through the C library's `isatty`.
+// velt/process (internal): whether a file descriptor is a terminal on macOS, Linux and WASI
+// (`#tty`'s native and wasi variant, std/imports.velt), through the C library's `isatty`.
 
 declare c("c") function isatty(fd: i32): i32;
 

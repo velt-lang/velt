@@ -48,6 +48,7 @@ use crate::invariant_reads::natural_loops;
 use crate::locals::place_ty;
 use crate::map_probe::region::{predecessors, Dominators};
 use crate::noalias::add_block;
+use crate::str_hooks::{is_clone_symbol, is_drop_symbol};
 use crate::visit::successors_mut;
 
 /// std's `charCodeAt` of text that is not ASCII, by its qualified name.
@@ -60,13 +61,9 @@ const FROM: &str = velt_common::std_hook!(string_char_code_at_from);
 const NO_UNIT: i64 = -2;
 const NO_POS: u64 = 0xffff_ffff;
 
-/// The runtime function that only reads the string it is handed first, which a loop may hand its
-/// string: `velt_rt_str_clone(src, dst)`. std's `byteSlice(s, …, out)` is one too (a function,
-/// `crate::borrowed_copies::byte_slices`).
-const READERS: [&str; 1] = ["velt_rt_str_clone"];
-/// The runtime's string drop, which a loop over a string in memory may call on a local's own
-/// string.
-const STR_DROP: &str = "velt_rt_str_drop";
+// std's `strClone(src, dst)` (`crate::str_hooks`) only reads the string it is handed first, which a
+// loop may hand its string, as does std's `byteSlice(s, …, out)` (a function,
+// `crate::borrowed_copies::byte_slices`); std's `strDrop` may drop a local's own string.
 
 /// `charCodeAtWide` or `charCodeAtFrom`: a Velt function, or the object's entry point.
 #[derive(Clone, PartialEq)]
@@ -99,13 +96,15 @@ pub(crate) struct Cursor {
     pairs: Vec<(Target, Target)>,
     /// Per function: `charCodeAtWide` or `charCodeAtFrom`.
     translation: Vec<bool>,
-    /// Per extern: one of the [`READERS`], or an entry point of the translation's object.
+    /// Per extern: std's `strClone` (prebuilt), or an entry point of the translation's object.
     reader: Vec<bool>,
-    /// Per function: std's `byteSlice` (or an instance), which only reads the string it is handed
+    /// Per function: std's `byteSlice` or `strClone` (or an instance), which only reads the string it is handed
     /// first and writes its result through its out-pointer.
     reader_fn: Vec<bool>,
-    /// Per extern: the string drop.
+    /// Per extern: std's `strDrop` (prebuilt).
     drop: Vec<bool>,
+    /// Per function: std's `strDrop` compiled in.
+    drop_fn: Vec<bool>,
     /// Per extern: a runtime function that writes nothing compiled code reads.
     quiet: Vec<bool>,
 }
@@ -164,12 +163,17 @@ impl Cursor {
             pairs,
             translation,
             reader_fn: (program.funcs.iter())
-                .map(|f| crate::borrowed_copies::byte_slices(&f.symbol))
+                .map(|f| {
+                    crate::borrowed_copies::byte_slices(&f.symbol) || is_clone_symbol(&f.symbol)
+                })
                 .collect(),
             reader: per_extern(&|s| {
-                READERS.contains(&s) || s == CHAR_CODE_AT_ENTRY || s == CHAR_CODE_AT_FROM_ENTRY
+                is_clone_symbol(s) || s == CHAR_CODE_AT_ENTRY || s == CHAR_CODE_AT_FROM_ENTRY
             }),
-            drop: per_extern(&|s| s == STR_DROP),
+            drop: per_extern(&is_drop_symbol),
+            drop_fn: (program.funcs.iter())
+                .map(|f| is_drop_symbol(&f.symbol))
+                .collect(),
             quiet: per_extern(&|s| velt_vir::math::effects(s).writes_nothing_visible()),
         })
     }
@@ -558,9 +562,19 @@ fn keeps(
         }
         match callee {
             Callee::Func(f) if cursor.translation.get(f.0 as usize) == Some(&true) => {}
-            // `byteSlice` reads its first argument and writes only its result.
+            // `byteSlice` and `strClone` read their first argument and write only their result.
             Callee::Func(f) if cursor.reader_fn.get(f.0 as usize) == Some(&true) => {
                 if args.iter().skip(1).any(points) {
+                    return false;
+                }
+            }
+            // `strDrop` compiled in: as its prebuilt extern below, which reads nothing.
+            Callee::Func(f) if cursor.drop_fn.get(f.0 as usize) == Some(&true) => {
+                if args.iter().any(points) {
+                    return false;
+                }
+                let own_drop = args.first().is_some_and(|a| local_address(func, a));
+                if memory && !own_drop {
                     return false;
                 }
             }

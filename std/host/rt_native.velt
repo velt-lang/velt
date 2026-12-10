@@ -1,6 +1,7 @@
-// velt/host (internal): `HostRef`'s release and clone in a native program (`#host-rt`): it has no
-// JS host, so no host function can make a `HostRef` (calling one is a compile error), and these
-// only let code that drops or clones one compile. WebAssembly's are host/rt.velt.
+// velt/host (internal): `HostRef`'s release and clone without a JS host (`#host-rt`'s default
+// variant: native programs and WASI modules): no host function can make a `HostRef` there (calling
+// one is a compile error), and these only let code that drops or clones one compile. A JS host's
+// are host/rt.velt.
 
 /** Releases slot `handle` of the host's table: there is none. */
 export function hostRelease(handle: u32): void {}

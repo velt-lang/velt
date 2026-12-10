@@ -401,7 +401,7 @@ export function schedExit(code: i32): never {
   ex.exitUncaught(code);
 }
 
-/** `velt_rt_tla_at`: the top-level `await` at `site` suspends. */
+/** The top-level `await` at `site` suspends (lowering calls it, velt_vir `async_fn/suspend.rs`). */
 export function schedTlaAt(site: string): void {
   exec();
   end.tlaAt(t.main(), site);

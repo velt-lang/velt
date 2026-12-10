@@ -33,8 +33,14 @@ const SCHED_EXPORTS: &str = "std_sched_";
 /// Std's exports that run no task code, so the executor holds nothing around their calls: the
 /// stdout writer's flush at the end of the process or of a thread (std/lang/hooks/out_native.velt
 /// `flushAtExit`) writes bytes and frees blocks. Every native program that prints registers it at
-/// its start, and the hold's release (sched_foreign.velt) reaches the whole executor.
-const UNHELD_EXPORTS: &[&str] = &["std_stdout_flush_at_exit"];
+/// its start, and the hold's release (sched_foreign.velt) reaches the whole executor. The checking
+/// allocator's fault handlers (std/lang/hooks/heap_check_guard_*.velt), installed by every build
+/// that links a debug runtime, report a fault or put the previous handler back.
+const UNHELD_EXPORTS: &[&str] = &[
+    "std_stdout_flush_at_exit",
+    "std_heap_check_fault",
+    "std_heap_check_exception",
+];
 
 /// The exports of the modules std calls by role (`hookCall`, #2882), which a program loads only
 /// when live code calls them, as std loaded on demand does (the blocking pool's thread function).
@@ -47,9 +53,19 @@ const BY_ROLE_EXPORTS: &[&str] = &["std_sched_blocking"];
 /// glue: built by its `exportedAddress` only, never seeded (WASI loads the file too, unused).
 const HOST_LEAF_EXPORTS: &[&str] = &["std_sched_host_poll", "std_sched_host_drop"];
 
-/// The turns a JS host calls (sched_host.velt, the glue's `velt_turn()` and `velt_settle(id)`):
-/// module exports of a JS host's program that runs on the executor in Velt, and nowhere else.
-const HOST_TURN_EXPORTS: &[&str] = &["velt_turn", "velt_settle"];
+/// The functions a JS host's glue calls: the turns (sched_host.velt, `velt_turn()` and
+/// `velt_settle(id)`) and the conversions of host functions' values (std/host/rt.velt,
+/// `velt_host_str_ptr` and the others, rt_abi.md "Host values"): module exports of a JS host's
+/// program whose std defines them (velt_link exports each if defined), and nowhere else.
+const JS_HOST_EXPORTS: &[&str] = &[
+    "velt_turn",
+    "velt_settle",
+    "velt_host_str_ptr",
+    "velt_host_str_len",
+    "velt_host_alloc",
+    "velt_host_str_new",
+    "velt_host_bytes_new",
+];
 
 /// std's exports that only std's own code hands to C, by their address (`exportedAddress`, which
 /// builds them): a thread's end call giving its `RwLock` record back (rw_end.velt `threadEnd`,
@@ -73,7 +89,7 @@ impl Cx<'_> {
         if self.target.trim().starts_with("wasm") {
             if super::host::js_host(&self.target) {
                 for i in 0..self.hir.c_exports.len() {
-                    if HOST_TURN_EXPORTS.contains(&self.hir.c_exports[i].name.as_str()) {
+                    if JS_HOST_EXPORTS.contains(&self.hir.c_exports[i].name.as_str()) {
                         self.func(Work::CExport(i as u32));
                     }
                 }
@@ -81,11 +97,11 @@ impl Cx<'_> {
             // The executor in Velt's exports (std/lang/hooks/sched*.velt) are live whenever
             // `VELT_SCHEDULER=std` is set. Both WebAssembly targets run the executor in Velt, whose
             // code takes the address of each it uses (`exportedAddress` builds it): not seeded, not
-            // reported. A JS host's turns are module exports, seeded above. std's exports handed to
-            // the C library by address (`WASM_ADDRESS_EXPORTS`) are built by it.
+            // reported. The functions a JS host's glue calls are module exports, seeded above. std's
+            // exports handed to the C library by address (`WASM_ADDRESS_EXPORTS`) are built by it.
             for e in self.hir.c_exports.iter().filter(|e| {
                 !e.name.starts_with("std_sched_")
-                    && !HOST_TURN_EXPORTS.contains(&e.name.as_str())
+                    && !JS_HOST_EXPORTS.contains(&e.name.as_str())
                     && !WASM_ADDRESS_EXPORTS.contains(&e.name.as_str())
             }) {
                 self.c_clashes.push(
@@ -103,7 +119,7 @@ impl Cx<'_> {
         for i in 0..self.hir.c_exports.len() {
             let name = self.hir.c_exports[i].name.as_str();
             if !name.starts_with(SCHED_EXPORTS)
-                && !HOST_TURN_EXPORTS.contains(&name)
+                && !JS_HOST_EXPORTS.contains(&name)
                 && !ADDRESS_EXPORTS.contains(&name)
             {
                 self.func(Work::CExport(i as u32));
