@@ -119,6 +119,38 @@ impl velt_codegen_cl::CodeCache for Functions {
     }
 }
 
+/// velt_opt's optimized groups of functions (`velt_opt::OptCache`), keyed by what the optimizer
+/// read and by the compiler that optimized them.
+pub struct OptimizedVir {
+    cache: &'static Cache,
+    compiler: velt_build_cache::Key,
+}
+
+impl OptimizedVir {
+    /// The process's cache, `None` when it is turned off.
+    pub fn open() -> Option<OptimizedVir> {
+        static COMPILER: OnceLock<velt_build_cache::Key> = OnceLock::new();
+        Some(OptimizedVir {
+            cache: cache()?,
+            compiler: *COMPILER.get_or_init(compiler_identity),
+        })
+    }
+
+    fn key(&self, key: &[u8]) -> Vec<u8> {
+        [&self.compiler.0[..], key].concat()
+    }
+}
+
+impl velt_opt::OptCache for OptimizedVir {
+    fn get(&self, key: &[u8]) -> Option<Vec<u8>> {
+        self.cache.get("optvir", &self.key(key))
+    }
+
+    fn put(&self, key: &[u8], value: &[u8]) {
+        self.cache.put("optvir", &self.key(key), value);
+    }
+}
+
 /// Objects clang compiled from LLVM IR.
 pub struct Objects(pub &'static Cache);
 

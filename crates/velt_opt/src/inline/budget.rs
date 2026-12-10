@@ -66,6 +66,13 @@ impl Budget {
         }
     }
 
+    /// The share of its size a library function may grow by ([`library_share`]): what every
+    /// library function's allowance reads of the whole program, which the optimized-VIR cache's
+    /// keys cover (#2943).
+    pub(crate) fn library_share(&self) -> (u64, u64) {
+        self.share
+    }
+
     /// Whether calls of `callee` came into a loop of `caller` with an inlined body (in an earlier
     /// round, or inherited from a callee it inlined).
     pub(super) fn was_brought(&self, caller: FuncId, callee: FuncId) -> bool {

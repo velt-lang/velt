@@ -8,12 +8,16 @@
 //!   program's indices. A reference the other program cannot resolve makes the entry unusable
 //!   there (a miss), never a wrong function.
 //!
+//! - `keys`: the groups of the lowered program and the key of each.
+//! - `store`: a group's entry, and the checking mode that compares hits with a fresh run.
+//!
 //! Every entry starts with [`version`], a hash of the VIR definitions the codec reads: a change
 //! of any of them makes every older entry a miss instead of a misread.
 
 pub(crate) mod codec;
 mod decode;
 pub(crate) mod keys;
+pub(crate) mod store;
 
 pub(crate) use codec::{encode_function, Names};
 pub(crate) use decode::{decode_function, Resolve};
@@ -91,5 +95,7 @@ fn ambiguous_static(program: &velt_vir::vir::Program, f: &velt_vir::vir::Functio
     })
 }
 
+#[cfg(test)]
+mod store_tests;
 #[cfg(test)]
 mod tests;
