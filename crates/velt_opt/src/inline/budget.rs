@@ -62,7 +62,7 @@ pub(crate) struct Budget {
     /// to `BUDGET_KNEE`, not in a larger one.
     pub(super) own_allowances: bool,
     /// Past the knee too, library functions spend allowances of their own, from their own size
-    /// (`BUDGET_PAST_KNEE` of it plus `LOCAL_SLACK`, [`Budget::enter`]): what each inlines then
+    /// (`BUDGET_PAST_KNEE` of it, nothing more for loops, [`Budget::enter`]): what each inlines then
     /// depends on it and its callees only, so the optimized-VIR cache can key it (#2943).
     pub(super) own_past_knee: bool,
     /// The lowered program's call-site counts, which the called-once rule reads in every round
@@ -196,8 +196,8 @@ impl Budget {
                 in_loops: LOCAL_LOOPS,
             },
             false => Own {
-                any: size * BUDGET_PAST_KNEE.0 / BUDGET_PAST_KNEE.1 + LOCAL_SLACK,
-                in_loops: LOCAL_LOOPS,
+                any: size * BUDGET_PAST_KNEE.0 / BUDGET_PAST_KNEE.1,
+                in_loops: 0,
             },
         };
         self.own.entry(caller).or_insert(allowance);

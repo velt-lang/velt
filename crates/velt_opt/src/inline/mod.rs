@@ -40,7 +40,7 @@
 //! every build: an edit of the entry file leaves the library's code and its codegen units as they
 //! were (#2943; with one allowance for all, the first code visited spent it, and a few more live
 //! std functions changed 36 library functions of todo-api). Past the knee its allowance is
-//! `BUDGET_PAST_KNEE` of its size plus `LOCAL_SLACK` (`Budget::own_past_knee`). A library caller's
+//! `BUDGET_PAST_KNEE` of its size, nothing more (`Budget::own_past_knee`). A library caller's
 //! called-once rule reads the lowered program's counts (`budget::Lowered`). The program's own
 //! code shares a budget: a program up to `BUDGET_KNEE` may at most double in size, plus `BUDGET_SLACK`;
 //! past it, by `BUDGET_PAST_KNEE` of the rest. Callers are visited bottom-up, so spent first come,
