@@ -216,12 +216,14 @@ runtime:
    `mi_free`, `mi_zalloc`, `mi_zalloc_aligned`, `mi_option_set_default`) instead of
    `velt_rt_*`. The JIT's symbol table is that list. The library leaves them undefined, as it
    leaves `velt_rt_*` undefined.
-   Done ahead of M4 (track L): `velt dev`'s programs and the library's objects allocate through
-   std's heap hooks; `velt` exports the `mi_*` functions next to `velt_rt_*` and the JIT's symbol
-   table carries them (veltc `dev/process_statics.rs`). In a debug `velt` the JIT loads the
-   checking variant (`debug-runtime`), whose modules Cranelift compiles into every program (about
-   8% of a small program's start, measured by instructions; a release `velt` loads the plain
-   variant and starts at or below what it did). M4 moves those modules into the library too.
+   Done in part ahead of M4 (track L): in a debug `velt`, `velt dev`'s programs and the library's
+   objects allocate through std's checking allocator (`debug-runtime`, the leak counters and
+   checks); `velt` exports the `mi_*` functions next to `velt_rt_*` and the JIT's symbol table
+   carries them (veltc `dev/process_statics.rs`). A release `velt`'s JIT keeps the runtime's
+   allocator, the same mimalloc: it counts nothing, and std's plain hooks as Cranelift compiles
+   them cost about 117 instructions more per allocation loop iteration than the runtime's call
+   (+5.5% to +13% on allocation-heavy programs). M4 gives the plain hooks to the library, or a
+   faster path, before the release JIT moves.
 3. **The C library.** The library's and the program's `declare c` calls of libc resolve against
    the libc `velt` already loads.
 4. **The start.** The host looks up `processMain` (a `velt_hook_*` symbol of the library), and
@@ -306,7 +308,7 @@ debug and release; within 3 percent).
 | Step | Needs | Deletes | Rows |
 |---|---|---|---|
 | M1 the thread yield | nothing | `velt_rt_thread_yield` (both crates): std calls `sched_yield` (POSIX) or `SwitchToThread` (Windows) through `declare c`, and nothing on WebAssembly's one thread | the contended lock benchmarks that reach `std/sync/backoff.velt` (bench/concurrent_map, bench/atomics, with `VELT_THREADS` above 1: at 1 they spin), on Linux; on Windows wall clock, interleaved. `cargo test -p veltc --test c_headers` checks the new C declarations |
-| M2 statics without a table | done: the JIT's `velt_main` hands its table to `heapEnd` (track L, the JIT on std's heap hooks); first part done with K S4's end (the table's `str_epoch` slot, velt_rt_wasm's `velt_rt_statics`) and L B1 (a linked native program makes no `velt_rt_statics` call; its table is `heapEnd`'s); the rest needs the JIT host's counters gone (M4), or the JIT's `velt_main` handing the release to a std hook | velt_rt's `velt_rt_statics`, `statics.rs`; `Rt::Statics` becomes the `processStatics` hook call | the exit path under `VELT_RC_STATS`; the leak-counter goldens for correctness |
+| M2 statics without a table | done: the JIT's `velt_main` hands its table to `heapEnd` (track L, the JIT on std's heap hooks); first part done with K S4's end (the table's `str_epoch` slot, velt_rt_wasm's `velt_rt_statics`) and L B1 (a linked native program makes no `velt_rt_statics` call; its table is `heapEnd`'s) | velt_rt's `velt_rt_statics`, `statics.rs`; `Rt::Statics` becomes the `processStatics` hook call | the exit path under `VELT_RC_STATS`; the leak-counter goldens for correctness |
 | M3 entry in std | the stdout writer, I, L (B1: the quarantine check and the guard in std), M2 | `main`, `velt_rt_start`, `entry.rs` (with `run_main`), the panic hook, `velt_rt_exit` (std's `processExit`); every executable gets the entry object; `velt dev` calls `processMain` compiled into the program | hello's run instructions (start and exit), executable size, build cost of hello and app10k (debug and release), and the start of `velt dev` |
 | M4 the JIT on its library | M3, every prebuilt module's statics defined by the library | `velt_rt_host`, `abi_symbols.rs`, `build.rs`'s table; `velt` exports mimalloc | the start of `velt dev` cold and warm and one reload, for hello and app10k, on Linux and macOS, against compiling the modules in; the library's size per key |
 | M5 the crates | every track, M1 to M4, the wasm executor, F1, F2 | `velt_rt`, `velt_rt_shared`, `velt_text`, velt_link `shared.rs` and `runtime_profile.rs`, `velt_rt_wasm` (its boundary to std); the `velt_rt_` names left in std | the link time of debug builds of hello and app10k on three OSes (wall clock, best of N, interleaved), `velt`'s binary size and the toolchain's size on disk, against the shared runtime |
