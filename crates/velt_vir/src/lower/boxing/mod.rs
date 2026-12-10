@@ -62,6 +62,10 @@ pub(super) struct Boxing {
     /// value to fit a function type: wrappers lead to the function they wrap
     /// (closure/fn_wrappers.rs).
     pub(super) fn_wrappers: bool,
+    /// The program makes a rest wrapper (`hir::FnWrapped::Rest`) and tests a function value for
+    /// one (`Intrinsic::IsRestWrapper`): rest wrappers carry the wrapper bit and header
+    /// (closure/fn_wrappers.rs) though function values are not compared.
+    pub(super) rest_wrappers: bool,
     /// The program holds a generic closure as `unknown` (glue/vtable.rs `ClosureAny`): every
     /// function's `any` table has the slots that carry its table back.
     pub(super) generic_any: bool,
@@ -339,6 +343,10 @@ pub(super) struct Facts {
     fn_compared: bool,
     /// A function wrapper is made (`Boxing::fn_wrappers`).
     fn_wrapper: bool,
+    /// A rest wrapper is made (`Boxing::rest_wrappers`).
+    rest_wrapper: bool,
+    /// A function value is tested for a rest wrapper (`Boxing::rest_wrappers`).
+    rest_unwrap: bool,
     /// The types of the function values compared (fresh_fns.rs).
     pub(in crate::lower) fn_compared_keys: FxHashSet<FnKey>,
     /// The types built from a placeholder that a shared body compares through glue: which
@@ -451,6 +459,7 @@ impl Cx<'_> {
                 .any(|t| matches!(self.kind(*t), TyKind::FnPtr { .. } | TyKind::Closure(_)));
         next.fn_identity |= self.facts.fn_compared || fn_props;
         next.fn_wrappers |= next.fn_identity && self.facts.fn_wrapper;
+        next.rest_wrappers |= self.facts.rest_wrapper && self.facts.rest_unwrap;
         next.fn_props |= fn_props;
         next.generic_any |= self.facts.generic_any;
         next.any_identity |= self.facts.any_identity;
@@ -636,6 +645,7 @@ impl Boxing {
             any_identity,
             fn_identity,
             fn_wrappers,
+            rest_wrappers,
             generic_any,
             any_writes,
             any_try_writes,

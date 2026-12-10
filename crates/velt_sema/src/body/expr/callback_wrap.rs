@@ -52,6 +52,9 @@ pub(crate) enum Arg {
     Pack(Vec<Arg>),
     /// `undefined`, for a parameter the caller never passes (a timer's callback).
     Undefined,
+    /// `(arg as any)`: a rest argument of a dynamic type passed to a parameter of any type (a
+    /// rest entry's, `hidden_entry.rs`).
+    Dyn(Box<Arg>),
 }
 
 /// How a wrapper calls the function it wraps: with the arguments of `arms[j]` when it got at
@@ -140,7 +143,7 @@ fn rest_name(span: Span) -> ast::Ident {
 }
 
 /// `#args.<method>(k)`.
-fn rest_call(method: &str, k: usize, span: Span) -> ast::Expr {
+pub(super) fn rest_call(method: &str, k: usize, span: Span) -> ast::Expr {
     let callee = synth(
         ast::ExprKind::Member {
             object: Box::new(rest_ident(span)),
@@ -197,6 +200,23 @@ fn arg_expr(a: &Arg, span: Span) -> ast::Expr {
             span,
         ),
         Arg::Undefined => synth(ast::ExprKind::Lit(ast::Lit::Undefined), span),
+        Arg::Dyn(x) => {
+            let any = ast::TypeExpr {
+                kind: ast::TypeExprKind::Named {
+                    path: vec![ast::Ident {
+                        name: "any".into(),
+                        span,
+                    }],
+                    args: vec![],
+                },
+                span,
+            };
+            let cast = ast::ExprKind::Cast {
+                expr: Box::new(arg_expr(x, span)),
+                ty: any,
+            };
+            synth(ast::ExprKind::Paren(Box::new(synth(cast, span))), span)
+        }
     }
 }
 

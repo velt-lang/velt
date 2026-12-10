@@ -123,7 +123,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }
             return;
         }
-        if self.cx.reference_statics().is_empty() {
+        // The `undefined` box of an unset array field is freed there too (#4320).
+        if self.cx.reference_statics().is_empty() && !self.cx.undefined_arrays() {
             return;
         }
         // The runtime reads nothing of the table: `heapEnd` with std's checking allocator
@@ -172,6 +173,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             lw.assign(word, Rvalue::Use(null));
             lw.drop_glue(Place::local(old), t);
         }
+        lw.free_undefined_array();
         lw.terminate(crate::vir::Terminator::Return(super::unit()));
         lw.scopes.clear();
         lw.finish("_Gstatics_drop".into(), vec![], Ty::Unit)
@@ -198,8 +200,9 @@ impl super::Cx<'_> {
 
     /// Does the code use a static atomic holding a reference (`statics_drop`)?
     pub(super) fn statics_used(&mut self) -> bool {
-        (self.reference_statics().into_iter())
-            .any(|(d, _)| matches!(self.static_atomics.get(&d), Some(Some(_))))
+        self.undefined_arrays()
+            || (self.reference_statics().into_iter())
+                .any(|(d, _)| matches!(self.static_atomics.get(&d), Some(Some(_))))
     }
 
     /// The module constant whose qualified name is `name` (a process static, `std_hooks.rs`).

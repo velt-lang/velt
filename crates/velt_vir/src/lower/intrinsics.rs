@@ -14,6 +14,19 @@ const STR: Ty = Ty::Agg(STR_AGG);
 impl FnLower<'_, '_> {
     pub(super) fn intrinsic(&mut self, i: Intrinsic, args: &[hir::Expr], ty: TyId) -> Operand {
         use Intrinsic as I;
+        // A spread's source: its length, after the `undefined` box's stop (undefined_array.rs).
+        if let (I::SpreadLen, [a, text @ ..]) = (i, args) {
+            self.check_undefined_spread(a, text.first());
+            // Of type `void`: the stop alone (`Array.from`'s source, sema consume.rs).
+            if self.cx.is_unit(ty) {
+                return super::unit();
+            }
+            return self.intrinsic(I::ArrayLen, &args[..1], ty);
+        }
+        // A method of a field a constructor may leave unset (`x.a.push(1)`, unset_reads.rs).
+        if let Some(a) = args.first() {
+            self.note_intrinsic_use(i, a);
+        }
         match (i, args) {
             (I::Yield, [a, rest @ ..]) => self.yield_value(a, rest.first(), ty),
             (I::GeneratorResume, [g]) => self.gen_resume(g),
@@ -349,7 +362,7 @@ impl FnLower<'_, '_> {
                 let v = self.expr(a);
                 let from = self.vty(a.ty);
                 let v = self.cast_to(v, from, Ty::I32);
-                self.call_rt(Rt::Exit, vec![v], None);
+                self.exit_process(v);
                 unit()
             }
             (I::Panic, [a]) => {
@@ -446,6 +459,8 @@ impl FnLower<'_, '_> {
             }
             (I::Freeze, [a]) => self.freeze_object(a),
             (I::IsFrozen, [a]) => self.is_frozen(a),
+            (I::IsRestWrapper, [a]) => self.is_rest_wrapper(a),
+            (I::RestOf, [a]) => self.rest_of(a, ty),
             (I::MayAlias, [a]) => {
                 let t = self.sub(a.ty);
                 Operand::Const(crate::vir::Const::Bool(!self.cx.unique_refs(t)), Ty::Bool)

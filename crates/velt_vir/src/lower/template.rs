@@ -620,6 +620,21 @@ impl FnLower<'_, '_> {
     /// `f` writes it ([`Fmt`]: a symbol throws for a `TemplateToString`, and an object takes its
     /// class's `String(x)` entry with the hint `"default"` for a `ConcatToString`).
     pub(super) fn push_formatted(&mut self, buf: &Operand, e: &hir::Expr, f: Fmt) {
+        // A field a constructor may leave unset, read in place: `undefined` where its slot holds
+        // nothing (unset_reads.rs).
+        if self.unset_soft_read(e) && self.narrowed_path_name(e).is_some() {
+            let t = self.sub(e.ty);
+            let p = self.place_expr(e);
+            let after = self.when_slot_empty(&p, t, |lw| lw.push_text(buf, "undefined"));
+            if !self.push_js_object(buf, &p, t) {
+                self.push_js_string(buf, &p, t);
+            }
+            return self.unset_join(Some(after));
+        }
+        if self.unset_soft_read(e) {
+            // Through a call's result the text is read from the value: tested there.
+            self.note_unset_deref(e);
+        }
         let v = match self.formatted_input(e) {
             Some(copy) => copy,
             None => self.expr(e),
@@ -636,11 +651,15 @@ impl FnLower<'_, '_> {
                 if f == Fmt::Template && self.push_symbol_text(buf, &p, t) {
                     return;
                 }
+                // The `undefined` box of an unset array field (undefined_array.rs).
+                let after = (self.cx.may_be_undefined_array(t))
+                    .then(|| self.when_slot_empty(&p, t, |lw| lw.push_text(buf, "undefined")));
                 let outer = std::mem::replace(&mut self.concat_hint, f == Fmt::Concat);
                 if !self.push_js_object(buf, &p, t) {
                     self.push_js_string(buf, &p, t);
                 }
                 self.concat_hint = outer;
+                self.unset_join(after);
             }
         }
     }

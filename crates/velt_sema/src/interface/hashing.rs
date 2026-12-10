@@ -213,6 +213,12 @@ impl<'p> Hashing<'p> {
         let wraps = p.fn_wrappers.get(&d).map(|w| match w {
             hir::FnWrapped::Local(l) => (0u8, l.0 as u64, None, vec![]),
             hir::FnWrapped::Fn(f, args) => (1, 0, Some(self.name(*f)), self.tys(args)),
+            hir::FnWrapped::Rest(l) => (2, l.0 as u64, None, vec![]),
+            hir::FnWrapped::Hidden(e) => (3, 0, Some(self.name(*e)), vec![]),
+            hir::FnWrapped::Entry(h) => (4, 0, Some(self.name(*h)), vec![]),
+            hir::FnWrapped::HiddenLocal(l, e) => (5, l.0 as u64, Some(self.name(*e)), vec![]),
+            // The entry is a closure of the wrapper's function, named after it.
+            hir::FnWrapped::HiddenFn(f, args, _) => (6, 0, Some(self.name(*f)), self.tys(args)),
         });
         wraps.hash(&mut s);
         p.lock_free_callbacks.contains(&d).hash(&mut s);
@@ -352,6 +358,7 @@ impl<'p> Hashing<'p> {
             to_string,
             to_json,
             inspect,
+            accessors,
             vtable,
             span: _,
         } = a;
@@ -371,7 +378,10 @@ impl<'p> Hashing<'p> {
         );
         let base = self.opt_ty(*base);
         let vtable = self.names(vtable.iter().copied());
-        finish((1u8, shape, base, hooks, inits, vtable))
+        let accessors: Vec<_> = (accessors.iter())
+            .map(|x| (x.name.as_str(), x.get, x.set))
+            .collect();
+        finish((1u8, shape, base, hooks, inits, vtable, accessors))
     }
 
     /// A decorator's constant argument, with enum members named.

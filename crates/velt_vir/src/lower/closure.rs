@@ -26,6 +26,7 @@ use crate::vir::{BinOp, Function, Local, Operand, Place, Proj, Rvalue, Terminato
 pub(super) const ENV_HEADER: u32 = 3;
 
 mod fn_wrappers;
+mod rest_unwrap;
 
 impl super::Cx<'_> {
     /// Heap env unless the closure borrows a variable without owning any capture.
@@ -89,18 +90,15 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // The test itself isn't a read the slot test guards (unset_reads.rs).
         self.unset_exempt = Some(f.span);
         let p = self.place_expr(f);
-        let at = self.rvalue_temp(Ty::Ptr, Rvalue::AddrOf(p));
-        let Operand::Copy(at) = at else {
-            unreachable!("ICE: a temporary is a copy")
-        };
-        let word = Operand::Copy(proj(&at, Proj::Deref(Ty::U64)));
-        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, word, cint(0, Ty::U64)))
+        self.slot_empty(p, t)
     }
 
     /// `Intrinsic::FieldLeftUnset` of field read `f`: as [`Self::field_unset`] where the field is
     /// one a constructor may leave unset (`unset_tested`), else `false` with nothing emitted.
     pub(super) fn field_left_unset(&mut self, f: &hir::Expr) -> Operand {
         let no = Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
+        // The read, also where it is shared (an owned value's read, sema `?? d`).
+        let f = super::unset_reads::unshared(f);
         let hir::ExprKind::Field { base, index, .. } = &f.kind else {
             return no;
         };
@@ -238,7 +236,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
                     cfunc(self.cx.func_direct(thunk, mode))
                 }
             };
-            if self.cx.fn_identity() {
+            // A marked one's environment holds its header: a rest entry (closure/fn_wrappers.rs).
+            if self.cx.fn_identity() || self.cx.marked_wrapper(def).is_some() {
                 return self.identity_closure(def, ty, code, borrowed || in_frame);
             }
             return self.rvalue_temp(

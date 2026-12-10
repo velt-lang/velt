@@ -8,7 +8,6 @@ use crate::vir::Ty;
 /// A `velt_rt` function used by lowering.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Rt {
-    Exit,
     Alloc,
     Realloc,
     Free,
@@ -66,7 +65,6 @@ impl Rt {
             (op.symbol(), params.to_vec(), ret, false)
         };
         match self {
-            Rt::Exit => ("velt_rt_exit", vec![I32], Unit, true),
             Rt::Alloc => ("velt_rt_alloc", vec![U64, U64], Ptr, false),
             Rt::Realloc => ("velt_rt_realloc", vec![Ptr, U64, U64, U64], Ptr, false),
             Rt::Free => ("velt_rt_free", vec![Ptr, U64, U64], Unit, false),

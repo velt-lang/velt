@@ -9,6 +9,7 @@
 
 import { hookCall, inspectNested, strByteLen } from "velt/lang/intrinsics";
 import { anyString } from "velt/lang/hooks/any_text";
+import { HIDDEN } from "velt/lang/hooks/inspect";
 import { formatPlan, LEFT, numberText, pushPiece, TEXT } from "velt/lang/hooks/console_format_plan";
 
 /**
@@ -43,7 +44,7 @@ function leftOver(b: string, v: any): void {
   if (typeof v === "string") {
     hookCall("str_append", b, v as string);
   } else {
-    inspectTop(b, v);
+    inspectTop(b, v, 0);
   }
 }
 
@@ -60,7 +61,8 @@ function formatArg(b: string, c: u8, v: any): void {
   } else if (c == 106) {
     text = hookCall("json_any", v);
   } else if (c == 111 || c == 79) {
-    inspectTop(b, v);
+    // `%o` is Node's `showHidden` with depth 4 (inspect.velt's `HIDDEN`), `%O` the default.
+    inspectTop(b, v, c == 111 ? HIDDEN : 0);
     return;
   }
   // `%c` takes its argument and writes nothing.
@@ -84,10 +86,18 @@ function numberArg(c: u8, v: any): string {
   return numberText(c == 105 ? parseInt(s) : parseFloat(s));
 }
 
-/** Appends `v` as `console.log` prints it inside a container (a string quoted), at depth 0. */
-function inspectTop(b: string, v: any): void {
+/**
+ * Appends `v` as `console.log` prints it inside a container (a string quoted), at depth `depth`:
+ * 0, or `%o`'s `HIDDEN`.
+ */
+function inspectTop(b: string, v: any, depth: u32): void {
   const start = strByteLen(b) as u64;
-  inspectNested(b, v, 0);
-  // Broken across lines as Node breaks a `console.log` argument.
-  hookCall("inspect_layout", b, start);
+  inspectNested(b, v, depth);
+  // Broken across lines as Node breaks a `console.log` argument (one at `%o`'s depth by Node's
+  // `compact` rule too).
+  if (depth == 0) {
+    hookCall("inspect_layout", b, start);
+  } else {
+    hookCall("inspect_layout_hidden", b, start);
+  }
 }

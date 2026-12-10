@@ -4,11 +4,11 @@
 // counts a catch, so nothing is raised: a panic takes `panicExit`. No unwinder function is
 // named, so the program links where `_Unwind_RaiseException` doesn't exist.
 
-declare function velt_rt_exit(code: i32): never;
+import { endProcess } from "./exit";
 
 /** Never called (nothing unwinds here); ends the process. */
 export function abortProcess(): never {
-  velt_rt_exit(134);
+  endProcess(134);
 }
 
 /** Whether the frames a caught panic unwinds drop what they own: nothing is caught here. */

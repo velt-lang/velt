@@ -108,6 +108,7 @@ pub(super) fn runs_program_code(i: I) -> Code {
         | I::ArrayWithCapacity
         | I::ArrayZeroed
         | I::ArrayLen
+        | I::SpreadLen
         | I::ArrayPush
         | I::ArrayPop
         | I::ArraySwap
@@ -143,6 +144,8 @@ pub(super) fn runs_program_code(i: I) -> Code {
         | I::FieldPresent
         | I::Freeze
         | I::IsFrozen
+        | I::IsRestWrapper
+        | I::RestOf
         | I::Transfer
         | I::NeedsTransfer
         | I::NeedsDrop

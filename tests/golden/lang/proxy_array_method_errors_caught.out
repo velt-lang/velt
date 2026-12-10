@@ -1,0 +1,19 @@
+push Boom set 3
+4 1,2,3,4
+unshift TypeError: 'set' on proxy: trap returned falsish for property '0'
+1,1,2,3,4
+splice Boom get splice
+map TypeError: number 5 is not a function
+forEach TypeError: string "f" is not a function
+sort TypeError: The comparison function must be either a function or undefined: 7
+callback Boom callback 2
+comparator RangeError: comparator
+10,10,20,30,40 3
+pop TypeError: 'deleteProperty' on proxy: trap returned falsish for property '5'
+1,1,2,3,4,5
+outer Boom set 6
+pushed 6
+loop Boom set 7
+finally ran 2
+wrapped Boom set 7
+rejected Boom set 7
