@@ -161,3 +161,13 @@ fn a_string_s_methods_through_any_are_built_by_units() {
         assert!(!vir_functions(&src, true).is_empty(), "{call}");
     }
 }
+
+/// `Proxy` is in every program built by units, and a conversion to a record may make a view
+/// with it. Sema demands no table of views for `JSON.parse` into one, so it makes none, as in
+/// a build with std loaded on demand: lowering looked the object up in the table (an internal
+/// error).
+#[test]
+fn a_parsed_record_makes_no_view() {
+    let src = include_str!("../../../tests/golden/lang/json_parse_three_state_record.velt");
+    assert!(!vir_functions(src, true).is_empty());
+}
