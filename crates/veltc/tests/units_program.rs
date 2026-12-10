@@ -171,3 +171,11 @@ fn a_parsed_record_makes_no_view() {
     let src = include_str!("../../../tests/golden/lang/json_parse_three_state_record.velt");
     assert!(!vir_functions(src, true).is_empty());
 }
+
+/// The table of functions' properties is checked in every build by units; a program that compares
+/// functions and writes nothing through `any` has none to release at its end (an internal error).
+#[test]
+fn a_program_that_compares_functions_releases_no_properties() {
+    let src = include_str!("../../../tests/golden/lang/module_const_identity.velt");
+    assert!(!vir_functions(src, true).is_empty());
+}
