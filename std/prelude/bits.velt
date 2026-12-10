@@ -5,6 +5,8 @@
 // over the type's own width, a signed type's by its two's-complement bits: `(0 as u8)
 // .leadingZeros()` is 8, `(-1 as i32).countOnes()` 32.
 
+import { inline } from "velt/lang/intrinsics";
+
 // 64-bit counts (64 for 0 where it counts zeros).
 declare function velt_rt_math_clz64(x: u64): u64;
 declare function velt_rt_math_ctz64(x: u64): u64;
@@ -88,6 +90,7 @@ extend u64 {
     return (this >>> k) | (this << (((64 as u64) - k) & 63));
   }
   /** The bytes in reverse order (big-endian to little-endian and back). */
+  @inline("always")
   swapBytes(): u64 {
     let x = ((this & 0x00ff00ff00ff00ff) << 8) | ((this >>> 8) & 0x00ff00ff00ff00ff);
     x = ((x & 0x0000ffff0000ffff) << 16) | ((x >>> 16) & 0x0000ffff0000ffff);
@@ -119,6 +122,7 @@ extend usize {
     return (this >>> k) | (this << (((64 as usize) - k) & 63));
   }
   /** The bytes in reverse order (big-endian to little-endian and back). */
+  @inline("always")
   swapBytes(): usize {
     let x = ((this & 0x00ff00ff00ff00ff) << 8) | ((this >>> 8) & 0x00ff00ff00ff00ff);
     x = ((x & 0x0000ffff0000ffff) << 16) | ((x >>> 16) & 0x0000ffff0000ffff);
@@ -148,6 +152,7 @@ extend i64 {
     return (this as u64).rotateRight(n) as i64;
   }
   /** The bytes in reverse order (big-endian to little-endian and back). */
+  @inline("always")
   swapBytes(): i64 {
     return (this as u64).swapBytes() as i64;
   }
@@ -175,6 +180,7 @@ extend isize {
     return (this as usize).rotateRight(n) as isize;
   }
   /** The bytes in reverse order (big-endian to little-endian and back). */
+  @inline("always")
   swapBytes(): isize {
     return (this as usize).swapBytes() as isize;
   }
@@ -204,6 +210,7 @@ extend u32 {
     return (this >>> k) | (this << (((32 as u32) - k) & 31));
   }
   /** The bytes in reverse order (big-endian to little-endian and back). */
+  @inline("always")
   swapBytes(): u32 {
     const x = ((this & 0x00ff00ff) << 8) | ((this >>> 8) & 0x00ff00ff);
     return (x << 16) | (x >>> 16);
@@ -232,6 +239,7 @@ extend i32 {
     return (this as u32).rotateRight(n) as i32;
   }
   /** The bytes in reverse order (big-endian to little-endian and back). */
+  @inline("always")
   swapBytes(): i32 {
     return (this as u32).swapBytes() as i32;
   }
@@ -261,6 +269,7 @@ extend u16 {
     return (this >>> k) | (this << (((16 as u16) - k) & 15));
   }
   /** The bytes in reverse order (big-endian to little-endian and back). */
+  @inline("always")
   swapBytes(): u16 {
     return (this << 8) | (this >>> 8);
   }
@@ -288,6 +297,7 @@ extend i16 {
     return (this as u16).rotateRight(n) as i16;
   }
   /** The bytes in reverse order (big-endian to little-endian and back). */
+  @inline("always")
   swapBytes(): i16 {
     return (this as u16).swapBytes() as i16;
   }
@@ -317,6 +327,7 @@ extend u8 {
     return (this >>> k) | (this << (((8 as u8) - k) & 7));
   }
   /** The bytes in reverse order (big-endian to little-endian and back); with one byte, this itself. */
+  @inline("always")
   swapBytes(): u8 {
     return this;
   }
@@ -344,6 +355,7 @@ extend i8 {
     return (this as u8).rotateRight(n) as i8;
   }
   /** The bytes in reverse order (big-endian to little-endian and back); with one byte, this itself. */
+  @inline("always")
   swapBytes(): i8 {
     return (this as u8).swapBytes() as i8;
   }

@@ -7,6 +7,8 @@
 // are in ops_floats.velt. The `velt_simd_*` functions below have no runtime implementation, the
 // compiler emits them inline (rt_abi.md "SIMD").
 
+import { inline } from "velt/lang/intrinsics";
+
 export type f16x8 = f16x8;
 
 declare function velt_simd_f16x8_fits(xs: f16[], at: u64): bool;
@@ -111,6 +113,7 @@ extend f16x8 {
   }
 
   /** Lane `index` (0 to 7; panics with a RangeError otherwise). */
+  @inline("always")
   lane(index: usize): f16 {
     if (index >= 8) {
       panic("RangeError: f16x8.lane: index is out of range");
@@ -119,6 +122,7 @@ extend f16x8 {
   }
 
   /** This vector with lane `index` (0 to 7; panics with a RangeError otherwise) set to `x`. */
+  @inline("always")
   withLane(index: usize, x: f16): f16x8 {
     if (index >= 8) {
       panic("RangeError: f16x8.withLane: index is out of range");
