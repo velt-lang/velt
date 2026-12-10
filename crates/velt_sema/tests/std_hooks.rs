@@ -491,6 +491,8 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             // A `Mutex`'s count, lowered in a `velt dev` build only (`Construct::MutexHeld`).
             "mutex_held_locked",
             "mutex_held_unlocked",
+            // `%o`'s line breaking, for a program with `%o` only (`Construct::FormatHidden`).
+            "inspect_layout_hidden",
             "weak_release",
             "weak_map_new",
             "weak_map_set",
