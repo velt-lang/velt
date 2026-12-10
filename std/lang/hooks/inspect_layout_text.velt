@@ -16,14 +16,14 @@ import {
   atomsDrop,
   atomsRestore,
   atomsSave,
+  atomsShift,
   atomsTake,
 } from "velt/lang/hooks/inspect_layout_atoms";
 import { giveLayout, takeLayout } from "velt/lang/hooks/inspect_layout_cache";
 import { parseLayout } from "velt/lang/hooks/inspect_layout_parse";
 import { renderLayout } from "velt/lang/hooks/inspect_layout_render";
 import { addressLoad, noInline, strByteLen, strDataAddress } from "velt/lang/intrinsics";
-
-declare function velt_rt_strbuf_push_u8s(buf: string, bytes: u8[], len: u64, units: u64);
+import { pushU8s } from "velt/lang/string/builder_push";
 
 /**
  * A value whose one-line text is at most this long needs no breaking unless it has an array of
@@ -33,7 +33,7 @@ declare function velt_rt_strbuf_push_u8s(buf: string, bytes: u8[], len: u64, uni
  */
 export const FITS: u64 = 71;
 
-/** Units unknown to `velt_rt_strbuf_push_u8s`: the runtime counts them. */
+/** Units unknown to `pushU8s`, which counts them. */
 const UNITS_UNKNOWN: u64 = 0xffffffffffffffff;
 
 /**
@@ -159,11 +159,18 @@ export function inspectAtomsRestore(saved: u64): void {
   atomsRestore(saved);
 }
 
+/**
+ * `by` bytes were inserted at byte `at` of the builder (`inspectLeave`'s `<ref *N> `): the pieces
+ * from there on move with their text.
+ */
+export function inspectAtomsShift(at: u64, by: u64): void {
+  atomsShift(at, by);
+}
+
 /** `layoutText` past the short check. */
 function layoutLong(text: string, start: u64, atoms: u64[]): string {
   const end = strByteLen(text) as u64;
-  // A `<ref *N> ` inserted after a custom inspect wrote its text moves that text: an atom past
-  // the end is ignored.
+  // Pieces outside the value (another builder's, `layoutText`'s caller's) are ignored.
   const kept = atoms.length == 0 ? atoms : keptAtoms(atoms, start, end);
   const l = takeLayout();
   // Nothing breaks and nothing splits: the text stays as printed.
@@ -178,7 +185,7 @@ function layoutLong(text: string, start: u64, atoms: u64[]): string {
   // Measured as bytes, the text was printable ASCII, and so is its layout: no units to count.
   const n = out.length as u64;
   let s: string = "";
-  velt_rt_strbuf_push_u8s(s, out, n, l.exact ? UNITS_UNKNOWN : n);
+  pushU8s(s, out, n, l.exact ? UNITS_UNKNOWN : n);
   giveLayout(l);
   return s;
 }

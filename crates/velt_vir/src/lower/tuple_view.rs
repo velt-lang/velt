@@ -7,7 +7,7 @@
 //! Only the *tuple view types* can hold a view: the tuple types an `any` is converted to in the
 //! program's own code. They are boxed, and their box holds a word before the elements: 0 for a
 //! plain tuple, else the `TupleView` object (the original as an `any`) tagged with bit 0, as an
-//! array view's header is, so that the runtime's table of array views (rt_abi.md "Views") holds
+//! array view's header is, so that std's table of array views (rt_abi.md "Views") holds
 //! tuple views too: its entry is the view's box, whose first word is the tagged view object. The
 //! elements after it are the view's mirror, the original's converted to the view's element
 //! types. On a view type:
@@ -37,7 +37,6 @@ use super::array_view::{ViewFlush, ViewSync};
 use super::boxing::Boxing;
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
-use super::rt::Rt;
 use super::{cint, ice, Cx, FnLower};
 use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Ty};
 
@@ -267,10 +266,11 @@ impl FnLower<'_, '_> {
         let out = Place::local(self.temp(Ty::Ptr));
         let live = Place::local(self.temp(Ty::Ptr));
         let key = self.cx.view_key(ty);
-        self.call_rt(
-            Rt::ArrayViewGet,
-            vec![data.clone(), key.clone()],
-            Some(live.clone()),
+        self.array_view_get(
+            hooks::Construct::TupleView,
+            data.clone(),
+            key.clone(),
+            live.clone(),
         );
         let has = self.non_null(Operand::Copy(live.clone()));
         let (hit, miss, join) = (self.new_block(), self.new_block(), self.new_block());
@@ -301,7 +301,7 @@ impl FnLower<'_, '_> {
         let agg = self.rvalue_temp(Ty::Agg(a), Rvalue::Aggregate(a, parts));
         let bx = self.box_value(agg, ty);
         let bx = self.rvalue_temp(Ty::Ptr, Rvalue::Use(bx));
-        self.call_rt(Rt::ArrayViewPut, vec![data, key, bx.clone()], None);
+        self.array_view_put(hooks::Construct::TupleView, data, key, bx.clone());
         self.assign(out.clone(), Rvalue::Use(bx));
         self.goto(join);
         self.switch_to(join);
@@ -522,7 +522,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The body of `Glue::ViewDrop` for the tuple view type `t`: the view whose inline value
-    /// `p` points at leaves the runtime's table, and its view object is released.
+    /// `p` points at leaves std's table of views, and its view object is released.
     pub(super) fn tuple_view_drop_body(&mut self, p: vir::Local, t: TyId) {
         let payload = self.cx.payload_ty(t);
         let hdr = Place {
@@ -533,7 +533,7 @@ impl FnLower<'_, '_> {
         let target = self.tuple_view_target(&v);
         let data = Operand::Copy(proj(&target, Proj::Field(0)));
         let key = self.cx.view_key(t);
-        self.call_rt(Rt::ArrayViewRemove, vec![data, key, v.clone()], None);
+        self.array_view_remove(hooks::Construct::TupleView, data, key, v.clone());
         let cls = self.tuple_view_class();
         let vp = Place::local(self.copy_to_temp(v, Ty::Ptr));
         self.drop_glue(vp, cls);

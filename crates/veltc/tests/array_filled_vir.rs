@@ -59,7 +59,10 @@ fn grows_in_a_loop(body: &str) -> bool {
         }
         let Some(label) = current else { continue };
         let entry = blocks.entry(label).or_default();
-        entry.1 |= t.contains("_Garray_grow(") || t.contains("velt_rt_realloc(");
+        // The runtime's growth, or std's hook through its wrapper (velt_opt's heap_calls).
+        entry.1 |= t.contains("_Garray_grow(")
+            || t.contains("velt_rt_realloc(")
+            || t.contains("velt.heap.realloc(");
         entry.2 |= t.starts_with("(*");
         for word in t.split(|c: char| !c.is_ascii_alphanumeric()) {
             if word.len() > 2

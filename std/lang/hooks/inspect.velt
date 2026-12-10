@@ -7,16 +7,13 @@
 
 import { hookCall, inspectNested, noInline, strByteAt, strByteLen } from "velt/lang/intrinsics";
 
-declare function velt_rt_strbuf_push_str(buf: string, s: string);
-declare function velt_rt_strbuf_push_byte(buf: string, b: u8);
-
 /**
  * Opens an object that cannot hold itself: false past the depth limit, after `cut` (`[Name]`).
  * An object that can is opened by inspect_cycles.velt's `openObject`.
  */
 export function openPlain(buf: string, cut: string, depth: u32): bool {
   if (pastDepth(depth)) {
-    velt_rt_strbuf_push_str(buf, cut);
+    hookCall("str_append", buf, cut);
     return false;
   }
   return true;
@@ -46,15 +43,15 @@ export function inspectArray<E>(buf: string, a: E[], depth: u32): void {
   const n = a.length;
   const hidden = (depth & HIDDEN) != 0;
   if (n == 0 && !hidden) {
-    velt_rt_strbuf_push_str(buf, "[]");
+    hookCall("str_append", buf, "[]");
     return;
   }
   if (pastDepth(depth)) {
-    velt_rt_strbuf_push_str(buf, "[Array]");
+    hookCall("str_append", buf, "[Array]");
     return;
   }
   const c = depth + 1;
-  velt_rt_strbuf_push_str(buf, "[ ");
+  hookCall("str_append", buf, "[ ");
   inspectElements(buf, a, c);
   if (n > 100) {
     const more = (n - 100) as u64;
@@ -63,23 +60,23 @@ export function inspectArray<E>(buf: string, a: E[], depth: u32): void {
   if (hidden) {
     inspectLength(buf, n as u64);
   }
-  velt_rt_strbuf_push_str(buf, " ]");
+  hookCall("str_append", buf, " ]");
 }
 
 /** An array's hidden `[length]: n` entry (`%o`), after its elements when it has any. */
 export function inspectLength(buf: string, n: u64): void {
-  velt_rt_strbuf_push_str(buf, n == 0 ? "[length]: " : ", [length]: ");
+  hookCall("str_append", buf, n == 0 ? "[length]: " : ", [length]: ");
   pushDigits(buf, n);
 }
 
 /** Node's `, ... n more items` (`, ... 1 more item`) after the first 100 entries of a container. */
 export function inspectMore(buf: string, remaining: u64): void {
-  velt_rt_strbuf_push_str(buf, ", ... ");
+  hookCall("str_append", buf, ", ... ");
   pushDigits(buf, remaining);
   if (remaining == 1) {
-    velt_rt_strbuf_push_str(buf, " more item");
+    hookCall("str_append", buf, " more item");
   } else {
-    velt_rt_strbuf_push_str(buf, " more items");
+    hookCall("str_append", buf, " more items");
   }
 }
 
@@ -96,7 +93,7 @@ function inspectElements<E>(buf: string, a: E[], c: u32): void {
       break;
     }
     if (i > 0) {
-      velt_rt_strbuf_push_str(buf, ", ");
+      hookCall("str_append", buf, ", ");
     }
     inspectNested(buf, x, c);
     i++;
@@ -115,13 +112,13 @@ export function inspectStr(buf: string, s: string): void {
     const c = strByteAt(s, i);
     if (c < 0x20 || c >= 0x7f || c == 0x27 || c == 0x22 || c == 0x60 || c == 0x5c) {
       const q: string = hookCall("inspect_quote", s);
-      velt_rt_strbuf_push_str(buf, q);
+      hookCall("str_append", buf, q);
       return;
     }
   }
-  velt_rt_strbuf_push_byte(buf, 0x27);
-  velt_rt_strbuf_push_str(buf, s);
-  velt_rt_strbuf_push_byte(buf, 0x27);
+  hookCall("str_push_byte", buf, 0x27);
+  hookCall("str_append", buf, s);
+  hookCall("str_push_byte", buf, 0x27);
 }
 
 /**
@@ -137,10 +134,59 @@ export function inspectKey(buf: string, s: string): void {
     bare = isDigit(c) || c == 0x5f || ((c | 0x20) >= 0x61 && (c | 0x20) <= 0x7a);
   }
   if (bare) {
-    velt_rt_strbuf_push_str(buf, s);
+    hookCall("str_append", buf, s);
   } else {
     inspectStr(buf, s);
   }
+}
+
+/**
+ * A symbol key, whose description is `d`, as Node 26's `util.inspect` writes it: `Symbol(d)`,
+ * `d` with the escapes of a string in single quotes (`\n`, `\'`, `\\`), unquoted (#968). A
+ * description holding what line breaking reads as structure (a space, a quote, a bracket, `,`,
+ * `:`, `<`) is kept as one piece, as a custom inspect's text is (`inspect_atom`), as velt_vir's
+ * format glue keeps an object literal's key.
+ */
+export function inspectSymbolKey(buf: string, d: string): void {
+  const start = strByteLen(buf) as u64;
+  hookCall("str_append", buf, "Symbol(");
+  const n = strByteLen(d) as u64;
+  let plain = true;
+  let kept = false;
+  for (let i: u64 = 0; i < n; i++) {
+    const c = strByteAt(d, i);
+    plain = plain && c >= 0x20 && c < 0x7f && c != 0x27 && c != 0x5c;
+    kept = kept || structural(c);
+  }
+  if (plain) {
+    hookCall("str_append", buf, d);
+  } else {
+    const t: string = hookCall("inspect_symbol_key_text", d);
+    hookCall("str_append", buf, t);
+  }
+  hookCall("str_append", buf, ")");
+  if (kept) {
+    hookCall("inspect_atom", buf, start);
+  }
+}
+
+/** Is `c` a byte line breaking reads as structure: ` ,:<'"` and backtick, brackets, parentheses? */
+function structural(c: u8): bool {
+  return (
+    c == 0x20 ||
+    c == 0x2c ||
+    c == 0x3a ||
+    c == 0x3c ||
+    c == 0x27 ||
+    c == 0x22 ||
+    c == 0x60 ||
+    c == 0x7b ||
+    c == 0x7d ||
+    c == 0x5b ||
+    c == 0x5d ||
+    c == 0x28 ||
+    c == 0x29
+  );
 }
 
 /** The digits of `v` from the first, without compiling std's number printing into every program. */
@@ -151,7 +197,7 @@ function pushDigits(buf: string, v: u64): void {
   }
   while (p > 0) {
     const digit = (48 + (v / p) % 10) as u8;
-    velt_rt_strbuf_push_byte(buf, digit);
+    hookCall("str_push_byte", buf, digit);
     p = p / 10;
   }
 }

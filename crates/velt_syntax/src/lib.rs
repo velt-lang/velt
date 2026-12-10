@@ -56,6 +56,16 @@ pub fn is_script_main(name: &ast::Ident) -> bool {
     (name.name == "main" || name.name == SCRIPT_MAIN) && name.span.lo == name.span.hi
 }
 
+/// Is `callee` the `Object.keys` the parser writes for `for (const k in o)` (a loop over
+/// `Object.keys(o)`, its callee with empty spans)? It is the built-in whatever `Object` names
+/// where the loop stands, so it reads no variable of the program.
+pub fn is_for_in_keys(callee: &ast::Expr) -> bool {
+    callee.span.lo == callee.span.hi
+        && matches!(&callee.kind, ast::ExprKind::Member { object, prop, .. }
+            if prop.name == "keys"
+                && matches!(&object.kind, ast::ExprKind::Ident(o) if o.name == "Object"))
+}
+
 /// The key name of an object-pattern property whose computed key the parser reported (a key
 /// other than a name or a literal, `{ [f()]: v }`): its binding is checked as an error.
 pub const REPORTED_KEY: &str = "#reported-key";

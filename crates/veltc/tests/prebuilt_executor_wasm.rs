@@ -15,9 +15,9 @@ mod test_dir;
 mod wasm_tools;
 
 /// Tasks, timers and module state: async functions awaited together and in turn, a timer's
-/// promise, a module `let` and a module map written from the tasks. The timers are 30 ms or more
-/// apart: each `setTimeout` reads the clock (Node reads its loop's, once a turn), so a debug module
-/// slowed by a busy machine can reorder timers a few milliseconds apart.
+/// promise, a module `let` and a module map written from the tasks. Each task sleeps on its timer,
+/// then waits for the task before it (`after`) to count itself, so the order of the counts is the
+/// program's, whatever order a busy machine fires the timers in.
 const TASKS: &str = r#"let done = 0;
 const byName = new Map<string, number>();
 
@@ -27,21 +27,24 @@ function sleep(ms: number): Promise<void> {
   });
 }
 
-async function work(name: string, ms: number): Promise<number> {
+async function work(name: string, ms: number, after: Promise<number>): Promise<number> {
   await sleep(ms);
+  await after;
   done += 1;
   byName.set(name, done);
   return ms * 2;
 }
 
 async function main() {
-  const all = await Promise.all([work("a", 80), work("b", 10), work("c", 40)]);
+  const b = work("b", 10, Promise.resolve(0));
+  const c = work("c", 40, b);
+  const all = await Promise.all([work("a", 80, c), b, c]);
   console.log(all, done);
-  const last = await work("d", 1);
+  const last = await work("d", 1, Promise.resolve(0));
   console.log(last, byName.get("b"), byName.get("c"), byName.get("a"), byName.get("d"));
   queueMicrotask(() => console.log("microtask"));
   await Promise.resolve();
-  const p = work("e", 3);
+  const p = work("e", 3, Promise.resolve(0));
   p.then((v) => console.log("then", v));
   console.log("await", await p);
   const s = await Promise.allSettled([Promise.resolve(1), Promise.reject(new Error("x"))]);
@@ -85,6 +88,20 @@ const CELLS: &str = r#"async function main() {
 }
 "#;
 
+/// A task's uncaught error after lines printed in turns before it: the executor's exit, in the
+/// object, flushes stdout (the program's buffer, std's writer under WASI) before the report.
+const UNCAUGHT: &str = r#"async function fail(): Promise<void> {
+  await Promise.resolve();
+  console.log("before");
+  throw new Error("boom");
+}
+
+async function main() {
+  console.log("start");
+  await fail();
+}
+"#;
+
 const TARGET: &str = "wasm32-wasip1";
 
 /// Skipped (with a note) without wasm32-wasip1's tools; the runtime built for it otherwise.
@@ -107,6 +124,22 @@ fn repo() -> PathBuf {
 /// forever, as on an executor that never fires its timers, fails rather than hangs the test).
 /// Its stdout is the program's, its stderr the build's.
 fn velt(dir: &Path, file: &str, src: &str, args: &[&str], env: &[(&str, &str)]) -> Output {
+    let built = build(dir, file, src, args, env);
+    let ran = run(dir, file);
+    assert!(
+        ran.status.success(),
+        "{}\n{}",
+        text(&ran.stderr),
+        text(&built.stderr)
+    );
+    Output {
+        stdout: ran.stdout,
+        ..built
+    }
+}
+
+/// The build of [`velt`], which must succeed: its stderr is the build's.
+fn build(dir: &Path, file: &str, src: &str, args: &[&str], env: &[(&str, &str)]) -> Output {
     std::fs::write(dir.join(file), src).unwrap();
     let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
     cmd.args(["build", "--target", TARGET, "-v"])
@@ -125,23 +158,19 @@ fn velt(dir: &Path, file: &str, src: &str, args: &[&str], env: &[(&str, &str)]) 
     }
     let built = cmd.output().unwrap();
     assert!(built.status.success(), "{}", text(&built.stderr));
+    built
+}
+
+/// The module [`build`] made of `file`, run under wasmtime with a deadline, its stdout and stderr
+/// pipes.
+fn run(dir: &Path, file: &str) -> Output {
     let wasm = Path::new("target/velt").join(Path::new(file).with_extension("wasm"));
-    let ran = no_window::command("wasmtime")
+    no_window::command("wasmtime")
         .args(["run", "-W", "timeout=120s", "--dir=."])
         .arg(&wasm)
         .current_dir(dir)
         .output()
-        .unwrap();
-    assert!(
-        ran.status.success(),
-        "{}\n{}",
-        text(&ran.stderr),
-        text(&built.stderr)
-    );
-    Output {
-        stdout: ran.stdout,
-        ..built
-    }
+        .unwrap()
 }
 
 fn text(bytes: &[u8]) -> String {
@@ -152,8 +181,16 @@ fn text(bytes: &[u8]) -> String {
 /// looked up (any of the executor's modules), then how many objects were linked.
 fn linked(o: &Output) -> bool {
     let err = text(&o.stderr);
+    // The executor's object, named by whichever of its modules the build reached first: other
+    // modules' objects (std's number printers') are linked too.
     let found = err.lines().any(|l| {
-        l.starts_with("velt: prebuilt hooks: std/lang/hooks/") && l.ends_with(": object found")
+        let module = l.strip_prefix("velt: prebuilt hooks: std/lang/hooks/");
+        let module = module.and_then(|m| m.strip_suffix(": object found"));
+        module.is_some_and(|m| {
+            ["sched", "program_thread", "module_blocks"]
+                .iter()
+                .any(|e| m.starts_with(e))
+        })
     });
     found && err.contains("objects linked")
 }
@@ -341,6 +378,28 @@ fn a_debug_build_with_the_object_checks_cells_in_the_executor_s_table() {
         names(b"velt_hook_sched_cell_"),
         "no cell hook of the executor's object"
     );
+}
+
+/// Under WASI the executor's object calls the program's writer (std's, whose buffer is the
+/// program's): what the program printed goes out before an uncaught error's report, which ends
+/// the run with a failure, in debug and release builds.
+#[test]
+fn the_executor_s_object_writes_through_the_program_s_writer() {
+    if !ready() {
+        return;
+    }
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    build(dir, "u.velt", UNCAUGHT, &[], &[FILL]);
+    for mode in [&[][..], &["--release"]] {
+        let served = build(dir, "u.velt", UNCAUGHT, mode, &[]);
+        assert!(linked(&served), "{mode:?}\n{}", text(&served.stderr));
+        let ran = run(dir, "u.velt");
+        assert!(!ran.status.success(), "{mode:?}");
+        assert_eq!(text(&ran.stdout), "start\nbefore\n", "{mode:?}");
+        let err = text(&ran.stderr);
+        assert!(err.contains("boom"), "{mode:?}: {err}");
+    }
 }
 
 /// `from`'s files below `to`.

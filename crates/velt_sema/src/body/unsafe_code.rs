@@ -83,6 +83,20 @@ impl FnCx<'_, '_> {
         );
     }
 
+    /// A call through a C function pointer at `span` (`CFunction<F>`, #2187 step 5): nothing
+    /// checks what the pointer points to, so it needs an unsafe context.
+    pub(crate) fn check_unsafe_c_function_call(&mut self, span: Span) {
+        if self.in_unsafe_code() {
+            return;
+        }
+        self.cx.error(
+            Diagnostic::error("calling a C function pointer needs an `unsafe` block or function", span)
+                .with_note(
+                    "wrap the call in `unsafe { … }`, with a `// SAFETY:` comment before it saying why it is sound (the pointer is a live function of this signature)",
+                ),
+        );
+    }
+
     /// A use of C variable `name` at `span` (`declare c("lib") let`): C may change it at any
     /// time and nothing checks what a pointer in it points to, so it needs an unsafe context.
     pub(crate) fn check_unsafe_c_global(&mut self, name: &str, span: Span) {

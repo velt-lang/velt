@@ -8,11 +8,11 @@
 //! throws all work while the loop runs, and that its misuses stop the program with a message:
 //! with each wake (a descriptor, a C callback, none: the loop polls `ForeignLoop.fd()`), with one
 //! worker, several, and a lazy worker 0, in debug (with the checking allocator) and release
-//! builds. Linux only for now: the relay and the descriptor are Linux's
-//! (std/lang/hooks/foreign_loop_linux.velt). These tests need `VELT_ZIG` as tests/c_sources.rs's
-//! do.
+//! builds. The relay and the descriptor are Linux's and macOS's
+//! (std/lang/hooks/foreign_loop_linux.velt, foreign_loop_darwin.velt). These tests need
+//! `VELT_ZIG` as tests/c_sources.rs's do.
 
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "macos"))]
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -66,12 +66,25 @@ fn home(dir: &Path) -> PathBuf {
     home
 }
 
+/// `cmd` without the variables of the executor this file sets per run, which the test's own
+/// environment may have: called before the run's own are set (a later `env_remove` would drop
+/// those too).
+fn executor_env_cleared(mut cmd: Command) -> Command {
+    for name in [
+        "VELT_THREADS",
+        "VELT_RESCUE",
+        "VELT_RC_STATS",
+        "VELT_SCHED_HANDLE_PAUSE",
+    ] {
+        cmd.env_remove(name);
+    }
+    cmd
+}
+
 /// Runs `cmd`, killed after `limit` (a hang fails the test instead of the run): its exit code
 /// (`None` when killed) and output.
 fn run(mut cmd: Command, limit: Duration) -> (Option<i32>, String, String) {
     let mut child = cmd
-        .env_remove("VELT_THREADS")
-        .env_remove("VELT_RESCUE")
         .env("NO_COLOR", "1")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -97,7 +110,7 @@ fn run(mut cmd: Command, limit: Duration) -> (Option<i32>, String, String) {
 
 /// The program built in `app` (`--release` or not) as `out`.
 fn build(app: &Path, home: &Path, release: bool, out: &Path) {
-    let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
+    let mut cmd = executor_env_cleared(no_window::command(env!("CARGO_BIN_EXE_velt")));
     cmd.arg("build").arg("-o").arg(out);
     if release {
         cmd.arg("--release");
@@ -119,6 +132,7 @@ woken by another worker: 5050
 in the modal loop, on the first thread: true
 the modal loop returned: true
 a C thread's task on the first thread: true
+a C thread's task on the last worker: true
 event 7 handled on the first thread: true
 event 7's task awaited on the first thread: true
 the loop returned: true
@@ -173,11 +187,24 @@ const SCENARIOS: &[(&str, i32, &str, &str, bool)] = &[
 ];
 
 /// The workers: several (the machine's cores; at least two), one, one with the stall monitor (a
-/// lazy worker 0).
+/// lazy worker 0); and one and several with a wake that brings no work coming in as worker 0 goes
+/// back to the loop (std/lang/hooks/sched_debug.velt's window `hosting`, with the counters on), as
+/// the end of a `main` the monitor moved to a spare does (#4677): the loop is still woken for what
+/// comes next (an event handler's task, another worker's wake).
 const WORKERS: &[&[(&str, &str)]] = &[
     &[("VELT_THREADS", "4")],
     &[("VELT_THREADS", "1")],
     &[("VELT_THREADS", "1"), ("VELT_RESCUE", "1")],
+    &[
+        ("VELT_THREADS", "1"),
+        ("VELT_RC_STATS", "1"),
+        ("VELT_SCHED_HANDLE_PAUSE", "hosting"),
+    ],
+    &[
+        ("VELT_THREADS", "4"),
+        ("VELT_RC_STATS", "1"),
+        ("VELT_SCHED_HANDLE_PAUSE", "hosting"),
+    ],
 ];
 
 #[test]
@@ -200,7 +227,7 @@ fn a_foreign_loop_hosts_the_executor_on_the_first_thread() {
                     if *several && workers.contains(&("VELT_THREADS", "1")) {
                         continue;
                     }
-                    let mut cmd = Command::new(&exe);
+                    let mut cmd = executor_env_cleared(Command::new(&exe));
                     cmd.args([wake, scenario]);
                     if !release {
                         cmd.env("VELT_RT_DEBUG_ALLOC", "1");

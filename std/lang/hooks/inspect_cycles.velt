@@ -12,13 +12,16 @@
 // numbered from 1, as Node numbers it.
 
 import { byteSlice, UNCOUNTED } from "velt/lang/string/byte_slice";
-import { addressLoad, addressStore, rawAlloc, rawFree, strByteLen } from "velt/lang/intrinsics";
+import {
+  addressLoad,
+  addressStore,
+  hookCall,
+  rawAlloc,
+  rawFree,
+  strByteLen,
+} from "velt/lang/intrinsics";
 import { pastDepth } from "velt/lang/hooks/inspect";
 import { pushU64 } from "velt/lang/number/integer";
-
-declare function velt_rt_strbuf_push_str(buf: string, s: string);
-
-declare function velt_rt_strbuf_finish(buf: string, out: string);
 
 /** How many objects are being printed (at most five, `SLOTS`). */
 const DEPTH = new ThreadLocal<u64>(0);
@@ -140,9 +143,9 @@ function pushCircular(buf: string, id: u64): void {
     store(p + 8, len + 1);
     n = len + 1;
   }
-  velt_rt_strbuf_push_str(buf, "[Circular *");
+  hookCall("str_append", buf, "[Circular *");
   pushU64(buf, n as u64);
-  velt_rt_strbuf_push_str(buf, "]");
+  hookCall("str_append", buf, "]");
 }
 
 /**
@@ -233,7 +236,7 @@ export function inspectRestore(s: u64): void {
 export function openObject(buf: string, cut: string, id: u64, depth: u32): bool {
   if (pastDepth(depth)) {
     if (!inspectCircular(buf, id)) {
-      velt_rt_strbuf_push_str(buf, cut);
+      hookCall("str_append", buf, cut);
     }
     return false;
   }
@@ -311,14 +314,16 @@ export function inspectLeave(buf: string): void {
   } else if (i == 4) {
     start = AT4.get();
   }
-  let text = "";
-  velt_rt_strbuf_finish(buf, text);
+  let text: string = hookCall("strbuf_finish", buf);
   const len = strByteLen(text) as u64;
   const head = byteSlice(text, 0, start, UNCOUNTED);
   const tail = byteSlice(text, start, len, UNCOUNTED);
-  velt_rt_strbuf_push_str(buf, head);
-  velt_rt_strbuf_push_str(buf, "<ref *");
+  hookCall("str_append", buf, head);
+  hookCall("str_append", buf, "<ref *");
   pushU64(buf, n as u64);
-  velt_rt_strbuf_push_str(buf, "> ");
-  velt_rt_strbuf_push_str(buf, tail);
+  hookCall("str_append", buf, "> ");
+  // The custom inspect text in the object moves with it, for the line breaking (#4626).
+  const by = (strByteLen(buf) as u64) - start;
+  hookCall("str_append", buf, tail);
+  hookCall("inspect_atoms_shift", start, by);
 }

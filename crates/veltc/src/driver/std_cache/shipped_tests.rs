@@ -306,7 +306,8 @@ fn the_directory_is_an_installed_toolchain_s() {
 fn an_object_serves_builds_of_its_own_kind_of_runtime() {
     let (tmp, std_root) = std_with("runtime", &FILES);
     let dir = tmp.path().join("prefix/lib/hooks/t");
-    let (debug, release) = (compiler_line(true), compiler_line(false));
+    let debug = compiler_line(true, ObjectHeap::Checks);
+    let release = compiler_line(false, ObjectHeap::Hooks);
     assert_ne!(debug, release);
     write(&dir, "m", &built(&std_root, &RELS), &std_root, &debug, "t").unwrap();
     assert!(find(&Check::new(None), &dir, "m", &std_root, &debug, "t").is_some());
@@ -415,4 +416,35 @@ fn a_recorded_check_does_not_hide_an_edit() {
     std::fs::write(&object, b"an abject").unwrap();
     later(&object, 15);
     assert!(!found(), "a damaged object of the same size");
+}
+
+/// Objects that call mimalloc directly (std's heap hooks) serve only builds that allocate so too:
+/// a build without the hooks (`VELT_HEAP_HOOKS=0`, a runtime without mimalloc) makes its own,
+/// which call the runtime's allocator, and the other way round.
+#[test]
+fn an_object_serves_builds_of_its_own_allocator() {
+    let (tmp, std_root) = std_with("allocator", &FILES);
+    let dir = tmp.path().join("prefix/lib/hooks/t");
+    let hooks = compiler_line(false, ObjectHeap::Hooks);
+    let runtime = compiler_line(false, ObjectHeap::Runtime);
+    assert_ne!(hooks, runtime);
+    write(&dir, "m", &built(&std_root, &RELS), &std_root, &hooks, "t").unwrap();
+    assert!(find(&Check::new(None), &dir, "m", &std_root, &hooks, "t").is_some());
+    assert!(find(&Check::new(None), &dir, "m", &std_root, &runtime, "t").is_none());
+    // The runtime allocator's objects are below, where the toolchain has them (`ship`); without
+    // that directory (a target whose own objects call the runtime's allocator) in the target's.
+    assert_eq!(heap_dir(&dir, ObjectHeap::Runtime), dir);
+    let below = dir.join(RUNTIME_ALLOC);
+    write(
+        &below,
+        "m",
+        &built(&std_root, &RELS),
+        &std_root,
+        &runtime,
+        "t",
+    )
+    .unwrap();
+    assert_eq!(heap_dir(&dir, ObjectHeap::Runtime), below);
+    assert_eq!(heap_dir(&dir, ObjectHeap::Hooks), dir);
+    assert!(find(&Check::new(None), &below, "m", &std_root, &runtime, "t").is_some());
 }

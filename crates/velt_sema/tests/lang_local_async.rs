@@ -253,3 +253,68 @@ fn a_crossing_string_parameter_lets_no_closure_cross() {
          }",
     );
 }
+
+/// `src` checked as std code, which may move a value into raw memory with `slotPut` (a channel's
+/// boundary for this check); the rendered diagnostics.
+fn std_diagnostics(src: &str) -> String {
+    let mut l = common::programs::load_src(src);
+    let root = l.root;
+    l.modules[root].is_std = true;
+    let (_, d) = l.check();
+    l.render(&d)
+}
+
+/// std's `slotPut<U>(at, value)` of a closure that changes what it captured, held in a value of
+/// type `U` (`decls` declares `F` and `Box`; `local` makes the value from `job`).
+fn slot_put_of(decls: &str, u: &str, local: &str) -> String {
+    std_diagnostics(&format!(
+        "import {{ slotPut }} from \"velt/lang/intrinsics\";
+         type F = () => Promise<void>;
+         class Box {{ f: F; constructor(f: F) {{ this.f = f; }} }}
+         {decls}
+         async function main() {{
+           let n = 0;
+           const job: F = async () => {{ n += 1; }};
+           const v: {u} = {local};
+           if (false) {{
+             // SAFETY: test code, never run.
+             unsafe {{ slotPut<{u}>(16, v); }}
+           }}
+           await job();
+           console.log(n);
+         }}"
+    ))
+}
+
+/// What a value carries across a boundary is read from its type at the boundary
+/// (`types::carries_fn`, #379): a union is asked through each member its declaration lists, with
+/// its type arguments in their places, so a function in any member still crosses, and a union of
+/// strings and numbers carries none.
+#[test]
+fn a_union_carries_a_function_in_any_member() {
+    let crosses = "modifies captured `n`";
+    // A class member, a function member, an array of the union, and a generic union alias at a
+    // function type.
+    for (decls, u, local) in [
+        ("", "string | Box", "new Box(job)"),
+        ("", "string | F", "job"),
+        ("", "(string | F)[]", "[\"a\", job]"),
+        ("type Or<T> = string | T;", "Or<F>", "job"),
+        (
+            "type Two<T> = number | Box | T;",
+            "Two<string>",
+            "new Box(job)",
+        ),
+    ] {
+        let d = slot_put_of(decls, u, local);
+        assert!(d.contains(crosses), "{u}: {d}");
+    }
+    // Members that hold no function: the closure isn't in the value, and nothing crosses.
+    for (u, local) in [
+        ("string | number", "\"a\""),
+        ("(string | number)[]", "[\"a\", 1]"),
+    ] {
+        let d = slot_put_of("", u, local);
+        assert!(!d.contains("error"), "{u}: {d}");
+    }
+}

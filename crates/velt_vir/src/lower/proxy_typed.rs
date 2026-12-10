@@ -405,10 +405,18 @@ impl FnLower<'_, '_> {
                     return lw.proxy_private(&name);
                 }
                 lw.view_member_error(&u, &name, false);
-                let key = lw.proxy_key_addr(&name);
-                let out = lw.addr(Place::local(slot.unwrap_or(val)));
-                let f = lw.cx.func(Work::Glue(Glue::ProxyGet, fty));
-                lw.call(Callee::Func(f), vec![u, key, out], None, false);
+                if let Some(v) = lw.proxy_get_routed(&u, &name, fty) {
+                    // The trap's error routed as a call's (proxy_routed.rs).
+                    lw.assign(Place::local(slot.unwrap_or(val)), Rvalue::Use(v));
+                } else {
+                    let key = lw.proxy_key_addr(&name);
+                    let out = lw.addr(Place::local(slot.unwrap_or(val)));
+                    let f = lw.cx.func(Work::Glue(Glue::ProxyGet, fty));
+                    lw.call(Callee::Func(f), vec![u, key, out], None, false);
+                }
+                if lw.dead() {
+                    return;
+                }
                 if let Some(slot) = slot {
                     lw.assign(
                         Place::local(val),

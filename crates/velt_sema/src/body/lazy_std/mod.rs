@@ -27,6 +27,8 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use velt_common::std_hooks::Construct;
+
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, DefInfo};
 use crate::hir::{self, DefId, ExprKind as E, TyId, TyKind};
@@ -38,6 +40,7 @@ mod number_text;
 mod record_conversions;
 mod sched_lists;
 mod share_off;
+mod string_core;
 mod tuple_conversions;
 mod units_defs;
 
@@ -223,6 +226,8 @@ pub(crate) struct Lazy {
     share_off_hooks: bool,
     /// [`cpu_hook`] has demanded std/lang/hooks/cpu.
     cpu_hook: bool,
+    /// [`string_core`] has declared std's copy and drop of a string, or loaded their module.
+    string_core: bool,
     /// The program's code converts a value that may hold a float to text: std's float printing
     /// is reached (`velt_common::std_hooks::ON_DEMAND_FLOAT`).
     float_text: bool,
@@ -275,6 +280,7 @@ impl Lazy {
             module_hooks: false,
             share_off_hooks: false,
             cpu_hook: false,
+            string_core: false,
             float_text: false,
             dyn_held: FxHashSet::default(),
             dyn_generic: false,
@@ -439,6 +445,8 @@ pub(crate) fn reach(cx: &mut Ctx) {
             demanded::hooks(cx, RECORD_HOOKS, &mut hooks);
             if !hooks.is_empty() {
                 cx.lazy.record_hooks = true;
+                // A record view keeps its identity in std's table of views.
+                cx.lazy.live.present |= Construct::View.bit();
                 found.extend(hooks);
                 // They read the members of the object through `any` (std's own dynamic reads
                 // don't add the member slots, `FnCx::note_dyn_members`).
@@ -457,6 +465,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
         module_hooks(cx, &mut found);
         share_off::share_off_hooks(cx, &mut found);
         cpu_hook(cx, &mut found);
+        string_core::string_core(cx, &mut found);
         let mut checked = false;
         for d in found {
             checked |= live::mark(cx, d);
@@ -492,6 +501,12 @@ fn sched_hooks(cx: &mut Ctx, found: &mut Vec<DefId>) {
         return;
     }
     cx.lazy.sched_hooks = true;
+    if cx.wasm32 {
+        // The executor reads its settings with string host functions on a JS host (velt:env's
+        // `get` and `has`), whose glue needs std/host/rt.velt's exports; its prebuilt object
+        // hides those calls from the walk (`live::Walk::host_text`).
+        cx.demand_std(velt_common::std_module!(host_host_ref));
+    }
     if hook_stubs::executor_declared(cx) {
         // The process statics the object imports from the program, which defines them
         // (velt_common `std_hooks/prebuilt.rs`, "State"): `performance.now()`'s origin.
@@ -723,7 +738,7 @@ mod tests;
 crate::units::codec::structs! {
     Lazy {
         on, check_all, native_executor, jit, modules, subclasses, user_record, generic_any,
-        record_conversion, record_hooks, sched_hooks, cpu_hook, float_text, dyn_held,
+        record_conversion, record_hooks, sched_hooks, cpu_hook, string_core, float_text, dyn_held,
         dyn_generic, cycle_closed, cycle_seen, cycles, live, stubs, printable, module_hooks,
         share_off_hooks,
         units_live_memo, units_live_constructs, units_loaded_memo,

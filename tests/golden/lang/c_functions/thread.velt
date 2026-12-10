@@ -1,0 +1,37 @@
+// requires: unix
+// check: no leaks
+// A C thread runs a Velt function: `pthread_create` starts one on a function pointer
+// (`CFunction<F>`, #2187 step 5). The function reaches no module state (C may call it on any
+// thread); its argument and result are words C passes, here a number C hands back.
+import { CFunction, Out, Ptr } from "velt/ffi";
+
+type Start = (arg: Ptr<void> | null) => Ptr<void> | null;
+
+declare c("c") function pthread_create(
+  t: Out<u64>,
+  attr: null,
+  start: CFunction<Start>,
+  arg: Ptr<void> | null,
+): i32;
+declare c("c") function pthread_join(t: u64, result: Out<Ptr<void> | null>): i32;
+
+function sumTo(arg: Ptr<void> | null): Ptr<void> | null {
+  const n = Ptr.addressOf(arg);
+  let sum: usize = 0;
+  for (let i: usize = 1; i <= n; i++) {
+    sum += i;
+  }
+  console.log(`a C thread summed 1..${n}`);
+  // SAFETY: never read through: C hands the address back as a number.
+  return unsafe { Ptr.orNull<void>(sum) };
+}
+
+function main() {
+  const t = new Out<u64>(0);
+  // SAFETY: the thread runs `sumTo` with 100 as its argument, and is joined below.
+  const started = unsafe { pthread_create(t, null, sumTo, Ptr.orNull<void>(100)) };
+  const result = new Out<Ptr<void> | null>(null);
+  // SAFETY: `t` is the thread started above, joined once.
+  const joined = unsafe { pthread_join(t.value, result) };
+  console.log(started, joined, Ptr.addressOf(result.value));
+}

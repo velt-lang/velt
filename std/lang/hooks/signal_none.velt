@@ -17,3 +17,13 @@ export const SIGUSR1: i32 = 0;
 export const SIGBUS: i32 = 0;
 /** `SA_SIGINFO`: the handler takes the signal's `siginfo_t` (whose `si_code` is at byte 8). */
 export const SA_SIGINFO: i32 = 0;
+/**
+ * `SIGSEGV`, `SA_ONSTACK` and where `si_addr` is in `siginfo_t`: std's checking allocator's
+ * fault handler (std/lang/hooks/heap_check_guard_posix.velt).
+ */
+export const SIGSEGV: i32 = 0;
+export const SA_ONSTACK: i32 = 0;
+export const SI_ADDR_AT: usize = 0;
+/** `mmap`'s `MAP_ANONYMOUS` and `MAP_NORESERVE` (the checking allocator's guard range). */
+export const MAP_ANON: i32 = 0;
+export const MAP_NORESERVE: i32 = 0;

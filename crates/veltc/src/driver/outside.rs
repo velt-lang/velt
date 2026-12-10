@@ -92,7 +92,6 @@ const RUNTIME_REACH: &[(&str, &str)] = &[
     ("child", "child processes"),
     ("env", "the environment"),
     ("process", "the environment"),
-    ("isatty", "the environment"),
     ("memory", "the environment"),
     ("worker", "the environment"),
     ("current", "the environment"),
@@ -207,6 +206,7 @@ pub(crate) fn reaches(program: &Program) -> String {
                 || is_cpu_start(symbol)
                 || is_output_writer(symbol)
                 || is_lock_wait(symbol)
+                || is_heap_check(symbol)
         });
     }
     let each: Vec<String> = (0..files)
@@ -223,6 +223,7 @@ pub(crate) fn reaches(program: &Program) -> String {
                         || is_cpu_start(symbol)
                         || is_output_writer(symbol)
                         || is_lock_wait(symbol)
+                        || is_heap_check(symbol)
                         || harness_file(symbol).is_some_and(|j| j != i)
                 }),
             }
@@ -313,6 +314,7 @@ pub(crate) fn generator_reaches(program: &Program) -> String {
             || is_cpu_start(symbol)
             || is_output_writer(symbol)
             || is_lock_wait(symbol)
+            || is_heap_check(symbol)
     })
 }
 
@@ -340,17 +342,21 @@ fn is_cpu_start(symbol: &str) -> bool {
 fn is_output_writer(symbol: &str) -> bool {
     /// The writer's files as their symbols name them, through the `N` before the item: the
     /// mangling doubles an underscore, and the length counts it doubled.
-    const FILES: [&str; 15] = [
+    const FILES: [&str; 19] = [
         "6stdoutN",
         "11out__nativeN",
         "11out__hookedN",
+        "17out__hooked__wasiN",
         "11out__atexitN",
         "10out__posixN",
         "11out__darwinN",
         "10out__linuxN",
         "10out__win32N",
         "16out__exit__win32N",
+        "9out__wasiN",
+        "15out__write__allN",
         "14stdout__bufferN",
+        "19stdout__buffer__oneN",
         "14stdout__sharedN",
         "13stdout__blockN",
         "12stdout__lockN",
@@ -363,6 +369,17 @@ fn is_output_writer(symbol: &str) -> bool {
     symbol
         .strip_prefix("_V3stdP4langP5hooksP")
         .is_some_and(|rest| FILES.iter().any(|f| rest.starts_with(f)))
+}
+
+/// std's checking allocator (heap_check*.velt, its fault handlers, heap.velt's start, end, exit):
+/// its state and reports change nothing a generator or a test computes. Blocks are `MIMALLOC`'s.
+fn is_heap_check(symbol: &str) -> bool {
+    let heap = symbol.strip_prefix("_V3stdP4langP5hooksP4heapN");
+    matches!(heap, Some("9heapStart" | "7heapEnd" | "8heapExit"))
+        || matches!(symbol, "std_heap_check_fault" | "std_heap_check_exception")
+        || (symbol.strip_prefix("_V3stdP4langP5hooksP"))
+            .map(|rest| rest.trim_start_matches(|c: char| c.is_ascii_digit()))
+            .is_some_and(|name| name.starts_with("heap__check"))
 }
 
 /// A lock's waits (std/lang/hooks/mutex_slow.velt, park_table.velt and the `#word-wait` file
@@ -394,13 +411,15 @@ const RANDOM: [&str; 3] = ["getrandom", "getentropy", "BCryptGenRandom"];
 
 /// mimalloc's functions std's allocator hooks call, and the C library's `calloc`, which std's
 /// per-thread buffers come from (the clocks'): memory, not the outside world.
-const MIMALLOC: [&str; 6] = [
+const MIMALLOC: [&str; 8] = [
     "calloc",
     "mi_malloc",
     "mi_malloc_aligned",
     "mi_realloc",
     "mi_realloc_aligned",
     "mi_free",
+    "mi_zalloc",
+    "mi_zalloc_aligned",
 ];
 
 /// What calling the extern `symbol` reaches, if anything. Only what is known to be pure is
@@ -691,7 +710,7 @@ mod tests {
         assert_eq!(outside("getentropy"), "random numbers");
         assert_eq!(outside("BCryptGenRandom"), "random numbers");
         assert_eq!(outside("velt_wasm_memory_size"), "the environment");
-        assert_eq!(outside("velt_rt_isatty"), "the environment");
+        assert_eq!(outside("isatty"), "a C function `isatty`");
         assert_eq!(outside("velt_rt_worker_count"), "the environment");
         // C functions (also those named like Velt's own prefixes), and runtime functions not
         // listed as pure.
@@ -719,7 +738,6 @@ mod tests {
             "a runtime function `velt_std_sqlite_open`"
         );
         for inside in [
-            "velt_rt_str_concat",
             "velt_rt_timer_new",
             "velt_rt_json_parse",
             "velt_rt_alloc",
@@ -748,13 +766,17 @@ mod tests {
             "stdout",
             "out_native",
             "out_hooked",
+            "out_hooked_wasi",
             "out_atexit",
             "out_posix",
             "out_darwin",
             "out_linux",
             "out_win32",
             "out_exit_win32",
+            "out_wasi",
+            "out_write_all",
             "stdout_buffer",
+            "stdout_buffer_one",
             "stdout_shared",
             "stdout_block",
             "stdout_lock",

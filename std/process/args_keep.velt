@@ -2,7 +2,7 @@
 // on the targets with a C library (`#args-sys`' native and WASI variants re-export these; the
 // browser's, std/process/args_none.velt, keeps none). A list is one block of the C library's: the
 // number of arguments, each argument's offset in the block, then per argument its length word for
-// `velt_rt_strbuf_push_bytes` (the bytes, and as many UTF-16 units again when it is ASCII) and its
+// `pushText` (the bytes, and as many UTF-16 units again when it is ASCII) and its
 // UTF-8, padded to 8 bytes. A read makes the string with the runtime's builder from those bytes,
 // which are known to be well-formed: no decoding again. The block's address goes in a static
 // atomic of a number, which costs a program less to compile than an `Atomic<shared<string[]>>`,
@@ -13,15 +13,13 @@ import { Ptr } from "velt/ffi/ptr";
 import {
   addressLoad,
   addressStore,
+  hookCall,
   ptrFromAddress,
   strByteLen,
   strDataAddress,
   strLen,
 } from "velt/lang/intrinsics";
-
-declare function velt_rt_strbuf_new(cap: u64, out: string);
-declare function velt_rt_strbuf_push_bytes(buf: string, bytes: Ptr<u8>, len: u64);
-declare function velt_rt_strbuf_finish(buf: string, out: string);
+import { pushText } from "velt/lang/string/builder_push";
 
 declare c("c") function calloc$argv(n: usize, size: usize): Ptr<u8> | null;
 declare c("c") function memcpy$argv(
@@ -42,8 +40,10 @@ function padded(n: usize): usize {
 export function keepArgs(list: string[]): usize {
   const count = list.length;
   let n: usize = 8 + 8 * count;
-  for (let i: usize = 0; i < count; i++) {
-    const len = strByteLen(list[i]);
+  // By `for … of`: an index would bring a bounds check's panic, with its number printing, into
+  // every program that reads its arguments (#4664).
+  for (const s of list) {
+    const len = strByteLen(s);
     if (len > 0xffffffff) {
       return 0;
     }
@@ -61,8 +61,8 @@ export function keepArgs(list: string[]): usize {
     addressStore<u64>(at, count as u64);
   }
   let to: usize = 8 + 8 * count;
-  for (let i: usize = 0; i < count; i++) {
-    const s = list[i];
+  let i: usize = 0;
+  for (const s of list) {
     const len = strByteLen(s);
     const units = strLen(s) == len ? len : 0;
     // SAFETY: inside the block, as above.
@@ -77,6 +77,7 @@ export function keepArgs(list: string[]): usize {
       }
     }
     to += 8 + padded(len);
+    i++;
   }
   return at;
 }
@@ -97,14 +98,11 @@ export function keptArg(at: usize, i: u64): string {
   // SAFETY: the argument's word, inside the block.
   const word = unsafe { addressLoad<u64>(from) };
   const len = (word & 0xffffffff) as usize;
-  let buf = "";
-  velt_rt_strbuf_new(len as u64, buf);
+  let buf: string = hookCall("strbuf_new", len as u64);
   if (len > 0) {
-    // SAFETY: the block's `len` bytes of well-formed UTF-8 after the word, only read.
-    const bytes = unsafe { ptrFromAddress<u8>(from + 8) };
-    velt_rt_strbuf_push_bytes(buf, bytes, word);
+    // The block's `len` bytes of well-formed UTF-8 after the word, only read.
+    pushText(buf, (from + 8) as u64, word);
   }
-  let s = "";
-  velt_rt_strbuf_finish(buf, s);
+  let s: string = hookCall("strbuf_finish", buf);
   return s;
 }

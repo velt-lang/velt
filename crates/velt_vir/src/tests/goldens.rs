@@ -414,9 +414,14 @@ fn#5 internal _V3stdP4langP5hooksP6stdoutN12flushForExit() -> unit {
     return ()
 }
 
-fn#6 export velt_main() -> i32 {
+fn#6 internal _V3stdP4langP5hooksP6stdoutN10initOutput() -> unit {
   bb0:
-    call fn#7 _V3stdP4langP5hooksP6stdoutN10initOutput() -> bb1
+    return ()
+}
+
+fn#7 export velt_main() -> i32 {
+  bb0:
+    call fn#6 _V3stdP4langP5hooksP6stdoutN10initOutput() -> bb1
   bb1:
     call fn#8 _V3stdP4langP5hooksP6stdoutN17registerExitFlush() -> bb2
   bb2:
@@ -425,11 +430,6 @@ fn#6 export velt_main() -> i32 {
     call fn#5 _V3stdP4langP5hooksP6stdoutN12flushForExit() -> bb4
   bb4:
     return 0_i32
-}
-
-fn#7 internal _V3stdP4langP5hooksP6stdoutN10initOutput() -> unit {
-  bb0:
-    return ()
 }
 
 fn#8 internal _V3stdP4langP5hooksP6stdoutN17registerExitFlush() -> unit {
@@ -469,6 +469,7 @@ fn snapshot_greet() {
   let _14: u64
   let _15: agg#0
   let _16: ptr
+  let _17: u64
   bb0:
     _2 = (*_0 as agg#0).1
     _3 = (*_0 as agg#0).2
@@ -484,13 +485,14 @@ fn snapshot_greet() {
     _13 = bitor _11, _12
     _14 = add _13, 8_u64
     _16 = &_15
-    call extern#1 velt_rt_strbuf_new(_14, _16) -> bb1
+    call fn#6 _V3stdP4langP5hooksP9str__coreN9strbufNew(_14, _16) -> bb1
   bb1:
-    call extern#2 velt_rt_strbuf_push_bytes(_16, static#15, 30064771079_u64) -> bb2
+    _17 = cast static#17 as u64
+    call fn#7 _V3stdP4langP5hooksP9str__coreN11strPushText(_16, _17, 30064771079_u64) -> bb2
   bb2:
-    call extern#6 velt_rt_strbuf_push_str(_16, _0) -> bb3
+    call fn#9 _V3stdP4langP5hooksP9str__coreN9strAppend(_16, _0) -> bb3
   bb3:
-    call extern#7 velt_rt_strbuf_push_byte(_16, 33_u8) -> bb4
+    call fn#15 _V3stdP4langP5hooksP9str__coreN11strPushByte(_16, 33_u8) -> bb4
   bb4:
     (*_1 as agg#0) = _15
     return ()

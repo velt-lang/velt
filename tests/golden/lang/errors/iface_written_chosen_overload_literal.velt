@@ -1,0 +1,39 @@
+// The program of `lang/iface_written_abandoned_overload`, calling the `HasO` candidate: its write
+// of `o` through `HasO` stays, so the object literal made a `HasO` afterwards, which gives `o`
+// with a getter and no setter, is an error.
+
+interface Inner {
+  v: number;
+}
+interface HasO {
+  o: Inner;
+  m(): number;
+}
+class P {
+  o: Inner = { v: 1 };
+}
+function run(f: (x: HasO) => void, tag: string): number;
+function run(f: (x: P) => void, tag: number): number;
+function run(f: any, tag: any): number {
+  if (typeof tag === "number") {
+    const p = new P();
+    f(p);
+    return p.o.v;
+  }
+  return -1;
+}
+function main() {
+  console.log(run((x) => {
+    x.o = { v: 6 };
+  }, "whole"));
+  const lit: HasO = {
+    get o(): Inner {
+      return { v: 7 };
+    },
+    m(): number {
+      return 4;
+    },
+  };
+  console.log(lit.o.v, lit.m());
+}
+main();

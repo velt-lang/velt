@@ -355,6 +355,66 @@ fn same_shape(cx: &Ctx, a: TyId, b: TyId, depth: u32) -> bool {
     }
 }
 
+/// Can a value of type `t` carry a function across a thread boundary? Only a type built from
+/// numbers, `bool`, `string`, literals, `symbol`, `void` and C pointers, through arrays, maps,
+/// tuples, `| null` and unions of them, can't (#379): a std function that moves a `string` into
+/// raw memory (`slotPut`) sends no closure, whatever else the graph joined to that string. Every
+/// other type may: a function type, a type parameter, an interface or a dynamic value (`any`,
+/// `unknown`, `object`), a class (a subclass may add a function field), a promise, a `shared`
+/// value. Read-only, so the graph's builder can ask; a union's members are read from its
+/// declaration, with its type arguments asked in their place.
+pub(super) fn carries_fn(cx: &Ctx, t: TyId) -> bool {
+    carries_fn_in(cx, t, false, &mut rustc_hash::FxHashSet::default())
+}
+
+/// [`carries_fn`] of `t`; `decl`: `t` is a member type in a union's declaration, whose type
+/// parameters stand for the type arguments asked separately.
+fn carries_fn_in(
+    cx: &Ctx,
+    t: TyId,
+    decl: bool,
+    seen: &mut rustc_hash::FxHashSet<(TyId, bool)>,
+) -> bool {
+    if !seen.insert((t, decl)) {
+        return false;
+    }
+    if is_dynamic(cx, t) {
+        return true;
+    }
+    match cx.ty.kind(t) {
+        TyKind::Int(_)
+        | TyKind::Float(_)
+        | TyKind::Bool
+        | TyKind::Str
+        | TyKind::Unit
+        | TyKind::Never
+        | TyKind::Error
+        | TyKind::Literal(_)
+        | TyKind::Symbol
+        | TyKind::Simd(_)
+        | TyKind::Ptr(_) => false,
+        TyKind::Param(_) => !decl,
+        TyKind::Array(_) | TyKind::Map(..) | TyKind::Tuple(_) | TyKind::Option(..) => {
+            crate::types::contents(cx.ty.kind(t))
+                .into_iter()
+                .any(|p| carries_fn_in(cx, p, decl, seen))
+        }
+        TyKind::Adt(d, args) => match &cx.info[d.0 as usize] {
+            DefInfo::Enum(e) => {
+                let members = e.variants.iter().flat_map(|v| v.payload.iter().copied());
+                let members: Vec<TyId> = members.collect();
+                let args = args.clone();
+                members
+                    .into_iter()
+                    .any(|p| carries_fn_in(cx, p, true, seen))
+                    || args.into_iter().any(|a| carries_fn_in(cx, a, decl, seen))
+            }
+            _ => true,
+        },
+        _ => true,
+    }
+}
+
 /// May a value of type `t` hold a function value: a function type, or a type with one among its
 /// parts, a type parameter, an interface or a dynamic value (`any`, `unknown`, `object`), whose
 /// contents aren't known? A `shared` value or a lock holds its own.

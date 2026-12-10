@@ -28,7 +28,7 @@ pub(super) struct Outcome {
     pub code: i32,
     /// Heap allocations still live at a normal exit (leaks).
     pub live_allocs: usize,
-    /// Number of heap blocks freed by `velt_rt_str_drop`.
+    /// Number of heap blocks freed by std's `strDrop` (`velt_hook_str_drop`).
     pub frees: usize,
     /// Heap blocks allocated, freed or not.
     pub allocations: usize,
@@ -242,6 +242,12 @@ impl Interp<'_> {
             return Ok(v);
         }
         let f = &self.p.funcs[fi];
+        // std's compiled-in `strClone`/`strDrop` (std/lang/hooks/str_core.velt) free and count by
+        // the real runtime's heap layout, not this heap model's: run them as the hooks' externs.
+        if let Some(hook) = str_core_hook(&f.symbol).or_else(|| inspect_quote_hook(&f.symbol)) {
+            let raw: Vec<u64> = args.iter().map(V::s).collect();
+            return Ok(V::S(self.rt(hook, &raw)?));
+        }
         let frame_start = self.stack.len();
         let mut slots = vec![];
         for l in &f.locals {
@@ -503,4 +509,60 @@ impl Interp<'_> {
         }
         V::A(buf)
     }
+}
+
+/// The hook extern `symbol` stands for when it is one of std's str_core hooks (a string's copy,
+/// drop, append and concatenation, and the builder's), or an instance.
+/// The interpreter's extern for std's builder functions that are no str_core hook: the quoting
+/// of `inspectString`/`inspectKey` (std/lang/hooks/inspect.velt; hand-built programs define them
+/// with no body), velt_vir's own (`lower::inspect_quote`, `inspect_key`) as Node's, and the
+/// appends of text that is not a string (std/lang/string/builder_push.velt), which grow a buffer
+/// by the real runtime's layout, not this heap model's.
+fn inspect_quote_hook(symbol: &str) -> Option<&'static str> {
+    static NAMES: std::sync::LazyLock<[(String, &str); 3]> = std::sync::LazyLock::new(|| {
+        [
+            (
+                "std/lang/string/builder_push::pushU8s",
+                "velt_test_strbuf_push_u8s",
+            ),
+            (
+                "std/lang/string/builder_push::pushText",
+                "velt_hook_str_push_text",
+            ),
+            (
+                "std/lang/string/append::appendBytes",
+                "velt_test_append_bytes",
+            ),
+        ]
+        .map(|(name, hook)| (crate::mangle::mangle(name), hook))
+    });
+    NAMES.iter().find_map(|(mangled, hook)| {
+        let tail = symbol.strip_prefix(mangled.as_str())?;
+        (tail.is_empty() || tail.starts_with("_L")).then_some(*hook)
+    })
+}
+
+fn str_core_hook(symbol: &str) -> Option<&'static str> {
+    static NAMES: std::sync::LazyLock<[(String, &str); 10]> = std::sync::LazyLock::new(|| {
+        [
+            ("strClone", "velt_hook_str_clone"),
+            ("strDrop", "velt_hook_str_drop"),
+            ("strAppend", "velt_hook_str_append"),
+            ("strConcat", "velt_hook_str_concat"),
+            ("strbufNew", "velt_hook_strbuf_new"),
+            ("strbufAdopt", "velt_hook_strbuf_adopt"),
+            ("strbufFinish", "velt_hook_strbuf_finish"),
+            ("strPushText", "velt_hook_str_push_text"),
+            ("strPushWords", "velt_hook_str_push_words"),
+            ("strPushByte", "velt_hook_str_push_byte"),
+        ]
+        .map(|(item, hook)| {
+            let name = format!("std/lang/hooks/str_core::{item}");
+            (crate::mangle::mangle(&name), hook)
+        })
+    });
+    NAMES.iter().find_map(|(mangled, hook)| {
+        let tail = symbol.strip_prefix(mangled.as_str())?;
+        (tail.is_empty() || tail.starts_with("_L")).then_some(*hook)
+    })
 }

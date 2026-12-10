@@ -24,7 +24,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::driver::std_cache::shipped::{compiler_line, relative, Check};
+use crate::driver::std_cache::shipped::{host_compiler_line, relative, Check};
 
 /// The first line of a manifest; one of another form finds nothing.
 const HEADER: &str = "velt shipped generator host 1";
@@ -115,7 +115,7 @@ pub(super) fn find(root: &Path, src: &str) -> Option<(PathBuf, Vec<String>)> {
     let dir = dir_of(&std::env::current_exe().ok()?, &std_root)?;
     let check = Check::new(crate::build_cache::cache());
     let dir = dir.join(source_key(src));
-    find_in(&check, &dir, &std_root, &compiler_line(false))
+    find_in(&check, &dir, &std_root, &host_compiler_line())
 }
 
 /// [`find`] in the host directory `dir`, for the std at `std_root` and version line `compiler`,
@@ -160,7 +160,7 @@ fn write(
     let said = |path: &Path, e: std::io::Error| format!("{}: {e}", path.display());
     let bytes = std::fs::read(exe).map_err(|e| said(exe, e))?;
     let manifest = Manifest {
-        compiler: compiler_line(false),
+        compiler: host_compiler_line(),
         host: vpm::probe::content_hash(&bytes),
         files,
     };

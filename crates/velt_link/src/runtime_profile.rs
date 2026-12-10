@@ -45,35 +45,72 @@ pub struct RuntimeProfile {
 /// The profile of the runtime library at `path`; `None` if that can't be told (not an archive,
 /// no symbol index, unreadable).
 pub fn runtime_lib_profile(path: &Path) -> Option<RuntimeProfile> {
-    let mut file = File::open(path).ok()?;
-    let mut head = [0u8; MAGIC.len() + HEADER];
-    file.read_exact(&mut head).ok()?;
-    let index = read_first_member(&head, file)?;
-    Some(RuntimeProfile {
-        debug: contains(&index, DEBUG_MARKER),
-        mimalloc: MIMALLOC.iter().all(|name| defines(&index, name)),
-    })
+    read_runtime_lib_profile(path).ok().flatten()
 }
 
-/// The first member's bytes (for a BSD long name, `#1/<n>`, the name comes first; harmless here).
-fn read_first_member(head: &[u8], rest: impl Read) -> Option<Vec<u8>> {
-    let header = head.strip_prefix(MAGIC)?;
-    if &header[58..60] != b"`\n" {
-        return None;
+/// The profile of the runtime library at `path`: `Ok(None)` if the file is no archive with a
+/// symbol index, `Err` if it couldn't be read. A failed open or read is tried again for about a
+/// second ([`retrying`]): another process may hold the file for a moment (on Windows a scanner or
+/// a linker; under load that takes a while), and a build that took that for a runtime it can't
+/// tell would silently compile other code (velt's heap hooks).
+pub fn read_runtime_lib_profile(path: &Path) -> std::io::Result<Option<RuntimeProfile>> {
+    let index = retrying(|| read_index(path))?;
+    Ok(index.map(|index| RuntimeProfile {
+        debug: contains(&index, DEBUG_MARKER),
+        mimalloc: MIMALLOC.iter().all(|name| defines(&index, name)),
+    }))
+}
+
+/// How many times [`retrying`] calls, and how long it waits between calls.
+const TRIES: u32 = 20;
+const PAUSE: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// `read()`, called again after an error up to [`TRIES`] times in all.
+fn retrying<T>(mut read: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    let mut tries = 1;
+    loop {
+        match read() {
+            Err(_) if tries < TRIES => {
+                tries += 1;
+                std::thread::sleep(PAUSE);
+            }
+            r => return r,
+        }
     }
-    let name = std::str::from_utf8(&header[..16]).ok()?.trim_end();
+}
+
+/// The symbol index of the archive at `path`: `Ok(None)` if it is no archive with one.
+fn read_index(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    let mut file = File::open(path)?;
+    let mut head = [0u8; MAGIC.len() + HEADER];
+    match file.read_exact(&mut head) {
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
+        r => r?,
+    }
+    read_first_member(&head, file)
+}
+
+/// The first member's bytes (for a BSD long name, `#1/<n>`, the name comes first; harmless here):
+/// `Ok(None)` if it is no symbol index.
+fn read_first_member(head: &[u8], rest: impl Read) -> std::io::Result<Option<Vec<u8>>> {
+    let Some(header) = head.strip_prefix(MAGIC) else {
+        return Ok(None);
+    };
+    if &header[58..60] != b"`\n" {
+        return Ok(None);
+    }
+    let name = std::str::from_utf8(&header[..16]).unwrap_or("").trim_end();
     let is_index = name == "/" || name == "/SYM64/" || name.starts_with("#1/");
-    let size: u64 = std::str::from_utf8(&header[48..58])
-        .ok()?
-        .trim()
-        .parse()
-        .ok()?;
+    let size = std::str::from_utf8(&header[48..58]).map(|s| s.trim().parse::<u64>());
+    let Ok(Ok(size)) = size else {
+        return Ok(None);
+    };
     if !is_index || size > MAX_INDEX {
-        return None;
+        return Ok(None);
     }
     let mut bytes = Vec::with_capacity(size as usize);
-    rest.take(size).read_to_end(&mut bytes).ok()?;
-    Some(bytes)
+    rest.take(size).read_to_end(&mut bytes)?;
+    Ok(Some(bytes))
 }
 
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
@@ -205,5 +242,38 @@ mod tests {
             check(b"not an archive at all, just some text here....................."),
             None
         );
+    }
+
+    /// A read that fails a few times (the file held by another process) is tried again; one that
+    /// keeps failing is an error, not a runtime that can't be told.
+    #[test]
+    fn a_failed_read_is_tried_again_and_then_is_an_error() {
+        let held = || std::io::Error::from_raw_os_error(32);
+        let mut calls = 0;
+        let read = retrying(|| {
+            calls += 1;
+            if calls < 4 {
+                Err(held())
+            } else {
+                Ok(7)
+            }
+        });
+        assert_eq!((read.unwrap(), calls), (7, 4));
+        let mut calls = 0;
+        let read = retrying(|| -> std::io::Result<()> {
+            calls += 1;
+            Err(held())
+        });
+        assert!(read.is_err());
+        assert_eq!(calls, TRIES);
+        // A missing file is an error too; a file that is no archive is a profile it can't tell.
+        let missing = std::env::temp_dir().join("velt_rt_profile_missing/libnone.a");
+        assert!(read_runtime_lib_profile(&missing).is_err());
+        let dir = std::env::temp_dir().join(format!("velt_rt_profile_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let text = dir.join("text.a");
+        std::fs::write(&text, b"short").unwrap();
+        assert!(matches!(read_runtime_lib_profile(&text), Ok(None)));
+        std::fs::remove_file(&text).unwrap();
     }
 }

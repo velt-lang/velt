@@ -4,38 +4,49 @@
    runs ForeignLoop.runReady() and returns the timeout to wait next), fl_on_event for an input
    event another thread of its own posted. */
 #include "fl.h"
+#include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
-#include <sys/eventfd.h>
 #include <unistd.h>
 
 int64_t fl_on_wake(void);
 void fl_on_event(int32_t n);
 void fl_from_thread(int32_t n);
 
-static int wake_fd = -1;
-static int event_fd = -1;
-static int modal_fd = -1;
+/* Each of the loop's descriptors is a pipe: it polls the read end, a wake writes the other. */
+static int wake_fds[2] = {-1, -1};
+static int event_fds[2] = {-1, -1};
+static int modal_fds[2] = {-1, -1};
 static volatile int quit = 0;
 static volatile int modal_quit = 0;
 static volatile int32_t pending_event = 0;
 
-int32_t fl_init(void) {
-  wake_fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-  event_fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-  modal_fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-  return wake_fd;
+static void open_pipe(int fds[2]) {
+  if (pipe(fds) != 0) return;
+  for (int i = 0; i < 2; i++) {
+    fcntl(fds[i], F_SETFL, O_NONBLOCK);
+    fcntl(fds[i], F_SETFD, FD_CLOEXEC);
+  }
 }
 
-int32_t fl_modal_fd(void) { return modal_fd; }
+/* Sets the loop up: the descriptor its wake is written to. */
+int32_t fl_init(void) {
+  open_pipe(wake_fds);
+  open_pipe(event_fds);
+  open_pipe(modal_fds);
+  return wake_fds[1];
+}
+
+int32_t fl_modal_fd(void) { return modal_fds[1]; }
 
 void fl_quit(void) { quit = 1; }
 
 void fl_quit_modal(void) { modal_quit = 1; }
 
 static void drain(int fd) {
-  uint64_t v;
-  (void)read(fd, &v, 8);
+  char buf[64];
+  while (read(fd, buf, sizeof buf) > 0) {
+  }
 }
 
 /* The loop: until fl_quit. As a toolkit's, it runs the executor's ready work only when the
@@ -45,16 +56,17 @@ int64_t fl_run(int32_t extra_fd) {
   int64_t turns = 1;
   int64_t timeout = fl_on_wake();
   while (!quit) {
-    struct pollfd fds[3] = {{wake_fd, POLLIN, 0}, {event_fd, POLLIN, 0}, {extra_fd, POLLIN, 0}};
+    struct pollfd fds[3] = {
+        {wake_fds[0], POLLIN, 0}, {event_fds[0], POLLIN, 0}, {extra_fd, POLLIN, 0}};
     int n = poll(fds, extra_fd >= 0 ? 3 : 2, (int)timeout);
     int ready = n == 0;
     if (fds[0].revents) {
-      drain(wake_fd);
+      drain(wake_fds[0]);
       ready = 1;
     }
     if (extra_fd >= 0 && fds[2].revents) ready = 1;
     if (fds[1].revents) {
-      drain(event_fd);
+      drain(event_fds[0]);
       fl_on_event(pending_event);
     }
     if (ready) {
@@ -66,18 +78,25 @@ int64_t fl_run(int32_t extra_fd) {
   return turns;
 }
 
+/* The turns of the modal loop running (its calls of fl_on_wake so far, the one under way included). */
+static volatile int64_t modal_turns = 0;
+
+int64_t fl_modal_turns(void) { return modal_turns; }
+
 /* A modal loop (a dialog's), with a wake of its own: the main loop's events wait meanwhile. */
 int64_t fl_run_modal(void) {
-  int64_t turns = 1;
+  modal_turns = 1;
   int64_t timeout = fl_on_wake();
   while (!modal_quit) {
-    struct pollfd fds[1] = {{modal_fd, POLLIN, 0}};
+    struct pollfd fds[1] = {{modal_fds[0], POLLIN, 0}};
     poll(fds, 1, (int)timeout);
-    if (fds[0].revents) drain(modal_fd);
+    if (fds[0].revents) drain(modal_fds[0]);
+    modal_turns++;
     timeout = fl_on_wake();
-    turns++;
   }
   modal_quit = 0;
+  int64_t turns = modal_turns;
+  modal_turns = 0;
   return turns;
 }
 
@@ -87,7 +106,7 @@ int64_t fl_run_ready_now(void) { return fl_on_wake(); }
 static void *poster(void *arg) {
   pending_event = (int32_t)(intptr_t)arg;
   uint64_t one = 1;
-  (void)write(event_fd, &one, 8);
+  (void)write(event_fds[1], &one, 8);
   return 0;
 }
 
@@ -120,7 +139,7 @@ static void wake_callback(void *context) {
 
 void *fl_wake_fn(void) { return (void *)wake_callback; }
 
-void *fl_wake_context(void) { return &wake_fd; }
+void *fl_wake_context(void) { return &wake_fds[1]; }
 
 static void *ready_caller(void *arg) {
   (void)arg;

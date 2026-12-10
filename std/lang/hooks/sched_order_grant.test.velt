@@ -190,9 +190,11 @@ async function takeBackSlowly(): Promise<number> {
     expect(stale).toBe(0);
     expect(m.cas(b + l.O_DELIVER, w, 0)).toBe(w);
     HOLDING.store(1);
-    // timing: as `holdOrder`'s 20 ms step.
-    const end = performance.now() + 20;
-    while (performance.now() < end) {}
+    // The test's round look waits for this grant before the spawn and the wake come
+    // (`lookSawFlight`), however late the OS lets it get there; `HOLD_MAX` at most (a look that
+    // never comes).
+    const until = performance.now() + HOLD_MAX;
+    while (SAW_FLIGHT.load() === 0 && performance.now() < until) {}
     queued = spawn(async () => 7, { worker: 0 });
     countingWake(w);
     RELEASED.store(1);
@@ -206,17 +208,43 @@ async function takeBackSlowly(): Promise<number> {
   return queued === null ? 0 : await queued;
 }
 
+/** The test's thread (worker 0); its round look waits for `takeBackSlowly`'s grant. */
+const LOOKER = new Atomic<usize>(0);
+const SAW_FLIGHT = new Atomic<u64>(0);
+
+/**
+ * A round look waits for a grant in flight (`pauseWhileInFlight`): on the test's thread,
+ * `takeBackSlowly` goes on. Another thread's round look may come by first, and doesn't count.
+ */
+function lookSawFlight(b: usize): void {
+  if (t.here() === LOOKER.load()) {
+    SAW_FLIGHT.store(1);
+  }
+}
+
 /** `takeBackInPause` took the waker back. */
 const TOOK = new Atomic<u64>(0);
+/**
+ * `takeBackInPause`'s take-back: 1 from before its take until it set `TOOK`, 2 after. A slot
+ * found empty while it is 1 may be this take-back's, whose `TOOK` is not set yet.
+ */
+const TAKING = new Atomic<u64>(0);
 
 /**
  * Between a round look's read of the slot and its take (`pauseNextDeliver`): the granting
  * thread's take-back comes first, done here on its behalf; `TOOK` once it got the waker.
  */
 function takeBackInPause(b: usize): void {
+  TAKING.store(1);
   if (m.cas(b + l.O_DELIVER, TAKEN_BACK.load(), 0) === TAKEN_BACK.load()) {
+    // timing: the window a busy machine opens by taking this thread off its core between its
+    // take and its note of it (#4629): the granting thread finds the slot empty meanwhile, and
+    // waits for `TAKING` to know whose take it was. Its length orders nothing.
+    const end = performance.now() + 20;
+    while (performance.now() < end) {}
     TOOK.store(1);
   }
+  TAKING.store(2);
 }
 
 /**
@@ -242,6 +270,9 @@ async function takenBackUnderLook(): Promise<void> {
     // before the wake.
     const until = performance.now() + HOLD_MAX;
     while (TOOK.load() === 0 && m.load(b + l.O_DELIVER) !== 0 && performance.now() < until) {}
+    // The slot empty: another thread's look took the waker (and woke it), or the take-back did,
+    // which notes it (`TOOK`) only after its take: waited for while it is under way.
+    while (TOOK.load() === 0 && TAKING.load() === 1 && performance.now() < until) {}
     if (TOOK.load() !== 0) {
       const end = performance.now() + 20;
       while (performance.now() < end) {}
@@ -319,6 +350,7 @@ async function tryTakenBackUnderLook(): Promise<[bool, bool, usize]> {
   HOLDING.store(0);
   RELEASED.store(0);
   TOOK.store(0);
+  TAKING.store(0);
   const [w, table] = countingWaker();
   TAKEN_BACK.store(w);
   dl.pauseNextDeliver(fnAddress(takeBackInPause));
@@ -427,12 +459,17 @@ describe("a granted timer's turn", () => {
       RELEASED.store(0);
       const [w, table] = countingWaker();
       TAKEN_BACK.store(w);
+      LOOKER.store(t.here());
+      SAW_FLIGHT.store(0);
+      dl.pauseWhileInFlight(fnAddress(lookSawFlight));
       try {
         const granter = spawn(takeBackSlowly(), { worker: 1 });
         while (HOLDING.load() === 0) {
           m.yieldCore();
         }
         pk.timersTick(t.here(), true);
+        // The look waited for the grant, which was done when it returned.
+        expect(SAW_FLIGHT.load()).toBe(1);
         expect(RELEASED.load()).toBe(1);
         // What came to the inbox meanwhile is queued, to run before the next round.
         expect(m.load(t.here() + t.E_INBOX)).toBe(0);
@@ -440,6 +477,7 @@ describe("a granted timer's turn", () => {
         expect(wakes(w)).toBe(1);
         expect(m.load(l.order() + l.O_FLIGHT)).toBe(0);
       } finally {
+        dl.pauseWhileInFlight(0);
         m.release(w, 16);
         m.release(table, 32);
       }

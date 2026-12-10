@@ -56,6 +56,7 @@ mod keyed;
 mod labels;
 mod reach;
 mod record;
+mod settles;
 pub(in crate::ownership) mod targets;
 mod types;
 mod unknown_callees;
@@ -102,6 +103,10 @@ pub(crate) fn infer_local_async(cx: &mut Ctx) {
     for &(n, f, why) in &g.seeds {
         p.set(n, f, why);
     }
+    // The values that settle promises: each crosses once its `transfer` may run off its task.
+    let openers = settles::openers(cx, &g);
+    let mut settled = vec![false; g.settles.len()];
+    settles::open(&g, &openers, &mut settled, &mut p);
     let mut seen = FxHashMap::default();
     let mut fns: FxHashMap<TyId, Why> = FxHashMap::default();
     let mut rooted = 0;
@@ -170,6 +175,7 @@ pub(crate) fn infer_local_async(cx: &mut Ctx) {
             }
         }
         changed |= call_sites::crossing_params(cx, &g, &mut p);
+        changed |= settles::open(&g, &openers, &mut settled, &mut p);
         if changed {
             continue;
         }

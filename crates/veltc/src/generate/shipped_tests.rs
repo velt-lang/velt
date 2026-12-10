@@ -43,7 +43,7 @@ fn manifest_round_trips_and_a_cut_one_is_rejected() {
 fn a_host_written_is_found_with_its_std_files_as_inputs() {
     let (_tmp, std_root, dir) = shipped();
     assert!(dir.ends_with(source_key("src")));
-    let (exe, files) = find_in(&Check::new(None), &dir, &std_root, &compiler_line(false)).unwrap();
+    let (exe, files) = find_in(&Check::new(None), &dir, &std_root, &host_compiler_line()).unwrap();
     assert_eq!(exe, dir.join(EXE));
     assert_eq!(files.len(), 2, "{files:?}");
     assert!(files.iter().all(|f| f.starts_with("file ")));
@@ -58,7 +58,7 @@ fn a_host_written_is_found_with_its_std_files_as_inputs() {
 #[test]
 fn an_edited_std_file_another_compiler_or_changed_host_bytes_find_nothing() {
     let (_tmp, std_root, dir) = shipped();
-    let compiler = compiler_line(false);
+    let compiler = host_compiler_line();
     assert!(find_in(&Check::new(None), &dir, &std_root, "velt 0.0.0 (other)").is_none());
     std::fs::write(dir.join(EXE), b"other bytes").unwrap();
     assert!(find_in(&Check::new(None), &dir, &std_root, &compiler).is_none());
@@ -73,7 +73,7 @@ fn an_edited_std_file_another_compiler_or_changed_host_bytes_find_nothing() {
 #[test]
 fn an_edit_of_the_same_size_is_seen_after_a_find() {
     let (_tmp, std_root, dir) = shipped();
-    let compiler = compiler_line(false);
+    let compiler = host_compiler_line();
     assert!(find_in(&Check::new(None), &dir, &std_root, &compiler).is_some());
     let path = std_root.join("json").join("generate.velt");
     std::fs::write(&path, "export function z() {}\n").unwrap();

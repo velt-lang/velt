@@ -1,4 +1,5 @@
-//! Output: `velt_rt_write_*` and `velt_rt_flush` (rt_abi.md "Output").
+//! Output: `velt_rt_write_*` and `velt_rt_flush` (rt_abi.md "Output"), a JS host's writer (std's
+//! out_rt.velt calls them there; under WASI std's own writer runs).
 //!
 //! Single-threaded, so one stdout buffer suffices: it reaches the host when it fills, before
 //! any stderr write (so interleaved output keeps its order), on `velt_rt_flush`, and at exit.
@@ -123,27 +124,13 @@ pub(crate) mod capture {
     }
 }
 
-/// `isatty(fd)` (std/process): 1 if a standard stream is a terminal (WASI hosts may say so; in
-/// the browser nothing is), 0 for any other descriptor.
-#[no_mangle]
-pub extern "C" fn velt_rt_isatty(fd: i32) -> u8 {
-    use std::io::IsTerminal;
-    let tty = match fd {
-        0 => std::io::stdin().is_terminal(),
-        1 => std::io::stdout().is_terminal(),
-        2 => std::io::stderr().is_terminal(),
-        _ => false,
-    };
-    tty as u8
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn console_log_sequence() {
-        let s = VeltStr::from_static(b"x =");
+        let s = VeltStr::from_static("x =");
         let out = capture::run(|| {
             unsafe { velt_rt_write_str(1, &s) };
             velt_rt_write_byte(1, b' ');
