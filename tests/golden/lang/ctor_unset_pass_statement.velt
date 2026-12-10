@@ -1,0 +1,37 @@
+// A field a constructor let escape unset (#4298), read as a statement of its own (`x.f;`): the
+// value isn't used, so the read isn't tested and the program runs on, as in Node. The Node twin is
+// ctor_unset_pass_statement.mjs.
+interface Shape {
+  area(): number;
+}
+class Sq implements Shape {
+  s: number;
+  constructor(s: number) {
+    this.s = s;
+  }
+  area(): number {
+    return this.s;
+  }
+}
+function pick(): boolean {
+  return Math.random() < 2;
+}
+function probe(x: H, w: { h: H }): void {
+  x.f;
+  console.log("s");
+}
+function dyn(x: any): void {}
+class H {
+  f: symbol;
+  s: symbol;
+  g: number[];
+  constructor() {
+    probe(this, { h: this });
+    this.f = Symbol("s");
+    this.s = Symbol("s");
+    this.g = [1];
+  }
+}
+console.log("start");
+dyn(new H());
+console.log("end");

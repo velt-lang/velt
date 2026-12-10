@@ -1,6 +1,7 @@
 //! What `console.log` prints for a class object that has an `[INSPECT]()` method, as Node prints
 //! a custom inspect: a string result as it is, std's `NativeInspect` and `NamedInspect` texts,
-//! an array after the name and its length, a map's or a set's iterator by its tag
+//! an array, or a typed array's `TypedInspect` (with `%o`'s hidden entries), after the name and
+//! its length, a map's or a set's iterator by its tag
 //! (`format_iterator.rs`), and any other value after a name: the object's own class, or for the
 //! classes of [`FIXED_NAMES`] the std class's.
 
@@ -112,24 +113,59 @@ impl FnLower<'_, '_> {
             self.within_depth_by(buf, depth, cut_text, None, |lw, _| {
                 lw.push_inspect_text(buf, &text);
             });
+        } else if self.is_regexp_inspect(rty) {
+            // A regex: its text at any depth, as Node prints it, and at `%o`'s depth within the
+            // limit its hidden `lastIndex` after it (`/a/g { [lastIndex]: 0 }`).
+            let text = self.field_place(&res, rty, 0);
+            let at = self.field_place(&res, rty, 1);
+            let cut_text = |lw: &mut Self| lw.push_inspect_text(buf, &text);
+            self.within_depth_by(buf, depth, cut_text, None, |lw, _| {
+                lw.push_inspect_text(buf, &text);
+                let hidden = lw.hidden_depth(depth);
+                let (hidden_bb, done) = (lw.new_block(), lw.new_block());
+                lw.branch(hidden, hidden_bb, done);
+                lw.switch_to(hidden_bb);
+                lw.push_text(buf, " { [lastIndex]: ");
+                let f64_ = lw.cx.intern(TyKind::Float(velt_sema::hir::FloatTy::F64));
+                lw.push_scalar(buf, Operand::Copy(at.clone()), f64_);
+                lw.push_text(buf, " }");
+                lw.goto(done);
+                lw.switch_to(done);
+            });
+        } else if self.is_typed_inspect(rty) {
+            // A typed array: its values as the array below prints them, and at `%o`'s depth its
+            // hidden entries after them (`Uint8Array(1) [ 0, [BYTES_PER_ELEMENT]: 1, … ]`).
+            let values = self.field_place(&res, rty, 0);
+            let vty = self.cx.adt_field_tys(rty)[0];
+            let TyKind::Array(e) = self.cx.kind(vty) else {
+                crate::lower::ice("TypedInspect's values are not an array")
+            };
+            let nums: [Place; 3] =
+                std::array::from_fn(|i| self.field_place(&res, rty, i as u32 + 1));
+            let (tag, cut) = Self::array_tag(&name, base.as_deref());
+            self.within_depth(buf, depth, &cut, None, |lw, child| {
+                let arr = lw.content(&values, vty);
+                lw.push_array_name(buf, &arr, &name, &tag);
+                let (plain_bb, hidden_bb, done) = (lw.new_block(), lw.new_block(), lw.new_block());
+                let hidden = lw.hidden_depth(depth);
+                lw.branch(hidden, hidden_bb, plain_bb);
+                lw.switch_to(plain_bb);
+                lw.format_nested(buf, &values, vty, depth);
+                lw.goto(done);
+                lw.switch_to(hidden_bb);
+                lw.format_typed_hidden(buf, &arr, e, &child, nums);
+                lw.goto(done);
+                lw.switch_to(done);
+            });
         } else if let TyKind::Array(_) = self.cx.kind(rty) {
             // An array: after the name and its length, as Node prints an array subclass or a
             // typed array (`Uint8Array(3) [ 1, 2, 3 ]`), cut to `[Uint8Array]` past the depth
             // limit. A program's subclass of a std class also shows the std class, as Node tags
             // a typed array's subclass (`V(2) [Int16Array] [ 0, 5 ]`, `[V [Int16Array]]`).
-            let (tag, cut) = match &base {
-                Some(base) => (format!("[{base}] "), format!("[{name} [{base}]]")),
-                None => (String::new(), format!("[{name}]")),
-            };
+            let (tag, cut) = Self::array_tag(&name, base.as_deref());
             self.within_depth(buf, depth, &cut, None, |lw, _| {
-                let start = lw.builder_len(buf);
                 let arr = lw.content(&res, rty);
-                let len = Operand::Copy(proj(&arr, Proj::Field(1)));
-                lw.push_text(buf, &format!("{name}("));
-                let u64_ = lw.cx.intern(TyKind::Int(velt_sema::hir::IntTy::U64));
-                lw.push_scalar(buf, len, u64_);
-                lw.push_text(buf, &format!(") {tag}"));
-                lw.inspect_atom(buf, start);
+                lw.push_array_name(buf, &arr, &name, &tag);
                 lw.format_nested(buf, &res, rty, depth);
             });
         } else {
@@ -141,6 +177,28 @@ impl FnLower<'_, '_> {
             self.format_nested(buf, &res, rty, depth);
         }
         self.drop_glue(res, rty);
+    }
+
+    /// The tag after an array-like custom inspect's name and length, and its text past the depth
+    /// limit: a program's subclass of a std class also shows the std class, as Node tags a typed
+    /// array's subclass (`V(2) [Int16Array] [ 0, 5 ]`, `[V [Int16Array]]`).
+    fn array_tag(name: &str, base: Option<&str>) -> (String, String) {
+        match base {
+            Some(base) => (format!("[{base}] "), format!("[{name} [{base}]]")),
+            None => (String::new(), format!("[{name}]")),
+        }
+    }
+
+    /// `name(n) tag` for the array whose content is at `arr`, kept as one piece when the value is
+    /// broken across lines (`Uint8Array(3) `).
+    fn push_array_name(&mut self, buf: &Operand, arr: &Place, name: &str, tag: &str) {
+        let start = self.builder_len(buf);
+        let len = Operand::Copy(proj(arr, Proj::Field(1)));
+        self.push_text(buf, &format!("{name}("));
+        let u64_ = self.cx.intern(TyKind::Int(velt_sema::hir::IntTy::U64));
+        self.push_scalar(buf, len, u64_);
+        self.push_text(buf, &format!(") {tag}"));
+        self.inspect_atom(buf, start);
     }
 
     /// The name a `ty` object whose `[INSPECT]()` is `m` is printed under, and the std class it
@@ -210,6 +268,20 @@ impl FnLower<'_, '_> {
     /// `[INSPECT]()` that prints one of Node's own objects?
     fn is_native_inspect(&self, ty: TyId) -> bool {
         const NAME: &str = velt_common::std_item!(lang_typed_array_native_inspect, "NativeInspect");
+        matches!(self.cx.kind(ty), TyKind::Adt(d, _) if self.cx.adt_def(d).name == NAME)
+    }
+
+    /// Is `ty` std's `RegExpInspect` (std/text/regex/regexp_inspect.velt), what a regex's
+    /// `[INSPECT]()` returns: its text and its `lastIndex`?
+    fn is_regexp_inspect(&self, ty: TyId) -> bool {
+        const NAME: &str = velt_common::std_item!(text_regex_regexp_inspect, "RegExpInspect");
+        matches!(self.cx.kind(ty), TyKind::Adt(d, _) if self.cx.adt_def(d).name == NAME)
+    }
+
+    /// Is `ty` std's `TypedInspect` (std/lang/typed_array/typed_inspect.velt), what a typed
+    /// array's `[INSPECT]()` returns: its values and the numbers of `%o`'s hidden entries?
+    fn is_typed_inspect(&self, ty: TyId) -> bool {
+        const NAME: &str = velt_common::std_item!(lang_typed_array_typed_inspect, "TypedInspect");
         matches!(self.cx.kind(ty), TyKind::Adt(d, _) if self.cx.adt_def(d).name == NAME)
     }
 

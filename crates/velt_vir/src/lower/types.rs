@@ -332,7 +332,7 @@ impl<'h> Cx<'h> {
     }
 
     /// Does `t` mention a type parameter?
-    fn mentions_params(&self, t: TyId) -> bool {
+    pub(super) fn mentions_params(&self, t: TyId) -> bool {
         match self.types.kind(t) {
             TyKind::Param(_) => true,
             TyKind::Adt(_, ts) | TyKind::Dyn(_, ts) | TyKind::Tuple(ts) | TyKind::Op(_, ts) => {

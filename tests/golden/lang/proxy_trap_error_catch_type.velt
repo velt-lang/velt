@@ -1,0 +1,50 @@
+// A call through `any` throws what a proxy's traps throw (#4656, as `p.x` does: #1174), so in a
+// program whose `get` trap throws `Boom`, a `catch` around `o.m()` takes `Boom`. It still takes
+// the `TypeError` of a value that is no function (a missing method, a number the `get` trap
+// answers; #1422) and of an array method run on the proxy, as it does in a program whose traps
+// throw nothing. The Node twin is proxy_trap_error_catch_type.mjs.
+class Boom extends Error {}
+const o: any = new Proxy({ f: (x: number): number => x + 1 } as any, {
+  get(t, k, r) {
+    if (k === "g") {
+      throw new Boom("get " + String(k));
+    }
+    return Reflect.get(t, k, r);
+  },
+});
+try {
+  o.g();
+} catch (e) {
+  console.log("caught", e.message);
+}
+try {
+  o.missing();
+} catch (e) {
+  console.log("caught", e.message);
+}
+const arr: any = new Proxy([1, 2, 3], {
+  get(t, k, r) {
+    if (k === "five") {
+      return 5;
+    }
+    if (k === "boom") {
+      throw new Boom("get boom");
+    }
+    return Reflect.get(t, k, r);
+  },
+});
+try {
+  arr.five();
+} catch (e) {
+  console.log("five " + `${e}`);
+}
+try {
+  arr.map(5);
+} catch (e) {
+  console.log("map " + `${e}`);
+}
+try {
+  arr.boom();
+} catch (e) {
+  console.log("boom", e instanceof Boom);
+}

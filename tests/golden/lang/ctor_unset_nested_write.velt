@@ -1,0 +1,32 @@
+// An element write through a field of a field (`w.h.f[0] = 3`) whose array a constructor let escape
+// unset (#4298): it stops with the `TypeError` Node throws there, where it exited 139. Velt stops
+// with exit code 101 where Node's uncaught error exits with 1.
+interface Shape {
+  area(): number;
+}
+class Sq implements Shape {
+  s: number;
+  constructor(s: number) {
+    this.s = s;
+  }
+  area(): number {
+    return this.s;
+  }
+}
+function show(v: any): void {
+  console.log("show", v);
+}
+function probe(x: H, w: { h: H }): void {
+  w.h.f[0] = 3;
+}
+function dyn(x: any): void {}
+class H {
+  f: number[];
+  constructor() {
+    probe(this, { h: this });
+    this.f = [1];
+  }
+}
+console.log("start");
+dyn(new H());
+console.log("not reached");
