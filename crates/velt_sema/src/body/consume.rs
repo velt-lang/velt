@@ -395,16 +395,37 @@ impl FnCx<'_, '_> {
                 Err(h) => h,
             };
         }
+        let ty = h.ty;
+        // A place's array that may be an unset field's `undefined` (velt_vir undefined_array.rs):
+        // Node's `TypeError` before the loop (`Intrinsic::SpreadLen` of type `void`).
+        let check = (crate::body::places::is_place(&h) && self.cx.ty.array_elem(ty).is_some())
+            .then(|| {
+                let (str_, unit) = (self.cx.ty.str_, self.cx.ty.unit);
+                let text =
+                    "undefined is not iterable (cannot read property Symbol(Symbol.iterator))";
+                let lit = self.mk(hir::ExprKind::Lit(hir::Lit::Str(text.into())), str_, span);
+                self.intrinsic(hir::Intrinsic::SpreadLen, vec![h.clone(), lit], unit, span)
+            });
         let Some(c) = self.consumable(h) else {
             if let Some(f) = f {
                 self.expr(f, None, Want::Borrow);
             }
             return None;
         };
-        let Some(f) = f else {
-            return Some(self.collect(c, None));
+        let mut out = match f {
+            None => self.collect(c, None),
+            Some(f) => self.array_from_mapped(c, f, span),
         };
-        Some(self.array_from_mapped(c, f, span))
+        if let (Some(check), hir::ExprKind::Block(b)) = (check, &mut out.kind) {
+            b.stmts.insert(
+                0,
+                hir::Stmt {
+                    kind: hir::StmtKind::Expr(check),
+                    span,
+                },
+            );
+        }
+        Some(out)
     }
 
     /// `Array.from(src, f)`: `{ let i = 0; for (const v of src) { out.push(f(v, i)); i++; } }`.

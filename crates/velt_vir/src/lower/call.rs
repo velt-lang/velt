@@ -26,6 +26,7 @@ impl FnLower<'_, '_> {
             hir::Callee::Def(def, targs) => match self.cx.hir.def(*def) {
                 hir::Def::Fn(f) => {
                     self.note_std_call(*def, f.span);
+                    self.check_undefined_receiver(*def, args);
                     let targs: Vec<TyId> = targs.iter().map(|&t| self.sub(t)).collect();
                     if let Some(v) = self.type_test_call(*def, &targs, args) {
                         return v;
@@ -390,8 +391,7 @@ impl FnLower<'_, '_> {
         // until the call takes them (`pending_owned`).
         let mut pending: Vec<Place> = vec![];
         // Where each argument's operands start, and which went in a register already.
-        let mut starts = vec![];
-        let mut in_reg = vec![];
+        let (mut starts, mut in_reg) = (vec![], vec![]);
         for (i, ((a, mode), later)) in args.iter().zip(modes).zip(later).enumerate() {
             starts.push(argv.len());
             self.owner_write = false;

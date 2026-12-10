@@ -85,6 +85,13 @@ pub(crate) struct Frame {
     /// `sort`, a callback stored as `(x: T) => void`): a call through `any` in it throws only
     /// to a `catch` in it (`throws::any_calls`).
     pub any_calls_kept: bool,
+    /// Body of a closure whose error type is written or expected (not inferred): a proxy's
+    /// errors from a call `o.m(args)` through `any` in it are not what it throws (`proxy.rs`,
+    /// `proxy_errors_carried`).
+    pub err_fixed: bool,
+    /// The sites of the throw sources that only a call `o.m(args)` counted (its traps', `proxy.rs`
+    /// `any_op`): a `catch` thrown nothing else also takes a `TypeError` (`proxy_call_catch_type`).
+    pub proxy_call_srcs: Vec<Span>,
     /// Body of a closure checked against a function type (a `then` handler, a `sort`
     /// comparator): a typed proxy's field read in it throws its trap's error only to a `catch`
     /// in it (`proxy_field_src`).
@@ -358,6 +365,8 @@ impl Frame {
             catch_depth: 0,
             try_kept: vec![],
             any_calls_kept: false,
+            err_fixed: false,
+            proxy_call_srcs: vec![],
             proxy_kept: false,
             tdz_kept: false,
             fn_expr_name: None,

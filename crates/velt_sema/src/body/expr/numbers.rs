@@ -68,7 +68,10 @@ impl FnCx<'_, '_> {
             H::Call {
                 callee:
                     hir::Callee::Intrinsic(
-                        Intrinsic::ArrayLen | Intrinsic::ArrayPush | Intrinsic::StrLen,
+                        Intrinsic::ArrayLen
+                        | Intrinsic::SpreadLen
+                        | Intrinsic::ArrayPush
+                        | Intrinsic::StrLen,
                     ),
                 ..
             } => true,
