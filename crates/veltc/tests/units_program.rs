@@ -124,3 +124,40 @@ fn a_check_by_units_defines_the_records_of_c_out_parameters() {
         assert!(out.status.success(), "VELT_UNITS={units:?}:\n{said}");
     }
 }
+
+/// Every std hook is loaded in a build by units, the one that makes an array view among them, and
+/// the glue of std code the program never calls converts an `any` to an array (`Response.json`'s
+/// headers here). Sema demands no table of views, so no array type is a view type, as in a build
+/// with std loaded on demand: lowering called the table's hooks (an internal error).
+#[test]
+fn a_conversion_in_std_s_glue_makes_no_view_type() {
+    let src = "interface M { message: string; hits: number; }
+               function main() {
+  const m = { message: \"hi\", hits: 1 };
+                 console.log(JSON.stringify(m));
+                 const r = Response.json({ message: \"a\", hits: 2 });
+                 console.log(r.status);
+}
+";
+    assert!(!vir_functions(src, true).is_empty());
+}
+
+/// A string's methods called through an `any`: lowering calls std's functions for them by name
+/// (std/lang/hooks/any_methods), in a module the prelude imports and the program doesn't name,
+/// whose own calls by role reach the string modules. Those had no externs and constants in the
+/// program built (an internal error).
+#[test]
+fn a_string_s_methods_through_any_are_built_by_units() {
+    for call in ["split(\",\")", "replace(\"a\", \"b\")", "padStart(5)"] {
+        let src = format!(
+            "function f(x: any) {{
+  return x.{call};
+}}
+             function main() {{
+  console.log(f(\"a,b\"));
+}}
+"
+        );
+        assert!(!vir_functions(&src, true).is_empty(), "{call}");
+    }
+}

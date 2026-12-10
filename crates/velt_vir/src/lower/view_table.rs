@@ -13,8 +13,20 @@
 use velt_common::std_hooks::hook_index;
 
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
-use super::FnLower;
+use super::{Cx, FnLower};
 use crate::vir::{Operand, Place, Rvalue, Ty};
+
+impl Cx<'_> {
+    /// May a type the program converts an `any` to be a view type: did sema demand the table of
+    /// views, and is the hook `new` that makes the view loaded? With std read up front (a build by
+    /// units) every hook is loaded, and the glue of std code the program never calls may convert
+    /// an `any` too; where sema demanded no table, no view is made, as where std is loaded on
+    /// demand and the hook isn't there.
+    pub(in crate::lower) fn views_demanded(&self, new: &str) -> bool {
+        (self.hir.hooks_demanded).contains(hook_index::view_get)
+            && self.std_hook_if_loaded(new).is_some()
+    }
+}
 
 impl FnLower<'_, '_> {
     /// Can a view exist where this runs: did sema demand the table, and does the program have it?

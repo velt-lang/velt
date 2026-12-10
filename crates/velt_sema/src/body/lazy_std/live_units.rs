@@ -26,6 +26,18 @@ pub(crate) fn walk_units_program(cx: &mut Ctx, entry: Option<DefId>) -> FxHashSe
     // Lazy std loads part of std ([`units_loaded_modules`]) and seeds the by-name functions of
     // what it loaded; a module live code reaches into is loaded then too (`Ctx::demand_std`).
     let mut loaded = units_loaded_modules(cx);
+    // ...and the hooks' modules it loads with the prelude whose functions lowering calls by
+    // name with nothing of them in the program: the allocator's, and the methods of a value
+    // held as `any` (`velt_common::std_hooks::any_methods`).
+    for path in [
+        velt_common::std_module!(lang_hooks_heap),
+        velt_common::std_module!(lang_hooks_any_methods),
+        velt_common::std_module!(lang_hooks_any_array_methods),
+    ] {
+        if let Some(m) = crate::collect::exports::std_module(cx, path) {
+            loaded[m] = true;
+        }
+    }
     cx.lazy.live.units_loaded = loaded.clone();
     // The module state of the modules loaded: a std module lazy std does not load has none
     // (`module_state::build` keeps the live slots).
