@@ -336,6 +336,18 @@ pub(crate) struct FnCx<'a, 'm> {
     /// An arrow whose rest parameter is checked as an ordinary last parameter holding the
     /// packed arguments (`expr/rest_shapes.rs`).
     pub packed_rest: Option<Span>,
+    /// The arrow (by span) checked next as the rest entry of a hidden arrow, with its
+    /// parameters' types (`expr/hidden_entry.rs`).
+    pub rest_entry: Option<(Span, Vec<TyId>)>,
+    /// The fixed and required parameter counts of the function the next wrapper calls
+    /// (`expr/callback.rs` `wrap`), which takes parameters the wrapper's type doesn't list: the
+    /// wrapper gets a rest entry (`expr/hidden_entry.rs`), and `entry_made` says it did.
+    pub wrap_entry: Option<(usize, usize)>,
+    pub entry_made: bool,
+    /// A method value's function type, where it is read, its method's parameter count and its
+    /// callee (`recv.m`), when the method takes parameters the type doesn't list
+    /// (`expr/method_value.rs` `bound_parts`): its arrow gets a rest entry.
+    pub method_hide: Option<(TyId, Span, usize, velt_syntax::ast::Expr)>,
     /// A timer's callback that is a function value, not an arrow (`expr/callback.rs`).
     pub task_callback: Option<Span>,
     /// The member of a union of function types each arrow (by span) was typed by, for the
@@ -588,6 +600,10 @@ impl<'a, 'm> FnCx<'a, 'm> {
             callee_effects: None,
             void_task: None,
             packed_rest: None,
+            rest_entry: None,
+            wrap_entry: None,
+            entry_made: false,
+            method_hide: None,
             task_callback: None,
             member_choices: FxHashMap::default(),
             dropped_promise: None,

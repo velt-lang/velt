@@ -1,1 +1,1 @@
-rest_wrapper_other_hide.velt:8:38: error: a `() => string` converts to `(f64) => string` by passing it only the first arguments, and this program makes a `() => string` from a function taking parameters `() => string` doesn't list
+rest_wrapper_other_hide.velt:14:36: error: a `() => string` converts to `(f64) => string` by passing it only the first arguments, and this program makes a `() => string` from a function taking parameters `() => string` doesn't list

@@ -75,22 +75,22 @@ e(tick);
 asValue(() => console.log("e"));
 
 function made(): () => void {
-  return tick;
+  return (...xs: number[]) => tick(xs[0]);
 }
 [4].forEach(made());
 function same(f: () => void): () => void {
   return f;
 }
-[5].forEach(same(tick));
+[5].forEach(same((...xs: number[]) => tick(xs[0])));
 // What `same` returns is any value passed to it, `tick`'s wrapper too.
 const kept = same(() => console.log("s"));
 [6].forEach(kept);
 
-const opt: () => string =(x?: string) => x ?? "none";
+const opt: () => Promise<string> = async (x?: string) => x ?? "none";
 function lift<T>(f: () => T): (x: string) => T {
   return f;
 }
-console.log(lift(opt)("five"));
+lift(opt)("five").then((v) => console.log(v));
 
 // Captured: a closure passing on a captured hide, and one writing a hide to a captured `let`.
 const kh: () => void = tick;

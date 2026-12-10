@@ -236,7 +236,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
                     cfunc(self.cx.func_direct(thunk, mode))
                 }
             };
-            if self.cx.fn_identity() {
+            // A marked one's environment holds its header: a rest entry (closure/fn_wrappers.rs).
+            if self.cx.fn_identity() || self.cx.marked_wrapper(def).is_some() {
                 return self.identity_closure(def, ty, code, borrowed || in_frame);
             }
             return self.rvalue_temp(
