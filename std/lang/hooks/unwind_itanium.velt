@@ -7,6 +7,7 @@
 
 import { ptrFromAddress } from "velt/lang/intrinsics/address";
 import { Ptr, StrBytes, byteLength, readCString } from "velt/ffi";
+import { processExit } from "./exit";
 
 declare c("c") function malloc(n: usize): Ptr<u8> | null;
 declare c("c") function free(p: Ptr<u8> | null): void;
@@ -16,7 +17,6 @@ declare c("c") function memset(p: Ptr<u8> | null, c: i32, n: usize): Ptr<u8> | n
 // declarations are checked against each target's headers, `velt native headers --std`).
 declare c("c") function _Unwind_RaiseException(e: Ptr<void> | null): i32;
 declare c("c") function abort(): void;
-declare function velt_rt_exit(code: i32): never;
 
 /** Ends the process at once (a panic during a cleanup): C's `abort`. */
 export function abortProcess(): never {
@@ -24,7 +24,7 @@ export function abortProcess(): never {
   unsafe {
     abort();
   }
-  velt_rt_exit(134);
+  processExit(134);
 }
 
 /** Whether the frames a caught panic unwinds drop what they own: their cleanup pads (#2667). */

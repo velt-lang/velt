@@ -26,10 +26,9 @@ import { addressLoad, addressStore, inline, noInline } from "velt/lang/intrinsic
 import { stateDrop } from "velt/lang/intrinsics/future";
 import { flushForExit, STDERR_NOW, writeStrCold } from "./stdout";
 
-declare function velt_rt_exit(code: i32): never;
-
 // The blocks' memory and the environment: the C library's, or the runtime's on a JS host.
 import { blockFree, blockZeroed, statsAsked } from "#mem-lasting";
+import { processExit } from "./exit";
 
 /**
  * Are the debug runtime's block counters on (`VELT_RC_STATS=1`)? Read from the C library and not
@@ -73,7 +72,7 @@ function copyWords(dst: usize, src: usize, n: usize): void {
 function stop(message: string): never {
   flushForExit();
   writeStrCold(STDERR_NOW, message);
-  velt_rt_exit(101);
+  processExit(101);
 }
 
 /** `n` bytes set to 0, aligned to 16 (`#mem-lasting`); freed with `release`. */
@@ -397,7 +396,7 @@ function notReady(desc: usize, slot: u64): never {
     }
   }
   writeStrCold(STDERR_NOW, "' before initialization\n");
-  velt_rt_exit(1);
+  processExit(1);
 }
 
 function byte(a: usize): u8 {

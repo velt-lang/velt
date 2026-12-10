@@ -1,0 +1,18 @@
+// velt/lang/hooks (internal): the end of the process with an exit code, std's in every build
+// (#2196 M3a): the C library's `exit` on macOS, Linux and WASI, `ExitProcess` on Windows, the glue's
+// `exit` on a JS host (`#exit`: exit_c.velt, exit_win32.velt, exit_js.velt). Lowering's exits
+// (`process.exit`, the end after an uncaught error's report) and std's own (a panic's end, `abort`'s,
+// a failed allocation) call it; in a build with std's checking allocator each call becomes one of
+// `heapExit`, which reports and checks first (velt_opt `heap_calls`).
+
+import { exitProcess } from "#exit";
+import { noInline } from "velt/lang/intrinsics";
+
+/**
+ * Ends the process with `code`. Callers flushed stdout first (`flushForExit`) where it matters.
+ * Out of line, so that `heap_calls` finds each call.
+ */
+@noInline
+export function processExit(code: i32): never {
+  exitProcess(code);
+}

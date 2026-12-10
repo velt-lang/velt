@@ -3,8 +3,7 @@
 // the end of the program after an uncaught error's report (`exitUncaught`). An unhandled
 // rejection (a started promise's result or a spawned task's that nobody claims, dropped by the
 // executor) and an error leaving a module state's initializer are reported by compiled code,
-// which then ends the process with 1 here instead of calling the runtime's `velt_rt_exit`
-// directly.
+// which then ends the process with 1 here instead of calling std's `processExit` directly.
 //
 // Nothing runs at that exit, as in Node. The debug runtime's block counters (`VELT_RC_STATS=1`)
 // are read there, though, while the executor still holds blocks of its own that the runtime's

@@ -348,32 +348,41 @@ pub(super) fn declared(program: &vir::Program, set: &[usize]) -> Vec<usize> {
     out
 }
 
-/// The runtime's externs whose calls velt_opt's `heap_calls` makes calls of std's hooks, in a
-/// program lowered with them (its `HOOKS`).
+/// The calls velt_opt's `heap_calls` makes calls of std's hooks, in a program lowered with them
+/// (its `HOOKS`): the runtime allocator's externs, and std's `processExit`, which a build with the
+/// checking allocator has call `heapExit` (its `exit_pair`).
 const HEAP_HOOKS: [(&str, &str); 4] = [
     ("velt_rt_alloc", velt_common::std_hook!(heap_alloc)),
     ("velt_rt_realloc", velt_common::std_hook!(heap_realloc)),
     ("velt_rt_free", velt_common::std_hook!(heap_free)),
-    ("velt_rt_exit", velt_common::std_hook!(heap_exit)),
+    (velt_common::std_hook!(process_exit), velt_common::std_hook!(heap_exit)),
 ];
 
-/// std's heap hooks whose externs ([`HEAP_HOOKS`]) the code of `set` calls, where the program has
+/// std's heap hooks whose calls ([`HEAP_HOOKS`]) the code of `set` makes, where the program has
 /// them: the object's optimizer makes those calls the hooks' (`heap_calls`), which it declares, so
 /// that its blocks come from the program's allocator, as the program's own do. A runtime call
 /// instead would allocate from the runtime's mimalloc, a heap of its own beside a debug build's
 /// (the shared runtime keeps it to itself), and beside std's checking allocator's counts.
 pub(super) fn heap_hooks(program: &vir::Program, set: &[usize]) -> Vec<usize> {
+    static EXIT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let exit = EXIT.get_or_init(|| velt_vir::mangle::mangle(HEAP_HOOKS[3].0));
     let mut called = [false; 4];
     for b in set.iter().flat_map(|&j| &program.funcs[j].blocks) {
-        if let Terminator::Call {
-            callee: Callee::Extern(e),
-            ..
-        } = &b.term
-        {
-            let symbol = program.ext(*e).symbol.as_str();
-            if let Some(k) = HEAP_HOOKS.iter().position(|(s, _)| *s == symbol) {
-                called[k] = true;
+        match &b.term {
+            Terminator::Call {
+                callee: Callee::Extern(e),
+                ..
+            } => {
+                let symbol = program.ext(*e).symbol.as_str();
+                if let Some(k) = HEAP_HOOKS[..3].iter().position(|(s, _)| *s == symbol) {
+                    called[k] = true;
+                }
             }
+            Terminator::Call {
+                callee: Callee::Func(f),
+                ..
+            } if program.funcs[f.0 as usize].symbol == *exit => called[3] = true,
+            _ => {}
         }
     }
     if !called.contains(&true) {

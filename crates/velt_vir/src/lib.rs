@@ -298,7 +298,7 @@ pub struct LowerOptions<'a> {
     /// allocator (`#heap-c`'s `debug-runtime` variant), whose `heap_start` reads its variables:
     /// `velt_main` ends with its report and check
     /// (`heap_end`), and every exit runs them first (`heap_exit`, which `velt_opt::heap_calls`
-    /// calls in place of `velt_rt_exit`). Off, the program is the same without them.
+    /// calls in place of `processExit`). Off, the program is the same without them.
     pub heap_checks: bool,
     /// Record what the cycle analysis needs in every pass (closure environments, generator
     /// frames), for [`lower_with_cycle_sites`]. Off, nothing is recorded that is not needed

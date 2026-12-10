@@ -75,7 +75,6 @@ fn table_covers_the_documented_abi() {
     // A few rows of both tables: a parse that drops rows misses one (when std takes one over,
     // name another).
     for known in [
-        "velt_rt_exit",
         "velt_rt_alloc",
         "velt_rt_realloc",
         "velt_rt_free",

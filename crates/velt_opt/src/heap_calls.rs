@@ -4,7 +4,8 @@
 //! which the backend inlines. Lowering puts the hooks in the program only when the build asks
 //! (`velt_vir::LowerOptions::heap_hooks`: every native build but the JIT's, every wasm32-wasip1
 //! build), so without them this does nothing. With std's checking allocator
-//! (`LowerOptions::heap_checks`) every `velt_rt_exit` call becomes its `heapExit` too.
+//! (`LowerOptions::heap_checks`) every call of std's `processExit` (std/lang/hooks/exit.velt, out
+//! of line) becomes its `heapExit` too ([`exit_pair`]), which ends with the exit itself.
 //!
 //! An allocation of a size that is a constant here (objects, closure environments, counted
 //! boxes) calls the hook itself, which folds to the mimalloc call and its null check. An array
@@ -42,14 +43,47 @@ use velt_vir::vir::{
 };
 
 /// The runtime allocator's externs and std's hook for each.
-const HOOKS: [(&str, &str); 4] = [
+const HOOKS: [(&str, &str); 3] = [
     ("velt_rt_alloc", velt_common::std_hook!(heap_alloc)),
     ("velt_rt_realloc", velt_common::std_hook!(heap_realloc)),
     ("velt_rt_free", velt_common::std_hook!(heap_free)),
-    // A build with std's checking allocator lowers it (`LowerOptions::heap_checks`): every exit
-    // reports and checks first.
-    ("velt_rt_exit", velt_common::std_hook!(heap_exit)),
 ];
+
+/// std's `processExit` and `heapExit`, where the program has both: a build with std's checking
+/// allocator lowers `heapExit` (`LowerOptions::heap_checks`), and every exit reports and checks
+/// first.
+pub(crate) fn exit_pair(program: &Program) -> Option<(FuncId, FuncId)> {
+    let find = |hook: &str| {
+        let symbol = velt_vir::mangle::mangle(hook);
+        (program.funcs.iter())
+            .position(|f| f.symbol == symbol && !f.blocks.is_empty())
+            .map(|i| FuncId(i as u32))
+    };
+    let check = find(velt_common::std_hook!(heap_exit))?;
+    Some((find(velt_common::std_hook!(process_exit))?, check))
+}
+
+/// Every call of `processExit` but `heapExit`'s own becomes a call of `heapExit` ([`exit_pair`]).
+fn exit_calls(program: &mut Program) -> bool {
+    let Some((exit, check)) = exit_pair(program) else {
+        return false;
+    };
+    let mut changed = false;
+    for (i, f) in program.funcs.iter_mut().enumerate() {
+        if i == check.0 as usize {
+            continue;
+        }
+        for b in &mut f.blocks {
+            if let Terminator::Call { callee, .. } = &mut b.term {
+                if *callee == Callee::Func(exit) {
+                    *callee = Callee::Func(check);
+                    changed = true;
+                }
+            }
+        }
+    }
+    changed
+}
 
 use velt_vir::heap::{ALLOC_WRAPPER, REALLOC_WRAPPER};
 
@@ -76,9 +110,10 @@ pub(crate) fn pairs(program: &Program) -> Vec<(ExternId, FuncId)> {
 /// the hooks, in an optimized program (`speed`), sends the run-time sizes through the runtime's
 /// own wrapper (module docs). Whether any changed.
 pub(crate) fn run(program: &mut Program, speed: bool) -> bool {
+    let exits = exit_calls(program);
     let pairs = pairs(program);
     if pairs.is_empty() {
-        return speed && runtime_wrapper(program);
+        return (speed && runtime_wrapper(program)) || exits;
     }
     let hooks: Vec<FuncId> = pairs.iter().map(|&(_, h)| h).collect();
     // A hook's own calls stay (it is what they become).
@@ -134,7 +169,7 @@ pub(crate) fn run(program: &mut Program, speed: bool) -> bool {
             changed = true;
         }
     }
-    changed
+    changed || exits
 }
 
 /// The bytes above which an allocation of a constant size can fail: std's heap hook sends it out

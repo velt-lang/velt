@@ -327,4 +327,12 @@ pub const DELETED: &[&str] = &[
     // #2196 R-W: whether a descriptor is a terminal on WebAssembly: wasi-libc's `isatty` under
     // WASI (std/process/tty_posix.velt), never under a JS host (std/process/tty_wasm.velt).
     "velt_rt_isatty",
+    // #2196 M3a: the process's end is std's (std/lang/hooks/exit.velt `processExit`), and a JS
+    // host's stdout std's writer over the glue's `write` (std/lang/hooks/out_js.velt).
+    "velt_rt_exit",
+    "velt_rt_write_str",
+    "velt_rt_write_bool",
+    "velt_rt_write_byte",
+    "velt_rt_flush",
+    "velt_rt_stdout_write_bytes",
 ];

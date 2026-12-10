@@ -1,0 +1,13 @@
+// velt/lang/hooks (internal): the process's end on Windows (`#exit`): `ExitProcess`, which runs no
+// `atexit` function but the exiting thread's fiber-local callbacks, stdout's exit flush among them
+// (`registerAtExit`, out_win32.velt).
+
+declare c("c") function ExitProcess$exit(code: u32): never;
+
+/** Ends the process with `code` (its bits, as the exit code a parent reads). */
+export function exitProcess(code: i32): never {
+  // SAFETY: no precondition; the process ends here.
+  unsafe {
+    ExitProcess$exit(code as u32);
+  }
+}

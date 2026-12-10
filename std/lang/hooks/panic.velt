@@ -17,8 +17,7 @@ import {
 import { writePanicLine } from "#panic-line";
 import { flushForExit } from "./stdout";
 import { ownedText } from "velt/lang/string/owned";
-
-declare function velt_rt_exit(code: i32): never;
+import { processExit } from "./exit";
 
 /**
  * Whether this thread is ending the process for a panic: a panic while it does (in the flush, or
@@ -69,12 +68,12 @@ function byteAt(at: usize): u8 {
 @noInline
 export function panicExit(msg: string, flush: bool): never {
   if (EXITING.get()) {
-    velt_rt_exit(101);
+    processExit(101);
   }
   EXITING.set(true);
   if (flush) {
     flushForExit();
   }
   writePanicLine(msg);
-  velt_rt_exit(101);
+  processExit(101);
 }

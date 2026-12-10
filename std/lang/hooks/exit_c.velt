@@ -1,0 +1,13 @@
+// velt/lang/hooks (internal): the process's end on macOS, Linux and WASI (`#exit`): the C library's
+// `exit`, which runs the functions registered with it, stdout's exit flush among them
+// (`registerAtExit`, out_posix.velt and out_wasi.velt).
+
+declare c("c") function exit$exit(code: i32): never;
+
+/** Ends the process with `code`. */
+export function exitProcess(code: i32): never {
+  // SAFETY: no precondition; the process ends here.
+  unsafe {
+    exit$exit(code);
+  }
+}

@@ -396,7 +396,7 @@ export function schedUncaughtNow(): void {
   ex.uncaughtNow(exec());
 }
 
-/** The exit after an uncaught error's report: `velt_rt_exit(code)` (sched_exit.velt). */
+/** The exit after an uncaught error's report: `processExit(code)` (sched_exit.velt). */
 export function schedExit(code: i32): never {
   ex.exitUncaught(code);
 }

@@ -1,5 +1,5 @@
-//! Process exit (`velt_rt_exit`) and the runtime's own failures: the hook that turns internal Rust
-//! panics into `panic: <msg>` with exit code 101, as a Velt panic ends (std/lang/hooks/panic.velt
+//! The runtime's own failures: the hook that turns internal Rust panics into `panic: <msg>` with
+//! exit code 101, as a Velt panic ends (std/lang/hooks/panic.velt
 //! `panicExit`, which generated code calls). Internal Rust panics never unwind across the C ABI:
 //! the hook installed by [`install_hook`] exits the process before unwinding starts.
 //!
@@ -48,17 +48,6 @@ pub fn install_hook() {
         };
         die(msg.as_bytes())
     }));
-}
-
-/// Ends the process with `code`. Compiled code flushed stdout first (std's `flushForExit`, which
-/// also reports `VELT_STDOUT_STATS`), as a panic's end does (std/lang/hooks/panic.velt), and in a
-/// linked program ran std's checking allocator's report and check (its `heapExit`); the JIT's
-/// counters are the runtime's.
-#[no_mangle]
-pub extern "C" fn velt_rt_exit(code: i32) -> ! {
-    #[cfg(velt_rt_host)]
-    crate::str::stats::report();
-    std::process::exit(code)
 }
 
 #[cfg(test)]
