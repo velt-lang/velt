@@ -4,5 +4,5 @@ async_closure_crosses_generic.velt:58:5: error: this async closure modifies capt
 async_closure_crosses_generic.velt:27:11: but it is stored in a `Field`, which is sent on a channel here
 async_closure_crosses_generic.velt:64:5: error: this async closure modifies captured `f`, so it must stay on the task that created it
 async_closure_crosses_generic.velt:46:10: but it is stored in a `Mutex<Wrapped>`, which reaches `shared(...)` here
-async_closure_crosses_generic.velt:70:5: error: this async closure modifies captured `g`, so it must stay on the task that created it
-async_closure_crosses_generic.velt:69:3: but it is stored in a `Settled`, which settles a promise here, which another task may await
+async_closure_crosses_generic.velt:72:5: error: this async closure modifies captured `g`, so it must stay on the task that created it
+async_closure_crosses_generic.velt:71:3: but it is stored in a `Settled`, which settles a promise here, which another task may await
