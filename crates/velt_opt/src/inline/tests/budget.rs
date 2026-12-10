@@ -408,7 +408,7 @@ fn large_programs_grow_by_a_quarter_past_the_knee() {
 }
 
 /// A library function spends an allowance of its own below the knee and past it
-/// (`Budget::own_past_knee`, a quarter of its size plus `LOCAL_SLACK` there): it inlines one call
+/// (`Budget::own_past_knee`, a quarter of its size there): below the knee it inlines one call
 /// whatever the program's own code left. With one budget shared past the knee it inlines none
 /// when that has nothing left, and a program's size decides which.
 #[test]
@@ -418,7 +418,7 @@ fn library_functions_spend_allowances_of_their_own() {
     let lib = pb.add(caller_named("_V3stdP3libN1a", &[small], 4, Linkage::Export));
     let p = pb.finish();
     assert!(Budget::for_program(&p).own_allowances, "a small program");
-    for (below, past_own, want) in [(true, false, 3), (false, true, 3), (false, false, 4)] {
+    for (below, past_own, want) in [(true, false, 3), (false, true, 4), (false, false, 4)] {
         let mut q = p.clone();
         let mut budget = Budget::for_program(&q);
         budget.remaining = 0;
