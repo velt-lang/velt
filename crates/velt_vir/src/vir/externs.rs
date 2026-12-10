@@ -8,7 +8,7 @@ pub struct ExternFn {
     pub symbol: String,
     pub params: Vec<Ty>,
     pub ret: Ty,
-    /// Never returns (e.g. `velt_rt_exit`); calls to it are followed by `Unreachable`.
+    /// Never returns (e.g. the C library's `exit`); calls to it are followed by `Unreachable`.
     pub noreturn: bool,
     /// A host function (additive): not a link symbol but the WebAssembly import this names
     /// (`symbol` is only its name in the object). `None` for every other extern.

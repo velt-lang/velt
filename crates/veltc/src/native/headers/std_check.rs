@@ -121,6 +121,8 @@ const CHECKED: &[&str] = &[
     "lang/hooks/clock_linux.velt",
     "lang/hooks/clock_win32.velt",
     "lang/hooks/cpu_limit_linux.velt",
+    "lang/hooks/exit_c.velt",
+    "lang/hooks/exit_win32.velt",
     "lang/hooks/futex_linux.velt",
     "lang/hooks/heap_check_guard_posix.velt",
     "lang/hooks/heap_check_os_posix.velt",
@@ -309,7 +311,7 @@ mod tests {
         assert!(!exports.contains("velt_rt_not_exported"));
         assert!(!exports.contains("strlen"));
         // The WebAssembly runtime's lines are not velt_rt's.
-        assert!(!exports.contains("velt_rt_flush"));
+        assert!(!exports.contains("velt_start"));
     }
 
     /// A renamed or moved file would drop out of the check without a word: each one listed is

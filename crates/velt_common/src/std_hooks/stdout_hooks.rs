@@ -1,9 +1,8 @@
 //! The rows of the hook table for standard output and standard error (#2196):
-//! std/lang/hooks/stdout.velt, std's writer on native targets and WASI (out_native.velt, prebuilt,
-//! through out_hooked.velt) and a JS host's runtime's (out_rt.velt). `console.log` and
-//! `console.error` write through the writers (`velt_vir` `console.rs`), and every exit Velt code
-//! reaches calls `flushForExit` first. Not `replaces(…)`: a JS host's build keeps velt_rt_wasm's `velt_rt_write_str` and the
-//! rest (out_rt.velt forwards to them), while velt_rt has none of them any more. No construct
+//! std/lang/hooks/stdout.velt, std's writer on every target (out_native.velt, prebuilt, through
+//! out_hooked.velt; out_hooked_wasi.velt on WebAssembly). `console.log` and `console.error` write
+//! through the writers (`velt_vir` `console.rs`), and every exit Velt code reaches calls
+//! `flushForExit` first. Not `replaces(…)`: no runtime has a writer of its own any more. No construct
 //! lists them: every program reaches an exit, and process.velt imports the module, so every
 //! program loads it. Kept apart from the rest of the table ([`super`]), which
 //! [`with_stdout_hooks`] gives on, with these rows after it, to `with_any_hooks!`.

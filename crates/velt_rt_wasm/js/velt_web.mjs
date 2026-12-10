@@ -1,9 +1,11 @@
 // JS glue for Velt programs built with `--target wasm32-unknown-unknown`.
 //
-// The module imports its host services from `velt` (crates/velt_rt_wasm/src/platform.rs and
-// host_turn.rs):
+// The module imports its host services from `velt:out` (std's writer and exit,
+// std/lang/hooks/out_js.velt and exit_js.velt):
 //   write(stream, ptr, len)  bytes for stdout (1) / stderr (2)
 //   exit(code)               stop the program at once (thrown as VeltExit: `process.exit`, a panic)
+// from `velt` (crates/velt_rt_wasm/src/platform.rs and host_turn.rs: the runtime's own failures
+// write and exit through the same two):
 //   done(code)               `main` returned `code` (the end, unless the program is hosted)
 // and, for a program that runs tasks, the host functions of `velt:turns` (the executor in Velt's
 // turns, std/lang/hooks/sched_host.velt):
@@ -179,6 +181,7 @@ export async function loadVelt(source, host = {}) {
       release: (slot) => refs.release(slot),
       clone: (slot) => refs.add(refs.get(slot)),
     },
+    "velt:out": { write: imports.velt.write, exit: imports.velt.exit },
     ...host.imports,
   };
   Object.assign(imports, hostImports(module, provided, rt));

@@ -71,6 +71,16 @@ impl Cx<'_> {
         self.facts.fn_wrapper = true;
     }
 
+    /// Record that a rest wrapper is made (`Boxing::rest_wrappers`).
+    pub(in crate::lower) fn note_rest_wrapper(&mut self) {
+        self.facts.rest_wrapper = true;
+    }
+
+    /// Record that a function value is tested for a rest wrapper (`Boxing::rest_wrappers`).
+    pub(in crate::lower) fn note_rest_unwrap(&mut self) {
+        self.facts.rest_unwrap = true;
+    }
+
     /// Record that a member is written through `any`.
     /// A member slot is called in a program sema gave none (`Boxing::any_members`).
     pub(in crate::lower) fn note_any_member_call(&mut self) {

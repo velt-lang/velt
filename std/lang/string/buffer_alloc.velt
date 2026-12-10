@@ -20,8 +20,7 @@ import { STR_EPOCH } from "velt/lang/hooks/process_statics";
 import { flushForExit, writeStrCold } from "velt/lang/hooks/stdout";
 import { COUNT, HEADER, LONE, prefixOf } from "velt/lang/string/prefix";
 import { MAX_LEN } from "velt/lang/string/value_bits";
-
-declare function velt_rt_exit(code: i32): never;
+import { endProcess } from "../hooks/exit";
 
 /** The `lone` field of a buffer that doesn't know its lone surrogates (velt_text `LONE_UNKNOWN`). */
 export const LONE_UNKNOWN: u64 = 0xffffffffffffffff;
@@ -34,7 +33,7 @@ export const LONE_UNKNOWN: u64 = 0xffffffffffffffff;
 export function stringTooLong(): never {
   flushForExit();
   writeStrCold(2, "panic: string too long\n");
-  velt_rt_exit(101);
+  endProcess(101);
 }
 
 /** A new buffer of `cap` bytes, with a header or without; the address of its first byte. */

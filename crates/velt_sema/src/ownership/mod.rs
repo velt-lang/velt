@@ -21,6 +21,7 @@ mod exclusive;
 pub(crate) use exclusive::code_written;
 mod finish;
 mod fn_values;
+mod hidden_entries;
 mod infer;
 mod kept_fns;
 mod local_async;
@@ -40,6 +41,7 @@ pub(crate) use cells::{
     Unshareable, NESTED_ASSIGN,
 };
 pub(crate) use exclusive::check_exclusive;
+pub(crate) use hidden_entries::sync_hidden_entries;
 pub(crate) use infer::infer_modes;
 pub(crate) use kept_fns::KeptFns;
 pub(crate) use local_async::{

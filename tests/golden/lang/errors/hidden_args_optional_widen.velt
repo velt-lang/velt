@@ -1,0 +1,9 @@
+// An arrow hidden into `() => R` with a rest entry (#4681) widened to a type whose added parameter
+// is optional: a call leaving it out would pass the entry an `undefined` where Node's arguments
+// are fewer, so the widening passes it nothing and stays reported (#3038).
+function main(): void {
+  const f: () => number = (x?: number) => x ?? -1;
+  const g: (a?: number) => number = f;
+  console.log(g(5));
+}
+main();

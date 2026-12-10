@@ -192,10 +192,6 @@ impl FnLower<'_, '_> {
     }
 
     pub(super) fn call_rt(&mut self, r: Rt, args: Vec<Operand>, dest: Option<Place>) {
-        // It ends the process: what stdout holds goes out first (stdout.rs).
-        if r == Rt::Exit {
-            self.flush_for_exit();
-        }
         // The executor in Velt does some of their jobs (sched.rs).
         let Err((args, dest)) = self.sched_rt(r, args, dest) else {
             return;
@@ -221,6 +217,18 @@ impl FnLower<'_, '_> {
             let flush = Operand::Const(Const::Bool(!self.in_writer()), Ty::Bool);
             hooks::panic_exit(self, ty::Str::arg(msg), ty::Bool::arg(flush)).emit(self);
         }
+        self.terminate(Terminator::Unreachable);
+    }
+
+    /// Ends the process with `code` (an `i32`): what stdout holds goes out first (stdout.rs),
+    /// then std's `endProcess` (std/lang/hooks/exit.velt). Nothing where the code is unreachable.
+    pub(super) fn exit_process(&mut self, code: Operand) {
+        use super::hook_calls::{self as hooks, ty, HookTy};
+        self.flush_for_exit();
+        if self.dead() {
+            return;
+        }
+        hooks::process_exit(self, ty::I32::arg(code)).emit(self);
         self.terminate(Terminator::Unreachable);
     }
 
