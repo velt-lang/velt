@@ -89,6 +89,7 @@ use passes::lower_program_kept;
 pub(crate) use passes::{lower_program, lower_program_cycle_sites, lower_program_seeded};
 mod c_call;
 mod c_export;
+mod c_export_struct;
 pub(crate) mod c_global;
 mod c_layout;
 mod c_pointer_checks;
