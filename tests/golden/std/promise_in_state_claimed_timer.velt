@@ -1,0 +1,39 @@
+// check: also with VELT_THREADS=1
+// As promise_in_state_claimed_tick, with a timer pending instead of a yield: `main`'s
+// continuation the turn woke goes on in the poll that leaves the timer's turn for later.
+// timing: the timer is due by the claim, which is what is tested.
+class Boom extends Error {}
+
+let held: Promise<number>[] = [];
+
+async function rejSoon(w: string): Promise<number> throws Boom {
+  await Promise.resolve(0);
+  console.log("throwing", w);
+  throw new Boom(w);
+}
+
+async function tick(): Promise<void> {
+  await sleep(0);
+  console.log("tick");
+}
+
+async function park(): Promise<void> {
+  held.push(rejSoon("a"));
+}
+
+async function main(): Promise<void> {
+  const t = tick();
+  await spawn(park());
+  const q = held.pop();
+  if (q !== undefined) {
+    try {
+      await q;
+    } catch (e) {
+      console.log("caught");
+    }
+  }
+  await t;
+  console.log("done");
+}
+
+await main();

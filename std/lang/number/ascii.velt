@@ -2,17 +2,14 @@
 // longer than the inline words of velt/lang/number/text: radix digits (velt/lang/number/radix) and
 // exact decimals (velt/lang/number/exact).
 
-declare function velt_rt_strbuf_new(cap: u64, out: string);
-declare function velt_rt_strbuf_push_u8s(buf: string, bytes: u8[], len: u64, units: u64);
-declare function velt_rt_strbuf_finish(buf: string, out: string);
+import { hookCall } from "velt/lang/intrinsics";
+import { pushU8s } from "velt/lang/string/builder_push";
 
 /** The first `len` bytes of `bytes`, all ASCII, as a string. */
 export function asciiText(bytes: u8[], len: usize): string {
   const n = len as u64;
-  let out = "";
-  velt_rt_strbuf_new(n, out);
-  velt_rt_strbuf_push_u8s(out, bytes, n, n);
-  let text = "";
-  velt_rt_strbuf_finish(out, text);
+  let out: string = hookCall("strbuf_new", n);
+  pushU8s(out, bytes, n, n);
+  let text: string = hookCall("strbuf_finish", out);
   return text;
 }

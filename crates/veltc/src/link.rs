@@ -90,20 +90,20 @@ pub fn link_executable(
     Ok(Linked::Linked)
 }
 
-/// The archive a link of `runtime_lib` for `target` takes the outline-atomics helpers from
-/// (`velt_link::LinkRequest::helpers_lib`): the static runtime (`static_runtime` finds it), for a
-/// link against the shared runtime where LLVM's code calls the helpers (arm64 Linux). The shared
-/// runtime does not export them and the bundled linker's kit has no libgcc archive, so without
-/// it a debug build that links LLVM-compiled objects (prebuilt hook modules, the std cache's)
-/// fails with undefined `__aarch64_*` symbols (#3315). `None` elsewhere, and where no static
-/// runtime is installed.
+/// The archive a link of `runtime_lib` for `target` takes what the shared runtime keeps to itself
+/// from (`velt_link::LinkRequest::helpers_lib`): the static runtime (`static_runtime` finds it),
+/// for a link against the shared runtime. Its mimalloc, which std's heap hooks call
+/// (std/lang/hooks/heap.velt, every native build: driver/heap_hooks.rs), and on arm64 Linux the
+/// outline-atomics helpers LLVM's code calls: the shared runtime exports neither, and the bundled
+/// linker's kit has no libgcc archive, so without it a debug build that links LLVM-compiled
+/// objects (prebuilt hook modules, the std cache's) fails with undefined `__aarch64_*` symbols
+/// (#3315). `None` for a link of the static runtime, and where no static runtime is installed.
 fn helpers_lib(
     target: &str,
     runtime_lib: &Path,
     static_runtime: impl FnOnce() -> Option<PathBuf>,
 ) -> Option<PathBuf> {
-    let shared = velt_link::is_shared_runtime_lib(runtime_lib, target);
-    if shared && velt_codegen_llvm::calls_outline_atomics(target) {
+    if velt_link::is_shared_runtime_lib(runtime_lib, target) {
         static_runtime()
     } else {
         None
@@ -307,28 +307,27 @@ mod tests {
         assert_ne!(key, link_key("t", &objs, (&rt, None), false, NONE, "L"));
     }
 
-    /// A link against the shared runtime gets the static runtime as its helpers archive where
-    /// LLVM's code calls the outline-atomics helpers (arm64 Linux, #3315: such a debug link of a
-    /// prebuilt hook object failed with undefined `__aarch64_cas4_acq`), and nowhere else.
+    /// A link against the shared runtime gets the static runtime as its helpers archive: for
+    /// mimalloc's functions, which std's heap hooks call, on every target, and the outline-atomics
+    /// helpers where LLVM's code calls them (arm64 Linux, #3315: such a debug link of a prebuilt
+    /// hook object failed with undefined `__aarch64_cas4_acq`).
     #[test]
-    fn arm64_linux_links_against_the_shared_runtime_get_the_helpers() {
+    fn links_against_the_shared_runtime_get_the_static_one_last() {
         let archive = || Some(PathBuf::from("/t/libvelt_rt.a"));
-        let arm = "aarch64-unknown-linux-gnu";
-        let shared = Path::new("/t/libvelt_rt_shared.so");
-        assert_eq!(helpers_lib(arm, shared, archive), archive());
-        // No static runtime installed: the link is as before.
-        assert_eq!(helpers_lib(arm, shared, || None), None);
-        // The static runtime has the helpers itself.
-        let never = || -> Option<PathBuf> { panic!("no archive is looked up") };
-        assert_eq!(helpers_lib(arm, Path::new("/t/libvelt_rt.a"), never), None);
-        // Targets whose code calls no helpers.
-        for (target, rt) in [
+        for (target, shared) in [
+            ("aarch64-unknown-linux-gnu", "/t/libvelt_rt_shared.so"),
             ("x86_64-unknown-linux-gnu", "/t/libvelt_rt_shared.so"),
             ("aarch64-apple-darwin", "/t/libvelt_rt_shared.dylib"),
             ("x86_64-pc-windows-msvc", "C:/t/velt_rt_shared.dll.lib"),
         ] {
-            assert_eq!(helpers_lib(target, Path::new(rt), never), None, "{target}");
+            assert_eq!(helpers_lib(target, Path::new(shared), archive), archive());
+            // No static runtime installed: the link is as before.
+            assert_eq!(helpers_lib(target, Path::new(shared), || None), None);
         }
+        // The static runtime has mimalloc and the helpers itself.
+        let never = || -> Option<PathBuf> { panic!("no archive is looked up") };
+        let arm = "aarch64-unknown-linux-gnu";
+        assert_eq!(helpers_lib(arm, Path::new("/t/libvelt_rt.a"), never), None);
     }
 
     #[test]

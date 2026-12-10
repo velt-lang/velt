@@ -12,6 +12,8 @@ use common::programs::{err_src, ok_src};
 const KEYS: &str = "this program uses `A` values as keys compared by identity";
 
 /// `A`, a copy of an `AB` as an `A`, and a class that can hash an `A` only in its `Has` method.
+/// `s` is read again after the conversion, so the copy is not the one object left
+/// (`moved_copies`).
 const PRELUDE: &str = "type A = { a: number };\n\
      type AB = { a: number; b: number };\n\
      interface Has<T> { has(x: T): boolean }\n\
@@ -20,7 +22,8 @@ const PRELUDE: &str = "type A = { a: number };\n\
        has(x: T): boolean { return this.items.has(x); }\n\
      }\n\
      const s: AB = JSON.parse('{\"a\":1,\"b\":2}');\n\
-     const v: A = s;\n";
+     const v: A = s;\n\
+     console.log(s.b);\n";
 
 fn program(rest: &str) -> String {
     format!("{PRELUDE}{rest}")

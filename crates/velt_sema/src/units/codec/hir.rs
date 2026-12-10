@@ -475,6 +475,7 @@ enums! {
         98 => StrCharCodeAt,
         99 => AddressLoad,
         100 => AddressStore,
+        104 => AnyReflectOptional,
         106 => AtomicAddress,
         107 => FutPoll,
         108 => FutDrop,
@@ -614,10 +615,10 @@ enums! {
         245 => KeyOrderWord,
         246 => KeyOrderSet,
         247 => ConcatToString,
-        248 => CFunctionOf,
-        249 => CFunctionCall,
-        // 250 is #4330's `SpreadLen`.
-        251 => AnyReflectOptional,
+        248 => RawRealloc,
+        249 => AddressCopy,
+        250 => CFunctionOf,
+        251 => CFunctionCall,
         // 252..=255 are the tags left (a `u8`).
     }
 }

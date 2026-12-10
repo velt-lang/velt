@@ -360,8 +360,16 @@ function hostWait(e: usize, b: usize, timeout: i64): bool {
     fl.enter(ms);
     return false;
   }
+  // A test's wake that brings no work, the park word up (sched_debug.velt `hostingWake`).
+  dbg.hostingWake(e);
   io.look(b);
-  if (ms === 0 || m.load(e + t.E_INBOX) !== 0 || q.any(e)) {
+  // A wake since the park word went up took it down, and the look took its write from the
+  // reactor; what it brought may be nothing this looks at (a root another worker ran ended, a
+  // sleep was asked for, the last task ended elsewhere). Back in the foreign loop with the word
+  // down, the next wake (an event handler's spawn, another worker's push) would find it down,
+  // write nothing, and the loop would never call `runReady()` for it (#4677): the park ends
+  // instead, as after a wait, and the next one raises the word again.
+  if (ms === 0 || m.load32(e + t.E_PARK) !== 1 || m.load(e + t.E_INBOX) !== 0 || q.any(e)) {
     return false;
   }
   fl.back(ms);

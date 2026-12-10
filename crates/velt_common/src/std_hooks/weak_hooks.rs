@@ -2,7 +2,8 @@
 //! design/weak-refs.md, rt_abi.md "Weak references"): the core under `WeakMap`, `WeakSet` and
 //! `WeakRef` and the cold path of a weakly held object's release, all lowered for `Construct::Weak`
 //! and prebuilt; and the table of function properties (fn_props.velt, #2196), another process-wide
-//! table in std, lowered for `Construct::FnProps`. Kept apart from the rest of the table
+//! table in std, lowered for `Construct::FnProps`; and the table of live views (views.velt), lowered
+//! for `Construct::View`. Kept apart from the rest of the table
 //! ([`super`]), which [`with_weak_hooks`] gives to `with_transfer_hooks!` with these rows after it.
 
 /// `with_transfer_hooks!` over the rows given, then the weak core's.
@@ -87,6 +88,33 @@ macro_rules! with_weak_hooks {
             /// The program's normal end: the identities released for the leak counters.
             fn_props_exit => lang_hooks_fn_props, "fnPropsExit", sig(() -> void), lowered,
                 constructs(FnProps);
+            // views.velt: the live view of each object and array (#1485, #2196; rt_abi.md
+            // "Views"), in a program that may make one (`Construct::View`).
+            /// `(obj)`: the object's live view, not counted, or 0 (velt_vir `any_view.rs`,
+            /// `record_view.rs`).
+            view_get => lang_hooks_views, "viewGet", sig((usize) -> usize), lowered,
+                constructs(View), replaces("velt_rt_view_get");
+            /// `(obj, view)`: the object's live view, unless it has one.
+            view_put => lang_hooks_views, "viewPut", sig((usize, usize) -> void), lowered,
+                constructs(View), replaces("velt_rt_view_put");
+            /// `(obj, view)`: the view's entry gone, if it is still the object's.
+            view_remove => lang_hooks_views, "viewRemove", sig((usize, usize) -> void), lowered,
+                constructs(View), replaces("velt_rt_view_remove");
+            /// `(arr, type)`: the array's live view of that type (its box), not counted, or 0
+            /// (velt_vir `array_view.rs`).
+            array_view_get => lang_hooks_views, "arrayViewGet", sig((usize, u64) -> usize),
+                lowered, constructs(View, TupleView), replaces("velt_rt_array_view_get");
+            /// `(arr, type, box)`: the array's live view of that type, unless it has one.
+            array_view_put => lang_hooks_views, "arrayViewPut", sig((usize, u64, usize) -> void),
+                lowered, constructs(View, TupleView), replaces("velt_rt_array_view_put");
+            /// `(arr, type, object)`: the entry gone, if its box holds the view object `object`.
+            array_view_remove => lang_hooks_views, "arrayViewRemove",
+                sig((usize, u64, usize) -> void), lowered, constructs(View, TupleView),
+                replaces("velt_rt_array_view_remove");
+            /// Called on the way into a loop's original when a view is found
+            /// (`view_unswitch.rs`): cold, so the plain array's copy is the hot loop.
+            view_cold => lang_hooks_views, "viewCold", sig(() -> void), lowered,
+                constructs(View, TupleView), replaces("velt_rt_array_view_cold");
         }
     };
 }

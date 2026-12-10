@@ -276,7 +276,8 @@ pub(crate) fn load_up_front(loader: &mut Loader, queue: &mut VecDeque<usize>) {
         .filter(|_| executor && !loader.opts.demand_executor)
         .filter(|m| *m != cells || cfg!(debug_assertions));
     let paths = (velt_common::std_hooks::ON_DEMAND_MODULES.iter().copied())
-        .filter(|p| writer_target || *p != writer);
+        .filter(|p| writer_target || *p != writer)
+        .filter(|p| !json_replace_module(p));
     for path in paths.chain(sched) {
         let Some(spec) = specifier(path) else {
             continue;
@@ -304,8 +305,13 @@ const EXECUTOR_MODULES: &[&str] = &[
 ];
 
 /// The executor's modules of a JS host only: the turns the host drives (velt_common
-/// `prebuilt::HOST_MODULES`).
-const HOST_MODULES: &[&str] = &[velt_common::std_module!(lang_hooks_sched_host)];
+/// `prebuilt::HOST_MODULES`), and the host values module, whose exports (std/host/rt.velt,
+/// `velt_host_str_ptr` and the others) the glue of the executor's string host functions calls
+/// (velt_sema `lazy_std` `sched_hooks` demands it on demand).
+const HOST_MODULES: &[&str] = &[
+    velt_common::std_module!(lang_hooks_sched_host),
+    velt_common::std_module!(host_host_ref),
+];
 
 /// The modules of the TLS client and server, which `hookCall`s of `sched_tls_listen`,
 /// `sched_tls_connect` and `sched_tls_handshake` demand (velt_common `std_hooks.rs`, #2392).
@@ -323,16 +329,27 @@ pub fn tls_module(path: &str) -> bool {
     TLS_MODULES.contains(&path)
 }
 
-/// The modules of `JSON.stringify(value, replacer)` with a replacer function: the walk the
-/// prelude's `jsonStringifyReplaced` demands with a `hookCall` of `json_stringify_replaced`
-/// (#3774), and the walk over the value as an `any` that a replacer returning `any` is lowered to
-/// (`json_stringify_replaced_any_spaced`; only `Function`'s prelude module imports it otherwise).
-/// Not loaded up front with the rest (`load_up_front`): they import the prelude's JSON modules,
-/// which only a program that names `JSON` loads, so a program without a replacer function has
-/// none of them either way.
+/// The module of `JSON.stringify(value, replacer)` with a replacer function, which the prelude's
+/// `jsonStringifyReplaced` demands with a `hookCall` of `json_stringify_replaced` (#3774). Not
+/// loaded up front with the rest (`load_up_front`): it imports the prelude's JSON modules, which
+/// only a program that names `JSON` loads, so a program without a replacer function has none of
+/// it either way. With it the walk a replacer returning `any` is lowered to
+/// (`json_stringify_replaced_any_spaced`, the prelude's json/this_walk.velt), which imports them
+/// too, and only `Function`'s prelude module imports otherwise; and the modules of a
+/// `console.log` whose format string is known only as the program runs (#4542): its formatter,
+/// which sema demands where it writes such a line, and the module of the formatter's `%j` of an
+/// `any` (`jsonAny`), which it calls by role. That module imports the prelude's JSON, whose
+/// `JSON.stringify` of an `any` needs a generator: loaded up front, every program would have
+/// JSON, and with all of std checked (`VELT_CHECK_ALL_STD`) a generator host's own build would
+/// need a generator, a cycle.
 const JSON_REPLACE_MODULES: &[&str] = &[
     velt_common::std_module!(lang_hooks_json_replace),
     velt_common::std_module!(prelude_json_this_walk),
+    velt_common::std_module!(prelude_json_any),
+    velt_common::std_module!(lang_hooks_console_format_plan),
+    velt_common::std_module!(lang_hooks_console_format_value),
+    velt_common::std_module!(lang_hooks_console_format_scalars),
+    velt_common::std_module!(lang_hooks_console_format_typed),
 ];
 
 /// Is `path` (a canonical std module path) a module of `JSON.stringify`'s replacer function,

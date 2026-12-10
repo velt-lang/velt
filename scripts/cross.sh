@@ -4,8 +4,8 @@
 #   scripts/cross.sh build <velt> <dist dir> <out dir>
 #       Install every target pack in <dist dir> (velt-<v>-target-<triple>.tar.gz) other than this
 #       machine's into the toolchain of <velt> (`velt target add --from`), then build hello and
-#       examples/http_hello.velt for each of those targets, debug and release, into
-#       <out dir>/<triple>/.
+#       examples/http_hello.velt for each of those targets (WebAssembly: hello only), debug and
+#       release, into <out dir>/<triple>/.
 #   scripts/cross.sh run <dir> <triple>...
 #       Run what `build` made for each <triple> (found in <dir>/*/<triple>/: one directory per
 #       build host): hello must print "Hello, Velt!", http_hello must answer a request.
@@ -44,13 +44,15 @@ build)
     "$velt" target list
     for t in "${targets[@]}"; do
         ext=
-        case "$t" in *windows*) ext=.exe ;; esac
+        case "$t" in *windows*) ext=.exe ;; wasm32-*) ext=.wasm ;; esac
         mkdir -p "$out/$t"
         for mode in debug release; do
             flag=
             [ "$mode" = release ] && flag=--release
             echo "== $t $mode"
             "$velt" build $flag --target "$t" "$repo/tests/golden/m1/hello.velt" -o "$out/$t/hello-$mode$ext"
+            # WebAssembly has no sockets: hello only, which needs no Rust from the pack on.
+            case "$t" in wasm32-*) continue ;; esac
             "$velt" build $flag --target "$t" "$repo/examples/http_hello.velt" -o "$out/$t/http-$mode$ext"
         done
         # Only the executables travel to the target's machine.

@@ -57,7 +57,7 @@ fn a_panic_on_webassembly_builds_no_string() {
     let has = |name: &[u8]| bytes.windows(name.len()).any(|w| w == name);
     assert!(has(b"panicExit"), "the module keeps no function names");
     assert!(
-        !has(b"velt_rt_strbuf_new"),
-        "the module links the runtime's string building"
+        !has(b"velt_hook_strbuf_new"),
+        "the module links std's string building"
     );
 }

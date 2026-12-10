@@ -120,13 +120,13 @@ Three forms, told apart by **byte 23** (the top byte of `w2`) and `w2`:
   text when asked, without recording it.
 - **Generated code** needs no change for slices and must not assume more: a slice tests as a
   heap string (`(int64_t)w2 > 0`), its `w0`/`w1` read as for any heap string, and dropping it
-  calls `velt_rt_str_drop`. `w2` of a heap string is not its capacity, and its count is not at
-  `w0 - 8`: only the runtime finds the buffer.
+  calls std's `strDrop`. `w2` of a heap string is not its capacity, and its count is not at
+  `w0 - 8`: only the runtime and std's string core find the buffer.
 - A buffer with count > 1 is never written. The builder (§12.1 of rt_abi_async.md) appends in
   place only to an inline string with room or a plain heap string (not a slice) whose buffer has
   count 1 (of the right layout).
-- Bytes enter a string through one runtime function (`VeltStr::push_wtf8`; every append,
-  including `velt_rt_str_append` and the builder's pushes, ends there), which keeps the unit
+- Bytes enter a string through one append routine (std's `append`, std/lang/string/append.velt,
+  for `s += t`; the runtime's `VeltStr::push_wtf8` for the builder's pushes until they move), which keeps the unit
   count, the lone count and the form in step in O(1) per append (geometric growth), and joins a
   high surrogate ending the string with a low one starting the appended text into the pair's
   4-byte code point (only when both sides have lone surrogates: units are unchanged, bytes and
@@ -217,11 +217,10 @@ Three forms, told apart by **byte 23** (the top byte of `w2`) and `w2`:
 
 | Symbol | Signature | Notes |
 |---|---|---|
-| `velt_rt_str_concat` | `(const VeltStr* a, const VeltStr* b, VeltStr* out)` | new string (an empty operand: the other one, shared) |
-| `velt_rt_str_append` | `(VeltStr* s, const VeltStr* t)` | `s += t` on the owned string `*s`, whose old value is dead: in place when `*s` is inline with room or holds the only reference to its heap buffer (which grows geometrically); a static or shared `*s` is first copied into a buffer of its own. `t` may be `s` or lie in `*s`'s buffer. Emitted for `s += x`, `s = s + x` and `` s = `${s}${x}` `` on variables and fields (rt_abi_async.md §12.1) |
-| `velt_rt_str_clone` | `(const VeltStr* s, VeltStr* out)` | a copy: bitwise, plus count +1 for heap strings (never a deep copy); generated code calls it for heap strings only (`(int64_t)w2 > 0`) and copies the three words of any other |
-| `velt_rt_str_own` | `(const VeltStr* s, VeltStr* out)` | like `str_clone`, but a static-form string (which may borrow memory, e.g. a JSON key pointing into the parsed text) is copied into an inline or heap string |
-| `velt_rt_str_drop` | `(VeltStr* s)` | count −1 for heap strings (frees at 0), then zeroes `*s`; generated code calls it for heap strings only and zeroes any other itself |
+| `velt_hook_str_concat` | `(const VeltStr* a, const VeltStr* b, VeltStr* out)` | std's `strConcat` (std/lang/hooks/str_core.velt; the prebuilt entry, or the function compiled in): a new string of exactly its size (an empty operand: the other one, shared) |
+| `velt_hook_str_append` | `(VeltStr* s, const VeltStr* t)` | std's `strAppend` (as `strConcat`; its `&mut string` crosses as the caller's address): `s += t` on the owned string `*s`, whose old value is dead: in place when `*s` is inline with room or holds the only reference to its heap buffer (which grows geometrically); a static or shared `*s` is first copied into a buffer of its own. `t` may be `s` or lie in `*s`'s buffer. Emitted for `s += x`, `s = s + x` and `` s = `${s}${x}` `` on variables and fields (rt_abi_async.md §12.1) |
+| `velt_hook_str_clone` | `(const VeltStr* s, VeltStr* out)` | std's `strClone` (std/lang/hooks/str_core.velt; the prebuilt entry, or the function compiled in): a copy, bitwise, plus count +1 for heap strings (never a deep copy); generated code calls it for heap strings only (`(int64_t)w2 > 0`) and copies the three words of any other |
+| `velt_hook_str_drop` | `(const VeltStr* s)` | std's `strDrop` (as `strClone`): count −1 for heap strings, freeing the buffer with the last reference; it leaves `*s` as it was: generated code calls it for heap strings only, and zeroes `*s` after it on every path |
 
 A number has no text here: an integer's is std's `intText` / `uintText` (velt/lang/hooks/number_text), a float's std's `numberText` / `floatText` over velt/lang/number/format (std/lang/hooks/number_shortest's `shortestText` where the printer isn't loaded). A boolean's is std's `boolText` (std/lang/hooks/string.velt), the literal `"true"` or `"false"`, static. Std copies a static-form string that may borrow its bytes (a JSON key pointing into the parsed text) into an inline or heap string itself, where it must outlive them (std/lang/string/case.velt).
 
@@ -921,43 +920,38 @@ instead of calling again (`velt_opt` `module_state`), so a runtime change must k
 typedef struct {
     uint64_t size;        // bytes of the table; the runtime reads only the slots it covers
     uint64_t drop;        // address of: void (*)(void), releasing the static atomics' references; or 0
-    uint64_t str_epoch;   // address of: _Atomic uint64_t, std's STR_EPOCH; or 0
-} VeltStatics;            // later slots are appended: an older table has a smaller size
-void velt_rt_statics(const VeltStatics *t);
+} VeltStatics;            // the runtime reads only the slots `size` covers
+void velt_rt_statics(const VeltStatics *t);   /* native runtime only */
 ```
 
-Each address takes an 8-byte slot on every target: on wasm32 it is the slot's first half, the
-second half zero (as in the symbol registry's table), so the layout is the same everywhere
-(`velt_rt` `statics.rs` asserts the offsets).
+The address takes an 8-byte slot (`velt_rt` `statics.rs` asserts the offsets). `drop` is the
+table's one field: in a program with static atomics holding a reference (a module `const X = new
+Atomic<shared<T> | null>(null)`, hir_encodings.md "Static atomics"), a generated function that
+releases the reference each such word holds and stores null into it. It is called once at exit,
+after the module state is dropped, and only when the module state is (the leak counters,
+`VELT_RC_STATS=1`; § Module state). A program without such static atomics has no table.
 
-`velt_main` calls it first thing, before anything can free a string, with a read-only table in
-the program's data. No call when every field would be NULL.
+Under the JIT (`velt dev`), `velt_main` calls `velt_rt_statics` first thing with a read-only table
+in the program's data, and the JIT's host (`velt_rt_host`) calls `drop` at exit. A linked native
+program makes no call: nothing of the table is the static runtime's to read. With std's checking
+allocator (a build that links a debug runtime) its `velt_main` ends with `heapEnd(code, table)`
+(std/lang/hooks/heap_check.velt), which calls `drop`; NULL when the program has none. Without it,
+it has no table. WebAssembly programs make no call: their runtime has no leak counters.
 
-- `drop`: in a program with static atomics holding a reference (a module `const X = new
-  Atomic<shared<T> | null>(null)`, hir_encodings.md "Static atomics"), a generated function that
-  releases the reference each such word holds and stores null into it. The runtime calls it once
-  at exit, after dropping the module state, and only when it drops the module state (the leak
-  counters of the debug runtime, `VELT_RC_STATS=1`; § Module state). The WebAssembly runtime
-  ignores it.
-- `str_epoch`: std's process static `STR_EPOCH` (velt_common `std_hooks.rs` `str_epoch`, a
-  `process_static` entry; std/lang/hooks/process_statics.velt), the epoch of std's per-thread
-  position cache (std/lang/string/positions.velt). The runtime (`velt_rt` `str/recent.rs`) raises
-  it above every epoch it gave out
-  before and uses it from then on: it bumps the word when a buffer the cache may remember is freed
-  or moved. The word is Velt's, so the runtime needs no symbol of the program (the shared runtime
-  of debug builds is linked before the program exists).
-
-Every program defines each process static's word and exports it as `velt_process_<entry name>`
-(`velt_process_str_epoch`; velt_common `std_hooks/prebuilt.rs` `static_symbol`), hidden: the
-objects of prebuilt hook modules import it instead of keeping a copy the runtime never bumps
-(`prebuilt.rs` "State"). The runtime does not use the symbol.
+std's process statics (velt_common `std_hooks.rs`, `process_static` entries;
+std/lang/hooks/process_statics.velt), such as `STR_EPOCH`, the epoch of std's per-thread position
+cache that std bumps when it frees or moves a string buffer the cache may remember, are std's own
+words; no runtime reads them. Every program that has one defines its word and exports it as
+`velt_process_<entry name>` (`velt_process_str_epoch`; velt_common `std_hooks/prebuilt.rs`
+`static_symbol`), hidden: the objects of prebuilt hook modules import it instead of keeping a
+copy of their own (`prebuilt.rs` "State").
 
 ## Breadcrumbs
 
 The position translation of long non-ASCII heap strings (UTF-16 units ↔ WTF-8 bytes) is std's
-(std/lang/string/`positions.velt`, `crumbs.velt`), which reads, builds and extends the tables. The
-runtime frees a buffer's table with the buffer and bumps the epoch when it frees or moves one
-(`velt_rt` `str/crumbs.rs`, `str/recent.rs`). Both follow this, byte for byte:
+(std/lang/string/`positions.velt`, `crumbs.velt`), which reads, builds and extends the tables,
+frees a buffer's table with the buffer and bumps the epoch when it frees or moves one
+(std/lang/string/buffer_count.velt, buffer_alloc.velt). The layout, byte for byte:
 
 - **Header field.** A non-ASCII heap buffer is `[crumbs][lone: u64][count: u64][text]`: `crumbs`,
   an 8-byte word 24 bytes before the text on every target (wasm32 too: std's `usize` is 64-bit
@@ -972,12 +966,11 @@ runtime frees a buffer's table with the buffer and bumps the epoch when it frees
   table with room is extended in place (two writers store the same values); one without is
   replaced by a copy twice its size (or as large as needed), whose `prev` is the table it
   replaces, published by a compare-and-swap of the header field (acquire-release; acquire on
-  failure). A copy that loses is freed at once and the winner's table extended. The runtime frees
-  the chain with the buffer.
-- **Epoch.** A thread's cache of its last translations (per side: the runtime's in a Rust
-  thread-local, std's in `ThreadLocal` words) holds an entry of a heap string under std's
-  `STR_EPOCH` (§ Process statics), which the runtime bumps before a buffer with a table or with
-  `crumbs` 1 is freed or moved. Static strings' entries never expire.
+  failure). A copy that loses is freed at once and the winner's table extended. std frees the
+  chain with the buffer.
+- **Epoch.** A thread's cache of its last translations (std's `ThreadLocal` words) holds an entry
+  of a heap string under `STR_EPOCH` (§ Process statics), which std bumps before a buffer with a
+  table or with `crumbs` 1 is freed or moved. Static strings' entries never expire.
 
 ## Array length limit
 
@@ -986,8 +979,8 @@ most 2^52 - 1 bytes (`cap * size(T)`), so a byte size never wraps. Generated cod
 chooses a length (`velt_vir` `lower/array`: `with_capacity`, `reserve`, an array adopted from native
 code, and the growth of an array of zero-sized elements); `velt_rt_realloc`, which generated code
 calls only to grow an array, refuses a `new_size` past it (`velt_rt_alloc` does not check: it is on
-every `new`); the runtime checks the length in `VeltBytes::from_vec` and `VeltStrArray::from_vec`
-before handing a Rust `Vec` over. Past it, both stop with `panic:
+every `new`); the runtime checks the length in `VeltBytes::from_vec` before handing a Rust `Vec`
+over. Past it, both stop with `panic:
 RangeError: Invalid array length: an array holds at most 2^52 - 1 elements, and its elements at most
 2^52 - 1 bytes` (exit code 101). Optimizations may rely on it: `velt_opt`'s `numrep` takes an
 array's `len` to be at most 2^53 - 3 (all an index running to `len` inclusive needs). A typed
@@ -1008,10 +1001,7 @@ block). An array of the last two kinds is never passed to the runtime by value: 
 ## Host values
 
 ```c
-/* WebAssembly (velt_rt_wasm): */
-void velt_rt_host_release(uint32_t slot);
-uint32_t velt_rt_host_clone(uint32_t slot);
-/* WebAssembly (velt_rt_wasm), exported from browser modules for the JS glue: */
+/* WebAssembly on a JS host: std's module exports (std/host/rt.velt), for the JS glue: */
 const uint8_t *velt_host_str_ptr(const VeltStr *s);
 size_t velt_host_str_len(const VeltStr *s);
 uint8_t *velt_host_alloc(size_t len);
@@ -1021,17 +1011,24 @@ void velt_host_bytes_new(VeltBytes *out, uint8_t *buf, size_t len);
 
 What host functions (https://veltlang.com/docs/reference/host-functions/) need. A `HostRef`
 (std/host/host_ref.velt) holds a slot of the JS glue's table of values (`velt_web.mjs`), 0 once
-released (and natively); its drop calls `velt_rt_host_release` and `clone()` `velt_rt_host_clone`
-(std/host/rt.velt, `#host-rt`), which on `wasm32-unknown-unknown` call the glue's imports
-`velt.host_release` / `velt.host_clone`. Natively and under WASI no `HostRef` exists (no host
-function can be called): natively std's variant (std/host/rt_native.velt) does nothing and returns
-0, without the runtime; under WASI velt_rt_wasm's do.
+released (and natively); its drop and `clone()` call std's `hostRelease` / `hostClone`
+(`#host-rt`), which on `wasm32-unknown-unknown` (std/host/rt.velt) are the host functions
+`release` and `clone` of the glue's own module `velt:refs`. Natively and under WASI no `HostRef`
+exists (no host function can be called): std's variant there (std/host/rt_native.velt) does
+nothing and returns 0. No runtime takes part.
 
 The glue reads a string argument (passed as `const VeltStr *`) through `velt_host_str_ptr` and
 `velt_host_str_len`. A string or `u8[]` result goes through a trailing out-pointer: the glue
-gets a buffer from `velt_host_alloc`, writes the bytes, and `velt_host_str_new` (UTF-8; it
-copies and frees the buffer) or `velt_host_bytes_new` (it adopts the buffer) writes the value.
-velt_link exports the five from every browser module.
+gets a buffer from `velt_host_alloc`, writes the bytes, and `velt_host_str_new` or
+`velt_host_bytes_new` writes the value and frees the buffer. `velt_host_str_new` does not check
+the bytes: it counts the string's UTF-16 units from the UTF-8 lead bytes, so the glue must write
+valid UTF-8, as `TextEncoder.encode` gives (a lone surrogate of the JS string is already U+FFFD
+there); other bytes give a string with a wrong unit count. std defines the five in
+std/host/rt.velt, under the glue's names (`@export`, allowed for these in std only), which a
+program loads with a `HostRef`, with a live host function whose values include a string or a
+`u8[]` (velt_sema `lazy_std`), or by running the executor on `wasm32-unknown-unknown` (the
+`sched_hooks` demand: the executor's own host functions pass strings); velt_link exports each
+one a module defines.
 
 std declares host functions of its own, whose module the glue provides itself, before (and
 overridable by) the embedder's `imports`: `velt:fetch` (std/net/http/fetch/client/transport/
@@ -1050,31 +1047,29 @@ in velt_web.mjs).
 
 ## Views
 
-```c
-uint8_t *velt_rt_view_get(const uint8_t *obj);
-void velt_rt_view_put(const uint8_t *obj, const uint8_t *view);
-void velt_rt_view_remove(const uint8_t *obj, const uint8_t *view);
-uint8_t *velt_rt_array_view_get(const uint8_t *arr, uint64_t ty);
-void velt_rt_array_view_put(const uint8_t *arr, uint64_t ty, const uint8_t *view);
-void velt_rt_array_view_remove(const uint8_t *arr, uint64_t ty, const uint8_t *object);
-void velt_rt_array_view_cold(void);
-```
+The live view of each object and array lives in std (std/lang/hooks/views.velt, #2196), which
+lowering calls through the hooks `viewGet`, `viewPut`, `viewRemove`, `arrayViewGet`,
+`arrayViewPut`, `arrayViewRemove` and `viewCold` (velt_common `std_hooks`, `Construct::View`:
+sema demands them where live code has the `Proxy` class, the record conversion hooks, or a
+conversion of an `any` in the program's own code; velt_vir `lower/view_table.rs`). A program that
+can make no view loads none of it; a conversion that makes one where they were not demanded is
+an internal compiler error.
 
-The live view of each object (velt_vir `lower/any_view.rs`): the `Proxy` that an `any` holding
-an object of another type becomes when it is converted to an object type, so that converting an
-object again while its view lives gives that view. `obj` is the data pointer of the `any`,
-`view` the untagged `Proxy` object. The table counts neither: the view holds the object, and the
-view's drop glue (before its fields drop) calls `velt_rt_view_remove`, so an entry lives exactly
-as long as its view and its address is not reused meanwhile.
+The object table (velt_vir `lower/any_view.rs`): the `Proxy` that an `any` holding an object of
+another type becomes when it is converted to an object type, so that converting an object again
+while its view lives gives that view. The key is the data pointer of the `any`, the value the
+untagged `Proxy` object. The table counts neither: the view holds the object, and the view's
+drop glue (before its fields drop) calls `viewRemove`, so an entry lives exactly as long as its
+view and its address is not reused meanwhile.
 
-`velt_rt_view_get(obj)` answers the view, not counted (the caller retains it), or null;
-`velt_rt_view_put(obj, view)` records a view just made, copied or transferred, unless `obj`
-has one already; `velt_rt_view_remove(obj, view)` forgets the entry if it is `view`'s. A view's
-transfer glue removes its entry before its `#target` may be replaced by a copy for another
-thread and puts it under the new `#target` afterwards; its clone glue puts the copy under the
-copied target. One table for the process, behind a lock (a task moves between
-worker threads at an `await`). Both runtimes provide them (`velt_rt/src/view.rs`, compiled into
-velt_rt_wasm too). Programs without views never call them.
+`viewGet(obj)` answers the view, not counted (the caller retains it), or 0; `viewPut(obj, view)`
+records a view just made, copied or transferred, unless `obj` has one already;
+`viewRemove(obj, view)` forgets the entry if it is `view`'s. A view's transfer glue removes its
+entry before its `#target` may be replaced by a copy for another thread and puts it under the new
+`#target` afterwards; its clone glue puts the copy under the copied target. One table for the
+process, behind a lock (a task moves between worker threads at an `await`): two address maps
+(std/lang/hooks/fn_props_map.velt) in static atomics' words, whose blocks are freed as they
+empty.
 
 Record views (velt_vir `lower/record_view.rs`) use the same object table: the live
 `Record<string, any>` view of the object an `any` held, keyed by that object's address with bit 0
@@ -1082,20 +1077,20 @@ set (`obj | 1`), which no `Proxy` entry (keyed by an object's address, always ev
 `view` is the record object, and its drop glue (`[Symbol.dispose]` time, before its fields drop)
 removes the entry before it releases the source.
 
-The `velt_rt_array_view_*` functions keep a second table the same way for array views (velt_vir
+The `arrayView*` hooks keep a second table the same way for array views (velt_vir
 `lower/array_view.rs`, hir_encodings.md "Array views"): from (`arr`, the data pointer of the
 `any` holding the original array; `ty`, a number the compiler gives the view type, unique
-within the program) to `view`, the view's box. A conversion asks it first and records the view
-it makes; the view's drop glue removes the entry, and so does a transfer that turns the view
-into a plain array in place. `velt_rt_array_view_remove` takes the view's view object (the
-`ArrayView`, untagged) and removes the entry if it is that object's view: if the entry's box
-header holds `object | 1`. So the view's own box never reaches the runtime, and the backend
-need not assume that a call may change a box of a view type.
+within the program) to `view`, the view's box: per array, a map of its views by `ty + 1`. A
+conversion asks it first and records the view it makes; the view's drop glue removes the entry,
+and so does a transfer that turns the view into a plain array in place. `arrayViewRemove` takes
+the view's view object (the `ArrayView`, untagged) and removes the entry if it is that object's
+view: if the entry's box header holds `object | 1`. So the view's own box is never an argument,
+and the backend need not assume that a call may change a box of a view type.
 
 Tuple views (velt_vir `lower/tuple_view.rs`, hir_encodings.md "Tuple views") use the same
 table, with the view's box as `view` and the tuple view type's number as `ty`. The box's first
 word is the tagged `TupleView` object (`object | 1`), as an array view's header is, so
-`velt_rt_array_view_remove` tells the entries apart the same way.
+`arrayViewRemove` tells the entries apart the same way.
 
 A view's header is told apart by bit 0 of its data pointer **and** a length and capacity of 0
 (`len | cap == 0`): an array with elements, or one with a capacity, is never a view, whatever
@@ -1103,10 +1098,12 @@ its data pointer. So an empty array the runtime hands to generated code never ha
 pointer: it has an even dangling pointer (`velt_rt::bytes::empty_data`, not Rust's
 `NonNull::dangling()`, which is 1 for bytes).
 
-`velt_rt_array_view_cold()` does nothing. The test before a loop versioned for a box
+`viewCold()` does nothing a program sees. The test before a loop versioned for a box
 (`lower/view_unswitch.rs`) calls it when the box is a view, on the way into the loop's
-original, and the LLVM backend declares it `cold` (and touching only memory compiled code
-never reads), so that it treats the loop's copy for a plain array as the one that runs.
+original. It is `@cold` and `@noInline`, so that the backend treats the loop's copy for a plain
+array as the one that runs. Its body is a compare-and-swap on a word of its own, an atomic
+read-modify-write that the optimizer keeps, so that neither the function nor its calls are
+deleted as without effects (a plain store to a word nothing reads would be).
 
 ## Function properties
 
@@ -1194,8 +1191,8 @@ known whole number where the program has `intWrite`, else `wholeNumberWrite`).
 | `velt_rt_realloc` | `(void* p, uint64_t old_size, uint64_t align, uint64_t new_size) -> void*` |
 | `velt_rt_free` | `(void* p, uint64_t size, uint64_t align)` |
 
-In a release build for a native target, every allocation, growth and free calls mimalloc
-directly: the optimizer's last step (`velt_opt` `heap_calls`) turns each call of the three
+In every build for a native target, debug or release (not under the `velt dev` JIT, nor with
+`VELT_HEAP_HOOKS=0`), every allocation, growth and free calls mimalloc directly: the optimizer's last step (`velt_opt` `heap_calls`) turns each call of the three
 functions into a call of std's hook for it (std/lang/hooks/heap.velt: `heapAlloc`, `heapRealloc`,
 `heapFree`), which calls mimalloc through `declare c` (`mi_malloc`, `mi_malloc_aligned`,
 `mi_realloc`, `mi_realloc_aligned`, `mi_free`, in the runtime's archive) with the same contract: a
@@ -1205,6 +1202,24 @@ with the runtime's message and exit code (through `flushForExit`, `writeStr` and
 panic a `catchVeltPanic` could catch or that could unwind through a `nounwind` call). Array growth
 calls `velt_rt_realloc` for an empty buffer too (an old size of 0 allocates). The runtime's Rust
 uses mimalloc too (its global allocator), so blocks move both ways.
+
+A build that links a debug runtime takes std's checking variant of the hooks instead
+(std/lang/hooks/heap_check.velt, the `debug-runtime` variant of `#heap-c`): mimalloc's functions
+as above, and when the program runs with `VELT_RT_DEBUG_ALLOC=1` every block is checked (the layout
+of the runtime's own `DebugAlloc`: a header and canaries, the poison and the quarantine, the guard's
+fault handler) and with `VELT_RC_STATS=1` counted. Its `heapStart` reads the variables, and
+`velt_main` calls `heapEnd(code, statics table)` last (the counters' `rc stats:` report,
+after the static atomics' release, and the quarantine's check), and `heap_calls` turns every call
+of `velt_rt_exit` into std's `heapExit`, which reports and checks before it exits. Behind the
+variant's mode test an allocation is a call that stays, so a release build that links a debug
+runtime keeps the objects that don't escape, which a release runtime's build doesn't allocate. A debug build
+links the shared runtime, which keeps its mimalloc to itself: the static runtime archive is searched
+last for mimalloc's functions (velt_link's helpers archive), so the program has its own copy, whose
+blocks the runtime's Rust never frees. On macOS the shared runtime exports the mimalloc functions
+the hooks call instead (crates/velt_rt/mimalloc_exports.txt) and no archive is searched: a static
+mimalloc there bound its `___dso_handle` to a zig-built C package dylib's. The runtime's start
+sets up only its own copy (arenas commit memory as it is used), so every native build's `velt_main` calls `heapStart` first, which sets the
+same default on the copy the hooks call (`mi_option_set_default`).
 
 Every wasm32-wasip1 build, debug or release, calls the same hooks, over wasi-libc's allocator
 instead (std/lang/hooks/heap_wasi.velt, the `wasi` variant of `#heap-c`): `malloc` for an
@@ -1235,14 +1250,18 @@ Every parameter of these functions is `noundef`. The `mi_*` declarations have no
 it LLVM deletes an allocation whose block is never read together with the hook's null check after
 it, so a request larger than memory would no longer stop the program
 (tests/golden/lang/array_from_past_memory.velt). A call of the runtime's functions or of a wrapper
-keeps its check inside, where LLVM doesn't see it. Debug builds, the JIT and WebAssembly keep calling the
-runtime's functions, and so does a release build that links a debug runtime (a `velt` built by
-cargo, or `$VELT_RT_LIB` naming one): the variables that make it check and count every block
-(`VELT_RT_DEBUG_ALLOC=1`, `VELT_RC_STATS=1`) are read when the program runs. So does one whose
-runtime has no mimalloc (built with `--no-default-features`), or that is made with one of those
-variables set. The compiler reads the runtime's symbol index to tell
-(`velt_link::runtime_lib_profile`); `VELT_HEAP_HOOKS=0` turns the hooks off, `=1` on with a debug
-runtime too (veltc's driver/heap_hooks.rs).
+keeps its check inside, where LLVM doesn't see it. Every native AOT build, debug or release,
+calls std's hooks, and so do the prebuilt hook objects it links (veltc's
+driver/heap_hooks.rs `prebuilt_heap`): no code of a linked native program calls the runtime's
+allocator. A build that links a debug runtime (a `velt` built by cargo, or `$VELT_RT_LIB` naming
+one) compiles std's checking variant (std/lang/hooks/heap_check.velt), which checks and counts
+every block when the program runs with `VELT_RT_DEBUG_ALLOC=1` or `VELT_RC_STATS=1`. The JIT and
+a JS host keep calling the runtime's functions, and so do WASI's prebuilt objects, a build whose
+runtime has no mimalloc (built with `--no-default-features`; the compiler reads the runtime's
+symbol index to tell, `velt_link::read_runtime_lib_profile`) and one made with
+`VELT_HEAP_HOOKS=0`. A toolchain ships both kinds of objects: its builds' own in
+`lib/hooks/<target>`, the runtime allocator's below it in `runtime-alloc` (veltc's
+std_cache/shipped.rs).
 
 An array buffer (generated code's `T[]`) has its element's alignment, or 128 bytes when the
 element's size is a multiple of 64 (`velt_vir` `buffer_align`): each element of such an array is
@@ -1283,9 +1302,8 @@ a function's fingerprint, so `loc` is the call's own operand. A report starts wi
 `uncaughtReport()`, which returns on the first thread to report (and on it again) and makes any
 other thread wait until the process ends, so one report is printed; it appends the string at
 `thrownAt()` (null: none) and is written whole by `uncaughtWrite(text)`: a bounded flush of stdout,
-then stderr straight to the OS, as a panic's line. The slot is a `ThreadLocal` natively. On
-WebAssembly (`#thrown-at`) it is velt_rt_wasm's (`velt_rt_set_throw_loc(const VeltStr*)`,
-`velt_rt_throw_loc() -> const VeltStr*`), whose executor reads it.
+then stderr straight to the OS, as a panic's line. The slot is a `ThreadLocal`
+(std/lang/hooks/thrown_at.velt) on every target.
 
 A panic (`panic(msg)`, and every check lowering emits: an index out of range, a division by zero,
 a failed cast) calls std's `panicExit(msg, flush)` (std/lang/hooks/panic.velt): it flushes stdout
@@ -1327,8 +1345,8 @@ Declared in std (Velt signatures; `u8[]`/`string` are passed as in rt_abi_async.
   (`std/lang/bytes/range_text.velt`, which the prelude calls by role, `bytes_range_text`, so it
   loads only where live code calls it): ASCII of up to 23 bytes as an inline string
   (`StrAsciiWords`), longer text checked in Velt (`std/encoding/utf8_run.velt`) with its UTF-16
-  length counted and copied into the runtime's builder (`velt_rt_strbuf_new`, written in place and
-  `velt_rt_strbuf_commit`, or `velt_rt_strbuf_push_u8s` with the length), which is the string.
+  length counted and copied into std's builder (`strbufNew`, written in place and `commitBuilder`,
+  or `pushU8s` with the length), which is the string.
   Writing a string's bytes and comparing them (`write`, `utf8Equals`) is Velt code that reads the
   string's bytes in place (intrinsics `StrByteAt`, `StrLoadU8x16`, `StrLoadPartialU8x16`).
   After `const n = strByteLen(s)` with a local `s`, in a function that is not async, a generator,
