@@ -102,6 +102,15 @@ const KNOWN: &[(&str, Kind)] = &[
         "golden/lang/generator_default_typed_value.velt",
         Kind::Rounds,
     ),
+    // The handler defines no `has` trap: with variables, the function type of std's
+    // `has?: (…) => boolean`, written without `throws`, throws `never`; the set found without
+    // them holds `any`, as the sets of the traps the handler defines do, so the layout of the
+    // handler's `Option` of that function type and the names of its glue differ (the output is
+    // the same).
+    (
+        "golden/lang/proxy_array_method_errors_caught.velt",
+        Kind::Vir("option"),
+    ),
     (
         "golden/std/bigint_errors.velt",
         Kind::Vir("Error | RangeError | PanicError::Error"),
