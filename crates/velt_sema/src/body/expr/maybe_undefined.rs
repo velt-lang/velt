@@ -82,6 +82,44 @@ impl FnCx<'_, '_> {
         self.intrinsic(hir::Intrinsic::Share, vec![e], ty, span)
     }
 
+    /// The truthiness of an object `h` (`true`, `h` evaluated for its effects), `false` where it
+    /// is the `undefined` box.
+    pub(super) fn object_truthy(&mut self, h: hir::Expr) -> hir::Expr {
+        let held = h.clone();
+        let fold = self.then_const(h, true);
+        self.bool_if_undefined(&held, false, fold)
+    }
+
+    /// `l || r` on an object, which is always truthy: `l`, or `r` (of `l`'s type) where `l` is
+    /// the `undefined` box.
+    pub(super) fn object_or(&mut self, l: hir::Expr, r: hir::Expr) -> hir::Expr {
+        if r.ty != l.ty {
+            return l;
+        }
+        let held = l.clone();
+        self.or_if_undefined(&held, |_| r, l)
+    }
+
+    /// `l && r` on an object: `r` after `l`, or `l` itself (of `r`'s type) where it is the
+    /// `undefined` box.
+    pub(super) fn object_and(&mut self, l: hir::Expr, r: hir::Expr) -> hir::Expr {
+        let (held, same) = (l.clone(), r.ty == l.ty);
+        let fold = self.after_effects(l, r);
+        if !same {
+            return fold;
+        }
+        self.or_if_undefined(&held, |cx| cx.shared_copy(&held), fold)
+    }
+
+    /// Another reference to the value of path `s` (`Intrinsic::Share` of it, borrowed), which
+    /// stays its owner's: `a && b` gives `a` where it is the `undefined` box.
+    pub(super) fn shared_copy(&mut self, s: &hir::Expr) -> hir::Expr {
+        let mut e = s.clone();
+        set_place_mode(&mut e, hir::UseMode::Borrow);
+        let (ty, span) = (e.ty, e.span);
+        self.intrinsic(hir::Intrinsic::Share, vec![e], ty, span)
+    }
+
     /// `or_if_undefined` with a `bool` constant for `undefined`'s answer.
     pub(super) fn bool_if_undefined(
         &mut self,

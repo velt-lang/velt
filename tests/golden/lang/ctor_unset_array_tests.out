@@ -8,6 +8,9 @@ else l
 while 0
 ?? [ 6 ] [ 7 ] [ 8 ] [ 9 ] [ 3 ]
 || [ 6 ] [ 7 ] [ 9 ] [ 3 ] [ 3 ]
+&& undefined undefined undefined undefined [ 3 ]
+undefined undefined
+cond no
 isArray false false false
 tag true false true
 param false false [ 9 ] [ 3 ]
@@ -20,6 +23,9 @@ if l
 while 1
 ?? [ 1, 2 ] [ 1, 2 ] [ 1, 2 ] [ 1, 2 ] [ 1, 2 ]
 || [ 1, 2 ] [ 1, 2 ] [ 1, 2 ] [ 1, 2 ] [ 3 ]
+&& [ 6 ] [ 7 ] [ 3 ] [ 1, 2 ] [ 3 ]
+[ 3 ] object
+cond yes
 isArray true true true
 tag false true false
 param true true [ 1, 2 ] [ 1, 2 ]

@@ -36,6 +36,14 @@ function probe(x) {
   console.log("while", i);
   console.log("??", l ?? [6], r ?? [7], k.b ?? [8], x.f ?? [9], l ?? m);
   console.log("||", l || [6], r || [7], x.f || [9], l || m, m);
+  console.log("&&", l && [6], k.b && [7], x.f && m, l && l, m);
+  const z = l && m;
+  console.log(z, typeof z);
+  if (l && l.length > 0) {
+    console.log("cond yes");
+  } else {
+    console.log("cond no");
+  }
   console.log("isArray", Array.isArray(l), Array.isArray(r), Array.isArray(k.b));
   console.log("tag", typeof l === "undefined", typeof l === "object", typeof k.b === "undefined");
   console.log("param", isSet(l), isSet(x.f), pick(l, [9]), pick(x.f, m));

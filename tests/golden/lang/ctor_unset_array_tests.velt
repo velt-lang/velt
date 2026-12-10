@@ -1,6 +1,6 @@
 // check: no leaks
 // Tests of an unset array field's `undefined` box (#4320) that the types fold for an array:
-// `typeof`, `=== undefined`, `== null`, truthiness (`if`, `?:`, `!`, `while`), `??`, `||`,
+// `typeof`, `=== undefined`, `== null`, truthiness (`if`, `?:`, `!`, `while`), `??`, `||`, `&&`,
 // `Array.isArray` and `typeof x === tag`, on a local copy, a returned value, another object's
 // field, a parameter and the field itself, before and after the constructor assigns it. Each
 // gives Node's answer, where it gave an array's. The Node twin is ctor_unset_array_tests.mjs.
@@ -41,6 +41,14 @@ function probe(x: H): void {
   console.log("while", i);
   console.log("??", l ?? [6], r ?? [7], k.b ?? [8], x.f ?? [9], l ?? m);
   console.log("||", l || [6], r || [7], x.f || [9], l || m, m);
+  console.log("&&", l && [6], k.b && [7], x.f && m, l && l, m);
+  const z = l && m;
+  console.log(z, typeof z);
+  if (l && l.length > 0) {
+    console.log("cond yes");
+  } else {
+    console.log("cond no");
+  }
   console.log("isArray", Array.isArray(l), Array.isArray(r), Array.isArray(k.b));
   console.log("tag", typeof l === "undefined", typeof l === "object", typeof k.b === "undefined");
   console.log("param", isSet(l), isSet(x.f), pick(l, [9]), pick(x.f, m));
