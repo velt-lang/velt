@@ -351,6 +351,11 @@ enums! {
     @fielded FnWrapped {
         0 => Local(a),
         1 => Fn(a, b),
+        2 => Rest(a),
+        3 => Hidden(a),
+        4 => Entry(a),
+        5 => HiddenLocal(a, b),
+        6 => HiddenFn(a, b, c),
     }
     @fielded FreshClosure {
         0 => New(a),
@@ -622,8 +627,10 @@ enums! {
         250 => CFunctionOf,
         251 => CFunctionCall,
         252 => AnyProxyTarget,
-        // 101, 102, 104, 253 and 254 are taken by other open changes; the tags left (a `u8`, #4702)
-        // are 105, 174, 175, 226 and 255.
+        253 => IsRestWrapper,
+        254 => RestOf,
+        // 101, 102 and 104 are taken by other open changes; the tags left (a `u8`, #4702) are
+        // 105, 174, 175, 226 and 255.
     }
 }
 

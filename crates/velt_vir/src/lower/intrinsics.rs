@@ -459,6 +459,8 @@ impl FnLower<'_, '_> {
             }
             (I::Freeze, [a]) => self.freeze_object(a),
             (I::IsFrozen, [a]) => self.is_frozen(a),
+            (I::IsRestWrapper, [a]) => self.is_rest_wrapper(a),
+            (I::RestOf, [a]) => self.rest_of(a, ty),
             (I::MayAlias, [a]) => {
                 let t = self.sub(a.ty);
                 Operand::Const(crate::vir::Const::Bool(!self.cx.unique_refs(t)), Ty::Bool)

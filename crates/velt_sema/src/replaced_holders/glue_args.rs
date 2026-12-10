@@ -162,6 +162,8 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::WeakRead
         | I::Freeze
         | I::IsFrozen
+        | I::IsRestWrapper
+        | I::RestOf
         | I::HoldsNull
         | I::IsExactClass
         | I::NullAs

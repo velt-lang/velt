@@ -521,6 +521,39 @@ converted to a function type) to a `FnWrapped` (`hir/fresh.rs`), the function it
 - `Local(l)`: the value in local `l` of the function making the wrapper, which the wrapper
   captures (`{ const f = value; (p…) => f(p…) }`): a function value, or an `any` holding one;
 - `Fn(def, type_args)`: the module-level function the wrapper calls by name.
+- `Rest(l)` (#4412, additive): a `Local(l)` whose value is a rest function `(...args: unknown[])
+  => R` the wrapper calls with no arguments as a `() => R` of the same result type and error set
+  (an arrow cast to a callable object type whose call takes no parameters, sigx's
+  `defineFactory`; velt_sema `rest_wrappers.rs`).
+- `HiddenLocal(l, entry)`, `HiddenFn(def, type_args, entry)` (#4681, additive): a `Local(l)` or
+  `Fn(def, type_args)` wrapper of a function taking optional parameters or ones with defaults
+  past the wrapper's type (a declared function, a function value), with a **rest entry**.
+- `Hidden(entry)` (#4681, additive; not a wrapper): an arrow taking such parameters past the
+  function type it is a value of (`const f: () => string = (x?: number) => …`), or a method
+  value's closure whose method does, with a rest entry.
+- `Entry(closure)` (#4681, additive; not a wrapper): the rest entry of `closure` (one of the
+  three above), a closure of type `(...args: unknown[]) => R` (`R` and the error set the
+  closure's) that captures what `closure` captures, in the same order and modes (cells too), and
+  is never made as a value: its code runs on `closure`'s environment. A hidden arrow's entry is
+  the arrow checked again, its parameters locals read from the rest array (`args.at(k)`, cast; a
+  defaulted one's default applied to a missing argument); a wrapper's calls the function with the
+  arguments passed (`args.at(k) as any`), leaving out the trailing ones not passed (velt_sema
+  `hidden_entry.rs`). A call through `closure`'s own type stays a call of `closure`.
+
+A conversion of a function type to one taking more parameters (none of the parameters optional
+or `void`) tests the value: `{ const g = value; if IsRestWrapper(g) { const o = RestOf(g); (p…)
+=> o(p…) } else { (p…) => g(q…) } }` (`Intrinsic::IsRestWrapper`, `Intrinsic::RestOf`; `q…` the
+parameters `g`'s type lists), so a rest wrapper's function, or the rest entry of a closure that
+has one, gets every argument, packed into its rest array, as in Node. A conversion of a `() => R`
+to another `() => R2` keeps a rest wrapper one, of `(...args) => o(...args)`. The `any` apply
+slot of a function type calls a rest wrapper's function, or a rest entry, with every argument
+too. A program that makes a rest wrapper (or a closure with a rest entry) and tests for one gives
+rest wrappers the wrapper bit and header below with kind 2 (followed as kind 0 is), hidden
+wrappers kind 4 (followed as kind 0 is) with the entry's code after the wrapped value (`{ code, 0
+}`), and hidden arrows (and method values) kind 3 with the entry's code where a wrapper holds the
+wrapped value and their captures after it (a root for `===`), whether or not it compares function
+values; `RestOf` of a closure with an entry is `{ entry code, its environment }`. In any other
+program no value is one, and lowering keeps only the `else` branch.
 
 In JavaScript the converted function is the same object, so a program comparing function values
 gives such a wrapper (one capturing only `l`, by move, or a named one capturing nothing; not
