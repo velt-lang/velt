@@ -471,11 +471,11 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             // An error's `message` through `any` where a class declares `get message()`
             // (`Construct::ErrorMessage`).
             "error_message",
+            "host_ref_handle",
             // velt/ffi's callback slots: a `NativeCallback` (`Construct::NativeCallback`).
             "ffi_callback_enter",
             "ffi_callback_leave",
             "ffi_callback_publish",
-            "host_ref_handle",
             // A thunk's wait for output (`Construct::CFunction`, `NativeCallback`).
             "await_output",
             "class_object",
