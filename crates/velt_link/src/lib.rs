@@ -77,7 +77,7 @@ pub struct LinkRequest<'a> {
     /// neither it nor a C library defines: the static runtime, for mimalloc's functions std's
     /// heap hooks call (`mi_malloc`, …) and LLVM's outline-atomics helpers (`__aarch64_*`) on
     /// arm64 Linux ([`shared::helpers_arg`]); only the members defining a symbol still undefined.
-    /// Never among `objects` (a second runtime); a link of the static runtime ignores it.
+    /// Never among `objects` (a second runtime); links of the static runtime and macOS ignore it.
     pub helpers_lib: Option<&'a Path>,
 }
 
