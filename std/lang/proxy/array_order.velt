@@ -4,6 +4,7 @@
 import { Proxy } from "velt/lang/proxy";
 import { anyString } from "velt/lang/hooks/any_text";
 import { arraySet, trapDelete, trapGet, trapHas } from "velt/lang/proxy/array";
+import { proxyComparatorText } from "velt/lang/proxy/keys";
 
 /** `reverse` of the proxy `p`: each pair of elements from the ends, through the traps. */
 export function proxyReverse(p: Proxy, o: any, len: number): void {
@@ -34,7 +35,9 @@ export function proxyReverse(p: Proxy, o: any, len: number): void {
  */
 export function proxySort(p: Proxy, o: any, len: number, cmp: any): any {
   if (cmp !== undefined && typeof cmp !== "function") {
-    panic("TypeError: The comparison function must be either a function or undefined");
+    throw new TypeError(
+      `The comparison function must be either a function or undefined: ${proxyComparatorText(cmp)}`,
+    );
   }
   const items: any[] = [];
   let undefs = 0;

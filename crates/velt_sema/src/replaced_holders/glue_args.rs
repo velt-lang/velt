@@ -110,6 +110,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::ArrayWithCapacity
         | I::ArrayZeroed
         | I::ArrayLen
+        | I::SpreadLen
         | I::ArrayPush
         | I::ArrayPop
         | I::ArraySwap

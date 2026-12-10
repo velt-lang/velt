@@ -1,0 +1,77 @@
+// check: no leaks
+// Calls through `any` on a proxy whose traps throw, besides the array methods' own (#4656): the
+// `get` trap's error reading a method that is no array method reaches the caller's `catch`, also
+// from a function in between; `p["push"](x)` runs the array method on the proxy, and its errors
+// reach the `catch` too: a trap's, a callback's, and the method's own `TypeError` (caught here
+// because the throwing callback makes calls through `any` throw `any`; with only the traps' errors
+// counted, a `catch` takes the classes they throw, proxy_trap_error_catch_type.velt). The Node twin
+// is proxy_member_call_errors.mjs.
+class Boom extends Error {}
+const target = [1, 2, 3];
+const p: any = new Proxy(target, {
+  set(t, k, v, r) {
+    if (v === 99) {
+      throw new Boom("set " + String(k));
+    }
+    return Reflect.set(t, k, v, r);
+  },
+});
+console.log(p["push"](4), target.join(","));
+try {
+  p["push"](99);
+} catch (e) {
+  console.log("bracket", e instanceof Boom ? "Boom " + (e as Error).message : `${e}`);
+}
+try {
+  p["map"]((x: number): number => {
+    throw new Boom("callback " + x);
+  });
+} catch (e) {
+  console.log("bracket map callback", e instanceof Boom ? "Boom " + (e as Error).message : `${e}`);
+}
+try {
+  p["map"](5);
+} catch (e) {
+  console.log("bracket map", `${e}`);
+}
+// A `catch` in a function whose error type is written, or in a callback stored as a function
+// type, takes the trap's error as well.
+class Other extends Error {}
+function inThrowsClause(): void throws Other {
+  try {
+    p.push(99);
+  } catch (e) {
+    console.log("throws clause", e instanceof Boom ? "Boom " + (e as Error).message : `${e}`);
+  }
+}
+inThrowsClause();
+const stored: (x: number) => void = (x: number): void => {
+  try {
+    p.push(x);
+  } catch (e) {
+    console.log("stored callback", e instanceof Boom ? "Boom " + (e as Error).message : `${e}`);
+  }
+};
+stored(99);
+const o: any = new Proxy({ f: (x: number): number => x + 1 } as any, {
+  get(t, k, r) {
+    if (k === "g") {
+      throw new Boom("get " + String(k));
+    }
+    return Reflect.get(t, k, r);
+  },
+});
+console.log(o.f(1));
+try {
+  o.g();
+} catch (e) {
+  console.log("get g", e instanceof Boom);
+}
+function callG(q: any): number {
+  return q.g();
+}
+try {
+  callG(o);
+} catch (e) {
+  console.log("get g in caller", e instanceof Boom);
+}
