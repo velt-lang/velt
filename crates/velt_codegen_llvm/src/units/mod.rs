@@ -57,6 +57,12 @@ const IMPORT_WEIGHT: usize = 40;
 /// (a generated `main`) made its unit slower than the whole program in one unit (long_main_4000:
 /// 218 s against 138 s; without imports 106 s), and buys little at run time.
 const IMPORT_CALLER_WEIGHT: usize = 5_000;
+/// Callees of at most this weight are imported whatever the caller's weight: glue such as
+/// `_Ganynumber_f64` (one load) and `_Gdyndrop_f64` (a decrement and a free), which a large
+/// `main` calls around every `any` value it boxes. Left as calls once the program is split by
+/// content (`main` in a unit of its own), they kept LLVM from removing the boxes:
+/// bench/proxy/member_call_route ran 2.5 times the instructions.
+const TINY_IMPORT_WEIGHT: usize = 16;
 /// A helper that placement split off from its first referrer's group because several groups call
 /// it (`place::groups_of`) is imported into that referrer's unit up to this weight: there, as
 /// before the split, LLVM can inline it, and a weight before optimization says little about what
@@ -472,7 +478,8 @@ fn assemble(
                 } else {
                     IMPORT_WEIGHT
                 };
-                let small = small_caller && weights[callee] <= limit;
+                let small = (small_caller && weights[callee] <= limit)
+                    || weights[callee] <= TINY_IMPORT_WEIGHT;
                 if (small || always_inline(program, callee)) && importable(f, callee) {
                     imports.insert(callee);
                 }

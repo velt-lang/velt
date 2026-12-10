@@ -105,10 +105,14 @@ fn cross_unit_imports_declarations_and_statics() {
     assert!(plan.units[0].declares.is_empty() && plan.units[0].statics.is_empty());
 }
 
+/// A huge caller imports only tiny callees (`TINY_IMPORT_WEIGHT`): main, past the caller limit,
+/// takes `a` (2) and only declares `b` (grown past it too). Left as a call, glue that small kept
+/// LLVM from removing a large `main`'s boxes of `any` values (bench/proxy/member_call_route ran
+/// 2.5 times the instructions).
 #[test]
-fn huge_callers_import_nothing() {
+fn huge_callers_import_only_tiny_callees() {
     let mut p = program();
-    // `b` and main grow past the import limit; main still calls tiny `a`, now only declared.
+    // `b` and main grow past the import limit; main still calls tiny `a`.
     for f in [1, 3] {
         let func = &mut p.funcs[f];
         let x = Local(func.locals.len() as u32);
@@ -121,8 +125,10 @@ fn huge_callers_import_nothing() {
     }
     let plan = plan_placed(&p, &SPLIT);
     let main = &plan.units[2];
-    assert!(main.imports.is_empty());
-    assert_eq!(main.declares, [0, 2]);
+    assert_eq!(
+        (main.imports.as_slice(), main.declares.as_slice()),
+        (&[0][..], &[2][..])
+    );
 }
 
 /// An `@inline` function is imported into every unit that calls it, a huge caller's too: the
