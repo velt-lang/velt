@@ -428,8 +428,8 @@ declare c struct CGRect { origin: CGPoint; size: CGSize; }
     writes in place, is an error on wasm32.
 
   A struct result arriving from C has its non-null pointer fields checked as `Ptr.read` does.
-  A variadic function's structs, fixed ones and in `...`, cross as "Variadic functions" says. An
-  `@export` function's struct is an error until its layer.
+  A variadic function's structs, fixed ones and in `...`, cross as "Variadic functions" says, and
+  an `@export` function's as "Exported functions" says.
   tests/c_struct_by_value.rs is the differential test: generated C functions over 32 struct
   shapes and the cases where registers run out, called from debug (Cranelift) and
   release (LLVM) builds, every field compared in both directions, on the host or, with
@@ -545,8 +545,8 @@ function onRow(n: i32, row: Ptr<u8> | null): i32 { … }
   only std and allowed native packages may import it.
 - **What may be exported**: a top-level function with a body that is not generic, async, a
   generator, a method or nested. Its parameters and result are what a `declare c` function
-  passes by value: integers, `f32`, `f64`, `bool`, `Ptr<T>`, `Ptr<T> | null`, and `void` as the
-  result. It throws nothing: C has no exceptions.
+  passes by value: integers, `f32`, `f64`, `bool`, `Ptr<T>`, `Ptr<T> | null`, a `declare c
+  struct`, and `void` as the result. It throws nothing: C has no exceptions.
 - **No module state**: C may call it on a thread Velt did not start, which has no task to give
   the module lock back at the end of a step. So module state (module-level `let`s and kept
   constants) is not reachable from an export, directly or through what it calls; the decorator
@@ -561,6 +561,18 @@ function onRow(n: i32, row: Ptr<u8> | null): i32 { … }
   the program, naming the export, as it would read as `null`. It is built whether or not Velt code reaches it. In LLVM its `i8`, `i16` and
   `bool` parameters carry no `signext`/`zeroext`, since AAPCS64 outside Darwin leaves their upper
   bits unspecified; the export extends them itself.
+- **C structs by value** cross as a call of the export classifies them on the target
+  (`crates/velt_vir/src/c_struct_abi/`), from the callee's side
+  (`crates/velt_vir/src/lower/c_export_struct.rs`): a struct in registers arrives as its words
+  (after the unread zeros of an AAPCS64 struct on the stack), one on the stack or by reference
+  as a pointer to the caller's copy; a result goes back as its words, or is written through the
+  caller's slot (`sret`). `vir::Function::c_abi` states it for the backends, as an extern's does
+  (`byval`, `sret` and `{ a, b }` results in LLVM, `StructArgument`, `StructReturn` and a
+  return per word in Cranelift). A struct that arrives has its non-null pointer fields checked,
+  naming the parameter. tests/c_struct_export.rs is its differential test: C (zig's clang)
+  calls exports taking and returning every struct shape, after the registers run out too, and
+  one that calls C back with the structs it was given; on Unix, debug and release builds, and
+  against clang's signatures for Win64, Apple's arm64 and arm64 Linux and Windows.
 - **Panics never unwind into C**: one that reaches the export ends the process. The function is
   `vir::Function::stops_unwind`. In LLVM every call in it is an `invoke` whose landing pad
   aborts, as clang does for `noexcept` and Rust for `extern "C"` (`landingpad … cleanup` with
@@ -846,8 +858,7 @@ must not depend on code elsewhere.
 ## Limitations
 
 - `declare c` calls are synchronous.
-- A C struct doesn't cross by value to an `@export` function. C arrays in structs are not
-  supported. An array of structs C writes (`S[]`) can't hold a `bool` or a non-null pointer
+- C arrays in structs are not supported. An array of structs C writes (`S[]`) can't hold a `bool` or a non-null pointer
   field, which C could write as no Velt value; `readonly S[]` can, against a `const` pointer.
   An array of structs crosses from its first element only: `S[]` has no `subarray`, and a
   `slice` is a copy, so what C writes into it is not seen in the original.
@@ -867,8 +878,7 @@ must not depend on code elsewhere.
 
 ## Not yet implemented
 
-- **C structs by value to an `@export` function.** C arrays become fields once Velt has
-  fixed-size arrays.
+- **C arrays in C structs** become fields once Velt has fixed-size arrays.
 - **A position in an array of C structs**, as `subarray` gives one in an array of numbers: a
   C function is given an `S[]` from its first element only.
 - **`NativeHandle<T>`**, after .NET's `SafeHandle`: a native object's pointer with its release,

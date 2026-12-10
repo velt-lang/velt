@@ -619,11 +619,13 @@ enums! {
         245 => KeyOrderWord,
         246 => KeyOrderSet,
         247 => ConcatToString,
-        248 => CFunctionOf,
-        249 => CFunctionCall,
+        248 => RawRealloc,
+        249 => AddressCopy,
+        250 => CFunctionOf,
+        251 => CFunctionCall,
         253 => IsRestWrapper,
         254 => RestOf,
-        // 250..=252 are taken by open changes; 255 is the tag left (a `u8`).
+        // 252 is taken by an open change; 255 is the tag left (a `u8`).
     }
 }
 

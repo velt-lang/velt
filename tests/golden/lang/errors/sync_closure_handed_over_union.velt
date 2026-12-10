@@ -1,0 +1,48 @@
+// A value that can hold a function still takes it across (#379): a closure that changes what it
+// captured, held in a union with `string` (a class member), in an array of a union with a function
+// type, and in a value a generic function sends as its type parameter, each sent on a channel, is
+// an error as in lang/errors/sync_closure_handed_over. Only a value of a type that holds no
+// function at all (a `string`, a number, an array of them) carries nothing across
+// (lang/closure_beside_sent_strings). Each case has a function type of its own.
+import { channel } from "velt/sync";
+
+class Box {
+  cb: ((a: i64) => void) | null = null;
+}
+
+class Holder {
+  cb: ((a: i64, b: i64) => void) | null = null;
+}
+
+async function relay<T>(v: T): Promise<void> {
+  const ch = channel<T>();
+  await ch.send(v);
+}
+
+async function main() {
+  let a = 0;
+  const box = new Box();
+  box.cb = (x: i64): void => {
+    a += x;
+  };
+  const ch = channel<string | Box>();
+  await ch.send(box);
+
+  let b = 0;
+  const list: (string | ((s: string) => void))[] = ["x"];
+  list.push((s: string): void => {
+    b += s.length;
+  });
+  const ch2 = channel<(string | ((s: string) => void))[]>();
+  await ch2.send(list);
+
+  let c = 0;
+  const h = new Holder();
+  h.cb = (x: i64, y: i64): void => {
+    c += x + y;
+  };
+  await relay(h);
+
+  const ch3 = channel<string>();
+  await ch3.send("only a string");
+}

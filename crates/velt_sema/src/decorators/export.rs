@@ -5,7 +5,8 @@
 //!
 //! What may be exported is what a `declare c` function may take and return by value
 //! (`collect::c_sig::crossing_ty`): integers, `f32`, `f64`, `bool`, `Ptr<T>` and `Ptr<T> | null`,
-//! a `@repr("transparent")` struct of one of them, and `void` as the result. The function is not generic, async, a generator, a method or nested in
+//! a `@repr("transparent")` struct of one of them, a `declare c struct` by value, and `void` as
+//! the result. The function is not generic, async, a generator, a method or nested in
 //! another, and throws nothing ([`throws`], after inference): C has no exceptions. Its name is a C
 //! identifier outside what C and the runtimes reserve, given to one function of the program, and
 //! no C function the program declares has it. Each export is recorded in `Program::c_exports`,
@@ -19,6 +20,19 @@ use velt_syntax::ast;
 use crate::ctx::{Ctx, Item};
 use crate::defs::{DefInfo, FnKind};
 use crate::hir::{self, CTy, ConstTree, DecoratorTarget, DefId, TyKind};
+
+/// The module exports a JS host's glue (crates/velt_rt_wasm/js/velt_web.mjs) calls, which std
+/// defines under the glue's names, reserved names otherwise: the turns and the conversions of host
+/// functions' values (velt_vir `lower/c_export.rs` builds them, velt_link exports them).
+const JS_HOST_EXPORTS: &[&str] = &[
+    "velt_turn",
+    "velt_settle",
+    "velt_host_str_ptr",
+    "velt_host_str_len",
+    "velt_host_alloc",
+    "velt_host_str_new",
+    "velt_host_bytes_new",
+];
 
 /// The C library's and POSIX's functions and objects most likely to be chosen as a name: an
 /// executable's definition of one would stand in for the C library's for every caller, the
@@ -208,8 +222,10 @@ pub(super) fn check(cx: &mut Ctx, role: Option<DefId>, d: DefId, sig: &ast::FnSi
     let Some((params, ret)) = crossing(cx, d, sig) else {
         return;
     };
-    // The turns a JS host calls are std's (std/lang/hooks/sched_host.velt): the glue's names.
-    let host_turn = matches!(name.as_str(), "velt_turn" | "velt_settle")
+    // The functions a JS host's glue calls are std's, under the glue's names: the turns
+    // (std/lang/hooks/sched_host.velt) and the conversions of host functions' values
+    // (std/host/rt.velt).
+    let host_turn = JS_HOST_EXPORTS.contains(&name.as_str())
         && match cx.info.get(d.0 as usize) {
             Some(DefInfo::Fn(f)) => cx.modules.get(f.module).is_some_and(|m| m.is_std),
             _ => false,
@@ -290,7 +306,7 @@ fn applies(cx: &mut Ctx, d: DefId, sig: &ast::FnSig, span: Span) -> bool {
 /// What crosses for each parameter of function `d` (signature `sig`) and for its result, as for
 /// a `declare c` function; `None` when something can't, which is reported.
 fn crossing(cx: &mut Ctx, d: DefId, sig: &ast::FnSig) -> Option<(Vec<CTy>, CTy)> {
-    const ALLOWED: &str = "integers (`i8` … `u64`, `isize`, `usize`), `f32`, `f64`, `bool`, `Ptr<T>` and `Ptr<T> | null` (velt/ffi), as for a `declare c` function, and `void` as the result";
+    const ALLOWED: &str = "integers (`i8` … `u64`, `isize`, `usize`), `f32`, `f64`, `bool`, `Ptr<T>`, `Ptr<T> | null` (velt/ffi) and `declare c struct`s by value, as for a `declare c` function, and `void` as the result";
     let tys: Vec<_> = cx.fn_info(d).params.iter().map(|p| p.ty).collect();
     let mut params = Vec::with_capacity(tys.len());
     let mut ok = true;
@@ -314,6 +330,8 @@ fn crossing(cx: &mut Ctx, d: DefId, sig: &ast::FnSig) -> Option<(Vec<CTy>, CTy)>
         }
         match crate::collect::c_sig::crossing_ty(cx, ty) {
             Some(t) => params.push(t),
+            // A C struct by value (lowering's c_export_struct.rs).
+            None if cx.is_c_struct_ty(ty) => params.push(CTy::Struct),
             None => {
                 let shown = cx.display(ty);
                 cx.error(
@@ -333,6 +351,7 @@ fn crossing(cx: &mut Ctx, d: DefId, sig: &ast::FnSig) -> Option<(Vec<CTy>, CTy)>
     let ret_ty = cx.fn_info(d).ret;
     let ret = match cx.ty.kind(ret_ty) {
         TyKind::Unit => Some(CTy::Void),
+        _ if cx.is_c_struct_ty(ret_ty) => Some(CTy::Struct),
         _ => crate::collect::c_sig::crossing_ty(cx, ret_ty),
     };
     let ret = match ret {

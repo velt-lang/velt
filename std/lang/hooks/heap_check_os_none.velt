@@ -1,0 +1,17 @@
+// velt/lang/hooks (internal): the `#heap-os` variant of a target without std's checking allocator
+// (WebAssembly, whose builds take wasi-libc's `malloc` or the runtime's): never called.
+
+/** No variables here. */
+export function envIsOne(name: usize): bool {
+  return false;
+}
+
+export function writeErr(p: usize, n: usize, scratch: usize): void {}
+
+export function abortNow(): never {
+  while (true) {}
+}
+
+export function exitInProgress(): bool {
+  return false;
+}

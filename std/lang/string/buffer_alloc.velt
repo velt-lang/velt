@@ -1,0 +1,187 @@
+// velt/lang/string (internal): a string's heap buffer made, grown and moved behind a header
+// (#2196 track K, S4 step 2), with the prefix of prefix.velt: count 1 when made, and for a buffer
+// with a header no breadcrumb table and no lone surrogates. Buffers come from `rawAlloc`'s
+// allocator, the one the runtime's buffers use too, at their exact size (the prefix and the
+// capacity), so either side frees the other's while the rest of the string core moves.
+
+import {
+  addressAtomicLoad,
+  addressAtomicStore,
+  addressCopy,
+  addressLoad,
+  addressStore,
+  inline,
+  noInline,
+  rawAlloc,
+  rawFree,
+  rawRealloc,
+} from "velt/lang/intrinsics";
+import { STR_EPOCH } from "velt/lang/hooks/process_statics";
+import { flushForExit, writeStrCold } from "velt/lang/hooks/stdout";
+import { COUNT, HEADER, LONE, prefixOf } from "velt/lang/string/prefix";
+import { MAX_LEN } from "velt/lang/string/value_bits";
+
+declare function velt_rt_exit(code: i32): never;
+
+/** The `lone` field of a buffer that doesn't know its lone surrogates (velt_text `LONE_UNKNOWN`). */
+export const LONE_UNKNOWN: u64 = 0xffffffffffffffff;
+
+/**
+ * Stops the program: the text is longer than a string can be, as the runtime's string
+ * allocation does (`fatal("string too long")`), with its message and exit code.
+ */
+@noInline
+export function stringTooLong(): never {
+  flushForExit();
+  writeStrCold(2, "panic: string too long\n");
+  velt_rt_exit(101);
+}
+
+/** A new buffer of `cap` bytes, with a header or without; the address of its first byte. */
+export function allocBuffer(cap: usize, header: bool): usize {
+  if (cap > (MAX_LEN as usize)) {
+    stringTooLong();
+  }
+  const prefix = prefixOf(header);
+  const base = rawAlloc(prefix + cap);
+  const data = base + prefix;
+  // SAFETY: a fresh block of `prefix + cap` bytes, aligned to 8: its prefix words are written
+  // before anyone else can see it.
+  unsafe {
+    if (header) {
+      addressStore<u64>(data - HEADER, 0);
+      addressStore<u64>(data - LONE, 0);
+    }
+    addressStore<u64>(data - COUNT, 1);
+  }
+  return data;
+}
+
+/**
+ * The unique buffer at `data` (capacity `cap`, with a header or without) resized to `newCap`
+ * bytes: its new address. A buffer whose positions a thread remembers (a table, or marked) may
+ * move, so the epoch goes up first, as for its free (buffer_count.velt).
+ */
+@noInline
+export function growBuffer(data: usize, cap: usize, newCap: usize, header: bool): usize {
+  if (newCap > (MAX_LEN as usize)) {
+    stringTooLong();
+  }
+  // SAFETY: the caller holds the only reference, so nothing else reads or writes the field.
+  if (header && unsafe { addressAtomicLoad<u64>(data - HEADER, "relaxed") } != 0) {
+    STR_EPOCH.add(1, "release");
+  }
+  const prefix = prefixOf(header);
+  // SAFETY: the buffer came from `rawAlloc(prefix + cap)` (here or in the runtime, the same
+  // allocator) and is not used at its old address after this.
+  const base = unsafe { rawRealloc(data - prefix, prefix + cap, prefix + newCap) };
+  return base + prefix;
+}
+
+/**
+ * The `len` bytes of text of the unique ASCII buffer at `data` (capacity `cap`) moved into a new
+ * buffer of `newCap` bytes with a header, the old one freed: its first byte. A fresh buffer and
+ * one copy: growing in place would move the text behind the header all the same.
+ */
+@noInline
+export function addHeader(data: usize, cap: usize, len: usize, newCap: usize): usize {
+  const fresh = allocBuffer(newCap, true);
+  // SAFETY: two different blocks: `len` bytes of the old text into the new buffer, which has at
+  // least `newCap >= len` bytes; the old buffer is the caller's only reference, freed once.
+  unsafe {
+    addressCopy(fresh, data, len);
+    rawFree(data - COUNT, COUNT + cap);
+  }
+  return fresh;
+}
+
+/** Room for `need` bytes from a buffer of `cap`: doubling, at least 32, at most the limit. */
+export function grown(cap: usize, need: usize): usize {
+  let n = cap * 2;
+  if (n < need) {
+    n = need;
+  }
+  if (n < 32) {
+    n = 32;
+  }
+  const max = MAX_LEN as usize;
+  return n > max && need <= max ? max : n;
+}
+
+/** Is the caller's reference to the buffer at `data` its only one? */
+export function isOnly(data: usize): bool {
+  // SAFETY: a live buffer's count, changed only atomically; the caller holds a reference.
+  return unsafe { addressAtomicLoad<u64>(data - COUNT, "acquire") } == 1;
+}
+
+/** The lone surrogates the header of the buffer at `data` records (`LONE_UNKNOWN` for none). */
+export function loneField(data: usize): u64 {
+  // SAFETY: a live buffer with a header; the field is changed only with relaxed atomics.
+  const n = unsafe { addressAtomicLoad<u64>(data - LONE, "relaxed") };
+  // The runtime of a 32-bit target writes its own `usize::MAX` for an unknown count.
+  return n >= 0xffffffff ? LONE_UNKNOWN : n;
+}
+
+/** Records `n` lone surrogates in the header of the buffer at `data`, which the caller owns. */
+export function setLoneField(data: usize, n: u64): void {
+  // SAFETY: as `loneField`; the caller holds the only reference.
+  unsafe {
+    addressAtomicStore<u64>(data - LONE, n, "relaxed");
+  }
+}
+
+/**
+ * Copies the `n` bytes at `src` to `dst` (as `addressCopy`), up to 16 of them without a call: two
+ * words, halves or bytes that overlap, each read before any is written, so nothing past either
+ * range is touched. An append's piece is mostly a few bytes, where `memcpy`'s call and size
+ * dispatch cost about as much as the rest of the append; the sizes are tested shortest first.
+ * Unsafe: as `addressCopy`.
+ */
+@inline("always")
+// SAFETY: an unsafe function: its doc comment's `Unsafe:` paragraph says what callers guarantee.
+export unsafe function copyBytes(dst: usize, src: usize, n: usize): void {
+  if (n < 4) {
+    if (n != 0) {
+      // SAFETY: the caller's `n` bytes (1 to 3) at `src` and `dst`: bytes 0, `n / 2` and `n - 1`.
+      unsafe {
+        const a = addressLoad<u8>(src);
+        const m = addressLoad<u8>(src + (n >> 1));
+        const b = addressLoad<u8>(src + n - 1);
+        addressStore<u8>(dst, a);
+        addressStore<u8>(dst + (n >> 1), m);
+        addressStore<u8>(dst + n - 1, b);
+      }
+    }
+  } else if (n < 8) {
+    // SAFETY: the caller's `n` bytes (4 to 7): the halves at 0 and `n - 4` are inside them.
+    unsafe {
+      const a = addressLoad<u32>(src);
+      const b = addressLoad<u32>(src + n - 4);
+      addressStore<u32>(dst, a);
+      addressStore<u32>(dst + n - 4, b);
+    }
+  } else if (n <= 16) {
+    // SAFETY: the caller's `n` bytes (8 to 16): the words at 0 and `n - 8` are inside them.
+    unsafe {
+      const a = addressLoad<u64>(src);
+      const b = addressLoad<u64>(src + n - 8);
+      addressStore<u64>(dst, a);
+      addressStore<u64>(dst + n - 8, b);
+    }
+  } else {
+    // SAFETY: the caller's `n` bytes at `src` and `dst`, as `addressCopy` takes them.
+    unsafe {
+      addressCopy(dst, src, n);
+    }
+  }
+}
+
+/** `a + b` lone surrogates, either of which may be unknown. */
+export function addLone(a: u64, b: u64): u64 {
+  return a == LONE_UNKNOWN || b == LONE_UNKNOWN ? LONE_UNKNOWN : a + b;
+}
+
+/** `n` lone surrogates less one (joined into a pair), unless the count is unknown. */
+export function loneLessOne(n: u64): u64 {
+  return n == LONE_UNKNOWN ? n : n - 1;
+}

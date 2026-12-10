@@ -45,9 +45,13 @@ async function all(other: i64): Promise<void> {
   console.log(`woken by another worker: ${await ch.receive()}`);
   spawn(
     async () => {
-      // timing: it fires inside the modal loop (the first thread enters it meanwhile), however
-      // late.
+      // timing: it runs inside the modal loop (the first thread enters it meanwhile), however
+      // late, and quits it once a timer woke the loop for a turn of its own (a sleep due already
+      // when the loop starts runs in its first turn), not after any length of time.
       await sleep(1);
+      while (fl.modalTurns() < 2) {
+        await sleep(1);
+      }
       console.log(`in the modal loop, on the first thread: ${isFirstThread()}`);
       fl.quitModal();
     },

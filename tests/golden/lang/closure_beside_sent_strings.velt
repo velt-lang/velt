@@ -1,0 +1,60 @@
+// A renderer's shape (sigx, #379): a tree of children that are strings, numbers, booleans or
+// nodes, a node holding hook closures that change what they captured, and string slices of the
+// children (a child converted to a string, then sliced). std moves strings into raw memory (a
+// symbol's description, below), and the analysis of closures crossing tasks has one node per
+// function, so a child flowing into `slice` met that string: a string carries no function across,
+// so the setup's hooks, which never leave this task, may change what they captured, as in Node
+// (lang/errors/sync_closure_handed_over_union: a value that can hold a function still crosses).
+interface VNode {
+  tag: string;
+  hooks: (() => void)[];
+  children: Child[];
+}
+type Child = boolean | string | number | VNode;
+
+function escape(s: string): string {
+  if (s.indexOf("<") < 0) {
+    return s;
+  }
+  let out = "";
+  let last = 0;
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === "<") {
+      out += s.slice(last, i) + "&lt;";
+      last = i + 1;
+    }
+  }
+  return out + s.slice(last);
+}
+
+function render(c: Child): string {
+  if (typeof c !== "object") {
+    return escape(typeof c === "string" ? c : String(c));
+  }
+  for (const h of c.hooks) {
+    h();
+  }
+  return `<${c.tag}>${c.children.map(render).join("")}</${c.tag}>`;
+}
+
+// A component's setup: its hooks change the setup's locals.
+function setup(name: string): VNode {
+  let mounted = 0;
+  const seen: string[] = [];
+  const node: VNode = { tag: name, hooks: [], children: ["a<b", 1, true] };
+  node.hooks.push(() => {
+    mounted++;
+    seen.push(name);
+  });
+  node.hooks.push(() => {
+    console.log("mounted", mounted, seen.join(","));
+  });
+  return node;
+}
+
+const node = setup("p");
+console.log(render(node));
+console.log(render({ tag: "div", hooks: [], children: [node, "x"] }));
+// A symbol named after a child's text: std keeps the description string.
+const tag = Symbol(render("s<y").slice(0, 4));
+console.log(tag.description);

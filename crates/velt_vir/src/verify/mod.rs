@@ -118,7 +118,6 @@ fn check_math_extern(i: usize, e: &ExternFn, errs: &mut Vec<String>) {
 /// packed (`CRet::Words`),
 /// and a `byval` or `sret` parameter is a `Ptr`, `sret` the first one, with no result.
 fn check_extern_signature(p: &Program, i: usize, e: &crate::vir::ExternFn, errs: &mut Vec<String>) {
-    use crate::vir::{CParam, CRet};
     let name = &e.symbol;
     if e.params.iter().any(|t| !t.is_scalar()) {
         errs.push(format!("extern#{i} {name}: signature is not scalar-only"));
@@ -148,28 +147,51 @@ fn check_extern_signature(p: &Program, i: usize, e: &crate::vir::ExternFn, errs:
             ));
         }
     }
-    if c.params.len() != e.params.len() {
+    check_c_abi(
+        p,
+        &format!("extern#{i} {name}"),
+        (&e.params, e.ret),
+        c,
+        errs,
+    );
+}
+
+/// The checks of `c_abi` `c` of a C function or extern (`label`) with VIR signature `params` →
+/// `ret`: a `byval` or `sret` parameter is a `Ptr`, `sret` the first one, with no result; a
+/// struct result in registers is an `Agg` of one to four scalar words of one size, packed
+/// (`CRet::Words`), the only aggregate a C signature may have.
+fn check_c_abi(
+    p: &Program,
+    label: &str,
+    (params, ret): (&[Ty], Ty),
+    c: &crate::vir::CAbi,
+    errs: &mut Vec<String>,
+) {
+    use crate::vir::{CParam, CRet};
+    if c.params.len() != params.len() {
         errs.push(format!(
-            "extern#{i} {name}: c_abi has {} parameters, the extern {}",
+            "{label}: c_abi has {} parameters, the signature {}",
             c.params.len(),
-            e.params.len()
+            params.len()
         ));
     }
-    for (k, (cp, t)) in c.params.iter().zip(&e.params).enumerate() {
+    for (k, (cp, t)) in c.params.iter().zip(params).enumerate() {
         match cp {
             CParam::Value => {}
             CParam::ByVal { .. } | CParam::Sret { .. } if *t != Ty::Ptr => {
-                errs.push(format!("extern#{i} {name}: c_abi parameter {k} is a struct's pointer but has type {t:?}"));
-            }
-            CParam::Sret { .. } if k != 0 || e.ret != Ty::Unit => {
                 errs.push(format!(
-                    "extern#{i} {name}: an sret parameter is the first one, with no result"
+                    "{label}: c_abi parameter {k} is a struct's pointer but has type {t:?}"
+                ));
+            }
+            CParam::Sret { .. } if k != 0 || ret != Ty::Unit => {
+                errs.push(format!(
+                    "{label}: an sret parameter is the first one, with no result"
                 ));
             }
             _ => {}
         }
     }
-    match (c.ret, e.ret) {
+    match (c.ret, ret) {
         (CRet::Words, Ty::Agg(a)) => {
             // One to four words of one size, packed: eightbytes, or an AAPCS64 HFA's floats.
             let ok = p.aggs.get(a.0 as usize).is_some_and(|l| {
@@ -183,15 +205,15 @@ fn check_extern_signature(p: &Program, i: usize, e: &crate::vir::ExternFn, errs:
             });
             if !ok {
                 errs.push(format!(
-                    "extern#{i} {name}: a struct result in registers is an Agg of one to four scalar words of one size, packed"
+                    "{label}: a struct result in registers is an Agg of one to four scalar words of one size, packed"
                 ));
             }
         }
         (CRet::Words, t) => errs.push(format!(
-            "extern#{i} {name}: a struct result in registers has type {t:?}"
+            "{label}: a struct result in registers has type {t:?}"
         )),
         (CRet::Value, Ty::Agg(_)) => {
-            errs.push(format!("extern#{i} {name}: signature is not scalar-only"));
+            errs.push(format!("{label}: signature is not scalar-only"));
         }
         _ => {}
     }
@@ -556,8 +578,17 @@ impl FnCheck<'_> {
                 self.err(None, format!("param {i} has non-scalar type {t:?}"));
             }
         }
-        if matches!(f.ret, Ty::Agg(_)) {
-            self.err(None, "returns an aggregate".into());
+        // A C function's struct result in registers (`Function::c_abi`, `CRet::Words`).
+        match &f.c_abi {
+            Some(c) => {
+                let mut errs = vec![];
+                check_c_abi(self.p, "c_abi", (&f.params, f.ret), c, &mut errs);
+                for e in errs {
+                    self.err(None, e);
+                }
+            }
+            None if matches!(f.ret, Ty::Agg(_)) => self.err(None, "returns an aggregate".into()),
+            None => {}
         }
         if f.locals.len() < f.params.len() {
             self.err(None, "fewer locals than params".into());

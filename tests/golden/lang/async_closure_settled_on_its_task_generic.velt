@@ -1,0 +1,24 @@
+// An async closure that changes what it captured, settled through `resolve`'s type parameter:
+// `resolve` runs on its own task, so the value takes nothing across and the closure shares `g` with
+// this function (#379; `errors/async_closure_crosses_generic`'s last case is the same with
+// `resolve` held by a spawned task).
+class Settled {
+  run: (a: i64, b: i64) => Promise<void>;
+  constructor(run: (a: i64, b: i64) => Promise<void>) {
+    this.run = run;
+  }
+}
+
+async function main() {
+  let g = 0;
+  const { promise, resolve } = Promise.withResolvers<Settled>();
+  resolve(
+    new Settled(async (a: i64, b: i64): Promise<void> => {
+      g += a * b;
+    }),
+  );
+  const s = await promise;
+  await s.run(2, 3);
+  await s.run(4, 1);
+  console.log(g);
+}

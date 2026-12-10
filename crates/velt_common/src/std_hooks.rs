@@ -238,11 +238,11 @@ with_inspect_hooks! {
     /// `STR_EPOCH` as the object reads it: the program's word (`prebuilt.rs` "State").
     prebuilt_probe_epoch => lang_hooks_prebuilt_probe, "probeEpoch", sig(() -> u64), prebuilt;
 
-    // process_statics.velt: the process-wide statics the runtime reads (#2779), whose addresses
-    // `velt_main` hands it first thing (`velt_rt_statics`).
-    /// The epoch of the runtime's cache of the last position translation (`velt_rt`
-    /// `str/recent.rs`): bumped by the runtime when a string buffer it may have remembered is
-    /// freed or moved.
+    // process_statics.velt: the process-wide statics std shares between a program and the
+    // prebuilt objects it links (#2779).
+    /// The epoch of std's cache of the last position translations (std/lang/string/positions.velt):
+    /// bumped by std when a string buffer the cache may remember is freed or moved
+    /// (std/lang/string/buffer_count.velt, buffer_alloc.velt).
     str_epoch => lang_hooks_process_statics, "STR_EPOCH", process_static, lowered;
     /// `performance.now()`'s time origin (clock.velt), which the executor's object on
     /// WebAssembly reads with the program (`prebuilt::EXECUTOR`): not in the runtime's table.
@@ -258,6 +258,10 @@ with_inspect_hooks! {
     /// The executor's link to the off-task hub (share_off_link.velt), which `velt_main` arms and
     /// the executor's object on WebAssembly reads: not in the runtime's table.
     share_off_link => lang_hooks_process_statics, "SHARE_OFF_LINK", process_static, lowered;
+    /// std's checking allocator (heap_check_state.velt): its mode and state block, which the
+    /// prebuilt objects of a build that links a debug runtime check and count blocks with too:
+    /// not in the runtime's table.
+    heap_check => lang_hooks_process_statics, "HEAP_CHECK", process_static, lowered;
 
     // process.velt: the builtin `process` namespace (`velt_sema` `process.rs`).
     /// `process.stdout.write(s)` / `process.stderr.write(s)`.
@@ -316,7 +320,7 @@ with_inspect_hooks! {
     panic_key_text => lang_hooks_panic, "panicKeyText", sig((&string) -> string), lowered;
     // uncaught.velt: where the last error was thrown on this thread and the report of an uncaught
     // error (#2196); process.velt imports the module, so every program loads it. The first two
-    // name no extern they replace: they wrap velt_rt_wasm's on WebAssembly (`#thrown-at`).
+    // name no extern they replace: std's slot (thrown_at.velt) was always its own natively.
     /// `(loc)`: at a `throw`, its location (a static string's address, or null) becomes the
     /// thread's (`velt_vir` `lower/errors.rs`).
     set_thrown_at => lang_hooks_uncaught, "setThrownAt", sig((or_null(Ptr(u8))) -> void), lowered;
@@ -340,6 +344,17 @@ with_inspect_hooks! {
     /// The buffer of `arrayZeroed` (`Buffer.alloc`, typed arrays): `(size, align)`, the address of
     /// `size` zero bytes from mimalloc's zeroed allocation. Lowering calls it itself.
     heap_alloc_zeroed => lang_hooks_heap, "heapAllocZeroed", sig((u64, u64) -> u64), lowered;
+    /// `velt_main`'s first call in a build with std's checking allocator (`debug-runtime`,
+    /// `velt_vir::LowerOptions::heap_checks`): it reads `VELT_RT_DEBUG_ALLOC` and `VELT_RC_STATS`.
+    heap_start => lang_hooks_heap, "heapStart", sig(() -> void), lowered;
+    /// The end of `velt_main` in a build with std's checking allocator (`debug-runtime`,
+    /// `velt_vir::LowerOptions::heap_checks`): `(code, statics table)`, after stdout's flush. With
+    /// the counters on (`VELT_RC_STATS=1`) and a code of 0, what the static atomics hold goes
+    /// first (the table's release); then the `rc stats:` report, and the quarantine's check.
+    heap_end => lang_hooks_heap, "heapEnd", sig((i32, usize) -> void), lowered;
+    /// `velt_rt_exit`'s calls in such a build (velt_opt `heap_calls`): the report and the check of
+    /// `heapEnd`, then the exit.
+    heap_exit => lang_hooks_heap, "heapExit", sig((i32) -> never), lowered;
     /// cpu.velt, after the statics (`entry.rs`, #3222): the CPU word, the `--cpu` check.
     cpu_start => lang_hooks_cpu, "cpuStart", sig(() -> void), lowered, replaces("velt_rt_check_cpu");
     // sched.velt: the executor in Velt (#2649), with `VELT_SCHEDULER=std` ([`std_scheduler`]).
@@ -422,8 +437,8 @@ with_inspect_hooks! {
     sched_latch_open => lang_hooks_sched, "schedLatchOpen", sig((u64) -> void), lowered, prebuilt;
     sched_latch_wait => lang_hooks_sched, "schedLatchWait", sig((u64) -> usize), lowered, prebuilt;
     /// The process lifetime's: `velt_rt_keep_alive_acquire`'s and `_release`'s (a ref'd timer),
-    /// `velt_rt_timer_unref_due`'s (a heap future), and where the top-level `await` waits (lowering's
-    /// `velt_rt_tla_at` natively; velt_vir `async_fn/suspend.rs`).
+    /// `velt_rt_timer_unref_due`'s (a heap future), and where the top-level `await` waits (on
+    /// every target; velt_vir `async_fn/suspend.rs`).
     sched_keep_alive_acquire => lang_hooks_sched, "schedKeepAliveAcquire", sig(() -> void), lowered, prebuilt;
     sched_keep_alive_release => lang_hooks_sched, "schedKeepAliveRelease", sig(() -> void), lowered, prebuilt;
     sched_unref_due => lang_hooks_sched, "schedUnrefDue", sig(() -> usize), lowered, prebuilt;
@@ -482,6 +497,10 @@ with_inspect_hooks! {
     sched_child_output => process_child_reactor, "velt_rt_child_output", sig(async (move CommandSpec, move string) -> IoResult(RawOutput));
     /// The exit after an uncaught error's report (`velt_rt_exit(code)` there): `(code)`.
     sched_exit => lang_hooks_sched, "schedExit", sig((i32) -> never), lowered, prebuilt;
+    /// Before a spawned task's root reports its uncaught error (`velt_vir` `async_fn/value.rs`):
+    /// rejections that wait for a turn's end, which came first, are decided and reported first
+    /// (std/lang/hooks/sched_node_handed.velt, #4271).
+    sched_uncaught_first => lang_hooks_sched_node_report, "schedUncaughtFirst", sig(() -> void), lowered, prebuilt;
     /// Whether an unclaimed rejection being dropped now goes quietly (`_Gunclaimed_` asks before
     /// it reports): its promise was handled, as by an awaiter dropped while it waited (#4247).
     sched_quiet => lang_hooks_sched_node_report, "schedQuiet", sig(() -> bool), lowered, prebuilt;
