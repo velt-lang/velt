@@ -1,8 +1,8 @@
-// check: heap strings at most 200
+// check: heap blocks at most 200
 // check: no leaks
 // Parsers that consume their input from the front (`rest = rest.slice(n)`) run in linear time:
 // a large slice shares its parent's buffer instead of copying the rest (#402). Copying would
-// allocate one heap string per step here (about 60,000). A slice is an ordinary string: it
+// allocate one string buffer per step here (about 60,000). A slice is an ordinary string: it
 // compares, hashes, appends, sorts and prints like any other.
 
 function words(text: string): number {

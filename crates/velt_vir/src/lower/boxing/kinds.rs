@@ -11,7 +11,7 @@ pub(in crate::lower) enum ShareKind {
     /// Owns nothing: a share is a bitwise copy (numbers, bool, Copy structs, literal types,
     /// C-like enums).
     Plain,
-    /// `string`: `velt_rt_str_clone` (stage 1).
+    /// `string`: std's `strClone` (stage 1).
     Str,
     /// A reference type (class instance, array, object type whose fields are assigned or that
     /// has `dispose` or a `Mutex`): every share is the same counted object.

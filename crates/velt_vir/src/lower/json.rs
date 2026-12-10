@@ -7,7 +7,6 @@ use rustc_hash::FxHashMap;
 use velt_sema::hir::{self, DefId, TyId, TyKind};
 
 use super::operand::proj;
-use super::rt::Rt;
 use super::{cint, ice, Cx, FnLower, ScopeKind};
 use crate::vir::{self, BinOp, Local, Operand, Place, Proj, Rvalue, Ty, STR_AGG};
 
@@ -109,7 +108,7 @@ impl FnLower<'_, '_> {
                 Some(true) => {
                     let copy = self.temp(STR);
                     let ca = self.addr(Place::local(copy));
-                    self.call_rt(Rt::StrClone, vec![a, ca.clone()], None);
+                    self.str_clone_at(a, ca.clone());
                     ca
                 }
                 _ => a,

@@ -1,0 +1,14 @@
+// A program with a `Uint8Array` keeps its byte arrays in boxes: an async host function's `u8[]`
+// result is then a box of the program's own, which it can grow and read (and a string result
+// next to it is whole) (crates/veltc/tests/wasm_goldens.rs `async_host_functions_under_node`).
+
+declare host("test") async function bytes(n: u8): Promise<u8[]>;
+declare host("test") async function text(s: string): Promise<string>;
+
+async function main() {
+  const view = new Uint8Array([7, 8, 9]);
+  const got = await bytes(3);
+  got.push(99);
+  console.log(got.join(","), got.length, view.join(","));
+  console.log(await text("box"));
+}

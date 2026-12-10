@@ -51,7 +51,7 @@ export function probeValue(s: string, start: usize, end: usize, negate: bool): f
   return negate ? -value : value;
 }
 
-/** `STR_EPOCH` now: the object imports the program's word, which the runtime bumps. */
+/** `STR_EPOCH` now: the object imports the program's word, which std's string frees bump. */
 export function probeEpoch(): u64 {
   return STR_EPOCH.load();
 }

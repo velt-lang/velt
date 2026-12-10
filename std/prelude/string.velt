@@ -154,7 +154,7 @@ function repeatError(n: i64): never {
 
 // "Omitted" end / from positions, as the runtime expects them.
 const END: i64 = 9223372036854775807;
-// The most bytes a string holds (velt_rt `str/heap.rs` `MAX_CAP`): a longer `repeat` is a RangeError.
+// The most bytes a string holds (value_bits.velt `MAX_LEN`): a longer `repeat` is a RangeError.
 const MAX_BYTES: i64 = 2147483647;
 
 extend string {
