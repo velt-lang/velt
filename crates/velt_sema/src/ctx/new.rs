@@ -240,6 +240,7 @@ impl<'m> Ctx<'m> {
             missing_hooks: vec![],
             kept_demand: None,
             closure_defs: vec![],
+            this_free_closures: FxHashSet::default(),
             widening_values: Default::default(),
             js_api_modules: std::cell::OnceCell::new(),
             native_libraries: std::cell::OnceCell::new(),

@@ -14,6 +14,10 @@ const STR: Ty = Ty::Agg(STR_AGG);
 impl FnLower<'_, '_> {
     pub(super) fn intrinsic(&mut self, i: Intrinsic, args: &[hir::Expr], ty: TyId) -> Operand {
         use Intrinsic as I;
+        // A method of a field a constructor may leave unset (`x.a.push(1)`, unset_reads.rs).
+        if let Some(a) = args.first() {
+            self.note_intrinsic_use(i, a);
+        }
         match (i, args) {
             (I::Yield, [a, rest @ ..]) => self.yield_value(a, rest.first(), ty),
             (I::GeneratorResume, [g]) => self.gen_resume(g),

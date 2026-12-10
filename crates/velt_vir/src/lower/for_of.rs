@@ -36,6 +36,7 @@ impl FnLower<'_, '_> {
             self.expr_stmt(iter);
             return;
         }
+        self.note_unset_use(iter, super::unset_reads::UnsetUse::Iterate);
         // A table is iterated where it is stored, whatever arrays of its type are in this
         // program: its header is the inline value.
         let table = match consume {

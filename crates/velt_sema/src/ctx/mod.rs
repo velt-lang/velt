@@ -539,6 +539,10 @@ pub(crate) struct Ctx<'m> {
     pub kept_demand: Option<Vec<(DefId, Vec<crate::hir::TyId>)>>,
     /// Closures created by body checks, in order (`body::recheck`).
     pub closure_defs: Vec<DefId>,
+    /// Closures that capture no `this` (local 0 of the function that makes them): one made in a
+    /// constructor lets no `this` escape (`ctor_reads`, #4298). A closure not here counts as one
+    /// that may.
+    pub this_free_closures: FxHashSet<DefId>,
     /// Arrows and calls whose value is of widening literal types (1: `id(a)` of `const a = c ?
     /// "x" : "y"`), or a function whose calls give one (2: `() => a`; 3: `() => () => a`), by
     /// their spans (`body::expr::widening_consts`). A trial check that is dropped (an overload
