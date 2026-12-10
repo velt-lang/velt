@@ -40,9 +40,8 @@
 //! every build: an edit of the entry file leaves the library's code and its codegen units as they
 //! were (#2943; with one allowance for all, the first code visited spent it, and a few more live
 //! std functions changed 36 library functions of todo-api). Past the knee, every function shares
-//! the program's budget (`Budget::spends_own`), and an edit of the entry file does change library
-//! functions: of the programs large enough to be split into codegen units, nearly all. The rest of this paragraph is about the functions
-//! that share it: a program up to `BUDGET_KNEE` may at most double in size, plus `BUDGET_SLACK`;
+//! the program's budget (`Budget::spends_own`), so an edit of the entry file changes library
+//! functions too. The functions that share it: a program up to `BUDGET_KNEE` may at most double in size, plus `BUDGET_SLACK`;
 //! past it, by `BUDGET_PAST_KNEE` of the rest. Callers are visited bottom-up, so spent first come,
 //! first served, the first ones (deep library code, glue) could spend it all before a program's own
 //! code, nearer the top, got a turn (#2753). So a round whose calls could want more than is left
