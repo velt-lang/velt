@@ -268,6 +268,8 @@ const ALWAYS: &[&str] = &[
     "std/map_set_iterators_any.velt",
     "std/map_set_iterators_any_left.velt",
     "std/map_set_iterators_any_kinds.velt",
+    // A `%j` in a format string held by a constant: `JSON` was not loaded up front for it.
+    "std/console_format_const.velt",
     // An array and a generator as `Iterable` through `any`: the conversion's types were compared
     // in the order of their ids, which swapped two layouts with std up front (#4625, #4551).
     "std/any_as_iterable.velt",

@@ -119,5 +119,7 @@ function main() {
   console.log(built(5));
   console.log(accumulated(10));
   console.log(renamed(1), renamed(40));
-  console.log(partial(true), partial(false));
+  // A literal format string: `partial`'s string first would be one known only as the program
+  // runs, whose line allocates its arguments' lists (opt_heap_vir.rs counts allocations).
+  console.log("%s %s", partial(true), partial(false));
 }

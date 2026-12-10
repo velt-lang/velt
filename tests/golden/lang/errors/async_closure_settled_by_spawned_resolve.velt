@@ -1,0 +1,35 @@
+// A promise's `resolve` captured by a spawned task settles it from that task: the value crosses
+// to the awaiting one, and a closure in it that changes what it captured must stay where it was
+// made (#379). A `resolve` kept in a deferred object that a spawned task gets does too.
+class Deferred {
+  constructor(public resolve: (f: () => Promise<void>) => void) {}
+}
+
+async function main() {
+  const { promise, resolve } = Promise.withResolvers<() => Promise<void>>();
+  const t = spawn(
+    (async () => {
+      let m = 0;
+      resolve(async () => {
+        m += 1;
+      });
+    })(),
+  );
+  const f = await promise;
+  await f();
+  await t;
+
+  const two = Promise.withResolvers<() => Promise<void>>();
+  const d = new Deferred(two.resolve);
+  const u = spawn(
+    (async () => {
+      let k = 0;
+      d.resolve(async () => {
+        k += 1;
+      });
+    })(),
+  );
+  const g = await two.promise;
+  await g();
+  await u;
+}

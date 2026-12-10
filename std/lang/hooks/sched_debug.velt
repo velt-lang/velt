@@ -71,8 +71,9 @@ function debugMain(arg: Ptr<u8> | null): Ptr<u8> | null {
 /**
  * Windows of a race held open for tests: with the block counters on (`VELT_RC_STATS=1`) and
  * `VELT_SCHED_HANDLE_PAUSE` set to `drop`, `count`, `wake`, `adopt`, `end`, `spare`, `moving`,
- * `listing`, `give`, `landing`, `flipped`, `ordered` or `opening`, `handlePause(window)` holds
- * the calling thread for 50 ms there (`adopt` for 200 ms, computing):
+ * `listing`, `give`, `landing`, `flipped`, `ordered`, `opening` or `hosting`,
+ * `handlePause(window)` holds the calling thread for 50 ms there (`adopt` for 200 ms, computing;
+ * `hosting` wakes instead):
  * - `drop` (1): sched_join.velt `dropRunning`, after the slot's unlock (a join handle's drop
  *   races its task's last park, #3438);
  * - `count` (2): sched_task_lost.velt `counts`, between its loads of the slot's word and the count;
@@ -104,7 +105,10 @@ function debugMain(arg: Ptr<u8> | null): Ptr<u8> | null {
  * - `opening` (13): sched_root.velt `rootBegin`, `main`'s root queued on worker 0 and not polled
  *   yet: a timer the modules' initializers set comes due meanwhile, and another worker may take
  *   the root (#4624).
- * - `checkpoint` (14): sched_node_report.velt `report`, a watched rejection handed to another task
+ * - `hosting` (14): not a hold: sched_park.velt `hostWait`, worker 0 lent to a foreign loop with
+ *   its park word up and its reactor not looked at, gets a wake that brings no work, as the end
+ *   of a `main` the monitor moved to a spare does there (`hostingWake`, #4677).
+ * - `checkpoint` (15): sched_node_report.velt `report`, a watched rejection handed to another task
  *   found unclaimed there and not listed yet, held until that task drops it (at most a second):
  *   both sides then list it (#4271 review).
  *
@@ -133,8 +137,45 @@ export const ORDERED: u64 = 12;
 /** The window `opening`. */
 export const OPENING_WINDOW: u64 = 13;
 
+/** The window `hosting`. */
+const HOSTING: u64 = 14;
+
+/** Under `hosting`: a wake given since the foreign loop last called `runReady()` (worker 0's). */
+const HOSTING_WOKEN = new ThreadLocal<bool>(false);
+
+/**
+ * Under the window `hosting`, worker 0 `e` in `hostWait` (its park word up, the reactor not
+ * looked at) is woken as another thread wakes it, with no work: once per `runReady()`
+ * (`hostingTurn`), so a park that ends for it parks again and goes back to the foreign loop.
+ */
+@inline("always")
+export function hostingWake(e: usize): void {
+  if (HANDLE_PAUSE.load("relaxed") === HOSTING) {
+    hostingWoken(e);
+  }
+}
+
+@noInline
+function hostingWoken(e: usize): void {
+  if (HOSTING_WOKEN.get()) {
+    return;
+  }
+  HOSTING_WOKEN.set(true);
+  if (m.cas32(e + t.E_PARK, 1, 0) === 1) {
+    io.wake(m.ld(e + t.E_IO));
+  }
+}
+
+/** The foreign loop called `runReady()`: the window `hosting` may wake worker 0 once more. */
+@inline("always")
+export function hostingTurn(): void {
+  if (HANDLE_PAUSE.load("relaxed") === HOSTING) {
+    HOSTING_WOKEN.set(false);
+  }
+}
+
 /** The window `checkpoint`. */
-export const CHECKPOINT: u64 = 14;
+export const CHECKPOINT: u64 = 15;
 
 /**
  * The window `checkpoint` (sched_node_report.velt `report`): until the flags at `at` have `bit`,
@@ -249,6 +290,8 @@ export function handlePauseSetup(): void {
     HANDLE_PAUSE.store(ORDERED, "relaxed");
   } else if (v === "opening") {
     HANDLE_PAUSE.store(OPENING_WINDOW, "relaxed");
+  } else if (v === "hosting") {
+    HANDLE_PAUSE.store(HOSTING, "relaxed");
   } else if (v === "checkpoint") {
     HANDLE_PAUSE.store(CHECKPOINT, "relaxed");
   }
