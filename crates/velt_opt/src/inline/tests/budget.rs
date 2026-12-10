@@ -441,3 +441,33 @@ fn library_functions_of_a_large_program_share_its_budget() {
         "a large program"
     );
 }
+
+/// Past the knee the called-once rule reads live call counts (`Budget::count_copy`), as main's
+/// shared budget did: once one of a callee's two callers has inlined it, the other finds it
+/// called once and inlines it free, so the budget pays for one copy. With the round's starting
+/// counts it paid for both, and bench/proxy/member_call_route's `main` ran out before its `any`
+/// call glue (124.3M instructions against main's 25.2M).
+#[test]
+fn past_the_knee_a_callees_last_caller_finds_it_called_once() {
+    for own in [true, false] {
+        let mut pb = ProgramBuilder::new();
+        let mid = pb.add(adder("mid", 30, Linkage::Internal));
+        let first = pb.add(caller_named("first", &[mid], 1, Linkage::Export));
+        let second = pb.add(caller_named("second", &[mid], 1, Linkage::Export));
+        let mut p = pb.finish();
+        let size = cost(&p.funcs[mid.0 as usize]);
+        let mut budget = Budget::for_program(&p);
+        budget.own_allowances = own;
+        budget.remaining = 100_000;
+        run(&mut p, &mut budget, crate::Served::default());
+        assert_valid(&p);
+        let left = |f: FuncId| calls_to(&p.funcs[f.0 as usize], mid);
+        assert_eq!((left(first), left(second)), (0, 0), "own counts: {own}");
+        let copies = if own { 2 } else { 1 };
+        assert_eq!(
+            100_000 - budget.remaining,
+            copies * size,
+            "own counts: {own}"
+        );
+    }
+}
