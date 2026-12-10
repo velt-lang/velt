@@ -1,0 +1,79 @@
+// check: no leaks
+// Declared functions, methods and function values hidden into a type listing fewer parameters
+// than they take (#4681): a call through `any`, or through a type the value is widened to (also
+// after a conversion to another type of the same arity, through an array element or a generic
+// parameter), passes the arguments on, as Node does. The converted function is still the same
+// function for `===` and as a `Set` key.
+function opt(x?: number): string {
+  return "x=" + x;
+}
+
+function dflt(a: number, k: number = 10): number {
+  return a * k;
+}
+
+class C {
+  tag = "c";
+  static s(a?: number): string {
+    return "s" + a;
+  }
+  m(x?: number): string {
+    return this.tag + x;
+  }
+}
+
+function widen<T>(f: () => T): (x: number) => T {
+  return f;
+}
+
+// A parameter's default, a function keeping what it is passed, one widening it.
+function viaDefault(cb: () => string = opt): string {
+  const w: (x: number) => string = cb;
+  return w(5);
+}
+let saved: () => string = () => "none";
+function keep(f: () => string): void {
+  saved = f;
+}
+function widenHere(f: () => string): string {
+  const w: (x: number) => string = f;
+  return w(6);
+}
+
+function main(): void {
+  const o: () => string = opt;
+  const a: any = o;
+  console.log(a(6), o());
+  const r: () => unknown = o;
+  const g: (x: number) => unknown = r;
+  console.log(g(7), widen(o)(8));
+  const os: Array<() => string> = [o];
+  const og: (x: number) => string = os[0];
+  console.log(og(9));
+
+  const d: (a: number) => number = dflt;
+  const ad: any = d;
+  console.log(ad(2, 3), ad(2), d(2));
+  const local = (x?: number) => "local" + x;
+  const l: () => string = local;
+  const al: any = l;
+  console.log(al(1), l());
+
+  const gs: () => string = C.s;
+  const ags: any = gs;
+  console.log(ags(3), gs());
+  const c = new C();
+  const mm: () => string = c.m.bind(c);
+  const am: any = mm;
+  console.log(am(4), mm());
+
+  const same: any = opt;
+  const seen = new Set<any>([o]);
+  console.log(o === same, seen.has(opt), seen.has(same));
+
+  keep(opt);
+  const ks: (x: number) => string = saved;
+  console.log(viaDefault(), ks(4), widenHere(opt));
+}
+
+main();

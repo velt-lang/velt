@@ -286,8 +286,9 @@ fn concat_to_string_is_intrinsic_tag_247() {
     );
 }
 
-/// The rest wrappers' intrinsics (#4412) took 253 and 254, and `FnWrapped::Rest` its tag 2: each
-/// reads back as itself.
+/// The rest wrappers' intrinsics (#4412) took 253 and 254, `FnWrapped::Rest` its tag 2, and
+/// `FnWrapped::Hidden`, `Entry`, `HiddenLocal` and `HiddenFn` (#4681) tags 3 to 6: each reads back
+/// as itself.
 #[test]
 fn rest_wrapper_tags() {
     use crate::hir::{FnWrapped, Intrinsic, LocalId};
@@ -309,4 +310,17 @@ fn rest_wrapper_tags() {
     wrapped[1].enc(&mut w);
     assert_eq!(w.out.first(), Some(&2));
     round_trip("fn wrappers", &wrapped);
+    let hidden = FnWrapped::Hidden(crate::hir::DefId(7));
+    let mut w = Writer::new();
+    hidden.enc(&mut w);
+    assert_eq!(w.out.first(), Some(&3));
+    round_trip(
+        "hidden arrows",
+        &[
+            hidden,
+            FnWrapped::Entry(crate::hir::DefId(5)),
+            FnWrapped::HiddenLocal(LocalId(2), crate::hir::DefId(4)),
+            FnWrapped::HiddenFn(crate::hir::DefId(1), vec![], crate::hir::DefId(4)),
+        ],
+    );
 }
