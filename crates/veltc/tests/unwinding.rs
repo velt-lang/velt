@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 mod no_window;
+mod rc_stats;
 mod test_dir;
 
 fn copy_tree(from: &Path, to: &Path) {
@@ -421,22 +422,13 @@ fn debug_runtime() -> PathBuf {
         .join("libvelt_rt.a")
 }
 
-/// `(allocated, freed)` of the `blocks=` and the string `alloc=`/`free=` counts.
+/// `(allocated, freed)` of the last report's `blocks=` and string `alloc=`/`free=` counts
+/// together (`rc_stats::balance`), and whether the report has the string counts.
 #[cfg(not(windows))]
-fn counts(stderr: &str) -> Option<((u64, u64), (u64, u64))> {
-    let line = stderr.lines().rfind(|l| l.starts_with("rc stats:"))?;
-    let field = |key: &str| {
-        let at = line.find(key)? + key.len();
-        let v = line[at..].split(' ').next()?;
-        Some(v.to_string())
-    };
-    let num = |key: &str| field(key)?.parse::<u64>().ok();
-    let blocks = field(" blocks=")?;
-    let (a, f) = blocks.split_once('/')?;
-    Some((
-        (a.parse().ok()?, f.parse().ok()?),
-        (num(" alloc=")?, num(" free=")?),
-    ))
+fn counts(stderr: &str) -> Option<(u64, u64)> {
+    let line = rc_stats::last_report(stderr)?;
+    let strings = line.contains(" alloc=") && line.contains(" free=");
+    rc_stats::balance(line).filter(|_| strings)
 }
 
 /// `velt <args> main.velt` (with `PROBE`) linked with the debug runtime, which counts blocks and
@@ -470,10 +462,8 @@ fn assert_balanced(main: &str, runs: &[&[&str]], want: &str) {
         assert_eq!(String::from_utf8_lossy(&out.stdout), want, "{why}");
         assert!(out.status.success(), "{why}");
         assert!(!stderr.contains("debug-alloc"), "{why}");
-        let ((allocated, freed), (strings, strings_freed)) =
-            counts(&stderr).unwrap_or_else(|| panic!("{why}: no counts"));
-        assert_eq!(allocated, freed, "{why}: blocks leaked");
-        assert_eq!(strings, strings_freed, "{why}: strings leaked");
+        let (allocated, freed) = counts(&stderr).unwrap_or_else(|| panic!("{why}: no counts"));
+        assert_eq!(allocated, freed, "{why}: blocks or strings leaked");
     }
 }
 

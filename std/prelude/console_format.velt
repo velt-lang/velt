@@ -13,9 +13,6 @@ import {
   strByteLen,
 } from "velt/lang/intrinsics";
 
-declare function velt_rt_strbuf_new(cap: u64, out: string);
-declare function velt_rt_strbuf_finish(buf: string, out: string);
-
 /** A number as Node's `%s` writes it: `String(n)`, but `-0` for negative zero. */
 function numberText(n: number): string {
   return n == 0 && 1 / n < 0 ? "-0" : String(n);
@@ -37,15 +34,13 @@ function consoleString(v: any): string {
   if (ownToString(v)) {
     return anyString(v, "");
   }
-  let b = "";
-  velt_rt_strbuf_new(64, b);
+  let b: string = hookCall("strbuf_new", 64);
   // Node's depth 0: the value's own entries, the objects in it as `[Object]`.
   inspectNested(b, v, 2);
   // Broken across lines as Node breaks it (std/lang/hooks/inspect_layout.velt), loaded only by
   // the programs whose live code formats an object with `%s`.
   hookCall("inspect_layout", b, 0);
-  let s = "";
-  velt_rt_strbuf_finish(b, s);
+  let s: string = hookCall("strbuf_finish", b);
   return s;
 }
 

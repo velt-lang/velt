@@ -12,7 +12,7 @@
 //! the same place unchanged between its two reads, or definitions of the same shape over equal
 //! operands (arithmetic, casts, copies, and probe calls with equal arguments and no write in
 //! between). Pointer arguments compare by the memory they point to: the same pointer with no
-//! write in between, or a local string whose only write is a `velt_rt_str_clone` of an equal one
+//! write in between, or a local string whose only write is a std's `strClone` of an equal one
 //! (moved through whole copies or field-by-field rebuilds, as `set` receives its key).
 
 use velt_vir::vir::{

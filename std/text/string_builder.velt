@@ -12,11 +12,6 @@
 import { hookCall } from "velt/lang/intrinsics";
 import { isWhole, pushI64 } from "velt/lang/number/integer";
 
-declare function velt_rt_strbuf_new(cap: u64, out: string);
-declare function velt_rt_strbuf_push_str(buf: string, s: string);
-declare function velt_rt_strbuf_push_byte(buf: string, byte: u8);
-declare function velt_rt_strbuf_finish(buf: string, out: string);
-
 /** A string built by appending: `toString()` and `take()` return it without a copy. */
 export class StringBuilder {
   /** The builder (std's JSON writers append to it: velt/encoding/json/append). */
@@ -24,22 +19,22 @@ export class StringBuilder {
 
   /** An empty builder with room for `capacity` bytes before it grows (a hint). */
   constructor(capacity: usize = 0) {
-    velt_rt_strbuf_new(capacity as u64, this.buf);
+    this.buf = hookCall("strbuf_new", capacity as u64);
   }
 
   /** Appends `s`. */
   append(s: string): void {
-    velt_rt_strbuf_push_str(this.buf, s);
+    hookCall("str_append", this.buf, s);
   }
 
   /** Appends the character with code point (or UTF-16 code unit) `code`, as `String.fromCodePoint`. */
   appendCodePoint(code: f64): void {
     if (code >= 0 && code < 0x80 && Math.trunc(code) == code) {
-      velt_rt_strbuf_push_byte(this.buf, code as u8);
+      hookCall("str_push_byte", this.buf, code as u8);
       return;
     }
     const s = String.fromCodePoint(code);
-    velt_rt_strbuf_push_str(this.buf, s);
+    hookCall("str_append", this.buf, s);
   }
 
   /** Appends the decimal digits of `n` (with `-` when negative). */
@@ -58,7 +53,7 @@ export class StringBuilder {
       return;
     }
     const text: string = hookCall("number_shortest", x);
-    velt_rt_strbuf_push_str(this.buf, text);
+    hookCall("str_append", this.buf, text);
   }
 
   /** The length of the text so far, in UTF-16 code units (as `toString().length`). */
@@ -76,14 +71,12 @@ export class StringBuilder {
 
   /** The text built so far, handed over without a copy; the builder is empty again. */
   take(): string {
-    let out = "";
-    velt_rt_strbuf_finish(this.buf, out);
+    let out: string = hookCall("strbuf_finish", this.buf);
     return out;
   }
 
   /** Empties the builder. */
   clear(): void {
-    let out = "";
-    velt_rt_strbuf_finish(this.buf, out);
+    let out: string = hookCall("strbuf_finish", this.buf);
   }
 }

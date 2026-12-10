@@ -55,6 +55,8 @@ pub const WASI_STD: &[&str] = &[
     "net_connect_fails",
     "process_chdir_symlinks",
     "process_env_cwd_portable",
+    // Whether a descriptor is a terminal: wasi-libc's `isatty` (std/process/tty_posix.velt).
+    "process_isatty",
     "random",
     "simd_aes",
     "simd_any",

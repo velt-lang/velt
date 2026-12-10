@@ -80,7 +80,14 @@ fn a_webassembly_program_exports_the_executor_s_statics() {
 /// variable the program's own with a 32-bit `or`.
 #[test]
 fn a_native_program_s_environment_words_are_32_bit() {
-    let v = vir(ENV_AND_SHARE, &[]);
+    // The calls outside std's checking allocator (a build that links a debug runtime), whose
+    // lock is a word of its own (std/lang/hooks/heap_check_state.velt).
+    let v: String = vir(ENV_AND_SHARE, &[])
+        .split("\nfn#")
+        .filter(|f| !f.lines().next().unwrap_or_default().contains("heap__check"))
+        .flat_map(|f| f.lines().filter(|l| l.contains(" call ")))
+        .collect::<Vec<_>>()
+        .join("\n");
     let mut widths = vec![("velt_atomic_or_32_acqrel", "velt_atomic_or_64_acqrel")];
     if !cfg!(windows) {
         widths.push(("velt_atomic_cas_32_acq_rlx", "velt_atomic_cas_64_acq_rlx"));
