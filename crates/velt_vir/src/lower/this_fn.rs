@@ -195,17 +195,19 @@ impl FnLower<'_, '_> {
     }
 
     /// The body of `Glue::AnyApplyThis` (`ty`: `ThisFn`, or `Proxy` in a program without it): a
-    /// `ThisFn` gets a share of `*this` as its `this`, and a proxy's apply gets `*this`
-    /// (`proxy_apply_this`); any other value is called through its own `AnyApply` slot (
-    /// `ST_NOT_FN` for a value that is no function), as `AnyApply` calls it.
+    /// `ThisFn`, or velt/lang/proxy's `ArrayMethod` (`p["push"](x)` on a proxy of an array), gets
+    /// a share of `*this` as its `this`, and a proxy's apply gets `*this` (`proxy_apply_this`);
+    /// any other value is called through its own `AnyApply` slot (`ST_NOT_FN` for a value that
+    /// is no function), as `AnyApply` calls it.
     pub(super) fn any_apply_this_body(&mut self, args: &[vir::Local], ty: TyId) {
         let &[data, desc, this, argv, argc, out] = args else {
             panic!("ICE: AnyApplyThis glue of {} parameters", args.len());
         };
         let d = Operand::Copy(Place::local(desc));
-        if self.this_fn_ty() == Some(ty) {
+        let this_fn = self.this_fn_ty().filter(|&t| t == ty);
+        for t in this_fn.into_iter().chain(self.array_method_ty()) {
             let imp = self.cx.hir.any_impl.unwrap_or(0);
-            let tdesc = self.vtable_addr(VtableKey::Impl(imp, ty));
+            let tdesc = self.vtable_addr(VtableKey::Impl(imp, t));
             let is_t = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, d.clone(), tdesc));
             let (yes, no) = (self.new_block(), self.new_block());
             self.branch(is_t, yes, no);
@@ -215,7 +217,7 @@ impl FnLower<'_, '_> {
             let held = self.deref_param(this, any);
             let v = self.share_value(Operand::Copy(held), any);
             let r = Place::local(self.copy_to_temp(v, avt));
-            let st = self.this_fn_invoke(data, ty, r, (argv, argc, out), vec![]);
+            let st = self.this_fn_invoke(data, t, r, (argv, argc, out), vec![]);
             self.ret_status(st);
             self.switch_to(no);
         }

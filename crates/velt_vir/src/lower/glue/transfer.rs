@@ -262,6 +262,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.assign(Place::local(entered), Rvalue::Use(cint(0, Ty::U8)));
         let nn = self.non_null(p.clone());
         self.when(nn, done);
+        self.keep_undefined_array(p.clone(), ty, done);
         let (unique, shared) = (self.new_block(), self.new_block());
         let one = self.unique_of(p.clone(), ty);
         self.branch(one, unique, shared);

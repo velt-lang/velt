@@ -54,13 +54,57 @@ impl FnLower<'_, '_> {
         argv: Vec<Operand>,
         r: &Ready,
     ) -> Operand {
-        if r.throws.is_none() || self.slot_catch {
+        let Some(e) = r.throws.filter(|_| !self.slot_catch) else {
             // In a slot catching the error, the scope it pushed takes it (any_threw.rs).
             return self.finish_call(callee, argv, r.ret, r.throws);
+        };
+        if self.type_error_def().is_some_and(|(_, te)| te == e) {
+            return self.panic_on_error(callee, argv, r, e);
         }
         self.push_scope(ScopeKind::Uncaught);
         let v = self.finish_call(callee, argv, r.ret, r.throws);
         self.scopes.pop();
+        v
+    }
+
+    /// [`finish_ready_call`](Self::finish_ready_call) of a method that throws only std's
+    /// `TypeError` (`e`: an array method's on a proxy, std/lang/proxy/array.velt): its error
+    /// panics with `TypeError: <message>`, as std did before such a call site routed it
+    /// (proxy_member_call.rs). An uncaught report here would put the report's code (the exit
+    /// through the scheduler) into every program that converts a proxy to `any`.
+    fn panic_on_error(
+        &mut self,
+        callee: Callee,
+        argv: Vec<Operand>,
+        r: &Ready,
+        e: TyId,
+    ) -> Operand {
+        let vt = self.cx.ty(e);
+        let caught = self.new_local(vt, Some("threw".into()));
+        let handler = self.new_block();
+        self.push_scope(ScopeKind::Try {
+            handler,
+            slot: caught,
+            ty: e,
+        });
+        let v = self.finish_call(callee, argv, r.ret, r.throws);
+        self.scopes.pop();
+        let next = self.new_block();
+        if !self.dead() {
+            self.goto(next);
+        }
+        self.switch_to(handler);
+        // `TypeError: ` and its `message`, `Error`'s first field (entry.rs `error_root`).
+        let (_, buf) = self.new_strbuf(0);
+        self.push_text(&buf, "TypeError: ");
+        let message = self.field_place(&Place::local(caught), e, 0);
+        let ma = self.addr(message);
+        self.push_str(&buf, ma);
+        let text = self.temp(Ty::Agg(STR_AGG));
+        let tp = self.addr(Place::local(text));
+        self.strbuf_finish_at(buf, tp.clone());
+        self.panic_call(tp);
+        self.switch_to(next);
         v
     }
 
@@ -70,13 +114,23 @@ impl FnLower<'_, '_> {
         if !self.proxy_routes || self.dead() {
             return None;
         }
-        let pty = self.cx.prelude_proxy_ty()?;
-        let (d, _) = self.plain_adt(pty)?;
-        let m = (self.dyn_members_of(d).into_iter())
-            .find(|m| m.name == name && m.kind == DynMemberKind::Method)?;
-        let r = self.ready(pty, &m)?;
+        let (pty, r) = self.proxy_method_ready(name)?;
         r.throws?;
         Some((pty, r))
+    }
+
+    /// The `Proxy` class type and its method `name`, ready to call, when the program has them.
+    pub(super) fn proxy_method_ready(&mut self, name: &str) -> Option<(TyId, Ready)> {
+        let pty = self.cx.prelude_proxy_ty()?;
+        Some((pty, self.method_ready(pty, name)?))
+    }
+
+    /// The method `name` of the class type `ty`, ready to call directly (also when it throws).
+    pub(super) fn method_ready(&mut self, ty: TyId, name: &str) -> Option<Ready> {
+        let (d, _) = self.plain_adt(ty)?;
+        let m = (self.dyn_members_of(d).into_iter())
+            .find(|m| m.name == name && m.kind == DynMemberKind::Method)?;
+        self.ready_with(ty, &m, true)
     }
 
     /// Before the slot call of an operation on the `any` (`data`, `desc`) that runs the `Proxy`

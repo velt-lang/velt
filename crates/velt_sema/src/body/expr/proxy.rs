@@ -90,7 +90,26 @@ impl FnCx<'_, '_> {
             }
         }
         if !std || PROXY_MODULES.contains(&self.cx.modules[self.module].path.as_str()) {
-            self.proxy_trap_src(i, span);
+            let mut names: Vec<&'static str> = Self::proxy_method_of(i).into_iter().collect();
+            let own = names.len();
+            // `o.m(args)` in a user module: a proxy with traps is called at the call site, its
+            // `get` trap first, then an array method's algorithm (velt_vir
+            // `proxy_member_call.rs`); what the traps throw is what the call throws.
+            let call = matches!(i, hir::Intrinsic::AnyCall | hir::Intrinsic::AnyApplyThis);
+            if call && !std && self.uses_proxy() && self.proxy_errors_carried() {
+                names.extend(match i {
+                    hir::Intrinsic::AnyCall => Self::proxy_call_traps(args.get(1)),
+                    // `o[k](args)`, where `o[k]` (read on its own) may be an array method.
+                    _ => std::iter::once(velt_common::std_key!(proxy_get))
+                        .chain(Self::ARRAY_TRAPS)
+                        .collect(),
+                });
+            }
+            for (k, name) in names.into_iter().enumerate() {
+                if self.proxy_src_named(name, span) && k >= own {
+                    self.f.proxy_call_srcs.push(span);
+                }
+            }
         }
         self.intrinsic(i, args, ty, span)
     }
@@ -99,12 +118,25 @@ impl FnCx<'_, '_> {
     /// traps throw; nothing when no trap throws), once per method in each list: the operations
     /// of a body throw the same set.
     pub(crate) fn proxy_trap_src(&mut self, i: hir::Intrinsic, span: Span) {
-        let m = self.proxy_trap_method(i);
+        if let Some(name) = Self::proxy_method_of(i) {
+            self.proxy_src_named(name, span);
+        }
+    }
+
+    /// The body throws what the `Proxy` method `name` throws, unless the list it goes to has it
+    /// already. Returns whether it was added.
+    fn proxy_src_named(&mut self, name: &'static str, span: Span) -> bool {
+        let m = self.cx.prelude_adt("Proxy").and_then(|p| {
+            let a = self.cx.adt(p)?;
+            a.methods.get(name).filter(|m| !m.is_static).map(|m| m.def)
+        });
         let list = self.f.tries.last().unwrap_or(&self.f.uncaught);
         let seen = |s: &crate::defs::ThrowSrc| matches!(s, crate::defs::ThrowSrc::Call(d, a, _) if Some(*d) == m && a.is_empty());
-        if let (Some(m), false) = (m, list.iter().any(seen)) {
-            self.throw_src(crate::defs::ThrowSrc::Call(m, vec![], span));
-        }
+        let Some(m) = m.filter(|_| !list.iter().any(seen)) else {
+            return false;
+        };
+        self.throw_src(crate::defs::ThrowSrc::Call(m, vec![], span));
+        true
     }
 
     /// A field of a value of type `t` read (and written, with `write`) in a user module: when

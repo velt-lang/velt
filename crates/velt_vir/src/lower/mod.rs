@@ -178,6 +178,7 @@ mod place;
 mod program;
 mod proxy_apply;
 mod proxy_call;
+mod proxy_member_call;
 mod proxy_method;
 mod proxy_routed;
 mod proxy_throws;
@@ -228,6 +229,7 @@ mod type_kinds;
 pub(crate) use type_kinds::keeps_queries;
 mod type_tests;
 mod types;
+mod undefined_array;
 mod unset_reads;
 mod upcast;
 mod view_options;
@@ -355,9 +357,8 @@ struct Cx<'h> {
     /// Lower no `await` steps (async_fn/await_order.rs): the program was lowered once and
     /// nothing in it can make a task's await word non-0.
     no_await_steps: bool,
-    /// Lower no `await` steps in the entry's poll function (await_order.rs
-    /// `entry_takes_no_steps`): only an inline `Promise.all` can raise the word, and the entry
-    /// is only ever its task's root.
+    /// Lower no `await` steps in the entry's poll function (await_order.rs `entry_takes_no_steps`):
+    /// only an inline `Promise.all` can raise the word, and the entry is only ever its task's root.
     entry_no_steps: bool,
     /// This pass only finds the counted types (`lower_program`): functions leave out the work
     /// that finds none, the versions of their view loops (view_unswitch.rs).
@@ -365,8 +366,7 @@ struct Cx<'h> {
     /// Record the facts only the cycle analysis reads (closure environments by key, interface
     /// tables, generator states, where values are made: boxing/cycles*.rs). Set under
     /// `VELT_DEBUG_COUNTED`, the analysis's only user until the collector
-    /// (docs/internals/design/cycles.md "The collector") is built, so other compiles do none of
-    /// it.
+    /// (docs/internals/design/cycles.md "The collector") is built, so other compiles do none of it.
     cycle_facts: bool,
     /// The functions of this facts-only pass whose view loops are left to version once the
     /// counted types are complete, and those of the functions being built (deferred_versions.rs).
@@ -599,9 +599,10 @@ struct FnLower<'c, 'h> {
     /// The `BoxHold` the projection being lowered hands to the projection site lowered next
     /// (async_fn/sync.rs `projection_base`), which takes it.
     proj_hold: Option<async_fn::BoxHold>,
-    /// The use of the field read lowered next, by its span, for the message of its slot test
-    /// (unset_reads.rs).
+    /// The use of the field read lowered next, by its span, for the message of its slot test, and
+    /// (`unset_deref`) the field read lowered next whose use reads through it (unset_reads.rs).
     unset_use: Option<(velt_common::Span, u32, unset_reads::UnsetUse)>,
+    unset_deref: Option<(velt_common::Span, u32)>,
     /// The span of the store target lowered next: its slot isn't tested (unset_reads.rs).
     unset_exempt: Option<velt_common::Span>,
     /// The locals this function's code may change (frozen.rs `changed_locals`), once asked.
