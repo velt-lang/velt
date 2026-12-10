@@ -12,6 +12,8 @@ pub(crate) fn run(program: &mut vir::Program, served: Served, t: &mut PassTiming
         let params = numrep::params::of(&program.funcs, &program.statics);
         cache::keys::dump(program, &params);
     }
+    // The called-once rule's counts, as the cache's keys hold them (`inline::budget::Lowered`).
+    let lowered = inline::Lowered::of(program);
     t.time("dead_funcs", || dead_funcs::run(program));
     t.time("gated_clones", || gated_clones::run(program));
     // Once before inlining as well: an array is still one value there, whose length
@@ -43,7 +45,7 @@ pub(crate) fn run(program: &mut vir::Program, served: Served, t: &mut PassTiming
         }
         false
     });
-    let mut budget = inline::Budget::for_program(program);
+    let mut budget = inline::Budget::for_program(program).with_lowered(lowered);
     let mut specs = const_fields::Specializations::default();
     for round in 0..MAX_ROUNDS {
         let done = speed_round(program, &mut budget, &mut specs, served, t);

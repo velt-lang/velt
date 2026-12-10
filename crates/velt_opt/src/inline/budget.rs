@@ -4,6 +4,8 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_vir::vir::{FuncId, Program};
 
+use crate::callgraph::CallGraph;
+
 use super::{
     cost, level, BUDGET_KNEE, BUDGET_PAST_KNEE, BUDGET_SLACK, GENERATED_GROWTH, GENERATED_SLACK,
     LOCAL_LOOPS, LOCAL_SLACK,
@@ -47,6 +49,32 @@ pub(crate) struct Budget {
     /// Library functions spend allowances of their own ([`Budget::spends_own`]): in a program up
     /// to `BUDGET_KNEE`, not in a larger one.
     pub(super) own_allowances: bool,
+    /// The lowered program's call-site counts, which the called-once rule reads in every round
+    /// below the knee ([`Lowered`]).
+    pub(super) lowered: Lowered,
+}
+
+/// Per function of the lowered program (by symbol): its direct call sites and whether its address
+/// is taken, as the optimized-VIR cache's group keys hold them (`cache::keys`), before the
+/// pipeline's first `dead_funcs`. Below the knee the called-once rule reads these in every round,
+/// not the round's own counts: those follow what callers outside the function's group inlined in
+/// the rounds before, and a caller only this program leaves dead, none of which the keys cover
+/// (#2943). A function the optimizer made (a gated clone, a field specialization) keeps its live
+/// count.
+#[derive(Default)]
+pub(crate) struct Lowered(FxHashMap<String, (u32, bool)>);
+
+impl Lowered {
+    pub(crate) fn of(program: &Program) -> Lowered {
+        let graph = CallGraph::of(program);
+        let counts = (program.funcs.iter().enumerate())
+            .map(|(i, f)| {
+                let at = (graph.call_sites[i], graph.address_taken[i]);
+                (f.symbol.clone(), at)
+            })
+            .collect();
+        Lowered(counts)
+    }
 }
 
 impl Budget {
@@ -63,7 +91,29 @@ impl Budget {
             hint_origins: FxHashMap::default(),
             made_direct: FxHashMap::default(),
             own_allowances: size <= BUDGET_KNEE,
+            lowered: Lowered::default(),
         }
+    }
+
+    /// The called-once rule reads `lowered`'s counts from here on ([`Lowered`]).
+    pub(crate) fn with_lowered(mut self, lowered: Lowered) -> Budget {
+        self.lowered = lowered;
+        self
+    }
+
+    /// `graph`, a round's call graph of `program`, with the call-site counts and address-taken
+    /// flags the called-once rule reads: below the knee, the lowered program's ([`Lowered`]).
+    pub(super) fn counted(&self, mut graph: CallGraph, program: &Program) -> CallGraph {
+        if !self.own_allowances || self.lowered.0.is_empty() {
+            return graph;
+        }
+        for (i, f) in program.funcs.iter().enumerate() {
+            if let Some(&(sites, taken)) = self.lowered.0.get(&f.symbol) {
+                graph.call_sites[i] = sites;
+                graph.address_taken[i] = taken;
+            }
+        }
+        graph
     }
 
     /// Does `func` spend an allowance of its own ([`local`]), or the one the program's own code
