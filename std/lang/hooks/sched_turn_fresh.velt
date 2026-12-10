@@ -145,15 +145,20 @@ export function wokenAgain(k: usize): bool {
   // A timer's turn granted woke it: its class as input's, its queue the second (`N_TIMED`).
   const queue = (sk & N_TIMED) === 0;
   sk = sk & (N_INPUT | N_TURN);
-  if (stdUsed("handedRejections") && sk === N_INPUT) {
-    let s = m.load32(k + t.T_STATE);
-    while (s === t.RUNNING || s === (t.NOTIFIED | tw.S_FRESH)) {
-      const was = m.cas32(k + t.T_STATE, s, t.SCHEDULED | tw.S_FRESH);
-      if (was === s) {
-        return queue;
+  if (stdUsed("handedRejections")) {
+    if (sk === N_INPUT) {
+      let s = m.load32(k + t.T_STATE);
+      while (s === t.RUNNING || s === (t.NOTIFIED | tw.S_FRESH)) {
+        const was = m.cas32(k + t.T_STATE, s, t.SCHEDULED | tw.S_FRESH);
+        if (was === s) {
+          return queue;
+        }
+        s = was;
       }
-      s = was;
     }
+    // Old: its next run is the turn's work, marked as a wake from another task marks it (a
+    // promise a hand-over left to run on it), before the state changes.
+    tw.woken(k);
   }
   const was = m.swap32(k + t.T_STATE, t.SCHEDULED);
   return (

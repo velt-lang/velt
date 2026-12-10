@@ -355,10 +355,54 @@ export function counted(g: usize): bool {
   return true;
 }
 
+/**
+ * Under the list's lock, with nothing listed: a flip that waits has nothing to decide (its entries
+ * were all claimed and left), so it ends now, and runs, spawns and boundaries take their fast
+ * paths again. A task still marked for it takes its mark on its next run, where its end counts
+ * at once (sched_turn_work.velt `running`), so the sums are equal again for the next flip.
+ */
+export function withdraw(g: usize): void {
+  if (m.ld(g + t.E_TURN_FLIP) === 0) {
+    return;
+  }
+  m.st(g + t.E_TURN_FLIP, 0);
+  if (marksPending(g)) {
+    // Before the gate: a run that sees no decision waiting sees this too.
+    staleFrom();
+  }
+  tw.setGate(tw.gate() - 1);
+}
+
+/** The generations `staleFrom` hands out (sched_turn_work.velt `STALE`). */
+const STALE_GEN = new Atomic<u32>(0);
+
+/** A withdraw left marks pending: a new generation (sched_turn_work.velt `STALE`), never 0. */
+function staleFrom(): void {
+  let gen = STALE_GEN.add(1) + 1;
+  if (gen === 0) {
+    gen = STALE_GEN.add(1) + 1;
+  }
+  tw.STALE.store(gen);
+}
+
+/** Are marks pending: the ends summed are below the marks summed (as `counted` reads them)? */
+export function marksPending(g: usize): bool {
+  const all = m.load(g + t.E_STARTED);
+  let ends = m.load(g + t.E_TURN_X);
+  let marks = m.load(g + t.E_TURN_XM);
+  for (let i: usize = 0; i < all; i++) {
+    ends += m.load(workerOf(g, i) + t.E_TURN_E);
+    marks += m.load(workerOf(g, i) + t.E_TURN_M);
+  }
+  return ends !== marks;
+}
+
 /** Under the list's lock, after `counted` found the sums equal: the decision, at gate `now`. */
 export function decided(g: usize, now: usize): usize {
   const upTo = m.ld(g + t.E_TURN_FLIP);
   m.st(g + t.E_TURN_FLIP, 0);
+  // The sums are equal: nothing a withdraw left is pending (sched_turn_work.velt `STALE`).
+  tw.STALE.store(0);
   tw.setGate(now - 1);
   tw.decidingEnds();
   return upTo;

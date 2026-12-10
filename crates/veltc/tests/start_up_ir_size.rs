@@ -5,6 +5,7 @@
 //! Hello world went from 133 lines of release IR to 8,795 with the check's first version; the
 //! budget below keeps it from growing back unnoticed.
 
+mod ir_lines;
 mod no_window;
 mod test_dir;
 
@@ -30,12 +31,31 @@ mod test_dir;
 /// `panicExit`, 152), which the report of `VELT_STDOUT_STATS` reached through the check of its
 /// division by a variable; 11,511 with that report dividing by 10 only, and 11,496 since the
 /// inlined stderr writers no longer tell stream 2 from 3 themselves (9,173 to 9,326 on the other
-/// targets). 12,024 there (9,646 to 9,875 on the other targets) with the list of the threads' stdout
+/// targets). 11,897 there (9,497 to 9,723 elsewhere) since std drops a heap string (#2196): the
+/// drops of the writer and the start-up check call std/lang/hooks/str_core's `strDrop` (159
+/// lines, with `dropSlice`, 86, out of line) and velt/lang/string/buffer_count's `free` (182)
+/// where `velt.str_drop` (11) called the runtime. A real build links them prebuilt
+/// (velt/lang/hooks/str_core), but `--emit llvm` compiles them in. 21,169 on x86-64 Linux (20,943
+/// to 21,020 on arm64, 17,411 on Windows) since lowering's string builder is std's (#2196): the
+/// templates of the start-up check's and the writer's messages push through str_core's builder
+/// hooks (about 390 lines) and velt/lang/string/builder_push (about 1,400), whose slow path is
+/// append.velt's `appendText` and `appendSlow`; on Linux and macOS the end of a panic's line
+/// (std/lang/hooks/panic.velt `panicLine`) pushes a string piece, which is `strAppend` and what
+/// it reaches (append.velt, about 7,200 lines, concat.velt and text_parts, about 1,700) where
+/// the runtime's push of a string took one line. All of it is prebuilt in a real build. 23,947
+/// on Windows (21,532 on x86-64 Linux, 21,305 to 21,382 on arm64) since std's own builder calls
+/// are std's builder (#2196 S4 step 3b): the start-up check builds its message with
+/// `strbufNew`, `strAppend` and `strbufFinish`, where the runtime's builder took a call each, and
+/// so Windows reaches append.velt as the other targets' end of a panic's line did already.
+/// Prebuilt in a real build. With a debug runtime, std's checking allocator is left out of the
+/// count (`ir_lines`): about 7,900 lines on x86-64 Linux that a release runtime's build lacks.
+/// 24,437 on Windows (about 530 more on every target) with the list of the threads' stdout
 /// buffers, which an uncaught error on a C library's thread writes out (std/lang/hooks/
 /// stdout_threads.velt: `own`, 124, `add`, 112, and `done`, 80, kept out of line so the writer's
-/// slow paths call them) and `endThread`'s scan of the
-/// list inlined once into Windows' handler of a thread's exit (+118).
-const HELLO_BUDGET: usize = 12_100;
+/// slow paths call them; `std_stdout_flush_at_exit` scans the list, +118) and the buffer's slow
+/// path that hands a full buffer to the list (stdout_buffer.velt `appendOwned`, out of line on
+/// Linux and macOS, inlined into `appendSlow` on Windows).
+const HELLO_BUDGET: usize = 24_600;
 
 #[test]
 fn hello_world_with_the_start_up_check_stays_within_its_budget() {
@@ -60,11 +80,12 @@ fn hello_world_with_the_start_up_check_stays_within_its_budget() {
             ])
             .current_dir(dir.path())
             .env_remove("VELT_CPU")
+            .env("VELT_HEAP_HOOKS", ir_lines::HOOKS)
             .output()
             .unwrap();
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(out.status.success(), "{target}: {err}");
-        let lines = String::from_utf8_lossy(&out.stdout).lines().count();
+        let lines = ir_lines::without_checks(&String::from_utf8_lossy(&out.stdout));
         assert!(
             lines <= HELLO_BUDGET,
             "{target}: hello world is {lines} lines of release IR, over its budget of {HELLO_BUDGET}"

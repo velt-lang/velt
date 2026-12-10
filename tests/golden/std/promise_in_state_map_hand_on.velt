@@ -1,0 +1,38 @@
+// check: also with VELT_THREADS=1
+// A rejected promise a spawned task left in a `Map`, taken from there and handed to a spawned
+// holder that claims it in the same turn: handled, as in Node (#4271 review). Taken from the map,
+// it is a holder of the shared promise, and its hand-over runs a proxy on `main`'s task: that run,
+// queued by `main`'s own poll, is the turn's work too (sched_turn_fresh.velt `wokenAgain`).
+class Boom extends Error {}
+
+const byName = new Map<string, Promise<number>>();
+
+async function rejSoon(w: string): Promise<number> throws Boom {
+  await Promise.resolve(0);
+  console.log("throwing", w);
+  throw new Boom(w);
+}
+
+async function park(): Promise<void> {
+  byName.set("k0", rejSoon("k0"));
+}
+
+async function holder(q: Promise<number>): Promise<void> {
+  try {
+    await q;
+  } catch (e) {
+    console.log("caught");
+  }
+}
+
+async function main(): Promise<void> {
+  await spawn(park());
+  const q = byName.get("k0");
+  byName.delete("k0");
+  if (q !== undefined) {
+    await spawn(holder(q));
+  }
+  console.log("done");
+}
+
+await main();

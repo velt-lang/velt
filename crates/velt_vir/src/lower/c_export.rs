@@ -5,7 +5,9 @@
 //! only checks what crosses as a `declare c` call does in the other direction (c_call.rs): a
 //! `Ptr<T>` parameter C passes `NULL` for stops the program (C has no non-null pointer, and the
 //! word would read as `null`, #3094); pointers are the same word on both sides. It calls the
-//! exported function as any call does, with its own ABI (a result through an out-pointer).
+//! exported function as any call does, with its own ABI (a result through an out-pointer). C
+//! structs by value cross as the target's C convention passes them (c_export_struct.rs), which
+//! `Function::c_abi` states.
 //!
 //! A panic that reaches it ends the process: nothing unwinds into C (owner decision (b) on
 //! #2649, until #2008). A panic ends the process anyway unless a `catchPanic` poll is up the
@@ -20,6 +22,7 @@
 use velt_sema::hir::{self, CTy, ExprKind as E, LocalId, UseMode};
 
 use super::c_call;
+use super::c_export_struct::Arrives;
 use super::{unit, Cx, FnLower, LInfo, LState, Work};
 use crate::vir::{Const, Function, Linkage, Operand, Rvalue, Terminator, Ty};
 
@@ -30,8 +33,14 @@ const SCHED_EXPORTS: &str = "std_sched_";
 /// Std's exports that run no task code, so the executor holds nothing around their calls: the
 /// stdout writer's flush at the end of the process or of a thread (std/lang/hooks/out_native.velt
 /// `flushAtExit`) writes bytes and frees blocks. Every native program that prints registers it at
-/// its start, and the hold's release (sched_foreign.velt) reaches the whole executor.
-const UNHELD_EXPORTS: &[&str] = &["std_stdout_flush_at_exit"];
+/// its start, and the hold's release (sched_foreign.velt) reaches the whole executor. The checking
+/// allocator's fault handlers (std/lang/hooks/heap_check_guard_*.velt), installed by every build
+/// that links a debug runtime, report a fault or put the previous handler back.
+const UNHELD_EXPORTS: &[&str] = &[
+    "std_stdout_flush_at_exit",
+    "std_heap_check_fault",
+    "std_heap_check_exception",
+];
 
 /// The exports of the modules std calls by role (`hookCall`, #2882), which a program loads only
 /// when live code calls them, as std loaded on demand does (the blocking pool's thread function).
@@ -44,9 +53,19 @@ const BY_ROLE_EXPORTS: &[&str] = &["std_sched_blocking"];
 /// glue: built by its `exportedAddress` only, never seeded (WASI loads the file too, unused).
 const HOST_LEAF_EXPORTS: &[&str] = &["std_sched_host_poll", "std_sched_host_drop"];
 
-/// The turns a JS host calls (sched_host.velt, the glue's `velt_turn()` and `velt_settle(id)`):
-/// module exports of a JS host's program that runs on the executor in Velt, and nowhere else.
-const HOST_TURN_EXPORTS: &[&str] = &["velt_turn", "velt_settle"];
+/// The functions a JS host's glue calls: the turns (sched_host.velt, `velt_turn()` and
+/// `velt_settle(id)`) and the conversions of host functions' values (std/host/rt.velt,
+/// `velt_host_str_ptr` and the others, rt_abi.md "Host values"): module exports of a JS host's
+/// program whose std defines them (velt_link exports each if defined), and nowhere else.
+const JS_HOST_EXPORTS: &[&str] = &[
+    "velt_turn",
+    "velt_settle",
+    "velt_host_str_ptr",
+    "velt_host_str_len",
+    "velt_host_alloc",
+    "velt_host_str_new",
+    "velt_host_bytes_new",
+];
 
 /// std's exports that only std's own code hands to C, by their address (`exportedAddress`, which
 /// builds them): a thread's end call giving its `RwLock` record back (rw_end.velt `threadEnd`,
@@ -70,7 +89,7 @@ impl Cx<'_> {
         if self.target.trim().starts_with("wasm") {
             if super::host::js_host(&self.target) {
                 for i in 0..self.hir.c_exports.len() {
-                    if HOST_TURN_EXPORTS.contains(&self.hir.c_exports[i].name.as_str()) {
+                    if JS_HOST_EXPORTS.contains(&self.hir.c_exports[i].name.as_str()) {
                         self.func(Work::CExport(i as u32));
                     }
                 }
@@ -78,11 +97,11 @@ impl Cx<'_> {
             // The executor in Velt's exports (std/lang/hooks/sched*.velt) are live whenever
             // `VELT_SCHEDULER=std` is set. Both WebAssembly targets run the executor in Velt, whose
             // code takes the address of each it uses (`exportedAddress` builds it): not seeded, not
-            // reported. A JS host's turns are module exports, seeded above. std's exports handed to
-            // the C library by address (`WASM_ADDRESS_EXPORTS`) are built by it.
+            // reported. The functions a JS host's glue calls are module exports, seeded above. std's
+            // exports handed to the C library by address (`WASM_ADDRESS_EXPORTS`) are built by it.
             for e in self.hir.c_exports.iter().filter(|e| {
                 !e.name.starts_with("std_sched_")
-                    && !HOST_TURN_EXPORTS.contains(&e.name.as_str())
+                    && !JS_HOST_EXPORTS.contains(&e.name.as_str())
                     && !WASM_ADDRESS_EXPORTS.contains(&e.name.as_str())
             }) {
                 self.c_clashes.push(
@@ -100,7 +119,7 @@ impl Cx<'_> {
         for i in 0..self.hir.c_exports.len() {
             let name = self.hir.c_exports[i].name.as_str();
             if !name.starts_with(SCHED_EXPORTS)
-                && !HOST_TURN_EXPORTS.contains(&name)
+                && !JS_HOST_EXPORTS.contains(&name)
                 && !ADDRESS_EXPORTS.contains(&name)
             {
                 self.func(Work::CExport(i as u32));
@@ -141,22 +160,43 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // On wasm32 `usize` crosses as C's 32-bit `size_t`, as in a call through an address
         // (address_thunk.rs), and is widened for the call.
         let wasm32 = c_call::wasm32(&lw.cx.target);
-        let params: Vec<Ty> = (e.params.iter())
-            .map(|t| c_call::c_vir(*t, wasm32))
-            .collect();
+        // C structs by value: the target's convention places the parameters (c_export_struct.rs).
+        let structs = e.params.contains(&CTy::Struct) || e.ret == CTy::Struct;
+        let tys: Vec<_> = f.params.iter().map(|p| p.ty).collect();
+        let layout = structs.then(|| lw.export_abi((&e.params, &tys), (e.ret, f.ret)));
+        let params: Vec<Ty> = match &layout {
+            Some(l) => l.params.clone(),
+            None => (e.params.iter())
+                .map(|t| c_call::c_vir(*t, wasm32))
+                .collect(),
+        };
+        // The function parameter a declared scalar parameter `k` is.
+        let scalar_at = |k: usize| match layout.as_ref().map(|l| &l.arrives[k]) {
+            Some(&Arrives::Scalar(i)) => i,
+            Some(_) => super::ice("a struct parameter read as a scalar"),
+            None => k,
+        };
         // One HIR local per parameter, as the call's arguments read them: the value itself.
         // The parameters are the function's first locals.
         let locals: Vec<_> = params.iter().map(|&t| lw.new_local(t, None)).collect();
         let mut info = vec![];
         let mut args = vec![];
         for (k, (ct, p)) in e.params.iter().zip(&f.params).enumerate() {
-            let local = locals[k];
             let at = f.span;
             let read = |ty| hir::Expr {
                 kind: E::Local(LocalId(k as u32), UseMode::Copy),
                 ty,
                 span: at,
             };
+            if let CTy::Struct = ct {
+                let how = layout.as_ref().map(|l| &l.arrives[k]);
+                let how = how.unwrap_or_else(|| super::ice("a struct parameter without its C ABI"));
+                let local = lw.export_struct_param(how, &locals, (p.ty, k, &e.name));
+                info.push(LInfo::new(Some(local), p.ty, false, false, LState::Init));
+                args.push(read(p.ty));
+                continue;
+            }
+            let local = locals[scalar_at(k)];
             if let CTy::Ptr { nullable: false } = ct {
                 let v = Operand::Copy(crate::vir::Place::local(local));
                 lw.stop_if_null(v, &format!(
@@ -187,7 +227,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             if lw.cx.transparent_field(p.ty).is_none() {
                 continue;
             }
-            let field = Operand::Copy(crate::vir::Place::local(locals[k]));
+            let field = Operand::Copy(crate::vir::Place::local(locals[scalar_at(k)]));
             let v = lw.wrap_transparent(field, p.ty);
             let vt = lw.cx.ty(p.ty);
             let own = lw.copy_to_temp(v, vt);
@@ -212,8 +252,18 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let v = lw.expr(&call);
         // A `@repr("transparent")` result returns its field.
         let v = lw.unwrap_transparent(v, f.ret).0;
-        let ret = c_call::c_vir(e.ret, wasm32);
+        let ret = layout
+            .as_ref()
+            .map_or(c_call::c_vir(e.ret, wasm32), |l| l.ret);
         let v = match ret {
+            // A struct result: its words, or written through the caller's slot.
+            _ if e.ret == CTy::Struct => {
+                let l = layout
+                    .as_ref()
+                    .unwrap_or_else(|| super::ice("a struct result without its C ABI"));
+                let slot = l.sret.then(|| locals[0]);
+                lw.export_struct_result(v, f.ret, l, slot)
+            }
             Ty::Unit => unit(),
             _ if c_call::narrow(e.ret, wasm32) => lw.rvalue_temp(ret, Rvalue::Cast(v, ret)),
             _ => lw.rvalue_temp(ret, Rvalue::Use(v)),
@@ -227,6 +277,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let mut func = lw.finish(name, params, ret);
         func.linkage = Linkage::Export;
         func.stops_unwind = true;
+        func.c_abi = layout.map(|l| l.abi);
         func
     }
 }

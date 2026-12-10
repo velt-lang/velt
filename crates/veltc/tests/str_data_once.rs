@@ -15,9 +15,7 @@ mod test_dir;
 
 const PROBE: &str = r#"
 import { noInline, strByteAt, strByteLen } from "velt/lang/intrinsics";
-
-declare function velt_rt_strbuf_push_byte(out: string, byte: u8);
-declare function velt_rt_strbuf_push_str(out: string, s: string);
+import { strAppend, strPushByte } from "velt/lang/hooks/str_core";
 
 const OFFSET: u64 = 7;
 
@@ -79,14 +77,14 @@ export function underAnd(s: string, c: bool): u64 {
 export function readAfterPush(out: string): u64 {
   const n = strByteLen(out) as u64;
   for (let i = 0; i < 64; i++) {
-    velt_rt_strbuf_push_byte(out, 122);
+    strPushByte(out, 122);
   }
   return twice(strByteAt(out, n + 40), strByteAt(out, n + 40));
 }
 
 @noInline
 export function forwarded(out: string): void {
-  velt_rt_strbuf_push_str(out, "wxyz");
+  strAppend(out, "wxyz");
 }
 
 @noInline
@@ -165,7 +163,7 @@ export function pushInFinally(out: string): u8 {
     return strByteAt(out, n - 1);
   } finally {
     for (let i = 0; i < 64; i++) {
-      velt_rt_strbuf_push_byte(out, 122);
+      strPushByte(out, 122);
     }
     sink(strByteAt(out, 40));
   }

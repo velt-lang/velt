@@ -1,22 +1,19 @@
 //! HIR → VIR lowering. See the crate docs (lib.rs) for the ABI and layout conventions.
 //!
 //! - [`Cx`] (program.rs) holds program-level state: the monomorphic type table (types.rs),
-//!   aggregate layouts (layout.rs), extern/static interning (vtables are relocated static
-//!   tables, glue/vtable.rs) and the worklist of functions to build, keyed by [`Work`] (user
-//!   function instances by `(DefId, type args)`, per-type glue, borrow-ABI thunks, async poll/drop
-//!   functions and small helpers).
+//!   aggregate layouts (layout.rs), extern/static interning (vtables are relocated static tables,
+//!   glue/vtable.rs) and the worklist of functions to build, keyed by [`Work`] (instances by
+//!   `(DefId, type args)`, per-type glue, borrow-ABI thunks, async poll/drop functions, helpers).
 //! - [`FnLower`] builds one VIR function. For user functions abi.rs sets up params/locals and
 //!   stmt.rs, expr.rs, place.rs, call.rs, … lower the body; glue/ builds compiler-generated
 //!   functions with the same CFG primitives (cfg.rs). A stack of [`Scope`]s owns drop
 //!   obligations, loop targets, `try` handlers and `finally` blocks, so every exit edge emits
 //!   exactly the cleanup it needs (drops.rs, errors.rs).
-//! - Drop elaboration: a droppable local whose ownership state changes inside a conditional region
-//!   (relative to its declaration) gets a Bool drop flag (flags.rs); all others are tracked
-//!   statically during lowering.
+//! - Drop elaboration: a droppable local whose ownership changes inside a conditional region gets
+//!   a Bool drop flag (flags.rs); all others are tracked statically during lowering.
 //! - Async functions (M3) become poll/drop state machines (async_fn/); JSON glue lives in json/.
-//! - Source locations (srcloc.rs): with a source map every statement records the location of
-//!   the HIR expression/statement being lowered, and panics name their location
-//!   (track_caller.rs for standard-library helpers such as `unwrap`).
+//! - Source locations (srcloc.rs): with a source map every statement records its HIR node's
+//!   location, and panics name theirs (track_caller.rs for std helpers such as `unwrap`).
 
 mod abi;
 mod adapters;
@@ -90,6 +87,7 @@ pub(crate) use passes::{lower_program, lower_program_cycle_sites, lower_program_
 mod c_call;
 mod c_callback;
 mod c_export;
+mod c_export_struct;
 pub(crate) mod c_global;
 mod c_layout;
 mod c_pointer_checks;
@@ -234,6 +232,7 @@ mod types;
 mod unset_reads;
 mod upcast;
 mod view_options;
+mod view_table;
 mod view_unswitch;
 mod view_unswitch_addrs;
 mod view_unswitch_handover;
@@ -269,7 +268,6 @@ pub(crate) use glue::Glue;
 use glue::VtableKey;
 #[cfg(test)]
 pub(crate) use glue::{inspect_key, inspect_quote};
-
 #[cfg(test)]
 pub(crate) use lower_profile::PASSES;
 
@@ -297,18 +295,17 @@ struct Cx<'h> {
     prelude_proxy: Option<Option<TyId>>,
     /// The prelude's `Proxy.__view` (any_view.rs), once looked up.
     view_fn: Option<Option<DefId>>,
-    /// The standard library's functions by qualified name, built on the first lookup of the
-    /// JSON glue (json/reader.rs `json_std_fn`): one map, not a scan of every def per call.
     /// The roots of the class hierarchies whose dispose hooks may keep `this`
     /// (`type_kinds::keeping_roots`), found on first use.
     keeps_roots: std::cell::OnceCell<rustc_hash::FxHashSet<velt_sema::hir::DefId>>,
     /// Each class hierarchy's `Disposed`-table link slot (`Cx::disposed_link_slot`), by root;
     /// none for one with a generic class. Found in one pass on first use.
     link_slots: std::cell::OnceCell<FxHashMap<DefId, Option<i128>>>,
+    /// The standard library's functions by qualified name, built on the first lookup of the
+    /// JSON glue (json/reader.rs `json_std_fn`): one map, not a scan of every def per call.
     std_fns: std::cell::OnceCell<FxHashMap<&'h str, DefId>>,
-    /// The first function or class of each name and their modules, built on the first lookup
-    /// of a std definition (std_defs.rs): one map, not a scan of every def per call (7% of a
-    /// build's lowering).
+    /// The first function or class of each name, and its module, built on first use
+    /// (std_defs.rs): one map, not a scan of every def per call (7% of a build's lowering).
     prelude_defs: std::cell::OnceCell<std_defs::StdDefs<'h>>,
     /// The class roots of the targets of `weak` fields, built on first use (weak_fields.rs
     /// `slot_target`).
@@ -319,12 +316,12 @@ struct Cx<'h> {
     /// The generic unions a method called through `any` by name returns, built on first use
     /// (any_generator.rs `generic_union_boxed`).
     any_call_unions: std::cell::OnceCell<FxHashSet<DefId>>,
-    /// Report every use of a captured variable's cell to the debug runtime (cells.rs,
-    /// `LowerOptions::cell_checks`).
+    /// Report each use of a captured variable's cell to the debug runtime (`cell_checks`).
     cell_checks: bool,
-    /// Lower std's allocator hooks with the first runtime allocator call of each kind
-    /// (`LowerOptions::heap_hooks`).
+    /// Lower std's allocator hooks with the first allocator call of each kind (`heap_hooks`).
     heap_hooks: bool,
+    /// End `velt_main` and every exit with the checking allocator's report (`heap_checks`).
+    heap_checks: bool,
     /// The target triple, for C and host functions (`LowerOptions::target`).
     target: String,
     /// CPU checks known while lowering (cpu_checks.rs).
@@ -336,8 +333,7 @@ struct Cx<'h> {
     unreduced: Vec<TyId>,
     /// Closures whose last parameter is a rest parameter (`abi.rs` `rest_tuple_params`).
     rest_closures: FxHashSet<DefId>,
-    /// Instantiations a spread of a generic value into a call's rest can't serve
-    /// (`array/spread_param.rs`).
+    /// Instantiations a spread of a generic value into a rest can't serve (array/spread_param.rs).
     spread_errors: Vec<velt_common::Diagnostic>,
     /// C functions called with a signature their symbol already has another one of (c_call.rs).
     c_clashes: Vec<velt_common::Diagnostic>,
@@ -424,6 +420,10 @@ struct Cx<'h> {
     sched_steps: bool,
     /// Did sema declare module_blocks.velt's hooks in its object (sched.rs `module_hook_live`)?
     module_hooks_declared: std::cell::OnceCell<bool>,
+    /// The first `declare`d function of each symbol and name, built on the first call of a
+    /// prebuilt hook sema declared (hook_calls.rs `hook_declared`): one map, not a scan of every
+    /// def per string copy and drop (3% of a debug build of a large program).
+    hook_externs: std::cell::OnceCell<FxHashMap<&'h str, DefId>>,
     held: Option<Vec<(FuncId, Work)>>, // module state's accesses, until main is built (drain)
     statics_table: Option<StaticId>,   // the process statics' table, its release to fill in
     /// The class id number of each `struct` type with an interface table (class_test.rs
@@ -711,7 +711,7 @@ struct FnLower<'c, 'h> {
     super_call: bool,
     /// The location of the top-level `await` lowered last (velt_sema's `top_level_await.rs`
     /// marks each with `topLevelAwaitAt(site)`): a suspension from here on tells the executor it
-    /// waits there (`velt_rt_tla_at`, async_fn/suspend.rs), only when it really suspends.
+    /// waits there (`schedTlaAt`, async_fn/suspend.rs), only when it really suspends.
     tla_site: Option<velt_common::Span>,
     /// Building `Glue::Same`: objects inside the compared values compare by identity (same.rs).
     same_mode: bool,

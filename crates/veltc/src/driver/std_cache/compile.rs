@@ -91,6 +91,9 @@ pub(super) fn program_of(
             add(c, &mut order);
         }
     }
+    for c in select::heap_hooks(program, &bodies) {
+        add(c, &mut order);
+    }
     for c in statics::functions(program, &reached) {
         add(c, &mut order);
     }

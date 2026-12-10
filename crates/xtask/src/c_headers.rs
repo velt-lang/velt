@@ -20,6 +20,7 @@ pub const TESTS: &[&str] = &[
     "c_struct_headers",
     "c_struct_by_value",
     "c_struct_varargs",
+    "c_struct_export",
 ];
 
 const PATHS: &[&str] = &[
@@ -102,6 +103,8 @@ const PATHS: &[&str] = &[
     "scripts/abi-cross.sh",
     "crates/velt_vir/src/lower/c_struct_call.rs",
     "crates/velt_vir/src/lower/c_struct_wasm.rs",
+    "crates/velt_vir/src/lower/c_export.rs",
+    "crates/velt_vir/src/lower/c_export_struct.rs",
     "crates/velt_vir/src/lower/c_call.rs",
     "crates/velt_codegen_llvm/src/c_struct.rs",
     "crates/velt_codegen_llvm/src/function/terminator.rs",
@@ -172,7 +175,7 @@ mod tests {
             "(all() - binary_id(veltc::golden)) - (binary_id(veltc::c_headers) \
              | binary_id(veltc::c_constants) | binary_id(veltc::c_sources) \
              | binary_id(veltc::c_export) | binary_id(veltc::c_struct_pointers) \
-             | binary_id(veltc::c_struct_headers) | binary_id(veltc::c_struct_by_value) | binary_id(veltc::c_struct_varargs))"
+             | binary_id(veltc::c_struct_headers) | binary_id(veltc::c_struct_by_value) | binary_id(veltc::c_struct_varargs) | binary_id(veltc::c_struct_export))"
         );
     }
 }

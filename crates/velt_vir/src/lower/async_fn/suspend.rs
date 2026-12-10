@@ -28,6 +28,7 @@ use std::rc::Rc;
 
 use super::AsyncInfo;
 use crate::lower::cleanup::Awaited;
+use crate::lower::hook_calls::{self as hooks, ty, HookTy};
 use crate::lower::operand::proj;
 use crate::lower::rt::Rt;
 use crate::lower::sequence::Later;
@@ -139,14 +140,14 @@ impl FnLower<'_, '_> {
         self.cx.tla_mark() == Some(d) && !self.in_std()
     }
 
-    /// The top level suspends at the `await` marked last: `velt_rt_tla_at(site)` (the executor
-    /// in Velt's `schedTlaAt` natively, sched.rs; velt_rt_wasm's on WebAssembly), on the
-    /// suspending path only, so an `await` that goes straight on costs nothing.
+    /// The top level suspends at the `await` marked last: the executor's `schedTlaAt(site)`
+    /// (sched.velt), on the suspending path only, so an `await` that goes straight on costs
+    /// nothing.
     fn tla_suspends(&mut self) {
         if let Some(span) = self.tla_site {
             let site = self.source_location(span);
             let a = self.operand_addr(site, Ty::Agg(crate::vir::STR_AGG));
-            self.call_rt(Rt::TlaAt, vec![a], None);
+            hooks::sched_tla_at(self, ty::Str::arg(a)).emit(self);
         }
     }
 

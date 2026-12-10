@@ -340,6 +340,18 @@ fn a_null_in_a_non_null_pointer_field_of_a_result_stops_the_call() {
     }
 }
 
+/// The C functions [`signatures`] compares.
+const LIB: &[&str] = &[
+    "mk",
+    "chk",
+    "echo",
+    "late_",
+    "big_after",
+    "null_ptr",
+    "nw_",
+    "nn_",
+];
+
 /// The conventions this machine can't run (Win64, Apple's arm64, arm64 Windows, and arm64 Linux
 /// without an emulator): every C function's signature in the LLVM IR of a release build for the target, as
 /// clang (zig's) declares the same C function for it. A struct in registers is its words where
@@ -400,8 +412,8 @@ fn signatures_match_clangs_on_the_other_targets() {
             .output()
             .unwrap();
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-        let theirs = signatures(&std::fs::read_to_string(&ll).unwrap(), "define");
-        let ours = signatures(&ir, "declare");
+        let theirs = signatures(&std::fs::read_to_string(&ll).unwrap(), "define", LIB);
+        let ours = signatures(&ir, "declare", LIB);
         let mut compared = 0;
         for (name, sig) in &theirs {
             if target.starts_with("aarch64") && on_the_arm64_stack.contains(&name.as_str()) {
@@ -425,54 +437,6 @@ fn signatures_match_clangs_on_the_other_targets() {
         }
         assert!(compared > 60, "{target}: only {compared} compared");
     }
-}
-
-/// The C functions of the test's library in LLVM IR `ir` (lines starting with `kw`), each with
-/// its result's and parameters' registers: `int`, `float`, `double`, `ptr`, `sret`, or `hfa` for a
-/// result of floats only.
-fn signatures(
-    ir: &str,
-    kw: &str,
-) -> std::collections::BTreeMap<String, (Vec<String>, Vec<String>)> {
-    let mut out = std::collections::BTreeMap::new();
-    for line in ir.lines().filter(|l| l.starts_with(kw)) {
-        let Some(at) = line.find('@') else { continue };
-        let rest = &line[at + 1..];
-        let Some(open) = rest.find('(') else { continue };
-        let name = rest[..open].trim_matches('"').to_string();
-        let lib = [
-            "mk",
-            "chk",
-            "echo",
-            "late_",
-            "big_after",
-            "null_ptr",
-            "nw_",
-            "nn_",
-        ];
-        if !lib.iter().any(|p| name.starts_with(p)) {
-            continue;
-        }
-        let params = &rest[open + 1..rest.rfind(')').unwrap_or(rest.len())];
-        let ret = types(&line[kw.len()..at]).pop().unwrap_or_default();
-        let ret = match ret.as_slice() {
-            w if !w.is_empty() && w.iter().all(|t| t == "float" || t == "double") => {
-                vec!["hfa".to_string()]
-            }
-            [s] if s.starts_with("%struct.") => vec!["hfa".to_string()],
-            _ => ret,
-        };
-        let ps = split_top(params)
-            .into_iter()
-            .flat_map(|p| match (p.contains("sret"), p.contains("byval")) {
-                (true, _) => vec!["sret".to_string()],
-                (_, true) => vec!["byval".to_string()],
-                _ => types(&p).into_iter().next().unwrap_or_default(),
-            })
-            .collect();
-        out.insert(name, (ret, ps));
-    }
-    out
 }
 
 /// What the WebAssembly programs print: every shape both ways, and [`LATE_CALLS`].

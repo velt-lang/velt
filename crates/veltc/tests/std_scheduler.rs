@@ -11,6 +11,7 @@ use std::path::Path;
 use no_window::command;
 
 mod no_window;
+mod rc_stats;
 mod runtime_support;
 mod test_dir;
 
@@ -145,10 +146,8 @@ fn prints_freeing_all_runs(name: &str, src: &str, want: &str, runs: usize) {
                 }
                 return;
             };
-            let blocks = stats
-                .split_whitespace()
-                .find_map(|w| w.strip_prefix("blocks="))
-                .and_then(|b| b.split_once('/'))
+            // Blocks and heap strings together (`rc_stats::balance`).
+            let blocks = rc_stats::balance(stats)
                 .unwrap_or_else(|| panic!("{name}: no block counts in {stats}"));
             assert_eq!(
                 blocks.0, blocks.1,

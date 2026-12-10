@@ -163,6 +163,7 @@ table! {
     lang_hooks_sched_host => "lang/hooks/sched_host",
     lang_hooks_sched_io => "lang/hooks/sched_io",
     lang_hooks_sched_node_report => "lang/hooks/sched_node_report",
+    lang_hooks_sched_node_handed => "lang/hooks/sched_node_handed",
     lang_hooks_sched_node_transfer => "lang/hooks/sched_node_transfer",
     lang_hooks_sched_race => "lang/hooks/sched_race",
     lang_hooks_sched_share => "lang/hooks/sched_share",
@@ -170,6 +171,7 @@ table! {
     lang_hooks_sched_share_alias => "lang/hooks/sched_share_alias",
     lang_hooks_sched_spawn => "lang/hooks/sched_spawn",
     lang_hooks_sched_yield => "lang/hooks/sched_yield",
+    lang_hooks_str_core => "lang/hooks/str_core",
     lang_hooks_str_key => "lang/hooks/str_key",
     lang_hooks_str_order => "lang/hooks/str_order",
     lang_hooks_panic => "lang/hooks/panic",
@@ -181,6 +183,7 @@ table! {
     lang_hooks_tuple_view => "lang/hooks/tuple_view",
     lang_hooks_uncaught => "lang/hooks/uncaught",
     lang_hooks_unwind => "lang/hooks/unwind",
+    lang_hooks_views => "lang/hooks/views",
     lang_hooks_weak => "lang/hooks/weak",
     lang_import_meta => "lang/import_meta",
     /// The compiler's intrinsics, declared (`@intrinsic declare function`; std-layout.md §10).
