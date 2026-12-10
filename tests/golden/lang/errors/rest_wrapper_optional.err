@@ -1,0 +1,1 @@
+rest_wrapper_optional.velt:7:39: error: a `() => string` converts to `(f64 | undefined) => string` by passing it only the first arguments, and this program makes a `() => string` from a function taking parameters `() => string` doesn't list

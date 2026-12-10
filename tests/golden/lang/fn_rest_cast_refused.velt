@@ -1,8 +1,8 @@
 // A function with a rest parameter cast to a function type (or callable object type) whose
-// calls pass the rest parameter nothing (#2787): refused. TypeScript keeps the function, so a
-// later call through a type with more parameters passes the arguments on in Node (`k(5)` gives
-// 1 there); Velt's function of the cast type would be called without them. Declaring the call
-// with a rest parameter (`{ (...args: unknown[]): T }`) converts as Node runs it.
+// calls pass the rest parameter nothing (#2787): refused, but for an arrow taking only `...args:
+// unknown[]`, a rest wrapper that passes on the arguments of later calls (#4412,
+// rest_wrapper_cast). TypeScript keeps the function, so a call through a type with more parameters
+// passes them on in Node; Velt's function of the cast type would be called without them.
 interface Injectable<T> {
   (): T;
 }
@@ -11,9 +11,9 @@ function count(...args: unknown[]): number {
   return args.length;
 }
 
-const h = ((...args: unknown[]) => args.length) as () => number;
+const h = ((...args: number[]) => args.length) as () => number;
 const k: (n: number) => number = h;
-const i = ((...args: unknown[]) => args.length) as Injectable<number>;
+const i = ((...args: number[]) => args.length) as Injectable<number>;
 const j = count as () => number;
 const one = ((a: number, ...rest: number[]) => a + rest.length) as (a: number) => number;
 // Refused by the operand's type, whatever the expression: a field and a call's result.

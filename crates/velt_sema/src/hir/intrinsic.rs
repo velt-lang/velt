@@ -172,6 +172,8 @@ pub enum Intrinsic {
     /// `(v: borrow T) -> bool`: `Object.isFrozen(v)`, a freezable value's or array's mark (#3513);
     /// true for a primitive and for a frozen literal's type (readonly fields), else false (#2623)
     IsFrozen,
+    IsRestWrapper, // `(f: borrow fn) -> bool`: `FnWrapped::Rest`, or a rest entry? (#4412, #4681)
+    RestOf, // `(f: borrow) -> (...args: unknown[]) => R`, owned: its function or entry, shared.
     /// std only (std/prelude/promise.velt): `transfer<T>(value: T) -> T`, the value made safe for
     /// another task (moved where this task held the only reference, deep-copied where it is still
     /// shared; velt_vir transfer.rs), like a `spawn` argument. Also emitted by sema around a value
@@ -278,7 +280,6 @@ pub enum Intrinsic {
     FAbs,
     /// `shared(x)` (user-visible) -> `Shared<T>`
     SharedNew,
-
     // M3 async & concurrency (user-visible builtins; https://veltlang.com/docs/reference/async/)
     /// `spawn(p: Promise<T>): Promise<T>` — start now on the runtime, returns a join handle.
     Spawn,
@@ -390,7 +391,6 @@ pub enum Intrinsic {
     ContextEnter,
     /// std only: `contextLeave(prev: u64)`: `prev` (`ContextEnter`'s result) is current. Additive.
     ContextLeave,
-
     // M4 JSON (compile-time generated glue over the rt JSON reader)
     /// std only: `strCharCodeAt(s: borrow string, i: i64) -> i64` — the byte at `i`, or -1 when
     /// out of range (`s.charCodeAt(i)`, POC byte model); inline code, no call.

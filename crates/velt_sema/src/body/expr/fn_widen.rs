@@ -94,7 +94,10 @@ impl FnCx<'_, '_> {
                 {
                     self.cx.note_hide(exp, span, true);
                 }
-                self.cx.note_fn_widen(from, exp, span, exact);
+                match self.unwraps_rest(from, exp) {
+                    true => (self.cx).note_fn_widen_unwrapping(from, exp, span, exact),
+                    false => self.cx.note_fn_widen(from, exp, span, exact),
+                }
                 Ok(w)
             }
             _ => {
