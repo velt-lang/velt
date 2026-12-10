@@ -367,11 +367,14 @@ fn copy_tree(from: &Path, to: &Path) {
 /// start-up check of the CPU before `main` (`std_hooks` `cpu_start`), and std's writer of stdout
 /// and stderr, asked for its mode before and flushed after it (`init_output`, `flush_for_exit`).
 /// The writer's buffer has a lock word of its own (stdout_lock.velt), not a `Mutex`, so no
-/// program that reaches nothing demands `mutex`. A build that links the writer's prebuilt object
-/// does not load out_native.
-const EVERY_PROGRAM: [&str; 2] = [
+/// program that reaches nothing demands `mutex`. And std's copy and drop of a string
+/// (std/lang/hooks/str_core.velt), which lowering calls for every copy and drop of a heap string,
+/// so sema declares them in every program (`lazy_std` `string_core`). A build that links the
+/// writer's or the string core's prebuilt object does not load its module.
+const EVERY_PROGRAM: [&str; 3] = [
     velt_common::std_module!(lang_hooks_cpu),
     velt_common::std_module!(lang_hooks_out_native),
+    velt_common::std_module!(lang_hooks_str_core),
 ];
 
 /// The editor checks every body of the prelude, and still demands only what `velt check` would
@@ -399,10 +402,10 @@ fn the_editor_demands_nothing_for_code_that_nothing_reaches() {
     assert_eq!(demanded, EVERY_PROGRAM, "{:?}", ide.1);
 }
 
-/// Every program runs std's start-up check of the CPU and std's writer ([`EVERY_PROGRAM`]), so what
-/// they reach is in every program's module set: they reach no number printing module on any target
-/// (on arm64 macOS a module constant of a class once brought in the integer printer,
-/// `number_text`, for every program).
+/// Every program runs std's start-up check of the CPU, std's writer and the string core
+/// ([`EVERY_PROGRAM`]), so what they reach is in every program's module set: they reach no number
+/// printing module on any target (on arm64 macOS a module constant of a class once brought in the
+/// integer printer, `number_text`, for every program).
 #[test]
 fn the_start_up_check_and_the_writer_load_no_number_printing_on_any_target() {
     let dir = tempfile::tempdir().unwrap();

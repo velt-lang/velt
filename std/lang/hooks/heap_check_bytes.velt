@@ -1,0 +1,113 @@
+// velt/lang/hooks (internal): the bytes of std's checking allocator's blocks (heap_check.velt), as
+// velt_rt's `debug_alloc.rs` lays them out, so that a block either side made can be freed by the
+// other: `max(align, 16)` bytes in front, whose last 16 are the header (the magic `LIVE` or
+// `FREED` and the size) and the rest the canary byte; the user's bytes; 16 canary bytes after.
+// The whole is one mimalloc block aligned to `max(align, 16)`.
+
+import { Ptr } from "velt/ffi";
+import { addressLoad, addressStore, inline } from "velt/lang/intrinsics";
+
+declare c("c") function mi_malloc_aligned$check(size: usize, alignment: usize): Ptr<u8> | null;
+declare c("c") function mi_free$check(p: Ptr<u8> | null): void;
+declare c("c") function memset$check(dst: Ptr<u8> | null, c: i32, n: usize): Ptr<u8> | null;
+
+/** The header's magic of a live block, and of a freed one (in quarantine). */
+export const LIVE: u64 = 0x564149534c495645;
+export const FREED: u64 = 0x5641495346524545;
+/** A fresh block's bytes, and the canaries'. */
+export const ALLOC_FILL: u8 = 0xcd;
+export const CANARY: u8 = 0xfd;
+/** The header's size, and the canary's after the block. */
+export const HEADER: usize = 16;
+export const TAIL: usize = 16;
+
+/** Address `a` as a C pointer argument; 0 passes `NULL`. */
+@inline("always")
+function ptr(a: usize): Ptr<u8> | null {
+  // SAFETY: only passed to the C library and mimalloc, as a block they gave, or `NULL`.
+  return unsafe { Ptr.orNull<u8>(a) };
+}
+
+/** The address a C function returned; 0 for `NULL`. */
+@inline("always")
+function addr(p: Ptr<u8> | null): usize {
+  if (p === null) {
+    return 0;
+  }
+  return Ptr.addressOf(p);
+}
+
+/** The bytes in front of a block aligned to `align`: the header and canaries. */
+@inline("always")
+export function front(align: usize): usize {
+  return align > HEADER ? align : HEADER;
+}
+
+/** A mimalloc block for `size` bytes aligned to `align` and their padding: its start, 0 if refused. */
+export function outerAlloc(size: usize, align: usize): usize {
+  const f = front(align);
+  // SAFETY: a plain allocation; the caller checks the result.
+  return addr(unsafe { mi_malloc_aligned$check(f + size + TAIL, f) });
+}
+
+/** Gives back the mimalloc block of the user block at `p` (aligned to `align`). */
+export function outerFree(p: usize, align: usize): void {
+  // SAFETY: the block `outerAlloc` (here or in velt_rt's `DebugAlloc`) made, freed once.
+  unsafe {
+    mi_free$check(ptr(p - front(align)));
+  }
+}
+
+/** Fills the `n` bytes at `p` with `byte`. */
+export function fill(p: usize, byte: u8, n: usize): void {
+  // SAFETY: `n` bytes of a block the caller owns.
+  unsafe {
+    memset$check(ptr(p), byte as i32, n);
+  }
+}
+
+/** Are the `n` bytes at `p` all `byte`? */
+export function allAre(p: usize, byte: u8, n: usize): bool {
+  for (let i: usize = 0; i < n; i++) {
+    // SAFETY: as `fill`.
+    if (unsafe { addressLoad<u8>(p + i) } != byte) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Fills the `n` bytes at `p` with the poison `word`, repeated (a shorter tail its first bytes). */
+export function poisonFill(p: usize, word: u64, n: usize): void {
+  const words = n / 8;
+  for (let k: usize = 0; k < words; k++) {
+    // SAFETY: as `fill`; a block's bytes are 8-aligned from its start.
+    unsafe {
+      addressStore<u64>(p + 8 * k, word);
+    }
+  }
+  for (let i: usize = 8 * words; i < n; i++) {
+    // SAFETY: as `fill`.
+    unsafe {
+      addressStore<u8>(p + i, ((word >> (8 * ((i % 8) as u64))) & 0xff) as u8);
+    }
+  }
+}
+
+/** Do the `n` bytes at `p` still hold the poison `word`, as `poisonFill` wrote it? */
+export function isPoisoned(p: usize, word: u64, n: usize): bool {
+  const words = n / 8;
+  for (let k: usize = 0; k < words; k++) {
+    // SAFETY: a quarantined block's bytes, which stay allocated until it leaves the quarantine.
+    if (unsafe { addressLoad<u64>(p + 8 * k) } != word) {
+      return false;
+    }
+  }
+  for (let i: usize = 8 * words; i < n; i++) {
+    // SAFETY: as above.
+    if (unsafe { addressLoad<u8>(p + i) } != ((word >> (8 * ((i % 8) as u64))) & 0xff) as u8) {
+      return false;
+    }
+  }
+  return true;
+}

@@ -18,6 +18,7 @@ fn finder(dir: &Path) -> Finder {
         seen: Mutex::default(),
         jit: None,
         debug_runtime: false,
+        heap: crate::driver::heap_hooks::ObjectHeap::Runtime,
     }
 }
 

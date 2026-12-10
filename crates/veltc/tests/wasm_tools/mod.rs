@@ -20,9 +20,26 @@ pub fn for_node(path: &Path) -> PathBuf {
     }
 }
 
+/// The `rustc` of the cargo that runs these tests (`CARGO`), next to it, else the one on `PATH`.
+/// The one on `PATH` may be rustup's proxy, which picks a toolchain by the working directory and
+/// the environment, as does a compiler wrapper's server (sccache) running it: on a machine whose
+/// default toolchain lacks the WebAssembly targets, the runtime library's build failed with
+/// "can't find crate for `core`" while the pinned toolchain had them.
+fn toolchain_rustc() -> PathBuf {
+    let cargo = Path::new(env!("CARGO"));
+    let rustc = cargo.with_file_name(format!("rustc{}", std::env::consts::EXE_SUFFIX));
+    match rustc.is_file() {
+        true => rustc,
+        false => PathBuf::from("rustc"),
+    }
+}
+
+/// Whether the toolchain that builds the runtime library ([`build_runtime`]) has `triple`'s
+/// standard library.
 pub fn has_rust_target(triple: &str) -> bool {
-    let Ok(out) = crate::no_window::command("rustc")
+    let Ok(out) = crate::no_window::command(toolchain_rustc())
         .args(["--print", "sysroot"])
+        .current_dir(root())
         .output()
     else {
         return false;
@@ -62,6 +79,7 @@ pub fn missing_tools(triple: &str, runner: &str) -> Option<String> {
             !prebuilt(),
             "VELT_RT_WASM_PREBUILT=1, but {missing} is not available"
         );
+        eprintln!("NOTE: {triple} not tested: {missing} is not available");
     }
     missing
 }
@@ -77,6 +95,7 @@ pub fn build_runtime(root: &Path, triple: &str) {
     }
     let st = crate::no_window::command(env!("CARGO"))
         .args(["build", "-p", "velt_rt_wasm", "--target", triple])
+        .env("RUSTC", toolchain_rustc())
         .current_dir(root)
         .status()
         .expect("cargo build -p velt_rt_wasm");

@@ -19,8 +19,13 @@ pub static velt_process_str_epoch: AtomicU64 = AtomicU64::new(0);
 #[no_mangle]
 pub static velt_process_clock_frequency: AtomicU64 = AtomicU64::new(0);
 
+/// `HEAP_CHECK`: std's checking allocator, which the JIT doesn't use (driver/heap_hooks.rs): its
+/// word stays 0.
+#[no_mangle]
+pub static velt_process_heap_check: AtomicU64 = AtomicU64::new(0);
+
 /// Each word's symbol and address, for the JIT session's symbol table.
-pub(crate) fn words() -> [(&'static str, *const u8); 2] {
+pub(crate) fn words() -> [(&'static str, *const u8); 3] {
     [
         (
             "velt_process_str_epoch",
@@ -29,6 +34,10 @@ pub(crate) fn words() -> [(&'static str, *const u8); 2] {
         (
             "velt_process_clock_frequency",
             &velt_process_clock_frequency as *const AtomicU64 as *const u8,
+        ),
+        (
+            "velt_process_heap_check",
+            &velt_process_heap_check as *const AtomicU64 as *const u8,
         ),
     ]
 }

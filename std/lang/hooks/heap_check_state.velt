@@ -1,0 +1,233 @@
+// velt/lang/hooks (internal): the state of std's checking allocator (heap_check.velt): its mode
+// and one raw block, made when the mode turns on, that holds the `VELT_RC_STATS` block counts, the
+// quarantine of freed blocks, the guard's poison word and the report's buffer. The process static
+// `HEAP_CHECK` holds the mode bits and the block's address, so the prebuilt objects a build links
+// count and quarantine with the program (velt_common `std_hooks/prebuilt.rs`, "State"). Nothing
+// here allocates through the hooks: the block comes from mimalloc directly, and every lock is a
+// word the waiting thread spins on, giving its core away (`#thread-yield`).
+
+import { Ptr } from "velt/ffi";
+import {
+  addressAtomicCas,
+  addressAtomicStore,
+  addressLoad,
+  addressStore,
+  inline,
+} from "velt/lang/intrinsics";
+import { isPoisoned, outerFree } from "./heap_check_bytes";
+import { HEAP_CHECK } from "./process_statics";
+import { yieldThread } from "#thread-yield";
+
+declare c("c") function mi_zalloc_aligned$check(size: usize, alignment: usize): Ptr<u8> | null;
+
+/** The mode's bits in `HEAP_CHECK`: decided, blocks checked, blocks counted. */
+export const DECIDED: u64 = 1;
+export const CHECKS: u64 = 2;
+export const COUNTS: u64 = 4;
+const MODE_BITS: u64 = 15;
+
+/** The state block's words. */
+const Q_LOCK: usize = 0;
+const Q_HEAD: usize = 8;
+const Q_LEN: usize = 16;
+const Q_BYTES: usize = 24;
+const C_LOCK: usize = 32;
+const C_ALLOCATED: usize = 40;
+const C_FREED: usize = 48;
+const C_FROZEN: usize = 56;
+/** The poison word of freed blocks, and the guard's reservation (heap_check_guard). */
+export const POISON: usize = 64;
+export const GUARD_START: usize = 72;
+/**
+ * The report's buffer: taken by the first report (0: free), a word for Windows' count written,
+ * then its 256 bytes.
+ */
+export const REPORT_TAKEN: usize = 80;
+export const SCRATCH: usize = 88;
+export const REPORT_BUF: usize = 96;
+export const REPORT_SIZE: usize = 256;
+/** Room for the fault handler's `sigaction`s: the previous two and its own (256 bytes each). */
+export const ACTIONS: usize = 352;
+/** Set by the program's end, which runs once (heap_check.velt `blockEnd`). */
+export const ENDED: usize = 1120;
+/** The counters' line at the end (`rc stats: …`). */
+export const LINE_BUF: usize = 1152;
+/** The quarantine's ring: `(address, size, alignment)` per block. */
+const RING: usize = 1280;
+export const QUARANTINE_BLOCKS: usize = 16384;
+export const QUARANTINE_BYTES: usize = 67108864;
+const STATE_SIZE: usize = 1280 + 16384 * 24;
+
+/** The byte poison: freed blocks hold it when the guard reserved nothing. */
+export const BYTE_POISON: u64 = 0xa5a5a5a5a5a5a5a5;
+
+@inline("always")
+export function ld(a: usize): usize {
+  // SAFETY: a word of the state block, or of a block the caller owns.
+  return unsafe { addressLoad<usize>(a) };
+}
+
+@inline("always")
+export function st(a: usize, v: usize): void {
+  // SAFETY: as `ld`.
+  unsafe {
+    addressStore<usize>(a, v);
+  }
+}
+
+/**
+ * The mode word: 0 before `velt_main` starts. Read with acquire: the state block it names was
+ * filled in before it was published.
+ */
+@inline("always")
+export function mode(): u64 {
+  return HEAP_CHECK.load("acquire");
+}
+
+/** The state block of mode word `w` (0: none). */
+@inline("always")
+export function stateOf(w: u64): usize {
+  return (w & ~MODE_BITS) as usize;
+}
+
+/**
+ * Makes the state for `bits` (`CHECKS`, `COUNTS`) and publishes the mode: once, by
+ * `velt_main`'s first call. The state block's address, or 0 without one.
+ */
+export function publish(bits: u64): usize {
+  if (bits == 0) {
+    HEAP_CHECK.store(DECIDED, "release");
+    return 0;
+  }
+  // SAFETY: a zeroed block of the state's size, freed never (it lives as long as the process).
+  const p = unsafe { mi_zalloc_aligned$check(STATE_SIZE, 16) };
+  if (p === null) {
+    HEAP_CHECK.store(DECIDED, "release");
+    return 0;
+  }
+  const s = Ptr.addressOf(p);
+  st(s + POISON, BYTE_POISON as usize);
+  HEAP_CHECK.store((s as u64) | bits | DECIDED, "release");
+  return s;
+}
+
+/** Takes the lock word at `a`: spins, giving the core away while another thread holds it. */
+export function lock(a: usize): void {
+  // SAFETY: a word of the state block, changed only atomically.
+  while (unsafe { addressAtomicCas<u64>(a, 0, 1, "acquire", "relaxed") } != 0) {
+    yieldThread();
+  }
+}
+
+/** Takes the lock word at `a` if nobody holds it. */
+export function tryLock(a: usize): bool {
+  // SAFETY: as `lock`.
+  return unsafe { addressAtomicCas<u64>(a, 0, 1, "acquire", "relaxed") } == 0;
+}
+
+export function unlock(a: usize): void {
+  // SAFETY: as `lock`; the caller holds it.
+  unsafe {
+    addressAtomicStore<u64>(a, 0, "release");
+  }
+}
+
+/** A block was allocated (`VELT_RC_STATS=1`): counted unless the counts are frozen. */
+export function counted(s: usize, freed: bool): void {
+  lock(s + C_LOCK);
+  if (ld(s + C_FROZEN) == 0) {
+    const at = s + (freed ? C_FREED : C_ALLOCATED);
+    st(at, ld(at) + 1);
+  }
+  unlock(s + C_LOCK);
+}
+
+/**
+ * Freezes the counts: what tasks still running allocate after the report is not counted
+ * (velt_rt's `BlockCount`, #804). They are read after it (`allocated`, `freed`).
+ */
+export function freeze(s: usize): void {
+  lock(s + C_LOCK);
+  st(s + C_FROZEN, 1);
+  unlock(s + C_LOCK);
+}
+
+/** The blocks counted as allocated, and as freed. */
+export function allocated(s: usize): usize {
+  return ld(s + C_ALLOCATED);
+}
+
+export function freed(s: usize): usize {
+  return ld(s + C_FREED);
+}
+
+/** The poison word of freed blocks. */
+@inline("always")
+export function poison(s: usize): u64 {
+  return ld(s + POISON) as u64;
+}
+
+/**
+ * Parks the freed block `p` (`size` bytes, `align`) in the quarantine; once it is full, gives
+ * back the oldest blocks, each of which must still hold the poison: else the address of the
+ * first that doesn't (its size at `REPORT_BUF`), which the caller reports, still locked out; 0
+ * when all is well.
+ */
+export function park(s: usize, p: usize, size: usize, align: usize): usize {
+  lock(s + Q_LOCK);
+  const word = poison(s);
+  while (
+    ld(s + Q_LEN) == QUARANTINE_BLOCKS ||
+    (ld(s + Q_LEN) > 0 && ld(s + Q_BYTES) + size > QUARANTINE_BYTES)
+  ) {
+    const at = s + RING + ld(s + Q_HEAD) * 24;
+    const op = ld(at);
+    const osize = ld(at + 8);
+    st(s + Q_HEAD, (ld(s + Q_HEAD) + 1) % QUARANTINE_BLOCKS);
+    st(s + Q_LEN, ld(s + Q_LEN) - 1);
+    st(s + Q_BYTES, ld(s + Q_BYTES) - osize);
+    if (!isPoisoned(op, word, osize)) {
+      st(s + REPORT_BUF, osize);
+      return op;
+    }
+    outerFree(op, ld(at + 16));
+  }
+  const at = s + RING + ((ld(s + Q_HEAD) + ld(s + Q_LEN)) % QUARANTINE_BLOCKS) * 24;
+  st(at, p);
+  st(at + 8, size);
+  st(at + 16, align);
+  st(s + Q_LEN, ld(s + Q_LEN) + 1);
+  st(s + Q_BYTES, ld(s + Q_BYTES) + size);
+  unlock(s + Q_LOCK);
+  return 0;
+}
+
+/**
+ * The first block in the quarantine whose poison was overwritten, 0 when none (its size at
+ * `REPORT_BUF`). Skipped (0) while another thread holds the lock: waiting could hang the exit
+ * (#297), and that thread may be giving blocks back.
+ */
+export function modified(s: usize): usize {
+  if (!tryLock(s + Q_LOCK)) {
+    return 0;
+  }
+  const word = poison(s);
+  const head = ld(s + Q_HEAD);
+  const len = ld(s + Q_LEN);
+  for (let k: usize = 0; k < len; k++) {
+    const at = s + RING + ((head + k) % QUARANTINE_BLOCKS) * 24;
+    if (!isPoisoned(ld(at), word, ld(at + 8))) {
+      st(s + REPORT_BUF, ld(at + 8));
+      return ld(at);
+    }
+  }
+  unlock(s + Q_LOCK);
+  return 0;
+}
+
+/** Changes the word at `a` from `from` to `to`; the word it held. */
+@inline("always")
+export function casWord(a: usize, from: u64, to: u64): u64 {
+  // SAFETY: a word of the state block, changed only atomically.
+  return unsafe { addressAtomicCas<u64>(a, from, to, "acqrel", "acquire") };
+}
