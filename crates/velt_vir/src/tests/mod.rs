@@ -37,6 +37,7 @@ mod hybrid;
 mod inline_hint;
 mod interp;
 mod is_unique;
+mod js_writer;
 mod keeps_walk;
 mod keys;
 mod live_superset;

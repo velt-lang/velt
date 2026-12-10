@@ -362,7 +362,7 @@ impl FnLower<'_, '_> {
                 let v = self.expr(a);
                 let from = self.vty(a.ty);
                 let v = self.cast_to(v, from, Ty::I32);
-                self.call_rt(Rt::Exit, vec![v], None);
+                self.exit_process(v);
                 unit()
             }
             (I::Panic, [a]) => {

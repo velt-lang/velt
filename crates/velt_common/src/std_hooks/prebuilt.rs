@@ -503,10 +503,10 @@ pub fn for_target(object: &str, wasm: bool, host: bool) -> bool {
 /// program loads too (its copy would be state of its own).
 const NATIVE_ONLY: &[&str] = &["lang_hooks_mutex_slow"];
 
-/// The objects that call C functions (weak references' `calloc` and `sched_yield`, std's writer's
-/// `write`): no JS host build links them, as it has no C library; nothing there reaches their
-/// hooks (a JS host's writer is the runtime's, out_rt.velt).
-const C_CALLERS: &[&str] = &["lang_hooks_weak", "lang_hooks_out_native"];
+/// The objects that call C functions (weak references' `calloc` and `sched_yield`): no JS host
+/// build links them, as it has no C library; nothing there reaches their hooks. std's writer's
+/// object is linked there: its writes are the glue's `write` (out_js.velt).
+const C_CALLERS: &[&str] = &["lang_hooks_weak"];
 
 /// Can a hook of signature `sig` be prebuilt: a function, neither generic, `async` nor
 /// throwing, whose parameters are numbers and `bool`s (by value), `&string`s and `&mut string`s,
