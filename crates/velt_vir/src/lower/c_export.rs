@@ -5,7 +5,9 @@
 //! only checks what crosses as a `declare c` call does in the other direction (c_call.rs): a
 //! `Ptr<T>` parameter C passes `NULL` for stops the program (C has no non-null pointer, and the
 //! word would read as `null`, #3094); pointers are the same word on both sides. It calls the
-//! exported function as any call does, with its own ABI (a result through an out-pointer).
+//! exported function as any call does, with its own ABI (a result through an out-pointer). C
+//! structs by value cross as the target's C convention passes them (c_export_struct.rs), which
+//! `Function::c_abi` states.
 //!
 //! A panic that reaches it ends the process: nothing unwinds into C (owner decision (b) on
 //! #2649, until #2008). A panic ends the process anyway unless a `catchPanic` poll is up the
@@ -20,6 +22,7 @@
 use velt_sema::hir::{self, CTy, ExprKind as E, LocalId, UseMode};
 
 use super::c_call;
+use super::c_export_struct::Arrives;
 use super::{unit, Cx, FnLower, LInfo, LState, Work};
 use crate::vir::{Const, Function, Linkage, Operand, Rvalue, Terminator, Ty};
 
@@ -165,22 +168,43 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // On wasm32 `usize` crosses as C's 32-bit `size_t`, as in a call through an address
         // (address_thunk.rs), and is widened for the call.
         let wasm32 = c_call::wasm32(&lw.cx.target);
-        let params: Vec<Ty> = (e.params.iter())
-            .map(|t| c_call::c_vir(*t, wasm32))
-            .collect();
+        // C structs by value: the target's convention places the parameters (c_export_struct.rs).
+        let structs = e.params.contains(&CTy::Struct) || e.ret == CTy::Struct;
+        let tys: Vec<_> = f.params.iter().map(|p| p.ty).collect();
+        let layout = structs.then(|| lw.export_abi((&e.params, &tys), (e.ret, f.ret)));
+        let params: Vec<Ty> = match &layout {
+            Some(l) => l.params.clone(),
+            None => (e.params.iter())
+                .map(|t| c_call::c_vir(*t, wasm32))
+                .collect(),
+        };
+        // The function parameter a declared scalar parameter `k` is.
+        let scalar_at = |k: usize| match layout.as_ref().map(|l| &l.arrives[k]) {
+            Some(&Arrives::Scalar(i)) => i,
+            Some(_) => super::ice("a struct parameter read as a scalar"),
+            None => k,
+        };
         // One HIR local per parameter, as the call's arguments read them: the value itself.
         // The parameters are the function's first locals.
         let locals: Vec<_> = params.iter().map(|&t| lw.new_local(t, None)).collect();
         let mut info = vec![];
         let mut args = vec![];
         for (k, (ct, p)) in e.params.iter().zip(&f.params).enumerate() {
-            let local = locals[k];
             let at = f.span;
             let read = |ty| hir::Expr {
                 kind: E::Local(LocalId(k as u32), UseMode::Copy),
                 ty,
                 span: at,
             };
+            if let CTy::Struct = ct {
+                let how = layout.as_ref().map(|l| &l.arrives[k]);
+                let how = how.unwrap_or_else(|| super::ice("a struct parameter without its C ABI"));
+                let local = lw.export_struct_param(how, &locals, (p.ty, k, &e.name));
+                info.push(LInfo::new(Some(local), p.ty, false, false, LState::Init));
+                args.push(read(p.ty));
+                continue;
+            }
+            let local = locals[scalar_at(k)];
             if let CTy::Ptr { nullable: false } = ct {
                 let v = Operand::Copy(crate::vir::Place::local(local));
                 lw.stop_if_null(v, &format!(
@@ -211,7 +235,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             if lw.cx.transparent_field(p.ty).is_none() {
                 continue;
             }
-            let field = Operand::Copy(crate::vir::Place::local(locals[k]));
+            let field = Operand::Copy(crate::vir::Place::local(locals[scalar_at(k)]));
             let v = lw.wrap_transparent(field, p.ty);
             let vt = lw.cx.ty(p.ty);
             let own = lw.copy_to_temp(v, vt);
@@ -236,8 +260,18 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let v = lw.expr(&call);
         // A `@repr("transparent")` result returns its field.
         let v = lw.unwrap_transparent(v, f.ret).0;
-        let ret = c_call::c_vir(e.ret, wasm32);
+        let ret = layout
+            .as_ref()
+            .map_or(c_call::c_vir(e.ret, wasm32), |l| l.ret);
         let v = match ret {
+            // A struct result: its words, or written through the caller's slot.
+            _ if e.ret == CTy::Struct => {
+                let l = layout
+                    .as_ref()
+                    .unwrap_or_else(|| super::ice("a struct result without its C ABI"));
+                let slot = l.sret.then(|| locals[0]);
+                lw.export_struct_result(v, f.ret, l, slot)
+            }
             Ty::Unit => unit(),
             _ if c_call::narrow(e.ret, wasm32) => lw.rvalue_temp(ret, Rvalue::Cast(v, ret)),
             _ => lw.rvalue_temp(ret, Rvalue::Use(v)),
@@ -251,6 +285,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let mut func = lw.finish(name, params, ret);
         func.linkage = Linkage::Export;
         func.stops_unwind = true;
+        func.c_abi = layout.map(|l| l.abi);
         func
     }
 }

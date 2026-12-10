@@ -18,6 +18,7 @@ import * as rp from "./sched_node_report";
 import * as nc from "./sched_node_catch";
 import * as order from "./sched_order";
 import * as q from "./sched_queue";
+import * as root from "./sched_root";
 import * as dn from "./sched_run_done";
 import * as ri from "./sched_run_input";
 import * as rl from "./sched_run_locals";
@@ -304,7 +305,7 @@ function runEnd(e: usize, k: usize, mode: u32): void {
       order.released(e, k);
     }
     if (stdUsed("nodeTimers") && (end & t.OPENING) !== 0) {
-      opened(e, k, mode, (end & t.HOLDS) !== 0);
+      root.opened(e, k, mode, (end & t.HOLDS) !== 0);
     }
   }
   if (ls.waiting(k)) {
@@ -325,6 +326,9 @@ function runEnd(e: usize, k: usize, mode: u32): void {
   } else if (lt.parks(k)) {
     // Parked for ever: one more poll, which drops its root (sched_task_lost.velt `cancel`).
     m.store32(k + t.T_STATE, t.SCHEDULED);
+  } else if (stdUsed("handedRejections") && t.has(k, t.TIMED)) {
+    // Due sleeps left for a decision that waits (sched_fire.velt `fireDue`): a later turn.
+    tf.yields(k);
   } else {
     const was = m.cas32(k + t.T_STATE, t.RUNNING, t.IDLE);
     if (was === t.RUNNING) {
@@ -339,20 +343,6 @@ function runEnd(e: usize, k: usize, mode: u32): void {
   }
   // One call for all of them, so that its copy here is the only one (a yield's way back).
   ri.requeue(e, k, mode);
-}
-
-/**
- * The first poll of `main`'s root `k` ended (sched_task.velt `OPENING`): a look takes it as not
- * busy from now on, and with other threads at the executor the order moves on, unless its turn's
- * end did (`held`). A look may have passed over its timers before the poll began, whose start
- * cleared the mark `timersAfter` reads.
- */
-@noInline
-function opened(e: usize, k: usize, mode: u32, held: bool): void {
-  t.flags(k, 0, t.OPENING);
-  if (mode !== 0 && !held) {
-    order.busyEnded(e, k);
-  }
 }
 
 /**
