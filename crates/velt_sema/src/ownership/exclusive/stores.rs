@@ -49,13 +49,14 @@ impl Stores {
 
     /// May function `d` run code not known where it is called (`runs_code.rs`)?
     pub fn runs_code_fn(cx: &Ctx, d: DefId) -> bool {
-        cx.runs_code.contains(&d)
+        // A function of std's a check by units leaves out (`lazy_std::walks`) is not known.
+        cx.runs_code.contains(&d) || !crate::body::lazy_std::walks(cx, d)
     }
 
     /// May a call with `callee` run code not known where it is written (`runs_code.rs`)?
     pub fn runs_code(&self, cx: &Ctx, callee: &Callee, args: &[Expr]) -> bool {
         match self.callees(cx, callee, args) {
-            Some(cs) => cs.iter().any(|d| cx.runs_code.contains(d)),
+            Some(cs) => cs.iter().any(|d| Self::runs_code_fn(cx, *d)),
             None => true,
         }
     }
@@ -87,7 +88,13 @@ pub(super) fn param_stores(cx: &mut Ctx) -> Stores {
         virtuals: virtuals(cx),
     };
     let mut calls: FxHashMap<DefId, Vec<Call>> = FxHashMap::default();
+    // In a check by units, std's code the program has (`lazy_std::walks`): no other std
+    // function is called, and one not here may replace anything.
+    crate::body::lazy_std::prepare_walk(cx);
     for i in 0..cx.defs.len() {
+        if !crate::body::lazy_std::walks(cx, DefId(i as u32)) {
+            continue;
+        }
         if !matches!(cx.defs[i], Some(Def::Fn(_))) {
             continue;
         }
@@ -183,7 +190,9 @@ fn add(paths: &mut Vec<Path>, mut p: Path) -> bool {
 /// For each class and slot, the methods of the class and of its subclasses there.
 fn virtuals(cx: &Ctx) -> FxHashMap<(DefId, u32), Vec<DefId>> {
     let mut out: FxHashMap<(DefId, u32), Vec<DefId>> = FxHashMap::default();
-    for i in 0..cx.defs.len() {
+    // The classes of the modules the program has (`lazy_std::defs_of`: by units, std's unit holds
+    // every module, and reading a definition decodes it).
+    for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT) {
         let d = DefId(i as u32);
         let Some(table) = cx.adt(d).and(cx.vtable_of(d)) else {
             continue;

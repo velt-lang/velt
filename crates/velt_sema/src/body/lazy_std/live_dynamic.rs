@@ -5,7 +5,7 @@ use velt_common::std_hooks::hook_index;
 
 use crate::ctx::Ctx;
 
-use super::{hook_class, live_classes, live_types, note_std_uses, ANY_BIGINT};
+use super::{hook_class, live_classes, live_types, note_std_uses, units_walk, ANY_BIGINT};
 
 /// The classes of the values lowering's glue makes from an `any` or finds in one, which no code
 /// in the program has to mention: the `ArrayView` an `any` converted to an array is
@@ -29,6 +29,9 @@ pub(super) fn dynamic_classes(cx: &mut Ctx) {
 pub(super) fn bigint_root(cx: &mut Ctx) {
     let t = cx.bigint_type();
     if !cx.is_bigint_ty(t) {
+        return;
+    }
+    if units_walk::unloaded_type(cx, t) {
         return;
     }
     if !cx.lazy.live.types.contains(&t) {

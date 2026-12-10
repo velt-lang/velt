@@ -356,7 +356,6 @@ fn runtime_functions_get_intrinsics_and_attributes() {
         "call double @velt.round(double %",
         "define internal double @velt.round(double %x) alwaysinline nounwind {",
         "define internal double @velt.floor(double %x) alwaysinline nounwind {",
-        "declare double @\"velt_rt_math_round\"(double) #3",
         "declare noalias noundef ptr @\"velt_rt_alloc\"(i64 noundef, i64 noundef allocalign) #5",
         "attributes #5 = { nounwind allockind(\"alloc,uninitialized,aligned\") allocsize(0) \
          memory(inaccessiblemem: readwrite) \"alloc-family\"=\"velt_rt_alloc\" }",
@@ -369,6 +368,9 @@ fn runtime_functions_get_intrinsics_and_attributes() {
     }
     assert!(!ir.contains("call double @\"velt_rt_math_sqrt\""));
     assert!(!ir.contains("call double @\"velt_rt_math_round\""));
+    // An extern no code of the module calls is not declared: a module names only what it uses,
+    // so an extern only other code calls changes nothing in it (codegen units, #2943).
+    assert!(!ir.contains("@\"velt_rt_math_round\""), "{ir}");
     // Elsewhere, x86_64 at its default level (x86-64-v2, SSE4.1's `roundsd`) included,
     // `Math.round` floors with the one-instruction intrinsic.
     for target in ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"] {

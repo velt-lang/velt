@@ -242,18 +242,23 @@ impl Walk {
 /// code demand; when nothing is deferred (laziness off), every hook but std's panic path, which
 /// only a live `catchUnwind` asks for and laziness off doesn't look for (its programs then panic
 /// through the runtime, as every program did before; the VIR stays the same either way). A check
-/// by units has all of std checked too, and the panic path when the std code the program has
-/// calls `catchUnwind` (`units_catch`), as lazy std demands it: without it a panic under
-/// `catchPanic` gets no cleanup pads to unwind through and ends the process (#3948).
+/// by units has all of std checked too, and demands what the constructs of the code lazy std
+/// would have checked demand (`units_live_set`), as lazy std does: the panic path when that code
+/// calls `catchUnwind` (#3948), and no float, `any` or clock hooks for a program without such
+/// code, which a build by units would otherwise lower and start.
 pub(crate) fn demanded(cx: &mut Ctx) -> HookSet {
     #[cfg(test)]
     tests::note_demanded(cx);
+    units_walk::print_constructs(cx);
     match cx.lazy.modules.is_empty() && !cx.lazy.live.units {
+        true if cx.units => {
+            units_walk::units_live_set(cx);
+            HookSet::demanded_by(demanded_for(cx.lazy.units_live_constructs))
+        }
         true => {
             let mut all = HookSet::default();
-            let catches = cx.units && units_walk::units_catch(cx);
             let catch_only = |h: &velt_common::std_hooks::Hook| {
-                !catches && h.constructs == [Construct::CatchUnwind].as_slice()
+                h.constructs == [Construct::CatchUnwind].as_slice()
             };
             for (i, _) in HOOKS.iter().enumerate().filter(|(_, h)| !catch_only(h)) {
                 all.insert(i);
@@ -282,6 +287,14 @@ pub(crate) fn assume(cx: &mut Ctx, assumed: &Assumed) {
 /// checked. Each reads a field or a getter and calls what it holds, so they demand nothing; this
 /// asserts it. A release compiler doesn't walk them.
 pub(crate) fn live_defs(cx: &mut Ctx, unchecked: &FxHashSet<DefId>) -> Option<FxHashSet<DefId>> {
+    // A build by units: std's definitions the units walk finds (`units_live_set`), and every
+    // definition of the app's stage, so lowering checks it builds no std code that walk missed.
+    let asked = std::env::var_os("VELT_LIVE_CHECK").is_some_and(|v| v != "0");
+    if cx.units && cx.units_stage == crate::units::Stage::App && asked {
+        let mut live = units_walk::units_live_set(cx);
+        live.extend((cx.unit_base..cx.info.len() as u32).map(DefId));
+        return Some(live.difference(unchecked).copied().collect());
+    }
     if !cx.lazy.live.check || cx.lazy.modules.is_empty() {
         return None;
     }
@@ -709,48 +722,6 @@ fn defaults(cx: &mut Ctx, d: DefId) {
     add_walk(cx, w);
 }
 
-/// The implementations of a live interface for a live type: their methods are (lowering calls
-/// them through a bound or a table). An interface is live where live code holds a value of it or
-/// calls its methods on a type parameter's value; every one is once live code holds an `any`,
-/// whose tables reach them. A type parameter's implementation (`impl<T> any for T`) is for every
-/// type. An interface adapter's (`iface_adapt`) is once live code holds an `any` and the
-/// interface: lowering wraps what an `any` converted to the interface holds in one, a type no
-/// code names (#4216: `x as Iterable<any>` in std code).
-fn live_impls(cx: &mut Ctx) {
-    let mut marked = vec![];
-    let live = &cx.lazy.live;
-    let adapters: FxHashSet<usize> = (cx.iface_adapters.values())
-        .map(|a| a.impl_index as usize)
-        .collect();
-    for (k, imp) in cx.impls.iter().enumerate() {
-        if live.impls.contains(&k)
-            || !(live.kinds & DYNAMIC != 0 || live.ifaces.contains(&imp.iface))
-        {
-            continue;
-        }
-        let adapted =
-            adapters.contains(&k) && live.kinds & DYNAMIC != 0 && live.ifaces.contains(&imp.iface);
-        let (for_live_type, owner) = match cx.ty.kind(imp.ty) {
-            TyKind::Adt(d, _) => (adapted || live.adts.contains(d), Some(*d)),
-            k => match kind_bit(k) {
-                0 => (true, None),
-                bit => (live.kinds & bit != 0, None),
-            },
-        };
-        // Not marked: considered again when its module is loaded (`units_loaded_more`).
-        let loaded = (imp.methods.first()).is_none_or(|&m| loaded_for(cx, m, owner));
-        if for_live_type && loaded {
-            marked.push((k, imp.methods.clone()));
-        }
-    }
-    for (k, ms) in marked {
-        cx.lazy.live.impls.insert(k);
-        for m in ms {
-            mark(cx, m);
-        }
-    }
-}
-
 #[path = "live_again.rs"]
 mod again;
 #[path = "live_collections.rs"]
@@ -759,7 +730,10 @@ mod collections;
 mod constructs;
 #[path = "live_dynamic.rs"]
 mod dynamic;
+#[path = "live_impls.rs"]
+mod impls;
 pub(crate) use again::reach_again;
+pub(crate) use class_methods::by_owner as methods_by_owner;
 #[path = "live_methods.rs"]
 mod class_methods;
 #[path = "live_roots.rs"]
@@ -767,13 +741,14 @@ mod roots;
 pub(super) use constructs::def_name;
 use constructs::{demanded_for, evaluate, format_bit, hook_class};
 pub(crate) use constructs::{too_late, Assumed};
+use impls::live_impls;
 use roots::seed;
 use roots::{kind_bit, DYNAMIC};
 #[path = "live_units.rs"]
 mod units_walk;
 #[path = "live_walk.rs"]
 mod walk;
-pub(crate) use units_walk::{prepare_walk, walks};
+pub(crate) use units_walk::{prepare_walk, units_live_set, walks};
 use walk::{walk_def, walk_expr};
 
 #[cfg(test)]

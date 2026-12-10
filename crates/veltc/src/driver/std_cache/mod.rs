@@ -25,11 +25,11 @@
 mod compile;
 mod key;
 mod no_inline;
-mod prebuilt;
+pub(crate) mod prebuilt;
 mod prebuilt_object;
 mod select;
 mod serve;
-mod shipped;
+pub(crate) mod shipped;
 pub(super) mod stage;
 mod statics;
 mod turn;

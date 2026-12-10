@@ -9,6 +9,7 @@
 use velt_sema::hir::{self, ExprKind as K, Intrinsic, LocalId, StmtKind as S, TyId, TyKind};
 
 use super::cint;
+use super::class_test::ClassWord;
 use super::operand::proj;
 use super::rw_calls::LockCall;
 use super::FnLower;
@@ -195,21 +196,17 @@ impl FnLower<'_, '_> {
             TyKind::Dyn(..) => {
                 let (done, other) = (self.new_block(), self.new_block());
                 self.adapter_is_own(&slot, ty, None, done);
-                let ranges = self.own_class_ranges();
-                if ranges.is_empty() {
+                let roots = self.own_class_roots();
+                if roots.is_empty() {
                     self.transfer_in_place(slot, ty);
                     self.goto(done);
                     return self.switch_to(done);
                 }
                 let inner = self.through_adapters(&slot, ty);
                 let proxies = self.cx.has_proxies();
-                let id = self.dyn_class_id(&inner, proxies);
-                for (lo, hi) in ranges {
-                    let ge = Rvalue::Binary(BinOp::Ge, id.clone(), cint(lo as i128, Ty::U64));
-                    let ge = self.rvalue_temp(Ty::Bool, ge);
-                    let lt = Rvalue::Binary(BinOp::Le, id.clone(), cint(hi as i128, Ty::U64));
-                    let lt = self.rvalue_temp(Ty::Bool, lt);
-                    let both = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitAnd, ge, lt));
+                let display = self.dyn_class_word(&inner, proxies, ClassWord::Display);
+                for root in roots {
+                    let both = self.display_test(display.clone(), root);
                     let next = self.new_block();
                     self.branch(both, done, next);
                     self.switch_to(next);
@@ -299,21 +296,17 @@ impl FnLower<'_, '_> {
             TyKind::Dyn(..) => {
                 let done = self.new_block();
                 self.adapter_is_own(slot, ty, Some(&out), done);
-                let ranges = self.own_class_ranges();
-                if ranges.is_empty() {
+                let roots = self.own_class_roots();
+                if roots.is_empty() {
                     self.goto(done);
                     self.switch_to(done);
                     return Operand::Copy(out);
                 }
                 let inner = self.through_adapters(slot, ty);
                 let proxies = self.cx.has_proxies();
-                let id = self.dyn_class_id(&inner, proxies);
-                for (lo, hi) in ranges {
-                    let ge = Rvalue::Binary(BinOp::Ge, id.clone(), cint(lo as i128, Ty::U64));
-                    let ge = self.rvalue_temp(Ty::Bool, ge);
-                    let le = Rvalue::Binary(BinOp::Le, id.clone(), cint(hi as i128, Ty::U64));
-                    let le = self.rvalue_temp(Ty::Bool, le);
-                    let both = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitAnd, ge, le));
+                let display = self.dyn_class_word(&inner, proxies, ClassWord::Display);
+                for root in roots {
+                    let both = self.display_test(display.clone(), root);
                     let (yes, next) = (self.new_block(), self.new_block());
                     self.branch(both, yes, next);
                     self.switch_to(yes);
@@ -377,14 +370,14 @@ impl FnLower<'_, '_> {
         Operand::Copy(out)
     }
 
-    /// The class ids (`class_test.rs` ranges) of the counted class hierarchies outside the lock
-    /// set: an object of one of them is the caller's own when the caller holds it.
-    fn own_class_ranges(&mut self) -> Vec<(u64, u64)> {
+    /// The roots of the counted class hierarchies outside the lock set: an object of one of them
+    /// (`class_test.rs` `display_test`) is the caller's own when the caller holds it.
+    fn own_class_roots(&mut self) -> Vec<velt_sema::hir::DefId> {
         let mut roots: Vec<velt_sema::hir::DefId> = (self.cx.boxing.roots.iter())
             .filter(|r| !self.cx.boxing.lock_roots.contains(r))
             .copied()
             .collect();
         roots.sort_by_key(|r| r.0);
-        roots.into_iter().map(|r| self.cx.class_range(r)).collect()
+        roots
     }
 }

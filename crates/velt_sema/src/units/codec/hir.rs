@@ -63,6 +63,7 @@ enums! {
         3 => Enum(a),
         4 => Global(a),
         5 => Interface(a),
+        6 => Absent,
     }
     AdtKind {
         0 => Struct,

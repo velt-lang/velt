@@ -23,7 +23,13 @@ pub(super) fn units_std_key(
     h.part(&crate::build_cache::compiler_identity().0);
     for m in std {
         h.part(m.path.as_bytes());
-        h.part(sess.sm.get(m.file).src.as_bytes());
+        // By the hash of its contents: std's snapshot keeps it for each file it serves (hashing
+        // every std file's text again was 3% of a hello world's check), and a file read from disk
+        // is hashed the same way, so both give the same key.
+        let file = sess.sm.get(m.file);
+        let hash = (loaded.state.std_file_hash(&file.path))
+            .unwrap_or_else(|| vpm::probe::content_hash(file.src.as_bytes()));
+        h.part(hash.as_bytes());
     }
     let key = h.finish().0;
     Some(u64::from_le_bytes(key[..8].try_into().ok()?))

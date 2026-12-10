@@ -125,8 +125,12 @@ impl Implicit {
     pub(crate) fn new(cx: &Ctx, weak_entries: Vec<(Option<TyId>, TyId)>) -> Implicit {
         let mut own: FxHashMap<DefId, (Vec<DefId>, Vec<DefId>)> = FxHashMap::default();
         let mut bases: Vec<(DefId, DefId)> = Vec::new();
-        for (i, info) in cx.info.iter().enumerate() {
-            let DefInfo::Adt(a) = info else { continue };
+        // The classes of the modules the program has (`lazy_std::defs_of`: by units, std's unit
+        // holds every module, and reading a definition decodes it).
+        for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT) {
+            let DefInfo::Adt(a) = &cx.info[i] else {
+                continue;
+            };
             let d = DefId(i as u32);
             let get = |n: &str| a.methods.get(n).filter(|m| !m.is_static).map(|m| m.def);
             let dispose: Vec<DefId> = get(crate::collect::DISPOSE).into_iter().collect();
@@ -179,8 +183,11 @@ impl Implicit {
         }
         let mut generators = Vec::new();
         let mut captures = Vec::new();
-        for (i, def) in cx.defs.iter().enumerate() {
-            let Some(Def::Fn(f)) = def else { continue };
+        // In a check by units, std's code the program has (`lazy_std::walks`).
+        for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
+            let Some(Def::Fn(f)) = &cx.defs[i] else {
+                continue;
+            };
             if f.is_generator {
                 generators.push(DefId(i as u32));
             }
@@ -500,7 +507,8 @@ pub(crate) fn weak_entries(cx: &mut Ctx) -> Vec<(Option<TyId>, TyId)> {
             map,
             made: vec![],
         };
-        for i in 0..cx.defs.len() {
+        // In a check by units, std's code the program has (`lazy_std::walks`).
+        for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
             if let Some(Def::Fn(fd)) = cx.defs.get(i).and_then(|d| d.as_ref()) {
                 crate::visit_ref::block(&fd.body.block, &mut f);
             }
