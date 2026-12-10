@@ -16,6 +16,8 @@ function relay<T>(settle: (x: unknown) => void): (x: T) => void {
 
 const chunks = gen();
 const { promise, resolve } = Promise.withResolvers<unknown>();
+// A spawned task holds `resolve`, so it may settle the promise from there (#379).
+const holder = spawn((async () => resolve)());
 const r: (settle: (x: unknown) => void) => (x: Job) => void = relay;
 const f = r(resolve);
 f(

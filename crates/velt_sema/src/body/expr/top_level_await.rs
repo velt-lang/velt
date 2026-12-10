@@ -2,9 +2,9 @@
 //! https://veltlang.com/docs/reference/modules/), not inside a function they define: it tells the
 //! executor where it waits, so that a program ending there writes Node's `Warning: Detected
 //! unsettled top-level await at <file>:<line>` and exits with code 13 (std/lang/hooks/sched.velt
-//! `schedTlaAt`; velt_rt_wasm `top_level_await.rs`; https://veltlang.com/docs/reference/async/):
+//! `schedTlaAt`; https://veltlang.com/docs/reference/async/):
 //! `{ topLevelAwaitAt(site); await <operand> }`. The mark is no call: velt_vir lowers it to a
-//! `velt_rt_tla_at(site)` (std's hook natively) on the paths where the `await`s after it suspend,
+//! `schedTlaAt(site)` (the executor's hook) on the paths where the `await`s after it suspend,
 //! so an `await` that goes straight on costs nothing. An `await` in the operand of another one
 //! marks the outer location again once it has its value, since the outer one waits next:
 //! `{ topLevelAwaitAt(inner); let v = await …; topLevelAwaitAt(outer); v }`. The operand

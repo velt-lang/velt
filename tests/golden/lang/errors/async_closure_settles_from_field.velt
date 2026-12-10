@@ -21,6 +21,8 @@ function keep<T>(b: Box<T>, settle: (x: T) => void): void {
 
 const chunks = gen();
 const { promise, resolve } = Promise.withResolvers<Job>();
+// A spawned task holds `resolve`, so it may settle the promise from there (#379).
+const holder = spawn((async () => resolve)());
 const b = new Box<Job>();
 keep(b, (x) => resolve(x));
 b.f!(

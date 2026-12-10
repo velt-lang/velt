@@ -366,6 +366,43 @@ impl PB {
         self.add_fn(f.build(body));
     }
 
+    /// A string's copy, drop, append and concatenation, and the builder's hooks
+    /// (std/lang/hooks/str_core.velt), as a build that links their prebuilt object declares them
+    /// (velt_sema `hook_stubs::declared`): externs named by their prebuilt symbols, which the
+    /// interpreter runs.
+    fn str_core_hooks(&mut self) {
+        let t = self.t;
+        let u64 = self.types.intern(TyKind::Int(IntTy::U64));
+        let hooks = [
+            ("str_clone", vec![t.str], t.str),
+            ("str_drop", vec![t.str], t.unit),
+            ("str_append", vec![t.str, t.str], t.unit),
+            ("str_concat", vec![t.str, t.str], t.str),
+            ("strbuf_new", vec![u64], t.str),
+            ("strbuf_adopt", vec![t.str, t.str, u64, t.str], t.bool),
+            ("strbuf_finish", vec![t.str], t.str),
+            ("str_push_text", vec![t.str, u64, u64], t.unit),
+            ("str_push_words", vec![t.str, u64, u64, u64, u64], t.unit),
+            ("str_push_byte", vec![t.str, t.u8], t.unit),
+        ];
+        for (name, params, ret) in hooks {
+            let hook = (velt_common::std_hooks::HOOKS.iter()).find(|h| h.name == name);
+            let symbol = velt_common::std_hooks::prebuilt::symbol(hook.expect("str_core hook"));
+            let ext = self.declare();
+            self.defs[ext.0 as usize] = Some(Def::ExternFn(ExternFnDef {
+                name: symbol.clone(),
+                symbol,
+                params,
+                ret,
+                is_async: false,
+                host: None,
+                c: None,
+                is_decorator: false,
+                span: SP,
+            }));
+        }
+    }
+
     /// The cycle hooks of what `console.log` prints (std/lang/hooks/inspect_cycles.velt), which a
     /// hand-built program has no std for: the programs here print no cyclic graph and no
     /// container of more than 100 entries, and none at `%o`'s depth, so every object is printed (`inspectEnter` is true,
@@ -427,6 +464,7 @@ impl PB {
         self.float_hooks();
         self.inspect_hooks();
         self.str_key_hooks();
+        self.str_core_hooks();
         self.uncaught_hooks();
         let unchecked = self.unchecked_fallbacks();
         // Sema demands the writers of a program that prints a number; a hand-built program says
@@ -448,6 +486,16 @@ impl PB {
             velt_common::std_hooks::hook_index::inspect_key,
             velt_common::std_hooks::hook_index::inspect_save,
             velt_common::std_hooks::hook_index::inspect_restore,
+            velt_common::std_hooks::hook_index::str_clone,
+            velt_common::std_hooks::hook_index::str_drop,
+            velt_common::std_hooks::hook_index::str_append,
+            velt_common::std_hooks::hook_index::str_concat,
+            velt_common::std_hooks::hook_index::strbuf_new,
+            velt_common::std_hooks::hook_index::strbuf_adopt,
+            velt_common::std_hooks::hook_index::strbuf_finish,
+            velt_common::std_hooks::hook_index::str_push_text,
+            velt_common::std_hooks::hook_index::str_push_words,
+            velt_common::std_hooks::hook_index::str_push_byte,
             velt_common::std_hooks::hook_index::str_compare,
         ] {
             hooks_demanded.insert(i);

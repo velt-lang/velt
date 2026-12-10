@@ -1,0 +1,32 @@
+// A closure that settles a promise, kept in an object field and called through it: every `resolve` here runs on its own task,
+// so the value takes nothing across, and the async closure in it may capture a generator (#379;
+// `errors/async_closure_settles_from_field` is the same program with `resolve` held by a spawned task).
+async function* gen(): AsyncGenerator<string> {
+  yield "a";
+}
+
+class Job {
+  constructor(public run: () => Promise<void>) {}
+}
+
+class Box<T> {
+  f: ((x: T) => void) | null = null;
+}
+
+function keep<T>(b: Box<T>, settle: (x: T) => void): void {
+  const forward = (x: T) => {
+    settle(x);
+  };
+  b.f = forward;
+}
+
+const chunks = gen();
+const { promise, resolve } = Promise.withResolvers<Job>();
+const b = new Box<Job>();
+keep(b, (x) => resolve(x));
+b.f!(
+  new Job(async () => {
+    console.log((await chunks.next()).value);
+  }),
+);
+await (await promise).run();

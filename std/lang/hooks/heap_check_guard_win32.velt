@@ -1,0 +1,71 @@
+// velt/lang/hooks (internal): the guard of std's checking allocator (heap_check.velt, #872) on
+// Windows, the `#heap-guard` variant, as velt_rt's `guard.rs` did: a reserved range nobody
+// can access (`VirtualAlloc` with `MEM_RESERVE` and `PAGE_NOACCESS`), whose middle freed blocks
+// hold, and a first vectored exception handler that reports an access violation inside it as a
+// pointer read from a freed block (heap_check_guard_posix.velt has the rest of the story).
+
+import { Ptr, export as cExport } from "velt/ffi";
+import { addressLoad, exportedAddress } from "velt/lang/intrinsics";
+import { GUARD_START, ld, mode, stateOf, st } from "./heap_check_state";
+import { followed } from "./heap_check_report";
+
+declare c("c") function VirtualAlloc$check(
+  addr: Ptr<u8> | null,
+  size: usize,
+  kind: u32,
+  protect: u32,
+): Ptr<u8> | null;
+declare c("c") function AddVectoredExceptionHandler$check(
+  first: u32,
+  handler: Ptr<u8> | null,
+): Ptr<u8> | null;
+
+const MEM_RESERVE: u32 = 0x2000;
+const PAGE_NOACCESS: u32 = 1;
+const STATUS_ACCESS_VIOLATION: u32 = 0xc0000005;
+
+function ptr(a: usize): Ptr<u8> | null {
+  // SAFETY: only passed to the system, as memory the caller names, or `NULL`.
+  return unsafe { Ptr.orNull<u8>(a) };
+}
+
+/**
+ * Reserves `size` bytes of address space nobody can access and installs the exception handler:
+ * the range's start, 0 when nothing was reserved.
+ */
+export function reserve(s: usize, size: usize): usize {
+  // SAFETY: reserves fresh address space, accessible to nobody.
+  const p = unsafe { VirtualAlloc$check(null, size, MEM_RESERVE, PAGE_NOACCESS) };
+  if (p === null) {
+    return 0;
+  }
+  const start = Ptr.addressOf(p);
+  st(s + GUARD_START, start);
+  // SAFETY: `onException` has the signature of a vectored exception handler, and only reads the
+  // exception record; a first handler runs ahead of every other.
+  unsafe {
+    AddVectoredExceptionHandler$check(1, ptr(exportedAddress(onException)));
+  }
+  return start;
+}
+
+/** The handler: an access violation inside the reservation is reported; anything else goes on. */
+@cExport("std_heap_check_exception")
+function onException(pointers: usize): i32 {
+  const s = stateOf(mode());
+  // SAFETY: the system's `EXCEPTION_POINTERS`, whose first field is the record.
+  const record = unsafe { addressLoad<usize>(pointers) };
+  // SAFETY: the record's code, at 0.
+  const code = unsafe { addressLoad<u32>(record) };
+  // SAFETY: the record's count of parameters, at 24.
+  const params = unsafe { addressLoad<u32>(record + 24) };
+  if (code == STATUS_ACCESS_VIOLATION && params >= 2 && s != 0) {
+    // SAFETY: its second parameter (`info[1]`, at 40), the faulting address.
+    const at = unsafe { addressLoad<usize>(record + 40) };
+    const start = ld(s + GUARD_START);
+    if (start != 0 && at >= start && at - start < 536870912) {
+      followed(s, at);
+    }
+  }
+  return 0;
+}

@@ -1,0 +1,100 @@
+// `s += t` and `a + b` in each form (#2196 track K S4 step 2: std's strAppend and strConcat): inline
+// ASCII and not, a unique heap buffer in place and grown, an ASCII buffer moved behind a header,
+// a shared or sliced string copied, a string appended to itself, the inline limits, and
+// surrogate halves joined across the seam. The Node twin is the same program.
+function show(label: string, s: string) {
+  console.log(label, s.length, s);
+}
+
+function main() {
+  // Inline ASCII, growing past inline into a heap buffer, then in place.
+  let a = "";
+  for (let i = 0; i < 40; i++) {
+    a += String.fromCharCode(97 + (i % 26));
+  }
+  show("a", a);
+  // Self-append, inline and heap.
+  let b = "xy";
+  b += b;
+  b += b;
+  show("b", b);
+  let c = a;
+  c += c;
+  show("c", c);
+  // Shared buffer: the copy keeps the old text.
+  let d = a;
+  const keep = d;
+  d += "!";
+  show("d", d);
+  show("keep", keep);
+  // ASCII buffer getting non-ASCII text (header move), then more.
+  let e = "";
+  for (let i = 0; i < 30; i++) {
+    e += "z";
+  }
+  e += "é";
+  e += "日本";
+  e += "😀";
+  show("e", e);
+  // Inline non-ASCII.
+  let f = "é";
+  f += "ü";
+  f += "x";
+  show("f", f);
+  // Surrogate halves joining at the seam, append and concat.
+  const hi = String.fromCharCode(0xd83d);
+  const lo = String.fromCharCode(0xde00);
+  let g = "ab" + hi;
+  g += lo;
+  show("g", g);
+  console.log(g.codePointAt(2));
+  const h = hi + lo;
+  show("h", h);
+  console.log(h.codePointAt(0));
+  let long = "";
+  for (let i = 0; i < 20; i++) {
+    long += "é";
+  }
+  long += hi;
+  const j = long + lo + "tail";
+  show("j", j);
+  console.log(j.codePointAt(20), j.length);
+  // Concat forms: empty operands, exact sizes.
+  const k = "" + a;
+  const l = a + "";
+  const m = a + a;
+  show("k", k);
+  show("l", l);
+  show("m", m);
+  // A slice appended to, and appended.
+  const big = a + a + a + a;
+  let s = big.slice(5, 120);
+  s += "Ω";
+  show("s", s);
+  let t = "start:";
+  t += big.slice(3, 90);
+  show("t", t);
+  // 23-byte ASCII inline boundary and 22 non-ASCII.
+  let u = "12345678901234567890";
+  u += "abc";
+  show("u", u);
+  u += "d";
+  show("u2", u);
+  let w = "é1234567890123456789";
+  w += "x";
+  show("w", w);
+  w += "y";
+  show("w2", w);
+  // Lone surrogate counts kept through appends.
+  let x = "";
+  for (let i = 0; i < 10; i++) {
+    x += hi;
+    x += "q";
+  }
+  console.log("x", x.length, x.charCodeAt(0), x.charCodeAt(1), x.charCodeAt(18));
+  let y = "";
+  for (let i = 0; i < 1000; i++) {
+    y += "a" + i;
+  }
+  console.log(y.length, y.slice(-12));
+}

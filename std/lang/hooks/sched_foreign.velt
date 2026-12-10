@@ -367,6 +367,38 @@ export function spawn(
   return handOver(g, k, rejects ? t.J_REJECTS : 0);
 }
 
+/**
+ * The worker this thread's next spawn is pinned to, plus 1 (0: none): `velt_rt_spawn_target` on a
+ * C library's thread (sched.velt `schedPinned`), as worker blocks keep theirs (`E_PIN`), which
+ * this thread has none of (#4677).
+ */
+const PIN = new ThreadLocal<u64>(0);
+
+/** This thread's next spawn is pinned to worker `i` (in range: `schedPinned`). */
+export function pinNext(i: usize): void {
+  PIN.set((i as u64) + 1);
+}
+
+/**
+ * Task `k` of worker 0 (`g`), spawned now: the worker it goes to, its home (sched_make.velt
+ * `pinned`); `g` unless this thread's spawn was pinned to another (taken once, `pinNext`).
+ */
+function homeOf(g: usize, k: usize): usize {
+  const pin = PIN.get() as usize;
+  if (pin === 0) {
+    return g;
+  }
+  PIN.set(0);
+  m.st32(k + t.T_FLAGS, m.ld32(k + t.T_FLAGS) | t.PINNED);
+  if (pin === 1) {
+    return g;
+  }
+  // A worker past the first: the executor started (`schedPinned` counted its workers).
+  const h = t.worker(pin - 1);
+  m.st(k + t.T_HOME, h);
+  return h;
+}
+
 /** `schedSpawnFut` on a thread that isn't a worker: the handle (as `schedSpawnFut`'s). */
 export function spawnFut(f: usize, rsize: u64, rdrop: usize, rejects: bool): usize {
   const g = workers.pending();
@@ -382,7 +414,7 @@ export function spawnFut(f: usize, rsize: u64, rdrop: usize, rejects: bool): usi
 
 /**
  * Task `k` of worker 0 (`g`): its handle's table and slot (`flags` added to its word), counted,
- * pushed on `g`'s inbox.
+ * pushed on `g`'s inbox, or on the inbox of the worker its spawn was pinned to (`homeOf`).
  */
 function handOver(g: usize, k: usize, flags: u32): usize {
   // SAFETY: `@export`ed functions of a heap future's poll and drop signatures.
@@ -391,7 +423,14 @@ function handOver(g: usize, k: usize, flags: u32): usize {
     m.st(k + t.T_JOIN + 8, exportedAddress(jn.joinDropForeign));
   }
   m.st(k + t.T_JOIN_STATE, (t.J_HANDLE | t.J_FOREIGN | flags) as usize);
-  pushNow(g, k);
+  const h = homeOf(g, k);
+  if (h === g) {
+    pushNow(g, k);
+  } else {
+    // Counted on worker 0 wherever it runs (`ended`).
+    m.inc(g + t.E_LIVE_F);
+    wk.toInbox(h, k);
+  }
   return k + t.T_JOIN;
 }
 

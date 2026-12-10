@@ -98,8 +98,11 @@ impl FnCx<'_, '_> {
         let Some(Item::Def(d)) = self.cx.lookup_item_at(self.module, &id.name, id.span) else {
             return None;
         };
-        let src = &self.cx.global(d)?.src;
-        if src.ann.is_some() || src.owner.is_some() {
+        let g = self.cx.global(d)?;
+        // A module-level `let` holds its initializer only until code assigns it (a function's
+        // `x = …` included): not a constant.
+        let src = &g.src;
+        if g.mutable || src.ann.is_some() || src.owner.is_some() {
             return None;
         }
         literal_of(src.init?)

@@ -326,22 +326,16 @@ fn mismatches(defs: &BTreeMap<String, Vec<(Sig, PathBuf)>>, required: bool) -> V
 }
 
 /// The std files whose declarations velt_rt may lack, bindings WebAssembly builds use:
-/// std/process/tty_wasm.velt (`#tty`'s default variant: native builds ask the OS from std),
-/// std/host/rt.velt (`#host-rt`'s default variant: a native program has no JS host,
-/// std/host/rt_native.velt), std/lang/hooks/out_rt.velt (`#stdout-sys`' default variant: native
-/// builds write stdout and stderr from std, out_hooked.velt), std/lang/hooks/thrown_at_wasm.velt
-/// (`#thrown-at`'s: native builds keep the last throw's location in std, thrown_at_native.velt),
-/// and the JS host's executor files, std/lang/hooks/os_js.velt (`#sched-os`' JS host variant,
+/// std/lang/hooks/out_rt.velt (`#stdout-sys`' default variant: native builds write stdout and
+/// stderr from std, out_hooked.velt), and the JS host's executor files, std/lang/hooks/os_js.velt
+/// (`#sched-os`' JS host variant,
 /// which writes a debug view's line through the runtime's stderr, as out_rt.velt does) and
 /// std/lang/hooks/sched_host.velt (the turns the host drives, which flush the runtime's output
 /// before they hand back to the host) (#2196).
 const WASM_ONLY_BINDINGS: &[&str] = &[
-    "std/host/rt.velt",
     "std/lang/hooks/out_rt.velt",
     "std/lang/hooks/os_js.velt",
     "std/lang/hooks/sched_host.velt",
-    "std/process/tty_wasm.velt",
-    "std/lang/hooks/thrown_at_wasm.velt",
 ];
 
 /// The externs std declares that only the executor in Velt serves, and no runtime defines (velt_rt's
@@ -431,13 +425,6 @@ fn only_the_wasm_bindings_may_declare_what_velt_rt_lacks() {
     ));
     assert!(!wasm_only_leaf(name, &[], &wasm));
     assert!(!wasm_only_leaf("velt_rt_no_such_leaf", &[bindings], &wasm));
-    let tty = repo().join("std/process/tty_wasm.velt");
-    assert!(WASM_ONLY_BINDINGS.contains(&"std/process/tty_wasm.velt"));
-    assert!(wasm_only_leaf(
-        "velt_rt_isatty",
-        std::slice::from_ref(&tty),
-        &wasm
-    ));
     // Declared in two of the bindings files (stdout's and the JS host's executor core).
     let out = repo().join("std/lang/hooks/out_rt.velt");
     let os_js = repo().join("std/lang/hooks/os_js.velt");
@@ -445,7 +432,6 @@ fn only_the_wasm_bindings_may_declare_what_velt_rt_lacks() {
     assert!(wasm_only_leaf("velt_rt_write_byte", &both, &wasm));
     let with_other = [both[0].clone(), both[1].clone(), other.clone()];
     assert!(!wasm_only_leaf("velt_rt_write_byte", &with_other, &wasm));
-    assert!(!wasm_only_leaf("velt_rt_isatty", &[tty, other], &wasm));
 }
 
 /// `EXECUTOR_ONLY`'s exemption holds because lowering replaces every call of those externs: each
@@ -598,16 +584,17 @@ fn the_parsers_see_the_whole_abi() {
         (params.as_slice(), ret.as_str()),
         (&["u64".to_string()][..], "ptr")
     );
-    let (params, ret) = &decls["velt_rt_str_own"].0;
+    let (params, ret) = &decls["velt_rt_write_str"].0;
     assert_eq!(
         (params.as_slice(), ret.as_str()),
-        (&["ptr".to_string(), "ptr".to_string()][..], "void")
+        (&["u32".to_string(), "ptr".to_string()][..], "void")
     );
     // A floor that shows the parser reads the sources, not the size of the ABI: velt_rt shrinks
     // as std takes its functions over (#2196, #2563): 199 when this was written, 148 on
-    // 2026-11-28, 49 with the stdout writer in std, 30 with join and the quoting in containers.
-    // Lower it again when the runtime crosses it; it must stay above what a parser that misreads
-    // the files would find (none or a handful).
+    // 2026-11-28, 49 with the stdout writer in std, 30 with join and the quoting in containers,
+    // 15 with std's own builder calls on std's builder, 7 with the string core and the table of
+    // live views in std. Lower it again when the runtime crosses it; it must stay above what a
+    // parser that misreads the files would find (none or a handful).
     let defs = rust_definitions(&runtime_sources("velt_rt"));
-    assert!(defs.len() > 15, "found only {} definitions", defs.len());
+    assert!(defs.len() > 5, "found only {} definitions", defs.len());
 }

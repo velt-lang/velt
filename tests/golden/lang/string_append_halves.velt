@@ -1,0 +1,61 @@
+// check: heap blocks at most 64
+// check: no leaks
+// Surrogate halves appended one at a time join into their pair in the string's own buffer: a loop
+// of `s += hi; s += lo`, or of `String.fromCharCode` over UTF-16 units, stays linear (one buffer
+// grown geometrically, not one new string per join). Also a joining self-append, with and without
+// room, and the lone-surrogate count after joins (JSON escapes exactly the lone halves).
+function main() {
+  const hi = String.fromCharCode(0xd83d);
+  const lo = String.fromCharCode(0xde00);
+  const pair = hi + lo;
+
+  let s = "";
+  for (let i = 0; i < 20000; i++) {
+    s += hi;
+    s += lo;
+  }
+  console.log(s.length, s.codePointAt(0), s.codePointAt(39998), s === pair.repeat(20000));
+
+  // One UTF-16 unit at a time (each made once: a `fromCharCode` call allocates its own block).
+  const units = [0x61, 0xd83d, 0xde00, 0x62].map((u) => String.fromCharCode(u));
+  let c = "";
+  for (let i = 0; i < 40000; i++) {
+    c += units[i % 4];
+  }
+  console.log(c.length, c === ("a" + pair + "b").repeat(10000));
+
+  // Template and `+` reassignments of the same variable.
+  let t = "";
+  for (let i = 0; i < 10000; i++) {
+    t = `${t}${hi}`;
+    t = t + lo;
+  }
+  console.log(t.length, t === pair.repeat(10000));
+
+  // A heap string starting with a low half and ending with a high one, appended to itself: with
+  // its buffer full (the piece is copied out before it grows), then with room (24 bytes in 48).
+  let self = lo + "abcdefghijklmnopqrstuvwxyz" + hi;
+  self += self;
+  console.log(self.length, self.codePointAt(27), self.charCodeAt(0), self.charCodeAt(55));
+  let room = lo;
+  for (let i = 0; i < 18; i++) {
+    room += "a";
+  }
+  room += hi;
+  room += room;
+  console.log(
+    room.length,
+    room.codePointAt(19),
+    JSON.stringify(room.slice(17, 23)),
+    JSON.stringify(room),
+  );
+
+  // The lone count after joins: a heap string with one high half left over, then none.
+  let j = "abcdefghijklmnopqrstuvwxyz";
+  j += hi;
+  j += lo;
+  j += hi;
+  console.log(JSON.stringify(j));
+  j += lo;
+  console.log(JSON.stringify(j), j.length);
+}

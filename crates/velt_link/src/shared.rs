@@ -83,14 +83,25 @@ fn lld_lib_args(lib: &Path, name: &str) -> Vec<OsString> {
 }
 
 /// The argument for the helpers archive of a link of `req` (`LinkRequest::helpers_lib`), for a
-/// link against the shared runtime only. It goes last among the link's libraries: the linker has
+/// link against the shared runtime only: the static runtime, for mimalloc's functions, which std's
+/// heap hooks call and the shared runtime keeps to itself, and on arm64 Linux the outline-atomics
+/// helpers. It goes last among the link's libraries: the linker has
 /// then seen every symbol the shared runtime and the C libraries define, and takes from the
-/// archive only the members that define one still undefined (the outline-atomics helpers of the
-/// static runtime's compiler builtins). Earlier on the line it would serve what a library after
+/// archive only the members that define one still undefined (mimalloc's object, and the
+/// outline-atomics helpers of the static runtime's compiler builtins). Earlier on the line it would serve what a library after
 /// it defines: before the C libraries, a program's `fmod` came from the archive's compiler
 /// builtins, whose member brought Rust's std and the static runtime's `main` with it; before the
 /// shared runtime, every runtime call would bring a second runtime into the program.
+///
+/// None on macOS: the shared runtime exports the mimalloc functions the heap hooks call there
+/// (crates/velt_rt/mimalloc_exports.txt), and arm64 macOS needs no outline-atomics helpers. A static
+/// mimalloc in the program registers its destructor with `__cxa_atexit(&___dso_handle)` through a
+/// direct page reference, which ld bound to the `___dso_handle` a zig-built C package dylib exports
+/// and could not reach ("target ___dso_handle does not have address").
 pub(crate) fn helpers_arg(req: &crate::LinkRequest, os: TargetOs) -> Option<OsString> {
+    if matches!(os, TargetOs::MacOs) {
+        return None;
+    }
     let helpers = req.helpers_lib.filter(|_| is_shared(req.runtime_lib, os))?;
     Some(helpers.into())
 }

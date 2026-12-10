@@ -34,8 +34,10 @@
 //!   `// requires: unix` is skipped on Windows (POSIX C functions, `velt/fs`'s fd API), and
 //!   `// requires: windows` everywhere else (Windows-only functions).
 //! - A golden whose first lines contain `// check: no leaks` must free every block it allocates
-//!   and every heap string buffer (`VELT_RC_STATS=1` with the debug runtime: `blocks=A/F` with
-//!   A = F, and `alloc=` equal to `free=`) in its debug run and in its release run (the
+//!   and every heap string buffer (`VELT_RC_STATS=1` with the debug runtime: of the report's
+//!   `blocks=A/F alloc=S free=T`, A + S equal to F + T; the pairs don't balance alone, since std
+//!   frees buffers the runtime made, `golden_checks::leaked_blocks`) in its debug run and in its
+//!   release run (the
 //!   optimizer removes count changes, #2455; that build allocates through the runtime, not
 //!   std's heap hooks, so its blocks are counted). Tasks
 //!   still running when `main` returns are waited for (up to a minute) while blocks are unfreed;
@@ -45,13 +47,11 @@
 //! - A golden whose first lines contain `// check: unfreed blocks at most N` is checked the same
 //!   way, but may leave up to N blocks unfreed: for programs that keep memory on purpose until
 //!   they exit.
-//! - A golden whose first lines contain `// check: heap strings at most N` allocates at most N
-//!   heap string buffers in its debug run (`alloc=` of the same report): a count that does not
-//!   depend on timing, for programs that must not copy a string per step (e.g. appends).
 //! - A golden whose first lines contain `// check: heap blocks at most N` allocates at most N
 //!   heap blocks in its debug run (`blocks=A/F` of the same report, A <= N): for programs that
-//!   must not allocate per step (e.g. a callback per call).
-//! - A golden with either budget runs on four workers in both modes (`VELT_THREADS=4`, unless a
+//!   must not allocate per step (e.g. a callback per call, or a copy of a string per append:
+//!   std's string buffers are blocks, which the runtime's `alloc=` string count doesn't see).
+//! - A golden with a budget runs on four workers in both modes (`VELT_THREADS=4`, unless a
 //!   `// check: also with` line sets its own): a worker may allocate blocks of its own, and a
 //!   budget must not depend on the cores of the machine it runs on (#3869).
 //! - A golden whose first lines contain `// check: only with NAME=VALUE` sets those variables in
@@ -80,17 +80,15 @@
 //! a hash of its path; `all`: every golden, as the Linux merge queue and the nightly check them)
 //! and by Cranelift for the others (`release_backend`).
 //! The debug-mode run of each program uses the debug runtime's checking allocator
-//! (`VELT_RT_DEBUG_ALLOC=1`, `crates/velt_rt/src/debug_alloc.rs`): a use after free, double free
+//! (`VELT_RT_DEBUG_ALLOC=1`, std/lang/hooks/heap_check.velt): a use after free, double free
 //! or buffer overflow aborts with `velt debug-alloc: ...`. Set `VELT_RT_DEBUG_ALLOC=0` to turn it
 //! off, or `=1` to check the release-mode runs too.
 //! Builds fill and link std's prebuilt hook objects, as an installed toolchain's do
 //! (`VELT_PREBUILT_HOOKS=fill`), but for one golden in 8, which compiles them in as a checkout's
 //! builds do; set `VELT_PREBUILT_HOOKS=0` to compile the modules in everywhere.
-//! Release-mode builds allocate through std's heap hooks (`VELT_HEAP_HOOKS=1`) although the
-//! runtime they link is this profile's (a debug one under `cargo test`), unless the variable is
-//! set already; with `VELT_RT_DEBUG_ALLOC=1` or `VELT_RC_STATS=1` set, they don't, and neither
-//! does a golden that asks for a leak check (the hooks themselves are tested in
-//! `tests/heap_hooks.rs`, and by the release runs of every other golden).
+//! Both modes allocate through std's heap hooks, which with this profile's runtime (a debug one
+//! under `cargo test`) are its checking allocator's: the leak checks of both read its counts (the
+//! hooks themselves are tested in `tests/heap_hooks.rs` and `tests/heap_check.rs`).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -98,10 +96,8 @@ use std::process::Command;
 mod golden_checks;
 mod golden_sample;
 mod golden_skip;
-use golden_checks::{
-    heap_block_limit, heap_string_limit, leak_allowance, leaked_blocks, too_many_blocks,
-    too_many_strings,
-};
+mod rc_stats;
+use golden_checks::{heap_block_limit, leak_allowance, leaked_blocks, too_many_blocks};
 use golden_sample::{hook_objects, path_hash, release_backend};
 use golden_skip::Checked;
 mod known_failing;
@@ -456,7 +452,7 @@ fn check_runs(
         // Checked in both modes: the block counts of a release build are its own.
         let leak_check = leak_allowance(f);
         // A golden with a heap budget runs on a fixed number of workers, in both modes.
-        let budgeted = heap_string_limit(f).is_some() || heap_block_limit(f).is_some();
+        let budgeted = heap_block_limit(f).is_some();
         for (mode, env) in runs {
             // Separate output dirs per mode: on Windows a just-built exe can stay locked briefly
             // (Defender scan), so the release link must not overwrite the debug executable.
@@ -466,9 +462,8 @@ fn check_runs(
             // the program itself.
             let mut built_stderr = String::new();
             let through_build = package.is_some() || (mode.is_none() && with_variables(rel));
-            let str_limit = mode.is_none().then(|| heap_string_limit(f)).flatten();
             let block_limit = mode.is_none().then(|| heap_block_limit(f)).flatten();
-            let counted = leak_check.is_some() || str_limit.is_some() || block_limit.is_some();
+            let counted = leak_check.is_some() || block_limit.is_some();
             let vars = program_env(env.as_ref(), budgeted, mode.is_none(), counted);
             // The run's key: written by its build, which stops at a key that passed (golden_skip).
             // Not in the program's directory, where a program could write a file of that name.
@@ -487,7 +482,6 @@ fn check_runs(
                         .args(mode)
                         .args(release_backend(mode, rel))
                         .arg(f);
-                    heap_hooks(&mut cmd, mode, leak_check.is_some());
                     hook_objects(&mut cmd, rel);
                     cmd.envs(vars.iter().map(|(n, v)| (n, v)));
                     arm(&mut cmd, false);
@@ -502,7 +496,6 @@ fn check_runs(
                         .arg("build")
                         .args(mode)
                         .args(release_backend(mode, rel));
-                    heap_hooks(&mut build, mode, leak_check.is_some());
                     hook_objects(&mut build, rel);
                     // As `velt run` builds to run here: a debug build for this CPU. (`velt run`
                     // leaves out the variable descriptions for debuggers, which `velt build`
@@ -548,11 +541,6 @@ fn check_runs(
             if let Some(allowed) = leak_check {
                 if let Some(leak) = leaked_blocks(&String::from_utf8_lossy(&o.stderr), allowed) {
                     failures.push(format!("{rel} [{}]: {leak}", mode.unwrap_or("debug")));
-                }
-            }
-            if let Some(limit) = str_limit {
-                if let Some(e) = too_many_strings(&String::from_utf8_lossy(&o.stderr), limit) {
-                    failures.push(format!("{rel} [debug]: {e}"));
                 }
             }
             if let Some(limit) = block_limit {
@@ -653,6 +641,31 @@ fn run_env(env: Option<&EnvVar>, budgeted: bool) -> EnvVar {
     fixed.into_iter().chain(own).collect()
 }
 
+/// The leak check balances blocks and heap strings together: std freeing buffers the runtime made
+/// balances (`string_copy_threads`' counts), one such buffer never freed is a leak, as is a
+/// block freed that nobody counted, and the allowance covers the sum.
+#[test]
+fn the_leak_check_balances_blocks_and_strings_together() {
+    let report = |counts: &str| format!("out\nrc stats: retain=7 release=7 {counts}\n");
+    let leak = |counts: &str, allowed| leaked_blocks(&report(counts), allowed);
+    assert_eq!(leak("alloc=9 free=0 blocks=45110/45119", 0), None);
+    assert_eq!(leak("alloc=0 free=0 blocks=12/12", 0), None);
+    assert_eq!(leak("alloc=3 free=3 blocks=12/12", 0), None);
+    // std's free of one runtime buffer skipped.
+    assert_eq!(
+        leak("alloc=9 free=0 blocks=45110/45118", 0).as_deref(),
+        Some("leak: 45119 blocks and heap strings allocated, 45118 freed")
+    );
+    // A runtime string never freed, with the blocks balanced.
+    assert!(leak("alloc=4 free=3 blocks=12/12", 0).is_some());
+    // More freed than counted.
+    assert!(leak("alloc=0 free=0 blocks=12/13", 0).is_some());
+    assert_eq!(leak("alloc=9 free=0 blocks=45110/45117", 2), None);
+    assert!(leak("alloc=9 free=0 blocks=45110/45116", 2).is_some());
+    assert!(leaked_blocks("rc stats: retain=1 release=1 blocks=1/1\n", 0).is_some());
+    assert!(leaked_blocks("no report\n", 0).is_some());
+}
+
 #[test]
 fn a_heap_budget_runs_on_a_fixed_worker_count() {
     let vars = |v: &[(&str, &str)]| -> EnvVar {
@@ -684,19 +697,6 @@ fn program_env(env: Option<&EnvVar>, budgeted: bool, debug: bool, counted: bool)
         vars.push(("VELT_RC_STATS".into(), "1".into()));
     }
     vars
-}
-
-/// A release build (`mode`) calls std's heap hooks with the debug runtime too (the header),
-/// unless its blocks are `counted` for a leak check: the runtime counts only its own.
-fn heap_hooks(cmd: &mut Command, mode: Option<&str>, counted: bool) {
-    if mode.is_none() {
-        return;
-    }
-    if counted {
-        cmd.env("VELT_RC_STATS", "1");
-    } else if std::env::var_os("VELT_HEAP_HOOKS").is_none() {
-        cmd.env("VELT_HEAP_HOOKS", "1");
-    }
 }
 
 /// The build modes to check:`VELT_GOLDEN_MODES=debug` or `release` (the fast gate checks debug

@@ -1,0 +1,277 @@
+// velt/lang/hooks (internal): the checking allocator under std's heap hooks (heap.velt), the
+// `debug-runtime` variant of `#heap-c` (std/imports.velt): what a native build that links a debug
+// runtime allocates with, as velt_rt's `debug_alloc.rs` and `str/stats.rs` did for it before.
+// Mimalloc as heap_mimalloc.velt calls it, and when the program runs with:
+//
+// - `VELT_RT_DEBUG_ALLOC=1`, every block is checked: a header (`LIVE` and the size) and canary
+//   bytes before it and after it (heap_check_bytes.velt), its bytes `0xCD` when made. A free
+//   checks the header (a double free, a block not made here, a different size) and the canaries
+//   (an underflow, an overflow), fills the block with the guard's poison word
+//   (heap_check_guard_*.velt) and parks it in the quarantine (heap_check_state.velt), whose
+//   blocks must still hold the poison when they leave it and when the program ends (a write
+//   after free). The first failed check reports (heap_check_report.velt) and aborts.
+// - `VELT_RC_STATS=1`, every block made and freed is counted, and the program's end reports the
+//   counts (`rc stats: …`), as the leak checks of the goldens read them.
+//
+// `velt_main` reads the variables first thing (`blockStart`): with neither set, each call is one
+// load and a branch away from mimalloc's. Behind that branch an allocation is a call that stays,
+// so a release build that links a debug runtime keeps the objects that don't escape, which with
+// a release runtime it doesn't allocate at all: its counts are of every block the code makes. Its end and every exit report and check (`blockEnd`,
+// heap.velt's `heapEnd` and `heapExit`). The layout is velt_rt's `DebugAlloc`'s, the global
+// allocator of the debug runtime's own Rust, whose blocks stay its own.
+
+import {
+  addressCopy,
+  addressLoad,
+  addressStore,
+  inline,
+  noInline,
+  stateDrop,
+  strDataAddress,
+} from "velt/lang/intrinsics";
+import * as b from "./heap_check_bytes";
+import { counters, fail, freedString } from "./heap_check_report";
+import * as q from "./heap_check_state";
+import * as plain from "./heap_mimalloc";
+import { envIsOne, exitInProgress } from "#heap-os";
+import { reserve } from "#heap-guard";
+
+/**
+ * The guard's reservation: this many inaccessible bytes on each side of its middle, so that a
+ * pointer read from a freed block faults with a field offset or an index this far from it.
+ */
+const GUARD_SPAN: usize = 268435456;
+/**
+ * The poison's offset past the middle: low bytes that are not zero (a `bool` or a 32-bit field
+ * read from a freed block reads as neither `false` nor 0), and 8-aligned.
+ */
+const POISON_OFFSET: usize = 0xa5a5a0;
+
+/** Reads the variables and makes the state they ask for: `velt_main`'s first call. */
+export function blockStart(): void {
+  plain.blockStart();
+  if (q.mode() != 0) {
+    return;
+  }
+  let bits: u64 = 0;
+  const checks = "VELT_RT_DEBUG_ALLOC\0";
+  if (envIsOne(strDataAddress(checks))) {
+    bits = bits | q.CHECKS;
+  }
+  const counts = "VELT_RC_STATS\0";
+  if (envIsOne(strDataAddress(counts))) {
+    bits = bits | q.COUNTS;
+  }
+  const s = q.publish(bits);
+  if (s != 0 && (bits & q.CHECKS) != 0) {
+    const start = reserve(s, 2 * GUARD_SPAN);
+    if (start != 0) {
+      q.st(s + q.POISON, start + GUARD_SPAN + POISON_OFFSET);
+    }
+  }
+}
+
+/** A block of `size` bytes (not 0) aligned to `align` (a power of two); 0 when refused. */
+@inline("always")
+export function blockAlloc(size: u64, align: u64): u64 {
+  const w = q.mode();
+  if (w <= q.DECIDED) {
+    return plain.blockAlloc(size, align);
+  }
+  return made(w, size, align, false);
+}
+
+/** `size` zero bytes (not 0) aligned to `align`; 0 when refused. */
+@inline("always")
+export function blockAllocZeroed(size: u64, align: u64): u64 {
+  const w = q.mode();
+  if (w <= q.DECIDED) {
+    return plain.blockAllocZeroed(size, align);
+  }
+  return made(w, size, align, true);
+}
+
+/** A block under mode `w`: checked, counted or both. */
+@noInline
+function made(w: u64, size: u64, align: u64, zeroed: bool): u64 {
+  let p: u64 = 0;
+  if ((w & q.CHECKS) != 0) {
+    p = checkedAlloc(size as usize, align as usize, zeroed) as u64;
+  } else if (zeroed) {
+    p = plain.blockAllocZeroed(size, align);
+  } else {
+    p = plain.blockAlloc(size, align);
+  }
+  if (p != 0 && (w & q.COUNTS) != 0) {
+    q.counted(q.stateOf(w), false);
+  }
+  return p;
+}
+
+/**
+ * The live block `p` of `old` bytes (both not 0), allocated with `align`, grown or shrunk to
+ * `size` bytes (not 0); 0 when refused, and `p` is still the caller's then. Not counted: the
+ * block stays one. Checked, a new block and the old one freed.
+ */
+@inline("always")
+export function blockRealloc(p: u64, old: u64, align: u64, size: u64): u64 {
+  const w = q.mode();
+  if ((w & q.CHECKS) == 0) {
+    return plain.blockRealloc(p, old, align, size);
+  }
+  return moved(w, p, old, align, size);
+}
+
+@noInline
+function moved(w: u64, p: u64, old: u64, align: u64, size: u64): u64 {
+  const n = checkedAlloc(size as usize, align as usize, false);
+  if (n != 0) {
+    // SAFETY: two different live blocks, each with at least the bytes copied.
+    unsafe {
+      addressCopy(n, p as usize, (old < size ? old : size) as usize);
+    }
+    checkedFree(q.stateOf(w), p as usize, old as usize, align as usize);
+  }
+  return n as u64;
+}
+
+/** Gives back the live block `p` of `size` bytes, allocated with `align`. */
+@inline("always")
+export function blockFree(p: u64, size: u64, align: u64): void {
+  const w = q.mode();
+  if (w <= q.DECIDED) {
+    plain.blockFree(p, size, align);
+    return;
+  }
+  given(w, p, size, align);
+}
+
+@noInline
+function given(w: u64, p: u64, size: u64, align: u64): void {
+  const s = q.stateOf(w);
+  if ((w & q.COUNTS) != 0) {
+    q.counted(s, true);
+  }
+  if ((w & q.CHECKS) != 0) {
+    checkedFree(s, p as usize, size as usize, align as usize);
+  } else {
+    plain.blockFree(p, size, align);
+  }
+}
+
+/** A checked block: its padding, header and fills around `size` bytes (`zeroed`, or `0xCD`). */
+function checkedAlloc(size: usize, align: usize, zeroed: bool): usize {
+  const base = b.outerAlloc(size, align);
+  if (base == 0) {
+    return 0;
+  }
+  const pad = b.front(align);
+  const user = base + pad;
+  b.fill(base, b.CANARY, pad - b.HEADER);
+  // SAFETY: the header's two words, in the block's padding.
+  unsafe {
+    addressStore<u64>(user - b.HEADER, b.LIVE);
+    addressStore<u64>(user - 8, size as u64);
+  }
+  b.fill(user, zeroed ? 0 : b.ALLOC_FILL, size);
+  b.fill(user + size, b.CANARY, b.TAIL);
+  return user;
+}
+
+/** Checks the block `user` freed with `size` and `align`, poisons and parks it. */
+function checkedFree(s: usize, user: usize, size: usize, align: usize): void {
+  // SAFETY: the header in front of a block of this allocator's (what the checks are about).
+  const magic = unsafe { addressLoad<u64>(user - b.HEADER) };
+  if (magic != b.LIVE) {
+    if (magic == b.FREED) {
+      fail(s, "double free", user, size);
+    }
+    const what =
+      "free of a block that was not allocated here, or its header was overwritten (buffer underflow)";
+    fail(s, what, user, size);
+  }
+  // SAFETY: as above.
+  const recorded = unsafe { addressLoad<u64>(user - 8) } as usize;
+  if (recorded != size) {
+    fail(s, "freed with a different size than it was allocated with", user, recorded);
+  }
+  const pad = b.front(align);
+  if (!b.allAre(user - pad, b.CANARY, pad - b.HEADER)) {
+    fail(s, "buffer underflow: the bytes before the block were overwritten", user, size);
+  }
+  if (!b.allAre(user + size, b.CANARY, b.TAIL)) {
+    fail(s, "buffer overflow: the bytes after the block were overwritten", user, size);
+  }
+  // SAFETY: as above.
+  unsafe {
+    addressStore<u64>(user - b.HEADER, b.FREED);
+  }
+  b.poisonFill(user, q.poison(s), size);
+  // At exit the block is left alone: the quarantine's lock may belong to a thread the system
+  // ended already (`exitInProgress`), and the memory goes with the process.
+  if (exitInProgress()) {
+    return;
+  }
+  const bad = q.park(s, user, size, align);
+  if (bad != 0) {
+    fail(s, "write after free: a freed block was modified", bad, q.ld(s + q.REPORT_BUF));
+  }
+}
+
+/**
+ * A string's count at `at`, which a retain or a release reads (std/lang/string/buffer_count.velt):
+ * with the checks on, the poison of a freed block there is a string whose buffer was freed,
+ * reported (velt_rt's `freed.rs` did it for the runtime's strings). Out of line: one call in
+ * std's string counting, which a build that links a debug runtime compiles where a release
+ * runtime's has nothing (heap_mimalloc.velt), so its functions stay as small and as inlined.
+ */
+@noInline
+export function countRead(at: usize): void {
+  const w = q.mode();
+  if ((w & q.CHECKS) != 0) {
+    countChecked(q.stateOf(w), at);
+  }
+}
+
+function countChecked(s: usize, at: usize): void {
+  // SAFETY: the count of a buffer the caller holds a reference to, or (the bug reported) the
+  // poison of the freed block it was.
+  const word = unsafe { addressLoad<u64>(at) };
+  if (word == q.poison(s)) {
+    freedString(s, word as usize);
+  }
+}
+
+/**
+ * The program's end with exit `code` (`heapEnd`; `heapExit` with a `table` of 0): once, with the
+ * counters on, what the static atomics hold goes first when the code is 0 (the release in the
+ * process statics' `table`, velt_vir `register_statics`), then the counts are frozen and
+ * reported; with the checks on, the blocks still in the quarantine are checked.
+ */
+export function blockEnd(code: i32, table: usize): void {
+  const w = q.mode();
+  const s = q.stateOf(w);
+  if (s == 0 || q.casWord(s + q.ENDED, 0, 1) != 0) {
+    return;
+  }
+  if ((w & q.COUNTS) != 0) {
+    // SAFETY: the table's size word, when there is a table.
+    const size = table == 0 ? 0 : unsafe { addressLoad<u64>(table) };
+    // SAFETY: the release's address, which a table of at least 16 bytes has.
+    const release = code != 0 || size < 16 ? 0 : unsafe { addressLoad<usize>(table + 8) };
+    if (release != 0) {
+      // SAFETY: the program's `extern "C" fn()` releasing its static atomics' references.
+      unsafe {
+        stateDrop(release, 0);
+      }
+    }
+    q.freeze(s);
+    counters(s);
+  }
+  if ((w & q.CHECKS) != 0) {
+    const bad = q.modified(s);
+    if (bad != 0) {
+      fail(s, "write after free: a freed block was modified", bad, q.ld(s + q.REPORT_BUF));
+    }
+  }
+}
