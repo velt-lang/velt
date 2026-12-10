@@ -1,5 +1,5 @@
 // A closure stored in a record of dynamic values, in a field of an object that crosses to another
-// task (#4688): an error that names the field.
+// task (#4688).
 import { channel } from "velt/sync";
 
 class Request {

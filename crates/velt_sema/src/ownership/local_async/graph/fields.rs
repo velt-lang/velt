@@ -164,19 +164,13 @@ impl Walk<'_, '_> {
         let Some(info) = self.cx.try_fn(f) else {
             return;
         };
-        let (ret, std) = (info.ret, self.cx.scopes[info.module].is_std);
-        if self.std || !std {
+        if self.std || !self.cx.scopes[info.module].is_std {
             return;
         }
         if let To::Node(m, _) = to {
             if !self.plain_call(f, args) && types::carries_fn(self.cx, e.ty) {
                 self.g.opaque[m] = true;
             }
-        }
-        // A function that std's generic code gives (`reduce`) is one it got or was given by a
-        // callback, which the graph doesn't follow out of std.
-        if types::fn_like(self.cx, e.ty) && types::mentions_param(self.cx, ret) {
-            self.unknown(e, to);
         }
     }
 

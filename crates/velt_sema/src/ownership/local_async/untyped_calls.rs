@@ -148,7 +148,8 @@ fn made(cx: &mut Ctx, g: &Graph, callee: usize, below: &FxHashMap<DefId, Vec<Def
     let mut roots = vec![];
     let mut named = FxHashSet::default();
     while let Some(n) = work.pop() {
-        if !seen.insert(n) {
+        // One read from a property may be any function made dynamic, as far as is known.
+        if !seen.insert(n) || matches!(g.nodes[n], Node::DynField(_)) {
             continue;
         }
         if let Node::Dyn(k) = g.nodes[n] {

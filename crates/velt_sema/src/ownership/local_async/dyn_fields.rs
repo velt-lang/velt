@@ -20,7 +20,7 @@ impl Propagation {
         below: &FxHashMap<DefId, Vec<DefId>>,
         dynamic: types::Dynamic,
     ) -> bool {
-        let mut changed = self.cross_any_stores(cx, g);
+        let mut changed = false;
         for (name, w) in by_name(cx, dynamic.fields) {
             // With no store of its own, only what an `any`'s member took (`Graph::any_stores`).
             let nodes = match g.dyn_fields.get(&name) {
@@ -31,6 +31,7 @@ impl Propagation {
                 changed |= self.cross_stored(cx, g, n, w);
             }
         }
+        changed |= self.cross_any_stores(cx, g);
         self.dynamic.extend(dynamic.holders);
         let sent = std::mem::take(&mut self.sent);
         if dynamic.containers.is_empty() && sent.is_empty() {
