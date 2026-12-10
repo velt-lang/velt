@@ -28,9 +28,9 @@ declare function velt_rt_strbuf_push_u8s(buf: string, bytes: u8[], len: u64, uni
 
 /**
  * A value whose one-line text is at most this long needs no breaking unless it has an array of
- * more than six entries or four nested containers: Node keeps a container on one line while its
- * text plus 9 columns fits in 80 and fewer than three levels are below its last one (`compact`,
- * reached only at `%o`'s depth), and splits a string only when it is longer than 76.
+ * more than six entries (or, at `%o`'s depth, four nested containers): Node keeps a container on
+ * one line while its text plus 9 columns fits in 80 and fewer than three levels are below its last
+ * one (`compact`, reached only at `%o`'s depth), and splits a string only when it is longer than 76.
  */
 export const FITS: u64 = 71;
 
@@ -39,8 +39,9 @@ const UNITS_UNKNOWN: u64 = 0xffffffffffffffff;
 
 /**
  * Is the value at bytes `start..` of `text` short enough to stay as it is: at most `FITS` bytes,
- * fewer than six commas, no line break and fewer than four nested containers? (A custom inspect's
- * multi-line text is laid out at any length, to be indented where it is nested.)
+ * fewer than six commas and no line break? (A custom inspect's multi-line text is laid out at any
+ * length, to be indented where it is nested.) Node's default depth nests at most three
+ * containers, so their `compact` rule never applies (`fitsAsIsHidden`).
  */
 export function fitsAsIs(text: string, start: u64): bool {
   const end = strByteLen(text) as u64;
@@ -49,8 +50,6 @@ export function fitsAsIs(text: string, start: u64): bool {
   }
   const data = strDataAddress(text) as u64;
   let commas: u64 = 0;
-  // `{` and `[` bytes: four nested containers need four.
-  let opens: u64 = 0;
   let i = start;
   // Byte by byte up to an 8-byte boundary, then 8 bytes at a time, then the rest.
   while (i < end && ((data + i) & 7) != 0) {
@@ -59,7 +58,6 @@ export function fitsAsIs(text: string, start: u64): bool {
       return false;
     }
     commas += c == 0x2c ? 1 : 0;
-    opens += c == 0x7b || c == 0x5b ? 1 : 0;
     i += 1;
   }
   while (i + 8 <= end) {
@@ -69,8 +67,6 @@ export function fitsAsIs(text: string, start: u64): bool {
       return false;
     }
     commas += ((zeroBytes(w ^ 0x2c2c2c2c2c2c2c2c) >> 7) * 0x0101010101010101) >> 56;
-    const braces = zeroBytes(w ^ 0x7b7b7b7b7b7b7b7b) | zeroBytes(w ^ 0x5b5b5b5b5b5b5b5b);
-    opens += ((braces >> 7) * 0x0101010101010101) >> 56;
     i += 8;
   }
   while (i < end) {
@@ -79,10 +75,18 @@ export function fitsAsIs(text: string, start: u64): bool {
       return false;
     }
     commas += c == 0x2c ? 1 : 0;
-    opens += c == 0x7b || c == 0x5b ? 1 : 0;
     i += 1;
   }
-  return commas < 6 && (opens < 4 || shallow(data, start, end));
+  return commas < 6;
+}
+
+/**
+ * `fitsAsIs` for a value at `%o`'s depth, which may nest four containers: Node breaks one with
+ * three levels below its last container (`compact`). Only a `%o` value pays for the second scan.
+ */
+export function fitsAsIsHidden(text: string, start: u64): bool {
+  const data = strDataAddress(text) as u64;
+  return fitsAsIs(text, start) && shallow(data, start, strByteLen(text) as u64);
 }
 
 /**
@@ -126,7 +130,7 @@ function zeroBytes(w: u64): u64 {
  * `text`, the ranges custom inspects wrote, which are kept as they are.
  */
 export function layoutText(text: string, start: u64, atoms: u64[]): string {
-  if (fitsAsIs(text, start)) {
+  if (fitsAsIsHidden(text, start)) {
     return "";
   }
   return layoutLong(text, start, atoms);
@@ -139,6 +143,15 @@ export function layoutText(text: string, start: u64, atoms: u64[]): string {
  */
 export function inspectLayoutText(buf: string, start: u64): string {
   if (fitsAsIs(buf, start)) {
+    atomsDrop();
+    return "";
+  }
+  return layoutLong(buf, start, atomsTake());
+}
+
+/** `inspectLayoutText` for a value at `%o`'s depth (`fitsAsIsHidden`). */
+export function inspectLayoutTextHidden(buf: string, start: u64): string {
+  if (fitsAsIsHidden(buf, start)) {
     atomsDrop();
     return "";
   }
