@@ -129,6 +129,9 @@ impl FnLower<'_, '_> {
         self.assign(ep.clone(), Rvalue::Use(a));
         self.goto(done);
         self.switch_to(slow);
+        if mark.is_some() {
+            self.undefined_set_at(&hdr, t, i.clone(), ity);
+        }
         let m = self.view_inline(hdr, t, ViewSync::Slots(vec![iu]));
         let p = self.elem_place_checked(&m, t, i, ity);
         let a = self.addr(p);

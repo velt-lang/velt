@@ -229,6 +229,7 @@ mod type_kinds;
 pub(crate) use type_kinds::keeps_queries;
 mod type_tests;
 mod types;
+mod undefined_array;
 mod unset_reads;
 mod upcast;
 mod view_options;

@@ -26,6 +26,7 @@ impl FnLower<'_, '_> {
             hir::Callee::Def(def, targs) => match self.cx.hir.def(*def) {
                 hir::Def::Fn(f) => {
                     self.note_std_call(*def, f.span);
+                    self.check_undefined_receiver(*def, args);
                     let targs: Vec<TyId> = targs.iter().map(|&t| self.sub(t)).collect();
                     if let Some(v) = self.type_test_call(*def, &targs, args) {
                         return v;

@@ -195,6 +195,13 @@ impl FnLower<'_, '_> {
                 continue;
             }
             let fty = self.cx.member_ty(ty, i);
+            // A boxed array: the immortal `undefined` box (undefined_array.rs, #4320).
+            if self.cx.may_be_undefined_array(fty) {
+                let fp = self.field_place(obj, ty, i);
+                let u = self.undefined_array();
+                self.assign(fp, Rvalue::Use(u));
+                continue;
+            }
             if !self.cx.is_dynamic(fty) || self.cx.is_narrow_dynamic(fty) {
                 continue;
             }
@@ -365,6 +372,12 @@ impl FnLower<'_, '_> {
             self.switch_to(next);
             let vt = self.cx.ty(ty);
             return self.zero_value(vt);
+        }
+        if self.cx.is_any_impl(impl_index)
+            && self.cx.is_dynamic(ty)
+            && self.cx.may_be_undefined_array(cty)
+        {
+            return self.undefined_array_to_dyn(v, cty, (ty, impl_index));
         }
         self.value_to_dyn(v, cty, ty, impl_index)
     }
