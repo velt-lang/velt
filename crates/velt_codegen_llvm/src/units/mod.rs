@@ -27,8 +27,8 @@
 //!   other units declare it `hidden` too, so their calls and address computations are direct and
 //!   PC-relative (no PLT or GOT); an exported function (`velt_main`) keeps default visibility,
 //!   since the shared runtime of debug builds finds it by name, and is declared `dso_local`;
-//! - plain constant bytes (a string, a table of numbers) are defined `private` by every unit
-//!   that uses them (`copied_per_unit`); any other static is defined by the first unit that
+//! - bytes whose address means nothing (a string, a table of numbers) are defined `private` by
+//!   every unit that uses them (`copied_per_unit`); any other static is defined by the first unit that
 //!   uses it (`hidden` when others use it too: the runtime compares some static addresses, e.g.
 //!   type descriptors, so there must be one copy), and the other units get an
 //!   `available_externally` copy, so its contents stay visible to their optimizer
@@ -565,18 +565,14 @@ fn assemble(
 }
 
 /// Is `data` a static every unit that uses it defines a copy of its own (`private`), rather than
-/// one unit defining it for all (`hidden`, the others copying it `available_externally`)? Plain
-/// constant bytes (a string's, a table of numbers): nothing compares their address, and a unit's
-/// module then doesn't depend on which other units use them. One copy for all made a library unit's
-/// string `hidden` once the program's own code used it too (a first module-level `let` makes
-/// std's module-state hooks live, with their messages), and recompiled that unit (#2943). A static
-/// with relocations (a vtable, a type descriptor: the runtime compares their addresses), a static
-/// atomic, a C variable and a named static keep one copy.
+/// one unit defining it for all (`hidden`, the others copying it `available_externally`)? Only one
+/// lowering says has no meaning in its address (`address_free`: a string's text, a table of
+/// numbers), and that refers to nothing else. A unit's module then doesn't depend on which other
+/// units use it: one copy for all made a library unit's string `hidden` once the program's own
+/// code used it too (a first module-level `let` makes std's module-state hooks live, with their
+/// messages), and recompiled that unit (#2943).
 fn copied_per_unit(data: &vir::StaticData) -> bool {
-    data.relocs.is_empty()
-        && data.mutable.is_none()
-        && !data.c_global
-        && data.linkage == vir::Linkage::Internal
+    data.address_free && data.relocs.is_empty() && data.linkage == vir::Linkage::Internal
 }
 
 /// An `Export` static (vir.rs invariant 13) is defined by the program even when none of its

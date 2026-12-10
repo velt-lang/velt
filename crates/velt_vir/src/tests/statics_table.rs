@@ -19,6 +19,11 @@ const HOLDS: &str = "interface Config {\n  name: string;\n}\n\n\
 /// `HOLDS` lowered for Linux with the checking allocator (`heap_checks`, on a std loaded as a
 /// debug runtime's builds load it) or for the JIT.
 fn lower(heap_checks: bool, jit: bool) -> vir::Program {
+    lower_source(HOLDS, heap_checks, jit)
+}
+
+/// `src` lowered as [`lower`] lowers `HOLDS`.
+pub(super) fn lower_source(src: &str, heap_checks: bool, jit: bool) -> vir::Program {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut sm = velt_common::SourceMap::new();
     let mut diags = vec![];
@@ -33,7 +38,7 @@ fn lower(heap_checks: bool, jit: bool) -> vir::Program {
     };
     let opts = velt_loader::LoadOptions {
         std_root: Some(std.clone()),
-        root_source: Some(HOLDS.to_string()),
+        root_source: Some(src.to_string()),
         target: Some(LINUX.to_string()),
         debug_runtime: heap_checks,
         preload: &preload,

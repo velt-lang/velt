@@ -400,7 +400,8 @@ fn plain_bytes_are_defined_by_every_unit_that_uses_them() {
     };
     reader(&mut pb, "lib", false);
     reader(&mut pb, "velt_main", true);
-    let p = pb.finish();
+    let mut p = pb.finish();
+    p.statics[0].address_free = true;
     let alone = plan_placed(&p, &[0, 0]);
     let split = plan_placed(&p, &[0, 1]);
     assert_eq!(split.shared.statics, [false]);
@@ -420,4 +421,14 @@ fn plain_bytes_are_defined_by_every_unit_that_uses_them() {
     };
     assert_eq!(line(ir(&alone).unwrap()), line(ir(&split).unwrap()));
     assert!(line(ir(&split).unwrap()).contains("= private unnamed_addr constant"));
+
+    // Bytes whose address may mean something (a symbol's record): one copy, though nothing else
+    // in the static says so.
+    p.statics[0].address_free = false;
+    let split = plan_placed(&p, &[0, 1]);
+    assert_eq!(split.shared.statics, [true]);
+    let copies: Vec<_> = (split.units.iter())
+        .map(|u| (u.statics.len(), u.static_imports.len()))
+        .collect();
+    assert_eq!(copies, [(1, 0), (0, 1)]);
 }
