@@ -63,8 +63,8 @@ pub(super) fn crossing_fns(
                     // A field of a dynamic type holds what the program stores there (#4688); a
                     // library's own value, what the library does.
                     if !w.library {
-                        dynamic.fields_of(cx, d, w);
-                        subs.iter().for_each(|&s| dynamic.fields_of(cx, s, w));
+                        dynamic.fields_of(cx, d, &args, w);
+                        subs.iter().for_each(|&s| dynamic.fields_of(cx, s, &[], w));
                     }
                     work.extend(adt_parts_below(cx, d, &args, subs));
                 }
@@ -88,24 +88,42 @@ pub(super) fn crossing_fns(
 pub(super) struct Dynamic {
     /// The names of those of a dynamic type itself, each with why its object crosses.
     pub fields: Vec<(String, Why)>,
-    /// Why an object crosses that has a field holding values of a dynamic type (an `any[]`), which
-    /// take what the program made dynamic.
+    /// The names of those that are a container of dynamic values (an `any[]`), which take what the
+    /// program puts in them (`super::containers`).
+    pub containers: Vec<(String, Why)>,
+    /// Why an object crosses that has a field holding dynamic values some other way (a
+    /// `Box<any>`), which take what the program made dynamic.
     pub holders: Vec<Why>,
 }
 
 impl Dynamic {
-    fn fields_of(&mut self, cx: &Ctx, d: crate::hir::DefId, why: Why) {
+    /// The fields of `d<args>` (`args` empty: not known).
+    fn fields_of(&mut self, cx: &mut Ctx, d: crate::hir::DefId, args: &[TyId], why: Why) {
         let DefInfo::Adt(a) = &cx.info[d.0 as usize] else {
             return;
         };
-        for (i, f) in a.fields.iter().enumerate() {
-            if is_dynamic(cx, f.ty) {
-                self.fields.push((f.name.clone(), why));
-            } else if holds_dynamic_values(cx, f.ty) {
-                self.holders.push(Why {
-                    field: Some((d, i as u32)),
-                    ..why
-                });
+        let std = cx.scopes[a.module].is_std;
+        let fields: Vec<_> = a.fields.iter().map(|f| (f.name.clone(), f.ty)).collect();
+        for (i, (name, declared)) in fields.into_iter().enumerate() {
+            if is_dynamic(cx, declared) {
+                self.fields.push((name, why));
+                continue;
+            }
+            let ty = match args {
+                [] => declared,
+                _ => cx.subst(declared, args),
+            };
+            let why = Why {
+                field: Some((d, i as u32)),
+                ..why
+            };
+            if is_dynamic(cx, ty) {
+                self.holders.push(why);
+            } else if holds_dynamic_values(cx, ty) {
+                match !std && super::containers::followed(cx, ty) {
+                    true => self.containers.push((name, why)),
+                    false => self.holders.push(why),
+                }
             }
         }
     }
@@ -118,8 +136,11 @@ fn holds_dynamic_values(cx: &Ctx, t: TyId) -> bool {
             (crate::types::contents(cx.ty.kind(t)).into_iter())
                 .any(|p| is_dynamic(cx, p) || holds_dynamic_values(cx, p))
         }
-        // `Record<string, unknown>`, `Box<any>`.
-        TyKind::Adt(_, args) => args.iter().any(|&p| is_dynamic(cx, p)),
+        // `Record<string, unknown>`, `Box<any>`, `Map<string, unknown[]>`.
+        TyKind::Adt(d, args) => args.iter().any(|&p| {
+            is_dynamic(cx, p)
+                || (super::containers::std_type(cx, *d) && holds_dynamic_values(cx, p))
+        }),
         _ => false,
     }
 }

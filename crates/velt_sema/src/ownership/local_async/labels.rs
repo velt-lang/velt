@@ -2,7 +2,7 @@
 
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
-use crate::hir::{DefId, TyId, TyKind};
+use crate::hir::{Def, DefId, TyId, TyKind};
 
 use super::graph::{Boundary, Why};
 use super::types;
@@ -26,6 +26,18 @@ pub(in crate::ownership::local_async) fn with_why(
         )),
         None => d,
     }
+}
+
+/// The type closure `c` captured the variable `name` with.
+pub(super) fn capture_ty(cx: &Ctx, c: DefId, name: &str) -> Option<TyId> {
+    let Some(Def::Fn(f)) = &cx.defs[c.0 as usize] else {
+        return None;
+    };
+    f.captures
+        .iter()
+        .map(|cap| &f.body.locals[cap.inner.0 as usize])
+        .find(|l| l.name == name)
+        .map(|l| l.ty)
 }
 
 /// A field's object type, name and type, to show.
