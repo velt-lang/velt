@@ -2275,3 +2275,48 @@ value is the C function's address as a `usize`.
   docs/internals/design/source-generators.md), `(function, concrete type arguments)` → the
   generated, non-generic definition lowering builds for that instance instead of the function's
   own body, which it never builds.
+
+## Intrinsics in detail
+
+The full contract of the `Intrinsic` variants whose doc in `hir/intrinsic.rs` is a summary.
+
+- `Subarray`: `xs.subarray(begin, end)` (design/c-ffi.md "A position in an array") as a C or host
+  function buffer argument: `(xs: u8[] (borrowed, modified if written), begin, end) -> u8[]`, bytes
+  `begin..end` by JS's `subarray` positions (negative from the end, clamped; `i64`, or `usize` when
+  never negative), a borrowed view: lowering passes their address and length. Sema makes it only
+  there (`system_args.rs`), no copy, no object. Additive (#1718).
+- `SymbolStatic`: Compiler-internal (std: `symbolStatic(id, desc, described)`): `(id: i64 literal,
+  desc: string literal, described: bool literal) -> symbol`, the address of a read-only record made
+  at compile time (rt_abi.md "Symbols"), one per `id` in a program: every evaluation gives the same
+  symbol. Ids below 64 are well-known (`Symbol.iterator`), from 64 module constants of `Symbol()` /
+  `Symbol("d")`, from 2^40 registry symbols of `Symbol.for("k")` (`desc` is the key;
+  `SymbolRegistry`). With `described` false, no description (`desc` `""`).
+- `AddressArray`: std only: `addressArray<T>(address: usize, length: usize) -> T[]`, `T` a number
+  type or `bool` (sema checks it): an array over memory it does not own (`cap == 0`, velt_vir
+  `lower/array`): dropping it frees nothing, a copy is an ordinary array. Unchecked, never written
+  or grown: std hands it out only as `shared<T[]>` (`MappedFile`). Additive.
+- `StrbufPushAsciiWords`: std only: `(buf: Mut<string>, w0: u64, w1: u64, w2: u64, len: usize)`:
+  appends the first `len` (at most 24) bytes of the words, ASCII, to the builder `buf` (which the
+  call writes): stored after its text when its plain heap buffer has room for 24 more bytes, shifted
+  in and OR'd in an inline builder that fits, else by value to std's `strPushWords`.
+- `StrbufPushAsciiWord`: std only: `(buf: Mut<string>, w: u64, len: usize)`: appends the first `len`
+  (at most 8) bytes of `w`, ASCII, to the builder `buf`: an inline ASCII builder of fewer than 16
+  bytes gets the word stored where its text ends and byte 23 raised; a plain heap builder with room
+  for 8 more gets it after its text; else std's `strPushWords` is called.
+- `Yield`: Compiler-internal: `yield v` in a generator body (`v: T` owned, the generator's yield
+  type) → unit. Suspends the generator with `v` in its value slot. In a `Generator<T, E, N>` the
+  call has type `N`: the value `next(value)` resumes it with, and its second argument (owned,
+  evaluated only then) is the value when `next()` passes none.
+- `GeneratorThrow`: std only: `generatorThrow<T, E, N>(g: Generator<T, E, N> (modified), error: any
+  (borrowed)): u32`, throws `E`: resumes the body with `error` thrown at the paused `yield`. 1:
+  caught and yielded again (value in the slot); 0: caught and finished; 3: not caught (closed as by
+  `return()`, or not started or finished): the caller throws it. A later throw throws here.
+- `YieldDelegate`: Compiler-internal: `(g: Generator<T, E, N> (modified)): bool`, throws `E` — one
+  step of `yield* g` in a generator that takes `next(value)` or may be thrown into (after a first
+  `GeneratorResume(g)` returned true): yield `g`'s value; then resume `g` the way this generator is
+  resumed (`next(value)` passes the value on, `throw(e)` throws `e` into `g` and, if `g` did not
+  catch it, at the `yield*`, closing closes `g`). True when `g` yielded again.
+- `AsyncGeneratorReturn`: std only: `asyncGeneratorReturn<T, E>(g: AsyncGenerator<T, E> (modified)):
+  Promise<bool>` (`Promise<void>` where sema builds it, `for await`), only as the operand of `await`
+  — close it: a body at a `yield` runs its `finally` blocks and disposals (which may `await`) as if
+  the `yield` were a `return`; one at an `await` is cancelled. True: a `return` ended it.
