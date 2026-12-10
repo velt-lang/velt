@@ -672,7 +672,13 @@ fn optimize_serving(
         velt_opt::OptLevel::None
     };
     let mut passes = velt_opt::PassTimings::new();
-    velt_opt::optimize_served(program, level, &mut passes, served);
+    // The optimized-VIR cache, in its checking mode only for now (`velt_opt::optimize_cached`).
+    match crate::build_cache::OptimizedVir::open() {
+        Some(cache) if opts.release => {
+            velt_opt::optimize_cached(program, level, &mut passes, served, &cache)
+        }
+        _ => velt_opt::optimize_served(program, level, &mut passes, served),
+    }
     let verify_start = Instant::now();
     let verified = velt_vir::verify(program);
     let mut steps = passes.entries().to_vec();
