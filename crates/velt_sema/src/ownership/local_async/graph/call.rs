@@ -38,6 +38,7 @@ impl Walk<'_, '_> {
                 if direct {
                     let n = self.ret_node(*g);
                     self.connect(n, to);
+                    self.std_result(e, *g, args, to);
                 } else {
                     self.unknown(e, to);
                 }

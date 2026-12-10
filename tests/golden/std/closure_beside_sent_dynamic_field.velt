@@ -1,10 +1,36 @@
 // An object with a field of type `any` crosses to another task with what the program stored in that
 // field (#4688, lang/errors/closure_in_dynamic_field_sent). A closure made `any` elsewhere, which
-// changes what it captured, stays on its task.
+// changes what it captured, stays on its task: also where the field is written from itself or from
+// another field (`??=`, a clone, a spread), and where an unrelated `any`'s member is.
 import { channel } from "velt/sync";
 
 class Message {
   constructor(public kind: string, public data: any) {}
+  clone(): Message {
+    const m = new Message(this.kind, null);
+    m.data = this.data;
+    return m;
+  }
+}
+
+class Store {
+  held: any = null;
+  get(): any {
+    return this.held;
+  }
+}
+
+interface Lit {
+  id: number;
+  lit?: any;
+}
+
+class Note {
+  note: unknown = null;
+}
+
+class Other {
+  other: any = null;
 }
 
 async function main() {
@@ -24,4 +50,42 @@ async function main() {
   await ch.send(new Message("a", { x: 1 }));
   props.onClick();
   console.log(await t, clicks);
+
+  const m = new Message("b", null);
+  m.data ??= 1;
+  m.data = m.data + 1;
+  const { data } = m;
+  m.data = data ?? 3;
+  const c = channel<Message>(1);
+  await c.send(m.clone());
+  console.log((await c.receive())?.data, clicks);
+
+  const a: Lit = { id: 1, lit: 4 };
+  const b: Lit = { ...a, id: 2 };
+  const lits = channel<Lit>(1);
+  await lits.send(b);
+  const store = new Store();
+  store.held = 5;
+  const o = new Other();
+  o.other = store.get();
+  const others = channel<Other>(1);
+  await others.send(o);
+  console.log((await lits.receive())?.lit, (await others.receive())?.other);
+
+  // Two `any`s, which have nothing to do with the note.
+  const from: any = { w: props.onClick };
+  const to: any = { v: null };
+  to.v = from.w;
+  const notes = channel<Note>(1);
+  const note = new Note();
+  note.note = { a: 6 };
+  await notes.send(note);
+  to.v();
+  console.log((await notes.receive()) !== null, clicks);
+
+  const events = channel<Event>(1);
+  await events.send(new Event("x"));
+  const details = channel<CustomEvent<number>>(1);
+  await details.send(new CustomEvent<number>("y", { detail: 7 }));
+  console.log((await events.receive())?.type, (await details.receive())?.detail);
 }

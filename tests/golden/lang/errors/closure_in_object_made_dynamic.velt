@@ -1,0 +1,40 @@
+// A closure stored through an `any` in an object that a field holds crosses with that field's object
+// (#4688), as one in an object a dynamic value is read as does: one that changes what it captured
+// is an error.
+import { channel } from "velt/sync";
+
+class Msg {
+  data: any = null;
+}
+
+class Part {
+  part: any = null;
+}
+
+async function main() {
+  let n = 0;
+  const m = new Msg();
+  m.data = {};
+  m.data.f = () => {
+    n += 1;
+  };
+  const o: any = { part: null };
+  const kept: any = o;
+  const s = new Msg();
+  s.data = kept;
+  o.part = () => {
+    n += 2;
+  };
+  await channel<Msg>().send(m);
+  await channel<Msg>().send(s);
+
+  const from: any = {
+    part: () => {
+      n += 3;
+    },
+  };
+  const p = new Msg();
+  p.data = (from as Part).part;
+  await channel<Msg>().send(p);
+  console.log(n);
+}

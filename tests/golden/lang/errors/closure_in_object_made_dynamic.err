@@ -1,0 +1,6 @@
+closure_in_object_made_dynamic.velt:19:5: error: this closure modifies captured `n`, so it must stay on the task that created it
+closure_in_object_made_dynamic.velt:28:9: but it is stored in a `{ part: () => void }`, which is sent on a channel here
+closure_in_object_made_dynamic.velt:26:5: error: this closure modifies captured `n`, so it must stay on the task that created it
+closure_in_object_made_dynamic.velt:28:9: but it is stored in a `Msg`, which is sent on a channel here
+closure_in_object_made_dynamic.velt:33:7: error: this closure modifies captured `n`, so it must stay on the task that created it
+closure_in_object_made_dynamic.velt:28:9: but it is stored in a `{ part: () => void }`, which is sent on a channel here

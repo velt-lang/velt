@@ -1,7 +1,7 @@
 //! The fields of a dynamic type that crossing objects hold (#4688): what the program stores in them
 //! (`super::graph`'s `fields`) crosses with the objects.
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ctx::Ctx;
 use crate::hir::DefId;
@@ -20,11 +20,14 @@ impl Propagation {
         below: &FxHashMap<DefId, Vec<DefId>>,
         dynamic: types::Dynamic,
     ) -> bool {
-        let mut changed = false;
+        let mut changed = self.cross_any_stores(cx, g);
         for (name, w) in by_name(cx, dynamic.fields) {
             // With no store of its own, only what an `any`'s member took (`Graph::any_stores`).
-            let own = g.dyn_fields.get(&name);
-            for &n in own.map(std::slice::from_ref).unwrap_or(&g.any_stores) {
+            let nodes = match g.dyn_fields.get(&name) {
+                Some(&n) => vec![n],
+                None => g.any_stores_in(&name),
+            };
+            for n in nodes {
                 changed |= self.cross_stored(cx, g, n, w);
             }
         }
@@ -39,8 +42,7 @@ impl Propagation {
         };
         for (name, w) in by_name(cx, dynamic.containers) {
             let put = held.field(&name);
-            let exact = Why { field: None, ..w };
-            changed |= self.cross_put(cx, g, put, w, exact);
+            changed |= self.cross_put(cx, g, put, w, w);
         }
         for (n, w) in sent {
             let Node::Local(d, l) = g.nodes[n] else {
@@ -54,6 +56,34 @@ impl Propagation {
             changed |= self.cross_put(cx, g, put, w, exact);
         }
         self.containers = Some(held);
+        changed
+    }
+
+    /// What is stored in a member of an `any` crosses with the object, where the graph shows the
+    /// object crossing (`m.data = o; o.f = …`).
+    fn cross_any_stores(&mut self, cx: &Ctx, g: &Graph) -> bool {
+        let mut changed = false;
+        for s in &g.any_stores {
+            if self.flags[s.value] & CROSSES != 0 {
+                continue;
+            }
+            let mut seen = FxHashSet::default();
+            let mut work = vec![s.object];
+            let mut why = None;
+            while let Some(n) = work.pop() {
+                if !seen.insert(n) {
+                    continue;
+                }
+                if self.flags[n] & CROSSES != 0 {
+                    why = self.why[n];
+                    break;
+                }
+                work.extend(g.srcs[n].iter().map(|&(m, _)| m));
+            }
+            if let Some(w) = why {
+                changed |= self.cross_stored(cx, g, s.value, w);
+            }
+        }
         changed
     }
 
@@ -83,7 +113,7 @@ impl Propagation {
         if self.flags[n] & CROSSES != 0 {
             return false;
         }
-        self.set(n, CROSSES, Some(w));
+        self.set(n, CROSSES, Some(Why { field: None, ..w }));
         if untraced_field(cx, g, n) {
             self.dynamic.push(w);
         }

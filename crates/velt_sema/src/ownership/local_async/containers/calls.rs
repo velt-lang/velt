@@ -60,7 +60,16 @@ impl Flow<'_, '_> {
                             return self.c.place(Place::Ret(*g));
                         }
                     }
-                    _ => args.iter().for_each(|a| self.escapes(a)),
+                    _ => {
+                        args.iter().for_each(|a| self.escapes(a));
+                        // One of std's that gets nothing with a function gives an empty one
+                        // (`channel<unknown[]>()`).
+                        if is_std(self.cx, *g)
+                            && !args.iter().any(|a| types::carries_fn(self.cx, a.ty))
+                        {
+                            return self.c.fresh();
+                        }
+                    }
                 }
             }
             Callee::Intrinsic(i) => return self.intrinsic(e, *i, args),
@@ -115,6 +124,7 @@ impl Flow<'_, '_> {
             }
             (
                 I::ArrayLen
+                | I::SpreadLen
                 | I::ArrayPop
                 | I::ArrayRemove
                 | I::ArrayTruncate
@@ -143,8 +153,7 @@ impl Flow<'_, '_> {
             // `o[k]`: any field.
             (I::KeyRead | I::KeyWrite, _) => self.c.by_key = true,
             // An object's fields copied as dynamic values (`{ ...o }` into a record).
-            (I::SpreadObject, _)
-                if !matches!(self.cx.ty.kind(e.ty), TyKind::Adt(d, _) if !super::std_type(self.cx, *d)) =>
+            (I::SpreadObject, _) if !matches!(self.cx.ty.kind(e.ty), TyKind::Adt(d, _) if !super::std_type(self.cx, *d)) =>
             {
                 self.c.by_key = true;
             }
@@ -233,6 +242,7 @@ fn std_does(cx: &Ctx, f: DefId) -> Option<Does> {
         ("T[]", "unshift" | "splice" | "fill" | "with" | "toSpliced" | "concat")
         | ("Map", "set")
         | ("Set", "add")
+        | ("Channel", "send" | "trySend")
         | ("Record", "recordSet" | "recordExtend" | "recordExtendMaybe") => Some(Does::Puts),
         ("T[]", "map") => Some(Does::Makes),
         ("T[]", "at" | "find" | "findLast" | "shift")
@@ -260,6 +270,7 @@ fn std_does(cx: &Ctx, f: DefId) -> Option<Does> {
             "recordDelete" | "recordHas" | "recordInAny" | "recordSize" | "recordKeyNames"
             | "recordValues" | "recordEntries",
         )
+        | ("Channel", "receive" | "tryReceive" | "close")
         | ("Object", "keys" | "values" | "entries") => Some(Does::Reads),
         _ => None,
     }

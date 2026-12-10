@@ -8,7 +8,9 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ctx::Ctx;
-use crate::hir::{Def, DefId, TyId, TyKind};
+use crate::defs::DefInfo;
+use crate::hir::{Def, DefId, Expr, ExprKind as E, TyId, TyKind};
+use crate::ownership::local_closures::walk::{self, Visit};
 
 use super::graph::{Graph, Node, Why, CROSSES};
 use super::{instances, types, Propagation};
@@ -29,6 +31,14 @@ struct Made {
     fns: Vec<TyId>,
     /// The classes and object types, whose methods a call by name reaches.
     adts: FxHashSet<DefId>,
+    /// The functions a module constant holds, or an object in it.
+    named: FxHashSet<DefId>,
+}
+
+impl Made {
+    fn is_empty(&self) -> bool {
+        self.fns.is_empty() && self.adts.is_empty() && self.named.is_empty()
+    }
 }
 
 impl Untyped {
@@ -49,7 +59,7 @@ impl Untyped {
             let calls = g.untyped_calls.iter();
             calls.map(|c| made(cx, g, c.callee, below)).collect()
         });
-        if made.iter().all(|m| m.fns.is_empty() && m.adts.is_empty()) {
+        if made.iter().all(Made::is_empty) {
             return false;
         }
         let mut changed = false;
@@ -93,10 +103,12 @@ impl Untyped {
                             && (call.name.is_none() || call.name == name)
                     }
                     None => {
-                        !made.fns.is_empty() && {
-                            let tys = tys.get_or_insert_with(|| value_types(cx, g, d));
-                            (tys.iter()).any(|&t| made.fns.iter().any(|&m| types::may_be(cx, t, m)))
-                        }
+                        made.named.contains(&d)
+                            || !made.fns.is_empty() && {
+                                let tys = tys.get_or_insert_with(|| value_types(cx, g, d));
+                                (tys.iter())
+                                    .any(|&t| made.fns.iter().any(|&m| types::may_be(cx, t, m)))
+                            }
                     }
                 };
                 if !reached {
@@ -134,6 +146,7 @@ fn made(cx: &mut Ctx, g: &Graph, callee: usize, below: &FxHashMap<DefId, Vec<Def
     let mut seen = FxHashSet::default();
     let mut work = vec![callee];
     let mut roots = vec![];
+    let mut named = FxHashSet::default();
     while let Some(n) = work.pop() {
         if !seen.insert(n) {
             continue;
@@ -143,26 +156,62 @@ fn made(cx: &mut Ctx, g: &Graph, callee: usize, below: &FxHashMap<DefId, Vec<Def
             for t in instances(cx, g, c.owner, c.from) {
                 roots.push((t, Why::at(c.span)));
             }
-            continue;
+            // One dynamic type made another (`u as any` of an `unknown`): what was made the first.
+            if !types::is_dynamic(cx, c.from) {
+                continue;
+            }
+        }
+        if let Node::Global(d) = g.nodes[n] {
+            let init = match (&cx.defs[d.0 as usize], &cx.info[d.0 as usize]) {
+                (Some(Def::Global(gd)), _) => Some(&gd.init),
+                (_, DefInfo::Global(gi)) => gi.init.as_ref(),
+                _ => None,
+            };
+            if let Some(init) = init {
+                walk::expr(init, &mut Init(&mut named, &mut roots));
+            }
         }
         work.extend(g.srcs[n].iter().map(|&(s, _)| s));
     }
     if roots.is_empty() {
-        return Made::default();
+        return Made {
+            named,
+            ..Made::default()
+        };
     }
     let mut seen = FxHashMap::default();
     let mut fns = FxHashMap::default();
     let dynamic = &mut types::Dynamic::default();
     types::crossing_fns(cx, &roots, below, &mut seen, &mut fns, dynamic);
-    let adts = (seen.keys())
-        .filter_map(|t| match cx.ty.kind(*t) {
-            TyKind::Adt(d, _) => Some(*d),
-            _ => None,
-        })
-        .collect();
+    let mut adts = FxHashSet::default();
+    for t in seen.keys() {
+        // A class's methods are its base classes' too.
+        let mut t = Some(*t);
+        while let Some(TyKind::Adt(d, _)) = t.map(|t| cx.ty.kind(t)) {
+            if !adts.insert(*d) {
+                break;
+            }
+            t = cx.adt(*d).and_then(|a| a.base);
+        }
+    }
     let mut fns: Vec<TyId> = fns.into_keys().collect();
     fns.sort_by_key(|t| t.0);
-    Made { fns, adts }
+    Made { fns, adts, named }
+}
+
+/// The functions an initializer names or makes, and the values it makes dynamic.
+struct Init<'a>(&'a mut FxHashSet<DefId>, &'a mut Vec<(TyId, Why)>);
+
+impl Visit for Init<'_> {
+    fn expr(&mut self, e: &Expr) {
+        match &e.kind {
+            E::FnRef(d, _) | E::Closure(d) => {
+                self.0.insert(*d);
+            }
+            E::ToDyn { expr, .. } => self.1.push((expr.ty, Why::at(e.span))),
+            _ => {}
+        }
+    }
 }
 
 /// A method's own name in its definition's (`Sender.put`, with `#n` for one of several).

@@ -105,17 +105,19 @@ impl Dynamic {
         let std = cx.scopes[a.module].is_std;
         let fields: Vec<_> = a.fields.iter().map(|f| (f.name.clone(), f.ty)).collect();
         for (i, (name, declared)) in fields.into_iter().enumerate() {
+            let why = Why {
+                field: Some((d, i as u32)),
+                ..why
+            };
             if is_dynamic(cx, declared) {
                 self.fields.push((name, why));
                 continue;
             }
             let ty = match args {
+                // A std type's own containers hold what its type arguments say where it is.
+                _ if std => declared,
                 [] => declared,
                 _ => cx.subst(declared, args),
-            };
-            let why = Why {
-                field: Some((d, i as u32)),
-                ..why
             };
             if is_dynamic(cx, ty) {
                 self.holders.push(why);
@@ -131,6 +133,10 @@ impl Dynamic {
 
 /// Is `t` an array, a map, a tuple or a union holding values of a dynamic type?
 fn holds_dynamic_values(cx: &Ctx, t: TyId) -> bool {
+    // A union's members (`string | unknown[]`) are its variants' values.
+    if let Some(members) = union_members(cx, t) {
+        return members.into_iter().any(|p| holds_dynamic_values(cx, p));
+    }
     match cx.ty.kind(t) {
         TyKind::Array(_) | TyKind::Map(..) | TyKind::Tuple(_) | TyKind::Option(..) => {
             (crate::types::contents(cx.ty.kind(t)).into_iter())
@@ -143,6 +149,28 @@ fn holds_dynamic_values(cx: &Ctx, t: TyId) -> bool {
         }),
         _ => false,
     }
+}
+
+/// What the variants of union `t` hold, as the union's declaration says, but for what mentions
+/// another union (or itself); none for another type.
+pub(super) fn union_members(cx: &Ctx, t: TyId) -> Option<Vec<TyId>> {
+    let TyKind::Adt(d, _) = cx.ty.kind(t) else {
+        return None;
+    };
+    let DefInfo::Enum(e) = &cx.info[d.0 as usize] else {
+        return None;
+    };
+    let members: Vec<TyId> = (e.variants.iter())
+        .flat_map(|v| v.payload.iter().copied())
+        .collect();
+    let plain = |m: &TyId| {
+        let mut union = false;
+        cx.ty.visit(*m, &mut |k| {
+            union |= matches!(k, TyKind::Adt(x, _) if matches!(cx.info[x.0 as usize], DefInfo::Enum(_)))
+        });
+        !union
+    };
+    Some(members.into_iter().filter(plain).collect())
 }
 
 /// What a value of class, struct or union `d<args>` holds ([`adt_parts_below`], with every

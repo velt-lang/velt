@@ -51,7 +51,9 @@ pub(super) fn function(
         w.c.escape(k);
     }
     if unseen {
-        for p in &f.params {
+        // Not a closure's captures, which are the variables it captured ([`Flow::captures`]).
+        let captured = |l: LocalId| f.captures.iter().any(|c| c.inner == l);
+        for p in f.params.iter().filter(|p| !captured(p.local)) {
             if let Some(k) = w.local(p.local) {
                 w.c.escape(k);
             }
@@ -303,9 +305,12 @@ impl Flow<'_, '_> {
                 self.read(index);
                 self.part(base)
             }
-            E::WrapSome(x) | E::UnwrapSome(x, _) | E::Cast(x) | E::Upcast(x) | E::Downcast(x) => {
-                self.part(x)
-            }
+            E::WrapSome(x)
+            | E::UnwrapSome(x, _)
+            | E::UnwrapVariant { expr: x, .. }
+            | E::Cast(x)
+            | E::Upcast(x)
+            | E::Downcast(x) => self.part(x),
             E::Block(b) => match self.block(b) {
                 Some(v) => self.part(v),
                 None => self.c.fresh(),
@@ -315,7 +320,7 @@ impl Flow<'_, '_> {
                 self.branches(e, &mut |w, v| w.put(k, v));
                 k
             }
-            E::ArrayLit(xs) | E::Tuple(xs) => {
+            E::ArrayLit(xs) | E::Tuple(xs) | E::Variant { args: xs, .. } => {
                 let k = self.c.fresh();
                 xs.iter().for_each(|x| self.put(k, x));
                 k
@@ -398,7 +403,9 @@ impl Flow<'_, '_> {
                     return;
                 }
                 self.escapes(x);
-                let nodes = self.of.and_then(|(d, _)| self.conversions.get(&(d, v.span)));
+                let nodes = self
+                    .of
+                    .and_then(|(d, _)| self.conversions.get(&(d, v.span)));
                 match nodes {
                     Some(nodes) => self.c.put.extend(nodes.iter().map(|&n| (k, n))),
                     None => self.c.escape(k),

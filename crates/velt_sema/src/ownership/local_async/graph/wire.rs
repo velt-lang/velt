@@ -82,14 +82,13 @@ pub(super) fn wire(cx: &Ctx, g: &mut Graph) {
     }
 }
 
-/// What a function the program hands to a library returns goes where the library takes it, which
-/// the graph doesn't follow (`p.then((v) => async () => …)`'s new promise): stored, as a value an
-/// unknown callee may keep (#4697). Only where a library calls it as a function that may return
-/// one.
+/// What a function value returns to a call of it may go where the graph doesn't follow: a
+/// library takes it (`p.then((v) => async () => …)`'s new promise), or it is put in an array
+/// (`Array.from(xs, f)`). It is stored, as a value an unknown callee may keep (#4697).
 fn store_library_results(cx: &Ctx, g: &mut Graph, caps_into: &[Vec<usize>]) {
     let mut lits = FxHashSet::default();
     for call in &g.indirect {
-        if !call.library || call.only.is_some() {
+        if call.only.is_some() {
             continue;
         }
         let crate::hir::TyKind::FnPtr { ret, .. } = cx.ty.kind(call.ty) else {

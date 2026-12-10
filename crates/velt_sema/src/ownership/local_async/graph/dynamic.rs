@@ -100,8 +100,12 @@ pub(super) fn untraced_nodes(cx: &Ctx, g: &Graph) -> Vec<bool> {
 /// Is node `i`, no closure literal, one nothing the graph shows feeds, or one a call it doesn't show
 /// may feed?
 pub(super) fn untraced_seed(cx: &Ctx, g: &Graph, i: usize) -> bool {
+    g.srcs[i].is_empty() || called_unseen(cx, g, i)
+}
+
+/// Is node `i` a parameter that a call the graph doesn't show may feed?
+pub(super) fn called_unseen(cx: &Ctx, g: &Graph, i: usize) -> bool {
     g.forced.get(i).copied().unwrap_or(false)
-        || g.srcs[i].is_empty()
         || matches!(g.nodes[i], Node::Local(d, l) if g.held.referenced.contains(&d) && is_param(cx, d, l))
 }
 

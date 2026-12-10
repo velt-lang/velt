@@ -1,7 +1,7 @@
-// An object that crosses to another task with a field holding dynamic values (an `unknown[]`, a
-// `Record<string, unknown>`) may carry any closure the program made dynamic (#4688): one that
-// changes what it captured is an error, which names the field. A field of type `any` itself carries
-// what is stored there alone (std/closure_beside_sent_dynamic_field).
+// An object that crosses to another task with a field whose container goes where the compiler
+// doesn't follow it (#4688) may carry any closure the program made dynamic: one that changes what
+// it captured is an error, which names the field. One that is followed carries what is put in it
+// (std/closure_beside_sent_dynamic_container).
 import { channel } from "velt/sync";
 
 class Message {
@@ -16,6 +16,9 @@ async function main() {
     },
   };
   props.onClick();
-  await channel<Message>().send(new Message());
+  const m = new Message();
+  const fill: ((to: unknown[]) => void)[] = [(to) => to.push(1)];
+  fill[0](m.extra);
+  await channel<Message>().send(m);
   console.log(clicks);
 }

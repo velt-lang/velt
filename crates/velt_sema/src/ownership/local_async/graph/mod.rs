@@ -37,7 +37,7 @@ use super::call_sites::{Held, Indirect};
 pub(super) use super::why::{Boundary, Why};
 pub(super) use dynamic::untraced_input;
 pub(super) use dynamic::DynConv;
-pub(super) use fields::untraced_field;
+pub(super) use fields::{untraced_field, untraced_value, AnyStore};
 pub(super) use untyped::UntypedCall;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -58,6 +58,8 @@ pub(super) enum Node {
     DynField(u32),
     /// The value stored in a member of an `any`, entry `0` of `Graph::any_stores`.
     AnyStore(u32),
+    /// The module constant or variable `def`, of a dynamic type.
+    Global(DefId),
     /// Argument `1` of the dispatched call numbered `0` (`Graph::dispatched_calls`).
     DArg(u32, u32),
     /// The function value called by the call through a function value numbered `0`.
@@ -68,6 +70,8 @@ pub(super) enum Node {
     /// The value matched by the `match` numbered `0` (`Graph::scrutinees`), when it isn't a
     /// local: its bindings take its values (#2893).
     Scrut(u32),
+    /// A value of a dynamic type taken as another (`u as any`), numbered by the node.
+    Conv(u32),
     /// The value the `transfer` numbered `0` settles a promise with (`Graph::settles`): it
     /// crosses once the function holding the `transfer` may run off its task.
     Settle(u32),
@@ -127,8 +131,11 @@ pub(super) struct Graph {
     pub untyped_calls: Vec<UntypedCall>,
     /// The [`Node::DynField`] of each name the program stores in a field of dynamic type under.
     pub dyn_fields: FxHashMap<String, usize>,
-    /// The values stored in a member of an `any` (`x.key = v`), whose field isn't known.
-    pub any_stores: Vec<usize>,
+    /// The stores in a member of an `any` (`x.key = v`).
+    pub any_stores: Vec<AnyStore>,
+    /// Per node, for what the program stores in a field of a dynamic type (`fields`): may a value
+    /// the graph can't trace flow in (`fields::Walk::trace`)?
+    pub opaque: Vec<bool>,
     /// Named functions used as values (called through function values too), each with its type
     /// where it is used (the instantiation of a generic one).
     pub fn_values: Vec<(DefId, TyId)>,
@@ -205,6 +212,7 @@ impl Graph {
         self.tys.push(ty);
         self.srcs.push(vec![]);
         self.unknown.push(false);
+        self.opaque.push(false);
         self.inflows.push(vec![]);
         i
     }
@@ -328,6 +336,7 @@ impl Walk<'_, '_> {
         match to {
             To::Node(m, site) => {
                 self.g.unknown[m] = true;
+                self.trace(e, m);
                 if !self.g.inflows[m].contains(&(e.ty, site)) {
                     self.g.inflows[m].push((e.ty, site));
                 }
@@ -418,6 +427,7 @@ impl Walk<'_, '_> {
                     if let Some(l) = l {
                         let n = self.local(*l);
                         self.g.unknown[n] = true;
+                        self.g.opaque[n] = true;
                     }
                     self.block(b, To::Drop);
                 }
@@ -447,7 +457,7 @@ impl Walk<'_, '_> {
             E::Match { scrutinee, arms } => {
                 let from = Some(self.matched(scrutinee));
                 for a in arms {
-                    self.bind_from(&a.pat, from);
+                    self.bind_from(&a.pat, from, from);
                     if let Some(g) = &a.guard {
                         self.value(g, To::Drop);
                     }
@@ -515,10 +525,8 @@ impl Walk<'_, '_> {
                     self.g.news.entry(*def).or_default().push(site);
                 }
                 for (i, x) in xs.iter().enumerate() {
-                    match self.dyn_field(*def, i as u32) {
-                        Some(n) => self.value(x, To::Node(n, None)),
-                        None => self.value(x, STORE),
-                    }
+                    let n = self.dyn_field(*def, i as u32);
+                    self.store_in(n, x);
                 }
                 self.unknown(e, to);
             }
@@ -536,10 +544,7 @@ impl Walk<'_, '_> {
                     }
                     _ => {
                         self.value(place, To::Drop);
-                        match self.dyn_place(place) {
-                            Some(n) => self.value(value, To::Node(n, None)),
-                            None => self.value(value, STORE),
-                        }
+                        self.store(place, value);
                     }
                 }
                 self.unknown(e, to);
@@ -581,7 +586,8 @@ impl Walk<'_, '_> {
                 }
                 self.unknown(e, to)
             }
-            E::Lit(_) | E::ConstArray(_) | E::Global(_) => self.unknown(e, to),
+            E::Global(d) => self.global(e, *d, to),
+            E::Lit(_) | E::ConstArray(_) => self.unknown(e, to),
         }
     }
 
@@ -663,6 +669,9 @@ impl Walk<'_, '_> {
         }
         if let Some(fixed) = untyped::fixed_args(i) {
             return self.untyped_call(e, i, args, fixed, to);
+        }
+        if let (Intrinsic::AnyTo | Intrinsic::AnyToExact, [x]) = (i, args) {
+            return self.converted(e, x, to);
         }
         // A share of the value as an `any` (kept, as other intrinsics' arguments are).
         // A spread of a generic value into `unknown` arguments shares its elements as `any`s

@@ -11,7 +11,6 @@
 //! like any other: a value of a type parameter may be a container.
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use velt_common::Span;
 
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, DefInfo, FnKind};
@@ -84,9 +83,9 @@ impl Containers {
                     let unseen = info.kind == FnKind::Closure
                         || g.held.referenced.contains(&d)
                         || g.dispatched.binary_search_by_key(&d.0, |x| x.0).is_ok()
-                        || f.self_ty.is_some_and(|t| {
-                            matches!(cx.ty.kind(t), TyKind::Adt(a, _) if dynamic.contains(a))
-                        });
+                        || f.self_ty.is_some_and(
+                            |t| matches!(cx.ty.kind(t), TyKind::Adt(a, _) if dynamic.contains(a)),
+                        );
                     flow::function(cx, g, &mut c, &conversions, (d, f), unseen);
                 }
                 Some(Def::Adt(_)) => flow::initializers(cx, g, &mut c, &conversions, d),
@@ -168,11 +167,7 @@ impl Containers {
 
 /// The classes and object types whose objects the program makes dynamic, or holds in a value it
 /// makes dynamic.
-fn made_dynamic(
-    cx: &mut Ctx,
-    g: &Graph,
-    below: &FxHashMap<DefId, Vec<DefId>>,
-) -> FxHashSet<DefId> {
+fn made_dynamic(cx: &mut Ctx, g: &Graph, below: &FxHashMap<DefId, Vec<DefId>>) -> FxHashSet<DefId> {
     let mut roots = vec![];
     let mut done = FxHashSet::default();
     for c in &g.dynamic {
@@ -200,6 +195,9 @@ pub(super) fn followed(cx: &Ctx, t: TyId) -> bool {
     if types::is_dynamic(cx, t) {
         return false;
     }
+    if let Some(members) = types::union_members(cx, t) {
+        return (members.into_iter()).any(|p| types::is_dynamic(cx, p) || followed(cx, p));
+    }
     match cx.ty.kind(t) {
         TyKind::Param(_) | TyKind::Op(..) => true,
         TyKind::Array(_) | TyKind::Map(..) | TyKind::Tuple(_) | TyKind::Option(..) => {
@@ -207,8 +205,7 @@ pub(super) fn followed(cx: &Ctx, t: TyId) -> bool {
                 .any(|p| types::is_dynamic(cx, p) || followed(cx, p))
         }
         TyKind::Adt(d, args) => {
-            std_type(cx, *d)
-                && (args.iter()).any(|&p| types::is_dynamic(cx, p) || followed(cx, p))
+            std_type(cx, *d) && (args.iter()).any(|&p| types::is_dynamic(cx, p) || followed(cx, p))
         }
         _ => false,
     }

@@ -1,0 +1,30 @@
+// A closure a callback gives std's `reduce` or `Array.from` runs where the result goes (#4697):
+// on another task, one that changes what it captured is an error.
+async function main() {
+  const f = [1].reduce(
+    (acc: () => Promise<void>, v: number) => {
+      let n = v;
+      return async () => {
+        n += 1;
+      };
+    },
+    async () => {},
+  );
+  await spawn(
+    (async () => {
+      await f();
+    })(),
+  );
+
+  const fs = Array.from([1], (v) => {
+    let k = v;
+    return async () => {
+      k += 1;
+    };
+  });
+  await spawn(
+    (async () => {
+      await fs[0]();
+    })(),
+  );
+}

@@ -1,0 +1,18 @@
+// A container passed to a function value, in an object that crosses (#4713): what is in it
+// isn't known, so any closure made dynamic may be.
+import { channel } from "velt/sync";
+
+class Msg {
+  list: unknown[] = [];
+}
+
+async function main() {
+  let n = 0;
+  const put: unknown = () => {
+    n += 1;
+  };
+  const m = new Msg();
+  const all: ((to: unknown[]) => void)[] = [(to) => to.push(put)];
+  all[0](m.list);
+  await channel<Msg>().send(m);
+}

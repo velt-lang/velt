@@ -1,0 +1,70 @@
+// An object with a container of dynamic values crosses to another task with what the program put in
+// the container (#4713, lang/errors/closure_put_in_sent_container). A closure made `any` elsewhere,
+// which changes what it captured, stays on its task.
+import { channel } from "velt/sync";
+
+class Message {
+  extra: unknown[] = [];
+  meta: Record<string, unknown> = {};
+  byName: Map<string, any> = new Map();
+  seen: Set<unknown> = new Set();
+  either: string | unknown[] = "";
+}
+
+function fill(m: Message, n: number) {
+  m.extra.push(n, "two", { three: 3 });
+  m.extra = [...m.extra, n + 1];
+  m.meta["n"] = n;
+  m.meta = { ...m.meta, label: `#${n}` };
+  m.byName.set("n", n).set("m", [n]);
+  m.seen.add(n);
+  m.either = [n];
+  const names = Object.keys(m.meta);
+  for (const x of m.extra) {
+    m.seen.add(x);
+  }
+  m.extra.forEach((x, i) => {
+    if (i > 100) {
+      console.log(x);
+    }
+  });
+  m.extra = m.extra.filter((x) => x !== null);
+  return names.length;
+}
+
+async function main() {
+  let clicks = 0;
+  const props: any = {
+    onClick: () => {
+      clicks += 1;
+    },
+  };
+  // A container of its own, which stays.
+  const handlers: unknown[] = [];
+  handlers.push(() => {
+    clicks += 10;
+  });
+
+  const ch = channel<Message>();
+  const t = spawn(
+    (async () => {
+      const m = await ch.receive();
+      if (m === null) {
+        return "";
+      }
+      return `${m.extra.length} ${m.meta["label"]} ${m.byName.get("n")} ${m.seen.size}`;
+    })(),
+  );
+  const m = new Message();
+  console.log(fill(m, 7));
+  await ch.send(m);
+  props.onClick();
+  console.log(handlers.length, await t, clicks);
+
+  const lists = channel<unknown[]>();
+  const u = spawn((async () => (await lists.receive())?.length ?? 0)());
+  const list: unknown[] = [1, "a"];
+  list.push({ b: 2 });
+  await lists.send(list);
+  console.log(await u, clicks);
+}
