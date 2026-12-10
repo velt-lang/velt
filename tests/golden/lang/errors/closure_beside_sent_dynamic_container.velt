@@ -1,0 +1,21 @@
+// An object that crosses to another task with a field holding dynamic values (an `unknown[]`, a
+// `Record<string, unknown>`) may carry any closure the program made dynamic (#4688): one that
+// changes what it captured is an error, which names the field. A field of type `any` itself carries
+// what is stored there alone (std/closure_beside_sent_dynamic_field).
+import { channel } from "velt/sync";
+
+class Message {
+  extra: unknown[] = [];
+}
+
+async function main() {
+  let clicks = 0;
+  const props: any = {
+    onClick: () => {
+      clicks += 1;
+    },
+  };
+  props.onClick();
+  await channel<Message>().send(new Message());
+  console.log(clicks);
+}

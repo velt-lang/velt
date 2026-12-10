@@ -1,0 +1,30 @@
+// A generic function that converts its `T` into a union, in a local, and sends the union on a
+// channel sends what it was called with: a closure that changes what it captured is an error
+// (#4687), as when the parameter itself is sent (lang/errors/sync_closure_handed_over_union).
+import { channel, Channel } from "velt/sync";
+
+type Text<T> = string | T;
+
+async function relay<T>(ch: Channel<string | T>, v: T): Promise<void> {
+  const l: string | T = v;
+  await ch.send(l);
+}
+
+async function named<T>(ch: Channel<Text<T>>, v: T): Promise<void> {
+  const l: Text<T> = v;
+  await ch.send(l);
+}
+
+async function main() {
+  let n = 0;
+  const ch = channel<string | ((x: number) => void)>();
+  await relay(ch, (x: number): void => {
+    n += x;
+  });
+
+  let m = 0;
+  const ch2 = channel<Text<(s: string) => void>>();
+  await named(ch2, (s: string): void => {
+    m += s.length;
+  });
+}

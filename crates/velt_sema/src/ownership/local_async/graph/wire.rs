@@ -43,6 +43,7 @@ pub(super) fn wire(cx: &Ctx, g: &mut Graph) {
             }
         }
     }
+    store_library_results(cx, g, &caps_into);
     loop {
         g.untraced = super::dynamic::untraced_nodes(cx, g);
         let new: Vec<usize> = (0..g.indirect.len())
@@ -78,6 +79,34 @@ pub(super) fn wire(cx: &Ctx, g: &mut Graph) {
         }
         mark_forced(cx, g);
         g.untraced = super::dynamic::untraced_nodes(cx, g);
+    }
+}
+
+/// What a function the program hands to a library returns goes where the library takes it, which
+/// the graph doesn't follow (`p.then((v) => async () => …)`'s new promise): stored, as a value an
+/// unknown callee may keep (#4697). Only where a library calls it as a function that may return
+/// one.
+fn store_library_results(cx: &Ctx, g: &mut Graph, caps_into: &[Vec<usize>]) {
+    let mut lits = FxHashSet::default();
+    for call in &g.indirect {
+        if !call.library || call.only.is_some() {
+            continue;
+        }
+        let crate::hir::TyKind::FnPtr { ret, .. } = cx.ty.kind(call.ty) else {
+            continue;
+        };
+        if super::super::types::carries_fn(cx, *ret) {
+            lits.extend(lits_into(g, caps_into, call.callee));
+        }
+    }
+    lits.extend(g.fn_values.iter().map(|(d, _)| *d));
+    let mut lits: Vec<_> = lits.into_iter().collect();
+    lits.sort_by_key(|c| c.0);
+    for c in lits {
+        let library = cx.try_fn(c).is_none_or(|i| cx.scopes[i.module].is_library);
+        if let (false, Some(&r)) = (library, g.ids.get(&Node::Ret(c))) {
+            g.seeds.push((r, STORED, None));
+        }
     }
 }
 

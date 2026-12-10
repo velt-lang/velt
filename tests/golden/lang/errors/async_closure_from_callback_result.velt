@@ -1,0 +1,36 @@
+// What a callback returns to std goes where std takes it (#4697): the promise `then` gives, the
+// array `map` makes. A closure in it that changes what it captured is an error once that value
+// crosses to a spawned task; one that stays on its task is fine
+// (lang/async_closure_from_then_callback).
+let KEPT = 0;
+
+async function runAll(fs: (() => Promise<number>)[]): Promise<void> {
+  for (const f of fs) {
+    KEPT += await f();
+  }
+}
+
+async function main() {
+  const d = Promise.resolve(1).then((v) => {
+    let n = v;
+    return async () => {
+      n += 1;
+    };
+  });
+  const t = spawn(
+    (async () => {
+      const g = await d;
+      await g();
+    })(),
+  );
+  await t;
+
+  const fs = [1, 2].map((v) => {
+    let m = v;
+    return async () => {
+      m += 1;
+      return m;
+    };
+  });
+  await spawn(runAll(fs));
+}

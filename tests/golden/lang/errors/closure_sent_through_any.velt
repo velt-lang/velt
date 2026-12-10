@@ -1,0 +1,33 @@
+// A method or a function called on an `any` that sends its parameter on a channel sends the
+// argument it is called with (#4696), in a spread too: a closure that changes what it captured
+// is an error.
+import { channel } from "velt/sync";
+
+const CH = channel<(x: number) => void>();
+
+class Sender {
+  async put(f: (x: number) => void): Promise<void> {
+    await CH.send(f);
+  }
+}
+
+async function post(f: () => void): Promise<void> {
+  await channel<() => void>().send(f);
+}
+
+async function main() {
+  let j = 0;
+  const s: any = new Sender();
+  await s.put((x: number): void => {
+    j += x;
+  });
+
+  let i = 0;
+  const p: any = post;
+  const args: any[] = [
+    () => {
+      i += 1;
+    },
+  ];
+  await p(...args);
+}

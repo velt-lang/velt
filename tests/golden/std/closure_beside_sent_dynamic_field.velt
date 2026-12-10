@@ -1,0 +1,27 @@
+// An object with a field of type `any` crosses to another task with what the program stored in that
+// field (#4688, lang/errors/closure_in_dynamic_field_sent). A closure made `any` elsewhere, which
+// changes what it captured, stays on its task.
+import { channel } from "velt/sync";
+
+class Message {
+  constructor(public kind: string, public data: any) {}
+}
+
+async function main() {
+  let clicks = 0;
+  const props: any = {
+    onClick: () => {
+      clicks += 1;
+    },
+  };
+  const ch = channel<Message>();
+  const t = spawn(
+    (async () => {
+      const m = await ch.receive();
+      return m === null ? "" : `${m.kind} ${m.data.x}`;
+    })(),
+  );
+  await ch.send(new Message("a", { x: 1 }));
+  props.onClick();
+  console.log(await t, clicks);
+}

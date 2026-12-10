@@ -1,7 +1,8 @@
 //! The labels of [`super`]'s errors: where a value leaves its task, and why it gets there.
 
 use crate::ctx::Ctx;
-use crate::hir::{TyId, TyKind};
+use crate::defs::DefInfo;
+use crate::hir::{DefId, TyId, TyKind};
 
 use super::graph::{Boundary, Why};
 use super::types;
@@ -14,11 +15,26 @@ pub(in crate::ownership::local_async) fn with_why(
     w: &Why,
 ) -> velt_common::Diagnostic {
     let d = d.with_label(w.span, reaches(cx, w));
-    match w.made_dyn {
+    let d = match w.made_dyn {
         Some((at, Some(_))) => d.with_label(at, "made a dynamic value here"),
         Some((at, None)) => d.with_label(at, "thrown here, and caught as a dynamic value"),
         None => d,
+    };
+    match w.field.and_then(|f| field_of(cx, f)) {
+        Some((owner, field, ty)) => d.with_note(format!(
+            "the field `{field}` of `{owner}` (`{ty}`) may hold any dynamic value: give it a type that says what it holds, or keep what the closure changes out of it, in a `shared(...)`"
+        )),
+        None => d,
     }
+}
+
+/// A field's object type, name and type, to show.
+fn field_of(cx: &Ctx, (d, i): (DefId, u32)) -> Option<(String, String, String)> {
+    let DefInfo::Adt(a) = &cx.info[d.0 as usize] else {
+        return None;
+    };
+    let f = a.fields.get(i as usize)?;
+    Some((a.name.clone(), f.name.clone(), cx.display(f.ty)))
 }
 
 /// The label naming where a non-local closure leaves its task.
@@ -58,6 +74,12 @@ pub(in crate::ownership::local_async) fn reaches(cx: &Ctx, w: &Why) -> String {
             Some(h) => format!("{h}, {made}"),
             None => format!("it is {made}"),
         };
+        // Any dynamic value may be in a field that holds some.
+        if let Some((owner, field, _)) = w.field.and_then(|f| field_of(cx, f)) {
+            return format!(
+                "but {what}, which the field `{field}` of a `{owner}` may hold, and that {place}"
+            );
+        }
         return format!("but {what}, and a value of a dynamic type {place}");
     }
     match holder {

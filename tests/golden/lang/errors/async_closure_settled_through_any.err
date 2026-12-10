@@ -1,0 +1,4 @@
+async_closure_settled_through_any.velt:12:9: error: this async closure modifies captured `m`, so it must stay on the task that created it
+async_closure_settled_through_any.velt:11:7: but it settles a promise here, which another task may await
+async_closure_settled_through_any.velt:26:9: error: this async closure modifies captured `k`, so it must stay on the task that created it
+async_closure_settled_through_any.velt:25:7: but it settles a promise here, which another task may await

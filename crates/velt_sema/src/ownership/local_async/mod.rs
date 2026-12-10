@@ -48,6 +48,7 @@
 mod call_sites;
 mod callbacks;
 mod changes;
+mod dyn_fields;
 mod fed;
 mod generic_closures;
 mod graph;
@@ -60,6 +61,7 @@ mod settles;
 pub(in crate::ownership) mod targets;
 mod types;
 mod unknown_callees;
+mod untyped_calls;
 mod values;
 mod views;
 mod why;
@@ -104,6 +106,7 @@ pub(crate) fn infer_local_async(cx: &mut Ctx) {
     // The values that settle promises: each crosses once its `transfer` may run off its task.
     let openers = settles::openers(cx, &g);
     let mut settled = vec![false; g.settles.len()];
+    let mut untyped = untyped_calls::Untyped::default();
     settles::open(&g, &openers, &mut settled, &mut p);
     let mut seen = FxHashMap::default();
     let mut fns: FxHashMap<TyId, Why> = FxHashMap::default();
@@ -118,9 +121,11 @@ pub(crate) fn infer_local_async(cx: &mut Ctx) {
     loop {
         p.run(cx, &g);
         resolve_hits(cx, &g, &mut p, &mut resolved);
-        types::crossing_fns(cx, &p.roots[rooted..], &below, &mut seen, &mut fns);
+        let mut dynamic = types::Dynamic::default();
+        let roots = &p.roots[rooted..];
+        types::crossing_fns(cx, roots, &below, &mut seen, &mut fns, &mut dynamic);
         rooted = p.roots.len();
-        let mut changed = false;
+        let mut changed = p.cross_fields(cx, &g, dynamic);
         for (n, node) in g.nodes.iter().enumerate() {
             let Node::Lit(c) = *node else { continue };
             if p.flags[n] & CROSSES != 0 || p.flags[n] & STORED == 0 {
@@ -173,6 +178,7 @@ pub(crate) fn infer_local_async(cx: &mut Ctx) {
             }
         }
         changed |= call_sites::crossing_params(cx, &g, &mut p);
+        changed |= untyped.crossing_args(cx, &g, &mut p, &below);
         changed |= settles::open(&g, &openers, &mut settled, &mut p);
         if changed {
             continue;
@@ -662,8 +668,11 @@ impl Propagation {
         // A value of a generic type the program passed straight into std (`Promise.resolve(gs[0])`)
         // is resolved through the program function's instantiations (#2768).
         if f == CROSSES {
-            for &(d, t) in g.std_inflows.get(&n).into_iter().flatten() {
-                self.hits.push((d, t, w));
+            for &(d, t, site) in g.std_inflows.get(&n).into_iter().flatten() {
+                // The program's call hands the value to std: the reason is that call's (#4687).
+                if let Some(w) = w.step(false, site) {
+                    self.hits.push((d, t, w));
+                }
             }
         }
         // Only a value of unknown origin (a read, or what one fed) or fed by std (`Graph::std_fed`):

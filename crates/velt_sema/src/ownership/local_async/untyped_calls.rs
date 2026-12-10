@@ -1,0 +1,172 @@
+//! Calls of a value of type `any` (#4696): where the graph shows what was made the `any`
+//! (`const f: any = resolve`, `const o: any = { go: resolve }`), a function that is it, or that it
+//! holds, whose parameter crosses makes the argument at that position cross, as
+//! `super::call_sites` does for the calls through function values, which have a type to match. An
+//! `any` whose origin the graph doesn't show (a property read, what an unknown caller passes) is
+//! not followed: it could be any function made dynamic.
+
+use rustc_hash::{FxHashMap, FxHashSet};
+
+use crate::ctx::Ctx;
+use crate::hir::{Def, DefId, TyId, TyKind};
+
+use super::graph::{Graph, Node, Why, CROSSES};
+use super::{instances, types, Propagation};
+
+/// What the calls of an `any` may reach, found once.
+#[derive(Default)]
+pub(super) struct Untyped {
+    /// Per call of [`Graph::untyped_calls`].
+    made: Option<Vec<Made>>,
+    /// [`Propagation::crossing`] when this last looked.
+    seen: Option<usize>,
+}
+
+/// What the values made the `any` of one call hold.
+#[derive(Default)]
+struct Made {
+    /// The function types.
+    fns: Vec<TyId>,
+    /// The classes and object types, whose methods a call by name reaches.
+    adts: FxHashSet<DefId>,
+}
+
+impl Untyped {
+    /// Makes the arguments of the calls of an `any` cross that a function it may be lets cross;
+    /// whether a flag changed.
+    pub(super) fn crossing_args(
+        &mut self,
+        cx: &mut Ctx,
+        g: &Graph,
+        p: &mut Propagation,
+        below: &FxHashMap<DefId, Vec<DefId>>,
+    ) -> bool {
+        if g.untyped_calls.is_empty() || self.seen == Some(p.crossing) {
+            return false;
+        }
+        self.seen = Some(p.crossing);
+        let made = self.made.get_or_insert_with(|| {
+            let calls = g.untyped_calls.iter();
+            calls.map(|c| made(cx, g, c.callee, below)).collect()
+        });
+        if made.iter().all(|m| m.fns.is_empty() && m.adts.is_empty()) {
+            return false;
+        }
+        let mut changed = false;
+        for (n, node) in g.nodes.iter().enumerate() {
+            let Node::Local(d, local) = *node else {
+                continue;
+            };
+            if p.flags[n] & CROSSES == 0 {
+                continue;
+            }
+            let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
+                continue;
+            };
+            let (method, skip) = match f.self_ty {
+                Some(t) => (Some(t), 1),
+                None => (None, f.captures.len()),
+            };
+            let declared = f.params.get(skip..).unwrap_or_default();
+            let Some(k) = declared.iter().position(|p| p.local == local) else {
+                continue;
+            };
+            let name = method.map(|_| short_name(&f.name).to_string());
+            let pty = declared[k].ty;
+            if !types::may_hold_fn(cx, pty) {
+                continue;
+            }
+            let mut tys: Option<Vec<TyId>> = None;
+            for (call, made) in g.untyped_calls.iter().zip(made.iter()) {
+                // The arguments of a spread are one array.
+                let a = match call.spread {
+                    true => call.args.first(),
+                    false => call.args.get(k),
+                };
+                let Some(&a) = a else { continue };
+                if p.flags[a] & CROSSES != 0 {
+                    continue;
+                }
+                let reached = match method {
+                    Some(t) => {
+                        matches!(cx.ty.kind(t), TyKind::Adt(c, _) if made.adts.contains(c))
+                            && (call.name.is_none() || call.name == name)
+                    }
+                    None => {
+                        !made.fns.is_empty() && {
+                            let tys = tys.get_or_insert_with(|| value_types(cx, g, d));
+                            (tys.iter()).any(|&t| made.fns.iter().any(|&m| types::may_be(cx, t, m)))
+                        }
+                    }
+                };
+                if !reached {
+                    continue;
+                }
+                let w = match p.why[n] {
+                    Some(w) => match w.step(false, Some((call.span, call.library))) {
+                        Some(w) => Some(w),
+                        None => continue,
+                    },
+                    None => None,
+                };
+                p.set(a, CROSSES, w);
+                changed = true;
+            }
+        }
+        changed
+    }
+}
+
+/// The types function `d` has as a value: a closure's in its function's instantiations, a named
+/// function's where it is used.
+fn value_types(cx: &mut Ctx, g: &Graph, d: DefId) -> Vec<TyId> {
+    match g.ids.get(&Node::Lit(d)) {
+        Some(&lit) => instances(cx, g, d, g.tys[lit]),
+        None => (g.fn_values.iter())
+            .filter(|(v, _)| *v == d)
+            .map(|(_, t)| *t)
+            .collect(),
+    }
+}
+
+/// What the values made the `any` in node `callee` hold: those the graph's edges lead back to.
+fn made(cx: &mut Ctx, g: &Graph, callee: usize, below: &FxHashMap<DefId, Vec<DefId>>) -> Made {
+    let mut seen = FxHashSet::default();
+    let mut work = vec![callee];
+    let mut roots = vec![];
+    while let Some(n) = work.pop() {
+        if !seen.insert(n) {
+            continue;
+        }
+        if let Node::Dyn(k) = g.nodes[n] {
+            let c = g.dynamic[k as usize];
+            for t in instances(cx, g, c.owner, c.from) {
+                roots.push((t, Why::at(c.span)));
+            }
+            continue;
+        }
+        work.extend(g.srcs[n].iter().map(|&(s, _)| s));
+    }
+    if roots.is_empty() {
+        return Made::default();
+    }
+    let mut seen = FxHashMap::default();
+    let mut fns = FxHashMap::default();
+    let dynamic = &mut types::Dynamic::default();
+    types::crossing_fns(cx, &roots, below, &mut seen, &mut fns, dynamic);
+    let adts = (seen.keys())
+        .filter_map(|t| match cx.ty.kind(*t) {
+            TyKind::Adt(d, _) => Some(*d),
+            _ => None,
+        })
+        .collect();
+    let mut fns: Vec<TyId> = fns.into_keys().collect();
+    fns.sort_by_key(|t| t.0);
+    Made { fns, adts }
+}
+
+/// A method's own name in its definition's (`Sender.put`, with `#n` for one of several).
+fn short_name(full: &str) -> &str {
+    let full = full.split('#').next().unwrap_or(full);
+    full.rsplit(['.', ':']).next().unwrap_or(full)
+}
