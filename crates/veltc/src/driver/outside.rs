@@ -100,10 +100,13 @@ const RUNTIME_REACH: &[(&str, &str)] = &[
 /// C library functions std calls that touch only the program's memory or this thread's error
 /// slot: allocation, the memory and string helpers, and `errno` (macOS's `__error`, glibc's
 /// `__errno_location`, the CRT's `_errno`; Win32's `GetLastError` and `SetLastError`, Winsock's),
-/// ntdll's translation of a status to a Win32 error, and giving up the thread's turn.
+/// ntdll's translation of a status to a Win32 error, giving up the thread's turn, and the end of
+/// the process (std/lang/hooks/exit.velt `endProcess`), as the runtime's exit was.
 const PURE_C: &[&str] = &[
     "RtlNtStatusToDosError",
     "SwitchToThread",
+    "exit",
+    "ExitProcess",
     "malloc",
     "calloc",
     "realloc",
@@ -671,7 +674,7 @@ mod tests {
             "a C function `CloseHandle`, a C function `NtCreateFile`"
         );
         assert_eq!(reaching(&["close", "__error"]), "a C function `close`");
-        assert_eq!(reaching(&["malloc", "memcpy", "free"]), "-");
+        assert_eq!(reaching(&["malloc", "memcpy", "free", "exit", "ExitProcess"]), "-");
     }
 
     #[test]
