@@ -230,6 +230,7 @@ table! {
     lang_typed_array_core => "lang/typed_array/core",
     lang_typed_array_native_inspect => "lang/typed_array/native_inspect",
     lang_typed_array_named_inspect => "lang/typed_array/named_inspect",
+    lang_typed_array_typed_inspect => "lang/typed_array/typed_inspect",
 
     // Modules and their files that lowering and the checks know.
     collections => "collections",
@@ -287,6 +288,7 @@ table! {
     test_registry => "test/registry",
     test_run => "test/run",
     text_regex_regexp => "text/regex/regexp",
+    text_regex_regexp_inspect => "text/regex/regexp_inspect",
     text_regex_regexp_match => "text/regex/regexp_match",
     text_regex_string_methods => "text/regex/string_methods",
     text_string_builder => "text/string_builder",

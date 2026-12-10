@@ -39,7 +39,7 @@ impl FnLower<'_, '_> {
                 Some(n) => format!("{n} {{}}"),
                 None => "{}".into(),
             };
-            return self.push_text(buf, &text);
+            return self.format_no_fields(buf, &name, ty, &text, depth);
         }
         let optional = self.optional_fields(ty, &shown);
         let cut = format!("[{}]", name.as_deref().unwrap_or("Object"));
@@ -228,6 +228,7 @@ impl FnLower<'_, '_> {
                 }
             }
         }
+        self.push_hidden_accessors(buf, ty, child, ", ");
         self.push_text(buf, " }");
     }
 
@@ -316,6 +317,7 @@ impl FnLower<'_, '_> {
         let (some, none, done) = (self.new_block(), self.new_block(), self.new_block());
         self.branch(Operand::Copy(Place::local(written)), some, none);
         self.switch_to(some);
+        self.push_hidden_accessors(buf, ty, child, ", ");
         self.push_text(buf, " }");
         self.goto(done);
         self.switch_to(none);
@@ -350,6 +352,72 @@ impl FnLower<'_, '_> {
             None if self.cx.is_dynamic(t) => self.any_defined(fp),
             None => self.option_is_some(fp, t),
         }
+    }
+
+    /// An object that shows no fields: `text` (`Name {}`), or at `%o`'s depth within the limit,
+    /// when its class has accessors (`AdtDef::accessors`), `Name { [f]: [Getter] }`. Past the
+    /// limit it stays `text`: Node lists a prototype's accessors only within it, and prints an
+    /// object without own keys before it checks the depth.
+    fn format_no_fields(
+        &mut self,
+        buf: &Operand,
+        name: &Option<String>,
+        ty: TyId,
+        text: &str,
+        depth: &Operand,
+    ) {
+        let accessors = self.hidden_accessors(ty);
+        if accessors.is_empty() {
+            return self.push_text(buf, text);
+        }
+        let open = name.as_ref().map(|n| format!("{n} ")).unwrap_or_default();
+        let full = format!("{open}{{ {accessors} }}");
+        let hidden = self.hidden_depth(depth);
+        let (hidden_bb, plain_bb, done) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(hidden, hidden_bb, plain_bb);
+        self.switch_to(plain_bb);
+        self.push_text(buf, text);
+        self.goto(done);
+        self.switch_to(hidden_bb);
+        let cut = |lw: &mut Self| lw.push_text(buf, text);
+        self.within_depth_by(buf, depth, cut, None, |lw, _| lw.push_text(buf, &full));
+        self.goto(done);
+        self.switch_to(done);
+    }
+
+    /// The accessors `%o` lists for a class instance (`AdtDef::accessors`) as Node's
+    /// `showHidden` writes them after its fields, `[f]: [Getter/Setter], [g]: [Getter]`; empty
+    /// when it has none.
+    fn hidden_accessors(&self, ty: TyId) -> String {
+        let TyKind::Adt(d, _) = self.cx.kind(ty) else {
+            return String::new();
+        };
+        let one = |a: &velt_sema::hir::AccessorDef| {
+            let kind = match (a.get, a.set) {
+                (true, true) => "Getter/Setter",
+                (true, false) => "Getter",
+                _ => "Setter",
+            };
+            format!("[{}]: [{kind}]", inspect_key(&a.name))
+        };
+        let accessors = &self.cx.adt_def(d).accessors;
+        accessors.iter().map(one).collect::<Vec<_>>().join(", ")
+    }
+
+    /// After an object's fields, at `%o`'s depth (`child`, its fields'), `sep` and the accessors
+    /// of its class ([`Self::hidden_accessors`]); nothing for a type without accessors.
+    fn push_hidden_accessors(&mut self, buf: &Operand, ty: TyId, child: &Operand, sep: &str) {
+        let accessors = self.hidden_accessors(ty);
+        if accessors.is_empty() {
+            return;
+        }
+        let hidden = self.hidden_depth(child);
+        let (hidden_bb, done) = (self.new_block(), self.new_block());
+        self.branch(hidden, hidden_bb, done);
+        self.switch_to(hidden_bb);
+        self.push_text(buf, &format!("{sep}{accessors}"));
+        self.goto(done);
+        self.switch_to(done);
     }
 
     /// A struct without fields (zero-sized).
