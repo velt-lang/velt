@@ -1,6 +1,9 @@
 // velt/lang/hooks (internal): the program's end on a JS host (`#exit`), which has no C library:
 // what stdout holds goes out, then the glue's `exit` stops the program (it throws out of the
-// module and reports `code`).
+// module and reports `code`). The flush runs on every exit, as the C library's `exit` runs the
+// writer's on the other targets, also after a panic that asked `panicExit` not to flush: only a
+// panic inside the writer's own code asks that, and on a JS host the writer has no panic site
+// (velt_vir `tests/js_writer.rs`), so the flush never finds its state half updated.
 
 import { flushForExit } from "./stdout";
 
