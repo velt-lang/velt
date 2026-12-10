@@ -196,6 +196,24 @@ impl PB {
         f.param("flush", self.t.bool, PassMode::Copy);
         let body = vec![se(call(ext, vec![f.bw(msg)], self.t.never))];
         self.add_fn(f.build(body));
+        // The end of the process (std/lang/hooks/exit.velt `endProcess`), forwarding its code to
+        // the C library's `exit`, which the interpreter ends the program with.
+        let ext = self.declare();
+        self.defs[ext.0 as usize] = Some(Def::ExternFn(ExternFnDef {
+            name: "exit".into(),
+            symbol: "exit".into(),
+            params: vec![self.t.i32],
+            ret: self.t.never,
+            is_async: false,
+            host: None,
+            c: None,
+            is_decorator: false,
+            span: SP,
+        }));
+        let mut f = FB::new(velt_common::std_hook!(process_exit), self.t.never);
+        let code = f.param("code", self.t.i32, PassMode::Copy);
+        let body = vec![se(call(ext, vec![f.cp(code)], self.t.never))];
+        self.add_fn(f.build(body));
         for hook in [
             velt_common::std_hook!(flush_for_exit),
             velt_common::std_hook!(init_output),

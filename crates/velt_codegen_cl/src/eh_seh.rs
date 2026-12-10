@@ -148,7 +148,7 @@ pub(crate) fn define<M: Module>(
 /// 12: jnz pass
 /// 14: sub rsp, 40
 /// 18: mov ecx, 101
-/// 23: call velt_rt_exit
+/// 23: call ExitProcess
 /// 28: int3
 /// 29: pass: mov eax, 1
 /// 34: ret
@@ -162,7 +162,7 @@ fn stopper_code() -> Vec<u8> {
         0x75, 0x0F, // jnz pass
         0x48, 0x83, 0xEC, 0x28, // sub rsp, 40
         0xB9, 0x65, 0x00, 0x00, 0x00, // mov ecx, 101
-        0xE8, 0x00, 0x00, 0x00, 0x00, // call velt_rt_exit
+        0xE8, 0x00, 0x00, 0x00, 0x00, // call ExitProcess
         0xCC, // int3
         0xB8, 0x01, 0x00, 0x00, 0x00, // pass: mov eax, 1
         0xC3, // ret
@@ -195,8 +195,8 @@ pub(crate) fn stop_unwind<M: Module>(
                 cranelift_codegen::ir::types::I32,
             ));
             let exit = module
-                .declare_function("velt_rt_exit", Linkage::Import, &exit_sig)
-                .map_err(|e| format!("codegen: declaring `velt_rt_exit`: {e}"))?;
+                .declare_function("ExitProcess", Linkage::Import, &exit_sig)
+                .map_err(|e| format!("codegen: declaring `ExitProcess`: {e}"))?;
             let reloc = cranelift_module::ModuleReloc {
                 offset: STOPPER_CALL,
                 kind: cranelift_codegen::binemit::Reloc::X86CallPCRel4,

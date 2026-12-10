@@ -127,12 +127,12 @@ impl FnLower<'_, '_> {
 
     /// The exit with 1 after an uncaught error's report: under the executor in Velt its hook
     /// (`sched_exit`: the executor gives back the blocks it holds for the leak counters first),
-    /// else `velt_rt_exit`. A program sema found running nothing on the executor has no executor
-    /// blocks to give back, and its hooks are neither loaded nor checked (velt_sema `lazy_std`
-    /// `sched_hooks`, #2880): it calls `velt_rt_exit` too, in either std mode.
+    /// else std's `endProcess`. A program sema found running nothing on the executor has no
+    /// executor blocks to give back, and its hooks are neither loaded nor checked (velt_sema
+    /// `lazy_std` `sched_hooks`, #2880): it calls `endProcess` too, in either std mode.
     pub(super) fn exit_uncaught(&mut self) {
         if !self.std_sched() || !self.sched_hook_live(velt_common::std_hook!(sched_exit)) {
-            return self.call_rt(Rt::Exit, vec![cint(1, Ty::I32)], None);
+            return self.exit_process(cint(1, Ty::I32));
         }
         if self.dead() {
             return;

@@ -30,12 +30,12 @@ pub extern "C" fn velt_test_write_i64(_stream: u32, v: i64) {
 }
 
 #[no_mangle]
-pub extern "C" fn velt_rt_write_byte(_stream: u32, b: u8) {
+pub extern "C" fn velt_test_write_byte(_stream: u32, b: u8) {
     OUT.lock().unwrap().push(b);
 }
 
 #[no_mangle]
-pub extern "C" fn velt_rt_flush() {
+pub extern "C" fn velt_test_flush() {
     let mut buf = OUT.lock().unwrap();
     let mut out = std::io::stdout().lock();
     out.write_all(&buf).unwrap();
@@ -46,7 +46,7 @@ pub extern "C" fn velt_rt_flush() {
 #[no_mangle]
 pub extern "C" fn main(_argc: i32, _argv: *const *const u8) -> i32 {
     let code = unsafe { velt_main() };
-    velt_rt_flush();
+    velt_test_flush();
     code
 }
 "#;
@@ -95,12 +95,12 @@ fn build_object(triple: &str) -> Vec<u8> {
     sig_byte.params.push(AbiParam::new(types::I32));
     sig_byte.params.push(AbiParam::new(types::I8).uext());
     let write_byte = module
-        .declare_function("velt_rt_write_byte", Linkage::Import, &sig_byte)
+        .declare_function("velt_test_write_byte", Linkage::Import, &sig_byte)
         .unwrap();
 
     let sig_flush = module.make_signature();
     let flush = module
-        .declare_function("velt_rt_flush", Linkage::Import, &sig_flush)
+        .declare_function("velt_test_flush", Linkage::Import, &sig_flush)
         .unwrap();
 
     let mut sig_main = module.make_signature();

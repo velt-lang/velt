@@ -1,0 +1,28 @@
+// velt/lang/hooks (internal): the memory of standard output's blocks (stdout_block.velt) where
+// there is a C library (`#out-mem`): its allocator, outside the leak counters.
+
+import { Ptr } from "velt/ffi/ptr";
+
+declare c("c") function malloc$out(n: usize): Ptr<u8> | null;
+declare c("c") function realloc$out(p: Ptr<u8> | null, n: usize): Ptr<u8> | null;
+declare c("c") function free$out(p: Ptr<u8> | null): void;
+
+/** `n` bytes, or 0 when the allocator has none. */
+export function rawAlloc(n: usize): usize {
+  // SAFETY: no precondition; the caller checks the result.
+  return Ptr.addressOf(unsafe { malloc$out(n) });
+}
+
+/** The `old` bytes at `p` moved into `n` (perhaps in place), or 0, leaving them where they were. */
+export function rawRealloc(p: usize, old: usize, n: usize): usize {
+  // SAFETY: `p` came from `rawAlloc` or `rawRealloc`; the caller checks the result.
+  return Ptr.addressOf(unsafe { realloc$out(Ptr.orNull<u8>(p), n) });
+}
+
+/** Gives back the `n` bytes at `p`. */
+export function rawFree(p: usize, n: usize): void {
+  // SAFETY: `p` came from `rawAlloc` or `rawRealloc`, given back once.
+  unsafe {
+    free$out(Ptr.orNull<u8>(p));
+  }
+}

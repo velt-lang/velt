@@ -208,7 +208,8 @@ impl Interp<'_> {
                 self.stderr.push_str(&format!("panic: {msg}\n"));
                 return Err(101);
             }
-            "velt_rt_exit" => return Err(a[0] as u32 as i32),
+            // std's `processExit` (std/lang/hooks/exit.velt): the C library's or Windows' exit.
+            "exit" | "ExitProcess" => return Err(a[0] as u32 as i32),
             // The CPU's features (std/lang/hooks/cpu.velt): the interpreter runs no gated code, as
             // Cranelift doesn't, so it is on no architecture whose checks run.
             "velt_simd_on_x86" | "velt_simd_on_arm" | "velt_simd_cpu_word" => return Ok(0),
