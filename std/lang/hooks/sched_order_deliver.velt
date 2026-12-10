@@ -159,12 +159,13 @@ const GRANT_PAUSE = new Atomic<usize>(0);
 
 /**
  * Runs `f(b)` once, between the next grant of order `b` and its wake (`handOver`): the window a
- * busy machine opens by taking the granting thread off its core. For tests: a program that never
- * calls this compiles no check for it.
+ * busy machine opens by taking the granting thread off its core. Gives back the function set
+ * before that no grant took (0: one took it, and runs it or ran it). For tests: a program that
+ * never calls this compiles no check for it.
  */
-export function pauseNextGrant(f: usize): void {
+export function pauseNextGrant(f: usize): usize {
   noteStdUse("orderGrantPause");
-  GRANT_PAUSE.store(f);
+  return GRANT_PAUSE.exchange(f);
 }
 
 /** `handOver`'s test pause (`pauseNextGrant`), once. */
