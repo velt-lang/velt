@@ -1,6 +1,8 @@
 // check: only with VELT_THREADS=1
-// check: also with VELT_THREADS=4
-// (One worker: a later turn on another worker isn't held, so the late claim may count, #4288. The run on four workers checks that a decision after a withdrawn flip still comes: #4271 review.)
+// (One worker: a later turn on another worker isn't held, so the late claim may count, #4288. On
+// four workers it does in about 4 of 100 runs on a busy machine, so a run there has no one
+// expected output. std/lang/hooks/sched_turn_withdraw.test.velt checks, whatever the workers'
+// timing, that a flip whose rejections were all claimed ends.)
 // A promise moved to a task that claims it after a file read: the read's result is an I/O event,
 // a later turn than the rejection's, so the rejection is reported first, as in Node, even when a
 // warm blocking thread finishes the read before the poll that started it ends (#4147 review).
