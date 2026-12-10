@@ -789,6 +789,16 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   first word is zero, as `Intrinsic::FieldUnset` tests it). The field is not read. For every other
   field it is a constant `false` and nothing is emitted. The code velt/lang/equal generates
   compares such fields with it, so `deepEqual` and `toEqual` read an unset field as `undefined`.
+  `Intrinsic::SpreadLen(xs, text?)` (additive, #4320): emitted only by sema's array spread
+  (`[...xs]`, `body/expr/spread_array.rs`) for a source array's length, which it sizes the
+  result by, and by `Array.from` (`body/consume.rs`): lowered as `ArrayLen`, but where `xs` is
+  the immortal `undefined` box of an unset array field (velt_vir `lower/undefined_array.rs`) it
+  stops with Node's `xs is not iterable`, naming `xs` where it is a variable or a field of one.
+  `text`, a string literal, is Node's text where sema knows it from the syntax: a spread of a
+  call (`f is not a function or its return value is not iterable`), a spread into a rest
+  parameter (`xs is not iterable (cannot read property undefined)`, `f(...) is not iterable
+  (...)`), `Array.from`'s source. Of type `void` (`Array.from`) it is the stop alone, and nothing
+  where `xs` can't be the box.
   `Intrinsic::FrameAddress()` (std only, additive, #4040): a `usize`, an address in the calling
   function's stack frame (in its caller's when inlined). Lowering takes a fresh local, stores 0
   in it and casts its `AddrOf` to the result, so the local lives in memory in that frame; no
@@ -851,8 +861,16 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   closure made there, a method called on it, `this` handed on) before assigning them, or is a
   base constructor that does so while a subclass's own fields are unassigned. Only fields of a
   class instance, `Map`, function, interface value whose data pointer is never 0 once set (an
-  interface, `object` or `Function`; #4273), `any` or `unknown` (#4285) or type parameter; each
-  subclass's entry is listed too.
+  interface, `object` or `Function`; #4273), `any` or `unknown` (#4285), array, tuple,
+  promise, `symbol` or shared cell (#4298) or type parameter; each subclass's entry is listed
+  too. Lowering tests an array, tuple or object type's slot only where the value is a pointer
+  there: a boxed array, tuple or object type by its box pointer; an inline tuple or object type
+  by its first part (at any position or depth) of a type tested so; elsewhere its zero is a
+  value and the field reads it. A closure a constructor makes lets `this` escape only when it
+  captures it. A boxed array field starts as the program's immortal `undefined` box instead
+  (#4320): its reads aren't tested, and every use of an array that may be that box (its length,
+  an element, `push`, iteration, element destructuring, a std method, printing, `any`) tests
+  the array.
   Lowering tests the slot (its first word is zero, as `Intrinsic::FieldUnset` does; for an
   `any` or `unknown` its descriptor word, as its first word may hold a primitive) at every
   read of such a field, each place formed through it and each destructuring of it, but not at
@@ -1867,7 +1885,21 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   key as `anyGetSym` / `anySetSym`, `anyIsArrayProxy`, the text and operator helpers of an
   `any`) is a throw source `ThrowSrc::Call` of that helper, as a written call is: its caller
   throws what the helper's body (the class dispatch of `anyConstructor`, say) is inferred to
-  throw. Everywhere else a
+  throw. `Intrinsic::AnyCall` (`o.m(args)`) in a user module, in a body
+  whose error type is inferred (not a written `throws` clause or a closure's expected one) or
+  inside a `try` of the body that has a `catch`, is also a throw source of what the traps throw: `[PROXY_GET]`, and for one of the array methods
+  a proxy of an array runs (`velt_common::std_modules::PROXY_ARRAY_METHODS`) `[PROXY_SET]`,
+  `[PROXY_HAS]` and `[PROXY_DELETE_PROPERTY]`; none for `call`, `apply` and `bind`. Lowering
+  (velt_vir `lower/proxy_member_call.rs`), where `[PROXY_GET]` or `[PROXY_ARRAY_CALL]` throws
+  and the error has a `catch` or a throwing function to go to, tests for a proxy with traps and
+  runs the call's steps at the site, calling those methods directly: an error goes there when
+  that error type holds it, else it is reported as uncaught. The array methods' algorithms
+  throw Node's `TypeError`s (std/lang/proxy/array*.velt), which are not counted: a `catch` takes
+  one when it takes a `TypeError`, as for a missing method, and a `catch` that only those
+  counted sources make more than `never` takes `TypeError` besides them (`proxy_call_catch_type`,
+  as `not_fn_catch_type` gives a `never` one it, #1422); the call slot (a call with
+  nowhere to route its error) panics on them, as before (`finish_ready_call`). The modules
+  that call their callbacks and comparators are `ANY_CALL_MODULES`. Everywhere else a
   `Proxy` method that throws is called from (descriptor slots, including `AnyCall`, typed
   proxies, JSON, printing, the rest of the standard library) its error ends the process with
   Node's `Uncaught …` report (`ScopeKind::Uncaught` around the call).

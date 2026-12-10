@@ -52,7 +52,7 @@ use velt_common::Span;
 pub use const_array::{ConstArray, ConstElem};
 pub use decorators::{CExport, ConstTree, Decorator, DecoratorTarget};
 pub use extern_fn::{CImport, CTy, ExternFnDef, HostImport, HostTy};
-pub use fields::{DynMember, DynMemberKind, FieldDef, FieldInit};
+pub use fields::{AccessorDef, DynMember, DynMemberKind, FieldDef, FieldInit};
 pub use fresh::{FnWrapped, FreshClosure};
 pub use impl_bound::{ImplBound, ImplDef};
 pub use intrinsic::Intrinsic;
@@ -552,6 +552,11 @@ pub struct AdtDef {
     pub to_string: Option<DefId>,
     pub to_json: Option<DefId>,
     pub inspect: Option<DefId>,
+    /// Classes declared by the program: the accessor properties of the class and its base
+    /// classes, the class's own first, each class's in declaration order, a name once (Node's
+    /// `showHidden` lists a non-builtin prototype chain's accessors after the own properties).
+    /// Static, `#` and std classes' accessors are left out, as Node leaves out builtins'. Additive.
+    pub accessors: Vec<AccessorDef>,
     /// Classes: virtual method slots (only methods overridden somewhere), base slots first.
     /// For a subclass, the slot holds its own override or the inherited method.
     pub vtable: Vec<DefId>,

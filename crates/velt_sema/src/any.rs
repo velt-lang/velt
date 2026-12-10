@@ -337,6 +337,12 @@ pub(crate) fn dyn_members(cx: &mut Ctx) -> Option<FxHashMap<DefId, Vec<DynMember
             .map(|k| cx.ty.intern(TyKind::Param(k)))
             .collect();
         let mut members: Vec<DynMember> = vec![];
+        // The instance's fields (its bases' too): a field is an own property, so an accessor of
+        // the same name in the class chain (a base's `get x()` under a subclass's `x = 5`) is
+        // never reached through `any`, as in Node.
+        let fields: Vec<String> = cx.adt(d).map_or(vec![], |a| {
+            a.fields.iter().map(|f| f.name.clone()).collect()
+        });
         let (mut cur, mut cur_args) = (d, args);
         for _ in 0..64 {
             let Some(a) = cx.adt(cur) else { break };
@@ -377,6 +383,10 @@ pub(crate) fn dyn_members(cx: &mut Ctx) -> Option<FxHashMap<DefId, Vec<DynMember
                     .iter()
                     .any(|m| m.name == name && m.kind.is_setter() == kind.is_setter())
                 {
+                    continue;
+                }
+                let accessor = is_setter_key(&key) || cx.fn_info(def).is_getter;
+                if accessor && fields.contains(&name) {
                     continue;
                 }
                 // A call through `any` gives the method's result, the receiver for one that

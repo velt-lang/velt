@@ -87,6 +87,7 @@ pub(super) fn adt(name: &str, kind: AdtKind, fields: Vec<(&str, TyId, Option<Exp
         to_string: None,
         to_json: None,
         inspect: None,
+        accessors: vec![],
         vtable: vec![],
         span: SP,
     }

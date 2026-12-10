@@ -1,0 +1,1 @@
+proxy_trap_error_cast.velt:21:16: error: cannot cast `Boom | TypeError` as `Other`

@@ -222,6 +222,8 @@ impl FnLower<'_, '_> {
             }
             // A view chain's test where no view can be (view_options.rs): its other branch.
             K::If { els, cond, .. } if self.no_view_test(cond) => self.expr(els),
+            // `typeof` of a field no constructor leaves unset (sema type_tests.rs): its own.
+            K::If { els, cond, .. } if self.never_left_unset(cond) => self.expr(els),
             K::If { cond, then, els } => self.if_expr(cond, then, els, e.ty),
             K::Block(b) => self.block_expr(b, e.ty),
             _ => self.expr_m2(e),

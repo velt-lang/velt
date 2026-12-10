@@ -630,6 +630,7 @@ fn effect_of(i: Intrinsic) -> Option<String> {
         | I::ArrayWithCapacity
         | I::ArrayZeroed
         | I::ArrayLen
+        | I::SpreadLen
         | I::ArrayPush
         | I::ArrayPop
         | I::ArraySwap

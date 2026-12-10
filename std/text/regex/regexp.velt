@@ -33,6 +33,7 @@ import { CURSOR, REPLACE_CALLING } from "velt/text/regex/keys";
 import { past, positionOf, textOf } from "velt/text/regex/offsets";
 import { groupTexts, matchOf } from "velt/text/regex/match_of";
 import { Program } from "velt/text/regex/program";
+import { RegExpInspect } from "velt/text/regex/regexp_inspect";
 import { RegExpMatch } from "velt/text/regex/regexp_match";
 import { own } from "velt/lang/intrinsics/decorators";
 import { INSPECT } from "velt/lang/hooks/keys";
@@ -349,13 +350,17 @@ export class RegExp implements Pattern {
     return `/${this.source}/${this.flags}`;
   }
 
-  /** How `console.log` shows the regex, as Node does: `/a/g`, a subclass's as `Sub /a/g`. */
-  [INSPECT](): string {
+  /**
+   * How `console.log` shows the regex, as Node does: `/a/g`, a subclass's as `Sub /a/g`; `%o`
+   * adds its `lastIndex` (`/a/g { [lastIndex]: 0 }`).
+   */
+  [INSPECT](): RegExpInspect {
+    const at = this.#cursor.at.load();
     if (isExactClass(this)) {
-      return this.toString();
+      return { text: this.toString(), lastIndex: at };
     }
     const o: object = this;
-    return `${o.constructor.name} ${this.toString()}`;
+    return { text: `${o.constructor.name} ${this.toString()}`, lastIndex: at };
   }
 
   /** Number of capture groups (not counting the whole match). */
