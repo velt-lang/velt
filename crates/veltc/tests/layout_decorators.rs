@@ -364,18 +364,27 @@ fn align_raises_a_struct_s_alignment_and_pads_its_size() {
         layout(&vir, "Pair"),
         "Pair size=32 align=32 { u32@0, u8@4 }"
     );
-    // `pairs`' buffer: a heap block aligned to 32.
+    // The runtime's allocator, or std's hooks in a build with them (driver/heap_hooks.rs).
+    let (alloc, free) = if vir.contains("N9heapAlloc(") {
+        ("N9heapAlloc(", "N8heapFree(")
+    } else {
+        ("velt_rt_alloc(", "velt_rt_free(")
+    };
+    // `pairs`' buffer: a heap block aligned to 32 (with the hooks, through the wrapper that
+    // carries the allocator's attributes, velt_opt's heap_calls).
     assert!(
-        (vir.lines()).any(|l| l.contains("velt_rt_alloc(") && l.contains(", 32_u64)")),
+        (vir.lines()).any(|l| {
+            (l.contains(alloc) || l.contains("velt.heap.alloc(")) && l.contains(", 32_u64)")
+        }),
         "no 32-byte aligned block in:\n{vir}"
     );
     // `boxed`'s box: a 64-byte header (the count in its last word) before the 64-byte payload,
     // so the payload is aligned to 64 as the block is; freed with the same size and alignment.
-    for call in ["velt_rt_alloc(128_u64, 64_u64)", "velt_rt_free("] {
+    for call in [&format!("{alloc}128_u64, 64_u64)"), free] {
         assert!(vir.contains(call), "no `{call}` in:\n{vir}");
     }
     assert!(
-        (vir.lines()).any(|l| l.contains("velt_rt_free(") && l.contains(", 128_u64, 64_u64)")),
+        (vir.lines()).any(|l| l.contains(free) && l.contains(", 128_u64, 64_u64)")),
         "the box is not freed as it was allocated:\n{vir}"
     );
     assert_eq!(layout(&vir, "Meters"), "Meters size=8 align=8 { f64@0 }");

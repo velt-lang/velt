@@ -1,0 +1,5 @@
+mounted 1 p
+<p>a&lt;b1true</p>
+mounted 2 p,p
+<div><p>a&lt;b1true</p>x</div>
+s&lt

@@ -47,6 +47,7 @@ impl FnLower<'_, '_> {
             ) => self.atomic_intrinsic(i, args, ty),
             (I::AtomicAddress, [a]) => self.atomic_address(a, ty),
             (I::AddressStore, [a, v]) => self.address_store(a, v),
+            (I::AddressCopy, [d, s, n]) => self.address_copy(d, s, n),
             (I::AddressArray, [a, n]) => {
                 // `{ data: address, len, cap: 0 }`: a buffer the array does not own, as a
                 // constant table's (lower/array). Empty, its address has bit 0 cleared: an odd
@@ -116,6 +117,7 @@ impl FnLower<'_, '_> {
             (I::PromiseAt, [f]) => self.promise_at(f, ty),
             (I::RawAlloc, [n]) => self.raw_alloc(n, ty),
             (I::RawFree, [p, n]) => self.raw_free(p, n),
+            (I::RawRealloc, [p, old, n]) => self.raw_realloc(p, old, n, ty),
             (I::ThreadLocalGet | I::ThreadLocalSet, _) => self.thread_local_intrinsic(i, args),
             (I::ContextFrame | I::ContextEnter | I::ContextLeave, _) => {
                 self.context_intrinsic(i, args, ty)
@@ -707,7 +709,7 @@ impl FnLower<'_, '_> {
     fn finish_text(&mut self, buf: Operand, ty: TyId) -> Operand {
         let text = self.temp(Ty::Agg(STR_AGG));
         let tp = self.addr(Place::local(text));
-        self.call_rt(Rt::StrbufFinish, vec![buf, tp], None);
+        self.strbuf_finish_at(buf, tp);
         self.own_temp(text, ty);
         Operand::Copy(Place::local(text))
     }

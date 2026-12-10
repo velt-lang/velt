@@ -614,10 +614,12 @@ enums! {
         245 => KeyOrderWord,
         246 => KeyOrderSet,
         247 => ConcatToString,
-        248 => CFunctionOf,
-        249 => CFunctionCall,
-        250 => SpreadLen,
-        // 251..=255 are the tags left (a `u8`).
+        248 => RawRealloc,
+        249 => AddressCopy,
+        250 => CFunctionOf,
+        251 => CFunctionCall,
+        252 => SpreadLen,
+        // 253..=255 are the tags left (a `u8`).
     }
 }
 

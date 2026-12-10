@@ -234,6 +234,7 @@ mod undefined_array;
 mod unset_reads;
 mod upcast;
 mod view_options;
+mod view_table;
 mod view_unswitch;
 mod view_unswitch_addrs;
 mod view_unswitch_handover;
@@ -319,12 +320,12 @@ struct Cx<'h> {
     /// The generic unions a method called through `any` by name returns, built on first use
     /// (any_generator.rs `generic_union_boxed`).
     any_call_unions: std::cell::OnceCell<FxHashSet<DefId>>,
-    /// Report every use of a captured variable's cell to the debug runtime (cells.rs,
-    /// `LowerOptions::cell_checks`).
+    /// Report each use of a captured variable's cell to the debug runtime (`cell_checks`).
     cell_checks: bool,
-    /// Lower std's allocator hooks with the first runtime allocator call of each kind
-    /// (`LowerOptions::heap_hooks`).
+    /// Lower std's allocator hooks with the first allocator call of each kind (`heap_hooks`).
     heap_hooks: bool,
+    /// End `velt_main` and every exit with the checking allocator's report (`heap_checks`).
+    heap_checks: bool,
     /// The target triple, for C and host functions (`LowerOptions::target`).
     target: String,
     /// CPU checks known while lowering (cpu_checks.rs).
@@ -336,8 +337,7 @@ struct Cx<'h> {
     unreduced: Vec<TyId>,
     /// Closures whose last parameter is a rest parameter (`abi.rs` `rest_tuple_params`).
     rest_closures: FxHashSet<DefId>,
-    /// Instantiations a spread of a generic value into a call's rest can't serve
-    /// (`array/spread_param.rs`).
+    /// Instantiations a spread of a generic value into a rest can't serve (array/spread_param.rs).
     spread_errors: Vec<velt_common::Diagnostic>,
     /// C functions called with a signature their symbol already has another one of (c_call.rs).
     c_clashes: Vec<velt_common::Diagnostic>,
@@ -360,9 +360,8 @@ struct Cx<'h> {
     /// Lower no `await` steps (async_fn/await_order.rs): the program was lowered once and
     /// nothing in it can make a task's await word non-0.
     no_await_steps: bool,
-    /// Lower no `await` steps in the entry's poll function (await_order.rs
-    /// `entry_takes_no_steps`): only an inline `Promise.all` can raise the word, and the entry
-    /// is only ever its task's root.
+    /// Lower no `await` steps in the entry's poll function (await_order.rs `entry_takes_no_steps`):
+    /// only an inline `Promise.all` can raise the word, and the entry is only ever its task's root.
     entry_no_steps: bool,
     /// This pass only finds the counted types (`lower_program`): functions leave out the work
     /// that finds none, the versions of their view loops (view_unswitch.rs).
@@ -370,8 +369,7 @@ struct Cx<'h> {
     /// Record the facts only the cycle analysis reads (closure environments by key, interface
     /// tables, generator states, where values are made: boxing/cycles*.rs). Set under
     /// `VELT_DEBUG_COUNTED`, the analysis's only user until the collector
-    /// (docs/internals/design/cycles.md "The collector") is built, so other compiles do none of
-    /// it.
+    /// (docs/internals/design/cycles.md "The collector") is built, so other compiles do none of it.
     cycle_facts: bool,
     /// The functions of this facts-only pass whose view loops are left to version once the
     /// counted types are complete, and those of the functions being built (deferred_versions.rs).
@@ -424,6 +422,10 @@ struct Cx<'h> {
     sched_steps: bool,
     /// Did sema declare module_blocks.velt's hooks in its object (sched.rs `module_hook_live`)?
     module_hooks_declared: std::cell::OnceCell<bool>,
+    /// The first `declare`d function of each symbol and name, built on the first call of a
+    /// prebuilt hook sema declared (hook_calls.rs `hook_declared`): one map, not a scan of every
+    /// def per string copy and drop (3% of a debug build of a large program).
+    hook_externs: std::cell::OnceCell<FxHashMap<&'h str, DefId>>,
     held: Option<Vec<(FuncId, Work)>>, // module state's accesses, until main is built (drain)
     statics_table: Option<StaticId>,   // the process statics' table, its release to fill in
     /// The class id number of each `struct` type with an interface table (class_test.rs
@@ -600,10 +602,9 @@ struct FnLower<'c, 'h> {
     /// The `BoxHold` the projection being lowered hands to the projection site lowered next
     /// (async_fn/sync.rs `projection_base`), which takes it.
     proj_hold: Option<async_fn::BoxHold>,
-    /// The use of the field read lowered next, by its span, for the message of its slot test
-    /// (unset_reads.rs).
+    /// The use of the field read lowered next, by its span, for the message of its slot test, and
+    /// (`unset_deref`) the field read lowered next whose use reads through it (unset_reads.rs).
     unset_use: Option<(velt_common::Span, u32, unset_reads::UnsetUse)>,
-    /// The field read lowered next, when its use reads through it (unset_reads.rs unset_deref).
     unset_deref: Option<(velt_common::Span, u32)>,
     /// The span of the store target lowered next: its slot isn't tested (unset_reads.rs).
     unset_exempt: Option<velt_common::Span>,
@@ -713,7 +714,7 @@ struct FnLower<'c, 'h> {
     super_call: bool,
     /// The location of the top-level `await` lowered last (velt_sema's `top_level_await.rs`
     /// marks each with `topLevelAwaitAt(site)`): a suspension from here on tells the executor it
-    /// waits there (`velt_rt_tla_at`, async_fn/suspend.rs), only when it really suspends.
+    /// waits there (`schedTlaAt`, async_fn/suspend.rs), only when it really suspends.
     tla_site: Option<velt_common::Span>,
     /// Building `Glue::Same`: objects inside the compared values compare by identity (same.rs).
     same_mode: bool,

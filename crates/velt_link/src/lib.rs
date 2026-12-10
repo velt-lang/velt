@@ -47,7 +47,9 @@ pub mod wasm;
 pub use hook_library::{hook_library_extension, link_hook_library};
 pub use host::{host_triple, same_target};
 pub use native::NativeLink;
-pub use runtime_profile::{runtime_lib_is_debug, runtime_lib_profile, RuntimeProfile};
+pub use runtime_profile::{
+    read_runtime_lib_profile, runtime_lib_is_debug, runtime_lib_profile, RuntimeProfile,
+};
 pub use shared::shared_runtime_lib_name;
 pub(crate) use system::{
     find_system_linker, msvc_args, msvc_linker, platform, unix_args, unix_linker,
@@ -71,12 +73,11 @@ pub struct LinkRequest<'a> {
     /// The C libraries of packages' `declare c` functions, as linker arguments (`-lsqlite3`,
     /// `-framework Accelerate`, `sqlite3.lib`): linked into every build of the program.
     pub c_libs: &'a [String],
-    /// An archive a link against the shared runtime searches last, for what the objects call
-    /// and neither the shared runtime nor a C library defines: the static runtime, for the
-    /// outline-atomics helpers (`__aarch64_*`) LLVM's code calls on arm64 Linux
-    /// ([`shared::helpers_arg`]). The linker takes only the members that define a symbol still
-    /// undefined there. Never among `objects`, where it would bring the runtime a second time.
-    /// A link of the static runtime ignores it.
+    /// An archive a link against the shared runtime searches last, for what the objects call and
+    /// neither it nor a C library defines: the static runtime, for mimalloc's functions std's
+    /// heap hooks call (`mi_malloc`, …) and LLVM's outline-atomics helpers (`__aarch64_*`) on
+    /// arm64 Linux ([`shared::helpers_arg`]); only the members defining a symbol still undefined.
+    /// Never among `objects` (a second runtime); a link of the static runtime ignores it.
     pub helpers_lib: Option<&'a Path>,
 }
 
@@ -481,13 +482,21 @@ fn find_runtime_lib_for(
         .iter()
         .map(|p| format!("  {}", p.display()))
         .collect();
-    if flavor.is_none() && !same_target(target, host) {
-        // A non-host target's runtime comes with its target pack (`lib/targets/<triple>/`).
+    // A non-host target's runtime comes with its target pack (`lib/targets/<triple>/`), and so
+    // does WASI's (`wasm::runtime_lib_candidates`).
+    let wasi = flavor == Some(wasm::WasmFlavor::Wasi);
+    if wasi || (flavor.is_none() && !same_target(target, host)) {
+        let checkout = if wasi {
+            format!("`cargo build -p velt_rt_wasm --target {target}`")
+        } else {
+            format!(
+                "`cargo build -p velt_rt --target {target}`, then `velt-kit build --target \
+                 {target} --runtime <it> --out <prefix>/lib/targets/{target}`"
+            )
+        };
         return Err(format!(
             "this toolchain has no runtime for `{target}`; searched:\n{}\ninstall the target with \
-             `velt target add {target}` (from a source checkout: `cargo build -p velt_rt --target \
-             {target}`, then `velt-kit build --target {target} --runtime <it> --out \
-             <prefix>/lib/targets/{target}`)",
+             `velt target add {target}` (from a source checkout: {checkout})",
             list.join("\n")
         ));
     }
@@ -742,16 +751,21 @@ mod tests {
             prefix.join("lib/libvelt_rt.a")
         );
         assert!(find_shared_runtime_lib_for(host, host, Some(&exe)).is_some());
-        for target in ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-gnu"] {
+        // WASI's too (an installed toolchain has no other).
+        for target in [
+            "x86_64-unknown-linux-musl",
+            "aarch64-unknown-linux-gnu",
+            "wasm32-wasip1",
+        ] {
             let err = find_runtime_lib_for(target, host, None, Some(&exe)).unwrap_err();
             assert!(err.contains(&format!("velt target add {target}")), "{err}");
             assert_eq!(find_shared_runtime_lib_for(target, host, Some(&exe)), None);
             let pack = prefix.join("lib/targets").join(target);
             std::fs::create_dir_all(&pack).unwrap();
-            std::fs::write(pack.join("libvelt_rt.a"), b"").unwrap();
+            std::fs::write(pack.join(runtime_lib_name(target)), b"").unwrap();
             assert_eq!(
                 find_runtime_lib_for(target, host, None, Some(&exe)).unwrap(),
-                pack.join("libvelt_rt.a")
+                pack.join(runtime_lib_name(target))
             );
         }
         // A Windows target's runtime is `velt_rt.lib`, in its pack too.

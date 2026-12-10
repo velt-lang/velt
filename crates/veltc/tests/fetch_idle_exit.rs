@@ -31,6 +31,7 @@ use std::time::{Duration, Instant};
 use no_window::command;
 
 mod no_window;
+mod rc_stats;
 mod runtime_support;
 mod test_dir;
 
@@ -241,13 +242,12 @@ fn run_client(exe: &Path, url: &str, case: &str, threads: u32, stats: bool) -> (
     }
 }
 
-/// The blocks a `rc stats: ... blocks=A/F` report on `stderr` left unfreed (None: no report, a
-/// runtime without the counters).
+/// The blocks and heap strings a `rc stats: ... blocks=A/F` report on `stderr` left unfreed
+/// (`rc_stats::balance`; None: no report, a runtime without the counters).
 fn unfreed(stderr: &str) -> Option<i64> {
     let line = stderr.lines().find(|l| l.starts_with("rc stats:"))?;
-    let counts = line.split("blocks=").nth(1)?.split_whitespace().next()?;
-    let (a, f) = counts.split_once('/')?;
-    Some(a.parse::<i64>().ok()? - f.parse::<i64>().ok()?)
+    let (a, f) = rc_stats::balance(line)?;
+    Some(a as i64 - f as i64)
 }
 
 #[test]

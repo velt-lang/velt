@@ -6,7 +6,6 @@
 use velt_sema::hir::{self, LitValue, TyId, TyKind};
 
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
-use super::rt::Rt;
 use super::{cint, unit, FnLower};
 use crate::vir::{Operand, Place, Ty, STR_AGG};
 
@@ -146,7 +145,7 @@ impl FnLower<'_, '_> {
         }
         self.push_text(&bp, "\n");
         self.write_str(&stream, bp.clone());
-        self.call_rt(Rt::StrbufDrop, vec![bp], None);
+        self.str_drop_at(bp);
     }
 
     /// Write the number, string or boolean at `place` (of type `ty`) as `console.log` does, and

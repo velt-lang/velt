@@ -29,13 +29,14 @@ import { OUT_CAP, OUT_ROOM, putLiteral, putNumber } from "velt/encoding/json/tap
 import {
   arraySetLen,
   arrayWithCapacity,
+  hookCall,
   inline,
   noInline,
   strByteLen,
   strLoadPartialU8x16,
 } from "velt/lang/intrinsics";
+import { pushU8s } from "velt/lang/string/builder_push";
 
-declare function velt_rt_strbuf_push_u8s(out: string, bytes: u8[], len: u64, units: u64);
 declare function velt_simd_u8x16_splat(x: u8): u8x16;
 declare function velt_simd_u8x16_eq(a: u8x16, b: u8x16): mask8x16;
 declare function velt_simd_u8x16_lt(a: u8x16, b: u8x16): mask8x16;
@@ -43,8 +44,6 @@ declare function velt_simd_u8x16_ge(a: u8x16, b: u8x16): mask8x16;
 declare function velt_simd_mask8x16_or(a: mask8x16, b: mask8x16): mask8x16;
 declare function velt_simd_mask8x16_bitmask(m: mask8x16): u64;
 declare function velt_simd_u8x16_store(v: u8x16, buf: u8[], at: u64);
-declare function velt_rt_strbuf_new(cap: u64, out: string);
-declare function velt_rt_strbuf_finish(buf: string, out: string);
 
 /**
  * A tree of value `node` of tape `t` (what an edit of a parsed value starts from): its own node,
@@ -113,11 +112,9 @@ function treeNode(t: TapeRef, v: u32): JsonTree {
 /** `JSON.stringify` of a tree. */
 @noInline
 export function treeStringify(tree: JsonTree): string {
-  let buf = "";
-  velt_rt_strbuf_new(64, buf);
+  let buf: string = hookCall("strbuf_new", 64);
   writeTree(buf, tree);
-  let out = "";
-  velt_rt_strbuf_finish(buf, out);
+  let out: string = hookCall("strbuf_finish", buf);
   return out;
 }
 
@@ -229,7 +226,7 @@ export class TreeWriter {
     if (this.n > 0) {
       const len = this.n as u64;
       const units = len - this.extra;
-      velt_rt_strbuf_push_u8s(out, this.buf, len, units);
+      pushU8s(out, this.buf, len, units);
       this.n = 0;
       this.extra = 0;
     }

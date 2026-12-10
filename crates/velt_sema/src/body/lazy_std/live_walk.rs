@@ -18,6 +18,10 @@ pub(super) fn walk_def(cx: &mut Ctx, d: DefId, w: &mut Walk) -> bool {
     let ty = &cx.ty;
     if let DefInfo::Fn(f) = &cx.info[i] {
         w.async_host |= f.host.is_some() && f.is_async;
+        w.host_text |= f.host.as_ref().is_some_and(|h| {
+            let text = |t: &hir::HostTy| matches!(t, hir::HostTy::Str | hir::HostTy::Bytes { .. });
+            h.params.iter().any(text) || text(&h.ret)
+        });
     }
     let visit = |e: &hir::Expr, w: &mut Walk| walk_expr(ty, e, w);
     match (&cx.defs[i], &cx.info[i]) {

@@ -1,0 +1,19 @@
+// `console.log` with a format string known only when the program runs, first needing std's typed
+// formatter (its module loaded on demand) in a `catch` of an async function whose `try` awaits
+// `catchPanic`: the module is loaded and the lines print, as without the format string.
+import { catchPanic, PanicError } from "velt/task";
+
+async function report(label: string, run: () => Promise<any>): Promise<void> {
+  try {
+    console.log(label, "result", await catchPanic(run));
+  } catch (e) {
+    const why = e instanceof PanicError ? e.message.split(" at ")[0] : "";
+    console.log(label, "caught", e instanceof PanicError, why);
+  }
+}
+
+async function main() {
+  await report("ok", async () => "a");
+  await report("%s!", async () => 2);
+  console.log("done");
+}

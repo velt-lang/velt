@@ -32,6 +32,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let mut lw = FnLower::bare(cx, vec![]);
         // Before any string can be freed: the runtime's position cache reads std's epoch.
         lw.register_statics();
+        // Before the first block: std's allocator sets mimalloc up, and its checking variant
+        // reads its variables (`LowerOptions::heap_checks`). Every native build with the hooks:
+        // one that links the shared runtime has a mimalloc of its own.
+        if lw.cx.heap_hooks && !lw.cx.target.trim().starts_with("wasm") {
+            hooks::heap_start(&mut lw).emit(&mut lw);
+        }
         // Before any object is allocated: an unset array field starts as this box (#4320).
         lw.init_undefined_array();
         // Before any other Velt code: every run-time CPU check reads the word this computes.
@@ -101,7 +107,24 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// `code`: stdout is flushed first, after everything else the program does.
     fn exit_main(&mut self, code: Operand) {
         self.flush_for_exit();
+        self.heap_end(&code);
         self.terminate(Terminator::Return(code));
+    }
+
+    /// With std's checking allocator (`LowerOptions::heap_checks`), its end: `heapEnd(code,
+    /// table)`, the process statics' table (`register_statics`) when it has a release to call,
+    /// else null.
+    fn heap_end(&mut self, code: &Operand) {
+        if !self.cx.heap_checks || self.dead() {
+            return;
+        }
+        let table = match self.cx.statics_table {
+            Some(id) => Operand::Const(vir::Const::Static(id), Ty::Ptr),
+            None => cint(0, Ty::Ptr),
+        };
+        let table = self.rvalue_temp(Ty::U64, Rvalue::Cast(table, Ty::U64));
+        let code = self.rvalue_temp(Ty::I32, Rvalue::Use(code.clone()));
+        hooks::heap_end(self, ty::I32::arg(code), ty::USize::arg(table)).emit(self);
     }
 
     /// Calls the synchronous `main` `def`: with `state` (the root of `SyncMainRoot`), stores its
@@ -318,10 +341,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
         const STR: Ty = Ty::Agg(crate::vir::STR_AGG);
         let text = self.temp(STR);
         let tp = self.addr(Place::local(text));
-        self.call_rt(Rt::StrbufFinish, vec![buf, tp.clone()], None);
+        self.strbuf_finish_at(buf, tp.clone());
         // Past the writer's lock: a thread blocked in a stdout write may hold it.
         hooks::uncaught_write(self, ty::Str::arg(tp.clone())).emit(self);
-        self.call_rt(Rt::StrDrop, vec![tp], None);
+        self.str_drop_at(tp);
     }
 
     /// What an uncaught report writes after `Uncaught ` for the error value at `ep` (for a

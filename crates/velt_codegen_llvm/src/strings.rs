@@ -4,7 +4,8 @@
 //! defined in the module, which handles the common forms in a few instructions and calls the
 //! function itself for the rest. Once inlined, LLVM sees the string's words, so temporaries stay
 //! in registers and comparisons with literals fold to constant-size compares:
-//! - `velt_rt_str_drop`: only a heap string (`(int64_t)w2 > 0`) has anything to release; static
+//! - std's `strDrop` (`velt_hook_str_drop`, its prebuilt entry): only a heap string
+//!   (`(int64_t)w2 > 0`) has anything to release; static
 //!   and inline strings are left as they are (they drop as nothing, zeroed or not).
 //! - std's `strEquals` (`==`, std/lang/hooks/str_key.velt, `@noInline`): different byte lengths
 //!   are unequal; equal lengths compare the bytes with `memcmp`, which LLVM expands inline when
@@ -44,7 +45,7 @@ pub(crate) fn view(p: &str) -> String {
     )
 }
 
-/// `velt_rt_str_drop(ptr)`.
+/// `velt_hook_str_drop(ptr)`: std's `strDrop` (std/lang/hooks/str_core.velt).
 fn drop_helper() -> String {
     "define internal void @velt.str_drop(ptr %s) alwaysinline nounwind {
   %w2p = getelementptr inbounds i8, ptr %s, i64 16
@@ -52,7 +53,7 @@ fn drop_helper() -> String {
   %heap = icmp sgt i64 %w2, 0
   br i1 %heap, label %call, label %done
 call:
-  call void @velt_rt_str_drop(ptr %s)
+  call void @velt_hook_str_drop(ptr %s)
   br label %done
 done:
   ret void
@@ -152,7 +153,7 @@ pub(crate) fn fast_path(
 ) -> Option<(&'static str, Vec<String>)> {
     use Ty::{Ptr, Unit};
     match (symbol, params, ret) {
-        ("velt_rt_str_drop", [Ptr], Unit) => Some(("@velt.str_drop", vec![drop_helper()])),
+        ("velt_hook_str_drop", [Ptr], Unit) => Some(("@velt.str_drop", vec![drop_helper()])),
         _ => None,
     }
 }
@@ -217,9 +218,14 @@ mod tests {
 
     #[test]
     fn only_the_expected_signatures_take_a_fast_path() {
-        assert!(fast_path("velt_rt_str_drop", &[Ty::Ptr], Ty::Unit).is_some());
-        assert!(fast_path("velt_rt_str_drop", &[Ty::Ptr, Ty::Ptr], Ty::Unit).is_none());
-        assert!(fast_path("velt_rt_str_concat", &[Ty::Ptr, Ty::Ptr, Ty::Ptr], Ty::Unit).is_none());
+        assert!(fast_path("velt_hook_str_drop", &[Ty::Ptr], Ty::Unit).is_some());
+        assert!(fast_path("velt_hook_str_drop", &[Ty::Ptr, Ty::Ptr], Ty::Unit).is_none());
+        assert!(fast_path(
+            "velt_hook_str_concat",
+            &[Ty::Ptr, Ty::Ptr, Ty::Ptr],
+            Ty::Unit
+        )
+        .is_none());
         // std's `==` and hash, by their mangled names, with their signatures only.
         let (eq, hash) = hook_symbols();
         assert_eq!(eq, "_V3stdP4langP5hooksP8str__keyN9strEquals");
