@@ -312,21 +312,19 @@ function runEnd(e: usize, k: usize, mode: u32): void {
     // does not finish before. A later turn (sched_turn_work.velt).
     tf.yields(k);
     yr.yielded(e, k);
-    ri.requeue(e, k, mode);
   } else if (t.has(k, t.ROOT_DONE) && m.ld(k + t.T_LOCALS) === 0) {
     dn.finish(e, k);
+    return;
   } else if (m.load(k + t.T_WOKEN) !== 0) {
     // Promises woken during this poll run in its next one, a later turn when only input woke them,
     // and then from the input (sched_turn_fresh.velt `wokenAgain`).
     if (tf.wokenAgain(k) && mode !== t.M_LAZY) {
       ri.inputRequeue(e, k);
-    } else {
-      ri.requeue(e, k, mode);
+      return;
     }
   } else if (lt.parks(k)) {
     // Parked for ever: one more poll, which drops its root (sched_task_lost.velt `cancel`).
     m.store32(k + t.T_STATE, t.SCHEDULED);
-    ri.requeue(e, k, mode);
   } else {
     const was = m.cas32(k + t.T_STATE, t.RUNNING, t.IDLE);
     if (was === t.RUNNING) {
@@ -338,8 +336,9 @@ function runEnd(e: usize, k: usize, mode: u32): void {
     // Woken during its poll, or its root yielded (a later turn, sched_turn_work.velt).
     tf.queuedAfter(k, was);
     yr.endedIn(e, k, was);
-    ri.requeue(e, k, mode);
   }
+  // One call for all of them, so that its copy here is the only one (a yield's way back).
+  ri.requeue(e, k, mode);
 }
 
 /**
