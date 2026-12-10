@@ -43,6 +43,7 @@ pub enum Intrinsic {
     ArrayZeroed,
     /// `xs.length` (user-visible) `-> usize`
     ArrayLen,
+    SpreadLen, // `ArrayLen` of `[...xs]`'s source; stops on the `undefined` box (#4320).
     /// `xs.push(x)` (user-visible), `x` Owned
     ArrayPush,
     /// `xs.pop()` (user-visible) `-> T | null`
@@ -773,10 +774,9 @@ pub enum Intrinsic {
     AnyKeys,
     /// `(x: borrow T, keys: string[]) -> string[]`: `Object.keys(x)` of a value of the struct or
     /// object type `def`, `keys` being its keys in declaration order (array indices first, a
-    /// present test for each optional one). The program's object literals may write the type's
-    /// keys in another order, known once every body is checked (`Program::key_orders`):
-    /// lowering builds the list from `x`'s fields in that order then, else it is `keys`.
-    /// Additive (#1593).
+    /// present test for each optional one). The program's object literals may write the type's keys
+    /// in another order, known once every body is checked (`Program::key_orders`): lowering builds
+    /// the list from `x`'s fields in that order then, else it is `keys`. Additive (#1593).
     KeysInOrder(super::DefId),
     /// `(x: borrow T) -> u64`: the key order word of `x`, a value of a struct or object type,
     /// as generated code reads it (`__keyOrder(x)`, velt_sema `generated::key_order_word`): the

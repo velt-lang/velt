@@ -301,6 +301,7 @@ impl<'h> Cx<'h> {
                 | Work::ArrayOwnerDrop
                 | Work::KeyOrderMove
                 | Work::Oob(_)
+                | Work::UndefinedIndex(..)
         ) || !self.has_lock_set();
         let work = self.generated_instance(work);
         let work = match (fixed, mode) {

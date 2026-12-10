@@ -616,7 +616,8 @@ enums! {
         247 => ConcatToString,
         248 => CFunctionOf,
         249 => CFunctionCall,
-        // 250..=255 are the tags left (a `u8`).
+        250 => SpreadLen,
+        // 251..=255 are the tags left (a `u8`).
     }
 }
 

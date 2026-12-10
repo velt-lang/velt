@@ -650,11 +650,15 @@ impl FnLower<'_, '_> {
                 if f == Fmt::Template && self.push_symbol_text(buf, &p, t) {
                     return;
                 }
+                // The `undefined` box of an unset array field (undefined_array.rs).
+                let after = (self.cx.may_be_undefined_array(t))
+                    .then(|| self.when_slot_empty(&p, t, |lw| lw.push_text(buf, "undefined")));
                 let outer = std::mem::replace(&mut self.concat_hint, f == Fmt::Concat);
                 if !self.push_js_object(buf, &p, t) {
                     self.push_js_string(buf, &p, t);
                 }
                 self.concat_hint = outer;
+                self.unset_join(after);
             }
         }
     }

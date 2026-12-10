@@ -68,6 +68,11 @@ impl FnLower<'_, '_> {
     pub(super) fn unset_read_tested(&mut self, base: &hir::Expr, bty: TyId, index: u32) -> bool {
         self.unset_tested(bty, index) && {
             let fty = self.cx.member_ty(bty, index);
+            // A field holding the `undefined` box isn't: every use of an array that may be the
+            // box tests it (undefined_array.rs).
+            if self.cx.may_be_undefined_array(fty) {
+                return false;
+            }
             self.unset_stops(fty) || self.unset_used(base, index) || self.unset_derefed(base, index)
         }
     }
@@ -535,6 +540,10 @@ impl FnLower<'_, '_> {
     /// word is zero; for an inline tuple or object type, that of its first part of a slot type
     /// (`slot_part`), wherever its layout puts it.
     pub(super) fn slot_empty(&mut self, mut p: Place, mut t: TyId) -> Operand {
+        // An unset array field holds the `undefined` box (undefined_array.rs, #4320).
+        if self.cx.may_be_undefined_array(t) {
+            return self.is_undefined_array(Operand::Copy(p));
+        }
         while let Some((i, e)) = self.slot_part(t) {
             p = self.field_place(&p, t, i);
             t = e;
@@ -558,7 +567,11 @@ impl FnLower<'_, '_> {
         }
         let bty = self.sub(base.ty);
         let fty = self.cx.member_ty(bty, *index);
-        self.unset_tested(bty, *index) && !self.unset_stops(fty)
+        // An array that may be the `undefined` box is printed and converted as one wherever it
+        // comes from (undefined_array.rs).
+        self.unset_tested(bty, *index)
+            && !self.unset_stops(fty)
+            && !self.cx.may_be_undefined_array(fty)
     }
 
     /// Goes on where the slot at `p`, of type `t`, holds a value, after running `unset` where it

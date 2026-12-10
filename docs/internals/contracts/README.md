@@ -455,6 +455,13 @@ the crate. The same inputs give the same modules, diagnostics and order for ever
   cache, cli.md "Std cache") declares `velt_main` (`Import`, `() -> I32`) instead of defining
   it; verification accepts that (vir.rs invariant 5). A program still defines it.
 
+## Lowering's own writable words (additive VIR extension)
+- `vir::StaticData::mutable` (#4320): besides a static atomic's word, lowering may make a one-word
+  writable static of its own, with a fixed id and no relocations, which code reads and writes only
+  through the `velt_atomic_*` externs, as a static atomic's. The one so far holds the address of
+  the immortal `undefined` box of the arrays a constructor leaves unset (velt_vir
+  `lower/undefined_array.rs`), stored first thing in `velt_main`.
+
 ## Named statics (additive VIR extension)
 - `vir::StaticData::symbol` and `::linkage` (vir.rs invariant 13; #2189, design/std-object.md "The
   std cache"): a static is private to the program's objects (`Internal`, no symbol) unless it is
