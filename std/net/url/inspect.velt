@@ -2,10 +2,7 @@
 // `URLSearchParams`, as Node's custom inspects of the two write it (lib/internal/url.js).
 
 import { inspectStr } from "velt/lang/hooks/inspect";
-
-declare function velt_rt_strbuf_new(cap: u64, out: string);
-declare function velt_rt_strbuf_push_str(buf: string, s: string);
-declare function velt_rt_strbuf_finish(buf: string, out: string);
+import { hookCall } from "velt/lang/intrinsics";
 
 /** Node's `breakLength`: a `URLSearchParams` whose pairs are longer is broken across lines. */
 const BREAK_LENGTH: i64 = 80;
@@ -19,8 +16,7 @@ const BREAK_LENGTH: i64 = 80;
  */
 function quoted(s: string, indent: i64): string {
   const n = s.length as i64;
-  let out = "";
-  velt_rt_strbuf_new((n as u64) + 2, out);
+  let out: string = hookCall("strbuf_new", (n as u64) + 2);
   if (n <= 16 || n + indent + 4 <= BREAK_LENGTH || s.indexOf("\n") < 0) {
     inspectStr(out, s);
   } else {
@@ -30,15 +26,14 @@ function quoted(s: string, indent: i64): string {
       const at = s.indexOf("\n", from);
       const end = at < 0 ? n : at + 1;
       if (from > 0) {
-        velt_rt_strbuf_push_str(out, separator);
+        hookCall("str_append", out, separator);
       }
       const piece = s.slice(from, end);
       inspectStr(out, piece);
       from = end;
     }
   }
-  let text = "";
-  velt_rt_strbuf_finish(out, text);
+  let text: string = hookCall("strbuf_finish", out);
   return text;
 }
 

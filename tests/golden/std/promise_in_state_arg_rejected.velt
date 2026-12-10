@@ -1,0 +1,33 @@
+// check: also with VELT_THREADS=1
+// An already rejected promise handed as a spawn argument to a task that keeps it in module state:
+// reported at the turn's end, as in Node (#4271 review). Handed over after it finished, it was
+// left to the receiver, which neither awaits nor drops it: the turn's end decides it now.
+// timing: the sleep puts the claim in a later turn, after the report.
+class Boom extends Error {}
+
+let held: Promise<number>[] = [];
+
+async function rejNow(w: string): Promise<number> throws Boom {
+  console.log("throwing", w);
+  throw new Boom(w);
+}
+
+async function parkArg(q: Promise<number>): Promise<void> {
+  held.push(q);
+}
+
+async function main(): Promise<void> {
+  await spawn(parkArg(rejNow("k0")));
+  await sleep(5);
+  const q = held.pop();
+  if (q !== undefined) {
+    try {
+      await q;
+    } catch (e) {
+      console.log("caught");
+    }
+  }
+  console.log("done");
+}
+
+await main();

@@ -193,4 +193,30 @@ impl FnLower<'_, '_> {
         self.call_rt(Rt::Free, vec![p, n, cint(RAW_ALIGN, Ty::U64)], None);
         unit()
     }
+
+    /// `rawRealloc(p, old, n)`: `rawAlloc(old)`'s block `p` resized to `n` bytes
+    /// (`velt_rt_realloc`, which the backends know as the allocator's resize: `p` is freed when
+    /// the block moves), as an address of type `ty` (`usize`).
+    pub(super) fn raw_realloc(
+        &mut self,
+        p: &hir::Expr,
+        old: &hir::Expr,
+        n: &hir::Expr,
+        ty: TyId,
+    ) -> Operand {
+        let p = self.expr(p);
+        let p = self.rvalue_temp(Ty::Ptr, Rvalue::Cast(p, Ty::Ptr));
+        let old = self.expr(old);
+        let old = self.rvalue_temp(Ty::U64, Rvalue::Cast(old, Ty::U64));
+        let n = self.expr(n);
+        let n = self.rvalue_temp(Ty::U64, Rvalue::Cast(n, Ty::U64));
+        let q = self.temp(Ty::Ptr);
+        self.call_rt(
+            Rt::Realloc,
+            vec![p, old, cint(RAW_ALIGN, Ty::U64), n],
+            Some(Place::local(q)),
+        );
+        let t = self.vty(ty);
+        self.rvalue_temp(t, Rvalue::Cast(Operand::Copy(Place::local(q)), t))
+    }
 }

@@ -29,6 +29,7 @@
 // `CALLS`, so that a run's end frees its request only after them.
 
 import { addressCall, addressCallWord, atomicSpinHint } from "velt/lang/intrinsics";
+import * as dbg from "./sched_debug";
 import * as end from "./sched_end";
 import * as m from "./sched_mem";
 import * as q from "./sched_queue";
@@ -246,6 +247,7 @@ export function turnBegin(): void {
   TURN_AT.set(DEPTH.get());
   BACK.set(false);
   disarm();
+  dbg.hostingTurn();
 }
 
 /** Did the step's park go back to the foreign loop? */

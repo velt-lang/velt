@@ -119,8 +119,7 @@ pub(crate) struct Live {
     /// Live code prints a value that may hold containers at the top level: `console.log`'s line
     /// breaking is needed ([`super::live_constructs::demand_gated`]).
     pub(super) prints_containers: bool,
-    /// Live code runs on the executor ([`Walk::tasks`]): the executor in Velt's hooks are needed
-    /// (#2649 P3(a)).
+    /// Live code runs on the executor ([`Walk::tasks`]): its hooks are needed (#2649 P3(a)).
     pub(super) tasks: bool,
     /// The program has module state (a live stored global): on a native target lowering calls
     /// module_blocks.velt's hooks for it ([`super::module_hooks`], #2196 9c).
@@ -129,6 +128,8 @@ pub(crate) struct Live {
     /// class it makes, an object literal), or an earlier round found that too late
     /// ([`Live::has_promises`]).
     pub(super) promises: bool,
+    /// A round before reached a [`Walk::host_text`] function too late (`Assumed::host_text`).
+    pub(super) host_text: bool,
     /// A check by units walked this set
     /// ([`walk_units_program`]): the hooks are those its constructs demand.
     pub(super) units: bool,
@@ -206,6 +207,8 @@ struct Walk {
     generators: [bool; 2],
     /// An async host function: lowering awaits its call's `HostSettled` (`velt_vir` `host.rs`).
     async_host: bool,
+    /// A host function a string or a `u8[]` crosses: the JS glue converts it (std/host/rt.velt).
+    host_text: bool,
     /// A call of `catchUnwind` ([`Construct::CatchUnwind`]), `**` on floats (`PowFloat`) or on
     /// integers (`PowInt`), a clock (`Clock`), a weak collection's intrinsic (`Weak`).
     constructs: ConstructSet,
@@ -267,6 +270,7 @@ pub(crate) fn assume(cx: &mut Ctx, assumed: &Assumed) {
     cx.lazy.live.tasks = assumed.tasks;
     cx.lazy.live.module_state = assumed.module_state;
     cx.lazy.live.promises = assumed.promises;
+    cx.lazy.live.host_text = assumed.host_text;
     cx.lazy.stubs.demand_at_check(&assumed.hooks);
 }
 
@@ -490,6 +494,17 @@ fn add_walk(cx: &mut Ctx, w: Walk) {
         let settled = hook_class(cx, hook_index::host_settled);
         live_classes(cx, settled);
     }
+    // The glue's conversions of strings and byte arrays (std/host/rt.velt, `#host-rt`'s variant
+    // on a JS host): module exports once their module is loaded; the next round loads one that
+    // only what the passes after the check made reached.
+    if (w.host_text || cx.lazy.live.host_text) && cx.wasm32 {
+        let path = velt_common::std_module!(host_host_ref);
+        if !cx.lazy.live.finishing {
+            cx.demand_std(path);
+        } else if crate::collect::exports::std_module(cx, path).is_none() {
+            cx.lazy.live.late.host_text = true;
+        }
+    }
 }
 
 /// After the passes that make definitions once the bodies are checked (the implementations of
@@ -598,8 +613,7 @@ fn bigint_root(cx: &mut Ctx) {
 
 /// Record the types `todo` and their parts as live: their constructs, and the methods live with
 /// each class or struct among them ([`class_methods`]; with its base classes, subclasses and
-/// fields' types), and of the
-/// implementations for them.
+/// fields' types), and of the implementations for them.
 fn live_types(cx: &mut Ctx, todo: Vec<TyId>) {
     live_types_of(cx, todo, vec![]);
 }
@@ -651,10 +665,13 @@ fn live_types_of(cx: &mut Ctx, mut todo: Vec<TyId>, mut adts: Vec<DefId>) {
         if let Some(a) = cx.adt(d) {
             todo.extend(a.fields.iter().map(|f| f.ty));
             todo.extend(a.base);
-            // A `weak` field's reads, writes and drop call the weak core's slot hooks (velt_vir
-            // `weak_fields`).
+            // A `weak` field's reads, writes and drop call the weak core's hooks (`weak_fields`).
             if a.fields.iter().any(|f| f.weak) {
                 cx.lazy.live.present |= Construct::Weak.bit();
+            }
+            // The `Proxy` class: a typed proxy's view of an object (velt_vir `any_view.rs`).
+            if constructs::def_name(cx, d).as_deref() == Some(constructs::PROXY_CLASS) {
+                cx.lazy.live.present |= Construct::View.bit();
             }
         }
         adts.extend(cx.lazy.subclasses.get(&d).into_iter().flatten().copied());

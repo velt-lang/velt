@@ -45,6 +45,7 @@ fn lower_located(p: &Program, sm: &SourceMap) -> crate::vir::Program {
         counted_seed: None,
         jit: false,
         heap_hooks: false,
+        heap_checks: false,
         cycle_sites: false,
     };
     let v = crate::lower_with(p, &opts);

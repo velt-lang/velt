@@ -614,12 +614,13 @@ enums! {
         245 => KeyOrderWord,
         246 => KeyOrderSet,
         247 => ConcatToString,
-        248 => CFunctionOf,
-        249 => CFunctionCall,
-        // 250 is #4330's `SpreadLen` and 251 #4648's `AnyReflectOptional`.
+        248 => RawRealloc,
+        249 => AddressCopy,
+        250 => CFunctionOf,
+        251 => CFunctionCall,
         252 => AnyProxyTarget,
-        // 253 and 254 are taken by another open change; the tags left (a `u8`, #4702) are 255
-        // and the gaps above (101..=105, 174, 175, 226).
+        // 101..=104, 253 and 254 are taken by other open changes; the tags left (a `u8`, #4702)
+        // are 105, 174, 175, 226 and 255.
     }
 }
 

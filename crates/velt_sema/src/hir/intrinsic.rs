@@ -388,8 +388,7 @@ pub enum Intrinsic {
     /// counted: the caller keeps it alive until the matching `ContextLeave`), and the word of the
     /// one it replaces is returned. Additive.
     ContextEnter,
-    /// std only: `contextLeave(prev: u64)`: the frame `prev` (`ContextEnter`'s result) is current
-    /// again. Additive.
+    /// std only: `contextLeave(prev: u64)`: `prev` (`ContextEnter`'s result) is current. Additive.
     ContextLeave,
 
     // M4 JSON (compile-time generated glue over the rt JSON reader)
@@ -402,6 +401,8 @@ pub enum Intrinsic {
     /// std only: `addressStore<T>(address: usize, v: T)`, `T` a number type or `bool` (sema checks
     /// it): `v` written at `address`, unchecked (intrinsics.md). Additive.
     AddressStore,
+    /// std only, unsafe: `addressCopy(dst, src, n: usize)`: a memcpy of `n` bytes. Additive.
+    AddressCopy,
     /// std only: `addressArray<T>(address: usize, length: usize) -> T[]`, `T` a number type or
     /// `bool` (sema checks it): an array over memory it does not own (`cap == 0`, velt_vir
     /// `lower/array`): dropping it frees nothing, a copy is an ordinary array. Unchecked, never
@@ -503,6 +504,8 @@ pub enum Intrinsic {
     RawAlloc,
     /// std only: `rawFree(p: usize, n: usize)`: `velt_rt_free` of a `rawAlloc(n)` result. Additive.
     RawFree,
+    /// std only, unsafe: `rawRealloc(p, old, n: usize) -> usize`: `velt_rt_realloc`. Additive.
+    RawRealloc,
     /// `(s, i: u64)` → u8: byte `i` of the UTF-8 bytes of `s`, unchecked (std checks the range
     /// against `StrByteLen`). The bytes are read where the string keeps them.
     StrByteAt,
@@ -524,12 +527,12 @@ pub enum Intrinsic {
     /// std only: `(buf: Mut<string>, w0: u64, w1: u64, w2: u64, len: usize)`: appends the first
     /// `len` (at most 24) bytes of the words, ASCII, to the builder `buf` (which the call writes):
     /// stored after its text when its plain heap buffer has room for 24 more bytes, shifted in and
-    /// OR'd in an inline builder that fits, else by value to `velt_rt_strbuf_push_words`.
+    /// OR'd in an inline builder that fits, else by value to std's `strPushWords`.
     StrbufPushAsciiWords,
     /// std only: `(buf: Mut<string>, w: u64, len: usize)`: appends the first `len` (at most 8)
     /// bytes of `w`, ASCII, to the builder `buf`: an inline ASCII builder of fewer than 16 bytes
     /// gets the word stored where its text ends and byte 23 raised; a plain heap builder with room
-    /// for 8 more gets it after its text; else `velt_rt_strbuf_push_words` is called.
+    /// for 8 more gets it after its text; else std's `strPushWords` is called.
     StrbufPushAsciiWord,
     /// `(xs: borrow T[]) -> u64` — address of element 0 (no std declaration calls it now).
     ArrayDataPtr,
@@ -717,8 +720,7 @@ pub enum Intrinsic {
     /// removed and an optional field made absent (`true`), a key the value does not have is `true`,
     /// an array's `length` is `false`; a `TypeError` for anything else (a fixed field).
     AnyDelete,
-    /// std only: `(x: borrow unknown) -> Promise<unknown, unknown> | undefined`, awaits x's.
-    /// Additive.
+    /// std only: `(x: borrow unknown) -> Promise<unknown, unknown> | undefined`. Additive.
     AnyPromise,
     /// `(x: borrow T) -> bool`: `x instanceof Promise`, by its table if dynamic. Additive.
     AnyIsPromise,
@@ -749,7 +751,7 @@ pub enum Intrinsic {
     /// copied by value). A typed proxy's tag bit is cleared. Additive.
     Identity,
     /// `(x: borrow T) -> any`: `x` shared as `any`, boxed at run time like `ToDyn` (a typed proxy
-    /// as is), without the conversion's effect on `T`'s checks (reflect `dynamicOf`). Additive.
+    /// as is), without the conversion's effect on `T`'s checks (reflect's `dynamicOf`). Additive.
     ToAny,
     /// `(x: borrow any) -> string`: what the value `x` holds is, from its descriptor (velt/reflect
     /// `typeOf`): `"<kind>|<repr>|<name>|<hooks>"`, a static string (`any_reflect.rs`). Additive.

@@ -136,6 +136,7 @@ mod module_chunks;
 mod module_destructure;
 mod module_scripts;
 mod module_state;
+mod moved_copies;
 mod moves;
 mod namespaces;
 mod nested_closures;

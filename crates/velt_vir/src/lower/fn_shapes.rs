@@ -14,7 +14,6 @@ use super::any_member::ST_OK;
 use super::glue::Glue;
 use super::kinds::ThunkKind;
 use super::operand::proj;
-use super::rt::Rt;
 use super::{cfunc, cint, Cx, FnLower, Work};
 use crate::vir::{self, BinOp, Callee, FuncId, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
@@ -181,7 +180,7 @@ impl FnLower<'_, '_> {
         self.switch_to(named);
         self.push_text(buf, ": ");
         let at = self.addr(name);
-        self.call_rt(Rt::StrbufPushStr, vec![buf.clone(), at], None);
+        self.push_str(buf, at);
         self.push_text(buf, "]");
         self.goto(done);
         self.switch_to(done);
