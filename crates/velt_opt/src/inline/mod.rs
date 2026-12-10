@@ -106,7 +106,7 @@ pub(crate) mod hints;
 mod splice;
 mod statics;
 
-pub(crate) use budget::Budget;
+pub(crate) use budget::{Budget, Lowered};
 use consts::{any_constant, call_args, keeps_nested, Consts};
 use helpers::GENERATED_STD;
 pub(crate) use helpers::{run_helpers, run_helpers_into, run_helpers_where, std_forwarders};
@@ -268,7 +268,7 @@ fn level(wants: &[u64], pool: u64) -> Option<u64> {
 /// Inline call sites across the program; returns whether anything was inlined. Into the functions
 /// `served` names too, but their bodies get no pass after it (`crate::optimize_served`).
 pub(crate) fn run(program: &mut Program, budget: &mut Budget, served: crate::Served) -> bool {
-    let (mut state, sccs) = round(program);
+    let (mut state, sccs) = round(program, budget);
     state.made_direct = std::mem::take(&mut budget.made_direct);
     let wants = wants(program, &mut state, budget, &sccs);
     budget.share(wants);
@@ -298,8 +298,8 @@ pub(crate) fn run(program: &mut Program, budget: &mut Budget, served: crate::Ser
 }
 
 /// A round's view of the call graph: its state for [`decide`], and the SCCs bottom-up.
-fn round(program: &Program) -> (State, Vec<Vec<FuncId>>) {
-    let graph = CallGraph::of(program);
+fn round(program: &Program, budget: &Budget) -> (State, Vec<Vec<FuncId>>) {
+    let graph = budget.counted(CallGraph::of(program), program);
     let mut scc_of = vec![0usize; program.funcs.len()];
     let sccs = graph.sccs_bottom_up();
     for (i, scc) in sccs.iter().enumerate() {
@@ -338,11 +338,11 @@ struct State {
     calls_itself: Vec<bool>,
     /// Per function, its SCC (this round's numbering).
     scc_of: Vec<usize>,
-    /// Count of direct call sites per function at the round's start, below the knee not updated
-    /// as bodies are copied (`Budget::count_copy`): a live count depends on which callers the
-    /// round visited first (a callee's second caller found it called once after the first inlined
-    /// it), and the visit order moves with code anywhere in the program, so an edit of the entry
-    /// file changed what library functions inlined (#2943) and their code missed the cache.
+    /// Count of direct call sites per function: below the knee the lowered program's in every
+    /// round (`budget::Lowered`), not updated as bodies are copied (`Budget::count_copy`): a live
+    /// count depends on which callers were visited first, and the visit order moves with code
+    /// anywhere in the program, so an edit of the entry file changed what library functions
+    /// inlined (#2943) and their code missed the cache. Past the knee, live counts.
     call_sites: Vec<u32>,
     address_taken: Vec<bool>,
     /// This round's [`Budget::made_direct`].

@@ -246,7 +246,7 @@ fn a_share_too_small_for_a_call_goes_to_the_next_caller() {
 /// What a round of [`run`] sets aside for each function when the budget is short (`wants` with
 /// nothing left).
 fn wants_of(p: &Program) -> Vec<u64> {
-    let (mut state, sccs) = round(p);
+    let (mut state, sccs) = round(p, &Budget::for_program(p));
     let budget = Budget {
         remaining: 0,
         own: FxHashMap::default(),
@@ -257,6 +257,7 @@ fn wants_of(p: &Program) -> Vec<u64> {
         hint_origins: FxHashMap::default(),
         made_direct: FxHashMap::default(),
         own_allowances: true,
+        lowered: Default::default(),
     };
     wants(p, &mut state, &budget, &sccs)
 }
