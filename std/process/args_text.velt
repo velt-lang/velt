@@ -6,11 +6,8 @@
 // reading `process.argv` compiles into a program stays small (#4664).
 
 import { Ptr } from "velt/ffi/ptr";
-import { addressLoad, arrayReadAddress, noInline, ptrFromAddress } from "velt/lang/intrinsics";
-
-declare function velt_rt_strbuf_new(cap: u64, out: string);
-declare function velt_rt_strbuf_push_bytes(buf: string, bytes: Ptr<u8>, len: u64);
-declare function velt_rt_strbuf_finish(buf: string, out: string);
+import { addressLoad, arrayReadAddress, hookCall, noInline } from "velt/lang/intrinsics";
+import { pushText } from "velt/lang/string/builder_push";
 
 /** The high bit of each of a word's bytes: a byte that is not ASCII sets one. */
 const HIGH_BITS: u64 = 0x8080808080808080;
@@ -55,8 +52,7 @@ export function textOf(bytes: u8[], start: usize, end: usize): string {
 @noInline
 // SAFETY: the caller's statement (above).
 export unsafe function textAt(at: usize, n: usize): string {
-  let buf = "";
-  velt_rt_strbuf_new(n as u64, buf);
+  let buf: string = hookCall("strbuf_new", n as u64);
   let run: usize = 0;
   // Whether [run, i) is all ASCII, which the builder then copies without counting.
   let ascii = true;
@@ -98,8 +94,7 @@ export unsafe function textAt(at: usize, n: usize): string {
     }
     ;
   }
-  let s = "";
-  velt_rt_strbuf_finish(buf, s);
+  let s: string = hookCall("strbuf_finish", buf);
   return s;
 }
 
@@ -108,11 +103,10 @@ export unsafe function textAt(at: usize, n: usize): string {
  * units unless they are all `ascii` (as many units as bytes). Unsafe: they are readable.
  */
 unsafe function push(buf: string, at: usize, len: usize, ascii: bool) {
-  // SAFETY: the caller's statement; the builder only reads them. The length word: the bytes, and
-  // as many units again when they are ASCII (std/process/args_keep.velt's word too).
-  const bytes = unsafe { ptrFromAddress<u8>(at) };
+  // The caller's statement covers the bytes; the builder only reads them. The length word: the
+  // bytes, and as many units again when they are ASCII (std/process/args_keep.velt's word too).
   const word = ascii ? (len as u64) | ((len as u64) << 32) : len as u64;
-  velt_rt_strbuf_push_bytes(buf, bytes, word);
+  pushText(buf, at as u64, word);
 }
 
 /**

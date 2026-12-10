@@ -16,15 +16,19 @@ fn root() -> PathBuf {
 /// The C library's own DLLs: `msvcrt.lib` brings them (`/DEFAULTLIB`), whatever std calls there.
 const C_LIBRARY: &[&str] = &["ucrt"];
 
-/// Each function a kit `.def` exports, with the `.def`'s name (`bcrypt` for bcrypt.def).
-fn exports() -> BTreeMap<String, String> {
+/// Each function a kit `.def` exports, with the names of the `.def`s that export it (`bcrypt` for
+/// bcrypt.def), sorted: a function may be in several (ncrypt.dll forwards `BCryptGenRandom` to
+/// bcrypt.dll), and one of their import libraries serves the link.
+fn exports() -> BTreeMap<String, Vec<String>> {
     let dir = root().join("crates/velt_link/kit/windows");
-    let mut out = BTreeMap::new();
-    for entry in std::fs::read_dir(&dir).expect("ICE: the kit's Windows directory") {
-        let path = entry.expect("ICE: a kit entry").path();
-        if path.extension().is_none_or(|e| e != "def") {
-            continue;
-        }
+    let mut defs: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .expect("ICE: the kit's Windows directory")
+        .map(|entry| entry.expect("ICE: a kit entry").path())
+        .filter(|path| path.extension().is_some_and(|e| e == "def"))
+        .collect();
+    defs.sort();
+    let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for path in defs {
         let lib = path.file_stem().unwrap().to_string_lossy().to_string();
         if C_LIBRARY.contains(&lib.as_str()) {
             continue;
@@ -32,7 +36,7 @@ fn exports() -> BTreeMap<String, String> {
         let text = std::fs::read_to_string(&path).expect("ICE: a .def file");
         let names = text.lines().skip_while(|l| l.trim() != "EXPORTS").skip(1);
         for name in names.filter_map(|l| l.split_whitespace().next()) {
-            out.entry(name.to_string()).or_insert_with(|| lib.clone());
+            out.entry(name.to_string()).or_default().push(lib.clone());
         }
     }
     out
@@ -77,12 +81,16 @@ fn windows_shared_libs_hold_every_import_library_std_calls() {
     std_c_functions(&root().join("std"), &mut functions);
     let mut missing = vec![];
     for (name, file) in &functions {
-        let Some(lib) = exports.get(name) else {
+        let Some(libs) = exports.get(name) else {
             continue;
         };
-        let import = format!("{lib}.lib");
-        if !WINDOWS.shared_native_libs.contains(&import.as_str()) {
-            missing.push(format!("{import} ({name}, {})", file.display()));
+        let imports: Vec<String> = libs.iter().map(|lib| format!("{lib}.lib")).collect();
+        if !(imports.iter()).any(|i| WINDOWS.shared_native_libs.contains(&i.as_str())) {
+            missing.push(format!(
+                "{} ({name}, {})",
+                imports.join(" or "),
+                file.display()
+            ));
         }
     }
     missing.sort();

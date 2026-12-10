@@ -18,14 +18,14 @@ impl Interp<'_> {
     /// String builder functions; `None` if `sym` is not one of them.
     pub(super) fn rt_strbuf(&mut self, sym: &str, a: &[u64]) -> Option<u64> {
         match sym {
-            "velt_rt_strbuf_new" => self.write_bytes(a[1], &[0; 24]),
+            "velt_hook_strbuf_new" => self.write_bytes(a[1], &[0; 24]),
             // Never reuses the part (the runtime may always refuse; the template then starts a builder).
-            "velt_rt_strbuf_adopt" => return Some(0),
-            "velt_rt_strbuf_push_str" | "velt_rt_str_append" => {
+            "velt_hook_strbuf_adopt" => return Some(0),
+            "velt_hook_str_append" => {
                 let s = self.str_bytes(a[1]);
                 self.buf_push(a[0], &s);
             }
-            "velt_rt_strbuf_push_bytes" => {
+            "velt_hook_str_push_text" => {
                 // The low half of the length argument is the byte count.
                 let len = a[2] & 0xffff_ffff;
                 let s = if len == 0 {
@@ -35,7 +35,12 @@ impl Interp<'_> {
                 };
                 self.buf_push(a[0], &s);
             }
-            "velt_rt_strbuf_push_u8s" => {
+            // std's `appendBytes(s, at, n, units, lone)`: the `n` bytes at `at`.
+            "velt_test_append_bytes" => {
+                let s = self.read_bytes(a[1], a[2] as usize);
+                self.buf_push(a[0], &s);
+            }
+            "velt_test_strbuf_push_u8s" => {
                 // The first `len` bytes of a `u8[]` (`{ ptr, len, cap }`): std's line breaking
                 // builds its text this way.
                 let len = a[2] as usize;
@@ -66,24 +71,14 @@ impl Interp<'_> {
                 let text = crate::lower::inspect_key(&String::from_utf8_lossy(&s));
                 self.buf_push(a[0], text.as_bytes());
             }
-            "velt_rt_strbuf_drop" => {
-                if let Some(p) = self.str_heap(a[0]) {
-                    self.heap_free(p);
-                }
-                self.write_bytes(a[0], &[0; 24]);
-            }
-            "velt_rt_strbuf_push_bool" => {
-                let text: &[u8] = if a[1] & 1 == 1 { b"true" } else { b"false" };
-                self.buf_push(a[0], text);
-            }
-            "velt_rt_strbuf_push_byte" => self.buf_push(a[0], &[a[1] as u8]),
+            "velt_hook_str_push_byte" => self.buf_push(a[0], &[a[1] as u8]),
             // The first `n` bytes of three words, byte `i` in bits `8 * (i % 8)` of word `i / 8`
             // (std's `strbufPushAsciiWords` where the builder has no room inline).
-            "velt_rt_strbuf_push_words" => {
+            "velt_hook_str_push_words" => {
                 let words: Vec<u8> = a[1..4].iter().flat_map(|w| w.to_le_bytes()).collect();
                 self.buf_push(a[0], &words[..a[4] as usize]);
             }
-            "velt_rt_strbuf_finish" => {
+            "velt_hook_strbuf_finish" => {
                 let hdr = self.read_bytes(a[0], 24);
                 self.write_bytes(a[1], &hdr);
                 self.write_bytes(a[0], &[0; 24]);

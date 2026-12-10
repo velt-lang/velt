@@ -13,6 +13,7 @@
 // text, or the builder's first text of any other (which counts its units and lone surrogates).
 
 import {
+  inline,
   noInline,
   ptrFromAddress,
   share,
@@ -29,6 +30,9 @@ import {
   strWord2,
 } from "velt/lang/intrinsics";
 import type { Ptr } from "velt/ffi/ptr";
+import { appendBytes } from "velt/lang/string/append";
+import { LONE_UNKNOWN } from "velt/lang/string/buffer_alloc";
+import { loneOf } from "velt/lang/string/text_parts";
 import { countUnits } from "velt/lang/string/unit_count";
 import {
   FIELD,
@@ -43,8 +47,8 @@ import {
   SLICE_HEADER,
   SLICE_MAX_CAP,
 } from "velt/lang/string/value_bits";
+import { ownedText } from "velt/lang/string/owned";
 
-declare function velt_rt_strbuf_push_bytes(buf: string, bytes: Ptr<u8>, len: u64);
 declare function velt_simd_u8x16_splat(x: u8): u8x16;
 declare function velt_simd_u8x16_eq(a: u8x16, b: u8x16): mask8x16;
 declare function velt_simd_u8x16_and(a: u8x16, b: u8x16): u8x16;
@@ -52,8 +56,6 @@ declare function velt_simd_u8x16_lt(a: u8x16, b: u8x16): mask8x16;
 declare function velt_simd_u8x16_as_u64x2(v: u8x16): u64x2;
 declare function velt_simd_u64x2_lane(v: u64x2, index: u64): u64;
 declare function velt_simd_mask8x16_bitmask(m: mask8x16): u64;
-/** A heap copy of a static string, of its size, with the counts its words give. */
-declare function velt_rt_str_own(s: string): string;
 
 /** The `units` of a caller that doesn't know the piece's UTF-16 length: `byteSlice` counts it. */
 export const UNCOUNTED: u64 = 0xffffffffffffffff;
@@ -100,7 +102,7 @@ export function byteSlice(s: string, start: u64, end: u64, units: u64): string {
   if (n <= INLINE_MAX_WIDE || (n == INLINE_MAX && asciiPiece)) {
     return inlined(s, start, end, units, asciiPiece);
   }
-  return copied(s, start, n, asciiPiece);
+  return copied(s, start, n, units, asciiPiece);
 }
 
 /** Sixteen bytes of `s` from `at`, those at and past `end` 0. */
@@ -181,22 +183,27 @@ function sliced(s: string, start: u64, n: u64, u: u64, w2: u64, cap: u64, ascii:
 
 /**
  * A copy of the `n` bytes (too many to be inline) from byte `start` of `s`, in a buffer of
- * exactly its size. ASCII text: the runtime's copy of a borrowed view of the bytes, which needs no
- * count. Other text: the first text of an empty builder, which counts its units and lone
- * surrogates.
+ * exactly its size. ASCII text: an owned copy (owned.velt) of a borrowed view of the bytes,
+ * which needs no count. Other text: the first text of an empty string, with its units (`units`,
+ * the caller's, or counted 16 bytes at a time) and lone surrogates (none when `s` has none, else
+ * counted). Inlined into `byteSlice`, its one caller: LLVM's estimate left it out of line once
+ * `byteSlice`'s copies and drops called std's hooks (#2196 S4), which cost a debug build's
+ * `slice` of a long string a call frame per piece.
  */
-function copied(s: string, start: u64, n: u64, ascii: bool): string {
+@inline("always")
+function copied(s: string, start: u64, n: u64, units: u64, ascii: bool): string {
   const at = strDataAddress(s) + (start as usize);
   if (ascii) {
     // SAFETY: the view of bytes `start..start + n` of `s` (ASCII, `n` units) lives only for the
     // call below, while the caller borrows `s` and nothing changes it.
     const view = unsafe { strBorrowedWords(at as u64, (n << 32) | n) };
-    return velt_rt_str_own(view);
+    return ownedText(view);
   }
+  const u = units != UNCOUNTED ? units : countUnits(s, start as usize, (start + n) as usize) as u64;
+  const lone = loneOf(s) == 0 ? 0 : LONE_UNKNOWN;
   let out = "";
-  // SAFETY: bytes `start..start + n` of `s`, which the caller borrows and nothing changes while
-  // the append below reads them into `out`, a new string.
-  const bytes = unsafe { ptrFromAddress<u8>(at) };
-  velt_rt_strbuf_push_bytes(out, bytes, n);
+  // Bytes `start..start + n` of `s`, which the caller borrows and nothing changes while the
+  // append below reads them into `out`, a new string.
+  appendBytes(out, at, n as usize, u as usize, lone);
   return out;
 }

@@ -38,6 +38,12 @@ fn numbers_and_borrowed_strings_cross() {
     assert!(scalar(&sig(&[], T::Void)));
     assert!(scalar(&sig(&[value(T::U8)], T::I32)));
     assert!(scalar(&sig(&[value(T::Bool), value(T::U32)], T::Bool)));
+    // A string rewritten in place (`strAppend`).
+    let rewritten = Param {
+        mode: Mode::BorrowMut,
+        ty: T::Str,
+    };
+    assert!(scalar(&sig(&[rewritten, borrow(T::Str)], T::Void)));
     // An entry point that doesn't return (the executor's exit).
     assert!(scalar(&sig(&[value(T::I32)], T::Never)));
 }
@@ -59,7 +65,7 @@ fn anything_else_is_refused() {
         sig(
             &[Param {
                 mode: Mode::BorrowMut,
-                ty: T::Str,
+                ty: BYTES,
             }],
             T::Void,
         ),

@@ -56,3 +56,5 @@ tar = "0.4"
 lsp-server = "0.10.0"
 lsp-types = "0.95"
 tempfile = "3.27.0"
+# Reading a release build's object (tests/heap_sroa_counted.rs: which calls `velt_main` makes).
+object = { version = "0.39", default-features = false, features = ["std", "read_core", "elf", "coff", "macho"] }

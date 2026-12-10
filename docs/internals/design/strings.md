@@ -103,19 +103,18 @@ and release, growth and free take the header size from the value (`units != byte
 - An ASCII buffer moves behind a header at the append that writes its first byte ≥ 0x80, since
   template lowering and `s += x` use the live builder value.
 
-**One way in.** `VeltStr::push_wtf8` (`crates/velt_rt/src/str/push.rs`) is how bytes enter a
-string: it updates the unit count, the lone count and the layout, and joins a trailing high
+**One way in.** std's append (std/lang/string/append.velt, and concat.velt for `a + b`) is how
+bytes enter a string: it updates the unit count, the lone count and the layout, and joins a trailing high
 surrogate to a leading low one when both sides have lone surrogates. A join keeps the unit count
 and shortens the bytes by 2. The producers that can glue halves together go through it or through
 `velt_text::wtf8::push_joining`: concatenation and the builder (templates, `Array.join`,
 `s += x`), `repeat`, `padStart`/`padEnd`, `replace`/`replaceAll` and regex `replace`, JSON escape
 decoding, `String.fromCharCode`/`fromCodePoint`, and on the compiler side the lexer and constant
-folding. The debug runtime recounts every produced string and checks its canonical form
-(`crates/velt_rt/src/str/invariants.rs`).
+folding.
 
 **Breadcrumbs.** For random access into long non-ASCII text (Swift's `String` uses the same
-technique for its UTF-16 view; std/lang/string/crumbs.velt builds and reads it, and the runtime
-frees it with the buffer, `crates/velt_rt/src/str/crumbs.rs`): a table of the byte offset of
+technique for its UTF-16 view; std/lang/string/crumbs.velt builds, reads and frees it, and
+std/lang/string/buffer_count.velt frees it with the buffer): a table of the byte offset of
 every 64th code unit, built on the first position translation in a heap string of more than 64
 units, published with a compare-and-swap because strings cross threads, and freed with the
 buffer. A lookup is one table load plus a forward scan of at most 63 units; the table costs about
@@ -127,15 +126,15 @@ two translations of long non-ASCII strings (std/lang/string/positions.velt), key
 address, `w1` and form, and a translation near a remembered one steps from it; a one-unit step
 decodes one character. Keeping this with the thread rather than in the string avoids bouncing
 the count's cache line between cores reading one string. Freeing or growing a heap buffer that
-has breadcrumbs bumps a global epoch (the runtime's free and move, `crates/velt_rt/src/str/
-recent.rs`, bump std's `STR_EPOCH`) that forgets the heap entries, so a new string at the same
+has breadcrumbs bumps a global epoch (`STR_EPOCH`, bumped by std's free and move in
+std/lang/string/buffer_count.velt and buffer_alloc.velt) that forgets the heap entries, so a new string at the same
 address is never taken for the old one. A long non-ASCII static string points at a literal, which
 is never freed, so its entries never expire, and a forward step of any length in it is taken
 unless the end is closer, so a forward loop with gaps (a regex `exec` loop) stays linear. Every
 position-taking operation benefits (`slice(i, i + 1)` and `indexOf(x, pos)` loops too).
 
 **Slices.** A heap `slice` that is at least a quarter of its buffer shares it
-(`crates/velt_rt/src/str/slice.rs`), so `rest = rest.slice(n)` parsers are linear, as with V8's
+(std/lang/string/byte_slice.velt), so `rest = rest.slice(n)` parsers are linear, as with V8's
 sliced strings. Smaller pieces are copied (they would pin a buffer more than four times their
 size). A slice has no breadcrumbs of its own: it translates positions by a scan from the closer
 end, and the per-thread positions keep sequential loops over it linear.
@@ -156,7 +155,7 @@ non-ASCII static string for a literal and remembers its positions for good.
 | `length` | inline load | the same |
 | `charCodeAt(i)`, `s[i]`, `at`, `charAt` | inline bounds check and byte load | position translation, then a decode; a 4-byte sequence gives its high or low surrogate |
 | `slice`, `substring` | byte offsets | translate both ends; an end between two halves of a pair re-encodes that half as a lone surrogate (a copy) |
-| `indexOf`, `includes`, `startsWith`, `split`, `replace`, … | byte search | byte search on WTF-8 (self-synchronizing), then translate the found offset; needles that start with a lone low surrogate or end with a lone high one, positions inside a pair and the empty needle take a code-unit path (`crates/velt_rt/src/str_ops/units.rs`) |
+| `indexOf`, `includes`, `startsWith`, `split`, `replace`, … | byte search | byte search on WTF-8 (self-synchronizing), then translate the found offset; needles that start with a lone low surrogate or end with a lone high one, positions inside a pair and the empty needle take a code-unit path (std/lang/string/code_units.velt, half_needle.velt, half_pos.velt) |
 | `<`, `sort()` | `memcmp` | the ordering rule below |
 | `==`, hash | bytes | bytes (canonical WTF-8) |
 | `+`, template literals | unit counts add | plus a join check when both parts have lone surrogates |

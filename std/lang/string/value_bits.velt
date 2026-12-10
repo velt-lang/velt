@@ -1,8 +1,7 @@
 // velt/lang/string (internal): the bits of a string's value that std reads and writes, as
 // docs/internals/contracts/rt_abi.md "Strings" lays them out (the 24-byte `{w0, w1, w2}`): the
-// inline form's tags and the slice form's fields of `w2`. std's one copy of them; the runtime's
-// release reads the slice fields with its own (velt_rt `str/slice.rs`) until the buffer code moves
-// into std (#2196 track K, S4).
+// inline form's tags and the slice form's fields of `w2`. The one copy of them: the runtime only
+// reads an inline string's length (velt_rt `str/mod.rs`).
 
 /** Bit 63 of `w2`: an inline string. */
 export const INLINE: u64 = 0x8000000000000000;
@@ -14,8 +13,7 @@ export const INLINE_LONE: u64 = 0x2000000000000000;
 export const INLINE_MAX: u64 = 23;
 export const INLINE_MAX_WIDE: u64 = 22;
 
-/** The longest string (velt_rt `str::MAX_LEN`): a plain heap string's `w2` is its capacity, from
- * 1 to this. */
+/** The longest string, in bytes: a plain heap string's `w2` is its capacity, from 1 to this. */
 export const MAX_LEN: u64 = 0x7fffffff;
 /** Bit 62 of `w2` of a heap string (bit 63 clear): a slice of another string's buffer. */
 export const SLICE: u64 = 0x4000000000000000;

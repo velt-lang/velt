@@ -11,12 +11,16 @@ mod test_dir;
 
 /// The release IR lines `process.argv` adds to hello world, per target: 7,134 (x86-64 Linux),
 /// 7,132 (arm64 Linux), 6,471 (macOS) and 10,079 (Windows, whose command line is split and
-/// decoded from UTF-16: std/process/args_cmdline.velt) when they were set.
+/// decoded from UTF-16: std/process/args_cmdline.velt) when they were set; 8,566, 8,564, 7,903
+/// and 13,190 with the string builder in std (std/lang/string/builder_push.velt, text_parts.velt,
+/// str_core.velt's `strbufAdopt`), whose pushes, appends and their out-of-memory end were calls
+/// of the runtime's builder before: the higher of a Linux and a Windows `velt`'s counts (8,253 and
+/// 8,566 for x86-64 Linux, 13,190 and 12,753 for Windows).
 const BUDGETS: [(&str, usize); 4] = [
-    ("x86_64-unknown-linux-gnu", 7_600),
-    ("aarch64-unknown-linux-gnu", 7_600),
-    ("aarch64-apple-darwin", 6_900),
-    ("x86_64-pc-windows-msvc", 10_800),
+    ("x86_64-unknown-linux-gnu", 9_100),
+    ("aarch64-unknown-linux-gnu", 9_100),
+    ("aarch64-apple-darwin", 8_400),
+    ("x86_64-pc-windows-msvc", 14_000),
 ];
 
 /// Functions of the general decoders that reading the arguments must not compile in.

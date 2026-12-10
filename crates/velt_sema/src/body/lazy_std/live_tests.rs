@@ -427,6 +427,32 @@ fn each_intrinsic_that_starts_a_transfer_demands_the_transfer_map() {
     }
 }
 
+/// A conversion of an `any` in the program's own code, or an object put into one, may make a
+/// view: sema demands std's table of views (`Construct::View`). A program that puts only
+/// scalars into an `any` and converts it only to scalars makes none, and checks none of it.
+#[test]
+fn a_conversion_of_an_any_demands_the_table_of_views() {
+    for src in [
+        "type P = { x: number };\nfunction main() { const a: any = JSON.parse(\"{}\"); \
+         const p = a as P; console.log(p.x); }",
+        "function main() { const a: any = [\"a\"]; const xs = a as string[]; \
+         console.log(xs.length); }",
+        "class K { xs: string[] = []; }\nfunction main() { const a: any = new K(); \
+         a.xs = [\"b\"]; console.log(a.xs); }",
+    ] {
+        let (present, _) = live(src);
+        assert_ne!(present & Construct::View.bit(), 0, "{src}: {present:#b}");
+    }
+    for src in [
+        "function main() { const a: any = 1; console.log(a == 2); }",
+        "function main() { const a: any = 1; const n = a as number; const s = a as string; \
+         console.log(n, s); }",
+    ] {
+        let (present, _) = live(src);
+        assert_eq!(present & Construct::View.bit(), 0, "{src}: {present:#b}");
+    }
+}
+
 /// `stdUsed("anyCollections")` is true where the program has a live `Set`, a `Map` whose keys are
 /// not strings, or a subclass of either (std's comparison of their members through `any`), and
 /// false otherwise: a program comparing other `any` values, string-keyed maps included.
