@@ -383,9 +383,10 @@ jobs:
       VELT_OS_EXTRA: ${{ needs.queue-plan.outputs.os_extra }}
     # The slowest job (Windows) took 58 to 74 minutes on 2026-11-07, and 75 on a slower runner;
     # on 2026-11-16 it reached 101 minutes (tests 38 of them) and was cancelled in its doctests
-    # with every test passing. A runner that hangs still fails the queue entry well within
-    # two and a half hours.
-    timeout-minutes: 130
+    # with every test passing. A runner that hangs still fails the queue entry within
+    # three hours. On 2026-12-10 a change that selects every test on Windows was cancelled at
+    # 130 minutes with 530 short tests left and none failing.
+    timeout-minutes: 170
     steps:
       # With its parent: std-lint compares the allow lists with the change's base (`HEAD^1`).
       - uses: actions/checkout@v4
