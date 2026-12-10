@@ -46,6 +46,8 @@ const a = gen();
 const b = gen();
 const c = gen();
 const { promise, resolve } = Promise.withResolvers<unknown>();
+// A spawned task holds `resolve`, so it may settle the promise from there (#379).
+const holder = spawn((async () => resolve)());
 direct(
   resolve,
   new Direct(async () => {
