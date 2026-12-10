@@ -31,7 +31,7 @@ mod pack;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
@@ -54,6 +54,14 @@ pub const DEFAULT_LIMIT: u64 = 2 << 30;
 pub const TOUCH_EVERY: Duration = Duration::from_secs(60 * 60);
 /// How often [`Cache::collect_garbage_if_due`] looks at the cache's size.
 const GC_EVERY: Duration = Duration::from_secs(60 * 60);
+/// What `gc-stamp` holds; its time is the last collection's. Not empty: on Windows, writing
+/// nothing over an empty file leaves its time as it was, and every later build collected.
+const STAMP: &[u8] = b"collected
+";
+/// The most threads a batch's end writes its shards on ([`Cache::batch`]).
+const FLUSH_THREADS: usize = 4;
+/// Shards per thread below which another thread costs more than it saves.
+const FLUSH_PER_THREAD: usize = 8;
 /// Temporary files older than this are left over from a build that stopped while writing.
 const STALE_TEMP: Duration = Duration::from_secs(60 * 60);
 
@@ -123,6 +131,21 @@ pub struct Cache {
     packs: Mutex<HashMap<String, Arc<Packs>>>,
     /// This process made sure the root has its marker.
     marked: std::sync::atomic::AtomicBool,
+    /// How many [`Batch`]es are open: while any is, small entries are written when the last
+    /// closes.
+    batches: AtomicUsize,
+}
+
+/// An open batch of writes ([`Cache::batch`]): the last one dropped writes what they held.
+#[must_use = "the batch ends when the guard is dropped"]
+pub struct Batch<'a>(&'a Cache);
+
+impl Drop for Batch<'_> {
+    fn drop(&mut self) {
+        if self.0.batches.fetch_sub(1, Ordering::AcqRel) == 1 {
+            self.0.flush();
+        }
+    }
 }
 
 impl std::fmt::Debug for Cache {
@@ -144,6 +167,7 @@ impl Cache {
             written: AtomicU64::new(0),
             packs: Mutex::default(),
             marked: Default::default(),
+            batches: AtomicUsize::new(0),
         }
     }
 
@@ -169,11 +193,20 @@ impl Cache {
         self.put_key(kind, &raw_key(key), value);
     }
 
-    /// Store `value` as `key`'s entry of `kind`; `false` if it could not be stored.
+    /// Store `value` as `key`'s entry of `kind`; `false` if it could not be stored. During a
+    /// [`Cache::batch`], a small entry is written when the batch ends (this process sees it at
+    /// once).
     pub fn put_key(&self, kind: &str, key: &Key, value: &[u8]) -> bool {
         self.mark();
         let stored = if value.len() < LARGE {
-            self.packs(kind).put(key, value)
+            let defer = self.batches.load(Ordering::Acquire) > 0;
+            let packs = self.packs(kind);
+            let stored = packs.put(key, value, defer);
+            // The last batch may have ended (and written its entries) since: written now.
+            if defer && self.batches.load(Ordering::Acquire) == 0 {
+                packs.flush();
+            }
+            stored
         } else {
             files::put(&self.large_dir(kind), key, value)
         };
@@ -239,6 +272,43 @@ impl Cache {
         self.written.load(Ordering::Relaxed)
     }
 
+    /// Until the returned guard (and every other open one) is dropped, small entries stored are
+    /// kept in memory, then written with one lock and two writes per shard: a build stores
+    /// hundreds (each compiled function), and a write of each took a lock, three opens and two
+    /// writes (a quarter of the codegen of a first build). Entries stored during a batch that
+    /// a process never closes are not written (a miss next time, not an error).
+    pub fn batch(&self) -> Batch<'_> {
+        self.batches.fetch_add(1, Ordering::AcqRel);
+        Batch(self)
+    }
+
+    /// Write what the batches held, of every kind: the shards on up to [`FLUSH_THREADS`]
+    /// threads, as each is a lock, two opens and two writes of its own files (a first build's
+    /// batch touches about a hundred shards, creating their files: 14 ms one after another).
+    fn flush(&self) {
+        let packs: Vec<Arc<Packs>> = (self.packs.lock().unwrap_or_else(PoisonError::into_inner))
+            .values()
+            .cloned()
+            .collect();
+        let shards: Vec<(&Packs, usize)> = (packs.iter())
+            .flat_map(|p| p.pending().into_iter().map(move |n| (&**p, n)))
+            .collect();
+        let next = AtomicUsize::new(0);
+        let work = || {
+            while let Some((p, n)) = shards.get(next.fetch_add(1, Ordering::Relaxed)) {
+                p.flush_one(*n);
+            }
+        };
+        let threads = FLUSH_THREADS.min(shards.len() / FLUSH_PER_THREAD);
+        std::thread::scope(|s| {
+            for _ in 1..threads {
+                // A thread that cannot start leaves its share to the others.
+                let _ = std::thread::Builder::new().spawn_scoped(s, work);
+            }
+            work();
+        });
+    }
+
     fn packs(&self, kind: &str) -> Arc<Packs> {
         let mut packs = self.packs.lock().unwrap_or_else(PoisonError::into_inner);
         let packs = packs
@@ -265,6 +335,22 @@ impl Cache {
             self.written.fetch_add(len, Ordering::Relaxed);
         }
         stored
+    }
+
+    /// The directory of `kind`'s own files: files their user keeps itself (one it rewrites
+    /// whole and reads in parts, std's snapshot), under the cache's layout, so `clear` removes
+    /// them with the rest, but outside garbage collection and its size accounting, so the user
+    /// keeps them bounded. Not created: [`Self::own_dir_for_write`] does that.
+    pub fn own_dir(&self, kind: &str) -> PathBuf {
+        self.dir.join(kind).join("own")
+    }
+
+    /// [`Self::own_dir`], created (and the root marked as a cache) for a write into it.
+    pub fn own_dir_for_write(&self, kind: &str) -> std::io::Result<PathBuf> {
+        self.mark();
+        let dir = self.own_dir(kind);
+        fs::create_dir_all(&dir)?;
+        Ok(dir)
     }
 
     /// Whether `kind` has held file entries in this cache: a build that can only read them need
@@ -315,12 +401,22 @@ impl Cache {
         }
         let stamp = self.dir.join("gc-stamp");
         let last = fs::metadata(&stamp).and_then(|m| m.modified()).ok();
-        let due = last.is_none_or(|t| t.elapsed().unwrap_or_default() > GC_EVERY)
-            || written > self.limit / 10;
+        let large = written > self.limit / 10;
+        if last.is_none() && !large {
+            // A new cache (or layout) holds only what this process wrote: nothing to collect
+            // yet. Scanning every shard here cost each first build (a CI run's) about 2 ms; the
+            // other layouts' directories go now, and the clock starts.
+            if self.is_cache() {
+                self.remove_other_layouts();
+            }
+            let _ = fs::write(&stamp, STAMP);
+            return None;
+        }
+        let due = last.is_none_or(|t| t.elapsed().unwrap_or_default() > GC_EVERY) || large;
         if !due {
             return None;
         }
-        let _ = fs::write(&stamp, b"");
+        let _ = fs::write(&stamp, STAMP);
         Some(self.collect_garbage(self.limit))
     }
 
@@ -481,9 +577,13 @@ fn is_layout(name: &str) -> bool {
 /// The check of an entry's value, read on every hit: its CRC-32, which tells a value written
 /// whole from one torn or damaged (all the check is for; keys are BLAKE3 hashes) at a fraction of
 /// the cost of a cryptographic hash. Layouts before `v4` checked the first 8 bytes of the value's
-/// SHA-256.
+/// SHA-256. Never 0 for an empty value, whose CRC-32 is 0: a record or header a crash left zeroed
+/// (length and check 0) matches no value.
 fn checksum(value: &[u8]) -> u64 {
-    u64::from(crc32fast::hash(value))
+    match value {
+        [] => 1,
+        _ => u64::from(crc32fast::hash(value)),
+    }
 }
 
 /// `key` as a [`Key`]: itself when it is 32 bytes (already a hash), else its hash.

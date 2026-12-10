@@ -252,9 +252,13 @@ fn report(cx: &mut Ctx, d: Diagnostic) {
 }
 
 fn link_interfaces(cx: &mut Ctx, uf: &mut UnionFind, bounds: &mut Vec<(Node, GroupBound)>) {
-    let impls: Vec<(DefId, Vec<DefId>)> = cx
-        .impls
-        .iter()
+    // The implementations of the modules the program has (`lazy_std::exists`): by units, std's
+    // unit holds every module's, whose methods the program never calls.
+    let impls: Vec<(DefId, Vec<DefId>)> = (cx.impls.iter())
+        .filter(|imp| {
+            imp.methods.is_empty()
+                || (imp.methods.iter()).any(|&m| crate::body::lazy_std::exists(cx, m))
+        })
         .map(|imp| (imp.iface, imp.methods.clone()))
         .collect();
     for (iface, methods) in impls {
@@ -262,7 +266,9 @@ fn link_interfaces(cx: &mut Ctx, uf: &mut UnionFind, bounds: &mut Vec<(Node, Gro
             uf.union(Node::Slot(iface, slot as u32), Node::Def(m));
         }
     }
-    for i in 0..cx.info.len() {
+    // The interfaces of the modules the program has (`lazy_std::defs_of`: by units, std's unit holds
+    // every module, and reading a definition decodes it).
+    for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::IFACE) {
         let DefInfo::Iface(info) = &cx.info[i] else {
             continue;
         };
@@ -318,7 +324,8 @@ fn link_vtables(
     bounds: &mut Vec<(Node, GroupBound)>,
 ) -> Vec<DefId> {
     let mut roots = vec![];
-    for i in 0..cx.info.len() {
+    // The classes and structs of the modules the program has (`lazy_std::defs_of`).
+    for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT) {
         let DefInfo::Adt(a) = &cx.info[i] else {
             continue;
         };

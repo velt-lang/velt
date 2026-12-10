@@ -241,7 +241,11 @@ fn files_of(root: &Path, rel: &str) -> Vec<store::StdFile> {
 }
 
 fn with(cache: &Cache, compiler: Key) -> Option<StdAstCache<'_>> {
-    Some(StdAstCache { cache, compiler })
+    Some(StdAstCache {
+        cache,
+        compiler,
+        version: compiler,
+    })
 }
 
 #[test]
@@ -323,6 +327,7 @@ fn a_package_that_does_not_parse_is_not_stored() {
         Some(StdAstCache {
             cache: &cache,
             compiler: c1,
+            version: c1,
         }),
     );
     assert_eq!(index.packages.len(), 1);

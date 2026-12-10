@@ -212,6 +212,14 @@ pub enum Command {
         out: PathBuf,
         target: Option<String>,
     },
+    /// `velt cache generator-host --out <dir>`: write the host of std's JSON generators and its
+    /// manifest into `<dir>/<target>`, as a toolchain carries it in `lib/generate-host` (for
+    /// packaging a release).
+    CacheGeneratorHost { out: PathBuf },
+    /// `velt cache std-snapshot --out <dir>`: write the snapshot of every std file to
+    /// `<dir>/std.snapshot`, as a toolchain carries it in `lib/std-snapshot` (for packaging a
+    /// release).
+    CacheStdSnapshot { out: PathBuf },
     /// `velt cache hook-library --target <t> --key <hex> [--say] <object>...` (internal, not in
     /// the help): link `velt dev`'s library of prebuilt hook objects and store it in the build
     /// cache, started detached by the host that found none (veltc `std_cache/prebuilt_jit.rs`);
@@ -449,6 +457,18 @@ fn parse_cache(rest: Vec<OsString>) -> Result<Command, String> {
             let out = out.ok_or("`velt cache hooks` needs `--out <dir>`")?;
             Ok(Command::CacheHooks { out, target })
         }
+        Some((action, rest)) if action == "generator-host" => match rest {
+            [o, out] if o == "--out" => Ok(Command::CacheGeneratorHost {
+                out: PathBuf::from(out),
+            }),
+            _ => Err("usage: `velt cache generator-host --out <dir>`".into()),
+        },
+        Some((action, rest)) if action == "std-snapshot" => match rest {
+            [o, out] if o == "--out" => Ok(Command::CacheStdSnapshot {
+                out: PathBuf::from(out),
+            }),
+            _ => Err("usage: `velt cache std-snapshot --out <dir>`".into()),
+        },
         // Internal: started by `velt dev`'s host with arguments it made (`CacheHookLibrary`).
         Some((action, rest)) if action == "hook-library" => match rest {
             [t, target, k, key, rest @ ..] if t == "--target" && k == "--key" => {
@@ -607,8 +627,26 @@ mod tests {
                 target: None
             }
         );
+        assert_eq!(
+            p(&["cache", "generator-host", "--out", "d"]).unwrap(),
+            Command::CacheGeneratorHost {
+                out: PathBuf::from("d")
+            }
+        );
+        assert_eq!(
+            p(&["cache", "std-snapshot", "--out", "d"]).unwrap(),
+            Command::CacheStdSnapshot {
+                out: PathBuf::from("d")
+            }
+        );
         for bad in [
-            &["cache", "hooks"][..],
+            &["cache", "std-snapshot"][..],
+            &["cache", "std-snapshot", "--out", "d", "x"],
+            &["cache", "generator-host"],
+            &["cache", "generator-host", "--out"],
+            &["cache", "generator-host", "--out", "d", "x"],
+            &["cache", "generator-host", "d"],
+            &["cache", "hooks"],
             &["cache", "hooks", "--out"],
             &["cache", "hooks", "--out", "d", "--target"],
             &["cache", "hooks", "--out", "d", "x"],

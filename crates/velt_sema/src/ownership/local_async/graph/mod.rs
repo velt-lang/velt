@@ -210,13 +210,14 @@ pub(super) fn build(cx: &Ctx) -> Graph {
     let mut g = Graph::default();
     for i in 0..cx.defs.len() {
         let d = DefId(i as u32);
-        let Some(Def::Fn(f)) = &cx.defs[i] else {
-            continue;
-        };
-        // In a check by units, std's code the program has (`lazy_std::walks`).
+        // In a check by units, std's code the program has (`lazy_std::walks`), asked before
+        // the definition is read: reading decodes it.
         if !crate::body::lazy_std::walks(cx, d) {
             continue;
         }
+        let Some(Def::Fn(f)) = &cx.defs[i] else {
+            continue;
+        };
         let Some(info) = cx.try_fn(d) else {
             continue;
         };

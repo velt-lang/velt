@@ -9,6 +9,11 @@
 //! One file per entry wasted half the disk: most compiled functions are a few hundred bytes to a
 //! few kilobytes, and every file takes at least a whole block.
 //!
+//! During a batch (`Cache::batch`: a build) stored values stay in this process's memory, where
+//! its reads find them, and the batch's end appends each shard's at once; a replacement, a
+//! removal or a rewrite of a shard writes them first, so the order of its records is the order
+//! of the calls.
+//!
 //! Processes append under an exclusive lock of `<nn>.lock`, a file never replaced. Garbage
 //! collection rewrites a shard under the same lock, renaming the new pack, then the new index, into
 //! place. Reads take no lock: a reader whose index and pack come from different rewrites (or that
@@ -54,6 +59,9 @@ struct Shard {
     entries: Option<HashMap<[u8; 32], Entry>>,
     /// The pack, opened on first read.
     pack: Option<File>,
+    /// Values stored during a batch ([`crate::Cache::batch`]), not written yet: [`Packs::flush`]
+    /// appends them under one lock, with one write to the pack and one to the index.
+    pending: Vec<([u8; 32], Vec<u8>)>,
 }
 
 /// The packed entries of one kind.
@@ -78,6 +86,9 @@ impl Packs {
         let mut shard = self.shards[n]
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, value)) = shard.pending.iter().find(|(k, _)| *k == key.0) {
+            return Some(value.clone());
+        }
         let entries = shard
             .entries
             .get_or_insert_with(|| read_index(&self.idx(n)).unwrap_or_default());
@@ -102,7 +113,7 @@ impl Packs {
         let now = now_minutes();
         if now.saturating_sub(entry.time) * 60 > TOUCH_EVERY.as_secs() as u32 {
             let touched = Entry { time: now, ..entry };
-            if self.append(n, None, &[(key.0, touched)]).is_ok() {
+            if self.append(n, &[], &[(key.0, touched)]).is_ok() {
                 if let Some(entries) = &mut shard.entries {
                     entries.insert(key.0, touched);
                 }
@@ -111,26 +122,36 @@ impl Packs {
         Some(value)
     }
 
-    /// Store `value` under `key` (nothing to do when this process already sees it).
-    pub(crate) fn put(&self, key: &Key, value: &[u8]) -> bool {
-        self.store(key, value, false)
+    /// Store `value` under `key` (nothing to do when this process already sees it); with `defer`
+    /// (a batch), only in memory until [`Packs::flush`].
+    pub(crate) fn put(&self, key: &Key, value: &[u8], defer: bool) -> bool {
+        self.store(key, value, false, defer)
     }
 
     /// Store `value` under `key` in place of the value there, whatever this process saw of it:
-    /// another process may have replaced it since.
+    /// another process may have replaced it since. Written at once, after what the batch holds
+    /// of the shard (a later record wins).
     pub(crate) fn replace(&self, key: &Key, value: &[u8]) -> bool {
-        self.store(key, value, true)
+        self.store(key, value, true, false)
     }
 
-    fn store(&self, key: &Key, value: &[u8], replace: bool) -> bool {
+    fn store(&self, key: &Key, value: &[u8], replace: bool, defer: bool) -> bool {
         let n = shard_of(key);
         let mut shard = self.shards[n]
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        if replace {
+            self.flush_shard(n, &mut shard);
+        }
         let entries = shard
             .entries
             .get_or_insert_with(|| read_index(&self.idx(n)).unwrap_or_default());
-        if !replace && entries.contains_key(&key.0) {
+        let seen = entries.contains_key(&key.0) || shard.pending.iter().any(|(k, _)| *k == key.0);
+        if !replace && seen {
+            return true;
+        }
+        if defer {
+            shard.pending.push((key.0, value.to_vec()));
             return true;
         }
         let entry = Entry {
@@ -139,7 +160,7 @@ impl Packs {
             check: checksum(value),
             time: now_minutes(),
         };
-        match self.append(n, Some(value), &[(key.0, entry)]) {
+        match self.append(n, &[value], &[(key.0, entry)]) {
             Ok(entry) => {
                 if let Some(entries) = &mut shard.entries {
                     entries.insert(key.0, entry);
@@ -157,6 +178,8 @@ impl Packs {
         let mut shard = self.shards[n]
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        // What the batch holds goes first: the removal's record is after it.
+        self.flush_shard(n, &mut shard);
         if let Some(entries) = &mut shard.entries {
             entries.remove(&key.0);
         }
@@ -166,44 +189,118 @@ impl Packs {
             check: 0,
             time: now_minutes(),
         };
-        let _ = self.append(n, None, &[(key.0, gone)]);
+        let _ = self.append(n, &[], &[(key.0, gone)]);
     }
 
-    /// Under the shard's file lock: append `value` (if any) to the pack, then `records` to the
-    /// index (a stored value's record gets its offset). Returns the last record written. The
-    /// caller holds the shard's mutex (see the lock order above).
+    /// Write every shard's values the batch held ([`Shard::pending`]).
+    pub(crate) fn flush(&self) {
+        for n in 0..SHARDS {
+            self.flush_one(n);
+        }
+    }
+
+    /// The shards that hold values a batch has not written yet.
+    pub(crate) fn pending(&self) -> Vec<usize> {
+        (0..SHARDS)
+            .filter(|&n| {
+                let shard = self.shards[n].lock();
+                !shard
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .pending
+                    .is_empty()
+            })
+            .collect()
+    }
+
+    /// Write shard `n`'s values the batch held.
+    pub(crate) fn flush_one(&self, n: usize) {
+        let mut shard = self.shards[n]
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        self.flush_shard(n, &mut shard);
+    }
+
+    /// Write shard `n`'s pending values (its mutex held): one append of them all. Written or not
+    /// (a failed write is a miss later, as for one value), they leave `pending`.
+    fn flush_shard(&self, n: usize, shard: &mut Shard) {
+        if shard.pending.is_empty() {
+            return;
+        }
+        let pending = std::mem::take(&mut shard.pending);
+        let time = now_minutes();
+        let records: Vec<([u8; 32], Entry)> = (pending.iter())
+            .map(|(key, value)| {
+                let entry = Entry {
+                    offset: 0, // Set by `append`, under the lock.
+                    len: value.len() as u32,
+                    check: checksum(value),
+                    time,
+                };
+                (*key, entry)
+            })
+            .collect();
+        let values: Vec<&[u8]> = pending.iter().map(|(_, v)| v.as_slice()).collect();
+        if let Ok(written) = self.append_all(n, &values, &records) {
+            let entries = shard
+                .entries
+                .get_or_insert_with(|| read_index(&self.idx(n)).unwrap_or_default());
+            entries.extend(written);
+        }
+    }
+
+    /// [`Packs::append_all`], returning the last record written.
     fn append(
         &self,
         n: usize,
-        value: Option<&[u8]>,
+        values: &[&[u8]],
         records: &[([u8; 32], Entry)],
     ) -> std::io::Result<Entry> {
+        let written = self.append_all(n, values, records)?;
+        Ok(written.last().map_or(records[0].1, |(_, e)| *e))
+    }
+
+    /// Under the shard's file lock: append `values` (none, or one per record) to the pack in one
+    /// write, then `records` to the index in one write (a stored value's record gets its offset).
+    /// Returns the records written. The caller holds the shard's mutex (see the lock order above).
+    fn append_all(
+        &self,
+        n: usize,
+        values: &[&[u8]],
+        records: &[([u8; 32], Entry)],
+    ) -> std::io::Result<Vec<([u8; 32], Entry)>> {
         fs::create_dir_all(&self.dir)?;
         let _lock = self.lock(n)?;
-        let mut last = records[0].1;
         let mut out = Vec::with_capacity(records.len() * RECORD);
-        let offset = match value {
-            Some(value) => {
+        let mut written = Vec::with_capacity(records.len());
+        let offsets = match values {
+            [] => None,
+            values => {
                 let mut pack = OpenOptions::new()
                     .create(true)
                     .append(true)
                     .open(self.pack(n))?;
-                let offset = pack.metadata()?.len();
-                pack.write_all(value)?;
-                Some(offset)
+                let start = pack.metadata()?.len();
+                let mut offsets = Vec::with_capacity(values.len());
+                let mut at = start;
+                for v in values {
+                    offsets.push(at);
+                    at += v.len() as u64;
+                }
+                pack.write_all(&values.concat())?;
+                Some(offsets)
             }
-            None => None,
         };
         // A removal is placed at the end of the pack: a value stored after it is not below it.
         let end = || fs::metadata(self.pack(n)).map_or(0, |m| m.len());
-        for (key, entry) in records {
-            let offset = match (offset, entry.len) {
-                (Some(offset), _) => offset,
+        for (i, (key, entry)) in records.iter().enumerate() {
+            let offset = match (&offsets, entry.len) {
+                (Some(offsets), _) => offsets[i],
                 (None, GONE) => end(),
                 (None, _) => entry.offset,
             };
-            last = Entry { offset, ..*entry };
+            let last = Entry { offset, ..*entry };
             encode(&mut out, key, &last);
+            written.push((*key, last));
         }
         // Opened for writing, not appending: on Windows, an append-only handle cannot truncate.
         let mut idx = OpenOptions::new()
@@ -219,7 +316,7 @@ impl Packs {
         }
         idx.seek(SeekFrom::Start(len))?;
         idx.write_all(&out)?;
-        Ok(last)
+        Ok(written)
     }
 
     /// The live entries of every shard (for garbage collection and usage).
@@ -248,6 +345,8 @@ impl Packs {
         let mut shard = self.shards[n]
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        // The batch's values first: the rewrite starts this process's view of the shard again.
+        self.flush_shard(n, &mut shard);
         let _lock = self.lock(n)?;
         let entries = read_index(&self.idx(n)).unwrap_or_default();
         let pack_len = fs::metadata(self.pack(n)).map_or(0, |m| m.len());
@@ -301,7 +400,7 @@ impl Packs {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let entry = read_index(&self.idx(n)).unwrap_or_default()[&key.0];
-        self.append(n, None, &[(key.0, Entry { time, ..entry })])
+        self.append(n, &[], &[(key.0, Entry { time, ..entry })])
             .unwrap();
         *shard = Shard::default();
     }
@@ -342,6 +441,11 @@ fn read_index(path: &Path) -> Option<HashMap<[u8; 32], Entry>> {
             check: u64::from_le_bytes(r[44..52].try_into().ok()?),
             time: u32::from_le_bytes(r[52..56].try_into().ok()?),
         };
+        // Zeroed past its key by a crash (writes are not synced): no record, and the key's
+        // earlier one stands. No value has check 0 and length 0 ([`checksum`]).
+        if entry.len == 0 && entry.check == 0 {
+            continue;
+        }
         // Values are appended, so a record below its key's last one is a stale reader's touch
         // of a value replaced since (until garbage collection rewrites the shard).
         if entries

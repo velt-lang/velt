@@ -15,7 +15,7 @@
 
 import { Fe25519 } from "velt/crypto/field25519";
 import { X25519_BASE } from "velt/crypto/x25519_base_table";
-import { noInline } from "velt/lang/intrinsics";
+import { inline, noInline } from "velt/lang/intrinsics";
 
 // Registers: the accumulator (X : Y : Z : T), the completed point of ref10's `ge_p1p1`
 // ((X : Z), (Y : T)), the selected entry (y + x, y - x, 2 d x y), temporaries, and the
@@ -113,6 +113,7 @@ function digits(k: u8[]): i64[] {
 
 // YPX, YMX, XY2D = digit `d` times table `t`'s point: entry |d| - 1 (all 8 read), the identity
 // (1, 1, 0) for 0, negated for a negative digit (y + x and y - x swapped, 2 d x y negated).
+@inline("always")
 function pick(f: Fe25519, t: usize, d: i64) {
   const neg = (d as u64) >> 63;
   const abs = (((d as u64) ^ (0 - neg)) + neg) as u64;

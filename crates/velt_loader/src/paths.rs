@@ -29,6 +29,8 @@ pub(crate) fn shown_in_package(file: &Path) -> String {
 /// of the std root: on Windows a canonical path is a verbatim one (`\\?\C:\…`), and on any
 /// system the directory may be reached through a link.
 pub(crate) fn file_key(path: &Path) -> PathBuf {
+    #[cfg(test)]
+    RESOLVED.with(|n| n.set(n.get() + 1));
     if let Ok(p) = std::fs::canonicalize(path) {
         return p;
     }
@@ -39,10 +41,17 @@ pub(crate) fn file_key(path: &Path) -> PathBuf {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many keys [`file_key`] resolved on this thread (tests count them).
+    pub(crate) static RESOLVED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 /// The [`file_key`]s a load found, by path as spelled: one file is named by every import of it,
 /// and each key costs a file system round trip per path component (`realpath`). Kept for the
 /// whole load, as the directory listings are ([`crate::case::DirNames`]): the files do not move
-/// while a program loads.
+/// while a program loads. Keyed by the path's bytes with a fast hash: std's snapshot gives it
+/// every std file's key at the start of a load, and hashing a `Path` walks its components.
 ///
 /// A directory's files share its canonical path: a file its listing names exactly as spelled,
 /// and not as a link, is keyed below the directory's key, with no `realpath` of its own. (A
@@ -50,7 +59,9 @@ pub(crate) fn file_key(path: &Path) -> PathBuf {
 /// `realpath`, which spells it as on disk.)
 #[derive(Default)]
 pub(crate) struct FileKeys {
-    keys: RefCell<HashMap<PathBuf, PathBuf>>,
+    found: RefCell<HashMap<OsString, PathBuf>>,
+    /// The std files whose key std's snapshot knows ([`Self::plain_std`]).
+    plain: Option<PlainStd>,
     /// By directory as spelled: its canonical path and the names of its entries that are not
     /// links (`None`: it has no canonical path, or cannot be listed).
     dirs: RefCell<HashMap<PathBuf, Option<Listing>>>,
@@ -62,17 +73,54 @@ struct Listing {
     plain: HashSet<OsString>,
 }
 
+/// The std root as a load spells it, its real path, and the files below it (as
+/// [`crate::std_snapshot::rel_below`] names them) whose key is the real root joined with that
+/// name.
+struct PlainStd {
+    root: PathBuf,
+    real_root: PathBuf,
+    files: HashSet<Box<str>>,
+}
+
 impl FileKeys {
     /// [`file_key`] of `path`.
     pub(crate) fn of(&self, path: &Path) -> PathBuf {
-        if let Some(key) = self.keys.borrow().get(path) {
+        if let Some(key) = self.found.borrow().get(path.as_os_str()) {
             return key.clone();
         }
-        let key = self.below_dir(path).unwrap_or_else(|| file_key(path));
-        self.keys
+        let key = (self.plain_key(path))
+            .or_else(|| self.below_dir(path))
+            .unwrap_or_else(|| file_key(path));
+        self.found
             .borrow_mut()
-            .insert(path.to_path_buf(), key.clone());
+            .insert(path.as_os_str().to_owned(), key.clone());
         key
+    }
+
+    /// Take the key of each of `files` below std root `root` (whose real path is `real_root`) as
+    /// the real root joined with its name, without asking the file system (std's snapshot knows
+    /// them): looked up when the load asks for one, so a load pays only for the files it reads.
+    pub(crate) fn plain_std<'f>(
+        &mut self,
+        root: &Path,
+        real_root: &Path,
+        files: impl Iterator<Item = &'f str>,
+    ) {
+        self.plain = Some(PlainStd {
+            root: root.to_path_buf(),
+            real_root: real_root.to_path_buf(),
+            files: files.map(Box::from).collect(),
+        });
+    }
+
+    /// `path`'s key when it is one of the std files [`Self::plain_std`] took.
+    fn plain_key(&self, path: &Path) -> Option<PathBuf> {
+        let plain = self.plain.as_ref()?;
+        let rel = crate::std_snapshot::rel_below(&plain.root, path)?;
+        plain
+            .files
+            .contains(rel.as_str())
+            .then(|| plain.real_root.join(rel))
     }
 
     /// `path`'s key as its directory's key and its name, when the directory lists that name as

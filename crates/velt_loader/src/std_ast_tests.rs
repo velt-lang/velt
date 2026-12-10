@@ -222,6 +222,7 @@ fn the_parser_of_a_load_keys_by_its_compiler() {
         StdParser::new(Some(StdAstCache {
             cache: &cache,
             compiler: velt_build_cache::Key([compiler; 32]),
+            version: velt_build_cache::Key([compiler; 32]),
         }))
     };
     let StdParser {

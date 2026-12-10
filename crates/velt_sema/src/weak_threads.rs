@@ -320,12 +320,13 @@ pub(crate) fn check(cx: &mut Ctx, recorded: crate::ownership::WeakCrossings) {
     }
     let (mut lock_fns, mut task_fns, mut async_fns) = (vec![], vec![], vec![]);
     let mut shared_fns = vec![];
-    for (i, d) in cx.defs.iter().enumerate() {
-        let Some(Def::Fn(f)) = d else { continue };
-        let def = DefId(i as u32);
-        if !crate::body::lazy_std::walks(cx, def) {
+    // In a check by units, std's code the program has (`lazy_std::walks`), asked before a
+    // definition is read (reading decodes it).
+    for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
+        let Some(Def::Fn(f)) = &cx.defs[i] else {
             continue;
-        }
+        };
+        let def = DefId(i as u32);
         let std = cx.try_fn(def).is_some_and(|fi| cx.scopes[fi.module].is_std);
         let mut found = Found {
             cx: &*cx,
