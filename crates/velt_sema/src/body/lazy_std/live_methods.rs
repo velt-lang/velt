@@ -16,7 +16,7 @@
 //! - getters and setters, which glue reads by name (forwarders of interfaces, absent fields,
 //!   reflection);
 //! - the methods of an implementation (`Callee::Dyn`, `ParamMethod`, the tables of interface
-//!   values): live by [`super::live_impls`] once the interface is, and kept here as well;
+//!   values): live by [`super::impls::live_impls`] once the interface is, and kept here as well;
 //! - what sema makes for the class (adapters, the members `any` reads, forwarders), which has a
 //!   name no code writes;
 //! - the member slots of the `any` tables (`any_glue.rs`, `Program::dyn_members`): every

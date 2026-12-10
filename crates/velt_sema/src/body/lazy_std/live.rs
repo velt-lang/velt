@@ -746,54 +746,14 @@ fn defaults(cx: &mut Ctx, d: DefId) {
     add_walk(cx, w);
 }
 
-/// The implementations of a live interface for a live type: their methods are (lowering calls
-/// them through a bound or a table). An interface is live where live code holds a value of it or
-/// calls its methods on a type parameter's value; every one is once live code holds an `any`,
-/// whose tables reach them. A type parameter's implementation (`impl<T> any for T`) is for every
-/// type. An interface adapter's (`iface_adapt`) is once live code holds an `any` and the
-/// interface: lowering wraps what an `any` converted to the interface holds in one, a type no
-/// code names (#4216: `x as Iterable<any>` in std code).
-fn live_impls(cx: &mut Ctx) {
-    let mut marked = vec![];
-    let live = &cx.lazy.live;
-    let adapters: FxHashSet<usize> = (cx.iface_adapters.values())
-        .map(|a| a.impl_index as usize)
-        .collect();
-    for (k, imp) in cx.impls.iter().enumerate() {
-        if live.impls.contains(&k)
-            || !(live.kinds & DYNAMIC != 0 || live.ifaces.contains(&imp.iface))
-        {
-            continue;
-        }
-        let adapted =
-            adapters.contains(&k) && live.kinds & DYNAMIC != 0 && live.ifaces.contains(&imp.iface);
-        let (for_live_type, owner) = match cx.ty.kind(imp.ty) {
-            TyKind::Adt(d, _) => (adapted || live.adts.contains(d), Some(*d)),
-            k => match kind_bit(k) {
-                0 => (true, None),
-                bit => (live.kinds & bit != 0, None),
-            },
-        };
-        // Not marked: considered again when its module is loaded (`units_loaded_more`).
-        let loaded = (imp.methods.first()).is_none_or(|&m| loaded_for(cx, m, owner));
-        if for_live_type && loaded {
-            marked.push((k, imp.methods.clone()));
-        }
-    }
-    for (k, ms) in marked {
-        cx.lazy.live.impls.insert(k);
-        for m in ms {
-            mark(cx, m);
-        }
-    }
-}
-
 #[path = "live_again.rs"]
 mod again;
 #[path = "live_collections.rs"]
 mod collections;
 #[path = "live_constructs.rs"]
 mod constructs;
+#[path = "live_impls.rs"]
+mod impls;
 pub(crate) use again::reach_again;
 pub(crate) use class_methods::by_owner as methods_by_owner;
 #[path = "live_methods.rs"]
@@ -803,6 +763,7 @@ mod roots;
 pub(super) use constructs::def_name;
 use constructs::{demanded_for, evaluate, format_bit, hook_class};
 pub(crate) use constructs::{too_late, Assumed};
+use impls::live_impls;
 use roots::seed;
 use roots::{kind_bit, DYNAMIC};
 #[path = "live_units.rs"]
