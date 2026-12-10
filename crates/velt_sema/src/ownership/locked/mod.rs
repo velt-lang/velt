@@ -55,9 +55,11 @@ pub(crate) type WeakCrossings = Vec<(DefId, crate::hir::TyId, crate::body::GenCo
 /// Check and rewrite every `with` callback (module docs). Returns the crossings for
 /// `crate::weak_threads`.
 pub(crate) fn check_locked(cx: &mut Ctx) -> WeakCrossings {
-    read_only::check(cx);
+    crate::timings::pass("  locked: read_only::check", || read_only::check(cx));
     let mut res = values::Resolver::default();
-    let found = callbacks::find(cx, &mut res);
+    let found = crate::timings::pass("  locked: callbacks::find", || {
+        callbacks::find(cx, &mut res)
+    });
     if found.callbacks.is_empty() && found.named.is_empty() && found.opaque.is_empty() {
         return vec![];
     }

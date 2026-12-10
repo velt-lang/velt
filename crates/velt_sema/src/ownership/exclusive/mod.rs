@@ -66,7 +66,7 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
     // program (`Checker::relaxed_callee`): built once, when the first of them is checked, while
     // every body is in place.
     let mut closures: Option<Closures> = None;
-    let stores = stores::param_stores(cx);
+    let stores = crate::timings::pass("  exclusive: param_stores", || stores::param_stores(cx));
     let value_params = {
         let cx = &*cx;
         // In a check by units, std's code the program has (`lazy_std::walks`, made ready by

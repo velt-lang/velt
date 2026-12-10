@@ -33,7 +33,9 @@ pub(crate) fn infer_modes(cx: &mut Ctx) {
         .collect();
     let dispatch = super::mutation::Dispatch::new(cx);
     super::kept_fns::find_parents(cx, &fns);
-    fixpoint(cx, &fns, &dispatch, None);
+    crate::timings::pass("  infer_modes: fixpoint", || {
+        fixpoint(cx, &fns, &dispatch, None)
+    });
     // A program that keeps borrowed function values runs again under the rules that make
     // keeping them sound (`super::kept_fns`); modes only grow, so the second run continues
     // from the first one's. It starts from the bodies the rules may visit differently: every
@@ -43,7 +45,9 @@ pub(crate) fn infer_modes(cx: &mut Ctx) {
         cx.kept_fns.on = true;
         let before = cx.diags.len();
         let ruled = super::kept_fns::ruled(cx, &fns);
-        fixpoint(cx, &fns, &dispatch, Some(&ruled));
+        crate::timings::pass("  infer_modes: kept fixpoint", || {
+            fixpoint(cx, &fns, &dispatch, Some(&ruled))
+        });
         // What the first run reported is reported once.
         let again: Vec<Diagnostic> = cx.diags.drain(before..).collect();
         for e in again {

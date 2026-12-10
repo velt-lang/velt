@@ -97,7 +97,7 @@ pub(crate) fn infer_local_async(cx: &mut Ctx) {
     crate::body::lazy_std::prepare_walk(cx);
     cx.crossing_callbacks.clear();
     cx.in_shared.clear();
-    let g = graph::build(cx);
+    let g = crate::timings::pass("  local_async: graph::build", || graph::build(cx));
     let mut p = Propagation::new(cx, &g);
     for &(n, f, why) in &g.seeds {
         p.set(n, f, why);
@@ -217,7 +217,9 @@ pub(crate) fn infer_local_async(cx: &mut Ctx) {
             break;
         }
     }
-    let reported = callbacks::check_crossing_callbacks(cx, &g, &p.flags);
+    let reported = crate::timings::pass("  local_async: check_crossing_callbacks", || {
+        callbacks::check_crossing_callbacks(cx, &g, &p.flags)
+    });
     for &c in &g.skipped {
         finish(cx, c, true, None);
     }
