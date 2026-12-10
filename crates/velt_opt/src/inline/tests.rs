@@ -175,7 +175,6 @@ fn budget_caps_growth() {
         own_allowances: true,
         own_past_knee: true,
         lowered: Default::default(),
-        only: None,
     };
     run(&mut p, &mut budget, crate::Served::default());
     assert_valid(&p);
