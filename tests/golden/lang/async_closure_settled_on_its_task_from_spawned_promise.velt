@@ -1,0 +1,25 @@
+// A closure that settles a promise, returned by an async function whose promise is spawned after it started: every `resolve` here runs on its own task,
+// so the value takes nothing across, and the async closure in it may capture a generator (#379;
+// `errors/async_closure_settles_from_spawned_promise` is the same program with `resolve` held by a spawned task).
+async function* gen(): AsyncGenerator<string> {
+  yield "a";
+}
+
+class Job {
+  constructor(public run: () => Promise<void>) {}
+}
+
+async function make<T>(settle: (x: unknown) => void): Promise<(x: T) => void> {
+  return (x: T) => {
+    settle(x);
+  };
+}
+
+const chunks = gen();
+const { promise, resolve } = Promise.withResolvers<unknown>();
+const p = make<Job>(resolve);
+const f = await spawn(p);
+f(new Job(async () => {
+    console.log((await chunks.next()).value);
+  }));
+await ((await promise) as Job).run();
