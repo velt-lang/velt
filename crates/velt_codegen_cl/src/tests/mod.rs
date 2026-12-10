@@ -169,15 +169,15 @@ impl ProgramBuilder {
         };
         use Ty::*;
         let rt = Rt {
-            write_str: pb.ext("velt_rt_write_str", &[U32, Ptr], Unit, false),
+            write_str: pb.ext("velt_test_write_str", &[U32, Ptr], Unit, false),
             write_i64: pb.ext("velt_test_write_i64", &[U32, I64], Unit, false),
             write_u64: pb.ext("velt_test_write_u64", &[U32, U64], Unit, false),
             write_f64: pb.ext("velt_test_write_f64", &[U32, F64], Unit, false),
-            write_bool: pb.ext("velt_rt_write_bool", &[U32, Bool], Unit, false),
-            write_byte: pb.ext("velt_rt_write_byte", &[U32, U8], Unit, false),
-            flush: pb.ext("velt_rt_flush", &[], Unit, false),
+            write_bool: pb.ext("velt_test_write_bool", &[U32, Bool], Unit, false),
+            write_byte: pb.ext("velt_test_write_byte", &[U32, U8], Unit, false),
+            flush: pb.ext("velt_test_flush", &[], Unit, false),
             panic: pb.ext("velt_test_panic", &[Ptr], Unit, true),
-            exit: pb.ext("velt_rt_exit", &[I32], Unit, true),
+            exit: pb.ext("velt_test_exit", &[I32], Unit, true),
             alloc: pb.ext("velt_rt_alloc", &[U64, U64], Ptr, false),
             free: pb.ext("velt_rt_free", &[Ptr, U64, U64], Unit, false),
             str_from_i64: pb.ext("velt_test_str_from_i64", &[I64, Ptr], Unit, false),
