@@ -72,14 +72,18 @@ fn list() -> Result<(), String> {
     Ok(())
 }
 
-/// What is wrong with the pack in `dir` for `target`, if anything: the kit must be complete
-/// and the runtime library there.
+/// What is wrong with the pack in `dir` for `target`, if anything: the runtime library must be
+/// there, with the kit complete, or for WASI (which links with `wasm-ld`, not a kit) with
+/// wasi-libc's files.
 fn pack_problem(dir: &Path, target: &str) -> Option<String> {
-    if let Err(e) = velt_link::kit::Kit::open(dir, target) {
+    let mut needs = vec![velt_link::runtime_lib_name(target)];
+    if velt_link::wasm::WasmFlavor::from_triple(target).is_some() {
+        needs.extend(velt_link::wasm::WASI_LIBC_FILES);
+    } else if let Err(e) = velt_link::kit::Kit::open(dir, target) {
         return Some(e);
     }
-    let runtime = dir.join(velt_link::runtime_lib_name(target));
-    (!runtime.is_file()).then(|| format!("{} is missing", runtime.display()))
+    let missing = needs.iter().map(|f| dir.join(f)).find(|p| !p.is_file())?;
+    Some(format!("{} is missing", missing.display()))
 }
 
 /// The pack hashes a release toolchain carries (`lib/targets/PACKS.sha256`, written by the
@@ -309,6 +313,24 @@ mod tests {
         std::fs::write(dir.join("stale"), b"").unwrap();
         install(&archive, target, tmp.path()).unwrap();
         assert!(!dir.join("stale").exists());
+    }
+
+    /// WASI's pack has no link kit: its runtime and wasi-libc's files, all of them.
+    #[test]
+    fn a_wasi_pack_is_its_runtime_and_wasi_libc() {
+        let tmp = tempfile::tempdir().unwrap();
+        let target = "wasm32-wasip1";
+        let files = [
+            ("wasm32-wasip1/libvelt_rt_wasm.a", b"!<arch>\n".as_slice()),
+            ("wasm32-wasip1/crt1-command.o", b"\0asm".as_slice()),
+            ("wasm32-wasip1/libc.a", b"!<arch>\n".as_slice()),
+        ];
+        let err = install(&pack(&files[..2]), target, tmp.path()).unwrap_err();
+        assert!(err.contains("libc.a"), "{err}");
+        assert!(!tmp.path().join(target).exists());
+        install(&pack(&files), target, tmp.path()).unwrap();
+        assert_eq!(pack_problem(&tmp.path().join(target), target), None);
+        assert!(velt_link::kit::RELEASE_TARGETS.contains(&target));
     }
 
     #[test]

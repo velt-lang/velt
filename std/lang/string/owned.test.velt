@@ -1,0 +1,54 @@
+// velt/lang/string (internal): owned.velt's `ownedText`, a string that owns its bytes: a copy of
+// a borrowed string keeps its text after the bytes it borrowed are gone (the debug std tests run
+// with `VELT_RT_DEBUG_ALLOC=1`, which poisons a freed block), and any other string is shared.
+import { describe, expect, it } from "velt/test";
+import { strBorrowedWords, strDataAddress, strWord0, strWord2 } from "velt/lang/intrinsics";
+import { ownedText } from "velt/lang/string/owned";
+
+/** A heap string of `n` copies of `unit`, made at run time. */
+function heap(unit: string, n: i64): string {
+  return unit.repeat(n);
+}
+
+/** A copy of the borrowed view of `s`'s bytes; `s` is dropped by the caller after the call. */
+function ownedView(s: string, units: u64): string {
+  const n = s.length as u64;
+  // SAFETY: a view of `s`'s bytes, used only for the call while the caller keeps `s` alive.
+  const view = unsafe { strBorrowedWords(strDataAddress(s) as u64, (units << 32) | n) };
+  return ownedText(view);
+}
+
+describe("ownedText", () => {
+  it("keeps a long ASCII text after the bytes it borrowed are freed", () => {
+    let src = heap("abcdefgh", 8);
+    const copy = ownedView(src, 64);
+    src = "";
+    expect(copy).toBe("abcdefgh".repeat(8));
+    expect(copy.length).toBe(64);
+  });
+  it("keeps a short text inline", () => {
+    let src = heap("xy", 20);
+    const copy = ownedView(src.slice(0, 5), 5);
+    src = "";
+    expect(copy).toBe("xyxyx");
+  });
+  it("keeps text that is not ASCII, with its UTF-16 length", () => {
+    let src = heap("é😀", 10);
+    const units: u64 = 30;
+    const n = src.length;
+    expect(n).toBe(30);
+    // The bytes: 2 + 4 per repeat, 60 in all; the view gives its units in the high half.
+    // SAFETY: as in `ownedView`.
+    const view = unsafe { strBorrowedWords(strDataAddress(src) as u64, (units << 32) | 60) };
+    const copy = ownedText(view);
+    src = "";
+    expect(copy).toBe("é😀".repeat(10));
+    expect(copy.length).toBe(30);
+  });
+  it("shares a heap string instead of copying it", () => {
+    const h = heap("ab", 20);
+    const c = ownedText(h);
+    expect(strWord0(c)).toBe(strWord0(h));
+    expect(strWord2(c) != 0).toBe(true);
+  });
+});

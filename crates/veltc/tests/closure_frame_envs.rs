@@ -67,7 +67,12 @@ fn stored_closures_keep_a_heap_env() {
            console.log(fs[0](2));
          }",
     );
-    assert!(body(&vir, "_V4main").contains("velt_rt_alloc"), "{vir}");
+    // The runtime's allocator, or std's hook in a build with the heap hooks.
+    let main = body(&vir, "_V4main");
+    assert!(
+        main.contains("velt_rt_alloc") || main.contains("N9heapAlloc("),
+        "{vir}"
+    );
 }
 
 #[test]
@@ -86,7 +91,11 @@ fn borrowing_held_closures_get_a_frame_env() {
          }
          function main() { const t = new T(); console.log(t.bump(2)); }",
     );
-    assert!(!body(&vir, "_V1TM4bump").contains("velt_rt_alloc"), "{vir}");
+    let bump = body(&vir, "_V1TM4bump");
+    assert!(
+        !bump.contains("velt_rt_alloc") && !bump.contains("N9heapAlloc("),
+        "{vir}"
+    );
     assert!(!vir.contains("_Genv_clone_"), "{vir}");
     assert!(!vir.contains("_Genv_drop_"), "{vir}");
 }

@@ -60,6 +60,7 @@ fn coff_args(req: &LinkRequest, kit: &Kit) -> Result<Vec<OsString>, String> {
     args.extend(native::msvc_args(req.native)?);
     args.push(req.runtime_lib.into());
     args.extend(kit::windows_link_libs().map(OsString::from));
+    args.extend(shared::helpers_arg(req, TargetOs::Windows));
     Ok(args)
 }
 

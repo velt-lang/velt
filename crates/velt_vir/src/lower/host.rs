@@ -11,16 +11,13 @@
 //! std's `HostSettled<W>` (std/host/promise.velt), and the promise of std's hook awaiting it: it
 //! throws an `IoError` for a rejection and makes the value (a `HostRef` of a slot).
 
-use velt_sema::hir::{self, DefId, HostTy, IntTy, TyId, TyKind};
+use velt_sema::hir::{self, DefId, HostTy, IntTy, TyId};
 
 use super::extern_args::Arg;
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::rt::Rt;
 use super::{ice, unit, Cx, FnLower};
 use crate::vir::{self, HostImport, HostValue, Operand, Place, Rvalue, Ty};
-
-/// What a host promise's leaf yields (std's hooks awaiting it: `host_await` & co.).
-const SETTLED: &str = velt_common::std_hook!(host_settled);
 
 /// Which of std's hooks awaits a host promise.
 enum Await {
@@ -149,32 +146,16 @@ impl FnLower<'_, '_> {
         let args = vec![Operand::Copy(Place::local(id))];
         self.call_rt(Rt::HostPromise, args, Some(Place::local(leaf)));
         let ret = self.sub(ret);
-        let (hook, wire) = match t {
-            HostTy::Void => (Await::Void, self.cx.intern(TyKind::Bool)),
-            HostTy::Ref { nullable } => {
-                let hook = if nullable {
-                    Await::RefOrNull
-                } else {
-                    Await::Ref
-                };
-                (hook, self.cx.intern(TyKind::Int(IntTy::U32)))
-            }
-            _ => {
-                let value = self.cx.promise_result(ret);
-                (Await::Value(value), value)
-            }
+        let hook = match t {
+            HostTy::Void => Await::Void,
+            HostTy::Ref { nullable: true } => Await::RefOrNull,
+            HostTy::Ref { nullable: false } => Await::Ref,
+            _ => Await::Value(self.cx.promise_result(ret)),
         };
-        let settled = hook_def(self.cx, SETTLED);
-        let slot = self.cx.intern(TyKind::Adt(settled, vec![wire]));
-        let never = self.cx.intern(TyKind::Never);
-        let leaf_ty = self.cx.intern(TyKind::Promise(slot, never));
-        let mut fut = Operand::Copy(Place::local(leaf));
-        if self.cx.foreign_differs(slot) {
-            fut = self.adopt_foreign_promise(fut, leaf_ty);
-            if let Operand::Copy(p) = &fut {
-                self.take_temp(p);
-            }
-        }
+        // The leaf's `HostSettled<W>` is std's (std/lang/hooks/sched_host.velt), its string and
+        // byte array written by std's exports (out_result): in the program's own layout, never
+        // adopted from the runtime's.
+        let fut = Operand::Copy(Place::local(leaf));
         let out = self.temp(Ty::Ptr);
         let dest = Place::local(out);
         type Leaf = ty::Promise<ty::HostSettled>;
@@ -282,22 +263,16 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// The call of `id` with a string or byte array result, which the runtime writes to the
-    /// trailing out-pointer in its own layout (an array the program keeps in a box is adopted
-    /// from it, as for a runtime function's: foreign.rs).
+    /// The call of `id` with a string or byte array result, which std's exports the glue calls
+    /// (std/host/rt.velt) write to the trailing out-pointer in the program's own layout: a byte
+    /// array the program keeps in a box is a box there, never the runtime's header (foreign.rs).
     fn out_result(&mut self, id: vir::ExternId, mut argv: Vec<Operand>, ret: TyId) -> Operand {
         let rt = self.sub(ret);
-        let fty = self.cx.foreign_ty(rt);
-        let out = self.temp(fty);
+        let vt = self.cx.ty(rt);
+        let out = self.temp(vt);
         argv.push(self.addr(Place::local(out)));
         self.call(vir::Callee::Extern(id), argv, None, false);
-        if !self.cx.foreign_differs(rt) {
-            return self.owned_result(Some(out), rt);
-        }
-        let vt = self.cx.ty(rt);
-        let native = self.temp(vt);
-        self.adopt_foreign(&Place::local(out), rt, &Place::local(native));
-        self.owned_result(Some(native), rt)
+        self.owned_result(Some(out), rt)
     }
 
     /// A value standing for the result of a call that is an error on this target (the program
@@ -315,9 +290,4 @@ impl Cx<'_> {
     pub(super) fn is_async_host(&self, def: DefId) -> bool {
         matches!(self.hir.def(def), hir::Def::ExternFn(x) if x.host.is_some() && x.is_async)
     }
-}
-
-/// The definition of std's host class `qualified` (live with a call of a host function).
-fn hook_def(cx: &Cx<'_>, qualified: &str) -> DefId {
-    cx.std_hook(qualified)
 }
