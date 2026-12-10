@@ -18,7 +18,7 @@ import * as lt from "./sched_task_lost";
 import * as wk from "./sched_wake";
 import * as hl from "./sched_handed_later";
 import { flushForExit } from "./stdout";
-import { processExit } from "./exit";
+import { endProcess } from "./exit";
 
 /**
  * `rootDone`'s join slot of task `k` while other threads may reach it: the operation of kind
@@ -311,7 +311,7 @@ export function panickedEnd(e: usize, k: usize, kind: u32): void {
 @noInline
 function uncaught(): never {
   flushForExit();
-  processExit(101);
+  endProcess(101);
 }
 
 /**

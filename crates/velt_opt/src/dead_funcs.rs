@@ -69,7 +69,7 @@ fn renumber_operand(op: &mut Operand, new_id: &impl Fn(FuncId) -> FuncId) {
 
 /// Mark functions reachable from exported roots. A function calling a runtime allocator extern
 /// reaches std's hook for it too, which takes the call's place at the end (`heap_calls`), and one
-/// calling std's `processExit` reaches `heapExit` where the program has it.
+/// calling std's `endProcess` reaches `heapExit` where the program has it.
 pub(crate) fn live_functions(program: &Program) -> Vec<bool> {
     let heap = crate::heap_calls::pairs(program);
     let exit = crate::heap_calls::exit_pair(program);
@@ -97,7 +97,11 @@ pub(crate) fn live_functions(program: &Program) -> Vec<bool> {
         let check = exit
             .filter(|&(x, _)| direct_calls(f).any(|c| c == x))
             .map(|(_, c)| c);
-        for id in direct_calls(f).chain(address_refs(f)).chain(hooks).chain(check) {
+        for id in direct_calls(f)
+            .chain(address_refs(f))
+            .chain(hooks)
+            .chain(check)
+        {
             let j = id.0 as usize;
             if j < n && !live[j] {
                 live[j] = true;

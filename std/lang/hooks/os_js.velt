@@ -2,7 +2,7 @@
 // host, which has one thread and no C library: no other thread to give the core to, the host's
 // monotonic clock (`velt:clock`, as clock_js.velt reads it) and the glue's stderr.
 
-import { processExit } from "./exit";
+import { endProcess } from "./exit";
 
 declare host("velt:clock") function now(): f64;
 declare host("velt:out") function write(stream: u32, ptr: u32, len: u32): void;
@@ -22,5 +22,5 @@ export function writeStderr(buf: usize, n: usize): void {
 
 /** Ends the program at once with `abort`'s code (134): no C library, the glue's exit. */
 export function abortProcess(): void {
-  processExit(134);
+  endProcess(134);
 }

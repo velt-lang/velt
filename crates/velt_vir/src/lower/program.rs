@@ -511,7 +511,7 @@ impl<'h> Cx<'h> {
         self.lower_heap_hook(name);
     }
 
-    /// With `heap_checks`, std's `heapExit`, which takes the place of every call of `processExit`
+    /// With `heap_checks`, std's `heapExit`, which takes the place of every call of `endProcess`
     /// once the optimizer is done (`velt_opt::heap_calls`): every exit reports and checks first.
     pub(super) fn heap_exit_hook(&mut self) {
         self.lower_heap_hook(velt_common::std_hook!(heap_exit));

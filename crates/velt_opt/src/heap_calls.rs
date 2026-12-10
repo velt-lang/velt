@@ -4,7 +4,7 @@
 //! which the backend inlines. Lowering puts the hooks in the program only when the build asks
 //! (`velt_vir::LowerOptions::heap_hooks`: every native build but the JIT's, every wasm32-wasip1
 //! build), so without them this does nothing. With std's checking allocator
-//! (`LowerOptions::heap_checks`) every call of std's `processExit` (std/lang/hooks/exit.velt, out
+//! (`LowerOptions::heap_checks`) every call of std's `endProcess` (std/lang/hooks/exit.velt, out
 //! of line) becomes its `heapExit` too ([`exit_pair`]), which ends with the exit itself.
 //!
 //! An allocation of a size that is a constant here (objects, closure environments, counted
@@ -49,7 +49,7 @@ const HOOKS: [(&str, &str); 3] = [
     ("velt_rt_free", velt_common::std_hook!(heap_free)),
 ];
 
-/// std's `processExit` and `heapExit`, where the program has both: a build with std's checking
+/// std's `endProcess` and `heapExit`, where the program has both: a build with std's checking
 /// allocator lowers `heapExit` (`LowerOptions::heap_checks`), and every exit reports and checks
 /// first.
 pub(crate) fn exit_pair(program: &Program) -> Option<(FuncId, FuncId)> {
@@ -63,7 +63,7 @@ pub(crate) fn exit_pair(program: &Program) -> Option<(FuncId, FuncId)> {
     Some((find(velt_common::std_hook!(process_exit))?, check))
 }
 
-/// Every call of `processExit` but `heapExit`'s own becomes a call of `heapExit` ([`exit_pair`]).
+/// Every call of `endProcess` but `heapExit`'s own becomes a call of `heapExit` ([`exit_pair`]).
 fn exit_calls(program: &mut Program) -> bool {
     let Some((exit, check)) = exit_pair(program) else {
         return false;

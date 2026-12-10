@@ -349,13 +349,16 @@ pub(super) fn declared(program: &vir::Program, set: &[usize]) -> Vec<usize> {
 }
 
 /// The calls velt_opt's `heap_calls` makes calls of std's hooks, in a program lowered with them
-/// (its `HOOKS`): the runtime allocator's externs, and std's `processExit`, which a build with the
+/// (its `HOOKS`): the runtime allocator's externs, and std's `endProcess`, which a build with the
 /// checking allocator has call `heapExit` (its `exit_pair`).
 const HEAP_HOOKS: [(&str, &str); 4] = [
     ("velt_rt_alloc", velt_common::std_hook!(heap_alloc)),
     ("velt_rt_realloc", velt_common::std_hook!(heap_realloc)),
     ("velt_rt_free", velt_common::std_hook!(heap_free)),
-    (velt_common::std_hook!(process_exit), velt_common::std_hook!(heap_exit)),
+    (
+        velt_common::std_hook!(process_exit),
+        velt_common::std_hook!(heap_exit),
+    ),
 ];
 
 /// std's heap hooks whose calls ([`HEAP_HOOKS`]) the code of `set` makes, where the program has

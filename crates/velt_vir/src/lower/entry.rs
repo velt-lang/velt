@@ -38,7 +38,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if lw.cx.heap_hooks && !lw.cx.target.trim().starts_with("wasm") {
             hooks::heap_start(&mut lw).emit(&mut lw);
         }
-        // Every exit (`processExit`, std's and lowering's alike) reports and checks first.
+        // Every exit (`endProcess`, std's and lowering's alike) reports and checks first.
         if lw.cx.heap_checks {
             lw.cx.heap_exit_hook();
         }

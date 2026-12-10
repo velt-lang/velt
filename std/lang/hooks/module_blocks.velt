@@ -28,7 +28,7 @@ import { flushForExit, STDERR_NOW, writeStrCold } from "./stdout";
 
 // The blocks' memory and the environment: the C library's, or the runtime's on a JS host.
 import { blockFree, blockZeroed, statsAsked } from "#mem-lasting";
-import { processExit } from "./exit";
+import { endProcess } from "./exit";
 
 /**
  * Are the debug runtime's block counters on (`VELT_RC_STATS=1`)? Read from the C library and not
@@ -72,7 +72,7 @@ function copyWords(dst: usize, src: usize, n: usize): void {
 function stop(message: string): never {
   flushForExit();
   writeStrCold(STDERR_NOW, message);
-  processExit(101);
+  endProcess(101);
 }
 
 /** `n` bytes set to 0, aligned to 16 (`#mem-lasting`); freed with `release`. */
@@ -396,7 +396,7 @@ function notReady(desc: usize, slot: u64): never {
     }
   }
   writeStrCold(STDERR_NOW, "' before initialization\n");
-  processExit(1);
+  endProcess(1);
 }
 
 function byte(a: usize): u8 {

@@ -22,7 +22,7 @@ import {
   blockStart,
 } from "#heap-c";
 import { flushForExit, STDERR_NOW, writeStrCold } from "./stdout";
-import { processExit } from "./exit";
+import { endProcess } from "./exit";
 import { exitProcess } from "#exit";
 
 /**
@@ -148,9 +148,9 @@ export function heapEnd(code: i32, table: usize): void {
 }
 
 /**
- * `processExit(code)` in a build with the checking variant (velt_opt `heap_calls` calls this in
+ * `endProcess(code)` in a build with the checking variant (velt_opt `heap_calls` calls this in
  * its place): the report and the check of `heapEnd`, then the exit, through `#exit` itself (a call
- * of `processExit` here would become this again).
+ * of `endProcess` here would become this again).
  */
 @noInline
 export function heapExit(code: i32): never {
@@ -170,7 +170,7 @@ export function outOfMemory(size: u64): never {
   writeStrCold(STDERR_NOW, "panic: memory allocation of ");
   writeDecimal(size);
   writeStrCold(STDERR_NOW, " bytes failed\n");
-  processExit(101);
+  endProcess(101);
 }
 
 /**
@@ -228,5 +228,5 @@ function arrayTooLong(): never {
     STDERR_NOW,
     "panic: RangeError: Invalid array length: an array holds at most 2^52 - 1 elements, and its elements at most 2^52 - 1 bytes\n",
   );
-  processExit(101);
+  endProcess(101);
 }

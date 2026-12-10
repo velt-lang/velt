@@ -22,7 +22,7 @@ import {
 import { flushForExit, STDERR_NOW, writeStrCold } from "velt/lang/hooks/stdout";
 import { commitBuilder } from "velt/lang/string/builder";
 import { pushU8s } from "velt/lang/string/builder_push";
-import { processExit } from "../hooks/exit";
+import { endProcess } from "../hooks/exit";
 
 // The SIMD operations the copy uses (`velt/simd`, std/simd/*.velt, is the API; declared again
 // here, as std/encoding/utf8_valid.velt does). `load` and `store` do not check their range.
@@ -195,7 +195,7 @@ function pushDecoded(out: string, b: u8[], from: usize, to: usize) {
 function stringTooLong(): never {
   flushForExit();
   writeStrCold(STDERR_NOW, "panic: string too long\n");
-  processExit(101);
+  endProcess(101);
 }
 
 /** Whether the sixteen bytes at `b[at]` are ASCII (they must be inside `b`). */

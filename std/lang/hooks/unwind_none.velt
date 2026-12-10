@@ -4,11 +4,11 @@
 // counts a catch, so nothing is raised: a panic takes `panicExit`. No unwinder function is
 // named, so the program links where `_Unwind_RaiseException` doesn't exist.
 
-import { processExit } from "./exit";
+import { endProcess } from "./exit";
 
 /** Never called (nothing unwinds here); ends the process. */
 export function abortProcess(): never {
-  processExit(134);
+  endProcess(134);
 }
 
 /** Whether the frames a caught panic unwinds drop what they own: nothing is caught here. */

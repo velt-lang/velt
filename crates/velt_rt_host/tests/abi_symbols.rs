@@ -74,11 +74,7 @@ fn table_covers_the_documented_abi() {
     assert!(documented.len() > 3, "found only {documented:?}");
     // A few rows of both tables: a parse that drops rows misses one (when std takes one over,
     // name another).
-    for known in [
-        "velt_rt_alloc",
-        "velt_rt_realloc",
-        "velt_rt_free",
-    ] {
+    for known in ["velt_rt_alloc", "velt_rt_realloc", "velt_rt_free"] {
         assert!(
             documented.contains(known),
             "{known} not read from the tables"

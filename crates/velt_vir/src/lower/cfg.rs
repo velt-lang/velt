@@ -221,7 +221,7 @@ impl FnLower<'_, '_> {
     }
 
     /// Ends the process with `code` (an `i32`): what stdout holds goes out first (stdout.rs),
-    /// then std's `processExit` (std/lang/hooks/exit.velt). Nothing where the code is unreachable.
+    /// then std's `endProcess` (std/lang/hooks/exit.velt). Nothing where the code is unreachable.
     pub(super) fn exit_process(&mut self, code: Operand) {
         use super::hook_calls::{self as hooks, ty, HookTy};
         self.flush_for_exit();

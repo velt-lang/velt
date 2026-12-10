@@ -13,6 +13,6 @@ import { noInline } from "velt/lang/intrinsics";
  * Out of line, so that `heap_calls` finds each call.
  */
 @noInline
-export function processExit(code: i32): never {
+export function endProcess(code: i32): never {
   exitProcess(code);
 }

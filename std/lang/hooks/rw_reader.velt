@@ -254,7 +254,7 @@ export function named(p: usize): bool {
 export function stop(message: string): never {
   flushForExit();
   writeStrCold(2, `panic: ${message}\n`);
-  processExit(101);
+  endProcess(101);
 }
 
 /** This thread's record, or 0 before its first read or after `release`. */
@@ -265,4 +265,4 @@ export { selfRecord as current } from "./rw_self";
  * record (rw_self.velt `releaseThread`).
  */
 export { releaseThread as release } from "./rw_self";
-import { processExit } from "./exit";
+import { endProcess } from "./exit";
