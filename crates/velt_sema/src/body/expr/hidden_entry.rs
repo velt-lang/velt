@@ -32,6 +32,7 @@
 use velt_common::Span;
 use velt_syntax::ast;
 
+use super::callback::synth;
 use super::callback_wrap::{plan, rest_call, wrapper, Arg, Plan, Shape};
 use crate::body::{FnCx, LocalKind, Want};
 use crate::hir::{self, DefId, Nothing, TyId, TyKind};
@@ -171,6 +172,87 @@ impl FnCx<'_, '_> {
         let entry = self.trial_entry(&arrow, entry_ty, wd, None, true);
         self.set_target(target);
         entry
+    }
+
+    /// A hide of the function value `v` to `exp` (`callback.rs`), where `v` may itself be a
+    /// closure with a rest entry or a rest wrapper (an earlier hide's value): `{ const h = v; if
+    /// IsRestWrapper(h) { const o = RestOf(h); (p…) => o(p…) } else { wrapper of h } }`, the first
+    /// wrapper with the entry `(...#args) => o(...#args)`, so a call through `any` passes every
+    /// argument on to what `v` holds, as Node does; `other` makes the second (`wrap`). `None`
+    /// where no frame holds the locals.
+    pub(super) fn rehide(
+        &mut self,
+        v: hir::Expr,
+        exp: TyId,
+        other: impl FnOnce(&mut Self, hir::Expr) -> hir::Expr,
+    ) -> Result<hir::Expr, hir::Expr> {
+        let (from, span) = (v.ty, v.span);
+        let fixed = match self.cx.ty.kind(exp) {
+            TyKind::FnPtr {
+                params,
+                rest: false,
+                ..
+            } => params.len(),
+            _ => return Err(v),
+        };
+        if self.cx.any.is_none() || self.frameless() || !self.settled(from) || !self.settled(exp) {
+            return Err(v);
+        }
+        let ident = |s: &Self, base: &str| ast::Ident {
+            name: format!("#{base}{}", s.f.locals.len()),
+            span,
+        };
+        self.push_scope();
+        let hname = ident(self, "rehidden");
+        let held = self.declare_local(&hname, from, LocalKind::Const);
+        let borrow = |s: &Self| s.mk(hir::ExprKind::Local(held, hir::UseMode::Borrow), from, span);
+        // What `v` holds has an entry: a wrapper of it, with an entry of its own.
+        self.push_scope();
+        let o_ty = self.entry_type(from);
+        let oname = ident(self, "rest");
+        let o = self.declare_local(&oname, o_ty, LocalKind::Const);
+        let rest_of = self.intrinsic(hir::Intrinsic::RestOf, vec![borrow(self)], o_ty, span);
+        let callee = synth(ast::ExprKind::Ident(oname), span);
+        let shape = Shape::of(fixed, false);
+        let arrow = wrapper(callee.clone(), shape, &shape.same(), false, span);
+        let mut all = self.closure(&arrow, Some(exp), true);
+        self.mark_converts(&mut all, from, exp);
+        let spread = Shape::of(1, true);
+        let entry_arrow = wrapper(callee, spread, &spread.same(), false, span);
+        let entry = match all.kind {
+            hir::ExprKind::Closure(wd) => {
+                let entry_ty = self.entry_type(all.ty);
+                self.trial_entry(&entry_arrow, entry_ty, wd, None, true)
+            }
+            _ => None,
+        };
+        let wrapped = match entry {
+            Some(e) => hir::FnWrapped::HiddenLocal(o, e),
+            None => hir::FnWrapped::Local(o),
+        };
+        self.mark_wraps(&mut all, wrapped);
+        self.pop_scope();
+        let then = self.let_then(o, rest_of, all, span);
+        // Any other function: the wrapper `other` makes of it.
+        let moved = self.mk(hir::ExprKind::Local(held, hir::UseMode::Move), from, span);
+        let els = other(self, moved);
+        self.pop_scope();
+        let cond = self.intrinsic(
+            hir::Intrinsic::IsRestWrapper,
+            vec![borrow(self)],
+            self.cx.ty.bool_,
+            span,
+        );
+        let ty = els.ty;
+        let kind = hir::ExprKind::If {
+            cond: Box::new(cond),
+            then: Box::new(self.coerce(then, ty)),
+            els: Box::new(els),
+        };
+        let pick = self.mk(kind, ty, span);
+        let mut v = v;
+        self.force_move(&mut v);
+        Ok(self.let_then(held, v, pick, span))
     }
 
     /// `(...args: unknown[]) => R`, of function type `t`'s result and error set.

@@ -37,10 +37,13 @@ impl FnLower<'_, '_> {
     /// In the apply slot of a function value at `fp` of type `ty` held as `any`: when the value
     /// is a rest wrapper, its rest function (a closure with a rest entry, the entry) called with
     /// every argument (the slot returns there); code after this runs for any other value.
+    /// `field`: `fp` is a field, which the function may replace while it runs, so the entry runs
+    /// on a share of what it calls (`any_apply_value`).
     pub(in crate::lower) fn any_apply_rest(
         &mut self,
         fp: &Place,
         ty: TyId,
+        field: bool,
         (argv, argc): (crate::vir::Local, crate::vir::Local),
         out: &Place,
     ) {
@@ -73,7 +76,7 @@ impl FnLower<'_, '_> {
         self.branch(is, yes, no);
         self.switch_to(yes);
         let inner = self.wrapped_place(fp);
-        self.any_apply_value(&inner, o_ty, false, argv, argc, out);
+        self.any_apply_value(&inner, o_ty, field, argv, argc, out);
         self.switch_to(no);
     }
 

@@ -204,7 +204,8 @@ impl FnCx<'_, '_> {
         // Optional ones or ones with defaults: the wrapper gets a rest entry (`hidden_entry.rs`).
         let own = sig.shape();
         let hides = !want.rest && (own.rest || own.fixed > want.fixed);
-        if hides && !own.rest && wrap == Wrap::Call && passes_undefined == 0 {
+        let entry = hides && !own.rest && wrap == Wrap::Call && passes_undefined == 0;
+        if entry {
             self.wrap_entry = Some((own.fixed, sig.required));
         }
         // What the value is, followed by the pass (`exact_fn`): the closure a `const` names may
@@ -213,7 +214,25 @@ impl FnCx<'_, '_> {
             let exact = self.exact_fn(v);
             self.cx.note_fn_widen(v.ty, expected, arg.span, exact);
         }
-        let w = self.wrap(callee, want, &args, wrap, Some(exp));
+        let w = match callee {
+            // A value that may hold an earlier hide's function, which keeps every argument
+            // (`rehide`).
+            Callee::Value(v, closure) if entry => {
+                let wrap_entry = self.wrap_entry.take();
+                let other = |s: &mut Self, held: hir::Expr| {
+                    s.wrap_entry = wrap_entry;
+                    s.wrap(Callee::Value(held, closure), want, &args, wrap, Some(exp))
+                };
+                match self.rehide(v, expected, other) {
+                    Ok(h) => h,
+                    Err(v) => {
+                        self.wrap_entry = wrap_entry;
+                        self.wrap(Callee::Value(v, closure), want, &args, wrap, Some(exp))
+                    }
+                }
+            }
+            callee => self.wrap(callee, want, &args, wrap, Some(exp)),
+        };
         self.wrap_entry = None;
         match std::mem::take(&mut self.entry_made) {
             true => self.cx.note_hidden_entry(expected, arg.span, None),

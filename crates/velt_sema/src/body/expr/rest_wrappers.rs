@@ -273,7 +273,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `{ const local = init; value }`.
-    fn let_then(
+    pub(super) fn let_then(
         &mut self,
         local: hir::LocalId,
         init: hir::Expr,
