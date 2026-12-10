@@ -620,7 +620,7 @@ fn late_wake(checks: bool) {
     let checked = "    // Pushed too late, as in `wake`.\n    wn.giveBackWoken(task);\n";
     let woken = "  if (w !== 0) {\n    wakeOwned(w);\n  }\n}\n";
     let late = "  if (w !== 0) {\n    const late = wakerClone(w);\n    wakeOwned(w);\n    untilTaken(b);\n    ENV_OWN.or(LATE, \"acqrel\");\n    wakeOwned(late);\n    ENV_OWN.and(~LATE, \"acqrel\");\n  }\n}\n";
-    let root_given = "    wn.giveBackWoken(k);\n  }\n  wk.release(k);\n";
+    let root_given = "    tw.finished(k);\n  }\n  wk.release(k);\n";
     let statics = "import { ENV_OWN } from \"velt/lang/hooks/process_statics\";\n";
     let std_dir = dir.path().join(format!("std_{checks}"));
     copy_dir(&manifest().join("../../std"), &std_dir);
