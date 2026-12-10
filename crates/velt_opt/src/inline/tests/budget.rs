@@ -259,7 +259,6 @@ fn wants_of(p: &Program) -> Vec<u64> {
         own_allowances: true,
         own_past_knee: true,
         lowered: Default::default(),
-        only: None,
     };
     wants(p, &mut state, &budget, &sccs)
 }

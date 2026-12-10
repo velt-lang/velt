@@ -68,9 +68,6 @@ pub(crate) struct Budget {
     /// The lowered program's call-site counts, which the called-once rule reads in every round
     /// for library callers ([`Lowered`]).
     pub(super) lowered: Lowered,
-    /// In the pipeline's round for calls made direct through known vtables, its callers: the
-    /// only functions inlined into then (`speed`).
-    pub(crate) only: Option<FxHashSet<FuncId>>,
 }
 
 /// Per function of the lowered program (by symbol): its direct call sites and whether its address
@@ -112,7 +109,6 @@ impl Budget {
             own_allowances: size <= BUDGET_KNEE,
             own_past_knee: true,
             lowered: Lowered::default(),
-            only: None,
         }
     }
 
