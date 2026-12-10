@@ -520,8 +520,8 @@ fn propagate(
 /// the interface implementations (what `Dispatch::targets` draws from).
 fn dispatch_targets(cx: &Ctx) -> FxHashSet<DefId> {
     let mut out: FxHashSet<DefId> = FxHashSet::default();
-    for i in 0..cx.info.len() as u32 {
-        if let Some(v) = cx.vtable_of(DefId(i)) {
+    for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT) {
+        if let Some(v) = cx.vtable_of(DefId(i as u32)) {
             out.extend(v.iter().copied());
         }
     }

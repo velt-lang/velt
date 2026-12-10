@@ -629,8 +629,9 @@ pub(crate) fn mark_shared_values(cx: &mut Ctx) {
             refs.insert(*x);
         }
     };
-    for d in cx.defs.iter() {
-        match d {
+    // The functions the program has: a reference in another of std's unit's makes no value here.
+    for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
+        match &cx.defs[i] {
             Some(hir::Def::Fn(f)) => crate::visit_ref::exprs(&f.body.block, &mut note),
             Some(hir::Def::Global(g)) => crate::visit_ref::exprs_in(&g.init, &mut note),
             _ => {}
