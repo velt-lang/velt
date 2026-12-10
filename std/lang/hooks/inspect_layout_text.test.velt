@@ -4,7 +4,7 @@
 // the printer writes them. The cases velt_rt's layout was tested with. Run by `velt test std/`.
 import { describe, expect, it } from "velt/test";
 import { strByteAt, strByteLen } from "velt/lang/intrinsics";
-import { fitsAsIs, layoutText } from "velt/lang/hooks/inspect_layout_text";
+import { fitsAsIs, fitsAsIsHidden, layoutText } from "velt/lang/hooks/inspect_layout_text";
 
 /** `text` laid out from byte 0, with the custom inspect ranges `atoms`. */
 function laid(text: string, atoms: u64[]): string {
@@ -14,9 +14,10 @@ function laid(text: string, atoms: u64[]): string {
 
 /**
  * `fitsAsIs` counted byte by byte: at most 71 bytes, fewer than six commas, no line break, and
- * fewer than four containers (`{ ` or `[ ` up to ` }` or ` ]`) nested.
+ * for `fitsAsIsHidden` (`hidden`) fewer than four containers (`{ ` or `[ ` up to ` }` or ` ]`)
+ * nested.
  */
-function fitsSlowly(text: string, start: u64): bool {
+function fitsSlowly(text: string, start: u64, hidden: bool): bool {
   const end = strByteLen(text) as u64;
   if (end - start > 71) {
     return false;
@@ -40,7 +41,7 @@ function fitsSlowly(text: string, start: u64): bool {
       depth -= 1;
     }
   }
-  return commas < 6 && deepest < 4;
+  return commas < 6 && (!hidden || deepest < 4);
 }
 
 describe("fitsAsIs", () => {
@@ -88,7 +89,8 @@ describe("fitsAsIs", () => {
     for (let k: u64 = 0; k < 16; k++) {
       for (const body of bodies) {
         const text = "p".repeat(k as i64) + body;
-        expect(fitsAsIs(text, k)).toBe(fitsSlowly(text, k));
+        expect(fitsAsIs(text, k)).toBe(fitsSlowly(text, k, false));
+        expect(fitsAsIsHidden(text, k)).toBe(fitsSlowly(text, k, true));
       }
     }
   });
