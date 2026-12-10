@@ -31,6 +31,9 @@ pub(crate) fn validate_moves(cx: &mut Ctx) {
         let shared = shared_captures_in(cx, &mut f.body.block);
         keep_moved_constants(cx, &mut f.body.block, &soft);
         let copy: Vec<bool> = f.body.locals.iter().map(|l| cx.is_copy(l.ty)).collect();
+        // The body is walked out of the definition: the checks read only its locals, parameters
+        // and captures, so no copy of it is needed.
+        let mut block = std::mem::replace(&mut f.body.block, empty_block());
         let v = Validator {
             cx,
             d,
@@ -41,7 +44,6 @@ pub(crate) fn validate_moves(cx: &mut Ctx) {
             keeps_fn_params,
             shared: &shared,
         };
-        let mut block = f.body.block.clone();
         visit::exprs_mut(&mut block, &mut |e: &mut Expr| {
             if soft.contains(&e.span) && soft::is_moved_place(e) {
                 // A `using` variable keeps its value until the end of its block (except for its
@@ -369,4 +371,13 @@ fn array_move(span: Span) -> Diagnostic {
         span,
     )
     .with_note("elements stay owned by the array; `xs[i].clone()` makes an owned copy")
+}
+
+/// A body with nothing in it, left in a definition while its body is walked apart.
+fn empty_block() -> crate::hir::Block {
+    crate::hir::Block {
+        stmts: vec![],
+        value: None,
+        span: Span::default(),
+    }
 }
