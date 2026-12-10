@@ -11,7 +11,7 @@ use crate::{OptCache, OptLevel, PassTimings, Served};
 use velt_vir::vir::*;
 
 /// Library functions spend inline allowances of their own in the tests' programs.
-const OWN: u8 = 1;
+const OWN: bool = true;
 
 /// A cache in memory.
 #[derive(Default)]

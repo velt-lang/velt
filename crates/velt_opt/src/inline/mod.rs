@@ -256,6 +256,9 @@ pub(crate) fn run(program: &mut Program, budget: &mut Budget, served: crate::Ser
     for scc in &sccs {
         for &caller in scc {
             budget.visit(caller);
+            if (budget.only.as_ref()).is_some_and(|o| !o.contains(&caller)) {
+                continue;
+            }
             if inline_into(program, caller, &mut state, budget) {
                 changed = true;
                 if !served.optimizes(&program.funcs[caller.0 as usize]) {
