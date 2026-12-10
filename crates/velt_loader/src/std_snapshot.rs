@@ -11,7 +11,7 @@
 //!   way, so the loader's file key needs no `realpath`).
 //! - An entry is served only while the file has the size and time it had: an edited std file
 //!   in a source checkout is read and parsed again, never served stale. Only files whose time is
-//!   settled are stored (older than the coarsest time a file system keeps, as the build stamp
+//!   settled when they are read are stored (older than the coarsest time a file system keeps, as the build stamp
 //!   does), so an edit within the same tick cannot hide behind an unchanged time.
 //! - A served file counts as read for the build stamp ([`vpm::probe::note_read`]), with the size,
 //!   time and hash it was stored with.
@@ -138,10 +138,11 @@ pub(crate) struct StdSnapshot {
     entries: HashMap<String, Entry>,
     /// Parses of files served and not yet taken ([`Self::take_parse`]), by path below the root.
     served: RefCell<HashMap<String, Vec<u8>>>,
-    /// Size and time of files read from disk, as checked before the read, by path below the root.
+    /// Size and time of files read from disk, as checked before the read, by path below the root:
+    /// those whose time was settled then ([`Self::add`]).
     missed: RefCell<HashMap<String, (u64, u128)>>,
-    /// Shipped entries served by this load, with the file's size and time now, kept by
-    /// [`Self::save`] as the cache's own, and whether the file's key is plain when the load
+    /// Shipped entries served by this load, with the size and time the file had before its bytes
+    /// were compared (settled then), kept by [`Self::save`] as the cache's own, and whether the file's key is plain when the load
     /// resolved it ([`Self::note_key`]).
     confirmed: RefCell<HashMap<String, Confirmed>>,
     /// The toolchain's snapshot file and its size, when it has one for this compiler.
@@ -224,6 +225,9 @@ impl StdSnapshot {
     pub(crate) fn read(&self, path: &Path) -> Option<String> {
         let rel = self.rel(path)?;
         let now = vpm::probe::stat(path);
+        // Before its bytes are looked at: a time that settles only later (by the build's end)
+        // says nothing of what was read, as a write in the same tick may have followed.
+        let settled = now.filter(|&(_, time)| vpm::probe::is_settled(time));
         let entry = self.entries.get(&rel);
         // A shipped entry, by the file's bytes (an installed file's time is the installer's);
         // the cache's own, by size and time.
@@ -232,27 +236,27 @@ impl StdSnapshot {
                 self.by_bytes.set(self.by_bytes.get() + 1);
                 let (src, ast) = self.data(e)?;
                 let bytes = std::fs::read(path).ok()?;
-                (bytes == src.as_bytes() && now.0 == bytes.len() as u64).then_some((now, src, ast))
+                (bytes == src.as_bytes() && now.0 == bytes.len() as u64).then_some((src, ast))
             }),
             Some(e) => (now == Some((e.size, e.time)))
-                .then(|| self.data(e).map(|(src, ast)| ((e.size, e.time), src, ast)))
+                .then(|| self.data(e))
                 .flatten(),
             None => None,
         };
         // A file it lacks, that changed, or whose entry fails its check is read from disk and
         // stored again.
-        let (Some(entry), Some((stat, src, ast))) = (entry, hit) else {
-            if let Some(now) = now {
+        let (Some(entry), Some((src, ast))) = (entry, hit) else {
+            if let Some(now) = settled {
                 self.missed.borrow_mut().insert(rel, now);
             }
             return None;
         };
-        if entry.shipped {
+        if let Some(stat) = settled.filter(|_| entry.shipped) {
             self.confirmed
                 .borrow_mut()
                 .insert(rel.clone(), (stat, None));
         }
-        vpm::probe::note_read(path, stat, entry.hash.clone());
+        vpm::probe::note_read(path, settled, entry.hash.clone());
         self.served_paths.borrow_mut().insert(rel.clone());
         self.served.borrow_mut().insert(rel, ast);
         self.hits.set(self.hits.get() + 1);
@@ -319,7 +323,7 @@ impl StdSnapshot {
     }
 
     /// Keep std file `path`, read from disk as `src` and parsed as `ast` (encoded), when its time
-    /// was settled before the read.
+    /// was settled before the read ([`Self::read`]).
     pub(crate) fn add(&mut self, path: &Path, src: &str, ast: Vec<u8>) {
         let Some(rel) = self.rel(path) else {
             return;
@@ -327,7 +331,7 @@ impl StdSnapshot {
         let Some((size, time)) = self.missed.get_mut().remove(&rel) else {
             return;
         };
-        if !vpm::probe::is_settled(time) || size != src.len() as u64 {
+        if size != src.len() as u64 {
             return;
         }
         let plain_key = crate::paths::file_key(path) == self.real_root.join(&rel);
@@ -350,14 +354,10 @@ impl StdSnapshot {
     /// build (each `load_more` of a check rewrote the whole file, 11 times in a first JSON
     /// build). Best effort: a snapshot that cannot be written is only a slower next load.
     fn save(&mut self) {
-        // Shipped entries this load served become the cache's own, with the file's size and
-        // time now, once that time is settled.
+        // Shipped entries this load served become the cache's own, with the size and time the
+        // file had when it was compared with them.
         for (rel, ((size, time), plain)) in std::mem::take(self.confirmed.get_mut()) {
-            let Some(entry) = self
-                .entries
-                .get(&rel)
-                .filter(|_| vpm::probe::is_settled(time))
-            else {
+            let Some(entry) = self.entries.get(&rel) else {
                 continue;
             };
             // As the load resolved it (the realpath of each file again took 4 ms of a first

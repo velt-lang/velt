@@ -10,7 +10,7 @@ fn under(root: &Path, rel: &str) -> PathBuf {
         .fold(root.to_path_buf(), |p, part| p.join(part))
 }
 
-/// A std root in a new directory with the files `files` (path below it, contents).
+/// A std root in a new directory with the files `files` (path below it, contents), a minute old.
 fn std_with(test: &str, files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf) {
     let tmp = tempfile::Builder::new()
         .prefix(&format!("velt-shipped-{test}-"))
@@ -20,7 +20,8 @@ fn std_with(test: &str, files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf) 
     for (rel, src) in files {
         let path = under(&std_root, rel);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, src).unwrap();
+        std::fs::write(&path, src).unwrap();
+        set_age(&path, 60);
     }
     (tmp, std_root)
 }
@@ -330,6 +331,13 @@ thread_local! {
     pub(super) static HASHED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// Make `path` last modified `secs` seconds ago.
+fn set_age(path: &Path, secs: u64) {
+    let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+    let time = std::time::SystemTime::now() - std::time::Duration::from_secs(secs);
+    file.set_modified(time).unwrap();
+}
+
 /// A build cache of its own in `tmp`.
 fn cache_in(tmp: &Path) -> &'static velt_build_cache::Cache {
     Box::leak(Box::new(velt_build_cache::Cache::new(
@@ -346,6 +354,7 @@ fn a_checked_object_is_found_again_by_sizes_and_times() {
     let dir = tmp.path().join("prefix/lib/hooks/t");
     let b = built(&std_root, &RELS);
     write(&dir, "m", &b, &std_root, "velt 1", "t").unwrap();
+    set_age(&dir.join("m.o"), 60);
     let cache = cache_in(tmp.path());
     let hashed = || HASHED.with(|n| n.get());
     let found = |cache| find(&Check::new(cache), &dir, "m", &std_root, "velt 1", "t");
@@ -359,16 +368,44 @@ fn a_checked_object_is_found_again_by_sizes_and_times() {
         (b.files.clone(), b.files)
     );
     // A file touched (the same contents, another time): hashed once, then recorded anew.
-    let file = under(&std_root, RELS[0]);
-    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
-    let f = std::fs::OpenOptions::new().write(true).open(&file).unwrap();
-    f.set_modified(later).unwrap();
+    set_age(&under(&std_root, RELS[0]), 50);
     assert!(found(Some(cache)).is_some());
     assert!(found(Some(cache)).is_some());
     assert_eq!(hashed(), before + 2, "a touched file is recorded again");
     assert!(found(None).is_some());
     assert!(found(None).is_some());
     assert_eq!(hashed(), before + 4);
+}
+
+/// Nothing is remembered of a file whose time is not settled, in the cache or in the process: a
+/// later write may leave it the same size and time.
+#[test]
+fn an_edit_in_the_tick_of_a_check_is_seen() {
+    let (tmp, std_root) = std_with("tick", &FILES);
+    let dir = tmp.path().join("prefix/lib/hooks/t");
+    let b = built(&std_root, &RELS);
+    write(&dir, "m", &b, &std_root, "velt 1", "t").unwrap();
+    set_age(&dir.join("m.o"), 60);
+    // A time that is not settled however long this test takes.
+    let tick = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
+    let (rel, src) = FILES[1];
+    let file = under(&std_root, rel);
+    let write_at_tick = |src: &str| {
+        std::fs::write(&file, src).unwrap();
+        let f = std::fs::OpenOptions::new().write(true).open(&file).unwrap();
+        f.set_modified(tick).unwrap();
+    };
+    let caches = [None, Some(cache_in(tmp.path()))];
+    for cache in caches {
+        let found = || find(&Check::new(cache), &dir, "m", &std_root, "velt 1", "t");
+        write_at_tick(src);
+        let files = found().expect("found").files;
+        let entry = (files.iter()).find(|e| Path::new(e.split_once('\t').unwrap().1) == file);
+        let head = entry.unwrap().split_once('\t').unwrap().0;
+        assert_eq!(head.split(' ').count(), 2, "an entry with a time: {head}");
+        write_at_tick("export const TEN = 11;\n");
+        assert!(found().is_none(), "an edit of the same size and time");
+    }
 }
 
 /// The record holds the size and time of the object and of every std file: a change to any of
@@ -386,6 +423,7 @@ fn a_recorded_check_does_not_hide_an_edit() {
         "t",
     )
     .unwrap();
+    set_age(&dir.join("m.o"), 60);
     let cache = cache_in(tmp.path());
     let found = || {
         find(
@@ -399,22 +437,17 @@ fn a_recorded_check_does_not_hide_an_edit() {
         .is_some()
     };
     assert!(found());
-    let later = |path: &Path, secs| {
-        let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
-        let t = std::time::SystemTime::now() + std::time::Duration::from_secs(secs);
-        file.set_modified(t).unwrap();
-    };
     let (rel, src) = FILES[1];
     let file = under(&std_root, rel);
     std::fs::write(&file, "export const TEN = 11;\n").unwrap();
-    later(&file, 5);
+    set_age(&file, 50);
     assert!(!found(), "an edit of the same size");
     std::fs::write(&file, src).unwrap();
-    later(&file, 10);
+    set_age(&file, 40);
     assert!(found(), "the same contents again");
     let object = dir.join("m.o");
     std::fs::write(&object, b"an abject").unwrap();
-    later(&object, 15);
+    set_age(&object, 30);
     assert!(!found(), "a damaged object of the same size");
 }
 

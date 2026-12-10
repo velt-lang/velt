@@ -54,6 +54,10 @@ pub const DEFAULT_LIMIT: u64 = 2 << 30;
 pub const TOUCH_EVERY: Duration = Duration::from_secs(60 * 60);
 /// How often [`Cache::collect_garbage_if_due`] looks at the cache's size.
 const GC_EVERY: Duration = Duration::from_secs(60 * 60);
+/// What `gc-stamp` holds; its time is the last collection's. Not empty: on Windows, writing
+/// nothing over an empty file leaves its time as it was, and every later build collected.
+const STAMP: &[u8] = b"collected
+";
 /// The most threads a batch's end writes its shards on ([`Cache::batch`]).
 const FLUSH_THREADS: usize = 4;
 /// Shards per thread below which another thread costs more than it saves.
@@ -405,14 +409,14 @@ impl Cache {
             if self.is_cache() {
                 self.remove_other_layouts();
             }
-            let _ = fs::write(&stamp, b"");
+            let _ = fs::write(&stamp, STAMP);
             return None;
         }
         let due = last.is_none_or(|t| t.elapsed().unwrap_or_default() > GC_EVERY) || large;
         if !due {
             return None;
         }
-        let _ = fs::write(&stamp, b"");
+        let _ = fs::write(&stamp, STAMP);
         Some(self.collect_garbage(self.limit))
     }
 
@@ -573,9 +577,13 @@ fn is_layout(name: &str) -> bool {
 /// The check of an entry's value, read on every hit: its CRC-32, which tells a value written
 /// whole from one torn or damaged (all the check is for; keys are BLAKE3 hashes) at a fraction of
 /// the cost of a cryptographic hash. Layouts before `v4` checked the first 8 bytes of the value's
-/// SHA-256.
+/// SHA-256. Never 0 for an empty value, whose CRC-32 is 0: a record or header a crash left zeroed
+/// (length and check 0) matches no value.
 fn checksum(value: &[u8]) -> u64 {
-    u64::from(crc32fast::hash(value))
+    match value {
+        [] => 1,
+        _ => u64::from(crc32fast::hash(value)),
+    }
 }
 
 /// `key` as a [`Key`]: itself when it is 32 bytes (already a hash), else its hash.

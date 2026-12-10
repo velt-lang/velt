@@ -337,6 +337,51 @@ fn files_installed_just_now_are_not_kept_yet() {
     assert_eq!(load_as(&std, cache.path(), 1, VERSION).2, 0);
 }
 
+/// Whether a file's time is settled is decided when the load reads the file, not when the snapshot
+/// is written at the build's end: a time that settles in between says nothing of a write in the
+/// same tick after the read. Nothing of such a file is kept, nor its time noted for the stamp.
+#[test]
+fn a_time_is_settled_when_the_file_is_read() {
+    let (_tmp, std) = installed(A, 60);
+    let cache_dir = tempfile::tempdir().unwrap();
+    let cache = Cache::new(cache_dir.path(), u64::MAX);
+    let ast_cache = StdAstCache {
+        cache: &cache,
+        compiler: Key([1; 32]),
+        version: Key([VERSION; 32]),
+    };
+    let (core, unused) = ("prelude/core.velt", "prelude/global/unused.velt");
+    // Not settled now, however long this test takes.
+    let later = SystemTime::now() + Duration::from_secs(3600);
+    let f = std::fs::File::options().write(true).open(std.join(core));
+    f.unwrap().set_modified(later).unwrap();
+    let snapshot = super::StdSnapshot::open(ast_cache, &std).unwrap();
+    let ((), seen) = vpm::probe::record(|| {
+        assert_eq!(snapshot.read(&std.join(core)).as_deref(), Some(A));
+        assert!(snapshot.read(&std.join(unused)).is_some());
+    });
+    let confirmed = |rel: &str| snapshot.confirmed.borrow().contains_key(rel);
+    assert!(confirmed(unused), "settled when read");
+    assert!(!confirmed(core), "kept though not settled when read");
+    let noted = |rel: &str| {
+        let abs = vpm::relpath::absolute(&std.join(rel)).into_os_string();
+        seen.read[&abs].stat
+    };
+    assert!(noted(unused).is_some());
+    assert_eq!(noted(core), None, "noted with a time that may not change");
+    // A file it lacks (here of other contents), read from disk.
+    for (rel, age) in [(core, None), (unused, Some(60))] {
+        std::fs::write(std.join(rel), B).unwrap();
+        let time = age.map_or(later, |s| SystemTime::now() - Duration::from_secs(s));
+        let f = std::fs::File::options().write(true).open(std.join(rel));
+        f.unwrap().set_modified(time).unwrap();
+        assert_eq!(snapshot.read(&std.join(rel)), None);
+    }
+    let missed = |rel: &str| snapshot.missed.borrow().contains_key(rel);
+    assert!(missed(unused), "settled when read");
+    assert!(!missed(core), "kept though not settled when read");
+}
+
 /// A file the toolchain's snapshot served is kept with whether its key is plain (its real path
 /// the root's joined with its own) as the load resolved it: the save resolves no path again.
 #[cfg(unix)]

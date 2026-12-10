@@ -260,14 +260,13 @@ fn known_hash(path: &Path, stat: Option<(u64, u128)>) -> Option<String> {
 /// hashed whenever they are checked.
 /// Note `path` as read, with size and time `stat` and contents hashing to `hash`
 /// ([`content_hash`]), for a caller that knows its contents without reading it: a snapshot that
-/// holds the file as it was at that size and time. The same note [`read_to_string`] makes.
-pub fn note_read(path: &Path, stat: (u64, u128), hash: String) {
+/// holds the file as it was at that size and time. The same note [`read_to_string`] makes:
+/// `stat` is `None` for a file whose time was not settled ([`is_settled`]) when the caller
+/// looked at its contents.
+pub fn note_read(path: &Path, stat: Option<(u64, u128)>, hash: String) {
     note(path, |seen, p| {
-        remember(&p, Some(stat), &hash);
-        seen.read.entry(p).or_insert(Read {
-            stat: Some(stat),
-            hash,
-        });
+        remember(&p, stat, &hash);
+        seen.read.entry(p).or_insert(Read { stat, hash });
     });
 }
 
@@ -504,8 +503,8 @@ mod tests {
         record(|| {
             read_to_string(&read).unwrap();
             read_to_string(&read_fresh).unwrap();
-            note_read(&fresh, stat(&fresh).unwrap(), "served just now".to_string());
-            note_read(&served, served_stat, "the snapshot's".to_string());
+            note_read(&fresh, stat(&fresh), "served just now".to_string());
+            note_read(&served, Some(served_stat), "the snapshot's".to_string());
         });
         let found = |path: &Path| {
             let (path, stat) = (path.to_path_buf(), stat(path).unwrap());

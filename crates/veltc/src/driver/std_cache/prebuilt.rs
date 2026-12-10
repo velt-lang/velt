@@ -533,9 +533,24 @@ fn unchanged(entry: &str) -> Option<Option<String>> {
 
 /// The build-stamp `file` entry of the std file at `path` holding `src`.
 pub(crate) fn file_entry(path: &Path, src: &str) -> String {
-    let (size, time) = vpm::probe::stat(path).unwrap_or_default();
     let hash = vpm::probe::content_hash(src.as_bytes());
-    format!("file {hash} {size} {time}\t{}", path.display())
+    let stat = vpm::probe::stat(path);
+    file_entry_of(
+        path,
+        &hash,
+        stat.filter(|&(_, t)| vpm::probe::is_settled(t)),
+    )
+}
+
+/// The build-stamp `file` entry of the file at `path` with contents hashing to `hash` and size
+/// and time `stat`: `None` where the time was not settled (`vpm::probe::is_settled`) when its
+/// contents were read, so the file is hashed when the entry is checked (it may have been written
+/// again with that size and time).
+pub(super) fn file_entry_of(path: &Path, hash: &str, stat: Option<(u64, u128)>) -> String {
+    match stat {
+        Some((size, time)) => format!("file {hash} {size} {time}\t{}", path.display()),
+        None => format!("file {hash}\t{}", path.display()),
+    }
 }
 
 /// What a manifest holds (module docs).

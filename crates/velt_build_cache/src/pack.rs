@@ -441,6 +441,11 @@ fn read_index(path: &Path) -> Option<HashMap<[u8; 32], Entry>> {
             check: u64::from_le_bytes(r[44..52].try_into().ok()?),
             time: u32::from_le_bytes(r[52..56].try_into().ok()?),
         };
+        // Zeroed past its key by a crash (writes are not synced): no record, and the key's
+        // earlier one stands. No value has check 0 and length 0 ([`checksum`]).
+        if entry.len == 0 && entry.check == 0 {
+            continue;
+        }
         // Values are appended, so a record below its key's last one is a stale reader's touch
         // of a value replaced since (until garbage collection rewrites the shard).
         if entries

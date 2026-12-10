@@ -344,7 +344,9 @@ const CHECKED_HEADER: &str = "velt shipped artifact checked 1";
 ///   has checked out, the build cache records the size and time the artifact and each file had
 ///   then, under the manifest's path and text; a later build (another process) that finds them
 ///   all unchanged takes the manifest's hashes without reading a file, as the cache's own hook
-///   objects are found by sizes and times (`prebuilt::Finder`). With the cache off, every
+///   objects are found by sizes and times (`prebuilt::Finder`). Only when every one of those
+///   times is settled (`vpm::probe::is_settled`) before the files are read: a file written just
+///   now may be written again with the same size in the same tick. With the cache off, every
 ///   build hashes.
 /// - Each file is looked at (`stat`) once per build, however many manifests list it: a long
 ///   running process (`velt dev`, the language server) makes a new `Check` per build, so an
@@ -402,6 +404,13 @@ impl Check {
         // reads one index and writes one pack, however many manifests it checks.
         key.0[0] = 0;
         let cache = self.cache;
+        // Decided before anything is read: the size and time of each file that tell whether it
+        // is still what is read below.
+        let is_settled = vpm::probe::is_settled;
+        let known: Vec<_> = (stats.iter())
+            .map(|&stat| Some(stat).filter(|&(_, t)| is_settled(t)))
+            .collect();
+        let settled = is_settled(time) && known.iter().all(Option::is_some);
         let recorded = cache.and_then(|c| c.get_key(CHECKED_KIND, &key));
         if recorded.as_deref() != Some(record.as_bytes()) {
             #[cfg(test)]
@@ -417,6 +426,7 @@ impl Check {
             // A first record is written with the build's other entries (`Cache::batch`); one
             // of other sizes and times (an install copied again, a file touched) is replaced.
             match (cache, recorded) {
+                _ if !settled => {}
                 (Some(c), None) => {
                     c.put_key(CHECKED_KIND, &key, record.as_bytes());
                 }
@@ -426,12 +436,10 @@ impl Check {
                 (None, _) => {}
             }
         }
-        let entries = files.iter().zip(&paths).zip(&stats);
+        let entries = files.iter().zip(&paths).zip(known);
         Some(
             entries
-                .map(|(((hash, _), path), (s, t))| {
-                    format!("file {hash} {s} {t}\t{}", path.display())
-                })
+                .map(|(((hash, _), path), stat)| super::prebuilt::file_entry_of(path, hash, stat))
                 .collect(),
         )
     }
@@ -439,7 +447,8 @@ impl Check {
 
 /// The content hash of the file at `path`, whose size and time are `size` and `time`; remembered
 /// for the process by those, as a build that finds no [`Check`] record hashes the same std
-/// files for each manifest that lists them.
+/// files for each manifest that lists them. A time not settled before the read is not remembered
+/// by: the file may be written again with that size and time.
 fn hash_of(path: &Path, size: u64, time: u128) -> Option<String> {
     type Seen = std::collections::HashMap<std::path::PathBuf, (u64, u128, String)>;
     static SEEN: std::sync::LazyLock<std::sync::Mutex<Seen>> =
@@ -455,8 +464,11 @@ fn hash_of(path: &Path, size: u64, time: u128) -> Option<String> {
     if let Some(h) = vpm::probe::noted_hash(path, (size, time)) {
         return Some(h);
     }
+    let settled = vpm::probe::is_settled(time);
     let h = vpm::probe::content_hash(&std::fs::read(path).ok()?);
-    (SEEN.lock().ok()?).insert(path.to_path_buf(), (size, time, h.clone()));
+    if settled {
+        (SEEN.lock().ok()?).insert(path.to_path_buf(), (size, time, h.clone()));
+    }
     Some(h)
 }
 

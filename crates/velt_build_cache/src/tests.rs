@@ -144,6 +144,54 @@ fn a_damaged_record_length_is_a_miss() {
     );
 }
 
+/// An index record whose end a crash left zeroed (a power loss: writes are not synced) is a miss
+/// that the next `put` stores again, not an empty value; one after a whole record of its key (a
+/// touch) leaves that one standing. A value that is empty is still found.
+#[test]
+fn a_zeroed_record_is_a_miss_and_stored_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let key = Key([7; 32]);
+    let idx = tmp.path().join(LAYOUT).join("cl/07.idx");
+    let get = || Cache::new(tmp.path(), DEFAULT_LIMIT).get_key("cl", &key);
+    for from in [32, 40] {
+        Cache::new(tmp.path(), DEFAULT_LIMIT).replace_key("cl", &key, b"value");
+        let whole = std::fs::read(&idx).unwrap();
+        let mut torn = whole[whole.len() - pack::RECORD..].to_vec();
+        torn[from..].fill(0);
+        std::fs::write(&idx, &torn).unwrap();
+        assert_eq!(get(), None, "zeroed from byte {from}");
+        let cache = Cache::new(tmp.path(), DEFAULT_LIMIT);
+        assert!(cache.put_key("cl", &key, b"value"));
+        assert_eq!(get().as_deref(), Some(&b"value"[..]), "stored again");
+        // A zeroed record after the whole one.
+        let mut both = std::fs::read(&idx).unwrap();
+        both.extend_from_slice(&torn);
+        std::fs::write(&idx, both).unwrap();
+        assert_eq!(get().as_deref(), Some(&b"value"[..]), "the whole record");
+    }
+    let empty = Key([8; 32]);
+    Cache::new(tmp.path(), DEFAULT_LIMIT).put_key("cl", &empty, b"");
+    let cache = Cache::new(tmp.path(), DEFAULT_LIMIT);
+    assert_eq!(cache.get_key("cl", &empty).as_deref(), Some(&b""[..]));
+}
+
+/// A file entry a crash left empty beside a zeroed sidecar is a miss.
+#[test]
+fn an_empty_file_beside_a_zeroed_sidecar_is_a_miss() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("files");
+    let key = Key([9; 32]);
+    let src = tmp.path().join("src");
+    std::fs::write(&src, b"object").unwrap();
+    assert!(files::put_file(&dir, &key, &src));
+    let path = files::path(&dir, &key);
+    let side = files::sidecar(&path);
+    assert_eq!(std::fs::read(&side).unwrap().len(), files::HEADER);
+    std::fs::write(&path, b"").unwrap();
+    std::fs::write(&side, [0; files::HEADER]).unwrap();
+    assert_eq!(files::path_of(&dir, &key), None);
+}
+
 /// A large entry left empty (a power loss after the rename) or with a flipped byte is a miss,
 /// is removed, and is stored again.
 #[test]
