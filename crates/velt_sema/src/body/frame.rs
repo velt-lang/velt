@@ -92,6 +92,10 @@ pub(crate) struct Frame {
     /// The sites of the throw sources that only a call `o.m(args)` counted (its traps', `proxy.rs`
     /// `any_op`): a `catch` thrown nothing else also takes a `TypeError` (`proxy_call_catch_type`).
     pub proxy_call_srcs: Vec<Span>,
+    /// Body of a closure checked against a function type (a `then` handler, a `sort`
+    /// comparator): a typed proxy's field read in it throws its trap's error only to a `catch`
+    /// in it (`proxy_field_src`).
+    pub proxy_kept: bool,
     /// Body of a closure whose function type allows no `ReferenceError` (a callback stored as
     /// `(x: T) => void`): a read of a `const` before its declaration ran stops the program
     /// there, as an uncaught error would, unless a `catch` in the body takes it (`late_consts`).
@@ -197,6 +201,9 @@ pub(crate) struct Frame {
     /// `const g: G = id`: the named generic function each such local holds, instantiated where
     /// the local is used as a function of fixed types (`expr::generic_conversions`).
     pub named_fns: rustc_hash::FxHashMap<LocalId, DefId>,
+    /// `const f = g`: the function (named or a closure) each such local holds, by way of the
+    /// `const`s it was copied from (`expr::proxy_field_errors`).
+    pub fn_values: rustc_hash::FxHashMap<LocalId, DefId>,
     /// The property writes after the declaration being checked, which a cast of a function to
     /// a callable object type there takes as members (`expr::callables`, #921).
     pub callable_writes: Option<expr::PendingWrites>,
@@ -360,6 +367,7 @@ impl Frame {
             any_calls_kept: false,
             err_fixed: false,
             proxy_call_srcs: vec![],
+            proxy_kept: false,
             tdz_kept: false,
             fn_expr_name: None,
             finally_depth: 0,
@@ -395,6 +403,7 @@ impl Frame {
             closure_consts: Default::default(),
             fn_consts: Default::default(),
             named_fns: Default::default(),
+            fn_values: Default::default(),
             callable_writes: None,
             assign_targets: vec![],
             method_values: Default::default(),

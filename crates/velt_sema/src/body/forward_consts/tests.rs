@@ -65,7 +65,7 @@ fn same_as_walk(src: &str, names: &[String]) {
 
 /// The flags `find` gives the block's forward variables, by name.
 fn flags(src: &str) -> Vec<(String, bool)> {
-    let mut out: Vec<(String, bool)> = find(&body(src))
+    let mut out: Vec<(String, bool)> = find(&body(src), &mut vec![])
         .into_iter()
         .map(|f| (f.name, f.flag))
         .collect();

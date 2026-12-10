@@ -1,0 +1,31 @@
+// velt/lang/hooks (internal): standard output's and standard error's bytes written until every one
+// is out (out_wasi.velt's `osWrite`, #2196 F1): again after a short write and after an interrupted
+// one; any other error, or a write of nothing, drops the rest, as `console.log` does in Node. The
+// write and the error it left are the caller's, so that a test gives its own
+// (out_write_all.test.velt).
+
+/**
+ * Writes the `n` bytes at `p` to `fd` through `write` (a C `write`: how many bytes it took, or
+ * less than 0 on an error, which `errno` then gives); `eintr` is the error of an interrupted write.
+ */
+export function writeAll(
+  fd: i32,
+  p: usize,
+  n: usize,
+  write: (fd: i32, p: usize, n: usize) => isize,
+  errno: () => i32,
+  eintr: i32,
+): void {
+  let done: usize = 0;
+  while (done < n) {
+    const got = write(fd, p + done, n - done);
+    if (got > 0) {
+      done += got as usize;
+      continue;
+    }
+    if (got < 0 && errno() === eintr) {
+      continue;
+    }
+    return;
+  }
+}

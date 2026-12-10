@@ -1,7 +1,10 @@
 # Pull requests run the checks their changes need (`cargo xtask check`, rules in
 # crates/xtask/src/plan.rs) on Linux, as three parallel jobs: lint (fmt, clippy), test (build,
 # unit and integration tests) and golden (end-to-end in debug mode, the WebAssembly goldens and
-# the VIR identity when the change selects them). A change to OS-specific code
+# the VIR identity when the change selects them). When it selects every golden, `pr-golden` runs
+# them instead, in the merge queue's Linux shards from one build (queue-goldens.yml, with the VIR
+# identity's own shards when it compares every golden): in one job they ran past its time limit
+# (#4672). A change to OS-specific code
 # (crates/xtask/src/os.rs) is also linted on Windows, where `cfg(windows)` code compiles
 # differently, and on macOS when it can really differ there: clippy's findings there otherwise
 # surface only in the merge queue. The test files a pull request adds or edits run 50 times at once under load
@@ -65,11 +68,7 @@ env:
 
 jobs:
   pr:
-    if: >-
-      github.event_name == 'pull_request'
-      && contains(github.event.pull_request.labels.*.name, 'ci:approved')
-      && (github.event.action != 'labeled' || github.event.label.name == 'ci:approved'
-          || github.event.label.name == 'ci:full')
+    needs: pr-plan
     name: ${{ matrix.part }}
     strategy:
       fail-fast: false
@@ -80,7 +79,9 @@ jobs:
         # ahead's. Only approved pull requests run CI (the maintainer cancels the rest), so this
         # costs an approved pull request about 45 minutes of one Linux runner. `pr-windows` runs
         # only for a changed Rust test file: the queue covers the rest of Windows.
-        part: [lint, test, golden]
+        # lint, test and golden; without golden when every golden is selected: `pr-golden` runs
+        # them in shards (`pr_parts`, crates/xtask/src/pr_golden.rs).
+        part: ${{ fromJSON(needs.pr-plan.outputs.pr_parts) }}
     runs-on: ubuntu-latest
     # A change to velt_common or sema selects the whole suite: its test part alone runs about
     # 70 minutes on a hosted runner, and the changed tests then repeat under load (#2652 hit 90).
@@ -119,8 +120,18 @@ jobs:
       # touches the code loading std on demand, which only this plan knows (the queue's `--full`
       # doesn't), and the sample, one golden in 8, otherwise (`vir_identity_pr`,
       # `Plan::vir_identity_pr`; crates/veltc/tests/eager_std_identity.rs).
+      # Goldens passed by identity (crates/veltc/tests/golden_skip), by the keys main saved.
+      - uses: actions/cache/restore@v4
+        if: matrix.part == 'golden'
+        continue-on-error: true
+        with:
+          path: golden-keys
+          key: velt-golden-keys-${{ github.sha }}
+          restore-keys: velt-golden-keys-
+          enableCrossOsArchive: true
       - name: cargo xtask check --part ${{ matrix.part == 'golden' && 'golden,wasm' || matrix.part }}
         env:
+          VELT_GOLDEN_PASSED: ${{ matrix.part == 'golden' && format('{0}/golden-keys/passed.txt', github.workspace) || '' }}
           VELT_VIR_IDENTITY: ${{ matrix.part == 'golden' && steps.plan.outputs.vir_identity_pr || '' }}
           # `--full` knows no changes, so it leaves the robustness sweep to the environment.
           VELT_ROBUSTNESS: >-
@@ -160,6 +171,14 @@ jobs:
       c_headers: ${{ steps.plan.outputs.c_headers }}
       # `true` when the change touches std/crypto or its constant-time check (`ct-counts`).
       ct_counts: ${{ steps.plan.outputs.ct_counts }}
+      # The parts of the `pr` matrix, and when every golden is selected the shards `pr-golden`
+      # runs instead of its `golden` part (crates/xtask/src/pr_golden.rs; `[]`: none).
+      pr_parts: ${{ steps.plan.outputs.pr_parts }}
+      pr_golden_shards: ${{ steps.plan.outputs.pr_golden_shards }}
+      pr_wasm_shards: ${{ steps.plan.outputs.pr_wasm_shards }}
+      pr_identity_shards: ${{ steps.plan.outputs.pr_identity_shards }}
+      vir_identity_pr: ${{ steps.plan.outputs.vir_identity_pr }}
+      zig_goldens: ${{ steps.plan.outputs.zig_goldens }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -173,6 +192,31 @@ jobs:
           else
             cargo xtask affected --base HEAD^1 --github
           fi
+
+  # Every golden, when the change selects them all (#4672: in the `golden` job of `pr`, the
+  # goldens, the WebAssembly goldens and the comparison of every golden's VIR ran past its
+  # 210 minutes): the merge queue's Linux shards from one build (queue-goldens.yml), the goldens
+  # in debug mode as the `golden` job checks them, and the VIR identity in shards of its own when
+  # it compares every golden. Together about the runner minutes of the one job plus a build and
+  # each shard's setup; a pull request that selects some goldens keeps the one job.
+  pr-golden:
+    needs: pr-plan
+    if: needs.pr-plan.outputs.pr_golden_shards != '[]' && needs.pr-plan.outputs.pr_golden_shards != ''
+    name: golden
+    permissions:
+      contents: read
+      actions: write
+    uses: ./.github/workflows/queue-goldens.yml
+    with:
+      os: ubuntu-latest
+      shards: ${{ needs.pr-plan.outputs.pr_golden_shards }}
+      wasm_shards: ${{ needs.pr-plan.outputs.pr_wasm_shards }}
+      identity_shards: ${{ needs.pr-plan.outputs.pr_identity_shards }}
+      vir_identity: ${{ needs.pr-plan.outputs.vir_identity_pr }}
+      zig: ${{ needs.pr-plan.outputs.zig_goldens == 'true' }}
+      fast: true
+      # A failed shard leaves the other jobs running: the author sees every failure at once.
+      fail-fast: false
 
   pr-lint-os:
     needs: pr-plan
@@ -556,6 +600,55 @@ jobs:
             --sort created_at --order desc --limit 100 --json id --jq '.[2:][].id' |
             while read -r id; do gh cache delete "$id"; done
 
+  # The keys of the goldens' runs that passed in the queue or merge train run that tested this
+  # commit (its golden shards' artifacts, crates/veltc/tests/golden_skip), added to the newest
+  # entry and saved, so the next runs pass those runs by identity instead of building and running
+  # them again. A key holds everything a run builds and runs with, so a key of an older commit
+  # stays true; the newest 200,000 stay. As for `clang-objects`: no token in the workspace, only
+  # files named as keys, and any failure leaves the newest entry as it was.
+  golden-keys:
+    needs: main-plan
+    if: github.event_name == 'push' && needs.main-plan.outputs.queue_run != ''
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/cache/restore@v4
+        with:
+          path: golden-keys
+          key: velt-golden-keys-${{ github.sha }}
+          restore-keys: velt-golden-keys-
+          enableCrossOsArchive: true
+      - name: the keys from the queue
+        env:
+          RUN: ${{ needs.main-plan.outputs.queue_run }}
+        run: |
+          gh run download "$RUN" --pattern 'golden-keys-*' --dir "$RUNNER_TEMP/golden-keys"
+          mkdir -p golden-keys
+          touch golden-keys/passed.txt
+          find "$RUNNER_TEMP/golden-keys" -type f -exec cat {} + > "$RUNNER_TEMP/new.txt"
+          grep -qE '^[0-9a-f]{64}$' "$RUNNER_TEMP/new.txt" || { echo "no keys"; exit 1; }
+          cat "$RUNNER_TEMP/new.txt" golden-keys/passed.txt | grep -E '^[0-9a-f]{64}$' |
+            awk '!seen[$0]++' | head -n 200000 > "$RUNNER_TEMP/passed.txt"
+          mv "$RUNNER_TEMP/passed.txt" golden-keys/passed.txt
+          wc -l golden-keys/passed.txt
+      - uses: actions/cache/save@v4
+        with:
+          path: golden-keys
+          key: velt-golden-keys-${{ github.sha }}
+          enableCrossOsArchive: true
+      - name: only the newest golden keys stay
+        run: |
+          gh cache list --ref refs/heads/main --key velt-golden-keys- \
+            --sort created_at --order desc --limit 100 --json id --jq '.[2:][].id' |
+            while read -r id; do gh cache delete "$id"; done
+
   # After each push to main, Linux's build cache, saved even when a check fails: the queue (or a
   # train) checked the commit in full, so only build and lint what the gate builds, plus the
   # WebAssembly runtime the tests build. Tools too, though it runs no tests: the wasmtime cache
@@ -720,24 +813,29 @@ jobs:
   ci:
     # Not for a run started by another label: its result would replace the real run's.
     if: always() && !(github.event.action == 'labeled' && github.event.label.name != 'ci:approved' && github.event.label.name != 'ci:full')
-    needs: [pr, pr-plan, pr-lint-os, pr-windows, queue-plan, queue, queue-golden, c-headers, c-struct-abi, ct-counts]
+    needs: [pr, pr-plan, pr-golden, pr-lint-os, pr-windows, queue-plan, queue, queue-golden, c-headers, c-struct-abi, ct-counts]
     runs-on: ubuntu-latest
     steps:
       - name: every gate that ran passed
         run: |
-          for r in "${{ needs.pr.result }}" "${{ needs.pr-plan.result }}" "${{ needs.pr-lint-os.result }}" \
+          for r in "${{ needs.pr.result }}" "${{ needs.pr-plan.result }}" "${{ needs.pr-golden.result }}" "${{ needs.pr-lint-os.result }}" \
             "${{ needs.pr-windows.result }}" "${{ needs.queue-plan.result }}" "${{ needs.queue.result }}" "${{ needs.queue-golden.result }}" \
             "${{ needs.c-headers.result }}" "${{ needs.c-struct-abi.result }}" "${{ needs.ct-counts.result }}"; do
             case "$r" in success|skipped) ;; *) echo "a gate failed: $r"; exit 1 ;; esac
           done
       # Fail closed before approval: a pull request whose checks were skipped (no `ci:approved`
-      # label, or a label other than it or `ci:full` added) has not been checked.
+      # label, or a label other than it or `ci:full` added) has not been checked. When every
+      # golden is selected, their shards (`pr-golden`) must have run too.
       - name: the pull request's checks ran
         if: github.event_name == 'pull_request'
         run: |
-          echo "pr: ${{ needs.pr.result }}"
+          echo "pr: ${{ needs.pr.result }}, pr-golden: ${{ needs.pr-golden.result }}"
           if [ "${{ needs.pr.result }}" = skipped ]; then
             echo "waiting for approval: the label ci:approved starts the checks"; exit 1
+          fi
+          if [ "${{ needs.pr-plan.outputs.pr_golden_shards }}" != '[]' ] \
+            && [ "${{ needs.pr-golden.result }}" != success ]; then
+            echo "every golden is selected, but their shards did not pass"; exit 1
           fi
       # Fail closed in the queue: unless queue-plan found the entry gone (`os` is `[]`), the
       # checks and the goldens must have run and passed, not been skipped.

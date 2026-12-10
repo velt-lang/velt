@@ -98,7 +98,7 @@ export class ForeignLoop {
   /**
    * A descriptor a foreign loop may watch instead of a wake: readable when the first thread has
    * something to run (a socket of its tasks, another thread's wake). -1 where there is none
-   * (Linux has one).
+   * (Linux and macOS have one).
    */
   static fd(): i32 {
     const rb = fl.reactorBlock();

@@ -1,0 +1,31 @@
+// As iface_accessor_part_write: a part of `o`, which `C` provides with a `get` accessor, is
+// changed through the interface bounding `setV`'s type parameter. `setV` is first named in a
+// class field's initializer, whose check is undone and done again: the error is still reported
+// (#4593).
+interface Inner {
+  v: number;
+}
+interface HasO {
+  o: Inner;
+}
+class C implements HasO {
+  store: Inner = { v: 1 };
+  get o(): Inner {
+    return this.store;
+  }
+  set o(x: Inner) {
+    this.store = x;
+  }
+}
+function setV<T extends HasO>(x: T): number {
+  x.o.v = 5;
+  return 1;
+}
+class H {
+  cb: (x: C) => number = setV;
+}
+function main() {
+  const c = new C();
+  new H().cb(c);
+  console.log(c.o.v);
+}

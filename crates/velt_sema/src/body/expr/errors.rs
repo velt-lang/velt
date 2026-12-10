@@ -15,7 +15,16 @@ use crate::throws::ThrowCheck;
 
 impl FnCx<'_, '_> {
     pub(crate) fn throw_expr(&mut self, e: &ast::Expr, span: Span) -> hir::Expr {
-        let h = self.expr(e, None, Want::Move);
+        // `throw null` (or `undefined`), which no type of its own holds: an `unknown` value, as
+        // a `catch` variable is in TypeScript (#1971).
+        let exp = match &super::assign_paths::strip_parens(e).kind {
+            ast::ExprKind::Lit(ast::Lit::Null | ast::Lit::Undefined) => {
+                let unknown = self.cx.any.map(|d| d.unknown);
+                unknown.map(|u| self.cx.ty.intern(hir::TyKind::Dyn(u, vec![])))
+            }
+            _ => None,
+        };
+        let h = self.expr(e, exp, Want::Move);
         if h.ty == self.cx.ty.unit {
             self.cx.err("cannot throw a `void` value", h.span);
         }

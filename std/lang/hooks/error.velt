@@ -5,7 +5,12 @@
 // whose class extending `Error` declares `get message()` (velt_sema `error_message.rs`).
 
 import { ERROR_MESSAGE } from "velt/lang/hooks/keys";
-import { strBorrowedWords, strDataAddress } from "velt/lang/intrinsics/string";
+import {
+  strBorrowedWords,
+  strByteAt,
+  strByteLen,
+  strDataAddress,
+} from "velt/lang/intrinsics/string";
 import { Symbol } from "velt/lang/symbol";
 
 /** `Error.prototype.toString` of an error with `name` and `message`. */
@@ -27,15 +32,53 @@ export function errorText(name: string, message: string): string {
  */
 export function uncaughtHeader(e: Error, cls: string): string {
   const name = e.name;
-  const text = errorText(name, e.message);
-  if (!name.endsWith("Error") || name == cls) {
-    return text;
+  const message = e.message;
+  if (!endsWithError(name) || name == cls) {
+    return errorText(name, message);
   }
-  const rest = text.slice(name.length as i64);
-  if (cls.includes(name)) {
+  // What `errorText` writes after the (non-empty) name.
+  const rest = message == "" ? "" : `: ${message}`;
+  if (containsBytes(cls, name)) {
     return `${cls}${rest}`;
   }
   return `${cls} [${name}]${rest}`;
+}
+
+// The two tests below compare bytes, not `endsWith` / `includes`: every program that can throw
+// uncaught carries this header, and those would link the whole general string search (two-way
+// search, code-unit positions) into it for a look at a class name (#4664).
+
+/** Does `s` end with `Error`? */
+function endsWithError(s: string): bool {
+  const n = strByteLen(s);
+  if (n < 5) {
+    return false;
+  }
+  const at = (n - 5) as u64;
+  return strByteAt(s, at) == 69 &&
+    strByteAt(s, at + 1) == 114 &&
+    strByteAt(s, at + 2) == 114 &&
+    strByteAt(s, at + 3) == 111 &&
+    strByteAt(s, at + 4) == 114;
+}
+
+/** Does `hay` contain `needle` (bytes, so UTF-8 text as `includes` finds it)? */
+function containsBytes(hay: string, needle: string): bool {
+  const h = strByteLen(hay) as u64;
+  const n = strByteLen(needle) as u64;
+  if (n > h) {
+    return false;
+  }
+  for (let i: u64 = 0; i + n <= h; i++) {
+    let j: u64 = 0;
+    while (j < n && strByteAt(hay, i + j) == strByteAt(needle, j)) {
+      j++;
+    }
+    if (j == n) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**

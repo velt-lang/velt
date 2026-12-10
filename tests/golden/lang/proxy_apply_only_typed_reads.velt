@@ -1,0 +1,45 @@
+// check: no leaks
+// Proxies whose only traps are `apply` and `has`, both throwing, in a program with typed class
+// and object field reads: only a `get` or `set` trap runs on a field read, so the reads compile
+// as in a program without traps (q191, #4396), and the traps' errors are caught as in Node.
+// Node twin: proxy_apply_only_typed_reads.mjs.
+class Item {
+  name: string = "i";
+  count: number = 2;
+}
+
+const f = (a: number): number => a * 2;
+const traced: any = new Proxy(f, {
+  apply(t: any, th: any, args: any[]): any {
+    throw new Error("boom " + String(args[0]));
+  },
+});
+
+const handler: ProxyHandler<any> = {
+  has(t: any, k: any): boolean {
+    throw new Error("has " + String(k));
+  },
+};
+const box: { name: string } = new Proxy({ name: "box" }, handler);
+
+function show(it: Item): string {
+  return it.name + it.count;
+}
+
+function label(b: { name: string }): string {
+  return b.name;
+}
+
+try {
+  traced(1);
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}
+try {
+  console.log("name" in (box as any));
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}
+const it = new Item();
+it.count += 1;
+console.log(show(it), label(box));

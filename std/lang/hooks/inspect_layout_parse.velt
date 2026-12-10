@@ -266,20 +266,20 @@ function entry(l: Layout, close: i64, indent: u64): i64 {
   if (end <= start) {
     return END_FAIL;
   }
-  let units = units(l, start, end) + addUnits;
-  let width = width(l, start, end) + addWidth;
+  let allUnits = units(l, start, end) + addUnits;
+  let allWidth = width(l, start, end) + addWidth;
   // Only a custom inspect's text (an atom) holds a raw line break: Node indents its lines after
   // the first by the value's indentation.
   const own = breaks(l, start, end) - innerBreaks;
   if (own > 0) {
     lines = true;
-    units += own * indent;
-    width += own * indent;
+    allUnits += own * indent;
+    allWidth += own * indent;
   }
   l.eStart = start;
   l.eEnd = end;
-  l.eUnits = units;
-  l.eWidth = width;
+  l.eUnits = allUnits;
+  l.eWidth = allWidth;
   l.eLines = lines;
   l.eNumber = onlyText && isNumberAt(l.data, start, end);
   l.eMore = onlyText && isMoreAt(l.data, start, end);
