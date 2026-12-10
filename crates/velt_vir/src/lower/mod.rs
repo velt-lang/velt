@@ -181,6 +181,7 @@ mod place;
 mod program;
 mod proxy_apply;
 mod proxy_call;
+mod proxy_member_call;
 mod proxy_method;
 mod proxy_routed;
 mod proxy_throws;
