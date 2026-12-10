@@ -103,7 +103,10 @@ impl FnCx<'_, '_> {
         let mut s = self.param_as_any(s);
         let bound = self.bind_base(&mut s);
         let Some(unset) = self.left_unset_test(&s, span) else {
+            // An array may be the `undefined` box of an unset field (maybe_undefined.rs).
+            let held = s.clone();
             let e = self.typeof_test_of(s, tag, negate, span);
+            let e = self.bool_if_undefined(&held, (tag == "undefined") != negate, e);
             return self.bound(bound, e);
         };
         let b = self.cx.ty.bool_;
@@ -112,6 +115,7 @@ impl FnCx<'_, '_> {
             b,
             span,
         );
+        let unset = self.or_undefined_test(unset, &s);
         let els = self.typeof_test_of(s, tag, negate, span);
         let kind = H::If {
             cond: Box::new(unset),
@@ -164,9 +168,13 @@ impl FnCx<'_, '_> {
         }
         let s = self.guard_untestable(s, false, span);
         let Some(unset) = self.left_unset_test(&s, span) else {
-            return self.with_temps_value(stmts, s);
+            // A copy of such an array field may be its `undefined` box (maybe_undefined.rs).
+            let held = s.clone();
+            let e = self.or_if_undefined(&held, |_| d, s);
+            return self.with_temps_value(stmts, e);
         };
         let ty = s.ty;
+        let unset = self.or_undefined_test(unset, &s);
         let kind = H::If {
             cond: Box::new(unset),
             then: Box::new(d),

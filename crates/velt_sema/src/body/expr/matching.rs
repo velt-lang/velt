@@ -91,8 +91,12 @@ impl FnCx<'_, '_> {
                 };
                 return self.negated(e, !is_eq, span);
             }
-            // TS accepts a test of a value that is never nullish (a defensive check).
-            return self.never_null_compare(other, s, is_eq, span);
+            // TS accepts a test of a value that is never nullish (a defensive check). An array
+            // may be the `undefined` box of an unset field (maybe_undefined.rs).
+            let held = s.clone();
+            let fold = self.never_null_compare(other, s, is_eq, span);
+            let holds = !(strict && word == "null");
+            return self.bool_if_undefined(&held, holds == is_eq, fold);
         }
         // An option of a type parameter that allows `undefined` (`x?: T`): which nothings the
         // value can hold depends on the instantiation (`T = string | null` holds `null` too), so

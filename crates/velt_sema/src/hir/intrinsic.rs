@@ -44,6 +44,7 @@ pub enum Intrinsic {
     /// `xs.length` (user-visible) `-> usize`
     ArrayLen,
     SpreadLen, // `ArrayLen` of `[...xs]`'s source; stops on the `undefined` box (#4320).
+    MayBeUndefined, // `(xs: borrow T[]) -> bool`: `xs` is the `undefined` box (#4320). Additive.
     /// `xs.push(x)` (user-visible), `x` Owned
     ArrayPush,
     /// `xs.pop()` (user-visible) `-> T | null`
@@ -593,8 +594,7 @@ pub enum Intrinsic {
     /// E>`, only `await`ed: run it to its next `yield` (true) or its end (false; also every later
     /// call), suspending the awaiting function while the generator awaits. Body errors reject it.
     AsyncGeneratorResume,
-    /// std only: `asyncGeneratorValue<T, E>(g: AsyncGenerator<T, E> (modified)): T` — like
-    /// `GeneratorValue`.
+    /// std only: `asyncGeneratorValue(g: AsyncGenerator<T, E> (modified)): T`, as `GeneratorValue`.
     AsyncGeneratorValue,
     /// std only: `asyncGeneratorReturn<T, E>(g: AsyncGenerator<T, E> (modified)): Promise<bool>`
     /// (`Promise<void>` where sema builds it, `for await`), only as the operand of `await` — close

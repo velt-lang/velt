@@ -93,7 +93,12 @@ impl FnCx<'_, '_> {
             Test::Enum(d) => self.enum_truthy(h, d),
             Test::Const(c) => self.then_const(h, c),
             Test::Object if self.may_hold_nothing(h.ty) => self.generic_truthy(h),
-            Test::Object => self.then_const(h, true),
+            // An array may be the `undefined` box of an unset field (maybe_undefined.rs).
+            Test::Object => {
+                let held = h.clone();
+                let fold = self.then_const(h, true);
+                self.bool_if_undefined(&held, false, fold)
+            }
             Test::Generic => self.generic_truthy(h),
             Test::Dynamic => self.intrinsic(Intrinsic::AnyTruthy, vec![h], b, span),
             Test::Rejected => {
@@ -435,7 +440,7 @@ impl FnCx<'_, '_> {
             // user wants it, like `(a)`: taken over only by a user that keeps the value. One
             // that reads it where it is (`(a || b).length`, an argument that is borrowed)
             // leaves `a` its owner's, who drops it.
-            self.scoped(&facts, |s| s.expr(rhs, Some(l.ty), Want::Move));
+            let r = self.scoped(&facts, |s| s.expr(rhs, Some(l.ty), Want::Move));
             let mut l = l;
             match want {
                 Want::Move => self.force_move(&mut l),
@@ -444,6 +449,11 @@ impl FnCx<'_, '_> {
                     crate::body::places::set_place_mode(&mut l, hir::UseMode::BorrowMut)
                 }
                 Want::BorrowMut => {}
+            }
+            // Unless `a` is the `undefined` box of an unset field (maybe_undefined.rs).
+            if r.ty == l.ty {
+                let held = l.clone();
+                return self.or_if_undefined(&held, |_| r, l);
             }
             return l;
         }

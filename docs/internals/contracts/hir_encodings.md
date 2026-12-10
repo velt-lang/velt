@@ -799,6 +799,14 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   parameter (`xs is not iterable (cannot read property undefined)`, `f(...) is not iterable
   (...)`), `Array.from`'s source. Of type `void` (`Array.from`) it is the stop alone, and nothing
   where `xs` can't be the box.
+  `Intrinsic::MayBeUndefined(xs)` (additive, #4320): `xs` an array path (a variable or a field
+  of one, read again without running code), a `bool`: whether `xs` is the immortal `undefined`
+  box of an unset array field (velt_vir `lower/undefined_array.rs`). Sema emits it where the
+  types fold a test of an array value (`typeof`, `=== undefined`, `== null`, truthiness, `??`,
+  `||`, `Array.isArray`, `body/expr/maybe_undefined.rs`), as `mayBeUndefined(xs) ? <undefined's
+  answer> : <the fold>`. Lowering compares the array's data pointer with the box's mark where its
+  type may hold the box, and elsewhere makes it `false` and lowers only the fold of such an `If`:
+  a program without an unset array field lowers as it did without it.
   `Intrinsic::FrameAddress()` (std only, additive, #4040): a `usize`, an address in the calling
   function's stack frame (in its caller's when inlined). Lowering takes a fresh local, stores 0
   in it and casts its `AddrOf` to the result, so the local lives in memory in that frame; no

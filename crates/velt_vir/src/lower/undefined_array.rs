@@ -144,6 +144,23 @@ impl FnLower<'_, '_> {
         self.counted_free(p, payload);
     }
 
+    /// `Intrinsic::MayBeUndefined` of the path `e`: whether it is the `undefined` box, `false`
+    /// for a type that never holds it (`never_undefined`).
+    pub(super) fn maybe_undefined(&mut self, e: &hir::Expr) -> Operand {
+        if self.never_undefined(e) {
+            return Operand::Const(Const::Bool(false), Ty::Bool);
+        }
+        let p = self.place_expr(e);
+        self.is_undefined_array(Operand::Copy(p))
+    }
+
+    /// Whether `e`'s type never holds the `undefined` box: `MayBeUndefined(e)` is `false`, and
+    /// sema's `If` on it lowers only its other branch, the code of a program without the box.
+    pub(super) fn never_undefined(&mut self, e: &hir::Expr) -> bool {
+        let t = self.sub(e.ty);
+        !self.cx.may_be_undefined_array(t)
+    }
+
     /// Whether the array pointer `p` is the `undefined` box.
     pub(super) fn is_undefined_array(&mut self, p: Operand) -> Operand {
         let payload = Ty::Agg(self.cx.array_agg());

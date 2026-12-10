@@ -477,6 +477,7 @@ enums! {
         98 => StrCharCodeAt,
         99 => AddressLoad,
         100 => AddressStore,
+        105 => MayBeUndefined,
         103 => SpreadLen,
         106 => AtomicAddress,
         107 => FutPoll,

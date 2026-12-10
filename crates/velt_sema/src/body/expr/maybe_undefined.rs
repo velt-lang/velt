@@ -1,0 +1,101 @@
+//! Tests of an array value that may be the `undefined` box of a field a constructor left unset
+//! (#4320). Such a value is an array to the type checker, so `typeof`, `=== undefined`,
+//! `== null`, truthiness, `??`, `||`, `&&` and `Array.isArray` fold to an array's answer. Where
+//! the value is a path (read again for the test without running code), the fold becomes
+//! `mayBeUndefined(xs) ? <undefined's answer> : <the fold>`. Lowering makes the test a compare
+//! with the box where the array type may hold it, and lowers only the fold elsewhere (velt_vir
+//! undefined_array.rs): a program without such a field gets the code it got before.
+
+use velt_common::Span;
+
+use crate::body::places::{is_path, set_place_mode};
+use crate::body::FnCx;
+use crate::hir::{self, ExprKind as H, TyKind};
+
+impl FnCx<'_, '_> {
+    /// `mayBeUndefined(s)` where `s` is an array path, which the test reads again.
+    pub(super) fn maybe_undefined_test(&mut self, s: &hir::Expr, span: Span) -> Option<hir::Expr> {
+        if !matches!(self.cx.ty.kind(s.ty), TyKind::Array(_)) || !is_path(s) {
+            return None;
+        }
+        let mut held = s.clone();
+        set_place_mode(&mut held, hir::UseMode::Borrow);
+        let b = self.cx.ty.bool_;
+        Some(self.intrinsic(hir::Intrinsic::MayBeUndefined, vec![held], b, span))
+    }
+
+    /// `mayBeUndefined(s) ? if_undefined : fold` where `s` is an array path, else `fold`. Also
+    /// `fold` where `if_undefined` moves a variable: the fold, which leaves it out, keeps it.
+    pub(super) fn or_if_undefined(
+        &mut self,
+        s: &hir::Expr,
+        if_undefined: impl FnOnce(&mut Self) -> hir::Expr,
+        fold: hir::Expr,
+    ) -> hir::Expr {
+        let span = fold.span;
+        let Some(test) = self.maybe_undefined_test(s, span) else {
+            return fold;
+        };
+        let then = if_undefined(self);
+        let then = self.shared_path(then);
+        if moves_local(&then) {
+            return fold;
+        }
+        let ty = fold.ty;
+        let kind = H::If {
+            cond: Box::new(test),
+            then: Box::new(then),
+            els: Box::new(fold),
+        };
+        self.mk(kind, ty, span)
+    }
+
+    /// `unset ? true : mayBeUndefined(s)` where `s` is an array path, else `unset`: a field test
+    /// (`fieldLeftUnset(x.f)`, unset_tests.rs) that also holds where the field holds another
+    /// object's `undefined` box (`k.b` of `new K(x.f)`).
+    pub(super) fn or_undefined_test(&mut self, unset: hir::Expr, s: &hir::Expr) -> hir::Expr {
+        let span = unset.span;
+        let Some(test) = self.maybe_undefined_test(s, span) else {
+            return unset;
+        };
+        let b = self.cx.ty.bool_;
+        let yes = self.mk(H::Lit(hir::Lit::Bool(true)), b, span);
+        let kind = H::If {
+            cond: Box::new(unset),
+            then: Box::new(yes),
+            els: Box::new(test),
+        };
+        self.mk(kind, b, span)
+    }
+
+    /// A path the undefined branch takes over (`a ?? m`, `a || m`), as another reference to its
+    /// value (`Intrinsic::Share`, as JavaScript shares it): moved, it couldn't be used again.
+    fn shared_path(&mut self, mut e: hir::Expr) -> hir::Expr {
+        let moved = matches!(e.kind, H::Local(_, hir::UseMode::Move) | H::Field { .. })
+            && is_path(&e)
+            && self.cx.is_shared_value(e.ty);
+        if !moved {
+            return e;
+        }
+        set_place_mode(&mut e, hir::UseMode::Borrow);
+        let (ty, span) = (e.ty, e.span);
+        self.intrinsic(hir::Intrinsic::Share, vec![e], ty, span)
+    }
+
+    /// `or_if_undefined` with a `bool` constant for `undefined`'s answer.
+    pub(super) fn bool_if_undefined(
+        &mut self,
+        s: &hir::Expr,
+        b: bool,
+        fold: hir::Expr,
+    ) -> hir::Expr {
+        let (ty, span) = (self.cx.ty.bool_, fold.span);
+        self.or_if_undefined(s, |cx| cx.mk(H::Lit(hir::Lit::Bool(b)), ty, span), fold)
+    }
+}
+
+/// Does `e` move a variable (a `Move` use of a local)?
+fn moves_local(e: &hir::Expr) -> bool {
+    matches!(e.kind, H::Local(_, hir::UseMode::Move))
+        || crate::ctor_reads::children(e).into_iter().any(moves_local)
+}
