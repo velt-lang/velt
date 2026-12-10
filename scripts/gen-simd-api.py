@@ -128,6 +128,7 @@ def vector(l,n):
   }}
 
   /** Lane `index` (0 to {n-1}; panics with a RangeError otherwise). */
+  @inline("always")
   lane(index: usize): {l} {{
     if (index >= {n}) {{
       panic("RangeError: {T}.lane: index is out of range");
@@ -136,6 +137,7 @@ def vector(l,n):
   }}
 
   /** This vector with lane `index` (0 to {n-1}; panics with a RangeError otherwise) set to `x`. */
+  @inline("always")
   withLane(index: usize, x: {l}): {T} {{
     if (index >= {n}) {{
       panic("RangeError: {T}.withLane: index is out of range");
