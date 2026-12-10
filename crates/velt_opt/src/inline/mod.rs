@@ -338,11 +338,11 @@ struct State {
     calls_itself: Vec<bool>,
     /// Per function, its SCC (this round's numbering).
     scc_of: Vec<usize>,
-    /// Count of direct call sites per function at the round's start. Not updated as bodies are
-    /// copied: a live count depends on which callers the round visited first (a callee's second
-    /// caller found it called once after the first inlined it), and the visit order moves with
-    /// code anywhere in the program, so an edit of the entry file changed what library functions
-    /// inlined (#2943), and their optimized code could not be reused from the build cache.
+    /// Count of direct call sites per function at the round's start, below the knee not updated
+    /// as bodies are copied (`Budget::count_copy`): a live count depends on which callers the
+    /// round visited first (a callee's second caller found it called once after the first inlined
+    /// it), and the visit order moves with code anywhere in the program, so an edit of the entry
+    /// file changed what library functions inlined (#2943) and their code missed the cache.
     call_sites: Vec<u32>,
     address_taken: Vec<bool>,
     /// This round's [`Budget::made_direct`].
@@ -614,13 +614,13 @@ fn inline_into(
             budget.charge(caller, local, size, in_loop[here]);
         }
         let body = program.funcs[callee.0 as usize].clone();
+        budget.count_copy(&mut state.call_sites, callee, &body);
         for nested in direct_calls(&body) {
             if in_loop[here] {
                 brought.insert(nested);
             }
         }
-        // What came into the callee's loops with inlined bodies comes into the caller's with
-        // this one (`main`'s loop, inlined into `velt_main`).
+        // What came into the callee's loops with inlined bodies comes into the caller's with it.
         brought.extend(budget.brought.get(&callee).into_iter().flatten().copied());
         let resume = splice::resume_extern(&program.externs);
         splice::inline_call(&program.aggs, &mut program.funcs[fi], here, &body, resume);

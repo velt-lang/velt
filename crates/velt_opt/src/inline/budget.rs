@@ -111,6 +111,30 @@ impl Budget {
         self.own.entry(caller).or_insert(allowance);
     }
 
+    /// `body`, a copy of `callee`, was inlined: past the knee, where the budget is shared and what
+    /// a function inlines follows the visit order anyway, `call_sites` (the round's counts) are
+    /// kept live, as main kept them, so a callee's later caller finds it called once and inlines
+    /// it whatever its size. Below the knee they stay the round's starting counts, for library
+    /// code that is the same in every build (`State::call_sites`).
+    pub(super) fn count_copy(
+        &self,
+        call_sites: &mut [u32],
+        callee: FuncId,
+        body: &velt_vir::vir::Function,
+    ) {
+        if self.own_allowances {
+            return;
+        }
+        if let Some(n) = call_sites.get_mut(callee.0 as usize) {
+            *n = n.saturating_sub(1);
+        }
+        for nested in super::direct_calls(body) {
+            if let Some(n) = call_sites.get_mut(nested.0 as usize) {
+                *n += 1;
+            }
+        }
+    }
+
     /// `caller` is visited: what is set aside for it is its to spend.
     pub(super) fn visit(&mut self, caller: FuncId) {
         if let Some(mine) = self.set_aside.get_mut(caller.0 as usize) {
