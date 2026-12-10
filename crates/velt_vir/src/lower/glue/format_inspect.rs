@@ -121,6 +121,9 @@ impl FnLower<'_, '_> {
             let cut_text = |lw: &mut Self| lw.push_inspect_text(buf, &text);
             self.within_depth_by(buf, depth, cut_text, None, |lw, _| {
                 lw.push_inspect_text(buf, &text);
+                if !lw.hidden_on() {
+                    return;
+                }
                 let hidden = lw.hidden_depth(depth);
                 let (hidden_bb, done) = (lw.new_block(), lw.new_block());
                 lw.branch(hidden, hidden_bb, done);
@@ -146,6 +149,9 @@ impl FnLower<'_, '_> {
             self.within_depth(buf, depth, &cut, None, |lw, child| {
                 let arr = lw.content(&values, vty);
                 lw.push_array_name(buf, &arr, &name, &tag);
+                if !lw.hidden_on() {
+                    return lw.format_nested(buf, &values, vty, depth);
+                }
                 let (plain_bb, hidden_bb, done) = (lw.new_block(), lw.new_block(), lw.new_block());
                 let hidden = lw.hidden_depth(depth);
                 lw.branch(hidden, hidden_bb, plain_bb);
