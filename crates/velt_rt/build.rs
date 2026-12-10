@@ -3,7 +3,8 @@
 //! (the same sources as the shared library debug builds link):
 //! - `velt_rt_host` gets `cfg(velt_rt_host)`, which drops the C `main` (the host has its own);
 //! - `velt_rt_shared` gets `cfg(velt_rt_shared)`, which drops it too (the executable has its own),
-//!   and on macOS the install name `@rpath/libvelt_rt_shared.dylib`;
+//!   and on macOS the install name `@rpath/libvelt_rt_shared.dylib` and the exports of the
+//!   mimalloc functions std's heap hooks call (`mimalloc_exports.txt`);
 //! - both get `$OUT_DIR/abi_symbols.rs`: every `#[no_mangle] extern "C"` function of the runtime
 //!   as a `(name, address)` table, which the JIT registers so generated code can call the runtime.
 //!   The addresses come from `extern "C"` declarations of the same symbols, so the table needs
@@ -25,6 +26,18 @@ fn main() {
                 println!(
                     "cargo::rustc-cdylib-link-arg=-Wl,-install_name,@rpath/libvelt_rt_shared.dylib"
                 );
+                // A debug program's heap hooks call this mimalloc: a static copy of its own, from
+                // the static runtime, broke the link of a program with a C package dylib built by
+                // zig, which exports `___dso_handle` (velt_link shared.rs `helpers_arg`). Exported
+                // beside rustc's own list.
+                let list =
+                    PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets it"))
+                        .join("../velt_rt/mimalloc_exports.txt");
+                println!("cargo::rerun-if-changed={}", list.display());
+                let text = std::fs::read_to_string(&list).expect("mimalloc_exports.txt");
+                for name in mimalloc_exports(&text) {
+                    println!("cargo::rustc-cdylib-link-arg=-Wl,-exported_symbol,_{name}");
+                }
             }
         }
         _ => {}
@@ -45,6 +58,11 @@ fn main() {
     let out = PathBuf::from(std::env::var("OUT_DIR").expect("cargo sets it"));
     let text = render(&names);
     std::fs::write(out.join("abi_symbols.rs"), text).expect("write abi_symbols.rs");
+}
+
+/// The names of `mimalloc_exports.txt`: one per line, `#` lines and blank ones left out.
+fn mimalloc_exports(text: &str) -> impl Iterator<Item = &str> {
+    (text.lines().map(str::trim)).filter(|l| !l.is_empty() && !l.starts_with('#'))
 }
 
 /// Exported function names in every `.rs` file under `dir` (tests excluded).

@@ -77,7 +77,7 @@ pub(super) const ENVIRONMENT: &[(&str, &str)] = &[
     ),
     (
         "VELT_WASI_SYSROOT",
-        "directory with wasi-libc's crt1-command.o and libc.a (default: rustup's)",
+        "directory with wasi-libc's crt1-command.o and libc.a (default: the wasm32-wasip1 target pack's, else rustup's)",
     ),
     (
         "VELT_WASM_RUNNER",

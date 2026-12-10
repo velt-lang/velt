@@ -18,6 +18,7 @@ use no_window::command;
 use sched_workers_support::{has_threads, manifest};
 
 mod no_window;
+mod rc_stats;
 mod runtime_support;
 mod sched_workers_support;
 mod std_unix;
@@ -139,12 +140,12 @@ fn run(exe: &Path, env: &[(&str, &str)]) -> (Option<i32>, String) {
     (code, text)
 }
 
-/// Whether the `rc stats:` line shows as many blocks freed as allocated.
+/// Whether the `rc stats:` line shows as many blocks and heap strings freed as allocated
+/// (`rc_stats::balance`).
 fn balanced(out: &str) -> bool {
     out.lines()
         .find(|l| l.starts_with("rc stats:"))
-        .and_then(|l| l.split_whitespace().find_map(|w| w.strip_prefix("blocks=")))
-        .and_then(|b| b.split_once('/'))
+        .and_then(rc_stats::balance)
         .is_some_and(|(a, f)| a == f)
 }
 

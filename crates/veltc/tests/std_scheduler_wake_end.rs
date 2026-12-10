@@ -14,6 +14,7 @@ use std::process::{Child, Stdio};
 use no_window::command;
 
 mod no_window;
+mod rc_stats;
 mod runtime_support;
 mod test_dir;
 
@@ -27,14 +28,11 @@ const WANT: &str = include_str!("../../../tests/golden/lang/promises_sync_main.o
 const AT_ONCE: usize = 12;
 const ROUNDS: usize = 40;
 
-/// The `blocks=A/F` of a run's `rc stats` line (a debug runtime's), if it has one.
+/// The `blocks=A/F` of a run's `rc stats` line (a debug runtime's) with its heap strings
+/// (`rc_stats::balance`), if it has one.
 fn blocks(err: &str) -> Option<(u64, u64)> {
     let stats = err.lines().find(|l| l.starts_with("rc stats:"))?;
-    let b = stats
-        .split_whitespace()
-        .find_map(|w| w.strip_prefix("blocks="))?;
-    let (a, f) = b.split_once('/')?;
-    Some((a.parse().ok()?, f.parse().ok()?))
+    rc_stats::balance(stats)
 }
 
 fn start(exe: &Path) -> Child {

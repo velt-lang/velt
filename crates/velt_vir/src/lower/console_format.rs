@@ -13,7 +13,6 @@ use velt_sema::hir::{self, LitValue, TyId, TyKind};
 
 use super::hooks::Hook;
 use super::FnLower;
-use crate::lower::rt::Rt;
 use crate::vir::{Operand, Place};
 
 /// A part of a formatted line.
@@ -195,7 +194,7 @@ impl FnLower<'_, '_> {
             }
         }
         self.write_str(stream, bp.clone());
-        self.call_rt(Rt::StrbufDrop, vec![bp], None);
+        self.str_drop_at(bp);
     }
 
     /// Has the class `ty` a `toString()` hook that a class other than a JavaScript built-in

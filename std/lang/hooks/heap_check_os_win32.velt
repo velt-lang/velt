@@ -1,0 +1,74 @@
+// velt/lang/hooks (internal): the system's part of std's checking allocator (heap_check.velt) on
+// Windows, the `#heap-os` variant: its variables, its writes to standard error and its end, none
+// of which allocates.
+
+import { Ptr } from "velt/ffi";
+import { addressLoad, atomicAddress } from "velt/lang/intrinsics";
+
+declare c("c") function GetEnvironmentVariableA$check(
+  name: Ptr<u8> | null,
+  buf: Ptr<u8> | null,
+  size: u32,
+): u32;
+declare c("c") function GetStdHandle$check(which: u32): Ptr<u8> | null;
+declare c("c") function WriteFile$check(
+  file: Ptr<u8> | null,
+  buf: Ptr<u8> | null,
+  len: u32,
+  written: Ptr<u8> | null,
+  overlapped: Ptr<u8> | null,
+): i32;
+declare c("c") function abort$check(): void;
+declare c("c") function RtlDllShutdownInProgress$check(): u8;
+
+/** `STD_ERROR_HANDLE`: `(DWORD)-12`. */
+const STD_ERROR_HANDLE: u32 = 0xfffffff4;
+
+/** A variable's first bytes (`envIsOne`, called by `velt_main` only, before the state exists). */
+const ENV_BUF = new Atomic<u64>(0);
+
+function ptr(a: usize): Ptr<u8> | null {
+  // SAFETY: only passed to the system, as memory the caller names, or `NULL`.
+  return unsafe { Ptr.orNull<u8>(a) };
+}
+
+/** Is the variable whose NUL-terminated name is at `name` set to `1`? Allocates nothing. */
+export function envIsOne(name: usize): bool {
+  const buf = atomicAddress(ENV_BUF);
+  // SAFETY: a NUL-terminated name, and a buffer of 4 bytes.
+  const n = unsafe { GetEnvironmentVariableA$check(ptr(name), ptr(buf), 4) };
+  // SAFETY: the buffer's first byte.
+  return n == 1 && unsafe { addressLoad<u8>(buf) } == 49;
+}
+
+/**
+ * Writes the `n` bytes at `p` to standard error, allocating nothing (a handler calls it); the
+ * count written goes to the word at `scratch`.
+ */
+export function writeErr(p: usize, n: usize, scratch: usize): void {
+  // SAFETY: no precondition.
+  const err = unsafe { GetStdHandle$check(STD_ERROR_HANDLE) };
+  // SAFETY: `n` bytes the caller owns, to the process's standard error handle.
+  unsafe {
+    WriteFile$check(err, ptr(p), n as u32, ptr(scratch), null);
+  }
+}
+
+/** Ends the process at once, as a failed check does. */
+export function abortNow(): never {
+  // SAFETY: no precondition.
+  unsafe {
+    abort$check();
+  }
+  while (true) {}
+}
+
+/**
+ * Is the process exiting with its other threads already gone? `ExitProcess` ends every other
+ * thread wherever it is, then runs the exiting thread's destructors, which free memory: a thread
+ * ended while it held the quarantine's lock left it held, and the exit hung (#297).
+ */
+export function exitInProgress(): bool {
+  // SAFETY: a plain query of the loader's state.
+  return unsafe { RtlDllShutdownInProgress$check() } != 0;
+}

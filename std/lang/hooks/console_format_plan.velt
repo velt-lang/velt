@@ -4,10 +4,7 @@
 // (console_format_value.velt, console_format_scalars.velt, console_format_typed.velt). Apart from
 // them, so a program whose lines need neither `any` nor inspect loads none of those writers' code.
 
-import { ptrFromAddress, strByteAt, strByteLen, strDataAddress } from "velt/lang/intrinsics";
-import type { Ptr } from "velt/ffi/ptr";
-
-declare function velt_rt_strbuf_push_bytes(buf: string, bytes: Ptr<u8>, len: u64);
+import { hookCall, strByteAt, strByteLen, strDataAddress } from "velt/lang/intrinsics";
 
 /** Is `c` a specifier that takes an argument (`%s %d %i %f %j %o %O %c`)? */
 function takesArg(c: u8): boolean {
@@ -103,11 +100,11 @@ function step(plan: u64[], kind: u64, from: u64, to: u64): void {
  * be read out of a `shared` value).
  */
 export function pushPiece(b: string, f: string, from: u64, to: u64): void {
-  // SAFETY: `from <= to <= strByteLen(f)`; `f` is borrowed for the call and nothing changes it
-  // while the append below reads the bytes into `b`, which is not `f`. The length's upper word
-  // (its UTF-16 units) is 0: the builder counts them.
-  const bytes = unsafe { ptrFromAddress<u8>(strDataAddress(f) + (from as usize)) };
-  velt_rt_strbuf_push_bytes(b, bytes, to - from);
+  // `from <= to <= strByteLen(f)`; `f` is borrowed for the call and nothing changes it while the
+  // append below reads the bytes into `b`, which is not `f`. The length's upper word (its UTF-16
+  // units) is 0: the builder counts them.
+  const at = (strDataAddress(f) + (from as usize)) as u64;
+  hookCall("str_push_text", b, at, to - from);
 }
 
 /** A number as Node's `%s` writes it: `String(n)`, but `-0` for negative zero. */
