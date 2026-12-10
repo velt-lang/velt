@@ -602,6 +602,9 @@ struct FnLower<'c, 'h> {
     /// The use of the field read lowered next, by its span, for the message of its slot test
     /// (unset_reads.rs).
     unset_use: Option<(velt_common::Span, u32, unset_reads::UnsetUse)>,
+    /// The field read lowered next is one whose use reads through it (unset_reads.rs
+    /// `unset_deref`).
+    unset_deref: Option<(velt_common::Span, u32)>,
     /// The span of the store target lowered next: its slot isn't tested (unset_reads.rs).
     unset_exempt: Option<velt_common::Span>,
     /// The locals this function's code may change (frozen.rs `changed_locals`), once asked.

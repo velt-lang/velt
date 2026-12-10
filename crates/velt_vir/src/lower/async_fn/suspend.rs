@@ -40,6 +40,8 @@ impl FnLower<'_, '_> {
     /// value's path, as after a call of a `never` function, so a join's other arm alone gives
     /// the value (`ok ? 3 : await stop()`, `v ?? await stop()`; #4357).
     pub(in crate::lower) fn await_expr(&mut self, inner: &hir::Expr) -> Operand {
+        // An unset promise field is read where it is awaited: tested (unset_reads.rs).
+        self.note_unset_deref(inner);
         let v = self.await_value(inner);
         if self.dead() {
             return v;
