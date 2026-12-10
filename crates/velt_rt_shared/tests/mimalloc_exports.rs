@@ -58,15 +58,48 @@ fn the_list_is_what_std_calls_of_mimalloc() {
     );
 }
 
+/// The shared runtime of this test's profile, current: `cargo test` builds the crate's test
+/// targets, not its cdylib, so the test builds it, unless the gate built the workspace first and
+/// says so (`VELT_RT_PREBUILT=1`, as veltc's tests/runtime_support does); either way it fails on a
+/// dylib older than the export list or the build script that passes it to the linker.
 #[cfg(target_os = "macos")]
-#[test]
-fn the_dylib_exports_every_listed_function() {
+fn current_dylib() -> std::path::PathBuf {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    if !std::env::var_os("VELT_RT_PREBUILT").is_some_and(|v| v == "1") {
+        let mut args = vec!["build", "-p", "velt_rt_shared"];
+        if !cfg!(debug_assertions) {
+            args.push("--release");
+        }
+        let st = std::process::Command::new(env!("CARGO"))
+            .args(&args)
+            .current_dir(manifest)
+            .status()
+            .expect("run cargo");
+        assert!(st.success(), "`cargo {}` failed", args.join(" "));
+    }
     // target/<profile>/deps/<this test> → target/<profile>/libvelt_rt_shared.dylib
     let exe = std::env::current_exe().unwrap();
     let dylib = (exe.parent().and_then(|deps| deps.parent()))
         .unwrap()
         .join("libvelt_rt_shared.dylib");
-    assert!(dylib.is_file(), "{} not built", dylib.display());
+    let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let built = modified(&dylib).unwrap_or_else(|| panic!("{} not built", dylib.display()));
+    for src in ["../velt_rt/mimalloc_exports.txt", "../velt_rt/build.rs"] {
+        let src = manifest.join(src);
+        assert!(
+            modified(&src).is_none_or(|m| m <= built),
+            "{} is older than {}: build it first (`cargo build -p velt_rt_shared`)",
+            dylib.display(),
+            src.display()
+        );
+    }
+    dylib
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_dylib_exports_every_listed_function() {
+    let dylib = current_dylib();
     let Ok(out) = std::process::Command::new("nm")
         .args(["-gU"])
         .arg(&dylib)
