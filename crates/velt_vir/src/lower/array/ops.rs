@@ -79,6 +79,8 @@ impl FnLower<'_, '_> {
         // `const n = xs.push(x)`: the length after the push, of the array pushed to.
         let len = i == I::ArrayPush && !self.cx.is_unit(ty);
         if !caller && self.cx.array_view(aty) {
+            // The `undefined` box of an unset field (undefined_array.rs), before any sync.
+            self.undefined_view_op(i, &arr, aty);
             // Each operation on a view syncs and writes back what it needs (array_view_ops.rs).
             let r = self.view_array_op(i, &args[1..], &arr, aty, ty);
             return match len {
@@ -208,6 +210,13 @@ impl FnLower<'_, '_> {
         use hir::Intrinsic as I;
         let arr = arr.clone();
         let elem = self.elem_ty(aty);
+        // The `undefined` of an unset array field (undefined_array.rs, #4320).
+        if self.cx.may_be_undefined_array(aty) {
+            if let (I::ArrayPush, [x]) = (i, rest) {
+                return self.push_maybe_undefined(&arr, elem, x);
+            }
+            self.undefined_array_op(i, &arr);
+        }
         match (i, rest) {
             (I::ArrayLen, []) => self.rvalue_temp(Ty::U64, Rvalue::Use(Self::arr_field(&arr, 1))),
             // A plain array's bytes are its elements: nothing to write back.

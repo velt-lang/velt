@@ -1,0 +1,29 @@
+// A member write through an element of an array field a constructor let escape unset (`x.f[0].s =
+// 5`, #4298): the element is read on the way to the write, so it stops with the `TypeError` Node
+// throws (`reading '0'`). Velt stops with exit code 101 where Node's uncaught error exits with 1.
+// The Node twin is ctor_unset_element_on_the_way.mjs.
+class Sq {
+  s: number;
+  constructor(s: number) {
+    this.s = s;
+  }
+}
+function show(p: any): void {
+  console.log("show", p);
+}
+function getH(h: H): H {
+  return h;
+}
+function probe(x: H, w: { h: H }): void {
+  x.f[0].s = 5;
+}
+class H {
+  f: Sq[];
+  constructor() {
+    probe(this, { h: this });
+    this.f = [new Sq(1)];
+  }
+}
+console.log("start");
+const h = new H();
+console.log("end");

@@ -152,6 +152,37 @@ export function reflectTarget(op: string, target: any): void {
   }
 }
 
+/** A callback `f` that is no function as Node's `… is not a function` shows it (`number 3`). */
+export function proxyCallbackText(f: any): string {
+  if (f === undefined) {
+    return "undefined";
+  }
+  if (f === null) {
+    return "object null";
+  }
+  if (typeof f === "number") {
+    return `number ${f as number}`;
+  }
+  if (typeof f === "string") {
+    return `string "${f as string}"`;
+  }
+  if (typeof f === "boolean") {
+    return (f as boolean) ? "boolean true" : "boolean false";
+  }
+  return typeof f;
+}
+
+/** A comparator `f` that is no function as Node's `sort` message shows it after its `: `. */
+export function proxyComparatorText(f: any): string {
+  if (typeof f === "string") {
+    return f as string;
+  }
+  if (typeof f === "symbol") {
+    return String(f);
+  }
+  return proxyNameText(f);
+}
+
 /** A value as Node's "is not a valid property name" message shows it. */
 export function proxyNameText(k: any): string {
   if (k === undefined) {

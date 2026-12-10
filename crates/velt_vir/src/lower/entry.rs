@@ -38,6 +38,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if lw.cx.heap_hooks && !lw.cx.target.trim().starts_with("wasm") {
             hooks::heap_start(&mut lw).emit(&mut lw);
         }
+        // Before any object is allocated: an unset array field starts as this box (#4320).
+        lw.init_undefined_array();
         // Before any other Velt code: every run-time CPU check reads the word this computes.
         lw.cpu_start();
         // Before any C code (natives' setup, initializers) can start a thread that calls back.

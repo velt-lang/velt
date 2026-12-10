@@ -1,0 +1,22 @@
+// Setting the length of an unset array field's `undefined` box (#4320): it stops with the `TypeError` Node
+// throws there. Velt stops with exit code 101 where Node's uncaught error exits with 1.
+function same(a: number[]): number[] {
+  return a;
+}
+function first<T>(xs: T[]): T {
+  return xs[0];
+}
+function probe(x: H): void {
+  x.a.length = 0;
+}
+function dyn(x: any): void {}
+class H {
+  a: number[];
+  constructor() {
+    probe(this);
+    this.a = [1];
+  }
+}
+console.log("start");
+dyn(new H());
+console.log("not reached");

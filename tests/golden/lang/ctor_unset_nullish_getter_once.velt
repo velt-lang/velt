@@ -1,0 +1,53 @@
+// `??` and `typeof` on fields a constructor let escape unset (#4298), read through a counting
+// getter (`gw.h.f`) or call (`getH(x).f`), on array, tuple and object-type fields, before and
+// after the constructor assigns them: the getter or call runs once per read, as in Node, where
+// the test read it a second time once the field was set. The Node twin is
+// ctor_unset_nullish_getter_once.mjs.
+class Sq {
+  s: number;
+  constructor(s: number) {
+    this.s = s;
+  }
+}
+let n = 0;
+function getH(h: H): H {
+  n++;
+  return h;
+}
+class W {
+  hh: H;
+  constructor(h: H) {
+    this.hh = h;
+  }
+  get h(): H {
+    n++;
+    return this.hh;
+  }
+}
+function probe(x: H, gw: W): void {
+  console.log(gw.h.f ?? [6], n);
+  console.log(gw.h.f ?? gw.h.f ?? [6], n);
+  console.log(getH(x).f ?? getH(x).f ?? [9], n);
+  console.log(getH(x).t ?? [new Sq(1), 1], n);
+  console.log(gw.h.o ?? { a: new Sq(2), b: 2 }, n);
+  const g = gw.h.f ?? [1].map((q) => q + 5);
+  console.log(g, n);
+  const k = getH(x).o ?? { a: new Sq(3), b: [1].map((q) => q)[0] };
+  console.log(k.b, n);
+  console.log(typeof getH(x).t === "undefined", typeof gw.h.o, n);
+}
+class H {
+  f: number[];
+  t: [Sq, number];
+  o: { a: Sq; b: number };
+  constructor() {
+    probe(this, new W(this));
+    this.f = [1, 2];
+    this.t = [new Sq(9), 2];
+    this.o = { a: new Sq(9), b: 2 };
+    probe(this, new W(this));
+  }
+}
+console.log("start");
+const h = new H();
+console.log("end", n);

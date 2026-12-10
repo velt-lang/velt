@@ -24,8 +24,10 @@ structs! {
     HostImport { module, params, ret }
     AdtDef {
         name, kind, generics, fields, is_copy, declared_struct, c_struct, c_type, private_fields,
-        opaque, base, inherited_inits, ctor, dispose, to_string, to_json, inspect, vtable, span,
+        opaque, base, inherited_inits, ctor, dispose, to_string, to_json, inspect, accessors, vtable,
+        span,
     }
+    AccessorDef { name, get, set }
     FieldDef { name, ty, default, optional, private, presence, hidden, cell, weak }
     FieldInit { field, depth, at, init }
     EnumDef { name, generics, variants, is_copy, is_union, span }
@@ -479,6 +481,7 @@ enums! {
         // build, so an old unit is never read with them.
         101 => NativeCallbackTrampoline,
         102 => NativeCallbackDrain,
+        103 => SpreadLen,
         106 => AtomicAddress,
         107 => FutPoll,
         108 => FutDrop,
@@ -622,7 +625,7 @@ enums! {
         249 => AddressCopy,
         250 => CFunctionOf,
         251 => CFunctionCall,
-        // 103, 104 and 252..=254 are taken by other open changes; the tags left (a `u8`, #4702)
+        // 104 and 252..=254 are taken by other open changes; the tags left (a `u8`, #4702)
         // are 105, 174, 175, 226 and 255.
     }
 }
