@@ -12,6 +12,11 @@ pub enum FnWrapped {
     Local(LocalId),
     /// The module-level function `.0` at type arguments `.1`, which the wrapper calls by name.
     Fn(DefId, Vec<TyId>),
+    /// A `Local` whose value is a rest function `(...args: unknown[]) => R` the wrapper calls
+    /// with no arguments, as a `() => R` (a cast, #4412): a conversion of the wrapper to a type
+    /// taking parameters passes them on to that function (`Intrinsic::IsRestWrapper`,
+    /// `Intrinsic::RestOf`).
+    Rest(LocalId),
 }
 
 /// What lowering is told about a closure for the comparison of function values.

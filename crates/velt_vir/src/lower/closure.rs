@@ -26,6 +26,7 @@ use crate::vir::{BinOp, Function, Local, Operand, Place, Proj, Rvalue, Terminato
 pub(super) const ENV_HEADER: u32 = 3;
 
 mod fn_wrappers;
+mod rest_unwrap;
 
 impl super::Cx<'_> {
     /// Heap env unless the closure borrows a variable without owning any capture.

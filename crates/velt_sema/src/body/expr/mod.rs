@@ -254,6 +254,7 @@ mod regexp_match_reads;
 mod rest_forms;
 mod rest_shapes;
 mod rest_tuple;
+mod rest_wrappers;
 mod setters;
 mod simd_call;
 mod slot_results;

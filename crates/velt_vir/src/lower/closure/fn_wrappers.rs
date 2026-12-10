@@ -31,13 +31,16 @@ use crate::vir::{
 };
 
 /// The field of a wrapper's environment saying what the wrapped value is (`KIND_*`).
-const KIND: u32 = 3;
+pub(super) const KIND: u32 = 3;
 /// The field of a wrapper's environment holding the value it wraps.
-const WRAPPED: u32 = 4;
+pub(super) const WRAPPED: u32 = 4;
 /// The wrapped value is a function value.
 const KIND_FN: i128 = 0;
 /// The wrapped value is an `any`.
 const KIND_ANY: i128 = 1;
+/// The wrapped value is a rest function the wrapper calls with no arguments
+/// (`hir::FnWrapped::Rest`): followed as `KIND_FN` is.
+pub(super) const KIND_REST: i128 = 2;
 
 /// The class id word of the `any` table of a function type in a program whose wrappers keep the
 /// identity: its values are `{ code, env }`.
@@ -57,6 +60,8 @@ pub(in crate::lower) enum Wrapper {
     Captured,
     /// Its one capture, the `any` it calls.
     CapturedAny,
+    /// Its one capture, the rest function it calls with no arguments (`KIND_REST`).
+    Rest,
     /// The value of the module-level function it calls by name (not a capture).
     Named(DefId, Vec<TyId>),
 }
@@ -75,7 +80,7 @@ impl Cx<'_> {
             // The wrapper's one capture is the local sema recorded, by construction; its number
             // is not compared: for a wrapper made in a closure's body (`() => h(g)`), the
             // capture's number differs from the one recorded (#2687's `std/events_identity`).
-            FnWrapped::Local(_) => {
+            FnWrapped::Local(_) | FnWrapped::Rest(_) => {
                 let [c] = f.captures.as_slice() else {
                     return None;
                 };
@@ -83,9 +88,11 @@ impl Cx<'_> {
                 if c.mode != PassMode::Owned || local.boxed {
                     return None;
                 }
+                let rest = matches!(w, FnWrapped::Rest(_));
                 match self.kind(local.ty) {
+                    TyKind::FnPtr { .. } if rest => Some(Wrapper::Rest),
                     TyKind::FnPtr { .. } | TyKind::Closure(_) => Some(Wrapper::Captured),
-                    _ if self.is_dynamic(local.ty) => Some(Wrapper::CapturedAny),
+                    _ if self.is_dynamic(local.ty) && !rest => Some(Wrapper::CapturedAny),
                     _ => None,
                 }
             }
@@ -96,12 +103,19 @@ impl Cx<'_> {
         }
     }
 
-    /// [`Cx::fn_wrapper`] in a program whose wrappers keep the identity (module docs).
+    /// [`Cx::fn_wrapper`] in a program whose wrappers keep the identity (module docs), or a rest
+    /// wrapper in one that tests for them (`Boxing::rest_wrappers`).
     pub(in crate::lower) fn marked_wrapper(&self, def: DefId) -> Option<Wrapper> {
-        match self.boxing.fn_wrappers {
-            true => self.fn_wrapper(def),
-            false => None,
+        match (self.boxing.fn_wrappers, self.boxing.rest_wrappers) {
+            (true, _) => self.fn_wrapper(def),
+            (false, true) => self.fn_wrapper(def).filter(|w| matches!(w, Wrapper::Rest)),
+            (false, false) => None,
         }
+    }
+
+    /// Do some function values carry the wrapper bit (`marked_wrapper`)?
+    pub(in crate::lower) fn tags_envs(&self) -> bool {
+        self.boxing.fn_wrappers || self.boxing.rest_wrappers
     }
 
     /// The header fields of closure `def`'s environment in front of its captures: drop, clone
@@ -126,7 +140,7 @@ impl Cx<'_> {
 
     /// The layout every wrapper's environment starts with: the header and the wrapped value (a
     /// function value or an `any`, two words either way).
-    fn wrapper_env_agg(&mut self) -> AggId {
+    pub(super) fn wrapper_env_agg(&mut self) -> AggId {
         if let Some(a) = self.lay.fn_wrapper_env {
             return a;
         }
@@ -162,8 +176,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
     /// Record that closure `def` is made, when it is a wrapper (`Boxing::fn_wrappers`).
     pub(in crate::lower) fn note_wrapper_made(&mut self, def: DefId) {
-        if self.cx.fn_wrapper(def).is_some() {
-            self.cx.note_fn_wrapper();
+        match self.cx.fn_wrapper(def) {
+            Some(Wrapper::Rest) => {
+                self.cx.note_fn_wrapper();
+                self.cx.note_rest_wrapper();
+            }
+            Some(_) => self.cx.note_fn_wrapper(),
+            None => {}
         }
     }
 
@@ -175,6 +194,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         };
         let kind = match w {
             Wrapper::CapturedAny => KIND_ANY,
+            Wrapper::Rest => KIND_REST,
             _ => KIND_FN,
         };
         self.assign(
@@ -203,14 +223,14 @@ impl<'c, 'h> FnLower<'c, 'h> {
     }
 
     /// The wrapper bit of the environment pointer `env`, as an `i64` (0 or 1).
-    fn env_bit(&mut self, env: Operand) -> Operand {
+    pub(super) fn env_bit(&mut self, env: Operand) -> Operand {
         let w = self.cast_to(env, Ty::Ptr, Ty::U64);
         let b = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::BitAnd, w, cint(1, Ty::U64)));
         self.cast_to(b, Ty::U64, Ty::I64)
     }
 
     /// `env` without the wrapper bit, which is `bit` (`env_bit`).
-    fn env_without(&mut self, env: Operand, bit: Operand) -> Operand {
+    pub(super) fn env_without(&mut self, env: Operand, bit: Operand) -> Operand {
         let neg = self.rvalue_temp(Ty::I64, Rvalue::Binary(BinOp::Sub, cint(0, Ty::I64), bit));
         self.rvalue_temp(Ty::Ptr, Rvalue::Binary(BinOp::PtrAdd, env, neg))
     }
@@ -218,7 +238,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// The environment pointer `env` with the wrapper bit taken off (in a program whose
     /// wrappers keep the identity; as it is in any other).
     pub(in crate::lower) fn untag_env(&mut self, env: Operand) -> Operand {
-        if !self.cx.boxing.fn_wrappers {
+        if !self.cx.tags_envs() {
             return env;
         }
         let bit = self.env_bit(env.clone());
@@ -230,7 +250,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     pub(in crate::lower) fn closure_env(&mut self, place: &Place) -> (Operand, Option<Operand>) {
         let env = Operand::Copy(proj(place, Proj::Field(1)));
         let env = self.rvalue_temp(Ty::Ptr, Rvalue::Use(env));
-        if !self.cx.boxing.fn_wrappers {
+        if !self.cx.tags_envs() {
             return (env, None);
         }
         let bit = self.env_bit(env.clone());

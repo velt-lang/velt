@@ -213,6 +213,7 @@ impl<'p> Hashing<'p> {
         let wraps = p.fn_wrappers.get(&d).map(|w| match w {
             hir::FnWrapped::Local(l) => (0u8, l.0 as u64, None, vec![]),
             hir::FnWrapped::Fn(f, args) => (1, 0, Some(self.name(*f)), self.tys(args)),
+            hir::FnWrapped::Rest(l) => (2, l.0 as u64, None, vec![]),
         });
         wraps.hash(&mut s);
         p.lock_free_callbacks.contains(&d).hash(&mut s);

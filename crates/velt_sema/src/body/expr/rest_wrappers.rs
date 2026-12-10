@@ -1,0 +1,293 @@
+//! Rest wrappers (#4412): a rest function `(...args: unknown[]) => R` used as a `() => R` (a cast
+//! to a callable object type whose call takes no parameters, sigx's `defineFactory`) is a wrapper
+//! `{ const f = value; () => f() }`, recorded as `hir::FnWrapped::Rest`. TypeScript keeps the
+//! function itself, so a later conversion to a type taking parameters passes them on in Node.
+//!
+//! Such a conversion (`adapt_fn`, a `() => R` widened to `(p…) => R`) tests the value: a rest
+//! wrapper's function gets every argument, packed into its rest array; any other function the
+//! first ones its type lists, none:
+//!
+//! ```text
+//! { const g = value;
+//!   if IsRestWrapper(g) { const o = RestOf(g); (p…) => o(p…) } else { (p…) => g() } }
+//! ```
+//!
+//! `crate::fn_hiding` then reports no such widening for the rest wrappers' hides (`unwrap`), and
+//! still reports it for any other hide its value may come from.
+
+use velt_syntax::ast;
+
+use super::callback::synth;
+use super::callback_wrap::{wrapper, Arg, Plan, Shape};
+use crate::any::Dynamic;
+use crate::body::{FnCx, LocalKind};
+use crate::hir::{self, ExprKind as H, Intrinsic, TyId, TyKind, UseMode};
+
+impl FnCx<'_, '_> {
+    /// Record the wrapper `h` made (`{ const f = value; () => f() }`) as a rest wrapper
+    /// (`hir::FnWrapped::Rest`): `value` is a rest function its type passes no arguments. False
+    /// when `h` is no wrapper of a local.
+    pub(super) fn mark_rest_wrapper(&mut self, h: &mut hir::Expr) -> bool {
+        let H::Block(b) = &mut h.kind else {
+            return false;
+        };
+        let Some(c) = (b.value.as_deref_mut()).and_then(crate::generic_fns::closure_in) else {
+            return false;
+        };
+        let wrappers = &mut self.cx.generic_fns.wrappers;
+        match wrappers.get(&c) {
+            Some(hir::FnWrapped::Local(l)) => {
+                let l = *l;
+                wrappers.insert(c, hir::FnWrapped::Rest(l));
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Is a function of type `inner` called with no arguments as an `outer` a rest wrapper's:
+    /// `(...args: unknown[]) => R` as `() => R`, of one result type and error set, where a frame
+    /// holds the wrapper's local?
+    pub(super) fn rest_wrapped(&self, inner: TyId, outer: TyId) -> bool {
+        let (
+            TyKind::FnPtr {
+                params: ip,
+                ret: ir,
+                throws: it,
+                rest: true,
+            },
+            TyKind::FnPtr {
+                params: op,
+                ret: or,
+                throws: ot,
+                rest: false,
+            },
+        ) = (self.cx.ty.kind(inner), self.cx.ty.kind(outer))
+        else {
+            return false;
+        };
+        op.is_empty()
+            && ip.len() == 1
+            && self.unknown_array(ip[0])
+            && ir == or
+            && it == ot
+            && !self.frameless()
+    }
+
+    /// Is `t` `unknown[]`?
+    pub(super) fn unknown_array(&self, t: TyId) -> bool {
+        (self.cx.ty.array_elem(t)).is_some_and(|e| self.cx.dynamic(e) == Some(Dynamic::Unknown))
+    }
+
+    /// Are function type `t`'s parameter, result and error types settled: no error placeholder (a
+    /// callback's result or error set while a generic call infers them)?
+    fn settled(&self, t: TyId) -> bool {
+        match self.cx.ty.kind(t) {
+            TyKind::FnPtr {
+                params,
+                ret,
+                throws,
+                ..
+            } => {
+                !self.cx.ty.has_error(*ret)
+                    && !self.cx.ty.has_error(*throws)
+                    && !params.iter().any(|p| self.cx.ty.has_error(*p))
+            }
+            _ => false,
+        }
+    }
+
+    /// Does a conversion of a function of type `from` to `exp` test for a rest wrapper
+    /// ([`Self::unwrapping_adapter`]): `() => R` to `(p…) => R2`, taking parameters none of
+    /// which a call may leave out (a rest array would hold an `undefined` where Node's is
+    /// shorter)?
+    pub(super) fn unwraps_rest(&self, from: TyId, exp: TyId) -> bool {
+        let (
+            TyKind::FnPtr {
+                params: own,
+                rest: false,
+                ..
+            },
+            TyKind::FnPtr {
+                params,
+                rest: false,
+                ..
+            },
+        ) = (self.cx.ty.kind(from), self.cx.ty.kind(exp))
+        else {
+            return false;
+        };
+        // An interface adapter borrows a function parameter in place (`adapt_fn_as`).
+        !self.adapting
+            && self.settled(from)
+            && self.settled(exp)
+            && self.cx.any.is_some()
+            && own.is_empty()
+            && !params.is_empty()
+            && !params.iter().any(|p| self.may_be_absent(*p))
+    }
+
+    /// Does a conversion of a function of type `from` to `exp` keep a rest wrapper one
+    /// ([`Self::unwrapping_adapter`]), or test for one ([`Self::unwraps_rest`])? `() => R` to
+    /// another `() => R2` keeps it: a rest wrapper of the converted rest function.
+    pub(super) fn adapts_rest(&self, from: TyId, exp: TyId) -> bool {
+        if self.unwraps_rest(from, exp) {
+            return true;
+        }
+        let none = |t: TyId| match self.cx.ty.kind(t) {
+            TyKind::FnPtr { params, rest, .. } => params.is_empty() && !rest,
+            _ => false,
+        };
+        from != exp
+            && none(from)
+            && none(exp)
+            && !self.adapting
+            && self.settled(from)
+            && self.settled(exp)
+            && self.cx.any.is_some()
+            && !self.frameless()
+    }
+
+    /// The function value `h`, of type `() => R`, as function type `exp` (`adapts_rest`): taking
+    /// parameters, a rest wrapper's function called with every argument, any other with none
+    /// (module docs); taking none, a rest wrapper as a rest wrapper of its function converted
+    /// (`(...args) => f(...args)`), any other as a plain wrapper.
+    pub(super) fn unwrapping_adapter(&mut self, h: hir::Expr, exp: TyId) -> hir::Expr {
+        let TyKind::FnPtr {
+            params,
+            ret,
+            throws,
+            ..
+        } = self.cx.ty.kind(h.ty).clone()
+        else {
+            unreachable!("ICE: unwrapping_adapter of a non-function");
+        };
+        debug_assert!(params.is_empty());
+        let shape = match self.cx.ty.kind(exp) {
+            TyKind::FnPtr { params, .. } => Shape::of(params.len(), false),
+            _ => unreachable!("ICE: unwrapping_adapter to a non-function"),
+        };
+        let span = h.span;
+        let (bool_, from) = (self.cx.ty.bool_, h.ty);
+        let Some(defs) = self.cx.any else {
+            unreachable!("ICE: unwrapping_adapter without the prelude");
+        };
+        let unknown = self.cx.ty.intern(TyKind::Dyn(defs.unknown, vec![]));
+        let rest_ty = self.cx.ty.array(unknown);
+        let o_ty = self.cx.ty.intern(TyKind::FnPtr {
+            params: vec![rest_ty],
+            ret,
+            throws,
+            rest: true,
+        });
+        let ident = |s: &Self, base: &str| ast::Ident {
+            name: format!("#{base}{}", s.f.locals.len()),
+            span,
+        };
+        self.push_scope();
+        let name = ident(self, "adapted");
+        let local = self.declare_local(&name, from, LocalKind::Const);
+        self.note_adapted(local, &h, span);
+        let borrow = |s: &Self| s.mk(H::Local(local, UseMode::Borrow), from, span);
+        // A rest wrapper: its rest function, shared, called with every argument.
+        self.push_scope();
+        let rname = ident(self, "rest");
+        let rest_local = self.declare_local(&rname, o_ty, LocalKind::Const);
+        let rest_of = self.intrinsic(Intrinsic::RestOf, vec![borrow(self)], o_ty, span);
+        let callee = synth(ast::ExprKind::Ident(rname), span);
+        let all = match shape.fixed {
+            0 => self.rewrapped(callee, rest_local, (from, exp), span),
+            _ => {
+                let arrow = wrapper(callee, shape, &shape.same(), false, span);
+                let mut all = self.closure(&arrow, Some(exp), true);
+                self.mark_converts(&mut all, from, exp);
+                self.mark_wraps(&mut all, hir::FnWrapped::Local(rest_local));
+                all
+            }
+        };
+        self.pop_scope();
+        let then = self.let_then(rest_local, rest_of, all, span);
+        // Any other function: called with the arguments its type lists, none.
+        let callee = synth(ast::ExprKind::Ident(name), span);
+        let arrow = wrapper(callee, shape, &Plan::one(Vec::<Arg>::new()), false, span);
+        let mut none = self.closure(&arrow, Some(exp), true);
+        self.mark_converts(&mut none, from, exp);
+        self.mark_wraps(&mut none, hir::FnWrapped::Local(local));
+        self.pop_scope();
+        let cond = self.intrinsic(Intrinsic::IsRestWrapper, vec![borrow(self)], bool_, span);
+        let kind = H::If {
+            cond: Box::new(cond),
+            then: Box::new(then),
+            els: Box::new(none),
+        };
+        let pick = self.mk(kind, exp, span);
+        let mut h = h;
+        self.force_move(&mut h);
+        self.let_then(local, h, pick, span)
+    }
+
+    /// The rest function `callee` (in local `rest`) of a rest wrapper of type `from`, as a rest
+    /// wrapper of type `exp` (both `() => R`): `{ const g = (...args) => callee(...args); () =>
+    /// g() }`, `g` of `exp`'s result and error set.
+    fn rewrapped(
+        &mut self,
+        callee: ast::Expr,
+        rest: hir::LocalId,
+        (from, exp): (TyId, TyId),
+        span: velt_common::Span,
+    ) -> hir::Expr {
+        let TyKind::FnPtr { ret, throws, .. } = self.cx.ty.kind(exp).clone() else {
+            unreachable!("ICE: rewrapped to a non-function");
+        };
+        let rest_ty = self.local_ty(rest);
+        let TyKind::FnPtr { params, .. } = self.cx.ty.kind(rest_ty).clone() else {
+            unreachable!("ICE: rewrapped of a non-function");
+        };
+        let g_ty = self.cx.ty.intern(TyKind::FnPtr {
+            params,
+            ret,
+            throws,
+            rest: true,
+        });
+        let spread = Shape::of(1, true);
+        let inner = wrapper(callee, spread, &spread.same(), false, span);
+        let mut g = self.closure(&inner, Some(g_ty), true);
+        self.mark_wraps(&mut g, hir::FnWrapped::Local(rest));
+        let name = ast::Ident {
+            name: format!("#rest{}", self.f.locals.len()),
+            span,
+        };
+        let local = self.declare_local(&name, g_ty, LocalKind::Const);
+        let none = Shape::of(0, false);
+        let call = synth(ast::ExprKind::Ident(name), span);
+        let arrow = wrapper(call, none, &none.same(), false, span);
+        let mut w = self.closure(&arrow, Some(exp), true);
+        self.mark_converts(&mut w, from, exp);
+        self.mark_wraps(&mut w, hir::FnWrapped::Rest(local));
+        self.cx.note_rest_rewrap(exp, span);
+        self.let_then(local, g, w, span)
+    }
+
+    /// `{ const local = init; value }`.
+    fn let_then(
+        &mut self,
+        local: hir::LocalId,
+        init: hir::Expr,
+        value: hir::Expr,
+        span: velt_common::Span,
+    ) -> hir::Expr {
+        let ty = value.ty;
+        let block = hir::Block {
+            stmts: vec![hir::Stmt {
+                kind: hir::StmtKind::Let {
+                    local,
+                    init: Some(init),
+                },
+                span,
+            }],
+            value: Some(Box::new(value)),
+            span,
+        };
+        self.mk(H::Block(block), ty, span)
+    }
+}
