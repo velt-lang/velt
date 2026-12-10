@@ -1,0 +1,44 @@
+// velt/lang/hooks (internal): the memory of standard output's blocks (stdout_block.velt) on a JS
+// host (`#out-mem`), which has no C library: the runtime's allocator (`velt_rt_alloc`), whose free
+// takes the size the caller keeps in the block's header. Its one thread ends with the module.
+
+import { Ptr } from "velt/ffi/ptr";
+
+declare c("c") function velt_rt_alloc$out(size: u64, align: u64): Ptr<u8> | null;
+declare c("c") function velt_rt_free$out(p: Ptr<u8> | null, size: u64, align: u64): void;
+declare c("c") function memcpy$outmem(
+  dst: Ptr<u8> | null,
+  src: Ptr<u8> | null,
+  n: usize,
+): Ptr<u8> | null;
+
+/** The blocks' alignment: their header's words. */
+const ALIGN: u64 = 8;
+
+/** `n` bytes, or 0 when the allocator has none. */
+export function rawAlloc(n: usize): usize {
+  // SAFETY: no precondition; the caller checks the result.
+  return Ptr.addressOf(unsafe { velt_rt_alloc$out(n as u64, ALIGN) });
+}
+
+/** The `old` bytes at `p` moved into `n` new ones, or 0, leaving them where they were. */
+export function rawRealloc(p: usize, old: usize, n: usize): usize {
+  const to = rawAlloc(n);
+  if (to === 0) {
+    return 0;
+  }
+  // SAFETY: `p` holds `old` bytes and `to` holds `n`, at least as many (the blocks only grow).
+  unsafe {
+    memcpy$outmem(Ptr.orNull<u8>(to), Ptr.orNull<u8>(p), old);
+  }
+  rawFree(p, old);
+  return to;
+}
+
+/** Gives back the `n` bytes at `p`. */
+export function rawFree(p: usize, n: usize): void {
+  // SAFETY: `p` came from `rawAlloc` with `n` bytes, given back once.
+  unsafe {
+    velt_rt_free$out(Ptr.orNull<u8>(p), n as u64, ALIGN);
+  }
+}

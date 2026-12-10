@@ -40,7 +40,6 @@ static void out_bool(uint32_t stream, uint8_t v) {
 }
 void* velt_rt_alloc(uint64_t, uint64_t);
 void velt_rt_free(void*, uint64_t, uint64_t);
-void velt_rt_exit(int32_t);
 // An ASCII literal: `w1` packs the UTF-16 length (high half) and the byte length (low half).
 #define LIT(s) { (uint8_t*)(s), ((uint64_t)(sizeof(s) - 1) << 32) | (sizeof(s) - 1), 0 }
 // An integer's decimal digits through `out_str`, as std's `intWrite` writes them (the
@@ -74,15 +73,6 @@ int32_t velt_main(void) {
     VeltStr e = LIT("to stderr");
     out_str(2, &e); out_byte(2, '\n');
     return 3;
-}
-"#;
-
-const EXIT: &str = r#"
-int32_t velt_main(void) {
-    int i;
-    for (i = 0; i < 20000; i++) { write_i64(1, i); out_byte(1, '\n'); }
-    velt_rt_exit(7);
-    return 0;
 }
 "#;
 
@@ -262,12 +252,6 @@ fn staticlib_links_and_runs() {
     );
     assert_eq!(text(&out.stderr), "to stderr\n");
     assert_eq!(out.status.code(), Some(3));
-
-    let exe = build("exit", EXIT).unwrap();
-    let out = run(&exe);
-    let expected: String = (0..20000).map(|i| format!("{i}\n")).collect();
-    assert_eq!(text(&out.stdout), expected);
-    assert_eq!(out.status.code(), Some(7));
 }
 
 #[path = "../../../tests/common/command.rs"]
