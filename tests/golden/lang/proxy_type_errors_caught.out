@@ -1,0 +1,17 @@
+plain set falsish caught true TypeError: 'set' on proxy: trap returned falsish for property 'n'
+typed set falsish caught true TypeError: 'set' on proxy: trap returned falsish for property 'n'
+class proxy set falsish caught true TypeError: 'set' on proxy: trap returned falsish for property 'x'
+symbol set falsish caught true TypeError: 'set' on proxy: trap returned falsish for property 'Symbol(k)'
+false
+Reflect.set falsish no error
+delete falsish caught true TypeError: 'deleteProperty' on proxy: trap returned falsish for property 'n'
+ownKeys duplicate caught true TypeError: 'ownKeys' on proxy: trap returned duplicate entries
+ownKeys non-object caught true TypeError: CreateListFromArrayLike called on non-object
+ownKeys bad name caught true TypeError: 1 is not a valid property name
+ownKeys missing length caught true TypeError: 'ownKeys' on proxy: trap result did not include 'length'
+Reflect.getOwnPropertyDescriptor non-object caught true TypeError: Reflect.getOwnPropertyDescriptor called on non-object
+Reflect.ownKeys non-object caught true TypeError: Reflect.ownKeys called on non-object
+new Proxy non-object caught true TypeError: Cannot create proxy with a non-object as target or handler
+new Proxy non-object handler caught true TypeError: Cannot create proxy with a non-object as target or handler
+descriptor both caught true TypeError: Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, #<Object>
+end

@@ -97,19 +97,10 @@ impl FnLower<'_, '_> {
                     let r = lw.proxy_receiver(obj, pty);
                     let res = Place::local(lw.temp(avt));
                     let args = vec![(k, any), (v, any), (r, any)];
-                    if !lw.proxy_invoke(velt_common::std_key!(proxy_set), obj, pty, args, &res) {
-                        return;
+                    // A trap answering `false` throws Node's `TypeError` there (strict code).
+                    if lw.proxy_invoke(velt_common::std_key!(proxy_set), obj, pty, args, &res) {
+                        lw.drop_glue(res, any);
                     }
-                    let b = lw.cx.intern(TyKind::Bool);
-                    let ok = lw.any_unbox(&res, any, b);
-                    let (good, bad) = (lw.new_block(), lw.new_block());
-                    lw.branch(ok, good, bad);
-                    lw.switch_to(bad);
-                    lw.panic_msg(
-                        "TypeError: 'set' on proxy: trap returned falsish for a symbol property",
-                    );
-                    lw.terminate(Terminator::Unreachable);
-                    lw.switch_to(good);
                 });
                 super::unit()
             }

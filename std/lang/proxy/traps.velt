@@ -14,7 +14,7 @@ import {
 } from "velt/lang/hooks/keys";
 import { PropertyDescriptor, proxyCompatible, proxyComplete } from "velt/lang/proxy/descriptor";
 import { proxyKey, proxyKeyText, proxyNameText } from "velt/lang/proxy/keys";
-import { Reflect } from "velt/lang/proxy/reflect";
+import { Reflect, reflectSet } from "velt/lang/proxy/reflect";
 import { Proxy } from "velt/lang/proxy";
 
 /**
@@ -28,7 +28,7 @@ export function proxyOwnKeys(p: Proxy): (string | symbol)[] {
   }
   const res = trap(p[PROXY_TARGET]());
   if (res === null || typeof res !== "object") {
-    panic("TypeError: CreateListFromArrayLike called on non-object");
+    throw new TypeError("CreateListFromArrayLike called on non-object");
   }
   if (!Array.isArray(res)) {
     panic(
@@ -43,10 +43,10 @@ export function proxyOwnKeys(p: Proxy): (string | symbol)[] {
     } else if (typeof k === "symbol") {
       key = k as symbol;
     } else {
-      panic(`TypeError: ${proxyNameText(k)} is not a valid property name`);
+      throw new TypeError(`${proxyNameText(k)} is not a valid property name`);
     }
     if (out.includes(key)) {
-      panic("TypeError: 'ownKeys' on proxy: trap returned duplicate entries");
+      throw new TypeError("'ownKeys' on proxy: trap returned duplicate entries");
     }
     out.push(key);
   }
@@ -62,7 +62,7 @@ export function proxyOwnKeys(p: Proxy): (string | symbol)[] {
       }
     }
     if (missing !== null) {
-      panic(`TypeError: 'ownKeys' on proxy: trap result did not include '${missing}'`);
+      throw new TypeError(`'ownKeys' on proxy: trap result did not include '${missing}'`);
     }
   }
   return out;
@@ -89,8 +89,8 @@ export function proxyOwnDescriptor(p: Proxy, key: any): PropertyDescriptor | und
     if (deep) {
       const t = Reflect.getOwnPropertyDescriptor(target, k);
       if (t !== undefined && t.configurable !== true) {
-        panic(
-          `TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned undefined for property '${proxyKeyText(k)}' which is non-configurable in the proxy target`,
+        throw new TypeError(
+          `'getOwnPropertyDescriptor' on proxy: trap returned undefined for property '${proxyKeyText(k)}' which is non-configurable in the proxy target`,
         );
       }
     }
@@ -100,19 +100,19 @@ export function proxyOwnDescriptor(p: Proxy, key: any): PropertyDescriptor | und
   if (deep || r.configurable !== true) {
     const t = Reflect.getOwnPropertyDescriptor(target, k);
     if (!proxyCompatible(r, t)) {
-      panic(
-        `TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property '${proxyKeyText(k)}' that is incompatible with the existing property in the proxy target`,
+      throw new TypeError(
+        `'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property '${proxyKeyText(k)}' that is incompatible with the existing property in the proxy target`,
       );
     }
     if (r.configurable !== true) {
       if (t === undefined || t.configurable === true) {
-        panic(
-          `TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property '${proxyKeyText(k)}' which is either non-existent or configurable in the proxy target`,
+        throw new TypeError(
+          `'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property '${proxyKeyText(k)}' which is either non-existent or configurable in the proxy target`,
         );
       }
       if (r.writable === false && t.writable === true) {
-        panic(
-          `TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurable and writable for property '${proxyKeyText(k)}' which is non-configurable, non-writable in the proxy target`,
+        throw new TypeError(
+          `'getOwnPropertyDescriptor' on proxy: trap reported non-configurable and writable for property '${proxyKeyText(k)}' which is non-configurable, non-writable in the proxy target`,
         );
       }
     }
@@ -138,17 +138,17 @@ export function proxyDefine(p: Proxy, key: any, attributes: PropertyDescriptor):
     const shown = proxyKeyText(k);
     if (t === undefined || (fixed && t.configurable === true)) {
       if (fixed) {
-        panic(
-          `TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property '${shown}' which is either non-existent or configurable in the proxy target`,
+        throw new TypeError(
+          `'defineProperty' on proxy: trap returned truish for defining non-configurable property '${shown}' which is either non-existent or configurable in the proxy target`,
         );
       }
     } else if (!proxyCompatible(attributes, t)) {
-      panic(
-        `TypeError: 'defineProperty' on proxy: trap returned truish for adding property '${shown}'  that is incompatible with the existing property in the proxy target`,
+      throw new TypeError(
+        `'defineProperty' on proxy: trap returned truish for adding property '${shown}'  that is incompatible with the existing property in the proxy target`,
       );
     } else if (fixed && attributes.writable === false && t.writable === true) {
-      panic(
-        `TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property '${shown}' which cannot be non-writable, unless there exists a corresponding non-configurable, non-writable own property of the target object.`,
+      throw new TypeError(
+        `'defineProperty' on proxy: trap returned truish for defining non-configurable property '${shown}' which cannot be non-writable, unless there exists a corresponding non-configurable, non-writable own property of the target object.`,
       );
     }
   }
@@ -170,12 +170,24 @@ export function proxyDeleteProperty(p: Proxy, key: any): boolean {
   if (target instanceof Proxy || Array.isArray(target)) {
     const t = Reflect.getOwnPropertyDescriptor(target, k);
     if (t !== undefined && t.configurable !== true) {
-      panic(
-        `TypeError: 'deleteProperty' on proxy: trap returned truish for property '${proxyKeyText(k)}' which is non-configurable in the proxy target`,
+      throw new TypeError(
+        `'deleteProperty' on proxy: trap returned truish for property '${proxyKeyText(k)}' which is non-configurable in the proxy target`,
       );
     }
   }
   return true;
+}
+
+/** `[[Set]]` of the proxy `p`: the `set` trap's answer (`false` included: `Reflect.set`'s). */
+export function proxySet(p: Proxy, key: any, value: any, receiver: any): boolean {
+  const trap = p.setTrap();
+  if (trap == null) {
+    return reflectSet(p[PROXY_TARGET](), key, value, receiver);
+  }
+  if (typeof key === "string") {
+    return trap(p[PROXY_TARGET](), key, value, receiver);
+  }
+  return trap(p[PROXY_TARGET](), proxyKey(key), value, receiver);
 }
 
 /**

@@ -29,7 +29,7 @@ use super::any_ready::Ready;
 use super::glue::VtableKey;
 use super::operand::proj;
 use super::{ice, FnLower, ScopeKind};
-use crate::vir::{self, BinOp, Callee, Operand, Place, Proj, Rvalue, Terminator, Ty, STR_AGG};
+use crate::vir::{self, BinOp, Callee, Operand, Place, Proj, Rvalue, Ty};
 
 impl super::Cx<'_> {
     /// The prelude's `Proxy` class type, when the program has loaded it.
@@ -167,7 +167,7 @@ impl FnLower<'_, '_> {
     }
 
     /// `[PROXY_SET](key, *value, receiver)` on the proxy `obj` (`value`: the address of an owned
-    /// `any`); a trap answering `false` is Node's `TypeError` (module code is strict).
+    /// `any`), which throws Node's `TypeError` when the trap answers `false` (strict code).
     pub(super) fn proxy_set_direct(
         &mut self,
         (obj, pty, r): (vir::Local, TyId, &Ready),
@@ -180,30 +180,7 @@ impl FnLower<'_, '_> {
         let vp = self.operand_place(value, Ty::Ptr);
         let val = Place::local(self.copy_to_temp(Operand::Copy(proj(&vp, Proj::Deref(avt))), avt));
         let recv = self.proxy_receiver(obj, pty);
-        let v = self.proxy_direct_call(r, obj, pty, vec![(k, any), (val, any), (recv, any)]);
-        let ok = self.ready_bool(v, r.ret);
-        let (good, bad) = (self.new_block(), self.new_block());
-        self.branch(ok, good, bad);
-        self.switch_to(bad);
-        // The key's string for the message (a number key formatted only on this path).
-        let ka = match key {
-            ProxyKey::Str(k) => Operand::Copy(Place::local(k)),
-            ProxyKey::Sym(_) => self.proxy_key_addr("Symbol()"),
-            ProxyKey::Num(n) => {
-                let s = self.temp(Ty::Agg(STR_AGG));
-                let sa = self.addr(Place::local(s));
-                let iv = Operand::Copy(Place::local(n));
-                self.float_text_into(iv, Place::local(s));
-                sa
-            }
-        };
-        self.panic_with_key(
-            "TypeError: 'set' on proxy: trap returned falsish for property '",
-            &ka,
-            "'",
-        );
-        self.terminate(Terminator::Unreachable);
-        self.switch_to(good);
+        self.proxy_direct_call(r, obj, pty, vec![(k, any), (val, any), (recv, any)]);
     }
 
     /// `[PROXY_HAS](key)` on the proxy `obj` (`key`: the address of the key's string).

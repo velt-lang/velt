@@ -23,6 +23,7 @@ import {
 } from "velt/lang/hooks/keys";
 import { anyArgList } from "velt/lang/hooks/any_ops";
 import { anyString } from "velt/lang/hooks/any_text";
+import { proxyCallbackText } from "velt/lang/proxy/keys";
 import { proxyReverse, proxySort } from "velt/lang/proxy/array_order";
 import { arrayMethodApply } from "velt/lang/proxy/array_apply";
 import { arrayMethodName, concatArgs } from "velt/lang/proxy/array_names";
@@ -102,11 +103,9 @@ export function arrayInt(v: any): number {
   return n < 0 ? -Math.floor(-n) : Math.floor(n);
 }
 
-/** `Set(O, key, v, true)` through the proxy `p`: a trap answering `false` is Node's `TypeError`. */
+/** `Set(O, key, v, true)` through `p`: `[PROXY_SET]` throws on a trap answering `false`. */
 export function arraySet(p: Proxy, o: any, key: string, v: any): void {
-  if (!trapSet(p, key, v, o)) {
-    panic(`TypeError: 'set' on proxy: trap returned falsish for property '${key}'`);
-  }
+  trapSet(p, key, v, o);
 }
 
 /**
@@ -344,7 +343,7 @@ export function arrayRel(v: any, len: number, dflt: number): number {
 /** A callback argument, or Node's `TypeError`. */
 export function arrayCallback(f: any): any {
   if (typeof f !== "function") {
-    panic(`TypeError: ${String(f)} is not a function`);
+    throw new TypeError(`${proxyCallbackText(f)} is not a function`);
   }
   return f;
 }

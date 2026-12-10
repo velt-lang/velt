@@ -602,15 +602,15 @@ with_inspect_hooks! {
     /// std/lang/hooks/proxy_equal.velt), from std/lang/equal/generated.velt's `equalDynamic`.
     deep_eq_proxy => lang_hooks_proxy_equal, "deepEqProxy", sig((&any, &any, bool) -> bool);
     /// `delete o.k` / `delete o[k]` of an `any`: a proxy's `deleteProperty` trap (`proxy.rs`).
-    any_delete_proxy => lang_hooks_proxy, "anyDeleteProxy", sig((&any, move any) -> bool);
+    any_delete_proxy => lang_hooks_proxy, "anyDeleteProxy", sig((&any, move any) -> bool throws TypeError);
     /// `delete o[KEY]` of an `any` with a symbol constant `KEY` (`velt_sema` `proxy.rs`).
-    any_delete_sym => lang_hooks_proxy, "anyDeleteSym", sig((&any, move string, symbol) -> bool);
+    any_delete_sym => lang_hooks_proxy, "anyDeleteSym", sig((&any, move string, symbol) -> bool throws TypeError);
     /// `Object.entries(o)` of an `any` that may be a proxy.
-    any_entries_proxy => lang_hooks_proxy, "anyEntriesProxy", sig((move any) -> [tuple(string, any)]);
+    any_entries_proxy => lang_hooks_proxy, "anyEntriesProxy", sig((move any) -> [tuple(string, any)] throws TypeError);
     /// Whether `for (const k in o)` of an `any` visits `k` at its turn (`for_in_proxy.rs`).
-    any_for_in_has => lang_hooks_proxy, "anyForInHas", sig((&any, move string) -> bool);
+    any_for_in_has => lang_hooks_proxy, "anyForInHas", sig((&any, move string) -> bool throws TypeError);
     /// The keys `for (const k in o)` of an `any` visits (`velt_sema` `for_in_proxy.rs`).
-    any_for_in_keys => lang_hooks_proxy, "anyForInKeys", sig((&any) -> [string]);
+    any_for_in_keys => lang_hooks_proxy, "anyForInKeys", sig((&any) -> [string] throws TypeError);
     /// `o[k]` of an `any` with a key that may be a symbol (`dynamic_member.rs`, `dynamic_write.rs`).
     any_get_key => lang_hooks_proxy, "anyGetKey", sig((move any, &any) -> any);
     /// `o[KEY]` of an `any` with a symbol constant `KEY` (`dynamic_member.rs`, `dynamic_write.rs`).
@@ -618,19 +618,19 @@ with_inspect_hooks! {
     /// `k in o` of an `any` with a key that may be a symbol (`velt_sema` `proxy.rs`).
     any_has_key => lang_hooks_proxy, "anyHasKey", sig((&any, &any) -> bool);
     /// `Object.hasOwn(o, k)` of an `any` that may be a proxy.
-    any_has_own_proxy => lang_hooks_proxy, "anyHasOwnProxy", sig((move any, move union(string, symbol)) -> bool);
+    any_has_own_proxy => lang_hooks_proxy, "anyHasOwnProxy", sig((move any, move union(string, symbol)) -> bool throws TypeError);
     /// `Object.hasOwn(o, KEY)` of an `any` with a symbol constant `KEY` (`object_own.rs`).
-    any_has_own_sym => lang_hooks_proxy, "anyHasOwnSym", sig((&any, &string, symbol) -> bool);
+    any_has_own_sym => lang_hooks_proxy, "anyHasOwnSym", sig((&any, &string, symbol) -> bool throws TypeError);
     /// `KEY in o` of an `any` with a symbol constant `KEY` (`velt_sema` `proxy.rs`).
     any_has_sym => lang_hooks_proxy, "anyHasSym", sig((&any, &string, symbol) -> bool);
     /// `Array.isArray(o)` of an `any` where proxies exist (`object_builtins.rs`, `dynamic*.rs`).
     any_is_array_proxy => lang_hooks_proxy, "anyIsArrayProxy", sig((&any) -> bool);
     /// `o[k] = v` of an `any` with a key that may be a symbol (`velt_sema` `dynamic_write.rs`).
-    any_set_key => lang_hooks_proxy, "anySetKey", sig((move any, &any, move any) -> void);
+    any_set_key => lang_hooks_proxy, "anySetKey", sig((move any, &any, move any) -> void throws TypeError);
     /// `o[KEY] = v` of an `any` with a symbol constant `KEY` (`velt_sema` `dynamic_write.rs`).
-    any_set_sym => lang_hooks_proxy, "anySetSym", sig((move any, &string, symbol, move any) -> void);
+    any_set_sym => lang_hooks_proxy, "anySetSym", sig((move any, &string, symbol, move any) -> void throws TypeError);
     /// `Object.values(o)` of an `any` that may be a proxy.
-    any_values_proxy => lang_hooks_proxy, "anyValuesProxy", sig((move any) -> [any]);
+    any_values_proxy => lang_hooks_proxy, "anyValuesProxy", sig((move any) -> [any] throws TypeError);
     /// `o.key` of a class getter on an instance brand holding a typed proxy (`proxy_getters.rs`).
     brand_getter_read => lang_hooks_proxy, "brandGetterRead", sig((move any, move string) -> any);
     /// `has_own_property` where proxies exist (`velt_sema` `proxy.rs`, `velt_vir` `any_proxy.rs`).
@@ -640,20 +640,21 @@ with_inspect_hooks! {
     /// `"k" in x` of a typed proxy: its `has` trap (`velt_sema` `proxy.rs`).
     proxy_has => lang_hooks_proxy, "proxyHas", sig((&any, move string) -> bool);
     /// `Object.hasOwn(x, k)` of a typed proxy: its `getOwnPropertyDescriptor` trap.
-    proxy_has_own_of => lang_hooks_proxy, "proxyHasOwnOf", sig((move any, move string) -> bool);
+    proxy_has_own_of => lang_hooks_proxy, "proxyHasOwnOf", sig((move any, move string) -> bool throws TypeError);
     /// `Object.keys(x)` of a typed proxy: the keys its traps list (`velt_sema` `proxy.rs`).
-    proxy_keys_of => lang_hooks_proxy, "proxyKeysOf", sig((&any) -> [string]);
-    /// `new Proxy(target, handler)` with a handler typed `any` (`velt_sema` `proxy.rs`).
-    proxy_new_any => lang_hooks_proxy, "proxyNewAny", sig((move any, move any) -> any);
+    proxy_keys_of => lang_hooks_proxy, "proxyKeysOf", sig((&any) -> [string] throws TypeError);
+    /// `new Proxy(target, handler)` with a handler typed `any` (`velt_sema` `proxy.rs`): a target or
+    /// handler that is not an object is Node's `TypeError`.
+    proxy_new_any => lang_hooks_proxy, "proxyNewAny", sig((move any, move any) -> any throws TypeError);
     /// `f.call(o)` of a class's method read through `any`, which reads the member again: a
     /// proxy `o` is not supported, whose `get` trap would run twice.
     proxy_call_check => lang_hooks_proxy, "proxyCallCheck", sig((&any) -> void);
     /// `{ ...x }` of an object in a program that makes proxies: a typed proxy is not supported.
     proxy_spread_check => lang_hooks_proxy, "proxySpreadCheck", sig((&any) -> void);
     /// `{ ...o }` of an `any` that may be a proxy: its enumerable own entries.
-    spread_any_proxy => lang_hooks_proxy, "spreadAnyProxy", sig((&mut Record(string, any), move any) -> void);
+    spread_any_proxy => lang_hooks_proxy, "spreadAnyProxy", sig((&mut Record(string, any), move any) -> void throws TypeError);
     /// `rest_any` in a program that loads `Proxy`.
-    rest_any_proxy => lang_hooks_proxy, "restAnyProxy", sig((move any, &any) -> any);
+    rest_any_proxy => lang_hooks_proxy, "restAnyProxy", sig((move any, &any) -> any throws TypeError);
 
     // Outside lang/hooks, defined where what they need is (none is exported to programs):
     // lang/proxy/array.velt: an array method read through a proxy.
