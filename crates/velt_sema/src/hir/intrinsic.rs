@@ -43,6 +43,7 @@ pub enum Intrinsic {
     ArrayZeroed,
     /// `xs.length` (user-visible) `-> usize`
     ArrayLen,
+    SpreadLen, // `ArrayLen` of `[...xs]`'s source; stops on the `undefined` box (#4320).
     /// `xs.push(x)` (user-visible), `x` Owned
     ArrayPush,
     /// `xs.pop()` (user-visible) `-> T | null`
@@ -168,9 +169,8 @@ pub enum Intrinsic {
     /// a value made before, `v` with its frozen mark set (rt_abi.md `RC_FROZEN`): its type's
     /// checked writes throw (#2623)
     Freeze,
-    /// `(v: borrow T) -> bool`: `Object.isFrozen(v)`, the mark of a freezable type's value or of
-    /// an array (#3513); true for a primitive and for a frozen literal's type (readonly fields),
-    /// else false (#2623)
+    /// `(v: borrow T) -> bool`: `Object.isFrozen(v)`, a freezable value's or array's mark (#3513);
+    /// true for a primitive and for a frozen literal's type (readonly fields), else false (#2623)
     IsFrozen,
     IsRestWrapper, // `(f: borrow fn) -> bool`: `FnWrapped::Rest`, or a rest entry? (#4412, #4681)
     RestOf, // `(f: borrow) -> (...args: unknown[]) => R`, owned: its function or entry, shared.

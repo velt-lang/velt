@@ -262,7 +262,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The type of velt/lang/proxy's `ArrayMethod`, when the program has it.
-    fn array_method_ty(&mut self) -> Option<TyId> {
+    pub(super) fn array_method_ty(&mut self) -> Option<TyId> {
         let d = self
             .cx
             .hir

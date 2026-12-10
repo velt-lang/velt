@@ -1,0 +1,12 @@
+// velt/text (internal): `RegExpInspect`, what a regex's `[INSPECT]()` returns.
+
+/**
+ * What a `RegExp`'s `[INSPECT]()` returns: `console.log` prints its `text` (`/a/g`, a subclass's
+ * `Sub /a/g`), and `%o` (Node's `showHidden`) the hidden `lastIndex` after it within the depth
+ * limit: `/a/g { [lastIndex]: 0 }`. crates/velt_vir/src/lower/glue/format_inspect.rs knows it
+ * by name.
+ */
+export struct RegExpInspect {
+  text: string;
+  lastIndex: number;
+}

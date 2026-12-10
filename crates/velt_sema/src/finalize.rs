@@ -330,6 +330,7 @@ fn adt_def(cx: &mut Ctx, d: DefId, memo: &mut FxHashMap<DefId, Vec<Option<hir::E
     let to_string = hooks::final_hook(cx, d, &self_args, hooks::TO_STRING).map(|h| h.0);
     let to_json = hooks::final_hook(cx, d, &self_args, hooks::TO_JSON).map(|h| h.0);
     let inspect = hooks::final_hook(cx, d, &self_args, hooks::INSPECT).map(|h| h.0);
+    let accessors = crate::shown_accessors::shown_accessors(cx, d);
     AdtDef {
         name,
         kind,
@@ -348,6 +349,7 @@ fn adt_def(cx: &mut Ctx, d: DefId, memo: &mut FxHashMap<DefId, Vec<Option<hir::E
         to_string,
         to_json,
         inspect,
+        accessors,
         vtable,
         span,
     }
