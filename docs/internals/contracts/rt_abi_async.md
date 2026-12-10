@@ -1075,7 +1075,8 @@ It exposes:
   the JIT registers it with `JITBuilder::symbol`. A test checks it contains every `velt_rt_*` name
   in the tables of rt_abi.md and this file. Other symbols (`memcpy`, `fmod`, ...) resolve from the
   process.
-- `entry::run_main(velt_main)`: what `main` does (runtime init, call, flush stdout) → exit code.
+- `entry::run_main(velt_main)`: the JIT program's run (its `velt_main`, which starts with std's
+  `processStart` and flushes stdout, then the host's leak counters) → exit code.
 
 On Windows x64 the JIT (`velt_codegen_cl::DevSession`) registers each loaded program's unwind
 info with `RtlAddFunctionTable` (code and records in one arena), so stack walks get through JIT

@@ -60,8 +60,8 @@ that call them link them.
 `velt` links debug builds against the shared runtime when it is installed
 (`crates/velt_rt_shared`): the same sources as a shared library without `main`
 (`libvelt_rt_shared.so` / `.dylib`, `velt_rt_shared.dll` + import library
-`velt_rt_shared.dll.lib`). The executable's `main` comes from a small generated object
-(`velt_codegen_cl::emit_entry_object`) that calls `velt_rt_start(argc, argv, velt_main)`:
+`velt_rt_shared.dll.lib`). The executable's `main`, as with the static runtime, comes from a small
+generated object (`velt_codegen_cl::emit_entry_object`) that returns `velt_main()`:
 
 ```
 cc -pie -o prog prog.o prog.entry.o -L<dir> -lvelt_rt_shared -Wl,-rpath,<dir> -lm -lc

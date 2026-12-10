@@ -64,11 +64,15 @@ fn build_native(name: &str, p: &hir::Program) -> PathBuf {
     std::fs::create_dir_all(&dir).expect("tmp dir");
     let obj_path = dir.join(format!("{name}.o"));
     std::fs::write(&obj_path, obj).expect("write object");
+    // The C `main`, which calls `velt_main`: the runtime has none (#2196 M3).
+    let entry = velt_codegen_cl::emit_entry_object(&target).unwrap_or_else(|e| panic!("{e}"));
+    let entry_path = dir.join(format!("{name}.entry.o"));
+    std::fs::write(&entry_path, entry).expect("write entry object");
     let exe = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
     let runtime = velt_link::find_runtime_lib(&target).expect("runtime library");
     velt_link::link(&velt_link::LinkRequest {
         target: &target,
-        objects: &[obj_path],
+        objects: &[obj_path, entry_path],
         runtime_lib: &runtime,
         output: &exe,
         release: false,

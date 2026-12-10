@@ -6,15 +6,16 @@ from VIR (`vir::ExternFn` entries created by lowering). All pointers are 64-bit.
 listed.
 
 ## Process entry
-- The runtime defines the C `main(argc, argv)`, compiled out under `cfg(test)` (the unit-test
-  harness has its own), in `velt_rt_host` (the `velt dev` JIT host) and in `velt_rt_shared` (the
-  shared runtime of debug builds). It initializes the runtime, stores args, calls `velt_main`,
-  flushes stdout, returns its result.
+- The runtime defines no `main` (#2196 M3). The compiler links a small entry object into every
+  native executable, whatever runtime it links (velt_codegen_cl `emit_entry_object`, one per
+  target): `int main(int argc, char **argv) { return velt_main(); }`. std reads the arguments from
+  the OS itself (std/process/args_read.velt).
 - Generated code exports `int32_t velt_main(void)` (created by lowering; returns 0 for `void`
-  mains).
-- `int velt_rt_start(int argc, char** argv, int32_t (*entry)(void))` does what `main` does with
-  `entry` as the program's main. The shared runtime (debug builds) has no `main`: the compiler
-  emits a small entry object whose `main` calls `velt_rt_start(argc, argv, &velt_main)`.
+  mains). On a native target its first call is std's `processStart` (std/lang/hooks/exit.velt:
+  `SIGPIPE` ignored on macOS and Linux); at each of its returns it flushes stdout. WebAssembly
+  keeps velt_rt_wasm's entry (`__main_void`, `velt_start`).
+- The `velt dev` host runs a JIT program with `velt_rt_host::entry::run_main(velt_main)`: the call,
+  then the host's leak counters (`VELT_RC_STATS`).
 
 ## Strings
 Strings are immutable values ([design/semantics.md](../design/semantics.md)): copying one never
@@ -409,7 +410,8 @@ at the record's address (velt_vir `push_symbol`).
 ## CPU check
 
 std's start-up hook `cpuStart` (std/lang/hooks/cpu.velt, velt_common `std_hooks` `cpu_start`),
-which `velt_main` calls right after `velt_rt_statics` and before any other Velt code, does the
+which `velt_main` calls right after `processStart` (and `velt_rt_statics` under the JIT) and before
+any other Velt code, does the
 check the runtime's `velt_rt_check_cpu` did until #3222 step 3 (its Rust, `velt_rt` `cpu.rs`, is
 deleted), in every build for x86-64 and arm64, Cranelift's too (`#cpu-start` picks the
 architecture's detection; on wasm it does nothing). The hook and everything it reaches run before

@@ -1,9 +1,7 @@
 velt_rt VELT_RT_DEBUG_BUILD
-velt_rt main
 velt_rt velt_rt_alloc
 velt_rt velt_rt_free
 velt_rt velt_rt_realloc
-velt_rt velt_rt_start
 velt_rt velt_rt_statics
 velt_rt_wasm __main_void
 velt_rt_wasm velt_start

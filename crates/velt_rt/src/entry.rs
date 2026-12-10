@@ -1,51 +1,23 @@
-//! Process entry: the C `main` that the platform CRT start-up code calls
-//! (`mainCRTStartup` on Windows MSVC, `__libc_start_main`/`_start` on Linux, `dyld` on macOS).
+//! The run of a JIT-compiled program in the `velt dev` host (`velt_rt_host` only): its
+//! `velt_main`, then the end the host owns, the counters' report.
 //!
-//! Generated code provides `int32_t velt_main(void)`. The runtime owns `main` so that executables
-//! need nothing but `<program>.o + velt_rt + native libs`.
-//!
-//! `main` is compiled out under `cfg(test)` so the unit-test harness (which has its own `main`)
-//! links, in `velt_rt_host` (the same sources linked into `velt` for the `velt dev` JIT
-//! host, which calls [`run_main`] with JIT-compiled code), and in `velt_rt_shared` (the shared
-//! library debug builds link: a DLL/dylib cannot leave `velt_main` undefined, so there the
-//! executable carries a small generated `main` that passes `velt_main` to [`velt_rt_start`]). The *non-test* `velt_rt` rlib still
-//! contains `main`, so Rust integration tests must not link it: the ABI tests are compiled into
-//! the unit-test binary instead (see `lib.rs`), and tests/link_check.rs uses the staticlib only.
-//! The command-line arguments are std's (std/process/args_read.velt reads them from the OS): `main`
-//! and [`velt_rt_start`] take `argc`/`argv` and leave them.
+//! A linked executable's start and end are std's (#2196 M3): its C `main` is a small object the
+//! compiler links into every native executable (velt_codegen_cl `entry.rs`), which calls
+//! `velt_main`; `velt_main` begins with std's `processStart` and ends with stdout's flush and, in a
+//! build with std's checking allocator, its counters and checks (std/lang/hooks/heap.velt). Only
+//! the JIT allocates through the runtime, so only its counters are reported here, and only it
+//! hands over the process statics (`velt_rt_statics`). Both go once `velt dev` allocates through
+//! std's heap hooks, or with the host (M4).
 
-/// Initialize runtime state. Called by `main` before `velt_main`.
-pub fn init() {
-    crate::panic::install_hook();
-    ignore_sigpipe();
-}
-
-/// Writing to a socket whose peer is gone must fail with `EPIPE`, not kill the process: std's
-/// reactor writes with plain `write(2)` on Linux (macOS sockets opt out with `SO_NOSIGPIPE`), so a
-/// server whose client hung up died of `SIGPIPE`. Rust's own start-up does the same.
-fn ignore_sigpipe() {
-    #[cfg(unix)]
-    // SAFETY: setting a signal disposition to SIG_IGN has no preconditions.
-    unsafe {
-        libc::signal(libc::SIGPIPE, libc::SIG_IGN);
-    }
-}
-
-/// Run a program: initialize the runtime, call its `velt_main` (which flushes stdout before it
-/// returns, std/lang/hooks/stdout.velt); returns the exit code. What `main` does for linked
-/// executables, and what the JIT host does with JIT code.
+/// Run a JIT program: its `velt_main` (which flushes stdout before it returns,
+/// std/lang/hooks/stdout.velt), then the counters' report; returns the exit code.
 pub fn run_main(velt_main: extern "C" fn() -> i32) -> i32 {
-    init();
     let code = velt_main();
     finish(code)
 }
 
-/// What happens once `main` returned `code`: the program's end (returns its exit code). A linked
-/// program's allocations, their counts and checks are std's (std/lang/hooks/heap_check.velt, whose
-/// end `velt_main` calls); only the JIT's go through the runtime's allocator, whose counters the
-/// host reports here.
+/// What happens once `velt_main` returned `code`: the host's leak counters, then the code.
 fn finish(code: i32) -> i32 {
-    #[cfg(velt_rt_host)]
     if code == 0 {
         // The leak counters see what the runtime keeps per process as freed (std dropped module
         // state and function properties already: module_blocks.velt, fn_props_env.velt).
@@ -55,7 +27,6 @@ fn finish(code: i32) -> i32 {
         }
         crate::str::stats::freeze();
     }
-    #[cfg(velt_rt_host)]
     crate::str::stats::report();
     code
 }
@@ -64,12 +35,11 @@ fn finish(code: i32) -> i32 {
 static STATICS_DROP: std::sync::atomic::AtomicPtr<()> =
     std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 
-/// `velt_rt_statics(t)` (rt_abi.md "Process statics"): under the JIT and on WebAssembly,
-/// `velt_main` hands over, first thing, the table of its process statics (`statics.rs`; a linked
-/// native program hands its table to std's `heapEnd` instead): the generated function that
-/// releases the references its static atomics hold (an `Atomic<shared<T> | null>` module constant made with
-/// `null`), which the runtime calls at exit when it drops the module state, for the leak
-/// counters.
+/// `velt_rt_statics(t)` (rt_abi.md "Process statics"): under the JIT, `velt_main` hands over, first
+/// thing, the table of its process statics (`statics.rs`; a linked native program hands its table
+/// to std's `heapEnd` instead): the generated function that releases the references its static
+/// atomics hold (an `Atomic<shared<T> | null>` module constant made with `null`), which the host
+/// calls at exit when it drops the module state, for the leak counters.
 ///
 /// # Safety
 /// `t` points at a table laid out as [`crate::statics::Statics`], at least `size` bytes, whose
@@ -85,7 +55,6 @@ pub unsafe extern "C" fn velt_rt_statics(t: *const crate::statics::Statics) {
 /// At exit, for the leak counters only: the static atomics' references, after the module state.
 /// Among them is `velt/sync/epoch`'s registry, whose lists hold the values retired and not yet
 /// dropped. A linked program's own end does this (std/lang/hooks/heap_check.velt `blockEnd`).
-#[cfg(velt_rt_host)]
 fn statics_drop_at_exit() {
     let f = STATICS_DROP.swap(std::ptr::null_mut(), std::sync::atomic::Ordering::Acquire);
     if !f.is_null() {
@@ -93,45 +62,4 @@ fn statics_drop_at_exit() {
         let f: extern "C" fn() = unsafe { std::mem::transmute::<*mut (), extern "C" fn()>(f) };
         f();
     }
-}
-
-#[cfg(not(any(test, velt_rt_host, velt_rt_shared)))]
-extern "C" {
-    fn velt_main() -> i32;
-}
-
-#[cfg(not(any(test, velt_rt_host, velt_rt_shared)))]
-///
-/// # Safety
-/// Called by the C runtime with `argc` valid NUL-terminated strings in `argv`.
-#[no_mangle]
-pub unsafe extern "C" fn main(
-    argc: std::ffi::c_int,
-    argv: *const *const std::ffi::c_char,
-) -> std::ffi::c_int {
-    /// Safe wrapper for the generated entry point.
-    extern "C" fn program() -> i32 {
-        // SAFETY: provided by the generated object, contract `int32_t velt_main(void)`.
-        unsafe { velt_main() }
-    }
-    velt_rt_start(argc, argv, program)
-}
-
-/// Run the program whose entry point is `entry` (`argc`/`argv` are not used): what
-/// `main` does. Exported for executables linked against the shared runtime, whose own `main`
-/// (generated, see `velt_codegen_cl::emit_entry_object`) calls it with `velt_main`.
-///
-/// # Safety
-/// `argv` must hold `argc` valid NUL-terminated strings; `entry` follows the `velt_main` contract.
-#[no_mangle]
-pub unsafe extern "C" fn velt_rt_start(
-    argc: std::ffi::c_int,
-    argv: *const *const std::ffi::c_char,
-    entry: extern "C" fn() -> i32,
-) -> std::ffi::c_int {
-    #[cfg(feature = "mimalloc")]
-    crate::mem::configure();
-    // std reads the arguments from the OS itself (std/process/args_read.velt).
-    let _ = (argc, argv);
-    run_main(entry)
 }

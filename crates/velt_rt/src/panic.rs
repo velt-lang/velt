@@ -1,7 +1,8 @@
-//! The runtime's own failures: the hook that turns internal Rust panics into `panic: <msg>` with
-//! exit code 101, as a Velt panic ends (std/lang/hooks/panic.velt
-//! `panicExit`, which generated code calls). Internal Rust panics never unwind across the C ABI:
-//! the hook installed by [`install_hook`] exits the process before unwinding starts.
+//! The runtime's own fatal errors (an allocation it cannot make, an array too long): reported as a
+//! Velt panic ends, `panic: <msg>` with exit code 101 (std/lang/hooks/panic.velt `panicExit`, which
+//! generated code calls). A Rust panic inside the runtime is a bug: with no hook of the runtime's
+//! (a program's start is std's, #2196 M3), Rust reports it and the process aborts, since a panic
+//! never unwinds across the C ABI.
 //!
 //! Where an error was thrown and the one report of an uncaught error are std's
 //! (std/lang/hooks/uncaught.velt).
@@ -28,26 +29,6 @@ fn die(msg: &[u8]) -> ! {
 #[cold]
 pub fn fatal(msg: &str) -> ! {
     die(msg.as_bytes())
-}
-
-/// Make Rust panics inside the runtime (bugs, or M3 tasks) report `panic: <msg>` and exit 101
-/// instead of unwinding into generated code.
-pub fn install_hook() {
-    std::panic::set_hook(Box::new(|info| {
-        let payload = info.payload();
-        let msg = if let Some(s) = payload.downcast_ref::<&str>() {
-            s.to_string()
-        } else if let Some(s) = payload.downcast_ref::<String>() {
-            s.clone()
-        } else {
-            "Box<dyn Any>".to_string()
-        };
-        let msg = match info.location() {
-            Some(l) => format!("{msg} (runtime: {}:{})", l.file(), l.line()),
-            None => msg,
-        };
-        die(msg.as_bytes())
-    }));
 }
 
 #[cfg(test)]

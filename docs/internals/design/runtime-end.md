@@ -40,11 +40,11 @@ Besides `main` and the debug runtime's marker `VELT_RT_DEBUG_BUILD` (below), on 
 | Area | Symbols | Callers | Leaves with |
 |---|---|---|---|
 | Live views | `velt_rt_view_get`, `_put`, `_remove`, `velt_rt_array_view_get`, `_put`, `_remove`, `_cold` | velt_vir | D3 ([#4027](https://github.com/velt-lang/velt/issues/4027)) |
-| Exit | `velt_rt_exit` | velt_codegen_cl; std: 16 files (`lang/hooks/heap.velt`, `panic.velt`, `module_blocks.velt`, `unwind*.velt`, `sched_exit.velt`, …) | M3 (below), once K S4 and L take the string counters' report and the quarantine check |
+| Exit | `velt_rt_exit` | gone with M3a: std's `endProcess` (`lang/hooks/exit.velt`) | done |
 | Strings | `velt_rt_str_concat`, `_append`, `_clone`, `_own`, `_drop` | velt_vir, velt_opt, velt_codegen_cl and velt_codegen_llvm (inline fast paths of `concat` and `drop`), veltc; std: `_own` in `lang/hooks/panic.velt`, `lang/string/byte_slice.velt`, `case_out.velt` | K: S3, S4 ([string-core.md](string-core.md); #4358, #4392, #4512) |
 | The builder | `velt_rt_strbuf_new`, `_adopt`, `_commit`, `_push_str`, `_push_bytes`, `_push_words`, `_push_u8s`, `_push_bool`, `_push_byte`, `_finish`, `_drop` | velt_vir, velt_opt, velt_sema (`_push_words`), veltc; std: about 24 files that build text (JSON, `lang/bytes/*`, inspect, number text) | K: S2 with S4 |
 | Memory | `velt_rt_alloc`, `velt_rt_realloc`, `velt_rt_free` | velt_vir, velt_opt (`heap_calls` makes release builds call std's `lang/hooks/heap.velt`), velt_codegen_llvm (allocator attributes), velt_sema, veltc (`driver/heap_hooks.rs`) | L |
-| Entry and statics | `velt_rt_start`, `velt_rt_statics` | `velt_rt_start`: velt_codegen_cl (`entry.rs`, the entry object of shared-runtime builds). `velt_rt_statics`: velt_vir (`lower/rt.rs`, `static_atomic.rs`: `velt_main`'s first call), veltc, velt_common; std: `lang/hooks/process_statics.velt` | M2, M3 below |
+| Entry and statics | `velt_rt_statics` (`velt_rt_start` and `main` gone with M3b) | `velt_rt_statics`: the JIT's `velt_main` only (velt_vir `lower/rt.rs`, `static_atomic.rs`), for the host's counters | M2 below |
 
 Gone since this note was first written (57 then): the output, the latch and shared promises,
 top-level await's mark, the cell checks, `velt_rt_str_join`, `_from_bool`, `_cmp`,
@@ -64,10 +64,7 @@ Besides its exports, velt_rt holds what no other track names:
 
 | Piece | Where | What uses it |
 |---|---|---|
-| The C `main` | `entry.rs` (not in `velt_rt_host` and `velt_rt_shared` builds) | the platform's start-up code of every executable linked against the static runtime |
-| A run's start and end | `entry.rs` `init`, `finish`, `run_main` | `main`, `velt_rt_start`, and veltc's `dev/host.rs` (`velt_rt_host::entry::run_main`) |
-| The Rust panic hook | `panic.rs` `install_hook` | `init`: reports a panic of the runtime's Rust as `panic: <msg>`, exit 101 |
-| `SIGPIPE` ignored | `entry.rs` `ignore_sigpipe` | `init`, on Unix |
+| A JIT run's end | `entry.rs` `run_main`, `finish` (`velt_rt_host` only) | veltc's `dev/host.rs` and `generate/host.rs`: the host's leak counters after `velt_main` |
 | The global allocator | `lib.rs`: mimalloc, or `debug_alloc::DebugAlloc` over it in a debug runtime | every Rust allocation of the runtime and, in `velt_rt_host`, of `velt` itself: veltc names no `#[global_allocator]` of its own |
 | The debug runtime's marker | `build_profile.rs` `VELT_RT_DEBUG_BUILD` | velt_link `runtime_profile.rs`: warns when a release build links a debug runtime; `velt doctor` |
 | The debug counters | `str/stats.rs` | `finish` (`VELT_RC_STATS`, the leak counters of the golden tests) |
@@ -87,8 +84,8 @@ features would be unified across the workspace and strip `main` from the static 
   modules that `velt dev` loads (velt_link `hook_library.rs`) calls this same runtime.
 - **`velt_rt_shared`** is a `cdylib` (`libvelt_rt_shared.so`, `.dylib`, `velt_rt_shared.dll`).
   Debug builds link it instead of the static runtime, which takes milliseconds instead of seconds
-  (velt_link `shared.rs`). Since a shared library cannot leave `velt_main` undefined, the
-  executable carries a generated `main` (velt_codegen_cl `entry.rs`) that calls `velt_rt_start`.
+  (velt_link `shared.rs`). The executable's `main` is the generated entry object every native
+  executable carries (velt_codegen_cl `entry.rs`).
 
 Both go when `crates/velt_rt/src` has nothing left to build.
 
@@ -160,31 +157,27 @@ exception (below).
 
 ### Entry in std
 
-Every native executable gets an entry object whose `main(argc, argv)` returns
-`processMain(velt_main)`, a std hook of a new file `std/lang/hooks/process_main.velt`. The object
-names only `main`, `velt_main` and `processMain`, so it is the same for every program of a target:
-it is a cached object (and a shipped one in a toolchain), like std's prebuilt objects, not code
-generated in each build. Shared-runtime builds get such an object already (velt_codegen_cl
-`entry.rs`, which calls `velt_rt_start`). What `init` and `finish` do moves as follows:
+Done with M3b, in the shape accepted on #2196 (comment 7458365985) in place of a
+`processMain(velt_main)`: `velt_main` itself calls std at its start and end, and the entry object
+only calls `velt_main`. Every native executable gets that object, `int main(int argc, char **argv)
+{ return velt_main(); }` (velt_codegen_cl `entry.rs`, linked by veltc `link.rs`). It names nothing
+of std's, so it is the same for every program of a target. What `init` and `finish` did:
 
 | In velt_rt (`entry.rs`) | In std |
 |---|---|
-| `mem::configure()` (mimalloc options) | `processMain`'s first call: `mi_option_set_default` through `declare c` |
-| the Rust panic hook | nothing: no Rust code is left to panic |
-| `init_stdout()` | already std's with the stdout writer |
-| `ignore_sigpipe()` | `signal(SIGPIPE, SIG_IGN)` through `declare c`, on Unix |
-| `debug_alloc::claim_faults()`, `check_quarantine()` | the debug allocator in std (track L) |
-| `stats::freeze`, `report` (strings and output) | the counters in std (K S4, the stdout writer) |
-| `statics_drop_at_exit()` | a call of the address `processStatics` stored |
-| `flush_stdout()` | std's writer's flush |
+| `mem::configure()` (mimalloc options) | `heapStart`'s `blockStart` (heap_mimalloc.velt), `velt_main`'s call in every native build with the heap hooks |
+| the Rust panic hook | none: a Rust panic in the runtime's remaining code is a bug, which aborts with Rust's message |
+| `ignore_sigpipe()` | `processStart` (std/lang/hooks/exit.velt, `#process-start`), `velt_main`'s first call on a native target: `signal(SIGPIPE, SIG_IGN)` through `declare c` on macOS and Linux |
+| `debug_alloc::claim_faults()`, `check_quarantine()`, `stats::freeze`, `report`, `statics_drop_at_exit()` | `heapStart`, `heapEnd`, `heapExit` of std's checking allocator (L B1) |
+| `flush_stdout()` | std's writer's flush at `velt_main`'s returns |
 
 `argc` and `argv` stay unused: std reads the arguments from the OS
-(`std/process/args_read.velt`). `velt_rt_start`, the C `main` in Rust and `entry.rs` go.
+(`std/process/args_read.velt`).
 
-`velt dev` starts its programs with `velt_rt_host::entry::run_main` until the JIT has the library
-of the next section. From the entry's move on, the host calls `processMain` instead, compiled into
-the JIT program the way #4279 compiles in a module the library lacks, and it passes the JIT's
-`velt_main`. The JIT step then moves `processMain` into the library with the other modules.
+`velt dev` still runs its programs with `velt_rt_host::entry::run_main`, which calls `velt_main`
+(and so `processStart`) and then reports the host's counters, as the JIT's allocations are still
+the runtime's. That end and `velt_rt_statics` go once the JIT allocates through std's heap hooks,
+or with the host (M4).
 
 ### `velt dev` once `velt_rt_host` is gone
 
@@ -298,7 +291,7 @@ debug and release; within 3 percent).
 |---|---|---|---|
 | M1 the thread yield | nothing | `velt_rt_thread_yield` (both crates): std calls `sched_yield` (POSIX) or `SwitchToThread` (Windows) through `declare c`, and nothing on WebAssembly's one thread | the contended lock benchmarks that reach `std/sync/backoff.velt` (bench/concurrent_map, bench/atomics, with `VELT_THREADS` above 1: at 1 they spin), on Linux; on Windows wall clock, interleaved. `cargo test -p veltc --test c_headers` checks the new C declarations |
 | M2 statics without a table | first part done with K S4's end (the table's `str_epoch` slot, velt_rt_wasm's `velt_rt_statics`) and L B1 (a linked native program makes no `velt_rt_statics` call; its table is `heapEnd`'s); the rest needs the JIT host's counters gone (M4), or the JIT's `velt_main` handing the release to a std hook | velt_rt's `velt_rt_statics`, `statics.rs`; `Rt::Statics` becomes the `processStatics` hook call | the exit path under `VELT_RC_STATS`; the leak-counter goldens for correctness |
-| M3 entry in std | the stdout writer, I, L (B1: the quarantine check and the guard in std), M2 | `main`, `velt_rt_start`, `entry.rs` (with `run_main`), the panic hook, `velt_rt_exit` (std's `processExit`); every executable gets the entry object; `velt dev` calls `processMain` compiled into the program | hello's run instructions (start and exit), executable size, build cost of hello and app10k (debug and release), and the start of `velt dev` |
+| M3 entry in std | the stdout writer, I, L (B1: the quarantine check and the guard in std), M2's first part | done: M3a `velt_rt_exit` (std's `endProcess`); M3b `main`, `velt_rt_start`, `entry.rs`'s `init` and the linked `finish`, the panic hook, `mem::configure`; every native executable gets the entry object; `run_main` stays the JIT host's until the JIT's counters are std's | hello's run instructions (start and exit), executable size, build cost of hello and app10k (debug and release), and the start of `velt dev` |
 | M4 the JIT on its library | M3, every prebuilt module's statics defined by the library | `velt_rt_host`, `abi_symbols.rs`, `build.rs`'s table; `velt` exports mimalloc | the start of `velt dev` cold and warm and one reload, for hello and app10k, on Linux and macOS, against compiling the modules in; the library's size per key |
 | M5 the crates | every track, M1 to M4, the wasm executor, F1, F2 | `velt_rt`, `velt_rt_shared`, `velt_text`, velt_link `shared.rs` and `runtime_profile.rs`, `velt_rt_wasm` (its boundary to std); the `velt_rt_` names left in std | the link time of debug builds of hello and app10k on three OSes (wall clock, best of N, interleaved), `velt`'s binary size and the toolchain's size on disk, against the shared runtime |
 
