@@ -455,12 +455,12 @@ fn optimize_with(
             debug_passes(program, params, (0..program.funcs.len()).collect(), t);
         }
         OptLevel::Speed => {
-            let regime = speed::run(program, served, t);
+            let own = speed::run(program, served, t);
             // A group's entry is its functions here: the steps below go over the whole program
             // in every build, on cached functions too (design on #2943). When all functions
             // share one inline budget, no group's output can be keyed.
-            if let (Some(lowered), Some(cache), Some(regime)) = (checking, cache, regime) {
-                let check = || cache::store::check(program, &lowered, regime, cache);
+            if let (Some(lowered), Some(cache), Some(own)) = (checking, cache, own) {
+                let check = || cache::store::check(program, &lowered, own, cache);
                 let done = t.time("cache_check", check);
                 cache::store::report(&done);
             }

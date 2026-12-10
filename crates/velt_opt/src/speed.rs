@@ -5,9 +5,9 @@ use velt_vir::vir;
 use crate::*;
 
 /// The `Speed` pipeline over `program`, leaving the bodies of `served` to the inliner alone.
-/// Returns the regime the optimized-VIR cache keys a group's output under ([`regime`]), `None`
-/// when it can key nothing (`inline::Budget::own_allowances`).
-pub(crate) fn run(program: &mut vir::Program, served: Served, t: &mut PassTimings) -> Option<u8> {
+/// Returns the inline regime the optimized-VIR cache keys library code under
+/// (`inline::Budget::own_allowances`), `None` when it can key nothing.
+pub(crate) fn run(program: &mut vir::Program, served: Served, t: &mut PassTimings) -> Option<bool> {
     // The facts of parameters every call sets to a constant, of the lowered program, as the
     // cache's keys hold them: `numrep` reads these, not the facts of the calls left after
     // `dead_funcs` or after inlining, which follow code outside a function's group (#2943).
@@ -51,19 +51,20 @@ pub(crate) fn run(program: &mut vir::Program, served: Served, t: &mut PassTiming
     });
     let mut budget = inline::Budget::for_program(program).with_lowered(lowered);
     let mut specs = const_fields::Specializations::default();
-    // Whether the round below ran: it goes over every function, so the optimized-VIR cache
-    // keys every group's output by it too (`regime`).
-    let mut extra_round = false;
     for round in 0..MAX_ROUNDS {
         let done = speed_round(program, &mut budget, &mut specs, served, t);
         if !done.changed {
             break;
         }
         // Calls the last round made direct through known vtables (`heap_sroa::devirt`)
-        // get one more round, to be inlined and their objects replaced.
-        if round + 1 == MAX_ROUNDS && done.vtables {
+        // get one more round, to be inlined and their objects replaced: their callers only.
+        // Whether some function's vtables became known is a fact of the whole program; with
+        // the round over every function, one still changing got it in one program and not in
+        // another with the same code for it (#2943).
+        if round + 1 == MAX_ROUNDS && !budget.made_direct.is_empty() {
+            budget.only = Some(budget.made_direct.keys().copied().collect());
             speed_round(program, &mut budget, &mut specs, served, t);
-            extra_round = true;
+            budget.only = None;
         }
     }
     // Carried call-site hints stand for one join each (`inline::hints`), settled while the
@@ -248,17 +249,7 @@ pub(crate) fn run(program: &mut vir::Program, served: Served, t: &mut PassTiming
         }
         false
     });
-    (budget.own_allowances()).map(|own| regime(own, extra_round))
-}
-
-/// The regime the optimized-VIR cache keys a group's output under (`cache::store::entry_key`):
-/// whether library functions' inline allowances are those of a program up to the knee (`own`),
-/// and whether the round for calls made direct through known vtables ran (`extra_round`). That
-/// round runs when some function anywhere in the program made vtables known in the last round,
-/// and goes over every function; making it a fact of each function instead cost
-/// crypto/tls_bulk 26% (#2943).
-fn regime(own: bool, extra_round: bool) -> u8 {
-    u8::from(own) | (u8::from(extra_round) << 1)
+    budget.own_allowances()
 }
 
 /// Promote `noalias` and `frozen` pointees and async frame slots (after inlining settled which
@@ -288,8 +279,6 @@ fn promote_memory(program: &mut vir::Program, served: Served, t: &mut PassTiming
 /// What one round of the `Speed` pipeline did.
 struct Round {
     changed: bool,
-    /// `heap_sroa` made vtables known, and so calls direct that are not inlined yet.
-    vtables: bool,
 }
 
 /// One round of the `Speed` pipeline.
@@ -300,18 +289,23 @@ fn speed_round(
     served: Served,
     t: &mut PassTimings,
 ) -> Round {
+    // The round for calls made direct only: their callers (`inline::Budget::only`).
+    let only = budget.only.clone();
     let mut changed = t.time("inline", || inline::run(program, budget, served));
-    changed |= t.time("const_fields", || const_fields::run(program, specs));
+    if only.is_none() {
+        changed |= t.time("const_fields", || const_fields::run(program, specs));
+    }
     let signatures = t.time("signatures", || callgraph::signatures(program));
     let fold = constfold::Program::of(&signatures);
     let allocator = heap_sroa::Allocator::find(program);
     // A function inlining left without callers (one called once, now in its caller) is removed
     // at the end: optimizing it again would only double the work on its body.
     let live = t.time("dead_funcs", || dead_funcs::live_functions(program));
-    let funcs = (program.funcs.iter_mut().zip(live))
+    let funcs = (program.funcs.iter_mut().zip(live).enumerate())
+        .filter(|(i, _)| (only.as_ref()).is_none_or(|o| o.contains(&vir::FuncId(*i as u32))))
+        .map(|(_, f)| f)
         .filter(|(f, l)| *l && !f.blocks.is_empty() && served.optimizes(f));
     let (aggs, statics) = (&program.aggs, &program.statics);
-    let vtables = std::sync::atomic::AtomicBool::new(false);
     // Per function whose objects' vtables became known, the callees its calls through them now
     // name directly: the next round inlines them whatever is left of the budget (`inline`).
     let made_direct = std::sync::Mutex::new(Vec::<(String, Vec<vir::FuncId>)>::new());
@@ -324,7 +318,6 @@ fn speed_round(
         changed |= t.time("addr_forward", || addr_forward::run(aggs, func));
         let sroa = t.time("heap_sroa", || heap_sroa::run(aggs, allocator, func));
         if sroa.vtables {
-            vtables.store(true, std::sync::atomic::Ordering::Relaxed);
             // Their calls direct in this round, for the next one to inline.
             let mut before: Vec<vir::FuncId> = callgraph::direct_calls(func).collect();
             before.sort_unstable();
@@ -363,8 +356,5 @@ fn speed_round(
             }
         }
     }
-    Round {
-        changed,
-        vtables: vtables.into_inner(),
-    }
+    Round { changed }
 }

@@ -160,20 +160,19 @@ pub(crate) fn read_entry(bytes: &[u8]) -> Option<Entry> {
     (at == bytes.len()).then_some(out)
 }
 
-/// The key an entry is stored under: the group's, and the pipeline's regime (`speed::regime`:
-/// the inline allowances library functions spent, and whether the round for calls made direct
-/// ran).
-pub(crate) fn entry_key(group: Fingerprint, regime: u8) -> Vec<u8> {
-    [&group.to_le_bytes()[..], &[regime]].concat()
+/// The key an entry is stored under: the group's, and whether library functions spent inline
+/// allowances of their own (`inline::Budget::own_allowances`).
+pub(crate) fn entry_key(group: Fingerprint, own: bool) -> Vec<u8> {
+    [&group.to_le_bytes()[..], &[u8::from(own)]].concat()
 }
 
 /// The checking mode over the optimized `program` (module docs); panics with an ICE naming the
-/// group and the first function whose bytes differ from its hit's. `regime`: the pipeline's,
-/// which [`entry_key`] adds.
+/// group and the first function whose bytes differ from its hit's. `own`: whether library
+/// functions spent inline allowances of their own, which [`entry_key`] adds.
 pub(crate) fn check(
     program: &Program,
     lowered: &Lowered,
-    regime: u8,
+    own: bool,
     cache: &dyn OptCache,
 ) -> Checked {
     let names = Names::of(program);
@@ -191,7 +190,7 @@ pub(crate) fn check(
         let written = write_entry(&fresh);
         done.bytes += written.len();
         done.cached_funcs += fresh.len();
-        let key = entry_key(*key, regime);
+        let key = entry_key(*key, own);
         let Some(stored) = cache.get(&key).as_deref().and_then(read_entry) else {
             cache.put(&key, &written);
             done.stored += 1;
