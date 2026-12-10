@@ -26,10 +26,13 @@ struct Input {
     soft: FxHashSet<Span>,
     shared: FxHashMap<DefId, Vec<LocalId>>,
     copy: Vec<bool>,
+    /// The body, taken out of the definition while it is checked.
+    block: std::sync::Mutex<crate::hir::Block>,
 }
 
-/// What validating a function gives: its errors, its body with the soft moves that would be
-/// invalid made shares, and the closures whose shared captures it pins.
+/// What validating a function gives: its errors, its body (taken out of [`Input::block`]) with
+/// the soft moves that would be invalid made shares, and the closures whose shared captures it
+/// pins.
 struct Output {
     errors: Vec<Diagnostic>,
     block: crate::hir::Block,
@@ -38,6 +41,7 @@ struct Output {
 
 pub(crate) fn validate_moves(cx: &mut Ctx) {
     let fns: Vec<DefId> = cx.unit_fns();
+    let t = std::time::Instant::now();
     // The module constants a function's moves keep (`keep_moved_constants`), each with the
     // first function (its index in `fns`) after whose gathering it is kept: a function
     // validated before that one sees it as a constant, as the sequential pass did.
@@ -61,6 +65,9 @@ pub(crate) fn validate_moves(cx: &mut Ctx) {
         }
         let copy: Vec<bool> = f.body.locals.iter().map(|l| cx.is_copy(l.ty)).collect();
         weight += f.body.locals.len() + f.body.block.stmts.len();
+        // The body is checked out of its definition, which keeps what other functions' checks
+        // read of it (its parameters, locals and captures).
+        let block = std::mem::replace(&mut f.body.block, empty_block());
         cx.defs[d.0 as usize] = Some(Def::Fn(f));
         inputs.push((
             i,
@@ -72,9 +79,12 @@ pub(crate) fn validate_moves(cx: &mut Ctx) {
                 soft,
                 shared,
                 copy,
+                block: std::sync::Mutex::new(block),
             },
         ));
     }
+    crate::timings::record("  validate_moves: gather", t.elapsed());
+    let t = std::time::Instant::now();
     let done = {
         let cx = &*cx;
         let kept_at = &kept_at;
@@ -82,8 +92,16 @@ pub(crate) fn validate_moves(cx: &mut Ctx) {
             validate(cx, *i, kept_at, input)
         })
     };
+    crate::timings::record("  validate_moves: map", t.elapsed());
+    let t = std::time::Instant::now();
     for ((_, input), out) in inputs.iter().zip(done) {
-        let Some(out) = out else { continue };
+        let Some(out) = out else {
+            // No definition to check (none is taken out between the phases): the body goes back.
+            if let Some(Def::Fn(f)) = &mut cx.defs[input.d.0 as usize] {
+                f.body.block = std::mem::replace(&mut *lock(&input.block), empty_block());
+            }
+            continue;
+        };
         let d = input.d;
         cx.diags.extend(out.errors);
         if let Some(Def::Fn(f)) = &mut cx.defs[d.0 as usize] {
@@ -93,10 +111,12 @@ pub(crate) fn validate_moves(cx: &mut Ctx) {
             super::shares::share_captures(cx, c, &pinned);
         }
     }
+    crate::timings::record("  validate_moves: apply", t.elapsed());
 }
 
 /// Validate the moves of `input.d`, the function at index `at` of the pass: only reads the
-/// `Ctx`. Every other function's body is as the pass found it, and the closures' captures this
+/// `Ctx`, and of the other functions only their parameters, locals and captures (their bodies
+/// are out of their definitions meanwhile, in their own inputs). The closures' captures this
 /// pass makes shares are not read here (`Capture::share`).
 fn validate(
     cx: &Ctx,
@@ -125,7 +145,7 @@ fn validate(
             cx.global(g).is_some_and(|x| x.stored) && kept_at.get(&g).is_none_or(|&k| k <= at)
         },
     };
-    let mut block = f.body.block.clone();
+    let mut block = std::mem::replace(&mut *lock(&input.block), empty_block());
     visit::exprs_mut(&mut block, &mut |e: &mut Expr| {
         if soft.contains(&e.span) && soft::is_moved_place(e) {
             // A `using` variable keeps its value until the end of its block (except for its
@@ -466,4 +486,18 @@ fn array_move(span: Span) -> Diagnostic {
         span,
     )
     .with_note("elements stay owned by the array; `xs[i].clone()` makes an owned copy")
+}
+
+/// A body with nothing in it, left in a definition while its body is checked apart.
+fn empty_block() -> crate::hir::Block {
+    crate::hir::Block {
+        stmts: vec![],
+        value: None,
+        span: Span::default(),
+    }
+}
+
+/// The body of an [`Input`]: only its own function's check takes it.
+fn lock(m: &std::sync::Mutex<crate::hir::Block>) -> std::sync::MutexGuard<'_, crate::hir::Block> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
 }
