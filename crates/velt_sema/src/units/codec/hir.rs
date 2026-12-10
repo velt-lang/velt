@@ -475,6 +475,7 @@ enums! {
         98 => StrCharCodeAt,
         99 => AddressLoad,
         100 => AddressStore,
+        103 => SpreadLen,
         106 => AtomicAddress,
         107 => FutPoll,
         108 => FutDrop,
@@ -618,8 +619,7 @@ enums! {
         249 => AddressCopy,
         250 => CFunctionOf,
         251 => CFunctionCall,
-        252 => SpreadLen,
-        // 253..=255 are the tags left (a `u8`).
+        // 252..=255 are the tags left (a `u8`).
     }
 }
 
