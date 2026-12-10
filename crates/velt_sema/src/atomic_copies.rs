@@ -21,8 +21,12 @@ pub(crate) fn check(cx: &mut Ctx) {
     let mut frozen: Vec<(TyId, Span)> = vec![];
     // Shares that are the value of a `shared(...)`: `shared(a)` of an `Atomic` still used.
     let mut into_shared: Vec<Span> = vec![];
-    for d in cx.defs.iter() {
-        let Some(Def::Fn(f)) = d else { continue };
+    // In a check by units, std's code the program has (`lazy_std::walks`), asked before a
+    // definition is read (reading one of std's unit decodes it).
+    for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
+        let Some(Def::Fn(f)) = &cx.defs[i] else {
+            continue;
+        };
         for c in f.captures.iter().filter(|c| c.share) {
             let l = &f.body.locals[c.inner.0 as usize];
             found.push((l.ty, l.span));

@@ -74,6 +74,16 @@ pub(crate) fn collect_units(cx: &mut Ctx, units: &FxHashSet<DefId>) -> Vec<(DefI
     collect_with(cx, false, 0, false, true, Some(units))
 }
 
+/// [`collect_from`] of the function bodies, module constants' initializers and field
+/// initializers of `units` alone, whenever they were made.
+pub(crate) fn collect_of(
+    cx: &mut Ctx,
+    types: bool,
+    units: &FxHashSet<DefId>,
+) -> Vec<(DefId, Uses)> {
+    collect_with(cx, false, 0, types, true, Some(units))
+}
+
 /// [`collect`] of the definitions from `from` on (those made since an earlier collection);
 /// without `types`, [`Uses::types`] stays empty (the calls are all a caller needs, when no
 /// method can be dispatched to). The initializers of module variables are units too, keyed by
@@ -95,17 +105,21 @@ fn collect_with(
     globals: bool,
     only: Option<&FxHashSet<DefId>>,
 ) -> Vec<(DefId, Uses)> {
-    let wanted = |d: DefId| only.is_none_or(|u| u.contains(&d));
+    // In a check by units, std's code the program has (`lazy_std::walks`): the rest instantiates
+    // nothing for the program, as std lazy std doesn't load.
+    crate::body::lazy_std::prepare_walk(cx);
+    let walks = |d: DefId| crate::body::lazy_std::walks(cx, d);
+    let wanted = |d: DefId| only.is_none_or(|u| u.contains(&d)) && walks(d);
     type News = Vec<(DefId, Vec<TyId>, Span, u64)>;
     let mut out: Vec<(DefId, Uses, News)> = vec![];
     let mut converts = cx.type_level.converts.clone();
     converts.extend(cx.type_level.inline.reads.iter().map(|(&k, &v)| (k, v)));
     let tys = &cx.ty;
-    for (i, d) in cx.defs.iter().enumerate().skip(from) {
-        let Some(Def::Fn(f)) = d else { continue };
-        if !wanted(DefId(i as u32)) {
+    // Asked before the definition is read: reading one of a unit's decodes it.
+    for i in (from..cx.defs.len()).filter(|&i| wanted(DefId(i as u32))) {
+        let Some(Def::Fn(f)) = &cx.defs[i] else {
             continue;
-        }
+        };
         let mut u = Uses::default();
         let mut news = vec![];
         let mut seen: FxHashSet<TyId> = FxHashSet::default();
@@ -133,10 +147,8 @@ fn collect_with(
         out.push((DefId(i as u32), u, news));
     }
     let mut inits: FxHashMap<DefId, (Uses, News, FxHashSet<TyId>)> = FxHashMap::default();
-    for_each_init(&cx.ty, &cx.info, globals, &mut |tys, d, e| {
-        if (d.0 as usize) < from || !wanted(d) {
-            return;
-        }
+    let keep = |d: DefId| d.0 as usize >= from && wanted(d);
+    for_each_init_of(&cx.ty, &cx.info, globals, &keep, &mut |tys, d, e| {
         let (u, news, seen) = inits.entry(d).or_default();
         add_site(tys, u, news, seen, e, 0, types);
         if !converts.is_empty() {
@@ -145,11 +157,10 @@ fn collect_with(
     });
     // A module constant's initializer: lowering evaluates it where it is read
     // (`hir::GlobalDef::init`), in whichever function reads it, so it is a unit of its own.
-    for (i, info) in cx.info.iter().enumerate().skip(from) {
-        let DefInfo::Global(g) = info else { continue };
-        if !wanted(DefId(i as u32)) {
+    for i in (from..cx.info.len()).filter(|&i| wanted(DefId(i as u32))) {
+        let DefInfo::Global(g) = &cx.info[i] else {
             continue;
-        }
+        };
         let Some(init) = g.init.as_ref() else {
             continue;
         };
@@ -357,8 +368,21 @@ pub(crate) fn for_each_init(
     globals: bool,
     f: &mut dyn FnMut(&Types, DefId, &Expr),
 ) {
-    for (i, info) in infos.iter().enumerate() {
+    for_each_init_of(tys, infos, globals, &|_| true, f);
+}
+
+/// [`for_each_init`] of the definitions `keep` holds, asked before each is read (reading one of
+/// a unit's decodes it).
+pub(crate) fn for_each_init_of(
+    tys: &Types,
+    infos: &crate::ctx::DefTable<DefInfo>,
+    globals: bool,
+    keep: &dyn Fn(DefId) -> bool,
+    f: &mut dyn FnMut(&Types, DefId, &Expr),
+) {
+    for i in (0..infos.len()).filter(|&i| keep(DefId(i as u32))) {
         let d = DefId(i as u32);
+        let info = &infos[i];
         if let DefInfo::Global(g) = info {
             if let Some(e) = g.init.as_ref().filter(|_| globals) {
                 crate::visit_ref::exprs_in(e, &mut |e| f(tys, d, e));

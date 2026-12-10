@@ -1,0 +1,7 @@
+// The sync twin of async_fs.velt: the same read, without the executor.
+import { readFileSync } from "velt/fs";
+
+function main() {
+  const text = readFileSync(process.argv[1]);
+  console.log(text.length > 0);
+}

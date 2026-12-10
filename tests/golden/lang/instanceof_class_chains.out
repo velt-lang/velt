@@ -1,0 +1,29 @@
+A 1000000 10000
+B 1100000 10000
+C 1110000 11000
+D 1111000 11000
+E 1111100 11100
+B2 1000010 10000
+C2 1000011 10010
+Lone 00001
+deep 00000 10000
+deep 10000 11100
+deep 11000 11100
+deep 11100 11100
+deep 11110 11100
+deep 11111 11100
+deep 00000 10010
+plain 100000
+app 110000
+deep 111000
+type 100100
+other 100110
+range 100001
+caught app deep true
+caught type other true
+caught error range
+caught app app false
+A false false
+C true false
+E true true
+C2 false false

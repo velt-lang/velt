@@ -16,7 +16,7 @@
 //! - getters and setters, which glue reads by name (forwarders of interfaces, absent fields,
 //!   reflection);
 //! - the methods of an implementation (`Callee::Dyn`, `ParamMethod`, the tables of interface
-//!   values): live by [`super::live_impls`] once the interface is, and kept here as well;
+//!   values): live by [`super::impls::live_impls`] once the interface is, and kept here as well;
 //! - what sema makes for the class (adapters, the members `any` reads, forwarders), which has a
 //!   name no code writes;
 //! - the member slots of the `any` tables (`any_glue.rs`, `Program::dyn_members`): every
@@ -37,11 +37,19 @@ use crate::defs::{DefInfo, FnKind};
 use crate::hir::{DefId, TyId, TyKind};
 use crate::hooks;
 
-/// The methods and constructors of every class and struct, by owner.
+/// The methods and constructors of every class and struct, by owner. In the app's stage of a
+/// check by units, std's come from its unit's summary (reading each of its definitions would
+/// decode every one), the app's definitions added after them.
 fn methods<'a>(cx: &'a mut Ctx) -> &'a FxHashMap<DefId, Vec<DefId>> {
     if cx.lazy.live.methods.is_none() {
-        let mut by = FxHashMap::default();
-        add_methods(cx, &mut by, 0);
+        let by = match cx.units_stage {
+            crate::units::Stage::App => {
+                let mut by = cx.unit_sums.methods_by_owner.clone();
+                add_methods(cx, &mut by, cx.unit_base as usize);
+                by
+            }
+            _ => by_owner(cx, 0),
+        };
         cx.lazy.live.methods = Some(by);
     }
     cx.lazy
@@ -49,6 +57,14 @@ fn methods<'a>(cx: &'a mut Ctx) -> &'a FxHashMap<DefId, Vec<DefId>> {
         .methods
         .as_ref()
         .expect("ICE: methods by owner")
+}
+
+/// The methods and constructors of the definitions from `from` on, by owner, in definition order
+/// (std's, for its unit's summary: `units::finish_std`).
+pub(crate) fn by_owner(cx: &Ctx, from: usize) -> FxHashMap<DefId, Vec<DefId>> {
+    let mut by = FxHashMap::default();
+    add_methods(cx, &mut by, from);
+    by
 }
 
 /// Add the methods and constructors of the definitions from `from` on to `by`, by owner, in

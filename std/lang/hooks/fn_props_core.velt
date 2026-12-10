@@ -241,10 +241,10 @@ export function swapValue(item: usize, value: any): any {
 
 /**
  * The byte offset of the transfer entry in an `any` value's table, `(data) -> data` safe on
- * another thread (`SLOT_TRANSFER`, of the nine hidden slots in front of slot 0: velt_vir
+ * another thread (`SLOT_TRANSFER`, of the ten hidden slots in front of slot 0: velt_vir
  * `glue/vtable.rs` `HIDDEN`).
  */
-const TABLE_TRANSFER: usize = 24;
+const TABLE_TRANSFER: usize = 32;
 
 /**
  * Item `item`'s value made safe for another thread, in place: its data through its table's

@@ -105,10 +105,14 @@ fn cross_unit_imports_declarations_and_statics() {
     assert!(plan.units[0].declares.is_empty() && plan.units[0].statics.is_empty());
 }
 
+/// A huge caller imports only tiny callees (`TINY_IMPORT_WEIGHT`): main, past the caller limit,
+/// takes `a` (2) and only declares `b` (grown past it too). Left as a call, glue that small kept
+/// LLVM from removing a large `main`'s boxes of `any` values (bench/proxy/member_call_route ran
+/// 2.5 times the instructions).
 #[test]
-fn huge_callers_import_nothing() {
+fn huge_callers_import_only_tiny_callees() {
     let mut p = program();
-    // `b` and main grow past the import limit; main still calls tiny `a`, now only declared.
+    // `b` and main grow past the import limit; main still calls tiny `a`.
     for f in [1, 3] {
         let func = &mut p.funcs[f];
         let x = Local(func.locals.len() as u32);
@@ -121,8 +125,10 @@ fn huge_callers_import_nothing() {
     }
     let plan = plan_placed(&p, &SPLIT);
     let main = &plan.units[2];
-    assert!(main.imports.is_empty());
-    assert_eq!(main.declares, [0, 2]);
+    assert_eq!(
+        (main.imports.as_slice(), main.declares.as_slice()),
+        (&[0][..], &[2][..])
+    );
 }
 
 /// An `@inline` function is imported into every unit that calls it, a huge caller's too: the
@@ -372,4 +378,46 @@ fn exported_statics_no_body_reaches_are_defined() {
     let ir = emit_unit(&p, &triple, true, &plan.units[0], &plan.shared).unwrap();
     assert!(ir.contains("@\"_Vsdesc\" = hidden"), "{ir}");
     assert!(ir.contains("@\"_Vsname\" = hidden"), "{ir}");
+}
+
+/// Plain constant bytes (a string) used by two units are defined `private` by each, so whether
+/// another unit uses them changes nothing in a unit's module; a static with relocations (a
+/// vtable) keeps one copy, `hidden`, that the other units copy in. With one copy of the string, a
+/// library unit's copy became `hidden` once the program's own code used it too, and that unit
+/// recompiled (#2943).
+#[test]
+fn plain_bytes_are_defined_by_every_unit_that_uses_them() {
+    let mut pb = ProgramBuilder::new();
+    let text = pb.stat_with(b"held", 1, vec![]);
+    let reader = |pb: &mut ProgramBuilder, name: &str, export: bool| {
+        let mut fb = match export {
+            true => FuncBuilder::export(name, &[], Ptr),
+            false => FuncBuilder::internal(name, &[], Ptr),
+        };
+        let b = fb.block();
+        fb.ret(b, Operand::Const(Const::Static(text), Ptr));
+        pb.add(fb.finish())
+    };
+    reader(&mut pb, "lib", false);
+    reader(&mut pb, "velt_main", true);
+    let p = pb.finish();
+    let alone = plan_placed(&p, &[0, 0]);
+    let split = plan_placed(&p, &[0, 1]);
+    assert_eq!(split.shared.statics, [false]);
+    for unit in &split.units {
+        assert_eq!(
+            (unit.statics.as_slice(), unit.static_imports.as_slice()),
+            (&[0][..], &[][..])
+        );
+    }
+    let target = normalize("x86_64-unknown-linux-gnu").unwrap();
+    let ir = |plan: &crate::units::Plan| emit_unit(&p, &target, true, &plan.units[0], &plan.shared);
+    let line = |ir: String| {
+        ir.lines()
+            .find(|l| l.contains("c\"held\""))
+            .map(str::to_owned)
+            .unwrap()
+    };
+    assert_eq!(line(ir(&alone).unwrap()), line(ir(&split).unwrap()));
+    assert!(line(ir(&split).unwrap()).contains("= private unnamed_addr constant"));
 }

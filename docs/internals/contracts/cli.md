@@ -15,6 +15,8 @@ velt init  --editor vscode [--dir <d>] # only .vscode/launch.json + extensions.j
 velt clean [--cache]
 velt cache warm [--background]
 velt cache hooks --out <dir> [--target <triple>]   # packaging: a toolchain's lib/hooks
+velt cache generator-host --out <dir>              # packaging: a toolchain's lib/generate-host
+velt cache std-snapshot --out <dir>                # packaging: a toolchain's lib/std-snapshot
 velt completions bash|zsh|fish|powershell
 velt help  [<command>]                 # = velt <command> --help
 velt add   <pkg>[@<req>] [--path <dir>]
@@ -162,10 +164,16 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   processes, at most one per core (`velt_codegen_llvm::emit_objects_timed`); the first unit's
   object is `<exe>.o` (`.obj`), the others `<exe>.cgu<N>.o` beside it, and all are linked; objects
   of higher-numbered units from an earlier build are removed. With `$VELT_CODEGEN_UNITS` unset,
-  the count depends on the program's size only (not on the machine,
-  `velt_codegen_llvm/src/units/mod.rs`): one unit below 64 000 VIR statements, else one per
-  16 000, at most 4; above 800 000 statements, one per 200 000, at most 16.
-  `$VELT_CODEGEN_UNITS` = N overrides it (N units, at most the core count; `1`: no split).
+  the split depends on the program only (not on the machine or the clang,
+  `velt_codegen_llvm/src/units/mod.rs`): one unit below 80 000 VIR statements; above, one unit
+  per 24 000 statements of std's code and one per 4 000 of the program's own and its packages',
+  each function in the unit (of its kind) a hash of its call-chain group's first symbol picks,
+  so a unit's contents depend on its own functions and an edit recompiles the units of the
+  functions it changed (after inlining, which past the inliner's knee changes library functions
+  too). `$VELT_CODEGEN_GROUPS` = N takes N such units, `0` the
+  contiguous split by size instead (one per 16 000, at most 4; above 800 000 statements, one
+  per 200 000, at most 16). `$VELT_CODEGEN_UNITS` = N overrides both (N contiguous units, at
+  most the core count; `1`: no split).
   `--emit obj` always writes one object and removes none.
 - **CPU**: `--cpu <name>` (`velt build`, `run`, `test`, `dev --exe`), else
   `$VELT_CPU`, else the root package's `build.cpu`, reaches both backends as
@@ -518,7 +526,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   by trusted users: entries are used as they are. A hit refreshes its time of use
   when that is over an hour old. `-v` appends
   `(<n> of <m> functions|codegen units from the build cache)` to the codegen line, and a `stamp`
-  stage, with `(unchanged: nothing to compile)` when it matched.
+  stage, with `(unchanged: nothing to compile)` when it matched. `--timings` names the clang of
+  a build by the LLVM backend under the codegen line (`compiled by <its version banner>`).
 - Std cache with `VELT_STD_OBJECT=1` (every function it can serve). Release executables
   (`--emit exe`) built by LLVM without debug info (`-g`), with `VELT_STD_OBJECT=1`,
   take std functions out of the program: each std function that is not small (40 statements),
@@ -885,9 +894,28 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   `end`. An installed `velt` (`<prefix>/bin/velt` with `<prefix>/std`) that finds no object of a
   module in the build cache, or runs with the cache off, takes `<prefix>/lib/hooks/<target>`'s
   when the manifest is whole (it ends with `end`), its version line is this `velt`'s, the target
-  is the build's, the object hashes as recorded and every listed file hashes as recorded; with
-  the cache on it stores that object under its own key. The statistics then say `velt: prebuilt
-  hooks: <module>: object found (shipped)`.
+  is the build's, the object hashes as recorded and every listed file hashes as recorded, and
+  links that file in place (with the cache on too: it is not copied into the cache). The
+  statistics then say `velt: prebuilt hooks: <module>: object found (shipped)`.
+- `cache generator-host --out <dir>` (additive; for packaging a release, not in `velt help`):
+  builds the generator host of std's JSON generators from the std this `velt` finds, in a build
+  cache of its own (the user's is neither read nor written), and writes `<dir>/<host
+  triple>/<source key>/host` (`host.exe` on Windows) and its `manifest`, `<dir>` being a
+  toolchain's `lib/generate-host`; then `velt: wrote the generator host to <path>` on stderr.
+  No host built → `error: …`, exit 1. The manifest: `velt shipped generator host 1`, `compiler
+  <version line>`, `host <content hash of the executable>`, one `file <content hash> <path below
+  the std root, /-separated>` per std file the host's build read, and `end`. An installed `velt`
+  whose build cache has no host for a source of std's generators runs the toolchain's host of
+  that source when the manifest is whole, its version line is this `velt`'s, the executable
+  hashes as recorded and every listed file hashes as recorded; it is never copied into the
+  cache.
+- `cache std-snapshot --out <dir>` (additive; for packaging a release, not in `velt help`):
+  parses every std file this `velt` finds (`*.test.velt` left out) and writes their sources and
+  parses to `<dir>/std.snapshot`, `<dir>` being a toolchain's `lib/std-snapshot`, for this
+  `velt`'s version line; then `velt: wrote the snapshot of <n> std files to <path>` on stderr.
+  A load over `<prefix>/std` with the build cache on takes from it the std files the cache's own
+  snapshot lacks, each only while the file's bytes are the entry's source, and the cache's
+  snapshot keeps them from then on (velt_loader `std_snapshot.rs`).
 - `completions <shell>`: prints a completion script for bash, zsh, fish or PowerShell
   (`pwsh` accepted) covering commands, options, `--template`/`--editor`/`--backend`/`--emit`
   values, the actions of `registry` and `owner`, and files. The scripts are generated from the

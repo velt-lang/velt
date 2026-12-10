@@ -117,6 +117,11 @@ if [ -d "$std_dir" ]; then
     # lib/hooks/<target>, so that a first build links them without `velt cache warm`. It needs
     # clang, as that does, and a module that does not compile fails the packaging.
     env -u VELT_STD VELT_BUILD_CACHE=off "$out/bin/velt" cache hooks --out "$out/lib/hooks"
+    # The host of std's JSON generators (veltc generate/shipped.rs), so that a first build using
+    # JSON does not compile and link one.
+    env -u VELT_STD VELT_BUILD_CACHE=off "$out/bin/velt" cache generator-host --out "$out/lib/generate-host"
+    # std's parsed files (velt_loader std_snapshot.rs), so that a first build does not parse std.
+    env -u VELT_STD VELT_BUILD_CACHE=off "$out/bin/velt" cache std-snapshot --out "$out/lib/std-snapshot"
 else
     echo "warning: no std sources at $std_dir; shipping an empty std/ (pass --std-dir)" >&2
 fi

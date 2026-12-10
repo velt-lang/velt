@@ -40,6 +40,16 @@ pub struct LoadState {
     pub(crate) std_imports: Option<vpm::imports::ImportMap>,
     /// The old-extension imports already warned about, so a module loaded later doesn't warn again.
     pub(crate) warned_old_extension: HashSet<String>,
+    /// std's snapshot ([`crate::std_snapshot`]), read once per program.
+    pub(crate) snapshot: Option<crate::std_snapshot::StdSnapshot>,
+}
+
+impl LoadState {
+    /// The hash of std file `path`'s contents ([`vpm::probe::content_hash`]) when the load took
+    /// it from std's snapshot, which keeps it with the file: `None` for a file read from disk.
+    pub fn std_file_hash(&self, path: &Path) -> Option<String> {
+        self.snapshot.as_ref()?.served_hash(path)
+    }
 }
 
 impl<'a, 'o> Loader<'a, 'o> {
@@ -48,13 +58,15 @@ impl<'a, 'o> Loader<'a, 'o> {
         diags: &'a mut Diagnostics,
         opts: &'a LoadOptions<'o>,
         overlay: HashMap<PathBuf, String>,
-        state: LoadState,
+        mut state: LoadState,
     ) -> Self {
         Loader {
             base: &[],
             sm,
             diags,
             opts,
+            snapshot: (state.snapshot)
+                .or_else(|| crate::std_snapshot::open_for(opts, &mut state.keys)),
             std_parser: std_ast::StdParser::new(opts.std_ast_cache),
             overlay,
             modules: state.modules,
@@ -104,6 +116,7 @@ impl<'a, 'o> Loader<'a, 'o> {
             harness: self.harness,
             std_imports: self.std_imports,
             warned_old_extension: self.warned_old_extension,
+            snapshot: self.snapshot,
         }
     }
 }
