@@ -6,8 +6,20 @@ use velt_vir::vir::{FuncId, Program};
 
 use crate::callgraph::CallGraph;
 
+impl super::State {
+    /// Whether `callee` meets the called-once rule's count for a caller that spends an allowance
+    /// of its own (`local`, a library function: the lowered program's counts) or not.
+    pub(super) fn called_once(&self, callee: usize, local: bool) -> bool {
+        let (sites, taken) = match (&self.lowered, local) {
+            (Some((sites, taken)), true) => (sites, taken),
+            _ => (&self.call_sites, &self.address_taken),
+        };
+        sites[callee] == 1 && !taken[callee]
+    }
+}
+
 use super::{
-    cost, level, BUDGET_KNEE, BUDGET_PAST_KNEE, BUDGET_SLACK, GENERATED_GROWTH, GENERATED_SLACK,
+    cost, BUDGET_KNEE, BUDGET_PAST_KNEE, BUDGET_SLACK, GENERATED_GROWTH, GENERATED_SLACK,
     LOCAL_LOOPS, LOCAL_SLACK,
 };
 
@@ -49,8 +61,12 @@ pub(crate) struct Budget {
     /// Library functions spend allowances of their own ([`Budget::spends_own`]): in a program up
     /// to `BUDGET_KNEE`, not in a larger one.
     pub(super) own_allowances: bool,
+    /// Past the knee too, library functions spend allowances of their own, from their own size
+    /// (`BUDGET_PAST_KNEE` of it plus `LOCAL_SLACK`, [`Budget::enter`]): what each inlines then
+    /// depends on it and its callees only, so the optimized-VIR cache can key it (#2943).
+    pub(super) own_past_knee: bool,
     /// The lowered program's call-site counts, which the called-once rule reads in every round
-    /// below the knee ([`Lowered`]).
+    /// for library callers ([`Lowered`]).
     pub(super) lowered: Lowered,
 }
 
@@ -91,6 +107,7 @@ impl Budget {
             hint_origins: FxHashMap::default(),
             made_direct: FxHashMap::default(),
             own_allowances: size <= BUDGET_KNEE,
+            own_past_knee: true,
             lowered: Lowered::default(),
         }
     }
@@ -101,19 +118,26 @@ impl Budget {
         self
     }
 
-    /// `graph`, a round's call graph of `program`, with the call-site counts and address-taken
-    /// flags the called-once rule reads: below the knee, the lowered program's ([`Lowered`]).
-    pub(super) fn counted(&self, mut graph: CallGraph, program: &Program) -> CallGraph {
-        if !self.own_allowances || self.lowered.0.is_empty() {
-            return graph;
+    /// The call-site counts and address-taken flags the called-once rule reads for a library
+    /// caller in a round of `program` whose call graph is `graph`: the lowered program's
+    /// ([`Lowered`]), and a function the optimizer made, its count in the round. `None` when
+    /// library callers read the round's counts as the program's own code does.
+    pub(super) fn lowered_counts(
+        &self,
+        graph: &CallGraph,
+        program: &Program,
+    ) -> Option<(Vec<u32>, Vec<bool>)> {
+        if !self.keyable() || self.lowered.0.is_empty() {
+            return None;
         }
+        let (mut sites, mut taken) = (graph.call_sites.clone(), graph.address_taken.clone());
         for (i, f) in program.funcs.iter().enumerate() {
-            if let Some(&(sites, taken)) = self.lowered.0.get(&f.symbol) {
-                graph.call_sites[i] = sites;
-                graph.address_taken[i] = taken;
+            if let Some(&(s, t)) = self.lowered.0.get(&f.symbol) {
+                sites[i] = s;
+                taken[i] = t;
             }
         }
-        graph
+        Some((sites, taken))
     }
 
     /// Does `func` spend an allowance of its own ([`local`]), or the one the program's own code
@@ -123,14 +147,21 @@ impl Budget {
     /// examples/http_hello's warm release build retired 16% more instructions (20% for
     /// examples/apps/todo-api; with the allowances held to the knee's share, 11% and 10%).
     pub(super) fn spends_own(&self, func: &velt_vir::vir::Function) -> bool {
-        self.own_allowances && local(func)
+        self.keyable() && local(func)
     }
 
-    /// Whether library functions spend allowances of their own ([`Budget::spends_own`]): past
-    /// `BUDGET_KNEE` all share one budget, and what a function inlines depends on the whole
-    /// program, which the optimized-VIR cache's keys can't cover (#2943).
-    pub(crate) fn own_allowances(&self) -> bool {
-        self.own_allowances
+    /// Whether library functions spend allowances of their own ([`Budget::spends_own`]): when
+    /// they share one budget, what a function inlines depends on the whole program, which the
+    /// optimized-VIR cache's keys can't cover (#2943).
+    fn keyable(&self) -> bool {
+        self.own_allowances || self.own_past_knee
+    }
+
+    /// The inline regime the optimized-VIR cache keys a library function's output under: `None`
+    /// when library functions share one budget and nothing can be keyed; else whether the program
+    /// is up to `BUDGET_KNEE` (allowances from the size plus `LOCAL_SLACK`) or past it.
+    pub(crate) fn own_allowances(&self) -> Option<bool> {
+        self.keyable().then_some(self.own_allowances)
     }
 
     /// Whether calls of `callee` came into a loop of `caller` with an inlined body (in an earlier
@@ -160,8 +191,12 @@ impl Budget {
                 any: GENERATED_GROWTH * size + GENERATED_SLACK,
                 in_loops: 0,
             },
-            false => Own {
+            false if self.own_allowances => Own {
                 any: size + LOCAL_SLACK,
+                in_loops: LOCAL_LOOPS,
+            },
+            false => Own {
+                any: size * BUDGET_PAST_KNEE.0 / BUDGET_PAST_KNEE.1 + LOCAL_SLACK,
                 in_loops: LOCAL_LOOPS,
             },
         };
@@ -182,6 +217,7 @@ impl Budget {
         if self.own_allowances {
             return;
         }
+        // Past the knee: the program's own code reads these (library callers, `Lowered`).
         if let Some(n) = call_sites.get_mut(callee.0 as usize) {
             *n = n.saturating_sub(1);
         }
@@ -247,4 +283,25 @@ pub(crate) fn local(func: &velt_vir::vir::Function) -> bool {
 pub(super) fn growth_for(size: u64) -> u64 {
     let past = size.saturating_sub(BUDGET_KNEE);
     size.min(BUDGET_KNEE) + past * BUDGET_PAST_KNEE.0 / BUDGET_PAST_KNEE.1 + BUDGET_SLACK
+}
+
+/// The level that shares `pool` among callers wanting `wants`: each gets what it wants up to the
+/// level, and what they get adds up to `pool`. `None` when what they want fits.
+pub(super) fn level(wants: &[u64], pool: u64) -> Option<u64> {
+    if wants.iter().sum::<u64>() <= pool {
+        return None;
+    }
+    let mut wants: Vec<u64> = wants.iter().copied().filter(|&w| w > 0).collect();
+    wants.sort_unstable();
+    let (mut left, mut n) = (pool, wants.len() as u64);
+    for w in wants {
+        // Every caller from here on wants at least `w`: if that is more than an equal split of
+        // what is left, the split is the level.
+        if w.saturating_mul(n) > left {
+            return Some(left / n);
+        }
+        left -= w;
+        n -= 1;
+    }
+    None
 }

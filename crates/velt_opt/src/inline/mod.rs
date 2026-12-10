@@ -39,9 +39,10 @@
 //! are), so what is inlined into it depends on it and its callees only, and it compiles the same in
 //! every build: an edit of the entry file leaves the library's code and its codegen units as they
 //! were (#2943; with one allowance for all, the first code visited spent it, and a few more live
-//! std functions changed 36 library functions of todo-api). Past the knee, every function shares
-//! the program's budget (`Budget::spends_own`), so an edit of the entry file changes library
-//! functions too. The functions that share it: a program up to `BUDGET_KNEE` may at most double in size, plus `BUDGET_SLACK`;
+//! std functions changed 36 library functions of todo-api). Past the knee its allowance is
+//! `BUDGET_PAST_KNEE` of its size plus `LOCAL_SLACK` (`Budget::own_past_knee`). A library caller's
+//! called-once rule reads the lowered program's counts (`budget::Lowered`). The program's own
+//! code shares a budget: a program up to `BUDGET_KNEE` may at most double in size, plus `BUDGET_SLACK`;
 //! past it, by `BUDGET_PAST_KNEE` of the rest. Callers are visited bottom-up, so spent first come,
 //! first served, the first ones (deep library code, glue) could spend it all before a program's own
 //! code, nearer the top, got a turn (#2753). So a round whose calls could want more than is left
@@ -244,27 +245,6 @@ pub(crate) fn hot_cost(func: &Function) -> u64 {
     (stmts + hot.count()) as u64
 }
 
-/// The level that shares `pool` among callers wanting `wants`: each gets what it wants up to the
-/// level, and what they get adds up to `pool`. `None` when what they want fits.
-fn level(wants: &[u64], pool: u64) -> Option<u64> {
-    if wants.iter().sum::<u64>() <= pool {
-        return None;
-    }
-    let mut wants: Vec<u64> = wants.iter().copied().filter(|&w| w > 0).collect();
-    wants.sort_unstable();
-    let (mut left, mut n) = (pool, wants.len() as u64);
-    for w in wants {
-        // Every caller from here on wants at least `w`: if that is more than an equal split of
-        // what is left, the split is the level.
-        if w.saturating_mul(n) > left {
-            return Some(left / n);
-        }
-        left -= w;
-        n -= 1;
-    }
-    None
-}
-
 /// Inline call sites across the program; returns whether anything was inlined. Into the functions
 /// `served` names too, but their bodies get no pass after it (`crate::optimize_served`).
 pub(crate) fn run(program: &mut Program, budget: &mut Budget, served: crate::Served) -> bool {
@@ -299,7 +279,7 @@ pub(crate) fn run(program: &mut Program, budget: &mut Budget, served: crate::Ser
 
 /// A round's view of the call graph: its state for [`decide`], and the SCCs bottom-up.
 fn round(program: &Program, budget: &Budget) -> (State, Vec<Vec<FuncId>>) {
-    let graph = budget.counted(CallGraph::of(program), program);
+    let graph = CallGraph::of(program);
     let mut scc_of = vec![0usize; program.funcs.len()];
     let sccs = graph.sccs_bottom_up();
     for (i, scc) in sccs.iter().enumerate() {
@@ -314,6 +294,7 @@ fn round(program: &Program, budget: &Budget) -> (State, Vec<Vec<FuncId>>) {
         .map(|f| sccs[scc_of[f]].len() > 1 || calls_itself[f])
         .collect();
     let state = State {
+        lowered: budget.lowered_counts(&graph, program),
         loops: vec![],
         has_loop: vec![None; program.funcs.len()],
         recursive,
@@ -338,13 +319,14 @@ struct State {
     calls_itself: Vec<bool>,
     /// Per function, its SCC (this round's numbering).
     scc_of: Vec<usize>,
-    /// Count of direct call sites per function: below the knee the lowered program's in every
-    /// round (`budget::Lowered`), not updated as bodies are copied (`Budget::count_copy`): a live
-    /// count depends on which callers were visited first, and the visit order moves with code
-    /// anywhere in the program, so an edit of the entry file changed what library functions
-    /// inlined (#2943) and their code missed the cache. Past the knee, live counts.
+    /// Count of direct call sites per function at the round's start, for the program's own
+    /// callers below the knee not updated as bodies are copied (`Budget::count_copy`): a live
+    /// count depends on which callers the round visited first, and the visit order moves with
+    /// code anywhere in the program. Library callers read `lowered` (`State::called_once`).
     call_sites: Vec<u32>,
     address_taken: Vec<bool>,
+    /// The lowered program's counts and address-taken flags (`Budget::lowered_counts`).
+    lowered: Option<(Vec<u32>, Vec<bool>)>,
     /// This round's [`Budget::made_direct`].
     made_direct: FxHashMap<FuncId, Vec<FuncId>>,
 }
@@ -434,10 +416,10 @@ fn decide(
     if made_direct && !recursive && size <= LOOP_COST {
         return Some(Decision::Free);
     }
+    let local = budget.spends_own(&program.funcs[site.caller.0 as usize]);
     let once = target.linkage == velt_vir::vir::Linkage::Internal
         && !recursive
-        && state.call_sites[ci] == 1
-        && !state.address_taken[ci];
+        && state.called_once(ci, local);
     // Its cleanup pads (a program that catches) don't count here: the copy replaces the callee,
     // and what it adds to the caller's hot code is the rest (`hot_cost`).
     if once && hot_cost(target) <= ONCE_COST {
