@@ -475,6 +475,10 @@ enums! {
         98 => StrCharCodeAt,
         99 => AddressLoad,
         100 => AddressStore,
+        // 101 and 102 were free (removed intrinsics); a unit on disk is keyed by the compiler's
+        // build, so an old unit is never read with them.
+        101 => NativeCallbackTrampoline,
+        102 => NativeCallbackDrain,
         106 => AtomicAddress,
         107 => FutPoll,
         108 => FutDrop,
@@ -616,9 +620,8 @@ enums! {
         247 => ConcatToString,
         248 => CFunctionOf,
         249 => CFunctionCall,
-        250 => NativeCallbackTrampoline,
-        251 => NativeCallbackDrain,
-        // 252..=255 are the tags left (a `u8`).
+        // 250..=254 are taken by open changes; the tags left (a `u8`) are 103..=105, 174, 175,
+        // 226 and 255.
     }
 }
 
