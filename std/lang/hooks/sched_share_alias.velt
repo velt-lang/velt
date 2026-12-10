@@ -10,9 +10,9 @@
 // combinator) is a claim of the promise it stands for (the hub's CLAIMED), and a rejection of a
 // converted promise nobody claimed is dropped quietly when someone handled that promise
 // (`resultDrop`). The record of that outlives the owner's drop, as the report comes after it: the
-// alias keeps the hub's block (`sh.watch`) until its node is freed.
+// alias keeps the hub's block (`watch`) until its node is freed.
 
-import { fnAddress, futDrop, inline, noInline } from "velt/lang/intrinsics";
+import { fnAddress, futDrop, inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
 import * as loc from "./sched_node_loc";
 import * as nd from "./sched_node";
@@ -66,9 +66,9 @@ export function schedFutAlias(w: usize, inner: usize, quiet: usize): void {
     unsafe {
       futDrop(old);
     }
-    sh.unwatch(m.ld(b + x.X_HUB));
+    unwatch(m.ld(b + x.X_HUB));
   }
-  sh.watch(h);
+  watch(h);
   m.st(b + x.X_HUB, h);
   nd.setFlags(n, ALIASED);
 }
@@ -81,7 +81,7 @@ export function schedFutAlias(w: usize, inner: usize, quiet: usize): void {
 export function standsFor(n: usize, h: usize): void {
   const b = x.make(n);
   m.st(b + x.X_QUIET, m.ld(h + sh.H_RDROP));
-  sh.watch(h);
+  watch(h);
   m.st(b + x.X_HUB, h);
   nd.setFlags(n, ALIASED);
 }
@@ -129,6 +129,55 @@ export function lazyDone(n: usize, claim: bool): void {
 @noInline
 function claimedSlow(n: usize): void {
   m.or32(m.ld(x.get(n) + x.X_HUB) + sh.H_FLAGS, sh.CLAIMED);
+}
+
+/**
+ * A hub's flag (`sh.H_FLAGS`): a converted node that stands for its promise was reported at a
+ * turn's end (sched_node_handed.velt `decide`, under the module lock): a holder's claim after it
+ * comes too late and waits for good (sched_share.velt `holderPoll`), as the report ends the process.
+ */
+export const REPORTED: u32 = 128;
+
+/**
+ * A node's flag: reported at a turn's end (sched_node_handed.velt `decide`, under the module lock):
+ * a holder of its own hub (its owner shared it) claims nothing after, as for `REPORTED`.
+ */
+export const N_REPORTED: u32 = 1073741824;
+
+/**
+ * Node `n` is reported at a turn's end: neither its own hub's holders nor, when it is converted,
+ * the holders of the promise it stands for claim anything after.
+ */
+export function reported(n: usize): void {
+  m.or32(n + nd.N_FLAGS, N_REPORTED);
+  if ((m.load32(n + nd.N_FLAGS) & ALIASED) !== 0) {
+    m.or32(m.ld(x.get(n) + x.X_HUB) + sh.H_FLAGS, REPORTED);
+  }
+}
+
+/** Was hub `h`'s node `n`, or the promise it stands for, reported at a turn's end? */
+@inline("always")
+export function reportedHere(h: usize, n: usize): bool {
+  return stdUsed("handedRejections") && reportedSlow(h, n);
+}
+
+@noInline
+function reportedSlow(h: usize, n: usize): bool {
+  return (
+    (m.load32(h + sh.H_FLAGS) & REPORTED) !== 0 || (m.load32(n + nd.N_FLAGS) & N_REPORTED) !== 0
+  );
+}
+
+/** A converted promise standing for the promise of hub `h` keeps its block (`sh.H_WATCH`). */
+function watch(h: usize): void {
+  m.inc(h + sh.H_WATCH);
+}
+
+/** Gives back one keep of hub `h`'s block (`sh.H_WATCH`): the last frees it. */
+export function unwatch(h: usize): void {
+  if (m.dec(h + sh.H_WATCH) === 1) {
+    m.release(h, sh.H_BYTES);
+  }
 }
 
 /**
@@ -211,7 +260,7 @@ function forgetSlow(n: usize): void {
 export function freed(b: usize): void {
   const h = m.ld(b + x.X_HUB);
   if (h !== 0) {
-    sh.unwatch(h);
+    unwatch(h);
   }
 }
 

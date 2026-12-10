@@ -1,0 +1,74 @@
+// A conversion that copies an object's fields moves its local only when that is the local's one
+// use, made once, of a new object: here the original stays where the program can still see it,
+// so a write through `any` to one object would miss the other (Node has one object) and each
+// conversion is refused.
+interface Inner {
+  url: string;
+}
+interface Helper {
+  isServer: boolean;
+  inner?: Inner;
+}
+const keep: Helper[] = [];
+
+// Read again after the conversion: Node prints the written value.
+function readAgain(): boolean {
+  const h = { isServer: true, inner: { url: "/" } };
+  keep.push(h);
+  return h.isServer;
+}
+
+// Converted on each turn of a loop declared outside it: Node's two entries are one object.
+function inLoop() {
+  const h = { isServer: true, inner: { url: "/" } };
+  for (let i = 0; i < 2; i++) {
+    keep.push(h);
+  }
+}
+
+// Captured by a closure, which reads it after the conversion.
+function captured(): () => boolean {
+  const h = { isServer: true, inner: { url: "/" } };
+  const read = () => h.isServer;
+  keep.push(h);
+  return read;
+}
+
+// Holds a value from elsewhere: the caller keeps the original.
+function fromParam(p: { isServer: boolean; inner: Inner }) {
+  const h = p;
+  keep.push(h);
+}
+
+// Assigned after its declaration.
+function reassigned(q: { isServer: boolean; inner: Inner }) {
+  let h = { isServer: true, inner: { url: "/" } };
+  h = q;
+  keep.push(h);
+}
+
+// A part of the moved object that the caller holds: the copy of that part is another object
+// (the outer copy is the moved object's own).
+interface Holder {
+  helper: Helper;
+  name: string;
+}
+const holders: Holder[] = [];
+function partHeldElsewhere(part: { isServer: boolean; inner: Inner }) {
+  const init = { name: "x", helper: part };
+  holders.push(init);
+}
+
+console.log(readAgain());
+inLoop();
+const readCaptured = captured();
+const p = { isServer: true, inner: { url: "/" } };
+fromParam(p);
+reassigned(p);
+partHeldElsewhere(p);
+const k = "isServer";
+(keep[0] as any)[k] = false;
+console.log(keep[0].isServer, keep[1] === keep[2], readCaptured(), p.isServer);
+const held: any = holders[0].helper;
+held[k] = false;
+console.log(p.isServer);

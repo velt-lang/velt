@@ -1,0 +1,52 @@
+// check: also with VELT_THREADS=4
+// One already rejected promise handed over and claimed, then other tasks' runs, then a rejection
+// claimed only after a sleep: reported at its turn's end, as in Node (#4271 review). The first
+// entry's flip is withdrawn once it is claimed (sched_turn_ack.velt `withdraw`); a marked run it
+// left on a worker counts its end on that worker's next run (sched_turn_work.velt `running`), so
+// the later decision is not held for good (it hung on several workers, spinning).
+// timing: the sleep puts the late claim in a later turn, after the report.
+class Boom extends Error {}
+
+async function holdOne(q: Promise<number>): Promise<number> {
+  try {
+    return await q;
+  } catch (e) {
+    return 0;
+  }
+}
+
+async function oneFail(): Promise<number> throws Boom {
+  throw new Boom("first");
+}
+
+async function rejects(): Promise<number> throws Boom {
+  await Promise.resolve(0);
+  console.log("throwing");
+  throw new Boom("late");
+}
+
+async function claimLate(q: Promise<number>): Promise<void> {
+  await sleep(50);
+  try {
+    await q;
+  } catch (e) {
+    console.log("late claim took it");
+  }
+}
+
+async function main(): Promise<void> {
+  const one = await spawn(holdOne(oneFail()));
+  await sleep(1);
+  const hs: Promise<number>[] = [];
+  for (let i = 0; i < 20; i++) {
+    hs.push(spawn(holdOne(Promise.resolve(i))));
+  }
+  for (const h of hs) {
+    await h;
+  }
+  void spawn(claimLate(rejects()));
+  await sleep(200);
+  console.log("after", one);
+}
+
+await main();

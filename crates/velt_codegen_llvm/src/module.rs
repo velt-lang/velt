@@ -552,6 +552,11 @@ fn parameters(func: &vir::Function, named: bool) -> CodegenResult<String> {
 /// `define` line prefix for a function: linkage and return type. Functions shared between
 /// units and imported copies are `hidden`: they never leave the executable.
 pub(crate) fn define_prefix(func: &vir::Function, how: Definition) -> CodegenResult<String> {
+    Ok(format!("{}{}", define_head(func, how)?, abi_ret(func.ret)?))
+}
+
+/// [`define_prefix`] up to the return type.
+pub(crate) fn define_head(func: &vir::Function, how: Definition) -> CodegenResult<String> {
     let linkage = match (func.linkage, how) {
         // Defined in the executable being linked, so calls need no PLT/GOT indirection.
         (Linkage::Export, Definition::Own | Definition::Shared) => "dso_local",
@@ -566,11 +571,7 @@ pub(crate) fn define_prefix(func: &vir::Function, how: Definition) -> CodegenRes
             ))
         }
     };
-    Ok(format!(
-        "define {linkage} {}{}",
-        allocator_return_attrs(func),
-        abi_ret(func.ret)?
-    ))
+    Ok(format!("define {linkage} {}", allocator_return_attrs(func)))
 }
 
 /// The function a `declare` line declares (`@memcmp` of `declare i32 @memcmp(ptr, ...)`).

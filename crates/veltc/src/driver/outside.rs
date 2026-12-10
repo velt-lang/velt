@@ -232,8 +232,7 @@ pub(crate) fn reaches(program: &Program) -> String {
     format!("files {}", each.join("|"))
 }
 
-/// What `program` reaches from its entry, not following the functions `skip` accepts: `-` or
-/// the reasons, sorted.
+/// What `program` reaches from its entry, not following what `skip` accepts: `-` or the reasons.
 fn describe(program: &Program, skip: &dyn Fn(&str) -> bool) -> String {
     let symbols: Vec<&str> = velt_opt::used_externs(program, skip)
         .into_iter()
@@ -256,8 +255,7 @@ fn describe(program: &Program, skip: &dyn Fn(&str) -> bool) -> String {
     }
 }
 
-/// How many test files a harness program registers (its `__velt_r<i>` functions); 0 for a
-/// program that is no harness.
+/// How many test files a harness registers (its `__velt_r<i>` functions); 0 for other programs.
 fn harness_files(program: &Program) -> usize {
     (program.funcs.iter())
         .filter_map(|f| harness_file(&f.symbol))
@@ -394,8 +392,7 @@ fn is_lock_wait(symbol: &str) -> bool {
     module.starts_with("P11mutex__slowN") || module.starts_with("P11park__tableN")
 }
 
-/// The C functions std reads the clocks through (`Date.now()`, `performance.now()`:
-/// std/lang/hooks/clock_*.velt), each OS's.
+/// The C functions std reads the clocks through (std/lang/hooks/clock_*.velt), each OS's.
 const CLOCKS: [&str; 5] = [
     "clock_gettime",
     "QueryPerformanceCounter",
@@ -425,8 +422,7 @@ const MIMALLOC: [&str; 8] = [
 /// What calling the extern `symbol` reaches, if anything. Only what is known to be pure is
 /// inside; a C function (`open`, `CreateFileW`) and anything else unknown is outside.
 fn reason(symbol: &str) -> Option<String> {
-    // The allocator release builds call directly (std/lang/hooks/heap.velt), as pure as the
-    // runtime's (`velt_rt_alloc`).
+    // The allocator release builds call directly (std/lang/hooks/heap.velt): pure, as before.
     if MIMALLOC.contains(&symbol) {
         return None;
     }
@@ -455,8 +451,7 @@ fn reason(symbol: &str) -> Option<String> {
             None => format!("a runtime function `{symbol}`"),
         });
     }
-    // WebAssembly's instructions (velt_vir::wasm): the linear memory's size, which the host
-    // and the allocator change.
+    // WebAssembly's instructions (velt_vir::wasm): the linear memory's size, which grows.
     if velt_vir::wasm::WasmCall::of_symbol(symbol).is_some() {
         return Some("the environment".into());
     }
@@ -514,6 +509,7 @@ mod tests {
             inline: velt_vir::vir::Inline::Default,
             inline_calls: vec![],
             stops_unwind: false,
+            c_abi: None,
         }
     }
 
@@ -712,8 +708,7 @@ mod tests {
         assert_eq!(outside("velt_wasm_memory_size"), "the environment");
         assert_eq!(outside("isatty"), "a C function `isatty`");
         assert_eq!(outside("velt_rt_worker_count"), "the environment");
-        // C functions (also those named like Velt's own prefixes), and runtime functions not
-        // listed as pure.
+        // C functions (also named like Velt's own prefixes), runtime functions not listed pure.
         assert_eq!(outside("open"), "the file system");
         assert_eq!(outside("CreateFileW"), "the file system");
         assert_eq!(outside("opendir"), "the file system");

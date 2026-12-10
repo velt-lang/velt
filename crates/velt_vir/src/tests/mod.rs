@@ -13,6 +13,7 @@ mod c_globals;
 mod c_mismatch;
 mod c_pointers;
 mod c_struct_layouts;
+mod c_struct_target;
 mod c_thunks;
 mod c_wasi;
 mod catch_unwind_at;

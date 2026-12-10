@@ -194,7 +194,7 @@ fn a_wider_object_converts_by_copying_its_fields() {
     // An assignment to a copied field would tell the copy from the original.
     let e = err_src(&format!(
         "{src} function bump(a: A) {{ a.a += 1; }}
-           function main() {{ const ab: AB = {{ a: 1, b: 2 }}; bump(ab); }}"
+           function main() {{ const ab: AB = {{ a: 1, b: 2 }}; bump(ab); console.log(ab.a); }}"
     ));
     assert!(e.contains("assigns field `a`"), "{e}");
     assert!(e.contains("`{ a: ab.a }`"), "{e}");
@@ -239,18 +239,23 @@ fn a_write_to_an_absent_optional_field_tells_the_copy_apart() {
     let src = "type A = { a: f64 }; type AC = { a: f64; c?: string };";
     // In Node `a` gains `c`; in Velt only the copy would.
     let e = err_src(&format!(
-        "{src} function main() {{ const a: A = {{ a: 1 }}; const x: AC = a; x.c = \"s\"; }}"
+        "{src} function main() {{ const a: A = {{ a: 1 }}; const x: AC = a; x.c = \"s\"; console.log(a.a); }}"
     ));
     assert!(e.contains("assigns field `c`"), "{e}");
     let e = err_src(&format!(
         "{src} function setC(x: AC) {{ x.c = \"s\"; }}
-           function main() {{ const a: A = {{ a: 1 }}; setC(a); }}"
+           function main() {{ const a: A = {{ a: 1 }}; setC(a); console.log(a.a); }}"
     ));
     assert!(e.contains("assigns field `c`"), "{e}");
-    // A fresh source has no other name to see the write through.
+    // A fresh source has no other name to see the write through, nor has a local holding a new
+    // object that the conversion moves (`moved_copies`).
     ok_src(&format!(
         "{src} function setC(x: AC) {{ x.c = \"s\"; }}
            function main() {{ setC({{ a: 1 }}); }}"
+    ));
+    ok_src(&format!(
+        "{src} function setC(x: AC) {{ x.c = \"s\"; }}
+           function main() {{ const a: A = {{ a: 1 }}; setC(a); }}"
     ));
 }
 

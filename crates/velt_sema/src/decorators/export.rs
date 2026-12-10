@@ -5,7 +5,8 @@
 //!
 //! What may be exported is what a `declare c` function may take and return by value
 //! (`collect::c_sig::crossing_ty`): integers, `f32`, `f64`, `bool`, `Ptr<T>` and `Ptr<T> | null`,
-//! a `@repr("transparent")` struct of one of them, and `void` as the result. The function is not generic, async, a generator, a method or nested in
+//! a `@repr("transparent")` struct of one of them, a `declare c struct` by value, and `void` as
+//! the result. The function is not generic, async, a generator, a method or nested in
 //! another, and throws nothing ([`throws`], after inference): C has no exceptions. Its name is a C
 //! identifier outside what C and the runtimes reserve, given to one function of the program, and
 //! no C function the program declares has it. Each export is recorded in `Program::c_exports`,
@@ -305,7 +306,7 @@ fn applies(cx: &mut Ctx, d: DefId, sig: &ast::FnSig, span: Span) -> bool {
 /// What crosses for each parameter of function `d` (signature `sig`) and for its result, as for
 /// a `declare c` function; `None` when something can't, which is reported.
 fn crossing(cx: &mut Ctx, d: DefId, sig: &ast::FnSig) -> Option<(Vec<CTy>, CTy)> {
-    const ALLOWED: &str = "integers (`i8` … `u64`, `isize`, `usize`), `f32`, `f64`, `bool`, `Ptr<T>` and `Ptr<T> | null` (velt/ffi), as for a `declare c` function, and `void` as the result";
+    const ALLOWED: &str = "integers (`i8` … `u64`, `isize`, `usize`), `f32`, `f64`, `bool`, `Ptr<T>`, `Ptr<T> | null` (velt/ffi) and `declare c struct`s by value, as for a `declare c` function, and `void` as the result";
     let tys: Vec<_> = cx.fn_info(d).params.iter().map(|p| p.ty).collect();
     let mut params = Vec::with_capacity(tys.len());
     let mut ok = true;
@@ -329,6 +330,8 @@ fn crossing(cx: &mut Ctx, d: DefId, sig: &ast::FnSig) -> Option<(Vec<CTy>, CTy)>
         }
         match crate::collect::c_sig::crossing_ty(cx, ty) {
             Some(t) => params.push(t),
+            // A C struct by value (lowering's c_export_struct.rs).
+            None if cx.is_c_struct_ty(ty) => params.push(CTy::Struct),
             None => {
                 let shown = cx.display(ty);
                 cx.error(
@@ -348,6 +351,7 @@ fn crossing(cx: &mut Ctx, d: DefId, sig: &ast::FnSig) -> Option<(Vec<CTy>, CTy)>
     let ret_ty = cx.fn_info(d).ret;
     let ret = match cx.ty.kind(ret_ty) {
         TyKind::Unit => Some(CTy::Void),
+        _ if cx.is_c_struct_ty(ret_ty) => Some(CTy::Struct),
         _ => crate::collect::c_sig::crossing_ty(cx, ret_ty),
     };
     let ret = match ret {
