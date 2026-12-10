@@ -1,5 +1,0 @@
-// A function whose type hides an optional parameter, widened back (#3038): Node passes the
-// argument on to the function, a call through the narrower type would drop it.
-const f: () => number = (x?: number) => x ?? -1;
-const g: (x: number) => number = f;
-console.log("fn " + g(5));

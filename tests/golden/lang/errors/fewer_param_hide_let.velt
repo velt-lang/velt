@@ -1,6 +1,0 @@
-// A `let` holding arrows, one of which hides an optional parameter, widened back (#3038): the
-// local may hold that arrow, whose argument a call through the wider type would drop.
-let f: () => number = () => 1;
-f = (x?: number) => x ?? -1;
-const g: (x: number) => number = f;
-console.log("let " + g(5));

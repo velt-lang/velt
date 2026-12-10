@@ -18,13 +18,13 @@ unsafe fn bytes<'a>(s: *const VeltStr) -> &'a [u8] {
     if len == 0 { &[] } else { std::slice::from_raw_parts(s.ptr, len) }
 }
 fn out(b: &[u8]) { std::io::stdout().write_all(b).unwrap(); }
-#[no_mangle] pub extern "C" fn velt_rt_write_str(_s: u32, v: *const VeltStr) { out(unsafe { bytes(v) }) }
+#[no_mangle] pub extern "C" fn velt_test_write_str(_s: u32, v: *const VeltStr) { out(unsafe { bytes(v) }) }
 #[no_mangle] pub extern "C" fn velt_test_write_i64(_s: u32, v: i64) { out(v.to_string().as_bytes()) }
 #[no_mangle] pub extern "C" fn velt_test_write_u64(_s: u32, v: u64) { out(v.to_string().as_bytes()) }
 #[no_mangle] pub extern "C" fn velt_test_write_f64(_s: u32, v: f64) { out(v.to_string().as_bytes()) }
-#[no_mangle] pub extern "C" fn velt_rt_write_bool(_s: u32, v: u8) { out(if v == 1 { b"true" } else { b"false" }) }
-#[no_mangle] pub extern "C" fn velt_rt_write_byte(_s: u32, v: u8) { out(&[v]) }
-#[no_mangle] pub extern "C" fn velt_rt_flush() {
+#[no_mangle] pub extern "C" fn velt_test_write_bool(_s: u32, v: u8) { out(if v == 1 { b"true" } else { b"false" }) }
+#[no_mangle] pub extern "C" fn velt_test_write_byte(_s: u32, v: u8) { out(&[v]) }
+#[no_mangle] pub extern "C" fn velt_test_flush() {
     std::io::stdout().flush().unwrap();
     // Stack walking must get through the generated frames back into `main`
     // (needs unwind info: .pdata/.xdata on Windows, .eh_frame on ELF and Mach-O).
@@ -37,7 +37,7 @@ fn out(b: &[u8]) { std::io::stdout().write_all(b).unwrap(); }
 #[no_mangle] pub extern "C" fn velt_test_panic(m: *const VeltStr) -> ! {
     eprintln!("panic: {}", String::from_utf8_lossy(unsafe { bytes(m) })); std::process::exit(101)
 }
-#[no_mangle] pub extern "C" fn velt_rt_exit(c: i32) -> ! { std::process::exit(c) }
+#[no_mangle] pub extern "C" fn velt_test_exit(c: i32) -> ! { std::process::exit(c) }
 #[no_mangle] pub extern "C" fn velt_rt_alloc(_s: u64, _a: u64) -> *mut u8 { std::ptr::null_mut() }
 #[no_mangle] pub extern "C" fn velt_rt_free(_p: *mut u8, _s: u64, _a: u64) {}
 #[no_mangle] pub extern "C" fn velt_test_str_from_i64(_v: i64, _o: *mut VeltStr) {}

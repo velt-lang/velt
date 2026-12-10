@@ -1,9 +1,8 @@
-//! Exit (rt_abi.md "Control"): `velt_rt_exit` and the hook that reports
-//! internal Rust panics as `panic: <msg>` with exit code 101, as a Velt panic ends
-//! (std/lang/hooks/panic.velt `panicExit`).
-//! Same messages and codes as velt_rt, routed through [`crate::platform`].
+//! The runtime's own failures: the hook that reports internal Rust panics as `panic: <msg>` with
+//! exit code 101, as a Velt panic ends (std/lang/hooks/panic.velt `panicExit`), and `fatal`, which
+//! the allocator a JS host's module keeps calls (mem.rs). Same messages and codes as velt_rt,
+//! routed through [`crate::platform`]. The process's end is std's (std/lang/hooks/exit.velt).
 
-use crate::io;
 use crate::platform;
 
 /// Exit code used for panics (same as Rust and velt_rt).
@@ -19,7 +18,6 @@ pub fn panic_message(msg: &[u8]) -> Vec<u8> {
 }
 
 fn die(msg: &[u8]) -> ! {
-    io::flush_stdout();
     platform::write(2, &panic_message(msg));
     platform::exit(PANIC_EXIT_CODE)
 }
@@ -44,13 +42,6 @@ pub fn install_hook() {
         };
         die(msg.as_bytes())
     }));
-}
-
-/// `process.exit(code)`: flush stdout and stop.
-#[no_mangle]
-pub extern "C" fn velt_rt_exit(code: i32) -> ! {
-    io::flush_stdout();
-    platform::exit(code)
 }
 
 #[cfg(test)]

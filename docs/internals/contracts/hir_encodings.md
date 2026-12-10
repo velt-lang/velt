@@ -225,6 +225,9 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   slot likewise compares only the names the program calls; lowering starts from
   `Program::any_call_names`, those in its own code. `Call { Intrinsic(AnyIsList), [x] }`, std only,
   is not a constant: a comparison of the descriptor of the `any` `x` with the table of `any[]`.
+  `Call { Intrinsic(AnyProxyTarget), [x] }`, std only, likewise compares it with the table of
+  `Proxy`: the proxy's target (`Proxy[PROXY_TARGET]()`, an owned `any`) when it is one, else `x`
+  shared (always `x` in a program without `Proxy`).
   `Call { Intrinsic(AnyZeroSign), [x] }`, std only, is not a constant either: `1` when the `any`
   `x` holds a number that is `0`, `-1` for a `-0`, `0` otherwise. A comparison of its descriptor
   with `number`'s table and of the value's bits, inline; another number type goes through its
@@ -518,6 +521,39 @@ converted to a function type) to a `FnWrapped` (`hir/fresh.rs`), the function it
 - `Local(l)`: the value in local `l` of the function making the wrapper, which the wrapper
   captures (`{ const f = value; (p…) => f(p…) }`): a function value, or an `any` holding one;
 - `Fn(def, type_args)`: the module-level function the wrapper calls by name.
+- `Rest(l)` (#4412, additive): a `Local(l)` whose value is a rest function `(...args: unknown[])
+  => R` the wrapper calls with no arguments as a `() => R` of the same result type and error set
+  (an arrow cast to a callable object type whose call takes no parameters, sigx's
+  `defineFactory`; velt_sema `rest_wrappers.rs`).
+- `HiddenLocal(l, entry)`, `HiddenFn(def, type_args, entry)` (#4681, additive): a `Local(l)` or
+  `Fn(def, type_args)` wrapper of a function taking optional parameters or ones with defaults
+  past the wrapper's type (a declared function, a function value), with a **rest entry**.
+- `Hidden(entry)` (#4681, additive; not a wrapper): an arrow taking such parameters past the
+  function type it is a value of (`const f: () => string = (x?: number) => …`), or a method
+  value's closure whose method does, with a rest entry.
+- `Entry(closure)` (#4681, additive; not a wrapper): the rest entry of `closure` (one of the
+  three above), a closure of type `(...args: unknown[]) => R` (`R` and the error set the
+  closure's) that captures what `closure` captures, in the same order and modes (cells too), and
+  is never made as a value: its code runs on `closure`'s environment. A hidden arrow's entry is
+  the arrow checked again, its parameters locals read from the rest array (`args.at(k)`, cast; a
+  defaulted one's default applied to a missing argument); a wrapper's calls the function with the
+  arguments passed (`args.at(k) as any`), leaving out the trailing ones not passed (velt_sema
+  `hidden_entry.rs`). A call through `closure`'s own type stays a call of `closure`.
+
+A conversion of a function type to one taking more parameters (none of the parameters optional
+or `void`) tests the value: `{ const g = value; if IsRestWrapper(g) { const o = RestOf(g); (p…)
+=> o(p…) } else { (p…) => g(q…) } }` (`Intrinsic::IsRestWrapper`, `Intrinsic::RestOf`; `q…` the
+parameters `g`'s type lists), so a rest wrapper's function, or the rest entry of a closure that
+has one, gets every argument, packed into its rest array, as in Node. A conversion of a `() => R`
+to another `() => R2` keeps a rest wrapper one, of `(...args) => o(...args)`. The `any` apply
+slot of a function type calls a rest wrapper's function, or a rest entry, with every argument
+too. A program that makes a rest wrapper (or a closure with a rest entry) and tests for one gives
+rest wrappers the wrapper bit and header below with kind 2 (followed as kind 0 is), hidden
+wrappers kind 4 (followed as kind 0 is) with the entry's code after the wrapped value (`{ code, 0
+}`), and hidden arrows (and method values) kind 3 with the entry's code where a wrapper holds the
+wrapped value and their captures after it (a root for `===`), whether or not it compares function
+values; `RestOf` of a closure with an entry is `{ entry code, its environment }`. In any other
+program no value is one, and lowering keeps only the `else` branch.
 
 In JavaScript the converted function is the same object, so a program comparing function values
 gives such a wrapper (one capturing only `l`, by move, or a named one capturing nothing; not
@@ -2304,3 +2340,48 @@ value is the C function's address as a `usize`.
   docs/internals/design/source-generators.md), `(function, concrete type arguments)` → the
   generated, non-generic definition lowering builds for that instance instead of the function's
   own body, which it never builds.
+
+## Intrinsics in detail
+
+The full contract of the `Intrinsic` variants whose doc in `hir/intrinsic.rs` is a summary.
+
+- `Subarray`: `xs.subarray(begin, end)` (design/c-ffi.md "A position in an array") as a C or host
+  function buffer argument: `(xs: u8[] (borrowed, modified if written), begin, end) -> u8[]`, bytes
+  `begin..end` by JS's `subarray` positions (negative from the end, clamped; `i64`, or `usize` when
+  never negative), a borrowed view: lowering passes their address and length. Sema makes it only
+  there (`system_args.rs`), no copy, no object. Additive (#1718).
+- `SymbolStatic`: Compiler-internal (std: `symbolStatic(id, desc, described)`): `(id: i64 literal,
+  desc: string literal, described: bool literal) -> symbol`, the address of a read-only record made
+  at compile time (rt_abi.md "Symbols"), one per `id` in a program: every evaluation gives the same
+  symbol. Ids below 64 are well-known (`Symbol.iterator`), from 64 module constants of `Symbol()` /
+  `Symbol("d")`, from 2^40 registry symbols of `Symbol.for("k")` (`desc` is the key;
+  `SymbolRegistry`). With `described` false, no description (`desc` `""`).
+- `AddressArray`: std only: `addressArray<T>(address: usize, length: usize) -> T[]`, `T` a number
+  type or `bool` (sema checks it): an array over memory it does not own (`cap == 0`, velt_vir
+  `lower/array`): dropping it frees nothing, a copy is an ordinary array. Unchecked, never written
+  or grown: std hands it out only as `shared<T[]>` (`MappedFile`). Additive.
+- `StrbufPushAsciiWords`: std only: `(buf: Mut<string>, w0: u64, w1: u64, w2: u64, len: usize)`:
+  appends the first `len` (at most 24) bytes of the words, ASCII, to the builder `buf` (which the
+  call writes): stored after its text when its plain heap buffer has room for 24 more bytes, shifted
+  in and OR'd in an inline builder that fits, else by value to std's `strPushWords`.
+- `StrbufPushAsciiWord`: std only: `(buf: Mut<string>, w: u64, len: usize)`: appends the first `len`
+  (at most 8) bytes of `w`, ASCII, to the builder `buf`: an inline ASCII builder of fewer than 16
+  bytes gets the word stored where its text ends and byte 23 raised; a plain heap builder with room
+  for 8 more gets it after its text; else std's `strPushWords` is called.
+- `Yield`: Compiler-internal: `yield v` in a generator body (`v: T` owned, the generator's yield
+  type) → unit. Suspends the generator with `v` in its value slot. In a `Generator<T, E, N>` the
+  call has type `N`: the value `next(value)` resumes it with, and its second argument (owned,
+  evaluated only then) is the value when `next()` passes none.
+- `GeneratorThrow`: std only: `generatorThrow<T, E, N>(g: Generator<T, E, N> (modified), error: any
+  (borrowed)): u32`, throws `E`: resumes the body with `error` thrown at the paused `yield`. 1:
+  caught and yielded again (value in the slot); 0: caught and finished; 3: not caught (closed as by
+  `return()`, or not started or finished): the caller throws it. A later throw throws here.
+- `YieldDelegate`: Compiler-internal: `(g: Generator<T, E, N> (modified)): bool`, throws `E` — one
+  step of `yield* g` in a generator that takes `next(value)` or may be thrown into (after a first
+  `GeneratorResume(g)` returned true): yield `g`'s value; then resume `g` the way this generator is
+  resumed (`next(value)` passes the value on, `throw(e)` throws `e` into `g` and, if `g` did not
+  catch it, at the `yield*`, closing closes `g`). True when `g` yielded again.
+- `AsyncGeneratorReturn`: std only: `asyncGeneratorReturn<T, E>(g: AsyncGenerator<T, E> (modified)):
+  Promise<bool>` (`Promise<void>` where sema builds it, `for await`), only as the operand of `await`
+  — close it: a body at a `yield` runs its `finally` blocks and disposals (which may `await`) as if
+  the `yield` were a `return`; one at an `await` is cancelled. True: a `return` ended it.

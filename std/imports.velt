@@ -122,29 +122,39 @@ export const imports: Imports = {
   },
   /** Blocks as long-lived as a thread: the C library's, or the runtime's on a JS host. */
   "#mem-lasting": { js: "./lang/hooks/lasting_js.velt", default: "./lang/hooks/lasting_c.velt" },
+  /** The memory of stdout's blocks: the C library's, or the runtime's on a JS host. */
+  "#out-mem": { js: "./lang/hooks/out_mem_js.velt", default: "./lang/hooks/out_mem_c.velt" },
   /**
-   * stdout and stderr's writer: std's on native targets and WASI, a JS host's runtime's
-   * (out_rt.velt); `#stdout-buffer`: its buffers (one under WASI's one thread), `#stdout-os`: its
-   * OS calls, `#out-libc`: per C library.
+   * stdout and stderr's writer, std's: `#stdout-buffer`: its buffers (one on WebAssembly's one
+   * thread), `#stdout-os`: its OS calls (a JS host's glue), `#out-libc`: per C library.
    */
   "#stdout-sys": {
     native: "./lang/hooks/out_hooked.velt",
-    wasi: "./lang/hooks/out_hooked_wasi.velt",
-    default: "./lang/hooks/out_rt.velt",
+    wasm: "./lang/hooks/out_hooked_wasi.velt",
   },
   /** The report of stdout's writes (`VELT_STDOUT_STATS=1`): native targets only. */
   "#stdout-stats": {
-    wasi: "./lang/hooks/stdout_stats_none.velt",
+    wasm: "./lang/hooks/stdout_stats_none.velt",
     default: "./lang/hooks/stdout_stats.velt",
   },
   "#stdout-buffer": {
-    wasi: "./lang/hooks/stdout_buffer_one.velt",
+    wasm: "./lang/hooks/stdout_buffer_one.velt",
     default: "./lang/hooks/stdout_buffer.velt",
   },
   "#stdout-os": {
     win32: "./lang/hooks/out_win32.velt",
     wasi: "./lang/hooks/out_wasi.velt",
+    js: "./lang/hooks/out_js.velt",
     default: "./lang/hooks/out_posix.velt",
+  },
+  /**
+   * The process's end with an exit code (std/lang/hooks/exit.velt): `ExitProcess` on Windows, the
+   * glue's `exit` on a JS host, the C library's `exit` elsewhere.
+   */
+  "#exit": {
+    win32: "./lang/hooks/exit_win32.velt",
+    js: "./lang/hooks/exit_js.velt",
+    default: "./lang/hooks/exit_c.velt",
   },
   "#out-libc": {
     darwin: "./lang/hooks/out_darwin.velt",

@@ -28,6 +28,10 @@ impl FnCx<'_, '_> {
             return Err(h);
         };
         let shape = Shape::of(params.len(), *rest);
+        // A `() => R` that may be a rest wrapper (`rest_wrappers.rs`).
+        if !undefined && self.adapts_rest(h.ty, exp) {
+            return Ok(self.unwrapping_adapter(h, exp));
+        }
         // A function taking fewer parameters than `exp` gets the first ones (#943).
         let plan = match self.cx.ty.kind(h.ty) {
             TyKind::FnPtr {
