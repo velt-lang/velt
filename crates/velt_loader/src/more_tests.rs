@@ -110,19 +110,18 @@ fn without_demand_every_module_a_demand_could_ask_for_loads_up_front_in_table_or
     assert!(diags.is_empty(), "{diags:?}");
 }
 
-/// std's writer of stdout and stderr (std/lang/hooks/out_native.velt), loaded up front where
-/// `#stdout-sys` calls it, natively and under WASI, and not for a JS host, whose writer is the
-/// runtime's.
+/// std's writer of stdout and stderr (std/lang/hooks/out_native.velt), loaded up front on every
+/// target: `#stdout-sys` calls it natively, under WASI and on a JS host (#2196).
 #[test]
-fn without_demand_the_writer_loads_up_front_natively_and_under_wasi() {
+fn without_demand_the_writer_loads_up_front_on_every_target() {
     let tmp = std_root(&[(
         "lang/hooks/out_native.velt",
         "export function writeStr(): i64 { return 0; }\n",
     )]);
-    for (target, loaded) in [
-        ("x86_64-unknown-linux-gnu", true),
-        ("wasm32-wasip1", true),
-        ("wasm32-unknown-unknown", false),
+    for target in [
+        "x86_64-unknown-linux-gnu",
+        "wasm32-wasip1",
+        "wasm32-unknown-unknown",
     ] {
         let mut opts = options(tmp.path(), false, "function main() {}\n");
         opts.target = Some(target.to_string());
@@ -130,7 +129,7 @@ fn without_demand_the_writer_loads_up_front_natively_and_under_wasi() {
         let root = tmp.path().join("main.velt");
         let l = load_program(&mut sm, &root, opts, &mut diags).unwrap();
         let has = paths(&l.modules).contains(&"std/lang/hooks/out_native");
-        assert_eq!(has, loaded, "{target}");
+        assert!(has, "{target}");
         assert!(diags.is_empty(), "{target}: {diags:?}");
     }
 }

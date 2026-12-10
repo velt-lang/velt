@@ -122,6 +122,8 @@ export const imports: Imports = {
   },
   /** Blocks as long-lived as a thread: the C library's, or the runtime's on a JS host. */
   "#mem-lasting": { js: "./lang/hooks/lasting_js.velt", default: "./lang/hooks/lasting_c.velt" },
+  /** The memory of stdout's blocks: the C library's, or the runtime's on a JS host. */
+  "#out-mem": { js: "./lang/hooks/out_mem_js.velt", default: "./lang/hooks/out_mem_c.velt" },
   /**
    * stdout and stderr's writer, std's: `#stdout-buffer`: its buffers (one on WebAssembly's one
    * thread), `#stdout-os`: its OS calls (a JS host's glue), `#out-libc`: per C library.
