@@ -21,6 +21,19 @@ use crate::ctx::{Ctx, Item};
 use crate::defs::{DefInfo, FnKind};
 use crate::hir::{self, CTy, ConstTree, DecoratorTarget, DefId, TyKind};
 
+/// The module exports a JS host's glue (crates/velt_rt_wasm/js/velt_web.mjs) calls, which std
+/// defines under the glue's names, reserved names otherwise: the turns and the conversions of host
+/// functions' values (velt_vir `lower/c_export.rs` builds them, velt_link exports them).
+const JS_HOST_EXPORTS: &[&str] = &[
+    "velt_turn",
+    "velt_settle",
+    "velt_host_str_ptr",
+    "velt_host_str_len",
+    "velt_host_alloc",
+    "velt_host_str_new",
+    "velt_host_bytes_new",
+];
+
 /// The C library's and POSIX's functions and objects most likely to be chosen as a name: an
 /// executable's definition of one would stand in for the C library's for every caller, the
 /// runtime included (`free`, `write`), so they are refused with the names C and the runtime
@@ -209,8 +222,10 @@ pub(super) fn check(cx: &mut Ctx, role: Option<DefId>, d: DefId, sig: &ast::FnSi
     let Some((params, ret)) = crossing(cx, d, sig) else {
         return;
     };
-    // The turns a JS host calls are std's (std/lang/hooks/sched_host.velt): the glue's names.
-    let host_turn = matches!(name.as_str(), "velt_turn" | "velt_settle")
+    // The functions a JS host's glue calls are std's, under the glue's names: the turns
+    // (std/lang/hooks/sched_host.velt) and the conversions of host functions' values
+    // (std/host/rt.velt).
+    let host_turn = JS_HOST_EXPORTS.contains(&name.as_str())
         && match cx.info.get(d.0 as usize) {
             Some(DefInfo::Fn(f)) => cx.modules.get(f.module).is_some_and(|m| m.is_std),
             _ => false,

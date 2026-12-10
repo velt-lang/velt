@@ -1,0 +1,133 @@
+// velt/lang/hooks (internal): a string's copy, drop, append and concatenation (#2196 track K, S4),
+// which lowering calls for every copy and drop of a heap string (velt_vir `lower/strings.rs`), every
+// `s += t` it does in place and every `a + b`: the `str_clone`, `str_drop`, `str_append` and
+// `str_concat` hooks, prebuilt (std/lang/string/buffer_count.velt does the counting,
+// std/lang/string/append.velt the appends). Only a heap string, plain or a slice (`w2` above 0 as
+// an `i64`), holds a reference; a static or inline one is its words. `@noInline`: velt_opt knows
+// them by name (`borrowed_copies`, `dropped_zeros`, `char_cursor`, `map_probe`), and LLVM's
+// `velt.str_drop` tests the form inline before its call.
+
+import {
+  noInline,
+  rawFree,
+  strFromWords,
+  strWord0,
+  strWord1,
+  strWord2,
+} from "velt/lang/intrinsics";
+import type { Mut } from "velt/lang/intrinsics/modes";
+import { append } from "velt/lang/string/append";
+import { adoptBuilder, finishBuilder, newBuilder } from "velt/lang/string/builder";
+import { pushByte, pushLiteral, pushWords } from "velt/lang/string/builder_push";
+import { concat } from "velt/lang/string/concat";
+import { free, gaveLast, release, retain } from "velt/lang/string/buffer_count";
+import { COUNT } from "velt/lang/string/prefix";
+import { FIELD, OFFSET_SHIFT, SLICE, SLICE_HEADER } from "velt/lang/string/value_bits";
+
+/** The first byte of the buffer of a heap string with words `w0` and `w2`. */
+function bufferOf(w0: u64, w2: u64): usize {
+  // A plain heap string's offset reads as 0 (its capacity is below 2^31).
+  return (w0 - ((w2 >> OFFSET_SHIFT) & FIELD)) as usize;
+}
+
+/** A copy of `s`: its words, with one more reference to its buffer when it has one. */
+@noInline
+export function strClone(s: string): string {
+  const w0 = strWord0(s);
+  const w2 = strWord2(s);
+  if ((w2 as i64) > 0) {
+    retain(bufferOf(w0, w2));
+  }
+  // SAFETY: `s`'s own words, whose buffer (if any) holds the reference just added for the copy.
+  return unsafe { strFromWords(w0, strWord1(s), w2) };
+}
+
+/**
+ * Gives up `s`'s reference to its buffer, if it has one, freeing the buffer with the last one.
+ * The caller zeroes `s` after: its words name nothing it owns any more.
+ */
+@noInline
+export function strDrop(s: string): void {
+  const w2 = strWord2(s);
+  if ((w2 as i64) <= 0) {
+    return;
+  }
+  const w0 = strWord0(s);
+  if ((w2 & SLICE) != 0) {
+    dropSlice(w0, w2);
+    return;
+  }
+  // A plain heap string, `w2` its capacity: the most common drop, so the count comes first and
+  // a buffer without a header (ASCII text: the two halves of `w1` agree) is freed here, with no
+  // call but the allocator's.
+  if (!gaveLast(w0 as usize)) {
+    return;
+  }
+  const w1 = strWord1(s);
+  if ((w1 >> 32) != (w1 & 0xffffffff)) {
+    free(w0 as usize, w2 as usize, true);
+    return;
+  }
+  // SAFETY: the last reference to a buffer without a header, `COUNT + w2` bytes from the
+  // allocator `rawAlloc` uses (as `free` gives back).
+  unsafe {
+    rawFree((w0 as usize) - COUNT, COUNT + (w2 as usize));
+  }
+}
+
+/** `strDrop` of a slice (words `w0` and `w2`): out of line, as slices drop less often. */
+@noInline
+function dropSlice(w0: u64, w2: u64): void {
+  release(bufferOf(w0, w2), (w2 & FIELD) as usize, (w2 & SLICE_HEADER) != 0);
+}
+
+/** `s += t` (std/lang/string/append.velt): in place when `s` can take the text. */
+@noInline
+export function strAppend(s: Mut<string>, t: string): void {
+  append(s, t);
+}
+
+/** `a + b` as one new string (std/lang/string/concat.velt). */
+@noInline
+export function strConcat(a: string, b: string): string {
+  return concat(a, b);
+}
+
+/** A new builder with room for `cap` bytes (std/lang/string/builder.velt). */
+@noInline
+export function strbufNew(cap: u64): string {
+  return newBuilder(cap);
+}
+
+/**
+ * The buffer of `part`, which the caller gives up, as a builder with `head` in front, into `out`:
+ * true when it could be taken (std/lang/string/builder.velt `adoptBuilder`).
+ */
+@noInline
+export function strbufAdopt(part: Mut<string>, head: string, cap: u64, out: Mut<string>): bool {
+  return adoptBuilder(part, head, cap, out);
+}
+
+/** The built string, moved out of `buf`, which is left empty (`finishBuilder`). */
+@noInline
+export function strbufFinish(buf: Mut<string>): string {
+  return finishBuilder(buf);
+}
+
+/** Literal text appended to a builder (std/lang/string/builder_push.velt `pushLiteral`). */
+@noInline
+export function strPushText(buf: Mut<string>, at: u64, len: u64): void {
+  pushLiteral(buf, at, len);
+}
+
+/** Up to 24 bytes of ASCII, held in words, appended to a builder (`pushWords`). */
+@noInline
+export function strPushWords(buf: Mut<string>, w0: u64, w1: u64, w2: u64, n: u64): void {
+  pushWords(buf, w0, w1, w2, n);
+}
+
+/** One byte appended to a builder (`pushByte`). */
+@noInline
+export function strPushByte(buf: Mut<string>, b: u8): void {
+  pushByte(buf, b);
+}

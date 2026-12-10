@@ -13,15 +13,13 @@
 import {
   arraySetLen,
   arrayWithCapacity,
+  hookCall,
   strByteAt,
   strByteLen,
   strLen,
   strLoadU8x16,
 } from "velt/lang/intrinsics";
-
-declare function velt_rt_strbuf_push_str(out: string, s: string);
-declare function velt_rt_strbuf_push_byte(out: string, byte: u8);
-declare function velt_rt_strbuf_push_u8s(out: string, bytes: u8[], len: u64, units: u64);
+import { pushU8s } from "velt/lang/string/builder_push";
 
 const QUOTE: u8 = 34;
 const BACKSLASH: u8 = 92;
@@ -54,9 +52,9 @@ export function writeString(out: string, s: string): void {
   const n = strByteLen(s);
   const i = nextEscape(s, 0, n);
   if (i == n) {
-    velt_rt_strbuf_push_byte(out, QUOTE);
-    velt_rt_strbuf_push_str(out, s);
-    velt_rt_strbuf_push_byte(out, QUOTE);
+    hookCall("str_push_byte", out, QUOTE);
+    hookCall("str_append", out, s);
+    hookCall("str_push_byte", out, QUOTE);
     return;
   }
   writeEscaped(out, s, i, n);
@@ -189,7 +187,7 @@ function writeEscaped(out: string, s: string, first: usize, n: usize) {
   // per byte added and two more per lone surrogate. The literal has no lone surrogates (they are
   // escaped), so the builder takes this count as it is and scans nothing.
   const units = (strLen(s) as u64) + (len - (n as u64)) + 2 * (r >> 40);
-  velt_rt_strbuf_push_u8s(out, buf, len, units);
+  pushU8s(out, buf, len, units);
 }
 
 /** The position part of what `putEscaped` returns (the lone surrogates it escaped are above). */

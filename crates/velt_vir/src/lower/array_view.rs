@@ -27,7 +27,7 @@
 //! So a loop over a view costs a plain loop plus a conversion of each element it reaches,
 //! and a view converts only the elements a read reaches (and those before them).
 //!
-//! **Identity.** An array has at most one live view of each view type: the runtime keeps a
+//! **Identity.** An array has at most one live view of each view type: std keeps a
 //! table from (the original's data pointer, the view type) to the view's box (rt_abi.md
 //! "Views"), which a conversion asks first, as #1491's object views do. So two conversions of
 //! one array to `U[]` are one value (`===`, `indexOf`, `Set` and `Map` keys), sharing one
@@ -44,7 +44,6 @@ use super::boxing::Boxing;
 use super::glue::Glue;
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
-use super::rt::Rt;
 use super::{cint, ice, Cx, FnLower};
 use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Ty};
 
@@ -78,7 +77,7 @@ pub(super) enum ViewFlush {
 }
 
 impl Cx<'_> {
-    /// The number the runtime's table of array views keys the view type `t` by: one per type, in
+    /// The number std's table of array views keys the view type `t` by: one per type, in
     /// the order lowering meets them, so that the VIR does not depend on how sema numbers types
     /// (std modules loaded up front or during the check: lazy-std.md "Loading on demand").
     pub(super) fn view_key(&mut self, t: TyId) -> Operand {
@@ -256,10 +255,11 @@ impl FnLower<'_, '_> {
         let out = Place::local(self.temp(Ty::Ptr));
         let live = Place::local(self.temp(Ty::Ptr));
         let key = self.cx.view_key(ty);
-        self.call_rt(
-            Rt::ArrayViewGet,
-            vec![data.clone(), key.clone()],
-            Some(live.clone()),
+        self.array_view_get(
+            hooks::Construct::View,
+            data.clone(),
+            key.clone(),
+            live.clone(),
         );
         let has = self.non_null(Operand::Copy(live.clone()));
         let (hit, miss, join) = (self.new_block(), self.new_block(), self.new_block());
@@ -280,15 +280,15 @@ impl FnLower<'_, '_> {
         let hdr = self.rvalue_temp(Ty::Agg(a), Rvalue::Aggregate(a, parts));
         let bx = self.box_value(hdr, ty);
         let bx = self.rvalue_temp(Ty::Ptr, Rvalue::Use(bx));
-        self.call_rt(Rt::ArrayViewPut, vec![data, key, bx.clone()], None);
+        self.array_view_put(hooks::Construct::View, data, key, bx.clone());
         self.assign(out.clone(), Rvalue::Use(bx));
         self.goto(join);
         self.switch_to(join);
         Operand::Copy(out)
     }
 
-    /// The view of an array of `e` whose view object is `v` (untagged) leaves the runtime's
-    /// table (it is dropped, or stops being a view). The runtime is given the view object, not
+    /// The view of an array of `e` whose view object is `v` (untagged) leaves the table of
+    /// views (it is dropped, or stops being a view). The table is given the view object, not
     /// the view's box: a box address passed to it would make the backend assume that any call
     /// may change a box of this type in the function, a plain array's in its loops too.
     fn view_unlist(&mut self, e: TyId, v: &Operand) {
@@ -296,7 +296,7 @@ impl FnLower<'_, '_> {
         let target = self.view_field(v, e, "target");
         let data = Operand::Copy(proj(&target, Proj::Field(0)));
         let key = self.cx.view_key(t);
-        self.call_rt(Rt::ArrayViewRemove, vec![data, key, v.clone()], None);
+        self.array_view_remove(hooks::Construct::View, data, key, v.clone());
     }
 
     /// The header to operate on for the inline value `hdr` of the view type `t`: the header
@@ -499,7 +499,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The body of `Glue::ViewDrop` for the view type `t`: the view whose header `p` points at
-    /// leaves the runtime's table, and its view object is released. The view object's drop
+    /// leaves the table of views, and its view object is released. The view object's drop
     /// drops its mirror by `Glue::MirrorDrop` (`drop_field`), not by the view type's drop, so
     /// that drop (which calls this) is not recursive and is inlined as a plain array's is.
     pub(super) fn view_drop_body(&mut self, p: vir::Local, t: TyId) {

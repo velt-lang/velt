@@ -266,7 +266,7 @@ pub fn stamp_text(target: &str) -> String {
 }
 
 /// The targets releases publish a target pack for (`velt target add`): the toolchains' hosts,
-/// and static musl Linux.
+/// static musl Linux, and WASI (its runtime and wasi-libc, `wasm.rs`; no link kit).
 pub const RELEASE_TARGETS: &[&str] = &[
     "x86_64-unknown-linux-gnu",
     "aarch64-unknown-linux-gnu",
@@ -275,6 +275,7 @@ pub const RELEASE_TARGETS: &[&str] = &[
     "aarch64-apple-darwin",
     "x86_64-apple-darwin",
     "x86_64-pc-windows-msvc",
+    "wasm32-wasip1",
 ];
 
 /// Where this toolchain installs target packs: `<prefix>/lib/targets` beside

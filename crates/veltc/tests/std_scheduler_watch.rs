@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use no_window::command;
 
 mod no_window;
+mod rc_stats;
 mod runtime_support;
 mod test_dir;
 
@@ -99,10 +100,8 @@ fn counted_runs(dir: &Path, name: &str, want: &str, runs: usize) {
                 }
                 return;
             };
-            let blocks = stats
-                .split_whitespace()
-                .find_map(|w| w.strip_prefix("blocks="))
-                .and_then(|b| b.split_once('/'))
+            // Blocks and heap strings together (`rc_stats::balance`).
+            let blocks = rc_stats::balance(stats)
                 .unwrap_or_else(|| panic!("{at}: no block counts in {stats}"));
             assert_eq!(blocks.0, blocks.1, "{at}: blocks left unfreed ({stats})");
         }
@@ -311,10 +310,8 @@ fn reports_once_in(
                 .rev()
                 .find(|l| l.starts_with("rc stats:"))
                 .unwrap_or("");
-            let blocks = stats
-                .split_whitespace()
-                .find_map(|w| w.strip_prefix("blocks="))
-                .and_then(|b| b.split_once('/'))
+            // Blocks and heap strings together (`rc_stats::balance`).
+            let blocks = rc_stats::balance(stats)
                 .unwrap_or_else(|| panic!("{at}: no block counts in {err}"));
             assert_eq!(blocks.0, blocks.1, "{at}: blocks left unfreed ({stats})");
         }

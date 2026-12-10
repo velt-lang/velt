@@ -20,6 +20,7 @@ import {
   arrayDataAddress,
   arraySetLen,
   arrayWithCapacity,
+  hookCall,
   noInline,
   strByteAt,
   strByteLen,
@@ -41,10 +42,7 @@ import { lowerOut, upperOut } from "velt/lang/string/case_out";
 import { greekUpper } from "velt/lang/string/case_greek";
 import { decode, pushChar as pushCharInline, width } from "velt/lang/string/case_wide";
 import { CASE_DEFAULT, CASE_EL, CASE_TR, tagLanguage } from "velt/lang/string/locale_tag";
-
-declare function velt_rt_strbuf_new(cap: u64, out: string);
-declare function velt_rt_strbuf_push_u8s(buf: string, bytes: u8[], len: u64, units: u64);
-declare function velt_rt_strbuf_finish(buf: string, out: string);
+import { pushU8s } from "velt/lang/string/builder_push";
 
 /** Text whose UTF-16 length the builder counts. */
 const UNCOUNTED: u64 = 0xffffffffffffffff;
@@ -261,11 +259,9 @@ function prepared(s: string, upper: bool, tr: bool): string {
     }
   }
   const len = out.length as u64;
-  let buf = "";
-  velt_rt_strbuf_new(len, buf);
-  velt_rt_strbuf_push_u8s(buf, out, len, UNCOUNTED);
-  let text = "";
-  velt_rt_strbuf_finish(buf, text);
+  let buf: string = hookCall("strbuf_new", len);
+  pushU8s(buf, out, len, UNCOUNTED);
+  let text: string = hookCall("strbuf_finish", buf);
   return text;
 }
 
@@ -311,11 +307,9 @@ function preparedTr(s: string, upper: bool): string {
     i++;
   }
   const len = out.length as u64;
-  let buf = "";
-  velt_rt_strbuf_new(len, buf);
-  velt_rt_strbuf_push_u8s(buf, out, len, UNCOUNTED);
-  let text = "";
-  velt_rt_strbuf_finish(buf, text);
+  let buf: string = hookCall("strbuf_new", len);
+  pushU8s(buf, out, len, UNCOUNTED);
+  let text: string = hookCall("strbuf_finish", buf);
   return text;
 }
 
@@ -350,11 +344,9 @@ function asciiTr(s: string, upper: bool): string {
   }
   // Every character is one UTF-16 unit, `İ` and `ı` too.
   const len = at as u64;
-  let buf = "";
-  velt_rt_strbuf_new(len, buf);
-  velt_rt_strbuf_push_u8s(buf, out, len, n as u64);
-  let text = "";
-  velt_rt_strbuf_finish(buf, text);
+  let buf: string = hookCall("strbuf_new", len);
+  pushU8s(buf, out, len, n as u64);
+  let text: string = hookCall("strbuf_finish", buf);
   return text;
 }
 

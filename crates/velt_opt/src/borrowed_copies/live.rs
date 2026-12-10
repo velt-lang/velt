@@ -76,7 +76,7 @@ impl Cx<'_> {
         visit((b, n), live);
         if let Terminator::Call { callee, args, .. } = &block.term {
             // The clone into a member defines it; reads of the text are uses.
-            if self.rt.is(callee, self.rt.clone) && args.len() == 2 {
+            if self.rt.clone.matches(callee) && args.len() == 2 {
                 if let Some(m) = self.addr_of_local(&args[1]) {
                     if let Some(&i) = index.get(&m) {
                         live[i] = false;
@@ -264,10 +264,10 @@ impl Cx<'_> {
                             .and_then(|a| self.addr_of_local(a))
                             .is_some_and(local_write)
                     };
-                    if rt.is(callee, rt.clone) && args.len() == 2 {
+                    if rt.clone.matches(callee) && args.len() == 2 {
                         return !local_arg(1);
                     }
-                    if rt.is(callee, rt.drop) && args.len() == 1 {
+                    if rt.drop.matches(callee) && args.len() == 1 {
                         return !local_arg(0);
                     }
                     // A slice allocates or shares, and writes only its output (`views.rs`).

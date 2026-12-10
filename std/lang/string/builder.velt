@@ -1,0 +1,202 @@
+// velt/lang/string (internal): the string builder (#2196 track K, S4 step 3), which lowering uses
+// for template literals, chains of `+` and the glue of `JSON.stringify` and printing, and std for
+// the text it writes piece by piece. A builder is a string (rt_abi_async.md §12): it starts inline
+// or as a heap buffer of its hint, the appends of append.velt and builder_push.velt write into it
+// in place, and `finish` moves it out as the result, so building `n` pieces costs their length.
+// The `strbuf_*` hooks of std/lang/hooks/str_core.velt are these functions.
+
+import {
+  addressAtomicLoad,
+  addressCopy,
+  addressLoad,
+  addressStore,
+  strByteLen,
+  strDataAddress,
+  strFromWords,
+  strLen,
+  strStoreWords,
+  strWord0,
+  strWord1,
+  strWord2,
+} from "velt/lang/intrinsics";
+import type { Mut } from "velt/lang/intrinsics/modes";
+import {
+  addHeader,
+  allocBuffer,
+  growBuffer,
+  isOnly,
+  LONE_UNKNOWN,
+  loneField,
+} from "velt/lang/string/buffer_alloc";
+import { release } from "velt/lang/string/buffer_count";
+import { countUnits } from "velt/lang/string/builder_push";
+import { HEADER } from "velt/lang/string/prefix";
+import { countLone, fitsInline, joinedText, loneOf } from "velt/lang/string/text_parts";
+import { INLINE, INLINE_MAX, MAX_LEN, SLICE } from "velt/lang/string/value_bits";
+
+/** A hint clamped to the largest string: a template sized from its parts may ask for more. */
+function clampedCap(cap: u64): usize {
+  return (cap > MAX_LEN ? MAX_LEN : cap) as usize;
+}
+
+/**
+ * A new empty builder with room for `cap` bytes: inline for a hint of at most 23, else a heap
+ * buffer of that size, allocated up front (appending into a unique heap buffer is the fastest
+ * path).
+ */
+export function newBuilder(cap: u64): string {
+  const c = clampedCap(cap);
+  if (c <= (INLINE_MAX as usize)) {
+    // SAFETY: the inline form of "" (rt_abi.md "Strings"), which holds no buffer.
+    return unsafe { strFromWords(0, 0, INLINE) };
+  }
+  const data = allocBuffer(c, false);
+  // SAFETY: the new ASCII buffer's only reference, handed to the string: no text, capacity `c`.
+  return unsafe { strFromWords(data as u64, 0, c as u64) };
+}
+
+/**
+ * A builder made from `part`, a string the caller gives up, with `head` in front of it and room
+ * for `cap` bytes: when `part` holds the only reference to a plain heap buffer, that buffer
+ * becomes the builder (grown when short, its text moved up behind `head`'s), `out` gets it,
+ * `part` is left the empty string and the result is true. Otherwise neither is touched and the
+ * result is false: the head is not ASCII and the buffer has no header for it, the buffer has a
+ * breadcrumb table (whose positions would move), or the head may hold a lone surrogate (which
+ * the part's text could join). A template literal tries this with its longest part before it
+ * allocates a builder (rt_abi_async.md §12.1). `out`'s old words are not read: they are
+ * uninitialized memory.
+ */
+export function adoptBuilder(part: Mut<string>, head: string, cap: u64, out: Mut<string>): bool {
+  const w2 = strWord2(part);
+  if (w2 == 0 || w2 >= SLICE) {
+    return false;
+  }
+  let data = strWord0(part) as usize;
+  if (!isOnly(data)) {
+    return false;
+  }
+  const w1 = strWord1(part);
+  const len = (w1 & 0xffffffff) as usize;
+  const header = (w1 >> 32) != (w1 & 0xffffffff);
+  const hlen = strByteLen(head);
+  const hunits = strLen(head);
+  if (hunits != hlen) {
+    if (!header) {
+      return false;
+    }
+    // A static head (literal text) doesn't record its lone surrogates: its few bytes are counted.
+    const lone = loneOf(head);
+    if (lone != 0 && (lone != LONE_UNKNOWN || countLone(strDataAddress(head), hlen) != 0)) {
+      return false;
+    }
+  }
+  // SAFETY: the buffer's own `crumbs` field; the caller holds its only reference.
+  if (header && unsafe { addressAtomicLoad<u64>(data - HEADER, "relaxed") } != 0) {
+    return false;
+  }
+  const total = len + hlen;
+  const want = clampedCap(cap);
+  let newCap = w2 as usize;
+  if (want > newCap || total > newCap) {
+    newCap = want > total ? want : total;
+    data = growBuffer(data, w2 as usize, newCap, header);
+  }
+  if (hlen != 0) {
+    // SAFETY: the buffer has room for `total` bytes: its text moves up by `hlen` (the ranges
+    // overlap, so the copy runs backwards), then the head goes in front. The head is the
+    // caller's other string, never in this buffer, which only `part` references.
+    unsafe {
+      moveUp(data + hlen, data, len);
+      addressCopy(data, strDataAddress(head), hlen);
+    }
+  }
+  const units = ((w1 >> 32) + (hunits as u64)) << 32;
+  // SAFETY: the buffer's only reference moves to `out` (whose old words are no string), and
+  // `part` becomes the empty static string, which holds nothing.
+  unsafe {
+    strStoreWords(out, data as u64, units | (total as u64), newCap as u64);
+    strStoreWords(part, 0, 0, 0);
+  }
+  return true;
+}
+
+/**
+ * Copies the `n` bytes at `src` to `dst`, which is above `src` and may overlap it: from the end,
+ * a word at a time, then the first bytes. Unsafe: both ranges must be there, `dst`'s writable.
+ */
+// SAFETY: an unsafe function: its doc comment's `Unsafe:` paragraph says what callers guarantee.
+unsafe function moveUp(dst: usize, src: usize, n: usize): void {
+  let i = n;
+  while (i >= 8) {
+    i -= 8;
+    // SAFETY: the caller's ranges; each word is read before the write that could overlap it.
+    unsafe {
+      addressStore<u64>(dst + i, addressLoad<u64>(src + i));
+    }
+  }
+  while (i > 0) {
+    i -= 1;
+    // SAFETY: as above, a byte.
+    unsafe {
+      addressStore<u8>(dst + i, addressLoad<u8>(src + i));
+    }
+  }
+}
+
+/**
+ * The `n` bytes written after the text of the builder `buf`, a unique heap buffer with room for
+ * them, become part of it: UTF-8 (so no lone surrogates), ASCII when `ascii`. An ASCII buffer
+ * getting other text moves behind a header first. For std code that writes into the builder's
+ * memory itself (std/lang/bytes/range_text.velt).
+ */
+export function commitBuilder(buf: Mut<string>, n: usize, ascii: bool): void {
+  if (n == 0) {
+    return;
+  }
+  let data = strWord0(buf) as usize;
+  const w1 = strWord1(buf);
+  const cap = strWord2(buf);
+  const len = (w1 & 0xffffffff) as usize;
+  const units = ascii ? n : countUnits(data + len, n);
+  if (units != n && (w1 >> 32) == (w1 & 0xffffffff)) {
+    // The new text too moves behind the header, so the copy takes it.
+    data = addHeader(data, cap as usize, len + n, cap as usize);
+  }
+  // SAFETY: the builder's only reference: the same buffer (or its move), `n` bytes and `units`
+  // units longer.
+  unsafe {
+    strStoreWords(buf, data as u64, w1 + (((units as u64) << 32) | (n as u64)), cap);
+  }
+}
+
+/**
+ * Moves the built string out of `buf`, which is left the empty string (still a builder). A result
+ * short enough to be inline, built in a heap buffer, becomes an inline string and the buffer is
+ * freed, so copying the result later is free.
+ */
+export function finishBuilder(buf: Mut<string>): string {
+  const w0 = strWord0(buf);
+  const w1 = strWord1(buf);
+  const w2 = strWord2(buf);
+  // SAFETY: `buf`'s reference moves to the result below; the empty static string holds nothing.
+  unsafe {
+    strStoreWords(buf, 0, 0, 0);
+  }
+  const len = (w1 & 0xffffffff) as usize;
+  const units = (w1 >> 32) as usize;
+  if (w2 != 0 && w2 < SLICE && fitsInline(len, units)) {
+    const data = w0 as usize;
+    const header = units != len;
+    // The inline form's flag says whether there are lone surrogates: a few bytes to count when
+    // the header doesn't know.
+    let lone = header ? loneField(data) : 0;
+    if (lone == LONE_UNKNOWN) {
+      lone = countLone(data, len);
+    }
+    const s = joinedText(data, len, 0, 0, 0, 0, units, lone, len);
+    release(data, w2 as usize, header);
+    return s;
+  }
+  // SAFETY: `buf`'s words and reference, given up by `buf` above.
+  return unsafe { strFromWords(w0, w1, w2) };
+}
