@@ -24,7 +24,9 @@ function fill(m: Message, n: number) {
     m.seen.add(x);
   }
   m.extra.forEach((x, i) => {
-    if (i > 100) console.log(x);
+    if (i > 100) {
+      console.log(x);
+    }
   });
   m.extra = m.extra.filter((x) => x !== null);
   return names.length;
@@ -47,7 +49,9 @@ async function main() {
   const t = spawn(
     (async () => {
       const m = await ch.receive();
-      if (m === null) return "";
+      if (m === null) {
+        return "";
+      }
       return `${m.extra.length} ${m.meta["label"]} ${m.byName.get("n")} ${m.seen.size}`;
     })(),
   );
