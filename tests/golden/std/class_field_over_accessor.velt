@@ -1,0 +1,59 @@
+// A class field named like an accessor of a base class is an own property of the instance, as
+// in Node: it prints as a field under the class's name, and a read or write through `any` reaches
+// the field, not the accessor. A program that has a member by name (here a regex, whose methods
+// are reached by name) once listed the base's getter for the field: `{ x: [Getter] }`, and
+// `any`'s `x` ran the getter. Under std/ as a regex is no wasm32 program. The Node twin is
+// class_field_over_accessor.mjs.
+
+console.log(/a/g);
+
+class G {
+  get x(): number {
+    return 1;
+  }
+  set x(v: number) {
+    console.log("set G.x", v);
+  }
+  get y(): number {
+    return 2;
+  }
+}
+
+class H extends G {
+  x = 5;
+}
+
+class K extends H {
+  z = 0;
+}
+
+const h = new H();
+console.log(h);
+console.log([h], { h: h });
+console.log("%o", h);
+console.log("%O", h);
+console.log(JSON.stringify(h));
+console.log(Object.keys(h));
+for (const k in h) {
+  console.log(k);
+}
+
+const a: any = h;
+console.log(a.x, a.y);
+a.x = 7;
+console.log(a.x, h.x, a);
+
+const k: any = new K();
+console.log(k.x, k.y, k);
+k.x = 9;
+console.log(k.x, k);
+console.log("%o", new K());
+
+// An object literal's getter still prints as one.
+const lit = {
+  get v(): number {
+    return 3;
+  },
+  w: 1,
+};
+console.log(lit, JSON.stringify(lit), Object.keys(lit));
