@@ -57,12 +57,13 @@ pub(crate) fn run(program: &mut vir::Program, served: Served, t: &mut PassTiming
             break;
         }
         // Calls the last round made direct through known vtables (`heap_sroa::devirt`)
-        // get one more round, to be inlined and their objects replaced: their callers only.
+        // get one more round, to be inlined and their objects replaced: their callers and the
+        // functions that reach those through calls only (`made_direct_callers`).
         // Whether some function's vtables became known is a fact of the whole program; with
         // the round over every function, one still changing got it in one program and not in
         // another with the same code for it (#2943).
         if round + 1 == MAX_ROUNDS && !budget.made_direct.is_empty() {
-            budget.only = Some(budget.made_direct.keys().copied().collect());
+            budget.only = Some(made_direct_callers(program, &budget.made_direct));
             speed_round(program, &mut budget, &mut specs, served, t);
             budget.only = None;
         }
@@ -274,6 +275,32 @@ fn promote_memory(program: &mut vir::Program, served: Served, t: &mut PassTiming
         }
         false
     });
+}
+
+/// The functions of the round for calls made direct: the callers in `made_direct` and every
+/// function that reaches one of them through direct calls. Which ones a function reaches depends
+/// on its callees only, as the optimized-VIR cache's group keys do (#2943).
+fn made_direct_callers(
+    program: &vir::Program,
+    made_direct: &rustc_hash::FxHashMap<vir::FuncId, Vec<vir::FuncId>>,
+) -> rustc_hash::FxHashSet<vir::FuncId> {
+    let n = program.funcs.len();
+    let mut callers: Vec<Vec<usize>> = vec![vec![]; n];
+    for (i, f) in program.funcs.iter().enumerate() {
+        for c in callgraph::direct_calls(f).filter(|c| (c.0 as usize) < n) {
+            callers[c.0 as usize].push(i);
+        }
+    }
+    let mut seen: rustc_hash::FxHashSet<vir::FuncId> = made_direct.keys().copied().collect();
+    let mut work: Vec<usize> = seen.iter().map(|f| f.0 as usize).collect();
+    while let Some(f) = work.pop() {
+        for &c in callers.get(f).into_iter().flatten() {
+            if seen.insert(vir::FuncId(c as u32)) {
+                work.push(c);
+            }
+        }
+    }
+    seen
 }
 
 /// What one round of the `Speed` pipeline did.
