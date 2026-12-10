@@ -622,9 +622,7 @@ joins the graceful stop through velt/dev (std/dev, §13.2), which has no runtime
 
 ## 8. Process
 
-| Symbol | Signature | Notes |
-|---|---|---|
-| `velt_rt_exit` | see rt_abi.md | |
+The process's end is std's `processExit` (rt_abi.md "Control"); no runtime exports one.
 
 The command-line arguments (`argv()`, `args()`, Node's `process.argv`) are std code
 (std/process/args_read.velt), which reads them from the OS (`#args-sys`: `_NSGetArgv` on macOS,
@@ -816,8 +814,8 @@ with the C library's `exit` (`__cxa_atexit`), and on Windows, which ends the pro
 `ExitProcess`, as the exiting thread's fiber-local callback; the runtime's message comes first
 there. The dev JIT registers it too: its code stays mapped for the rest of the process. Under
 WASI std's writer has one buffer (stdout_buffer_one.velt: nothing to publish, no lock) and
-registers the same flush with wasi-libc's `exit`; on a JS host velt_rt_wasm's single-threaded
-writer does this (`velt_rt_flush`).
+registers the same flush with wasi-libc's `exit`; a JS host has no C library, so every end of
+the program flushes first there (out_js.velt, exit_js.velt, the turns' `ended`).
 
 ## 11. Worked example (what lowering emits)
 

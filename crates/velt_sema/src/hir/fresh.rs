@@ -12,6 +12,27 @@ pub enum FnWrapped {
     Local(LocalId),
     /// The module-level function `.0` at type arguments `.1`, which the wrapper calls by name.
     Fn(DefId, Vec<TyId>),
+    /// A `Local` whose value is a rest function `(...args: unknown[]) => R` the wrapper calls
+    /// with no arguments, as a `() => R` (a cast, #4412): a conversion of the wrapper to a type
+    /// taking parameters passes them on to that function (`Intrinsic::IsRestWrapper`,
+    /// `Intrinsic::RestOf`).
+    Rest(LocalId),
+    /// Not a wrapper: an arrow hidden into a type listing fewer parameters than it takes
+    /// (#4681), whose rest entry `.0` (a closure of type `(...args: unknown[]) => R` capturing
+    /// what the arrow does, in the same order and modes) runs on the arrow's environment with
+    /// every argument: the rest wrapper paths call it (`Intrinsic::IsRestWrapper`,
+    /// `Intrinsic::RestOf`, hir_encodings.md "Function wrappers").
+    Hidden(DefId),
+    /// Not a wrapper: the rest entry of the hidden arrow or wrapper `.0` (`Hidden`, `HiddenLocal`,
+    /// `HiddenFn`), never made as a value of its own; its code runs on that one's environment.
+    Entry(DefId),
+    /// A `Local` wrapper of a function taking parameters its type doesn't list (a declared
+    /// function's optional ones, a function value's), with rest entry `.1` (`Entry`) calling
+    /// that function with every argument (#4681).
+    HiddenLocal(LocalId, DefId),
+    /// A `Fn` wrapper of a function taking parameters its type doesn't list, with rest entry `.2`
+    /// (#4681).
+    HiddenFn(DefId, Vec<TyId>, DefId),
 }
 
 /// What lowering is told about a closure for the comparison of function values.

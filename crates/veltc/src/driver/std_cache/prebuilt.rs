@@ -709,8 +709,7 @@ pub(in crate::driver) fn link(
     if objects.is_empty() {
         return Ok(());
     }
-    let wanted = (sess.prebuilt.iter()).any(|(o, _)| *o != prebuilt::EXECUTOR);
-    if let Some(missing) = (prebuilt::calls_out().filter(|_| wanted))
+    if let Some(missing) = (prebuilt::calls_out())
         .map(|h| velt_vir::mangle::mangle(&h.qualified()))
         .find(|s| {
             !(program.funcs.iter()).any(|f| &f.symbol == s && f.linkage != vir::Linkage::Internal)

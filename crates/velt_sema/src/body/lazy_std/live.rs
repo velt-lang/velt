@@ -16,7 +16,7 @@
 //! lowering makes that no code in the program names: a generator function's value is a `Generator`
 //! or `AsyncGenerator`, whatever its written result says; a call of an async host function is
 //! awaited through a `HostSettled`; an `any` may become an `ArrayView` and may hold an `Error`
-//! ([`dynamic_classes`]); and what sema makes once the bodies are checked (the implementations
+//! ([`dynamic::dynamic_classes`]); and what sema makes once the bodies are checked (the implementations
 //! of interfaces through `any`, the conversions of its functions, the adapters of `toString`
 //! and `toJSON`) is added by [`finish`].
 //!
@@ -100,7 +100,7 @@ pub(crate) struct Live {
     /// The operands of the text conversions in the program's own code and in the field defaults
     /// of live classes, since [`step`] last gave them.
     texts: Vec<TyId>,
-    /// [`dynamic_classes`] ran.
+    /// [`dynamic::dynamic_classes`] ran.
     dynamic_classes: bool,
     /// [`finish`] began: no std module can be added any more (`Ctx::demand_std`).
     pub(crate) finishing: bool,
@@ -190,6 +190,8 @@ struct Walk {
     formats: Vec<TyId>,
     /// `console.log` or `console.error` of a float.
     prints_float: bool,
+    /// A print whose literal format string has a `%o` (`Construct::FormatHidden`).
+    hidden: bool,
     /// The types of the values printed at the top level, each with whether it is written as
     /// text (`String(x)`, a template's part) and not inspected (`console.log`, `util.inspect`):
     /// one that may hold containers needs the line breaking's hooks
@@ -374,7 +376,7 @@ fn walk_set(cx: &mut Ctx) {
             if cx.lazy.live.seeded < cx.info.len() {
                 seed(cx);
             }
-            bigint_root(cx);
+            dynamic::bigint_root(cx);
             collections::collections_root(cx);
             assumed_live(cx);
             open(cx);
@@ -484,6 +486,15 @@ fn add_walk(cx: &mut Ctx, w: Walk) {
         true => FxHashMap::default(),
         false => super::hook_stubs::bind(cx, &w.stub_calls),
     };
+    // `%o`: a literal format string's, or std's formatting of a format string known when the
+    // program runs (`consoleFormatLine`, whose `%o` inspects at `%o`'s depth).
+    let hidden = Construct::FormatHidden.bit();
+    if cx.lazy.live.present & hidden == 0 {
+        let line = hook_class(cx, hook_index::console_format_line);
+        if w.hidden || (line.is_some() && w.refs.iter().any(|&d| Some(d) == line)) {
+            cx.lazy.live.present |= hidden;
+        }
+    }
     for d in w.refs {
         mark(cx, bound.get(&d).copied().unwrap_or(d));
     }
@@ -539,7 +550,7 @@ pub(crate) fn finish(cx: &mut Ctx) {
 /// those changed since the last time.
 fn open(cx: &mut Ctx) {
     if cx.lazy.live.kinds & DYNAMIC != 0 {
-        dynamic_classes(cx);
+        dynamic::dynamic_classes(cx);
     }
     class_methods::open_methods(cx);
     let live = &cx.lazy.live;
@@ -555,20 +566,6 @@ fn open(cx: &mut Ctx) {
     cx.lazy.live.opened = Some(now);
     live_impls(cx);
     open_gates(cx);
-}
-
-/// The classes of the values lowering's glue makes from an `any` or finds in one, which no code
-/// in the program has to mention: the `ArrayView` an `any` converted to an array is
-/// (`velt_vir` `array_view.rs`), and the `Error`s it may hold, that its text and an uncaught
-/// report of it call (`any_text`, `entry.rs` `push_dynamic_thrown`), with the `TypeError` its
-/// operations throw among their subclasses.
-fn dynamic_classes(cx: &mut Ctx) {
-    if !std::mem::replace(&mut cx.lazy.live.dynamic_classes, true) {
-        let view = hook_class(cx, hook_index::array_view);
-        let error = cx.prelude_adt("Error");
-        live_classes(cx, view);
-        live_classes(cx, error);
-    }
 }
 
 /// The class `d`, when the program has it, as [`live_types`] records a type of it.
@@ -604,27 +601,6 @@ pub(super) fn mark(cx: &mut Ctx, d: DefId) -> bool {
         cx.lazy.live.todo.push(d);
     }
     new
-}
-
-/// velt/math's `BigInt` is live once it is loaded, which a program naming the type `bigint`
-/// does (#1088): a type holding it (`type Primitive = string | bigint`) gets its drop and
-/// printing glue, which call its methods, though no live code needs to have a value of it.
-/// Such a program may hold one as `any`, which lowering notes itself ([`ANY_BIGINT`], no
-/// `noteStdUse` in live code): std's blocks guarded with it are live too.
-fn bigint_root(cx: &mut Ctx) {
-    let t = cx.bigint_type();
-    if !cx.is_bigint_ty(t) {
-        return;
-    }
-    if units_walk::unloaded_type(cx, t) {
-        return;
-    }
-    if !cx.lazy.live.types.contains(&t) {
-        live_types(cx, vec![t]);
-    }
-    if !cx.lazy.live.std_noted.contains(ANY_BIGINT) {
-        note_std_uses(cx, vec![ANY_BIGINT.to_string()], vec![]);
-    }
 }
 
 /// Record the types `todo` and their parts as live: their constructs, and the methods live with
@@ -752,6 +728,8 @@ mod again;
 mod collections;
 #[path = "live_constructs.rs"]
 mod constructs;
+#[path = "live_dynamic.rs"]
+mod dynamic;
 #[path = "live_impls.rs"]
 mod impls;
 pub(crate) use again::reach_again;

@@ -366,6 +366,9 @@ impl FnLower<'_, '_> {
         text: &str,
         depth: &Operand,
     ) {
+        if !self.hidden_on() {
+            return self.push_text(buf, text);
+        }
         let accessors = self.hidden_accessors(ty);
         if accessors.is_empty() {
             return self.push_text(buf, text);
@@ -407,6 +410,9 @@ impl FnLower<'_, '_> {
     /// After an object's fields, at `%o`'s depth (`child`, its fields'), `sep` and the accessors
     /// of its class ([`Self::hidden_accessors`]); nothing for a type without accessors.
     fn push_hidden_accessors(&mut self, buf: &Operand, ty: TyId, child: &Operand, sep: &str) {
+        if !self.hidden_on() {
+            return;
+        }
         let accessors = self.hidden_accessors(ty);
         if accessors.is_empty() {
             return;

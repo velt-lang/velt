@@ -1,0 +1,72 @@
+// check: no leaks
+// The rest entry of an arrow hidden into a type listing fewer parameters (#4681) runs on the
+// arrow's environment: what it captures is what the arrow captures, in the same modes, after the
+// arrow is held in a `const` and only called there, passed to a parameter that keeps it, assigns
+// a captured variable that becomes a cell, uses `this` in a method, is made in a generic body,
+// holds a nested arrow, or throws.
+class Counter {
+  n = 0;
+  make(): () => number {
+    return (by: number = 1) => {
+      this.n += by;
+      return this.n;
+    };
+  }
+}
+
+function gen<T>(d: T): () => string {
+  return (x: T = d) => "g:" + x;
+}
+
+function main(): void {
+  let hits = 0;
+  const local: () => number = (k?: number) => {
+    hits++;
+    return k ?? -1;
+  };
+  console.log(local(), hits);
+  const al: any = local;
+  console.log(al(9), hits);
+  const c = new Counter();
+  const inc = c.make();
+  const ai: any = inc;
+  console.log(inc(), ai(10), c.n);
+  const g = gen<number>(3);
+  const ag: any = g;
+  console.log(g(), ag(8));
+  const outer = "o";
+  const nest: () => string = (p?: string) => [1, 2].map((i) => outer + i + p).join(",");
+  const an: any = nest;
+  console.log(nest(), an("Z"));
+  const thrower: () => number = (v?: number) => {
+    if (v === 13) {
+      throw new Error("bad " + v);
+    }
+    return v ?? 0;
+  };
+  const at: any = thrower;
+  try {
+    at(13);
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  console.log(thrower(), at(2));
+}
+
+const kept: Array<() => string> = [];
+
+function keep(f: () => string): void {
+  kept.push(f);
+}
+
+function passed(): void {
+  const tag = "t";
+  let n = 1;
+  keep((x?: number) => tag + x + n);
+  n = 2;
+  const a: any = kept[0];
+  console.log(a(3), kept[0]());
+}
+
+main();
+passed();

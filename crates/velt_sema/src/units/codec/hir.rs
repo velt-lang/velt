@@ -352,6 +352,11 @@ enums! {
     @fielded FnWrapped {
         0 => Local(a),
         1 => Fn(a, b),
+        2 => Rest(a),
+        3 => Hidden(a),
+        4 => Entry(a),
+        5 => HiddenLocal(a, b),
+        6 => HiddenFn(a, b, c),
     }
     @fielded FreshClosure {
         0 => New(a),
@@ -622,7 +627,9 @@ enums! {
         249 => AddressCopy,
         250 => CFunctionOf,
         251 => CFunctionCall,
-        // 252..=255 are the tags left (a `u8`).
+        253 => IsRestWrapper,
+        254 => RestOf,
+        // 252 is taken by an open change; 255 is the tag left (a `u8`).
     }
 }
 

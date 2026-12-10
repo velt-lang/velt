@@ -35,18 +35,16 @@ impl FnLower<'_, '_> {
             Ty::Bool,
             Rvalue::Binary(BinOp::Eq, len.clone(), cint(0, Ty::U64)),
         );
-        let (empty_bb, plain_bb, full_bb, done) = (
-            self.new_block(),
-            self.new_block(),
-            self.new_block(),
-            self.new_block(),
-        );
+        let (empty_bb, full_bb, done) = (self.new_block(), self.new_block(), self.new_block());
         self.branch(empty, empty_bb, full_bb);
-        // At `%o`'s depth an empty array shows its `[length]`, so it is printed (or cut) too.
         self.switch_to(empty_bb);
-        let hidden = self.hidden_depth(depth);
-        self.branch(hidden, full_bb, plain_bb);
-        self.switch_to(plain_bb);
+        // At `%o`'s depth an empty array shows its `[length]`, so it is printed (or cut) too.
+        if self.hidden_on() {
+            let plain_bb = self.new_block();
+            let hidden = self.hidden_depth(depth);
+            self.branch(hidden, full_bb, plain_bb);
+            self.switch_to(plain_bb);
+        }
         self.push_text(buf, "[]");
         self.goto(done);
         self.switch_to(full_bb);
@@ -193,6 +191,9 @@ impl FnLower<'_, '_> {
         tys: &[TyId],
         depth: &Operand,
     ) {
+        if tys.is_empty() && !self.hidden_on() {
+            return self.push_text(buf, "[]");
+        }
         if tys.is_empty() {
             // At `%o`'s depth: `[ [length]: 0 ]`, cut past its limit as a full one.
             let (plain_bb, hidden_bb, done) =
@@ -241,12 +242,15 @@ impl FnLower<'_, '_> {
     /// At `%o`'s depth `depth`, an array's hidden `[length]: n` entry for its `len` (a `u64`)
     /// elements, after them when it has any.
     fn push_hidden_length(&mut self, buf: &Operand, depth: &Operand, len: Operand) {
+        if !self.hidden_on() {
+            return;
+        }
         let hidden = self.hidden_depth(depth);
         let (hidden_bb, done) = (self.new_block(), self.new_block());
         self.branch(hidden, hidden_bb, done);
         self.switch_to(hidden_bb);
         let (b, n) = (ty::Str::arg(buf.clone()), ty::U64::arg(len));
-        _ = hooks::inspect_length(self, Construct::Format, b, n).emit(self);
+        _ = hooks::inspect_length(self, Construct::FormatHidden, b, n).emit(self);
         self.goto(done);
         self.switch_to(done);
     }

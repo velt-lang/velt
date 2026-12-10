@@ -10,8 +10,8 @@
 //!   half of its 8-byte VIR slot (see `velt_codegen_llvm`'s `Target::wide_pointer_slots`):
 //!   identical layouts, identical behavior.
 //! - **own**: `platform` (host services per target), `host_turn` (the exit code of a program that
-//!   hands no root to the turns a JS host drives, std's), `entry`, `io` and
-//!   `panic`. Every function has exactly the signature
+//!   hands no root to the turns a JS host drives, std's), `entry` and `panic` (the runtime's own
+//!   failures; stdout, stderr and the exit are std's). Every function has exactly the signature
 //!   `std/*.velt` declares (WebAssembly links only exact matches;
 //!   crates/velt_rt/tests/std_externs.rs checks both runtimes).
 //!
@@ -30,7 +30,6 @@ pub mod entry;
 pub mod freed;
 #[cfg(any(test, all(target_family = "wasm", target_os = "unknown")))]
 pub mod host_turn;
-pub mod io;
 #[path = "../../velt_rt/src/mem.rs"]
 pub mod mem;
 pub mod panic;

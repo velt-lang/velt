@@ -160,6 +160,7 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     if cx.fn_sites.again() {
         return;
     }
+    ownership::sync_hidden_entries(cx);
     cx.borrow_pass_errors = error_count(cx) > before;
     kept_consts::keep_readers(cx);
     // After `ownership_passes`: the JSON pass records the types `JSON.stringify` writes.

@@ -117,6 +117,7 @@ table! {
     lang_hooks_mutex_slow => "lang/hooks/mutex_slow",
     lang_hooks_mutex_held => "lang/hooks/mutex_held",
     lang_hooks_heap => "lang/hooks/heap",
+    lang_hooks_exit => "lang/hooks/exit",
     lang_hooks_iter => "lang/hooks/iter",
     lang_hooks_json => "lang/hooks/json",
     lang_hooks_json_replace => "lang/hooks/json_replace",

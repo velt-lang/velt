@@ -352,9 +352,14 @@ with_inspect_hooks! {
     /// the counters on (`VELT_RC_STATS=1`) and a code of 0, what the static atomics hold goes
     /// first (the table's release); then the `rc stats:` report, and the quarantine's check.
     heap_end => lang_hooks_heap, "heapEnd", sig((i32, usize) -> void), lowered;
-    /// `velt_rt_exit`'s calls in such a build (velt_opt `heap_calls`): the report and the check of
+    /// `endProcess`'s calls in such a build (velt_opt `heap_calls`): the report and the check of
     /// `heapEnd`, then the exit.
     heap_exit => lang_hooks_heap, "heapExit", sig((i32) -> never), lowered;
+    // exit.velt: the process's end (#2196 M3a); panic.velt imports it, so every program loads it.
+    /// `process.exit(code)` and lowering's other exits: `(code)`. Out of line, so that a build with
+    /// std's checking allocator calls `heapExit` in its place (velt_opt `heap_calls`).
+    process_exit => lang_hooks_exit, "endProcess", sig((i32) -> never), lowered,
+        replaces("velt_rt_exit");
     /// cpu.velt, after the statics (`entry.rs`, #3222): the CPU word, the `--cpu` check.
     cpu_start => lang_hooks_cpu, "cpuStart", sig(() -> void), lowered, replaces("velt_rt_check_cpu");
     // sched.velt: the executor in Velt (#2649), with `VELT_SCHEDULER=std` ([`std_scheduler`]).
@@ -495,7 +500,7 @@ with_inspect_hooks! {
     sched_child_write => process_child_reactor, "velt_rt_child_write", sig(async (u64, move string) -> IoStatus);
     sched_child_close_stdin => process_child_reactor, "velt_rt_child_close_stdin", sig(async (u64) -> IoStatus);
     sched_child_output => process_child_reactor, "velt_rt_child_output", sig(async (move CommandSpec, move string) -> IoResult(RawOutput));
-    /// The exit after an uncaught error's report (`velt_rt_exit(code)` there): `(code)`.
+    /// The exit after an uncaught error's report (`endProcess(code)` there): `(code)`.
     sched_exit => lang_hooks_sched, "schedExit", sig((i32) -> never), lowered, prebuilt;
     /// Before a spawned task's root reports its uncaught error (`velt_vir` `async_fn/value.rs`):
     /// rejections that wait for a turn's end, which came first, are decided and reported first
