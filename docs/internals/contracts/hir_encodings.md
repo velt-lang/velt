@@ -789,6 +789,16 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   first word is zero, as `Intrinsic::FieldUnset` tests it). The field is not read. For every other
   field it is a constant `false` and nothing is emitted. The code velt/lang/equal generates
   compares such fields with it, so `deepEqual` and `toEqual` read an unset field as `undefined`.
+  `Intrinsic::SpreadLen(xs, text?)` (additive, #4320): emitted only by sema's array spread
+  (`[...xs]`, `body/expr/spread_array.rs`) for a source array's length, which it sizes the
+  result by, and by `Array.from` (`body/consume.rs`): lowered as `ArrayLen`, but where `xs` is
+  the immortal `undefined` box of an unset array field (velt_vir `lower/undefined_array.rs`) it
+  stops with Node's `xs is not iterable`, naming `xs` where it is a variable or a field of one.
+  `text`, a string literal, is Node's text where sema knows it from the syntax: a spread of a
+  call (`f is not a function or its return value is not iterable`), a spread into a rest
+  parameter (`xs is not iterable (cannot read property undefined)`, `f(...) is not iterable
+  (...)`), `Array.from`'s source. Of type `void` (`Array.from`) it is the stop alone, and nothing
+  where `xs` can't be the box.
   `Intrinsic::FrameAddress()` (std only, additive, #4040): a `usize`, an address in the calling
   function's stack frame (in its caller's when inlined). Lowering takes a fresh local, stores 0
   in it and casts its `AddrOf` to the result, so the local lives in memory in that frame; no
@@ -857,7 +867,10 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   there: a boxed array, tuple or object type by its box pointer; an inline tuple or object type
   by its first part (at any position or depth) of a type tested so; elsewhere its zero is a
   value and the field reads it. A closure a constructor makes lets `this` escape only when it
-  captures it.
+  captures it. A boxed array field starts as the program's immortal `undefined` box instead
+  (#4320): its reads aren't tested, and every use of an array that may be that box (its length,
+  an element, `push`, iteration, element destructuring, a std method, printing, `any`) tests
+  the array.
   Lowering tests the slot (its first word is zero, as `Intrinsic::FieldUnset` does; for an
   `any` or `unknown` its descriptor word, as its first word may hold a primitive) at every
   read of such a field, each place formed through it and each destructuring of it, but not at
