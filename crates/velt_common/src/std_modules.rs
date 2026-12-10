@@ -117,6 +117,7 @@ table! {
     lang_hooks_mutex_slow => "lang/hooks/mutex_slow",
     lang_hooks_mutex_held => "lang/hooks/mutex_held",
     lang_hooks_heap => "lang/hooks/heap",
+    lang_hooks_exit => "lang/hooks/exit",
     lang_hooks_iter => "lang/hooks/iter",
     lang_hooks_json => "lang/hooks/json",
     lang_hooks_json_replace => "lang/hooks/json_replace",
@@ -221,6 +222,8 @@ table! {
     lang_symbol => "lang/symbol",
     lang_symbol_registry => "lang/symbol/registry",
     lang_this_fn => "lang/this_fn",
+    lang_this_fn_declared => "lang/this_fn/declared",
+    lang_this_fn_literal_method => "lang/this_fn/literal_method",
     lang_typed_array => "lang/typed_array",
     lang_typed_array_apply_list => "lang/typed_array/apply_list",
     lang_typed_array_base => "lang/typed_array/base",
@@ -377,14 +380,16 @@ pub const PROXY_ARRAY_METHODS: [&str; 18] = [
 pub const PROXY_FN_KEYS: [&str; 3] = ["call", "apply", "bind"];
 
 /// The standard library modules that call functions through `any` on their caller's behalf
-/// (`callOn` for `o[k](...)`, a `ThisFn`'s `apply`, `Reflect.set`'s write, which runs a setter, a
+/// (`callOn` for `o[k](...)`, a `ThisFn`'s `apply`, an object literal's method read as a value
+/// (`literalMethod`), `Reflect.set`'s write, which runs a setter, a
 /// helper's `toArray()` for a spread of an `any`, a generator's `next()` and `return()` for a
 /// spread or an array pattern of one, the callback or comparator of an array method run on a
 /// proxy):
 /// their calls through `any` throw as a user module's do (sema `throws/any_calls.rs`, lowering's
 /// `any_threw.rs`), so the function's error reaches the caller.
-pub const ANY_CALL_MODULES: [&str; 6] = [
+pub const ANY_CALL_MODULES: [&str; 7] = [
     "std/lang/this_fn",
+    "std/lang/this_fn/literal_method",
     "std/lang/proxy/reflect",
     "std/lang/hooks/any_values",
     "std/lang/hooks/any_generators",

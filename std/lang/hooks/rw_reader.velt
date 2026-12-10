@@ -246,8 +246,6 @@ export function named(p: usize): bool {
   return false;
 }
 
-declare function velt_rt_exit(code: i32): never;
-
 /**
  * Stops the program as the runtime stopped it: `panic: <message>` on stderr, exit code 101. Not
  * a panic a `catchUnwind` catches, and the message names no location.
@@ -256,7 +254,7 @@ declare function velt_rt_exit(code: i32): never;
 export function stop(message: string): never {
   flushForExit();
   writeStrCold(2, `panic: ${message}\n`);
-  velt_rt_exit(101);
+  endProcess(101);
 }
 
 /** This thread's record, or 0 before its first read or after `release`. */
@@ -267,3 +265,4 @@ export { selfRecord as current } from "./rw_self";
  * record (rw_self.velt `releaseThread`).
  */
 export { releaseThread as release } from "./rw_self";
+import { endProcess } from "./exit";

@@ -1,0 +1,34 @@
+// An object literal's method using `this`, read as a value through `any` (`o.m`, `Reflect.get`),
+// is a function whose `this` is bound at the call, as in JavaScript (#4678): `call`, `apply` and
+// `bind` take the object, and a call through `any` passes the object it reads the method from.
+const obj: any = {
+  n: 5,
+  twice(): number {
+    return this.n * 2;
+  },
+  add(k: number, s: string): string {
+    return s + (this.n + k);
+  },
+  async later(k: number): Promise<number> {
+    return this.n + k;
+  },
+};
+
+const f: any = Reflect.get(obj, "twice", obj);
+console.log(f.call(obj));
+console.log(typeof f, typeof obj.add);
+console.log(Reflect.get(obj, "twice").call(obj));
+
+const add: any = obj.add;
+console.log(add.call(obj, 1, "call:"));
+console.log(add.apply(obj, [2, "apply:"]));
+const bound: any = add.bind(obj, 3);
+console.log(bound("bind:"));
+console.log(obj.add(4, "slot:"));
+
+async function main(): Promise<void> {
+  const later: any = obj.later;
+  console.log(await later.call(obj, 10));
+  console.log(await obj.later(20));
+}
+await main();

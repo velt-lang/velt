@@ -364,7 +364,7 @@ impl FnLower<'_, '_> {
                 let v = self.expr(a);
                 let from = self.vty(a.ty);
                 let v = self.cast_to(v, from, Ty::I32);
-                self.call_rt(Rt::Exit, vec![v], None);
+                self.exit_process(v);
                 unit()
             }
             (I::Panic, [a]) => {
@@ -461,6 +461,8 @@ impl FnLower<'_, '_> {
             }
             (I::Freeze, [a]) => self.freeze_object(a),
             (I::IsFrozen, [a]) => self.is_frozen(a),
+            (I::IsRestWrapper, [a]) => self.is_rest_wrapper(a),
+            (I::RestOf, [a]) => self.rest_of(a, ty),
             (I::MayAlias, [a]) => {
                 let t = self.sub(a.ty);
                 Operand::Const(crate::vir::Const::Bool(!self.cx.unique_refs(t)), Ty::Bool)
@@ -501,6 +503,7 @@ impl FnLower<'_, '_> {
                 Operand::Const(crate::vir::Const::Bool(fact), Ty::Bool)
             }
             (I::AnyIsList, [a]) => self.any_is_list(a),
+            (I::AnyProxyTarget, [a]) => self.any_proxy_target(a),
             (I::AnyZeroSign, [a]) => self.any_zero_sign(a),
             (I::NoteStdUse, [name]) => {
                 if let hir::ExprKind::Lit(hir::Lit::Str(n)) = &name.kind {

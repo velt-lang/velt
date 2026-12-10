@@ -35,6 +35,7 @@ use crate::hir::{self, DefId, ExprKind as E, TyId, TyKind};
 
 mod demanded;
 mod hook_stubs;
+mod literal_method;
 mod live;
 mod number_text;
 mod record_conversions;
@@ -224,6 +225,16 @@ pub(crate) struct Lazy {
     share_off_hooks: bool,
     /// [`cpu_hook`] has demanded std/lang/hooks/cpu.
     cpu_hook: bool,
+    /// The methods using `this` of the object literals the program's own code puts into an
+    /// `any`, the types it was asked about, and whether their hook was reached
+    /// ([`literal_method`]).
+    literal_this_names: FxHashSet<String>,
+    literal_boxed_seen: FxHashSet<TyId>,
+    literal_method_hook: bool,
+    /// The program puts a value of a type parameter into an `any`, and the definitions looked
+    /// at for it so far (`literal_method.rs` `generic`).
+    literal_generic_box: bool,
+    literal_scan_from: usize,
     /// [`string_core`] has declared std's copy and drop of a string, or loaded their module.
     string_core: bool,
     /// The program's code converts a value that may hold a float to text: std's float printing
@@ -275,6 +286,11 @@ impl Lazy {
             module_hooks: false,
             share_off_hooks: false,
             cpu_hook: false,
+            literal_this_names: FxHashSet::default(),
+            literal_boxed_seen: FxHashSet::default(),
+            literal_method_hook: false,
+            literal_generic_box: false,
+            literal_scan_from: 0,
             string_core: false,
             float_text: false,
             dyn_held: FxHashSet::default(),
@@ -477,6 +493,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
 pub(super) fn units_restart(cx: &mut Ctx) {
     (cx.lazy.record_hooks, cx.lazy.sched_hooks) = (false, false);
     cx.lazy.share_off_hooks = false;
+    cx.lazy.literal_method_hook = false;
 }
 
 /// Adds [`SCHED_HOOKS`] to `found` the first time, on a native target (`Lazy::native_executor`)
@@ -734,7 +751,8 @@ crate::units::codec::structs! {
         on, check_all, native_executor, jit, modules, subclasses, user_record, generic_any,
         record_conversion, record_hooks, sched_hooks, cpu_hook, string_core, float_text, dyn_held,
         dyn_generic, cycle_closed, cycle_seen, cycles, live, stubs, printable, module_hooks,
-        share_off_hooks,
+        share_off_hooks, literal_this_names, literal_boxed_seen, literal_method_hook,
+        literal_generic_box, literal_scan_from,
         units_live_memo, units_live_constructs,
     }
     Mode {

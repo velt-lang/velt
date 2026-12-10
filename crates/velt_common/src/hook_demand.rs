@@ -150,11 +150,17 @@ pub enum Construct {
     /// an uncaught error on C's thread ends the process (std/lang/hooks/stdout.velt `awaitOutput`),
     /// which a `NativeCallback`'s trampoline makes too.
     CFunction,
+    /// `%o` in live code: a `console.log` literal format string with `%o`, or std's formatting
+    /// of a format string known when the program runs (`inspectNested` at `%o`'s depth). Lowering
+    /// writes the format glue's `%o` branches (hidden entries, the depth limit of 4) and lays a
+    /// `%o` value out with the `compact` rule only in such a program, so that the others' glue and
+    /// line breaking are as without `%o` (#4584).
+    FormatHidden,
 }
 
 impl Construct {
     /// Every construct, in bit order ([`ConstructSet`]).
-    pub const ALL: [Construct; 26] = [
+    pub const ALL: [Construct; 27] = [
         Construct::TextInt,
         Construct::TextUint,
         Construct::Format,
@@ -181,6 +187,7 @@ impl Construct {
         Construct::TupleView,
         Construct::NativeCallback,
         Construct::CFunction,
+        Construct::FormatHidden,
     ];
 
     /// The construct as the ICE names it.
@@ -216,6 +223,7 @@ impl Construct {
             }
             Construct::NativeCallback => "NativeCallback (new NativeCallback<F>)",
             Construct::CFunction => "CFunction (a function converted to a CFunction<F>)",
+            Construct::FormatHidden => "FormatHidden (%o in a format string)",
         }
     }
 

@@ -33,6 +33,7 @@ import * as rm from "./read_mode";
 import * as rr from "./rw_read";
 import * as rw from "./rw_write";
 import { flushForExit, writeStrCold } from "./stdout";
+import { endProcess } from "./exit";
 
 const LOCKED: u64 = 1;
 const PARKED: u64 = 2;
@@ -42,8 +43,6 @@ const HANDED: u32 = 1;
 
 /** Rounds of spinning (1, 2, 4… pauses, 16 at most) before parking. */
 const SPINS: u32 = 10;
-
-declare function velt_rt_exit(code: i32): never;
 
 /**
  * Locks the `Mutex` whose lock word is at `p`, which `mutexLock` found taken or parked on. Where
@@ -135,7 +134,7 @@ function refuse(): never {
     2,
     "panic: `with` cannot run inside a `read` callback, nor what locks (a promise's resolver, clearing a timer): the callback shares the `RwLock`'s value with other readers without counting it, which `with` could not tell from what it changes (return what you need from `read` and lock, resolve or clear after it)\n",
   );
-  velt_rt_exit(101);
+  endProcess(101);
 }
 
 /** Stops the program as a panic does, with `message` (not one a `catchUnwind` catches). */
@@ -143,7 +142,7 @@ function refuse(): never {
 function stop(message: string): never {
   flushForExit();
   writeStrCold(2, `panic: ${message}\n`);
-  velt_rt_exit(101);
+  endProcess(101);
 }
 
 /** The lock word at `p`. */

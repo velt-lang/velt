@@ -1,7 +1,7 @@
-// A function hidden into a parameter's type that the function called does more with than call
-// (#3038): it keeps it, passes it on or reads it in a closure, so a widening elsewhere may reach it.
-function h(x?: number): number {
-  return x ?? -1;
+// A function (a rest one, #4681) hidden into a parameter's type that the function called does more
+// with than call (#3038): keeps it, passes it on or reads it in a closure: a widening may reach it.
+function h(...xs: number[]): number {
+  return xs[0] ?? -1;
 }
 let saved: () => number = () => 0;
 function keep(f: () => number): void {

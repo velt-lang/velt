@@ -96,10 +96,6 @@ impl FnCx<'_, '_> {
             // Reported by `closure_rest`.
             return None;
         }
-        // The rest parameter takes only the arguments `fn_ty` lists (`crate::fn_hiding`).
-        if !want.rest {
-            self.cx.note_hide(fn_ty, e.span, true);
-        }
         // The arguments the arrow's rest parameter takes.
         let taken = &want_tys[own_fixed..want.fixed];
         // One that may be left out would be an `undefined` in the array, where Node's array is
@@ -137,12 +133,23 @@ impl FnCx<'_, '_> {
             // `(...xs: T[]) => …`: every argument, packed by the call.
             tys.push(a);
             let inner = fn_of(self, tys, true);
-            return Some(self.shape_wrapper(e, inner, want, &want.same(), exp));
+            let mut h = self.shape_wrapper(e, inner, want, &want.same(), exp);
+            // The rest parameter takes only the arguments `fn_ty` lists (`crate::fn_hiding`),
+            // unless the wrapper is a rest wrapper, whose widenings pass it the others
+            // (`rest_wrappers.rs`).
+            if !want.rest {
+                match self.rest_wrapped(inner, fn_ty) && self.mark_rest_wrapper(&mut h) {
+                    true => self.cx.note_rest_wrapper(fn_ty, e.span),
+                    false => self.cx.note_hide(fn_ty, e.span, true),
+                }
+            }
+            return Some(h);
         }
         if want.rest {
             // Arguments of different types and more of the element type: no array holds them.
             return None;
         }
+        self.cx.note_hide(fn_ty, e.span, true);
         // The rest parameter as an ordinary parameter holding the tuple of the arguments.
         tys.push(self.cx.ty.intern(TyKind::Tuple(taken.to_vec())));
         let inner = fn_of(self, tys, false);
