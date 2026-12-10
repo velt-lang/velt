@@ -191,7 +191,7 @@ impl FnLower<'_, '_> {
     /// Call the function value at `fp` (type `fty`) with the arguments; box the result into
     /// `out` and return the status. `field`: `fp` is a field, which the function may replace
     /// while it runs (`this.f = …`): it runs on a share of the value, dropped after the call.
-    fn any_apply_value(
+    pub(super) fn any_apply_value(
         &mut self,
         fp: &Place,
         fty: TyId,
@@ -710,6 +710,7 @@ impl FnLower<'_, '_> {
         match self.cx.kind(ty) {
             TyKind::FnPtr { .. } => {
                 let fp = self.any_value_place(data, ty);
+                self.any_apply_rest(&fp, ty, (argv, argc), &outp);
                 self.any_apply_value(&fp, ty, false, argv, argc, &outp);
             }
             TyKind::Closure(_) => {
@@ -740,6 +741,7 @@ impl FnLower<'_, '_> {
                 let fty = self.cx.member_ty(ty, 0);
                 let vp = self.any_value_place(data, ty);
                 let fp = self.field_place(&vp, ty, 0);
+                self.any_apply_rest(&fp, fty, (argv, argc), &outp);
                 self.any_apply_value(&fp, fty, true, argv, argc, &outp);
             }
             _ => {

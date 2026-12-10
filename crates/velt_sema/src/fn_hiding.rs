@@ -43,6 +43,11 @@
 //! A trailing parameter of type `void` left out (`resolve` of a `Promise<void>` as a `() => void`)
 //! is no hidden one: it holds nothing Velt keeps, whatever it is passed.
 //!
+//! A rest function hidden into a `() => R` by a rest wrapper (`hir::FnWrapped::Rest`, #4412,
+//! `body/expr/rest_wrappers.rs`) matches no widening that tests for one and passes its function
+//! every argument (`Event::Widen::unwraps`); it still matches any other widening, as a widening
+//! that tests still matches any other hide.
+//!
 //! A hide that stays where it is made matches no widening (`stays`): a function passed to a
 //! parameter of a function called by name, whose body only calls that parameter (`run(tick)`
 //! with `function run(f: () => void) { f(); }`). The hidden function goes nowhere else.
@@ -69,6 +74,9 @@ pub(crate) enum Event {
         dynamic: bool,
         /// The function may take a rest parameter.
         rest: bool,
+        /// The value is a rest wrapper (`hir::FnWrapped::Rest`), whose rest function a widening
+        /// that `unwraps` calls with every argument.
+        unwrap: Unwrap,
         /// The body it is in (`Ctx::checking`), whose instantiations its type is made at when
         /// it mentions type parameters (`instances`).
         within: Option<DefId>,
@@ -80,10 +88,24 @@ pub(crate) enum Event {
         to: TyId,
         span: Span,
         exact: Origin,
+        /// The widening tests for a rest wrapper and calls its rest function with every
+        /// argument (`iface_adapt_fns.rs`): a hide that is one (`unwrap`) is no hide for it.
+        unwraps: bool,
         /// The body it is in: a `from` mentioning its type parameters is matched at each type
         /// its instantiations make (`instances`).
         within: Option<DefId>,
     },
+}
+
+/// Whether a hidden value is a rest wrapper (`Event::Hide`, `body/expr/rest_wrappers.rs`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Unwrap {
+    No,
+    /// One made from a rest function (a cast).
+    Cast,
+    /// One made from a rest wrapper converted to another function type taking no parameters,
+    /// made only where the program makes one of `Cast`: a hide only in such a program.
+    Derived,
 }
 
 /// What a widened function value is known to be (`Event::Widen`).
@@ -108,6 +130,29 @@ impl Ctx<'_> {
 
     /// A function hidden into function type `ty` at `span`, the value `closure` when it is one.
     pub(crate) fn note_hidden(&mut self, ty: TyId, span: Span, closure: Option<DefId>, rest: bool) {
+        self.push_hide(ty, span, closure, rest, Unwrap::No);
+    }
+
+    /// A rest function hidden into function type `ty` at `span` by a rest wrapper
+    /// (`hir::FnWrapped::Rest`): a widening that unwraps it passes the arguments on.
+    pub(crate) fn note_rest_wrapper(&mut self, ty: TyId, span: Span) {
+        self.push_hide(ty, span, None, true, Unwrap::Cast);
+    }
+
+    /// A rest wrapper made of another converted to function type `ty` at `span`
+    /// (`Unwrap::Derived`).
+    pub(crate) fn note_rest_rewrap(&mut self, ty: TyId, span: Span) {
+        self.push_hide(ty, span, None, true, Unwrap::Derived);
+    }
+
+    fn push_hide(
+        &mut self,
+        ty: TyId,
+        span: Span,
+        closure: Option<DefId>,
+        rest: bool,
+        unwrap: Unwrap,
+    ) {
         if arity(self, ty).is_some() {
             (self.fn_hiding).push(Event::Hide {
                 ty,
@@ -115,6 +160,7 @@ impl Ctx<'_> {
                 closure,
                 dynamic: false,
                 rest,
+                unwrap,
                 within: self.checking.last().copied(),
             });
         }
@@ -129,6 +175,7 @@ impl Ctx<'_> {
                 closure: None,
                 dynamic: true,
                 rest: true,
+                unwrap: Unwrap::No,
                 within: self.checking.last().copied(),
             });
         }
@@ -137,12 +184,29 @@ impl Ctx<'_> {
     /// A value of function type `from` widened to `to`, taking more parameters, at `span`:
     /// `exact`, what it is known to be.
     pub(crate) fn note_fn_widen(&mut self, from: TyId, to: TyId, span: Span, exact: Origin) {
+        self.push_widen((from, to, span, exact), false);
+    }
+
+    /// [`Self::note_fn_widen`] of a widening that passes every argument on to the rest function
+    /// of a rest wrapper (`Event::Widen::unwraps`).
+    pub(crate) fn note_fn_widen_unwrapping(
+        &mut self,
+        from: TyId,
+        to: TyId,
+        span: Span,
+        exact: Origin,
+    ) {
+        self.push_widen((from, to, span, exact), true);
+    }
+
+    fn push_widen(&mut self, (from, to, span, exact): (TyId, TyId, Span, Origin), unwraps: bool) {
         if fixed_params(self, from).is_some_and(|f| fixed_params(self, to).is_some_and(|t| f < t)) {
             (self.fn_hiding).push(Event::Widen {
                 from,
                 to,
                 span,
                 exact,
+                unwraps,
                 within: self.checking.last().copied(),
             });
         }
@@ -175,6 +239,7 @@ pub(crate) fn check(cx: &mut Ctx) {
                 closure,
                 dynamic,
                 rest,
+                unwrap,
                 within,
             } => Some(Hidden {
                 ty,
@@ -182,10 +247,16 @@ pub(crate) fn check(cx: &mut Ctx) {
                 closure,
                 dynamic,
                 rest,
+                unwrap,
                 within,
             }),
             Event::Widen { .. } => None,
         })
+        .collect();
+    // A derived rest wrapper is made only where the program casts a rest function to one.
+    let casts = hides.iter().any(|h| h.unwrap == Unwrap::Cast);
+    let hides: Vec<Hidden> = (hides.into_iter())
+        .filter(|h| casts || h.unwrap != Unwrap::Derived)
         .collect();
     if hides.is_empty() || !events.iter().any(|e| matches!(e, Event::Widen { .. })) {
         return;
@@ -217,6 +288,7 @@ pub(crate) fn check(cx: &mut Ctx) {
             to,
             span,
             exact,
+            unwraps,
             within,
         } = *e
         else {
@@ -245,12 +317,17 @@ pub(crate) fn check(cx: &mut Ctx) {
             false => vec![from],
         };
         let found = vals.iter().find_map(|v| {
-            (hides.iter().enumerate()).find(|(k, h)| match *v {
-                Val::Fn(c) => h.closure == Some(c) && (h.rest || !void_only),
-                Val::At(s) => h.span == s && m.hits(cx, *k, h, None, void_only),
-                Val::Unknown => {
-                    may_be_same(cx, h.ty, from, 0) && m.hits(cx, *k, h, Some(&froms), void_only)
-                }
+            // A rest wrapper's rest function gets every argument of a widening that unwraps it.
+            (hides.iter().enumerate()).find(|(k, h)| {
+                (h.unwrap == Unwrap::No || !unwraps)
+                    && match *v {
+                        Val::Fn(c) => h.closure == Some(c) && (h.rest || !void_only),
+                        Val::At(s) => h.span == s && m.hits(cx, *k, h, None, void_only),
+                        Val::Unknown => {
+                            may_be_same(cx, h.ty, from, 0)
+                                && m.hits(cx, *k, h, Some(&froms), void_only)
+                        }
+                    }
             })
         });
         if let Some((_, h)) = found {
@@ -310,6 +387,7 @@ struct Hidden {
     closure: Option<DefId>,
     dynamic: bool,
     rest: bool,
+    unwrap: Unwrap,
     within: Option<DefId>,
 }
 
