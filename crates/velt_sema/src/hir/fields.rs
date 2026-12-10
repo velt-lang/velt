@@ -54,6 +54,15 @@ pub struct FieldInit {
     pub init: Expr,
 }
 
+/// An accessor property a class's prototype chain shows under Node's `showHidden` (`%o`):
+/// `[name]: [Getter]`, `[Setter]` or `[Getter/Setter]` (`AdtDef::accessors`).
+#[derive(Clone, Debug)]
+pub struct AccessorDef {
+    pub name: String,
+    pub get: bool,
+    pub set: bool,
+}
+
 /// A method or accessor of a struct / class / object type, found by name when a member of an
 /// `any` holding such a value is read, called or written (`Program::dyn_members`); or one of
 /// its `readonly` fields, which a write through `any` must not change.

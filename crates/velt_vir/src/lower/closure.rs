@@ -90,18 +90,15 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // The test itself isn't a read the slot test guards (unset_reads.rs).
         self.unset_exempt = Some(f.span);
         let p = self.place_expr(f);
-        let at = self.rvalue_temp(Ty::Ptr, Rvalue::AddrOf(p));
-        let Operand::Copy(at) = at else {
-            unreachable!("ICE: a temporary is a copy")
-        };
-        let word = Operand::Copy(proj(&at, Proj::Deref(Ty::U64)));
-        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, word, cint(0, Ty::U64)))
+        self.slot_empty(p, t)
     }
 
     /// `Intrinsic::FieldLeftUnset` of field read `f`: as [`Self::field_unset`] where the field is
     /// one a constructor may leave unset (`unset_tested`), else `false` with nothing emitted.
     pub(super) fn field_left_unset(&mut self, f: &hir::Expr) -> Operand {
         let no = Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
+        // The read, also where it is shared (an owned value's read, sema `?? d`).
+        let f = super::unset_reads::unshared(f);
         let hir::ExprKind::Field { base, index, .. } = &f.kind else {
             return no;
         };

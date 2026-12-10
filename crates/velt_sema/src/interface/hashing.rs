@@ -353,6 +353,7 @@ impl<'p> Hashing<'p> {
             to_string,
             to_json,
             inspect,
+            accessors,
             vtable,
             span: _,
         } = a;
@@ -372,7 +373,10 @@ impl<'p> Hashing<'p> {
         );
         let base = self.opt_ty(*base);
         let vtable = self.names(vtable.iter().copied());
-        finish((1u8, shape, base, hooks, inits, vtable))
+        let accessors: Vec<_> = (accessors.iter())
+            .map(|x| (x.name.as_str(), x.get, x.set))
+            .collect();
+        finish((1u8, shape, base, hooks, inits, vtable, accessors))
     }
 
     /// A decorator's constant argument, with enum members named.

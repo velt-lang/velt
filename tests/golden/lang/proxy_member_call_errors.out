@@ -1,0 +1,9 @@
+4 1,2,3,4
+bracket Boom set 4
+bracket map callback Boom callback 1
+bracket map TypeError: number 5 is not a function
+throws clause Boom set 4
+stored callback Boom set 4
+2
+get g true
+get g in caller true

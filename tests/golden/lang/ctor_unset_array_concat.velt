@@ -1,0 +1,23 @@
+// A `concat` of an unset array field's `undefined` box (#4320): Node appends `undefined` as an element,
+// which a `number[]` can't hold, so it stops, naming what is undefined. Velt stops with exit code
+// 101 where Node runs on.
+function same(a: number[]): number[] {
+  return a;
+}
+function first<T>(xs: T[]): T {
+  return xs[0];
+}
+function probe(x: H): void {
+  console.log([1].concat(x.a));
+}
+function dyn(x: any): void {}
+class H {
+  a: number[];
+  constructor() {
+    probe(this);
+    this.a = [1];
+  }
+}
+console.log("start");
+dyn(new H());
+console.log("not reached");

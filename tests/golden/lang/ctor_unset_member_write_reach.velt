@@ -1,0 +1,36 @@
+// A member write (`x.f.a = new Sq(3)`) through a field whose object a constructor let escape unset,
+// where another parameter can reach the object (#4298): it stops with a `TypeError`, as Node
+// throws one, where it exited 139. Velt stops with exit code 101 where Node's uncaught error exits
+// with 1; the Node twin is ctor_unset_member_write_reach.mjs.
+interface Shape {
+  area(): number;
+}
+class Sq implements Shape {
+  s: number;
+  constructor(s: number) {
+    this.s = s;
+  }
+  area(): number {
+    return this.s;
+  }
+}
+function show(v: any): void {
+  console.log("show", v);
+}
+function getH(h: H): H {
+  return h;
+}
+function probe(x: H, w: { h: H }): void {
+  x.f.a = new Sq(3);
+}
+function dyn(x: any): void {}
+class H {
+  f: { a: Sq };
+  constructor() {
+    probe(this, { h: this });
+    this.f = { a: new Sq(1) };
+  }
+}
+console.log("start");
+dyn(new H());
+console.log("end");
