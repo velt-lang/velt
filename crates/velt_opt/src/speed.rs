@@ -8,8 +8,12 @@ use crate::*;
 /// Returns the inline regime the optimized-VIR cache keys library code under
 /// (`inline::Budget::own_allowances`), `None` when it can key nothing.
 pub(crate) fn run(program: &mut vir::Program, served: Served, t: &mut PassTimings) -> Option<bool> {
+    // The facts of parameters every call sets to a constant, of the lowered program, as the
+    // cache's keys hold them: `numrep` reads these, not the facts of the calls left after
+    // `dead_funcs` or after inlining, which follow code outside a function's group (#2943).
+    // A function the optimizer makes has none.
+    let params = numrep::params::of(&program.funcs, &program.statics);
     if std::env::var_os("VELT_OPT_KEYS_DUMP").is_some() {
-        let params = numrep::params::of(&program.funcs, &program.statics);
         cache::keys::dump(program, &params);
     }
     // The called-once rule's counts, as the cache's keys hold them (`inline::budget::Lowered`).
@@ -19,11 +23,11 @@ pub(crate) fn run(program: &mut vir::Program, served: Served, t: &mut PassTiming
     // Once before inlining as well: an array is still one value there, whose length
     // bounds the index loops over it (`numrep` knows a length is below 2^53); after
     // inlining, `sroa` splits it into locals the length fact no longer reaches.
-    let env = numrep::Env::of(
+    let env = numrep::Env::with_params(
         &program.externs,
         &program.funcs,
         &program.aggs,
-        &program.statics,
+        params.clone(),
     );
     let signatures = t.time("signatures", || callgraph::signatures(program));
     let fold = constfold::Program::of(&signatures);
@@ -140,11 +144,11 @@ pub(crate) fn run(program: &mut vir::Program, served: Served, t: &mut PassTiming
     let lookups = module_state::Lookups::find(program);
     // The read-only summaries of every function (`borrowed_copies/read_only.rs`).
     let runtime = t.time("read_only", || borrowed_copies::Runtime::find(program));
-    let env = numrep::Env::of(
+    let env = numrep::Env::with_params(
         &program.externs,
         &program.funcs,
         &program.aggs,
-        &program.statics,
+        params.clone(),
     );
     let aggs = &program.aggs;
     each_function(served.bodies(&mut program.funcs), t, |t, func| {
