@@ -36,63 +36,7 @@ fn ignore_sigpipe() {
 /// executables, and what the JIT host does with JIT code.
 pub fn run_main(velt_main: extern "C" fn() -> i32) -> i32 {
     init();
-    let code = velt_main();
-    finish(code)
-}
-
-/// What happens once `main` returned `code`: the program's end (returns its exit code). A linked
-/// program's allocations, their counts and checks are std's (std/lang/hooks/heap_check.velt, whose
-/// end `velt_main` calls); only the JIT's go through the runtime's allocator, whose counters the
-/// host reports here.
-fn finish(code: i32) -> i32 {
-    #[cfg(velt_rt_host)]
-    if code == 0 {
-        // The leak counters see what the runtime keeps per process as freed (std dropped module
-        // state and function properties already: module_blocks.velt, fn_props_env.velt).
-        // Otherwise it is kept to the end, as in Node, where nothing runs at exit.
-        if crate::str::stats::counting() {
-            statics_drop_at_exit();
-        }
-        crate::str::stats::freeze();
-    }
-    #[cfg(velt_rt_host)]
-    crate::str::stats::report();
-    code
-}
-
-/// The program's function releasing what its static atomics hold (`velt_rt_statics`).
-static STATICS_DROP: std::sync::atomic::AtomicPtr<()> =
-    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
-
-/// `velt_rt_statics(t)` (rt_abi.md "Process statics"): under the JIT and on WebAssembly,
-/// `velt_main` hands over, first thing, the table of its process statics (`statics.rs`; a linked
-/// native program hands its table to std's `heapEnd` instead): the generated function that
-/// releases the references its static atomics hold (an `Atomic<shared<T> | null>` module constant made with
-/// `null`), which the runtime calls at exit when it drops the module state, for the leak
-/// counters.
-///
-/// # Safety
-/// `t` points at a table laid out as [`crate::statics::Statics`], at least `size` bytes, whose
-/// addresses live as long as the process.
-#[no_mangle]
-pub unsafe extern "C" fn velt_rt_statics(t: *const crate::statics::Statics) {
-    let drop = crate::statics::drop_fn(t);
-    if !drop.is_null() {
-        STATICS_DROP.store(drop as *mut (), std::sync::atomic::Ordering::Release);
-    }
-}
-
-/// At exit, for the leak counters only: the static atomics' references, after the module state.
-/// Among them is `velt/sync/epoch`'s registry, whose lists hold the values retired and not yet
-/// dropped. A linked program's own end does this (std/lang/hooks/heap_check.velt `blockEnd`).
-#[cfg(velt_rt_host)]
-fn statics_drop_at_exit() {
-    let f = STATICS_DROP.swap(std::ptr::null_mut(), std::sync::atomic::Ordering::Acquire);
-    if !f.is_null() {
-        // SAFETY: stored by `velt_rt_statics` from the table's `extern "C" fn()`.
-        let f: extern "C" fn() = unsafe { std::mem::transmute::<*mut (), extern "C" fn()>(f) };
-        f();
-    }
+    velt_main()
 }
 
 #[cfg(not(any(test, velt_rt_host, velt_rt_shared)))]

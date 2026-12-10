@@ -14,8 +14,6 @@
 // Its string counters (`retain`, `release`, `alloc`, `free`) have no caller left; they go with
 // the block counts once those are std's.
 #[allow(dead_code)]
-pub mod stats;
-
 #[cfg(not(target_endian = "little"))]
 compile_error!("the VeltStr inline form assumes a little-endian target");
 

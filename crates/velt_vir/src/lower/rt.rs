@@ -35,9 +35,6 @@ pub(super) enum Rt {
     UnhandledDefer,
     FutDetach,
     FutTransfer,
-    /// Hands the runtime the table of the process statics (#2779): the function releasing the
-    /// static atomics' references at exit, and std's process statics.
-    Statics,
     FutsHandled,
     Race,
     RaceOk,
@@ -99,7 +96,6 @@ impl Rt {
             Rt::UnhandledDefer => f("velt_rt_unhandled_defer", vec![], U8),
             Rt::FutDetach => f("velt_rt_fut_detach", vec![Ptr, Ptr], Unit),
             Rt::FutTransfer => f("velt_rt_fut_transfer", vec![Ptr, Ptr], Unit),
-            Rt::Statics => f("velt_rt_statics", vec![Ptr], Unit),
             Rt::FutsHandled => f("velt_rt_futs_handled", vec![Ptr, U64, Ptr], Unit),
             Rt::Race => f("velt_rt_race", vec![Ptr, U64, U64], Ptr),
             Rt::RaceOk => f("velt_rt_race_ok", vec![Ptr, U64, U64, Ptr], Ptr),

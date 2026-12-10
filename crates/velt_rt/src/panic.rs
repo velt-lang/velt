@@ -51,13 +51,10 @@ pub fn install_hook() {
 }
 
 /// Ends the process with `code`. Compiled code flushed stdout first (std's `flushForExit`, which
-/// also reports `VELT_STDOUT_STATS`), as a panic's end does (std/lang/hooks/panic.velt), and in a
-/// linked program ran std's checking allocator's report and check (its `heapExit`); the JIT's
-/// counters are the runtime's.
+/// also reports `VELT_STDOUT_STATS`), as a panic's end does (std/lang/hooks/panic.velt), and ran
+/// std's checking allocator's report and check (its `heapExit`), in a linked program and the JIT's.
 #[no_mangle]
 pub extern "C" fn velt_rt_exit(code: i32) -> ! {
-    #[cfg(velt_rt_host)]
-    crate::str::stats::report();
     std::process::exit(code)
 }
 

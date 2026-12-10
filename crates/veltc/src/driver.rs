@@ -530,7 +530,10 @@ fn lower_checked(
         no_cpu_extensions: Backend::of_build(opts) == Backend::Cranelift,
         counted_seed: seed_in.as_ref(),
         jit: dest == VirFor::Jit,
-        heap_hooks: heap_hooks::heap_hooks(opts.release, dest == VirFor::Jit, &target),
+        // A source generator's host allocates through the runtime: it reaches no C function
+        // (`refuse_c_in_generators`).
+        heap_hooks: heap_hooks::heap_hooks(opts.release, dest == VirFor::Jit, &target)
+            && !sess.generator_build,
         // A native build that links a debug runtime loads std's checking allocator, whose
         // report and check end the program (WebAssembly's hooks are wasi-libc's).
         heap_checks: debug_runtime(dest == VirFor::Jit) && !velt_codegen_llvm::is_wasm(&target),
@@ -622,9 +625,18 @@ fn lower_checked(
         false => std_cache::Use::Off,
     };
     match dev_opt {
-        Some(warm::DevOpt::Done(changed)) => sess.dev_changed = Some(changed),
+        Some(warm::DevOpt::Done(changed)) => {
+            velt_opt::debug_delta_heap_calls(&mut program);
+            sess.dev_changed = Some(changed);
+        }
         Some(warm::DevOpt::Whole) => warm::optimize_kept(sess, &mut program)?,
         None => std_cache::stage::optimize(sess, opts, &target, std_use, &mut program)?,
+    }
+    // The JIT compiles for this machine's CPU, so `baseline` changes nothing there; marked again
+    // once the allocator calls are std's hooks (`velt_opt::heap_calls`), a version is marked as
+    // a warm reload's, whose kept functions call the hooks already, is.
+    if dest == VirFor::Jit {
+        velt_vir::start_up::mark_baseline(&mut program);
     }
     if dest == VirFor::Link {
         std_cache::prebuilt_link(sess, opts, &target, &mut program)?;

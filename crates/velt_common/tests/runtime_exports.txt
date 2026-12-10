@@ -5,7 +5,6 @@ velt_rt velt_rt_exit
 velt_rt velt_rt_free
 velt_rt velt_rt_realloc
 velt_rt velt_rt_start
-velt_rt velt_rt_statics
 velt_rt_wasm __main_void
 velt_rt_wasm velt_rt_exit
 velt_rt_wasm velt_rt_flush

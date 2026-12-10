@@ -75,11 +75,7 @@ fn program(funcs: Vec<vir::Function>, externs: &[&str], statics: Vec<StaticData>
 /// takes its address; one only listed is not.
 #[test]
 fn an_extern_of_shared_state_is_refused() {
-    for symbol in [
-        "velt_rt_module_state",
-        "velt_tls_get_i64",
-        "velt_rt_statics",
-    ] {
+    for symbol in ["velt_rt_module_state", "velt_tls_get_i64"] {
         let externs = ["velt_rt_alloc", symbol];
         let calls = program(vec![body("_V3stdN1f", call(1))], &externs, vec![]);
         let err =

@@ -5,12 +5,11 @@
 //! Every wasm32-wasip1 build, debug or release: wasi-libc's `malloc`, which velt_rt_wasm's Rust
 //! allocates through too, and whose runtime neither checks nor counts blocks.
 //!
-//! Every build for a native target, debug or release, over mimalloc. A build that links a debug
+//! Every build for a native target, debug or release, and `velt dev`'s JIT, over mimalloc. A build that links a debug
 //! runtime compiles std's checking variant (`#heap-c`'s `debug-runtime`,
 //! std/lang/hooks/heap_check.velt), which checks and counts every block when the program runs
 //! with `VELT_RT_DEBUG_ALLOC=1` or `VELT_RC_STATS=1`, as the runtime's allocator did. Not:
-//! - under the JIT (`velt dev`) nor on a JS host (`wasm32-unknown-unknown`), whose runtimes keep
-//!   their own;
+//! - on a JS host (`wasm32-unknown-unknown`), whose runtime keeps its own;
 //! - with a runtime built without the `mimalloc` feature, which has no `mi_*` functions to link;
 //! - when the runtime's symbol index can't be read (no runtime found, not an archive; a file
 //!   that stays unreadable, after the reader's tries, also prints a warning).
@@ -29,8 +28,10 @@ pub(super) fn heap_hooks(release: bool, jit: bool, target: &str) -> bool {
     if velt_codegen_llvm::is_wasm(target) {
         return !jit && decide_wasm(target, env);
     }
+    // The JIT links `velt`'s own runtime, which has mimalloc (`velt`'s global allocator), and
+    // takes the `mi_*` functions from `velt` (dev/process_statics.rs).
     if jit {
-        return false;
+        return decide_jit(env);
     }
     // A debug build of `velt`'s own runtime reads no symbol index (a few MB, read once per
     // process otherwise): a toolchain's runtimes, and a checkout's (cargo's default features),
@@ -84,29 +85,30 @@ fn readable(
 /// How the prebuilt objects (std_cache/prebuilt.rs) of a build allocate ([`prebuilt_heap`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ObjectHeap {
-    /// Through the runtime's allocator (`velt_rt_alloc`): the JIT's objects, WebAssembly's, and a
-    /// native build's without the hooks (`VELT_HEAP_HOOKS=0`, a runtime without mimalloc).
+    /// Through the runtime's allocator (`velt_rt_alloc`): WebAssembly's objects, and a native
+    /// build's without the hooks (`VELT_HEAP_HOOKS=0`, a runtime without mimalloc).
     Runtime,
     /// Through std's heap hooks, as the program does: mimalloc directly.
     Hooks,
     /// Through std's checking allocator (heap_check.velt), as a program that links a debug runtime
-    /// does: their blocks are the program's to check, count and free (the counters and the
-    /// quarantine are the process static `HEAP_CHECK`'s).
+    /// does, and `velt dev`'s in a debug `velt`: their blocks are the program's to check, count and
+    /// free (the counters and the quarantine are the process static `HEAP_CHECK`'s; `velt dev`'s
+    /// library imports its word from `velt`).
     Checks,
 }
 
 /// How the prebuilt objects of a build for `target` (`release` or not, `jit` for `velt dev`'s)
-/// allocate: as the program does wherever it allocates through std's hooks, so a native AOT
-/// build's code, the objects' included, never calls the runtime's allocator; the JIT's and
-/// WebAssembly's objects keep the runtime's.
+/// allocate: as the program does wherever it allocates through std's hooks, so a native build's
+/// code, the objects' included and the JIT's, never calls the runtime's allocator; WebAssembly's
+/// objects keep the runtime's.
 pub(super) fn prebuilt_heap(release: bool, jit: bool, target: &str) -> ObjectHeap {
     let wasm = velt_codegen_llvm::is_wasm(target);
     // The program's hooks are asked for only where the objects may use them.
     let hooks = || heap_hooks(release, jit, target);
-    object_heap(jit || wasm, hooks, crate::driver::debug_runtime(jit))
+    object_heap(wasm, hooks, crate::driver::debug_runtime(jit))
 }
 
-/// [`prebuilt_heap`]: `runtime_only` for the JIT and WebAssembly, `hooks` whether the program
+/// [`prebuilt_heap`]: `runtime_only` for WebAssembly, `hooks` whether the program
 /// allocates through std's hooks, `debug_runtime` whether it links a debug runtime.
 fn object_heap(
     runtime_only: bool,
@@ -120,6 +122,11 @@ fn object_heap(
     } else {
         ObjectHeap::Hooks
     }
+}
+
+/// [`heap_hooks`] under the JIT (a native target): unless `VELT_HEAP_HOOKS=0`.
+fn decide_jit(env: impl Fn(&str) -> Option<OsString>) -> bool {
+    env("VELT_HEAP_HOOKS").is_none_or(|v| v != "0")
 }
 
 /// [`heap_hooks`] for a WebAssembly build: WASI's, unless `VELT_HEAP_HOOKS=0`.
@@ -167,10 +174,16 @@ mod tests {
 
     /// The prebuilt objects allocate as the program does: through std's hooks with a release
     /// runtime, its checking allocator with a debug one, and the runtime's allocator only where
-    /// the program does too (no hooks) and under the JIT and on WebAssembly.
+    /// the program does too (no hooks) and on WebAssembly. `velt dev`'s objects allocate as its
+    /// programs do, through std's hooks.
     #[test]
     fn the_objects_allocate_as_the_program_does() {
         use ObjectHeap::*;
+        if std::env::var_os("VELT_HEAP_HOOKS").is_none() {
+            let jit = prebuilt_heap(false, true, "x86_64-unknown-linux-gnu");
+            let debug = crate::driver::debug_runtime(true);
+            assert_eq!(jit, if debug { Checks } else { Hooks });
+        }
         assert_eq!(object_heap(false, || true, false), Hooks);
         assert_eq!(object_heap(false, || true, true), Checks);
         assert_eq!(object_heap(false, || false, false), Runtime);
@@ -219,9 +232,23 @@ mod tests {
             env(&[("VELT_HEAP_HOOKS", "0")])
         ));
         assert!(!decide_wasm("wasm32-unknown-unknown", env(&[])));
-        // Never under the JIT.
+        // Not under the JIT on WebAssembly (`velt dev` runs natively).
         assert!(!heap_hooks(true, true, "wasm32-wasip1"));
-        assert!(!heap_hooks(false, true, "x86_64-unknown-linux-gnu"));
+    }
+
+    /// `velt dev`'s programs allocate through std's hooks, over `velt`'s own mimalloc.
+    #[test]
+    fn the_jit_unless_heap_hooks_0() {
+        let env = |vars: &'static [(&'static str, &'static str)]| {
+            move |name: &str| {
+                vars.iter()
+                    .find(|(k, _)| *k == name)
+                    .map(|(_, v)| OsString::from(v))
+            }
+        };
+        assert!(decide_jit(env(&[])));
+        assert!(decide_jit(env(&[("VELT_RT_DEBUG_ALLOC", "1")])));
+        assert!(!decide_jit(env(&[("VELT_HEAP_HOOKS", "0")])));
     }
 
     #[test]
@@ -232,5 +259,41 @@ mod tests {
             assert!(with(&[("VELT_RC_STATS", "1")], runtime));
             assert!(with(&[("VELT_RT_DEBUG_ALLOC", "1")], runtime));
         }
+    }
+
+    /// A program `velt dev` compiles calls none of the runtime's allocator functions: its blocks
+    /// come from std's hooks over mimalloc (the hooks' own calls of `mi_*`).
+    #[test]
+    fn a_jit_program_calls_no_runtime_allocator() {
+        use velt_vir::vir::{Callee, Terminator};
+        let source = "class P {\n  constructor(public x: number) {}\n}\nfunction main() {\n  \
+                      const a: P[] = [];\n  for (let i = 0; i < 3; i++) a.push(new P(i));\n  \
+                      console.log(a.length);\n}\n";
+        let opts = crate::driver::BuildOptions {
+            input: "main.velt".into(),
+            root_source: Some(source.into()),
+            ..Default::default()
+        };
+        let mut sess = crate::driver::Session::new();
+        let program = crate::driver::compile_for_jit(&mut sess, &opts)
+            .unwrap_or_else(|_| panic!("{}", sess.render_diagnostics()));
+        let runtime = ["velt_rt_alloc", "velt_rt_realloc", "velt_rt_free"];
+        for f in &program.funcs {
+            for b in &f.blocks {
+                if let Terminator::Call {
+                    callee: Callee::Extern(e),
+                    ..
+                } = &b.term
+                {
+                    let symbol = &program.externs[e.0 as usize].symbol;
+                    assert!(
+                        !runtime.contains(&symbol.as_str()),
+                        "{} calls {symbol}",
+                        f.symbol
+                    );
+                }
+            }
+        }
+        assert!(program.externs.iter().any(|e| e.symbol == "mi_malloc"));
     }
 }
