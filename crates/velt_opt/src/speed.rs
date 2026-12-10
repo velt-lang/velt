@@ -57,12 +57,14 @@ pub(crate) fn run(program: &mut vir::Program, served: Served, t: &mut PassTiming
             break;
         }
         // Calls the last round made direct through known vtables (`heap_sroa::devirt`)
-        // get one more round, to be inlined and their objects replaced. Whenever the last
-        // round changed anything, not only when some function's vtables became known: that
-        // is a fact of the whole program, and a function still changing got the round in one
-        // program and not in another with the same code for it (#2943).
-        if round + 1 == MAX_ROUNDS {
+        // get one more round, to be inlined and their objects replaced: their callers only.
+        // Whether some function's vtables became known is a fact of the whole program; with
+        // the round over every function, one still changing got it in one program and not in
+        // another with the same code for it (#2943).
+        if round + 1 == MAX_ROUNDS && !budget.made_direct.is_empty() {
+            budget.only = Some(budget.made_direct.keys().copied().collect());
             speed_round(program, &mut budget, &mut specs, served, t);
+            budget.only = None;
         }
     }
     // Carried call-site hints stand for one join each (`inline::hints`), settled while the
@@ -287,15 +289,21 @@ fn speed_round(
     served: Served,
     t: &mut PassTimings,
 ) -> Round {
+    // The round for calls made direct only: their callers (`inline::Budget::only`).
+    let only = budget.only.clone();
     let mut changed = t.time("inline", || inline::run(program, budget, served));
-    changed |= t.time("const_fields", || const_fields::run(program, specs));
+    if only.is_none() {
+        changed |= t.time("const_fields", || const_fields::run(program, specs));
+    }
     let signatures = t.time("signatures", || callgraph::signatures(program));
     let fold = constfold::Program::of(&signatures);
     let allocator = heap_sroa::Allocator::find(program);
     // A function inlining left without callers (one called once, now in its caller) is removed
     // at the end: optimizing it again would only double the work on its body.
     let live = t.time("dead_funcs", || dead_funcs::live_functions(program));
-    let funcs = (program.funcs.iter_mut().zip(live))
+    let funcs = (program.funcs.iter_mut().zip(live).enumerate())
+        .filter(|(i, _)| (only.as_ref()).is_none_or(|o| o.contains(&vir::FuncId(*i as u32))))
+        .map(|(_, f)| f)
         .filter(|(f, l)| *l && !f.blocks.is_empty() && served.optimizes(f));
     let (aggs, statics) = (&program.aggs, &program.statics);
     // Per function whose objects' vtables became known, the callees its calls through them now
