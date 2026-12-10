@@ -43,7 +43,9 @@ extend<T> Array<T[]> {
       if (i > 0) {
         s += sep;
       }
-      s += `${this[i]}`;
+      // Written as an element of an array is: an unset field's `undefined` as "" (#4320).
+      const one: [T[]] = [share(this[i])];
+      s += `${one}`;
     }
     return s;
   }
