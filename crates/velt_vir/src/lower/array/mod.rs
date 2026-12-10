@@ -165,9 +165,21 @@ impl FnLower<'_, '_> {
         } else {
             iu.clone()
         };
-        let f = self.cx.func(Work::Oob(signed));
         let at = self.panic_at();
-        self.call(vir::Callee::Func(f), vec![len, shown, at], None, false);
+        // An array that may be the `undefined` box: the out-of-line helper tells it, with
+        // Node's `TypeError` naming the index (undefined_array.rs); the in-bounds path is the same.
+        let (f, args) = match self.cx.may_be_undefined_array(arr_ty) {
+            true => {
+                let p = self.addr(arr.clone());
+                let set = at_len.is_some();
+                (
+                    self.cx.func(Work::UndefinedIndex(signed, set)),
+                    vec![p, len, shown, at],
+                )
+            }
+            false => (self.cx.func(Work::Oob(signed)), vec![len, shown, at]),
+        };
+        self.call(vir::Callee::Func(f), args, None, false);
         self.terminate(vir::Terminator::Unreachable);
         self.switch_to(ok_bb);
         self.elem_place(arr, iu, elem)

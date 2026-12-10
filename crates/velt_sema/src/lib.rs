@@ -94,6 +94,7 @@ mod holds_promise;
 mod hook_calls;
 mod hooks;
 pub mod key_order;
+mod shown_accessors;
 pub mod transfer_starts;
 pub mod value_params;
 #[doc(hidden)]
