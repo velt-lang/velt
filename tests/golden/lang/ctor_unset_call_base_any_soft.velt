@@ -1,0 +1,33 @@
+// Promise and symbol fields a constructor let escape unset (#4298), read through a call's result
+// and converted to `any` (`show(getH(x).p)`, `const c: any = getH(x).s`): the call's result is
+// evaluated once and the unset field converts to `undefined`, so the program runs on as in Node, as
+// on main. The Node twin is ctor_unset_call_base_any_soft.mjs.
+class Sq {
+  s: number;
+  constructor(s: number) {
+    this.s = s;
+  }
+}
+function show(p: any): void {
+  console.log("show", p);
+}
+function getH(h: H): H {
+  return h;
+}
+function probe(x: H, w: { h: H }): void {
+  show(getH(x).p);
+  const c: any = getH(x).s;
+  console.log(c === undefined);
+}
+class H {
+  p: Promise<number>;
+  s: symbol;
+  constructor() {
+    probe(this, { h: this });
+    this.p = Promise.resolve(1);
+    this.s = Symbol("s");
+  }
+}
+console.log("start");
+const h = new H();
+console.log("end");

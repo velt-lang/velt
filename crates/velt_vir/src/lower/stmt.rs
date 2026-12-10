@@ -89,6 +89,9 @@ impl FnLower<'_, '_> {
     }
 
     fn let_stmt(&mut self, local: LocalId, init: Option<&hir::Expr>) {
+        if let Some(e) = init {
+            self.note_let_deref(local, e);
+        }
         // In a `read` callback, a variable bound to what the caller's captured variable holds
         // (`const old = out`) and never given another value holds an object the caller made:
         // dropped by the counts outside read mode, as the variable's own old value is when it is

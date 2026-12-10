@@ -355,6 +355,9 @@ impl FnLower<'_, '_> {
                 self.switch_to(done);
             }
             TyKind::Array(e) => {
+                // The `undefined` of an unset array field (undefined_array.rs, #4320).
+                let after = (self.cx.may_be_undefined_array(ty))
+                    .then(|| self.when_slot_empty(place, ty, |lw| lw.push_text(buf, "undefined")));
                 let a = self.value_arg(place, ty);
                 let args = (ty::Str::arg(buf.clone()), ty::Array::<ty::Gen>::arg(a));
                 match hooks::inspect_array(self, [e], args.0, args.1, ty::U32::arg(depth.clone())) {
@@ -364,6 +367,7 @@ impl FnLower<'_, '_> {
                         self.format_array(buf, &arr, e, depth)
                     }
                 }
+                self.unset_join(after);
             }
             TyKind::Shared(e) => {
                 let bx = self.cx.shared_box(e);

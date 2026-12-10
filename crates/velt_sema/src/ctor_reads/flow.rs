@@ -3,7 +3,7 @@
 //! docs of `ctor_reads`).
 
 use super::{is_this, this_call, Target};
-use crate::hir::{self, Callee, ExprKind as E, LocalId, StmtKind as SK};
+use crate::hir::{self, Callee, DefId, ExprKind as E, LocalId, StmtKind as SK};
 
 /// The own fields a constructor (or method) has assigned at each point of its body, in the
 /// order it runs, statements and the expressions in them alike (`None`: no path reaches it),
@@ -29,6 +29,9 @@ pub(crate) struct ReadFlow {
     pub escaped: Vec<u32>,
     /// `this` escapes anywhere (also after every field of `needed` is assigned).
     pub escapes: bool,
+    /// Each closure made, and what is assigned where it is made: an escape when it captures
+    /// `this` (`Ctx::this_free_closures`, #4298).
+    pub closures: Vec<(DefId, Vec<u32>)>,
     /// The base class's constructor: `super(...)` hands it `this`, but an own field holds
     /// nothing until it returns either way, and what its overrides read is checked on their own
     /// (`ctor_reads::check`), so that is no escape.
@@ -102,6 +105,7 @@ impl ReadFlow {
             logical: vec![],
             escaped: vec![],
             escapes: false,
+            closures: vec![],
             super_ctor: None,
         }
     }
@@ -247,8 +251,10 @@ impl ReadFlow {
                 self.escape(set.as_deref().unwrap_or(&[]));
                 set
             }
-            E::Closure(_) => {
-                self.escape(set.as_deref().unwrap_or(&[]));
+            // A closure made here: it lets `this` escape if it captures it, which the
+            // constructor's check decides once the walk is done (`closures`).
+            E::Closure(d) => {
+                self.closures.push((*d, set.clone().unwrap_or_default()));
                 set
             }
             E::Field { base, index, .. } if is_this(base, this) => {
@@ -345,7 +351,7 @@ impl ReadFlow {
     }
 
     /// `this` escapes where `set` is assigned.
-    fn escape(&mut self, set: &[u32]) {
+    pub(crate) fn escape(&mut self, set: &[u32]) {
         self.escapes = true;
         for &f in &self.needed {
             if !set.contains(&f) && !self.escaped.contains(&f) {
@@ -367,7 +373,7 @@ impl ReadFlow {
 }
 
 /// The subexpressions of `e` in the order they run (closures and literals have none).
-fn children(e: &hir::Expr) -> Vec<&hir::Expr> {
+pub(crate) fn children(e: &hir::Expr) -> Vec<&hir::Expr> {
     match &e.kind {
         E::Lit(_)
         | E::ConstArray(_)

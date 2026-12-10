@@ -1,0 +1,34 @@
+// check: no leaks
+// Array fields that constructors let escape unset, where the program boxes them (#4320), passed
+// along as values: copied to locals, returned, stored in other objects, held as `any`. The
+// program runs on as Node's does, printing `undefined` where it prints them, and frees what it
+// allocated (the immortal box included, at exit).
+function same(a: number[]): number[] {
+  return a;
+}
+class K {
+  b: number[] = [];
+}
+const ks: K[] = [];
+const held: any[] = [];
+function probe(x: H): void {
+  const l = x.a;
+  const r = same(l);
+  const k = new K();
+  k.b = r;
+  ks.push(k);
+  held.push(x.a);
+  console.log(l, r, k);
+}
+function dyn(x: any): void {}
+class H {
+  a: number[];
+  constructor() {
+    probe(this);
+    this.a = [1];
+  }
+}
+console.log("start");
+const h = new H();
+dyn(h);
+console.log(h.a, ks[0], held[0], typeof held[0]);
