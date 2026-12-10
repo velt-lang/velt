@@ -141,6 +141,20 @@ impl FnLower<'_, '_> {
         self.terminate(crate::vir::Terminator::Unreachable);
     }
 
+    /// `schedUncaughtFirst()` (sched_node_report.velt): before a spawned task's root reports its uncaught
+    /// error, the rejections that wait for a turn's end, which came first, are reported first
+    /// (#4271). Nothing where the executor in Velt isn't loaded.
+    pub(super) fn uncaught_first(&mut self) {
+        if !self.std_sched() || !self.sched_hook_live(velt_common::std_hook!(sched_uncaught_first))
+        {
+            return;
+        }
+        if self.dead() {
+            return;
+        }
+        hooks::sched_uncaught_first(self).emit(self);
+    }
+
     /// `schedQuiet()` (sched_node_report.velt): whether the unclaimed rejection being dropped goes
     /// quietly, as a `bool` temporary; `None` where the executor in Velt isn't loaded.
     pub(super) fn sched_quiet(&mut self) -> Option<Operand> {

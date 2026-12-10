@@ -1,0 +1,40 @@
+// check: also with VELT_THREADS=1
+// Two immediates of one task: the first leaves a rejected promise in module state, the second
+// claims it. Node reports the rejection before the second callback runs. Here the timer order
+// grants the second turn at the end of the first's poll: while a rejection waits for its
+// decision, that grant waits too (sched_turn_hold.velt).
+// timing: the sleep keeps main alive past the immediates.
+class Boom extends Error {}
+
+const byName = new Map<string, Promise<number>>();
+
+async function rejNow(w: string): Promise<number> throws Boom {
+  console.log("throwing", w);
+  throw new Boom(w);
+}
+
+async function claim(): Promise<void> {
+  const q = byName.get("k0");
+  byName.delete("k0");
+  if (q !== undefined) {
+    try {
+      await q;
+    } catch (e) {
+      console.log("caught");
+    }
+  }
+}
+
+async function main(): Promise<void> {
+  setImmediate(async () => {
+    byName.set("k0", rejNow("k0"));
+  });
+  setImmediate(async () => {
+    console.log("second");
+    await claim();
+  });
+  await sleep(20);
+  console.log("done");
+}
+
+await main();

@@ -276,7 +276,7 @@ fn compile_function(
     cache: Option<&dyn CodeCache>,
 ) -> CodegenResult<Outcome> {
     let mut ctx = Context::new();
-    ctx.func.signature = make_signature(decls.call_conv, &func.params, func.ret)?;
+    ctx.func.signature = crate::abi::func_signature(decls.call_conv, program, func)?;
     ctx.func.name = UserFuncName::user(0, id.as_u32());
     let translated = translate_function(target, program, decls, func, &mut ctx.func, builder_ctx)
         .map_err(|e| format!("codegen: in function `{}`: {e}", func.symbol))?;
@@ -531,9 +531,12 @@ fn declare_program_functions<M: Module>(
             vir::Linkage::Internal => internal,
             vir::Linkage::Import => Linkage::Import,
         };
-        funcs.push(declare_function(
-            module, call_conv, &f.symbol, &f.params, f.ret, linkage,
-        )?);
+        // A function C calls with C structs by value has its C signature (abi.rs).
+        let sig = crate::abi::func_signature(call_conv, program, f)
+            .map_err(|e| format!("codegen: function `{}`: {e}", f.symbol))?;
+        let id = (module.declare_function(&f.symbol, linkage, &sig))
+            .map_err(|e| format!("codegen: declaring function `{}`: {e}", f.symbol))?;
+        funcs.push(id);
     }
     Ok(funcs)
 }
@@ -562,7 +565,15 @@ fn declare_dev_functions<M: Module>(
             Linkage::Import
         };
         let sym = &name.reference;
-        let reference = declare_function(module, call_conv, sym, &f.params, f.ret, linkage)?;
+        // A function C calls with C structs by value has its C signature (abi.rs).
+        let sig = crate::abi::func_signature(call_conv, program, f)
+            .map_err(|e| format!("codegen: function `{sym}`: {e}"))?;
+        let declare = |module: &mut M, sym: &str, linkage| {
+            module
+                .declare_function(sym, linkage, &sig)
+                .map_err(|e| format!("codegen: declaring function `{sym}`: {e}"))
+        };
+        let reference = declare(module, sym, linkage)?;
         if let Some(bytes) = &name.trampoline {
             module
                 .define_function_bytes(reference, 16, bytes, &[])
@@ -570,14 +581,7 @@ fn declare_dev_functions<M: Module>(
         }
         let code = match &name.code {
             Some(_) if code_is_reference => Some(reference),
-            Some(code) => Some(declare_function(
-                module,
-                call_conv,
-                code,
-                &f.params,
-                f.ret,
-                Linkage::Local,
-            )?),
+            Some(code) => Some(declare(module, code, Linkage::Local)?),
             None => None,
         };
         refs.push(reference);
