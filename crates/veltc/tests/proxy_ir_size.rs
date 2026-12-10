@@ -10,6 +10,7 @@
 //! compiles std for the release runtime it is installed beside (the heap hooks, about 1,900
 //! lines on Linux), so `cargo test --release` is not the reference.
 
+mod ir_lines;
 mod no_window;
 mod test_dir;
 
@@ -25,6 +26,7 @@ fn ir_of(src: &str, flags: &[&str]) -> String {
     let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
         .args(["build", "main.velt", "--emit", "llvm"])
         .args(flags)
+        .env("VELT_HEAP_HOOKS", ir_lines::HOOKS)
         .current_dir(dir.path())
         .output()
         .unwrap();
@@ -68,15 +70,37 @@ const READ: &str = "const p = new Proxy({ a: 1 } as any, {});\nconsole.log(p.a a
 /// Fewer since an `any` table's format entry is made only where something formats a dynamic
 /// value (velt_vir `glue/demand.rs`): the program formats none, so it has no format glue for what
 /// its `any` values hold.
-/// A real need can raise the budget; a new dependency of `Proxy` on the array algorithms or on `sort`
-/// can't get past it, nor can the executor (about 180,000 lines), which a program that runs no
-/// task never reaches.
-const READ_BUDGET: usize = 72_300;
+/// About 450 more (72,289 on Windows) since std copies and drops a heap string (#2196):
+/// lowering calls std/lang/hooks/str_core's `strClone` (73 lines) and `strDrop` (159, with
+/// `dropSlice`, 86, out of line) and velt/lang/string/buffer_count's `free` (182) where
+/// `velt.str_drop` (11) called the runtime. They are separate functions already; a real build
+/// links them prebuilt (velt/lang/hooks/str_core), but `--emit llvm` compiles them in. About
+/// 2,950 more (75,244 on Windows) since a string's `a + b` is std's (#2196): the messages of
+/// `Reflect.get`, the traps and an index out of bounds call str_core's `strConcat` (about 1,700
+/// lines, concat.velt's work inlined into it), which builds its result with text_parts'
+/// `joinedText` (620) and `loneOf` (530). Its one cold path, the join of a surrogate pair across
+/// the two pieces, out of line is no fewer lines (+93 in all), and these are prebuilt in a real
+/// build as above. About 10,800 more (86,215 on Windows, 82,218 on Linux) since lowering's
+/// string builder is std's (#2196): the templates of the messages push through str_core's
+/// builder hooks and velt/lang/string/builder_push, and a string piece through `strAppend`
+/// (append.velt, about 7,200 lines), where the runtime's builder took one line a push; prebuilt
+/// in a real build. About 1,400 more since a string that owns its bytes is std's (#2196):
+/// velt/lang/string/owned's `ownedText` (1,108 lines) copies a borrowed string through the
+/// builder and builder_push's `pushCounted` (320), where the runtime's copy took one line:
+/// 87,678 on Windows, 82,939 on Linux. A real need can raise the budget; a new dependency of `Proxy` on
+/// the array algorithms or on `sort` can't get past it, nor can the executor (about 180,000
+/// lines), which a program that runs no task never reaches.
+/// About 1,800 more since the table of live views is std's (#2196): std/lang/hooks/views'
+/// `viewPut` and `viewRemove`, which the runtime held before (73,214 on Windows then, 69,925 on
+/// Linux): 84,284 on Linux with all of the above (Windows counts about 4,700 more). 88,958 on
+/// Windows and 84,227 on Linux when the string builder moved to std; the budget leaves room for
+/// about 1,700 more lines of the proxy's own work.
+const READ_BUDGET: usize = 91_400;
 
 #[test]
 fn one_proxy_stays_within_its_budget() {
     let ir = release_ir(READ);
-    let lines = ir.lines().count();
+    let lines = ir_lines::without_checks(&ir);
     assert!(
         lines <= READ_BUDGET,
         "one `new Proxy` is {lines} lines of release IR, over its budget of {READ_BUDGET}"
@@ -112,16 +136,29 @@ const PRINTS_ANY: &str = "const a: any = { a: 1 };\nconsole.log(a.a);\n";
 /// writer's lock waits on a word (std/lang/hooks/stdout_lock and word_wait_win32).
 /// About 540 more since the end of a panic is std's (#2196): a member read through `any` can
 /// panic, as for `READ` (std/lang/hooks/panic's `panicKeyText` 391 lines, `panicExit` 152, on
-/// Windows): 55,882 on Windows then, 59,450 with the quoting (57,404 on Linux).
+/// Windows): 55,882 on Windows then, 59,450 with the quoting (57,404 on Linux). About 460 more
+/// since std copies and drops a heap string (#2196): str_core's `strClone` and `strDrop`, as for
+/// `READ`: 59,733 on Windows. About 2,900 more since a string's `a + b` is std's (#2196):
+/// `strConcat`, `joinedText` and `loneOf`, as for `READ`, called by messages inlined into its
+/// main function and an index out of bounds: 62,628 on Windows. About 10,200 more since
+/// lowering's string builder is std's (#2196): the builder hooks and `strAppend`, as for `READ`:
+/// 72,987 on Windows with all of the above. About 3,100 more since std's own builder calls are
+/// std's builder (#2196): inspect_quote's `quotedText` builds the quoted text through it (3,142
+/// lines, 1,577 before), and str_core's `strbufAdopt` (790) and `strbufFinish` (363) and
+/// builder_push's `pushCounted` (320) are functions of their own; `byteSlice` +168. 76,122 on
+/// Windows, 72,631 on Linux. About 400 more since a string that owns its bytes is std's (#2196):
+/// `ownedText` (353) and builder_push's `pushText` (786) out of line, with `quotedText` 755
+/// fewer. 76,507 on Windows, 73,009 on Linux.
 /// About 1,080 more since `%o` inspects as Node's `showHidden: true, depth: 4` (#4584): the
 /// layout's `compact` rule (inspect_layout_parse's `container`), the grouping of an array's
 /// `[length]` (inspect_layout_container's `lastLength` and `hiddenNumbers`) and the short-value
-/// check's nesting count (inspect_layout_text's `shallow`): 60,359 on Windows.
-const PRINTS_ANY_BUDGET: usize = 60_800;
+/// check's nesting count (inspect_layout_text's `shallow`): 77,792 on Windows with all of the
+/// above, 74,291 on Linux.
+const PRINTS_ANY_BUDGET: usize = 78_400;
 
 #[test]
 fn printing_an_any_stays_within_its_budget() {
-    let lines = release_ir(PRINTS_ANY).lines().count();
+    let lines = ir_lines::without_checks(&release_ir(PRINTS_ANY));
     assert!(
         lines <= PRINTS_ANY_BUDGET,
         "printing an `any` is {lines} lines of release IR, over its budget of {PRINTS_ANY_BUDGET}"

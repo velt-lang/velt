@@ -8,7 +8,7 @@
 // The node is marked HANDED_OVER, which promise identity and the unhandled-rejection watch read:
 // what happens to the promise from then on is the other task's.
 
-import { fnAddress, inline, noInline, stateDrop } from "velt/lang/intrinsics";
+import { fnAddress, inline, noInline, stateDrop, stdUsed } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
 import * as lost from "./sched_node_lost";
 import * as hr from "./sched_node_handed";
@@ -82,7 +82,10 @@ export function transfer(f: usize, glue: usize, hdrPoll: usize): bool {
     // the list too, as the other task may drop it on its own thread.
     lost.leaveOnHandOver(n, fl);
   }
-  if ((m.or32(n + nd.N_FLAGS, HANDED_OVER) & HANDED_OVER) === 0) {
+  if (
+    (m.or32(n + nd.N_FLAGS, HANDED_OVER) & HANDED_OVER) === 0 ||
+    (stdUsed("handedRejections") && firstFromState(n))
+  ) {
     // The first hand-over: its glue is the node's from now on (the word is read only with the
     // flag set, so a node never handed over pays no store for it).
     m.st(x.make(n) + x.X_TRANSFER, glue);
@@ -111,6 +114,16 @@ export function finish(n: usize, task: usize, fl: u32): void {
     // The owner took the result: a converted promise's claim (sched_share_alias.velt).
     al.claimed(n);
   }
+}
+
+/**
+ * Node `n`, handed over already, was so only by its task's checkpoint, not by a hand-over
+ * (sched_node_report.velt `inState`, `HR_STATE`): this hand-over is its first, which the flag's
+ * clear says once.
+ */
+@noInline
+function firstFromState(n: usize): bool {
+  return (m.and32(n + nd.N_FLAGS, ~hr.HR_STATE) & hr.HR_STATE) !== 0;
 }
 
 /**

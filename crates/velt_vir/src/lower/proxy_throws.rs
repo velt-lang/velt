@@ -102,7 +102,7 @@ impl FnLower<'_, '_> {
         self.push_str(&buf, ma);
         let text = self.temp(Ty::Agg(STR_AGG));
         let tp = self.addr(Place::local(text));
-        self.call_rt(super::rt::Rt::StrbufFinish, vec![buf, tp.clone()], None);
+        self.strbuf_finish_at(buf, tp.clone());
         self.panic_call(tp);
         self.switch_to(next);
         v

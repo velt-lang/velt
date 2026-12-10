@@ -1,0 +1,303 @@
+// velt/lang/string (internal): what an append or a concatenation reads of a string, and the new
+// strings they make (#2196 track K, S4 step 2), in rt_abi.md "Strings"' forms: a string's lone
+// surrogates as its form records them, whether a piece joins the end of a string into one code
+// point, and a new string of up to three pieces of text, inline when short, else in a buffer of
+// its own (buffer_alloc.velt); and an inline string with room appended to in its own bytes.
+
+import {
+  addressCopy,
+  addressLoad,
+  addressStore,
+  inline,
+  strByteLen,
+  strDataAddress,
+  strFromWords,
+  strLen,
+  strStoreWords,
+  strWord0,
+  strWord1,
+  strWord2,
+} from "velt/lang/intrinsics";
+import type { Mut } from "velt/lang/intrinsics/modes";
+import {
+  addLone,
+  allocBuffer,
+  copyBytes,
+  LONE_UNKNOWN,
+  loneField,
+  setLoneField,
+} from "velt/lang/string/buffer_alloc";
+import {
+  FIELD,
+  INLINE,
+  INLINE_LONE,
+  INLINE_MAX,
+  INLINE_MAX_WIDE,
+  INLINE_WIDE,
+  OFFSET_SHIFT,
+  SLICE,
+} from "velt/lang/string/value_bits";
+
+/** Does a string of `len` bytes and `units` code units fit in the inline form? */
+export function fitsInline(len: usize, units: usize): bool {
+  if (units == len) {
+    return len <= (INLINE_MAX as usize);
+  }
+  return len <= (INLINE_MAX_WIDE as usize);
+}
+
+/** Is `s`'s text ASCII (as many units as bytes)? */
+export function isAscii(s: string): bool {
+  return strLen(s) == strByteLen(s);
+}
+
+/** Lone surrogates (`ED` then `A0` to `BF`) in the `n` bytes at `at`. */
+export function countLone(at: usize, n: usize): u64 {
+  let count: u64 = 0;
+  let i: usize = 0;
+  while (i + 2 < n) {
+    // SAFETY: byte `i` of the caller's `n`.
+    const lead = unsafe { addressLoad<u8>(at + i) };
+    // SAFETY: byte `i + 1`, below `n` (`i + 2 < n`).
+    const next = unsafe { addressLoad<u8>(at + i + 1) };
+    if (lead == 0xed && next >= 0xa0) {
+      count += 1;
+      i += 3;
+    } else {
+      i += 1;
+    }
+  }
+  return count;
+}
+
+/**
+ * The lone surrogates of `s` as its form says: none for ASCII or an inline string without the
+ * flag; an inline string's counted; a plain heap string's header; for a slice none when its
+ * buffer has none, else unknown; unknown for a static string that is not ASCII.
+ */
+export function loneOf(s: string): u64 {
+  const w2 = strWord2(s);
+  if ((w2 & INLINE) != 0) {
+    return (w2 & INLINE_LONE) == 0 ? 0 : countLone(strDataAddress(s), strByteLen(s));
+  }
+  if (isAscii(s)) {
+    return 0;
+  }
+  if (w2 == 0) {
+    return LONE_UNKNOWN;
+  }
+  if (w2 < SLICE) {
+    return loneField(strWord0(s) as usize);
+  }
+  const buffer = (strWord0(s) - ((w2 >> OFFSET_SHIFT) & FIELD)) as usize;
+  return loneField(buffer) == 0 ? 0 : LONE_UNKNOWN;
+}
+
+/**
+ * The lone surrogates of a static or heap string that is not ASCII, from its words `w0` and `w2`,
+ * as `loneOf` reads them but with nothing called (an append's own path): unknown for a static
+ * string, the header's count for a plain heap one, and for a slice none when its buffer has none,
+ * else unknown.
+ */
+@inline("always")
+export function wideLone(w0: u64, w2: u64): u64 {
+  if (w2 == 0) {
+    return LONE_UNKNOWN;
+  }
+  if (w2 < SLICE) {
+    return loneField(w0 as usize);
+  }
+  return loneField((w0 - ((w2 >> OFFSET_SHIFT) & FIELD)) as usize) == 0 ? 0 : LONE_UNKNOWN;
+}
+
+/**
+ * Do the `n` bytes at `at` start with a low surrogate that joins a high one ending the `len`
+ * bytes of text of the heap buffer `data`, which has a header? `startsWithLow` and `joinsEnd`
+ * with nothing called.
+ */
+@inline("always")
+export function joinsBuffer(data: usize, len: usize, at: usize, n: usize): bool {
+  if (n < 3 || len < 3 || loneField(data) == 0) {
+    return false;
+  }
+  // SAFETY: the first two of the caller's `n` bytes at `at`, and the third and second bytes from
+  // the end of the buffer's `len` bytes of text.
+  unsafe {
+    return (
+      addressLoad<u8>(at) == 0xed &&
+      addressLoad<u8>(at + 1) >= 0xb0 &&
+      addressLoad<u8>(data + len - 3) == 0xed &&
+      addressLoad<u8>(data + len - 2) >= 0xa0 &&
+      addressLoad<u8>(data + len - 2) < 0xb0
+    );
+  }
+}
+
+/** Do the `n` bytes at `at` start with a low surrogate (`ED B0..BF`)? */
+export function startsWithLow(at: usize, n: usize): bool {
+  if (n < 3) {
+    return false;
+  }
+  // SAFETY: the first of the caller's `n` bytes.
+  const lead = unsafe { addressLoad<u8>(at) };
+  // SAFETY: the second of them.
+  const second = unsafe { addressLoad<u8>(at + 1) };
+  return lead == 0xed && second >= 0xb0;
+}
+
+/**
+ * Does text starting with a low surrogate join the end of `s` into one code point: `s` ends with
+ * a high surrogate (`ED A0..AF`), which only a string that may hold lone surrogates can?
+ */
+export function joinsEnd(s: string): bool {
+  const len = strByteLen(s);
+  if (len < 3 || isAscii(s)) {
+    return false;
+  }
+  const w2 = strWord2(s);
+  if ((w2 & INLINE) == 0 && w2 != 0 && loneOf(s) == 0) {
+    return false;
+  }
+  const at = strDataAddress(s) + len - 3;
+  // SAFETY: the third byte from the end of `s`'s bytes.
+  const lead = unsafe { addressLoad<u8>(at) };
+  // SAFETY: the second byte from the end.
+  const second = unsafe { addressLoad<u8>(at + 1) };
+  return lead == 0xed && second >= 0xa0 && second < 0xb0;
+}
+
+/** The surrogate (`0xD800` to `0xDFFF`) of the three bytes at `at` (`ED` and two more). */
+function surrogateAt(at: usize): u32 {
+  // SAFETY: the second of the caller's three bytes at `at`.
+  const b1: u32 = unsafe { addressLoad<u8>(at + 1) } as u32;
+  // SAFETY: the third.
+  const b2: u32 = unsafe { addressLoad<u8>(at + 2) } as u32;
+  return 0xd000 | ((b1 & 0x3f) << 6) | (b2 & 0x3f);
+}
+
+/**
+ * The four bytes of the code point of the high surrogate at `hi` and the low one at `lo` (three
+ * bytes each), the first in the low byte.
+ */
+export function joinedPair(hi: usize, lo: usize): u32 {
+  const high = surrogateAt(hi);
+  const low = surrogateAt(lo);
+  const cp = 0x10000 + ((high - 0xd800) << 10) + (low - 0xdc00);
+  return (
+    (0xf0 | (cp >> 18)) |
+    ((0x80 | ((cp >> 12) & 0x3f)) << 8) |
+    ((0x80 | ((cp >> 6) & 0x3f)) << 16) |
+    ((0x80 | (cp & 0x3f)) << 24)
+  );
+}
+
+/**
+ * The new string of the `na` bytes at `a`, then `nm` (0 or 4) bytes of `mid` (a joined pair, low
+ * byte first), then the `nb` bytes at `b`: `units` code units and `lone` lone surrogates in all.
+ * Inline when it fits, else in a buffer of `cap` bytes (at least the text). The pieces are only
+ * read, and lie outside the new string.
+ */
+export function joinedText(
+  a: usize,
+  na: usize,
+  mid: u32,
+  nm: usize,
+  b: usize,
+  nb: usize,
+  units: usize,
+  lone: u64,
+  cap: usize,
+): string {
+  const len = na + nm + nb;
+  if (fitsInline(len, units)) {
+    return inlineText(a, na, mid, nm, b, nb, units, lone);
+  }
+  const data = allocBuffer(cap, units != len);
+  writeText(data, a, na, mid, nm, b, nb);
+  if (units != len) {
+    setLoneField(data, lone);
+  }
+  // SAFETY: the new buffer's only reference, handed to the string: its text is `len` bytes of
+  // canonical WTF-8 with `units` units, its capacity `cap`, and it has a header when it is not
+  // ASCII.
+  return unsafe { strFromWords(data as u64, ((units as u64) << 32) | (len as u64), cap as u64) };
+}
+
+/** The pieces of `joinedText` written from `at`, which has room for them. */
+function writeText(at: usize, a: usize, na: usize, mid: u32, nm: usize, b: usize, nb: usize): void {
+  // SAFETY: the destination is the caller's new memory, apart from every piece it reads.
+  unsafe {
+    addressCopy(at, a, na);
+    for (let k: usize = 0; k < nm; k++) {
+      addressStore<u8>(at + na + k, ((mid >> ((k * 8) as u32)) & 0xff) as u8);
+    }
+    addressCopy(at + na + nm, b, nb);
+  }
+}
+
+/** `joinedText`'s inline string: its bytes written into a value of its own, then its tag. */
+function inlineText(
+  a: usize,
+  na: usize,
+  mid: u32,
+  nm: usize,
+  b: usize,
+  nb: usize,
+  units: usize,
+  lone: u64,
+): string {
+  const len = na + nm + nb;
+  // An empty inline string, whose 24 bytes are this function's own to write the text into.
+  // SAFETY: the inline form of "" (rt_abi.md "Strings"), which holds no buffer.
+  const scratch = unsafe { strFromWords(0, 0, INLINE) };
+  const at = strDataAddress(scratch);
+  writeText(at, a, na, mid, nm, b, nb);
+  // SAFETY: word 0 of `scratch`'s 24 bytes, the text just written into its first `len`.
+  const w0 = unsafe { addressLoad<u64>(at) };
+  // SAFETY: word 1 of them.
+  const w1 = unsafe { addressLoad<u64>(at + 8) };
+  // SAFETY: word 2 of them.
+  const w2 = unsafe { addressLoad<u64>(at + 16) };
+  let tag = INLINE | ((len as u64) << 56);
+  if (units != len) {
+    tag |= INLINE_WIDE | ((units as u64) << 48) | (lone != 0 ? INLINE_LONE : 0);
+  }
+  // SAFETY: an inline value (no buffer): `len` bytes of canonical WTF-8, the rest 0, with its
+  // unit count in byte 22 when not ASCII (that byte is past the text, so 0) and its tag in byte 23.
+  return unsafe { strFromWords(w0, w1, (w2 & 0x00ffffffffffffff) | tag) };
+}
+
+/**
+ * Copies the `n` bytes at `at` after the `len` bytes of text of the inline string `s`, which has
+ * room, and gives it its new tag: `units` code units (an ASCII string's are its bytes) and
+ * `flags` (`INLINE_WIDE`, `INLINE_LONE`; 0 for ASCII).
+ */
+export function appendInline(
+  s: Mut<string>,
+  len: usize,
+  at: usize,
+  n: usize,
+  units: usize,
+  flags: u64,
+): void {
+  const here = strDataAddress(s);
+  // SAFETY: `s` is inline, so `here` is its own 24 bytes, with room for `n` more after its `len`;
+  // a piece that is `s` itself is its first `len` bytes, apart from where it is written.
+  unsafe {
+    copyBytes(here + len, at, n);
+  }
+  // SAFETY: word 0 of `s`'s own 24 bytes, the text now in place.
+  const w0 = unsafe { addressLoad<u64>(here) };
+  // SAFETY: word 1 of them.
+  const w1 = unsafe { addressLoad<u64>(here + 8) };
+  // SAFETY: word 2 of them.
+  const w2 = unsafe { addressLoad<u64>(here + 16) };
+  const len2 = (len + n) as u64;
+  // Byte 22 is text in a 23-byte ASCII string, else 0 or the unit count rewritten here.
+  const keep = flags == 0 ? 0x00ffffffffffffff : 0x0000ffffffffffff;
+  const units2 = flags == 0 ? 0 : (units as u64) << 48;
+  // SAFETY: an inline value (no buffer to hand over): the text and its new tag.
+  unsafe {
+    strStoreWords(s, w0, w1, (w2 & keep) | units2 | (len2 << 56) | INLINE | flags);
+  }
+}

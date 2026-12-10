@@ -1,0 +1,43 @@
+// check: also with VELT_THREADS=1
+// A yield pending on `main`'s task while a rejected promise a spawned task kept in module state is
+// claimed by another spawned task in the same turn: handled, as in Node, and `main` goes on before
+// the yield's turn (#4271 review). A poll that leaves the yield's turn to a later poll, as a
+// rejection waits for the turn's end, still runs `main`'s continuation the turn woke.
+class Boom extends Error {}
+
+async function rejNow(w: string): Promise<number> throws Boom {
+  console.log("throwing", w);
+  throw new Boom(w);
+}
+
+let held: Promise<number>[] = [];
+
+async function tick(): Promise<void> {
+  await yieldNow();
+  console.log("tick");
+}
+
+async function parkArg(a: Promise<number>): Promise<void> {
+  held.push(a);
+}
+
+async function claim(): Promise<void> {
+  const q = held.pop();
+  if (q !== undefined) {
+    try {
+      await q;
+    } catch (e) {
+      console.log("caught");
+    }
+  }
+}
+
+async function main(): Promise<void> {
+  const t = tick();
+  await spawn(parkArg(rejNow("k0")));
+  await spawn(claim());
+  await t;
+  console.log("done");
+}
+
+await main();

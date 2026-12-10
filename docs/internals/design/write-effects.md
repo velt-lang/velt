@@ -290,10 +290,10 @@ std's summaries describe std's own code, but a std call may also run the program
 ### Externs
 
 - **`declare function` (runtime).** A function with a string or array parameter needs a reviewed
-  tag, even when the answer is "no effects": `velt_rt_strbuf_push_str(out: string, s)` and
-  `velt_simd_u8x16_store(v, to: u8[], at)` change their argument in place. A `@writes buf` on a
-  string parameter writes the place the string was read from, so `StringBuilder.append` on a
-  captured builder is reported. Externs that take only scalars need no tag.
+  tag, even when the answer is "no effects": `velt_simd_u8x16_store(v, to: u8[], at)` changes
+  its argument in place. A `@writes buf` on a string parameter writes the place the string was
+  read from, so `StringBuilder.append` on a captured builder is reported. Externs that take only
+  scalars need no tag.
 - **`declare system` and `declare host`**: a non-Copy parameter not written `readonly` is written.
   Host externs have no `stores`.
 - **Native packages**: their externs' tags are trusted, since they cannot be checked.

@@ -290,9 +290,16 @@ pub struct LowerOptions<'a> {
     /// Lower std's allocator hooks (velt_common `std_hooks.rs` `heap_alloc`, `heap_realloc`,
     /// `heap_free`: mimalloc through `declare c`) next to the runtime allocator calls a program
     /// makes, for `velt_opt::heap_calls` to call in their place once the optimizer is done:
-    /// release builds for native targets, whose runtime need not see every block (a debug
-    /// runtime checking or counting them does). Off, the program is the same without them.
+    /// every AOT build for a native target or WASI (veltc's driver/heap_hooks.rs). A native
+    /// `velt_main` starts with `heap_start`, which sets mimalloc up. Off, the program is the same
+    /// without them.
     pub heap_hooks: bool,
+    /// With `heap_hooks`, the build links a debug runtime, whose builds load std's checking
+    /// allocator (`#heap-c`'s `debug-runtime` variant), whose `heap_start` reads its variables:
+    /// `velt_main` ends with its report and check
+    /// (`heap_end`), and every exit runs them first (`heap_exit`, which `velt_opt::heap_calls`
+    /// calls in place of `velt_rt_exit`). Off, the program is the same without them.
+    pub heap_checks: bool,
     /// Record what the cycle analysis needs in every pass (closure environments, generator
     /// frames), for [`lower_with_cycle_sites`]. Off, nothing is recorded that is not needed
     /// anyway; the program is the same either way.

@@ -1,0 +1,11 @@
+// `console.log` with a format string in a constant (#4542): a variable of a string literal type
+// is formatted as the literal would be, when compiling, `%j` too in a program that writes no JSON
+// otherwise. The Node twin is console_format_const.mjs.
+const LINE = "%s has %d items: %j";
+
+function main(): void {
+  const tag = "[%o]";
+  console.log(LINE, "cart", 3, { ids: [1, 2], note: "a\"b" });
+  console.log(tag, "x", 5);
+  console.log(LINE, "only");
+}

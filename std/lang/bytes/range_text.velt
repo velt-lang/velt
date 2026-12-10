@@ -13,16 +13,16 @@ import {
   addressArray,
   addressLoad,
   arrayReadAddress,
+  hookCall,
   noInline,
   strAsciiWords,
-  strbufPushAsciiWords,
   strWord0,
+  strbufPushAsciiWords,
 } from "velt/lang/intrinsics";
 import { flushForExit, STDERR_NOW, writeStrCold } from "velt/lang/hooks/stdout";
+import { commitBuilder } from "velt/lang/string/builder";
+import { pushU8s } from "velt/lang/string/builder_push";
 
-declare function velt_rt_strbuf_new(cap: u64, out: string);
-declare function velt_rt_strbuf_push_u8s(buf: string, bytes: u8[], len: u64, units: u64);
-declare function velt_rt_strbuf_commit(buf: string, n: u64, ascii: u8);
 declare function velt_rt_exit(code: i32): never;
 
 // The SIMD operations the copy uses (`velt/simd`, std/simd/*.velt, is the API; declared again
@@ -137,7 +137,7 @@ function pushRun(out: string, b: u8[], from: usize, to: usize, units: usize) {
   const view: u8[] = unsafe { addressArray<u8>(arrayReadAddress(b) + from, n) };
   const len = n as u64;
   const counted = units as u64;
-  velt_rt_strbuf_push_u8s(out, view, len, counted);
+  pushU8s(out, view, len, counted);
 }
 
 /**
@@ -176,7 +176,7 @@ function pushDecoded(out: string, b: u8[], from: usize, to: usize) {
     if (run < i) {
       pushRun(out, b, run, i, units);
     }
-    velt_rt_strbuf_push_u8s(out, REPLACEMENT, 3, 1);
+    pushU8s(out, REPLACEMENT, 3, 1);
     // Invalid, or cut off by the range's end: the bytes one U+FFFD replaces.
     i += (-maximalSequence(b, i, to)) as usize;
     run = i;
@@ -256,8 +256,7 @@ function mediumAscii(b: u8[], from: usize, to: usize): string {
   }
   // Each push stores 24 bytes: room for the last one's whole 24.
   const cap = (n > 24 ? 48 : 24) as u64;
-  let out = "";
-  velt_rt_strbuf_new(cap, out);
+  let out: string = hookCall("strbuf_new", cap);
   strbufPushAsciiWords(out, w0, w1, w2, 24);
   if (n > 24) {
     strbufPushAsciiWords(out, w3, w4, w5, n - 24);
@@ -267,7 +266,7 @@ function mediumAscii(b: u8[], from: usize, to: usize): string {
 
 /**
  * The builder `out` as the string: a builder is a string the runtime's builder functions append
- * to (rt_abi_async.md), and `velt_rt_strbuf_finish` would only move it here. What else it does
+ * to (rt_abi_async.md), and `finishBuilder` would only move it here. What else it does
  * is make text short enough to be inline an inline string, and a builder this file makes is one
  * already: it starts inline, or at its text's size above 23 bytes, and only moves to a buffer
  * when its text no longer fits inline.
@@ -285,16 +284,14 @@ function finished(out: string): string {
 function longText(b: u8[], from: usize, to: usize): string {
   const n = to - from;
   const cap = n as u64;
-  let out = "";
-  velt_rt_strbuf_new(cap, out);
+  let out: string = hookCall("strbuf_new", cap);
   // SAFETY: a builder made with a capacity above 23 is a heap buffer allocated up front with
-  // nothing in it (rt_abi_async.md, `velt_rt_strbuf_new`): its data starts at word 0 (rt_abi.md
+  // nothing in it (builder.velt `newBuilder`): its data starts at word 0 (rt_abi.md
   // "Strings") and has room for `n` bytes; the view is only written, and dropped before the
   // builder is touched again.
   const dst: u8[] = unsafe { addressArray<u8>(strWord0(out) as usize, n) };
   const ascii = copyAscii(b, from, to, dst);
-  const done = ascii as u64;
-  velt_rt_strbuf_commit(out, done, 1);
+  commitBuilder(out, ascii, true);
   if (ascii < n) {
     pushDecoded(out, b, from + ascii, to);
   }
@@ -303,8 +300,7 @@ function longText(b: u8[], from: usize, to: usize): string {
 
 /** `b[from..to)` decoded into a builder whose first push allocates a buffer of the right kind. */
 function decodedText(b: u8[], from: usize, to: usize): string {
-  let out = "";
-  velt_rt_strbuf_new(0, out);
+  let out: string = hookCall("strbuf_new", 0);
   pushDecoded(out, b, from, to);
   return finished(out);
 }

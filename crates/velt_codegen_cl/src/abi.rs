@@ -88,6 +88,24 @@ pub(crate) fn c_signature(
     Ok(sig)
 }
 
+/// The signature of function `f`: a function C calls taking or returning C structs by value
+/// (`vir::Function::c_abi`) has its C one, as a C function Velt calls does ([`c_signature`]).
+pub(crate) fn func_signature(
+    cc: CallConv,
+    program: &vir::Program,
+    f: &vir::Function,
+) -> CodegenResult<Signature> {
+    let Some(c) = &f.c_abi else {
+        return make_signature(cc, &f.params, f.ret);
+    };
+    let mut sig = Signature::new(cc);
+    for (&p, &cp) in f.params.iter().zip(&c.params) {
+        sig.params.push(c_param(p, cp)?);
+    }
+    sig.returns = words_or_ret(program, c.ret == vir::CRet::Words, f.ret)?;
+    Ok(sig)
+}
+
 /// A C function's parameter of type `p` that crosses as `cp` (`vir::CParam`).
 pub(crate) fn c_param(p: Ty, cp: vir::CParam) -> CodegenResult<AbiParam> {
     Ok(match cp {
@@ -108,7 +126,13 @@ pub(crate) fn c_param(p: Ty, cp: vir::CParam) -> CodegenResult<AbiParam> {
 /// result if it has one.
 pub(crate) fn c_returns(program: &vir::Program, e: &vir::ExternFn) -> CodegenResult<Vec<AbiParam>> {
     let words = e.c_abi.as_ref().is_some_and(|c| c.ret == vir::CRet::Words);
-    Ok(match (words, e.ret) {
+    words_or_ret(program, words, e.ret)
+}
+
+/// The results of a C signature returning `ret`: one per word of a struct in registers
+/// (`words`), else `ret` if it is one.
+fn words_or_ret(program: &vir::Program, words: bool, ret: Ty) -> CodegenResult<Vec<AbiParam>> {
+    Ok(match (words, ret) {
         (true, Ty::Agg(a)) => (aggregate(program, a)?.fields.iter())
             .map(|&(t, _)| abi_param(t))
             .collect::<CodegenResult<_>>()?,

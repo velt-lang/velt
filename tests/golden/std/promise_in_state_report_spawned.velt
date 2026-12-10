@@ -1,0 +1,30 @@
+// check: also with VELT_THREADS=1
+// A rejection `main` left in module state waits for the turn's end; a spawned task whose handle is
+// dropped at once rejects a microtask later. Node reports the earlier rejection (#4271 review).
+// The task's root reports its error itself (`velt_vir` `async_fn/value.rs`): it asks the executor
+// first (sched_node_handed.velt `schedUncaughtFirst`), which decides what is listed and reports that.
+// timing: the sleep puts the line after it in a later turn, after the report.
+class Boom extends Error {}
+
+async function rejNow(w: string): Promise<number> throws Boom {
+  console.log("throwing", w);
+  throw new Boom(w);
+}
+
+async function rejSoon(w: string): Promise<number> throws Boom {
+  await Promise.resolve(0);
+  console.log("throwing", w);
+  throw new Boom(w);
+}
+
+let held: Promise<number>[] = [];
+
+async function main(): Promise<void> {
+  held.push(rejNow("k0"));
+  spawn(rejSoon("other"));
+  await sleep(5);
+  held.pop();
+  console.log("done");
+}
+
+await main();

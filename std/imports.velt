@@ -98,9 +98,28 @@ export const imports: Imports = {
   },
   /**
    * The C allocator under generated code's allocations (std/lang/hooks/heap.velt): wasi-libc's
-   * `malloc` under WASI, mimalloc elsewhere (only native release builds call it there).
+   * `malloc` under WASI, mimalloc elsewhere, checked and counted when the program runs with
+   * `VELT_RT_DEBUG_ALLOC=1` or `VELT_RC_STATS=1` in a build that links a debug runtime.
    */
-  "#heap-c": { wasi: "./lang/hooks/heap_wasi.velt", default: "./lang/hooks/heap_mimalloc.velt" },
+  "#heap-c": {
+    wasi: "./lang/hooks/heap_wasi.velt",
+    js: "./lang/hooks/heap_mimalloc.velt",
+    "debug-runtime": "./lang/hooks/heap_check.velt",
+    default: "./lang/hooks/heap_mimalloc.velt",
+  },
+  /** std's checking allocator's calls of the C library (heap_check.velt), and its guard. */
+  "#heap-os": {
+    win32: "./lang/hooks/heap_check_os_win32.velt",
+    wasi: "./lang/hooks/heap_check_os_none.velt",
+    js: "./lang/hooks/heap_check_os_none.velt",
+    default: "./lang/hooks/heap_check_os_posix.velt",
+  },
+  "#heap-guard": {
+    win32: "./lang/hooks/heap_check_guard_win32.velt",
+    wasi: "./lang/hooks/heap_check_guard_none.velt",
+    js: "./lang/hooks/heap_check_guard_none.velt",
+    default: "./lang/hooks/heap_check_guard_posix.velt",
+  },
   /** Blocks as long-lived as a thread: the C library's, or the runtime's on a JS host. */
   "#mem-lasting": { js: "./lang/hooks/lasting_js.velt", default: "./lang/hooks/lasting_c.velt" },
   /**
@@ -178,6 +197,7 @@ export const imports: Imports = {
     js: "./lang/hooks/weak_os_js.velt",
     default: "./lang/hooks/weak_os_posix.velt",
   },
+  "#views-os": { js: "./lang/hooks/views_os_js.velt", default: "./lang/hooks/views_os_c.velt" },
   /**
    * Letting another thread run, for `Backoff.snooze` (std/sync/backoff.velt) once spinning stops
    * paying off: `sched_yield`, on Windows `SwitchToThread`, and nothing on WebAssembly's one
@@ -345,8 +365,11 @@ export const imports: Imports = {
     default: "./fs/fd/read_at_inline.velt",
   },
   "#process-rt": { "std-scheduler": "./process/rt_sched.velt", default: "./process/rt.velt" },
-  /** `HostRef`'s release and clone: nothing natively (no JS host); wasm's runtime elsewhere. */
-  "#host-rt": { native: "./host/rt_native.velt", default: "./host/rt.velt" },
+  /**
+   * `HostRef`'s release and clone, and the conversions the JS glue calls for host functions' values:
+   * the glue's on a JS host; nothing elsewhere (no host function can make a `HostRef` there).
+   */
+  "#host-rt": { js: "./host/rt.velt", default: "./host/rt_native.velt" },
   /**
    * Reading standard input (std/process/stdin_buffer.velt's refills): `read` on fd 0 on macOS,
    * Linux and WASI (wasi-libc's), the console's or a pipe's own read on Windows, none under a JS
@@ -498,14 +521,6 @@ export const imports: Imports = {
     default: "./lang/hooks/pid_none.velt",
   },
   /**
-   * Where this thread's last error was thrown (std/lang/hooks/uncaught.velt): std's slot on native
-   * targets, velt_rt_wasm's on WebAssembly, whose executor reads it.
-   */
-  "#thrown-at": {
-    wasm: "./lang/hooks/thrown_at_wasm.velt",
-    default: "./lang/hooks/thrown_at_native.velt",
-  },
-  /**
    * The wait of a thread that comes second to report an uncaught error (std/lang/hooks/
    * uncaught.velt): `pause` on macOS and Linux, `Sleep(INFINITE)` on Windows, none on
    * WebAssembly's one thread. Modules that import nothing: every program loads the variant.
@@ -618,12 +633,13 @@ export const imports: Imports = {
     default: "./process/memory_wasm.velt",
   },
   /**
-   * Whether a file descriptor is a terminal: the C library's `isatty` on macOS and Linux, a
-   * console handle on Windows, the WebAssembly runtime's answer there.
+   * Whether a file descriptor is a terminal: the C library's `isatty` on macOS, Linux and WASI
+   * (wasi-libc's), a console handle on Windows, never under a JS host.
    */
   "#tty": {
     win32: "./process/tty_win32.velt",
     native: "./process/tty_posix.velt",
+    wasi: "./process/tty_posix.velt",
     default: "./process/tty_wasm.velt",
   },
   /**

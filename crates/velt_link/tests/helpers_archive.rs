@@ -9,7 +9,8 @@
 //!
 //! On arm64 Linux the archive is the static runtime and the functions are the outline-atomics
 //! helpers LLVM's code calls (`__aarch64_cas4_acq`, …): `veltc`'s prebuilt-object tests link
-//! those there.
+//! those there. A macOS link names no archive (the shared runtime exports mimalloc's functions
+//! there): the link given one fails as the link without it does.
 #![cfg(unix)]
 
 use std::path::{Path, PathBuf};
@@ -127,6 +128,13 @@ fn check(what: &str, dir: &Path, link: &dyn Fn(&velt_link::LinkRequest) -> Resul
     req.output = &exe;
     let err = link(&req).expect_err("a link without the helpers archive");
     assert!(err.contains("velt_helper_part"), "{what}: {err}");
+    if os == velt_link::TargetOs::MacOs {
+        let (exe, mut req) = request("ignored", Some(helpers.as_path()));
+        req.output = &exe;
+        let err = link(&req).expect_err("a macOS link, which names no helpers archive");
+        assert!(err.contains("velt_helper_part"), "{what}: {err}");
+        return;
+    }
     // With it the program links and calls both: the shared library's 30, not the 99 of the
     // archive's member that defines the same function, and the archive's 12.
     let (exe, mut req) = request("with", Some(helpers.as_path()));

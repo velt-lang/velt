@@ -9,6 +9,7 @@ import { fnAddress, inline, noInline, stateDrop } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
 import * as nd from "./sched_node";
 import * as sh from "./sched_share";
+import * as al from "./sched_share_alias";
 import * as sw from "./sched_share_watch";
 import * as t from "./sched_task";
 import * as away from "./sched_share_away";
@@ -149,6 +150,6 @@ export function free(h: usize): void {
     // unfinished driver keeps its own hold until it is dropped or finishes).
     lf.hubFreed(rec);
   }
-  sh.unwatch(h);
+  al.unwatch(h);
   nd.nodeDrop(f);
 }

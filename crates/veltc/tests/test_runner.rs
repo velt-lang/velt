@@ -7,6 +7,7 @@ use std::path::Path;
 use std::process::Output;
 
 mod no_window;
+mod rc_stats;
 mod runtime_support;
 mod test_dir;
 
@@ -444,9 +445,12 @@ fn the_runners_own_block_counts_balance_when_the_tests_pass() {
             .find_map(|w| w.strip_prefix(name))
             .unwrap_or_else(|| panic!("no `{name}` in {report}"))
     };
-    let (allocated, freed) = field("blocks=").split_once('/').unwrap();
+    // The string counts must be there; they balance together with the blocks
+    // (`rc_stats::balance`).
+    field("alloc=");
+    field("free=");
+    let (allocated, freed) = rc_stats::balance(report).unwrap_or_else(|| panic!("{report}"));
     assert_eq!(allocated, freed, "{report}");
-    assert_eq!(field("alloc="), field("free="), "{report}");
 }
 
 /// Counting blocks, the runner's wait for a test file's process to end starts after its tests:
