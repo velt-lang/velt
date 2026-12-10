@@ -674,7 +674,10 @@ mod tests {
             "a C function `CloseHandle`, a C function `NtCreateFile`"
         );
         assert_eq!(reaching(&["close", "__error"]), "a C function `close`");
-        assert_eq!(reaching(&["malloc", "memcpy", "free", "exit", "ExitProcess"]), "-");
+        assert_eq!(
+            reaching(&["malloc", "memcpy", "free", "exit", "ExitProcess"]),
+            "-"
+        );
     }
 
     #[test]
