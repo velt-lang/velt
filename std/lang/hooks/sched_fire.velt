@@ -5,10 +5,11 @@
 // woke, as Node runs the microtasks between two timers' callbacks and between two immediates
 // (#3241).
 
-import { inline, noInline } from "velt/lang/intrinsics";
+import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import * as jd from "./sched_join_dead";
 import * as m from "./sched_mem";
 import * as micro from "./sched_micro";
+import * as hr from "./sched_node_handed";
 import * as node from "./sched_node";
 import * as wn from "./sched_node_woken";
 import * as run from "./sched_run";
@@ -40,8 +41,39 @@ export function fireDue(e: usize, k: usize): void {
       t.flags(k, t.TIMED, 0);
       return;
     }
+    if (stdUsed("handedRejections") && turnLeft(k)) {
+      // Node runs the turn's promises and decides its rejections before the next timer's
+      // callback: the sleeps left fire in a later poll (`runEnd`). A root whose own sleep is one
+      // of them waits for it too (`POLLED`: polled, the sleep's deadline would let it go on); a
+      // root a turn woke goes on in this poll, as the turn's work.
+      t.flags(k, t.TIMED | t.LOCALS | (rootDue(k, f) ? t.POLLED : 0), 0);
+      return;
+    }
     woken = resume(e, k, sl.fire(k, f), false, own, woken, false);
   }
+}
+
+/** Does the root of task `k` await one of the due sleeps from `f` on (its due list, circular)? */
+function rootDue(k: usize, f: usize): bool {
+  let s = f;
+  while (true) {
+    if (sl.waiter(s) === k) {
+      return true;
+    }
+    s = m.ld(s + sl.S_NEXT);
+    if (s === f) {
+      return false;
+    }
+  }
+}
+
+/**
+ * Is the last turn of task `k` not over: a promise it woke waits for the next poll, or a
+ * rejection waits for the turn's end (sched_node_handed.velt)?
+ */
+@noInline
+function turnLeft(k: usize): bool {
+  return m.load(k + t.T_WOKEN) !== 0 || hr.pending();
 }
 
 /**
@@ -72,6 +104,12 @@ export function fireYields(e: usize, k: usize, rootTurn: usize): void {
       if (y === 0) {
         break;
       }
+    }
+    if (stdUsed("handedRejections") && rt === 0 && turnLeft(k)) {
+      // As in `fireDue`: the yields left have their turns in a later poll. The root is polled
+      // all the same: one that awaits a yield left goes on only at that yield's turn.
+      ls.putBack(k, y);
+      return;
     }
     const nx = ls.next(y);
     let w = ls.fire(k, y);
