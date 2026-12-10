@@ -15,6 +15,8 @@
 //! `VELT_GOLDEN_SHARD=<i>/<n>` compares every n-th of them only, as the goldens' shards do.
 
 mod no_window;
+#[path = "eager_std_identity/sema_threads.rs"]
+mod sema_threads;
 #[path = "eager_std_identity/site_vars.rs"]
 mod site_vars;
 mod test_dir;

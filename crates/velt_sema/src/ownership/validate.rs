@@ -16,86 +16,173 @@ use crate::visit;
 
 use super::soft;
 
+/// What validating function `d` reads besides the HIR, gathered on the checking thread
+/// (computing it fills caches of the `Ctx`).
+struct Input {
+    d: DefId,
+    kinds: Vec<LocalKind>,
+    fixed: bool,
+    keeps_fn_params: bool,
+    soft: FxHashSet<Span>,
+    shared: FxHashMap<DefId, Vec<LocalId>>,
+    copy: Vec<bool>,
+}
+
+/// What validating a function gives: its errors, its body with the soft moves that would be
+/// invalid made shares, and the closures whose shared captures it pins.
+struct Output {
+    errors: Vec<Diagnostic>,
+    block: crate::hir::Block,
+    copied_captures: Vec<(DefId, Vec<LocalId>)>,
+}
+
 pub(crate) fn validate_moves(cx: &mut Ctx) {
     let fns: Vec<DefId> = cx.unit_fns();
-    for d in fns {
+    // The module constants a function's moves keep (`keep_moved_constants`), each with the
+    // first function (its index in `fns`) after whose gathering it is kept: a function
+    // validated before that one sees it as a constant, as the sequential pass did.
+    let mut kept_at: FxHashMap<DefId, usize> = FxHashMap::default();
+    let mut inputs = vec![];
+    let mut weight = 0;
+    for (i, &d) in fns.iter().enumerate() {
         let Some(Def::Fn(mut f)) = cx.defs[d.0 as usize].take() else {
             continue;
         };
-        let mut errors = vec![];
-        let mut copied_captures = vec![];
-        let kinds = cx.fn_info(d).local_kinds.clone();
-        let fixed = cx.fn_info(d).fixed_modes;
-        let keeps_fn_params = cx.fn_info(d).keeps_fn_params;
-        let soft: FxHashSet<Span> = cx.fn_info(d).soft_moves.iter().copied().collect();
+        let info = cx.fn_info(d);
+        let (kinds, fixed, keeps_fn_params) = (
+            info.local_kinds.clone(),
+            info.fixed_modes,
+            info.keeps_fn_params,
+        );
+        let soft: FxHashSet<Span> = info.soft_moves.iter().copied().collect();
         let shared = shared_captures_in(cx, &mut f.body.block);
-        keep_moved_constants(cx, &mut f.body.block, &soft);
+        for g in keep_moved_constants(cx, &mut f.body.block, &soft) {
+            kept_at.entry(g).or_insert(i);
+        }
         let copy: Vec<bool> = f.body.locals.iter().map(|l| cx.is_copy(l.ty)).collect();
-        let v = Validator {
-            cx,
-            d,
-            f: &f,
-            kinds: &kinds,
-            copy: &copy,
-            fixed,
-            keeps_fn_params,
-            shared: &shared,
-        };
-        let mut block = f.body.block.clone();
-        visit::exprs_mut(&mut block, &mut |e: &mut Expr| {
-            if soft.contains(&e.span) && soft::is_moved_place(e) {
-                // A `using` variable keeps its value until the end of its block (except for its
-                // `await using` cleanup call, which carries the declared name's span), also when
-                // it is read narrowed or downcast (`if (m) { const { a } = m; return a; }`).
-                if let Some(l) = super::shares::whole_local(e) {
-                    let using = kinds.get(l.0 as usize) == Some(&LocalKind::Using);
-                    if using && e.span != f.body.locals[l.0 as usize].span {
-                        return soft::make_share(e);
-                    }
-                }
-                let mut invalid = vec![];
-                v.check(e, &mut invalid);
-                if !invalid.is_empty() {
-                    match super::fn_values::borrowed_fn_copy(
-                        v.cx,
-                        d,
-                        v.f,
-                        v.kinds,
-                        v.keeps_fn_params,
-                        e,
-                    ) {
-                        Some(err) => errors.push(err),
-                        // Anything else is shared, a capture of an async closure that may
-                        // run on another thread too: each call's state owns a copy of what the
-                        // closure captured (velt_vir async_fn/ctor.rs), so two reads of a
-                        // capture in one call are one object, as in JS (#1504).
-                        None => soft::make_share(e),
-                    }
-                    return;
-                }
-            }
-            if let (E::Closure(c), true) = (&e.kind, soft.contains(&e.span)) {
-                let pinned = v.shared_captures_pinned(*c);
-                if !pinned.is_empty() {
-                    copied_captures.push((*c, pinned));
-                }
-            }
-            v.check(e, &mut errors)
-        });
-        cx.diags.extend(errors);
-        f.body.block = block;
+        weight += f.body.locals.len() + f.body.block.stmts.len();
         cx.defs[d.0 as usize] = Some(Def::Fn(f));
-        for (c, pinned) in copied_captures {
+        inputs.push((
+            i,
+            Input {
+                d,
+                kinds,
+                fixed,
+                keeps_fn_params,
+                soft,
+                shared,
+                copy,
+            },
+        ));
+    }
+    let done = {
+        let cx = &*cx;
+        let kept_at = &kept_at;
+        crate::par::map(&inputs, weight, |(i, input)| {
+            validate(cx, *i, kept_at, input)
+        })
+    };
+    for ((_, input), out) in inputs.iter().zip(done) {
+        let Some(out) = out else { continue };
+        let d = input.d;
+        cx.diags.extend(out.errors);
+        if let Some(Def::Fn(f)) = &mut cx.defs[d.0 as usize] {
+            f.body.block = out.block;
+        }
+        for (c, pinned) in out.copied_captures {
             super::shares::share_captures(cx, c, &pinned);
         }
     }
+}
+
+/// Validate the moves of `input.d`, the function at index `at` of the pass: only reads the
+/// `Ctx`. Every other function's body is as the pass found it, and the closures' captures this
+/// pass makes shares are not read here (`Capture::share`).
+fn validate(
+    cx: &Ctx,
+    at: usize,
+    kept_at: &FxHashMap<DefId, usize>,
+    input: &Input,
+) -> Option<Output> {
+    let d = input.d;
+    let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
+        return None;
+    };
+    let mut errors = vec![];
+    let mut copied_captures = vec![];
+    let kinds = &input.kinds;
+    let soft = &input.soft;
+    let v = Validator {
+        cx,
+        d,
+        f,
+        kinds,
+        copy: &input.copy,
+        fixed: input.fixed,
+        keeps_fn_params: input.keeps_fn_params,
+        shared: &input.shared,
+        stored: &|g| {
+            cx.global(g).is_some_and(|x| x.stored) && kept_at.get(&g).is_none_or(|&k| k <= at)
+        },
+    };
+    let mut block = f.body.block.clone();
+    visit::exprs_mut(&mut block, &mut |e: &mut Expr| {
+        if soft.contains(&e.span) && soft::is_moved_place(e) {
+            // A `using` variable keeps its value until the end of its block (except for its
+            // `await using` cleanup call, which carries the declared name's span), also when
+            // it is read narrowed or downcast (`if (m) { const { a } = m; return a; }`).
+            if let Some(l) = super::shares::whole_local(e) {
+                let using = kinds.get(l.0 as usize) == Some(&LocalKind::Using);
+                if using && e.span != f.body.locals[l.0 as usize].span {
+                    return soft::make_share(e);
+                }
+            }
+            let mut invalid = vec![];
+            v.check(e, &mut invalid);
+            if !invalid.is_empty() {
+                match super::fn_values::borrowed_fn_copy(
+                    v.cx,
+                    d,
+                    v.f,
+                    v.kinds,
+                    v.keeps_fn_params,
+                    e,
+                ) {
+                    Some(err) => errors.push(err),
+                    // Anything else is shared, a capture of an async closure that may
+                    // run on another thread too: each call's state owns a copy of what the
+                    // closure captured (velt_vir async_fn/ctor.rs), so two reads of a
+                    // capture in one call are one object, as in JS (#1504).
+                    None => soft::make_share(e),
+                }
+                return;
+            }
+        }
+        if let (E::Closure(c), true) = (&e.kind, soft.contains(&e.span)) {
+            let pinned = v.shared_captures_pinned(*c);
+            if !pinned.is_empty() {
+                copied_captures.push((*c, pinned));
+            }
+        }
+        v.check(e, &mut errors)
+    });
+    Some(Output {
+        errors,
+        block,
+        copied_captures,
+    })
 }
 
 /// A part moved out of a module constant (`return K.inner`, `const a = K.inner`): the constant is
 /// the one object the module state keeps (`crate::kept_consts::keep`), and lowering shares the
 /// part from it, as Node refers to it. A soft move shares a part of a new evaluation of the
 /// constant otherwise, which only shows for a part with identity (an object, an array).
-fn keep_moved_constants(cx: &mut Ctx, b: &mut crate::hir::Block, soft: &FxHashSet<Span>) {
+/// Returns the constants it keeps that were not module state before.
+fn keep_moved_constants(
+    cx: &mut Ctx,
+    b: &mut crate::hir::Block,
+    soft: &FxHashSet<Span>,
+) -> Vec<DefId> {
     let mut roots = vec![];
     visit::exprs_mut(b, &mut |e: &mut Expr| {
         if soft.contains(&e.span) && !crate::body::pure_init::mutable_identity(cx, e.ty) {
@@ -127,9 +214,16 @@ fn keep_moved_constants(cx: &mut Ctx, b: &mut crate::hir::Block, soft: &FxHashSe
             }
         }
     });
+    let stored = |cx: &Ctx, d: DefId| cx.global(d).is_some_and(|g| g.stored);
+    let mut kept = vec![];
     for d in roots {
+        let was = stored(cx, d);
         crate::kept_consts::keep(cx, d);
+        if !was && stored(cx, d) {
+            kept.push(d);
+        }
     }
+    kept
 }
 
 /// The shared captures (`super::shares::shared_captures`) of every closure created in `b`.
@@ -158,6 +252,9 @@ struct Validator<'a, 'c, 'm> {
     fixed: bool,
     /// See `FnInfo::keeps_fn_params`.
     keeps_fn_params: bool,
+    /// Is the module-level item a constant kept as module state when this function is
+    /// validated (`crate::kept_consts::keep`)?
+    stored: &'a dyn Fn(DefId) -> bool,
 }
 
 impl Validator<'_, '_, '_> {
@@ -258,7 +355,7 @@ impl Validator<'_, '_, '_> {
                 | E::UnwrapVariant { expr: base, .. }
                 | E::Downcast(base) => cur = base,
                 // A part of a module-level `let`: lowering shares it, as the state keeps it.
-                E::Global(d) if self.cx.global(*d).is_some_and(|g| g.stored) => return,
+                E::Global(d) if (self.stored)(*d) => return,
                 E::Global(_) => {
                     return errors.push(
                         Diagnostic::error("cannot move out of a module constant", e.span)
