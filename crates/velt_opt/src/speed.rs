@@ -57,8 +57,11 @@ pub(crate) fn run(program: &mut vir::Program, served: Served, t: &mut PassTiming
             break;
         }
         // Calls the last round made direct through known vtables (`heap_sroa::devirt`)
-        // get one more round, to be inlined and their objects replaced.
-        if round + 1 == MAX_ROUNDS && done.vtables {
+        // get one more round, to be inlined and their objects replaced. Whenever the last
+        // round changed anything, not only when some function's vtables became known: that
+        // is a fact of the whole program, and a function still changing got the round in one
+        // program and not in another with the same code for it (#2943).
+        if round + 1 == MAX_ROUNDS {
             speed_round(program, &mut budget, &mut specs, served, t);
         }
     }
@@ -274,8 +277,6 @@ fn promote_memory(program: &mut vir::Program, served: Served, t: &mut PassTiming
 /// What one round of the `Speed` pipeline did.
 struct Round {
     changed: bool,
-    /// `heap_sroa` made vtables known, and so calls direct that are not inlined yet.
-    vtables: bool,
 }
 
 /// One round of the `Speed` pipeline.
@@ -297,7 +298,6 @@ fn speed_round(
     let funcs = (program.funcs.iter_mut().zip(live))
         .filter(|(f, l)| *l && !f.blocks.is_empty() && served.optimizes(f));
     let (aggs, statics) = (&program.aggs, &program.statics);
-    let vtables = std::sync::atomic::AtomicBool::new(false);
     // Per function whose objects' vtables became known, the callees its calls through them now
     // name directly: the next round inlines them whatever is left of the budget (`inline`).
     let made_direct = std::sync::Mutex::new(Vec::<(String, Vec<vir::FuncId>)>::new());
@@ -310,7 +310,6 @@ fn speed_round(
         changed |= t.time("addr_forward", || addr_forward::run(aggs, func));
         let sroa = t.time("heap_sroa", || heap_sroa::run(aggs, allocator, func));
         if sroa.vtables {
-            vtables.store(true, std::sync::atomic::Ordering::Relaxed);
             // Their calls direct in this round, for the next one to inline.
             let mut before: Vec<vir::FuncId> = callgraph::direct_calls(func).collect();
             before.sort_unstable();
@@ -349,8 +348,5 @@ fn speed_round(
             }
         }
     }
-    Round {
-        changed,
-        vtables: vtables.into_inner(),
-    }
+    Round { changed }
 }
