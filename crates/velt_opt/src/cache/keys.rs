@@ -3,9 +3,9 @@
 //! taken in code, functions reached through the statics code refers to), and its key covers what
 //! the release pipeline reads to optimize it:
 //!
-//! - each member's code, by `velt_vir::fingerprint`'s link text (callees and externs by symbol,
-//!   aggregates by structure, statics by contents), its parameter attributes and the flags the
-//!   pipeline reads (linkage, `@inline`, `@cold`, call-site hints);
+//! - each member as the codec writes it (`codec`: every field of the function, callees and
+//!   externs by symbol, aggregates by structure, statics by contents, source locations by path),
+//!   and whether it is served (`crate::optimize_served`);
 //! - each member's parameter facts from its callers (`numrep::params`, the join of the constants
 //!   every call passes) and its call-site count and address-taken flag (the inliner's
 //!   single-call-site rule);
@@ -20,40 +20,93 @@
 
 use std::fmt::Write as _;
 
-use velt_vir::fingerprint::{fingerprint, Canon, Fingerprint, Mode};
+use velt_vir::fingerprint::{fingerprint, Fingerprint};
 use velt_vir::vir::{Const, FuncId, Operand, Program, StaticId};
 
 use crate::callgraph::{address_refs, direct_calls, CallGraph};
 use crate::numrep::params::ParamFacts;
 use crate::visit::{stmt_operands, term_operands};
+use crate::Served;
+
+/// A group of the lowered program: its members (indices) and its key, if it has one.
+pub(crate) struct Group {
+    pub(crate) members: Vec<usize>,
+    pub(crate) key: Option<Fingerprint>,
+}
 
 /// Per function of `program`: its group's key, or `None` when its group has none.
 pub(crate) fn keys(program: &Program, params: &ParamFacts) -> Vec<Option<Fingerprint>> {
+    let mut key = vec![None; program.funcs.len()];
+    for g in groups(program, params, Served::default()) {
+        for &m in &g.members {
+            key[m] = g.key;
+        }
+    }
+    key
+}
+
+/// The groups of `program`, callees before callers, with their keys; `served` names the functions
+/// whose bodies only the inliner works on (`crate::optimize_served`), which the key covers.
+pub(crate) fn groups(program: &Program, params: &ParamFacts, served: Served) -> Vec<Group> {
     let n = program.funcs.len();
     let graph = CallGraph::of(program);
     let refs: Vec<Vec<usize>> = (0..n).map(|f| references(program, f)).collect();
-    let canon = Canon::new(program, Mode::Link);
+    let names = super::Names::of(program);
+    let facts = program_facts(program);
     let mut key: Vec<Option<Fingerprint>> = vec![None; n];
     let mut group_of = vec![usize::MAX; n];
+    let mut out = Vec::new();
     // Callees before callers.
     for (g, members) in crate::scc::sccs(&refs).into_iter().enumerate() {
         for &m in &members {
             group_of[m] = g;
         }
         let k = group_key(
-            program, &canon, &graph, params, &refs, &members, &group_of, &key,
+            program,
+            &Inputs {
+                names: &names,
+                graph: &graph,
+                params,
+                served,
+                refs: &refs,
+                facts: &facts,
+            },
+            &members,
+            &group_of,
+            &key,
         );
         for &m in &members {
             key[m] = k;
         }
+        out.push(Group { members, key: k });
     }
-    key
+    out
+}
+
+/// What a group's key reads besides its members and the keys before it.
+struct Inputs<'a, 'p> {
+    names: &'a super::Names<'p>,
+    graph: &'a CallGraph,
+    params: &'a ParamFacts,
+    served: Served<'a>,
+    refs: &'a [Vec<usize>],
+    facts: &'a str,
+}
+
+/// What the pipeline reads of the whole program for every function, as text for every key:
+/// whether the program catches (a cleanup pad's `resume` extern, which `promote_memory` keeps
+/// promoted memory current for on unwind edges). Whether library functions spend inline
+/// allowances of their own, which the program's size sets once the pipeline has started
+/// (`inline::Budget::own_allowances`), is added where the entry is looked up (`store`).
+fn program_facts(program: &Program) -> String {
+    let catches = (program.externs.iter()).any(|e| velt_vir::eh::is_resume(&e.symbol));
+    format!("catches={catches}")
 }
 
 /// The functions `f` refers to: its direct callees, the functions whose address its code takes,
 /// and the functions in the relocations of the statics it refers to, through statics' own
 /// relocations.
-fn references(program: &Program, f: usize) -> Vec<usize> {
+pub(crate) fn references(program: &Program, f: usize) -> Vec<usize> {
     let func = &program.funcs[f];
     let n = program.funcs.len();
     let mut out: Vec<usize> = (direct_calls(func).chain(address_refs(func)))
@@ -98,46 +151,42 @@ fn references(program: &Program, f: usize) -> Vec<usize> {
 }
 
 /// The key of the group `members` (module docs), given the keys of the groups before it.
-#[allow(clippy::too_many_arguments)]
 fn group_key(
     program: &Program,
-    canon: &Canon,
-    graph: &CallGraph,
-    params: &ParamFacts,
-    refs: &[Vec<usize>],
+    inputs: &Inputs,
     members: &[usize],
     group_of: &[usize],
     key: &[Option<Fingerprint>],
 ) -> Option<Fingerprint> {
+    let Inputs {
+        names,
+        graph,
+        params,
+        served,
+        refs,
+        facts,
+    } = inputs;
     let mut sorted: Vec<usize> = members.to_vec();
     sorted.sort_by(|&a, &b| program.funcs[a].symbol.cmp(&program.funcs[b].symbol));
-    let mut text = format!("group v{}\n", super::version());
+    let mut text = format!("group v{} {facts}\n", super::version());
     for &m in &sorted {
         let f = &program.funcs[m];
-        if velt_vir::mangle::is_root_module(&f.symbol) || f.locals.iter().any(|l| l.debug.is_some())
-        {
+        if velt_vir::mangle::is_root_module(&f.symbol) {
             return None;
         }
+        // The codec's bytes hold every field of the function (callees and externs by symbol,
+        // aggregates by structure, statics by contents, source locations by path), and none
+        // for a function describing variables, which has no key.
+        let code = super::encode_function(names, f)?;
         let _ = writeln!(
             text,
-            "{}\nlinkage={:?} inline={:?} cold={} rare={} stops_unwind={} attrs={:?}",
-            canon.text(f),
-            f.linkage,
-            f.inline,
-            f.cold,
-            f.rare,
-            f.stops_unwind,
-            f.param_attrs
-        );
-        let hints: Vec<&str> = (f.inline_calls.iter())
-            .filter_map(|c| program.funcs.get(c.0 as usize).map(|c| c.symbol.as_str()))
-            .collect();
-        let _ = writeln!(
-            text,
-            "hints={hints:?} params={:?} sites={} taken={}",
+            "{} {:032x} params={:?} sites={} taken={} served={}",
+            f.symbol,
+            bytes_fingerprint(&code),
             params.get(&f.symbol),
             graph.call_sites[m],
-            graph.address_taken[m]
+            graph.address_taken[m],
+            !served.optimizes(f)
         );
     }
     let mut outside: Vec<usize> = (sorted.iter())
@@ -155,6 +204,17 @@ fn group_key(
         );
     }
     Some(fingerprint(&text))
+}
+
+/// [`fingerprint`] of bytes.
+pub(crate) fn bytes_fingerprint(bytes: &[u8]) -> Fingerprint {
+    use std::hash::{Hash, Hasher};
+    let mut a = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut a);
+    let mut b = std::collections::hash_map::DefaultHasher::new();
+    0x5eed_u32.hash(&mut b);
+    bytes.hash(&mut b);
+    (u128::from(a.finish()) << 64) | u128::from(b.finish())
 }
 
 /// `VELT_OPT_KEYS_DUMP=<file>`: every function's symbol and its group's key (or `-`), one per

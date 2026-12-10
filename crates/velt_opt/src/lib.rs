@@ -391,7 +391,7 @@ pub fn optimize(program: &mut vir::Program, level: OptLevel) {
 
 /// [`optimize`], adding each pass's time to `t` (for `velt build --timings`).
 pub fn optimize_timed(program: &mut vir::Program, level: OptLevel, t: &mut PassTimings) {
-    optimize_with(program, level, t, Served::default());
+    optimize_with(program, level, t, Served::default(), None);
 }
 
 /// [`optimize_timed`] of a program whose functions `served` names become declarations once it is
@@ -409,11 +409,42 @@ pub fn optimize_served(
     t: &mut PassTimings,
     served: &HashSet<String>,
 ) {
-    optimize_with(program, level, t, Served(Some(served)));
+    optimize_with(program, level, t, Served(Some(served)), None);
 }
 
-/// [`optimize_timed`], leaving the bodies of `served` to the inliner alone.
-fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTimings, served: Served) {
+/// Where the optimized-VIR cache (`cache`, #2943) keeps its entries: veltc's build cache. Keys
+/// name what the optimizer read, by content; a store adds the compiler's identity to them.
+pub trait OptCache: Sync {
+    fn get(&self, key: &[u8]) -> Option<Vec<u8>>;
+    fn put(&self, key: &[u8], value: &[u8]);
+}
+
+/// [`optimize_served`] with the optimized-VIR cache. Release builds only, and only in its
+/// checking mode for now (`VELT_OPT_CACHE_CHECK=1`, `cache::store`): every keyed group is looked
+/// up after optimizing, a hit must equal this run's output, and a miss is stored. Without the
+/// mode this is [`optimize_served`].
+pub fn optimize_cached(
+    program: &mut vir::Program,
+    level: OptLevel,
+    t: &mut PassTimings,
+    served: &HashSet<String>,
+    cache: &dyn OptCache,
+) {
+    let cache = cache::store::checking().then_some(cache);
+    optimize_with(program, level, t, Served(Some(served)), cache);
+}
+
+/// [`optimize_timed`], leaving the bodies of `served` to the inliner alone; with `cache`, a
+/// release build checks the optimized-VIR cache against its output (`cache::store`).
+fn optimize_with(
+    program: &mut vir::Program,
+    level: OptLevel,
+    t: &mut PassTimings,
+    served: Served,
+    cache: Option<&dyn OptCache>,
+) {
+    let checking = (cache.is_some() && level == OptLevel::Speed)
+        .then(|| t.time("cache_keys", || cache::store::Lowered::of(program, served)));
     match level {
         OptLevel::None => {
             let helpers = debug_inlined(&program.funcs);
@@ -424,7 +455,16 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
             debug_passes(program, params, (0..program.funcs.len()).collect(), t);
         }
         OptLevel::Speed => {
-            speed::run(program, served, t);
+            let own = speed::run(program, served, t);
+            // A group's entry is its functions here: the steps below go over the whole program
+            // in every build, on cached functions too (design on #2943). Past the inliner's knee
+            // all functions share one budget, and no group's output can be keyed.
+            if let (Some(lowered), Some(cache), true) = (checking, cache, own) {
+                let check = || cache::store::check(program, &lowered, own, cache);
+                let done = t.time("cache_check", check);
+                cache::store::report(&done);
+            }
+            t.time("null_exits", || null_exits::run(program));
         }
     }
     let speed = matches!(level, OptLevel::Speed);

@@ -76,6 +76,13 @@ impl Budget {
         self.own_allowances && local(func)
     }
 
+    /// Whether library functions spend allowances of their own ([`Budget::spends_own`]): past
+    /// `BUDGET_KNEE` all share one budget, and what a function inlines depends on the whole
+    /// program, which the optimized-VIR cache's keys can't cover (#2943).
+    pub(crate) fn own_allowances(&self) -> bool {
+        self.own_allowances
+    }
+
     /// Whether calls of `callee` came into a loop of `caller` with an inlined body (in an earlier
     /// round, or inherited from a callee it inlined).
     pub(super) fn was_brought(&self, caller: FuncId, callee: FuncId) -> bool {
