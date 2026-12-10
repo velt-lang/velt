@@ -1,4 +1,4 @@
-//! Debug builds call the runtime to share and drop a string instead of writing its test of the
+//! Debug builds call std to share and drop a string instead of writing its test of the
 //! string's form out at every use (velt_vir lower/strings.rs `calls_for_size`, #2707). Release
 //! builds and `VELT_SHAPES=off` keep the inline form.
 
@@ -48,14 +48,19 @@ fn zeroes_a_string(lines: &[String]) -> bool {
         .any(|w| (0..3).all(|i| w[i].trim_start().contains(&format!(".{i} = 0_u64"))))
 }
 
+/// Does `line` call std's `strDrop` (its prebuilt entry `velt_hook_str_drop`, or the function
+/// compiled in)?
+fn drops(line: &str) -> bool {
+    line.contains("velt_hook_str_drop") || line.contains("strDrop")
+}
+
 #[test]
-fn a_debug_build_drops_a_string_with_one_runtime_call() {
+fn a_debug_build_drops_a_string_with_one_call_and_no_form_test() {
     let debug = body(&[]);
-    assert!(
-        debug.iter().any(|l| l.contains("velt_rt_str_drop")),
-        "{debug:#?}"
-    );
-    assert!(!zeroes_a_string(&debug), "{debug:#?}");
+    assert!(debug.iter().any(|l| drops(l)), "{debug:#?}");
+    // Every string is zeroed after its drop; the inline form also tests the form first and
+    // zeroes a string that owns nothing without a call, so its body is longer.
     let inline = body(&[("VELT_SHAPES", "off")]);
     assert!(zeroes_a_string(&inline), "{inline:#?}");
+    assert!(inline.len() > debug.len(), "{debug:#?}\n{inline:#?}");
 }

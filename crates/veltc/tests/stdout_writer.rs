@@ -266,11 +266,10 @@ fn a_lock_s_stop_does_not_wait_for_a_stuck_write() {
     }
 }
 
-/// An exit the runtime takes by itself: an allocation it cannot make. A typed array of 2^47 - 1
-/// bytes, the most std passes on to the runtime's allocator, cannot fit in a 47-bit address space
-/// on any target, so the allocation fails (std/lang/typed_array/core.velt `bufferLength`; a
-/// string too long is std's own stop since `join` is std's).
-const RUNTIME_EXIT: &str = r#"function main() {
+/// An allocation that cannot be made: a typed array of 2^47 - 1 bytes, the most std passes on to
+/// the allocator, cannot fit in a 47-bit address space on any target (std/lang/typed_array/core.velt
+/// `bufferLength`).
+const ALLOCATION_FAILS: &str = r#"function main() {
   const piece = new Uint8Array(1 << 20);
   console.log("before");
   const bytes = new Uint8Array(piece.length * 134217728 - 1);
@@ -278,17 +277,18 @@ const RUNTIME_EXIT: &str = r#"function main() {
 }
 "#;
 
-/// An exit the runtime takes by itself writes its message, and then the end of the process
-/// writes out what stdout holds (std's flush, registered at the start; the runtime calls no std
-/// code): on one pipe the message comes first. Nothing printed is lost.
+/// A failed allocation stops the program in std's heap hooks (std/lang/hooks/heap.velt
+/// `outOfMemory`, every native build: rt_abi.md "Memory"), which write out what stdout holds
+/// first (`flushForExit`) and then the runtime's message: on one pipe what was printed comes
+/// first, and nothing printed is lost.
 #[test]
-fn a_runtime_exit_s_message_comes_before_the_stdout_flushed_after_it() {
+fn an_allocation_failure_s_message_comes_after_what_was_printed() {
     let dir = test_dir::TestDir::new();
-    let exe = build(dir.path(), "runtime_exit", RUNTIME_EXIT);
+    let exe = build(dir.path(), "allocation_fails", ALLOCATION_FAILS);
     let out = one_pipe(&exe);
     assert_eq!(
         out,
-        "panic: memory allocation of 140737488355327 bytes failed\nbefore\n"
+        "before\npanic: memory allocation of 140737488355327 bytes failed\n"
     );
 }
 

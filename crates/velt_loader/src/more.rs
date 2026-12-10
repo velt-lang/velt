@@ -305,8 +305,13 @@ const EXECUTOR_MODULES: &[&str] = &[
 ];
 
 /// The executor's modules of a JS host only: the turns the host drives (velt_common
-/// `prebuilt::HOST_MODULES`).
-const HOST_MODULES: &[&str] = &[velt_common::std_module!(lang_hooks_sched_host)];
+/// `prebuilt::HOST_MODULES`), and the host values module, whose exports (std/host/rt.velt,
+/// `velt_host_str_ptr` and the others) the glue of the executor's string host functions calls
+/// (velt_sema `lazy_std` `sched_hooks` demands it on demand).
+const HOST_MODULES: &[&str] = &[
+    velt_common::std_module!(lang_hooks_sched_host),
+    velt_common::std_module!(host_host_ref),
+];
 
 /// The modules of the TLS client and server, which `hookCall`s of `sched_tls_listen`,
 /// `sched_tls_connect` and `sched_tls_handshake` demand (velt_common `std_hooks.rs`, #2392).

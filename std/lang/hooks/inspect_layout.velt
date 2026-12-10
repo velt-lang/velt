@@ -6,15 +6,11 @@
 
 import { byteSlice, UNCOUNTED } from "velt/lang/string/byte_slice";
 import { hookCall, noInline, strByteLen } from "velt/lang/intrinsics";
-
-declare function velt_rt_strbuf_adopt(part: string, head: string, cap: u64, out: string): u8;
-declare function velt_rt_strbuf_drop(buf: string);
-declare function velt_rt_strbuf_finish(buf: string, out: string);
-declare function velt_rt_strbuf_push_str(buf: string, s: string);
+import type { Mut } from "velt/lang/intrinsics/modes";
 
 /** Lays out the value the builder `buf` holds from byte `start` on, as Node breaks it. */
 export function inspectLayout(buf: string, start: u64): void {
-  const text: string = hookCall("inspect_layout_text", buf, start);
+  let text: string = hookCall("inspect_layout_text", buf, start);
   if (strByteLen(text) != 0) {
     replaceTail(buf, start, text);
   }
@@ -33,19 +29,20 @@ export function inspectLayoutHidden(buf: string, start: u64): void {
  * its line (`start` 0, most of them) makes `text`'s buffer the builder's, copying nothing.
  */
 @noInline
-function replaceTail(buf: string, start: u64, text: string): void {
+function replaceTail(buf: string, start: u64, text: Mut<string>): void {
   if (start == 0) {
-    velt_rt_strbuf_drop(buf);
+    // The old text goes; `buf` is left the empty string, which `adoptBuilder` may overwrite.
+    const gone: string = hookCall("strbuf_finish", buf);
     const head = "";
     // `text` is the builder now when its buffer is its own (it is left empty), else it is copied.
-    if (velt_rt_strbuf_adopt(text, head, 0, buf) == 0) {
-      velt_rt_strbuf_push_str(buf, text);
+    const adopted: bool = hookCall("strbuf_adopt", text, head, 0, buf);
+    if (!adopted) {
+      hookCall("str_append", buf, text);
     }
     return;
   }
-  let whole: string = "";
-  velt_rt_strbuf_finish(buf, whole);
+  let whole: string = hookCall("strbuf_finish", buf);
   const head = byteSlice(whole, 0, start, UNCOUNTED);
-  velt_rt_strbuf_push_str(buf, head);
-  velt_rt_strbuf_push_str(buf, text);
+  hookCall("str_append", buf, head);
+  hookCall("str_append", buf, text);
 }

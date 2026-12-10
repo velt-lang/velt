@@ -56,6 +56,11 @@ fn c_source(shapes: &[Vec<&Field>]) -> (String, String) {
     // An HFA as a fixed argument of a variadic function, an HFA of floats after it; a struct
     // result in memory from one.
     h.push_str("int64_t vfix(S0 h, int32_t k, ...);\nS8 vret(int32_t k, ...);\n");
+    // A 16-byte struct after six integers and the declared `int`: in x7 and the stack's first
+    // slot on Windows on arm64 (split, as its `va_arg` reads it), on the stack whole on Apple's
+    // and in registers elsewhere.
+    h.push_str("int64_t vstraddle(int32_t k, ...);\n");
+    c.push_str("int64_t vstraddle(int32_t k, ...) {\n  va_list ap;\n  va_start(ap, k);\n  int64_t s = 0;\n  for (int j = 0; j < 6; j++) s += va_arg(ap, int64_t);\n  S7 v = va_arg(ap, S7);\n  int64_t t = va_arg(ap, int64_t);\n  va_end(ap);\n  return s != 21 || t != 99 ? -100 : chk7(v, k);\n}\n");
     c.push_str("int64_t vfix(S0 h, int32_t k, ...) {\n  va_list ap;\n  va_start(ap, k);\n  S5 v = va_arg(ap, S5);\n  va_end(ap);\n  return chk0(h, k) != 1 ? -1 : chk5(v, k);\n}\n");
     c.push_str("int64_t cvfix(void) { return vfix(mk0(6), 6, mk5(6)); }\n");
     c.push_str("S8 vret(int32_t k, ...) {\n  va_list ap;\n  va_start(ap, k);\n  S7 v = va_arg(ap, S7);\n  va_end(ap);\n  S8 r = mk8(k);\n  if (chk7(v, k) != 1) r.f0 = -1;\n  return r;\n}\n");
@@ -83,8 +88,8 @@ fn velt_lib(shapes: &[Vec<&Field>], lib: &str, prefix: &str, address: &str) -> S
             let _ = writeln!(ints, "  out.push(varargs{i}(5));");
         }
     }
-    let _ = write!(v, "declare c(\"{lib}\") function {prefix}vfix(h: S0, k: i32, ...args: CVarArgs): i64;\ndeclare c(\"{lib}\") function {prefix}vret(k: i32, ...args: CVarArgs): S8;\n\n");
-    let _ = write!(v, "export function all(): string[] {{\n  const out: string[] = [];\n{all}  // SAFETY: C reads an HFA of four floats after the fixed arguments.\n  out.push(`vfix ${{unsafe {{ {prefix}vfix(make0(6), 6, make5(6)) }}}}`);\n  // SAFETY: C reads a pair of integers.\n  out.push(`vret ${{unsafe {{ {prefix}vret(7, make7(7)) }} === make8(7)}}`);\n  return out;\n}}\n\nexport function ints(): string[] {{\n  const out: string[] = [];\n{ints}  return out;\n}}\n");
+    let _ = write!(v, "declare c(\"{lib}\") function {prefix}vfix(h: S0, k: i32, ...args: CVarArgs): i64;\ndeclare c(\"{lib}\") function {prefix}vret(k: i32, ...args: CVarArgs): S8;\ndeclare c(\"{lib}\") function {prefix}vstraddle(k: i32, ...args: CVarArgs): i64;\n\nfunction straddle(): string {{\n  // SAFETY: C reads six `int64_t`s, a pair of them and one more.\n  return `straddle ${{unsafe {{ {prefix}vstraddle(8, 1 as i64, 2 as i64, 3 as i64, 4 as i64, 5 as i64, 6 as i64, make7(8), 99 as i64) }}}}`;\n}}\n\n");
+    let _ = write!(v, "export function all(): string[] {{\n  const out: string[] = [];\n{all}  // SAFETY: C reads an HFA of four floats after the fixed arguments.\n  out.push(`vfix ${{unsafe {{ {prefix}vfix(make0(6), 6, make5(6)) }}}}`);\n  // SAFETY: C reads a pair of integers.\n  out.push(`vret ${{unsafe {{ {prefix}vret(7, make7(7)) }} === make8(7)}}`);\n  out.push(straddle());\n  return out;\n}}\n\nexport function ints(): string[] {{\n  const out: string[] = [];\n{ints}  out.push(straddle());\n  return out;\n}}\n");
     v
 }
 
@@ -94,7 +99,7 @@ fn expected_all(shapes: &[Vec<&Field>]) -> String {
     for i in 0..shapes.len() {
         let _ = writeln!(out, "V{i} 1 1\nF{i} 1");
     }
-    out + "vfix 1\nvret true\n"
+    out + "vfix 1\nvret true\nstraddle 1\n"
 }
 
 /// What `ints()` prints.
@@ -105,7 +110,7 @@ fn expected_ints(shapes: &[Vec<&Field>]) -> String {
             let _ = writeln!(out, "V{i} 1 1");
         }
     }
-    out
+    out + "straddle 1\n"
 }
 
 fn project(dir: &Path, main: &str) -> std::path::PathBuf {
@@ -212,6 +217,43 @@ fn call_text<'a>(ir: &'a str, callee: &str) -> Option<&'a str> {
         depth == 0
     })?;
     Some(&rest[..end])
+}
+
+/// The registers of the declared parameters of the call of `callee` in `ir`: its function type's
+/// before `...` (`call i64 (i32, ...) @va0(…)`), one entry per register as [`call_args`]'s, so
+/// that where the declared parameters end is compared too (on Apple arm64 a declared one moved
+/// past them would go on the stack). On arm64 a pointer is an integer register.
+fn declared_regs(ir: &str, callee: &str, arm: bool) -> Option<Vec<String>> {
+    let (plain, quoted) = (format!("@{callee}("), format!("@\"{callee}\"("));
+    let call = |l: &&str| l.contains("call ") && (l.contains(&plain) || l.contains(&quoted));
+    let line = ir.lines().find(call)?;
+    let at = line.find(&plain).or_else(|| line.find(&quoted))?;
+    let head = line[..at].trim_end().strip_suffix(')')?;
+    // Back to the `(` that opens the function type.
+    let mut depth = 0;
+    let open = head.char_indices().rev().find(|&(_, ch)| {
+        match ch {
+            ')' | ']' | '}' | '>' => depth += 1,
+            '(' | '[' | '{' | '<' if depth == 0 => return true,
+            '(' | '[' | '{' | '<' => depth -= 1,
+            _ => {}
+        }
+        false
+    })?;
+    let params = split_top(&head[open.0 + 1..]);
+    Some(
+        (params.iter())
+            .filter(|p| p.trim() != "...")
+            .flat_map(|p| types(p).into_iter().next().unwrap_or_default())
+            .map(|r| {
+                if arm && r == "ptr" {
+                    "int".to_string()
+                } else {
+                    r
+                }
+            })
+            .collect(),
+    )
 }
 
 /// The bytes of LLVM IR argument `a` (its leading type: a scalar or an array of scalars).
@@ -338,6 +380,19 @@ fn variadic_calls_match_clangs_on_the_other_targets() {
             };
             let (a, b) = (of(&ours, "Velt"), of(&theirs, "clang"));
             assert_eq!(a, b, "{target}: the call of `{callee}` (Velt's, clang's)");
+            let arm = target.starts_with("aarch64");
+            let (a, b) = (
+                declared_regs(&ours, callee, arm),
+                declared_regs(&theirs, callee, arm),
+            );
+            assert!(
+                a.is_some(),
+                "{target}: no function type in Velt's call of `{callee}`"
+            );
+            assert_eq!(
+                a, b,
+                "{target}: `{callee}`'s declared parameters (Velt's, clang's)"
+            );
         }
     }
 }
@@ -357,7 +412,7 @@ fn structs_cross_in_variadic_calls_on_wasm32() {
     let mut names: Vec<String> = (0..shapes.len())
         .flat_map(|i| ["mk", "chk", "echo", "va", "vli", "vlf"].map(|f| format!("{f}{i}")))
         .collect();
-    names.extend(["vfix", "vret"].map(String::from));
+    names.extend(["vfix", "vret", "vstraddle"].map(String::from));
     let probe = velt_lib(&shapes, "c", "velt_rt_abi_", "(a as u32) as usize");
     let expected = expected_all(&shapes);
     run_wasm(

@@ -1,9 +1,9 @@
-// check: heap blocks at most 7
+// check: heap blocks at most 8
 // check: no leaks
 // A handler table of generic interface values converted to `unknown` arguments (#1153): looping
 // over it and reading its elements into a `const` share the adapters instead of copying them, so
 // the loop allocates nothing per pass (the blocks are the table, its two objects and their
-// adapters, and the `Date` with its box).
+// adapters, the `Date` with its box, and the buffer of the printed line).
 interface Handler<T = unknown, E = unknown> {
   name: string;
   test(value: unknown): boolean;

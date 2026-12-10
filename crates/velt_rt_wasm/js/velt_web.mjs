@@ -1,12 +1,10 @@
 // JS glue for Velt programs built with `--target wasm32-unknown-unknown`.
 //
-// The module imports its host services from `velt` (crates/velt_rt_wasm/src/platform.rs,
-// host.rs and host_turn.rs):
+// The module imports its host services from `velt` (crates/velt_rt_wasm/src/platform.rs and
+// host_turn.rs):
 //   write(stream, ptr, len)  bytes for stdout (1) / stderr (2)
 //   exit(code)               stop the program at once (thrown as VeltExit: `process.exit`, a panic)
 //   done(code)               `main` returned `code` (the end, unless the program is hosted)
-//   host_release(slot)       forget a HostRef's value (HostRefs below)
-//   host_clone(slot)         a second slot for a HostRef's value
 // and, for a program that runs tasks, the host functions of `velt:turns` (the executor in Velt's
 // turns, std/lang/hooks/sched_host.velt):
 //   hosted()                 the root was handed to the turns: their `done` is the end
@@ -26,7 +24,11 @@
 // vir/host.rs), and the glue wraps the embedder's function to convert what crosses. An async one
 // (result "async:<type>") returns the id of its promise, whose outcome the glue writes as
 // `HostSettled<T>` (std/host/promise.velt) when the program takes it. The glue itself provides
-// the module `velt:fetch`, std's `fetch` over the host's own (`fetchHost` below).
+// the module `velt:fetch`, std's `fetch` over the host's own (`fetchHost` below), and `velt:refs`,
+// the release and clone of a `HostRef`'s slot (std/host/rt.velt; HostRefs below). It converts
+// what crosses with the module's exports `velt_host_str_ptr`, `velt_host_str_len`,
+// `velt_host_alloc`, `velt_host_str_new` and `velt_host_bytes_new` (std/host/rt.velt), which a
+// module whose host functions pass no string or byte array lacks.
 //
 // Browser:  import { runVelt } from "./velt_web.mjs";
 //           const code = await runVelt(fetch("hello.wasm"), { write: (s, bytes) => ..., imports });
@@ -163,8 +165,6 @@ export async function loadVelt(source, host = {}) {
       },
       // `main` returned: the end, unless it handed its root to the turns, which tell theirs.
       done: (code) => rt.hosted || rt.end(code),
-      host_release: (slot) => refs.release(slot >>> 0),
-      host_clone: (slot) => refs.add(refs.get(slot >>> 0)),
     },
   };
   const module = await compile(await source);
@@ -175,6 +175,10 @@ export async function loadVelt(source, host = {}) {
     "velt:clock": clockHost(),
     "velt:env": envHost(),
     "velt:turns": turns,
+    "velt:refs": {
+      release: (slot) => refs.release(slot),
+      clone: (slot) => refs.add(refs.get(slot)),
+    },
     ...host.imports,
   };
   Object.assign(imports, hostImports(module, provided, rt));

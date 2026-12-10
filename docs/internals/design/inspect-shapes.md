@@ -49,7 +49,7 @@ The state is per thread: a value is printed on one thread with no await in betwe
 limit enters at most three objects at once, kept in thread-locals; the `<ref *N>` numbers live in
 a block of words allocated at the first cycle and freed at the end of the top-level value, so the
 leak counters stay even. A `<ref *N>` prefix is inserted by taking the builder's text out
-(`velt_rt_strbuf_finish`) and appending it again around the prefix, which is as rare as a cycle.
+(`strbufFinish`) and appending it again around the prefix, which is as rare as a cycle.
 
 A custom inspect method is user code that can print, and panic, during a print. Lowering brackets
 its call with `inspectSave` and `inspectRestore`, so a value it prints is numbered from 1 (Node

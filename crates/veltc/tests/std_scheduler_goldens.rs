@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use no_window::command;
 
 mod no_window;
+mod rc_stats;
 mod runtime_support;
 mod test_dir;
 
@@ -83,14 +84,11 @@ fn run(exe: &Path, dir: &Path, threads: &str) -> (i32, String, String) {
     )
 }
 
-/// The block counts of an `rc stats:` line on `stderr` (allocated, freed).
+/// The block and heap string counts of an `rc stats:` line on `stderr` (allocated, freed:
+/// `rc_stats::balance`).
 fn blocks(stderr: &str) -> Option<(u64, u64)> {
     let line = stderr.lines().find(|l| l.starts_with("rc stats:"))?;
-    let b = line
-        .split_whitespace()
-        .find_map(|w| w.strip_prefix("blocks="))?;
-    let (a, f) = b.split_once('/')?;
-    Some((a.parse().ok()?, f.parse().ok()?))
+    rc_stats::balance(line)
 }
 
 fn exe_name(dir: &Path, name: &str) -> PathBuf {

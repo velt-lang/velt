@@ -1,0 +1,54 @@
+// velt/lang/hooks (internal): the C library's part of std's checking allocator (heap_check.velt)
+// on macOS and Linux, the `#heap-os` variant: its variables, its writes to standard error and its
+// end, none of which allocates.
+
+import { Ptr } from "velt/ffi";
+import { addressLoad, inline } from "velt/lang/intrinsics";
+
+declare c("c") function getenv$check(name: Ptr<u8> | null): Ptr<u8> | null;
+declare c("c") function write$check(fd: i32, buf: Ptr<u8> | null, n: usize): isize;
+declare c("c") function abort$check(): void;
+
+@inline("always")
+function ptr(a: usize): Ptr<u8> | null {
+  // SAFETY: only passed to the C library, as memory the caller names, or `NULL`.
+  return unsafe { Ptr.orNull<u8>(a) };
+}
+
+/** Is the variable whose NUL-terminated name is at `name` set to `1`? Allocates nothing. */
+export function envIsOne(name: usize): bool {
+  // SAFETY: a NUL-terminated name; the value is a NUL-terminated string or `NULL`.
+  const v = unsafe { getenv$check(ptr(name)) };
+  if (v === null) {
+    return false;
+  }
+  const at = Ptr.addressOf(v);
+  // SAFETY: the value's first byte, and its second when the first is not NUL.
+  return unsafe { addressLoad<u8>(at) } == 49 && unsafe { addressLoad<u8>(at + 1) } == 0;
+}
+
+/**
+ * Writes the `n` bytes at `p` to standard error, allocating nothing (a fault handler calls it);
+ * `scratch` is for Windows' count.
+ */
+export function writeErr(p: usize, n: usize, scratch: usize): void {
+  // SAFETY: `n` bytes the caller owns; `write` may be called from a signal handler.
+  unsafe {
+    write$check(2, ptr(p), n);
+  }
+}
+
+/** Ends the process at once, as a failed check does. */
+export function abortNow(): never {
+  // SAFETY: no precondition.
+  unsafe {
+    abort$check();
+  }
+  while (true) {}
+}
+
+/** A free never happens with the other threads gone here (Windows' `ExitProcess` does, #297). */
+@inline("always")
+export function exitInProgress(): bool {
+  return false;
+}

@@ -331,7 +331,7 @@ impl FnLower<'_, '_> {
     /// A slot of `words` (zeroed first) holding `arg`, a C struct of aggregate `sagg`: a struct smaller
     /// than its words, or with tail padding, leaves bytes of them unwritten, which would cross as
     /// undefined bits.
-    fn padded_copy(&mut self, words: &[Ty], arg: Operand, sagg: AggId) -> vir::Local {
+    pub(super) fn padded_copy(&mut self, words: &[Ty], arg: Operand, sagg: AggId) -> vir::Local {
         let slot = self.words_slot(words);
         let zeros = words.iter().map(|&w| zero(w)).collect();
         let wagg = self.words_agg(words);
@@ -345,7 +345,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The aggregate of C struct `t`.
-    fn agg_of(&mut self, t: TyId) -> AggId {
+    pub(super) fn agg_of(&mut self, t: TyId) -> AggId {
         match self.cx.ty(t) {
             Ty::Agg(a) => a,
             _ => ice("a C struct that isn't an aggregate"),
@@ -354,7 +354,7 @@ impl FnLower<'_, '_> {
 
     /// The C struct of aggregate `a` flattened for the classification: every scalar field at its
     /// offset.
-    fn struct_shape(&mut self, a: AggId) -> StructShape {
+    pub(super) fn struct_shape(&mut self, a: AggId) -> StructShape {
         let mut fields = vec![];
         flatten(&self.cx.aggs, a, 0, &mut fields);
         let l = &self.cx.aggs[a.0 as usize];
@@ -367,7 +367,7 @@ impl FnLower<'_, '_> {
 
     /// The aggregate of `words`, laid out in order: what a struct crosses in (eightbytes, or an
     /// AAPCS64 HFA's fields), covering it whole.
-    fn words_agg(&mut self, words: &[Ty]) -> AggId {
+    pub(super) fn words_agg(&mut self, words: &[Ty]) -> AggId {
         if let Some(&a) = self.cx.lay.c_words.get(words) {
             return a;
         }

@@ -1,5 +1,6 @@
 //! The object's refusals on hand-built programs: state a program shares ([`shares_nothing`]),
-//! and entry points lowered otherwise than values cross ([`crosses`]).
+//! and entry points lowered otherwise than values cross ([`crosses`]). And an object built from
+//! std allocates as its kind says.
 
 use super::*;
 use velt_common::hook_sig::{FnSig, Param};
@@ -244,6 +245,10 @@ const BOOL: Param = Param {
     mode: Mode::Value,
     ty: T::Bool,
 };
+const TEXT_MUT: Param = Param {
+    mode: Mode::BorrowMut,
+    ty: T::Str,
+};
 
 fn sig(params: &'static [Param], ret: T) -> FnSig {
     FnSig {
@@ -270,6 +275,10 @@ fn an_entry_point_lowered_otherwise_is_refused() {
     assert!(crosses(&flag, &[Ty::Bool, Ty::U64], Ty::Bool));
     assert!(!crosses(&flag, &[Ty::U8, Ty::U64], Ty::Bool));
     assert!(!crosses(&flag, &[Ty::Bool, Ty::U64], Ty::U8));
+    // A `&mut string` crosses as the caller's address (`str_append`), and only as that.
+    let append = sig(&[TEXT_MUT, TEXT], T::Void);
+    assert!(crosses(&append, &[Ty::Ptr, Ty::Ptr], Ty::Unit));
+    assert!(!crosses(&append, &[Ty::I64, Ty::Ptr], Ty::Unit));
     // A `&string` as a scalar.
     assert!(!crosses(&value, &[Ty::I64, Ty::U64], Ty::F64));
     // A number as a pointer, a `bool` or an aggregate; a `bool` result.
@@ -432,4 +441,66 @@ fn the_writer_is_called_out_to() {
     p.funcs.push(caller(3));
     let err = calls_nothing_else(&p, &calls).unwrap_err();
     assert!(err.contains("_V3stdN1g"), "{err}");
+}
+
+/// A hook that modifies an argument is called directly in the world, the argument a variable of
+/// its own; any other through a function value. As a value, `strbufAdopt`'s two `&mut string`
+/// params would be demoted to borrows and checked as possibly one string, so its object's world
+/// did not check and no program linked the string core's object.
+#[test]
+fn the_world_calls_a_hook_with_a_mut_param_directly() {
+    let at = |item: &str| HOOKS.iter().position(|h| h.item == item).expect("a hook");
+    let (adopt, new) = (at("strbufAdopt"), at("strbufNew"));
+    let src = root_source(&[adopt, new], &[]).unwrap();
+    let direct = format!(
+        "  let a0 = \"\";\n  let a1 = \"\";\n  let a3 = \"\";\n  h{adopt}(a0, a1, 0, a3);\n"
+    );
+    assert!(src.contains(&direct), "{src}");
+    assert!(!src.contains(&format!("const f = h{adopt};")), "{src}");
+    assert!(
+        src.contains(&format!("  const f = h{new};\n  f(0);\n")),
+        "{src}"
+    );
+    // `strAppend(a0, "")` in std code is lowering's own append of nothing, which leaves
+    // `strAppend` uncalled (#4694): its text is a variable.
+    let append = at("strAppend");
+    let src = root_source(&[append], &[]).unwrap();
+    let direct = format!("  let a0 = \"\";\n  let a1 = \"\";\n  h{append}(a0, a1);\n");
+    assert!(src.contains(&direct), "{src}");
+}
+
+/// The undefined symbols of an object, as C names them (no leading `_` of Mach-O's).
+fn undefined(object: &[u8]) -> Vec<String> {
+    use object::{BinaryFormat, Object, ObjectSymbol};
+    let file = object::File::parse(object).expect("an object file");
+    let macho = file.format() == BinaryFormat::MachO;
+    (file.symbols())
+        .filter(|s| s.is_undefined())
+        .filter_map(|s| s.name().ok())
+        .map(|n| match macho {
+            true => n.strip_prefix('_').unwrap_or(n).to_string(),
+            false => n.to_string(),
+        })
+        .collect()
+}
+
+/// An object allocates as its kind says, end to end: the object of `toPrecision`'s module,
+/// compiled for the host, makes strings. Only a `Runtime` object calls the runtime's allocator.
+/// A release build's (`Hooks`) and a debug build's (`Checks`) call mimalloc directly, through
+/// std's hooks. Tests link a debug runtime, so no build of theirs makes a `Hooks` object; this one
+/// checks that kind's lowering.
+#[test]
+fn an_object_allocates_as_its_kind_says() {
+    let std_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+    let target = velt_codegen_llvm::host_triple();
+    for heap in [ObjectHeap::Runtime, ObjectHeap::Hooks, ObjectHeap::Checks] {
+        let built = build("lang_hooks_number_digits", &std_root, &target, None, heap)
+            .unwrap_or_else(|e| panic!("{heap:?}: {e}"));
+        let u = undefined(&built.object);
+        let calls = |names: &[&str]| u.iter().any(|s| names.contains(&s.as_str()));
+        let runtime = calls(&["velt_rt_alloc", "velt_rt_realloc", "velt_rt_free"]);
+        let mimalloc = calls(&["mi_malloc", "mi_realloc", "mi_free"]);
+        assert_eq!(runtime, heap == ObjectHeap::Runtime, "{heap:?}: {u:?}");
+        assert_eq!(mimalloc, heap != ObjectHeap::Runtime, "{heap:?}: {u:?}");
+    }
 }

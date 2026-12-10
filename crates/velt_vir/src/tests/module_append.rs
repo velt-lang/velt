@@ -1,6 +1,6 @@
 //! `+=` on a module-level string, and on a string element of an array, appends in place
-//! (`lower/append.rs`, #3947): the function's appends call `velt_rt_str_append` instead of
-//! building a new string with `velt_rt_str_concat`, which made a loop of appends quadratic. What
+//! (`lower/append.rs`, #3947): the function's appends call std's `strAppend` instead of building
+//! a new string with `strConcat` (std/lang/hooks/str_core.velt), which made a loop of appends quadratic. What
 //! the appends give is tests/golden/lang/module_string_append.velt's and
 //! array_string_append.velt's (the interpreter has no module state).
 
@@ -47,8 +47,9 @@ function main(): void {
 }
 "#;
 
-/// The runtime string functions `f` calls.
-fn calls<'a>(v: &'a vir::Program, f: &'a vir::Function) -> Vec<&'a str> {
+/// std's string hooks `f` calls, as `"append"` or `"concat"`: the prebuilt entry
+/// (`velt_hook_str_append`) or std's function (`strAppend`, mangled).
+fn calls<'a>(v: &'a vir::Program, f: &'a vir::Function) -> Vec<&'static str> {
     f.blocks
         .iter()
         .filter_map(|b| match &b.term {
@@ -56,9 +57,19 @@ fn calls<'a>(v: &'a vir::Program, f: &'a vir::Function) -> Vec<&'a str> {
                 callee: Callee::Extern(e),
                 ..
             } => Some(v.externs[e.0 as usize].symbol.as_str()),
+            Terminator::Call {
+                callee: Callee::Func(g),
+                ..
+            } => Some(v.funcs[g.0 as usize].symbol.as_str()),
             _ => None,
         })
-        .filter(|s| s.starts_with("velt_rt_str_"))
+        .filter_map(|s| match s {
+            "velt_hook_str_append" => Some("append"),
+            "velt_hook_str_concat" => Some("concat"),
+            _ if s.contains("strAppend") => Some("append"),
+            _ if s.contains("strConcat") => Some("concat"),
+            _ => None,
+        })
         .collect()
 }
 
@@ -67,11 +78,11 @@ fn calls<'a>(v: &'a vir::Program, f: &'a vir::Function) -> Vec<&'a str> {
 fn appends_in_place(v: &vir::Program, f: &str) {
     let called = calls(v, user_fn(v, f));
     assert!(
-        called.contains(&"velt_rt_str_append"),
+        called.contains(&"append"),
         "{f}: no in-place append: {called:?}\n{v}"
     );
     assert!(
-        !called.contains(&"velt_rt_str_concat"),
+        !called.contains(&"concat"),
         "{f}: an append copies the string: {called:?}\n{v}"
     );
 }

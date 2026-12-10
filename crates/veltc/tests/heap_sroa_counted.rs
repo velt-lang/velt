@@ -6,8 +6,12 @@
 //! - A view alive across a caught throw (unwinding through the cleanup pads), a view returned
 //!   (its buffer outlives the page), and `using` objects whose dispose prints, in Node's order.
 //! - An object a `WeakRef` holds stays on the heap: the weak table knows it by its address.
+//!
+//! Objects only LLVM would keep in locals (plain ones that don't escape) stay allocated here:
+//! with the debug runtime, std's checking allocator is a call LLVM doesn't remove.
 
 mod no_window;
+mod rc_stats;
 mod test_dir;
 
 use std::path::{Path, PathBuf};
@@ -157,6 +161,13 @@ fn blocks(stderr: &str) -> (u64, u64) {
     (a.parse().unwrap(), f.parse().unwrap())
 }
 
+/// The blocks and heap strings of the runtime's report, allocated and freed
+/// (`rc_stats::balance`).
+fn balance(stderr: &str) -> (u64, u64) {
+    let line = rc_stats::last_report(stderr).unwrap_or_else(|| panic!("no rc stats: {stderr}"));
+    rc_stats::balance(line).unwrap_or_else(|| panic!("no block counts: {line}"))
+}
+
 #[test]
 fn views_in_a_loop_are_not_allocated_and_every_block_is_freed() {
     let want = "1217048 0\n4 too big: 7 (4)\n4 7 2 16\nbody ab\ndispose b\ndispose a\n2\n";
@@ -165,8 +176,9 @@ fn views_in_a_loop_are_not_allocated_and_every_block_is_freed() {
     assert_eq!(debug, want, "{debug_err}");
     assert_eq!(release, want, "{release_err}");
     assert!(!release_err.contains("debug-alloc"), "{release_err}");
-    let (made, freed) = blocks(&release_err);
-    assert_eq!(made, freed, "a block leaked: {release_err}");
+    let (made, _) = blocks(&release_err);
+    let (all, freed) = balance(&release_err);
+    assert_eq!(all, freed, "a block leaked: {release_err}");
     // Debug builds allocate both views of each of the 40 rounds (94 blocks); release builds
     // only the pages, the returned view and what the error paths make.
     let (debug_made, _) = blocks(&debug_err);
@@ -181,7 +193,68 @@ fn views_in_a_loop_are_not_allocated_and_every_block_is_freed() {
 fn an_object_a_weak_ref_holds_stays_on_the_heap() {
     let (out, err) = velt(WEAK, &["run", "--release"]);
     assert_eq!(out, "135\n", "{err}");
-    let (made, freed) = blocks(&err);
-    // `weakly`'s ten cells; `cyclic`'s, plain objects, were in locals before #1718.
-    assert_eq!((made, freed), (10, 10), "{err}");
+    let (made, _) = blocks(&err);
+    // `weakly`'s ten cells, and `cyclic`'s plain objects: behind the debug runtime's checking
+    // allocator a block is a call that stays (rt_abi.md "Memory"). Without it they are in locals
+    // (`cyclic_objects_are_not_allocated`).
+    assert_eq!(made, 20, "{err}");
+    let (all, freed) = balance(&err);
+    assert_eq!(all, freed, "{err}");
+}
+
+/// `cyclic`'s plain objects stay in locals, as before #1718, where nothing but the program's own
+/// code sees the allocation: a release build without std's heap hooks, whose `velt_main` (with
+/// `weakly` and `cyclic` inlined) allocates `weakly`'s cell only. Read from the object, since
+/// the counts come from std's checking allocator, whose call LLVM keeps.
+#[test]
+fn cyclic_objects_are_not_allocated() {
+    use object::{Object, ObjectSection, ObjectSymbol, RelocationTarget};
+    let dir = test_dir::TestDir::new();
+    std::fs::write(dir.path().join("main.velt"), WEAK).unwrap();
+    let obj = dir.path().join("main.o");
+    let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["build", "--release", "--emit", "obj", "main.velt", "-o"])
+        .arg(&obj)
+        .env("VELT_STD", std_dir())
+        .env("VELT_HEAP_HOOKS", "0")
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let bytes = std::fs::read(&obj).unwrap();
+    let file = object::File::parse(&*bytes).unwrap();
+    let name = |s: &object::Symbol| s.name().unwrap_or("").trim_start_matches('_').to_string();
+    let main = (file.symbols())
+        .find(|s| name(s) == "velt_main" && s.is_definition())
+        .expect("velt_main");
+    let section = file
+        .section_by_index(main.section_index().unwrap())
+        .unwrap();
+    // Its bytes: its size, or (COFF symbols have none) up to the next symbol defined in its
+    // section, or the section's end. Relocation offsets count from the section's start.
+    let start = main.address();
+    let end = if main.size() != 0 {
+        start + main.size()
+    } else {
+        (file.symbols())
+            .filter(|s| s.section_index() == main.section_index() && s.address() > start)
+            .map(|s| s.address())
+            .min()
+            .unwrap_or(section.address() + section.size())
+    };
+    let range = start..end;
+    let allocs = (section.relocations())
+        .filter(|(at, _)| range.contains(&(section.address() + at)))
+        .filter(|(_, r)| match r.target() {
+            RelocationTarget::Symbol(i) => file
+                .symbol_by_index(i)
+                .is_ok_and(|s| name(&s) == "velt_rt_alloc"),
+            _ => false,
+        })
+        .count();
+    assert_eq!(allocs, 1, "`velt_main` calls the allocator {allocs} times");
 }

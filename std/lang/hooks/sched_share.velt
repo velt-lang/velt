@@ -82,7 +82,7 @@ export const H_ORIG_FWD: usize = 80;
  * converted promise standing for it (until its node is freed, sched_share_alias.velt), which
  * still reads `CLAIMED` after the promise went away.
  */
-const H_WATCH: usize = 88;
+export const H_WATCH: usize = 88;
 /** The task the promise is shared on, the only one that touches the hub (`sd.release` checks). */
 export const H_TASK: usize = 96;
 /**
@@ -271,18 +271,6 @@ export function schedFutId(f: usize): u64 {
   return g as u64;
 }
 
-/** A converted promise standing for the promise of hub `h` keeps its block (`H_WATCH`). */
-export function watch(h: usize): void {
-  m.inc(h + H_WATCH);
-}
-
-/** Gives back one keep of hub `h`'s block (`H_WATCH`): the last frees it. */
-export function unwatch(h: usize): void {
-  if (m.dec(h + H_WATCH) === 1) {
-    m.release(h, H_BYTES);
-  }
-}
-
 /** A new holder of the promise of hub `h`: a handle of its own. */
 export function newHandle(h: usize): usize {
   m.inc(h + H_ROLES);
@@ -416,6 +404,10 @@ function pollHolder(h: usize, f: usize, cx: usize): u32 {
       return 0;
     }
     wt.removeWaiter(h, i);
+  }
+  if (al.reportedHere(h, n)) {
+    // Reported at a turn's end (sched_share_alias.velt `reported`): the report ends the process.
+    return 0;
   }
   if (isOrig(h, f) || m.ld(f - FRONT) === 0) {
     m.or32(h + H_FLAGS, CLAIMED);

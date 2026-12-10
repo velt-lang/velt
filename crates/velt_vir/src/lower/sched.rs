@@ -9,7 +9,7 @@
 //! (`velt_rt_fut_transfer`), the microtask step of `await`
 //! (`velt_rt_await_tick`, `_ready`), the
 //! prelude's microtasks (`velt_rt_microtask`), the process lifetime (keep-alive references,
-//! a due `unref()`'d timer's question, the top-level `await` waiting now: `velt_rt_tla_at`),
+//! a due `unref()`'d timer's question),
 //! `sleep` (`velt_rt_sleep`) and the prelude's Node timer order (`velt_rt_timer_new`, `_turn`,
 //! `_again`, `_clear`, `_free`), and at the end of `velt_main` the tasks still alive. A pinned
 //! spawn (`spawn(p, { worker })`) is a task of the executor's worker it names. The choice is made
@@ -139,6 +139,20 @@ impl FnLower<'_, '_> {
         }
         hooks::sched_exit(self, ty::I32::arg(cint(1, Ty::I32))).emit(self);
         self.terminate(crate::vir::Terminator::Unreachable);
+    }
+
+    /// `schedUncaughtFirst()` (sched_node_report.velt): before a spawned task's root reports its uncaught
+    /// error, the rejections that wait for a turn's end, which came first, are reported first
+    /// (#4271). Nothing where the executor in Velt isn't loaded.
+    pub(super) fn uncaught_first(&mut self) {
+        if !self.std_sched() || !self.sched_hook_live(velt_common::std_hook!(sched_uncaught_first))
+        {
+            return;
+        }
+        if self.dead() {
+            return;
+        }
+        hooks::sched_uncaught_first(self).emit(self);
     }
 
     /// `schedQuiet()` (sched_node_report.velt): whether the unclaimed rejection being dropped goes
@@ -346,7 +360,6 @@ impl FnLower<'_, '_> {
                 | Rt::FutPeek
                 | Rt::AwaitTick
                 | Rt::AwaitReady
-                | Rt::TlaAt
                 | Rt::SpawnTarget
                 | Rt::Sleep
                 | Rt::YieldNowFut
@@ -481,10 +494,6 @@ impl FnLower<'_, '_> {
                         .emit(self)
                         .op(),
                 ),
-                (Rt::TlaAt, [site]) => {
-                    hooks::sched_tla_at(self, ty::Str::arg(site.clone())).emit(self);
-                    None
-                }
                 (Rt::AwaitTick, [cx]) => {
                     let cx = self.as_usize(cx.clone());
                     Some(

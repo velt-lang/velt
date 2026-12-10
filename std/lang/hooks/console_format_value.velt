@@ -12,18 +12,13 @@ import { anyString } from "velt/lang/hooks/any_text";
 import { HIDDEN } from "velt/lang/hooks/inspect";
 import { formatPlan, LEFT, numberText, pushPiece, TEXT } from "velt/lang/hooks/console_format_plan";
 
-declare function velt_rt_strbuf_new(cap: u64, out: string);
-declare function velt_rt_strbuf_finish(buf: string, out: string);
-declare function velt_rt_strbuf_push_str(buf: string, s: string);
-
 /**
  * The line `console.log(f, ...args)` prints when `consoleFormats(f)`: `f` split as velt_sema's
  * `split` splits a literal, each argument a specifier takes converted for it, and the arguments
  * no specifier took after it, each after a space (a string as it is, anything else inspected).
  */
 export function consoleFormatLine(f: string, args: any[]): string {
-  let b = "";
-  velt_rt_strbuf_new(64, b);
+  let b: string = hookCall("strbuf_new", 64);
   const plan = formatPlan(f, args.length as u64);
   for (let p = 0; p + 2 < plan.length; p += 3) {
     const kind = plan[p];
@@ -39,16 +34,15 @@ export function consoleFormatLine(f: string, args: any[]): string {
       formatArg(b, kind as u8, v);
     }
   }
-  let s = "";
-  velt_rt_strbuf_finish(b, s);
+  let s: string = hookCall("strbuf_finish", b);
   return s;
 }
 
 /** Appends argument `v`, which no specifier took, after a space: a string as is, else inspected. */
 function leftOver(b: string, v: any): void {
-  velt_rt_strbuf_push_str(b, " ");
+  hookCall("str_append", b, " ");
   if (typeof v === "string") {
-    velt_rt_strbuf_push_str(b, v as string);
+    hookCall("str_append", b, v as string);
   } else {
     inspectTop(b, v, 0);
   }
@@ -72,7 +66,7 @@ function formatArg(b: string, c: u8, v: any): void {
     return;
   }
   // `%c` takes its argument and writes nothing.
-  velt_rt_strbuf_push_str(b, text);
+  hookCall("str_append", b, text);
 }
 
 /** `%d`, `%i` (`c`: 100, 105) or `%f` of `v`, not a bigint. */
