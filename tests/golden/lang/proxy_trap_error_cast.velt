@@ -1,0 +1,22 @@
+// A call through `any` throws what a proxy's traps throw (#4656, as `p.x` does: #1174): in a
+// program whose `set` trap throws `Boom`, the `catch` around `p.push(x)` has the type
+// `Boom | TypeError` (the `TypeError` of a value that is no function, or of the array method),
+// and a cast of the caught value to an unrelated class is an error, as it is for any `catch` of
+// those classes.
+class Boom extends Error {}
+class Other {
+  n = 1;
+}
+const p: any = new Proxy([1, 2, 3], {
+  set(t, k, v, r) {
+    if (v === 99) {
+      throw new Boom("set " + String(k));
+    }
+    return Reflect.set(t, k, v, r);
+  },
+});
+try {
+  p.push(99);
+} catch (e) {
+  console.log((e as Other).n);
+}
