@@ -323,13 +323,13 @@ fn is_test_runner(symbol: &str) -> bool {
     symbol.contains("V3stdP4testP3runN13runRegistered")
 }
 
-/// std's start-up check of the CPU (std/lang/hooks/cpu.velt `cpuStart`), which every program for
-/// x86-64 and arm64 calls first: it asks the CPU and the operating system which features the
-/// machine has, and reads `VELT_CPU_DISABLE` and `VELT_SIMD_DISABLE`, which choose among code paths
-/// that compute the same results. That is a fact of the machine, not input the program's output
-/// depends on, so it doesn't count.
+/// std's start-up: the process's (exit.velt `processStart`, `SIGPIPE` ignored), and the CPU check
+/// (cpu.velt `cpuStart`), which asks the CPU and the OS the machine's features and reads
+/// `VELT_CPU_DISABLE` and `VELT_SIMD_DISABLE`, choosing among code paths that compute the same
+/// results. Facts of the machine, not input the program's output depends on: they don't count.
 fn is_cpu_start(symbol: &str) -> bool {
     symbol.starts_with("_V3stdP4langP5hooksP3cpuN8cpuStart")
+        || symbol.starts_with("_V3stdP4langP5hooksP4exitN12processStart")
 }
 
 /// std's writer of standard output and standard error (std/lang/hooks/stdout.velt and the
@@ -561,10 +561,10 @@ mod tests {
         assert_eq!(of_file(&record, 3).as_deref(), Some(UNKNOWN));
     }
 
-    /// Every program for x86-64 and arm64 calls std's start-up check first, which asks the
-    /// operating system for the CPU's features and reads two variables (`getenv`, and on arm64
-    /// `getauxval` or `sysctlbyname`): that is no input, so hello world still reaches nothing,
-    /// for `velt test`'s results and for a source generator.
+    /// Every native program starts with std's start-up: `SIGPIPE` ignored (`signal`), and on
+    /// x86-64 and arm64 the CPU check, which asks the OS for the CPU's features and reads two
+    /// variables (`getenv`, and on arm64 `getauxval` or `sysctlbyname`): no input, so hello world
+    /// still reaches nothing, for `velt test`'s results and for a source generator.
     #[test]
     fn the_start_up_check_of_the_cpu_is_no_input() {
         for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
@@ -577,10 +577,9 @@ mod tests {
             let mut sess = crate::driver::Session::new();
             let program = crate::driver::compile(&mut sess, &opts)
                 .unwrap_or_else(|_| panic!("{}", sess.render_diagnostics()));
-            assert!(
-                (program.externs.iter()).any(|e| e.symbol == "getenv"),
-                "{target}: the check reads its variables"
-            );
+            // The CPU check reads its variables; the process's start ignores `SIGPIPE`.
+            let reached = |s: &str| program.externs.iter().any(|e| e.symbol == s);
+            assert!(reached("getenv") && reached("signal"), "{target}");
             assert_eq!(reaches(&program), "-", "{target}");
             assert_eq!(super::generator_reaches(&program), "-", "{target}");
         }
