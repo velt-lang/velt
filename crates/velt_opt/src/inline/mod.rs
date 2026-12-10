@@ -160,8 +160,10 @@ const BUDGET_SLACK: u64 = 2_000;
 /// size plus 120 with nothing more for loops, bench/set_algebra ran 10% more instructions; with
 /// 40 for any call (not its size) and `LOOP_COST` in loops, bench/stdport/bigint_keys 5% more;
 /// with its size plus 40, bench/async/timers_due_join 3.2% more; with 80, the warm build 3.1%.
+/// With `LOOP_COST / 2` in loops, the scheduler's `drain` spent it on its first callees and kept
+/// `node.run` a call: bench/async/race_small ran 5.2% more instructions than with `LOOP_COST`.
 const LOCAL_SLACK: u64 = 50;
-const LOCAL_LOOPS: u64 = LOOP_COST / 2;
+const LOCAL_LOOPS: u64 = LOOP_COST;
 /// ...and a reader std generates for a program's types (`<generated>/std/…`, `GENERATED_STD`):
 /// `GENERATED_GROWTH` times its size plus `GENERATED_SLACK`. Such a reader is the hot loop of the
 /// program that asks for it and takes a number reader and a scanner's steps into it (`readJson`
