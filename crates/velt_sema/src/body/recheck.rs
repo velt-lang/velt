@@ -82,6 +82,8 @@ pub(crate) struct Mark {
     /// How many segments the frame that `rollback` finds had then: 0 for a body's start (its
     /// frame is entered after the mark), the current frame's count for a mark inside a body.
     segments: usize,
+    /// When it was made, while `independence` counts (`VELT_SEMA_BODY_STATS`).
+    at: Option<std::time::Instant>,
 }
 
 impl Frame {
@@ -117,6 +119,7 @@ impl Mark {
             lens: Lens::now(cx),
             closures: Some((name, count)),
             segments: 0,
+            at: super::independence::mark_time(),
         }
     }
 
@@ -127,6 +130,7 @@ impl Mark {
             lens: Lens::now(cx),
             closures: None,
             segments: cx.rechecks.last().map_or(0, |f| f.segments.len()),
+            at: super::independence::mark_time(),
         }
     }
 
@@ -139,6 +143,7 @@ impl Mark {
     /// checked again when next needed (keeping the return types they inferred unless those
     /// depended on a placeholder).
     pub(crate) fn rollback(&self, cx: &mut Ctx) {
+        super::independence::rolled_back(self.at);
         let m = &self.lens;
         cx.diags.truncate(m.diags);
         cx.throw_checks.truncate(m.throw_checks);

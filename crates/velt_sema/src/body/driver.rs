@@ -463,14 +463,20 @@ pub(crate) fn ensure_body(cx: &mut Ctx, def: DefId) {
         ensure_body(cx, m);
     }
     let diags_before = cx.diags.len();
-    super::independence::body_started();
+    let std = cx
+        .modules
+        .get(cx.fn_info(def).module)
+        .is_some_and(|m| m.is_std);
+    super::independence::body_started(def.0, std);
     cx.fn_info_mut(def).state = BodyState::InProgress;
     let mark = recheck::Mark::new(cx, def);
     recheck::enter(cx);
     let mut fndef = check_body(cx, def, src);
     let recursive = recursion::needs_second_pass(cx, def, &mark);
     if recursive {
+        let t = std::time::Instant::now();
         fndef = check_body(cx, def, src);
+        super::independence::repeated_pass(t.elapsed());
     }
     // Locals declared from literals that the body uses as one integer type: checked again
     // with that type (`literal_locals`); each check may decide more of them.
@@ -482,7 +488,9 @@ pub(crate) fn ensure_body(cx: &mut Ctx, def: DefId) {
         if inferred && !recursive {
             cx.fn_info_mut(def).ret_source = RetSource::Body;
         }
+        let t = std::time::Instant::now();
         fndef = check_body(cx, def, src);
+        super::independence::repeated_pass(t.elapsed());
     }
     literal_locals::finish(cx, def, mark.lens().diags());
     if copy_of.is_some() {
