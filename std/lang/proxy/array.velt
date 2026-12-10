@@ -10,7 +10,7 @@
 // element, every write, `in` test and delete goes through the traps, in Node's order.
 
 import { Proxy } from "velt/lang/proxy";
-import { anyMethodCalled, noteStdUse } from "velt/lang/intrinsics";
+import { anyMethodCalled, inline, noteStdUse } from "velt/lang/intrinsics";
 import { cutHoles, methodBegin, methodEnd, trapBegin, trapEnd } from "velt/lang/proxy/holes";
 import {
   PROXY_DELETE,
@@ -103,6 +103,7 @@ export function arrayInt(v: any): number {
 }
 
 /** `Set(O, key, v, true)` through the proxy `p`: a trap answering `false` is Node's `TypeError`. */
+@inline("always")
 export function arraySet(p: Proxy, o: any, key: string, v: any): void {
   if (!trapSet(p, key, v, o)) {
     panic(`TypeError: 'set' on proxy: trap returned falsish for property '${key}'`);
@@ -113,6 +114,7 @@ export function arraySet(p: Proxy, o: any, key: string, v: any): void {
  * The array behind the proxy `p` (through proxies of proxies): the target a running method's
  * holes are recorded in (velt/lang/proxy/holes).
  */
+@inline("always")
 function arrayTarget(p: Proxy): any {
   let t = p[PROXY_TARGET]();
   while (t instanceof Proxy) {
@@ -126,6 +128,7 @@ function arrayTarget(p: Proxy): any {
  * on `p`'s target: holes are recorded in the target (velt/lang/proxy/holes) only during one,
  * not during the user callbacks the algorithm calls between them.
  */
+@inline("always")
 export function trapGet(p: Proxy, key: string, o: any): any {
   const t = arrayTarget(p);
   trapBegin(t);
@@ -137,6 +140,7 @@ export function trapGet(p: Proxy, key: string, o: any): any {
 }
 
 /** `p[PROXY_SET](key, v, o)` (see `trapGet`). */
+@inline("always")
 function trapSet(p: Proxy, key: string, v: any, o: any): boolean {
   const t = arrayTarget(p);
   trapBegin(t);
@@ -148,6 +152,7 @@ function trapSet(p: Proxy, key: string, v: any, o: any): boolean {
 }
 
 /** `p[PROXY_HAS](key)` (see `trapGet`). */
+@inline("always")
 export function trapHas(p: Proxy, key: string): boolean {
   const t = arrayTarget(p);
   trapBegin(t);
@@ -159,6 +164,7 @@ export function trapHas(p: Proxy, key: string): boolean {
 }
 
 /** `p[PROXY_DELETE](key)` (see `trapGet`). */
+@inline("always")
 export function trapDelete(p: Proxy, key: string): void {
   const t = arrayTarget(p);
   trapBegin(t);
