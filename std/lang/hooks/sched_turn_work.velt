@@ -289,6 +289,18 @@ function wokeOnSlow(k: usize): void {
   }
 }
 
+/**
+ * Task `k` finished (sched_run_done.velt `finish`; the root of `main` at worker 0's `rootEnd`,
+ * sched_root.velt): a mark a wake left on it during its last run ends now, as it runs no more
+ * (otherwise the decision waited for it for good).
+ */
+@inline("always")
+export function finished(k: usize): void {
+  if (stdUsed("handedRejections") && (m.load32(k + t.T_SKIPPED) & TURN) !== 0) {
+    unmarkDone(t.here(), k);
+  }
+}
+
 /** Task `k`, done, keeps no mark: one left on it ends on worker `w`'s count (0: off the workers). */
 function unmarkDone(w: usize, k: usize): void {
   if ((m.and32(k + t.T_SKIPPED, ~TURN) & TURN) === 0) {
@@ -330,9 +342,19 @@ export function mark(w: usize, k: usize): void {
  */
 @inline("always")
 export function running(w: usize, k: usize, was: u32, mode: u32): u32 {
-  // One load: a decision waits, or debug counters are on (`CHECKS`).
-  if ((GATE.load("relaxed") & ((CHECKS as u64) | 1)) !== 0) {
+  // One load: a decision waits, or debug counters are on (`CHECKS`). Acquire where flips can be
+  // withdrawn: a run that sees the gate a withdraw stored sees its `STALE` too.
+  const gv = stdUsed("handedRejections") ? GATE.load("acquire") : GATE.load("relaxed");
+  if ((gv & ((CHECKS as u64) | 1)) !== 0) {
     return runningSlow(w, k, was, mode);
+  }
+  if (stdUsed("handedRejections") && STALE.load("relaxed") !== 0) {
+    // A flip was withdrawn with marks pending (sched_turn_ack.velt `withdraw`): the end of a
+    // marked run it left (`OLD`) counts before the store below, and a task still marked takes its
+    // mark, its end counting now as no decision waits for it: the sums are equal for the next flip.
+    if (m.ld(w + t.E_TURN) === OLD || (m.load32(k + t.T_SKIPPED) & TURN) !== 0) {
+      staleMark(w, k);
+    }
   }
   if (mode !== 0) {
     // A run begun with no decision waiting is old for a flip during it, unless a yield queued its
@@ -341,6 +363,32 @@ export function running(w: usize, k: usize, was: u32, mode: u32): u32 {
     m.st(w + t.E_TURN, was as usize);
   }
   return RUN;
+}
+
+/**
+ * The generation of the last withdraw that left marks pending (sched_turn_ack.velt `withdraw`),
+ * until the sums are equal again (0: none): until then, each run on the fast path counts what the
+ * withdraw left (`staleMark`). A generation (sched_turn_ack.velt `staleFrom`), so that a run
+ * whose sums are older than a newer withdraw's does not clear it.
+ */
+export const STALE = new Atomic<u32>(0);
+
+/**
+ * Task `k` starts on worker `w` with no decision waiting: the end of the worker's last run, if
+ * marked, counts (`flushOld`); the task takes its own mark, if any, and its end counts too. Once
+ * no mark is pending, `STALE` goes.
+ */
+@noInline
+function staleMark(w: usize, k: usize): void {
+  const gen = STALE.load();
+  flushOld(w);
+  if ((m.and32(k + t.T_SKIPPED, ~TURN) & TURN) !== 0) {
+    bump(w, t.E_TURN_E);
+  }
+  if (gen !== 0 && !waiting() && !ta.marksPending(t.main())) {
+    // Only the generation these sums were read under: a newer withdraw's stays.
+    STALE.compareExchange(gen, 0, "seqcst", "seqcst");
+  }
 }
 
 /** `running`'s answers. */

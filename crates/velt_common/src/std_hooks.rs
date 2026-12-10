@@ -497,6 +497,10 @@ with_inspect_hooks! {
     sched_child_output => process_child_reactor, "velt_rt_child_output", sig(async (move CommandSpec, move string) -> IoResult(RawOutput));
     /// The exit after an uncaught error's report (`velt_rt_exit(code)` there): `(code)`.
     sched_exit => lang_hooks_sched, "schedExit", sig((i32) -> never), lowered, prebuilt;
+    /// Before a spawned task's root reports its uncaught error (`velt_vir` `async_fn/value.rs`):
+    /// rejections that wait for a turn's end, which came first, are decided and reported first
+    /// (std/lang/hooks/sched_node_handed.velt, #4271).
+    sched_uncaught_first => lang_hooks_sched_node_report, "schedUncaughtFirst", sig(() -> void), lowered, prebuilt;
     /// Whether an unclaimed rejection being dropped now goes quietly (`_Gunclaimed_` asks before
     /// it reports): its promise was handled, as by an awaiter dropped while it waited (#4247).
     sched_quiet => lang_hooks_sched_node_report, "schedQuiet", sig(() -> bool), lowered, prebuilt;

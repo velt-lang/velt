@@ -5,6 +5,7 @@
 // (sched_join.velt `keepDrop`).
 
 import { inline, noInline, stateDrop, stdUsed } from "velt/lang/intrinsics";
+import * as dbg from "./sched_debug";
 import * as jn from "./sched_join";
 import * as m from "./sched_mem";
 import * as nd from "./sched_node";
@@ -36,6 +37,15 @@ export const QUIET = new ThreadLocal<bool>(false);
  */
 export function schedQuiet(): bool {
   return QUIET.get();
+}
+
+/**
+ * The lowered hook `schedUncaughtFirst`: asked by a spawned task's root before it reports its
+ * uncaught error, decides and reports the rejections that wait for a turn's end, which came first
+ * (sched_node_handed.velt `uncaughtFirst`).
+ */
+export function schedUncaughtFirst(): void {
+  hr.uncaughtFirst();
 }
 
 /**
@@ -84,6 +94,27 @@ export function dropResult(n: usize): void {
     // it as its owner's gone (and reports it unless someone handled it). A node handed over
     // since is the receiver's to drop and report, as any handed-over promise (`unclaimed`).
     m.or32(n + nd.N_FLAGS, nd.DETACHED);
+    return;
+  }
+  if (
+    stdUsed("handedRejections") &&
+    rejecting &&
+    (fl & (tr.HANDED_OVER | HANDLED)) === tr.HANDED_OVER &&
+    (m.ld32(n + nd.N_HEAD + 16) & 0xff) !== 0
+  ) {
+    // A rejection handed to this task after it finished, which drops it unclaimed: the turn's end
+    // decides, as when its holder's checkpoint comes first and lists it (`report`), so the report
+    // comes after the turn's microtasks whichever side moves first, as in Node (where `main` goes
+    // on to print before the rejection is reported).
+    m.or32(n + nd.N_FLAGS, nd.DETACHED);
+    if ((m.load32(n + nd.N_FLAGS) & WATCHED) !== 0) {
+      // Still on its own task's list: that checkpoint lists it (`handedSince` sees `DETACHED`, set
+      // before this read, and it clears `WATCHED` before its read), in the order the rejections
+      // came, as Node reports them. A listing here would number it in the order of the drops,
+      // which run on several workers.
+      return;
+    }
+    hr.list(n);
     return;
   }
   const kept = (fl & (nd.REJECTING | HANDLED)) === nd.REJECTING;
@@ -170,6 +201,22 @@ function unclaimed(n: usize): bool {
     !al.handledElsewhere(n);
 }
 
+/**
+ * Was watched node `n` handed to another task since it finished, which has not claimed or listed
+ * it yet (`unclaimed` leaves such a node to that task)? One that task dropped while it was
+ * watched (`DETACHED`) is this checkpoint's to list (`dropResult`), whoever else claimed it: the
+ * decision then drops a claimed one's result quietly.
+ */
+@noInline
+function handedSince(n: usize): bool {
+  const fl = m.load32(n + nd.N_FLAGS);
+  const gone = nd.DELIVERED | HANDLED | hr.HR_LISTED;
+  if ((fl & (tr.HANDED_OVER | gone)) !== tr.HANDED_OVER) {
+    return false;
+  }
+  return (fl & nd.DETACHED) !== 0 || (m.ld(n + aw.N_AWAITER) === 0 && !al.handledElsewhere(n));
+}
+
 /** Runs the drop glue of node `n`'s result. */
 function dropNow(n: usize, thrown: usize): void {
   // A converted promise someone handled through the promise it stands for drops it quietly.
@@ -254,7 +301,16 @@ export function report(task: usize): void {
         nd.release(rev);
       } else {
         const watched = (m.and32(rev + nd.N_FLAGS, ~WATCHED) & WATCHED) !== 0;
-        if (!watched || unclaimed(rev)) {
+        // `stdUsed` first: a program without `handedRejections` compiles as before.
+        if (stdUsed("handedRejections") && watched && handedSince(rev)) {
+          // Handed to another task since it finished, which holds it unclaimed: the turn's end
+          // decides, as for one handed over before it finished (`watch`).
+          // A test's window (sched_debug.velt `checkpoint`): that task's drop comes meanwhile.
+          dbg.holdCheckpoint(rev + nd.N_FLAGS, nd.DETACHED);
+          hr.list(rev);
+        } else if (stdUsed("handedRejections") && watched && toTurnEnd(task) && unclaimed(rev)) {
+          inState(rev);
+        } else if (!watched || unclaimed(rev)) {
           // A held rejection reported now is the owner's no more: its later drop leaves it.
           m.or32(rev + nd.N_FLAGS, nd.DELIVERED);
           dropNow(rev, 0);
@@ -264,6 +320,35 @@ export function report(task: usize): void {
       rev = next;
     }
   }
+}
+
+/**
+ * Are the unclaimed rejections task `task` holds at its checkpoint decided at the executor's turn
+ * end instead (`inState`)? When the task reached module state, where it may have left the promise
+ * for another task to claim in this turn (#4254); and, so that the rejections are reported in the
+ * order they came, any task's while the executor's list holds one already (its first report ends
+ * the process). A program whose module state can hold a promise carries `handedRejections`: what
+ * it reads from there is a holder of a shared promise, whose hand-over notes it
+ * (sched_share_hand.velt, #212). In one that doesn't, the checkpoint reports, as before.
+ */
+@noInline
+function toTurnEnd(task: usize): bool {
+  return t.has(task, t.TOUCHED) || hr.pending();
+}
+
+/**
+ * Watched node `n`, unclaimed at its task's checkpoint (`toTurnEnd`): handed over to whichever
+ * task takes it from there (`HANDED_OVER`, which the claim, the drop and the decision read), and on
+ * the executor's list (sched_node_handed.velt `list`) with its own reference. `HR_STATE` says no
+ * hand-over gave it transfer glue: a real hand-over of it after this (a spawn's argument, a
+ * channel's send) is its first, which sets the glue and transfers the finished result
+ * (sched_node_transfer.velt `transfer`), so the receiver gets its own copy. What module state holds
+ * crosses between the tasks that use it one at a time, under the module lock (sched_module.velt).
+ */
+@noInline
+function inState(n: usize): void {
+  m.or32(n + nd.N_FLAGS, tr.HANDED_OVER | hr.HR_STATE);
+  hr.list(n);
 }
 
 /**

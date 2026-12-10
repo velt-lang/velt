@@ -257,6 +257,11 @@ the crate. The same inputs give the same modules, diagnostics and order for ever
   result's slot (`sret`, `StructReturn`), with `ret` `Unit`; `CRet::Words` makes `ret` an `Agg` of
   one to four scalar words of one size, packed, the only `Agg` an extern signature may have (invariant 2
   otherwise), which the call's destination receives whole. The verifier checks each.
+  `vir::Function::c_abi` (additive, `None` for every other function) is the same for an
+  `@export` function taking or returning C structs (`hir::CTy::Struct` in `hir::CExport`): its
+  parameters are a struct's words, its `ByVal` copy's pointer or its `Sret` slot as a call of it
+  passes them, and a `CRet::Words` result is an `Agg` its `Return` gives whole (LLVM a `{ a, b }`
+  result, Cranelift a return per word).
 - Variadic C functions (#2187, docs/internals/design/c-ffi.md "Variadic functions"):
   `hir::CImport::variadic` (additive) marks a `declare c` function ending with `...args:
   CVarArgs`; its `CImport::params` and `ExternFnDef::params` are the fixed parameters, and a

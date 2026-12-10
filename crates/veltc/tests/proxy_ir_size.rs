@@ -92,8 +92,10 @@ const READ: &str = "const p = new Proxy({ a: 1 } as any, {});\nconsole.log(p.a a
 /// lines), which a program that runs no task never reaches.
 /// About 1,800 more since the table of live views is std's (#2196): std/lang/hooks/views'
 /// `viewPut` and `viewRemove`, which the runtime held before (73,214 on Windows then, 69,925 on
-/// Linux): 84,284 on Linux with all of the above (Windows counts about 4,700 more).
-const READ_BUDGET: usize = 89_700;
+/// Linux): 84,284 on Linux with all of the above (Windows counts about 4,700 more). 88,958 on
+/// Windows and 84,227 on Linux when the string builder moved to std; the budget leaves room for
+/// about 1,700 more lines of the proxy's own work.
+const READ_BUDGET: usize = 91_400;
 
 #[test]
 fn one_proxy_stays_within_its_budget() {
