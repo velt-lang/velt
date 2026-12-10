@@ -1,0 +1,6 @@
+open 3 8
+frozen caught Cannot assign to read only property '0' of object '[object Array]'
+frozen push TypeError
+frozen Cannot add property 1, object is not extensible!
+frozen TypeError! 1 true
+frozen 1 5
