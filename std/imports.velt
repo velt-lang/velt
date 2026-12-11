@@ -141,6 +141,11 @@ export const imports: Imports = {
     wasm: "./lang/hooks/stdout_buffer_one.velt",
     default: "./lang/hooks/stdout_buffer.velt",
   },
+  /** The wait for the threads' output at an error on a C library's thread: native targets only. */
+  "#stdout-await": {
+    wasm: "./lang/hooks/out_await_none.velt",
+    default: "./lang/hooks/out_await.velt",
+  },
   "#stdout-os": {
     win32: "./lang/hooks/out_win32.velt",
     wasi: "./lang/hooks/out_wasi.velt",

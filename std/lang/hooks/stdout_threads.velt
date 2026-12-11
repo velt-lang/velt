@@ -1,5 +1,5 @@
 // velt/lang/hooks (internal): the threads' stdout buffers, listed for an uncaught error on a C
-// library's thread (out_native.velt `awaitOutput`) in a program that hands C Velt code to call
+// library's thread (out_await.velt `awaitOutput`) in a program that hands C Velt code to call
 // (`trackThreads`, at its start): when the program's threads print nothing within the wait, the
 // exiting thread writes what their buffers hold, after the shared one, as their next line would.
 //
