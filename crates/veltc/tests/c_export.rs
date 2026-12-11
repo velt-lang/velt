@@ -13,8 +13,6 @@ use std::process::Output;
 mod no_window;
 #[allow(dead_code)]
 mod reload_support;
-#[allow(dead_code)]
-mod runtime_support;
 mod test_dir;
 mod zig_env;
 
@@ -232,7 +230,6 @@ fn c_calls_exported_functions_by_name_and_starts_a_thread_on_one() {
     let Some(_zig) = zig_env::zig("build C sources calling exported functions") else {
         return;
     };
-    reload_support::build_runtime();
     let dir = test_dir::TestDir::new();
     let home = home(dir.path());
     let app = project(dir.path(), MAIN);
@@ -258,7 +255,6 @@ fn a_panic_in_an_exported_function_ends_the_process() {
     let Some(_zig) = zig_env::zig("build C sources calling exported functions") else {
         return;
     };
-    reload_support::build_runtime();
     let dir = test_dir::TestDir::new();
     let home = home(dir.path());
     let main = "import { apply } from \"cb\";\n\nfunction main() {\n  console.log(apply(1));\n  console.log(apply(-1));\n  console.log(\"after\");\n}\n";
@@ -309,7 +305,6 @@ fn a_panic_does_not_unwind_into_c_even_when_something_would_catch_it() {
     let Some(_zig) = zig_env::zig("build C sources calling exported functions") else {
         return;
     };
-    reload_support::build_runtime();
     let dir = test_dir::TestDir::new();
     let home = home(dir.path());
     let mut modes = modes();
@@ -385,7 +380,6 @@ fn an_export_extends_its_small_integer_parameters_itself() {
     let Some(_zig) = zig_env::zig("build C sources calling exported functions") else {
         return;
     };
-    reload_support::build_runtime();
     let dir = test_dir::TestDir::new();
     let home = home(dir.path());
     let main = "import { dirty } from \"cb\";\n\nfunction main() {\n  console.log(dirty(0x1234ff80, 0), dirty(0x7fff0001, 1), dirty(0x100, 2));\n}\n";
@@ -444,7 +438,6 @@ fn a_debug_llvm_build_of_a_program_with_an_export_links() {
         eprintln!("note: needs clang on macOS/Linux; skipping");
         return;
     }
-    reload_support::build_runtime();
     let dir = test_dir::TestDir::new();
     let std = dir.path().join("std");
     copy_tree(

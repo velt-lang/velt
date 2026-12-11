@@ -1200,14 +1200,9 @@ fault handler) and with `VELT_RC_STATS=1` counted. Its `heapStart` reads the var
 after the static atomics' release, and the quarantine's check), and `heap_calls` turns every call
 of std's `processExit` into `heapExit`, which reports and checks before it exits. Behind the
 variant's mode test an allocation is a call that stays, so a debug `velt`'s release build
-keeps the objects that don't escape, which a release `velt`'s doesn't allocate. A debug build
-links the shared runtime, which keeps its mimalloc to itself: velt_support's archive is searched
-last for mimalloc's functions (velt_link's helpers archive), so the program has its own copy, whose
-blocks the runtime's Rust never frees. On macOS the shared runtime exports the mimalloc functions
-the hooks call instead (crates/velt_rt/mimalloc_exports.txt) and no archive is searched: a static
-mimalloc there bound its `___dso_handle` to a zig-built C package dylib's. The runtime's start
-sets up only its own copy (arenas commit memory as it is used), so every native build's `velt_main` calls `heapStart` first, which sets the
-same default on the copy the hooks call (`mi_option_set_default`).
+keeps the objects that don't escape, which a release `velt`'s doesn't allocate. Every native build's
+`velt_main` calls `heapStart` first, which sets mimalloc up: arenas commit memory as it is used
+(`mi_option_set_default`).
 
 Every wasm32-wasip1 build, debug or release, calls the same hooks, over wasi-libc's allocator
 instead (std/lang/hooks/heap_wasi.velt, the `wasi` variant of `#heap-c`): `malloc` for an

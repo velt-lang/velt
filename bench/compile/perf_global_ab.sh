@@ -4,8 +4,8 @@
 #
 #   bench/compile/perf_global_ab.sh BASE_TREE HEAD_TREE [WORK]
 #
-# Each tree must have `target/debug/velt` built (`cargo build -p veltc --bin velt -p velt_rt
-# -p velt_rt_shared`). Rows: `velt build` of hello, of a program that only calls
+# Each tree must have `target/debug/velt` built (`cargo build -p veltc --bin velt -p velt_rt`).
+# Rows: `velt build` of hello, of a program that only calls
 # `performance.now()` (which must not load the global), of the 10k-line application of the
 # build-speed yardstick (app.py), and `velt check` of every std module (all_std.velt).
 # Prints `row base head change`. `velt check` of all_std.velt stops at a generator error on
@@ -19,7 +19,7 @@ mkdir -p "$W/app" "$W/cg" "$W/tc-base" "$W/tc-head"
 for side in base head; do
   tree=$BASE
   [[ $side == head ]] && tree=$HEAD
-  cp "$tree/target/debug/velt" "$tree"/target/debug/libvelt_rt.a "$tree"/target/debug/libvelt_rt_shared.* "$W/tc-$side/"
+  cp "$tree/target/debug/velt" $(ls "$tree"/target/debug/libvelt_rt.a "$tree"/target/debug/libvelt_rt_shared.* "$tree"/target/debug/libvelt_support.a 2>/dev/null) "$W/tc-$side/"
 done
 python3 "$HEAD/bench/compile/scale/app.py" 10000 "$W/app" > /dev/null
 cat > "$W/now.velt" <<'VELT'

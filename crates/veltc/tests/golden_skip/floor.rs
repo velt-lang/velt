@@ -18,7 +18,6 @@ const BELOW_VIR: &[(&str, &[&str])] = &[
     // The runtime the program links, and what it is built from.
     ("crates/velt_support", &[]),
     ("crates/velt_rt", &[]),
-    ("crates/velt_rt_shared", &[]),
     // The backends, and what they call: the VIR's types and helpers but lowering (whose output
     // the key holds), the CPU features but the hook table and std's modules (which the
     // optimizer and the std caches read before the key, whose objects it hashes).
@@ -107,8 +106,8 @@ const HARNESS: &str = "crates/veltc/tests/golden.rs";
 /// Variables of this process's environment that `velt`, the runtime and std never read and that
 /// only steer this test or the other checks of the same job: which goldens and checks, how many at
 /// once, where builds go, where keys are read and written, which backend and modes (each run's
-/// command line holds its choice). (`VELT_RT_PREBUILT` stays in: a runtime the gate builds with
-/// the workspace resolves its dependencies' features otherwise than `-p velt_rt`.) The time limit of a run is a guard against hangs, not part of what a run checks.
+/// command line holds its choice). The time limit of a run is a guard against hangs, not part of
+/// what a run checks.
 const STEERING: &[&str] = &[
     "VELT_GOLDEN",
     "VELT_GOLDEN_FILE",

@@ -21,8 +21,6 @@ use std::time::{Duration, Instant};
 mod no_window;
 #[allow(dead_code)]
 mod reload_support;
-#[allow(dead_code)]
-mod runtime_support;
 mod test_dir;
 mod zig_env;
 
@@ -215,7 +213,6 @@ fn a_foreign_loop_hosts_the_executor_on_the_first_thread() {
     let Some(_zig) = zig_env::zig("build a foreign loop's C sources") else {
         return;
     };
-    reload_support::build_runtime();
     let dir = test_dir::TestDir::new();
     let home = home(dir.path());
     let app = project(dir.path());

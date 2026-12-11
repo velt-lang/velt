@@ -6,7 +6,7 @@
 #
 # usage: bench/stdport/s3a_rows.sh <base-tree> <base-target> <head-tree> <head-target> <work>
 # Each target holds `release/velt` and `release/libvelt_rt.a` built from its tree
-# (`cargo build --release -p veltc -p velt_rt -p velt_rt_shared`). Prints one line per row:
+# (`cargo build --release -p veltc -p velt_rt`). Prints one line per row:
 # `<row> base=<Ir> head=<Ir> change=<%>`, after checking that both sides print the same output.
 set -eu
 btree=$1 btarget=$2 htree=$3 htarget=$4 work=$5

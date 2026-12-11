@@ -5,7 +5,7 @@
 #   bench/compile/species_ab.sh BASE_TREE HEAD_TREE [WORK]
 #
 # Each tree must have `target/debug/velt` and the runtime built (`cargo build -p veltc --bin velt
-# -p velt_rt -p velt_rt_shared`). Build rows (the `velt` process only: the linker is not
+# -p velt_rt`). Build rows (the `velt` process only: the linker is not
 # followed): hello, the 10k-line application of the build-speed yardstick (app.py), and programs
 # without a subclass that loop over regex `split`/`matchAll`, typed array
 # `slice`/`map`/`filter`/`subarray`, array `map`/`filter`/`slice` and `ArrayBuffer` `slice`, and
@@ -20,7 +20,7 @@ mkdir -p "$W/app" "$W/cg" "$W/tc-base" "$W/tc-head"
 for side in base head; do
   tree=$BASE
   [[ $side == head ]] && tree=$HEAD
-  cp "$tree/target/debug/velt" "$tree"/target/debug/libvelt_rt.a "$tree"/target/debug/libvelt_rt_shared.* "$W/tc-$side/"
+  cp "$tree/target/debug/velt" $(ls "$tree"/target/debug/libvelt_rt.a "$tree"/target/debug/libvelt_rt_shared.* "$tree"/target/debug/libvelt_support.a 2>/dev/null) "$W/tc-$side/"
 done
 python3 "$HEAD/bench/compile/scale/app.py" 10000 "$W/app" > /dev/null
 cat > "$W/regex_loop.velt" <<'VELT'

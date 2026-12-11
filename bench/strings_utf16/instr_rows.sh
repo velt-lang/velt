@@ -4,7 +4,7 @@
 #   bench/strings_utf16/instr_rows.sh BASE_TREE HEAD_TREE WORK [PART...]
 #
 # Each tree is a checkout with a release build (`target/release/velt` and `libvelt_rt.a`:
-# `cargo build --release -p veltc --bin velt`, then `-p velt_rt -p velt_rt_shared`), each with
+# `cargo build --release -p veltc --bin velt`, then `-p velt_rt`), each with
 # its own std. Prints, for each side and the change:
 # - `check` and `build` of hello (tests/golden/m1/hello.velt) and of a generated 10k-line app
 #   (bench/compile/scale/app.py), with a build cache of each tree's own that one build of the same

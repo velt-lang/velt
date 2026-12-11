@@ -6,7 +6,7 @@
 #   bench/stdport/from_char_code_ab.sh BASE_TREE HEAD_TREE TARGET [WORK]
 #
 # TARGET must hold `release/velt` and the release runtime of the BASE tree (`cargo build
-# --release -p veltc --bin velt` and `cargo build --release -p velt_rt -p velt_rt_shared`).
+# --release -p veltc --bin velt` and `cargo build --release -p velt_rt`).
 # Build rows (the `velt` process only: the linker is not followed): hello and
 # bench/stdport/from_char_code.velt. Run rows, built with `--release` from the head tree's copy of
 # each program: bench/strings_utf16/*.velt, bench/stdport/string_methods_wide.velt and
@@ -18,7 +18,7 @@ T=${3:?target dir}
 W=${4:-${TMPDIR:-/tmp}/from-char-code-ab}
 mkdir -p "$W/cg" "$W/tc" "$W/src"
 # A copy, so a build in the target directory during the run doesn't change what is measured.
-cp "$T/release/velt" "$T"/release/libvelt_rt.a "$T"/release/libvelt_rt_shared.* "$W/tc/"
+cp "$T/release/velt" $(ls "$T"/release/libvelt_rt.a "$T"/release/libvelt_rt_shared.* "$T"/release/libvelt_support.a 2>/dev/null) "$W/tc/"
 RUNS=()
 for f in "$HEAD"/bench/strings_utf16/*.velt "$HEAD/bench/stdport/string_methods_wide.velt" \
   "$HEAD/bench/stdport/from_char_code.velt"; do
@@ -37,7 +37,7 @@ build() { # side tree row args...
   (cd "$W" && VELT_HOME=$home VELT_STD=$tree/std valgrind --tool=cachegrind --cache-sim=no \
     --cachegrind-out-file="$W/cg/$side-$row.out" "$W/tc/velt" "$@" > "$W/$side-$row.log" 2>&1) ||
     { echo "$side $row: velt failed" >&2; cat "$W/$side-$row.log" >&2; exit 1; }
-  if grep -q "debug build of the runtime" "$W/$side-$row.log"; then
+  if grep -q "debug build of the runtime\|is a debug build" "$W/$side-$row.log"; then
     echo "$side $row: linked a debug runtime" >&2
     exit 1
   fi
