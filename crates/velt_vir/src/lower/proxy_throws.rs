@@ -29,7 +29,7 @@ use super::any_ready::Ready;
 use super::glue::VtableKey;
 use super::operand::proj;
 use super::{ice, FnLower, ScopeKind};
-use crate::vir::{self, BinOp, Callee, Operand, Place, Proj, Rvalue, Ty};
+use crate::vir::{self, BinOp, Callee, Operand, Place, Proj, Rvalue, Ty, STR_AGG};
 
 impl super::Cx<'_> {
     /// The prelude's `Proxy` class type, when the program has loaded it.
