@@ -19,7 +19,6 @@ pub mod entry;
 pub mod freed;
 pub mod mem;
 pub mod panic;
-pub mod statics;
 pub mod str;
 
 pub use crate::str::VeltStr;
