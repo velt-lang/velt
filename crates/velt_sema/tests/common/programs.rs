@@ -85,6 +85,7 @@ impl Loader {
             path: canonical.to_string(),
             is_std: canonical.starts_with("std/"),
             is_dependency: false,
+            extra: false,
             file: FileId(id.0),
             ast,
             imports: vec![],

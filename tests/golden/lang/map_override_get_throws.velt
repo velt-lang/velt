@@ -1,0 +1,18 @@
+// A subclass of `Map` whose `get` throws: the error reaches the `catch` around the call
+// (#3776). Node prints the same.
+class Strict extends Map<string, number> {
+  override get(k: string): number | undefined {
+    if (!this.has(k)) {
+      throw new Error("no " + k);
+    }
+    return super.get(k);
+  }
+}
+const m = new Strict();
+m.set("b", 2);
+try {
+  console.log(m.get("b"));
+  console.log(m.get("a"));
+} catch (e) {
+  console.log((e as Error).message);
+}

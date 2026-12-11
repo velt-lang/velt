@@ -257,7 +257,7 @@ impl FnCx<'_, '_> {
         let rest = crate::body::defaults::has_rest(self.cx, d);
         let mut c = Callable {
             what,
-            params: f.params.clone(),
+            params: self.cx.declared_params(d),
             ret,
             slot_names: f.generics.names.clone(),
             bounds: f.generics.bounds.clone(),

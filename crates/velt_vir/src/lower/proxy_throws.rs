@@ -38,7 +38,7 @@ impl super::Cx<'_> {
             return t;
         }
         let d = (self.hir.defs.iter())
-            .position(|d| matches!(d, hir::Def::Adt(a) if a.name == PRELUDE_PROXY));
+            .position(|d| matches!(d, hir::Def::Adt(a) if !a.absent && a.name == PRELUDE_PROXY));
         let t = d.map(|d| self.intern(TyKind::Adt(hir::DefId(d as u32), vec![])));
         self.prelude_proxy = Some(t);
         t

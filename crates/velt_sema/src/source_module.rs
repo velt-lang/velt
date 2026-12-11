@@ -17,6 +17,9 @@ pub struct SourceModule {
     /// library code (a callback a library runs on other threads) treat both alike. It grants no
     /// privilege.
     pub is_dependency: bool,
+    /// A std module that is here only because a check by units holds all of std
+    /// (`CheckOptions::units`): a load of the program alone doesn't have it.
+    pub extra: bool,
     pub file: FileId,
     pub ast: ast::Module,
     /// For each `import ... from "<spec>"` in this module: spec string → canonical path of the
