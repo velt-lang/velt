@@ -627,9 +627,11 @@ enums! {
         249 => AddressCopy,
         250 => CFunctionOf,
         251 => CFunctionCall,
+        252 => AnyProxyTarget,
         253 => IsRestWrapper,
         254 => RestOf,
-        // 252 is taken by an open change; 255 is the tag left (a `u8`).
+        // 101, 102 and 104 are taken by other open changes; the tags left (a `u8`, #4702) are
+        // 105, 174, 175, 226 and 255.
     }
 }
 

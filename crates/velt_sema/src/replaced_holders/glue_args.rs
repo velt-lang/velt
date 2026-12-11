@@ -174,6 +174,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::MayHoldPrimitive
         | I::AnyMethodCalled
         | I::AnyIsList
+        | I::AnyProxyTarget
         | I::AnyZeroSign
         | I::NoteStdUse
         | I::StdUsed

@@ -161,6 +161,9 @@ pub(crate) struct Ctx<'m> {
     /// A container of `any` was used as one of `unknown` or back (`same_but_any_unknown`):
     /// `unknown` is erased to `any` before lowering (`crate::readonly`), so both are one type.
     pub any_unknown_views: bool,
+    /// The interfaces object literals implement whose methods use `this` (`iface_object.rs`): a
+    /// value of one boxed into an `any` may load `ThisFn` (lazy_std `literal_method.rs`, #4678).
+    pub literal_this_ifaces: FxHashSet<DefId>,
     /// What the `Object` built-ins make: frozen types, prototype-less records.
     pub objects: crate::anon::ObjectState,
     /// Branded type definitions → their primitive (`crate::brands`).

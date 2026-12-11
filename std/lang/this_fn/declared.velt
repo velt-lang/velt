@@ -1,0 +1,26 @@
+// velt/lang/this_fn (internal): the one value of each declared function with a `this: any`
+// parameter (`function f(this: any, ...)`) read as a value (velt_sema `this_fn_expr.rs`). Its own
+// module, so a program that makes `ThisFn` values only otherwise (a function expression, an
+// object literal's method read through `any`) holds no such module state.
+
+import { ThisFn } from "./index";
+
+// The values made so far, by the key sema gives each declaration.
+let declared: Map<string, ThisFn> | null = null;
+
+/**
+ * The one value of the declared function at `key`: made by `make` the first time it is read as a
+ * value, so every read is the same object, as in JavaScript.
+ */
+export function thisFnOf(key: string, make: () => ThisFn): ThisFn {
+  if (declared === null) {
+    declared = new Map<string, ThisFn>();
+  }
+  const known = declared.get(key);
+  if (known !== undefined) {
+    return known;
+  }
+  const made = make();
+  declared.set(key, made);
+  return made;
+}

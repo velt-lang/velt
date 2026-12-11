@@ -7,41 +7,67 @@
 // `callOn`, and `call` (`[THIS_FN_APPLY]`), `apply` and `bind` (`[THIS_FN_BIND]`) below; a plain call `f(x)`
 // passes `undefined`. `typeof` is `"function"`.
 
-import { anyIsList, noInline } from "velt/lang/intrinsics";
+import { anyIsList, hash, noInline } from "velt/lang/intrinsics";
 import { anyArgList } from "velt/lang/hooks/any_ops";
-import { THIS_FN_APPLY, THIS_FN_BIND } from "velt/lang/hooks/keys";
+import { THIS_FN_APPLY, THIS_FN_BIND, THIS_FN_HASH, THIS_FN_SAME } from "velt/lang/hooks/keys";
 
-// The values of the declared functions with a `this: any` parameter read as values, by the
-// key sema gives each declaration (`ThisFn.of`).
-let declared: Map<string, ThisFn> | null = null;
+export { literalMethod } from "./literal_method";
 
 /** A function value whose `this` is bound at the call (module docs). */
 export class ThisFn {
   #f: Function;
   // The body uses `arguments`, which is then its own, not the list `apply` was given.
   #ownsArguments: boolean;
+  // An object literal's method read as a value (literal_method.velt): the method, by which two
+  // such values are the same (`THIS_FN_SAME`), its name and its number of parameters; else
+  // `undefined`.
+  #key: any;
+  #name: any;
+  #length: any;
 
-  constructor(f: Function, ownsArguments: boolean = false) {
+  constructor(
+    f: Function,
+    ownsArguments: boolean = false,
+    key: any = undefined,
+    name: any = undefined,
+    length: any = undefined,
+  ) {
     this.#f = f;
     this.#ownsArguments = ownsArguments;
+    this.#key = key;
+    this.#name = name;
+    this.#length = length;
+  }
+
+  /** `f.name`: an object literal's method's name, else `undefined`. */
+  get name(): any {
+    return this.#name;
+  }
+
+  /** `f.length`: an object literal's method's number of parameters, else `undefined`. */
+  get length(): any {
+    return this.#length;
   }
 
   /**
-   * The one value of the declared function (`function f(this: any, ...)`) at `key`: made by
-   * `make` the first time it is read as a value, so every read is the same object, as in
-   * JavaScript.
+   * `f === g` through `any` (velt_vir `any_same_body`): the same value, or two reads of one
+   * object literal's method, as in JavaScript, where they are the one function stored.
    */
-  static of(key: string, make: () => ThisFn): ThisFn {
-    if (declared === null) {
-      declared = new Map<string, ThisFn>();
+  [THIS_FN_SAME](other: ThisFn): bool {
+    if (this === other) {
+      return true;
     }
-    const known = declared.get(key);
-    if (known !== undefined) {
-      return known;
+    const key: any = this.#key;
+    return key !== undefined && key === other.#key;
+  }
+
+  /** The hash agreeing with `[THIS_FN_SAME]` (velt_vir `any_hash_body`). */
+  [THIS_FN_HASH](): u64 {
+    const key: any = this.#key;
+    if (key === undefined) {
+      return hash(this);
     }
-    const made = make();
-    declared.set(key, made);
-    return made;
+    return hash(key);
   }
 
   /** The call with `self` as `this` and `args` as the arguments. */

@@ -159,6 +159,11 @@ impl FnLower<'_, '_> {
             }
             // A bigint: its value, agreeing with `AnySame` (any.rs, bigint_eq.rs).
             _ if self.is_bigint(ty) => self.bigint_hash(&Place::local(data), ty),
+            // A `ThisFn`: agreeing with its `AnySame` (literal_method.rs).
+            _ if self.cx.is_this_fn(ty) => match self.this_fn_hash(data, ty) {
+                Some(h) => self.pointer_hash(h),
+                None => zero,
+            },
             // An object: its pointer (a class object, a counted box, or the `any`'s own box).
             _ if self.cx.is_class(ty) || self.cx.boxed(ty) || self.cx.is_object(ty) => {
                 let x = self.cast_to(Operand::Copy(Place::local(data)), Ty::Ptr, Ty::U64);
