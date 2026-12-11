@@ -1,8 +1,9 @@
 // A `set` trap answering `false` makes the write throw Node's `TypeError` (strict code), which a
-// `catch` of the function doing the write takes (#3917): a write through `any` with a name or a
-// computed key, to a typed object and to a class instance through a proxy, compound writes, in
-// an async function, in a `finally` block and in a loop. (Elsewhere it stops the program:
-// proxy_set_falsish.velt.) The Node twin is proxy_set_falsish_caught.mjs.
+// `catch` of the function doing the write takes (#3917): a write through `any` with a name, a
+// computed key or a literal key, each alone in its `try`; to a typed object and to a class
+// instance through a proxy; compound writes; in an async function, in a `finally` block and in a
+// loop. (Elsewhere it stops the program: proxy_set_falsish.velt.) The Node twin is
+// proxy_set_falsish_caught.mjs.
 class Box {
   n = 1;
 }
@@ -23,7 +24,6 @@ function plainWrite(): void {
   const p: any = refusing();
   try {
     p.n = 2;
-    console.log("plain: no error");
   } catch (e) {
     show("plain", e);
   }
@@ -34,7 +34,6 @@ function keyWrite(): void {
   const k: any = "dyn";
   try {
     p[k] = 1;
-    console.log("key: no error");
   } catch (e) {
     show("key", e);
   }
@@ -48,7 +47,6 @@ function typedWrite(): void {
   });
   try {
     p.n = 2;
-    console.log("typed: no error");
   } catch (e) {
     show("typed", e);
   }
@@ -63,11 +61,19 @@ function classWrite(): void {
   });
   try {
     p.n += 5;
-    console.log("class: no error");
   } catch (e) {
     show("class", e);
   }
   console.log("class n", p.n);
+}
+
+function literalKeyWrite(): void {
+  const p: any = refusing();
+  try {
+    p["a b"] += 1;
+  } catch (e) {
+    show("literal key", e);
+  }
 }
 
 function compound(): void {
@@ -140,6 +146,7 @@ function accepted(): void {
 async function main(): Promise<void> {
   plainWrite();
   keyWrite();
+  literalKeyWrite();
   typedWrite();
   classWrite();
   compound();

@@ -20,7 +20,6 @@ function plainWrite() {
   const p= refusing();
   try {
     p.n = 2;
-    console.log("plain: no error");
   } catch (e) {
     show("plain", e);
   }
@@ -31,7 +30,6 @@ function keyWrite() {
   const k= "dyn";
   try {
     p[k] = 1;
-    console.log("key: no error");
   } catch (e) {
     show("key", e);
   }
@@ -45,7 +43,6 @@ function typedWrite() {
   });
   try {
     p.n = 2;
-    console.log("typed: no error");
   } catch (e) {
     show("typed", e);
   }
@@ -60,11 +57,19 @@ function classWrite() {
   });
   try {
     p.n += 5;
-    console.log("class: no error");
   } catch (e) {
     show("class", e);
   }
   console.log("class n", p.n);
+}
+
+function literalKeyWrite() {
+  const p = refusing();
+  try {
+    p["a b"] += 1;
+  } catch (e) {
+    show("literal key", e);
+  }
 }
 
 function compound() {
@@ -137,6 +142,7 @@ function accepted() {
 async function main() {
   plainWrite();
   keyWrite();
+  literalKeyWrite();
   typedWrite();
   classWrite();
   compound();

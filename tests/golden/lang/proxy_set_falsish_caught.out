@@ -1,5 +1,6 @@
 plain true TypeError: 'set' on proxy: trap returned falsish for property 'n'
 key true TypeError: 'set' on proxy: trap returned falsish for property 'dyn'
+literal key true TypeError: 'set' on proxy: trap returned falsish for property 'a b'
 typed true TypeError: 'set' on proxy: trap returned falsish for property 'n'
 typed n 1
 class true TypeError: 'set' on proxy: trap returned falsish for property 'n'
