@@ -300,7 +300,9 @@ impl Ctx<'_> {
         }
         // Each def's shape, solved, and whether its fields hold variables.
         let mut shapes: Vec<(DefId, Vec<ShapeField>, bool)> = vec![];
-        for i in 0..self.info.len() {
+        // The types of the modules the program has (`lazy_std::defs_of`: by units, std's unit
+        // holds every module, and reading a definition decodes it).
+        for i in crate::body::lazy_std::defs_of(self, crate::units::kind::ADT) {
             let d = DefId(i as u32);
             if self.seen_anon(d).is_none() {
                 continue;

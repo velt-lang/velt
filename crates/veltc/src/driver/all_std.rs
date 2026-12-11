@@ -29,7 +29,12 @@ pub(crate) fn with_all_std(
     if let Ok(src) = std::fs::read_to_string(&imports) {
         let map = vpm::manifest::read::read_std_imports(velt_common::FileId(0), &src);
         let unused = unselected_variants(&std, &map.unwrap_or_default(), &opts.target());
-        files.retain(|f| !unused.contains(&file_key(f)));
+        // Only a file named as an unused variant is resolved and compared (thousands of std
+        // files, a handful of variants).
+        let names: std::collections::HashSet<&std::ffi::OsStr> =
+            unused.iter().filter_map(|u| u.file_name()).collect();
+        let named = |f: &Path| f.file_name().is_some_and(|n| names.contains(n));
+        files.retain(|f| !(named(f) && unused.contains(&file_key(f))));
     }
     scope.extra_roots.extend(files);
     scope.eager_std = true;

@@ -144,6 +144,54 @@ fn a_damaged_record_length_is_a_miss() {
     );
 }
 
+/// An index record whose end a crash left zeroed (a power loss: writes are not synced) is a miss
+/// that the next `put` stores again, not an empty value; one after a whole record of its key (a
+/// touch) leaves that one standing. A value that is empty is still found.
+#[test]
+fn a_zeroed_record_is_a_miss_and_stored_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let key = Key([7; 32]);
+    let idx = tmp.path().join(LAYOUT).join("cl/07.idx");
+    let get = || Cache::new(tmp.path(), DEFAULT_LIMIT).get_key("cl", &key);
+    for from in [32, 40] {
+        Cache::new(tmp.path(), DEFAULT_LIMIT).replace_key("cl", &key, b"value");
+        let whole = std::fs::read(&idx).unwrap();
+        let mut torn = whole[whole.len() - pack::RECORD..].to_vec();
+        torn[from..].fill(0);
+        std::fs::write(&idx, &torn).unwrap();
+        assert_eq!(get(), None, "zeroed from byte {from}");
+        let cache = Cache::new(tmp.path(), DEFAULT_LIMIT);
+        assert!(cache.put_key("cl", &key, b"value"));
+        assert_eq!(get().as_deref(), Some(&b"value"[..]), "stored again");
+        // A zeroed record after the whole one.
+        let mut both = std::fs::read(&idx).unwrap();
+        both.extend_from_slice(&torn);
+        std::fs::write(&idx, both).unwrap();
+        assert_eq!(get().as_deref(), Some(&b"value"[..]), "the whole record");
+    }
+    let empty = Key([8; 32]);
+    Cache::new(tmp.path(), DEFAULT_LIMIT).put_key("cl", &empty, b"");
+    let cache = Cache::new(tmp.path(), DEFAULT_LIMIT);
+    assert_eq!(cache.get_key("cl", &empty).as_deref(), Some(&b""[..]));
+}
+
+/// A file entry a crash left empty beside a zeroed sidecar is a miss.
+#[test]
+fn an_empty_file_beside_a_zeroed_sidecar_is_a_miss() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("files");
+    let key = Key([9; 32]);
+    let src = tmp.path().join("src");
+    std::fs::write(&src, b"object").unwrap();
+    assert!(files::put_file(&dir, &key, &src));
+    let path = files::path(&dir, &key);
+    let side = files::sidecar(&path);
+    assert_eq!(std::fs::read(&side).unwrap().len(), files::HEADER);
+    std::fs::write(&path, b"").unwrap();
+    std::fs::write(&side, [0; files::HEADER]).unwrap();
+    assert_eq!(files::path_of(&dir, &key), None);
+}
+
 /// A large entry left empty (a power loss after the rename) or with a flipped byte is a miss,
 /// is removed, and is stored again.
 #[test]
@@ -170,6 +218,44 @@ fn a_damaged_large_entry_is_a_miss_and_stored_again() {
     std::fs::write(path(&truncated), b"x").unwrap();
     assert!(cache.put_key("llvm", &truncated, &value));
     assert_eq!(cache.get_key("llvm", &truncated), Some(value));
+}
+
+/// Writes are not synced, so a power loss can leave a renamed file at its length with its bytes
+/// zeroed (the data never reached the disk): large entries and file entries (the file, its
+/// sidecar, or both) read so are misses, and are stored again.
+#[test]
+fn an_entry_zeroed_by_a_power_loss_is_a_miss() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = Cache::new(&tmp.path().join("cache"), DEFAULT_LIMIT);
+    let zero = |path: &std::path::Path| {
+        let len = std::fs::metadata(path).unwrap().len() as usize;
+        std::fs::write(path, vec![0; len]).unwrap();
+    };
+    let value = vec![9; LARGE + 10];
+    let large = Key([6; 32]);
+    assert!(cache.put_key("llvm", &large, &value));
+    zero(&files::path(&cache.large_dir("llvm"), &large));
+    assert_eq!(cache.get_key("llvm", &large), None);
+    assert!(cache.put_key("llvm", &large, &value));
+    assert_eq!(cache.get_key("llvm", &large), Some(value));
+
+    let src = tmp.path().join("std.o");
+    std::fs::write(&src, vec![0x7f; 2 * LARGE]).unwrap();
+    let key = Key([7; 32]);
+    let path = files::path(&cache.files_dir("std"), &key);
+    for damaged in [
+        vec![path.clone()],
+        vec![files::sidecar(&path)],
+        vec![path.clone(), files::sidecar(&path)],
+    ] {
+        assert!(cache.put_file("std", &key, &src));
+        for p in &damaged {
+            zero(p);
+        }
+        assert_eq!(cache.path_of("std", &key), None, "{damaged:?}");
+    }
+    assert!(cache.put_file("std", &key, &src));
+    assert_eq!(cache.path_of("std", &key), Some(path));
 }
 
 /// Set the time of use of every entry: packed ones through a record, large ones by their file.
@@ -410,13 +496,13 @@ fn storing_while_collecting_does_not_deadlock() {
         k[0] = 0;
         Key(k)
     };
-    packs.put(&key(0), b"first");
+    packs.put(&key(0), b"first", false);
     let (done, finished) = std::sync::mpsc::channel();
     let putter = {
         let (packs, done) = (std::sync::Arc::clone(&packs), done.clone());
         std::thread::spawn(move || {
             for i in 1..500 {
-                packs.put(&key(i), &small(i % 50));
+                packs.put(&key(i), &small(i % 50), false);
             }
             let _ = done.send(());
         })
@@ -447,9 +533,46 @@ fn collects_only_when_due() {
     let cache = Cache::new(tmp.path(), DEFAULT_LIMIT);
     assert_eq!(cache.collect_garbage_if_due(), None, "nothing written");
     cache.put("k", b"a", b"1");
-    assert!(cache.collect_garbage_if_due().is_some());
+    assert_eq!(
+        cache.collect_garbage_if_due(),
+        None,
+        "a new cache: the clock starts"
+    );
+    let stamp = tmp.path().join(LAYOUT).join("gc-stamp");
+    let an_hour_ago = std::time::SystemTime::now() - GC_EVERY - Duration::from_secs(60);
+    let age = |t| {
+        std::fs::File::options()
+            .write(true)
+            .open(&stamp)
+            .unwrap()
+            .set_modified(t)
+    };
+    age(an_hour_ago).unwrap();
     cache.put("k", b"b", b"2");
+    assert!(cache.collect_garbage_if_due().is_some(), "an hour later");
+    cache.put("k", b"c", b"3");
     assert_eq!(cache.collect_garbage_if_due(), None, "collected recently");
+}
+
+/// A new cache's first build does not scan it, but removes the other layouts' directories; one
+/// that writes more than a tenth of the limit is collected at once.
+#[test]
+fn a_new_cache_is_not_scanned_but_old_layouts_go() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(tmp.path().join("v1/cl/ab")).unwrap();
+    std::fs::write(tmp.path().join("v1/cl/ab/cd"), b"old").unwrap();
+    let cache = Cache::new(tmp.path(), DEFAULT_LIMIT);
+    cache.put("k", b"a", b"1");
+    assert_eq!(cache.collect_garbage_if_due(), None);
+    assert!(!tmp.path().join("v1").exists());
+    assert!(tmp.path().join(LAYOUT).join("gc-stamp").exists());
+    let small = tempfile::tempdir().unwrap();
+    let cache = Cache::new(small.path(), 40);
+    cache.put("k", b"a", b"12345678");
+    assert!(
+        cache.collect_garbage_if_due().is_some(),
+        "over a tenth of the limit"
+    );
 }
 
 #[test]
@@ -546,4 +669,86 @@ fn a_stale_reader_s_use_does_not_bring_a_replaced_value_back() {
     assert_eq!(stale.get_key("offer", &key).as_deref(), Some(&b"old"[..]));
     let reader = Cache::new(tmp.path(), DEFAULT_LIMIT);
     assert_eq!(reader.get_key("offer", &key).as_deref(), Some(&b"new"[..]));
+}
+
+/// Entries stored during a batch are this process's at once and written when the last open
+/// batch ends; a store with no batch open is written at once.
+#[test]
+fn a_batch_s_entries_are_written_when_the_last_batch_ends() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = Cache::new(tmp.path(), DEFAULT_LIMIT);
+    let keys: Vec<Key> = (0..300u32).map(|i| Key::of(&[&i.to_le_bytes()])).collect();
+    let outer = cache.batch();
+    let inner = cache.batch();
+    for (i, k) in keys.iter().enumerate() {
+        assert!(cache.put_key("cl", k, &small(i as u32 % 50)));
+        // Another kind: its shards are written with the first's, on the same threads.
+        assert!(cache.put_key("std-ast", k, &small(i as u32 % 7)));
+    }
+    // A large entry is written at once.
+    let large = vec![9; LARGE + 1];
+    assert!(cache.put_key("cl", &Key::of(&[b"large"]), &large));
+    for (i, k) in keys.iter().enumerate() {
+        assert_eq!(cache.get_key("cl", k), Some(small(i as u32 % 50)));
+    }
+    let other = || Cache::new(tmp.path(), DEFAULT_LIMIT);
+    assert_eq!(other().get_key("cl", &keys[0]), None);
+    assert_eq!(other().get_key("cl", &Key::of(&[b"large"])), Some(large));
+    drop(inner);
+    assert_eq!(
+        other().get_key("cl", &keys[0]),
+        None,
+        "another batch is open"
+    );
+    drop(outer);
+    let reader = other();
+    for (i, k) in keys.iter().enumerate() {
+        assert_eq!(
+            reader.get_key("cl", k),
+            Some(small(i as u32 % 50)),
+            "key {i}"
+        );
+        assert_eq!(
+            reader.get_key("std-ast", k),
+            Some(small(i as u32 % 7)),
+            "key {i}"
+        );
+    }
+    // No batch: at once.
+    assert!(cache.put_key("cl", &Key::of(&[b"after"]), b"x"));
+    assert_eq!(
+        other().get_key("cl", &Key::of(&[b"after"])).as_deref(),
+        Some(&b"x"[..])
+    );
+}
+
+/// A replacement (small, or large, which removes the packed value) or garbage collection during a batch comes after the batch's
+/// values of the shard: the last word is theirs, and nothing the batch held is lost.
+#[test]
+fn a_batch_keeps_the_order_of_replacements_removals_and_collection() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = Cache::new(tmp.path(), DEFAULT_LIMIT);
+    let (a, b) = (Key::of(&[b"a"]), Key::of(&[b"b"]));
+    // In `a`'s shard, which the collection rewrites (`a`'s replaced value is wasted space).
+    let c = (0u32..)
+        .map(|i| Key::of(&[&i.to_le_bytes()]))
+        .find(|k| k.0[0] == a.0[0])
+        .unwrap();
+    let batch = cache.batch();
+    assert!(cache.put_key("offer", &a, b"stored"));
+    assert!(cache.replace_key("offer", &a, b"replaced"));
+    assert!(cache.put_key("offer", &b, b"stored"));
+    // To the large files: the packed value is removed.
+    let large = vec![4; LARGE + 1];
+    assert!(cache.replace_key("offer", &b, &large));
+    assert!(cache.put_key("offer", &c, b"kept"));
+    cache.collect_garbage(DEFAULT_LIMIT);
+    drop(batch);
+    let reader = Cache::new(tmp.path(), DEFAULT_LIMIT);
+    assert_eq!(
+        reader.get_key("offer", &a).as_deref(),
+        Some(&b"replaced"[..])
+    );
+    assert_eq!(reader.get_key("offer", &b), Some(large));
+    assert_eq!(reader.get_key("offer", &c).as_deref(), Some(&b"kept"[..]));
 }

@@ -126,7 +126,7 @@ impl Cx<'_> {
         };
         let (deferred, len) = (ms.deferred, ms.slots.len() as u32);
         let init = self.func(Work::ModuleInit(0, deferred));
-        let drop = self.module_drop_func(ty);
+        let drop = self.module_drop_func();
         let names = self.static_bytes(names, 1);
         let mut bytes = vec![0u8; 48];
         bytes[0..8].copy_from_slice(&(size as u64).to_le_bytes());

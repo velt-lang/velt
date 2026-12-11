@@ -74,8 +74,7 @@ impl FnLower<'_, '_> {
         if !self.cx.is_class(ty) || !self.cx.has_header(d) {
             return;
         }
-        let (lo, hi) = self.cx.class_range(d);
-        if lo == hi {
+        if !self.cx.has_subclasses(d) {
             return;
         }
         let mut subs = vec![];
@@ -83,11 +82,9 @@ impl FnLower<'_, '_> {
             let s = DefId(i as u32);
             if let hir::Def::Adt(a) = self.cx.hir.def(s) {
                 // A `declare c type` has no class id and no subclasses (#4125).
-                if a.kind == hir::AdtKind::Class && !a.c_type && s != d {
-                    let (id, _) = self.cx.class_range(s);
-                    if id > lo && id <= hi {
-                        subs.push((id, s, a.generics));
-                    }
+                if a.kind == hir::AdtKind::Class && !a.c_type && self.cx.extends(s, d) {
+                    let generics = a.generics;
+                    subs.push((self.cx.class_id(s), s, generics));
                 }
             }
         }

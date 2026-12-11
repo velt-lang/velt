@@ -1,0 +1,153 @@
+//! Which programs std's unit on disk serves (`VELT_UNITS=2` with `VELT_UNITS_DISK`, velt_sema
+//! `units::disk`, #2943): a program that leaves std's check as it is keeps std's unit from its
+//! check and loads it in the next one, also when it writes keys directly (`o[k] = v`) or declares
+//! a class named as one of std's.
+
+mod no_window;
+mod test_dir;
+
+/// `velt check` of `src` by units with std's unit kept in `disk`, `VELT_UNITS_DECODE_TRACE` set to
+/// `trace` if given: whether it passed, and its stderr.
+fn check_on_disk(disk: &std::path::Path, src: &str, trace: Option<&str>) -> (bool, String) {
+    let dir = test_dir::TestDir::new();
+    std::fs::write(dir.path().join("main.velt"), src).unwrap();
+    let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
+    cmd.args(["check", "main.velt"])
+        .current_dir(dir.path())
+        .env("VELT_UNITS", "2")
+        .env("VELT_UNITS_DISK", disk)
+        .env("VELT_BUILD_CACHE", "off")
+        .env_remove("VELT_UNITS_FREEZE")
+        .env_remove("VELT_UNITS_DECODE_TRACE");
+    if let Some(t) = trace {
+        cmd.env("VELT_UNITS_DECODE_TRACE", t);
+    }
+    let out = cmd.output().unwrap();
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    (out.status.success(), said)
+}
+
+/// The units in `disk`.
+fn units_in(disk: &std::path::Path) -> usize {
+    (std::fs::read_dir(disk).into_iter().flatten().flatten())
+        .filter(|e| e.path().extension().is_some_and(|x| x == "unit"))
+        .count()
+}
+
+/// A program that writes an element by a variable index (a direct write of a key, which only
+/// std's checks of `defineProperty` calls read, and std has none) and declares a class named as
+/// std's regex `Parser` (a name std's overload rewrite never looks up) keeps std's unit, and the
+/// next check loads it. Before, either refused the unit, so nearly every program checked std
+/// again (todo-api through its packages' classes and index writes).
+#[test]
+fn a_program_with_index_writes_and_a_class_named_as_std_s_loads_std_s_unit() {
+    let src = r#"
+class Parser {
+  n = 0;
+  next(): number {
+    this.n += 1;
+    return this.n;
+  }
+}
+
+function main() {
+  const xs: number[] = [0, 0];
+  const i = 1;
+  xs[i] = new Parser().next();
+  console.log(xs[1]);
+}
+"#;
+    let dir = test_dir::TestDir::new();
+    let disk = dir.path().join("units");
+    let (ok, said) = check_on_disk(&disk, src, None);
+    assert!(ok, "{said}");
+    assert!(!said.contains("not kept on disk"), "{said}");
+    assert_eq!(units_in(&disk), 1, "{said}");
+    let (ok, said) = check_on_disk(&disk, src, None);
+    assert!(ok, "{said}");
+    assert!(said.contains("std's unit loaded from disk"), "{said}");
+}
+
+/// A program that does change std's check still says why it neither loads nor keeps std's unit.
+#[test]
+fn a_program_that_shapes_std_says_why_it_keeps_no_unit() {
+    let src = "function f(x: number): number;\nfunction f(x: number): number {\n  return x;\n}\n\
+               function main() {\n  console.log(f(1));\n}\n";
+    let dir = test_dir::TestDir::new();
+    let disk = dir.path().join("units");
+    let (ok, said) = check_on_disk(&disk, src, None);
+    assert!(ok, "{said}");
+    assert!(
+        said.contains("std's unit not kept on disk: the program has overloads"),
+        "{said}"
+    );
+    assert_eq!(units_in(&disk), 0, "{said}");
+}
+
+/// A check that loads std's unit from disk decodes only the std definitions the program has, not
+/// all of them: the passes over every definition ask whether the program has a std one before
+/// reading it (reading decodes it), those over every definition of a kind find std's in the
+/// modules the program loads by the unit's summary, and std's definitions of the other modules
+/// are absent from the program built (`hir::Def::Absent`). Before, a pass over every definition
+/// read every definition of std's unit.
+#[test]
+fn a_check_from_std_s_unit_on_disk_decodes_only_the_std_code_the_program_has() {
+    let src = "class Greeter {\n  name = \"world\";\n  greet(): string {\n    return `hello ${this.name}`;\n  }\n}\n\
+               async function later(): Promise<number> {\n  return 1;\n}\n\
+               async function main() {\n  console.log(new Greeter().greet(), await later());\n}\n";
+    let dir = test_dir::TestDir::new();
+    let disk = dir.path().join("units");
+    let (ok, said) = check_on_disk(&disk, src, None);
+    assert!(ok, "{said}");
+    let (ok, said) = check_on_disk(&disk, src, Some("count"));
+    assert!(ok, "{said}");
+    assert!(said.contains("std's unit loaded from disk"), "{said}");
+    let (decoded, held): (usize, usize) = (said.lines())
+        .find_map(|l| l.strip_prefix("velt-decode: total "))
+        .and_then(|l| l.split_once(" of "))
+        .and_then(|(n, of)| Some((n.trim().parse().ok()?, of.trim().parse().ok()?)))
+        .unwrap_or_else(|| panic!("no decode count: {said}"));
+    assert!(
+        decoded * 8 < held * DECODED_AT_MOST_EIGHTHS,
+        "{decoded} of {held} entries decoded: {said}"
+    );
+}
+
+/// The bound for the test above, in eighths of the entries the unit's tables hold: this program
+/// decodes 58.5% of them (32,374 of 55,341), mostly the prelude's and the executor's definitions
+/// and their implementations; with every pass reading every definition again it decodes 67.4%
+/// (37,280; bodies the program doesn't have stay unread either way).
+const DECODED_AT_MOST_EIGHTHS: usize = 5;
+
+/// std's unit is kept under a key of std's files by the hashes of their contents: those std's
+/// snapshot keeps for the files it serves, a file read from disk hashed the same way. So a check
+/// that reads std from disk (the build cache's snapshot empty, filled as it ends) and the next,
+/// which takes std from the snapshot, give the same key, and the next loads the unit the first
+/// kept.
+#[test]
+fn std_s_unit_is_found_whether_std_comes_from_its_snapshot_or_from_disk() {
+    let dir = test_dir::TestDir::new();
+    std::fs::write(dir.path().join("main.velt"), "console.log(\"hi\");\n").unwrap();
+    let (disk, cache) = (dir.path().join("units"), dir.path().join("cache"));
+    let check = || {
+        let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .args(["check", "main.velt"])
+            .current_dir(dir.path())
+            .env("VELT_UNITS", "2")
+            .env("VELT_UNITS_DISK", &disk)
+            .env("VELT_BUILD_CACHE", &cache)
+            .env_remove("VELT_UNITS_FREEZE")
+            .env_remove("VELT_UNITS_DECODE_TRACE")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "{said}");
+        said
+    };
+    let first = check();
+    assert!(!first.contains("std's unit loaded from disk"), "{first}");
+    assert_eq!(units_in(&disk), 1, "{first}");
+    let second = check();
+    assert!(second.contains("std's unit loaded from disk"), "{second}");
+    assert_eq!(units_in(&disk), 1, "{second}");
+}

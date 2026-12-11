@@ -35,8 +35,10 @@ impl Ctx<'_> {
         if self.units_stage != crate::units::Stage::App || self.unit_sums.trap_sites.is_empty() {
             return vec![];
         }
+        // std's code the program has (`lazy_std::walks`): the rest never runs for it. Asked
+        // before a definition is read (reading one of std's unit decodes it).
         let std_fns: Vec<DefId> = (self.fn_defs.iter().copied())
-            .filter(|d| d.0 < self.unit_base)
+            .filter(|d| d.0 < self.unit_base && crate::body::lazy_std::walks(self, *d))
             .filter(|d| self.fn_info(*d).state == crate::defs::BodyState::Done)
             .collect();
         let mut out: FxHashSet<DefId> = (std_fns.iter().copied())

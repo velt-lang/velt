@@ -44,6 +44,16 @@ const PROXY_VIEW: &str = concat!(
 );
 
 impl FnLower<'_, '_> {
+    /// The function that makes a view, where sema demanded the table of views: elsewhere the
+    /// program makes none, though `Proxy` may be there all the same (a build by units loads every
+    /// std hook; view_table.rs `views_demanded`).
+    fn view_maker(&mut self) -> Option<DefId> {
+        match self.views_on() {
+            true => self.cx.view_fn(),
+            false => None,
+        }
+    }
+
     /// In `AnyTo` to the proxiable `ty`, once the `any` at `p` (owned) holds neither a `ty` nor
     /// a proxy: an object of another type becomes a view of it (module docs), written to `out`,
     /// and on to `done`; anything else goes on in the current block.
@@ -51,7 +61,7 @@ impl FnLower<'_, '_> {
         if self.cx.is_class(ty) || !matches!(self.cx.kind(ty), TyKind::Adt(..)) {
             return;
         }
-        let Some(view) = self.cx.view_fn() else {
+        let Some(view) = self.view_maker() else {
             return;
         };
         let desc = Operand::Copy(proj(p, Proj::Field(1)));
@@ -98,7 +108,7 @@ impl FnLower<'_, '_> {
     /// the view of that nothing (module docs) into `out` and on to `done`; anything else goes on
     /// in the current block.
     pub(super) fn any_nothing_view(&mut self, p: &Place, out: &Place, done: vir::BlockId) {
-        let Some(view) = self.cx.view_fn() else {
+        let Some(view) = self.view_maker() else {
             return;
         };
         let desc = Operand::Copy(proj(p, Proj::Field(1)));

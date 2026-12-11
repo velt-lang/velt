@@ -137,7 +137,7 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Rewritten> {
 /// Can the program's own modules change what [`rewrite`] makes of std's (`units::disk`)? The
 /// overloaded method names are one set for the program, and a class's signatures are found by
 /// its name alone ([`class_overloads`]): so when a module outside std has overloads, or
-/// declares a class named as one of std's.
+/// declares a class of a name std's rewrite looks up ([`std_lookups`]).
 pub(crate) fn reaches_std(modules: &[SourceModule]) -> bool {
     fn class(i: &ast::Item) -> Option<&str> {
         match &i.kind {
@@ -153,9 +153,48 @@ pub(crate) fn reaches_std(modules: &[SourceModule]) -> bool {
         .flat_map(|m| m.ast.items.iter().filter_map(class))
         .collect();
     !named.is_empty()
-        && (modules.iter().filter(|m| m.is_std))
-            .flat_map(|m| m.ast.items.iter().filter_map(class))
-            .any(|n| named.contains(n))
+        && std_lookups(modules)
+            .iter()
+            .any(|n| named.contains(n.as_str()))
+}
+
+/// The class names [`rewrite`] looks up while it rewrites std's modules: along the base chain
+/// ([`base_has_signature`]) of each std class with an overloaded `override` method, every name
+/// visited, the first one std declares no class for included. A program class of any other name
+/// leaves std's rewrite as it is, even when std has a class of that name: the program's entry in
+/// [`Classes`] is only read through a lookup of its name.
+fn std_lookups(modules: &[SourceModule]) -> FxHashSet<String> {
+    let std: Vec<&SourceModule> = modules.iter().filter(|m| m.is_std).collect();
+    // A class's bases by name: two std classes of one name may each be the entry a lookup finds,
+    // so the walk follows both.
+    let mut bases: FxHashMap<&str, Vec<String>> = FxHashMap::default();
+    for item in std.iter().flat_map(|m| &m.ast.items) {
+        if let ast::ItemKind::Class(d) = &item.kind {
+            if let Some(b) = d.extends.as_ref().and_then(type_name) {
+                bases.entry(d.name.name.as_str()).or_default().push(b);
+            }
+        }
+    }
+    let mut seen = FxHashSet::default();
+    for item in std.iter().flat_map(|m| &m.ast.items) {
+        let ast::ItemKind::Class(d) = &item.kind else {
+            continue;
+        };
+        let walks = d
+            .methods
+            .iter()
+            .any(|m| m.is_override && !m.decl.overloads.is_empty());
+        let Some(first) = d.extends.as_ref().and_then(type_name).filter(|_| walks) else {
+            continue;
+        };
+        let mut todo = vec![first];
+        while let Some(name) = todo.pop() {
+            if seen.insert(name.clone()) {
+                todo.extend(bases.get(name.as_str()).into_iter().flatten().cloned());
+            }
+        }
+    }
+    seen
 }
 
 fn has_overloads(item: &ast::Item) -> bool {
@@ -570,5 +609,70 @@ mod tests {
         assert_eq!(sig_of("f#"), None);
         assert_eq!(sig_of("f#a"), None);
         assert_eq!(sig_of("f"), None);
+    }
+
+    fn module(path: &str, src: &str, is_std: bool) -> SourceModule {
+        let (ast, d) = velt_syntax::parse_file(velt_common::FileId(0), src);
+        assert!(d.is_empty(), "{d:?}");
+        SourceModule {
+            path: path.into(),
+            is_std,
+            is_dependency: false,
+            file: velt_common::FileId(0),
+            ast,
+            imports: vec![],
+            jsx_runtime: None,
+        }
+    }
+
+    /// Two std modules: `B`'s overloaded override of `A`'s overloaded `m`, and a class `Other`,
+    /// then the program's `src`.
+    fn modules(src: Option<&str>) -> Vec<SourceModule> {
+        let a =
+            "export class A extends Root {\n  m(x: number): number;\n  m(x: string): string;\n  \
+                 m(x: number | string): number | string { return x; }\n}\nexport class Other {}\n";
+        let b = "import { A } from \"./a\";\nexport class B extends A {\n  \
+                 override m(x: number): number;\n  override m(x: string): string;\n  \
+                 override m(x: number | string): number | string { return x; }\n}\n";
+        let mut all = vec![module("std/a.velt", a, true), module("std/b.velt", b, true)];
+        all.extend(src.map(|s| module("main", s, false)));
+        all
+    }
+
+    /// std's modules as [`rewrite`] makes them beside the program's `src`.
+    fn std_rewritten(src: Option<&str>) -> String {
+        let out = rewrite(&modules(src)).expect("std has overloads");
+        let std: Vec<&ast::Module> = (out.modules.iter().filter(|m| m.is_std))
+            .map(|m| &m.ast)
+            .collect();
+        format!("{std:?}")
+    }
+
+    /// `reaches_std` stops a program whose classes are named as one along the base chain of std's
+    /// overloaded override (`A`, and `Root`, which std names but declares no class for), and
+    /// lets through one named as another std class (`Other`), which leaves std's rewrite as it is.
+    #[test]
+    fn a_program_reaches_std_s_rewrite_by_the_names_it_looks_up() {
+        let alone = std_rewritten(None);
+        let programs = [
+            ("class Other { m(): number { return 1; } }", false),
+            ("class Z extends Other {}", false),
+            ("class A { m(): number { return 1; } }", true),
+            ("class Root {}", true),
+            (
+                "function f(x: number): number;\nfunction f(x: number): number { return x; }",
+                true,
+            ),
+        ];
+        for (src, reaches) in programs {
+            assert_eq!(reaches_std(&modules(Some(src))), reaches, "{src}");
+            // A program it lets through leaves std's rewrite as it is.
+            if !reaches {
+                assert_eq!(std_rewritten(Some(src)), alone, "{src}");
+            }
+        }
+        // The names it stops at can change it: a program class `A` overwrites std's entry, so
+        // std's override signatures become plain methods.
+        assert_ne!(std_rewritten(Some(programs[2].0)), alone);
     }
 }

@@ -119,9 +119,18 @@ pub(crate) fn check(cx: &mut Ctx) -> bool {
 
 /// The member types of every struct, class, object type, union and enum (with its own type
 /// parameters as `Param`).
+///
+/// In the app's stage of a check by units, the app's alone: std's check found no expansive
+/// definition in std, and no std type mentions one of the app's, so no cycle of the graph passes
+/// through std's (reading them would decode every one of std's unit).
 fn type_members(cx: &Ctx) -> Vec<(DefId, Vec<TyId>)> {
     let mut out = vec![];
-    for (i, info) in cx.info.iter().enumerate() {
+    let from = match cx.units_stage {
+        crate::units::Stage::App => cx.unit_base as usize,
+        _ => 0,
+    };
+    for i in from..cx.info.len() {
+        let info = &cx.info[i];
         let tys: Vec<TyId> = match info {
             DefInfo::Adt(a) => (a.fields.iter().map(|f| f.ty)).chain(a.base).collect(),
             DefInfo::Enum(e) => (e.variants.iter())

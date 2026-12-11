@@ -199,8 +199,8 @@ pub(crate) const UNKNOWN: &str = "more than the build can tell (its registration
 /// What `program` reaches outside itself, as the build stamp records it: `-` for nothing, else a
 /// message naming it (`the clock, the network`). For a test harness, one entry per test file,
 /// `files <file 0>|<file 1>|…`: what each file's tests reach, from the function that registers
-/// them (`harness_source`'s `__velt_r<i>`), the other files' left out. A release build that
-/// inlined those functions gives every file what the whole harness reaches.
+/// them (`harness_source`'s `__velt_r<i>`), the other files' left out. Asked before the program
+/// is optimized (`super::compile_to_vir`): the functions known by their names are all there.
 pub(crate) fn reaches(program: &Program) -> String {
     let files = harness_files(program);
     if files == 0 {

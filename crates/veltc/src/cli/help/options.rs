@@ -25,7 +25,8 @@ pub(super) const NO_GENERATORS: (&str, &str) = (
 pub(super) const VERBOSE: (&str, &str) = ("-v, --verbose", "print per-stage timings to stderr");
 pub(super) const TIMINGS: (&str, &str) = (
     "--timings",
-    "like -v, plus the time of each optimizer pass and codegen step",
+    "like -v, plus the time of each optimizer pass and codegen step, and each stage's memory \
+     and CPU time (CPU time on Linux and macOS: the threads and the clang and linker runs)",
 );
 pub(super) const REPORT: (&str, &str) = (
     "--report numbers",
