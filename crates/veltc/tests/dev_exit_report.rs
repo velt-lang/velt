@@ -1,8 +1,7 @@
 //! `velt dev`'s counters (`VELT_RC_STATS=1`) at the end of a program: an explicit
 //! `process.exit` prints the counts line after the note that they are no leak verdict, as a run
-//! that returns from `main` prints it once. The JIT's host owns those counters, and std ends the
-//! process through the C library's exit, which the host resolves to a report first (veltc
-//! `dev/exit.rs`).
+//! that returns from `main` prints it once. They are std's checking allocator's, as in a linked
+//! program: its `heapExit` reports before std ends the process through the C library's exit.
 
 use std::path::Path;
 

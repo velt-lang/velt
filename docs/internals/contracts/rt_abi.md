@@ -14,8 +14,7 @@ listed.
   mains). On a native target its first call is std's `processStart` (std/lang/hooks/exit.velt:
   `SIGPIPE` ignored on macOS and Linux); at each of its returns it flushes stdout. WebAssembly
   keeps velt_rt_wasm's entry (`__main_void`, `velt_start`).
-- The `velt dev` host runs a JIT program with `velt_rt_host::entry::run_main(velt_main)`: the call,
-  then the host's leak counters (`VELT_RC_STATS`).
+- The `velt dev` host calls a JIT program's `velt_main` itself.
 
 ## Strings
 Strings are immutable values ([design/semantics.md](../design/semantics.md)): copying one never
@@ -410,8 +409,7 @@ at the record's address (velt_vir `push_symbol`).
 ## CPU check
 
 std's start-up hook `cpuStart` (std/lang/hooks/cpu.velt, velt_common `std_hooks` `cpu_start`),
-which `velt_main` calls right after `processStart` (and `velt_rt_statics` under the JIT) and before
-any other Velt code, does the
+which `velt_main` calls right after `processStart` and before any other Velt code, does the
 check the runtime's `velt_rt_check_cpu` did until #3222 step 3 (its Rust, `velt_rt` `cpu.rs`, is
 deleted), in every build for x86-64 and arm64, Cranelift's too (`#cpu-start` picks the
 architecture's detection; on wasm it does nothing). The hook and everything it reaches run before
@@ -920,25 +918,22 @@ instead of calling again (`velt_opt` `module_state`), so a runtime change must k
 
 ```c
 typedef struct {
-    uint64_t size;        // bytes of the table; the runtime reads only the slots it covers
+    uint64_t size;        // bytes of the table
     uint64_t drop;        // address of: void (*)(void), releasing the static atomics' references; or 0
-} VeltStatics;            // the runtime reads only the slots `size` covers
-void velt_rt_statics(const VeltStatics *t);   /* native runtime only */
+} VeltStatics;            // std's heapEnd reads only the slots `size` covers
 ```
 
-The address takes an 8-byte slot (`velt_rt` `statics.rs` asserts the offsets). `drop` is the
-table's one field: in a program with static atomics holding a reference (a module `const X = new
+The address takes an 8-byte slot. `drop` is the table's one field: in a program with static atomics holding a reference (a module `const X = new
 Atomic<shared<T> | null>(null)`, hir_encodings.md "Static atomics"), a generated function that
 releases the reference each such word holds and stores null into it. It is called once at exit,
 after the module state is dropped, and only when the module state is (the leak counters,
 `VELT_RC_STATS=1`; § Module state). A program without such static atomics has no table.
 
-Under the JIT (`velt dev`), `velt_main` calls `velt_rt_statics` first thing with a read-only table
-in the program's data, and the JIT's host (`velt_rt_host`) calls `drop` at exit. A linked native
-program makes no call: nothing of the table is the static runtime's to read. With std's checking
-allocator (a build that links a debug runtime) its `velt_main` ends with `heapEnd(code, table)`
-(std/lang/hooks/heap_check.velt), which calls `drop`; NULL when the program has none. Without it,
-it has no table. WebAssembly programs make no call: their runtime has no leak counters.
+No runtime reads the table. With std's checking allocator (a native build that links a debug
+runtime, and `velt dev` in a debug `velt`) `velt_main` ends with `heapEnd(code, table)`
+(std/lang/hooks/heap_check.velt), a read-only table in the program's data, which calls `drop`;
+NULL when the program has none. Without the checks there is no table. WebAssembly programs have
+none: their runtime has no leak counters.
 
 std's process statics (velt_common `std_hooks.rs`, `process_static` entries;
 std/lang/hooks/process_statics.velt), such as `STR_EPOCH`, the epoch of std's per-thread position

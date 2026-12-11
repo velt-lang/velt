@@ -28,7 +28,7 @@ mimalloc = { version = "0.1.52", default-features = false, optional = true }
 velt_text = { path = "../velt_text" }
 
 [target.'cfg(unix)'.dependencies]
-# SIGPIPE at process entry (entry.rs) and the checking allocator's guard pages (debug_alloc).
+# The checking allocator's variable and guard pages (debug_alloc).
 libc = "0.2.189"
 
 [features]

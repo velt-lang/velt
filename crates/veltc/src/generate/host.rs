@@ -205,7 +205,7 @@ pub fn host_main(root: &Path) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let code = velt_rt_host::entry::run_main(loaded.main());
+    let code = loaded.main()();
     std::process::exit(code)
 }
 

@@ -1,8 +1,8 @@
-//! Velt runtime: allocation, the runtime's own fatal errors and, in the `velt dev` host, the end of
-//! a JIT program's run; strings are std's (the value's layout is read here, `str`). A native
-//! program's start and end are std's (std/lang/hooks/exit.velt, #2196 M3). Exposes a C ABI
-//! documented in docs/internals/contracts/rt_abi.md (sync core) and
-//! docs/internals/contracts/rt_abi_async.md (async, std/fs, std/net, std/http, process).
+//! Velt runtime: allocation and the runtime's own fatal errors; strings are std's (the value's
+//! layout is read here, `str`), and so are a native program's start and end
+//! (std/lang/hooks/exit.velt, #2196 M3). Exposes a C ABI documented in
+//! docs/internals/contracts/rt_abi.md (sync core) and docs/internals/contracts/rt_abi_async.md
+//! (async, std/fs, std/net, std/http, process).
 
 //!
 //! Every exported symbol is `#[no_mangle] extern "C"`. Pointer arguments follow the contracts
@@ -16,13 +16,9 @@ pub mod build_profile;
 pub mod bytes;
 #[cfg(all(debug_assertions, not(velt_rt_host)))]
 pub mod debug_alloc;
-#[cfg(velt_rt_host)]
-pub mod entry;
 pub mod freed;
 pub mod mem;
 pub mod panic;
-#[cfg(any(velt_rt_host, test))]
-pub mod statics;
 pub mod str;
 
 pub use crate::str::VeltStr;

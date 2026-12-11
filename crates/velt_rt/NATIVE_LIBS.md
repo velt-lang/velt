@@ -1,7 +1,16 @@
 # Linking a Velt executable against velt_rt
 
-An executable is `<program object(s)> + velt_rt staticlib + native system libs`. The runtime defines
-the C `main`; the program object defines `int32_t velt_main(void)` and nothing else is required.
+An executable is `<program object(s)> + an object with the C main + velt_rt staticlib + native system
+libs`. The program object defines `int32_t velt_main(void)`, and neither it nor the runtime defines
+`main`: `velt` links a small generated object that does (`velt_codegen_cl::emit_entry_object`), and
+the command lines below name it `prog.entry.o`. To link an object of `velt build --emit obj`
+yourself, compile this C file in its place, or call `velt_main` once from a `main` of your own:
+
+```c
+int velt_main(void);
+int main(void) { return velt_main(); }
+```
+
 The staticlib is `velt_rt.lib` (MSVC) or `libvelt_rt.a` (Unix); a cargo build puts it in
 `target/<profile>/`, a release toolchain in `lib/`.
 
@@ -15,16 +24,14 @@ re-run it after changing the runtime's dependencies.
 ## Windows MSVC (x86_64-pc-windows-msvc)
 
 ```
-link.exe /NOLOGO /SUBSYSTEM:CONSOLE /OUT:prog.exe prog.obj velt_rt.lib ^
+link.exe /NOLOGO /SUBSYSTEM:CONSOLE /OUT:prog.exe prog.obj prog.entry.obj velt_rt.lib ^
     kernel32.lib advapi32.lib ntdll.lib userenv.lib ws2_32.lib bcrypt.lib dbghelp.lib ^
     synchronization.lib msvcrt.lib
 ```
 
-- `/SUBSYSTEM:CONSOLE` is **required**: `main` lives in a library member, so link.exe cannot infer
-  the subsystem/entry from the objects and fails with `LNK1561: entry point must be defined`.
-  With it, the CRT's `mainCRTStartup` (from `msvcrt.lib`, the dynamic UCRT, which rustc's
-  `/defaultlib:msvcrt` selects) calls the runtime's `main`. `/ENTRY:mainCRTStartup` is optional
-  (implied by the subsystem).
+- The CRT's `mainCRTStartup` (from `msvcrt.lib`, the dynamic UCRT, which rustc's
+  `/defaultlib:msvcrt` selects) calls the entry object's `main`. `/SUBSYSTEM:CONSOLE` selects it;
+  `/ENTRY:mainCRTStartup` is optional (implied by the subsystem).
 - `msvcrt.lib` (not `libcmt.lib`): Rust std is built for the dynamic CRT. Program objects should
   not carry their own default-lib directives (Cranelift objects don't; C objects need `/Zl` or `/MD`).
 - link.exe must run with the MSVC environment (`LIB` pointing at the MSVC + Windows SDK lib dirs),
@@ -36,7 +43,7 @@ link.exe /NOLOGO /SUBSYSTEM:CONSOLE /OUT:prog.exe prog.obj velt_rt.lib ^
 ## Linux (x86_64/aarch64-unknown-linux-gnu)
 
 ```
-cc -pie -o prog prog.o libvelt_rt.a -lgcc_s -lutil -lrt -lpthread -lm -ldl -lc
+cc -pie -o prog prog.o prog.entry.o libvelt_rt.a -lgcc_s -lutil -lrt -lpthread -lm -ldl -lc
 ```
 
 Newer glibc/rustc may print a shorter list such as `-lgcc_s -lc`; extra libs are harmless.
@@ -46,7 +53,7 @@ adds `-Wl,--gc-sections -s` for release builds.
 ## macOS (x86_64/aarch64-apple-darwin)
 
 ```
-cc -o prog prog.o libvelt_rt.a -liconv -lc -lm
+cc -o prog prog.o prog.entry.o libvelt_rt.a -liconv -lc -lm
 ```
 
 `cc` always links libSystem, so `-lSystem` from rustc's list is left out (passing it again makes
@@ -75,8 +82,8 @@ shorter (`shared_native_libs` in `crates/velt_link/src/system.rs`). Release buil
 ## Verification
 
 `crates/velt_rt/tests/link_check.rs` (runs under `cargo test -p velt_rt`) compiles tiny C objects
-that only define `velt_main`, links them with the system linker and runs the executables, checking
-stdout/stderr/exit codes (a normal return).
+that define `velt_main` and the `main` that calls it, links them with the system linker and runs the
+executables, checking stdout/stderr/exit codes (a normal return).
 `crates/veltc/tests/stdout_tasks.rs` checks that a program's
 output reaches a pipe while it idles in an `await`.
 

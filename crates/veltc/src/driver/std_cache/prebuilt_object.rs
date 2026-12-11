@@ -500,7 +500,7 @@ fn shares_nothing(
     names: &HashMap<u64, String>,
 ) -> Result<(), String> {
     let (externs, statics) = reached(program);
-    let shared = ["velt_rt_module_state", "velt_tls_", "velt_rt_statics"];
+    let shared = ["velt_rt_module_state", "velt_tls_"];
     let mut found = std::collections::BTreeSet::new();
     for e in externs.iter().map(|&e| &program.externs[e]) {
         if !shared.iter().any(|s| e.symbol.starts_with(s)) {
