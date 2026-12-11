@@ -134,6 +134,13 @@ pub(crate) struct Assumed {
     /// Hooks (`HOOKS` indexes) that a `hookCall` reached by those passes calls: their modules are
     /// demanded when the call is checked ([`super::hook_stubs`]).
     pub(in super::super) hooks: Vec<usize>,
+    /// The program reads objects through views, which the round before found only once its
+    /// bodies were checked (`Ctx::views_too_late`): `Proxy` is loaded before the bodies, which
+    /// are checked as in a program that makes proxies.
+    pub(crate) views: bool,
+    /// The round before found an operation a view can't do (`Ctx::views_refused`): no conversion
+    /// makes a view.
+    pub(crate) no_views: bool,
 }
 
 /// What lowering reports with the inferred `throws` of a live function, when thrown and not caught
@@ -758,6 +765,6 @@ fn may_view(cx: &Ctx, conversions: &[TyId], into_any: &[(TyId, TyId)]) -> bool {
 crate::units::codec::structs! {
     Assumed {
         frozen, constructs, defs, record_conversion, tasks, hooks, module_state, promises,
-        host_text,
+        host_text, views, no_views,
     }
 }

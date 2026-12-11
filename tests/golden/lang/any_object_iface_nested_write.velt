@@ -1,7 +1,7 @@
 // A field holding an object a plain assignment keeps as the interface field's type is that
 // object (#1886): a write into a part of it through the interface changes the literal's, as in
-// Node. One of another layout two levels deep converts as that assignment does: read as a
-// copy, written whole.
+// Node. One of another layout two levels deep is read through a view of the object's own field
+// (#4705), and written whole.
 interface Deep {
   w: number;
 }

@@ -376,6 +376,9 @@ impl FnLower<'_, '_> {
     pub(super) fn place_indices(&mut self, e: &hir::Expr, out: &mut VecDeque<Operand>) {
         use hir::ExprKind as K;
         match &e.kind {
+            // A view's (or a typed proxy's) field holding an object: read once, through the
+            // trap, and written into (`proxy_field_root`).
+            K::Field { .. } if self.proxy_field_root(e) => self.proxy_root_index(e, out),
             K::Field { base, .. }
             | K::UnwrapSome(base, _)
             | K::UnwrapVariant { expr: base, .. }
@@ -410,6 +413,7 @@ impl FnLower<'_, '_> {
             K::Global(d) if self.is_static_atomic(*d) => self
                 .static_atomic(*d)
                 .unwrap_or_else(|| ice("static atomic")),
+            K::Field { .. } if self.proxy_field_root(e) => self.proxy_root_place(e, pre),
             K::Field { base, index, .. } => {
                 let bty = self.sub(base.ty);
                 self.cx.note_tuple_write(bty);

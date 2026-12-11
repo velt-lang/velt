@@ -36,9 +36,11 @@ impl FnLower<'_, '_> {
         let value =
             a.kind == hir::AdtKind::Struct && self.cx.value_struct(ty) && !self.cx.c_struct(ty);
         // With proxies an object of another type becomes a view instead (any_view.rs), and a
-        // trap's error would need a route out of the conversion.
+        // trap's error would need a route out of the conversion. A function with properties
+        // has no view (`add_proxiable`): it is filled from the function.
+        let viewless = value || self.cx.is_function_object(ty);
         if self.cx.hir.dyn_members.is_none()
-            || (self.cx.has_proxies() && !value)
+            || (self.cx.has_proxies() && !viewless)
             || self.record_fill >= super::any_record::FILL_DEPTH
             || !(a.kind == hir::AdtKind::Anon || value)
             || a.fields.is_empty()

@@ -1,0 +1,14 @@
+// As in object_view_refused_delete, through a type parameter's bound.
+interface Helper { isServer: boolean; ctx?: { url: string } }
+interface Q { h: Helper; x?: number }
+function clear<T extends { x?: number }>(t: T) {
+  t.x = undefined;
+}
+function main() {
+  const o = { h: { isServer: true, ctx: { url: "/" } }, x: 1 };
+  const u: unknown = o;
+  const c = u as Q;
+  clear(c);
+  console.log(c.x, c.h.isServer);
+}
+main();

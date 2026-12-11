@@ -1,0 +1,10 @@
+// A write through `any` of a value the object's own field can't hold: no views (#4709).
+interface Helper { isServer: boolean; ctx?: { url: string } }
+interface Q { h: Helper; x: number | string }
+function main() {
+  const o = { h: { isServer: true, ctx: { url: "/" } }, x: 1 };
+  const u: unknown = o;
+  const c = u as Q;
+  const a: any = c; a.x = "s"; console.log(c.x);
+}
+main();

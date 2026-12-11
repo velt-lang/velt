@@ -1,0 +1,30 @@
+// A field an object converted to an interface holds as an object of another layout (`deep` is
+// a `{ w }` where `Outer` has a `Deep`) is read through the interface as a view of the field's
+// own object (#4705): assigning a field of it through a variable holding it changes the object's
+// own, as in Node.
+interface Deep {
+  w: number;
+}
+
+interface Outer {
+  v: number;
+  deep: Deep;
+}
+
+interface Ctx {
+  outer: Outer;
+  run(): void;
+}
+
+function main(): void {
+  const two = { outer: { v: 1, deep: { w: 1 } }, run: () => {} };
+  const c = two as unknown as Ctx;
+  const o = c.outer;
+  o.v = 3;
+  console.log(c.outer.v, two.outer.v, o === c.outer);
+  // The field set through the interface holds the object written.
+  const next: Outer = { v: 7, deep: { w: 8 } };
+  c.outer = next;
+  next.v = 9;
+  console.log(c.outer.v, two.outer.v, c.outer === next);
+}

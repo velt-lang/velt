@@ -42,10 +42,12 @@ pub(crate) struct ObjectImpls {
     /// through `any`); `None`: it does not fit.
     made: FxHashMap<(DefId, DefId, Vec<TyId>, bool), Option<u32>>,
     /// The object types (and literal interface values) the program converts to `any`.
-    sources: Vec<TyId>,
+    pub(crate) sources: Vec<TyId>,
     seen: FxHashSet<TyId>,
     /// The interfaces (with their arguments) dynamic values are converted to.
     targets: Vec<(DefId, Vec<TyId>)>,
+    /// What decides whether conversions make views (`crate::object_view_demand::Views`).
+    pub(crate) views: crate::object_view_demand::Views,
     /// The interfaces whose values are cast to an extension (`shape as Named`, #379): the object
     /// types implementing one are sources, since the cast converts through `any`.
     downcast_from: FxHashSet<DefId>,
@@ -58,7 +60,9 @@ pub(crate) struct ObjectImpls {
     /// body is checked, `Ctx::some_iface_fillable`)?
     param_fillable: bool,
     /// The setters of fields read and written as a plain assignment converts them
-    /// (`Ctx::assign_setter`).
+    /// (`Ctx::assign_setter`), or through a view of the object's own field
+    /// (`Ctx::convert_setter`): a write into a part of the field is no refusal of the
+    /// implementation's (a copy's is the copy checks', a view's reaches the object).
     pub assign_setters: FxHashSet<DefId>,
     /// The functions made for the implementations (their methods, accessors, the closures in
     /// them, and those of the implementations they convert through): an implementation made
@@ -697,6 +701,9 @@ pub(crate) fn make_dynamic_object_impls(cx: &mut Ctx) {
             cx.note_dyn_object_target(t);
         }
     }
+    if params || cx.object_impls.views.generic {
+        cx.note_instantiated_view_targets();
+    }
     // The implementations made convert values themselves: a method whose function returns an
     // `any` converts its result to the interface's result type (`mk(): L3` filled by
     // `mk() { return inner(); }`), a new target, and an object literal they hold may be a new
@@ -752,6 +759,7 @@ pub(crate) fn make_dynamic_object_impls(cx: &mut Ctx) {
             }
         }
         if !made_any {
+            cx.match_view_targets();
             return;
         }
     }
@@ -777,7 +785,9 @@ fn dynamic_object_impl(cx: &mut Ctx, t: TyId, iface: DefId, args: &[TyId]) {
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     ObjectImpls {
-        made, sources, seen, targets, generic_targets, param_fillable, assign_setters, kept_fns,
+        made, sources, seen, targets, views, generic_targets,
+        param_fillable, assign_setters,
+        kept_fns,
         throw_checks, fresh_checks, downcast_from, widen, method_values,
     }
 }

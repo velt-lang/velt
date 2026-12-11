@@ -1,0 +1,10 @@
+// A function with properties of another type than the object's: no views (#4709).
+interface Helper { isServer: boolean; ctx?: { url: string } }
+interface Q { h: Helper; f: { (x: number): number; tag?: string } }
+function main() {
+  const o = { h: { isServer: true, ctx: { url: "/" } }, f: Object.assign((x: number) => x, { tag: "t" }) };
+  const u: unknown = o;
+  const c = u as Q;
+  c.f.tag = "w"; console.log(c.f.tag);
+}
+main();

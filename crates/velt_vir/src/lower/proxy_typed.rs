@@ -61,9 +61,15 @@ impl Cx<'_> {
         self.intern(TyKind::Adt(d, vec![]))
     }
 
-    /// Record that the program constructs a `Proxy`.
+    /// Record that the program constructs a `Proxy`. Those the `Proxy` module itself makes
+    /// don't count: its views exist only in a program that has proxiable types already, and the
+    /// one an array method runs on (`arrayMethodApply`) never reaches a typed value.
     pub(super) fn note_proxy_new(&mut self) {
-        self.facts.proxy_new = true;
+        let own = self.cur_def.is_some_and(|d| match self.hir.def(d) {
+            hir::Def::Fn(f) => f.name.starts_with(velt_common::std_module!(lang_proxy)),
+            _ => false,
+        });
+        self.facts.proxy_new |= !own;
     }
 
     /// Record an `AnyTo` to the concrete type `t` (rule 1 of #823's design: in a program that
@@ -144,6 +150,11 @@ impl Cx<'_> {
                 next.roots.insert(root);
             }
             TyKind::Adt(d, _) => {
+                // A function with properties (`#call`, a class value `#new`) is called, which
+                // a proxy of it can't be yet: its conversions stay the function itself.
+                if self.is_function_object(t) {
+                    return;
+                }
                 if matches!(self.hir.def(*d), hir::Def::Adt(a) if a.kind == AdtKind::Anon) {
                     next.proxy_types.insert(t);
                     next.boxes.insert(t);

@@ -367,6 +367,11 @@ impl FnCx<'_, '_> {
             self.cx.object_copies.makes_proxies = Some(false);
             return false;
         }
+        // Views of objects of other layouts (`crate::object_view_demand`) are typed proxies.
+        if self.cx.object_impls.views.expected {
+            self.cx.object_copies.makes_proxies = Some(true);
+            return true;
+        }
         struct Find(bool);
         impl<'a> velt_syntax::visit::Visit<'a> for Find {
             fn expr(&mut self, e: &'a ast::Expr) {

@@ -263,6 +263,16 @@ pub(crate) fn check(cx: &mut Ctx) {
         dynamic_records,
         ..
     } = std::mem::take(&mut cx.object_copies);
+    // Which writes there are decides whether views stay (`Ctx::views_refused`).
+    if cx.nothing_slots {
+        let std: FxHashSet<_> = (cx.modules.iter().filter(|m| m.is_std))
+            .map(|m| m.file)
+            .collect();
+        cx.object_impls.views.writes = (writes.iter())
+            .filter(|w| !std.contains(&w.span.file))
+            .map(|w| (w.ty, w.name.clone(), w.dynamic || w.view))
+            .collect();
+    }
     // Writes through record views count for the freeze checks only (`Write::view`): in the
     // copy checks each would cost a walk of every value seen as `any`. And only where a record
     // can be a view at all: the program converts a dynamic value to one.

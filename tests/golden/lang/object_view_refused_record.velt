@@ -1,0 +1,11 @@
+// A record of another type than the object's is converted at each read through a view, and would
+// lose the write: the program keeps the one copy it makes without views (#4709).
+interface Helper { isServer: boolean; ctx?: { url: string } }
+interface Q { h: Helper; r: Record<string, unknown> }
+function main() {
+  const o = { h: { isServer: true, ctx: { url: "/" } }, r: { a: 1 } as Record<string, number> };
+  const u: unknown = o;
+  const c = u as Q;
+  c.r["b"] = 2; console.log(Object.keys(c.r).length);
+}
+main();

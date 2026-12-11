@@ -1,0 +1,19 @@
+// The one object type of a union, as the target of a conversion out of `unknown`: a view of the
+// one object (#4709).
+interface Helper { isServer: boolean; ctx?: { url: string } }
+interface Holder { x: number; h: Helper }
+function main() {
+  const e = { x: 1, h: { isServer: true, ctx: { url: "/" } } };
+  const ue: unknown = e;
+  const g = ue as Holder | string;
+  if (typeof g !== "string") {
+    const r: any = g.h;
+    r.isServer = false;
+    g.x = 3;
+    console.log(g.h.isServer, e.h.isServer, e.x);
+  }
+  const n: unknown = "text";
+  const k = n as Holder | string;
+  console.log(typeof k === "string" ? k : "object");
+}
+main();

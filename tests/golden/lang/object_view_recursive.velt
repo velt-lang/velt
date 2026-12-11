@@ -1,0 +1,28 @@
+// Views at recursive object types, in a program another type gives views (#4709).
+interface Helper { isServer: boolean; ctx?: { url: string } }
+interface Holder { h: Helper }
+interface Item {
+  n: number;
+  label?: string;
+  next?: Item;
+}
+interface Full {
+  n: number;
+  label: string;
+  next?: Full;
+}
+function main() {
+  const tail: Full = { n: 2, label: "b" };
+  const o: Full = { n: 1, label: "a", next: tail };
+  const u: unknown = o;
+  const c = u as Item;
+  c.next!.n = 5;
+  c.n = 4;
+  console.log(o.n, tail.n, c.next === c.next, c.label);
+  const held = { h: { isServer: true, ctx: { url: "/" } } };
+  const uh: unknown = held;
+  const s: any = (uh as Holder).h;
+  s.isServer = false;
+  console.log(held.h.isServer);
+}
+main();
