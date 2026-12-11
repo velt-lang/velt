@@ -48,11 +48,14 @@ impl FnLower<'_, '_> {
 
     /// The program's normal end (`velt_main`'s, after module state went): std's table releases
     /// the identities of declared functions for the leak counters (fn_props_env.velt
-    /// `releaseAtExit`), in a program that may have made one and has the table checked. Not on a
-    /// JS host, which has no leak counters (nor the C library that asks for them).
+    /// `releaseAtExit`), in a program that may have made one and has the table checked. Sema
+    /// demanded it there: a build by units has all of std checked. Not on a JS host, which has no
+    /// leak counters (nor the C library that asks for them).
     pub(super) fn fn_props_exit(&mut self) {
         let name = velt_common::std_hook!(fn_props_exit);
-        let live = self.cx.std_hook_live(name).is_some();
+        let demanded = (self.cx.hir.hooks_demanded)
+            .contains(velt_common::std_hooks::hook_index::fn_props_exit);
+        let live = demanded && self.cx.std_hook_live(name).is_some();
         let js = super::host::js_host(&self.cx.target);
         if live && !js && (self.cx.boxing.any_writes || self.cx.fn_identity()) {
             self.fn_props_scoped(|lw| {

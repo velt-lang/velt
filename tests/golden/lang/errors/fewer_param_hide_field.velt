@@ -1,7 +1,0 @@
-// An object whose function field hides an optional parameter, converted to one whose field takes
-// it (#3038): the copy's function would drop the argument Node passes on.
-type O = { f: () => number };
-type P = { f: (x: number) => number };
-const o: O = { f: (x?: number) => x ?? -1 };
-const p: P = o;
-console.log("field " + p.f(6));

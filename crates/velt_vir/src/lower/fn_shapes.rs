@@ -14,7 +14,6 @@ use super::any_member::ST_OK;
 use super::glue::Glue;
 use super::kinds::ThunkKind;
 use super::operand::proj;
-use super::rt::Rt;
 use super::{cfunc, cint, Cx, FnLower, Work};
 use crate::vir::{self, BinOp, Callee, FuncId, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
@@ -124,14 +123,14 @@ impl FnLower<'_, '_> {
         Operand::Copy(proj(&fp, Proj::Field(0)))
     }
 
-    fn fn_length_of(&mut self, code: Operand) -> Operand {
+    pub(super) fn fn_length_of(&mut self, code: Operand) -> Operand {
         let glue = self.cx.fn_table(Glue::FnLength);
         let out = Place::local(self.temp(Ty::F64));
         self.call(Callee::Func(glue), vec![code], Some(out.clone()), false);
         Operand::Copy(out)
     }
 
-    fn fn_name_of(&mut self, code: Operand) -> Operand {
+    pub(super) fn fn_name_of(&mut self, code: Operand) -> Operand {
         let glue = self.cx.fn_table(Glue::FnName);
         let st = self.cx.str_ty();
         let vt = self.cx.ty(st);
@@ -181,7 +180,7 @@ impl FnLower<'_, '_> {
         self.switch_to(named);
         self.push_text(buf, ": ");
         let at = self.addr(name);
-        self.call_rt(Rt::StrbufPushStr, vec![buf.clone(), at], None);
+        self.push_str(buf, at);
         self.push_text(buf, "]");
         self.goto(done);
         self.switch_to(done);

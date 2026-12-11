@@ -1,9 +1,10 @@
 //! Large entries (at least [`crate::LARGE`] bytes, such as LLVM objects), one file each:
 //! `<kind>/large/<first 2 hex digits>/<rest of the hex key>`. A file's modification time is when
-//! it was last used. Writes go to a temporary file, synced, then renamed into place, so readers
-//! see a whole entry or none. A file starts with a [`HEADER`]: the value's length and checksum,
-//! checked on every read, so a file a crash left empty or a disk error damaged is a miss (and is
-//! removed, so the next build stores the entry again), never wrong code.
+//! it was last used. Writes go to a temporary file, then renamed into place, so readers see a
+//! whole entry or none. A file starts with a [`HEADER`]: the value's length and checksum,
+//! checked on every read, so a file a crash left empty, cut short or zeroed (writes are not
+//! synced) or a disk error damaged is a miss (and is removed, so the next build stores the entry
+//! again), never wrong code.
 
 use std::fs;
 use std::io::{Read, Write};
@@ -206,11 +207,10 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let tmp = dir.join(format!(".{name}.{}.{n}.tmp", std::process::id()));
-    // Synced before the rename: otherwise a power loss can leave the renamed file empty.
-    let written = fs::File::create(&tmp).and_then(|mut f| {
-        f.write_all(bytes)?;
-        f.sync_all()
-    });
+    // Not synced: a power loss can leave the renamed file empty, cut short or zeroed, which the
+    // header's length and checksum make a miss. A sync per entry (`F_FULLFSYNC` on macOS) cost
+    // a first build that stores a few dozen entries a fifth of its time.
+    let written = fs::File::create(&tmp).and_then(|mut f| f.write_all(bytes));
     let renamed = written.and_then(|()| fs::rename(&tmp, path));
     if renamed.is_err() {
         let _ = fs::remove_file(&tmp);

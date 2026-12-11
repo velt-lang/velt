@@ -1,0 +1,349 @@
+// velt/lang/hooks (internal): a foreign event loop hosts the executor on the process's first
+// thread, worker 0 (#2187 step 9, docs/internals/design/foreign-loop.md), in the style of an
+// embedder of libuv (`uv_run(UV_RUN_NOWAIT)`, `uv_backend_timeout`, `uv_backend_fd`).
+// `ForeignLoop.run(loop, wake)`, from a task on the first thread, asks for it (`request`); the
+// next time worker 0 has nothing to run, its park calls `loop` instead of waiting in its reactor
+// (`enter`), with no task's poll on the stack. `loop` is the foreign loop (a GUI toolkit's, a
+// game's, an embedding host's), which calls `ForeignLoop.runReady()`
+// (sched_foreign_loop_turn.velt) whenever it wakes: worker 0 then takes its steps until it would
+// park, and there goes back to the foreign loop (`back`) instead of waiting, its park word left
+// up, with the ms until its next timer.
+//
+// While worker 0 is in the foreign loop, what would have woken it reaches that loop in one of two
+// ways (the run's wake, data: no Velt code runs on the thread that wakes it):
+// - `WAKE_NONE`: the foreign loop watches worker 0's reactor descriptor itself
+//   (`ForeignLoop.fd()`: an epoll descriptor, readable when a socket of worker 0's is ready or
+//   another thread woke it, whose eventfd is in the same epoll) and wakes at the timeout
+//   `runReady()` returned.
+// - `WAKE_CALLBACK` (a C function called with its context) or `WAKE_DESCRIPTOR` (an 8-byte write
+//   of 1 to a descriptor the loop polls): the relay (foreign_loop_linux.velt), a thread that
+//   watches worker 0's reactor and its next deadline while worker 0 is in the foreign loop, calls
+//   it (`wakeBegin`, `wakeEnd`). Worker 0 arms the relay each time it goes back to the loop and
+//   disarms it when `runReady()` starts, through the functions `request` was given: only
+//   velt/task's `ForeignLoop` imports the relay's module, so a program without it has none of it.
+//
+// Runs nest: a step inside one may find another asked for (a modal loop), which its park enters
+// in turn; the innermost run's wake is the one called. Runs asked for before any is entered are
+// entered in the order they were asked for, each inside the one before. Only worker 0 reads or writes this
+// module's thread-local state; the relay reads `WAKE` and the request a wake names, counted in
+// `CALLS`, so that a run's end frees its request only after them.
+
+import { addressCall, addressCallWord, atomicSpinHint } from "velt/lang/intrinsics";
+import * as dbg from "./sched_debug";
+import * as end from "./sched_end";
+import * as m from "./sched_mem";
+import * as q from "./sched_queue";
+import * as rt from "./sched_root";
+import * as t from "./sched_task";
+import * as wk from "./sched_wake";
+
+/** Wakes: none (the loop watches `ForeignLoop.fd()`), a C callback, a descriptor. */
+export const WAKE_NONE: u32 = 0;
+export const WAKE_CALLBACK: u32 = 1;
+export const WAKE_DESCRIPTOR: u32 = 2;
+
+// A request (a run asked for, then entered): the next pending one or, entered, the run around it;
+// its wake's kind and two words (a callback's function and context, a descriptor); the job (the
+// function that runs `loop` and gives its result to the task that asked, taking `JOB_ARG`).
+const Q_NEXT: usize = 0;
+const Q_KIND: usize = 8;
+const Q_A: usize = 16;
+const Q_B: usize = 24;
+const Q_JOB: usize = 32;
+const Q_JOB_ARG: usize = 40;
+const Q_SIZE: usize = 48;
+
+/** The runs entered and not returned from (worker 0's). */
+const DEPTH = new ThreadLocal<u64>(0);
+/** `DEPTH`, for other threads (whether worker 0 is lent). */
+const ACTIVE = new Atomic<u64>(0);
+/** The requests not entered yet, first asked first, and the last of them. */
+const PENDING = new ThreadLocal<u64>(0);
+const PENDING_LAST = new ThreadLocal<u64>(0);
+/** The innermost run's request: its wake is the one called. */
+const WAKE = new Atomic<u64>(0);
+/** Wakes in flight that read `WAKE` (`wakeBegin`, `wakeEnd`). */
+const CALLS = new Atomic<u64>(0);
+/** The park went back to the foreign loop (`back`): `runReady()` returns. */
+const BACK = new ThreadLocal<bool>(false);
+/** The timeout `back` noted: ms until worker 0's next timer, -1 for none. */
+const TIMEOUT = new ThreadLocal<i64>(-1);
+/** Whether a run was entered (a `runReady()` outside one is then a late wake, not a misuse). */
+const RAN = new ThreadLocal<bool>(false);
+/** The run depth whose `runReady()` runs now (0: none). */
+const TURN_AT = new ThreadLocal<u64>(0);
+/**
+ * The root of `main`'s compiled `MainFailed` and `MainFinish` and its state (`schedForeignRoot`;
+ * 0: not handed, or the root's outcome looked at already).
+ */
+const ROOT_FAILED = new ThreadLocal<u64>(0);
+const ROOT_FINISH = new ThreadLocal<u64>(0);
+const ROOT_STATE = new ThreadLocal<u64>(0);
+/** The relay's `arm(ms)` and `disarm()` (C functions' addresses, `request`'s). */
+const ARM = new ThreadLocal<u64>(0);
+const DISARM = new ThreadLocal<u64>(0);
+
+/**
+ * Worker 0's park lends its wait (`e` is worker 0, with a run entered or asked for): the park
+ * calls `enter` or `back` instead of waiting in its reactor.
+ */
+export function hosting(e: usize): bool {
+  return (DEPTH.get() | PENDING.get()) !== 0 && e === t.main();
+}
+
+/** Is worker 0 lent to a foreign loop (from any thread)? */
+export function lent(): bool {
+  return ACTIVE.load("relaxed") !== 0;
+}
+
+/** Is this the first thread, worker 0? */
+export function onFirst(): bool {
+  const g = t.main();
+  return g !== 0 && t.here() === g;
+}
+
+/**
+ * A run asked for by a task on worker 0: `job(jobArg)` (a C function's address: it calls `loop`
+ * and gives its result to the task) runs in place of worker 0's wait, woken by a wake of `kind`
+ * with `a` and `b`; `arm(ms)` and `disarm()` (C functions' addresses) arm the relay as worker 0
+ * goes back to the loop with its next timer due in `ms`, and disarm it as `runReady()` starts.
+ * False off worker 0 (nothing is kept then).
+ */
+export function request(
+  kind: u32,
+  a: u64,
+  b: u64,
+  job: usize,
+  jobArg: usize,
+  arm: usize,
+  disarm: usize,
+): bool {
+  const g = t.main();
+  if (!onFirst()) {
+    return false;
+  }
+  ARM.set(arm as u64);
+  DISARM.set(disarm as u64);
+  const q = m.zeroed(Q_SIZE);
+  m.st(q + Q_KIND, kind as usize);
+  m.st(q + Q_A, a as usize);
+  m.st(q + Q_B, b as usize);
+  m.st(q + Q_JOB, job);
+  m.st(q + Q_JOB_ARG, jobArg);
+  const last = PENDING_LAST.get() as usize;
+  if (last === 0) {
+    PENDING.set(q as u64);
+  } else {
+    m.st(last + Q_NEXT, q);
+  }
+  PENDING_LAST.set(q as u64);
+  // The program waits for the run as for a pending timer.
+  end.keepAcquire(g);
+  return true;
+}
+
+/** Worker 0's reactor block (0 before the executor starts): where the relay and `fd()` look. */
+export function reactorBlock(): usize {
+  const g = t.main();
+  return g === 0 ? 0 : m.ld(m.ld(g + t.E_IO));
+}
+
+/** The relay's `arm(ms)`: it watches worker 0's reactor until `ms` from now (-1: no deadline). */
+function arm(ms: i64): void {
+  // SAFETY: `request`'s `arm`, a C function taking one 64-bit word and returning nothing.
+  unsafe {
+    addressCallWord(ARM.get() as usize, ms as u64);
+  }
+}
+
+/** The relay's `disarm()`. */
+function disarm(): void {
+  // SAFETY: `request`'s `disarm`, a C function returning nothing; the word it is passed is
+  // ignored.
+  unsafe {
+    addressCallWord(DISARM.get() as usize, 0);
+  }
+}
+
+/** Is a run asked for and not entered yet? */
+export function pending(): bool {
+  return PENDING.get() !== 0;
+}
+
+/**
+ * Worker 0's park enters the run asked for first, its park word up and its next timer due in `ms`
+ * (-1: none): the job runs `loop`, which waits for worker 0 until its first `runReady()`, then the
+ * run ends. Returns once the job returned.
+ */
+export function enter(ms: i64): void {
+  const q = PENDING.get() as usize;
+  const next = m.ld(q + Q_NEXT);
+  PENDING.set(next as u64);
+  if (next === 0) {
+    PENDING_LAST.set(0);
+  }
+  m.st(q + Q_NEXT, WAKE.load("relaxed") as usize);
+  WAKE.store(q as u64, "seqcst");
+  const depth = DEPTH.get() + 1;
+  DEPTH.set(depth);
+  RAN.set(true);
+  ACTIVE.store(depth, "release");
+  // The outer run's `runReady()` (if any) goes on once this run ends.
+  const turnAt = TURN_AT.get();
+  arm(ms);
+  // SAFETY: `request`'s job, a C function taking and returning a pointer-sized value, with its
+  // argument; called once.
+  unsafe {
+    addressCall(m.ld(q + Q_JOB), m.ld(q + Q_JOB_ARG));
+  }
+  disarm();
+  TURN_AT.set(turnAt);
+  DEPTH.set(depth - 1);
+  ACTIVE.store(depth - 1, "release");
+  // Sequentially consistent, against `wakeBegin`'s count and then load: either it sees the outer
+  // run's request, or this sees its count and waits for it.
+  WAKE.store(m.ld(q + Q_NEXT) as u64, "seqcst");
+  while (CALLS.load("seqcst") !== 0) {
+    atomicSpinHint();
+  }
+  m.release(q, Q_SIZE);
+  end.keepRelease(t.main());
+  // Back inside the outer run's step (if any), which goes on.
+  BACK.set(false);
+}
+
+/**
+ * The park of a step would wait, with nothing to run and the next timer due in `ms` (-1: none):
+ * it goes back to the foreign loop instead, its park word left up.
+ */
+export function back(ms: i64): void {
+  TIMEOUT.set(ms);
+  BACK.set(true);
+  arm(ms);
+}
+
+/**
+ * `ForeignLoop.runReady()` may run now: on worker 0, in a run, and not already running for this
+ * run. 1: it may; 0: not in a run, and none ran; 4: not in a run, after one ended (a late wake the
+ * foreign loop delivers once its loop returned); 2: not now (a `runReady()` of this run is on the
+ * stack, under which every poll of worker 0's tasks during a run is); 3: not on the first thread.
+ */
+export function mayTurn(): u32 {
+  if (!onFirst()) {
+    return 3;
+  }
+  const depth = DEPTH.get();
+  if (depth === 0) {
+    return RAN.get() ? 4 : 0;
+  }
+  if (TURN_AT.get() === depth) {
+    return 2;
+  }
+  return 1;
+}
+
+/** `runReady()` of the innermost run starts: the relay stands down. */
+export function turnBegin(): void {
+  TURN_AT.set(DEPTH.get());
+  BACK.set(false);
+  disarm();
+  dbg.hostingTurn();
+}
+
+/** Did the step's park go back to the foreign loop? */
+export function wentBack(): bool {
+  return BACK.get();
+}
+
+/** `runReady()` ends: the timeout its park noted. */
+export function turnEnd(): i64 {
+  TURN_AT.set(0);
+  BACK.set(false);
+  return TIMEOUT.get();
+}
+
+/**
+ * The relay is about to wake the foreign loop (from its thread): the innermost run's request,
+ * whose wake it calls (`wakeKind`, `wakeA`, `wakeB`), or 0 when no run is left; `wakeEnd` after.
+ */
+export function wakeBegin(): usize {
+  CALLS.add(1, "seqcst");
+  return WAKE.load("seqcst") as usize;
+}
+
+/** The kind of request `q`'s wake (`WAKE_*`). */
+export function wakeKind(q: usize): u32 {
+  return m.ld(q + Q_KIND) as u32;
+}
+
+/** The first word of request `q`'s wake: a callback's function, a descriptor. */
+export function wakeA(q: usize): usize {
+  return m.ld(q + Q_A);
+}
+
+/** The second word of request `q`'s wake: a callback's context. */
+export function wakeB(q: usize): usize {
+  return m.ld(q + Q_B);
+}
+
+/** The relay is done with the request `wakeBegin` gave. */
+export function wakeEnd(): void {
+  CALLS.sub(1, "release");
+}
+
+/**
+ * Lowering's hook before `schedBlockOn` runs the root of `main`, in a program that may lend
+ * worker 0 to a foreign loop (velt_vir entry_foreign.rs): its `MainFailed` (`(state) -> u32`,
+ * whether it failed, with no effect) and `MainFinish` (`(state) -> i32`, the uncaught error and
+ * the exit code), and its state.
+ */
+export function schedForeignRoot(failed: usize, finish: usize, state: usize): void {
+  ROOT_FAILED.set(failed as u64);
+  ROOT_FINISH.set(finish as u64);
+  ROOT_STATE.set(state as u64);
+}
+
+/**
+ * The root of `main` left while worker 0 is lent to a foreign loop (sched_park.velt `parkable`),
+ * which `schedBlockOn`, under it on the stack, waits for: a root that failed (threw, or returned
+ * an exit code other than 0) ends the program now, with the code after it (the uncaught error),
+ * as Node ends one with work pending; one that returned 0 lets the program go on. Looked at once.
+ */
+export function rootLeft(): void {
+  const failed = ROOT_FAILED.get() as usize;
+  if (failed === 0) {
+    return;
+  }
+  ROOT_FAILED.set(0);
+  const state = ROOT_STATE.get() as usize;
+  // SAFETY: lowering's `MainFailed`, a C function taking the root's state and returning a `u32`
+  // (its low 32 bits), which writes nothing.
+  if (((unsafe { addressCall(failed, state) }) & 0xffffffff) === 0) {
+    return;
+  }
+  // SAFETY: lowering's `MainFinish`, a C function taking the root's state and returning an `i32`
+  // (its low 32 bits), run once: the program ends after it.
+  const code = (unsafe { addressCall(ROOT_FINISH.get() as usize, state) } as u32) as i32;
+  rt.finishFailed();
+  process.exit(code);
+}
+
+/**
+ * An exported function returns to C (lowering's hook after its call): called by the foreign loop
+ * on worker 0 between `runReady()`s (a toolkit's event handler), what it made ready there (a
+ * spawn, a wake, output) wakes the loop, as another thread's wake would: its output is handed
+ * off, and a task it queued takes worker 0's park word down (`unpark`, whose eventfd write the
+ * relay or a loop watching `ForeignLoop.fd()` sees). Nothing elsewhere: on another thread the
+ * tasks go to worker 0's inbox, which wakes it, and inside a `runReady()` they run in its steps.
+ */
+export function calledBack(): void {
+  const depth = DEPTH.get();
+  if (depth === 0 || TURN_AT.get() === depth || !onFirst()) {
+    return;
+  }
+  const g = t.main();
+  wk.handOffOutput();
+  if (m.load(g + t.E_INBOX) !== 0 || q.any(g)) {
+    wk.unpark(g);
+  }
+}

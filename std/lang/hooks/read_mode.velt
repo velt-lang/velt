@@ -50,7 +50,7 @@ function st64(p: usize, v: u64): void {
   }
 }
 
-/** 1 when this thread is in read mode, else 0 (`velt_rt_lk_mode`). */
+/** 1 when this thread is in read mode, else 0. */
 export function lkMode(): u8 {
   return inRead(h.reader()) ? 1 : 0;
 }
@@ -116,7 +116,7 @@ function dropWith(r: usize, p: usize, drop: usize): void {
 }
 
 /**
- * The last reference to the lock-set object `p` goes (`velt_rt_free_after_reads`): freed with
+ * The last reference to the lock-set object `p` goes (`freeAfterReads`): freed with
  * `drop` now, or, in read mode, once this thread's outermost read ends.
  */
 export function freeAfterReads(p: usize, drop: usize): void {
@@ -162,7 +162,7 @@ export function refuseInRead(method: string): void {
   }
 }
 
-/** About to write the lock-set object whose count word is at `p` (`velt_rt_lk_write`). */
+/** About to write the lock-set object whose count word is at `p`. */
 export function lkWrite(p: usize): void {
   const r = h.reader();
   if (!inRead(r)) {
@@ -187,7 +187,7 @@ function leaveTo(r: usize): u64 {
 
 /**
  * The reader's own lock-set object `obj`, whose count word is at `p` (`LOCAL` set), is
- * transferred out of a `read` callback (`velt_rt_lk_leave`): the bit goes once it reaches code
+ * transferred out of a `read` callback (`lkLeave`): the bit goes once it reaches code
  * outside read mode; one a nested callback stores outside every read keeps it until this thread's
  * outermost read ends, with one more reference, which `drop` releases then. `keeps`: std's
  * transfer map's answer for the transfer under way (1: it keeps what the caller holds).
@@ -207,7 +207,7 @@ export function lkLeave(p: usize, obj: usize, drop: usize, keeps: u8): void {
   leaveAfterReads(r, p, obj, drop);
 }
 
-/** A transfer keeping what the caller holds moves the reader's own object at `p` (`velt_rt_lk_keep_made`). */
+/** A transfer keeping what the caller holds moves the reader's own object at `p`. */
 export function lkKeepMade(p: usize): void {
   const r = h.reader();
   if ((h.depth(r) as u64) > leaveTo(r) && !leaving(r, p)) {
@@ -215,7 +215,7 @@ export function lkKeepMade(p: usize): void {
   }
 }
 
-/** A value transferred out of a `read` callback holds the reader's own object `obj` (`velt_rt_lk_share_made`). */
+/** A value transferred out of a `read` callback holds the reader's own object `obj`. */
 export function lkShareMade(p: usize, obj: usize, drop: usize): void {
   const r = h.reader();
   if ((h.depth(r) as u64) > leaveTo(r) || leaving(r, p)) {
@@ -249,7 +249,7 @@ function leaveAfterReads(r: usize, p: usize, obj: usize, drop: usize): void {
   waits(r);
 }
 
-/** 1 when a store in these reads kept the object `obj` as itself, else 0 (`velt_rt_lk_kept_before`). */
+/** 1 when a store in these reads kept the object `obj` as itself, else 0. */
 export function lkKeptBefore(obj: usize): u8 {
   return keptHas(h.reader(), obj) ? 1 : 0;
 }

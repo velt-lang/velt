@@ -1,0 +1,110 @@
+// A generator's `return(v)` through `any` (issue #4479) where JavaScript's answer depends on how
+// the close ends: a `return;` in a `finally` makes the value `undefined` (one not taken leaves
+// `v`); an async generator awaits `v` first, and a `v` that rejects closes the generator and
+// rejects with its error; a generator that calls its own `return` while it runs throws
+// `TypeError: Generator is already running`, with a value or without. Node twin:
+// any_generator_return_finally.mjs.
+function* early(): Generator<number> {
+  try {
+    yield 1;
+    yield 2;
+  } finally {
+    console.log("fin");
+    return;
+  }
+}
+
+function* maybe(stop: boolean): Generator<number> {
+  try {
+    yield 1;
+  } finally {
+    if (stop) {
+      return;
+    }
+    console.log("kept");
+  }
+}
+
+function* nested(): Generator<number> {
+  try {
+    try {
+      yield 1;
+    } finally {
+      console.log("inner");
+      return;
+    }
+  } finally {
+    console.log("outer");
+  }
+}
+
+async function* asyncEarly(): AsyncGenerator<number> {
+  try {
+    yield 1;
+  } finally {
+    console.log("async fin");
+    return;
+  }
+}
+
+async function* asyncPlain(): AsyncGenerator<number> {
+  try {
+    yield 1;
+    yield 2;
+  } finally {
+    console.log("async plain fin");
+  }
+}
+
+let me: any = undefined;
+
+function* selfish(withValue: boolean): Generator<number> {
+  try {
+    if (withValue) {
+      me.return(1);
+    } else {
+      me.return();
+    }
+  } catch (e) {
+    const err: any = e;
+    console.log("caught", err instanceof TypeError, err.message);
+  }
+  yield 7;
+}
+
+async function main(): Promise<void> {
+  const g: any = early();
+  g.next();
+  console.log(g.return(42));
+  console.log(g.next());
+  const kept: any = maybe(false);
+  kept.next();
+  console.log(kept.return("v"));
+  const stopped: any = maybe(true);
+  stopped.next();
+  console.log(stopped.return("v"));
+  const n: any = nested();
+  n.next();
+  console.log(n.return(3));
+  const a: any = asyncEarly();
+  await a.next();
+  console.log(await a.return(9));
+  const p: any = asyncPlain();
+  await p.next();
+  console.log(await p.return(Promise.resolve(5)));
+  const q: any = asyncPlain();
+  await q.next();
+  try {
+    await q.return(Promise.reject(new Error("rej")));
+  } catch (e) {
+    const err: any = e;
+    console.log("rejected", err.message);
+  }
+  console.log(await q.next());
+  me = selfish(true);
+  console.log(me.next());
+  me = selfish(false);
+  console.log(me.next());
+}
+
+main();

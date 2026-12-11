@@ -1,0 +1,37 @@
+// `console.log` with a format string known only when the program runs, in the `catch` of a `try`
+// whose body throws nothing typed: its variable is `never`, and a `TypeError` when the `catch`
+// checks the same either way, as a write to a frozen array throws one. The line takes its
+// arguments the same way with either type, so the writes' errors are caught. The Node twin is
+// console_format_catch.mjs.
+function writes(xs: number[], tag: string): void {
+  try {
+    xs[0] = 7;
+  } catch (e) {
+    console.log(tag, "caught", e.message);
+  }
+  try {
+    xs.push(1);
+  } catch (e) {
+    console.log(tag, "push", e.name);
+  }
+  const line = tag + " %s!";
+  try {
+    xs.unshift(2);
+  } catch (e) {
+    console.log(line, e.message);
+  }
+  try {
+    xs[0] = 8;
+  } catch (e) {
+    console.log(line, e.name, 1, true);
+  }
+  console.log(tag, xs.length, xs[0]);
+}
+
+const open: number[] = [5];
+const frozen: number[] = [5];
+if (Math.random() < 2) {
+  Object.freeze(frozen);
+}
+writes(open, "open");
+writes(frozen, "frozen");

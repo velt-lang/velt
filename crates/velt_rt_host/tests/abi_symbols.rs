@@ -70,16 +70,11 @@ fn table_covers_the_documented_abi() {
         .filter(|n| n != "velt_rt_wasm" && !not_ours.contains(n))
         .collect();
     // That the tables were read at all, not how big the native ABI is: it shrinks as std takes
-    // it over (#2196; 20 rows were left after std's strings took theirs).
-    assert!(documented.len() >= 10, "found only {documented:?}");
+    // it over (#2196).
+    assert!(documented.len() >= 3, "found only {documented:?}");
     // A few rows of both tables: a parse that drops rows misses one (when std takes one over,
     // name another).
-    for known in [
-        "velt_rt_exit",
-        "velt_rt_alloc",
-        "velt_rt_str_concat",
-        "velt_rt_strbuf_new",
-    ] {
+    for known in ["velt_rt_alloc", "velt_rt_realloc", "velt_rt_free"] {
         assert!(
             documented.contains(known),
             "{known} not read from the tables"

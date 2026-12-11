@@ -693,7 +693,7 @@ impl FnLower<'_, '_> {
     /// The owned value `v` of type `ty`, which code changing the caller's containers returned
     /// (counted by the counts outside read mode; `hand_ok`), handed to the reader: each
     /// lock-set object it refers to that the reader did not make loses that reference by those
-    /// counts, freed once the reads end when it was the last (`velt_rt_free_after_reads`), and
+    /// counts, freed once the reads end when it was the last (`freeAfterReads`), and
     /// the reader borrows it uncounted, as it borrows the store's. One the reader made
     /// (`LOCAL`) stays counted.
     pub(super) fn hand_to_reader(&mut self, v: &Operand, ty: TyId) {

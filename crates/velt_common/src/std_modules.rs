@@ -117,11 +117,16 @@ table! {
     lang_hooks_mutex_slow => "lang/hooks/mutex_slow",
     lang_hooks_mutex_held => "lang/hooks/mutex_held",
     lang_hooks_heap => "lang/hooks/heap",
+    lang_hooks_exit => "lang/hooks/exit",
     lang_hooks_iter => "lang/hooks/iter",
     lang_hooks_json => "lang/hooks/json",
     lang_hooks_json_replace => "lang/hooks/json_replace",
     lang_hooks_locale_case => "lang/hooks/locale_case",
     lang_hooks_locale_compare => "lang/hooks/locale_compare",
+    lang_hooks_console_format_plan => "lang/hooks/console_format_plan",
+    lang_hooks_console_format_scalars => "lang/hooks/console_format_scalars",
+    lang_hooks_console_format_typed => "lang/hooks/console_format_typed",
+    lang_hooks_console_format_value => "lang/hooks/console_format_value",
     lang_hooks_inspect => "lang/hooks/inspect",
     lang_hooks_inspect_cycles => "lang/hooks/inspect_cycles",
     lang_hooks_inspect_layout => "lang/hooks/inspect_layout",
@@ -155,9 +160,11 @@ table! {
     lang_hooks_sched_all => "lang/hooks/sched_all",
     lang_hooks_sched_blocking => "lang/hooks/sched_blocking",
     lang_hooks_sched_cells => "lang/hooks/sched_cells",
+    lang_hooks_sched_foreign_loop => "lang/hooks/sched_foreign_loop",
     lang_hooks_sched_host => "lang/hooks/sched_host",
     lang_hooks_sched_io => "lang/hooks/sched_io",
     lang_hooks_sched_node_report => "lang/hooks/sched_node_report",
+    lang_hooks_sched_node_handed => "lang/hooks/sched_node_handed",
     lang_hooks_sched_node_transfer => "lang/hooks/sched_node_transfer",
     lang_hooks_sched_race => "lang/hooks/sched_race",
     lang_hooks_sched_share => "lang/hooks/sched_share",
@@ -165,6 +172,7 @@ table! {
     lang_hooks_sched_share_alias => "lang/hooks/sched_share_alias",
     lang_hooks_sched_spawn => "lang/hooks/sched_spawn",
     lang_hooks_sched_yield => "lang/hooks/sched_yield",
+    lang_hooks_str_core => "lang/hooks/str_core",
     lang_hooks_str_key => "lang/hooks/str_key",
     lang_hooks_str_order => "lang/hooks/str_order",
     lang_hooks_panic => "lang/hooks/panic",
@@ -176,6 +184,7 @@ table! {
     lang_hooks_tuple_view => "lang/hooks/tuple_view",
     lang_hooks_uncaught => "lang/hooks/uncaught",
     lang_hooks_unwind => "lang/hooks/unwind",
+    lang_hooks_views => "lang/hooks/views",
     lang_hooks_weak => "lang/hooks/weak",
     lang_import_meta => "lang/import_meta",
     /// The compiler's intrinsics, declared (`@intrinsic declare function`; std-layout.md §10).
@@ -213,6 +222,8 @@ table! {
     lang_symbol => "lang/symbol",
     lang_symbol_registry => "lang/symbol/registry",
     lang_this_fn => "lang/this_fn",
+    lang_this_fn_declared => "lang/this_fn/declared",
+    lang_this_fn_literal_method => "lang/this_fn/literal_method",
     lang_typed_array => "lang/typed_array",
     lang_typed_array_apply_list => "lang/typed_array/apply_list",
     lang_typed_array_base => "lang/typed_array/base",
@@ -222,6 +233,7 @@ table! {
     lang_typed_array_core => "lang/typed_array/core",
     lang_typed_array_native_inspect => "lang/typed_array/native_inspect",
     lang_typed_array_named_inspect => "lang/typed_array/named_inspect",
+    lang_typed_array_typed_inspect => "lang/typed_array/typed_inspect",
 
     // Modules and their files that lowering and the checks know.
     collections => "collections",
@@ -240,6 +252,7 @@ table! {
     ffi_c_function => "ffi/c_function",
     ffi_native_callback => "ffi/native_callback",
     ffi_callback_context => "ffi/callback_context",
+    ffi_c_str => "ffi/c_str",
     ffi_callback_slots => "ffi/callback_slots",
     ffi_str_bytes => "ffi/str_bytes",
     ffi_c_string => "ffi/c_string",
@@ -282,6 +295,7 @@ table! {
     test_registry => "test/registry",
     test_run => "test/run",
     text_regex_regexp => "text/regex/regexp",
+    text_regex_regexp_inspect => "text/regex/regexp_inspect",
     text_regex_regexp_match => "text/regex/regexp_match",
     text_regex_string_methods => "text/regex/string_methods",
     text_string_builder => "text/string_builder",
@@ -335,17 +349,52 @@ pub const PROXY_MODULES: [&str; 5] = [
     "std/lang/proxy/traps",
 ];
 
+/// The array methods a proxy of an array runs generically (std/lang/proxy/array_names.velt's
+/// `arrayMethodName`): a call `o.m(args)` through `any` with one of these names throws what
+/// `[PROXY_GET]` and `[PROXY_ARRAY_CALL]` throw (sema `proxy.rs`, lowering's
+/// `proxy_member_call.rs`).
+pub const PROXY_ARRAY_METHODS: [&str; 18] = [
+    "push",
+    "pop",
+    "shift",
+    "unshift",
+    "splice",
+    "map",
+    "filter",
+    "forEach",
+    "some",
+    "every",
+    "find",
+    "includes",
+    "indexOf",
+    "lastIndexOf",
+    "join",
+    "slice",
+    "reverse",
+    "sort",
+];
+
+/// The member names a call `o.m(args)` on a proxy of a function reads itself (`call`, `apply`
+/// and `bind`, velt_vir `proxy_apply.rs` `proxy_fn_keys`): such a call is left to the proxy's
+/// call slot.
+pub const PROXY_FN_KEYS: [&str; 3] = ["call", "apply", "bind"];
+
 /// The standard library modules that call functions through `any` on their caller's behalf
-/// (`callOn` for `o[k](...)`, a `ThisFn`'s `apply`, `Reflect.set`'s write, which runs a setter, a
+/// (`callOn` for `o[k](...)`, a `ThisFn`'s `apply`, an object literal's method read as a value
+/// (`literalMethod`), `Reflect.set`'s write, which runs a setter, a
 /// helper's `toArray()` for a spread of an `any`, a generator's `next()` and `return()` for a
-/// spread or an array pattern of one):
+/// spread or an array pattern of one, the callback or comparator of an array method run on a
+/// proxy):
 /// their calls through `any` throw as a user module's do (sema `throws/any_calls.rs`, lowering's
 /// `any_threw.rs`), so the function's error reaches the caller.
-pub const ANY_CALL_MODULES: [&str; 4] = [
+pub const ANY_CALL_MODULES: [&str; 7] = [
     "std/lang/this_fn",
+    "std/lang/this_fn/literal_method",
     "std/lang/proxy/reflect",
     "std/lang/hooks/any_values",
     "std/lang/hooks/any_generators",
+    "std/lang/proxy/array_visit",
+    "std/lang/proxy/array_order",
 ];
 
 /// The import specifier of table entry `name`: `std_specifier!(jsx)` is `"velt/jsx"`.
@@ -358,6 +407,10 @@ macro_rules! std_specifier {
 
 /// The file listing the prelude's modules in load order, below the std root.
 pub const PRELUDE_INDEX: &str = "prelude/index.velt";
+
+/// The file listing the prelude's modules loaded on use (#2248), below the std root, in the same
+/// form as [`PRELUDE_INDEX`] ([`prelude_order`] reads it). Optional: a std without it has none.
+pub const PRELUDE_ON_USE: &str = "prelude/on_use.velt";
 
 /// The prelude's modules in load order, as `prelude/index.velt` (`index_src`) lists them: one
 /// side-effect import per module (`import "./array";`), comments and blank lines between. Each
@@ -468,6 +521,19 @@ mod tests {
     }
 
     #[test]
+    fn the_proxy_array_methods_are_std_s() {
+        let file =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std/lang/proxy/array_names.velt");
+        let text = std::fs::read_to_string(file).expect("array_names.velt");
+        let named: Vec<&str> = text
+            .split("key === \"")
+            .skip(1)
+            .filter_map(|s| s.split('"').next())
+            .collect();
+        assert_eq!(named, PROXY_ARRAY_METHODS);
+    }
+
+    #[test]
     fn specifiers() {
         assert_eq!(specifier("std/fs").as_deref(), Some("velt/fs"));
         assert_eq!(specifier("std/fs/index").as_deref(), Some("velt/fs"));
@@ -492,6 +558,11 @@ mod tests {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std/prelude");
         let src = std::fs::read_to_string(dir.join("index.velt")).expect("std/prelude/index.velt");
         let mut listed = prelude_order(&src).expect("std/prelude/index.velt");
+        // The modules loaded on use (#2248) are listed there instead, not in both.
+        let on_use = std::fs::read_to_string(dir.join("on_use.velt"));
+        let on_use = prelude_order(&on_use.expect("std/prelude/on_use.velt"))
+            .expect("std/prelude/on_use.velt");
+        listed.extend(on_use);
         let mut files: Vec<String> = std::fs::read_dir(&dir)
             .expect("std/prelude")
             .flatten()
@@ -501,13 +572,13 @@ mod tests {
                     .strip_suffix(".velt")
                     .map(str::to_string)
             })
-            .filter(|f| f != "index")
+            .filter(|f| f != "index" && f != "on_use")
             .collect();
         listed.sort();
         files.sort();
         assert_eq!(
             listed, files,
-            "std/prelude/index.velt must list every prelude file once"
+            "std/prelude/index.velt or on_use.velt must list every prelude file once"
         );
     }
 

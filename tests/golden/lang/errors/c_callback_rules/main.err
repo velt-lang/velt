@@ -1,17 +1,21 @@
-main.velt:17:13: error: `new NativeCallback` needs its C function type: `new NativeCallback<F>(closure)`
+main.velt:28:13: error: `new NativeCallback` needs its C function type: `new NativeCallback<F>(closure)`
   = note: `F` is the C callback's type, with a `CallbackContext` parameter for its user data
-main.velt:18:32: error: `(i32) => void` has 0 `CallbackContext` parameters; a `NativeCallback`'s type has one
+main.velt:29:32: error: `(i32) => void` has 0 `CallbackContext` parameters; a `NativeCallback`'s type has one
   = note: it is the user data C passes back (`void *user_data`), which says which closure runs; a C API without one takes a `CFunction` of a top-level function
-main.velt:19:32: error: `(Ptr<CallbackTarget>, Ptr<CallbackTarget>) => void` has 2 `CallbackContext` parameters; a `NativeCallback`'s type has one
+main.velt:30:32: error: `(CallbackContext, CallbackContext) => void` has 2 `CallbackContext` parameters; a `NativeCallback`'s type has one
   = note: it is the user data C passes back (`void *user_data`), which says which closure runs; a C API without one takes a `CFunction` of a top-level function
-main.velt:20:38: error: a `NativeCallback<(i32, Ptr<CallbackTarget>) => void>`'s closure is a `(i32) => void`, not a `(string) => void`
-  = note: it takes the C function's parameters but its `CallbackContext`, of the same types, and returns its result
-main.velt:23:59: error: `thread` is written `"auto"` or `"any"`
-main.velt:25:71: error: `order` is no option of a `NativeCallback`: `thread` and `capacity` are
-main.velt:33:49: error: a `NativeCallback`'s options are an object literal
+main.velt:31:38: error: a `NativeCallback<(i32, CallbackContext) => void>`'s closure is a `(i32) => void`, not a `(string) => void`
+  = note: it takes the C function's parameters but its `CallbackContext` (a `CStr` as a `string`, the others of the same types), and returns its result
+main.velt:34:59: error: `thread` is written `"auto"` or `"any"`
+main.velt:36:71: error: `order` is no option of a `NativeCallback`: `thread` and `capacity` are
+main.velt:44:49: error: a `NativeCallback`'s options are an object literal
   = note: `{ thread: "any", capacity: 256 }`: how it runs is decided where it is made
-main.velt:13:35: error: with `thread: "any"`, a `NativeCallback`'s closure is written here
+main.velt:14:35: error: with `thread: "any"`, a `NativeCallback`'s closure is written here
   = note: it may run on C's own threads, where no module state is reachable: an arrow function or a top-level function written here is checked for it
-main.velt:27:5: error: a `NativeCallback` with `thread: "any"` may not use module state: it uses `total`
+main.velt:19:29: error: `new NativeCallback<F>` needs a C function type written out, without type parameters
+  = note: C calls the callback with one signature, which is built where it is made: write the C function type here (`new NativeCallback<Each>(closure)`), not in a generic function
+main.velt:24:29: error: `new NativeCallback<(T, CallbackContext) => void>` needs a C function type written out, without type parameters
+  = note: C calls the callback with one signature, which is built where it is made: write the C function type here (`new NativeCallback<Each>(closure)`), not in a generic function
+main.velt:38:5: error: a `NativeCallback` with `thread: "any"` may not use module state: it uses `total`
   = note: C may call it on a thread Velt didn't start, which can't take the module lock and give it back: module-level `let`s and kept constants can't be used from it
   = note: keep its state in what it captures (moved in, or `shared`), or let C's calls be queued to the program (`thread: "auto"`)

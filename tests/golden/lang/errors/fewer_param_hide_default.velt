@@ -1,8 +1,8 @@
-// A function hidden into a parameter's type by the parameter's default (#3038): the default is
-// a wrapper of the function, whether the call fills it in or the function applies it, so a
-// widening of the parameter may reach it.
-function h(x?: number): number {
-  return x ?? -1;
+// A function (a rest one: optional parameters get a rest entry, #4681) hidden into a
+// parameter's type by the parameter's default (#3038): the default is a wrapper of the function,
+// whether the call fills it in or the function applies it, so a widening may reach it.
+function h(...xs: number[]): number {
+  return xs[0] ?? -1;
 }
 function widened(cb: () => number = h): number {
   const w: (x: number) => number = cb;

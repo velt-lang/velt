@@ -1,0 +1,40 @@
+// check: no leaks
+// Arrows hidden into a type listing fewer parameters than they take (#3038's hides), widened back
+// to a type that lists them (#4681): Node passes the argument on to the arrow, and so does Velt,
+// through an object copy's field, a `const`, a generic body's arrow, a `let` that may hold one and
+// a module-level constant widened in a generic body.
+type O = { f: () => number };
+type P = { f: (x: number) => number };
+
+function mk<T>(d: T): () => T {
+  return (x: T = d) => x;
+}
+
+const opt: () => string = (x?: string) => x ?? "none";
+function lift<T>(f: () => T): (x: string) => T {
+  return f;
+}
+
+function main(): void {
+  const o: O = { f: (x?: number) => x ?? -1 };
+  const p: P = o;
+  console.log("field " + p.f(6));
+
+  const f: () => number = (x?: number) => x ?? -1;
+  const g: (x: number) => number = f;
+  console.log("fn " + g(5));
+
+  const h = mk<number>(7);
+  const w: (x: number) => number = h;
+  console.log("generic " + w(5) + " " + h());
+
+  let l: () => number = () => 1;
+  l = (x?: number) => x ?? -1;
+  const gl: (x: number) => number = l;
+  console.log("let " + gl(5));
+
+  const ao: any = opt;
+  console.log("module " + lift(opt)("five") + " " + opt() + " " + ao("six"));
+}
+
+main();

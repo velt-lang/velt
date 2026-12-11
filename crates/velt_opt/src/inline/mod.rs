@@ -32,28 +32,36 @@
 //!   A caller inherits what came into the loops of a callee it inlines (`main`, called once, into
 //!   `velt_main`).
 //!
-//! The budget is the program's: it may at most double in size, plus `BUDGET_SLACK`. Callers are
-//! visited bottom-up, so spent first come, first served, the first ones (deep library code, glue)
-//! could spend it all before a program's own code, nearer the top, got a turn (#2753). So a round
-//! whose calls could want more than is left sets aside for each of the program's own functions
-//! what it wants (`wants`: the calls in its body that would be charged, of the program's own
-//! callees and of the library's up to `SHARE_COST`, each at the size it will have when the caller
-//! is visited, with what its own visit inlines; a bigger library callee is more often a slow path
-//! than a hot loop's step, while a program's own function that its loop calls is the step it
-//! wrote: unionfind's `union`, 359 with its path compression), and when they
-//! want more than is left, no more than a level set so that what is set aside adds up to it (a
-//! max-min fair share, `Budget::share`). A caller may spend what is set aside for it and whatever no caller
-//! still to come has set aside, so what one leaves unspent goes to the next: a hot loop that wants
-//! little gets it whatever else the program holds, and only callers wanting more than the level
-//! wait for what others leave. The standard library's functions and generated glue get nothing
-//! set aside: among themselves they spend first come, first served as before, from what the
-//! program's own code doesn't want. Sharing among them too moved the budget from the instances
-//! whose inlined code folds away to those whose code stays (`bench/btree`: the `u64` map's
-//! internals to the `string` map's, 14% more code for the same budget, and 10% more to build).
-//! `wants` is an estimate, not a bound (one called once becomes free, a callee's growth is what
-//! its own visit would inline with the budget unlimited, and the calls an inlined body brings
-//! along are not counted), so a program whose own functions' wants fit is inlined as first come,
-//! first served would only as far as the estimate is right.
+//! In a program up to `BUDGET_KNEE`, every function outside the root module (std's, a package's,
+//! another module's, glue: `budget::local`) has an allowance of its own: it may grow by its size
+//! plus `LOCAL_SLACK`, and its calls in loops by `LOCAL_LOOPS` more (a reader std generates for the
+//! program's types by `GENERATED_GROWTH` times its size plus `GENERATED_SLACK`, wherever its calls
+//! are), so what is inlined into it depends on it and its callees only, and it compiles the same in
+//! every build: an edit of the entry file leaves the library's code and its codegen units as they
+//! were (#2943; with one allowance for all, the first code visited spent it, and a few more live
+//! std functions changed 36 library functions of todo-api). Past the knee, every function shares
+//! the program's budget (`Budget::spends_own`), so an edit of the entry file changes library
+//! functions too. The functions that share it: a program up to `BUDGET_KNEE` may at most double in size, plus `BUDGET_SLACK`;
+//! past it, by `BUDGET_PAST_KNEE` of the rest. Callers are visited bottom-up, so spent first come,
+//! first served, the first ones (deep library code, glue) could spend it all before a program's own
+//! code, nearer the top, got a turn (#2753). So a round whose calls could want more than is left
+//! sets aside for each of the program's own functions what it wants (`wants`: the calls in its body
+//! that would be charged, of the program's own callees and of the library's up to `SHARE_COST`,
+//! each at the size it will have when the caller is visited, with what its own visit inlines; a
+//! bigger library callee is more often a slow path than a hot loop's step, while a program's own
+//! function that its loop calls is the step it wrote: unionfind's `union`, 359 with its path
+//! compression), and when they want more than is left, no more than a level set so that what is set
+//! aside adds up to it (a max-min fair share, `Budget::share`). A caller may spend what is set
+//! aside for it and whatever no caller still to come has set aside, so what one leaves unspent goes
+//! to the next: a hot loop that wants little gets it whatever else the program holds, and only
+//! callers wanting more than the level wait for what others leave. (Library functions spend their
+//! own allowances, so nothing is set aside for them; when they shared this budget, setting aside
+//! for them too moved it from the instances whose inlined code folds away to those whose code
+//! stays, `bench/btree`: the `u64` map's internals to the `string` map's, 14% more code for the
+//! same budget, and 10% more to build.) `wants` is an estimate, not a bound (one called once
+//! becomes free, a callee's growth is what its own visit would inline with the budget unlimited,
+//! and the calls an inlined body brings along are not counted), so a program whose own functions'
+//! wants fit is inlined as first come, first served would only as far as the estimate is right.
 //!
 //! A call that `heap_sroa`'s known vtables made direct in the round before (`devirt`: the drop or
 //! a getter of an object that would be replaced but for that call, `Budget::made_direct`) is
@@ -143,6 +151,31 @@ const RECURSIVE_COST: u64 = 200;
 pub const CALLER_LIMIT: u64 = 10_000;
 /// Growth allowed on top of the program's size: the program may at most double, plus this.
 const BUDGET_SLACK: u64 = 2_000;
+/// Growth allowed a library function (`budget::local`): its size plus `LOCAL_SLACK` for any
+/// call, and `LOCAL_LOOPS` more for its calls in loops. Each function's code then grows about as
+/// much as it did when the library shared the program's budget, which a large program spends
+/// before most of its library is visited: velt_opt's passes after inlining work on that code in
+/// every build, warm ones too: with a flat allowance of `LOOP_COST`, examples/apps/todo-api's
+/// warm release build retired 7.7% more instructions than with the shared budget. Held to its
+/// size plus 120 with nothing more for loops, bench/set_algebra ran 10% more instructions; with
+/// 40 for any call (not its size) and `LOOP_COST` in loops, bench/stdport/bigint_keys 5% more;
+/// with its size plus 40, bench/async/timers_due_join 3.2% more; with 80, the warm build 3.1%.
+/// With `LOOP_COST / 2` in loops, the scheduler's `drain` spent it on its first callees and kept
+/// `node.run` a call: bench/async/race_small ran 5.2% more instructions than with `LOOP_COST`.
+const LOCAL_SLACK: u64 = 50;
+const LOCAL_LOOPS: u64 = LOOP_COST;
+/// ...and a reader std generates for a program's types (`<generated>/std/…`, `GENERATED_STD`):
+/// `GENERATED_GROWTH` times its size plus `GENERATED_SLACK`. Such a reader is the hot loop of the
+/// program that asks for it and takes a number reader and a scanner's steps into it (`readJson`
+/// of bench/json/parse_object grows to three times its size); held to `LOOP_COST`, that row
+/// ran 3% more instructions and bench/json/parse_typed 3.3%.
+const GENERATED_GROWTH: u64 = 2;
+const GENERATED_SLACK: u64 = 2 * LOOP_COST;
+/// Programs up to this size (the sum of their functions' `cost`) may double ([`Budget`]).
+const BUDGET_KNEE: u64 = 64_000;
+/// ...and past it they grow by this share of the rest (numerator, denominator): `bench/fetch`'s
+/// loopback client, 355,000, builds 18% less LLVM IR and runs 1.1% more instructions.
+const BUDGET_PAST_KNEE: (u64, u64) = (1, 4);
 
 /// Size estimate: statements plus terminators.
 pub(crate) fn cost(func: &Function) -> u64 {
@@ -305,7 +338,11 @@ struct State {
     calls_itself: Vec<bool>,
     /// Per function, its SCC (this round's numbering).
     scc_of: Vec<usize>,
-    /// Live count of direct call sites per function, updated as bodies are copied.
+    /// Count of direct call sites per function at the round's start, below the knee not updated
+    /// as bodies are copied (`Budget::count_copy`): a live count depends on which callers the
+    /// round visited first (a callee's second caller found it called once after the first inlined
+    /// it), and the visit order moves with code anywhere in the program, so an edit of the entry
+    /// file changed what library functions inlined (#2943) and their code missed the cache.
     call_sites: Vec<u32>,
     address_taken: Vec<bool>,
     /// This round's [`Budget::made_direct`].
@@ -348,6 +385,16 @@ fn decide(
     let ci = callee.0 as usize;
     let target = program.funcs.get(ci)?;
     if target.blocks.is_empty() || never_returns(target) || target.inline == Inline::Never {
+        return None;
+    }
+    // Module state's functions (`_Gmodule_…`, velt_vir's lower/module_state.rs: its lookup,
+    // `MODULE_STATE`, and the block's allocation at start-up) name the program's module state
+    // descriptor, whose contents every module `let` changes: they stay calls, to the program's
+    // own codegen unit, so that the library code reaching module state and the start-up code
+    // compile the same whatever the program declares (#2943). `module_state` caches the
+    // lookup's calls as it does the hook's, and LLVM still inlines them into a program built as
+    // one unit.
+    if target.symbol.starts_with("_Gmodule_") {
         return None;
     }
     let recursive = state.recursive[ci];
@@ -479,6 +526,11 @@ fn inline_into(
 ) -> bool {
     let fi = caller.0 as usize;
     let mut caller_cost = cost(&program.funcs[fi]);
+    let local = budget.spends_own(&program.funcs[fi]);
+    if local {
+        let generated = program.funcs[fi].symbol.starts_with(GENERATED_STD);
+        budget.enter(caller, caller_cost, generated);
+    }
     // Per block: whether it is in a loop, and whether to scan it. Inlining appends the
     // callee's blocks, so the blocks before them keep their numbers.
     let mut in_loop = (state.loops.get_mut(fi))
@@ -541,7 +593,7 @@ fn inline_into(
             nested: is_nested,
             passes_static,
             from: &from[here],
-            room: budget.room(),
+            room: budget.room(caller, local, in_loop[here]),
             size,
             leaf: None,
         };
@@ -559,20 +611,16 @@ fn inline_into(
         }
         copied.extend(brings.iter().copied());
         if let Decision::Charged(size) = decision {
-            budget.charge(size);
+            budget.charge(caller, local, size, in_loop[here]);
         }
         let body = program.funcs[callee.0 as usize].clone();
-        state.call_sites[callee.0 as usize] -= 1;
+        budget.count_copy(&mut state.call_sites, callee, &body);
         for nested in direct_calls(&body) {
-            if let Some(n) = state.call_sites.get_mut(nested.0 as usize) {
-                *n += 1;
-            }
             if in_loop[here] {
                 brought.insert(nested);
             }
         }
-        // What came into the callee's loops with inlined bodies comes into the caller's with
-        // this one (`main`'s loop, inlined into `velt_main`).
+        // What came into the callee's loops with inlined bodies comes into the caller's with it.
         brought.extend(budget.brought.get(&callee).into_iter().flatten().copied());
         let resume = splice::resume_extern(&program.externs);
         splice::inline_call(&program.aggs, &mut program.funcs[fi], here, &body, resume);
@@ -610,21 +658,22 @@ fn inline_into(
     changed
 }
 
-/// Per function of the program's own (not [`library`]), what this round would charge it with the
-/// budget unlimited: the sizes of the calls in its body that [`decide`] charges for, of the
-/// program's own callees and of the library's up to `SHARE_COST`. Callers are visited bottom-up,
-/// so a callee has changed by then, and is taken as it will be: at its size plus what its own visit
-/// inlines (`Map.get` with its lookup) and what splicing that adds ([`splice::added`]: argument
-/// and return assignments), and a leaf when its visit inlines its only calls (a node reader
-/// calling a helper), else a hot loop's share falls short of the calls it was set aside for: one
-/// call of `union` in the second loop of unionfind's `chain`, 12 short. All zero, which spares the
-/// work, when an estimate says the round's calls fit what is left: every function's calls (the
-/// library's too) of callees up to `SHARE_COST`, at their size when the round starts, though a
-/// grown callee counts more here. Not a bound: one called once may become free, and an inlined
-/// body's calls aren't counted.
+/// Per function that shares the budget (the root module's; past the knee every function's,
+/// `Budget::spends_own`), what this round would charge it with the budget unlimited: the sizes of
+/// the calls in its body that [`decide`] charges for, of the program's own callees and of the
+/// library's up to `SHARE_COST`. Callers are visited bottom-up, so a callee has changed by then,
+/// and is taken as it will be: at its size plus what its own visit inlines (`Map.get` with its
+/// lookup) and what splicing that adds ([`splice::added`]: argument and return assignments), and a
+/// leaf when its visit inlines its only calls (a node reader calling a helper), else a hot loop's
+/// share falls short of the calls it was set aside for: one call of `union` in the second loop of
+/// unionfind's `chain`, 12 short. All zero, which spares the work, when an estimate says the
+/// round's calls fit what is left: every function's calls (the library's too) of callees up to
+/// `SHARE_COST`, at their size when the round starts, though a grown callee counts more here. Not a
+/// bound: one called once may become free, and an inlined body's calls aren't counted.
 fn wants(program: &Program, state: &mut State, budget: &Budget, sccs: &[Vec<FuncId>]) -> Vec<u64> {
     let n = program.funcs.len();
     let most: u64 = (program.funcs.iter())
+        .filter(|f| !budget.spends_own(f))
         .flat_map(direct_calls)
         .filter_map(|c| program.funcs.get(c.0 as usize))
         .map(cost)
@@ -698,7 +747,7 @@ fn wants(program: &Program, state: &mut State, budget: &Budget, sccs: &[Vec<Func
         }
         grown[fi] += growth;
         leaf[fi] = leaf_unless(program, func, |bi| goes[bi]);
-        if !library(func) {
+        if !budget.spends_own(func) {
             wants[fi] = want;
         }
     }
@@ -707,7 +756,8 @@ fn wants(program: &Program, state: &mut State, budget: &Budget, sccs: &[Vec<Func
 
 /// Whether `func` is the standard library's (its C exports too: `std_sched_worker` and the other
 /// threads' entries are `@cExport("std_…")`) or generated glue (`_G…`: drop, clone, the closures'
-/// environments), not the program's own code: it gets nothing set aside ([`wants`]).
+/// environments), not the program's own code: a call of it past `SHARE_COST` counts in no
+/// caller's share ([`wants`]).
 fn library(func: &Function) -> bool {
     let s = &func.symbol;
     ["_V3std", GENERATED_STD, "std_", "_G"]

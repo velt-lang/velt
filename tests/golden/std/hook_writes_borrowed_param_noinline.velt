@@ -1,0 +1,271 @@
+// lang/hook_writes_borrowed_param.velt with the conversions kept out of line (`@noInline`)
+// and their callers inlined (`@inline("always")`), so that each case sees the call whatever
+// else the backend inlines (#4475). Velt's compile-time decorators on functions: no Node
+// run; the output is the lang golden's, which is Node's.
+
+import { inline, noInline } from "velt/compiler";
+
+function heap(a: string): string {
+  return a + "-".repeat(40);
+}
+function junk(): number {
+  return heap("xxxxxxxxxxxxxxxxxxxxxxxxx").length;
+}
+class Inner {
+  s: string = heap("a");
+}
+
+class ForTemplate {
+  c: Inner = new Inner();
+  xs: Inner[] = [new Inner(), new Inner()];
+  toString(): string {
+    this.c = this.xs[0];
+    junk();
+    return "t";
+  }
+}
+class ForString {
+  c: Inner = new Inner();
+  xs: Inner[] = [new Inner(), new Inner()];
+  toString(): string {
+    this.c = this.xs[0];
+    junk();
+    return "s";
+  }
+}
+class ForConcat {
+  c: Inner = new Inner();
+  xs: Inner[] = [new Inner(), new Inner()];
+  toString(): string {
+    this.c = this.xs[0];
+    junk();
+    return "c";
+  }
+}
+class ForNumber {
+  c: Inner = new Inner();
+  xs: Inner[] = [new Inner(), new Inner()];
+  valueOf(): number {
+    this.c = this.xs[0];
+    junk();
+    return 5;
+  }
+}
+class ForEquals {
+  c: Inner = new Inner();
+  xs: Inner[] = [new Inner(), new Inner()];
+  valueOf(): number {
+    this.c = this.xs[0];
+    junk();
+    return 5;
+  }
+}
+class ForValue {
+  c: Inner = new Inner();
+  xs: Inner[] = [new Inner(), new Inner()];
+  toString(): string {
+    this.c = this.xs[0];
+    junk();
+    return "v";
+  }
+}
+const custom = Symbol.for("nodejs.util.inspect.custom");
+class ForInspect {
+  c: Inner = new Inner();
+  xs: Inner[] = [new Inner(), new Inner()];
+  [custom](): string {
+    this.c = this.xs[0];
+    junk();
+    return "i";
+  }
+}
+
+// The conversions, of a value whose type is a type parameter.
+@noInline
+function template<T>(q: T): number {
+  const s = `${q}`;
+  junk();
+  return s.length;
+}
+@noInline
+function stringCall<T>(q: T): number {
+  const s = String(q);
+  junk();
+  return s.length;
+}
+@noInline
+function concat<T>(q: T): number {
+  const s = "" + q;
+  junk();
+  return s.length;
+}
+@noInline
+function numberCall<T>(q: T): number {
+  const n = Number(q);
+  junk();
+  return n;
+}
+@noInline
+function equals<T>(q: T): number {
+  const same = q == (5 as unknown);
+  junk();
+  return same ? 1 : 0;
+}
+@noInline
+function inspectLog<T>(q: T): number {
+  console.log(q);
+  junk();
+  return 1;
+}
+@inline("always")
+function viaValue(w: ForValue, q: ForValue, f: (q: ForValue) => number): number {
+  const x = w.c;
+  f(q);
+  junk();
+  return x.s.length;
+}
+@inline("always")
+function viaValueSame(w: ForValue, f: (q: ForValue) => number): number {
+  const x = w.c;
+  f(w);
+  junk();
+  return x.s.length;
+}
+
+// Each caller keeps the `c` it read before the conversion; its caller reads `c` again.
+@inline("always")
+function templateOf(w: ForTemplate, q: ForTemplate): number {
+  const x = w.c;
+  template(q);
+  junk();
+  return x.s.length;
+}
+@inline("always")
+function templateOfSame(w: ForTemplate): number {
+  const x = w.c;
+  template(w);
+  junk();
+  return x.s.length;
+}
+@inline("always")
+function stringOf(w: ForString, q: ForString): number {
+  const x = w.c;
+  stringCall(q);
+  junk();
+  return x.s.length;
+}
+@inline("always")
+function stringOfSame(w: ForString): number {
+  const x = w.c;
+  stringCall(w);
+  junk();
+  return x.s.length;
+}
+@inline("always")
+function concatOf(w: ForConcat, q: ForConcat): number {
+  const x = w.c;
+  concat(q);
+  junk();
+  return x.s.length;
+}
+@inline("always")
+function concatOfSame(w: ForConcat): number {
+  const x = w.c;
+  concat(w);
+  junk();
+  return x.s.length;
+}
+@inline("always")
+function numberOf(w: ForNumber, q: ForNumber): number {
+  const x = w.c;
+  numberCall(q);
+  junk();
+  return x.s.length;
+}
+@inline("always")
+function numberOfSame(w: ForNumber): number {
+  const x = w.c;
+  numberCall(w);
+  junk();
+  return x.s.length;
+}
+@inline("always")
+function equalsOf(w: ForEquals, q: ForEquals): number {
+  const x = w.c;
+  equals(q);
+  junk();
+  return x.s.length;
+}
+@inline("always")
+function equalsOfSame(w: ForEquals): number {
+  const x = w.c;
+  equals(w);
+  junk();
+  return x.s.length;
+}
+@inline("always")
+function inspectOf(w: ForInspect, q: ForInspect): number {
+  const x = w.c;
+  inspectLog(q);
+  junk();
+  return x.s.length;
+}
+@inline("always")
+function inspectOfSame(w: ForInspect): number {
+  const x = w.c;
+  inspectLog(w);
+  junk();
+  return x.s.length;
+}
+
+// Each case in a function of its own, which its callers may be inlined into.
+function caseTemplate(): void {
+  const o = new ForTemplate();
+  console.log("template", templateOf(o, o), o.c === o.xs[0]);
+  const p = new ForTemplate();
+  console.log("template, one argument", templateOfSame(p), p.c === p.xs[0]);
+}
+function caseString(): void {
+  const o = new ForString();
+  console.log("String()", stringOf(o, o), o.c === o.xs[0]);
+  const p = new ForString();
+  console.log("String(), one argument", stringOfSame(p), p.c === p.xs[0]);
+}
+function caseConcat(): void {
+  const o = new ForConcat();
+  console.log("concat", concatOf(o, o), o.c === o.xs[0]);
+  const p = new ForConcat();
+  console.log("concat, one argument", concatOfSame(p), p.c === p.xs[0]);
+}
+function caseNumber(): void {
+  const o = new ForNumber();
+  console.log("Number()", numberOf(o, o), o.c === o.xs[0]);
+  const p = new ForNumber();
+  console.log("Number(), one argument", numberOfSame(p), p.c === p.xs[0]);
+}
+function caseEquals(): void {
+  const o = new ForEquals();
+  console.log("==", equalsOf(o, o), o.c === o.xs[0]);
+  const p = new ForEquals();
+  console.log("==, one argument", equalsOfSame(p), p.c === p.xs[0]);
+}
+function caseInspect(): void {
+  const o = new ForInspect();
+  console.log("console.log", inspectOf(o, o), o.c === o.xs[0]);
+  const p = new ForInspect();
+  console.log("console.log, one argument", inspectOfSame(p), p.c === p.xs[0]);
+}
+function caseValue(): void {
+  const o = new ForValue();
+  console.log("function value", viaValue(o, o, template), o.c === o.xs[0]);
+  const p = new ForValue();
+  console.log("function value, one argument", viaValueSame(p, template), p.c === p.xs[0]);
+}
+
+caseTemplate();
+caseString();
+caseConcat();
+caseNumber();
+caseEquals();
+caseInspect();
+caseValue();

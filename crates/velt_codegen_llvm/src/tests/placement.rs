@@ -4,7 +4,7 @@ use super::builder::*;
 use velt_vir::vir::Ty::*;
 use velt_vir::vir::*;
 
-use crate::units::{plan, plan_apart, Plan};
+use crate::units::{plan, plan_apart, plan_groups, GroupCount, Plan};
 
 /// One function of a [`program`]: symbol, statements, the functions it calls (by index).
 struct Spec {
@@ -261,6 +261,39 @@ fn the_root_module_gets_a_unit_of_its_own() {
     assert_eq!(library(&before, &plan_before), library(&after, &plan_after));
 }
 
+/// Each unit's module lists its statics, declarations and bodies in the order of their names,
+/// which don't depend on the program's other code: a function lowering numbered differently (a
+/// call the program adds elsewhere moves its index) leaves the module text the same.
+#[test]
+fn a_unit_s_module_does_not_depend_on_function_indices() {
+    let specs = |swap: bool| {
+        // `main` calls `a`, then `b`, wherever they are.
+        let calls: &[usize] = if swap { &[3, 2] } else { &[2, 3] };
+        let mut s = vec![spec("velt_main", 2, &[1]), spec("_V4main", 10, calls)];
+        let (a, b) = (
+            spec("_V3stdP3libN1a", 30, &[]),
+            spec("_V3stdP3libN1b", 30, &[]),
+        );
+        match swap {
+            false => s.extend([a, b]),
+            true => s.extend([b, a]),
+        }
+        s
+    };
+    let ir = |p: &Program| {
+        let unit = crate::units::Unit {
+            defines: vec![1],
+            declares: vec![2, 3],
+            ..Default::default()
+        };
+        let target = crate::target::normalize("x86_64-unknown-linux-gnu").unwrap();
+        crate::module::emit_unit(p, &target, true, &unit, &Default::default()).unwrap()
+    };
+    let (first, second) = (program(&specs(false)), program(&specs(true)));
+    // `main`'s calls name the two by symbol in both; only the declarations' order could differ.
+    assert_eq!(ir(&first), ir(&second));
+}
+
 /// Which symbols are the root module's (`units::is_root_module`): items named without a module,
 /// their members, instances, suffixes and closures; not other modules', std's, glue or the entry.
 #[test]
@@ -291,5 +324,213 @@ fn root_module_symbols() {
         "_V9broken",
     ] {
         assert!(!is_root_module(other), "{other} is not the root module's");
+    }
+}
+
+/// Placement by content: a function whose body grows stays in its unit, and so does every other
+/// function, with the same imports, so the other units' modules are the same as before the edit.
+#[test]
+fn an_edit_moves_nothing_between_content_placed_units() {
+    let make = |grown: usize| {
+        let mut specs = vec![spec("main", 10, &(1..=40).collect::<Vec<_>>())];
+        for i in 1..=40 {
+            let stmts = if i == 7 { 1_500 + grown } else { 1_500 };
+            specs.push(spec(&format!("f{i}"), stmts, &[40 + i]));
+        }
+        for i in 1..=40 {
+            specs.push(spec(&format!("h{i}"), 5, &[]));
+        }
+        program(&specs)
+    };
+    let (before, after) = (make(0), make(400));
+    let (a, b) = (
+        plan_groups(&before, GroupCount::Fixed(8)),
+        plan_groups(&after, GroupCount::Fixed(8)),
+    );
+    assert!(a.units.len() > 4, "{} units", a.units.len());
+    assert_eq!(
+        owners(&a, before.funcs.len()),
+        owners(&b, after.funcs.len())
+    );
+    for (ua, ub) in a.units.iter().zip(&b.units) {
+        assert_eq!(ua.imports, ub.imports);
+        assert_eq!(ua.statics, ub.statics);
+    }
+    // The contiguous split, cut by weight, moves functions on the same edit.
+    let (c, d) = (plan_apart(&before, 8), plan_apart(&after, 8));
+    assert_ne!(
+        owners(&c, before.funcs.len()),
+        owners(&d, after.funcs.len())
+    );
+    // A small helper goes with its caller while their group stays under the cap.
+    let owner = owners(&a, before.funcs.len());
+    for i in 1..=40 {
+        assert_eq!(owner[i], owner[40 + i], "f{i} and h{i}");
+    }
+}
+
+/// By size, std's code and the program's own go to units of their own: an edit of the program
+/// recompiles none of std's units, and the program's code is in smaller units.
+#[test]
+fn std_and_the_programs_code_get_units_of_their_own() {
+    let mut specs = vec![spec("main", 10, &(1..=60).collect::<Vec<_>>())];
+    for i in 1..=30 {
+        specs.push(spec(&format!("_V3stdP4langN3s{i}"), 1_500, &[]));
+    }
+    for i in 1..=30 {
+        specs.push(spec(&format!("_V4app{i}"), 1_500, &[]));
+    }
+    let p = program(&specs);
+    let plan = plan_groups(&p, GroupCount::BySize);
+    let owner = owners(&plan, p.funcs.len());
+    let std_units: std::collections::BTreeSet<usize> = (1..=30).map(|f| owner[f]).collect();
+    let own_units: std::collections::BTreeSet<usize> = (31..=60).map(|f| owner[f]).collect();
+    assert!(
+        std_units.is_disjoint(&own_units),
+        "{std_units:?} {own_units:?}"
+    );
+    // 45,000 statements of std in units of 24,000; 45,000 of the program's in units of 4,000.
+    assert!(std_units.len() <= 2, "{std_units:?}");
+    assert!(own_units.len() >= 8, "{own_units:?}");
+}
+
+/// std's module-state hooks and module state's functions go to a unit of their own, apart from
+/// std's code and the program's: a program's first module-level `let` makes more of them live,
+/// and among std's units they changed the units they landed in, among the program's they moved
+/// its other functions between units (#2943).
+#[test]
+fn module_state_code_gets_a_unit_of_its_own() {
+    let mut specs = vec![spec("main", 10, &(1..=51).collect::<Vec<_>>())];
+    for i in 1..=30 {
+        specs.push(spec(&format!("_V3stdP4langN3s{i}"), 1_500, &[]));
+    }
+    for i in 1..=5 {
+        let name = format!("_V3stdP4langP5hooksP14module__blocksN4h{i}");
+        specs.push(spec(&name, 300, &[]));
+    }
+    for i in 1..=5 {
+        let name = format!("_V3stdP4langP5hooksP13sched__moduleN4m{i}");
+        specs.push(spec(&name, 300, &[]));
+    }
+    specs.push(spec("_Gmodule_state", 100, &[]));
+    for i in 1..=10 {
+        specs.push(spec(&format!("_V4app{i}"), 1_500, &[]));
+    }
+    let p = program(&specs);
+    let plan = plan_groups(&p, GroupCount::BySize);
+    let owner = owners(&plan, p.funcs.len());
+    let units = |fs: std::ops::RangeInclusive<usize>| -> std::collections::BTreeSet<usize> {
+        fs.map(|f| owner[f]).collect()
+    };
+    let (std_units, state_units, own_units) = (units(1..=30), units(31..=41), units(42..=51));
+    assert_eq!(state_units.len(), 1, "{state_units:?}");
+    assert!(
+        std_units.is_disjoint(&state_units),
+        "{std_units:?} {state_units:?}"
+    );
+    assert!(
+        own_units.is_disjoint(&state_units),
+        "{own_units:?} {state_units:?}"
+    );
+}
+
+/// A helper that several groups call starts a group of its own: a new caller earlier in the
+/// program (the first call of a std function) moves it to no other unit, and nothing after it
+/// either (#2943). A helper with one caller still goes with it.
+#[test]
+fn a_new_caller_moves_no_shared_helper() {
+    let make = |new_caller: bool| {
+        // [n] a1..a20 (each 1,500 statements; a(2k-1) and a(2k) share the helper h(k), a(2k-1)
+        // also calls its own helper o(k)), h1..h10, o1..o10.
+        let mut names: Vec<(String, usize, Vec<String>)> = vec![];
+        if new_caller {
+            names.push((
+                "_V3stdP4langN1n".into(),
+                1_500,
+                vec!["_V3stdP4langN2h1".into()],
+            ));
+        }
+        for i in 1..=20usize {
+            let k = i.div_ceil(2);
+            let mut calls = vec![format!("_V3stdP4langN2h{k}")];
+            if i % 2 == 1 {
+                calls.push(format!("_V3stdP4langN2o{k}"));
+            }
+            names.push((format!("_V3stdP4langN2a{i}"), 1_500, calls));
+        }
+        for k in 1..=10 {
+            names.push((format!("_V3stdP4langN2h{k}"), 5, vec![]));
+            names.push((format!("_V3stdP4langN2o{k}"), 5, vec![]));
+        }
+        let index = |s: &str| names.iter().position(|(n, _, _)| n == s).expect("defined") + 1;
+        // main calls the callers (a helper's first referrer must be on its side to join it).
+        let callers: Vec<usize> = (names.iter().enumerate())
+            .filter(|(_, (n, _, _))| !n.contains("N2h") && !n.contains("N2o"))
+            .map(|(i, _)| i + 1)
+            .collect();
+        let mut specs = vec![spec("main", 10, &callers)];
+        for (name, stmts, calls) in &names {
+            let callees: Vec<usize> = calls.iter().map(|c| index(c)).collect();
+            specs.push(spec(name, *stmts, &callees));
+        }
+        let p = program(&specs);
+        let plan = plan_groups(&p, GroupCount::Fixed(8));
+        let owner = owners(&plan, p.funcs.len());
+        (p.funcs.iter().map(|f| f.symbol.clone()))
+            .zip(owner)
+            .collect::<std::collections::BTreeMap<String, usize>>()
+    };
+    let (before, after) = (make(false), make(true));
+    for (name, unit) in &before {
+        if name != "main" {
+            assert_eq!(after.get(name), Some(unit), "{name} moved");
+        }
+    }
+    for k in 1..=10 {
+        let own = format!("_V3stdP4langN2o{k}");
+        let caller = format!("_V3stdP4langN2a{}", 2 * k - 1);
+        assert_eq!(
+            before[&own], before[&caller],
+            "o{k} goes with its one caller"
+        );
+    }
+}
+
+/// A helper that the shared rule split off from its first referrer's group is imported into that
+/// referrer's unit up to `SPLIT_IMPORT_WEIGHT`, where before the split LLVM could inline it (std's
+/// `between` into `fixedText`: to_fixed +26.8% without it, #2943), and into the other callers'
+/// units only up to the ordinary limit, as before the split. A callee of the same weight that was
+/// never split off (a std helper the program's code calls) is imported only up to that limit.
+#[test]
+fn a_split_helper_is_imported_into_its_first_referrers_unit() {
+    // [0] main -> a1, a2 (std, 1,500 statements each, both calling the helper h, 200), and
+    // app_f (the program's, calling the std helper s, 200, which only it calls).
+    let specs = vec![
+        spec("main", 10, &[1, 2, 5]),
+        spec("_V3stdP4langN2a1", 1_500, &[3]),
+        spec("_V3stdP4langN2a2", 1_500, &[3]),
+        spec("_V3stdP4langN1h", 200, &[]),
+        spec("_V3stdP4langN1s", 200, &[]),
+        spec("app_f", 1_500, &[4]),
+    ];
+    let p = program(&specs);
+    let plan = plan_groups(&p, GroupCount::Fixed(8));
+    let owner = owners(&plan, p.funcs.len());
+    let has = |u: usize, f: usize| owner[f] == u || plan.units[u].imports.contains(&f);
+    assert!(
+        has(owner[1], 3),
+        "h's body in its first referrer's unit: {owner:?} {plan:?}"
+    );
+    if owner[2] != owner[1] {
+        assert!(
+            !plan.units[owner[2]].imports.contains(&3),
+            "h imported into a later caller's unit: {plan:?}"
+        );
+    }
+    if owner[4] != owner[5] {
+        assert!(
+            !plan.units[owner[5]].imports.contains(&4),
+            "s imported: {plan:?}"
+        );
     }
 }

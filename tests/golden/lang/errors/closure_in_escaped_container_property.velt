@@ -1,0 +1,21 @@
+// A container read through a type parameter's bound, in an object that crosses (#4713): what is in it
+// isn't known, so any closure made dynamic may be.
+import { channel } from "velt/sync";
+
+class Msg {
+  list: unknown[] = [];
+}
+
+function push<T extends { list: unknown[] }>(o: T, v: unknown) {
+  o.list.push(v);
+}
+
+async function main() {
+  let n = 0;
+  const put: unknown = () => {
+    n += 1;
+  };
+  const m = new Msg();
+  push(m, put);
+  await channel<Msg>().send(m);
+}

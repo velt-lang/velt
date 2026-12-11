@@ -519,12 +519,17 @@ impl FnCx<'_, '_> {
         if s.ty == self.cx.ty.unit && !self.array_push(lhs) {
             return self.always_nullish(s, rhs, exp, span);
         }
+        // `x ?? r.k` with an `any` default is `any`, as in TypeScript (#2065).
+        if let Some(t) = self.any_default(s.ty, rhs, exp) {
+            let s = self.coerce(s, t);
+            return self.dynamic_nullish(s, rhs, span);
+        }
         if self.param_shaped(s.ty) {
             return self.param_nullish(s, rhs, span);
         }
         if self.never_nullish(s.ty) {
             if self.may_hold_nothing(s.ty) {
-                return self.param_nullish(s, rhs, span);
+                return self.unset_param_nullish(s, rhs, span);
             }
             // TS accepts `??` on a value that is never nullish: the value itself.
             return self.never_null_nullish(lhs, s, rhs, span);

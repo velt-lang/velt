@@ -339,12 +339,93 @@ pub(super) fn declared(program: &vir::Program, set: &[usize]) -> Vec<usize> {
     let mut out = vec![];
     let named = statics::functions(program, &statics::reached(program, set));
     let called = set.iter().flat_map(|&j| referenced(&program.funcs[j]));
-    for c in called.chain(named) {
+    let hooks = heap_hooks(program, set);
+    for c in called.chain(named).chain(hooks) {
         if seen.insert(c) {
             out.push(c);
         }
     }
     out
+}
+
+/// The calls velt_opt's `heap_calls` makes calls of std's hooks, in a program lowered with them
+/// (its `HOOKS`): the runtime allocator's externs, and std's `endProcess`, which a build with the
+/// checking allocator has call `heapExit` (its `exit_pair`).
+const HEAP_HOOKS: [(&str, &str); 4] = [
+    ("velt_rt_alloc", velt_common::std_hook!(heap_alloc)),
+    ("velt_rt_realloc", velt_common::std_hook!(heap_realloc)),
+    ("velt_rt_free", velt_common::std_hook!(heap_free)),
+    (
+        velt_common::std_hook!(process_exit),
+        velt_common::std_hook!(heap_exit),
+    ),
+];
+
+/// std's heap hooks whose calls ([`HEAP_HOOKS`]) the code of `set` makes, where the program has
+/// them: the object's optimizer makes those calls the hooks' (`heap_calls`), which it declares, so
+/// that its blocks come from the program's allocator, as the program's own do. A runtime call
+/// instead would allocate from the runtime's mimalloc, a heap of its own beside a debug build's
+/// (the shared runtime keeps it to itself), and beside std's checking allocator's counts.
+pub(super) fn heap_hooks(program: &vir::Program, set: &[usize]) -> Vec<usize> {
+    static EXIT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let exit = EXIT.get_or_init(|| velt_vir::mangle::mangle(HEAP_HOOKS[3].0));
+    let mut called = [false; 4];
+    for b in set.iter().flat_map(|&j| &program.funcs[j].blocks) {
+        match &b.term {
+            Terminator::Call {
+                callee: Callee::Extern(e),
+                ..
+            } => {
+                let symbol = program.ext(*e).symbol.as_str();
+                if let Some(k) = HEAP_HOOKS[..3].iter().position(|(s, _)| *s == symbol) {
+                    called[k] = true;
+                }
+            }
+            Terminator::Call {
+                callee: Callee::Func(f),
+                ..
+            } if program.funcs[f.0 as usize].symbol == *exit => called[3] = true,
+            _ => {}
+        }
+    }
+    if !called.contains(&true) {
+        return vec![];
+    }
+    let hooks = hook_functions(program);
+    (0..4)
+        .filter(|&k| called[k])
+        .filter_map(|k| hooks[k])
+        .collect()
+}
+
+/// The functions of `program` that are [`HEAP_HOOKS`]' hooks, found once per program: a build
+/// asks for each std function it keys (thousands), and a look through every function each time
+/// cost a debug build of a medium program 2.5% (veltc's own instructions).
+fn hook_functions(program: &vir::Program) -> [Option<usize>; 4] {
+    type Memo = Option<(usize, usize, [Option<usize>; 4])>;
+    thread_local!(static MEMO: std::cell::Cell<Memo> = const { std::cell::Cell::new(None) });
+    static SYMBOLS: std::sync::OnceLock<[String; 4]> = std::sync::OnceLock::new();
+    let symbols = SYMBOLS.get_or_init(|| HEAP_HOOKS.map(|(_, h)| velt_vir::mangle::mangle(h)));
+    // The memo holds for the program at this address with this many functions, and each hook
+    // found is checked by its symbol (a program is never changed into another in place).
+    let at = program as *const vir::Program as usize;
+    let n = program.funcs.len();
+    let still = |found: &[Option<usize>; 4]| {
+        (found.iter().zip(symbols)).all(|(f, s)| f.is_none_or(|i| program.funcs[i].symbol == *s))
+    };
+    if let Some((a, len, found)) = MEMO.get() {
+        if a == at && len == n && still(&found) {
+            return found;
+        }
+    }
+    let mut found = [None; 4];
+    for (i, f) in program.funcs.iter().enumerate() {
+        if let Some(k) = symbols.iter().position(|s| *s == f.symbol) {
+            found[k] = Some(i);
+        }
+    }
+    MEMO.set(Some((at, n, found)));
+    found
 }
 
 /// Whether function `j` reads or writes a thread-local value.

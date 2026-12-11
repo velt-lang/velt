@@ -161,7 +161,7 @@ impl Interp<'_> {
     /// Call runtime function `sym`; `Err(code)` means the process exited.
     pub(super) fn rt(&mut self, sym: &str, a: &[u64]) -> Result<u64, i32> {
         match sym {
-            "velt_rt_str_concat" => {
+            "velt_hook_str_concat" => {
                 let mut b = self.str_bytes(a[0]);
                 b.extend(self.str_bytes(a[1]));
                 self.new_str(a[2], &b);
@@ -170,13 +170,9 @@ impl Interp<'_> {
             "velt_test_str_from_bool" => {
                 self.new_str(a[1], if a[0] & 1 == 1 { b"true" } else { b"false" })
             }
-            "velt_rt_str_clone" | "velt_rt_str_own" => self.str_clone(a[0], a[1]),
-            "velt_rt_statics" => {
-                // The table's drop function, if its size covers it and it is set.
-                let drop = (self.read_u64(a[0]) >= 16).then(|| self.read_u64(a[0] + 8));
-                self.statics_drop = drop.filter(|f| *f != 0);
-            }
-            "velt_rt_str_drop" => {
+            "velt_hook_str_clone" => self.str_clone(a[0], a[1]),
+            // std's `strDrop` gives up the reference; lowering zeroes the string after.
+            "velt_hook_str_drop" => {
                 if let Some(p) = self.str_heap(a[0]) {
                     self.heap_free(p);
                 }
@@ -207,7 +203,8 @@ impl Interp<'_> {
                 self.stderr.push_str(&format!("panic: {msg}\n"));
                 return Err(101);
             }
-            "velt_rt_exit" => return Err(a[0] as u32 as i32),
+            // std's `processExit` (std/lang/hooks/exit.velt): the C library's or Windows' exit.
+            "exit" | "ExitProcess" => return Err(a[0] as u32 as i32),
             // The CPU's features (std/lang/hooks/cpu.velt): the interpreter runs no gated code, as
             // Cranelift doesn't, so it is on no architecture whose checks run.
             "velt_simd_on_x86" | "velt_simd_on_arm" | "velt_simd_cpu_word" => return Ok(0),
@@ -310,6 +307,8 @@ impl Interp<'_> {
             // macOS's detector maps a page for the sysctls' answers: none here (`MAP_FAILED`).
             "mmap" => return Ok(u64::MAX),
             "munmap" => return Ok(0),
+            // std's `processStart` ignores `SIGPIPE` (std/lang/hooks/process_start_posix.velt).
+            "signal" => return Ok(0),
             "getauxval" => return Ok(0),
             "IsProcessorFeaturePresent" => return Ok(0),
             m if m.starts_with("velt_rt_math_") => {

@@ -1,11 +1,152 @@
-// velt/process (internal): the one call through which the arguments' readers (std/process/
-// args_read.velt, args_posix.velt, args_linux.velt) decode bytes as text, so that a program reading
-// its arguments compiles the UTF-8 decoder into it once, not inlined at each of their sites.
+// velt/process (internal): the one decoder of the arguments' readers (std/process/args_read.velt,
+// args_posix.velt, args_linux.velt): bytes the OS gave as text, an invalid sequence as U+FFFD
+// (one per maximal invalid subpart, as Node and `TextDecoder` decode them). A program decodes its
+// arguments once, so this is a byte at a time over memory, with no array reads (whose bounds
+// checks bring the panic's number printing) and none of `utf8Slice`'s general decoder: what
+// reading `process.argv` compiles into a program stays small (#4664).
 
-import { noInline } from "velt/lang/intrinsics";
+import { Ptr } from "velt/ffi/ptr";
+import { addressLoad, arrayReadAddress, hookCall, noInline } from "velt/lang/intrinsics";
+import { pushText } from "velt/lang/string/builder_push";
+
+/** The high bit of each of a word's bytes: a byte that is not ASCII sets one. */
+const HIGH_BITS: u64 = 0x8080808080808080;
+
+/** U+FFFD in UTF-8, the replacement for a maximal invalid subpart. */
+const REPLACEMENT: u8[] = [0xef, 0xbf, 0xbd];
+
+declare c("c") function strlen$argtext(s: Ptr<u8>): usize;
+
+/**
+ * The text of the NUL-terminated string at `at` (an invalid sequence as U+FFFD): an argument the
+ * OS gave, or one of velt's variables (std/process/env_posix.velt `getEnvOnce`). Unsafe: `at` is
+ * a readable NUL-terminated string.
+ */
+export unsafe function cTextAt(at: Ptr<u8>): string {
+  // SAFETY: the caller's statement; its `strlen` bytes are readable.
+  return unsafe { textAt(Ptr.addressOf(at), strlen$argtext(at)) };
+}
+
+/**
+ * Byte `i` of `bytes`, unchecked: the readers' reads, where an index's bounds check would bring
+ * its panic's number printing into every program that reads its arguments. Unsafe: `i` is below
+ * `bytes.length`.
+ */
+export unsafe function byteAt(bytes: readonly u8[], i: usize): u8 {
+  // SAFETY: the caller's statement.
+  return unsafe { addressLoad<u8>(arrayReadAddress(bytes) + i) };
+}
 
 /** The bytes of `bytes` in [start, end) as text (an invalid sequence as U+FFFD). */
-@noInline
 export function textOf(bytes: u8[], start: usize, end: usize): string {
-  return bytes.utf8Slice(start as i64, end as i64);
+  // SAFETY: [start, end) is inside `bytes` (every caller's range), which outlives the call.
+  return unsafe { textAt(arrayReadAddress(bytes) + start, end - start) };
+}
+
+/**
+ * The `n` bytes at `at` as text (an invalid sequence as U+FFFD). Unsafe: `n` bytes at `at` are
+ * readable for the call, fewer than 4 GiB (the builder's length word: no OS passes an argument or
+ * a variable that long). Valid runs go to the builder as they are (it counts the UTF-16 units of
+ * those that are not ASCII). Out of line: one copy however many readers call it.
+ */
+@noInline
+// SAFETY: the caller's statement (above).
+export unsafe function textAt(at: usize, n: usize): string {
+  let buf: string = hookCall("strbuf_new", n as u64);
+  let run: usize = 0;
+  // Whether [run, i) is all ASCII, which the builder then copies without counting.
+  let ascii = true;
+  let i: usize = 0;
+  while (i < n) {
+    // ASCII eight bytes at a time (an unaligned load; the high bit of each byte is clear).
+    // SAFETY: the caller's statement covers [0, n), and `i + 8` is at most `n`.
+    if (i + 8 <= n && (unsafe { addressLoad<u64>(at + i) } & HIGH_BITS) == 0) {
+      i += 8;
+      continue;
+    }
+    // SAFETY: the caller's statement covers [0, n).
+    const step = unsafe { sequence(at, i, n) };
+    if (step > 0) {
+      ascii = ascii && step == 1;
+      i += step as usize;
+      continue;
+    }
+    if (run < i) {
+      // SAFETY: as above; the run [run, i) is valid UTF-8.
+      unsafe {
+        push(buf, at + run, i - run, ascii);
+      }
+      ;
+    }
+    // SAFETY: REPLACEMENT's three bytes, only read.
+    unsafe {
+      push(buf, arrayReadAddress(REPLACEMENT), 3, false);
+    }
+    ;
+    i += (-step) as usize;
+    run = i;
+    ascii = true;
+  }
+  if (run < n) {
+    // SAFETY: as above.
+    unsafe {
+      push(buf, at + run, n - run, ascii);
+    }
+    ;
+  }
+  let s: string = hookCall("strbuf_finish", buf);
+  return s;
+}
+
+/**
+ * Appends the `len` bytes of valid UTF-8 at `at` to the builder `buf`, which counts their UTF-16
+ * units unless they are all `ascii` (as many units as bytes). Unsafe: they are readable.
+ */
+unsafe function push(buf: string, at: usize, len: usize, ascii: bool) {
+  // The caller's statement covers the bytes; the builder only reads them. The length word: the
+  // bytes, and as many units again when they are ASCII (std/process/args_keep.velt's word too).
+  const word = ascii ? (len as u64) | ((len as u64) << 32) : len as u64;
+  pushText(buf, at as u64, word);
+}
+
+/**
+ * The length of the valid sequence at byte `i` of the `n` at `at`, or minus the length of its
+ * maximal invalid subpart (a sequence the end cuts off counts as one), following Unicode Table 3-7
+ * as std/encoding/utf8_valid.velt `maximalSequence` does on an array. Unsafe: as `textAt`.
+ */
+unsafe function sequence(at: usize, i: usize, n: usize): i64 {
+  // SAFETY: the caller's statement, `i` below `n`.
+  const b0 = unsafe { addressLoad<u8>(at + i) };
+  if (b0 < 0x80) {
+    return 1;
+  }
+  let need: usize = 0;
+  let lo: u8 = 0x80;
+  let hi: u8 = 0xbf;
+  if (b0 >= 0xc2 && b0 <= 0xdf) {
+    need = 1;
+  } else if (b0 >= 0xe0 && b0 <= 0xef) {
+    need = 2;
+    lo = b0 == 0xe0 ? 0xa0 : 0x80;
+    hi = b0 == 0xed ? 0x9f : 0xbf;
+  } else if (b0 >= 0xf0 && b0 <= 0xf4) {
+    need = 3;
+    lo = b0 == 0xf0 ? 0x90 : 0x80;
+    hi = b0 == 0xf4 ? 0x8f : 0xbf;
+  } else {
+    return -1;
+  }
+  for (let k: usize = 1; k <= need; k++) {
+    if (i + k >= n) {
+      return -(k as i64);
+    }
+    // SAFETY: `i + k` is below `n`.
+    const b = unsafe { addressLoad<u8>(at + i + k) };
+    if (b < lo || b > hi) {
+      return -(k as i64);
+    }
+    lo = 0x80;
+    hi = 0xbf;
+  }
+  return (need + 1) as i64;
 }

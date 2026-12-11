@@ -8,10 +8,8 @@ import { inspectStr } from "velt/lang/hooks/inspect";
 import { byteSlice, UNCOUNTED } from "velt/lang/string/byte_slice";
 import { pushRange } from "velt/lang/hooks/inspect_layout_pieces";
 import { hasByte, utf16Units, wordAt } from "velt/lang/hooks/inspect_layout_width";
-import { strByteAt, strByteLen, strDataAddress } from "velt/lang/intrinsics";
-
-declare function velt_rt_strbuf_push_byte(buf: string, b: u8);
-declare function velt_rt_strbuf_push_u8s(buf: string, bytes: u8[], len: u64, units: u64);
+import { hookCall, strByteAt, strByteLen, strDataAddress } from "velt/lang/intrinsics";
+import { pushU8s } from "velt/lang/string/builder_push";
 
 /** Node's `breakLength`. */
 const BREAK_LENGTH: u64 = 80;
@@ -45,11 +43,11 @@ export function splitString(src: string, a: u64, b: u64, indent: u64): string {
     const to = breaks[k] + 1;
     const piece = byteSlice(raw, from, to, UNCOUNTED);
     if (from > 0) {
-      velt_rt_strbuf_push_byte(out, 0x20);
-      velt_rt_strbuf_push_byte(out, 0x2b);
-      velt_rt_strbuf_push_byte(out, 0x0a);
+      hookCall("str_push_byte", out, 0x20);
+      hookCall("str_push_byte", out, 0x2b);
+      hookCall("str_push_byte", out, 0x0a);
       for (let j: u64 = 0; j < indent + 2; j++) {
-        velt_rt_strbuf_push_byte(out, 0x20);
+        hookCall("str_push_byte", out, 0x20);
       }
     }
     inspectStr(out, piece);
@@ -164,7 +162,7 @@ function unescapeString(s: string, a: u64, b: u64, breaks: u64[]): string {
     }
   }
   let text: string = "";
-  velt_rt_strbuf_push_u8s(text, out, out.length as u64, 0xffffffffffffffff);
+  pushU8s(text, out, out.length as u64, 0xffffffffffffffff);
   return text;
 }
 

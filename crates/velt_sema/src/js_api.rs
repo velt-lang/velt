@@ -44,8 +44,13 @@ impl<'m> Ctx<'m> {
     }
 
     fn js_api_modules(&self) -> &FxHashMap<usize, Option<FxHashSet<String>>> {
-        let modules = self.modules.clone();
         self.js_api_modules.get_or_init(|| {
+            let modules = &self.modules;
+            // The std modules by path (the first of a path, as a search in order finds).
+            let mut by_path: FxHashMap<&str, &SourceModule> = FxHashMap::default();
+            for m in modules.iter().filter(|m| m.is_std) {
+                by_path.entry(m.path.as_str()).or_insert(m);
+            }
             // For each module path a global re-exports from: the names it re-exports.
             let mut reexported: FxHashMap<&str, FxHashSet<String>> = FxHashMap::default();
             for g in modules
@@ -65,7 +70,7 @@ impl<'m> Ctx<'m> {
                     // And the module that defines each name, through std's own re-exports
                     // (`fetch` → velt/net/http/fetch/fetch → `Response` from fetch/response).
                     for n in &imp.names {
-                        if let Some(def) = defining_module(&modules, path, &n.name.name) {
+                        if let Some(def) = defining_module(&by_path, path, &n.name.name) {
                             reexported
                                 .entry(def)
                                 .or_default()
@@ -89,15 +94,13 @@ impl<'m> Ctx<'m> {
                     }
                     continue;
                 }
-                let names: FxHashSet<String> = reexported
-                    .iter()
-                    .filter(|(g, _)| m.path == **g || m.path.starts_with(&format!("{g}/")))
-                    .flat_map(|(_, n)| n.iter().cloned())
-                    .collect();
-                if reexported
-                    .keys()
-                    .any(|g| m.path == *g || m.path.starts_with(&format!("{g}/")))
-                {
+                let mut names: Option<FxHashSet<String>> = None;
+                for (_, n) in reexported.iter().filter(|(g, _)| at_or_below(&m.path, g)) {
+                    names
+                        .get_or_insert_with(FxHashSet::default)
+                        .extend(n.iter().cloned());
+                }
+                if let Some(names) = names {
                     out.insert(i, Some(names));
                 }
             }
@@ -106,14 +109,25 @@ impl<'m> Ctx<'m> {
     }
 }
 
+/// Is module path `path` the module `g` or one below it (`g/…`)?
+fn at_or_below(path: &str, g: &str) -> bool {
+    path.strip_prefix(g)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
 /// The std module that defines `name`, starting at the module `path` and following its
-/// re-exports (`export { name } from "…"`); `None` when that module is not loaded.
-fn defining_module<'m>(modules: &[&'m SourceModule], path: &'m str, name: &str) -> Option<&'m str> {
+/// re-exports (`export { name } from "…"`); `None` when that module is not loaded. `by_path`
+/// holds the std modules by path.
+fn defining_module<'m>(
+    by_path: &FxHashMap<&str, &'m SourceModule>,
+    path: &'m str,
+    name: &str,
+) -> Option<&'m str> {
     let mut path = path;
     let mut name = name.to_string();
     // A re-export chain is short; the bound only stops a cycle.
     for _ in 0..16 {
-        let m = modules.iter().find(|m| m.path == path && m.is_std)?;
+        let m = *by_path.get(path)?;
         let next = m.ast.items.iter().find_map(|item| match &item.kind {
             velt_syntax::ast::ItemKind::Import(imp) if item.exported && !imp.from.is_empty() => {
                 let n = imp

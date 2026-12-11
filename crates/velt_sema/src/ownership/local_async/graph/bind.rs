@@ -7,12 +7,13 @@ use super::{Node, To, Walk};
 
 impl Walk<'_, '_> {
     pub(super) fn bind(&mut self, p: &Pat) {
-        self.bind_from(p, None);
+        self.bind_from(p, None, None);
     }
 
     /// [`Self::bind`], where the matched value is node `from`'s: a part of it is bound, so its
     /// values flow into the bindings too (`match j { Some(v) => … }` binds what `j` holds).
-    pub(super) fn bind_from(&mut self, p: &Pat, from: Option<usize>) {
+    /// `exact`: the node of just what is bound, where the graph has one.
+    pub(super) fn bind_from(&mut self, p: &Pat, from: Option<usize>, exact: Option<usize>) {
         match &p.kind {
             PatKind::Binding(l, _) => {
                 let n = self.local(*l);
@@ -20,19 +21,34 @@ impl Walk<'_, '_> {
                 if let Some(m) = from {
                     self.g.srcs[n].push((m, None));
                 }
+                match exact {
+                    Some(m) if from != exact => self.g.srcs[n].push((m, None)),
+                    Some(_) => {}
+                    None => self.g.opaque[n] = true,
+                }
             }
-            PatKind::Variant { args, .. } | PatKind::Tuple(args) | PatKind::Or(args) => {
-                args.iter().for_each(|a| self.bind_from(a, from))
+            PatKind::Variant { args, .. } | PatKind::Or(args) => {
+                args.iter().for_each(|a| self.bind_from(a, from, exact))
             }
-            PatKind::Adt { fields } => fields.iter().for_each(|(_, a)| self.bind_from(a, from)),
+            PatKind::Tuple(args) => args.iter().for_each(|a| self.bind_from(a, from, None)),
+            PatKind::Adt { fields } => {
+                for (i, a) in fields {
+                    let exact = match self.cx.ty.kind(p.ty) {
+                        crate::hir::TyKind::Adt(d, _) => self.dyn_field(*d, *i),
+                        _ => None,
+                    };
+                    self.bind_from(a, from, exact);
+                }
+            }
             PatKind::Array { elems, rest } => {
-                elems.iter().for_each(|a| self.bind_from(a, from));
+                elems.iter().for_each(|a| self.bind_from(a, from, None));
                 if let Some(l) = rest {
                     let n = self.local(*l);
                     self.g.unknown[n] = true;
+                    self.g.opaque[n] = true;
                 }
             }
-            PatKind::Some(a) => self.bind_from(a, from),
+            PatKind::Some(a) => self.bind_from(a, from, exact),
             PatKind::Wildcard | PatKind::Lit(_) | PatKind::None | PatKind::InstanceOf(_) => {}
         }
     }

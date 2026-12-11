@@ -92,7 +92,6 @@ const RUNTIME_REACH: &[(&str, &str)] = &[
     ("child", "child processes"),
     ("env", "the environment"),
     ("process", "the environment"),
-    ("isatty", "the environment"),
     ("memory", "the environment"),
     ("worker", "the environment"),
     ("current", "the environment"),
@@ -101,10 +100,13 @@ const RUNTIME_REACH: &[(&str, &str)] = &[
 /// C library functions std calls that touch only the program's memory or this thread's error
 /// slot: allocation, the memory and string helpers, and `errno` (macOS's `__error`, glibc's
 /// `__errno_location`, the CRT's `_errno`; Win32's `GetLastError` and `SetLastError`, Winsock's),
-/// ntdll's translation of a status to a Win32 error, and giving up the thread's turn.
+/// ntdll's translation of a status to a Win32 error, giving up the thread's turn, and the end of
+/// the process (std/lang/hooks/exit.velt `endProcess`), as the runtime's exit was.
 const PURE_C: &[&str] = &[
     "RtlNtStatusToDosError",
     "SwitchToThread",
+    "exit",
+    "ExitProcess",
     "malloc",
     "calloc",
     "realloc",
@@ -197,8 +199,8 @@ pub(crate) const UNKNOWN: &str = "more than the build can tell (its registration
 /// What `program` reaches outside itself, as the build stamp records it: `-` for nothing, else a
 /// message naming it (`the clock, the network`). For a test harness, one entry per test file,
 /// `files <file 0>|<file 1>|…`: what each file's tests reach, from the function that registers
-/// them (`harness_source`'s `__velt_r<i>`), the other files' left out. A release build that
-/// inlined those functions gives every file what the whole harness reaches.
+/// them (`harness_source`'s `__velt_r<i>`), the other files' left out. Asked before the program
+/// is optimized (`super::compile_to_vir`): the functions known by their names are all there.
 pub(crate) fn reaches(program: &Program) -> String {
     let files = harness_files(program);
     if files == 0 {
@@ -207,6 +209,7 @@ pub(crate) fn reaches(program: &Program) -> String {
                 || is_cpu_start(symbol)
                 || is_output_writer(symbol)
                 || is_lock_wait(symbol)
+                || is_heap_check(symbol)
         });
     }
     let each: Vec<String> = (0..files)
@@ -223,6 +226,7 @@ pub(crate) fn reaches(program: &Program) -> String {
                         || is_cpu_start(symbol)
                         || is_output_writer(symbol)
                         || is_lock_wait(symbol)
+                        || is_heap_check(symbol)
                         || harness_file(symbol).is_some_and(|j| j != i)
                 }),
             }
@@ -231,8 +235,7 @@ pub(crate) fn reaches(program: &Program) -> String {
     format!("files {}", each.join("|"))
 }
 
-/// What `program` reaches from its entry, not following the functions `skip` accepts: `-` or
-/// the reasons, sorted.
+/// What `program` reaches from its entry, not following what `skip` accepts: `-` or the reasons.
 fn describe(program: &Program, skip: &dyn Fn(&str) -> bool) -> String {
     let symbols: Vec<&str> = velt_opt::used_externs(program, skip)
         .into_iter()
@@ -255,8 +258,7 @@ fn describe(program: &Program, skip: &dyn Fn(&str) -> bool) -> String {
     }
 }
 
-/// How many test files a harness program registers (its `__velt_r<i>` functions); 0 for a
-/// program that is no harness.
+/// How many test files a harness registers (its `__velt_r<i>` functions); 0 for other programs.
 fn harness_files(program: &Program) -> usize {
     (program.funcs.iter())
         .filter_map(|f| harness_file(&f.symbol))
@@ -313,6 +315,7 @@ pub(crate) fn generator_reaches(program: &Program) -> String {
             || is_cpu_start(symbol)
             || is_output_writer(symbol)
             || is_lock_wait(symbol)
+            || is_heap_check(symbol)
     })
 }
 
@@ -320,13 +323,13 @@ fn is_test_runner(symbol: &str) -> bool {
     symbol.contains("V3stdP4testP3runN13runRegistered")
 }
 
-/// std's start-up check of the CPU (std/lang/hooks/cpu.velt `cpuStart`), which every program for
-/// x86-64 and arm64 calls first: it asks the CPU and the operating system which features the
-/// machine has, and reads `VELT_CPU_DISABLE` and `VELT_SIMD_DISABLE`, which choose among code paths
-/// that compute the same results. That is a fact of the machine, not input the program's output
-/// depends on, so it doesn't count.
+/// std's start-up: the process's (exit.velt `processStart`, `SIGPIPE` ignored), and the CPU check
+/// (cpu.velt `cpuStart`), which asks the CPU and the OS the machine's features and reads
+/// `VELT_CPU_DISABLE` and `VELT_SIMD_DISABLE`, choosing among code paths that compute the same
+/// results. Facts of the machine, not input the program's output depends on: they don't count.
 fn is_cpu_start(symbol: &str) -> bool {
     symbol.starts_with("_V3stdP4langP5hooksP3cpuN8cpuStart")
+        || symbol.starts_with("_V3stdP4langP5hooksP4exitN12processStart")
 }
 
 /// std's writer of standard output and standard error (std/lang/hooks/stdout.velt and the
@@ -340,17 +343,21 @@ fn is_cpu_start(symbol: &str) -> bool {
 fn is_output_writer(symbol: &str) -> bool {
     /// The writer's files as their symbols name them, through the `N` before the item: the
     /// mangling doubles an underscore, and the length counts it doubled.
-    const FILES: [&str; 15] = [
+    const FILES: [&str; 19] = [
         "6stdoutN",
         "11out__nativeN",
         "11out__hookedN",
+        "17out__hooked__wasiN",
         "11out__atexitN",
         "10out__posixN",
         "11out__darwinN",
         "10out__linuxN",
         "10out__win32N",
         "16out__exit__win32N",
+        "9out__wasiN",
+        "15out__write__allN",
         "14stdout__bufferN",
+        "19stdout__buffer__oneN",
         "14stdout__sharedN",
         "13stdout__blockN",
         "12stdout__lockN",
@@ -365,6 +372,17 @@ fn is_output_writer(symbol: &str) -> bool {
         .is_some_and(|rest| FILES.iter().any(|f| rest.starts_with(f)))
 }
 
+/// std's checking allocator (heap_check*.velt, its fault handlers, heap.velt's start, end, exit):
+/// its state and reports change nothing a generator or a test computes. Blocks are `MIMALLOC`'s.
+fn is_heap_check(symbol: &str) -> bool {
+    let heap = symbol.strip_prefix("_V3stdP4langP5hooksP4heapN");
+    matches!(heap, Some("9heapStart" | "7heapEnd" | "8heapExit"))
+        || matches!(symbol, "std_heap_check_fault" | "std_heap_check_exception")
+        || (symbol.strip_prefix("_V3stdP4langP5hooksP"))
+            .map(|rest| rest.trim_start_matches(|c: char| c.is_ascii_digit()))
+            .is_some_and(|name| name.starts_with("heap__check"))
+}
+
 /// A lock's waits (std/lang/hooks/mutex_slow.velt, park_table.velt and the `#word-wait` file
 /// they sleep through: `WaitOnAddress`, a futex, `__ulock_wait`, and the clock its fairness
 /// reads): when a thread waits for another, never what any thread computes, so they don't count,
@@ -377,8 +395,7 @@ fn is_lock_wait(symbol: &str) -> bool {
     module.starts_with("P11mutex__slowN") || module.starts_with("P11park__tableN")
 }
 
-/// The C functions std reads the clocks through (`Date.now()`, `performance.now()`:
-/// std/lang/hooks/clock_*.velt), each OS's.
+/// The C functions std reads the clocks through (std/lang/hooks/clock_*.velt), each OS's.
 const CLOCKS: [&str; 5] = [
     "clock_gettime",
     "QueryPerformanceCounter",
@@ -394,20 +411,21 @@ const RANDOM: [&str; 3] = ["getrandom", "getentropy", "BCryptGenRandom"];
 
 /// mimalloc's functions std's allocator hooks call, and the C library's `calloc`, which std's
 /// per-thread buffers come from (the clocks'): memory, not the outside world.
-const MIMALLOC: [&str; 6] = [
+const MIMALLOC: [&str; 8] = [
     "calloc",
     "mi_malloc",
     "mi_malloc_aligned",
     "mi_realloc",
     "mi_realloc_aligned",
     "mi_free",
+    "mi_zalloc",
+    "mi_zalloc_aligned",
 ];
 
 /// What calling the extern `symbol` reaches, if anything. Only what is known to be pure is
 /// inside; a C function (`open`, `CreateFileW`) and anything else unknown is outside.
 fn reason(symbol: &str) -> Option<String> {
-    // The allocator release builds call directly (std/lang/hooks/heap.velt), as pure as the
-    // runtime's (`velt_rt_alloc`).
+    // The allocator release builds call directly (std/lang/hooks/heap.velt): pure, as before.
     if MIMALLOC.contains(&symbol) {
         return None;
     }
@@ -436,8 +454,7 @@ fn reason(symbol: &str) -> Option<String> {
             None => format!("a runtime function `{symbol}`"),
         });
     }
-    // WebAssembly's instructions (velt_vir::wasm): the linear memory's size, which the host
-    // and the allocator change.
+    // WebAssembly's instructions (velt_vir::wasm): the linear memory's size, which grows.
     if velt_vir::wasm::WasmCall::of_symbol(symbol).is_some() {
         return Some("the environment".into());
     }
@@ -495,6 +512,7 @@ mod tests {
             inline: velt_vir::vir::Inline::Default,
             inline_calls: vec![],
             stops_unwind: false,
+            c_abi: None,
         }
     }
 
@@ -543,10 +561,10 @@ mod tests {
         assert_eq!(of_file(&record, 3).as_deref(), Some(UNKNOWN));
     }
 
-    /// Every program for x86-64 and arm64 calls std's start-up check first, which asks the
-    /// operating system for the CPU's features and reads two variables (`getenv`, and on arm64
-    /// `getauxval` or `sysctlbyname`): that is no input, so hello world still reaches nothing,
-    /// for `velt test`'s results and for a source generator.
+    /// Every native program starts with std's start-up: `SIGPIPE` ignored (`signal`), and on
+    /// x86-64 and arm64 the CPU check, which asks the OS for the CPU's features and reads two
+    /// variables (`getenv`, and on arm64 `getauxval` or `sysctlbyname`): no input, so hello world
+    /// still reaches nothing, for `velt test`'s results and for a source generator.
     #[test]
     fn the_start_up_check_of_the_cpu_is_no_input() {
         for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
@@ -559,10 +577,9 @@ mod tests {
             let mut sess = crate::driver::Session::new();
             let program = crate::driver::compile(&mut sess, &opts)
                 .unwrap_or_else(|_| panic!("{}", sess.render_diagnostics()));
-            assert!(
-                (program.externs.iter()).any(|e| e.symbol == "getenv"),
-                "{target}: the check reads its variables"
-            );
+            // The CPU check reads its variables; the process's start ignores `SIGPIPE`.
+            let reached = |s: &str| program.externs.iter().any(|e| e.symbol == s);
+            assert!(reached("getenv") && reached("signal"), "{target}");
             assert_eq!(reaches(&program), "-", "{target}");
             assert_eq!(super::generator_reaches(&program), "-", "{target}");
         }
@@ -656,7 +673,8 @@ mod tests {
             "a C function `CloseHandle`, a C function `NtCreateFile`"
         );
         assert_eq!(reaching(&["close", "__error"]), "a C function `close`");
-        assert_eq!(reaching(&["malloc", "memcpy", "free"]), "-");
+        let pure = reaching(&["malloc", "memcpy", "free", "exit", "ExitProcess"]);
+        assert_eq!(pure, "-");
     }
 
     #[test]
@@ -691,10 +709,9 @@ mod tests {
         assert_eq!(outside("getentropy"), "random numbers");
         assert_eq!(outside("BCryptGenRandom"), "random numbers");
         assert_eq!(outside("velt_wasm_memory_size"), "the environment");
-        assert_eq!(outside("velt_rt_isatty"), "the environment");
+        assert_eq!(outside("isatty"), "a C function `isatty`");
         assert_eq!(outside("velt_rt_worker_count"), "the environment");
-        // C functions (also those named like Velt's own prefixes), and runtime functions not
-        // listed as pure.
+        // C functions (also named like Velt's own prefixes), runtime functions not listed pure.
         assert_eq!(outside("open"), "the file system");
         assert_eq!(outside("CreateFileW"), "the file system");
         assert_eq!(outside("opendir"), "the file system");
@@ -719,7 +736,6 @@ mod tests {
             "a runtime function `velt_std_sqlite_open`"
         );
         for inside in [
-            "velt_rt_str_concat",
             "velt_rt_timer_new",
             "velt_rt_json_parse",
             "velt_rt_alloc",
@@ -748,13 +764,17 @@ mod tests {
             "stdout",
             "out_native",
             "out_hooked",
+            "out_hooked_wasi",
             "out_atexit",
             "out_posix",
             "out_darwin",
             "out_linux",
             "out_win32",
             "out_exit_win32",
+            "out_wasi",
+            "out_write_all",
             "stdout_buffer",
+            "stdout_buffer_one",
             "stdout_shared",
             "stdout_block",
             "stdout_lock",

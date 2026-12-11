@@ -21,7 +21,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x0b";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x10";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -87,7 +87,7 @@ unit_fields! {
         aliases, extensions, impls, iface_writes, part_ifaces, synth_ifaces, generic_fns,
         generic_called, union_views, any, ext_impls, ext_by_iface, anon, readonly_twins,
         array_twins,
-        any_unknown_views, objects, brands, brand_keys, generic_brands, unique_symbols,
+        any_unknown_views, literal_this_ifaces, objects, brands, brand_keys, generic_brands, unique_symbols,
         record_views, field_only, field_only_of, primitive_guards, writes_undefined,
         nothing_slots, shaped, laid_out, counted_objects, changes_held, weak_crossed,
         lock_free_callbacks,
@@ -100,7 +100,8 @@ unit_fields! {
         dyn_iface_targets, fn_views, fn_sites, promise_forwarders, nested, nested_locals,
         decorator_uses, c_exports, c_thunks, any_thread_callbacks, native_callbacks, key_orders, literal_orders, enclosing_class, static_this, static_copies,
         static_copy_of,
-        generator_values, overload_sets, callback_wrappers, kept_fns, kept_consts, symbol_keys,
+        generator_values, delegate_closes, overload_sets, callback_wrappers, kept_fns, kept_consts,
+        symbol_keys,
         held_borrows_used, object_copies, method_facts, super_calls, type_defaults, diags,
         widening_values, recursive_union_instances, js_api_modules, glue_bodies, method_writes,
     ],
@@ -123,12 +124,14 @@ unit_fields! {
         // bodies, never by a later unit's (whose passes look at their unit's functions,
         // `Ctx::unit_fns`). A unit is saved once std is a check of its own, after those passes.
         thread_local_uses, throw_checks, loop_roots, closure_defs, rec,
+        // Read only by the check of the constructor that made the closure, in the same unit.
+        this_free_closures,
         // Found again over every function by each check's `ownership::exclusive` pass.
         runs_code, hooked_classes,
     ],
     memo: [
         marked_aliases, ext_lookup, impl_index, ext_memo, ext_exists_memo, ext_memo_impls,
-        canon_memo, canon_errors, canon_keys, primitive_statics, classes_below, groups,
+        canon_memo, canon_errors, error_member_memo, error_outside_memo, canon_keys, primitive_statics, classes_below, groups,
         shared_memo, pure_fns, subclasses, native_libraries, value_of_classes,
         decorator_scopes, export_memo, crossing_seen,
     ],

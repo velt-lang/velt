@@ -1,13 +1,9 @@
-//! Exit (rt_abi.md "Control"): `velt_rt_exit`, the throw-location slot, and the hook that reports
-//! internal Rust panics as `panic: <msg>` with exit code 101, as a Velt panic ends
-//! (std/lang/hooks/panic.velt `panicExit`).
-//! Same messages and codes as velt_rt, routed through [`crate::platform`].
+//! The runtime's own failures: the hook that reports internal Rust panics as `panic: <msg>` with
+//! exit code 101, as a Velt panic ends (std/lang/hooks/panic.velt `panicExit`), and `fatal`, which
+//! the allocator a JS host's module keeps calls (mem.rs). Same messages and codes as velt_rt,
+//! routed through [`crate::platform`]. The process's end is std's (std/lang/hooks/exit.velt).
 
-use std::cell::Cell;
-
-use crate::io;
 use crate::platform;
-use crate::str::VeltStr;
 
 /// Exit code used for panics (same as Rust and velt_rt).
 pub const PANIC_EXIT_CODE: i32 = 101;
@@ -22,7 +18,6 @@ pub fn panic_message(msg: &[u8]) -> Vec<u8> {
 }
 
 fn die(msg: &[u8]) -> ! {
-    io::flush_stdout();
     platform::write(2, &panic_message(msg));
     platform::exit(PANIC_EXIT_CODE)
 }
@@ -49,46 +44,9 @@ pub fn install_hook() {
     }));
 }
 
-/// `process.exit(code)`: flush stdout and stop.
-#[no_mangle]
-pub extern "C" fn velt_rt_exit(code: i32) -> ! {
-    io::flush_stdout();
-    platform::exit(code)
-}
-
-// std's slot on WebAssembly (std/lang/hooks/thrown_at_wasm.velt) while this crate's executor reads
-// it (task/local.rs `velt_rt_uncaught_now`); it goes with that executor (#2196, #3905).
-
-thread_local! {
-    /// Location suffix (` at <path>:<line>:<col>`, a static string) of the last `throw`.
-    static THROW_LOC: Cell<*const VeltStr> = const { Cell::new(std::ptr::null()) };
-}
-
-/// Record where the error being thrown now comes from (a static string, or null).
-#[no_mangle]
-pub extern "C" fn velt_rt_set_throw_loc(loc: *const VeltStr) {
-    THROW_LOC.with(|c| c.set(loc));
-}
-
-/// The location recorded by the last [`velt_rt_set_throw_loc`] (null if none).
-#[no_mangle]
-pub extern "C" fn velt_rt_throw_loc() -> *const VeltStr {
-    THROW_LOC.with(|c| c.get())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn throw_location_slot() {
-        let s = VeltStr::from_static(b" at a.velt:1:2");
-        assert!(velt_rt_throw_loc().is_null());
-        velt_rt_set_throw_loc(&s);
-        assert_eq!(velt_rt_throw_loc(), &s as *const _);
-        velt_rt_set_throw_loc(std::ptr::null());
-        assert!(velt_rt_throw_loc().is_null());
-    }
 
     #[test]
     fn message_format() {

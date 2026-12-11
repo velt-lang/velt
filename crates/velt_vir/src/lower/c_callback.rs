@@ -137,10 +137,28 @@ impl<'c, 'h> FnLower<'c, 'h> {
         .emit(&mut lw);
         lw.terminate(Terminator::Return(none));
         lw.switch_to(now);
-        let wide: Vec<Operand> = (args.iter().zip(&ctys).zip(&cparams))
-            .map(|((a, &ct), &pt)| lw.widened(a.clone(), ct, pt, wasm))
-            .collect();
+        // A `CStr` (the closure takes a `string`): checked, then copied, lent to the closure and
+        // dropped after it (c_thunk.rs `c_str_copy`).
+        let mut copies = vec![];
+        let mut wide = vec![];
+        for ((a, &ct), &pt) in args.iter().zip(&ctys).zip(&cparams) {
+            if matches!(lw.cx.kind(pt), TyKind::Str) {
+                lw.stop_if_null(
+                    a.clone(),
+                    "C passed NULL for a `CStr` parameter of a NativeCallback",
+                );
+                let s = lw.c_str_copy(a.clone(), hooks::Construct::NativeCallback);
+                wide.push(lw.addr(Place::local(s)));
+                copies.push(s);
+            } else {
+                wide.push(lw.widened(a.clone(), ct, pt, wasm));
+            }
+        }
         let value = lw.call_closure_at(r.clone(), wide, &cparams, ret, throws);
+        let st = lw.cx.str_ty();
+        for s in copies {
+            lw.drop_glue(Place::local(s), st);
+        }
         hooks::ffi_callback_leave(&mut lw, hooks::Construct::NativeCallback, ty::USize::arg(r))
             .emit(&mut lw);
         let v = match vret {
@@ -168,6 +186,17 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let slot = lw.rvalue_temp(Ty::U64, Rvalue::Cast(slot, Ty::U64));
         let e = Operand::Copy(Place::local(locals[1]));
         let e = lw.rvalue_temp(Ty::U64, Rvalue::Cast(e, Ty::U64));
+        // A closure taking a `CStr`'s `string` is never queued (sema refuses it where it could be).
+        if cparams
+            .iter()
+            .any(|&t| matches!(lw.cx.kind(t), TyKind::Str))
+        {
+            lw.terminate(Terminator::Unreachable);
+            let sym = format!("velt_callback_drain${}${k}", lw.cx.type_symbol(c));
+            let mut func = lw.finish(sym, params, Ty::Unit);
+            func.stops_unwind = true;
+            return func;
+        }
         let mut args = vec![];
         for (i, &pt) in cparams.iter().enumerate() {
             let ct = lw.cx.c_fn_cty(pt);
@@ -221,7 +250,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let mut argv = vec![env];
         argv.extend(args);
         let mut vparams = vec![Ty::Ptr];
-        vparams.extend(params.iter().map(|&t| self.cx.ty(t)));
+        // An aggregate (a `CStr`'s `string`) is lent by address, as to any function value.
+        vparams.extend(params.iter().map(|&t| match self.cx.ty(t) {
+            Ty::Agg(_) => Ty::Ptr,
+            v => v,
+        }));
         let abi = self.cx.ret_abi(ret, throws);
         match (abi.out, throws) {
             (Some(out), Some(err)) => {

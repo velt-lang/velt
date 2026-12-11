@@ -8,7 +8,7 @@
 export const BREAK_LENGTH: u64 = 80;
 
 /** Node's `ctx.compact` (3): at most `COMPACT * 4` columns. */
-const COMPACT: u64 = 3;
+export const COMPACT: u64 = 3;
 
 /** Room for `, ` after an entry. */
 const SEPARATOR_SPACE: u64 = 2;

@@ -113,7 +113,8 @@ pub(super) fn check_crossing_callbacks(cx: &mut Ctx, g: &Graph, flags: &[u8]) ->
                 }
             }
         }
-        types::crossing_fns(cx, &roots[rooted..], &below, &mut seen, &mut fns);
+        let dynamic = &mut Default::default();
+        types::crossing_fns(cx, &roots[rooted..], &below, &mut seen, &mut fns, dynamic);
         rooted = roots.len();
         for (n, node) in g.nodes.iter().enumerate() {
             if !matches!(node, Node::Lit(_)) || flags[n] & STORED == 0 {

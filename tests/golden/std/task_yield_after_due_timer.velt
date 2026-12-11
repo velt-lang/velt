@@ -15,10 +15,44 @@ function spin(ms: number): void {
 }
 
 const order: string[] = [];
+// When the last `timed` began its sleep (`performance.now()`).
+const sleptAt: number[] = [0];
+
+// timing: a round where the timer may have come due before the spin (a loaded machine stalling
+// the thread for 3 ms after `timed` began its sleep) runs it at an earlier yield, in another
+// order. Only the rounds where it came due in the spin count: the ones where less than 1 ms
+// passed between the sleep's start and the spin (#4630).
+function early(): boolean {
+  return performance.now() - sleptAt[0] >= 1;
+}
+
+/** The rounds that ran in the order checked, of those counted (`early`). */
+class Tally {
+  hits: number = 0;
+  counted: number = 0;
+
+  add(early: boolean, hit: boolean): void {
+    if (early) {
+      return;
+    }
+    this.counted++;
+    if (hit) {
+      this.hits++;
+    }
+  }
+
+  shown(): string {
+    if (this.counted > 0 && this.hits === this.counted) {
+      return "every round";
+    }
+    return `${this.hits} of ${this.counted} rounds`;
+  }
+}
 
 async function timed(i: number): Promise<void> {
+  sleptAt[0] = performance.now();
   // timing: the sleep is due before `main` yields (an 8 ms spin past it), not before `started`
-  // is spawned.
+  // is spawned; each round checks when it began (`early`).
   await sleep(3);
   order.push(`t${i}`);
 }
@@ -38,82 +72,87 @@ async function whenOpen(p: Promise<void>, i: number): Promise<void> {
   order.push(`q${i}`);
 }
 
-async function inTask(rounds: number): Promise<number> {
-  let n = 0;
+/** Is the end of `order` the entries `want`? */
+function ends(want: string[]): boolean {
+  const n = order.length;
+  for (let k = 0; k < want.length; k++) {
+    if (order[n - want.length + k] !== want[k]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+async function inTask(rounds: number): Promise<string> {
+  const tally = new Tally();
   for (let i = 0; i < rounds; i++) {
     const t = spawn(timed(i), { worker: 0 });
     await yieldNow();
+    const late = early();
     spin(8);
     await yieldNow();
     order.push(`w${i}`);
     await t;
-    const k = order.length;
-    if (order[k - 2] === `t${i}` && order[k - 1] === `w${i}`) {
-      n++;
-    }
+    tally.add(late, ends([`t${i}`, `w${i}`]));
   }
-  return n;
+  return tally.shown();
 }
 
 async function phases(): Promise<void> {
-  let inOrder = 0;
   const rounds = 60;
+  const first = new Tally();
   for (let i = 0; i < rounds; i++) {
     const t = spawn(timed(i), { worker: 0 });
     await yieldNow();
+    const late = early();
     const s = spawn(started(i), { worker: 0 });
     spin(8);
     await yieldNow();
     order.push(`m${i}`);
     await t;
     await s;
-    const n = order.length;
-    if (order[n - 3] === `s${i}` && order[n - 2] === `t${i}` && order[n - 1] === `m${i}`) {
-      inOrder++;
-    }
+    first.add(late, ends([`s${i}`, `t${i}`, `m${i}`]));
   }
-  console.log(`timer before the yield in ${inOrder} of ${rounds}`);
+  console.log(`timer before the yield in ${first.shown()} the spin made it due`);
   // Then both tasks are spawned and have started by the first yield: the timer's wake at the
   // second one waits for no spawn any more, and still runs before the yielder.
-  let after = 0;
+  const after = new Tally();
   for (let i = 0; i < rounds; i++) {
     const t = spawn(timed(i), { worker: 0 });
     const s = spawn(started(i), { worker: 0 });
     await yieldNow();
+    const late = early();
     spin(8);
     await yieldNow();
     order.push(`m${i}`);
     await t;
     await s;
-    const n = order.length;
-    if (order[n - 3] === `s${i}` && order[n - 2] === `t${i}` && order[n - 1] === `m${i}`) {
-      after++;
-    }
+    after.add(late, ends([`s${i}`, `t${i}`, `m${i}`]));
   }
-  console.log(`after the spawns ran: timer before the yield in ${after} of ${rounds}`);
+  console.log(
+    `after the spawns ran: timer before the yield in ${after.shown()} the spin made it due`,
+  );
   // Two yielders in one round: `second` yields after `main`, and the timer comes due during
   // `main`'s spin. Node runs the round's other yielder first, then the timer's continuation, then
   // `main`'s next yield: `b t m`. The timers wait for the round, not for each yield.
-  let two = 0;
+  const two = new Tally();
   for (let i = 0; i < rounds; i++) {
     const t = spawn(timed(i), { worker: 0 });
     await yieldNow();
     const b = spawn(second(i), { worker: 0 });
     await yieldNow();
+    const late = early();
     spin(8);
     await yieldNow();
     order.push(`m${i}`);
     await t;
     await b;
-    const n = order.length;
-    if (order[n - 3] === `b${i}` && order[n - 2] === `t${i}` && order[n - 1] === `m${i}`) {
-      two++;
-    }
+    two.add(late, ends([`b${i}`, `t${i}`, `m${i}`]));
   }
-  console.log(`two yielders: the round, then the timer, in ${two} of ${rounds}`);
+  console.log(`two yielders: the round, then the timer, in ${two.shown()} the spin made it due`);
   // A promise `main` drives, woken in the poll that yields: its continuation first, then the
   // timer's, then `main`: `q t m`.
-  let beside = 0;
+  const beside = new Tally();
   for (let i = 0; i < rounds; i++) {
     let open: () => void = () => {};
     const p = new Promise<void>((r) => {
@@ -122,21 +161,21 @@ async function phases(): Promise<void> {
     const q = whenOpen(p, i);
     const t = spawn(timed(i), { worker: 0 });
     await yieldNow();
+    const late = early();
     spin(8);
     open();
     await yieldNow();
     order.push(`m${i}`);
     await q;
     await t;
-    const n = order.length;
-    if (order[n - 3] === `q${i}` && order[n - 2] === `t${i}` && order[n - 1] === `m${i}`) {
-      beside++;
-    }
+    beside.add(late, ends([`q${i}`, `t${i}`, `m${i}`]));
   }
-  console.log(`a promise woken beside the yield: ${beside} of ${rounds}`);
+  console.log(
+    `a promise woken beside the yield, then the timer, in ${beside.shown()} the spin made it due`,
+  );
   // The yielder a spawned task, `main` waiting for it: its rounds too run after the timers.
   const w = await spawn(inTask(rounds), { worker: 0 });
-  console.log(`in a spawned task: timer before the yield in ${w} of ${rounds}`);
+  console.log(`in a spawned task: timer before the yield in ${w} the spin made it due`);
 }
 
 /** The phases, pinned to worker 0 (module docs). */

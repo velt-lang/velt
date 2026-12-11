@@ -1,0 +1,101 @@
+use super::*;
+
+/// A std of two files and a host directory written from it by [`write`].
+fn shipped() -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let tmp = tempfile::tempdir().unwrap();
+    let std_root = tmp.path().join("std");
+    std::fs::create_dir_all(std_root.join("json")).unwrap();
+    let a = std_root.join("json").join("generate.velt");
+    let b = std_root.join("generate.velt");
+    std::fs::write(&a, "export function a() {}\n").unwrap();
+    std::fs::write(&b, "export function b() {}\n").unwrap();
+    let built = tmp.path().join("built");
+    std::fs::write(&built, b"host bytes").unwrap();
+    let inputs = vec![
+        crate::driver::std_cache::prebuilt::file_entry(&a, "export function a() {}\n"),
+        crate::driver::std_cache::prebuilt::file_entry(&b, "export function b() {}\n"),
+        "probe ./x\t/somewhere".to_string(),
+    ];
+    let dir = write(&tmp.path().join("out"), "src", &built, &inputs, &std_root).unwrap();
+    (tmp, std_root, dir)
+}
+
+#[test]
+fn manifest_round_trips_and_a_cut_one_is_rejected() {
+    let m = Manifest {
+        compiler: "velt 0.7.0 (abc)".into(),
+        host: "h".into(),
+        files: vec![("x".into(), "json/a.velt".into())],
+    };
+    let text = m.render();
+    assert_eq!(Manifest::parse(&text), Some(m));
+    assert_eq!(
+        Manifest::parse(text.trim_end().strip_suffix(END).unwrap()),
+        None
+    );
+    assert_eq!(
+        Manifest::parse(&text.replace(HEADER, "velt shipped generator host 0")),
+        None
+    );
+}
+
+#[test]
+fn a_host_written_is_found_with_its_std_files_as_inputs() {
+    let (_tmp, std_root, dir) = shipped();
+    assert!(dir.ends_with(source_key("src")));
+    let (exe, files) = find_in(&Check::new(None), &dir, &std_root, &host_compiler_line()).unwrap();
+    assert_eq!(exe, dir.join(EXE));
+    assert_eq!(files.len(), 2, "{files:?}");
+    assert!(files.iter().all(|f| f.starts_with("file ")));
+    let manifest = std::fs::read_to_string(dir.join("manifest")).unwrap();
+    assert!(manifest.contains(" json/generate.velt\n"), "{manifest}");
+    assert!(
+        !manifest.contains(&*std_root.to_string_lossy()),
+        "{manifest}"
+    );
+}
+
+#[test]
+fn an_edited_std_file_another_compiler_or_changed_host_bytes_find_nothing() {
+    let (_tmp, std_root, dir) = shipped();
+    let compiler = host_compiler_line();
+    assert!(find_in(&Check::new(None), &dir, &std_root, "velt 0.0.0 (other)").is_none());
+    std::fs::write(dir.join(EXE), b"other bytes").unwrap();
+    assert!(find_in(&Check::new(None), &dir, &std_root, &compiler).is_none());
+    std::fs::write(dir.join(EXE), b"host bytes").unwrap();
+    assert!(find_in(&Check::new(None), &dir, &std_root, &compiler).is_some());
+    std::fs::write(std_root.join("generate.velt"), "export function b2() {}\n").unwrap();
+    assert!(find_in(&Check::new(None), &dir, &std_root, &compiler).is_none());
+}
+
+/// A file's hash is remembered for the process (`std_cache::shipped::hash_of`), but by its size and time
+/// too: an edit that keeps the size is seen.
+#[test]
+fn an_edit_of_the_same_size_is_seen_after_a_find() {
+    let (_tmp, std_root, dir) = shipped();
+    let compiler = host_compiler_line();
+    assert!(find_in(&Check::new(None), &dir, &std_root, &compiler).is_some());
+    let path = std_root.join("json").join("generate.velt");
+    std::fs::write(&path, "export function z() {}\n").unwrap();
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+    let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    file.set_modified(later).unwrap();
+    assert!(find_in(&Check::new(None), &dir, &std_root, &compiler).is_none());
+}
+
+#[test]
+fn only_an_installed_velt_finds_shipped_hosts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let prefix = tmp.path();
+    let dir = prefix
+        .join("lib/generate-host")
+        .join(velt_codegen_llvm::host_triple());
+    std::fs::create_dir_all(&dir).unwrap();
+    let exe = prefix.join("bin").join("velt");
+    assert_eq!(dir_of(&exe, &prefix.join("std")), Some(dir));
+    assert_eq!(dir_of(&exe, &tmp.path().join("other/std")), None);
+    assert_eq!(
+        dir_of(&prefix.join("target/velt"), &prefix.join("std")),
+        None
+    );
+}

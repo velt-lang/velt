@@ -1,6 +1,7 @@
 // The rules for `new NativeCallback<F>(closure, options?)` (#2187 step 5): `F` is a C function
 // type with exactly one `CallbackContext`, the closure takes `F`'s other parameters and returns its
-// result, and the options are an object literal whose `thread` is written there.
+// result, and the options are an object literal whose `thread` is written there. `F` is not a type
+// parameter.
 import { CallbackContext, NativeCallback } from "velt/ffi";
 
 type Each = (i: i32, ctx: CallbackContext) => void;
@@ -11,6 +12,16 @@ let total = 0;
 
 function make(handler: (i: i32) => void): NativeCallback<Each> {
   return new NativeCallback<Each>(handler, { thread: "any" });
+}
+
+// `F` is written out where the callback is made: a type parameter is refused.
+function generic<F>(handler: (i: i32) => void): NativeCallback<F> {
+  return new NativeCallback<F>(handler);
+}
+
+// The same for a C function type that mentions one.
+function genericParam<T>(handler: (x: T) => void): NativeCallback<(x: T, ctx: CallbackContext) => void> {
+  return new NativeCallback<(x: T, ctx: CallbackContext) => void>(handler);
 }
 
 function main() {
@@ -31,5 +42,7 @@ function main() {
   );
   const opts = { thread: "auto" };
   const m = new NativeCallback<Each>((i) => {}, opts);
-  console.log(a, b, c, d, e, f, g, h, k, m);
+  const n = generic<Each>((i) => {});
+  const p = genericParam<i32>((x) => {});
+  console.log(a, b, c, d, e, f, g, h, k, m, n, p);
 }

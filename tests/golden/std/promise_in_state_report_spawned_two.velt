@@ -1,0 +1,29 @@
+// check: also with VELT_THREADS=1
+// As promise_in_state_report_spawned, with two spawned tasks whose handles are dropped at once,
+// rejecting silently: the report comes at the first one's throw here, as the checkpoint made it on
+// main, and at the turn's end in Node, after both; either way the earlier rejection is named.
+// timing: the sleep puts the line after it in a later turn, after the report.
+class Boom extends Error {}
+
+async function rejNow(w: string): Promise<number> throws Boom {
+  console.log("throwing", w);
+  throw new Boom(w);
+}
+
+async function rejQuiet(w: string): Promise<number> throws Boom {
+  await Promise.resolve(0);
+  throw new Boom(w);
+}
+
+let held: Promise<number>[] = [];
+
+async function main(): Promise<void> {
+  held.push(rejNow("k0"));
+  spawn(rejQuiet("other"));
+  spawn(rejQuiet("third"));
+  await sleep(5);
+  held.pop();
+  console.log("done");
+}
+
+await main();

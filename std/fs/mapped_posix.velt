@@ -2,7 +2,8 @@
 // std/imports.velt): a `MappedFile` is a mapping of the file, and its arrays are that memory; and
 // the line a bus error from a cut-short mapped file gets (below).
 
-import { Ptr, export as cExport } from "velt/ffi";
+import { export as cExport } from "velt/ffi/export";
+import { Ptr } from "velt/ffi/ptr";
 import {
   addressArrayOwned,
   addressLoad,

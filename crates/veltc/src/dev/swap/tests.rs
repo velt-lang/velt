@@ -15,13 +15,13 @@ fn compile(source: &str) -> velt_vir::vir::Program {
         ..BuildOptions::default()
     };
     let mut sess = Session::new();
-    driver::compile(&mut sess, &opts)
+    driver::compile_for_jit(&mut sess, &opts)
         .unwrap_or_else(|e| panic!("{e:?}\n{}", sess.render_diagnostics()))
 }
 
 /// Load `before`, reload `after`.
 fn reload(before: &str, after: &str) -> Reload {
-    let mut session = DevSession::new(&velt_rt_host::abi_symbols::symbol_table());
+    let mut session = DevSession::new(&crate::dev::process_statics::symbol_table());
     session.load(&compile(before)).expect("load");
     session.reload(&compile(after)).expect("reload")
 }
@@ -233,8 +233,8 @@ fn a_version_that_failed_after_lowering_is_not_the_baseline() {
         root_source: Some(UNCOUNTED.to_string()),
         ..BuildOptions::default()
     };
-    let first = driver::compile(&mut sess, &opts).expect("v1");
-    let mut session = DevSession::new(&velt_rt_host::abi_symbols::symbol_table());
+    let first = driver::compile_for_jit(&mut sess, &opts).expect("v1");
+    let mut session = DevSession::new(&crate::dev::process_statics::symbol_table());
     session.load(&first).expect("load");
     let mut carried = super::Carried {
         seed: sess.counted_seed.take(),
@@ -296,7 +296,7 @@ console.log(s.area() + a.speak());
             root_source: Some(SOURCE.to_string()),
             ..BuildOptions::default()
         };
-        let p = driver::compile(&mut sess, &opts).expect("compiles");
+        let p = driver::compile_for_jit(&mut sess, &opts).expect("compiles");
         p.funcs.iter().map(|f| f.symbol.clone()).collect()
     };
     let has = |syms: &[String], prefix: &str| syms.iter().any(|s| s.starts_with(prefix));
@@ -332,7 +332,7 @@ fn a_dev_build_keeps_its_check_when_asked() {
     };
     let mut sess = Session::new();
     sess.keep_check = true;
-    driver::compile(&mut sess, &opts).unwrap_or_else(|e| panic!("{e:?}"));
+    driver::compile_for_jit(&mut sess, &opts).unwrap_or_else(|e| panic!("{e:?}"));
     // It owns the program's modules: reading their paths goes through the kept context.
     let kept = sess.kept.take().expect("a kept check");
     assert!(kept.module_paths().iter().any(|p| p.contains("main")));
@@ -340,7 +340,7 @@ fn a_dev_build_keeps_its_check_when_asked() {
     assert!(kept.borrows_only_what_it_owns());
     // Not asked, nothing is kept.
     let mut sess = Session::new();
-    driver::compile(&mut sess, &opts).unwrap_or_else(|e| panic!("{e:?}"));
+    driver::compile_for_jit(&mut sess, &opts).unwrap_or_else(|e| panic!("{e:?}"));
     assert!(sess.kept.is_none());
 }
 

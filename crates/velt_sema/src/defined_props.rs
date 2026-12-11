@@ -572,6 +572,9 @@ impl Ctx<'_> {
     /// Where a property with key name `key` is written directly (`{ [KEY]: v }`,
     /// `o[KEY] = v`), if anywhere.
     pub(crate) fn direct_write(&mut self, key: &str) -> Option<Span> {
+        if self.units_stage == crate::units::Stage::Std {
+            self.unit_sums.reads_direct_writes = true;
+        }
         let direct = self.objects.brands.direct.clone();
         direct.into_iter().find_map(|(m, k)| {
             let found = self.resolve_key(m, &computed_key(&k)).ok()?;

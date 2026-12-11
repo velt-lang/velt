@@ -40,8 +40,6 @@ use std::path::{Path, PathBuf};
 use velt_syntax::ast;
 use velt_syntax::visit::{self, Visit};
 
-use super::std_ast::StdParser;
-
 /// A global module: its file and the names that load it.
 pub(super) struct Global {
     pub file: PathBuf,
@@ -105,8 +103,23 @@ impl Said {
     }
 }
 
-/// The global modules under `<std>/prelude/global/`, sorted by file name (empty if none).
-pub(super) fn global_modules(std_root: &Path, parser: &StdParser) -> Vec<Global> {
+impl super::Loader<'_, '_> {
+    /// [`global_modules`], read and parsed through std's snapshot when the load has one.
+    pub(super) fn global_modules(&mut self, std_root: &Path) -> Vec<Global> {
+        global_modules(std_root, |file| {
+            let src = self.read(file).ok()?;
+            let module = self.parse_std_unplaced(file, &src);
+            Some((src, module))
+        })
+    }
+}
+
+/// The global modules under `<std>/prelude/global/`, sorted by file name (empty if none);
+/// `source` reads a file and parses it (spans unread).
+pub(super) fn global_modules(
+    std_root: &Path,
+    mut source: impl FnMut(&Path) -> Option<(String, ast::Module)>,
+) -> Vec<Global> {
     let Ok(entries) = vpm::probe::read_dir(&std_root.join("prelude").join("global")) else {
         return vec![];
     };
@@ -119,8 +132,8 @@ pub(super) fn global_modules(std_root: &Path, parser: &StdParser) -> Vec<Global>
     files
         .into_iter()
         .filter_map(|file| {
-            let src = vpm::probe::read_to_string(&file).ok()?;
-            let mut names = reexported_names(&src, parser);
+            let (src, module) = source(&file)?;
+            let mut names = reexported_names(&module);
             if names.is_empty() {
                 let marked = [(THIS_FN_LINE, THIS_FN), (ASYNC_HOST_LINE, ASYNC_HOST)];
                 names.extend(
@@ -137,8 +150,7 @@ pub(super) fn global_modules(std_root: &Path, parser: &StdParser) -> Vec<Global>
 }
 
 /// The names a global module's `export { … } from "…"` items re-export (under their aliases).
-fn reexported_names(src: &str, parser: &StdParser) -> Vec<String> {
-    let (module, _) = parser.parse(super::std_ast::NO_FILE, src, false, true);
+fn reexported_names(module: &ast::Module) -> Vec<String> {
     let mut names = vec![];
     for item in &module.items {
         if let ast::ItemKind::Import(imp) = &item.kind {
@@ -471,6 +483,21 @@ pub(super) fn mentions(src: &str, name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::std_ast::{parse_source, StdParser, NO_FILE};
+
+    /// [`super::global_modules`] reading the disk (the parser is the old signature's).
+    fn global_modules(root: &Path, _: &StdParser) -> Vec<Global> {
+        super::global_modules(root, |f| {
+            let src = std::fs::read_to_string(f).ok()?;
+            let module = parse_source(NO_FILE, &src, false).0;
+            Some((src, module))
+        })
+    }
+
+    /// [`super::reexported_names`] of `src`.
+    fn reexported_names(src: &str, _: &StdParser) -> Vec<String> {
+        super::reexported_names(&parse_source(NO_FILE, src, false).0)
+    }
     use velt_common::SourceMap;
 
     #[test]

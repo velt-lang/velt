@@ -1,0 +1,2 @@
+async_closure_from_array_from.velt:7:7: error: this async closure modifies captured `k`, so it must stay on the task that created it
+async_closure_from_array_from.velt:10:9: but it is stored in a `(() => Promise<void>)[]`, which reaches `spawn` here

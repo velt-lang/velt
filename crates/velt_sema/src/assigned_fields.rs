@@ -12,8 +12,12 @@ use crate::visit;
 /// The definitions of every type whose field is the target of an assignment in some body.
 pub(crate) fn assigned_objects(cx: &mut Ctx) -> FxHashSet<DefId> {
     let mut out = FxHashSet::default();
-    for def in cx.defs.iter() {
-        let Some(Def::Fn(f)) = def else {
+    // In a check by units, std's code the program has (`lazy_std::walks`), and the types of the
+    // modules it loads (`lazy_std::defs_of`), asked before a definition is read (reading one
+    // of std's unit decodes it): the rest never runs for the program, as lazy std doesn't load
+    // it.
+    for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
+        let Some(Def::Fn(f)) = &cx.defs[i] else {
             continue;
         };
         visit::exprs(&f.body.block, &mut |e: &Expr| {
@@ -31,8 +35,8 @@ pub(crate) fn assigned_objects(cx: &mut Ctx) -> FxHashSet<DefId> {
     // lays them out as one). Defs with the same field names must therefore agree, or the two
     // forms would be shared differently.
     let mut by_names: FxHashMap<Vec<String>, Vec<DefId>> = FxHashMap::default();
-    for (i, info) in cx.info.iter().enumerate() {
-        if let DefInfo::Adt(a) = info {
+    for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT) {
+        if let DefInfo::Adt(a) = &cx.info[i] {
             if a.kind == AdtKind::Anon {
                 let names = a.fields.iter().map(|f| f.name.clone()).collect();
                 by_names.entry(names).or_default().push(DefId(i as u32));

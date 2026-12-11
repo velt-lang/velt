@@ -1,5 +1,5 @@
 // velt/lang/hooks (internal): the threads' stdout buffers, listed for an uncaught error on a C
-// library's thread (out_native.velt `awaitOutput`) in a program that hands C Velt code to call
+// library's thread (out_await.velt `awaitOutput`) in a program that hands C Velt code to call
 // (`trackThreads`, at its start): when the program's threads print nothing within the wait, the
 // exiting thread writes what their buffers hold, after the shared one, as their next line would.
 //
@@ -13,7 +13,8 @@
 // The owner's fast path (stdout_buffer.velt `append`) only writes past the length, which it
 // stores with release after the bytes, and the exiting thread reads with acquire (`lenSeen`):
 // the bytes it writes are the ones the length counts. Programs that don't track pay a load per
-// slow-path write.
+// slow-path write. `add`, `own` and `done` stay calls: the writer's slow paths in every program call
+// them, and their code is not copied there (crates/veltc/tests/start_up_ir_size.rs).
 
 import { Ptr } from "velt/ffi/ptr";
 import {
@@ -21,6 +22,7 @@ import {
   addressAtomicLoad,
   addressAtomicStore,
   atomicSpinHint,
+  noInline,
 } from "velt/lang/intrinsics";
 import { pauseMs } from "#stdout-os";
 import { HEADER, freeBlock, lenOf, lenSeen } from "./stdout_block";
@@ -55,6 +57,7 @@ function cas(t: usize, i: usize, from: usize, to: usize): bool {
 }
 
 /** This thread's new buffer `b` is listed, `BUSY` (its owner is making it: `done` follows). */
+@noInline
 export function add(b: usize): void {
   const t = TABLE.load("acquire");
   if (t === 0 || SLOT.get() !== 0) {
@@ -69,6 +72,7 @@ export function add(b: usize): void {
 }
 
 /** This thread may change its buffer (a slow path): false when the exiting thread took it. */
+@noInline
 export function own(): bool {
   const s = SLOT.get() as usize;
   const t = TABLE.load("relaxed");
@@ -80,6 +84,7 @@ export function own(): bool {
 }
 
 /** The end of `own`'s change: this thread's buffer is at `now` (0: given back, the slot freed). */
+@noInline
 export function done(now: usize): void {
   const s = SLOT.get() as usize;
   const t = TABLE.load("relaxed");

@@ -2,6 +2,7 @@
 //! everything it can throw (`crate::unions`), so `A | B` and `B | A` are one type; `None` (or
 //! `never`) is the empty set.
 
+use rustc_hash::FxHashSet;
 use velt_common::Span;
 
 use crate::ctx::Ctx;
@@ -11,8 +12,12 @@ impl Ctx<'_> {
     /// The thrown types `t` stands for: its members when it is a union (also a non-canonical
     /// one produced by substituting a union into a generic union), nothing for `never`.
     pub(crate) fn error_members(&mut self, t: TyId) -> Vec<TyId> {
+        if let Some(ms) = self.error_member_memo.get(&t) {
+            return ms.clone();
+        }
         let mut out = vec![];
         self.collect_error_members(t, &mut out, 0);
+        self.error_member_memo.insert(t, out.clone());
         out
     }
 
@@ -63,9 +68,10 @@ impl Ctx<'_> {
 
     fn error_union_of(&mut self, members: &[TyId]) -> Option<TyId> {
         let mut flat = vec![];
+        let mut seen = FxHashSet::default();
         for &m in members {
             for x in self.error_members(m) {
-                if x != self.ty.unit && !flat.contains(&x) {
+                if x != self.ty.unit && seen.insert(x) {
                     flat.push(x);
                 }
             }
@@ -104,27 +110,43 @@ impl Ctx<'_> {
     /// The first member of `t` that `bound` does not allow (a member is allowed by an equal
     /// bound member, or by a base class of it: the error value is upcast).
     pub(crate) fn error_outside(&mut self, bound: Option<TyId>, t: Option<TyId>) -> Option<TyId> {
+        if let Some(&r) = self.error_outside_memo.get(&(bound, t)) {
+            return r;
+        }
+        let r = self.error_outside_of(bound, t);
+        self.error_outside_memo.insert((bound, t), r);
+        r
+    }
+
+    fn error_outside_of(&mut self, bound: Option<TyId>, t: Option<TyId>) -> Option<TyId> {
         let allowed = bound.map(|b| self.error_members(b)).unwrap_or_default();
+        // `unknown` (or `any`) holds any thrown value, boxed (vir `widen_error`).
+        let holds_all = |cx: &mut Self, b: TyId| {
+            cx.ty.is_bottom(b)
+                || matches!(
+                    cx.dynamic(b),
+                    Some(crate::any::Dynamic::Any | crate::any::Dynamic::Unknown)
+                )
+        };
+        if allowed.iter().any(|b| holds_all(self, *b)) {
+            return None;
+        }
+        let allowed: FxHashSet<TyId> = allowed.into_iter().collect();
         let found = t.map(|t| self.error_members(t)).unwrap_or_default();
         found
             .into_iter()
-            .find(|m| !self.ty.is_bottom(*m) && !allowed.iter().any(|b| self.error_fits(*m, *b)))
+            .find(|m| !self.ty.is_bottom(*m) && !self.error_fits(*m, &allowed))
     }
 
-    /// Can an error of type `m` be stored as a `b` (equal, or `b` is a base class of `m`)?
-    fn error_fits(&mut self, m: TyId, b: TyId) -> bool {
-        // `unknown` (or `any`) holds any thrown value, boxed (vir `widen_error`).
-        let top = matches!(
-            self.dynamic(b),
-            Some(crate::any::Dynamic::Any | crate::any::Dynamic::Unknown)
-        );
-        if m == b || self.ty.is_bottom(b) || top {
-            return true;
-        }
+    /// Can an error of type `m` be stored as a member of `allowed` (an equal one, or a base
+    /// class of `m`: the error value is upcast)?
+    fn error_fits(&mut self, m: TyId, allowed: &FxHashSet<TyId>) -> bool {
         let mut cur = m;
-        for _ in 0..64 {
+        for _ in 0..65 {
+            if allowed.contains(&cur) {
+                return true;
+            }
             match self.base_of(cur) {
-                Some(p) if p == b => return true,
                 Some(p) => cur = p,
                 None => return false,
             }

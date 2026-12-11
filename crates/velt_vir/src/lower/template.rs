@@ -15,9 +15,8 @@
 
 use velt_sema::hir::{self, Intrinsic, TyId, TyKind};
 
-use super::hook_calls::Construct;
+use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::operand::proj;
-use super::rt::Rt;
 use super::sequence::{root_local, Later};
 use super::{cint, ice, DropEntry, FnLower};
 use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Ty, STR_AGG};
@@ -139,7 +138,7 @@ impl FnLower<'_, '_> {
                 // `<!DOCTYPE html>${page()}`: the page's buffer may hold both (`build_sized`).
                 return self.build_sized(&parts, ty);
             }
-            // Two strings: `velt_rt_str_concat` allocates exactly once, at the exact size.
+            // Two strings: std's `strConcat` allocates exactly once, at the exact size.
             let later = self.later_of(b);
             let va = self.expr_held(a, later);
             let vb = self.expr(b);
@@ -347,7 +346,7 @@ impl FnLower<'_, '_> {
     /// The builder of [`build_sized`](Self::build_sized) when string parts are fresh: the
     /// longest that can be reused ([`reusable_len`](Self::reusable_len)) becomes the builder,
     /// its buffer grown to `cap` with the parts before it written in front
-    /// (`velt_rt_strbuf_adopt`, which checks again and may refuse), and the parts after it are
+    /// (`strbufAdopt`, which checks again and may refuse), and the parts after it are
     /// appended. Otherwise a new builder gets every part, or two strings are concatenated, as
     /// without fresh parts.
     fn fill_reusing(
@@ -410,16 +409,17 @@ impl FnLower<'_, '_> {
                 .clone()
                 .unwrap_or_else(|| ice("a fresh part without a value"));
             let part = self.operand_addr(part, STR);
-            let r = self.temp(Ty::U8);
-            let args = vec![part, head, cap.clone(), bp.clone()];
-            self.call_rt(Rt::StrbufAdopt, args, Some(Place::local(r)));
+            let (pa, ha, ca) = (
+                ty::Str::arg(part),
+                ty::Str::arg(head),
+                ty::U64::arg(cap.clone()),
+            );
+            let ok = hooks::strbuf_adopt(self, pa, ha, ca, ty::Str::arg(bp.clone()))
+                .emit(self)
+                .op();
             if let Some(h) = owned_head {
                 self.drop_glue(Place::local(h), ty);
             }
-            let ok = self.rvalue_temp(
-                Ty::Bool,
-                Rvalue::Binary(BinOp::Ne, Operand::Copy(Place::local(r)), cint(0, Ty::U8)),
-            );
             let adopted = self.new_block();
             self.branch(ok, adopted, fallback);
             self.switch_to(adopted);
@@ -440,9 +440,10 @@ impl FnLower<'_, '_> {
             // Two strings: one exact allocation, as `str_concat` does without a fresh part.
             let a = self.part_addr(a, &values[0]);
             let b = self.part_addr(b, &values[1]);
-            self.call_rt(Rt::StrConcat, vec![a, b, bp.clone()], None);
+            hooks::str_concat(self, ty::Str::arg(a), ty::Str::arg(b))
+                .emit_to(self, Place::local(buf));
         } else {
-            self.call_rt(Rt::StrbufNew, vec![cap, bp.clone()], None);
+            self.strbuf_new_at(cap, bp.clone());
             for (p, v) in parts.iter().zip(values) {
                 self.push_part(&bp, p, v);
             }
@@ -499,7 +500,7 @@ impl FnLower<'_, '_> {
     /// `len` when it is at least [`REUSE_MIN`] and the string at `place` is a heap string with
     /// a buffer of its own (not a slice, a literal or an inline string), else 0. Read inline,
     /// so most parts that can't be reused cost no runtime call; whether the string is the
-    /// buffer's only reference is `velt_rt_strbuf_adopt`'s to check.
+    /// buffer's only reference is `strbufAdopt`'s to check.
     fn reusable_len(&mut self, place: &Place, len: Operand) -> Operand {
         let out = self.temp(Ty::U64);
         self.assign(Place::local(out), Rvalue::Use(cint(0, Ty::U64)));
@@ -533,7 +534,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The text of `parts` (evaluated: `values`, string lengths `lens`) as a string for
-    /// `velt_rt_strbuf_adopt`: its address, and the temporary to drop afterwards when it was
+    /// `strbufAdopt`: its address, and the temporary to drop afterwards when it was
     /// built (static text alone is a literal).
     fn head_of(
         &mut self,
@@ -619,6 +620,21 @@ impl FnLower<'_, '_> {
     /// `f` writes it ([`Fmt`]: a symbol throws for a `TemplateToString`, and an object takes its
     /// class's `String(x)` entry with the hint `"default"` for a `ConcatToString`).
     pub(super) fn push_formatted(&mut self, buf: &Operand, e: &hir::Expr, f: Fmt) {
+        // A field a constructor may leave unset, read in place: `undefined` where its slot holds
+        // nothing (unset_reads.rs).
+        if self.unset_soft_read(e) && self.narrowed_path_name(e).is_some() {
+            let t = self.sub(e.ty);
+            let p = self.place_expr(e);
+            let after = self.when_slot_empty(&p, t, |lw| lw.push_text(buf, "undefined"));
+            if !self.push_js_object(buf, &p, t) {
+                self.push_js_string(buf, &p, t);
+            }
+            return self.unset_join(Some(after));
+        }
+        if self.unset_soft_read(e) {
+            // Through a call's result the text is read from the value: tested there.
+            self.note_unset_deref(e);
+        }
         let v = match self.formatted_input(e) {
             Some(copy) => copy,
             None => self.expr(e),
@@ -635,11 +651,15 @@ impl FnLower<'_, '_> {
                 if f == Fmt::Template && self.push_symbol_text(buf, &p, t) {
                     return;
                 }
+                // The `undefined` box of an unset array field (undefined_array.rs).
+                let after = (self.cx.may_be_undefined_array(t))
+                    .then(|| self.when_slot_empty(&p, t, |lw| lw.push_text(buf, "undefined")));
                 let outer = std::mem::replace(&mut self.concat_hint, f == Fmt::Concat);
                 if !self.push_js_object(buf, &p, t) {
                     self.push_js_string(buf, &p, t);
                 }
                 self.concat_hint = outer;
+                self.unset_join(after);
             }
         }
     }

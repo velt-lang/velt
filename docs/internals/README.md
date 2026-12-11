@@ -68,7 +68,7 @@ and the test tiers, see [CONTRIBUTING.md](../../CONTRIBUTING.md).
    at every access to a module-level `let`), `map_probe`, `borrowed_copies` (a string local that
    only reads a copy of a string, such as `const src = this.src;`, holds the source's words
    without a reference of its own when nothing can change the source while its text is read:
-   no `velt_rt_str_clone` / `velt_rt_str_drop` pair; its counted part, run first over the whole
+   no `strClone` / `strDrop` pair (std/lang/hooks/str_core.velt); its counted part, run first over the whole
    program with callees first, does the same for
    counted pointers: `const data = this.db.data;` keeps no count of its own, neither increment
    nor release, when no call that may free a counted object runs while `data` is still used and
@@ -138,12 +138,12 @@ and the test tiers, see [CONTRIBUTING.md](../../CONTRIBUTING.md).
    trades slower programs for faster builds); textual LLVM IR,
    compiled by clang (`-O3`, or `VELT_LLVM_OPT`, for release builds; unoptimized for `--backend
    llvm`) and, for WebAssembly, by LLVM's `opt` and `llc`. Large programs are split into codegen
-   units that clang compiles in parallel (`velt_codegen_llvm::units`); the root module's
-   functions (the entry file's) get a unit of their own, so a release build after an edit of the
-   entry file recompiles that unit and takes the library units from the build cache, unless the
-   edit changes library code (a new call of a library function, a string a library also uses).
-   The program's other modules are not told apart from packages and stay with the libraries.
-   Calls that would grow a
+   units that clang compiles in parallel (`velt_codegen_llvm::units`), placed by content: call
+   chains grouped up to a fixed size, each group in the unit a hash of its first function's
+   symbol picks, so a release build after an edit recompiles the units of the functions the edit
+   changed (and of those that import their bodies) and takes the others from the build cache.
+   Past the inliner's knee (64,000) an edit also changes what library functions inline, so more
+   units are compiled again. Calls that would grow a
    function past velt_opt's caller limit are `noinline` (`velt_codegen_llvm::inlining`), so LLVM's
    inliner never merges a program into one huge function.
 7. **Link** (`velt_link`): the toolchain's bundled lld with a link kit for the target, else the
@@ -258,6 +258,8 @@ whether it is implemented, partly implemented, accepted or proposed.
 - [Generic instances shared by shape](design/shape-sharing.md).
 - [Native code through `declare c` and `unsafe`](design/c-ffi.md): calling C and the platform's
   C library, checked against C headers.
+- [The first thread and foreign event loops](design/foreign-loop.md): `spawn` on the process's
+  first thread, and a GUI toolkit's or another host's loop running the executor in steps.
 - [C calls on wasm32-wasip1](design/wasi-libc.md).
 
 **Standard library and engines**

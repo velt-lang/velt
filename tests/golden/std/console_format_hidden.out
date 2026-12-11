@@ -1,0 +1,221 @@
+array o: [ 1, 2, [length]: 2 ]
+array O: [ 1, 2 ]
+nested arrays o: [
+  [ 1, [length]: 1 ],
+  [ 2, [ 3, [length]: 1 ], [length]: 2 ],
+  [length]: 2
+]
+empty array o: [ [length]: 0 ]
+empty array O: []
+nested object o: {
+  a: {
+    b: { c: { d: { e: [Object] } } }
+  }
+}
+nested object O: { a: { b: { c: [Object] } } }
+array in object o: { xs: [ 1, 2, [length]: 2 ] }
+strings o: [ 'a', 'b', [length]: 2 ]
+objects in array o: [ { a: [ 1, [length]: 1 ] }, { a: [ [length]: 0 ] }, [length]: 2 ]
+deep arrays o: [
+  [
+    [ [ [ [Array], [length]: 1 ], [length]: 1 ], [length]: 1 ],
+    [length]: 1
+  ],
+  [length]: 1
+]
+deep empty o: [
+  [
+    [ [ [ [Array], [length]: 1 ], [length]: 1 ], [length]: 1 ],
+    [length]: 1
+  ],
+  [length]: 1
+]
+deep object o: {
+  a: [
+    { b: [ { c: 1 }, [length]: 1 ] },
+    [length]: 1
+  ]
+}
+three levels o: { a: { b: { c: 1 } } }
+four levels o: {
+  a: { b: { c: { d: 1 } } }
+}
+last entry deep o: {
+  s: { t: 1 },
+  a: { b: { c: { d: 1 } } }
+}
+first entry deep o: { a: { b: { c: { d: 1 } } }, s: { t: 1 } }
+class o: Point { x: 1, y: 2 }
+map o: Map(1) { 'a' => [ 1, [length]: 1 ] }
+set o: Set(1) { 1 }
+string o: 's'
+number o: 1.5
+null o: null
+long array o: [
+  0,            1,  2,
+  3,            4,  5,
+  6,            7,  8,
+  9,            10, 11,
+  12,           13, 14,
+  15,           16, 17,
+  18,           19, 20,
+  21,           22, 23,
+  24,           25, 26,
+  27,           28, 29,
+  [length]: 30
+]
+long array O: [
+   0,  1,  2,  3,  4,  5,  6,  7,  8,
+   9, 10, 11, 12, 13, 14, 15, 16, 17,
+  18, 19, 20, 21, 22, 23, 24, 25, 26,
+  27, 28, 29
+]
+six o: [ 0, 1, 2, 3, 4, 5, [length]: 6 ]
+seven o: [ 0, 1, 2, 3, 4, 5, 6, [length]: 7 ]
+words o: [
+  'alpha',   'beta',
+  'gamma',   'delta',
+  'epsilon', 'zeta',
+  'eta',     [length]: 7
+]
+hundred o: [
+  0,  1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11,
+  12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+  24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35,
+  36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47,
+  48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59,
+  60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71,
+  72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83,
+  84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95,
+  96, 97, 98, 99,
+  [length]: 100
+]
+hundred and one o: [
+  0,               1,  2,  3,
+  4,               5,  6,  7,
+  8,               9,  10, 11,
+  12,              13, 14, 15,
+  16,              17, 18, 19,
+  20,              21, 22, 23,
+  24,              25, 26, 27,
+  28,              29, 30, 31,
+  32,              33, 34, 35,
+  36,              37, 38, 39,
+  40,              41, 42, 43,
+  44,              45, 46, 47,
+  48,              49, 50, 51,
+  52,              53, 54, 55,
+  56,              57, 58, 59,
+  60,              61, 62, 63,
+  64,              65, 66, 67,
+  68,              69, 70, 71,
+  72,              73, 74, 75,
+  76,              77, 78, 79,
+  80,              81, 82, 83,
+  84,              85, 86, 87,
+  88,              89, 90, 91,
+  92,              93, 94, 95,
+  96,              97, 98, 99,
+  ... 1 more item,
+  [length]: 101
+]
+hundred and two o: [
+                 0,  1,  2,  3,
+                 4,  5,  6,  7,
+                 8,  9, 10, 11,
+                12, 13, 14, 15,
+                16, 17, 18, 19,
+                20, 21, 22, 23,
+                24, 25, 26, 27,
+                28, 29, 30, 31,
+                32, 33, 34, 35,
+                36, 37, 38, 39,
+                40, 41, 42, 43,
+                44, 45, 46, 47,
+                48, 49, 50, 51,
+                52, 53, 54, 55,
+                56, 57, 58, 59,
+                60, 61, 62, 63,
+                64, 65, 66, 67,
+                68, 69, 70, 71,
+                72, 73, 74, 75,
+                76, 77, 78, 79,
+                80, 81, 82, 83,
+                84, 85, 86, 87,
+                88, 89, 90, 91,
+                92, 93, 94, 95,
+                96, 97, 98, 99,
+  ... 2 more items,
+  [length]: 102
+]
+hundred and fifty o: [
+                  0,  1,  2,  3,
+                  4,  5,  6,  7,
+                  8,  9, 10, 11,
+                 12, 13, 14, 15,
+                 16, 17, 18, 19,
+                 20, 21, 22, 23,
+                 24, 25, 26, 27,
+                 28, 29, 30, 31,
+                 32, 33, 34, 35,
+                 36, 37, 38, 39,
+                 40, 41, 42, 43,
+                 44, 45, 46, 47,
+                 48, 49, 50, 51,
+                 52, 53, 54, 55,
+                 56, 57, 58, 59,
+                 60, 61, 62, 63,
+                 64, 65, 66, 67,
+                 68, 69, 70, 71,
+                 72, 73, 74, 75,
+                 76, 77, 78, 79,
+                 80, 81, 82, 83,
+                 84, 85, 86, 87,
+                 88, 89, 90, 91,
+                 92, 93, 94, 95,
+                 96, 97, 98, 99,
+  ... 50 more items,
+  [length]: 150
+]
+tuple o: [ 1, 'a', [length]: 2 ]
+json o: {
+  a: [ 1, [ 2, [ [length]: 0 ], [length]: 2 ], [length]: 2 ],
+  b: [ [length]: 0 ]
+}
+json deep o: [
+  [
+    [ [ [ [Array], [length]: 1 ], [length]: 1 ], [length]: 1 ],
+    [length]: 1
+  ],
+  [length]: 1
+]
+cycle o: <ref *1> Link {
+  next: Link { next: Link { next: Link { next: [Circular *1] } } }
+}
+cycle O: Link { next: Link { next: Link { next: [Link] } } }
+[ 1, [length]: 1 ] [ 1 ] [ 2 ]
+inner cycle o: Link {
+  next: Link { next: Link { next: <ref *1> Link { next: [Circular *1] } } }
+}
+inner cycle O: Link { next: Link { next: Link { next: [Link] } } }
+maps o: Map(1) {
+  'a' => Map(1) {
+    'b' => Map(1) { 'c' => Map(1) { 'd' => Map(1) { 'e' => 1 } } }
+  }
+}
+sets o: Set(1) { [ 1, 2, [length]: 2 ] }
+boxes o: Box {
+  v: Box {
+    v: Box { v: Box { v: Box { v: [Box] } } }
+  }
+}
+box arrays o: Box {
+  v: [ Box { v: [ 1, [length]: 1 ] }, [length]: 1 ]
+}
+map of arrays o: Map(3) {
+  0 => [ 0, [length]: 1 ],
+  1 => [ 1, [length]: 1 ],
+  2 => [ 2, [length]: 1 ]
+}
+any o: [ [ 1, [length]: 1 ], [ 2, [length]: 1 ], [length]: 2 ]
+promise o: Promise { [ 1, [length]: 1 ] }

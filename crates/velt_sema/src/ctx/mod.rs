@@ -161,6 +161,9 @@ pub(crate) struct Ctx<'m> {
     /// A container of `any` was used as one of `unknown` or back (`same_but_any_unknown`):
     /// `unknown` is erased to `any` before lowering (`crate::readonly`), so both are one type.
     pub any_unknown_views: bool,
+    /// The interfaces object literals implement whose methods use `this` (`iface_object.rs`): a
+    /// value of one boxed into an `any` may load `ThisFn` (lazy_std `literal_method.rs`, #4678).
+    pub literal_this_ifaces: FxHashSet<DefId>,
     /// What the `Object` built-ins make: frozen types, prototype-less records.
     pub objects: crate::anon::ObjectState,
     /// Branded type definitions → their primitive (`crate::brands`).
@@ -216,6 +219,11 @@ pub(crate) struct Ctx<'m> {
     pub canon_memo: FxHashMap<TyId, TyId>,
     /// The canonical error type of each error type canonicalized so far (`Ctx::canon_error`).
     pub canon_errors: FxHashMap<TyId, Option<TyId>>,
+    /// The thrown types of each error type split so far (`Ctx::error_members`).
+    pub error_member_memo: FxHashMap<TyId, Vec<TyId>>,
+    /// The first member outside its bound of each (bound, error type) pair asked so far
+    /// (`Ctx::error_outside`).
+    pub error_outside_memo: FxHashMap<(Option<TyId>, Option<TyId>), Option<TyId>>,
     /// Object types `crate::replaced_holders` accepted assignments for because they are shared:
     /// lowering counts them from its first pass (`hir::Program::counted_objects`).
     pub counted_objects: Vec<TyId>,
@@ -498,6 +506,9 @@ pub(crate) struct Ctx<'m> {
     pub borrow_pass_errors: bool,
     /// Widened call results whose callees must return fresh values (`crate::fresh_returns`).
     pub fresh_checks: Vec<crate::fresh_returns::FreshCheck>,
+    /// The `yield*` loops that close their generator in a `finally` of their own, by span, true
+    /// for an async one (`crate::delegate_close`).
+    pub delegate_closes: rustc_hash::FxHashMap<velt_common::Span, bool>,
     /// Functions hidden into types listing fewer parameters, and widenings (`crate::fn_hiding`).
     pub fn_hiding: Vec<crate::fn_hiding::Event>,
     /// Objects converted by copying their fields, and telling writes (`crate::object_copies`).
@@ -536,6 +547,10 @@ pub(crate) struct Ctx<'m> {
     pub kept_demand: Option<Vec<(DefId, Vec<crate::hir::TyId>)>>,
     /// Closures created by body checks, in order (`body::recheck`).
     pub closure_defs: Vec<DefId>,
+    /// Closures that capture no `this` (local 0 of the function that makes them): one made in a
+    /// constructor lets no `this` escape (`ctor_reads`, #4298). A closure not here counts as one
+    /// that may.
+    pub this_free_closures: FxHashSet<DefId>,
     /// Arrows and calls whose value is of widening literal types (1: `id(a)` of `const a = c ?
     /// "x" : "y"`), or a function whose calls give one (2: `() => a`; 3: `() => () => a`), by
     /// their spans (`body::expr::widening_consts`). A trial check that is dropped (an overload

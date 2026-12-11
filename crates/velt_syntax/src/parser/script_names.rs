@@ -445,7 +445,10 @@ impl Names {
                 self.expr(els);
             }
             ExprKind::Call { callee, args, .. } => {
-                self.expr(callee);
+                // A `for...in` loop's built-in `Object.keys` names no variable.
+                if !crate::is_for_in_keys(callee) {
+                    self.expr(callee);
+                }
                 args.iter().for_each(|e| self.expr(e));
             }
             ExprKind::New { class, args } => {

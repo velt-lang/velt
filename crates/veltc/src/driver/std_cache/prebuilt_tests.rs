@@ -5,9 +5,12 @@ use super::*;
 
 /// A finder over the cache in `dir` that links what it finds.
 fn finder(dir: &Path) -> Finder {
-    let cache = velt_build_cache::Cache::new(&dir.join("cache"), u64::MAX);
+    let cache: &'static _ = Box::leak(Box::new(velt_build_cache::Cache::new(
+        &dir.join("cache"),
+        u64::MAX,
+    )));
     Finder {
-        cache: Some(Box::leak(Box::new(cache))),
+        cache: Some(cache),
         manifests: dir.join("cache/warm/hooks"),
         shipped: None,
         base: KeyHasher::new(),
@@ -16,8 +19,10 @@ fn finder(dir: &Path) -> Finder {
         cpu: None,
         linking: true,
         seen: Mutex::default(),
+        check: super::super::shipped::Check::new(Some(cache)),
         jit: None,
         debug_runtime: false,
+        heap: crate::driver::heap_hooks::ObjectHeap::Runtime,
     }
 }
 

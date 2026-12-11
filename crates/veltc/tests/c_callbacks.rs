@@ -132,7 +132,7 @@ fn a_panic_in_a_c_function_pointer_does_not_unwind_into_c() {
 mod native {
     use super::*;
 
-    const HEADER: &str = "#include <stdint.h>\n\ntypedef void (*each_fn)(int32_t, void *);\ntypedef int32_t (*map_fn)(int32_t, void *);\nvoid h_each(int32_t n, each_fn f, void *ctx);\nvoid h_each_thread(int32_t n, each_fn f, void *ctx);\nint32_t h_map(int32_t x, map_fn f, void *ctx);\nint32_t h_map_thread(int32_t x, map_fn f, void *ctx);\nvoid h_keep(map_fn f, void *ctx);\nint32_t h_fire(int32_t x);\nvoid h_detach(int32_t n, int32_t delay_ms, each_fn f, void *ctx);\nvoid h_sleep(int32_t ms);\nvoid h_exit_handshake(void);\nvoid h_wait_taken(void);\nvoid h_resume(void);\n";
+    const HEADER: &str = "#include <stdint.h>\n\ntypedef void (*each_fn)(int32_t, void *);\ntypedef int32_t (*map_fn)(int32_t, void *);\nvoid h_each(int32_t n, each_fn f, void *ctx);\nvoid h_each_thread(int32_t n, each_fn f, void *ctx);\nint32_t h_map(int32_t x, map_fn f, void *ctx);\nint32_t h_map_thread(int32_t x, map_fn f, void *ctx);\nvoid h_keep(map_fn f, void *ctx);\nint32_t h_fire(int32_t x);\nvoid h_detach(int32_t n, int32_t delay_ms, each_fn f, void *ctx);\nvoid h_sleep(int32_t ms);\nvoid h_exit_handshake(void);\nvoid h_wait_taken(void);\nvoid h_resume(void);\ntypedef int32_t (*log_fn)(int32_t, const char *, void *);\ntypedef int32_t (*name_fn)(const char *);\nint32_t h_log(log_fn f, void *ctx);\nint32_t h_log_thread(log_fn f, void *ctx);\nint32_t h_log_null(log_fn f, void *ctx);\nint32_t h_names(name_fn f);\nint32_t h_name_null(name_fn f);\nint32_t h_names_long(name_fn f);\n";
 
     const SOURCE: &str = r#"#include "h.h"
 #include <pthread.h>
@@ -217,9 +217,39 @@ void h_wait_taken(void) {
 void h_resume(void) {
   if (write(resume_w, "r", 1) != 1) abort();
 }
+
+int32_t h_log(log_fn f, void *ctx) {
+  return f(1, "hello", ctx) + f(2, "w\xc3\xb6rld, a line long enough for the heap", ctx);
+}
+
+struct log_job { log_fn f; void *ctx; int32_t r; };
+
+static void *run_log(void *p) {
+  struct log_job *j = p;
+  j->r = j->f(3, "from C's thread", j->ctx);
+  return 0;
+}
+
+int32_t h_log_thread(log_fn f, void *ctx) {
+  struct log_job j = { f, ctx, 0 };
+  pthread_t t;
+  if (pthread_create(&t, 0, run_log, &j) == 0) pthread_join(t, 0);
+  return j.r;
+}
+
+int32_t h_log_null(log_fn f, void *ctx) { return f(0, 0, ctx); }
+
+int32_t h_names(name_fn f) { return f("alpha") + f("beta"); }
+
+int32_t h_name_null(name_fn f) { return f(0); }
+
+int32_t h_names_long(name_fn f) {
+  return f("the first name C passes, long enough to be a heap string")
+    + f("the second name C passes, longer than a short string");
+}
 "#;
 
-    const LIB: &str = r#"import { CFunction, CallbackContext, NativeCallback } from "velt/ffi";
+    const LIB: &str = r#"import { CFunction, CStr, CallbackContext, NativeCallback } from "velt/ffi";
 import { channel } from "velt/sync";
 
 type Each = (i: i32, ctx: CallbackContext) => void;
@@ -236,6 +266,77 @@ declare c("h") function h_sleep(ms: i32): void;
 declare c("h") function h_exit_handshake(): void;
 declare c("h") function h_wait_taken(): void;
 declare c("h") function h_resume(): void;
+
+type Log = (level: i32, text: CStr, ctx: CallbackContext) => i32;
+type Name = (name: CStr) => i32;
+
+declare c("h") function h_log(f: CFunction<Log>, ctx: CallbackContext): i32;
+declare c("h") function h_log_thread(f: CFunction<Log>, ctx: CallbackContext): i32;
+declare c("h") function h_log_null(f: CFunction<Log>, ctx: CallbackContext): i32;
+declare c("h") function h_names(f: CFunction<Name>): i32;
+declare c("h") function h_name_null(f: CFunction<Name>): i32;
+declare c("h") function h_names_long(f: CFunction<Name>): i32;
+
+/** C calls `f` with two lines on this thread (`CStr`s as `string`s): the sum of its results. */
+export function logLines(f: (level: i32, text: string) => i32): i32 {
+  using cb = new NativeCallback<Log>(f);
+  // SAFETY: h_log calls back during the call only.
+  return unsafe { h_log(cb.fn, cb.context) };
+}
+
+/** C calls back on a thread it starts (`thread: "any"`) with a line. */
+export function logOnCThread(): i32 {
+  using cb = new NativeCallback<Log>((level, text) => level * 100 + (text.length as i32), {
+    thread: "any",
+  });
+  // SAFETY: h_log_thread joins its thread before it returns.
+  return unsafe { h_log_thread(cb.fn, cb.context) };
+}
+
+/** C passes NULL for the `CStr`. */
+export function logNull(): i32 {
+  using cb = new NativeCallback<Log>((level, text) => text.length as i32);
+  // SAFETY: wrong on purpose: C passes NULL for a `const char *` Velt reads.
+  return unsafe { h_log_null(cb.fn, cb.context) };
+}
+
+/** The same with a `thread: "any"` callback. */
+export function logNullAnyThread(): i32 {
+  using cb = new NativeCallback<Log>((level, text) => text.length as i32, { thread: "any" });
+  // SAFETY: wrong on purpose, as `logNull`.
+  return unsafe { h_log_null(cb.fn, cb.context) };
+}
+
+function nameLength(name: string): i32 {
+  return name.length as i32;
+}
+
+/** A top-level function C calls with `const char *`s (`CFunction`). */
+export function namesLength(): i32 {
+  // SAFETY: h_names calls back during the call only.
+  return unsafe { h_names(nameLength) };
+}
+
+/** A function that takes its `string` (moves it into an array, dropped at its end). */
+function takenLength(name: string): i32 {
+  const kept = [name];
+  return kept[0].length as i32;
+}
+
+/** Heap-length names through `CFunction`s: one reads its copy (C's side drops it), one takes it. */
+export function longNames(): string {
+  // SAFETY: h_names_long calls back during the call only.
+  const read = unsafe { h_names_long(nameLength) };
+  // SAFETY: as above.
+  const taken = unsafe { h_names_long(takenLength) };
+  return `${read} ${taken}`;
+}
+
+/** The same with NULL. */
+export function nameNull(): i32 {
+  // SAFETY: wrong on purpose, as `logNull`.
+  return unsafe { h_name_null(nameLength) };
+}
 
 /** An exit's handshake (std's `VELT_STDOUT_EXIT_FDS`): `waitTaken` returns once it took the
  * program's buffers, and the exit goes on at `resume`. */
@@ -622,7 +723,7 @@ function main() {
 
     /// An error thrown on C's own thread (`thread: "any"`) while the program's thread runs Velt
     /// code keeps what that thread printed: its next line goes out with all it held before the
-    /// process ends (out_native.velt `awaitOutput`). How many lines it prints meanwhile varies.
+    /// process ends (out_await.velt `awaitOutput`). How many lines it prints meanwhile varies.
     #[test]
     fn a_throw_on_c_s_thread_keeps_what_the_program_printed() {
         let main = r#"import { throwLater } from "h";
@@ -702,6 +803,112 @@ function main() {
 "#;
         for out in check(main, 0) {
             assert!(out.starts_with("18 row 7\n"), "{out}");
+        }
+    }
+
+    /// `CStr` parameters: C's `const char *` reaches the Velt function as a `string` copy, inline
+    /// on the calling thread, on C's thread (`thread: "any"`) and through a `CFunction`; each copy
+    /// is dropped after the call (every block given back).
+    #[test]
+    fn a_c_str_parameter_reaches_velt_as_a_string() {
+        let main = r#"import { channel } from "velt/sync";
+import { logLines, logOnCThread, namesLength } from "h";
+
+function main() {
+  const seen = channel<string>(8);
+  const sender = seen;
+  const total = logLines((level, text) => {
+    sender.trySend(`${level}:${text}`);
+    return text.length as i32;
+  });
+  const got: string[] = [];
+  while (true) {
+    const v = seen.tryReceive();
+    if (v === null) {
+      break;
+    }
+    got.push(v);
+  }
+  console.log(got.join(","), total);
+  console.log(logOnCThread(), namesLength());
+}
+"#;
+        for out in check(main, 0) {
+            assert!(
+                out.starts_with(
+                    "1:hello,2:w\u{f6}rld, a line long enough for the heap 43\n315 9\n"
+                ),
+                "{out}"
+            );
+        }
+        rc_balanced(main);
+    }
+
+    /// Runs `main` in each build with `VELT_RC_STATS=1`: every block given back, every heap string
+    /// freed (the `string` copies, counted apart from the blocks), and each retain released.
+    fn rc_balanced(main: &str) {
+        if zig_env::zig("build C sources calling back into Velt").is_none() {
+            return;
+        }
+        let dir = test_dir::TestDir::new();
+        helper_project(dir.path(), main);
+        for args in modes() {
+            let o = run(dir.path(), args, &[("VELT_RC_STATS", "1")]);
+            let all = text(&o);
+            let report = all.lines().rfind(|l| l.starts_with("rc stats: "));
+            let field =
+                |n: &str| report.and_then(|r| r.split_whitespace().find_map(|w| w.strip_prefix(n)));
+            let (a, f) = field("blocks=")
+                .and_then(|b| b.split_once('/'))
+                .expect(&all);
+            assert_eq!(a, f, "velt {args:?}: blocks allocated/freed:\n{all}");
+            assert!(field("alloc=").is_some(), "{all}");
+            assert_eq!(
+                field("alloc="),
+                field("free="),
+                "velt {args:?}: heap strings:\n{all}"
+            );
+            assert_eq!(
+                field("retain="),
+                field("release="),
+                "velt {args:?}: retains:\n{all}"
+            );
+        }
+    }
+
+    /// A `CStr`'s heap `string` copy through a `CFunction` is dropped once: by the C function after
+    /// the call when the Velt function only reads it, by the Velt function when it takes it.
+    #[test]
+    fn a_c_function_s_c_str_copy_is_dropped_once() {
+        let main = r#"import { longNames } from "h";
+
+function main() {
+  console.log(longNames());
+}
+"#;
+        for out in check(main, 0) {
+            assert!(out.starts_with("108 108\n"), "{out}");
+        }
+        rc_balanced(main);
+    }
+
+    #[test]
+    fn a_null_c_str_stops_the_program() {
+        for (call, message) in [
+            (
+                "logNull()",
+                "C passed NULL for a `CStr` parameter of a NativeCallback",
+            ),
+            (
+                "logNullAnyThread()",
+                "C passed NULL for a `CStr` parameter of a NativeCallback",
+            ),
+            ("nameNull()", "a `CStr`, through a C function pointer"),
+        ] {
+            let main = format!("import {{ logNull, logNullAnyThread, nameNull }} from \"h\";\n\nfunction main() {{\n  console.log({call});\n}}\n");
+            for out in check(&main, 101) {
+                assert!(out.contains(message), "{call}:\n{out}");
+            }
         }
     }
 

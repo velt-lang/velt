@@ -17,6 +17,7 @@ export {
   addressArrayOwned,
   addressLoad,
   addressStore,
+  addressCopy,
   exportedAddress,
   ptrFromAddress,
   ptrToAddress,
@@ -24,6 +25,7 @@ export {
 export {
   anyDelete,
   anyIsList,
+  anyProxyTarget,
   anyZeroSign,
   anyIsPromise,
   anyMethodCalled,
@@ -77,6 +79,7 @@ export {
   promiseAt,
   rawAlloc,
   rawFree,
+  rawRealloc,
   slotPut,
   slotSize,
   slotStore,

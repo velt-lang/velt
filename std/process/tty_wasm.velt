@@ -1,9 +1,7 @@
-// velt/process (internal): whether a file descriptor is a terminal in a WebAssembly build
-// (`#tty`'s default variant, std/imports.velt): the WebAssembly runtime answers.
+// velt/process (internal): whether a file descriptor is a terminal under a JS host (`#tty`'s
+// default variant, std/imports.velt): a page has no terminal, so none is.
 
-declare function velt_rt_isatty(fd: i32): bool;
-
-/** Whether file descriptor `fd` is a terminal. */
+/** Whether file descriptor `fd` is a terminal: never under a JS host. */
 export function isTerminal(fd: i32): bool {
-  return velt_rt_isatty(fd);
+  return false;
 }

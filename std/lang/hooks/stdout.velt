@@ -2,8 +2,8 @@
 // `console.log` / `console.error` write through `writeStr`, `writeBool` and `writeByte` (velt_vir
 // `console.rs`), and every exit Velt code reaches calls `flushForExit` first. std's own writers
 // (`process.stdout.write`, `Stdout.write`, the number writers, panics' reports) call them too.
-// The writer is `#stdout-sys`': std's on native targets (out_native.velt, a prebuilt hook module
-// out_hooked.velt calls by role), the WebAssembly runtime's elsewhere (out_rt.velt).
+// The writer is `#stdout-sys`': out_native.velt, a prebuilt hook module out_hooked.velt calls by
+// role (out_hooked_wasi.velt on WebAssembly's one thread).
 
 import * as sys from "#stdout-sys";
 import { inline, noInline } from "velt/lang/intrinsics";
@@ -64,7 +64,7 @@ export function trackThreads(): void {
 
 /**
  * Before an uncaught error in a function C called ends the process: on a C library's thread, the
- * program's threads' output is waited for, bounded (out_native.velt `awaitOutput`).
+ * program's threads' output is waited for, bounded (out_await.velt `awaitOutput`).
  */
 export function awaitOutput(): void {
   sys.awaitOutput();

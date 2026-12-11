@@ -325,25 +325,6 @@ fn mismatches(defs: &BTreeMap<String, Vec<(Sig, PathBuf)>>, required: bool) -> V
     out
 }
 
-/// The std files whose declarations velt_rt may lack, bindings WebAssembly builds use:
-/// std/process/tty_wasm.velt (`#tty`'s default variant: native builds ask the OS from std),
-/// std/host/rt.velt (`#host-rt`'s default variant: a native program has no JS host,
-/// std/host/rt_native.velt), std/lang/hooks/out_rt.velt (`#stdout-sys`' default variant: native
-/// builds write stdout and stderr from std, out_hooked.velt), std/lang/hooks/thrown_at_wasm.velt
-/// (`#thrown-at`'s: native builds keep the last throw's location in std, thrown_at_native.velt),
-/// and the JS host's executor files, std/lang/hooks/os_js.velt (`#sched-os`' JS host variant,
-/// which writes a debug view's line through the runtime's stderr, as out_rt.velt does) and
-/// std/lang/hooks/sched_host.velt (the turns the host drives, which flush the runtime's output
-/// before they hand back to the host) (#2196).
-const WASM_ONLY_BINDINGS: &[&str] = &[
-    "std/host/rt.velt",
-    "std/lang/hooks/out_rt.velt",
-    "std/lang/hooks/os_js.velt",
-    "std/lang/hooks/sched_host.velt",
-    "std/process/tty_wasm.velt",
-    "std/lang/hooks/thrown_at_wasm.velt",
-];
-
 /// The externs std declares that only the executor in Velt serves, and no runtime defines (velt_rt's
 /// went with #2196 9d and the Node timer order, velt_rt_wasm's with its executor, #3905): they
 /// are in velt_common `std_hooks::SCHED_EXTERNS`, so lowering calls a hook of the executor in
@@ -369,38 +350,14 @@ const EXECUTOR_ONLY: &[&str] = &[
     "velt_rt_latch_wait",
 ];
 
-/// Whether `name`, declared in `paths` and not defined by velt_rt, is a WebAssembly-only leaf:
-/// declared in files of `WASM_ONLY_BINDINGS` and nowhere else, and defined by velt_rt_wasm (whose check
-/// below verifies its signature). A declaration velt_rt lacks in any other std file is a
-/// mistake, even when velt_rt_wasm has it.
-fn wasm_only_leaf(
-    name: &str,
-    paths: &[PathBuf],
-    wasm: &BTreeMap<String, Vec<(Sig, PathBuf)>>,
-) -> bool {
-    let bindings: Vec<PathBuf> = WASM_ONLY_BINDINGS
-        .iter()
-        .filter_map(|f| repo().join(f).canonicalize().ok())
-        .collect();
-    let in_bindings = |p: &PathBuf| p.canonicalize().is_ok_and(|p| bindings.contains(&p));
-    !paths.is_empty() && paths.iter().all(in_bindings) && wasm.contains_key(name)
-}
-
 #[test]
 fn std_declarations_match_velt_rt() {
     let defs = rust_definitions(&runtime_sources("velt_rt"));
-    let wasm = rust_definitions(&runtime_sources("velt_rt_wasm"));
-    let mut declared_in: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
-    for (name, _, path) in velt_declaration_list() {
-        declared_in.entry(name).or_default().push(path);
-    }
     let bad: Vec<String> = mismatches(&defs, true)
         .into_iter()
         .filter(|m| {
             let name = m.split_once(':').map_or("", |(n, _)| n);
-            let paths = declared_in.get(name).map_or(&[][..], Vec::as_slice);
-            let wasm_only = wasm_only_leaf(name, paths, &wasm) || EXECUTOR_ONLY.contains(&name);
-            !(m.ends_with(", not defined") && wasm_only)
+            !(m.ends_with(", not defined") && EXECUTOR_ONLY.contains(&name))
         })
         .collect();
     assert!(
@@ -409,43 +366,6 @@ fn std_declarations_match_velt_rt() {
         bad.len(),
         bad.join("\n")
     );
-}
-
-/// The exemption covers the files of `WASM_ONLY_BINDINGS` only, one or several of them: the same
-/// name declared in another std file (a native-only file declaring what velt_rt removed), alone or
-/// besides them, is not exempt, nor is a name velt_rt_wasm doesn't define.
-#[test]
-fn only_the_wasm_bindings_may_declare_what_velt_rt_lacks() {
-    let wasm = rust_definitions(&runtime_sources("velt_rt_wasm"));
-    let name = "velt_rt_write_str";
-    assert!(wasm.contains_key(name), "velt_rt_wasm defines {name}");
-    assert!(WASM_ONLY_BINDINGS.contains(&"std/lang/hooks/out_rt.velt"));
-    let bindings = repo().join("std/lang/hooks/out_rt.velt");
-    let other = repo().join("std/process/rt.velt");
-    assert!(wasm_only_leaf(name, std::slice::from_ref(&bindings), &wasm));
-    assert!(!wasm_only_leaf(name, std::slice::from_ref(&other), &wasm));
-    assert!(!wasm_only_leaf(
-        name,
-        &[bindings.clone(), other.clone()],
-        &wasm
-    ));
-    assert!(!wasm_only_leaf(name, &[], &wasm));
-    assert!(!wasm_only_leaf("velt_rt_no_such_leaf", &[bindings], &wasm));
-    let tty = repo().join("std/process/tty_wasm.velt");
-    assert!(WASM_ONLY_BINDINGS.contains(&"std/process/tty_wasm.velt"));
-    assert!(wasm_only_leaf(
-        "velt_rt_isatty",
-        std::slice::from_ref(&tty),
-        &wasm
-    ));
-    // Declared in two of the bindings files (stdout's and the JS host's executor core).
-    let out = repo().join("std/lang/hooks/out_rt.velt");
-    let os_js = repo().join("std/lang/hooks/os_js.velt");
-    let both = [out, os_js];
-    assert!(wasm_only_leaf("velt_rt_write_byte", &both, &wasm));
-    let with_other = [both[0].clone(), both[1].clone(), other.clone()];
-    assert!(!wasm_only_leaf("velt_rt_write_byte", &with_other, &wasm));
-    assert!(!wasm_only_leaf("velt_rt_isatty", &[tty, other], &wasm));
 }
 
 /// `EXECUTOR_ONLY`'s exemption holds because lowering replaces every call of those externs: each
@@ -591,23 +511,15 @@ fn velt_rt_wasm_defines_what_mirrored_directories_export() {
 fn the_parsers_see_the_whole_abi() {
     let decls = velt_declarations();
     assert!(decls.len() > 50, "found only {} declarations", decls.len());
-    // An async declaration returns its future's pointer; a string result is written through an
-    // out pointer after the arguments.
+    // An async declaration returns its future's pointer.
     let (params, ret) = &decls["velt_rt_latch_wait"].0;
     assert_eq!(
         (params.as_slice(), ret.as_str()),
         (&["u64".to_string()][..], "ptr")
     );
-    let (params, ret) = &decls["velt_rt_str_own"].0;
-    assert_eq!(
-        (params.as_slice(), ret.as_str()),
-        (&["ptr".to_string(), "ptr".to_string()][..], "void")
-    );
-    // A floor that shows the parser reads the sources, not the size of the ABI: velt_rt shrinks
-    // as std takes its functions over (#2196, #2563): 199 when this was written, 148 on
-    // 2026-11-28, 49 with the stdout writer in std, 30 with join and the quoting in containers.
-    // Lower it again when the runtime crosses it; it must stay above what a parser that misreads
-    // the files would find (none or a handful).
+    // The parser reads the sources: the allocator's exports, which the runtime keeps (#2196).
     let defs = rust_definitions(&runtime_sources("velt_rt"));
-    assert!(defs.len() > 15, "found only {} definitions", defs.len());
+    for name in ["velt_rt_alloc", "velt_rt_realloc", "velt_rt_free"] {
+        assert!(defs.contains_key(name), "{name} not found");
+    }
 }

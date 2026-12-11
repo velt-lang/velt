@@ -1,0 +1,2 @@
+closure_in_dynamic_record_field.velt:13:5: error: this closure modifies captured `hits`, so it must stay on the task that created it
+closure_in_dynamic_record_field.velt:15:9: but it is stored in a `Request`, which is sent on a channel here

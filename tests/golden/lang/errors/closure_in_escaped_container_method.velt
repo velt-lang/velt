@@ -1,0 +1,34 @@
+// A container passed to an interface's method, in an object that crosses (#4713): what is in it
+// isn't known, so any closure made dynamic may be.
+import { channel } from "velt/sync";
+
+class Msg {
+  list: unknown[] = [];
+}
+
+interface Adder {
+  add(to: unknown[], v: unknown): void;
+}
+
+class Last implements Adder {
+  add(to: unknown[], v: unknown) {
+    to.push(v);
+  }
+}
+
+class First implements Adder {
+  add(to: unknown[], v: unknown) {
+    to.unshift(v);
+  }
+}
+
+async function main() {
+  let n = 0;
+  const put: unknown = () => {
+    n += 1;
+  };
+  const m = new Msg();
+  const adders: Adder[] = [new Last(), new First()];
+  adders[0].add(m.list, put);
+  await channel<Msg>().send(m);
+}

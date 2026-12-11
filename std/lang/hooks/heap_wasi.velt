@@ -107,11 +107,23 @@ export function blockRealloc(p: u64, old: u64, align: u64, size: u64): u64 {
   return q;
 }
 
-/** Gives back the live block `p`. */
+/** Gives back the live block `p` (of `size` bytes, allocated with `align`). */
 @inline("always")
-export function blockFree(p: u64): void {
+export function blockFree(p: u64, size: u64, align: u64): void {
   // SAFETY: `p` is a live block of the C library's, freed once (the caller's contract).
   unsafe {
     free$heap(ptr(p));
   }
 }
+
+/** Nothing to set up: only the checking variant (heap_check.velt) has a start. */
+@inline("always")
+export function blockStart(): void {}
+
+/** Nothing to report: only the checking variant has an end. */
+@inline("always")
+export function blockEnd(code: i32, table: usize): void {}
+
+/** Nothing to check: only the checking variant knows the poison of freed blocks. */
+@inline("always")
+export function countRead(at: usize): void {}

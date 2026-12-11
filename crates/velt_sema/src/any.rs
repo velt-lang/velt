@@ -326,7 +326,10 @@ pub(crate) fn dyn_members(cx: &mut Ctx) -> Option<FxHashMap<DefId, Vec<DynMember
         return None;
     }
     let mut out = FxHashMap::default();
-    for i in 0..cx.info.len() {
+    // The classes of the modules the program has (`lazy_std::defs_of`: by units, std's unit holds
+    // every module, and reading a definition decodes it; the walk that finds those ran when the
+    // program's build began, `lazy_std::units_unreached_hooks`).
+    for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT) {
         let d = DefId(i as u32);
         let Some(a) = cx.adt(d) else { continue };
         let generics = a.generics.names.len() as u32;
@@ -334,6 +337,12 @@ pub(crate) fn dyn_members(cx: &mut Ctx) -> Option<FxHashMap<DefId, Vec<DynMember
             .map(|k| cx.ty.intern(TyKind::Param(k)))
             .collect();
         let mut members: Vec<DynMember> = vec![];
+        // The instance's fields (its bases' too): a field is an own property, so an accessor of
+        // the same name in the class chain (a base's `get x()` under a subclass's `x = 5`) is
+        // never reached through `any`, as in Node.
+        let fields: Vec<String> = cx.adt(d).map_or(vec![], |a| {
+            a.fields.iter().map(|f| f.name.clone()).collect()
+        });
         let (mut cur, mut cur_args) = (d, args);
         for _ in 0..64 {
             let Some(a) = cx.adt(cur) else { break };
@@ -374,6 +383,10 @@ pub(crate) fn dyn_members(cx: &mut Ctx) -> Option<FxHashMap<DefId, Vec<DynMember
                     .iter()
                     .any(|m| m.name == name && m.kind.is_setter() == kind.is_setter())
                 {
+                    continue;
+                }
+                let accessor = is_setter_key(&key) || cx.fn_info(def).is_getter;
+                if accessor && fields.contains(&name) {
                     continue;
                 }
                 // A call through `any` gives the method's result, the receiver for one that

@@ -6,7 +6,8 @@
 //! lists the same entries, a file read has the same contents, a link leads where it led.
 //!
 //! Outside [`record`] the calls only do what `std` does. Notes are per thread: resolution runs
-//! on the thread that loads the program.
+//! on the thread that loads the program. The content hashes they carry are also kept for the
+//! process ([`noted_hash`]), for code on other threads that would hash the same files again.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -111,6 +112,61 @@ pub fn record_reusing<T>(known: BTreeMap<OsString, Read>, f: impl FnOnce() -> T)
     (out, seen.unwrap_or_default())
 }
 
+/// A recording continued on another thread: a thread the recording one hands work to (the type
+/// checker's, which loads the std modules it demands) records with it ([`Carried::record`]),
+/// and the recording thread [`merge`]s what it noted.
+pub struct Carried {
+    known: BTreeMap<OsString, Read>,
+}
+
+/// This thread's recording, to continue on another thread; `None` when it is not recording.
+pub fn carry() -> Option<Carried> {
+    recording().then(|| Carried {
+        known: KNOWN.with(|k| k.borrow().clone()),
+    })
+}
+
+impl Carried {
+    /// [`record_reusing`] with the carried recording's earlier reads, on the thread this runs
+    /// on: what `f` looks at, for [`merge`] on the recording thread.
+    pub fn record<T>(&mut self, f: impl FnOnce() -> T) -> (T, Seen) {
+        let ((out, known), seen) = record_reusing(std::mem::take(&mut self.known), || {
+            let out = f();
+            (out, KNOWN.with(|k| k.take()))
+        });
+        self.known = known;
+        (out, seen)
+    }
+}
+
+/// Add `seen`, noted on another thread ([`Carried::record`]), to this thread's recording; what
+/// this thread noted first is kept.
+pub fn merge(seen: Seen) {
+    SEEN.with(|s| {
+        if let Some(mine) = s.borrow_mut().as_mut() {
+            mine.extend(seen);
+        }
+    });
+}
+
+impl Seen {
+    /// Add `other`'s notes for paths this has none for.
+    pub fn extend(&mut self, other: Seen) {
+        for (p, k) in other.probed {
+            self.probed.entry(p).or_insert(k);
+        }
+        for (p, h) in other.listed {
+            self.listed.entry(p).or_insert(h);
+        }
+        for (p, r) in other.read {
+            self.read.entry(p).or_insert(r);
+        }
+        for (p, h) in other.resolved {
+            self.resolved.entry(p).or_insert(h);
+        }
+    }
+}
+
 /// Note something about `path` when recording.
 fn note(path: &Path, add: impl FnOnce(&mut Seen, OsString)) {
     SEEN.with(|s| {
@@ -173,6 +229,7 @@ pub fn read_to_string(path: &Path) -> std::io::Result<String> {
         Ok(text) => {
             let hash = known_hash(path, before).unwrap_or_else(|| content_hash(text.as_bytes()));
             note(path, |seen, p| {
+                remember(&p, before, &hash);
                 seen.read.entry(p).or_insert(Read { stat: before, hash });
             });
         }
@@ -201,6 +258,56 @@ fn known_hash(path: &Path, stat: Option<(u64, u128)>) -> Option<String> {
 /// clean" rule, applied when the file is read. A file modified just before (an editor saving as
 /// a watcher starts the build) is recorded without its size and time, so its contents are
 /// hashed whenever they are checked.
+/// Note `path` as read, with size and time `stat` and contents hashing to `hash`
+/// ([`content_hash`]), for a caller that knows its contents without reading it: a snapshot that
+/// holds the file as it was at that size and time. The same note [`read_to_string`] makes:
+/// `stat` is `None` for a file whose time was not settled ([`is_settled`]) when the caller
+/// looked at its contents.
+pub fn note_read(path: &Path, stat: Option<(u64, u128)>, hash: String) {
+    note(path, |seen, p| {
+        remember(&p, stat, &hash);
+        seen.read.entry(p).or_insert(Read { stat, hash });
+    });
+}
+
+/// The hash of `path`'s contents as this thread's recording noted them ([`read_to_string`],
+/// [`note_read`]) or as the earlier recording [`record_reusing`] runs with has them, when the
+/// file had size and time `stat` then: what a caller that must hash a file the build already
+/// read can take instead of reading it again.
+pub fn noted_hash(path: &Path, stat: (u64, u128)) -> Option<String> {
+    let abs = crate::relpath::absolute(path).into_os_string();
+    let noted = (HASHES.lock().ok()?.get(&abs))
+        .filter(|(s, _)| *s == stat)
+        .map(|(_, h)| h.clone());
+    noted.or_else(|| known_hash(path, Some(stat)))
+}
+
+/// The hashes notes carried, by absolute path, with the settled size and time each file had:
+/// for the process, as the notes are per thread and a build hashes std files on other threads
+/// than its load's ([`noted_hash`]).
+static HASHES: std::sync::LazyLock<std::sync::Mutex<Hashes>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// [`HASHES`]: per absolute path, the settled size and time and the content hash.
+type Hashes = std::collections::HashMap<OsString, ((u64, u128), String)>;
+
+/// Keep `hash` as the contents of the file at absolute path `abs` while it has size and time
+/// `stat` (settled: the rule [`known_hash`] trusts too).
+fn remember(abs: &OsString, stat: Option<(u64, u128)>, hash: &str) {
+    let Some(stat) = stat.filter(|&(_, time)| settled(time)) else {
+        return;
+    };
+    if let Ok(mut hashes) = HASHES.lock() {
+        hashes.insert(abs.clone(), (stat, hash.to_string()));
+    }
+}
+
+/// Is modification time `time` (nanoseconds since the epoch) older than the coarsest time a
+/// file system keeps? Only then do a file's size and time tell that its contents are unchanged.
+pub fn is_settled(time: u128) -> bool {
+    settled(time)
+}
+
 fn settled(time: u128) -> bool {
     const TICK: u128 = 2_000_000_000; // FAT's 2 s, the coarsest time a file system keeps.
     let now = std::time::SystemTime::now()
@@ -370,5 +477,96 @@ mod tests {
         let got: Vec<OsString> = seen.probed.keys().cloned().collect();
         assert_eq!(got, want);
         assert_eq!(*got[1].clone().into_vec().last().unwrap(), 0xff);
+    }
+
+    /// A hash a recording noted (a file read, or one a snapshot served) is found from another
+    /// thread, while the file has the settled size and time it had then; never for a file just
+    /// written or with another size and time.
+    #[test]
+    fn a_noted_hash_is_found_from_another_thread() {
+        let tmp = tempfile::tempdir().unwrap();
+        let read_fresh = tmp.path().join("read_fresh.velt");
+        let (read, served, fresh) = (
+            tmp.path().join("read.velt"),
+            tmp.path().join("served.velt"),
+            tmp.path().join("fresh.velt"),
+        );
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        for (path, src) in [(&read, "r"), (&served, "s")] {
+            std::fs::write(path, src).unwrap();
+            let file = std::fs::File::options().write(true).open(path).unwrap();
+            file.set_modified(old).unwrap();
+        }
+        std::fs::write(&fresh, "f").unwrap();
+        std::fs::write(&read_fresh, "g").unwrap();
+        let served_stat = stat(&served).unwrap();
+        record(|| {
+            read_to_string(&read).unwrap();
+            read_to_string(&read_fresh).unwrap();
+            note_read(&fresh, stat(&fresh), "served just now".to_string());
+            note_read(&served, Some(served_stat), "the snapshot's".to_string());
+        });
+        let found = |path: &Path| {
+            let (path, stat) = (path.to_path_buf(), stat(path).unwrap());
+            std::thread::spawn(move || noted_hash(&path, stat))
+                .join()
+                .unwrap()
+        };
+        assert_eq!(found(&read), Some(content_hash(b"r")));
+        assert_eq!(found(&served).as_deref(), Some("the snapshot's"));
+        assert_eq!(found(&read_fresh), None, "read just after it was written");
+        assert_eq!(found(&fresh), None, "served just after it was written");
+        let (size, time) = stat(&read).unwrap();
+        assert_eq!(noted_hash(&read, (size, time + 1)), None, "another time");
+        assert_eq!(noted_hash(&read, (size + 1, time)), None, "another size");
+    }
+
+    /// What another thread looks at with a carried recording joins the recording once merged,
+    /// with the earlier reads the recording was given; without a recording nothing is carried.
+    #[test]
+    fn a_recording_carried_to_another_thread_joins_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (known, there, missing) = (
+            tmp.path().join("known.velt"),
+            tmp.path().join("there.velt"),
+            tmp.path().join("missing.velt"),
+        );
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        for path in [&known, &there] {
+            std::fs::write(path, "k").unwrap();
+            let file = std::fs::File::options().write(true).open(path).unwrap();
+            file.set_modified(old).unwrap();
+        }
+        assert!(carry().is_none(), "not recording");
+        let abs = |p: &Path| crate::relpath::absolute(p).into_os_string();
+        let earlier = BTreeMap::from([(
+            abs(&known),
+            Read {
+                stat: stat(&known),
+                hash: "from the last build".into(),
+            },
+        )]);
+        let ((), seen) = record_reusing(earlier, || {
+            read_to_string(&there).unwrap();
+            let mut carried = carry().expect("recording");
+            let (k, t, m) = (known.clone(), there.clone(), missing.clone());
+            let ((), noted) = std::thread::spawn(move || {
+                let noted = carried.record(|| {
+                    read_to_string(&k).unwrap();
+                    read_to_string(&t).unwrap();
+                    is_file(&m);
+                });
+                assert!(!recording(), "the thread's own state is back");
+                noted
+            })
+            .join()
+            .unwrap();
+            merge(noted);
+        });
+        let read = &seen.read[&abs(&known)];
+        assert_eq!(read.hash, "from the last build");
+        assert_eq!(read.stat, stat(&known));
+        assert_eq!(seen.read[&abs(&there)].hash, content_hash(b"k"));
+        assert!(seen.probed.contains_key(&abs(&missing)));
     }
 }

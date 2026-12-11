@@ -1,10 +1,11 @@
-// velt/lang/hooks (internal): standard output and standard error on native targets: std's writer,
-// a prebuilt hook module (velt_common `std_hooks/stdout_hooks.rs`) that out_hooked.velt
-// (`#stdout-sys`' native variant) calls by role, whose state is in its private modules (this one,
-// stdout_buffer.velt, stdout_shared.velt, stdout_block.velt and `#stdout-os`'): a build that links its object neither
-// loads nor compiles it. stdout is buffered (stdout_buffer.velt: per thread, then shared, then the
-// OS); stderr is not: each write goes out at once, after everything stdout holds, so the two
-// interleave as the program wrote them.
+// velt/lang/hooks (internal): standard output and standard error on native targets and WASI:
+// std's writer, a prebuilt hook module (velt_common `std_hooks/stdout_hooks.rs`) that
+// out_hooked.velt (`#stdout-sys`' native and WASI variant) calls by role, whose state is in its
+// private modules (this one, `#stdout-buffer`'s, stdout_shared.velt, stdout_block.velt and
+// `#stdout-os`'): a build that links its object neither loads nor compiles it. stdout is buffered
+// (stdout_buffer.velt: per thread, then shared, then the OS; under WASI's one thread one buffer,
+// stdout_buffer_one.velt); stderr is not: each write goes out at once, after everything stdout
+// holds, so the two interleave as the program wrote them.
 //
 // Every exit that Velt code reaches flushes first: the end of `main`, `process.exit`, an uncaught
 // error, a panic (lowering calls `flushForExit` before them; std's own exits call it, `velt dev`'s
@@ -14,21 +15,16 @@
 // its stderr message comes before the flushed stdout there. The dev JIT registers it too: its
 // code stays mapped for the rest of the process.
 
-import * as buf from "./stdout_buffer";
+import * as buf from "#stdout-buffer";
 import * as shared from "./stdout_shared";
-import * as threads from "./stdout_threads";
+import * as wait from "#stdout-await";
 import { export as cExport } from "velt/ffi/export";
-import {
-  endIsExit,
-  exitHandshake,
-  osWrite,
-  pauseMs,
-  registerAtExit,
-  registerThreadEnd,
-} from "#stdout-os";
-import { envAddress } from "velt/lang/cpu/check";
+import { Ptr } from "velt/ffi/ptr";
+import { endIsExit, osWrite, registerAtExit, registerThreadEnd } from "#stdout-os";
+import { reportIfAsked } from "#stdout-stats";
 import {
   addressLoad,
+  atomicAddress,
   exportedAddress,
   inline,
   noInline,
@@ -66,8 +62,11 @@ function writeBytes(stream: u32, p: usize, n: usize): void {
   }
 }
 
-/** The UTF-8 bytes of U+FFFD, the low three of a word. */
-const REPLACEMENT: u64 = 0xbdbfef;
+/**
+ * The UTF-8 bytes of U+FFFD, the low three of a word in the program's data (little-endian), read
+ * in place: a string of them would bring a string's drop into every program that prints.
+ */
+const REPLACEMENT = new Atomic<u64>(0xbdbfef);
 
 /**
  * Writes the `n` bytes of text at `p` with U+FFFD for each lone surrogate, without a copy of the
@@ -76,7 +75,7 @@ const REPLACEMENT: u64 = 0xbdbfef;
  */
 @noInline
 function writeReplacing(stream: u32, p: usize, n: usize): void {
-  const fffd = strAsciiWords(REPLACEMENT, 0, 0, 3);
+  const fffd = atomicAddress(REPLACEMENT);
   let from: usize = 0;
   let i: usize = 0;
   while (i + 2 < n) {
@@ -86,7 +85,7 @@ function writeReplacing(stream: u32, p: usize, n: usize): void {
     const next = unsafe { addressLoad<u8>(p + i + 1) };
     if (lead === 0xed && next >= 0xa0) {
       writeSpan(stream, p + from, i - from);
-      writeSpan(stream, strDataAddress(fffd), 3);
+      writeSpan(stream, fffd, 3);
       i += 3;
       from = i;
     } else {
@@ -208,7 +207,10 @@ export function registerExitFlush(): void {
  * publishes it.
  */
 @cExport("std_stdout_flush_at_exit")
-function flushAtExit(arg: usize): void {
+function flushAtExit(argPtr: Ptr<u8> | null): void {
+  // A pointer as C passes it (`void *`: 32 bits on WebAssembly, whose indirect call checks the
+  // type), the address it holds as the buffer's.
+  const arg = Ptr.addressOf(argPtr);
   if (arg === 0) {
     buf.flushForExit();
     return;
@@ -223,64 +225,17 @@ function flushAtExit(arg: usize): void {
   }
 }
 
-/** How long an uncaught error on a C library's thread waits for the program's output. */
-const AWAIT_MS: u32 = 200;
-
 /**
- * Before an uncaught error on a C library's thread ends the process (`velt_vir` `c_thunk.rs`): the
- * program's threads may hold output in their own buffers, which only they can publish. Every
- * thread's next line now goes out at once with all it held, and this waits for such a write, up
- * to `AWAIT_MS`. When none came (the threads compute, or wait in C), this thread takes their
- * buffers and writes them itself (stdout_threads.velt), after the shared one: the lines printed
- * before the error come first, in their order, as in Node, and nothing printed after.
- * `VELT_STDOUT_EXIT_FDS=<w>,<r>`, for the tests (tests/c_callbacks.rs), takes at once, then writes a
- * byte to file descriptor `w` and waits for one on `r`: the program prints after the take and then
- * lets the exit go on, an order by events.
+ * Before an uncaught error on a C library's thread ends the process: the program's threads' output
+ * is waited for (out_await.velt; nothing on WebAssembly's one thread).
  */
-@noInline
 export function awaitOutput(): void {
-  const fds = envAddress("VELT_STDOUT_EXIT_FDS\0");
-  const before = shared.WRITES.load("relaxed");
-  buf.hurry();
-  let waited: u32 = 0;
-  while (fds === 0 && shared.WRITES.load("relaxed") === before && waited < AWAIT_MS) {
-    waited += pauseMs();
-  }
-  if (fds !== 0 || shared.WRITES.load("relaxed") === before) {
-    threads.takeAll();
-  }
-  if (fds !== 0) {
-    exitHandshake(number(fds), number(fds + digits(fds) + 1));
-  }
+  wait.awaitOutput();
 }
 
-/** The decimal number at the start of the C string at `p`. */
-function number(p: usize): i32 {
-  let n: i32 = 0;
-  for (let i: usize = 0; i < digits(p); i++) {
-    // SAFETY: a digit of the C string, as `digits` read it.
-    const d = unsafe { addressLoad<u8>(p + i) };
-    n = n * 10 + (d as i32 - 48);
-  }
-  return n;
-}
-
-/** How many decimal digits start the C string at `p`. */
-function digits(p: usize): usize {
-  let i: usize = 0;
-  while (true) {
-    // SAFETY: the bytes of a NUL-terminated C string, read up to its first non-digit.
-    const d = unsafe { addressLoad<u8>(p + i) };
-    if (d < 48 || d > 57) {
-      return i;
-    }
-    i++;
-  }
-}
-
-/** `stdout_threads.velt`'s list, from the program's start (`trackThreads`). */
+/** `stdout_threads.velt`'s list, from the program's start. */
 export function trackThreads(): void {
-  threads.enable();
+  wait.trackThreads();
 }
 
 /**
@@ -291,55 +246,5 @@ export function trackThreads(): void {
 @noInline
 export function flushForExit(): void {
   buf.flushForExit();
-  if (statsAsked()) {
-    reportStats();
-  }
-}
-
-/**
- * `stdout stats: writes=<n>` on stderr, a byte at a time from the count's first digit: only a test
- * asks for it, so it stays small in every program that prints (no string built by concatenation).
- */
-@noInline
-function reportStats(): void {
-  const head = "stdout stats: writes=";
-  osWrite(2, strDataAddress(head), strByteLen(head));
-  const n = shared.WRITES.load("relaxed");
-  // Divisions by the constant 10 only: a division by a variable carries a check that would
-  // bring the panic's end (`panicExit`) into every program, which this report is part of.
-  let digits: u64 = 1;
-  let rest = n;
-  while (rest >= 10) {
-    rest = rest / 10;
-    digits += 1;
-  }
-  while (digits > 0) {
-    digits -= 1;
-    let d = n;
-    let i: u64 = 0;
-    while (i < digits) {
-      d = d / 10;
-      i += 1;
-    }
-    errByte(d % 10 + 48);
-  }
-  errByte(10);
-}
-
-/** Writes the ASCII byte `c` to stderr, straight to the OS. */
-@noInline
-function errByte(c: u64): void {
-  const one = strAsciiWords(c, 0, 0, 1);
-  osWrite(2, strDataAddress(one), 1);
-}
-
-/**
- * Whether `VELT_STDOUT_STATS` is `1`, read in place: a copy of the value would be a block the
- * debug runtime counts, in every program's report (the goldens' `heap blocks at most` checks).
- */
-function statsAsked(): bool {
-  const v = envAddress("VELT_STDOUT_STATS\0");
-  // SAFETY: a NUL-terminated C string of the environment's when not 0; its second byte is read
-  // only after a first that is no NUL.
-  return v !== 0 && unsafe { addressLoad<u8>(v) } === 49 && unsafe { addressLoad<u8>(v + 1) } === 0;
+  reportIfAsked();
 }

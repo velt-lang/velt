@@ -106,4 +106,6 @@ function main() {
   const k2: K = { k: 2 };
   setD(k2);
   unions();
+  // Each original is read again: no conversion above moves its local (crate::moved_copies).
+  console.log(ab.a, k1.k, k2.k);
 }

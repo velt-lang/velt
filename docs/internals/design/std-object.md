@@ -34,7 +34,7 @@ replaces.
 | Release with `VELT_STD_OBJECT=1` | Every function the cache serves, compiling and storing misses |
 | Debug (either backend, with or without `-g`) | Every function the cache holds (`serve.rs`); a miss stays in the program |
 | `--emit obj`, `--emit vir`, `--emit llvm`, `--report numbers`, `--host` | Off: the output must be self-contained, or reads std's code |
-| WebAssembly | Off (it links only the executor's prebuilt object, below); a release build with `VELT_STD_OBJECT=1` uses it |
+| WebAssembly | Off (it links prebuilt hook objects only, below); a release build with `VELT_STD_OBJECT=1` uses it |
 | `velt check`, `velt fmt`, `velt lsp`, `velt doc` | Never build or read objects (they stop before code generation); `velt check` looks up prebuilt hook objects as a debug build would |
 
 `VELT_STD_OBJECT=0` compiles all of std in the program everywhere, for debugging std itself and
@@ -217,7 +217,7 @@ it reaches, into one object (`std_cache/prebuilt.rs`, `prebuilt_object.rs`):
   them: the number writers print through them, the allocator's and the panics' reports write to
   stderr, and every exit flushes first. A copy in the object would be a second buffer, so the
   world does not compile the writer: the hooks of `prebuilt::calls_out` (`writeStr`, `writeByte`,
-  `flushForExit`, an explicit list in velt_common `std_hooks/prebuilt.rs`) become declarations
+  `flushForExit`, `initOutput`, an explicit list in velt_common `std_hooks/prebuilt.rs`) become declarations
   under their own symbols (the mangled qualified name) before the world is optimized
   (`prebuilt_object.rs` `declare_calls_out`), so the object holds only a call of each and none
   of the writer's thread-local values or static atomics, and `shares_nothing` refuses as before.
@@ -244,12 +244,17 @@ it reaches, into one object (`std_cache/prebuilt.rs`, `prebuilt_object.rs`):
   cannot be pinned is a miss.
 - **Filled** by `velt cache warm`, which compiles every prebuilt module's object for the default
   CPU and for `native`, and by `VELT_PREBUILT_HOOKS=fill` after a build that missed.
-  `VELT_PREBUILT_HOOKS=0` turns prebuilt objects off. `velt cache warm` also fills the object
-  WebAssembly builds link (below), for wasm32-wasip1.
-- **WebAssembly** links one object: the executor in Velt's (`prebuilt::EXECUTOR`), which serves
-  the hooks of its modules and of module_blocks.velt together (`prebuilt::object_of`), so that a
-  program holds one copy of the executor's state and of the blocks of module state. Every other
-  module is loaded as before. The object compiles once per toolchain and target (6-9 s) and takes
+  `VELT_PREBUILT_HOOKS=0` turns prebuilt objects off. `velt cache warm` also fills the objects
+  WebAssembly builds link (below), for wasm32-wasip1 and wasm32-unknown-unknown.
+- **WebAssembly** links the objects of every prebuilt module as native builds do, compiled for
+  its target, except the executor's modules and module_blocks.velt: one object serves them
+  together there, the executor in Velt's (`prebuilt::EXECUTOR`, `prebuilt::object_of`), so that a
+  program holds one copy of the executor's state and of the blocks of module state. The other
+  objects call the program's writer and end of a panic (`prebuilt::calls_out`), which the
+  program exports as natively; so does the executor's, as the writer is std's with its buffers
+  on both WebAssembly targets (out_hooked_wasi.velt: what one thread leaves of it, its idle and
+  bounded flushes through `flushForExit`; a JS host's writes are the glue's, out_js.velt). The
+  executor's object compiles once per toolchain and target (6-9 s) and takes
   some 24,000 lines of std out of every async program's check and compile (#3905: async wasm
   builds take about what they took with the runtime's executor). Its private modules are imported
   by some std modules outside them (`AbortSignal`'s, the sockets'): a program that loads one loads
@@ -276,9 +281,11 @@ it reaches, into one object (`std_cache/prebuilt.rs`, `prebuilt_object.rs`):
   compiler's version line, the target, and each std file as its content hash and its path below
   the std root. An installed `velt` that finds no object in the cache takes the toolchain's when
   the version line is its own and every listed file hashes as recorded, which is what keeps it
-  from linking an object against std sources that were edited. With the cache on it then stores
-  the object under its own key, and later builds find it by sizes and times as any other; with
-  the cache off every build makes the hash check. A `--cpu native` release build still needs the
+  from linking an object against std sources that were edited. It links the toolchain's file in
+  place, with the cache on or off, and the first build makes the hash check (each std file read and
+  hashed once per process however many manifests list it) and records in the cache the sizes and
+  times that checked out, which later builds compare (with the cache off, every build hashes): a copy in the cache cost a first build
+  more than the check saves the builds after it. A `--cpu native` release build still needs the
   cache's own object.
 
 ## Compilation

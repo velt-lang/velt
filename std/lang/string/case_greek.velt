@@ -11,7 +11,7 @@
 //
 // Every other character maps as `toUpperCase` maps it.
 
-import { noInline, strByteAt, strByteLen } from "velt/lang/intrinsics";
+import { hookCall, noInline, strByteAt, strByteLen } from "velt/lang/intrinsics";
 import { GREEK, GREEK_LETTERS } from "velt/lang/string/case_locale_table";
 import {
   caseKind,
@@ -20,10 +20,7 @@ import {
   pushMapped,
   width,
 } from "velt/lang/string/case_wide";
-
-declare function velt_rt_strbuf_new(cap: u64, out: string);
-declare function velt_rt_strbuf_push_u8s(buf: string, bytes: u8[], len: u64, units: u64);
-declare function velt_rt_strbuf_finish(buf: string, out: string);
+import { pushU8s } from "velt/lang/string/builder_push";
 
 const UNCOUNTED: u64 = 0xffffffffffffffff;
 
@@ -211,10 +208,8 @@ export function greekUpper(s: string): string {
     state = next;
   }
   const len = out.length as u64;
-  let buf = "";
-  velt_rt_strbuf_new(len, buf);
-  velt_rt_strbuf_push_u8s(buf, out, len, UNCOUNTED);
-  let text = "";
-  velt_rt_strbuf_finish(buf, text);
+  let buf: string = hookCall("strbuf_new", len);
+  pushU8s(buf, out, len, UNCOUNTED);
+  let text: string = hookCall("strbuf_finish", buf);
   return text;
 }

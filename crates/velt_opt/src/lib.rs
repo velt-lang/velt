@@ -59,11 +59,10 @@
 //!   inlined `m.set(k, (m.get(k) ?? 0) + 1)` probes once (#563).
 //! - `borrowed_copies`: once the rounds are done, a string local that only reads a copy of a
 //!   string (`const src = this.src`) borrows it instead of sharing it, when nothing can change
-//!   the source while the copy's text is read: no `velt_rt_str_clone` / `velt_rt_str_drop`
-//!   pair (#1670). Before that, over the whole program callees first (`counted`), the same for
-//!   counted pointers (`const data = this.db.data`, an array or class object): no count
-//!   increment and release when no call that may free a counted object runs while the copy is
-//!   used, and the reference never leaves it (#1715).
+//!   the source while the copy's text is read: no `strClone` / `strDrop` pair (#1670). Before
+//!   that, over the whole program callees first (`counted`), the same for counted pointers
+//!   (`const data = this.db.data`, an array or class object): no increment and release when no
+//!   call that may free such an object runs while the copy is used and it never escapes (#1715).
 //! - `string_views`: right after it, the families that slice their strings (`rest = text;
 //!   rest = rest.slice(n)`) start with a static view of a heap ASCII source instead of a clone,
 //!   when the source stays alive and unchanged and no view can leave: slicing and dropping a
@@ -127,6 +126,7 @@ mod copyprop;
 mod dce;
 mod dead_fills;
 mod dead_funcs;
+mod debug_kept;
 mod decided_tests;
 mod divisions;
 mod dropped_zeros;
@@ -154,12 +154,16 @@ mod scc;
 mod simplify_cfg;
 mod srclocs;
 mod sroa;
+mod str_hooks;
 mod thread_tags;
 mod timings;
 mod visit;
 mod vtable_loads;
 
 pub use callgraph::used_externs;
+pub use debug_kept::{
+    debug_delta_heap_calls, optimize_debug_delta, optimize_debug_kept, DebugKept,
+};
 /// The inliner's caller limit and small-callee size, which the LLVM backend's caps on LLVM's
 /// inlining mirror (`velt_codegen_llvm::inlining`, whose tests hold them equal).
 pub use inline::{CALLER_LIMIT as INLINE_CALLER_LIMIT, SMALL_COST as INLINE_SMALL_COST};
@@ -178,111 +182,9 @@ pub fn debug_inlined(funcs: &[vir::Function]) -> Vec<bool> {
     helpers
 }
 
-/// What `velt dev` keeps of the debug pipeline's run over a program ([`optimize_debug_kept`]),
-/// to optimize only the functions a later version changes ([`optimize_debug_delta`]) to what
-/// the whole run would make of them.
-pub struct DebugKept {
-    /// The helpers inlined into their callers ([`debug_inlined`]).
-    helpers: Vec<bool>,
-    /// Their bodies as lowered, which the inliner copies.
-    helper_bodies: rustc_hash::FxHashMap<usize, vir::Function>,
-    /// Each function's part of the parameter facts, after inlining (`numrep::params`).
-    calls: Vec<numrep::params::Calls>,
-    /// The parameter facts the run used.
-    params: numrep::params::ParamFacts,
-}
-
-/// The debug pipeline ([`OptLevel::None`]) over `program`, keeping what
-/// [`optimize_debug_delta`] needs.
-pub fn optimize_debug_kept(program: &mut vir::Program, t: &mut PassTimings) -> DebugKept {
-    let helpers = debug_inlined(&program.funcs);
-    let helper_bodies = (helpers.iter().enumerate())
-        .filter(|(_, h)| **h)
-        .map(|(i, _)| (i, program.funcs[i].clone()))
-        .collect();
-    if helpers.contains(&true) {
-        t.time("inline", || inline::run_helpers(program, &helpers));
-    }
-    let calls: Vec<_> = program.funcs.iter().map(numrep::params::calls_of).collect();
-    let params = numrep::params::merge(&program.funcs, &program.statics, &calls);
-    debug_passes(
-        program,
-        params.clone(),
-        (0..program.funcs.len()).collect(),
-        t,
-    );
-    DebugKept {
-        helpers,
-        helper_bodies,
-        calls,
-        params,
-    }
-}
-
-/// The debug pipeline over the functions `changed` of `program`, whose other functions are as
-/// the last run over it ([`optimize_debug_kept`]) left them. Refused, and nothing is changed,
-/// when that would change what the run makes of another function: a changed function is (or
-/// was) a helper the others inline, or the calls change a parameter fact.
-pub fn optimize_debug_delta(
-    program: &mut vir::Program,
-    kept: &mut DebugKept,
-    changed: &[usize],
-    t: &mut PassTimings,
-) -> Result<(), String> {
-    let n = program.funcs.len();
-    // The helpers of the changed functions, as the whole run would find them.
-    let now = debug_inlined_at(&program.funcs, &kept.helpers, changed);
-    for &i in changed {
-        let was = kept.helpers.get(i).copied().unwrap_or(false);
-        if was || now.contains(&i) {
-            return Err(format!(
-                "`{}` is inlined into its callers",
-                program.funcs[i].symbol
-            ));
-        }
-    }
-    kept.helpers.resize(n, false);
-    let mut calls = kept.calls.clone();
-    calls.resize(n, Default::default());
-    let mut inlined: Vec<(usize, vir::Function)> = vec![];
-    for &i in changed {
-        let before = program.funcs[i].clone();
-        inline::run_helpers_into(program, i, &kept.helpers, &kept.helper_bodies);
-        calls[i] = numrep::params::calls_of(&program.funcs[i]);
-        inlined.push((i, before));
-    }
-    let params = numrep::params::merge(&program.funcs, &program.statics, &calls);
-    if params != kept.params {
-        for (i, before) in inlined {
-            program.funcs[i] = before;
-        }
-        return Err("the calls change what a parameter is known to hold".into());
-    }
-    kept.calls = calls;
-    debug_passes(program, params, changed.to_vec(), t);
-    Ok(())
-}
-
-/// Which of the functions `changed` [`debug_inlined`] would make helpers, the others' as
-/// `helpers` says.
-fn debug_inlined_at(funcs: &[vir::Function], helpers: &[bool], changed: &[usize]) -> Vec<usize> {
-    let int32 = numrep::int32_helpers(funcs);
-    let mut mask: Vec<bool> = (0..funcs.len())
-        .map(|i| helpers.get(i).copied().unwrap_or(false) || int32[i])
-        .collect();
-    for &i in changed {
-        mask[i] = int32[i] || inline::is_append(&funcs[i]);
-    }
-    let before = mask.clone();
-    inline::std_forwarders(funcs, &mut mask);
-    (changed.iter().copied())
-        .filter(|&i| (mask[i] && !before[i]) || int32[i] || inline::is_append(&funcs[i]))
-        .collect()
-}
-
 /// The debug pipeline's per-function passes over the functions `which`, with the parameter
 /// facts `params`.
-fn debug_passes(
+pub(crate) fn debug_passes(
     program: &mut vir::Program,
     params: numrep::params::ParamFacts,
     which: Vec<usize>,
@@ -683,7 +585,11 @@ fn each_function<'f>(
 
 /// After `numrep` changed `func`: forward the copies it made, fold what that exposed (an
 /// integer compared with itself), and drop what became dead.
-fn numrep_cleanup(aggs: &[vir::AggLayout], func: &mut vir::Function, t: &mut PassTimings) {
+pub(crate) fn numrep_cleanup(
+    aggs: &[vir::AggLayout],
+    func: &mut vir::Function,
+    t: &mut PassTimings,
+) {
     t.time("copyprop", || copyprop::run(func));
     if t.time("numrep", || numrep::self_comparisons(func)) {
         t.time("simplify_cfg", || simplify_cfg::run(func));

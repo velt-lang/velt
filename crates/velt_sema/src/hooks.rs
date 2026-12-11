@@ -118,8 +118,12 @@ pub(crate) fn final_hook(
 /// Every class's own `toString` and `toJSON` instance methods, with their names.
 fn hook_methods(cx: &Ctx) -> Vec<(DefId, DefId, &'static str)> {
     let mut out = vec![];
-    for (i, info) in cx.info.iter().enumerate() {
-        let DefInfo::Adt(a) = info else { continue };
+    // The classes of the modules the program has (`lazy_std::defs_of`: by units, std's unit holds
+    // every module, and reading a definition decodes it).
+    for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT) {
+        let DefInfo::Adt(a) = &cx.info[i] else {
+            continue;
+        };
         if a.kind != AdtKind::Class {
             continue;
         }

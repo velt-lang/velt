@@ -19,8 +19,13 @@ pub static velt_process_str_epoch: AtomicU64 = AtomicU64::new(0);
 #[no_mangle]
 pub static velt_process_clock_frequency: AtomicU64 = AtomicU64::new(0);
 
+/// `HEAP_CHECK`: std's checking allocator, which the JIT doesn't use (driver/heap_hooks.rs): its
+/// word stays 0.
+#[no_mangle]
+pub static velt_process_heap_check: AtomicU64 = AtomicU64::new(0);
+
 /// Each word's symbol and address, for the JIT session's symbol table.
-pub(crate) fn words() -> [(&'static str, *const u8); 2] {
+pub(crate) fn words() -> [(&'static str, *const u8); 3] {
     [
         (
             "velt_process_str_epoch",
@@ -30,6 +35,10 @@ pub(crate) fn words() -> [(&'static str, *const u8); 2] {
             "velt_process_clock_frequency",
             &velt_process_clock_frequency as *const AtomicU64 as *const u8,
         ),
+        (
+            "velt_process_heap_check",
+            &velt_process_heap_check as *const AtomicU64 as *const u8,
+        ),
     ]
 }
 
@@ -38,10 +47,34 @@ pub(crate) fn defines(symbol: &str) -> bool {
     words().iter().any(|(s, _)| *s == symbol)
 }
 
-/// The JIT session's symbol table: the runtime's symbols, and the process statics' words.
+/// The functions of mimalloc std's heap hooks call (std/lang/hooks/heap_mimalloc.velt): `velt dev`'s
+/// programs allocate with `velt`'s own mimalloc, its global allocator, and the hook library takes
+/// them from `velt` too (veltc `build.rs` exports them).
+pub(crate) fn mimalloc() -> [(&'static str, *const u8); 8] {
+    use libmimalloc_sys as mi;
+    extern "C" {
+        // In the mimalloc library libmimalloc-sys builds; its binding is behind the crate's
+        // `extended` feature. std's start sets an option's default with it (heap_mimalloc.velt).
+        fn mi_option_set_default(option: i32, value: std::ffi::c_long);
+    }
+    [
+        ("mi_malloc", mi::mi_malloc as *const u8),
+        ("mi_malloc_aligned", mi::mi_malloc_aligned as *const u8),
+        ("mi_realloc", mi::mi_realloc as *const u8),
+        ("mi_realloc_aligned", mi::mi_realloc_aligned as *const u8),
+        ("mi_free", mi::mi_free as *const u8),
+        ("mi_zalloc", mi::mi_zalloc as *const u8),
+        ("mi_zalloc_aligned", mi::mi_zalloc_aligned as *const u8),
+        ("mi_option_set_default", mi_option_set_default as *const u8),
+    ]
+}
+
+/// The JIT session's symbol table: the runtime's symbols, the process statics' words and
+/// mimalloc's functions.
 pub(crate) fn symbol_table() -> Vec<(&'static str, *const u8)> {
     let mut symbols = velt_rt_host::abi_symbols::symbol_table();
     symbols.extend(words());
+    symbols.extend(mimalloc());
     symbols
 }
 

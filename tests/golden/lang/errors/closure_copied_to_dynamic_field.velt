@@ -1,0 +1,46 @@
+// A closure copied from one field of a dynamic type to another crosses with the object it ends in
+// (#4688): through `??=`, a method that clones, a spread and a destructured field.
+import { channel } from "velt/sync";
+
+class Msg {
+  data: any = null;
+  clone(): Msg {
+    const m = new Msg();
+    m.data = this.data;
+    return m;
+  }
+}
+
+class Kept {
+  held: any = null;
+  get(): any {
+    return this.held;
+  }
+}
+
+interface Lit {
+  id: number;
+  lit?: any;
+}
+
+class Last {
+  last: unknown = null;
+}
+
+async function main() {
+  let n = 0;
+  const m = new Msg();
+  m.data ??= () => (n += 1);
+  await channel<Msg>().send(m.clone());
+
+  const k = new Kept();
+  k.held = () => (n += 2);
+  const l: Last = new Last();
+  l.last = k.get();
+  await channel<Last>().send(l);
+
+  const a: Lit = { id: 1, lit: () => (n += 3) };
+  const b: Lit = { ...a, id: 2 };
+  await channel<Lit>().send(b);
+  console.log(n);
+}

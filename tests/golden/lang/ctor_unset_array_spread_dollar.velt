@@ -1,0 +1,18 @@
+// A spread of a local copy of an array field that a constructor let escape unset, where the
+// program boxes the array (#4320), the local named with a `$`: Node's `TypeError` names it
+// (`$l is not iterable`). Velt stops with exit code 101 where Node's uncaught error exits with 1.
+function probe(x: H): void {
+  const $l = x.a;
+  console.log([0, ...$l]);
+}
+function dyn(x: any): void {}
+class H {
+  a: number[];
+  constructor() {
+    probe(this);
+    this.a = [1];
+  }
+}
+console.log("start");
+dyn(new H());
+console.log("not reached");

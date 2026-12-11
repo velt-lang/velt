@@ -1,4 +1,4 @@
-//! **AAPCS64** (arm64 Linux) and **Apple's arm64** variant, after the "Procedure Call Standard
+//! **AAPCS64** (arm64 Linux and Windows) and **Apple's arm64** variant, after the "Procedure Call Standard
 //! for the Arm 64-bit Architecture" §6.8 and clang's `AArch64ABIInfo`:
 //! - A homogeneous floating-point aggregate (HFA: one to four fields, all `f32` or all `f64`)
 //!   crosses in that many consecutive vector registers, each holding one field.
@@ -27,7 +27,7 @@ use crate::vir::Ty;
 const REGS: u32 = 8;
 
 /// `s`'s field type and count if it is an HFA.
-fn hfa(s: &StructShape) -> Option<(Ty, u32)> {
+pub(super) fn hfa(s: &StructShape) -> Option<(Ty, u32)> {
     let &(base, _) = s.fields.first()?;
     let n = s.fields.len() as u32;
     let size = base.scalar_size()?;

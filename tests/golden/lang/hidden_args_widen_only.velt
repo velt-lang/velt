@@ -1,0 +1,45 @@
+// check: no leaks
+// A program whose only calls with more arguments than a hidden function's type lists (#4681) are
+// widenings (no `any`): a declared function's wrapper and an arrow, neither capturing anything, a
+// method value, and a function returned or passed on before it is widened.
+function tick(label?: unknown): void {
+  console.log("tick", label ?? "-");
+}
+
+function made(): () => void {
+  return tick;
+}
+
+function same(f: () => void): () => void {
+  return f;
+}
+
+function run(cb: (a: number, b: number) => void): void {
+  cb(5, 1);
+}
+
+class Pad {
+  pad = ">";
+  show(s?: string): string {
+    return this.pad + s;
+  }
+}
+
+function main(): void {
+  [4].forEach(made());
+  [5].forEach(same(tick));
+  run(made());
+  const w2: (a: number, b: number) => void = made();
+  w2(6, 0);
+
+  const arrow: () => string = (x?: number) => "arrow " + x;
+  const wa: (x: number) => string = arrow;
+  console.log(wa(7), arrow());
+
+  const p = new Pad();
+  const show: () => string = p.show.bind(p);
+  const ws: (s: string) => string = show;
+  console.log(ws("eight"), show());
+}
+
+main();

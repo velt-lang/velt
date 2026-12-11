@@ -1,0 +1,16 @@
+// What an object literal's method read as a value throws reaches the caller's `catch` (#4678):
+// through `call` and through a forwarding proxy, as in Node.
+class Boom extends Error {}
+const o: any = { n: 1, m(x: number): number { if (x > 1) { throw new Boom("b" + this.n); } return this.n + x; } };
+try {
+  o.m.call(o, 5);
+} catch (e) {
+  console.log("caught call", (e as Error).message);
+}
+const p: any = new Proxy(o, { get(t, k, r) { return Reflect.get(t, k, r); } });
+try {
+  p.m(5);
+} catch (e) {
+  console.log("caught proxy", (e as Error).message);
+}
+console.log(o.m.call(o, 1));

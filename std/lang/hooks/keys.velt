@@ -51,6 +51,8 @@ export const MAP_ENTRY_AT = Symbol("mapEntryAt");
 export const MAP_LIVE_AT = Symbol("mapLiveAt");
 /** `MapIterator`, `SetIterator`: one step of a loop that walks the iterator's map directly. */
 export const MAP_STEP = Symbol("mapStep");
+/** `Generator`, `AsyncGenerator`: `return(value)` called through `any`, closing with `value`. */
+export const GENERATOR_RETURN_VALUE = Symbol("generatorReturnValue");
 /** `Map`: the value of a key known to be present. */
 export const MAP_AT = Symbol("mapAt");
 /** `Map`: marks a record's map as made by `Object.create(null)`. */
@@ -65,6 +67,10 @@ export const MAP_LIVE_POSITIONS = Symbol("mapLivePositions");
 export const THIS_FN_APPLY = Symbol("thisFnApply");
 /** `ThisFn`: `bind(thisArg, ...args)` with the arguments as an array. */
 export const THIS_FN_BIND = Symbol("thisFnBind");
+/** `ThisFn`: `===` and `SameValueZero` (a literal's method value is its method's, #4678). */
+export const THIS_FN_SAME = Symbol("thisFnSame");
+/** `ThisFn`: the hash agreeing with `THIS_FN_SAME`. */
+export const THIS_FN_HASH = Symbol("thisFnHash");
 /** `Proxy`: what `getGetter` does for the compiler and `Reflect`. */
 export const PROXY_GET_GETTER = Symbol("proxyGetGetter");
 /** `Proxy`: what `readsGetter` does for the compiler and `Reflect`. */

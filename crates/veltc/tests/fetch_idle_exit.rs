@@ -15,8 +15,13 @@
 //! first, so its blocks are freed as the rest (`blocks=A/F` with A == F).
 //!
 //! The HTTP/2 client session's wait for its server kept the process alive until the session's
-//! idle close, 4 s after the last response: the bound below (2.5 s for the whole client, which
-//! takes a few milliseconds) fails that and leaves room for a slow machine.
+//! idle close, 4 s after the last response. Each client run is therefore timed against a control
+//! started at the same moment: the same client, which ends with `process.exit(0)` after its last
+//! output, so it never waits for an idle connection. A stall of the machine or of the server
+//! slows both (on a loaded Windows machine every client process slowed together, to 8.7 s, #4670);
+//! the idle wait slows the client alone, by about 4 s. The client must end within `MARGIN` of its
+//! control; a pair that misses is run again, up to `TRIES` times, as the idle wait misses every
+//! time. A minute is only a hang guard.
 
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -26,6 +31,7 @@ use std::time::{Duration, Instant};
 use no_window::command;
 
 mod no_window;
+mod rc_stats;
 mod runtime_support;
 mod test_dir;
 
@@ -48,8 +54,12 @@ fn build(dir: &Path, file: Option<&str>, exe: &Path) {
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
 }
 
-// timing: how long the client runs is what this test checks (the bug kept it alive 4 s).
-const LIMIT: Duration = Duration::from_millis(2500);
+// timing: how much longer the client runs than its control is what this test checks (the bug
+// kept it alive 4 s after its last response; the control ends at its last output).
+const MARGIN: Duration = Duration::from_millis(2000);
+
+/// Runs of a pair whose client missed `MARGIN` (the idle wait misses every one).
+const TRIES: usize = 3;
 
 const SERVER: &str = r#"import { HttpRequest, HttpResponse, serveHttp } from "http-server";
 import { TEST_CERT, TEST_KEY } from "./_tls";
@@ -99,6 +109,10 @@ if (mode == "unread") {
   const b = await (await fetch(`${base}${mode == "slow" ? "slow" : ""}`, { ca: TEST_CA })).text();
   console.log(a == b ? "one connection" : `two connections: ${a} ${b}`);
 }
+// The control (fetch_idle_exit.rs `run_pair`): ends here, whatever its connection waits for.
+if (process.argv.length > 4 && process.argv[4] == "control") {
+  process.exit(0);
+}
 "#;
 
 /// The client's cases (its second argument) and what each prints.
@@ -144,58 +158,96 @@ fn start_server(dir: &Path, tls: &str) -> (Child, String, String) {
     }
 }
 
-/// `exe url case` with `threads` workers (`stats`: with the counters): its stdout, its stderr and
-/// how long it ran (killed after a minute).
-fn run_client(
-    exe: &Path,
-    url: &str,
-    case: &str,
-    threads: u32,
-    stats: bool,
-) -> (String, String, Duration) {
-    let start = Instant::now();
-    let mut cmd = command(exe);
-    if stats {
-        cmd.env("VELT_RC_STATS", "1");
-    }
-    let mut child = cmd
-        .arg(url)
-        .arg(case)
-        .env("VELT_THREADS", threads.to_string())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    // A watchdog, not a synchronization: a client that never ends would hang the test run.
-    while child.try_wait().unwrap().is_none() {
-        if start.elapsed() > Duration::from_secs(60) {
-            child.kill().unwrap();
-            panic!("{url} (threads {threads}): still running after a minute");
+/// One client run: its stdout, its stderr and how long it ran.
+struct Run {
+    out: String,
+    err: String,
+    took: Duration,
+}
+
+/// `exe url case` with `threads` workers (`stats`: with the counters), and at the same moment its
+/// control (`exe url case control`, which ends at its last output): the two runs (killed after a
+/// minute).
+fn run_pair(exe: &Path, url: &str, case: &str, threads: u32, stats: bool) -> (Run, Run) {
+    let spawn = |control: bool| {
+        let mut cmd = command(exe);
+        if stats {
+            cmd.env("VELT_RC_STATS", "1");
         }
-        std::thread::sleep(Duration::from_millis(5));
+        cmd.arg(url).arg(case);
+        if control {
+            cmd.arg("control");
+        }
+        cmd.env("VELT_THREADS", threads.to_string())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let start = Instant::now();
+    let mut children = [spawn(false), spawn(true)];
+    let mut took: [Option<Duration>; 2] = [None, None];
+    // A watchdog, not a synchronization: a client that never ends would hang the test run.
+    while took.iter().any(Option::is_none) {
+        for (c, t) in children.iter_mut().zip(took.iter_mut()) {
+            if t.is_none() && c.try_wait().unwrap().is_some() {
+                *t = Some(start.elapsed());
+            }
+        }
+        if start.elapsed() > Duration::from_secs(60) {
+            for c in &mut children {
+                let _ = c.kill();
+            }
+            panic!("{url} {case} (threads {threads}): still running after a minute");
+        }
+        // timing: polls for the exits the watchdog above bounds.
+        std::thread::sleep(Duration::from_millis(2));
     }
-    let took = start.elapsed();
-    let o = child.wait_with_output().unwrap();
-    assert!(
-        o.status.success(),
-        "{url} (threads {threads}): {}{}",
-        String::from_utf8_lossy(&o.stdout),
-        String::from_utf8_lossy(&o.stderr)
-    );
+    let [client, control] = children;
+    let run = |c: std::process::Child, took: Duration, what: &str| {
+        let o = c.wait_with_output().unwrap();
+        assert!(
+            o.status.success(),
+            "{url} {case} (threads {threads}, {what}): {}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        );
+        Run {
+            out: String::from_utf8_lossy(&o.stdout).replace("\r\n", "\n"),
+            err: String::from_utf8_lossy(&o.stderr).into_owned(),
+            took,
+        }
+    };
     (
-        String::from_utf8_lossy(&o.stdout).replace("\r\n", "\n"),
-        String::from_utf8_lossy(&o.stderr).into_owned(),
-        took,
+        run(client, took[0].unwrap(), "client"),
+        run(control, took[1].unwrap(), "control"),
     )
 }
 
-/// The blocks a `rc stats: ... blocks=A/F` report on `stderr` left unfreed (None: no report, a
-/// runtime without the counters).
+/// [`run_pair`] until the client ends within `MARGIN` of its control, `TRIES` times at most: the
+/// last client run, and each missed try's times (client, control; empty when none missed last).
+fn run_client(exe: &Path, url: &str, case: &str, threads: u32, stats: bool) -> (Run, String) {
+    let mut missed = String::new();
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        let (client, control) = run_pair(exe, url, case, threads, stats);
+        if client.took <= control.took + MARGIN {
+            return (client, String::new());
+        }
+        missed += &format!(" {:?} (control {:?})", client.took, control.took);
+        if tries == TRIES {
+            return (client, missed);
+        }
+    }
+}
+
+/// The blocks and heap strings a `rc stats: ... blocks=A/F` report on `stderr` left unfreed
+/// (`rc_stats::balance`; None: no report, a runtime without the counters).
 fn unfreed(stderr: &str) -> Option<i64> {
     let line = stderr.lines().find(|l| l.starts_with("rc stats:"))?;
-    let counts = line.split("blocks=").nth(1)?.split_whitespace().next()?;
-    let (a, f) = counts.split_once('/')?;
-    Some(a.parse::<i64>().ok()? - f.parse::<i64>().ok()?)
+    let (a, f) = rc_stats::balance(line)?;
+    Some(a as i64 - f as i64)
 }
 
 #[test]
@@ -216,19 +268,21 @@ fn a_program_ends_once_its_last_fetch_is_done() {
     ] {
         for (case, want) in CASES {
             for threads in [1, 4, 8] {
-                let (out, _, took) = run_client(&client, &url, case, threads, false);
-                if out != *want || took > LIMIT {
+                let (r, missed) = run_client(&client, &url, case, threads, false);
+                if r.out != *want || !missed.is_empty() {
                     failures.push(format!(
-                        "{url} {case} (threads {threads}): {out:?} in {took:?}"
+                        "{url} {case} (threads {threads}): {:?}, over the control by more than {MARGIN:?}:{missed}",
+                        r.out
                     ));
                 }
             }
             for threads in [1, 4] {
-                let (out, err, took) = run_client(&client, &url, case, threads, true);
-                let left = unfreed(&err).unwrap_or(0);
-                if out != *want || took > LIMIT || left != 0 {
+                let (r, missed) = run_client(&client, &url, case, threads, true);
+                let left = unfreed(&r.err).unwrap_or(0);
+                if r.out != *want || !missed.is_empty() || left != 0 {
                     failures.push(format!(
-                        "{url} {case} (threads {threads}, counted): {out:?} in {took:?}, {left} blocks left: {err}"
+                        "{url} {case} (threads {threads}, counted): {:?}, over the control by more than {MARGIN:?}:{missed}, {left} blocks left: {}",
+                        r.out, r.err
                     ));
                 }
             }

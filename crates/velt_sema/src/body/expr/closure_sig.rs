@@ -29,6 +29,7 @@ impl FnCx<'_, '_> {
                 params, ret, rest, ..
             } = self.cx.ty.kind(f).clone()
             {
+                let params = params.iter().map(|&t| self.cx.c_param_in_velt(t)).collect();
                 return Expected {
                     params: Some(params),
                     ret: Some(ret),
@@ -158,7 +159,7 @@ impl FnCx<'_, '_> {
     /// What a closure's body (`frame`) is known to throw now. A call back into the function
     /// being checked (recursion, #1111) counts what that function's body throws before the
     /// closure (the final inference re-checks it): its error type is not known yet.
-    fn body_error_now(&mut self, frame: &Frame) -> Option<TyId> {
+    pub(super) fn body_error_now(&mut self, frame: &Frame) -> Option<TyId> {
         let me = self.body_def.filter(|d| self.cx.checking.contains(d));
         let Some(me) = me.filter(|d| self.cx.fn_info(*d).throw_srcs.is_empty()) else {
             return crate::body::returns::srcs_now(self.cx, &frame.uncaught);

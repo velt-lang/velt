@@ -1,0 +1,108 @@
+// check: no leaks
+// The table of live views (std/lang/hooks/views.velt, #2196), as in Node, where every cast is a
+// no-op: many objects' typed-proxy views, record views and array views live at once, so the
+// table grows past its first slots; dropping every other view shifts later entries back past
+// the removed ones, and a conversion after that still finds each live view (`===`) and makes a
+// new one where the old one went. One array viewed as two element types has a view of each. A
+// write through a view reaches the object. The Node twin is views_table.mjs.
+type Item = { id: number };
+
+class Thing {
+  id: number;
+  extra: string = "x";
+  constructor(id: number) {
+    this.id = id;
+  }
+}
+
+const N = 100;
+
+function things(): any[] {
+  const out: any[] = [];
+  for (let i = 0; i < N; i++) {
+    out.push(new Thing(i));
+  }
+  return out;
+}
+
+function objectViews(objs: any[]): void {
+  const vs: Item[] = objs.map((o) => o as Item);
+  let same = 0;
+  for (let i = 0; i < N; i++) {
+    if ((objs[i] as Item) === vs[i]) {
+      same++;
+    }
+  }
+  const kept = vs.filter((_, i) => i % 2 === 0);
+  vs.length = 0;
+  let again = 0;
+  let found = 0;
+  for (let i = 0; i < N; i++) {
+    const v = objs[i] as Item;
+    if (v === (objs[i] as Item)) {
+      again++;
+    }
+    if (i % 2 === 0 && v === kept[Math.trunc(i / 2)]) {
+      found++;
+    }
+  }
+  kept[3].id = 1000;
+  console.log(`objects: ${same} same, ${again} again, ${found} kept, write ${objs[6].id}`);
+}
+
+function recordViews(objs: any[]): void {
+  const rs: Record<string, any>[] = objs.map((o) => o as Record<string, any>);
+  const half = rs.filter((_, i) => i % 3 === 0);
+  rs.length = 0;
+  let same = 0;
+  for (let i = 0; i < N; i++) {
+    const r = objs[i] as Record<string, any>;
+    if (r === (objs[i] as Record<string, any>) && (i % 3 !== 0 || r === half[Math.trunc(i / 3)])) {
+      same++;
+    }
+  }
+  half[1]["id"] = 2000;
+  console.log(`records: ${same} same, write ${objs[3].id}`);
+}
+
+function arrayViews(): void {
+  const arrays: any[] = [];
+  for (let i = 0; i < N; i++) {
+    arrays.push([`a${i}`, `b${i}`]);
+  }
+  const strs: string[][] = arrays.map((a) => a as string[]);
+  const mixed: (string | number)[][] = arrays.map((a) => a as (string | number)[]);
+  let same = 0;
+  for (let i = 0; i < N; i++) {
+    const s = arrays[i] as string[];
+    const m = arrays[i] as (string | number)[];
+    if (s === strs[i] && m === mixed[i] && s[1] === `b${i}` && m[0] === `a${i}`) {
+      same++;
+    }
+  }
+  const odd = strs.filter((_, i) => i % 2 === 1);
+  strs.length = 0;
+  mixed.length = 0;
+  let again = 0;
+  for (let i = 0; i < N; i++) {
+    const s = arrays[i] as string[];
+    if (s === (arrays[i] as string[]) && (i % 2 === 0 || s === odd[Math.trunc(i / 2)])) {
+      again++;
+    }
+  }
+  odd[0][0] = "w";
+  console.log(`arrays: ${same} same, ${again} again, write ${arrays[1][0]}`);
+}
+
+function main(): void {
+  // A program that makes a proxy: an object converted to another object type is a view of it.
+  const p: any = new Proxy({ id: -1 }, {});
+  console.log(`proxy: ${(p as Item).id}`);
+  const objs = things();
+  objectViews(objs);
+  recordViews(objs);
+  arrayViews();
+  objectViews(objs);
+}
+
+main();

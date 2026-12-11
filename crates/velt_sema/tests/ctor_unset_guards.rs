@@ -1,7 +1,8 @@
 //! The fields whose reads lowering tests (`hir::Program::unset_fields`, ctor_reads): a
 //! constructor lets `this` escape (a method called on it) before assigning them, and only fields
 //! whose slot holds no value before (a class instance, a `Map`, a function, or a type parameter
-//! that lowering decides on).
+//! that lowering decides on), or that lowering tests where it holds a pointer (a tuple, #4298).
+//! A closure made there lets `this` escape only when it captures it.
 
 mod common;
 
@@ -56,11 +57,28 @@ class G<T> {
   constructor(x: T) { this.show(); this.v = x; }
   show(): void { console.log(this.v); }
 }
+class E {
+  box: Box;
+  constructor() {
+    const ys = [1, 2].map((p: number) => p + 1);
+    this.box = new Box(ys[0]);
+  }
+}
+class F {
+  box: Box;
+  constructor() {
+    const get = () => this.box.v;
+    this.box = new Box(1);
+    console.log(get());
+  }
+}
 function main() {
   const c = new C(false);
   c.okLaterCall();
   new D();
   new G<number>(0);
+  new E();
+  new F();
 }
 ";
 
@@ -72,12 +90,21 @@ fn only_fields_this_escaped_before_without_a_value_are_marked() {
         "`direct` is called before `box` is set"
     );
     assert!(marked(&p, "C", "m"), "and before `m`");
-    for f in ["n", "c", "t"] {
-        assert!(
-            !marked(&p, "C", f),
-            "a number, enum or tuple reads its zero: {f}"
-        );
+    for f in ["n", "c"] {
+        assert!(!marked(&p, "C", f), "a number or enum reads its zero: {f}");
     }
+    assert!(
+        marked(&p, "C", "t"),
+        "a tuple, which lowering tests where it holds a pointer (#4298)"
+    );
+    assert!(
+        !marked(&p, "E", "box"),
+        "a closure that captures no `this` lets none escape (#4298)"
+    );
+    assert!(
+        marked(&p, "F", "box"),
+        "a closure that captures `this` does"
+    );
     assert!(
         !marked(&p, "D", "box"),
         "`this` escapes after every assignment"

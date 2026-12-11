@@ -4,17 +4,16 @@
 //! `velt_atomic_*` externs change it in place: no module block, so no module lock.
 //!
 //! An `Atomic<shared<T> | null>` made with `null` is one too, and its word owns the reference it
-//! holds. Module state is dropped at exit for the leak counters, and so are these references:
-//! `velt_main` hands the runtime a function releasing them (in the table of `velt_rt_statics`,
-//! `Work::StaticsDrop`), which it calls then. `velt/sync/epoch`'s registry is one of them. The
-//! same table holds the addresses of std's process statics (#2779), words the runtime uses.
+//! holds. Module state is dropped at exit for the leak counters, and so are these references: a
+//! function releases them (`Work::StaticsDrop`), in a table that the program's end hands std's
+//! checking allocator (`heapEnd`), which calls it then, under the JIT as in a linked program.
+//! `velt/sync/epoch`'s registry is one of them.
 
 use velt_common::std_hooks::prebuilt;
 use velt_sema::hir::{self, ExprKind as K, TyKind};
 
 use super::atomic::is_atomic;
 use super::operand::proj;
-use super::rt::Rt;
 use super::thread_local::literal_word;
 use super::{FnLower, ScopeKind, Work};
 use crate::vir::{
@@ -100,53 +99,56 @@ impl FnLower<'_, '_> {
 }
 
 impl<'c, 'h> FnLower<'c, 'h> {
-    /// First thing in `velt_main`: hands the runtime the table of the process statics
-    /// (`velt_rt_statics`, rt_abi.md "Process statics", #2779). The table is read-only data:
-    /// its size, the function releasing the references static atomics hold (null when the
-    /// program has none), and the address of each process static of std (velt_common
-    /// `std_hooks.rs`, `process_static`; null when the std root lacks it). No call when the table
-    /// would be empty. The release is filled in once the program is built (`Cx::statics_drop`):
-    /// only a static atomic the code uses needs it, whatever else std defines.
+    /// The table of the process statics (rt_abi.md "Process statics", #2779), with std's checking
+    /// allocator: read-only data, its size and the function releasing the references static
+    /// atomics hold, which `heapEnd` calls at exit before it counts leaks (`entry.rs`
+    /// `heap_end`), under the JIT as in a linked program. None when the program has no such
+    /// static atomic, or runs without the checks. The release is filled in once the program is
+    /// built (`Cx::statics_drop`): only a static atomic the code uses needs it, whatever else std
+    /// defines. std's process statics
+    /// (velt_common `std_hooks.rs`, `process_static`) are std's own words: natively the link
+    /// defines those a linked object imports and the program's code doesn't reach (veltc
+    /// `std_cache/prebuilt.rs`).
     pub(super) fn register_statics(&mut self) {
-        const SIZE: u64 = 24;
-        // On WebAssembly, the process statics the runtime's table doesn't name: each word the
-        // program has (its global checked) is defined and exported, whether or not the program's
-        // own code reads it, for the executor's object. Natively the link defines those a linked
-        // object imports and the program's code doesn't reach (veltc `std_cache/prebuilt.rs`).
-        let wasm = super::c_call::wasm32(&self.cx.target);
-        for h in velt_common::std_hooks::HOOKS.iter().filter(|_| wasm) {
-            let process = matches!(h.sig, velt_common::hook_sig::Sig::ProcessStatic);
-            if process && h.name != "str_epoch" {
-                if let Some(d) = self.cx.global_def(&h.qualified()) {
-                    self.static_atomic_data(d);
+        if super::c_call::wasm32(&self.cx.target) {
+            // On WebAssembly each process static the program has (its global checked) is defined
+            // and exported, whether or not the program's own code reads it, for the executor's
+            // object. No table: the WebAssembly runtime has no leak counters.
+            for h in velt_common::std_hooks::HOOKS.iter() {
+                if matches!(h.sig, velt_common::hook_sig::Sig::ProcessStatic) {
+                    if let Some(d) = self.cx.global_def(&h.qualified()) {
+                        self.static_atomic_data(d);
+                    }
                 }
             }
-        }
-        let drop = !self.cx.reference_statics().is_empty();
-        let epoch = self
-            .cx
-            .global_def(velt_common::std_hook!(str_epoch))
-            .and_then(|d| self.static_atomic_data(d))
-            .map(Const::Static);
-        if !drop && epoch.is_none() {
             return;
         }
+        // The `undefined` box of an unset array field is freed there too (#4320).
+        if self.cx.reference_statics().is_empty() && !self.cx.undefined_arrays() {
+            return;
+        }
+        // The runtime reads nothing of the table: `heapEnd` with std's checking allocator
+        // (`entry.rs` `heap_end`) calls the release from it, the one reader: a table only then.
+        if self.cx.heap_checks {
+            self.cx.statics_table = Some(self.statics_table_data());
+        }
+    }
+
+    /// The table's read-only data (rt_abi.md "Process statics"): its size, then the release
+    /// (filled in by `Cx::statics_drop`), 0 until filled.
+    fn statics_table_data(&mut self) -> StaticId {
+        const SIZE: u64 = 16;
         let mut bytes = vec![0u8; SIZE as usize];
         bytes[..8].copy_from_slice(&SIZE.to_le_bytes());
-        let relocs = epoch.map(|c| (16, c)).into_iter().collect();
         let id = StaticId(self.cx.statics.len() as u32);
-        if drop {
-            self.cx.statics_table = Some(id);
-        }
         self.cx.statics.push(StaticData {
             bytes,
             align: 8,
-            relocs,
+            relocs: vec![],
             mutable: None,
             ..Default::default()
         });
-        let table = Operand::Const(Const::Static(id), Ty::Ptr);
-        self.call_rt(Rt::Statics, vec![table], None);
+        id
     }
 
     /// `()`: releases the reference each static atomic the program uses holds, and empties its
@@ -171,6 +173,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             lw.assign(word, Rvalue::Use(null));
             lw.drop_glue(Place::local(old), t);
         }
+        lw.free_undefined_array();
         lw.terminate(crate::vir::Terminator::Return(super::unit()));
         lw.scopes.clear();
         lw.finish("_Gstatics_drop".into(), vec![], Ty::Unit)
@@ -197,8 +200,9 @@ impl super::Cx<'_> {
 
     /// Does the code use a static atomic holding a reference (`statics_drop`)?
     pub(super) fn statics_used(&mut self) -> bool {
-        (self.reference_statics().into_iter())
-            .any(|(d, _)| matches!(self.static_atomics.get(&d), Some(Some(_))))
+        self.undefined_arrays()
+            || (self.reference_statics().into_iter())
+                .any(|(d, _)| matches!(self.static_atomics.get(&d), Some(Some(_))))
     }
 
     /// The module constant whose qualified name is `name` (a process static, `std_hooks.rs`).

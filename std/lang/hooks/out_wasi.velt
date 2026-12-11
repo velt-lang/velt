@@ -1,0 +1,84 @@
+// velt/lang/hooks (internal): standard output's and standard error's writes to the OS under WASI
+// (`#stdout-os`): wasi-libc's `write` until every byte is out, again after `EINTR`; any other error
+// (a closed pipe, a full disk) drops the bytes, as `console.log` does in Node (WASI has no
+// `SIGPIPE` to end the program with). One thread: no thread keys, no sleeps at the writer's lock,
+// no thread ends to watch. The C library's `exit` runs the writer's exit flush (`registerAtExit`),
+// as on macOS and Linux: the runtime's own exits (a fatal error in its Rust) go through it.
+
+import { Ptr } from "velt/ffi/ptr";
+import { addressLoad } from "velt/lang/intrinsics";
+import { writeAll } from "./out_write_all";
+
+export { registerAtExit } from "./out_atexit";
+export { wordWait, wordWake } from "./word_wait_none";
+
+declare c("c") function write$outw(fd: i32, buf: Ptr<u8> | null, n: usize): isize;
+declare c("c") function isatty$outw(fd: i32): i32;
+declare c("c") function __errno_location$outw(): Ptr<i32> | null;
+
+/**
+ * `EINTR` in WASI's own numbering, as wasi-libc leaves it in `errno` (std/ffi/errno_wasi.velt maps
+ * it to Linux's 4 for `errno()`, through a table this writer doesn't need).
+ */
+const EINTR: i32 = 27;
+
+/** One thread: no other thread to give the core to. */
+export function yieldThread(): void {}
+
+/** Whether standard output is a terminal (the host's answer for descriptor 1). */
+export function stdoutIsTerminal(): bool {
+  // SAFETY: isatty only inspects the descriptor.
+  return unsafe { isatty$outw(1) } === 1;
+}
+
+/** The tests' handshake with an exit (out_posix.velt): the tests that use it run on POSIX only. */
+export function exitHandshake(w: i32, r: i32): void {}
+
+/** The exit flush's wait for the writer's lock: one thread never waits for it. */
+export function pauseMs(): u32 {
+  return 1;
+}
+
+/** The process's end runs the flush itself (`exit`), never a thread's end. */
+export function endIsExit(): bool {
+  return false;
+}
+
+/** A write of standard output's buffer begins: nothing to note. */
+export function writeStarts(): void {}
+
+/** How far that write got: only the process's end on Windows asks (`endIsExit`). */
+export function writeReached(): u32 {
+  return 2;
+}
+
+/** One thread: no thread ends to watch. */
+export function registerThreadEnd(f: usize): void {}
+
+/** One thread: its buffer is given back at the process's end. */
+export function watchThreadExit(b: usize): void {}
+
+/** One thread: nothing to cover. */
+export function coverThreadExit(): void {}
+
+/** One thread: nothing to unwatch. */
+export function unwatchThreadExit(): void {}
+
+/** Writes the `n` bytes at `p` to file descriptor `fd` (1 or 2), every one (out_write_all.velt). */
+export function osWrite(fd: i32, p: usize, n: usize): void {
+  writeAll(fd, p, n, writeOs, lastErrno, EINTR);
+}
+
+/** wasi-libc's `write` of the `n` bytes at `p`. */
+function writeOs(fd: i32, p: usize, n: usize): isize {
+  // SAFETY: `writeAll`'s caller's bytes at `p`, of which `n` are not written yet.
+  return unsafe { write$outw(fd, Ptr.orNull<u8>(p), n) };
+}
+
+/** The `errno` a failed `write` just left, in WASI's numbering (0 without a location). */
+function lastErrno(): i32 {
+  // SAFETY: wasi-libc's `__errno_location` takes nothing and returns this thread's `errno`.
+  const at = unsafe { __errno_location$outw() };
+  // SAFETY: the address of an `int`, the thread's `errno`, only read.
+  return at === null ? 0 : unsafe { addressLoad<i32>(Ptr.addressOf(at)) };
+}

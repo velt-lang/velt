@@ -68,9 +68,8 @@ pub(crate) fn block_size(size: u64, align: usize) -> usize {
 
 /// The allocator entry points; each returns null when the request cannot be satisfied. Not in
 /// the debug runtime linked into programs: its global allocator checks blocks (`debug_alloc`),
-/// and blocks move between generated code and Rust code, so both must go through it. The
-/// runtime's string buffers come from here too (`str/heap.rs`): plain `mi_malloc` for an
-/// alignment of 8, where Rust's `alloc` would take mimalloc's aligned path.
+/// and blocks move between generated code and Rust code, so both must go through it. Plain
+/// `mi_malloc` for an alignment of 8, where Rust's `alloc` would take mimalloc's aligned path.
 #[cfg(all(feature = "mimalloc", any(not(debug_assertions), velt_rt_host)))]
 pub(crate) mod raw {
     use libmimalloc_sys as mi;
@@ -146,7 +145,6 @@ pub extern "C" fn velt_rt_alloc(size: u64, align: u64) -> *mut u8 {
     if p.is_null() {
         out_of_memory(size, a);
     }
-    crate::str::stats::block_alloc();
     p
 }
 
@@ -184,30 +182,7 @@ pub unsafe extern "C" fn velt_rt_free(p: *mut u8, size: u64, align: u64) {
     if p.is_null() || size == 0 {
         return;
     }
-    crate::str::stats::block_free();
     raw::free(p, size as usize, check_align(align));
-}
-
-/// mimalloc's `mi_option_arena_eager_commit` (v3's `mimalloc.h`).
-#[cfg(feature = "mimalloc")]
-const ARENA_EAGER_COMMIT: std::ffi::c_int = 4;
-
-#[cfg(feature = "mimalloc")]
-extern "C" {
-    /// In the mimalloc library `libmimalloc-sys` builds (bound only by its `extended` feature).
-    fn mi_option_set_default(option: std::ffi::c_int, value: std::ffi::c_long);
-}
-
-/// Allocator settings, before the first allocation (`velt_rt_start`). Arenas commit memory as
-/// it is used, not all at once: committed eagerly on Linux (mimalloc's default where memory is
-/// overcommitted), an arena is marked for transparent huge pages, so each worker's first
-/// allocations made 2 MiB resident (redis-clone on 10 workers: 44 MB for 100k keys, 22 MB
-/// without; 11 MB for a server doing nothing, 4 MB without), at no throughput cost measured on
-/// bench/web or redis-benchmark. `MIMALLOC_ARENA_EAGER_COMMIT` still overrides it.
-#[cfg(feature = "mimalloc")]
-pub(crate) fn configure() {
-    // SAFETY: sets a default before mimalloc reads the option; no other effect.
-    unsafe { mi_option_set_default(ARENA_EAGER_COMMIT, 0) };
 }
 
 #[cfg(test)]

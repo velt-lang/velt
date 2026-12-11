@@ -1,4 +1,4 @@
-//! The allocator commits memory as it is used (velt_rt `mem::configure`). Committed eagerly, as
+//! The allocator commits memory as it is used (std's `heapStart`, heap_mimalloc.velt `blockStart`). Committed eagerly, as
 //! mimalloc does by default where memory is overcommitted (Linux), an arena is marked for
 //! transparent huge pages and each worker's first allocations made 2 MiB resident: a server
 //! allocating on every worker used several times the memory its data needed.

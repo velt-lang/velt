@@ -187,6 +187,16 @@ fn hook_roles_come_from_the_hook_table() {
         ty: "string".into()
     }));
     assert!(string.exports.iter().any(|e| e.name == "parseInt"));
+    assert!(string.implements.is_empty());
+    // `extend<T> T implements Settles` and `extend<V, E> Promise<V, E> implements Settles`: the
+    // type relations a module changes.
+    let suite = module(&index, "std/test/suite");
+    let implements: Vec<(&str, &str)> = suite
+        .implements
+        .iter()
+        .map(|i| (i.ty.as_str(), i.iface.as_str()))
+        .collect();
+    assert_eq!(implements, [("*", "Settles"), ("Promise", "Settles")]);
 }
 
 #[test]
@@ -231,7 +241,11 @@ fn files_of(root: &Path, rel: &str) -> Vec<store::StdFile> {
 }
 
 fn with(cache: &Cache, compiler: Key) -> Option<StdAstCache<'_>> {
-    Some(StdAstCache { cache, compiler })
+    Some(StdAstCache {
+        cache,
+        compiler,
+        version: compiler,
+    })
 }
 
 #[test]
@@ -313,6 +327,7 @@ fn a_package_that_does_not_parse_is_not_stored() {
         Some(StdAstCache {
             cache: &cache,
             compiler: c1,
+            version: c1,
         }),
     );
     assert_eq!(index.packages.len(), 1);

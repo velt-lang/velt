@@ -593,6 +593,14 @@ pub(crate) fn c_fn_refusal(cx: &Ctx, f: TyId) -> Option<String> {
                 return Some("a C function pointer has no rest parameter: C's variadic functions can't be called back".into());
             }
             for (k, p) in params.iter().enumerate() {
+                if let TyKind::Option(inner, _) = cx.ty.kind(*p) {
+                    if cx.is_c_str(*inner) {
+                        return Some(format!(
+                            "parameter {} is `CStr | null`, which a Velt function can't take yet: `CStr` (C passing NULL stops the program)",
+                            k + 1
+                        ));
+                    }
+                }
                 if value_ty(cx, *p).is_none() && !matches!(cx.ty.kind(*p), TyKind::Error) {
                     return Some(format!(
                         "parameter {} is `{}`, which can't cross to or from C: {CROSSES}",
@@ -600,6 +608,9 @@ pub(crate) fn c_fn_refusal(cx: &Ctx, f: TyId) -> Option<String> {
                         cx.display(*p)
                     ));
                 }
+            }
+            if cx.is_c_str(*ret) {
+                return Some("its result is a `CStr`, a string Velt would have to keep alive for C: return a `Ptr<u8>` to memory you manage".into());
             }
             match cx.ty.kind(*ret) {
                 TyKind::Unit | TyKind::Error => None,

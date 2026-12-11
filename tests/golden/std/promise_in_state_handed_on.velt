@@ -1,0 +1,57 @@
+// check: no leaks
+// check: also with VELT_RT_DEBUG_ALLOC=1 VELT_THREADS=4
+// check: only with VELT_THREADS=1
+// (One worker: a claim in the same turn on another worker is sometimes reported, #4293; the also run keeps 4 workers for the race it checks.)
+// A rejection a task left in module state, decided at the turn's end (#4254), then handed on
+// for real: popped and passed to a task spawned on another worker, which claims it. That hand-over
+// is its first: its error crosses as a copy (sched_node_transfer.velt `transfer`), so the two
+// tasks never count references of one object from two threads (#4271 review: a use after free).
+class Boom extends Error {}
+
+let errs: Boom[] = [];
+let held: Promise<number>[] = [];
+const N = 20000000;
+
+async function rejectsSoon(): Promise<number> throws Boom {
+  await Promise.resolve(0);
+  const e = new Boom("x");
+  errs.push(e);
+  throw e;
+}
+
+async function park(): Promise<void> {
+  held.push(rejectsSoon());
+}
+
+function churn(e: Boom): void {
+  const keep: Boom[] = [];
+  for (let i = 0; i < N; i++) {
+    keep.push(e);
+    keep.pop();
+  }
+}
+
+async function claimer(q: Promise<number>): Promise<number> {
+  try {
+    await q;
+  } catch (e) {
+    if (e instanceof Boom) {
+      churn(e);
+    }
+  }
+  return 0;
+}
+
+async function main(): Promise<void> {
+  await spawn(park());
+  const q = held.pop();
+  if (q === undefined) {
+    return;
+  }
+  const h = spawn(claimer(q));
+  churn(errs[0]);
+  await h;
+  console.log("done");
+}
+
+await main();

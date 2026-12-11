@@ -1,0 +1,18 @@
+// A closure stored through an `any` in an object that a field holds crosses with that field's object
+// (#4688): one that changes what it captured is an error.
+import { channel } from "velt/sync";
+
+class Msg {
+  data: any = null;
+}
+
+async function main() {
+  let n = 0;
+  const m = new Msg();
+  m.data = {};
+  m.data.f = (a: string, b: string) => {
+    n += a.length + b.length;
+  };
+  await channel<Msg>().send(m);
+  console.log(n);
+}

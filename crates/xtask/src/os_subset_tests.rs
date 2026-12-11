@@ -159,7 +159,7 @@ fn the_subset_has_shards_of_its_own_off_linux() {
 
 #[test]
 fn full_without_a_base_checks_everything_everywhere() {
-    let plan = full_plan(&root(), None).unwrap();
+    let plan = full_plan(&root(), None, &OsScope::default()).unwrap();
     assert!(plan.full && plan.os_layers.is_some());
 }
 
@@ -193,7 +193,7 @@ fn a_long_golden_filter_goes_to_a_file() {
 fn the_data_names_what_exists() {
     let root = root();
     let graph = Graph::load(&root).unwrap();
-    let plan = Plan::os_subset(&root, &graph).unwrap();
+    let plan = Plan::os_subset(&root, &graph, None).unwrap();
     let binaries = list(&root.join("crates/veltc/tests"), "rs").unwrap();
     for family in VELTC_TESTS {
         assert!(
@@ -231,7 +231,7 @@ fn the_data_names_what_exists() {
 #[test]
 fn the_subset_is_a_sixth_of_the_goldens_with_the_os_specific_ones() {
     let root = root();
-    let plan = Plan::os_subset(&root, &Graph::load(&root).unwrap()).unwrap();
+    let plan = Plan::os_subset(&root, &Graph::load(&root).unwrap(), None).unwrap();
     let Goldens::Matching(selected) = &plan.goldens else {
         panic!("the subset selects goldens");
     };
@@ -384,7 +384,7 @@ fn changed_goldens_and_tests_join_the_subset() {
 fn the_extras_reach_the_subset() {
     let root = root();
     let graph = Graph::load(&root).unwrap();
-    let mut plan = Plan::os_subset(&root, &graph).unwrap();
+    let mut plan = Plan::os_subset(&root, &graph, None).unwrap();
     add_extra(
         &mut plan,
         &graph,
@@ -444,17 +444,20 @@ fn a_train_plans_windows_and_macos_from_its_changes() {
     write("tests/golden/lang/new_thing.velt", "print(1);\n");
     git(&["add", "-A"]);
     git(&["commit", "-q", "-m", "no layer"]);
-    let plan = full_plan(&dir, Some(&base)).unwrap();
+    let plan = full_plan(&dir, Some(&base), &OsScope::default()).unwrap();
     assert_eq!(plan.os_layers, None);
     assert!(plan.os_extra.contains("tests/golden/lang/new_thing.velt"));
     let mid = git(&["rev-parse", "HEAD"]);
     write("std/fs/read.velt", "export const b = 2;\n");
     git(&["add", "-A"]);
     git(&["commit", "-q", "-m", "a layer"]);
-    let plan = full_plan(&dir, Some(&mid)).unwrap();
+    let plan = full_plan(&dir, Some(&mid), &OsScope::default()).unwrap();
     assert!(plan.os_layers.unwrap().contains("std/fs/read.velt"));
     // Without a base nobody knows the changes: everything.
-    assert!(full_plan(&dir, None).unwrap().os_layers.is_some());
+    assert!(full_plan(&dir, None, &OsScope::default())
+        .unwrap()
+        .os_layers
+        .is_some());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -476,14 +479,14 @@ fn the_workflows_pass_the_scope_and_the_extras() {
     ] {
         assert!(ci.contains(&want), "ci.yml lacks `{want}`");
     }
-    // The golden build and every shard.
+    // The golden build, every shard and every VIR identity shard.
     for want in [
         format!("{SCOPE_VAR}: ${{{{ inputs.scope }}}}"),
         format!("{EXTRA_VAR}: ${{{{ inputs.extra }}}}"),
     ] {
         assert_eq!(
             goldens.matches(&want).count(),
-            2,
+            3,
             "queue-goldens.yml: `{want}`"
         );
     }
@@ -498,7 +501,7 @@ fn the_workflows_pass_the_scope_and_the_extras() {
 #[test]
 fn the_named_families_stay_in_the_subset() {
     let root = root();
-    let plan = Plan::os_subset(&root, &Graph::load(&root).unwrap()).unwrap();
+    let plan = Plan::os_subset(&root, &Graph::load(&root).unwrap(), None).unwrap();
     let Goldens::Matching(selected) = &plan.goldens else {
         panic!()
     };
@@ -567,7 +570,7 @@ fn the_subset_reads_the_extras_from_the_environment() {
 #[ignore = "run by the_subset_reads_the_extras_from_the_environment"]
 fn extras_child() {
     assert_eq!(std::env::var("VELT_OS_SUBSET_CHILD").as_deref(), Ok("1"));
-    let plan = full_plan(&root(), None).unwrap();
+    let plan = full_plan(&root(), None, &OsScope::from_env()).unwrap();
     assert!(plan.os_subset, "VELT_OS_SCOPE=subset gives the subset");
     let Veltc::Some(bins) = &plan.veltc else {
         panic!()
@@ -577,4 +580,35 @@ fn extras_child() {
         panic!()
     };
     assert!(goldens.contains("tests/golden/lang/math_extra_probe.velt"));
+}
+
+/// The macOS and Windows jobs of a subset train run these tests with `VELT_OS_SCOPE=subset` and
+/// `VELT_OS_EXTRA` set: they pass there too, the plans taking the scope as a parameter. This test
+/// binary runs this module's tests again in a child with both set (all but this one, and the
+/// two above that set them themselves).
+#[test]
+fn the_tests_pass_under_a_subset_jobs_environment() {
+    if std::env::var_os("VELT_OS_SUBSET_CHILD").is_some() {
+        return;
+    }
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "os_subset::tests::",
+            "--skip",
+            "the_tests_pass_under_a_subset_jobs",
+        ])
+        .args(["--skip", "the_subset_reads_the_extras_from_the_environment"])
+        .env(SCOPE_VAR, "subset")
+        .env(
+            EXTRA_VAR,
+            "veltc:units,tests/golden/lang/math_extra_probe.velt",
+        )
+        .env("VELT_OS_SUBSET_CHILD", "1")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && text.contains(" passed; 0 failed"),
+        "{text}"
+    );
 }

@@ -1,0 +1,43 @@
+// The program of iface_part_write_abandoned_overload, calling the first candidate: its arrow
+// writes a part of `o` through `HasO`, which `G` provides with a `get` accessor. The write
+// checked under the chosen candidate stays, and is reported (#4593).
+
+interface Inner {
+  v: number;
+}
+interface HasO {
+  o: Inner;
+  m(): number;
+}
+class G implements HasO {
+  store: Inner = { v: 1 };
+  get o(): Inner {
+    return this.store;
+  }
+  set o(x: Inner) {
+    this.store = x;
+  }
+  m(): number {
+    return 0;
+  }
+}
+class P {
+  o: Inner = { v: 1 };
+}
+function run(f: (x: HasO) => void, tag: string): number;
+function run(f: (x: P) => void, tag: number): number;
+function run(f: any, tag: any): number {
+  if (typeof tag === "number") {
+    const p = new P();
+    f(p);
+    return p.o.v;
+  }
+  return -1;
+}
+function main() {
+  console.log(run((x) => {
+    x.o.v = 5;
+  }, "s"));
+  console.log(new G().m());
+}
+main();

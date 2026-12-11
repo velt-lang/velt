@@ -1,0 +1,43 @@
+// velt/lang/hooks (internal): standard output and standard error under WASI (`#stdout-sys`' WASI
+// variant, std/imports.velt): std's writer through its prebuilt entries, as on native targets
+// (out_hooked.velt), but for what WASI's one thread leaves to do. Nothing is published to another
+// thread and no thread ends but the program's; a worker's idle flush and a caught panic's are the
+// flush before an exit, which waits for no other thread here. Those go through `flushForExit`, a
+// hook the executor's prebuilt object calls in the program (velt_common `prebuilt::calls_out`), so
+// the object reaches none of the writer's buffers (#2196).
+
+import { hookCall, inline } from "velt/lang/intrinsics";
+
+export {
+  flushForExit,
+  flushOutput,
+  initOutput,
+  registerExitFlush,
+  stdoutWriteBytes,
+  writeBool,
+  writeByte,
+  writeStr,
+} from "./out_hooked";
+
+/** Nothing to publish: no other thread reads this one's output. */
+@inline("always")
+export function publishOutput(): void {}
+
+/** No other thread writes: no buffers to list (C calls back on the program's thread only). */
+export function trackThreads(): void {}
+
+/** No C library's thread: nothing to wait for. */
+export function awaitOutput(): void {}
+
+/** No thread ends but the program's. */
+export function threadEnd(): void {}
+
+/** A worker waits for work: what stdout holds goes out. */
+export function flushIdle(): void {
+  hookCall("flush_for_exit");
+}
+
+/** A caught panic's flush: no other thread's write to wait for. */
+export function flushBounded(): void {
+  hookCall("flush_for_exit");
+}

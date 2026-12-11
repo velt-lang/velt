@@ -19,6 +19,8 @@ pub const TESTS: &[&str] = &[
     "c_struct_pointers",
     "c_struct_headers",
     "c_struct_by_value",
+    "c_struct_varargs",
+    "c_struct_export",
 ];
 
 const PATHS: &[&str] = &[
@@ -26,6 +28,7 @@ const PATHS: &[&str] = &[
     "crates/veltc/src/commands/native_headers.rs",
     // The zig the TESTS run, and their guard that fails in CI without it.
     "crates/veltc/tests/zig_env/",
+    "crates/veltc/tests/c_struct_shapes/",
     "crates/velt_toolchain/src/zig.rs",
     "crates/velt_toolchain/examples/zig.rs",
     "crates/vpm/src/c_headers.rs",
@@ -94,14 +97,19 @@ const PATHS: &[&str] = &[
     // C structs (#2187): the header check of structs (tests/c_struct_headers.rs, under
     // crates/veltc/src/native/) and structs by value, whose differential test is the
     // classifier's entry criterion (tests/c_struct_by_value.rs; ci.yml's c-struct-abi job runs
-    // it on arm64 Linux with this job, and scripts/abi-cross.sh under qemu).
+    // it on arm64 Linux with this job, and scripts/abi-cross.sh under qemu; this job runs its
+    // wasm32 part under wasmtime and node).
     "crates/velt_vir/src/c_struct_abi/",
     "scripts/abi-cross.sh",
     "crates/velt_vir/src/lower/c_struct_call.rs",
+    "crates/velt_vir/src/lower/c_struct_wasm.rs",
+    "crates/velt_vir/src/lower/c_export.rs",
+    "crates/velt_vir/src/lower/c_export_struct.rs",
     "crates/velt_vir/src/lower/c_call.rs",
     "crates/velt_codegen_llvm/src/c_struct.rs",
     "crates/velt_codegen_llvm/src/function/terminator.rs",
     "crates/velt_codegen_cl/src/abi.rs",
+    "crates/velt_codegen_cl/src/function/variadic.rs",
     "crates/velt_codegen_cl/src/function/terminator.rs",
 ];
 
@@ -167,7 +175,7 @@ mod tests {
             "(all() - binary_id(veltc::golden)) - (binary_id(veltc::c_headers) \
              | binary_id(veltc::c_constants) | binary_id(veltc::c_sources) \
              | binary_id(veltc::c_export) | binary_id(veltc::c_struct_pointers) \
-             | binary_id(veltc::c_struct_headers) | binary_id(veltc::c_struct_by_value))"
+             | binary_id(veltc::c_struct_headers) | binary_id(veltc::c_struct_by_value) | binary_id(veltc::c_struct_varargs) | binary_id(veltc::c_struct_export))"
         );
     }
 }
