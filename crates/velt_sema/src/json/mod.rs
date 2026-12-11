@@ -30,7 +30,7 @@ use velt_common::{Diagnostic, Span};
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::dispatch::{add_work, instantiate, Converted, Dispatch, Pass, Rounds};
-use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, TyId, TyKind};
+use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, TyId, TyKind};
 use crate::inst_sites::{carry_guard, constructed, guards_of, ParamCall};
 use crate::object_copies::Seen;
 use crate::types::children;
@@ -364,6 +364,10 @@ fn collect(cx: &mut Ctx) -> (Vec<(DefId, Uses)>, Converted) {
         converted: Converted::default(),
     };
     let mut bodies: Vec<(DefId, Uses, News)> = vec![];
+    // The closures that pass their arguments on in a rest array (`body/expr/rest_wrappers.rs`),
+    // which run only for a function that a check refuses at an instance where the array can't
+    // hold one of them (`crate::fn_hiding`).
+    let mut rest_branches: FxHashSet<DefId> = FxHashSet::default();
     // The unit's definitions (`crate::units`): a finished unit's come with its summary.
     let (unit, unit_base) = (cx.unit_defs(), cx.unit_base);
     for i in unit {
@@ -386,8 +390,20 @@ fn collect(cx: &mut Ctx) -> (Vec<(DefId, Uses)>, Converted) {
         crate::visit_ref::exprs(&f.body.block, &mut |e: &Expr| {
             let guard = guards.get(&(e as *const Expr)).copied().unwrap_or(0);
             walk.expr(&mut u, &mut news, &mut seen, e, guard);
+            if let Some(then) = rest_branch(e) {
+                crate::visit_ref::exprs_in(then, &mut |e: &Expr| {
+                    if let E::Closure(c) = e.kind {
+                        rest_branches.insert(c);
+                    }
+                });
+            }
         });
         bodies.push((DefId(i as u32), u, news));
+    }
+    for (d, u, _) in &mut bodies {
+        if rest_branches.contains(d) {
+            (u.direct).retain(|(_, _, n)| !matches!(n, Need::NoLock | Need::NoPtr(PtrUse::ToDyn)));
+        }
     }
     // An initializer has no locals of a function, as a constant's has none (`copy_flow::GLOBAL`).
     walk.ids.f = crate::copy_flow::GLOBAL;
@@ -423,6 +439,22 @@ fn collect(cx: &mut Ctx) -> (Vec<(DefId, Uses)>, Converted) {
         out.push((d, u));
     }
     (out, converted)
+}
+
+/// What `e` is for a function value that takes every argument in a rest array
+/// (`Intrinsic::IsRestWrapper`), if it is a test for one.
+fn rest_branch(e: &Expr) -> Option<&Expr> {
+    let E::If { cond, then, .. } = &e.kind else {
+        return None;
+    };
+    matches!(
+        cond.kind,
+        E::Call {
+            callee: Callee::Intrinsic(Intrinsic::IsRestWrapper),
+            ..
+        }
+    )
+    .then_some(then)
 }
 
 /// One visit of the program's expressions, in [`collect`].

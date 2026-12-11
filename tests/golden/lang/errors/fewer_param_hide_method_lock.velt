@@ -1,0 +1,43 @@
+// A method taking more parameters than the function type its value has keeps none of the others a
+// wider type passes when the first is one that no rest array holds (a `Request` holds a lock): an
+// error, as for an arrow.
+class A {
+  v = 1;
+
+  m(r: Request, x = 5): string {
+    return `${x} ${this.v}`;
+  }
+
+  static s(r: Request, x = 5): string {
+    return `${x}`;
+  }
+
+  own(): (r: Request) => string {
+    return this.m;
+  }
+}
+
+function narrow(a: A): (r: Request) => string {
+  return a.m;
+}
+
+function widen(f: (r: Request) => string): (r: Request, x: number) => string {
+  return f;
+}
+
+function main() {
+  const a = new A();
+  const r = () => new Request("http://h/");
+  const bound: (r: Request) => string = a.m.bind(a);
+  const b: (r: Request, x: number) => string = bound;
+  const read: (r: Request) => string = a.m;
+  const c: (r: Request, x: number) => string = read;
+  const stat: (r: Request) => string = A.s;
+  const d: (r: Request, x: number) => string = stat;
+  const list: ((r: Request) => string)[] = [a.m];
+  const e: (r: Request, x: number) => string = list[0];
+  const f: (r: Request, x: number) => string = narrow(a);
+  const g: (r: Request, x: number) => string = a.own();
+  console.log(b(r(), 1), c(r(), 2), d(r(), 3), e(r(), 4), f(r(), 5), g(r(), 6));
+  console.log(widen(a.m)(r(), 7));
+}

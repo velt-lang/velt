@@ -23,13 +23,14 @@ pub mod str;
 
 pub use crate::str::VeltStr;
 
-/// The allocator under everything (mimalloc unless built without the `mimalloc` feature).
-#[cfg(feature = "mimalloc")]
+/// The allocator under everything (mimalloc unless built without the `mimalloc` feature). In
+/// `velt_rt_host` the global allocator is `velt`'s own (veltc `lib.rs`), the same mimalloc.
+#[cfg(all(feature = "mimalloc", not(velt_rt_host)))]
 type InnerAlloc = mimalloc::MiMalloc;
-#[cfg(not(feature = "mimalloc"))]
+#[cfg(all(not(feature = "mimalloc"), not(velt_rt_host)))]
 type InnerAlloc = std::alloc::System;
 
-#[cfg(any(not(debug_assertions), velt_rt_host))]
+#[cfg(all(not(debug_assertions), not(velt_rt_host)))]
 #[global_allocator]
 static GLOBAL: InnerAlloc = InnerAlloc {};
 
