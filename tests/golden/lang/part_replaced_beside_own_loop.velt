@@ -1,0 +1,18 @@
+// check: no leaks
+// A loop over a part of an object whose body gives the object to a call that converts it: the
+// conversion's `toString` replaces the array the loop walks. The loop holds the array itself
+// (#4579). A file of its own, as part_replaced_beside_loop.velt. Output checked against Node.
+function heap(a: string): string { return a + "-".repeat(40); }
+function junk(): number { return heap("xxxxxxxxxxxxxxxxxxxxxxxxx").length + heap("yyyyyyyyyyyyyyyyyy").length; }
+class I2 { s: string = heap("a"); }
+class C2 { xs: I2[] = [new I2(), new I2()]; }
+class A2 { o: C2 = new C2(); toString(): string { this.o.xs = [new I2()]; junk(); return "a"; } }
+function S<T>(q: T): number { const s = `${q}`; junk(); return s.length; }
+function take(x: I2, q: A2): number { S(q); junk(); return x.s.length; }
+function t(): void {
+  const a = new A2();
+  for (const x of a.o.xs) {
+    console.log(take(x, a));
+  }
+}
+t();
