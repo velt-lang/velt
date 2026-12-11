@@ -139,10 +139,11 @@ fn std_s_types_are_not_the_program_s() {
 }
 
 /// The passes over a unit's bodies run on std's bodies checked again for the program: without
-/// the moves of one, an object's rest was freed twice.
+/// the moves of one, an object's rest was freed twice. (The second golden's std unit is loaded
+/// from disk, as the first one's check left it.)
 #[test]
 fn std_s_bodies_checked_again_get_every_pass() {
-    run_by_units(&["lang/any_object_rest_more"]);
+    run_by_units(&["std/typed_array_species_copy", "lang/any_object_rest_more"]);
 }
 
 /// An override of a std class's method that throws, caught where the program calls it (#3776).
