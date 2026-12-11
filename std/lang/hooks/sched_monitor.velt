@@ -39,7 +39,7 @@ import * as io from "./sched_io";
 import * as lk from "./sched_lock";
 import * as m from "./sched_mem";
 import * as lazy from "./sched_monitor_lazy";
-import * as ow from "./sched_order_wait";
+import * as ld from "./sched_lead";
 import * as rx from "./sched_relax";
 import * as q from "./sched_queue";
 import * as rb from "./sched_rescue_back";
@@ -93,7 +93,7 @@ function monitorMain(arg: Ptr<u8> | null): Ptr<u8> | null {
   // Worker 0's lazy poll is watched closely (sched_monitor_lazy.velt `lazyDuties`).
   let close = false;
   while (true) {
-    if (allParked(g)) {
+    if (allParked(g) && !ld.unled(g)) {
       if (m.ld(g + t.E_RESCUE) !== 0 && m.ld(g + t.E_STAY) === 0 && rx.idleDuties(g)) {
         // Spares asked to retire: their answers come within a tick.
         nap(g, TICK);
@@ -134,7 +134,7 @@ function monitorMain(arg: Ptr<u8> | null): Ptr<u8> | null {
     }
     const ticks = m.load(g + t.E_TICKS) + step;
     m.swap(g + t.E_TICKS, ticks);
-    ow.watch(nw as u64);
+    ld.tick(nw as u64);
     close = false;
     if (m.ld(g + t.E_RESCUE) !== 0 && m.ld(g + t.E_STAY) === 0 && !rx.relaxDuties(g, ticks)) {
       if (m.load(g + t.E_LAZY) !== 0) {

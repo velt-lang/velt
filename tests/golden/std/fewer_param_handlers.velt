@@ -1,0 +1,162 @@
+// A function taking fewer parameters than its type passes, the first of them one that no `unknown`
+// holds (a `Request` and a `Mutex` hold a lock): the call passes it the parameters it lists, so none
+// is converted.
+
+class Info {
+  constructor(public address: string) {}
+}
+
+type Handler = (req: Request, info: Info) => Response | Promise<Response, Error>;
+
+async function handle(path: string, h: Handler): Promise<string, Error> {
+  const r = await h(new Request(`http://localhost${path}`), new Info("::1"));
+  return await r.text();
+}
+
+// Generic over what the handler throws, as a server's `serve` is.
+async function tried<E, F>(
+  h: (req: Request, info: Info) => Response | Promise<Response, E> throws F,
+): Promise<string> {
+  try {
+    const r = await h(new Request("http://localhost/tried"), new Info("::1"));
+    return await r.text();
+  } catch (e) {
+    return "failed";
+  }
+}
+
+function path(req: Request): string {
+  return req.url.slice(16);
+}
+
+// Declared, with the parameters they use.
+function page(req: Request): Response {
+  return new Response(`page ${path(req)}`);
+}
+
+async function slow(req: Request): Promise<Response> {
+  await Promise.resolve();
+  return new Response(`slow ${path(req)}`);
+}
+
+// A call's result.
+function prefixed(prefix: string): (req: Request) => Response {
+  return (req) => new Response(`${prefix} ${path(req)}`);
+}
+
+function later(prefix: string): (req: Request) => Promise<Response> {
+  return async (req) => new Response(`${prefix} ${path(req)}`);
+}
+
+// Middleware.
+function logged(next: Handler): Handler {
+  return async (req, info) => {
+    const r = await next(req, info);
+    return new Response(`${info.address} ${await r.text()}`);
+  };
+}
+
+function upper(next: (req: Request) => Response): (req: Request) => Response {
+  return (req) => new Response(`upper ${next(req).status}`);
+}
+
+class App {
+  seen = 0;
+
+  fetch(req: Request): Response {
+    this.seen += 1;
+    return new Response(`app ${path(req)} ${this.seen}`);
+  }
+
+  handler: (req: Request) => Response = (req) => new Response(`field ${path(req)}`);
+}
+
+class Route {
+  constructor(public run: Handler) {}
+}
+
+// Generic over what the handler takes.
+class Router<C> {
+  handlers: ((c: C, n: number) => string)[] = [];
+
+  use(h: (c: C) => string): void {
+    this.handlers.push(h);
+  }
+
+  run(make: () => C): string {
+    return this.handlers.map((h, i) => h(make(), i)).join(" ");
+  }
+}
+
+function counting<C>(next: (c: C) => string): (c: C, n: number) => string {
+  return next;
+}
+
+// The other types that don't convert.
+function counted(f: (m: Mutex<number>, by: number) => number): number {
+  return f(new Mutex(40), 2);
+}
+
+async function main() {
+  console.log(await handle("/a", page));
+  console.log(await handle("/b", slow));
+  console.log(await handle("/c", (req) => new Response(`arrow ${path(req)}`)));
+  console.log(await handle("/d", () => new Response("none")));
+
+  // In variables.
+  const local = (req: Request): Response => new Response(`local ${path(req)}`);
+  console.log(await handle("/e", local));
+  const task = async (req: Request): Promise<Response> => new Response(`task ${path(req)}`);
+  console.log(await handle("/f", task));
+  const none = (): Response => new Response("no parameter");
+  console.log(await handle("/g", none));
+  let changed = local;
+  if (none().status === 200) {
+    changed = prefixed("changed");
+  }
+  console.log(await handle("/h", changed));
+
+  // Called for.
+  console.log(await handle("/i", prefixed("made")));
+  console.log(await handle("/j", later("later")));
+  console.log(await handle("/k", upper(local)));
+
+  // As a `Handler`.
+  const typed: Handler = local;
+  console.log(await handle("/l", typed));
+  console.log(await handle("/m", logged(local)));
+  console.log(await handle("/n", logged(later("wrapped"))));
+  console.log(await handle("/o", logged(logged(prefixed("twice")))));
+  const routes: Handler[] = [local, task, prefixed("listed")];
+  for (const r of routes) {
+    console.log(await handle("/p", r));
+  }
+  const byPath = new Map<string, Handler>([["/q", local]]);
+  byPath.set("/q", prefixed("mapped"));
+  console.log(await handle("/q", byPath.get("/q") ?? task));
+  console.log(await handle("/r", new Route(prefixed("route")).run));
+
+  // Methods and fields.
+  const app = new App();
+  console.log(await handle("/s", app.fetch.bind(app)));
+  console.log(await handle("/t", (req) => app.fetch(req)));
+  console.log(await handle("/u", app.handler));
+
+  const lock = (m: Mutex<number>): number => m.with((n) => n + 2);
+  console.log(counted(lock));
+
+  console.log(await tried(local), await tried(task), await tried(prefixed("made")));
+  console.log(await tried(later("made")));
+  const broken = (req: Request): Response => {
+    throw new Error(path(req));
+  };
+  console.log(await tried(broken));
+
+  const router = new Router<Request>();
+  const url = (req: Request): string => path(req);
+  router.use(url);
+  router.use((req) => `${req.method} ${path(req)}`);
+  console.log(router.run(() => new Request("http://localhost/x")));
+  console.log(counting(url)(new Request("http://localhost/y"), 1));
+  console.log(counting((m: Mutex<number>): string => `${m.with((n) => n)}`)(new Mutex(3), 1));
+}

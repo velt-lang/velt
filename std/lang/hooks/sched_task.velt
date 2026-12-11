@@ -36,9 +36,9 @@
 // process-wide: the waker tables, the live task count, the keep-alive count, the root of `main`,
 // the probe, the top-level `await`'s site, the due `unref()`'d timers, and the array of worker
 // blocks (`main()`). A task belongs to its home worker (`T_HOME`): a wake from its home's thread
-// queues it there, a wake from any other thread pushes it on the home's inbox and wakes the
-// home's reactor. Only the thread polling a task changes its flags; the join slot is guarded by a
-// lock bit in its own word (`T_JOIN_STATE`), so a handle may be polled and dropped on any thread.
+// queues it there, from another thread it goes on the home's inbox and wakes the home (`unpark`).
+// Only the thread polling a task changes its flags; the join slot is guarded by a lock bit in its
+// own word (`T_JOIN_STATE`), so a handle may be polled and dropped on any thread.
 
 import { inline, noInline, noteStdUse } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
@@ -386,7 +386,7 @@ export const E_YTICK: usize = 1160;
  * `struct timespec` on Linux and macOS, with no thread-local buffer to find.
  */
 export const E_CLOCK: usize = 1168;
-export const E_SIZE: usize = 1184;
+export const E_SIZE: usize = 1216;
 /** The spawns of a lazy worker 0's poll that go on `E_PREST`, which the monitor may take. */
 export const PEND_STACKED: usize = 64;
 /** `E_LAZY`'s states. */

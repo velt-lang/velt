@@ -1,9 +1,16 @@
-//! The JIT host's symbol table covers the whole runtime ABI: every `velt_rt_*` function in the
-//! symbol tables of docs/internals/contracts/rt_abi*.md is in `ABI_SYMBOLS` with a real address.
+//! The runtime exports the whole documented ABI: every `velt_rt_*` function in the symbol tables
+//! of docs/internals/contracts/rt_abi*.md is one velt_rt exports, by velt_common's
+//! tests/runtime_exports.txt (which its `hook_replaces` test keeps equal to the sources).
 
 use std::collections::BTreeSet;
 
-use velt_rt_host::abi_symbols::ABI_SYMBOLS;
+/// velt_rt's exports: the lines `velt_rt <symbol>`.
+fn exports() -> BTreeSet<&'static str> {
+    include_str!("../../velt_common/tests/runtime_exports.txt")
+        .lines()
+        .filter_map(|l| l.strip_prefix("velt_rt "))
+        .collect()
+}
 
 /// `velt_rt_*` identifiers in a contract document's tables (lines starting with `|`).
 fn documented(text: &str) -> BTreeSet<String> {
@@ -57,12 +64,12 @@ fn documented_cell(cell: &str) -> BTreeSet<String> {
 }
 
 #[test]
-fn table_covers_the_documented_abi() {
+fn the_runtime_exports_the_documented_abi() {
     let docs = [
         include_str!("../../../docs/internals/contracts/rt_abi.md"),
         include_str!("../../../docs/internals/contracts/rt_abi_async.md"),
     ];
-    let table: BTreeSet<&str> = ABI_SYMBOLS.iter().map(|(n, _)| *n).collect();
+    let exports = exports();
     let not_ours: BTreeSet<String> = docs.iter().flat_map(|d| not_velt_rts(d)).collect();
     let documented: BTreeSet<String> = docs
         .iter()
@@ -82,12 +89,10 @@ fn table_covers_the_documented_abi() {
     }
     let missing: Vec<&String> = documented
         .iter()
-        .filter(|n| !table.contains(n.as_str()))
+        .filter(|n| !exports.contains(n.as_str()))
         .collect();
     assert!(
         missing.is_empty(),
         "documented but not exported: {missing:?}"
     );
-    assert!(ABI_SYMBOLS.iter().all(|(_, a)| !a.0.is_null()));
-    assert!(!table.contains("main"));
 }

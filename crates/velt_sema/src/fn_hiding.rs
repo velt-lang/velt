@@ -284,6 +284,13 @@ pub(crate) fn check(cx: &mut Ctx) {
             Event::Hide { .. } => None,
         })
         .collect();
+    let tos: Vec<(TyId, Option<DefId>)> = (events.iter())
+        .filter_map(|e| match *e {
+            Event::Widen { to, within, .. } => Some((to, within)),
+            Event::Hide { .. } => None,
+        })
+        .collect();
+    let mut to_insts = None;
     let mut m = Matcher {
         items: hides.iter().map(|h| (h.ty, h.within)).collect(),
         insts: None,
@@ -308,6 +315,13 @@ pub(crate) fn check(cx: &mut Ctx) {
         if !reported.insert(span) {
             continue;
         }
+        // A widening in a generic body passes no arguments in a rest array at an instance where
+        // it can't hold one (a `Request`, which holds a lock).
+        let unwraps = unwraps
+            && (!instances::has_param(cx, to) || {
+                let ti = to_insts.get_or_insert_with(|| instances::of(cx, &tos));
+                (ti[j - 1].clone()).is_some_and(|ts| ts.into_iter().all(|t| packs(cx, t)))
+            });
         let void_only = adds_only_void(cx, from, to);
         let mut vals = match exact {
             Origin::Closure(c) => closure_vals(cx, c, &calls),
@@ -399,6 +413,14 @@ struct Hidden {
     rest: bool,
     unwrap: Unwrap,
     within: Option<DefId>,
+}
+
+/// Does a rest array hold each argument a function of type `t` takes (`FnCx::packs`)?
+fn packs(cx: &mut Ctx, t: TyId) -> bool {
+    let TyKind::FnPtr { params, .. } = cx.ty.kind(t).clone() else {
+        return true;
+    };
+    (params.into_iter()).all(|p| !cx.holds_lock(p) && !cx.ptr_in_dynamic(p))
 }
 
 /// Are the parameters `to` adds to `from`'s all `void` (or `undefined`): a call passes

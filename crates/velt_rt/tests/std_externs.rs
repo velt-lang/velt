@@ -5,8 +5,8 @@
 //! The Velt side is mapped with the lowering ABI of `declare function` (rt_abi_async.md §3.1):
 //! scalars stay scalars, every other value (string, array, struct, tuple, closure, `Promise`) is a
 //! pointer, and an aggregate result becomes a trailing out-pointer with a `void` return. The Rust
-//! side is read from the `#[no_mangle] extern "C"` definitions in velt_rt (also what velt_rt_host
-//! hosts) and in velt_rt_wasm's own modules. `bool` and `u8` are the same type at this boundary.
+//! side is read from the `#[no_mangle] extern "C"` definitions in velt_rt and in
+//! velt_rt_wasm's own modules. `bool` and `u8` are the same type at this boundary.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

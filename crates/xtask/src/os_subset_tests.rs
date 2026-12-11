@@ -23,7 +23,7 @@ fn os_layers_run_everything_on_windows_and_macos() {
         "crates/velt_codegen_llvm/src/emit.rs",
         "crates/velt_codegen_cl/src/lib.rs",
         "crates/velt_rt/src/timer.rs",
-        "crates/velt_rt_host/src/lib.rs",
+        "crates/velt_rt_shared/Cargo.toml",
         "crates/velt_link/src/lib.rs",
         "crates/velt_toolchain/src/zig.rs",
         "crates/veltc/build.rs",
