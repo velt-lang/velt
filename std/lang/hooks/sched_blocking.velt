@@ -42,7 +42,8 @@
 // The pool's thread function reaches no module state (an `@export` can't): the block is its
 // argument.
 
-import { Ptr, export as cExport } from "velt/ffi";
+import { export as cExport } from "velt/ffi/export";
+import { Ptr } from "velt/ffi/ptr";
 import { exportedAddress, inline, slotPut, slotSize, slotTake } from "velt/lang/intrinsics";
 import { HandOff, parkAfterWake, waiting } from "velt/sync/hand_off";
 import * as r from "#reactor";

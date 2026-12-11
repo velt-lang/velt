@@ -421,18 +421,25 @@ fn#6 internal _V3stdP4langP5hooksP6stdoutN10initOutput() -> unit {
 
 fn#7 export velt_main() -> i32 {
   bb0:
-    call fn#6 _V3stdP4langP5hooksP6stdoutN10initOutput() -> bb1
+    call fn#8 _V3stdP4langP5hooksP4exitN12processStart() -> bb1
   bb1:
-    call fn#8 _V3stdP4langP5hooksP6stdoutN17registerExitFlush() -> bb2
+    call fn#6 _V3stdP4langP5hooksP6stdoutN10initOutput() -> bb2
   bb2:
-    call fn#0 _V4main() -> bb3
+    call fn#9 _V3stdP4langP5hooksP6stdoutN17registerExitFlush() -> bb3
   bb3:
-    call fn#5 _V3stdP4langP5hooksP6stdoutN12flushForExit() -> bb4
+    call fn#0 _V4main() -> bb4
   bb4:
+    call fn#5 _V3stdP4langP5hooksP6stdoutN12flushForExit() -> bb5
+  bb5:
     return 0_i32
 }
 
-fn#8 internal _V3stdP4langP5hooksP6stdoutN17registerExitFlush() -> unit {
+fn#8 internal _V3stdP4langP5hooksP4exitN12processStart() -> unit {
+  bb0:
+    return ()
+}
+
+fn#9 internal _V3stdP4langP5hooksP6stdoutN17registerExitFlush() -> unit {
   bb0:
     return ()
 }

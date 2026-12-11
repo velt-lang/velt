@@ -1,0 +1,7 @@
+// The async twin of sync_fs.velt: the same read through the executor in Velt.
+import { readFile } from "velt/fs";
+
+async function main() {
+  const text = await readFile(process.argv[1]);
+  console.log(text.length > 0);
+}

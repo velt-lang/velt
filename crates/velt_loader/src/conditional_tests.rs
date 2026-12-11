@@ -781,3 +781,6 @@ fn a_missing_variant_is_one_error() {
 
 #[path = "conditional_runtime_tests.rs"]
 mod runtime;
+
+#[path = "conditional_skip_tests.rs"]
+mod skip_std;

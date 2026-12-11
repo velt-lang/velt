@@ -1,0 +1,21 @@
+// A closure a `then` callback returns stays on its task when only that task awaits the promise
+// `then` gives, though a spawned task settled the one before it (#4697): the callback runs on the
+// task that called `then`.
+async function main() {
+  const { promise, resolve } = Promise.withResolvers<number>();
+  const t = spawn(
+    (async () => {
+      resolve(1);
+    })(),
+  );
+  let n = 0;
+  const g = await promise.then(
+    (v) => async () => {
+      n += v;
+    },
+  );
+  await g();
+  await g();
+  console.log(n);
+  await t;
+}

@@ -50,12 +50,18 @@ pub(super) struct Layouts {
     pub(super) text_bases: Option<(FxHashSet<DefId>, FxHashSet<DefId>)>,
     /// The `valueOf()` each class declares (hooks.rs, built once).
     pub(super) value_of_fns: Option<FxHashMap<DefId, DefId>>,
-    /// Class id ranges for `instanceof` (class_test.rs, built once).
-    pub(super) class_ids: Option<FxHashMap<DefId, (u64, u64)>>,
+    /// Class ids and depths for `instanceof` (class_ids.rs, built once).
+    pub(super) class_ids: Option<FxHashMap<DefId, super::class_ids::ClassKey>>,
+    /// Each class's display (class_ids.rs), made with its first table.
+    pub(super) class_displays: FxHashMap<DefId, crate::vir::StaticId>,
+    /// The display of tables of other types (class_ids.rs).
+    pub(super) empty_display: Option<crate::vir::StaticId>,
     /// Whether the program has interface adapters (adapters.rs, found once).
     pub(super) adapters: Option<bool>,
     /// The layout every function wrapper's environment starts with (closure/fn_wrappers.rs).
     pub(super) fn_wrapper_env: Option<AggId>,
+    /// The layout of a hidden wrapper's environment (closure/fn_wrappers.rs).
+    pub(super) fn_hidden_wrapper_env: Option<AggId>,
     boxes: FxHashMap<TyId, AggId>,
     pub(super) envs: FxHashMap<(DefId, Vec<TyId>), AggId>,
     in_progress: FxHashSet<TyId>,

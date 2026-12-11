@@ -21,6 +21,9 @@ const ROOT_SOURCE_ENV: &str = "VELT_GENERATE_ROOT_SOURCE";
 /// Where [`host_main`] writes what its build read ([`stamp::inputs_text`]).
 const INPUTS_ENV: &str = "VELT_GENERATE_INPUTS";
 
+/// The file beside a cached host that holds its source.
+pub(super) const SOURCE: &str = "host.source";
+
 /// A host ready to run: its command, and the files its build read as build-stamp entries
 /// (`file <hash> <size> <time>\t<path>`, and `dir`/`probe`/`real` for what resolving its
 /// imports looked at), which the output cache and the program's own stamp
@@ -41,6 +44,19 @@ pub(super) fn prepare(
     src: &str,
     packages: Option<&vpm::PackageGraph>,
 ) -> Result<Host, String> {
+    // The toolchain's host of std's generators, while the build cache has none of its own
+    // ([`super::shipped`]).
+    let cached = home(root, src).is_some_and(|h| h.join(super::shipped::EXE).is_file());
+    if let Some((exe, files)) = (!cached).then(|| super::shipped::find(root, src)).flatten() {
+        let mut command = Command::new(exe);
+        command.env_remove(ARGV_VAR).env_remove(SCRIPT_VAR);
+        return Ok(Host {
+            command,
+            files,
+            inputs: None,
+            _lock: None,
+        });
+    }
     match executable(root, src, packages) {
         Some(built) => built,
         None => {
@@ -63,24 +79,20 @@ fn executable(
     src: &str,
     packages: Option<&vpm::PackageGraph>,
 ) -> Option<Result<Host, String>> {
-    let dir = crate::build_cache::root()?;
-    // Absolute: hosts of the same relative root in two directories import different generators.
+    let home = home(root, src)?;
     let root = vpm::relpath::absolute(root);
     let root = root.as_path();
-    let key = velt_build_cache::Key::of(&[
-        b"generate-host-v1",
-        &crate::build_cache::compiler_identity().0,
-        root.as_os_str().as_encoded_bytes(),
-        src.as_bytes(),
-    ]);
-    let home = dir.join("generate-host").join(&key.hex()[..32]);
-    let exe = home.join(if cfg!(windows) { "host.exe" } else { "host" });
+    let exe = home.join(super::shipped::EXE);
     // Builds of the same host (two `velt` processes) take turns; a host runs under a shared
     // lock, so it is never rebuilt while it runs.
     let _ = std::fs::create_dir_all(&home);
     let lock = std::fs::File::create(home.join("lock")).ok();
     if let Some(l) = &lock {
         let _ = l.lock();
+    }
+    // Its source, for `velt cache generator-host` ([`super::shipped::ship`]).
+    if std::fs::read_to_string(home.join(SOURCE)).ok().as_deref() != Some(src) {
+        let _ = std::fs::write(home.join(SOURCE), src);
     }
     let opts = BuildOptions {
         input: root.to_path_buf(),
@@ -116,6 +128,21 @@ fn executable(
         inputs: None,
         _lock: lock,
     }))
+}
+
+/// The build-cache directory of the host of source `src` and root `root`: `None` without a
+/// build cache.
+fn home(root: &Path, src: &str) -> Option<std::path::PathBuf> {
+    let dir = crate::build_cache::root()?;
+    // Absolute: hosts of the same relative root in two directories import different generators.
+    let root = vpm::relpath::absolute(root);
+    let key = velt_build_cache::Key::of(&[
+        b"generate-host-v1",
+        &crate::build_cache::compiler_identity().0,
+        root.as_os_str().as_encoded_bytes(),
+        src.as_bytes(),
+    ]);
+    Some(dir.join("generate-host").join(&key.hex()[..32]))
 }
 
 /// `velt __generate-host <root>`, whose program's arguments (std/process/args_read.velt) are
@@ -205,7 +232,7 @@ pub fn host_main(root: &Path) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let code = velt_rt_host::entry::run_main(loaded.main());
+    let code = loaded.main()();
     std::process::exit(code)
 }
 

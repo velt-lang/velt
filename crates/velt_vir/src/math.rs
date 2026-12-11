@@ -569,7 +569,7 @@ mod tests {
         assert_eq!(effects("velt_simd_cpuid"), Effects::Any);
         assert_eq!(effects("velt_simd_f32x8_mul_add"), Effects::Any);
         assert_eq!(effects("velt_simd_f32x8_load"), Effects::Any);
-        assert_eq!(effects("velt_rt_write_str"), Effects::Any);
+        assert_eq!(effects("velt_test_write_str"), Effects::Any);
         assert!(!Effects::Any.writes_nothing_visible());
         assert!(Effects::ReadOnly.writes_nothing_visible());
         assert!(Effects::ReadCaching.writes_nothing_visible());

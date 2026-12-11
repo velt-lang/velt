@@ -4,5 +4,7 @@
 // the compiler calls them (velt_common `std_hooks.rs`).
 // load for: a function expression with a `this` parameter
 import "velt/lang/this_fn";
+// The one value of each declared such function (`function f(this: any) { ... }` read as a value).
+import "velt/lang/this_fn/declared";
 // `JSON.stringify(value, f)` of such a function `f`, whose `this` is the member's holder.
 import "velt/prelude/json/this_walk";

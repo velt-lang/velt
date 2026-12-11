@@ -456,6 +456,11 @@ pub struct StaticData {
     /// no `bytes`, `relocs` or `mutable`; backends declare it as C does an `extern` variable
     /// (default visibility, writable, contents unknown). `false` for every other static.
     pub c_global: bool,
+    /// Nothing the program does depends on its address, only on its bytes (a string's text, a
+    /// table of numbers), so each codegen unit and each cached object may hold a copy of its own.
+    /// `false` (the default): code may compare the address (a type's table, a symbol, the mark
+    /// of a method read as a value, the box of `undefined`), so the program has one copy.
+    pub address_free: bool,
 }
 
 #[derive(Clone, Debug)]

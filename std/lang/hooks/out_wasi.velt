@@ -31,6 +31,9 @@ export function stdoutIsTerminal(): bool {
   return unsafe { isatty$outw(1) } === 1;
 }
 
+/** The tests' handshake with an exit (out_posix.velt): the tests that use it run on POSIX only. */
+export function exitHandshake(w: i32, r: i32): void {}
+
 /** The exit flush's wait for the writer's lock: one thread never waits for it. */
 export function pauseMs(): u32 {
   return 1;

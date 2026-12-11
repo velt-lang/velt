@@ -43,7 +43,8 @@ pub fn link_executable(
         .first()
         .ok_or("ICE: linking a program without objects")?;
     let mut objects = program_objects.to_vec();
-    if velt_link::is_shared_runtime_lib(&runtime_lib, target) {
+    // The C `main`, which calls `velt_main`: in no runtime, static or shared (#2196 M3).
+    if !target.starts_with("wasm") {
         let bytes = velt_codegen_cl::emit_entry_object(target)?;
         let entry = entry_object_path(object);
         write_if_changed(&entry, &bytes)?;

@@ -15,9 +15,9 @@ fn named_statics_are_hidden_globals_and_imports_are_available_externally() {
     velt_vir::verify(&p).unwrap();
     let ir = emit_ir(&p, "x86_64-unknown-linux-gnu").unwrap();
     for needle in [
-        "@\"_Vsvt\" = hidden unnamed_addr constant <{ [8 x i8], ptr, ptr, ptr, [8 x i8] }>",
+        "@\"_Vsvt\" = hidden constant <{ [8 x i8], ptr, ptr, ptr, [8 x i8] }>",
         "ptr @\"_Vstext\", [8 x i8]",
-        "@\"_Vstext\" = available_externally hidden unnamed_addr constant [2 x i8] c\"hi\"",
+        "@\"_Vstext\" = available_externally hidden constant [2 x i8] c\"hi\"",
     ] {
         assert!(ir.contains(needle), "missing `{needle}` in\n{ir}");
     }
@@ -25,10 +25,7 @@ fn named_statics_are_hidden_globals_and_imports_are_available_externally() {
     // Unnamed, they stay private, as before.
     let unnamed = super::vtable_sample();
     let plain = emit_ir(&unnamed, "x86_64-unknown-linux-gnu").unwrap();
-    let private = format!(
-        "{} = private unnamed_addr constant",
-        super::static_name(&unnamed, 1)
-    );
+    let private = format!("{} = private constant", super::static_name(&unnamed, 1));
     assert!(plain.contains(&private), "{plain}");
 }
 
@@ -71,6 +68,7 @@ fn unnamed_statics_keep_their_names_when_others_are_added() {
             symbol: None,
             linkage: Linkage::Internal,
             c_global: false,
+            address_free: false,
         },
     );
     // References to the old statics move up by one.

@@ -42,6 +42,17 @@ export function publishOutput(): void {
   hookCall("out_publish");
 }
 
+export function trackThreads(): void {
+  hookCall("out_track_threads");
+}
+
+/** On a C library's thread only: the program's threads hold the output to wait for. */
+export function awaitOutput(): void {
+  if (hookCall("sched_foreign")) {
+    hookCall("out_await_output");
+  }
+}
+
 export function threadEnd(): void {
   hookCall("out_thread_end");
 }

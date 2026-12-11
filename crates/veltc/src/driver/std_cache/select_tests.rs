@@ -95,7 +95,7 @@ fn stat(relocs: bool) -> StaticData {
         } else {
             vec![]
         },
-        mutable: None,
+        address_free: !relocs,
         ..Default::default()
     }
 }
@@ -295,6 +295,7 @@ fn text(s: &str) -> StaticData {
     StaticData {
         bytes: s.as_bytes().to_vec(),
         align: 1,
+        address_free: true,
         ..Default::default()
     }
 }

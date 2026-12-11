@@ -1,9 +1,8 @@
 //! The rows of the hook table for standard output and standard error (#2196):
-//! std/lang/hooks/stdout.velt, std's writer on native targets and WASI (out_native.velt, prebuilt,
-//! through out_hooked.velt) and a JS host's runtime's (out_rt.velt). `console.log` and
-//! `console.error` write through the writers (`velt_vir` `console.rs`), and every exit Velt code
-//! reaches calls `flushForExit` first. Not `replaces(…)`: a JS host's build keeps velt_rt_wasm's `velt_rt_write_str` and the
-//! rest (out_rt.velt forwards to them), while velt_rt has none of them any more. No construct
+//! std/lang/hooks/stdout.velt, std's writer on every target (out_native.velt, prebuilt, through
+//! out_hooked.velt; out_hooked_wasi.velt on WebAssembly). `console.log` and `console.error` write
+//! through the writers (`velt_vir` `console.rs`), and every exit Velt code reaches calls
+//! `flushForExit` first. Not `replaces(…)`: no runtime has a writer of its own any more. No construct
 //! lists them: every program reaches an exit, and process.velt imports the module, so every
 //! program loads it. Kept apart from the rest of the table ([`super`]), which
 //! [`with_stdout_hooks`] gives on, with these rows after it, to `with_any_hooks!`.
@@ -26,6 +25,13 @@ macro_rules! with_stdout_hooks {
             /// This thread's output published: before a package's C call in a program that hands
             /// C Velt code to call (`velt_vir` `lower/c_call.rs`).
             publish_output => lang_hooks_stdout, "publishOutput", sig(() -> void), lowered;
+            /// Before an uncaught error on a C library's thread ends the process: the program's
+            /// threads' output is waited for, bounded (`velt_vir` `lower/c_thunk.rs`).
+            /// `velt_main`'s start in a program that hands C Velt code to call: the threads' buffers
+            /// are listed for `awaitOutput` (`velt_vir` `entry.rs`).
+            track_threads => lang_hooks_stdout, "trackThreads", sig(() -> void), lowered;
+            await_output => lang_hooks_stdout, "awaitOutput", sig(() -> void), lowered,
+                constructs(CFunction, NativeCallback);
             /// `velt_main`'s start: whether stdout is a terminal, asked once before any task
             /// writes (`entry.rs`).
             init_output => lang_hooks_stdout, "initOutput", sig(() -> void), lowered;
@@ -50,6 +56,10 @@ macro_rules! with_stdout_hooks {
             out_flush_bounded => lang_hooks_out_native, "flushBounded", sig(() -> void), prebuilt;
             /// `publishOutput` on a native target or WASI.
             out_publish => lang_hooks_out_native, "publishOutput", sig(() -> void), prebuilt;
+            /// `trackThreads` on a native target.
+            out_track_threads => lang_hooks_out_native, "trackThreads", sig(() -> void), prebuilt;
+            /// `awaitOutput` on a native target.
+            out_await_output => lang_hooks_out_native, "awaitOutput", sig(() -> void), prebuilt;
             /// `threadEnd` on a native target or WASI.
             out_thread_end => lang_hooks_out_native, "threadEnd", sig(() -> void), prebuilt;
             /// `flushIdle` on a native target or WASI.

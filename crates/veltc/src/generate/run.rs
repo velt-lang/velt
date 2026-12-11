@@ -36,14 +36,21 @@ pub(super) fn run(
     let mut hosts: Vec<HostPlan> = vec![];
     // Only the generator modules of requested functions run (with every function of theirs: a
     // generator may ask for instances of the module's other functions).
+    // A function std declares brings every generated function of its declaring module: the
+    // host of std's generators is then one per declaring module, not one per subset a program
+    // happens to call (`JSON.parse` alone, `JSON.stringify` alone, both), so every program that
+    // uses JSON shares it (and `velt cache warm` builds it once).
     let requested: Vec<(&str, &str)> = (demand.requests.iter())
         .map(|r| &demand.functions[r.function])
         .map(|f| (f.module.as_str(), f.generator.as_str()))
         .collect();
+    let wanted = |module: &str, generator: &str| {
+        let std_module = velt_common::std_modules::is_std(module);
+        (requested.iter()).any(|&(m, g)| m == module && (std_module || g == generator))
+    };
     for f in &demand.functions {
         let decl = modules.find(&f.module);
-        let Some((file, _)) = decl.filter(|_| requested.contains(&(&f.module, &f.generator)))
-        else {
+        let Some((file, _)) = decl.filter(|_| wanted(&f.module, &f.generator)) else {
             fn_keys.push(String::new());
             continue;
         };

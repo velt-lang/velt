@@ -6,15 +6,15 @@ from VIR (`vir::ExternFn` entries created by lowering). All pointers are 64-bit.
 listed.
 
 ## Process entry
-- The runtime defines the C `main(argc, argv)`, compiled out under `cfg(test)` (the unit-test
-  harness has its own), in `velt_rt_host` (the `velt dev` JIT host) and in `velt_rt_shared` (the
-  shared runtime of debug builds). It initializes the runtime, stores args, calls `velt_main`,
-  flushes stdout, returns its result.
+- The runtime defines no `main` (#2196 M3). The compiler links a small entry object into every
+  native executable, whatever runtime it links (velt_codegen_cl `emit_entry_object`, one per
+  target): `int main(int argc, char **argv) { return velt_main(); }`. std reads the arguments from
+  the OS itself (std/process/args_read.velt).
 - Generated code exports `int32_t velt_main(void)` (created by lowering; returns 0 for `void`
-  mains).
-- `int velt_rt_start(int argc, char** argv, int32_t (*entry)(void))` does what `main` does with
-  `entry` as the program's main. The shared runtime (debug builds) has no `main`: the compiler
-  emits a small entry object whose `main` calls `velt_rt_start(argc, argv, &velt_main)`.
+  mains). On a native target its first call is std's `processStart` (std/lang/hooks/exit.velt:
+  `SIGPIPE` ignored on macOS and Linux); at each of its returns it flushes stdout. WebAssembly
+  keeps velt_rt_wasm's entry (`__main_void`, `velt_start`).
+- The `velt dev` host calls a JIT program's `velt_main` itself.
 
 ## Strings
 Strings are immutable values ([design/semantics.md](../design/semantics.md)): copying one never
@@ -409,7 +409,7 @@ at the record's address (velt_vir `push_symbol`).
 ## CPU check
 
 std's start-up hook `cpuStart` (std/lang/hooks/cpu.velt, velt_common `std_hooks` `cpu_start`),
-which `velt_main` calls right after `velt_rt_statics` and before any other Velt code, does the
+which `velt_main` calls right after `processStart` and before any other Velt code, does the
 check the runtime's `velt_rt_check_cpu` did until #3222 step 3 (its Rust, `velt_rt` `cpu.rs`, is
 deleted), in every build for x86-64 and arm64, Cranelift's too (`#cpu-start` picks the
 architecture's detection; on wasm it does nothing). The hook and everything it reaches run before
@@ -441,7 +441,7 @@ DOTPROD). The driver fills that call in with a constant right before code genera
 std cache). A feature is in the mask when generated code uses it (FEAT_FHM, FEAT_BF16 and
 AVX512-BF16 are not: "SIMD"). When the CPU lacks a feature of the mask, it prints to stderr
 ``error: this program was built for <what>; this CPU lacks <missing>; rebuild it with
-`--cpu <lower>` `` and exits with code 1 (`velt_rt_exit`). `<what>` is `<level> (<features>)`
+`--cpu <lower>` `` and exits with code 1 (`processExit`). `<what>` is `<level> (<features>)`
 when the mask is exactly an x86-64 level, else `an x86-64 CPU with <features>` (`an arm64 CPU
 with DOTPROD`); `<lower>` is the highest level the CPU has, or `baseline` (always on arm64).
 Finally `VELT_SIMD_DISABLE` (`sha`, `clmul`, `aes`) clears those instructions' bits on both
@@ -918,25 +918,22 @@ instead of calling again (`velt_opt` `module_state`), so a runtime change must k
 
 ```c
 typedef struct {
-    uint64_t size;        // bytes of the table; the runtime reads only the slots it covers
+    uint64_t size;        // bytes of the table
     uint64_t drop;        // address of: void (*)(void), releasing the static atomics' references; or 0
-} VeltStatics;            // the runtime reads only the slots `size` covers
-void velt_rt_statics(const VeltStatics *t);   /* native runtime only */
+} VeltStatics;            // std's heapEnd reads only the slots `size` covers
 ```
 
-The address takes an 8-byte slot (`velt_rt` `statics.rs` asserts the offsets). `drop` is the
-table's one field: in a program with static atomics holding a reference (a module `const X = new
+The address takes an 8-byte slot. `drop` is the table's one field: in a program with static atomics holding a reference (a module `const X = new
 Atomic<shared<T> | null>(null)`, hir_encodings.md "Static atomics"), a generated function that
 releases the reference each such word holds and stores null into it. It is called once at exit,
 after the module state is dropped, and only when the module state is (the leak counters,
 `VELT_RC_STATS=1`; § Module state). A program without such static atomics has no table.
 
-Under the JIT (`velt dev`), `velt_main` calls `velt_rt_statics` first thing with a read-only table
-in the program's data, and the JIT's host (`velt_rt_host`) calls `drop` at exit. A linked native
-program makes no call: nothing of the table is the static runtime's to read. With std's checking
-allocator (a build that links a debug runtime) its `velt_main` ends with `heapEnd(code, table)`
-(std/lang/hooks/heap_check.velt), which calls `drop`; NULL when the program has none. Without it,
-it has no table. WebAssembly programs make no call: their runtime has no leak counters.
+No runtime reads the table. With std's checking allocator (a native build that links a debug
+runtime, and `velt dev` in a debug `velt`) `velt_main` ends with `heapEnd(code, table)`
+(std/lang/hooks/heap_check.velt), a read-only table in the program's data, which calls `drop`;
+NULL when the program has none. Without the checks there is no table. WebAssembly programs have
+none: their runtime has no leak counters.
 
 std's process statics (velt_common `std_hooks.rs`, `process_static` entries;
 std/lang/hooks/process_statics.velt), such as `STR_EPOCH`, the epoch of std's per-thread position
@@ -1158,22 +1155,15 @@ Standard output and standard error are std's (std/lang/hooks/stdout.velt, #2196)
 its hooks `writeStr(stream, s)`, `writeBool(stream, v)` and `writeByte(stream, b)` (`stream`: 1 =
 stdout, buffered; 2 = stderr, written after what stdout holds), `initOutput()` first thing in
 `velt_main`, and `flushForExit()` before every exit Velt code reaches: each return of
-`velt_main`, `velt_rt_exit` (`process.exit`, an uncaught error's exit) and a panic's end. On a
-native target and under WASI the writer is std's own (out_native.velt; under WASI over one
-buffer, stdout_buffer_one.velt, and wasi-libc's `write`, out_wasi.velt) and velt_rt has no output
-functions; an exit the runtime takes by itself (a fatal runtime error) flushes through the end of
-the process, where `registerExitFlush()` (called at `velt_main`'s start, the dev JIT's too)
-registered std's flush with the C library's `exit` (`__cxa_atexit`, wasi-libc's under WASI;
-rt_abi_async.md §10), after the runtime's message. On a JS host (wasm32-unknown-unknown), which
-has no C library, the hooks call velt_rt_wasm's writer (out_rt.velt):
-
-| Symbol | Signature |
-|---|---|
-| `velt_rt_write_str` | `(uint32_t stream, const VeltStr* s)` — WebAssembly only (a JS host's) |
-| `velt_rt_write_bool` | `(uint32_t stream, uint8_t v)` — WebAssembly only (a JS host's) |
-| `velt_rt_write_byte` | `(uint32_t stream, uint8_t b)` — `' '` and `'\n'`; WebAssembly only (a JS host's) |
-| `velt_rt_flush` | `(void)` — WebAssembly only (a JS host's) |
-| `velt_rt_stdout_write_bytes` | `(const VeltBytes* b)` — `stdout.write(bytes)`; WebAssembly only (a JS host's) |
+`velt_main`, `processExit` (`process.exit`, an uncaught error's exit, "Control") and a panic's
+end. The writer is std's own on every target and no runtime has output functions: out_native.velt;
+on WebAssembly over one buffer (stdout_buffer_one.velt) and wasi-libc's `write` under WASI
+(out_wasi.velt), the glue's `velt:out` `write(stream, ptr, len)` on a JS host (out_js.velt). An
+exit the runtime takes by itself (a fatal runtime error) flushes through the end of the process,
+where `registerExitFlush()` (called at `velt_main`'s start, the dev JIT's too) registered std's
+flush with the C library's `exit` (`__cxa_atexit`, wasi-libc's under WASI; rt_abi_async.md §10),
+after the runtime's message. A JS host has no C library: every end of the program flushes first
+there (`velt_main`'s, its turns', `processExit`'s).
 
 `console.log(a, b)` lowers to
 `write_<a>(1, a); write_byte(1, ' '); write_<b>(1, b); write_byte(1, '\n')`, except that a number
@@ -1198,7 +1188,7 @@ functions into a call of std's hook for it (std/lang/hooks/heap.velt: `heapAlloc
 `mi_realloc`, `mi_realloc_aligned`, `mi_free`, in the runtime's archive) with the same contract: a
 size of 0 gives `align` back and its free does nothing, an alignment of 8 or less takes the plain
 function, and growth past the array length limit or a request mimalloc refuses stops the program
-with the runtime's message and exit code (through `flushForExit`, `writeStr` and `velt_rt_exit`, not a
+with the runtime's message and exit code (through `flushForExit`, `writeStr` and `processExit`, not a
 panic a `catchVeltPanic` could catch or that could unwind through a `nounwind` call). Array growth
 calls `velt_rt_realloc` for an empty buffer too (an old size of 0 allocates). The runtime's Rust
 uses mimalloc too (its global allocator), so blocks move both ways.
@@ -1210,7 +1200,7 @@ of the runtime's own `DebugAlloc`: a header and canaries, the poison and the qua
 fault handler) and with `VELT_RC_STATS=1` counted. Its `heapStart` reads the variables, and
 `velt_main` calls `heapEnd(code, statics table)` last (the counters' `rc stats:` report,
 after the static atomics' release, and the quarantine's check), and `heap_calls` turns every call
-of `velt_rt_exit` into std's `heapExit`, which reports and checks before it exits. Behind the
+of std's `processExit` into `heapExit`, which reports and checks before it exits. Behind the
 variant's mode test an allocation is a call that stays, so a release build that links a debug
 runtime keeps the objects that don't escape, which a release runtime's build doesn't allocate. A debug build
 links the shared runtime, which keeps its mimalloc to itself: the static runtime archive is searched
@@ -1285,15 +1275,19 @@ read-modify-write of a freed number changes its bytes); retaining or releasing a
 buffer was freed is `a string whose buffer was freed`. A value only computed from (or a
 `bool`/32-bit field read from) a freed block goes unnoticed until it reaches one of those. A
 write after free is detected when the block leaves the quarantine, or when the program ends
-(`main` returned or `velt_rt_exit`) for the blocks still in it. If the reservation fails the
+(`main` returned or `processExit`) for the blocks still in it. If the reservation fails the
 poison is the byte `0xA5` (a tiny `f64` and a non-canonical pointer, which faults without a
 message). Allocation sites are not recorded. The first violation prints `velt debug-alloc: <what>
 (block …, size …)` to stderr and aborts. Release runtimes don't contain the check.
 
 ## Control
-| Symbol | Signature | Notes |
-|---|---|---|
-| `velt_rt_exit` | `(int32_t code) -> noreturn` | flush stdout, exit |
+The process's end is std's `processExit(code)` (std/lang/hooks/exit.velt, out of line), which
+lowering calls for `process.exit` and an uncaught error's exit after `flushForExit()`, and std's
+own exits call (a panic's end, `abort`'s, a failed allocation). It calls `#exit`'s: the C library's
+`exit` on macOS, Linux and WASI, `ExitProcess` on Windows, which run std's exit flush
+(`registerExitFlush`), and on a JS host the glue's `velt:out` `exit(code)`, after a flush, which
+throws out of the module. Cranelift's Windows unwind stop (`velt_eh_stop`) calls `ExitProcess(101)`.
+No runtime exports an exit.
 
 Where the last error was thrown on a thread and the report of an uncaught error are std's
 (std/lang/hooks/uncaught.velt). At each `throw` compiled code calls `setThrownAt(loc)` with a
@@ -1310,11 +1304,11 @@ a failed cast) calls std's `panicExit(msg, flush)` (std/lang/hooks/panic.velt): 
 (`flush` is false only in the writer's own code; the flush waits about two seconds at most for a
 thread that holds the writer's lock), writes `panic: <msg>\n` to stderr straight to the OS, past
 the writer's lock and buffers (stream 3, `STDERR_NOW`, std/lang/hooks/stdout.velt: another thread
-blocked in a stdout write may hold the lock), and ends the process with `velt_rt_exit(101)`; a
+blocked in a stdout write may hold the lock), and ends the process with `processExit(101)`; a
 panic while that runs on the same thread exits with 101 at once. A member key naming a symbol
 shows as `Symbol(desc)`, as Node's messages do, without its U+FFFF: lowering leaves it out of a
 message known when compiling (`panic_lit`), std's `panicKeyText` out of a key known at run time.
-Since the end is `velt_rt_exit`'s, a panic ends as any exit does: with `VELT_RC_STATS=1` the
+Since the end is `processExit`'s, a panic ends as any exit does: with `VELT_RC_STATS=1` the
 debug runtime prints its `rc stats:` line, and its quarantine check runs.
 In a program that calls `catchUnwind` the panic
 calls `panicRaise` (docs/internals/design/unwinding.md) first, which calls `panicExit` where no
@@ -1360,5 +1354,5 @@ Declared in std (Velt signatures; `u8[]`/`string` are passed as in rt_abi_async.
   `velt_rt_math_f64_bits(x: f64): u64` and `velt_rt_math_bits_f64(b: u64): f64` (IEEE 754 bit
   casts, `x.toBits()` / `f64.fromBits(b)`; no runtime functions, "Math operations").
 - Binary stdio: std's `stdoutWriteBytes(bytes: u8[])` (std/lang/hooks/stdout.velt; synchronous,
-  ordered with `console.log`; velt_rt_wasm's `velt_rt_stdout_write_bytes` on WebAssembly).
+  ordered with `console.log`).
   Standard input is std code (rt_abi_async.md §14.4).

@@ -1,0 +1,33 @@
+// A container of dynamic values in a field of a union type crosses with its object (#4713): a
+// closure in it that changes what it captured is an error.
+import { channel } from "velt/sync";
+
+class A {
+  v: string | unknown[] = "";
+}
+
+class B {
+  v2: string | Record<string, unknown> = "";
+}
+
+class C {
+  v3: number | Map<string, any> = 1;
+}
+
+async function main() {
+  let n = 0;
+  const a = new A();
+  a.v = [() => (n += 1)];
+  await channel<A>().send(a);
+  const b = new B();
+  const r: Record<string, unknown> = {};
+  b.v2 = r;
+  r["k"] = () => (n += 2);
+  await channel<B>().send(b);
+  const c = new C();
+  const map: Map<string, any> = new Map();
+  c.v3 = map;
+  map.set("k", () => (n += 3));
+  await channel<C>().send(c);
+  console.log(n);
+}

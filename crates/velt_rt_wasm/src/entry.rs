@@ -7,9 +7,10 @@
 //!   once that is done (host_turn.rs). An explicit exit or a panic throws out of it instead (see
 //!   `platform`).
 
-use crate::{io, panic};
+use crate::panic;
 
-/// Run a program: install the panic hook, call `velt_main`, flush stdout; returns the exit code.
+/// Run a program: install the panic hook, call `velt_main` (which flushes stdout before it
+/// returns, std's writer); returns the exit code.
 pub fn run_main(velt_main: extern "C" fn() -> i32) -> i32 {
     panic::install_hook();
     run_program(velt_main)
@@ -21,9 +22,7 @@ pub fn run_main(velt_main: extern "C" fn() -> i32) -> i32 {
 fn run_program(velt_main: extern "C" fn() -> i32) -> i32 {
     // The executor in Velt runs the tasks left after `main` (std's `schedFinish`, or a JS host's
     // turns: #3905), in `velt_main` or after it returns.
-    let code = velt_main();
-    io::flush_stdout();
-    code
+    velt_main()
 }
 
 #[cfg(all(target_family = "wasm", not(test)))]

@@ -1,0 +1,44 @@
+// check: no leaks
+// A rest function cast to `() => R` (#4412) reached where the program can't follow the value: an
+// array element, a generic function's parameter, a conversion to another `() => R` first, a call
+// through `any`. Each passes its arguments on, as Node does; `===` still sees one function.
+type Zero<T> = () => T;
+interface Thunk {
+    (): string;
+    label: string;
+}
+
+function show(...args: unknown[]): string {
+    return "n=" + args.length + (args.length > 0 ? " " + String(args[0]) : "");
+}
+
+function widen<T>(f: () => T): (x: number) => T {
+    return f;
+}
+
+async function main(): Promise<void> {
+    const z = ((...args: unknown[]) => show(...args)) as Zero<string>;
+    const fs: Array<() => string> = [z];
+    const g: (a: number, b: number) => string = fs[0];
+    console.log(g(7, 8));
+    console.log(widen(z)(9));
+    const z2 = z;
+    console.log(z === z2, fs.includes(z));
+
+    const r: () => unknown = z;
+    const k: (a: number) => unknown = r;
+    console.log(k(1));
+
+    const a: any = z;
+    const h = a as (x: number, y: number) => string;
+    console.log(h(1, 2));
+    const t = ((...args: unknown[]) => show(...args)) as Thunk;
+    t.label = "t";
+    const b: any = t;
+    console.log(b(1, 2, 3), b());
+
+    const p = (async (...args: unknown[]) => show(...args)) as Zero<Promise<string>>;
+    const pa: (s: string) => Promise<string> = p;
+    console.log(await pa("async"));
+}
+await main();

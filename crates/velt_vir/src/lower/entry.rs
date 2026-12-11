@@ -30,13 +30,24 @@ use crate::vir::{self, BinOp, Function, Linkage, Operand, Place, Proj, Rvalue, T
 impl<'c, 'h> FnLower<'c, 'h> {
     pub(super) fn build_main(cx: &'c mut super::Cx<'h>) -> Function {
         let mut lw = FnLower::bare(cx, vec![]);
+        let native = !lw.cx.target.trim().starts_with("wasm");
+        // First thing on a native target, the process's own start (std's `processStart`): the C
+        // `main` only calls `velt_main` (velt_codegen_cl `entry.rs`). WebAssembly's start is the
+        // runtime's.
+        if native {
+            hooks::process_start(&mut lw).emit(&mut lw);
+        }
         // Before any string can be freed: the runtime's position cache reads std's epoch.
         lw.register_statics();
         // Before the first block: std's allocator sets mimalloc up, and its checking variant
         // reads its variables (`LowerOptions::heap_checks`). Every native build with the hooks:
         // one that links the shared runtime has a mimalloc of its own.
-        if lw.cx.heap_hooks && !lw.cx.target.trim().starts_with("wasm") {
+        if lw.cx.heap_hooks && native {
             hooks::heap_start(&mut lw).emit(&mut lw);
+        }
+        // Every exit (`endProcess`, std's and lowering's alike) reports and checks first.
+        if lw.cx.heap_checks {
+            lw.cx.heap_exit_hook();
         }
         // Before any object is allocated: an unset array field starts as this box (#4320).
         lw.init_undefined_array();
@@ -46,6 +57,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
         lw.mark_program_thread();
         // Whether stdout is a terminal, asked before any task can write (std/lang/hooks/stdout.velt).
         lw.init_output();
+        // In a program that hands C Velt code to call: the threads' stdout buffers are listed,
+        // for an uncaught error on a C library's thread (std/lang/hooks/stdout_threads.velt).
+        if lw.cx.hir.c_callbacks {
+            super::hook_calls::track_threads(&mut lw).emit(&mut lw);
+        }
         // `performance.now()`'s time origin, in a program that reads a clock: as near the start
         // of the process as Velt code gets (std/lang/hooks/clock.velt).
         let clock = velt_common::std_hooks::hook_index::clock_start;

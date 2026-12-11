@@ -1,0 +1,24 @@
+// An object literal's method using `this` read as a value through `any` (#4678) where the literal
+// goes into the `any` inside another value (an array's element, a field, a class's field, a
+// generic's type argument).
+interface Counter {
+  n: number;
+  twice(): number;
+}
+
+class Holder<T> {
+  constructor(public item: T) {}
+}
+
+class Box {
+  inner: Counter = { n: 8, twice(): number { return this.n * 2; } };
+}
+
+const xs: any = [{ n: 5, twice(): number { return this.n * 2; } }];
+console.log(xs[0].twice(), xs[0].twice.call(xs[0]));
+const o: any = { inner: { n: 6, twice(): number { return this.n * 2; } } };
+console.log(o.inner.twice(), o.inner.twice.call(o.inner));
+const h: any = new Holder({ n: 7, twice(): number { return this.n * 2; } });
+console.log(h.item.twice.call(h.item));
+const b: any = new Box();
+console.log(b.inner.twice.call(b.inner));

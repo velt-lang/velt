@@ -135,6 +135,17 @@ if (Test-Path $StdDir -PathType Container) {
     $env:VELT_BUILD_CACHE = "off"
     & (Join-Path $Out "bin\velt.exe") cache hooks --out (Join-Path $Out "lib\hooks")
     $HooksExit = $LASTEXITCODE
+    # The host of std's JSON generators (veltc generate/shipped.rs), so that a first build using
+    # JSON does not compile and link one.
+    if ($HooksExit -eq 0) {
+        & (Join-Path $Out "bin\velt.exe") cache generator-host --out (Join-Path $Out "lib\generate-host")
+        if ($LASTEXITCODE -ne 0) { $HooksExit = $LASTEXITCODE; Write-Warning "velt cache generator-host failed" }
+    }
+    # std's parsed files (velt_loader std_snapshot.rs), so that a first build does not parse std.
+    if ($HooksExit -eq 0) {
+        & (Join-Path $Out "bin\velt.exe") cache std-snapshot --out (Join-Path $Out "lib\std-snapshot")
+        if ($LASTEXITCODE -ne 0) { $HooksExit = $LASTEXITCODE; Write-Warning "velt cache std-snapshot failed" }
+    }
     if ($null -ne $SavedStd) { $env:VELT_STD = $SavedStd }
     if ($null -ne $SavedCache) { $env:VELT_BUILD_CACHE = $SavedCache } else { Remove-Item Env:VELT_BUILD_CACHE -ErrorAction SilentlyContinue }
     if ($HooksExit -ne 0) { throw "velt cache hooks failed (exit $HooksExit)" }

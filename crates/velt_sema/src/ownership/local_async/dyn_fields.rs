@@ -1,0 +1,137 @@
+//! The fields of a dynamic type that crossing objects hold (#4688): what the program stores in them
+//! (`super::graph`'s `fields`) crosses with the objects.
+
+use rustc_hash::{FxHashMap, FxHashSet};
+
+use crate::ctx::Ctx;
+use crate::hir::DefId;
+
+use super::containers::Containers;
+use super::graph::{untraced_field, Graph, Node, Why, CROSSES};
+use super::{types, Propagation};
+
+impl Propagation {
+    /// What the program stores in the dynamic fields of crossing objects crosses with them; whether
+    /// a flag changed.
+    pub(super) fn cross_fields(
+        &mut self,
+        cx: &mut Ctx,
+        g: &Graph,
+        below: &FxHashMap<DefId, Vec<DefId>>,
+        dynamic: types::Dynamic,
+    ) -> bool {
+        let mut changed = false;
+        for (name, w) in by_name(cx, dynamic.fields) {
+            // With no store of its own, only what an `any`'s member took (`Graph::any_stores`).
+            let nodes = match g.dyn_fields.get(&name) {
+                Some(&n) => vec![n],
+                None => g.any_stores_in(&name),
+            };
+            for n in nodes {
+                changed |= self.cross_stored(cx, g, n, w);
+            }
+        }
+        changed |= self.cross_any_stores(cx, g);
+        self.dynamic.extend(dynamic.holders);
+        let sent = std::mem::take(&mut self.sent);
+        if dynamic.containers.is_empty() && sent.is_empty() {
+            return changed;
+        }
+        let mut held = match self.containers.take() {
+            Some(c) => c,
+            None => Containers::find(cx, g, below),
+        };
+        for (name, w) in by_name(cx, dynamic.containers) {
+            let put = held.field(&name);
+            changed |= self.cross_put(cx, g, put, w, w);
+        }
+        for (n, w) in sent {
+            let Node::Local(d, l) = g.nodes[n] else {
+                continue;
+            };
+            let exact = Why {
+                via: Some(g.tys[n]),
+                ..w
+            };
+            let put = held.local(d, l);
+            changed |= self.cross_put(cx, g, put, w, exact);
+        }
+        self.containers = Some(held);
+        changed
+    }
+
+    /// What is stored in a member of an `any` crosses with the object, where the graph shows the
+    /// object crossing (`m.data = o; o.f = …`).
+    fn cross_any_stores(&mut self, cx: &Ctx, g: &Graph) -> bool {
+        let mut changed = false;
+        for s in &g.any_stores {
+            if self.flags[s.value] & CROSSES != 0 {
+                continue;
+            }
+            let mut seen = FxHashSet::default();
+            let mut work = vec![s.object];
+            let mut why = None;
+            while let Some(n) = work.pop() {
+                if !seen.insert(n) {
+                    continue;
+                }
+                if self.flags[n] & CROSSES != 0 {
+                    why = self.why[n];
+                    break;
+                }
+                work.extend(g.srcs[n].iter().map(|&(m, _)| m));
+            }
+            if let Some(w) = why {
+                changed |= self.cross_stored(cx, g, s.value, w);
+            }
+        }
+        changed
+    }
+
+    /// A container crosses, with what was `put` in it, for the reason `exact`; not known, anything
+    /// made dynamic may be, for the reason `any`.
+    fn cross_put(
+        &mut self,
+        cx: &Ctx,
+        g: &Graph,
+        put: Option<Vec<usize>>,
+        any: Why,
+        exact: Why,
+    ) -> bool {
+        let Some(put) = put else {
+            self.dynamic.push(any);
+            return false;
+        };
+        let mut changed = false;
+        for n in put {
+            changed |= self.cross_stored(cx, g, n, exact);
+        }
+        changed
+    }
+
+    /// The value of node `n`, stored in what crosses, crosses.
+    fn cross_stored(&mut self, cx: &Ctx, g: &Graph, n: usize, w: Why) -> bool {
+        if self.flags[n] & CROSSES != 0 {
+            return false;
+        }
+        self.set(n, CROSSES, Some(Why { field: None, ..w }));
+        if untraced_field(cx, g, n) {
+            self.dynamic.push(w);
+        }
+        true
+    }
+}
+
+/// The first reason for each name, in the order of the names.
+fn by_name(cx: &Ctx, all: Vec<(String, Why)>) -> Vec<(String, Why)> {
+    let mut best: FxHashMap<String, Why> = FxHashMap::default();
+    for (name, w) in all {
+        let old = best.entry(name).or_insert(w);
+        if w.before(old, cx) {
+            *old = w;
+        }
+    }
+    let mut out: Vec<_> = best.into_iter().collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}

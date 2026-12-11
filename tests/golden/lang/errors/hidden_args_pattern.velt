@@ -1,0 +1,9 @@
+// An arrow whose hidden parameter is a pattern gets no rest entry (#4681): its widening stays
+// reported (#3038).
+type Opts = { a: string };
+function main(): void {
+  const f: () => string = ({ a }: Opts = { a: "d" }) => a;
+  const g: (o: Opts) => string = f;
+  console.log(g({ a: "z" }));
+}
+main();

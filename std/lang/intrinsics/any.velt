@@ -56,6 +56,10 @@ export declare function anyMethodCalled(name: string): bool;
 @intrinsic
 export declare function anyIsList(value: any): bool;
 
+/** The target of the `Proxy` `value` holds, else `value` itself. */
+@intrinsic
+export declare function anyProxyTarget(value: any): any;
+
 /**
  * `1` when `value` holds a number that is `0`, `-1` for a `-0` (of any number type), `0` for
  * anything else. Lowered inline: for a `number` a test of the descriptor and two compares.

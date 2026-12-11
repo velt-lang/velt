@@ -1,0 +1,12 @@
+closure_sent_through_any_member.velt:32:5: error: this closure modifies captured `n`, so it must stay on the task that created it
+closure_sent_through_any_member.velt:9:11: but it is sent on a channel here
+closure_sent_through_any_member.velt:36:5: error: this closure modifies captured `n`, so it must stay on the task that created it
+closure_sent_through_any_member.velt:17:5: but it is sent on a channel here
+closure_sent_through_any_member.velt:41:5: error: this closure modifies captured `n`, so it must stay on the task that created it
+closure_sent_through_any_member.velt:22:9: but it is sent on a channel here
+closure_sent_through_any_member.velt:45:7: error: this closure modifies captured `n`, so it must stay on the task that created it
+closure_sent_through_any_member.velt:22:9: but it is sent on a channel here
+closure_sent_through_any_member.velt:49:5: error: this closure modifies captured `n`, so it must stay on the task that created it
+closure_sent_through_any_member.velt:22:9: but it is sent on a channel here
+closure_sent_through_any_member.velt:52:5: error: this closure modifies captured `n`, so it must stay on the task that created it
+closure_sent_through_any_member.velt:22:9: but it is sent on a channel here

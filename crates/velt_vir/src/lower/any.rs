@@ -247,6 +247,9 @@ impl FnLower<'_, '_> {
             self.call_glue(Glue::BitsEq, ty, vec![x, y])
         } else if let Some(v) = self.any_bigint_same(a, b, ty) {
             v
+        } else if let Some(v) = self.this_fn_same(a, b, ty) {
+            // Two reads of one literal's method (literal_method.rs).
+            v
         } else if self.cx.is_class(ty) || self.cx.boxed(ty) {
             let (x, y) = (
                 Operand::Copy(Place::local(a)),

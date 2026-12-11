@@ -1,0 +1,60 @@
+// check: no leaks
+// A function taking optional or defaulted parameters past the function type it is a value of
+// (#3038's hides) keeps them (#4681): a later call through `any`, through another type of the same
+// arity first, or through an array element or a generic parameter that widens it, passes the
+// arguments on, as Node does. A call through the declared type passes none.
+function widen<T>(f: () => T): (x: number) => T {
+    return f;
+}
+
+// A member call through `any` of a field holding one, of a class and of an interface.
+class Holder {
+    f: () => string = (x?: number) => "field " + x;
+}
+
+interface Has {
+    f: () => string;
+}
+
+// One that replaces itself in its field while it runs, and reads its capture after.
+class Swap {
+    tag: string = "t";
+    f: () => string;
+    constructor() {
+        this.f = (x?: number) => {
+            this.f = () => "new";
+            return this.tag + x;
+        };
+    }
+}
+
+function main(): void {
+    const f: () => string = (x?: number) => "x=" + x;
+    const a: any = f;
+    console.log((a as (x: number) => string)(5), a(6), f());
+    const r: () => unknown = f;
+    const g: (x: number) => unknown = r;
+    console.log(g(7));
+
+    const d: () => number = (k: number = 10) => k * 2;
+    const fs: Array<() => number> = [d];
+    const dd: (k: number) => number = fs[0];
+    console.log(dd(4), d(), widen(d)(3));
+
+    const two: (a: number) => string = (a: number, b?: string) => a + ":" + b;
+    const t2: (a: number, b: string) => string = [two][0];
+    console.log(t2(1, "z"), two(2));
+
+    const h = new Holder();
+    const ha: any = h;
+    const hf: any = h.f;
+    console.log(ha.f(3), h.f(), hf(5));
+    const o: Has = { f: (x?: number) => "iface " + x };
+    const oa: any = o;
+    const k = "f";
+    console.log(oa.f(3), oa[k](4), o.f());
+    const s = new Swap();
+    const sa: any = s;
+    console.log(sa.f(1), sa.f(2));
+}
+main();

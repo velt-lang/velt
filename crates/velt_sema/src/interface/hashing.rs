@@ -44,7 +44,7 @@ impl<'p> Hashing<'p> {
             Some(Def::Enum(e)) => &e.name,
             Some(Def::Global(g)) => &g.name,
             Some(Def::Interface(i)) => &i.name,
-            None => "",
+            Some(Def::Absent) | None => "",
         }
     }
 
@@ -213,6 +213,12 @@ impl<'p> Hashing<'p> {
         let wraps = p.fn_wrappers.get(&d).map(|w| match w {
             hir::FnWrapped::Local(l) => (0u8, l.0 as u64, None, vec![]),
             hir::FnWrapped::Fn(f, args) => (1, 0, Some(self.name(*f)), self.tys(args)),
+            hir::FnWrapped::Rest(l) => (2, l.0 as u64, None, vec![]),
+            hir::FnWrapped::Hidden(e) => (3, 0, Some(self.name(*e)), vec![]),
+            hir::FnWrapped::Entry(h) => (4, 0, Some(self.name(*h)), vec![]),
+            hir::FnWrapped::HiddenLocal(l, e) => (5, l.0 as u64, Some(self.name(*e)), vec![]),
+            // The entry is a closure of the wrapper's function, named after it.
+            hir::FnWrapped::HiddenFn(f, args, _) => (6, 0, Some(self.name(*f)), self.tys(args)),
         });
         wraps.hash(&mut s);
         p.lock_free_callbacks.contains(&d).hash(&mut s);
@@ -246,7 +252,7 @@ impl<'p> Hashing<'p> {
     /// One definition other than a function: its name and hash.
     pub fn declaration(&mut self, d: &Def) -> Option<(String, u64)> {
         Some(match d {
-            Def::Fn(_) => return None,
+            Def::Fn(_) | Def::Absent => return None,
             Def::ExternFn(f) => {
                 let hir::ExternFnDef {
                     name,

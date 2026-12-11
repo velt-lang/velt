@@ -4,7 +4,7 @@
 // outside the leak counters (`#symbol-record`, std/imports.velt; record_mem_js.velt for the
 // browser).
 
-import { Ptr } from "velt/ffi";
+import { Ptr } from "velt/ffi/ptr";
 
 declare c("c") function calloc$symbol(n: usize, size: usize): Ptr<u8> | null;
 

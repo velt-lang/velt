@@ -4,7 +4,7 @@
 // task's root is done (sched_run.velt `rootDone`) or panicked under a catch (`rootPanicked`,
 // sched_node_catch.velt).
 
-import { export as cExport } from "velt/ffi";
+import { export as cExport } from "velt/ffi/export";
 import { exportedAddress, fnAddress, inline, noInline, stateDrop } from "velt/lang/intrinsics";
 import * as dbg from "./sched_debug";
 import * as lk from "./sched_lock";
@@ -18,8 +18,7 @@ import * as lt from "./sched_task_lost";
 import * as wk from "./sched_wake";
 import * as hl from "./sched_handed_later";
 import { flushForExit } from "./stdout";
-
-declare function velt_rt_exit(code: i32): never;
+import { endProcess } from "./exit";
 
 /**
  * `rootDone`'s join slot of task `k` while other threads may reach it: the operation of kind
@@ -312,7 +311,7 @@ export function panickedEnd(e: usize, k: usize, kind: u32): void {
 @noInline
 function uncaught(): never {
   flushForExit();
-  velt_rt_exit(101);
+  endProcess(101);
 }
 
 /**

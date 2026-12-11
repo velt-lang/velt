@@ -1,0 +1,14 @@
+// An object literal's method read as a value through `any` twice is one value, as the function
+// stored in Node (#4678): `===`, `Reflect.get` and a `Set` agree; its `length` and `name` are the
+// method's.
+const o: any = { n: 1, m(x: number, y: number): number { return this.n + x + y; } };
+console.log(o.m === o.m);
+console.log(Reflect.get(o, "m", o) === o.m);
+const s = new Set<any>();
+s.add(o.m);
+console.log(s.has(o.m), s.size);
+s.add(o.m);
+console.log(s.size);
+const o2: any = { n: 1, m(x: number, y: number): number { return this.n + x + y; } };
+console.log(o.m === o2.m);
+console.log(o.m.length, o.m.name);

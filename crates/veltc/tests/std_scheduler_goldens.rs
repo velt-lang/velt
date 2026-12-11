@@ -250,8 +250,8 @@ function main() {
 }
 "#;
 
-/// The uncaught exit of a program sema found running nothing on the executor calls the runtime's
-/// `velt_rt_exit`, not the executor's `sched_exit`, whose module isn't loaded then (#2880: its
+/// The uncaught exit of a program sema found running nothing on the executor calls std's
+/// `processExit`, not the executor's `sched_exit`, whose module isn't loaded then (#2880: its
 /// call was an internal compiler error), with std on demand and with std up front
 /// (`VELT_EAGER_STD=1`, where the module is loaded but its hooks left unchecked).
 #[test]

@@ -28,7 +28,7 @@
 // finds something pending and wakes it to ask again. A worker that never parks (code that keeps
 // yielding) wakes it every I/O tick, and after a second it runs, as the runtime's patience does.
 
-import { export as cExport } from "velt/ffi";
+import { export as cExport } from "velt/ffi/export";
 import {
   exportedAddress,
   fnAddress,

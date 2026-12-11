@@ -142,15 +142,15 @@ pub(super) fn call_capturing(main: extern "C" fn() -> i32) -> (i32, String) {
 /// The stub runtime: rt functions plus the libc/libm symbols Cranelift may call.
 pub(super) fn stub_symbols() -> [(&'static str, *const u8); 23] {
     [
-        ("velt_rt_write_str", rt_write_str as *const u8),
+        ("velt_test_write_str", rt_write_str as *const u8),
         ("velt_test_write_i64", rt_write_i64 as *const u8),
         ("velt_test_write_u64", rt_write_u64 as *const u8),
         ("velt_test_write_f64", rt_write_f64 as *const u8),
-        ("velt_rt_write_bool", rt_write_bool as *const u8),
-        ("velt_rt_write_byte", rt_write_byte as *const u8),
-        ("velt_rt_flush", rt_flush as *const u8),
+        ("velt_test_write_bool", rt_write_bool as *const u8),
+        ("velt_test_write_byte", rt_write_byte as *const u8),
+        ("velt_test_flush", rt_flush as *const u8),
         ("velt_test_panic", rt_panic as *const u8),
-        ("velt_rt_exit", rt_exit as *const u8),
+        ("velt_test_exit", rt_exit as *const u8),
         ("velt_rt_alloc", rt_alloc as *const u8),
         ("velt_rt_free", rt_free as *const u8),
         ("velt_test_str_from_i64", rt_str_from_i64 as *const u8),
