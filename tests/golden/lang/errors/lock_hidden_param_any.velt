@@ -1,0 +1,7 @@
+// A function whose hidden parameter makes a call through `any` pass its arguments in an array: an
+// error where the first is a lock, which the array would hold a copy of (it was a compiler crash).
+function main() {
+  const f: (m: Mutex<number>) => string = (m, x = 5) => "x=" + x;
+  const a: any = f;
+  console.log(a(1));
+}

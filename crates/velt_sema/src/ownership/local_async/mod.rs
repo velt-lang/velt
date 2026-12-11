@@ -565,6 +565,8 @@ struct Propagation {
     /// What the containers of dynamic values hold, and the local ones that cross (#4713).
     containers: Option<containers::Containers>,
     sent: Vec<(usize, Why)>,
+    /// Crossing nodes that get an element of a container (`Graph::reads`).
+    reads: Vec<(usize, Why)>,
 }
 
 impl Propagation {
@@ -595,6 +597,7 @@ impl Propagation {
             lit_targets: None,
             containers: None,
             sent: vec![],
+            reads: vec![],
         }
     }
 
@@ -720,16 +723,8 @@ impl Propagation {
                 self.set(c, CROSSES, Some(w));
             }
         }
-        // A crossing value of a dynamic type that the graph can't trace (`for (const k of KEPT)`
-        // over an `unknown[]`) holds what was made dynamic (#2865); one it traces crosses where
-        // its values come from instead.
-        let untraced = graph::untraced_value(cx, g, n) || g.std_fed.binary_search(&n).is_ok();
-        if f == CROSSES && untraced && types::dynamic_root(cx, ty) {
-            let held = matches!(g.nodes[n], Node::Local(..)) && containers::followed(cx, ty);
-            match held {
-                true => self.sent.push((n, w)),
-                false => self.dynamic.push(w),
-            }
+        if f == CROSSES {
+            self.cross_dynamic(cx, g, n, w);
         }
         // What flowed in from places the graph does not follow, with the types it had there:
         // a generic parameter's node gets its callers' concrete types.

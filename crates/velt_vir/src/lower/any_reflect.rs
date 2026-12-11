@@ -11,6 +11,7 @@
 //! | `OP_NAME` | `*text` = the name of entry `index` | 0 |
 //! | `OP_VALUE` | `*value` = the value of entry `index` | 0 |
 //! | `OP_HOOK` | `*value` = what the class's `toJSON(*text)` returns (`undefined` without one); for a proxy, the value its traps give (`Proxy[PROXY_JSON]`); for a `Map` or `Record` with string keys and `*text` = U+0001 `size`, its live entries' count | 0 |
+//! | `OP_OPTIONAL` | | 1 when entry `index` is a field that may be absent (an object or struct type's optional field, not a class's; read from the type: no getter runs), else 0 |
 //!
 //! Entries: the fields of an object, class or struct in JavaScript's key order (ES private
 //! fields, symbol keys and functions left out; an object literal's getter is run for its
@@ -48,6 +49,7 @@ pub(super) const OP_COUNT: i128 = 1;
 pub(super) const OP_NAME: i128 = 2;
 pub(super) const OP_VALUE: i128 = 3;
 pub(super) const OP_HOOK: i128 = 4;
+pub(super) const OP_OPTIONAL: i128 = 5;
 
 /// The key `OP_HOOK` answers a `Map`'s or `Record`'s live entries' count for (no `toJSON` call
 /// passes it: JSON keys are what a program writes, and this one starts with U+0001).
@@ -120,7 +122,7 @@ impl FnLower<'_, '_> {
         let mut index = cint(0, Ty::U64);
         let mut text_arg = self.addr(Place::local(text));
         match (op, arg) {
-            (OP_NAME | OP_VALUE, Some((t, v))) => {
+            (OP_NAME | OP_VALUE | OP_OPTIONAL, Some((t, v))) => {
                 let vt = self.cx.ty(t);
                 index = self.cast_to(v, vt, Ty::U64);
             }
@@ -143,6 +145,10 @@ impl FnLower<'_, '_> {
         match op {
             OP_INFO | OP_NAME => self.owned_result(Some(text), str_ty),
             OP_COUNT => self.rvalue_temp(Ty::I64, Rvalue::Cast(Operand::Copy(out), Ty::I64)),
+            OP_OPTIONAL => {
+                let ne = Rvalue::Binary(BinOp::Ne, Operand::Copy(out), cint(0, Ty::U64));
+                self.rvalue_temp(Ty::Bool, ne)
+            }
             _ => {
                 let _ = ty;
                 self.owned_result(Some(value), any)
@@ -220,8 +226,8 @@ impl FnLower<'_, '_> {
             self.any_subclass_dispatch_as(Glue::AnyReflect, ty, d, args, (Ty::U64, UNLISTED));
         }
         let entries = self.reflect_entries(ty);
-        let blocks: Vec<vir::BlockId> = (0..5).map(|_| self.new_block()).collect();
-        let cases = (0..5).map(|i| (i as i128, blocks[i])).collect();
+        let blocks: Vec<vir::BlockId> = (0..6).map(|_| self.new_block()).collect();
+        let cases = (0..6).map(|i| (i as i128, blocks[i])).collect();
         self.terminate(Terminator::Switch {
             value: Operand::Copy(Place::local(op)),
             cases,
@@ -247,6 +253,13 @@ impl FnLower<'_, '_> {
         // Value.
         self.switch_to(blocks[OP_VALUE as usize]);
         self.reflect_entry(data, index, ty, &entries, None, Some(&vp));
+        // Optional: asked of a type with an optional field only (else no entry is one).
+        self.switch_to(blocks[OP_OPTIONAL as usize]);
+        if self.lists_optional(&entries) {
+            self.reflect_entry(data, index, ty, &entries, None, None);
+        } else {
+            self.ret_u64(0);
+        }
         // Hook.
         self.switch_to(blocks[OP_HOOK as usize]);
         if self.is_proxy(ty) {
@@ -492,7 +505,7 @@ impl FnLower<'_, '_> {
                     if let Some(vp) = value {
                         self.reflect_field_value(data, ty, f, &name, vp);
                     }
-                    self.ret_u64(0);
+                    self.ret_field(*d, f, text, value);
                 }
                 self.switch_to(none);
                 self.reflect_nothing(text, value);
@@ -613,6 +626,31 @@ impl FnLower<'_, '_> {
             self.any_nothing_into(Nothing::Undefined, vp);
         }
         self.ret_u64(0);
+    }
+
+    /// Returns from the entry block of field `f` of `d`: 0 once its name or value is written;
+    /// asked neither (`OP_OPTIONAL`), 1 for a field that may be absent.
+    fn ret_field(&mut self, d: DefId, f: u32, text: Option<&Place>, value: Option<&Place>) {
+        let asked = text.is_none() && value.is_none();
+        self.ret_u64(i128::from(asked && self.may_be_absent(d, f)));
+    }
+
+    /// Whether field `f` of `d` may be absent, as `Object.keys` lists it (any_keys.rs): an
+    /// optional or out-of-line field of an object or struct type. A class's optional field is an
+    /// own property holding `undefined` (ES2022 class fields), so it is always there.
+    fn may_be_absent(&self, d: DefId, f: u32) -> bool {
+        let a = self.cx.adt_def(d);
+        let field = &a.fields[f as usize];
+        a.kind != hir::AdtKind::Class && (field.optional || field.cell)
+    }
+
+    /// Whether `entries` list a field that may be absent (`OP_OPTIONAL`).
+    fn lists_optional(&self, entries: &Entries) -> bool {
+        let (d, fields) = match entries {
+            Entries::Fields(d, fields) | Entries::Elements(d, _, fields) => (*d, fields),
+            _ => return false,
+        };
+        fields.iter().any(|&f| self.may_be_absent(d, f))
     }
 
     /// A share of the value at `p` (of type `t`) boxed into `out`; `absent`: a `T | null` that

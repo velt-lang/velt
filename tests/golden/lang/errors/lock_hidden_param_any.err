@@ -1,0 +1,1 @@
+lock_hidden_param_any.velt:5:18: error: this shares a `Mutex` held by value, which would make it a second lock

@@ -1,0 +1,82 @@
+// An object whose field of type `any` holds an element of a container crosses to another task with
+// what the program put in that container (#4713, lang/errors/closure_in_sent_element). A closure
+// made `any` elsewhere, which changes what it captured, stays on its task.
+import { channel } from "velt/sync";
+
+class Msg {
+  data: any = null;
+  list: unknown[] = [];
+  byName: Map<string, any> = new Map();
+}
+
+class Kept {
+  all: any[] = [];
+}
+
+function first(xs: any[]): any {
+  return xs[0];
+}
+
+async function main() {
+  let clicks = 0;
+  const props: any = {
+    onClick: () => {
+      clicks += 1;
+    },
+  };
+  const handlers: any[] = [props.onClick];
+  const ch = channel<Msg>(1);
+  const t = spawn(
+    (async () => {
+      const m = await ch.receive();
+      return m === null ? "" : `${m.data} ${m.list.length} ${m.byName.size}`;
+    })(),
+  );
+  const m = new Msg();
+
+  const xs: any[] = [1, "two"];
+  m.data = xs[0];
+  m.data = xs.at(1) ?? xs[0];
+  m.data = first(xs);
+  m.list.push(xs[0]);
+  m.byName.set("x", xs[1]);
+  const [a, b] = xs;
+  m.data = a;
+  m.list.push(b);
+  for (const x of xs) {
+    m.data = x;
+  }
+  xs.forEach((x, i) => {
+    if (i === 0) {
+      m.data = x;
+    }
+    m.list.push(x);
+  });
+  m.data = xs.find((x) => x === 1);
+  m.data = xs.pop();
+
+  const map = new Map<string, any>([["k", 3]]);
+  m.data = map.get("k");
+  for (const [k, v] of map) {
+    m.list.push(k);
+    m.data = v;
+  }
+  map.forEach((v) => {
+    m.data = v;
+  });
+  const set = new Set<any>([4]);
+  for (const x of set) {
+    m.data = x;
+  }
+  const rec: Record<string, any> = { r: 5 };
+  m.data = rec["r"];
+  const kept = new Kept();
+  kept.all.push(6);
+  m.data = kept.all[0];
+  const pair: [string, any] = ["p", 7];
+  m.data = pair[1];
+
+  await ch.send(m);
+  handlers[0]();
+  console.log(await t, clicks);
+}

@@ -22,58 +22,6 @@ import {
 // replacer's result needs starts (`jsonReplacerDepthNow`).
 const JSON_REPLACER_DEPTH = new ThreadLocal<i64>(0);
 
-// What a replacer declared with `any` returned, when it was walked through itself already
-// (`jsonOfAny`, std/prelude/json/layout.velt): 1 from when that walk ended (`jsonResultWalked`)
-// until the walk that called the replacer takes the result as it is (`jsonResultTaken`); 2 (a
-// `TypeError`) or 3 (a `RangeError`) when that walk threw, until the walk takes the `null`
-// returned instead and throws it (`jsonResultError`); otherwise 0.
-const JSON_RESULT = new ThreadLocal<u64>(0);
-
-/** The replacer's result about to be returned has been walked already (`jsonResultTaken`). */
-export function jsonResultWalked(): void {
-  JSON_RESULT.set(1);
-}
-
-/** The walk of the replacer's result threw (`range`: a `RangeError`, else a `TypeError`). */
-export function jsonResultFailed(range: bool): void {
-  JSON_RESULT.set(range ? 3 : 2);
-}
-
-/** Whether the replacer's result just taken was walked already (`jsonResultWalked`; once). */
-function jsonResultTaken(): bool {
-  if (JSON_RESULT.get() != 1) {
-    return false;
-  }
-  JSON_RESULT.set(0);
-  return true;
-}
-
-/**
- * What the walk of the replacer's result just taken threw (`jsonResultFailed`; once): 1 for a
- * `TypeError`, 2 for a `RangeError`, else 0.
- */
-function jsonResultError(): u64 {
-  const s = JSON_RESULT.get();
-  if (s != 2 && s != 3) {
-    return 0;
-  }
-  JSON_RESULT.set(0);
-  return s - 1;
-}
-
-/**
- * The state above when `JSON.stringify(value, replacer)` starts, for `jsonResultRestore`: a call
- * made inside another one's walk leaves that walk's state as it was.
- */
-export function jsonResultSave(): u64 {
-  return JSON_RESULT.get();
-}
-
-/** Ends what `JSON.stringify(value, replacer)` did to the state above (`s`: `jsonResultSave`). */
-export function jsonResultRestore(s: u64): void {
-  JSON_RESULT.set(s);
-}
-
 /** Throws Node's stack overflow `RangeError` past the replacer walk's depth limit. */
 export function jsonReplacerDepth(depth: i64): void {
   if (jsonCallbackDeep(depth)) {
@@ -157,19 +105,32 @@ export function jsonReplaced(
   return jsonReplacedMembers(r, replacer, depth);
 }
 
-/**
- * Member `key` of the object `view`, plain data, replaced and set in `out` (left out when the
- * replacer returns `undefined`): one call per plain member of the generated walk.
- */
-@noInline
-export function jsonReplacedField(
-  out: JsonValue,
-  view: JsonValue,
-  key: string,
-  replacer: JsonReplacer,
-  depth: i64,
-): void {
-  setRevived(out, key, jsonReplaced(key, view.get(key)!, replacer, depth));
+// The largest integer every `f64` up to it holds exactly: 2^53.
+const EXACT_INTEGER: i64 = 9007199254740992;
+
+/** The replacer's view of a float, as `appendJsonNumber` writes it: `null` when not finite. */
+export function jsonFloatView(x: f64): JsonValue {
+  if (x != x || x == Infinity || x == -Infinity) {
+    return JsonValue.of(null);
+  }
+  // `-0` is written `0`.
+  return JsonValue.of(x == 0 ? 0 : x);
+}
+
+/** The replacer's view of an integer: its text read when an `f64` can't hold it exactly. */
+export function jsonIntView(n: i64): JsonValue {
+  if (n <= EXACT_INTEGER && n >= -EXACT_INTEGER) {
+    return JsonValue.of(n as f64);
+  }
+  return jsonReplacerView(null, `${n}`);
+}
+
+/** The replacer's view of an unsigned integer (`jsonIntView`). */
+export function jsonUintView(n: u64): JsonValue {
+  if (n <= (EXACT_INTEGER as u64)) {
+    return JsonValue.of(n as f64);
+  }
+  return jsonReplacerView(null, `${n}`);
 }
 
 /** A `null` under `key` replaced (`raw`: its view in its parent's, if that holds it). */
@@ -186,17 +147,9 @@ export function jsonReplacedNull(
   return jsonReplacedMembers(r, replacer, depth);
 }
 
-/**
- * `r`, the replacer's result at `depth`, with its members replaced in turn; as it is when that
- * was done already (what a replacer declared with `any` returned is walked through that value
- * itself, as Node walks it: `jsonResultTaken`, #3871); a `null` for one whose walk threw is that
- * error (`jsonResultError`).
- */
+/** `r`, the replacer's result at `depth`, with its members replaced in turn. */
 export function jsonReplacedMembers(r: JsonValue, replacer: JsonReplacer, depth: i64): JsonValue {
   if (r.isArray()) {
-    if (jsonResultTaken()) {
-      return r;
-    }
     const out = JsonValue.array();
     const n = r.len();
     for (let i: i64 = 0; i < n; i++) {
@@ -206,24 +159,12 @@ export function jsonReplacedMembers(r: JsonValue, replacer: JsonReplacer, depth:
     return out;
   }
   if (r.isObject()) {
-    if (jsonResultTaken()) {
-      return r;
-    }
     const out = JsonValue.object();
     for (const k of r.keys()) {
       const e = jsonReplaced(k, r.get(k)!, replacer, depth + 1);
       setRevived(out, k, e);
     }
     return out;
-  }
-  if (r.isNull()) {
-    const thrown = jsonResultError();
-    if (thrown == 1) {
-      throw new TypeError("Converting circular structure to JSON");
-    }
-    if (thrown == 2) {
-      throw jsonCallbackTooDeep();
-    }
   }
   return r;
 }

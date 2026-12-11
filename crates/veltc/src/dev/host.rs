@@ -1,5 +1,5 @@
 //! `velt dev --host`: compile the program to VIR, JIT-compile it with Cranelift and run it in
-//! this process with the runtime linked into `velt` (`velt_rt_host`). The supervisor starts one
+//! this process, allocating with `velt`'s own mimalloc (`process_statics`). The supervisor starts one
 //! host per version and stops it before the next; a crash or `process.exit` ends only the host.
 //!
 //! Under the supervisor (`VELT_DEV_SOCKET` set) the host reports its build (ok or failed, plus

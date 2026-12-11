@@ -87,6 +87,51 @@ impl FnCx<'_, '_> {
             Some(a) => self.with_callback(a, expected, name),
             None => self.expr(arg, Some(expected), Want::Borrow),
         };
+        // The callback runs under the lock and cannot throw (#4739): a function value whose type
+        // throws (`m.with(step)`, or an arrow typed by what a trap throws) converts as to any
+        // function type without `throws`, which reports it, or makes a typed proxy's trap errors
+        // uncaught. Unconverted, lowering would call it as a function that returns no error.
+        let f = match self.cx.ty.kind(f.ty).clone() {
+            // Lowering passes the value as the first argument, which a function with a rest
+            // parameter (`(...xs: T[]) => R`) would take as its whole rest array.
+            TyKind::FnPtr { rest: true, .. } => {
+                self.cx.error(
+                    Diagnostic::error(
+                        format!("the function passed to `{name}` has a rest parameter"),
+                        f.span,
+                    )
+                    .with_note(format!(
+                        "it gets the locked value as its one argument; pass an arrow that calls it, `{name}((v) => f(v))`"
+                    )),
+                );
+                return self.error_expr(span);
+            }
+            TyKind::FnPtr {
+                params,
+                ret,
+                throws,
+                rest: false,
+            } if params == [value] && throws != self.cx.ty.never => {
+                let want = self.cx.ty.fn_ptr(params, ret);
+                match self.try_coerce(f, want) {
+                    Ok(f) => f,
+                    Err(f) => {
+                        let e = self.cx.display(throws);
+                        self.cx.error(
+                            Diagnostic::error(
+                                format!("the function passed to `{name}` throws `{e}`"),
+                                f.span,
+                            )
+                            .with_note(format!(
+                                "it runs while the lock is held and cannot throw; catch the error inside it, or call `{name}` with an arrow whose body catches it"
+                            )),
+                        );
+                        return self.error_expr(span);
+                    }
+                }
+            }
+            _ => f,
+        };
         let ret = match self.cx.ty.kind(f.ty).clone() {
             TyKind::FnPtr { params, ret, .. } if params == [value] => ret,
             TyKind::Error => return self.error_expr(span),

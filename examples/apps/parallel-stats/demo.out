@@ -1,0 +1,5 @@
+n = 10000
+min 0.12, median 488.75, max 999.95
+quartiles 245.79 and 733.73
+at least 900, per quarter: 251, 223, 222, 262
+at least 900 in all: 958

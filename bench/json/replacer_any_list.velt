@@ -1,0 +1,21 @@
+// `JSON.stringify(value, replacer)` of an `any` holding an array of plain data, whose view the
+// replacer keeps: the walk of its elements, which checks each against the array's length as it
+// is then (bench/json/rows_ab.sh).
+function keep(k: string, v: any): any {
+  return v;
+}
+
+function main(): void {
+  const xs: f64[] = [];
+  for (let i: i64 = 0; i < 200; i++) {
+    xs.push((i as f64) * 1.5);
+  }
+  const top: any = xs;
+  let total = 0;
+  for (let round: i64 = 0; round < 200; round++) {
+    total += JSON.stringify(top, keep).length;
+  }
+  console.log(total);
+}
+
+main();
