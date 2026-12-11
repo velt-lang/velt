@@ -106,6 +106,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("anyReflectHook", Op(I::AnyReflectHook)),
     ("anyReflectInfo", Op(I::AnyReflectInfo)),
     ("anyReflectName", Op(I::AnyReflectName)),
+    ("anyReflectOptional", Op(I::AnyReflectOptional)),
     ("anyReflectValue", Op(I::AnyReflectValue)),
     ("identity", Op(I::Identity)),
     ("isTypedProxy", Op(I::IsTypedProxy)),

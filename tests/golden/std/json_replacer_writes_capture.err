@@ -1,0 +1,3 @@
+json_replacer_writes_capture.velt:13:25: error: cannot use `root` here: this call may modify it through another argument
+  = note: the function value this call gets runs while the call reads its other arguments: it may read them through what it captures, not change them (a `JSON.stringify` replacer may read the value being written, not change it); change them before or after the call
+json_replacer_writes_capture.velt:21:25: error: cannot use `root` here: this call may modify it through another argument

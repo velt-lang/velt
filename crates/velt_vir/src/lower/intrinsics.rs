@@ -556,6 +556,9 @@ impl FnLower<'_, '_> {
             (I::AnyReflectName, [a, i]) => {
                 self.any_reflect(a, super::any_reflect::OP_NAME, Some(i), ty)
             }
+            (I::AnyReflectOptional, [a, i]) => {
+                self.any_reflect(a, super::any_reflect::OP_OPTIONAL, Some(i), ty)
+            }
             (I::AnyReflectValue, [a, i]) => {
                 self.any_reflect(a, super::any_reflect::OP_VALUE, Some(i), ty)
             }

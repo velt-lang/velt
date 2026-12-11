@@ -10,6 +10,7 @@ mod consts;
 mod export;
 mod known;
 mod layout;
+mod lent;
 mod modifies;
 pub(crate) mod own;
 mod scope;
@@ -28,6 +29,7 @@ pub(crate) use consts::path_of;
 pub(crate) use export::throws as export_throws;
 pub(crate) use known::{intrinsics, Inline, Variant, VariantCond, VariantTest};
 pub(crate) use layout::transparent_field;
+pub(crate) use lent::apply as apply_lent;
 pub(crate) use modifies::apply as apply_modifies;
 pub(crate) use scope::Scopes;
 
