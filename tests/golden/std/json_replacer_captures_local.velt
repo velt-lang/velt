@@ -1,0 +1,100 @@
+// A replacer that reads the local variable being written, captured by the arrow (#3943): the walk
+// only lends the value and the replacer, so the arrow need not own what it captures. Returning
+// the value again inside itself is Node's circular-structure `TypeError`.
+class Tree {
+  name: string;
+  kids: Tree[] = [];
+  constructor(n: string) {
+    this.name = n;
+  }
+}
+
+interface Link {
+  name: string;
+  next: Link | null;
+}
+
+function tryIt(label: string, f: () => string): void {
+  try {
+    console.log(label, f());
+  } catch (e) {
+    // Velt's depth `RangeError` explains itself after Node's text: the name is enough here.
+    const err = e as Error;
+    console.log(label, err.name, err.name == "RangeError" ? "" : err.message.split("\n")[0]);
+  }
+}
+
+function readsIt(): string {
+  const root = new Tree("root");
+  root.kids.push(new Tree("leaf"));
+  return JSON.stringify(root, (k: string, v: any): any => (k === "name" ? `${v}/${root.kids.length}` : v));
+}
+
+function typed(): string {
+  const root = new Tree("root");
+  return JSON.stringify(root, (k: string, v: JsonValue): JsonValue | undefined =>
+    k === "name" ? JsonValue.of(root.name.length) : v,
+  );
+}
+
+function spaced(): string {
+  const root = new Tree("r");
+  return JSON.stringify(root, (k: string, v: any): any => (k === "kids" ? root.name : v), 2);
+}
+
+function stored(): string {
+  const root = new Tree("r");
+  const r = (k: string, v: any): any => (k === "name" ? root.kids.length : v);
+  return JSON.stringify(root, r);
+}
+
+function nested(): string {
+  const root = new Tree("outer");
+  return JSON.stringify(root, (k: string, v: any): any => {
+    if (k !== "kids") {
+      return v;
+    }
+    try {
+      return JSON.stringify(root, (k2: string, v2: any): any => (k2 === "kids" ? undefined : v2));
+    } catch (e) {
+      return "failed";
+    }
+  });
+}
+
+// A replacer of type `Function` (called with the holder as `this`) whose call writes the value
+// it is inside again, through another walk of its own.
+const top = new Tree("top");
+function againThis(this: any, k: string, v: any): any {
+  if (k !== "kids") {
+    return v;
+  }
+  try {
+    return JSON.stringify(top, (k2: string, v2: any): any => (k2 === "kids" ? undefined : v2));
+  } catch (e) {
+    return "failed";
+  }
+}
+
+function cycles(): void {
+  const root = new Tree("root");
+  root.kids.push(new Tree("kid"));
+  const rec: Record<string, any> = { a: 1 };
+  const arr: any[] = [1, 2];
+  const link: Link = { name: "n", next: null };
+  tryIt("class", () => JSON.stringify(root, (k: string, v: any): any => (k === "kids" ? { up: root } : v)));
+  tryIt("record", () => JSON.stringify(rec, (k: string, v: any): any => (k === "a" ? { back: rec } : v)));
+  tryIt("array", () => JSON.stringify(arr, (k: string, v: any): any => (k === "0" ? [arr] : v)));
+  tryIt("iface", () => JSON.stringify(link, (k: string, v: any): any => (k === "next" ? { deep: { n: link } } : v)));
+  tryIt("self", () => JSON.stringify(root, (k: string, v: any): any => (k === "name" ? root.kids[0] : v)));
+}
+
+function main(): void {
+  console.log(readsIt());
+  console.log(typed());
+  console.log(spaced());
+  console.log(stored());
+  console.log(nested());
+  console.log(JSON.stringify(top, againThis));
+  cycles();
+}

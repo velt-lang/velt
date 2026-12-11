@@ -381,14 +381,18 @@ pub fn tls_module(path: &str) -> bool {
 /// `jsonStringifyReplaced` demands with a `hookCall` of `json_stringify_replaced` (#3774). Not
 /// loaded up front with the rest (`load_up_front`): it imports the prelude's JSON modules, which
 /// only a program that names `JSON` loads, so a program without a replacer function has none of
-/// it either way. With it the modules of a `console.log` whose format string is known only as the
-/// program runs (#4542): its formatter, which sema demands where it writes such a line, and the
-/// module of the formatter's `%j` of an `any` (`jsonAny`), which it calls by role. That module
-/// imports the prelude's JSON, whose `JSON.stringify` of an `any` needs a generator: loaded up
-/// front, every program would have JSON, and with all of std checked (`VELT_CHECK_ALL_STD`) a
-/// generator host's own build would need a generator, a cycle.
+/// it either way. With it the walk a replacer returning `any` is lowered to
+/// (`json_stringify_replaced_any_spaced`, the prelude's json/this_walk.velt), which imports them
+/// too, and only `Function`'s prelude module imports otherwise; and the modules of a
+/// `console.log` whose format string is known only as the program runs (#4542): its formatter,
+/// which sema demands where it writes such a line, and the module of the formatter's `%j` of an
+/// `any` (`jsonAny`), which it calls by role. That module imports the prelude's JSON, whose
+/// `JSON.stringify` of an `any` needs a generator: loaded up front, every program would have
+/// JSON, and with all of std checked (`VELT_CHECK_ALL_STD`) a generator host's own build would
+/// need a generator, a cycle.
 const JSON_REPLACE_MODULES: &[&str] = &[
     velt_common::std_module!(lang_hooks_json_replace),
+    velt_common::std_module!(prelude_json_this_walk),
     velt_common::std_module!(prelude_json_any),
     velt_common::std_module!(lang_hooks_console_format_plan),
     velt_common::std_module!(lang_hooks_console_format_value),
@@ -396,7 +400,7 @@ const JSON_REPLACE_MODULES: &[&str] = &[
     velt_common::std_module!(lang_hooks_console_format_typed),
 ];
 
-/// Is `path` (a canonical std module path) the module of `JSON.stringify`'s replacer function,
+/// Is `path` (a canonical std module path) a module of `JSON.stringify`'s replacer function,
 /// which a caller with std up front (`VELT_EAGER_STD`) still lets a check demand, as without it?
 pub fn json_replace_module(path: &str) -> bool {
     JSON_REPLACE_MODULES.contains(&path)

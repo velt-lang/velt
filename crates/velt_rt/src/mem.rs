@@ -70,7 +70,7 @@ pub(crate) fn block_size(size: u64, align: usize) -> usize {
 /// the debug runtime linked into programs: its global allocator checks blocks (`debug_alloc`),
 /// and blocks move between generated code and Rust code, so both must go through it. Plain
 /// `mi_malloc` for an alignment of 8, where Rust's `alloc` would take mimalloc's aligned path.
-#[cfg(all(feature = "mimalloc", any(not(debug_assertions), velt_rt_host)))]
+#[cfg(all(feature = "mimalloc", not(debug_assertions)))]
 pub(crate) mod raw {
     use libmimalloc_sys as mi;
     use std::ffi::c_void;
@@ -106,7 +106,7 @@ pub(crate) mod raw {
 }
 
 /// The allocator entry points over the Rust global allocator; each returns null on failure.
-#[cfg(not(all(feature = "mimalloc", any(not(debug_assertions), velt_rt_host))))]
+#[cfg(not(all(feature = "mimalloc", not(debug_assertions))))]
 pub(crate) mod raw {
     use std::alloc::{self, Layout};
 

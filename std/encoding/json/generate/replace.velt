@@ -18,8 +18,7 @@ import {
   writesEmpty,
 } from "velt/encoding/json/generate/facts";
 import { stringifyProblem } from "velt/encoding/json/generate/check";
-import { plainJson } from "velt/encoding/json/generate/plain";
-import { entryRead } from "velt/encoding/json/generate/entries";
+import { entryLoop, entryRead } from "velt/encoding/json/generate/entries";
 import { fieldRead, writtenFields } from "velt/encoding/json/generate/values";
 import { writeRawBody } from "velt/encoding/json/generate/write";
 
@@ -40,10 +39,23 @@ class Walk {
   }
 }
 
-/** Is a value of model type `id` that its parent's view holds walked as that view: plain data? */
-function viewWalked(model: Model, id: i64): bool {
-  const t = model.type(id);
-  return !isDynamic(t) && t.kind != "interface" && plainJson(model, id);
+/**
+ * The replacer's view of `v`, a number, a string or a boolean of type `t`, made from the value
+ * itself: empty when `t` is none of them. Never taken from its parent's view, which was written
+ * before the replacer ran for the parent, and for any member before this one: the replacer may
+ * have changed `v` since through another object holding it, and Node passes what it holds now.
+ */
+function scalarView(t: Type, v: string): string {
+  if (t.kind == "string" || t.kind == "boolean") {
+    return `JsonValue.of(${v})`;
+  }
+  if (t.kind != "number") {
+    return "";
+  }
+  if (t.repr == "f64" || t.repr == "f32" || t.repr == "f16" || t.repr == "bf16") {
+    return `jsonFloatView(${v} as f64)`;
+  }
+  return t.repr.startsWith("u") ? `jsonUintView(${v} as u64)` : `jsonIntView(${v} as i64)`;
 }
 
 /**
@@ -68,9 +80,10 @@ function walkCall(
   if (t.kind == "interface") {
     return `replaceJsonAny(dynamicOf(${v}), ${key}, ${raw}, ${w.f}, ${depth}, ${hook})`;
   }
-  if (raw.startsWith("view.") && viewWalked(model, id)) {
-    // Plain data its parent's view holds: the view is its JSON form, walked as it is.
-    return `jsonReplaced(${key}, ${raw}!, ${w.f}, ${depth})`;
+  const scalar = scalarView(t, v);
+  if (scalar.length > 0) {
+    // No `toJSON` to call and no members: the replacer, with what it returns walked as JSON.
+    return `jsonReplaced(${key}, ${scalar}, ${w.f}, ${depth})`;
   }
   const name = out.instance(hook ? "replaceJson" : "replaceJsonPlain", [id]);
   return `${name}(${v}, ${key}, ${raw}, ${w.f}, ${depth})`;
@@ -172,12 +185,11 @@ function body(req: InstanceRequest, out: Output, hook: bool): void {
     return;
   }
   const k = t.kind;
-  // Plain data has no member to call a `toJSON` of: its view is walked as a leaf's is.
-  const plain = plainJson(model, id);
-  const container =
-    !plain && (k == "array" || k == "tuple" || k == "record" || hasFields(model, t));
+  // Plain data too is walked through the value, not its view: the replacer may change a member
+  // through another object holding it before the walk reaches it, and Node writes what it holds
+  // then (#3943).
+  const container = k == "array" || k == "tuple" || k == "record" || hasFields(model, t);
   const leaf =
-    plain ||
     k == "number" ||
     k == "string" ||
     k == "boolean" ||
@@ -198,10 +210,11 @@ function body(req: InstanceRequest, out: Output, hook: bool): void {
     out.line(`panic(${msg});`);
     return;
   }
-  // The replacer's view: its parent's holds it, or it is written now (a string or a boolean
-  // is its own JSON form: no text to write and read back).
-  if (k == "string" || k == "boolean") {
-    out.line(`const view = ${w.raw} ?? JsonValue.of(${v});`);
+  // The replacer's view: its parent's holds it, or it is written now (a number, a string or a
+  // boolean is made from the value: what the parent's view holds of it may be out of date).
+  const scalar = scalarView(t, v);
+  if (scalar.length > 0) {
+    out.line(`const view = ${scalar};`);
   } else if (k == "date" && !hook) {
     // What a `toJSON` returned is not converted again: a `Date` has no enumerable own
     // properties, as in Node.
@@ -237,8 +250,14 @@ function body(req: InstanceRequest, out: Output, hook: bool): void {
   if (k == "array" || k == "tuple") {
     out.line(`const out = JsonValue.array();`);
     if (k == "array") {
+      // The length is read once, as Node reads it: an element the replacer adds meanwhile is
+      // not written, and one it takes away (through another object holding the array) is
+      // `undefined` to the replacer, `null` in the text.
       out.line(`const n = ${v}.length;`);
       out.line(`for (let i = 0; i < n; i++) {`);
+      out.line(
+        `if (i >= ${v}.length) { pushRevived(out, jsonReplaced(\`\${i}\`, JsonValue.of(null), ${w.f}, ${d})); continue; }`,
+      );
       const call = walkCall(out, model, t.args[0], true, `${v}[i]`, "`${i}`", "view.at(i)", w, d);
       out.line(`pushRevived(out, ${call});`);
       out.line(`}`);
@@ -267,7 +286,7 @@ function body(req: InstanceRequest, out: Output, hook: bool): void {
   }
   out.line(`const out = JsonValue.object();`);
   if (k == "record") {
-    out.line(`for (const [k, x] of Object.entries(${v})) {`);
+    entryLoop(out, v, model.type(t.args[1]), true);
     const [ks, wid] = entryRead(out, model, model.type(t.args[0]), t.args[1]);
     const call = walkCall(out, model, wid, true, "x", ks, `view.get(${ks})`, w, d);
     out.line(`setRevived(out, ${ks}, ${call});`);
@@ -282,12 +301,6 @@ function body(req: InstanceRequest, out: Output, hook: bool): void {
     const name = out.literal(f.name);
     const [x, test, wid] = fieldRead(out, model, f, v);
     const view = `view.get(${name})`;
-    if (wid >= 0 && viewWalked(model, wid)) {
-      // Plain data the view holds: one call replaces it and sets it.
-      const set = `jsonReplacedField(out, view, ${name}, ${w.f}, ${d});`;
-      out.line(test.length > 0 ? `if (${test}) { ${set} }` : set);
-      continue;
-    }
     const call =
       wid < 0
         ? `replaceJsonAny(${x}, ${name}, ${view}, ${w.f}, ${d}, true)`

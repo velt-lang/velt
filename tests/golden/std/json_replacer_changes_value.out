@@ -1,0 +1,10 @@
+viaField {"name":"r","kids":[{"name":"a","kids":[]},null,null]}
+typedReplacer {"name":"r","kids":[{"name":"a","kids":[]},null]}
+kidRenamed {"name":"r","kids":[{"name":"changed","kids":[]},{"name":"b","kids":[]}]}
+tagsCleared {"name":"n","tags":["a",null,null],"grid":[],"data":{},"pair":["p",1]}
+tagsChanged {"name":"n","tags":["a","z"],"grid":[],"data":{"late":9},"pair":["p",2]}
+gridChanged {"name":"n","tags":[],"grid":[[1,7],[]],"data":{},"pair":["p",1]}
+recordDeleted {"name":"n","tags":[],"grid":[],"data":{"a":1,"c":30},"pair":["p",1]}
+grows {"name":"n","tags":["a"],"grid":[],"data":{},"pair":["p",1]}
+anyTop ["x",null,null]
+anyKids {"list":["a",null,null]}
