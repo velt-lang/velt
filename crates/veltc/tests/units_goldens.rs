@@ -28,6 +28,7 @@ fn run_by_units(goldens: &[&str]) {
             .env("VELT_UNITS", "2")
             .env("VELT_UNITS_DISK", dir.path())
             .env("VELT_BUILD_CACHE", "off")
+            .env("VELT_RT_DEBUG_ALLOC", "1")
             .env_remove("VELT_UNITS_FREEZE")
             .env_remove("VELT_STD_SUMMARY_EAGER")
             .output()
@@ -60,6 +61,7 @@ fn std_dispatches_over_the_program_s_classes() {
         "lang/any_to_primitive",
         "std/species_copy_classes",
         "std/regex_subclass_exec_throws",
+        "std/set_algebra_receiver_changes",
     ]);
 }
 
@@ -101,4 +103,44 @@ fn std_s_unloaded_classes_are_no_subclasses() {
         "lang/catch_type_error_paths",
         "lang/async_override_default_throws",
     ]);
+}
+
+/// A program has the globals std loads on demand (`Proxy`, functions with a `this`) that it names
+/// (`SourceModule::extra`), and std's code that asks whether it has `Proxy` is checked for it.
+#[test]
+fn a_program_has_the_globals_it_names() {
+    run_by_units(&[
+        "lang/any_fn_members",
+        "lang/any_to_object_optional",
+        "lang/any_generator_return_finally",
+        "lang/closure_params_passed_on",
+    ]);
+}
+
+/// What a program's value can hold is worked out from its classes' subclasses too.
+#[test]
+fn the_program_s_subclasses_are_live_with_their_base() {
+    run_by_units(&["lang/inspect_cycle_route_generic_subclass_made"]);
+}
+
+/// A type std writes out (`IteratorResult<number>`) is not one the program does.
+#[test]
+fn std_s_types_are_not_the_program_s() {
+    run_by_units(&[
+        "lang/any_iterator_next_values",
+        "lang/any_iterator_concrete_result",
+    ]);
+}
+
+/// The passes over a unit's bodies run on std's bodies checked again for the program: without
+/// the moves of one, an object's rest was freed twice.
+#[test]
+fn std_s_bodies_checked_again_get_every_pass() {
+    run_by_units(&["lang/any_object_rest_more"]);
+}
+
+/// An override of a std class's method that throws, caught where the program calls it (#3776).
+#[test]
+fn a_std_class_s_override_throws() {
+    run_by_units(&["lang/map_override_get_throws"]);
 }

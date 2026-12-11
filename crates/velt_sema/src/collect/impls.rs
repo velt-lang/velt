@@ -442,6 +442,19 @@ fn mutates_this(cx: &Ctx, def: DefId) -> bool {
         .is_some_and(|t| t.mode == crate::hir::PassMode::BorrowMut)
 }
 
+/// The [`trampoline`] of method `key` of class `d`, which has a vtable slot, for an
+/// implementation by `self_ty`.
+pub(super) fn virtual_entry(cx: &mut Ctx, d: DefId, self_ty: TyId, key: &str) -> Option<DefId> {
+    let args = match cx.ty.kind(self_ty) {
+        crate::hir::TyKind::Adt(_, args) => args.clone(),
+        _ => return None,
+    };
+    let slot = cx.vslot(d, key)?;
+    let found = lookup_method(cx, d, &args, key)
+        .filter(|f| matches!(f, Found::Class { .. }) && !f.is_static())?;
+    Some(trampoline(cx, d, self_ty, &found, (slot, None)))
+}
+
 /// A virtually dispatching impl entry for a method with a vtable slot (a subclass instance
 /// boxed as the interface still runs its override); `want` is the interface method's result,
 /// used while the method's own is still being inferred.

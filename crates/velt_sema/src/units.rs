@@ -60,6 +60,10 @@ pub struct Summaries {
     /// What the `try`s with a `catch` in each of the unit's functions throw: the program may
     /// make it more (`throws::std_callers`), and the function is then checked again ([`glue`]).
     pub(crate) caught: rustc_hash::FxHashMap<crate::hir::DefId, Vec<crate::defs::ThrowSrc>>,
+    /// The unit's functions whose bodies are checked as they are because a program may have
+    /// `Proxy`, as std's stage has it: checked again for a program that doesn't load it
+    /// ([`glue`]).
+    pub(crate) proxy_bodies: rustc_hash::FxHashSet<crate::hir::DefId>,
     /// The unit's code that reads, calls or writes a member of an `any` (`AnyDefs::members`,
     /// `lazy_std`'s walk).
     pub(crate) member_readers: Users,
@@ -167,7 +171,7 @@ pub(crate) fn place(info: &crate::defs::DefInfo) -> (u8, u32) {
 // The encoding of a finished unit (`codec`): every field, so a new one fails to build.
 codec::structs! {
     Summaries {
-        json_needs, state_facts, module_edges, senders, shared_readers, member_readers, caught,
+        json_needs, state_facts, module_edges, senders, shared_readers, proxy_bodies, member_readers, caught,
         declared_modes, declared_now, trap_sites, left_out_calls, left_out_general, raised,
         converted, reads_direct_writes, methods_by_owner, subclasses, places, slots,
     }

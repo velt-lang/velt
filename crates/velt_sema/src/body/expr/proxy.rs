@@ -29,6 +29,7 @@ impl FnCx<'_, '_> {
     /// Has the program loaded `Proxy` (a module names it: std/prelude/global/proxy.velt)? Only
     /// then can a value be a proxy.
     pub(crate) fn uses_proxy(&self) -> bool {
+        self.asked_proxy.set(true);
         self.cx.loads_adt("Proxy")
     }
 
@@ -126,6 +127,9 @@ impl FnCx<'_, '_> {
     /// The body throws what the `Proxy` method `name` throws, unless the list it goes to has it
     /// already. Returns whether it was added.
     fn proxy_src_named(&mut self, name: &'static str, span: Span) -> bool {
+        if !self.uses_proxy() {
+            return false;
+        }
         let m = self.cx.prelude_adt("Proxy").and_then(|p| {
             let a = self.cx.adt(p)?;
             a.methods.get(name).filter(|m| !m.is_static).map(|m| m.def)

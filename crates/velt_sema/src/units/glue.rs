@@ -4,7 +4,8 @@
 //! program, which throws when the program's do (`throws::any_calls`). std's unit is checked before any of
 //! those classes is known, so its copies dispatch over std's alone; the check of the program
 //! checks the ones its code reaches again, over every class, as a whole-program check has them
-//! (#2943). The unit keeps their source for it ([`sources`]), which it keeps of no other body.
+//! (#2943). So are std's functions that do what they do because a program may have `Proxy`, in a
+//! program that doesn't load it. The unit keeps their source for it ([`sources`]), which it keeps of no other body.
 
 use rustc_hash::FxHashSet;
 
@@ -13,11 +14,12 @@ use crate::defs::{BodyState, FnSource};
 use crate::hir::DefId;
 
 /// The declarations, by address, whose bodies std's unit keeps: those of its functions that are
-/// the program's glue, and of those with a `catch`, whose variable's type is the program's when
+/// the program's glue or ask for `Proxy`, and of those with a `catch`, whose variable's type is the program's when
 /// it makes more of what the `try` calls throw (`Ctx::std_catches_grown`).
 pub(super) fn sources(cx: &Ctx) -> FxHashSet<usize> {
     (cx.glue_bodies.iter())
         .chain(cx.unit_sums.caught.keys())
+        .chain(&cx.unit_sums.proxy_bodies)
         .filter_map(|&d| match cx.try_fn(d)?.source? {
             FnSource::Decl(decl) => Some(decl as *const _ as usize),
             FnSource::Default(..) => None,
@@ -29,8 +31,10 @@ pub(super) fn sources(cx: &Ctx) -> FxHashSet<usize> {
 /// the program (the definitions from `app` on) are checked. A body checked here may reach
 /// others.
 pub(super) fn check(cx: &mut Ctx, app: u32) {
+    let proxy = cx.loads_adt("Proxy");
     let mut glue: Vec<DefId> = (cx.glue_bodies.iter())
         .chain(&cx.fn_sites.seeds.std_catches)
+        .chain(cx.unit_sums.proxy_bodies.iter().filter(|_| !proxy))
         .copied()
         .filter(|d| d.0 < app)
         .collect();
@@ -74,7 +78,9 @@ pub(crate) fn before_throws(cx: &mut Ctx, d: DefId) {
         && cx.unit_sums.declared_now
         && d.0 < cx.unit_base
         && !cx.unit_glue.contains(&d)
-        && (cx.glue_bodies.contains(&d) || cx.fn_sites.seeds.std_catches.contains(&d))
+        && (cx.glue_bodies.contains(&d)
+            || cx.fn_sites.seeds.std_catches.contains(&d)
+            || (cx.unit_sums.proxy_bodies.contains(&d) && !cx.loads_adt("Proxy")))
     {
         check_again(cx, d);
     }

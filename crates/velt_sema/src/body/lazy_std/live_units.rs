@@ -19,10 +19,12 @@ pub(crate) fn walk_units_program(cx: &mut Ctx, entry: Option<DefId>) -> FxHashSe
         units: true,
         ..Live::default()
     };
+    let base = cx.unit_base as usize;
+    cx.lazy.subclasses.clear();
+    note_subclasses(cx, base);
     if let Some(e) = entry {
         mark(cx, e);
     }
-    let base = cx.unit_base as usize;
     // Lazy std loads part of std ([`units_loaded_modules`]) and seeds the by-name functions of
     // what it loaded; a module live code reaches into is loaded then too (`Ctx::demand_std`).
     let loaded = units_loaded_modules(cx);
@@ -42,6 +44,7 @@ pub(crate) fn walk_units_program(cx: &mut Ctx, entry: Option<DefId>) -> FxHashSe
 /// program's, and the walk runs to its end again. Lazy std's walk only adds to what is live,
 /// so this ends where a walk from the roots would (`VELT_UNITS_WALK_CHECK` compares them).
 fn walk_units_more(cx: &mut Ctx, from: usize) -> FxHashSet<DefId> {
+    note_subclasses(cx, from.max(cx.unit_base as usize));
     // The modules added since (generated code) and what they import are loaded as a walk from
     // the roots would load them ([`units_loaded_modules`]).
     let mut loaded = cx.lazy.live.units_loaded.clone();
@@ -60,6 +63,23 @@ fn walk_units_more(cx: &mut Ctx, from: usize) -> FxHashSet<DefId> {
         seed_units_named(cx, cx.unit_base as usize, &new);
     }
     walk_units_on(cx, loaded)
+}
+
+/// Notes the subclasses among the program's definitions from `from` on (`Lazy::subclasses`, which
+/// lazy std fills as it plans the check): live with their base, as what a value of its type may be.
+/// Not std's: most are of modules the program doesn't load.
+fn note_subclasses(cx: &mut Ctx, from: usize) {
+    for i in from..cx.info.len() {
+        let DefInfo::Adt(a) = &cx.info[i] else {
+            continue;
+        };
+        let base = match a.base.map(|b| cx.ty.kind(b)) {
+            Some(crate::hir::TyKind::Adt(b, _)) if !cx.modules[a.module].is_std => *b,
+            _ => continue,
+        };
+        let subclasses = cx.lazy.subclasses.entry(base).or_default();
+        subclasses.push(DefId(i as u32));
+    }
 }
 
 /// The loop of [`walk_units_program`] from its seeds, with the modules `loaded` so far.
