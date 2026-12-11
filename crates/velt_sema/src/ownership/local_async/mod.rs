@@ -48,6 +48,8 @@
 mod call_sites;
 mod callbacks;
 mod changes;
+mod containers;
+mod dyn_fields;
 mod fed;
 mod generic_closures;
 mod graph;
@@ -60,6 +62,7 @@ mod settles;
 pub(in crate::ownership) mod targets;
 mod types;
 mod unknown_callees;
+mod untyped_calls;
 mod values;
 mod views;
 mod why;
@@ -75,7 +78,7 @@ use crate::hir::{Def, DefId, TyId, TyKind};
 
 use graph::{Boundary, Graph, Node, Why, CROSSES, STORED};
 use instances::{class_insts, instances, method_class};
-pub(in crate::ownership::local_async) use labels::{reaches, with_why};
+pub(in crate::ownership::local_async) use labels::{capture_ty, reaches, with_why};
 use why::heap_reaches;
 
 pub(crate) use changes::check_crossing_changes;
@@ -106,6 +109,7 @@ pub(crate) fn infer_local_async(cx: &mut Ctx) {
     // The values that settle promises: each crosses once its `transfer` may run off its task.
     let openers = settles::openers(cx, &g);
     let mut settled = vec![false; g.settles.len()];
+    let mut untyped = untyped_calls::Untyped::default();
     settles::open(&g, &openers, &mut settled, &mut p);
     let mut seen = FxHashMap::default();
     let mut fns: FxHashMap<TyId, Why> = FxHashMap::default();
@@ -120,9 +124,11 @@ pub(crate) fn infer_local_async(cx: &mut Ctx) {
     loop {
         p.run(cx, &g);
         resolve_hits(cx, &g, &mut p, &mut resolved);
-        types::crossing_fns(cx, &p.roots[rooted..], &below, &mut seen, &mut fns);
+        let mut dynamic = types::Dynamic::default();
+        let roots = &p.roots[rooted..];
+        types::crossing_fns(cx, roots, &below, &mut seen, &mut fns, &mut dynamic);
         rooted = p.roots.len();
-        let mut changed = false;
+        let mut changed = p.cross_fields(cx, &g, &below, dynamic);
         for (n, node) in g.nodes.iter().enumerate() {
             let Node::Lit(c) = *node else { continue };
             if p.flags[n] & CROSSES != 0 || p.flags[n] & STORED == 0 {
@@ -175,6 +181,7 @@ pub(crate) fn infer_local_async(cx: &mut Ctx) {
             }
         }
         changed |= call_sites::crossing_params(cx, &g, &mut p);
+        changed |= untyped.crossing_args(cx, &g, &mut p, &below);
         changed |= settles::open(&g, &openers, &mut settled, &mut p);
         if changed {
             continue;
@@ -555,6 +562,9 @@ struct Propagation {
     unseen_types: FxHashMap<DefId, TyId>,
     /// Each closure literal's `Ret`, types and reached callees (`call_sites::lit_targets`).
     lit_targets: Option<call_sites::LitTargets>,
+    /// What the containers of dynamic values hold, and the local ones that cross (#4713).
+    containers: Option<containers::Containers>,
+    sent: Vec<(usize, Why)>,
 }
 
 impl Propagation {
@@ -583,6 +593,8 @@ impl Propagation {
             fn_values_all: None,
             unseen_types: FxHashMap::default(),
             lit_targets: None,
+            containers: None,
+            sent: vec![],
         }
     }
 
@@ -664,8 +676,11 @@ impl Propagation {
         // A value of a generic type the program passed straight into std (`Promise.resolve(gs[0])`)
         // is resolved through the program function's instantiations (#2768).
         if f == CROSSES {
-            for &(d, t) in g.std_inflows.get(&n).into_iter().flatten() {
-                self.hits.push((d, t, w));
+            for &(d, t, site) in g.std_inflows.get(&n).into_iter().flatten() {
+                // The program's call hands the value to std: the reason is that call's (#4687).
+                if let Some(w) = w.step(false, site) {
+                    self.hits.push((d, t, w));
+                }
             }
         }
         // Only a value of unknown origin (a read, or what one fed) or fed by std (`Graph::std_fed`):
@@ -708,9 +723,13 @@ impl Propagation {
         // A crossing value of a dynamic type that the graph can't trace (`for (const k of KEPT)`
         // over an `unknown[]`) holds what was made dynamic (#2865); one it traces crosses where
         // its values come from instead.
-        let untraced = g.unknown[n] || g.std_fed.binary_search(&n).is_ok();
+        let untraced = graph::untraced_value(cx, g, n) || g.std_fed.binary_search(&n).is_ok();
         if f == CROSSES && untraced && types::dynamic_root(cx, ty) {
-            self.dynamic.push(w);
+            let held = matches!(g.nodes[n], Node::Local(..)) && containers::followed(cx, ty);
+            match held {
+                true => self.sent.push((n, w)),
+                false => self.dynamic.push(w),
+            }
         }
         // What flowed in from places the graph does not follow, with the types it had there:
         // a generic parameter's node gets its callers' concrete types.
@@ -773,16 +792,4 @@ fn report_mutated(cx: &mut Ctx, c: DefId, why: Option<Why>, what: &str) {
             "{runs}, with its own copy of what it captured: pass `{name}` as a parameter instead, or {share}"
         )));
     }
-}
-
-/// The type closure `c` captured the variable `name` with.
-fn capture_ty(cx: &Ctx, c: DefId, name: &str) -> Option<TyId> {
-    let Some(Def::Fn(f)) = &cx.defs[c.0 as usize] else {
-        return None;
-    };
-    f.captures
-        .iter()
-        .map(|cap| &f.body.locals[cap.inner.0 as usize])
-        .find(|l| l.name == name)
-        .map(|l| l.ty)
 }

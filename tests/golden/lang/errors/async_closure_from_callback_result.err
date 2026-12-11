@@ -1,0 +1,4 @@
+async_closure_from_callback_result.velt:17:7: error: this async closure modifies captured `n`, so it must stay on the task that created it
+async_closure_from_callback_result.velt:20:13: but it is stored in a `Promise<() => Promise<void>>`, which reaches `spawn` here
+async_closure_from_callback_result.velt:31:7: error: this async closure modifies captured `m`, so it must stay on the task that created it
+async_closure_from_callback_result.velt:20:13: but it is stored in a `Promise<() => Promise<void>>`, which reaches `spawn` here

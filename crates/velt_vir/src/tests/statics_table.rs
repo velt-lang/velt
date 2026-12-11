@@ -1,7 +1,6 @@
-//! The process statics' table (rt_abi.md "Process statics"): a linked native program makes no
-//! `velt_rt_statics` call; with std's checking allocator its table, holding the release of its
-//! static atomics, is `heapEnd`'s argument. The JIT's `velt_main` still hands it to the runtime,
-//! whose host keeps leak counters.
+//! The process statics' table (rt_abi.md "Process statics"): with std's checking allocator the
+//! table, holding the release of the static atomics, is `heapEnd`'s argument, under the JIT as in
+//! a linked program; without the checks there is none. The runtime is handed nothing.
 
 use std::path::Path;
 
@@ -94,10 +93,10 @@ fn holds_release(v: &vir::Program, id: vir::StaticId) -> bool {
     })
 }
 
-#[test]
-fn a_linked_program_hands_its_statics_table_to_heap_end_only() {
-    let v = lower(true, false);
-    assert!(main_calls(&v, "velt_rt_statics").is_empty(), "{v}");
+/// `v`'s `velt_main` hands `heapEnd` the table, which holds the release, and nothing else
+/// takes it.
+fn hands_heap_end_the_table(v: &vir::Program) {
+    assert!(main_calls(v, "velt_rt_statics").is_empty(), "{v}");
     let main = v.funcs.iter().find(|f| f.symbol == "velt_main").unwrap();
     // `heapEnd(code, table)`: the table's address is cast to `u64` before the call.
     let table = (main.blocks.iter())
@@ -109,24 +108,27 @@ fn a_linked_program_hands_its_statics_table_to_heap_end_only() {
             _ => None,
         });
     let table = table.unwrap_or_else(|| panic!("no table cast in velt_main:\n{v}"));
-    assert!(holds_release(&v, table), "{v}");
-    assert_eq!(main_calls(&v, "heapEnd").len(), 1, "{v}");
+    assert!(holds_release(v, table), "{v}");
+    assert_eq!(main_calls(v, "heapEnd").len(), 1, "{v}");
 }
 
 #[test]
-fn a_linked_program_without_the_checks_has_no_table() {
-    let v = lower(false, false);
-    assert!(main_calls(&v, "velt_rt_statics").is_empty(), "{v}");
-    assert!(!v.funcs.iter().any(|f| f.symbol == "_Gstatics_drop"), "{v}");
+fn a_linked_program_hands_its_statics_table_to_heap_end_only() {
+    hands_heap_end_the_table(&lower(true, false));
 }
 
 #[test]
-fn the_jit_hands_the_runtime_its_statics_table() {
-    let v = lower(false, true);
-    let calls = main_calls(&v, "velt_rt_statics");
-    assert_eq!(calls.len(), 1, "{v}");
-    let Operand::Const(Const::Static(id), _) = calls[0][0] else {
-        panic!("velt_rt_statics takes {:?}", calls[0]);
-    };
-    assert!(holds_release(&v, id), "{v}");
+fn a_program_without_the_checks_has_no_table() {
+    for jit in [false, true] {
+        let v = lower(false, jit);
+        assert!(main_calls(&v, "velt_rt_statics").is_empty(), "{v}");
+        assert!(!v.funcs.iter().any(|f| f.symbol == "_Gstatics_drop"), "{v}");
+    }
+}
+
+/// velt dev's programs allocate through std's checking allocator in a debug velt, whose end
+/// releases the static atomics' references before it counts leaks.
+#[test]
+fn the_jit_hands_its_statics_table_to_heap_end() {
+    hands_heap_end_the_table(&lower(true, true));
 }

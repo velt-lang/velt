@@ -355,7 +355,11 @@ with_inspect_hooks! {
     /// `endProcess`'s calls in such a build (velt_opt `heap_calls`): the report and the check of
     /// `heapEnd`, then the exit.
     heap_exit => lang_hooks_heap, "heapExit", sig((i32) -> never), lowered;
-    // exit.velt: the process's end (#2196 M3a); panic.velt imports it, so every program loads it.
+    // exit.velt: the process's start and end (#2196 M3); panic.velt imports it, so every program
+    // loads it.
+    /// `velt_main`'s first call on a native target (`velt_vir` `lower/entry.rs`): `SIGPIPE`
+    /// ignored on macOS and Linux, before anything else runs.
+    process_start => lang_hooks_exit, "processStart", sig(() -> void), lowered;
     /// `process.exit(code)` and lowering's other exits: `(code)`. Out of line, so that a build with
     /// std's checking allocator calls `heapExit` in its place (velt_opt `heap_calls`).
     process_exit => lang_hooks_exit, "endProcess", sig((i32) -> never), lowered,

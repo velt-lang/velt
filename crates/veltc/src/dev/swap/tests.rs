@@ -21,7 +21,7 @@ fn compile(source: &str) -> velt_vir::vir::Program {
 
 /// Load `before`, reload `after`.
 fn reload(before: &str, after: &str) -> Reload {
-    let mut session = DevSession::new(&velt_rt_host::abi_symbols::symbol_table());
+    let mut session = DevSession::new(&crate::dev::process_statics::symbol_table());
     session.load(&compile(before)).expect("load");
     session.reload(&compile(after)).expect("reload")
 }
@@ -234,7 +234,7 @@ fn a_version_that_failed_after_lowering_is_not_the_baseline() {
         ..BuildOptions::default()
     };
     let first = driver::compile_for_jit(&mut sess, &opts).expect("v1");
-    let mut session = DevSession::new(&velt_rt_host::abi_symbols::symbol_table());
+    let mut session = DevSession::new(&crate::dev::process_statics::symbol_table());
     session.load(&first).expect("load");
     let mut carried = super::Carried {
         seed: sess.counted_seed.take(),

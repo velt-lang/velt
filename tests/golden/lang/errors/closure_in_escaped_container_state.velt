@@ -1,0 +1,20 @@
+// A container in the module's state, and in an object that crosses (#4713): what is in it
+// isn't known, so any closure made dynamic may be.
+import { channel } from "velt/sync";
+
+class Msg {
+  list: unknown[] = [];
+}
+
+let kept: unknown[] = [];
+
+async function main() {
+  let n = 0;
+  const put: unknown = () => {
+    n += 1;
+  };
+  const m = new Msg();
+  kept = m.list;
+  kept.push(put);
+  await channel<Msg>().send(m);
+}

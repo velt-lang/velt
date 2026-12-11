@@ -2,10 +2,10 @@
 name = "velt_rt_host"
 version.workspace = true
 edition.workspace = true
-# The runtime's own sources (crates/velt_rt/src) built a second time as a plain rlib without the
-# C `main`, so `velt` can host JIT-compiled programs (`velt dev`). A separate package rather than
-# a `velt_rt` feature: cargo unifies features across a workspace build, which would strip `main`
-# from the staticlib every program links. The [dependencies] and [features] below must match
+# The runtime's own sources (crates/velt_rt/src) built a second time as a plain rlib, with the
+# JIT's symbol table and run (`cfg(velt_rt_host)`), so `velt` can host JIT-compiled programs
+# (`velt dev`). A separate package rather than a `velt_rt` feature: cargo unifies features across
+# a workspace build, which would give the staticlib every program links the host's parts. The [dependencies] and [features] below must match
 # crates/velt_rt/Cargo.toml (tests/manifest.rs checks).
 build = "../velt_rt/build.rs"
 
@@ -25,7 +25,7 @@ mimalloc = { version = "0.1.52", default-features = false, optional = true }
 velt_text = { path = "../velt_text" }
 
 [target.'cfg(unix)'.dependencies]
-# SIGPIPE at process entry (entry.rs) and the checking allocator's guard pages (debug_alloc).
+# The checking allocator's variable and guard pages (debug_alloc).
 libc = "0.2.189"
 
 [features]
