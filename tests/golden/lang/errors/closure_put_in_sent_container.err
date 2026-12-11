@@ -1,0 +1,56 @@
+closure_put_in_sent_container.velt:37:22: error: this closure modifies captured `n`, so it must stay on the task that created it
+closure_put_in_sent_container.velt:84:9: but it is stored in a `Msg`, which is sent on a channel here
+closure_put_in_sent_container.velt:38:22: error: this closure modifies captured `n`, so it must stay on the task that created it
+closure_put_in_sent_container.velt:84:9: but it is stored in a `Msg`, which is sent on a channel here
+closure_put_in_sent_container.velt:39:25: error: this closure modifies captured `n`, so it must stay on the task that created it
+closure_put_in_sent_container.velt:84:9: but it is stored in a `Msg`, which is sent on a channel here
+closure_put_in_sent_container.velt:40:30: error: this closure modifies captured `n`, so it must stay on the task that created it
+closure_put_in_sent_container.velt:84:9: but it is stored in a `Msg`, which is sent on a channel here
+closure_put_in_sent_container.velt:41:23: error: this closure modifies captured `n`, so it must stay on the task that created it
+closure_put_in_sent_container.velt:84:9: but it is stored in a `Msg`, which is sent on a channel here
+closure_put_in_sent_container.velt:42:23: error: this closure modifies captured `n`, so it must stay on the task that created it
+closure_put_in_sent_container.velt:84:9: but it is stored in a `Msg`, which is sent on a channel here
+closure_put_in_sent_container.velt:43:25: error: this closure modifies captured `n`, so it must stay on the task that created it
+closure_put_in_sent_container.velt:84:9: but it is stored in a `Msg`, which is sent on a channel here
+closure_put_in_sent_container.velt:44:20: error: this closure modifies captured `n`, so it must stay on the task that created it
+closure_put_in_sent_container.velt:84:9: but it is stored in a `Msg`, which is sent on a channel here
+closure_put_in_sent_container.velt:45:32: error: this closure modifies captured `n`, so it must stay on the task that created it
+closure_put_in_sent_container.velt:84:9: but it is stored in a `Msg`, which is sent on a channel here
+closure_put_in_sent_container.velt:46:24: error: this closure modifies captured `n`, so it must stay on the task that created it
+closure_put_in_sent_container.velt:84:9: but it is stored in a `Msg`, which is sent on a channel here
+closure_put_in_sent_container.velt:47:29: error: this closure modifies captured `n`, so it must stay on the task that created it
+closure_put_in_sent_container.velt:84:9: but it is stored in a `Msg`, which is sent on a channel here
+closure_put_in_sent_container.velt:48:29: error: this closure modifies captured `n`, so it must stay on the task that created it
+closure_put_in_sent_container.velt:84:9: but it is stored in a `Msg`, which is sent on a channel here
+closure_put_in_sent_container.velt:49:34: error: this closure modifies captured `n`, so it must stay on the task that created it
+closure_put_in_sent_container.velt:84:9: but it is stored in a `Msg`, which is sent on a channel here
+closure_put_in_sent_container.velt:52:20: error: this closure modifies captured `n`, so it must stay on the task that created it
+closure_put_in_sent_container.velt:84:9: but it is stored in a `Msg`, which is sent on a channel here
+closure_put_in_sent_container.velt:53:23: error: this closure modifies captured `n`, so it must stay on the task that created it
+closure_put_in_sent_container.velt:84:9: but it is stored in a `Msg`, which is sent on a channel here
+closure_put_in_sent_container.velt:54:46: error: this closure modifies captured `n`, so it must stay on the task that created it
+closure_put_in_sent_container.velt:84:9: but it is stored in a `Msg`, which is sent on a channel here
+closure_put_in_sent_container.velt:55:33: error: this closure modifies captured `n`, so it must stay on the task that created it
+closure_put_in_sent_container.velt:84:9: but it is stored in a `Msg`, which is sent on a channel here
+closure_put_in_sent_container.velt:56:31: error: this closure modifies captured `n`, so it must stay on the task that created it
+closure_put_in_sent_container.velt:84:9: but it is stored in a `Msg`, which is sent on a channel here
+closure_put_in_sent_container.velt:57:34: error: this closure modifies captured `n`, so it must stay on the task that created it
+closure_put_in_sent_container.velt:84:9: but it is stored in a `Msg`, which is sent on a channel here
+closure_put_in_sent_container.velt:61:20: error: this closure modifies captured `n`, so it must stay on the task that created it
+closure_put_in_sent_container.velt:84:9: but it is stored in a `Msg`, which is sent on a channel here
+closure_put_in_sent_container.velt:63:21: error: this closure modifies captured `n`, so it must stay on the task that created it
+closure_put_in_sent_container.velt:84:9: but it is stored in a `Msg`, which is sent on a channel here
+closure_put_in_sent_container.velt:65:21: error: this closure modifies captured `n`, so it must stay on the task that created it
+closure_put_in_sent_container.velt:84:9: but it is stored in a `Msg`, which is sent on a channel here
+closure_put_in_sent_container.velt:73:23: error: this closure modifies captured `n`, so it must stay on the task that created it
+closure_put_in_sent_container.velt:84:9: but it is stored in a `Msg`, which is sent on a channel here
+closure_put_in_sent_container.velt:74:35: error: this closure modifies captured `n`, so it must stay on the task that created it
+closure_put_in_sent_container.velt:84:9: but it is stored in a `Msg`, which is sent on a channel here
+closure_put_in_sent_container.velt:75:25: error: this closure modifies captured `n`, so it must stay on the task that created it
+closure_put_in_sent_container.velt:84:9: but it is stored in a `Msg`, which is sent on a channel here
+closure_put_in_sent_container.velt:78:35: error: this closure modifies captured `n`, so it must stay on the task that created it
+closure_put_in_sent_container.velt:84:9: but it is stored in a `Msg`, which is sent on a channel here
+closure_put_in_sent_container.velt:88:18: error: this closure modifies captured `n`, so it must stay on the task that created it
+closure_put_in_sent_container.velt:89:9: but it is stored in a `Bag<unknown>`, which is sent on a channel here
+closure_put_in_sent_container.velt:68:22: error: this closure modifies captured `n`, so it must stay on the task that created it
+closure_put_in_sent_container.velt:84:9: but it is stored in a `Msg`, which is sent on a channel here

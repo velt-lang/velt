@@ -1,7 +1,8 @@
-//! The entry object of an executable linked against the shared runtime (`velt_rt_shared`): a C
-//! `main(argc, argv)` that returns `velt_rt_start(argc, argv, velt_main)`. The static runtime
-//! defines `main` itself, but a shared library cannot: it would leave `velt_main` undefined,
-//! which DLLs and macOS dylibs do not allow.
+//! The entry object of every native executable: a C `main(argc, argv)` that returns
+//! `velt_main()`. The process's start and end are std's, at the start and the end of `velt_main`
+//! (std/lang/hooks/exit.velt `processStart`, #2196 M3); std reads the arguments from the OS itself
+//! (std/process/args_read.velt). The object names no symbol of std's, so one object serves every
+//! program of a target, whatever std it was built with.
 
 use cranelift_codegen::ir::{types, AbiParam, InstBuilder, Signature, UserFuncName};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
@@ -33,9 +34,6 @@ pub(crate) fn emit_entry_object(target: &str) -> CodegenResult<Vec<u8>> {
     // int32_t velt_main(void)
     let mut velt_main_sig = Signature::new(call_conv);
     velt_main_sig.returns.push(AbiParam::new(types::I32));
-    // int velt_rt_start(int argc, char **argv, int32_t (*entry)(void))
-    let mut start_sig = main_sig.clone();
-    start_sig.params.push(AbiParam::new(ptr));
 
     let declare = |module: &mut ObjectModule, name: &str, linkage, sig: &Signature| {
         module
@@ -44,7 +42,6 @@ pub(crate) fn emit_entry_object(target: &str) -> CodegenResult<Vec<u8>> {
     };
     let main = declare(&mut module, "main", Linkage::Export, &main_sig)?;
     let velt_main = declare(&mut module, "velt_main", Linkage::Import, &velt_main_sig)?;
-    let start = declare(&mut module, "velt_rt_start", Linkage::Import, &start_sig)?;
 
     let mut ctx = module.make_context();
     ctx.func.signature = main_sig;
@@ -55,11 +52,8 @@ pub(crate) fn emit_entry_object(target: &str) -> CodegenResult<Vec<u8>> {
     b.append_block_params_for_function_params(block);
     b.switch_to_block(block);
     b.seal_block(block);
-    let (argc, argv) = (b.block_params(block)[0], b.block_params(block)[1]);
     let entry_ref = module.declare_func_in_func(velt_main, b.func);
-    let start_ref = module.declare_func_in_func(start, b.func);
-    let entry = b.ins().func_addr(ptr, entry_ref);
-    let call = b.ins().call(start_ref, &[argc, argv, entry]);
+    let call = b.ins().call(entry_ref, &[]);
     let code = b.inst_results(call)[0];
     b.ins().return_(&[code]);
     b.finalize();

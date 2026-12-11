@@ -1,0 +1,24 @@
+// A closure in an object read from a dynamic value crosses with the field of a dynamic type it is
+// read into (#4688): one that changes what it captured is an error.
+import { channel } from "velt/sync";
+
+class Msg {
+  data: any = null;
+}
+
+class Part {
+  part: any = null;
+}
+
+async function main() {
+  let n = 0;
+  const from: any = {
+    part: () => {
+      n += 1;
+    },
+  };
+  const m = new Msg();
+  m.data = (from as Part).part;
+  await channel<Msg>().send(m);
+  console.log(n);
+}

@@ -1,0 +1,217 @@
+//! What each container of dynamic values holds (#4713): an `unknown[]`, a `Record<string, any>`, a
+//! `Map<string, unknown>`. One that crosses to another task takes what the program put in it
+//! ([`Containers::field`], [`Containers::local`]), and not every closure it made dynamic.
+//!
+//! The places a container can be (a field, by name; a local; a function's result) are grouped:
+//! two that may hold one container are one group, whatever the order. A group has the graph nodes
+//! of the values put in its containers, and may have *escaped*: gone where the walk doesn't
+//! follow, so that anything may be in it. Every use the walk doesn't know is an escape ([`flow`]).
+//!
+//! The program's bodies are walked once, when a container first crosses. Generic code is followed
+//! like any other: a value of a type parameter may be a container.
+
+use rustc_hash::{FxHashMap, FxHashSet};
+
+use crate::ctx::Ctx;
+use crate::defs::{BodyState, DefInfo, FnKind};
+use crate::hir::{Def, DefId, LocalId, TyId, TyKind};
+
+use super::graph::{Graph, Why};
+use super::{instances, types};
+
+mod calls;
+mod flow;
+
+/// A place a container can be in.
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum Place {
+    /// A field of the program's types, by its name: one object may be seen as several types.
+    Field(String),
+    Local(DefId, LocalId),
+    Ret(DefId),
+}
+
+/// The groups of containers (module docs).
+#[derive(Default)]
+pub(super) struct Containers {
+    places: FxHashMap<Place, usize>,
+    /// Union-find: each group's parent.
+    parent: Vec<usize>,
+    /// Per group: has it escaped?
+    escaped: Vec<bool>,
+    /// The groups' values put in: a group, and the value's graph node.
+    put: Vec<(usize, usize)>,
+    /// Locals of a dynamic type holding an element of a group's container (`for (const x of xs)`).
+    elems: FxHashMap<(DefId, LocalId), usize>,
+    /// Any field may be read by a key the walk doesn't know (`o[k]`).
+    by_key: bool,
+}
+
+impl Containers {
+    /// Walks the program's bodies.
+    pub(super) fn find(
+        cx: &mut Ctx,
+        g: &Graph,
+        below: &FxHashMap<DefId, Vec<DefId>>,
+    ) -> Containers {
+        let dynamic = made_dynamic(cx, g, below);
+        let mut c = Containers::default();
+        // A member of an object made dynamic may be reached by its name through the `any`.
+        for &d in &dynamic {
+            if let DefInfo::Adt(a) = &cx.info[d.0 as usize] {
+                for f in &a.fields {
+                    let k = c.place(Place::Field(f.name.clone()));
+                    c.escape(k);
+                }
+            }
+        }
+        let mut conversions: flow::Conversions = FxHashMap::default();
+        for d in &g.dynamic {
+            let at = (d.owner, d.span);
+            conversions.entry(at).or_default().push(d.node);
+        }
+        for i in 0..cx.defs.len() {
+            let d = DefId(i as u32);
+            match &cx.defs[i] {
+                Some(Def::Fn(f)) => {
+                    let Some(info) = cx.try_fn(d) else {
+                        continue;
+                    };
+                    if cx.scopes[info.module].is_std || info.state != BodyState::Done {
+                        continue;
+                    }
+                    let unseen = info.kind == FnKind::Closure
+                        || g.held.referenced.contains(&d)
+                        || g.dispatched.binary_search_by_key(&d.0, |x| x.0).is_ok()
+                        || f.self_ty.is_some_and(
+                            |t| matches!(cx.ty.kind(t), TyKind::Adt(a, _) if dynamic.contains(a)),
+                        );
+                    flow::function(cx, g, &mut c, &conversions, (d, f), unseen);
+                }
+                Some(Def::Adt(_)) => flow::initializers(cx, g, &mut c, &conversions, d),
+                _ => {}
+            }
+        }
+        c
+    }
+
+    /// The nodes of what the program put in the containers a field named `name` holds; none if
+    /// anything may be in them.
+    pub(super) fn field(&mut self, name: &str) -> Option<Vec<usize>> {
+        if self.by_key {
+            return None;
+        }
+        let k = self.place(Place::Field(name.to_string()));
+        self.puts(k)
+    }
+
+    /// [`Self::field`], for the container that local `l` of function `d` holds.
+    pub(super) fn local(&mut self, d: DefId, l: LocalId) -> Option<Vec<usize>> {
+        let &k = self.places.get(&Place::Local(d, l))?;
+        self.puts(k)
+    }
+
+    fn puts(&mut self, k: usize) -> Option<Vec<usize>> {
+        let r = self.root(k);
+        if self.escaped[r] {
+            return None;
+        }
+        let mut nodes = vec![];
+        for i in 0..self.put.len() {
+            let (p, n) = self.put[i];
+            if self.root(p) == r {
+                nodes.push(n);
+            }
+        }
+        nodes.sort_unstable();
+        nodes.dedup();
+        Some(nodes)
+    }
+
+    fn fresh(&mut self) -> usize {
+        self.parent.push(self.parent.len());
+        self.escaped.push(false);
+        self.parent.len() - 1
+    }
+
+    fn place(&mut self, p: Place) -> usize {
+        if let Some(&k) = self.places.get(&p) {
+            return k;
+        }
+        let k = self.fresh();
+        self.places.insert(p, k);
+        k
+    }
+
+    fn root(&mut self, mut k: usize) -> usize {
+        while self.parent[k] != k {
+            self.parent[k] = self.parent[self.parent[k]];
+            k = self.parent[k];
+        }
+        k
+    }
+
+    fn join(&mut self, a: usize, b: usize) {
+        let (a, b) = (self.root(a), self.root(b));
+        if a != b {
+            self.parent[b] = a;
+            self.escaped[a] |= self.escaped[b];
+        }
+    }
+
+    fn escape(&mut self, k: usize) {
+        let r = self.root(k);
+        self.escaped[r] = true;
+    }
+}
+
+/// The classes and object types whose objects the program makes dynamic, or holds in a value it
+/// makes dynamic.
+fn made_dynamic(cx: &mut Ctx, g: &Graph, below: &FxHashMap<DefId, Vec<DefId>>) -> FxHashSet<DefId> {
+    let mut roots = vec![];
+    let mut done = FxHashSet::default();
+    for c in &g.dynamic {
+        if done.insert((c.owner, c.from)) {
+            for t in instances(cx, g, c.owner, c.from) {
+                roots.push((t, Why::at(c.span)));
+            }
+        }
+    }
+    let (mut seen, mut fns) = (FxHashMap::default(), FxHashMap::default());
+    let dynamic = &mut types::Dynamic::default();
+    types::crossing_fns(cx, &roots, below, &mut seen, &mut fns, dynamic);
+    let mut out = FxHashSet::default();
+    for t in seen.keys() {
+        if let TyKind::Adt(d, _) = cx.ty.kind(*t) {
+            out.insert(*d);
+            out.extend(below.get(d).into_iter().flatten());
+        }
+    }
+    out
+}
+
+/// May a value of type `t` be a container the walk follows? One of a type parameter may.
+pub(super) fn followed(cx: &Ctx, t: TyId) -> bool {
+    if types::is_dynamic(cx, t) {
+        return false;
+    }
+    if let Some(members) = types::union_members(cx, t) {
+        return (members.into_iter()).any(|p| types::is_dynamic(cx, p) || followed(cx, p));
+    }
+    match cx.ty.kind(t) {
+        TyKind::Param(_) | TyKind::Op(..) => true,
+        TyKind::Array(_) | TyKind::Map(..) | TyKind::Tuple(_) | TyKind::Option(..) => {
+            (crate::types::contents(cx.ty.kind(t)).into_iter())
+                .any(|p| types::is_dynamic(cx, p) || followed(cx, p))
+        }
+        TyKind::Adt(d, args) => {
+            std_type(cx, *d) && (args.iter()).any(|&p| types::is_dynamic(cx, p) || followed(cx, p))
+        }
+        _ => false,
+    }
+}
+
+/// Is `d` a class or object type of std?
+pub(super) fn std_type(cx: &Ctx, d: DefId) -> bool {
+    matches!(&cx.info[d.0 as usize], DefInfo::Adt(a) if cx.scopes[a.module].is_std)
+}

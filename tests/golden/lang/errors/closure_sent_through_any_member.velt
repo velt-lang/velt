@@ -1,0 +1,55 @@
+// A closure passed to a function that sends it, called through an `any` (#4696): an inherited
+// method, a setter, an `unknown` made `any`, and a module constant.
+import { channel } from "velt/sync";
+
+const CH = channel<() => void>(8);
+
+class Base {
+  async put(f: () => void) {
+    await CH.send(f);
+  }
+}
+
+class Sub extends Base {}
+
+class Box {
+  set f(f: () => void) {
+    CH.trySend(f);
+  }
+}
+
+async function post(f: () => void) {
+  await CH.send(f);
+}
+
+const P: any = post;
+const Q: any = { post };
+
+async function main() {
+  let n = 0;
+  const sub: any = new Sub();
+  await sub.put(() => {
+    n += 1;
+  });
+  const box: any = new Box();
+  box.f = () => {
+    n += 2;
+  };
+  const u: unknown = post;
+  const o = u as any;
+  await o(() => {
+    n += 3;
+  });
+  if (typeof u === "function") {
+    u(() => {
+      n += 4;
+    });
+  }
+  await P(() => {
+    n += 5;
+  });
+  await Q.post(() => {
+    n += 6;
+  });
+  console.log(n);
+}
