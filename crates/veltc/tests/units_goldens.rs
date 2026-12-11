@@ -62,6 +62,7 @@ fn std_dispatches_over_the_program_s_classes() {
         "std/species_copy_classes",
         "std/regex_subclass_exec_throws",
         "std/set_algebra_receiver_changes",
+        "std/date_subclass_text",
     ]);
 }
 
@@ -117,10 +118,14 @@ fn a_program_has_the_globals_it_names() {
     ]);
 }
 
-/// What a program's value can hold is worked out from its classes' subclasses too.
+/// What a program's value can hold is worked out from the subclasses the program has: its own,
+/// and std's of the modules it loads.
 #[test]
-fn the_program_s_subclasses_are_live_with_their_base() {
-    run_by_units(&["lang/inspect_cycle_route_generic_subclass_made"]);
+fn a_class_s_subclasses_are_those_the_program_has() {
+    run_by_units(&[
+        "lang/inspect_cycle_route_generic_subclass_made",
+        "lang/rwlock_read_caught_error",
+    ]);
 }
 
 /// A type std writes out (`IteratorResult<number>`) is not one the program does.

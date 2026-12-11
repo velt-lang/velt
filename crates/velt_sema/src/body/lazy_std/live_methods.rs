@@ -186,7 +186,8 @@ fn named_only(cx: &Ctx, owner: DefId, m: DefId) -> bool {
         && !BY_NAME.contains(&key)
         && !(text && (cx.lazy.live.texts_generic || is_error_class(cx, owner)))
         && a.methods.get(key).is_some_and(|r| r.def == m)
-        && !a.vtable.contains(&m)
+        // (With the slots the program's overrides gave a finished unit's class.)
+        && !cx.vtable_of(owner).is_some_and(|v| v.contains(&m))
         && !cx.lazy.live.impl_methods.contains(&m)
 }
 
