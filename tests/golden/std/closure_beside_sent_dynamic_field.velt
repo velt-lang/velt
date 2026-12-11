@@ -33,6 +33,10 @@ class Other {
   other: any = null;
 }
 
+function* numbers(): Generator<number> {
+  yield 4;
+}
+
 async function main() {
   let clicks = 0;
   const props: any = {
@@ -82,6 +86,22 @@ async function main() {
   await notes.send(note);
   to.v();
   console.log((await notes.receive()) !== null, clicks);
+
+  // What std passes to a callback, or gives, holds no function.
+  const std = new Message("std", 0);
+  [1, 2].forEach((x) => {
+    std.data = std.data + x;
+  });
+  std.data = await Promise.resolve(std.data as number).then((x) => x + 1);
+  for (const x of [...numbers(), std.data as number]) {
+    std.data = x;
+  }
+  new Map<string, number>([["k", 3]]).forEach((v, k) => {
+    std.kind = k;
+    std.data = std.data + v;
+  });
+  await c.send(std);
+  console.log((await c.receive())?.data, clicks);
 
   const events = channel<Event>(1);
   await events.send(new Event("x"));

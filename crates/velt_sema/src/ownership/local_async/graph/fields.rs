@@ -114,15 +114,35 @@ impl Walk<'_, '_> {
     /// The value of `e`, of unknown origin, flows into node `m`: where from, as far as a field of a
     /// dynamic type that gets it is concerned.
     pub(super) fn trace(&mut self, e: &Expr, m: usize) {
-        // What std's own code does with a value is left to std.
-        if self.std {
-            return;
-        }
-        if let Some(n) = self.dyn_place(e) {
+        // A field of one of std's classes holds what std stored there, which isn't followed.
+        let field = self
+            .dyn_place(e)
+            .filter(|_| !self.std && !self.std_field(e));
+        if let Some(n) = field {
             self.g.srcs[m].push((n, None));
         } else if types::carries_fn(self.cx, e.ty) && !self.plain(e) {
-            self.g.opaque[m] = true;
+            self.mark_opaque(m);
         }
+    }
+
+    /// A value the graph can't trace flows into node `m` here.
+    fn mark_opaque(&mut self, m: usize) {
+        match self.std {
+            true => self.g.std_opaque[m] = true,
+            false => self.g.opaque[m] = true,
+        }
+    }
+
+    /// Is `e` a field of one of std's classes?
+    fn std_field(&self, e: &Expr) -> bool {
+        let E::Field { base, .. } = &e.kind else {
+            return false;
+        };
+        let mut t = base.ty;
+        while let TyKind::Option(x, _) | TyKind::Shared(x) = self.cx.ty.kind(t) {
+            t = *x;
+        }
+        matches!(self.cx.ty.kind(t), TyKind::Adt(d, _) if super::super::containers::std_type(self.cx, *d))
     }
 
     /// Does `e` give no function, whatever its type: a literal, or a sum of `any`s?
@@ -165,13 +185,16 @@ impl Walk<'_, '_> {
             return;
         };
         let (ret, std) = (info.ret, self.cx.scopes[info.module].is_std);
-        if self.std || !std {
+        if !std {
             return;
         }
         if let To::Node(m, _) = to {
             if !self.plain_call(f, args) && types::carries_fn(self.cx, e.ty) {
-                self.g.opaque[m] = true;
+                self.mark_opaque(m);
             }
+        }
+        if self.std {
+            return;
         }
         // A function that std's generic code gives (`reduce`) is one it got or was given by a
         // callback, which the graph doesn't follow out of std.
@@ -288,8 +311,8 @@ pub(in crate::ownership::local_async) fn untraced_field(
         if !seen.insert(m) || matches!(g.nodes[m], Node::Dyn(_) | Node::Lit(_)) {
             continue;
         }
-        // What std stores, or gives for what carries no function, is left to std.
-        if unknown_callees::std_node(cx, g, m) {
+        // What a function of std gives is judged where it is called ([`Walk::std_result`]).
+        if matches!(g.nodes[m], Node::Ret(_)) && unknown_callees::std_node(cx, g, m) {
             continue;
         }
         let seed = match g.nodes[m] {
@@ -299,7 +322,7 @@ pub(in crate::ownership::local_async) fn untraced_field(
             _ if g.unknown[m] => super::dynamic::called_unseen(cx, g, m),
             _ => super::dynamic::untraced_seed(cx, g, m),
         };
-        if g.opaque[m] || seed {
+        if g.opaque[m] || g.std_opaque[m] || seed {
             return true;
         }
         work.extend(g.srcs[m].iter().map(|&(s, _)| s));

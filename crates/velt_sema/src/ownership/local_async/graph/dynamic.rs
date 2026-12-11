@@ -151,6 +151,11 @@ impl Walk<'_, '_> {
                 E::New { .. } | E::AdtLit { .. } | E::ArrayLit(_) | E::Tuple(_) | E::Lit(_)
             ),
         });
+        // A number or a string (`m.data = await p.then(() => 1)`) takes no function along.
+        if !super::super::types::carries_fn(self.cx, x.ty) {
+            self.value(x, To::Drop);
+            return self.connect(n, to);
+        }
         self.value(x, To::Node(n, None));
         let mut callees: Vec<usize> = (call.and_then(|c| self.g.ids.get(&Node::Callee(c))))
             .copied()

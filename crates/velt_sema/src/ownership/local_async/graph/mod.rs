@@ -136,6 +136,8 @@ pub(super) struct Graph {
     /// Per node, for what the program stores in a field of a dynamic type (`fields`): may a value
     /// the graph can't trace flow in (`fields::Walk::trace`)?
     pub opaque: Vec<bool>,
+    /// The same, for a value std's own code gives on (to a callback of the program's).
+    pub std_opaque: Vec<bool>,
     /// Named functions used as values (called through function values too), each with its type
     /// where it is used (the instantiation of a generic one).
     pub fn_values: Vec<(DefId, TyId)>,
@@ -213,6 +215,7 @@ impl Graph {
         self.srcs.push(vec![]);
         self.unknown.push(false);
         self.opaque.push(false);
+        self.std_opaque.push(false);
         self.inflows.push(vec![]);
         i
     }
