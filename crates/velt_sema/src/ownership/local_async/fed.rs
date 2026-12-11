@@ -25,7 +25,10 @@ pub(super) fn fed_fields(cx: &mut Ctx, keyed: FxHashSet<Field>) -> Option<FxHash
     // Fields fed by key (`self.out = v` through an `any`, a helper's `o[k] = v`): super::keyed.
     let mut fed = keyed;
     let mut memo = Memo::default();
-    for i in 0..cx.defs.len() {
+    // In a check by units, std's code the program has (`lazy_std::walks`), asked before a
+    // definition is read (reading decodes it): the rest never runs for the program.
+    crate::body::lazy_std::prepare_walk(cx);
+    for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
         // Asked before the definition is taken out of `cx.defs`.
         let library = super::changes::in_library(cx, DefId(i as u32));
         let Some(def) = &cx.defs[i] else {

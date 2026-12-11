@@ -31,7 +31,7 @@ use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::dispatch::{add_work, instantiate, Converted, Dispatch, Pass, Rounds};
 use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, TyId, TyKind};
-use crate::inst_sites::{carry_guard, constructed, for_each_init, guards_of, ParamCall};
+use crate::inst_sites::{carry_guard, constructed, guards_of, ParamCall};
 use crate::object_copies::Seen;
 use crate::types::children;
 
@@ -298,9 +298,12 @@ fn requirements(cx: &mut Ctx, u: &Uses, needs: &Needs) -> Vec<(TyId, Span, Need,
 fn collect(cx: &mut Ctx) -> (Vec<(DefId, Uses)>, Converted) {
     let mut out = vec![];
     // Calls of generated functions look at their type arguments' shapes (`generated_look`).
+    // In a check by units, of std's those the program has (`lazy_std::walks`, as
+    // `generated::demand` asks), asked before a definition is read (reading decodes it).
+    crate::body::lazy_std::prepare_walk(cx);
     let generated: FxHashSet<DefId> = (0..cx.info.len() as u32)
         .map(DefId)
-        .filter(|d| cx.generator_of(*d).is_some())
+        .filter(|d| crate::body::lazy_std::walks(cx, *d) && cx.generator_of(*d).is_some())
         .collect();
     // `JSON.parse<T>` calls the generated `parseJsonTop<T>` (velt/encoding/json): its calls
     // decode `T`, which extended layouts need to know (`layouts.parsed`).
@@ -376,10 +379,9 @@ fn collect(cx: &mut Ctx) -> (Vec<(DefId, Uses)>, Converted) {
     walk.ids.f = crate::copy_flow::GLOBAL;
     let mut inits: FxHashMap<DefId, (Uses, News, FxHashSet<TyId>)> = FxHashMap::default();
     let tys = walk.ids.tys;
-    for_each_init(tys, &cx.info, true, &mut |_, d, e| {
-        if (d.0 as usize) < base {
-            return;
-        }
+    // A finished unit's are not read (reading one of its definitions decodes it).
+    let keep = |d: DefId| d.0 as usize >= base;
+    crate::inst_sites::for_each_init_of(tys, &cx.info, true, &keep, &mut |_, d, e| {
         let (u, news, seen) = inits.entry(d).or_default();
         walk.expr(u, news, seen, e, 0);
     });

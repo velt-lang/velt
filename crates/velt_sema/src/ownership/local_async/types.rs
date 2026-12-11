@@ -119,7 +119,36 @@ pub(super) fn adt_parts_below(
 
 /// Every class that extends another, directly or not, by that other class ([`subclasses`] for
 /// every class at once): one walk over the definitions instead of one per class.
+///
+/// In the app's stage of a check by units, std's classes come from its unit's summary (reading
+/// every definition would decode all of std's unit), the app's added after them.
 pub(super) fn subclass_map(cx: &Ctx) -> FxHashMap<crate::hir::DefId, Vec<crate::hir::DefId>> {
+    match cx.units_stage {
+        crate::units::Stage::App => {
+            let mut out = cx.unit_sums.subclasses.clone();
+            add_subclasses(cx, &mut out, cx.unit_base as usize);
+            out
+        }
+        _ => subclasses_from(cx, 0),
+    }
+}
+
+/// [`subclass_map`] of the definitions from `from` on (std's, for its unit's summary:
+/// `units::finish_std`).
+pub(crate) fn subclasses_from(
+    cx: &Ctx,
+    from: usize,
+) -> FxHashMap<crate::hir::DefId, Vec<crate::hir::DefId>> {
+    let mut out = FxHashMap::default();
+    add_subclasses(cx, &mut out, from);
+    out
+}
+
+fn add_subclasses(
+    cx: &Ctx,
+    out: &mut FxHashMap<crate::hir::DefId, Vec<crate::hir::DefId>>,
+    from: usize,
+) {
     let base_of = |i: usize| match &cx.info[i] {
         DefInfo::Adt(a) => a.base.and_then(|b| match cx.ty.kind(b) {
             TyKind::Adt(bd, _) => Some(*bd),
@@ -127,8 +156,7 @@ pub(super) fn subclass_map(cx: &Ctx) -> FxHashMap<crate::hir::DefId, Vec<crate::
         }),
         _ => None,
     };
-    let mut out: FxHashMap<crate::hir::DefId, Vec<crate::hir::DefId>> = FxHashMap::default();
-    for i in 0..cx.info.len() {
+    for i in from..cx.info.len() {
         let mut b = base_of(i);
         let mut hops = 0;
         while let (Some(bd), true) = (b, hops <= 64) {
@@ -137,11 +165,18 @@ pub(super) fn subclass_map(cx: &Ctx) -> FxHashMap<crate::hir::DefId, Vec<crate::
             b = base_of(bd.0 as usize);
         }
     }
-    out
 }
 
 /// Every class that extends `d`, directly or not.
 pub(super) fn subclasses(cx: &Ctx, d: crate::hir::DefId) -> Vec<crate::hir::DefId> {
+    if cx.units_stage == crate::units::Stage::App {
+        // From std's summary and the app's definitions ([`subclass_map`]).
+        let mut out = cx.unit_sums.subclasses.get(&d).cloned().unwrap_or_default();
+        let mut app = FxHashMap::default();
+        add_subclasses(cx, &mut app, cx.unit_base as usize);
+        out.extend(app.remove(&d).unwrap_or_default());
+        return out;
+    }
     let base_of = |i: usize| match &cx.info[i] {
         DefInfo::Adt(a) => a.base.and_then(|b| match cx.ty.kind(b) {
             TyKind::Adt(bd, _) => Some(*bd),

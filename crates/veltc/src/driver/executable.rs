@@ -131,6 +131,9 @@ pub(super) fn build_on_current_thread(
         Backend::Cranelift => (c.hits, c.hits + c.misses, "functions"),
         Backend::Llvm => (c.hits, c.hits + c.misses, "codegen units"),
     });
+    if backend == Backend::Llvm {
+        sess.clang = velt_codegen_llvm::clang_version();
+    }
     sess.record_details("codegen", &steps);
 
     let t = Instant::now();

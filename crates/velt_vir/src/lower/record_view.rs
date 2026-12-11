@@ -83,8 +83,7 @@ impl Cx<'_> {
 
     /// The view types implied by this pass's facts.
     pub(super) fn close_record_views(&mut self, next: &mut Boxing) {
-        if self.facts.record_view_targets.is_empty() || self.std_hook_if_loaded(VIEW_NEW).is_none()
-        {
+        if self.facts.record_view_targets.is_empty() || !self.views_demanded(VIEW_NEW) {
             return;
         }
         next.record_views

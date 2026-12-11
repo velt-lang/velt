@@ -16,6 +16,7 @@ pub(crate) mod editor;
 mod host;
 mod process;
 mod run;
+mod shipped;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -29,6 +30,7 @@ use crate::driver::{KeptHandover, Served, Session, StdLoad};
 
 pub use host::host_main;
 pub(crate) use process::stop_all;
+pub(crate) use shipped::ship as ship_host;
 
 /// The internal command a JIT host runs as (`velt __generate-host <virtual root path>`).
 pub const HOST_COMMAND: &str = "__generate-host";

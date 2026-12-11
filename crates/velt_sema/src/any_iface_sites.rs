@@ -309,13 +309,19 @@ fn depth(cx: &mut Ctx, t: TyId, d: u32) -> u32 {
 /// The units of the program: each function, each module constant's initializer and each type's
 /// field initializers (keyed by the type, which `new` and literals instantiate).
 fn collect(cx: &mut Ctx) -> Vec<(DefId, Unit)> {
-    let ctors: FxHashMap<DefId, DefId> = (0..cx.info.len())
-        .filter_map(|i| {
-            let d = DefId(i as u32);
-            let ctor = cx.adt(d)?.ctor?;
-            Some((d, ctor))
-        })
-        .collect();
+    // In a check by units, std's code the program has (`lazy_std::walks`), and the classes of
+    // the modules it loads (`lazy_std::defs_of`): the rest never runs for the program, as lazy
+    // std doesn't load it, and reading a definition of std's unit decodes it.
+    crate::body::lazy_std::prepare_walk(cx);
+    let ctors: FxHashMap<DefId, DefId> =
+        (crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT))
+            .into_iter()
+            .filter_map(|i| {
+                let d = DefId(i as u32);
+                let ctor = cx.adt(d)?.ctor?;
+                Some((d, ctor))
+            })
+            .collect();
     // A generic interface method called through an interface value or a bound may run the
     // method of each class implementing it: the interface, the slot, the interface arguments,
     // the method's own type arguments.
@@ -420,10 +426,11 @@ fn collect(cx: &mut Ctx) -> Vec<(DefId, Unit)> {
     let mut out = vec![];
     let mut seen = FxHashSet::default();
     // Read in place (a finished unit's, in a check by units, is never written).
-    for (i, d) in cx.defs.iter().enumerate() {
+    let walked = crate::body::lazy_std::walked(cx, cx.info.len().max(cx.defs.len()));
+    for &i in walked.iter().filter(|&&i| i < cx.defs.len()) {
         let mut u = Unit::default();
         let at = out.len();
-        match d {
+        match &cx.defs[i] {
             Some(Def::Fn(f)) => visit::exprs(&f.body.block, &mut |e| scan(at, &mut u, e)),
             Some(Def::Global(g)) => visit::exprs_in(&g.init, &mut |e| scan(at, &mut u, e)),
             _ => continue,
@@ -431,7 +438,8 @@ fn collect(cx: &mut Ctx) -> Vec<(DefId, Unit)> {
         seen.insert(i);
         out.push((DefId(i as u32), u));
     }
-    for (i, info) in cx.info.iter().enumerate() {
+    for &i in walked.iter().filter(|&&i| i < cx.info.len()) {
+        let info = &cx.info[i];
         let at = out.len();
         // A module constant (or a static field) whose initializer is not moved to `defs` yet.
         if let DefInfo::Global(g) = info {

@@ -133,7 +133,7 @@ impl Cx<'_> {
     /// hold, each boxed.
     pub(super) fn close_array_views(&mut self, next: &mut Boxing) {
         let mut work: Vec<TyId> = self.facts.array_view_targets.iter().copied().collect();
-        if work.is_empty() || self.std_hook_if_loaded(VIEW_NEW).is_none() {
+        if work.is_empty() || !self.views_demanded(VIEW_NEW) {
             return;
         }
         let mut seen = FxHashSet::default();

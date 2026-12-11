@@ -27,7 +27,9 @@ impl Ctx<'_> {
         }
         // An anonymous object type's fields with variables are their solved types, as erasing
         // makes them (`crate::readonly::erase`): it is shown by them, as the unions holding it.
-        for i in 0..self.info.len() {
+        // The types of the modules the program has (`lazy_std::defs_of`: by units, std's unit
+        // holds every module, and reading a definition decodes it).
+        for i in crate::body::lazy_std::defs_of(self, crate::units::kind::ADT) {
             let d = crate::hir::DefId(i as u32);
             let Some(a) = self.adt(d).filter(|a| a.kind == crate::hir::AdtKind::Anon) else {
                 continue;
@@ -56,7 +58,8 @@ impl Ctx<'_> {
             return;
         }
         let marked = self.ty.inferred_fns.clone();
-        for i in 0..self.info.len() {
+        // The unions of the modules the program has (`lazy_std::defs_of`).
+        for i in crate::body::lazy_std::defs_of(self, crate::units::kind::ENUM) {
             let d = crate::hir::DefId(i as u32);
             let Some(e) = self
                 .enum_info(d)
