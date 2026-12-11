@@ -290,7 +290,7 @@ mod tests {
             format!("{target}/{}", velt_link::kit::STAMP),
             velt_link::kit::stamp_text(target).into_bytes(),
         ));
-        files.push((format!("{target}/libvelt_rt.a"), b"!<arch>\n".to_vec()));
+        files.push((format!("{target}/libvelt_support.a"), b"!<arch>\n".to_vec()));
         files
     }
 
@@ -341,7 +341,7 @@ mod tests {
         files.pop(); // no runtime
         let err = install(&bytes(&files), target, tmp.path()).unwrap_err();
         assert!(
-            err.contains("cannot be used") && err.contains("libvelt_rt.a"),
+            err.contains("cannot be used") && err.contains("libvelt_support.a"),
             "{err}"
         );
         assert!(!tmp.path().join(target).exists());

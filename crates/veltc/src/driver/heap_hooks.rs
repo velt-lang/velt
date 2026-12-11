@@ -5,123 +5,55 @@
 //! Every wasm32-wasip1 build, debug or release: wasi-libc's `malloc`, which velt_rt_wasm's Rust
 //! allocates through too, and whose runtime neither checks nor counts blocks.
 //!
-//! Every build for a native target, debug or release, over mimalloc, and `velt dev`'s JIT, over
-//! `velt`'s own mimalloc. A build that links a debug runtime (the JIT's: a debug `velt`'s)
-//! compiles std's checking variant (`#heap-c`'s `debug-runtime`,
+//! Every build for a native target, debug or release, over mimalloc (in the archive the program
+//! links, crates/velt_support), and `velt dev`'s JIT, over `velt`'s own mimalloc. A debug `velt`'s
+//! builds compile std's checking variant (`#heap-c`'s `debug-runtime`,
 //! std/lang/hooks/heap_check.velt), which checks and counts every block when the program runs
-//! with `VELT_RT_DEBUG_ALLOC=1` or `VELT_RC_STATS=1`, as the runtime's allocator did. Not:
-//! - on a JS host (`wasm32-unknown-unknown`), whose runtime keeps its own;
-//! - with a runtime built without the `mimalloc` feature, which has no `mi_*` functions to link;
-//! - when the runtime's symbol index can't be read (no runtime found, not an archive; a file
-//!   that stays unreadable, after the reader's tries, also prints a warning).
-//!
-//! `VELT_HEAP_HOOKS=0` turns them off, but under the JIT, which has no other allocator: the
-//! program then allocates through the runtime, and no block is checked or counted by std.
+//! with `VELT_RT_DEBUG_ALLOC=1` or `VELT_RC_STATS=1`. Not on a JS host
+//! (`wasm32-unknown-unknown`), whose runtime keeps its own allocator, nor with
+//! `VELT_HEAP_HOOKS=0` on wasm32-wasip1.
 
 use std::ffi::OsString;
 
-use velt_link::RuntimeProfile;
-
-/// Whether a build lowers with std's heap hooks; `release` for a release build, `jit` for the JIT,
-/// `target` the target triple.
-pub(super) fn heap_hooks(release: bool, jit: bool, target: &str) -> bool {
-    let env = |name: &str| std::env::var_os(name);
-    if velt_codegen_llvm::is_wasm(target) {
-        return !jit && decide_wasm(target, env);
+/// Whether a build for the target triple `target` lowers with std's heap hooks; `jit` for the JIT.
+pub(super) fn heap_hooks(jit: bool, target: &str) -> bool {
+    match velt_codegen_llvm::is_wasm(target) {
+        true => !jit && decide_wasm(target, |name| std::env::var_os(name)),
+        false => true,
     }
-    // The JIT's programs take the `mi_*` functions from `velt`, whose global allocator mimalloc
-    // is (dev/process_statics.rs).
-    if jit {
-        return true;
-    }
-    // A debug build of `velt`'s own runtime reads no symbol index (a few MB, read once per
-    // process otherwise): a toolchain's runtimes, and a checkout's (cargo's default features),
-    // have mimalloc. A runtime `$VELT_RT_LIB` names, and a release build's, are looked at.
-    let named = env("VELT_RT_LIB").is_some_and(|l| !l.is_empty());
-    if !release && !named {
-        return decide(env, || {
-            Some(RuntimeProfile {
-                debug: cfg!(debug_assertions),
-                mimalloc: true,
-            })
-        });
-    }
-    // Per target: the runtime is found by it.
-    type Profiles = std::sync::Mutex<Vec<(String, Option<RuntimeProfile>)>>;
-    static PROFILES: Profiles = std::sync::Mutex::new(Vec::new());
-    let runtime = || {
-        let mut known = PROFILES.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((_, p)) = known.iter().find(|(t, _)| t == target) {
-            return *p;
-        }
-        let p = velt_link::find_runtime_lib(target).ok().and_then(|lib| {
-            let profile = velt_link::read_runtime_lib_profile(&lib);
-            readable(profile, |e| {
-                crate::style::warning(&format!(
-                    "could not read the runtime library {} ({e}): this build allocates through \
-                     the runtime's functions instead of std's heap hooks",
-                    lib.display()
-                ))
-            })
-        });
-        known.push((target.to_string(), p));
-        p
-    };
-    decide(env, runtime)
-}
-
-/// The profile read, or none when the runtime library found couldn't be read (after
-/// `read_runtime_lib_profile`'s tries): then `warn` says so, since the build gets other code than
-/// with a runtime it reads.
-fn readable(
-    profile: std::io::Result<Option<RuntimeProfile>>,
-    warn: impl FnOnce(&std::io::Error),
-) -> Option<RuntimeProfile> {
-    profile.unwrap_or_else(|e| {
-        warn(&e);
-        None
-    })
 }
 
 /// How the prebuilt objects (std_cache/prebuilt.rs) of a build allocate ([`prebuilt_heap`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ObjectHeap {
-    /// Through the runtime's allocator (`velt_rt_alloc`): WebAssembly's objects, and a native
-    /// build's without the hooks (`VELT_HEAP_HOOKS=0`, a runtime without mimalloc).
+    /// Through the runtime's allocator (`velt_rt_alloc`): WebAssembly's objects.
     Runtime,
     /// Through std's heap hooks, as the program does: mimalloc directly.
     Hooks,
-    /// Through std's checking allocator (heap_check.velt), as a program that links a debug runtime
-    /// does, and `velt dev`'s in a debug `velt`: their blocks are the program's to check, count and
+    /// Through std's checking allocator (heap_check.velt), as a debug `velt`'s programs do: their
+    /// blocks are the program's to check, count and
     /// free (the counters and the quarantine are the process static `HEAP_CHECK`'s; `velt dev`'s
     /// library imports its word from `velt`).
     Checks,
 }
 
-/// How the prebuilt objects of a build for `target` (`release` or not, `jit` for `velt dev`'s)
-/// allocate: as the program does wherever it allocates through std's hooks, so such a build's
-/// code, the objects' included, never calls the runtime's allocator; WebAssembly's objects keep
-/// the runtime's.
-pub(super) fn prebuilt_heap(release: bool, jit: bool, target: &str) -> ObjectHeap {
-    let wasm = velt_codegen_llvm::is_wasm(target);
-    // The program's hooks are asked for only where the objects may use them.
-    let hooks = || heap_hooks(release, jit, target);
-    object_heap(wasm, hooks, crate::driver::debug_runtime(jit))
+/// How the prebuilt objects of a build for `target` allocate: as its programs do, so no native
+/// program's code, the objects' included, calls the runtime's allocator; WebAssembly's objects
+/// keep the runtime's.
+pub(super) fn prebuilt_heap(target: &str) -> ObjectHeap {
+    object_heap(
+        velt_codegen_llvm::is_wasm(target),
+        crate::driver::debug_runtime(),
+    )
 }
 
-/// [`prebuilt_heap`]: `runtime_only` for WebAssembly, `hooks` whether the program
-/// allocates through std's hooks, `debug_runtime` whether it links a debug runtime.
-fn object_heap(
-    runtime_only: bool,
-    hooks: impl FnOnce() -> bool,
-    debug_runtime: bool,
-) -> ObjectHeap {
-    if runtime_only || !hooks() {
-        ObjectHeap::Runtime
-    } else if debug_runtime {
-        ObjectHeap::Checks
-    } else {
-        ObjectHeap::Hooks
+/// [`prebuilt_heap`]: `wasm` for WebAssembly, `debug_runtime` whether the program has std's debug
+/// checks.
+fn object_heap(wasm: bool, debug_runtime: bool) -> ObjectHeap {
+    match (wasm, debug_runtime) {
+        (true, _) => ObjectHeap::Runtime,
+        (false, true) => ObjectHeap::Checks,
+        (false, false) => ObjectHeap::Hooks,
     }
 }
 
@@ -130,81 +62,18 @@ fn decide_wasm(target: &str, env: impl Fn(&str) -> Option<OsString>) -> bool {
     target.contains("-wasi") && env("VELT_HEAP_HOOKS").is_none_or(|v| v != "0")
 }
 
-/// [`heap_hooks`] for a native build: `env` reads a variable, `runtime` the profile of the
-/// runtime library the build links.
-fn decide(
-    env: impl Fn(&str) -> Option<OsString>,
-    runtime: impl FnOnce() -> Option<RuntimeProfile>,
-) -> bool {
-    if env("VELT_HEAP_HOOKS").is_some_and(|v| v == "0") {
-        return false;
-    }
-    runtime().is_some_and(|p| p.mimalloc)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn with(vars: &[(&str, &str)], runtime: Option<(bool, bool)>) -> bool {
-        let env = |name: &str| {
-            vars.iter()
-                .find(|(k, _)| *k == name)
-                .map(|(_, v)| OsString::from(v))
-        };
-        let runtime = runtime.map(|(debug, mimalloc)| RuntimeProfile { debug, mimalloc });
-        decide(env, || runtime)
-    }
-
-    #[test]
-    fn a_runtime_with_mimalloc_release_or_debug() {
-        assert!(with(&[], Some((false, true))));
-        // A debug runtime: std's checking variant checks and counts the blocks.
-        assert!(with(&[], Some((true, true))));
-        // No `mi_*` functions to link (built without the `mimalloc` feature), release or debug.
-        assert!(!with(&[], Some((false, false))));
-        assert!(!with(&[], Some((true, false))));
-        // A runtime that can't be read.
-        assert!(!with(&[], None));
-    }
-
-    /// The prebuilt objects allocate as the program does: through std's hooks with a release
-    /// runtime, its checking allocator with a debug one, and the runtime's allocator only where
-    /// the program does too (no hooks) and on WebAssembly. `velt dev`'s objects allocate as its
-    /// programs do: through std's checking allocator in a debug `velt`, else through the hooks.
     #[test]
     fn the_objects_allocate_as_the_program_does() {
         use ObjectHeap::*;
-        let jit = prebuilt_heap(false, true, "x86_64-unknown-linux-gnu");
-        let debug = crate::driver::debug_runtime(true);
-        assert_eq!(jit, if debug { Checks } else { Hooks });
-        assert_eq!(object_heap(false, || true, false), Hooks);
-        assert_eq!(object_heap(false, || true, true), Checks);
-        assert_eq!(object_heap(false, || false, false), Runtime);
-        assert_eq!(object_heap(false, || false, true), Runtime);
+        assert_eq!(object_heap(false, false), Hooks);
+        assert_eq!(object_heap(false, true), Checks);
         for debug in [false, true] {
-            assert_eq!(object_heap(true, || true, debug), Runtime);
+            assert_eq!(object_heap(true, debug), Runtime);
         }
-    }
-
-    /// A runtime library that stays unreadable gives no hooks, and says so; a profile read, or a
-    /// file that is no archive, says nothing.
-    #[test]
-    fn an_unreadable_runtime_warns() {
-        let mut warned = vec![];
-        let held = Err(std::io::Error::from_raw_os_error(32));
-        assert_eq!(readable(held, |e| warned.push(e.to_string())), None);
-        assert_eq!(warned.len(), 1);
-        let p = RuntimeProfile {
-            debug: false,
-            mimalloc: true,
-        };
-        assert_eq!(
-            readable(Ok(Some(p)), |_| warned.push("read".into())),
-            Some(p)
-        );
-        assert_eq!(readable(Ok(None), |_| warned.push("none".into())), None);
-        assert_eq!(warned.len(), 1);
     }
 
     #[test]
@@ -227,17 +96,10 @@ mod tests {
         ));
         assert!(!decide_wasm("wasm32-unknown-unknown", env(&[])));
         // Not under the JIT on WebAssembly (`velt dev` runs natively).
-        assert!(!heap_hooks(true, true, "wasm32-wasip1"));
-    }
-
-    #[test]
-    fn only_heap_hooks_0_turns_them_off() {
-        for runtime in [Some((false, true)), Some((true, true))] {
-            assert!(!with(&[("VELT_HEAP_HOOKS", "0")], runtime));
-            // The checks and counts are asked for when the program runs, not at build time.
-            assert!(with(&[("VELT_RC_STATS", "1")], runtime));
-            assert!(with(&[("VELT_RT_DEBUG_ALLOC", "1")], runtime));
-        }
+        assert!(!heap_hooks(true, "wasm32-wasip1"));
+        // Native builds always, whatever the variable.
+        assert!(heap_hooks(false, "x86_64-unknown-linux-gnu"));
+        assert!(heap_hooks(true, "aarch64-apple-darwin"));
     }
 
     /// A program `velt dev` compiles calls none of the runtime's allocator functions: its blocks

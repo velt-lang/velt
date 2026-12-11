@@ -241,7 +241,7 @@ mod tests {
                 &req(
                     "x86_64-pc-windows-msvc",
                     &objs,
-                    Path::new("velt_rt.lib"),
+                    Path::new("velt_support.lib"),
                     false,
                 ),
                 &k,
@@ -263,14 +263,14 @@ mod tests {
         assert!(a.contains(&"/LIBPATH:K".to_string()), "{a:?}");
         // startup object, program, runtime, then the import libraries
         assert!(pos(&a, "velt_crt.obj") < pos(&a, "main.obj"));
-        assert!(pos(&a, "main.obj") < pos(&a, "velt_rt.lib"));
-        assert!(pos(&a, "velt_rt.lib") < pos(&a, "kernel32.lib"));
+        assert!(pos(&a, "main.obj") < pos(&a, "velt_support.lib"));
+        assert!(pos(&a, "velt_support.lib") < pos(&a, "kernel32.lib"));
         let r = strings(
             &args(
                 &req(
                     "x86_64-pc-windows-msvc",
                     &objs,
-                    Path::new("velt_rt.lib"),
+                    Path::new("velt_support.lib"),
                     true,
                 ),
                 &k,
@@ -289,7 +289,7 @@ mod tests {
                 &req(
                     "x86_64-unknown-linux-gnu",
                     &objs,
-                    Path::new("libvelt_rt.a"),
+                    Path::new("libvelt_support.a"),
                     true,
                 ),
                 &k,
@@ -304,8 +304,8 @@ mod tests {
             pos(&a, item);
         }
         assert!(pos(&a, "crt1.o") < pos(&a, "main.o"));
-        assert!(pos(&a, "main.o") < pos(&a, "libvelt_rt.a"));
-        assert!(pos(&a, "libvelt_rt.a") < pos(&a, "--as-needed"));
+        assert!(pos(&a, "main.o") < pos(&a, "libvelt_support.a"));
+        assert!(pos(&a, "libvelt_support.a") < pos(&a, "--as-needed"));
         assert!(pos(&a, "libgcc_s.so.1") < pos(&a, "libc.so.6"));
         let k = kit(KitKind::LinuxGnu, Arch::Aarch64);
         let a = strings(
@@ -313,7 +313,7 @@ mod tests {
                 &req(
                     "aarch64-unknown-linux-gnu",
                     &objs,
-                    Path::new("libvelt_rt.a"),
+                    Path::new("libvelt_support.a"),
                     false,
                 ),
                 &k,
@@ -362,10 +362,13 @@ mod tests {
             r.helpers_lib = helpers;
             strings(&args(&r, &k).unwrap())
         };
-        let helpers = Path::new("/rt/libvelt_rt.a");
+        let helpers = Path::new("/rt/libvelt_support.a");
         let a = with("/rt/libvelt_rt_shared.so", Some(helpers));
-        assert_eq!(a.iter().filter(|x| *x == "/rt/libvelt_rt.a").count(), 1);
-        let at = pos(&a, "/rt/libvelt_rt.a");
+        assert_eq!(
+            a.iter().filter(|x| *x == "/rt/libvelt_support.a").count(),
+            1
+        );
+        let at = pos(&a, "/rt/libvelt_support.a");
         assert!(pos(&a, "hook.o") < at && pos(&a, "-lvelt_rt_shared") < at);
         for lib in ["libm.so.6", "libc.so.6", "libgcc_s.so.1"] {
             assert!(pos(&a, lib) < at, "{lib}: {a:?}");
@@ -373,10 +376,10 @@ mod tests {
         assert_eq!(at, a.len() - 1, "{a:?}");
         let none = with("/rt/libvelt_rt_shared.so", None);
         assert!(
-            !none.iter().any(|x| x.ends_with("libvelt_rt.a")),
+            !none.iter().any(|x| x.ends_with("libvelt_support.a")),
             "{none:?}"
         );
-        let fixed = with("/rt/libvelt_rt.a", Some(Path::new("/other/helpers.a")));
+        let fixed = with("/rt/libvelt_support.a", Some(Path::new("/other/helpers.a")));
         assert!(!fixed.iter().any(|x| x == "/other/helpers.a"), "{fixed:?}");
     }
 
@@ -389,7 +392,7 @@ mod tests {
                 &req(
                     "x86_64-unknown-linux-musl",
                     &objs,
-                    Path::new("K/libvelt_rt.a"),
+                    Path::new("K/libvelt_support.a"),
                     false,
                 ),
                 &k,
@@ -414,7 +417,7 @@ mod tests {
                 &req(
                     "aarch64-apple-darwin",
                     &objs,
-                    Path::new("libvelt_rt.a"),
+                    Path::new("libvelt_support.a"),
                     true,
                 ),
                 &k,
@@ -426,14 +429,14 @@ mod tests {
         let pv = pos(&a, "-platform_version");
         assert_eq!(a[pv + 1], "macos");
         pos(&a, "-dead_strip");
-        assert!(pos(&a, "libvelt_rt.a") < pos(&a, "-lSystem"));
+        assert!(pos(&a, "libvelt_support.a") < pos(&a, "-lSystem"));
         let k = kit(KitKind::MacOs, Arch::X86_64);
         let a = strings(
             &args(
                 &req(
                     "x86_64-apple-darwin",
                     &objs,
-                    Path::new("libvelt_rt.a"),
+                    Path::new("libvelt_support.a"),
                     false,
                 ),
                 &k,
