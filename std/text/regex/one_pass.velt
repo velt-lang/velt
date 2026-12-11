@@ -7,7 +7,13 @@
 // steps so far are not charged then: the backtracker charges its own, so a place costs at most
 // twice what it did).
 
-import { addressLoad, arrayReadAddress, strByteLen, strDataAddress } from "velt/lang/intrinsics";
+import {
+  addressLoad,
+  arrayReadAddress,
+  inline,
+  strByteLen,
+  strDataAddress,
+} from "velt/lang/intrinsics";
 import { FAILED, MATCHED, SPENT } from "velt/text/regex/backtrack";
 import { byteAt, charAt } from "velt/text/regex/decode";
 import { AT_END } from "velt/text/regex/node";
@@ -62,6 +68,7 @@ export function readsInOnePass(prog: Program): bool {
  * at byte `start`? `MATCHED`, its slots in `m.slots` (as many as it has); `FAILED`; `UNSURE`
  * where the next character does not decide; or `SPENT`: the steps are taken from `m.fuel`, a
  * step per instruction that looks at the next character and per character a span reads. */
+@inline("always")
 export function onePass(prog: Program, m: Search, s: string, len: usize, start: usize): i64 {
   const slots = m.slots;
   const count = slots.length;
