@@ -28,7 +28,9 @@ pub(crate) fn walk_units_program(cx: &mut Ctx, entry: Option<DefId>) -> FxHashSe
     let loaded = units_loaded_modules(cx);
     cx.lazy.live.units_loaded = loaded.clone();
     // The module state of the modules loaded: a std module lazy std does not load has none
-    // (`module_state::build` keeps the live slots).
+    // (`module_state::build` keeps the live slots). A std module that is only imported by one of
+    // them, with no live code of its own, has state nothing can read: none here, where a
+    // whole-program check initializes it.
     mark_slots(cx, &loaded);
     seed_units(cx, base, &loaded);
     super::super::units_restart(cx);
@@ -180,10 +182,18 @@ fn mark_generated(cx: &mut Ctx) -> bool {
 }
 
 /// Mark the module slots and the C exports of the modules `of` holds (by module index): what a
-/// loaded module runs or offers whether or not code calls it, as lazy std seeds them.
+/// loaded module runs or offers whether or not code calls it, as lazy std seeds them. Std's slots
+/// are its unit's (`Summaries::slots`); the program's own order (`Ctx::module_slots`, made after
+/// the first walks) has only those of the std it links, so it gives the program's.
 fn mark_slots(cx: &mut Ctx, of: &[bool]) {
     let in_of = |m: usize| of.get(m).copied().unwrap_or(true);
-    let mut found: Vec<DefId> = (cx.module_slots.iter())
+    let base = cx.unit_base;
+    let own = cx.module_slots.iter().filter(|d| d.0 >= base);
+    // A slot made for a value of std's (`Objects::class_values`) is in a std module though the
+    // program's code made it: live with the code that reads it.
+    let value = |d: &DefId| cx.objects.class_values.iter().any(|(_, g)| g == d);
+    let mut found: Vec<DefId> = (cx.unit_sums.slots.iter())
+        .chain(own.filter(|d| !value(d)))
         .filter(|&&d| cx.global(d).is_some_and(|g| in_of(g.module)))
         .copied()
         .collect();
@@ -308,7 +318,10 @@ fn check_same(
 ) {
     let name = |d: &DefId| match &cx.info[d.0 as usize] {
         DefInfo::Fn(f) => f.name.clone(),
-        _ => format!("#{}", d.0),
+        DefInfo::Global(g) => format!("{}#{}", g.qual_name, d.0),
+        DefInfo::Adt(a) => format!("{}#{}", a.qual_name, d.0),
+        DefInfo::Iface(i) => format!("{}#{}", i.name, d.0),
+        DefInfo::Enum(e) => format!("{}#{}", e.name, d.0),
     };
     let only = |a: &FxHashSet<DefId>, b: &FxHashSet<DefId>| {
         let mut v: Vec<String> = a.difference(b).map(name).collect();
@@ -316,8 +329,18 @@ fn check_same(
         v.truncate(20);
         v
     };
+    // The app's own types are the program's whether or not a walk finds them, and building the
+    // program gives some another (`readonly::erase`, `layout_merge`): a walk that went on has
+    // both.
+    let own_type = |d: &DefId| {
+        d.0 >= cx.unit_base
+            && !matches!(&cx.info[d.0 as usize], DefInfo::Fn(_) | DefInfo::Global(_))
+    };
+    let std_and_code = |set: &FxHashSet<DefId>| -> FxHashSet<DefId> {
+        set.iter().filter(|d| !own_type(d)).copied().collect()
+    };
     let (f, a) = (&cx.lazy.live, &after.live);
-    let same = more == fresh
+    let same = std_and_code(more) == std_and_code(fresh)
         && f.present == a.present
         && f.units_loaded == a.units_loaded
         && f.waiting == a.waiting;

@@ -83,6 +83,8 @@ pub(crate) fn rel_below(root: &Path, path: &Path) -> Option<String> {
 #[cfg(test)]
 #[path = "std_snapshot_tests.rs"]
 mod tests;
+#[path = "std_snapshot_unchanged.rs"]
+mod unchanged;
 
 /// The cache's kind for the snapshot's own directory.
 const KIND: &str = "std-snapshot";

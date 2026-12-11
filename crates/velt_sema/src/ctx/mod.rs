@@ -579,6 +579,10 @@ pub(crate) struct Ctx<'m> {
     /// For each module, the module each of its import specifiers resolved to
     /// (`exports::import_target`).
     pub import_targets: Vec<FxHashMap<&'m str, usize>>,
+    /// Of std's unit loaded from disk, each of its modules' imports in source order (specifier,
+    /// path, whether it evaluates the module): what [`Ctx::module_imports`] gives for a stub of a
+    /// std module, which has none of its own (`units::disk`). Empty otherwise.
+    pub unit_imports: Vec<Vec<(&'m str, &'m str, bool)>>,
     /// The driver's load callback and what it served in this check (`std_load`).
     pub loads: Option<crate::std_load::Loads<'m>>,
     /// How many of those batches this `Ctx` holds.

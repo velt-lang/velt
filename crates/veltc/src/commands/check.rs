@@ -260,7 +260,7 @@ fn resolve(
     // The oracle's whole-std mode, and a check by units (velt_sema `units`), which checks std
     // whole as its own unit.
     let scope = match driver::all_std::wanted() {
-        true => driver::all_std::with_all_std(scope, &opts)?,
+        true => driver::all_std::for_units(scope, &opts)?,
         false => scope,
     };
     Ok((opts, scope, same_path))
@@ -295,6 +295,7 @@ fn std_scope(
         units: false,
         prebuilt: false,
         jit: false,
+        std_stubs: false,
     };
     Ok((opts, scope, vec![]))
 }
@@ -377,6 +378,7 @@ fn package_scope() -> Result<(PathBuf, CheckScope, Vec<Vec<PathBuf>>), String> {
         units: false,
         prebuilt: true,
         jit: false,
+        std_stubs: false,
     };
     Ok((input, scope, same_path))
 }

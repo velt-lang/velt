@@ -50,6 +50,35 @@ impl LoadState {
     pub fn std_file_hash(&self, path: &Path) -> Option<String> {
         self.snapshot.as_ref()?.served_hash(path)
     }
+
+    /// The hash of the contents of std file `path`, which the load may not have
+    /// ([`vpm::probe::content_hash`]): the snapshot's when its entry is of the file as it is on
+    /// disk (no read), else the file read and hashed; noted as read for the build stamp. `None`
+    /// when it cannot be read.
+    pub fn std_file_hash_unread(&self, path: &Path) -> Option<String> {
+        if let Some(hash) = self.snapshot.as_ref().and_then(|s| s.unchanged_hash(path)) {
+            return Some(hash);
+        }
+        let text = vpm::probe::read_to_string(path).ok()?;
+        Some(vpm::probe::content_hash(text.as_bytes()))
+    }
+
+    /// The text of std file `path` for a stub of its module, which the check takes from std's
+    /// unit on disk (veltc's check by units, `velt_sema::CheckOptions::std_stubs`): the
+    /// snapshot's when it holds the file as it is on disk, its parse not decoded (then
+    /// [`Self::std_file_hash`] has its hash), else the disk's. Noted as read for the build stamp
+    /// either way.
+    pub fn read_std_unparsed(&self, path: &Path) -> std::io::Result<String> {
+        if let Some(snapshot) = &self.snapshot {
+            if let Some(src) = snapshot.read(path) {
+                // Served and not taken: a stub has no parse.
+                drop(snapshot.take_parse(path));
+                snapshot.note_key(path, || self.keys.of(path));
+                return Ok(src);
+            }
+        }
+        vpm::probe::read_to_string(path)
+    }
 }
 
 impl<'a, 'o> Loader<'a, 'o> {
