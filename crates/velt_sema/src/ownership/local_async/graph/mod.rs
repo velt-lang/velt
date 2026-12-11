@@ -617,33 +617,6 @@ impl Walk<'_, '_> {
         self.connect(n, to);
     }
 
-    /// The arguments of a direct call of `callee` (a function, or a constructor whose first
-    /// parameter is `this`) flow into its parameters; anything else they are passed to is
-    /// treated as storing them.
-    fn pass_to_params(&mut self, callee: Option<DefId>, args: &[Expr], span: Span) {
-        let params: Option<Vec<LocalId>> = callee.and_then(|g| match &self.cx.defs[g.0 as usize] {
-            Some(Def::Fn(gf)) if gf.params.len() >= args.len() => {
-                let skip = gf.params.len() - args.len();
-                Some(gf.params[skip..].iter().map(|p| p.local).collect())
-            }
-            _ => None,
-        });
-        let (Some(g), Some(params)) = (callee, params) else {
-            for a in args {
-                self.value(a, STORE);
-            }
-            return;
-        };
-        let Some(Def::Fn(gf)) = &self.cx.defs[g.0 as usize] else {
-            return;
-        };
-        for (a, l) in args.iter().zip(params) {
-            let ty = gf.body.locals[l.0 as usize].ty;
-            let n = self.g.node(Node::Local(g, l), ty);
-            self.value(a, To::Node(n, Some((span, self.library))));
-        }
-    }
-
     fn intrinsic(&mut self, e: &Expr, i: Intrinsic, args: &[Expr], to: To) {
         // A generic function value going into `any` (or copied by a spread) may be called where
         // the walk doesn't see it (`super::generic_closures`).
