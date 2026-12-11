@@ -333,7 +333,7 @@ scheduled run that passed on that OS, which is where to bisect. The scripts are 
   pushes it and starts the full run. It refuses a draft or a conflicting PR, and a PR whose head
   has no passing `ci` check of its own (label it `ci:approved` at approval and wait for the run):
   on 2026-12-07 five trains failed on breaks that the PRs' own checks select (lang goldens,
-  velt_rt_host's ABI table test), because none of those PRs had run them. `--no-pr-ci` skips
+  velt_rt's documented ABI test), because none of those PRs had run them. `--no-pr-ci` skips
   that check, for emergencies only. Its record (branch,
   base, each PR's head, the run id) goes in `$VELT_TRAINS_DIR` (default `~/.velt-trains`). Set
   `VELT_TRAIN_SSH` to build the merge on another machine where checking out the tree is slow.

@@ -7,7 +7,7 @@ main.velt:30:32: error: `(CallbackContext, CallbackContext) => void` has 2 `Call
 main.velt:31:38: error: a `NativeCallback<(i32, CallbackContext) => void>`'s closure is a `(i32) => void`, not a `(string) => void`
   = note: it takes the C function's parameters but its `CallbackContext` (a `CStr` as a `string`, the others of the same types), and returns its result
 main.velt:34:59: error: `thread` is written `"auto"` or `"any"`
-main.velt:36:71: error: `order` is no option of a `NativeCallback`: `thread` and `capacity` are
+main.velt:36:71: error: `order` is no option of a `NativeCallback`: `thread`, `capacity` and `bytes` are
 main.velt:44:49: error: a `NativeCallback`'s options are an object literal
   = note: `{ thread: "any", capacity: 256 }`: how it runs is decided where it is made
 main.velt:14:35: error: with `thread: "any"`, a `NativeCallback`'s closure is written here

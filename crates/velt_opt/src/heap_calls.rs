@@ -2,8 +2,8 @@
 //! `velt_rt_free`; rt_abi.md "Memory") become calls of std's hooks for them
 //! (std/lang/hooks/heap.velt: mimalloc, with the zero-size and out-of-memory checks in Velt),
 //! which the backend inlines. Lowering puts the hooks in the program only when the build asks
-//! (`velt_vir::LowerOptions::heap_hooks`: every native build but the JIT's, every wasm32-wasip1
-//! build), so without them this does nothing. With std's checking allocator
+//! (`velt_vir::LowerOptions::heap_hooks`: every native build and `velt dev`'s JIT, every
+//! wasm32-wasip1 build), so without them this does nothing. With std's checking allocator
 //! (`LowerOptions::heap_checks`) every call of std's `endProcess` (std/lang/hooks/exit.velt, out
 //! of line) becomes its `heapExit` too ([`exit_pair`]), which ends with the exit itself.
 //!
@@ -34,13 +34,19 @@
 //! `vtable_loads`, … find them by the runtime's symbols), and until then [`dead_funcs`]
 //! (crate::dead_funcs) keeps a hook alive while a live function calls its extern.
 //!
+//! In a debug build, where no inliner runs, the hooks and wrappers have the small functions std
+//! splits them into inlined ([`flatten`]), so an allocation is one call that calls mimalloc.
+//!
 //! The hooks take and give addresses as `u64`, so a pointer argument is cast to `u64` before the
 //! call and the result back to `ptr` in a block of its own after it.
 
+use rustc_hash::FxHashMap;
 use velt_vir::vir::{
     BasicBlock, BlockId, Callee, Const, ExternFn, ExternId, FuncId, Function, Inline, Linkage,
     LocalDecl, Operand, Place, Program, Rvalue, Stmt, Terminator, Ty,
 };
+
+use crate::{constfold, copyprop, dce, inline, simplify_cfg};
 
 /// The runtime allocator's externs and std's hook for each.
 const HOOKS: [(&str, &str); 3] = [
@@ -169,7 +175,53 @@ pub(crate) fn run(program: &mut Program, speed: bool) -> bool {
             changed = true;
         }
     }
+    if !speed {
+        let own = hooks.iter().copied().chain(alloc).chain(realloc);
+        for f in own.collect::<Vec<_>>() {
+            flatten(program, f);
+        }
+    }
     changed || exits
+}
+
+/// The most levels of `@inline("always")` calls [`flatten`] inlines; std's hooks have four.
+const FLATTEN_LEVELS: usize = 8;
+
+/// Debug builds, whose code the inliner leaves alone: inlines the `@inline("always")` functions
+/// that the hook (or wrapper) `f` calls, and what those call, into it. Every allocation of the
+/// program is then one call that calls mimalloc, as the runtime's function was, not a call per
+/// function std splits the hook into.
+fn flatten(program: &mut Program, f: FuncId) {
+    let at = f.0 as usize;
+    let mut changed = false;
+    for _ in 0..FLATTEN_LEVELS {
+        let bodies: FxHashMap<usize, Function> = (program.funcs[at].blocks.iter())
+            .filter_map(|b| match &b.term {
+                Terminator::Call {
+                    callee: Callee::Func(c),
+                    ..
+                } => Some(c.0 as usize),
+                _ => None,
+            })
+            .filter(|&c| c != at && program.funcs[c].inline == Inline::Always)
+            .map(|c| (c, program.funcs[c].clone()))
+            .collect();
+        if bodies.values().all(|g| g.blocks.is_empty()) {
+            break;
+        }
+        let mut which = vec![false; program.funcs.len()];
+        bodies.keys().for_each(|&c| which[c] = true);
+        inline::run_helpers_into(program, at, &which, &bodies);
+        changed = true;
+    }
+    if changed {
+        let fold = constfold::Program::of(&[]);
+        let func = &mut program.funcs[at];
+        constfold::run(&fold, func);
+        copyprop::run(func);
+        dce::run(&program.aggs, func);
+        simplify_cfg::run(func);
+    }
 }
 
 /// The bytes above which an allocation of a constant size can fail: std's heap hook sends it out
@@ -510,6 +562,67 @@ mod tests {
         // Nothing left to do.
         assert!(!run(&mut p, true));
         assert_eq!(p.funcs.len(), 6);
+    }
+
+    /// `program(true)` whose allocation hook (function 0) calls an always-inline function that
+    /// calls another, which calls the extern `mi_malloc`, and an out-of-line one.
+    fn split_hooks() -> Program {
+        let mut p = program(true);
+        let u = Ty::U64;
+        let malloc = ExternId(p.externs.len() as u32);
+        p.externs.push(ExternFn {
+            symbol: "mi_malloc".into(),
+            params: vec![u, u],
+            ret: u,
+            ..p.externs[0].clone()
+        });
+        let first = p.funcs.len() as u32;
+        // A function of `heapAlloc`'s signature that makes `calls` with its arguments.
+        let calls = |name: &str, calls: &[Callee], inline: Inline| {
+            let mut fb = FuncBuilder::internal(name, &[u, u], u);
+            let out = fb.local(u);
+            let mut b = fb.block();
+            for c in calls {
+                let args = vec![copy_local(fb.param(0)), copy_local(fb.param(1))];
+                b = fb.call(b, c.clone(), args, Some(out));
+            }
+            fb.ret(b, copy_local(out));
+            let mut f = fb.finish();
+            f.inline = inline;
+            f
+        };
+        let func = |i: u32| Callee::Func(FuncId(first + i));
+        let block = calls("block", &[Callee::Extern(malloc)], Inline::Always);
+        let checked = calls("checked", &[func(0), func(2)], Inline::Always);
+        let cold = calls("cold", &[Callee::Extern(malloc)], Inline::Never);
+        let hook = velt_vir::mangle::mangle(velt_common::std_hook!(heap_alloc));
+        p.funcs[0] = calls(&hook, &[func(1)], Inline::Always);
+        p.funcs.extend([block, checked, cold]);
+        p
+    }
+
+    /// A debug build's hooks and wrappers have the always-inline functions they call inlined, an
+    /// out-of-line one stays a call, and the program's own allocation stays a call of the hook.
+    #[test]
+    fn a_debug_build_flattens_the_hooks() {
+        let mut p = split_hooks();
+        let (malloc, cold) = (Callee::Extern(ExternId(3)), func(&p, "cold").0);
+        assert!(run(&mut p, false));
+        assert_valid(&p);
+        let flat = [malloc, Callee::Func(cold)];
+        assert_eq!(callees(&p.funcs[0]), flat);
+        assert_eq!(callees(func(&p, ALLOC_WRAPPER).1), flat);
+        assert_eq!(callees(func(&p, "main").1)[0], Callee::Func(FuncId(0)));
+        // `velt dev`'s reload runs it again: nothing left to do.
+        let again = format!("{:?}", p.funcs);
+        assert!(!run(&mut p, false));
+        assert_eq!(format!("{:?}", p.funcs), again);
+
+        // An optimized build leaves it to LLVM's inliner.
+        let mut p = split_hooks();
+        let checked = func(&p, "checked").0;
+        assert!(run(&mut p, true));
+        assert_eq!(callees(&p.funcs[0]), [Callee::Func(checked)]);
     }
 
     #[test]

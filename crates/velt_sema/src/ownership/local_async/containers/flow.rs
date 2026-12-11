@@ -8,14 +8,14 @@ use velt_common::Span;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{
-    Arm, Block, Callee, Def, DefId, Expr, ExprKind as E, FnDef, LocalId, Pat, PatKind, Stmt,
-    StmtKind as S, TyId, TyKind,
+    Arm, Block, Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, LocalId, Pat, PatKind,
+    Stmt, StmtKind as S, TyId, TyKind,
 };
 use crate::ownership::local_async::graph::{Graph, Node};
 use crate::ownership::local_async::types;
 use crate::ownership::local_closures::walk;
 
-use super::{followed, std_type, Containers, Place};
+use super::{followed, reads_element, std_type, Containers, Place};
 
 /// The nodes of the conversions into a dynamic type, by function and place.
 pub(super) type Conversions = FxHashMap<(DefId, Span), Vec<usize>>;
@@ -249,8 +249,12 @@ impl Flow<'_, '_> {
                 Some(k) => self.c.join(k, n),
                 None => self.c.escape(n),
             }
-        } else if let (Some(k), Some((d, f))) = (k, self.of) {
+        } else if let Some((d, f)) = self.of {
             if types::is_dynamic(self.cx, f.body.locals[l.0 as usize].ty) {
+                let Some(k) = k else {
+                    self.c.mixed.insert((d, l));
+                    return;
+                };
                 // Elements of two containers (a pattern with alternatives) are of both.
                 match self.c.elems.get(&(d, l)) {
                     Some(&old) => self.c.join(old, k),
@@ -286,6 +290,28 @@ impl Flow<'_, '_> {
 
     /// The group of the container `e` is, evaluated.
     pub fn group(&mut self, e: &Expr) -> usize {
+        let k = self.group_of(e);
+        if reads_element(self.cx, e) {
+            self.read_at(e, k);
+        }
+        k
+    }
+
+    /// `e` reads an element of a container of group `k`.
+    fn read_at(&mut self, e: &Expr, k: usize) {
+        let Some((d, _)) = self.of else {
+            return;
+        };
+        // Generic or repeated code may have two expressions in one place.
+        match self.c.reads.get(&(d, e.span)) {
+            Some(&old) => self.c.join(old, k),
+            None => {
+                self.c.reads.insert((d, e.span), k);
+            }
+        }
+    }
+
+    fn group_of(&mut self, e: &Expr) -> usize {
         match &e.kind {
             E::Local(l, _) => match self.local(*l) {
                 Some(k) => k,
@@ -451,7 +477,9 @@ impl Flow<'_, '_> {
         self.c.join(k, x);
         let g = self.g;
         for &(s, _) in node.map(|n| g.srcs[n].as_slice()).unwrap_or(&[]) {
-            if !matches!(g.nodes[s], Node::Scrut(_)) {
+            let given =
+                matches!(g.nodes[s], Node::Arg(..)) && node.is_some_and(|n| g.given.contains(&n));
+            if !given && !matches!(g.nodes[s], Node::Scrut(_)) {
                 self.c.put.push((k, s));
             }
         }
@@ -484,6 +512,12 @@ impl Flow<'_, '_> {
     /// The group whose container `e`, of a dynamic type, reads an element of, evaluated; none if
     /// it reads none (and isn't evaluated).
     fn element(&mut self, e: &Expr) -> Option<usize> {
+        let k = self.element_of(e)?;
+        self.read_at(e, k);
+        Some(k)
+    }
+
+    fn element_of(&mut self, e: &Expr) -> Option<usize> {
         if !types::is_dynamic(self.cx, e.ty) {
             return None;
         }
@@ -502,6 +536,13 @@ impl Flow<'_, '_> {
                 callee: Callee::Def(f, _),
                 args,
             } => self.std_element(*f, args),
+            E::Call {
+                callee: Callee::Intrinsic(Intrinsic::ArrayPop | Intrinsic::ArrayRemove),
+                args,
+            } if reads_element(self.cx, e) => {
+                args[1..].iter().for_each(|a| self.read(a));
+                Some(self.group(&args[0]))
+            }
             _ => None,
         }
     }

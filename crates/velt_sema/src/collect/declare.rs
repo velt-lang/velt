@@ -168,6 +168,7 @@ pub(crate) fn fn_placeholder<'m>(
         soft_params: vec![],
         modified_params: 0,
         modified_captures: 0,
+        lent_fn_params: 0,
     };
     info.set_source(source);
     info

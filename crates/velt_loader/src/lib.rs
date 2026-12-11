@@ -67,6 +67,7 @@ mod spec;
 mod std_ast;
 pub mod std_index;
 mod std_root;
+mod std_skeleton;
 mod std_snapshot;
 mod variants;
 mod visibility;
@@ -147,6 +148,9 @@ pub struct LoadOptions<'a> {
     /// (`StdBatch::refused`) instead of reported as an internal error: the driver checks the
     /// program again with it in [`Self::preload`].
     pub refuse_out_of_rule: bool,
+    /// Load std files as the skeletons std's snapshot keeps of them ([`std_skeleton`]): a check
+    /// that has std's unit on disk. A file the snapshot lacks is parsed whole.
+    pub std_skeletons: bool,
 }
 
 /// Result of loading a program: the modules and the index of the root (`main`).

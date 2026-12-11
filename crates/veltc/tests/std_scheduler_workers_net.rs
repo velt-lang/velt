@@ -247,7 +247,9 @@ async function client(port: i64, k: i64): Promise<string> {
   return got;
 }
 
-async function main() {
+// Pinned to worker 0: `main` may be moved to worker 1, where its busy wait would hold up the
+// clients it waits for.
+async function run(): Promise<void> {
   const l = await listen("127.0.0.1:0");
   const port = l.port as i64;
   const server = spawn(serve(l, 3));
@@ -264,6 +266,10 @@ async function main() {
     console.log(line);
   }
   console.log(`served ${await server}`);
+}
+
+async function main() {
+  await spawn(run(), { worker: 0 });
 }
 "#,
         "echo c0\necho c1\necho c2\nserved 3\n",

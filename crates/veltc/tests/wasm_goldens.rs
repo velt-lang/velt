@@ -679,6 +679,34 @@ fn host_functions_under_node() {
     let _ = std::fs::remove_dir_all(&work);
 }
 
+/// velt/crypto's curves (tests/golden/std/crypto_curves.velt: X25519, P-256, P-384, Ed25519) give
+/// their known answers on both targets: the compiler's field helpers (velt_codegen_llvm
+/// `field.rs`) that return a bool had another type than their calls, which WebAssembly traps on.
+#[test]
+fn curves_of_velt_crypto_on_webassembly() {
+    let root = root();
+    let work = work_dir::work_dir(&root, "golden-work-curves");
+    for (target, runner) in [
+        ("wasm32-wasip1", "wasmtime"),
+        ("wasm32-unknown-unknown", "node"),
+    ] {
+        if let Some(missing) = missing_tools(target, runner) {
+            eprintln!("note: {missing} not available; skipping the curves on {target}");
+            continue;
+        }
+        build_runtime(&root, target);
+        let file = root.join("tests/golden/std/crypto_curves.velt");
+        for mode in [None, Some("--release")] {
+            let _ = std::fs::remove_dir_all(&work);
+            std::fs::create_dir_all(&work).expect("work dir");
+            if let Err(e) = check(&file, target, mode, &work, &[]) {
+                panic!("{e}");
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&work);
+}
+
 /// velt/db's `readRows<T, S>` of a `RowSource` written in Velt into a struct of plain fields (the
 /// by-column reader std/db/generate/columns.velt writes) links and runs in a browser module
 /// (wasm32-unknown-unknown, under node): the reader needs nothing of the runtime, its

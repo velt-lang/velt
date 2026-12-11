@@ -6,7 +6,7 @@
 //! parameter). The closure takes `F`'s other parameters, of the same types but a `CStr`'s, a
 //! `string`, and returns `F`'s result; what it throws is its own (the trampoline reports it as uncaught).
 //! `options` is an object literal: `thread`, a string literal (`"auto"` or `"any"`), and
-//! `capacity`. With `thread: "any"` the closure may run on C's own threads, so it is written there
+//! `capacity` and `bytes` (the ring's calls, and its bytes for queued calls' `CStr` copies). With `thread: "any"` the closure may run on C's own threads, so it is written there
 //! (an arrow or a top-level function) and no module state is reachable from it, as from an
 //! `@export` (`Ctx::c_thunks`).
 //!
@@ -29,6 +29,8 @@ const C_STR_TARGET: &str = velt_common::std_item!(ffi_c_str, "CStrTarget");
 
 /// A ring's calls when `capacity` isn't given.
 const CAPACITY: u128 = 1024;
+/// A ring's bytes for queued calls' `CStr` copies when `bytes` isn't given (64 KiB).
+const BYTES: u128 = 65536;
 
 impl crate::ctx::Ctx<'_> {
     /// Is `t` velt/ffi's `CallbackContext` (`Ptr<CallbackTarget>`)?
@@ -169,21 +171,13 @@ impl FnCx<'_, '_> {
         });
         let closure = self.expr(closure_arg, Some(hint), Want::Move);
         *checked = true;
-        let (any, capacity) = self.native_callback_options(options)?;
-        if !any
-            && matches!(self.cx.ty.kind(ret), TyKind::Unit)
-            && params.iter().any(|&t| self.cx.is_c_str(t))
-        {
-            let shown = self.cx.display(f);
-            self.cx.error(
-                Diagnostic::error(
-                    format!("a `NativeCallback<{shown}>` whose calls may be queued can't take a `CStr` yet"),
-                    written.span,
-                )
-                .with_note("a C thread's call of a `void` callback is queued to the program, and a queued call carries no string yet: make it with `{ thread: \"any\" }`, which runs it on C's thread at once"),
-            );
-            return None;
-        }
+        let (any, capacity, bytes) = self.native_callback_options(options)?;
+        // The ring's bytes for queued calls' `CStr` copies: none where `F` takes none.
+        let strings = params.iter().any(|&t| self.cx.is_c_str(t));
+        let bytes = match strings {
+            true => bytes,
+            false => self.mk(H::Lit(Lit::Int(0)), self.cx.ty.usize, written.span),
+        };
         let c = closure.ty;
         let matches = match self.cx.ty.kind(c) {
             TyKind::FnPtr {
@@ -257,6 +251,7 @@ impl FnCx<'_, '_> {
             self.mk(H::Lit(Lit::Bool(queueable)), bool_ty, at),
             capacity,
             self.mk(H::Lit(Lit::Int(taken.len() as u128)), usize_ty, at),
+            bytes,
         ];
         let ty = self.cx.ty.intern(TyKind::Adt(d, vec![f]));
         let call = self.mk(
@@ -270,14 +265,16 @@ impl FnCx<'_, '_> {
         Some(self.with_lets(lets, call))
     }
 
-    /// `options`' `thread` (true for `"any"`) and `capacity` (a `usize`), or `None` when reported.
+    /// `options`' `thread` (true for `"any"`), `capacity` and `bytes` (each a `usize`), or `None`
+    /// when reported.
     fn native_callback_options(
         &mut self,
         options: Option<&ast::Expr>,
-    ) -> Option<(bool, hir::Expr)> {
+    ) -> Option<(bool, hir::Expr, hir::Expr)> {
         let usize_ty = self.cx.ty.usize;
         let mut any = false;
         let mut capacity = None;
+        let mut bytes = None;
         if let Some(o) = options {
             let ast::ExprKind::Object(props) = &o.kind else {
                 self.cx.error(
@@ -289,7 +286,7 @@ impl FnCx<'_, '_> {
             for p in props {
                 let Some((name, value)) = prop(p) else {
                     self.cx.err(
-                        "a `NativeCallback`'s options are `thread` and `capacity`",
+                        "a `NativeCallback`'s options are `thread`, `capacity` and `bytes`",
                         o.span,
                     );
                     return None;
@@ -306,8 +303,9 @@ impl FnCx<'_, '_> {
                         }
                     },
                     "capacity" => capacity = Some(self.expr_coerce(value, usize_ty, Want::Move)),
+                    "bytes" => bytes = Some(self.expr_coerce(value, usize_ty, Want::Move)),
                     _ => {
-                        self.cx.err(format!("`{name}` is no option of a `NativeCallback`: `thread` and `capacity` are"), value.span);
+                        self.cx.err(format!("`{name}` is no option of a `NativeCallback`: `thread`, `capacity` and `bytes` are"), value.span);
                         return None;
                     }
                 }
@@ -316,7 +314,8 @@ impl FnCx<'_, '_> {
         let span = options.map_or(Span::default(), |o| o.span);
         let capacity =
             capacity.unwrap_or_else(|| self.mk(H::Lit(Lit::Int(CAPACITY)), usize_ty, span));
-        Some((any, capacity))
+        let bytes = bytes.unwrap_or_else(|| self.mk(H::Lit(Lit::Int(BYTES)), usize_ty, span));
+        Some((any, capacity, bytes))
     }
 }
 

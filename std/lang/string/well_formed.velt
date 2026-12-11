@@ -36,7 +36,7 @@ import {
 
 /** The `lone` field of a non-ASCII heap buffer: 16 bytes before its text. */
 const LONE_FIELD: usize = 16;
-/** A `lone` field at or above this is unknown (velt_text `wtf8::LONE_UNKNOWN`, `usize::MAX`: all
+/** A `lone` field at or above this is unknown (`LONE_UNKNOWN` of buffer_alloc.velt: all
  * ones in the 8-byte field on 64-bit targets, the low 32 bits on wasm32). */
 const LONE_UNKNOWN: u64 = 0xffffffff;
 
