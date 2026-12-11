@@ -193,7 +193,7 @@ own.
 
 Other writes are still counted: #3543's other sites.
 
-#### std's unit without std's files parsed (not yet implemented)
+#### std's unit without std's files parsed
 
 A check by units that loads std's unit from disk still has the loader read and decode every std
 file (`driver/all_std.rs` adds all of them as roots; `Loader::add` parses each, from the
@@ -247,14 +247,18 @@ Steps, each measured on its own:
    no comparison of std's own `#name` variants in a check by units (`skip_std_variants`: `velt
    check --std` compares them, `bench_programs`' `all_of_std_checks_without_diagnostics`). A
    hello world's check from the unit on disk: 1,816M to 1,678M instructions (-7.6%).
-2. Import items and the scan flags in the unit; std's modules loaded as stubs from the index when
-   the unit is served. The rewrites still need std's syntax, so this step keeps parsing the
-   modules they read (`overloads`, `generic_arrows`): it measures what stubs save before the
-   larger part.
-3. std's share of the rewrites' facts and their std name lists in the unit; no std file parsed.
-   A program that changes what std's stage makes (`disk::shaped_by_program`) already checks std
-   again, so the rewrites' std inputs are fixed for a served unit; a test compares each fact of a
-   served unit with the same program's check from std's files.
+2. Done: the modules of std the program does not reach are stubs (`driver/all_std.rs`
+   `add_stubs`): path, file and text, no syntax. The unit keeps each std module's imports
+   (`units/imports.rs`) and the facts file beside it what the rewrites read of all of std
+   (`units/std_facts.rs`).
+3. Done: the modules the program does reach are read as skeletons (velt_loader
+   `std_skeleton.rs`): std's snapshot keeps, with each file's parse, the few of its items a check
+   still reads (imports, re-exports, augmentations, overloaded, generated and unsafe functions'
+   signatures, aliases of function types, string constants, names of classes), and a check that
+   takes std from its unit decodes those. The loader's order, re-exports and export resolution
+   work on them as on the parse, so nothing else changes, and a file the snapshot lacks is
+   parsed whole. A check that can't take std from its unit loads std again, whole. Smaller than
+   the index and the `Import` fragments above, which it replaces.
 
 ### The std identity oracle
 

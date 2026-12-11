@@ -23,6 +23,11 @@ pub const WASI_STD: &[&str] = &[
     "abort_signal_timeout_dropped",
     "abort_signal_timeout_wait",
     "bytes_search",
+    // `catchPanic` with nothing guarding (no catch on wasm32): an async body starts before
+    // `afterFirstRun`, in Node's order.
+    "catch_panic_body_order",
+    // ... and as the elements of a combinator: the bodies' steps interleave, in Node's order.
+    "catch_panic_join_order",
     "clock_reads",
     "crypto",
     "crypto_random_int",

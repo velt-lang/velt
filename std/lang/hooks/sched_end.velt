@@ -3,8 +3,8 @@
 // worker would park with nothing left that can wake it:
 // - no task queued (worker 0's queue and its inbox are empty: it is about to park), and every
 //   other worker asleep in its reactor with nothing queued, no wait linked into its sources and
-//   no pending `sleep` (a worker that parks while worker 0 sleeps wakes it to look again:
-//   sched_run.velt `parkable`);
+//   no pending `sleep` (the last of the other workers to park wakes worker 0 to look again:
+//   sched_park.velt `parkable`);
 // - no keep-alive reference (a ref'd timer: std/prelude/timers.velt's externs route here);
 // - no wait linked into a source of the Velt reactor (a socket read, an accept, a deadline) but
 //   an idle one (sched_io_wait.velt `waitIdle`, as Node's unref'd sockets);
@@ -129,13 +129,14 @@ function waits(w: usize): bool {
  * queued (sched_io_wait.velt `wakeAll`, `expire`), and a worker expiring waits before it parks
  * still has its park word up, so a count read after the queues could miss a wait whose task was
  * not queued yet when they were read (the program ended with `main` waiting on that task). The
- * count's stores are releases, its loads here acquire them (`m.load`).
+ * count's stores are releases, its loads here acquire them (`m.load`). `e` is worker 0's block.
  */
-function ioWaits(e: usize): bool {
+export function ioWaits(e: usize): bool {
+  const ws = m.ld(e + t.E_WORKERS);
   const n = m.load(e + t.E_STARTED);
   let sum: usize = 0;
   for (let i: usize = 0; i < n; i++) {
-    sum = sum + m.load(m.ld(t.worker(i) + t.E_IO) + io.IO_WAITING);
+    sum = sum + m.load(m.ld(m.ld(ws + 8 * i) + t.E_IO) + io.IO_WAITING);
   }
   const mb = m.load(e + t.E_MON_IO);
   if (mb !== 0) {
@@ -207,9 +208,9 @@ function busy(g: usize, self: usize, asking: bool): bool {
  * the whole scan. The workers are read one after another, so a worker read as idle may be woken
  * before another is read (by a worker that then parks, or by a thread of the runtime's): every
  * wake of a parked worker counts in its `E_UNPARKS`, so does a worker taking its park word down
- * itself (its thread's start, a park that found work: sched_wake.velt `awake`), and a worker
- * going idle unparks worker 0, so the scan counts only when no worker was woken meanwhile and
- * worker 0 is still parked.
+ * itself (its thread's start, a park that found work: sched_wake.velt `awake`), and the last
+ * worker going idle unparks worker 0, so the scan counts only when no worker was woken meanwhile
+ * and worker 0 is still parked.
  * The whole look is made twice. `busy` reads the references (a blocking job's) and the linked waits
  * before the workers, so a worker awake at that read may queue a job or link a wait and have its
  * park word up by the time it is looked at, before it unparks worker 0 (`parkable` writes out

@@ -105,6 +105,7 @@ export {
   anyReflectHook,
   anyReflectInfo,
   anyReflectName,
+  anyReflectOptional,
   anyReflectValue,
   identity,
   isTypedProxy,
@@ -143,7 +144,12 @@ export {
 } from "velt/lang/intrinsics/record_view";
 export { frameAddress } from "velt/lang/intrinsics/stack";
 export { symbolAddress, symbolAt, symbolRegistry, symbolStatic } from "velt/lang/intrinsics/symbol";
-export { firstFulfilled, moduleStateUsed, spawnHandled } from "velt/lang/intrinsics/task";
+export {
+  firstFulfilled,
+  lazyPromise,
+  moduleStateUsed,
+  spawnHandled,
+} from "velt/lang/intrinsics/task";
 export { threadLocalGet, threadLocalSet } from "velt/lang/intrinsics/thread_local";
 export { contextEnter, contextFrame, contextLeave } from "velt/lang/intrinsics/async_context";
 export {

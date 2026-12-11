@@ -1,0 +1,131 @@
+// `JSON.stringify(value, replacer)` of a value typed `any` with a replacer declared with `any`
+// (#4655): the walk reads each member when it reaches it, after the replacer's call for the
+// object holding it, as Node does. A member the replacer changed meanwhile, through another
+// object or its own variable, is written as it is then, and a getter runs once, then, and not at
+// all when the replacer replaces its object (the walk wrote the whole value first: the getters
+// ran before the replacer's first call, and the old values were written).
+class Kid {
+  name: string;
+  constructor(n: string) {
+    this.name = n;
+  }
+}
+
+class Holder {
+  list: Kid[];
+  data: Record<string, number>;
+  constructor(l: Kid[], d: Record<string, number>) {
+    this.list = l;
+    this.data = d;
+  }
+}
+
+class State {
+  n = 1;
+  runs = 0;
+  log: string[] = [];
+}
+
+// An array of class instances emptied through another object: `null` for what is gone.
+function emptied(): string {
+  const list: Kid[] = [new Kid("a"), new Kid("b"), new Kid("c")];
+  const h = new Holder(list, {});
+  const box: any = { list: list };
+  return JSON.stringify(box, (k: string, v: any): any => {
+    if (k === "0") {
+      h.list.length = 0;
+    }
+    return v;
+  });
+}
+
+// A member renamed through its own variable by the replacer's call for the value itself.
+function renamed(): string {
+  const kid = new Kid("a");
+  const box: any = { kid: kid, n: 1 };
+  return JSON.stringify(box, (k: string, v: any): any => {
+    if (k === "") {
+      kid.name = "changed";
+    }
+    return v;
+  });
+}
+
+// A record's key deleted through another object: left out.
+function deleted(): string {
+  const data: Record<string, number> = { a: 1, b: 2, c: 3 };
+  const h = new Holder([], data);
+  const box: any = { data: data };
+  return JSON.stringify(box, (k: string, v: any): any => {
+    if (k === "a") {
+      delete h.data["b"];
+    }
+    return v;
+  });
+}
+
+// When a getter runs: after the replacer's call for its object, before the call for its key.
+function order(): string {
+  const st = new State();
+  const top: any = {
+    a: {
+      get x(): number {
+        st.log.push("get x");
+        return 1;
+      },
+      y: 2,
+    },
+    b: 3,
+  };
+  const text = JSON.stringify(top, (k: string, v: any): any => {
+    st.log.push(k === "" ? "replacer (root)" : `replacer ${k}`);
+    return v;
+  });
+  return `${text} ${st.log.join(" | ")}`;
+}
+
+// A getter reads the state the replacer's call for the value itself set.
+function late(): string {
+  const st = new State();
+  const top: any = {
+    a: {
+      get v(): number {
+        st.runs++;
+        return st.n;
+      },
+    },
+  };
+  const text = JSON.stringify(top, (k: string, v: any): any => {
+    if (k === "") {
+      st.n = 5;
+    }
+    return v;
+  });
+  return `${text}, getter ran ${st.runs} time(s)`;
+}
+
+// The replacer replaces the getter's object: the getter never runs.
+function replaced(): string {
+  const st = new State();
+  const top: any = {
+    a: {
+      get v(): number {
+        st.runs++;
+        return st.n;
+      },
+    },
+  };
+  const text = JSON.stringify(top, (k: string, v: any): any => {
+    return k === "a" ? "gone" : v;
+  });
+  return `${text}, getter ran ${st.runs} time(s)`;
+}
+
+function main(): void {
+  console.log(emptied());
+  console.log(renamed());
+  console.log(deleted());
+  console.log(order());
+  console.log(late());
+  console.log(replaced());
+}

@@ -163,12 +163,14 @@ fn module_order(cx: &Ctx) -> (Vec<usize>, Vec<bool>, Vec<bool>) {
     // Iterative post-order: (module, next import to visit).
     let mut stack = vec![(cx.root, 0usize)];
     seen[cx.root] = true;
+    // Each visited module's imports, found once ([`module_imports`]).
+    let mut imports: Vec<Option<Imports>> = vec![None; cx.modules.len()];
     while let Some((m, next)) = stack.pop() {
-        let module = &cx.modules[m];
-        if let Some((spec, path)) = module.imports.get(next) {
+        let of_m = imports[m].get_or_insert_with(|| module_imports(cx, m));
+        if let Some(&(_, path, evaluates)) = of_m.get(next) {
             stack.push((m, next + 1));
-            if let Some(&dep) = by_path.get(path.as_str()) {
-                if !seen[dep] && evaluates(module, spec) {
+            if let Some(&dep) = by_path.get(path) {
+                if !seen[dep] && evaluates {
                     seen[dep] = true;
                     stack.push((dep, 0));
                 }
@@ -188,8 +190,9 @@ fn module_order(cx: &Ctx) -> (Vec<usize>, Vec<bool>, Vec<bool>) {
     reached[cx.root] = true;
     let mut todo = vec![cx.root];
     while let Some(m) = todo.pop() {
-        for (_, path) in &cx.modules[m].imports {
-            if let Some(&dep) = by_path.get(path.as_str()) {
+        let of_m = imports[m].get_or_insert_with(|| module_imports(cx, m));
+        for &(_, path, _) in of_m.iter() {
+            if let Some(&dep) = by_path.get(path) {
                 if !reached[dep] {
                     reached[dep] = true;
                     todo.push(dep);
@@ -239,10 +242,28 @@ fn unread_elsewhere(cx: &mut Ctx, mut skipped: FxHashSet<DefId>) -> FxHashSet<De
     skipped
 }
 
+/// A module's imports in source order: specifier, path, whether the import evaluates the module.
+pub(crate) type Imports<'a> = Vec<(&'a str, &'a str, bool)>;
+
+/// Module `m`'s imports in source order: specifier, path, and whether the import evaluates the
+/// module ([`evaluates`]). A stub of a std module (`units::disk`: no items, no imports of its own)
+/// has those std's unit had (`Ctx::unit_imports`).
+pub(crate) fn module_imports<'a>(cx: &'a Ctx, m: usize) -> Imports<'a> {
+    let module = &cx.modules[m];
+    match cx.unit_imports.get(m) {
+        Some(unit) if module.is_std && module.imports.is_empty() && !unit.is_empty() => {
+            unit.clone()
+        }
+        _ => (module.imports.iter())
+            .map(|(spec, path)| (spec.as_str(), path.as_str(), evaluates(module, spec)))
+            .collect(),
+    }
+}
+
 /// Does `module` import `spec` for more than its types: an import or re-export of `spec` that
 /// TypeScript keeps (not `import type { … }`, nor one whose every name is `type`), or a
 /// side-effect `import "spec"`?
-fn evaluates(module: &crate::SourceModule, spec: &str) -> bool {
+pub(crate) fn evaluates(module: &crate::SourceModule, spec: &str) -> bool {
     module.ast.items.iter().any(|it| match &it.kind {
         velt_syntax::ast::ItemKind::Import(imp) if imp.from == spec => {
             !imp.type_only && imp.namespace.is_some()
