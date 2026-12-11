@@ -1,0 +1,16 @@
+// Generic key reads and writes (`s[k]`, `s[k] = v` with `K extends keyof T`) in a loop, on a
+// plain object, in a program without a proxy (bench/generic_key/rows.sh): both sides run it.
+function get<T extends object, K extends keyof T>(s: T, k: K): T[K] {
+  return s[k];
+}
+function put<T extends object, K extends keyof T>(s: T, k: K, v: T[K]): void {
+  s[k] = v;
+}
+
+const o = { count: 0, total: 0 };
+for (let i = 0; i < 300000; i++) {
+  put(o, "count", get(o, "count") + 1);
+  put(o, "total", get(o, "total") + i);
+}
+
+console.log(o.count, o.total);
