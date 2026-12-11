@@ -98,6 +98,15 @@ impl Cx<'_> {
         self.sched_used || self.sched_tasks
     }
 
+    /// The type of the program's module state (a tuple of its slots' types), each anonymous
+    /// object type in it canonical (`canon`), as code that reads or writes a slot sees it: a
+    /// global's type as sema erased it (`{ value: T }` at `number`, from `Rw<number>`) and a
+    /// written type of the same shape are one type there (#4728).
+    pub(super) fn module_state_ty(&mut self) -> Option<hir::TyId> {
+        let ty = self.hir.module_state.as_ref()?.ty;
+        Some(self.canon(ty))
+    }
+
     /// The descriptor `{ size, align, init, drop, names }` of the program's module state.
     fn module_desc(&mut self) -> StaticId {
         if let Some(d) = self.module_desc {
@@ -108,11 +117,14 @@ impl Cx<'_> {
             .module_state
             .as_ref()
             .unwrap_or_else(|| super::ice("module state slot without module state"));
-        let ty = ms.ty;
+        let slots = ms.slots.clone();
+        let ty = self
+            .module_state_ty()
+            .unwrap_or_else(|| super::ice("module state slot without module state"));
         // Each slot's name, NUL-terminated, for the `ReferenceError` of a slot read before its
         // initializer ran.
         let mut names = vec![];
-        for &d in &ms.slots {
+        for &d in &slots {
             if let hir::Def::Global(g) = self.hir.def(d) {
                 let short = g.name.rsplit("::").next().unwrap_or(&g.name);
                 names.extend(short.bytes().filter(|&b| b != 0));
@@ -256,7 +268,7 @@ impl FnLower<'_, '_> {
     }
 
     fn slot_in(&mut self, block: Operand, slot: u32) -> Place {
-        let ty = self.cx.hir.module_state.as_ref().map(|m| m.ty);
+        let ty = self.cx.module_state_ty();
         let ty = ty.unwrap_or_else(|| super::ice("module state slot without module state"));
         let vt = self.cx.ty(ty);
         let base = proj(&self.operand_place(block, Ty::Ptr), Proj::Deref(vt));
