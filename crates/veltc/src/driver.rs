@@ -272,8 +272,8 @@ pub struct Session {
     pub(crate) prebuilt: Vec<(&'static str, std_cache::Found)>,
     /// This build's turn at its output (`std_cache::Place::lock`), until the build returns.
     pub turn: Option<std::fs::File>,
-    /// What the program reaches outside itself (`outside::reaches`), when it was worked out
-    /// before those functions became declarations.
+    /// What the program reaches outside itself (`outside::reaches`), worked out before it is
+    /// optimized: for a build that links.
     pub reaches: Option<String>,
     /// What the source generators the build ran read, as build-stamp `file` entries
     /// (`crate::generate`): a changed generator rebuilds the program. The C headers of its
@@ -618,6 +618,11 @@ fn lower_checked(
     if dest == VirFor::Link {
         std_cache::prebuilt_export_calls_out(sess, &mut program);
     }
+    // For the stamp. Before the optimizer: what reaches nothing that counts is known by its
+    // functions' names (std's writer, a lock's waits, a harness's other files), which the inliner
+    // takes away; and before the std cache, whose declarations hide what their functions reach.
+    // Set either way: an earlier compile on this session must not leave its answer for this one.
+    sess.reaches = (dest == VirFor::Link).then(|| outside::reaches(&program));
     // The std cache (#1728), around the optimizer. A generator host stays whole:
     // `check_generator_host` looks through its code.
     let std_use = match dest == VirFor::Link && !sess.generator_build {
