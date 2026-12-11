@@ -95,10 +95,8 @@ export function blockFree(p: u64, size: u64, align: u64): void {
 }
 
 /**
- * Before the first block (`heapStart`): arenas commit memory as it is used, as velt_rt's
- * `mem::configure` sets the runtime's mimalloc. A link against the shared runtime has a mimalloc
- * of its own (the static runtime's member), which the runtime's start doesn't reach: committed
- * eagerly on Linux, each worker's first blocks made 2 MiB resident. Only a default:
+ * Before the first block (`heapStart`): arenas commit memory as it is used. Committed eagerly on
+ * Linux, each worker's first blocks made 2 MiB resident. Only a default:
  * `MIMALLOC_ARENA_EAGER_COMMIT` still overrides it.
  */
 @inline("always")

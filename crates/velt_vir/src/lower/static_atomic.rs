@@ -5,16 +5,15 @@
 //!
 //! An `Atomic<shared<T> | null>` made with `null` is one too, and its word owns the reference it
 //! holds. Module state is dropped at exit for the leak counters, and so are these references: a
-//! function releases them (`Work::StaticsDrop`), in a table that a linked native program's end
-//! hands std's checking allocator (`heapEnd`), and `velt_main` hands the runtime under the JIT
-//! (`velt_rt_statics`), which calls it then. `velt/sync/epoch`'s registry is one of them.
+//! function releases them (`Work::StaticsDrop`), in a table that the program's end hands std's
+//! checking allocator (`heapEnd`), which calls it then, under the JIT as in a linked program.
+//! `velt/sync/epoch`'s registry is one of them.
 
 use velt_common::std_hooks::prebuilt;
 use velt_sema::hir::{self, ExprKind as K, TyKind};
 
 use super::atomic::is_atomic;
 use super::operand::proj;
-use super::rt::Rt;
 use super::thread_local::literal_word;
 use super::{FnLower, ScopeKind, Work};
 use crate::vir::{
@@ -100,13 +99,13 @@ impl FnLower<'_, '_> {
 }
 
 impl<'c, 'h> FnLower<'c, 'h> {
-    /// First thing in `velt_main` under the JIT: hands the runtime the table of the process
-    /// statics (`velt_rt_statics`, rt_abi.md "Process statics", #2779). The table is read-only
-    /// data: its size and the function releasing the references static atomics hold, which the
-    /// JIT's host calls at exit for the leak counters. No call when the program has no such static
-    /// atomic. The release is filled in once the program is built (`Cx::statics_drop`): only a
-    /// static atomic the code uses needs it, whatever else std defines. A linked native program
-    /// makes no call: its table, if any, is `heapEnd`'s argument. std's process statics
+    /// The table of the process statics (rt_abi.md "Process statics", #2779), with std's checking
+    /// allocator: read-only data, its size and the function releasing the references static
+    /// atomics hold, which `heapEnd` calls at exit before it counts leaks (`entry.rs`
+    /// `heap_end`), under the JIT as in a linked program. None when the program has no such
+    /// static atomic, or runs without the checks. The release is filled in once the program is
+    /// built (`Cx::statics_drop`): only a static atomic the code uses needs it, whatever else std
+    /// defines. std's process statics
     /// (velt_common `std_hooks.rs`, `process_static`) are std's own words: natively the link
     /// defines those a linked object imports and the program's code doesn't reach (veltc
     /// `std_cache/prebuilt.rs`).
@@ -128,20 +127,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if self.cx.reference_statics().is_empty() && !self.cx.undefined_arrays() {
             return;
         }
-        if !self.cx.jit {
-            // A linked native program: velt_rt reads nothing of the table (only the JIT's host
-            // keeps leak counters, `velt_rt_host`), so no call. Its end, `heapEnd` with std's
-            // checking allocator (`entry.rs` `heap_end`), calls the release from the table, the
-            // one reader left: a table only then.
-            if self.cx.heap_checks {
-                self.cx.statics_table = Some(self.statics_table_data());
-            }
-            return;
+        // The runtime reads nothing of the table: `heapEnd` with std's checking allocator
+        // (`entry.rs` `heap_end`) calls the release from it, the one reader: a table only then.
+        if self.cx.heap_checks {
+            self.cx.statics_table = Some(self.statics_table_data());
         }
-        let id = self.statics_table_data();
-        self.cx.statics_table = Some(id);
-        let table = Operand::Const(Const::Static(id), Ty::Ptr);
-        self.call_rt(Rt::Statics, vec![table], None);
     }
 
     /// The table's read-only data (rt_abi.md "Process statics"): its size, then the release

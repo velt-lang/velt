@@ -1,0 +1,15 @@
+// A closure a callback gives `Array.from` runs where the array goes (#4697):
+// on another task, one that changes what it captured is an error.
+async function main() {
+  const fs = Array.from([1], (v) => {
+    let k = v;
+    return async () => {
+      k += 1;
+    };
+  });
+  await spawn(
+    (async () => {
+      await fs[0]();
+    })(),
+  );
+}

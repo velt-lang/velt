@@ -1,0 +1,12 @@
+// requires: unix
+// A child that exits without reading its stdin, given more input than a pipe holds: the parent's
+// write fails with `EPIPE` and the program goes on, as under Node. `SIGPIPE` is ignored at the
+// process's start (std/lang/hooks/exit.velt `processStart`); without that the write would kill
+// the program. This program prints what child_exec_sync_closed_stdin.mjs prints under `node`.
+import { execSync } from "velt/process/child";
+
+function main() {
+  const r = execSync("true", [], { input: "x".repeat(1048576) });
+  console.log(`child printed ${r.stdout.length} bytes`);
+  console.log("the parent is still running");
+}

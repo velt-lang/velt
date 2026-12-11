@@ -171,11 +171,6 @@ impl Interp<'_> {
                 self.new_str(a[1], if a[0] & 1 == 1 { b"true" } else { b"false" })
             }
             "velt_hook_str_clone" => self.str_clone(a[0], a[1]),
-            "velt_rt_statics" => {
-                // The table's drop function, if its size covers it and it is set.
-                let drop = (self.read_u64(a[0]) >= 16).then(|| self.read_u64(a[0] + 8));
-                self.statics_drop = drop.filter(|f| *f != 0);
-            }
             // std's `strDrop` gives up the reference; lowering zeroes the string after.
             "velt_hook_str_drop" => {
                 if let Some(p) = self.str_heap(a[0]) {
@@ -312,6 +307,8 @@ impl Interp<'_> {
             // macOS's detector maps a page for the sysctls' answers: none here (`MAP_FAILED`).
             "mmap" => return Ok(u64::MAX),
             "munmap" => return Ok(0),
+            // std's `processStart` ignores `SIGPIPE` (std/lang/hooks/process_start_posix.velt).
+            "signal" => return Ok(0),
             "getauxval" => return Ok(0),
             "IsProcessorFeaturePresent" => return Ok(0),
             m if m.starts_with("velt_rt_math_") => {

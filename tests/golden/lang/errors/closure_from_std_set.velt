@@ -1,0 +1,22 @@
+// A closure std passes to the callback of a `Set`'s `forEach` (#4688), and crosses to another task
+// with the object it is stored in: one that changes what it captured is an error.
+import { channel } from "velt/sync";
+
+class Msg {
+  data: any = null;
+  list: unknown[] = [];
+}
+
+async function main() {
+  let n = 0;
+  const hit: any = () => {
+    n += 1;
+  };
+  const m = new Msg();
+  const all = new Set<any>([hit]);
+  all.forEach((x) => {
+    m.data = x;
+  });
+  await channel<Msg>().send(m);
+  console.log(n);
+}
