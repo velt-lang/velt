@@ -1,0 +1,27 @@
+1 x undefined
+read get a,get b,get zz
+write set c,set d
+1 1 3
+after get a
+true false
+in has a,has q
+true
+own gopd a
+del del c
+[ 'a', 'b', 'd' ]
+keys ownKeys,gopd a,gopd b,gopd d
+[ 1, 'x', 4 ]
+values ownKeys,gopd a,get a,gopd b,get b,gopd d,get d
+[ [ 'a', 1 ], [ 'b', 'x' ], [ 'd', 4 ] ]
+entries ownKeys,gopd a,get a,gopd b,get b,gopd d,get d
+{"a":1,"b":"x","d":4}
+json get toJSON,ownKeys,gopd a,gopd b,gopd d,get a,get b,get d
+assign set e,set f
+spread ownKeys,gopd a,get a,gopd b,get b,gopd d,get d,gopd e,get e,gopd f,get f
+{ a: 1, b: 'x', d: 4, e: 5, f: 6 }
+true 1
+any get a
+nullish get x,set x
+1 7
+opt get a,get x
+{ a: 1, b: 'x', d: 4, e: 5, f: 6, x: 7 }

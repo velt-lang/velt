@@ -132,11 +132,12 @@ export {
 } from "velt/lang/intrinsics/string";
 export {
   recordViewDelete,
-  recordViewFlush,
   recordViewGet,
   recordViewHas,
   recordViewIn,
   recordViewIs,
+  recordViewKeys,
+  recordViewProxy,
   recordViewSet,
   recordViewSync,
 } from "velt/lang/intrinsics/record_view";

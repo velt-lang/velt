@@ -2037,13 +2037,17 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   (field 0) mirror the source's and whose field 4 (`view`, a `u64`, 0 in every other record) is a
   counted pointer to the hook object `RecordViewSource` (`target`: the source as an `any`).
   Sema converts a record of other values, or an object of an object literal type, where such a
-  record is expected through `any` the same way. std's `Record` methods call seven intrinsics:
+  record is expected through `any` the same way. In a program that
+  makes proxies, the record types with string keys and other values that `AnyTo` targets are view
+  types too, for a proxy alone (no such type is proxiable), so a proxy held as a record runs its
+  traps. std's `Record` methods call eight intrinsics:
   `RecordViewIs(r)` (a test of field 4) guards `RecordViewGet`, `RecordViewHas`, `RecordViewSet`
-  and `RecordViewDelete` (a key read, tested, written or deleted on the source through `any`);
-  `RecordViewSync(r)` (the mirror rebuilt from the source, before a read of the whole record) and
-  `RecordViewFlush(r, other)` (the keys of a record spread into the view written to the source)
-  test field 4 themselves. In any other record type `RecordViewIs` and `RecordViewHas` are `false`,
-  `RecordViewGet` a zero value (behind that `false`) and the others no code at all. The glue that
+  and `RecordViewDelete` (a key read, tested, written or deleted on the source through `any`; a
+  symbol key where `RecordViewProxy(r)`, the source is a proxy) and `RecordViewKeys` (the
+  source's keys); `RecordViewSync(r)` (the mirror rebuilt from the source, before a read of the
+  whole record) tests field 4 itself. In any other record type `RecordViewIs`, `RecordViewProxy`
+  and `RecordViewHas` are `false`, `RecordViewGet` and `RecordViewKeys` a zero value (behind that
+  `false`) and the others no code at all. The glue that
   reads field 0 directly (formatting, `AnyReflect`, deep copy) syncs a view first, and a deep copy
   or a view sent to another task is a plain record (field 4 zero).
   Identity: std's table of object views (rt_abi.md "Views"), keyed by the source object's

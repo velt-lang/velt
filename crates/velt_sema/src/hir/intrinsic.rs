@@ -630,10 +630,12 @@ pub enum Intrinsic {
     /// std only: `recordViewDelete<K, V>(r: borrow Record<K, V>, key: borrow K)` — `key` deleted
     /// from the view `r`'s source through `any`.
     RecordViewDelete,
-    /// std only: `recordViewFlush<K, V>(r: borrow Record<K, V>, other: borrow Record<K, V>)` — a
-    /// view's mirror entries for the keys of `other` written to its source (a spread or
-    /// `Object.assign` of `other` into the view).
-    RecordViewFlush,
+    /// std only: `recordViewKeys<K, V>(r: borrow Record<K, V>): string[]` — `Object.keys` of the
+    /// view `r`'s source.
+    RecordViewKeys,
+    /// std only: `recordViewProxy<K, V>(r: borrow Record<K, V>): bool` — whether the view `r`'s
+    /// source is a proxy, whose traps take the symbol keys too.
+    RecordViewProxy,
 
     // The dynamic `any` / `unknown` (#924; hir_encodings.md "any and unknown"). Its operand is a
     // `TyKind::Dyn` of the prelude's `any` or `unknown`, built by `ToDyn` with `Program::any_impl`.
