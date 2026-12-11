@@ -38,6 +38,21 @@ import * as sp from "./sched_spread";
 import * as t from "./sched_task";
 import * as wk from "./sched_wake";
 
+// Words of the worker's block (sched_task.velt `E_SIZE`).
+/**
+ * The worker, asleep on its park word, whose reactor this one delivers (`turn`):
+ * the tasks woken that may run elsewhere run here (sched_wake.velt `schedule`); 0: none.
+ */
+export const E_LEAD_FOR: usize = 1184;
+/**
+ * How the worker sleeps while its park word is up: 0 in its own reactor (one
+ * worker, a spare, an OS whose reactors don't nest), 1 in the reactor of every worker's reactors,
+ * 2 on its park word. `unpark` wakes it by that.
+ */
+export const E_SLEEP_KIND: usize = 1192;
+/** The tasks lent to this worker in its turn of a sleeper's reactor (`takes`). */
+export const E_LENT: usize = 1200;
+
 /** `E_SLEEP_KIND`s: in its own reactor, in the outer one, on its park word. */
 const SLEEP_OWN: u32 = 0;
 const SLEEP_OUTER: u32 = 1;
@@ -85,7 +100,7 @@ export function setUp(g: usize, n: usize): bool {
     }
   }
   for (let i: usize = 0; i < n; i++) {
-    m.store32(t.worker(i) + t.E_SLEEP_KIND, SLEEP_WORD);
+    m.store32(t.worker(i) + E_SLEEP_KIND, SLEEP_WORD);
   }
   OUTER.store(outer as u64, "release");
   return true;
@@ -93,7 +108,7 @@ export function setUp(g: usize, n: usize): bool {
 
 /** Does worker `e` sleep as this module says (not in its own reactor)? */
 export function on(e: usize): bool {
-  return m.ld32(e + t.E_SLEEP_KIND) !== SLEEP_OWN;
+  return m.ld32(e + E_SLEEP_KIND) !== SLEEP_OWN;
 }
 
 /**
@@ -106,7 +121,7 @@ export function on(e: usize): bool {
 export function ownReactor(e: usize): void {
   const b = m.ld(e + t.E_IO);
   m.spinLock(b + io.IO_RLOCK);
-  m.store32(e + t.E_SLEEP_KIND, SLEEP_OWN);
+  m.store32(e + E_SLEEP_KIND, SLEEP_OWN);
   m.store32(b + io.IO_RLOCK, 0);
 }
 
@@ -119,11 +134,11 @@ export function ownReactor(e: usize): void {
 export function park(e: usize, b: usize, timeoutMs: i64): void {
   const ms = io.waitMs(b, timeoutMs);
   if (LOCK.compareExchange(0, 1, "acquire", "acquire") === 0) {
-    m.store32(e + t.E_SLEEP_KIND, SLEEP_OUTER);
+    m.store32(e + E_SLEEP_KIND, SLEEP_OUTER);
     lead(e, ms);
     LOCK.store(0, "release");
   } else {
-    m.store32(e + t.E_SLEEP_KIND, SLEEP_WORD);
+    m.store32(e + E_SLEEP_KIND, SLEEP_WORD);
     // Read after the kind (`unpark` reads the kind after taking the word down): either a wake
     // took it down already, or the waker wakes the word.
     if (ms !== 0 && m.load32(e + t.E_PARK) === 1) {
@@ -188,7 +203,7 @@ export function turn(e: usize, w: usize, outer: usize): void {
   const b = m.ld(w + t.E_IO);
   const rb = m.ld(b + io.IO_REACTOR);
   m.spinLock(b + io.IO_RLOCK);
-  if (m.load32(w + t.E_SLEEP_KIND) === SLEEP_OWN) {
+  if (m.load32(w + E_SLEEP_KIND) === SLEEP_OWN) {
     // It waits there itself (`ownReactor`): not rearmed, so the outer reactor reports it no more.
     m.store32(b + io.IO_RLOCK, 0);
     return;
@@ -196,11 +211,11 @@ export function turn(e: usize, w: usize, outer: usize): void {
   // Not while tasks stay on their worker (sched_spread.velt `stay`): no task runs off its home.
   const lends = w !== e && m.load32(w + t.E_PARK) === 1 && m.ld(t.main() + t.E_STAY) === 0;
   if (lends) {
-    m.st(e + t.E_LEAD_FOR, w);
-    m.st(e + t.E_LENT, 0);
+    m.st(e + E_LEAD_FOR, w);
+    m.st(e + E_LENT, 0);
   }
   const woken = io.deliver(rb, r.wait(rb, 0));
-  m.st(e + t.E_LEAD_FOR, 0);
+  m.st(e + E_LEAD_FOR, 0);
   r.rearmNest(outer, rb, w);
   m.store32(b + io.IO_RLOCK, 0);
   if (woken && w !== e) {
@@ -219,7 +234,7 @@ function wakeSleeper(e: usize, g: usize): void {
   const me = m.ld(e + t.E_INDEX);
   for (let j: usize = 1; j < n; j++) {
     const w = m.ld(ws + 8 * ((me + j) % n));
-    if (m.load32(w + t.E_PARK) === 1 && m.load32(w + t.E_SLEEP_KIND) === SLEEP_WORD) {
+    if (m.load32(w + t.E_PARK) === 1 && m.load32(w + E_SLEEP_KIND) === SLEEP_WORD) {
       unpark(w);
       return;
     }
@@ -285,7 +300,7 @@ export function wakeIdle(g: usize, outer: usize, locked: bool): bool {
   const ws = m.ld(g + t.E_WORKERS);
   for (let i: usize = 0; i < n; i++) {
     const w = m.ld(ws + 8 * i);
-    if (m.load32(w + t.E_PARK) === 1 && m.load32(w + t.E_SLEEP_KIND) === SLEEP_WORD) {
+    if (m.load32(w + t.E_PARK) === 1 && m.load32(w + E_SLEEP_KIND) === SLEEP_WORD) {
       unpark(w);
       return true;
     }
@@ -323,7 +338,7 @@ function wakeParked(w: usize): void {
     m.st(w + t.E_PROGRESS, m.load(t.main() + t.E_TICKS));
     // How it sleeps, read after the word went down (`park` stores it before its last look at
     // the word).
-    if (m.load32(w + t.E_SLEEP_KIND) === SLEEP_WORD) {
+    if (m.load32(w + E_SLEEP_KIND) === SLEEP_WORD) {
       r.wordWake(w + t.E_PARK);
     } else {
       io.wake(m.ld(w + t.E_IO));
@@ -338,11 +353,11 @@ function wakeParked(w: usize): void {
  */
 @noInline
 export function takes(w: usize, h: usize, k: usize): bool {
-  const lent = m.ld(w + t.E_LENT);
-  if (h !== m.ld(w + t.E_LEAD_FOR) || !t.movable(k) || lent >= LEND_MAX) {
+  const lent = m.ld(w + E_LENT);
+  if (h !== m.ld(w + E_LEAD_FOR) || !t.movable(k) || lent >= LEND_MAX) {
     return false;
   }
-  m.st(w + t.E_LENT, lent + 1);
+  m.st(w + E_LENT, lent + 1);
   const mode = m.load32Relaxed(w + t.E_MODE);
   q.lock(w, mode);
   q.pushIo(w, k);

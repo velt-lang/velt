@@ -382,19 +382,6 @@ export const YROUND_ARMED: usize = 1;
  */
 export const E_YTICK: usize = 1160;
 /**
- * The worker, asleep on its park word, whose reactor this one delivers (sched_lead.velt `turn`):
- * the tasks woken that may run elsewhere run here (sched_wake.velt `schedule`); 0: none.
- */
-export const E_LEAD_FOR: usize = 1184;
-/**
- * How the worker sleeps while its park word is up (sched_lead.velt): 0 in its own reactor (one
- * worker, a spare, an OS whose reactors don't nest), 1 in the reactor of every worker's reactors,
- * 2 on its park word. `unpark` wakes it by that.
- */
-export const E_SLEEP_KIND: usize = 1192;
-/** The tasks lent to this worker in its turn of a sleeper's reactor (sched_lead.velt `takes`). */
-export const E_LENT: usize = 1200;
-/**
  * 16 bytes the worker's own thread reads the clock into (sched_clock_at.velt `clockBefore`): a
  * `struct timespec` on Linux and macOS, with no thread-local buffer to find.
  */

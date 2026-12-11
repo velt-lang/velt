@@ -272,7 +272,7 @@ export function schedule(t: usize): void {
     q.unlock(w, mode);
     return;
   }
-  if (w !== 0 && m.ld(w + tk.E_LEAD_FOR) !== 0 && ld.takes(w, h, t)) {
+  if (w !== 0 && m.ld(w + ld.E_LEAD_FOR) !== 0 && ld.takes(w, h, t)) {
     return;
   }
   const g = tk.main();

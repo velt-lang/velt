@@ -93,7 +93,7 @@ describe("velt/lang/hooks the worker that waited for every worker's I/O", () => 
     m.st(g + t.E_WORKERS, ws);
     m.st(g + t.E_COUNT, 2);
     m.st32(sleeper + t.E_PARK, 1);
-    m.st32(sleeper + t.E_SLEEP_KIND, ld.SLEEP_WORD);
+    m.st32(sleeper + ld.E_SLEEP_KIND, ld.SLEEP_WORD);
     const tasks: usize[] = [];
     for (let i: usize = 0; i + 1 < ld.WAKE_HELPER; i++) {
       const k = m.zeroed(TASK);
@@ -137,7 +137,7 @@ describe("velt/lang/hooks the worker that waits for all lends a sleeper's tasks"
     const lead = m.zeroed(t.E_SIZE);
     const home = m.zeroed(t.E_SIZE);
     const other = m.zeroed(t.E_SIZE);
-    m.st(lead + t.E_LEAD_FOR, home);
+    m.st(lead + ld.E_LEAD_FOR, home);
     const tasks: usize[] = [];
     for (let i: usize = 0; i <= ld.LEND_MAX; i++) {
       tasks.push(m.zeroed(TASK));
@@ -147,7 +147,7 @@ describe("velt/lang/hooks the worker that waits for all lends a sleeper's tasks"
     for (let i: usize = 0; i < ld.LEND_MAX; i++) {
       expect(ld.takes(lead, home, tasks[i as i64])).toBe(true);
     }
-    expect(m.ld(lead + t.E_LENT)).toBe(ld.LEND_MAX);
+    expect(m.ld(lead + ld.E_LENT)).toBe(ld.LEND_MAX);
     // One more: it goes home (the caller queues it there, which wakes the sleeper).
     expect(ld.takes(lead, home, tasks[ld.LEND_MAX as i64])).toBe(false);
     for (const k of tasks) {
@@ -168,13 +168,13 @@ describe("velt/lang/hooks the worker that waits for all lends a sleeper's tasks"
     m.st(w + t.E_IO, b);
     expect(r.nest(outer, inner, w)).toBe(0);
     m.st32(w + t.E_PARK, 1);
-    m.st32(w + t.E_SLEEP_KIND, ld.SLEEP_WORD);
+    m.st32(w + ld.E_SLEEP_KIND, ld.SLEEP_WORD);
     // The last turn lent all it may.
-    m.st(lead + t.E_LENT, ld.LEND_MAX);
+    m.st(lead + ld.E_LENT, ld.LEND_MAX);
     r.wake(inner);
     ld.turn(lead, w, outer);
-    expect(m.ld(lead + t.E_LENT)).toBe(0);
-    expect(m.ld(lead + t.E_LEAD_FOR)).toBe(0);
+    expect(m.ld(lead + ld.E_LENT)).toBe(0);
+    expect(m.ld(lead + ld.E_LEAD_FOR)).toBe(0);
     // Its own wake was in it: the sleeper is woken.
     expect(m.load(w + t.E_UNPARKS)).toBe(1);
     m.release(b, IO_BLOCK);
@@ -192,7 +192,7 @@ describe("velt/lang/hooks the worker that waits for all lends a sleeper's tasks"
     m.st(b + io.IO_REACTOR, inner);
     m.st(w + t.E_IO, b);
     expect(r.nest(outer, inner, w)).toBe(0);
-    m.st32(w + t.E_SLEEP_KIND, ld.SLEEP_WORD);
+    m.st32(w + ld.E_SLEEP_KIND, ld.SLEEP_WORD);
     ld.ownReactor(w);
     m.st32(w + t.E_PARK, 1);
     r.wake(inner);
@@ -226,8 +226,8 @@ describe("velt/lang/hooks the monitor, every worker parked", () => {
       m.st32(w + t.E_PARK, 1);
     }
     // Worker 0 sleeps in its own reactor: not this module's; 1 and 2 on their words.
-    m.st32(a + t.E_SLEEP_KIND, ld.SLEEP_WORD);
-    m.st32(b + t.E_SLEEP_KIND, ld.SLEEP_WORD);
+    m.st32(a + ld.E_SLEEP_KIND, ld.SLEEP_WORD);
+    m.st32(b + ld.E_SLEEP_KIND, ld.SLEEP_WORD);
     const outer = r.open();
     // With no outer reactor, or its lock taken (a worker waits there, or runs what it found and
     // has its word down), nobody is woken.
