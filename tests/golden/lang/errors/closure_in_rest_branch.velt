@@ -1,0 +1,26 @@
+// A function that hides a parameter gets every argument of the wider type as dynamic values
+// (#4681), so one it is passed may be in an `any` sent to another task: one that changes what it
+// captured is an error.
+import { channel } from "velt/sync";
+
+class Msg {
+  data: any = null;
+}
+
+let kept: any = null;
+
+async function main() {
+  let hits = 0;
+  const hit = () => {
+    hits += 1;
+  };
+  const two = (visit: (hit: () => void, more: () => void) => void) => visit(hit, hit);
+  const hidden: (hit: () => void) => void = (h, more: any = null) => {
+    kept = more;
+  };
+  two(hidden);
+  const m = new Msg();
+  m.data = kept[0];
+  await channel<Msg>(1).send(m);
+  console.log(hits);
+}

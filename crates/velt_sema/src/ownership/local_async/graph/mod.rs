@@ -238,8 +238,13 @@ const STORE: To = To::Flag(STORED, None);
 /// The graph of every checked function body.
 pub(super) fn build(cx: &Ctx) -> Graph {
     let mut g = Graph::default();
+    let dead = super::rest_branches::dead_closures(cx);
     for i in 0..cx.defs.len() {
         let d = DefId(i as u32);
+        if dead.contains(&d) {
+            g.skipped.push(d);
+            continue;
+        }
         // In a check by units, std's code the program has (`lazy_std::walks`), asked before
         // the definition is read: reading decodes it.
         if !crate::body::lazy_std::walks(cx, d) {
@@ -272,6 +277,7 @@ pub(super) fn build(cx: &Ctx) -> Graph {
             f,
             library,
             std,
+            no_rest: !dead.is_empty(),
         };
         let ret = w.ret_node(d);
         // What an async function returns is kept in its promise, in the heap, where a value of
@@ -296,6 +302,8 @@ struct Walk<'a, 'm> {
     library: bool,
     /// Is this function in std (`Graph::generic_roots` leaves std out)?
     std: bool,
+    /// No function hides parameters (`super::rest_branches`).
+    no_rest: bool,
 }
 
 impl Walk<'_, '_> {
@@ -452,6 +460,9 @@ impl Walk<'_, '_> {
                 self.connect(n, to);
             }
             E::Closure(c) => self.closure(*c, e.ty, to),
+            E::If { cond, els, .. } if self.no_rest && super::rest_branches::tests_rest(cond) => {
+                self.value(els, to)
+            }
             E::If { cond, then, els } => {
                 self.value(cond, To::Drop);
                 self.value(then, to);

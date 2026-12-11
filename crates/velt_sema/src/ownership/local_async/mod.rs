@@ -58,6 +58,7 @@ mod keyed;
 mod labels;
 mod reach;
 mod record;
+mod rest_branches;
 mod settles;
 pub(in crate::ownership) mod targets;
 mod types;
