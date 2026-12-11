@@ -11,16 +11,19 @@
 //! like any other: a value of a type parameter may be a container.
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use velt_common::Span;
 
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, DefInfo, FnKind};
-use crate::hir::{Def, DefId, LocalId, TyId, TyKind};
+use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalId, TyId, TyKind};
 
-use super::graph::{Graph, Why};
+use super::graph::{Graph, Read, Why};
 use super::{instances, types};
 
 mod calls;
 mod flow;
+
+pub(super) use calls::given_elements;
 
 /// A place a container can be in.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -43,6 +46,11 @@ pub(super) struct Containers {
     put: Vec<(usize, usize)>,
     /// Locals of a dynamic type holding an element of a group's container (`for (const x of xs)`).
     elems: FxHashMap<(DefId, LocalId), usize>,
+    /// The elements read of a group's container, by the function and the expression
+    /// ([`reads_element`]).
+    reads: FxHashMap<(DefId, Span), usize>,
+    /// Locals of a dynamic type holding something else too.
+    mixed: FxHashSet<(DefId, LocalId)>,
     /// Any field may be read by a key the walk doesn't know (`o[k]`).
     by_key: bool,
 }
@@ -107,7 +115,23 @@ impl Containers {
 
     /// [`Self::field`], for the container that local `l` of function `d` holds.
     pub(super) fn local(&mut self, d: DefId, l: LocalId) -> Option<Vec<usize>> {
-        let &k = self.places.get(&Place::Local(d, l))?;
+        self.read(Read::Local(d, l))
+    }
+
+    /// [`Self::field`], for the container whose element `r` reads.
+    pub(super) fn read(&mut self, r: Read) -> Option<Vec<usize>> {
+        let k = match r {
+            Read::At(d, at) => *self.reads.get(&(d, at))?,
+            Read::Local(d, l) if self.mixed.contains(&(d, l)) => return None,
+            Read::Local(d, l) => match self.elems.get(&(d, l)) {
+                Some(&k) => k,
+                // One that may be `null` is taken as a container of one.
+                None => *self.places.get(&Place::Local(d, l))?,
+            },
+        };
+        if self.by_key {
+            return None;
+        }
         self.puts(k)
     }
 
@@ -209,6 +233,37 @@ pub(super) fn followed(cx: &Ctx, t: TyId) -> bool {
         }
         _ => false,
     }
+}
+
+/// Does `e` read an element of a container of dynamic values: one the walk may follow?
+pub(super) fn reads_element(cx: &Ctx, e: &Expr) -> bool {
+    if !is_element(cx, e.ty) {
+        return false;
+    }
+    match &e.kind {
+        E::Index { base, .. } => followed(cx, base.ty),
+        E::Field { base, .. } => {
+            matches!(cx.ty.kind(base.ty), TyKind::Tuple(_)) && followed(cx, base.ty)
+        }
+        E::Call {
+            callee: Callee::Def(f, _),
+            args,
+        } => calls::gives_element(cx, *f, args),
+        E::Call {
+            callee: Callee::Intrinsic(Intrinsic::ArrayPop | Intrinsic::ArrayRemove),
+            args,
+        } => (args.first()).is_some_and(|xs| followed(cx, xs.ty)),
+        _ => false,
+    }
+}
+
+/// Is `t` a dynamic type, or one that may be `null`?
+pub(super) fn is_element(cx: &Ctx, t: TyId) -> bool {
+    let t = match cx.ty.kind(t) {
+        TyKind::Option(x, _) => *x,
+        _ => t,
+    };
+    types::is_dynamic(cx, t)
 }
 
 /// Is `d` a class or object type of std?
