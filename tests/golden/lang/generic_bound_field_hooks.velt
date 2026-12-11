@@ -1,0 +1,42 @@
+// A generic class whose `toJSON` or `toString` reads a field of its type parameter's value
+// (`T extends { count: number }`), given an object literal, under `JSON.stringify`, a template
+// literal and `String(x)`, and a generic function writing that field under `JSON.stringify`
+// (#4763). The type check those calls make of their argument first is a trial: the bound's
+// implementation it made outlived it, but the getter and setter it calls were emptied with the
+// trial, so a debug build died (SIGILL) and a release build printed a wrong value. The Node twin
+// is generic_bound_field_hooks.mjs.
+class J<T extends { count: number }> {
+  constructor(public s: T) {}
+  toJSON(): string {
+    return "j" + this.s.count;
+  }
+}
+
+class N<T extends { count: number }> {
+  constructor(public s: T) {}
+  toJSON(): number {
+    return this.s.count;
+  }
+}
+
+class S<T extends { name: string }> {
+  constructor(public s: T) {}
+  toString(): string {
+    return `S(${this.s.name})`;
+  }
+}
+
+function grow<T extends { count: number }>(s: T): T {
+  s.count += 1;
+  return s;
+}
+
+function main(): void {
+  console.log(JSON.stringify({ a: new J({ count: 3 }) }));
+  console.log(JSON.stringify(new N({ count: 4 })));
+  console.log(JSON.stringify([new N({ count: 1 }), new N({ count: 2 })]));
+  console.log(`${new S({ name: "x" })}`);
+  console.log(String(new S({ name: "y" })));
+  console.log(JSON.stringify(grow({ count: 1 })));
+  console.log(JSON.stringify(new J({ count: 5 }), null, 2));
+}
