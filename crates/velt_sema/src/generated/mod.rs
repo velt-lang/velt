@@ -291,10 +291,10 @@ impl Ctx<'_> {
 
     /// Does the program declare a generated function? (No cost for programs without one.)
     pub(crate) fn has_generated_fns(&self) -> bool {
-        // A unit's functions by their records: a std module may be only a stub, with no items
-        // (`units::disk`). Below the unit's base there are none outside a check by units.
-        let unit = (self.info.iter().take(self.unit_base as usize))
-            .any(|d| matches!(d, DefInfo::Fn(f) if f.generator.is_some()));
+        // A unit's functions as its summary tells (a std module may be only a stub, with no
+        // items, `units::disk`; reading every record would decode it). Below the unit's base
+        // there are none outside a check by units.
+        let unit = self.unit_base > 0 && self.unit_sums.generated_fns;
         unit || self.modules.iter().any(|m| {
             m.ast.items.iter().any(|i| {
                 matches!(&i.kind, velt_syntax::ast::ItemKind::Function(f) if f.sig.generator.is_some())

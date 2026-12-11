@@ -665,7 +665,7 @@ pub(crate) fn stub_unreached(cx: &mut Ctx) -> FxHashSet<DefId> {
     let mut out = FxHashSet::default();
     for i in 0..cx.info.len() {
         let d = DefId(i as u32);
-        if cx.defs[i].is_some() || !deferred(cx, d) {
+        if cx.defs.holds(i) || !deferred(cx, d) {
             continue;
         }
         let def = match &cx.info[i] {

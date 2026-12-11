@@ -64,9 +64,15 @@ pub(crate) fn build_defs(cx: &mut Ctx) -> rustc_hash::FxHashSet<DefId> {
             crate::collect::forwarders::await_forwarded(cx, d, ret, never, span);
         }
     }
+    let std_defs = match cx.units_stage {
+        crate::units::Stage::App => cx.unit_base as usize,
+        _ => 0,
+    };
     for i in 0..cx.info.len() {
         let d = DefId(i as u32);
-        if absent.get(i).copied().unwrap_or(false) {
+        // std's unit's definitions were finished by std's own check (its `build_defs`), and
+        // reading one decodes it; those it left to build are built here.
+        if absent.get(i).copied().unwrap_or(false) || (i < std_defs && cx.defs.holds(i)) {
             continue;
         }
         if cx.defs[i].is_some() {
@@ -434,8 +440,9 @@ pub(crate) fn build_late_adts(cx: &mut Ctx, from: usize) {
 /// `number | (() => number)`, whose function type's errors were a variable) is interned there,
 /// before it erases the definitions.
 pub(crate) fn build_late_enums(cx: &mut Ctx) {
+    // `holds`: an entry of std's unit is not decoded to tell.
     for i in 0..cx.info.len() {
-        if cx.defs[i].is_none() && matches!(cx.info[i], DefInfo::Enum(_)) {
+        if !cx.defs.holds(i) && matches!(cx.info[i], DefInfo::Enum(_)) {
             let d = DefId(i as u32);
             cx.defs[i] = Some(Def::Enum(enum_def(cx, d)));
         }

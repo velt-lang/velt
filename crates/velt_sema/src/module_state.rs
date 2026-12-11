@@ -475,6 +475,8 @@ pub(crate) fn check_locked_access(cx: &mut Ctx) {
         return;
     }
     locked_props::reset();
+    // By units, the std classes the program has (`Dispatch::new`).
+    crate::body::lazy_std::prepare_walk(cx);
     let dispatch = locked_props::Dispatch::new(cx);
     let facts::Scanned {
         mut facts,

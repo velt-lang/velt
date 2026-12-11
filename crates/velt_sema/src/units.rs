@@ -119,6 +119,9 @@ pub struct Summaries {
     /// program loads, whatever code it reaches (`lazy_std`'s walk of a check by units). Which of
     /// them the program initializes, and when, is its own check's (`module_state::order`).
     pub(crate) slots: Vec<crate::hir::DefId>,
+    /// Whether the unit declares a generated function (`Ctx::has_generated_fns`, which then needs
+    /// not read every one of its definitions).
+    pub(crate) generated_fns: bool,
 }
 
 /// The code of a unit that uses something a program pays for when its own code, or std code it
@@ -179,6 +182,7 @@ codec::structs! {
         json_needs, state_facts, module_edges, senders, shared_readers, proxy_bodies, member_readers, caught,
         declared_modes, declared_now, trap_sites, copies, left_out_calls, left_out_general, raised,
         converted, reads_direct_writes, methods_by_owner, subclasses, places, slots,
+        generated_fns,
     }
     Users { fns, outside, }
 }
@@ -287,6 +291,8 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     cx.unit_sums.subclasses = crate::ownership::subclasses_from(cx, 0);
     cx.unit_sums.places = cx.info.iter().map(place).collect();
     cx.unit_sums.slots = slots(cx);
+    cx.unit_sums.generated_fns = (cx.info.iter())
+        .any(|d| matches!(d, crate::defs::DefInfo::Fn(f) if f.generator.is_some()));
     // std's own order: the app's is made anew, over the modules it links.
     cx.module_slots.clear();
     codec::unit::clear_memos(cx);

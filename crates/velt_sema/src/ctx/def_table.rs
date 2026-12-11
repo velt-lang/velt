@@ -65,6 +65,26 @@ impl<T> Lazy<T> {
     }
 }
 
+impl<T> DefTable<Option<T>> {
+    /// Does entry `i` hold a value, told without decoding it: an entry not decoded yet holds one
+    /// when its encoding is longer than `None`'s one byte (`Option`'s codec).
+    pub(crate) fn holds(&self, i: usize) -> bool {
+        if let Some(x) = self.items.get(i) {
+            return x.is_some();
+        }
+        match &self.lazy {
+            Some(lazy) => {
+                let lo = match i {
+                    0 => lazy.start,
+                    _ => lazy.ends[i - 1],
+                };
+                lazy.ends[i] - lo > 1
+            }
+            None => false,
+        }
+    }
+}
+
 impl<T> std::fmt::Debug for Lazy<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Lazy")
