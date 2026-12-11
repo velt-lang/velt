@@ -70,6 +70,7 @@ fn warm_inner(
             units: false,
             prebuilt: false,
             jit: true,
+            std_stubs: false,
         };
         let sema_opts = velt_sema::CheckOptions {
             require_main: scope.require_main,
@@ -79,6 +80,7 @@ fn warm_inner(
             native_executor: super::native_executor(opts),
             wasm32: super::wasm32(opts),
             jit: scope.jit,
+            std_stubs: false,
         };
         let t = Instant::now();
         match reparsed(sess, kept, cold_files, &edited, sema_opts) {

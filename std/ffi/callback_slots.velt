@@ -132,6 +132,7 @@ export function register(
   queueable: bool,
   capacity: usize,
   words: usize,
+  bytes: usize,
 ): usize {
   lockTable();
   let index: usize = 0;
@@ -153,7 +154,7 @@ export function register(
   st(s + 32, tramp);
   st(s + 40, drain);
   const queued = queueable && !any;
-  st(s + 48, queued ? ring.make(capacity, words) : 0);
+  st(s + 48, queued ? ring.make(capacity, words, bytes) : 0);
   if (queued) {
     // Calls C's threads queue keep the program alive until it is disposed, as a ref'd handle
     // does in Node (`uv_async_t`).
@@ -224,12 +225,16 @@ function give(s: usize): void {
   }
 }
 
+/** What `callbackEnter` answers for a call to queue whose strings the trampoline sizes first. */
+const SIZE_FIRST: usize = 1;
+
 /**
  * The trampoline's first step for a call with context `key`: the slot, to call its closure now
  * (and `callbackLeave` after); a queued call's entry + 1, to fill and publish; or 0 when the
- * call is dropped (its ring is full). `queueable`: the C function's result is `void`.
+ * call is dropped (its ring is full). For a call with `CStr` arguments (`strings` not 0), a call
+ * to queue is `SIZE_FIRST` instead: the trampoline sizes its strings, then `callbackQueue`.
  */
-export function callbackEnter(key: usize): usize {
+export function callbackEnter(key: usize, strings: usize): usize {
   const s = live(key);
   const flags = load32(s + 56);
   if (foreign()) {
@@ -239,8 +244,10 @@ export function callbackEnter(key: usize): usize {
       panic(
         "a C thread called a NativeCallback whose function returns a value: only a `void` one is queued to the program, and one made with `{ thread: \"any\" }` runs on C's thread",
       );
+    } else if (strings !== 0) {
+      return SIZE_FIRST;
     } else {
-      return queue(s, key);
+      return queue(s, key, 0);
     }
   }
   take(s);
@@ -252,6 +259,20 @@ export function callbackEnter(key: usize): usize {
   return s;
 }
 
+/**
+ * A call `callbackEnter` answered `SIZE_FIRST`, queued with `bytes` for its strings: its entry +
+ * 1, or 0 when it is dropped (the ring or its bytes are full, or the callback was disposed).
+ */
+export function callbackQueue(key: usize, bytes: usize): usize {
+  // `callbackEnter` checked the key; a disposal since is a drop (`queue`).
+  return queue(slotAt((key & 0xffffffff) - 1, false), key, bytes);
+}
+
+/** Where the bytes of queued call `e` (from `callbackEnter`, - 1) start: its strings' copies. */
+export function callbackBytes(e: usize): usize {
+  return ring.bytesOf(e);
+}
+
 /** The end of a call `callbackEnter` let run now. */
 export function callbackLeave(s: usize): void {
   give(s);
@@ -261,14 +282,14 @@ export function callbackLeave(s: usize): void {
 }
 
 /** A call from C's thread, queued: an entry of the ring, + 1, or 0 when it is full. */
-function queue(s: usize, key: usize): usize {
+function queue(s: usize, key: usize, bytes: usize): usize {
   add32(s + 60, 1);
   // Disposed meanwhile: dropped, as the ring's other calls are.
   if ((load32(s + 56) & LIVE) === 0 || (load32(s) as usize) !== key >> 32) {
     add32(s + 60, 0xffffffff);
     return 0;
   }
-  const e = ring.reserve(ld(s + 48));
+  const e = ring.reserve(ld(s + 48), bytes);
   if (e === 0) {
     add32(s + 60, 0xffffffff);
     return 0;

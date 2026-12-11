@@ -37,7 +37,7 @@ The engine is Velt code in `std/`, built only on APIs every program has (`u8[]`,
 `velt/simd`, integer types, classes and structs): the scanner, the pull reader, number parsing,
 string escaping, the tape and the writer (what remains in the runtime is listed under
 "Compilation"). No new logic goes into Rust in
-`velt_rt` or `velt_text`, and no Rust crate is used. The reasons:
+`velt_rt`, and no Rust crate is used. The reasons:
 
 - **It proves the claim.** If `velt/encoding/json` is Velt and beats serde_json, the language is
   fast. Rust behind an extern call would only show that Rust is fast.
