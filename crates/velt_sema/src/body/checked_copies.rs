@@ -248,6 +248,17 @@ impl FnCx<'_, '_> {
     /// prints `undefined`, and no type the program sees changes. Elsewhere the chain keeps its own
     /// type, printed as it was.
     pub(crate) fn printed_expr(&mut self, e: &ast::Expr) -> hir::Expr {
+        let mut inner = e;
+        while let ast::ExprKind::Paren(x) = &inner.kind {
+            inner = x;
+        }
+        let outer = self.printed_arg.replace(inner.span);
+        let h = self.printed_expr_in(e);
+        self.printed_arg = outer;
+        h
+    }
+
+    fn printed_expr_in(&mut self, e: &ast::Expr) -> hir::Expr {
         let views = self.uses_proxy();
         if !self.has_breakable_narrowing() {
             return self.chain_object(e, views, |s| s.expr(e, None, Want::Borrow));

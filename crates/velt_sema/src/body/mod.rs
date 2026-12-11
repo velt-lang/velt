@@ -551,6 +551,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The late `const`s (by name span) whose reads in this body throw their `ReferenceError`
     /// (`throws::tdz_stops`).
     pub tdz_thrown: rustc_hash::FxHashSet<Span>,
+    /// The span of the argument `console.log` is checking (`printed_expr`): an `l ?? d` that is
+    /// all of it may give `d` of another type than `l` (`never_null::other_default`).
+    pub printed_arg: Option<Span>,
 }
 
 impl<'a, 'm> FnCx<'a, 'm> {
@@ -666,6 +669,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             adapting: false,
             rest_packs: Default::default(),
             tdz_thrown: Default::default(),
+            printed_arg: None,
         }
     }
 

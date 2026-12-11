@@ -48,7 +48,7 @@ impl Cx<'_> {
     /// The array types (without type parameters) of the fields a constructor may leave unset:
     /// only their values may be the box (a `u8[]` in a program whose unset field is a `number[]`
     /// is never tested).
-    fn undefined_array_types(&mut self) -> Vec<TyId> {
+    pub(super) fn undefined_array_types(&mut self) -> Vec<TyId> {
         let hir = self.hir;
         let mut out = vec![];
         for &(d, i) in hir.unset_fields.iter() {

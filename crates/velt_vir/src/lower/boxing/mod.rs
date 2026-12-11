@@ -514,6 +514,10 @@ impl Cx<'_> {
         next.frozen_arrays
             .extend(self.facts.frozen_arrays.iter().copied());
         work.extend(self.facts.frozen_arrays.iter().copied());
+        // The array type of a field a constructor may leave unset is counted: only a boxed
+        // array's slot holds the `undefined` box, which the program's tests of it find
+        // (undefined_array.rs), whether or not the program shares such an array.
+        work.extend(self.undefined_array_types());
         // A weak key of type `object` (issue #926) is any dynamic value's object: each type
         // dynamic values hold is counted, so its data pointer is the object itself.
         next.weak_object |= self.facts.weak_object;

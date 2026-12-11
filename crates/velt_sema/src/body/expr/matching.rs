@@ -536,7 +536,7 @@ impl FnCx<'_, '_> {
                 return self.unset_param_nullish(s, rhs, span);
             }
             // TS accepts `??` on a value that is never nullish: the value itself.
-            return self.never_null_nullish(lhs, s, rhs, span);
+            return self.never_null_nullish(lhs, s, rhs, exp, span);
         }
         self.nullish_checked(s, rhs, exp, span)
     }

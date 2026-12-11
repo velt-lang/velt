@@ -14,8 +14,8 @@ use crate::hir::{self, ExprKind as H, TyKind};
 
 impl FnCx<'_, '_> {
     /// `mayBeUndefined(s)` where `s` is an array path, which the test reads again.
-    pub(super) fn maybe_undefined_test(&mut self, s: &hir::Expr, span: Span) -> Option<hir::Expr> {
-        if !matches!(self.cx.ty.kind(s.ty), TyKind::Array(_)) || !is_path(s) {
+    pub(crate) fn maybe_undefined_test(&mut self, s: &hir::Expr, span: Span) -> Option<hir::Expr> {
+        if !matches!(self.cx.ty.kind(s.ty), TyKind::Array(_)) || !tested_path(s) {
             return None;
         }
         let mut held = s.clone();
@@ -129,6 +129,17 @@ impl FnCx<'_, '_> {
     ) -> hir::Expr {
         let (ty, span) = (self.cx.ty.bool_, fold.span);
         self.or_if_undefined(s, |cx| cx.mk(H::Lit(hir::Lit::Bool(b)), ty, span), fold)
+    }
+}
+
+/// A path the test reads again: a variable and its fields, also through a value that flow
+/// narrowing unwrapped (`o.inner.f` after `o.inner !== null`), which reading again runs no code.
+fn tested_path(e: &hir::Expr) -> bool {
+    match &e.kind {
+        H::Local(..) | H::Global(_) => true,
+        H::Field { base, .. } | H::UnwrapSome(base, _) | H::Downcast(base) => tested_path(base),
+        H::UnwrapVariant { expr: base, .. } => tested_path(base),
+        _ => false,
     }
 }
 
