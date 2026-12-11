@@ -304,6 +304,11 @@ pub(crate) struct FnInfo<'m> {
     /// writes or hands to a function that may change it), which changes the enclosing
     /// variable's object (`ownership::evidence`).
     pub modified_captures: u64,
+    /// Bit `i`: parameter `i` is a function value lent to the body (std's `@lent`): called only
+    /// with values the body makes, never with its other arguments or what they hold, and never
+    /// kept. The callback rule (`crate::ownership::patch`, `evidence`) passes it by at its
+    /// calls, and a closure passed there does not escape (`ownership::kept_fns`).
+    pub lent_fn_params: u64,
     /// Async closures: the captured variables the body modifies (name, first place). Allowed
     /// when the closure stays on its task, an error when it may reach a thread boundary
     /// (`crate::ownership::local_async`).

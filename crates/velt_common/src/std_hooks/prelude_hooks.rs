@@ -56,12 +56,14 @@ macro_rules! with_prelude_hooks {
             json_stringify_listed => prelude_json_layout, "jsonStringifyListed", sig(<A>(&A, move string, &tuple(string, bool)) -> string);
             /// `JSON.stringify(value, f, space)` with a replacer function: its walk
             /// (`jsonStringifyReplaced`, #3774), laid out with `space`.
-            json_stringify_replaced_spaced => prelude_json_layout, "jsonStringifyReplacedSpaced", sig(<A>(&mut A, &Fn((string, JsonValue) -> or_undefined(JsonValue)), &tuple(string, bool)) -> string throws union(RangeError, TypeError));
+            json_stringify_replaced_spaced => prelude_json_layout, "jsonStringifyReplacedSpaced", sig(<A>(&A, &Fn((string, JsonValue) -> or_undefined(JsonValue)), &tuple(string, bool)) -> string throws union(RangeError, TypeError));
+            /// `JSON.stringify(value, f, space)` with a replacer returning `any` (#3871): Node's
+            /// walk over the value as an `any`, `f` given each value itself when the walk reaches
+            /// it (#4655), lent to it, not kept (#3943).
+            json_stringify_replaced_any_spaced => prelude_json_this_walk, "jsonStringifyReplacedAnySpaced", sig(<A>(&A, &Fn((string, any) -> any), &tuple(string, bool)) -> string throws union(RangeError, TypeError));
             /// `JSON.stringify(value, f, space)` with a replacer `f` of type `Function`, called
             /// with the object holding the member as `this` (#3943), laid out with `space`.
             json_stringify_this_spaced => prelude_json_this_walk, "jsonStringifyThisSpaced", sig((move any, &Function, &tuple(string, bool)) -> string throws union(RangeError, TypeError));
-            /// A replacer returning `any` as a `JsonReplacer` (#3871).
-            json_replacer_of_any => prelude_json_layout, "jsonReplacerOfAny", sig((move Fn((string, any) -> any)) -> Fn((string, JsonValue) -> or_undefined(JsonValue)));
             /// `b < x` and the other comparisons of a `BigInt` with a number.
             big_int_compare_number => prelude_bigint_convert, "bigIntCompareNumber", sig((&BigInt, f64) -> f64);
             /// `BigInt(s)` of a string.

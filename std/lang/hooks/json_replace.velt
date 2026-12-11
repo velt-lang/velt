@@ -4,33 +4,29 @@
 // replacer function loads the walk and its generated code (velt/encoding/json/replaced.velt).
 
 import { JsonValue } from "velt/prelude/json/json_value";
+import { lent } from "velt/lang/intrinsics/decorators";
 import { replaceJsonTop } from "velt/encoding/json/replaced";
-import { endVisitsTo, visitDepth } from "velt/reflect/reflect";
-import {
-  jsonReplacerDepthNow,
-  jsonReplacerDepthRestore,
-  jsonResultRestore,
-  jsonResultSave,
-} from "velt/encoding/json/replace_ops";
+import { resumeVisits, suspendVisits } from "velt/reflect/reflect";
+import { jsonReplacerDepthNow, jsonReplacerDepthRestore } from "velt/encoding/json/replace_ops";
 
 /**
  * `JSON.stringify(value, replacer)`: `value` walked as JavaScript walks it, its `toJSON(key)`
  * and the replacer per key (velt/encoding/json/replace_ops.velt). A cycle's `TypeError` is
  * thrown from inside the walk's visits, which end here. A call made inside another one's walk
- * (from a `toJSON` or a replacer) leaves that walk's result state and depth as they were.
+ * (from a `toJSON` or a replacer) has visits of its own, as in JavaScript (the outer walk's
+ * values are no ancestors of its own), and leaves that walk's visits and depth as they were.
  */
+@lent("replacer")
 export function jsonStringifyReplaced<T>(
   value: T,
   replacer: (key: string, value: JsonValue) => JsonValue | undefined,
 ): string throws RangeError | TypeError {
-  const mark = visitDepth();
-  const result = jsonResultSave();
+  const aside = suspendVisits();
   const depth = jsonReplacerDepthNow();
   try {
     return replaceJsonTop<T>(value, replacer);
   } finally {
-    endVisitsTo(mark);
-    jsonResultRestore(result);
+    resumeVisits(aside);
     jsonReplacerDepthRestore(depth);
   }
 }

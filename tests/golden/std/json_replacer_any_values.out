@@ -1,0 +1,48 @@
+(root): typeof=object null=false undef=false name=r json={"name":"r","kids":[{"name":"a","kids":[],"extra":null},{"name":"b","kids":[],"extra":null}],"extra":null}
+name: typeof=string null=false undef=false name=- json="r"
+kids: typeof=object null=false undef=false name=- json=[{"name":"a","kids":[],"extra":null},{"name":"b","kids":[],"extra":null}]
+0: typeof=object null=false undef=false name=a json={"name":"a","kids":[],"extra":null}
+name: typeof=string null=false undef=false name=- json="a"
+kids: typeof=object null=false undef=false name=- json=[]
+extra: typeof=object null=true undef=false name=- json=null
+1: typeof=undefined null=false undef=true name=- json=-
+extra: typeof=object null=true undef=false name=- json=null
+{"name":"r","kids":[{"name":"a","kids":[],"extra":null},null],"extra":null}
+(root): typeof=object null=false undef=false name=r json={"name":"r","kids":[{"name":"a","kids":[],"extra":null},{"name":"b","kids":[],"extra":null}],"extra":null}
+name: typeof=string null=false undef=false name=- json="r"
+kids: typeof=object null=false undef=false name=- json=[{"name":"a","kids":[],"extra":null},{"name":"b","kids":[],"extra":null}]
+0: typeof=object null=false undef=false name=a json={"name":"a","kids":[],"extra":null}
+name: typeof=string null=false undef=false name=- json="a"
+kids: typeof=object null=false undef=false name=- json=[]
+extra: typeof=object null=true undef=false name=- json=null
+1: typeof=undefined null=false undef=true name=- json=-
+extra: typeof=object null=true undef=false name=- json=null
+{"name":"r","kids":[{"name":"a","kids":[],"extra":null},null],"extra":null}
+[{"name":"ann","password":"***"},{"name":"bob","password":"***"}]
+{"name":"t","kids":[{"name":"k","kids":[],"extra":null}],"extra":null}
+kept {"name":"t","kids":[{"name":"k","kids":[],"extra":null}],"extra":null}
+kept "t"
+kept [{"name":"k","kids":[],"extra":null}]
+kept {"name":"k","kids":[],"extra":null}
+kept "k"
+kept []
+kept null
+kept null
+changed {"name":"renamed","kids":[],"extra":null}
+cell (root): object
+cell n: number
+cell s: string
+cell b: boolean
+cell xs: object
+cell 0: number
+cell 1: number
+{"n":2.5,"s":"t","b":true,"xs":[1,2]}
+(root): typeof=object null=false undef=false name=- json={"a":[1,"two",true,null],"b":{"c":3}}
+a: typeof=object null=false undef=false name=- json=[1,"two",true,null]
+0: typeof=number null=false undef=false name=- json=1
+1: typeof=string null=false undef=false name=- json="two"
+2: typeof=boolean null=false undef=false name=- json=true
+3: typeof=object null=true undef=false name=- json=null
+b: typeof=object null=false undef=false name=- json={"c":3}
+c: typeof=number null=false undef=false name=- json=3
+{"a":[10,"two",true,null],"b":{"c":30}}

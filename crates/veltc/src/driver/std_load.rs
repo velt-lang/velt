@@ -38,6 +38,7 @@ pub(super) fn load_options<'a>(
         demand_executor: !scope.eager_std && std::env::var_os("VELT_CHECK_ALL_STD").is_none(),
         preload: &scope.preload,
         refuse_out_of_rule: true,
+        std_skeletons: scope.std_stubs && !generator_build,
     }
 }
 
@@ -131,7 +132,11 @@ impl<'a> StdLoad<'a> {
             self.refused.extend(demanded.iter().cloned());
             return refusal(demanded);
         }
-        let load = load_options(self.generator_build, self.opts, self.scope);
+        // Whole: what may be served in place is read off the parse (velt_loader `std_index`).
+        let load = LoadOptions {
+            std_skeletons: false,
+            ..load_options(self.generator_build, self.opts, self.scope)
+        };
         let (sm, diags) = (&mut sess.sm, &mut sess.diagnostics);
         let mut load_more = || loader::load_more(sm, self.state, self.base, demanded, &load, diags);
         let batch = match &mut self.carried {

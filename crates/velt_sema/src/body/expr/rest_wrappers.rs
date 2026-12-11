@@ -134,9 +134,7 @@ impl FnCx<'_, '_> {
     /// Does an argument of type `p` convert to `unknown`, an element of a rest array?
     pub(super) fn packs(&mut self, p: TyId) -> bool {
         self.cx.dynamic(p).is_some()
-            || (!self.cx.holds_lock(p)
-                && !self.cx.ptr_in_dynamic(p)
-                && self.takes_static(Dynamic::Unknown, p))
+            || (self.cx.rest_holds(p) && self.takes_static(Dynamic::Unknown, p))
     }
 
     /// Does a conversion of a function of type `from` to `exp` keep a rest wrapper one

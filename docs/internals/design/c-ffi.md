@@ -522,9 +522,10 @@ unsafe { qsort(p, n, 4, (a, b) => byValue(b, a)); }   // an arrow that captures 
   function copies the bytes before the call (`cStrToString`, std/ffi/c_str.velt, under the
   executor's hold), lends the copy and drops it after, or gives it away to a function that takes
   it. C passing NULL stops the program, naming the parameter. The header check compares it with a
-  `const char *` (`Shape::Text`). Not yet: a `CStr` result (Velt would have to keep the string
-  alive for C), `CStr | null`, and a `NativeCallback` whose calls may be queued (a `void` `F`
-  without `thread: "any"`): each is an error where it is written.
+  `const char *` (`Shape::Text`). A queued call (below) copies its strings into its callback's
+  ring on C's thread, without allocating, and the drain copies them to `string`s. Not yet: a
+  `CStr` result (Velt would have to keep the string alive for C) and `CStr | null`, each an
+  error where it is written.
 - **Calling one** (one C gave Velt: a result, a struct field read with `Ptr.read`, an `Out`) is
   unsafe: `unsafe { f(a, b) }` is a call through the pointer with `F`'s C signature
   (`Intrinsic::CFunctionCall`, `vir::Callee::Ptr`), its result as a `declare c` call's (a NULL
@@ -583,7 +584,9 @@ export function each(n: i32, each: (i: i32) => void): void {
 - **Where it runs** (`callbackEnter`): on a thread of the program (an executor worker or the
   program's thread, which call C only inside a task's poll) at once, nested in the C call. From
   a thread C started: a `void` `F` is queued into the callback's ring (atomics only, bounded by
-  `capacity`, default 1024; a full ring drops the call, counted in `cb.dropped`) and a drain task
+  `capacity`, default 1024; its `CStr` arguments are copied into the ring's bytes, `bytes`,
+  default 64 KiB, which calls take in order with their entry in one compare-and-swap; a full ring
+  or too few bytes drops the call, counted in `cb.dropped`) and a drain task
   posted to the executor (`sched_foreign.velt` `post`, one small allocation per batch) runs the
   queued calls in order; a result-returning `F` stops the program, naming `thread: "any"`. With
   `{ thread: "any" }` the closure runs on C's thread at once, under `@export`'s rules: written at
@@ -597,7 +600,7 @@ export function each(n: i32, each: (i: i32) => void): void {
 - **What the compiler builds** (velt_vir `lower/c_callback.rs`), per closure type and context
   position: a trampoline with `F`'s C signature (`Work::CTrampoline`, `stops_unwind`), which
   calls `callbackEnter` with the key and then the closure at the slot (or fills a queued call's
-  words and calls `callbackPublish`); and the drain's entry (`Work::CDrain`), which calls the
+  words, its strings copied to `callbackBytes`, and calls `callbackPublish`); and the drain's entry (`Work::CDrain`), which calls the
   closure with a queued call's words. An error thrown out of the closure is reported as uncaught
   and ends the process, a panic ends it without unwinding into C, as for `CFunction`.
 - **Keep-alive**, as a ref'd handle in Node (`uv_async_t`): an undisposed callback whose calls
@@ -969,8 +972,7 @@ must not depend on code elsewhere.
   which runs exactly once. It counts calls in flight: passing it for a `Ptr<T>` parameter takes
   a reference for the call, `dispose()` marks it closed, the release runs when the last call
   ends, and using a closed handle throws `HandleClosed`, never a use-after-free.
-- **Queued calls with `CStr` parameters** (the `const char *` copied into the ring's bytes on C's
-  thread, without allocating), `CStr | null`, and a ring that keeps only the latest call.
+- **`CStr | null`** parameters, and a ring that keeps only the latest call.
 - **`PinnedBuffer<T>` and leases**: memory outside the counted heap that never moves, lent to
   native code past one call. A lease for a synchronous call is a borrow the ownership checker
   sees; one moved into an async call keeps the memory until C is done, whatever happens to the

@@ -1,0 +1,222 @@
+// A replacer that changes the value being written through another object holding part of it
+// (#3943): the walk reads each member when it reaches it, as Node does. An array's length is
+// read once: an element taken away meanwhile is `undefined` to the replacer and `null` in the
+// text (it panicked with an index out of bounds), and one added is not written. A record's keys
+// are those it had when its walk began: one taken away is left out, a value changed is written
+// as it is then. A member renamed through its own variable is written with its new name.
+class Tree {
+  name: string;
+  kids: Tree[] = [];
+  constructor(n: string) {
+    this.name = n;
+  }
+}
+
+class Holder {
+  list: Tree[];
+  constructor(l: Tree[]) {
+    this.list = l;
+  }
+  clear(): void {
+    this.list.length = 0;
+  }
+}
+
+class Names {
+  name: string;
+  tags: string[] = [];
+  grid: number[][] = [];
+  data: Record<string, number> = {};
+  pair: [string, number] = ["p", 1];
+  constructor(n: string) {
+    this.name = n;
+  }
+}
+
+class TagsHolder {
+  tags: string[];
+  grid: number[][];
+  data: Record<string, number>;
+  pair: [string, number];
+  constructor(n: Names) {
+    this.tags = n.tags;
+    this.grid = n.grid;
+    this.data = n.data;
+    this.pair = n.pair;
+  }
+}
+
+function viaField(): string {
+  const root = new Tree("r");
+  root.kids.push(new Tree("a"));
+  root.kids.push(new Tree("b"));
+  root.kids.push(new Tree("c"));
+  const h = new Holder(root.kids);
+  return JSON.stringify(root, (k: string, v: any): any => {
+    if (k === "0") {
+      h.clear();
+    }
+    return v;
+  });
+}
+
+function typedReplacer(): string {
+  const root = new Tree("r");
+  root.kids.push(new Tree("a"));
+  root.kids.push(new Tree("b"));
+  const h = new Holder(root.kids);
+  return JSON.stringify(root, (k: string, v: JsonValue): JsonValue | undefined => {
+    if (k === "0") {
+      h.clear();
+    }
+    return v;
+  });
+}
+
+function kidRenamed(): string {
+  const root = new Tree("r");
+  const kid = new Tree("a");
+  root.kids.push(kid);
+  root.kids.push(new Tree("b"));
+  return JSON.stringify(root, (k: string, v: any): any => {
+    if (k === "kids") {
+      kid.name = "changed";
+    }
+    return v;
+  });
+}
+
+function tagsCleared(): string {
+  const n = new Names("n");
+  n.tags.push("a");
+  n.tags.push("b");
+  n.tags.push("c");
+  const h = new TagsHolder(n);
+  return JSON.stringify(n, (k: string, v: any): any => {
+    if (k === "0") {
+      h.tags.length = 0;
+    }
+    return v;
+  });
+}
+
+function tagsChanged(): string {
+  const n = new Names("n");
+  n.tags.push("a");
+  n.tags.push("b");
+  const h = new TagsHolder(n);
+  return JSON.stringify(n, (k: string, v: any): any => {
+    if (k === "name") {
+      h.tags[1] = "z";
+      h.pair[1] = 2;
+      h.data["late"] = 9;
+    }
+    return v;
+  });
+}
+
+function gridChanged(): string {
+  const n = new Names("n");
+  n.grid.push([1, 2]);
+  n.grid.push([3, 4]);
+  const h = new TagsHolder(n);
+  return JSON.stringify(n, (k: string, v: any): any => {
+    if (k === "0" && typeof v !== "number") {
+      h.grid[1].length = 0;
+      h.grid[0][1] = 7;
+    }
+    return v;
+  });
+}
+
+function recordDeleted(): string {
+  const n = new Names("n");
+  n.data["a"] = 1;
+  n.data["b"] = 2;
+  n.data["c"] = 3;
+  const h = new TagsHolder(n);
+  return JSON.stringify(n, (k: string, v: any): any => {
+    if (k === "a") {
+      delete h.data["b"];
+      h.data["c"] = 30;
+    }
+    return v;
+  });
+}
+
+function grows(): string {
+  const n = new Names("n");
+  n.tags.push("a");
+  const h = new TagsHolder(n);
+  return JSON.stringify(n, (k: string, v: any): any => {
+    if (k === "0") {
+      h.tags.push("more");
+    }
+    return v;
+  });
+}
+
+class ItemHolder {
+  list: string[];
+  constructor(l: string[]) {
+    this.list = l;
+  }
+}
+
+class Kid {
+  name: string;
+  constructor(n: string) {
+    this.name = n;
+  }
+  toJSON(): string {
+    return this.name;
+  }
+}
+
+class KidHolder {
+  list: Kid[];
+  constructor(l: Kid[]) {
+    this.list = l;
+  }
+}
+
+// The same through `any`: the array is the value written, or an object literal's member whose
+// elements have a `toJSON`.
+function anyTop(): string {
+  const arr: string[] = ["x", "y", "z"];
+  const h = new ItemHolder(arr);
+  const top: any = arr;
+  return JSON.stringify(top, (k: string, v: any): any => {
+    if (k === "0") {
+      h.list.length = 0;
+    }
+    return v;
+  });
+}
+
+function anyKids(): string {
+  const list: Kid[] = [new Kid("a"), new Kid("b"), new Kid("c")];
+  const h = new KidHolder(list);
+  const box: any = { list: list };
+  return JSON.stringify(box, (k: string, v: any): any => {
+    if (k === "0") {
+      h.list.length = 0;
+    }
+    return v;
+  });
+}
+
+function main(): void {
+  console.log("viaField", viaField());
+  console.log("typedReplacer", typedReplacer());
+  console.log("kidRenamed", kidRenamed());
+  console.log("tagsCleared", tagsCleared());
+  console.log("tagsChanged", tagsChanged());
+  console.log("gridChanged", gridChanged());
+  console.log("recordDeleted", recordDeleted());
+  console.log("grows", grows());
+  console.log("anyTop", anyTop());
+  console.log("anyKids", anyKids());
+}
+
+main();

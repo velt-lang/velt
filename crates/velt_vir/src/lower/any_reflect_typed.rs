@@ -185,7 +185,7 @@ impl FnLower<'_, '_> {
             if let Some(vp) = value {
                 self.reflect_field_value(data, ty, f, &name, vp);
             }
-            self.ret_u64(0);
+            self.ret_field(d, f, text, value);
         }
         self.switch_to(none);
         self.reflect_nothing(text, value);

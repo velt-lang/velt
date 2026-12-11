@@ -1,0 +1,29 @@
+// check: no leaks
+// `catchPanic`'s `afterFirstRun` changes what it captured, in a program whose server hands
+// requests to other threads: it runs on the task that called `catchPanic`, so it captures as any
+// local closure does. std keeps the closure in memory of that task while the body's first run
+// runs (std/task/catch_sched.velt `inlineFirst`): kept as it is, not handed to another task.
+import { serve } from "http-server";
+import { catchPanic } from "velt/task";
+
+async function handler(i: number): Promise<number> {
+  await null;
+  return i * 2;
+}
+
+async function main() {
+  const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    return new Response("ok");
+  });
+  let firstRuns = 0;
+  let sum = 0;
+  for (let i = 1; i <= 3; i++) {
+    sum += await catchPanic(async () => await handler(i), () => {
+      firstRuns++;
+    });
+  }
+  console.log(`first runs ${firstRuns}, sum ${sum}`);
+  const r = await fetch(`http://127.0.0.1:${server.port}/`);
+  console.log(r.status, await r.text());
+  await server.shutdown();
+}

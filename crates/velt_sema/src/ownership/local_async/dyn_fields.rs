@@ -6,8 +6,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::ctx::Ctx;
 use crate::hir::DefId;
 
-use super::containers::Containers;
-use super::graph::{untraced_field, Graph, Node, Why, CROSSES};
+use super::containers::{followed, Containers};
+use super::graph::{untraced_field, untraced_value, Graph, Node, Why, CROSSES};
 use super::{types, Propagation};
 
 impl Propagation {
@@ -34,7 +34,8 @@ impl Propagation {
         changed |= self.cross_any_stores(cx, g);
         self.dynamic.extend(dynamic.holders);
         let sent = std::mem::take(&mut self.sent);
-        if dynamic.containers.is_empty() && sent.is_empty() {
+        let reads = std::mem::take(&mut self.reads);
+        if dynamic.containers.is_empty() && sent.is_empty() && reads.is_empty() {
             return changed;
         }
         let mut held = match self.containers.take() {
@@ -55,6 +56,15 @@ impl Propagation {
             };
             let put = held.local(d, l);
             changed |= self.cross_put(cx, g, put, w, exact);
+        }
+        let mut done = FxHashSet::default();
+        for (n, w) in reads {
+            for &r in g.reads.get(&n).into_iter().flatten() {
+                if done.insert((n, r)) {
+                    let put = held.read(r);
+                    changed |= self.cross_put(cx, g, put, w, w);
+                }
+            }
         }
         self.containers = Some(held);
         changed
@@ -88,6 +98,25 @@ impl Propagation {
         changed
     }
 
+    /// The value of node `n` crosses: one of a dynamic type that the graph can't trace
+    /// (`for (const k of KEPT)` over an `unknown[]`) holds what was made dynamic (#2865), or what
+    /// its container does; one it traces crosses where its values come from instead.
+    pub(super) fn cross_dynamic(&mut self, cx: &Ctx, g: &Graph, n: usize, w: Why) {
+        if g.reads.contains_key(&n) {
+            self.reads.push((n, w));
+        }
+        let ty = g.tys[n];
+        let untraced = untraced_value(cx, g, n) || g.std_fed.binary_search(&n).is_ok();
+        if !untraced || !types::dynamic_root(cx, ty) {
+            return;
+        }
+        if matches!(g.nodes[n], Node::Local(..)) && followed(cx, ty) {
+            self.sent.push((n, w));
+        } else {
+            self.dynamic.push(w);
+        }
+    }
+
     /// A container crosses, with what was `put` in it, for the reason `exact`; not known, anything
     /// made dynamic may be, for the reason `any`.
     fn cross_put(
@@ -115,9 +144,11 @@ impl Propagation {
             return false;
         }
         self.set(n, CROSSES, Some(Why { field: None, ..w }));
-        if untraced_field(cx, g, n) {
+        let mut reads = vec![];
+        if untraced_field(cx, g, n, &mut reads) {
             self.dynamic.push(w);
         }
+        self.reads.extend(reads.into_iter().map(|n| (n, w)));
         true
     }
 }

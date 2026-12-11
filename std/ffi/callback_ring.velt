@@ -2,10 +2,13 @@
 // (#2187 step 5): many threads add calls with atomics only (no lock, no allocation), and the one
 // task draining it at a time takes them in order (D. Vyukov's bounded queue). A ring, made with
 // the callback and freed with it:
-//   0 capacity (a power of two)   8 bytes per entry   16 next position to add   24 next to take
-//   32 calls dropped (the ring was full)   40 entries: each its sequence word, its position, and
-//   the call's arguments, one word each.
-
+//   0 capacity (a power of two)   8 bytes per entry   16 the next call's position (high 40 bits)
+//   and byte tail (low 24 bits)   24 next to take   32 calls dropped (the ring or its bytes was
+//   full)   40 size of the byte area   48 byte head   56 entries: each its sequence word, its
+//   position, its bytes' start and end, and the call's arguments, one word each; then the byte
+//   area, where a call's `CStr` arguments are copied (0 bytes for an `F` without one).
+// A call takes its entry and its bytes in one step (one compare-and-swap of word 16), so bytes are
+// taken in calls' order, and the drain gives them back in that order (`done` moves the head).
 import {
   addressAtomicCas,
   addressAtomicLoad,
@@ -16,7 +19,12 @@ import {
 } from "velt/lang/intrinsics";
 import { ld, st } from "velt/lang/hooks/mem_raw";
 
-const HEAD: usize = 40;
+const HEAD: usize = 56;
+/**
+ * The byte tail's bits in word 16. A byte area is a power of two of at most half of them
+ * (`make`), so a tail's place in it stays right when the tail wraps.
+ */
+const TAIL: usize = 0xffffff;
 
 function load(a: usize): usize {
   // SAFETY: a word of a ring, alive while its callback is (callback_slots.velt `release`).
@@ -30,19 +38,28 @@ function store(a: usize, v: usize): void {
   }
 }
 
-/** A ring of at least `capacity` calls of `words` arguments each. */
-export function make(capacity: usize, words: usize): usize {
+/** A ring of at least `capacity` calls of `words` arguments each, with `bytes` for strings. */
+export function make(capacity: usize, words: usize, bytes: usize): usize {
   let cap: usize = 1;
   while (cap < capacity) {
     cap = cap * 2;
   }
-  const size = 16 + words * 8;
-  const r = rawAlloc(HEAD + cap * size);
+  let area: usize = 0;
+  if (bytes > 0) {
+    area = 1;
+    while (area < bytes && area < (TAIL + 1) / 2) {
+      area = area * 2;
+    }
+  }
+  const size = 32 + words * 8;
+  const r = rawAlloc(HEAD + cap * size + area);
   st(r, cap);
   st(r + 8, size);
   st(r + 16, 0);
   st(r + 24, 0);
   st(r + 32, 0);
+  st(r + 40, area);
+  st(r + 48, 0);
   for (let i: usize = 0; i < cap; i++) {
     st(r + HEAD + i * size, i);
   }
@@ -52,35 +69,79 @@ export function make(capacity: usize, words: usize): usize {
 export function free(r: usize): void {
   // SAFETY: made by `make`, freed once, when no call touches it.
   unsafe {
-    rawFree(r, HEAD + ld(r) * ld(r + 8));
+    rawFree(r, HEAD + ld(r) * ld(r + 8) + ld(r + 40));
   }
 }
 
-/** A free entry for one call (its arguments at + 16), or 0, counted as dropped, when full. */
-export function reserve(r: usize): usize {
+/** Counts a call dropped (the ring or its bytes full). */
+function drop(r: usize): usize {
+  // SAFETY: as `load`.
+  unsafe {
+    addressAtomicRmw<usize>(r + 32, "add", 1, "relaxed");
+  }
+  return 0;
+}
+
+/**
+ * A free entry for one call (its arguments at + 32) with `n` bytes for its strings (at
+ * `bytesOf`), or 0, counted as dropped, when the ring or its bytes are full.
+ */
+export function reserve(r: usize, n: usize): usize {
   const cap = ld(r);
   const size = ld(r + 8);
-  let pos = load(r + 16);
+  const area = ld(r + 40);
+  let state = load(r + 16);
   while (true) {
+    const pos = state >> 24;
     const e = r + HEAD + (pos & (cap - 1)) * size;
     const seq = load(e);
     if (seq === pos) {
+      // The bytes: after the tail, or from the area's start when they don't fit before its end
+      // (the rest of the area skipped). An empty ring has room for any `n` up to its size.
+      const tail = state & TAIL;
+      const used = (tail + TAIL + 1 - load(r + 48)) & TAIL;
+      const at = area === 0 ? 0 : tail & (area - 1);
+      const pad = at + n > area ? area - at : 0;
+      if (n > 0 && (used === 0 ? n > area : used + pad + n > area)) {
+        // Full only if the state is unchanged: a head read after other calls came and went can
+        // pass the tail read before it, and `used` then wraps.
+        const again = load(r + 16);
+        if (again !== state) {
+          state = again;
+          continue;
+        }
+        return drop(r);
+      }
+      const end = (tail + pad + n) & TAIL;
+      const next = ((pos + 1) << 24) | end;
       // SAFETY: as `load`.
-      if (unsafe { addressAtomicCas<usize>(r + 16, pos, pos + 1, "acqrel", "relaxed") } === pos) {
+      if (unsafe { addressAtomicCas<usize>(r + 16, state, next, "acqrel", "acquire") } === state) {
         st(e + 8, pos);
+        st(e + 16, n === 0 ? 0 : r + HEAD + cap * size + ((at + pad) & (area - 1)));
+        st(e + 24, end);
+        if (used === 0 && pad > 0) {
+          // The skipped bytes of an empty ring hold nothing: given back at once, so later calls
+          // count only these. A `done` of an earlier call (its end is the old tail) may store
+          // the old head again, which only counts them a while longer.
+          // SAFETY: as `load`.
+          unsafe {
+            addressAtomicCas<usize>(r + 48, tail, (tail + pad) & TAIL, "acqrel", "relaxed");
+          }
+        }
         return e;
       }
-      pos = load(r + 16);
+      state = load(r + 16);
     } else if (seq < pos) {
-      // SAFETY: as `load`.
-      unsafe {
-        addressAtomicRmw<usize>(r + 32, "add", 1, "relaxed");
-      }
-      return 0;
+      return drop(r);
     } else {
-      pos = load(r + 16);
+      state = load(r + 16);
     }
   }
+}
+
+/** Where the bytes reserved with entry `e` start. */
+export function bytesOf(e: usize): usize {
+  return ld(e + 16);
 }
 
 /** Entry `e`, reserved and filled, is the drain's to take. */
@@ -100,9 +161,10 @@ export function ready(r: usize): bool {
   return next(r) !== 0;
 }
 
-/** Entry `e`, from `next`, has run: free for a later call. */
+/** Entry `e`, from `next`, has run: free for a later call, and its bytes given back. */
 export function done(r: usize, e: usize): void {
   const pos = ld(r + 24);
+  store(r + 48, ld(e + 24));
   store(e, pos + ld(r));
   st(r + 24, pos + 1);
 }

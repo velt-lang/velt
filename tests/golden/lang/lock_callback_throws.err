@@ -1,0 +1,2 @@
+lock_callback_throws.velt:17:10: error: the function passed to `with` throws `TypeError`
+lock_callback_throws.velt:19:12: error: the function passed to `write` throws `TypeError`

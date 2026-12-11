@@ -1,0 +1,32 @@
+// Statistics of a sample, with the C library doing part of the work: `qsort` sorts it, calling a
+// Velt comparator back, and four threads C starts each count a quarter of it, running Velt
+// closures that own their quarter. The sample comes from a fixed seed, so the output is the
+// same everywhere.
+import { sortInPlace } from "@stats/sort";
+import { countAtLeastOnThreads } from "@stats/threads";
+
+/** `n` numbers in [0, 1000) from a linear congruential generator seeded with `seed`. */
+function sample(n: i32, seed: u32): f64[] {
+  const xs: f64[] = [];
+  let s = seed;
+  for (let i = 0; i < n; i++) {
+    s = s * 1664525 + 1013904223;
+    xs.push((((s >> 8) % 100000) as f64) / 100);
+  }
+  return xs;
+}
+
+function main() {
+  const xs = sample(10000, 2187);
+  const sorted = xs.slice();
+  sortInPlace(sorted);
+  const at = (q: f64) => sorted[Math.floor(q * (sorted.length - 1))];
+  console.log(`n = ${sorted.length}`);
+  console.log(`min ${sorted[0]}, median ${at(0.5)}, max ${sorted[sorted.length - 1]}`);
+  console.log(`quartiles ${at(0.25)} and ${at(0.75)}`);
+  const quarter = xs.length / 4;
+  const parts = [0, 1, 2, 3].map((k) => xs.slice(k * quarter, (k + 1) * quarter));
+  const high = countAtLeastOnThreads(parts, 900);
+  console.log(`at least 900, per quarter: ${high.join(", ")}`);
+  console.log(`at least 900 in all: ${high.reduce((a, b) => a + b, 0)}`);
+}

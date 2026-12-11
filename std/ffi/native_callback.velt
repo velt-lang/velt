@@ -20,6 +20,11 @@ export type NativeCallbackOptions = {
   thread?: "auto" | "any";
   /** The calls a ring holds for the program to run, from C's threads (default 1024). */
   capacity?: number;
+  /**
+   * The bytes a ring holds for its queued calls' `CStr` arguments, copied there on C's thread
+   * (default 65536, rounded up to a power of two, at most 8 MiB).
+   */
+  bytes?: number;
 };
 
 /**
@@ -51,7 +56,7 @@ export class NativeCallback<F> {
     return unsafe { ptrFromAddress<CallbackTarget>(this.#key) };
   }
 
-  /** The calls from C's threads dropped because the ring was full. */
+  /** The calls from C's threads dropped because the ring, or its bytes, were full. */
   get dropped(): u64 {
     return this.#key === 0 ? 0 : slots.droppedOf(this.#key);
   }
@@ -78,11 +83,12 @@ export function nativeCallbackOf<F, C>(
   queueable: bool,
   capacity: usize,
   words: usize,
+  bytes: usize,
 ): NativeCallback<F> {
   if (slotSize<C>() !== 16) {
     panic("ICE: a NativeCallback's closure is not a function value");
   }
-  const key = slots.register(tramp, drain, any, queueable, capacity, words);
+  const key = slots.register(tramp, drain, any, queueable, capacity, words, bytes);
   // SAFETY: the slot's 16 bytes for its closure, holding none yet.
   unsafe {
     slotPut<C>(slots.closureAt(key), closure);

@@ -10,6 +10,12 @@
  */
 export const NONE: u64 = 1;
 
+/**
+ * Does `catchPanic` keep an async body's promise unstarted, to poll it itself (`inlineNode`)? Not
+ * here: the body's call starts it, as storing a call's promise does.
+ */
+export const KEEPS_BODY_LAZY: bool = false;
+
 /** While `catchPanic` calls its body: nothing to mark here. */
 export function bodyCatching(on: bool): void {}
 
@@ -35,3 +41,27 @@ export function message(h: u64): string {
 
 /** Releases handle `h`: there are none here. */
 export function free(h: u64): void {}
+
+/** `inline`'s results (never given here). */
+export const INLINE_DONE: u8 = 0;
+export const INLINE_PANICKED: u8 = 1;
+
+/** Never called: `take` gives no `NONE` here, so `catchPanic` never asks to poll a body itself. */
+export function inlineNode<T, E>(p: Promise<T, E>): Promise<T, E> {
+  panic("ICE: catchPanic asked to poll its body itself on WebAssembly");
+}
+
+/** Never called (`inlineNode`). */
+export function inlineHandle(): u64 {
+  panic("ICE: catchPanic asked to poll its body itself on WebAssembly");
+}
+
+/** Never called (`inlineNode`). */
+export function inline(h: u64): Promise<u8> {
+  panic("ICE: catchPanic asked to poll its body itself on WebAssembly");
+}
+
+/** Never called (`inlineNode`). */
+export function inlineFirst(h: u64, after: () => void): Promise<u8> {
+  panic("ICE: catchPanic asked to poll its body itself on WebAssembly");
+}

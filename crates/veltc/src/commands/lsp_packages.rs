@@ -54,6 +54,7 @@ pub(super) fn load_options<'a>(
     LoadOptions {
         preload,
         refuse_out_of_rule: true,
+        std_skeletons: false,
         std_root: loader::std_root(),
         packages: graph.map(|g| g as &dyn loader::PackageResolver),
         root_source: None,
