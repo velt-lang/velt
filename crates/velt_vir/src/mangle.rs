@@ -68,6 +68,35 @@ pub fn segment(seg: &str) -> String {
     format!("{}{esc}", esc.len())
 }
 
+/// Is `symbol` a function of the root module (the program's entry file), not std's, a package's
+/// or another module's? The root module's items are named without a module (`main` → `_V4main`,
+/// `helper` → `_V6helper`, `P.get` → `_V1PM3get`), while every other module's are
+/// `<module>::<name>` (`_V4utilN3foo`, `_V3stdP2fsN8readFile`). So a symbol whose first segment
+/// is followed by its end, a member (`M`), type arguments (`_T`), a suffix (`$poll`) or a closure
+/// (`N` and an escaped `{`) is the root module's. Glue (`_G…`) and `velt_main` are not. An edit of
+/// the entry file changes the root module's functions; codegen units and the inliner keep
+/// everything else apart from them, so the rest compiles the same (velt_codegen_llvm `units`,
+/// velt_opt `inline`).
+pub fn is_root_module(symbol: &str) -> bool {
+    let Some(rest) = symbol.strip_prefix("_V") else {
+        return false;
+    };
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    let Ok(len) = rest[..digits].parse::<usize>() else {
+        return false;
+    };
+    let Some(after) = rest.get(digits + len..) else {
+        return false;
+    };
+    after.is_empty()
+        || after.starts_with(['M', '$'])
+        || after.starts_with("_T")
+        || (after.strip_prefix('N')).is_some_and(|n| {
+            n.trim_start_matches(|c: char| c.is_ascii_digit())
+                .starts_with("_7b")
+        })
+}
+
 /// The HIR name of the function holding the top-level statements of a file that declares its own
 /// `main` (`velt_syntax::SCRIPT_MAIN`, #1567).
 const SCRIPT_MAIN: &str = "#main";

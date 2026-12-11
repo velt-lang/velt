@@ -89,10 +89,44 @@ impl Emitter<'_> {
             self.line("ret void");
             return Ok(());
         }
+        // A struct result in registers of a function C calls (`vir::Function::c_abi`): its
+        // words, read from the returned place, as one `{ a, b }` value.
+        let words =
+            (self.function.c_abi.as_ref()).is_some_and(|c| c.ret == velt_vir::vir::CRet::Words);
+        if let (true, Ty::Agg(a), Operand::Copy(place)) = (words, ret, op) {
+            let n = (self.program.aggs.get(a.0 as usize))
+                .ok_or_else(|| format!("unknown aggregate #{}", a.0))?
+                .fields
+                .len();
+            let mut tys = vec![];
+            let mut vals = vec![];
+            for i in 0..n {
+                let mut field = place.clone();
+                field.proj.push(velt_vir::vir::Proj::Field(i as u32));
+                let (v, t) = self.scalar(&Operand::Copy(field))?;
+                vals.push(v);
+                tys.push(t);
+            }
+            let ty = crate::c_struct::words_type(&tys);
+            let mut acc = "undef".to_string();
+            for (i, v) in vals.iter().enumerate() {
+                let t = scalar_type(tys[i]);
+                acc = self.inst(format_args!("insertvalue {ty} {acc}, {t} {v}, {i}"));
+            }
+            self.line(format_args!("ret {ty} {acc}"));
+            return Ok(());
+        }
         let (v, ty) = self.scalar(op)?;
         if ty != ret {
             bail!("returning {ty:?} from a function returning {ret:?}");
         }
+        // A loop's result leaves through the return (loop_exits.rs); a constant needs no freeze.
+        let v = match op {
+            Operand::Copy(_) if self.freeze_return => {
+                self.inst(format_args!("freeze {} {v}", scalar_type(ret)))
+            }
+            _ => v,
+        };
         self.line(format_args!("ret {} {v}", scalar_type(ret)));
         Ok(())
     }
@@ -190,10 +224,13 @@ impl Emitter<'_> {
                 None => self.call_target(callee)?,
             },
         };
-        // A variadic callee's call states its function type: the fixed parameters and `...`.
+        // A variadic callee's call states its function type: the fixed parameters and `...` (a
+        // call shape's extern's declared ones, c_struct.rs).
         let fn_ty = match variadic {
             true => {
-                let mut ps: Vec<&str> = params.iter().map(|&t| scalar_type(t)).collect();
+                let declared = c_abi.map_or(params.len(), crate::c_struct::declared);
+                let mut ps: Vec<&str> =
+                    params[..declared].iter().map(|&t| scalar_type(t)).collect();
                 ps.push("...");
                 format!(" ({})", ps.join(", "))
             }

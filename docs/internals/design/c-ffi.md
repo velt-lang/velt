@@ -149,7 +149,8 @@ unsafe function sum(p: Ptr<f32>, n: usize): f32 { … }
 | `CString` | `const char *` | an owned NUL-terminated copy (`new CString(s)`, refusing a NUL inside) |
 | `Out<T>` | `T *` | the `value` C writes through the pointer: a number, `bool`, `Ptr<U> \| null` for a `U **`, or a C struct |
 | `Ref<S>` | `const S *` | a C struct C reads: the call passes the struct, and C gets the address of a copy, borrowed for the call; `Ref<S> \| null` passes `NULL` for `null` |
-| a `declare c struct` | the struct by value | x86-64 Linux, macOS (System V) and Windows (Win64), arm64 Linux and macOS (AAPCS64); other targets refuse it until their convention comes |
+| `CFunction<F>`, `CFunction<F> \| null` | a function pointer | `F`'s signature; a top-level function or an arrow that captures nothing converts to one ("Function pointers") |
+| a `declare c struct` | the struct by value | x86-64 Linux, macOS (System V) and Windows (Win64), arm64 Linux, macOS and Windows (AAPCS64), wasm32 |
 | `void` | `void` | as a result |
 
 - **No hidden conversions.** A `string` crosses only as a `StrBytes` parameter (the declaration
@@ -209,6 +210,9 @@ unsafe function sum(p: Ptr<f32>, n: usize): f32 { … }
   is read where the parameter is written or through a type alias (`type Flags = readonly
   Flag[]`). The header check compares the elements by the definition they name, and takes
   `void *` as for numbers (`fwrite`, `qsort`).
+- **`Ptr.cast<U>(p)`** (unsafe) is the same address as a pointer to a `U`, `(U *)p` in C: the
+  pointee of `p` is inferred (sema `static_call.rs`; Velt has no partial inference of type
+  arguments otherwise). Nothing is converted or checked; a `Ptr<T> | null` is narrowed first.
 - **A pointer in the language** is Copy, prints as `Ptr(0x7ffd5e8c1a30)`, compares and hashes by
   address, narrows and is truthy, and crosses workers as it is. Text of it (`${p}`, also as an
   element, `${[p]}`), `typeof`, ordering, arithmetic, JSON, a pointer to another C type, and
@@ -296,8 +300,9 @@ unsafe { fcntl(fd, F_SETFL, flags | O_NONBLOCK) };
 ```
 
 - **What a call passes.** The fixed parameters are checked as any C call's. Each further argument
-  is an integer, `f32`, `f64`, `bool`, `Ptr<T>`, `Ptr<T> | null` or `null`. Anything else is an
-  error naming its type (a `string`, an array, a struct, a spread). A number literal has no type
+  is an integer, `f32`, `f64`, `bool`, `Ptr<T>`, `Ptr<T> | null`, `null` or a `declare c struct`
+  (by value, below). Anything else is an error naming its type (a `string`, an array, a class, a
+  spread). A number literal has no type
   of its own there, so it is an error with the fix (`0 as i32`, `1.5 as f64`): C reads the bits
   as the format or the command says, and a guessed `f64` where C reads an `int` is a wrong value.
 - **C's default argument promotions** happen in lowering (`crates/velt_vir/src/lower/c_call.rs`):
@@ -312,6 +317,16 @@ unsafe { fcntl(fd, F_SETFL, flags | O_NONBLOCK) };
   bound the vector registers used, which Cranelift cannot set, so a debug build (and `velt dev`)
   on x86-64 Linux or macOS refuses a call with a float variadic argument, naming `--release` as
   the way.
+- **A C struct in `...`** crosses as the target's variadic convention passes it
+  (`crates/velt_vir/src/c_struct_abi/variadic.rs`, checked against clang by
+  tests/c_struct_varargs.rs): as a named argument on x86-64 (System V, Win64), arm64 Linux and
+  wasm32 (where a one-scalar struct narrower than 32 bits takes an `int`'s slot); on Apple arm64
+  every variadic argument is on the stack, a struct of 16 bytes or less, or an HFA, as its bytes
+  and a larger one by reference; on Windows on arm64 a variadic function's structs, fixed ones
+  too, have no HFA rule: 16 bytes or less in integer registers, larger by reference. Such a call
+  has an extern of its own call shape (`vir::CAbi::fixed`), since the words and `byval` copies
+  it passes differ from call to call. A struct of floats in `...` is a float variadic argument
+  for Cranelift on x86-64 Linux and macOS, so a debug build refuses it as it does a `double`.
 - **Header check.** A declaration with `CVarArgs` matches a variadic prototype and one without it
   a fixed one; each mismatch is an error with the fix.
 
@@ -381,7 +396,7 @@ declare c struct CGRect { origin: CGPoint; size: CGSize; }
   read is its byte's truth to C, 0 or not, so a byte holding 2 is `true` (and `=== true`).
 - On wasm32 C's pointers, `size_t` and `ssize_t` are 4 bytes and Velt's 8, so `Ptr.read` and
   `Ptr.write` of a type holding one are compile errors naming the target; a struct of other
-  fields is C's layout there too.
+  fields is C's layout there too. By value, such a struct crosses converted (below).
 - **By value**: a C struct is a parameter or result of a `declare c` function, passed as the
   target's C calling convention classifies it (`crates/velt_vir/src/c_struct_abi/`, one module
   per convention, one table both backends follow through `vir::ExternFn::c_abi`):
@@ -393,25 +408,39 @@ declare c struct CGRect { origin: CGPoint; size: CGSize; }
   - **Win64** (x86-64 Windows): a struct of 1, 2, 4 or 8 bytes crosses as an integer in its
     argument's register or slot, floats too; any other is passed by reference, the address of a
     copy the caller makes. A result of those sizes comes back in RAX, any other through `sret`.
-  - **AAPCS64** (arm64 Linux, and Apple's variant): an HFA (one to four fields, all `f32` or all
+  - **AAPCS64** (arm64 Linux and Windows, and Apple's variant): an HFA (one to four fields, all `f32` or all
     `f64`) crosses in that many vector registers, any other struct of 16 bytes or less in one or
     two integer registers, all or none; a struct that doesn't fit goes on the stack and uses up
     its class's registers, so the arguments of that class after it go there too (lowering passes
     zeros in the registers left). A larger struct is passed by reference, and a larger result
     comes back through x8. Apple's variant packs stack arguments by size, so an `f32` HFA on its
-    stack takes four bytes a field where Linux's slot is eight-byte aligned.
+    stack takes four bytes a field where Linux's slot is eight-byte aligned. Windows on arm64
+    passes a non-variadic call's structs as Linux does (clang's IR for both is the same); its
+    differences are in variadic calls.
+  - **wasm32** (`wasm32-wasip1`, `wasm32-unknown-unknown`; clang's basic C ABI there): a struct
+    of one scalar field (through nested structs of one field), as big as the struct, crosses as
+    that scalar; any other is passed as the address of a copy in the caller's frame (`byval`)
+    and returned through `sret`. A struct holding a pointer, `usize` or `isize`, which Velt
+    holds in 8 bytes there and C in 4, crosses as its twin in C's layout, built field by field
+    (`lower/c_struct_wasm.rs`): narrowed to 32 bits on the way to C, widened on the way back. A
+    `usize` or `isize` keeps its low 32 bits, as a `size_t` argument does; a pointer has no more.
+    A `Ref<S>` of one passes the address of such a twin. An `Out<S>` or an array of one, which C
+    writes in place, is an error on wasm32.
 
   A struct result arriving from C has its non-null pointer fields checked as `Ptr.read` does.
-  Other targets (wasm32, Windows on arm64), a variadic function's struct and an `@export`
-  function's struct are errors until their layers; `velt build` reports the target's at the
-  declaration. tests/c_struct_by_value.rs is the differential test: generated C functions over
-  23 struct shapes and the cases where registers run out, called from debug (Cranelift) and
+  A variadic function's structs, fixed ones and in `...`, cross as "Variadic functions" says, and
+  an `@export` function's as "Exported functions" says.
+  tests/c_struct_by_value.rs is the differential test: generated C functions over 32 struct
+  shapes and the cases where registers run out, called from debug (Cranelift) and
   release (LLVM) builds, every field compared in both directions, on the host or, with
   `VELT_ABI_TARGET`, for another target under an emulator (scripts/abi-cross.sh runs arm64 Linux
-  under qemu). CI runs it on x86-64 Linux (the c-headers job) and arm64 Linux (c-struct-abi) for
-  every pull request that touches it, and on macOS and Windows nightly; the c-headers job also
-  compares every C function's signature in Velt's LLVM IR with clang's for Win64, Apple's arm64
-  and arm64 Linux.
+  under qemu). On wasm32 the same shapes are called from a module of a copy of std (only std
+  calls C there), with the C compiled for the target by zig and linked into the module, under
+  wasmtime (`wasm32-wasip1`) and in the JS glue under node (`wasm32-unknown-unknown`), debug and
+  release. CI runs it on x86-64 Linux (the c-headers job, wasm32 too) and arm64 Linux and
+  Windows (c-struct-abi) for every pull request that touches it, and on macOS and x86-64 Windows
+  nightly; the c-headers job also compares every C function's signature in Velt's LLVM IR with
+  clang's for Win64, Apple's arm64, arm64 Linux and arm64 Windows.
 - It has no identity, so every comparison compares its content, with the numbers in it compared
   as the operation compares numbers: `===`, `==` and `indexOf` by IEEE, `Object.is` by
   SameValue, `Map` and `Set` keys and `includes` by SameValueZero.
@@ -430,10 +459,71 @@ integer, `f32`, `f64`, `bool`, `Ptr<U>` or `Ptr<U> | null`.
 - For integers the value decides: any integer type that holds it fits (a flag `#define`d as
   `int` can be a `u32`). A float type takes its C type's, `bool` `_Bool`, a `Ptr` a pointer
   (NULL only if `| null`).
-- A function pointer constant is declared `Ptr<void>` (`SQLITE_TRANSIENT`), and a function
-  pointer parameter likewise.
+- A function pointer constant is declared `Ptr<void>` (`SQLITE_TRANSIENT`) or `CFunction<F>`.
 - Reading one needs no `unsafe`: the value is what the headers say. On a target without C
   headers (WebAssembly) a reachable read is an error.
+
+### Function pointers: `CFunction<F>`
+
+A C function pointer of signature `F` (#2187 step 5), a function type whose parameters and
+result cross by value (numbers, `bool`, `Ptr<T>`, `Ptr<T> | null`, other `CFunction`s, `void` as
+the result):
+
+```ts
+type Compare = (a: Ptr<void>, b: Ptr<void>) => i32;
+declare c("c") function qsort(base: Ptr<void>, n: usize, size: usize, cmp: CFunction<Compare>): void;
+
+function byValue(a: Ptr<void>, b: Ptr<void>): i32 { … }
+
+unsafe { qsort(p, n, 4, byValue); }                   // a top-level function
+unsafe { qsort(p, n, 4, (a, b) => byValue(b, a)); }   // an arrow that captures nothing
+```
+
+- **The type** is `hir::TyKind::Ptr` of the function type `F` (`std/ffi/c_function.velt` gives
+  the name through its hook, `ffi_c_function_type`, as `Ptr`'s does): one word, `CFunction<F> |
+  null` the same word with 0 as `null`, Copy, compared by address, printed as a pointer. Every
+  rule keyed on "a C pointer" holds for it: a C struct's field, `Out<CFunction<F> | null>` (`T
+  (**)(…)`), a `declare c` parameter or result, a `declare c const`. `F` with a rest parameter,
+  or a part that can't cross, is an error where it is written; what `F` says it throws is
+  ignored (a C call throws nothing).
+- **Making one**: a top-level function, a static method, or an arrow function that captures
+  nothing, where a `CFunction<F>` is expected (an argument, a typed `const`, a struct field, a
+  return, each branch of a conditional `c ? f : g`), as Swift
+  converts a function or closure without captures to `@convention(c)`. Its parameters are `F`'s
+  (an arrow may leave out trailing ones, as in TypeScript: C passes them, the C function ignores
+  them), of the same types, and its result is `F`'s. A closure that captures, an instance
+  method, a generic, async or nested function, a generator and a function value held in a variable are
+  errors naming why (sema `body/expr/c_function.rs`, `Intrinsic::CFunctionOf`). Making one is
+  safe: it costs nothing and runs nothing.
+- **What C calls** is a C function the compiler builds for each function and `F`
+  (`velt_vir/src/lower/c_thunk.rs`, `Work::CThunk`): internal linkage, `F`'s C signature, the
+  checks of an `@export`'s C function (a `Ptr<T>` parameter C passes NULL for stops the program,
+  naming the function; `usize`/`isize` are 32-bit words on wasm32), and the executor's hold
+  around the call (`schedExportEnter`/`Exit`). C may call it on any thread, so module state is
+  not reachable from the function, by the walk that refuses it in an export
+  (`module_state_reach.rs`).
+- **Errors and panics never unwind through C.** An error thrown out of the function is reported
+  as uncaught (the text, location and exit code 1 of a top-level `throw`) and the process ends:
+  C has no exceptions, and a made-up result would let C carry on wrongly. Output printed before
+  is kept, as Node keeps it: in a program that makes one (`hir::Program::c_callbacks`), a
+  package's C call first publishes the calling thread's output (`velt_vir` `lower/c_call.rs`), so
+  a C thread that ends the process while the caller waits in C (`pthread_join`) flushes it too
+  (golden `lang/c_functions/thread_throw`). A panic ends the process
+  at the C function, which is `Function::stops_unwind`, as an export is (below).
+- **Calling one** (one C gave Velt: a result, a struct field read with `Ptr.read`, an `Out`) is
+  unsafe: `unsafe { f(a, b) }` is a call through the pointer with `F`'s C signature
+  (`Intrinsic::CFunctionCall`, `vir::Callee::Ptr`), its result as a `declare c` call's (a NULL
+  `Ptr<T>` stops the program). One that may be `null` is narrowed first. A field holding one is
+  called as a method is written (`ops.add(x, y)`).
+- **The header check** compares it with the C function pointer type, through typedefs
+  (`__compar_fn_t`), parameter by parameter and the result, by the table below; a variadic one
+  is refused. A signature the check can't read (a block, a function returning a function
+  pointer) passes. A function pointer may still be declared `Ptr<void>` where Velt never calls
+  it (`SQLITE_TRANSIENT`).
+- **WebAssembly**: a function pointer is a table index, and a call through one checks the
+  signature (`call_indirect` traps on a mismatch). Only std calls C there (wasi-libc), so
+  packages can't hand one over yet.
+- It is raw native API, as `Ptr` is: only std and allowed native packages may import it.
 
 ### Exported functions: `@export("c_name")`
 
@@ -455,8 +545,8 @@ function onRow(n: i32, row: Ptr<u8> | null): i32 { … }
   only std and allowed native packages may import it.
 - **What may be exported**: a top-level function with a body that is not generic, async, a
   generator, a method or nested. Its parameters and result are what a `declare c` function
-  passes by value: integers, `f32`, `f64`, `bool`, `Ptr<T>`, `Ptr<T> | null`, and `void` as the
-  result. It throws nothing: C has no exceptions.
+  passes by value: integers, `f32`, `f64`, `bool`, `Ptr<T>`, `Ptr<T> | null`, a `declare c
+  struct`, and `void` as the result. It throws nothing: C has no exceptions.
 - **No module state**: C may call it on a thread Velt did not start, which has no task to give
   the module lock back at the end of a step. So module state (module-level `let`s and kept
   constants) is not reachable from an export, directly or through what it calls; the decorator
@@ -471,6 +561,18 @@ function onRow(n: i32, row: Ptr<u8> | null): i32 { … }
   the program, naming the export, as it would read as `null`. It is built whether or not Velt code reaches it. In LLVM its `i8`, `i16` and
   `bool` parameters carry no `signext`/`zeroext`, since AAPCS64 outside Darwin leaves their upper
   bits unspecified; the export extends them itself.
+- **C structs by value** cross as a call of the export classifies them on the target
+  (`crates/velt_vir/src/c_struct_abi/`), from the callee's side
+  (`crates/velt_vir/src/lower/c_export_struct.rs`): a struct in registers arrives as its words
+  (after the unread zeros of an AAPCS64 struct on the stack), one on the stack or by reference
+  as a pointer to the caller's copy; a result goes back as its words, or is written through the
+  caller's slot (`sret`). `vir::Function::c_abi` states it for the backends, as an extern's does
+  (`byval`, `sret` and `{ a, b }` results in LLVM, `StructArgument`, `StructReturn` and a
+  return per word in Cranelift). A struct that arrives has its non-null pointer fields checked,
+  naming the parameter. tests/c_struct_export.rs is its differential test: C (zig's clang)
+  calls exports taking and returning every struct shape, after the registers run out too, and
+  one that calls C back with the structs it was given; on Unix, debug and release builds, and
+  against clang's signatures for Win64, Apple's arm64 and arm64 Linux and Windows.
 - **Panics never unwind into C**: one that reaches the export ends the process. The function is
   `vir::Function::stops_unwind`. In LLVM every call in it is an `invoke` whose landing pad
   aborts, as clang does for `noexcept` and Rust for `extern "C"` (`landingpad … cleanup` with
@@ -538,6 +640,7 @@ native: {
   | written arrays, `Out<T>` | non-const `T *` only |
   | `Ref<S>` | `const S *` only, `S` by the definition it names (a non-const one C may write through is `Out<S>` or `Ptr<S>`; stricter than read-only arrays, which accept a non-const `T *` because many APIs omit `const` on buffers: a struct pointer without `const` usually means C writes it, and `Ptr<S>` stays for the APIs that only forgot it) |
   | `Ptr<void>`, `null` | `void *` or a function pointer (`null`: any pointer) |
+  | `CFunction<F>` | a function pointer whose parameters and result match `F`'s by this table, not variadic (`Out<CFunction<F> \| null>`: `R (**)(…)`) |
 
   A function whose type has a calling convention other than the target's C one (`vectorcall`,
   `preserve_most`, `ms_abi` off Windows) is refused. An enum whose width clang's dump does not
@@ -547,7 +650,7 @@ native: {
   reached struct's field) is checked with that library. The headers' struct of that name is
   found by its tag (`struct point`) or a typedef, a definition winning over a declaration, and
   its fields must be the same, in order, by C name and by type through the table above (a nested
-  struct by name, a function pointer as `Ptr<void>`). Unions, structs only declared, `packed`,
+  struct by name, a function pointer as `Ptr<void>` or `CFunction<F>`). Unions, structs only declared, `packed`,
   bit-fields, C arrays and flexible array members are refused with the header line. The layout
   is clang's own: a second clang run reads `sizeof`, `_Alignof` and `__builtin_offsetof` of each
   struct as enumerators, compared with Velt's layout, so `#pragma pack` and `aligned(…)` are
@@ -755,13 +858,13 @@ must not depend on code elsewhere.
 ## Limitations
 
 - `declare c` calls are synchronous.
-- A C struct crosses by value only on x86-64 (Linux, macOS, Windows) and arm64 Linux and macOS,
-  and not in a variadic function's `...` or to an `@export` function. C arrays in structs are not
-  supported. An array of structs C writes (`S[]`) can't hold a `bool` or a non-null pointer
+- C arrays in structs are not supported. An array of structs C writes (`S[]`) can't hold a `bool` or a non-null pointer
   field, which C could write as no Velt value; `readonly S[]` can, against a `const` pointer.
   An array of structs crosses from its first element only: `S[]` has no `subarray`, and a
   `slice` is a copy, so what C writes into it is not seen in the original.
-- Function pointers cross only as `Ptr<void>`; C cannot call a Velt closure.
+- C calls a Velt function through a pointer only when it captures nothing (`CFunction<F>`); a
+  closure with state waits for `NativeCallback<F>`. A callback's signature takes no C struct by
+  value, and C's variadic functions can't be called back.
 - `declare c const` cannot be a string; a macro of a string literal is an error.
 - `va_list` parameters (`vprintf`) cannot be declared.
 - `sources` are C only. Frameworks cannot be built from `sources`, and header lists are not
@@ -775,21 +878,19 @@ must not depend on code elsewhere.
 
 ## Not yet implemented
 
-- **C structs by value on the remaining targets** (wasm32, Windows on arm64), in a variadic
-  function's `...` and to an `@export` function. C arrays become fields once Velt has
-  fixed-size arrays.
+- **C arrays in C structs** become fields once Velt has fixed-size arrays.
 - **A position in an array of C structs**, as `subarray` gives one in an array of numbers: a
   C function is given an `S[]` from its first element only.
 - **`NativeHandle<T>`**, after .NET's `SafeHandle`: a native object's pointer with its release,
   which runs exactly once. It counts calls in flight: passing it for a `Ptr<T>` parameter takes
   a reference for the call, `dispose()` marks it closed, the release runs when the last call
   ends, and using a closed handle throws `HandleClosed`, never a use-after-free.
-- **`NativeCallback<F>` and `CFunction<F>`**: a Velt closure handed to C as a trampoline and a
-  `CallbackContext`. Captures follow `spawn`'s transfer rules. A callback runs at once when its
-  owning task is inside a C call on that thread (`qsort`, `sqlite3_exec`) and is queued into a
-  fixed, lock-free ring otherwise (C's own threads), run when the owner is next polled; only
-  `void` callbacks may be queued. `CFunction<F>` replaces `Ptr<void>` for function pointers and
-  is compared with headers recursively. Errors never unwind into C.
+- **`NativeCallback<F>`**: a Velt closure handed to C as a trampoline and a `CallbackContext`
+  (#2187 step 5, the design comment of 2026-12-07): the closure owns its captures (`spawn`'s
+  transfer rules) and runs at once on an executor thread inside a C call, serialised per
+  callback; from C's own threads it is queued into a fixed, lock-free ring (only `void`
+  callbacks), or runs on C's thread under `@export`'s rules when it asks to. Errors never unwind
+  into C.
 - **`PinnedBuffer<T>` and leases**: memory outside the counted heap that never moves, lent to
   native code past one call. A lease for a synchronous call is a borrow the ownership checker
   sees; one moved into an async call keeps the memory until C is done, whatever happens to the
@@ -800,15 +901,14 @@ must not depend on code elsewhere.
   `Completion<R>` that native code completes once from any thread through a small public C
   header, `velt.h` (`velt_complete`, `velt_fail`, `velt_cancelled`, `velt_alloc`).
 - **Rust crates through `declare c`**: a `crate` library kind, built with cargo, exporting
-  `extern "C"` functions checked against a header generated from the crate; `velt.h` exposing
-  Velt's reactor (socket readiness, wakers, spawning, timers) so crates generic over the standard
-  async I/O traits run on Velt's scheduler without thread hops (the Rust-specific native ABI
-  this replaces is gone, #2563).
+  `extern "C"` functions checked against a header generated from the crate, called like any C
+  library: blocking calls on the library's pool, non-blocking ones through `Completion<R>`, and
+  no reactor API in `velt.h` (owner, 2026-12-03: Rust is treated as any FFI, like C; the
+  Rust-specific native ABI this replaces is gone, #2563).
 - **C++ and Zig sources**, a system library a source needs, and macOS frameworks built from
   sources with a publisher-supplied SDK (`--macos-sdk`).
 - **Fetched sources**: `sources` read from a git repository or a URL pinned by hash.
 - **Rebuild verification**: the registry or CI rebuilding a bundle from `sources` and comparing
   checksums, which the reproducible build makes possible.
-- **A main-thread task** driven by the platform's loop, for GUI bindings.
 - **Bindings from headers**: a source generator that reads clang's AST and writes declarations
   that pass the check by construction.

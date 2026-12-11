@@ -10,7 +10,7 @@ fn under(root: &Path, rel: &str) -> PathBuf {
         .fold(root.to_path_buf(), |p, part| p.join(part))
 }
 
-/// A std root in a new directory with the files `files` (path below it, contents).
+/// A std root in a new directory with the files `files` (path below it, contents), a minute old.
 fn std_with(test: &str, files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf) {
     let tmp = tempfile::Builder::new()
         .prefix(&format!("velt-shipped-{test}-"))
@@ -20,7 +20,8 @@ fn std_with(test: &str, files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf) 
     for (rel, src) in files {
         let path = under(&std_root, rel);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, src).unwrap();
+        std::fs::write(&path, src).unwrap();
+        set_age(&path, 60);
     }
     (tmp, std_root)
 }
@@ -114,7 +115,7 @@ fn a_manifest_cut_short_or_listing_no_file_is_not_read() {
     .unwrap();
     let path = dir.join("m.manifest");
     let whole = std::fs::read_to_string(&path).unwrap();
-    let found = || find(&dir, "m", &std_root, "velt 1", "t").is_some();
+    let found = || find(&Check::new(None), &dir, "m", &std_root, "velt 1", "t").is_some();
     assert!(found());
     let lines: Vec<&str> = whole.lines().collect();
     for keep in 1..lines.len() {
@@ -149,8 +150,8 @@ fn a_damaged_object_is_not_taken() {
     )
     .unwrap();
     let object = dir.join("m.o");
-    let found = || find(&dir, "m", &std_root, "velt 1", "t");
-    assert_eq!(found().map(|s| s.bytes), Some(b"an object".to_vec()));
+    let found = || find(&Check::new(None), &dir, "m", &std_root, "velt 1", "t");
+    assert_eq!(found().map(|s| s.object), Some(object.clone()));
     for damaged in [&b"an obj"[..], b"", b"garbage!!"] {
         std::fs::write(&object, damaged).unwrap();
         assert!(found().is_none(), "{damaged:?}");
@@ -182,7 +183,7 @@ fn an_object_of_this_toolchain_and_these_sources_is_found() {
     let dir = tmp.path().join("prefix/lib/hooks/t");
     let b = built(&std_root, &RELS);
     write(&dir, "m", &b, &std_root, "velt 1", "t").unwrap();
-    let found = find(&dir, "m", &std_root, "velt 1", "t").expect("found");
+    let found = find(&Check::new(None), &dir, "m", &std_root, "velt 1", "t").expect("found");
     assert_eq!(found.object, dir.join("m.o"));
     assert_eq!(found.entries, b.entries);
     assert_eq!(found.files, b.files);
@@ -193,13 +194,13 @@ fn an_object_of_this_toolchain_and_these_sources_is_found() {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, src).unwrap();
     }
-    let moved = find(&dir, "m", &copy, "velt 1", "t").expect("found");
+    let moved = find(&Check::new(None), &dir, "m", &copy, "velt 1", "t").expect("found");
     assert!(moved
         .files
         .iter()
         .all(|f| f.contains(&copy.display().to_string())));
     assert_eq!(
-        find(&dir, "other", &std_root, "velt 1", "t").map(|f| f.object),
+        find(&Check::new(None), &dir, "other", &std_root, "velt 1", "t").map(|f| f.object),
         None
     );
 }
@@ -219,8 +220,9 @@ fn anything_else_is_not_found() {
         "t",
     )
     .unwrap();
-    let found =
-        |compiler: &str, target: &str| find(&dir, "m", &std_root, compiler, target).is_some();
+    let found = |compiler: &str, target: &str| {
+        find(&Check::new(None), &dir, "m", &std_root, compiler, target).is_some()
+    };
     assert!(found("velt 1", "t"));
     assert!(!found("velt 2", "t"));
     assert!(!found("velt 1", "u"));
@@ -275,7 +277,7 @@ fn a_path_out_of_the_std_root_is_not_followed() {
         text.replace(RELS[1], "../std/lang/number/digits.velt"),
     )
     .unwrap();
-    assert!(find(&dir, "m", &std_root, "velt 1", "t").is_none());
+    assert!(find(&Check::new(None), &dir, "m", &std_root, "velt 1", "t").is_none());
 }
 
 /// The objects are an installed toolchain's: `<prefix>/bin/velt` with `<prefix>/std`, and only
@@ -305,11 +307,12 @@ fn the_directory_is_an_installed_toolchain_s() {
 fn an_object_serves_builds_of_its_own_kind_of_runtime() {
     let (tmp, std_root) = std_with("runtime", &FILES);
     let dir = tmp.path().join("prefix/lib/hooks/t");
-    let (debug, release) = (compiler_line(true), compiler_line(false));
+    let debug = compiler_line(true, ObjectHeap::Checks);
+    let release = compiler_line(false, ObjectHeap::Hooks);
     assert_ne!(debug, release);
     write(&dir, "m", &built(&std_root, &RELS), &std_root, &debug, "t").unwrap();
-    assert!(find(&dir, "m", &std_root, &debug, "t").is_some());
-    assert!(find(&dir, "m", &std_root, &release, "t").is_none());
+    assert!(find(&Check::new(None), &dir, "m", &std_root, &debug, "t").is_some());
+    assert!(find(&Check::new(None), &dir, "m", &std_root, &release, "t").is_none());
     write(
         &dir,
         "m",
@@ -319,6 +322,162 @@ fn an_object_serves_builds_of_its_own_kind_of_runtime() {
         "t",
     )
     .unwrap();
-    assert!(find(&dir, "m", &std_root, &release, "t").is_some());
-    assert!(find(&dir, "m", &std_root, &debug, "t").is_none());
+    assert!(find(&Check::new(None), &dir, "m", &std_root, &release, "t").is_some());
+    assert!(find(&Check::new(None), &dir, "m", &std_root, &debug, "t").is_none());
+}
+
+thread_local! {
+    /// The manifests this thread checked by hashing ([`Check::files`] without a record).
+    pub(super) static HASHED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Make `path` last modified `secs` seconds ago.
+fn set_age(path: &Path, secs: u64) {
+    let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+    let time = std::time::SystemTime::now() - std::time::Duration::from_secs(secs);
+    file.set_modified(time).unwrap();
+}
+
+/// A build cache of its own in `tmp`.
+fn cache_in(tmp: &Path) -> &'static velt_build_cache::Cache {
+    Box::leak(Box::new(velt_build_cache::Cache::new(
+        &tmp.join("cache"),
+        u64::MAX,
+    )))
+}
+
+/// A later build (a new `Check`) finds an object that checked out by the sizes and times the
+/// cache recorded, hashing nothing; with the cache off, every build hashes.
+#[test]
+fn a_checked_object_is_found_again_by_sizes_and_times() {
+    let (tmp, std_root) = std_with("checked", &FILES);
+    let dir = tmp.path().join("prefix/lib/hooks/t");
+    let b = built(&std_root, &RELS);
+    write(&dir, "m", &b, &std_root, "velt 1", "t").unwrap();
+    set_age(&dir.join("m.o"), 60);
+    let cache = cache_in(tmp.path());
+    let hashed = || HASHED.with(|n| n.get());
+    let found = |cache| find(&Check::new(cache), &dir, "m", &std_root, "velt 1", "t");
+    let before = hashed();
+    let first = found(Some(cache)).expect("found");
+    assert_eq!(hashed(), before + 1);
+    let again = found(Some(cache)).expect("found");
+    assert_eq!(hashed(), before + 1, "a recorded check hashes nothing");
+    assert_eq!(
+        (first.files, again.files.clone()),
+        (b.files.clone(), b.files)
+    );
+    // A file touched (the same contents, another time): hashed once, then recorded anew.
+    set_age(&under(&std_root, RELS[0]), 50);
+    assert!(found(Some(cache)).is_some());
+    assert!(found(Some(cache)).is_some());
+    assert_eq!(hashed(), before + 2, "a touched file is recorded again");
+    assert!(found(None).is_some());
+    assert!(found(None).is_some());
+    assert_eq!(hashed(), before + 4);
+}
+
+/// Nothing is remembered of a file whose time is not settled, in the cache or in the process: a
+/// later write may leave it the same size and time.
+#[test]
+fn an_edit_in_the_tick_of_a_check_is_seen() {
+    let (tmp, std_root) = std_with("tick", &FILES);
+    let dir = tmp.path().join("prefix/lib/hooks/t");
+    let b = built(&std_root, &RELS);
+    write(&dir, "m", &b, &std_root, "velt 1", "t").unwrap();
+    set_age(&dir.join("m.o"), 60);
+    // A time that is not settled however long this test takes.
+    let tick = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
+    let (rel, src) = FILES[1];
+    let file = under(&std_root, rel);
+    let write_at_tick = |src: &str| {
+        std::fs::write(&file, src).unwrap();
+        let f = std::fs::OpenOptions::new().write(true).open(&file).unwrap();
+        f.set_modified(tick).unwrap();
+    };
+    let caches = [None, Some(cache_in(tmp.path()))];
+    for cache in caches {
+        let found = || find(&Check::new(cache), &dir, "m", &std_root, "velt 1", "t");
+        write_at_tick(src);
+        let files = found().expect("found").files;
+        let entry = (files.iter()).find(|e| Path::new(e.split_once('\t').unwrap().1) == file);
+        let head = entry.unwrap().split_once('\t').unwrap().0;
+        assert_eq!(head.split(' ').count(), 2, "an entry with a time: {head}");
+        write_at_tick("export const TEN = 11;\n");
+        assert!(found().is_none(), "an edit of the same size and time");
+    }
+}
+
+/// The record holds the size and time of the object and of every std file: a change to any of
+/// them is checked by hashing again, so an edited file or a damaged object is not taken.
+#[test]
+fn a_recorded_check_does_not_hide_an_edit() {
+    let (tmp, std_root) = std_with("edit", &FILES);
+    let dir = tmp.path().join("prefix/lib/hooks/t");
+    write(
+        &dir,
+        "m",
+        &built(&std_root, &RELS),
+        &std_root,
+        "velt 1",
+        "t",
+    )
+    .unwrap();
+    set_age(&dir.join("m.o"), 60);
+    let cache = cache_in(tmp.path());
+    let found = || {
+        find(
+            &Check::new(Some(cache)),
+            &dir,
+            "m",
+            &std_root,
+            "velt 1",
+            "t",
+        )
+        .is_some()
+    };
+    assert!(found());
+    let (rel, src) = FILES[1];
+    let file = under(&std_root, rel);
+    std::fs::write(&file, "export const TEN = 11;\n").unwrap();
+    set_age(&file, 50);
+    assert!(!found(), "an edit of the same size");
+    std::fs::write(&file, src).unwrap();
+    set_age(&file, 40);
+    assert!(found(), "the same contents again");
+    let object = dir.join("m.o");
+    std::fs::write(&object, b"an abject").unwrap();
+    set_age(&object, 30);
+    assert!(!found(), "a damaged object of the same size");
+}
+
+/// Objects that call mimalloc directly (std's heap hooks) serve only builds that allocate so too:
+/// a build without the hooks (`VELT_HEAP_HOOKS=0`, a runtime without mimalloc) makes its own,
+/// which call the runtime's allocator, and the other way round.
+#[test]
+fn an_object_serves_builds_of_its_own_allocator() {
+    let (tmp, std_root) = std_with("allocator", &FILES);
+    let dir = tmp.path().join("prefix/lib/hooks/t");
+    let hooks = compiler_line(false, ObjectHeap::Hooks);
+    let runtime = compiler_line(false, ObjectHeap::Runtime);
+    assert_ne!(hooks, runtime);
+    write(&dir, "m", &built(&std_root, &RELS), &std_root, &hooks, "t").unwrap();
+    assert!(find(&Check::new(None), &dir, "m", &std_root, &hooks, "t").is_some());
+    assert!(find(&Check::new(None), &dir, "m", &std_root, &runtime, "t").is_none());
+    // The runtime allocator's objects are below, where the toolchain has them (`ship`); without
+    // that directory (a target whose own objects call the runtime's allocator) in the target's.
+    assert_eq!(heap_dir(&dir, ObjectHeap::Runtime), dir);
+    let below = dir.join(RUNTIME_ALLOC);
+    write(
+        &below,
+        "m",
+        &built(&std_root, &RELS),
+        &std_root,
+        &runtime,
+        "t",
+    )
+    .unwrap();
+    assert_eq!(heap_dir(&dir, ObjectHeap::Runtime), below);
+    assert_eq!(heap_dir(&dir, ObjectHeap::Hooks), dir);
+    assert!(find(&Check::new(None), &below, "m", &std_root, &runtime, "t").is_some());
 }

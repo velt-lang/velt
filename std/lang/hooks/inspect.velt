@@ -1,65 +1,82 @@
 // velt/lang/hooks (internal): what `console.log` and `util.inspect` write the same way for every
-// type (docs/internals/design/inspect-shapes.md): the depth limit, arrays and `... n more items`
-// (objects that hold themselves are inspect_cycles.velt's). Lowering writes what differs per type
+// type (docs/internals/design/inspect-shapes.md): the depth limit, arrays and `... n more items`,
+// and strings and object keys quoted (objects that hold themselves are inspect_cycles.velt's). Lowering writes what differs per type
 // around these (an object's fields, the member a union holds) and calls them with the line's own
 // builder, so a value has no builder of its own. Sema checks them where live code may print one
 // (velt_common `std_hooks.rs`), so a program without arrays or objects does not pay for them.
 
-import { inspectNested, noInline } from "velt/lang/intrinsics";
-
-declare function velt_rt_strbuf_push_str(buf: string, s: string);
-declare function velt_rt_strbuf_push_byte(buf: string, b: u8);
+import { hookCall, inspectNested, noInline, strByteAt, strByteLen } from "velt/lang/intrinsics";
 
 /**
  * Opens an object that cannot hold itself: false past the depth limit, after `cut` (`[Name]`).
  * An object that can is opened by inspect_cycles.velt's `openObject`.
  */
 export function openPlain(buf: string, cut: string, depth: u32): bool {
-  if (depth > 2) {
-    velt_rt_strbuf_push_str(buf, cut);
+  if (pastDepth(depth)) {
+    hookCall("str_append", buf, cut);
     return false;
   }
   return true;
 }
 
-/** An array: `[ a, b ]`, its first 100 elements, `[Array]` past the depth limit. */
+/**
+ * The mark of `%o`'s depth (Node's `showHidden: true, depth: 4`; velt_vir glue/format.rs
+ * `HIDDEN`): a depth with this bit set counts from it, its containers show their hidden entries
+ * (an array's `[length]`) and are cut past depth 4. A child's depth is its container's + 1, so
+ * the mark rides along.
+ */
+export const HIDDEN: u32 = 0x4000_0000;
+
+/**
+ * Is a container at depth `depth` past Node's depth limit: deeper than 2, or than 4 at `%o`'s
+ * depth (XOR clears its mark, and sets it in a default depth, which is then past any limit).
+ */
+export function pastDepth(depth: u32): bool {
+  return depth > 2 && (depth ^ HIDDEN) > 4;
+}
+
+/**
+ * An array: `[ a, b ]`, its first 100 elements, `[Array]` past the depth limit; at `%o`'s depth
+ * its `[length]` follows them (`[ 1, [length]: 1 ]`, empty `[ [length]: 0 ]`).
+ */
 export function inspectArray<E>(buf: string, a: E[], depth: u32): void {
   const n = a.length;
-  if (n == 0) {
-    velt_rt_strbuf_push_str(buf, "[]");
+  const hidden = (depth & HIDDEN) != 0;
+  if (n == 0 && !hidden) {
+    hookCall("str_append", buf, "[]");
     return;
   }
-  if (depth > 2) {
-    velt_rt_strbuf_push_str(buf, "[Array]");
+  if (pastDepth(depth)) {
+    hookCall("str_append", buf, "[Array]");
     return;
   }
   const c = depth + 1;
-  velt_rt_strbuf_push_str(buf, "[ ");
+  hookCall("str_append", buf, "[ ");
   inspectElements(buf, a, c);
   if (n > 100) {
     const more = (n - 100) as u64;
     inspectMore(buf, more);
   }
-  velt_rt_strbuf_push_str(buf, " ]");
+  if (hidden) {
+    inspectLength(buf, n as u64);
+  }
+  hookCall("str_append", buf, " ]");
+}
+
+/** An array's hidden `[length]: n` entry (`%o`), after its elements when it has any. */
+export function inspectLength(buf: string, n: u64): void {
+  hookCall("str_append", buf, n == 0 ? "[length]: " : ", [length]: ");
+  pushDigits(buf, n);
 }
 
 /** Node's `, ... n more items` (`, ... 1 more item`) after the first 100 entries of a container. */
 export function inspectMore(buf: string, remaining: u64): void {
-  velt_rt_strbuf_push_str(buf, ", ... ");
-  // Its digits from the first, without compiling std's number printing into every program.
-  let p: u64 = 1;
-  while (remaining / p >= 10) {
-    p = p * 10;
-  }
-  while (p > 0) {
-    const digit = (48 + (remaining / p) % 10) as u8;
-    velt_rt_strbuf_push_byte(buf, digit);
-    p = p / 10;
-  }
+  hookCall("str_append", buf, ", ... ");
+  pushDigits(buf, remaining);
   if (remaining == 1) {
-    velt_rt_strbuf_push_str(buf, " more item");
+    hookCall("str_append", buf, " more item");
   } else {
-    velt_rt_strbuf_push_str(buf, " more items");
+    hookCall("str_append", buf, " more items");
   }
 }
 
@@ -76,9 +93,115 @@ function inspectElements<E>(buf: string, a: E[], c: u32): void {
       break;
     }
     if (i > 0) {
-      velt_rt_strbuf_push_str(buf, ", ");
+      hookCall("str_append", buf, ", ");
     }
     inspectNested(buf, x, c);
     i++;
   }
+}
+
+/**
+ * `s` as Node's `util.inspect` writes a string inside a container (`console.log([s])`): printable
+ * ASCII without a quote or a backslash in single quotes here, anything else quoted and escaped by
+ * inspect_quote.velt's `quotedText`. velt_vir's format glue quotes compile-time strings the same
+ * way.
+ */
+export function inspectStr(buf: string, s: string): void {
+  const n = strByteLen(s) as u64;
+  for (let i: u64 = 0; i < n; i++) {
+    const c = strByteAt(s, i);
+    if (c < 0x20 || c >= 0x7f || c == 0x27 || c == 0x22 || c == 0x60 || c == 0x5c) {
+      const q: string = hookCall("inspect_quote", s);
+      hookCall("str_append", buf, q);
+      return;
+    }
+  }
+  hookCall("str_push_byte", buf, 0x27);
+  hookCall("str_append", buf, s);
+  hookCall("str_push_byte", buf, 0x27);
+}
+
+/**
+ * An object key as `util.inspect` writes it: bare when it is an identifier of ASCII letters,
+ * digits and `_` that doesn't start with a digit (`a`, `_x1`), else quoted as `inspectStr`
+ * quotes a string (`'a b'`, `'1'`, `'$'`, `'é'`, `''`), as Node does.
+ */
+export function inspectKey(buf: string, s: string): void {
+  const n = strByteLen(s) as u64;
+  let bare = n > 0 && !isDigit(strByteAt(s, 0));
+  for (let i: u64 = 0; bare && i < n; i++) {
+    const c = strByteAt(s, i);
+    bare = isDigit(c) || c == 0x5f || ((c | 0x20) >= 0x61 && (c | 0x20) <= 0x7a);
+  }
+  if (bare) {
+    hookCall("str_append", buf, s);
+  } else {
+    inspectStr(buf, s);
+  }
+}
+
+/**
+ * A symbol key, whose description is `d`, as Node 26's `util.inspect` writes it: `Symbol(d)`,
+ * `d` with the escapes of a string in single quotes (`\n`, `\'`, `\\`), unquoted (#968). A
+ * description holding what line breaking reads as structure (a space, a quote, a bracket, `,`,
+ * `:`, `<`) is kept as one piece, as a custom inspect's text is (`inspect_atom`), as velt_vir's
+ * format glue keeps an object literal's key.
+ */
+export function inspectSymbolKey(buf: string, d: string): void {
+  const start = strByteLen(buf) as u64;
+  hookCall("str_append", buf, "Symbol(");
+  const n = strByteLen(d) as u64;
+  let plain = true;
+  let kept = false;
+  for (let i: u64 = 0; i < n; i++) {
+    const c = strByteAt(d, i);
+    plain = plain && c >= 0x20 && c < 0x7f && c != 0x27 && c != 0x5c;
+    kept = kept || structural(c);
+  }
+  if (plain) {
+    hookCall("str_append", buf, d);
+  } else {
+    const t: string = hookCall("inspect_symbol_key_text", d);
+    hookCall("str_append", buf, t);
+  }
+  hookCall("str_append", buf, ")");
+  if (kept) {
+    hookCall("inspect_atom", buf, start);
+  }
+}
+
+/** Is `c` a byte line breaking reads as structure: ` ,:<'"` and backtick, brackets, parentheses? */
+function structural(c: u8): bool {
+  return (
+    c == 0x20 ||
+    c == 0x2c ||
+    c == 0x3a ||
+    c == 0x3c ||
+    c == 0x27 ||
+    c == 0x22 ||
+    c == 0x60 ||
+    c == 0x7b ||
+    c == 0x7d ||
+    c == 0x5b ||
+    c == 0x5d ||
+    c == 0x28 ||
+    c == 0x29
+  );
+}
+
+/** The digits of `v` from the first, without compiling std's number printing into every program. */
+function pushDigits(buf: string, v: u64): void {
+  let p: u64 = 1;
+  while (v / p >= 10) {
+    p = p * 10;
+  }
+  while (p > 0) {
+    const digit = (48 + (v / p) % 10) as u8;
+    hookCall("str_push_byte", buf, digit);
+    p = p / 10;
+  }
+}
+
+function isDigit(c: u8): bool {
+  return c >= 0x30 && c <= 0x39;
 }

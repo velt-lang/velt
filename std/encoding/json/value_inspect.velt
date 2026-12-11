@@ -6,18 +6,18 @@
 // `JsonValue` (`jsonValueString`, its `toString()`), which a template literal writes.
 
 import { JsonValue } from "velt/prelude/json/json_value";
-import { inspectMore } from "velt/lang/hooks/inspect";
+import {
+  HIDDEN,
+  inspectKey,
+  inspectLength,
+  inspectMore,
+  inspectStr,
+  pastDepth,
+} from "velt/lang/hooks/inspect";
 import { hookCall, strByteLen } from "velt/lang/intrinsics";
-
-declare function velt_rt_strbuf_push_str(buf: string, s: string);
-declare function velt_rt_strbuf_push_inspect_str(buf: string, s: string);
-declare function velt_rt_strbuf_push_inspect_key(buf: string, s: string);
 
 /** The array elements Node shows before `... n more items`. */
 const MAX_ARRAY_LENGTH: i64 = 100;
-
-/** Node's inspect depth: containers nested deeper print as `[Array]` / `[Object]`. */
-const DEPTH: u32 = 2;
 
 /**
  * Appends what `console.log` prints for `v` to the builder `buf`: a string raw at the top level
@@ -29,7 +29,7 @@ export function inspectJsonValue(buf: string, v: JsonValue, top: bool, depth: u3
   if (top) {
     const s = v.asString();
     if (s != null) {
-      velt_rt_strbuf_push_str(buf, s);
+      hookCall("str_append", buf, s);
       return;
     }
   }
@@ -46,46 +46,48 @@ export function inspectJsonValue(buf: string, v: JsonValue, top: bool, depth: u3
 // `v` at Node's depth `depth`, on one line.
 function inspectAt(buf: string, v: JsonValue, depth: u32): void {
   if (v.isNull()) {
-    velt_rt_strbuf_push_str(buf, "null");
+    hookCall("str_append", buf, "null");
     return;
   }
   const b = v.asBool();
   if (b != null) {
-    velt_rt_strbuf_push_str(buf, b ? "true" : "false");
+    hookCall("str_append", buf, b ? "true" : "false");
     return;
   }
   const n = v.asNumber();
   if (n != null) {
     // As Node prints the number: `-0`, `NaN`, `Infinity` (a value stored with `JsonValue.of`).
     if (n == 0 && 1 / n < 0) {
-      velt_rt_strbuf_push_str(buf, "-0");
+      hookCall("str_append", buf, "-0");
     } else {
       const text: string = hookCall("number_shortest", n);
-      velt_rt_strbuf_push_str(buf, text);
+      hookCall("str_append", buf, text);
     }
     return;
   }
   const s = v.asString();
   if (s != null) {
-    velt_rt_strbuf_push_inspect_str(buf, s);
+    inspectStr(buf, s);
     return;
   }
   const array = v.isArray();
   const len = v.len();
-  if (len == 0) {
-    velt_rt_strbuf_push_str(buf, array ? "[]" : "{}");
+  // At `%o`'s depth an array shows its `[length]`, so it is printed (or cut) even when empty.
+  const hidden = array && (depth & HIDDEN) != 0;
+  if (len == 0 && !hidden) {
+    hookCall("str_append", buf, array ? "[]" : "{}");
     return;
   }
-  if (depth > DEPTH) {
-    velt_rt_strbuf_push_str(buf, array ? "[Array]" : "[Object]");
+  if (pastDepth(depth)) {
+    hookCall("str_append", buf, array ? "[Array]" : "[Object]");
     return;
   }
   if (array) {
-    velt_rt_strbuf_push_str(buf, "[ ");
+    hookCall("str_append", buf, "[ ");
     const shown = len < MAX_ARRAY_LENGTH ? len : MAX_ARRAY_LENGTH;
     for (let i: i64 = 0; i < shown; i++) {
       if (i > 0) {
-        velt_rt_strbuf_push_str(buf, ", ");
+        hookCall("str_append", buf, ", ");
       }
       const e = v.at(i)!;
       inspectAt(buf, e, depth + 1);
@@ -93,21 +95,24 @@ function inspectAt(buf: string, v: JsonValue, depth: u32): void {
     if (len > shown) {
       inspectMore(buf, (len - shown) as u64);
     }
-    velt_rt_strbuf_push_str(buf, " ]");
+    if (hidden) {
+      inspectLength(buf, len as u64);
+    }
+    hookCall("str_append", buf, " ]");
     return;
   }
-  velt_rt_strbuf_push_str(buf, "{ ");
+  hookCall("str_append", buf, "{ ");
   const keys = v.keys();
   for (let i: usize = 0; i < keys.length; i++) {
     if (i > 0) {
-      velt_rt_strbuf_push_str(buf, ", ");
+      hookCall("str_append", buf, ", ");
     }
-    velt_rt_strbuf_push_inspect_key(buf, keys[i]);
-    velt_rt_strbuf_push_str(buf, ": ");
+    inspectKey(buf, keys[i]);
+    hookCall("str_append", buf, ": ");
     const m = v.at(i as i64)!;
     inspectAt(buf, m, depth + 1);
   }
-  velt_rt_strbuf_push_str(buf, " }");
+  hookCall("str_append", buf, " }");
 }
 
 /**

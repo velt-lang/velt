@@ -40,6 +40,16 @@ pub struct LoadState {
     pub(crate) std_imports: Option<vpm::imports::ImportMap>,
     /// The old-extension imports already warned about, so a module loaded later doesn't warn again.
     pub(crate) warned_old_extension: HashSet<String>,
+    /// std's snapshot ([`crate::std_snapshot`]), read once per program.
+    pub(crate) snapshot: Option<crate::std_snapshot::StdSnapshot>,
+}
+
+impl LoadState {
+    /// The hash of std file `path`'s contents ([`vpm::probe::content_hash`]) when the load took
+    /// it from std's snapshot, which keeps it with the file: `None` for a file read from disk.
+    pub fn std_file_hash(&self, path: &Path) -> Option<String> {
+        self.snapshot.as_ref()?.served_hash(path)
+    }
 }
 
 impl<'a, 'o> Loader<'a, 'o> {
@@ -48,13 +58,15 @@ impl<'a, 'o> Loader<'a, 'o> {
         diags: &'a mut Diagnostics,
         opts: &'a LoadOptions<'o>,
         overlay: HashMap<PathBuf, String>,
-        state: LoadState,
+        mut state: LoadState,
     ) -> Self {
         Loader {
             base: &[],
             sm,
             diags,
             opts,
+            snapshot: (state.snapshot)
+                .or_else(|| crate::std_snapshot::open_for(opts, &mut state.keys)),
             std_parser: std_ast::StdParser::new(opts.std_ast_cache),
             overlay,
             modules: state.modules,
@@ -104,6 +116,7 @@ impl<'a, 'o> Loader<'a, 'o> {
             harness: self.harness,
             std_imports: self.std_imports,
             warned_old_extension: self.warned_old_extension,
+            snapshot: self.snapshot,
         }
     }
 }
@@ -262,11 +275,6 @@ pub(crate) fn load_up_front(loader: &mut Loader, queue: &mut VecDeque<usize>) {
     // condition) or WebAssembly (#3905); with it, what std calls by role (`hookCall`, #2882).
     let conditions = super::conditional::load_conditions(loader.opts);
     let executor = (conditions.iter()).any(|c| c == vpm::imports::STD_SCHEDULER || c == "wasm");
-    // std's writer of stdout and stderr is a native target's (`#stdout-sys`' `native` variant
-    // calls it): a WebAssembly build's writer is the runtime's, and the writer's `@export` has no
-    // WebAssembly form.
-    let native_target = conditions.iter().any(|c| c == "native");
-    let writer = velt_common::std_module!(lang_hooks_out_native);
     // A debug compiler's cell check under it too (velt_sema `lazy_std` `sched_hooks`); none
     // when the caller serves them on demand still (`LoadOptions::demand_executor`).
     let cells = velt_common::std_module!(lang_hooks_sched_cells);
@@ -277,7 +285,7 @@ pub(crate) fn load_up_front(loader: &mut Loader, queue: &mut VecDeque<usize>) {
         .filter(|_| executor && !loader.opts.demand_executor)
         .filter(|m| *m != cells || cfg!(debug_assertions));
     let paths = (velt_common::std_hooks::ON_DEMAND_MODULES.iter().copied())
-        .filter(|p| native_target || *p != writer);
+        .filter(|p| !json_replace_module(p));
     for path in paths.chain(sched) {
         let Some(spec) = specifier(path) else {
             continue;
@@ -305,8 +313,13 @@ const EXECUTOR_MODULES: &[&str] = &[
 ];
 
 /// The executor's modules of a JS host only: the turns the host drives (velt_common
-/// `prebuilt::HOST_MODULES`).
-const HOST_MODULES: &[&str] = &[velt_common::std_module!(lang_hooks_sched_host)];
+/// `prebuilt::HOST_MODULES`), and the host values module, whose exports (std/host/rt.velt,
+/// `velt_host_str_ptr` and the others) the glue of the executor's string host functions calls
+/// (velt_sema `lazy_std` `sched_hooks` demands it on demand).
+const HOST_MODULES: &[&str] = &[
+    velt_common::std_module!(lang_hooks_sched_host),
+    velt_common::std_module!(host_host_ref),
+];
 
 /// The modules of the TLS client and server, which `hookCall`s of `sched_tls_listen`,
 /// `sched_tls_connect` and `sched_tls_handshake` demand (velt_common `std_hooks.rs`, #2392).
@@ -328,8 +341,20 @@ pub fn tls_module(path: &str) -> bool {
 /// `jsonStringifyReplaced` demands with a `hookCall` of `json_stringify_replaced` (#3774). Not
 /// loaded up front with the rest (`load_up_front`): it imports the prelude's JSON modules, which
 /// only a program that names `JSON` loads, so a program without a replacer function has none of
-/// it either way.
-const JSON_REPLACE_MODULES: &[&str] = &[velt_common::std_module!(lang_hooks_json_replace)];
+/// it either way. With it the modules of a `console.log` whose format string is known only as the
+/// program runs (#4542): its formatter, which sema demands where it writes such a line, and the
+/// module of the formatter's `%j` of an `any` (`jsonAny`), which it calls by role. That module
+/// imports the prelude's JSON, whose `JSON.stringify` of an `any` needs a generator: loaded up
+/// front, every program would have JSON, and with all of std checked (`VELT_CHECK_ALL_STD`) a
+/// generator host's own build would need a generator, a cycle.
+const JSON_REPLACE_MODULES: &[&str] = &[
+    velt_common::std_module!(lang_hooks_json_replace),
+    velt_common::std_module!(prelude_json_any),
+    velt_common::std_module!(lang_hooks_console_format_plan),
+    velt_common::std_module!(lang_hooks_console_format_value),
+    velt_common::std_module!(lang_hooks_console_format_scalars),
+    velt_common::std_module!(lang_hooks_console_format_typed),
+];
 
 /// Is `path` (a canonical std module path) the module of `JSON.stringify`'s replacer function,
 /// which a caller with std up front (`VELT_EAGER_STD`) still lets a check demand, as without it?

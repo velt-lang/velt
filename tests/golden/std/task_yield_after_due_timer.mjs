@@ -11,8 +11,38 @@ function spin(ms) {
 }
 
 const order = [];
+// When the last `timed` began its sleep (`performance.now()`).
+const sleptAt = [0];
+
+// A round where the timer may have come due before the spin counts not (the .velt's `early`).
+function early() {
+  return performance.now() - sleptAt[0] >= 1;
+}
+
+class Tally {
+  hits = 0;
+  counted = 0;
+
+  add(early, hit) {
+    if (early) {
+      return;
+    }
+    this.counted++;
+    if (hit) {
+      this.hits++;
+    }
+  }
+
+  shown() {
+    if (this.counted > 0 && this.hits === this.counted) {
+      return "every round";
+    }
+    return `${this.hits} of ${this.counted} rounds`;
+  }
+}
 
 async function timed(i) {
+  sleptAt[0] = performance.now();
   await sleep(3);
   order.push(`t${i}`);
 }
@@ -32,75 +62,72 @@ async function whenOpen(p, i) {
   order.push(`q${i}`);
 }
 
+function ends(want) {
+  const n = order.length;
+  return want.every((w, k) => order[n - want.length + k] === w);
+}
+
 async function inTask(rounds) {
-  let n = 0;
+  const tally = new Tally();
   for (let i = 0; i < rounds; i++) {
     const t = spawn(timed(i));
     await yieldNow();
+    const late = early();
     spin(8);
     await yieldNow();
     order.push(`w${i}`);
     await t;
-    const k = order.length;
-    if (order[k - 2] === `t${i}` && order[k - 1] === `w${i}`) {
-      n++;
-    }
+    tally.add(late, ends([`t${i}`, `w${i}`]));
   }
-  return n;
+  return tally.shown();
 }
 
 async function phases() {
-  let inOrder = 0;
   const rounds = 60;
+  const first = new Tally();
   for (let i = 0; i < rounds; i++) {
     const t = spawn(timed(i));
     await yieldNow();
+    const late = early();
     const s = spawn(started(i));
     spin(8);
     await yieldNow();
     order.push(`m${i}`);
     await t;
     await s;
-    const n = order.length;
-    if (order[n - 3] === `s${i}` && order[n - 2] === `t${i}` && order[n - 1] === `m${i}`) {
-      inOrder++;
-    }
+    first.add(late, ends([`s${i}`, `t${i}`, `m${i}`]));
   }
-  console.log(`timer before the yield in ${inOrder} of ${rounds}`);
-  let after = 0;
+  console.log(`timer before the yield in ${first.shown()} the spin made it due`);
+  const after = new Tally();
   for (let i = 0; i < rounds; i++) {
     const t = spawn(timed(i));
     const s = spawn(started(i));
     await yieldNow();
+    const late = early();
     spin(8);
     await yieldNow();
     order.push(`m${i}`);
     await t;
     await s;
-    const n = order.length;
-    if (order[n - 3] === `s${i}` && order[n - 2] === `t${i}` && order[n - 1] === `m${i}`) {
-      after++;
-    }
+    after.add(late, ends([`s${i}`, `t${i}`, `m${i}`]));
   }
-  console.log(`after the spawns ran: timer before the yield in ${after} of ${rounds}`);
-  let two = 0;
+  console.log(`after the spawns ran: timer before the yield in ${after.shown()} the spin made it due`);
+  const two = new Tally();
   for (let i = 0; i < rounds; i++) {
     const t = spawn(timed(i));
     await yieldNow();
     const b = spawn(second(i));
     await yieldNow();
+    const late = early();
     spin(8);
     await yieldNow();
     order.push(`m${i}`);
     await t;
     await b;
-    const n = order.length;
-    if (order[n - 3] === `b${i}` && order[n - 2] === `t${i}` && order[n - 1] === `m${i}`) {
-      two++;
-    }
+    two.add(late, ends([`b${i}`, `t${i}`, `m${i}`]));
   }
-  console.log(`two yielders: the round, then the timer, in ${two} of ${rounds}`);
-  let beside = 0;
+  console.log(`two yielders: the round, then the timer, in ${two.shown()} the spin made it due`);
+  const beside = new Tally();
   for (let i = 0; i < rounds; i++) {
     let open = () => {};
     const p = new Promise((r) => {
@@ -109,20 +136,18 @@ async function phases() {
     const q = whenOpen(p, i);
     const t = spawn(timed(i));
     await yieldNow();
+    const late = early();
     spin(8);
     open();
     await yieldNow();
     order.push(`m${i}`);
     await q;
     await t;
-    const n = order.length;
-    if (order[n - 3] === `q${i}` && order[n - 2] === `t${i}` && order[n - 1] === `m${i}`) {
-      beside++;
-    }
+    beside.add(late, ends([`q${i}`, `t${i}`, `m${i}`]));
   }
-  console.log(`a promise woken beside the yield: ${beside} of ${rounds}`);
+  console.log(`a promise woken beside the yield, then the timer, in ${beside.shown()} the spin made it due`);
   const w = await spawn(inTask(rounds));
-  console.log(`in a spawned task: timer before the yield in ${w} of ${rounds}`);
+  console.log(`in a spawned task: timer before the yield in ${w} the spin made it due`);
 }
 
 async function main() {

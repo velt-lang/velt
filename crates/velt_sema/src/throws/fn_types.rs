@@ -97,9 +97,20 @@ pub(crate) struct FnTypeSeeds {
     /// The program is checked as one that converts no throwing function to `any`, whatever it
     /// converts (`Ctx::without_any_calls`).
     pub(super) any_calls_off: bool,
+    /// A typed proxy's field reads throw nothing, their trap's error ending the process as
+    /// uncaught (`Ctx::without_proxy_fields`).
+    pub(crate) proxy_fields_off: bool,
+    /// The functions (by declaration span) whose typed proxy field reads throw nothing: each
+    /// was refused as a value where a function type allows no throw (`Ctx::without_proxy_fields`).
+    pub(crate) proxy_fields_off_in: FxHashSet<Span>,
     /// A check that found the flag while bodies were checked, and the program converting no
     /// throwing function after all: this one finds it after inference only (`Ctx::any_calls_now`).
     pub(super) no_early: bool,
+    /// A value the program converts to `any` may hold a generator (`Ctx::any_generators`): an
+    /// array pattern on an `any` takes a generator's values one at a time through std's
+    /// `AnyTake` (`body/any_take.rs`). Without it, one known only after inference, the pattern
+    /// reads by index, as it reads an array, and a program found to hold one is checked again.
+    pub(crate) any_generators: bool,
     /// The late `const`s (by name span) whose reads before the assignment stop the program, as
     /// an uncaught error does, instead of throwing (`throws::tdz_stops`).
     pub(crate) tdz_stops: FxHashSet<Span>,
@@ -150,6 +161,14 @@ pub(crate) struct FnSites {
     pub(super) var_values: FxHashSet<TyId>,
     /// A user module calls through `any` (`throws::any_calls`).
     pub(crate) any_calls: bool,
+    /// A user body counted a typed proxy's field read as throwing (`FnCx::proxy_field_src`).
+    pub(crate) proxy_fields: bool,
+    /// The functions (by declaration span) refused as values where a function type allows no
+    /// throw (`FnCx::proxy_fn_refused`).
+    pub(crate) proxy_refused: FxHashSet<Span>,
+    /// A value refused where a function type allows no throw that `FnCx::proxy_fn_refused`
+    /// could not trace to its function (a parameter, a property, a call's result).
+    pub(crate) proxy_refused_unknown: bool,
     /// The comparators of typed arrays' `sort` / `toSorted` calls in user modules of this
     /// check, by span, that sort as before: one found to throw `any` is added to the seeds'
     /// `any_sorts` ([`Ctx::any_sort_found`]).
@@ -169,6 +188,9 @@ pub(crate) struct FnSites {
     pub(crate) fn_value_seeded: Option<TyId>,
     /// Where this check stands on the flag before inference ends (`throws::any_calls`).
     pub(crate) any_now: AnyNow,
+    /// An array pattern on an `any` read by index, this check not knowing of a generator held
+    /// as `any` (`FnTypeSeeds::any_generators`).
+    pub(crate) any_patterns: bool,
     /// Structural matches of a converted value's errors (its type, the sites, the errors),
     /// added at the end of the check unless the value reached a site through its variable
     /// ([`Ctx::flush_structural`]).
@@ -724,33 +746,6 @@ impl Ctx<'_> {
             Portable::Option(e, n) => TyKind::Option(self.unport(e)?, *n),
         };
         Some(self.ty.intern(k))
-    }
-}
-
-/// Add the sets `more` to `seeds`, and to the sites their values flow to (as
-/// `Ctx::add_to_site` does).
-fn merge_seeds(
-    seeds: &mut FnTypeSeeds,
-    more: FxHashMap<Span, Vec<Portable>>,
-    flows: &FxHashMap<Span, Vec<Span>>,
-) {
-    let mut more: Vec<(Span, Vec<Portable>)> = more.into_iter().collect();
-    more.sort_by_key(|(s, _)| (s.file, s.lo, s.hi));
-    for (s, ms) in more {
-        let mut work = vec![s];
-        while let Some(s) = work.pop() {
-            let set = seeds.sites.entry(s).or_default();
-            let mut grew = false;
-            for m in &ms {
-                if !set.contains(m) {
-                    set.push(m.clone());
-                    grew = true;
-                }
-            }
-            if grew {
-                work.extend(flows.get(&s).into_iter().flatten().copied());
-            }
-        }
     }
 }
 

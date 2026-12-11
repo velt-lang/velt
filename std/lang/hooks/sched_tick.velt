@@ -39,9 +39,10 @@ export function ioDue(e: usize, mode: u32): bool {
     m.st(e + t.E_LOOKS, m.ld(e + t.E_LOOKS) + 1);
   }
   m.st(e + t.E_TICK, interval(e, mode));
+  const round = yr.marked(e);
   // The timers due are looked at now: the next yield starts the next round.
   yr.looked(e);
-  ioTick(e, m.ld(e + t.E_IO));
+  ioTick(e, m.ld(e + t.E_IO), round);
   return true;
 }
 
@@ -83,9 +84,10 @@ function looksFor(e: usize): bool {
  * Node's timer loop moves on (sched_park.velt `timersTick`); with sockets
  * registered, the reactor's ready events and passed deadlines are delivered without waiting, and
  * what they made due is sent. The tasks it wakes are input; a fair pass starts if one is due.
+ * `round`: the look at the end of a round of yields.
  */
 @noInline
-function ioTick(e: usize, b: usize): void {
+function ioTick(e: usize, b: usize, round: bool): void {
   if (stdUsed("handedRejections")) {
     hr.boundary();
   }
@@ -111,7 +113,7 @@ function ioTick(e: usize, b: usize): void {
     end.wakeUnref(e);
   }
   if (pk.timersAny(e)) {
-    pk.timersTick(e);
+    pk.timersTick(e, round);
   }
   if (m.load(b + io.IO_LIVE) !== 0) {
     io.look(b);

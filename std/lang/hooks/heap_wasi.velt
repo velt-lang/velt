@@ -1,0 +1,129 @@
+// velt/lang/hooks (internal): the C allocator under std's heap hooks (heap.velt) under WASI, the
+// `wasi` variant of `#heap-c` (std/imports.velt): wasi-libc's `malloc` (docs/internals/design/
+// wasi-libc.md). velt_rt_wasm's Rust allocates through the same functions (Rust's global
+// allocator on wasm32-wasip1 is the C library's), so a block from either side is freed by the
+// other, as Rust's own `System` allocator does: `malloc` for an alignment of 8 or less,
+// `aligned_alloc` above it, `free` for both.
+
+import { Ptr } from "velt/ffi";
+import { inline } from "velt/lang/intrinsics";
+
+declare c("c") function malloc$heap(size: usize): Ptr<u8> | null;
+declare c("c") function aligned_alloc$heap(alignment: usize, size: usize): Ptr<u8> | null;
+declare c("c") function calloc$heap(n: usize, size: usize): Ptr<u8> | null;
+declare c("c") function realloc$heap(p: Ptr<u8> | null, size: usize): Ptr<u8> | null;
+declare c("c") function free$heap(p: Ptr<u8> | null): void;
+declare c("c") function memcpy$heap(
+  dst: Ptr<u8> | null,
+  src: Ptr<u8> | null,
+  n: usize,
+): Ptr<u8> | null;
+declare c("c") function memset$heap(dst: Ptr<u8> | null, c: i32, n: usize): Ptr<u8> | null;
+
+/** The alignment of every `malloc` block on wasm32 (Rust's `MIN_ALIGN` there). */
+const MIN_ALIGN: u64 = 8;
+
+/**
+ * The most bytes a block holds on wasm32, 2^31 - 1 (Rust's `isize::MAX`): generated code computes
+ * sizes in 64 bits, and a larger one cast to the 32-bit `usize` would ask for a block too small
+ * (2^32 + 8 bytes for `Array.from({ length: 2 ** 29 + 1 }, f)` is 8), so it is refused here.
+ */
+const MAX_BLOCK: u64 = 2147483647;
+
+/** Address `a` as a C pointer argument; 0 passes `NULL`. */
+@inline("always")
+function ptr(a: u64): Ptr<u8> | null {
+  // SAFETY: only passed to the C library, as a block it gave, or `NULL`.
+  return unsafe { Ptr.orNull<u8>(a as usize) };
+}
+
+/** The address the C library returned; 0 for `NULL`. */
+@inline("always")
+function addr(p: Ptr<u8> | null): u64 {
+  if (p === null) {
+    return 0;
+  }
+  return Ptr.addressOf(p) as u64;
+}
+
+/** A block of `size` bytes (not 0) aligned to `align` (a power of two); 0 when refused. */
+@inline("always")
+export function blockAlloc(size: u64, align: u64): u64 {
+  if (size > MAX_BLOCK) {
+    return 0;
+  }
+  if (align <= MIN_ALIGN) {
+    // SAFETY: a plain allocation; the caller checks the result.
+    return addr(unsafe { malloc$heap(size as usize) });
+  }
+  // SAFETY: as above; `align` is a power of two.
+  return addr(unsafe { aligned_alloc$heap(align as usize, size as usize) });
+}
+
+/** `size` zero bytes (not 0) aligned to `align`; 0 when refused. */
+@inline("always")
+export function blockAllocZeroed(size: u64, align: u64): u64 {
+  if (size > MAX_BLOCK) {
+    return 0;
+  }
+  if (align <= MIN_ALIGN) {
+    // SAFETY: a plain allocation; the caller checks the result.
+    return addr(unsafe { calloc$heap(1, size as usize) });
+  }
+  const p = blockAlloc(size, align);
+  if (p != 0) {
+    // SAFETY: the `size` bytes of the block just allocated.
+    unsafe {
+      memset$heap(ptr(p), 0, size as usize);
+    }
+  }
+  return p;
+}
+
+/**
+ * The live block `p` of `old` bytes (both not 0), allocated with `align`, grown or shrunk to
+ * `size` bytes (not 0); 0 when refused, and `p` is still the caller's then. `realloc` keeps only
+ * `malloc`'s alignment, so a larger one moves the bytes into a new block.
+ */
+@inline("always")
+export function blockRealloc(p: u64, old: u64, align: u64, size: u64): u64 {
+  if (size > MAX_BLOCK) {
+    return 0;
+  }
+  if (align <= MIN_ALIGN) {
+    // SAFETY: `p` is a live block of the C library's (the caller's contract); the caller checks
+    // the result.
+    return addr(unsafe { realloc$heap(ptr(p), size as usize) });
+  }
+  const q = blockAlloc(size, align);
+  if (q != 0) {
+    const n = old < size ? old : size;
+    // SAFETY: `n` bytes of two live blocks, the new one not yet seen by anybody.
+    unsafe {
+      memcpy$heap(ptr(q), ptr(p), n as usize);
+      free$heap(ptr(p));
+    }
+  }
+  return q;
+}
+
+/** Gives back the live block `p` (of `size` bytes, allocated with `align`). */
+@inline("always")
+export function blockFree(p: u64, size: u64, align: u64): void {
+  // SAFETY: `p` is a live block of the C library's, freed once (the caller's contract).
+  unsafe {
+    free$heap(ptr(p));
+  }
+}
+
+/** Nothing to set up: only the checking variant (heap_check.velt) has a start. */
+@inline("always")
+export function blockStart(): void {}
+
+/** Nothing to report: only the checking variant has an end. */
+@inline("always")
+export function blockEnd(code: i32, table: usize): void {}
+
+/** Nothing to check: only the checking variant knows the poison of freed blocks. */
+@inline("always")
+export function countRead(at: usize): void {}

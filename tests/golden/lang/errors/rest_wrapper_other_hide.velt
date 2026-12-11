@@ -1,0 +1,18 @@
+// A rest function cast to `() => R` (#4412) passes a widening's arguments on, but a value that may
+// also be another function hidden into `() => R` (a rest function of numbers, held by a wrapper:
+// an optional parameter gets a rest entry, #4681) is still reported (#3038).
+type Zero = () => string;
+
+function nums(...xs: number[]): string {
+  return "n=" + xs.length;
+}
+
+function main(): void {
+  const z = ((...args: unknown[]) => "n=" + args.length) as Zero;
+  const o: Zero = nums;
+  const pick = Math.random() > 2 ? z : o;
+  const g: (a: number) => string = pick;
+  console.log(g(1));
+}
+
+main();

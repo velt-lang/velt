@@ -3,10 +3,9 @@
 // documentation and its statics (`velt_common` `std_hooks`, `ffi_ptr_type`), never a type of its
 // own. One machine word: `Ptr<T> | null` is the same word, with 0 as `null`.
 
+import { hookCall } from "velt/lang/intrinsics";
 import { ptrFromAddress, ptrRead, ptrToAddress, ptrWrite } from "velt/lang/intrinsics/address";
 import { strAsciiWords } from "velt/lang/intrinsics/string";
-
-declare function velt_rt_strbuf_push_str(buf: string, s: string);
 
 /**
  * The address of a `T` in C memory (docs/internals/design/c-ffi.md): what a C function declared
@@ -38,6 +37,17 @@ export struct Ptr<T> {
     }
     // SAFETY: as in `at`.
     return unsafe { ptrFromAddress<T>(address) };
+  }
+
+  /**
+   * The same address as a pointer to a `U` (`(U *)p` in C), written `Ptr.cast<U>(p)`: the
+   * pointee type of `p` is inferred. Nothing is converted or checked; a pointer that may be
+   * `NULL` is narrowed first (`p === null ? null : Ptr.cast<U>(p)`). Unsafe: nothing checks that
+   * a `U` is there, and C or a read through the result will take it for one.
+   */
+  static unsafe cast<U, P>(p: Ptr<P>): Ptr<U> {
+    // SAFETY: `p` is not `NULL`, so neither is the result; what is at it is the caller's promise.
+    return unsafe { ptrFromAddress<U>(ptrToAddress<P>(p)) };
   }
 
   /** The address `p` holds, or 0 for `null`. */
@@ -91,5 +101,5 @@ export function ptrPush(buf: string, address: u64): void {
     shift -= 4;
   }
   text += ")";
-  velt_rt_strbuf_push_str(buf, text);
+  hookCall("str_append", buf, text);
 }

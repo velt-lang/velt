@@ -1,0 +1,46 @@
+// A value that settles a promise crosses to another task only when the promise's `resolve` runs
+// there (#379). Here every `resolve` runs on its own task, so a promise of `unknown` settled with a
+// component's click handler takes nothing across, and the handler may change what it captured (a
+// renderer passes its props as dynamic values, as sigx's components do).
+
+class Signal {
+  value: string;
+  constructor(v: string) {
+    this.value = v;
+  }
+}
+
+interface Props {
+  label: string;
+  onClick: () => Promise<void>;
+}
+
+// A prop read later, through a promise of `unknown`.
+function deferred(v: unknown): Promise<unknown> {
+  return new Promise<unknown>((resolve) => {
+    resolve(v);
+  });
+}
+
+function component(label: string): Props {
+  const status = new Signal("idle");
+  let clicks = 0;
+  return {
+    label: label,
+    onClick: async () => {
+      clicks += 1;
+      status.value = `${label.toUpperCase()} ${clicks}`;
+      console.log(status.value);
+    },
+  };
+}
+
+async function main() {
+  const quote = component("quote");
+  const handler = await deferred(quote.onClick);
+  await quote.onClick();
+  if (handler === quote.onClick) {
+    console.log("the same handler");
+  }
+  await quote.onClick();
+}

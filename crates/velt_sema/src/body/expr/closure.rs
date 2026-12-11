@@ -129,7 +129,12 @@ impl FnCx<'_, '_> {
         h
     }
 
-    fn closure_in(&mut self, e: &ast::Expr, exp: Option<TyId>, escaping: bool) -> hir::Expr {
+    pub(super) fn closure_in(
+        &mut self,
+        e: &ast::Expr,
+        exp: Option<TyId>,
+        escaping: bool,
+    ) -> hir::Expr {
         let ast::ExprKind::Arrow {
             params,
             ret,
@@ -166,18 +171,22 @@ impl FnCx<'_, '_> {
             [one] => Some(*one),
             several => Some(self.member_by_trial(e, several, escaping)),
         };
-        if *is_async {
-            if let Some(h) = self.async_arrow_callback(e, exp) {
+        // The rest entry of a hidden arrow (`hidden_entry.rs`): its parameters' types.
+        let entry = self.take_rest_entry(e.span);
+        if entry.is_none() {
+            if *is_async {
+                if let Some(h) = self.async_arrow_callback(e, exp) {
+                    return h;
+                }
+            } else if let Some(h) = self.declared_member_callback(e, exp) {
                 return h;
             }
-        } else if let Some(h) = self.declared_member_callback(e, exp) {
-            return h;
-        }
-        if let Some(h) = self.rest_shape_callback(e, exp) {
-            return h;
-        }
-        if let Some(h) = self.frameless_widened_params(e, exp) {
-            return h;
+            if let Some(h) = self.rest_shape_callback(e, exp) {
+                return h;
+            }
+            if let Some(h) = self.frameless_widened_params(e, exp) {
+                return h;
+            }
         }
         let void_task = self.void_task == Some(e.span) && self.is_void_task(params, ret, body);
         if void_task {
@@ -191,6 +200,7 @@ impl FnCx<'_, '_> {
             rest: exp_rest,
         } = self.expected_fn(exp, is_async);
         let rest = match self.packed_rest == Some(span) {
+            _ if entry.is_some() => Some(true),
             true => {
                 self.packed_rest = None;
                 Some(false)
@@ -207,12 +217,15 @@ impl FnCx<'_, '_> {
         let untyped = (self.any_callback == Some(span))
             .then(|| self.any_ty())
             .flatten();
-        let mut ptys = self.closure_param_types(params, exp_params.as_deref(), untyped);
+        let mut ptys = match &entry {
+            Some(tys) => tys.clone(),
+            None => self.closure_param_types(params, exp_params.as_deref(), untyped),
+        };
         // Like TS, an arrow may take fewer parameters than the function type it is passed as
         // (`xs.map((x) => …)` where `map` passes `(x, i)`): the rest are unnamed and unused.
         let extra: Vec<TyId> = exp_params
             .as_deref()
-            .filter(|ps| ps.len() > params.len() && ptys.len() == params.len())
+            .filter(|ps| ps.len() > params.len() && ptys.len() == params.len() && entry.is_none())
             .map_or(vec![], |ps| ps[params.len()..].to_vec());
         ptys.extend(&extra);
         let std_callback = std::mem::take(&mut self.std_callback);
@@ -224,6 +237,8 @@ impl FnCx<'_, '_> {
             .map(|ps| ps.len())
             .filter(|&n| n < params.len() && params[n..].iter().all(|p| p.default.is_some()))
             .unwrap_or(params.len());
+        // Every parameter of a rest entry is a local read from its rest array.
+        let n_params = if entry.is_some() { 0 } else { n_params };
         let ret_ty = match ret {
             Some(t) => Some(self.closure_ret_annotation(t, is_async)),
             None => exp_ret
@@ -272,6 +287,8 @@ impl FnCx<'_, '_> {
             std_callback.is_some() && ret.is_none() && ret_ty == Some(self.cx.ty.bool_);
         frame.trap_key = self.trap_key_of(e);
         frame.any_calls_kept = declared_err.is_some_and(|t| self.allows_no_any(t));
+        frame.err_fixed = declared_err.is_some_and(|t| !self.cx.mentions_err_var(t));
+        frame.proxy_kept = exp_throws.is_some() && throws.is_none();
         // A typed sort's comparator throws the error instead: the check that finds it has the
         // sort take comparators that may throw (`Ctx::any_sort_found`, #4505).
         let sorts = &self.cx.fn_sites;
@@ -292,8 +309,16 @@ impl FnCx<'_, '_> {
                     .is_some_and(|m| m.get(k) == Some(&true))
             })
             .collect();
-        let wide = self.entry_widened(params, &ptys, exp_params.as_deref(), &std_ints, n_params);
+        let wide = match entry {
+            Some(_) => vec![None; params.len()],
+            None => self.entry_widened(params, &ptys, exp_params.as_deref(), &std_ints, n_params),
+        };
+        let args = entry.as_ref().map(|_| self.entry_args(span, &mut declared));
         for (k, (p, ty)) in params.iter().zip(&ptys).enumerate() {
+            if args.is_some() {
+                locals.push(self.entry_local(p, k, *ty));
+                continue;
+            }
             if k >= n_params {
                 locals.push(self.defaulted_local(p, *ty));
                 continue;
@@ -329,7 +354,11 @@ impl FnCx<'_, '_> {
             params
                 .iter()
                 .zip(&ptys)
-                .take(n_params)
+                .take(if entry.is_some() {
+                    params.len()
+                } else {
+                    n_params
+                })
                 .map(|(p, ty)| (&p.name, p.default.as_ref(), p.optional, *ty)),
             &mut locals,
         );
@@ -350,12 +379,14 @@ impl FnCx<'_, '_> {
         };
         self.cx.fn_value_depth -= 1;
         block.stmts.splice(0..0, locals);
-        let ptys: Vec<TyId> = ptys
-            .iter()
-            .enumerate()
-            .filter(|(k, _)| *k < n_params || *k >= params.len())
-            .map(|(_, t)| *t)
-            .collect();
+        let full = ptys.clone();
+        let ptys: Vec<TyId> = match args {
+            Some(a) => vec![self.local_ty(a)],
+            None => (ptys.iter().enumerate())
+                .filter(|(k, _)| *k < n_params || *k >= params.len())
+                .map(|(_, t)| *t)
+                .collect(),
+        };
         self.rec_frame_scopes();
         let body_ret = self.f.ret.unwrap_or(self.cx.ty.unit);
         let parent = self.outer.pop().expect("ICE: closure frame");
@@ -379,7 +410,18 @@ impl FnCx<'_, '_> {
         let mutated = mutated_captures(&frame);
         let through = self.mutated_through(&frame);
         let captures = self.capture_modes(&frame, span);
+        // A closure that captures no `this` (local 0) lets none escape a constructor (#4298).
+        match captures.iter().any(|c| c.outer == LocalId(0)) {
+            true => self.cx.this_free_closures.remove(&def),
+            false => self.cx.this_free_closures.insert(def),
+        };
         let clause = throws.as_ref().map_or(span, |t| t.span);
+        // Throwing only a typed proxy's trap errors where the expected type allows none: typed
+        // by its body, and converted through the adapter (`proxy_trap_adapt`).
+        let declared_err = match throws.is_none() && self.trap_only_closure(declared_err, &frame) {
+            true => None,
+            false => declared_err,
+        };
         if declared_err.is_none() {
             self.provisional_slot(span, &frame.uncaught);
         }
@@ -391,10 +433,15 @@ impl FnCx<'_, '_> {
             self.cx.fn_sites.rest_closures.insert(def);
         }
         let fn_ty = self.closure_type(ptys.clone(), rest, body_ret, err, is_async);
-        // Defaulted parameters past the expected type's: hidden in it (`crate::fn_hiding`).
-        if n_params < params.len() {
-            self.cx.note_hidden(fn_ty, span, Some(def), false);
-        }
+        // Defaulted parameters past the expected type's: hidden in it (`crate::fn_hiding`), and
+        // reached with every argument through its rest entry when one is made.
+        let hidden = n_params < params.len() && entry.is_none();
+        let entry_ok = hidden
+            && !is_async
+            && member.is_none()
+            && std_callback.is_none()
+            && !wide.iter().any(Option::is_some)
+            && !params.iter().any(|p| p.rest || p.pattern.is_some());
         let ret = if is_async {
             self.cx.ty.promise(body_ret)
         } else {
@@ -417,7 +464,16 @@ impl FnCx<'_, '_> {
             generator: None,
             span,
         });
+        if entry.is_some() {
+            return self.mk(H::Closure(def), fn_ty, span);
+        }
         crate::body::defaults::arrow_defaults(self.cx, self.module, def, params, true);
+        if hidden {
+            let with_entry = entry_ok && self.hidden_entry(e, (def, fn_ty), &full, escaping);
+            if !with_entry {
+                self.cx.note_hidden(fn_ty, span, Some(def), false);
+            }
+        }
         self.mk(H::Closure(def), fn_ty, span)
     }
 

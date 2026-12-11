@@ -85,6 +85,17 @@ pub(crate) struct Frame {
     /// `sort`, a callback stored as `(x: T) => void`): a call through `any` in it throws only
     /// to a `catch` in it (`throws::any_calls`).
     pub any_calls_kept: bool,
+    /// Body of a closure whose error type is written or expected (not inferred): a proxy's
+    /// errors from a call `o.m(args)` through `any` in it are not what it throws (`proxy.rs`,
+    /// `proxy_errors_carried`).
+    pub err_fixed: bool,
+    /// The sites of the throw sources that only a call `o.m(args)` counted (its traps', `proxy.rs`
+    /// `any_op`): a `catch` thrown nothing else also takes a `TypeError` (`proxy_call_catch_type`).
+    pub proxy_call_srcs: Vec<Span>,
+    /// Body of a closure checked against a function type (a `then` handler, a `sort`
+    /// comparator): a typed proxy's field read in it throws its trap's error only to a `catch`
+    /// in it (`proxy_field_src`).
+    pub proxy_kept: bool,
     /// Body of a closure whose function type allows no `ReferenceError` (a callback stored as
     /// `(x: T) => void`): a read of a `const` before its declaration ran stops the program
     /// there, as an uncaught error would, unless a `catch` in the body takes it (`late_consts`).
@@ -109,6 +120,9 @@ pub(crate) struct Frame {
     /// In a generator's `finally` block: the loop stack's length when it was entered (a
     /// `break`/`continue` there cannot target a loop outside it).
     pub finally_loops: Option<usize>,
+    /// The span of the `yield*` whose loop is being built (`generators.rs`, `yield_star`): its
+    /// close reports a `return` in the delegate's `finally` as this generator's own.
+    pub delegate_at: Option<Span>,
     /// Spans (`lo`, `hi`) of the `yield`s about to be checked whose value is unused: those
     /// that are, or end, an expression statement (`generators.rs`, `stmt_yields`).
     pub stmt_yields: rustc_hash::FxHashSet<(u32, u32)>,
@@ -133,6 +147,11 @@ pub(crate) struct Frame {
     /// The spans of the `try` statements of `using` desugarings: one whose body throws nothing
     /// gets no handler (`errors.rs` `try_stmt`).
     pub using_tries: Vec<Span>,
+    /// The places of the destructuring assignments being lowered, by the hidden name their
+    /// pattern binds (`expr/assign_pattern.rs`), with their defaults: a pattern taking a
+    /// generator held as `any` apart assigns each in its turn (`any_take.rs`).
+    pub any_places:
+        rustc_hash::FxHashMap<String, (velt_syntax::ast::Expr, Option<velt_syntax::ast::Expr>)>,
     /// Checking the hook call of such a cleanup: `[Symbol.dispose]()` is called as a method.
     pub using_hook: bool,
     /// Marks of locals: [`READONLY`] for one declared with a read-only array or collection type,
@@ -182,6 +201,9 @@ pub(crate) struct Frame {
     /// `const g: G = id`: the named generic function each such local holds, instantiated where
     /// the local is used as a function of fixed types (`expr::generic_conversions`).
     pub named_fns: rustc_hash::FxHashMap<LocalId, DefId>,
+    /// `const f = g`: the function (named or a closure) each such local holds, by way of the
+    /// `const`s it was copied from (`expr::proxy_field_errors`).
+    pub fn_values: rustc_hash::FxHashMap<LocalId, DefId>,
     /// The property writes after the declaration being checked, which a cast of a function to
     /// a callable object type there takes as members (`expr::callables`, #921).
     pub callable_writes: Option<expr::PendingWrites>,
@@ -343,6 +365,9 @@ impl Frame {
             catch_depth: 0,
             try_kept: vec![],
             any_calls_kept: false,
+            err_fixed: false,
+            proxy_call_srcs: vec![],
+            proxy_kept: false,
             tdz_kept: false,
             fn_expr_name: None,
             finally_depth: 0,
@@ -352,6 +377,7 @@ impl Frame {
             adopt_which: None,
             adopt_stmt: false,
             finally_loops: None,
+            delegate_at: None,
             stmt_yields: Default::default(),
             soft_moves: vec![],
             using_shares: vec![],
@@ -361,6 +387,7 @@ impl Frame {
             using_drops: vec![],
             using_hook: false,
             using_tries: vec![],
+            any_places: Default::default(),
             local_marks: Default::default(),
             assign_hint: None,
             record_reads: Default::default(),
@@ -376,6 +403,7 @@ impl Frame {
             closure_consts: Default::default(),
             fn_consts: Default::default(),
             named_fns: Default::default(),
+            fn_values: Default::default(),
             callable_writes: None,
             assign_targets: vec![],
             method_values: Default::default(),

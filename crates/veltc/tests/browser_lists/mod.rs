@@ -4,7 +4,7 @@
 /// The `lang` goldens that also run in the browser glue (`goldens_in_the_browser_glue`, with the
 /// M1, M2 and M3 ones): the executor's order, which a JS host runs on the executor in Velt as
 /// natively and on WASI (#3905), where the runtime's executor it ran on before differed from
-/// Node (https://veltlang.com/docs/reference/async/).
+/// Node (https://veltlang.com/docs/reference/async/), and std's table of views.
 pub const BROWSER_LANG: &[&str] = &[
     // Before: the runtime's race orders its losers' steps differently from Node (#3077).
     "promise_race_array_mixed",
@@ -46,6 +46,16 @@ pub const BROWSER_LANG: &[&str] = &[
     "yield_now_turn_passed",
     // Promise.race of an async call and a timer (#3919).
     "promise_race_async_call_timer",
+    // Weak collections: their core's memory on a JS host is the runtime's, which has no C library
+    // (`#weak-os`, weak_os_js.velt, #4478).
+    "any_view_weak",
+    "weak_capture_trace",
+    "weak_local_generator",
+    "weak_global_tasks",
+    // Programs with views: the lock of std's table of views calls no C function in the browser
+    // glue (#4027).
+    "views_table",
+    "views_table_async",
 ];
 /// Goldens that need a file system (not available to browser modules).
 pub const NEEDS_FS: &[&str] = &["fs"];

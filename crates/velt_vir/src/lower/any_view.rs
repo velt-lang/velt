@@ -9,7 +9,7 @@
 //! itself (`FnLower::proxy_any_parts`), so `===` on dynamic values, weak map keys, `in` and
 //! `instanceof` see the object, as in Node.
 //!
-//! An object has at most one live view: the runtime keeps a table from the object's data pointer
+//! An object has at most one live view: std keeps a table from the object's data pointer
 //! to its view (rt_abi.md "Views"), which the conversion asks first and fills when it makes a
 //! view, and which the view's drop empties (`proxy_unview`). The table holds no reference, and
 //! the view holds the object, so an entry lives exactly as long as its view. So converting an
@@ -33,7 +33,6 @@ use velt_sema::hir::{self, DefId, TyId, TyKind};
 
 use super::any::{TAG_FUNCTION, TAG_NULL, TAG_OBJECT};
 use super::operand::proj;
-use super::rt::Rt;
 use super::{cint, FnLower};
 use crate::vir::{self, BinOp, Callee, Const, Operand, Place, Proj, Rvalue, Ty};
 
@@ -45,6 +44,16 @@ const PROXY_VIEW: &str = concat!(
 );
 
 impl FnLower<'_, '_> {
+    /// The function that makes a view, where sema demanded the table of views: elsewhere the
+    /// program makes none, though `Proxy` may be there all the same (a build by units loads every
+    /// std hook; view_table.rs `views_demanded`).
+    fn view_maker(&mut self) -> Option<DefId> {
+        match self.views_on() {
+            true => self.cx.view_fn(),
+            false => None,
+        }
+    }
+
     /// In `AnyTo` to the proxiable `ty`, once the `any` at `p` (owned) holds neither a `ty` nor
     /// a proxy: an object of another type becomes a view of it (module docs), written to `out`,
     /// and on to `done`; anything else goes on in the current block.
@@ -52,7 +61,7 @@ impl FnLower<'_, '_> {
         if self.cx.is_class(ty) || !matches!(self.cx.kind(ty), TyKind::Adt(..)) {
             return;
         }
-        let Some(view) = self.cx.view_fn() else {
+        let Some(view) = self.view_maker() else {
             return;
         };
         let desc = Operand::Copy(proj(p, Proj::Field(1)));
@@ -65,11 +74,11 @@ impl FnLower<'_, '_> {
         let (yes, no) = (self.new_block(), self.new_block());
         self.branch(either, yes, no);
         self.switch_to(yes);
-        // The object's live view, if it has one (`velt_rt_view_get`): a new reference to it,
-        // and the `any` released.
+        // The object's live view, if it has one (std's table, view_table.rs): a new reference to
+        // it, and the `any` released.
         let data = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(proj(p, Proj::Field(0)))));
         let live = Place::local(self.temp(Ty::Ptr));
-        self.call_rt(Rt::ViewGet, vec![data.clone()], Some(live.clone()));
+        self.view_get(data.clone(), live.clone());
         let has = self.non_null(Operand::Copy(live.clone()));
         let (hit, miss) = (self.new_block(), self.new_block());
         self.branch(has, hit, miss);
@@ -88,7 +97,7 @@ impl FnLower<'_, '_> {
         let r = self.temp(Ty::Ptr);
         self.call(Callee::Func(f), vec![arg], Some(Place::local(r)), false);
         let r = Operand::Copy(Place::local(r));
-        self.call_rt(Rt::ViewPut, vec![data, r.clone()], None);
+        self.view_put(data, r.clone());
         let tagged = self.proxy_tag(r);
         self.assign(out.clone(), Rvalue::Use(tagged));
         self.goto(done);
@@ -99,7 +108,7 @@ impl FnLower<'_, '_> {
     /// the view of that nothing (module docs) into `out` and on to `done`; anything else goes on
     /// in the current block.
     pub(super) fn any_nothing_view(&mut self, p: &Place, out: &Place, done: vir::BlockId) {
-        let Some(view) = self.cx.view_fn() else {
+        let Some(view) = self.view_maker() else {
             return;
         };
         let desc = Operand::Copy(proj(p, Proj::Field(1)));
@@ -270,10 +279,11 @@ impl FnLower<'_, '_> {
     }
 
     /// In the drop of the class `d` object at `this` (the untagged pointer), before its fields
-    /// drop: a view of a `Proxy`, in a program with views, leaves the runtime's table of live
-    /// views (`velt_rt_view_remove`), read from the fields themselves (`#view`, `#target`).
+    /// drop: a view of a `Proxy`, in a program with views, leaves std's table of live views
+    /// (view_table.rs), keyed by what the fields themselves hold (`#view`, `#target`).
     pub(in crate::lower) fn proxy_unview(&mut self, this: Operand, d: DefId) {
-        if self.cx.boxing.proxy_class != Some(d) || self.cx.view_fn().is_none() {
+        if self.cx.boxing.proxy_class != Some(d) || self.cx.view_fn().is_none() || !self.views_on()
+        {
             return;
         }
         let pty = self.cx.proxy_class_ty();
@@ -283,19 +293,20 @@ impl FnLower<'_, '_> {
         self.switch_to(yes);
         let target = self.proxy_hot_place(&this, pty, self.proxy_field_index(d, "#target"));
         let data = Operand::Copy(proj(&target, Proj::Field(0)));
-        self.call_rt(Rt::ViewRemove, vec![data, this], None);
+        self.view_remove(data, this);
         self.goto(join);
         self.switch_to(join);
     }
 
     /// In the transfer or deep copy of the class `d` object at `this` (the untagged pointer) for
     /// the thread that gets it: a view of a `Proxy`, in a program with views, is recorded as the
-    /// live view of the object its `#target` now holds (`velt_rt_view_put`, which keeps an entry
+    /// live view of the object its `#target` now holds (`view_put`, which keeps an entry
     /// already there). A transfer first takes the view out of the table (`proxy_unview`, while
     /// `#target` is still the sender's object), since it may replace `#target` by a copy: the
     /// sender's next conversion of its object then makes a view of its own.
     pub(in crate::lower) fn proxy_review(&mut self, this: Operand, d: DefId) {
-        if self.cx.boxing.proxy_class != Some(d) || self.cx.view_fn().is_none() {
+        if self.cx.boxing.proxy_class != Some(d) || self.cx.view_fn().is_none() || !self.views_on()
+        {
             return;
         }
         let pty = self.cx.proxy_class_ty();
@@ -305,7 +316,7 @@ impl FnLower<'_, '_> {
         self.switch_to(yes);
         let target = self.proxy_hot_place(&this, pty, self.proxy_field_index(d, "#target"));
         let data = Operand::Copy(proj(&target, Proj::Field(0)));
-        self.call_rt(Rt::ViewPut, vec![data, this], None);
+        self.view_put(data, this);
         self.goto(join);
         self.switch_to(join);
     }

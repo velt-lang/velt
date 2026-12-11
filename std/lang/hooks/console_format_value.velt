@@ -1,0 +1,103 @@
+// velt/lang/hooks (internal): `console.log(fmt, x)` with a format string known only as the
+// program runs (#4542), as Node's `util.format` reads any string first argument
+// (`formatWithOptionsInternal` in lib/internal/util/inspect.js). Sema asks `consoleFormats(fmt)`
+// and, when it finds a specifier or a `%%`, prints `consoleFormatLine(fmt, args)`, the arguments
+// as `any` (velt_sema `console_format_value.rs`); a line whose arguments are all numbers,
+// strings, booleans, `null` or `undefined` is written by console_format_scalars.velt instead.
+// Loaded only by a program with such a line. The conversions of an `any` are the prelude's of a
+// literal format string (std/prelude/console_format.velt), reached by role.
+
+import { hookCall, inspectNested, strByteLen } from "velt/lang/intrinsics";
+import { anyString } from "velt/lang/hooks/any_text";
+import { HIDDEN } from "velt/lang/hooks/inspect";
+import { formatPlan, LEFT, numberText, pushPiece, TEXT } from "velt/lang/hooks/console_format_plan";
+
+/**
+ * The line `console.log(f, ...args)` prints when `consoleFormats(f)`: `f` split as velt_sema's
+ * `split` splits a literal, each argument a specifier takes converted for it, and the arguments
+ * no specifier took after it, each after a space (a string as it is, anything else inspected).
+ */
+export function consoleFormatLine(f: string, args: any[]): string {
+  let b: string = hookCall("strbuf_new", 64);
+  const plan = formatPlan(f, args.length as u64);
+  for (let p = 0; p + 2 < plan.length; p += 3) {
+    const kind = plan[p];
+    const from = plan[p + 1];
+    const to = plan[p + 2];
+    if (kind == TEXT) {
+      pushPiece(b, f, from, to);
+    } else if (kind == LEFT) {
+      const v = args[from as i64];
+      leftOver(b, v);
+    } else {
+      const v = args[from as i64];
+      formatArg(b, kind as u8, v);
+    }
+  }
+  let s: string = hookCall("strbuf_finish", b);
+  return s;
+}
+
+/** Appends argument `v`, which no specifier took, after a space: a string as is, else inspected. */
+function leftOver(b: string, v: any): void {
+  hookCall("str_append", b, " ");
+  if (typeof v === "string") {
+    hookCall("str_append", b, v as string);
+  } else {
+    inspectTop(b, v, 0);
+  }
+}
+
+/** Appends argument `v` as specifier `c` converts it to the builder `b`. */
+function formatArg(b: string, c: u8, v: any): void {
+  let text = "";
+  const t = typeof v;
+  if (c == 115) {
+    text = t === "bigint" ? anyString(v, "") + "n" : hookCall("console_string", v);
+  } else if ((c == 100 || c == 105) && t === "bigint") {
+    text = anyString(v, "") + "n";
+  } else if (c == 100 || c == 105 || c == 102) {
+    text = numberArg(c, v);
+  } else if (c == 106) {
+    text = hookCall("json_any", v);
+  } else if (c == 111 || c == 79) {
+    // `%o` is Node's `showHidden` with depth 4 (inspect.velt's `HIDDEN`), `%O` the default.
+    inspectTop(b, v, c == 111 ? HIDDEN : 0);
+    return;
+  }
+  // `%c` takes its argument and writes nothing.
+  hookCall("str_append", b, text);
+}
+
+/** `%d`, `%i` (`c`: 100, 105) or `%f` of `v`, not a bigint. */
+function numberArg(c: u8, v: any): string {
+  const t = typeof v;
+  if (c == 100) {
+    return numberText(hookCall("console_number", v));
+  }
+  if (t === "symbol") {
+    return "NaN";
+  }
+  if (t === "number") {
+    const n = v as number;
+    return numberText(c == 105 ? hookCall("console_integer", n) : hookCall("console_float", n));
+  }
+  const s = anyString(v, "");
+  return numberText(c == 105 ? parseInt(s) : parseFloat(s));
+}
+
+/**
+ * Appends `v` as `console.log` prints it inside a container (a string quoted), at depth `depth`:
+ * 0, or `%o`'s `HIDDEN`.
+ */
+function inspectTop(b: string, v: any, depth: u32): void {
+  const start = strByteLen(b) as u64;
+  inspectNested(b, v, depth);
+  // Broken across lines as Node breaks a `console.log` argument (one at `%o`'s depth by Node's
+  // `compact` rule too).
+  if (depth == 0) {
+    hookCall("inspect_layout", b, start);
+  } else {
+    hookCall("inspect_layout_hidden", b, start);
+  }
+}

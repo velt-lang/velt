@@ -1,0 +1,63 @@
+// check: no leaks
+// Copies of heap strings crossing threads (#2196 track K, S4): std's `strClone` and `strDrop`
+// count a buffer atomically, so tasks on other threads copying and dropping the same string while
+// the main task does the same never free it early or twice, and a buffer with a header (text that
+// is not ASCII, whose positions a task remembers) frees its tables with the last reference,
+// wherever that is (the debug allocator checks every free, and the leak check that each buffer is
+// freed).
+
+async function copies(s: string, rounds: number): Promise<number> {
+  let n = 0;
+  for (let i = 0; i < rounds; i++) {
+    const kept: string[] = [s, s, s];
+    const pick = kept[i % 3];
+    n += pick.length + pick.charCodeAt(pick.length - 1 - (i % 50));
+  }
+  return n;
+}
+
+async function lastHolder(s: string): Promise<number> {
+  let total = 0;
+  for (let i = 0; i < 200; i++) {
+    const copy = s;
+    total += copy.charCodeAt(copy.length - 1 - i);
+  }
+  return total;
+}
+
+function text(n: number, last: string): string {
+  let s = "";
+  for (let i = 0; i < n; i++) {
+    s += String.fromCharCode(97 + (i % 26));
+  }
+  return s + last;
+}
+
+async function round(source: string): Promise<string> {
+  const tasks: Promise<number>[] = [];
+  for (let t = 0; t < 8; t++) {
+    tasks.push(spawn(copies(source, 2000 + t)));
+  }
+  // The main task copies and drops the same string meanwhile.
+  let local = 0;
+  for (let i = 0; i < 4000; i++) {
+    const copy = source;
+    local += copy.length;
+  }
+  const sums = await Promise.all(tasks);
+  return `${sums.join(",")} ${local}`;
+}
+
+async function main() {
+  console.log(await round(text(5000, "")));
+  console.log(await round(text(5000, "é😀")));
+  // The string is dropped here while the tasks still hold copies: the last drop is theirs.
+  const tasks: Promise<number>[] = [];
+  {
+    const source = text(3000, "ü日");
+    for (let t = 0; t < 4; t++) {
+      tasks.push(spawn(lastHolder(source)));
+    }
+  }
+  console.log((await Promise.all(tasks)).join(","));
+}

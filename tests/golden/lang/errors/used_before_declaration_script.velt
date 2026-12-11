@@ -1,0 +1,24 @@
+// A read before a later declaration in its block, in a root file with top-level statements,
+// whose variable moves into the generated `main` and so is no outer name a function sees: still
+// TypeScript's TS2448 and Node's `ReferenceError` (#2333), not "cannot find".
+const k = 1;
+const shape = { a: 1 };
+
+function main(): void {
+  for (let i = 0; i < 1; i++) {
+    console.log(k);
+    const k = 2;
+  }
+  console.log(typeof shape);
+  const { shape } = { shape: 3 };
+}
+
+class Box {
+  get(): number {
+    return k + width;
+    const width = 2;
+  }
+}
+
+main();
+console.log(new Box().get());

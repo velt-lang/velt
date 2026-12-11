@@ -1,5 +1,7 @@
 # The goldens on one OS, in parallel shards: called by ci.yml's `queue-golden` for each OS the
-# merge queue checks, by the after-merge gate (main-gate.yml) for each OS it runs on, and by the
+# merge queue checks, by its `pr-golden` for a pull request that selects every golden (Linux,
+# debug mode: `fast`, the VIR identity in shards of its own: `identity_shards`), by the
+# after-merge gate (main-gate.yml) for each OS it runs on, and by the
 # nightly's `wasm-goldens` for the WebAssembly goldens on Windows and macOS. One job builds what the goldens run and packs it (`cargo xtask check --part golden
 # --pack`, crates/xtask/src/golden_archive.rs); then each shard downloads the archive and checks
 # every n-th golden (`--archive`, `VELT_GOLDEN_SHARD=<i>/<n>`), on its own runner, without
@@ -44,6 +46,20 @@ on:
           The WebAssembly goldens' shards, a JSON list of VELT_WASM_SHARD values; `[]` runs none.
         type: string
         default: "[]"
+      identity_shards:
+        description: >-
+          The VIR identity's shards of its own, a JSON list of VELT_GOLDEN_SHARD values: the golden
+          shards then leave it out (`VELT_VIR_IDENTITY=skip`) and the `identity-shard` jobs run it
+          with `vir_identity` (a pull request comparing every golden, `all`, ci.yml's
+          `pr-golden`). `[]`: the golden shards run it on their share.
+        type: string
+        default: "[]"
+      fast:
+        description: >-
+          The goldens in debug mode only (`--fast`), as a pull request checks them; the queue and
+          the gate after merging check both modes.
+        type: boolean
+        default: false
       goldens:
         description: Run the goldens (false runs only the WebAssembly goldens).
         type: boolean
@@ -62,6 +78,26 @@ on:
           code loading std on demand, not here.
         type: string
         default: skip
+      scope:
+        description: >-
+          `VELT_OS_SCOPE` for the build and the shards: `subset` checks only the OS-sensitive
+          goldens (Windows and macOS in a train or the queue whose change touches no OS layer,
+          crates/xtask/src/os_subset.rs; `shards` is sized for it), `full` every golden.
+        type: string
+        default: full
+      by-identity:
+        description: >-
+          Pass by identity the golden runs whose key the newest `velt-golden-keys-*` entry lists
+          (crates/veltc/tests/golden_skip). The scheduled gate (main-gate.yml) sets it false: it
+          runs every golden, so a golden that passes only sometimes is checked again each day.
+        type: boolean
+        default: true
+      extra:
+        description: >-
+          `VELT_OS_EXTRA` for the build and the shards: with `scope: subset`, the goldens the
+          change adds or edits, which the subset runs too (`os_extra` of the plan).
+        type: string
+        default: ""
       fail-fast:
         description: >-
           A failed job cancels the caller's whole run (the merge queue; the nightly's jobs are
@@ -99,6 +135,8 @@ jobs:
     env:
       # The build packs the VIR identity's test binary when it is selected; the shards run it.
       VELT_VIR_IDENTITY: ${{ inputs.vir_identity }}
+      VELT_OS_SCOPE: ${{ inputs.scope }}
+      VELT_OS_EXTRA: ${{ inputs.extra }}
     steps:
       - name: the shards cover every golden
         id: parts
@@ -106,9 +144,20 @@ jobs:
         env:
           SHARDS: ${{ inputs.goldens && inputs.shards || '' }}
           WASM_SHARDS: ${{ inputs.wasm_shards }}
+          IDENTITY_SHARDS: ${{ inputs.identity_shards }}
         run: |
           covers='type == "array" and length > 0 and
               (length as $n | map(split("/") | map(tonumber)) == [range(1; $n + 1) | [., $n]])'
+          if [ "$IDENTITY_SHARDS" != '[]' ]; then
+            if ! jq -e "$covers" <<< "$IDENTITY_SHARDS" > /dev/null 2>&1; then
+              echo "::error::the VIR identity's shards don't cover 1/n to n/n (got: $IDENTITY_SHARDS)"
+              exit 1
+            fi
+            if [ "${{ inputs.vir_identity }}" = skip ]; then
+              echo "::error::identity_shards given with vir_identity: skip"
+              exit 1
+            fi
+          fi
           parts=
           if [ -n "$SHARDS" ]; then
             if ! jq -e "$covers" <<< "$SHARDS" > /dev/null 2>&1; then
@@ -194,27 +243,43 @@ jobs:
         if: inputs.zig
         with:
           working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
-      # The goldens link std's prebuilt hook objects, filled by the first build that misses one,
-      # as an installed toolchain's builds do (crates/veltc/tests/golden.rs `hook_objects`, #4182).
-      # Linux's shards but the first compile the modules into every program instead, as a
-      # checkout's builds do, so that path is checked too; the first links the objects, as the
-      # other OSes' shards do, so a program that differs with them fails on Linux as well.
-      - name: Linux's shards but the first compile the prebuilt hook modules in
-        if: runner.os == 'Linux' && !startsWith(matrix.shard, '1/')
-        shell: bash
-        run: echo "VELT_PREBUILT_HOOKS=0" >> "$GITHUB_ENV"
+      # Goldens passed by identity (crates/veltc/tests/golden_skip): the keys of the runs that
+      # passed in the run that tested main's newest commit (ci.yml `golden-keys`). A run whose key
+      # is listed is not built or run again; a miss only runs everything.
+      - uses: actions/cache/restore@v4
+        if: inputs.by-identity
+        continue-on-error: true
+        with:
+          path: golden-keys
+          key: velt-golden-keys-${{ github.sha }}
+          restore-keys: velt-golden-keys-
+          enableCrossOsArchive: true
       - name: cargo xtask check --full --part golden --archive golden.tar
         shell: bash
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
         env:
+          VELT_GOLDEN_PASSED: ${{ inputs.by-identity && format('{0}/golden-keys/passed.txt', github.workspace) || '' }}
+          VELT_GOLDEN_RECORD: ${{ runner.temp }}/golden-keys.txt
           VELT_GOLDEN_SHARD: ${{ matrix.shard }}
-          VELT_VIR_IDENTITY: ${{ inputs.vir_identity }}
+          # The `identity-shard` jobs run it when they are given.
+          VELT_VIR_IDENTITY: ${{ inputs.identity_shards != '[]' && 'skip' || inputs.vir_identity }}
+          VELT_OS_SCOPE: ${{ inputs.scope }}
+          VELT_OS_EXTRA: ${{ inputs.extra }}
           # A golden's own time limit (crates/veltc/tests/golden.rs, default 120 s): its
           # `--release` run links the debug runtime the archive carries (#3095), and a heavy one
           # on a slow runner reached 120 s (std/abort_signal_timeout_dropped on macOS,
           # 2026-11-16). A hang still fails well within the job's limit.
           VELT_GOLDEN_TIMEOUT: ${{ startsWith(inputs.os, 'macos') && '300' || '180' }}
-        run: cargo xtask check --full --part golden --archive golden.tar
+          # Release builds go through LLVM for every golden on Linux, in the scheduled run and in
+          # the OS-sensitive subset (a sixth of the goldens, `scope: subset`), and for one golden
+          # in 4 elsewhere, Cranelift for the others (golden.rs `release_backend`: LLVM was four
+          # fifths of the goldens' time).
+          VELT_GOLDEN_LLVM: >-
+            ${{ (runner.os == 'Linux' || github.event_name == 'schedule' || inputs.scope == 'subset')
+            && 'all' || '4' }}
+        run: >-
+          cargo xtask check --full --part golden --archive golden.tar
+          ${{ inputs.fast && '--fast' || '' }}
       # For the push to main that follows (ci.yml's `clang-objects`): a failure here must not fail
       # the entry. A dispatched run too: a merge train's, whose tree the push may carry.
       - name: the objects clang compiled (Linux)
@@ -234,6 +299,18 @@ jobs:
           name: clang-objects-shard-${{ strategy.job-index }}
           path: clang-objects.tar
           compression-level: 1
+          retention-days: 1
+          overwrite: true
+          if-no-files-found: ignore
+      # The keys of this shard's goldens that passed, for the push to main that follows (ci.yml's
+      # `golden-keys`), from a run whose tree may land: the queue's, a merge train's.
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch'
+        continue-on-error: true
+        timeout-minutes: 5
+        with:
+          name: golden-keys-${{ inputs.os }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/golden-keys.txt
           retention-days: 1
           overwrite: true
           if-no-files-found: ignore
@@ -280,10 +357,50 @@ jobs:
         with:
           job: wasm shard ${{ matrix.shard }} (${{ inputs.os }})
 
+  # The VIR identity on its own runners (`identity_shards`): every golden's VIR, std loaded up
+  # front and on demand, compared in a pull request that touches the code loading std on demand.
+  # In the golden shards it added a third of the whole comparison to each, and in one job it ran
+  # past the pull request's time limit (#4672).
+  identity-shard:
+    needs: build
+    if: inputs.identity_shards != '[]'
+    name: identity shard ${{ matrix.shard }}
+    strategy:
+      fail-fast: true
+      matrix:
+        shard: ${{ fromJSON(inputs.identity_shards) }}
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: goldens-${{ inputs.os }}
+          path: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
+      - name: cargo xtask check --full --part identity --archive golden.tar
+        shell: bash
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
+        env:
+          VELT_GOLDEN_SHARD: ${{ matrix.shard }}
+          VELT_VIR_IDENTITY: ${{ inputs.vir_identity }}
+          VELT_OS_SCOPE: ${{ inputs.scope }}
+          VELT_OS_EXTRA: ${{ inputs.extra }}
+        run: cargo xtask check --full --part identity --archive golden.tar
+      - if: failure() && inputs.fail-fast
+        uses: ./.github/actions/fail-fast
+        with:
+          job: identity shard ${{ matrix.shard }} (${{ inputs.os }})
+
   # The result the caller sees: success only when the build and every shard it was given
   # succeeded (a skipped shard matrix that should have run is a failure, not a pass).
   goldens:
-    needs: [build, shard, wasm-shard]
+    needs: [build, shard, wasm-shard, identity-shard]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -293,7 +410,9 @@ jobs:
       - name: was anything cancelled
         id: cancelled
         env:
-          RESULTS: ${{ needs.build.result }} ${{ needs.shard.result }} ${{ needs.wasm-shard.result }}
+          RESULTS: >-
+            ${{ needs.build.result }} ${{ needs.shard.result }} ${{ needs.wasm-shard.result }}
+            ${{ needs.identity-shard.result }}
         run: |
           case " $RESULTS " in *" cancelled "*) c=true ;; *) c=false ;; esac
           echo "cancelled=$c" >> "$GITHUB_OUTPUT"
@@ -302,10 +421,13 @@ jobs:
           BUILD: ${{ needs.build.result }}
           SHARDS: ${{ needs.shard.result }}
           WASM_SHARDS: ${{ needs.wasm-shard.result }}
+          IDENTITY_SHARDS: ${{ needs.identity-shard.result }}
           GOLDENS: ${{ inputs.goldens }}
           WASM: ${{ inputs.wasm_shards != '[]' }}
+          IDENTITY: ${{ inputs.identity_shards != '[]' }}
         run: |
-          echo "build: $BUILD, shards: $SHARDS, wasm shards: $WASM_SHARDS"
+          echo "build: $BUILD, shards: $SHARDS, wasm shards: $WASM_SHARDS, identity shards: $IDENTITY_SHARDS"
           [ "$BUILD" = success ] || exit 1
           [ "$GOLDENS" != true ] || [ "$SHARDS" = success ] || exit 1
           [ "$WASM" != true ] || [ "$WASM_SHARDS" = success ] || exit 1
+          [ "$IDENTITY" != true ] || [ "$IDENTITY_SHARDS" = success ] || exit 1

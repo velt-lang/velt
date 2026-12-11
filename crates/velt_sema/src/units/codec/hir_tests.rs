@@ -261,13 +261,13 @@ fn is_unique_is_intrinsic_tag_220() {
     round_trip("intrinsics", &[Intrinsic::IsUnique, Intrinsic::SymbolAt]);
 }
 
-/// `PromiseLazy` (#4535) took 248: it encodes to its own tag and reads back as itself.
+/// `PromiseLazy` (#4535) took 226: it encodes to its own tag and reads back as itself.
 #[test]
-fn promise_lazy_is_intrinsic_tag_248() {
+fn promise_lazy_is_intrinsic_tag_226() {
     use crate::hir::Intrinsic;
     let mut w = Writer::new();
     Intrinsic::PromiseLazy.enc(&mut w);
-    assert_eq!(w.out, [248]);
+    assert_eq!(w.out, [226]);
     round_trip(
         "intrinsics",
         &[Intrinsic::ConcatToString, Intrinsic::PromiseLazy],
@@ -295,6 +295,45 @@ fn concat_to_string_is_intrinsic_tag_247() {
             Intrinsic::KeyOrderWord,
             Intrinsic::KeyOrderSet,
             Intrinsic::ConcatToString,
+        ],
+    );
+}
+
+/// The rest wrappers' intrinsics (#4412) took 253 and 254, `FnWrapped::Rest` its tag 2, and
+/// `FnWrapped::Hidden`, `Entry`, `HiddenLocal` and `HiddenFn` (#4681) tags 3 to 6: each reads back
+/// as itself.
+#[test]
+fn rest_wrapper_tags() {
+    use crate::hir::{FnWrapped, Intrinsic, LocalId};
+    for (i, tag) in [(Intrinsic::IsRestWrapper, 253), (Intrinsic::RestOf, 254)] {
+        let mut w = Writer::new();
+        i.enc(&mut w);
+        assert_eq!(w.out, [tag], "{i:?}");
+    }
+    round_trip(
+        "intrinsics",
+        &[
+            Intrinsic::ConcatToString,
+            Intrinsic::IsRestWrapper,
+            Intrinsic::RestOf,
+        ],
+    );
+    let wrapped = [FnWrapped::Local(LocalId(3)), FnWrapped::Rest(LocalId(3))];
+    let mut w = Writer::new();
+    wrapped[1].enc(&mut w);
+    assert_eq!(w.out.first(), Some(&2));
+    round_trip("fn wrappers", &wrapped);
+    let hidden = FnWrapped::Hidden(crate::hir::DefId(7));
+    let mut w = Writer::new();
+    hidden.enc(&mut w);
+    assert_eq!(w.out.first(), Some(&3));
+    round_trip(
+        "hidden arrows",
+        &[
+            hidden,
+            FnWrapped::Entry(crate::hir::DefId(5)),
+            FnWrapped::HiddenLocal(LocalId(2), crate::hir::DefId(4)),
+            FnWrapped::HiddenFn(crate::hir::DefId(1), vec![], crate::hir::DefId(4)),
         ],
     );
 }

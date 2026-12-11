@@ -1,0 +1,77 @@
+// velt/lang/hooks (internal): a timer's turn granted while a decision of handed-over rejections
+// waits (sched_node_handed.velt, #4271 review). Node decides the rejections a turn left unclaimed
+// before the next timer's or immediate's callback. Here Node's timer order grants the next turn at
+// the end of the poll that took the last (sched_order.velt `step`), and a claim the callback makes
+// would count, or what it prints would come before the report.
+//
+// So while a rejection is listed, the granted turn's waker is held here (`grant`): the order stays
+// held by that turn, so the timers after it wait too. Once a decision leaves nothing listed, the
+// held wakers are woken (`decided`). Late, never early.
+
+import { atomicAddress, inline, noInline, stdUsed } from "velt/lang/intrinsics";
+import * as m from "./sched_mem";
+import * as hr from "./sched_node_handed";
+import * as tf from "./sched_turn_fresh";
+
+/** The held wakers: a stack of cells (`C_NEXT`, `C_WAKER`), pushed and taken whole. */
+const HELD = new Atomic<u64>(0);
+
+const C_NEXT: usize = 0;
+const C_WAKER: usize = 8;
+const C_SIZE: usize = 16;
+
+/** The order granted a timer's turn to waker `w` (owned): woken as input now, or held. */
+export function grant(w: usize): void {
+  if (stdUsed("handedRejections") && hr.pending()) {
+    hold(w);
+    return;
+  }
+  tf.grantWake(w);
+}
+
+@noInline
+function hold(w: usize): void {
+  const c = m.alloc(C_SIZE);
+  m.st(c + C_WAKER, w);
+  const head = atomicAddress(HELD);
+  m.pushStack(head, c, C_NEXT);
+  // A decision that emptied the list before the push took no cell: the wakes are this thread's.
+  if (!hr.pending()) {
+    wakeHeld();
+  }
+}
+
+/** A decision ran (sched_node_handed.velt `tryDecide`): with nothing listed, the held turns go on. */
+@inline("always")
+export function decided(): void {
+  if (HELD.load("relaxed") !== 0) {
+    decidedSlow();
+  }
+}
+
+@noInline
+function decidedSlow(): void {
+  if (!hr.pending()) {
+    wakeHeld();
+  }
+}
+
+/** Wakes the held wakers, as input, in the order they were held. */
+function wakeHeld(): void {
+  let c = m.takeStack(atomicAddress(HELD));
+  // The stack's top is the last held: reversed, the first goes first.
+  let rev: usize = 0;
+  while (c !== 0) {
+    const nx = m.ld(c + C_NEXT);
+    m.st(c + C_NEXT, rev);
+    rev = c;
+    c = nx;
+  }
+  while (rev !== 0) {
+    const nx = m.ld(rev + C_NEXT);
+    const w = m.ld(rev + C_WAKER);
+    m.release(rev, C_SIZE);
+    tf.grantWake(w);
+    rev = nx;
+  }
+}

@@ -8,10 +8,10 @@
 import { noInline } from "velt/lang/intrinsics";
 import { cpuDisabledBits, envAddress, missingMessage, simdDisabledBits } from "./check";
 import { writeStrCold } from "velt/lang/hooks/stdout";
+import { endProcess } from "../hooks/exit";
 
 // The feature word bits the program was built for (the driver fills it in).
 declare function velt_simd_cpu_required(): u64;
-declare function velt_rt_exit(code: i32): never;
 // Stores the feature word every run-time check reads (std/lang/cpu/word.velt).
 declare function velt_simd_cpu_word_set(word: u64): void;
 
@@ -22,7 +22,7 @@ function refuse(required: u64, have: u64, arm: bool): never {
   writeStrCold(2, "error: ");
   writeStrCold(2, message);
   writeStrCold(2, "\n");
-  velt_rt_exit(1);
+  endProcess(1);
 }
 
 /** The check on a CPU whose feature word bits are `found`: arm64's where `arm`, else x86-64's. */

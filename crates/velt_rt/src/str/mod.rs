@@ -1,88 +1,30 @@
-//! Strings: the `VeltStr` value (rt_abi.md "Strings") and the `velt_rt_str_*` core functions.
+//! Strings as the runtime still reads them (rt_abi.md "Strings"): the 24-byte `VeltStr` value.
 //!
-//! A string is an immutable value in 24 bytes with three forms, told apart by the last word. The
-//! bytes are canonical WTF-8 (`wtf8`), and every form also knows the string's UTF-16 length
-//! (#377): a string is ASCII exactly when its unit count equals its byte count.
-//! - **static / borrowed** (`w2 == 0`): `{ptr, units << 32 | len, 0}` — literals, and sub-ranges
-//!   of them; never freed. The all-zero value is the empty string.
-//! - **inline** (top bit of `w2` set): up to [`INLINE_MAX`] ASCII bytes or
-//!   [`INLINE_MAX_NON_ASCII`] other bytes stored in the value itself; byte 23 is
-//!   `0x80 | len`, plus `0x40` for a non-ASCII string, whose unit count is then byte 22, plus
-//!   `0x20` when it may hold lone surrogates. No heap, copying is a 24-byte copy.
-//! - **heap** (`w2 > 0` as `i64`): `{ptr, units << 32 | len, cap}` where `ptr` points into a
-//!   reference-counted buffer (`heap`) of `cap` bytes; copying bumps the count, dropping the last
-//!   copy frees it. Non-ASCII buffers carry a header with the lone-surrogate count. A **slice**
-//!   (`slice`) is a heap string whose bytes lie inside another string's buffer, which it shares;
-//!   its `w2` also locates the buffer.
-//!
-//! Bytes enter a string through one function, [`VeltStr::push_wtf8`] (`push`), or through the
-//! constructors here, which use the same counting and layout helpers.
-//!
-//! Strings are immutable, so a shared heap buffer is never written; only a builder that holds the
-//! single reference (count 1) appends in place (`strbuf.rs`). Counts are atomic: any string may
-//! reach another thread (spawned tasks, HTTP handlers, `shared`), see rt_abi.md for the cost.
+//! std makes, copies, grows and frees every string (std/lang/hooks/str_core.velt, std/lang/string/;
+//! docs/internals/design/string-core.md). What is left of the runtime only reads a string it is
+//! handed (WebAssembly's output and its top-level `await` site), so this is the value's layout and
+//! its bytes, nothing that allocates or counts. The three forms, told apart by the last word:
+//! - **static / borrowed** (`w2 == 0`): `{ptr, units << 32 | len, 0}`; the all-zero value is the
+//!   empty string.
+//! - **inline** (top bit of byte 23 set): up to 23 bytes in the value itself; byte 23 is
+//!   `0x80 | len`, plus flags std reads.
+//! - **heap** (`w2 > 0` as `i64`): `{ptr, units << 32 | len, cap}`, `ptr` the first byte of the
+//!   text in a counted buffer of std's; a slice's `ptr` points inside another string's buffer.
 
-mod abi;
-mod crumbs;
-mod heap;
-
-/// The largest capacity a string can have (below 2 GiB).
-pub(crate) const MAX_CAPACITY: usize = heap::MAX_CAP;
-mod invariants;
-mod join;
-mod push;
-mod recent;
-pub(crate) use recent::use_epoch;
-mod slice;
+// Its string counters (`retain`, `release`, `alloc`, `free`) have no caller left; they go with
+// the block counts once those are std's.
+#[allow(dead_code)]
 pub mod stats;
-#[cfg(test)]
-mod tests;
-pub(crate) mod work;
-pub mod wtf8;
-
-pub use abi::*;
-
-/// Attach an empty breadcrumb table to the non-ASCII heap string `s`, as std's first translation
-/// does; for the runtime's tests.
-///
-/// # Safety
-/// `s` must be a valid non-ASCII heap string (not a slice) without a table.
-#[cfg(test)]
-pub(crate) unsafe fn attach_crumbs_for_test(s: &VeltStr) {
-    crumbs::attach_for_test(s.ptr(), 4);
-}
-pub use wtf8::{Summary, Wtf8};
 
 #[cfg(not(target_endian = "little"))]
 compile_error!("the VeltStr inline form assumes a little-endian target");
 
-/// Longest ASCII string stored inline.
-pub const INLINE_MAX: usize = 23;
-
-/// Longest non-ASCII string stored inline (byte 22 holds its unit count).
-pub const INLINE_MAX_NON_ASCII: usize = 22;
-
-/// Longest string, in bytes (below 2 GiB): `w1` packs the unit and byte counts in 32 bits each,
-/// and compiled code reads the byte count as a signed 32-bit number.
-pub const MAX_LEN: usize = heap::MAX_CAP;
-
-/// Byte 23 of an inline string: this bit, plus [`NON_ASCII`] and the byte length.
+/// Byte 23 of an inline string has this bit set.
 const INLINE: u8 = 0x80;
-/// Byte 23 of a non-ASCII inline string has this bit set.
-const NON_ASCII: u8 = 0x40;
-/// Byte 23 of an inline string that may hold lone surrogates has this bit set: clear, the string
-/// has none, so its lone count costs no scan (an inline string has no room for the count).
-const INLINE_LONE: u8 = 0x20;
 /// The byte length in byte 23 of an inline string.
 const INLINE_LEN: u8 = 0x1f;
-/// Where a non-ASCII inline string keeps its unit count.
-const INLINE_UNITS: usize = 22;
-
-/// `w1` of the static and heap forms.
-#[inline]
-const fn pack(units: usize, len: usize) -> u64 {
-    ((units as u64) << 32) | len as u64
-}
+/// Where byte 23 lies.
+const TAG: usize = 23;
 
 /// A Velt string: 24 bytes, align 8 (vir::STR_AGG). See the module docs for the three forms.
 #[repr(C)]
@@ -95,26 +37,13 @@ pub struct VeltStr {
     w2: u64,
 }
 
-// SAFETY: heap buffers are immutable while shared and use atomic counts; static bytes are
-// read-only. So a string may be sent to and shared with other threads.
-unsafe impl Send for VeltStr {}
-
 const _: () = assert!(std::mem::size_of::<VeltStr>() == 24 && std::mem::align_of::<VeltStr>() == 8);
 
 impl std::fmt::Debug for VeltStr {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // SAFETY: a VeltStr handed to Rust code is valid by the ABI contract.
-        let text = wtf8::to_utf8_lossy(unsafe { self.as_bytes() });
-        let form = if self.is_inline() {
-            "inline"
-        } else if self.is_slice() {
-            "slice"
-        } else if self.is_heap() {
-            "heap"
-        } else {
-            "static"
-        };
-        write!(f, "VeltStr({form} {text:?})")
+        let text = String::from_utf8_lossy(unsafe { self.as_bytes() });
+        write!(f, "VeltStr({text:?})")
     }
 }
 
@@ -128,154 +57,44 @@ impl VeltStr {
         }
     }
 
-    /// Static bytes (never freed).
-    pub fn from_static(bytes: &'static [u8]) -> VeltStr {
-        // SAFETY: 'static bytes outlive every copy.
-        unsafe { VeltStr::borrowed(bytes.as_ptr(), bytes.len()) }
-    }
-
-    /// A string that borrows `len` bytes at `ptr` (static form: dropping it frees nothing). The
-    /// bytes are scanned for their unit count.
-    ///
-    /// # Safety
-    /// The bytes must be canonical WTF-8 and stay valid and unchanged for as long as the string
-    /// (and its copies) live; if they are not ASCII and hold more than 64 UTF-16 units, for the
-    /// rest of the process (a literal): threads remember positions in such a string (std's
-    /// position cache, std/lang/string/positions.velt).
-    pub unsafe fn borrowed(ptr: *const u8, len: usize) -> VeltStr {
-        let bytes = if len == 0 {
-            &[][..]
-        } else {
-            std::slice::from_raw_parts(ptr, len)
-        };
-        invariants::check_piece(bytes, None);
-        VeltStr::borrowed_counted(ptr, len, wtf8::count_units(bytes))
-    }
-
-    /// [`Self::borrowed`] with a known unit count.
-    unsafe fn borrowed_counted(ptr: *const u8, len: usize, units: usize) -> VeltStr {
-        if len > MAX_LEN {
-            crate::panic::fatal("string too long");
-        }
-        let s = VeltStr {
-            w0: ptr as usize as u64,
-            w1: pack(units, len),
-            w2: 0,
-        };
-        invariants::check_whole(&s);
-        s
-    }
-
-    /// An owned copy of `bytes` (canonical WTF-8): inline when short, else a fresh heap buffer
-    /// of exactly its size.
-    pub fn from_bytes(bytes: &[u8]) -> VeltStr {
-        VeltStr::owned(bytes, None)
-    }
-
-    /// An owned copy of UTF-8 text, like [`Self::from_bytes`]. UTF-8 holds no lone surrogates,
-    /// so only the units are counted.
-    pub fn from_text(text: &str) -> VeltStr {
-        // SAFETY: the units were just counted.
-        unsafe { VeltStr::from_text_counted(text, wtf8::count_units(text.as_bytes())) }
-    }
-
-    /// [`Self::from_text`] when the caller already counted the text's UTF-16 length (`units`).
-    ///
-    /// # Safety
-    /// `units` must be the text's UTF-16 length: the layout of a heap buffer follows from it (a
-    /// header exactly when it differs from the byte length), so a wrong count frees the buffer
-    /// with the wrong layout. Debug runtimes check it.
-    #[inline]
-    pub unsafe fn from_text_counted(text: &str, units: usize) -> VeltStr {
-        VeltStr::owned_counted(text.as_bytes(), Summary { units, lone: 0 })
-    }
-
-    /// [`Self::borrowed`] for UTF-8 text whose UTF-16 length (`units`) the caller counted.
-    ///
-    /// # Safety
-    /// As for [`Self::borrowed`]; the bytes must be UTF-8 and `units` their UTF-16 length.
-    pub unsafe fn borrowed_text(ptr: *const u8, len: usize, units: usize) -> VeltStr {
-        if len > 0 {
-            let bytes = std::slice::from_raw_parts(ptr, len);
-            invariants::check_piece(bytes, Some(Summary { units, lone: 0 }));
-        }
-        VeltStr::borrowed_counted(ptr, len, units)
-    }
-
-    /// An owned copy of canonical WTF-8 whose UTF-16 length (`units`) the caller counted; its
-    /// lone surrogates are counted.
-    ///
-    /// # Safety
-    /// `bytes` must be canonical WTF-8 and `units` its UTF-16 length (see
-    /// [`Self::from_text_counted`]: a wrong count frees the buffer with the wrong layout).
-    pub unsafe fn from_wtf8_units(bytes: &[u8], units: usize) -> VeltStr {
-        VeltStr::owned_counted(
-            bytes,
-            Summary {
-                units,
-                lone: wtf8::count_lone(bytes),
-            },
-        )
-    }
-
-    /// [`Self::borrowed`] for canonical WTF-8 whose UTF-16 length (`units`) the caller counted.
-    ///
-    /// # Safety
-    /// As for [`Self::borrowed`]; `units` must be the bytes' UTF-16 length.
-    pub unsafe fn borrowed_units(ptr: *const u8, len: usize, units: usize) -> VeltStr {
-        if len > 0 {
-            let bytes = std::slice::from_raw_parts(ptr, len);
-            invariants::check_piece(
-                bytes,
-                Some(Summary {
-                    units,
-                    lone: wtf8::LONE_UNKNOWN,
-                }),
-            );
-        }
-        VeltStr::borrowed_counted(ptr, len, units)
-    }
-
-    /// An owned copy of a Vec's bytes (heap strings carry a count header, so this copies).
-    pub fn from_vec(v: Vec<u8>) -> VeltStr {
-        VeltStr::from_bytes(&v)
-    }
-
-    /// An empty string with room for `cap` bytes before it must allocate (inline up to 23). The
-    /// buffer is an ASCII one: a non-ASCII push moves the text to a buffer with a header.
-    pub fn with_capacity(cap: usize) -> VeltStr {
-        if cap <= INLINE_MAX {
-            return VeltStr::inline(&[], 0, false);
-        }
+    /// A string that borrows static UTF-8 text (the static form: never freed).
+    pub fn from_static(text: &'static str) -> VeltStr {
+        let units: usize = text.chars().map(char::len_utf16).sum();
         VeltStr {
-            w0: heap::alloc(cap, false) as usize as u64,
-            w1: 0,
-            w2: cap as u64,
+            w0: text.as_ptr() as usize as u64,
+            w1: ((units as u64) << 32) | text.len() as u64,
+            w2: 0,
         }
     }
 
-    /// Byte 23: `0x80 | len` (and `0x40` when non-ASCII) in the inline form, 0 otherwise (the
-    /// top byte of `cap` / 0).
-    ///
-    /// The form is tested through this byte, not the whole of `w2`: a builder appending inline
-    /// writes single bytes into `w2`, and reading them back as one 8-byte word right after would
-    /// stall on store forwarding.
+    /// Byte 23: `0x80 | len` and flags in the inline form, the top byte of `w2` otherwise.
     #[inline]
     fn tag(&self) -> u8 {
         // SAFETY: byte 23 of a 24-byte value.
-        unsafe { *(self as *const VeltStr as *const u8).add(INLINE_MAX) }
+        unsafe { *(self as *const VeltStr as *const u8).add(TAG) }
     }
 
-    #[inline]
-    pub fn is_static(&self) -> bool {
-        !self.is_inline() && self.w2 == 0
+    /// A string of the heap form over `text` with a `cap` word of `cap` (not 0): what std makes,
+    /// for tests of code that reads one. Nothing frees `text` through it.
+    #[cfg(test)]
+    pub fn heap_form(text: &'static str, cap: u64) -> VeltStr {
+        let s = VeltStr::from_static(text);
+        VeltStr { w2: cap, ..s }
     }
 
+    /// Is the text stored in the value itself?
     #[inline]
     pub fn is_inline(&self) -> bool {
         self.tag() & INLINE != 0
     }
 
+    /// Is it the static form (a literal, or bytes it borrows)?
+    #[inline]
+    pub fn is_static(&self) -> bool {
+        !self.is_inline() && self.w2 == 0
+    }
+
+    /// Is it the heap form (a counted buffer of std's)?
     #[inline]
     pub fn is_heap(&self) -> bool {
         !self.is_inline() && self.w2 != 0
@@ -292,337 +111,129 @@ impl VeltStr {
         }
     }
 
-    /// UTF-16 length (code units).
+    /// Is the string empty?
     #[inline]
-    pub fn units(&self) -> usize {
-        let tag = self.tag();
-        if tag & INLINE == 0 {
-            (self.w1 >> 32) as usize
-        } else if tag & NON_ASCII != 0 {
-            // SAFETY: byte 22 of a 24-byte value.
-            unsafe { *(self as *const VeltStr as *const u8).add(INLINE_UNITS) as usize }
-        } else {
-            (tag & INLINE_LEN) as usize
-        }
-    }
-
-    /// Is every byte ASCII (units == bytes)? Decides whether a heap buffer has a header.
-    #[inline]
-    pub fn is_ascii(&self) -> bool {
-        let tag = self.tag();
-        if tag & INLINE != 0 {
-            tag & NON_ASCII == 0
-        } else {
-            (self.w1 >> 32) as u32 == self.w1 as u32
-        }
-    }
-
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
-    /// Lone surrogates: stored in a heap buffer's header (possibly [`wtf8::LONE_UNKNOWN`]),
-    /// counted for an inline string, unknown for a static one.
+    /// The string's bytes (WTF-8).
     ///
     /// # Safety
-    /// `self` must be valid.
-    #[inline(always)]
-    unsafe fn lone(&self) -> usize {
-        let tag = self.tag();
-        if (tag & INLINE != 0 && tag & INLINE_LONE == 0) || self.is_ascii() {
-            0
-        } else if self.is_heap() {
-            self.heap_lone()
-        } else if self.is_inline() {
-            wtf8::count_lone(self.as_bytes())
-        } else {
-            // A static string has no room for the count, and a scan per append would cost more
-            // than the count is worth.
-            wtf8::LONE_UNKNOWN
-        }
-    }
-
-    /// Might `self` hold lone surrogates? No for ASCII; for a heap string its header's count; for
-    /// an inline string its flag (conservative after a join); and yes for a non-ASCII static
-    /// string, which has no room to say (finding out would take a scan).
-    ///
-    /// # Safety
-    /// `self` must be valid.
-    #[inline]
-    unsafe fn may_have_lone(&self) -> bool {
-        let tag = self.tag();
-        if tag & INLINE != 0 {
-            tag & INLINE_LONE != 0
-        } else if self.is_ascii() {
-            false
-        } else if self.w2 != 0 {
-            self.heap_lone() > 0
-        } else {
-            true
-        }
-    }
-
-    /// Is `self` well-formed UTF-16 (no lone surrogates), so its bytes are UTF-8? ASCII is
-    /// decided by the value alone (one compare), a heap string by its header's count; an inline
-    /// string flagged as possibly holding lone surrogates, a non-ASCII static string and a heap
-    /// count left unknown are counted (a heap buffer then records the count).
-    ///
-    /// # Safety
-    /// `self` must be valid.
-    #[inline]
-    pub unsafe fn is_well_formed(&self) -> bool {
-        let tag = self.tag();
-        if tag & INLINE != 0 {
-            tag & INLINE_LONE == 0 || wtf8::count_lone(self.as_bytes()) == 0
-        } else if (self.w1 >> 32) as u32 == self.w1 as u32 {
-            true
-        } else if self.w2 != 0 {
-            let n = self.heap_lone();
-            n == 0 || (n == wtf8::LONE_UNKNOWN && self.resolve_lone() == 0)
-        } else {
-            wtf8::count_lone(self.as_bytes()) == 0
-        }
-    }
-
-    /// Count the lone surrogates of a non-ASCII heap string whose header doesn't know them, and
-    /// record the count (not for a slice: the header counts the whole buffer's).
-    #[cold]
-    #[inline(never)]
-    unsafe fn resolve_lone(&self) -> usize {
-        let n = wtf8::count_lone(self.as_bytes());
-        if !self.is_slice() {
-            heap::resolve_lone(self.ptr(), n);
-        }
-        n
-    }
-
-    /// The text as a `&str` when it is well-formed (zero-copy), else its WTF-8
-    /// ([`Wtf8`]): the caller either works on those bytes or converts them with
-    /// [`Wtf8::to_utf8_lossy`].
-    ///
-    /// # Safety
-    /// `self` must be valid.
-    #[inline]
-    pub unsafe fn text(&self) -> Result<&str, Wtf8<'_>> {
-        let bytes = self.as_bytes();
-        if self.is_well_formed() {
-            Ok(std::str::from_utf8_unchecked(bytes))
-        } else {
-            Err(Wtf8::new(bytes))
-        }
-    }
-
-    /// The text as UTF-8 for a place that needs well-formed text (output, the OS, a library):
-    /// borrowed when well-formed, else a copy with one U+FFFD per lone surrogate (the same
-    /// length, so `Buffer.byteLength(s)` is the output's length).
-    ///
-    /// # Safety
-    /// `self` must be valid.
-    #[inline]
-    pub unsafe fn text_lossy(&self) -> std::borrow::Cow<'_, str> {
-        match self.text() {
-            Ok(t) => std::borrow::Cow::Borrowed(t),
-            Err(w) => std::borrow::Cow::Owned(w.to_utf8_lossy()),
-        }
-    }
-
-    /// [`Self::text_lossy`] as an owned `String`.
-    ///
-    /// # Safety
-    /// `self` must be valid.
-    pub unsafe fn to_string_lossy(&self) -> String {
-        self.text_lossy().into_owned()
-    }
-
-    /// Append the text's UTF-8 to `out` (the output paths): the bytes as they are when
-    /// well-formed, else with one U+FFFD per lone surrogate, converted in `out`.
-    ///
-    /// # Safety
-    /// `self` must be valid.
-    #[inline]
-    pub unsafe fn extend_utf8(&self, out: &mut Vec<u8>) {
-        let bytes = self.as_bytes();
-        let at = out.len();
-        out.extend_from_slice(bytes);
-        if !self.is_well_formed() {
-            wtf8::replace_lone_in_place(&mut out[at..]);
-        }
-    }
-
-    /// The unit and lone-surrogate counts, to append `self` to another string without a scan.
-    ///
-    /// # Safety
-    /// `self` must be valid.
-    #[inline]
-    pub unsafe fn summary(&self) -> Summary {
-        Summary {
-            units: self.units(),
-            lone: self.lone(),
-        }
-    }
-
-    /// Address of the first byte (inside `self` for the inline form).
-    fn data(&self) -> *const u8 {
-        if self.is_inline() {
-            self as *const VeltStr as *const u8
-        } else {
-            self.ptr()
-        }
-    }
-
-    /// The buffer pointer of the static / heap forms.
-    fn ptr(&self) -> *mut u8 {
-        self.w0 as usize as *mut u8
-    }
-
-    /// # Safety
-    /// `self` must be a valid string per the layout contract.
+    /// `self` must be a valid string per the layout contract, whose bytes outlive the borrow.
     #[inline]
     pub unsafe fn as_bytes(&self) -> &[u8] {
-        // One test of the form gives both the address and the length.
-        let tag = self.tag();
-        let (data, n) = if tag & INLINE != 0 {
-            (
-                self as *const VeltStr as *const u8,
-                (tag & INLINE_LEN) as usize,
-            )
-        } else {
-            (self.ptr() as *const u8, self.w1 as u32 as usize)
-        };
+        let n = self.len();
         if n == 0 {
-            &[]
+            return &[];
+        }
+        let data = if self.is_inline() {
+            self as *const VeltStr as *const u8
         } else {
-            std::slice::from_raw_parts(data, n)
+            self.w0 as usize as *const u8
+        };
+        std::slice::from_raw_parts(data, n)
+    }
+
+    /// Append the text's UTF-8 to `out` (the output path): its bytes, with one U+FFFD in place of
+    /// each lone surrogate. In canonical WTF-8 a pair is one 4-byte sequence, so every `ED A0..BF`
+    /// lead is a lone surrogate's 3 bytes, which U+FFFD's 3 bytes replace (the output keeps the
+    /// string's byte length).
+    ///
+    /// # Safety
+    /// As [`Self::as_bytes`].
+    pub unsafe fn extend_utf8(&self, out: &mut Vec<u8>) {
+        let bytes = self.as_bytes();
+        let start = out.len();
+        out.extend_from_slice(bytes);
+        let text = &mut out[start..];
+        let mut i = 0;
+        while i + 2 < text.len() {
+            if text[i] == 0xED && text[i + 1] >= 0xA0 {
+                text[i..i + 3].copy_from_slice("\u{FFFD}".as_bytes());
+                i += 3;
+            } else {
+                i += 1;
+            }
         }
-    }
-
-    /// Another reference to the same string (count +1 for heap strings).
-    ///
-    /// # Safety
-    /// `self` must be valid.
-    pub unsafe fn share(&self) -> VeltStr {
-        if self.is_heap() {
-            heap::retain(self.buffer());
-        }
-        VeltStr {
-            w0: self.w0,
-            w1: self.w1,
-            w2: self.w2,
-        }
-    }
-
-    /// Do `bytes` start in `self`'s heap buffer (text `self` is about to grow, move or rewrite)?
-    fn buffer_holds(&self, bytes: &[u8]) -> bool {
-        if !self.is_heap() {
-            return false;
-        }
-        let start = self.buffer() as usize;
-        let (cap, _) = self.buffer_kind();
-        (start..start + cap).contains(&(bytes.as_ptr() as usize))
-    }
-
-    /// Give up this reference (frees the buffer with the last one) and leave `self` empty.
-    ///
-    /// # Safety
-    /// `self` must be valid and not used afterwards except as the empty string.
-    #[inline]
-    pub unsafe fn release(&mut self) {
-        if self.is_plain_heap() {
-            heap::release(self.ptr(), self.w2 as usize, !self.is_ascii());
-        } else if self.is_slice() {
-            self.release_slice();
-        }
-        *self = VeltStr::empty();
-    }
-
-    /// The same string, moved inline if it is a short heap string (freeing its buffer).
-    ///
-    /// # Safety
-    /// `self` must be valid.
-    pub unsafe fn compact(mut self) -> VeltStr {
-        if !self.is_heap() || !fits_inline(self.len(), self.units()) {
-            return self;
-        }
-        let s = VeltStr::inline(self.as_bytes(), self.units(), self.lone() > 0);
-        self.release();
-        invariants::check_whole(&s);
-        s
-    }
-
-    /// Replace the text from byte offset `at` to the end with `bytes` (rare: `console.log`'s
-    /// line breaking), moving the text to a new string.
-    ///
-    /// # Safety
-    /// `self` must be valid, `at` at most its length and on a character boundary; `bytes` must
-    /// not point into `self`.
-    pub unsafe fn replace_tail(&mut self, at: usize, bytes: &[u8]) {
-        let old = self.as_bytes();
-        let mut text = Vec::with_capacity(at + bytes.len());
-        text.extend_from_slice(&old[..at]);
-        text.extend_from_slice(bytes);
-        let s = VeltStr::from_bytes(&text);
-        self.release();
-        *self = s;
-    }
-
-    /// Run `f` on a byte vector that is appended to `self` (formatting helpers write into a Vec).
-    ///
-    /// # Safety
-    /// `self` must be valid; what `f` writes must be canonical WTF-8.
-    pub unsafe fn push_with(&mut self, f: impl FnOnce(&mut Vec<u8>)) {
-        self.push_with_summary(f, |_| None);
-    }
-
-    /// [`Self::push_with`] for text `f` writes as ASCII (escaped JSON of an ASCII string).
-    ///
-    /// # Safety
-    /// `self` must be valid, and `f` must write only ASCII.
-    pub unsafe fn push_with_ascii(&mut self, f: impl FnOnce(&mut Vec<u8>)) {
-        let mut scratch = SCRATCH.with(|s| std::mem::take(&mut *s.borrow_mut()));
-        scratch.clear();
-        f(&mut scratch);
-        self.push_ascii(&scratch);
-        SCRATCH.with(|s| *s.borrow_mut() = scratch);
-    }
-
-    /// [`Self::push_with`] for a writer whose output's summary follows from what it wrote (its
-    /// length): `summary` gives it, or `None` to have it counted.
-    ///
-    /// # Safety
-    /// As for [`Self::push_with`]; a summary must be the output's own.
-    pub unsafe fn push_with_summary(
-        &mut self,
-        f: impl FnOnce(&mut Vec<u8>),
-        summary: impl FnOnce(usize) -> Option<Summary>,
-    ) {
-        let mut scratch = SCRATCH.with(|s| std::mem::take(&mut *s.borrow_mut()));
-        scratch.clear();
-        f(&mut scratch);
-        self.push_wtf8(&scratch, summary(scratch.len()));
-        SCRATCH.with(|s| *s.borrow_mut() = scratch);
     }
 }
 
-/// Does a string of `len` bytes and `units` code units fit in the inline form?
-#[inline]
-fn fits_inline(len: usize, units: usize) -> bool {
-    if units == len {
-        len <= INLINE_MAX
-    } else {
-        len <= INLINE_MAX_NON_ASCII
+#[cfg(test)]
+mod tests {
+    use super::VeltStr;
+
+    /// An inline string as std writes it: its bytes, then `0x80 | len` in byte 23.
+    fn inline(text: &[u8]) -> VeltStr {
+        let mut v = [0u8; 24];
+        v[..text.len()].copy_from_slice(text);
+        v[23] = 0x80 | text.len() as u8;
+        // SAFETY: 24 bytes of the value's layout.
+        unsafe { std::mem::transmute::<[u8; 24], VeltStr>(v) }
     }
-}
 
-thread_local! {
-    /// Reused formatting buffer for [`VeltStr::push_with`] (numbers, JSON pieces).
-    static SCRATCH: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
-}
+    #[test]
+    fn each_form_gives_its_bytes() {
+        let s = VeltStr::from_static("héllo");
+        assert!(!s.is_inline());
+        assert_eq!(s.len(), 6);
+        // SAFETY: static text.
+        assert_eq!(unsafe { s.as_bytes() }, "héllo".as_bytes());
+        assert_eq!(s.w1 >> 32, 5);
+        let i = inline(b"abc");
+        assert!(i.is_inline());
+        // SAFETY: the value holds its bytes.
+        assert_eq!(unsafe { i.as_bytes() }, b"abc");
+        let full = inline(&[b'x'; 23]);
+        assert_eq!(full.len(), 23);
+        // SAFETY: the value holds its bytes.
+        assert_eq!(unsafe { full.as_bytes() }, &[b'x'; 23][..]);
+        let empty = VeltStr::empty();
+        assert!(empty.is_empty() && !empty.is_inline());
+        // SAFETY: the empty string has no bytes.
+        assert_eq!(unsafe { empty.as_bytes() }, b"");
+    }
 
-/// Write a string result to an out-parameter.
-///
-/// # Safety
-/// `out` must be writable.
-#[inline]
-pub(crate) unsafe fn write_out(out: *mut VeltStr, s: VeltStr) {
-    out.write(s);
+    /// Output text: lone surrogates (WTF-8 `ED A0..BF xx`) become U+FFFD, a pair (one 4-byte
+    /// sequence) and other text stay as they are.
+    #[test]
+    fn output_text_replaces_each_lone_surrogate() {
+        // "a", lone high D83D, "b", the pair of U+1F600, lone low DE00, "é".
+        let wtf8: &'static [u8] = &[
+            b'a', 0xED, 0xA0, 0xBD, b'b', 0xF0, 0x9F, 0x98, 0x80, 0xED, 0xB8, 0x80, 0xC3, 0xA9,
+        ];
+        let s = VeltStr {
+            w0: wtf8.as_ptr() as usize as u64,
+            w1: ((7u64) << 32) | wtf8.len() as u64,
+            w2: 0,
+        };
+        let mut out = b">".to_vec();
+        // SAFETY: static bytes.
+        unsafe { s.extend_utf8(&mut out) };
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            ">a\u{FFFD}b\u{1F600}\u{FFFD}é"
+        );
+        // A lone surrogate at the very end, inline.
+        let mut v = [0u8; 24];
+        v[..4].copy_from_slice(&[b'x', 0xED, 0xBF, 0xBF]);
+        v[22] = 2;
+        v[23] = 0x80 | 0x40 | 0x20 | 4;
+        // SAFETY: 24 bytes of the value's layout.
+        let i = unsafe { std::mem::transmute::<[u8; 24], VeltStr>(v) };
+        let mut out = Vec::new();
+        // SAFETY: the value holds its bytes.
+        unsafe { i.extend_utf8(&mut out) };
+        assert_eq!(String::from_utf8(out).unwrap(), "x\u{FFFD}");
+    }
+
+    /// A heap string's bytes are read at `ptr` whatever its `cap` word holds.
+    #[test]
+    fn a_heap_string_is_read_at_its_pointer() {
+        let text = "a heap string's text, longer than 23 bytes";
+        let s = VeltStr::heap_form(text, 64);
+        assert!(s.is_heap() && !s.is_static() && !s.is_inline());
+        // SAFETY: `text` outlives `s`.
+        assert_eq!(unsafe { s.as_bytes() }, text.as_bytes());
+    }
 }

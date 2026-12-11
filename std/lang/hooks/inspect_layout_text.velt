@@ -16,29 +16,31 @@ import {
   atomsDrop,
   atomsRestore,
   atomsSave,
+  atomsShift,
   atomsTake,
 } from "velt/lang/hooks/inspect_layout_atoms";
 import { giveLayout, takeLayout } from "velt/lang/hooks/inspect_layout_cache";
 import { parseLayout } from "velt/lang/hooks/inspect_layout_parse";
 import { renderLayout } from "velt/lang/hooks/inspect_layout_render";
-import { addressLoad, strByteLen, strDataAddress } from "velt/lang/intrinsics";
-
-declare function velt_rt_strbuf_push_u8s(buf: string, bytes: u8[], len: u64, units: u64);
+import { addressLoad, noInline, strByteLen, strDataAddress } from "velt/lang/intrinsics";
+import { pushU8s } from "velt/lang/string/builder_push";
 
 /**
  * A value whose one-line text is at most this long needs no breaking unless it has an array of
- * more than six entries: Node keeps a container on one line while its text plus 9 columns fits in
- * 80, and splits a string only when it is longer than 76.
+ * more than six entries (or, at `%o`'s depth, four nested containers): Node keeps a container on
+ * one line while its text plus 9 columns fits in 80 and fewer than three levels are below its last
+ * one (`compact`, reached only at `%o`'s depth), and splits a string only when it is longer than 76.
  */
 export const FITS: u64 = 71;
 
-/** Units unknown to `velt_rt_strbuf_push_u8s`: the runtime counts them. */
+/** Units unknown to `pushU8s`, which counts them. */
 const UNITS_UNKNOWN: u64 = 0xffffffffffffffff;
 
 /**
  * Is the value at bytes `start..` of `text` short enough to stay as it is: at most `FITS` bytes,
  * fewer than six commas and no line break? (A custom inspect's multi-line text is laid out at any
- * length, to be indented where it is nested.)
+ * length, to be indented where it is nested.) Node's default depth nests at most three
+ * containers, so their `compact` rule never applies (`fitsAsIsHidden`).
  */
 export function fitsAsIs(text: string, start: u64): bool {
   const end = strByteLen(text) as u64;
@@ -77,6 +79,38 @@ export function fitsAsIs(text: string, start: u64): bool {
   return commas < 6;
 }
 
+/**
+ * `fitsAsIs` for a value at `%o`'s depth, which may nest four containers: Node breaks one with
+ * three levels below its last container (`compact`). Only a `%o` value pays for the second scan.
+ */
+export function fitsAsIsHidden(text: string, start: u64): bool {
+  const data = strDataAddress(text) as u64;
+  return fitsAsIs(text, start) && shallow(data, start, strByteLen(text) as u64);
+}
+
+/**
+ * Are fewer than four containers nested in bytes `start..end` (at `data`)? A container opens with
+ * `{ ` or `[ ` and closes with ` }` or ` ]`; such bytes in a string count too, which only sends the
+ * value to the layout.
+ */
+@noInline
+function shallow(data: u64, start: u64, end: u64): bool {
+  let depth: u64 = 0;
+  for (let i = start; i + 1 < end; i++) {
+    const c = byteOf(data, i);
+    const next = byteOf(data, i + 1);
+    if ((c == 0x7b || c == 0x5b) && next == 0x20) {
+      depth += 1;
+      if (depth == 4) {
+        return false;
+      }
+    } else if (c == 0x20 && (next == 0x7d || next == 0x5d) && depth > 0) {
+      depth -= 1;
+    }
+  }
+  return true;
+}
+
 /** Byte `i` of the text whose bytes are at `data`. */
 function byteOf(data: u64, i: u64): u8 {
   // SAFETY: `fitsAsIs` passes its text's bytes, alive while it runs, and offsets inside them.
@@ -95,7 +129,7 @@ function zeroBytes(w: u64): u64 {
  * `text`, the ranges custom inspects wrote, which are kept as they are.
  */
 export function layoutText(text: string, start: u64, atoms: u64[]): string {
-  if (fitsAsIs(text, start)) {
+  if (fitsAsIsHidden(text, start)) {
     return "";
   }
   return layoutLong(text, start, atoms);
@@ -108,6 +142,15 @@ export function layoutText(text: string, start: u64, atoms: u64[]): string {
  */
 export function inspectLayoutText(buf: string, start: u64): string {
   if (fitsAsIs(buf, start)) {
+    atomsDrop();
+    return "";
+  }
+  return layoutLong(buf, start, atomsTake());
+}
+
+/** `inspectLayoutText` for a value at `%o`'s depth (`fitsAsIsHidden`). */
+export function inspectLayoutTextHidden(buf: string, start: u64): string {
+  if (fitsAsIsHidden(buf, start)) {
     atomsDrop();
     return "";
   }
@@ -129,11 +172,18 @@ export function inspectAtomsRestore(saved: u64): void {
   atomsRestore(saved);
 }
 
+/**
+ * `by` bytes were inserted at byte `at` of the builder (`inspectLeave`'s `<ref *N> `): the pieces
+ * from there on move with their text.
+ */
+export function inspectAtomsShift(at: u64, by: u64): void {
+  atomsShift(at, by);
+}
+
 /** `layoutText` past the short check. */
 function layoutLong(text: string, start: u64, atoms: u64[]): string {
   const end = strByteLen(text) as u64;
-  // A `<ref *N> ` inserted after a custom inspect wrote its text moves that text: an atom past
-  // the end is ignored.
+  // Pieces outside the value (another builder's, `layoutText`'s caller's) are ignored.
   const kept = atoms.length == 0 ? atoms : keptAtoms(atoms, start, end);
   const l = takeLayout();
   // Nothing breaks and nothing splits: the text stays as printed.
@@ -148,7 +198,7 @@ function layoutLong(text: string, start: u64, atoms: u64[]): string {
   // Measured as bytes, the text was printable ASCII, and so is its layout: no units to count.
   const n = out.length as u64;
   let s: string = "";
-  velt_rt_strbuf_push_u8s(s, out, n, l.exact ? UNITS_UNKNOWN : n);
+  pushU8s(s, out, n, l.exact ? UNITS_UNKNOWN : n);
   giveLayout(l);
   return s;
 }

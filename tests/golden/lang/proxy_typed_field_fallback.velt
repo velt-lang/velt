@@ -1,0 +1,55 @@
+// A program that makes a typed proxy whose trap throws, and passes a named function reading
+// fields where a function type allows no throw (a `sort` comparator), compiles as it does without
+// the proxy (#4396): a typed proxy's field read is never a compile error. In that function its
+// trap's errors end the process as uncaught; the program's other reads keep them, and a `catch`
+// takes them as in Node.
+// Node twin: proxy_typed_field_fallback.mjs.
+class SigxError extends Error {}
+
+let failing = "nope";
+
+const state: { name: string } = new Proxy(
+  { name: "a" },
+  {
+    get(t: any, k: any, r: any): any {
+      if (k === failing) {
+        throw new SigxError("read " + String(k));
+      }
+      return Reflect.get(t, k, r);
+    },
+  },
+);
+console.log(state.name);
+
+class Pt {
+  x: number;
+  constructor(x: number) {
+    this.x = x;
+  }
+}
+
+function byX(a: Pt, b: Pt): number {
+  return a.x - b.x;
+}
+
+function byName(a: { name: string }, b: { name: string }): number {
+  return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+}
+
+const pts = [new Pt(2), new Pt(1)];
+pts.sort(byX);
+console.log(pts.map((p) => p.x).join(","));
+const named = [state, { name: "0" }];
+named.sort(byName);
+console.log(named.map((p) => p.name).join(","));
+
+function read(): string {
+  return named[1].name;
+}
+
+failing = "name";
+try {
+  console.log(read());
+} catch (e) {
+  console.log("caught", e instanceof SigxError, (e as Error).message);
+}

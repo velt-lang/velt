@@ -125,6 +125,9 @@ jobs:
       # `cargo xtask main-plan`: `Plan::vir_identity_queue` of `--full`); the nightly gate
       # compares every golden on Linux.
       vir_identity: ${{ inputs.vir_identity }}
+      # The scheduled run checks every golden, none passed by identity (golden_skip): a golden
+      # that passes only sometimes gets its daily run.
+      by-identity: ${{ github.event_name != 'schedule' }}
       # Each shard finishes its share; one failure doesn't cancel the others or the tests.
       fail-fast: false
       # Room for a slow runner beyond the queue's limits (80 minutes, 90 on macOS): a failure here
@@ -140,6 +143,8 @@ jobs:
     permissions:
       contents: read
       issues: write
+      # The failing tests and the runs that passed before, for the issue (main-failure).
+      actions: read
     steps:
       - name: every test shard and every golden shard passed
         id: result

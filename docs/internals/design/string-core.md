@@ -6,8 +6,8 @@ the 24-byte value stays the compiler's contract, the heap buffer behind it becom
 ## Summary
 
 The last large part of the runtime is the string core: velt_rt's `str/` (heap buffers, appends,
-slices, joins, the breadcrumb table, the position cache, debug counters),
-`strbuf.rs` (the builder), `bytes.rs` (`u8[]` to and from strings) and `str_array.rs`. It moves
+slices, the breadcrumb table, the position cache, debug counters),
+`strbuf.rs` (the builder) and `bytes.rs` (`u8[]` to and from strings). It moves
 into std in six pull requests, S0 to S5, each deleting the externs it replaces with their rows in
 runtime_exports.txt, crates/velt_rt/tests/std_externs.rs, rt_abi*.md and velt_rt_wasm. None
 changes what a program sees; each is measured against its base by cachegrind (rows below), within
@@ -26,6 +26,15 @@ changes what a program sees; each is measured against its base by cachegrind (ro
   runtime's constants.
 - **Equality, hashing and well-formedness** (#3983), **`Number(s)`** (#4002), **case mapping
   past ASCII** (#4080) and **the order of strings** (#4222) are std code.
+- **A boolean's text, `Array<string>.join` and the owned copy of a borrowed string** (step S3's
+  first part, S3a): std's `boolText` returns a literal (std/lang/hooks/string.velt); the join
+  (std/lang/string/join.velt, a prebuilt hook module the prelude's `join` calls by role with its
+  array's address and length) sums the pieces' lengths, then writes ASCII text of up to 23 bytes
+  into an inline string, longer ASCII text into a builder of its size at once, and other text
+  piece by piece into such a builder, whose appends join halves of a pair at a seam; the case
+  mapping copies a borrowed string itself. `velt_rt_str_from_bool` and `_join` are gone;
+  `velt_rt_str_own` stays for the byte cut (`byteSlice`) and a panic's key text, which copy any
+  borrowed string, until std's buffer can (S4).
 - **`u8[]` to strings and back** (#4072, step S1's first part): std/lang/bytes/utf8_text.velt;
   `velt_rt_bytes_from_str` and `velt_rt_bytes_to_str` are gone.
 - **The string of one code unit** (step S5a): `String.fromCharCode` and the lone halves std cuts
@@ -44,12 +53,16 @@ changes what a program sees; each is measured against its base by cachegrind (ro
 | S0 | the runtime's position translation (str/crumbs.rs `unit_to_byte`, `byte_to_unit`, their tests); the table's layout and its free stay | none (no exports) | none: dead code |
 | S1 | `u8[]` and strings (bytes.rs, except what str/ needs): the conversions went with #4072; left the zeroed buffer | `velt_rt_bytes_zeroed` | stdport bytes_utf8, utf8_decode, utf8_valid, base64, hex |
 | S2 | the builder (strbuf.rs) as std's StringBuilder's hooks | the `velt_rt_strbuf_*` (13; 11 once #3998 lands) | strings.velt, string_methods*, json rows, template rows of bench/typical, number text rows |
-| S3 | concat, append, join, `from_bool`, `own` (push.rs, join.rs; the order went with #4222) | `velt_rt_str_concat`, `_append`, `_join`, `_from_bool`, `_own` | strings.velt, string_methods*, template rows |
-| S4 | the buffer (heap.rs, stats.rs, invariants.rs): alloc, retain, release, grow, the header move | `velt_rt_str_clone`, `_drop` | every row: clone and drop are the hottest calls; hello and medium build cost |
+| S3 | concat, append, `own` (push.rs; the order went with #4222; join and `from_bool` with S3a); concat and append move with S4 step 2 | `velt_rt_str_concat`, `_append` (S4 step 2), `_own` | strings.velt, string_methods*, template rows |
+| S4 | the buffer (heap.rs, stats.rs, invariants.rs): alloc, retain, release, grow, the header move; step 1 (copy and drop: retain, release, the free with the tables and the epoch) is std's `strClone`, `strDrop` (std/lang/hooks/str_core.velt, std/lang/string/buffer_count.velt); step 2 (alloc, grow and the header move, with `s += t` and `a + b`) is std's `strAppend`, `strConcat` (std/lang/string/append.velt, buffer_alloc.velt, text_parts.velt) over the `rawRealloc` and `addressCopy` intrinsics | `velt_rt_str_clone`, `_drop` (step 1), `velt_rt_str_append`, `_concat` (step 2) | every row: clone and drop are the hottest calls; hello and medium build cost |
 | S5 | slices (slice.rs, str_ops/slice.rs; case mapping went with #4080, `fromCharCode` with S5a, the cut with S5b); the table's free and the epoch (crumbs.rs, recent.rs) go with S4's release | `velt_rt_str_byte_slice` (S5b) | strings_utf16, string_methods_wide, split/trim rows, regex rows |
 
-After S5 velt_rt has no string code, and velt_rt_wasm drops its `#[path]` copies of str/,
-strbuf.rs, bytes.rs and str_array.rs in the steps that delete them.
+S4's end deletes what was left: velt_rt's `str/` keeps only the value's layout and its byte
+reader (`str/mod.rs`, for velt_rt_wasm's output) and the debug
+counters (`str/stats.rs`, which go with the block counts, track L); `str_ops/`, `result.rs`,
+`str_array.rs` and the Rust tests of the core (`tests/abi/`, with their Node tables) go, and the
+process statics table loses its `str_epoch` slot: std bumps `STR_EPOCH` itself. velt_rt has no
+string code, and velt_rt_wasm compiles only those two files of str/ in.
 
 ## Rules for every step
 

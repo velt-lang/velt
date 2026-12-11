@@ -132,6 +132,7 @@ pub(super) fn vars_reached(facts: &FxHashMap<DefId, Facts>, mut todo: Vec<DefId>
 /// for ever. So module state is not reachable from one, by the walk that refuses it in a `with`
 /// callback.
 pub(super) fn refuse_in_exports(cx: &mut Ctx, reach: &FxHashMap<DefId, Reach>) {
+    refuse_in_c_thunks(cx, reach);
     let found: Vec<_> = (cx.c_exports.iter())
         .filter_map(|e| {
             Some((
@@ -158,6 +159,34 @@ pub(super) fn refuse_in_exports(cx: &mut Ctx, reach: &FxHashMap<DefId, Reach>) {
             )
             .with_note("C may call it on a thread Velt didn't start, which can't take the module lock and give it back: module-level `let`s and kept constants can't be used from it")
             .with_note("pass what it needs in its arguments (C keeps a `Ptr` for it), and return what it computes"),
+        );
+    }
+}
+
+/// A function converted to a C function pointer (`CFunction<F>`, #2187 step 5) may run on any
+/// thread, as an `@export` may: module state is not reachable from it either.
+fn refuse_in_c_thunks(cx: &mut Ctx, reach: &FxHashMap<DefId, Reach>) {
+    let mut seen = rustc_hash::FxHashSet::default();
+    let found: Vec<_> = (cx.c_thunks.iter())
+        .filter(|(d, _)| seen.insert(*d))
+        .filter_map(|&(d, span)| Some((span, reach.get(&d)?.what.clone(), d)))
+        .collect();
+    for (span, what, d) in found {
+        let path = via(reach, d);
+        let what = match path.is_empty() {
+            true => what,
+            false => {
+                let chain: Vec<String> = path.iter().map(|&f| super::node_name(cx, f)).collect();
+                format!("{} (through {})", what, chain.join(" -> "))
+            }
+        };
+        cx.error(
+            Diagnostic::error(
+                format!("a function C calls through a pointer may not use module state: it {what}"),
+                span,
+            )
+            .with_note("C may call it on a thread Velt didn't start, which can't take the module lock and give it back: module-level `let`s and kept constants can't be used from it")
+            .with_note("pass what it needs through C (a `Ptr` C hands back), or use a `NativeCallback`, whose closure owns its state"),
         );
     }
 }

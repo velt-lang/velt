@@ -49,7 +49,8 @@ const LOADS_ALL: &str = "import \"velt/lang/this_fn\";\nimport \"velt/lang/recor
 /// for the checks with every std body, which compare their rows.
 const ITERATION: &str = "import \"velt/lang/map/iterator_helpers\";\n\
     import \"velt/lang/map/iterator_helpers_throwing\";\nimport \"velt/lang/map/iterator_slices\";\n\
-    import \"velt/lang/hooks/any_walk\";\nimport \"velt/lang/hooks/any_values\";\n";
+    import \"velt/lang/hooks/any_walk\";\nimport \"velt/lang/hooks/any_values\";\n\
+    import \"velt/lang/hooks/any_generators\";\n";
 
 /// The prelude modules the driver's loader adds for what a program uses (a `Function` replacer
 /// of `JSON.stringify`, a `BigInt`) and this test's loader does not.
@@ -489,6 +490,8 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             // A `Mutex`'s count, lowered in a `velt dev` build only (`Construct::MutexHeld`).
             "mutex_held_locked",
             "mutex_held_unlocked",
+            // `%o`'s line breaking, for a program with `%o` only (`Construct::FormatHidden`).
+            "inspect_layout_hidden",
             "weak_release",
             "weak_map_new",
             "weak_map_set",
@@ -647,13 +650,14 @@ fn a_generic_union_is_compared_with_its_type_arguments() {
 }
 
 /// The rendered diagnostics of `src` checked with a loader (that serves nothing more), with each
-/// `(module, "function name(")` of `renamed` renamed in std first.
+/// `(module, "function name(")` (or `"function name<"`, generic) of `renamed` renamed in std first.
 fn check_renamed(src: &str, renamed: &[(&str, &str)]) -> String {
     let mut l = load_src(src);
     for (module, item) in renamed {
         edit_module(&mut l, module, |src| {
             assert!(src.contains(item), "`{item}` moved");
-            src.replace(item, &item.replace('(', "Renamed("))
+            let at = item.find(['(', '<']).expect("an item ends at `(` or `<`");
+            src.replace(item, &format!("{}Renamed{}", &item[..at], &item[at..]))
         });
     }
     let none = |_: &[String]| None;
@@ -722,6 +726,99 @@ fn a_prelude_function_sema_calls_missing_is_an_ice() {
         assert!(
             err.contains(&format!("ICE: std's `{hook}`")),
             "no internal error for the missing `{hook}`:\n{err}"
+        );
+    }
+}
+
+/// A program that reaches every row moved into the table from sema's literal names (#2197), and
+/// the rows whose lookup had a fallback of its own: a `BigInt` of a string, replacer arrays and a
+/// number `space`, a generator widened, a float index, `toString(radix)`, a `BigInt` compared with
+/// a number and a `%d` of an `any`.
+const ROWS: &str = "function* g(): Generator<number> {\n  yield 1;\n}\n\
+    function main() {\n  console.log(BigInt(\"7\"));\n  const o = { f: 1 };\n  \
+    console.log(JSON.stringify(o, [\"f\"]));\n  console.log(JSON.stringify(o, null, 2));\n  \
+    const w: Generator<number, Error> = g();\n  for (const x of w) {\n    console.log(x);\n  }\n  \
+    const xs = [1, 2, 3];\n  const i: number = 1;\n  console.log(xs[i]);\n  \
+    console.log((255).toString(16));\n  console.log(BigInt(10) < 11);\n  const v: any = 3;\n  \
+    console.log(\"%d!\", v);\n}\n";
+
+/// Each row sema found by a literal name (`bigIntOfString`, `jsonKeys`, `jsonSpaceOfNumber`,
+/// `generatorWiden`) or through a lookup with a fallback (`floatIndex`, `f64ToString`), renamed
+/// in std, is an internal error, not a user error or a program built another way.
+#[test]
+fn a_row_sema_found_by_name_missing_is_an_ice() {
+    let src = format!("{ITERATION}{PRELUDE_ON_USE}{ROWS}");
+    let err = check_renamed(
+        &src,
+        &[
+            ("std/prelude/bigint/convert", "function bigIntOfString("),
+            ("std/prelude/json/layout", "function jsonKeys("),
+            ("std/prelude/json/layout", "function jsonSpaceOfNumber("),
+            ("std/prelude/iter", "function* generatorWiden<"),
+            ("std/lang/hooks/number", "function floatIndex("),
+            ("std/lang/hooks/number", "function f64ToString("),
+        ],
+    );
+    for hook in [
+        "bigIntOfString",
+        "jsonKeys",
+        "jsonSpaceOfNumber",
+        "generatorWiden",
+        "floatIndex",
+        "f64ToString",
+    ] {
+        assert!(
+            err.contains(&format!("ICE: std's `{hook}`")),
+            "no internal error for the missing `{hook}`:\n{err}"
+        );
+    }
+}
+
+/// A missing row is reported once, by its internal error alone: not again at a second lookup
+/// of one call (`JSON.stringify` with a replacer function looks `jsonStringifyReplaced` up for
+/// its type and for its call), and not followed by the user errors the fallbacks gave (a float
+/// index's, `BigInt(10) < 11`'s mismatched types, `console.log`'s missing prelude).
+#[test]
+fn a_missing_row_is_reported_once_and_alone() {
+    let src = format!(
+        "{ITERATION}{PRELUDE_ON_USE}import \"velt/lang/hooks/json_replace\";\n{}",
+        ROWS.replace(
+            "console.log(JSON.stringify(o, [\"f\"]));",
+            "console.log(JSON.stringify(o, (k: string, v: JsonValue) => v));",
+        )
+    );
+    let err = check_renamed(
+        &src,
+        &[
+            (
+                "std/lang/hooks/json_replace",
+                "function jsonStringifyReplaced<",
+            ),
+            ("std/lang/hooks/number", "function floatIndex("),
+            (
+                "std/prelude/bigint/convert",
+                "function bigIntCompareNumber(",
+            ),
+            ("std/prelude/console_format", "function consoleNumber("),
+        ],
+    );
+    for hook in [
+        "jsonStringifyReplaced",
+        "floatIndex",
+        "bigIntCompareNumber",
+        "consoleNumber",
+    ] {
+        let n = err.matches(&format!("ICE: std's `{hook}`")).count();
+        assert_eq!(n, 1, "`{hook}` reported {n} times:\n{err}");
+    }
+    for after in [
+        "array index must be an integer",
+        "mismatched types",
+        "needs the prelude",
+    ] {
+        assert!(
+            !err.contains(after),
+            "`{after}` after the internal errors:\n{err}"
         );
     }
 }

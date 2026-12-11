@@ -22,6 +22,14 @@ macro_rules! with_inspect_layout_hooks {
             /// role from `inspectLayout`).
             inspect_layout_text => lang_hooks_inspect_layout_text, "inspectLayoutText",
                 sig((&string, u64) -> string), prebuilt;
+            /// `inspect_layout` for a value at `%o`'s depth (a `%o` argument): Node's `compact`
+            /// rule, which only such a value reaches, is checked too.
+            inspect_layout_hidden => lang_hooks_inspect_layout, "inspectLayoutHidden",
+                sig((&mut string, u64) -> void), lowered, constructs(FormatHidden);
+            /// `inspect_layout_text` for a value at `%o`'s depth (called by role from
+            /// `inspectLayoutHidden`).
+            inspect_layout_text_hidden => lang_hooks_inspect_layout_text,
+                "inspectLayoutTextHidden", sig((&string, u64) -> string), prebuilt;
             /// The text from byte `start` to the end of the builder is what a custom inspect returned:
             /// the layout keeps it as one piece.
             inspect_atom => lang_hooks_inspect_layout_text, "inspectAtom", sig((&string, u64) -> void),
@@ -33,6 +41,10 @@ macro_rules! with_inspect_layout_hooks {
             /// After a user's custom inspect: the pieces `inspect_atoms_save` saved, back.
             inspect_atoms_restore => lang_hooks_inspect_layout_text, "inspectAtomsRestore",
                 sig((u64) -> void), lowered, fallback, constructs(Format, Dynamic), prebuilt;
+            /// `by` bytes were inserted at byte `at` of the builder (a `<ref *N> ` prefix): the
+            /// pieces from there on move with their text (called by role from `inspectLeave`).
+            inspect_atoms_shift => lang_hooks_inspect_layout_text, "inspectAtomsShift",
+                sig((u64, u64) -> void), prebuilt;
         }
     };
 }

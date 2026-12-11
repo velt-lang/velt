@@ -26,11 +26,15 @@ impl FnLower<'_, '_> {
             hir::Callee::Def(def, targs) => match self.cx.hir.def(*def) {
                 hir::Def::Fn(f) => {
                     self.note_std_call(*def, f.span);
+                    self.check_undefined_receiver(*def, args);
                     let targs: Vec<TyId> = targs.iter().map(|&t| self.sub(t)).collect();
                     if let Some(v) = self.type_test_call(*def, &targs, args) {
                         return v;
                     }
                     if let Some(v) = self.builder_append_literal(&f.name, args) {
+                        return v;
+                    }
+                    if let Some(v) = self.std_builder_call(&f.name, args) {
                         return v;
                     }
                     // `join` of symbols in a `try` (template/symbol_join.rs).
@@ -84,6 +88,11 @@ impl FnLower<'_, '_> {
                     self.switch_to(dead);
                     let vt = self.cx.ty(ty);
                     return self.zero_value(vt);
+                }
+                let want = self.sub(ty);
+                if let Some(v) = self.param_field_routed((*iface, *slot), recv, (recv_ty, want)) {
+                    // A typed proxy's field, its trap's error routed (proxy_routed.rs).
+                    return v;
                 }
                 let iargs: Vec<TyId> = iface_args.iter().map(|&t| self.sub(t)).collect();
                 let (def, mut targs) = self.resolve_param_method(*iface, &iargs, *slot, recv_ty);
@@ -226,7 +235,7 @@ impl FnLower<'_, '_> {
             let (symbol, ret) = (x.symbol.clone(), x.ret);
             return self.sched_extern(&symbol, args, ret);
         }
-        if let Some(v) = self.strbuf_extern(&x.symbol, args) {
+        if let Some(v) = self.std_builder_call(&x.symbol.clone(), args) {
             return v;
         }
         let foreign = x
@@ -382,8 +391,7 @@ impl FnLower<'_, '_> {
         // until the call takes them (`pending_owned`).
         let mut pending: Vec<Place> = vec![];
         // Where each argument's operands start, and which went in a register already.
-        let mut starts = vec![];
-        let mut in_reg = vec![];
+        let (mut starts, mut in_reg) = (vec![], vec![]);
         for (i, ((a, mode), later)) in args.iter().zip(modes).zip(later).enumerate() {
             starts.push(argv.len());
             self.owner_write = false;

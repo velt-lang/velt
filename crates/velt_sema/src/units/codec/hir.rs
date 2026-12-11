@@ -24,8 +24,10 @@ structs! {
     HostImport { module, params, ret }
     AdtDef {
         name, kind, generics, fields, is_copy, declared_struct, c_struct, c_type, private_fields,
-        opaque, base, inherited_inits, ctor, dispose, to_string, to_json, inspect, vtable, span,
+        opaque, base, inherited_inits, ctor, dispose, to_string, to_json, inspect, accessors, vtable,
+        span,
     }
+    AccessorDef { name, get, set }
     FieldDef { name, ty, default, optional, private, presence, hidden, cell, weak }
     FieldInit { field, depth, at, init }
     EnumDef { name, generics, variants, is_copy, is_union, span }
@@ -61,6 +63,7 @@ enums! {
         3 => Enum(a),
         4 => Global(a),
         5 => Interface(a),
+        6 => Absent,
     }
     AdtKind {
         0 => Struct,
@@ -349,6 +352,11 @@ enums! {
     @fielded FnWrapped {
         0 => Local(a),
         1 => Fn(a, b),
+        2 => Rest(a),
+        3 => Hidden(a),
+        4 => Entry(a),
+        5 => HiddenLocal(a, b),
+        6 => HiddenFn(a, b, c),
     }
     @fielded FreshClosure {
         0 => New(a),
@@ -475,6 +483,7 @@ enums! {
         98 => StrCharCodeAt,
         99 => AddressLoad,
         100 => AddressStore,
+        103 => SpreadLen,
         106 => AtomicAddress,
         107 => FutPoll,
         108 => FutDrop,
@@ -593,6 +602,7 @@ enums! {
         223 => WeakRead,
         224 => StrBorrowedWords,
         225 => CArrived,
+        226 => PromiseLazy,
         227 => AnyZeroSign,
         228 => IsExactClass,
         229 => KeyOf,
@@ -614,8 +624,13 @@ enums! {
         245 => KeyOrderWord,
         246 => KeyOrderSet,
         247 => ConcatToString,
-        248 => PromiseLazy,
-        // 249..=255 are the tags left (a `u8`).
+        248 => RawRealloc,
+        249 => AddressCopy,
+        250 => CFunctionOf,
+        251 => CFunctionCall,
+        253 => IsRestWrapper,
+        254 => RestOf,
+        // 252 is taken by an open change; 255 is the tag left (a `u8`).
     }
 }
 

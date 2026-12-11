@@ -292,7 +292,7 @@ for that before any matcher runs.
 
 `matchAll`, `match` with `g` and `replace` with `g` find every match in one call (`findAll`), so
 a literal pattern scans the subject once, and `replace` appends the text between two matches to
-one buffer from the subject's own bytes, by their address (`velt_rt_strbuf_push_bytes`, as is a
+one buffer from the subject's own bytes, by their address (`pushText`, as is a
 plain replacement's text), not through an array made per piece. The byte every match has is
 looked for once per call there, not once per match: each search's own scan finds its place.
 A function that takes the search memory and the subject together has the subject copied for

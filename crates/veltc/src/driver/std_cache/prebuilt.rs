@@ -43,7 +43,7 @@
 //! cannot be pinned is a miss, and the build loads the module.
 //!
 //! **Which builds.** Executables built with the std cache on (`std_cache::wanted`, not with
-//! `VELT_STD_OBJECT=0`) or for WebAssembly (the executor's object, `prebuilt::for_target`), and
+//! `VELT_STD_OBJECT=0`) or for WebAssembly (the objects its builds link, `prebuilt::for_target`), and
 //! `velt check` and `velt dev`'s JIT, which look the objects up as a debug build would and link
 //! nothing; the JIT calls them in a shared library it loads ([`jit`]). Not a source generator host.
 
@@ -56,6 +56,7 @@ use velt_common::std_hooks::{prebuilt, HOOKS};
 use velt_vir::vir;
 
 use super::Use;
+use crate::driver::heap_hooks::ObjectHeap;
 use crate::driver::{BuildError, BuildOptions, OutputPaths, Session};
 
 /// The build cache's kind for prebuilt hook modules' objects.
@@ -111,11 +112,16 @@ pub(crate) struct Finder {
     linking: bool,
     /// Per object (its table entry, `prebuilt::object_of`): what was found, `None` for a miss.
     seen: Mutex<HashMap<&'static str, Option<Found>>>,
+    /// How the toolchain's objects are checked against their manifests in this build.
+    check: super::shipped::Check,
     /// `velt dev`'s JIT: it calls the objects in the library it loads ([`jit`]).
     jit: Option<jit::Library>,
     /// The objects are for a debug runtime (`driver::debug_runtime`: the program's, or `velt`'s for
     /// the JIT), whose builds load std's `debug-runtime` variants: in the key and the toolchain's line.
     debug_runtime: bool,
+    /// How the objects allocate: as the program does, through std's hooks or its checking
+    /// allocator, or through the runtime's allocator (`driver::heap_hooks::prebuilt_heap`).
+    heap: ObjectHeap,
 }
 
 impl Finder {
@@ -131,8 +137,8 @@ impl Finder {
         let wasm = velt_codegen_llvm::is_wasm(&opts.target());
         let off = std::env::var("VELT_STD_OBJECT").is_ok_and(|v| v == "0");
         let wanted = match linking {
-            // WebAssembly uses no std cache, but links the executor's object (`prebuilt::for_target`)
-            // into an executable as a native build links any: debug or release, with `-g` too
+            // WebAssembly uses no std cache, but links prebuilt objects (`prebuilt::for_target`)
+            // into an executable as a native build does: debug or release, with `-g` too
             // (it has no lines to step through), not for `--report numbers` or `--host`.
             true if wasm => !off && !opts.report_numbers && opts.host.is_none(),
             true => super::wanted(opts) != Use::Off,
@@ -157,6 +163,7 @@ impl Finder {
             .unwrap_or_default();
         // The JIT's runtime is `velt`'s own; a program's, the one it links.
         let debug_runtime = crate::driver::debug_runtime(jit);
+        let heap = crate::driver::heap_hooks::prebuilt_heap(opts.release, jit, &target);
         // The toolchain's objects are for the target's default CPU, and for one kind of runtime,
         // which their manifests' compiler line says (`shipped::compiler_line`).
         let shipped = match (&cpu, std::env::current_exe()) {
@@ -174,6 +181,16 @@ impl Finder {
             .part(cpu.as_deref().unwrap_or("").as_bytes())
             .part(std_root.as_os_str().as_encoded_bytes())
             .part(&[u8::from(debug_runtime)]);
+        // Only where they do: the keys of the other objects stay as they were.
+        match heap {
+            ObjectHeap::Runtime => {}
+            ObjectHeap::Hooks => {
+                base.part(b"heap-hooks");
+            }
+            ObjectHeap::Checks => {
+                base.part(b"heap-checks");
+            }
+        }
         Some(Finder {
             cache,
             manifests,
@@ -184,8 +201,10 @@ impl Finder {
             cpu,
             linking,
             seen: Mutex::default(),
+            check: super::shipped::Check::new(cache),
             jit: None,
             debug_runtime,
+            heap,
         })
     }
 
@@ -200,9 +219,8 @@ impl Finder {
         let object = prebuilt::object_of(h.module_entry, wasm);
         // A JS host's turns are in the object for a JS host only (`prebuilt::HOST_MODULES`).
         let host_only = prebuilt::HOST_MODULES.contains(&h.module_entry);
-        if !prebuilt::for_target(object, wasm)
-            || host_only && !super::prebuilt_object::js_host(&self.target)
-        {
+        let js_host = super::prebuilt_object::js_host(&self.target);
+        if !prebuilt::for_target(object, wasm, js_host) || host_only && !js_host {
             return false;
         }
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
@@ -243,24 +261,23 @@ impl Finder {
     }
 
     /// The toolchain's object of module `module_entry`, when it is this compiler's and compiled
-    /// from the std files as they are now (`shipped::find`). With the cache on it is stored
-    /// there under this install's key, and what the build links is the cache's, as for any
-    /// object; with the cache off, the toolchain's file itself (nothing collects it, so it is
-    /// not pinned).
+    /// from the std files as they are now (`shipped::find`). The build links the toolchain's
+    /// file itself, with the cache on or off: nothing collects it, so it is not pinned, and a
+    /// copy in the cache would cost a first build its writes and checks (about 15 ms of a first
+    /// build that takes six objects) to save a later build nothing it measures.
     fn shipped(&self, module_entry: &str) -> Option<Found> {
-        let dir = self.shipped.as_ref()?;
-        let compiler = super::shipped::compiler_line(self.debug_runtime);
-        let s = super::shipped::find(dir, module_entry, &self.std_root, &compiler, &self.target)?;
+        let dir = super::shipped::heap_dir(self.shipped.as_ref()?, self.heap);
+        let compiler = super::shipped::compiler_line(self.debug_runtime, self.heap);
+        let s = super::shipped::find(
+            &self.check,
+            &dir,
+            module_entry,
+            &self.std_root,
+            &compiler,
+            &self.target,
+        )?;
         if !s.tls.is_empty() && !shares_thread_locals(&self.target) {
             return None;
-        }
-        if self.adopt(module_entry, &s).is_some() {
-            if let Some(found) = self.cached(module_entry) {
-                return Some(Found {
-                    shipped: true,
-                    ..found
-                });
-            }
         }
         Some(Found {
             object: s.object,
@@ -271,25 +288,6 @@ impl Finder {
             shipped: true,
             _pinned: None,
         })
-    }
-
-    /// Store the toolchain's object `s` of module `module_entry` in the cache, with a manifest
-    /// under this install's lookup key, as a fill stores one it compiled. `None` with the cache
-    /// off, or when it cannot be stored.
-    fn adopt(&self, module_entry: &str, s: &super::shipped::Shipped) -> Option<()> {
-        let cache = self.cache?;
-        let key = self.lookup_key(module_entry);
-        let object_key = object_key(&key, &s.files);
-        // The bytes `shipped::find` checked against the manifest's hash.
-        super::compile::store_kind(cache, KIND, &object_key, &s.bytes)?;
-        let manifest = Manifest {
-            object: object_key.hex(),
-            entries: s.entries.clone(),
-            files: s.files.clone(),
-            tls: s.tls.clone(),
-            statics: s.statics.clone(),
-        };
-        write_atomically(&self.manifest_path(&key), &manifest.render()).ok()
     }
 
     /// The object of module `module_entry` when the cache holds one for the std files as they
@@ -380,7 +378,8 @@ impl Finder {
     fn fill_one(&self, module_entry: &str) -> Result<(), String> {
         let cache = self.cache.ok_or("the build cache is off")?;
         let cpu = self.cpu.as_deref();
-        let built = super::prebuilt_object::build(module_entry, &self.std_root, &self.target, cpu)?;
+        let (root, target) = (&self.std_root, &self.target);
+        let built = super::prebuilt_object::build(module_entry, root, target, cpu, self.heap)?;
         let key = self.lookup_key(module_entry);
         let object_key = object_key(&key, &built.files);
         let stored = super::compile::store_kind(cache, KIND, &object_key, &built.object);
@@ -533,10 +532,25 @@ fn unchanged(entry: &str) -> Option<Option<String>> {
 }
 
 /// The build-stamp `file` entry of the std file at `path` holding `src`.
-pub(super) fn file_entry(path: &Path, src: &str) -> String {
-    let (size, time) = vpm::probe::stat(path).unwrap_or_default();
+pub(crate) fn file_entry(path: &Path, src: &str) -> String {
     let hash = vpm::probe::content_hash(src.as_bytes());
-    format!("file {hash} {size} {time}\t{}", path.display())
+    let stat = vpm::probe::stat(path);
+    file_entry_of(
+        path,
+        &hash,
+        stat.filter(|&(_, t)| vpm::probe::is_settled(t)),
+    )
+}
+
+/// The build-stamp `file` entry of the file at `path` with contents hashing to `hash` and size
+/// and time `stat`: `None` where the time was not settled (`vpm::probe::is_settled`) when its
+/// contents were read, so the file is hashed when the entry is checked (it may have been written
+/// again with that size and time).
+pub(super) fn file_entry_of(path: &Path, hash: &str, stat: Option<(u64, u128)>) -> String {
+    match stat {
+        Some((size, time)) => format!("file {hash} {size} {time}\t{}", path.display()),
+        None => format!("file {hash}\t{}", path.display()),
+    }
 }
 
 /// What a manifest holds (module docs).
@@ -676,26 +690,6 @@ pub(in crate::driver) fn found(
     }
     found
 }
-
-/// After lowering a program that may link prebuilt objects (`sess.prebuilt`, what the check
-/// found): the hooks objects call out to (`prebuilt::calls_out`) exported under their own
-/// symbols, with no facts about their pointers from the program's calls, before the optimizer,
-/// which then keeps each whole (it may still inline it into the program's own callers).
-pub(in crate::driver) fn export_calls_out(sess: &Session, program: &mut vir::Program) {
-    if sess.prebuilt.is_empty() {
-        return;
-    }
-    for h in prebuilt::calls_out() {
-        let symbol = velt_vir::mangle::mangle(&h.qualified());
-        let defined =
-            (program.funcs.iter_mut()).find(|f| f.symbol == symbol && !f.blocks.is_empty());
-        if let Some(f) = defined {
-            f.linkage = vir::Linkage::Export;
-            super::prebuilt_object::unknown_callers(f);
-        }
-    }
-}
-
 /// After `program` (for `target`) is optimized: the objects of the prebuilt modules it calls
 /// into, placed for the link after the std cache's own (`hook<n>.<ext>`, linked or copied as
 /// those are), in `sess.std_objects`, and their thread-local values' externs and the process
@@ -715,7 +709,7 @@ pub(in crate::driver) fn link(
     if objects.is_empty() {
         return Ok(());
     }
-    if let Some(missing) = (prebuilt::calls_out().filter(|_| !wasm))
+    if let Some(missing) = (prebuilt::calls_out())
         .map(|h| velt_vir::mangle::mangle(&h.qualified()))
         .find(|s| {
             !(program.funcs.iter()).any(|f| &f.symbol == s && f.linkage != vir::Linkage::Internal)
@@ -766,10 +760,11 @@ pub(crate) fn warm(opts: &BuildOptions) -> Vec<(String, Result<bool, String>)> {
     // It links nothing: nothing to pin.
     finder.linking = false;
     let wasm = velt_codegen_llvm::is_wasm(&finder.target);
+    let host = super::prebuilt_object::js_host(&finder.target);
     let mut modules: Vec<&'static str> = (HOOKS.iter())
         .filter(|h| h.prebuilt)
         .map(|h| prebuilt::object_of(h.module_entry, wasm))
-        .filter(|&object| prebuilt::for_target(object, wasm))
+        .filter(|&object| prebuilt::for_target(object, wasm, host))
         .collect();
     modules.sort_unstable();
     modules.dedup();

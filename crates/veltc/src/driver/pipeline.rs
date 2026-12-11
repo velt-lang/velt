@@ -6,10 +6,13 @@ use super::BuildError;
 /// so the modules are parsed on it instead of each on a thread of its own.
 const PIPELINE_STACK_BYTES: usize = 256 << 20;
 
-/// Run a pipeline stage on the dedicated large-stack thread.
+/// Run a pipeline stage on the dedicated large-stack thread. The build cache's small entries it
+/// stores (compiled functions, parsed std modules) are written together when it ends
+/// ([`velt_build_cache::Cache::batch`]), before `velt run` starts the program.
 pub(super) fn on_pipeline_thread<T: Send>(
     stage: impl FnOnce() -> Result<T, BuildError> + Send,
 ) -> Result<T, BuildError> {
+    let _batch = crate::build_cache::cache().map(|c| c.batch());
     std::thread::scope(|s| {
         let parse_here = || velt_syntax::with_stack_of(PIPELINE_STACK_BYTES, stage);
         let spawned = std::thread::Builder::new()

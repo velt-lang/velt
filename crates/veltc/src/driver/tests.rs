@@ -130,6 +130,7 @@ fn timings_show_each_recording_of_a_stage_its_own_memory() {
     let mb = |n: usize| memory::Reading {
         rss: n << 20,
         peak: n << 20,
+        cpu: None,
     };
     let mut sess = Session::new();
     for stage in ["generate", "jit", "generate", "link"] {
@@ -149,4 +150,72 @@ fn timings_show_each_recording_of_a_stage_its_own_memory() {
         "",
     ];
     assert_eq!(ends, want, "{text}");
+}
+
+/// A stage's CPU time is what the process used from the end of the stage before to its own end;
+/// the total's, all it used.
+#[test]
+fn timings_show_each_stage_its_cpu_time() {
+    let at = |cpu_ms: u64| memory::Reading {
+        rss: 1 << 20,
+        peak: 1 << 20,
+        cpu: Some(Duration::from_millis(cpu_ms)),
+    };
+    let mut sess = Session::new();
+    for stage in ["parse", "sema", "codegen"] {
+        sess.timings.push((stage, Duration::ZERO));
+    }
+    sess.memory = vec![("parse", at(10)), ("sema", at(25)), ("codegen", at(85))];
+    let text = sess.render_timings();
+    let ends: Vec<_> = text
+        .lines()
+        .map(|l| l.split("ms").skip(1).collect::<Vec<_>>().join("ms"))
+        .collect();
+    let want = [
+        "  (cpu 10 ms, rss 1 MB, peak 1 MB)",
+        "  (cpu 15 ms, rss 1 MB, peak 1 MB)",
+        "  (cpu 60 ms, rss 1 MB, peak 1 MB)",
+        "  (cpu 85 ms)",
+    ];
+    assert_eq!(ends, want, "{text}");
+}
+
+/// `--timings` names the clang that compiled the LLVM backend's units, under the codegen line, and
+/// says nothing of one when no clang ran.
+#[test]
+fn timings_name_the_clang_that_compiled() {
+    let mut sess = Session::new();
+    sess.timings.push(("codegen", Duration::ZERO));
+    assert!(!sess.render_timings().contains("compiled by"));
+    sess.clang = Some("zig 0.17.1 clang version 22.1.8".into());
+    let text = sess.render_timings();
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(lines[0].starts_with("velt: codegen"), "{text}");
+    assert_eq!(
+        lines[1], "velt:   compiled by zig 0.17.1 clang version 22.1.8",
+        "{text}"
+    );
+}
+
+/// A std module the type checker demands loads on its thread, which the build's recording is not
+/// on: it is recorded all the same, with the size and time it was read at, so the stamp neither
+/// hashes it when written nor each time it is checked.
+#[test]
+fn a_module_the_check_demands_is_recorded_with_its_size_and_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let opts = BuildOptions {
+        input: dir.path().join("main.velt"),
+        root_source: Some(
+            "function main() {\n  console.log(\"abcabc\".indexOf(\"ca\"));\n}\n".into(),
+        ),
+        ..Default::default()
+    };
+    let mut sess = Session::new();
+    let (program, seen) = compile_for_jit_noted(&mut sess, &opts);
+    assert!(program.is_ok(), "{}", sess.render_diagnostics());
+    let read = (seen.read.iter())
+        .find(|(p, _)| std::path::Path::new(p).ends_with("lang/string/search.velt"))
+        .map(|(_, r)| r);
+    let read = read.unwrap_or_else(|| panic!("not recorded: {:?}", seen.read.keys()));
+    assert!(read.stat.is_some(), "{read:?}");
 }

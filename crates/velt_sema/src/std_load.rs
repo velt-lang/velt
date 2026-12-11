@@ -79,6 +79,7 @@ pub fn iteration_module(path: &str) -> bool {
         iter_helpers::SLICES,
         for_any::MODULE,
         for_any::VALUES,
+        for_any::GENERATORS,
     ]
     .contains(&path)
 }

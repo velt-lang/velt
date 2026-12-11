@@ -1,0 +1,237 @@
+//! The generator host of std's generators that comes with the toolchain: what [`super::host`]
+//! runs when the build cache has no host of its own yet, so a first build that uses `JSON.parse`
+//! or `JSON.stringify` (before `velt cache warm` has run, or in CI, where it doesn't) does not
+//! compile and link one (0.6-0.9 s).
+//!
+//! ```text
+//! <prefix>/lib/generate-host/<target>/<source key>/host
+//! <prefix>/lib/generate-host/<target>/<source key>/manifest
+//! ```
+//!
+//! - The source key is the hash of the host's source (the generator modules it serves): std's
+//!   generators get one host per declaring module (`run.rs`), so the host every program using
+//!   JSON needs is one, made when a release is packaged ([`ship`], `velt cache generator-host
+//!   --out <prefix>/lib/generate-host`).
+//! - The manifest names nothing of a machine: the compiler's version line, the host's hash, and
+//!   each std file the host's build read, as its content hash and its path below the std root.
+//! - **Found** ([`find`]) by an installed `velt` only (`<prefix>/bin/velt` with `<prefix>/std` as
+//!   its std root), for a host of std's generators (its root beside the std root), when the
+//!   manifest's version line is this compiler's, the host's bytes hash as it says, and every std
+//!   file hashes as it says now (checked as hook objects are: [`Check`]): a toolchain whose std
+//!   was edited builds its own host, as without a shipped one. The files become the host's inputs ([`super::host::Host`]), so the
+//!   program's build stamp and the output cache see them as they see a built host's.
+//! - Never copied into the build cache: a host the cache builds later is found there first.
+
+use std::path::{Path, PathBuf};
+
+use crate::driver::std_cache::shipped::{host_compiler_line, relative, Check};
+
+/// The first line of a manifest; one of another form finds nothing.
+const HEADER: &str = "velt shipped generator host 1";
+/// Its last line: a manifest cut short lacks it.
+const END: &str = "end";
+
+/// Set for the `velt check` [`ship`] runs: it must build the host, not run the one the
+/// toolchain already carries (packaging into a prefix that has one).
+const BUILD_ENV: &str = "VELT_GENERATE_HOST_BUILD";
+
+/// The executable's name.
+pub(super) const EXE: &str = if cfg!(windows) { "host.exe" } else { "host" };
+
+/// What a manifest holds.
+#[derive(Debug, PartialEq, Eq)]
+struct Manifest {
+    compiler: String,
+    host: String,
+    /// (content hash, path below the std root).
+    files: Vec<(String, String)>,
+}
+
+impl Manifest {
+    fn parse(text: &str) -> Option<Manifest> {
+        let mut lines = text.lines();
+        if lines.next()? != HEADER {
+            return None;
+        }
+        let compiler = lines.next()?.strip_prefix("compiler ")?.to_string();
+        let host = lines.next()?.strip_prefix("host ")?.to_string();
+        let mut files = vec![];
+        for line in lines {
+            if line == END {
+                return Some(Manifest {
+                    compiler,
+                    host,
+                    files,
+                });
+            }
+            let (hash, rel) = line.strip_prefix("file ")?.split_once(' ')?;
+            files.push((hash.to_string(), rel.to_string()));
+        }
+        None
+    }
+
+    fn render(&self) -> String {
+        let mut s = format!("{HEADER}\ncompiler {}\nhost {}\n", self.compiler, self.host);
+        for (hash, rel) in &self.files {
+            s.push_str(&format!("file {hash} {rel}\n"));
+        }
+        s.push_str(END);
+        s.push('\n');
+        s
+    }
+}
+
+/// The key a host of source `src` is shipped under.
+pub(super) fn source_key(src: &str) -> String {
+    vpm::probe::content_hash(src.as_bytes())[..32].to_string()
+}
+
+/// Where an installed `velt` keeps its shipped hosts: `<prefix>/lib/generate-host/<target>`,
+/// when the running `velt` is `<prefix>/bin/velt` and `std_root` is `<prefix>/std`.
+fn dir_of(exe: &Path, std_root: &Path) -> Option<PathBuf> {
+    let bin = exe.parent()?;
+    if bin.file_name()? != "bin" {
+        return None;
+    }
+    let prefix = bin.parent()?;
+    if prefix.join("std") != std_root {
+        return None;
+    }
+    let target = velt_codegen_llvm::host_triple();
+    let dir = prefix.join("lib").join("generate-host").join(target);
+    dir.is_dir().then_some(dir)
+}
+
+/// The shipped host of source `src` whose root is `root`, with its inputs as build-stamp `file`
+/// entries of the std files as they are now (module docs).
+pub(super) fn find(root: &Path, src: &str) -> Option<(PathBuf, Vec<String>)> {
+    if std::env::var_os(BUILD_ENV).is_some() {
+        return None;
+    }
+    let std_root = velt_loader::std_root()?;
+    if root.parent()? != std_root {
+        return None;
+    }
+    let dir = dir_of(&std::env::current_exe().ok()?, &std_root)?;
+    let check = Check::new(crate::build_cache::cache());
+    let dir = dir.join(source_key(src));
+    find_in(&check, &dir, &std_root, &host_compiler_line())
+}
+
+/// [`find`] in the host directory `dir`, for the std at `std_root` and version line `compiler`,
+/// checked by `check`.
+fn find_in(
+    check: &Check,
+    dir: &Path,
+    std_root: &Path,
+    compiler: &str,
+) -> Option<(PathBuf, Vec<String>)> {
+    let path = dir.join("manifest");
+    let text = std::fs::read_to_string(&path).ok()?;
+    let manifest = Manifest::parse(&text)?;
+    if manifest.compiler != compiler {
+        return None;
+    }
+    let exe = dir.join(EXE);
+    let files = check.files(
+        &path,
+        &text,
+        &exe,
+        &manifest.host,
+        std_root,
+        &manifest.files,
+    )?;
+    Some((exe, files))
+}
+
+/// Write host `exe` (of source `src`, built from the std at `std_root` reading the files of
+/// build-stamp entries `inputs`) and its manifest into `<out>/<target>/<source key>`.
+fn write(
+    out: &Path,
+    src: &str,
+    exe: &Path,
+    inputs: &[String],
+    std_root: &Path,
+) -> Result<PathBuf, String> {
+    let mut files = vec![];
+    for entry in inputs.iter().filter(|e| e.starts_with("file ")) {
+        files.push(relative(entry, std_root)?);
+    }
+    let said = |path: &Path, e: std::io::Error| format!("{}: {e}", path.display());
+    let bytes = std::fs::read(exe).map_err(|e| said(exe, e))?;
+    let manifest = Manifest {
+        compiler: host_compiler_line(),
+        host: vpm::probe::content_hash(&bytes),
+        files,
+    };
+    let dir = out
+        .join(velt_codegen_llvm::host_triple())
+        .join(source_key(src));
+    std::fs::create_dir_all(&dir).map_err(|e| said(&dir, e))?;
+    let to = dir.join(EXE);
+    std::fs::copy(exe, &to).map_err(|e| said(&to, e))?;
+    let path = dir.join("manifest");
+    std::fs::write(&path, manifest.render()).map_err(|e| said(&path, e))?;
+    Ok(dir)
+}
+
+/// The program [`ship`] checks to have the host built: it uses both of std's JSON generators.
+const PROBE: &str = "class P { x: i64 = 0; }\n\
+    function main() {\n  const p = JSON.parse<P>(\"{\\\"x\\\":1}\");\n  console.log(JSON.stringify(p));\n}\n";
+
+/// `velt cache generator-host --out <dir>`: build the host of std's JSON generators (by checking
+/// a program that uses them, with a build cache of its own) and write it with its manifest into
+/// `<dir>/<target>/<source key>`, as a toolchain carries it in `lib/generate-host`. The user's
+/// build cache is neither read nor written.
+pub(crate) fn ship(out: &Path) -> Result<PathBuf, String> {
+    let std_root = velt_loader::std_root().ok_or("no std root")?;
+    let tmp =
+        Temp(std::env::temp_dir().join(format!("velt-generator-host-{}", std::process::id())));
+    std::fs::create_dir_all(&tmp.0).map_err(|e| format!("{}: {e}", tmp.0.display()))?;
+    let probe = tmp.0.join("probe.velt");
+    std::fs::write(&probe, PROBE).map_err(|e| e.to_string())?;
+    let cache = tmp.0.join("cache");
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let status = std::process::Command::new(exe)
+        .arg("check")
+        .arg(&probe)
+        .env("VELT_BUILD_CACHE", &cache)
+        .env("VELT_STD", &std_root)
+        .env(BUILD_ENV, "1")
+        .status()
+        .map_err(|e| e.to_string())?;
+    if !status.success() {
+        return Err("the program that builds the generator host does not check".into());
+    }
+    let homes: Vec<PathBuf> = std::fs::read_dir(cache.join("generate-host"))
+        .map_err(|e| format!("no generator host was built: {e}"))?
+        .flatten()
+        .map(|e| e.path())
+        .collect();
+    let [home] = homes.as_slice() else {
+        return Err(format!(
+            "{} generator hosts were built, not one",
+            homes.len()
+        ));
+    };
+    let src = std::fs::read_to_string(home.join(super::host::SOURCE))
+        .map_err(|e| format!("the host's source: {e}"))?;
+    let host = home.join(EXE);
+    let stamp = std::fs::read_to_string(crate::driver::stamp::path(&host))
+        .map_err(|e| format!("the host's build stamp: {e}"))?;
+    let inputs = crate::driver::stamp::generator_inputs_of(&stamp, &host);
+    write(out, &src, &host, &inputs, &std_root)
+}
+
+/// A directory of this process's, removed when dropped.
+struct Temp(PathBuf);
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[cfg(test)]
+#[path = "shipped_tests.rs"]
+mod tests;

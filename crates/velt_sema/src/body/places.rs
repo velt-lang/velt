@@ -28,6 +28,20 @@ pub(crate) fn is_path(e: &hir::Expr) -> bool {
     }
 }
 
+/// A place whose read runs no code (no getter or call on the way: `x.f`, `xs[i].f`), so a read
+/// whose value is not needed may be left out (`typeof x.f`, a type known statically).
+pub(crate) fn quiet_place(e: &hir::Expr) -> bool {
+    match &e.kind {
+        H::Local(..) | H::Global(_) => true,
+        H::Field { base, .. } | H::UnwrapSome(base, _) | H::Downcast(base) => quiet_place(base),
+        H::UnwrapVariant { expr: base, .. } => quiet_place(base),
+        H::Index { base, index, .. } => {
+            quiet_place(base) && (quiet_place(index) || matches!(index.kind, H::Lit(_)))
+        }
+        _ => false,
+    }
+}
+
 /// Does pattern `p` bind `l`?
 pub(crate) fn binds(p: &hir::Pat, l: LocalId) -> bool {
     use hir::PatKind as P;

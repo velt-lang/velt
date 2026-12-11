@@ -57,11 +57,16 @@ impl<T> Drop for Noted<T> {
     }
 }
 
-/// The end of a stage's line in `--timings`: its memory, if it was read.
-pub(crate) fn line_end(reading: Option<Reading>) -> String {
-    match reading {
-        Some(r) => format!("  ({})\n", render(r)),
-        None => "\n".to_string(),
+/// The end of a stage's line in `--timings`: the CPU time the stage took (`cpu`: the process's
+/// threads and the children it waited for, such as clang and the linker; against the stage's
+/// wall clock, how many cores it kept busy) and the memory at its end, if they were read.
+pub(crate) fn line_end(reading: Option<Reading>, cpu: Option<std::time::Duration>) -> String {
+    let cpu = cpu.map(|c| format!("cpu {:.0} ms", c.as_secs_f64() * 1e3));
+    match (reading, cpu) {
+        (Some(r), Some(c)) => format!("  ({c}, {})\n", render(r)),
+        (Some(r), None) => format!("  ({})\n", render(r)),
+        (None, Some(c)) => format!("  ({c})\n"),
+        (None, None) => "\n".to_string(),
     }
 }
 
@@ -70,6 +75,8 @@ pub(crate) fn line_end(reading: Option<Reading>) -> String {
 pub struct Reading {
     pub rss: usize,
     pub peak: usize,
+    /// The CPU time the process has used so far ([`cpu_time`]).
+    pub cpu: Option<std::time::Duration>,
 }
 
 /// Windows: `(working set, peak working set)` from kernel32's `K32GetProcessMemoryInfo`, which
@@ -179,7 +186,30 @@ pub fn read() -> Option<Reading> {
     (rss > 0).then_some(Reading {
         rss,
         peak: peak.max(rss),
+        cpu: cpu_time(),
     })
+}
+
+/// The CPU time (user and system) of this process's threads and of the children it waited for.
+#[cfg(unix)]
+fn cpu_time() -> Option<std::time::Duration> {
+    let of = |who| {
+        // SAFETY: `usage` is a properly sized out buffer for `getrusage`.
+        let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+        // SAFETY: a plain query into `usage`.
+        let ok = unsafe { libc::getrusage(who, &mut usage) } == 0;
+        let time = |t: libc::timeval| {
+            std::time::Duration::from_secs(t.tv_sec.max(0) as u64)
+                + std::time::Duration::from_micros(t.tv_usec.max(0) as u64)
+        };
+        ok.then(|| time(usage.ru_utime) + time(usage.ru_stime))
+    };
+    Some(of(libc::RUSAGE_SELF)? + of(libc::RUSAGE_CHILDREN)?)
+}
+
+#[cfg(not(unix))]
+fn cpu_time() -> Option<std::time::Duration> {
+    None
 }
 
 /// `rss 812 MB, peak 900 MB` (whole megabytes).
@@ -199,7 +229,8 @@ mod tests {
         assert_eq!(
             render(Reading {
                 rss: 3 << 20,
-                peak: (5 << 20) + (1 << 19)
+                peak: (5 << 20) + (1 << 19),
+                cpu: None,
             }),
             "rss 3 MB, peak 6 MB"
         );

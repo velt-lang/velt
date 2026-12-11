@@ -212,7 +212,7 @@ impl FnLower<'_, '_> {
             {
                 let name = self.cx.type_name(ty);
                 (
-                    Some(self.cx.class_range(d).0),
+                    Some(self.cx.class_id(d)),
                     format!("{} {name}", article(&name)),
                 )
             }

@@ -3,6 +3,8 @@
 // the prelude's string functions: the environment's variables are read through here, on the
 // executor's path, which must not bring velt/encoding's error classes in.
 
+import { addressLoad, arrayReadAddress } from "velt/lang/intrinsics";
+
 /**
  * The text of the UTF-16 in `units`, up to its first NUL (or its end); a lone surrogate reads as
  * U+FFFD.
@@ -11,14 +13,20 @@ export function wideText(units: u16[]): string {
   let s = "";
   const n = units.length;
   let i: usize = 0;
+  // Read without an index's bounds check (below `n`), whose panic would bring its number
+  // printing into every program that reads a wide string, `process.argv` on Windows too (#4664).
+  // SAFETY: only read, below its length.
+  const at = unsafe { arrayReadAddress(units) };
   while (i < n) {
-    const u = units[i] as u32;
+    // SAFETY: `i` is below `n`.
+    const u = unsafe { addressLoad<u16>(at + 2 * i) } as u32;
     if (u === 0) {
       break;
     }
     i++;
     if (u >= 0xd800 && u < 0xdc00 && i < n) {
-      const low = units[i] as u32;
+      // SAFETY: as above.
+      const low = unsafe { addressLoad<u16>(at + 2 * i) } as u32;
       if (low >= 0xdc00 && low < 0xe000) {
         i++;
         // The pair's halves join into one character.

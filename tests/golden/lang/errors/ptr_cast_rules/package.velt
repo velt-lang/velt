@@ -1,0 +1,8 @@
+import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "ptr-cast-rules",
+  version: "0.1.0",
+  // the pointers here need the platform's C library, unchecked so the goldens need no zig for the headers.
+  native: { c: { c: { unchecked: true } } },
+};

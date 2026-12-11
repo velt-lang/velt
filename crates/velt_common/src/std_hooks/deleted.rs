@@ -31,12 +31,43 @@ pub const DELETED: &[&str] = &[
     "velt_rt_bytes_to_str",
     // #2196: a string's well-formedness (std/lang/string/well_formed.velt), which only std called.
     "velt_rt_str_is_well_formed",
+    // #2196 track K S4: a string's copy and drop (the `str_clone` and `str_drop` hooks,
+    // std/lang/hooks/str_core.velt).
+    "velt_rt_str_clone",
+    "velt_rt_str_drop",
+    // #2196 track K S4 step 2: `s += t` and `a + b` (the `str_append` and `str_concat` hooks,
+    // std/lang/string/append.velt).
+    "velt_rt_str_append",
+    "velt_rt_str_concat",
+    // #2196 track K S4 step 3: lowering's builder is std's (the `strbuf_*` and `str_push_*`
+    // hooks, std/lang/string/builder.velt): the words of short ASCII text, and a boolean's text,
+    // which lowering pushes as a literal.
+    "velt_rt_strbuf_push_words",
+    "velt_rt_strbuf_push_bool",
+    // #2196 track K S4 step 3b: std's own builder calls are std's builder (builder.velt,
+    // builder_push.velt, append.velt).
+    "velt_rt_strbuf_new",
+    "velt_rt_strbuf_adopt",
+    "velt_rt_strbuf_commit",
+    "velt_rt_strbuf_push_str",
+    "velt_rt_strbuf_push_bytes",
+    "velt_rt_strbuf_push_u8s",
+    "velt_rt_strbuf_push_byte",
+    "velt_rt_strbuf_finish",
+    "velt_rt_strbuf_drop",
+    // #2196 track K: a string that owns its bytes (std/lang/string/owned.velt `ownedText`), which
+    // only std called.
+    "velt_rt_str_own",
     // #2196: a string's `==` and its hash as a key (the `str_equals` and `str_hash` hooks,
     // std/lang/hooks/str_key.velt).
     "velt_rt_str_eq",
     "velt_rt_str_hash",
     // #2196: a string's order (the `str_compare` hook, std/lang/hooks/str_order.velt).
     "velt_rt_str_cmp",
+    // #2196: a boolean's text and `Array<string>.join` (the `bool_text` hook,
+    // std/lang/hooks/string.velt; the `string_join` hook, std/lang/string/join.velt).
+    "velt_rt_str_from_bool",
+    "velt_rt_str_join",
     // #2196: `Number(s)` of a string held as `any` (the `str_to_number` hook,
     // std/lang/hooks/string_number.velt), and deep equality's cycle guard (the `deep_eq_enter` and
     // `deep_eq_leave` hooks, std/lang/hooks/deep_eq.velt).
@@ -239,6 +270,18 @@ pub const DELETED: &[&str] = &[
     "velt_rt_process_chdir",
     "velt_rt_memory_rss",
     "velt_rt_memory_heap",
+    // #2196: a string and an object key quoted as Node's `util.inspect` writes them inside a
+    // container (std/lang/hooks/inspect.velt `inspectStr`, `inspectKey`).
+    "velt_rt_strbuf_push_inspect_str",
+    "velt_rt_strbuf_push_inspect_key",
+    // #2196: the table of live views of objects and arrays (std/lang/hooks/views.velt).
+    "velt_rt_view_get",
+    "velt_rt_view_put",
+    "velt_rt_view_remove",
+    "velt_rt_array_view_get",
+    "velt_rt_array_view_put",
+    "velt_rt_array_view_remove",
+    "velt_rt_array_view_cold",
     // #2196: a `Mutex`'s waiting (std/lang/hooks/mutex_slow.velt), and the lock word's
     // initialization, which lowering does.
     "velt_rt_mutex_init",
@@ -247,6 +290,27 @@ pub const DELETED: &[&str] = &[
     // #2196 M1: the thread yield of `velt/sync`'s `Backoff` (std's `#thread-yield`,
     // std/sync/yield_*.velt), which only std called.
     "velt_rt_thread_yield",
+    // #4079: WebAssembly's copies of a `Mutex`'s lock and an `RwLock`'s reads, writes and read
+    // mode, which are std's on every target (std/lang/hooks/mutex.velt, mutex_slow.velt,
+    // rw_read.velt, rw_write.velt, read_mode.velt).
+    "velt_rt_mutex_lock",
+    "velt_rt_mutex_lock_checked",
+    "velt_rt_mutex_unlock",
+    "velt_rt_rwlock_init",
+    "velt_rt_rwlock_read",
+    "velt_rt_rwlock_read_unlock",
+    "velt_rt_rwlock_write",
+    "velt_rt_rwlock_write_unlock",
+    "velt_rt_lk_mode",
+    "velt_rt_lk_write",
+    "velt_rt_lk_leave",
+    "velt_rt_lk_leave_to",
+    "velt_rt_lk_keep_made",
+    "velt_rt_lk_share_made",
+    "velt_rt_lk_kept_again",
+    "velt_rt_lk_kept_before",
+    "velt_rt_free_after_reads",
+    "velt_rt_xfer_keep_shared",
     // #2196: the end of a panic (std/lang/hooks/panic.velt `panicExit`); the runtime's own
     // failures end the same way from Rust.
     "velt_rt_panic",
@@ -254,4 +318,21 @@ pub const DELETED: &[&str] = &[
     // and the location a test case starts without (`clearThrownAt`, which only std called).
     "velt_rt_uncaught_report",
     "velt_rt_clear_throw_loc",
+    // #2196 R-W: velt_rt_wasm's slot of the last throw's location (std's `ThreadLocal` on every
+    // target, std/lang/hooks/thrown_at.velt) and the top-level `await`'s mark, which lowering
+    // gives the executor in Velt on every target (`schedTlaAt`).
+    "velt_rt_set_throw_loc",
+    "velt_rt_throw_loc",
+    "velt_rt_tla_at",
+    // #2196 R-W: whether a descriptor is a terminal on WebAssembly: wasi-libc's `isatty` under
+    // WASI (std/process/tty_posix.velt), never under a JS host (std/process/tty_wasm.velt).
+    "velt_rt_isatty",
+    // #2196 M3a: the process's end is std's (std/lang/hooks/exit.velt `endProcess`), and a JS
+    // host's stdout std's writer over the glue's `write` (std/lang/hooks/out_js.velt).
+    "velt_rt_exit",
+    "velt_rt_write_str",
+    "velt_rt_write_bool",
+    "velt_rt_write_byte",
+    "velt_rt_flush",
+    "velt_rt_stdout_write_bytes",
 ];

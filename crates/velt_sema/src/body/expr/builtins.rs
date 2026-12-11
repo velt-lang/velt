@@ -73,7 +73,8 @@ impl FnCx<'_, '_> {
                     self.check_args_loose(args);
                     return h;
                 }
-                if !self.hidden_global_unsupported(id)
+                if !self.early_reads.contains(&id.span)
+                    && !self.hidden_global_unsupported(id)
                     && !self.unknown_namespace_member(name, id.span)
                     && !self.fn_expr_self_ref(name, id.span)
                 {
@@ -538,16 +539,14 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> hir::Expr {
-        let (name, to) = match self.cx.ty.kind(recv.ty) {
-            TyKind::Int(i) if i.is_signed() => {
-                (velt_common::std_hook!(i64_to_string), self.cx.ty.i64)
-            }
-            TyKind::Int(_) => (velt_common::std_hook!(u64_to_string), self.cx.ty.u64),
-            _ => (velt_common::std_hook!(f64_to_string), self.cx.ty.f64),
+        use velt_common::std_hooks::{hook_index as ix, HOOKS};
+        let (hook, to) = match self.cx.ty.kind(recv.ty) {
+            TyKind::Int(i) if i.is_signed() => (ix::i64_to_string, self.cx.ty.i64),
+            TyKind::Int(_) => (ix::u64_to_string, self.cx.ty.u64),
+            _ => (ix::f64_to_string, self.cx.ty.f64),
         };
-        let Some(crate::ctx::Item::Def(d)) = self.cx.std_def(name) else {
-            self.cx
-                .err("`toString(radix)` needs the prelude (std/prelude)", span);
+        // std without the hook is an ICE (reported by `hook_fn`).
+        let Some(d) = self.cx.hook_fn(&HOOKS[hook], span) else {
             self.check_args_loose(args);
             return self.error_expr(span);
         };

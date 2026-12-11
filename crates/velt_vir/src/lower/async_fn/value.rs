@@ -130,6 +130,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         lw.switch_to(err_bb);
         let ev = lw.cx.view(rty, 1);
         let ep = proj(&proj(&rp, Proj::Cast(ev)), Proj::Field(1));
+        // A rejection that waits for a turn's end came first: reported first (#4271).
+        lw.uncaught_first();
         lw.report_uncaught(&ep, err);
         lw.drop_glue(ep, err);
         lw.exit_uncaught();

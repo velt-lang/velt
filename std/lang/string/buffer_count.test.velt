@@ -1,0 +1,176 @@
+// velt/lang/string (internal): white-box tests of buffer_count.velt and std/lang/hooks/str_core.velt
+// (#2196 track K, S4), run by `velt test std/`: the count of a buffer as copies and drops of its
+// strings change it, a slice's reference counted on the buffer it cuts, `strDrop` of the last
+// reference freeing the buffer (ASCII, with a header, cut by a slice: seen under the checking
+// allocator, which keeps a freed block poisoned), and the free of a buffer with a header bumping
+// the epoch only with its last reference.
+import { describe, expect, it } from "velt/test";
+import {
+  addressLoad,
+  addressStore,
+  rawAlloc,
+  strStoreWords,
+  strWord0,
+  strWord2,
+} from "velt/lang/intrinsics";
+import type { Mut } from "velt/lang/intrinsics/modes";
+import { STR_EPOCH } from "velt/lang/hooks/process_statics";
+import { strDrop } from "velt/lang/hooks/str_core";
+import { release, retain } from "velt/lang/string/buffer_count";
+import { COUNT, HEADER, REMEMBERED } from "velt/lang/string/prefix";
+import { FIELD, OFFSET_SHIFT, SLICE } from "velt/lang/string/value_bits";
+
+/** A string of `n` copies of `piece`, built at run time (a heap string). */
+function built(piece: string, n: i64): string {
+  let s = "";
+  for (let i: i64 = 0; i < n; i++) {
+    s += piece;
+  }
+  return s;
+}
+
+/** The first byte of the text of `s`'s buffer: `s` is a heap string, plain or a slice. */
+function dataOf(s: string): usize {
+  const w2 = strWord2(s);
+  return (strWord0(s) - ((w2 >> OFFSET_SHIFT) & FIELD)) as usize;
+}
+
+/** The count of the buffer whose text is at `data`. */
+function countAt(data: usize): u64 {
+  // SAFETY: a live buffer's count, 8 bytes before its text.
+  return unsafe { addressLoad<u64>(data - COUNT) };
+}
+
+/** A buffer of 16 bytes with a header whose `crumbs` field is `crumbs`, and count `count`. */
+function headerBuffer(crumbs: usize, count: u64): usize {
+  const block = rawAlloc(HEADER + 16);
+  const data = block + HEADER;
+  // SAFETY: the block has the header's three words, then 16 bytes of text.
+  unsafe {
+    addressStore<usize>(block, crumbs);
+    addressStore<u64>(block + 8, 0);
+    addressStore<u64>(data - COUNT, count);
+  }
+  return data;
+}
+
+/** The count of `s`'s buffer while a slice of it is alive. */
+function countWithSlice(s: string): u64 {
+  const t = s.slice(10, 90);
+  expect((strWord2(t) & SLICE) != 0).toBe(true);
+  expect(dataOf(t)).toBe(dataOf(s));
+  return countAt(dataOf(t));
+}
+
+/** The count of `s`'s buffer while a copy of it is alive. */
+function countWithCopy(s: string): u64 {
+  const copies = [s, s];
+  return countAt(dataOf(copies[1]));
+}
+
+describe("a string buffer's count", () => {
+  it("goes up with a retain and back down with a release", () => {
+    const s = built("ab", 50);
+    const data = dataOf(s);
+    expect(countAt(data)).toBe(1);
+    retain(data);
+    retain(data);
+    expect(countAt(data)).toBe(3);
+    release(data, (strWord2(s) & FIELD) as usize, false);
+    expect(countAt(data)).toBe(2);
+    release(data, (strWord2(s) & FIELD) as usize, false);
+    expect(countAt(data)).toBe(1);
+    expect(s.length).toBe(100);
+  });
+
+  it("counts a copy, and the copy's drop gives its reference back", () => {
+    const s = built("cd", 50);
+    expect(countWithCopy(s)).toBe(3);
+    expect(countAt(dataOf(s))).toBe(1);
+  });
+
+  it("counts a slice on the buffer it cuts, and its drop gives the reference back", () => {
+    const s = built("ef", 50);
+    expect(countWithSlice(s)).toBe(2);
+    expect(countAt(dataOf(s))).toBe(1);
+    expect(s.slice(10, 12)).toBe("ef");
+  });
+});
+
+/**
+ * Does the checking allocator run (`VELT_RT_DEBUG_ALLOC=1`, as `velt test std/`'s debug run)? It
+ * keeps a freed block, filled with its poison word, where a read may look.
+ */
+function checking(): bool {
+  return process.env.VELT_RT_DEBUG_ALLOC == "1";
+}
+
+/**
+ * Gives up `s`'s reference through `strDrop`, as lowering's drop of the last copy does, and leaves
+ * the empty string in its place; true when the count word of the buffer whose text was at `data`
+ * no longer reads 1, the count of the reference given up: the block was freed and poisoned (with
+ * the checking allocator; without it, nothing is read and the answer is true).
+ */
+function dropFrees(s: Mut<string>, data: usize): bool {
+  strDrop(s);
+  // SAFETY: the empty string, in place of the reference `strDrop` gave up.
+  unsafe {
+    strStoreWords(s, 0, 0, 0);
+  }
+  if (!checking()) {
+    return true;
+  }
+  // SAFETY: the checking allocator keeps the freed block, poisoned, in its quarantine.
+  return unsafe { addressLoad<u64>(data - COUNT) } != 1;
+}
+
+describe("strDrop of the last reference", () => {
+  it("frees a buffer without a header (ASCII text)", () => {
+    let s = built("ab", 50);
+    const data = dataOf(s);
+    expect(countAt(data)).toBe(1);
+    expect(dropFrees(s, data)).toBe(true);
+    expect(s).toBe("");
+  });
+
+  it("frees a buffer with a header (other text)", () => {
+    let s = built("é", 50);
+    const data = dataOf(s);
+    expect(countAt(data)).toBe(1);
+    expect(dropFrees(s, data)).toBe(true);
+  });
+
+  it("frees the buffer a slice cut, with the slice's reference the last", () => {
+    let s = built("gh", 50);
+    let t = s.slice(10, 90);
+    expect((strWord2(t) & SLICE) != 0).toBe(true);
+    const data = dataOf(s);
+    expect(countAt(data)).toBe(2);
+    strDrop(s);
+    // SAFETY: the empty string, in place of the reference `strDrop` gave up.
+    unsafe {
+      strStoreWords(s, 0, 0, 0);
+    }
+    expect(countAt(data)).toBe(1);
+    expect(dropFrees(t, data)).toBe(true);
+  });
+});
+
+describe("the free of a buffer with a header", () => {
+  it("bumps the epoch with the last reference, not before", () => {
+    const data = headerBuffer(REMEMBERED, 2);
+    const before = STR_EPOCH.load();
+    release(data, 16, true);
+    expect(countAt(data)).toBe(1);
+    expect(STR_EPOCH.load()).toBe(before);
+    release(data, 16, true);
+    expect(STR_EPOCH.load()).toBe(before + 1);
+  });
+
+  it("leaves the epoch alone when nothing named the buffer", () => {
+    const data = headerBuffer(0, 1);
+    const before = STR_EPOCH.load();
+    release(data, 16, true);
+    expect(STR_EPOCH.load()).toBe(before);
+  });
+});

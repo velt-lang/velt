@@ -196,6 +196,24 @@ impl PB {
         f.param("flush", self.t.bool, PassMode::Copy);
         let body = vec![se(call(ext, vec![f.bw(msg)], self.t.never))];
         self.add_fn(f.build(body));
+        // The end of the process (std/lang/hooks/exit.velt `endProcess`), forwarding its code to
+        // the C library's `exit`, which the interpreter ends the program with.
+        let ext = self.declare();
+        self.defs[ext.0 as usize] = Some(Def::ExternFn(ExternFnDef {
+            name: "exit".into(),
+            symbol: "exit".into(),
+            params: vec![self.t.i32],
+            ret: self.t.never,
+            is_async: false,
+            host: None,
+            c: None,
+            is_decorator: false,
+            span: SP,
+        }));
+        let mut f = FB::new(velt_common::std_hook!(process_exit), self.t.never);
+        let code = f.param("code", self.t.i32, PassMode::Copy);
+        let body = vec![se(call(ext, vec![f.cp(code)], self.t.never))];
+        self.add_fn(f.build(body));
         for hook in [
             velt_common::std_hook!(flush_for_exit),
             velt_common::std_hook!(init_output),
@@ -210,7 +228,8 @@ impl PB {
     /// `number_text`, `number_push`, `number_inspect_push`), which a hand-built program has no std
     /// for: each forwards to an extern the interpreter formats with (`velt_test_str_from_f64`,
     /// `velt_test_strbuf_push_f64`, `velt_test_strbuf_push_inspect_f64`), so these tests keep
-    /// printing floats (#2196). Tests of the hooks themselves are goldens.
+    /// printing floats (#2196); and the quoting of strings and keys in containers the same way.
+    /// Tests of the hooks themselves are goldens.
     fn float_hooks(&mut self) {
         let t = self.t;
         let extern_fn = |pb: &mut Self, symbol: &str, params: Vec<TyId>, ret: TyId| {
@@ -248,6 +267,25 @@ impl PB {
             let buf = f.param("buf", t.str, PassMode::BorrowMut);
             let x = f.param("x", t.f64, PassMode::Copy);
             let body = vec![se(call(ext, vec![f.bm(buf), f.cp(x)], t.unit))];
+            self.add_fn(f.build(body));
+        }
+        // A string and an object key inside a container (std/lang/hooks/inspect.velt
+        // `inspectStr`, `inspectKey`), quoted by the interpreter as lowering quotes a literal.
+        for (hook, symbol) in [
+            (
+                velt_common::std_hook!(inspect_str),
+                "velt_test_strbuf_push_inspect_str",
+            ),
+            (
+                velt_common::std_hook!(inspect_key),
+                "velt_test_strbuf_push_inspect_key",
+            ),
+        ] {
+            let ext = extern_fn(self, symbol, vec![t.str, t.str], t.unit);
+            let mut f = FB::new(hook, t.unit);
+            let buf = f.param("buf", t.str, PassMode::BorrowMut);
+            let s = f.param("s", t.str, PassMode::Borrow);
+            let body = vec![se(call(ext, vec![f.bm(buf), f.bw(s)], t.unit))];
             self.add_fn(f.build(body));
         }
     }
@@ -296,10 +334,11 @@ impl PB {
         self.add_fn(f.build(body));
     }
 
-    /// A string's `==`, key hash and order (velt_common `std_hooks.rs` `str_equals`, `str_hash`,
-    /// `str_compare`), which a hand-built program has no std for: each forwards to an extern the
-    /// interpreter compares or hashes the bytes with (`velt_test_str_eq`, `velt_test_str_hash`,
-    /// `velt_test_str_cmp`). Tests of the hooks
+    /// A string's `==`, key hash and order and a boolean's text (velt_common `std_hooks.rs`
+    /// `str_equals`, `str_hash`, `str_compare`, `bool_text`), which a hand-built program has no
+    /// std for: each forwards to an extern the interpreter compares, hashes or writes the bytes
+    /// with (`velt_test_str_eq`, `velt_test_str_hash`, `velt_test_str_cmp`,
+    /// `velt_test_str_from_bool`). Tests of the hooks
     /// themselves load the real std (std/lang/hooks/str_key.test.velt, str_order.test.velt).
     fn str_key_hooks(&mut self) {
         let t = self.t;
@@ -337,11 +376,54 @@ impl PB {
         let b = f.param("b", t.str, PassMode::Borrow);
         let body = vec![ret(Some(call(cmp, vec![f.bw(a), f.bw(b)], i32)))];
         self.add_fn(f.build(body));
+        // A boolean's text (`bool_text`, std/lang/hooks/string.velt).
+        let text = extern_fn(self, "velt_test_str_from_bool", vec![t.bool], t.str);
+        let mut f = FB::new(velt_common::std_hook!(bool_text), t.str);
+        let b = f.param("b", t.bool, PassMode::Copy);
+        let body = vec![ret(Some(call(text, vec![f.cp(b)], t.str)))];
+        self.add_fn(f.build(body));
+    }
+
+    /// A string's copy, drop, append and concatenation, and the builder's hooks
+    /// (std/lang/hooks/str_core.velt), as a build that links their prebuilt object declares them
+    /// (velt_sema `hook_stubs::declared`): externs named by their prebuilt symbols, which the
+    /// interpreter runs.
+    fn str_core_hooks(&mut self) {
+        let t = self.t;
+        let u64 = self.types.intern(TyKind::Int(IntTy::U64));
+        let hooks = [
+            ("str_clone", vec![t.str], t.str),
+            ("str_drop", vec![t.str], t.unit),
+            ("str_append", vec![t.str, t.str], t.unit),
+            ("str_concat", vec![t.str, t.str], t.str),
+            ("strbuf_new", vec![u64], t.str),
+            ("strbuf_adopt", vec![t.str, t.str, u64, t.str], t.bool),
+            ("strbuf_finish", vec![t.str], t.str),
+            ("str_push_text", vec![t.str, u64, u64], t.unit),
+            ("str_push_words", vec![t.str, u64, u64, u64, u64], t.unit),
+            ("str_push_byte", vec![t.str, t.u8], t.unit),
+        ];
+        for (name, params, ret) in hooks {
+            let hook = (velt_common::std_hooks::HOOKS.iter()).find(|h| h.name == name);
+            let symbol = velt_common::std_hooks::prebuilt::symbol(hook.expect("str_core hook"));
+            let ext = self.declare();
+            self.defs[ext.0 as usize] = Some(Def::ExternFn(ExternFnDef {
+                name: symbol.clone(),
+                symbol,
+                params,
+                ret,
+                is_async: false,
+                host: None,
+                c: None,
+                is_decorator: false,
+                span: SP,
+            }));
+        }
     }
 
     /// The cycle hooks of what `console.log` prints (std/lang/hooks/inspect_cycles.velt), which a
     /// hand-built program has no std for: the programs here print no cyclic graph and no
-    /// container of more than 100 entries, so every object is printed (`inspectEnter` is true,
+    /// container of more than 100 entries, and none at `%o`'s depth, so every object is printed (`inspectEnter` is true,
     /// `inspectCircular` false) and the rest write nothing. Tests of the hooks themselves are
     /// goldens (lang/inspect_cycles_std).
     fn inspect_hooks(&mut self) {
@@ -352,6 +434,7 @@ impl PB {
             (velt_common::std_hook!(inspect_circular), true, Some(false)),
             (velt_common::std_hook!(inspect_leave), false, None),
             (velt_common::std_hook!(inspect_more), true, None),
+            (velt_common::std_hook!(inspect_length), true, None),
         ];
         for (hook, with_id, result) in hooks {
             let rty = if result.is_some() { t.bool } else { t.unit };
@@ -399,6 +482,7 @@ impl PB {
         self.float_hooks();
         self.inspect_hooks();
         self.str_key_hooks();
+        self.str_core_hooks();
         self.uncaught_hooks();
         let unchecked = self.unchecked_fallbacks();
         // Sema demands the writers of a program that prints a number; a hand-built program says
@@ -415,8 +499,21 @@ impl PB {
             velt_common::std_hooks::hook_index::inspect_circular,
             velt_common::std_hooks::hook_index::inspect_leave,
             velt_common::std_hooks::hook_index::inspect_more,
+            velt_common::std_hooks::hook_index::inspect_length,
+            velt_common::std_hooks::hook_index::inspect_str,
+            velt_common::std_hooks::hook_index::inspect_key,
             velt_common::std_hooks::hook_index::inspect_save,
             velt_common::std_hooks::hook_index::inspect_restore,
+            velt_common::std_hooks::hook_index::str_clone,
+            velt_common::std_hooks::hook_index::str_drop,
+            velt_common::std_hooks::hook_index::str_append,
+            velt_common::std_hooks::hook_index::str_concat,
+            velt_common::std_hooks::hook_index::strbuf_new,
+            velt_common::std_hooks::hook_index::strbuf_adopt,
+            velt_common::std_hooks::hook_index::strbuf_finish,
+            velt_common::std_hooks::hook_index::str_push_text,
+            velt_common::std_hooks::hook_index::str_push_words,
+            velt_common::std_hooks::hook_index::str_push_byte,
             velt_common::std_hooks::hook_index::str_compare,
         ] {
             hooks_demanded.insert(i);
@@ -437,6 +534,8 @@ impl PB {
             unset_fields: Default::default(),
             freezable: Default::default(),
             changes_held: Default::default(),
+            runs_code: Default::default(),
+            code_written: Default::default(),
             weak_crossed: Default::default(),
             key_orders: Default::default(),
             literal_orders: Default::default(),
@@ -453,6 +552,8 @@ impl PB {
             generator_throw: false,
             nothing_slots: false,
             any_calls_throw: false,
+            proxy_field_errors: false,
+            any_generators: false,
             object: None,
             function: None,
             unknown: None,
@@ -468,6 +569,7 @@ impl PB {
             live: None,
             decorators: Default::default(),
             c_exports: Default::default(),
+            c_callbacks: false,
             generated: Default::default(),
             cpu_targets: Default::default(),
             type_names: Default::default(),

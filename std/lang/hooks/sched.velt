@@ -166,6 +166,11 @@ export function schedFinish(code: i32): void {
  * starts and stays (out of range: a panic with the runtime's message).
  */
 export function schedPinned(worker: i64): void {
+  if (worker === 0 && fg.foreign()) {
+    // A C library's thread: worker 0 exists once the executor starts, whose count may not yet.
+    fg.pinNext(0);
+    return;
+  }
   const e = exec();
   const n = m.ld(m.ld(e + t.E_MAIN) + t.E_COUNT);
   if (worker < 0 || (worker as usize) >= n) {
@@ -173,6 +178,11 @@ export function schedPinned(worker: i64): void {
     panic(
       `spawn: worker ${worker} is out of range (the runtime has ${n} worker${n === 1 ? "" : "s"})`,
     );
+  }
+  if (fg.foreign()) {
+    // Its spawn is made for worker 0's block, whose own next spawn this pin isn't.
+    fg.pinNext(worker as usize);
+    return;
   }
   m.st(e + t.E_PIN, (worker as usize) + 1);
 }
@@ -409,12 +419,12 @@ export function schedUncaughtNow(): void {
   ex.uncaughtNow(exec());
 }
 
-/** The exit after an uncaught error's report: `velt_rt_exit(code)` (sched_exit.velt). */
+/** The exit after an uncaught error's report: `endProcess(code)` (sched_exit.velt). */
 export function schedExit(code: i32): never {
   ex.exitUncaught(code);
 }
 
-/** `velt_rt_tla_at`: the top-level `await` at `site` suspends. */
+/** The top-level `await` at `site` suspends (lowering calls it, velt_vir `async_fn/suspend.rs`). */
 export function schedTlaAt(site: string): void {
   exec();
   end.tlaAt(t.main(), site);

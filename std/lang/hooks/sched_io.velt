@@ -31,7 +31,7 @@
 // several threads run (sched_io_table.velt), since a task may run on a worker other than its
 // home (a borrow, the slot for the task woken next) and several tasks may share a socket.
 
-import { fnAddress, inline, noInline } from "velt/lang/intrinsics";
+import { fnAddress, futDrop, inline, noInline } from "velt/lang/intrinsics";
 import * as r from "#reactor";
 import * as m from "./sched_mem";
 import * as tb from "./sched_io_table";
@@ -124,7 +124,12 @@ export const S_TICK: usize = 152;
  * to the slot once freed, nor to the next socket in it (`deliverOne`).
  */
 export const S_EPOCH: usize = 160;
-export const S_SIZE: usize = 168;
+/**
+ * Its standing wait for an abort signal (std/net/fd_abort.velt), a heap future it owns (dropped
+ * when it is freed), 0: none.
+ */
+export const S_ABORT: usize = 168;
+export const S_SIZE: usize = 176;
 
 /**
  * Source `s`'s tag in its reactor: its slot + 1 in the low 32 bits (never 0, the reactor's own
@@ -383,6 +388,10 @@ function dueFrom(s: usize): void {
   const b = m.ld(s + S_IOB);
   m.pushStack(b + IO_RDUE, s, S_DUE_NEXT);
   m.st(m.ld(b + IO_TICK_AT), 1);
+  // The worker may have looked at its due lists already and be on its way into its reactor's
+  // wait with no timeout (the monitor's turn took the event that would have ended it, #4640):
+  // the wake ends that wait, or the next, and it sends after it (sched_park.velt `park`).
+  r.wake(m.ld(b + IO_REACTOR));
 }
 
 /** An I/O block with no reactor, for a thread that only delivers events (the stall monitor). */
@@ -431,6 +440,7 @@ export function free(s: usize): void {
     m.release(buf, m.ld(s + S_CAP));
   }
   tb.bump(s);
+  dropAbort(s);
   // Its events collected before the close are dropped from now on (`deliverOne`): a source taken
   // without a registration (a child process's record) gets none of them either.
   newTag(s);
@@ -452,6 +462,18 @@ export function free(s: usize): void {
   m.st(s + S_ACCEPTS, 0);
   m.st(s + S_TICK, 0);
   tb.give(s);
+}
+
+/** Drops source `s`'s standing wait for an abort signal (`S_ABORT`; `s` locked), if it has one. */
+export function dropAbort(s: usize): void {
+  const a = m.ld(s + S_ABORT);
+  if (a !== 0) {
+    m.st(s + S_ABORT, 0);
+    // SAFETY: the source's own heap future, not used after.
+    unsafe {
+      futDrop(a);
+    }
+  }
 }
 
 /**
@@ -480,3 +502,21 @@ function rearm(s: usize, bit: u32): void {
 }
 
 /** Wakes every waiter of `s`; each polls again and waits again when it must. */
+
+// For worker 0 lent to a foreign loop (sched_foreign_loop.velt), which waits there instead:
+
+/**
+ * The wait `park` would make, in ms (-1: none): the sooner of `timeoutMs` and the first socket
+ * wait's deadline, 0 when waits just expired (their tasks are queued).
+ */
+export function hostTimeout(b: usize, timeoutMs: i64): i64 {
+  const first = m.ld(b + IO_TIMERS);
+  let wait = wt.expire(b);
+  if (timeoutMs >= 0 && (wait < 0 || timeoutMs < wait)) {
+    wait = timeoutMs;
+  }
+  if (m.ld(b + IO_TIMERS) !== first) {
+    wait = 0;
+  }
+  return wait;
+}

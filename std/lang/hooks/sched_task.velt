@@ -136,6 +136,8 @@ export const E_W_SLEPT: usize = 544;
  * called `afterFirstRun` (sched.velt `schedAwaitTick`, through `E_FIRST_CALL`).
  */
 export const E_FIRST_RUN: usize = 552;
+/** The function that calls that `afterFirstRun`. */
+export const E_FIRST_CALL: usize = 1208;
 /**
  * Worker 0's (sched_monitor.velt): the monitor's clock (ticks), whether it sleeps while every
  * worker does, the word its naps wait on (a hurry), whether it checks watches often, whether
@@ -390,9 +392,7 @@ export const E_YTICK: usize = 1160;
  * `struct timespec` on Linux and macOS, with no thread-local buffer to find.
  */
 export const E_CLOCK: usize = 1168;
-/** The function that calls an inline first run's `afterFirstRun` (with `E_FIRST_RUN`). */
-export const E_FIRST_CALL: usize = 1184;
-export const E_SIZE: usize = 1192;
+export const E_SIZE: usize = 1216;
 /** The spawns of a lazy worker 0's poll that go on `E_PREST`, which the monitor may take. */
 export const PEND_STACKED: usize = 64;
 /** `E_LAZY`'s states. */
@@ -414,7 +414,7 @@ export const M_SPREAD: u32 = 4;
 export const M_LAZY: u32 = 8;
 /**
  * `E_DISPATCH`: wakes are input (a reactor turn, timers), or output (room to write); `D_GRANT`, a
- * timer's turn granted with handed rejections (sched_order.velt `wakeGranted`), is input
+ * timer's turn granted with handed rejections (sched_order_deliver.velt `wakeGranted`), is input
  * (`D_INPUT` set) to every check but the queue a running task's poll end takes: Node runs timers in
  * a phase of their own, not as I/O (sched_turn_fresh.velt `N_TIMED`).
  */
@@ -624,6 +624,15 @@ export const SPAWN_FIRST: u32 = 67108864;
  * (sched_make.velt `task`, in the store of its flags); cleared by that poll.
  */
 export const MARKED: u32 = 536870912;
+/**
+ * The root of `main` whose first poll has not ended, in a program with Node timers: the modules'
+ * initializers ran as the start of that poll (sched_foreign.velt `initTask`), so a look at the
+ * timer order takes it as busy from its queueing on, as in its poll (sched_order_pass.velt
+ * `busyTask`), and that poll's end moves the order on (sched_run.velt `runEnd`), as Node runs the
+ * modules' code, `main()` and their microtasks before any timer (#4624). Set by `rootBegin`
+ * (sched_root.velt) before the task is queued; cleared by that end.
+ */
+export const OPENING: u32 = 1073741824;
 
 /**
  * The join slot's word (`T_JOIN_STATE`): its lock (guards `T_JOINER`), the root is done (the

@@ -1,0 +1,23 @@
+wrapper cba
+method wrapper cba
+parameter abc
+generic parameter cba
+let abc
+module let abc
+conditional cba
+property abc
+element cba
+call result abc
+name read caught true read name
+name callback caught true
+name callback caught true
+name callback caught true
+name arrow caught true
+name later caught true
+read a
+rank callback caught true
+rank callback caught true
+rank callback caught true
+rank arrow caught true
+later b
+done abc

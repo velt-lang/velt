@@ -10,7 +10,7 @@ import {
   TOO_DEEP,
   UNEXPECTED_CHAR,
 } from "velt/encoding/json/scan";
-import { strByteAt, strByteLen } from "velt/lang/intrinsics";
+import { inline, strByteAt, strByteLen } from "velt/lang/intrinsics";
 import {
   MISMATCH,
   NONE,
@@ -97,6 +97,7 @@ export function readerOpen(r: Reader): bool {
 }
 
 /** Before the next member or element: consumes the comma or the closing bracket `close`. */
+@inline("always")
 export function readerStep(r: Reader, close: i32, expected: u8): u8 {
   const first = r.afterOpen;
   r.afterOpen = false;

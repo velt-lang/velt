@@ -30,13 +30,16 @@ mod junit;
 mod main_plan;
 mod old_extension;
 mod os;
+mod os_subset;
 mod package_users;
 mod plan;
+mod pr_golden;
 mod pr_lint;
 mod pr_size;
 mod precheck;
 mod read_by_tests;
 mod repeat;
+mod repeat_rust;
 #[cfg(test)]
 mod requeue_tests;
 mod sweep;
@@ -60,7 +63,7 @@ Commands:
   precheck    The fast checks most failed pull requests miss, on the changed files only:
               cargo fmt, velt fmt (std/, examples/), the file-size rule, clippy of the
               changed crates and their dependents, and the std hook table's tests
-  repeat      Run each test file the changes add or edit (velt test files, goldens) many times at
+  repeat      Run each test file the changes add or edit (velt test, golden, Rust) many times at
               once, on twice as many threads as there are cores, and fail naming the file and
               the repetition that failed (crates/xtask/src/repeat.rs)
   install-hooks
@@ -82,14 +85,16 @@ Options:
   --part <parts>       all (default), or a comma-separated list of: lint (fmt + clippy),
                        test (build, tests, velt fmt, smoke), golden (end-to-end goldens),
                        wasm (only the WebAssembly goldens, which `test` runs too; not in
-                       `all`, not with `test`; VELT_WASM_SHARD=<i>/<n> runs one of n shards)
+                       `all`, not with `test`; VELT_WASM_SHARD=<i>/<n> runs one of n shards),
+                       identity (only the VIR identity, which `golden` runs too; not with
+                       `golden`; VELT_GOLDEN_SHARD=<i>/<n> runs one of n shards)
   --fast               Goldens in debug mode only, no smoke test
   --golden-modes <m>   debug or release (default: both, or debug with --fast)
   --no-smoke           Skip the smoke test (it runs only with --full, on Linux and macOS)
-  --pack <file>        (--part golden, wasm or both) Build what those goldens run and pack it
+  --pack <file>        (--part golden, wasm, identity) Build what those goldens run and pack it
                        into a tar instead of running them; the path is relative to the
                        repository root
-  --archive <file>     (--part golden, wasm or both) Run those goldens from a `--pack` tar,
+  --archive <file>     (--part golden, wasm, identity) Run those goldens from a `--pack` tar,
                        unpacked into a checkout at the same path, without building
                        (VELT_GOLDEN_SHARD=<i>/<n>, VELT_WASM_SHARD=<i>/<n>: one of n shards)
   --dry-run            Print the commands without running them
@@ -98,6 +103,7 @@ Options:
   --jobs <n>           (repeat) Runs at once (default: twice the cores, or VELT_REPEAT_JOBS)
   --time-limit <s>     (repeat) No new run after this many seconds (default 600, or
                        VELT_REPEAT_TIME_LIMIT)
+  --rust-only          (repeat) Only the changed Rust test files (crates/<crate>/tests/<name>.rs)
   --force              (install-hooks) Replace a pre-push hook xtask didn't install (kept as
                        pre-push.orig)
 ";
@@ -120,6 +126,7 @@ struct Args {
     times: Option<usize>,
     jobs: Option<usize>,
     time_limit: Option<u64>,
+    rust_only: bool,
 }
 
 fn parse(argv: Vec<String>) -> Result<Args, String> {
@@ -140,6 +147,7 @@ fn parse(argv: Vec<String>) -> Result<Args, String> {
             "--dry-run" => args.dry_run = true,
             "--github" => args.github = true,
             "--force" => args.force = true,
+            "--rust-only" => args.rust_only = true,
             "--times" | "--jobs" | "--time-limit" => {
                 let v = value(&arg)?;
                 let n: u64 = v
@@ -191,7 +199,9 @@ fn run() -> Result<(), String> {
             let part = args.part.as_deref().unwrap_or("all");
             let parts = Parts::parse(part)?;
             if (args.pack.is_some() || args.archive.is_some()) && !parts.only_goldens() {
-                return Err("--pack and --archive need `--part golden`, `wasm` or both".into());
+                return Err(
+                    "--pack and --archive take only the parts golden, wasm and identity".into(),
+                );
             }
             if args.pack.is_some() && args.archive.is_some() {
                 return Err("--pack builds, --archive runs without building: use one".into());
@@ -219,14 +229,17 @@ fn run() -> Result<(), String> {
             println!("root: {}", root.display());
             print!("{}", plan.describe());
             let flake = flake_guards(&root, &args);
-            print!("{}", flake.describe());
+            print!("{}", describe_repeat(&flake));
             if args.github {
                 github_outputs(&plan, &flake)?;
             }
             Ok(())
         }
         "repeat" => {
-            let (sel, reason) = repeat_selection(&root, &args)?;
+            let (mut sel, reason) = repeat_selection(&root, &args)?;
+            if args.rust_only {
+                sel = sel.rust_only();
+            }
             println!("repeat: {reason}");
             let mut opts = repeat::Options::from_env()?;
             opts.times = args.times.unwrap_or(opts.times);
@@ -285,7 +298,8 @@ fn plan(root: &Path, args: &Args) -> Result<Plan, String> {
 
 fn changes_plan(root: &Path, args: &Args) -> Result<Plan, String> {
     if args.full {
-        let mut plan = Plan::everything("--full");
+        let mut plan =
+            os_subset::full_plan(root, args.base.as_deref(), &os_subset::OsScope::from_env())?;
         if std::env::var("VELT_VIR_IDENTITY").as_deref() == Ok("skip") {
             plan.vir_identity = false;
             plan.reasons
@@ -303,7 +317,11 @@ fn changes_plan(root: &Path, args: &Args) -> Result<Plan, String> {
         ));
     };
     match changes::changes(root, &base) {
-        Ok(c) => Ok(Plan::for_changes(&graph, &c.paths, &c.comment_only)),
+        Ok(c) => {
+            let mut plan = Plan::for_changes(&graph, &c.paths, &c.comment_only);
+            os_subset::add_changed_tests(&mut plan, root, &base, &graph, &c.paths);
+            Ok(plan)
+        }
         Err(e) => Ok(Plan::unknown_changes(e)),
     }
 }
@@ -332,83 +350,33 @@ fn repeat_selection(root: &Path, args: &Args) -> Result<(repeat::Selection, Stri
         .or_else(|| changes::default_base(root))
         .ok_or("no base revision (origin/main or main) to compare with: pass --base or --paths")?;
     let c = changes::changes(root, &base)?;
-    let sel = repeat::select(&c.paths, &c.velt_comment_only, exists, list_dir);
+    let skip: std::collections::BTreeSet<String> = c
+        .velt_comment_only
+        .union(&c.comment_only)
+        .cloned()
+        .collect();
+    let sel = repeat::select(&c.paths, &skip, exists, list_dir);
     Ok((
         sel,
         format!("{} file(s) changed since {base}", c.paths.len()),
     ))
 }
 
-/// What a pull request runs against flaky tests besides the plan: the changed test files
-/// repeated under load (`repeat`, on Linux and Windows) and the packages' tests on Windows.
-struct FlakeGuards {
-    repeat: Vec<String>,
-    /// `VELT_PACKAGES` for Windows: `""` none, `"all"`, or names ([`os::windows_packages`]).
-    windows_packages: String,
-    /// `VELT_GOLDEN` of the apps that build C `sources`, for Windows with their `velt test`:
-    /// `""` none ([`zig::windows_apps`]).
-    windows_apps: String,
-}
-
-impl FlakeGuards {
-    fn describe(&self) -> String {
-        let repeat = match self.repeat.len() {
-            0 => "none (no test file changed)".to_string(),
-            _ => self.repeat.join(", "),
-        };
-        let packages = match self.windows_packages.as_str() {
-            "" => "none",
-            other => other,
-        };
-        let apps = match self.windows_apps.as_str() {
-            "" => "none",
-            other => other,
-        };
-        format!(
-            "  repeated under load (cargo xtask repeat): {repeat}\n  \
-             package tests on Windows (pull request): {packages}\n  \
-             apps with C sources on Windows (pull request): {apps}\n"
-        )
+/// The changed test files a pull request repeats under load (`repeat`: every kind on Linux, the
+/// Rust ones on Windows too); none with `--full` or when the changes can't be told.
+fn flake_guards(root: &Path, args: &Args) -> Vec<String> {
+    match repeat_selection(root, args) {
+        Ok((sel, _)) if !args.full => sel.files().cloned().collect(),
+        _ => vec![],
     }
 }
 
-/// [`FlakeGuards`] for the changes: none with `--full` (the merge queue tests every package on
-/// every OS it checks) or when the changes can't be told.
-fn flake_guards(root: &Path, args: &Args) -> FlakeGuards {
-    let none = FlakeGuards {
-        repeat: vec![],
-        windows_packages: String::new(),
-        windows_apps: String::new(),
+fn describe_repeat(repeat: &[String]) -> String {
+    let files = match repeat.len() {
+        0 => "none (no test file changed)".to_string(),
+        _ => repeat.join(", "),
     };
-    if args.full {
-        return none;
-    }
-    let (paths, skip) = match &args.paths {
-        Some(paths) => (paths.clone(), Default::default()),
-        None => {
-            let Some(base) = args.base.clone().or_else(|| changes::default_base(root)) else {
-                return none;
-            };
-            match changes::changes(root, &base) {
-                Ok(c) => (c.paths, c.velt_comment_only),
-                Err(_) => return none,
-            }
-        }
-    };
-    let repeat = match repeat_selection(root, args) {
-        Ok((sel, _)) => sel.velt_tests.into_iter().chain(sel.goldens).collect(),
-        Err(_) => vec![],
-    };
-    FlakeGuards {
-        repeat,
-        windows_packages: os::windows_packages(&paths, &skip, |name| {
-            root.join("packages")
-                .join(name)
-                .join("package.velt")
-                .is_file()
-        }),
-        windows_apps: zig::windows_apps(&paths, &skip),
-    }
+    format!("  repeated under load (cargo xtask repeat): {files}\n")
 }
 
 /// The files `precheck` looks at, and why: `--paths`, else the changes since the merge base
@@ -446,7 +414,9 @@ fn precheck_paths(root: &Path, args: &Args) -> Result<(Vec<String>, String), Str
 /// OSes that run them, [`Plan::wasm_oses`]), nor how much of
 /// the VIR identity it compares (`vir_identity`, [`Plan::vir_identity_queue`]; a pull request's
 /// `golden` job: `vir_identity_pr`, [`Plan::vir_identity_pr`]). The goldens and
-/// the WebAssembly goldens run in shards per OS (`golden_shards`, `wasm_shards`); what a push to
+/// the WebAssembly goldens run in shards per OS (`golden_shards`, `wasm_shards`), and a pull
+/// request's in the queue's Linux shards when every golden is selected (`pr_parts`,
+/// `pr_golden_shards`, `pr_wasm_shards`, `pr_identity_shards`: [`pr_golden`]); what a push to
 /// `main` runs is `cargo xtask main-plan`'s ([`main_plan`]). `c_headers` says
 /// whether the `c-headers` job runs ([`Plan::c_headers`]); `zig_tests` and `zig_goldens` whether
 /// the `test` and `golden` parts build C `sources` and so get the cached zig ([`zig`]).
@@ -468,7 +438,7 @@ fn github_output_text(plan: &Plan) -> String {
         format!("[{}]", quoted.join(","))
     };
     let (os, other_os) = (json(oses), json(&oses[1..]));
-    let golden_shards = os::golden_shards_json(oses);
+    let golden_shards = os_subset::golden_shards_json(oses, plan.os_layers.is_none());
     let wasm_shards = os::wasm_shards_json(oses);
     let mut text = format!(
         "full={}\nlint={}\ntest={}\ngolden={}\nos={os}\nother_os={other_os}\n\
@@ -499,13 +469,16 @@ fn github_output_text(plan: &Plan) -> String {
     let wasm = if plan.wasm { "" } else { "skip" };
     text.push_str(&format!("vir_identity={}\n", plan.vir_identity_queue()));
     text.push_str(&format!("vir_identity_pr={}\n", plan.vir_identity_pr()));
+    text.push_str(&os_subset::github_lines(plan));
     text.push_str(&format!("wasm_os={}\n", json(&plan.wasm_oses(oses))));
     text.push_str(&format!("wasm_goldens={wasm}\n"));
+    // A pull request's goldens: one job, or the queue's shards when every golden is selected.
+    text.push_str(&pr_golden::github_lines(plan));
     text
 }
 
 /// For CI: which parts have anything to do, and the plan as the job summary.
-fn github_outputs(plan: &Plan, flake: &FlakeGuards) -> Result<(), String> {
+fn github_outputs(plan: &Plan, flake: &[String]) -> Result<(), String> {
     let append = |var: &str, text: &str| -> Result<(), String> {
         let Some(path) = std::env::var_os(var) else {
             return Ok(());
@@ -520,23 +493,17 @@ fn github_outputs(plan: &Plan, flake: &FlakeGuards) -> Result<(), String> {
             .map_err(|e| format!("{var}: {e}"))
     };
     append("GITHUB_OUTPUT", &github_output_text(plan))?;
-    let repeat = if flake.repeat.is_empty() {
-        "false"
-    } else {
-        "true"
-    };
     append(
         "GITHUB_OUTPUT",
         &format!(
-            "repeat={repeat}\nwindows_packages={}\nwindows_apps={}\nwindows_zig={}\n",
-            flake.windows_packages,
-            flake.windows_apps,
-            zig::windows(&flake.windows_packages, &flake.repeat) || !flake.windows_apps.is_empty()
+            "repeat={}\nrepeat_rust={}\n",
+            !flake.is_empty(),
+            flake.iter().any(|p| repeat_rust::is_rust_test(p)),
         ),
     )?;
     append(
         "GITHUB_STEP_SUMMARY",
-        &format!("```\n{}{}```\n", plan.describe(), flake.describe()),
+        &format!("```\n{}{}```\n", plan.describe(), describe_repeat(flake)),
     )
 }
 
@@ -779,9 +746,26 @@ name = \"a\"
     fn the_queue_learns_whether_the_webassembly_goldens_run() {
         let mut plan = Plan::everything("test");
         let text = github_output_text(&plan);
-        assert!(text.ends_with("\nwasm_goldens=\n"), "{text}");
+        assert!(text.contains("\nwasm_goldens=\n"), "{text}");
         plan.wasm = false;
         let text = github_output_text(&plan);
-        assert!(text.ends_with("\nwasm_goldens=skip\n"), "{text}");
+        assert!(text.contains("\nwasm_goldens=skip\n"), "{text}");
+    }
+
+    /// A pull request's goldens: the queue's shards when every golden is selected, the one
+    /// `golden` job otherwise (crates/xtask/src/pr_golden.rs).
+    #[test]
+    fn a_pull_request_learns_how_its_goldens_run() {
+        let mut plan = Plan::everything("test");
+        let text = github_output_text(&plan);
+        assert!(text.contains("\npr_parts=[\"lint\",\"test\"]\n"), "{text}");
+        assert!(text.contains("\npr_golden_shards=[\"1/"), "{text}");
+        plan.goldens = plan::Goldens::None;
+        let text = github_output_text(&plan);
+        assert!(
+            text.contains("\npr_parts=[\"lint\",\"test\",\"golden\"]\n"),
+            "{text}"
+        );
+        assert!(text.contains("\npr_golden_shards=[]\n"), "{text}");
     }
 }

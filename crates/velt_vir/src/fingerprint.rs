@@ -128,6 +128,10 @@ impl<'p> Canon<'p> {
         func.params.iter().for_each(|t| self.ty(&mut out, *t));
         let _ = write!(out, ")");
         self.ty(&mut out, func.ret);
+        // How a function C calls takes or returns C structs by value is part of its code.
+        if let Some(c) = &func.c_abi {
+            let _ = write!(out, " C{c:?}");
+        }
         if self.mode == Mode::Link {
             let _ = write!(out, " poll={} target={:?}", func.is_poll, func.target);
             // Calls LLVM inlines as call-site hints (`Function::inline_calls`) are part of the
@@ -198,6 +202,10 @@ impl<'p> Canon<'p> {
         // Static atomics with the same starting value are different words.
         if let Some(id) = data.mutable {
             let _ = write!(out, " M{id:x}");
+        }
+        // One whose address means something is another static than its bytes alone.
+        if !data.address_free && data.relocs.is_empty() {
+            out.push_str(" one");
         }
         // A named static (invariant 13) is that symbol's copy.
         if let Some(symbol) = &data.symbol {

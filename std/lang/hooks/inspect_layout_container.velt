@@ -6,8 +6,9 @@
 // columns, else one entry per line with 2-space indentation, or an array's short entries in
 // columns. inspect_layout_render.velt writes what is decided here.
 
-import { BREAK_LENGTH, planColumnsIn } from "velt/lang/hooks/inspect_layout_columns";
-import { arrayMove, arraySetLen, arrayTruncate } from "velt/lang/intrinsics";
+import { BREAK_LENGTH, COMPACT, planColumnsIn } from "velt/lang/hooks/inspect_layout_columns";
+import { hiddenTailAt, moreCountAt } from "velt/lang/hooks/inspect_layout_pieces";
+import { arrayMove, arraySetLen, arrayTruncate, noInline } from "velt/lang/intrinsics";
 
 /** A container stays on one line, has one entry per line, or its entries in columns. */
 export const ONE_LINE: u64 = 0;
@@ -91,6 +92,12 @@ export class Layout {
   eMore: bool = false;
   /** Raw line breaks in the last container read (exact only). */
   nodeBreaks: u64 = 0;
+  /**
+   * How many containers the scanner is in, and the nesting of the last one it opened, in
+   * preorder (Node's `ctx.currentDepth`, which `closeContainer` compares to a container's own).
+   */
+  level: u64 = 0;
+  lastLevel: u64 = 0;
   /** The writer's next container and next split string, and how many containers there are. */
   wNode: u64 = 0;
   wNodes: u64 = 0;
@@ -139,6 +146,8 @@ export class Layout {
     // closes, the writer's places where `renderLayout` starts. These two are only ever set.
     this.changed = false;
     this.unplain = false;
+    this.level = 0;
+    this.lastLevel = 0;
     // `ent` is empty and its buffer holds at least `entRoom` words: the constructor's room is
     // asked for only beyond that.
     const n = (end - start < 2048 ? end - start : 2048) as usize;
@@ -171,7 +180,8 @@ export class Layout {
  * Decides the layout of container `index` of `l`, closed at `closeEnd`: its prefix and brace at
  * `open..openEnd` (`openLen` as Node counts it, `openUnits` / `openWidth` its length), its one-line
  * length `lineUnits` / `lineWidth`, in an entry at indentation `indent`; its entries are on
- * `l.pend` from `base` (`PEND_WORDS` each).
+ * `l.pend` from `base` (`PEND_WORDS` each). `nested`: how many levels below it the last container
+ * opened inside it is (0 if none), which keeps it off one line from Node's `compact` (3) on.
  */
 export function closeContainer(
   l: Layout,
@@ -187,6 +197,7 @@ export function closeContainer(
   lineUnits: u64,
   lineWidth: u64,
   isArray: bool,
+  nested: u64,
 ): void {
   const count = ((l.pend.length as u64) - base) / PEND_WORDS;
   let sumUnits: u64 = 0;
@@ -216,10 +227,17 @@ export function closeContainer(
   }
   arraySetLen(l.ent, at + words);
   arrayMove(l.ent, at, l.pend, base as usize, words);
-  // Node groups an array's entries without its `... n more items`, which follows the rows.
-  const more: u64 = isArray && lastMore ? 1 : 0;
+  // Node groups an array's entries but the last when there are more than its 100: the `... n more
+  // items`, or at `%o`'s depth the `[length]: n` after it, which follows the rows.
+  const more: u64 = isArray && (lastMore || count > 100) ? 1 : 0;
   const shown = count - more;
-  const allNumbers = more == 1 ? numbersBefore : numbers;
+  let allNumbers = more == 1 ? numbersBefore : numbers;
+  if (isArray && count > 6) {
+    const tail = hiddenTail(l, base, count);
+    if (tail > 0) {
+      allNumbers = hiddenNumbers(l, base, count, tail);
+    }
+  }
   const r = index * NODE_WORDS;
   const node = l.node;
   node[r + N_OPEN] = open;
@@ -248,7 +266,8 @@ export function closeContainer(
   }
   // Node's `isBelowBreakLength`: the entries, their count and where the container starts.
   const start = count + indent + openLen + 10;
-  if (!anyLines && 2 * count + start <= BREAK_LENGTH && count + start + sumUnits <= BREAK_LENGTH) {
+  const fits = 2 * count + start <= BREAK_LENGTH && count + start + sumUnits <= BREAK_LENGTH;
+  if (!anyLines && nested < COMPACT && fits) {
     // On one line it is its text as printed.
     node[r + N_MODE] = ONE_LINE;
     node[r + N_UNITS] = lineUnits;
@@ -261,6 +280,40 @@ export function closeContainer(
   // `open\n<pad>entry,\n<pad>entry\n<indent>close`: a line break is a unit and no column.
   node[r + N_UNITS] = openUnits + 1 + pad + sumUnits + (count - 1) * (2 + pad) + 1 + indent + 1;
   node[r + N_WIDTH] = openWidth + pad + sumWidth + (count - 1) * (1 + pad) + indent + 1;
+}
+
+/**
+ * How many hidden entries (`%o`) end the `count` entries on `l.pend` from `base`: 1 for an
+ * array's `[length]: n`, 5 for a typed array's, which end in `[buffer]: …`, else 0.
+ */
+@noInline
+function hiddenTail(l: Layout, base: u64, count: u64): u64 {
+  const p = base + (count - 1) * PEND_WORDS;
+  return hiddenTailAt(l.data, l.pend[p], l.pend[p + 1]);
+}
+
+/**
+ * Does Node right-align an array's grouped entries that end in `tail` hidden entries? It does
+ * when `value[i]` is a number for each of its `count` entries' indexes: never when they follow
+ * every element, and past 100 elements, when the shown ones are numbers and the `... n more
+ * items` before them hides more than `tail`, so that `value[100]` up to the last index are
+ * elements; those are assumed to be numbers too.
+ */
+@noInline
+function hiddenNumbers(l: Layout, base: u64, count: u64, tail: u64): bool {
+  if (count < tail + 2) {
+    return false;
+  }
+  const m = base + (count - tail - 1) * PEND_WORDS;
+  if (moreCountAt(l.data, l.pend[m], l.pend[m + 1]) <= tail) {
+    return false;
+  }
+  for (let e: u64 = 0; e + tail + 1 < count; e++) {
+    if ((l.pend[base + e * PEND_WORDS + 4] & 2) == 0) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /** The length of a grouped container (record at `r`), as inspect_layout_render.velt writes it. */

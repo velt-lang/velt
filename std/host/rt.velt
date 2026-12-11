@@ -1,16 +1,147 @@
-// velt/host (internal): the runtime functions behind `HostRef` (rt_abi.md "Host values") off
-// native targets (`#host-rt`): WebAssembly's runtime keeps the JS glue's table of values. Native
-// programs have no JS host (host/rt_native.velt).
+// velt/host (internal): `HostRef`'s release and clone on a JS host (`#host-rt`'s `js` variant),
+// through the glue's table of values (crates/velt_rt_wasm/js/velt_web.mjs, its `velt:refs`
+// module), and the module exports the glue converts host functions' values with (rt_abi.md "Host
+// values", velt_vir `vir/host.rs`): the bytes of a string argument, a buffer for a string or
+// `u8[]` result, and the value made of it. Elsewhere no host function can make a `HostRef`
+// (host/rt_native.velt).
+//
+// The exports are built once this module is loaded: by a `HostRef`, by a live host function whose
+// values include a string or a `u8[]`, or by a program that runs the executor, which reads its
+// settings through such functions (velt_sema `lazy_std`): the only ones the glue calls them for.
 
-declare function velt_rt_host_release(handle: u32): void;
-declare function velt_rt_host_clone(handle: u32): u32;
+import { export as cExport } from "velt/ffi";
+import type { Ptr } from "velt/ffi/ptr";
+import {
+  addressLoad,
+  arraySetLen,
+  arrayWithCapacity,
+  ptrFromAddress,
+  rawAlloc,
+  rawFree,
+  slotStore,
+  strAt,
+  strBorrowedWords,
+  strByteLen,
+  strDataAddress,
+} from "velt/lang/intrinsics";
+import { ownedText } from "velt/lang/string/owned";
+
+declare c("c") function memcpy$host(dst: u8[], src: Ptr<u8>, n: usize): Ptr<u8>;
+
+declare host("velt:refs") function release(slot: u32): void;
+declare host("velt:refs") function clone(slot: u32): u32;
 
 /** Tells the host to forget the value in slot `handle` of its table. */
 export function hostRelease(handle: u32): void {
-  velt_rt_host_release(handle);
+  release(handle);
 }
 
 /** A new slot of the host's table holding the value of slot `handle`. */
 export function hostClone(handle: u32): u32 {
-  return velt_rt_host_clone(handle);
+  return clone(handle);
+}
+
+/**
+ * The address of the bytes of the string at `s` (a host function's argument, kept for the call):
+ * `s` itself for an inline string (byte 23 at least 0x80, rt_abi.md "Strings"), whose bytes a
+ * copy of it would hold in this function's frame instead.
+ */
+@cExport("velt_host_str_ptr")
+function hostStrPtr(s: usize): usize {
+  // SAFETY: the glue passes the address of the string argument of the call it is in.
+  if (unsafe { addressLoad<u8>(s + 23) } >= 0x80) {
+    return s;
+  }
+  // SAFETY: as above; a heap string's bytes are its buffer's, alive with the argument.
+  const text = unsafe { strAt(s) };
+  return strDataAddress(text);
+}
+
+/** The length in bytes of the string at `s`. */
+@cExport("velt_host_str_len")
+function hostStrLen(s: usize): usize {
+  // SAFETY: as `hostStrPtr`.
+  const text = unsafe { strAt(s) };
+  return strByteLen(text);
+}
+
+/** The bytes a buffer of `len` takes: one at least, so that every buffer is a block of its own. */
+function blockSize(len: usize): usize {
+  return len > 0 ? len : 1;
+}
+
+/**
+ * A buffer of `len` bytes for the glue to write a result into, which `hostStrNew` or
+ * `hostBytesNew` then takes.
+ */
+@cExport("velt_host_alloc")
+function hostAlloc(len: usize): usize {
+  return rawAlloc(blockSize(len));
+}
+
+/**
+ * The UTF-16 length of the `len` bytes of valid UTF-8 at `p`: one unit per character that does
+ * not start with a continuation byte, two for a 4-byte one (a surrogate pair).
+ */
+function utf8Units(p: usize, len: usize): u64 {
+  let units: u64 = 0;
+  let i: usize = 0;
+  while (i < len) {
+    // SAFETY: `i < len`, inside the buffer the caller names.
+    const b = unsafe { addressLoad<u8>(p + i) };
+    if ((b & 0xc0) != 0x80) {
+      units += b >= 0xf0 ? 2 : 1;
+    }
+    i += 1;
+  }
+  return units;
+}
+
+/**
+ * Writes to `out` the string of the UTF-8 text in the buffer `p` (`len` bytes, from `hostAlloc`)
+ * and frees the buffer: a host function's string result. The text is not checked: the glue
+ * writes only what `TextEncoder.encode` gives, which is valid UTF-8 (a lone surrogate of the JS
+ * string is already U+FFFD), so the string is a copy of the bytes with their counted length,
+ * without the validation and the byte array `readUtf8` would bring into every such program.
+ */
+@cExport("velt_host_str_new")
+function hostStrNew(out: usize, p: usize, len: usize): void {
+  const units = utf8Units(p, len);
+  // The copy is made while the buffer is alive: the view borrows its bytes.
+  const s = ownedText(strBorrowedWords(p as u64, (units << 32) | (len as u64)));
+  // SAFETY: `p` is that buffer, taken once.
+  unsafe {
+    rawFree(p, blockSize(len));
+  }
+  // SAFETY: `out` is the call's out-parameter for the string, which holds none yet.
+  unsafe {
+    slotStore<string>(out, s);
+  }
+}
+
+/**
+ * Writes to `out` the byte array of the buffer `p` (`len` bytes, from `hostAlloc`) and frees the
+ * buffer: a host function's `u8[]` result.
+ */
+@cExport("velt_host_bytes_new")
+function hostBytesNew(out: usize, p: usize, len: usize): void {
+  // The array is made here and not by `readBytes`: `len` fit a block already (`hostAlloc`), and
+  // `Buffer.alloc`'s check of it would bring the out-of-memory report into every such program.
+  const bytes: u8[] = arrayWithCapacity<u8>(len);
+  arraySetLen(bytes, len);
+  if (len > 0) {
+    // SAFETY: the glue wrote `len` bytes into the buffer `hostAlloc(len)` gave it, and `bytes`
+    // holds `len` of its own.
+    unsafe {
+      memcpy$host(bytes, ptrFromAddress<u8>(p), len);
+    }
+  }
+  // SAFETY: `p` is that buffer, taken once.
+  unsafe {
+    rawFree(p, blockSize(len));
+  }
+  // SAFETY: `out` is the call's out-parameter for the array, which holds none yet.
+  unsafe {
+    slotStore<u8[]>(out, bytes);
+  }
 }

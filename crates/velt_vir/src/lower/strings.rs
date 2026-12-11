@@ -18,7 +18,6 @@
 
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::operand::proj;
-use super::rt::Rt;
 use super::{cint, ice, FnLower};
 use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Ty, UnOp, STR_AGG};
 
@@ -60,14 +59,14 @@ impl FnLower<'_, '_> {
 
     /// A new reference to the string at `src` in (uninitialized) `dst`. Only a heap string has a
     /// count (`w2` above 0: not inline, whose top bit is set, nor static, whose `w2` is 0), raised
-    /// by the runtime; any other string is its three words, copied here without a call. Both go
-    /// through the places' addresses, as the runtime's out-pointer does (taking an address is
+    /// by std's `strClone` (std/lang/hooks/str_core.velt); any other string is its three words,
+    /// copied here without a call. Both go through the places' addresses (taking an address is
     /// what initializes a local for verify/init.rs).
     pub(super) fn str_share(&mut self, src: Place, dst: Place) {
-        let (s, d) = (self.addr(src), self.addr(dst));
+        let (s, d) = (self.addr(src), self.addr(dst.clone()));
         if self.cx.calls_for_size() {
-            // The runtime shares every form (`VeltStr::share`).
-            self.call_rt(Rt::StrClone, vec![s, d], None);
+            // `strClone` shares every form.
+            hooks::str_clone(self, ty::Str::arg(s)).emit_to(self, dst);
             return;
         }
         let (sp, dp) = (Self::str_at(&s), Self::str_at(&d));
@@ -75,7 +74,7 @@ impl FnLower<'_, '_> {
         let (counted, copied, join) = (self.new_block(), self.new_block(), self.new_block());
         self.branch(heap, counted, copied);
         self.switch_to(counted);
-        self.call_rt(Rt::StrClone, vec![s, d], None);
+        hooks::str_clone(self, ty::Str::arg(s)).emit_to(self, dst);
         self.goto(join);
         self.switch_to(copied);
         self.assign(dp, Rvalue::Use(Operand::Copy(sp)));
@@ -83,29 +82,55 @@ impl FnLower<'_, '_> {
         self.switch_to(join);
     }
 
-    /// Drops the string at `place`: a heap string (`w2` above 0, slices too: rt_abi.md) through
-    /// the runtime, which gives up its count and zeroes it; any other owns nothing and is zeroed
-    /// here, as the runtime would, without a call.
+    /// Drops the string at `place`: a heap string (`w2` above 0, slices too: rt_abi.md) gives up
+    /// its reference through std's `strDrop` (std/lang/hooks/str_core.velt); every string is then
+    /// zeroed here, so a later read or a second drop sees the empty string.
     pub(super) fn str_drop(&mut self, place: Place) {
         let a = self.addr(place);
+        let p = Self::str_at(&a);
         if self.cx.calls_for_size() {
-            // The runtime drops and zeroes every form (`VeltStr::release`).
-            self.call_rt(Rt::StrDrop, vec![a], None);
+            // `strDrop` gives up the reference of every form that has one.
+            hooks::str_drop(self, ty::Str::arg(a)).emit(self);
+            self.str_zero(&p);
             return;
         }
-        let p = Self::str_at(&a);
         let heap = self.str_counted(&p);
-        let (counted, plain, join) = (self.new_block(), self.new_block(), self.new_block());
-        self.branch(heap, counted, plain);
+        let (counted, zero) = (self.new_block(), self.new_block());
+        self.branch(heap, counted, zero);
         self.switch_to(counted);
-        self.call_rt(Rt::StrDrop, vec![a], None);
-        self.goto(join);
-        self.switch_to(plain);
+        hooks::str_drop(self, ty::Str::arg(a)).emit(self);
+        self.goto(zero);
+        self.switch_to(zero);
+        self.str_zero(&p);
+    }
+
+    /// A new reference to the string at address `s` in the (uninitialized) string at address `d`,
+    /// of any form, through `strClone`: for glue and the rarer copies, which don't test the form
+    /// first.
+    pub(in crate::lower) fn str_clone_at(&mut self, s: Operand, d: Operand) {
+        let dp = Self::str_at(&d);
+        hooks::str_clone(self, ty::Str::arg(s)).emit_to(self, dp);
+    }
+
+    /// Drops the string at address `a`, of any form, through `strDrop`, then zeroes it.
+    pub(in crate::lower) fn str_drop_at(&mut self, a: Operand) {
+        let p = Self::str_at(&a);
+        hooks::str_drop(self, ty::Str::arg(a)).emit(self);
+        self.str_zero(&p);
+    }
+
+    /// The address of `strDrop`, a `(string*) -> void` function the runtime calls to drop a
+    /// string in place (a cancelled `Promise.all`'s finished results); it leaves the words as
+    /// they are, which nothing reads after.
+    pub(in crate::lower) fn str_drop_fn(&mut self) -> Operand {
+        hooks::str_drop(self, ty::Str::arg(cint(0, Ty::Ptr))).address(self)
+    }
+
+    /// Zeroes the three words of the string at `p`: the empty string, which owns nothing.
+    fn str_zero(&mut self, p: &Place) {
         for i in 0..3 {
-            self.assign(proj(&p, Proj::Field(i)), Rvalue::Use(cint(0, Ty::U64)));
+            self.assign(proj(p, Proj::Field(i)), Rvalue::Use(cint(0, Ty::U64)));
         }
-        self.goto(join);
-        self.switch_to(join);
     }
 
     /// The string an address operand (from [`Self::addr`]) points to.

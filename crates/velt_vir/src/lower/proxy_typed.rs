@@ -405,10 +405,18 @@ impl FnLower<'_, '_> {
                     return lw.proxy_private(&name);
                 }
                 lw.view_member_error(&u, &name, false);
-                let key = lw.proxy_key_addr(&name);
-                let out = lw.addr(Place::local(slot.unwrap_or(val)));
-                let f = lw.cx.func(Work::Glue(Glue::ProxyGet, fty));
-                lw.call(Callee::Func(f), vec![u, key, out], None, false);
+                if let Some(v) = lw.proxy_get_routed(&u, &name, fty) {
+                    // The trap's error routed as a call's (proxy_routed.rs).
+                    lw.assign(Place::local(slot.unwrap_or(val)), Rvalue::Use(v));
+                } else {
+                    let key = lw.proxy_key_addr(&name);
+                    let out = lw.addr(Place::local(slot.unwrap_or(val)));
+                    let f = lw.cx.func(Work::Glue(Glue::ProxyGet, fty));
+                    lw.call(Callee::Func(f), vec![u, key, out], None, false);
+                }
+                if lw.dead() {
+                    return;
+                }
                 if let Some(slot) = slot {
                     lw.assign(
                         Place::local(val),
@@ -512,22 +520,26 @@ impl FnLower<'_, '_> {
         Operand::Copy(Place::local(out))
     }
 
-    /// The class id of the class object (or interface data) `obj`, which may be a tagged
-    /// proxy: a proxy's is its target's, as `instanceof` in JavaScript walks the target's
-    /// prototype chain when the handler has no `getPrototypeOf` trap. `hot` gives the id of an
-    /// untagged `obj`.
-    pub(super) fn proxy_class_id(
+    /// Class word `word` (its id or its display, class_test.rs) of the class object (or
+    /// interface data) `obj`, which may be a tagged proxy: a proxy's is its target's, as
+    /// `instanceof` in JavaScript walks the target's prototype chain when the handler has no
+    /// `getPrototypeOf` trap. `hot` gives the word of an untagged `obj`.
+    pub(super) fn proxy_class_word(
         &mut self,
         obj: &Operand,
+        word: super::class_test::ClassWord,
         hot: impl FnOnce(&mut Self) -> Operand,
     ) -> Operand {
-        let id = self.temp(Ty::U64);
+        let id = self.temp(match word {
+            super::class_test::ClassWord::Id => Ty::U64,
+            super::class_test::ClassWord::Display => Ty::Ptr,
+        });
         self.proxy_split(
             obj,
             |lw, u| {
                 let pty = lw.cx.proxy_class_ty();
                 let target = lw.proxy_hot_place(&u, pty, 0);
-                let v = lw.dyn_class_id(&target, false);
+                let v = lw.dyn_class_word(&target, false, word);
                 lw.assign(Place::local(id), Rvalue::Use(v));
             },
             |lw| {

@@ -1,28 +1,32 @@
-//! The allocator of release builds (#2196): std's hooks over mimalloc (std/lang/hooks/heap.velt),
+//! The allocator of native builds (#2196): std's hooks over mimalloc (std/lang/hooks/heap.velt),
 //! which `velt_opt`'s `heap_calls` calls in place of the runtime's allocator. The hooks are
 //! std-only, so a golden can't call them: std is copied with a probe module added that exports
-//! them, and `velt` uses it through `$VELT_STD` (as str_data_once.rs does). Release builds only:
-//! a debug build links the runtime's shared library, which keeps mimalloc to itself.
+//! them, and `velt` uses it through `$VELT_STD` (as str_data_once.rs does).
 //!
 //! What the goldens can't reach is checked here: a size of 0, alignments past 8, growing and
 //! shrinking with the contents kept, a reallocation past the array length limit and one larger
-//! than memory, each stop with the runtime's message. And which builds call the hooks: release
-//! builds, not debug ones, nor a release build asked to count blocks (`VELT_RC_STATS=1`), nor one
-//! linked against a debug runtime, whose checks and counts are asked for when the program runs.
+//! than memory, each stop with the runtime's message. And which builds call the hooks: native and
+//! wasm32-wasip1 builds, debug and release, whatever variables they are built with, unless
+//! `VELT_HEAP_HOOKS=0`; not a JS host's module. A build that links a debug runtime takes the
+//! checking variant (heap_check.rs tests its checks and counts).
 //!
 //! The runtime these tests link is the profile's own: a debug one under `cargo test`. The probes
-//! set `VELT_HEAP_HOOKS=1`, which makes a release build call the hooks with it too (they never
-//! run with `VELT_RT_DEBUG_ALLOC` or `VELT_RC_STATS` set).
+//! never run with `VELT_RT_DEBUG_ALLOC` or `VELT_RC_STATS` set.
 
 use std::path::Path;
 use std::process::Output;
 
 mod no_window;
+#[allow(dead_code)] // its in-process `release_ir` and `values`: the IR here comes from `velt`
+mod optimized_ir;
+mod rc_stats;
 mod test_dir;
+#[allow(dead_code)]
+mod wasm_tools;
 
 const PROBE: &str = r#"
 import { addressLoad, addressStore } from "velt/lang/intrinsics";
-import { heapAlloc, heapFree, heapRealloc } from "velt/lang/hooks/heap";
+import { heapAlloc, heapAllocZeroed, heapFree, heapRealloc } from "velt/lang/hooks/heap";
 import { catchVeltPanic } from "velt/task/unwind";
 
 /** `f` under `catchVeltPanic`: the panic's message, or null. */
@@ -56,6 +60,21 @@ export function last(): u64 {
 
 export function free(p: u64, size: u64, align: u64): void {
   heapFree(p, size, align);
+}
+
+export function allocZeroed(size: u64, align: u64): u64 {
+  return heapAllocZeroed(size, align);
+}
+
+/** Whether the `n` words from `p` are 0. */
+export function zeroed(p: u64, n: u64): boolean {
+  for (let i: u64 = 0; i < n; i++) {
+    // SAFETY: `p` holds at least `n` words.
+    if (unsafe { addressLoad<u64>((p + i * 8) as usize) } != 0) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /** Writes `n` words `i * 3 + 1` from `p`. */
@@ -118,6 +137,26 @@ function main() {
     console.log(align, grown, filled(p, 4), p % align);
     free(p, 32, align);
   }
+  // An over-aligned block keeps its alignment through every growth, moved or not (a small
+  // block allocated after each one keeps it from growing in place every time).
+  let misaligned = 0;
+  let r = alloc(24, 64);
+  let size: u64 = 24;
+  const blockers: u64[] = [];
+  for (let i: u64 = 0; i < 40; i++) {
+    const next = size + 40 + i * 24;
+    r = realloc(r, size, 64, next);
+    if (r % 64 != 0) {
+      misaligned++;
+    }
+    size = next;
+    blockers.push(alloc(24, 8));
+  }
+  free(r, size, 64);
+  for (const b of blockers) {
+    free(b, 24, 8);
+  }
+  console.log("misaligned", misaligned);
   // An empty block is allocated, and a size of 0 frees.
   const q = realloc(8, 0, 8, 40);
   fill(q, 5);
@@ -135,6 +174,7 @@ true true
 4096 true 0 0 true
 8 true true 0
 64 true true 0
+misaligned 0
 true true 8 16
 ";
 
@@ -175,7 +215,7 @@ fn velt(dir: &test_dir::TestDir, name: &str, main: &str, args: &[&str]) -> Outpu
         .arg(&file)
         .env("VELT_STD", dir.path().join("std"))
         .env("VELT_BUILD_CACHE", "off")
-        .env("VELT_HEAP_HOOKS", "1")
+        .env_remove("VELT_HEAP_HOOKS")
         .env_remove("VELT_RC_STATS")
         .env_remove("VELT_RT_DEBUG_ALLOC")
         .current_dir(dir.path())
@@ -205,11 +245,16 @@ fn the_hooks_allocate_grow_and_free() {
 /// of more than 1 MiB is out of line and stays (std/lang/hooks/heap.velt `allocLarge`). Generated
 /// code grows arrays through the realloc wrapper, which returns the block.
 fn stops(dir: &test_dir::TestDir, name: &str, body: &str, message: &str) {
+    stops_with(dir, name, &["run", "--release"], body, message);
+}
+
+/// [`stops`], built with `velt <args>`.
+fn stops_with(dir: &test_dir::TestDir, name: &str, args: &[&str], body: &str, message: &str) {
     let main = format!(
         "import {{ alloc, caught, free, last, realloc }} from \"velt/zz_probe\";\n\
          function main() {{\n  console.log(\"before\");\n  {body}\n  console.log(\"after\", last());\n}}\n"
     );
-    let out = velt(dir, name, &main, &["run", "--release"]);
+    let out = velt(dir, name, &main, args);
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(101), "{name}: {stdout}\n{stderr}");
@@ -267,6 +312,157 @@ fn past_the_limit_or_memory_the_program_stops_with_the_runtimes_messages() {
         body,
         "memory allocation of 1152921504606846976 bytes failed",
     );
+}
+
+/// Whether wasm32-wasip1 programs can be built and run here; builds its runtime if so.
+fn wasi_ready() -> bool {
+    if let Some(missing) = wasm_tools::missing_tools("wasm32-wasip1", "wasmtime") {
+        eprintln!("skipped: {missing} is not available");
+        return false;
+    }
+    wasm_tools::build_runtime(&wasm_tools::root(), "wasm32-wasip1");
+    true
+}
+
+/// Under WASI the hooks call wasi-libc's `malloc` (std/lang/hooks/heap_wasi.velt), in debug
+/// builds too: the same blocks, alignments and contents as mimalloc's. An alignment past 8 takes
+/// `aligned_alloc`, and its growth moves the bytes itself (`realloc` keeps only 8).
+#[test]
+fn the_hooks_allocate_grow_and_free_under_wasi() {
+    if !wasi_ready() {
+        return;
+    }
+    let dir = test_dir::TestDir::new();
+    probe_std(&dir);
+    for release in [false, true] {
+        let mut args = vec!["run", "--target", "wasm32-wasip1"];
+        if release {
+            args.push("--release");
+        }
+        let out = velt(&dir, "main", MAIN, &args);
+        assert_eq!(text("run", &out), EXPECTED, "release: {release}");
+    }
+}
+
+/// wasm32's blocks hold at most 2^31 - 1 bytes: a 64-bit size past that stops the program as
+/// the runtime's allocator does, instead of asking `malloc` for its low 32 bits (2^32 + 8 bytes
+/// would be an 8-byte block).
+#[test]
+fn past_wasm32_s_blocks_the_program_stops_with_the_runtimes_message_under_wasi() {
+    if !wasi_ready() {
+        return;
+    }
+    let dir = test_dir::TestDir::new();
+    probe_std(&dir);
+    let args = ["run", "--release", "--target", "wasm32-wasip1"];
+    let failed = |n: &str| format!("memory allocation of {n} bytes failed");
+    let body = "caught(() => {\n    alloc(4294967304, 8);\n  });";
+    stops_with(&dir, "wasi_alloc", &args, body, &failed("4294967304"));
+    let body = "free(alloc(4294967360, 64), 4294967360, 64);";
+    stops_with(&dir, "wasi_aligned", &args, body, &failed("4294967360"));
+    let body = "const p = alloc(16, 8);\n  realloc(p, 16, 8, 4294967312);\n  free(p, 16, 8);";
+    stops_with(&dir, "wasi_grow", &args, body, &failed("4294967312"));
+    let body = "const p = alloc(64, 64);\n  realloc(p, 64, 64, 4294967360);\n  free(p, 64, 64);";
+    stops_with(
+        &dir,
+        "wasi_grow_aligned",
+        &args,
+        body,
+        &failed("4294967360"),
+    );
+    let limit = "RangeError: Invalid array length: an array holds at most 2^52 - 1 elements, and \
+                 its elements at most 2^52 - 1 bytes";
+    let body = "realloc(8, 0, 8, 9223372036854775808);";
+    stops_with(&dir, "wasi_past_limit", &args, body, limit);
+}
+
+/// The linear memory a wasm32-wasip1 program gets in [`frees_under_wasi`]: 256 MiB, so a block
+/// left unfreed on every turn runs out of it within a few turns, quickly and on a small machine.
+const WASI_MEMORY: &str = "max-memory-size=268435456";
+
+/// `main` (as `name`.velt) built for wasm32-wasip1 with the probe std, debug or `--release`, and
+/// run under wasmtime with [`WASI_MEMORY`].
+fn run_wasi_limited(dir: &test_dir::TestDir, name: &str, main: &str, release: bool) -> Output {
+    let file = format!("{name}.velt");
+    let module = format!("{name}-{release}.wasm");
+    std::fs::write(dir.path().join(&file), main).unwrap();
+    let mut build = no_window::command(env!("CARGO_BIN_EXE_velt"));
+    build.args(["build", "--target", "wasm32-wasip1", "-o", &module]);
+    if release {
+        build.arg("--release");
+    }
+    let built = build
+        .arg(&file)
+        .env("VELT_STD", dir.path().join("std"))
+        .env("VELT_BUILD_CACHE", "off")
+        .env_remove("VELT_HEAP_HOOKS")
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    text("build", &built);
+    no_window::command("wasmtime")
+        .args(["run", "-W", WASI_MEMORY])
+        .arg(dir.path().join(&module))
+        .current_dir(dir.path())
+        .output()
+        .unwrap()
+}
+
+/// Arrays grown and dropped: 100 of 8 MiB each, far more than the program's memory.
+const ARRAYS: &str = "function main() {\n  let total = 0;\n  for (let i = 0; i < 100; i++) {\n    \
+    const a: number[] = [];\n    for (let j = 0; j < 1000000; j++) {\n      a.push(j);\n    }\n    \
+    total += a.length;\n  }\n  console.log(total);\n}\n";
+
+/// A 64-aligned block grown from 64 bytes to 16 MiB and freed, 40 times (the old block of each
+/// growth is freed by the hook itself, past `realloc`'s alignment), and zeroed 64-aligned blocks
+/// in the place of filled ones just freed.
+const ALIGNED: &str = r#"
+import { alloc, allocZeroed, fill, filled, free, realloc, zeroed } from "velt/zz_probe";
+
+function main() {
+  let grown = true;
+  for (let i = 0; i < 40; i++) {
+    let size: u64 = 64;
+    let p = alloc(size, 64);
+    fill(p, 8);
+    while (size < 16777216) {
+      p = realloc(p, size, 64, size * 2);
+      size = size * 2;
+    }
+    grown = grown && filled(p, 8) && p % 64 == 0;
+    free(p, size, 64);
+  }
+  let clean = true;
+  const sizes: u64[] = [4096, 65536, 1048576, 2097152];
+  for (const size of sizes) {
+    const p = alloc(size, 64);
+    fill(p, size / 8);
+    free(p, size, 64);
+    const q = allocZeroed(size, 64);
+    clean = clean && zeroed(q, size / 8) && q % 64 == 0;
+    free(q, size, 64);
+  }
+  console.log(grown, clean);
+}
+"#;
+
+/// Under WASI every block freed goes back to wasi-libc: a program that drops far more than its
+/// memory holds runs to its end, debug and `--release`, through generated code's frees and array
+/// growth and through an over-aligned block's growth, which frees the old block itself. A
+/// zeroed over-aligned block is zero where a filled block was just freed.
+#[test]
+fn frees_under_wasi() {
+    if !wasi_ready() {
+        return;
+    }
+    let dir = test_dir::TestDir::new();
+    probe_std(&dir);
+    for release in [false, true] {
+        let out = run_wasi_limited(&dir, "arrays", ARRAYS, release);
+        assert_eq!(text("arrays", &out), "100000000\n", "release: {release}");
+        let out = run_wasi_limited(&dir, "aligned", ALIGNED, release);
+        assert_eq!(text("aligned", &out), "true true\n", "release: {release}");
+    }
 }
 
 /// What the VIR of `points.velt` calls: the runtime's allocator, or std's hooks in its place.
@@ -341,30 +537,31 @@ fn calls(dir: &test_dir::TestDir, args: &[&str], env: &[(&str, &str)]) -> Calls 
 }
 
 #[test]
-fn release_builds_call_the_hooks_and_debug_builds_the_runtime() {
+fn native_builds_call_the_hooks_debug_and_release() {
     let dir = test_dir::TestDir::new();
     probe_std(&dir);
-    let on = ("VELT_HEAP_HOOKS", "1");
-    assert_eq!(calls(&dir, &["--release"], &[on]), HOOKS);
-    // A debug build, whose runtime counts every block (`VELT_RC_STATS`), calls the runtime's;
-    // so does WebAssembly, whose runtime keeps its allocator, the run-time size through the
-    // wrapper as every release build without the hooks.
-    assert_eq!(calls(&dir, &[], &[on]), RUNTIME);
-    let wasm = ["--release", "--target", "wasm32-wasip1"];
-    assert_eq!(calls(&dir, &wasm, &[on]), RUNTIME_RELEASE);
-    // Asked to count or check blocks, a release build keeps the runtime's allocator.
-    let counted = ("VELT_RC_STATS", "1");
-    assert_eq!(calls(&dir, &["--release"], &[on, counted]), RUNTIME_RELEASE);
-    let checked = ("VELT_RT_DEBUG_ALLOC", "1");
-    assert_eq!(calls(&dir, &["--release"], &[on, checked]), RUNTIME_RELEASE);
+    assert_eq!(calls(&dir, &["--release"], &[]), HOOKS);
+    // A debug build too: with a debug runtime (this profile's), std's checking variant, which
+    // checks and counts every block when the program asks (heap_check.rs).
+    assert_eq!(calls(&dir, &[], &[]), HOOKS);
+    // Every wasm32-wasip1 build calls the hooks, over wasi-libc's `malloc`. A JS host's module
+    // keeps its runtime's allocator, the run-time size through the wrapper as every release build
+    // without the hooks.
+    let wasi = ["--target", "wasm32-wasip1"];
+    assert_eq!(calls(&dir, &wasi, &[]), HOOKS);
+    let wasi_release = ["--release", "--target", "wasm32-wasip1"];
+    assert_eq!(calls(&dir, &wasi_release, &[]), HOOKS);
     let off = ("VELT_HEAP_HOOKS", "0");
-    assert_eq!(calls(&dir, &["--release"], &[off]), RUNTIME_RELEASE);
-    // Without the variable, the runtime decides: a debug one (this profile's) keeps its
-    // allocator, so the program may still run with its checks and counts.
-    let plain = calls(&dir, &["--release"], &[]);
-    if cfg!(debug_assertions) {
-        assert_eq!(plain, RUNTIME_RELEASE);
+    assert_eq!(calls(&dir, &wasi_release, &[off]), RUNTIME_RELEASE);
+    let js = ["--release", "--target", "wasm32-unknown-unknown"];
+    assert_eq!(calls(&dir, &js, &[]), RUNTIME_RELEASE);
+    // The variables are the program's when it runs, not the build's.
+    for var in ["VELT_RC_STATS", "VELT_RT_DEBUG_ALLOC"] {
+        assert_eq!(calls(&dir, &["--release"], &[(var, "1")]), HOOKS, "{var}");
+        assert_eq!(calls(&dir, &[], &[(var, "1")]), HOOKS, "{var}");
     }
+    assert_eq!(calls(&dir, &["--release"], &[off]), RUNTIME_RELEASE);
+    assert_eq!(calls(&dir, &[], &[off]), RUNTIME);
 }
 
 /// The wrappers stay out of line and carry the runtime allocator's memory effects (rt_abi.md
@@ -376,7 +573,7 @@ fn release_builds_call_the_hooks_and_debug_builds_the_runtime() {
 fn the_wrappers_carry_the_runtime_allocators_attributes() {
     let dir = test_dir::TestDir::new();
     probe_std(&dir);
-    let ir = emit(&dir, "llvm", &["--release"], &[("VELT_HEAP_HOOKS", "1")]);
+    let ir = emit(&dir, "llvm", &["--release"], &[]);
     let define = |name: &str| {
         let at = format!("@\"{name}\"(");
         let line = ir
@@ -429,37 +626,91 @@ const NO_ESCAPE: &str = "interface Shape {\n  area(): number;\n}\n\n\
     t += it.weight();\n  }\n  return t;\n}\n\n\
     function main() {\n  console.log(run(1000));\n}\n";
 
+/// `velt build --release --emit <emit> shapes.velt` of [`NO_ESCAPE`] with the probe std, the build
+/// cache off and the heap hooks on: its stdout, after checking that it built.
+fn no_escape_build(dir: &test_dir::TestDir, emit: &str, out: Option<&Path>) -> Vec<u8> {
+    let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
+    cmd.args(["build", "--release", "--emit", emit, "shapes.velt"]);
+    if let Some(out) = out {
+        cmd.arg("-o").arg(out);
+    }
+    cmd.env("VELT_STD", dir.path().join("std"))
+        .env("VELT_BUILD_CACHE", "off")
+        .env_remove("VELT_HEAP_HOOKS")
+        .env_remove("VELT_RC_STATS")
+        .env_remove("VELT_RT_DEBUG_ALLOC")
+        .current_dir(dir.path());
+    let built = cmd.output().unwrap();
+    assert!(built.status.success(), "{}", text("build", &built));
+    built.stdout
+}
+
+/// The allocators a function of the program could call: mimalloc's, the heap hooks' (velt_opt
+/// `heap_calls`) and the runtime's.
+const ALLOCATORS: [&str; 4] = [
+    "mi_malloc",
+    "velt.heap.alloc",
+    "allocLarge",
+    "velt_rt_alloc",
+];
+
 /// mimalloc's functions carry the runtime's `allockind` and `alloc-family` (#4104): LLVM deletes
 /// the allocation and free of an object that doesn't escape, as it did with the runtime's
-/// functions, so the release object of [`NO_ESCAPE`] calls no allocator at all.
+/// functions, so after clang's optimizer (as a release build runs it) the program's own code of
+/// [`NO_ESCAPE`], `run` and the `main` it is inlined into, calls no allocator. The object as a
+/// whole may: without the build cache std's string core is compiled into it, whose buffers come
+/// from mimalloc (#2196: `strDrop` frees with `mi_free`; `strConcat`, which the messages of an
+/// index out of bounds and of a failed allocation are built with, allocates with `mi_malloc`).
+/// The runtime's allocator it never names.
+///
+/// A build that links a debug runtime (this profile's under `cargo test`) keeps every allocation:
+/// its checking allocator (std/lang/hooks/heap_check.velt) checks or counts each block when the
+/// program asks, so behind its mode's test an allocation is a call that stays. Its start, which
+/// makes the checks' state, stays out of `velt_main`'s code.
 #[test]
 fn an_object_that_does_not_escape_is_not_allocated() {
     let dir = test_dir::TestDir::new();
     probe_std(&dir);
     std::fs::write(dir.path().join("shapes.velt"), NO_ESCAPE).unwrap();
     let obj = dir.path().join("shapes.o");
-    let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
-    cmd.args(["build", "--release", "--emit", "obj", "shapes.velt", "-o"])
-        .arg(&obj)
-        .env("VELT_STD", dir.path().join("std"))
-        .env("VELT_BUILD_CACHE", "off")
-        .env("VELT_HEAP_HOOKS", "1")
-        .env_remove("VELT_RC_STATS")
-        .env_remove("VELT_RT_DEBUG_ALLOC")
-        .current_dir(dir.path());
-    let out = cmd.output().unwrap();
-    assert!(out.status.success(), "{}", text("build", &out));
+    no_escape_build(&dir, "obj", Some(&obj));
     let bytes = std::fs::read(&obj).unwrap();
     let names = |s: &[u8]| bytes.windows(s.len()).any(|w| w == s);
-    for name in [
-        &b"mi_malloc"[..],
-        b"mi_free",
-        b"velt_rt_alloc",
-        b"velt_rt_free",
-    ] {
+    for name in [&b"velt_rt_alloc"[..], b"velt_rt_free"] {
         let shown = String::from_utf8_lossy(name);
         assert!(!names(name), "the object still calls {shown}");
     }
+    let Some(clang) = velt_codegen_llvm::find_clang() else {
+        eprintln!("note: clang not available; skipping the optimized IR");
+        return;
+    };
+    let ir = String::from_utf8(no_escape_build(&dir, "llvm", None)).unwrap();
+    let host = velt_codegen_llvm::host_triple();
+    let ir = optimized_ir::optimized(&clang, ir, &host).expect("clang has the host target");
+    // Names as clang prints them, quoted or not.
+    let ours = ["@_V3run(", "@_V4main(", "@velt_main("];
+    let mut seen = 0;
+    for function in ir.split("\ndefine ").skip(1) {
+        let head = function.lines().next().unwrap_or_default().replace('"', "");
+        if !ours.iter().any(|n| head.contains(n)) {
+            continue;
+        }
+        seen += 1;
+        if cfg!(debug_assertions) {
+            let start = function
+                .lines()
+                .any(|l| l.contains("call ") && l.contains("mi_zalloc"));
+            assert!(!start, "{head} makes the checks' state itself:\n{function}");
+            continue;
+        }
+        for a in ALLOCATORS {
+            let calls = function
+                .lines()
+                .any(|l| l.contains("call ") && l.contains(a));
+            assert!(!calls, "{head} still calls {a}:\n{function}");
+        }
+    }
+    assert!(seen > 0, "none of {ours:?} in the optimized IR");
 }
 
 const COUNTED: &str = r#"
@@ -519,25 +770,24 @@ fn a_release_build_on_a_debug_runtime_runs_with_its_checks_and_counts() {
     }
     let stderr = String::from_utf8_lossy(&ran.stderr);
     assert!(!stderr.contains("debug-alloc"), "{stderr}");
-    let blocks = stderr
-        .lines()
-        .rev()
-        .find(|l| l.starts_with("rc stats:"))
+    let report = rc_stats::last_report(&stderr);
+    let blocks = report
         .and_then(|l| l.split_whitespace().find_map(|w| w.strip_prefix("blocks=")))
         .and_then(|b| b.split_once('/'))
-        .and_then(|(a, f)| Some((a.parse::<u64>().ok()?, f.parse::<u64>().ok()?)));
-    let Some((allocated, freed)) = blocks else {
+        .and_then(|(a, _)| a.parse::<u64>().ok());
+    let (Some(allocated), Some((made, freed))) = (blocks, report.and_then(rc_stats::balance))
+    else {
         panic!("no `rc stats` blocks report: {stderr}");
     };
-    // At least one block per Point, closure and array made in the loop, each freed.
+    // At least one block per Point, closure and array made in the loop, each freed (with the
+    // heap strings, `rc_stats::balance`).
     assert!(allocated >= 3000, "{stderr}");
-    assert_eq!(allocated, freed, "{stderr}");
+    assert_eq!(made, freed, "{stderr}");
 }
 
 /// `Buffer.alloc` (std's `arrayZeroed`) takes mimalloc's zeroed allocation in a build with the
-/// hooks, whose fresh pages are already zero and stay untouched until written, and the runtime's
-/// allocation and a memset in a debug build, whose allocator checks and counts the block. Either
-/// way the bytes read as 0.
+/// hooks, whose fresh pages are already zero and stay untouched until written: in a debug build
+/// through the checking variant, which zeroes a checked block itself. The bytes read as 0.
 #[test]
 fn zeroed_arrays_come_from_the_zeroed_allocation_with_the_hooks() {
     let dir = test_dir::TestDir::new();
@@ -554,7 +804,7 @@ fn zeroed_arrays_come_from_the_zeroed_allocation_with_the_hooks() {
             .arg("zeroed.velt")
             .env("VELT_STD", dir.path().join("std"))
             .env("VELT_BUILD_CACHE", "off")
-            .env("VELT_HEAP_HOOKS", "1")
+            .env_remove("VELT_HEAP_HOOKS")
             .env_remove("VELT_RC_STATS")
             .env_remove("VELT_RT_DEBUG_ALLOC")
             .current_dir(dir.path());
@@ -574,7 +824,10 @@ fn zeroed_arrays_come_from_the_zeroed_allocation_with_the_hooks() {
             .any(|l| l.contains("= call fn#") && l.contains("heapAllocZeroed(")),
         "the hook is not called"
     );
-    assert!(!zalloc(&vir(&[])), "a debug build calls mimalloc");
+    assert!(
+        zalloc(&vir(&[])),
+        "a debug build's checking variant calls mimalloc's too"
+    );
     for args in [&["run", "--release"][..], &["run"][..]] {
         let out = velt(&dir, "zeroed", main, args);
         let stdout = String::from_utf8_lossy(&out.stdout);

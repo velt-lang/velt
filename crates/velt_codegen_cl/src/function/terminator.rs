@@ -87,6 +87,21 @@ impl Translator<'_, '_> {
             self.builder.ins().return_(&[]);
             return Ok(());
         }
+        // A struct result in registers of a function C calls (`vir::Function::c_abi`): its
+        // words, read from the returned place, one return each.
+        let words =
+            (self.function.c_abi.as_ref()).is_some_and(|c| c.ret == velt_vir::vir::CRet::Words);
+        if let (true, Ty::Agg(a), Operand::Copy(place)) = (words, ret, op) {
+            let n = crate::abi::aggregate(self.program, a)?.fields.len();
+            let mut vals = vec![];
+            for i in 0..n {
+                let mut field = place.clone();
+                field.proj.push(velt_vir::vir::Proj::Field(i as u32));
+                vals.push(self.scalar(&Operand::Copy(field))?.0);
+            }
+            self.builder.ins().return_(&vals);
+            return Ok(());
+        }
         let (v, ty) = self.scalar(op)?;
         if ty != ret {
             bail!("returning {ty:?} from a function returning {ret:?}");
@@ -114,10 +129,22 @@ impl Translator<'_, '_> {
             values.push(v);
             types.push(ty);
         }
-        if let Callee::Extern(id) = callee {
-            let variadic = (self.program.externs.get(id.0 as usize)).is_some_and(|e| e.variadic);
-            if variadic && types.len() >= params.len() && params == types[..params.len()] {
-                let inst = self.variadic_call(*id, &values, &types, params.len())?;
+        if let Some(e) = callee_extern(self.program, callee).filter(|e| e.variadic) {
+            // A call shape's extern (`vir::CAbi::fixed`) declares only its first parameters.
+            let fixed =
+                (e.c_abi.as_ref().and_then(|c| c.fixed)).map_or(params.len(), |n| n as usize);
+            let words = e
+                .c_abi
+                .as_ref()
+                .is_some_and(|c| c.ret == velt_vir::vir::CRet::Words);
+            if types.len() >= params.len() && params == types[..params.len()] {
+                let Callee::Extern(id) = callee else {
+                    bail!("ICE: an extern callee")
+                };
+                let inst = self.variadic_call(*id, &values, &types, fixed)?;
+                if words {
+                    return self.word_results(inst, dest, next);
+                }
                 let result = self.builder.inst_results(inst).first().copied();
                 return self.call_result(dest, ret, result, next);
             }
@@ -135,18 +162,7 @@ impl Translator<'_, '_> {
             });
             if words {
                 let inst = self.emit_call(callee, &values)?;
-                let results = self.builder.inst_results(inst).to_vec();
-                if let Some(dest) = dest {
-                    for (i, r) in results.into_iter().enumerate() {
-                        let mut field = dest.clone();
-                        field.proj.push(velt_vir::vir::Proj::Field(i as u32));
-                        let loc = self.place(&field)?;
-                        self.write(loc, Val::Scalar(r))?;
-                    }
-                }
-                let next = self.block(next)?;
-                self.builder.ins().jump(next, &[]);
-                return Ok(());
+                return self.word_results(inst, dest, next);
             }
         }
         let result = match self
@@ -165,6 +181,28 @@ impl Translator<'_, '_> {
             },
         };
         self.call_result(dest, ret, result, next)
+    }
+
+    /// The results of call `inst` of a C function returning a struct in registers, one per word,
+    /// into the destination's fields; then continue at `next`.
+    fn word_results(
+        &mut self,
+        inst: ir::Inst,
+        dest: Option<&Place>,
+        next: BlockId,
+    ) -> CodegenResult<()> {
+        let results = self.builder.inst_results(inst).to_vec();
+        if let Some(dest) = dest {
+            for (i, r) in results.into_iter().enumerate() {
+                let mut field = dest.clone();
+                field.proj.push(velt_vir::vir::Proj::Field(i as u32));
+                let loc = self.place(&field)?;
+                self.write(loc, Val::Scalar(r))?;
+            }
+        }
+        let next = self.block(next)?;
+        self.builder.ins().jump(next, &[]);
+        Ok(())
     }
 
     /// Store call `result` (of type `ret`) at `dest` and continue at `next`.
@@ -506,4 +544,15 @@ impl Translator<'_, '_> {
 enum TryTarget {
     Direct(ir::FuncRef),
     Indirect(ir::Value, ir::SigRef),
+}
+
+/// The extern `callee` calls, if it is one.
+fn callee_extern<'p>(
+    program: &'p velt_vir::vir::Program,
+    callee: &Callee,
+) -> Option<&'p velt_vir::vir::ExternFn> {
+    match callee {
+        Callee::Extern(id) => program.externs.get(id.0 as usize),
+        _ => None,
+    }
 }

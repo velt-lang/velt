@@ -26,6 +26,8 @@ pub(super) enum Arrived<'a> {
     Returned(&'a str),
     /// An `Out`'s `value` (`cArrived`).
     Out,
+    /// Parameter `k` (from 1) of the `@export` function `name` (c_export_struct.rs).
+    Param(&'a str, usize),
 }
 
 impl FnLower<'_, '_> {
@@ -150,6 +152,7 @@ impl FnLower<'_, '_> {
                 let msg = match (from, path.is_empty()) {
                     (Arrived::Out, _) => format!("Out.value: field `{path}` of the `{s}` read is NULL, and it is declared `Ptr<T>`, which is never NULL; declare it `Ptr<T> | null` if C may leave it NULL"),
                     (Arrived::Returned(f), _) => format!("C function `{f}`: field `{path}` of the `{s}` it returned is NULL, and it is declared `Ptr<T>`, which is never NULL; declare it `Ptr<T> | null` if C may leave it NULL"),
+                    (Arrived::Param(f, k), _) => format!("C passed a `{s}` whose field `{path}` is NULL for parameter {k} of `{f}`, and it is declared `Ptr<T>`, which is never NULL; declare it `Ptr<T> | null` if C may pass NULL"),
                     (Arrived::Read, true) => format!("Ptr.read: the `{s}` read is NULL, and a C pointer declared `Ptr<T>` is never NULL; read a `Ptr<T> | null` where C may leave it NULL"),
                     (Arrived::Read, false) => format!("Ptr.read: field `{path}` of C struct `{s}` is NULL, and it is declared `Ptr<T>`, which is never NULL; declare it `Ptr<T> | null` if C may leave it NULL"),
                 };
@@ -186,6 +189,20 @@ impl super::Cx<'_> {
             TyKind::Bool => true,
             TyKind::Adt(d, _) if self.c_struct(t) => match self.hir.def(d) {
                 hir::Def::Adt(a) => a.fields.iter().any(|f| self.holds_bool(f.ty)),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// Does `t` hold a C pointer, a `usize` or an `isize` (in a nested C struct too): what is 8
+    /// bytes in Velt and 4 in C on wasm32?
+    pub(super) fn holds_word(&self, t: TyId) -> bool {
+        match self.kind(t) {
+            TyKind::Int(hir::IntTy::USize | hir::IntTy::ISize) | TyKind::Ptr(_) => true,
+            TyKind::Option(inner, _) => self.holds_word(inner),
+            TyKind::Adt(d, _) if self.c_struct(t) => match self.hir.def(d) {
+                hir::Def::Adt(a) => a.fields.iter().any(|f| self.holds_word(f.ty)),
                 _ => false,
             },
             _ => false,

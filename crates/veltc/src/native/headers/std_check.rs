@@ -120,7 +120,12 @@ const CHECKED: &[&str] = &[
     "lang/hooks/clock_darwin.velt",
     "lang/hooks/clock_linux.velt",
     "lang/hooks/clock_win32.velt",
+    "lang/hooks/cpu_limit_linux.velt",
+    "lang/hooks/exit_c.velt",
+    "lang/hooks/exit_win32.velt",
     "lang/hooks/futex_linux.velt",
+    "lang/hooks/heap_check_guard_posix.velt",
+    "lang/hooks/heap_check_os_posix.velt",
     "lang/hooks/mem_raw.velt",
     "lang/hooks/os_posix.velt",
     "lang/hooks/out_darwin.velt",
@@ -138,6 +143,7 @@ const CHECKED: &[&str] = &[
     "lang/hooks/thread_end_linux.velt",
     "lang/hooks/thread_end_win32.velt",
     "lang/hooks/thread_posix.velt",
+    "lang/hooks/thread_win32.velt",
     "lang/hooks/ulock_darwin.velt",
     "lang/hooks/uncaught_posix.velt",
     "lang/hooks/uncaught_win32.velt",
@@ -301,11 +307,11 @@ mod tests {
     fn only_the_runtime_s_exports_are_skipped() {
         let exports = runtime_exports();
         assert!(exports.contains("velt_rt_alloc"));
-        assert!(exports.contains("velt_rt_str_concat"));
+        assert!(exports.contains("velt_rt_realloc"));
         assert!(!exports.contains("velt_rt_not_exported"));
         assert!(!exports.contains("strlen"));
         // The WebAssembly runtime's lines are not velt_rt's.
-        assert!(!exports.contains("velt_host_alloc"));
+        assert!(!exports.contains("velt_start"));
     }
 
     /// A renamed or moved file would drop out of the check without a word: each one listed is

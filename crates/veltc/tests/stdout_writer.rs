@@ -266,28 +266,30 @@ fn a_lock_s_stop_does_not_wait_for_a_stuck_write() {
     }
 }
 
-/// An exit the runtime takes by itself: a `join` of more text than a string holds, of pieces that
-/// share one buffer.
-const RUNTIME_EXIT: &str = r#"function main() {
-  const piece = "ab".repeat(1 << 23);
-  const parts: string[] = [];
-  for (let i = 0; i < 130; i++) {
-    parts.push(piece);
-  }
+/// An allocation that cannot be made: a typed array of 2^47 - 1 bytes, the most std passes on to
+/// the allocator, cannot fit in a 47-bit address space on any target (std/lang/typed_array/core.velt
+/// `bufferLength`).
+const ALLOCATION_FAILS: &str = r#"function main() {
+  const piece = new Uint8Array(1 << 20);
   console.log("before");
-  console.log(parts.join("").length);
+  const bytes = new Uint8Array(piece.length * 134217728 - 1);
+  console.log(bytes.length);
 }
 "#;
 
-/// An exit the runtime takes by itself writes its message, and then the end of the process
-/// writes out what stdout holds (std's flush, registered at the start; the runtime calls no std
-/// code): on one pipe the message comes first. Nothing printed is lost.
+/// A failed allocation stops the program in std's heap hooks (std/lang/hooks/heap.velt
+/// `outOfMemory`, every native build: rt_abi.md "Memory"), which write out what stdout holds
+/// first (`flushForExit`) and then the runtime's message: on one pipe what was printed comes
+/// first, and nothing printed is lost.
 #[test]
-fn a_runtime_exit_s_message_comes_before_the_stdout_flushed_after_it() {
+fn an_allocation_failure_s_message_comes_after_what_was_printed() {
     let dir = test_dir::TestDir::new();
-    let exe = build(dir.path(), "runtime_exit", RUNTIME_EXIT);
+    let exe = build(dir.path(), "allocation_fails", ALLOCATION_FAILS);
     let out = one_pipe(&exe);
-    assert_eq!(out, "panic: string too long\nbefore\n");
+    assert_eq!(
+        out,
+        "before\npanic: memory allocation of 140737488355327 bytes failed\n"
+    );
 }
 
 /// About 1.2 MB: lines, then a large byte array (written past the buffers), then two lines. That

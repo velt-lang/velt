@@ -4,7 +4,6 @@
 
 use velt_sema::hir::{self, LocalId, TyId, UseMode};
 
-use super::rt::Rt;
 use super::{cint, ice, unit, FnLower, Glue, ScopeKind, Work};
 use crate::vir::{self, Const, Operand, Place, Rvalue, Ty};
 
@@ -142,7 +141,7 @@ impl FnLower<'_, '_> {
         let out = self.temp(vt);
         let dst = self.addr(Place::local(out));
         match self.cx.kind(ty) {
-            hir::TyKind::Str => self.call_rt(Rt::StrClone, vec![src, dst], None),
+            hir::TyKind::Str => self.str_clone_at(src, dst),
             _ => {
                 let f = self.cx.func_direct(Work::Glue(Glue::Clone, ty), self.mode);
                 self.call(vir::Callee::Func(f), vec![src, dst], None, false);
@@ -223,6 +222,10 @@ impl FnLower<'_, '_> {
             }
             // A view chain's test where no view can be (view_options.rs): its other branch.
             K::If { els, cond, .. } if self.no_view_test(cond) => self.expr(els),
+            // A test for a rest wrapper where no value is one (closure/rest_unwrap.rs).
+            K::If { els, cond, .. } if self.no_rest_wrappers(cond) => self.expr(els),
+            // `typeof` of a field no constructor leaves unset (sema type_tests.rs): its own.
+            K::If { els, cond, .. } if self.never_left_unset(cond) => self.expr(els),
             K::If { cond, then, els } => self.if_expr(cond, then, els, e.ty),
             K::Block(b) => self.block_expr(b, e.ty),
             _ => self.expr_m2(e),

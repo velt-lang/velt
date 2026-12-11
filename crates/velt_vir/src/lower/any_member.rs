@@ -27,7 +27,6 @@ use super::any::{SLOT_NUMBER, TAG_NULL, TAG_NUMBER, TAG_STRING, TAG_UNDEFINED};
 use super::any_proxy::ProxyKey;
 use super::glue::{Glue, VtableKey};
 use super::operand::proj;
-use super::rt::Rt;
 use super::{cint, ice, Cx, FnLower, Work};
 use crate::vir::{
     self, BinOp, Callee, Const, Operand, Place, Proj, Rvalue, Terminator, Ty, STR_AGG,
@@ -185,16 +184,26 @@ impl Cx<'_> {
             TyKind::Adt(d, args) => match self.hir.def(*d) {
                 hir::Def::Adt(_) => true,
                 // A union whose members are boxable (`string | symbol`, an element of the keys
-                // `Reflect.ownKeys` lists): boxed as the member it holds.
+                // `Reflect.ownKeys` lists): boxed as the member it holds. A generic one
+                // (`IteratorResult<T>`, what a generator's `next()` returns) too: a member that is
+                // a type parameter is judged by its argument, and the box takes the member's
+                // type with the arguments in (`variant_tys`).
                 hir::Def::Enum(e) => {
                     e.is_union
-                        && args.is_empty()
+                        && (args.is_empty() || self.generic_union_boxed(*d))
                         && e.variants.iter().all(|v| match v.payload.as_slice() {
-                            // A promise member is boxed as it is (any_await.rs).
                             [p] => {
-                                !self.is_dynamic(*p)
-                                    && (self.any_boxable_plain(*p)
-                                        || matches!(self.raw_kind(*p), TyKind::Promise(..)))
+                                let p = match self.raw_kind(*p) {
+                                    TyKind::Param(k) => match args.get(*k as usize) {
+                                        Some(&a) => a,
+                                        None => return false,
+                                    },
+                                    _ => *p,
+                                };
+                                // A promise member is boxed as it is (any_await.rs).
+                                !self.is_dynamic(p)
+                                    && (self.any_boxable_plain(p)
+                                        || matches!(self.raw_kind(p), TyKind::Promise(..)))
                             }
                             _ => false,
                         })
@@ -273,7 +282,11 @@ impl FnLower<'_, '_> {
                         let next = lw.new_block();
                         lw.switch_to(next);
                     }
-                    [(pp, pt)] => lw.any_box_into(Operand::Copy(pp.clone()), *pt, out),
+                    // A generic union's object member: as its `any` instance (any_generator.rs).
+                    [(pp, pt)] => match lw.shared_member(t, v, *pt) {
+                        Some(shared) => lw.any_box_shared(pp, *pt, shared, out),
+                        None => lw.any_box_into(Operand::Copy(pp.clone()), *pt, out),
+                    },
                     // A zero-sized member (`undefined`, a literal type such as `"a"`): the value
                     // its type names.
                     [] => match lw.cx.variant_tys(t, v).as_slice() {
@@ -470,12 +483,14 @@ impl FnLower<'_, '_> {
         let a = self.operand_addr(a, s);
         let ab = self.temp(s);
         let abp = self.addr(Place::local(ab));
-        self.call_rt(Rt::StrConcat, vec![a, key.clone(), abp.clone()], None);
+        let key = ty::Str::arg(key.clone());
+        hooks::str_concat(self, ty::Str::arg(a), key).emit_to(self, Place::local(ab));
         let c = self.str_lit(after);
         let c = self.operand_addr(c, s);
         let all = self.temp(s);
         let allp = self.addr(Place::local(all));
-        self.call_rt(Rt::StrConcat, vec![abp, c, allp.clone()], None);
+        hooks::str_concat(self, ty::Str::arg(abp), ty::Str::arg(c))
+            .emit_to(self, Place::local(all));
         self.panic_call(allp);
     }
 
@@ -715,36 +730,7 @@ impl FnLower<'_, '_> {
             }
         };
         let out = self.temp(avt);
-        let oa = self.addr(Place::local(out));
-        // `f(args)` / `o[k](args)` of a proxy whose `apply` trap may throw: the trap called
-        // directly (with `o` as `this`), so its error reaches the caller's `catch` (proxy_apply.rs).
-        let routed = match &ka {
-            None => self.proxy_apply_route((&data, &desc, this.as_ref()), (&argv, &argc, &oa)),
-            Some(_) => None,
-        };
-        let st = match &ka {
-            // The slot call; a proxy member whose trap may throw is called here (proxy_apply.rs).
-            Some(ka) => self.member_call_slot((&data, &desc, ka), (&argv, &argc, out)),
-            None => {
-                let via_this = match this {
-                    Some(t) => {
-                        let parts = (data.clone(), desc.clone(), t);
-                        let call = (argv.clone(), argc.clone(), oa.clone());
-                        self.any_apply_this_call(parts, call)
-                    }
-                    None => None,
-                };
-                match via_this {
-                    Some(st) => st,
-                    None => {
-                        let a = vec![data, argv, argc, oa];
-                        let p = vec![Ty::Ptr, Ty::Ptr, Ty::U64, Ty::Ptr];
-                        self.any_slot(desc, SLOT_APPLY, a, p)
-                    }
-                }
-            }
-        };
-        let st = self.proxy_apply_join(routed, st);
+        let st = self.any_call_status((key, ka.as_ref(), this), (data, desc), (argv, argc, out));
         if let Some((held, arr, at)) = list {
             // The call owns the elements now: the array keeps none of them.
             self.assign(proj(&arr, Proj::Field(1)), Rvalue::Use(cint(0, Ty::U64)));

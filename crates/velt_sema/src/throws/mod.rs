@@ -15,6 +15,7 @@
 //!   the final inference ([`checks`]): recursion may need a `throws` clause.
 
 mod any_calls;
+mod any_generators;
 mod checks;
 mod conventions;
 mod fn_flows;
@@ -28,6 +29,8 @@ mod inits;
 mod method_sites;
 mod promise_sites;
 mod promise_vars;
+mod proxy_field_fns;
+mod proxy_fields;
 mod recheck;
 mod sets;
 mod std_values;
@@ -102,7 +105,9 @@ pub(crate) fn srcs_now(cx: &mut Ctx, srcs: &[ThrowSrc]) -> Option<TyId> {
 }
 
 fn srcs_now_in(cx: &mut Ctx, srcs: &[ThrowSrc], visited: &mut Visited) -> Option<TyId> {
-    let mut acc = None;
+    // Every source's error type, joined once at the end: joining each into the union so far
+    // sorts the growing union again per source (many trap error classes reaching one site).
+    let mut parts = vec![];
     for s in srcs {
         let t = match s {
             ThrowSrc::Direct(t, _) => cx.trap_call_error(*t).unwrap_or(Some(*t)),
@@ -128,9 +133,9 @@ fn srcs_now_in(cx: &mut Ctx, srcs: &[ThrowSrc], visited: &mut Visited) -> Option
                 t
             }
         };
-        acc = cx.join_errors(acc, t);
+        parts.extend(t);
     }
-    acc
+    cx.error_union(&parts)
 }
 
 /// The throw sources of the own field initializers of class `d` (in the context of `args`),

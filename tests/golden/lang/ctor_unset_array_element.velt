@@ -1,0 +1,17 @@
+// An element read of an array field that a constructor let escape unset, where the program boxes
+// the array (#4298): it stops with the `TypeError` Node throws there, where it exited 139. Velt
+// stops with exit code 101 where Node's uncaught error exits with 1.
+function probe(x: H): void {
+  console.log(x.a[0]);
+}
+function dyn(x: any): void {}
+class H {
+  a: number[];
+  constructor() {
+    probe(this);
+    this.a = [1];
+  }
+}
+console.log("start");
+dyn(new H());
+console.log("not reached");

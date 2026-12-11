@@ -165,12 +165,14 @@ fn budget_caps_growth() {
     let mut p = pb.finish();
     let mut budget = Budget {
         remaining: 100,
+        own: FxHashMap::default(),
         set_aside: vec![],
         set_aside_total: 0,
         cycles: FxHashMap::default(),
         brought: FxHashMap::default(),
         hint_origins: FxHashMap::default(),
         made_direct: FxHashMap::default(),
+        own_allowances: true,
     };
     run(&mut p, &mut budget, crate::Served::default());
     assert_valid(&p);
@@ -275,7 +277,12 @@ fn gated_callee_stays_a_call_outside_its_target() {
 
 /// Exported `main` running a loop whose body calls each of `callees` twice.
 fn looping_caller(callees: &[FuncId]) -> Function {
-    let mut fb = FuncBuilder::export("main", &[], Ty::I64);
+    looping_caller_named("main", callees)
+}
+
+/// [`looping_caller`] named `name`.
+fn looping_caller_named(name: &str, callees: &[FuncId]) -> Function {
+    let mut fb = FuncBuilder::export(name, &[], Ty::I64);
     let acc = fb.local(Ty::I64);
     let more = fb.local(Ty::Bool);
     let entry = fb.block();
@@ -412,7 +419,7 @@ fn a_leaf_counts_as_small_up_to_the_leaf_limit() {
     // Called twice outside any loop: a leaf (no calls but of what never returns) up to
     // `LEAF_COST` is inlined, a callee of the same size that calls a runtime function is not.
     let mut pb = ProgramBuilder::new();
-    let ext = pb.ext("velt_rt_str_append", &[Ty::I64], Ty::Unit, false);
+    let ext = pb.ext("velt_test_other", &[Ty::I64], Ty::Unit, false);
     let leaf = pb.add(adder("leaf", LEAF_COST as usize - 2, Linkage::Internal));
     let mut calling = adder("calling", LEAF_COST as usize - 4, Linkage::Internal);
     let last = calling.blocks.len() - 1;
@@ -697,6 +704,7 @@ mod budget;
 mod consts;
 mod hints;
 mod nested_static;
+mod once;
 mod rounds;
 
 #[test]

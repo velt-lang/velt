@@ -159,6 +159,9 @@ pub(crate) struct Copies {
     /// Whether the program's own code has a `new Proxy(...)` (`FnCx::program_makes_proxies`),
     /// once asked.
     pub makes_proxies: Option<bool>,
+    /// Whether one of those has a handler that is not an empty object literal
+    /// (`FnCx::program_has_traps`), once asked.
+    pub trap_proxies: Option<bool>,
     /// The program's own code converts a dynamic value to a record of `any` or `unknown` values:
     /// a record may be a view, and a write through one reaches an object (`Write::view`).
     pub dynamic_records: bool,
@@ -268,6 +271,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         .cloned()
         .collect();
     let writes: Vec<Write> = writes.into_iter().filter(|w| !w.view).collect();
+    let mut copies = copies;
     let mut seen = seen;
     seen.extend(
         (type_spreads.iter()).map(|&(part, at, into, _)| (part, at, Seen::Spread(Some(into)))),
@@ -309,6 +313,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         dynamic: Default::default(),
         generic: Default::default(),
     };
+    moved_copies(cx, &mut copies, (&writes, &in_keys), &looks);
     // Conversions that keep the one object, as views (module docs); a type with its own
     // methods (a class) has no view, nor has a copy with no conversion in the source to rewrite.
     let views = |cx: &Ctx, c: &Copy| {
@@ -408,6 +413,44 @@ pub(crate) fn check(cx: &mut Ctx) {
     crate::object_views::check_view_spreads(cx, &seen, &view_casts);
     if !strict.is_empty() {
         mark_proxy_only(cx, &strict);
+    }
+}
+
+/// Count as fresh the copies whose conversion moves a local holding a fresh value: only the copy
+/// is left (`crate::moved_copies`). Asked where a write or an identity test could show a copy,
+/// and kept only where nothing else does: what prints, serializes, lists the keys of, tests with
+/// `in` or spreads the copy shows its fields still, which a view (in a program with proxies)
+/// would keep.
+fn moved_copies(
+    cx: &mut Ctx,
+    copies: &mut [Copy],
+    (writes, in_keys): (&[Write], &[String]),
+    looks: &Dynamic,
+) {
+    let compares = || (looks.seen.iter()).any(|s| matches!(s.2, Seen::Identity | Seen::Key));
+    if writes.is_empty() && !compares() {
+        return;
+    }
+    let spans: Vec<Span> = (copies.iter())
+        .filter(|c| !c.fresh && !c.generic && !c.record && c.span != Span::DUMMY)
+        .filter(|c| c.source.is_some())
+        .map(|c| c.span)
+        .collect();
+    if spans.is_empty() {
+        return;
+    }
+    let moved = crate::moved_copies::moved_sources(cx, &spans);
+    for (ci, c) in copies.iter_mut().enumerate() {
+        if !moved.contains(&(c.span, c.to)) {
+            continue;
+        }
+        c.fresh = true;
+        let shown = looks.seen.iter().any(|&(t, _, how)| match how {
+            Seen::Identity | Seen::Key => false,
+            Seen::Spread(_) => looks.holds(cx, t, c.to) || cx.dynamic(t).is_some(),
+            _ => sees(cx, (c, ci), t, how, in_keys, looks),
+        });
+        c.fresh = !shown;
     }
 }
 

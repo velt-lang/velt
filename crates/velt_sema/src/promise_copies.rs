@@ -143,12 +143,12 @@ pub(crate) fn collect(cx: &mut Ctx) -> Vec<(DefId, Facts)> {
         .collect();
     let ctor_fns: FxHashSet<DefId> = ctors.values().copied().collect();
     let mut out = vec![];
-    for (i, d) in cx.defs.iter().enumerate() {
-        let Some(Def::Fn(f)) = d else { continue };
-        // In a check by units, std's code the program has (`lazy_std::walks`).
-        if !crate::body::lazy_std::walks(cx, DefId(i as u32)) {
+    // In a check by units, std's code the program has (`lazy_std::walks`), asked before a
+    // definition is read (reading decodes it).
+    for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
+        let Some(Def::Fn(f)) = &cx.defs[i] else {
             continue;
-        }
+        };
         let mut facts = Facts::default();
         let guards = guards_of(&cx.ty, &f.body.block);
         // A capture that shares the enclosing variable copies it, without an intrinsic.

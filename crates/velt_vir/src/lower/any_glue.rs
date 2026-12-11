@@ -74,8 +74,7 @@ impl FnLower<'_, '_> {
         if !self.cx.is_class(ty) || !self.cx.has_header(d) {
             return;
         }
-        let (lo, hi) = self.cx.class_range(d);
-        if lo == hi {
+        if !self.cx.has_subclasses(d) {
             return;
         }
         let mut subs = vec![];
@@ -83,11 +82,9 @@ impl FnLower<'_, '_> {
             let s = DefId(i as u32);
             if let hir::Def::Adt(a) = self.cx.hir.def(s) {
                 // A `declare c type` has no class id and no subclasses (#4125).
-                if a.kind == hir::AdtKind::Class && !a.c_type && s != d {
-                    let (id, _) = self.cx.class_range(s);
-                    if id > lo && id <= hi {
-                        subs.push((id, s, a.generics));
-                    }
+                if a.kind == hir::AdtKind::Class && !a.c_type && self.cx.extends(s, d) {
+                    let generics = a.generics;
+                    subs.push((self.cx.class_id(s), s, generics));
                 }
             }
         }
@@ -191,7 +188,7 @@ impl FnLower<'_, '_> {
     /// Call the function value at `fp` (type `fty`) with the arguments; box the result into
     /// `out` and return the status. `field`: `fp` is a field, which the function may replace
     /// while it runs (`this.f = …`): it runs on a share of the value, dropped after the call.
-    fn any_apply_value(
+    pub(super) fn any_apply_value(
         &mut self,
         fp: &Place,
         fty: TyId,
@@ -602,6 +599,9 @@ impl FnLower<'_, '_> {
                     lw.any_drop_args(argv, 0, argc);
                     lw.ret_status(ST_NOT_FN);
                 });
+                // A hidden arrow or wrapper in the field takes every argument, as through the
+                // apply slot (`any_apply_rest`, #4681).
+                self.any_apply_rest(&fp, fty, true, (argv, argc), &outp);
                 self.any_apply_value(&fp, fty, true, argv, argc, &outp);
             } else if self.cx.is_dynamic(fty) {
                 // An `any` field (`f: any`, holding a function or not): called through its own
@@ -646,6 +646,8 @@ impl FnLower<'_, '_> {
                 self.switch_to(next);
                 continue;
             }
+            self.generator_return_value(&m.name, (ty, d), (data, argv, argc), &outp);
+            self.generator_next_value(&m.name, (ty, d), (data, argv, argc), &outp);
             let throwing = m.kind == DynMemberKind::Method;
             match (m.kind, self.ready_with(ty, &m, throwing)) {
                 (DynMemberKind::Method, Some(r)) => {
@@ -708,6 +710,7 @@ impl FnLower<'_, '_> {
         match self.cx.kind(ty) {
             TyKind::FnPtr { .. } => {
                 let fp = self.any_value_place(data, ty);
+                self.any_apply_rest(&fp, ty, false, (argv, argc), &outp);
                 self.any_apply_value(&fp, ty, false, argv, argc, &outp);
             }
             TyKind::Closure(_) => {
@@ -738,6 +741,7 @@ impl FnLower<'_, '_> {
                 let fty = self.cx.member_ty(ty, 0);
                 let vp = self.any_value_place(data, ty);
                 let fp = self.field_place(&vp, ty, 0);
+                self.any_apply_rest(&fp, fty, true, (argv, argc), &outp);
                 self.any_apply_value(&fp, fty, true, argv, argc, &outp);
             }
             _ => {

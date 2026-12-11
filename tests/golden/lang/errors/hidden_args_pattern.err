@@ -1,0 +1,1 @@
+hidden_args_pattern.velt:6:34: error: a `() => string` converts to `(Opts) => string` by passing it only the first arguments, and this program makes a `() => string` from a function taking parameters `() => string` doesn't list

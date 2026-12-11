@@ -305,6 +305,12 @@ pub struct Function {
     /// carry no extension attribute: the C caller may leave their upper bits unset (AAPCS64
     /// outside Darwin). False for every other function.
     pub stops_unwind: bool,
+    /// A function C calls taking or returning C structs by value (`@export`, #2187, additive):
+    /// how its parameters and result cross, as `ExternFn::c_abi` says for a C function Velt
+    /// calls: a struct on the stack is a `Ptr` to the caller's copy (`ByVal`), the result's slot
+    /// the first parameter (`Sret`, the function returning nothing), a result in registers an
+    /// `Agg` of its words (`CRet::Words`). `None` for every other function.
+    pub c_abi: Option<CAbi>,
 }
 
 /// A function's inlining, as the decorators `@inline` and `@noInline` set it
@@ -375,6 +381,7 @@ impl Function {
             inline: Inline::Default,
             inline_calls: vec![],
             stops_unwind: false,
+            c_abi: None,
         }
     }
 
@@ -431,8 +438,9 @@ pub struct StaticData {
     /// `Const::Func`, `Const::Extern` or `Const::Static`.
     pub relocs: Vec<(u32, Const)>,
     /// `Some(id)`: writable data, the word of a static atomic (a module `const` made by
-    /// `new Atomic<T>(literal)`), with no relocations, which code reads and writes only
-    /// through `velt_atomic_*` externs. `bytes` is its starting value, and no pass may assume
+    /// `new Atomic<T>(literal)`), or a word lowering keeps for itself (the address of the
+    /// `undefined` array box, #4320, with a fixed id), with no relocations, which code reads and
+    /// writes only through `velt_atomic_*` externs. `bytes` is its starting value, and no pass may assume
     /// it still holds it. `id` names it across the versions of a `velt dev` session, which
     /// all use the session's one copy: the 64-bit FNV-1a hash of the constant's qualified
     /// name and value type (`tls::stable_id`), so an edit changing the type gets a new word.
@@ -448,6 +456,11 @@ pub struct StaticData {
     /// no `bytes`, `relocs` or `mutable`; backends declare it as C does an `extern` variable
     /// (default visibility, writable, contents unknown). `false` for every other static.
     pub c_global: bool,
+    /// Nothing the program does depends on its address, only on its bytes (a string's text, a
+    /// table of numbers), so each codegen unit and each cached object may hold a copy of its own.
+    /// `false` (the default): code may compare the address (a type's table, a symbol, the mark
+    /// of a method read as a value, the box of `undefined`), so the program has one copy.
+    pub address_free: bool,
 }
 
 #[derive(Clone, Debug)]

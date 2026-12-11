@@ -1,0 +1,11 @@
+true false true false
+true|false|false|true
+t=true, f=false truefalse
+true false true 4 5
+truefalsefalsefalsetruetruefalsetrue 36
+true true
+undefined undefined
+false false false! false
+true false [ true, false ] { t: true, f: false }
+true,false false,true
+true true 4

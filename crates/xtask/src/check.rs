@@ -18,15 +18,18 @@ mod shard;
 /// clippy), `test` (build, unit and integration tests, doctests, `velt fmt --check`, the VS Code
 /// extension's `npm test`, smoke test), `golden` (the end-to-end goldens, and the VIR identity,
 /// which builds every golden too: in CI the golden job, or the golden shards, finish well before
-/// the test job, so it runs there instead of after the unit tests) and `wasm` (the
+/// the test job, so it runs there instead of after the unit tests), `wasm` (the
 /// WebAssembly goldens alone, which `test` otherwise runs with veltc's other tests; the merge
-/// queue and the nightly run them in parallel shards of their own). `all` is the first three.
+/// queue and the nightly run them in parallel shards of their own) and `identity` (the VIR
+/// identity alone, which a pull request comparing every golden runs in shards of its own, beside
+/// the goldens': `golden` then runs with `VELT_VIR_IDENTITY=skip`). `all` is the first three.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Parts {
     lint: bool,
     test: bool,
     golden: bool,
     wasm: bool,
+    identity: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,6 +38,7 @@ enum Part {
     Test,
     Golden,
     Wasm,
+    Identity,
 }
 
 impl Parts {
@@ -45,6 +49,7 @@ impl Parts {
                 test: true,
                 golden: true,
                 wasm: false,
+                identity: false,
             });
         }
         let mut parts = Parts {
@@ -52,6 +57,7 @@ impl Parts {
             test: false,
             golden: false,
             wasm: false,
+            identity: false,
         };
         for name in s.split(',').map(str::trim) {
             match name {
@@ -59,18 +65,23 @@ impl Parts {
                 "test" => parts.test = true,
                 "golden" => parts.golden = true,
                 "wasm" => parts.wasm = true,
+                "identity" => parts.identity = true,
                 _ => return Err(format!("unknown part `{name}`")),
             }
         }
         if parts.test && parts.wasm {
             return Err("`--part test` runs the WebAssembly goldens itself: drop `wasm`".into());
         }
+        if parts.golden && parts.identity {
+            return Err("`--part golden` runs the VIR identity itself: drop `identity`".into());
+        }
         Ok(parts)
     }
 
-    /// Only `golden` and `wasm`, at least one of them: the parts `--pack` and `--archive` take.
+    /// Only `golden`, `wasm` and `identity`, at least one of them: the parts `--pack` and
+    /// `--archive` take.
     pub fn only_goldens(self) -> bool {
-        !self.lint && !self.test && (self.golden || self.wasm)
+        !self.lint && !self.test && (self.golden || self.wasm || self.identity)
     }
 
     fn has(self, part: Part) -> bool {
@@ -79,6 +90,7 @@ impl Parts {
             Part::Test => self.test,
             Part::Golden => self.golden,
             Part::Wasm => self.wasm,
+            Part::Identity => self.identity,
         }
     }
 }
@@ -134,7 +146,7 @@ pub fn run(root: &Path, graph: &Graph, plan: &Plan, opts: &Options) -> Result<()
     }
     let goldens = part.has(Part::Golden) && plan.goldens != Goldens::None;
     let wasm = part.has(Part::Wasm) && plan.wasm_goldens();
-    let identity = part.has(Part::Golden) && plan.vir_identity;
+    let identity = (part.has(Part::Golden) || part.has(Part::Identity)) && plan.vir_identity;
     let build = opts.archive.is_none()
         && ((part.has(Part::Test) && plan.needs_build()) || goldens || wasm || identity);
     if build {
@@ -180,7 +192,7 @@ pub fn run(root: &Path, graph: &Graph, plan: &Plan, opts: &Options) -> Result<()
         gate.step("tests/difftest unit tests", &mut tests)?;
     }
     if let Some(file) = &opts.pack {
-        if !goldens && !wasm {
+        if !goldens && !wasm && !identity {
             return Err("--pack: the plan selects no goldens, so there is nothing to pack".into());
         }
         gate.pack(&ws, file, goldens, wasm, identity)?;
@@ -199,7 +211,12 @@ pub fn run(root: &Path, graph: &Graph, plan: &Plan, opts: &Options) -> Result<()
                 goldens.env("PATH", path);
             }
             if let Some(filter) = plan.golden_env() {
-                goldens.env("VELT_GOLDEN", filter);
+                let (var, value) = crate::os_subset::golden_filter(root, &filter)?;
+                // The other one, if the environment has it, would widen the selection.
+                goldens
+                    .env_remove("VELT_GOLDEN")
+                    .env_remove("VELT_GOLDEN_FILE");
+                goldens.env(var, value);
             }
             if let Some(modes) = &opts.golden_modes {
                 goldens.env("VELT_GOLDEN_MODES", modes);
@@ -207,7 +224,9 @@ pub fn run(root: &Path, graph: &Graph, plan: &Plan, opts: &Options) -> Result<()
             let modes = opts.golden_modes.as_deref().unwrap_or("debug + release");
             gate.step(&format!("goldens ({modes})"), &mut goldens)?;
             let modes = opts.golden_modes.as_deref();
-            gate.bundled_linker_goldens(golden(), plan.golden_env(), modes)?;
+            // The subset's own selection is too big for a second run: the usual few.
+            let linked = plan.golden_env().filter(|_| !plan.os_subset);
+            gate.bundled_linker_goldens(golden(), linked, modes)?;
         }
         if wasm {
             let test = archived(&manifest, |m| m.wasm.clone(), "wasm")?;
@@ -247,7 +266,12 @@ pub fn run(root: &Path, graph: &Graph, plan: &Plan, opts: &Options) -> Result<()
         }
         gate.step("std-lint", &mut lint)?;
     }
-    if part.has(Part::Test) && plan.full && opts.smoke && !cfg!(windows) && others {
+    if part.has(Part::Test)
+        && (plan.full || plan.os_subset)
+        && opts.smoke
+        && !cfg!(windows)
+        && others
+    {
         let velt = target_dir(root).join("debug/velt");
         let mut smoke = Command::new("sh");
         smoke.arg("scripts/smoke.sh").arg(velt);
@@ -459,8 +483,9 @@ impl Gate<'_> {
             c
         };
         tests.env("VELT_RT_PREBUILT", "1");
-        if let Some(filter) = plan.golden_env() {
-            // The WebAssembly goldens follow the golden selection.
+        // The WebAssembly goldens follow the golden selection (the subset runs none, and its
+        // selection may be longer than Windows allows an environment variable).
+        if let Some(filter) = plan.golden_env().filter(|_| !plan.os_subset) {
             tests.env("VELT_GOLDEN", filter);
         }
         tests.envs(plan.sweep_env());

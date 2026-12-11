@@ -56,6 +56,8 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     // `console.log`'s line breaking (#3508), where a value that isn't scalar is printed.
     "std/lang/hooks/inspect_layout",
     "std/lang/hooks/inspect_layout_text",
+    // A string quoted inside a container, by role from inspect.velt (prebuilt).
+    "std/lang/hooks/inspect_quote",
     "std/lang/hooks/pow",
     "std/lang/hooks/pow_int",
     "std/lang/hooks/prebuilt_probe",
@@ -75,6 +77,12 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     "std/lang/hooks/tuple_view",
     // A `number` stored into an integer array's element (#3182), demanded where sema finds one.
     "std/lang/hooks/int_store",
+    // `console.log(fmt, x)` with a format string known only as the program runs (#4542),
+    // demanded by sema where it writes such a line.
+    "std/lang/hooks/console_format_plan",
+    "std/lang/hooks/console_format_value",
+    "std/lang/hooks/console_format_scalars",
+    "std/lang/hooks/console_format_typed",
     "std/lang/hooks/number_shortest",
     // std's writer on a native target (#2196), which std/lang/hooks/out_hooked.velt calls by role.
     "std/lang/hooks/out_native",
@@ -96,6 +104,9 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     // The transfer map (#3584), demanded by a construct that can start a transfer
     // (`Construct::Transfer`).
     "std/lang/hooks/transfer",
+    // The table of live views (#2196), demanded by a construct that may make a view
+    // (`Construct::View`).
+    "std/lang/hooks/views",
     // The count of held `Mutex`es (#3467), demanded by a `with` in a `velt dev` build
     // (`Construct::MutexHeld`); the executor's module lock imports it too.
     "std/lang/hooks/mutex_held",
@@ -108,6 +119,7 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     // The other string methods in Velt, called by role too (#2198).
     "std/lang/string/trim",
     "std/lang/string/fill",
+    "std/lang/string/join",
     "std/lang/string/split",
     "std/lang/string/replace",
     "std/lang/string/case",
@@ -121,6 +133,10 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     // The CPU's features (#3222 step 3): every program with an entry demands it (`velt_main`
     // calls `cpuStart` first thing; velt_sema `lazy_std` `cpu_hook`).
     "std/lang/hooks/cpu",
+    // A string's copy and drop (#2196 track K S4): every program demands them (lowering calls
+    // them for every heap string; velt_sema `lazy_std` `string_core`), prebuilt where the build
+    // links their object.
+    "std/lang/hooks/str_core",
 ];
 
 /// The qualified names of the hooks named in `names` ([`ON_DEMAND_FLOAT`]).

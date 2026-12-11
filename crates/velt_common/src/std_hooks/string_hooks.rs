@@ -33,6 +33,10 @@ macro_rules! with_string_hooks {
             /// `s.replaceAll(from, (match, offset, string) => …)` with a string pattern.
             replace_all_string_calling => lang_hooks_string, "replaceAllCalling",
                 sig(<A>(&mut string, &mut string, &Fn((string, f64, string) -> string throws A)) -> string throws A);
+            /// `String(b)`, `${b}`, `b.toString()` and `"a" + b` of a boolean: the literal `"true"`
+            /// or `"false"` (static, nothing allocated), which lowering calls (`stringify.rs`).
+            bool_text => lang_hooks_string, "boolText", sig((bool) -> string), lowered,
+                replaces("velt_rt_str_from_bool"), bench("string_join");
 
             // velt/lang/string/trim and fill: the methods that return part of a string or build one
             // (#2198), called by role as the searches are.
@@ -45,6 +49,11 @@ macro_rules! with_string_hooks {
             /// `s.trimEnd()`.
             string_trim_end => lang_string_trim, "trimEnd", sig((&string) -> string),
                 replaces("velt_rt_str_trim_end"), bench("string_methods"), prebuilt;
+            /// `parts.join(sep)` of the `count` strings at `parts` (the elements of an array of
+            /// strings, which the prelude's `join` passes by their address: an array does not
+            /// cross into a prebuilt object), at least two.
+            string_join => lang_string_join, "joinAt", sig((usize, usize, &string) -> string),
+                replaces("velt_rt_str_join"), bench("string_join"), prebuilt;
             /// `s.split(sep, limit)` with a string separator; `limit` after JavaScript's `ToUint32`.
             string_split => lang_string_split, "split", sig((&string, &string, u32) -> [string]),
                 replaces("velt_rt_str_split"), bench("string_methods");
@@ -80,6 +89,50 @@ macro_rules! with_string_hooks {
             /// `charAt` past their inline ASCII paths; `substring` and `at` through them).
             string_slice => lang_string_positions, "sliceWide", sig((&string, i64, i64) -> string),
                 replaces("velt_rt_str_slice"), bench("string_methods"), prebuilt;
+
+            // velt/lang/hooks/str_core: a string's copy and drop (#2196 track K S4), which lowering
+            // calls for every copy and drop of a heap string, so they load with the prelude and
+            // are called prebuilt. `@noInline`: velt_opt knows them by name (`str_hooks`), and
+            // velt_codegen_llvm `strings.rs` tests a drop's form inline before the call.
+            /// A copy of a string: one more reference to its buffer when it has one.
+            str_clone => lang_hooks_str_core, "strClone", sig((&string) -> string), lowered,
+                replaces("velt_rt_str_clone"), bench("string_methods"), prebuilt;
+            /// Gives up a heap string's reference to its buffer; the caller zeroes the string.
+            str_drop => lang_hooks_str_core, "strDrop", sig((&string) -> void), lowered,
+                replaces("velt_rt_str_drop"), bench("string_methods"), prebuilt;
+            /// `s += t` in place (S4 step 2): `s`'s buffer when it holds the only reference and has
+            /// room or can grow, else a new string; `t` may be `s` or lie in its buffer.
+            str_append => lang_hooks_str_core, "strAppend", sig((&mut string, &string) -> void),
+                lowered, replaces("velt_rt_str_append"), bench("string_methods"), prebuilt;
+            /// `a + b` as one new string of its size (an empty operand: the other one, shared).
+            str_concat => lang_hooks_str_core, "strConcat", sig((&string, &string) -> string),
+                lowered, replaces("velt_rt_str_concat"), bench("string_methods"), prebuilt;
+            // The builder (S4 step 3, std/lang/string/builder.velt): template literals, chains of
+            // `+` and the glue of printing and `JSON.stringify` build into a string in place; a
+            // piece that is a string is `str_append`, a drop is `str_drop`.
+            /// A new builder with room for the hint: inline up to 23 bytes, else a heap buffer.
+            strbuf_new => lang_hooks_str_core, "strbufNew", sig((u64) -> string), lowered,
+                bench("string_methods"), prebuilt;
+            /// A template's longest part as its builder, `head` in front, when its buffer is the
+            /// part's alone (rt_abi_async.md §12.1): written to the last argument, true.
+            strbuf_adopt => lang_hooks_str_core, "strbufAdopt",
+                sig((&mut string, &string, u64, &mut string) -> bool), lowered,
+                bench("string_methods"), prebuilt;
+            /// The built string, moved out (a short one made inline); the builder is left empty.
+            strbuf_finish => lang_hooks_str_core, "strbufFinish", sig((&mut string) -> string),
+                lowered, bench("string_methods"), prebuilt;
+            /// Literal text appended: its address, and its byte count with its units above (ASCII
+            /// when the two agree; other text is counted).
+            str_push_text => lang_hooks_str_core, "strPushText",
+                sig((&mut string, u64, u64) -> void), lowered, bench("string_methods"), prebuilt;
+            /// Up to 24 bytes of ASCII held in three words appended (`strbufPushAsciiWords`' slow
+            /// path).
+            str_push_words => lang_hooks_str_core, "strPushWords",
+                sig((&mut string, u64, u64, u64, u64) -> void), lowered,
+                replaces("velt_rt_strbuf_push_words"), bench("string_methods"), prebuilt;
+            /// One byte appended (generated glue's punctuation).
+            str_push_byte => lang_hooks_str_core, "strPushByte", sig((&mut string, u8) -> void),
+                lowered, bench("string_methods"), prebuilt;
 
             // velt/lang/hooks/str_key: a string's `==` and its hash as a `Map`/`Set` key (#2196),
             // which lowering calls for every string comparison and key, so they load with the

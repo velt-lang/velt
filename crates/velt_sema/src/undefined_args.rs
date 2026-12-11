@@ -72,8 +72,14 @@ pub(crate) fn check_instantiations(cx: &mut Ctx) {
     let mut uses: Vec<(DefId, Vec<TyId>, Span)> = vec![];
     let mut ty_uses: Vec<(TyId, Span)> = vec![];
     let mut seen_tys: FxHashSet<TyId> = FxHashSet::default();
+    // In a check by units, std's code the program has (`lazy_std::walks`): the rest makes no
+    // instance the program has, and was checked with std's unit.
+    crate::body::lazy_std::prepare_walk(cx);
     for i in 0..cx.defs.len() {
         let d = DefId(i as u32);
+        if !crate::body::lazy_std::walks(cx, d) {
+            continue;
+        }
         let (own, body) = match cx.defs.get(i) {
             Some(Some(Def::Fn(f))) => fn_facts(f, &mut uses, &mut ty_uses, &mut seen_tys),
             _ => match cx.adt(d) {
@@ -153,7 +159,7 @@ pub(crate) fn check_instantiations(cx: &mut Ctx) {
     }
     let apart: FxHashSet<DefId> = (0..cx.defs.len() as u32)
         .map(DefId)
-        .filter(|&d| keeps_null_apart(cx, d))
+        .filter(|&d| crate::body::lazy_std::walks(cx, d) && keeps_null_apart(cx, d))
         .collect();
     propagate(&mut masks, &edges, &apart);
     for (t, span) in ty_uses {

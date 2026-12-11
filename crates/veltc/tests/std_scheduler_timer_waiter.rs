@@ -39,25 +39,46 @@ export function waitsForTimers(i: usize): bool {
   const b = l.order();
   return b !== 0 && m.load(b + l.O_WAITER) === t.worker(i);
 }
+
+/** Does worker `i` sleep (its park word at 1) without waiting for the order's time? */
+export function sleepsWithoutTime(i: usize): bool {
+  return m.load32(t.worker(i) + t.E_PARK) === 1 && !waitsForTimers(i);
+}
 "#;
 
 const LONG_POLL: &str = r#"
-import { waitsForTimers } from "velt/zz_probe";
+import { sleepsWithoutTime, waitsForTimers } from "velt/zz_probe";
 
 const FIRED = new Atomic<i64>(0);
+const SEEN = new Atomic<i64>(0);
 
+/** Sleeps in steps until worker 0 saw it wait for the timer and sleeps without the time; spins. */
 async function busyAfterSleep(): Promise<number> {
-  await sleep(50);
+  let steps = 0;
+  while (true) {
+    await sleep(10);
+    if (SEEN.load() === 1 && sleepsWithoutTime(0)) {
+      break;
+    }
+    steps++;
+    if (steps === 1000) {
+      return -1;
+    }
+  }
   const s = Date.now();
   while (FIRED.load() === 0 && Date.now() - s < 2000) {}
   return Date.now() - s;
 }
 
-/** Keeps worker 0 running until worker 1 waits for the timer (1 s at most). */
+/** Keeps worker 0 running until worker 1 waits for the timer (10 s at most: a watchdog). */
 async function untilWorker1Waits(): Promise<bool> {
   const s = Date.now();
-  while (!waitsForTimers(1) && Date.now() - s < 1000) {}
-  return waitsForTimers(1);
+  while (!waitsForTimers(1) && Date.now() - s < 10000) {}
+  if (!waitsForTimers(1)) {
+    return false;
+  }
+  SEEN.store(1);
+  return true;
 }
 
 async function main() {
@@ -71,7 +92,11 @@ async function main() {
     return;
   }
   const took = await busy;
-  console.log(took < 1000 ? "fired during the spin" : `late: ${took} ms`);
+  if (took < 0) {
+    console.log("worker 0 never slept without the time");
+  } else {
+    console.log(took < 1000 ? "fired during the spin" : `late: ${took} ms`);
+  }
 }
 "#;
 
@@ -89,15 +114,17 @@ fn copy_tree(from: &Path, to: &Path) {
 }
 
 /// Two workers. `main` sets a timer of 250 ms (its callback runs in `main`'s task, homed on worker
-/// 0) and a task pinned to worker 1 sleeps 50 ms, then spins until the timer fired (2 s at most).
-/// Worker 1 parks for the sleep and becomes the worker that waits for Node's timers; worker 0 parks
-/// only after that, so it sleeps with no time. (Worker 0 runs a task until worker 1 has the role,
-/// read in the order's block: whichever parks first takes it, and on some machines worker 0 parked
-/// first, waited for the time itself, and the case below never came.) At 50 ms worker 1 wakes for
-/// its sleep, gives the role up and spins: with the time 200 ms off it wakes nobody to take the
-/// role, and only the monitor's look, once the time is near, wakes worker 0 to wait for it
-/// (sched_order_wait.velt `watch`). Without the look the timer fired only after the spin gave up
-/// (5 runs in 5 on macOS and on Linux). Five runs.
+/// 0) and a task pinned to worker 1 sleeps in steps of 10 ms, then spins until the timer fired (2 s
+/// at most). Worker 1 parks for each step and becomes the worker that waits for Node's timers;
+/// worker 0 runs a task until it reads worker 1 in that role in the order's block (whichever parks
+/// first takes it, and on some machines worker 0 parked first, waited for the time itself, and the
+/// case below never came), then parks, so it sleeps with no time. Worker 1 leaves its steps only at
+/// a wake that finds worker 0 so (its park word up, not the waiter): no step depends on how soon a
+/// thread runs (a fixed 50 ms sleep missed worker 0's look on a loaded CI runner). Then worker 1
+/// has given the role up and spins: with the time far off it wakes nobody to take the role, and
+/// only the monitor's look, once the time is near, wakes worker 0 to wait for it
+/// (sched_order_wait.velt `watch`). Without the look the timer fires only after the spin gave up.
+/// Five runs.
 #[test]
 fn a_timer_comes_while_the_only_awake_worker_runs_a_long_poll() {
     if !cfg!(any(unix, windows)) {

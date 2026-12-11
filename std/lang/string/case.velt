@@ -12,21 +12,26 @@
 // its size takes in one append.
 
 import {
+  addressArray,
+  arrayCopyBytes,
   arraySetLen,
   arrayWithCapacity,
+  hookCall,
+  noInline,
+  share,
   strAsciiWords,
   strByteLen,
+  strDataAddress,
   strLen,
   strLoadPartialU8x16,
   strLoadU8x16,
+  strWord0,
+  strWord2,
 } from "velt/lang/intrinsics";
 import { lowerWide, upperWide } from "velt/lang/string/case_wide";
+import { pushU8s } from "velt/lang/string/builder_push";
+import { commitBuilder } from "velt/lang/string/builder";
 
-/** `s` itself, or its copy when it borrows its bytes (a key that points into text being parsed). */
-declare function velt_rt_str_own(s: string): string;
-declare function velt_rt_strbuf_new(cap: u64, out: string);
-declare function velt_rt_strbuf_push_u8s(buf: string, bytes: u8[], len: u64, units: u64);
-declare function velt_rt_strbuf_finish(buf: string, out: string);
 declare function velt_simd_u8x16_splat(x: u8): u8x16;
 declare function velt_simd_u8x16_store(v: u8x16, to: u8[], at: u64);
 declare function velt_simd_u8x16_sub(a: u8x16, b: u8x16): u8x16;
@@ -73,11 +78,40 @@ export function hasLetter(s: string, n: usize, first: u8): bool {
   return false;
 }
 
+/** A copy of the `n` bytes (more than 23, ASCII) of `s` in a buffer of their size. */
+@noInline
+function copied(s: string, n: usize): string {
+  let out = "";
+  const cap = n as u64;
+  out = hookCall("strbuf_new", cap);
+  // SAFETY: a builder made with a capacity above 23 is a heap buffer allocated up front with
+  // nothing in it (rt_abi_async.md, `strbuf_new`): its data starts at word 0 (rt_abi.md
+  // "Strings") and has room for the `n` bytes, written before the commit; `s`'s are only read,
+  // and neither view frees anything.
+  const dst: u8[] = unsafe { addressArray<u8>(strWord0(out) as usize, n) };
+  // SAFETY: as above.
+  const src: u8[] = unsafe { addressArray<u8>(strDataAddress(s), n) };
+  arrayCopyBytes(dst, 0, src, 0, n);
+  commitBuilder(out, cap as usize, true);
+  // A builder above 23 bytes is the heap string itself: finishing it would only move it.
+  return out;
+}
+
 /** The ASCII `s` with its letters from `first` on in the other case. */
 function withCase(s: string, first: u8): string {
   const n = strByteLen(s);
   if (!hasLetter(s, n, first)) {
-    return velt_rt_str_own(s);
+    // A string in the static form (its third word 0, rt_abi.md "Strings") may borrow its bytes:
+    // copied, into an inline string, or longer into a buffer of its size at once.
+    if (strWord2(s) != 0 || n == 0) {
+      return share(s);
+    }
+    if (n > 23) {
+      return copied(s, n);
+    }
+    const head = velt_simd_u8x16_as_u64x2(block(s, 0, n));
+    const w2 = n > 16 ? velt_simd_u64x2_lane(velt_simd_u8x16_as_u64x2(block(s, 16, n)), 0) : 0;
+    return strAsciiWords(velt_simd_u64x2_lane(head, 0), velt_simd_u64x2_lane(head, 1), w2, n);
   }
   if (n <= 23) {
     const head = velt_simd_u8x16_as_u64x2(mapped(block(s, 0, n), first));
@@ -97,11 +131,9 @@ function withCase(s: string, first: u8): string {
     velt_simd_u8x16_store(mapped(block(s, i, n), first), bytes, i as u64);
     i += 16;
   }
-  let buf = "";
-  velt_rt_strbuf_new(n as u64, buf);
-  velt_rt_strbuf_push_u8s(buf, bytes, n as u64, n as u64);
-  let out = "";
-  velt_rt_strbuf_finish(buf, out);
+  let buf: string = hookCall("strbuf_new", n as u64);
+  pushU8s(buf, bytes, n as u64, n as u64);
+  let out: string = hookCall("strbuf_finish", buf);
   return out;
 }
 

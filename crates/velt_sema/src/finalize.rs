@@ -12,9 +12,37 @@ use crate::hir::{
 };
 use crate::hooks;
 
+/// In the app's stage of a build by units: std's definitions of the modules the program doesn't
+/// load (`lazy_std::exists`) are absent from the program (`hir::Def::Absent`), as a build with
+/// std loaded on demand has none of them; marked without reading them (reading one of std's
+/// unit decodes it). Gives which are, by index.
+fn mark_absent(cx: &mut Ctx) -> Vec<bool> {
+    if cx.units_stage != crate::units::Stage::App {
+        return vec![];
+    }
+    let base = (cx.unit_base as usize).min(cx.defs.len());
+    // Functions and constants only: the program's tables name types of every module (an
+    // implementation's type, which lowering's scans of `Program::impls` read), so types stay.
+    let code = |i: usize| {
+        let kind = cx.unit_sums.places.get(i).map(|p| p.0);
+        matches!(
+            kind,
+            Some(crate::units::kind::FN | crate::units::kind::GLOBAL)
+        )
+    };
+    let absent: Vec<bool> = (0..base)
+        .map(|i| code(i) && !crate::body::lazy_std::exists(cx, DefId(i as u32)))
+        .collect();
+    for (i, _) in absent.iter().enumerate().filter(|(_, a)| **a) {
+        cx.defs.mark_absent(i);
+    }
+    absent
+}
+
 /// Returns the deferred std definitions nothing reached (`hir::Program::unchecked`), whose stubs
 /// it builds first (`body::lazy_std`).
 pub(crate) fn build_defs(cx: &mut Ctx) -> rustc_hash::FxHashSet<DefId> {
+    let absent = mark_absent(cx);
     let unchecked = crate::body::lazy_std::stub_unreached(cx);
     let mut memo: FxHashMap<DefId, Vec<Option<hir::Expr>>> = FxHashMap::default();
     cx.assigned_objects = crate::assigned_fields::assigned_objects(cx);
@@ -29,6 +57,9 @@ pub(crate) fn build_defs(cx: &mut Ctx) -> rustc_hash::FxHashSet<DefId> {
     }
     for i in 0..cx.info.len() {
         let d = DefId(i as u32);
+        if absent.get(i).copied().unwrap_or(false) {
+            continue;
+        }
         if cx.defs[i].is_some() {
             let mut throws = cx.try_fn(d).and_then(|f| f.throws);
             // A synchronous forwarder to an async method: its group's errors reject the promise
@@ -330,6 +361,7 @@ fn adt_def(cx: &mut Ctx, d: DefId, memo: &mut FxHashMap<DefId, Vec<Option<hir::E
     let to_string = hooks::final_hook(cx, d, &self_args, hooks::TO_STRING).map(|h| h.0);
     let to_json = hooks::final_hook(cx, d, &self_args, hooks::TO_JSON).map(|h| h.0);
     let inspect = hooks::final_hook(cx, d, &self_args, hooks::INSPECT).map(|h| h.0);
+    let accessors = crate::shown_accessors::shown_accessors(cx, d);
     AdtDef {
         name,
         kind,
@@ -348,8 +380,23 @@ fn adt_def(cx: &mut Ctx, d: DefId, memo: &mut FxHashMap<DefId, Vec<Option<hir::E
         to_string,
         to_json,
         inspect,
+        accessors,
         vtable,
         span,
+    }
+}
+
+/// The definitions of classes and records made after [`build_defs`] (definitions from `from` on):
+/// a check by units walks std's code for the hooks it demands (`body::lazy_std::hooks_demanded`)
+/// once the definitions are built, and the types it solves there intern records (a C function's
+/// `Out<T>` parameter is a `{ value: T }`), which then had no definition (#4699).
+pub(crate) fn build_late_adts(cx: &mut Ctx, from: usize) {
+    let mut memo: FxHashMap<DefId, Vec<Option<hir::Expr>>> = FxHashMap::default();
+    for i in from..cx.info.len() {
+        if cx.defs[i].is_none() && matches!(cx.info[i], DefInfo::Adt(_)) {
+            let d = DefId(i as u32);
+            cx.defs[i] = Some(Def::Adt(adt_def(cx, d, &mut memo)));
+        }
     }
 }
 

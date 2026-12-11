@@ -232,6 +232,29 @@ export function restore(saved: u32): void {
   }
 }
 
+/**
+ * A turn's end is about to report a handed-over rejection (sched_node_handed.velt `decide`): the
+ * lock, unless this thread holds it, so a task that reaches the promise through module state
+ * claims it before the report or not at all. Whether it took it, for `decided`.
+ */
+export function forDecision(): u8 {
+  if (HELD.get() !== NOT_HELD) {
+    return 0;
+  }
+  // Held as outside a task: a report's exit handed to worker 0 gives it back (`handOver`).
+  lock();
+  HELD.set(OUTSIDE);
+  return 1;
+}
+
+/** The decision that `forDecision` answered `took` for is made: the lock it took goes. */
+export function decided(took: u8): void {
+  if (took !== 0 && HELD.get() !== NOT_HELD) {
+    HELD.set(NOT_HELD);
+    unlock();
+  }
+}
+
 /** A touched task's poll starts: the lock, unless this thread holds it. */
 export function enter(): void {
   if (HELD.get() === NOT_HELD) {

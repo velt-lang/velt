@@ -13,9 +13,9 @@ use velt_sema::hir::{self, LitValue, TyId, TyKind};
 
 use super::format_array::MAX_ARRAY_LENGTH;
 use crate::lower::glue::literals::inspect_key;
+use crate::lower::hook_calls::{self as hooks, ty, Construct, HookTy};
 use crate::lower::json::RecordOrder;
 use crate::lower::operand::proj;
-use crate::lower::rt::Rt;
 use crate::lower::{cint, FnLower};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
@@ -422,7 +422,8 @@ impl FnLower<'_, '_> {
     fn format_record_key(&mut self, buf: &Operand, kp: &Place, kt: TyId) {
         if let TyKind::Str = self.cx.kind(kt) {
             let a = self.addr(kp.clone());
-            self.call_rt(Rt::StrbufPushInspectKey, vec![buf.clone(), a], None);
+            let (b, k) = (ty::Str::arg(buf.clone()), ty::Str::arg(a));
+            _ = hooks::inspect_key(self, Construct::Format, b, k).emit(self);
             return;
         }
         // A union of literal types switches on its tag; a string enum on its member index.
@@ -532,8 +533,12 @@ impl FnLower<'_, '_> {
                     lw.push_text(buf, ": ");
                 }
                 Entries::Symbols => {
-                    // Node 26 writes a symbol key as `Symbol(d): v`.
-                    lw.format_nested(buf, &kp, kt, child);
+                    // Node 26 writes a symbol key as `Symbol(d): v` (#968), its description escaped
+                    // as a string key's text. A symbol is the address of its record, whose first
+                    // field is its description.
+                    let a = Operand::Copy(kp.clone());
+                    let (b, k) = (ty::Str::arg(buf.clone()), ty::Str::arg(a));
+                    _ = hooks::inspect_symbol_key(lw, Construct::Format, b, k).emit(lw);
                     lw.push_text(buf, ": ");
                 }
                 Entries::Map | Entries::Set => lw.format_nested(buf, &kp, kt, child),

@@ -110,6 +110,30 @@ fn without_demand_every_module_a_demand_could_ask_for_loads_up_front_in_table_or
     assert!(diags.is_empty(), "{diags:?}");
 }
 
+/// std's writer of stdout and stderr (std/lang/hooks/out_native.velt), loaded up front on every
+/// target: `#stdout-sys` calls it natively, under WASI and on a JS host (#2196).
+#[test]
+fn without_demand_the_writer_loads_up_front_on_every_target() {
+    let tmp = std_root(&[(
+        "lang/hooks/out_native.velt",
+        "export function writeStr(): i64 { return 0; }\n",
+    )]);
+    for target in [
+        "x86_64-unknown-linux-gnu",
+        "wasm32-wasip1",
+        "wasm32-unknown-unknown",
+    ] {
+        let mut opts = options(tmp.path(), false, "function main() {}\n");
+        opts.target = Some(target.to_string());
+        let (mut sm, mut diags) = (SourceMap::default(), vec![]);
+        let root = tmp.path().join("main.velt");
+        let l = load_program(&mut sm, &root, opts, &mut diags).unwrap();
+        let has = paths(&l.modules).contains(&"std/lang/hooks/out_native");
+        assert!(has, "{target}");
+        assert!(diags.is_empty(), "{target}: {diags:?}");
+    }
+}
+
 #[test]
 fn a_std_root_without_them_loads_without_them() {
     let tmp = std_root(&[]);

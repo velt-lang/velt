@@ -122,8 +122,10 @@ pub(crate) fn check_throws(cx: &mut Ctx) {
         return;
     }
     let error = cx.prelude_adt("Error");
-    for i in 0..cx.info.len() as u32 {
-        let d = DefId(i);
+    // The classes of the modules the program has (`lazy_std::defs_of`: by units, std's unit holds
+    // every module, and reading a definition decodes it).
+    for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT) {
+        let d = DefId(i as u32);
         if Some(d) == error || cx.adt(d).is_none_or(|a| a.decl.is_none()) {
             continue;
         }

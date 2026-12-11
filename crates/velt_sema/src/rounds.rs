@@ -93,7 +93,11 @@ pub(crate) fn run<'m>(
         }
         // What these passes and the rounds reported, as after the first check.
         let doubted = "round: doubted throws variables";
-        if let Some(s) = cx.without_any_calls() {
+        // A typed proxy's field reads throwing first: their errors are never a compile error,
+        // and turning them off keeps calls through `any` throwing what they throw, which a
+        // `catch` around one needs (a callback's error from `p["map"](cb)`); only errors left
+        // without them turn those calls off.
+        if let Some(s) = cx.without_proxy_fields().or_else(|| cx.without_any_calls()) {
             (first, kept_first) = (None, false);
             (seeds, rounds, held) = (s, 0, true);
             (cx, entry) = new_cx("round: without any_calls", held, &seeds, false, &views);
@@ -131,7 +135,7 @@ pub(crate) fn run<'m>(
                 )))
             }
         };
-        if let Some(s) = cx.without_any_calls() {
+        if let Some(s) = cx.without_proxy_fields().or_else(|| cx.without_any_calls()) {
             (first, kept_first) = (None, false);
             (seeds, rounds, held) = (s, 0, true);
             (cx, entry) = new_cx("round: without any_calls", held, &seeds, false, &views);

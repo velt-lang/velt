@@ -41,6 +41,9 @@ pub(crate) struct Walked {
     pub sites: FxHashMap<(DefId, Vec<TyId>), Vec<Span>>,
     /// The calls [`may_reach`] recorded, of the definitions below [`Calls::upto`].
     calls: Calls,
+    /// In a check by units, std's definitions collected so far: the walk of std's code the
+    /// program has (`lazy_std::walks`) grows as generated code is added, below `upto`.
+    std_collected: FxHashSet<DefId>,
 }
 
 /// Every call and function value of the checked code ([`may_reach`]): caller (a function or a
@@ -106,10 +109,12 @@ fn reaches_error(cx: &mut Ctx, targs: &[TyId], clean: &mut FxHashSet<TyId>) -> b
 }
 
 fn compute_with(cx: &mut Ctx, walked: &mut Walked) -> Vec<Instance> {
+    // In a check by units, of std's code the program has (`lazy_std::walks`).
+    crate::body::lazy_std::prepare_walk(cx);
     let generated: FxHashSet<DefId> = crate::timings::pass("demand::generated", || {
         (0..cx.info.len() as u32)
             .map(DefId)
-            .filter(|d| cx.generator_of(*d).is_some())
+            .filter(|d| crate::body::lazy_std::walks(cx, *d) && cx.generator_of(*d).is_some())
             .collect()
     });
     if generated.is_empty() {
@@ -153,6 +158,7 @@ fn compute_with(cx: &mut Ctx, walked: &mut Walked) -> Vec<Instance> {
         let mut new = crate::timings::pass("demand::collect", || {
             crate::inst_sites::collect_from(cx, false, from, full)
         });
+        collect_std_reached(cx, walked, full, &mut new);
         let mut dispatch = Dispatch::default();
         for (_, u) in &mut new {
             for (t, span) in &u.types {
@@ -175,6 +181,31 @@ fn compute_with(cx: &mut Ctx, walked: &mut Walked) -> Vec<Instance> {
             ..Walked::default()
         };
     }
+}
+
+/// In the app's stage of a check by units, add to `new` the units of std's code the program has
+/// now that no collection had yet: a std function generated code calls is reached once that code
+/// is added, though its definition is older than the collection's start (lazy std would load it
+/// then, as a new definition).
+fn collect_std_reached(
+    cx: &mut Ctx,
+    walked: &mut Walked,
+    types: bool,
+    new: &mut Vec<(DefId, crate::inst_sites::Uses)>,
+) {
+    if cx.units_stage != crate::units::Stage::App {
+        return;
+    }
+    let base = cx.unit_base;
+    (walked.std_collected).extend(new.iter().map(|(d, _)| *d).filter(|d| d.0 < base));
+    let extra: FxHashSet<DefId> = (crate::body::lazy_std::units_live_set(cx).into_iter())
+        .filter(|d| d.0 < base && !walked.std_collected.contains(d))
+        .collect();
+    if extra.is_empty() {
+        return;
+    }
+    new.extend(crate::inst_sites::collect_of(cx, types, &extra));
+    walked.std_collected.extend(extra);
 }
 
 /// What [`may_reach`] found: the units of code ([`crate::inst_sites::Uses`]) the demand has to
@@ -321,13 +352,22 @@ fn record_calls(cx: &mut Ctx, recorded: &mut Calls) {
             targs.extend_from_slice(args);
         }
     };
-    for (i, d) in cx.defs.iter().enumerate() {
-        if let (Some(Def::Fn(f)), false) = (d, done[i]) {
-            done[i] = true;
+    // In a check by units, std's code the program has (`lazy_std::walks`): the rest is never
+    // called, as std lazy std doesn't load. Asked before a definition is read (reading one of a
+    // unit's decodes it); one left out is looked at once a later walk has it.
+    crate::body::lazy_std::prepare_walk(cx);
+    let walks = |i: usize| crate::body::lazy_std::walks(cx, DefId(i as u32));
+    for (i, recorded) in done.iter_mut().enumerate().take(cx.defs.len()) {
+        if *recorded || !walks(i) {
+            continue;
+        }
+        if let Some(Def::Fn(f)) = &cx.defs[i] {
+            *recorded = true;
             crate::visit_ref::exprs(&f.body.block, &mut |e| look(i as u32, e));
         }
     }
-    for (i, info) in cx.info.iter().enumerate() {
+    for i in (0..cx.info.len()).filter(|&i| walks(i)) {
+        let info = &cx.info[i];
         if let crate::defs::DefInfo::Global(g) = info {
             if let (Some(init), false) = (g.init.as_ref(), done[i]) {
                 done[i] = true;
@@ -480,8 +520,8 @@ fn propagate(
 /// the interface implementations (what `Dispatch::targets` draws from).
 fn dispatch_targets(cx: &Ctx) -> FxHashSet<DefId> {
     let mut out: FxHashSet<DefId> = FxHashSet::default();
-    for i in 0..cx.info.len() as u32 {
-        if let Some(v) = cx.vtable_of(DefId(i)) {
+    for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT) {
+        if let Some(v) = cx.vtable_of(DefId(i as u32)) {
             out.extend(v.iter().copied());
         }
     }

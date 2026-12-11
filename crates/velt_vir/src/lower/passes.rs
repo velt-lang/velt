@@ -136,6 +136,7 @@ pub(super) fn lower_program_kept<'h>(
         let locs = std::mem::take(&mut handed).give(&mut cx);
         cx.cell_checks = opts.cell_checks;
         cx.heap_hooks = opts.heap_hooks;
+        cx.heap_checks = opts.heap_hooks && opts.heap_checks;
         cx.target = opts
             .target
             .map_or_else(crate::c_abi::host_triple, str::to_string);

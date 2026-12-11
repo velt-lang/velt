@@ -1,0 +1,203 @@
+// A foreign loop (fl.c) hosting the executor on the first thread: `process.argv[2]` is its wake
+// (descriptor, callback, none), `[3]` the scenario: `all` (timers, a socket, a wake from another
+// worker, a modal loop, a C thread's task, an event whose handler's task awaits), `exit`
+// (`process.exit` while the loop runs), `order` (two runs asked for at once), `leave` (`main`
+// returns while it runs), `throw` (`main` throws while it runs), and the misuses that stop the program: `misuse-run` (`run` off the
+// first thread), `misuse-poll` (`runReady()` from a task's own call into the loop),
+// `misuse-thread` (`runReady()` on another thread), `misuse-none` (`runReady()` before any run).
+import { connect, listen } from "velt/net";
+import { channel } from "velt/sync";
+import { ForeignLoop, firstThread, isFirstThread, workerCount } from "velt/task";
+import * as fl from "fl";
+
+async function all(other: i64): Promise<void> {
+  // timing: a timer that fires while the foreign loop waits is what this checks; the
+  // program ends only after it fired, however late.
+  await sleep(1);
+  console.log(`a timer while the loop waits, on the first thread: ${isFirstThread()}`);
+  const server = await listen("127.0.0.1:0");
+  const port = server.port;
+  const writer = spawn(
+    async () => {
+      const c = await connect(`127.0.0.1:${port}`);
+      await c.write("hello");
+      c.close();
+    },
+    { worker: other },
+  );
+  const conn = await server.accept();
+  const text = await conn.readString();
+  console.log(`a socket read on the first thread: ${text}, ${isFirstThread()}`);
+  conn.close();
+  server.close();
+  await writer;
+  const ch = channel<i64>();
+  spawn(
+    async () => {
+      let s: i64 = 0;
+      for (let i: i64 = 1; i <= 100; i++) {
+        s += i;
+      }
+      await ch.send(s);
+    },
+    { worker: other },
+  );
+  console.log(`woken by another worker: ${await ch.receive()}`);
+  spawn(
+    async () => {
+      // timing: it runs inside the modal loop (the first thread enters it meanwhile), however
+      // late, and quits it once a timer woke the loop for a turn of its own (a sleep due already
+      // when the loop starts runs in its first turn), not after any length of time.
+      await sleep(1);
+      while (fl.modalTurns() < 2) {
+        await sleep(1);
+      }
+      console.log(`in the modal loop, on the first thread: ${isFirstThread()}`);
+      fl.quitModal();
+    },
+    { on: firstThread },
+  );
+  const modalTurns = await fl.modal();
+  console.log(`the modal loop returned: ${modalTurns > 1}`);
+  fl.callFromThread(7);
+}
+
+async function main() {
+  const wake = fl.wake(process.argv[2]);
+  const scenario = process.argv[3];
+  const watch = process.argv[2] === "none";
+  const other = workerCount() - 1;
+  if (scenario === "misuse-none") {
+    // The loop's handler called before any run: a misuse (after one, a late wake).
+    await spawn(
+      async () => {
+        console.log(`runReady() before any run: ${fl.runReadyNow()}`);
+      },
+      { on: firstThread },
+    );
+    return;
+  }
+  if (scenario === "throw" || scenario.startsWith("misuse-")) {
+    const started = channel<bool>(1);
+    spawn(
+      async () => {
+        await ForeignLoop.run(() => fl.run(watch), wake);
+        console.log("the loop returned");
+      },
+      { on: firstThread },
+    );
+    spawn(
+      async () => {
+        // timing: idle meanwhile, the first thread enters the loop, however late this fires.
+        await sleep(1);
+        await started.send(true);
+      },
+      { on: firstThread },
+    );
+    await started.receive();
+    if (scenario === "misuse-run") {
+      await spawn(ForeignLoop.run(() => 0, wake), { worker: other });
+    } else if (scenario === "misuse-poll") {
+      // After a modal loop returned, as before it: the task's own call is refused.
+      await spawn(
+        async () => {
+          spawn(
+            async () => {
+              // timing: it fires inside the modal loop, however late.
+              await sleep(1);
+              fl.quitModal();
+            },
+            { on: firstThread },
+          );
+          await fl.modal();
+          console.log(`runReady() under a poll: ${fl.runReadyNow()}`);
+        },
+        { on: firstThread },
+      );
+    } else if (scenario === "misuse-thread") {
+      fl.runReadyFromThread();
+    }
+    console.log("main throws while the loop runs");
+    throw new Error("boom");
+  }
+  if (scenario === "order") {
+    // Two runs asked for before either is entered: the first asked for runs first, and the
+    // second inside it.
+    const outer = spawn(
+      async () => {
+        await ForeignLoop.run(() => fl.run(watch), wake);
+        console.log("the first loop returned");
+      },
+      { on: firstThread },
+    );
+    const inner = spawn(
+      async () => {
+        await fl.modal();
+        console.log("the second loop returned inside the first");
+        fl.quit();
+      },
+      { on: firstThread },
+    );
+    spawn(
+      async () => {
+        // timing: it fires inside the second loop, however late.
+        await sleep(1);
+        fl.quitModal();
+      },
+      { on: firstThread },
+    );
+    await inner;
+    await outer;
+    return;
+  }
+  if (scenario === "leave") {
+    // `main` returns while the loop runs, which ends at an event posted after that.
+    const started = channel<bool>(1);
+    const left = channel<bool>(1);
+    spawn(
+      async () => {
+        const turns = await ForeignLoop.run(() => fl.run(watch), wake);
+        console.log(`the loop returned after main: ${turns > 1}`);
+      },
+      { on: firstThread },
+    );
+    spawn(
+      async () => {
+        // timing: idle meanwhile, the first thread enters the loop, so `main` resumes in a
+        // `runReady()`, however late this fires.
+        await sleep(1);
+        await started.send(true);
+        await left.receive();
+        fl.postFromThread(9);
+      },
+      { on: firstThread },
+    );
+    await started.receive();
+    await left.send(true);
+    console.log("main returns");
+    return;
+  }
+  const steps = spawn(
+    async () => {
+      if (scenario === "exit") {
+        // timing: the loop is running when this fires, however late.
+        await sleep(1);
+        console.log("exiting while the loop runs");
+        process.exit(3);
+      }
+      await all(other);
+    },
+    { on: firstThread },
+  );
+  const turns = await ForeignLoop.run(() => fl.run(watch), wake);
+  await steps;
+  console.log(`the loop returned: ${turns > 1}`);
+  // A wake the loop delivers after it returned: nothing to run, no stop.
+  const late = await spawn(
+    async () => {
+      return fl.runReadyNow();
+    },
+    { on: firstThread },
+  );
+  console.log(`a late wake: ${late}`);
+}

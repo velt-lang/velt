@@ -20,20 +20,14 @@ use super::operand::proj;
 use super::FnLower;
 use crate::vir::{self, BinOp, Operand, Place, Rvalue, Terminator, Ty, STR_AGG};
 
-/// The qualified names of the prelude's `Proxy` and `Reflect` classes: a program's own
-/// classes are named after their modules, which are never under `std/`.
+/// The qualified name of the prelude's `Proxy` class: a program's own classes are named after
+/// their modules, which are never under `std/`.
 pub(super) const PRELUDE_PROXY: &str = velt_common::std_item!(lang_proxy, "Proxy");
-pub(super) const PRELUDE_REFLECT: &str = velt_common::std_item!(lang_proxy_reflect, "Reflect");
 /// The start of the names of `Reflect`'s methods.
 pub(super) const PRELUDE_REFLECT_METHODS: &str =
     velt_common::std_item!(lang_proxy_reflect, "Reflect.");
 /// The prelude's array method read through a proxy (std/lang/proxy/array.velt).
 pub(super) const PRELUDE_ARRAY_METHOD: &str = velt_common::std_hook!(array_method);
-
-/// The prelude's `Object.prototype.hasOwnProperty` read as a value (std/lang/hooks)
-/// and its version that asks a proxy (std/lang/hooks/proxy.velt).
-pub(super) const PRELUDE_HAS_OWN: &str = velt_common::std_hook!(has_own_property);
-pub(super) const PROXY_HAS_OWN: &str = velt_common::std_hook!(has_own_property_proxy);
 
 /// How the key reaches a proxy slot.
 #[derive(Clone, Copy)]
@@ -262,7 +256,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The type of velt/lang/proxy's `ArrayMethod`, when the program has it.
-    fn array_method_ty(&mut self) -> Option<TyId> {
+    pub(super) fn array_method_ty(&mut self) -> Option<TyId> {
         let d = self
             .cx
             .hir

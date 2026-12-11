@@ -151,6 +151,15 @@ export function runCaught(n: usize): bool {
 }
 
 /**
+ * The first run of fresh catching node `n` on worker `e` panicked (sched_node_start.velt
+ * `freshCaught`): it is panicked, as `runCaught` leaves it.
+ */
+@noInline
+export function panickedRun(e: usize, n: usize): void {
+  panicked(n, caughtPanic(e));
+}
+
+/**
  * sched_node.velt `pollNode`'s adoption of node `n` under a catch (worker `e`, task `task`, the
  * owner's `cx`; `claim`: the owner takes the result). The node's own poll catches, so a panic
  * never unwinds through the adoption's bookkeeping; a panicked node is raised again in the owner.

@@ -19,7 +19,7 @@ use crate::lower::hook_calls as hooks;
 use crate::lower::operand::proj;
 use crate::lower::rt::Rt;
 use crate::lower::{cfunc, cint, ice, unit, Cx, FnLower, Glue, Work};
-use crate::vir::{AggId, BinOp, Const, Function, Operand, Place, Proj, Rvalue, Terminator, Ty};
+use crate::vir::{AggId, BinOp, Function, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 impl Cx<'_> {
     /// `{ result: T[], inner: ptr }` state of the `Promise.all` wrapper future.
@@ -268,7 +268,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             return None;
         }
         Some(match self.cx.kind(t) {
-            TyKind::Str => Operand::Const(Const::Extern(self.cx.rt(Rt::StrDrop)), Ty::Ptr),
+            TyKind::Str => self.str_drop_fn(),
             _ => cfunc(self.cx.func(Work::Glue(Glue::Drop, t))),
         })
     }

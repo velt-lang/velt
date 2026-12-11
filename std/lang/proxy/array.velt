@@ -10,10 +10,10 @@
 // element, every write, `in` test and delete goes through the traps, in Node's order.
 
 import { Proxy } from "velt/lang/proxy";
-import { anyMethodCalled, noteStdUse } from "velt/lang/intrinsics";
+import { anyMethodCalled, inline, noteStdUse } from "velt/lang/intrinsics";
 import { cutHoles, methodBegin, methodEnd, trapBegin, trapEnd } from "velt/lang/proxy/holes";
 import {
-  PROXY_DELETE,
+  PROXY_DELETE_PROPERTY,
   PROXY_GET,
   PROXY_HAS,
   PROXY_SET,
@@ -23,6 +23,7 @@ import {
 } from "velt/lang/hooks/keys";
 import { anyArgList } from "velt/lang/hooks/any_ops";
 import { anyString } from "velt/lang/hooks/any_text";
+import { proxyCallbackText } from "velt/lang/proxy/keys";
 import { proxyReverse, proxySort } from "velt/lang/proxy/array_order";
 import { arrayMethodApply } from "velt/lang/proxy/array_apply";
 import { arrayMethodName, concatArgs } from "velt/lang/proxy/array_names";
@@ -103,9 +104,10 @@ export function arrayInt(v: any): number {
 }
 
 /** `Set(O, key, v, true)` through the proxy `p`: a trap answering `false` is Node's `TypeError`. */
+@inline("always")
 export function arraySet(p: Proxy, o: any, key: string, v: any): void {
   if (!trapSet(p, key, v, o)) {
-    panic(`TypeError: 'set' on proxy: trap returned falsish for property '${key}'`);
+    throw new TypeError(`'set' on proxy: trap returned falsish for property '${key}'`);
   }
 }
 
@@ -113,6 +115,7 @@ export function arraySet(p: Proxy, o: any, key: string, v: any): void {
  * The array behind the proxy `p` (through proxies of proxies): the target a running method's
  * holes are recorded in (velt/lang/proxy/holes).
  */
+@inline("always")
 function arrayTarget(p: Proxy): any {
   let t = p[PROXY_TARGET]();
   while (t instanceof Proxy) {
@@ -126,6 +129,7 @@ function arrayTarget(p: Proxy): any {
  * on `p`'s target: holes are recorded in the target (velt/lang/proxy/holes) only during one,
  * not during the user callbacks the algorithm calls between them.
  */
+@inline("always")
 export function trapGet(p: Proxy, key: string, o: any): any {
   const t = arrayTarget(p);
   trapBegin(t);
@@ -137,6 +141,7 @@ export function trapGet(p: Proxy, key: string, o: any): any {
 }
 
 /** `p[PROXY_SET](key, v, o)` (see `trapGet`). */
+@inline("always")
 function trapSet(p: Proxy, key: string, v: any, o: any): boolean {
   const t = arrayTarget(p);
   trapBegin(t);
@@ -148,6 +153,7 @@ function trapSet(p: Proxy, key: string, v: any, o: any): boolean {
 }
 
 /** `p[PROXY_HAS](key)` (see `trapGet`). */
+@inline("always")
 export function trapHas(p: Proxy, key: string): boolean {
   const t = arrayTarget(p);
   trapBegin(t);
@@ -158,14 +164,19 @@ export function trapHas(p: Proxy, key: string): boolean {
   }
 }
 
-/** `p[PROXY_DELETE](key)` (see `trapGet`). */
+/** `DeletePropertyOrThrow(O, key)` through `p` (see `trapGet`): `false` is Node's `TypeError`. */
+@inline("always")
 export function trapDelete(p: Proxy, key: string): void {
   const t = arrayTarget(p);
   trapBegin(t);
+  let gone = true;
   try {
-    p[PROXY_DELETE](key);
+    gone = p[PROXY_DELETE_PROPERTY](key);
   } finally {
     trapEnd();
+  }
+  if (!gone) {
+    throw new TypeError(`'deleteProperty' on proxy: trap returned falsish for property '${key}'`);
   }
 }
 
@@ -344,7 +355,7 @@ export function arrayRel(v: any, len: number, dflt: number): number {
 /** A callback argument, or Node's `TypeError`. */
 export function arrayCallback(f: any): any {
   if (typeof f !== "function") {
-    panic(`TypeError: ${String(f)} is not a function`);
+    throw new TypeError(`${proxyCallbackText(f)} is not a function`);
   }
   return f;
 }

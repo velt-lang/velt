@@ -21,7 +21,7 @@
 //! | a spread or `Object.assign` into it | the mirror's, then the spread's keys written to the source |
 //! | deep copy, transfer | a plain record of the mirror (field 4 none) |
 //!
-//! **Identity.** An object has at most one live view: the runtime's object view table
+//! **Identity.** An object has at most one live view: std's table of object views
 //! (rt_abi.md "Views") keys it by the object's address with bit 0 set, which no typed proxy's
 //! entry (keyed by the address itself) can be. So two conversions of one object are one value
 //! (`===`). A view's drop removes its entry before it releases the source.
@@ -34,7 +34,6 @@ use super::boxing::Boxing;
 use super::glue::Glue;
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
-use super::rt::Rt;
 use super::{cint, unit, Cx, FnLower, Work};
 use crate::vir::{BinOp, BlockId, Callee, Const, Operand, Place, Proj, Rvalue, Ty};
 
@@ -84,8 +83,7 @@ impl Cx<'_> {
 
     /// The view types implied by this pass's facts.
     pub(super) fn close_record_views(&mut self, next: &mut Boxing) {
-        if self.facts.record_view_targets.is_empty() || self.std_hook_if_loaded(VIEW_NEW).is_none()
-        {
+        if self.facts.record_view_targets.is_empty() || !self.views_demanded(VIEW_NEW) {
             return;
         }
         next.record_views
@@ -409,7 +407,7 @@ impl FnLower<'_, '_> {
         self.assign(mirror, Rvalue::Use(Operand::Copy(fresh)));
     }
 
-    /// The key of the view of the source the `any` at `p` holds in the runtime's view table:
+    /// The key of the view of the source the `any` at `p` holds in std's table of views:
     /// the object's address with bit 0 set, or for a function its identity (fn_wrappers.rs
     /// `fn_root`, any_fn_props.rs): the environment of the function its wrappers lead to, given
     /// one when it has none (a declared function's value gets the runtime's identity for its
@@ -455,7 +453,7 @@ impl FnLower<'_, '_> {
     pub(super) fn record_view_make(&mut self, p: &Place, ty: TyId, out: &Place, done: BlockId) {
         let key = self.record_view_key(p);
         let live = Place::local(self.temp(Ty::Ptr));
-        self.call_rt(Rt::ViewGet, vec![key.clone()], Some(live.clone()));
+        self.view_get(key.clone(), live.clone());
         let has = self.non_null(Operand::Copy(live.clone()));
         let (hit, miss) = (self.new_block(), self.new_block());
         self.branch(has, hit, miss);
@@ -476,7 +474,7 @@ impl FnLower<'_, '_> {
         let word = self.rvalue_temp(Ty::U64, Rvalue::Cast(Operand::Copy(src), Ty::U64));
         let slot = self.field_place(&r, ty, VIEW_FIELD);
         self.assign(slot, Rvalue::Use(word));
-        self.call_rt(Rt::ViewPut, vec![key, Operand::Copy(r.clone())], None);
+        self.view_put(key, Operand::Copy(r.clone()));
         self.assign(out.clone(), Rvalue::Use(Operand::Copy(r)));
         self.goto(done);
     }
@@ -543,7 +541,7 @@ impl FnLower<'_, '_> {
 
     /// Before the record of the view type `ty` at `r` goes to another thread (moved: its only
     /// reference): a view becomes a plain record of its mirror, brought up to date first; its
-    /// entry leaves the runtime's table, its source is released and field 4 is 0. As in Node,
+    /// entry leaves the table of views, its source is released and field 4 is 0. As in Node,
     /// where what a worker gets is a structured clone. (A shared one is copied: clone glue.)
     pub(super) fn record_view_detach(&mut self, r: &Place, ty: TyId) {
         self.record_view_unview(r, ty, true);
@@ -570,7 +568,7 @@ impl FnLower<'_, '_> {
             let sp = lw.record_place(src);
             let target = lw.field_place(&sp, sty, 0);
             let key = lw.record_view_key(&target);
-            lw.call_rt(Rt::ViewRemove, vec![key, me], None);
+            lw.view_remove(key, me);
             lw.drop_glue(sp, sty);
             let slot = lw.field_place(&at, ty, VIEW_FIELD);
             lw.assign(slot, Rvalue::Use(cint(0, Ty::U64)));
@@ -578,7 +576,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The drop of the record of the view type `ty` at `r` (its object, about to be freed): for
-    /// a view, its entry leaves the runtime's table and its source is released.
+    /// a view, its entry leaves the table of views and its source is released.
     pub(super) fn record_view_drop(&mut self, r: &Place, ty: TyId) {
         if !self.cx.record_view(ty) {
             return;
@@ -591,7 +589,7 @@ impl FnLower<'_, '_> {
             let sp = lw.record_place(src);
             let target = lw.field_place(&sp, sty, 0);
             let key = lw.record_view_key(&target);
-            lw.call_rt(Rt::ViewRemove, vec![key, me], None);
+            lw.view_remove(key, me);
             lw.drop_glue(sp, sty);
         });
     }

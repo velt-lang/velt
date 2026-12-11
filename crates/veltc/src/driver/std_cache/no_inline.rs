@@ -53,11 +53,6 @@ pub(in crate::driver) struct Served {
 }
 
 impl Served {
-    /// Whether nothing is served.
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
     /// The symbols of the functions served, which the optimizer leaves to the inliner
     /// (`velt_opt::optimize_served`): their bodies are dropped once it is done.
     pub fn symbols(&self) -> HashSet<String> {

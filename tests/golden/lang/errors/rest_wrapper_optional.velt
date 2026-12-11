@@ -1,0 +1,10 @@
+// A rest function cast to `() => R` (#4412) converted to a type whose parameter is optional: a
+// call leaving it out would pass the rest parameter an `undefined` where Node's array is shorter,
+// so the conversion passes it nothing and is reported (#3038).
+type Zero<T> = () => T;
+function main(): void {
+    const z = ((...args: unknown[]) => "n=" + args.length) as Zero<string>;
+    const g: (a?: number) => string = z;
+    console.log(g());
+}
+main();
