@@ -2,8 +2,7 @@
 //! state tuple's drop glue would drop the slot word as the target object, so a state with a weak
 //! slot drops through `_Gmodule_drop`, slot by slot, giving the weak slot up (`weakSlotDrop`) and
 //! dropping the others with their glue. It runs at exit, after any check of the program's output
-//! or leak counters, so its VIR is what pins it. The function is made only when the module
-//! descriptor asks for it.
+//! or leak counters, so its VIR is what pins it.
 
 mod no_window;
 mod test_dir;
@@ -56,9 +55,18 @@ fn a_weak_module_let_is_given_up_by_the_state_s_drop() {
     assert_eq!(drop.matches("call ").count(), 2, "{drop}");
 }
 
+/// Without one the state drops through `_Gmodule_drop` all the same (named by its role, it goes to
+/// the program's own codegen unit with the rest of module state's functions), each slot with its
+/// glue.
 #[test]
-fn a_state_without_one_keeps_its_drop_glue() {
+fn a_state_without_one_drops_each_slot_with_its_glue() {
     let vir = vir_out(&program("N | null"));
-    assert!(body(&vir, "_Gmodule_drop").is_none(), "{vir}");
+    let drop = body(&vir, "_Gmodule_drop").unwrap_or_else(|| {
+        panic!(
+            "no _Gmodule_drop:
+{vir}"
+        )
+    });
+    assert_eq!(drop.matches("_Gdrop_13Option_3cN_3e").count(), 2, "{drop}");
     assert!(!vir.contains("weakSlotDrop"), "{vir}");
 }

@@ -131,8 +131,8 @@ impl PB {
     /// The writers of strings, bools and bytes (std/lang/hooks/stdout.velt `writeStr`,
     /// `writeBool`, `writeByte`), each forwarding to an extern the interpreter prints with
     /// (`velt_test_write_str`, `_bool`, `_byte`), and the start's and the exits' hooks
-    /// (`initOutput`, `flushForExit`), which have nothing to do here: the interpreter's output is
-    /// never buffered.
+    /// (`processStart`, `initOutput`, `flushForExit`), which have nothing to do here: the
+    /// interpreter's output is never buffered.
     fn stream_writers(&mut self, u32: TyId, u8: TyId) {
         let writers = [
             (
@@ -196,7 +196,26 @@ impl PB {
         f.param("flush", self.t.bool, PassMode::Copy);
         let body = vec![se(call(ext, vec![f.bw(msg)], self.t.never))];
         self.add_fn(f.build(body));
+        // The end of the process (std/lang/hooks/exit.velt `endProcess`), forwarding its code to
+        // the C library's `exit`, which the interpreter ends the program with.
+        let ext = self.declare();
+        self.defs[ext.0 as usize] = Some(Def::ExternFn(ExternFnDef {
+            name: "exit".into(),
+            symbol: "exit".into(),
+            params: vec![self.t.i32],
+            ret: self.t.never,
+            is_async: false,
+            host: None,
+            c: None,
+            is_decorator: false,
+            span: SP,
+        }));
+        let mut f = FB::new(velt_common::std_hook!(process_exit), self.t.never);
+        let code = f.param("code", self.t.i32, PassMode::Copy);
+        let body = vec![se(call(ext, vec![f.cp(code)], self.t.never))];
+        self.add_fn(f.build(body));
         for hook in [
+            velt_common::std_hook!(process_start),
             velt_common::std_hook!(flush_for_exit),
             velt_common::std_hook!(init_output),
             velt_common::std_hook!(flush_at_exit),

@@ -1,14 +1,15 @@
 // A callable object whose function takes fewer parameters than the expected callable object
 // type's is not converted: the copy would call it without the arguments, which its own function
-// may read in Node. The cast of `(...args) => …` to `{ (): T }` that would make one is refused
-// first (#2787): Node keeps the arguments there.
+// may read in Node. The cast of `(...args: number[]) => …` to `{ (): T }` that would make one is
+// refused first (#2787): Node keeps the arguments there. Only a rest parameter of `unknown[]`
+// keeps its rest call through such a cast (#4412, rest_wrapper_cast).
 interface Thunk {
     (): number;
     label: string;
 }
 type Unary = ((x: number) => number) & { label: string };
 
-const t = ((...args: unknown[]) => args.length) as Thunk;
+const t = ((...args: number[]) => args.length) as Thunk;
 t.label = "t";
 const u: Unary = t;
 console.log(u(5));

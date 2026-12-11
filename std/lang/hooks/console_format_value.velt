@@ -93,6 +93,11 @@ function numberArg(c: u8, v: any): string {
 function inspectTop(b: string, v: any, depth: u32): void {
   const start = strByteLen(b) as u64;
   inspectNested(b, v, depth);
-  // Broken across lines as Node breaks a `console.log` argument.
-  hookCall("inspect_layout", b, start);
+  // Broken across lines as Node breaks a `console.log` argument (one at `%o`'s depth by Node's
+  // `compact` rule too).
+  if (depth == 0) {
+    hookCall("inspect_layout", b, start);
+  } else {
+    hookCall("inspect_layout_hidden", b, start);
+  }
 }

@@ -276,6 +276,12 @@ const ALWAYS: &[&str] = &[
     // A replacer returning `any` without `Function` in the program: the walk's module
     // (std/prelude/json/this_walk) was refused to the demand with std up front.
     "std/json_replacer_ancestors.velt",
+    // An object literal's method read as a value, whose hook's module a check demands: with std
+    // up front it was not served (#4678).
+    "lang/any_literal_this_value.velt",
+    "lang/any_literal_this_value_generic.velt",
+    "lang/any_literal_this_value_identity.velt",
+    "lang/any_literal_this_value_throws.velt",
 ];
 
 #[test]

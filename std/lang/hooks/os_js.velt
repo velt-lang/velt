@@ -1,12 +1,11 @@
 // velt/lang/hooks (internal): the OS calls of the executor in Velt's core (`#sched-os`) on a JS
 // host, which has one thread and no C library: no other thread to give the core to, the host's
-// monotonic clock (`velt:clock`, as clock_js.velt reads it) and the runtime's stderr.
+// monotonic clock (`velt:clock`, as clock_js.velt reads it) and the glue's stderr.
 
-import { addressLoad } from "velt/lang/intrinsics";
+import { endProcess } from "./exit";
 
 declare host("velt:clock") function now(): f64;
-declare function velt_rt_write_byte(stream: u32, b: u8): void;
-declare function velt_rt_exit(code: i32): never;
+declare host("velt:out") function write(stream: u32, ptr: u32, len: u32): void;
 
 /** One thread: nothing to give the core to. */
 export function yieldCore(): void {}
@@ -18,18 +17,10 @@ export function monotonicNs(clock: i32): u64 {
 
 /** Writes the `n` bytes at `buf` to stderr (a debug view's line). */
 export function writeStderr(buf: usize, n: usize): void {
-  for (let i: usize = 0; i < n; i++) {
-    // SAFETY: `n` bytes at `buf`.
-    unsafe {
-      velt_rt_write_byte(2, addressLoad<u8>(buf + i));
-    }
-  }
+  write(2, buf as u32, n as u32);
 }
 
-/** Ends the program at once with `abort`'s code (134): no C library, the runtime's exit. */
+/** Ends the program at once with `abort`'s code (134): no C library, the glue's exit. */
 export function abortProcess(): void {
-  // SAFETY: no precondition; the program ends here.
-  unsafe {
-    velt_rt_exit(134);
-  }
+  endProcess(134);
 }

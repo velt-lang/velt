@@ -58,9 +58,14 @@ fn seed_std(cx: &mut Ctx, from: usize) {
     }
 }
 
-/// [`seed`] for a check by units, without reading every
-/// definition (each read decodes it): the program's from `base` on, and of std, the top-level functions of the modules lowering looks into by name and
-/// the hooks. The module slots are marked by the caller.
+/// The path prefix of the modules std's generators wrote (for the program's instances and, in a
+/// check by units, std's own).
+const GENERATED_STD: &str = "<generated>/std/";
+
+/// [`seed`] for a check by units, without reading every definition (each read decodes it): the
+/// program's from `base` on (not what std's generators wrote), and of std, the
+/// top-level functions of the modules lowering looks into by name and the hooks. The module
+/// slots are marked by the caller.
 pub(super) fn seed_units(cx: &mut Ctx, base: usize, loaded: &[bool]) {
     cx.lazy.live.seeded = cx.info.len();
     cx.lazy.live.methods = None;
@@ -72,7 +77,11 @@ pub(super) fn seed_units(cx: &mut Ctx, base: usize, loaded: &[bool]) {
         };
         let m = &cx.modules[module];
         let d = DefId(i as u32);
-        if (!m.is_std && !m.is_dependency)
+        // What std's generators wrote (`<generated>/std/…`) holds code for std's own
+        // declarations, there because std's unit holds all of std: an instance's body is live
+        // once its generated function is (`live_units::mark_generated`).
+        let for_std = m.path.starts_with(GENERATED_STD);
+        if (!m.is_std && !m.is_dependency && !for_std)
             || module == cx.root
             || cx.c_exports.iter().any(|e| e.def == d)
         {

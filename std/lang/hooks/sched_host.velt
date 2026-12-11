@@ -17,7 +17,7 @@
 // (`take`). One dropped before that tells the glue to forget the promise (`forget`). A pending
 // one keeps the program alive, as a keep-alive reference.
 
-import { export as cExport } from "velt/ffi";
+import { export as cExport } from "velt/ffi/export";
 import { addressCall, exportedAddress, inline } from "velt/lang/intrinsics";
 import * as end from "./sched_end";
 import * as hw from "./host_wait";
@@ -27,13 +27,13 @@ import * as mod from "./sched_module";
 import * as rt from "./sched_root";
 import * as t from "./sched_task";
 import * as workers from "./sched_workers";
+import { flushForExit } from "./stdout";
 
 declare host("velt:turns") function hosted(): void;
 declare host("velt:turns") function set_timer(ms: f64): void;
 declare host("velt:turns") function done(code: i32): void;
 declare host("velt:turns") function take(id: u32, out: u32): void;
 declare host("velt:turns") function forget(id: u32): void;
-declare function velt_rt_flush();
 
 /** The program: no root handed over yet (or it ended), the root runs, `main` is done. */
 const NO_PROGRAM: u64 = 0;
@@ -122,7 +122,7 @@ function turn(): void {
     loop.turnSolo(e);
     const w = hw.take();
     if (w !== hw.NONE) {
-      velt_rt_flush();
+      flushForExit();
       // Rounded up by the glue; -1: no timer, a host promise may still settle.
       set_timer(w as f64);
       return;
@@ -134,7 +134,7 @@ function turn(): void {
 function ended(code: i32): void {
   PHASE.set(NO_PROGRAM);
   set_timer(-1.0);
-  velt_rt_flush();
+  flushForExit();
   done(code);
 }
 

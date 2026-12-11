@@ -139,9 +139,10 @@ impl Ctx<'_> {
         if self.fn_sites.vars.is_empty() {
             return;
         }
-        let n = self.info.len();
         let mut anons = vec![];
-        for i in 0..n {
+        // The types of the modules the program has (`lazy_std::defs_of`: by units, std's unit
+        // holds every module, and reading a definition decodes it).
+        for i in crate::body::lazy_std::defs_of(self, crate::units::kind::ADT) {
             let d = crate::hir::DefId(i as u32);
             let Some(a) = self.adt(d) else {
                 continue;
@@ -196,7 +197,8 @@ impl Ctx<'_> {
                 h.name = name;
             }
         }
-        for i in 0..n {
+        // The unions of the modules the program has (`lazy_std::defs_of`).
+        for i in crate::body::lazy_std::defs_of(self, crate::units::kind::ENUM) {
             let d = crate::hir::DefId(i as u32);
             let Some(e) = self.enum_info(d).filter(|e| e.is_union) else {
                 continue;

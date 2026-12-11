@@ -295,6 +295,8 @@ impl<'h> Cx<'h> {
                 | Work::StaticsDrop
                 | Work::CExport(_)
                 | Work::CThunk(..)
+                | Work::CTrampoline(..)
+                | Work::CDrain(..)
                 | Work::AddressThunk(..)
                 | Work::ArrayGrow
                 | Work::ArrayTooLong
@@ -507,9 +509,18 @@ impl<'h> Cx<'h> {
             Rt::Alloc => velt_common::std_hook!(heap_alloc),
             Rt::Realloc => velt_common::std_hook!(heap_realloc),
             Rt::Free => velt_common::std_hook!(heap_free),
-            Rt::Exit => velt_common::std_hook!(heap_exit),
             _ => return,
         };
+        self.lower_heap_hook(name);
+    }
+
+    /// With `heap_checks`, std's `heapExit`, which takes the place of every call of `endProcess`
+    /// once the optimizer is done (`velt_opt::heap_calls`): every exit reports and checks first.
+    pub(super) fn heap_exit_hook(&mut self) {
+        self.lower_heap_hook(velt_common::std_hook!(heap_exit));
+    }
+
+    fn lower_heap_hook(&mut self, name: &str) {
         let def = self.std_hook(name);
         if self.hir.unchecked.contains(&def) {
             ice(format_args!("std hook `{name}` left unchecked"))
@@ -600,12 +611,6 @@ impl<'h> Cx<'h> {
             c_abi: None,
         });
         self.extern_map.insert(symbol.to_string(), id);
-        // Every exit runs std's checking allocator's end first (`heap_checks`): its hook takes
-        // the place of each call once the optimizer is done (`velt_opt::heap_calls`), std's own
-        // `declare function velt_rt_exit` and lowering's alike.
-        if self.heap_checks && symbol == "velt_rt_exit" {
-            self.heap_hook_for(Rt::Exit);
-        }
         id
     }
 
@@ -655,6 +660,8 @@ impl<'h> Cx<'h> {
         id
     }
 
+    /// The read-only static `bytes`, whose address means nothing (`StaticData::address_free`):
+    /// equal bytes are one static, and the program may have copies of it.
     pub(super) fn static_bytes(&mut self, bytes: Vec<u8>, align: u32) -> StaticId {
         let key = (bytes, align);
         if let Some(&id) = self.static_map.get(&key) {
@@ -664,8 +671,7 @@ impl<'h> Cx<'h> {
         self.statics.push(StaticData {
             bytes: key.0.clone(),
             align,
-            relocs: vec![],
-            mutable: None,
+            address_free: true,
             ..Default::default()
         });
         self.static_map.insert(key, id);

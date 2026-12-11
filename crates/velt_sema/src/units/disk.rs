@@ -38,31 +38,70 @@ pub(crate) fn path(opts: CheckOptions, found: [bool; 4]) -> Option<PathBuf> {
 /// of what a program adds to them. A program does when it
 /// - augments a module (`declare module "…" { interface … }`: `interface_merge` adds the
 ///   members, and imports of the program's types, to the module's own interface, std's too);
-/// - has overloads, or a class named as one of std's (`overloads::reaches_std`);
+/// - has overloads, or a class of a name std's overload rewrite looks up
+///   (`overloads::reaches_std`);
 /// - defines a symbol brand or a global namespace (`brands`, `global_namespaces`: facts of the
 ///   whole program that std's check reads, a hidden key in a spread, a path no module resolves).
 ///
+/// The keys a program writes directly (`Brands::direct`, every `o[k] = v`) are read only by the
+/// check of a `defineProperty` call: a unit whose check read them says so
+/// (`Summaries::reads_direct_writes`), and such a unit is neither served to nor kept by a program
+/// with any ([`direct_writes_differ`]).
+///
 /// The other source rewrites make a module's code from that module alone, or leave std's
-/// modules as they are. `modules` are the load's, before the rewrites.
+/// modules as they are. `modules` are the load's, before the rewrites. With `VELT_UNITS_DISK`
+/// set, a program that does says which of these it is.
 pub(crate) fn shaped_by_program(
     modules: &[SourceModule],
     brands: &crate::defined_props::Brands,
     global_namespaces: &crate::namespaces::GlobalNamespaces,
 ) -> bool {
+    let why = shaped_why(modules, brands, global_namespaces);
+    if let Some(why) = why {
+        if std::env::var_os("VELT_UNITS_DISK").is_some() {
+            eprintln!("velt-units: std's unit not kept on disk: the program {why}");
+        }
+    }
+    why.is_some()
+}
+
+/// Does std's unit `cx` depend on the program's direct writes, which `brands` has? Then it is
+/// not served to this program, nor kept from its check ([`shaped_by_program`]).
+pub(crate) fn direct_writes_differ(cx: &Ctx, brands: &crate::defined_props::Brands) -> bool {
+    let differ = cx.unit_sums.reads_direct_writes && !brands.direct.is_empty();
+    if differ && std::env::var_os("VELT_UNITS_DISK").is_some() {
+        eprintln!(
+            "velt-units: std's unit not kept on disk: std's check read the program's direct writes"
+        );
+    }
+    differ
+}
+
+/// Which of [`shaped_by_program`]'s reasons the program has, the first one.
+fn shaped_why(
+    modules: &[SourceModule],
+    brands: &crate::defined_props::Brands,
+    global_namespaces: &crate::namespaces::GlobalNamespaces,
+) -> Option<&'static str> {
     use velt_syntax::ast::ItemKind;
     let augments = |m: &SourceModule| {
         (m.ast.items.iter()).any(|i| matches!(&i.kind, ItemKind::Augment(a) if a.module.is_some()))
     };
-    !brands.sites.is_empty()
-        || !brands.direct.is_empty()
-        || !global_namespaces.is_empty()
-        || modules.iter().any(|m| !m.is_std && augments(m))
-        || crate::overloads::reaches_std(modules)
+    match () {
+        _ if !brands.sites.is_empty() => Some("defines a symbol brand"),
+        _ if !global_namespaces.is_empty() => Some("defines a global namespace"),
+        _ if modules.iter().any(|m| !m.is_std && augments(m)) => Some("augments a module"),
+        _ if crate::overloads::reaches_std(modules) => {
+            Some("has overloads, or a class named as one std's overloads look up")
+        }
+        _ => None,
+    }
 }
 
 /// std's unit from `path`, over std's `modules` (a load's, in any order), its AST in `arena`,
-/// with where each of its modules is in `modules` (its own order is the one it was saved with);
-/// `None` when there is none or it does not decode.
+/// with where each of its modules is in `modules` (its own order is the one it was saved with)
+/// and the unit's bytes, which [`decode`] decodes again; `None` when there is none or it does not
+/// decode.
 ///
 /// # Safety
 ///
@@ -71,7 +110,7 @@ pub(crate) unsafe fn load<'m>(
     path: &Path,
     arena: &codec::Arena,
     modules: &[&'m SourceModule],
-) -> Option<(Ctx<'m>, Vec<usize>)> {
+) -> Option<(Ctx<'m>, Vec<usize>, Bytes)> {
     let t = std::time::Instant::now();
     let bytes = std::rc::Rc::new(std::fs::read(path).ok()?);
     let by_path: rustc_hash::FxHashMap<&str, usize> = (modules.iter().enumerate())
@@ -93,19 +132,34 @@ pub(crate) unsafe fn load<'m>(
         bytes.len(),
         t.elapsed().as_secs_f64() * 1e3,
     );
-    Some((cx?, at?))
+    Some((cx?, at?, bytes))
+}
+
+/// A unit's bytes, as [`load`] read them or [`save`] wrote them.
+pub(crate) type Bytes = std::rc::Rc<Vec<u8>>;
+
+/// std's unit from `bytes` that decoded before over the same `modules` (in the unit's order),
+/// into a fresh arena that lives as long as the process: a copy of the unit for a later round of
+/// the app's check, which costs less than copying the context (`units: copy std`).
+pub(crate) fn decode<'m>(bytes: &Bytes, modules: Vec<&'m SourceModule>) -> Ctx<'m> {
+    let arena: &'static codec::Arena = Box::leak(Box::default());
+    // SAFETY: the arena is never freed.
+    unsafe { codec::decode_unit(bytes, arena, modules) }
+        .expect("ICE: std's unit no longer decodes from the bytes it decoded from")
 }
 
 /// Keep std's unit `cx` at `path`, whole: written to a temporary file, then renamed into place,
-/// so a check that reads it meanwhile reads the old unit or the new one.
-pub(crate) fn save(path: &Path, cx: &Ctx) {
+/// so a check that reads it meanwhile reads the old unit or the new one. Gives the unit's bytes.
+pub(crate) fn save(path: &Path, cx: &Ctx) -> Bytes {
+    let bytes = std::rc::Rc::new(codec::encode_unit(cx));
     let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
     let written = path
         .parent()
         .is_some_and(|d| std::fs::create_dir_all(d).is_ok())
-        && std::fs::write(&tmp, codec::encode_unit(cx)).is_ok()
+        && std::fs::write(&tmp, bytes.as_slice()).is_ok()
         && std::fs::rename(&tmp, path).is_ok();
     if !written {
         let _ = std::fs::remove_file(&tmp);
     }
+    bytes
 }

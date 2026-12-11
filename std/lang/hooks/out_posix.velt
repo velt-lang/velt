@@ -18,6 +18,9 @@ declare c("c") function write$out(fd: i32, buf: Ptr<u8> | null, n: usize): isize
 declare c("c") function sched_yield$out(): i32;
 declare c("c") function usleep$out(us: u32): i32;
 declare c("c") function isatty$out(fd: i32): i32;
+declare c("c") function read$out(fd: i32, buf: Ptr<u8> | null, n: usize): isize;
+declare c("c") function malloc$out(n: usize): Ptr<u8> | null;
+declare c("c") function free$out(p: Ptr<u8> | null): void;
 
 const EINTR: i32 = 4;
 const EPIPE: i32 = 32;
@@ -26,6 +29,20 @@ const EAGAIN_LINUX: i32 = 11;
 const EAGAIN_MAC: i32 = 35;
 
 /** Gives the core to another thread that is ready to run, if any (a spin at the writer's lock). */
+/**
+ * The tests' handshake with an exit (out_await.velt `awaitOutput`): a byte written to `w`, then
+ * one read from `r`, which waits until the program sends it.
+ */
+export function exitHandshake(w: i32, r: i32): void {
+  // SAFETY: a byte of C memory, written and read by the two calls, then given back.
+  unsafe {
+    const b = malloc$out(1);
+    write$out(w, b, 1);
+    read$out(r, b, 1);
+    free$out(b);
+  }
+}
+
 export function yieldThread(): void {
   // SAFETY: no precondition.
   unsafe {

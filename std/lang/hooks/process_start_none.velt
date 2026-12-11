@@ -1,0 +1,6 @@
+// velt/lang/hooks (internal): the process's start on Windows and WebAssembly (`#process-start`):
+// nothing to set. Windows has no `SIGPIPE`; WebAssembly's start is the runtime's (velt_rt_wasm
+// `entry.rs`), and lowering calls no `processStart` there.
+
+/** Nothing to set. */
+export function startProcess(): void {}

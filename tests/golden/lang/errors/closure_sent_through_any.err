@@ -1,0 +1,5 @@
+closure_sent_through_any.velt:22:5: error: this closure modifies captured `j`, so it must stay on the task that created it
+closure_sent_through_any.velt:10:11: but it is sent on a channel here
+closure_sent_through_any.velt:29:7: error: this closure modifies captured `i`, so it must stay on the task that created it
+closure_sent_through_any.velt:15:9: but it is made a dynamic value (`any`), and a value of a dynamic type is sent on a channel here
+closure_sent_through_any.velt:28:5: made a dynamic value here

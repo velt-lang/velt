@@ -23,7 +23,7 @@
 // (`@export`, `exportedAddress`, #2203 step 5), which C calls from any thread; a worker thread
 // starts on one too.
 
-import { Ptr } from "velt/ffi";
+import { Ptr } from "velt/ffi/ptr";
 import { fnAddress, futDrop, inline, noInline, noteStdUse, stdUsed } from "velt/lang/intrinsics";
 import * as end from "./sched_end";
 import * as ex from "./sched_exit";
@@ -77,6 +77,16 @@ export function schedExportEnter(): void {
 /** The C function of an `@export` ends its call (sched_foreign.velt `exportExit`). */
 export function schedExportExit(): void {
   fg.exportExit();
+}
+
+/** Is this thread a C library's (sched_foreign.velt `foreign`)? */
+export function schedForeign(): bool {
+  return fg.foreign();
+}
+
+/** Runs `job(ctx, cx)` on worker 0 as a task of its own (sched_foreign.velt `post`). */
+export function schedPost(job: usize, ctx: usize): void {
+  fg.post(job, ctx);
 }
 
 /**
@@ -396,7 +406,7 @@ export function schedUncaughtNow(): void {
   ex.uncaughtNow(exec());
 }
 
-/** The exit after an uncaught error's report: `velt_rt_exit(code)` (sched_exit.velt). */
+/** The exit after an uncaught error's report: `endProcess(code)` (sched_exit.velt). */
 export function schedExit(code: i32): never {
   ex.exitUncaught(code);
 }

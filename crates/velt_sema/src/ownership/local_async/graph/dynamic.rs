@@ -46,11 +46,8 @@ pub(super) fn untraced_nodes(cx: &Ctx, g: &Graph) -> Vec<bool> {
     let mut out = vec![false; n];
     let mut work = vec![];
     for (i, node) in g.nodes.iter().enumerate() {
-        let seed = g.unknown[i]
-            || g.forced.get(i).copied().unwrap_or(false)
-            || (g.srcs[i].is_empty() && !matches!(node, Node::Lit(_)))
-            || matches!(*node, Node::Local(d, l) if g.held.referenced.contains(&d) && is_param(cx, d, l));
-        if seed {
+        let literal = matches!(node, Node::Lit(_));
+        if g.unknown[i] || (!literal && untraced_seed(cx, g, i)) {
             out[i] = true;
             work.push(i);
         }
@@ -100,6 +97,18 @@ pub(super) fn untraced_nodes(cx: &Ctx, g: &Graph) -> Vec<bool> {
     out
 }
 
+/// Is node `i`, no closure literal, one nothing the graph shows feeds, or one a call it doesn't show
+/// may feed?
+pub(super) fn untraced_seed(cx: &Ctx, g: &Graph, i: usize) -> bool {
+    g.srcs[i].is_empty() || called_unseen(cx, g, i)
+}
+
+/// Is node `i` a parameter that a call the graph doesn't show may feed?
+pub(super) fn called_unseen(cx: &Ctx, g: &Graph, i: usize) -> bool {
+    g.forced.get(i).copied().unwrap_or(false)
+        || matches!(g.nodes[i], Node::Local(d, l) if g.held.referenced.contains(&d) && is_param(cx, d, l))
+}
+
 /// Is local `l` a declared parameter of function `d`?
 fn is_param(cx: &Ctx, d: DefId, l: crate::hir::LocalId) -> bool {
     matches!(&cx.defs[d.0 as usize], Some(crate::hir::Def::Fn(f)) if f.params.iter().any(|p| p.local == l))
@@ -142,6 +151,11 @@ impl Walk<'_, '_> {
                 E::New { .. } | E::AdtLit { .. } | E::ArrayLit(_) | E::Tuple(_) | E::Lit(_)
             ),
         });
+        // A number or a string (`m.data = await p.then(() => 1)`) takes no function along.
+        if !super::super::types::carries_fn(self.cx, x.ty) {
+            self.value(x, To::Drop);
+            return self.connect(n, to);
+        }
         self.value(x, To::Node(n, None));
         let mut callees: Vec<usize> = (call.and_then(|c| self.g.ids.get(&Node::Callee(c))))
             .copied()
@@ -160,6 +174,7 @@ impl Walk<'_, '_> {
 /// The graph's dynamic-value tables, once its walk is done: what is untraced (per node, and per
 /// conversion), and the calls through function values by the type called through.
 pub(super) fn finish(cx: &Ctx, g: &mut Graph) {
+    super::fields::finish(g);
     super::wire::wire(cx, g);
     let mut by_ty: FxHashMap<TyId, usize> = FxHashMap::default();
     for (ci, call) in g.indirect.iter().enumerate() {

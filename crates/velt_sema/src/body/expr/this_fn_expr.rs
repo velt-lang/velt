@@ -31,7 +31,7 @@ const ARGUMENTS: &str = "arguments";
 impl FnCx<'_, '_> {
     /// `function (this: T, ...) { ... }` (not a generator) whose body uses `this`, expected as
     /// `exp` (module docs). `shared`: the key of the declared function it forwards to
-    /// (`this_param`), whose one `ThisFn` it is (`ThisFn.of(key, () => new ThisFn(...))`).
+    /// (`this_param`), whose one `ThisFn` it is (`thisFnOf(key, () => new ThisFn(...))`).
     pub(super) fn this_fn_expr(
         &mut self,
         d: &ast::FnDecl,
@@ -342,19 +342,11 @@ impl FnCx<'_, '_> {
     }
 }
 
-/// `ThisFn.of(key, () => made)`: the one `ThisFn` of the declaration at `key`, made the first
-/// time it is read as a value (std/lang/this_fn), so every read is the same object.
+/// `thisFnOf(key, () => made)`: the one `ThisFn` of the declaration at `key`, made the first
+/// time it is read as a value (std/lang/this_fn/declared.velt), so every read is the same object.
 fn shared_this_fn(key: &str, made: ast::Expr, span: Span) -> ast::Expr {
-    let class = synth(
-        ast::ExprKind::Ident(ident(velt_common::std_hook!(this_fn), span)),
-        span,
-    );
     let of = synth(
-        ast::ExprKind::Member {
-            object: Box::new(class),
-            prop: ident("of", span),
-            optional: false,
-        },
+        ast::ExprKind::Ident(ident(velt_common::std_hook!(this_fn_of), span)),
         span,
     );
     let make = synth(

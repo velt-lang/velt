@@ -1,0 +1,22 @@
+// velt/lang/this_fn (internal): an object literal's method that takes the object first
+// (`{ m() { return this.n; } }`, velt_sema `literal_this.rs`), read as a value through `any`
+// (velt_vir `any_glue.rs` `any_get_body`). JavaScript reads a method as a function whose `this`
+// is bound at the call, and so does this: a call through a proxy or an `any` passes the object it
+// reads the function from, `call`, `apply` and `bind` take it as an argument (`ThisFn`), and a
+// plain call passes `undefined`.
+
+import { anyProxyTarget } from "velt/lang/intrinsics";
+import { ThisFn } from "./index";
+
+/**
+ * Method `m` (a function taking the object first) named `name`, with `length` parameters, as a
+ * function value. The method's `this` is of the literal's own type: a proxy as `this` (the method
+ * read through the proxy's `get` trap and called on the proxy) runs it on the proxy's target, whose
+ * reads skip the proxy's traps (#823); a target, or any other `this`, of another type is a
+ * `TypeError`. Two reads of one method are the same value (`ThisFn` `[THIS_FN_SAME]`).
+ */
+export function literalMethod(m: any, name: any, length: any): any {
+  const f = (self: any, args: any[]): any => m(anyProxyTarget(self), ...args);
+  const out: any = new ThisFn(f, false, m, name, length);
+  return out;
+}

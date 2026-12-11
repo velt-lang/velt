@@ -96,6 +96,8 @@ impl FnLower<'_, '_> {
             (I::PtrRead, [p, i]) => self.ptr_read(p, i, ty),
             (I::CFunctionOf, [f]) => self.c_function_of(f, ty),
             (I::CFunctionCall, all) => self.c_function_call(all, ty),
+            (I::NativeCallbackTrampoline, [c, k]) => self.native_callback_entry(c, k, false),
+            (I::NativeCallbackDrain, [c, k]) => self.native_callback_entry(c, k, true),
             (I::PtrWrite, [p, i, v]) => self.ptr_write(p, i, v),
             (I::CArrived, [v]) => self.c_arrived(v, ty),
             (I::FutPoll, [f, cx]) => self.fut_intrinsic(f, Some(cx)),
@@ -362,7 +364,7 @@ impl FnLower<'_, '_> {
                 let v = self.expr(a);
                 let from = self.vty(a.ty);
                 let v = self.cast_to(v, from, Ty::I32);
-                self.call_rt(Rt::Exit, vec![v], None);
+                self.exit_process(v);
                 unit()
             }
             (I::Panic, [a]) => {
@@ -459,6 +461,8 @@ impl FnLower<'_, '_> {
             }
             (I::Freeze, [a]) => self.freeze_object(a),
             (I::IsFrozen, [a]) => self.is_frozen(a),
+            (I::IsRestWrapper, [a]) => self.is_rest_wrapper(a),
+            (I::RestOf, [a]) => self.rest_of(a, ty),
             (I::MayAlias, [a]) => {
                 let t = self.sub(a.ty);
                 Operand::Const(crate::vir::Const::Bool(!self.cx.unique_refs(t)), Ty::Bool)
@@ -499,6 +503,7 @@ impl FnLower<'_, '_> {
                 Operand::Const(crate::vir::Const::Bool(fact), Ty::Bool)
             }
             (I::AnyIsList, [a]) => self.any_is_list(a),
+            (I::AnyProxyTarget, [a]) => self.any_proxy_target(a),
             (I::AnyZeroSign, [a]) => self.any_zero_sign(a),
             (I::NoteStdUse, [name]) => {
                 if let hir::ExprKind::Lit(hir::Lit::Str(n)) = &name.kind {

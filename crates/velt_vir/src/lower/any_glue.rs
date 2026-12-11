@@ -74,8 +74,7 @@ impl FnLower<'_, '_> {
         if !self.cx.is_class(ty) || !self.cx.has_header(d) {
             return;
         }
-        let (lo, hi) = self.cx.class_range(d);
-        if lo == hi {
+        if !self.cx.has_subclasses(d) {
             return;
         }
         let mut subs = vec![];
@@ -83,11 +82,9 @@ impl FnLower<'_, '_> {
             let s = DefId(i as u32);
             if let hir::Def::Adt(a) = self.cx.hir.def(s) {
                 // A `declare c type` has no class id and no subclasses (#4125).
-                if a.kind == hir::AdtKind::Class && !a.c_type && s != d {
-                    let (id, _) = self.cx.class_range(s);
-                    if id > lo && id <= hi {
-                        subs.push((id, s, a.generics));
-                    }
+                if a.kind == hir::AdtKind::Class && !a.c_type && self.cx.extends(s, d) {
+                    let generics = a.generics;
+                    subs.push((self.cx.class_id(s), s, generics));
                 }
             }
         }
@@ -191,7 +188,7 @@ impl FnLower<'_, '_> {
     /// Call the function value at `fp` (type `fty`) with the arguments; box the result into
     /// `out` and return the status. `field`: `fp` is a field, which the function may replace
     /// while it runs (`this.f = …`): it runs on a share of the value, dropped after the call.
-    fn any_apply_value(
+    pub(super) fn any_apply_value(
         &mut self,
         fp: &Place,
         fty: TyId,
@@ -345,18 +342,27 @@ impl FnLower<'_, '_> {
             }
             let vp = self.any_value_place(data, ty);
             let fields = self.member_fields(d);
+            // An object literal's method using `this` (literal_method.rs).
+            let this_methods = self.this_methods(d, &fields);
             for (i, name) in fields.iter().enumerate() {
                 if name.starts_with('#') {
                     continue;
                 }
                 let next = self.on_key(key, name);
+                let fty = self.cx.member_ty(ty, i as u32);
+                if this_methods.contains(name)
+                    && self.literal_method_into((data, ty), (i as u32, fty), &outp)
+                {
+                    self.ret_status(ST_OK);
+                    self.switch_to(next);
+                    continue;
+                }
                 if name == "message" && self.error_message_hooked(ty) {
                     self.any_get_error_message(&vp, &outp);
                     self.ret_status(ST_OK);
                     self.switch_to(next);
                     continue;
                 }
-                let fty = self.cx.member_ty(ty, i as u32);
                 let f = &self.cx.adt_def(d).fields[i];
                 // A left-out optional field `q?: T` is JavaScript's `undefined` (its type's own
                 // nothing, whether absent or present).
@@ -582,10 +588,7 @@ impl FnLower<'_, '_> {
         let fields = self.member_fields(d);
         // An object literal's method using `this` is a function in its field that takes the
         // object first: called through the slot method below, which passes it (#3773).
-        let this_methods: Vec<String> = (self.dyn_members_of(d).into_iter())
-            .filter(|m| m.kind == DynMemberKind::Method && fields.contains(&m.name))
-            .map(|m| m.name)
-            .collect();
+        let this_methods = self.this_methods(d, &fields);
         // A name the program never calls through `any` can't be the key here, and a member that
         // has no such call brings no code in (`Cx::any_called`).
         for (i, name) in fields.iter().enumerate() {
@@ -602,6 +605,9 @@ impl FnLower<'_, '_> {
                     lw.any_drop_args(argv, 0, argc);
                     lw.ret_status(ST_NOT_FN);
                 });
+                // A hidden arrow or wrapper in the field takes every argument, as through the
+                // apply slot (`any_apply_rest`, #4681).
+                self.any_apply_rest(&fp, fty, true, (argv, argc), &outp);
                 self.any_apply_value(&fp, fty, true, argv, argc, &outp);
             } else if self.cx.is_dynamic(fty) {
                 // An `any` field (`f: any`, holding a function or not): called through its own
@@ -710,6 +716,7 @@ impl FnLower<'_, '_> {
         match self.cx.kind(ty) {
             TyKind::FnPtr { .. } => {
                 let fp = self.any_value_place(data, ty);
+                self.any_apply_rest(&fp, ty, false, (argv, argc), &outp);
                 self.any_apply_value(&fp, ty, false, argv, argc, &outp);
             }
             TyKind::Closure(_) => {
@@ -740,6 +747,7 @@ impl FnLower<'_, '_> {
                 let fty = self.cx.member_ty(ty, 0);
                 let vp = self.any_value_place(data, ty);
                 let fp = self.field_place(&vp, ty, 0);
+                self.any_apply_rest(&fp, fty, true, (argv, argc), &outp);
                 self.any_apply_value(&fp, fty, true, argv, argc, &outp);
             }
             _ => {

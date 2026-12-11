@@ -325,9 +325,9 @@ fn slot_methods(cx: &Ctx, class: DefId, slot: u32) -> Vec<DefId> {
     };
     let mut seen = FxHashSet::default();
     let mut out = vec![];
-    // Only the classes (`cx.info`'s `Adt` entries): nothing else extends `class`.
-    for (i, info) in cx.info.iter().enumerate() {
-        if !matches!(info, crate::defs::DefInfo::Adt(_)) || !extends(i) {
+    // Only the classes (`Adt` entries): nothing else extends `class`.
+    for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT) {
+        if !extends(i) {
             continue;
         }
         if let Some(&m) = cx

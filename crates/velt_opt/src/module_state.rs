@@ -29,6 +29,12 @@ use velt_vir::vir::{
 
 use crate::srclocs::{prepend_stmts, push_stmt};
 
+/// The symbol of lowering's module state lookup function, `(slot: u64) -> ptr` (velt_vir's
+/// lower/module_state.rs, `Access::State`): the hook's call with the program's descriptor. The
+/// inliner leaves its calls (they would bring the descriptor into library code, #2943), and this
+/// pass caches them as it does the hook's.
+pub(crate) const MODULE_STATE: &str = "_Gmodule_state";
+
 /// The runtime functions this pass knows, by id in one program.
 #[derive(Clone, Copy)]
 pub(crate) struct Lookups {
@@ -47,6 +53,8 @@ pub(crate) struct Lookups {
     /// `velt_rt_block_on` does.
     block_on_hook: Option<FuncId>,
     host_main: Option<ExternId>,
+    /// Lowering's lookup function ([`MODULE_STATE`]), whose only argument is the slot.
+    state_func: Option<FuncId>,
 }
 
 impl Lookups {
@@ -76,6 +84,9 @@ impl Lookups {
             block_on: ext("velt_rt_block_on"),
             block_on_hook: hook(velt_common::std_hook!(sched_block_on)),
             host_main: ext("velt_rt_host_main"),
+            state_func: (program.funcs.iter())
+                .position(|f| f.symbol == MODULE_STATE && f.params.len() == 1)
+                .map(|i| FuncId(i as u32)),
         }
     }
 }
@@ -118,7 +129,7 @@ fn desc_static(b: &BasicBlock, a: &Operand) -> Option<Const> {
 /// Cache the module state lookups of `func`; returns whether any call changed.
 pub(crate) fn run(lookups: Lookups, func: &mut Function) -> bool {
     let none = lookups.state.is_none() && lookups.state_entry.is_none();
-    if none && lookups.state_hooks.iter().all(Option::is_none) {
+    if none && lookups.state_hooks.iter().all(Option::is_none) && lookups.state_func.is_none() {
         return false;
     }
     let mut sites = vec![];
@@ -149,6 +160,27 @@ pub(crate) fn run(lookups: Lookups, func: &mut Function) -> bool {
             }
             Callee::Func(f) => {
                 if Some(*f) == lookups.block_on_hook {
+                    return false;
+                }
+                if Some(*f) == lookups.state_func {
+                    // The descriptor is the function's: the function stands for it.
+                    if let ([slot], Some(dest)) = (&args[..], dest) {
+                        let ty =
+                            (dest.proj.is_empty()).then(|| func.locals[dest.local.0 as usize].ty);
+                        match (slot, ty) {
+                            (Operand::Const(Const::Int(s), Ty::U64), Some(ty)) => {
+                                sites.push(Site {
+                                    block: bi,
+                                    desc: Const::Func(*f),
+                                    slot: *s,
+                                    dest: dest.clone(),
+                                    ty,
+                                });
+                                continue;
+                            }
+                            _ => return false,
+                        }
+                    }
                     return false;
                 }
                 if !lookups.state_hooks.contains(&Some(*f)) {

@@ -63,6 +63,7 @@ enums! {
         3 => Enum(a),
         4 => Global(a),
         5 => Interface(a),
+        6 => Absent,
     }
     AdtKind {
         0 => Struct,
@@ -351,6 +352,11 @@ enums! {
     @fielded FnWrapped {
         0 => Local(a),
         1 => Fn(a, b),
+        2 => Rest(a),
+        3 => Hidden(a),
+        4 => Entry(a),
+        5 => HiddenLocal(a, b),
+        6 => HiddenFn(a, b, c),
     }
     @fielded FreshClosure {
         0 => New(a),
@@ -477,6 +483,10 @@ enums! {
         98 => StrCharCodeAt,
         99 => AddressLoad,
         100 => AddressStore,
+        // 101 and 102 were free (removed intrinsics); a unit on disk is keyed by the compiler's
+        // build, so an old unit is never read with them.
+        101 => NativeCallbackTrampoline,
+        102 => NativeCallbackDrain,
         103 => SpreadLen,
         104 => AnyReflectOptional,
         106 => AtomicAddress,
@@ -622,7 +632,10 @@ enums! {
         249 => AddressCopy,
         250 => CFunctionOf,
         251 => CFunctionCall,
-        // 252..=255 are the tags left (a `u8`).
+        252 => AnyProxyTarget,
+        253 => IsRestWrapper,
+        254 => RestOf,
+        // The tags left (a `u8`, #4702) are 105, 174, 175, 226 and 255.
     }
 }
 

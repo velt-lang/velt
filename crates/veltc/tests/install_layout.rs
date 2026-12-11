@@ -134,9 +134,29 @@ fn digits_object(o: &Output) -> &'static str {
     }
 }
 
+/// The files under `dir` that are prebuilt hook objects of a build cache (veltc
+/// `std_cache/prebuilt.rs`: file entries of kind `stdhook`).
+fn hook_objects_in(dir: &Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    (entries.flatten())
+        .map(|e| {
+            let path = e.path();
+            match path.is_dir() {
+                true => hook_objects_in(&path),
+                false => {
+                    let text = path.to_string_lossy().replace('\\', "/");
+                    usize::from(text.contains("/stdhook/files/"))
+                }
+            }
+        })
+        .sum()
+}
+
 /// A toolchain carries the prebuilt hook modules' objects (`lib/hooks/<target>`, written by
 /// `velt cache hooks`, #3262): a program that calls a prebuilt hook links the toolchain's object
-/// with the build cache off, and with it on takes the toolchain's once and the cache's after.
+/// in place, with the build cache off or on.
 /// An object is not taken for std sources that were edited, nor from another compiler's
 /// toolchain; the program then compiles the module itself, with the same output.
 #[test]
@@ -198,12 +218,22 @@ fn an_installed_toolchain_s_hook_objects_are_linked() {
         // drop every program's strings call.
         assert!(err.contains("prebuilt hooks: 4 objects linked"), "{err}");
     }
-    // The cache on (the default, under the home directory): the toolchain's once, then the
-    // cache's own copy.
-    let (from, err) = run(&[]);
-    assert_eq!(from, "shipped", "{err}");
-    let (from, err) = run(&[]);
-    assert_eq!(from, "cached", "{err}");
+    // The cache on (the default, under the home directory): the toolchain's too, every time,
+    // linked in place; the cache holds no copy of it.
+    for _ in 0..2 {
+        let (from, err) = run(&[]);
+        assert_eq!(from, "shipped", "{err}");
+    }
+    let cache = home.join("build-cache");
+    assert!(
+        cache.is_dir(),
+        "the build cache is under the home directory"
+    );
+    assert_eq!(
+        hook_objects_in(&cache),
+        0,
+        "an object copied into the cache"
+    );
     // Without std's heap hooks the objects call the runtime's allocator, as `velt dev`'s JIT
     // takes them: the toolchain carries those too, below the target's directory.
     assert!(hooks
@@ -228,7 +258,7 @@ fn an_installed_toolchain_s_hook_objects_are_linked() {
     let (from, err) = run(&off);
     assert_eq!(from, "shipped", "{err}");
 
-    // A std source the object was compiled from, edited: not taken, by the cache either.
+    // A std source the object was compiled from, edited: not taken, with the cache on or off.
     let source = prefix.join("std/lang/hooks/number_digits.velt");
     let src = std::fs::read_to_string(&source).unwrap();
     std::fs::write(&source, format!("{src}\n// edited\n")).unwrap();
@@ -360,4 +390,120 @@ fn installed_prefix_runs_doctor_and_programs() {
         debug_runtime,
         "{stderr}"
     );
+}
+
+/// The hosts a build cache built for generators (`<cache>/generate-host/*`).
+fn cached_hosts(cache: &Path) -> usize {
+    std::fs::read_dir(cache.join("generate-host")).map_or(0, |d| d.count())
+}
+
+/// A toolchain carries the host of std's JSON generators (`lib/generate-host/<target>`, written
+/// by `velt cache generator-host`): a first build using JSON runs it and builds no host of its
+/// own. Once a std file the host was built from is edited, the toolchain's host is not run and
+/// the build cache builds a fresh one, with the same output.
+#[test]
+fn an_installed_toolchain_s_generator_host_is_run_until_std_changes() {
+    let tmp = test_dir::TestDir::new();
+    let Some(prefix) = install(tmp.path()) else {
+        return;
+    };
+    let work = tmp.path().join("work");
+    let home = tmp.path().join("home");
+    std::fs::create_dir_all(&work).unwrap();
+    let shipped = prefix.join("lib").join("generate-host");
+    let out = shipped.to_string_lossy().into_owned();
+    let off = [("VELT_BUILD_CACHE", "off")];
+    // Twice: packaging into a prefix that already carries the host builds it again.
+    for _ in 0..2 {
+        let args = ["cache", "generator-host", "--out", &out];
+        let made = velt_with(&prefix, &work, &home, &args, &off);
+        let said = String::from_utf8_lossy(&made.stderr).into_owned();
+        assert!(made.status.success(), "{said}");
+    }
+    // One target, one host, with its manifest.
+    let hosts: Vec<PathBuf> = (std::fs::read_dir(&shipped).unwrap().flatten())
+        .flat_map(|t| std::fs::read_dir(t.path()).unwrap().flatten())
+        .map(|h| h.path())
+        .collect();
+    assert_eq!(hosts.len(), 1, "{hosts:?}");
+    let manifest = std::fs::read_to_string(hosts[0].join("manifest")).unwrap();
+    assert!(!manifest.contains(&*prefix.to_string_lossy()), "{manifest}");
+
+    std::fs::write(
+        work.join("a.velt"),
+        "class P { x: i64 = 0; }\nfunction main() {\n  \
+         const p = JSON.parse<P>(\"{\\\"x\\\":3}\");\n  console.log(JSON.stringify(p));\n}\n",
+    )
+    .unwrap();
+    let run = |cache: &Path| {
+        let cache = cache.to_string_lossy().into_owned();
+        let o = velt_with(
+            &prefix,
+            &work,
+            &home,
+            &["run", "a.velt"],
+            &[("VELT_BUILD_CACHE", &cache)],
+        );
+        let err = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert!(o.status.success(), "{err}");
+        assert_eq!(String::from_utf8_lossy(&o.stdout), "{\"x\":3}\n", "{err}");
+    };
+    let first = tmp.path().join("cache-1");
+    run(&first);
+    assert_eq!(cached_hosts(&first), 0, "the toolchain's host ran");
+
+    // A std file the host's build read, edited: the cache builds its own host.
+    let rel = (manifest.lines())
+        .filter_map(|l| l.strip_prefix("file ")?.split_once(' ').map(|(_, rel)| rel))
+        .find(|rel| rel.starts_with("encoding/json/generate/"))
+        .unwrap_or_else(|| panic!("a json file in the manifest:\n{manifest}"));
+    let edited = prefix.join("std").join(rel);
+    let mut text = std::fs::read_to_string(&edited).unwrap();
+    text.push_str("\n// edited\n");
+    std::fs::write(&edited, text).unwrap();
+    let second = tmp.path().join("cache-2");
+    run(&second);
+    assert_eq!(cached_hosts(&second), 1, "a fresh host was built");
+}
+
+/// A toolchain carries a snapshot of std's parsed files (`lib/std-snapshot`, written by
+/// `velt cache std-snapshot`): a first build reads std from it, and a std file edited since is
+/// read from disk (here a syntax error, which a build served from the snapshot would not see).
+#[test]
+fn an_installed_toolchain_s_std_snapshot_is_used_until_a_file_changes() {
+    let tmp = test_dir::TestDir::new();
+    let Some(prefix) = install(tmp.path()) else {
+        return;
+    };
+    let work = tmp.path().join("work");
+    let home = tmp.path().join("home");
+    std::fs::create_dir_all(&work).unwrap();
+    let out = prefix.join("lib").join("std-snapshot");
+    let args = ["cache", "std-snapshot", "--out", &*out.to_string_lossy()];
+    let made = velt_with(&prefix, &work, &home, &args, &[("VELT_BUILD_CACHE", "off")]);
+    let said = String::from_utf8_lossy(&made.stderr).into_owned();
+    assert!(made.status.success(), "{said}");
+    assert!(said.contains("wrote the snapshot of"), "{said}");
+    assert!(out.join("std.snapshot").is_file());
+
+    let main = "function main() {\n  console.log(`hi ${1 + 1}`);\n}\n";
+    std::fs::write(work.join("a.velt"), main).unwrap();
+    let build = |cache: &str| {
+        let env = [("VELT_BUILD_CACHE", cache)];
+        velt_with(&prefix, &work, &home, &["run", "a.velt"], &env)
+    };
+    let first = tmp.path().join("cache-1").to_string_lossy().into_owned();
+    let o = build(&first);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "hi 2\n");
+
+    let edited = prefix.join("std/prelude/console_format.velt");
+    let mut text = std::fs::read_to_string(&edited).unwrap();
+    text.push_str("\nexport function {\n");
+    std::fs::write(&edited, text).unwrap();
+    let second = tmp.path().join("cache-2").to_string_lossy().into_owned();
+    let o = build(&second);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(!o.status.success(), "the edited file was not read: {err}");
+    assert!(err.contains("console_format"), "{err}");
 }

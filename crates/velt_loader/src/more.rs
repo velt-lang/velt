@@ -40,6 +40,16 @@ pub struct LoadState {
     pub(crate) std_imports: Option<vpm::imports::ImportMap>,
     /// The old-extension imports already warned about, so a module loaded later doesn't warn again.
     pub(crate) warned_old_extension: HashSet<String>,
+    /// std's snapshot ([`crate::std_snapshot`]), read once per program.
+    pub(crate) snapshot: Option<crate::std_snapshot::StdSnapshot>,
+}
+
+impl LoadState {
+    /// The hash of std file `path`'s contents ([`vpm::probe::content_hash`]) when the load took
+    /// it from std's snapshot, which keeps it with the file: `None` for a file read from disk.
+    pub fn std_file_hash(&self, path: &Path) -> Option<String> {
+        self.snapshot.as_ref()?.served_hash(path)
+    }
 }
 
 impl<'a, 'o> Loader<'a, 'o> {
@@ -48,13 +58,15 @@ impl<'a, 'o> Loader<'a, 'o> {
         diags: &'a mut Diagnostics,
         opts: &'a LoadOptions<'o>,
         overlay: HashMap<PathBuf, String>,
-        state: LoadState,
+        mut state: LoadState,
     ) -> Self {
         Loader {
             base: &[],
             sm,
             diags,
             opts,
+            snapshot: (state.snapshot)
+                .or_else(|| crate::std_snapshot::open_for(opts, &mut state.keys)),
             std_parser: std_ast::StdParser::new(opts.std_ast_cache),
             overlay,
             modules: state.modules,
@@ -104,6 +116,7 @@ impl<'a, 'o> Loader<'a, 'o> {
             harness: self.harness,
             std_imports: self.std_imports,
             warned_old_extension: self.warned_old_extension,
+            snapshot: self.snapshot,
         }
     }
 }
@@ -262,10 +275,6 @@ pub(crate) fn load_up_front(loader: &mut Loader, queue: &mut VecDeque<usize>) {
     // condition) or WebAssembly (#3905); with it, what std calls by role (`hookCall`, #2882).
     let conditions = super::conditional::load_conditions(loader.opts);
     let executor = (conditions.iter()).any(|c| c == vpm::imports::STD_SCHEDULER || c == "wasm");
-    // std's writer of stdout and stderr is a native target's and WASI's (`#stdout-sys`' `native`
-    // and `wasi` variants call it): a JS host's writer is the runtime's.
-    let writer_target = conditions.iter().any(|c| c == "native" || c == "wasi");
-    let writer = velt_common::std_module!(lang_hooks_out_native);
     // A debug compiler's cell check under it too (velt_sema `lazy_std` `sched_hooks`); none
     // when the caller serves them on demand still (`LoadOptions::demand_executor`).
     let cells = velt_common::std_module!(lang_hooks_sched_cells);
@@ -276,7 +285,6 @@ pub(crate) fn load_up_front(loader: &mut Loader, queue: &mut VecDeque<usize>) {
         .filter(|_| executor && !loader.opts.demand_executor)
         .filter(|m| *m != cells || cfg!(debug_assertions));
     let paths = (velt_common::std_hooks::ON_DEMAND_MODULES.iter().copied())
-        .filter(|p| writer_target || *p != writer)
         .filter(|p| !json_replace_module(p));
     for path in paths.chain(sched) {
         let Some(spec) = specifier(path) else {

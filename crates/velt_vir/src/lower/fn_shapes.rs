@@ -123,14 +123,14 @@ impl FnLower<'_, '_> {
         Operand::Copy(proj(&fp, Proj::Field(0)))
     }
 
-    fn fn_length_of(&mut self, code: Operand) -> Operand {
+    pub(super) fn fn_length_of(&mut self, code: Operand) -> Operand {
         let glue = self.cx.fn_table(Glue::FnLength);
         let out = Place::local(self.temp(Ty::F64));
         self.call(Callee::Func(glue), vec![code], Some(out.clone()), false);
         Operand::Copy(out)
     }
 
-    fn fn_name_of(&mut self, code: Operand) -> Operand {
+    pub(super) fn fn_name_of(&mut self, code: Operand) -> Operand {
         let glue = self.cx.fn_table(Glue::FnName);
         let st = self.cx.str_ty();
         let vt = self.cx.ty(st);

@@ -25,6 +25,7 @@ export {
 export {
   anyDelete,
   anyIsList,
+  anyProxyTarget,
   anyZeroSign,
   anyIsPromise,
   anyMethodCalled,

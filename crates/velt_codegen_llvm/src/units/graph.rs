@@ -13,6 +13,8 @@ pub(crate) struct Refs {
     /// Functions whose address is taken.
     pub addresses: BTreeSet<usize>,
     pub statics: BTreeSet<usize>,
+    /// Externs called or whose address is taken.
+    pub externs: BTreeSet<usize>,
 }
 
 impl Refs {
@@ -42,7 +44,9 @@ impl Refs {
                         Callee::Func(id) => {
                             r.calls.insert(id.0 as usize);
                         }
-                        Callee::Extern(_) => {}
+                        Callee::Extern(id) => {
+                            r.externs.insert(id.0 as usize);
+                        }
                         Callee::Ptr { target, .. } => r.operand(target),
                     }
                     args.iter().for_each(|o| r.operand(o));
@@ -105,6 +109,9 @@ impl Refs {
             }
             Const::Static(id) => {
                 self.statics.insert(id.0 as usize);
+            }
+            Const::Extern(id) => {
+                self.externs.insert(id.0 as usize);
             }
             _ => {}
         }

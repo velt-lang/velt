@@ -1,0 +1,40 @@
+// check: no leaks
+// A function value that is itself a hide's function (#4681: it keeps the parameters its type
+// doesn't list) hidden again into a type listing fewer: a call through `any` still passes every
+// argument on to what it holds, as Node does, not only those the first hide's type lists.
+function df(a?: number, b?: number): string {
+    return "df " + a + "," + b;
+}
+
+function main(): void {
+    const f: (x?: number) => string = (x?: number, y?: number) => x + "," + y;
+    const g: () => string = f;
+    const a: any = g;
+    console.log(a(1, 2), a(1), a(), g());
+
+    // Into a type listing one parameter fewer, not none.
+    const h: (a?: number, b?: number) => string = (a?: number, b?: number, c?: number) =>
+        a + "/" + b + "/" + c;
+    const h1: (a?: number) => string = h;
+    const h1a: any = h1;
+    console.log(h1a(1, 2, 3), h1a(1), h1(4));
+
+    // An arrow of its own type, and a declared function, hidden: what their types list.
+    const q = (x?: number, y?: number) => "q " + x + "," + y;
+    const q1: () => string = q;
+    const q1a: any = q1;
+    const d1: () => string = df;
+    const d1a: any = d1;
+    console.log(q1a(8, 9), q1(), d1a(5, 6), d1());
+
+    // Many, made in a loop (no leaks).
+    let all = "";
+    for (let i = 0; i < 3; i++) {
+        const base: (x?: number) => string = (x?: number, y?: number) => i + ":" + x + ":" + y;
+        const hidden: () => string = base;
+        const ha: any = hidden;
+        all += ha(i, i * 2) + " ";
+    }
+    console.log(all);
+}
+main();
