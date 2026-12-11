@@ -57,9 +57,10 @@ impl FnLower<'_, '_> {
             }
         }
         ice(format_args!(
-            "cannot convert error `{}` to `{}`",
+            "cannot convert error `{}` to `{}` (at {:?})",
             self.cx.type_name(from),
-            self.cx.type_name(to)
+            self.cx.type_name(to),
+            self.loc.as_ref().map(|l| (&l.file, l.line))
         ))
     }
 

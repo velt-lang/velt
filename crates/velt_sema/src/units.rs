@@ -55,10 +55,11 @@ pub struct Summaries {
     /// The unit's functions that hand a parameter to a channel, with those parameters
     /// (`ownership::boundary`).
     pub(crate) senders: rustc_hash::FxHashMap<crate::hir::DefId, Vec<usize>>,
-    /// The unit's functions whose bodies read a `shared` value (`Ctx::frozen_reads`), and
-    /// whether code outside a function does ([`app_reads_shared`]).
-    pub(crate) shared_readers: rustc_hash::FxHashSet<crate::hir::DefId>,
-    pub(crate) shared_read_outside: bool,
+    /// The unit's code that reads a `shared` value (`Ctx::frozen_reads`, [`app_reads_shared`]).
+    pub(crate) shared_readers: Users,
+    /// The unit's code that reads, calls or writes a member of an `any` (`AnyDefs::members`,
+    /// `lazy_std`'s walk).
+    pub(crate) member_readers: Users,
     /// The declared modes of the unit's functions and interface slots whose modes its inference
     /// raised, sorted: the unit itself holds the raised ones; the app's bodies read these
     /// (`modes`).
@@ -108,6 +109,33 @@ pub struct Summaries {
     pub(crate) slots: Vec<crate::hir::DefId>,
 }
 
+/// The code of a unit that uses something a program pays for when its own code, or std code it
+/// has, uses it. std's stage checks all of std, so that std uses it says nothing of a program.
+#[derive(Clone, Default)]
+pub(crate) struct Users {
+    /// The functions whose bodies use it.
+    fns: rustc_hash::FxHashSet<crate::hir::DefId>,
+    /// Code outside a function uses it: every program has that.
+    outside: bool,
+}
+
+impl Users {
+    /// The body of `by` (`None`: code outside a function) uses it.
+    pub(crate) fn note(&mut self, by: Option<crate::hir::DefId>) {
+        match by {
+            Some(d) => {
+                self.fns.insert(d);
+            }
+            None => self.outside = true,
+        }
+    }
+
+    /// Does some of this code, of the functions `has` holds for, belong to the program?
+    pub(crate) fn any(&self, has: impl Fn(crate::hir::DefId) -> bool) -> bool {
+        self.outside || self.fns.iter().any(|&d| has(d))
+    }
+}
+
 /// The kinds of [`Summaries::places`].
 pub(crate) mod kind {
     pub(crate) const FN: u8 = 0;
@@ -136,10 +164,11 @@ pub(crate) fn place(info: &crate::defs::DefInfo) -> (u8, u32) {
 // The encoding of a finished unit (`codec`): every field, so a new one fails to build.
 codec::structs! {
     Summaries {
-        json_needs, state_facts, module_edges, senders, shared_readers, shared_read_outside,
+        json_needs, state_facts, module_edges, senders, shared_readers, member_readers,
         declared_modes, declared_now, trap_sites, left_out_calls, left_out_general, raised,
         converted, reads_direct_writes, methods_by_owner, subclasses, places, slots,
     }
+    Users { fns, outside, }
 }
 
 /// Before the app's passes after the bodies (`VELT_UNITS=2`): the program reads a `shared` value
@@ -151,9 +180,8 @@ pub(crate) fn app_reads_shared(cx: &mut Ctx) {
         return;
     }
     crate::body::lazy_std::prepare_walk(cx);
-    let s = &cx.unit_sums;
-    cx.frozen_reads = s.shared_read_outside
-        || (s.shared_readers.iter()).any(|&d| crate::body::lazy_std::walks(cx, d));
+    let has = |d| crate::body::lazy_std::walks(cx, d);
+    cx.frozen_reads = cx.unit_sums.shared_readers.any(has);
 }
 
 /// `check_definitions` ([`crate::analysis`]) by units: std collected and checked, frozen, then
@@ -229,9 +257,13 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     // std's own check sealed the extended layouts (`collect::extended_layouts`): the app's
     // conversions widen the layouts of its own types, until its check seals them again.
     cx.objects.layouts.sealed = false;
-    // Whether std's code read a `shared` is the program's question: its std code, not all of
-    // std's (`app_reads_shared`).
+    // Whether std's code read a `shared`, called through `any` or read a member of one is the
+    // program's question: its std code's, not all of std's (`app_reads_shared`).
     cx.frozen_reads = false;
+    cx.fn_sites.any_calls = false;
+    if let Some(a) = &mut cx.any {
+        a.members = false;
+    }
     // The declared modes of what std's inference raised, for the app's bodies (`modes`).
     modes::keep_declared(cx);
     cx.unit_sums.trap_sites = cx.std_trap_sites();

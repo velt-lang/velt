@@ -202,6 +202,7 @@ fn own_now(cx: &mut Ctx, d: DefId, visited: &mut Visited) -> Option<TyId> {
     // known yet; count what it threw in the previous check, when the program is checked again
     // for it (`Ctx::recursion_found_late`).
     let in_progress = cx.try_fn(d)?.state == crate::defs::BodyState::InProgress;
+    crate::units::glue::before_throws(cx, d);
     crate::body::ensure_body(cx, d);
     let srcs = cx.try_fn(d)?.throw_srcs.clone();
     // A chain of calls tens of thousands deep (#3974): once the walk has used the stack budget,

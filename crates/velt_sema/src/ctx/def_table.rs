@@ -223,6 +223,17 @@ impl<T> DefTable<T> {
 }
 
 impl DefTable<Option<crate::hir::Def>> {
+    /// Definition `i` taken out to be read while the rest of the context is changed; the caller
+    /// gives it back as it was ([`DefTable::give_back`]), so this is no write of a frozen entry.
+    pub(crate) fn lift(&mut self, i: usize) -> Option<crate::hir::Def> {
+        self.at_mut(i).take()
+    }
+
+    /// Put back definition `i`, which [`DefTable::lift`] took out.
+    pub(crate) fn give_back(&mut self, i: usize, def: crate::hir::Def) {
+        *self.at_mut(i) = Some(def);
+    }
+
     /// Mark entry `i`, not decoded yet, absent (`hir::Def::Absent`) without decoding it: a build
     /// by units' std definition of a module the program doesn't load (`finalize::mark_absent`).
     /// An entry decoded already keeps its definition; one decoded empty (a type's or a

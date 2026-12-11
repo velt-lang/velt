@@ -262,7 +262,7 @@ impl FnCx<'_, '_> {
             }
         }
         self.cx.any_impl();
-        self.cx.note_dyn_members();
+        self.cx.note_dyn_members(self.body_def);
         self.cx.object_copies.proxies = true;
         let target = ty::Any::of(args[0].clone());
         let call = hooks::proxy_new_any(target, ty::Any::of(handler.clone()));
@@ -313,7 +313,7 @@ impl FnCx<'_, '_> {
         };
         // No write is noted here: every write that reaches the target through a proxy starts
         // at a write the program's own code makes (`p.k = v`, `Reflect.set`), noted there.
-        self.cx.note_dyn_members();
+        self.cx.note_dyn_members(self.body_def);
         self.cx.object_copies.proxies = true;
         let any = self.cx.ty.intern(hir::TyKind::Dyn(defs.any, vec![]));
         let kind = H::ToDyn {
@@ -342,7 +342,7 @@ impl FnCx<'_, '_> {
                 _ => {}
             }
             self.cx.any_impl();
-            self.cx.note_dyn_members();
+            self.cx.note_dyn_members(self.body_def);
             // Each of these changes its target, which a copy made of it would miss.
             let changes = [
                 "set",

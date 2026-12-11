@@ -1,6 +1,7 @@
 //! std's functions whose bodies sema writes for the program (`hir::Program::glue_bodies`): a
 //! dispatch over the program's classes (`String(x)`, `x + ""`, `x.constructor`,
-//! `Object.prototype.toString` of an `any`, `speciesNew`). std's unit is checked before any of
+//! `Object.prototype.toString` of an `any`, `speciesNew`), or a call through `any` made for the
+//! program, which throws when the program's do (`throws::any_calls`). std's unit is checked before any of
 //! those classes is known, so its copies dispatch over std's alone; the check of the program
 //! checks the ones its code reaches again, over every class, as a whole-program check has them
 //! (#2943). The unit keeps their source for it ([`sources`]), which it keeps of no other body.
@@ -46,12 +47,31 @@ pub(super) fn check(cx: &mut Ctx, app: u32) {
             return;
         }
         for d in reached {
-            cx.thaw_def(d);
-            cx.unit_glue.insert(d);
-            cx.fn_info_mut(d).state = BodyState::Unchecked;
-            crate::body::ensure_body(cx, d);
+            check_again(cx, d);
         }
         // The walk that found them read the bodies std's unit had.
         crate::body::lazy_std::forget_walk(cx);
+    }
+}
+
+/// Check std's body `d`, the program's glue, for the program.
+fn check_again(cx: &mut Ctx, d: DefId) {
+    cx.thaw_def(d);
+    cx.unit_glue.insert(d);
+    cx.fn_info_mut(d).state = BodyState::Unchecked;
+    crate::body::ensure_body(cx, d);
+}
+
+/// What `d` throws is asked while bodies are checked: a std body that is the program's glue
+/// throws what the program's classes do, so it is checked first (and again, with the rest, in
+/// [`check`]).
+pub(crate) fn before_throws(cx: &mut Ctx, d: DefId) {
+    if cx.units_stage == super::Stage::App
+        && cx.unit_sums.declared_now
+        && d.0 < cx.unit_base
+        && !cx.unit_glue.contains(&d)
+        && cx.glue_bodies.contains(&d)
+    {
+        check_again(cx, d);
     }
 }

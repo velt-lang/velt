@@ -65,10 +65,19 @@ fn walk_units_more(cx: &mut Ctx, from: usize) -> FxHashSet<DefId> {
 /// The loop of [`walk_units_program`] from its seeds, with the modules `loaded` so far.
 fn walk_units_on(cx: &mut Ctx, mut loaded: Vec<bool>) -> FxHashSet<DefId> {
     let base = cx.unit_base as usize;
+    let mut thrown = FxHashSet::default();
     // Lazy std's loop: the walk, the hooks the constructs demand, and those that wait for what
     // the program does (the executor's, the record and number-text hooks, C's exports).
     loop {
         super::super::reach(cx);
+        // The std code reached reads members of an `any`: every method of a live class is live.
+        if reaches_members(cx) {
+            cx.note_dyn_members(None);
+            continue;
+        }
+        if mark_thrown(cx, &mut thrown) {
+            continue;
+        }
         // What std's generators wrote (`<generated>/std/…`, not a root: std's unit generates for
         // std's own declarations too) is live where its generated function is: the program's
         // `JSON.parse<T>` calls std's generated function, whose instance's body is the reader.
@@ -130,6 +139,17 @@ fn walk_units_on(cx: &mut Ctx, mut loaded: Vec<bool>) -> FxHashSet<DefId> {
     live
 }
 
+/// Does the walk reach std code that reads a member of an `any`, in a program whose own code was
+/// not found to (`AnyDefs::members`)? The program has the member slots then, and what is live
+/// the methods they list.
+fn reaches_members(cx: &Ctx) -> bool {
+    let live = &cx.lazy.live;
+    cx.units_stage == crate::units::Stage::App
+        && cx.any.is_some_and(|a| !a.members)
+        && (cx.unit_sums.member_readers)
+            .any(|d| live.live.contains(&d) && !live.waiting.contains(&d))
+}
+
 /// In a walk of std's unit, is `t` a std class of a module the walk has not loaded? Std's unit
 /// holds velt/math whatever the program does: `BigInt` is live for the program once the walk
 /// loads its module, as lazy std loads it.
@@ -165,6 +185,40 @@ pub(super) fn print_constructs(cx: &mut Ctx) {
         .map(|c| c.name())
         .collect();
     eprintln!("velt-units: constructs present: {}", names.join(", "));
+}
+
+/// Mark what reporting the errors live functions throw needs, with those in `seen` seen already:
+/// the types' classes, and the formatting hooks. Lazy std learns of those inference finds in a
+/// round of its own (`constructs::too_late`); here the program's build walks again
+/// ([`walk_throws`]). Whether any was new.
+fn mark_thrown(cx: &mut Ctx, seen: &mut FxHashSet<crate::hir::TyId>) -> bool {
+    let live: Vec<DefId> = cx.lazy.live.live.iter().copied().collect();
+    let mut thrown: Vec<crate::hir::TyId> = (live.into_iter())
+        .filter(|d| matches!(cx.info[d.0 as usize], DefInfo::Fn(_)))
+        .filter_map(|d| cx.fn_throws(d))
+        .filter(|&t| seen.insert(t))
+        .collect();
+    thrown.sort();
+    // A union's value is one of its members.
+    for i in 0..thrown.len() {
+        thrown.extend(cx.union_members(thrown[i]).into_iter().flatten());
+    }
+    let before = (cx.lazy.live.adts.len(), cx.lazy.live.present);
+    for &t in &thrown {
+        let bit = super::constructs::format_bit(cx, t);
+        cx.lazy.live.present |= bit;
+    }
+    super::live_types(cx, thrown);
+    before != (cx.lazy.live.adts.len(), cx.lazy.live.present)
+}
+
+/// At the start of the program's build, find the std code it has ([`units_live_set`]) again,
+/// with what inference found its functions to throw.
+pub(crate) fn walk_throws(cx: &mut Ctx) {
+    if cx.units_stage == crate::units::Stage::App {
+        cx.lazy.units_live_memo = None;
+        units_live_set(cx);
+    }
 }
 
 /// Mark the bodies of the generated functions' instances (`Binding::bound`) whose generated

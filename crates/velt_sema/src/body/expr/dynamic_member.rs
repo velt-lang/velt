@@ -27,7 +27,7 @@ impl FnCx<'_, '_> {
         let m = &self.cx.modules[self.module];
         let by_name = crate::body::lazy_std::called_by_name(&m.path) && !m.path.ends_with(".test");
         if !m.is_std || !by_name {
-            self.cx.note_dyn_members();
+            self.cx.note_dyn_members(self.body_def);
         }
     }
 

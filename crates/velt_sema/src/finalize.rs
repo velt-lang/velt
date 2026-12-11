@@ -108,7 +108,13 @@ pub(crate) fn build_defs(cx: &mut Ctx) -> rustc_hash::FxHashSet<DefId> {
                 is_decorator: crate::decorators::decl_of(f).is_some(),
                 span: f.span,
             })),
-            DefInfo::Adt(_) => Some(Def::Adt(adt_def(cx, d, &mut memo))),
+            DefInfo::Adt(_) => {
+                let mut a = adt_def(cx, d, &mut memo);
+                if a.kind == hir::AdtKind::Class && !crate::body::lazy_std::exists(cx, d) {
+                    without_values(&mut a);
+                }
+                Some(Def::Adt(a))
+            }
             DefInfo::Enum(_) => Some(Def::Enum(enum_def(cx, d))),
             DefInfo::Iface(_) => Some(Def::Interface(iface_def(cx, d))),
             DefInfo::Global(g) => g.init.clone().map(|init| {
@@ -128,6 +134,18 @@ pub(crate) fn build_defs(cx: &mut Ctx) -> rustc_hash::FxHashSet<DefId> {
     }
     crate::collect::host_sig::same_imports(cx);
     unchecked
+}
+
+/// Class `a`, one of std's modules the program doesn't load (`mark_absent`), stays a type for the
+/// tables that name it, but no value is of it: no subclass of another class, whose objects'
+/// dispatch would otherwise call its methods, which are absent.
+fn without_values(a: &mut AdtDef) {
+    a.base = None;
+    a.inherited_inits.clear();
+    a.accessors.clear();
+    a.vtable.clear();
+    (a.ctor, a.dispose) = (None, None);
+    (a.to_string, a.to_json, a.inspect) = (None, None, None);
 }
 
 /// The `hir::InterfaceDef` of interface `d` (fields become getter slots after the methods, and

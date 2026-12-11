@@ -54,7 +54,7 @@ pub use live::{ANY_BIGINT, ANY_COLLECTIONS};
 pub(crate) use units_defs::{defs_of, defs_of_modules, exists, walked};
 
 pub(crate) use live::{
-    assume, demanded as hooks_demanded, finish as finish_live, forget_walk, live_defs,
+    assume, demanded as hooks_demanded, finish as finish_live, forget_walk, live_defs, walk_throws,
     methods_by_owner, prepare_walk, reach_again, too_late, units_live_set, walks, Assumed,
     UnitsWalked,
 };
@@ -451,7 +451,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
                 found.extend(hooks);
                 // They read the members of the object through `any` (std's own dynamic reads
                 // don't add the member slots, `FnCx::note_dyn_members`).
-                cx.note_dyn_members();
+                cx.note_dyn_members(None);
             }
         }
         number_text::reach_hooks(cx, texts, &mut found);
