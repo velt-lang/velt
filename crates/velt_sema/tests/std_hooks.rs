@@ -711,7 +711,8 @@ fn a_walk_through_any_missing_from_its_module_is_an_ice() {
 
 /// A prelude function sema calls by role (a row of `prelude_hooks.rs`) missing from its module
 /// is an internal error, not a program that builds without it and fails at run time (a replacer
-/// returning `any`) or a user error (`BigInt(10) < 11`'s mismatched types): `jsonReplacerOfAny`,
+/// returning `any`) or a user error (`BigInt(10) < 11`'s mismatched types):
+/// `jsonStringifyReplacedAnySpaced`,
 /// `bigIntCompareNumber` and `consoleNumber` renamed in std.
 #[test]
 fn a_prelude_function_sema_calls_missing_is_an_ice() {
@@ -724,7 +725,10 @@ fn a_prelude_function_sema_calls_missing_is_an_ice() {
     let err = check_renamed(
         &src,
         &[
-            ("std/prelude/json/layout", "function jsonReplacerOfAny("),
+            (
+                "std/prelude/json/this_walk",
+                "function jsonStringifyReplacedAnySpaced<",
+            ),
             (
                 "std/prelude/bigint/convert",
                 "function bigIntCompareNumber(",
@@ -732,7 +736,11 @@ fn a_prelude_function_sema_calls_missing_is_an_ice() {
             ("std/prelude/console_format", "function consoleNumber("),
         ],
     );
-    for hook in ["jsonReplacerOfAny", "bigIntCompareNumber", "consoleNumber"] {
+    for hook in [
+        "jsonStringifyReplacedAnySpaced",
+        "bigIntCompareNumber",
+        "consoleNumber",
+    ] {
         assert!(
             err.contains(&format!("ICE: std's `{hook}`")),
             "no internal error for the missing `{hook}`:\n{err}"

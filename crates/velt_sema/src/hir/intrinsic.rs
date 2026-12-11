@@ -736,8 +736,8 @@ pub enum Intrinsic {
     /// fields of an object, the elements of an array or a tuple, the entry positions of a `Map` or
     /// a `Record`), or -1 when it cannot list them. Additive.
     AnyReflectCount,
-    /// `(x: borrow any, i: i64) -> string`: the name of entry `i` (`AnyReflectCount`). Additive.
-    AnyReflectName,
+    AnyReflectName, // `(x: borrow any, i: i64) -> string`: the name of entry `i`. Additive.
+    AnyReflectOptional, // `(x: borrow any, i: i64) -> bool`: may entry `i` be absent (`a?: T`)?
     /// `(x: borrow any, i: i64) -> any`: the value of entry `i`, `undefined` for an absent optional
     /// field or a deleted `Map` entry. Additive.
     AnyReflectValue,

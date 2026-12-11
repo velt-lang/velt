@@ -24,7 +24,7 @@ impl FnCx<'_, '_> {
 
     /// Does the annotation `t` resolve to `any` or `unknown`? Its own errors are left to the
     /// parameter's check.
-    fn names_dynamic(&mut self, t: &ast::TypeExpr) -> bool {
+    pub(super) fn names_dynamic(&mut self, t: &ast::TypeExpr) -> bool {
         let errors = self.cx.diags.len();
         let env = self.env.clone();
         let ty = self.cx.resolve_type(t, &env);

@@ -38,6 +38,10 @@ macro_rules! with_decorator_hooks {
             /// instance modifies, given their final mode where the function is declared
             /// (`velt_sema` `decorators/modifies.rs`; #3543).
             decorator_modifies => lang_intrinsics_decorators, "modifies", decorator;
+            /// `@lent("f")` on a std function: the function values it calls only with values it
+            /// makes and never keeps (`velt_sema` `decorators/lent.rs`, `ownership/patch.rs`,
+            /// `ownership/kept_fns.rs`; #3943).
+            decorator_lent => lang_intrinsics_decorators, "lent", decorator;
             /// `@own()` on an instance member of a std class: JS makes it an own property of every
             /// instance, so a subclass member of the name is never reached (`velt_sema`
             /// `decorators/own.rs`; #3792).

@@ -67,6 +67,7 @@ impl FnCx<'_, '_> {
         // reads its arguments first: one prelude call takes them all and writes the value.
         let (walk, extra) = match replacer {
             Ok(Replacer::Walk(f)) => (ix::json_stringify_replaced_spaced, Some(f)),
+            Ok(Replacer::WalkAny(f)) => (ix::json_stringify_replaced_any_spaced, Some(f)),
             Ok(Replacer::This(f)) => (ix::json_stringify_this_spaced, Some(f)),
             Err((keys, true)) => (ix::json_stringify_listed, Some(keys)),
             Err((_, false)) => (ix::json_stringify_spaced, None),
@@ -102,11 +103,15 @@ impl FnCx<'_, '_> {
             Some(false) => return Ok(Replacer::Walk(self.error_expr(a.span))),
             Some(true) => {
                 if let Some(pty) = self.replacer_type(a.span) {
-                    let h = self.expr(a, Some(pty), Want::Borrow);
+                    let h = self.json_replacer_arg(a, pty);
                     return Ok(Replacer::Walk(self.coerce(h, pty)));
                 }
             }
-            None => {}
+            None => {
+                if let Some(h) = self.json_any_arrow(a) {
+                    return Ok(Replacer::WalkAny(h));
+                }
+            }
         }
         if is_null(a) {
             return Err((self.str_lit("", a.span), false));
@@ -119,7 +124,7 @@ impl FnCx<'_, '_> {
         if let Some(pty) = is_fn.then(|| self.replacer_type(a.span)).flatten() {
             // One that returns `any`: what it returns is converted as Node writes it.
             let h = match self.json_replacer_of_any(h) {
-                Ok(w) => return Ok(Replacer::Walk(w)),
+                Ok(w) => return Ok(Replacer::WalkAny(w)),
                 Err(h) => h,
             };
             // Any other function is a `JsonReplacer` as a whole, or the error below.
@@ -135,6 +140,42 @@ impl FnCx<'_, '_> {
         Err(self.json_replacer(h, a.span))
     }
 
+    /// An arrow written in place whose value parameter is `any` or `unknown` and whose result is
+    /// `any`, `unknown` or not written (`(k: string, v: any) => …`), checked as the parameter of
+    /// `jsonStringifyReplacedAnySpaced` it is passed to, as a call of a function taking it
+    /// would check it: it is lent to the walk, and what it captures is only borrowed, so it may
+    /// read the variable being written (#3943). `None` for any other replacer.
+    fn json_any_arrow(&mut self, a: &ast::Expr) -> Option<hir::Expr> {
+        let ast::ExprKind::Arrow {
+            type_params,
+            ret,
+            is_async: false,
+            ..
+        } = &a.kind
+        else {
+            return None;
+        };
+        if !type_params.is_empty() || ret.as_ref().is_some_and(|t| !self.names_dynamic(t)) {
+            return None;
+        }
+        let d = self
+            .cx
+            .hook_fn(&HOOKS[ix::json_stringify_replaced_any_spaced], a.span)?;
+        let pty = self.cx.try_fn(d)?.params.get(1)?.ty;
+        let h = self.json_replacer_arg(a, pty);
+        Some(self.coerce(h, pty))
+    }
+
+    /// The replacer `a` checked as the argument of type `pty` the walk takes: an arrow written
+    /// in place is passed directly, so it does not escape (as a call's arrow argument,
+    /// `args::arrow_arg`), and it borrows what it captures: the walk only lends it (`@lent`).
+    fn json_replacer_arg(&mut self, a: &ast::Expr, pty: TyId) -> hir::Expr {
+        match a.kind {
+            ast::ExprKind::Arrow { .. } => self.closure(a, Some(pty), false),
+            _ => self.expr(a, Some(pty), Want::Borrow),
+        }
+    }
+
     /// Is the replacer `h` of type `Function` (`function rep(this: any, k: string, v: any)`)? Its
     /// walk is the prelude's `jsonStringifyThisSpaced(value, h, space)`, which calls it with the
     /// object holding the member as `this`, as Node does (#3943).
@@ -142,10 +183,12 @@ impl FnCx<'_, '_> {
         matches!(self.cx.dynamic(h.ty), Some(Dynamic::Function))
     }
 
-    /// The replacer function `h` when it returns `any` or `unknown` (`(k: string, v: any): any`):
-    /// the prelude's `jsonReplacerOfAny(h)`, a `JsonReplacer` that converts what `h` returns as
-    /// Node writes it, where a plain conversion would take only a `JsonValue` (#3871). `Err(h)`
-    /// for any other function, or one that does not fit `(key: string, value: any) => any`.
+    /// The replacer function `h` when it returns `any` or `unknown` (`(k: string, v: any): any`),
+    /// as the prelude's `jsonStringifyReplacedAnySpaced` takes it: its walk converts what `h`
+    /// returns as Node writes it, where a plain conversion would take only a `JsonValue` (#3871).
+    /// `h` is only lent to the walk, so an arrow capturing the value being written is not made
+    /// to own it (#3943). `Err(h)` for any other function, or one that does not fit
+    /// `(key: string, value: any) => any`.
     fn json_replacer_of_any(&mut self, h: hir::Expr) -> Result<hir::Expr, hir::Expr> {
         let ret = match self.cx.ty.kind(h.ty).clone() {
             TyKind::FnPtr { ret, .. } => ret,
@@ -158,19 +201,16 @@ impl FnCx<'_, '_> {
         if !matches!(self.cx.dynamic(ret), Some(Dynamic::Any | Dynamic::Unknown)) {
             return Err(h);
         }
-        let Some(d) = self.cx.hook_fn(&HOOKS[ix::json_replacer_of_any], h.span) else {
+        let Some(d) = self
+            .cx
+            .hook_fn(&HOOKS[ix::json_stringify_replaced_any_spaced], h.span)
+        else {
             return Err(h);
         };
-        let Some((pty, wrapped)) = self.cx.try_fn(d).map(|f| (f.params[0].ty, f.ret)) else {
+        let Some(pty) = self.cx.try_fn(d).map(|f| f.params[1].ty) else {
             return Err(h);
         };
-        let span = h.span;
-        let h = self.try_coerce(h, pty)?;
-        let kind = H::Call {
-            callee: Callee::Def(d, vec![]),
-            args: vec![h],
-        };
-        Ok(self.mk(kind, wrapped, span))
+        self.try_coerce(h, pty)
     }
 
     /// `JSON.stringify(value)` (`call`, checked) with the replacer and `space` (checked): the
@@ -378,6 +418,8 @@ fn is_null(e: &ast::Expr) -> bool {
 enum Replacer {
     /// A `JsonReplacer`, for the typed walks (`jsonStringifyReplaced`).
     Walk(hir::Expr),
+    /// A replacer returning `any`, for the same walks (`jsonStringifyReplacedAnySpaced`).
+    WalkAny(hir::Expr),
     /// A `Function` (`function (this: any, key, value)`), for the walk over the value as an `any`
     /// that gives it its holder as `this` (`jsonStringifyThis`).
     This(hir::Expr),
