@@ -706,11 +706,11 @@ with_ffi_hooks! {
     /// `Reflect.ownKeys`'s.
     reflect_own_keys_or_throw => lang_proxy_reflect, "reflectOwnKeysOrThrow", sig((&any) -> [union(string, symbol)] throws TypeError), lowered;
     /// `Reflect.deleteProperty`'s.
-    reflect_delete_property_or_throw => lang_proxy_reflect, "reflectDeletePropertyOrThrow", sig((&any, &any) -> bool throws TypeError), lowered;
+    reflect_delete_property_or_throw => lang_proxy_reflect, "reflectDeletePropertyOrThrow", sig((&any, move any) -> bool throws TypeError), lowered;
     /// `Reflect.getOwnPropertyDescriptor`'s.
-    reflect_get_own_property_descriptor_or_throw => lang_proxy_reflect, "reflectGetOwnPropertyDescriptorOrThrow", sig((&any, &any) -> or_undefined(object("{ value?: any, writable?: boolean, get?: any, set?: any, enumerable?: boolean, configurable?: boolean }")) throws TypeError), lowered;
+    reflect_get_own_property_descriptor_or_throw => lang_proxy_reflect, "reflectGetOwnPropertyDescriptorOrThrow", sig((move any, &any) -> or_undefined(object("{ value?: any, writable?: boolean, get?: any, set?: any, enumerable?: boolean, configurable?: boolean }")) throws TypeError), lowered;
     /// `Reflect.defineProperty`'s.
-    reflect_define_property_or_throw => lang_proxy_reflect, "reflectDefinePropertyOrThrow", sig((&any, &any, &object("{ value?: any, writable?: boolean, get?: any, set?: any, enumerable?: boolean, configurable?: boolean }")) -> bool throws TypeError), lowered;
+    reflect_define_property_or_throw => lang_proxy_reflect, "reflectDefinePropertyOrThrow", sig((move any, move any, move object("{ value?: any, writable?: boolean, get?: any, set?: any, enumerable?: boolean, configurable?: boolean }")) -> bool throws TypeError), lowered;
 
     // lang/this_fn: a function whose `this` is bound at the call (a global loaded on demand).
     /// `o.m(...args)` of a member read other than as a slot (`object_call_on.rs`, `this_fn_call.rs`).
