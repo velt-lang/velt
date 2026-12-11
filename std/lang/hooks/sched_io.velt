@@ -106,8 +106,9 @@ export const S_IOB: usize = 112;
 export const S_SLOT: usize = 120;
 export const S_FREE: usize = 128;
 /**
- * The task that uses it (sched_io_table.velt `follow`): 0 none yet, `SHARED` once a second task
- * did (a pooled connection), whose source stays where it is.
+ * The id of the task that uses it (sched_io_table.velt `follow`; sched_id.velt `idOf`, never
+ * reused, so a task made where an ended one was is not taken for it): 0 none yet, `SHARED` once a
+ * second task did (a pooled connection), whose source stays where it is.
  */
 export const S_TASK: usize = 136;
 export const SHARED: usize = 1;
@@ -245,6 +246,15 @@ export function park(b: usize, timeoutMs: i64, parkWord: usize, wakes: usize): v
   if (m.ld(b + IO_REACTOR) === 0) {
     panic("the executor's reactor did not open: it has nothing to wait in");
   }
+  wait(b, waitMs(b, timeoutMs), parkWord, wakes);
+  expired(b);
+}
+
+/**
+ * How long a park of I/O block `b` may wait (ms; -1: any): until the first deadline of a wait or
+ * `timeoutMs` (the timers', -1: none), 0 when waits expired now.
+ */
+export function waitMs(b: usize, timeoutMs: i64): i64 {
   const first = m.ld(b + IO_TIMERS);
   let ms = wt.expire(b);
   if (timeoutMs >= 0 && (ms < 0 || timeoutMs < ms)) {
@@ -255,7 +265,12 @@ export function park(b: usize, timeoutMs: i64, parkWord: usize, wakes: usize): v
     // looks (it would sleep on with them queued until the next event).
     ms = 0;
   }
-  wait(b, ms, parkWord, wakes);
+  return ms;
+}
+
+/** After a park's wait: the waits of `b` whose deadline passed expire. */
+@inline("always")
+export function expired(b: usize): void {
   if (m.ld(b + IO_TIMERS) !== 0) {
     wt.expire(b);
   }
@@ -294,7 +309,7 @@ function wait(b: usize, timeoutMs: i64, parkWord: usize, wakes: usize): void {
 }
 
 /** Delivers the `n` events the last wait of reactor `rb` found: whether one was the wake. */
-function deliver(rb: usize, n: usize): bool {
+export function deliver(rb: usize, n: usize): bool {
   let woken = false;
   for (let i: usize = 0; i < n; i++) {
     const tag = r.source(rb, i);
@@ -313,12 +328,12 @@ export function deliverOne(tag: usize, bits: u32): void {
   tb.lock(s);
   // Not the event of a socket closed since the wait collected it: its slot is free now or holds a
   // new socket. Another thread may close a socket of this reactor while this one delivers (the
-  // stall monitor's `turnFor`, while the stalled worker closes one of its sockets; a socket used
-  // from another worker). Freed slots are reused first, so the next socket often takes the same
-  // slot at once. A stale event would need the epoch to come round, 2^31 sockets in this one slot
-  // (each moves it twice, registered and freed; each opened, registered and closed: three system
-  // calls or more) between this reactor's wait and this line: hours of this thread stalled inside
-  // one delivery.
+  // worker that waits for all, sched_lead.velt `turn`; the stall monitor's `turnFor`, while the
+  // stalled worker closes one of its sockets; a socket used from another worker). Freed slots are
+  // reused first, so the next socket often takes the same slot at once. A stale event would need
+  // the epoch to come round, 2^31 sockets in this one slot (each moves it twice, registered and
+  // freed; each opened, registered and closed: three system calls or more) between this
+  // reactor's wait and this line: hours of this thread stalled inside one delivery.
   if (tagOf(s) === tag) {
     ready(s, bits);
   }

@@ -1,0 +1,18 @@
+// An object literal's method using `this` read as a value through `any` (#4678) where the literal
+// goes into the `any` as a value of an interface it implements.
+interface Counter {
+  n: number;
+  twice(): number;
+}
+
+function show(c: Counter): void {
+  const a: any = c;
+  console.log(a.twice(), a.twice.call(a));
+  const k = "twice";
+  console.log(a[k].call(a));
+  for (const key in a) {
+    console.log(key, typeof a[key]);
+  }
+}
+
+show({ n: 9, twice(): number { return this.n * 2; } });

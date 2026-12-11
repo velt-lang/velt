@@ -22,6 +22,7 @@ import * as r from "#reactor";
 import * as io from "./sched_io";
 import * as m from "./sched_mem";
 import * as t from "./sched_task";
+import { idOf } from "./sched_id";
 
 /** The top bit: a handle of this table, not one of the runtime's. */
 export const TAG: u64 = 0x8000000000000000;
@@ -263,10 +264,12 @@ function follow(s: usize): void {
     return;
   }
   // Only a socket of one task follows it: one that tasks of several workers take turns with (a
-  // pool's connection) would move at every turn, two reactor calls each.
+  // pool's connection) would move at every turn, two reactor calls each. Tasks are told apart by
+  // id, not address: a task made where an ended one was is another task.
   const owner = m.ld(s + io.S_TASK);
-  if (owner !== k) {
-    m.st(s + io.S_TASK, owner === 0 ? k : io.SHARED);
+  const id = idOf(k) as usize;
+  if (owner !== id) {
+    m.st(s + io.S_TASK, owner === 0 ? id : io.SHARED);
     if (owner !== 0) {
       join(k, s);
       return;

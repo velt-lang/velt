@@ -29,7 +29,7 @@
 // Made on a thread that isn't a worker (a C library's, calling an exported function), it is the
 // same join: only its awaiter polls it, on a worker (sched_foreign.velt).
 
-import { export as cExport } from "velt/ffi";
+import { export as cExport } from "velt/ffi/export";
 import {
   addressLoad,
   fnAddress,

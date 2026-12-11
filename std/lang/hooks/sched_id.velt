@@ -12,7 +12,7 @@
 // (a module's initializer outside `main`'s root task) gets 0. Ids have bit 63 set, so they never
 // compare equal to the runtime's (which count from 1 and never get there).
 
-import { stdUsed } from "velt/lang/intrinsics";
+import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
 import * as t from "./sched_task";
 
@@ -51,11 +51,24 @@ export function taskId(): u64 {
   if (k === 0) {
     return 0;
   }
-  let id = m.ld(k + t.T_ID) as u64;
-  if (id === 0) {
-    // Only the thread polling the task stores it.
-    id = NEXT.add(1, "relaxed") | STD_ID;
-    m.st(k + t.T_ID, id as usize);
-  }
+  return idOf(k);
+}
+
+/**
+ * The id of task `k` (being polled by this thread), given now if it has none: never 0 or 1, and
+ * never another task's, also once `k`'s memory is a later task's (a source's owner,
+ * sched_io_table.velt `follow`).
+ */
+@inline("always")
+export function idOf(k: usize): u64 {
+  const id = m.ld(k + t.T_ID) as u64;
+  return id !== 0 ? id : give(k);
+}
+
+@noInline
+function give(k: usize): u64 {
+  // Only the thread polling the task stores it.
+  const id = NEXT.add(1, "relaxed") | STD_ID;
+  m.st(k + t.T_ID, id as usize);
   return id;
 }

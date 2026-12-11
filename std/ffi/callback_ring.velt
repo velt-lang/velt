@@ -1,0 +1,113 @@
+// velt/ffi (internal): the bounded ring of the calls C's own threads make to a `NativeCallback`
+// (#2187 step 5): many threads add calls with atomics only (no lock, no allocation), and the one
+// task draining it at a time takes them in order (D. Vyukov's bounded queue). A ring, made with
+// the callback and freed with it:
+//   0 capacity (a power of two)   8 bytes per entry   16 next position to add   24 next to take
+//   32 calls dropped (the ring was full)   40 entries: each its sequence word, its position, and
+//   the call's arguments, one word each.
+
+import {
+  addressAtomicCas,
+  addressAtomicLoad,
+  addressAtomicRmw,
+  addressAtomicStore,
+  rawAlloc,
+  rawFree,
+} from "velt/lang/intrinsics";
+import { ld, st } from "velt/lang/hooks/mem_raw";
+
+const HEAD: usize = 40;
+
+function load(a: usize): usize {
+  // SAFETY: a word of a ring, alive while its callback is (callback_slots.velt `release`).
+  return unsafe { addressAtomicLoad<usize>(a, "acquire") };
+}
+
+function store(a: usize, v: usize): void {
+  // SAFETY: as `load`.
+  unsafe {
+    addressAtomicStore<usize>(a, v, "release");
+  }
+}
+
+/** A ring of at least `capacity` calls of `words` arguments each. */
+export function make(capacity: usize, words: usize): usize {
+  let cap: usize = 1;
+  while (cap < capacity) {
+    cap = cap * 2;
+  }
+  const size = 16 + words * 8;
+  const r = rawAlloc(HEAD + cap * size);
+  st(r, cap);
+  st(r + 8, size);
+  st(r + 16, 0);
+  st(r + 24, 0);
+  st(r + 32, 0);
+  for (let i: usize = 0; i < cap; i++) {
+    st(r + HEAD + i * size, i);
+  }
+  return r;
+}
+
+export function free(r: usize): void {
+  // SAFETY: made by `make`, freed once, when no call touches it.
+  unsafe {
+    rawFree(r, HEAD + ld(r) * ld(r + 8));
+  }
+}
+
+/** A free entry for one call (its arguments at + 16), or 0, counted as dropped, when full. */
+export function reserve(r: usize): usize {
+  const cap = ld(r);
+  const size = ld(r + 8);
+  let pos = load(r + 16);
+  while (true) {
+    const e = r + HEAD + (pos & (cap - 1)) * size;
+    const seq = load(e);
+    if (seq === pos) {
+      // SAFETY: as `load`.
+      if (unsafe { addressAtomicCas<usize>(r + 16, pos, pos + 1, "acqrel", "relaxed") } === pos) {
+        st(e + 8, pos);
+        return e;
+      }
+      pos = load(r + 16);
+    } else if (seq < pos) {
+      // SAFETY: as `load`.
+      unsafe {
+        addressAtomicRmw<usize>(r + 32, "add", 1, "relaxed");
+      }
+      return 0;
+    } else {
+      pos = load(r + 16);
+    }
+  }
+}
+
+/** Entry `e`, reserved and filled, is the drain's to take. */
+export function publish(e: usize): void {
+  store(e, ld(e + 8) + 1);
+}
+
+/** The next call to run (its entry), or 0 when there is none yet: the drain's only. */
+export function next(r: usize): usize {
+  const pos = ld(r + 24);
+  const e = r + HEAD + (pos & (ld(r) - 1)) * ld(r + 8);
+  return load(e) === pos + 1 ? e : 0;
+}
+
+/** Is a call published and not taken? */
+export function ready(r: usize): bool {
+  return next(r) !== 0;
+}
+
+/** Entry `e`, from `next`, has run: free for a later call. */
+export function done(r: usize, e: usize): void {
+  const pos = ld(r + 24);
+  store(e, pos + ld(r));
+  st(r + 24, pos + 1);
+}
+
+/** The calls dropped so far. */
+export function dropped(r: usize): u64 {
+  return load(r + 32) as u64;
+}

@@ -7,7 +7,7 @@
 // the reactor file's OS calls) imports this file, so it loads none of the executor
 // (crates/veltc/tests/std_scheduler_demand.rs).
 
-import { Ptr } from "velt/ffi";
+import { Ptr } from "velt/ffi/ptr";
 import { addressLoad, addressStore, inline, rawAlloc, rawFree } from "velt/lang/intrinsics";
 // Blocks as long-lived as a thread: the C library's, or on a JS host (none there) the runtime's.
 import { lastingZeroed } from "#mem-lasting";

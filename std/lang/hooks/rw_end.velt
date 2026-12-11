@@ -3,7 +3,8 @@
 // (`#thread-end`). An exported C function, so only those targets load this file: a WebAssembly
 // module has no C callers (rw_end_none.velt there).
 
-import { Ptr, export as cExport } from "velt/ffi";
+import { export as cExport } from "velt/ffi/export";
+import { Ptr } from "velt/ffi/ptr";
 import { exportedAddress } from "velt/lang/intrinsics";
 import * as te from "#thread-end";
 import * as m from "./mem_raw";

@@ -29,6 +29,7 @@ impl FnCx<'_, '_> {
                 params, ret, rest, ..
             } = self.cx.ty.kind(f).clone()
             {
+                let params = params.iter().map(|&t| self.cx.c_param_in_velt(t)).collect();
                 return Expected {
                     params: Some(params),
                     ret: Some(ret),

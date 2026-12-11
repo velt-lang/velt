@@ -25,3 +25,6 @@ field /u
 local /tried task /tried made /tried
 made /tried
 failed
+/x GET /x
+/y
+3

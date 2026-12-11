@@ -17,7 +17,8 @@
 // only `write` and atomic loads. `wake()` writes a 0 the same way, so a `next()` ends without a
 // signal; `unwatch(sig)` gives `sig` its default action back.
 
-import { Ptr, export as cExport } from "velt/ffi";
+import { export as cExport } from "velt/ffi/export";
+import { Ptr } from "velt/ffi/ptr";
 import { addressStore, exportedAddress, promiseAt } from "velt/lang/intrinsics";
 import * as sg from "#sched-signal";
 import * as r from "#reactor";

@@ -75,6 +75,8 @@ keys! {
     // ThisFn: a call with a `this` and `bind` (`velt_vir` `this_fn.rs`).
     this_fn_apply => "THIS_FN_APPLY", "thisFnApply";
     this_fn_bind => "THIS_FN_BIND", "thisFnBind";
+    this_fn_same => "THIS_FN_SAME", "thisFnSame";
+    this_fn_hash => "THIS_FN_HASH", "thisFnHash";
     // Record: what the record syntax and `Object.*` compile to (`velt_sema` `record*.rs`,
     // `velt_vir` `any_record.rs`, `json/map.rs`).
     record_at => "RECORD_AT", "recordAt";
