@@ -202,9 +202,16 @@ export function helped(e: usize, g: usize): void {
 export function turn(e: usize, w: usize, outer: usize): void {
   const b = m.ld(w + t.E_IO);
   const rb = m.ld(b + io.IO_REACTOR);
-  m.spinLock(b + io.IO_RLOCK);
+  while (m.cas32(b + io.IO_RLOCK, 0, 1) !== 0) {
+    if (m.load32(w + E_SLEEP_KIND) === SLEEP_OWN) {
+      // It may hold the lock until its wait there ends (`ownReactor`, sched_io.velt `park`), which
+      // may need what else this worker has to deliver.
+      return;
+    }
+    m.yieldCore();
+  }
   if (m.load32(w + E_SLEEP_KIND) === SLEEP_OWN) {
-    // It waits there itself (`ownReactor`): not rearmed, so the outer reactor reports it no more.
+    // It waits there itself: not rearmed, so the outer reactor reports it no more.
     m.store32(b + io.IO_RLOCK, 0);
     return;
   }

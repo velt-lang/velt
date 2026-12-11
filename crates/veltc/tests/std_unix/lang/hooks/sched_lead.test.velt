@@ -7,6 +7,7 @@
 // monitor wakes a worker asleep on its word when every one is and nobody waits in the outer
 // reactor (`wakeIdle`). On worker blocks built by hand. Run from a copy of std by
 // crates/veltc/tests/std_scheduler_lead.rs (macOS and Linux).
+import { currentWorker, workerCount } from "velt/task";
 import { describe, expect, it } from "velt/test";
 import * as r from "#reactor";
 import * as io from "./sched_io";
@@ -206,7 +207,58 @@ describe("velt/lang/hooks the worker that waits for all lends a sleeper's tasks"
     m.release(w, t.E_SIZE);
     m.release(lead, t.E_SIZE);
   });
+
+  it("doesn't wait for the reactor of a worker asleep in it", () => {
+    // Worker 0, done with a foreign loop, holds its reactor's lock as long as it waits there: the
+    // worker in the outer one, with an event of it reported before, spun until worker 0 next woke,
+    // and worker 0 may wait for a task whose event this worker has yet to deliver.
+    const lead = m.zeroed(t.E_SIZE);
+    const w = m.zeroed(t.E_SIZE);
+    const b = m.zeroed(IO_BLOCK);
+    m.st(w + t.E_IO, b);
+    m.st32(w + ld.E_SLEEP_KIND, ld.SLEEP_WORD);
+    ld.ownReactor(w);
+    m.store32(b + io.IO_RLOCK, 1);
+    m.st32(w + t.E_PARK, 1);
+    ld.turn(lead, w, 0);
+    expect(m.load32(b + io.IO_RLOCK)).toBe(1);
+    expect(m.load32(w + t.E_PARK)).toBe(1);
+    m.release(b, IO_BLOCK);
+    m.release(w, t.E_SIZE);
+    m.release(lead, t.E_SIZE);
+  });
+
+  it("nor of one that goes to sleep there while it waits for the lock", async () => {
+    const n = workerCount();
+    if (n < 2) {
+      return;
+    }
+    const w = m.zeroed(t.E_SIZE);
+    const b = m.zeroed(IO_BLOCK);
+    m.st(w + t.E_IO, b);
+    m.st32(w + ld.E_SLEEP_KIND, ld.SLEEP_WORD);
+    m.store32(b + io.IO_RLOCK, 1);
+    const lead = m.zeroed(t.E_SIZE);
+    const turned = spawn(turnOf(lead, w), { worker: (currentWorker() + 1) % n });
+    while (m.load32(lead + t.E_PARK) === 0) {
+      await yieldNow();
+    }
+    // As `ownReactor` leaves it, with the lock taken again for the sleep: whether the turn reads
+    // the kind before or after this, it ends.
+    m.store32(w + ld.E_SLEEP_KIND, 0);
+    await turned;
+    expect(m.load32(b + io.IO_RLOCK)).toBe(1);
+    m.release(b, IO_BLOCK);
+    m.release(w, t.E_SIZE);
+    m.release(lead, t.E_SIZE);
+  });
 });
+
+/** `lead`'s turn of worker `w`'s reactor (both hand-built), `lead`'s park word up as it starts. */
+async function turnOf(lead: usize, w: usize): Promise<void> {
+  m.store32(lead + t.E_PARK, 1);
+  ld.turn(lead, w, 0);
+}
 
 describe("velt/lang/hooks the monitor, every worker parked", () => {
   it("wakes one asleep on its word when nobody waits in the outer reactor", () => {
