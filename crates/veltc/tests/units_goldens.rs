@@ -170,8 +170,7 @@ fn errors_by_units(goldens: &[&str]) {
             let ran = cmd.output().unwrap();
             let err = String::from_utf8_lossy(&ran.stderr).into_owned();
             let lines = err.lines().filter(|l| !l.starts_with("velt-units"));
-            (ran.status.code(), lines.collect::<Vec<_>>().join("
-"))
+            (ran.status.code(), lines.collect::<Vec<_>>().join("\n"))
         };
         let whole = check(false);
         assert_ne!(whole.0, Some(0), "{g} has errors");
