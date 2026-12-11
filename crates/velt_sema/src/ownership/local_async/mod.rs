@@ -64,6 +64,8 @@ mod values;
 mod views;
 mod why;
 
+pub(crate) use types::subclasses_from;
+
 use rustc_hash::FxHashMap;
 
 use velt_common::Diagnostic;

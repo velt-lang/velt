@@ -67,6 +67,7 @@ mod spec;
 mod std_ast;
 pub mod std_index;
 mod std_root;
+mod std_snapshot;
 mod variants;
 mod visibility;
 mod wanted;
@@ -88,6 +89,7 @@ pub use resolve::resolve_module;
 pub use spec::{resolve_spec, ModuleRef};
 pub use std_ast::StdAstCache;
 pub use std_root::{in_std, prelude_files, std_root};
+pub use std_snapshot::write_shipped as write_shipped_std_snapshot;
 
 /// Inputs of [`load_program`] besides the root path.
 #[derive(Default)]
@@ -126,6 +128,10 @@ pub struct LoadOptions<'a> {
     /// Check that the variants of each `#name` import the program resolves export the same API
     /// ([`variants`]): `velt check`, `velt test` and the language server ask for it.
     pub check_variants: bool,
+    /// With [`Self::check_variants`]: leave out std's own `#name` imports (a check by units, which
+    /// loads every std file: `velt check --std` compares std's variants, which a program can't
+    /// change).
+    pub skip_std_variants: bool,
     /// Leave the std modules sema demands during the check (`velt_common::std_hooks::
     /// ON_DEMAND_MODULES`) to [`load_more`]. Without it (a caller that gives the check no load
     /// callback, and `VELT_EAGER_STD=1`) they are loaded up front, after everything else.
@@ -197,7 +203,7 @@ pub fn load_program(
             }
             Err(e) => loader.diags.push(Diagnostic::error(e, Span::DUMMY)),
         }
-        loader.globals = globals::global_modules(std, &loader.std_parser);
+        loader.globals = loader.global_modules(std);
     }
     let src = match &opts.root_source {
         Some(src) => src.clone(),
@@ -257,6 +263,8 @@ struct Loader<'a, 'o> {
     opts: &'a LoadOptions<'o>,
     /// How std files are parsed: through [`LoadOptions::std_ast_cache`] or not ([`std_ast`]).
     std_parser: std_ast::StdParser<'o>,
+    /// std's snapshot ([`std_snapshot`]), with the build cache.
+    snapshot: Option<std_snapshot::StdSnapshot>,
     /// [`LoadOptions::overlay`] keyed by [`file_key`].
     overlay: HashMap<PathBuf, String>,
     modules: Vec<SourceModule>,
@@ -320,18 +328,6 @@ struct Loader<'a, 'o> {
 }
 
 impl Loader<'_, '_> {
-    /// Contents of `path`: the overlay's if it has the file, else the disk's.
-    fn read(&self, path: &Path) -> std::io::Result<String> {
-        // `file_key` costs a filesystem round trip (a few hundred µs on Windows).
-        if self.overlay.is_empty() {
-            return vpm::probe::read_to_string(path);
-        }
-        match self.overlay.get(&self.keys.of(path)) {
-            Some(src) => Ok(src.clone()),
-            None => vpm::probe::read_to_string(path),
-        }
-    }
-
     /// Load prelude module `file`; returns its index (`None` after reporting a read error).
     fn load_prelude(&mut self, file: &Path, std: &Path) -> Option<usize> {
         match self.read(file) {
@@ -396,11 +392,8 @@ impl Loader<'_, '_> {
         self.warn_old_extension(file, path, &origin);
         let plain_ts = vpm::sources::is_plain_ts(path);
         let mut ast = if is_std {
-            let src = &self.sm.get(file).src;
             let on_disk = !self.overlay.contains_key(&key);
-            let (ast, parse_diags) = self.std_parser.parse(file, src, plain_ts, on_disk);
-            self.diags.extend(parse_diags);
-            ast
+            self.parse_std(path, file, plain_ts, on_disk)
         } else {
             self.ambient.read_declarations(self.sm, path);
             let opts = velt_syntax::ParseOptions {

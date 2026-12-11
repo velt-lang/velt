@@ -50,11 +50,12 @@ impl Names {
     }
 }
 
-/// Whether static `s` has identity: relocations (its address is in other data, or other
-/// addresses are in it), written, or a C library's variable (which has its symbol already).
+/// Whether static `s` has identity: every one but those lowering says have no meaning in their
+/// address (`address_free`: a string's text), and of those the ones with relocations (other
+/// addresses are in them).
 fn has_identity(program: &vir::Program, s: usize) -> bool {
     let data = &program.statics[s];
-    !data.relocs.is_empty() || data.mutable.is_some() || data.c_global
+    !data.address_free || !data.relocs.is_empty()
 }
 
 /// The statics the code of `set` (an `inlinable` set) reaches that must be the program's own:

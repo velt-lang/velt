@@ -520,22 +520,26 @@ impl FnLower<'_, '_> {
         Operand::Copy(Place::local(out))
     }
 
-    /// The class id of the class object (or interface data) `obj`, which may be a tagged
-    /// proxy: a proxy's is its target's, as `instanceof` in JavaScript walks the target's
-    /// prototype chain when the handler has no `getPrototypeOf` trap. `hot` gives the id of an
-    /// untagged `obj`.
-    pub(super) fn proxy_class_id(
+    /// Class word `word` (its id or its display, class_test.rs) of the class object (or
+    /// interface data) `obj`, which may be a tagged proxy: a proxy's is its target's, as
+    /// `instanceof` in JavaScript walks the target's prototype chain when the handler has no
+    /// `getPrototypeOf` trap. `hot` gives the word of an untagged `obj`.
+    pub(super) fn proxy_class_word(
         &mut self,
         obj: &Operand,
+        word: super::class_test::ClassWord,
         hot: impl FnOnce(&mut Self) -> Operand,
     ) -> Operand {
-        let id = self.temp(Ty::U64);
+        let id = self.temp(match word {
+            super::class_test::ClassWord::Id => Ty::U64,
+            super::class_test::ClassWord::Display => Ty::Ptr,
+        });
         self.proxy_split(
             obj,
             |lw, u| {
                 let pty = lw.cx.proxy_class_ty();
                 let target = lw.proxy_hot_place(&u, pty, 0);
-                let v = lw.dyn_class_id(&target, false);
+                let v = lw.dyn_class_word(&target, false, word);
                 lw.assign(Place::local(id), Rvalue::Use(v));
             },
             |lw| {

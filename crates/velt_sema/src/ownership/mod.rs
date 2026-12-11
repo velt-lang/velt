@@ -45,7 +45,7 @@ pub(crate) use hidden_entries::sync_hidden_entries;
 pub(crate) use infer::infer_modes;
 pub(crate) use kept_fns::KeptFns;
 pub(crate) use local_async::{
-    check_crossing_changes, infer_local_async, record_changed_captures, Crossing,
+    check_crossing_changes, infer_local_async, record_changed_captures, subclasses_from, Crossing,
 };
 pub(crate) use local_closures::{demote_local_closures, held_closures, held_closures_by};
 pub(crate) use locked::{check_locked, WeakCrossings};

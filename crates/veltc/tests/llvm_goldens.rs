@@ -19,8 +19,9 @@ fn root() -> PathBuf {
 
 /// Goldens that depend on symbols shared between codegen units, forced into three units: a
 /// static's address compared across units (the JSON writer's vtable checks), interface and
-/// override dispatch through vtables, escaping closures with shared captured variables, and a
-/// recursive class tree freed through recursive drop glue (kept in one unit). Each
+/// override dispatch through vtables, escaping closures with shared captured variables, a
+/// recursive class tree freed through recursive drop glue (kept in one unit), and a mark that is
+/// an address (an error made without a message). Each
 /// build must have written one object per unit (`VELT_CODEGEN_UNITS` is capped at the core count).
 #[test]
 fn goldens_split_into_codegen_units() {
@@ -37,6 +38,8 @@ fn goldens_split_into_codegen_units() {
         "lang/errors_dispatch",
         "lang/share_closure_cells",
         "lang/narrow_nullable_field",
+        "lang/error_message_getter",
+        "lang/error_message_getter_inspect",
     ]
     .iter()
     .map(|name| root.join("tests/golden").join(format!("{name}.velt")))

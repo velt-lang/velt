@@ -127,7 +127,11 @@ pub(crate) fn emit_unit_capped(
         .static_imports
         .iter()
         .map(|&i| (i, StaticDefinition::Import));
-    for (i, how) in own.chain(imported) {
+    // In the order of their names, which don't depend on the program's other code (a static's
+    // index does): a unit's module comes out the same whatever else the program adds.
+    let mut statics: Vec<(usize, StaticDefinition)> = own.chain(imported).collect();
+    statics.sort_by(|a, b| names.get(a.0).cmp(&names.get(b.0)));
+    for (i, how) in statics {
         let s = program
             .statics
             .get(i)
@@ -146,10 +150,9 @@ pub(crate) fn emit_unit_capped(
         program,
         unit_defines_main(program, unit),
     ));
-    out.push_str(&extern_declarations(program)?);
     let eh_definitions = crate::eh::definitions(program, target);
     out.push_str(&eh_definitions);
-    for &i in &unit.declares {
+    for i in by_symbol(program, unit.declares.iter().copied()) {
         out.push_str(&function_declaration(program, i)?);
     }
 
@@ -168,7 +171,10 @@ pub(crate) fn emit_unit_capped(
     let imported = unit.imports.iter().map(|&i| (i, Definition::Import));
     let program_features =
         crate::function::program_extension_features(program, crate::simd::Arch::of(target));
-    for (i, how) in own.chain(imported) {
+    let mut bodies_of: Vec<(usize, Definition)> = own.chain(imported).collect();
+    let symbol = |i: usize| program.funcs.get(i).map(|f| f.symbol.as_str());
+    bodies_of.sort_by(|a, b| symbol(a.0).cmp(&symbol(b.0)));
+    for (i, how) in bodies_of {
         if caps.left_out == Some(i) {
             continue;
         }
@@ -192,7 +198,12 @@ pub(crate) fn emit_unit_capped(
     }
     // A C function the program declares (`declare c`) may be one a helper declares too
     // (`memcmp`): one declaration of it.
-    let externs: FxHashSet<String> = (program.externs.iter())
+    // The externs this module refers to: by its VIR, or by what the backend made of it (a math
+    // operation's extern, called where the target has no instruction for it).
+    let used = unit_externs(program, unit, &[&out, &bodies]);
+    out.push_str(&extern_declarations(program, &used)?);
+    let externs: FxHashSet<String> = (used.iter())
+        .filter_map(|&i| program.externs.get(i))
         .flat_map(|e| [global_name(&e.symbol), format!("@{}", e.symbol)])
         .collect();
     let stated = target.has_neon() && bodies.contains("\"target-features\"");
@@ -337,11 +348,66 @@ fn with_target_features<'a>(decl: &'a str, features: Option<&str>) -> std::borro
 /// One `declare` per distinct extern symbol not defined in this module, except the atomic
 /// operations and WebAssembly's instructions, which are instructions (function/atomic.rs,
 /// function/wasm.rs) with no function behind them.
-fn extern_declarations(program: &vir::Program) -> CodegenResult<String> {
+/// The externs the code and data of `unit` refer to: its bodies (its own and the ones copied in)
+/// and its statics (its own and the ones copied in), and any extern the module's text `emitted`
+/// names (code the backend emits for an operation may call an extern, vir.rs invariant 12).
+fn unit_externs(program: &vir::Program, unit: &Unit, emitted: &[&str]) -> BTreeSet<usize> {
+    let funcs = (unit.defines.iter().chain(&unit.imports)).filter_map(|&i| program.funcs.get(i));
+    let statics =
+        (unit.statics.iter().chain(&unit.static_imports)).filter_map(|&i| program.statics.get(i));
+    let mut used: BTreeSet<usize> = (funcs.map(crate::units::Refs::of_function))
+        .chain(statics.map(crate::units::Refs::of_static))
+        .flat_map(|r| r.externs)
+        .collect();
+    let named: FxHashSet<&str> = emitted.iter().flat_map(|text| global_names(text)).collect();
+    for (i, e) in program.externs.iter().enumerate() {
+        let quoted = global_name(&e.symbol);
+        if named.contains(&quoted[1..]) || named.contains(e.symbol.as_str()) {
+            used.insert(i);
+        }
+    }
+    used
+}
+
+/// The global names LLVM text `text` mentions, after their `@`: a quoted one with its quotes
+/// (`"sym"`), a bare one as it is (`sym`).
+fn global_names(text: &str) -> impl Iterator<Item = &str> {
+    text.match_indices('@').filter_map(move |(at, _)| {
+        let rest = &text[at + 1..];
+        let len = match rest.strip_prefix('"') {
+            Some(q) => q.find('"')? + 2,
+            None => rest
+                .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '$' | '-')))
+                .unwrap_or(rest.len()),
+        };
+        (len > 0).then(|| &rest[..len])
+    })
+}
+
+/// Function indices `funcs` in the order of their symbols, which don't depend on the program's
+/// other code (an index does).
+fn by_symbol(program: &vir::Program, funcs: impl Iterator<Item = usize>) -> Vec<usize> {
+    let mut out: Vec<usize> = funcs.collect();
+    out.sort_by(|&a, &b| {
+        let symbol = |i: usize| program.funcs.get(i).map(|f| f.symbol.as_str());
+        symbol(a).cmp(&symbol(b))
+    });
+    out
+}
+
+/// The declarations of externs `used` (indices into `program.externs`), in the order of their
+/// symbols: a unit declares the ones its code refers to, so an extern only other code calls
+/// changes nothing in its module.
+fn extern_declarations(program: &vir::Program, used: &BTreeSet<usize>) -> CodegenResult<String> {
     let defined: FxHashSet<&str> = program.funcs.iter().map(|f| f.symbol.as_str()).collect();
     let mut declared = FxHashSet::default();
     let mut out = String::new();
-    for e in &program.externs {
+    let mut externs: Vec<&vir::ExternFn> = used
+        .iter()
+        .filter_map(|&i| program.externs.get(i))
+        .collect();
+    externs.sort_by(|a, b| a.symbol.cmp(&b.symbol));
+    for e in externs {
         if defined.contains(e.symbol.as_str())
             || !declared.insert(e.symbol.as_str())
             || velt_vir::atomic::AtomicCall::of_symbol(&e.symbol).is_some()

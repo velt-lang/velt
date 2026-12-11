@@ -67,6 +67,7 @@ pub(super) fn load_options<'a>(
         host_condition: None,
         debug_runtime: crate::driver::debug_runtime(false),
         check_variants: true,
+        skip_std_variants: false,
         extra_roots: &[],
         std_ast_cache: crate::build_cache::std_ast_cache(),
         demand_std: loader::demand_std_on(),

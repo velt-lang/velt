@@ -52,10 +52,13 @@ pub(crate) fn order(cx: &mut Ctx) -> Vec<DefId> {
     // In a check by units, std is held whole: a std module the program does not link has no
     // state when it runs (`crate::linked`).
     let linked = crate::linked::linked(cx);
-    let lets: Vec<(usize, u32, DefId)> = cx
-        .info
-        .iter()
-        .enumerate()
+    // Of std's unit, the constants of the linked modules (`lazy_std::defs_of_modules`): reading
+    // the others would decode them.
+    let in_linked = |m: usize| linked.get(m).copied().unwrap_or(true);
+    let globals =
+        crate::body::lazy_std::defs_of_modules(cx, crate::units::kind::GLOBAL, &in_linked);
+    let lets: Vec<(usize, u32, DefId)> = (globals.into_iter())
+        .map(|i| (i, &cx.info[i]))
         .filter_map(|(i, d)| match d {
             // `import.meta` exists before the module's code runs (at its first use's position).
             DefInfo::Global(g) if g.stored => {
@@ -280,7 +283,20 @@ pub(crate) fn build(cx: &mut Ctx, entry: Option<DefId>) -> Option<hir::ModuleSta
     if cx.module_slots.is_empty() {
         return None;
     }
-    let slots = cx.module_slots.clone();
+    let mut slots = cx.module_slots.clone();
+    // In a check by units, std's slots that the program's code reaches (the code lazy std
+    // would have checked, `units_live_set`): the program links more std modules than run
+    // (`crate::linked`), and initializing their state would run, and build, std code no program
+    // code reaches, and demand hooks that code demands (a module's `performance.now()`).
+    if cx.units && cx.units_stage == crate::units::Stage::App {
+        let live = crate::body::lazy_std::units_live_set(cx);
+        let base = cx.unit_base;
+        slots.retain(|d| d.0 >= base || live.contains(d));
+        cx.module_slots = slots.clone();
+        if slots.is_empty() {
+            return None;
+        }
+    }
     let mut tys = Vec::with_capacity(slots.len());
     for &d in &slots {
         let Some(Some(hir::Def::Global(g))) = cx.defs.get_mut(d.0 as usize) else {

@@ -37,7 +37,7 @@ pub(crate) use std_load::{Served, StdLoad};
 mod warm;
 pub use warm::{compile_for_jit_warm, copy_files};
 pub(crate) mod stamp;
-mod std_cache;
+pub(crate) mod std_cache;
 pub(crate) use std_cache::{
     prebuilt_library_files, prebuilt_link_library, prebuilt_say_link, prebuilt_ship, prebuilt_warm,
     PREBUILT_SAY,
@@ -259,6 +259,9 @@ pub struct Session {
     /// What codegen took from the build cache: `(found, of, what)` ("functions", "codegen
     /// units"); `None` without a cache.
     pub cached: Option<(usize, usize, &'static str)>,
+    /// The clang that compiled the LLVM backend's units (its `--version` banner, after zig's version
+    /// for zig's clang), for `--timings`.
+    pub clang: Option<String>,
     /// Objects of std functions the program links instead of compiling (`std_cache`).
     pub std_objects: Vec<PathBuf>,
     /// Lowering also reports the cycle-capable entries (`velt_vir::lower_with_cycle_sites`)
