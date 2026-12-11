@@ -136,7 +136,7 @@ mod c_str;
 mod native {
     use super::*;
 
-    const HEADER: &str = "#include <stdint.h>\n\ntypedef void (*each_fn)(int32_t, void *);\ntypedef int32_t (*map_fn)(int32_t, void *);\nvoid h_each(int32_t n, each_fn f, void *ctx);\nvoid h_each_thread(int32_t n, each_fn f, void *ctx);\nint32_t h_map(int32_t x, map_fn f, void *ctx);\nint32_t h_map_thread(int32_t x, map_fn f, void *ctx);\nvoid h_keep(map_fn f, void *ctx);\nint32_t h_fire(int32_t x);\nvoid h_detach(int32_t n, int32_t delay_ms, each_fn f, void *ctx);\nvoid h_sleep(int32_t ms);\nvoid h_exit_handshake(void);\nvoid h_wait_taken(void);\nvoid h_resume(void);\ntypedef int32_t (*log_fn)(int32_t, const char *, void *);\ntypedef int32_t (*name_fn)(const char *);\nint32_t h_log(log_fn f, void *ctx);\nint32_t h_log_thread(log_fn f, void *ctx);\nint32_t h_log_null(log_fn f, void *ctx);\nint32_t h_names(name_fn f);\nint32_t h_name_null(name_fn f);\nint32_t h_names_long(name_fn f);\ntypedef void (*tell_fn)(int32_t, const char *, void *);\nvoid h_tell_thread(int32_t n, tell_fn f, void *ctx);\n";
+    const HEADER: &str = "#include <stdint.h>\n\ntypedef void (*each_fn)(int32_t, void *);\ntypedef int32_t (*map_fn)(int32_t, void *);\nvoid h_each(int32_t n, each_fn f, void *ctx);\nvoid h_each_thread(int32_t n, each_fn f, void *ctx);\nint32_t h_map(int32_t x, map_fn f, void *ctx);\nint32_t h_map_thread(int32_t x, map_fn f, void *ctx);\nvoid h_keep(map_fn f, void *ctx);\nint32_t h_fire(int32_t x);\nvoid h_detach(int32_t n, int32_t delay_ms, each_fn f, void *ctx);\nvoid h_sleep(int32_t ms);\nvoid h_exit_handshake(void);\nvoid h_wait_taken(void);\nvoid h_resume(void);\ntypedef int32_t (*log_fn)(int32_t, const char *, void *);\ntypedef int32_t (*name_fn)(const char *);\nint32_t h_log(log_fn f, void *ctx);\nint32_t h_log_thread(log_fn f, void *ctx);\nint32_t h_log_null(log_fn f, void *ctx);\nint32_t h_names(name_fn f);\nint32_t h_name_null(name_fn f);\nint32_t h_names_long(name_fn f);\ntypedef void (*tell_fn)(int32_t, const char *, void *);\nvoid h_tell_thread(int32_t n, tell_fn f, void *ctx);\ntypedef int32_t (*maybe_fn)(const char *, void *);\ntypedef void (*maybe_note_fn)(int32_t, const char *, const char *, void *);\ntypedef int32_t (*maybe_name_fn)(const char *);\nint32_t h_maybe(maybe_fn f, void *ctx);\nvoid h_maybe_thread(maybe_note_fn f, void *ctx);\nint32_t h_maybe_name(maybe_name_fn f);\n";
 
     const SOURCE: &str = r#"#include "h.h"
 #include <pthread.h>
@@ -272,6 +272,31 @@ void h_tell_thread(int32_t n, tell_fn f, void *ctx) {
   pthread_t t;
   if (pthread_create(&t, 0, run_tell, &j) == 0) pthread_join(t, 0);
 }
+
+int32_t h_maybe(maybe_fn f, void *ctx) {
+  return f(0, ctx) * 1000 + f("a string long enough to be kept on the heap", ctx);
+}
+
+struct maybe_job { maybe_note_fn f; void *ctx; };
+
+static void *run_maybe(void *p) {
+  struct maybe_job *j = p;
+  char line[64];
+  snprintf(line, sizeof line, "%s", "from C's thread, long enough for the heap");
+  j->f(0, 0, "beta", j->ctx);
+  j->f(1, line, 0, j->ctx);
+  j->f(2, 0, 0, j->ctx);
+  memset(line, 'x', sizeof line - 1);
+  return 0;
+}
+
+void h_maybe_thread(maybe_note_fn f, void *ctx) {
+  struct maybe_job j = { f, ctx };
+  pthread_t t;
+  if (pthread_create(&t, 0, run_maybe, &j) == 0) pthread_join(t, 0);
+}
+
+int32_t h_maybe_name(maybe_name_fn f) { return f(0) * 1000 + f("beta"); }
 "#;
 
     const LIB: &str = r#"import { CFunction, CStr, CallbackContext, NativeCallback } from "velt/ffi";
@@ -295,6 +320,9 @@ declare c("h") function h_resume(): void;
 type Log = (level: i32, text: CStr, ctx: CallbackContext) => i32;
 type Tell = (i: i32, text: CStr, ctx: CallbackContext) => void;
 type Name = (name: CStr) => i32;
+type Maybe = (text: CStr | null, ctx: CallbackContext) => i32;
+type MaybeNote = (i: i32, text: CStr | null, more: CStr | null, ctx: CallbackContext) => void;
+type MaybeName = (name: CStr | null) => i32;
 
 declare c("h") function h_log(f: CFunction<Log>, ctx: CallbackContext): i32;
 declare c("h") function h_log_thread(f: CFunction<Log>, ctx: CallbackContext): i32;
@@ -303,6 +331,41 @@ declare c("h") function h_log_null(f: CFunction<Log>, ctx: CallbackContext): i32
 declare c("h") function h_names(f: CFunction<Name>): i32;
 declare c("h") function h_name_null(f: CFunction<Name>): i32;
 declare c("h") function h_names_long(f: CFunction<Name>): i32;
+declare c("h") function h_maybe(f: CFunction<Maybe>, ctx: CallbackContext): i32;
+declare c("h") function h_maybe_thread(f: CFunction<MaybeNote>, ctx: CallbackContext): void;
+declare c("h") function h_maybe_name(f: CFunction<MaybeName>): i32;
+
+/** C calls `f` with NULL, then a line, on this thread: `1000 * f(NULL) + f(line)`. */
+export function maybeLengths(f: (text: string | null) => i32): i32 {
+  using cb = new NativeCallback<Maybe>(f);
+  // SAFETY: h_maybe calls back during the call only.
+  return unsafe { h_maybe(cb.fn, cb.context) };
+}
+
+/**
+ * C calls `f` with (NULL, "beta"), (a line, NULL) and (NULL, NULL) from a thread it starts and
+ * joins: queued.
+ */
+export function maybeOnCThread(
+  f: (i: i32, text: string | null, more: string | null) => void,
+): NativeCallback<MaybeNote> {
+  const cb = new NativeCallback<MaybeNote>(f);
+  // SAFETY: h_maybe_thread calls back during the call only.
+  unsafe {
+    h_maybe_thread(cb.fn, cb.context);
+  }
+  return cb;
+}
+
+function lengthOrNone(name: string | null): i32 {
+  return name === null ? -1 : (name.length as i32);
+}
+
+/** The same through a `CFunction`: `1000 * f(NULL) + f("beta")`. */
+export function maybeName(): i32 {
+  // SAFETY: h_maybe_name calls back during the call only.
+  return unsafe { h_maybe_name(lengthOrNone) };
+}
 
 /** C calls `f` with two lines on this thread (`CStr`s as `string`s): the sum of its results. */
 export function logLines(f: (level: i32, text: string) => i32): i32 {
