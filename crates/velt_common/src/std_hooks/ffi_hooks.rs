@@ -31,9 +31,11 @@ macro_rules! with_ffi_hooks {
             ffi_callback_publish => ffi_callback_slots, "callbackPublish", sig((usize, usize) -> void), lowered, constructs(NativeCallback);
             /// ffi/c_str.velt: the `string` copy of a `CStr` C passed (velt_vir `lower/c_thunk.rs`).
             ffi_c_str_read => ffi_c_str, "cStrToString", sig((usize) -> string), lowered, constructs(CFunction, NativeCallback);
+            /// The `string | null` copy of a `CStr | null` C passed.
+            ffi_c_str_read_or_null => ffi_c_str, "cStrToStringOrNull", sig((usize) -> or_null(string)), lowered, constructs(CFunction, NativeCallback);
             /// A `CStr`'s bytes and its copy into a queued call's bytes, on C's thread.
             ffi_c_str_size => ffi_c_str, "cStrSize", sig((usize) -> usize), lowered, constructs(NativeCallback);
-            ffi_c_str_put => ffi_c_str, "cStrPut", sig((usize, usize, usize) -> void), lowered, constructs(NativeCallback);
+            ffi_c_str_put => ffi_c_str, "cStrPut", sig((usize, usize, usize) -> usize), lowered, constructs(NativeCallback);
             // ffi/str_bytes.velt: the string whose bytes a `StrBytes` argument passes.
             ffi_str_bytes_of => ffi_str_bytes, "strBytesOf", sig((move string) -> string), lowered;
             // ffi/c_string.velt: the bytes a `CString` argument passes.
