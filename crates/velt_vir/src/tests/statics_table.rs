@@ -79,7 +79,7 @@ fn the_hooks_found_by_symbol_have_one_version_beside_locks() {
 function main() {
   const rw = new RwLock(new Box());
   const n = rw.read((b) => b.items.length);
-  if (n > 5) process.exit(n);
+  if (n > 5) process.exit(3);
   console.log(n);
 }
 ";

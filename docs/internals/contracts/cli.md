@@ -660,7 +660,7 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   `velt: std's prebuilt hook library is linked and open` (or why not), and a reload that finds
   it open prints `velt: std's prebuilt hook library is open already`. The next start opens it.
   The library calls the mimalloc inside `velt`,
-  which exports the `velt_rt_*` symbols dynamically (veltc `build.rs`). The std files of the
+  which exports its functions dynamically (veltc `build.rs`). The std files of the
   library's modules are watched as the program's are, so an edit of one reloads. No build cache,
   no library yet, a link that fails or a library that doesn't open: every module is a miss, and
   `-v` prints ``velt: std's prebuilt hook modules are compiled in: <why>``. Windows links no
