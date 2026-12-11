@@ -1,6 +1,7 @@
 // velt/encoding/json (internal): writing a tape value (tape.velt) as JSON text: strings copied or
 // re-escaped, numbers in their shortest form, into one byte buffer.
 
+import { f64FromBits } from "velt/lang/intrinsics/bits";
 import {
   ESCAPED_END,
   copyRun,
@@ -196,7 +197,7 @@ function writeFrom(
     const w = words[2 * (at as usize)];
     const k = w & 0xff;
     if (k == T_NUMBER) {
-      n = putNumber(buf, n, f64.fromBits(p));
+      n = putNumber(buf, n, f64FromBits(p));
     } else if (k == T_STRING) {
       let r = putString(buf, n, src, srcLen, decoded, w, p);
       if (r == NO_ROOM_AT) {
@@ -257,7 +258,7 @@ function writeFrom(
           extra = 0;
         }
         buf[n] = 44;
-        n = putNumber(buf, n + comma, f64.fromBits(pm));
+        n = putNumber(buf, n + comma, f64FromBits(pm));
         comma = 1;
         cur++;
       }

@@ -3,6 +3,7 @@
 // two multiplications (Möller and Granlund, "Improved division by invariant integers", 2011),
 // so no loop runs a hardware divide. Long divisors use Knuth's algorithm D (TAOCP 4.3.1).
 
+import "velt/prelude/bits";
 import { arraySetLen, arrayTruncate, inline } from "velt/lang/intrinsics";
 import { natAssign, natCmp, natTrim, natUnfilled } from "velt/math/nat_add";
 import {
