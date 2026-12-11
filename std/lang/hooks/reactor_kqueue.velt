@@ -53,6 +53,8 @@ const EVFILT_WRITE: i16 = -2;
 const EVFILT_USER: i16 = -10;
 const EV_ADD: u16 = 0x1;
 const EV_DELETE: u16 = 0x2;
+const EV_ENABLE: u16 = 0x4;
+const EV_DISPATCH: u16 = 0x80;
 const EV_CLEAR: u16 = 0x20;
 const EV_ERROR: u16 = 0x4000;
 const EV_EOF: u16 = 0x8000;
@@ -165,6 +167,38 @@ export function add(r: usize, fd: i32, source: usize): i32 {
 /** Takes `fd` out of reactor `r` (from any thread): its events come to another reactor now. */
 export function del(r: usize, fd: i32): void {
   changeBoth(r, fd, EV_DELETE, 0);
+}
+
+/**
+ * Can a reactor wait in another (`nest`)? Yes: a kqueue descriptor is readable while it has
+ * events, and another kqueue watches it with `EVFILT_READ`.
+ */
+export const NESTS: bool = true;
+
+/**
+ * Puts reactor `inner` into reactor `outer` with `tag` its events' source: a wait of `outer`
+ * reports `tag` once when `inner` has events, then not again until `rearmNest` (`EV_DISPATCH`);
+ * 0 or errno.
+ */
+export function nest(outer: usize, inner: usize, tag: usize): i32 {
+  return changeRead(outer, m.ld(inner + R_KQ) as i32, EV_ADD | EV_DISPATCH, tag);
+}
+
+/** `inner`'s next events are reported again (`nest`); at once when it has some now. */
+export function rearmNest(outer: usize, inner: usize, tag: usize): i32 {
+  return changeRead(outer, m.ld(inner + R_KQ) as i32, EV_ENABLE | EV_DISPATCH, tag);
+}
+
+/** One change of the read filter of `fd` with `flags`, in a record of the caller's; 0 or errno. */
+function changeRead(r: usize, fd: i32, flags: u16, tag: usize): i32 {
+  const c = m.zeroed(EV);
+  m.st(c, fd as usize);
+  m.st32(c + 8, ((EVFILT_READ as u16) as u32) | ((flags as u32) << 16));
+  m.st(c + 24, tag);
+  // SAFETY: one change record at `c`.
+  const n = unsafe { kevent$io(m.ld(r + R_KQ) as i32, m.ptrTo<kevent>(c), 1, null, 0, null) };
+  m.release(c, EV);
+  return n < 0 ? errno() : 0;
 }
 
 /** One change of both filters of `fd` with `flags`, in records of the caller's; 0 or errno. */

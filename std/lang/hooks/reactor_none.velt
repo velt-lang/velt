@@ -139,3 +139,18 @@ export const DEREGISTERS: bool = false;
 export function rearm(r: usize, fd: i32, source: usize, bits: u32): i32 {
   return 0;
 }
+
+/**
+ * Can a reactor wait in another (`nest`)? No: each worker waits in its own (sched_lead.velt).
+ */
+export const NESTS: bool = false;
+
+/** Not supported here (`NESTS`): an error. */
+export function nest(outer: usize, inner: usize, tag: usize): i32 {
+  return -1;
+}
+
+/** Not supported here (`NESTS`): an error. */
+export function rearmNest(outer: usize, inner: usize, tag: usize): i32 {
+  return -1;
+}

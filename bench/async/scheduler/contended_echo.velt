@@ -1,0 +1,79 @@
+// Short connections under CPU contention (#4540): CLIENTS tasks each make ROUNDS connections to an
+// echo server (accept loops on two tasks, a task per connection), with a 1 ms timer every 8 rounds,
+// and time each round trip: prints the longest, how many took over 500 ms and the whole run's
+// time. On free cores the scheduler's choices barely show; next to busy processes every hand-off
+// between threads waits for a core, and the worker that waits for every worker's I/O
+// (`VELT_SCHED_LEAD=1`) made it 2-3 times slower. contended_echo.sh runs it so on Linux.
+// Not part of bench/async/run.sh (no Rust or Node version).
+import { listen, connect, TcpListener, TcpStream } from "velt/net";
+import { IoError } from "velt/io";
+
+const ROUNDS = 300;
+const CLIENTS = 16;
+
+async function serveOne(c: TcpStream): Promise<void> {
+  try {
+    const d = await c.readString();
+    await c.write(`echo ${d}`);
+  } catch (e) {}
+  c.close();
+}
+
+async function acceptLoop(server: TcpListener): Promise<void> {
+  try {
+    while (true) {
+      const c = await server.accept();
+      spawn(serveOne(c));
+    }
+  } catch (e) {}
+}
+
+async function client(port: number, id: i64): Promise<i64[]> {
+  let max: i64 = 0;
+  let gaps: i64 = 0;
+  for (let r: i64 = 0; r < ROUNDS; r++) {
+    if (r % 8 == 0) {
+      await new Promise<void>((res) => {
+        setTimeout(() => res(), 1);
+      });
+    }
+    const t0 = Date.now();
+    const c = await connect(`127.0.0.1:${port}`);
+    await c.write(`${id}:${r}`);
+    const reply = await c.readString();
+    c.close();
+    const dt = (Date.now() - t0) as i64;
+    if (reply != `echo ${id}:${r}`) {
+      console.log("bad reply", reply);
+    }
+    if (dt > max) {
+      max = dt;
+    }
+    if (dt > 500) {
+      gaps++;
+    }
+  }
+  return [max, gaps];
+}
+
+async function main() {
+  const start = Date.now();
+  const server = await listen("127.0.0.1:0");
+  const port = server.port;
+  const loops = [spawn(acceptLoop(server)), spawn(acceptLoop(server))];
+  const cs: Promise<i64[], IoError>[] = [];
+  for (let i: i64 = 0; i < CLIENTS; i++) {
+    cs.push(spawn(client(port, i)));
+  }
+  let max: i64 = 0;
+  let gaps: i64 = 0;
+  for (const r of await Promise.all(cs)) {
+    if (r[0] > max) {
+      max = r[0];
+    }
+    gaps = gaps + r[1];
+  }
+  server.close();
+  await Promise.all(loops);
+  console.log(`max ${max} ms, over 500 ms: ${gaps}, total ${Date.now() - start} ms`);
+}
