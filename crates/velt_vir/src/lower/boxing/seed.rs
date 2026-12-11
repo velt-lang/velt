@@ -261,6 +261,7 @@ impl Cx<'_> {
             dyn_to_any,
             proxy_roots,
             proxy_types,
+            proxies_anywhere: _,
             proxy_class: _,
             proxy_traced: _,
             array_views,

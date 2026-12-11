@@ -77,6 +77,7 @@ impl Ctx<'_> {
                 span,
             }
         });
+        self.object_impls.views.fields.push(fname.clone());
         let name = format!("<object>.{fname}");
         self.assign_result(def, d, (ty, want), (false, &name));
         def
@@ -137,12 +138,16 @@ impl Ctx<'_> {
         }
         let r = g.new_local(name, gives, false, span, LocalKind::Temp);
         for s in &mut stmts {
+            let mut setter = false;
             let call = match &mut s.kind {
                 StmtKind::Return(Some(call)) => call,
                 StmtKind::Expr(hir::Expr {
                     kind: H::Assign { value, .. },
                     ..
-                }) => &mut **value,
+                }) => {
+                    setter = true;
+                    &mut **value
+                }
                 _ => continue,
             };
             let hole = hir::Expr {
@@ -161,9 +166,14 @@ impl Ctx<'_> {
             // field's own object keeps the one object, as in Node (#2726).
             let value = match result || same_object(&value, r) {
                 true => value,
-                false => match g.field_view(read, want, span) {
+                // A setter's is a view its getter gave, written back, or an object of the
+                // field's own type (`Ctx::setter_stores`).
+                false => match g.field_view(read, want, setter, span) {
                     Some(view) => {
                         g.cx.object_copies.rollback(before);
+                        if !setter && !g.cx.object_impls.views.getters.contains(&def) {
+                            g.cx.object_impls.views.getters.push(def);
+                        }
                         view
                     }
                     None => value,
@@ -199,13 +209,12 @@ impl Ctx<'_> {
 }
 
 impl Ctx<'_> {
-    /// Can a field of object type `from` be read (or written) as an object of type `to`, of
-    /// another layout, through a view of it (velt_vir lower/any_view.rs) rather than a copy, so
-    /// that every read is the field's own object, as in Node (#2726)? Both must be object
-    /// types (or optional ones), and the program must have `Proxy`, whose class a view is
-    /// (loaded before the bodies' check where a conversion may need it,
-    /// `crate::object_view_demand`): this makes the targets of `AnyTo` hold views as in a
-    /// program with `new Proxy` (`Program::nothing_slots`).
+    /// Is a field of object type `from`, read by an interface's getter as an object of type `to`
+    /// of another layout, a view of it (velt_vir lower/any_view.rs) rather than a copy, so that
+    /// every read is the field's own object, as in Node (#2726)? Both must be object types (or
+    /// optional ones). The pair is noted, and this says yes only where the bodies are checked
+    /// expecting views: the program is checked again expecting them once a pair is accepted
+    /// (`Self::views_changed`), and with none where a getter's isn't.
     pub(crate) fn field_views(&mut self, from: TyId, to: TyId) -> bool {
         // An anonymous object type or a field-only interface's (which lowers as the anonymous
         // object type of its fields), with no type parameter, or one of those or a nothing.
@@ -214,83 +223,16 @@ impl Ctx<'_> {
         if refused || !object(self, from) || !object(self, to) || self.any.is_none() {
             return false;
         }
+        if self.declared_by_std(from) || self.declared_by_std(to) {
+            return false;
+        }
         if !self.object_impls.views.pairs.contains(&(from, to)) {
             self.object_impls.views.pairs.push((from, to));
         }
-        if !self.view_has_fields(from, to, 0) {
+        if !self.object_impls.views.expected || self.prelude_adt("Proxy").is_none() {
             return false;
         }
-        // Not loaded before the bodies' check (no conversion `crate::object_view_demand`
-        // predicts): loaded now, and the program is checked again with it. A target declared
-        // in std doesn't: std's conversions are not made views for (they copy, as before).
-        if self.prelude_adt("Proxy").is_none() && self.declared_by_program(to) {
-            self.demand_std(crate::object_view_demand::PROXY_GLOBAL);
-        }
-        if self.prelude_adt("Proxy").is_none() || self.any_impl().is_none() {
-            return false;
-        }
-        self.nothing_slots = true;
-        self.note_dyn_members();
-        self.object_copies.proxies = true;
-        // Bodies checked as in a program without views read a view's keys as the type's: the
-        // program is checked again expecting them (`Self::views_too_late`).
-        if !self.object_impls.views.expected {
-            self.object_impls.views.late = true;
-        }
-        true
-    }
-
-    /// After a round: must the next one be checked with views it was not checked with
-    /// (`Self::views_too_late`), or without them (`Self::views_refused`)?
-    pub(crate) fn views_changed(&mut self, assumed: &mut crate::body::lazy_std::Assumed) -> bool {
-        self.views_refused(assumed) || self.views_too_late(assumed)
-    }
-
-    /// Did a round turn views on that its bodies were not checked for (`Self::field_views`)?
-    /// Then the next round expects them (`Assumed::views`).
-    fn views_too_late(&mut self, assumed: &mut crate::body::lazy_std::Assumed) -> bool {
-        if !self.object_impls.views.late || assumed.views {
-            return false;
-        }
-        assumed.views = true;
-        true
-    }
-
-    /// Is object type `t` (or the core of an optional one) declared outside std?
-    fn declared_by_program(&self, t: TyId) -> bool {
-        let t = self.ty.opt_payload(t).unwrap_or(t);
-        match self.ty.kind(t) {
-            hir::TyKind::Adt(d, _) => self
-                .adt(*d)
-                .is_some_and(|a| !self.scopes.get(a.module).is_some_and(|s| s.is_std)),
-            _ => false,
-        }
-    }
-
-    /// Does an object of type `from` have every field of `to`, also in the object fields of
-    /// both, however deep? A view's type (`to`) with an optional field the object lacks may get
-    /// it later (`v.label = "x"`), which a view refuses (#924), and which makes the type's key
-    /// order each object's own (`crate::key_order`), whose readers don't take views yet: such a
-    /// field stays a copy, under the copy checks.
-    fn view_has_fields(&self, from: TyId, to: TyId, depth: u32) -> bool {
-        let core = |t: TyId| self.ty.opt_payload(t).unwrap_or(t);
-        let fields = |t: TyId| match self.ty.kind(core(t)) {
-            hir::TyKind::Adt(d, _) if self.is_object_type(core(t)) => {
-                self.adt(*d).map(|a| &a.fields)
-            }
-            _ => None,
-        };
-        let (Some(have), Some(want)) = (fields(from), fields(to)) else {
-            return true;
-        };
-        if depth > 8 {
-            return false;
-        }
-        want.iter().all(|w| {
-            have.iter()
-                .find(|h| h.name == w.name)
-                .is_some_and(|h| self.view_has_fields(h.ty, w.ty, depth + 1))
-        })
+        self.any_impl().is_some()
     }
 }
 
@@ -298,9 +240,20 @@ impl FnCx<'_, '_> {
     /// `read`, an object of another layout than `want` (an object type), as a view of it at
     /// `want` (`Ctx::field_views`): the conversion through `any` a view comes from. `None`
     /// where a view can't be made.
-    fn field_view(&mut self, read: hir::Expr, want: TyId, span: Span) -> Option<hir::Expr> {
+    /// `setter`: the other way round, an object read through a view of a `want` stored back.
+    fn field_view(
+        &mut self,
+        read: hir::Expr,
+        want: TyId,
+        setter: bool,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        let (from, to) = match setter {
+            true => (want, read.ty),
+            false => (read.ty, want),
+        };
         // An optional value goes into an `any` as its payload or nothing (`via_any`), not here.
-        if self.cx.ty.opt_payload(read.ty).is_some() || !self.cx.field_views(read.ty, want) {
+        if self.cx.ty.opt_payload(read.ty).is_some() || !self.cx.field_views(from, to) {
             return None;
         }
         let any = self.any_ty()?;

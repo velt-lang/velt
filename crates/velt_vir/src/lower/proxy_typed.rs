@@ -97,9 +97,14 @@ impl Cx<'_> {
     /// The proxiable types implied by this pass's facts (rules 1 to 3 of #823's design), and
     /// the counts they need.
     pub(super) fn close_proxies(&mut self, next: &mut Boxing) {
-        if !self.facts.proxy_new && !self.hir.nothing_slots {
+        // The pairs of `Program::object_views` make their types hold a view; any conversion does
+        // where the program makes proxies of its own.
+        let anywhere = self.facts.proxy_new || self.hir.nothing_slots;
+        let views = self.object_view_pairs();
+        if !anywhere && views.is_empty() {
             return;
         }
+        next.proxies_anywhere |= anywhere;
         if next.proxy_class.is_none() {
             next.proxy_class = (0..self.hir.defs.len() as u32)
                 .map(DefId)
@@ -108,7 +113,10 @@ impl Cx<'_> {
         let Some(proxy) = next.proxy_class else {
             return;
         };
-        let targets: Vec<TyId> = self.facts.proxy_targets.iter().copied().collect();
+        let mut targets: Vec<TyId> = views.into_iter().map(|p| p.1).collect();
+        if next.proxies_anywhere {
+            targets.extend(self.facts.proxy_targets.iter().copied());
+        }
         for &t in &targets {
             self.add_proxiable(next, t, proxy);
         }
@@ -728,7 +736,7 @@ impl FnLower<'_, '_> {
         ) {
             super::ice("the `Proxy` class without `[PROXY_GET]`");
         }
-        let v = self.any_unbox(&res, any, fty);
+        let v = self.any_unbox_view(&res, any, fty);
         let op = self.deref_param(out, fty);
         self.store(op, v);
         self.scopes.pop();

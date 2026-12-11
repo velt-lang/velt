@@ -1,23 +1,19 @@
-// Writes of values the object's own fields take keep the views: a wider field given the
-// object's type, a string given one of a union of literals, an optional field given a value.
+// Writes of values the object's own fields take keep the views: an optional field given a value.
 interface Helper { isServer: boolean; ctx?: { url: string } }
-interface Q { h: Helper; x?: number; k: "a" | "b"; w: number | string }
+interface Q { h: Helper; x?: number }
 interface Other { x?: string }
 function main() {
-  const o = { h: { isServer: true, ctx: { url: "/" } }, x: 1, k: "a", w: 1 };
+  const o = { h: { isServer: true, ctx: { url: "/" } }, x: 1 };
   const u: unknown = o;
   const c = u as Q;
   c.x = 4;
   c.x = (c.x ?? 0) + 1;
-  c.k = "b";
-  c.w = 7;
   // An unrelated type's field of the same name.
   const other: Other & { z: number } = { x: "x", z: 1 };
   other.x = undefined;
   const s: any = c.h;
   s.isServer = false;
-  c.h = { isServer: true };
-  console.log(c.x, c.k, c.w, c.h.isServer, other.x);
-  console.log(o.x, o.k, o.w, o.h.isServer);
+  console.log(c.x, c.h.isServer, other.x);
+  console.log(o.x, o.h.isServer);
 }
 main();

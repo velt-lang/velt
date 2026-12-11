@@ -72,10 +72,11 @@ impl Ctx<'_> {
     ) -> DefId {
         let fname = self.adt(d).expect("ICE: adt").fields[index].name.clone();
         // Through a view, every read is the field's own object (`Ctx::field_views`).
-        self.field_views(ty, want);
+        let view = self.field_views(ty, want);
+        self.object_impls.views.fields.push(fname.clone());
         let via = self.via_any_parts(ty, want);
         let copy = self.is_copy(ty);
-        value_getter(self, d, self_ty, &fname, want, |span| {
+        let def = value_getter(self, d, self_ty, &fname, want, |span| {
             let this = hir::Expr {
                 kind: H::Local(LocalId(0), UseMode::Borrow),
                 ty: self_ty,
@@ -91,7 +92,11 @@ impl Ctx<'_> {
                 span,
             };
             via_any(read, copy, via, span)
-        })
+        });
+        if view {
+            self.object_impls.views.getters.push(def);
+        }
+        def
     }
 
     /// The getter of an interface field of type `want` reading field `index` (of type `ty`, an

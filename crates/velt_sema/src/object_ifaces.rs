@@ -701,9 +701,6 @@ pub(crate) fn make_dynamic_object_impls(cx: &mut Ctx) {
             cx.note_dyn_object_target(t);
         }
     }
-    if params || cx.object_impls.views.generic {
-        cx.note_instantiated_view_targets();
-    }
     // The implementations made convert values themselves: a method whose function returns an
     // `any` converts its result to the interface's result type (`mk(): L3` filled by
     // `mk() { return inner(); }`), a new target, and an object literal they hold may be a new
@@ -759,7 +756,6 @@ pub(crate) fn make_dynamic_object_impls(cx: &mut Ctx) {
             }
         }
         if !made_any {
-            cx.match_view_targets();
             return;
         }
     }

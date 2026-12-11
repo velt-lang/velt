@@ -46,8 +46,6 @@ impl FnCx<'_, '_> {
             let x = self.mk(H::Local(tmp, UseMode::Borrow), dty, span);
             let share = self.intrinsic(Intrinsic::Share, vec![x], dty, span);
             self.note_dynamic_iface(r, span);
-            let std = self.cx.scopes[self.module].is_std;
-            self.cx.note_view_target(r, std);
             let value = self.intrinsic(Intrinsic::AnyTo, vec![share], r, span);
             result = self.coerce(value, exp);
         }

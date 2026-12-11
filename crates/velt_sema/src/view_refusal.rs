@@ -1,27 +1,26 @@
 //! A view (`Ctx::field_views`, #4705, #4709) is one object at two types: the object's own, and
-//! the type it was converted to through `unknown` or `any`. What a program can do with it is
-//! decided here by one list of what is known to work; a program that does anything else makes no
-//! views at all: it is checked again (`Assumed::no_views`, `crate::rounds`), and its conversions
-//! stay what they are without views.
+//! the type it was cast to through `unknown` or `any`. Which pairs of types may be such a view is
+//! decided here, once every body is checked, by one list of what is known to work
+//! ([`Ctx::accepted_views`]). A cast makes a view of an object of an accepted pair only; any
+//! other conversion is what it is in a program without views.
 //!
-//! **The fields** ([`Fit`]). Each field of the view's type must be:
-//! - of the type of the object's, also an optional one in the view (`x?: T` of an `x: T`, or the reverse);
-//! - an optional field the object lacks, which no write names;
-//! - of an object type for an object type whose fields fit in turn;
-//! - a function (one without properties) for another function type;
-//! - a string, number or boolean for a wider type of them (`number | string`, `"a" | "b"`), or
-//!   anything for an `any`.
+//! **The fields.** Each field of the view's type must be:
+//! - of the type of the object's;
+//! - of an object type for an object type whose fields fit in turn, both or neither optional;
+//! - an optional field of the type of the object's, which the object always has (`x?: T` of an
+//!   `x: T`);
+//! - an optional field the object lacks, which no write names (at least one isn't).
 //!
-//! Any other field of another type (a record, an array, a function with properties, ...) would be
-//! converted at each read, so a write into it would go to a value nothing else holds.
+//! Any other field of another type would be converted at each read, so a write into it would
+//! go to a value nothing else holds.
 //!
 //! **The writes.** A write to a field of the same type works as in a program without views. A
-//! write to one of the others must be `c.x = v` or `c.x op= v` (or an interface's or a bound's
-//! setter) of a value the object's own field takes ([`Ctx::takes_write`]). A write through a key
-//! known only at run time (`c[k] = v` in a generic body), or through `any` where a value of the
-//! view's type may have become one, has no such value.
+//! write to one of the others must store a value of the object's own field's type
+//! ([`Ctx::takes_write`]): `c.x = v`, or an interface's or a bound's setter. A write through a
+//! key known only at run time (`c[k] = v` in a generic body), or through `any` where a value of
+//! the view's type may have become one, has no such value.
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::any_iface_sites::std_def;
 use crate::ctx::Ctx;
@@ -58,38 +57,78 @@ enum Fit {
     Checked(Option<(TyId, TyId)>),
     /// An optional field the object lacks, which no write may name.
     Absent,
-    /// Not a field a view can have.
-    Unfit,
-    /// A value of the one type is never one of the other: the object doesn't convert.
-    Never,
 }
 
 impl Ctx<'_> {
-    /// Once every body is checked: does the program write to a field in a way an object it may
-    /// view can't take (module docs)? Then it is checked again with no views.
-    pub(crate) fn views_refused(&mut self, assumed: &mut crate::body::lazy_std::Assumed) -> bool {
-        if assumed.no_views || !self.nothing_slots || self.object_impls.views.pairs.is_empty() {
+    /// Once every body is checked: must the program be checked again, expecting views (a pair was
+    /// accepted that the bodies weren't checked for), or with none (no pair was, or one an
+    /// interface's getter reads was not)?
+    pub(crate) fn views_changed(&mut self, assumed: &mut crate::body::lazy_std::Assumed) -> bool {
+        if self.object_impls.views.refused || !assumed.views && !self.object_impls.views.asked() {
             return false;
         }
-        let mut pairs = self.object_impls.views.pairs.clone();
-        for &t in &self.object_impls.views.targets {
+        let (accepted, all) = self.accepted_views();
+        self.object_impls.views.accepted = accepted;
+        let any = !self.object_impls.views.accepted.is_empty();
+        if self.object_impls.views.expected && !(any && all) {
+            assumed.no_views = true;
+            return true;
+        }
+        if any && all && !self.object_impls.views.expected {
+            assumed.views = true;
+            return true;
+        }
+        false
+    }
+
+    /// The pairs (object type, view type) a cast may make a view of: those of the types cast to
+    /// and the object types converted to `any`, those the getters read, and those of their
+    /// object fields. And whether every pair a getter reads is one.
+    fn accepted_views(&mut self) -> (Vec<(TyId, TyId)>, bool) {
+        let mut casts = self.object_impls.views.targets.clone();
+        casts.extend(self.instantiated_view_targets());
+        casts.retain(|&t| !self.declared_by_std(t));
+        let getters = self.object_impls.views.pairs.clone();
+        let mut pairs: Vec<(TyId, TyId)> = getters.clone();
+        for &t in &casts {
             pairs.extend(self.object_impls.sources.iter().map(|&s| (s, t)));
         }
-        // Not std's own types (the `PropertyDescriptor` of the `Proxy` module).
-        pairs.retain(|&(s, t)| !self.declared_by_std(s) && !self.declared_by_std(t));
+        pairs.retain(|&(s, _)| !self.declared_by_std(s));
         if pairs.is_empty() {
-            return false;
+            return (vec![], true);
         }
         let uses = self.view_uses();
-        let mut seen = FxHashSet::default();
-        let refused = (pairs.into_iter()).any(|(s, t)| self.view_refuses(s, t, &uses, &mut seen));
-        assumed.no_views |= refused;
-        refused
+        let mut out: Vec<(TyId, TyId)> = vec![];
+        let mut all = true;
+        for (i, (s, t)) in pairs.into_iter().enumerate() {
+            let (s, t) = (self.view_core(s), self.view_core(t));
+            let getter = i < getters.len();
+            if s == t || out.contains(&(s, t)) || !getter && self.one_type(s, t) {
+                continue;
+            }
+            if getter && self.setter_stores(s, t, &uses) {
+                all = false;
+                continue;
+            }
+            let mut seen = FxHashSet::default();
+            if self.view_object(s) && self.view_object(t) && self.views_as(s, t, &uses, &mut seen) {
+                let mut seen: Vec<_> = seen.into_iter().collect();
+                seen.sort_unstable();
+                out.extend(
+                    seen.into_iter()
+                        .filter(|p| !out.contains(p))
+                        .collect::<Vec<_>>(),
+                );
+            } else {
+                all &= !getter;
+            }
+        }
+        (out, all)
     }
 
     /// Is object type `t` (or the core of an optional one) an interface or a class of std? An
     /// anonymous one isn't: its definition is the first of its shape, std's or the program's.
-    fn declared_by_std(&self, t: TyId) -> bool {
+    pub(crate) fn declared_by_std(&self, t: TyId) -> bool {
         match self.ty.kind(self.ty.opt_payload(t).unwrap_or(t)) {
             TyKind::Adt(d, _) => {
                 std_def(self, *d) && self.adt(*d).is_some_and(|a| a.kind != AdtKind::Anon)
@@ -98,9 +137,9 @@ impl Ctx<'_> {
         }
     }
 
-    /// Can a value of object type `from` not be a view at `to`, or is there a use in `uses` that
-    /// such a view, or a view of a field of it, can't take (module docs)?
-    fn view_refuses(
+    /// May an object of type `from` be a view at `to` (module docs)? `seen`: the pairs found
+    /// to fit on the way (recursive types: one met again is taken to).
+    fn views_as(
         &mut self,
         from: TyId,
         to: TyId,
@@ -108,18 +147,17 @@ impl Ctx<'_> {
         seen: &mut FxHashSet<(TyId, TyId)>,
     ) -> bool {
         let (from, to) = (self.view_core(from), self.view_core(to));
-        if self.same_plain(from, to) || !seen.insert((from, to)) {
-            return false;
+        if !seen.insert((from, to)) {
+            return true;
         }
-        let Some(fits) = self.view_fits(from, to, &mut FxHashSet::default()) else {
+        let Some(fits) = self.view_fits(from, to) else {
             return false;
         };
         let names: Vec<&str> = fits.iter().map(|f| f.0.as_str()).collect();
         let (mut parts, mut dynamic) = (vec![], None);
-        for (name, have, want, fit) in &fits {
+        for (name, have, fit) in &fits {
             let part = match fit {
                 Fit::Same => continue,
-                Fit::Unfit | Fit::Never => return true,
                 Fit::Absent => &None,
                 Fit::Checked(part) => part,
             };
@@ -131,111 +169,64 @@ impl Ctx<'_> {
                     Some(t) => (self.view_fields(t))
                         .is_some_and(|fs| fs.iter().all(|f| names.contains(&f.0.as_str()))),
                 };
-                let takes = |cx: &mut Self, v| cx.takes_write(*have, *want, v);
                 let absent = matches!(fit, Fit::Absent);
-                if here && (absent || !w.value.is_some_and(|v| takes(self, v))) {
-                    return true;
+                if here && (absent || !w.value.is_some_and(|v| self.takes_write(*have, v))) {
+                    return false;
                 }
             }
             if uses.dynamic.iter().any(|n| hit(n))
                 && *dynamic.get_or_insert_with(|| self.may_be_any(to, uses))
             {
-                return true;
+                return false;
             }
             parts.extend(*part);
         }
-        (parts.into_iter()).any(|(h, w)| self.view_refuses(h, w, uses, seen))
+        (parts.into_iter()).all(|(h, w)| self.views_as(h, w, uses, seen))
     }
 
-    /// The fields of `to` with the object's and their own types, and how each fits; `None` where
-    /// a value of `from` doesn't convert to `to`. `pairs`: the pairs of types compared so far
-    /// (recursive types): one compared again is taken to convert.
-    #[allow(clippy::type_complexity)]
-    fn view_fits(
-        &mut self,
-        from: TyId,
-        to: TyId,
-        pairs: &mut FxHashSet<(TyId, TyId)>,
-    ) -> Option<Vec<(String, TyId, TyId, Fit)>> {
+    /// The fields of `to` with the object's types of them and how each fits; `None` where one
+    /// doesn't.
+    fn view_fits(&mut self, from: TyId, to: TyId) -> Option<Vec<(String, TyId, Fit)>> {
         let (have, want) = (self.view_fields(from)?, self.view_fields(to)?);
         let mut out = vec![];
-        for (name, w) in want {
-            let Some(h) = have.iter().find(|h| h.0 == name).map(|h| h.1) else {
-                // An object without a field the view's type requires doesn't convert to it.
-                let optional = self.ty.opt_payload(w).is_some() || self.dynamic(w).is_some();
-                if !optional {
-                    return None;
-                }
-                out.push((name, w, w, Fit::Absent));
-                continue;
+        for (name, w, optional) in want {
+            let (h, fit) = match have.iter().find(|h| h.0 == name) {
+                Some(&(_, h, o)) => (h, self.view_fit((h, o), (w, optional))?),
+                None if optional && self.undefined_option(w) => (w, Fit::Absent),
+                None => return None,
             };
-            let fit = self.view_fit(h, w, pairs);
-            if matches!(fit, Fit::Never) {
-                return None;
-            }
-            out.push((name, h, w, fit));
+            out.push((name, h, fit));
         }
-        Some(out)
+        // An object with none of the type's fields (all optional) is no object of that type.
+        let shared = out.iter().any(|f| !matches!(f.2, Fit::Absent));
+        shared.then_some(out)
     }
 
-    /// How a view's field of type `want` fits the object's, of type `have`.
-    fn view_fit(&mut self, have: TyId, want: TyId, pairs: &mut FxHashSet<(TyId, TyId)>) -> Fit {
-        if self.same_plain(have, want) {
-            return Fit::Same;
+    /// How a view's field of type `want` fits the object's, of type `have`, if it does.
+    /// Each with whether it is optional: a field that always is there can't be deleted.
+    fn view_fit(&mut self, (have, ho): (TyId, bool), (want, wo): (TyId, bool)) -> Option<Fit> {
+        if self.one_type(have, want) {
+            return (ho == wo).then_some(Fit::Same);
         }
         let (h, w) = (self.view_core(have), self.view_core(want));
-        if self.dynamic(w).is_some() {
-            return Fit::Checked(None);
-        }
-        if self.same_plain(h, w) {
-            return Fit::Checked(None);
-        }
-        // Functions without properties: each read gives one that calls the object's own.
-        let function = |cx: &Self, t: TyId| matches!(cx.ty.kind(t), TyKind::FnPtr { .. });
-        if function(self, h) && function(self, w) {
-            return Fit::Checked(None);
-        }
-        let callable = |cx: &Self, t: TyId| cx.typeof_tag(t) == "function";
-        if callable(self, h) && callable(self, w) {
-            return Fit::Unfit;
-        }
-        if self.is_object_type(h) && self.is_object_type(w) {
-            if !pairs.insert((h, w)) {
-                return Fit::Checked(Some((h, w)));
+        let optional = match (h != have, w != want) {
+            (false, false) => false,
+            (true, true) if ho == wo && self.ty.nothing_of(have) == self.ty.nothing_of(want) => {
+                false
             }
-            return match self.view_fits(h, w, pairs) {
-                // The object doesn't convert, so neither does what holds it.
-                None => match w == want {
-                    true => Fit::Never,
-                    false => Fit::Unfit,
-                },
-                Some(_) => Fit::Checked(Some((h, w))),
-            };
+            (false, true) if wo && !ho && self.undefined_option(want) => true,
+            _ => return None,
+        };
+        if self.one_type(h, w) {
+            return optional.then_some(Fit::Checked(None));
         }
-        if self.dynamic(h).is_some() {
-            return Fit::Unfit;
-        }
-        // An optional field the view's type requires: what is read may be missing.
-        if h != have && w == want {
-            return Fit::Unfit;
-        }
-        let tag = self.typeof_tag(h);
-        let scalar = matches!(tag, "string" | "number" | "boolean" | "bigint");
-        let members = self.union_members(w).unwrap_or_else(|| vec![w]);
-        let tags: Vec<&str> = members.iter().map(|&m| self.typeof_tag(m)).collect();
-        let union = self.union_members(h).is_some();
-        if w == want && h == have && !union && !tags.contains(&tag) {
-            return Fit::Never;
-        }
-        let numbers = |cx: &Self, t: TyId| !matches!(cx.ty.kind(t), TyKind::Int(_));
-        let plain = members.iter().all(|&m| {
-            let t = self.typeof_tag(m);
-            matches!(t, "string" | "number" | "boolean" | "bigint") && numbers(self, m)
-        });
-        match scalar && !union && plain && numbers(self, h) && tags.contains(&tag) {
-            true => Fit::Checked(None),
-            false => Fit::Unfit,
-        }
+        (self.view_object(h) && self.view_object(w)).then_some(Fit::Checked(Some((h, w))))
+    }
+
+    /// Is `t` a `T | undefined` (an optional field's type), `T` no `null` either?
+    fn undefined_option(&self, t: TyId) -> bool {
+        self.ty.nothing_of(t) == Some(crate::hir::Nothing::Undefined)
+            && self.ty.nothing_of(self.view_core(t)).is_none()
     }
 
     /// `t` without its option.
@@ -246,40 +237,88 @@ impl Ctx<'_> {
     /// May a value of object type `t` (or one that holds one) have become an `any`?
     fn may_be_any(&mut self, t: TyId, uses: &Uses) -> bool {
         uses.to_any.iter().any(|&x| {
-            let mut is = |cx: &mut Ctx, x: TyId| {
-                x == t || cx.has_type_params(x) || cx.dynamic(x).is_some() || cx.same_plain(x, t)
-            };
+            let mut is = |cx: &mut Ctx, x: TyId| x == t || cx.same_plain(x, t);
             holds_by(self, x, &mut is, &mut FxHashSet::default())
         })
     }
 
-    /// Does an object's field of type `have`, seen as a `want`, take a value of type `value`?
-    fn takes_write(&mut self, have: TyId, want: TyId, value: TyId) -> bool {
-        if self.same_plain(have, want) {
+    /// Does the program store a value that may be of type `to`, which an object's field of type
+    /// `from` can't hold as it is, into a field of an interface, whose object's field it may be?
+    fn setter_stores(&mut self, from: TyId, to: TyId, uses: &Uses) -> bool {
+        // The fields the getters read that the source assigns: other setter calls are those of
+        // the accessors made for implementations.
+        let mut fields = self.object_impls.views.fields.clone();
+        let noted = &self.object_impls.views.writes;
+        fields.retain(|f| {
+            noted
+                .iter()
+                .any(|(at, n, any)| at.is_none() && !any && n == f)
+        });
+        let stores = |w: &&Write| w.at.is_none() && fields.contains(&w.name);
+        uses.writes.iter().filter(stores).any(|w| match w.value {
+            Some(v) if !self.has_type_params(v) => {
+                let v = self.view_core(v);
+                self.one_type(v, to) && !self.one_type(v, from)
+            }
+            Some(_) => true,
+            None => false,
+        })
+    }
+
+    /// Is a value of type `value` one an object's field of type `have` holds as it is?
+    fn takes_write(&mut self, have: TyId, value: TyId) -> bool {
+        self.one_type(have, value)
+    }
+
+    /// Are `a` and `b` one type once lowered, so that a value of one is a value of the other?
+    pub(crate) fn one_type(&mut self, a: TyId, b: TyId) -> bool {
+        if self.same_plain(a, b) {
             return true;
         }
-        let core = |cx: &Self, t: TyId| cx.ty.opt_payload(t).unwrap_or(t);
-        let nothing = matches!(self.ty.kind(value), TyKind::Unit | TyKind::Never)
-            || self.ty.opt_payload(value).is_some();
-        if nothing && self.ty.opt_payload(have).is_none() {
-            return false;
-        }
-        let (h, w, v) = (core(self, have), core(self, want), core(self, value));
-        if self.same_plain(h, w) || self.same_plain(h, v) {
+        let twins = self.readonly_twins.clone();
+        let mut cache = FxHashMap::default();
+        let mut erased = |t: TyId| crate::readonly::erase_ty(&mut self.ty, &twins, &mut cache, t);
+        let (a, b) = (erased(a), erased(b));
+        self.one_shape(a, b, &mut vec![])
+    }
+
+    /// Are erased types `a` and `b` one, anonymous object types by their fields? Not by their
+    /// canonical types: making one of a shape the program has none of changes how the types
+    /// made before it are lowered. `seen`: the pairs being compared (recursive types).
+    fn one_shape(&mut self, a: TyId, b: TyId, seen: &mut Vec<(TyId, TyId)>) -> bool {
+        if a == b || seen.contains(&(a, b)) {
             return true;
         }
-        // Another object: converted to the object's type, as at the cast.
-        if self.is_object_type(h) && self.is_object_type(w) {
-            return true;
-        }
-        // A string (or number, or boolean) field seen as a union of literals.
-        let members = self.union_members(w).unwrap_or_else(|| vec![w]);
-        matches!(
-            self.ty.kind(h),
-            TyKind::Str | TyKind::Bool | TyKind::Float(_)
-        ) && members
-            .iter()
-            .all(|&m| self.lit_value(m).is_some() && self.typeof_tag(m) == self.typeof_tag(h))
+        let (ka, kb) = (self.ty.kind(a).clone(), self.ty.kind(b).clone());
+        seen.push((a, b));
+        let never = self.ty.never;
+        let children = |k: &TyKind| {
+            let mut out = vec![];
+            let k = crate::types::map_children(k, &mut |x| {
+                out.push(x);
+                never
+            });
+            (k, out)
+        };
+        let ((sa, ca), (sb, cb)) = (children(&ka), children(&kb));
+        let same = match (&ka, &kb) {
+            _ if sa == sb => ca
+                .into_iter()
+                .zip(cb)
+                .all(|(x, y)| self.one_shape(x, y, seen)),
+            (TyKind::Adt(d, x), TyKind::Adt(e, y)) => {
+                match (self.shape_fields(*d, x), self.shape_fields(*e, y)) {
+                    (Some(x), Some(y)) if x.len() == y.len() => x
+                        .into_iter()
+                        .zip(y)
+                        .all(|(x, y)| (x.0, x.2) == (y.0, y.2) && self.one_shape(x.1, y.1, seen)),
+                    _ => false,
+                }
+            }
+            _ => false,
+        };
+        seen.pop();
+        same
     }
 
     /// Are `a` and `b` one type, error-set variables aside?
@@ -287,8 +326,8 @@ impl Ctx<'_> {
         a == b || self.plain_type(a) == self.plain_type(b)
     }
 
-    /// The fields of object type `t`, its type arguments put in.
-    fn view_fields(&mut self, t: TyId) -> Option<Vec<(String, TyId)>> {
+    /// The fields of object type `t`, its type arguments put in, and which are optional.
+    fn view_fields(&mut self, t: TyId) -> Option<Vec<(String, TyId, bool)>> {
         let TyKind::Adt(d, args) = self.ty.kind(t).clone() else {
             return None;
         };
@@ -296,25 +335,27 @@ impl Ctx<'_> {
             return None;
         }
         let fields = &self.adt(d)?.fields;
-        let fields: Vec<_> = fields.iter().map(|f| (f.name.clone(), f.ty)).collect();
+        let fields: Vec<_> = (fields.iter())
+            .map(|f| (f.name.clone(), f.ty, f.optional))
+            .collect();
         Some(
             fields
                 .into_iter()
-                .map(|(n, f)| (n, self.subst(f, &args)))
+                .map(|(n, f, o)| (n, self.subst(f, &args), o))
                 .collect(),
         )
     }
 
     /// What the program's own code does (module docs).
-    fn view_uses(&self) -> Uses {
+    fn view_uses(&mut self) -> Uses {
         let mut out = Uses::default();
+        if self.object_impls.views.writes.iter().any(|w| w.2) {
+            // The setters made for an implementation convert a value through an `any` nothing sees.
+            let setters = self.object_impls.assign_setters.clone();
+            out.to_any = crate::any_iface_sites::held_types_but(self, &setters);
+        }
         let mut scan = |e: &Expr| {
             out.writes.extend(self.field_write(e));
-            if let E::ToDyn { expr, .. } = &e.kind {
-                if !out.to_any.contains(&expr.ty) {
-                    out.to_any.push(expr.ty);
-                }
-            }
         };
         for (i, d) in self.defs.iter().enumerate() {
             if std_def(self, DefId(i as u32)) {
@@ -363,7 +404,9 @@ impl Ctx<'_> {
     }
 
     fn field_write(&self, e: &Expr) -> Option<Write> {
+        let back = || self.object_impls.views.write_backs.contains(&e.span);
         let (place, value) = match &e.kind {
+            E::Call { .. } if back() => return None,
             E::Assign { place, value } => (place, stored(value)),
             E::CompoundAssign { place, .. } => (place, place.ty),
             E::Call {
@@ -413,10 +456,18 @@ impl Ctx<'_> {
 
     /// A call of slot `slot` of interface `iface`: a write where it is a setter.
     fn setter_write(&self, iface: DefId, slot: u32, args: &[Expr]) -> Option<Write> {
-        let m = self.iface(iface)?.methods.get(slot as usize)?;
+        let (i, slot) = (self.iface(iface)?, slot as usize);
+        let name = match i.methods.get(slot) {
+            Some(m) => m.name.strip_prefix("set ")?.to_string(),
+            // A field's (`Ctx::setter_slot`).
+            None => {
+                let field = slot.checked_sub(i.methods.len() + i.fields.len())?;
+                i.fields.get(field)?.name.clone()
+            }
+        };
         Some(Write {
             at: None,
-            name: m.name.strip_prefix("set ")?.to_string(),
+            name,
             value: Some(stored(args.last()?)),
         })
     }

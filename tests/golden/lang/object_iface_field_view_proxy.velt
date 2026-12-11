@@ -26,12 +26,5 @@ s.isServer = false;
 console.log(c.ssr.isServer, c.ssr.ctx!.url, c.hello());
 console.log(c.ssr === c.ssr);
 
-// The field set through the interface holds the object written.
-const n2 = { isServer: true, ctx: { url: "/n" } };
-c.ssr = n2;
-const w: any = n2;
-w.isServer = false;
-console.log(c.ssr === n2, c.ssr.isServer, c.ssr.ctx!.url);
-
 const p = new Proxy({ a: 1 }, {});
 console.log(p.a);

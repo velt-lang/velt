@@ -553,17 +553,6 @@ impl FnCx<'_, '_> {
         self.note_object_fill(exp);
         self.note_fn_views(exp, span);
         self.cx.note_dyn_object_target(exp);
-        // `x as unknown as T` of an object of another layout than the object type `T`: a view
-        // of `x`'s object (`Ctx::field_views`), not a copy, so it stays the one object (#4709).
-        // Of any other dynamic value, decided once every body is checked (`note_view_target`).
-        if let H::ToDyn { expr, .. } = &h.kind {
-            if !self.cx.same_ty(expr.ty, exp) {
-                self.cx.field_views(expr.ty, exp);
-            }
-        } else {
-            let std = self.cx.scopes[self.module].is_std;
-            self.cx.note_view_target(exp, std);
-        }
         let h = self.share_if_place(h);
         self.intrinsic(Intrinsic::AnyTo, vec![h], exp, span)
     }

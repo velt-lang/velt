@@ -40,7 +40,7 @@ impl FnLower<'_, '_> {
         // has no view (`add_proxiable`): it is filled from the function.
         let viewless = value || self.cx.is_function_object(ty);
         if self.cx.hir.dyn_members.is_none()
-            || (self.cx.has_proxies() && !viewless)
+            || (self.cx.boxing.proxies_anywhere && !viewless)
             || self.record_fill >= super::any_record::FILL_DEPTH
             || !(a.kind == hir::AdtKind::Anon || value)
             || a.fields.is_empty()
