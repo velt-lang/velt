@@ -3,7 +3,7 @@
 #
 # Layout (see https://veltlang.com/docs/tooling/platforms/):
 #   bin/velt.exe  bin/velt-launcher.exe (installed as <root>\bin\velt.exe, #948)
-#   lib/velt_rt.lib  lib/velt_rt_shared.dll(.lib)  lib/NATIVE_LIBS.md
+#   lib/velt_support.lib  lib/velt_rt_shared.dll(.lib)  lib/NATIVE_LIBS.md
 #   lib/velt/lld.exe  lib/targets/<triple>/ (link kit)
 #   lib/wasm32-unknown-unknown/libvelt_rt_wasm.a (the runtime WebAssembly programs and Workers link)
 #   lib/hooks/<host>/*.{o,manifest} (the prebuilt hook modules' objects)
@@ -48,8 +48,8 @@ if (Test-Path $Out) { Remove-Item -Recurse -Force $Out }
 foreach ($d in @("bin", "lib", "std", "share\velt\lldb", "share\velt\warm")) { New-Item -ItemType Directory -Force (Join-Path $Out $d) | Out-Null }
 
 if (-not $SkipBuild) {
-    Write-Host "building release velt + velt_rt + velt_rt_shared + velt-kit..."
-    cargo build --release -p veltc -p velt_launcher -p velt_rt -p velt_rt_shared -p velt_link --manifest-path $Manifest
+    Write-Host "building release velt + velt_support + velt_rt_shared + velt-kit..."
+    cargo build --release -p veltc -p velt_launcher -p velt_support -p velt_rt_shared -p velt_link --manifest-path $Manifest
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
     Write-Host "building the WebAssembly runtime..."
     cargo build --release -p velt_rt_wasm --target wasm32-unknown-unknown --manifest-path $Manifest
@@ -97,7 +97,7 @@ if (-not $NoBundledLinker) {
 
 $Exe = Join-Path $Release "velt.exe"
 $Launcher = Join-Path $Release "velt-launcher.exe"
-$RtLib = Join-Path $Release "velt_rt.lib"
+$RtLib = Join-Path $Release "velt_support.lib"
 # The shared runtime debug builds link (crates/velt_rt_shared): the DLL and its import library.
 $SharedRt = @((Join-Path $Release "velt_rt_shared.dll"), (Join-Path $Release "velt_rt_shared.dll.lib"))
 $WasmRt = Join-Path $TargetDir "wasm32-unknown-unknown/release/libvelt_rt_wasm.a"

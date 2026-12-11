@@ -193,14 +193,14 @@ mod tests {
             TargetOs::Linux
         ));
         assert!(!is_shared(
-            Path::new("/t/debug/libvelt_rt.a"),
+            Path::new("/t/debug/libvelt_support.a"),
             TargetOs::Linux
         ));
         assert!(is_shared(
             Path::new("C:/t/velt_rt_shared.dll.lib"),
             TargetOs::Windows
         ));
-        assert!(!is_shared(Path::new("velt_rt.lib"), TargetOs::Windows));
+        assert!(!is_shared(Path::new("velt_support.lib"), TargetOs::Windows));
         assert_eq!(
             shared_runtime_lib_name(TargetOs::MacOs),
             "libvelt_rt_shared.dylib"

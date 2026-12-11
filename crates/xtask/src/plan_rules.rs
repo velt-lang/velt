@@ -13,6 +13,7 @@ pub(crate) const PIPELINE: &[&str] = &[
     "velt_codegen_llvm",
     "velt_opt",
     "velt_link",
+    "velt_support",
     "velt_rt",
     "velt_rt_shared",
     "veltc",

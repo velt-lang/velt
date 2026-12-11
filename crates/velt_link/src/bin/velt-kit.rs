@@ -2,7 +2,7 @@
 //! (docs/internals/linking.md).
 //!
 //! ```text
-//! velt-kit build --target <triple> --out <dir> [--lld <path>] [--runtime <libvelt_rt.a>]
+//! velt-kit build --target <triple> --out <dir> [--lld <path>] [--runtime <libvelt_support.a>]
 //! velt-kit lists linux   [--out <file>] [--root <dir>] [--arch <arch>]
 //!                                                from glibc 2.31 (Debian 11): this system's,
 //!                                                or the libraries of an image unpacked in <dir>

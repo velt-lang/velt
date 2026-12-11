@@ -79,14 +79,7 @@ fn lldb_script() -> Check {
 
 fn runtime_lib(host: &str) -> Check {
     match velt_link::find_runtime_lib(host) {
-        Ok(path) => {
-            let profile = match velt_link::runtime_lib_is_debug(&path) {
-                Some(true) => " (debug build: `--release` programs run slowly with it)",
-                Some(false) => " (release build)",
-                None => "",
-            };
-            Check::ok("runtime lib", format!("{}{profile}", path.display()))
-        }
+        Ok(path) => Check::ok("runtime lib", path.display().to_string()),
         Err(msg) => Check::bad(
             "runtime lib",
             Status::Fail,

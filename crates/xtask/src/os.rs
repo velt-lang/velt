@@ -83,6 +83,7 @@ pub(crate) const MACOS_PATHS: &[&str] = &[
     // The runtime, in all its builds: kqueue, signals, thread and memory calls, dylib names.
     "crates/velt_rt/",
     "crates/velt_rt_shared/",
+    "crates/velt_support/",
     // Linking and the toolchain: ld64, the SDK kit, the archives' target names.
     "crates/velt_link/",
     "crates/velt_toolchain/",

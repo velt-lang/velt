@@ -92,14 +92,14 @@ pub fn files(existing: impl Fn(&str) -> bool) -> Vec<String> {
     let mut names = vec![exe("velt"), exe("velt-kit")];
     let libs: &[&str] = if cfg!(windows) {
         &[
-            "velt_rt.lib",
+            "velt_support.lib",
             "velt_rt_shared.dll",
             "velt_rt_shared.dll.lib",
         ]
     } else if cfg!(target_os = "macos") {
-        &["libvelt_rt.a", "libvelt_rt_shared.dylib"]
+        &["libvelt_support.a", "libvelt_rt_shared.dylib"]
     } else {
-        &["libvelt_rt.a", "libvelt_rt_shared.so"]
+        &["libvelt_support.a", "libvelt_rt_shared.so"]
     };
     names.extend(libs.iter().map(|s| s.to_string()));
     names
