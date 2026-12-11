@@ -67,7 +67,8 @@ order matters.
 
 Where an operation has a runtime function, that function defines what it computes. `MathOp::eval`
 folds constants and refuses where folding could differ from running: a NaN argument or result of
-a double operation, whose bits the instruction picks.For a `velt_math_*` operation
+a double operation, whose bits the instruction picks.
+For a `velt_math_*` operation
 `eval` is the reference; the f16 and bf16 conversions share theirs with sema's literal parsing
 (`velt_common::half`).
 
