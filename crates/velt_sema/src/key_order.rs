@@ -129,6 +129,41 @@ pub(crate) fn note_parsed(cx: &mut crate::ctx::Ctx, instances: &[(DefId, Vec<cra
     }
 }
 
+/// Notes each entry of `entries` for every object type alike the one it is noted for, its fields
+/// the same: lowering merges those (`crate::union_layouts`).
+pub(crate) fn alike_as_one(cx: &crate::ctx::Ctx, entries: &mut Vec<(DefId, Vec<u32>)>) {
+    use crate::hir::AdtKind;
+    let shape = |d: DefId| {
+        let a = cx.adt(d)?;
+        let plain = a.kind == AdtKind::Anon && a.generics.names.is_empty();
+        let fields = a.fields.iter().map(|f| {
+            let presence = crate::anon::has_presence(&cx.ty, a.kind, f);
+            (f.name.as_str(), f.ty, f.optional, presence)
+        });
+        plain.then(|| fields.collect::<Vec<_>>())
+    };
+    let mut alike: FxHashMap<_, Vec<DefId>> = FxHashMap::default();
+    for d in (0..cx.info.len() as u32).map(DefId) {
+        if let Some(s) = shape(d) {
+            alike.entry(s).or_default().push(d);
+        }
+    }
+    let mut others: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
+    for ds in alike.values().filter(|ds| ds.len() > 1) {
+        for &d in ds {
+            let rest = ds.iter().copied().filter(|x| *x != d);
+            others.insert(d, rest.collect());
+        }
+    }
+    let more: Vec<_> = (entries.iter())
+        .flat_map(|(d, o)| {
+            let to = others.get(d).into_iter().flatten();
+            to.map(move |x| (*x, o.clone()))
+        })
+        .collect();
+    entries.extend(more);
+}
+
 /// The key orders of the types of `entries` (`hir::Program::key_orders`, module docs), `fields`
 /// giving a type's number of fields and `eligible` whether its objects can carry their own order
 /// (lowering adds the word to the layout): used by lowering, and by the model generators see
@@ -226,6 +261,12 @@ pub const SPREAD_PLAN: u32 = u32::MAX - 2;
 /// A source in a [`SPREAD_PLAN`].
 pub const PLAN_SOURCE: u32 = u32::MAX - 3;
 
+/// The start of a source that may be a proxy in a [`SPREAD_PLAN`]: the variable that says
+/// whether it is one, the variable holding the order its entries come in (a key order word of
+/// key numbers), the number of following parts (the source as it is otherwise), a count and that
+/// many indices in the result, one per key number (`u32::MAX`: not in it).
+pub const PLAN_PROXY: u32 = u32::MAX - 4;
+
 /// The name of the temporary a spread literal is built in when fields are set after it
 /// (`{ ...a, ...b }` with an optional field): lowering leaves the key order word of its writes
 /// alone, as the word the literal got from its plan already places those keys.
@@ -250,6 +291,14 @@ pub enum PlanPart<'p> {
         /// `(index in the result, index in the source)`.
         pairs: &'p [[u32; 2]],
     },
+    /// A source that may be a proxy ([`PLAN_PROXY`]).
+    Proxy {
+        proxy: u32,
+        word: u32,
+        /// How many of the parts after this one are the source's when it is no proxy.
+        parts: usize,
+        indices: &'p [u32],
+    },
 }
 
 /// The parts of `plan` (after [`SPREAD_PLAN`]); a malformed rest ends them.
@@ -273,7 +322,17 @@ pub fn plan_parts(mut plan: &[u32]) -> impl Iterator<Item = PlanPart<'_>> {
                 pairs,
             })
         }
-        [m, ..] if *m == PLAN_SOURCE => None,
+        [m, proxy, word, parts, count, rest @ ..] if *m == PLAN_PROXY => {
+            let (indices, rest) = rest.split_at((*count as usize).min(rest.len()));
+            plan = rest;
+            Some(PlanPart::Proxy {
+                proxy: *proxy,
+                word: *word,
+                parts: *parts as usize,
+                indices,
+            })
+        }
+        [m, ..] if *m == PLAN_SOURCE || *m == PLAN_PROXY => None,
         [i, rest @ ..] => {
             plan = rest;
             Some(PlanPart::Key(*i))
@@ -285,7 +344,7 @@ pub fn plan_parts(mut plan: &[u32]) -> impl Iterator<Item = PlanPart<'_>> {
 fn plan_sources(plan: &[u32]) -> impl Iterator<Item = DefId> + '_ {
     plan_parts(plan).filter_map(|p| match p {
         PlanPart::Source { def, .. } => Some(def),
-        PlanPart::Key(_) => None,
+        PlanPart::Key(_) | PlanPart::Proxy { .. } => None,
     })
 }
 
@@ -310,6 +369,8 @@ fn plan_order(
     for part in plan_parts(plan) {
         match part {
             PlanPart::Key(i) => put(i, &mut out),
+            // Its objects each carry their own order (`note_spread_plan`).
+            PlanPart::Proxy { .. } => {}
             PlanPart::Source { def: d, pairs, .. } => {
                 let declared: Vec<u32> = (0..fields(d) as u32).collect();
                 for j in orders.get(&d).unwrap_or(&declared) {
@@ -393,7 +454,7 @@ fn merged(n: usize, written: &[&[u32]]) -> Merge {
 #[cfg(test)]
 mod tests {
     use super::{key_orders, merged, Merge, NO_LOCAL, OPTIONAL_WRITE, PARSED, PLAN_SOURCE};
-    use super::{plan_parts, PlanPart, SPREAD_PLAN};
+    use super::{plan_parts, PlanPart, PLAN_PROXY, SPREAD_PLAN};
     use crate::hir::DefId;
 
     #[test]
@@ -446,6 +507,12 @@ mod tests {
             plan_parts(p)
                 .map(|part| match part {
                     PlanPart::Key(i) => format!("k{i}"),
+                    PlanPart::Proxy {
+                        proxy,
+                        word,
+                        parts,
+                        indices,
+                    } => format!("p{proxy},{word}+{parts}:{indices:?}"),
                     PlanPart::Source {
                         def,
                         local,
@@ -462,6 +529,10 @@ mod tests {
         // A source read through a field of a variable (`h.p`, field 2 of type 5).
         let p = [PLAN_SOURCE, 7, 3, 1, 5, 2, 1, 1, 0, 0];
         assert_eq!(show(&p), ["s7@3[[5, 2]]:[[1, 0]]", "k0"]);
+        // A source that may be a proxy, its one part after it.
+        let p = [PLAN_PROXY, 4, 5, 1, 2, 1, 0, PLAN_SOURCE, 7, 3, 0, 1, 0, 0];
+        assert_eq!(show(&p), ["p4,5+1:[1, 0]", "s7@3[]:[[0, 0]]"]);
+        assert_eq!(show(&[0, PLAN_PROXY, 4, 5]), ["k0"]);
         // A source cut short ends the parts.
         assert_eq!(show(&[0, PLAN_SOURCE, 7]), ["k0"]);
         assert_eq!(show(&[0, PLAN_SOURCE, 7, 3, 2, 5]), ["k0"]);

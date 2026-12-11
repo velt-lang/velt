@@ -8,7 +8,7 @@ use super::FnLower;
 use crate::vir::{Const, Operand, Place, Proj, Rvalue, Ty};
 
 /// Is `value` `Intrinsic::FieldAbsent`?
-fn is_field_absent(value: &hir::Expr) -> bool {
+pub(super) fn is_field_absent(value: &hir::Expr) -> bool {
     matches!(
         &value.kind,
         hir::ExprKind::Call {

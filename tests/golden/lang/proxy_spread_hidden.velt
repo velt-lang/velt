@@ -1,0 +1,32 @@
+// A key a typed proxy's traps leave out of a spread keeps the value the literal had (#4711).
+interface P {
+  a: number;
+  b: string;
+  c?: boolean;
+  d: string | undefined;
+}
+
+const t: P = { a: 1, b: "x", c: true, d: "dd" };
+const p: P = new Proxy(t, {
+  ownKeys(o) {
+    return Reflect.ownKeys(o).filter((k) => k !== "b" && k !== "c");
+  },
+});
+const s = { b: "default", ...p };
+console.log(s);
+const s1 = { c: false, d: "e", ...p, b: "z" };
+console.log(s1);
+const q: P = new Proxy(t, {
+  getOwnPropertyDescriptor(o, k) {
+    if (k === "d") {
+      const d = Reflect.getOwnPropertyDescriptor(o, k);
+      if (d !== undefined) {
+        d.enumerable = false;
+      }
+      return d;
+    }
+    return Reflect.getOwnPropertyDescriptor(o, k);
+  },
+});
+const s2 = { d: "keep", a: 0, ...q };
+console.log(s2, Object.keys(s2).join());

@@ -20,7 +20,10 @@ impl FnLower<'_, '_> {
         let rty = self.sub(ty);
         let srcs: Vec<(Place, TyId)> = parts
             .iter()
-            .map(|p| (self.place_expr(p), self.sub(p.ty)))
+            .map(|p| {
+                let (place, t) = (self.place_expr(p), self.sub(p.ty));
+                (self.spread_source(place, t), t)
+            })
             .collect();
         let TyKind::Adt(d, _) = self.cx.kind(rty) else {
             ice(format_args!(
@@ -70,6 +73,50 @@ impl FnLower<'_, '_> {
         ops.extend(flags);
         ops.extend(word);
         self.build_agg(rty, ops)
+    }
+
+    /// The spread source at `place`, of type `t`: where it is a typed proxy or a view, a plain
+    /// object of the fields its `get` trap gives for the keys `t` names.
+    fn spread_source(&mut self, place: Place, t: TyId) -> Place {
+        let proxiable = self.cx.proxiable(t) && self.cx.ty(t) == Ty::Ptr;
+        if !proxiable || self.cx.is_class(t) || self.dead() {
+            return place;
+        }
+        let ptr = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place)));
+        let out = self.temp(Ty::Ptr);
+        self.proxy_split(
+            &ptr,
+            |lw, _| {
+                lw.push_scope(ScopeKind::Temps);
+                let (mut ops, mut flags) = (vec![], vec![]);
+                for (i, fty) in lw.cx.adt_field_tys(t).into_iter().enumerate() {
+                    let flagged = lw.cx.presence_slot(t, i as u32).is_some();
+                    if lw.cx.is_unit(fty) {
+                        ops.push(unit());
+                        flags.extend(flagged.then(FnLower::ctrue));
+                        continue;
+                    }
+                    let v = lw.proxy_read_at(&ptr, t, i as u32);
+                    flags.extend(flagged.then(|| match lw.cx.kind(fty) {
+                        TyKind::Option(..) => lw.option_is_some(&v, fty),
+                        _ => FnLower::ctrue(),
+                    }));
+                    ops.push(lw.share_value(Operand::Copy(v), fty));
+                }
+                ops.extend(flags);
+                // The scope drops what `build_agg` made.
+                let v = lw.build_agg(t, ops);
+                let v = lw.share_value(v, t);
+                lw.assign(Place::local(out), Rvalue::Use(v));
+                lw.pop_scope();
+            },
+            |lw| {
+                let v = lw.share_value(ptr.clone(), t);
+                lw.assign(Place::local(out), Rvalue::Use(v));
+            },
+        );
+        self.own_temp(out, t);
+        Place::local(out)
     }
 
     /// The value of a spread field of type `fty` (and its presence flag, when `flagged`), from

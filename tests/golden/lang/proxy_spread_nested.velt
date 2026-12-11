@@ -1,0 +1,73 @@
+// Spreads of nested proxies, fields of proxies, proxies of proxies and proxies of class instances
+// (#4711): each trap runs when Node runs it.
+interface In {
+  x: number;
+  y: string;
+}
+
+interface P {
+  in: In;
+  xs: number[];
+  k?: In;
+}
+
+function react<T extends object>(o: T, name: string): T {
+  return new Proxy(o, {
+    get(t, k, r) {
+      const v = Reflect.get(t, k, r);
+      console.log("get", name, String(k));
+      return typeof v === "object" && v !== null && !Array.isArray(v)
+        ? react(v as object, name + "." + String(k))
+        : v;
+    },
+  });
+}
+
+const raw: P = { in: { x: 1, y: "y" }, xs: [1, 2, 3] };
+const p = react(raw, "p");
+const s = { ...p };
+console.log("--");
+console.log(s.in.x, s.xs.length, s.k === undefined);
+const s2 = { ...p.in, z: 1 };
+console.log("--");
+console.log(s2.x, s2.y, s2.z, Object.keys(s2).join());
+const pp: P = new Proxy(p, {});
+const s3 = { ...pp };
+console.log("--");
+console.log(s3.in.y);
+raw.k = { x: 9, y: "k" };
+const s4 = { ...p };
+console.log("--", s4.k?.x, "k" in s4);
+const s5 = { ...p.k, w: 1 };
+console.log("--", Object.keys(s5).join(), s5.x);
+
+class C {
+  a = 1;
+  b = "b";
+  c?: number;
+  m(): number {
+    return this.a;
+  }
+}
+
+const c: C = new Proxy(new C(), {});
+const s6 = { ...c };
+console.log(s6.a, s6.b, Object.keys(s6).join());
+const s7 = { ...new C() };
+console.log(Object.keys(s7).join());
+const plain: In = new Proxy(raw.in, {});
+const s8 = { ...plain, ...raw.in };
+console.log(s8);
+const h = { inner: plain, list: [plain] };
+console.log({ ...h.inner }, { ...h.list[0] }, { ...h });
+const { x, ...rest } = plain;
+console.log(x, rest);
+
+function gen<T extends object>(v: T) {
+  return { ...v, extra: 1 };
+}
+
+console.log(gen(plain), gen(raw.in));
+const clone: In = { ...plain };
+clone.x = 50;
+console.log(raw.in.x, clone.x);

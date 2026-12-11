@@ -1,0 +1,3 @@
+object_iface_field_view_set.velt:16:3: error: a part of `counter` is changed through `Holder`, but an object converted to `Holder` holds `counter` as a value of another type
+  = note: the object's `counter` is converted to `Holder`'s field type at each read, so this would change a copy; Node changes the object's own `counter`
+  = note: give the object's `counter` the type of `Holder`'s field, or assign the whole value (`x.counter = …`)

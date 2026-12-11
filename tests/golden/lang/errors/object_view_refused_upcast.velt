@@ -1,0 +1,14 @@
+// A view passed to a narrower type, through which the program stores a value the object's own
+// field can't take: no views (#4709), so passing it is the copy error it is without them.
+interface Helper { isServer: boolean; ctx?: { url: string } }
+interface Q { h: Helper; x?: number }
+interface X { x?: number }
+function main() {
+  const o = { h: { isServer: true, ctx: { url: "/" } }, x: 1 };
+  const u: unknown = o;
+  const c = u as Q;
+  const t: X = c;
+  t.x = undefined;
+  console.log(c.x, t.x, c.h.isServer);
+}
+main();

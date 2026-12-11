@@ -1,0 +1,17 @@
+// A whole field set through the interface to an object of the interface's type, which the
+// object's field can't hold as it is: no views, so a write into a part of it is the copy error
+// it is without them (#4705).
+interface Counter {
+  n: number;
+  label?: string;
+}
+interface Holder {
+  counter: Counter;
+  run(): void;
+}
+const counter = { n: 1, label: "c" };
+const h = { counter, run: () => {} } as unknown as Holder;
+const next: Counter = { n: 7 };
+h.counter = next;
+h.counter.n = 9;
+console.log(next.n, h.counter.n);

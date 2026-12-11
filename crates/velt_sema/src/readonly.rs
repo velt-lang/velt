@@ -85,6 +85,10 @@ pub(crate) fn erase(
     }
     let mut plan = crate::union_layouts::plan(&mut cx.ty, &twins, &mut cache, &cx.defs, &solved);
     let merged = std::mem::take(&mut plan.merged);
+    // So are the orders noted for an object type merged into another.
+    let objects: FxHashMap<DefId, DefId> = plan.objects.iter().copied().collect();
+    let more = twin_orders(cx, |x| objects.get(&x).copied());
+    cx.key_orders.extend(more);
     cx.replaced_unions = std::mem::take(&mut plan.replaced);
     // Unions solving made (first written with an unsolved member) get their defs, erased below.
     crate::finalize::build_late_enums(cx);
@@ -107,6 +111,7 @@ pub(crate) fn erase(
         counted_objects,
         assigned_objects,
         type_level,
+        object_impls,
         ..
     } = cx;
     for def in defs.iter_mut().flatten() {
@@ -195,6 +200,9 @@ pub(crate) fn erase(
     for t in counted_objects.iter_mut() {
         *t = e(*t);
     }
+    for (s, t) in object_impls.views.accepted.iter_mut() {
+        (*s, *t) = (e(*s), e(*t));
+    }
     // The instances of generated functions, by the type arguments lowering sees.
     *generated = erase_instances(std::mem::take(generated), &mut e);
     type_level.reduced = std::mem::take(&mut type_level.reduced)
@@ -269,7 +277,7 @@ pub(crate) fn twin_orders(
                 use crate::key_order::{plan_parts, PlanPart, PLAN_SOURCE};
                 let twinned = |p: &PlanPart| match p {
                     PlanPart::Source { def, .. } => twin_of(*def).is_some(),
-                    PlanPart::Key(_) => false,
+                    PlanPart::Key(_) | PlanPart::Proxy { .. } => false,
                 };
                 if twin_of(*d).is_none() && !plan_parts(plan).any(|p| twinned(&p)) {
                     continue;
@@ -279,6 +287,8 @@ pub(crate) fn twin_orders(
                 for part in plan_parts(plan) {
                     match part {
                         PlanPart::Key(i) => o.extend(index(cx, *d, i, r)),
+                        // Gives a type no order (`key_order::PLAN_PROXY`).
+                        PlanPart::Proxy { .. } => {}
                         PlanPart::Source {
                             def: src,
                             local,

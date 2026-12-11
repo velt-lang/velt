@@ -565,6 +565,7 @@ impl PB {
             dyn_bounds: Default::default(),
             lock_free_callbacks: Default::default(),
             any_fn_views: vec![],
+            object_views: Default::default(),
             unchecked: unchecked.into_iter().collect(),
             hooks_demanded,
             live: None,

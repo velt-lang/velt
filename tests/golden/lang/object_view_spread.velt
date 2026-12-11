@@ -1,0 +1,25 @@
+// A spread of a view copies the object's own fields, of types wider than it was made with (#4711).
+interface H {
+  isServer: boolean;
+  url?: string;
+  n?: number;
+}
+
+interface W {
+  h: H;
+  z: string;
+}
+
+const o = { z: "z", h: { n: 5, isServer: true, extra: [1] }, more: 3 };
+const u: unknown = o;
+const w = u as W;
+const s = { ...w };
+console.log(s.z, s.h.isServer, s.h.n, s.h.url);
+const hs = { url: "dflt", ...w.h };
+console.log(hs.isServer, hs.n, hs.url);
+o.h.isServer = false;
+console.log(s.h.isServer, hs.isServer);
+const t: H = { ...w.h, n: 9 };
+console.log(t.n, t.isServer, o.h.n);
+const opt: H = { isServer: true };
+console.log({ ...opt, ...w.h }.n);

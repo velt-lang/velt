@@ -56,6 +56,9 @@ pub(crate) fn run<'m>(
             // the throws sets, in one round.
             let grown_views = cx.union_views_grown().filter(|_| view_rounds < VIEW_ROUNDS);
             let grown_seeds = cx.fn_sites.grown();
+            // Views of objects turned on once the bodies were checked, or refused: assumed from
+            // the next round on, whatever starts it (`Ctx::views_changed`).
+            let object_views = cx.views_changed(&mut assumed.borrow_mut());
             if grown_views.is_some() || grown_seeds.is_some() {
                 if let Some(g) = grown_views {
                     view_rounds += 1;
@@ -76,6 +79,9 @@ pub(crate) fn run<'m>(
                 // checked (`crate::freezable`): their writes are checked against the mark.
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx("round: freezable types", held, &seeds, last, &views);
+            } else if object_views {
+                let last = rounds == FN_SITE_ROUNDS;
+                (cx, entry) = new_cx("round: views known too late", held, &seeds, last, &views);
             } else if error_count(&cx) == 0
                 && body::lazy_std::too_late(&mut cx, &mut assumed.borrow_mut())
             {

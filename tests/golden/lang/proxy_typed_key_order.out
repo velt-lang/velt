@@ -1,0 +1,8 @@
+[ 'n', 'tag' ]
+{"n":3,"tag":"x"}
+[ 'n', 'label' ] {"n":3,"label":"y"} [ 'n', 'label' ]
+n
+label
+{ n: 3, label: 'y' } false
+[ 'n' ] {"n":1} false 5
+[ 'n', 'tag' ] {"n":5}

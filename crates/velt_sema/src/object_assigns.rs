@@ -77,6 +77,7 @@ impl Ctx<'_> {
                 span,
             }
         });
+        self.object_impls.views.fields.push(fname.clone());
         let name = format!("<object>.{fname}");
         self.assign_result(def, d, (ty, want), (false, &name));
         def
@@ -137,12 +138,16 @@ impl Ctx<'_> {
         }
         let r = g.new_local(name, gives, false, span, LocalKind::Temp);
         for s in &mut stmts {
+            let mut setter = false;
             let call = match &mut s.kind {
                 StmtKind::Return(Some(call)) => call,
                 StmtKind::Expr(hir::Expr {
                     kind: H::Assign { value, .. },
                     ..
-                }) => &mut **value,
+                }) => {
+                    setter = true;
+                    &mut **value
+                }
                 _ => continue,
             };
             let hole = hir::Expr {
@@ -153,8 +158,26 @@ impl Ctx<'_> {
             let init = std::mem::replace(call, hole);
             let mode = g.use_mode(gives, Want::Move);
             let read = g.mk(H::Local(r, mode), gives, span);
-            let value = match g.try_coerce(read, want) {
+            let before = g.cx.object_copies.mark();
+            let value = match g.try_coerce(read.clone(), want) {
                 Ok(v) | Err(v) => v,
+            };
+            // A field's copy would be another object at every read or write: a view of the
+            // field's own object keeps the one object, as in Node (#2726).
+            let value = match result || same_object(&value, r) {
+                true => value,
+                // A setter's is a view its getter gave, written back, or an object of the
+                // field's own type (`Ctx::setter_stores`).
+                false => match g.field_view(read, want, setter, span) {
+                    Some(view) => {
+                        g.cx.object_copies.rollback(before);
+                        if !setter && !g.cx.object_impls.views.getters.contains(&def) {
+                            g.cx.object_impls.views.getters.push(def);
+                        }
+                        view
+                    }
+                    None => value,
+                },
             };
             *call = hir::Expr {
                 kind: H::Block(hir::Block {
@@ -182,6 +205,68 @@ impl Ctx<'_> {
             f.body.locals = frame.locals;
             f.body.block.stmts = stmts;
         }
+    }
+}
+
+impl Ctx<'_> {
+    /// Is a field of object type `from`, read by an interface's getter as an object of type `to`
+    /// of another layout, a view of it (velt_vir lower/any_view.rs) rather than a copy, so that
+    /// every read is the field's own object, as in Node (#2726)? Both must be object types (or
+    /// optional ones). The pair is noted, and this says yes only where the bodies are checked
+    /// expecting views: the program is checked again expecting them once a pair is accepted
+    /// (`Self::views_changed`), and with none where a getter's isn't.
+    pub(crate) fn field_views(&mut self, from: TyId, to: TyId) -> bool {
+        // An anonymous object type or a field-only interface's (which lowers as the anonymous
+        // object type of its fields), with no type parameter, or one of those or a nothing.
+        let object = |cx: &Self, t: TyId| cx.view_object(cx.ty.opt_payload(t).unwrap_or(t));
+        let refused = self.object_impls.views.refused;
+        if refused || !object(self, from) || !object(self, to) || self.any.is_none() {
+            return false;
+        }
+        if self.declared_by_std(from) || self.declared_by_std(to) {
+            return false;
+        }
+        if !self.object_impls.views.pairs.contains(&(from, to)) {
+            self.object_impls.views.pairs.push((from, to));
+        }
+        if !self.object_impls.views.expected || self.prelude_adt("Proxy").is_none() {
+            return false;
+        }
+        self.any_impl().is_some()
+    }
+}
+
+impl FnCx<'_, '_> {
+    /// `read`, an object of another layout than `want` (an object type), as a view of it at
+    /// `want` (`Ctx::field_views`): the conversion through `any` a view comes from. `None`
+    /// where a view can't be made.
+    /// `setter`: the other way round, an object read through a view of a `want` stored back.
+    fn field_view(
+        &mut self,
+        read: hir::Expr,
+        want: TyId,
+        setter: bool,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        let (from, to) = match setter {
+            true => (want, read.ty),
+            false => (read.ty, want),
+        };
+        // An optional value goes into an `any` as its payload or nothing (`via_any`), not here.
+        if self.cx.ty.opt_payload(read.ty).is_some() || !self.cx.field_views(from, to) {
+            return None;
+        }
+        let any = self.any_ty()?;
+        let imp = self.cx.any_impl()?;
+        let boxed = self.mk(
+            H::ToDyn {
+                expr: Box::new(read),
+                impl_index: imp,
+            },
+            any,
+            span,
+        );
+        Some(self.intrinsic(hir::Intrinsic::AnyTo, vec![boxed], want, span))
     }
 }
 
