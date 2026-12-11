@@ -81,6 +81,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
             (I::Spawn, [p]) => self.spawn(p, None, ty, false, false),
             (I::Spawn, [p, worker]) => self.spawn(p, Some(worker), ty, false, false),
             (I::SpawnHandled, [p]) => self.spawn(p, None, ty, false, true),
+            // The operand as `await` takes it: a call's lazy box, never started here, owned.
+            (I::PromiseLazy, [p]) => {
+                let v = self.take_promise(p);
+                self.own_value(v, ty)
+            }
             (I::Sleep, [ms]) => {
                 let v = self.expr(ms);
                 let from = self.vty(ms.ty);

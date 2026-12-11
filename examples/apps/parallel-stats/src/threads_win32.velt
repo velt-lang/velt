@@ -1,0 +1,66 @@
+// `countAtLeastOnThreads` on Windows: threads `CreateThread` starts, each running a Velt closure
+// (`NativeCallback`) that owns its part of the data, on that thread (`thread: "any"`), and hands
+// its result back as the thread's exit code (`WaitForSingleObject`, then `GetExitCodeThread`).
+import { CallbackContext, CFunction, NativeCallback, Out, Ptr } from "velt/ffi";
+
+type Start = (ctx: CallbackContext) => u32;
+
+declare c("c") function CreateThread(
+  attributes: null,
+  stack: usize,
+  start: CFunction<Start>,
+  ctx: CallbackContext,
+  flags: u32,
+  id: null,
+): Ptr<void> | null;
+declare c("c") function WaitForSingleObject(h: Ptr<void>, ms: u32): u32;
+declare c("c") function GetExitCodeThread(h: Ptr<void>, code: Out<u32>): i32;
+declare c("c") function CloseHandle(h: Ptr<void>): i32;
+
+/** `INFINITE`: a wait without a time limit. */
+const INFINITE: u32 = 0xffffffff;
+
+/**
+ * How many values of each part are at least `limit`, each part counted on a thread of its own, in
+ * parts' order. The closure on C's thread uses only what it owns: its copy of the part and the
+ * limit (calling a function value there is refused, as it could reach module state).
+ */
+export function countAtLeastOnThreads(parts: f64[][], limit: f64): usize[] {
+  const callbacks: NativeCallback<Start>[] = [];
+  const threads: Ptr<void>[] = [];
+  for (const part of parts) {
+    const mine = part.slice();
+    const cb = new NativeCallback<Start>(
+      () => {
+        let n: u32 = 0;
+        for (const x of mine) {
+          if (x >= limit) {
+            n++;
+          }
+        }
+        return n;
+      },
+      { thread: "any" },
+    );
+    // SAFETY: the thread runs the callback once and is waited for below, before `cb` is disposed.
+    const t = unsafe { CreateThread(null, 0, cb.fn, cb.context, 0, null) };
+    if (t === null) {
+      throw new Error("CreateThread failed");
+    }
+    callbacks.push(cb);
+    threads.push(t);
+  }
+  const results: usize[] = [];
+  for (const t of threads) {
+    const code = new Out<u32>(0);
+    // SAFETY: each thread started above, waited for and closed once.
+    unsafe {
+      WaitForSingleObject(t, INFINITE);
+      GetExitCodeThread(t, code);
+      CloseHandle(t);
+    }
+    results.push(code.value as usize);
+  }
+  // Every thread has ended: no C call is left, and the callbacks go with the array.
+  return results;
+}

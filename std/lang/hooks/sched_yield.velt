@@ -57,6 +57,9 @@ function current(): usize {
 export function schedYield(cx: usize): usize {
   noteStdUse("yields");
   const w = m.ld(cx + 8);
+  // A task's own cx; any other cx with its waker is a copy (a join's): the test that
+  // velt/task/catch_sched.velt `inlinePoll` makes too (with a started promise's `N_CX`), which
+  // changes with this one.
   if (cx === w + t.T_CX) {
     return rootYield(w, 0);
   }

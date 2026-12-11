@@ -3,7 +3,8 @@
 
 use crate::hir::{Expr, ExprKind as E, Pat, PatKind};
 
-use super::{Node, To, Walk};
+use super::super::containers::is_element;
+use super::{Node, Read, To, Walk};
 
 impl Walk<'_, '_> {
     pub(super) fn bind(&mut self, p: &Pat) {
@@ -24,6 +25,9 @@ impl Walk<'_, '_> {
                 match exact {
                     Some(m) if from != exact => self.g.srcs[n].push((m, None)),
                     Some(_) => {}
+                    None if !self.std && is_element(self.cx, self.g.tys[n]) => {
+                        self.read(n, Read::Local(self.d, *l))
+                    }
                     None => self.g.opaque[n] = true,
                 }
             }

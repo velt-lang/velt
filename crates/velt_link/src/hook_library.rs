@@ -1,9 +1,8 @@
 //! The shared library `velt dev` loads std's prebuilt hook modules from (veltc
 //! `std_cache/prebuilt_jit.rs`): their objects linked once into a library whose undefined
-//! symbols (the runtime's `velt_rt_*`, the C library's) the loader resolves in the running
-//! `velt`, which exports the runtime's symbols for it (veltc `build.rs`). Nothing else is linked
-//! in: no runtime, no start-up objects, so the library calls the runtime and allocator `velt`
-//! itself runs on.
+//! symbols (mimalloc's `mi_*`, the process statics' words, the C library's) the loader resolves
+//! in the running `velt`, which exports them for it (veltc `build.rs`). Nothing else is linked
+//! in: no runtime, no start-up objects, so the library calls the allocator `velt` itself runs on.
 //!
 //! The linker is the one a debug build of the host uses ([`crate::linker_report`]): the bundled
 //! lld, else the system's `cc` (or `$VELT_LINKER`). Windows links no such library yet: `velt.exe`
@@ -30,7 +29,7 @@ pub fn link_hook_library(target: &str, objects: &[PathBuf], out: &Path) -> Resul
     let os =
         TargetOs::from_triple(target).ok_or_else(|| format!("no hook library for `{target}`"))?;
     if matches!(os, TargetOs::Windows) {
-        return Err("`velt.exe` exports no runtime symbols for a library to call".into());
+        return Err("`velt.exe` exports no symbols for a library to call".into());
     }
     let (cmd, driver) = match crate::linker_report(target)? {
         LinkerReport::Bundled { lld, .. } if matches!(os, TargetOs::Linux) => {
@@ -117,6 +116,6 @@ mod tests {
     #[test]
     fn windows_links_none() {
         let e = link_hook_library("x86_64-pc-windows-msvc", &[], Path::new("h.dll"));
-        assert!(e.is_err_and(|e| e.contains("exports no runtime symbols")));
+        assert!(e.is_err_and(|e| e.contains("exports no symbols")));
     }
 }

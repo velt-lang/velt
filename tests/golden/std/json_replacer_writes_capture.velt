@@ -1,0 +1,30 @@
+// A replacer may read the value `JSON.stringify` is writing through what it captures, not change
+// it while the value is being read (#3943): an error that says so, not a program that writes a
+// value changing under it.
+class Tree {
+  name: string;
+  constructor(n: string) {
+    this.name = n;
+  }
+}
+
+function renames(): string {
+  const root = new Tree("root");
+  return JSON.stringify(root, (k: string, v: any): any => {
+    root.name = "changed";
+    return v;
+  });
+}
+
+function typed(): string {
+  const root = new Tree("root");
+  return JSON.stringify(root, (k: string, v: JsonValue): JsonValue | undefined => {
+    root.name = k;
+    return v;
+  });
+}
+
+function main(): void {
+  console.log(renames());
+  console.log(typed());
+}

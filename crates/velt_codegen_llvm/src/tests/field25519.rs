@@ -128,7 +128,7 @@ fn run(clang: &Path, dir: &Path, x86: bool, cpu: &str, fused: bool) {
     .expect("a helper");
     let mut m = defs.join("\n");
     m.push_str(&format!(
-        "\ndefine i8 @ladder(ptr %r, i64 %d, i64 %u, i64 %k) {{\n  %v = call i1 {name}(ptr %r, i64 %d, i64 %u, i64 %k)\n  %w = zext i1 %v to i8\n  ret i8 %w\n}}\n"
+        "\ndefine i8 @ladder(ptr %r, i64 %d, i64 %u, i64 %k) {{\n  %v = call zeroext i8 {name}(ptr %r, i64 %d, i64 %u, i64 %k)\n  ret i8 %v\n}}\n"
     ));
     m.push_str(match x86 {
         true => "define void @set_cpu(i8 %v) {\n  %y = icmp eq i8 %v, 2\n  %w = select i1 %y, i64 16777728, i64 0\n  store i64 %w, ptr @velt_cpu_word, align 8\n  ret void\n}\n",
@@ -449,7 +449,7 @@ fn the_freeze_chooses_by_a_mask() {
     let ll = dir.join("f.ll");
     let out = dir.join("f.opt.ll");
     let module = format!(
-        "{text}\ndefine i8 @ladder(ptr %r, i64 %d, i64 %u, i64 %k) {{\n  %v = call i1 @velt.field.x25519_ladder(ptr %r, i64 %d, i64 %u, i64 %k)\n  %w = zext i1 %v to i8\n  ret i8 %w\n}}\n"
+        "{text}\ndefine i8 @ladder(ptr %r, i64 %d, i64 %u, i64 %k) {{\n  %v = call zeroext i8 @velt.field.x25519_ladder(ptr %r, i64 %d, i64 %u, i64 %k)\n  ret i8 %v\n}}\n"
     );
     std::fs::write(&ll, module).expect("write .ll");
     let st = Command::new(&clang)

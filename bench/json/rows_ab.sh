@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Instructions (cachegrind) of the rows of a change to `JSON.stringify` and its replacer walk, at
 # BASE and at this tree (this tree's programs on both sides): each side its own release `velt`
-# and std, no build cache. Run rows: bench/json/replacer, stringify and recursive (--release);
+# and std, no build cache. Run rows (--release): bench/json/replacer, replacer_tree,
+# replacer_any_plain, replacer_any_hooked, replacer_any_list, stringify and recursive;
 # compile rows: the compiler process of `velt build --release` for tests/golden/m1/hello.velt, an
 # app of bench/compile/scale/app.py 10000, and bench/json/replacer.velt. Linux only (valgrind).
 #
@@ -26,7 +27,7 @@ for side in base head; do
     velt=$BASE_VELT
     tree=$BASE_TREE
   fi
-  for b in replacer stringify recursive; do
+  for b in replacer replacer_tree replacer_any_plain replacer_any_hooked replacer_any_list stringify recursive; do
     VELT_STD=$tree/std "$velt" build --release "$ROOT/bench/json/$b.velt" -o "$WORK/$b-$side" >/dev/null
     out=$("$WORK/$b-$side" | head -c 200)
     n=$(valgrind --tool=cachegrind --cache-sim=no --cachegrind-out-file="$WORK/cg-$b-$side.out" \

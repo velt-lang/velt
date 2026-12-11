@@ -153,6 +153,7 @@ fn keeps_nothing(i: Intrinsic) -> bool {
             | Intrinsic::AnyReflectInfo
             | Intrinsic::AnyReflectCount
             | Intrinsic::AnyReflectName
+            | Intrinsic::AnyReflectOptional
     )
 }
 

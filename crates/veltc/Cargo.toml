@@ -27,8 +27,6 @@ velt_lint.workspace = true
 velt_http = { path = "../velt_http" }
 velt_doc = { path = "../velt_doc" }
 velt_registry = { path = "../velt_registry" }
-# The runtime as an rlib, for the `velt dev` JIT host.
-velt_rt_host = { path = "../velt_rt_host" }
 # `velt`'s own allocator (src/lib.rs).
 mimalloc = { version = "0.1.52", default-features = false }
 # mimalloc's C functions, which `velt dev`'s programs allocate with through std's heap hooks

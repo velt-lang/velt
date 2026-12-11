@@ -1,0 +1,18 @@
+// Sorting with the C library's `qsort`: C calls a Velt comparator through a function pointer
+// (`CFunction<F>`), made from a top-level function that captures nothing.
+import { Ptr } from "velt/ffi";
+import { qsort } from "./libc";
+
+function ascending(a: Ptr<void>, b: Ptr<void>): i32 {
+  // SAFETY: qsort passes pointers to elements of the f64 array it sorts.
+  const [x, y] = unsafe { [Ptr.read(Ptr.cast<f64>(a), 0), Ptr.read(Ptr.cast<f64>(b), 0)] };
+  return x < y ? -1 : x > y ? 1 : 0;
+}
+
+/** `xs` sorted in place, ascending, by the C library. */
+export function sortInPlace(xs: f64[]): void {
+  // SAFETY: `xs` has `xs.length` elements of 8 bytes, which qsort only permutes.
+  unsafe {
+    qsort(xs, xs.length as usize, 8, ascending);
+  }
+}
