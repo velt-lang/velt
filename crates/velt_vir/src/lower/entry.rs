@@ -32,8 +32,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let mut lw = FnLower::bare(cx, vec![]);
         let native = !lw.cx.target.trim().starts_with("wasm");
         // First thing on a native target, the process's own start (std's `processStart`): the C
-        // `main` only calls `velt_main` (velt_codegen_cl `entry.rs`). WebAssembly's start is the
-        // runtime's.
+        // `main` only calls `velt_main` (velt_codegen_cl `entry.rs`). WebAssembly's start
+        // calls it too (velt_codegen_llvm `wasm_entry`).
         if native {
             hooks::process_start(&mut lw).emit(&mut lw);
         }
