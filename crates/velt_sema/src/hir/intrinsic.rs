@@ -434,10 +434,12 @@ pub enum Intrinsic {
     /// an `@export` function (`Program::c_exports`): the argument is a `Lit::Int`, the index of its
     /// `CExport` there. For a C API taking a function pointer (`pthread_create`). Additive.
     ExportedAddress,
-    /// `CFunction<F>` (#2187 step 5): `CFunctionOf(f)`, the address of the C function built for `f`
-    /// (its `FnRef` or capture-less `Closure`, not evaluated); `CFunctionCall(p, args…)` a call.
+    /// C callbacks (#2187 step 5, contracts/README.md): `CFunctionOf(f)`, `CFunctionCall(p, args…)`;
+    /// `NativeCallbackTrampoline` / `Drain(closure, ctx index)`, the closure only read for its type.
     CFunctionOf,
     CFunctionCall,
+    NativeCallbackTrampoline,
+    NativeCallbackDrain,
     /// std only: `catchUnwind(f: () => void) -> usize` (docs/internals/design/unwinding.md): calls
     /// `f` (borrowed): 0 when it returns, or the address of the exception object of a Velt panic
     /// unwinding out of it. Lowered to the backend's `velt_eh_try` (`velt_vir::eh`). Additive.

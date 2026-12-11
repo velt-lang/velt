@@ -77,6 +77,7 @@ pub mod ty {
         IoStatus,
         Iterable,
         IteratorHelper,
+        NativeCallback,
         Map,
         MapIterator,
         ObjectPrototype,

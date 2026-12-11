@@ -83,6 +83,8 @@ mod any_hooks;
 mod stdout_hooks;
 #[macro_use]
 mod inspect_hooks;
+#[macro_use]
+mod ffi_hooks;
 pub use module_hooks::BLOCKS_MODULE_ENTRY;
 
 /// The off-task hub's module (std/lang/hooks/share_off.velt): its hooks are live only once the
@@ -90,7 +92,7 @@ pub use module_hooks::BLOCKS_MODULE_ENTRY;
 pub const SHARE_OFF_MODULE_ENTRY: &str = "lang_hooks_share_off";
 
 // The table: these rows, then each `*_hooks.rs` file's (the `with_*_hooks!` chain), to `hooks!`.
-with_inspect_hooks! {
+with_ffi_hooks! {
     // array.velt: array constructors.
     /// `new Array<T>(n).fill(v)` (`velt_sema` `array_ctor.rs`).
     array_filled => lang_hooks_array, "arrayFilled", sig(<A>(f64, &A) -> [A]);
@@ -375,6 +377,12 @@ with_inspect_hooks! {
     /// in JS (sched_foreign.velt).
     sched_export_enter => lang_hooks_sched, "schedExportEnter", sig(() -> void), lowered, prebuilt;
     sched_export_exit => lang_hooks_sched, "schedExportExit", sig(() -> void), lowered, prebuilt;
+    /// Is this thread a C library's (neither a worker nor the program's)? velt/ffi's callback
+    /// slots ask (std/ffi/callback_slots.velt, by `hookCall`), as they post with `sched_post`.
+    sched_foreign => lang_hooks_sched, "schedForeign", sig(() -> bool), prebuilt;
+    /// `(job, ctx)`: `job(ctx, cx)` run on worker 0 as a task of its own, from any thread
+    /// (sched_foreign.velt `post`): a `NativeCallback`'s queued calls.
+    sched_post => lang_hooks_sched, "schedPost", sig((usize, usize) -> void), prebuilt;
     /// `velt_rt_block_on`'s job: `(poll, state)`.
     sched_block_on => lang_hooks_sched, "schedBlockOn", sig((usize, usize, u64) -> void), lowered, prebuilt;
     /// Natively, in a program that lends the first thread to a foreign loop (#2187 step 9,
@@ -746,19 +754,6 @@ with_inspect_hooks! {
     // lang/typed_array/buffer_view.velt: the bytes of a typed array.
     /// The bytes a typed array or `DataView` passed to a C or host function views (`system_views.rs`).
     view_bytes => lang_typed_array_buffer_view, "viewBytes", sig((&BufferView) -> usize), lowered;
-
-    // ffi/ptr.velt: `Ptr<T>`, a C pointer, is `hir::TyKind::Ptr` (#3094); the declaration gives
-    // its name, documentation and statics (`velt_sema` `resolve.rs`).
-    ffi_ptr_type => ffi_ptr, "Ptr", type_kind;
-    /// A pointer as `console.log` and `inspect` show it, `Ptr(0x…)` (`velt_vir` `glue/format.rs`).
-    ffi_ptr_push => ffi_ptr, "ptrPush", sig((&mut string, u64) -> void), lowered;
-    // ffi/c_function.velt: `CFunction<F>`, a C function pointer, is `hir::TyKind::Ptr` of the
-    // function type `F` (#2187 step 5); the declaration gives its name and documentation.
-    ffi_c_function_type => ffi_c_function, "CFunction", type_kind;
-    // ffi/str_bytes.velt: the string whose bytes a `StrBytes` argument passes.
-    ffi_str_bytes_of => ffi_str_bytes, "strBytesOf", sig((move string) -> string), lowered;
-    // ffi/c_string.velt: the bytes a `CString` argument passes.
-    ffi_c_string_bytes => ffi_c_string, "cStringBytes", sig((&CString) -> [u8]), lowered;
 
     // host/host_ref.velt: a `HostRef` from and to a host function (velt_vir's lower/host.rs).
     /// The `HostRef` of the slot a host function returned.

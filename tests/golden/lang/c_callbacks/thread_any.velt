@@ -1,0 +1,45 @@
+// requires: unix
+// check: no leaks
+// A closure with captured state runs on a thread C starts (`NativeCallback` with
+// `thread: "any"`, #2187 step 5): `pthread_create`'s argument is the callback's user data, and
+// the closure owns what it captured, freed when the callback is disposed (`using`).
+import { CFunction, CallbackContext, NativeCallback, Out, Ptr } from "velt/ffi";
+
+type Start = (ctx: CallbackContext) => Ptr<void> | null;
+
+declare c("c") function pthread_create(
+  t: Out<u64>,
+  attr: null,
+  start: CFunction<Start>,
+  ctx: CallbackContext,
+): i32;
+declare c("c") function pthread_join(t: u64, result: Out<Ptr<void> | null>): i32;
+
+function sumOnCThread(xs: readonly i32[]): usize {
+  const words = xs.toSorted();
+  using cb = new NativeCallback<Start>(
+    () => {
+      let total: usize = 0;
+      for (const x of words) {
+        total += x as usize;
+      }
+      // SAFETY: never read through: the sum goes back as the thread's result.
+      return unsafe { Ptr.orNull<void>(total) };
+    },
+    { thread: "any" },
+  );
+  const t = new Out<u64>(0);
+  const result = new Out<Ptr<void> | null>(null);
+  // SAFETY: the thread runs the callback once and is joined before `cb` is disposed.
+  unsafe {
+    pthread_create(t, null, cb.fn, cb.context);
+    pthread_join(t.value, result);
+  }
+  console.log(`summed ${words.length} numbers on a C thread: ${Ptr.addressOf(result.value)}`);
+  return Ptr.addressOf(result.value);
+}
+
+function main() {
+  sumOnCThread([3, 1, 2]);
+  sumOnCThread([10, 20, 30, 40]);
+}

@@ -28,7 +28,8 @@
 // process's (sched_order.velt): the workers that park move their order on, and a task waiting
 // for its turn is rescued as any other.
 
-import { Ptr, export as cExport } from "velt/ffi";
+import { export as cExport } from "velt/ffi/export";
+import { Ptr } from "velt/ffi/ptr";
 import { exportedAddress, noInline } from "velt/lang/intrinsics";
 import * as r from "#reactor";
 import * as th from "#sched-thread";

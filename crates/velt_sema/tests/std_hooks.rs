@@ -31,7 +31,8 @@ const LOADS_ALL: &str = "import \"velt/lang/this_fn\";\nimport \"velt/lang/this_
     import \"velt/lang/hooks/tuple_elements\";\n\
     import \"velt/test/registry\";\nimport \"velt/test/run\";\nimport \"velt/host/promise\";\n\
     import \"velt/ffi/ptr\";\nimport \"velt/ffi/str_bytes\";\nimport \"velt/ffi/c_string\";\n\
-    import \"velt/ffi/export\";\n\
+    import \"velt/ffi/export\";\nimport \"velt/ffi/c_function\";\n\
+    import \"velt/ffi/native_callback\";\n\
     import \"velt/lang/hooks/locale_compare\";\nimport \"velt/lang/hooks/sched\";\n\
     import \"velt/lang/hooks/locale_case\";\n\
     import \"velt/lang/hooks/clock\";\n\
@@ -436,7 +437,7 @@ fn every_hook_resolves_with_its_signature() {
 /// Lazy std checks the lowered hooks of the values a program has: lowering calls them
 /// (`velt_common` `hook_sig.rs`). This program holds an `any`, arrays and functions, and has no
 /// class object, no reference to a host value, no `**`, no `catchUnwind`, no weak collection, no
-/// `RwLock`, no tuple converted to or from `any` and
+/// `RwLock`, no tuple converted to or from `any`, no `NativeCallback` and
 /// no `get message()` on an error class, which the unchecked hooks wait for. Its `any` may hold a float, so the float writers are
 /// checked (`TextFloat`).
 #[test]
@@ -472,6 +473,12 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             // (`Construct::ErrorMessage`).
             "error_message",
             "host_ref_handle",
+            // velt/ffi's callback slots: a `NativeCallback` (`Construct::NativeCallback`).
+            "ffi_callback_enter",
+            "ffi_callback_leave",
+            "ffi_callback_publish",
+            // A thunk's wait for output (`Construct::CFunction`, `NativeCallback`).
+            "await_output",
             "class_object",
             "class_object_statics",
             "rw_read",

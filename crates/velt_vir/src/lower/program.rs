@@ -295,6 +295,8 @@ impl<'h> Cx<'h> {
                 | Work::StaticsDrop
                 | Work::CExport(_)
                 | Work::CThunk(..)
+                | Work::CTrampoline(..)
+                | Work::CDrain(..)
                 | Work::AddressThunk(..)
                 | Work::ArrayGrow
                 | Work::ArrayTooLong

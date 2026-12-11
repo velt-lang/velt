@@ -2,7 +2,7 @@
 // (sched_node.velt; rt_abi_async.md §1): C calls these, from any thread. A wake puts the node
 // once among its task's woken nodes (holding a reference) and wakes the task.
 
-import { export as cExport } from "velt/ffi";
+import { export as cExport } from "velt/ffi/export";
 import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
 import * as lk from "./sched_lock";
