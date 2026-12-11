@@ -1,0 +1,5 @@
+k,dz,gz,sz,da,ga,sa,db,gb,sb
+k,dx,gx,sx,dy,gy,sy
+x,y undefined 5 k,dx,dy,gx,gy
+z,a,b k,dz,da,db
+k,da,ga,sa,dhidden false

@@ -233,7 +233,7 @@ export class Record<K, V> {
   /** Whether the record has the key `key` (the compiler calls it for `k in r`). */
   [RECORD_HAS](key: K): bool {
     if (recordViewIs(this)) {
-      return recordViewHas(this, key);
+      return recordViewHas(this, key, false);
     }
     return this.entries.has(key);
   }
@@ -254,13 +254,15 @@ export class Record<K, V> {
   /** `{ ...other }`: every entry of `other`, later entries replacing earlier ones. */
   [RECORD_EXTEND](other: Record<K, V>) {
     if (recordViewIs(this) && recordViewIs(other)) {
-      // View to view (a proxy's traps run): each key read, then written, as in Node.
-      for (const k of other[RECORD_KEY_NAMES]()) {
-        const v = recordViewGet(other, k);
-        if (v !== undefined) {
-          recordViewSet(this, k, v);
-        } else if (recordViewHas(other, k)) {
-          recordViewSet(this, k, v as V);
+      // View to view, as in Node: the own keys, then each key's descriptor, value and write.
+      for (const k of other.ownKeys()) {
+        if (recordViewHas(other, k, true)) {
+          const v = recordViewGet(other, k);
+          if (v !== undefined) {
+            recordViewSet(this, k, v);
+          } else {
+            recordViewSet(this, k, v as V);
+          }
         }
       }
     } else {
@@ -268,8 +270,7 @@ export class Record<K, V> {
       // Into a view, each entry to its source.
       const copied = !recordViewIs(this) && mapCopyFrom(this.entries, other.entries);
       if (copied) {
-        // Into a record that never held a key: the same entries in the same order, so the same
-        // keys are array indices.
+        // Into a record that never held a key: the same entries, order and array-index keys.
         this.unordered = this.unordered || other.unordered;
       } else {
         // One by one (a view's mirror, just rebuilt, is in its source's order).
@@ -286,6 +287,14 @@ export class Record<K, V> {
         this[RECORD_PUT_SYM](s, v);
       }
     }
+  }
+
+  /** A view's own string keys (with the fallback, `string[]` results stay unboxed). */
+  private ownKeys(): string[] {
+    if (recordViewIs(this)) {
+      return recordViewKeys(this, true);
+    }
+    return this[RECORD_KEY_NAMES]();
   }
 
   /** `{ ...other }` of a record that may be `null` or `undefined`: nothing when it is. */
@@ -333,13 +342,10 @@ export class Record<K, V> {
     return this.entries[MAP_IS_NULL_PROTO]();
   }
 
-  /**
-   * `Object.keys(r)`: TypeScript lists an object's keys as strings, so a string enum key is
-   * listed as its value.
-   */
+  /** `Object.keys(r)`: as strings, so a string enum key is listed as its value. */
   [RECORD_KEY_NAMES](): string[] {
     if (recordViewIs(this)) {
-      return recordViewKeys(this);
+      return recordViewKeys(this, false);
     }
     if (!this.unordered) {
       return mapKeyNames(this.entries);

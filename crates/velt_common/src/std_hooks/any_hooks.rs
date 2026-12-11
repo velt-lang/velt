@@ -76,6 +76,8 @@ macro_rules! with_any_hooks {
             record_view_sync_all => lang_hooks_any_record, "recordViewSyncAll", sig(<A>(&RecordViewSource) -> Map(string, A)), lowered;
             /// `Object.keys` of a view's source.
             record_view_keys => lang_hooks_any_record, "recordViewKeys", sig((&RecordViewSource) -> [string]), lowered;
+            record_view_string_keys => lang_hooks_any_record, "recordViewStringKeys", sig((&any) -> [string]), lowered;
+            record_view_enumerable => lang_hooks_any_record, "recordViewEnumerable", sig((&any) -> bool), lowered;
             /// A value written to a view's source under one key (1), or, where a member of its fixed
             /// shape can't take it (the `i32`: what the source's own write answered), to the view's
             /// mirror brought up to date (0: the view is to become that copy). A key the shape has

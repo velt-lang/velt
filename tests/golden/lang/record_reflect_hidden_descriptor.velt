@@ -1,0 +1,29 @@
+// The descriptor of a record's data property defined not enumerable (or not writable), read
+// through `any` and through a proxy's trap: its own attributes, as `Object.keys` sees them.
+const t: Record<string, any> = { a: 1 };
+Object.defineProperty(t, "hidden", {
+  value: 9,
+  enumerable: false,
+  writable: true,
+  configurable: true,
+});
+Object.defineProperty(t, "fixed", {
+  value: 7,
+  enumerable: false,
+  writable: false,
+  configurable: false,
+});
+console.log(Object.keys(t).join());
+console.log(Object.getOwnPropertyDescriptor(t, "hidden"));
+const x: any = t;
+console.log(Reflect.getOwnPropertyDescriptor(x, "hidden"));
+console.log(Reflect.getOwnPropertyDescriptor(x, "fixed"));
+console.log(Reflect.getOwnPropertyDescriptor(x, "a"));
+const p: Record<string, any> = new Proxy(t, {
+  getOwnPropertyDescriptor(target: any, k: any) {
+    const d = Reflect.getOwnPropertyDescriptor(target, k);
+    console.log("trap", k, d === undefined ? "none" : d.enumerable);
+    return d;
+  },
+});
+console.log(Object.keys(p).join());

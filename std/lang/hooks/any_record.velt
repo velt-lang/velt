@@ -148,6 +148,30 @@ export function recordViewKeys(s: RecordViewSource): string[] {
 }
 
 /**
+ * The string keys of what a proxy source's `ownKeys` trap listed (`recordViewKeys` with `own`,
+ * velt_vir lower/record_view.rs): no descriptor is read.
+ */
+export function recordViewStringKeys(keys: any): string[] {
+  const out: string[] = [];
+  const n = keys.length as number;
+  for (let i = 0; i < n; i++) {
+    const k = keys[i];
+    if (typeof k == "string") {
+      out.push(k as string);
+    }
+  }
+  return out;
+}
+
+/**
+ * Whether what a proxy source's `getOwnPropertyDescriptor` trap answered is an enumerable
+ * property (`recordViewHas` with `enumerable`, velt_vir lower/record_view.rs).
+ */
+export function recordViewEnumerable(d: any): bool {
+  return d !== undefined && d.enumerable === true;
+}
+
+/**
  * The source's own entry `k`, or `undefined`: a member every object inherits (`toString`) only as
  * an own key, tested first (reading it is a method); any other key one read through `any`.
  */

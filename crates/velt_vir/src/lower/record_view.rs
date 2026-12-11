@@ -42,6 +42,7 @@ use super::boxing::Boxing;
 use super::glue::Glue;
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
+use super::record_view_own::literal_true;
 use super::{cint, unit, Cx, FnLower, Work};
 use crate::vir::{BinOp, BlockId, Callee, Const, Operand, Place, Proj, Rvalue, Ty};
 
@@ -104,7 +105,7 @@ impl Cx<'_> {
     }
 
     /// The hook class `RecordViewSource`, as a type.
-    fn view_source_ty(&mut self) -> Option<TyId> {
+    pub(super) fn view_source_ty(&mut self) -> Option<TyId> {
         let d: DefId = self.std_hook_if_loaded(VIEW_SOURCE)?;
         Some(self.intern(TyKind::Adt(d, vec![])))
     }
@@ -215,8 +216,15 @@ impl FnLower<'_, '_> {
                     }
                     Intrinsic::RecordViewHas => {
                         let out = Place::local(self.temp(Ty::Bool));
+                        // `enumerable`: a proxy source's descriptor (record_view_own.rs).
+                        let join = self.new_block();
+                        if literal_true(args.get(2)) {
+                            self.view_enumerable(&r, rty, &kp, &out, join);
+                        }
                         let key = ty::Str::arg(self.addr(kp));
                         hooks::record_view_has_one(self, src, key).emit_end_to(self, out.clone());
+                        self.goto(join);
+                        self.switch_to(join);
                         Operand::Copy(out)
                     }
                     Intrinsic::RecordViewIn => {
@@ -254,14 +262,21 @@ impl FnLower<'_, '_> {
                 }
             }
             Intrinsic::RecordViewKeys => {
-                let src = self.view_source_arg(&r, rty);
-                let keys = hooks::record_view_keys(self, src).emit_std(self);
-                // An owned value, which its user takes or the scope drops.
-                if let Operand::Copy(p) = &keys {
-                    let st = self.sub(ty);
-                    self.own_place(p.clone(), st);
+                let st = self.sub(ty);
+                let vt = self.cx.ty(st);
+                let out = Place::local(self.temp(vt));
+                // `own`: a proxy source's `ownKeys` trap (record_view_own.rs).
+                let join = self.new_block();
+                if literal_true(args.get(1)) {
+                    self.view_own_keys(&r, rty, &out, join);
                 }
-                keys
+                let src = self.view_source_arg(&r, rty);
+                hooks::record_view_keys(self, src).emit_end_to(self, out.clone());
+                self.goto(join);
+                self.switch_to(join);
+                // An owned value, which its user takes or the scope drops.
+                self.own_place(out.clone(), st);
+                Operand::Copy(out)
             }
             _ => {
                 self.when_view(&r, rty, |lw, s, mirror| lw.view_resync(s, mirror, rty));
@@ -277,7 +292,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The source of the view of type `rty` at `r`, as an `any`.
-    fn view_target(&mut self, r: &Place, rty: TyId, sty: TyId) -> Place {
+    pub(super) fn view_target(&mut self, r: &Place, rty: TyId, sty: TyId) -> Place {
         let word = Operand::Copy(self.field_place(r, rty, VIEW_FIELD));
         let src = self.rvalue_temp(Ty::Ptr, Rvalue::Cast(word, Ty::Ptr));
         let sp = self.record_place(src);
