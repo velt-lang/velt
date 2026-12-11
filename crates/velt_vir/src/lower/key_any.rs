@@ -32,7 +32,12 @@ impl FnLower<'_, '_> {
     /// proxy's `get` trap's error goes where an `any`'s read sends it only where velt_sema
     /// counted it, as for a typed proxy's field read (`proxy_field_src`); elsewhere the read
     /// runs in the slot, where it is uncaught.
-    pub(super) fn key_read_any(&mut self, object: &hir::Expr, key: &hir::Expr, ty: TyId) -> Operand {
+    pub(super) fn key_read_any(
+        &mut self,
+        object: &hir::Expr,
+        key: &hir::Expr,
+        ty: TyId,
+    ) -> Operand {
         let routes = self.key_routes(velt_common::std_key!(proxy_get));
         let v = self.key_read_in(object, key, ty);
         self.proxy_routes = routes;
@@ -104,12 +109,7 @@ impl FnLower<'_, '_> {
         self.own_value(Operand::Copy(Place::local(out)), fty)
     }
 
-    fn key_write_in(
-        &mut self,
-        object: &hir::Expr,
-        key: &hir::Expr,
-        value: &hir::Expr,
-    ) -> Operand {
+    fn key_write_in(&mut self, object: &hir::Expr, key: &hir::Expr, value: &hir::Expr) -> Operand {
         let (data, desc) = self.any_receiver(object);
         match self.any_key(key) {
             AnyKey::Str(a) => self.any_set_named(&data, &desc, SetKey::Str(a), value),
