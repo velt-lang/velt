@@ -28,8 +28,14 @@ export function cStrToString(p: usize): string {
   return unsafe { readCString(ptrFromAddress<u8>(p)) };
 }
 
-/** The bytes of the `CStr` C passed at `p`, its NUL too: what a queued call's copy takes. */
+/**
+ * The bytes of the `CStr` C passed at `p`, its NUL too: what a queued call's copy takes (none
+ * for NULL, which the trampoline stops at before the copy).
+ */
 export function cStrSize(p: usize): usize {
+  if (p === 0) {
+    return 0;
+  }
   // SAFETY: as `cStrToString`.
   return unsafe { strlen$cstr(ptrFromAddress<u8>(p)) } + 1;
 }

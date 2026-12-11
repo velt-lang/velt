@@ -7,10 +7,11 @@
 //! The trampoline (`Work::CTrampoline`, `F`'s C signature, `stops_unwind`) passes the context, a
 //! key, to std's `callbackEnter` (std/ffi/callback_slots.velt), which answers with the callback's
 //! slot, to run its closure now (then `callbackLeave`); with a queued call's entry + 1, whose
-//! argument words it fills before `callbackPublish`; or with 0, a dropped call. A queued call's
-//! `CStr` arguments are copied into the bytes it reserved with its entry (`callbackBytes`), and
-//! its words point at the copies. The closure is the
-//! function value at slot + 16 (code, environment), called as any function value is. An error it
+//! argument words it fills before `callbackPublish`; or with 0, a dropped call. A call to queue
+//! with `CStr` arguments is answered 1: the trampoline sizes its strings, reserves its entry and
+//! their bytes with `callbackQueue`, copies them there (`callbackBytes`) and points its words at
+//! the copies. The closure is the function value at slot + 16 (code, environment), called as any
+//! function value is. An error it
 //! throws is reported as uncaught and ends the process, as for a `CFunction` (c_thunk.rs).
 //!
 //! The drain entry (`Work::CDrain`, `(slot, entry, _)`) is what std's drain task calls, with the
@@ -89,66 +90,74 @@ impl<'c, 'h> FnLower<'c, 'h> {
             .filter(|&i| i != k)
             .map(|i| Operand::Copy(Place::local(locals[i])))
             .collect();
-        // A `CStr` (the closure takes a `string`) is checked first. A `void` `F`'s call may be
-        // queued, with its strings copied into the ring: their sizes are what it reserves.
         let strs: Vec<bool> = cparams
             .iter()
             .map(|&t| matches!(lw.cx.kind(t), TyKind::Str))
             .collect();
-        let mut sizes = vec![None; args.len()];
-        let mut bytes = cint(0, Ty::U64);
-        for (i, a) in args.iter().enumerate().filter(|&(i, _)| strs[i]) {
-            lw.stop_if_null(
-                a.clone(),
-                "C passed NULL for a `CStr` parameter of a NativeCallback",
-            );
-            if vret != Ty::Unit {
-                continue;
-            }
-            let p = lw.rvalue_temp(Ty::U64, Rvalue::Cast(a.clone(), Ty::U64));
-            let n =
-                hooks::ffi_c_str_size(&mut lw, hooks::Construct::NativeCallback, ty::USize::arg(p))
-                    .emit(&mut lw)
-                    .op();
-            bytes = lw.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Add, bytes, n.clone()));
-            sizes[i] = Some(n);
-        }
+        // A `void` `F`'s call may be queued, with its `CStr`s copied into the ring: then
+        // `callbackEnter` answers 1 (`SIZE_FIRST`, std/ffi/callback_slots.velt), and their sizes
+        // are reserved with `callbackQueue`. A call run now sizes nothing.
+        let sized = vret == Ty::Unit && strs.contains(&true);
         let r = hooks::ffi_callback_enter(
             &mut lw,
             hooks::Construct::NativeCallback,
             ty::USize::arg(key.clone()),
-            ty::USize::arg(bytes),
+            ty::USize::arg(cint(sized as i128, Ty::U64)),
         )
         .emit(&mut lw)
         .op();
-        let zero = lw.rvalue_temp(
-            Ty::Bool,
-            Rvalue::Binary(BinOp::Eq, r.clone(), cint(0, Ty::U64)),
-        );
-        let (dropped, given) = (lw.new_block(), lw.new_block());
-        lw.branch(zero, dropped, given);
-        // A dropped call (its ring was full): nothing runs; only a `void` `F` is queued.
-        lw.switch_to(dropped);
         let none = match vret {
             Ty::Unit => unit(),
             t => cint(0, t),
         };
-        lw.terminate(Terminator::Return(none.clone()));
-        lw.switch_to(given);
-        let low = lw.rvalue_temp(
-            Ty::U64,
-            Rvalue::Binary(BinOp::BitAnd, r.clone(), cint(1, Ty::U64)),
-        );
-        let queued = lw.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, low, cint(0, Ty::U64)));
+        lw.return_if_zero(r.clone(), none.clone());
         let (queue, now) = (lw.new_block(), lw.new_block());
+        let queued = match sized {
+            true => Rvalue::Binary(BinOp::Eq, r.clone(), cint(1, Ty::U64)),
+            false => {
+                let low = lw.rvalue_temp(
+                    Ty::U64,
+                    Rvalue::Binary(BinOp::BitAnd, r.clone(), cint(1, Ty::U64)),
+                );
+                Rvalue::Binary(BinOp::Ne, low, cint(0, Ty::U64))
+            }
+        };
+        let queued = lw.rvalue_temp(Ty::Bool, queued);
         lw.branch(queued, queue, now);
         lw.switch_to(queue);
-        let e = lw.rvalue_temp(
-            Ty::U64,
-            Rvalue::Binary(BinOp::Sub, r.clone(), cint(1, Ty::U64)),
-        );
+        let mut sizes = vec![None; args.len()];
+        let e1 = match sized {
+            true => {
+                let mut bytes = cint(0, Ty::U64);
+                for (i, a) in args.iter().enumerate().filter(|&(i, _)| strs[i]) {
+                    let p = lw.rvalue_temp(Ty::U64, Rvalue::Cast(a.clone(), Ty::U64));
+                    let n = hooks::ffi_c_str_size(
+                        &mut lw,
+                        hooks::Construct::NativeCallback,
+                        ty::USize::arg(p),
+                    )
+                    .emit(&mut lw)
+                    .op();
+                    bytes = lw.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Add, bytes, n.clone()));
+                    sizes[i] = Some(n);
+                }
+                let e1 = hooks::ffi_callback_queue(
+                    &mut lw,
+                    hooks::Construct::NativeCallback,
+                    ty::USize::arg(key.clone()),
+                    ty::USize::arg(bytes),
+                )
+                .emit(&mut lw)
+                .op();
+                lw.return_if_zero(e1.clone(), none.clone());
+                lw.stop_if_null_c_strs(&args, &strs);
+                e1
+            }
+            false => r.clone(),
+        };
+        let e = lw.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Sub, e1, cint(1, Ty::U64)));
         // A `CStr`'s word is its copy in the call's bytes, which the drain reads.
-        let mut dst = match sizes.iter().any(Option::is_some) {
+        let mut dst = match sized {
             true => Some(
                 hooks::ffi_callback_bytes(
                     &mut lw,
@@ -191,6 +200,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         .emit(&mut lw);
         lw.terminate(Terminator::Return(none));
         lw.switch_to(now);
+        lw.stop_if_null_c_strs(&args, &strs);
         // A `CStr`: copied, lent to the closure and dropped after it (c_thunk.rs `c_str_copy`).
         let mut copies = vec![];
         let mut wide = vec![];
@@ -266,6 +276,28 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let mut func = lw.finish(sym, params, Ty::Unit);
         func.stops_unwind = true;
         func
+    }
+
+    /// Returns `none` when `v` is 0 (a dropped call: nothing runs, and only a `void` `F` is
+    /// queued), else goes on.
+    fn return_if_zero(&mut self, v: Operand, none: Operand) {
+        let zero = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, v, cint(0, Ty::U64)));
+        let (dropped, given) = (self.new_block(), self.new_block());
+        self.branch(zero, dropped, given);
+        self.switch_to(dropped);
+        self.terminate(Terminator::Return(none));
+        self.switch_to(given);
+    }
+
+    /// Stops the program for a NULL `CStr` among `args` (`strs`), once its call runs or is
+    /// queued: a dropped call reads none.
+    fn stop_if_null_c_strs(&mut self, args: &[Operand], strs: &[bool]) {
+        for (a, _) in args.iter().zip(strs).filter(|&(_, &s)| s) {
+            self.stop_if_null(
+                a.clone(),
+                "C passed NULL for a `CStr` parameter of a NativeCallback",
+            );
+        }
     }
 
     /// `v`, a C argument of C type `ct`, as the Velt value of type `pt` (a 32-bit `size_t` widened

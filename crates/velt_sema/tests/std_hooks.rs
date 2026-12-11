@@ -475,6 +475,7 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             "host_ref_handle",
             // velt/ffi's callback slots: a `NativeCallback` (`Construct::NativeCallback`).
             "ffi_callback_enter",
+            "ffi_callback_queue",
             "ffi_callback_bytes",
             "ffi_callback_leave",
             "ffi_callback_publish",

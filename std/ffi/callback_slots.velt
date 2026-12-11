@@ -225,13 +225,16 @@ function give(s: usize): void {
   }
 }
 
+/** What `callbackEnter` answers for a call to queue whose strings the trampoline sizes first. */
+const SIZE_FIRST: usize = 1;
+
 /**
  * The trampoline's first step for a call with context `key`: the slot, to call its closure now
  * (and `callbackLeave` after); a queued call's entry + 1, to fill and publish; or 0 when the
- * call is dropped (its ring or its bytes are full). `bytes`: what a queued call's `CStr`
- * arguments need, copied into the ring (`callbackBytes`).
+ * call is dropped (its ring is full). For a call with `CStr` arguments (`strings` not 0), a call
+ * to queue is `SIZE_FIRST` instead: the trampoline sizes its strings, then `callbackQueue`.
  */
-export function callbackEnter(key: usize, bytes: usize): usize {
+export function callbackEnter(key: usize, strings: usize): usize {
   const s = live(key);
   const flags = load32(s + 56);
   if (foreign()) {
@@ -241,8 +244,10 @@ export function callbackEnter(key: usize, bytes: usize): usize {
       panic(
         "a C thread called a NativeCallback whose function returns a value: only a `void` one is queued to the program, and one made with `{ thread: \"any\" }` runs on C's thread",
       );
+    } else if (strings !== 0) {
+      return SIZE_FIRST;
     } else {
-      return queue(s, key, bytes);
+      return queue(s, key, 0);
     }
   }
   take(s);
@@ -252,6 +257,15 @@ export function callbackEnter(key: usize, bytes: usize): usize {
     panic("C called a NativeCallback after it was disposed: C must stop calling it first");
   }
   return s;
+}
+
+/**
+ * A call `callbackEnter` answered `SIZE_FIRST`, queued with `bytes` for its strings: its entry +
+ * 1, or 0 when it is dropped (the ring or its bytes are full, or the callback was disposed).
+ */
+export function callbackQueue(key: usize, bytes: usize): usize {
+  // `callbackEnter` checked the key; a disposal since is a drop (`queue`).
+  return queue(slotAt((key & 0xffffffff) - 1, false), key, bytes);
 }
 
 /** Where the bytes of queued call `e` (from `callbackEnter`, - 1) start: its strings' copies. */
