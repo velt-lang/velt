@@ -10,6 +10,7 @@
 // is read by the name, as before, and a proxy's trap sees the symbol, as in JavaScript.
 
 import { PropertyDescriptor, Proxy, ProxyHandler, Reflect, symbolKeyName } from "velt/lang/proxy";
+import { proxyKey, proxyKeyText } from "velt/lang/proxy/keys";
 import {
   anyDeleteMember,
   anyEntries,
@@ -23,6 +24,7 @@ import { arrayIndex } from "velt/lang/hooks/record";
 import { noteStdUse } from "velt/lang/intrinsics";
 import {
   PROXY_DELETE,
+  PROXY_DELETE_PROPERTY,
   PROXY_GET,
   PROXY_GET_GETTER,
   PROXY_GET_OWN_PROPERTY_DESCRIPTOR,
@@ -147,6 +149,27 @@ export function anyDeleteProxy(o: any, k: any): boolean {
 }
 
 /**
+ * `anyDeleteProxy` in a function whose `catch` takes a `TypeError` (velt_vir
+ * `fault_variants.rs`, #3917): a `deleteProperty` trap answering `false` throws Node's
+ * `TypeError` instead of stopping.
+ */
+export function anyDeleteProxyOrThrow(o: any, k: any): boolean {
+  if (o instanceof Proxy) {
+    deleteOrThrow(o, k);
+    return true;
+  }
+  return anyDeleteProxy(o, k);
+}
+
+/** `delete p[k]` (strict code) of the proxy `p`: Node's `TypeError` when the trap answers `false`. */
+function deleteOrThrow(p: Proxy, k: any): void {
+  if (!p[PROXY_DELETE_PROPERTY](k)) {
+    const shown = proxyKeyText(proxyKey(k));
+    throw new TypeError(`'deleteProperty' on proxy: trap returned falsish for property '${shown}'`);
+  }
+}
+
+/**
  * `o.key` of a class getter `key` on a class instance brand that holds a typed proxy (velt_sema
  * `proxy_getters.rs`): the `get` trap's answer, where a trap that forwards the getter with
  * `Reflect.get(target, key, receiver)` stops (#1732).
@@ -214,18 +237,38 @@ export function anyDeleteKey(o: any, k: any): boolean {
 
 /** `o[KEY] = v` of an `any` `o` with a symbol constant `KEY` naming the member `name`. */
 export function anySetSym(o: any, name: string, key: symbol, v: any): void {
+  if (!anySetSymDone(o, name, key, v)) {
+    panic(`TypeError: ${setFalsish(key)}`);
+  }
+}
+
+/**
+ * `anySetSym` in a function whose `catch` takes a `TypeError` (velt_vir `fault_variants.rs`,
+ * #3917): a `set` trap answering `false` throws Node's `TypeError` instead of stopping.
+ */
+export function anySetSymOrThrow(o: any, name: string, key: symbol, v: any): void {
+  if (!anySetSymDone(o, name, key, v)) {
+    throw new TypeError(setFalsish(key));
+  }
+}
+
+/** `anySetSym`'s write; `false` when a proxy's `set` trap answered `false`. */
+function anySetSymDone(o: any, name: string, key: symbol, v: any): boolean {
   const recv: any = o;
   if (o instanceof Proxy) {
-    if (!o[PROXY_SET](key, v, recv)) {
-      panic(`TypeError: 'set' on proxy: trap returned falsish for property '${String(key)}'`);
-    }
-    return;
+    return o[PROXY_SET](key, v, recv);
   }
   if (o instanceof Record) {
     o[RECORD_SYM_SET](key, v);
-    return;
+    return true;
   }
   o[name] = v;
+  return true;
+}
+
+/** Node's message for a `set` trap answering `false` for `key`. */
+function setFalsish(key: symbol): string {
+  return `'set' on proxy: trap returned falsish for property '${String(key)}'`;
 }
 
 /** `KEY in o` of an `any` `o` with a symbol constant `KEY` naming the member `name`. */
@@ -250,6 +293,15 @@ export function anyDeleteSym(o: any, name: string, key: symbol): boolean {
   return anyDeleteMember(o, name);
 }
 
+/** `anyDeleteSym` where a `catch` takes a `TypeError` (see `anyDeleteProxyOrThrow`). */
+export function anyDeleteSymOrThrow(o: any, name: string, key: symbol): boolean {
+  if (o instanceof Proxy) {
+    deleteOrThrow(o, key);
+    return true;
+  }
+  return anyDeleteSym(o, name, key);
+}
+
 /** `Object.hasOwn(o, KEY)` of an `any` `o` with a symbol constant `KEY`. */
 export function anyHasOwnSym(o: any, name: string, key: symbol): boolean {
   if (o instanceof Proxy) {
@@ -264,13 +316,8 @@ export function anyHasOwnSym(o: any, name: string, key: symbol): boolean {
  * proxy is made.
  */
 export function proxyNewAny(target: any, handler: any): any {
-  if (
-    target === null ||
-    (typeof target !== "object" && typeof target !== "function") ||
-    handler === null ||
-    (typeof handler !== "object" && typeof handler !== "function")
-  ) {
-    panic("TypeError: Cannot create proxy with a non-object as target or handler");
+  if (!isObject(target) || !isObject(handler)) {
+    panic(`TypeError: ${NEW_PROXY}`);
   }
   const h: ProxyHandler<any> = {
     get:
@@ -305,6 +352,24 @@ export function proxyNewAny(target: any, handler: any): any {
         : undefined,
   };
   return new Proxy(target, h);
+}
+
+/**
+ * `proxyNewAny` in a function whose `catch` takes a `TypeError` (velt_vir `fault_variants.rs`,
+ * #3917): a target or handler that is no object throws Node's `TypeError` instead of stopping.
+ */
+export function proxyNewAnyOrThrow(target: any, handler: any): any {
+  if (!isObject(target) || !isObject(handler)) {
+    throw new TypeError(NEW_PROXY);
+  }
+  return proxyNewAny(target, handler);
+}
+
+const NEW_PROXY = "Cannot create proxy with a non-object as target or handler";
+
+/** Is `v` an object or a function (what a proxy's target and handler must be)? */
+function isObject(v: any): boolean {
+  return v !== null && (typeof v === "object" || typeof v === "function");
 }
 
 /**

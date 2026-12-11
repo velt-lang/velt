@@ -637,6 +637,17 @@ with_ffi_hooks! {
     any_delete_proxy => lang_hooks_proxy, "anyDeleteProxy", sig((&any, move any) -> bool);
     /// `delete o[KEY]` of an `any` with a symbol constant `KEY` (`velt_sema` `proxy.rs`).
     any_delete_sym => lang_hooks_proxy, "anyDeleteSym", sig((&any, move string, symbol) -> bool);
+    // The runtime faults' variants (`velt_vir` `fault_variants.rs`, #3917): each is called in
+    // place of the hook it names where a `catch` of the calling function takes what it throws,
+    // and throws Node's `TypeError` where the hook stops the program.
+    /// `any_delete_proxy`'s.
+    any_delete_proxy_or_throw => lang_hooks_proxy, "anyDeleteProxyOrThrow", sig((&any, move any) -> bool throws TypeError), lowered;
+    /// `any_delete_sym`'s.
+    any_delete_sym_or_throw => lang_hooks_proxy, "anyDeleteSymOrThrow", sig((&any, move string, symbol) -> bool throws TypeError), lowered;
+    /// `any_set_sym`'s.
+    any_set_sym_or_throw => lang_hooks_proxy, "anySetSymOrThrow", sig((move any, &string, symbol, move any) -> void throws TypeError), lowered;
+    /// `proxy_new_any`'s.
+    proxy_new_any_or_throw => lang_hooks_proxy, "proxyNewAnyOrThrow", sig((move any, move any) -> any throws TypeError), lowered;
     /// `Object.entries(o)` of an `any` that may be a proxy.
     any_entries_proxy => lang_hooks_proxy, "anyEntriesProxy", sig((move any) -> [tuple(string, any)]);
     /// Whether `for (const k in o)` of an `any` visits `k` at its turn (`for_in_proxy.rs`).
@@ -691,6 +702,15 @@ with_ffi_hooks! {
     array_method => lang_proxy_array, "ArrayMethod", class, lowered;
     /// `Array.prototype[key]` read through `any` (`velt_vir` `any_get_body`).
     array_prototype_member => lang_proxy_array_apply, "arrayPrototypeMember", sig((move string) -> any), lowered;
+    // `Reflect`'s runtime faults' variants (`velt_vir` `fault_variants.rs`, #3917), as above.
+    /// `Reflect.ownKeys`'s.
+    reflect_own_keys_or_throw => lang_proxy_reflect, "reflectOwnKeysOrThrow", sig((&any) -> [union(string, symbol)] throws TypeError), lowered;
+    /// `Reflect.deleteProperty`'s.
+    reflect_delete_property_or_throw => lang_proxy_reflect, "reflectDeletePropertyOrThrow", sig((&any, &any) -> bool throws TypeError), lowered;
+    /// `Reflect.getOwnPropertyDescriptor`'s.
+    reflect_get_own_property_descriptor_or_throw => lang_proxy_reflect, "reflectGetOwnPropertyDescriptorOrThrow", sig((&any, &any) -> or_undefined(object("{ value?: any, writable?: boolean, get?: any, set?: any, enumerable?: boolean, configurable?: boolean }")) throws TypeError), lowered;
+    /// `Reflect.defineProperty`'s.
+    reflect_define_property_or_throw => lang_proxy_reflect, "reflectDefinePropertyOrThrow", sig((&any, &any, &object("{ value?: any, writable?: boolean, get?: any, set?: any, enumerable?: boolean, configurable?: boolean }")) -> bool throws TypeError), lowered;
 
     // lang/this_fn: a function whose `this` is bound at the call (a global loaded on demand).
     /// `o.m(...args)` of a member read other than as a slot (`object_call_on.rs`, `this_fn_call.rs`).
@@ -787,6 +807,8 @@ pub use lookup::{find, is_lowered};
 mod on_demand;
 pub mod prebuilt;
 mod text_faults;
+mod fault_variants;
+pub use fault_variants::{fault_variant, FAULT_VARIANTS};
 pub use on_demand::*;
 pub use text_faults::{is_text_fault, TEXT_FAULTS};
 

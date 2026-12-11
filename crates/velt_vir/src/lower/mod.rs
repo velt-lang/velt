@@ -77,6 +77,7 @@ mod bits;
 mod boxes;
 mod boxing;
 mod field_absent;
+mod fault_variants;
 mod frozen_mark;
 mod kept;
 mod passes;

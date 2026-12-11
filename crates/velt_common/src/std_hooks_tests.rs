@@ -230,3 +230,17 @@ fn text_faults_are_hooks_that_throw() {
     assert!(!is_text_fault("std/lang/hooks/any_text::anyOwnFn"));
     assert!(!is_text_fault("anyText"));
 }
+
+#[test]
+fn fault_variants_are_hooks_named_as_the_table_names_them() {
+    // `fault_variants.rs` spells its names out: each variant is the hook of that name, and each
+    // function a hook of the table or one of `Reflect`'s methods.
+    use crate::std_hooks::{fault_variant, FAULT_VARIANTS};
+    let hooks: Vec<String> = HOOKS.iter().map(|h| h.qualified()).collect();
+    for (f, v) in FAULT_VARIANTS {
+        assert!(hooks.iter().any(|h| h == v), "{v}");
+        assert!(hooks.iter().any(|h| h == f) || f.starts_with("std/lang/proxy/reflect::Reflect."), "{f}");
+        assert_eq!(fault_variant(f), Some(v));
+    }
+    assert_eq!(fault_variant("std/lang/hooks/proxy::anyHasSym"), None);
+}
