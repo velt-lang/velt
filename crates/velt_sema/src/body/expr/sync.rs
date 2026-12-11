@@ -92,6 +92,20 @@ impl FnCx<'_, '_> {
         // function type without `throws`, which reports it, or makes a typed proxy's trap errors
         // uncaught. Unconverted, lowering would call it as a function that returns no error.
         let f = match self.cx.ty.kind(f.ty).clone() {
+            // Lowering passes the value as the first argument, which a function with a rest
+            // parameter (`(...xs: T[]) => R`) would take as its whole rest array.
+            TyKind::FnPtr { rest: true, .. } => {
+                self.cx.error(
+                    Diagnostic::error(
+                        format!("the function passed to `{name}` has a rest parameter"),
+                        f.span,
+                    )
+                    .with_note(format!(
+                        "it gets the locked value as its one argument; pass an arrow that calls it, `{name}((v) => f(v))`"
+                    )),
+                );
+                return self.error_expr(span);
+            }
             TyKind::FnPtr {
                 params,
                 ret,
