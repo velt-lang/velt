@@ -6,7 +6,8 @@
 //!
 //! - An entry is a std file as a load read it: its path below the std root, its size and
 //!   modification time then, the hash of its contents ([`vpm::probe::content_hash`], what a
-//!   build stamp notes of a file read), its source, its parse ([`velt_syntax::encode_module`])
+//!   build stamp notes of a file read), its source, its parse ([`velt_syntax::encode_module`]), the parse's skeleton
+//!   ([`crate::std_skeleton`], what a check that has std's unit on disk reads instead)
 //!   and whether its real path is the std root's real path joined with that path (no link on the
 //!   way, so the loader's file key needs no `realpath`).
 //! - An entry is served only while the file has the size and time it had: an edited std file
@@ -46,6 +47,7 @@ use velt_syntax::ast;
 
 use crate::paths::FileKeys;
 use crate::std_ast::NO_FILE;
+use crate::std_skeleton::skeleton;
 use crate::{LoadOptions, Loader, StdAstCache};
 
 /// The maps of entries by path below the std root: built and read at every load's start, so with
@@ -80,18 +82,22 @@ pub(crate) fn rel_below(root: &Path, path: &Path) -> Option<String> {
     (!out.is_empty()).then_some(out)
 }
 
+#[path = "std_snapshot_index.rs"]
+mod index;
 #[cfg(test)]
 #[path = "std_snapshot_tests.rs"]
 mod tests;
 #[path = "std_snapshot_unchanged.rs"]
 mod unchanged;
 
+use index::{open_index, put_bytes, read_at, ShippedId, Source};
+
 /// The cache's kind for the snapshot's own directory.
 const KIND: &str = "std-snapshot";
 /// A toolchain's snapshot of all of std, beside its std root (`<prefix>/std`), written when it
 /// is packaged ([`write_shipped`]) for the compiler's version ([`StdAstCache::version`]).
 const SHIPPED: &str = "lib/std-snapshot/std.snapshot";
-const MAGIC: &[u8; 8] = b"VELTSNP2";
+const MAGIC: &[u8; 8] = b"VELTSNP3";
 
 /// One file of the snapshot.
 #[derive(Clone)]
@@ -106,21 +112,44 @@ struct Entry {
     data: Data,
 }
 
-/// Where an entry's source and parse are: in a snapshot file (offset, lengths, CRC-32 of both;
-/// `shipped_file`: the toolchain's, else the cache's), or in memory (added by this load).
+/// Where an entry's skeleton ([`skeleton`], encoded), source and parse are: in a snapshot file,
+/// one after the other (offset, lengths, the CRC-32 of the skeleton and source and that of the
+/// source and parse, since a load reads one pair or the other, [`Part`]; `shipped_file`: the
+/// toolchain's, else the cache's), or in memory (added by this load).
 #[derive(Clone)]
 enum Data {
     InFile {
         at: u64,
+        skel: u32,
         src: u32,
         ast: u32,
+        skel_crc: u32,
         crc: u32,
         shipped_file: bool,
     },
     Added {
+        skel: Vec<u8>,
         src: String,
         ast: Vec<u8>,
     },
+}
+
+impl Data {
+    /// Source `src`, parsed as `module` in file `file`.
+    fn added(src: String, module: &ast::Module, file: FileId) -> Data {
+        Data::Added {
+            skel: velt_syntax::encode_module(&skeleton(module), file),
+            ast: velt_syntax::encode_module(module, file),
+            src,
+        }
+    }
+}
+
+/// What of an entry is read with its source: its parse, or its skeleton.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+    Parse,
+    Skeleton,
 }
 
 /// A shipped entry a load served ([`StdSnapshot::confirmed`]): the file's size and time, and
@@ -138,6 +167,8 @@ pub(crate) struct StdSnapshot {
     file_size: u64,
     compiler: Key,
     entries: HashMap<String, Entry>,
+    /// What a file served gives as its parse: its skeleton with [`LoadOptions::std_skeletons`].
+    part: Part,
     /// Parses of files served and not yet taken ([`Self::take_parse`]), by path below the root.
     served: RefCell<HashMap<String, Vec<u8>>>,
     /// Size and time of files read from disk, as checked before the read, by path below the root:
@@ -178,6 +209,7 @@ impl StdSnapshot {
             file_size: 0,
             compiler: cache.compiler,
             entries: HashMap::default(),
+            part: Part::Parse,
             served: RefCell::default(),
             missed: RefCell::default(),
             confirmed: RefCell::default(),
@@ -214,6 +246,11 @@ impl StdSnapshot {
         Some(snap)
     }
 
+    /// Serve files' skeletons as their parses, or their parses ([`LoadOptions::std_skeletons`]).
+    pub(crate) fn set_skeletons(&mut self, on: bool) {
+        self.part = if on { Part::Skeleton } else { Part::Parse };
+    }
+
     /// `path`'s path below the std root (`/`-separated), when it is the root as the load spells
     /// it followed by names, none `.` or `..` or empty. Read off the bytes: a load asks it of
     /// every std file several times, and `Path::strip_prefix` and `components` walked each path
@@ -225,6 +262,19 @@ impl StdSnapshot {
     /// The text of std file `path` when the snapshot holds it as it is on disk (noted as read
     /// for the build stamp), its parse kept for [`Self::take_parse`]; `None` to read the disk.
     pub(crate) fn read(&self, path: &Path) -> Option<String> {
+        let (rel, src, ast) = self.serve(path, self.part)?;
+        self.served.borrow_mut().insert(rel, ast);
+        Some(src)
+    }
+
+    /// [`Self::read`] without the file's parse.
+    pub(crate) fn read_unparsed(&self, path: &Path) -> Option<String> {
+        let (_, src, _) = self.serve(path, Part::Skeleton)?;
+        Some(src)
+    }
+
+    /// Serve std file `path`: its path below the root, its source and its `part`, encoded.
+    fn serve(&self, path: &Path, part: Part) -> Option<(String, String, Vec<u8>)> {
         let rel = self.rel(path)?;
         let now = vpm::probe::stat(path);
         // Before its bytes are looked at: a time that settles only later (by the build's end)
@@ -236,12 +286,12 @@ impl StdSnapshot {
         let hit = match entry {
             Some(e) if e.shipped => now.and_then(|now| {
                 self.by_bytes.set(self.by_bytes.get() + 1);
-                let (src, ast) = self.data(e)?;
+                let (src, ast) = self.data(e, part)?;
                 let bytes = std::fs::read(path).ok()?;
                 (bytes == src.as_bytes() && now.0 == bytes.len() as u64).then_some((src, ast))
             }),
             Some(e) => (now == Some((e.size, e.time)))
-                .then(|| self.data(e))
+                .then(|| self.data(e, part))
                 .flatten(),
             None => None,
         };
@@ -260,9 +310,8 @@ impl StdSnapshot {
         }
         vpm::probe::note_read(path, settled, entry.hash.clone());
         self.served_paths.borrow_mut().insert(rel.clone());
-        self.served.borrow_mut().insert(rel, ast);
         self.hits.set(self.hits.get() + 1);
-        Some(src)
+        Some((rel, src, ast))
     }
 
     /// The hash of std file `path`'s contents ([`vpm::probe::content_hash`]) when this load served
@@ -289,14 +338,20 @@ impl StdSnapshot {
         }
     }
 
-    /// An entry's source and parse; `None` when they cannot be read or fail their check.
-    fn data(&self, entry: &Entry) -> Option<(String, Vec<u8>)> {
+    /// An entry's source and its `part`, encoded; `None` when they cannot be read or fail their
+    /// check.
+    fn data(&self, entry: &Entry, part: Part) -> Option<(String, Vec<u8>)> {
         match &entry.data {
-            Data::Added { src, ast } => Some((src.clone(), ast.clone())),
+            Data::Added { src, skel, ast } => {
+                let bytes = if part == Part::Parse { ast } else { skel };
+                Some((src.clone(), bytes.clone()))
+            }
             &Data::InFile {
                 at,
+                skel,
                 src,
                 ast,
+                skel_crc,
                 crc,
                 shipped_file,
             } => {
@@ -304,17 +359,26 @@ impl StdSnapshot {
                     true => self.shipped.as_ref().map(|(f, n)| (f, *n))?,
                     false => (self.file.as_ref()?, self.file_size),
                 };
-                let end = at.checked_add(u64::from(src) + u64::from(ast))?;
+                // The skeleton and the source, or the source and the parse.
+                let (at, first, second, crc) = match part {
+                    Part::Skeleton => (at, skel, src, skel_crc),
+                    Part::Parse => (at.checked_add(u64::from(skel))?, src, ast, crc),
+                };
+                let end = at.checked_add(u64::from(first) + u64::from(second))?;
                 if end > file_size {
                     return None;
                 }
-                let mut buf = vec![0u8; src as usize + ast as usize];
+                let mut buf = vec![0u8; first as usize + second as usize];
                 read_at(file, &mut buf, at).ok()?;
                 if crc32fast::hash(&buf) != crc {
                     return None;
                 }
-                let ast = buf.split_off(src as usize);
-                Some((String::from_utf8(buf).ok()?, ast))
+                let rest = buf.split_off(first as usize);
+                let (src, bytes) = match part {
+                    Part::Skeleton => (rest, buf),
+                    Part::Parse => (buf, rest),
+                };
+                Some((String::from_utf8(src).ok()?, bytes))
             }
         }
     }
@@ -324,9 +388,9 @@ impl StdSnapshot {
         self.served.borrow_mut().remove(&self.rel(path)?)
     }
 
-    /// Keep std file `path`, read from disk as `src` and parsed as `ast` (encoded), when its time
-    /// was settled before the read ([`Self::read`]).
-    pub(crate) fn add(&mut self, path: &Path, src: &str, ast: Vec<u8>) {
+    /// Keep std file `path`, read from disk as `src` and parsed as `module` in file `file`, when
+    /// its time was settled before the read ([`Self::read`]).
+    pub(crate) fn add(&mut self, path: &Path, src: &str, module: &ast::Module, file: FileId) {
         let Some(rel) = self.rel(path) else {
             return;
         };
@@ -343,10 +407,7 @@ impl StdSnapshot {
             hash: vpm::probe::content_hash(src.as_bytes()),
             plain_key,
             shipped: false,
-            data: Data::Added {
-                src: src.to_string(),
-                ast,
-            },
+            data: Data::added(src.to_string(), module, file),
         };
         self.entries.insert(rel, entry);
         self.dirty = true;
@@ -402,25 +463,32 @@ impl StdSnapshot {
         let mut index: Vec<u8> = vec![];
         let mut count = 0u32;
         for (rel, entry) in items {
-            let (shipped_file, at, src, ast, crc) = match entry.data {
+            let (shipped_file, at, lens, crcs) = match entry.data {
                 // In the toolchain's file: pointed at, not copied (its offset is absolute).
                 Data::InFile {
                     at,
+                    skel,
                     src,
                     ast,
+                    skel_crc,
                     crc,
                     shipped_file: true,
-                } => (true, at, src, ast, crc),
+                } => (true, at, [skel, src, ast], [skel_crc, crc]),
                 _ => {
-                    let Some((src, ast)) = self.data(entry) else {
+                    let parsed = self.data(entry, Part::Parse);
+                    let (Some((src, ast)), Some((_, skel))) =
+                        (parsed, self.data(entry, Part::Skeleton))
+                    else {
                         continue;
                     };
-                    let at = data.len() as u64;
-                    let start = data.len();
+                    let at = data.len();
+                    data.extend_from_slice(&skel);
                     data.extend_from_slice(src.as_bytes());
                     data.extend_from_slice(&ast);
-                    let crc = crc32fast::hash(&data[start..]);
-                    (false, at, src.len() as u32, ast.len() as u32, crc)
+                    let (from_src, from_ast) = (skel.len(), skel.len() + src.len());
+                    let crcs = [&data[at..at + from_ast], &data[at + from_src..]];
+                    let lens = [skel.len(), src.len(), ast.len()].map(|n| n as u32);
+                    (false, at as u64, lens, crcs.map(crc32fast::hash))
                 }
             };
             put_bytes(&mut index, rel.as_bytes());
@@ -430,9 +498,9 @@ impl StdSnapshot {
             index.push(entry.plain_key as u8);
             index.push(shipped_file as u8);
             index.extend_from_slice(&at.to_le_bytes());
-            index.extend_from_slice(&src.to_le_bytes());
-            index.extend_from_slice(&ast.to_le_bytes());
-            index.extend_from_slice(&crc.to_le_bytes());
+            for n in lens.into_iter().chain(crcs) {
+                index.extend_from_slice(&n.to_le_bytes());
+            }
             count += 1;
         }
         let mut out = Vec::with_capacity(64 + index.len() + data.len());
@@ -493,10 +561,7 @@ pub fn write_shipped(std_root: &Path, version: Key, out_dir: &Path) -> Result<us
                 hash: vpm::probe::content_hash(src.as_bytes()),
                 plain_key: false,
                 shipped: false,
-                data: Data::Added {
-                    ast: velt_syntax::encode_module(&module, NO_FILE),
-                    src,
-                },
+                data: Data::added(src, &module, NO_FILE),
             };
             entries.insert(parts.join("/"), entry);
         }
@@ -510,6 +575,7 @@ pub fn write_shipped(std_root: &Path, version: Key, out_dir: &Path) -> Result<us
         file_size: 0,
         compiler: version,
         entries,
+        part: Part::Parse,
         served: RefCell::default(),
         missed: RefCell::default(),
         confirmed: RefCell::default(),
@@ -526,47 +592,11 @@ pub fn write_shipped(std_root: &Path, version: Key, out_dir: &Path) -> Result<us
     Ok(count)
 }
 
-/// Which snapshot file is read: the toolchain's ([`Entry::shipped`]), or the cache's, with the
-/// identity of the toolchain's snapshot this load has (its entries that point into another are
-/// left out).
-#[derive(Clone, Copy)]
-enum Source {
-    Shipped,
-    Cache(ShippedId),
-}
-
-/// A toolchain snapshot's identity: its size and its index's CRC-32. Each entry's CRC is checked
-/// on every read too; this keeps entries that point into a reinstalled or rewritten toolchain
-/// snapshot from being tried (each such read would fail its check and be read from disk, not
-/// served from the toolchain's entry of the file).
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct ShippedId {
-    size: u64,
-    crc: u32,
-}
-
-impl ShippedId {
-    /// No toolchain snapshot: nothing points into it.
-    const NONE: ShippedId = ShippedId { size: 0, crc: 0 };
-}
-
-/// The file at `path`, its size, identity ([`ShippedId`]) and entries, when it is a snapshot of
-/// compiler `compiler` whose index passes its check.
-fn open_index(
-    path: &Path,
-    compiler: &Key,
-    source: Source,
-) -> Option<(File, u64, ShippedId, HashMap<String, Entry>)> {
-    let file = File::open(path).ok()?;
-    let (crc, entries) = read_index(&file, compiler, source)?;
-    let size = file.metadata().map_or(0, |m| m.len());
-    Some((file, size, ShippedId { size, crc }, entries))
-}
-
 /// The snapshot of a load with the build cache and a std root, its plain file keys given to
 /// `keys`.
 pub(crate) fn open_for(opts: &LoadOptions<'_>, keys: &mut FileKeys) -> Option<StdSnapshot> {
-    let snap = StdSnapshot::open(opts.std_ast_cache?, opts.std_root.as_deref()?)?;
+    let mut snap = StdSnapshot::open(opts.std_ast_cache?, opts.std_root.as_deref()?)?;
+    snap.set_skeletons(opts.std_skeletons);
     // The entries whose real path is the root's joined with theirs.
     let plain = (snap.entries.iter()).filter(|(_, e)| e.plain_key);
     keys.plain_std(
@@ -620,14 +650,13 @@ impl Loader<'_, '_> {
         {
             // File 0's empty spans at 0 would be stored as `Span::DUMMY`: stored as parsed for
             // no file instead (as `std_ast` does).
-            let bytes = match file {
+            match file {
                 FileId(0) => {
                     let (m, _) = crate::std_ast::parse_source(NO_FILE, src, plain_ts);
-                    velt_syntax::encode_module(&m, NO_FILE)
+                    snap.add(path, src, &m, NO_FILE);
                 }
-                _ => velt_syntax::encode_module(&module, file),
-            };
-            snap.add(path, src, bytes);
+                _ => snap.add(path, src, &module, file),
+            }
         }
         self.diags.extend(diags);
         module
@@ -643,7 +672,7 @@ impl Loader<'_, '_> {
         }
         let (module, diags) = self.std_parser.parse(NO_FILE, src, false, true);
         if let Some(snap) = self.snapshot.as_mut().filter(|_| diags.is_empty()) {
-            snap.add(path, src, velt_syntax::encode_module(&module, NO_FILE));
+            snap.add(path, src, &module, NO_FILE);
         }
         module
     }
@@ -654,147 +683,5 @@ impl Loader<'_, '_> {
 impl Drop for StdSnapshot {
     fn drop(&mut self) {
         self.save();
-    }
-}
-
-fn put_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
-    out.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
-    out.extend_from_slice(bytes);
-}
-
-/// A little-endian reader over a byte slice.
-struct Reader<'b> {
-    bytes: &'b [u8],
-}
-
-impl<'b> Reader<'b> {
-    fn take(&mut self, n: usize) -> Option<&'b [u8]> {
-        if self.bytes.len() < n {
-            return None;
-        }
-        let (head, rest) = self.bytes.split_at(n);
-        self.bytes = rest;
-        Some(head)
-    }
-    fn u32(&mut self) -> Option<u32> {
-        Some(u32::from_le_bytes(self.take(4)?.try_into().ok()?))
-    }
-    fn u64(&mut self) -> Option<u64> {
-        Some(u64::from_le_bytes(self.take(8)?.try_into().ok()?))
-    }
-    fn u128(&mut self) -> Option<u128> {
-        Some(u128::from_le_bytes(self.take(16)?.try_into().ok()?))
-    }
-    fn bytes(&mut self) -> Option<&'b [u8]> {
-        let n = self.u32()? as usize;
-        self.take(n)
-    }
-}
-
-/// The index's CRC-32 and the entries of snapshot file `file` (read as `source`), when it is
-/// one of compiler `compiler` and its index passes its check. Offsets come out absolute.
-fn read_index(
-    file: &File,
-    compiler: &Key,
-    source: Source,
-) -> Option<(u32, HashMap<String, Entry>)> {
-    let shipped = matches!(source, Source::Shipped);
-    let size = file.metadata().ok()?.len();
-    let mut head = vec![0u8; 8 + 32 + 4 + velt_syntax::AST_FORMAT.len() + 4 + 8 + 4 + 8 + 4];
-    read_at(file, &mut head, 0).ok()?;
-    let mut r = Reader { bytes: &head };
-    if r.take(8)? != MAGIC || r.take(32)? != compiler.0 || r.bytes()? != velt_syntax::AST_FORMAT {
-        return None;
-    }
-    let count = r.u32()?;
-    let len = r.u64()?;
-    let crc = r.u32()?;
-    let points_into = ShippedId {
-        size: r.u64()?,
-        crc: r.u32()?,
-    };
-    // Entries in the toolchain's snapshot are served only from the one they were written
-    // against.
-    let pointing_kept = match source {
-        Source::Cache(id) => id != ShippedId::NONE && id == points_into,
-        Source::Shipped => false,
-    };
-    // The header has no check of its own: lengths beyond the file are a damaged one.
-    if len > size.saturating_sub(head.len() as u64) {
-        return None;
-    }
-    let mut index = vec![0u8; usize::try_from(len).ok()?];
-    read_at(file, &mut index, head.len() as u64).ok()?;
-    if crc32fast::hash(&index) != crc {
-        return None;
-    }
-    let base = head.len() as u64 + len;
-    let mut r = Reader { bytes: &index };
-    let mut out = HashMap::with_capacity_and_hasher(
-        (count as usize).min(index.len() / 64),
-        Default::default(),
-    );
-    for _ in 0..count {
-        let rel = std::str::from_utf8(r.bytes()?).ok()?.to_string();
-        let size = r.u64()?;
-        let time = r.u128()?;
-        let hash = std::str::from_utf8(r.bytes()?).ok()?.to_string();
-        // A shipped file's key is the installed tree's, which the packaged one says nothing of.
-        let plain_key = r.take(1)?[0] == 1 && !shipped;
-        // In the toolchain's file: its own entries, and the cache's that point into it.
-        let pointing = r.take(1)?[0] == 1;
-        let at = r.u64()?;
-        let (src, ast, crc) = (r.u32()?, r.u32()?, r.u32()?);
-        if pointing && !pointing_kept {
-            continue;
-        }
-        let data = Data::InFile {
-            at: if pointing { at } else { base + at },
-            src,
-            ast,
-            crc,
-            shipped_file: shipped || pointing,
-        };
-        out.insert(
-            rel,
-            Entry {
-                size,
-                time,
-                hash,
-                plain_key,
-                shipped,
-                data,
-            },
-        );
-    }
-    // The count is in the header too: the index must hold exactly that many entries.
-    r.bytes.is_empty().then_some((crc, out))
-}
-
-/// Fill `buf` from `file` at offset `at`.
-fn read_at(file: &File, buf: &mut [u8], at: u64) -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::FileExt::read_exact_at(file, buf, at)
-    }
-    #[cfg(windows)]
-    {
-        let mut done = 0;
-        while done < buf.len() {
-            let n =
-                std::os::windows::fs::FileExt::seek_read(file, &mut buf[done..], at + done as u64)?;
-            if n == 0 {
-                return Err(std::io::ErrorKind::UnexpectedEof.into());
-            }
-            done += n;
-        }
-        Ok(())
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        use std::io::{Read, Seek, SeekFrom};
-        let mut f = file;
-        f.seek(SeekFrom::Start(at))?;
-        f.read_exact(buf)
     }
 }
