@@ -1,0 +1,10 @@
+// A generic function widening the function it gets: an error where the program gives it a function
+// hidden into that type, at a type no rest array holds (a `Request` holds a lock).
+function pass<T>(h: (r: T) => string): (r: T, x: number) => string {
+  return h;
+}
+
+function main() {
+  const f: (r: Request) => string = (r: Request, x = 3) => `${r.url} ${x}`;
+  console.log(pass(f)(new Request("http://h/"), 1));
+}

@@ -75,6 +75,23 @@ class Route {
   constructor(public run: Handler) {}
 }
 
+// Generic over what the handler takes.
+class Router<C> {
+  handlers: ((c: C, n: number) => string)[] = [];
+
+  use(h: (c: C) => string): void {
+    this.handlers.push(h);
+  }
+
+  run(make: () => C): string {
+    return this.handlers.map((h, i) => h(make(), i)).join(" ");
+  }
+}
+
+function counting<C>(next: (c: C) => string): (c: C, n: number) => string {
+  return next;
+}
+
 // The other types that don't convert.
 function counted(f: (m: Mutex<number>, by: number) => number): number {
   return f(new Mutex(40), 2);
@@ -94,7 +111,9 @@ async function main() {
   const none = (): Response => new Response("no parameter");
   console.log(await handle("/g", none));
   let changed = local;
-  if (none().status === 200) changed = prefixed("changed");
+  if (none().status === 200) {
+    changed = prefixed("changed");
+  }
   console.log(await handle("/h", changed));
 
   // Called for.
@@ -109,7 +128,9 @@ async function main() {
   console.log(await handle("/n", logged(later("wrapped"))));
   console.log(await handle("/o", logged(logged(prefixed("twice")))));
   const routes: Handler[] = [local, task, prefixed("listed")];
-  for (const r of routes) console.log(await handle("/p", r));
+  for (const r of routes) {
+    console.log(await handle("/p", r));
+  }
   const byPath = new Map<string, Handler>([["/q", local]]);
   byPath.set("/q", prefixed("mapped"));
   console.log(await handle("/q", byPath.get("/q") ?? task));
@@ -130,4 +151,12 @@ async function main() {
     throw new Error(path(req));
   };
   console.log(await tried(broken));
+
+  const router = new Router<Request>();
+  const url = (req: Request): string => path(req);
+  router.use(url);
+  router.use((req) => `${req.method} ${path(req)}`);
+  console.log(router.run(() => new Request("http://localhost/x")));
+  console.log(counting(url)(new Request("http://localhost/y"), 1));
+  console.log(counting((m: Mutex<number>): string => `${m.with((n) => n)}`)(new Mutex(3), 1));
 }
