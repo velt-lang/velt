@@ -2,8 +2,8 @@
 //! `velt_rt_free`; rt_abi.md "Memory") become calls of std's hooks for them
 //! (std/lang/hooks/heap.velt: mimalloc, with the zero-size and out-of-memory checks in Velt),
 //! which the backend inlines. Lowering puts the hooks in the program only when the build asks
-//! (`velt_vir::LowerOptions::heap_hooks`: every native build but the JIT's, every wasm32-wasip1
-//! build), so without them this does nothing. With std's checking allocator
+//! (`velt_vir::LowerOptions::heap_hooks`: every native build and `velt dev`'s JIT, every
+//! wasm32-wasip1 build), so without them this does nothing. With std's checking allocator
 //! (`LowerOptions::heap_checks`) every call of std's `endProcess` (std/lang/hooks/exit.velt, out
 //! of line) becomes its `heapExit` too ([`exit_pair`]), which ends with the exit itself.
 //!

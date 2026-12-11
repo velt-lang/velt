@@ -659,7 +659,7 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   file. While the host runs, `-v` prints
   `velt: std's prebuilt hook library is linked and open` (or why not), and a reload that finds
   it open prints `velt: std's prebuilt hook library is open already`. The next start opens it.
-  The library calls the runtime inside `velt`,
+  The library calls the mimalloc inside `velt`,
   which exports the `velt_rt_*` symbols dynamically (veltc `build.rs`). The std files of the
   library's modules are watched as the program's are, so an edit of one reloads. No build cache,
   no library yet, a link that fails or a library that doesn't open: every module is a miss, and
@@ -794,7 +794,7 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   programs also run in a job object that ends them with the supervisor.
   - Default mode (every platform): each version is a `velt dev --host` child (**internal**, not for
     users) that compiles to VIR, JIT-compiles it with Cranelift (debug settings, no link, no new
-    executable) and runs it in-process with the runtime linked into `velt`; it reports its build
+    executable) and runs it in-process; it reports its build
     over the dev channel and starts only after the old version stopped (rt_abi_async.md §13).
     `--timings` breaks its `jit` stage into `compile`, `finalize`, `unwind` and
     `debug info`; `VELT_DEV_DEBUG_INFO=0` skips the debug-info image it registers for

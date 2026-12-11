@@ -304,7 +304,8 @@ impl<'h> Cx<'h> {
                 | Work::KeyOrderMove
                 | Work::Oob(_)
                 | Work::UndefinedIndex(..)
-        ) || !self.has_lock_set();
+        ) || !self.has_lock_set()
+            || self.found_by_symbol(&work);
         let work = self.generated_instance(work);
         let work = match (fixed, mode) {
             (true, _) | (false, M::Plain) => work,

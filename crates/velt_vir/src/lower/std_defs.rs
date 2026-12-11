@@ -152,6 +152,27 @@ impl<'h> Cx<'h> {
         }
     }
 
+    /// Is `work` one of the hooks the optimizer finds by their plain symbol (velt_opt
+    /// `heap_calls`: the allocator's, and the ends of the process)? They have one version, also
+    /// in a program with a lock set: none counts an object, and a version of another name
+    /// (`heapAlloc_K`) would not be found, so the program would call the runtime's allocator
+    /// and skip the checking allocator's end.
+    pub(super) fn found_by_symbol(&self, work: &super::Work) -> bool {
+        const HOOKS: [&str; 5] = [
+            velt_common::std_hook!(heap_alloc),
+            velt_common::std_hook!(heap_realloc),
+            velt_common::std_hook!(heap_free),
+            velt_common::std_hook!(heap_exit),
+            velt_common::std_hook!(process_exit),
+        ];
+        match work {
+            super::Work::Fn(d, targs) if targs.is_empty() => {
+                HOOKS.contains(&self.fn_def(*d).name.as_str())
+            }
+            _ => false,
+        }
+    }
+
     /// [`Self::std_hook_if_loaded`], and `None` too where sema left it unchecked.
     pub(super) fn std_hook_live(&self, name: &str) -> Option<DefId> {
         self.std_hook_if_loaded(name)

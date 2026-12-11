@@ -244,10 +244,19 @@ mod tests {
     /// come from std's hooks over mimalloc (the hooks' own calls of `mi_*`).
     #[test]
     fn a_jit_program_calls_no_runtime_allocator() {
+        let objects = "class P {\n  constructor(public x: number) {}\n}\nfunction main() {\n  \
+                       const a: P[] = [];\n  for (let i = 0; i < 3; i++) a.push(new P(i));\n  \
+                       console.log(a.length);\n}\n";
+        // Its functions have a version for the lock's read mode; the hooks don't.
+        let locked = "class Box {\n  items: number[][] = [[1]];\n}\nfunction main() {\n  \
+                      const rw = new RwLock(new Box());\n  \
+                      console.log(rw.read((b) => b.items.length));\n}\n";
+        calls_no_runtime_allocator(objects);
+        calls_no_runtime_allocator(locked);
+    }
+
+    fn calls_no_runtime_allocator(source: &str) {
         use velt_vir::vir::{Callee, Terminator};
-        let source = "class P {\n  constructor(public x: number) {}\n}\nfunction main() {\n  \
-                      const a: P[] = [];\n  for (let i = 0; i < 3; i++) a.push(new P(i));\n  \
-                      console.log(a.length);\n}\n";
         let opts = crate::driver::BuildOptions {
             input: "main.velt".into(),
             root_source: Some(source.into()),
