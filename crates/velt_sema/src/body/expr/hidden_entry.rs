@@ -179,7 +179,7 @@ impl FnCx<'_, '_> {
     /// IsRestWrapper(h) { const o = RestOf(h); (p…) => o(p…) } else { wrapper of h } }`, the first
     /// wrapper with the entry `(...#args) => o(...#args)`, so a call through `any` passes every
     /// argument on to what `v` holds, as Node does; `other` makes the second (`wrap`). `None`
-    /// where no frame holds the locals.
+    /// where no frame holds the locals, or a rest array can't hold one of `exp`'s arguments.
     pub(super) fn rehide(
         &mut self,
         v: hir::Expr,
@@ -187,14 +187,18 @@ impl FnCx<'_, '_> {
         other: impl FnOnce(&mut Self, hir::Expr) -> hir::Expr,
     ) -> Result<hir::Expr, hir::Expr> {
         let (from, span) = (v.ty, v.span);
-        let fixed = match self.cx.ty.kind(exp) {
+        let params = match self.cx.ty.kind(exp) {
             TyKind::FnPtr {
                 params,
                 rest: false,
                 ..
-            } => params.len(),
+            } => params.clone(),
             _ => return Err(v),
         };
+        let fixed = params.len();
+        if !params.into_iter().all(|p| self.packs(p)) {
+            return Err(v);
+        }
         if self.cx.any.is_none() || self.frameless() || !self.settled(from) || !self.settled(exp) {
             return Err(v);
         }
