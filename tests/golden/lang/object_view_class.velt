@@ -1,0 +1,48 @@
+// A class instance cast through unknown to an object type: a view of it, its accessors (a base class's too) run.
+
+let n = 1;
+
+class Base {
+  base = 1;
+  get doubled(): number {
+    return n * 2;
+  }
+  get value(): number {
+    return n;
+  }
+  set value(v: number) {
+    n = v;
+  }
+}
+
+class Sub extends Base {
+  #p = 1;
+  own = "o";
+  override get value(): number {
+    return n + 100 + this.#p;
+  }
+  override set value(v: number) {
+    n = v * 10;
+  }
+  hello() {
+    return "hi";
+  }
+}
+
+const s = new Sub();
+const u: unknown = s;
+const v = u as { value: number; own: string; base: number; missing?: string };
+v.value = 2;
+console.log(n, v.value);
+v.own = "w";
+v.base = 7;
+console.log(s.own, s.base, v.missing);
+console.log(v === (s as unknown as { value: number; own: string; base: number; missing?: string }));
+const w = u as { readonly doubled: number; base: number };
+n = 50;
+console.log(w.doubled, w.base);
+const b: Base = new Sub();
+const bv = (b as unknown) as { value: number; base: number };
+bv.value = 3;
+bv.base = 9;
+console.log(n, b.base);

@@ -4,7 +4,8 @@
 //! ([`Ctx::accepted_views`]). A cast makes a view of an object of an accepted pair only; any
 //! other conversion is what it is in a program without views.
 //!
-//! **The fields.** Each field of the view's type must be:
+//! **The fields.** Each field of the view's type must be, a literal's getter counting as a field
+//! of the type it returns:
 //! - of the type of the object's;
 //! - of an object type for an object type whose fields fit in turn, both or neither optional;
 //! - an optional field of the type of the object's, which the object always has (`x?: T` of an
@@ -13,7 +14,7 @@
 //!
 //! A field of the object's type that a view can't write (`Ctx::view_writes`: one of a union of
 //! literals, say) is one no write names either, and one of an enum, which it can't read, fits
-//! none.
+//! none. A write to a getter without a setter is a `TypeError`: none may name one either.
 //!
 //! Any other field of another type would be converted at each read, so a write into it would
 //! go to a value nothing else holds.
@@ -38,7 +39,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::any_iface_sites::std_def;
 use crate::ctx::Ctx;
-use crate::defs::DefInfo;
+use crate::defs::{is_setter_key, key_member_name, DefInfo};
 use crate::hir::{AdtKind, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, TyId, TyKind};
 use crate::object_copies::{holds_by, related};
 use crate::visit_ref as visit;
@@ -71,8 +72,9 @@ enum Fit {
     Same,
     /// A type whose writes are checked (the two types, where both are object types).
     Checked(Option<(TyId, TyId)>),
-    /// An optional field the object lacks, which no write may name.
-    Absent,
+    /// An optional field the object lacks, or a getter without a setter (its part, as in
+    /// `Checked`), which no write may name.
+    Unwritten(Option<(TyId, TyId)>),
     /// One type, which a view can't write yet ([`Ctx::view_writes`]): no write may name it.
     Read,
 }
@@ -113,8 +115,11 @@ impl Ctx<'_> {
         casts.retain(|&t| !self.declared_by_std(t));
         let getters = self.object_impls.views.pairs.clone();
         let mut pairs: Vec<(TyId, TyId)> = getters.clone();
-        for &t in &casts {
-            pairs.extend(self.object_impls.sources.iter().map(|&s| (s, t)));
+        if !casts.is_empty() {
+            let sources = self.view_sources();
+            for &t in &casts {
+                pairs.extend(sources.iter().map(|&s| (s, t)));
+            }
         }
         pairs.retain(|&(s, _)| !self.declared_by_std(s));
         if pairs.is_empty() {
@@ -134,7 +139,7 @@ impl Ctx<'_> {
                 continue;
             }
             let mut seen = FxHashSet::default();
-            if self.view_object(s)
+            if (self.view_object(s) || self.literal_struct(s) || self.view_class(s))
                 && self.view_object(t)
                 && !self.may_hold_frozen(s)
                 && !self.may_hold_frozen(t)
@@ -199,8 +204,8 @@ impl Ctx<'_> {
                     continue;
                 }
                 Fit::Same => continue,
-                Fit::Absent | Fit::Read => &None,
-                Fit::Checked(part) => part,
+                Fit::Read => &None,
+                Fit::Checked(part) | Fit::Unwritten(part) => part,
             };
             let hit = |n: &str| n.is_empty() || n == name;
             for w in uses.writes.iter().filter(|w| hit(&w.name)) {
@@ -210,7 +215,7 @@ impl Ctx<'_> {
                     Some(t) => (self.view_fields(t))
                         .is_some_and(|fs| fs.iter().all(|f| names.contains(&f.0.as_str()))),
                 };
-                let never = matches!(fit, Fit::Absent | Fit::Read);
+                let never = matches!(fit, Fit::Unwritten(_) | Fit::Read);
                 if here && (never || !w.value.is_some_and(|v| self.takes_write(*have, v))) {
                     return false;
                 }
@@ -238,17 +243,24 @@ impl Ctx<'_> {
     /// doesn't.
     fn view_fits(&mut self, from: TyId, to: TyId) -> Option<Vec<(String, TyId, Fit)>> {
         let (have, want) = (self.view_fields(from)?, self.view_fields(to)?);
-        let mut out = vec![];
+        let (mut out, mut shared) = (vec![], false);
         for (name, w, optional) in want {
             let (h, fit) = match have.iter().find(|h| h.0 == name) {
-                Some(&(_, h, o)) => (h, self.view_fit((h, o), (w, optional))?),
-                None if optional && self.undefined_option(w) => (w, Fit::Absent),
+                Some(&(_, h, o)) => {
+                    shared = true;
+                    let fit = match self.view_fit((h, o), (w, optional))? {
+                        Fit::Same if self.getter_alone(from, &name) => Fit::Unwritten(None),
+                        Fit::Checked(p) if self.getter_alone(from, &name) => Fit::Unwritten(p),
+                        fit => fit,
+                    };
+                    (h, fit)
+                }
+                None if optional && self.undefined_option(w) => (w, Fit::Unwritten(None)),
                 None => return None,
             };
             out.push((name, h, fit));
         }
         // An object with none of the type's fields (all optional) is no object of that type.
-        let shared = out.iter().any(|f| !matches!(f.2, Fit::Absent));
         shared.then_some(out)
     }
 
@@ -279,7 +291,11 @@ impl Ctx<'_> {
                 false => Fit::Read,
             });
         }
-        (self.view_object(h) && self.view_object(w)).then_some(Fit::Checked(Some((h, w))))
+        let h = match self.view_object(h) || self.view_class(h) {
+            true => h,
+            false => self.literal_object(h)?,
+        };
+        (self.view_object(w)).then_some(Fit::Checked(Some((h, w))))
     }
 
     /// Is `t` (or its payload) an enum, or a union with one: nothing reads such a field through
@@ -437,11 +453,224 @@ impl Ctx<'_> {
         a == b || self.plain_type(a) == self.plain_type(b)
     }
 
+    /// The types of the objects converted to `any`: those noted, a literal with accessors as
+    /// the type of its object ([`Self::literal_object`]), also where its function is
+    /// instantiated.
+    fn view_sources(&mut self) -> Vec<TyId> {
+        let mut sources = self.object_impls.sources.clone();
+        sources.extend(self.object_impls.views.classes.iter().copied());
+        let literal = |cx: &Self, t: TyId| matches!(cx.ty.kind(t), TyKind::Dyn(..));
+        if sources
+            .iter()
+            .any(|&t| literal(self, t) && self.has_type_params(t))
+        {
+            let held = crate::any_iface_sites::held_types(self);
+            let held = held.into_iter().filter(|&t| literal(self, t));
+            sources.extend(held.filter(|t| !sources.contains(t)).collect::<Vec<_>>());
+        }
+        (sources.into_iter())
+            .filter_map(|t| match literal(self, t) {
+                true => self.literal_object(t),
+                false => Some(t),
+            })
+            .collect()
+    }
+
+    /// The type of the object an `any` made of a `t` holds, where `t` is the own interface of
+    /// an object literal with accessors (`body::expr::literal_iface`): the hidden struct of the
+    /// one literal that makes such values.
+    fn literal_object(&mut self, t: TyId) -> Option<TyId> {
+        let TyKind::Dyn(i, args) = self.ty.kind(t).clone() else {
+            return None;
+        };
+        if !self.literal_ifaces.contains(&i) || self.has_type_params(t) {
+            return None;
+        }
+        let mut made: Vec<DefId> = (self.literal_structs.iter().copied())
+            .filter(|&d| {
+                self.adt(d)
+                    .is_some_and(|a| a.implements.iter().any(|b| b.iface == i))
+            })
+            .collect();
+        made.sort_unstable_by_key(|d| d.0);
+        let [d] = made.as_slice() else {
+            return None;
+        };
+        let a = self.adt(*d)?;
+        let bound = a.implements.iter().find(|b| b.iface == i)?;
+        // The struct's type parameters, as the interface's arguments name them.
+        let own: Option<Vec<TyId>> = (0..a.generics.names.len() as u32)
+            .map(|k| {
+                let at = |b: &TyId| matches!(self.ty.kind(*b), TyKind::Param(p) if *p == k);
+                args.get(bound.args.iter().position(at)?).copied()
+            })
+            .collect();
+        Some(self.ty.intern(TyKind::Adt(*d, own?)))
+    }
+
+    /// Is `t` the hidden struct of an object literal with accessors?
+    fn literal_struct(&self, t: TyId) -> bool {
+        matches!(self.ty.kind(t), TyKind::Adt(d, _) if self.literal_structs.contains(d))
+            && !self.has_type_params(t)
+    }
+
+    /// Is `t` a class of the program's, whose instances an object type may be a view of?
+    fn view_class(&self, t: TyId) -> bool {
+        let class = self.class_of(t).map(|c| c.0);
+        class.is_some_and(|d| !std_def(self, d)) && !self.has_type_params(t)
+    }
+
+    /// The classes from `t` to its last base.
+    fn class_chain(&mut self, t: TyId) -> Vec<TyId> {
+        let mut out = vec![t];
+        while let Some(base) = self.base_of(out[out.len() - 1]) {
+            if out.contains(&base) {
+                break;
+            }
+            out.push(base);
+        }
+        out
+    }
+
+    /// The accessors and methods of class `t` that another class of its chain does not hide:
+    /// each member's name, and the types of its getter and of its setter's parameter.
+    fn class_members(&mut self, t: TyId) -> Vec<(String, Option<TyId>, Option<TyId>)> {
+        let mut out: Vec<(String, Option<TyId>, Option<TyId>)> = vec![];
+        for c in self.class_chain(t) {
+            let Some((d, args)) = self.class_of(c) else {
+                break;
+            };
+            let Some(a) = self.adt(d) else { break };
+            let mut own: Vec<(String, DefId)> = (a.methods.iter())
+                .filter(|(_, m)| !m.is_static)
+                .map(|(k, m)| (k.clone(), m.def))
+                .collect();
+            own.sort();
+            let mut here: Vec<(String, Option<TyId>, Option<TyId>)> = vec![];
+            for (key, def) in own {
+                let name = key_member_name(&key).to_string();
+                let f = self.fn_info(def);
+                let (get, set) = match (is_setter_key(&key), f.is_getter) {
+                    (true, _) => (None, f.params.last().map(|p| p.ty)),
+                    (false, true) => (Some(f.ret), None),
+                    (false, false) => (None, None),
+                };
+                let mut put = |t: Option<TyId>| t.map(|t| self.subst(t, &args));
+                let (get, set) = (put(get), put(set));
+                match here.iter_mut().find(|m| m.0 == name) {
+                    Some(m) => (m.1, m.2) = (m.1.or(get), m.2.or(set)),
+                    None => here.push((name, get, set)),
+                }
+            }
+            here.retain(|m| !out.iter().any(|o| o.0 == m.0));
+            out.extend(here);
+        }
+        out
+    }
+
+    /// The properties of class `t`, as [`Self::view_fields`] gives an object type's: its fields
+    /// and accessors, a method or any other member as a `never`.
+    fn class_fields(&mut self, t: TyId) -> Vec<(String, TyId, bool)> {
+        let mut out: Vec<(String, TyId, bool)> = vec![];
+        if let Some((d, args)) = self.class_of(t) {
+            let fields: Vec<_> = (self.adt(d).into_iter())
+                .flat_map(|a| a.fields.iter().map(|f| (f.name.clone(), f.ty, f.optional)))
+                .collect();
+            out.extend(
+                fields
+                    .into_iter()
+                    .map(|(n, f, o)| (n, self.subst(f, &args), o)),
+            );
+        }
+        for (name, get, set) in self.class_members(t) {
+            if out.iter().any(|f| f.0 == name) {
+                continue;
+            }
+            let ty = match (get, set) {
+                (Some(g), Some(s)) if !self.one_type(g, s) => self.ty.never,
+                (Some(g), _) => g,
+                (None, _) => self.ty.never,
+            };
+            out.push((name, ty, false));
+        }
+        out
+    }
+
+    /// Is `name` a getter without a setter of class `t`, or of the literal with accessors that
+    /// makes objects of type `t`? A write to it is a `TypeError`.
+    fn getter_alone(&mut self, t: TyId, name: &str) -> bool {
+        let TyKind::Adt(d, _) = self.ty.kind(t) else {
+            return false;
+        };
+        let d = *d;
+        if self.view_class(t) {
+            let field = |a: &crate::defs::AdtInfo| a.fields.iter().any(|f| f.name == name);
+            return !self.adt(d).is_some_and(field)
+                && (self.class_members(t).iter())
+                    .any(|m| m.0 == name && m.1.is_some() && m.2.is_none());
+        }
+        let d = &d;
+        if !self.literal_structs.contains(d) {
+            return false;
+        }
+        let iface = (self.adt(*d))
+            .and_then(|a| a.implements.first())
+            .and_then(|b| self.iface(b.iface));
+        iface.is_some_and(|i| {
+            let has = |setter: bool| {
+                (i.methods.iter()).any(|m| match m.name.strip_prefix("set ") {
+                    Some(n) => setter && n == name,
+                    None => !setter && m.is_getter && m.name == name,
+                })
+            };
+            has(false) && !has(true)
+        })
+    }
+
+    /// The properties of the literal with accessors whose hidden struct is `d<args>`, as
+    /// [`Self::view_fields`] gives an object type's: its fields, and its getters by what they
+    /// return. A property no field stands for (a method, a setter alone, or one that takes another
+    /// type than the getter returns) is a `never`, which fits nothing.
+    fn literal_fields(&mut self, d: DefId, args: &[TyId]) -> Option<Vec<(String, TyId, bool)>> {
+        let bound = self.adt(d)?.implements.first()?.clone();
+        let i = self.iface(bound.iface)?;
+        let mut out: Vec<(String, TyId, bool)> = (i.fields.iter())
+            .map(|f| (f.name.clone(), f.ty, f.optional))
+            .collect();
+        let mut setters = vec![];
+        for m in &i.methods {
+            match m.name.strip_prefix("set ") {
+                Some(n) => setters.push((n.to_string(), m.params.first().map(|p| p.ty))),
+                None if m.is_getter => out.push((m.name.clone(), m.ret, false)),
+                None => out.push((m.name.clone(), self.ty.never, false)),
+            }
+        }
+        for (name, takes) in setters {
+            let same = (out.iter().position(|f| f.0 == name))
+                .filter(|&k| takes.is_some_and(|t| self.one_type(t, out[k].1)));
+            if same.is_none() {
+                out.retain(|f| f.0 != name);
+                out.push((name, self.ty.never, false));
+            }
+        }
+        let iargs: Vec<TyId> = (bound.args.iter()).map(|&a| self.subst(a, args)).collect();
+        for f in &mut out {
+            f.1 = self.subst(f.1, &iargs);
+        }
+        Some(out)
+    }
+
     /// The fields of object type `t`, its type arguments put in, and which are optional.
     fn view_fields(&mut self, t: TyId) -> Option<Vec<(String, TyId, bool)>> {
         let TyKind::Adt(d, args) = self.ty.kind(t).clone() else {
             return None;
         };
+        if self.literal_structs.contains(&d) {
+            return self.literal_fields(d, &args);
+        }
+        if self.view_class(t) {
+            return Some(self.class_fields(t));
+        }
         if !self.is_object_type(t) {
             return None;
         }

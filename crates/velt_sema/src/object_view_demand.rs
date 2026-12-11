@@ -50,6 +50,8 @@ pub(crate) struct Views {
     pub getters: Vec<DefId>,
     /// The pairs (object type, view type) a view works for (`Ctx::accepted_views`).
     pub accepted: Vec<(TyId, TyId)>,
+    /// The classes whose instances are converted to `any`.
+    pub classes: Vec<TyId>,
     /// The types the program calls `Object.freeze` at.
     pub frozen: Vec<TyId>,
     /// The types of the values whose keys the program copies: spreads (`{ ...x }`, a rest
@@ -80,7 +82,7 @@ impl Views {
 }
 
 crate::units::codec::structs! {
-    Views { targets, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, frozen, spreads }
+    Views { targets, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, classes, frozen, spreads }
 }
 
 /// Demand `Proxy` in a check that expects views (module docs).
