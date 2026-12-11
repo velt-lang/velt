@@ -703,7 +703,7 @@ jobs:
             if [ "$SUITE" = golden ]; then
               cargo test -q -p veltc --test golden -- --exact golden > "$out/logs/$log" 2>&1
             elif [ "$SUITE" = packages ]; then
-              cargo test -q -p veltc --test packages debug:: > "$out/logs/$log" 2>&1
+              cargo test -q -p veltc --test packages debug:: -- --include-ignored > "$out/logs/$log" 2>&1
             elif [ "$SUITE" = controls ]; then
               # The timing-dependent negative controls the gate leaves out (#3495).
               cargo test -q -p veltc --test std_scheduler_bounds a_scan_without_the_fix_ends_the_program_early -- --exact --ignored > "$out/logs/$log" 2>&1

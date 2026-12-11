@@ -3,7 +3,8 @@
 //! their users run it, one test per package ([`package_tests`]) in a debug build with the checking
 //! allocator (`VELT_RT_DEBUG_ALLOC=1`: a use after free or a double free aborts, and the block
 //! counters on: `VELT_RC_STATS=1`, so a test file that leaves a block unfreed fails). The release
-//! builds, most of the time, are ignored tests (`-- --ignored`), which the nightly run has. A run
+//! builds, most of the time, are ignored tests (`-- --ignored`), which the nightly run has, as is
+//! the debug build of packages/sqlite outside Linux (its flake run on Windows and macOS). A run
 //! is killed after 10 minutes, 15 in release (`VELT_PACKAGES_TIMEOUT`, in seconds), and its
 //! report names the test files it had not reported yet. A package with C
 //! `sources` builds them with zig first (into `packages/<name>/target/velt-native/`, kept between
@@ -264,12 +265,14 @@ fn package_passes(name: &str, release: bool) {
     }
 }
 
-/// One test per package, `debug::<test>`, and one of its release build, `release::<test>`.
+/// One test per package, `debug::<test>` (with the attributes given before it), and one of its
+/// release build, `release::<test>`.
 macro_rules! package_tests {
-    ($($test:ident = $name:literal),* $(,)?) => {
+    ($($(#[$attr:meta])* $test:ident = $name:literal),* $(,)?) => {
         mod debug {
             $(
                 #[test]
+                $(#[$attr])*
                 fn $test() {
                     super::package_passes($name, false);
                 }
@@ -297,6 +300,12 @@ package_tests! {
     redis = "redis",
     registry_conformance = "registry-conformance",
     registry_core = "registry-core",
+    // Its 23 test files take minutes in a debug build on Linux and several times that on Windows:
+    // elsewhere the nightly flake run has it (`-- --include-ignored`).
+    #[cfg_attr(
+        not(target_os = "linux"),
+        ignore = "slow on Windows and macOS: the nightly run has it"
+    )]
     sqlite = "sqlite",
     web = "web",
 }
