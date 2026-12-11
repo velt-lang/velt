@@ -1,5 +1,5 @@
-// velt/lang/hooks (internal): the memory of standard output's blocks (stdout_block.velt) where
-// there is a C library (`#out-mem`): its allocator, outside the leak counters.
+// velt/lang/hooks (internal): the memory of standard output's blocks (stdout_block.velt): the C
+// library's allocator, outside the leak counters.
 
 import { Ptr } from "velt/ffi/ptr";
 

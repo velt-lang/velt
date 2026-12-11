@@ -30,10 +30,6 @@ pub(super) const ENVIRONMENT: &[(&str, &str)] = &[
         "VELT_RT_LINK",
         "`static`: debug builds link velt_support instead of the shared runtime",
     ),
-    (
-        "VELT_HEAP_HOOKS",
-        "`0`: wasm32-wasip1 builds allocate through the runtime's allocator instead of wasi-libc's",
-    ),
     ("VELT_LINKER", "`bundled`, `system`, or a linker program"),
     (
         "VELT_BUILD_CACHE",

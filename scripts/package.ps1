@@ -5,7 +5,7 @@
 #   bin/velt.exe  bin/velt-launcher.exe (installed as <root>\bin\velt.exe, #948)
 #   lib/velt_support.lib  lib/velt_rt_shared.dll(.lib)  lib/NATIVE_LIBS.md
 #   lib/velt/lld.exe  lib/targets/<triple>/ (link kit)
-#   lib/wasm32-unknown-unknown/libvelt_rt_wasm.a (the runtime WebAssembly programs and Workers link)
+#   lib/wasm32-unknown-unknown/{libvelt_rt_wasm.a,libc.a} (what WebAssembly programs and Workers link)
 #   lib/hooks/<host>/*.{o,manifest} (the prebuilt hook modules' objects)
 # and the target pack dist/velt-<version>-target-<triple>.tar.gz (`velt target add`).
 #   std/** (without its *.test.velt files)  share/velt/lldb/velt_lldb.py  share/velt/warm/*.velt  README.md  LICENSE-MIT  LICENSE-APACHE  NOTICE
@@ -113,6 +113,13 @@ Copy-Item (Join-Path $Repo "crates/velt_rt/NATIVE_LIBS.md") (Join-Path $Out "lib
 $WasmDir = Join-Path $Out "lib\wasm32-unknown-unknown"
 New-Item -ItemType Directory -Force $WasmDir | Out-Null
 Copy-Item $WasmRt $WasmDir
+# Its allocator: wasi-libc's libc.a from rustup's copy (velt_link wasm.rs looks for it beside the
+# runtime), with its licenses.
+$RustLib = Join-Path (rustc --print sysroot) "lib\rustlib"
+Copy-Item (Join-Path $RustLib "wasm32-wasip1\lib\self-contained\libc.a") $WasmDir
+$Licenses = Join-Path $Repo "crates\velt_link\kit\licenses"
+Copy-Item (Join-Path $Licenses "wasi-libc-LICENSE.txt") (Join-Path $WasmDir "LICENSE-wasi-libc.txt")
+Copy-Item (Join-Path $Licenses "musl-COPYRIGHT.txt") (Join-Path $WasmDir "COPYRIGHT")
 Copy-Item (Join-Path $Repo "editors/lldb/velt_lldb.py") (Join-Path $Out "share\velt\lldb")
 # The programs `velt cache warm` compiles std into the build cache with.
 $WarmDir = Join-Path $Repo "share/velt/warm"
