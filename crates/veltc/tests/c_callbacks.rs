@@ -723,7 +723,7 @@ function main() {
 
     /// An error thrown on C's own thread (`thread: "any"`) while the program's thread runs Velt
     /// code keeps what that thread printed: its next line goes out with all it held before the
-    /// process ends (out_native.velt `awaitOutput`). How many lines it prints meanwhile varies.
+    /// process ends (out_await.velt `awaitOutput`). How many lines it prints meanwhile varies.
     #[test]
     fn a_throw_on_c_s_thread_keeps_what_the_program_printed() {
         let main = r#"import { throwLater } from "h";

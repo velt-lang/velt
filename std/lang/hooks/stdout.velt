@@ -64,7 +64,7 @@ export function trackThreads(): void {
 
 /**
  * Before an uncaught error in a function C called ends the process: on a C library's thread, the
- * program's threads' output is waited for, bounded (out_native.velt `awaitOutput`).
+ * program's threads' output is waited for, bounded (out_await.velt `awaitOutput`).
  */
 export function awaitOutput(): void {
   sys.awaitOutput();

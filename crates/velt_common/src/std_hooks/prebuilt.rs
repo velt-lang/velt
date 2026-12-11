@@ -280,6 +280,8 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/stdout_threads",
             "std/lang/hooks/stdout_block",
             "std/lang/hooks/stdout_lock",
+            "std/lang/hooks/out_await",
+            "std/lang/hooks/out_await_none",
             "std/lang/hooks/out_atexit",
             "std/lang/hooks/out_posix",
             "std/lang/hooks/out_darwin",

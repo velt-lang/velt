@@ -34,7 +34,7 @@ const EAGAIN_MAC: i32 = 35;
 
 /** Gives the core to another thread that is ready to run, if any (a spin at the writer's lock). */
 /**
- * The tests' handshake with an exit (out_native.velt `awaitOutput`): a byte written to `w`, then
+ * The tests' handshake with an exit (out_await.velt `awaitOutput`): a byte written to `w`, then
  * one read from `r`, which waits until the program sends it.
  */
 export function exitHandshake(w: i32, r: i32): void {
