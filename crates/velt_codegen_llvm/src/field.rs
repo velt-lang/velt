@@ -362,18 +362,19 @@ fn add_sub(add: bool, o: Ops) -> Vec<String> {
 }
 
 /// The fused doubling's helper: on x86-64 with BMI2 and ADX, the point copied into a scratch
-/// area, [`adx_double`], the result copied out, and true; false elsewhere. Out of line: it is
+/// area, [`adx_double`], the result copied out, and true; false elsewhere (an `i8`, as a call
+/// returns a bool: WebAssembly traps on a call whose type differs). Out of line: it is
 /// two thousand instructions, and its callers double in a loop.
 fn double_helper(name: &str, x86: bool, adx: bool) -> Vec<String> {
     if !x86 {
         return vec![format!(
-            "define internal i1 {name}(ptr %r, i64 %d, i64 %p) alwaysinline nounwind {{\n  ret i1 false\n}}"
+            "define internal zeroext i8 {name}(ptr %r, i64 %d, i64 %p) alwaysinline nounwind {{\n  ret i8 0\n}}"
         )];
     }
     let mut ir = format!(
-        "define internal i1 {name}(ptr %r, i64 %d, i64 %p) noinline nounwind {{\n\
+        "define internal zeroext i8 {name}(ptr %r, i64 %d, i64 %p) noinline nounwind {{\n\
          entry:\n  %fast = call i1 @velt.field.has_adx()\n  br i1 %fast, label %go, label %no\n\
-         no:\n  ret i1 false\n\
+         no:\n  ret i8 0\n\
          go:\n  %data = load ptr, ptr %r, align 8\n  \
          %op = shl i64 %p, 5\n  %pp = getelementptr i8, ptr %data, i64 %op\n  \
          %od = shl i64 %d, 5\n  %pd = getelementptr i8, ptr %data, i64 %od\n  \
@@ -405,7 +406,7 @@ fn double_helper(name: &str, x86: bool, adx: bool) -> Vec<String> {
             ));
         }
     }
-    ir.push_str("  ret i1 true\n}");
+    ir.push_str("  ret i8 1\n}");
     let mut defs = has_adx(adx);
     defs.push(ir);
     defs
