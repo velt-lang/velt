@@ -1,0 +1,246 @@
+// Classes that name each other, a field for each other one: the paths through their fields are as
+// many as 13 to the power of the levels walked, the classes 14. The check asks of each class
+// whether it can be printed, and looks at each class once.
+class K0 {
+  k1: K1 | null = null;
+  k2: K2 | null = null;
+  k3: K3 | null = null;
+  k4: K4 | null = null;
+  k5: K5 | null = null;
+  k6: K6 | null = null;
+  k7: K7 | null = null;
+  k8: K8 | null = null;
+  k9: K9 | null = null;
+  k10: K10 | null = null;
+  k11: K11 | null = null;
+  k12: K12 | null = null;
+  k13: K13 | null = null;
+  n = 0;
+}
+
+class K1 {
+  k0: K0 | null = null;
+  k2: K2 | null = null;
+  k3: K3 | null = null;
+  k4: K4 | null = null;
+  k5: K5 | null = null;
+  k6: K6 | null = null;
+  k7: K7 | null = null;
+  k8: K8 | null = null;
+  k9: K9 | null = null;
+  k10: K10 | null = null;
+  k11: K11 | null = null;
+  k12: K12 | null = null;
+  k13: K13 | null = null;
+  n = 1;
+}
+
+class K2 {
+  k0: K0 | null = null;
+  k1: K1 | null = null;
+  k3: K3 | null = null;
+  k4: K4 | null = null;
+  k5: K5 | null = null;
+  k6: K6 | null = null;
+  k7: K7 | null = null;
+  k8: K8 | null = null;
+  k9: K9 | null = null;
+  k10: K10 | null = null;
+  k11: K11 | null = null;
+  k12: K12 | null = null;
+  k13: K13 | null = null;
+  n = 2;
+}
+
+class K3 {
+  k0: K0 | null = null;
+  k1: K1 | null = null;
+  k2: K2 | null = null;
+  k4: K4 | null = null;
+  k5: K5 | null = null;
+  k6: K6 | null = null;
+  k7: K7 | null = null;
+  k8: K8 | null = null;
+  k9: K9 | null = null;
+  k10: K10 | null = null;
+  k11: K11 | null = null;
+  k12: K12 | null = null;
+  k13: K13 | null = null;
+  n = 3;
+}
+
+class K4 {
+  k0: K0 | null = null;
+  k1: K1 | null = null;
+  k2: K2 | null = null;
+  k3: K3 | null = null;
+  k5: K5 | null = null;
+  k6: K6 | null = null;
+  k7: K7 | null = null;
+  k8: K8 | null = null;
+  k9: K9 | null = null;
+  k10: K10 | null = null;
+  k11: K11 | null = null;
+  k12: K12 | null = null;
+  k13: K13 | null = null;
+  n = 4;
+}
+
+class K5 {
+  k0: K0 | null = null;
+  k1: K1 | null = null;
+  k2: K2 | null = null;
+  k3: K3 | null = null;
+  k4: K4 | null = null;
+  k6: K6 | null = null;
+  k7: K7 | null = null;
+  k8: K8 | null = null;
+  k9: K9 | null = null;
+  k10: K10 | null = null;
+  k11: K11 | null = null;
+  k12: K12 | null = null;
+  k13: K13 | null = null;
+  n = 5;
+}
+
+class K6 {
+  k0: K0 | null = null;
+  k1: K1 | null = null;
+  k2: K2 | null = null;
+  k3: K3 | null = null;
+  k4: K4 | null = null;
+  k5: K5 | null = null;
+  k7: K7 | null = null;
+  k8: K8 | null = null;
+  k9: K9 | null = null;
+  k10: K10 | null = null;
+  k11: K11 | null = null;
+  k12: K12 | null = null;
+  k13: K13 | null = null;
+  n = 6;
+}
+
+class K7 {
+  k0: K0 | null = null;
+  k1: K1 | null = null;
+  k2: K2 | null = null;
+  k3: K3 | null = null;
+  k4: K4 | null = null;
+  k5: K5 | null = null;
+  k6: K6 | null = null;
+  k8: K8 | null = null;
+  k9: K9 | null = null;
+  k10: K10 | null = null;
+  k11: K11 | null = null;
+  k12: K12 | null = null;
+  k13: K13 | null = null;
+  n = 7;
+}
+
+class K8 {
+  k0: K0 | null = null;
+  k1: K1 | null = null;
+  k2: K2 | null = null;
+  k3: K3 | null = null;
+  k4: K4 | null = null;
+  k5: K5 | null = null;
+  k6: K6 | null = null;
+  k7: K7 | null = null;
+  k9: K9 | null = null;
+  k10: K10 | null = null;
+  k11: K11 | null = null;
+  k12: K12 | null = null;
+  k13: K13 | null = null;
+  n = 8;
+}
+
+class K9 {
+  k0: K0 | null = null;
+  k1: K1 | null = null;
+  k2: K2 | null = null;
+  k3: K3 | null = null;
+  k4: K4 | null = null;
+  k5: K5 | null = null;
+  k6: K6 | null = null;
+  k7: K7 | null = null;
+  k8: K8 | null = null;
+  k10: K10 | null = null;
+  k11: K11 | null = null;
+  k12: K12 | null = null;
+  k13: K13 | null = null;
+  n = 9;
+}
+
+class K10 {
+  k0: K0 | null = null;
+  k1: K1 | null = null;
+  k2: K2 | null = null;
+  k3: K3 | null = null;
+  k4: K4 | null = null;
+  k5: K5 | null = null;
+  k6: K6 | null = null;
+  k7: K7 | null = null;
+  k8: K8 | null = null;
+  k9: K9 | null = null;
+  k11: K11 | null = null;
+  k12: K12 | null = null;
+  k13: K13 | null = null;
+  n = 10;
+}
+
+class K11 {
+  k0: K0 | null = null;
+  k1: K1 | null = null;
+  k2: K2 | null = null;
+  k3: K3 | null = null;
+  k4: K4 | null = null;
+  k5: K5 | null = null;
+  k6: K6 | null = null;
+  k7: K7 | null = null;
+  k8: K8 | null = null;
+  k9: K9 | null = null;
+  k10: K10 | null = null;
+  k12: K12 | null = null;
+  k13: K13 | null = null;
+  n = 11;
+}
+
+class K12 {
+  k0: K0 | null = null;
+  k1: K1 | null = null;
+  k2: K2 | null = null;
+  k3: K3 | null = null;
+  k4: K4 | null = null;
+  k5: K5 | null = null;
+  k6: K6 | null = null;
+  k7: K7 | null = null;
+  k8: K8 | null = null;
+  k9: K9 | null = null;
+  k10: K10 | null = null;
+  k11: K11 | null = null;
+  k13: K13 | null = null;
+  n = 12;
+}
+
+class K13 {
+  k0: K0 | null = null;
+  k1: K1 | null = null;
+  k2: K2 | null = null;
+  k3: K3 | null = null;
+  k4: K4 | null = null;
+  k5: K5 | null = null;
+  k6: K6 | null = null;
+  k7: K7 | null = null;
+  k8: K8 | null = null;
+  k9: K9 | null = null;
+  k10: K10 | null = null;
+  k11: K11 | null = null;
+  k12: K12 | null = null;
+  n = 13;
+}
+
+const k = new K0();
+k.k1 = new K1();
+k.k1.n = 7;
+console.log(`${k.k1.n} ${k.k2 === null}`);
+console.log(k);
