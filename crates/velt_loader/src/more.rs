@@ -78,9 +78,7 @@ impl LoadState {
     /// either way.
     pub fn read_std_unparsed(&self, path: &Path) -> std::io::Result<String> {
         if let Some(snapshot) = &self.snapshot {
-            if let Some(src) = snapshot.read(path) {
-                // Served and not taken: a stub has no parse.
-                drop(snapshot.take_parse(path));
+            if let Some(src) = snapshot.read_unparsed(path) {
                 snapshot.note_key(path, || self.keys.of(path));
                 return Ok(src);
             }
@@ -97,6 +95,10 @@ impl<'a, 'o> Loader<'a, 'o> {
         overlay: HashMap<PathBuf, String>,
         mut state: LoadState,
     ) -> Self {
+        // A later load of the same check may read std's files whole ([`load_more`]).
+        if let Some(snapshot) = &mut state.snapshot {
+            snapshot.set_skeletons(opts.std_skeletons);
+        }
         Loader {
             base: &[],
             sm,

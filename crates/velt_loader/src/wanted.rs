@@ -42,11 +42,7 @@ pub(super) fn names_taken(imp: &ast::Import) -> Option<Vec<String>> {
 pub(super) fn has_effects(module: &ast::Module) -> bool {
     module.items.iter().any(|item| match &item.kind {
         ast::ItemKind::Extend(_) | ast::ItemKind::Augment(_) => true,
-        // Top-level statements are parsed into a synthesized function (`velt_sema`'s
-        // `module_scripts`): the script's main, or a chunk with an empty name span.
-        ast::ItemKind::Function(f) => {
-            velt_syntax::is_script_main(&f.sig.name) || f.sig.name.span.lo == f.sig.name.span.hi
-        }
+        ast::ItemKind::Function(f) => is_statements(f),
         ast::ItemKind::Import(imp) => {
             !item.exported
                 && imp.names.is_empty()
@@ -55,6 +51,12 @@ pub(super) fn has_effects(module: &ast::Module) -> bool {
         }
         _ => false,
     })
+}
+
+/// Whether `f` is the function top-level statements are parsed into (`velt_sema`'s
+/// `module_scripts`): the script's main, or a chunk with an empty name span.
+pub(super) fn is_statements(f: &ast::FnDecl) -> bool {
+    velt_syntax::is_script_main(&f.sig.name) || f.sig.name.span.lo == f.sig.name.span.hi
 }
 
 /// [`Wanted`] per module index.
@@ -135,9 +137,13 @@ impl super::Loader<'_, '_> {
         let effects = match self.read(&file) {
             Ok(src) => {
                 let on_disk = !self.overlay.contains_key(&key);
-                let no_file = super::std_ast::NO_FILE;
-                let (module, _) = self.std_parser.parse(no_file, &src, false, on_disk);
-                has_effects(&module)
+                match on_disk {
+                    true => has_effects(&self.parse_std_unplaced(&file, &src)),
+                    false => {
+                        let no_file = super::std_ast::NO_FILE;
+                        has_effects(&self.std_parser.parse(no_file, &src, false, false).0)
+                    }
+                }
             }
             Err(_) => true,
         };
