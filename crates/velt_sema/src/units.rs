@@ -69,6 +69,11 @@ pub struct Summaries {
     /// check resolved them to, before any program stored into them: the app's rounds give a
     /// closure made for one what their seeds give the site (`Ctx::app_trap_error`).
     pub(crate) trap_sites: Vec<(velt_common::Span, crate::hir::TyId)>,
+    /// std's object conversions and how its code looks at values, which std's check of them
+    /// took (`object_copies::check`): the app's check checks them again with the program's
+    /// writes and looks, as a whole-program check does, and std's JSON needs number its looks
+    /// (`Seen::Dynamic`) among them. Moved into the unit's `object_copies` when it is finished.
+    pub(crate) copies: crate::object_copies::Copies,
     /// std's method calls whose trailing arguments take the callee's default (left out, or
     /// `undefined` written for them), by the call's span: the number of arguments written
     /// (`std_calls`, #3789).
@@ -136,7 +141,7 @@ pub(crate) fn place(info: &crate::defs::DefInfo) -> (u8, u32) {
 codec::structs! {
     Summaries {
         json_needs, state_facts, module_edges, senders, shared_readers, shared_read_outside,
-        declared_modes, declared_now, trap_sites, left_out_calls, left_out_general, raised,
+        declared_modes, declared_now, trap_sites, copies, left_out_calls, left_out_general, raised,
         converted, reads_direct_writes, methods_by_owner, subclasses, places, slots,
     }
 }
@@ -233,6 +238,7 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     // The declared modes of what std's inference raised, for the app's bodies (`modes`).
     modes::keep_declared(cx);
     cx.unit_sums.trap_sites = cx.std_trap_sites();
+    cx.object_copies = std::mem::take(&mut cx.unit_sums.copies);
     cx.unit_sums.methods_by_owner = crate::body::lazy_std::methods_by_owner(cx, 0);
     cx.unit_sums.subclasses = crate::ownership::subclasses_from(cx, 0);
     cx.unit_sums.places = cx.info.iter().map(place).collect();
