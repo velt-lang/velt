@@ -1,0 +1,4 @@
+closure_in_sent_list.velt:8:20: error: this closure modifies captured `a`, so it must stay on the task that created it
+closure_in_sent_list.velt:9:9: but it is stored in an `unknown[]`, which is sent on a channel here
+closure_in_sent_list.velt:14:21: error: this closure modifies captured `b`, so it must stay on the task that created it
+closure_in_sent_list.velt:13:9: but it is stored in a `Record<string, unknown>`, which is sent on a channel here

@@ -3,7 +3,7 @@
 
 use velt_common::Span;
 
-use crate::hir::TyId;
+use crate::hir::{DefId, TyId};
 
 use super::graph::Site;
 
@@ -46,9 +46,27 @@ pub(super) struct Why {
     /// The value was made a dynamic one at this conversion, to this type (`Graph::dynamic`; none:
     /// thrown, and caught as one), and crosses because a value of a dynamic type does (#2865).
     pub made_dyn: Option<(Span, Option<TyId>)>,
+    /// The field, of an object that crosses, holding the dynamic values (`made_dyn`) in a container
+    /// (an `unknown[]`): its class or object type, and its index there.
+    pub field: Option<(DefId, u32)>,
 }
 
 impl Why {
+    /// A reason that names only a place: for a walk of types whose reasons nothing reads.
+    pub(super) fn at(span: Span) -> Why {
+        Why {
+            span,
+            boundary: Boundary::Channel,
+            library: false,
+            in_library: false,
+            via: None,
+            depth: 0,
+            in_value: false,
+            made_dyn: None,
+            field: None,
+        }
+    }
+
     /// The order in which reasons are preferred: one in user code, the earliest, and between
     /// two at one place one that doesn't go through a dynamic value (the more direct), then the
     /// holder whose name sorts first, so that the choice never depends on how types happen to be
@@ -143,7 +161,7 @@ pub(super) fn heap_reaches(cx: &crate::ctx::Ctx, w: &Why, c: crate::hir::DefId) 
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     Why {
-        span, boundary, library, in_library, via, depth, in_value, made_dyn,
+        span, boundary, library, in_library, via, depth, in_value, made_dyn, field,
     }
 }
 crate::units::codec::enums! {
