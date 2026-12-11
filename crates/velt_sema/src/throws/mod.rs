@@ -33,6 +33,7 @@ mod proxy_field_fns;
 mod proxy_fields;
 mod recheck;
 mod sets;
+mod std_callers;
 mod std_values;
 mod tdz_stops;
 mod traps;

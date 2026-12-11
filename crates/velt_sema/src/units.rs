@@ -20,6 +20,7 @@
 
 pub(crate) mod codec;
 pub(crate) mod disk;
+pub(crate) mod glue;
 pub(crate) mod imports;
 pub(crate) mod modes;
 pub(crate) mod raised;
@@ -196,6 +197,7 @@ pub(crate) fn check_definitions(cx: &mut Ctx) {
         crate::decorators::check(cx, from.defs);
         crate::global_this::declare(cx);
         crate::body::check_added(cx, from);
+        glue::check(cx, from.defs);
         crate::body::finish_bodies(cx, from.defs);
     });
     cx.unit_sums.declared_now = false;

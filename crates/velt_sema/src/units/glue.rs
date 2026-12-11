@@ -1,0 +1,49 @@
+//! std's functions whose bodies sema writes for the program (`hir::Program::glue_bodies`): a
+//! dispatch over the program's classes (`String(x)`, `x + ""`, `x.constructor`,
+//! `Object.prototype.toString` of an `any`, `speciesNew`). std's unit is checked before any of
+//! those classes is known, so its copies dispatch over std's alone; the check of the program
+//! checks the ones its code reaches again, over every class, as a whole-program check has them
+//! (#2943). The unit keeps their source for it ([`sources`]), which it keeps of no other body.
+
+use rustc_hash::FxHashSet;
+
+use crate::ctx::Ctx;
+use crate::defs::{BodyState, FnSource};
+use crate::hir::DefId;
+
+/// The declarations, by address, whose bodies std's unit keeps: those of its functions that are
+/// the program's glue.
+pub(super) fn sources(cx: &Ctx) -> FxHashSet<usize> {
+    (cx.glue_bodies.iter())
+        .filter_map(|&d| match cx.try_fn(d)?.source? {
+            FnSource::Decl(decl) => Some(decl as *const _ as usize),
+            FnSource::Default(..) => None,
+        })
+        .collect()
+}
+
+/// Check std's bodies that are the program's glue and that its code reaches, once the bodies of
+/// the program (the definitions from `app` on) are checked. A body checked here may reach
+/// others.
+pub(super) fn check(cx: &mut Ctx, app: u32) {
+    let mut glue: Vec<DefId> = (cx.glue_bodies.iter().copied())
+        .filter(|d| d.0 < app)
+        .collect();
+    glue.sort();
+    while !glue.is_empty() {
+        let live = crate::body::lazy_std::units_live_set(cx);
+        let (reached, rest): (Vec<_>, Vec<_>) = glue.into_iter().partition(|d| live.contains(d));
+        if reached.is_empty() {
+            return;
+        }
+        glue = rest;
+        for d in reached {
+            cx.thaw_def(d);
+            cx.unit_glue.insert(d);
+            cx.fn_info_mut(d).state = BodyState::Unchecked;
+            crate::body::ensure_body(cx, d);
+        }
+        // The walk that found them read the bodies std's unit had.
+        crate::body::lazy_std::forget_walk(cx);
+    }
+}

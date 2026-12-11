@@ -33,7 +33,14 @@ fn mark_absent(cx: &mut Ctx) -> Vec<bool> {
     let absent: Vec<bool> = (0..base)
         .map(|i| code(i) && !crate::body::lazy_std::exists(cx, DefId(i as u32)))
         .collect();
+    let show = std::env::var_os("VELT_UNITS_ABSENT").is_some();
     for (i, _) in absent.iter().enumerate().filter(|(_, a)| **a) {
+        if show {
+            // Which definition a "not definition N" of lowering's is.
+            if let DefInfo::Fn(f) = &cx.info[i] {
+                eprintln!("velt-units: absent {i} {}", f.name);
+            }
+        }
         cx.defs.mark_absent(i);
     }
     absent

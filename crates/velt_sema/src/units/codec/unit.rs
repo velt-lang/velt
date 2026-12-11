@@ -41,6 +41,7 @@ macro_rules! unit_fields {
         /// over its own definitions too, as it does from a unit loaded from disk.
         pub(crate) fn clear_memos(cx: &mut Ctx) {
             $(cx.$m = Default::default();)*
+            cx.iface_writes.forget_names();
         }
 
         /// Encode the saved fields of `cx`, with the bytes each took.
@@ -110,7 +111,7 @@ unit_fields! {
     skip: [
         // The caller's (`decode_unit`), or set again by every check that uses the unit.
         modules, root, gen, units, wasm32, import_targets, unit_imports, loads,
-        loads_added, unit_base, units_stage,
+        loads_added, unit_base, unit_glue, units_stage,
         stack_base, stack_budget, held_borrows, ide, body_records, source_facts, std_missed,
         missing_hooks,
         kept_demand,
@@ -311,8 +312,8 @@ pub(crate) fn encode_unit(cx: &Ctx) -> Vec<u8> {
 /// [`encode_unit`], with the bytes each saved field took (and last, how many of them are AST
 /// fragments).
 pub(crate) fn encode_unit_sized(cx: &Ctx) -> (Vec<u8>, Vec<(&'static str, usize)>) {
-    // No function keeps its body in the unit.
-    super::ast_refs::keep_bodies(Default::default());
+    // The functions whose bodies each program's check checks again keep their source.
+    super::ast_refs::keep_bodies(crate::units::glue::sources(cx));
     let mut w = Writer::new();
     let mut sizes = vec![];
     // The modules' files first, in order: a decoder maps them to the modules it is given.

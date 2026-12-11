@@ -293,9 +293,9 @@ fn field_keys(cx: &Ctx, parent: TyId, index: u32, ty: TyId) -> Option<(FieldKey,
 /// passing an argument there that names no function (a type parameter's value can hold one)
 /// may run any function value.
 fn fn_slots(cx: &Ctx) -> Vec<Option<Box<[bool]>>> {
-    cx.defs
-        .iter()
-        .map(|d| match d {
+    (0..cx.defs.len())
+        .map(|i| match &cx.defs[i] {
+            _ if !crate::body::lazy_std::walks(cx, DefId(i as u32)) => None,
             Some(Def::Fn(f)) if f.params.iter().any(|p| fn_or_null(cx, p.ty)) => {
                 Some(f.params.iter().map(|p| fn_or_null(cx, p.ty)).collect())
             }
@@ -428,6 +428,11 @@ pub(crate) fn check(cx: &mut Ctx) {
     let rd: &Ctx = cx;
     for (i, slot) in fns.iter_mut().enumerate() {
         let cx = rd;
+        // In a check by units, std's code the program has (`lazy_std::walks`): the rest never
+        // runs for it, and reading it decodes it.
+        if !crate::body::lazy_std::walks(cx, DefId(i as u32)) {
+            continue;
+        }
         let Some(Def::Fn(f)) = cx.defs.get(i).and_then(|d| d.as_ref()) else {
             continue;
         };

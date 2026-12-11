@@ -26,6 +26,8 @@ pub(crate) struct DefTable<T> {
     lazy: Option<Rc<Lazy<T>>>,
     /// Entries below this index belong to finished units: 0 while nothing is frozen.
     frozen_below: u32,
+    /// The entries below it that are the program's again ([`DefTable::thaw_one`]).
+    thawed: rustc_hash::FxHashSet<u32>,
 }
 
 /// EXPERIMENT (#2943 M2): the encoded entries of a table read from a unit, each decoded on its
@@ -81,6 +83,7 @@ impl<T> Default for DefTable<T> {
             items: Slots::default(),
             lazy: None,
             frozen_below: 0,
+            thawed: Default::default(),
         }
     }
 }
@@ -93,6 +96,7 @@ impl<T> DefTable<T> {
             items: Slots::empty(n),
             lazy: Some(Rc::new(lazy)),
             frozen_below: 0,
+            thawed: Default::default(),
         }
     }
 
@@ -166,7 +170,13 @@ impl<T> DefTable<T> {
 
     /// Is entry `i` in the frozen prefix?
     pub(crate) fn is_frozen(&self, i: usize) -> bool {
-        i < self.frozen_below as usize
+        i < self.frozen_below as usize && !self.thawed.contains(&(i as u32))
+    }
+
+    /// Lift the freeze of entry `i` alone: a function of std's whose body is the program's to
+    /// check (`units::glue`).
+    pub(crate) fn thaw_one(&mut self, i: usize) {
+        self.thawed.insert(i as u32);
     }
 
     pub(crate) fn push(&mut self, item: T) {
@@ -206,7 +216,7 @@ impl<T> DefTable<T> {
 
     #[track_caller]
     fn check(&self, i: usize) {
-        if i < self.frozen_below as usize {
+        if self.is_frozen(i) {
             violation(Location::caller());
         }
     }
@@ -316,6 +326,7 @@ impl<T> From<Vec<T>> for DefTable<T> {
             items: items.into_iter().collect(),
             lazy: None,
             frozen_below: 0,
+            thawed: Default::default(),
         }
     }
 }

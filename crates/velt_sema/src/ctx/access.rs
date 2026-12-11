@@ -156,13 +156,22 @@ impl Ctx<'_> {
         self.info.is_frozen(d.0 as usize)
     }
 
-    /// The checked functions of the unit being checked (from [`Ctx::unit_base`] on): what a
-    /// pass over function bodies after the bodies' check goes through.
+    /// The checked functions of the unit being checked (from [`Ctx::unit_base`] on, and std's
+    /// whose bodies were checked for it: `units::glue`): what a pass over function bodies after
+    /// the bodies' check goes through.
     pub(crate) fn unit_fns(&self) -> Vec<DefId> {
         (self.fn_defs.iter().copied())
-            .filter(|d| d.0 >= self.unit_base)
+            .filter(|d| d.0 >= self.unit_base || self.unit_glue.contains(d))
             .filter(|d| self.fn_info(*d).state == crate::defs::BodyState::Done)
             .collect()
+    }
+
+    /// Function `d` of a finished unit is written again (`crate::units::glue`).
+    pub(crate) fn thaw_def(&mut self, d: DefId) {
+        let i = d.0 as usize;
+        self.defs.thaw_one(i);
+        self.info.thaw_one(i);
+        self.def_spans.thaw_one(i);
     }
 
     /// Lift the freeze: the passes that still run over every unit at once.

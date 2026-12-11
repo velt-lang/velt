@@ -225,6 +225,12 @@ pub(crate) fn units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {
     set
 }
 
+/// The next [`units_live_set`] walks from the roots: a body the last one read changed.
+pub(crate) fn forget_walk(cx: &mut Ctx) {
+    cx.units_walked = None;
+    cx.lazy.units_live_memo = None;
+}
+
 /// Before an analysis whose answer depends on the std code a program has asks [`walks`]: in the
 /// app's stage of a check by units, find that code ([`units_live_set`]).
 pub(crate) fn prepare_walk(cx: &mut Ctx) {
