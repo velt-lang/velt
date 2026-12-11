@@ -12,7 +12,7 @@ use velt_sema::hir::{self, TyId, TyKind};
 
 use super::any_member::ST_CLASS_CALL;
 use super::{cint, FnLower, ScopeKind};
-use crate::vir::{BinOp, Callee, Operand, Place, Rvalue, Terminator, Ty, STR_AGG};
+use crate::vir::{self, BinOp, Callee, Operand, Place, Rvalue, Terminator, Ty, STR_AGG};
 
 impl FnLower<'_, '_> {
     /// `TypeError: <text> is not a function`, thrown or stopping (module docs). Ends the block.
@@ -52,6 +52,76 @@ impl FnLower<'_, '_> {
             span,
         };
         self.throw(&new);
+        true
+    }
+
+    /// `before` + the string at address `key` + `after`, in a fresh string local, its address,
+    /// and the temporaries it was made from (theirs to drop). A symbol's key loses its U+FFFF, as a
+    /// message known when compiling does (std/lang/hooks/panic.velt `panicKeyText`).
+    pub(super) fn key_message(
+        &mut self,
+        before: &str,
+        key: &Operand,
+        after: &str,
+    ) -> (vir::Local, Operand, [vir::Local; 2]) {
+        use super::hook_calls::{self as hooks, ty, HookTy};
+        let s = Ty::Agg(STR_AGG);
+        let shown = self.temp(s);
+        hooks::panic_key_text(self, ty::Str::arg(key.clone())).emit_to(self, Place::local(shown));
+        let key = self.addr(Place::local(shown));
+        let a = self.str_lit(before);
+        let a = self.operand_addr(a, s);
+        let ab = self.temp(s);
+        let abp = self.addr(Place::local(ab));
+        hooks::str_concat(self, ty::Str::arg(a), ty::Str::arg(key)).emit_to(self, Place::local(ab));
+        let c = self.str_lit(after);
+        let c = self.operand_addr(c, s);
+        let all = self.temp(s);
+        let allp = self.addr(Place::local(all));
+        hooks::str_concat(self, ty::Str::arg(abp), ty::Str::arg(c))
+            .emit_to(self, Place::local(all));
+        (all, allp, [shown, ab])
+    }
+
+    /// `throw new TypeError(before + key + after)` (`key`: a string's address, shown as
+    /// [`key_message`](Self::key_message) shows it) to the `catch` of this function that takes
+    /// it (module docs), ending the block; `false`, with nothing emitted, where none does. A
+    /// `TypeError` Node raises itself whose message names a key known only when the program
+    /// runs (a proxy's `set` trap answering `false`, #3917).
+    pub(super) fn throw_type_error_key(
+        &mut self,
+        before: &str,
+        key: &Operand,
+        after: &str,
+    ) -> bool {
+        let Some((_, te)) = self.type_error_routed() else {
+            return false;
+        };
+        // std's `classCallError(msg)`: `throw new TypeError(msg)` of a message held as `any`.
+        let hook = velt_common::std_hook!(class_call_error);
+        let Some(h) = self.cx.std_hook_if_loaded(hook) else {
+            return false;
+        };
+        let str_ty = self.cx.intern(TyKind::Str);
+        let (all, _, temps) = self.key_message(before, key, after);
+        for t in temps {
+            self.drop_glue(Place::local(t), str_ty);
+        }
+        let any = self.cx.any_ty();
+        let avt = self.cx.ty(any);
+        // The message is dropped on the error's way out too.
+        self.push_scope(ScopeKind::Block);
+        let boxed = Place::local(self.temp(avt));
+        self.any_box_into(Operand::Copy(Place::local(all)), str_ty, &boxed);
+        self.own_place(boxed.clone(), any);
+        let fid = self.cx.func_for(h, vec![]);
+        let unit = self.cx.intern(TyKind::Unit);
+        let ba = self.addr(boxed);
+        self.finish_call(Callee::Func(fid), vec![ba], unit, Some(te));
+        self.pop_scope();
+        if !self.dead() {
+            self.terminate(Terminator::Unreachable);
+        }
         true
     }
 

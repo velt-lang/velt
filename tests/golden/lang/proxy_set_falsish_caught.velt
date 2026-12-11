@@ -1,0 +1,151 @@
+// A `set` trap answering `false` makes the write throw Node's `TypeError` (strict code), which a
+// `catch` of the function doing the write takes (#3917): a write through `any` with a name or a
+// computed key, to a typed object and to a class instance through a proxy, compound writes, in
+// an async function, in a `finally` block and in a loop. (Elsewhere it stops the program:
+// proxy_set_falsish.velt.) The Node twin is proxy_set_falsish_caught.mjs.
+class Box {
+  n = 1;
+}
+
+function refusing(): any {
+  return new Proxy({ n: 1 }, {
+    set(t, k, v, r) {
+      return false;
+    },
+  });
+}
+
+function show(label: string, e: any): void {
+  console.log(label, e instanceof TypeError, `${e}`);
+}
+
+function plainWrite(): void {
+  const p: any = refusing();
+  try {
+    p.n = 2;
+    console.log("plain: no error");
+  } catch (e) {
+    show("plain", e);
+  }
+}
+
+function keyWrite(): void {
+  const p: any = refusing();
+  const k: any = "dyn";
+  try {
+    p[k] = 1;
+    console.log("key: no error");
+  } catch (e) {
+    show("key", e);
+  }
+}
+
+function typedWrite(): void {
+  const p = new Proxy({ n: 1 }, {
+    set(t, k, v, r) {
+      return false;
+    },
+  });
+  try {
+    p.n = 2;
+    console.log("typed: no error");
+  } catch (e) {
+    show("typed", e);
+  }
+  console.log("typed n", p.n);
+}
+
+function classWrite(): void {
+  const p = new Proxy<Box>(new Box(), {
+    set(t, k, v, r) {
+      return false;
+    },
+  });
+  try {
+    p.n += 5;
+    console.log("class: no error");
+  } catch (e) {
+    show("class", e);
+  }
+  console.log("class n", p.n);
+}
+
+function compound(): void {
+  const p: any = refusing();
+  try {
+    p.n += 1;
+  } catch (e) {
+    show("compound", e);
+  }
+  try {
+    p.n++;
+  } catch (e) {
+    show("increment", e);
+  }
+}
+
+async function asyncWrite(): Promise<void> {
+  const p: any = refusing();
+  try {
+    await Promise.resolve(1);
+    p.n = 2;
+  } catch (e) {
+    show("async", e);
+  }
+}
+
+function finallyWrite(): void {
+  const p: any = refusing();
+  try {
+    try {
+      console.log("finally: body");
+    } finally {
+      p.n = 3;
+    }
+  } catch (e) {
+    show("finally", e);
+  }
+}
+
+function loop(): void {
+  const p: any = refusing();
+  let caught = 0;
+  for (let i = 0; i < 1000; i++) {
+    try {
+      p.n = i;
+    } catch (e) {
+      if (e instanceof TypeError) {
+        caught++;
+      }
+    }
+  }
+  console.log("loop caught", caught);
+}
+
+function accepted(): void {
+  const p: any = new Proxy({ n: 1 }, {
+    set(t, k, v, r) {
+      t[k] = v;
+      return true;
+    },
+  });
+  try {
+    p.n = 9;
+  } catch (e) {
+    show("accepted", e);
+  }
+  console.log("accepted n", p.n);
+}
+
+async function main(): Promise<void> {
+  plainWrite();
+  keyWrite();
+  typedWrite();
+  classWrite();
+  compound();
+  await asyncWrite();
+  finallyWrite();
+  loop();
+  accepted();
+  console.log("end");
+}

@@ -37,8 +37,8 @@ impl FnLower<'_, '_> {
     }
 
     /// Field `name` of the proxy `u` set to the owned value at `value` (of type `vty`) through
-    /// its `set` trap, called directly. `false`: this body doesn't route the trap's errors
-    /// (nothing done).
+    /// its `set` trap, called directly. `false`: this body routes neither the trap's errors nor
+    /// the `TypeError` of its answering `false` (nothing done).
     pub(super) fn proxy_set_routed(
         &mut self,
         u: &Operand,
@@ -49,7 +49,8 @@ impl FnLower<'_, '_> {
         let Some((pty, r)) = self.proxy_route(velt_common::std_key!(proxy_set)) else {
             return false;
         };
-        if !self.trap_error_goes(r.throws) {
+        // No trap's error: routed for the `TypeError` of a trap answering `false` alone.
+        if r.throws.is_some() && !self.trap_error_goes(r.throws) {
             return false;
         }
         let any = self.cx.any_ty();

@@ -109,13 +109,19 @@ impl FnLower<'_, '_> {
     }
 
     /// The `Proxy` class type and its method `name`, ready to call, when this body routes the
-    /// errors of an operation on `any` that runs `name` on a proxy and that method throws.
+    /// errors of an operation on `any` that runs `name` on a proxy and that method throws, or
+    /// (`[PROXY_SET]`) when a `catch` of this function takes the `TypeError` of a `set` trap
+    /// answering `false` ([`proxy_set_direct`](Self::proxy_set_direct), #3917).
     pub(super) fn proxy_route(&mut self, name: &str) -> Option<(TyId, Ready)> {
         if !self.proxy_routes || self.dead() {
             return None;
         }
         let (pty, r) = self.proxy_method_ready(name)?;
-        r.throws?;
+        if r.throws.is_none()
+            && !(name == velt_common::std_key!(proxy_set) && self.routes_type_error())
+        {
+            return None;
+        }
         Some((pty, r))
     }
 
@@ -221,7 +227,8 @@ impl FnLower<'_, '_> {
     }
 
     /// `[PROXY_SET](key, *value, receiver)` on the proxy `obj` (`value`: the address of an owned
-    /// `any`); a trap answering `false` is Node's `TypeError` (module code is strict).
+    /// `any`); a trap answering `false` is Node's `TypeError` (module code is strict), thrown to
+    /// a `catch` of this function that takes it, else a stop.
     pub(super) fn proxy_set_direct(
         &mut self,
         (obj, pty, r): (vir::Local, TyId, &Ready),
@@ -251,12 +258,11 @@ impl FnLower<'_, '_> {
                 sa
             }
         };
-        self.panic_with_key(
-            "TypeError: 'set' on proxy: trap returned falsish for property '",
-            &ka,
-            "'",
-        );
-        self.terminate(Terminator::Unreachable);
+        let msg = "'set' on proxy: trap returned falsish for property '";
+        if !self.throw_type_error_key(msg, &ka, "'") {
+            self.panic_with_key(&format!("TypeError: {msg}"), &ka, "'");
+            self.terminate(Terminator::Unreachable);
+        }
         self.switch_to(good);
     }
 
