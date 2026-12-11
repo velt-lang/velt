@@ -3,6 +3,7 @@
 // roundings those checks exist for. Both are plain double arithmetic, so this runs the same on
 // every machine, where the golden `lang/math_pow_node` reaches that path only on CPUs without FMA
 // and in debug builds. Run by `velt test std/`.
+import "velt/prelude/bits";
 import { describe, expect, it } from "velt/test";
 import { libmPowEmulated, libmPowNoFma } from "velt/lang/math/pow";
 

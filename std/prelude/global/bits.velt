@@ -1,0 +1,4 @@
+// Global, conditional (crates/velt_loader/src/globals): the bit methods of the numbers
+// (`x.leadingZeros()`, `x.toBits()`, std/prelude/bits.velt), for a program that mentions one.
+// load when std/prelude/number uses: leadingZeros trailingZeros countOnes rotateLeft rotateRight swapBytes toBits fromBits
+import "velt/prelude/bits";
