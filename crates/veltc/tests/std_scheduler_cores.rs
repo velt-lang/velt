@@ -6,17 +6,11 @@
 #![cfg(target_os = "linux")]
 
 use std::os::unix::process::CommandExt;
-use std::path::Path;
 
 use no_window::command;
 
 mod no_window;
-mod runtime_support;
 mod test_dir;
-
-fn manifest() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
 
 /// A process pinned to one core (`taskset -c 0`, `docker --cpuset-cpus`) gets 1 worker, to two
 /// cores 2, not the machine's online cores (std/lang/hooks/cpu_limit_linux.velt; a 4-core taskset
@@ -24,7 +18,6 @@ fn manifest() -> &'static Path {
 /// std/lang/hooks/cpu_quota.test.velt.
 #[test]
 fn the_default_worker_count_is_the_cores_the_process_may_use() {
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let file = dir.path().join("cores.velt");
     std::fs::write(

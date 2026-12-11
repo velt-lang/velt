@@ -3,7 +3,7 @@
 # `velt check` and `velt build --release` of tests/golden/m1/hello.velt (the compiler alone:
 # cachegrind doesn't follow clang or the linker), then the run of bench/json/any_write.velt (an
 # `any` written as JSON) built by each side. Each side is a source tree with its release `velt`
-# built (`cargo build --release -p veltc --bin velt -p velt_rt -p velt_rt_shared`), its own std
+# built (`cargo build --release -p veltc --bin velt -p velt_rt`), its own std
 # and its own runtime. Linux only (valgrind).
 #
 #   bench/json/view_subclass_ab.sh BASE_TREE BASE_TARGET HEAD_TREE HEAD_TARGET WORK

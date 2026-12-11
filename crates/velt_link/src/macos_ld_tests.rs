@@ -118,7 +118,7 @@ fn a_link_s_arguments_as_ld_takes_them() {
         "a.o",
         "a.entry.o",
         "-L/t/debug",
-        "-lvelt_rt_shared",
+        "-lvelt_native_db",
         "-Wl,-rpath,/t/debug",
         "-o",
         "/out/a",
@@ -131,7 +131,7 @@ fn a_link_s_arguments_as_ld_takes_them() {
             min_version: "11.0".into(),
             output: "/out/a".into(),
             search: os(&["-L/t/debug"]),
-            rest: os(&["a.o", "a.entry.o", "-lvelt_rt_shared", "-rpath", "/t/debug"]),
+            rest: os(&["a.o", "a.entry.o", "-lvelt_native_db", "-rpath", "/t/debug"]),
         }
     );
     let release = for_ld(&os(&[
@@ -307,7 +307,7 @@ mod kept {
         "-mmacosx-version-min=11.0",
         "a.o",
         "-L/t/debug",
-        "-lvelt_rt_shared",
+        "-lvelt_native_db",
         "-Wl,-rpath,/t/debug",
         "-o",
         "/out/a",
@@ -333,7 +333,7 @@ mod kept {
                 "-L/t/debug",
                 "-L/usr/local/lib",
                 "a.o",
-                "-lvelt_rt_shared",
+                "-lvelt_native_db",
                 "-rpath",
                 "/t/debug",
                 "-lSystem",

@@ -18,7 +18,6 @@ use std::time::{Duration, Instant};
 
 mod no_window;
 mod process_tree;
-mod runtime_support;
 mod test_dir;
 mod timed_output;
 
@@ -412,7 +411,6 @@ fn shard_of(units: &[Unit], shard: usize) -> Vec<&Unit> {
 fn std_shard(shard: usize) {
     let deadline = Instant::now() + shard_limit();
     let root = root();
-    runtime_support::build_native_runtime(&root);
     let files = test_files(&root);
     assert!(
         !files.is_empty(),
@@ -591,7 +589,6 @@ fn waits_once_marked(marker: &Path) -> String {
 /// marker not there yet, builds both files and passes, so the second starts at once.
 #[test]
 fn a_run_past_the_deadline_is_killed_and_names_the_file_that_hangs() {
-    runtime_support::build_native_runtime(&root());
     let src = test_dir::TestDir::new();
     let quick = src.path().join("a_quick.test.velt");
     let hangs = src.path().join("b_hangs.test.velt");

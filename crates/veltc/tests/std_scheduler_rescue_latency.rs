@@ -11,12 +11,7 @@ use std::time::{Duration, Instant};
 use no_window::command;
 
 mod no_window;
-mod runtime_support;
 mod test_dir;
-
-fn manifest() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
 
 /// Workers only start where `#sched-thread` has threads (macOS, Linux and Windows).
 fn has_threads() -> bool {
@@ -117,7 +112,6 @@ fn a_spinning_poll_on_the_only_worker_is_rescued_within_20_ms() {
     if !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let exe = build_std(dir.path(), "delay", DELAY);
     // Windows ends a timed wait at a tick of the system timer, 15.6 ms by default; std asks for

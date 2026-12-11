@@ -8,7 +8,6 @@ use std::process::Output;
 
 mod no_window;
 mod rc_stats;
-mod runtime_support;
 mod test_dir;
 
 /// `velt test` in `dir`, without kept results: these tests are about what the runner prints, which
@@ -141,7 +140,6 @@ export function test_custom_error() {
 
 #[test]
 fn shared_harness_parallel_files_and_failures() {
-    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
     write(dir, "t/a.test.velt", A);
@@ -310,7 +308,6 @@ export function test_after() {}
 
 #[test]
 fn what_a_test_does_cannot_break_the_run() {
-    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
     write(dir, "t/f.test.velt", F);
@@ -371,7 +368,6 @@ fn what_a_test_does_cannot_break_the_run() {
 #[cfg(unix)]
 #[test]
 fn a_leak_check_without_block_counts_fails_the_file() {
-    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
     write(
@@ -418,7 +414,6 @@ fn a_leak_check_without_block_counts_fails_the_file() {
 #[cfg(unix)]
 #[test]
 fn the_runners_own_block_counts_balance_when_the_tests_pass() {
-    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
     write(dir, "t/a.test.velt", "export function test_a() {}\n");
@@ -460,7 +455,6 @@ fn the_runners_own_block_counts_balance_when_the_tests_pass() {
 #[cfg(unix)]
 #[test]
 fn the_wait_for_a_process_to_end_starts_after_its_tests() {
-    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
     // Busy for twice the wait, then done: the process ends as soon as the tests are.
@@ -568,7 +562,6 @@ export function test_error() {
 /// the location (#1888).
 #[test]
 fn the_location_follows_a_multi_line_message() {
-    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
     write(dir, "t/m.test.velt", MULTI_LINE);
@@ -602,7 +595,6 @@ fn the_location_follows_a_multi_line_message() {
 /// over the other's.
 #[test]
 fn runs_of_different_tests_build_harnesses_of_their_own() {
-    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
     for folder in ["a", "b"] {
@@ -632,7 +624,6 @@ fn runs_of_different_tests_build_harnesses_of_their_own() {
 /// were built alone.
 #[test]
 fn concurrent_runs_never_start_a_program_being_linked() {
-    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
     // A package: every run builds into its `target/velt/test`, wherever it runs from.

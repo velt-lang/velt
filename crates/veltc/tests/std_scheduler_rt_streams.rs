@@ -15,12 +15,10 @@ use no_window::command;
 
 mod no_window;
 mod rc_stats;
-mod runtime_support;
 mod test_dir;
 
 /// `src` built with `VELT_SCHEDULER=std`: the binary.
 fn build(dir: &Path, name: &str, src: &str) -> std::path::PathBuf {
-    runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     let file = dir.join(format!("{name}.velt"));
     std::fs::write(&file, src).unwrap();
     let exe = dir.join(format!(

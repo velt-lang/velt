@@ -9,8 +9,6 @@ mod no_window;
 #[allow(dead_code)]
 // The `velt dev` session only: its HTTP and signal helpers serve tests/reload.rs.
 mod reload_support;
-#[allow(dead_code)]
-mod runtime_support;
 mod test_dir;
 mod zig_env;
 
@@ -178,7 +176,6 @@ fn a_constant_s_value_comes_from_the_headers() {
         assert!(o.status.success(), "velt {args:?}: {}", output(&o));
         assert_eq!(String::from_utf8_lossy(&o.stdout), PRINTED, "velt {args:?}");
     }
-    reload_support::build_runtime();
     std::fs::write(dir.path().join("app/main.velt"), MAIN).unwrap();
     let dev = reload_support::Dev::start(&dir.path().join("app"), &[]);
     dev.wait_stdout(

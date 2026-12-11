@@ -301,7 +301,7 @@ fn unit_modules_link_across_units() {
 }
 
 /// An exported function used from another unit is declared `dso_local` (a direct call, no GOT)
-/// but not `hidden`: the shared runtime of debug builds finds exported functions by name.
+/// but not `hidden`: the entry object calls `velt_main` by name.
 #[test]
 fn exported_functions_are_declared_dso_local() {
     let mut p = program();

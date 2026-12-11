@@ -15,11 +15,10 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use no_window::command;
-use sched_workers_support::{has_threads, manifest};
+use sched_workers_support::has_threads;
 
 mod no_window;
 mod rc_stats;
-mod runtime_support;
 mod sched_workers_support;
 mod std_unix;
 mod test_dir;
@@ -154,7 +153,6 @@ fn sleeps_move_with_their_task_and_fire_once() {
     if !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let file = dir.path().join("carry.velt");
     std::fs::write(&file, PROGRAM).unwrap();
@@ -202,7 +200,6 @@ fn sleeps_move_with_their_task_and_fire_once() {
 #[cfg(unix)]
 #[test]
 fn sched_sleep_move_white_box_tests_pass() {
-    runtime_support::build_native_runtime(manifest());
     std_unix::velt_test_in_std_copy(
         "lang/hooks/sched_sleep_move.test.velt",
         include_str!("std_unix/lang/hooks/sched_sleep_move.test.velt"),

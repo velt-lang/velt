@@ -29,7 +29,7 @@ for r in "$@"; do
   fi
   # The runtime in a build of its own: with `--bin velt` beside it, cargo builds the binary only.
   (cd "$W/src-$s" && CARGO_TARGET_DIR="$W/target-$s" cargo build -q --release -p veltc --bin velt &&
-    CARGO_TARGET_DIR="$W/target-$s" cargo build -q --release -p velt_rt -p velt_rt_shared) || exit 1
+    CARGO_TARGET_DIR="$W/target-$s" cargo build -q --release $(ls -d crates/velt_rt crates/velt_rt_shared crates/velt_support 2>/dev/null | sed 's|/*$||; s|.*/|-p |')) || exit 1
   v="$W/target-$s/release/velt"
   for p in hello:"$W/src-$s/tests/golden/m1/hello.velt" app10k:"$W/app10k/main.velt" \
     chain1000:"$W/chain1000.velt" chain4000:"$W/chain4000.velt"; do

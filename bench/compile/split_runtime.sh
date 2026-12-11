@@ -47,8 +47,8 @@ done
 mkdir -p "$OUT"
 PYTHON=$(command -v python3 || command -v python)
 if [ -z "$VELT" ]; then
-  echo "building velt and the runtimes (release)..." >&2
-  cargo build --release -q -p veltc -p velt_rt -p velt_rt_shared --manifest-path "$ROOT/Cargo.toml"
+  echo "building velt (release)..." >&2
+  cargo build --release -q -p veltc --manifest-path "$ROOT/Cargo.toml"
   VELT="$TARGET/release/velt"
 fi
 BASE_VELT=${BASE_VELT:-$VELT}

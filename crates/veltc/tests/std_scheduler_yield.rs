@@ -2,10 +2,9 @@
 //! task's root that yielded in a poll on a lazy worker 0 (`VELT_THREADS=1 VELT_RESCUE=1`) resumes
 //! when its next poll is the first one in shared mode, on a spare the stall rescue started.
 
-use sched_workers_support::{build_and_run_with, has_threads, manifest};
+use sched_workers_support::{build_and_run_with, has_threads};
 
 mod no_window;
-mod runtime_support;
 mod sched_workers_support;
 mod test_dir;
 
@@ -46,7 +45,6 @@ fn a_root_that_yielded_on_a_lazy_worker_resumes_in_its_first_shared_poll() {
     if !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let (code, out) = build_and_run_with(
         dir.path(),

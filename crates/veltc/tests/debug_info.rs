@@ -6,7 +6,6 @@
 use std::path::{Path, PathBuf};
 
 mod no_window;
-mod runtime_support;
 mod work_dir;
 
 fn root() -> PathBuf {
@@ -67,7 +66,6 @@ fn g_release_binary_maps_addresses_to_velt_lines() {
     };
     let pdbutil = clang.with_file_name(exe_name);
     let root = root();
-    runtime_support::build_native_runtime(&root);
     let out = work_dir::work_dir(&root, "golden-work-debuginfo").join("panic_div");
     let o = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
         .args(["build", "--release", "-g", "--backend", "llvm", "-o"])
