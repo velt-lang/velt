@@ -28,13 +28,15 @@ pub(super) fn fn_like(cx: &Ctx, t: TyId) -> bool {
 /// that reaches it (`Why::rank`). `seen` (each type walked, with the reason it was walked for)
 /// carries over between calls (the roots only grow); a type is walked again for a better reason,
 /// so a function type a library type happens to hold first keeps the program's reason found
-/// after it.
+/// after it. The fields of a dynamic type (`any`,
+/// `unknown`) they reach go to `dynamic`.
 pub(super) fn crossing_fns(
     cx: &mut Ctx,
     roots: &[(TyId, Why)],
     below: &FxHashMap<crate::hir::DefId, Vec<crate::hir::DefId>>,
     seen: &mut FxHashMap<TyId, Why>,
     out: &mut FxHashMap<TyId, Why>,
+    dynamic: &mut Dynamic,
 ) {
     for &(root, why) in roots {
         let w = Why {
@@ -58,6 +60,12 @@ pub(super) fn crossing_fns(
                 TyKind::Param(_) => {}
                 TyKind::Adt(d, args) => {
                     let subs = below.get(&d).map(Vec::as_slice).unwrap_or(&[]);
+                    // A field of a dynamic type holds what the program stores there (#4688); a
+                    // library's own value, what the library does.
+                    if !w.library {
+                        dynamic.fields_of(cx, d, &args, w);
+                        subs.iter().for_each(|&s| dynamic.fields_of(cx, s, &[], w));
+                    }
                     work.extend(adt_parts_below(cx, d, &args, subs));
                 }
                 TyKind::Dyn(iface, _) => {
@@ -73,6 +81,96 @@ pub(super) fn crossing_fns(
             }
         }
     }
+}
+
+/// The fields of a dynamic type that crossing values hold ([`crossing_fns`]).
+#[derive(Default)]
+pub(super) struct Dynamic {
+    /// The names of those of a dynamic type itself, each with why its object crosses.
+    pub fields: Vec<(String, Why)>,
+    /// The names of those that are a container of dynamic values (an `any[]`), which take what the
+    /// program puts in them (`super::containers`).
+    pub containers: Vec<(String, Why)>,
+    /// Why an object crosses that has a field holding dynamic values some other way (a
+    /// `Box<any>`), which take what the program made dynamic.
+    pub holders: Vec<Why>,
+}
+
+impl Dynamic {
+    /// The fields of `d<args>` (`args` empty: not known).
+    fn fields_of(&mut self, cx: &mut Ctx, d: crate::hir::DefId, args: &[TyId], why: Why) {
+        let DefInfo::Adt(a) = &cx.info[d.0 as usize] else {
+            return;
+        };
+        let std = cx.scopes[a.module].is_std;
+        let fields: Vec<_> = a.fields.iter().map(|f| (f.name.clone(), f.ty)).collect();
+        for (i, (name, declared)) in fields.into_iter().enumerate() {
+            let why = Why {
+                field: Some((d, i as u32)),
+                ..why
+            };
+            if is_dynamic(cx, declared) {
+                self.fields.push((name, why));
+                continue;
+            }
+            let ty = match args {
+                // A std type's own containers hold what its type arguments say where it is.
+                _ if std => declared,
+                [] => declared,
+                _ => cx.subst(declared, args),
+            };
+            if is_dynamic(cx, ty) {
+                self.holders.push(why);
+            } else if holds_dynamic_values(cx, ty) {
+                match !std && super::containers::followed(cx, ty) {
+                    true => self.containers.push((name, why)),
+                    false => self.holders.push(why),
+                }
+            }
+        }
+    }
+}
+
+/// Is `t` an array, a map, a tuple or a union holding values of a dynamic type?
+fn holds_dynamic_values(cx: &Ctx, t: TyId) -> bool {
+    // A union's members (`string | unknown[]`) are its variants' values.
+    if let Some(members) = union_members(cx, t) {
+        return members.into_iter().any(|p| holds_dynamic_values(cx, p));
+    }
+    match cx.ty.kind(t) {
+        TyKind::Array(_) | TyKind::Map(..) | TyKind::Tuple(_) | TyKind::Option(..) => {
+            (crate::types::contents(cx.ty.kind(t)).into_iter())
+                .any(|p| is_dynamic(cx, p) || holds_dynamic_values(cx, p))
+        }
+        // `Record<string, unknown>`, `Box<any>`, `Map<string, unknown[]>`.
+        TyKind::Adt(d, args) => args.iter().any(|&p| {
+            is_dynamic(cx, p)
+                || (super::containers::std_type(cx, *d) && holds_dynamic_values(cx, p))
+        }),
+        _ => false,
+    }
+}
+
+/// What the variants of union `t` hold, as the union's declaration says, but for what mentions
+/// another union (or itself); none for another type.
+pub(super) fn union_members(cx: &Ctx, t: TyId) -> Option<Vec<TyId>> {
+    let TyKind::Adt(d, _) = cx.ty.kind(t) else {
+        return None;
+    };
+    let DefInfo::Enum(e) = &cx.info[d.0 as usize] else {
+        return None;
+    };
+    let members: Vec<TyId> = (e.variants.iter())
+        .flat_map(|v| v.payload.iter().copied())
+        .collect();
+    let plain = |m: &TyId| {
+        let mut union = false;
+        cx.ty.visit(*m, &mut |k| {
+            union |= matches!(k, TyKind::Adt(x, _) if matches!(cx.info[x.0 as usize], DefInfo::Enum(_)))
+        });
+        !union
+    };
+    Some(members.into_iter().filter(plain).collect())
 }
 
 /// What a value of class, struct or union `d<args>` holds ([`adt_parts_below`], with every

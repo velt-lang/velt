@@ -5,8 +5,9 @@
 //! the tag, or GitHub Actions builds it for that tag push), else empty: `velt new` pins the
 //! packages it takes from the Velt repository to the tag (crates/veltc/src/templates.rs).
 //!
-//! `velt` exports the runtime's symbols (`velt_rt_*`) and the words of std's process statics
-//! (`velt_process_*`, src/dev/process_statics.rs), and nothing else, dynamically: `velt dev`
+//! `velt` exports the runtime's symbols (`velt_rt_*`), the words of std's process statics
+//! (`velt_process_*`, src/dev/process_statics.rs) and mimalloc's functions (`mi_*`, which std's
+//! heap hooks call), and nothing else, dynamically: `velt dev`
 //! loads std's prebuilt hook modules from a shared library that calls the runtime inside `velt`
 //! and uses those words (src/driver/std_cache/prebuilt_jit.rs).
 
@@ -22,12 +23,12 @@ fn export_runtime() {
     let (file, text, flag) = match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
         Ok("linux") => (
             "runtime.dynlist",
-            "{\n  velt_rt_*;\n  velt_process_*;\n};\n",
+            "{\n  velt_rt_*;\n  velt_process_*;\n  mi_*;\n};\n",
             "--dynamic-list=",
         ),
         Ok("macos") => (
             "runtime.exports",
-            "_velt_rt_*\n_velt_process_*\n",
+            "_velt_rt_*\n_velt_process_*\n_mi_*\n",
             "-exported_symbols_list,",
         ),
         _ => return,

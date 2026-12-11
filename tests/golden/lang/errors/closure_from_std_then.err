@@ -1,0 +1,3 @@
+closure_from_std_then.velt:13:5: error: this closure modifies captured `n`, so it must stay on the task that created it
+closure_from_std_then.velt:19:9: but it is made a dynamic value (`any`), which the field `data` of a `Msg` may hold, and that is sent on a channel here
+closure_from_std_then.velt:12:20: made a dynamic value here

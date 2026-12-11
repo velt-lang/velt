@@ -1,0 +1,33 @@
+// A promise's `resolve` made `any` and called by a spawned task settles the promise from that
+// task, as `resolve` itself does (lang/errors/async_closure_settled_by_spawned_resolve): a closure
+// it settles with that changes what it captured is an error (#4696). Called as a
+// value, and as a member.
+async function main() {
+  const one = Promise.withResolvers<() => Promise<void>>();
+  const ra: any = one.resolve;
+  const t = spawn(
+    (async () => {
+      let m = 0;
+      ra(async () => {
+        m += 1;
+      });
+    })(),
+  );
+  const f = await one.promise;
+  await f();
+  await t;
+
+  const two = Promise.withResolvers<() => Promise<void>>();
+  const o: any = { go: two.resolve };
+  const u = spawn(
+    (async () => {
+      let k = 0;
+      o.go(async () => {
+        k += 1;
+      });
+    })(),
+  );
+  const g = await two.promise;
+  await g();
+  await u;
+}
