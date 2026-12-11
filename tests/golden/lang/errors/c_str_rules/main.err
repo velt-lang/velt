@@ -1,6 +1,6 @@
-main.velt:17:12: error: `CFunction<(CallbackContext) => CStr>` is not a C function type
+main.velt:21:12: error: `CFunction<(CallbackContext) => CStr>` is not a C function type
   = note: its result is a `CStr`, a string Velt would have to keep alive for C: return a `Ptr<u8>` to memory you manage
-main.velt:18:12: error: `CFunction<(CStr | null) => i32>` is not a C function type
-  = note: parameter 1 is `CStr | null`, which a Velt function can't take yet: `CStr` (C passing NULL stops the program)
-main.velt:19:29: error: `(f64) => i32` can't be called as the C function type `(CStr) => i32`: C calls a `(string) => i32`
+main.velt:22:31: error: `(string) => i32` can't be called as the C function type `(CStr | null) => i32`: C calls a `(string | null) => i32`
+  = note: C passes `string | null` as argument 1, and the function takes `string`: the types must be the same
+main.velt:23:29: error: `(f64) => i32` can't be called as the C function type `(CStr) => i32`: C calls a `(string) => i32`
   = note: C passes a `CStr` as argument 1, which a Velt function takes as a `string`: this one takes a `f64`
