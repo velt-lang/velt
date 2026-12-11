@@ -142,7 +142,12 @@ impl Writer<'_, '_> {
             inline,
             inline_calls,
             stops_unwind,
+            c_abi,
         } = f;
+        // A function C calls with structs by value (`@export`): the program's own code, not cached.
+        if c_abi.is_some() {
+            return None;
+        }
         self.str(symbol);
         self.tys(params)?;
         self.ty(*ret)?;

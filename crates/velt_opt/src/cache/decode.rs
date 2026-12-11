@@ -241,6 +241,7 @@ impl Reader<'_> {
             inline,
             inline_calls,
             stops_unwind,
+            c_abi: None,
         })
     }
 
