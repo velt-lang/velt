@@ -264,10 +264,8 @@ returning `ENOTSUP` without a call.
 
 ### `velt_text`
 
-The compiler uses one function of `velt_text`: `fmt::push_f64` (velt_syntax `js_number.rs`). Its
-other parts (`wtf8.rs`, the integer and boolean printers) have only runtime users. `push_f64` (with
-`whole`) moves into velt_syntax next to `js_number.rs`, and the `velt_text` crate goes in M5, or
-earlier once the string core removes its last runtime user.
+Gone: no part of the runtime uses it any more, and the one function the compiler used
+(`fmt::push_f64`) is in velt_syntax `js_number.rs`.
 
 ## Order
 
@@ -283,7 +281,7 @@ debug and release; within 3 percent).
 | M2 statics without a table | done: the JIT's `velt_main` hands its table to `heapEnd` (track L, the JIT on std's heap hooks); first part done with K S4's end (the table's `str_epoch` slot, velt_rt_wasm's `velt_rt_statics`) and L B1 (a linked native program makes no `velt_rt_statics` call; its table is `heapEnd`'s) | velt_rt's `velt_rt_statics`, `statics.rs`; `Rt::Statics` becomes the `processStatics` hook call | the exit path under `VELT_RC_STATS`; the leak-counter goldens for correctness |
 | M3 entry in std | the stdout writer, I, L (B1: the quarantine check and the guard in std), M2 | done: M3a `velt_rt_exit` (std's `endProcess`); M3b `main`, `velt_rt_start`, `entry.rs`, the panic hook, `mem::configure`; every native executable gets the entry object; the `velt dev` host calls `velt_main` itself (`run_main` deleted) | hello's run instructions (start and exit), executable size, build cost of hello and app10k (debug and release), and the start of `velt dev` |
 | M4 the JIT on its library | done: `velt_rt_host` and the JIT's table of runtime symbols (the JIT and source generators allocate through std's heap hooks). Left: M3, every prebuilt module's statics defined by the library | the modules the library holds leave each JIT program | the start of `velt dev` cold and warm and one reload, for hello and app10k, on Linux and macOS, against compiling the modules in; the library's size per key |
-| M5 the crates | every track, M1 to M4, the wasm executor, F1, F2 | `velt_rt`, `velt_rt_shared`, `velt_text`, velt_link `shared.rs` and `runtime_profile.rs`, `velt_rt_wasm` (its boundary to std); the `velt_rt_` names left in std | the link time of debug builds of hello and app10k on three OSes (wall clock, best of N, interleaved), `velt`'s binary size and the toolchain's size on disk, against the shared runtime |
+| M5 the crates | every track, M1 to M4, the wasm executor, F1, F2 | `velt_rt`, `velt_rt_shared`, velt_link `shared.rs` and `runtime_profile.rs`, `velt_rt_wasm` (its boundary to std); the `velt_rt_` names left in std | the link time of debug builds of hello and app10k on three OSes (wall clock, best of N, interleaved), `velt`'s binary size and the toolchain's size on disk, against the shared runtime |
 
 M1 is done: `Backoff` yields through std's `#thread-yield` (std/sync/yield_*.velt).
 

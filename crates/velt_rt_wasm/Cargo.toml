@@ -13,8 +13,6 @@ edition.workspace = true
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
-# velt_rt's text modules (compiled here) re-export it.
-velt_text = { path = "../velt_text" }
 
 [lints.rust]
 # crates/velt_rt/src/mem.rs (compiled here) has a fast path behind velt_rt's `mimalloc` feature,

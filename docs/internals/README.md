@@ -176,7 +176,6 @@ executor in Velt, on their one thread.
 | `velt_rt` | native runtime |
 | `velt_rt_shared` | the same runtime built as a shared library, which debug builds link against |
 | `velt_rt_wasm` | the WebAssembly runtime and its JavaScript glue |
-| `velt_text` | Velt's string encoding and number formatting, for the runtime and the compiler |
 | `velt_build_cache` | the machine-wide build cache: compiled code keyed by content, bounded in size |
 | `velt_fmt` | formatter |
 | `velt_lsp` | language server |
