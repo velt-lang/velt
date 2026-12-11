@@ -64,12 +64,13 @@ printf 'function main() {\n  console.log("hi");\n}\n' > hello.velt
 ir() {
   local f=$1
   shift
-  timeout 1800 valgrind --tool=cachegrind --cache-sim=no --cachegrind-out-file=/dev/null "$@"     >"$f.out" 2>"$f"
+  timeout 1800 valgrind --tool=cachegrind --cache-sim=no --cachegrind-out-file=/dev/null "$@" \
+    >"$f.out" 2>"$f"
   grep -oP 'I\s+refs:\s+\K[\d,]+' "$f" | tr -d ,
 }
 row() {
-  awk -v n="$1" -v a="$2" -v b="$3"     'BEGIN { printf "| %s | %s | %s | %+.2f%% |
-", n, a, b, a > 0 ? (b - a) * 100 / a : 0 }'
+  awk -v n="$1" -v a="$2" -v b="$3" \
+    'BEGIN { printf "| %s | %s | %s | %+.2f%% |\n", n, a, b, (b - a) * 100 / a }'
 }
 declare -A R
 PROGS="hello objs arrs strs"
@@ -85,9 +86,7 @@ for s in base head; do
     R[size_${p}_$s]=$(stat -c %s "$p.$s")
   done
 done
-printf '| row | base | head | change |
-|---|---:|---:|---:|
-'
+printf '| row | base | head | change |\n|---|---:|---:|---:|\n'
 for p in $PROGS; do
   for k in dev run size; do
     row "$k $p" "${R[${k}_${p}_base]}" "${R[${k}_${p}_head]}"
