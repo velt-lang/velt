@@ -59,7 +59,21 @@ fn check_recovering_once(
     opts: &BuildOptions,
     scope: &CheckScope,
 ) -> Result<Recovered, BuildError> {
+    let diags_before = sess.diagnostics.len();
+    let files_before = sess.sm.files().count();
     let mut loaded = load_modules(sess, opts, scope)?;
+    if sess.stubbed && sess.has_errors() {
+        // The check past syntax errors checks std from its modules, so all of them, not stubs:
+        // loaded again so (its syntax errors reported once).
+        sess.diagnostics.truncate(diags_before);
+        let mut sm = velt_common::SourceMap::new();
+        for (_, f) in sess.sm.files().take(files_before) {
+            sm.add(f.path.clone(), f.src.clone());
+        }
+        sess.sm = sm;
+        let all = super::all_std::with_all_std(scope.clone(), opts)?;
+        return check_recovering_once(sess, opts, &all);
+    }
     if !sess.has_errors() {
         // `sema_stage` checks again itself.
         let checked = sema_stage(sess, opts, scope, &mut loaded).map(drop);
@@ -87,6 +101,7 @@ fn check_recovering_once(
         native_executor: super::native_executor(opts),
         wasm32: super::wasm32(opts),
         jit: scope.jit,
+        std_stubs: false,
     };
     // The std modules the check demands are served as for a program that loaded cleanly
     // (`sema_stage`): the load left them to the check (#3150).

@@ -178,6 +178,9 @@ pub struct CheckScope {
     pub preload: Vec<String>,
     /// The program is checked for the `velt dev` JIT (`velt_sema::CheckOptions::jit`).
     pub jit: bool,
+    /// A check by units from std's unit on disk, the std it doesn't reach as stubs
+    /// (`all_std::load`); one that can't be served so is checked with all of std.
+    pub std_stubs: bool,
 }
 
 /// What a successful build produced.
@@ -209,6 +212,10 @@ pub enum BuildError {
 pub struct Session {
     /// The files of the std modules the program loaded, those loaded during the check included.
     pub std_files: Vec<velt_common::FileId>,
+    /// The key std's unit is kept on disk under, found once (`units_key::units_std_key`).
+    pub units_key: Option<u64>,
+    /// The last load has stubs of the std it doesn't reach (`all_std::load`).
+    pub stubbed: bool,
     /// All loaded source files.
     pub sm: SourceMap,
     /// Diagnostics from every stage so far.
@@ -411,9 +418,7 @@ fn load_modules(
 ) -> Result<loader::Loaded, BuildError> {
     stamp::check_fetched(opts).map_err(BuildError::Failed)?;
     let t = Instant::now();
-    let load = load_options(sess.generator_build, opts, scope);
-    let loaded = loader::load_program(&mut sess.sm, &opts.input, load, &mut sess.diagnostics)
-        .map_err(BuildError::Failed)?;
+    let loaded = all_std::load(sess, opts, scope)?;
     sess.record("parse", t);
     Ok(loaded)
 }
@@ -482,12 +487,13 @@ fn compile_to_vir_linking(
         units: false,
         prebuilt: dest == VirFor::Link && opts.emit == Emit::Exe || dest == VirFor::Jit,
         jit: dest == VirFor::Jit,
+        std_stubs: false,
     };
     // A build by units lowers what a check by units checks (`all_std`); std's prebuilt objects
     // are built from the whole-program check's std, so such a build compiles std with the program.
     // A source generator's host is built apart, as a check by units builds it (`all_std`).
     if std::env::var_os("VELT_UNITS").is_some() && !sess.generator_build {
-        scope = all_std::with_all_std(scope, opts)?;
+        scope = all_std::for_units(scope, opts)?;
         scope.prebuilt = false;
     }
     let checked = check_program(sess, opts, &scope)?;

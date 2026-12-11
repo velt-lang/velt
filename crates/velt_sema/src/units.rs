@@ -20,9 +20,11 @@
 
 pub(crate) mod codec;
 pub(crate) mod disk;
+pub(crate) mod imports;
 pub(crate) mod modes;
 pub(crate) mod raised;
 pub(crate) mod std_calls;
+pub(crate) mod std_facts;
 
 use crate::ctx::Ctx;
 
@@ -98,6 +100,11 @@ pub struct Summaries {
     /// modules the program loads without reading the others (`lazy_std::defs_of`; reading one
     /// decodes it).
     pub(crate) places: Vec<(u8, u32)>,
+    /// The unit's module state slots, in definition order, but for those code's use of a class
+    /// or generic function as a value makes (`Objects::class_values`): live with the module a
+    /// program loads, whatever code it reaches (`lazy_std`'s walk of a check by units). Which of
+    /// them the program initializes, and when, is its own check's (`module_state::order`).
+    pub(crate) slots: Vec<crate::hir::DefId>,
 }
 
 /// The kinds of [`Summaries::places`].
@@ -130,7 +137,7 @@ codec::structs! {
     Summaries {
         json_needs, state_facts, module_edges, senders, shared_readers, shared_read_outside,
         declared_modes, declared_now, trap_sites, left_out_calls, left_out_general, raised,
-        converted, reads_direct_writes, methods_by_owner, subclasses, places,
+        converted, reads_direct_writes, methods_by_owner, subclasses, places, slots,
     }
 }
 
@@ -197,6 +204,17 @@ pub(crate) fn check_definitions(cx: &mut Ctx) {
     }
 }
 
+/// [`Summaries::slots`] of std's finished stage.
+fn slots(cx: &Ctx) -> Vec<crate::hir::DefId> {
+    let values: rustc_hash::FxHashSet<crate::hir::DefId> =
+        (cx.objects.class_values.iter()).map(|(_, g)| *g).collect();
+    (0..cx.info.len())
+        .filter(|&i| matches!(&cx.info[i], crate::defs::DefInfo::Global(g) if g.stored))
+        .map(|i| crate::hir::DefId(i as u32))
+        .filter(|d| !values.contains(d))
+        .collect()
+}
+
 /// End std's stage (`VELT_UNITS=2`): what only std's own bodies and passes read, and the memos
 /// built over std's definitions alone, are dropped (the unit does not save them, `codec::unit`),
 /// so the app's rounds start from the unit a load from disk gives (`disk`); then freeze it.
@@ -218,9 +236,41 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     cx.unit_sums.methods_by_owner = crate::body::lazy_std::methods_by_owner(cx, 0);
     cx.unit_sums.subclasses = crate::ownership::subclasses_from(cx, 0);
     cx.unit_sums.places = cx.info.iter().map(place).collect();
+    cx.unit_sums.slots = slots(cx);
+    // std's own order: the app's is made anew, over the modules it links.
+    cx.module_slots.clear();
     codec::unit::clear_memos(cx);
     cx.freeze_defs();
     cx.unit_base = cx.defs.len() as u32;
+}
+
+/// A check with std's unreached modules as stubs (`CheckOptions::std_stubs`) that could not be
+/// served from disk: [`crate::take_stubs_refused`] tells the driver, which checks again with
+/// every std module. One check at a time per process uses stubs (the driver's).
+static STUBS_REFUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Refuse this check with stubs of std's modules, for `why`.
+pub(crate) fn refuse_stubs(why: &str) {
+    eprintln!("velt-units: std loaded whole: {why}");
+    STUBS_REFUSED.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Was the last check with stubs of std's modules (`CheckOptions::std_stubs`) refused, for want
+/// of std's unit or its facts on disk ([`refuse_stubs`])? Then nothing it gave is the program's,
+/// and the driver checks again with every std module. Clears the answer.
+pub fn take_stubs_refused() -> bool {
+    STUBS_REFUSED.swap(false, std::sync::atomic::Ordering::SeqCst)
+}
+
+/// The paths of std's modules kept with std's unit on disk for the key of std's sources
+/// `std_key` (`CheckOptions::std_key`, with `VELT_UNITS_DISK`): the modules a check with stubs
+/// (`CheckOptions::std_stubs`) has of std, loaded or as stubs. `None` when none are kept, and
+/// the check loads all of std.
+pub fn units_std_modules(std_key: u64) -> Option<Vec<String>> {
+    let path = std_facts::path_for(std_key)?;
+    let mut modules: Vec<String> = std_facts::read(&path)?.modules.into_iter().collect();
+    modules.sort();
+    Some(modules)
 }
 
 /// `VELT_UNITS=2`: std checked as a check of its own (its rounds and passes), then
@@ -276,7 +326,15 @@ impl Order {
             });
             cx.lazy.add_module();
         }
+        // Resolved over this load's modules; a std module's specifiers this load did not resolve
+        // (a stub has no imports of its own, `units::disk`) keep the targets std's unit had.
+        let std_targets = std::mem::take(&mut cx.import_targets);
         cx.import_targets = crate::collect::exports::import_targets(&cx.modules);
+        for (m, t) in std_targets.into_iter().enumerate().take(base) {
+            for (spec, target) in t {
+                cx.import_targets[m].entry(spec).or_insert(target);
+            }
+        }
         if let Some(k) = self.app.iter().position(|&m| m == self.root) {
             cx.root = base + k;
         }
