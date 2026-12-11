@@ -4,7 +4,7 @@
 //! the objects defines and exports them; the hook library `velt dev` loads them from
 //! (`std_cache/prebuilt_jit.rs`) can't reach the program's, which are in the JIT's memory, and
 //! the loader resolves nothing there. So `velt` defines each under the hook's symbol, exported as
-//! the runtime's symbols are (veltc `build.rs`), as a forward to the running program's function,
+//! mimalloc's functions are (veltc `build.rs`), as a forward to the running program's function,
 //! whose entry [`point_at`] takes after each load and swap (a swappable function's entry is its
 //! trampoline, which a swap keeps).
 //!

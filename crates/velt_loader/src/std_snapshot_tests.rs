@@ -458,3 +458,53 @@ fn a_path_below_the_std_root_is_read_off_its_bytes() {
         Some("a.velt")
     );
 }
+
+/// A load by skeletons ([`LoadOptions::std_skeletons`]) has a served file's skeleton and source,
+/// from the cache's snapshot and the toolchain's, and the parse of a file no snapshot has.
+#[test]
+fn a_load_by_skeletons_takes_them_from_the_snapshot() {
+    let src = "export class C { m(): i64 { return 1; } }\n\
+               export function core(): i64 { return 1; }\n";
+    for shipped in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let std = tmp.path().join("std");
+        let made = std_root(src);
+        std::fs::rename(made.path(), &std).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let load = || {
+            let cache = Cache::new(cache.path(), u64::MAX);
+            let opts = LoadOptions {
+                std_root: Some(std.clone()),
+                root_source: Some("function main() { core(); }\n".into()),
+                std_ast_cache: Some(StdAstCache {
+                    cache: &cache,
+                    compiler: Key([1; 32]),
+                    version: Key([1; 32]),
+                }),
+                std_skeletons: true,
+                ..Default::default()
+            };
+            let (mut sm, mut diags) = (SourceMap::default(), vec![]);
+            let mut l = load_program(&mut sm, &std.join("main.velt"), opts, &mut diags).unwrap();
+            assert!(diags.is_empty(), "{diags:?}");
+            drop(l.state.snapshot.take());
+            let core = (l.modules.iter()).find(|m| m.path == "std/prelude/core");
+            let core = core.expect("core loaded");
+            assert_eq!(sm.get(core.file).src, src);
+            let parse = velt_syntax::parse_file(core.file, src).0;
+            let skeleton = crate::std_skeleton::skeleton(&parse);
+            let [got, parse, skeleton] = [&core.ast, &parse, &skeleton].map(velt_syntax::dump);
+            assert_ne!(parse, skeleton);
+            assert!(got == parse || got == skeleton, "{got}");
+            got == skeleton
+        };
+        if shipped {
+            let out = tmp.path().join("lib/std-snapshot");
+            super::write_shipped(&std, Key([1; 32]), &out).unwrap();
+        } else {
+            assert!(!load(), "no snapshot yet: parsed");
+        }
+        assert!(load(), "the toolchain's or the cache's: {shipped}");
+        assert!(load(), "from the cache's own: {shipped}");
+    }
+}
