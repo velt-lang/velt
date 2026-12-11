@@ -5,6 +5,7 @@
 use rustc_hash::FxHashMap;
 
 use crate::ctx::Ctx;
+use crate::defs::DefInfo;
 use crate::hir::{DefId, TyId};
 
 /// `(generated function, concrete type arguments)` → the generated definition of its body.
@@ -14,11 +15,19 @@ pub(crate) type Bound = FxHashMap<(DefId, Vec<TyId>), DefId>;
 /// against before the bodies were known: no body takes a parameter as its own (one that keeps or
 /// moves its argument takes a share of it instead), as for a method in a vtable slot.
 pub(crate) fn fix_modes(cx: &mut Ctx) {
-    let defs: Vec<DefId> = (cx.gen.binding.bound.iter())
+    let mut defs: Vec<DefId> = (cx.gen.binding.bound.iter())
         .flat_map(|((g, _), body)| [*g, *body])
         .collect();
+    // Std's unit, checked before any program: all it declares, as a program may reach each.
+    if cx.units_stage == crate::units::Stage::Std {
+        defs.extend(
+            (cx.info.iter().enumerate())
+                .filter(|(_, d)| matches!(d, DefInfo::Fn(f) if f.generator.is_some()))
+                .map(|(i, _)| DefId(i as u32)),
+        );
+    }
     for d in defs {
-        // Std's generated functions, in a later unit, already have it: nothing to write.
+        // Std's generated functions have it from std's own unit: nothing to write.
         if !cx.fn_info(d).fixed_modes {
             cx.fn_info_mut(d).fixed_modes = true;
         }

@@ -149,3 +149,56 @@ fn std_s_bodies_checked_again_get_every_pass() {
 fn a_std_class_s_override_throws() {
     run_by_units(&["lang/map_override_get_throws"]);
 }
+
+/// The errors of each of `goldens` (paths below tests/golden) by units are a whole-program
+/// check's, with their notes and in their order.
+fn errors_by_units(goldens: &[&str]) {
+    let dir = test_dir::TestDir::new();
+    for g in goldens {
+        let file = root().join("tests/golden").join(g);
+        let check = |units: bool| {
+            let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
+            cmd.arg("check")
+                .arg(file.file_name().unwrap())
+                .current_dir(file.parent().unwrap())
+                .env_remove("VELT_UNITS")
+                .env("VELT_BUILD_CACHE", "off");
+            if units {
+                cmd.env("VELT_UNITS", "2")
+                    .env("VELT_UNITS_DISK", dir.path());
+            }
+            let ran = cmd.output().unwrap();
+            let err = String::from_utf8_lossy(&ran.stderr).into_owned();
+            let lines = err.lines().filter(|l| !l.starts_with("velt-units"));
+            (ran.status.code(), lines.collect::<Vec<_>>().join("
+"))
+        };
+        let whole = check(false);
+        assert_ne!(whole.0, Some(0), "{g} has errors");
+        assert_eq!(check(true), whole, "{g}");
+    }
+}
+
+/// The JSON pass reports in source order: which round of its fixed point finds a requirement
+/// depends on how the functions are numbered, and std's come first by units.
+#[test]
+fn the_json_pass_reports_in_source_order() {
+    errors_by_units(&["lang/errors/c_pointer_rules/main.velt"]);
+}
+
+/// A bad `Record` key is reported with the program's function that brought it in, not std's,
+/// whichever the fixed point meets first.
+#[test]
+fn a_bad_record_key_names_the_program_s_function() {
+    errors_by_units(&["lang/errors/record_key_errors.velt"]);
+}
+
+/// std's proxy traps keep their error-set variables in its unit (`throws::traps`): a promise
+/// and a closure that throw them convert as where the program has no traps.
+#[test]
+fn std_s_trap_variables_throw_nothing_of_their_own() {
+    run_by_units(&[
+        "lang/any_function_properties_life",
+        "lang/generic_fn_values_forms",
+    ]);
+}

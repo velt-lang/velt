@@ -406,3 +406,38 @@ fn performance_now_alone_does_not_load_the_performance_global() {
     ];
     assert_eq!(paths(&l), want);
 }
+
+/// With all of std's files as extra roots (a check by units), the modules the program loads are
+/// those of its load alone: the others are marked ([`SourceModule::extra`]).
+#[test]
+fn std_s_files_as_extra_roots_are_not_the_program_s() {
+    let t = bytes_tree();
+    t.write("std/other.velt", "import { b } from \"velt/web_bytes\";\n");
+    let root = t.write(
+        "p/main.velt",
+        "const r = new Response();\nfunction main() {}\n",
+    );
+    let std: Vec<_> = [
+        "std/other.velt",
+        "std/prelude/global/web_bytes.velt",
+        "std/web.velt",
+        "std/web_bytes.velt",
+    ]
+    .map(|f| t.path(f))
+    .into();
+    let opts = |extra_roots| LoadOptions {
+        std_root: Some(t.path("std")),
+        extra_roots,
+        ..Default::default()
+    };
+    let (mut sm, mut diags) = (SourceMap::new(), vec![]);
+    let alone = load_program(&mut sm, &root, opts(&[]), &mut diags).expect("loads");
+    let all = load_program(&mut sm, &root, opts(&std), &mut diags).expect("loads");
+    assert!(diags.is_empty(), "{:?}", messages(&diags));
+    assert!(alone.modules.iter().all(|m| !m.extra));
+    assert!(paths(&all).contains(&"std/other"), "{:?}", paths(&all));
+    let own: Vec<_> = (all.modules.iter().filter(|m| !m.extra))
+        .map(|m| m.path.as_str())
+        .collect();
+    assert_eq!(own, paths(&alone));
+}
