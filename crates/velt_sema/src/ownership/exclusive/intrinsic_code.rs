@@ -192,6 +192,7 @@ pub(super) fn runs_program_code(i: I) -> Code {
         | I::StrAt
         | I::PromiseWiden
         | I::PromiseSame
+        | I::PromiseLazy
         | I::PerfNow
         | I::DateNow
         | I::SharedAdd

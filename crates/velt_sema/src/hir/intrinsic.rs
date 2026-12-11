@@ -277,9 +277,8 @@ pub enum Intrinsic {
     // M3 async & concurrency (user-visible builtins; https://veltlang.com/docs/reference/async/)
     /// `spawn(p: Promise<T>): Promise<T>` — start now on the runtime, returns a join handle.
     Spawn,
-    /// `spawnHandled(p)` (standard library only): `spawn(p)` whose rejection the caller handles
-    /// itself (a `taskScope` child): a dropped handle never reports it.
-    SpawnHandled,
+    SpawnHandled, // `spawnHandled(p)` (std): `spawn(p)`, its rejection the caller's to handle.
+    PromiseLazy, // `lazyPromise(p)` (std): `p` as `await` takes it, not started (hir_encodings.md).
     /// `sleep(ms: i64): Promise<void>`
     Sleep,
     /// `yieldNow(): Promise<void>`
