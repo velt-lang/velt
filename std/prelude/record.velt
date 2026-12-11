@@ -253,18 +253,30 @@ export class Record<K, V> {
 
   /** `{ ...other }`: every entry of `other`, later entries replacing earlier ones. */
   [RECORD_EXTEND](other: Record<K, V>) {
-    recordViewSync(other);
-    // Into a view, each entry to its source.
-    const copied = !recordViewIs(this) && mapCopyFrom(this.entries, other.entries);
-    if (copied) {
-      // Into a record that never held a key: the same entries in the same order, so the same
-      // keys are array indices.
-      this.unordered = this.unordered || other.unordered;
+    if (recordViewIs(this) && recordViewIs(other)) {
+      // View to view (a proxy's traps run): each key read, then written, as in Node.
+      for (const k of other[RECORD_KEY_NAMES]()) {
+        const v = recordViewGet(other, k);
+        if (v !== undefined) {
+          recordViewSet(this, k, v);
+        } else if (recordViewHas(other, k)) {
+          recordViewSet(this, k, v as V);
+        }
+      }
     } else {
-      // One by one (a view's mirror, just rebuilt, is in its source's order).
-      const entries = recordViewIs(other) ? mapEntries(other.entries) : other[RECORD_ENTRIES]();
-      for (const [k, v] of entries) {
-        this[RECORD_SET](k, v);
+      recordViewSync(other);
+      // Into a view, each entry to its source.
+      const copied = !recordViewIs(this) && mapCopyFrom(this.entries, other.entries);
+      if (copied) {
+        // Into a record that never held a key: the same entries in the same order, so the same
+        // keys are array indices.
+        this.unordered = this.unordered || other.unordered;
+      } else {
+        // One by one (a view's mirror, just rebuilt, is in its source's order).
+        const entries = recordViewIs(other) ? mapEntries(other.entries) : other[RECORD_ENTRIES]();
+        for (const [k, v] of entries) {
+          this[RECORD_SET](k, v);
+        }
       }
     }
     // A spread copies the symbol keys too, as in Node.
