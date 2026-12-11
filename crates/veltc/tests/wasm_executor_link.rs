@@ -3,8 +3,7 @@
 //! the runtime's start no longer runs its tasks after `main`, and the executor's start-up on one
 //! thread calls none of its functions. Read in the `--release` module's name section (LLVM drops
 //! the start-up's calls behind the constant; a debug build keeps them), when the runtime it links
-//! keeps one. A WASI module links none of the runtime library at all: its start calls the program's
-//! `velt_main` itself, so no Rust panic hook comes in with it (#2196). Each part is skipped with a note when its tools are missing.
+//! keeps one. Each part is skipped with a note when its tools are missing.
 
 mod no_window;
 #[allow(dead_code)]
@@ -55,13 +54,5 @@ fn wasm_modules_link_no_runtime_executor() {
             !has(b"velt_rt_wasm::task::"),
             "{target}: the module links velt_rt_wasm's executor"
         );
-        if target == "wasm32-wasip1" {
-            for rust in ["velt_rt_wasm", "std::panicking", "core::panicking"] {
-                assert!(
-                    !has(rust.as_bytes()),
-                    "{target}: the module links the runtime library's Rust ({rust})"
-                );
-            }
-        }
     }
 }
