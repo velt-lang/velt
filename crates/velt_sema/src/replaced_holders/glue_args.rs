@@ -80,6 +80,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::AnyReflectInfo
         | I::AnyReflectCount
         | I::AnyReflectName
+        | I::AnyReflectOptional
         | I::AnyToNumber
         | I::AnyStrictEq
         | I::AnyLooseEq
@@ -202,6 +203,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::SourceLocation
         | I::PromiseWiden
         | I::PromiseSame
+        | I::PromiseLazy
         | I::PerfNow
         | I::IsTypedProxy
         | I::DateNow

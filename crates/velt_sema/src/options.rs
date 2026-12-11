@@ -30,6 +30,13 @@ pub struct CheckOptions {
     /// The build is for the `velt dev` JIT (velt_vir `LowerOptions::jit`), where code is swapped
     /// in: a `with` counts the `Mutex` it holds for std's module lock (#3467).
     pub jit: bool,
+    /// With `std_key`, the std modules the program does not load are stubs: the module's path,
+    /// `is_std` and file, no items and no imports (the driver loads only what the program
+    /// reaches). Such a check is served by std's unit on disk and the facts kept with it
+    /// (`crate::units::std_facts`) or not at all: when either is missing or refused, it stops
+    /// and [`crate::take_stubs_refused`] says so, and the driver checks again with every std
+    /// module. Additive.
+    pub std_stubs: bool,
 }
 
 impl Default for CheckOptions {
@@ -42,6 +49,7 @@ impl Default for CheckOptions {
             std_key: None,
             wasm32: false,
             jit: false,
+            std_stubs: false,
         }
     }
 }

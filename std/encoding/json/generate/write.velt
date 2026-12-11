@@ -33,7 +33,7 @@ import {
 import { stringifyProblem } from "velt/encoding/json/generate/check";
 import { writeEntries } from "velt/encoding/json/generate/entries";
 import { writeFields } from "velt/encoding/json/generate/fields";
-import { writerOf, writeValue } from "velt/encoding/json/generate/values";
+import { runsCode, writerOf, writeValue } from "velt/encoding/json/generate/values";
 
 /**
  * The code that writes `v` of class (or `Map`, `Set`) type `t` as its dynamic class when it is
@@ -107,6 +107,11 @@ function body(req: InstanceRequest, out: Output, keyed: bool, raw: bool): void {
     out.line(`w.append("[");`);
     out.line(`for (let i = 0; i < n; i++) {`);
     out.line(`if (i > 0) { w.append(","); }`);
+    if (runsCode(model, t.args[0], [])) {
+      // The length is read once, as Node reads it: an element a `toJSON` takes away (through
+      // another object holding the array) is `undefined`, written `null`.
+      out.line(`if (i >= ${v}.length) { w.append("null"); continue; }`);
+    }
     if (et.kind == "function") {
       out.line(`w.append("null");`);
     } else {
@@ -149,7 +154,7 @@ function body(req: InstanceRequest, out: Output, keyed: bool, raw: bool): void {
     if (recursive) {
       enterGuard(out, "true", v, raw);
     }
-    writeEntries(out, model, model.type(t.args[0]), t.args[1], `Object.entries(${v})`, raw);
+    writeEntries(out, model, model.type(t.args[0]), t.args[1], v, raw);
     if (recursive) {
       leaveGuard(out, "true", v, raw);
     }
@@ -318,6 +323,17 @@ export function writeJsonTop(req: InstanceRequest, out: Output): void {
     out.line(`if (__arm(${v}, ${i})) { checkJsonTop(${v}); }`);
   }
   writeValue(out, model, id, v, `""`);
+}
+
+/**
+ * The generator of `checkJsonStringify<T>()`: no code, and the error `writeJsonTop` reports for
+ * a type with no JSON form, for the walks that take the value as an `any`.
+ */
+export function checkJsonStringify(req: InstanceRequest, out: Output): void {
+  const problem = stringifyProblem(req.model, req.args[0]);
+  if (problem.length > 0) {
+    out.error(problem, -1);
+  }
 }
 
 /** The generator of `writeJson<T>(w: StringBuilder, value: T)`. */

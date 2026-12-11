@@ -48,6 +48,7 @@ pub(super) fn run(
         units: false,
         prebuilt: false,
         jit: false,
+        std_stubs: false,
     };
     let same_path = super::check::same_path_groups(&files);
     match driver::check_for_lint(sess, &opts, &scope) {

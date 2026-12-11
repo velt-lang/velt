@@ -1,0 +1,47 @@
+// check: no leaks
+// A function value that writes a field of a class passed to `with`, `write` or `read`, in a
+// program whose proxy has a `set` trap that can throw (#4739): the writes of such a class count
+// the trap's errors (#4396), and the lock's callback, which cannot throw, ends the process on
+// them as uncaught instead. Before, the callback was compiled as throwing and called as not:
+// the program crashed or read garbage. The Node twin is lock_callback_trap_errors.mjs.
+import { taskScope } from "velt/task";
+
+class State {
+  n: i64 = 0;
+}
+
+async function main(): Promise<void> {
+  const p: any = new Proxy([1], {
+    set(t: any, k: string | symbol, v: any, r: any): boolean {
+      if (k === "zz") {
+        throw new TypeError("no");
+      }
+      return Reflect.set(t, k, v, r);
+    },
+  });
+  p.push(4);
+  console.log(p.length);
+  const m = shared(new Mutex<State>(new State()));
+  const step = (s: State) => {
+    s.n += 1000;
+  };
+  function named(s: State): void {
+    s.n += 100;
+  }
+  m.with(step);
+  m.with((v) => {
+    step(v);
+  });
+  m.with(named);
+  const rw = new RwLock<State>(new State());
+  rw.write(step);
+  rw.write((v) => {
+    named(v);
+  });
+  const seen = rw.read((v) => v.n);
+  const total = await taskScope(async (scope) => {
+    m.with(step);
+    return m.with((v) => v.n);
+  });
+  console.log(m.with((v) => v.n), seen, total);
+}

@@ -600,8 +600,11 @@ pub(super) fn changing_callback(
         true => 1 << 1,
         false => u64::MAX,
     };
-    args.iter()
-        .filter_map(|a| callback_changes(cx, closures, a))
+    // A function value the callee calls only with values it makes changes none of the others.
+    let own = cx.fn_info(d).lent_fn_params;
+    (args.iter().enumerate())
+        .filter(|(i, _)| *i >= 64 || own & (1 << i) == 0)
+        .filter_map(|(_, a)| callback_changes(cx, closures, a))
         .any(|bits| bits & elem != 0)
 }
 

@@ -15,7 +15,7 @@
 //! decides whether it crosses. A callee that runs a kept callback on another thread does so
 //! through one of the boundaries here, whose run-time transfer copies what is still shared.
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_common::Span;
 
@@ -37,7 +37,7 @@ use super::call_sites::{Held, Indirect};
 pub(super) use super::why::{Boundary, Why};
 pub(super) use dynamic::untraced_input;
 pub(super) use dynamic::DynConv;
-pub(super) use fields::{untraced_field, untraced_value, AnyStore};
+pub(super) use fields::{untraced_field, untraced_value, AnyStore, Read};
 pub(super) use untyped::UntypedCall;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -138,6 +138,10 @@ pub(super) struct Graph {
     pub opaque: Vec<bool>,
     /// The same, for a value std's own code gives on (to a callback of the program's).
     pub std_opaque: Vec<bool>,
+    /// Per node: the elements of containers of dynamic values that flow in (`fields::Read`).
+    pub reads: FxHashMap<usize, Vec<Read>>,
+    /// Of these, the parameters of callbacks, which std's calls give the elements.
+    pub given: FxHashSet<usize>,
     /// Named functions used as values (called through function values too), each with its type
     /// where it is used (the instantiation of a generic one).
     pub fn_values: Vec<(DefId, TyId)>,
@@ -340,8 +344,9 @@ impl Walk<'_, '_> {
         match to {
             To::Node(m, site) => {
                 self.g.unknown[m] = true;
-                self.trace(e, m);
-                if !self.g.inflows[m].contains(&(e.ty, site)) {
+                // An element of a container is what was put in it, of whatever type.
+                let read = self.trace(e, m);
+                if !read && !self.g.inflows[m].contains(&(e.ty, site)) {
                     self.g.inflows[m].push((e.ty, site));
                 }
                 // A value of the program's generic type flowing straight into std: std's nodes
@@ -672,6 +677,13 @@ impl Walk<'_, '_> {
                     self.spawned(p, why);
                     rest.iter().for_each(|a| self.value(a, To::Drop));
                 }
+                return self.unknown(e, to);
+            }
+            // std's raw slot on this task: a value stored as it is stays on the task that stores
+            // it (one for another task goes through `slotTransfer` first, the boundary), so it
+            // is held here, not kept in the heap where crossing values could reach it.
+            Intrinsic::SlotStore => {
+                args.iter().for_each(|a| self.value(a, To::Drop));
                 return self.unknown(e, to);
             }
             Intrinsic::SharedNew => Some(Boundary::Shared),

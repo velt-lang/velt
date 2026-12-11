@@ -266,11 +266,11 @@ impl Finder {
     /// copy in the cache would cost a first build its writes and checks (about 15 ms of a first
     /// build that takes six objects) to save a later build nothing it measures.
     fn shipped(&self, module_entry: &str) -> Option<Found> {
-        let dir = super::shipped::heap_dir(self.shipped.as_ref()?, self.heap);
+        let dir = self.shipped.as_ref()?;
         let compiler = super::shipped::compiler_line(self.debug_runtime, self.heap);
         let s = super::shipped::find(
             &self.check,
-            &dir,
+            dir,
             module_entry,
             &self.std_root,
             &compiler,

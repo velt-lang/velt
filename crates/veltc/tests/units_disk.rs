@@ -151,3 +151,123 @@ fn std_s_unit_is_found_whether_std_comes_from_its_snapshot_or_from_disk() {
     assert!(second.contains("std's unit loaded from disk"), "{second}");
     assert_eq!(units_in(&disk), 1, "{second}");
 }
+
+/// `velt check` of a hello program for `target` (this machine when `None`) by units with std's
+/// unit kept in `disk`: its stderr.
+fn check_hello(disk: &std::path::Path, target: Option<&str>) -> String {
+    let dir = test_dir::TestDir::new();
+    std::fs::write(dir.path().join("main.velt"), "console.log(\"hi\");\n").unwrap();
+    let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
+    cmd.args(["check", "main.velt"])
+        .current_dir(dir.path())
+        .env("VELT_UNITS", "2")
+        .env("VELT_UNITS_DISK", disk)
+        .env("VELT_BUILD_CACHE", "off")
+        .env_remove("VELT_UNITS_FREEZE")
+        .env_remove("VELT_UNITS_DECODE_TRACE");
+    if let Some(t) = target {
+        cmd.args(["--target", t]);
+    }
+    let out = cmd.output().unwrap();
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(out.status.success(), "{target:?}: {said}");
+    said
+}
+
+/// Each target has a unit of its own, with the std modules it uses: a check for one leaves the
+/// other's kept, and both are served from then on, one after the other.
+#[test]
+fn each_target_keeps_std_s_unit_of_its_own() {
+    let dir = test_dir::TestDir::new();
+    let disk = dir.path().join("units");
+    let targets = ["wasm32-wasip1", "x86_64-unknown-linux-gnu"];
+    for t in targets {
+        let said = check_hello(&disk, Some(t));
+        assert!(!said.contains("from disk"), "{t} has no unit yet:\n{said}");
+    }
+    assert_eq!(units_in(&disk), targets.len());
+    for t in targets {
+        let said = check_hello(&disk, Some(t));
+        assert!(said.contains("std's unit loaded from disk"), "{t}:\n{said}");
+    }
+}
+
+/// The facts of std kept beside its unit, lost or damaged, are written again by the next check,
+/// which loads all of std for want of them.
+#[test]
+fn lost_or_damaged_facts_are_written_again() {
+    let dir = test_dir::TestDir::new();
+    let disk = dir.path().join("units");
+    check_hello(&disk, None);
+    let facts = (std::fs::read_dir(&disk).unwrap().flatten())
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|x| x == "facts"))
+        .expect("the facts are kept");
+    let whole = std::fs::read(&facts).unwrap();
+    std::fs::remove_file(&facts).unwrap();
+    let said = check_hello(&disk, None);
+    assert!(said.contains("std's unit loaded from disk"), "{said}");
+    assert!(
+        std::fs::read(&facts).ok().as_ref() == Some(&whole),
+        "lost facts were not written again"
+    );
+    std::fs::write(&facts, &whole[..whole.len() / 2]).unwrap();
+    check_hello(&disk, None);
+    assert!(
+        std::fs::read(&facts).unwrap() == whole,
+        "damaged facts were not written again"
+    );
+}
+
+/// A check from std's unit on disk reads std's modules as the skeletons std's snapshot keeps
+/// (velt_loader `std_skeleton`), and says what a check of std's files says: the raw names only
+/// trusted packages may import are refused, and an interface that extends std's function type is
+/// a function too.
+#[test]
+fn what_a_check_reads_of_std_s_syntax_it_reads_of_the_skeletons() {
+    let raw = "import { CFunction, errno, Ptr } from \"velt/ffi\";
+import * as ffi from \"velt/ffi\";
+console.log(1);
+";
+    let names = "interface Listener extends EventListener { tag: string; }
+                 const heard: EventListener = (e) => { console.log(e.type); };
+                 function tagged(l: Listener, e: Event): void { console.log(l.tag); l(e); }
+                 const t = new EventTarget();
+                 t.addEventListener(\"x\", heard);
+                 t.dispatchEvent(new Event(\"x\"));
+                 heard(1);
+";
+    let dir = test_dir::TestDir::new();
+    let (disk, cache) = (dir.path().join("units"), dir.path().join("cache"));
+    let check = |src: &str, units: bool| {
+        std::fs::write(dir.path().join("main.velt"), src).unwrap();
+        let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
+        cmd.args(["check", "main.velt"])
+            .current_dir(dir.path())
+            .env("VELT_BUILD_CACHE", &cache)
+            .env_remove("VELT_UNITS_FREEZE")
+            .env_remove("VELT_UNITS_DECODE_TRACE");
+        match units {
+            true => cmd.env("VELT_UNITS", "2").env("VELT_UNITS_DISK", &disk),
+            false => cmd.env_remove("VELT_UNITS"),
+        };
+        let said = String::from_utf8_lossy(&cmd.output().unwrap().stderr).into_owned();
+        let loaded = said.contains("std's unit loaded from disk");
+        let said = (said.lines()).filter(|l| !l.starts_with("velt-units:"));
+        (loaded, said.collect::<Vec<_>>().join("\n"))
+    };
+    // The snapshot and std's unit.
+    check("console.log(1);\n", true);
+    for src in [raw, names] {
+        let (loaded, by_units) = check(src, true);
+        assert!(loaded, "std's unit was not loaded: {by_units}");
+        assert_eq!(by_units, check(src, false).1);
+    }
+    let said = check(raw, true).1;
+    for name in ["CFunction", "errno", "Ptr"] {
+        assert!(
+            said.contains(&format!("`{name}`")),
+            "{name} was let through: {said}"
+        );
+    }
+}

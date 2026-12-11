@@ -488,6 +488,7 @@ enums! {
         101 => NativeCallbackTrampoline,
         102 => NativeCallbackDrain,
         103 => SpreadLen,
+        104 => AnyReflectOptional,
         105 => MayBeUndefined,
         106 => AtomicAddress,
         107 => FutPoll,
@@ -607,6 +608,7 @@ enums! {
         223 => WeakRead,
         224 => StrBorrowedWords,
         225 => CArrived,
+        226 => PromiseLazy,
         227 => AnyZeroSign,
         228 => IsExactClass,
         229 => KeyOf,
@@ -635,8 +637,7 @@ enums! {
         252 => AnyProxyTarget,
         253 => IsRestWrapper,
         254 => RestOf,
-        // 104 is taken by another open change; the tags left (a `u8`, #4702) are
-        // 105, 174, 175, 226 and 255.
+        // The tags left (a `u8`, #4702) are 105, 174, 175, 226 and 255.
     }
 }
 

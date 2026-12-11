@@ -121,13 +121,13 @@ export async function connection<E>(
           }
           let failed = false;
           try {
-            // A panic in the handler is this request's failure, not the server's (#2008).
-            await catchPanic(() => {
-              // Storing the promise runs the handler up to its first wait.
-              const answer = handler(req, res);
-              req.watch.handlerWaits(res);
-              return answer;
-            });
+            // A panic in the handler is this request's failure, not the server's (#2008). The
+            // handler runs in `catchPanic`'s own poll, and the watch learns when it ran up to its
+            // first wait or to its end.
+            await catchPanic(
+              async () => await handler(req, res),
+              () => req.watch.handlerWaits(res),
+            );
           } catch (e) {
             failed = true;
             if (req.bodyTooLarge() || req.timedOut() || req.bodyMalformed()) {

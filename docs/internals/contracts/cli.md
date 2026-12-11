@@ -659,8 +659,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   file. While the host runs, `-v` prints
   `velt: std's prebuilt hook library is linked and open` (or why not), and a reload that finds
   it open prints `velt: std's prebuilt hook library is open already`. The next start opens it.
-  The library calls the runtime inside `velt`,
-  which exports the `velt_rt_*` symbols dynamically (veltc `build.rs`). The std files of the
+  The library calls the mimalloc inside `velt`,
+  which exports its functions dynamically (veltc `build.rs`). The std files of the
   library's modules are watched as the program's are, so an edit of one reloads. No build cache,
   no library yet, a link that fails or a library that doesn't open: every module is a miss, and
   `-v` prints ``velt: std's prebuilt hook modules are compiled in: <why>``. Windows links no
@@ -794,7 +794,7 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   programs also run in a job object that ends them with the supervisor.
   - Default mode (every platform): each version is a `velt dev --host` child (**internal**, not for
     users) that compiles to VIR, JIT-compiles it with Cranelift (debug settings, no link, no new
-    executable) and runs it in-process with the runtime linked into `velt`; it reports its build
+    executable) and runs it in-process; it reports its build
     over the dev channel and starts only after the old version stopped (rt_abi_async.md §13).
     `--timings` breaks its `jit` stage into `compile`, `finalize`, `unwind` and
     `debug info`; `VELT_DEV_DEBUG_INFO=0` skips the debug-info image it registers for
@@ -986,9 +986,9 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
     overriding `velt login`; for CI), `VELT_CA_FILE` (a PEM file of extra CA certificates to trust
     for `https://` registries).
   - `VELT_RT_LIB` (runtime lib), `VELT_RT_LINK` (`static`: no shared runtime in debug builds),
-    `VELT_LINKER` (`bundled`, `system`, or a linker program), `VELT_HEAP_HOOKS` (`0`: release
-    builds allocate through the runtime's allocator; `1`: through mimalloc directly also with a
-    debug runtime; default: with a release runtime that has mimalloc).
+    `VELT_LINKER` (`bundled`, `system`, or a linker program), `VELT_HEAP_HOOKS` (`0`: builds
+    allocate through the runtime's allocator instead of mimalloc directly; `velt dev` ignores
+    it).
   - `VELT_CLANG` (clang for the LLVM backend), `VELT_CLANG_PROBE_LIMIT_MS` (how long a clang gets
     to answer `--version` or the small compile, default 30000: for tests of a clang that hangs),
     `VELT_LLVM_OPT` (clang `-O` level of release builds, default 3), `VELT_CODEGEN_UNITS` (codegen

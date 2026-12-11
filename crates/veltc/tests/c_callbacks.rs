@@ -129,15 +129,20 @@ fn a_panic_in_a_c_function_pointer_does_not_unwind_into_c() {
 // starts a pthread).
 
 #[cfg(unix)]
+#[path = "c_callbacks/c_str.rs"]
+mod c_str;
+
+#[cfg(unix)]
 mod native {
     use super::*;
 
-    const HEADER: &str = "#include <stdint.h>\n\ntypedef void (*each_fn)(int32_t, void *);\ntypedef int32_t (*map_fn)(int32_t, void *);\nvoid h_each(int32_t n, each_fn f, void *ctx);\nvoid h_each_thread(int32_t n, each_fn f, void *ctx);\nint32_t h_map(int32_t x, map_fn f, void *ctx);\nint32_t h_map_thread(int32_t x, map_fn f, void *ctx);\nvoid h_keep(map_fn f, void *ctx);\nint32_t h_fire(int32_t x);\nvoid h_detach(int32_t n, int32_t delay_ms, each_fn f, void *ctx);\nvoid h_sleep(int32_t ms);\nvoid h_exit_handshake(void);\nvoid h_wait_taken(void);\nvoid h_resume(void);\ntypedef int32_t (*log_fn)(int32_t, const char *, void *);\ntypedef int32_t (*name_fn)(const char *);\nint32_t h_log(log_fn f, void *ctx);\nint32_t h_log_thread(log_fn f, void *ctx);\nint32_t h_log_null(log_fn f, void *ctx);\nint32_t h_names(name_fn f);\nint32_t h_name_null(name_fn f);\nint32_t h_names_long(name_fn f);\n";
+    const HEADER: &str = "#include <stdint.h>\n\ntypedef void (*each_fn)(int32_t, void *);\ntypedef int32_t (*map_fn)(int32_t, void *);\nvoid h_each(int32_t n, each_fn f, void *ctx);\nvoid h_each_thread(int32_t n, each_fn f, void *ctx);\nint32_t h_map(int32_t x, map_fn f, void *ctx);\nint32_t h_map_thread(int32_t x, map_fn f, void *ctx);\nvoid h_keep(map_fn f, void *ctx);\nint32_t h_fire(int32_t x);\nvoid h_detach(int32_t n, int32_t delay_ms, each_fn f, void *ctx);\nvoid h_sleep(int32_t ms);\nvoid h_exit_handshake(void);\nvoid h_wait_taken(void);\nvoid h_resume(void);\ntypedef int32_t (*log_fn)(int32_t, const char *, void *);\ntypedef int32_t (*name_fn)(const char *);\nint32_t h_log(log_fn f, void *ctx);\nint32_t h_log_thread(log_fn f, void *ctx);\nint32_t h_log_null(log_fn f, void *ctx);\nint32_t h_names(name_fn f);\nint32_t h_name_null(name_fn f);\nint32_t h_names_long(name_fn f);\ntypedef void (*tell_fn)(int32_t, const char *, void *);\nvoid h_tell_thread(int32_t n, tell_fn f, void *ctx);\n";
 
     const SOURCE: &str = r#"#include "h.h"
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 void h_each(int32_t n, each_fn f, void *ctx) {
@@ -247,6 +252,26 @@ int32_t h_names_long(name_fn f) {
   return f("the first name C passes, long enough to be a heap string")
     + f("the second name C passes, longer than a short string");
 }
+
+struct tell_job { int32_t n; tell_fn f; void *ctx; };
+
+/* One buffer for every line: a queued call keeps a copy, not C's bytes. */
+static void *run_tell(void *p) {
+  struct tell_job *j = p;
+  char line[64];
+  for (int32_t i = 0; i < j->n; i++) {
+    snprintf(line, sizeof line, "line %d from C's thread, long enough for the heap", i % 10);
+    j->f(i, line, j->ctx);
+  }
+  memset(line, 'x', sizeof line - 1);
+  return 0;
+}
+
+void h_tell_thread(int32_t n, tell_fn f, void *ctx) {
+  struct tell_job j = { n, f, ctx };
+  pthread_t t;
+  if (pthread_create(&t, 0, run_tell, &j) == 0) pthread_join(t, 0);
+}
 "#;
 
     const LIB: &str = r#"import { CFunction, CStr, CallbackContext, NativeCallback } from "velt/ffi";
@@ -268,10 +293,12 @@ declare c("h") function h_wait_taken(): void;
 declare c("h") function h_resume(): void;
 
 type Log = (level: i32, text: CStr, ctx: CallbackContext) => i32;
+type Tell = (i: i32, text: CStr, ctx: CallbackContext) => void;
 type Name = (name: CStr) => i32;
 
 declare c("h") function h_log(f: CFunction<Log>, ctx: CallbackContext): i32;
 declare c("h") function h_log_thread(f: CFunction<Log>, ctx: CallbackContext): i32;
+declare c("h") function h_tell_thread(n: i32, f: CFunction<Tell>, ctx: CallbackContext): void;
 declare c("h") function h_log_null(f: CFunction<Log>, ctx: CallbackContext): i32;
 declare c("h") function h_names(f: CFunction<Name>): i32;
 declare c("h") function h_name_null(f: CFunction<Name>): i32;
@@ -291,6 +318,19 @@ export function logOnCThread(): i32 {
   });
   // SAFETY: h_log_thread joins its thread before it returns.
   return unsafe { h_log_thread(cb.fn, cb.context) };
+}
+
+/** A callback C's threads tell lines to, queued with `bytes` for the lines in the ring. */
+export function teller(f: (i: i32, text: string) => void, bytes: usize): NativeCallback<Tell> {
+  return new NativeCallback<Tell>(f, { bytes: bytes });
+}
+
+/** C tells `cb` `n` lines from a thread it starts and joins: the calls are queued. */
+export function tellOnCThread(cb: NativeCallback<Tell>, n: i32): void {
+  // SAFETY: h_tell_thread calls back during the call only.
+  unsafe {
+    h_tell_thread(n, cb.fn, cb.context);
+  }
 }
 
 /** C passes NULL for the `CStr`. */
@@ -497,7 +537,7 @@ export function reenter(): i32 {
 "#;
 
     /// `dir/h`, the C helper's package, and `dir/app` (`main`), which allows it.
-    fn helper_project(dir: &Path, main: &str) {
+    pub(super) fn helper_project(dir: &Path, main: &str) {
         let pkg = dir.join("h");
         std::fs::create_dir_all(pkg.join("src")).unwrap();
         std::fs::create_dir_all(pkg.join("native")).unwrap();
@@ -520,7 +560,7 @@ export function reenter(): i32 {
     }
 
     /// `velt` in `dir/app` with `env`, sharing a zig cache across tests (tests/c_export.rs).
-    fn run(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
+    pub(super) fn run(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
         let home = dir.join("home");
         let shared = std::env::temp_dir().join("velt-test-c-sources-zig-cache");
         std::fs::create_dir_all(&shared).unwrap();
@@ -540,13 +580,13 @@ export function reenter(): i32 {
     }
 
     /// Debug links the helper's shared library, release its archive.
-    fn modes() -> Vec<&'static [&'static str]> {
+    pub(super) fn modes() -> Vec<&'static [&'static str]> {
         vec![&["run", "--release"], &["run"]]
     }
 
     /// Runs `main` in each build with the debug allocator; its stdout, after checking the exit
     /// `code` and that the allocator found nothing.
-    fn check(main: &str, code: i32) -> Vec<String> {
+    pub(super) fn check(main: &str, code: i32) -> Vec<String> {
         let Some(_zig) = zig_env::zig("build C sources calling back into Velt") else {
             return vec![];
         };
@@ -803,112 +843,6 @@ function main() {
 "#;
         for out in check(main, 0) {
             assert!(out.starts_with("18 row 7\n"), "{out}");
-        }
-    }
-
-    /// `CStr` parameters: C's `const char *` reaches the Velt function as a `string` copy, inline
-    /// on the calling thread, on C's thread (`thread: "any"`) and through a `CFunction`; each copy
-    /// is dropped after the call (every block given back).
-    #[test]
-    fn a_c_str_parameter_reaches_velt_as_a_string() {
-        let main = r#"import { channel } from "velt/sync";
-import { logLines, logOnCThread, namesLength } from "h";
-
-function main() {
-  const seen = channel<string>(8);
-  const sender = seen;
-  const total = logLines((level, text) => {
-    sender.trySend(`${level}:${text}`);
-    return text.length as i32;
-  });
-  const got: string[] = [];
-  while (true) {
-    const v = seen.tryReceive();
-    if (v === null) {
-      break;
-    }
-    got.push(v);
-  }
-  console.log(got.join(","), total);
-  console.log(logOnCThread(), namesLength());
-}
-"#;
-        for out in check(main, 0) {
-            assert!(
-                out.starts_with(
-                    "1:hello,2:w\u{f6}rld, a line long enough for the heap 43\n315 9\n"
-                ),
-                "{out}"
-            );
-        }
-        rc_balanced(main);
-    }
-
-    /// Runs `main` in each build with `VELT_RC_STATS=1`: every block given back, every heap string
-    /// freed (the `string` copies, counted apart from the blocks), and each retain released.
-    fn rc_balanced(main: &str) {
-        if zig_env::zig("build C sources calling back into Velt").is_none() {
-            return;
-        }
-        let dir = test_dir::TestDir::new();
-        helper_project(dir.path(), main);
-        for args in modes() {
-            let o = run(dir.path(), args, &[("VELT_RC_STATS", "1")]);
-            let all = text(&o);
-            let report = all.lines().rfind(|l| l.starts_with("rc stats: "));
-            let field =
-                |n: &str| report.and_then(|r| r.split_whitespace().find_map(|w| w.strip_prefix(n)));
-            let (a, f) = field("blocks=")
-                .and_then(|b| b.split_once('/'))
-                .expect(&all);
-            assert_eq!(a, f, "velt {args:?}: blocks allocated/freed:\n{all}");
-            assert!(field("alloc=").is_some(), "{all}");
-            assert_eq!(
-                field("alloc="),
-                field("free="),
-                "velt {args:?}: heap strings:\n{all}"
-            );
-            assert_eq!(
-                field("retain="),
-                field("release="),
-                "velt {args:?}: retains:\n{all}"
-            );
-        }
-    }
-
-    /// A `CStr`'s heap `string` copy through a `CFunction` is dropped once: by the C function after
-    /// the call when the Velt function only reads it, by the Velt function when it takes it.
-    #[test]
-    fn a_c_function_s_c_str_copy_is_dropped_once() {
-        let main = r#"import { longNames } from "h";
-
-function main() {
-  console.log(longNames());
-}
-"#;
-        for out in check(main, 0) {
-            assert!(out.starts_with("108 108\n"), "{out}");
-        }
-        rc_balanced(main);
-    }
-
-    #[test]
-    fn a_null_c_str_stops_the_program() {
-        for (call, message) in [
-            (
-                "logNull()",
-                "C passed NULL for a `CStr` parameter of a NativeCallback",
-            ),
-            (
-                "logNullAnyThread()",
-                "C passed NULL for a `CStr` parameter of a NativeCallback",
-            ),
-            ("nameNull()", "a `CStr`, through a C function pointer"),
-        ] {
-            let main = format!("import {{ logNull, logNullAnyThread, nameNull }} from \"h\";\n\nfunction main() {{\n  console.log({call});\n}}\n");
-            for out in check(&main, 101) {
-                assert!(out.contains(message), "{call}:\n{out}");
-            }
         }
     }
 

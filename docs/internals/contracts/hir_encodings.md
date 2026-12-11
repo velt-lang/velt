@@ -154,6 +154,10 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   `Intrinsic::Spawn` whose rejection the caller handles itself (`TaskScope.spawn`: the scope
   fails with it). A dropped `Spawn` handle reports its task's rejection as uncaught; a dropped
   `SpawnHandled` handle drops it quietly.
+- `Intrinsic::PromiseLazy` (`lazyPromise(p)`, standard library only) is its operand as an
+  `Await` takes it: a call of an async function or of a function value yields its boxed promise
+  not started, and the intrinsic's result is not started when it is kept as a value either. Any
+  other operand is passed through. Additive (#4535).
 - Error and value text (standard library only; `velt/test` and `assertEq` use them):
   `Intrinsic::ErrorText` (`errorText(e)`, `e` borrowed, any type) is what an
   uncaught report writes for `e` between `Uncaught ` and the location; `Intrinsic::ThrowLoc`
