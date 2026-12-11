@@ -669,8 +669,7 @@ with_inspect_hooks! {
     proxy_keys_of => lang_hooks_proxy, "proxyKeysOf", sig((&any) -> [string]);
     /// `new Proxy(target, handler)` with a handler typed `any` (`velt_sema` `proxy.rs`).
     proxy_new_any => lang_hooks_proxy, "proxyNewAny", sig((move any, move any) -> any);
-    /// `f.call(o)` of a class's method read through `any`, which reads the member again: a
-    /// proxy `o` is not supported, whose `get` trap would run twice.
+    /// `f.call(o)` of a class's method read through `any`: a proxy `o`'s `get` would run twice.
     proxy_call_check => lang_hooks_proxy, "proxyCallCheck", sig((&any) -> void);
     /// `{ ...x }` of an object in a program that makes proxies: a typed proxy is not supported.
     proxy_spread_check => lang_hooks_proxy, "proxySpreadCheck", sig((&any) -> void);
@@ -680,7 +679,6 @@ with_inspect_hooks! {
     rest_any_proxy => lang_hooks_proxy, "restAnyProxy", sig((move any, &any) -> any);
 
     // Outside lang/hooks, defined where what they need is (none is exported to programs):
-    // lang/proxy/array.velt: an array method read through a proxy.
     /// An array method read through a proxy or `Array.prototype` (`velt_vir` `any_proxy.rs`).
     array_method => lang_proxy_array, "ArrayMethod", class, lowered;
     /// `Array.prototype[key]` read through `any` (`velt_vir` `any_get_body`).
@@ -695,8 +693,7 @@ with_inspect_hooks! {
     this_fn => lang_this_fn, "ThisFn", class, lowered;
     /// The one `ThisFn` of a declared function with a `this: any` parameter (`this_fn_expr.rs`).
     this_fn_of => lang_this_fn_declared, "thisFnOf", sig((move string, &Fn(() -> ThisFn)) -> ThisFn);
-    /// An object literal's method that takes the object first, read as a value through `any`
-    /// (`velt_vir` `any_get_body`): the method, its name and its number of parameters.
+    /// An object literal's method read as a value through `any`: it, its name, its `length`.
     literal_method => lang_this_fn_literal_method, "literalMethod", sig((move any, move any, move any) -> any), lowered;
 
     // collections/set.velt: the adapter of `Set<unknown>` (not exported).
