@@ -16,7 +16,7 @@
 #   bench/compile/frozen_array_instr.sh BASE_TREE HEAD_TREE [WORK]
 #
 # Each tree is a checkout with its release compiler and runtime built (`cargo build --release -p
-# veltc --bin velt -p velt_rt -p velt_rt_shared`, in <tree>/target); each side reads its own std.
+# veltc --bin velt -p velt_rt`, in <tree>/target); each side reads its own std.
 # Prints `<row> <mode> base=<n> head=<n> <change>`; a row the base can't build shows `base=`.
 set -uo pipefail
 base=$(cd "$1" && pwd) head=$(cd "$2" && pwd)

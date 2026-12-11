@@ -14,8 +14,6 @@ use std::time::{Duration, Instant};
 mod no_window;
 #[allow(dead_code)]
 mod reload_support;
-#[allow(dead_code)]
-mod runtime_support;
 mod test_dir;
 mod zig_env;
 
@@ -430,7 +428,6 @@ fn a_spawn_on_a_c_thread_before_the_executor_started_leaves_main_on_worker_0() {
     let Some(_zig) = zig_env::zig("build C sources calling exported functions") else {
         return;
     };
-    reload_support::build_runtime();
     let dir = test_dir::TestDir::new();
     let home = home(dir.path());
     let app = project(dir.path());
@@ -465,7 +462,6 @@ fn a_promise_shared_on_a_c_thread_is_one_promise_for_every_holder() {
     let Some(_zig) = zig_env::zig("build C sources calling exported functions") else {
         return;
     };
-    reload_support::build_runtime();
     let dir = test_dir::TestDir::new();
     let home = home(dir.path());
     let in_initializer = format!("{SHARE_LIB}\nrunEarly();\n");
@@ -507,7 +503,6 @@ fn holders_made_on_a_c_thread_and_on_tasks_are_one_promise() {
     let Some(_zig) = zig_env::zig("build C sources calling exported functions") else {
         return;
     };
-    reload_support::build_runtime();
     let dir = test_dir::TestDir::new();
     let home = home(dir.path());
     let app = project_with(&dir.path().join("mixed"), MIXED_LIB, MIXED_MAIN);
@@ -535,7 +530,6 @@ fn a_shared_object_promise_awaited_on_two_workers_gives_each_its_own_object() {
     let Some(_zig) = zig_env::zig("build C sources calling exported functions") else {
         return;
     };
-    reload_support::build_runtime();
     let dir = test_dir::TestDir::new();
     let home = home(dir.path());
     let app = project_with(&dir.path().join("object"), OBJECT_LIB, OBJECT_MAIN);
@@ -581,7 +575,6 @@ fn shares_and_drops_on_two_c_threads_at_once_free_every_block() {
     let Some(_zig) = zig_env::zig("build C sources calling exported functions") else {
         return;
     };
-    reload_support::build_runtime();
     let dir = test_dir::TestDir::new();
     let home = home(dir.path());
     let app = project_c(

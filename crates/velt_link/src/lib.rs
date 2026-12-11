@@ -14,8 +14,6 @@
 //!     on Linux with
 //!     `-fuse-ld=mold`/`lld` when those are installed, lld under a versioned name
 //!     (`ld.lld-18`) too ([`fast_ld`]).
-//! - Debug builds may link the runtime as a shared library instead ([`shared`]): the
-//!   `runtime_lib` of a [`LinkRequest`] then names it (see [`find_shared_runtime_lib`]).
 //!
 //! - C libraries packages build from `sources` ([`NativeLink`], docs/internals/design/c-ffi.md
 //!   "Where libraries come from"): a static library linked like the program's own objects, or a
@@ -46,7 +44,6 @@ pub mod wasm;
 pub use hook_library::{hook_library_extension, link_hook_library};
 pub use host::{host_triple, same_target};
 pub use native::NativeLink;
-pub use shared::shared_runtime_lib_name;
 pub(crate) use system::{
     find_system_linker, msvc_args, msvc_linker, platform, unix_args, unix_linker,
 };
@@ -57,8 +54,10 @@ pub struct LinkRequest<'a> {
     pub target: &'a str,
     /// Object files to link.
     pub objects: &'a [PathBuf],
-    /// Path to the velt_rt static library (`velt_support.lib` / `libvelt_support.a`), or to the shared
-    /// runtime ([`shared_runtime_lib_name`]: linked dynamically).
+    /// Path to velt_support's archive (`velt_support.lib` / `libvelt_support.a`). The linker searches
+    /// it last, for what the objects call and no C library defines: mimalloc's functions, which
+    /// std's heap hooks call, and compiler helpers (LLVM's `__aarch64_*` on arm64 Linux). Before
+    /// the C libraries it would serve what they define too (a program's `fmod`).
     pub runtime_lib: &'a Path,
     /// Executable to produce.
     pub output: &'a Path,
@@ -69,12 +68,6 @@ pub struct LinkRequest<'a> {
     /// The C libraries of packages' `declare c` functions, as linker arguments (`-lsqlite3`,
     /// `-framework Accelerate`, `sqlite3.lib`): linked into every build of the program.
     pub c_libs: &'a [String],
-    /// An archive a link against the shared runtime searches last, for what the objects call and
-    /// neither it nor a C library defines: velt_support, for mimalloc's functions std's
-    /// heap hooks call (`mi_malloc`, …) and LLVM's outline-atomics helpers (`__aarch64_*`) on
-    /// arm64 Linux ([`shared::helpers_arg`]); only the members defining a symbol still undefined.
-    /// Never among `objects` (a second runtime); links of the static runtime and macOS ignore it.
-    pub helpers_lib: Option<&'a Path>,
 }
 
 /// Operating-system family a target triple links for.
@@ -165,7 +158,6 @@ pub fn link(req: &LinkRequest) -> Result<(), String> {
 
 /// The system linker's link (`link.exe`, `cc`).
 fn link_with_system(req: &LinkRequest, os: TargetOs) -> Result<(), String> {
-    let shared = shared::is_shared(req.runtime_lib, os);
     match os {
         TargetOs::Windows => {
             let cmd = msvc_linker(req.target)?;
@@ -181,9 +173,6 @@ fn link_with_system(req: &LinkRequest, os: TargetOs) -> Result<(), String> {
             };
             if !linked {
                 run_coff_linker(cmd, args, req.output)?;
-            }
-            if shared {
-                shared::place_dll(req.runtime_lib, req.output)?;
             }
             native::place_dlls(req.native, req.output)
         }
@@ -265,9 +254,6 @@ fn link_with_bundled(req: &LinkRequest, b: &bundled::Bundled, os: TargetOs) -> R
         run_linker(cmd)?;
     }
     if os == TargetOs::Windows {
-        if shared::is_shared(req.runtime_lib, os) {
-            shared::place_dll(req.runtime_lib, req.output)?;
-        }
         native::place_dlls(req.native, req.output)?;
     }
     Ok(())
@@ -540,45 +526,6 @@ pub(crate) fn native_search_dirs(exe: Option<&Path>) -> Vec<PathBuf> {
     dirs
 }
 
-/// The shared runtime library for `target` (what debug builds link, see [`shared`]), found where
-/// [`find_runtime_lib`] looks for the static one; `None` when it is not there, for WebAssembly,
-/// when `$VELT_RT_LIB` names a specific (static) runtime, or when `$VELT_RT_LINK=static`.
-pub fn find_shared_runtime_lib(target: &str) -> Option<PathBuf> {
-    let forced_static = std::env::var_os("VELT_RT_LINK").is_some_and(|v| v == "static");
-    let explicit = std::env::var_os("VELT_RT_LIB").is_some_and(|v| !v.is_empty());
-    if forced_static || explicit {
-        return None;
-    }
-    let exe = std::env::current_exe().ok();
-    find_shared_runtime_lib_in(target, exe.as_deref())
-}
-
-/// Whether `runtime_lib` is the shared runtime for `target` (linked dynamically by [`link`]).
-pub fn is_shared_runtime_lib(runtime_lib: &Path, target: &str) -> bool {
-    TargetOs::from_triple(target).is_some_and(|os| shared::is_shared(runtime_lib, os))
-}
-
-/// Testable core of [`find_shared_runtime_lib`]: `exe` is the current executable.
-pub fn find_shared_runtime_lib_in(target: &str, exe: Option<&Path>) -> Option<PathBuf> {
-    find_shared_runtime_lib_for(target, &host_triple(), exe)
-}
-
-/// [`find_shared_runtime_lib_in`] on a host `host`: only the host target links the shared
-/// runtime (a build for another target links its static runtime; musl has no shared one).
-fn find_shared_runtime_lib_for(target: &str, host: &str, exe: Option<&Path>) -> Option<PathBuf> {
-    if wasm::WasmFlavor::from_triple(target).is_some()
-        || target.contains("musl")
-        || !same_target(target, host)
-    {
-        return None;
-    }
-    let name = shared_runtime_lib_name(TargetOs::from_triple(target)?);
-    native_search_dirs(exe)
-        .into_iter()
-        .map(|d| d.join(name))
-        .find(|p| p.is_file())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -626,7 +573,6 @@ mod tests {
             release: false,
             native: &[],
             c_libs: &[],
-            helpers_lib: None,
         })
         .unwrap_err();
         assert!(err.contains("cross-OS linking"), "{err}");
@@ -743,13 +689,11 @@ mod tests {
         // The host's runtimes; every Linux target's has the same file names.
         std::fs::create_dir_all(prefix.join("lib")).unwrap();
         std::fs::write(prefix.join("lib/libvelt_support.a"), b"").unwrap();
-        std::fs::write(prefix.join("lib/libvelt_rt_shared.so"), b"").unwrap();
         let exe = prefix.join("bin/velt");
         assert_eq!(
             find_runtime_lib_for(host, host, None, Some(&exe)).unwrap(),
             prefix.join("lib/libvelt_support.a")
         );
-        assert!(find_shared_runtime_lib_for(host, host, Some(&exe)).is_some());
         // WASI's too (an installed toolchain has no other).
         for target in [
             "x86_64-unknown-linux-musl",
@@ -758,7 +702,6 @@ mod tests {
         ] {
             let err = find_runtime_lib_for(target, host, None, Some(&exe)).unwrap_err();
             assert!(err.contains(&format!("velt target add {target}")), "{err}");
-            assert_eq!(find_shared_runtime_lib_for(target, host, Some(&exe)), None);
             let pack = prefix.join("lib/targets").join(target);
             std::fs::create_dir_all(&pack).unwrap();
             std::fs::write(pack.join(runtime_lib_name(target)), b"").unwrap();
@@ -771,29 +714,5 @@ mod tests {
         let windows = "x86_64-pc-windows-msvc";
         assert!(find_runtime_lib_for(windows, host, None, Some(&exe)).is_err());
         std::fs::remove_dir_all(&tmp).unwrap();
-    }
-
-    #[test]
-    fn shared_runtime_lookup() {
-        let tmp = std::env::temp_dir().join(format!("velt_link_shared_{}", std::process::id()));
-        let deps = tmp.join("debug").join("deps");
-        std::fs::create_dir_all(&deps).unwrap();
-        let target = "x86_64-unknown-linux-gnu";
-        let exe = deps.join("test-bin");
-        assert_eq!(
-            find_shared_runtime_lib_for(target, target, Some(&exe)),
-            None
-        );
-        let lib = tmp.join("debug").join("libvelt_rt_shared.so");
-        std::fs::write(&lib, b"").unwrap();
-        assert_eq!(
-            find_shared_runtime_lib_for(target, target, Some(&exe)),
-            Some(lib)
-        );
-        assert_eq!(
-            find_shared_runtime_lib_for("wasm32-wasip1", "wasm32-wasip1", Some(&exe)),
-            None
-        );
-        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

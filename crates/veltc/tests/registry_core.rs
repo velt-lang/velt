@@ -13,7 +13,6 @@ mod drift;
 #[path = "registry_core/manifests.rs"]
 mod manifests;
 mod no_window;
-mod runtime_support;
 // Only `root` and `copy_dir`.
 #[allow(dead_code)]
 mod wasm_tools;
@@ -515,7 +514,6 @@ fn archives() -> Vec<Case> {
 /// Builds the driver in a work directory with packages/registry-core beside it.
 fn driver() -> (PathBuf, PathBuf) {
     let root = root();
-    runtime_support::build_native_runtime(&root);
     let work = work_dir::work_dir(&root, "registry-core-work").join(std::process::id().to_string());
     let _ = std::fs::remove_dir_all(&work);
     copy_dir(&root.join("crates/veltc/tests/registry_core"), &work);

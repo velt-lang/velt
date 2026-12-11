@@ -14,12 +14,7 @@ use no_window::command;
 
 mod no_window;
 mod rc_stats;
-mod runtime_support;
 mod test_dir;
-
-fn manifest() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
 
 /// Workers only start where `#sched-thread` has threads (macOS, Linux and Windows).
 fn has_threads() -> bool {
@@ -136,7 +131,6 @@ fn check_at(
     if !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let exe = build_std(dir.path(), name, src);
     let mut bad = Vec::new();
@@ -279,7 +273,6 @@ fn a_paused_program_ends_in_time_with_one_core_for_its_workers() {
     if command("taskset").arg("--version").output().is_err() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let exe = build_std(dir.path(), "away_one_core", AWAY_FIRST_LEAVES);
     let mut pinned = command("taskset");

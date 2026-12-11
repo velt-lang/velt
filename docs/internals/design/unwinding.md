@@ -490,7 +490,7 @@ Rust while the runtime moves into std.
 `catch (...)`, which must rethrow, and needs libc++abi or libstdc++, which are not linked and not
 in a static musl build. `__gcc_personality_v0` runs cleanups only, never a handler.
 `rust_eh_personality` claims any class whose action is a catch, without checking the class, and
-the shared runtime library does not export it. Velt's own routine is small, checks the class, and
+only Rust's std defines it. Velt's own routine is small, checks the class, and
 needs only the unwinder.
 
 **Always raising, without the thread-local count.** Raising on every panic and exiting when

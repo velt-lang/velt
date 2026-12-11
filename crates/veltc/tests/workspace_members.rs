@@ -2,11 +2,10 @@
 //! `--workspace`, `-p <glob>` and `--affected [<base>]`, every member at the workspace's root,
 //! dependency order, one output block per member and a summary.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Output};
 
 mod no_window;
-mod runtime_support;
 mod test_dir;
 
 struct Repo {
@@ -144,7 +143,6 @@ fn every_member_runs_from_the_workspace_root() {
 
 #[test]
 fn programs_build_and_run_by_member() {
-    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let r = repo();
     let (_, err) = r.ok(".", &["build", "--workspace"]);
     assert!(err.contains("Skipping core (libraries"), "{err}");

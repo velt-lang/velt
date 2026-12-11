@@ -14,7 +14,6 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 mod no_window;
-mod runtime_support;
 mod work_dir;
 
 // Not `canonicalize()`: on Windows that yields a verbatim `\\?\C:\…` path, which LLDB rejects
@@ -108,7 +107,6 @@ fn lldb_runs() -> bool {
 /// `debugInfo`: false on Windows for a Cranelift build that MSVC's `link.exe` links).
 fn build_reporting(work_name: &str, source: &str, args: &[&str]) -> (PathBuf, PathBuf, bool) {
     let root = root();
-    runtime_support::build_native_runtime(&root);
     let work = work_dir::work_dir(&root, work_name);
     std::fs::create_dir_all(&work).expect("work dir");
     std::fs::write(work.join("app.velt"), source).expect("write source");

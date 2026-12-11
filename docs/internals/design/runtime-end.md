@@ -7,8 +7,8 @@ Status: proposed. Issue: [#2196](https://github.com/velt-lang/velt/issues/2196).
 The other tracks of #2196 each move one area of `crates/velt_rt` into std. What none of them owns
 is what is left once those areas have moved:
 - the process entry (the C `main`, `velt_rt_start`, the start and end of a run);
-- the package that rebuilds velt_rt's sources: `velt_rt_shared`, the shared library debug builds
-  link (`velt_rt_host`, the runtime inside `velt` for `velt dev`, is gone);
+- velt_rt itself (the packages that rebuilt its sources are gone: `velt_rt_host`, the runtime
+  inside `velt` for `velt dev`, and `velt_rt_shared`, the shared library debug builds linked);
 - what WebAssembly keeps of `velt_rt_wasm`.
 
 This note lists what is left in each crate, symbol by symbol with its callers, and the track that
@@ -21,8 +21,8 @@ The end state:
 - `velt dev` loads std's prebuilt objects as one shared library, as it loads the prebuilt hook
   modules ([#4279](https://github.com/velt-lang/velt/issues/4279)). That library and the JIT
   program call the mimalloc linked into `velt`.
-- No `velt_rt_*` symbol is left, and the workspace has no `velt_rt` or
-  `velt_rt_shared` package.
+- No `velt_rt_*` symbol is left, and the workspace has no `velt_rt`
+  package.
 
 ## What is left
 
@@ -61,15 +61,6 @@ Besides its exports, velt_rt holds what no other track names:
 | The global allocator | `lib.rs`: mimalloc, or `debug_alloc::DebugAlloc` over it in a debug runtime | every Rust allocation of the runtime |
 | The debug runtime's marker | `build_profile.rs` `VELT_RT_DEBUG_BUILD` | velt_link `runtime_profile.rs`: warns when a release build links a debug runtime; `velt doctor` |
 | Old ABI layouts | `bytes.rs`, `freed.rs`, `str/mod.rs` (the string value's layout) | `mem.rs`'s array bound (`bytes.rs`), the debug allocator (`freed.rs`), velt_rt_wasm's output and `panic.rs` (`bytes.rs`, `str/mod.rs`); they leave with their last users (B2 [#3998](https://github.com/velt-lang/velt/issues/3998), velt_rt_wasm's own files below) |
-
-### `velt_rt_shared`
-
-It has no source file of its own: it builds `crates/velt_rt/src` again, as a `cdylib` (`libvelt_rt_shared.so`, `.dylib`, `velt_rt_shared.dll`).
-Debug builds link it instead of the static runtime, which takes milliseconds instead of seconds
-(velt_link `shared.rs`). The executable's `main` is the generated entry object every native
-executable carries (velt_codegen_cl `entry.rs`).
-
-It goes when `crates/velt_rt/src` has nothing left to build.
 
 ### `velt_rt_wasm`: 8 exported functions of its own
 
@@ -205,19 +196,17 @@ runtime:
 `velt dev`'s programs in a debug `velt` use std's checking allocator (`VELT_RT_DEBUG_ALLOC`,
 `VELT_RC_STATS`), as linked programs do.
 
-### Debug builds once `velt_rt_shared` is gone
+### Debug builds
 
 A debug build links the program's object, the entry object, std's prebuilt objects and mimalloc,
-all statically: there is no shared runtime library, and no `-rpath`, DLL copy or install name.
-velt_link's `shared.rs` goes. `velt_rt_shared` saves a static link of the whole Rust runtime,
-seconds, and that runtime (with Rust's standard library inside) is what goes; std's prebuilt
-objects are linked statically into every debug build already, and mimalloc is one C library.
+all statically, as a release build does: there is no shared runtime library, and no `-rpath`, DLL
+copy or install name. `velt_rt_shared` saved a static link of the whole Rust runtime (with Rust's
+standard library inside), seconds; mimalloc is one C library.
 
 The static link is judged by #2196's rule for build cost: hello, a medium program and app10k;
 check, debug and release; instructions with a fresh `VELT_HOME`, within 3 percent, and binary
 size. Cachegrind does not follow the linker, so the link step is also timed by wall clock,
-interleaved, best of N, on Linux, macOS and Windows. A link that misses the rule is profiled
-before a shared library comes back.
+interleaved, best of N, on Linux, macOS and Windows.
 
 ### mimalloc without velt_rt
 

@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 mod no_window;
-mod runtime_support;
 mod test_dir;
 #[path = "std_cache/warm.rs"]
 mod warm;
@@ -24,15 +23,13 @@ const OUTPUT: &str = "https://user:pw@example.com:8080/a/c?q=1&r=two#frag exampl
 
 /// `velt build --release` of `file` in `dir` to `out`, with the std cache in `cache`.
 fn build(dir: &Path, file: &str, out: &str, cache: &Path, extra: &[(&str, &str)]) -> Output {
-    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let mut cmd = crate::no_window::command(env!("CARGO_BIN_EXE_velt"));
     cmd.args(["build", file, "--release", "-o", out])
         .current_dir(dir)
         .env("VELT_STD_OBJECT", "1")
         .env("VELT_STD_OBJECT_STATS", "1")
         .env("VELT_BUILD_CACHE", cache)
-        .env("VELT_PREBUILT_HOOKS", "0") // why: std_cache/warm.rs
-        .env_remove("VELT_RT_LINK");
+        .env("VELT_PREBUILT_HOOKS", "0"); // why: std_cache/warm.rs
     for (k, v) in extra {
         cmd.env(k, v);
     }
@@ -177,7 +174,6 @@ fn the_stamp_records_the_std_objects() {
         assert!(o.status.success(), "{}", text(&o.stderr));
         text(&o.stderr).contains("nothing to compile")
     };
-    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     assert!(!stamped(), "first build");
     assert!(stamped(), "unchanged: the std objects are linked again");
     assert_eq!(run(dir, "a"), OUTPUT);
@@ -232,7 +228,6 @@ fn only_release_executables_use_the_std_cache() {
     let dir = tmp.path();
     let cache = dir.join("cache");
     std::fs::write(dir.join("a.velt"), PROGRAM).unwrap();
-    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     for extra in [
         &["--emit", "obj", "-o", "a.o"][..],
         &["-g", "-o", "g"][..],
@@ -399,7 +394,6 @@ fn what_a_served_function_reaches_counts_as_reached_in_a_release_build() {
     let dir = tmp.path();
     let cache = dir.join("cache");
     std::fs::write(dir.join("a.velt"), READS_A_FILE).unwrap();
-    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let release = ["--release"];
     let compiled = outside_line(dir, "compiled", &cache, &release, &[]);
     let on = [
@@ -452,7 +446,6 @@ fn assert_first_line_of_dev(dir: &Path, cache: &Path, args: &[&str]) {
 /// The command of a debug build of `file` to `out`, with its objects in `cache`, without a build
 /// stamp.
 fn debug_command(dir: &Path, file: &str, out: &str, cache: &Path) -> std::process::Command {
-    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let mut cmd = crate::no_window::command(env!("CARGO_BIN_EXE_velt"));
     cmd.args(["build", file, "-o", out])
         .current_dir(dir)
@@ -460,8 +453,7 @@ fn debug_command(dir: &Path, file: &str, out: &str, cache: &Path) -> std::proces
         .env("VELT_BUILD_CACHE", cache)
         .env("VELT_BUILD_STAMP", "off")
         .env("VELT_PREBUILT_HOOKS", "0") // why: std_cache/warm.rs
-        .env_remove("VELT_STD_OBJECT")
-        .env_remove("VELT_RT_LINK");
+        .env_remove("VELT_STD_OBJECT");
     cmd
 }
 
@@ -753,7 +745,6 @@ function main() {
 }
 ";
     std::fs::write(dir.join("a.velt"), program).unwrap();
-    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let mut cmd = crate::no_window::command(env!("CARGO_BIN_EXE_velt"));
     let o = (cmd.args(["build", "a.velt", "-o", "a"]))
         .current_dir(dir)

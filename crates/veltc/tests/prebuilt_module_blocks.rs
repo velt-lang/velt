@@ -13,7 +13,6 @@ use std::process::Output;
 
 mod no_window;
 mod rc_stats;
-mod runtime_support;
 mod test_dir;
 
 /// Module state without the executor: numbers, strings held in a module array and a map, written
@@ -83,7 +82,6 @@ fn repo() -> PathBuf {
 /// `velt <args> <file>` in `dir`, whose `src` is written to `file`, with the repository's std,
 /// the build cache `dir/cache` and the stats of the std cache; `env` adds variables.
 fn velt(dir: &Path, file: &str, src: &str, args: &[&str], env: &[(&str, &str)]) -> Output {
-    runtime_support::build_native_runtime(&repo());
     std::fs::write(dir.join(file), src).unwrap();
     let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
     cmd.args(args)
@@ -96,8 +94,7 @@ fn velt(dir: &Path, file: &str, src: &str, args: &[&str], env: &[(&str, &str)]) 
         // A build the stamp finds up to date checks nothing: every build here compiles.
         .env("VELT_BUILD_STAMP", "off")
         .env_remove("VELT_STD_OBJECT_FILL")
-        .env_remove("VELT_PREBUILT_HOOKS")
-        .env_remove("VELT_RT_LINK");
+        .env_remove("VELT_PREBUILT_HOOKS");
     for (k, v) in env {
         cmd.env(k, v);
     }

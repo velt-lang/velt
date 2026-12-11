@@ -13,7 +13,6 @@ use std::time::{Duration, Instant};
 use no_window::command;
 
 mod no_window;
-mod runtime_support;
 mod test_dir;
 
 /// `src` built with `VELT_SCHEDULER=std` and run with `VELT_THREADS=1`, which must exit with
@@ -100,7 +99,6 @@ fn prints(name: &str, src: &str, want: &str, code: i32) {
     if !std_builds_here() {
         return;
     }
-    runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     let dir = test_dir::TestDir::new();
     let (std, std_bin) = build_and_run(dir.path(), name, src, code);
     assert_eq!(std, want, "{name}");
@@ -356,7 +354,6 @@ fn sleeps_and_timers_due_together_run_in_one_order() {
     if !std_builds_here() {
         return;
     }
-    runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     let dir = test_dir::TestDir::new();
     let src = format!(
         "{BUSY}
@@ -400,7 +397,6 @@ fn a_pinned_spawn_runs_its_timers() {
     if !std_builds_here() {
         return;
     }
-    runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     let dir = test_dir::TestDir::new();
     let src = "const FIRED = new Atomic<i64>(0);
 const WORKER_FIRED = new Atomic<i64>(0);
@@ -455,7 +451,6 @@ fn output_reaches_a_pipe_before_the_worker_sleeps() {
     if !std_builds_here() {
         return;
     }
-    runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     let dir = test_dir::TestDir::new();
     let file = dir.path().join("forever.velt");
     let src = "async function main() {\n  console.log(\"started\");\n  await sleep(600000);\n}\n";
@@ -506,7 +501,6 @@ fn timer_goldens_run_in_node_order_on_several_workers() {
     if !std_builds_here() {
         return;
     }
-    runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     let dir = test_dir::TestDir::new();
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let golden = manifest.join("../../tests/golden/std");
@@ -541,7 +535,6 @@ fn a_timer_set_just_before_its_worker_spins_fires_meanwhile() {
     if !std_builds_here() {
         return;
     }
-    runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     let dir = test_dir::TestDir::new();
     let src = "class State {
   fired: boolean;
@@ -639,7 +632,6 @@ fn a_sleep_due_after_a_held_turn_waits_for_it() {
     if !std_builds_here() {
         return;
     }
-    runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     let dir = test_dir::TestDir::new();
     let suffix = if cfg!(windows) { ".exe" } else { "" };
     for (name, t40, want) in [

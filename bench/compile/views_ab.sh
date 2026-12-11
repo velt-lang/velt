@@ -5,7 +5,7 @@
 #   bench/compile/views_ab.sh BASE_TREE BASE_TARGET HEAD_TREE HEAD_TARGET [WORK]
 #
 # Each TARGET is the CARGO_TARGET_DIR its TREE was built into, with both profiles:
-# `cargo build -p veltc --bin velt -p velt_rt -p velt_rt_shared` and
+# `cargo build -p veltc --bin velt -p velt_rt` and
 # `cargo build --release -p veltc -p velt_rt`. Each side compiles with its own tree's std.
 #
 # Run rows (programs built `--release` by each side's release velt, run with VELT_THREADS=1):

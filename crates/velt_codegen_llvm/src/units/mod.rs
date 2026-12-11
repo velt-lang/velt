@@ -26,7 +26,7 @@
 //!   `hidden` external symbol of its unit (its name is already unique in the program), and the
 //!   other units declare it `hidden` too, so their calls and address computations are direct and
 //!   PC-relative (no PLT or GOT); an exported function (`velt_main`) keeps default visibility,
-//!   since the shared runtime of debug builds finds it by name, and is declared `dso_local`;
+//!   since the entry object calls it by name, and is declared `dso_local`;
 //! - bytes whose address means nothing (a string, a table of numbers) are defined `private` by
 //!   every unit that uses them (`copied_per_unit`); any other static is defined by the first unit that
 //!   uses it (`hidden` when others use it too: the runtime compares some static addresses, e.g.

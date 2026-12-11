@@ -10,12 +10,7 @@ use no_window::command;
 
 mod no_window;
 mod rc_stats;
-mod runtime_support;
 mod test_dir;
-
-fn manifest() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
 
 /// `src` built with `VELT_SCHEDULER=std` into `dir`: the executable.
 fn build(dir: &Path, name: &str, src: &str) -> PathBuf {
@@ -87,7 +82,6 @@ fn a_shared_leaf_keeps_its_identity_while_a_copy_lives() {
     if !cfg!(unix) {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let name = "promise_identity_leaf_reuse";
     let exe = build(
@@ -109,7 +103,6 @@ fn shared_leaves_alive_at_once_deliver_their_own_results() {
     if !cfg!(unix) {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let name = "promise_identity_leaf_results";
     let exe = build(
@@ -181,7 +174,6 @@ fn a_shared_handle_whose_task_panics_stays_shared_once() {
     if !cfg!(any(target_os = "macos", target_os = "linux")) {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let exe = build(dir.path(), "panicked", PANICKED);
     for threads in ["1", "4", "8"] {

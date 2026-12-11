@@ -17,7 +17,6 @@ use no_window::command;
 use veltc::dev::handover::{self, Request, Server};
 
 mod no_window;
-mod runtime_support;
 mod test_dir;
 
 const PROGRAM: &str = r#"import { listen } from "velt/net";
@@ -43,8 +42,6 @@ const REFUSED: &str = "127.0.0.1:1";
 const REFUSAL: &str = "this address is not handed over";
 
 fn build(dir: &Path) -> PathBuf {
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    runtime_support::build_native_runtime(manifest);
     std::fs::write(dir.join("served.velt"), PROGRAM).unwrap();
     let exe = dir.join(format!("served{}", if cfg!(windows) { ".exe" } else { "" }));
     let o = command(env!("CARGO_BIN_EXE_velt"))

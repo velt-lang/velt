@@ -11,7 +11,6 @@
 //! server waits in its second `accept`. Before the fix both cases waited until the time limit.
 
 mod no_window;
-mod runtime_support;
 mod test_dir;
 
 use std::path::Path;
@@ -115,7 +114,6 @@ fn a_listener_whose_poll_request_was_lost_keeps_accepting() {
     if !cfg!(windows) {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let std_copy = dir.path().join("std");
     copy_tree(&manifest().join("../../std"), &std_copy);

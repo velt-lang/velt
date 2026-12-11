@@ -5,9 +5,8 @@
 # "units" with call chains of 8, "chain" with one call chain through the whole program) and
 # "long_main" (4 × UNITS classes with an override and a generic instance each, all used from one
 # `main`), best of RUNS runs per stage as `velt build -v` reports it. A second table times
-# `velt check` (parse + sema only, and the whole command) and the link of a debug build: against
-# the shared runtime (the default), the static one (VELT_RT_LINK=static), and a rebuild with
-# nothing changed (the link is skipped).
+# `velt check` (parse + sema only, and the whole command) and the link of a debug build: a fresh
+# one, and a rebuild with nothing changed (the link is skipped).
 #
 #   bench/compile/run.sh [--link-only] [runs] [units] [path to velt]
 #
@@ -29,8 +28,8 @@ mkdir -p "$OUT"
 PYTHON=$(command -v python3 || command -v python)
 
 if [ -z "$VELT" ]; then
-  echo "building velt and the runtimes (release)..." >&2
-  cargo build --release -q -p veltc -p velt_rt -p velt_rt_shared --manifest-path "$ROOT/Cargo.toml"
+  echo "building velt (release)..." >&2
+  cargo build --release -q -p veltc --manifest-path "$ROOT/Cargo.toml"
   VELT="$TARGET/release/velt"
 fi
 
@@ -111,11 +110,10 @@ def debug_link(path, exe, env, relink):
         os.remove(exe + ".link-stamp")
     return timed(["build", "-v", path, "-o", exe], env)[0]["link"]
 
-static_env = dict(os.environ, VELT_RT_LINK="static")
 print()
-print("| program | check: parse + sema | check: whole command | debug link: shared runtime | "
-      "debug link: static runtime | rebuild, nothing changed: link |")
-print("|---|---|---|---|---|---|")
+print("| program | check: parse + sema | check: whole command | debug link | "
+      "rebuild, nothing changed: link |")
+print("|---|---|---|---|---|")
 for name in ["http_hello", "all_std", f"units_{units}"]:
     path, exe = programs[name], f"{out}/{name}_debug"
     check, wall = [], []
@@ -123,10 +121,9 @@ for name in ["http_hello", "all_std", f"units_{units}"]:
         t, w = timed(["check", "-v", path])
         check.append(t["parse"] + t["sema"])
         wall.append(w)
-    shared = min(debug_link(path, exe, None, False) for _ in range(runs))
-    static = min(debug_link(path, exe, static_env, False) for _ in range(runs))
-    relink = min(debug_link(path, exe, static_env, True) for _ in range(runs))
-    print(f"| {name} | {min(check):.1f} | {min(wall):.1f} | {shared:.1f} | {static:.1f} | {relink:.1f} |")
+    link = min(debug_link(path, exe, None, False) for _ in range(runs))
+    relink = min(debug_link(path, exe, None, True) for _ in range(runs))
+    print(f"| {name} | {min(check):.1f} | {min(wall):.1f} | {link:.1f} | {relink:.1f} |")
 print()
 print(f"Best of {runs} runs, milliseconds: `velt check -v` (its parse + sema, and the wall time of "
       "the whole process) and the `link` stage of `velt build -v` (debug).")

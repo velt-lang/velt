@@ -18,8 +18,6 @@ mod c_struct_shapes;
 mod no_window;
 #[allow(dead_code)]
 mod reload_support;
-#[allow(dead_code)]
-mod runtime_support;
 // The wasm32 run's (Unix).
 #[cfg(unix)]
 mod std_copy;
@@ -148,7 +146,6 @@ fn structs_cross_in_variadic_calls_in_every_build() {
     if !runs_here() {
         return;
     }
-    reload_support::build_runtime();
     let shapes = shapes();
     for (f, expected) in [
         ("all", expected_all(&shapes)),
