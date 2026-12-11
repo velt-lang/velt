@@ -1,0 +1,21 @@
+// A subclass's array field with an initializer, read by a method the base class's constructor
+// calls: the initializer runs only after `super()` returns, so the field is still `undefined`, as
+// in Node. Its tests give Node's answers, and `.length` of it stops with the `TypeError` Node
+// throws there. Velt stops with exit code 101 where Node's uncaught error exits with 1.
+class Base {
+  constructor() {
+    console.log("base");
+    this.show();
+  }
+  show(): void {}
+}
+class Sub extends Base {
+  items: number[] = [1, 2];
+  override show(): void {
+    console.log(typeof this.items, this.items === undefined, this.items == null);
+    console.log(this.items ?? [9], !this.items, Array.isArray(this.items));
+    console.log("length", this.items.length);
+  }
+}
+const s = new Sub();
+console.log("not reached", s.items.length);
