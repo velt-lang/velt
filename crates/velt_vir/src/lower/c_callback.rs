@@ -7,7 +7,9 @@
 //! The trampoline (`Work::CTrampoline`, `F`'s C signature, `stops_unwind`) passes the context, a
 //! key, to std's `callbackEnter` (std/ffi/callback_slots.velt), which answers with the callback's
 //! slot, to run its closure now (then `callbackLeave`); with a queued call's entry + 1, whose
-//! argument words it fills before `callbackPublish`; or with 0, a dropped call. The closure is the
+//! argument words it fills before `callbackPublish`; or with 0, a dropped call. A queued call's
+//! `CStr` arguments are copied into the bytes it reserved with its entry (`callbackBytes`), and
+//! its words point at the copies. The closure is the
 //! function value at slot + 16 (code, environment), called as any function value is. An error it
 //! throws is reported as uncaught and ends the process, as for a `CFunction` (c_thunk.rs).
 //!
@@ -23,7 +25,7 @@ use super::{cint, ice, unit, Cx, FnLower, Work};
 use crate::vir::{self, BinOp, Function, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 /// Where a queued call's argument words start in its entry (std/ffi/callback_ring.velt).
-const ARGS: i128 = 16;
+const ARGS: i128 = 32;
 
 impl Cx<'_> {
     /// The closure type `c`'s parameters, result and what it throws.
@@ -82,18 +84,43 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let vret = c_call::c_vir(cret, wasm);
         let key = Operand::Copy(Place::local(locals[k]));
         let key = lw.rvalue_temp(Ty::U64, Rvalue::Cast(key, Ty::U64));
-        let r = hooks::ffi_callback_enter(
-            &mut lw,
-            hooks::Construct::NativeCallback,
-            ty::USize::arg(key.clone()),
-        )
-        .emit(&mut lw)
-        .op();
         // The C arguments but the context, in the closure's order.
         let args: Vec<Operand> = (0..params.len())
             .filter(|&i| i != k)
             .map(|i| Operand::Copy(Place::local(locals[i])))
             .collect();
+        // A `CStr` (the closure takes a `string`) is checked first. A `void` `F`'s call may be
+        // queued, with its strings copied into the ring: their sizes are what it reserves.
+        let strs: Vec<bool> = cparams
+            .iter()
+            .map(|&t| matches!(lw.cx.kind(t), TyKind::Str))
+            .collect();
+        let mut sizes = vec![None; args.len()];
+        let mut bytes = cint(0, Ty::U64);
+        for (i, a) in args.iter().enumerate().filter(|&(i, _)| strs[i]) {
+            lw.stop_if_null(
+                a.clone(),
+                "C passed NULL for a `CStr` parameter of a NativeCallback",
+            );
+            if vret != Ty::Unit {
+                continue;
+            }
+            let p = lw.rvalue_temp(Ty::U64, Rvalue::Cast(a.clone(), Ty::U64));
+            let n =
+                hooks::ffi_c_str_size(&mut lw, hooks::Construct::NativeCallback, ty::USize::arg(p))
+                    .emit(&mut lw)
+                    .op();
+            bytes = lw.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Add, bytes, n.clone()));
+            sizes[i] = Some(n);
+        }
+        let r = hooks::ffi_callback_enter(
+            &mut lw,
+            hooks::Construct::NativeCallback,
+            ty::USize::arg(key.clone()),
+            ty::USize::arg(bytes),
+        )
+        .emit(&mut lw)
+        .op();
         let zero = lw.rvalue_temp(
             Ty::Bool,
             Rvalue::Binary(BinOp::Eq, r.clone(), cint(0, Ty::U64)),
@@ -120,13 +147,40 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Ty::U64,
             Rvalue::Binary(BinOp::Sub, r.clone(), cint(1, Ty::U64)),
         );
+        // A `CStr`'s word is its copy in the call's bytes, which the drain reads.
+        let mut dst = match sizes.iter().any(Option::is_some) {
+            true => Some(
+                hooks::ffi_callback_bytes(
+                    &mut lw,
+                    hooks::Construct::NativeCallback,
+                    ty::USize::arg(e.clone()),
+                )
+                .emit(&mut lw)
+                .op(),
+            ),
+            false => None,
+        };
         for (i, (a, &ct)) in args.iter().zip(&ctys).enumerate() {
             let t = c_call::c_vir(ct, wasm);
             let at = lw.rvalue_temp(
                 Ty::U64,
                 Rvalue::Binary(BinOp::Add, e.clone(), cint(ARGS + 8 * i as i128, Ty::U64)),
             );
-            lw.store_c_word(at, a.clone(), t);
+            let (Some(n), Some(d)) = (sizes[i].clone(), dst.clone()) else {
+                lw.store_c_word(at, a.clone(), t);
+                continue;
+            };
+            let p = lw.rvalue_temp(Ty::U64, Rvalue::Cast(a.clone(), Ty::U64));
+            hooks::ffi_c_str_put(
+                &mut lw,
+                hooks::Construct::NativeCallback,
+                ty::USize::arg(d.clone()),
+                ty::USize::arg(p),
+                ty::USize::arg(n.clone()),
+            )
+            .emit(&mut lw);
+            lw.store_c_word(at, d.clone(), Ty::U64);
+            dst = Some(lw.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Add, d, n)));
         }
         hooks::ffi_callback_publish(
             &mut lw,
@@ -137,16 +191,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
         .emit(&mut lw);
         lw.terminate(Terminator::Return(none));
         lw.switch_to(now);
-        // A `CStr` (the closure takes a `string`): checked, then copied, lent to the closure and
-        // dropped after it (c_thunk.rs `c_str_copy`).
+        // A `CStr`: copied, lent to the closure and dropped after it (c_thunk.rs `c_str_copy`).
         let mut copies = vec![];
         let mut wide = vec![];
-        for ((a, &ct), &pt) in args.iter().zip(&ctys).zip(&cparams) {
-            if matches!(lw.cx.kind(pt), TyKind::Str) {
-                lw.stop_if_null(
-                    a.clone(),
-                    "C passed NULL for a `CStr` parameter of a NativeCallback",
-                );
+        for (((a, &ct), &pt), &str) in args.iter().zip(&ctys).zip(&cparams).zip(&strs) {
+            if str {
                 let s = lw.c_str_copy(a.clone(), hooks::Construct::NativeCallback);
                 wide.push(lw.addr(Place::local(s)));
                 copies.push(s);
@@ -186,18 +235,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let slot = lw.rvalue_temp(Ty::U64, Rvalue::Cast(slot, Ty::U64));
         let e = Operand::Copy(Place::local(locals[1]));
         let e = lw.rvalue_temp(Ty::U64, Rvalue::Cast(e, Ty::U64));
-        // A closure taking a `CStr`'s `string` is never queued (sema refuses it where it could be).
-        if cparams
-            .iter()
-            .any(|&t| matches!(lw.cx.kind(t), TyKind::Str))
-        {
-            lw.terminate(Terminator::Unreachable);
-            let sym = format!("velt_callback_drain${}${k}", lw.cx.type_symbol(c));
-            let mut func = lw.finish(sym, params, Ty::Unit);
-            func.stops_unwind = true;
-            return func;
-        }
         let mut args = vec![];
+        let mut copies = vec![];
         for (i, &pt) in cparams.iter().enumerate() {
             let ct = lw.cx.c_fn_cty(pt);
             let t = c_call::c_vir(ct, wasm);
@@ -205,10 +244,23 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 Ty::U64,
                 Rvalue::Binary(BinOp::Add, e.clone(), cint(ARGS + 8 * i as i128, Ty::U64)),
             );
+            if matches!(lw.cx.kind(pt), TyKind::Str) {
+                // The copy of a `CStr` the trampoline made in the ring, copied again to a
+                // `string`, lent and dropped after (its bytes are given back when the call is done).
+                let p = lw.load_c_word(at, Ty::U64);
+                let s = lw.c_str_copy(p, hooks::Construct::NativeCallback);
+                args.push(lw.addr(Place::local(s)));
+                copies.push(s);
+                continue;
+            }
             let v = lw.load_c_word(at, t);
             args.push(lw.widened(v, ct, pt, wasm));
         }
         lw.call_closure_at(slot, args, &cparams, ret, throws);
+        let st = lw.cx.str_ty();
+        for s in copies {
+            lw.drop_glue(Place::local(s), st);
+        }
         lw.terminate(Terminator::Return(unit()));
         let sym = format!("velt_callback_drain${}${k}", lw.cx.type_symbol(c));
         let mut func = lw.finish(sym, params, Ty::Unit);
