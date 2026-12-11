@@ -412,8 +412,7 @@ impl FnLower<'_, '_> {
         // zero (nothing to drop) when the field was read directly.
         let slot = self.cx.needs_drop(fty).then(|| {
             let slot = self.temp(fvt);
-            let zero = self.zero_value(fvt);
-            self.assign(Place::local(slot), Rvalue::Use(zero));
+            self.zero_slot(&Place::local(slot), fvt);
             self.own_temp(slot, fty);
             slot
         });

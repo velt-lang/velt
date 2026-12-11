@@ -52,12 +52,85 @@ impl FnLower<'_, '_> {
         self.place_of(v, ty)
     }
 
+    /// The value of `e`, the object a field is written of. Where only the conversions of
+    /// `Program::object_views` make views, an element of an array or tuple view (array_view.rs,
+    /// tuple_view.rs) on the way to it may be a copy of the original's: it is written back after
+    /// the assignment, as in a program without views (a `TypeError` where the original can't
+    /// hold it).
+    fn proxy_target(&mut self, e: &hir::Expr) -> Operand {
+        if self.cx.boxing.proxies_anywhere || !self.view_element(e) {
+            return self.expr(e);
+        }
+        match &e.kind {
+            hir::ExprKind::Field { base, index, .. } if self.reads_proxy(base, *index) => {
+                let bty = self.sub(base.ty);
+                let v = self.proxy_target(base);
+                let ptr = self.rvalue_temp(Ty::Ptr, Rvalue::Use(v));
+                if self.dead() {
+                    return super::unit();
+                }
+                Operand::Copy(self.proxy_read_at(&ptr, bty, *index))
+            }
+            hir::ExprKind::UnwrapSome(inner, _) if self.through_proxy(inner) => {
+                let (oty, ety) = (self.sub(inner.ty), self.sub(e.ty));
+                let v = self.proxy_target(inner);
+                if self.dead() {
+                    return super::unit();
+                }
+                let p = self.place_of(v, oty);
+                Operand::Copy(self.unwrapped_place(p, oty, ety))
+            }
+            hir::ExprKind::UnwrapVariant { .. } | hir::ExprKind::Downcast(_)
+                if self.through_proxy(e) =>
+            {
+                self.expr(e)
+            }
+            _ => Operand::Copy(self.place_expr_with(e, &mut VecDeque::new())),
+        }
+    }
+
+    /// Is the place `e` reached through an element of an array or tuple view?
+    fn view_element(&mut self, e: &hir::Expr) -> bool {
+        use hir::ExprKind as K;
+        match &e.kind {
+            K::Index { base, .. } | K::Field { base, .. } => {
+                let t = self.sub(base.ty);
+                self.cx.array_view(t) || self.cx.tuple_view(t) || self.view_element(base)
+            }
+            K::UnwrapSome(x, _) | K::UnwrapVariant { expr: x, .. } | K::Downcast(x) => {
+                self.view_element(x)
+            }
+            _ => false,
+        }
+    }
+
+    /// Is field `index` of `base` read through a trap where `base` is a view?
+    fn reads_proxy(&mut self, base: &hir::Expr, index: u32) -> bool {
+        let t = self.sub(base.ty);
+        self.cx.proxiable(t) && !self.is_unit_field(t, index)
+    }
+
+    /// Is a field of the place `e` one of those?
+    fn through_proxy(&mut self, e: &hir::Expr) -> bool {
+        use hir::ExprKind as K;
+        match &e.kind {
+            K::Field { base, index, .. } => {
+                self.reads_proxy(base, *index) || self.through_proxy(base)
+            }
+            K::Index { base: x, .. }
+            | K::UnwrapSome(x, _)
+            | K::UnwrapVariant { expr: x, .. }
+            | K::Downcast(x) => self.through_proxy(x),
+            _ => false,
+        }
+    }
+
     /// The base of a write to a field of the proxiable `bty`, held (shared) for the statement
     /// when the right-hand side `value` may write memory (and so drop the object), and always
     /// when it holds a proxy: a trap is user code, which may drop the last other reference
     /// (a `get` trap reassigning the variable `s.f += 1` read). The hold is on the cold path.
     fn proxy_hold(&mut self, base: &hir::Expr, bty: TyId, value: &hir::Expr) -> Operand {
-        let v = self.expr(base);
+        let v = self.proxy_target(base);
         if self.may_write(value) {
             let s = self.share_value(v, bty);
             let o = self.own_value(s, bty);
@@ -355,7 +428,9 @@ impl FnLower<'_, '_> {
             {
                 return None;
             }
-            return Some(self.proxy_assign_as(place, (base, *index), rhs, true));
+            return Some(
+                self.with_view_writes(|lw| lw.proxy_assign_as(place, (base, *index), rhs, true)),
+            );
         }
         let hir::ExprKind::CompoundAssign {
             op,
@@ -386,7 +461,9 @@ impl FnLower<'_, '_> {
         {
             return None;
         }
-        Some(self.proxy_update(*op, place, (base, *index), one, Some(want_old)))
+        Some(self.with_view_writes(|lw| {
+            lw.proxy_update(*op, place, (base, *index), one, Some(want_old))
+        }))
     }
 }
 

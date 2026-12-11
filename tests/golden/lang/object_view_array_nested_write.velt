@@ -1,0 +1,11 @@
+// As `lang/object_view_array_write`, of a field within an element's object.
+interface In { n: number }
+interface Q { x: number; i: In }
+const p = { x: 1, y: "a", i: { n: 1, m: 2 } };
+const one = p as unknown as Q;
+one.i.n = 5;
+const arr = [{ x: 1, y: "b", i: { n: 4, m: 2 } }];
+const views = arr as unknown as Q[];
+console.log(p.i.n, views[0].i.n);
+views[0].i.n = 9;
+console.log("not reached");

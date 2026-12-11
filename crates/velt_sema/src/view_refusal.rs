@@ -11,6 +11,10 @@
 //!   `x: T`);
 //! - an optional field the object lacks, which no write names (at least one isn't).
 //!
+//! A field of the object's type that a view can't write (`Ctx::view_writes`: one of a union of
+//! literals, say) is one no write names either, and one of an enum, which it can't read, fits
+//! none.
+//!
 //! Any other field of another type would be converted at each read, so a write into it would
 //! go to a value nothing else holds.
 //!
@@ -29,7 +33,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::any_iface_sites::std_def;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
-use crate::hir::{AdtKind, Callee, Def, DefId, Expr, ExprKind as E, TyId, TyKind};
+use crate::hir::{AdtKind, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, TyId, TyKind};
 use crate::object_copies::{holds_by, related};
 use crate::visit_ref as visit;
 
@@ -41,6 +45,8 @@ struct Write {
     /// The type of the value stored, out of the option or the union it is wrapped in; `None`
     /// where it isn't known.
     value: Option<TyId>,
+    /// `delete o.f`.
+    delete: bool,
 }
 
 /// What the program's own code does that a view could tell from a copy.
@@ -61,6 +67,8 @@ enum Fit {
     Checked(Option<(TyId, TyId)>),
     /// An optional field the object lacks, which no write may name.
     Absent,
+    /// One type, which a view can't write yet ([`Ctx::view_writes`]): no write may name it.
+    Read,
 }
 
 impl Ctx<'_> {
@@ -171,8 +179,15 @@ impl Ctx<'_> {
         let (mut parts, mut dynamic) = (vec![], None);
         for (name, have, fit) in &fits {
             let part = match fit {
+                // Nothing deletes a dynamic field through `any` yet.
+                Fit::Same if self.dynamic(self.view_core(*have)).is_some() => {
+                    if uses.writes.iter().any(|w| w.delete && w.name == *name) {
+                        return false;
+                    }
+                    continue;
+                }
                 Fit::Same => continue,
-                Fit::Absent => &None,
+                Fit::Absent | Fit::Read => &None,
                 Fit::Checked(part) => part,
             };
             let hit = |n: &str| n.is_empty() || n == name;
@@ -183,8 +198,8 @@ impl Ctx<'_> {
                     Some(t) => (self.view_fields(t))
                         .is_some_and(|fs| fs.iter().all(|f| names.contains(&f.0.as_str()))),
                 };
-                let absent = matches!(fit, Fit::Absent);
-                if here && (absent || !w.value.is_some_and(|v| self.takes_write(*have, v))) {
+                let never = matches!(fit, Fit::Absent | Fit::Read);
+                if here && (never || !w.value.is_some_and(|v| self.takes_write(*have, v))) {
                     return false;
                 }
             }
@@ -219,8 +234,14 @@ impl Ctx<'_> {
     /// How a view's field of type `want` fits the object's, of type `have`, if it does.
     /// Each with whether it is optional: a field that always is there can't be deleted.
     fn view_fit(&mut self, (have, ho): (TyId, bool), (want, wo): (TyId, bool)) -> Option<Fit> {
+        if self.enum_in(have) || self.enum_in(want) {
+            return None;
+        }
         if self.one_type(have, want) {
-            return (ho == wo).then_some(Fit::Same);
+            return (ho == wo).then_some(match self.view_writes(have) {
+                true => Fit::Same,
+                false => Fit::Read,
+            });
         }
         let (h, w) = (self.view_core(have), self.view_core(want));
         let optional = match (h != have, w != want) {
@@ -232,9 +253,52 @@ impl Ctx<'_> {
             _ => return None,
         };
         if self.one_type(h, w) {
-            return optional.then_some(Fit::Checked(None));
+            return optional.then_some(match self.view_writes(have) {
+                true => Fit::Checked(None),
+                false => Fit::Read,
+            });
         }
         (self.view_object(h) && self.view_object(w)).then_some(Fit::Checked(Some((h, w))))
+    }
+
+    /// Is `t` (or its payload) an enum, or a union with one: nothing reads such a field through
+    /// `any` yet?
+    fn enum_in(&mut self, t: TyId) -> bool {
+        let core = self.view_core(t);
+        match self.union_members(core) {
+            Some(members) => members.into_iter().any(|m| self.enum_in(m)),
+            None => match *self.ty.kind(core) {
+                TyKind::Adt(d, _) => self.enum_info(d).is_some(),
+                _ => false,
+            },
+        }
+    }
+
+    /// Can a view write a field of type `t` (velt_vir's `any_unboxable`)? Not one of an
+    /// interface, or a union with a literal or one.
+    fn view_writes(&mut self, t: TyId) -> bool {
+        let core = self.view_core(t);
+        if let Some(members) = self.union_members(core) {
+            return members.into_iter().all(|m| self.view_writes(m));
+        }
+        if self.dynamic(core).is_some() {
+            return true;
+        }
+        match *self.ty.kind(core) {
+            TyKind::Adt(d, _) => self.adt(d).is_some(),
+            TyKind::Bool
+            | TyKind::Int(_)
+            | TyKind::Float(_)
+            | TyKind::Str
+            | TyKind::Symbol
+            | TyKind::Array(_)
+            | TyKind::Tuple(_)
+            | TyKind::FnPtr { .. }
+            | TyKind::Promise(..)
+            | TyKind::Never
+            | TyKind::Unit => true,
+            _ => false,
+        }
     }
 
     /// Is `t` a `T | undefined` (an optional field's type), `T` no `null` either?
@@ -423,6 +487,7 @@ impl Ctx<'_> {
                     at: *at,
                     name: name.clone(),
                     value: None,
+                    delete: false,
                 });
             }
         }
@@ -477,6 +542,7 @@ impl Ctx<'_> {
             at: Some(t),
             name,
             value: Some(value),
+            delete: matches!(&e.kind, E::Assign { value, .. } if absent(value)),
         })
     }
 
@@ -495,8 +561,20 @@ impl Ctx<'_> {
             at: None,
             name,
             value: Some(stored(args.last()?)),
+            delete: false,
         })
     }
+}
+
+/// Is `e` what `delete o.f` stores?
+fn absent(e: &Expr) -> bool {
+    matches!(
+        e.kind,
+        E::Call {
+            callee: Callee::Intrinsic(Intrinsic::FieldAbsent),
+            ..
+        }
+    )
 }
 
 /// The type of the value `e` stores, out of the option or the union it is wrapped in.
