@@ -282,9 +282,6 @@ jobs:
       - uses: ./.github/actions/zig
         with:
           working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
-      # The tests that link a program need the runtime, which `cargo test` doesn't build.
-      - name: the runtime
-        run: cargo build -p velt_rt
       - name: declarations against headers, C constants and sources, every target
         env:
           VELT_ZIG_TESTS: "1"
@@ -308,8 +305,6 @@ jobs:
           tools: false
       - name: valgrind
         run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends valgrind libc6-dbg
-      - name: the runtime
-        run: cargo build -p velt_rt
       - name: secrets change neither the instructions executed nor a branch or an address
         env:
           VELT_CT_TESTS: "1"
@@ -343,8 +338,6 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           tools: false
-      - name: the runtime
-        run: cargo build -p velt_rt
       - name: every golden of the shard by units
         if: matrix.shard != 'one context'
         env:
@@ -378,10 +371,6 @@ jobs:
       - uses: ./.github/actions/zig
         with:
           working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
-      - name: the runtime
-        shell: bash
-        working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
-        run: cargo build -p velt_rt
       - name: C structs by value, against C
         shell: bash
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}

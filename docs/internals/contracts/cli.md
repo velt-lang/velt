@@ -426,7 +426,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   shared library (`libvelt_rt_shared.so` / `.dylib`, `velt_rt_shared.dll` + `.dll.lib`) found
   next to `velt`, its parent directory or `<prefix>/lib`, with an rpath to it (Windows: the DLL is
   copied next to the executable), plus a generated `<stem>.entry.<o|obj>` holding `main`.
-  Release builds, `$VELT_RT_LIB` and `$VELT_RT_LINK=static` link the static runtime; so do debug
+  Release builds, `$VELT_RT_LIB` and `$VELT_RT_LINK=static` link `velt_support`'s archive
+  (`libvelt_support.a` / `velt_support.lib`: mimalloc and compiler helpers); so do debug
   builds when no shared runtime is installed. The linker: the bundled lld
   (`<prefix>/lib/velt/lld[.exe]`, in a checkout the Rust toolchain's `rust-lld`) with the
   target's link kit (`<prefix>/lib/targets/<triple>/`, `kit.stamp` of the current format) when
@@ -986,9 +987,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
     overriding `velt login`; for CI), `VELT_CA_FILE` (a PEM file of extra CA certificates to trust
     for `https://` registries).
   - `VELT_RT_LIB` (runtime lib), `VELT_RT_LINK` (`static`: no shared runtime in debug builds),
-    `VELT_LINKER` (`bundled`, `system`, or a linker program), `VELT_HEAP_HOOKS` (`0`: builds
-    allocate through the runtime's allocator instead of mimalloc directly; `velt dev` ignores
-    it).
+    `VELT_LINKER` (`bundled`, `system`, or a linker program), `VELT_HEAP_HOOKS` (`0`:
+    wasm32-wasip1 builds allocate through the runtime's allocator instead of wasi-libc's).
   - `VELT_CLANG` (clang for the LLVM backend), `VELT_CLANG_PROBE_LIMIT_MS` (how long a clang gets
     to answer `--version` or the small compile, default 30000: for tests of a clang that hangs),
     `VELT_LLVM_OPT` (clang `-O` level of release builds, default 3), `VELT_CODEGEN_UNITS` (codegen

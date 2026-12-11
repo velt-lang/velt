@@ -27,6 +27,8 @@ velt_lint.workspace = true
 velt_http = { path = "../velt_http" }
 velt_doc = { path = "../velt_doc" }
 velt_registry = { path = "../velt_registry" }
+# The archive native programs link, made beside `velt` by its build script.
+velt_support = { path = "../velt_support" }
 # `velt`'s own allocator (src/lib.rs).
 mimalloc = { version = "0.1.52", default-features = false }
 # mimalloc's C functions, which `velt dev`'s programs allocate with through std's heap hooks

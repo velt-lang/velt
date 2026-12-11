@@ -23,16 +23,16 @@ pub(super) const ENVIRONMENT: &[(&str, &str)] = &[
     ),
     (
         "VELT_RT_LIB",
-        "runtime library (default: next to velt, or <prefix>/lib when installed)",
+        "the library programs link, velt_support (default: next to velt, or <prefix>/lib when \
+         installed)",
     ),
     (
         "VELT_RT_LINK",
-        "`static`: debug builds link the static runtime instead of the shared one",
+        "`static`: debug builds link velt_support instead of the shared runtime",
     ),
     (
         "VELT_HEAP_HOOKS",
-        "`0`: builds allocate through the runtime's allocator instead of mimalloc directly \
-         (velt dev ignores it)",
+        "`0`: wasm32-wasip1 builds allocate through the runtime's allocator instead of wasi-libc's",
     ),
     ("VELT_LINKER", "`bundled`, `system`, or a linker program"),
     (
