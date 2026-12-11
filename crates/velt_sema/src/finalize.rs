@@ -37,8 +37,10 @@ fn mark_absent(cx: &mut Ctx) -> Vec<bool> {
     for (i, _) in absent.iter().enumerate().filter(|(_, a)| **a) {
         if show {
             // Which definition a "not definition N" of lowering's is.
-            if let DefInfo::Fn(f) = &cx.info[i] {
-                eprintln!("velt-units: absent {i} {}", f.name);
+            match &cx.info[i] {
+                DefInfo::Fn(f) => eprintln!("velt-units: absent {i} {}", f.name),
+                DefInfo::Global(g) => eprintln!("velt-units: absent {i} {}", g.qual_name),
+                _ => {}
             }
         }
         cx.defs.mark_absent(i);

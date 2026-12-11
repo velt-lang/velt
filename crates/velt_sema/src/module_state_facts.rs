@@ -483,8 +483,7 @@ mod tests {
     #[test]
     fn a_kept_call_through_a_slot_reaches_a_later_units_override_and_implementation() {
         let (a, b, iface) = (DefId(0), DefId(1), DefId(2));
-        let (callee, a_m, b_m, impl_m, state) =
-            (DefId(10), DefId(11), DefId(12), DefId(13), DefId(14));
+        let (callee, a_m, b_m, impl_m) = (DefId(10), DefId(11), DefId(12), DefId(13));
         let mut cx = Ctx::new(&[], 0);
         let a_ty = cx.ty.intern(TyKind::Adt(a, vec![]));
         cx.info.push(class("A", None, vec![a_m]));
@@ -505,14 +504,13 @@ mod tests {
         f.written = written.clone();
         let dispatch = locked_props::Dispatch::new(&cx);
         assert_eq!(dispatch.virtual_methods(b, 0), vec![b_m]);
-        expand(&cx, &dispatch, &mut f);
+        expand(&cx, &dispatch, false, &mut f);
         assert_eq!(f.edges, vec![callee, a_m, b_m]);
         assert!(f.written.is_empty());
 
-        cx.module_slots.push(state);
         let mut f = FactsOf::new(&cx, true).facts;
         f.written = written;
-        expand(&cx, &dispatch, &mut f);
+        expand(&cx, &dispatch, true, &mut f);
         assert_eq!(f.edges, vec![callee, a_m, b_m, impl_m]);
     }
 }

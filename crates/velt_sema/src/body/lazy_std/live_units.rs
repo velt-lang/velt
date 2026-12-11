@@ -428,8 +428,8 @@ fn import_closure(cx: &Ctx, reached: &[bool]) -> Vec<bool> {
             let module = &cx.modules[m];
             !module.is_std
                 || m == cx.root
-                || module.path.starts_with("std/prelude/")
-                || super::super::called_by_name(&module.path)
+                || in_prelude(module)
+                || (!module.extra && super::super::called_by_name(&module.path))
                 || reached.get(m).copied().unwrap_or(false)
         })
         .collect();
@@ -466,13 +466,19 @@ pub(crate) fn units_loaded_modules(cx: &Ctx) -> Vec<bool> {
     loaded
 }
 
+/// Is `module` one of the prelude's (`std/prelude/…`) that the program loads: not a global loaded
+/// on demand that it doesn't name?
+fn in_prelude(module: &crate::SourceModule) -> bool {
+    module.path.starts_with("std/prelude/") && !module.extra
+}
+
 /// [`units_loaded_modules`]' modules of the program, its direct imports and the prelude.
 fn program_loaded_modules(cx: &Ctx) -> Vec<bool> {
     let mut loaded = vec![false; cx.modules.len()];
     for m in 0..cx.modules.len() {
         let module = &cx.modules[m];
         if module.is_std && m != cx.root {
-            loaded[m] |= module.path.starts_with("std/prelude/");
+            loaded[m] |= in_prelude(module);
             continue;
         }
         loaded[m] = true;

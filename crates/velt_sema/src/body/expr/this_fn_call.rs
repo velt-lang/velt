@@ -54,10 +54,7 @@ impl FnCx<'_, '_> {
     /// Does a call of a dynamic value read from an object pass the object as `this`: in a
     /// program with function expressions taking `this`, or with `Proxy` (module docs)?
     pub(super) fn calls_pass_this(&self) -> bool {
-        (self.cx)
-            .prelude_adt(velt_common::std_hook!(this_fn))
-            .is_some()
-            || self.uses_proxy()
+        self.cx.loads_adt(velt_common::std_hook!(this_fn)) || self.uses_proxy()
     }
 
     /// The call `callee(args)` at a site `this_fn_call_site` accepted.

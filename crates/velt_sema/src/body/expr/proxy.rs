@@ -29,7 +29,7 @@ impl FnCx<'_, '_> {
     /// Has the program loaded `Proxy` (a module names it: std/prelude/global/proxy.velt)? Only
     /// then can a value be a proxy.
     pub(crate) fn uses_proxy(&self) -> bool {
-        self.cx.prelude_adt("Proxy").is_some()
+        self.cx.loads_adt("Proxy")
     }
 
     /// The prelude class `name` for an operation on `any`, or, in a program that has loaded

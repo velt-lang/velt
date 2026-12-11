@@ -111,6 +111,7 @@ impl<'a, 'o> Loader<'a, 'o> {
             by_file: state.by_file,
             std_key: opts.std_root.as_deref().map(file_key),
             extra_phase: false,
+            std_extras: false,
             dir_names: state.dir_names,
             keys: state.keys,
             globals: vec![],
@@ -179,6 +180,7 @@ fn skeleton(m: &SourceModule, imports: bool) -> SourceModule {
         path: m.path.clone(),
         is_std: m.is_std,
         is_dependency: m.is_dependency,
+        extra: m.extra,
         file: m.file,
         ast: ast::Module {
             items,
@@ -309,6 +311,8 @@ pub(crate) fn load_up_front(loader: &mut Loader, queue: &mut VecDeque<usize>) {
     let Some(importer) = loader.modules.iter().position(|m| m.is_std) else {
         return;
     };
+    // No module of the program's own load ([`SourceModule::extra`]).
+    loader.std_extras = true;
     // The executor in Velt where it runs the program: a native target (the `std-scheduler`
     // condition) or WebAssembly (#3905); with it, what std calls by role (`hookCall`, #2882).
     let conditions = super::conditional::load_conditions(loader.opts);
