@@ -1,4 +1,3 @@
-// requires: unix
 // Statistics of a sample, with the C library doing part of the work: `qsort` sorts it, calling a
 // Velt comparator back, and four threads C starts each count a quarter of it, running Velt
 // closures that own their quarter. The sample comes from a fixed seed, so the output is the
