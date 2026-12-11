@@ -12,7 +12,7 @@ use crate::defs::DefInfo;
 use crate::hir::{Def, DefId, Expr, ExprKind as E, TyId, TyKind};
 use crate::ownership::local_closures::walk::{self, Visit};
 
-use super::graph::{Graph, Node, Why, CROSSES};
+use super::graph::{untraced_field, Graph, Node, Why, CROSSES};
 use super::{instances, types, Propagation};
 
 /// What the calls of an `any` may reach, found once.
@@ -39,6 +39,16 @@ impl Made {
     fn is_empty(&self) -> bool {
         self.fns.is_empty() && self.adts.is_empty() && self.named.is_empty()
     }
+
+    /// The value may be any of `all`, whose method or field `name` is called.
+    fn add_named(&mut self, cx: &Ctx, all: &Made, name: &str) {
+        self.adts.extend(all.adts.iter().copied());
+        for d in &all.adts {
+            let Some(a) = cx.adt(*d) else { continue };
+            let t = a.fields.iter().find(|f| f.name == name).map(|f| f.ty);
+            self.fns.extend(t.filter(|t| types::fn_like(cx, *t)));
+        }
+    }
 }
 
 impl Untyped {
@@ -56,8 +66,17 @@ impl Untyped {
         }
         self.seen = Some(p.crossing);
         let made = self.made.get_or_insert_with(|| {
-            let calls = g.untyped_calls.iter();
-            calls.map(|c| made(cx, g, c.callee, below)).collect()
+            let mut all = None;
+            (g.untyped_calls.iter())
+                .map(|c| {
+                    let mut m = made(cx, g, &[c.callee], below);
+                    if let (Some(name), true) = (&c.name, untraced(cx, g, c.callee)) {
+                        let all = all.get_or_insert_with(|| made_dynamic(cx, g, below));
+                        m.add_named(cx, all, name);
+                    }
+                    m
+                })
+                .collect()
         });
         if made.iter().all(Made::is_empty) {
             return false;
@@ -98,8 +117,10 @@ impl Untyped {
                     continue;
                 }
                 let reached = match method {
+                    // A call of the value itself calls no method of it.
                     Some(t) => {
-                        matches!(cx.ty.kind(t), TyKind::Adt(c, _) if made.adts.contains(c))
+                        call.method
+                            && matches!(cx.ty.kind(t), TyKind::Adt(c, _) if made.adts.contains(c))
                             && (call.name.is_none() || call.name == name)
                     }
                     None => {
@@ -141,15 +162,27 @@ fn value_types(cx: &mut Ctx, g: &Graph, d: DefId) -> Vec<TyId> {
     }
 }
 
-/// What the values made the `any` in node `callee` hold: those the graph's edges lead back to.
-fn made(cx: &mut Ctx, g: &Graph, callee: usize, below: &FxHashMap<DefId, Vec<DefId>>) -> Made {
+/// May the `any` in node `callee` be one the graph doesn't show the origin of (an element, a
+/// property of an `any`, what an unknown caller passes)?
+fn untraced(cx: &Ctx, g: &Graph, callee: usize) -> bool {
+    let mut reads = vec![];
+    untraced_field(cx, g, callee, &mut reads) || !reads.is_empty()
+}
+
+/// What all the values the program makes dynamic hold.
+fn made_dynamic(cx: &mut Ctx, g: &Graph, below: &FxHashMap<DefId, Vec<DefId>>) -> Made {
+    let nodes: Vec<usize> = g.dynamic.iter().map(|d| d.node).collect();
+    made(cx, g, &nodes, below)
+}
+
+/// What the values made the `any` in the nodes `of` hold: those the graph's edges lead back to.
+fn made(cx: &mut Ctx, g: &Graph, of: &[usize], below: &FxHashMap<DefId, Vec<DefId>>) -> Made {
     let mut seen = FxHashSet::default();
-    let mut work = vec![callee];
+    let mut work = of.to_vec();
     let mut roots = vec![];
     let mut named = FxHashSet::default();
     while let Some(n) = work.pop() {
-        // One read from a property may be any function made dynamic, as far as is known.
-        if !seen.insert(n) || matches!(g.nodes[n], Node::DynField(_)) {
+        if !seen.insert(n) {
             continue;
         }
         if let Node::Dyn(k) = g.nodes[n] {
