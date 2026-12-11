@@ -38,6 +38,8 @@ pub struct LoadState {
     pub(crate) skipped: HashMap<(usize, String), Option<(PathBuf, PathBuf)>>,
     pub(crate) harness: Option<usize>,
     pub(crate) std_imports: Option<vpm::imports::ImportMap>,
+    /// The build's conditions, which select the variant a `#name` is.
+    pub(crate) conditions: Vec<String>,
     /// The old-extension imports already warned about, so a module loaded later doesn't warn again.
     pub(crate) warned_old_extension: HashSet<String>,
     /// std's snapshot ([`crate::std_snapshot`]), read once per program.
@@ -45,6 +47,12 @@ pub struct LoadState {
 }
 
 impl LoadState {
+    /// The conditions the load selected each `#name`'s variant by (the target's, and the
+    /// build's: `VELT_SCHEDULER`, a debug runtime): which of std's files the load may have.
+    pub fn conditions(&self) -> &[String] {
+        &self.conditions
+    }
+
     /// The hash of std file `path`'s contents ([`vpm::probe::content_hash`]) when the load took
     /// it from std's snapshot, which keeps it with the file: `None` for a file read from disk.
     pub fn std_file_hash(&self, path: &Path) -> Option<String> {
@@ -144,6 +152,7 @@ impl<'a, 'o> Loader<'a, 'o> {
             skipped: self.skipped,
             harness: self.harness,
             std_imports: self.std_imports,
+            conditions: self.conditions,
             warned_old_extension: self.warned_old_extension,
             snapshot: self.snapshot,
         }

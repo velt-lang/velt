@@ -680,7 +680,15 @@ fn check_renaming(
     // one did not, this one's diagnostics stay the program's (`throws::adds_errors`).
     if opts.units && units::stage2() {
         let std_cx = match loaded_std {
-            Some(cx) => cx,
+            Some(cx) => {
+                // Loaded by a check of all of std: the facts kept with the unit are missing or
+                // damaged, or the check would have had stubs.
+                if !opts.std_stubs {
+                    let methods = overloaded.as_ref().map(|o| &o.methods);
+                    units::std_facts::keep(opts, call_sigs_input, input, methods);
+                }
+                cx
+            }
             None => {
                 stage.set(units::Stage::Std);
                 let run = rounds::run(&new_cx, &|_: &ctx::Ctx| false, &assumed, false, None);
@@ -695,11 +703,8 @@ fn check_renaming(
                         // What a check with stubs of std's modules reads before the unit loads:
                         // this program adds nothing to std's rewrites (`shaped_by_program`), so
                         // its overload rewrite found std's alone.
-                        if let Some(facts_path) = units::std_facts::path(opts) {
-                            let methods = overloaded.as_ref().map(|o| &o.methods);
-                            let facts = units::std_facts::of(call_sigs_input, input, methods);
-                            units::std_facts::write(&facts_path, &facts);
-                        }
+                        let methods = overloaded.as_ref().map(|o| &o.methods);
+                        units::std_facts::keep(opts, call_sigs_input, input, methods);
                     }
                 }
                 std_cx

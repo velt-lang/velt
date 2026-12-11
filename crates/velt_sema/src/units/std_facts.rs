@@ -6,8 +6,9 @@
 //! (`CheckOptions::std_key`): they are facts of std's sources, the same for every program.
 //!
 //! Written when std's unit is saved, which is only from a check of all of std whose program
-//! leaves std's rewrites as they are (`disk::shaped_by_program`). A check with stubs and no
-//! facts file (or a damaged one) is refused, and the driver checks again with all of std.
+//! leaves std's rewrites as they are (`disk::shaped_by_program`). Without a facts file, or with
+//! a damaged one, the driver checks with all of std, and that check writes it again when std's
+//! unit serves it ([`keep`]).
 
 use std::path::{Path, PathBuf};
 
@@ -52,7 +53,7 @@ pub(crate) fn path_for(key: u64) -> Option<PathBuf> {
 /// The facts of all of std, from the modules as `call_sigs` read them (`call_sigs_input`) and
 /// as loaded (`loaded`, which `disk::shaped_by_program` reads), with what the overload rewrite
 /// of a program that adds nothing to std's found (`methods`, `has_overloads`).
-pub(crate) fn of(
+fn of(
     call_sigs_input: &[SourceModule],
     loaded: &[SourceModule],
     overloads: Option<&FxHashSet<String>>,
@@ -133,8 +134,24 @@ pub(crate) fn read(path: &Path) -> Option<StdFacts> {
     decode(&std::fs::read_to_string(path).ok()?)
 }
 
-/// Keep `facts` at `path`: written to a temporary file, then renamed into place.
-pub(crate) fn write(path: &Path, facts: &StdFacts) {
+/// Keep the facts of all of std ([`of`]) for this check's key, when they are not kept already.
+pub(crate) fn keep(
+    opts: CheckOptions,
+    call_sigs_input: &[SourceModule],
+    loaded: &[SourceModule],
+    overloads: Option<&FxHashSet<String>>,
+) {
+    let Some(path) = path(opts) else {
+        return;
+    };
+    let facts = of(call_sigs_input, loaded, overloads);
+    if read(&path).as_ref() != Some(&facts) {
+        write(&path, &facts);
+    }
+}
+
+/// Write `facts` to `path`: written to a temporary file, then renamed into place.
+fn write(path: &Path, facts: &StdFacts) {
     let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
     let written = path
         .parent()

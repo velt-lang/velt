@@ -190,8 +190,9 @@ fn module_order(cx: &Ctx) -> (Vec<usize>, Vec<bool>, Vec<bool>) {
     reached[cx.root] = true;
     let mut todo = vec![cx.root];
     while let Some(m) = todo.pop() {
-        for (_, path) in &cx.modules[m].imports {
-            if let Some(&dep) = by_path.get(path.as_str()) {
+        let of_m = imports[m].get_or_insert_with(|| module_imports(cx, m));
+        for &(_, path, _) in of_m.iter() {
+            if let Some(&dep) = by_path.get(path) {
                 if !reached[dep] {
                     reached[dep] = true;
                     todo.push(dep);
