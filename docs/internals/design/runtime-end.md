@@ -73,20 +73,13 @@ It goes when `crates/velt_rt/src` has nothing left to build.
 
 ### `velt_rt_wasm`: 8 exported functions of its own
 
-`velt_rt_wasm` also compiles 4 of velt_rt's files in by `#[path]`: `bytes.rs` (byte arrays),
-`freed.rs`, `mem.rs` (memory) and `str/mod.rs` (the string value's layout, which its output
-reads). Their exports leave with the native tracks above. `HostRef`'s release
+`velt_rt_wasm` also compiles 2 of velt_rt's files in by `#[path]`: `mem.rs` (memory) and
+`bytes.rs`, whose limit on an array's length it checks. Their exports leave with the native tracks above. `HostRef`'s release
 and clone and the exports the JS glue converts host functions' values with are std code
 (std/host/rt.velt). The executor, files, sockets, cell checks and catching are std's on
 WebAssembly too, and so are a `Mutex`'s and an `RwLock`'s locks and read mode (#4079). Its own
-files (`crates/velt_common/tests/runtime_exports.txt` lists the same 8):
-
-| File | Exports | Leaves with |
-|---|---:|---|
-| `io.rs` (as velt_rt's output was) | 5 | F1 |
-| `panic.rs` (`velt_rt_exit`) | 1 | M3 |
-| `entry.rs` (`__main_void` for WASI's `_start`, `velt_start` for the JS glue) | 2 | kept as std code: M5 |
-| `host_turn.rs`, `platform.rs` (the JS host's `velt.done`, the host services) | 0 | kept as std code: M5 |
+files, `panic.rs` and `platform.rs` (the allocator's failures), export nothing and leave with
+`mem.rs` (M5).
 
 The executor (`task/`), the file system (`fs/`, F2), the TCP stubs (`net.rs`), the catch helpers
 of `panic.rs` (I), `cell_owner.rs` (G2), `host.rs` (#4578), the throw slot, the top-level `await`
@@ -247,7 +240,8 @@ the profile that links it (veltc `std_cache/key.rs`), so a release build never g
 ### What WebAssembly keeps
 
 No Rust crate. The JS host's boundary becomes std code:
-- the entry: `__main_void` for WASI's `_start`, and `velt_start` for the glue;
+- the entry: `__main_void` for WASI's `_start`, and `velt_start` for the glue (the LLVM backend's
+  second name of `velt_main`);
 - the turns: `velt_turn`, `velt_settle`, and `velt_rt_host_main`, which a std function replaces;
 - host promises;
 - the conversions the glue calls: `velt_host_str_ptr`, `velt_host_str_len`, `velt_host_alloc`,
