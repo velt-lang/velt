@@ -1,9 +1,8 @@
 //! Build script shared by `velt_rt` (the staticlib linked into programs), `velt_rt_host`
 //! (the same sources as an rlib inside `velt`, for the `velt dev` JIT host) and `velt_rt_shared`
 //! (the same sources as the shared library debug builds link):
-//! - `velt_rt_host` gets `cfg(velt_rt_host)`, which drops the C `main` (the host has its own);
-//! - `velt_rt_shared` gets `cfg(velt_rt_shared)`, which drops it too (the executable has its own),
-//!   and on macOS the install name `@rpath/libvelt_rt_shared.dylib` and the exports of the
+//! - `velt_rt_host` gets `cfg(velt_rt_host)`;
+//! - `velt_rt_shared` gets `cfg(velt_rt_shared)`, and on macOS the install name `@rpath/libvelt_rt_shared.dylib` and the exports of the
 //!   mimalloc functions std's heap hooks call (`mimalloc_exports.txt`);
 //! - both get `$OUT_DIR/abi_symbols.rs`: every `#[no_mangle] extern "C"` function of the runtime
 //!   as a `(name, address)` table, which the JIT registers so generated code can call the runtime.

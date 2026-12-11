@@ -1,0 +1,91 @@
+// A closure put in a container of dynamic values that crosses to another task in a field (#4713)
+// crosses with it, however it is put there: one that changes what it captured is an error.
+import { channel } from "velt/sync";
+
+class Msg {
+  list: unknown[] = [];
+  rec: Record<string, unknown> = {};
+  map: Map<string, any> = new Map();
+  set: Set<unknown> = new Set();
+  maybe: any[] | null = null;
+  pairs: [string, unknown][] = [];
+  nested: Map<string, unknown[]> = new Map();
+}
+
+class Bag<T> {
+  items: T[] = [];
+  add(item: T) {
+    this.items.push(item);
+  }
+}
+
+function push(to: unknown[], v: unknown) {
+  to.push(v);
+}
+
+function pushAny<T>(to: T[], v: T) {
+  to.push(v);
+}
+
+function listOf(m: Msg): unknown[] {
+  return m.list;
+}
+
+async function main() {
+  let n = 0;
+  const m = new Msg();
+  m.list.push(() => (n += 1));
+  m.list[0] = () => (n += 2);
+  m.list.unshift(() => (n += 3));
+  m.list.splice(0, 1, () => (n += 4));
+  m.rec["k"] = () => (n += 5);
+  m.rec.name = () => (n += 6);
+  m.map.set("k", () => (n += 7));
+  m.set.add(() => (n += 8));
+  (m.maybe ??= []).push(() => (n += 9));
+  m.maybe?.push(() => (n += 10));
+  m.pairs.push(["k", () => (n += 11)]);
+  m.nested.set("k", [() => (n += 12)]);
+  m.nested.get("k")?.push(() => (n += 13));
+
+  // A new container for the field.
+  m.list = [() => (n += 14)];
+  m.rec = { k: () => (n += 15) };
+  m.map = new Map<string, any>([["k", () => (n += 16)]]);
+  m.rec = { ...m.rec, j: () => (n += 17) };
+  m.list = [...m.list, () => (n += 18)];
+  m.list = m.list.concat([() => (n += 19)]);
+
+  // Another name for the container, before the put and after it.
+  const list = m.list;
+  list.push(() => (n += 20));
+  const { rec } = m;
+  rec["k"] = () => (n += 21);
+  const other: unknown[] = [];
+  other.push(() => (n += 22));
+  m.list = other;
+  const add = () => {
+    list.push(() => (n += 23));
+  };
+  add();
+
+  // Through a function.
+  push(m.list, () => (n += 24));
+  pushAny<unknown>(m.list, () => (n += 26));
+  listOf(m).push(() => (n += 27));
+
+  // Copied from another container.
+  const from: unknown[] = [() => (n += 28)];
+  for (const x of from) {
+    m.list.push(x);
+  }
+  m.list.push(from[0]);
+
+  await channel<Msg>().send(m);
+
+  // Of a generic class.
+  const bag = new Bag<unknown>();
+  bag.add(() => (n += 29));
+  await channel<Bag<unknown>>().send(bag);
+  console.log(n);
+}

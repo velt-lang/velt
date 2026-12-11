@@ -1,6 +1,6 @@
-//! The entry object of shared-runtime executables, for every target: `main` defined and global,
-//! `velt_main` and `velt_rt_start` left to the linker (the first is in the program object, the
-//! second in the shared runtime).
+//! The entry object of every native executable, for every target: `main` defined and global,
+//! `velt_main` (the program object's) its one import, so the object names nothing of std's or of
+//! the runtime's.
 
 use object::{Object, ObjectSymbol};
 
@@ -24,8 +24,11 @@ fn entry_object_for_every_target() {
         };
         let main = find("main");
         assert!(main.is_definition() && main.is_global(), "{target}: main");
-        for import in ["velt_main", "velt_rt_start"] {
-            assert!(find(import).is_undefined(), "{target}: {import}");
-        }
+        assert!(find("velt_main").is_undefined(), "{target}: velt_main");
+        let imports: Vec<String> = (file.symbols())
+            .filter(|s| s.is_undefined() && !s.name().unwrap_or("").is_empty())
+            .map(|s| s.name().unwrap_or("").to_string())
+            .collect();
+        assert_eq!(imports, [obj_name(fmt, "velt_main")], "{target}");
     }
 }

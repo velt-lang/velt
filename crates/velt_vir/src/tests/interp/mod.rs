@@ -81,9 +81,6 @@ struct Interp<'p> {
     exec: async_rt::Exec,
     /// The bracketed drops counted (drops.rs).
     drops: drops::Drops,
-    /// The function `velt_rt_statics`'s table handed over, which releases the references the
-    /// program's static atomics hold: called at a normal exit, before leaks are counted.
-    statics_drop: Option<u64>,
     /// The `velt_tls_*` values (`crate::tls`) of the one thread, by id; unset ones start as their
     /// starting word.
     tls: FxHashMap<u64, u64>,
@@ -105,10 +102,6 @@ fn run_in(mut it: Interp) -> Outcome {
         Ok(v) => (v.s() as u32 as i32, true),
         Err(c) => (c, false),
     };
-    if let (true, Some(f)) = (normal, it.statics_drop.take()) {
-        it.call_fn((f - FUNC_BASE) as usize, vec![])
-            .unwrap_or_else(|c| panic!("interp: statics' drop exited with {c}"));
-    }
     Outcome {
         stdout: it.stdout,
         stderr: it.stderr,
@@ -138,7 +131,6 @@ impl<'p> Interp<'p> {
             throw_loc: 0,
             exec: async_rt::Exec::default(),
             drops: drops::Drops::default(),
-            statics_drop: None,
             tls: FxHashMap::default(),
         };
         for s in &p.statics {

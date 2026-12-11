@@ -21,6 +21,7 @@ mod executable;
 mod heap_hooks;
 mod host_modules;
 pub(crate) mod memory;
+mod optimize;
 mod output;
 pub(crate) mod outside;
 mod pipeline;
@@ -45,6 +46,7 @@ pub(crate) use std_cache::{
 mod timings;
 
 use executable::build_on_current_thread;
+use optimize::{optimize_serving, optimize_stage};
 use output::{codegen_units, link_stage, write_file};
 pub use output::{default_dir, OutputPaths};
 use pipeline::on_pipeline_thread;
@@ -539,7 +541,10 @@ fn lower_checked(
         no_cpu_extensions: Backend::of_build(opts) == Backend::Cranelift,
         counted_seed: seed_in.as_ref(),
         jit: dest == VirFor::Jit,
-        heap_hooks: heap_hooks::heap_hooks(opts.release, dest == VirFor::Jit, &target),
+        // A source generator's host allocates through the runtime: it reaches no C function
+        // (`refuse_c_in_generators`).
+        heap_hooks: heap_hooks::heap_hooks(opts.release, dest == VirFor::Jit, &target)
+            && !sess.generator_build,
         // A native build that links a debug runtime loads std's checking allocator, whose
         // report and check end the program (WebAssembly's hooks are wasi-libc's).
         heap_checks: debug_runtime(dest == VirFor::Jit) && !velt_codegen_llvm::is_wasm(&target),
@@ -636,9 +641,18 @@ fn lower_checked(
         false => std_cache::Use::Off,
     };
     match dev_opt {
-        Some(warm::DevOpt::Done(changed)) => sess.dev_changed = Some(changed),
+        Some(warm::DevOpt::Done(changed)) => {
+            velt_opt::debug_delta_heap_calls(&mut program);
+            sess.dev_changed = Some(changed);
+        }
         Some(warm::DevOpt::Whole) => warm::optimize_kept(sess, &mut program)?,
         None => std_cache::stage::optimize(sess, opts, &target, std_use, &mut program)?,
+    }
+    // The JIT compiles for this machine's CPU, so `baseline` changes nothing there; marked again
+    // once the allocator calls are std's hooks (`velt_opt::heap_calls`), a version is marked as
+    // a warm reload's, whose kept functions call the hooks already, is.
+    if dest == VirFor::Jit {
+        velt_vir::start_up::mark_baseline(&mut program);
     }
     if dest == VirFor::Link {
         std_cache::prebuilt_link(sess, opts, &target, &mut program)?;
@@ -651,46 +665,6 @@ fn lower_checked(
         }
     }
     Ok(program)
-}
-
-/// `velt_opt` over `program` (release builds: `Speed`), then verification.
-fn optimize_stage(
-    sess: &mut Session,
-    opts: &BuildOptions,
-    program: &mut vir::Program,
-) -> Result<(), BuildError> {
-    optimize_serving(sess, opts, program, &std::collections::HashSet::new())
-}
-
-/// [`optimize_stage`] of a program whose functions `served` names become declarations once it is
-/// optimized (`std_cache::no_inline`): the optimizer leaves their bodies to the inliner
-/// (`velt_opt::optimize_served`).
-fn optimize_serving(
-    sess: &mut Session,
-    opts: &BuildOptions,
-    program: &mut vir::Program,
-    served: &std::collections::HashSet<String>,
-) -> Result<(), BuildError> {
-    let t = Instant::now();
-    let level = if opts.release {
-        velt_opt::OptLevel::Speed
-    } else {
-        velt_opt::OptLevel::None
-    };
-    let mut passes = velt_opt::PassTimings::new();
-    velt_opt::optimize_served(program, level, &mut passes, served);
-    let verify_start = Instant::now();
-    let verified = velt_vir::verify(program);
-    let mut steps = passes.entries().to_vec();
-    steps.push(("verify", verify_start.elapsed()));
-    sess.record("optimize", t);
-    sess.record_details("optimize", &steps);
-    verified.map_err(|errs| {
-        BuildError::Ice(format!(
-            "VIR verification failed after optimization:\n  {}",
-            errs.join("\n  ")
-        ))
-    })
 }
 
 /// Full build per `opts.emit`, run on a large-stack thread.

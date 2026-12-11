@@ -29,7 +29,7 @@ fn reload_both(before: &str, after: &str) -> Vec<Reloaded> {
         let first = driver::compile_for_jit(&mut sess, &opts)
             .unwrap_or_else(|e| panic!("{e:?}\n{}", sess.render_diagnostics()));
         let mut session =
-            velt_codegen_cl::DevSession::new(&velt_rt_host::abi_symbols::symbol_table());
+            velt_codegen_cl::DevSession::new(&crate::dev::process_statics::symbol_table());
         session.load(&first).expect("load");
         let own = Snapshot::of_build(&sess, &opts.input);
         let mut carried = super::Carried {

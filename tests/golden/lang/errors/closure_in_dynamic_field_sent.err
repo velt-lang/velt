@@ -1,0 +1,12 @@
+closure_in_dynamic_field_sent.velt:36:5: error: this closure modifies captured `a`, so it must stay on the task that created it
+closure_in_dynamic_field_sent.velt:40:9: but it is stored in an `Outer`, which is sent on a channel here
+closure_in_dynamic_field_sent.velt:45:7: error: this closure modifies captured `b`, so it must stay on the task that created it
+closure_in_dynamic_field_sent.velt:43:9: but it is stored in a `Made`, which is sent on a channel here
+closure_in_dynamic_field_sent.velt:53:7: error: this closure modifies captured `c`, so it must stay on the task that created it
+closure_in_dynamic_field_sent.velt:56:9: but it is stored in a `Lit`, which is sent on a channel here
+closure_in_dynamic_field_sent.velt:61:5: error: this closure modifies captured `d`, so it must stay on the task that created it
+closure_in_dynamic_field_sent.velt:40:9: but it is stored in an `Outer`, which is sent on a channel here
+closure_in_dynamic_field_sent.velt:69:5: error: this closure modifies captured `e`, so it must stay on the task that created it
+closure_in_dynamic_field_sent.velt:71:9: but it is stored in a `Dyn`, which is sent on a channel here
+closure_in_dynamic_field_sent.velt:79:5: error: this closure modifies captured `f`, so it must stay on the task that created it
+closure_in_dynamic_field_sent.velt:40:9: but it is stored in an `Outer`, which is sent on a channel here
