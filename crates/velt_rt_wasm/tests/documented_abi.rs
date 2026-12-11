@@ -77,15 +77,12 @@ fn the_runtime_exports_the_documented_abi() {
         .flat_map(|d| documented(d))
         .filter(|n| n != "velt_rt_wasm" && !not_ours.contains(n))
         .collect();
-    // That the tables were read at all, not how big the native ABI is: it shrinks as std takes
-    // it over (#2196).
-    assert!(documented.len() >= 3, "found only {documented:?}");
-    // A few rows of both tables: a parse that drops rows misses one (when std takes one over,
-    // name another).
+    // That the tables were read at all: the allocator's rows, which lowering's calls name and
+    // std's hooks define (WebAssembly allocates with wasi-libc's malloc too).
     for known in ["velt_rt_alloc", "velt_rt_realloc", "velt_rt_free"] {
         assert!(
-            documented.contains(known),
-            "{known} not read from the tables"
+            not_ours.contains(known),
+            "{known} not read from the tables as one no runtime defines"
         );
     }
     let missing: Vec<&String> = documented

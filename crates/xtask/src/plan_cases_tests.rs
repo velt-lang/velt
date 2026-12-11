@@ -57,7 +57,7 @@ fn a_runtime_abi_change_runs_velt_rts_tests() {
     for path in [
         "docs/internals/contracts/rt_abi.md",
         "docs/internals/contracts/rt_abi_async.md",
-        "crates/velt_rt_wasm/src/mem.rs",
+        "crates/velt_rt_wasm/src/lib.rs",
     ] {
         let plan = repo_plan(path);
         let tests = plan.filterset().expect("tests run");

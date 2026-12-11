@@ -428,9 +428,8 @@ fn the_parsers_see_the_whole_abi() {
         (params.as_slice(), ret.as_str()),
         (&["u64".to_string()][..], "ptr")
     );
-    // The parser reads the sources: the allocator's exports.
+    // The runtime defines nothing since WebAssembly allocates with wasi-libc's malloc: every
+    // extern std declares is inline, a hook's, or `EXECUTOR_ONLY`.
     let defs = rust_definitions(&runtime_sources("velt_rt_wasm"));
-    for name in ["velt_rt_alloc", "velt_rt_realloc", "velt_rt_free"] {
-        assert!(defs.contains_key(name), "{name} not found");
-    }
+    assert!(defs.is_empty(), "velt_rt_wasm defines {:?}", defs.keys());
 }
