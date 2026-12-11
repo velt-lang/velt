@@ -415,12 +415,19 @@ struct Hidden {
     within: Option<DefId>,
 }
 
-/// Does a rest array hold each argument a function of type `t` takes (`FnCx::packs`)?
+/// Does a rest array (`unknown[]`) hold each argument a function of type `t` takes?
 fn packs(cx: &mut Ctx, t: TyId) -> bool {
     let TyKind::FnPtr { params, .. } = cx.ty.kind(t).clone() else {
         return true;
     };
-    (params.into_iter()).all(|p| !cx.holds_lock(p) && !cx.ptr_in_dynamic(p))
+    params.into_iter().all(|p| cx.rest_holds(p))
+}
+
+impl Ctx<'_> {
+    /// May a rest array (`unknown[]`) hold a value of type `t`: no lock, C pointer or `Atomic`?
+    pub(crate) fn rest_holds(&mut self, t: TyId) -> bool {
+        !self.holds_lock(t) && !self.ptr_in_dynamic(t) && self.atomic_value(t).is_none()
+    }
 }
 
 /// Are the parameters `to` adds to `from`'s all `void` (or `undefined`): a call passes
