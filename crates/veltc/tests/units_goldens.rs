@@ -63,6 +63,7 @@ fn std_dispatches_over_the_program_s_classes() {
         "std/regex_subclass_exec_throws",
         "std/set_algebra_receiver_changes",
         "std/date_subclass_text",
+        "lang/spread_class_iterator",
     ]);
 }
 
