@@ -230,8 +230,9 @@ before a shared library comes back.
 
 The crate `velt_support` has no code: its build script compiles mimalloc's C sources (those of
 `libmimalloc-sys`, so `velt` and programs use one pinned version) and adds the objects of the Rust
-toolchain's `compiler_builtins`, the compiler helpers a Windows link has from nowhere else (the
-members that name Rust's unwinding personality are left out: only Rust's std defines it). veltc
+toolchain's `compiler_builtins`, the compiler helpers a Windows link has from nowhere else (some name Rust's unwinding personality, which only Rust's std defines: on Linux
+that reference is made weak, and on macOS, whose libSystem has the functions, those objects are
+left out). veltc
 depends on the crate, so a build of `velt` alone gives a checkout a working `velt run`, and
 mimalloc is compiled once per Cargo build, never per Velt build. The archive goes where velt_link
 finds the runtime library (`find_runtime_lib`, `$VELT_RT_LIB`): `libvelt_support.a`

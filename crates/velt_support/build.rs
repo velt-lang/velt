@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use object::read::archive::ArchiveFile;
-use object::{Object, ObjectSymbol};
+use object::{BinaryFormat, Object, ObjectSection, ObjectSymbol};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -98,9 +98,12 @@ fn compiler_builtins(target: &str) -> Result<PathBuf> {
     Err(format!("no compiler_builtins in {}", dir.display()).into())
 }
 
-/// Writes the objects of `rlib` into `dir`, emptied first: their paths. Not those that name
-/// Rust's unwinding personality (signed 128-bit division, f128 arithmetic): only Rust's std
-/// defines it, and libgcc and macOS's libSystem have these functions.
+/// Writes the objects of `rlib` into `dir`, emptied first: their paths. Some name Rust's unwinding
+/// personality (signed 128-bit division, f16 and f128 arithmetic), which only Rust's std defines.
+/// No unwind passes their frames, so on Linux the reference becomes weak, and a link leaves it
+/// null: a musl program has these functions from nowhere else (musl's own `printf` and `strtod`
+/// call the f128 ones on arm64). On macOS those objects are left out: libSystem has the
+/// functions, and arm64's `long double` is 64 bits.
 fn extract(rlib: &Path, dir: &Path) -> Result<Vec<PathBuf>> {
     let _ = std::fs::remove_dir_all(dir);
     std::fs::create_dir_all(dir)?;
@@ -108,28 +111,42 @@ fn extract(rlib: &Path, dir: &Path) -> Result<Vec<PathBuf>> {
     let mut out = vec![];
     for member in ArchiveFile::parse(&*data)?.members() {
         let member = member?;
-        let bytes = member.data(&*data)?;
+        let mut bytes = member.data(&*data)?.to_vec();
         // The crate's metadata is no object.
-        let Ok(object) = object::File::parse(bytes) else {
+        let Ok(object) = object::File::parse(&*bytes) else {
             continue;
         };
         if String::from_utf8_lossy(member.name()).contains("rmeta") {
             continue;
         }
-        let personality = (object.symbols()).any(|s| {
-            s.is_undefined() && s.name().is_ok_and(|n| n.ends_with("rust_eh_personality"))
-        });
-        if personality {
-            continue;
+        let personality = (object.symbols())
+            .find(|s| s.is_undefined() && s.name().is_ok_and(|n| n.ends_with(PERSONALITY)));
+        if let Some(symbol) = personality {
+            if object.format() != BinaryFormat::Elf {
+                continue;
+            }
+            let at = binding_at(&object, symbol.index())?;
+            bytes[at] = (bytes[at] & 0xf) | (object::elf::STB_WEAK << 4);
         }
         let path = dir.join(format!("builtins-{}.o", out.len()));
-        std::fs::write(&path, bytes)?;
+        std::fs::write(&path, &bytes)?;
         out.push(path);
     }
     if out.is_empty() {
         return Err(format!("no objects in {}", rlib.display()).into());
     }
     Ok(out)
+}
+
+const PERSONALITY: &str = "rust_eh_personality";
+
+/// Where in the 64-bit ELF file of `object` the binding and type (`st_info`) of symbol `index` are.
+fn binding_at(object: &object::File, index: object::SymbolIndex) -> Result<usize> {
+    let table = object.section_by_name(".symtab").ok_or("no .symtab")?;
+    let (start, _) = table.file_range().ok_or("an empty .symtab")?;
+    let entry = std::mem::size_of::<object::elf::Sym64<object::LittleEndian>>();
+    let info = 4; // after `st_name`
+    Ok(usize::try_from(start)? + index.0 * entry + info)
 }
 
 /// Puts the archive `made` at `to`, unless it is there, through a rename, as a link may be reading
