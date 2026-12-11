@@ -4,16 +4,14 @@
 //! velt_link).
 //!
 //! Two kinds of modules:
-//! - **shared with velt_rt**, compiled from `crates/velt_rt/src` (`#[path]`): the string value's
-//!   layout (strings are std's), byte buffers and memory. Their `repr(C)` types put
-//!   a pointer only where an 8-byte field follows, so on wasm32 each pointer occupies the first
-//!   half of its 8-byte VIR slot (see `velt_codegen_llvm`'s `Target::wide_pointer_slots`):
-//!   identical layouts, identical behavior.
-//! - **own**: `platform` (host services per target), `host_turn` (the exit code of a program that
-//!   hands no root to the turns a JS host drives, std's), `entry` and `panic` (the runtime's own
-//!   failures; stdout, stderr and the exit are std's). Every function has exactly the signature
+//! - **shared with velt_rt**, compiled from `crates/velt_rt/src` (`#[path]`): memory, which a JS
+//!   host's programs allocate with (WASI's use wasi-libc's `malloc`).
+//! - **own**: `platform` (host services per target) and `panic` (the allocator's failures;
+//!   stdout, stderr and the exit are std's). Every function has exactly the signature
 //!   `std/*.velt` declares (WebAssembly links only exact matches;
 //!   crates/velt_rt/tests/std_externs.rs checks both runtimes).
+//!
+//! The entry is the program's: the LLVM backend gives `velt_main` the name a module's start calls.
 //!
 //! No executor here: programs run their tasks on std's (std/lang/hooks/sched.velt, #3905), on
 //! WASI's one thread or in the turns a JS host drives. Not provided: TCP, the HTTP server and
@@ -25,16 +23,7 @@
 
 #[path = "../../velt_rt/src/bytes.rs"]
 pub mod bytes;
-pub mod entry;
-#[path = "../../velt_rt/src/freed.rs"]
-pub mod freed;
-#[cfg(any(test, all(target_family = "wasm", target_os = "unknown")))]
-pub mod host_turn;
 #[path = "../../velt_rt/src/mem.rs"]
 pub mod mem;
 pub mod panic;
 pub mod platform;
-#[path = "../../velt_rt/src/str/mod.rs"]
-pub mod str;
-
-pub use crate::str::VeltStr;

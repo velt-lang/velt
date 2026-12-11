@@ -12,8 +12,10 @@ listed.
   the OS itself (std/process/args_read.velt).
 - Generated code exports `int32_t velt_main(void)` (created by lowering; returns 0 for `void`
   mains). On a native target its first call is std's `processStart` (std/lang/hooks/exit.velt:
-  `SIGPIPE` ignored on macOS and Linux); at each of its returns it flushes stdout. WebAssembly
-  keeps velt_rt_wasm's entry (`__main_void`, `velt_start`).
+  `SIGPIPE` ignored on macOS and Linux); at each of its returns it flushes stdout. On
+  WebAssembly the LLVM backend gives `velt_main` a second name, which the module's start calls:
+  `__main_void` on `wasm32-wasip1` (wasi-libc's `_start` exits with what it returns), and the
+  export `velt_start` on `wasm32-unknown-unknown` (the JS glue ends the program with it).
 - The `velt dev` host calls a JIT program's `velt_main` itself.
 
 ## Strings

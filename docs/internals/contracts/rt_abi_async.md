@@ -430,14 +430,13 @@ and returns. On both wasm targets `cx` is the executor in Velt's `VeltCx`, its w
   nothing can settle). Then `velt:turns.done(code)`. No-op once the program ended.
 - `void velt_settle(u32 id)` (export, std's): host promise `id` settled: wake the task its leaf
   registered (none if the leaf is gone), then a turn.
-- `velt_start` (export, velt_rt_wasm) runs `velt_main` and reports its code with
-  `velt.done(code)`, which the glue takes as the end only for a program that is not hosted.
+- `velt_start` (export) is `velt_main`: it returns the exit code, which the glue takes as the end
+  only for a program that is not hosted.
 
-Imports from module `velt` (the glue, crates/velt_rt_wasm/js/velt_web.mjs): `done(i32 code)`
-(`main` returned), and the host services. The turns call the glue's host functions of
+The turns call the host functions of the glue (crates/velt_rt_wasm/js/velt_web.mjs) of
 `velt:turns`: `hosted()`, `set_timer(f64 ms)` (call `velt_turn` in `ms` milliseconds, replacing
 the previous request; a negative `ms` cancels it), `done(i32 code)` (the program ended),
-`take(u32 id, u32 out)` and `forget(u32 id)` (§1.4). `velt.exit(code)` throws (`process.exit`, a
+`take(u32 id, u32 out)` and `forget(u32 id)` (§1.4). `velt:out.exit(code)` throws (`process.exit`, a
 panic): the instance is done then. velt_link exports `__stack_pointer` (so a host can check that
 turns leave it where it was) from every browser module, and `velt_turn` and `velt_settle` from
 one that runs tasks (the glue calls them only for such a program).
