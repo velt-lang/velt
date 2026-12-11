@@ -185,6 +185,13 @@ fn the_json_pass_reports_in_source_order() {
     errors_by_units(&["lang/errors/c_pointer_rules/main.velt"]);
 }
 
+/// Methods stored in object literals are reported in source order, not the order the bodies
+/// were checked in.
+#[test]
+fn stored_methods_are_reported_in_source_order() {
+    errors_by_units(&["lang/errors/iface_method_value_this.velt"]);
+}
+
 /// A bad `Record` key is reported with the program's function that brought it in, not std's,
 /// whichever the fixed point meets first.
 #[test]
