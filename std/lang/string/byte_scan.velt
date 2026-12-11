@@ -2,6 +2,7 @@
 // one byte found sixteen at a time with SIMD compares past 16 bytes, a byte loop below, first
 // or last; and the comparison of two byte ranges.
 
+import { clz64 } from "velt/lang/intrinsics/bits";
 import { inline, noInline, strByteAt, strLoadU8x16 } from "velt/lang/intrinsics";
 
 declare function velt_simd_u8x16_splat(x: u8): u8x16;
@@ -132,7 +133,7 @@ export function rfindByte(s: string, b: u8, end: usize): i64 {
 
 /** The position of the last set lane of `m` (one is set), a mask of the 16 bytes at `at`. */
 function lastHit(at: usize, m: mask8x16): i64 {
-  return (at + 63 - velt_simd_mask8x16_bitmask(m).leadingZeros()) as i64;
+  return (at + 63 - clz64(velt_simd_mask8x16_bitmask(m))) as i64;
 }
 
 /** `rfindByte` of 16 bytes or more, as `findByteLong` from the end. */

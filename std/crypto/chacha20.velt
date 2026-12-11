@@ -4,6 +4,8 @@
 // data with the keystream four blocks at a time, in place, so encrypting a record allocates
 // nothing.
 
+import "velt/prelude/bits";
+
 /** Little-endian `u32` at `off` of `b`. */
 export function load32le(b: u8[], off: usize): u32 {
   return (
