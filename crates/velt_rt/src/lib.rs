@@ -1,6 +1,7 @@
-//! Velt runtime: process entry, allocation, panics, live views and the leaves std's executor
-//! polls; strings are std's (the value's layout is read here, `str`). Exposes a C ABI documented
-//! in docs/internals/contracts/rt_abi.md (sync core) and docs/internals/contracts/rt_abi_async.md
+//! Velt runtime: allocation and the runtime's own fatal errors; strings are std's (the value's
+//! layout is read here, `str`), and so are a native program's start and end
+//! (std/lang/hooks/exit.velt, #2196 M3). Exposes a C ABI documented in
+//! docs/internals/contracts/rt_abi.md (sync core) and docs/internals/contracts/rt_abi_async.md
 //! (async, std/fs, std/net, std/http, process).
 
 //!
@@ -15,7 +16,6 @@ pub mod build_profile;
 pub mod bytes;
 #[cfg(all(debug_assertions, not(velt_rt_host)))]
 pub mod debug_alloc;
-pub mod entry;
 pub mod freed;
 pub mod mem;
 pub mod panic;
@@ -42,8 +42,7 @@ static GLOBAL: debug_alloc::DebugAlloc<InnerAlloc> =
 #[cfg(all(debug_assertions, not(velt_rt_host)))]
 static GLOBAL_QUARANTINE: debug_alloc::Quarantine = debug_alloc::Quarantine::new();
 
-/// Helpers of the unit tests, under tests/abi/: compiled into the unit-test binary because the
-/// non-test rlib defines the C `main` (see entry.rs), which integration tests cannot link.
+/// Helpers of the unit tests, under tests/abi/, compiled into the unit-test binary.
 #[cfg(test)]
 #[path = "../tests/abi/mod.rs"]
 mod abi_tests;

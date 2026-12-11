@@ -307,6 +307,8 @@ impl Interp<'_> {
             // macOS's detector maps a page for the sysctls' answers: none here (`MAP_FAILED`).
             "mmap" => return Ok(u64::MAX),
             "munmap" => return Ok(0),
+            // std's `processStart` ignores `SIGPIPE` (std/lang/hooks/process_start_posix.velt).
+            "signal" => return Ok(0),
             "getauxval" => return Ok(0),
             "IsProcessorFeaturePresent" => return Ok(0),
             m if m.starts_with("velt_rt_math_") => {

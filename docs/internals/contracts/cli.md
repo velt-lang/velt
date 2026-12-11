@@ -174,7 +174,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   contiguous split by size instead (one per 16 000, at most 4; above 800 000 statements, one
   per 200 000, at most 16). `$VELT_CODEGEN_UNITS` = N overrides both (N contiguous units, at
   most the core count; `1`: no split).
-  `--emit obj` always writes one object and removes none.
+  `--emit obj` always writes one object and removes none. The object defines `velt_main` and no C
+  `main` (crates/velt_rt/NATIVE_LIBS.md says how to link it).
 - **CPU**: `--cpu <name>` (`velt build`, `run`, `test`, `dev --exe`), else
   `$VELT_CPU`, else the root package's `build.cpu`, reaches both backends as
   `CodegenOptions::cpu` (`commands::cpu::resolve_cpu`). Names: `baseline` (alias `x86-64`),
