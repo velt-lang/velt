@@ -660,6 +660,8 @@ impl<'h> Cx<'h> {
         id
     }
 
+    /// The read-only static `bytes`, whose address means nothing (`StaticData::address_free`):
+    /// equal bytes are one static, and the program may have copies of it.
     pub(super) fn static_bytes(&mut self, bytes: Vec<u8>, align: u32) -> StaticId {
         let key = (bytes, align);
         if let Some(&id) = self.static_map.get(&key) {
@@ -669,8 +671,7 @@ impl<'h> Cx<'h> {
         self.statics.push(StaticData {
             bytes: key.0.clone(),
             align,
-            relocs: vec![],
-            mutable: None,
+            address_free: true,
             ..Default::default()
         });
         self.static_map.insert(key, id);
