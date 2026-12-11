@@ -1,0 +1,52 @@
+// Proxies typed as records of other values than `any`: each trap's answer is read as the value type.
+
+type Slot = (p?: any) => any[];
+const dflt: Slot = (p?: any) => [1];
+const so: any = { _children: 1, default: dflt };
+const slots =
+  new Proxy(so, {
+    get(t: any, k: any): any {
+      if (k in t) {
+        return t[k];
+      }
+      const f: Slot = (p?: any) => [k, p];
+      return f;
+    },
+  }) as Record<string, Slot>;
+console.log(slots.default(), slots.foo(2), slots["bar"]());
+const n: Record<string, number> = new Proxy({ a: 1, b: 2 } as Record<string, number>, {
+  get(t, k) {
+    return typeof k === "string" ? (t[k] ?? 0) * 10 : undefined;
+  },
+});
+console.log(n.a + n.b, n.zz, Object.keys(n), Object.values(n), { ...n }, JSON.stringify(n));
+n.c = 3;
+console.log(n.c, "c" in n, Object.entries(n));
+delete n.a;
+console.log(Object.keys(n).length);
+for (const k in n) {
+  console.log(k, n[k]);
+}
+const st: Record<string, string> = new Proxy({} as Record<string, string>, {
+  get(_t, k) {
+    return "<" + String(k) + ">";
+  },
+});
+console.log(st.x, st["y z"], `${st.q}`.length);
+const { x, y } = st;
+console.log(x, y);
+const opt: Record<string, number | undefined> = new Proxy(
+  {} as Record<string, number | undefined>,
+  {
+    get(_t, k) {
+      return k === "a" ? 1 : undefined;
+    },
+  },
+);
+console.log(opt.a, opt.b);
+const un: Record<string, string | number> = new Proxy({} as Record<string, string | number>, {
+  get(_t, k) {
+    return k === "a" ? 1 : "s";
+  },
+});
+console.log(un.a, un.b);

@@ -39,7 +39,7 @@ impl FnCx<'_, '_> {
         // `VNode | string | number`): a value that passes no other member's test converts to
         // it, checked at run time as `x as VNode` is.
         let rest = match catch_all {
-            None => self.untested_member(&members),
+            None => self.remaining_member(&members),
             Some(_) => None,
         };
         if let Some(r) = rest {
@@ -124,6 +124,20 @@ impl FnCx<'_, '_> {
             }
         }
         best.filter(|_| !tied).map(|b| b.0)
+    }
+
+    /// [`Self::untested_member`], or where every member has a test, the one `Record` with string
+    /// keys: an object no other member's test takes is read as one, as `x as Record<string, V>`
+    /// reads it.
+    pub(super) fn remaining_member(&self, members: &[TyId]) -> Option<TyId> {
+        self.untested_member(members).or_else(|| {
+            let mut records = members.iter().copied().filter(|&m| {
+                let key = self.record_args(m).map(|(k, _)| k);
+                key.is_some_and(|k| k == self.cx.ty.str_)
+            });
+            let one = records.next();
+            one.filter(|_| records.next().is_none())
+        })
     }
 
     /// The one member of `members` that [`Self::member_test`] has no test for, when every other

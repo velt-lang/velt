@@ -1,0 +1,94 @@
+// A proxy converted between records, object types, unions and type parameters.
+
+const log: string[] = [];
+const h: any = {
+  get(t: any, k: any): any {
+    log.push(String(k));
+    return t[k];
+  },
+};
+const a: any = new Proxy({ a: 1, b: 2 } as Record<string, any>, h);
+
+function f(x: Record<string, any> | string | number): any {
+  return typeof x === "object" ? x.a : x;
+}
+
+console.log(f(a), f("s"));
+type U = Record<string, any> | any[];
+const u = a as U;
+console.log(Array.isArray(u), (u as Record<string, any>).b);
+
+interface P {
+  a: number;
+  b: number;
+}
+
+const p = a as P;
+console.log(p.a);
+const r = p as unknown as Record<string, any>;
+console.log(r.b, (r as any) === (p as any));
+r.a = 9;
+console.log(p.a);
+
+interface Ctx {
+  props: Record<string, any>;
+  n?: number;
+}
+
+const raw: any = { props: a };
+const c = raw as Ctx;
+console.log(c.props.a, c.props === c.props, Object.keys(c.props));
+const list = [a, a] as Record<string, any>[];
+console.log(list[0].a, list[0] === list[1]);
+const m = new Map<string, Record<string, any>>();
+m.set("x", a);
+console.log(m.get("x")?.b);
+
+class Box {
+  r: Record<string, any>;
+  constructor(r: Record<string, any>) {
+    this.r = r;
+  }
+  get a() {
+    return this.r.a;
+  }
+}
+
+const bx = new Box(a);
+console.log(bx.a);
+const pb = new Proxy(bx, h) as Box;
+console.log(pb.r.b);
+const { a: aa = 5, zz = 6 } = r;
+console.log(aa, zz);
+console.log(Object.fromEntries(Object.entries(r)));
+for (const [k, v] of Object.entries(r)) {
+  console.log(k, v);
+}
+console.log(Reflect.ownKeys(r), Reflect.has(r, "a"), Reflect.get(r, "b"));
+console.log(String(Object.keys(r)), "a" in r);
+let s = 0;
+for (let i = 0; i < 1000; i++) {
+  const q: Record<string, any> = new Proxy({ i } as Record<string, any>, h);
+  s += q.i;
+}
+console.log(s);
+const inner: Record<string, any> = new Proxy({} as Record<string, any>, {
+  get(t, k) {
+    return new Proxy({ k: String(k) } as Record<string, any>, {});
+  },
+});
+console.log(inner.foo.k, (inner.bar as Record<string, any>).k);
+
+async function go(x: Record<string, any>) {
+  await Promise.resolve();
+  return x.a;
+}
+
+go(r).then((v) => console.log("async", v));
+
+function gen<T extends Record<string, any>>(x: T): string[] {
+  return Object.keys(x);
+}
+
+console.log(gen(r), gen<Record<string, any>>(a));
+console.log(log.length > 10);
