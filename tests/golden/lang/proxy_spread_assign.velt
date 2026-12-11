@@ -1,0 +1,43 @@
+// `Object.assign` from a typed proxy copies what its traps list (#4711).
+interface P {
+  a: number;
+  b: string;
+  c?: boolean;
+}
+
+const t: P = { a: 1, b: "x" };
+const log: string[] = [];
+const p: P = new Proxy(t, {
+  ownKeys(o) {
+    log.push("keys");
+    return Reflect.ownKeys(o);
+  },
+  get(o, k, r) {
+    log.push(String(k));
+    return Reflect.get(o, k, r);
+  },
+});
+const d: P = { a: 9, b: "d", c: true };
+console.log(Object.assign(d, p), log.join());
+t.c = false;
+console.log(Object.assign(d, p, { a: 4 }), log.join());
+const e = Object.assign({ a: 0, b: "", c: true, z: 1 }, p);
+console.log(e);
+
+class K {
+  a = 1;
+  c?: number;
+}
+
+const k: K = new Proxy(new K(), {
+  ownKeys(o) {
+    log.push("K");
+    return Reflect.ownKeys(o);
+  },
+});
+console.log(Object.assign({ a: 5, c: 3 as (number | undefined) }, k), log.length);
+console.log(Object.assign({ a: 5, b: "", c: true }, t));
+let x = { a: 1, b: "q" };
+const px: { a: number; b: string } = new Proxy(x, {});
+Object.assign(px, { b: "w" });
+console.log(x);

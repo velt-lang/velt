@@ -228,6 +228,7 @@ impl FnCx<'_, '_> {
                 }
                 SourceCopy::Keys(keys) => keys,
             };
+            let sname = self.assign_proxy_source(sname, span, &mut lets);
             for (key, optional) in keys {
                 if let Some(fields) = &fields {
                     if !fields.contains(&key) {
@@ -369,6 +370,43 @@ impl FnCx<'_, '_> {
         };
         self.pop_scope();
         self.with_lets(lets, t_read)
+    }
+
+    /// Source `sname` (a temporary in scope) as `Object.assign` reads it, its name. Where it is a
+    /// proxy, a spread of it (`{ ...source }`, `spread_proxy.rs`), whose traps run in Node's
+    /// order, once.
+    fn assign_proxy_source(
+        &mut self,
+        sname: String,
+        span: Span,
+        lets: &mut Vec<hir::Stmt>,
+    ) -> String {
+        let name = sname.clone();
+        let read = synth(ast::ExprKind::Ident(ast::Ident { name, span }), span);
+        let source = self.expr(&read, None, Want::Borrow);
+        let t = source.ty;
+        if !self.may_be_typed_proxy(t) {
+            return sname;
+        }
+        let spread = ast::ExprKind::Object(vec![ast::ObjectProp::Spread(read)]);
+        let spread = synth(spread, span);
+        let class = matches!(self.cx.ty.kind(t), TyKind::Adt(d, _)
+            if self.cx.adt(*d).is_some_and(|a| a.kind == AdtKind::Class));
+        let copied = match class {
+            // An object of a class's fields is not one of the class.
+            true => self.expr(&spread, None, Want::Move),
+            false => {
+                let b = self.cx.ty.bool_;
+                let is = vec![source.clone()];
+                let is = self.intrinsic(hir::Intrinsic::IsTypedProxy, is, b, span);
+                let copy = self.expr(&spread, Some(t), Want::Move);
+                let plain = self.share_if_place(source);
+                self.spread_if(is, copy, plain, span)
+            }
+        };
+        let copy = format!("{sname}:copy");
+        self.named_temp(&copy, copied, lets);
+        copy
     }
 
     /// `if (source != null) Object.assign(target, source!)` of a record target `tname` and a

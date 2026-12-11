@@ -154,6 +154,7 @@ table! {
     lang_hooks_cpu => "lang/hooks/cpu",
     lang_hooks_frozen => "lang/hooks/frozen",
     lang_hooks_proxy => "lang/hooks/proxy",
+    lang_hooks_proxy_spread => "lang/hooks/proxy_spread",
     lang_hooks_proxy_equal => "lang/hooks/proxy_equal",
     lang_hooks_record => "lang/hooks/record",
     lang_hooks_sched => "lang/hooks/sched",

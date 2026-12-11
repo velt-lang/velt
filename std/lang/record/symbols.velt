@@ -362,7 +362,7 @@ function uncaughtGet<V, E>(get: () => V throws E): () => V {
     try {
       return get();
     } catch (e) {
-      return accessorUncaught<V, E>(e);
+      return endUncaught<V, E>(e);
     }
   };
 }
@@ -372,7 +372,7 @@ function uncaughtSet<V, E>(set: (value: V) => void throws E): (value: V) => void
     try {
       set(value);
     } catch (e) {
-      accessorUncaught<void, E>(e);
+      endUncaught<void, E>(e);
     }
   };
 }
@@ -381,9 +381,9 @@ declare function velt_rt_uncaught_now();
 
 // Reports `e` as uncaught and exits 1 at once, as Node does for an error nothing catches: the
 // rejection of a promise nothing awaits, reported when it is dropped (velt_rt_uncaught_now).
-function accessorUncaught<T, E>(e: E): T {
+export function endUncaught<T, E>(e: E): T {
   reportUncaught(e);
-  panic("ICE: an uncaught accessor error did not end the process");
+  panic("ICE: an uncaught error did not end the process");
 }
 
 // The report itself: dropping `p` reports it.

@@ -1,9 +1,10 @@
 //! The rows of the hook table for `Object.*` and the other object operations of std code in
-//! Velt: those of an `any` (std/lang/hooks/any_object.velt) and the errors of a write to a frozen
-//! object (std/lang/hooks/frozen.velt, #2623; `velt_sema` `freezable.rs`: a field write of a
-//! freezable type tests the object's frozen mark and calls one, an ordinary throw). Kept apart
-//! from the rest of the table ([`super`]), which [`with_object_hooks`] gives on, with these rows
-//! after it, to `with_tls_hooks!`.
+//! Velt: those of an `any` (std/lang/hooks/any_object.velt), the spread of a typed proxy
+//! (std/lang/hooks/proxy_spread.velt) and the errors of a write to a frozen object
+//! (std/lang/hooks/frozen.velt, #2623; `velt_sema` `freezable.rs`: a field write of a freezable
+//! type tests the object's frozen mark and calls one, an ordinary throw). Kept apart from the
+//! rest of the table ([`super`]), which [`with_object_hooks`] gives on, with these rows after
+//! it, to `with_tls_hooks!`.
 
 /// `with_tls_hooks!` over the rows given, then these.
 macro_rules! with_object_hooks {
@@ -41,6 +42,19 @@ macro_rules! with_object_hooks {
             any_delete_member => lang_hooks_any_object, "anyDeleteMember", sig((&any, &any) -> bool);
             /// `Object.prototype.hasOwnProperty` as a value (`object_prototypes.rs`, `velt_vir` `any_proxy.rs`).
             has_own_property => lang_hooks_any_object, "HasOwnProperty", class, lowered;
+
+            // proxy_spread.velt: the spread of a typed proxy.
+            /// `{ ...x }` of a typed proxy into an object of a fixed shape: its entries, read once
+            /// (`velt_sema` `spread_proxy.rs`).
+            proxy_spread => lang_hooks_proxy_spread, "proxySpread", sig((move any) -> any);
+            /// The same where a trap's error has nowhere to go: it ends the process as uncaught.
+            proxy_spread_uncaught => lang_hooks_proxy_spread, "proxySpreadUncaught", sig((move any) -> any);
+            /// Is a key one of those entries?
+            proxy_spread_has => lang_hooks_proxy_spread, "proxySpreadHas", sig((&any, &string) -> bool);
+            /// The value of a key in those entries.
+            proxy_spread_get => lang_hooks_proxy_spread, "proxySpreadGet", sig((&any, &string) -> any);
+            /// The order of those entries, as a key order word of the names given.
+            proxy_spread_order => lang_hooks_proxy_spread, "proxySpreadOrder", sig((&any, &[string]) -> u64);
 
             // frozen.velt: a write to a field of a frozen object (`Object.freeze`), on demand.
             /// A write to a field of a frozen object: Node's `TypeError` of a strict-mode write.

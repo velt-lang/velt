@@ -1,0 +1,12 @@
+{ n: 1, tag: 'q', label: 'x' } n,tag,label ownKeys; gopd n; get n; gopd tag; get tag; gopd label; get label
+{"n":1,"tag":"q","label":"x"}
+{ a: 1, n: 1, tag: 'q', label: 'over', z: 2 } ownKeys; gopd n; get n; gopd tag; get tag; gopd label; get label
+{ n: 1, label: 'x', tag: 'q' } n,label,tag
+{ n: 1, label: 'x' } false
+{ label: 'x', n: 1 } { label: 'x', n: 1 } { n: 1, label: 'x' }
+{ n: 1, label: 'x' } mk; ownKeys; gopd n; get n; gopd tag; gopd label; get label
+{ n: 1, label: 'x', k: 1 }
+{ n: 1, label: 'x', k: 1 }
+{ n: 1, label: 'x' }
+{ k: 1 }
+{ label: 'x', n: 1 }

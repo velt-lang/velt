@@ -15,6 +15,7 @@
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
+use super::spread_proxy::ProxyOrder;
 use super::written_order::Part;
 use crate::body::places::{is_place, set_place_mode};
 use crate::body::{FnCx, LocalKind, Want};
@@ -41,6 +42,11 @@ pub(super) struct Src {
     /// For a source that may be `undefined` or `null` itself (`...o` with `o: T | undefined`):
     /// whether the field is there (the source is present, and so is an optional field).
     pub(super) guard: Option<hir::Expr>,
+    /// For a required field of a source that may be a proxy: whether the source gives it
+    /// (`spread_proxy.rs`); an earlier value of the literal stays where it doesn't.
+    pub(super) given: Option<hir::Expr>,
+    /// The order of the spread's fields where its source is a proxy (`spread_proxy.rs`).
+    pub(super) proxy: Option<ProxyOrder>,
 }
 
 /// A field value of a spread object literal.
@@ -110,7 +116,7 @@ impl FnCx<'_, '_> {
                     // that may be missing (`T | undefined`, one branch of a conditional).
                     let sure = fields
                         .iter()
-                        .filter(|f| !f.2.optional && f.2.guard.is_none());
+                        .filter(|f| !f.2.optional && f.2.guard.is_none() && f.2.given.is_none());
                     writes.push((Some(e.span), sure.map(|f| f.0.clone()).collect()));
                     parts.push(self.spread_part(e.span, &lets[before..], lets.len()));
                     (fields.into_iter())
@@ -152,13 +158,15 @@ impl FnCx<'_, '_> {
                             own: false,
                             place: None,
                             guard: None,
+                            given: None,
+                            proxy: None,
                         };
                         let prev = std::mem::replace(
                             &mut slot.1,
                             Value::Read(self.error_expr(span), none),
                         );
                         slot.1 = match v {
-                            Value::Read(h, src) if src.optional => {
+                            Value::Read(h, src) if src.optional || src.given.is_some() => {
                                 Value::Over(h, src, Box::new(prev))
                             }
                             v => v,
@@ -285,14 +293,6 @@ impl FnCx<'_, '_> {
         }
         let seen = crate::object_copies::Seen::Spread(None);
         self.cx.object_copies.observe(h.ty, e.span, seen);
-        if super::object_keys::reevaluable(e) && self.may_be_typed_proxy(h.ty) {
-            // A typed proxy's keys are what its traps list (`proxySpreadCheck`).
-            let check = self.proxy_spread_check(e, h.ty);
-            lets.push(hir::Stmt {
-                kind: hir::StmtKind::Expr(check),
-                span: e.span,
-            });
-        }
         let h = match self.optional_source(h, e.span, lets) {
             Ok(fields) => return fields,
             Err(h) => h,
@@ -329,10 +329,18 @@ impl FnCx<'_, '_> {
             // A module binding is read once, as JavaScript does (a `const` is evaluated at each
             // read), and its fields borrowed from that.
             H::Global(_) => (self.temp("<spread>", h, lets), false),
+            // A field read through a proxy runs its trap, once.
+            _ if is_place(&h) && self.may_be_typed_proxy(h.ty) => {
+                let h = self.share_if_place(h);
+                (self.temp("<spread>", h, lets), false)
+            }
             _ if is_place(&h) => (self.pin_indices(h, lets), false),
             _ => (self.temp("<spread>", h, lets), !is_class),
         };
         set_place_mode(&mut base, UseMode::Borrow);
+        // A proxy's entries are its traps' (`spread_proxy.rs`).
+        let proxy = self.proxy_source(&base, None, e.span, lets);
+        let moves = moves && proxy.is_none();
         let (fields, kind) = self
             .cx
             .adt(d)
@@ -362,14 +370,36 @@ impl FnCx<'_, '_> {
                 };
                 self.mk(field, fty, e.span)
             });
-            let src = Src {
+            let mut src = Src {
                 optional: f.optional,
                 presence,
                 own: f.optional && kind == crate::hir::AdtKind::Class,
                 place,
                 guard: None,
+                given: None,
+                proxy: None,
+            };
+            let read = match &proxy {
+                Some(p) => {
+                    if f.optional {
+                        let plain = match self.source_guard(&src, e.span) {
+                            Some(c) => c,
+                            None => self.mk(H::Lit(hir::Lit::Bool(true)), self.cx.ty.bool_, e.span),
+                        };
+                        src.guard = Some(self.proxy_spread_has(p, &f.name, plain, e.span));
+                        src.own = false;
+                    } else {
+                        let yes = self.mk(H::Lit(hir::Lit::Bool(true)), self.cx.ty.bool_, e.span);
+                        src.given = Some(self.proxy_spread_has(p, &f.name, yes, e.span));
+                    }
+                    self.proxy_spread_read(p, &f.name, read, e.span)
+                }
+                None => read,
             };
             out.push((f.name.clone(), read, src));
+        }
+        if let Some(p) = &proxy {
+            self.note_proxy_order(p, &mut out, e.span, lets);
         }
         out
     }
@@ -592,6 +622,16 @@ impl FnCx<'_, '_> {
                     }
                     prev => self.spread_value(prev, expected, watched, span, lets),
                 };
+                if let Some(given) = src.given {
+                    let same = prev.ty == h.ty || self.cx.ty.opt_payload(h.ty) == Some(prev.ty);
+                    return match same {
+                        true => {
+                            let prev = self.coerce(prev, h.ty);
+                            self.spread_if(given, h, prev, span)
+                        }
+                        false => h,
+                    };
+                }
                 if self.cx.ty.opt_payload(h.ty).is_none() {
                     return h;
                 }

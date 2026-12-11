@@ -1,0 +1,64 @@
+// A trap that throws while a typed proxy is spread, assigned from or walked reaches the `catch`,
+// as in Node (#4711).
+interface P {
+  a: number;
+  b: string;
+  c?: boolean;
+}
+
+const t: P = { a: 1, b: "x" };
+const g: P = new Proxy(t, {
+  get(o, k, r) {
+    if (k === "b") {
+      throw new Error("no " + String(k));
+    }
+    return Reflect.get(o, k, r);
+  },
+});
+const k: P = new Proxy(t, {
+  ownKeys(o): string[] {
+    throw new Error("keys");
+  },
+});
+const d: P = new Proxy(t, {
+  getOwnPropertyDescriptor(o, k) {
+    throw new TypeError("desc " + String(k));
+  },
+});
+for (const p of [g, k, d, t]) {
+  try {
+    const s = { z: 1, ...p };
+    console.log(s);
+  } catch (e) {
+    console.log((e as Error).name, (e as Error).message);
+  }
+  try {
+    const s = { ...p, b: "o" };
+    console.log(s);
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+  try {
+    console.log(Object.assign({ q: 1, a: 5, b: "", c: true }, p));
+  } catch (e) {
+    console.log("assign", (e as Error).message);
+  }
+  try {
+    for (const x in p) {
+      console.log(x);
+    }
+  } catch (e) {
+    console.log("forin", (e as Error).message);
+  }
+}
+const f = (p: P): P => ({ ...p });
+try {
+  console.log([t, g].map(f));
+} catch (e) {
+  console.log("map", (e as Error).message);
+}
+try {
+  console.log(f(d));
+} catch (e) {
+  console.log("f", (e as Error).message);
+}

@@ -1,0 +1,52 @@
+// velt/lang/hooks (internal): `{ ...x }` of a typed proxy or a view `x` into an object of a fixed
+// shape (issue #4711). Sema tests `x` first (`Intrinsic::IsTypedProxy`); a proxy's entries are
+// then read once, through its traps as Node reads them, and the literal's fields come from them
+// (velt_sema's `spread_proxy.rs`).
+
+import { spreadAnyProxy } from "velt/lang/hooks/proxy";
+import { endUncaught } from "velt/lang/record/symbols";
+import { RECORD_GET, RECORD_HAS } from "velt/lang/hooks/keys";
+
+/** The enumerable own entries of the proxy `o`, or of the object a view `o` is of. */
+export function proxySpread(o: any): any {
+  const r: Record<string, any> = {};
+  spreadAnyProxy(r, o);
+  return r;
+}
+
+/** `proxySpread` where an error of a trap has nowhere to go: it is uncaught. */
+export function proxySpreadUncaught(o: any): any {
+  try {
+    return proxySpread(o);
+  } catch (e) {
+    return endUncaught(e);
+  }
+}
+
+/** Is `key` one of the `entries` (`proxySpread`)? */
+export function proxySpreadHas(entries: any, key: string): boolean {
+  return (entries as Record<string, any>)[RECORD_HAS](key);
+}
+
+/** The value of `key` in the `entries` (`proxySpread`), `undefined` where it isn't one. */
+export function proxySpreadGet(entries: any, key: string): any {
+  return (entries as Record<string, any>)[RECORD_GET](key);
+}
+
+/**
+ * The order of the `entries` (`proxySpread`) among `names`, as lowering's key order words hold
+ * one (velt_vir's `key_order_word.rs`): the number of them in bits 0 to 3, then for each the
+ * index of its name, 4 bits each. `names` has at most 15.
+ */
+export function proxySpreadOrder(entries: any, names: string[]): u64 {
+  let word: u64 = 0;
+  let n: u64 = 0;
+  for (const k of Object.keys(entries as Record<string, any>)) {
+    const i = names.indexOf(k);
+    if (i >= 0) {
+      word = word | ((i as u64) << (4 + 4 * n));
+      n += 1;
+    }
+  }
+  return word | n;
+}

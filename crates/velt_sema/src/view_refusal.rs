@@ -25,7 +25,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::any_iface_sites::std_def;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
-use crate::hir::{AdtKind, Callee, Def, DefId, Expr, ExprKind as E, TyId, TyKind};
+use crate::hir::{self, AdtKind, Callee, Def, DefId, Expr, ExprKind as E, TyId, TyKind};
 use crate::object_copies::holds_by;
 use crate::visit_ref as visit;
 
@@ -354,16 +354,18 @@ impl Ctx<'_> {
             let setters = self.object_impls.assign_setters.clone();
             out.to_any = crate::any_iface_sites::held_types_but(self, &setters);
         }
-        let mut scan = |e: &Expr| {
-            out.writes.extend(self.field_write(e));
+        let mut scan = |e: &Expr, locals: &[hir::LocalDef]| {
+            if !spread_write(e, locals) {
+                out.writes.extend(self.field_write(e));
+            }
         };
         for (i, d) in self.defs.iter().enumerate() {
             if std_def(self, DefId(i as u32)) {
                 continue;
             }
             match d {
-                Some(Def::Fn(f)) => visit::exprs(&f.body.block, &mut scan),
-                Some(Def::Global(g)) => visit::exprs_in(&g.init, &mut scan),
+                Some(Def::Fn(f)) => visit::exprs(&f.body.block, &mut |e| scan(e, &f.body.locals)),
+                Some(Def::Global(g)) => visit::exprs_in(&g.init, &mut |e| scan(e, &[])),
                 _ => {}
             }
         }
@@ -374,12 +376,12 @@ impl Ctx<'_> {
             match info {
                 DefInfo::Global(g) => {
                     if let Some(init) = &g.init {
-                        visit::exprs_in(init, &mut scan);
+                        visit::exprs_in(init, &mut |e| scan(e, &[]));
                     }
                 }
                 DefInfo::Adt(a) => {
                     for e in a.fields.iter().filter_map(|f| f.default.as_ref()) {
-                        visit::exprs_in(e, &mut scan);
+                        visit::exprs_in(e, &mut |e| scan(e, &[]));
                     }
                 }
                 _ => {}
@@ -471,6 +473,20 @@ impl Ctx<'_> {
             value: Some(stored(args.last()?)),
         })
     }
+}
+
+/// Is `e` a write that fills in the new object of a spread (`key_order::SPREAD_RESULT`), which is
+/// no view?
+fn spread_write(e: &Expr, locals: &[hir::LocalDef]) -> bool {
+    let E::Assign { place, .. } = &e.kind else {
+        return false;
+    };
+    let E::Field { base, .. } = &place.kind else {
+        return false;
+    };
+    matches!(&base.kind, E::Local(l, _) if locals
+        .get(l.0 as usize)
+        .is_some_and(|i| i.name == crate::key_order::SPREAD_RESULT))
 }
 
 /// The type of the value `e` stores, out of the option or the union it is wrapped in.

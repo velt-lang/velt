@@ -155,25 +155,13 @@ impl FnCx<'_, '_> {
     /// (a function reading a field passed where a function type allows no throw) checks the
     /// program again without them (`Ctx::without_proxy_fields`).
     pub(crate) fn proxy_field_src(&mut self, t: hir::TyId, write: bool, span: Span) {
-        let m = self.module;
-        if self.cx.fn_sites.seeds.proxy_fields_off || self.cx.scopes[m].is_std {
-            return;
-        }
-        if self.f.proxy_kept && self.f.catch_depth == 0 {
-            return;
-        }
-        // In a function refused as a value, a read in a `catch` of its own still counts: the
-        // error goes to that `catch`, not out of the function (`throws::proxy_field_fns`).
-        if self.f.catch_depth == 0 && self.proxy_fields_off_here() {
-            return;
-        }
-        if self.cx.is_generated_module(m) || !self.program_has_traps() {
+        if !self.proxy_errors_count() || !self.program_has_traps() {
             return;
         }
         // A type parameter's value whose field is read (`T extends { name: string }`) may be one
         // in any program that makes proxies.
         let may = match self.cx.ty.kind(t) {
-            hir::TyKind::Param(_) => self.program_makes_proxies(),
+            hir::TyKind::Param(_) | hir::TyKind::Op(..) => self.program_makes_proxies(),
             _ => self.may_be_typed_proxy(t),
         };
         if !may {
@@ -187,6 +175,24 @@ impl FnCx<'_, '_> {
         if !write || self.f.update_target {
             self.proxy_trap_src(hir::Intrinsic::AnyGet, span);
         }
+    }
+
+    /// Does what a proxy's traps throw here count as thrown by the body ([`Self::proxy_field_src`])?
+    /// Else it ends the process as uncaught.
+    pub(super) fn proxy_errors_count(&mut self) -> bool {
+        let m = self.module;
+        if self.cx.fn_sites.seeds.proxy_fields_off || self.cx.scopes[m].is_std {
+            return false;
+        }
+        if self.f.proxy_kept && self.f.catch_depth == 0 {
+            return false;
+        }
+        // In a function refused as a value, a read in a `catch` of its own still counts: the
+        // error goes to that `catch`, not out of the function (`throws::proxy_field_fns`).
+        if self.f.catch_depth == 0 && self.proxy_fields_off_here() {
+            return false;
+        }
+        !self.cx.is_generated_module(m)
     }
 
     /// Is `d` the prelude's `Proxy` class, used outside the standard library?
@@ -544,39 +550,6 @@ impl FnCx<'_, '_> {
     ) -> hir::Expr {
         let h = self.expr(e, None, crate::body::Want::Move);
         self.with_temp("<operand>", h, e.span, span, f)
-    }
-
-    /// `{ ...e }` of a value of type `t` that may be a typed proxy: `proxySpreadCheck(e)`. A
-    /// value whose type holds a lock cannot convert to `any` (`coerce_dynamic`), so for one
-    /// only a typed proxy (or a view) is converted, under the test of its tag:
-    /// `if (IsTypedProxy(e)) proxySpreadCheck(e)`. Its fields are its traps' or the viewed
-    /// object's, which no lock guards.
-    pub(super) fn proxy_spread_check(&mut self, e: &ast::Expr, t: hir::TyId) -> hir::Expr {
-        let hook = |e: ast::Expr| hooks::proxy_spread_check(ty::Any::of(e));
-        let (Some(any), true) = (self.any_ty(), self.cx.holds_lock(t)) else {
-            return hook(e.clone()).check(self, e.span);
-        };
-        let span = e.span;
-        let x = self.expr(e, None, crate::body::Want::Borrow);
-        let cond = self.intrinsic(
-            hir::Intrinsic::IsTypedProxy,
-            vec![x],
-            self.cx.ty.bool_,
-            span,
-        );
-        let x = self.expr(e, None, crate::body::Want::Borrow);
-        let x = self.share_if_place(x);
-        let Ok(boxed) = self.box_value_dynamic(x, any, crate::any::Dynamic::Any) else {
-            return hook(e.clone()).check(self, span);
-        };
-        let unit = self.cx.ty.unit;
-        let then = hooks::proxy_spread_check(ty::Any::of(boxed)).emit(self, unit, span);
-        let kind = H::If {
-            cond: Box::new(cond),
-            then: Box::new(then),
-            els: Box::new(self.unit_expr(span)),
-        };
-        self.mk(kind, unit, span)
     }
 
     /// `delete obj.k` / `delete obj[k]` where `obj` is an `any` or `object`: the prelude's

@@ -163,6 +163,7 @@ impl Builder {
         if self.key_orders.as_ref().is_none_or(|(m, _)| *m != n) {
             let mut entries = cx.key_orders.clone();
             entries.extend(crate::readonly::twin_orders(cx, twin_of));
+            crate::key_order::alike_as_one(cx, &mut entries);
             let fields = |x: DefId| cx.adt(x).map_or(0, |a| a.fields.len());
             let eligible = |x: DefId| crate::key_order::may_carry_order_in(cx, x);
             self.key_orders = Some((n, crate::key_order::key_orders(&entries, fields, eligible)));
