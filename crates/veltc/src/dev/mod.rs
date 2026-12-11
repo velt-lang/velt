@@ -15,7 +15,6 @@
 mod calls_out;
 mod child;
 mod edits;
-mod exit;
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod fault;
 #[cfg(unix)]

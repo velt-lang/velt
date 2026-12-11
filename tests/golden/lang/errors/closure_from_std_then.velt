@@ -1,0 +1,21 @@
+// A closure a promise settles with, which a `then` callback stores (#4688), and crosses to another task
+// with the object it is stored in: one that changes what it captured is an error.
+import { channel } from "velt/sync";
+
+class Msg {
+  data: any = null;
+  list: unknown[] = [];
+}
+
+async function main() {
+  let n = 0;
+  const hit: any = () => {
+    n += 1;
+  };
+  const m = new Msg();
+  await Promise.resolve(hit).then((x) => {
+    m.data = x;
+  });
+  await channel<Msg>().send(m);
+  console.log(n);
+}

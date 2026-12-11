@@ -1,0 +1,81 @@
+// A closure stored in a field of type `any` or `unknown` crosses with the object (#4688): through
+// the constructor, an object literal, a subclass's field, an object held in another, a member of
+// an `any`, and a call the compiler doesn't know the callee of. One that changes what it captured
+// is an error. A dynamic closure no field holds stays (std/closure_beside_sent_dynamic_field).
+import { channel } from "velt/sync";
+
+class Holder {
+  v: any = null;
+}
+
+class Made {
+  constructor(public made: unknown) {}
+}
+
+interface Lit {
+  name: string;
+  lit?: any;
+}
+
+class Sub extends Holder {
+  sub: any = null;
+}
+
+class Outer {
+  inner: Holder[] = [];
+}
+
+class Dyn {
+  dyn: any = null;
+}
+
+async function main() {
+  let a = 0;
+  const h = new Holder();
+  h.v = (x: number) => {
+    a += x;
+  };
+  const o = new Outer();
+  o.inner.push(h);
+  await channel<Outer>().send(o);
+
+  let b = 0;
+  await channel<Made>().send(
+    new Made(() => {
+      b += 1;
+    }),
+  );
+
+  let c = 0;
+  const lit: Lit = {
+    name: "x",
+    lit: () => {
+      c += 1;
+    },
+  };
+  await channel<Lit>().send(lit);
+
+  let d = 0;
+  const s = new Sub();
+  s.sub = () => {
+    d += 1;
+  };
+  await channel<Holder>().send(s);
+
+  let e = 0;
+  const w = new Dyn();
+  const any: any = w;
+  any.dyn = () => {
+    e += 1;
+  };
+  await channel<Dyn>().send(w);
+
+  let f = 0;
+  const set = (v: any) => {
+    h.v = v;
+  };
+  const sets: ((v: any) => void)[] = [set];
+  sets[0](() => {
+    f += 1;
+  });
+}

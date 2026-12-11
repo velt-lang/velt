@@ -1,0 +1,24 @@
+// An object that crosses to another task with a field whose container goes where the compiler
+// doesn't follow it (#4688) may carry any closure the program made dynamic: one that changes what
+// it captured is an error, which names the field. One that is followed carries what is put in it
+// (std/closure_beside_sent_dynamic_container).
+import { channel } from "velt/sync";
+
+class Message {
+  extra: unknown[] = [];
+}
+
+async function main() {
+  let clicks = 0;
+  const props: any = {
+    onClick: () => {
+      clicks += 1;
+    },
+  };
+  props.onClick();
+  const m = new Message();
+  const fill: ((to: unknown[]) => void)[] = [(to) => to.push(1)];
+  fill[0](m.extra);
+  await channel<Message>().send(m);
+  console.log(clicks);
+}

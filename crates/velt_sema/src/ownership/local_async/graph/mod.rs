@@ -29,12 +29,16 @@ use crate::hir::{
 mod bind;
 mod call;
 mod dynamic;
+mod fields;
+mod untyped;
 mod wire;
 
 use super::call_sites::{Held, Indirect};
 pub(super) use super::why::{Boundary, Why};
 pub(super) use dynamic::untraced_input;
 pub(super) use dynamic::DynConv;
+pub(super) use fields::{untraced_field, untraced_value, AnyStore};
+pub(super) use untyped::UntypedCall;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(super) enum Node {
@@ -45,6 +49,17 @@ pub(super) enum Node {
     Ret(DefId),
     /// Argument `1` of the call through a function value numbered `0` (`Graph::indirect`).
     Arg(u32, u32),
+    /// Argument `1` of the call of an `any` numbered `0` (`Graph::untyped_calls`).
+    UntypedArg(u32, u32),
+    /// The value called, or the receiver, in the call of an `any` numbered `0`.
+    UntypedCallee(u32),
+    /// What the program stores in the fields of dynamic type (`any`, `unknown`) named by entry `0`
+    /// of `Graph::dyn_fields`.
+    DynField(u32),
+    /// The value stored in a member of an `any`, entry `0` of `Graph::any_stores`.
+    AnyStore(u32),
+    /// The module constant or variable `def`, of a dynamic type.
+    Global(DefId),
     /// Argument `1` of the dispatched call numbered `0` (`Graph::dispatched_calls`).
     DArg(u32, u32),
     /// The function value called by the call through a function value numbered `0`.
@@ -55,6 +70,8 @@ pub(super) enum Node {
     /// The value matched by the `match` numbered `0` (`Graph::scrutinees`), when it isn't a
     /// local: its bindings take its values (#2893).
     Scrut(u32),
+    /// A value of a dynamic type taken as another (`u as any`), numbered by the node.
+    Conv(u32),
     /// The value the `transfer` numbered `0` settles a promise with (`Graph::settles`): it
     /// crosses once the function holding the `transfer` may run off its task.
     Settle(u32),
@@ -110,6 +127,17 @@ pub(super) struct Graph {
     pub seeds: Vec<(usize, u8, Option<Why>)>,
     /// Values of unknown origin that cross.
     pub roots: Vec<(TyId, Why)>,
+    /// Calls of a value of type `any` ([`UntypedCall`]).
+    pub untyped_calls: Vec<UntypedCall>,
+    /// The [`Node::DynField`] of each name the program stores in a field of dynamic type under.
+    pub dyn_fields: FxHashMap<String, usize>,
+    /// The stores in a member of an `any` (`x.key = v`).
+    pub any_stores: Vec<AnyStore>,
+    /// Per node, for what the program stores in a field of a dynamic type (`fields`): may a value
+    /// the graph can't trace flow in (`fields::Walk::trace`)?
+    pub opaque: Vec<bool>,
+    /// The same, for a value std's own code gives on (to a callback of the program's).
+    pub std_opaque: Vec<bool>,
     /// Named functions used as values (called through function values too), each with its type
     /// where it is used (the instantiation of a generic one).
     pub fn_values: Vec<(DefId, TyId)>,
@@ -136,7 +164,7 @@ pub(super) struct Graph {
     /// Values of the program's generic types flowing straight into a std node (`Promise.resolve(gs[0])`),
     /// by that node: the program function and the type, resolved through its instantiations when
     /// the node crosses.
-    pub std_inflows: FxHashMap<usize, Vec<(DefId, TyId)>>,
+    pub std_inflows: FxHashMap<usize, Vec<(DefId, TyId, Site)>>,
     /// Per closure literal node: its capture locals' nodes.
     pub captures: FxHashMap<usize, Vec<usize>>,
     /// The conversions into a dynamic type ([`Node::Dyn`]): every value the program makes a dynamic
@@ -186,6 +214,8 @@ impl Graph {
         self.tys.push(ty);
         self.srcs.push(vec![]);
         self.unknown.push(false);
+        self.opaque.push(false);
+        self.std_opaque.push(false);
         self.inflows.push(vec![]);
         i
     }
@@ -292,6 +322,7 @@ impl Walk<'_, '_> {
             depth: 0,
             in_value: false,
             made_dyn: None,
+            field: None,
         })
     }
 
@@ -309,6 +340,7 @@ impl Walk<'_, '_> {
         match to {
             To::Node(m, site) => {
                 self.g.unknown[m] = true;
+                self.trace(e, m);
                 if !self.g.inflows[m].contains(&(e.ty, site)) {
                     self.g.inflows[m].push((e.ty, site));
                 }
@@ -317,8 +349,8 @@ impl Walk<'_, '_> {
                 let into_std = super::unknown_callees::std_node(self.cx, self.g, m);
                 if into_std && !self.std && super::types::mentions_param(self.cx, e.ty) {
                     let entry = self.g.std_inflows.entry(m).or_default();
-                    if !entry.contains(&(self.d, e.ty)) {
-                        entry.push((self.d, e.ty));
+                    if !entry.contains(&(self.d, e.ty, site)) {
+                        entry.push((self.d, e.ty, site));
                     }
                 }
             }
@@ -399,6 +431,7 @@ impl Walk<'_, '_> {
                     if let Some(l) = l {
                         let n = self.local(*l);
                         self.g.unknown[n] = true;
+                        self.g.opaque[n] = true;
                     }
                     self.block(b, To::Drop);
                 }
@@ -428,7 +461,7 @@ impl Walk<'_, '_> {
             E::Match { scrutinee, arms } => {
                 let from = Some(self.matched(scrutinee));
                 for a in arms {
-                    self.bind_from(&a.pat, from);
+                    self.bind_from(&a.pat, from, from);
                     if let Some(g) = &a.guard {
                         self.value(g, To::Drop);
                     }
@@ -495,8 +528,9 @@ impl Walk<'_, '_> {
                     let site = (self.d, type_args.clone());
                     self.g.news.entry(*def).or_default().push(site);
                 }
-                for x in xs {
-                    self.value(x, STORE);
+                for (i, x) in xs.iter().enumerate() {
+                    let n = self.dyn_field(*def, i as u32);
+                    self.store_in(n, x);
                 }
                 self.unknown(e, to);
             }
@@ -514,7 +548,7 @@ impl Walk<'_, '_> {
                     }
                     _ => {
                         self.value(place, To::Drop);
-                        self.value(value, STORE);
+                        self.store(place, value);
                     }
                 }
                 self.unknown(e, to);
@@ -556,7 +590,8 @@ impl Walk<'_, '_> {
                 }
                 self.unknown(e, to)
             }
-            E::Lit(_) | E::ConstArray(_) | E::Global(_) => self.unknown(e, to),
+            E::Global(d) => self.global(e, *d, to),
+            E::Lit(_) | E::ConstArray(_) => self.unknown(e, to),
         }
     }
 
@@ -583,33 +618,6 @@ impl Walk<'_, '_> {
         self.connect(n, to);
     }
 
-    /// The arguments of a direct call of `callee` (a function, or a constructor whose first
-    /// parameter is `this`) flow into its parameters; anything else they are passed to is
-    /// treated as storing them.
-    fn pass_to_params(&mut self, callee: Option<DefId>, args: &[Expr], span: Span) {
-        let params: Option<Vec<LocalId>> = callee.and_then(|g| match &self.cx.defs[g.0 as usize] {
-            Some(Def::Fn(gf)) if gf.params.len() >= args.len() => {
-                let skip = gf.params.len() - args.len();
-                Some(gf.params[skip..].iter().map(|p| p.local).collect())
-            }
-            _ => None,
-        });
-        let (Some(g), Some(params)) = (callee, params) else {
-            for a in args {
-                self.value(a, STORE);
-            }
-            return;
-        };
-        let Some(Def::Fn(gf)) = &self.cx.defs[g.0 as usize] else {
-            return;
-        };
-        for (a, l) in args.iter().zip(params) {
-            let ty = gf.body.locals[l.0 as usize].ty;
-            let n = self.g.node(Node::Local(g, l), ty);
-            self.value(a, To::Node(n, Some((span, self.library))));
-        }
-    }
-
     fn intrinsic(&mut self, e: &Expr, i: Intrinsic, args: &[Expr], to: To) {
         // A generic function value going into `any` (or copied by a spread) may be called where
         // the walk doesn't see it (`super::generic_closures`).
@@ -632,6 +640,15 @@ impl Walk<'_, '_> {
                 }
             }
             return self.unknown(e, to);
+        }
+        if matches!(i, Intrinsic::AnySet) {
+            return self.any_store(e, args, to);
+        }
+        if let Some(fixed) = untyped::fixed_args(i) {
+            return self.untyped_call(e, i, args, fixed, to);
+        }
+        if let (Intrinsic::AnyTo | Intrinsic::AnyToExact, [x]) = (i, args) {
+            return self.converted(e, x, to);
         }
         // A share of the value as an `any` (kept, as other intrinsics' arguments are).
         // A spread of a generic value into `unknown` arguments shares its elements as `any`s

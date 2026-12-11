@@ -1,0 +1,3 @@
+closure_beside_sent_dynamic_container.velt:15:7: error: this closure modifies captured `clicks`, so it must stay on the task that created it
+closure_beside_sent_dynamic_container.velt:22:9: but it is stored in a `{ onClick: () => void }`, made a dynamic value (`any`), which the field `extra` of a `Message` may hold, and that is sent on a channel here
+closure_beside_sent_dynamic_container.velt:13:22: made a dynamic value here

@@ -1,0 +1,22 @@
+// A container an async function gives, in an object that crosses (#4713): what is in it
+// isn't known, so any closure made dynamic may be.
+import { channel } from "velt/sync";
+
+class Msg {
+  list: unknown[] = [];
+}
+
+async function listOf(m: Msg): Promise<unknown[]> {
+  return m.list;
+}
+
+async function main() {
+  let n = 0;
+  const put: unknown = () => {
+    n += 1;
+  };
+  const m = new Msg();
+  const p = listOf(m);
+  (await p).push(put);
+  await channel<Msg>().send(m);
+}

@@ -2,10 +2,10 @@
 name = "velt_rt_shared"
 version.workspace = true
 edition.workspace = true
-# The runtime's own sources (crates/velt_rt/src) built a third time as a shared library without
-# the C `main` (libvelt_rt_shared.so / .dylib, velt_rt_shared.dll): debug builds of Velt programs
-# link against it, which takes milliseconds instead of the seconds a static link of the whole
-# runtime takes. The executable gets a small generated `main` that calls `velt_rt_start`. A
+# The runtime's own sources (crates/velt_rt/src) built a third time as a shared library
+# (libvelt_rt_shared.so / .dylib, velt_rt_shared.dll): debug builds of Velt programs link against
+# it, which takes milliseconds instead of the seconds a static link of the whole runtime takes.
+# The executable's `main` is a small generated object that calls `velt_main`, as always. A
 # separate package for the same reason as velt_rt_host (cargo unifies features, and one rustc
 # invocation builds every crate type of a package from the same cfg). The [dependencies] and
 # [features] below must match crates/velt_rt/Cargo.toml (tests/manifest.rs checks).
@@ -28,7 +28,7 @@ mimalloc = { version = "0.1.52", default-features = false, optional = true }
 velt_text = { path = "../velt_text" }
 
 [target.'cfg(unix)'.dependencies]
-# SIGPIPE at process entry (entry.rs) and the checking allocator's guard pages (debug_alloc).
+# The checking allocator's variable and guard pages (debug_alloc).
 libc = "0.2.189"
 
 [features]

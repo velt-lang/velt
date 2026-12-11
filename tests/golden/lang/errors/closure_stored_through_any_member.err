@@ -1,0 +1,2 @@
+closure_stored_through_any_member.velt:14:5: error: this closure modifies captured `n`, so it must stay on the task that created it
+closure_stored_through_any_member.velt:16:9: but it is stored in a `Msg`, which is sent on a channel here

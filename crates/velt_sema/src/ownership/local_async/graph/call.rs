@@ -3,10 +3,12 @@
 //! and arguments get nodes of their own (`super::super::call_sites`); a dispatched call records
 //! the methods it may reach.
 
-use crate::hir::{Callee, Def, Expr, ExprKind as E};
+use velt_common::Span;
+
+use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, LocalId};
 
 use super::super::call_sites::Indirect;
-use super::{Node, To, Walk, STORED};
+use super::{Node, To, Walk, STORE, STORED};
 
 impl Walk<'_, '_> {
     /// Is `f` a read of a variable holding an accessor that `Object.defineProperty` replaces
@@ -38,6 +40,7 @@ impl Walk<'_, '_> {
                 if direct {
                     let n = self.ret_node(*g);
                     self.connect(n, to);
+                    self.std_result(e, *g, args, to);
                 } else {
                     self.unknown(e, to);
                 }
@@ -120,6 +123,33 @@ impl Walk<'_, '_> {
                 self.unknown(e, to);
             }
             Callee::Intrinsic(i) => self.intrinsic(e, *i, args, to),
+        }
+    }
+
+    /// The arguments of a direct call of `callee` (a function, or a constructor whose first
+    /// parameter is `this`) flow into its parameters; anything else they are passed to is
+    /// treated as storing them.
+    pub(super) fn pass_to_params(&mut self, callee: Option<DefId>, args: &[Expr], span: Span) {
+        let params: Option<Vec<LocalId>> = callee.and_then(|g| match &self.cx.defs[g.0 as usize] {
+            Some(Def::Fn(gf)) if gf.params.len() >= args.len() => {
+                let skip = gf.params.len() - args.len();
+                Some(gf.params[skip..].iter().map(|p| p.local).collect())
+            }
+            _ => None,
+        });
+        let (Some(g), Some(params)) = (callee, params) else {
+            for a in args {
+                self.value(a, STORE);
+            }
+            return;
+        };
+        let Some(Def::Fn(gf)) = &self.cx.defs[g.0 as usize] else {
+            return;
+        };
+        for (a, l) in args.iter().zip(params) {
+            let ty = gf.body.locals[l.0 as usize].ty;
+            let n = self.g.node(Node::Local(g, l), ty);
+            self.value(a, To::Node(n, Some((span, self.library))));
         }
     }
 }
