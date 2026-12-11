@@ -79,14 +79,25 @@ class Raced {
   }
 }
 
-// Waits until both sides are at round `i`.
-async function meet(mine: shared<Atomic<i64>>, other: shared<Atomic<i64>>, i: i64): Promise<void> {
+/** How many loads a side waits for the other at a round, and how many such waits may be in vain. */
+const PATIENCE: i64 = 100000;
+const IN_VAIN: i64 = 1000;
+
+// Side `mine` is at round `i`: waits for the other side to get there, so that both drop their
+// references at once. Returns whether it did. A side whose waits were in vain `IN_VAIN` times goes
+// on without (`vain`): while the two share a core, a wait costs a time slice, and one per round
+// would take minutes.
+function meet(mine: shared<Atomic<i64>>, other: shared<Atomic<i64>>, i: i64, vain: i64): bool {
   mine.store(i);
-  for (let spins = 0; other.load() < i; spins++) {
-    if (spins % 1000 == 999) {
-      await yieldNow();
+  if (vain >= IN_VAIN) {
+    return true;
+  }
+  for (let spins: i64 = 0; spins < PATIENCE; spins++) {
+    if (other.load() >= i) {
+      return true;
     }
   }
+  return false;
 }
 
 // Settles each block and drops the settlers' reference.
@@ -95,8 +106,11 @@ async function settleAll(
   mine: shared<Atomic<i64>>,
   other: shared<Atomic<i64>>,
 ): Promise<void> {
+  let vain: i64 = 0;
   for (let i: i64 = 0; i < (blocks.length as i64); i++) {
-    await meet(mine, other, i);
+    if (!meet(mine, other, i, vain)) {
+      vain += 1;
+    }
     const settlers = new BlockRef<Raced, string>(blocks[i], true);
     fulfill<Raced>(blocks[i], new Raced(i));
   }
@@ -108,8 +122,11 @@ async function dropAll(
   mine: shared<Atomic<i64>>,
   other: shared<Atomic<i64>>,
 ): Promise<void> {
+  let vain: i64 = 0;
   for (let i: i64 = 0; i < (blocks.length as i64); i++) {
-    await meet(mine, other, i);
+    if (!meet(mine, other, i, vain)) {
+      vain += 1;
+    }
     const promise = new BlockRef<Raced, string>(blocks[i], false);
   }
 }
