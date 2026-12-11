@@ -154,17 +154,17 @@ fn step() -> Vec<String> {
     out
 }
 
-/// The helper (module docs): `(r, d, u, k) -> i1`.
+/// The helper (module docs): `(r, d, u, k) -> bool`, an `i8` as a call returns one.
 pub(crate) fn ladder_helper(name: &str, x86: bool, adx: bool) -> Vec<String> {
     if !x86 {
         return vec![format!(
-            "define internal i1 {name}(ptr %r, i64 %d, i64 %u, i64 %k) alwaysinline nounwind {{\n  ret i1 false\n}}"
+            "define internal zeroext i8 {name}(ptr %r, i64 %d, i64 %u, i64 %k) alwaysinline nounwind {{\n  ret i8 0\n}}"
         )];
     }
     let mut ir = format!(
-        "define internal i1 {name}(ptr %r, i64 %d, i64 %u, i64 %k) noinline nounwind {{\n\
+        "define internal zeroext i8 {name}(ptr %r, i64 %d, i64 %u, i64 %k) noinline nounwind {{\n\
          entry:\n  %fast = call i1 @velt.field.has_adx()\n  br i1 %fast, label %go, label %no\n\
-         no:\n  ret i1 false\n\
+         no:\n  ret i8 0\n\
          go:\n  %data = load ptr, ptr %r, align 8\n  \
          %od = shl i64 %d, 5\n  %pd = getelementptr i8, ptr %data, i64 %od\n  \
          %ou = shl i64 %u, 5\n  %pu = getelementptr i8, ptr %data, i64 %ou\n  \
@@ -217,7 +217,7 @@ pub(crate) fn ladder_helper(name: &str, x86: bool, adx: bool) -> Vec<String> {
     cswap(&mut ir, "f", "%fmask");
     freeze(&mut ir, "x", X2, "%pd", 0);
     freeze(&mut ir, "z", Z2, "%pd", 32);
-    ir.push_str("  ret i1 true\n}");
+    ir.push_str("  ret i8 1\n}");
     let mut defs = has_adx(adx);
     defs.push(ir);
     defs
