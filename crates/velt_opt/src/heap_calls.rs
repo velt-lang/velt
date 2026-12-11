@@ -2,8 +2,10 @@
 //! `velt_rt_free`; rt_abi.md "Memory") become calls of std's hooks for them
 //! (std/lang/hooks/heap.velt: mimalloc, with the zero-size and out-of-memory checks in Velt),
 //! which the backend inlines. Lowering puts the hooks in the program only when the build asks
-//! (`velt_vir::LowerOptions::heap_hooks`: release builds for native targets, every wasm32-wasip1
-//! build), so without them this does nothing.
+//! (`velt_vir::LowerOptions::heap_hooks`: every native build but the JIT's, every wasm32-wasip1
+//! build), so without them this does nothing. With std's checking allocator
+//! (`LowerOptions::heap_checks`) every call of std's `endProcess` (std/lang/hooks/exit.velt, out
+//! of line) becomes its `heapExit` too ([`exit_pair`]), which ends with the exit itself.
 //!
 //! An allocation of a size that is a constant here (objects, closure environments, counted
 //! boxes) calls the hook itself, which folds to the mimalloc call and its null check. An array
@@ -20,7 +22,7 @@
 //! - **Without the attributes:** an out-of-line wrapper without them cost
 //!   bench/permutations.velt 3.8% on arm64 (nothing on x86-64).
 //!
-//! A program without the hooks (a JS host's module, a release build that links a debug runtime) keeps
+//! A program without the hooks (a JS host's module, a build with `VELT_HEAP_HOOKS=0`) keeps
 //! the runtime's functions, which carry `allockind` too. An optimized one still sends every
 //! allocation that can fail through [`ALLOC_WRAPPER`], here a wrapper that calls `velt_rt_alloc`
 //! itself: a size known only at run time, and a constant one above [`LARGE`] (what `heapAlloc`
@@ -47,6 +49,42 @@ const HOOKS: [(&str, &str); 3] = [
     ("velt_rt_free", velt_common::std_hook!(heap_free)),
 ];
 
+/// std's `endProcess` and `heapExit`, where the program has both: a build with std's checking
+/// allocator lowers `heapExit` (`LowerOptions::heap_checks`), and every exit reports and checks
+/// first.
+pub(crate) fn exit_pair(program: &Program) -> Option<(FuncId, FuncId)> {
+    let find = |hook: &str| {
+        let symbol = velt_vir::mangle::mangle(hook);
+        (program.funcs.iter())
+            .position(|f| f.symbol == symbol && !f.blocks.is_empty())
+            .map(|i| FuncId(i as u32))
+    };
+    let check = find(velt_common::std_hook!(heap_exit))?;
+    Some((find(velt_common::std_hook!(process_exit))?, check))
+}
+
+/// Every call of `endProcess` but `heapExit`'s own becomes a call of `heapExit` ([`exit_pair`]).
+fn exit_calls(program: &mut Program) -> bool {
+    let Some((exit, check)) = exit_pair(program) else {
+        return false;
+    };
+    let mut changed = false;
+    for (i, f) in program.funcs.iter_mut().enumerate() {
+        if i == check.0 as usize {
+            continue;
+        }
+        for b in &mut f.blocks {
+            if let Terminator::Call { callee, .. } = &mut b.term {
+                if *callee == Callee::Func(exit) {
+                    *callee = Callee::Func(check);
+                    changed = true;
+                }
+            }
+        }
+    }
+    changed
+}
+
 use velt_vir::heap::{ALLOC_WRAPPER, REALLOC_WRAPPER};
 
 /// The allocator externs `program` declares, each with the hook the program has for it.
@@ -72,9 +110,10 @@ pub(crate) fn pairs(program: &Program) -> Vec<(ExternId, FuncId)> {
 /// the hooks, in an optimized program (`speed`), sends the run-time sizes through the runtime's
 /// own wrapper (module docs). Whether any changed.
 pub(crate) fn run(program: &mut Program, speed: bool) -> bool {
+    let exits = exit_calls(program);
     let pairs = pairs(program);
     if pairs.is_empty() {
-        return speed && runtime_wrapper(program);
+        return (speed && runtime_wrapper(program)) || exits;
     }
     let hooks: Vec<FuncId> = pairs.iter().map(|&(_, h)| h).collect();
     // A hook's own calls stay (it is what they become).
@@ -130,7 +169,7 @@ pub(crate) fn run(program: &mut Program, speed: bool) -> bool {
             changed = true;
         }
     }
-    changed
+    changed || exits
 }
 
 /// The bytes above which an allocation of a constant size can fail: std's heap hook sends it out

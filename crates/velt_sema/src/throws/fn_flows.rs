@@ -374,14 +374,27 @@ impl Ctx<'_> {
         let mut work = vec![s];
         while let Some(s) = work.pop() {
             let set = self.fn_sites.found.sites.entry(s).or_default();
-            let mut grew = false;
-            for p in members {
-                if !set.contains(p) {
-                    set.push(p.clone());
-                    grew = true;
-                    self.fn_sites.added += 1;
+            // A site many error types reach (one per class a program's traps throw) is tested
+            // through a hash set: a `contains` per member made adding them quadratic.
+            let new: Vec<Portable> = if set.len() * members.len() > 64 {
+                let have: rustc_hash::FxHashSet<&Portable> = set.iter().collect();
+                let mut seen = rustc_hash::FxHashSet::default();
+                (members.iter())
+                    .filter(|p| !have.contains(p) && seen.insert(*p))
+                    .cloned()
+                    .collect()
+            } else {
+                let mut new: Vec<Portable> = vec![];
+                for p in members {
+                    if !set.contains(p) && !new.contains(p) {
+                        new.push(p.clone());
+                    }
                 }
-            }
+                new
+            };
+            let grew = !new.is_empty();
+            self.fn_sites.added += new.len();
+            set.extend(new);
             if grew {
                 self.fn_sites.grew = true;
                 self.fn_sites.sites_grew = true;

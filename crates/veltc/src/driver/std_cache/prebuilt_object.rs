@@ -24,8 +24,7 @@
 //! The writer of stdout and stderr is the program's state too, which nearly every world reaches:
 //! its hooks (`prebuilt::calls_out`) are declared in the world, not compiled ([`declare_calls_out`]),
 //! so the object calls the program's, and nothing else outside the object
-//! ([`calls_nothing_else`]). On WebAssembly the writer is the runtime's, with no state of the
-//! program's: an object for it compiles its calls of the writer in.
+//! ([`calls_nothing_else`]). So on a JS host, whose writer is std's too (out_js.velt).
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -34,6 +33,7 @@ use velt_common::hook_sig::{Mode, Sig, T};
 use velt_common::std_hooks::{prebuilt, HOOKS};
 use velt_vir::vir::{self, Callee, Const, Linkage, Operand, Terminator, Ty};
 
+use crate::driver::heap_hooks::ObjectHeap;
 use crate::driver::{check_program, BuildOptions, CheckScope, Session};
 
 /// A compiled object, its entry points' signatures and the std files it was compiled from.
@@ -53,12 +53,13 @@ pub(super) struct Built {
 
 /// Compile object `module_entry` (the std module table entry naming it, `prebuilt::object_of`:
 /// the hooks of its modules) for `target` and
-/// `cpu`, from the std at `std_root`.
+/// `cpu`, from the std at `std_root`, allocating as `heap` says (`heap_hooks::prebuilt_heap`).
 pub(super) fn build(
     module_entry: &str,
     std_root: &Path,
     target: &str,
     cpu: Option<&str>,
+    heap: ObjectHeap,
 ) -> Result<Built, String> {
     let wasm = velt_codegen_llvm::is_wasm(target);
     let host = js_host(target);
@@ -106,10 +107,12 @@ pub(super) fn build(
         no_cpu_extensions: false,
         counted_seed: None,
         jit: false,
-        // The object is shared by every release build, whichever runtime it links (a debug one
-        // checks and counts every block: driver/heap_hooks.rs), so it keeps the runtime's
-        // allocator.
-        heap_hooks: false,
+        // The objects allocate as the program does: through std's hooks (mimalloc), or through
+        // std's checking allocator in a build that links a debug runtime, whose state is the
+        // program's (the process static `HEAP_CHECK`). The JIT's and WebAssembly's keep the
+        // runtime's allocator.
+        heap_hooks: heap != ObjectHeap::Runtime,
+        heap_checks: heap == ObjectHeap::Checks,
         cycle_sites: false,
     };
     let mut program = velt_vir::lower_checked(&hir, &lower).map_err(|d| {
@@ -125,12 +128,9 @@ pub(super) fn build(
         prebuilt::kept_exports(module_entry, host),
     )?;
     import_process_statics(&mut program);
-    // WebAssembly's writer is the runtime's (std/lang/hooks/out_rt.velt), with no buffers of the
-    // program's: the object keeps its own calls of it, and the program exports nothing for it.
-    let calls = match wasm {
-        true => vec![],
-        false => declare_calls_out(&mut program)?,
-    };
+    // Every object calls the program's writer, whose buffers are the program's (#2196), and its
+    // end of a panic: their copies would be state of their own.
+    let calls = declare_calls_out(&mut program)?;
     velt_opt::optimize(&mut program, velt_opt::OptLevel::Speed);
     // The entry stays declared (`dead_funcs` drops a declaration nothing calls).
     if !program.funcs.iter().any(|f| f.symbol == "velt_main") {
@@ -200,8 +200,10 @@ fn imported_process_static(s: &vir::StaticData) -> bool {
 /// that never returns (`never`, or code lowering finds ends) leaves the others live, and each is
 /// called as a function value, which keeps its ordinary instance, the one lowering calls (a
 /// direct call from here would build the instance of a std function that reports its caller's
-/// location: velt_vir `track_caller.rs`). `main` first notes `facts` (`prebuilt::facts_on`), the
-/// facts of a program the object's code reads, so that its code takes their paths.
+/// location: velt_vir `track_caller.rs`), except a hook with a `&mut` param, called directly so
+/// that its params keep the modes lowering calls it with, its strings in variables. `main` first notes `facts`
+/// (`prebuilt::facts_on`), the facts of a program the object's code reads, so that its code takes
+/// their paths.
 fn root_source(hooks: &[usize], facts: &[&str]) -> Result<String, String> {
     let mut src = String::new();
     for &i in hooks {
@@ -222,10 +224,31 @@ fn root_source(hooks: &[usize], facts: &[&str]) -> Result<String, String> {
                 _ => "0",
             })
             .collect();
-        src.push_str(&format!(
-            "\nfunction c{i}(): void {{\n  const f = h{i};\n  f({});\n}}\n",
-            args.join(", ")
-        ));
+        src.push_str(&format!("\nfunction c{i}(): void {{\n"));
+        if f.params.iter().any(|p| p.mode == Mode::BorrowMut) {
+            // A hook that modifies an argument is called directly, each such argument a variable
+            // of its own: as a function value its modified params would be demoted to borrows
+            // (velt_sema `demote_fn_values`), unlike the calls lowering makes, and checked as
+            // possibly one value. Each string argument is a variable too: lowering appends a
+            // literal itself where std code calls `strAppend` (velt_vir `strbuf_push_literal`),
+            // and `""` appends nothing, which left `strAppend` uncalled and unlowered in the
+            // world of an object no other hook of which calls it (WebAssembly's, #4694).
+            let mut passed = vec![];
+            for (k, (p, a)) in f.params.iter().zip(&args).enumerate() {
+                if p.mode == Mode::BorrowMut || p.ty == T::Str {
+                    src.push_str(&format!("  let a{k} = {a};\n"));
+                    passed.push(format!("a{k}"));
+                } else {
+                    passed.push(a.to_string());
+                }
+            }
+            src.push_str(&format!("  h{i}({});\n}}\n", passed.join(", ")));
+        } else {
+            src.push_str(&format!(
+                "  const f = h{i};\n  f({});\n}}\n",
+                args.join(", ")
+            ));
+        }
         calls.push(format!("c{i}"));
     }
     // The facts of a program its code reads, on for every program (`prebuilt::facts_on`).
@@ -282,6 +305,25 @@ fn entry_points(
         }
     }
     Ok(entries)
+}
+
+/// After lowering a program that may link prebuilt objects (`sess.prebuilt`, what the check
+/// found): the hooks objects call out to (`prebuilt::calls_out`) exported under their own
+/// symbols, with no facts about their pointers from the program's calls, before the optimizer,
+/// which then keeps each whole (it may still inline it into the program's own callers).
+pub(in crate::driver) fn export_calls_out(sess: &Session, program: &mut vir::Program) {
+    if sess.prebuilt.is_empty() {
+        return;
+    }
+    for h in prebuilt::calls_out() {
+        let symbol = velt_vir::mangle::mangle(&h.qualified());
+        let defined =
+            (program.funcs.iter_mut()).find(|f| f.symbol == symbol && !f.blocks.is_empty());
+        if let Some(f) = defined {
+            f.linkage = vir::Linkage::Export;
+            unknown_callers(f);
+        }
+    }
 }
 
 /// Make each hook of `prebuilt::calls_out` that the world lowered a declaration (`Import`) under
@@ -384,7 +426,8 @@ fn calls_nothing_else(program: &vir::Program, calls: &[String]) -> Result<(), St
 }
 
 /// Was a hook of signature `sig` lowered as `prebuilt.rs` says it crosses: each number or `bool`
-/// a scalar, each `&string` a pointer, a `string` result through a trailing out-pointer?
+/// a scalar, each `&string` and `&mut string` the caller's address, a `string` result through a
+/// trailing out-pointer?
 fn crosses(sig: &velt_common::hook_sig::FnSig, params: &[Ty], ret: Ty) -> bool {
     let out = sig.ret == T::Str;
     if params.len() != sig.params.len() + usize::from(out) {
@@ -396,7 +439,7 @@ fn crosses(sig: &velt_common::hook_sig::FnSig, params: &[Ty], ret: Ty) -> bool {
         _ => !matches!(t, Ty::Ptr | Ty::Unit | Ty::V128 | Ty::Agg(_) | Ty::Bool),
     };
     let each = sig.params.iter().zip(params).all(|(p, &t)| match p.mode {
-        Mode::Borrow => t == Ty::Ptr,
+        Mode::Borrow | Mode::BorrowMut => t == Ty::Ptr,
         _ => scalar(&p.ty, t),
     });
     let result = match sig.ret {

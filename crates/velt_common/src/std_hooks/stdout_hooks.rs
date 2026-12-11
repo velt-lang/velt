@@ -1,9 +1,8 @@
 //! The rows of the hook table for standard output and standard error (#2196):
-//! std/lang/hooks/stdout.velt, std's writer on a native target (out_native.velt, prebuilt, through
-//! out_hooked.velt) and the WebAssembly runtime's elsewhere (out_rt.velt). `console.log` and `console.error` write through
-//! the writers (`velt_vir` `console.rs`), and every exit Velt code reaches calls `flushForExit`
-//! first. Not `replaces(…)`: a WebAssembly build keeps velt_rt_wasm's `velt_rt_write_str` and the
-//! rest (out_rt.velt forwards to them), while velt_rt has none of them any more. No construct
+//! std/lang/hooks/stdout.velt, std's writer on every target (out_native.velt, prebuilt, through
+//! out_hooked.velt; out_hooked_wasi.velt on WebAssembly). `console.log` and `console.error` write
+//! through the writers (`velt_vir` `console.rs`), and every exit Velt code reaches calls
+//! `flushForExit` first. Not `replaces(…)`: no runtime has a writer of its own any more. No construct
 //! lists them: every program reaches an exit, and process.velt imports the module, so every
 //! program loads it. Kept apart from the rest of the table ([`super`]), which
 //! [`with_stdout_hooks`] gives on, with these rows after it, to `with_any_hooks!`.
@@ -23,6 +22,9 @@ macro_rules! with_stdout_hooks {
             /// The flush before the process ends: the end of `velt_main`, before `process.exit`, an
             /// uncaught error's exit and a panic (`velt_vir` `lower/stdout.rs`).
             flush_for_exit => lang_hooks_stdout, "flushForExit", sig(() -> void), lowered;
+            /// This thread's output published: before a package's C call in a program that hands
+            /// C Velt code to call (`velt_vir` `lower/c_call.rs`).
+            publish_output => lang_hooks_stdout, "publishOutput", sig(() -> void), lowered;
             /// `velt_main`'s start: whether stdout is a terminal, asked once before any task
             /// writes (`entry.rs`).
             init_output => lang_hooks_stdout, "initOutput", sig(() -> void), lowered;
@@ -33,30 +35,30 @@ macro_rules! with_stdout_hooks {
             // through these alone, by `hookCall`: prebuilt, its buffers in its private modules
             // (`prebuilt::private`), so that a build linking its object neither loads nor
             // compiles it (docs/internals/design/std-object.md "Prebuilt hook modules").
-            /// `writeStr` on a native target.
+            /// `writeStr` on a native target or WASI.
             out_write_str => lang_hooks_out_native, "writeStr", sig((u32, &string) -> void), prebuilt;
-            /// `writeByte` on a native target.
+            /// `writeByte` on a native target or WASI.
             out_write_byte => lang_hooks_out_native, "writeByte", sig((u32, u8) -> void), prebuilt;
             /// The `n` bytes at address `p` to stdout (`Stdout.write`'s array's).
             out_write_bytes => lang_hooks_out_native, "writeBytesAt", sig((usize, usize) -> void),
                 prebuilt;
-            /// `flushOutput` on a native target.
+            /// `flushOutput` on a native target or WASI.
             out_flush => lang_hooks_out_native, "flushOutput", sig(() -> void), prebuilt;
             /// `flushBounded` on a native target: a caught panic's flush, which never waits
             /// forever for another thread's write.
             out_flush_bounded => lang_hooks_out_native, "flushBounded", sig(() -> void), prebuilt;
-            /// `publishOutput` on a native target.
+            /// `publishOutput` on a native target or WASI.
             out_publish => lang_hooks_out_native, "publishOutput", sig(() -> void), prebuilt;
-            /// `threadEnd` on a native target.
+            /// `threadEnd` on a native target or WASI.
             out_thread_end => lang_hooks_out_native, "threadEnd", sig(() -> void), prebuilt;
-            /// `flushIdle` on a native target.
+            /// `flushIdle` on a native target or WASI.
             out_flush_idle => lang_hooks_out_native, "flushIdle", sig(() -> void), prebuilt;
-            /// `initOutput` on a native target.
+            /// `initOutput` on a native target or WASI.
             out_init => lang_hooks_out_native, "initOutput", sig(() -> void), prebuilt;
-            /// `registerExitFlush` on a native target.
+            /// `registerExitFlush` on a native target or WASI.
             out_register_exit_flush => lang_hooks_out_native, "registerExitFlush",
                 sig(() -> void), prebuilt;
-            /// `flushForExit` on a native target.
+            /// `flushForExit` on a native target or WASI.
             out_flush_for_exit => lang_hooks_out_native, "flushForExit", sig(() -> void), prebuilt;
         }
     };

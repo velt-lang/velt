@@ -203,7 +203,10 @@ impl FnCx<'_, '_> {
         if direct {
             return match generic {
                 Some(g) => self.generic_closure(&arrow, Some(g)),
-                None => self.bound_closure(&arrow, fn_ty, None),
+                None => {
+                    let h = self.bound_closure(&arrow, fn_ty, None);
+                    self.method_entry(h)
+                }
             };
         }
         self.push_scope();
@@ -221,7 +224,10 @@ impl FnCx<'_, '_> {
         }];
         let value = match generic {
             Some(g) => self.generic_closure(&arrow, Some(g)),
-            None => self.bound_closure(&arrow, fn_ty, None),
+            None => {
+                let h = self.bound_closure(&arrow, fn_ty, None);
+                self.method_entry(h)
+            }
         };
         self.pop_scope();
         let ty = value.ty;
@@ -280,7 +286,35 @@ impl FnCx<'_, '_> {
         }
         self.note_iface_method_read(t, prop);
         let recv = strip_parens(object).clone();
-        self.bound_parts(t, recv, prop, Some(exp), arg.span)
+        let parts = self.bound_parts(t, recv, prop, Some(exp), arg.span);
+        // Passed to a call: the callee calls it with the arguments its parameter's type lists.
+        if let Some((e, at, _, _)) = self.method_hide.take() {
+            self.cx.note_hide(e, at, true);
+        }
+        parts
+    }
+
+    /// The closure `h` of a method value whose method takes parameters its type doesn't list
+    /// (`method_hide`) with a rest entry calling the method with every argument
+    /// (`hidden_entry.rs`), or noted as a plain hide when it gets none.
+    fn method_entry(&mut self, mut h: hir::Expr) -> hir::Expr {
+        let Some((ty, at, takes, callee)) = self.method_hide.take() else {
+            return h;
+        };
+        let listed = match self.cx.ty.kind(ty) {
+            TyKind::FnPtr { params, .. } => params.len(),
+            _ => takes,
+        };
+        let entry = self.wrapper_entry(&callee, (takes, listed), &h, at);
+        match (entry, &h.kind) {
+            (Some(e), H::Closure(c)) => {
+                let c = *c;
+                self.mark_wraps(&mut h, hir::FnWrapped::Hidden(e));
+                self.cx.note_hidden_entry(ty, at, Some(c));
+            }
+            _ => self.cx.note_hide(ty, at, true),
+        }
+        h
     }
 
     /// `prop` of a value of type `t`, read as a value: when it is a method of an interface (on
@@ -345,9 +379,18 @@ impl FnCx<'_, '_> {
         let (params, n, defaults, ret) = match expected {
             Some((ps, r)) if !ps.iter().any(|p| self.cx.ty.has_error(*p)) => {
                 let n = ps.len().min(sig.params.len());
-                // The method's parameters past the expected type's (`crate::fn_hiding`).
+                // The method's parameters past the expected type's (`crate::fn_hiding`), noted
+                // where the value is made (`method_entry`).
                 if let Some(e) = exp.filter(|_| sig.params.len() > ps.len()) {
-                    self.cx.note_hide(e, span, true);
+                    let callee = synth(
+                        ast::ExprKind::Member {
+                            object: Box::new(recv.clone()),
+                            prop: prop.clone(),
+                            optional: false,
+                        },
+                        span,
+                    );
+                    self.method_hide = Some((e, span, sig.params.len(), callee));
                 }
                 let ret = if r == unit { unit } else { sig.ret };
                 (ps, n, vec![], ret)

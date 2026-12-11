@@ -13,7 +13,6 @@ use velt_sema::hir::{self, LitValue, TyId, TyKind};
 
 use super::hooks::Hook;
 use super::FnLower;
-use crate::lower::rt::Rt;
 use crate::vir::{Operand, Place};
 
 /// A part of a formatted line.
@@ -182,7 +181,12 @@ impl FnLower<'_, '_> {
                     }
                     let p = self.place_of(v, t);
                     match spec {
-                        Some(b'o' | b'O') => self.format_top_inspect(&bp, &p, t),
+                        Some(b'O') => self.format_top_inspect(&bp, &p, t),
+                        // Node's `inspect(x, { showHidden: true, depth: 4 })`.
+                        Some(b'o') => {
+                            let depth = Self::hidden_top_depth();
+                            self.format_top_inspect_at(&bp, &p, t, &depth)
+                        }
                         Some(b's') => self.push_spec_s(&bp, &p, t),
                         _ => self.log_top(&bp, &p, t),
                     }
@@ -190,7 +194,7 @@ impl FnLower<'_, '_> {
             }
         }
         self.write_str(stream, bp.clone());
-        self.call_rt(Rt::StrbufDrop, vec![bp], None);
+        self.str_drop_at(bp);
     }
 
     /// Has the class `ty` a `toString()` hook that a class other than a JavaScript built-in

@@ -1,0 +1,38 @@
+// What converts to a C function pointer (`CFunction<F>`, #2187 step 5) besides a top-level
+// function and an arrow: a static method, which takes no `this`, and either branch of a
+// conditional in a position that expects one, each branch converted on its own.
+import { CFunction, Ptr } from "velt/ffi";
+
+type Cmp = (a: Ptr<void>, b: Ptr<void>) => i32;
+
+declare c("c") function qsort(base: i32[], n: usize, size: usize, cmp: CFunction<Cmp>): void;
+
+function up(a: Ptr<void>, b: Ptr<void>): i32 {
+  // SAFETY: elements of the i32 array.
+  return unsafe { Ptr.read(Ptr.cast<i32>(a), 0) - Ptr.read(Ptr.cast<i32>(b), 0) };
+}
+
+function down(a: Ptr<void>, b: Ptr<void>): i32 {
+  return up(b, a);
+}
+
+class Order {
+  static byValue(a: Ptr<void>, b: Ptr<void>): i32 {
+    return up(a, b);
+  }
+}
+
+function main() {
+  const xs: i32[] = [3, 1, 2];
+  const descending = xs.length > 2;
+  // SAFETY: 3 elements of 4 bytes.
+  unsafe {
+    qsort(xs, 3, 4, Order.byValue);
+  }
+  console.log(xs.join(","));
+  // SAFETY: as above.
+  unsafe {
+    qsort(xs, 3, 4, descending ? down : up);
+  }
+  console.log(xs.join(","));
+}

@@ -117,6 +117,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         generator_throw,
         nothing_slots,
         any_calls_throw,
+        proxy_field_errors,
         any_generators,
         upcasts,
         upcast_impls,
@@ -135,6 +136,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         generated,
         decorators,
         c_exports,
+        c_callbacks,
         key_orders,
         literal_orders,
         fn_wrappers,
@@ -168,7 +170,10 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("array_methods_open", one(array_methods_open)),
         ("any_call_names", one(any_call_names)),
         ("generator_throw", one((generator_throw, nothing_slots))),
-        ("any_calls_throw", one(any_calls_throw)),
+        (
+            "any_calls_throw",
+            one((any_calls_throw, proxy_field_errors)),
+        ),
         ("any_generators", one(any_generators)),
         ("upcasts", set(upcasts)),
         ("upcast_impls", set(upcast_impls)),
@@ -187,6 +192,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("generated", set(generated)),
         ("decorators", set(decorators)),
         ("c_exports", one(c_exports)),
+        ("c_callbacks", one(c_callbacks)),
         ("key_orders", one(key_orders)),
         ("literal_orders", one(literal_orders)),
         ("fn_wrappers", set(fn_wrappers)),
@@ -199,8 +205,11 @@ fn build(
     entry: Option<hir::DefId>,
     mut generated: Bound,
 ) -> (hir::Program, Diagnostics) {
-    let unchecked = finalize::build_defs(&mut cx);
+    let mut unchecked = finalize::build_defs(&mut cx);
+    unchecked.extend(body::lazy_std::units_unreached_hooks(&mut cx));
+    let built = cx.info.len();
     let hooks_demanded = body::lazy_std::hooks_demanded(&mut cx);
+    finalize::build_late_adts(&mut cx, built);
     layout_merge::merge(&mut cx);
     let type_names = readonly::erase(&mut cx, &mut generated);
     cx.debug_distinct_variants();
@@ -210,12 +219,15 @@ fn build(
     let union_shapes = anon::concrete_unions(&cx);
     let dyn_members = any::dyn_members(&mut cx);
     let (array_methods_open, any_call_names) = body::expr::proxy_method_values::finish(&mut cx);
+    crate::delegate_close::finish(&mut cx, &any_call_names);
     let (upcasts, upcast_impls) = cx.upcast_tables();
     let extension_impls = collect::ext_impls::hir_bounds(&cx);
     let dyn_bounds = collect::ext_impls::dyn_bounds(&mut cx);
     let live = body::lazy_std::live_defs(&mut cx, &unchecked);
     let any_calls_throw = cx.any_calls_flagged();
+    let proxy_field_errors = cx.fn_sites.proxy_fields;
     let any_generators = cx.any_generators();
+    let c_callbacks = c_callbacks(&cx);
     let code_written = crate::ownership::code_written(&cx);
     let ctx::Ctx {
         ty,
@@ -276,6 +288,7 @@ fn build(
         generator_throw: gen_throw,
         nothing_slots: cx.nothing_slots,
         any_calls_throw,
+        proxy_field_errors,
         any_generators,
         super_calls: super_calls.into_iter().collect(),
         upcasts,
@@ -295,6 +308,7 @@ fn build(
         any_fn_views,
         generated: generated.into_iter().collect(),
         decorators: std::mem::take(&mut cx.decorator_uses).into_iter().collect(),
+        c_callbacks,
         c_exports: std::mem::take(&mut cx.c_exports),
         key_orders: {
             let mut k = std::mem::take(&mut cx.key_orders);
@@ -310,6 +324,16 @@ fn build(
         },
     };
     (program, diags)
+}
+
+/// Does the program hand C Velt code to call: an `@export` or a `CFunction` conversion outside
+/// std (`Program::c_callbacks`)?
+fn c_callbacks(cx: &Ctx) -> bool {
+    let user = |d: hir::DefId| match cx.info.get(d.0 as usize) {
+        Some(crate::defs::DefInfo::Fn(f)) => cx.modules.get(f.module).is_some_and(|m| !m.is_std),
+        _ => false,
+    };
+    cx.c_exports.iter().any(|e| user(e.def)) || cx.c_thunks.iter().any(|&(d, _)| user(d))
 }
 
 #[cfg(test)]

@@ -298,8 +298,14 @@ impl Ctx<'_> {
     /// std's first: the keys of std's methods the compiler calls (std/lang/hooks/keys.velt) get
     /// their descriptions' first names, which velt_common's `std_key!` spells.
     pub(crate) fn name_symbol_keys(&mut self) {
+        // The app's stage of a check by units: std's keys were named in std's unit, which keeps
+        // them (reading each of std's definitions again would decode it).
+        let start = match self.units_stage == crate::units::Stage::App {
+            true => self.unit_base as usize,
+            false => 0,
+        };
         for std in [true, false] {
-            for i in 0..self.info.len() {
+            for i in start..self.info.len() {
                 let d = DefId(i as u32);
                 let Some(g) = self.global(d) else {
                     continue;

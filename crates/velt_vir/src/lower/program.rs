@@ -45,6 +45,7 @@ impl<'h> Cx<'h> {
             any_call_unions: std::cell::OnceCell::new(),
             cell_checks: false,
             heap_hooks: false,
+            heap_checks: false,
             target: String::new(),
             cpu_checks: Default::default(),
             unavailable: vec![],
@@ -91,6 +92,7 @@ impl<'h> Cx<'h> {
             sched_observers: Default::default(),
             sched_steps: false,
             module_hooks_declared: std::cell::OnceCell::new(),
+            hook_externs: std::cell::OnceCell::new(),
             held: Some(vec![]),
             statics_table: None,
             value_ids: FxHashMap::default(),
@@ -292,6 +294,7 @@ impl<'h> Cx<'h> {
                 | Work::ModuleDrop
                 | Work::StaticsDrop
                 | Work::CExport(_)
+                | Work::CThunk(..)
                 | Work::AddressThunk(..)
                 | Work::ArrayGrow
                 | Work::ArrayTooLong
@@ -300,6 +303,7 @@ impl<'h> Cx<'h> {
                 | Work::ArrayOwnerDrop
                 | Work::KeyOrderMove
                 | Work::Oob(_)
+                | Work::UndefinedIndex(..)
         ) || !self.has_lock_set();
         let work = self.generated_instance(work);
         let work = match (fixed, mode) {
@@ -505,6 +509,16 @@ impl<'h> Cx<'h> {
             Rt::Free => velt_common::std_hook!(heap_free),
             _ => return,
         };
+        self.lower_heap_hook(name);
+    }
+
+    /// With `heap_checks`, std's `heapExit`, which takes the place of every call of `endProcess`
+    /// once the optimizer is done (`velt_opt::heap_calls`): every exit reports and checks first.
+    pub(super) fn heap_exit_hook(&mut self) {
+        self.lower_heap_hook(velt_common::std_hook!(heap_exit));
+    }
+
+    fn lower_heap_hook(&mut self, name: &str) {
         let def = self.std_hook(name);
         if self.hir.unchecked.contains(&def) {
             ice(format_args!("std hook `{name}` left unchecked"))
@@ -644,6 +658,8 @@ impl<'h> Cx<'h> {
         id
     }
 
+    /// The read-only static `bytes`, whose address means nothing (`StaticData::address_free`):
+    /// equal bytes are one static, and the program may have copies of it.
     pub(super) fn static_bytes(&mut self, bytes: Vec<u8>, align: u32) -> StaticId {
         let key = (bytes, align);
         if let Some(&id) = self.static_map.get(&key) {
@@ -653,8 +669,7 @@ impl<'h> Cx<'h> {
         self.statics.push(StaticData {
             bytes: key.0.clone(),
             align,
-            relocs: vec![],
-            mutable: None,
+            address_free: true,
             ..Default::default()
         });
         self.static_map.insert(key, id);
@@ -709,6 +724,7 @@ pub(super) fn work_target(work: &mut Work) -> Option<(&mut DefId, &mut Vec<TyId>
         | Work::AsyncDrop(d, a)
         | Work::AsyncCloseStart(d, a)
         | Work::GenThrow(d, a)
+        | Work::GenReturn(d, a)
         | Work::ValuePoll(d, a)
         | Work::ValueDrop(d, a)
         | Work::GenNew(d, a)
@@ -738,6 +754,7 @@ pub(super) fn work_def(work: &Work) -> Option<DefId> {
         | Work::AsyncDrop(d, _)
         | Work::AsyncCloseStart(d, _)
         | Work::GenThrow(d, _)
+        | Work::GenReturn(d, _)
         | Work::ValuePoll(d, _)
         | Work::ValueDrop(d, _)
         | Work::GenNew(d, _)

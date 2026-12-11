@@ -97,6 +97,14 @@ export function on(e: usize): bool {
 }
 
 /**
+ * Worker `e`, about to park, sleeps in its own reactor from here on: a wake (`unpark`) writes to
+ * that reactor, where a foreign loop waits for worker 0 (sched_foreign_loop.velt).
+ */
+export function ownReactor(e: usize): void {
+  m.store32(e + t.E_SLEEP_KIND, SLEEP_OWN);
+}
+
+/**
  * Worker `e` (its park word up, nothing queued, I/O block `b`) sleeps until `timeoutMs` at most
  * (-1: no limit): in the outer reactor if it is free, else on its park word. Awake before it
  * delivers anything, as sched_io.velt `park`.

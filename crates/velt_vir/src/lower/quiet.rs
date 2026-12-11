@@ -227,6 +227,7 @@ pub(super) fn pure_intrinsic(i: hir::Intrinsic) -> bool {
     matches!(
         i,
         I::ArrayLen
+            | I::SpreadLen
             | I::StrLen
             | I::StrByteLen
             | I::StrWord0
@@ -239,6 +240,7 @@ pub(super) fn pure_intrinsic(i: hir::Intrinsic) -> bool {
             | I::SymbolAddress
             | I::SymbolAt
             | I::ExportedAddress
+            | I::CFunctionOf
             | I::StrAsciiWords
             | I::StrBorrowedWords
             | I::StrFromWords

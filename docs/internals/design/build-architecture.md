@@ -88,21 +88,42 @@ ownership, throws) run once over every definition with the freeze lifted; with `
 std's unit is finished first and the app's stage runs them over the app with std's definitions
 frozen.
 
+In the app's stage a pass that reads function bodies reads the app's and, of std's, only the code
+the program has (`lazy_std::walks`, over the walk below), as std lazy std doesn't load isn't
+there to read in a whole-program check; reading one of std's definitions decodes it from the
+unit. The passes over every body that do: the generated code's demand (`generated/demand.rs`),
+the instantiation sites (`inst_sites.rs`, which record keys, type-level and hidden-function
+instances read), `undefined_args`, and the stores and `runs_code` of `ownership/exclusive`
+(where a std function left out may replace anything and run anything, as one not known). Most
+other passes over bodies run over the app's functions alone (`Ctx::unit_fns`), reading std's
+results kept in the unit.
+
 A build by units lowers the program that check produced, so the program built is the one checked
-by units, with three differences from a whole-program build:
-- It lowers and starts all of std, not only what the program reaches: every std file is a root,
-  so hello's release VIR grows from 8 functions to 228 and its `velt_main` runs the initializers
-  of std modules it never imports. Its size, start-up and run-time instruction counts aren't
-  comparable with a whole-program build's, and a program can fail by units for a std module's
-  initializer rather than for sema. Lowering only what the program reaches is U5's program set.
+by units. std's unit holds every std module, so the app stage picks the std code the program
+reaches (U5's program set): a walk from the program's own definitions over the unit's call edges
+(`lazy_std::units_live_set`, `live_units.rs`) marks the std definitions, module slots and C
+exports of the modules it loads. What std's generators wrote is no root (std's unit generates
+for std's own declarations too, which would make JSON and reflection live for hello): an
+instance's body is live once its generated function is (`generated::instances` keeps the
+bindings in the context for the walk), and BigInt only when the walk loaded its module. From that
+set:
+- the hooks demanded are those of the constructs the reached std code has, as lazy std demands
+  them (`HookSet::demanded_by`);
+- module state keeps only reached std slots (`module_state::build`), so `velt_main` runs no
+  initializer of a std module the program never reaches;
+- the executor's, the host's, module blocks' and the off-task hub's hooks, and std's C exports,
+  the walk didn't reach go into `hir.unchecked` (`lazy_std::units_unreached_hooks`): lowering calls
+  a hook only where sema checked it and leaves out an unchecked export, so a program that starts
+  no task builds no executor. Hello lowers about the functions it lowers whole
+  (`crates/veltc/tests/units_program.rs`).
+
+Lowering itself still gets all checked definitions unless `VELT_LIVE_CHECK=1` hands it the live
+set: the walk misses a few helpers lowering may call (std's output flush), and lowering only
+builds what it reaches anyway. The other differences from a whole-program build:
 - It links no prebuilt std objects: those are built from the whole-program check's std, so std
   is compiled with the program.
 - A source generator's host (`sess.generator_build`) is still built as one program, as a check
   by units builds it.
-
-The hooks it may call are every hook, as with laziness off, and std's panic path (`panicRaise`,
-which gives calls their cleanup pads) only when the std code the program has calls `catchUnwind`
-(`lazy_std::units_catch`), as lazy std demands it: a program that never catches gets no pads.
 
 The nightly's `golden-units` runs every end-to-end test this way, and those of overrides and
 classes with std and the program in one context (`VELT_UNITS=1`); the goldens that fail only by
@@ -171,6 +192,69 @@ the program's definitions in std's modules, so a std object cache must not take 
 own.
 
 Other writes are still counted: #3543's other sites.
+
+#### std's unit without std's files parsed (not yet implemented)
+
+A check by units that loads std's unit from disk still has the loader read and decode every std
+file (`driver/all_std.rs` adds all of them as roots; `Loader::add` parses each, from the
+snapshot), though the unit holds std's checked definitions and the AST fragments their
+signatures need (`units/codec/ast_refs.rs`). In a hello world's check from the unit on disk
+that load is half the time (cachegrind, Linux: the parse stage 16.2 s of 33.9 s; 2,084M
+instructions in all, about 220M of them decoding std's syntax, 60M checking its text is UTF-8,
+and the hashing of its files for the keys).
+
+The unit doesn't need std's syntax to load: `units::disk::load` matches the unit's modules to the
+load's by path, and its definitions are its own. Lowering needs none either; it needs std's files
+in the source map with their text (`velt_vir` `srcloc.rs` line tables, std diagnostics kept in the
+unit). What still reads a std module's syntax in the app's stage:
+
+1. **Import items.** Export resolution (`collect/exports.rs` `imports_of`, used by the export
+   tables of re-exporting `index.velt` files, `export_walk.rs`, `imports.rs` and namespace
+   lookups), module order (`module_state.rs` `evaluates`: a value import or a type-only one) and
+   `js_api.rs` read std's `Import` items.
+2. **Whole-program rewrites** run over every module before the check (`lib.rs`): overloads,
+   generic arrows, alias expansion, namespaces, nested and closure groups. A unit loaded from disk
+   gets std's share of their facts back from what the rewrites of this load found (`install`), and
+   some take std's names as inputs for the program's code (`overloads::std_lookups`,
+   `call_sigs.rs`, `generic_arrows/typed.rs`, `global_this/keys.rs`).
+3. **Scans over every module's syntax:** `generated::has_generated_fns` and the generator's
+   `declares_generated` (std declares generated functions), `any_exported_namespace`,
+   `module_scripts::declare` and `script_tdz::check`, and `typeof` of a std extern
+   (`collect/sigs.rs` `extern_sig`, which `FnInfo::extern_sig` in the unit answers).
+4. **The disk key** hashes every std file's text (`driver/units_key.rs`); the snapshot's hash per
+   file, checked by its size and time, gives the same key without reading them.
+
+The design: when the driver finds std's unit on disk for the key, it loads the program's modules
+only, and std's modules as stubs: path, file (registered with its text from the snapshot, which
+is read, not parsed), and imports, from the std index the build cache keeps
+(`velt_loader::std_index`, which has each module's imports and exports; it lacks the import
+specifiers as written and the type-only flags, which it would add). The unit adds what the app's
+stage reads of std's syntax:
+- each std module's `Import` items, as fragments like the signatures' (1), which keeps
+  `imports_of` and its readers as they are;
+- std's share of the rewrites' facts, which `std_load::add_batch` already merges per batch (2),
+  and the std names the rewrites look up for the program's code, as small lists;
+- a flag for std's generated functions and std's namespace exports (3).
+
+The program's own load is unchanged: a `velt/…` import resolves to a std path as now (file
+existence, case, `std_modules::importable`); following the std module's own imports reads the
+index instead of parsing it, and `#name` imports resolve from `std/imports.velt` and the target's
+conditions. `velt check`'s comparison of the unselected variants of std's `#name` imports
+(`conditional.rs`) depends on std alone and is skipped when the unit is served.
+
+Steps, each measured on its own:
+1. Done: the disk key from the hashes std's snapshot keeps (`LoadState::std_file_hash`), and
+   no comparison of std's own `#name` variants in a check by units (`skip_std_variants`: `velt
+   check --std` compares them, `bench_programs`' `all_of_std_checks_without_diagnostics`). A
+   hello world's check from the unit on disk: 1,816M to 1,678M instructions (-7.6%).
+2. Import items and the scan flags in the unit; std's modules loaded as stubs from the index when
+   the unit is served. The rewrites still need std's syntax, so this step keeps parsing the
+   modules they read (`overloads`, `generic_arrows`): it measures what stubs save before the
+   larger part.
+3. std's share of the rewrites' facts and their std name lists in the unit; no std file parsed.
+   A program that changes what std's stage makes (`disk::shaped_by_program`) already checks std
+   again, so the rewrites' std inputs are fixed for a served unit; a test compares each fact of a
+   served unit with the same program's check from std's files.
 
 ### The std identity oracle
 

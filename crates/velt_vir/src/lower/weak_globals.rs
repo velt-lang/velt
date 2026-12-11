@@ -3,7 +3,7 @@
 //! in the weak core, as a `weak` local's storage does. Every read is `Intrinsic::WeakRead` of the
 //! bare `Global(d)`; an assignment swaps slots; the initializer stores 0, then its value's slot;
 //! and the state's drop at exit gives the slot up ([`build_module_drop`](FnLower::build_module_drop),
-//! taking the place of the state tuple's drop glue when a slot is weak). Module state is used by
+//! which drops the state slot by slot in place of the state tuple's drop glue). Module state is used by
 //! the tasks that reach it one at a time, under the module lock, so the slot stays on one task at
 //! a time.
 
@@ -21,18 +21,11 @@ impl super::Cx<'_> {
         }
     }
 
-    /// The drop of the module state: the state tuple's drop glue, or, when a slot is a `weak`
-    /// module `let`, [`FnLower::build_module_drop`].
-    pub(super) fn module_drop_func(&mut self, ty: TyId) -> crate::vir::FuncId {
-        let slots = self.hir.module_state.as_ref().map(|m| m.slots.clone());
-        let weak = slots
-            .unwrap_or_default()
-            .iter()
-            .any(|&d| self.weak_global(d).is_some());
-        match weak {
-            true => self.func(Work::ModuleDrop),
-            false => self.func(Work::Glue(super::Glue::Drop, ty)),
-        }
+    /// The drop of the module state, [`FnLower::build_module_drop`]: named by its role
+    /// (`_Gmodule_drop`), not by the state tuple's type as its drop glue would be, so that it goes
+    /// with the rest of the module state's functions into the program's own codegen unit.
+    pub(super) fn module_drop_func(&mut self) -> crate::vir::FuncId {
+        self.func(Work::ModuleDrop)
     }
 }
 

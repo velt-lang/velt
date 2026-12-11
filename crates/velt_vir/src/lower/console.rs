@@ -6,7 +6,6 @@
 use velt_sema::hir::{self, LitValue, TyId, TyKind};
 
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
-use super::rt::Rt;
 use super::{cint, unit, FnLower};
 use crate::vir::{Operand, Place, Ty, STR_AGG};
 
@@ -27,7 +26,13 @@ impl FnLower<'_, '_> {
     /// buffer before another task can print (#2771).
     pub(super) fn print(&mut self, stream: i128, args: &[hir::Expr]) -> Operand {
         let mut vals = vec![];
-        for (a, later) in args.iter().zip(self.later_each(args)) {
+        // Reads of fields a constructor may leave unset, which print `undefined` then.
+        let soft: Vec<bool> = args.iter().map(|a| self.unset_soft_read(a)).collect();
+        for ((a, later), &soft) in args.iter().zip(self.later_each(args)).zip(&soft) {
+            if soft && self.narrowed_path_name(a).is_none() {
+                // Through a call's result the glue reads the value: tested (unset_reads.rs).
+                self.note_unset_deref(a);
+            }
             let t = self.sub(a.ty);
             // What the format glue writes gets a copy if it is frozen (`formatted_input`).
             let formatted = !self.writes_directly(t) && self.option_scalar(t).is_none();
@@ -59,7 +64,7 @@ impl FnLower<'_, '_> {
         if vals.iter().all(|&(_, t)| direct(self, t)) {
             self.print_direct(stream, vals);
         } else {
-            self.print_formatted(stream, vals);
+            self.print_formatted(stream, vals, &soft);
         }
         unit()
     }
@@ -116,7 +121,7 @@ impl FnLower<'_, '_> {
     }
 
     /// Format the whole line into one builder, write it, free the builder.
-    fn print_formatted(&mut self, stream: Operand, vals: Vec<(Operand, TyId)>) {
+    fn print_formatted(&mut self, stream: Operand, vals: Vec<(Operand, TyId)>, soft: &[bool]) {
         let (_, bp) = self.new_strbuf(LINE_CAP);
         for (k, (v, t)) in vals.into_iter().enumerate() {
             if k > 0 {
@@ -131,11 +136,16 @@ impl FnLower<'_, '_> {
                 _ => {}
             }
             let p = self.place_of(v, t);
+            let after = match soft.get(k) == Some(&true) {
+                true => Some(self.when_slot_empty(&p, t, |lw| lw.push_text(&bp, "undefined"))),
+                false => None,
+            };
             self.log_top(&bp, &p, t);
+            self.unset_join(after);
         }
         self.push_text(&bp, "\n");
         self.write_str(&stream, bp.clone());
-        self.call_rt(Rt::StrbufDrop, vec![bp], None);
+        self.str_drop_at(bp);
     }
 
     /// Write the number, string or boolean at `place` (of type `ty`) as `console.log` does, and

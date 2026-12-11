@@ -1,19 +1,24 @@
 //! `instanceof` on class values and interface values (`PatKind::InstanceOf`) and the
 //! downcast of a narrowed value (`ExprKind::Downcast`).
 //!
-//! Every class gets an id from a pre-order walk of the class hierarchy (roots and subclasses in
-//! definition order), so the subclasses of class `C` have the ids `lo..=hi` right after `C`'s
-//! own (`lo`). Each class vtable (and each interface vtable of a class) stores the id of its
-//! concrete class in its first word (`SLOT_CLASS_ID`, glue/vtable.rs; 0 for other types), and
-//! `x instanceof C` is one load and a range check: O(1), no allocation.
-
-use rustc_hash::FxHashMap;
+//! Every class has an id from its qualified name and a display (class_ids.rs): its depth, then the
+//! ids of its bases from the root down and its own. Each class vtable (and each interface vtable
+//! of a class) stores the id of its concrete class in its first word (`SLOT_CLASS_ID`,
+//! glue/vtable.rs; 0 for other types) and its display in the next (`SLOT_DISPLAY`; an empty one
+//! for other types). `x instanceof C`, for a class `C` at depth `d` that some class extends, reads
+//! the word of `x`'s display at index `1 + min(d, depth of x's class)`: `C`'s id there means `x`'s
+//! class is `C` or extends it. (Where `x`'s class is shallower, that word is `x`'s own class's id,
+//! which is not `C`'s: ids are unique.) Displays are padded with ids 0 to `FIXED_DEPTHS` ids, so
+//! for `d` below it the index is `1 + d`, a constant, and the depth is not read: one load from the
+//! table, one from the display, one compare. A class nothing extends is tested by its id alone. Both
+//! are O(1), with no allocation, and neither depends on the program's other classes, so library
+//! code compiles the same whatever classes the program adds (#2943).
 
 use velt_sema::hir::{self, AdtKind, DefId, TyId, TyKind};
 
 use super::operand::proj;
 use super::{cint, Cx, FnLower};
-use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Ty};
+use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Ty, UnOp};
 
 /// Class id word of an interface table whose value is an object with a vtable pointer: read the
 /// id from the object's own table.
@@ -26,17 +31,16 @@ pub(super) const ASK_OBJECT: u64 = u64::MAX;
 /// (same.rs `dyn_values_same`).
 pub(in crate::lower) const VALUE_IDS: u64 = 1 << 48;
 
-impl Cx<'_> {
-    /// The id range of class `d` and its subclasses (`d` itself has the first id).
-    pub(super) fn class_range(&mut self, d: DefId) -> (u64, u64) {
-        if self.lay.class_ids.is_none() {
-            self.lay.class_ids = Some(self.number_classes());
-        }
-        let ids = self.lay.class_ids.as_ref();
-        ids.and_then(|m| m.get(&d).copied())
-            .unwrap_or_else(|| super::ice("instanceof of a non-class type"))
-    }
+/// Which word of a table [`FnLower::class_word_of`] reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ClassWord {
+    /// The class id (`SLOT_CLASS_ID`, at byte 0).
+    Id,
+    /// The display's address (`SLOT_DISPLAY`).
+    Display,
+}
 
+impl Cx<'_> {
     /// The class id word of a vtable of the concrete type `ty`: its class id in a class's
     /// table, 0 for types that are not classes. An interface table of a class whose objects
     /// carry a vtable pointer says `ASK_OBJECT`: the interface value may hold a subclass object
@@ -47,126 +51,30 @@ impl Cx<'_> {
             return VALUE_IDS + *self.value_ids.entry(ty).or_insert(n);
         }
         match self.kind(ty) {
-            TyKind::Adt(d, _) if self.adt_def(d).kind == AdtKind::Class => {
+            // An enum's type is an `Adt` too, of no class.
+            TyKind::Adt(d, _) if matches!(self.hir.def(d), hir::Def::Adt(a) if a.kind == AdtKind::Class) => {
                 if interface_table && self.has_header(d) {
                     ASK_OBJECT
                 } else {
-                    self.class_range(d).0
+                    self.class_id(d)
                 }
             }
             _ => 0,
         }
     }
 
-    /// Is `d` one of the standard library's classes for proxies, or `hasOwnProperty` as a value
-    /// (`number_classes`)?
-    fn numbered_last(&self, d: DefId) -> bool {
-        use super::any_proxy::{
-            PRELUDE_ARRAY_METHOD, PRELUDE_HAS_OWN, PRELUDE_PROXY, PRELUDE_REFLECT, PROXY_HAS_OWN,
-        };
-        let last = [
-            PRELUDE_PROXY,
-            PRELUDE_REFLECT,
-            PRELUDE_ARRAY_METHOD,
-            PRELUDE_HAS_OWN,
-            PROXY_HAS_OWN,
-        ];
-        matches!(self.hir.def(d), hir::Def::Adt(a) if last.contains(&a.name.as_str()))
-    }
-
-    /// Is `d` the hook `ArrayView` (array_view.rs)? Numbered after every other class, so
-    /// that no other class's id moves for it.
-    fn view_class(&self, d: DefId) -> bool {
-        matches!(self.hir.def(d), hir::Def::Adt(a) if a.name == super::array_view::VIEW_CLASS)
-    }
-
-    /// Where `d` is numbered among the classes: 0 for a class of the program or of a module every
-    /// program reads. More for a class of a hook module read on demand, which a program with std
-    /// read up front has whether it uses it or not, so none may move another class's id: the
-    /// state of `console.log`'s line breaking (std/lang/hooks/inspect_layout_container.velt)
-    /// and a tuple view's (std/lang/hooks/tuple_view.velt) where the program builds one, then
-    /// the iterator helpers' and the walks through `any`'s classes, then a record view's source
-    /// (record_view.rs), then the line breaking's state and a tuple view's where nothing builds
-    /// them (their constructors are unchecked): numbered last of all, ids no code reads.
-    fn on_demand_rank(&self, d: DefId) -> u8 {
-        let hir::Def::Adt(a) = self.hir.def(d) else {
-            return 0;
-        };
-        if a.name == super::record_view::VIEW_SOURCE {
-            return 3;
-        }
-        // The iterator helpers' and the walks through `any`'s, which a check demands where it
-        // finds them needed, with std up front too (`velt_sema::iteration_module`): a program has
-        // them both ways or neither, but read after the classes std up front reads.
-        let module = a.name.rsplit_once("::").map_or("", |(m, _)| m);
-        if velt_sema::iteration_module(module) {
-            return 2;
-        }
-        let tuple_view = velt_common::std_hook!(tuple_view);
-        if a.name != velt_common::std_hooks::INSPECT_LAYOUT_STATE && a.name != tuple_view {
-            return 0;
-        }
-        match a.ctor.is_some_and(|c| !self.hir.unchecked.contains(&c)) {
-            true => 1,
-            false => 4,
-        }
-    }
-
-    /// Pre-order ids of every class (from 1), with the last id of each subtree.
-    fn number_classes(&self) -> FxHashMap<DefId, (u64, u64)> {
-        let mut children: FxHashMap<Option<DefId>, Vec<DefId>> = FxHashMap::default();
-        for i in 0..self.hir.defs.len() {
-            let id = DefId(i as u32);
-            if let hir::Def::Adt(a) = self.hir.def(id) {
-                // A `declare c type` is never an object with a class header: no id, so the ids
-                // don't depend on which C bindings std has loaded (#4125).
-                if a.kind == AdtKind::Class && !a.c_type {
-                    let base = a.base.and_then(|b| match self.raw_kind(b) {
-                        TyKind::Adt(bd, _) => Some(*bd),
-                        _ => None,
-                    });
-                    children.entry(base).or_default().push(id);
-                }
+    /// The display of a table of the concrete type `ty`: its class's, or the empty one.
+    pub(in crate::lower) fn display_of(&mut self, ty: TyId) -> crate::vir::StaticId {
+        match self.kind(ty) {
+            TyKind::Adt(d, _)
+                if self.adt_def(d).kind == AdtKind::Class && !self.adt_def(d).c_type =>
+            {
+                self.class_display(d)
             }
+            _ => self.empty_display(),
         }
-        let mut out = FxHashMap::default();
-        let mut next = 1;
-        // Explicit stack (deep hierarchies must not overflow the compiler's stack): (class,
-        // whether its subclasses are numbered already).
-        let mut stack: Vec<(DefId, bool)> = vec![];
-        // `Proxy` and `Reflect` (std/lang/proxy/index.velt) and the other classes of `numbered_last` are
-        // numbered last, so the classes of programs that don't use them keep their ids.
-        let mut roots: Vec<DefId> = children.get(&None).cloned().unwrap_or_default();
-        // The classes of hook modules read on demand come after those: a program that doesn't
-        // use one (and has std read up front) has it or not (`on_demand_rank`).
-        roots.sort_by_key(|&d| {
-            (
-                self.on_demand_rank(d),
-                self.view_class(d),
-                self.numbered_last(d),
-            )
-        });
-        for &root in roots.iter().rev() {
-            stack.push((root, false));
-        }
-        while let Some((d, done)) = stack.pop() {
-            if done {
-                let lo = out.get(&d).map_or(0, |r: &(u64, u64)| r.0);
-                out.insert(d, (lo, next - 1));
-                continue;
-            }
-            out.insert(d, (next, next));
-            next += 1;
-            stack.push((d, true));
-            for &c in children.get(&Some(d)).into_iter().flatten().rev() {
-                stack.push((c, false));
-            }
-        }
-        out
     }
-}
 
-impl Cx<'_> {
     /// Can a value of type `ty` be an object of a class that extends `ty`'s
     /// (`Intrinsic::IsExactClass`)? Only a class some class of the program extends.
     pub(super) fn may_be_subclass(&mut self, ty: TyId) -> bool {
@@ -179,7 +87,7 @@ impl Cx<'_> {
 
 impl FnLower<'_, '_> {
     /// `Intrinsic::IsExactClass` of `x`: `true`, without evaluating `x`, when nothing extends
-    /// its class; else its class id is its class's own (the first of the class's range).
+    /// its class; else its class id is its class's own.
     pub(super) fn exact_class_test(&mut self, x: &hir::Expr) -> Operand {
         let ty = self.sub(x.ty);
         if !self.cx.may_be_subclass(ty) {
@@ -190,62 +98,122 @@ impl FnLower<'_, '_> {
         };
         let v = self.expr(x);
         let place = self.place_of(v, ty);
-        let id = self.class_id_of(&place, ty);
-        let own = cint(self.cx.class_range(class).0 as i128, Ty::U64);
+        let id = self.class_word_of(&place, ty, ClassWord::Id);
+        let own = cint(self.cx.class_id(class) as i128, Ty::U64);
         self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, id, own))
     }
 
-    /// The class id of the object at `place`, a class object or an interface value of type `ty`.
-    fn class_id_of(&mut self, place: &Place, ty: TyId) -> Operand {
+    /// Word `word` of the class of the object at `place`, a class object or an interface value
+    /// of type `ty`.
+    pub(super) fn class_word_of(&mut self, place: &Place, ty: TyId, word: ClassWord) -> Operand {
         match self.cx.kind(ty) {
             TyKind::Dyn(..) => {
                 let place = self.through_adapters(place, ty);
-                self.dyn_class_id(&place, self.cx.has_proxies())
+                self.dyn_class_word(&place, self.cx.has_proxies(), word)
             }
             _ if self.cx.proxiable(ty) => {
                 let obj = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place.clone())));
-                self.proxy_class_id(&obj, |lw| {
+                self.proxy_class_word(&obj, word, |lw| {
                     let vt = lw.obj_vtable(obj.clone(), ty);
-                    lw.vtable_class_id(vt)
+                    lw.vtable_word(vt, word)
                 })
             }
             _ => {
                 let vt = self.obj_vtable(Operand::Copy(place.clone()), ty);
-                self.vtable_class_id(vt)
+                self.vtable_word(vt, word)
             }
         }
     }
 
     /// `place` (a class object or an interface value of type `ty`) is an instance of `class`.
     pub(super) fn instance_test(&mut self, place: &Place, ty: TyId, class: DefId) -> Operand {
-        let id = self.class_id_of(place, ty);
-        let (lo, hi) = self.cx.class_range(class);
-        let lo_c = cint(lo as i128, Ty::U64);
-        if lo == hi {
-            return self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, id, lo_c));
+        if !self.cx.has_subclasses(class) {
+            let id = self.class_word_of(place, ty, ClassWord::Id);
+            let own = cint(self.cx.class_id(class) as i128, Ty::U64);
+            return self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, id, own));
         }
-        // `lo <= id <= hi` as one unsigned comparison: `id - lo` wraps for ids below `lo`.
-        let off = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Sub, id, lo_c));
-        let span = cint((hi - lo) as i128, Ty::U64);
-        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Le, off, span))
+        let display = self.class_word_of(place, ty, ClassWord::Display);
+        self.display_test(display, class)
+    }
+
+    /// The display at `display` names `class` (module docs): its class is `class` or extends it.
+    pub(super) fn display_test(&mut self, display: Operand, class: DefId) -> Operand {
+        let key = self.cx.class_key(class);
+        let off = match key.depth {
+            // Every display has a word there (`FIXED_DEPTHS`): no need for the object's depth.
+            d if d < super::class_ids::FIXED_DEPTHS => cint(8 * (1 + d as i128), Ty::U64),
+            d => {
+                // min(d, depth) without a branch: depth ^ ((d ^ depth) & -(d < depth)).
+                let dp = self.operand_place(display.clone(), Ty::Ptr);
+                let depth = Rvalue::Use(Operand::Copy(proj(&dp, Proj::Deref(Ty::U64))));
+                let depth = self.rvalue_temp(Ty::U64, depth);
+                let want = cint(d as i128, Ty::U64);
+                let less = Rvalue::Binary(BinOp::Lt, want.clone(), depth.clone());
+                let less = self.rvalue_temp(Ty::Bool, less);
+                let less = self.rvalue_temp(Ty::U64, Rvalue::Cast(less, Ty::U64));
+                let mask = self.rvalue_temp(Ty::U64, Rvalue::Unary(UnOp::Neg, less));
+                let diff = Rvalue::Binary(BinOp::BitXor, want, depth.clone());
+                let diff = self.rvalue_temp(Ty::U64, diff);
+                let pick = Rvalue::Binary(BinOp::BitAnd, diff, mask);
+                let pick = self.rvalue_temp(Ty::U64, pick);
+                let min = Rvalue::Binary(BinOp::BitXor, depth, pick);
+                let min = self.rvalue_temp(Ty::U64, min);
+                let one = cint(1, Ty::U64);
+                let index = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Add, min, one));
+                let eight = cint(8, Ty::U64);
+                self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Mul, index, eight))
+            }
+        };
+        let at = self.rvalue_temp(Ty::Ptr, Rvalue::Binary(BinOp::PtrAdd, display, off));
+        let ap = self.operand_place(at, Ty::Ptr);
+        let id = Rvalue::Use(Operand::Copy(proj(&ap, Proj::Deref(Ty::U64))));
+        let id = self.rvalue_temp(Ty::U64, id);
+        let own = cint(key.id as i128, Ty::U64);
+        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, id, own))
     }
 
     /// The class id word of the vtable at `vt`.
     pub(super) fn vtable_class_id(&mut self, vt: Operand) -> Operand {
-        let vp = self.operand_place(vt, Ty::Ptr);
-        let word = proj(&vp, Proj::Deref(Ty::U64));
-        self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(word)))
+        self.vtable_word(vt, ClassWord::Id)
     }
 
-    /// The class id of the value of the interface value at `place`: its table's, or, when the
-    /// table says `ASK_OBJECT` (a class whose objects have a vtable pointer, so the object may
-    /// be of a subclass), the object's own table's. With `proxies`, the object may be a typed
-    /// proxy (its pointer tagged), whose class is its target's.
-    pub(super) fn dyn_class_id(&mut self, place: &Place, proxies: bool) -> Operand {
+    /// Word `word` of the vtable at `vt`.
+    pub(super) fn vtable_word(&mut self, vt: Operand, word: ClassWord) -> Operand {
+        let (vp, deref) = match word {
+            ClassWord::Id => (self.operand_place(vt, Ty::Ptr), Ty::U64),
+            ClassWord::Display => {
+                let off = cint(super::glue::vtable::DISPLAY_OFFSET, Ty::U64);
+                let at = self.rvalue_temp(Ty::Ptr, Rvalue::Binary(BinOp::PtrAdd, vt, off));
+                (self.operand_place(at, Ty::Ptr), Ty::Ptr)
+            }
+        };
+        self.rvalue_temp(
+            deref,
+            Rvalue::Use(Operand::Copy(proj(&vp, Proj::Deref(deref)))),
+        )
+    }
+
+    /// Word `word` of the class of the value of the interface value at `place`: its table's,
+    /// or, when the table's class id says `ASK_OBJECT` (a class whose objects have a vtable
+    /// pointer, so the object may be of a subclass), the object's own table's. With `proxies`,
+    /// the object may be a typed proxy (its pointer tagged), whose class is its target's.
+    pub(super) fn dyn_class_word(
+        &mut self,
+        place: &Place,
+        proxies: bool,
+        word: ClassWord,
+    ) -> Operand {
         let vt = Operand::Copy(proj(place, Proj::Field(1)));
-        let first = self.vtable_class_id(vt);
-        let id = self.temp(Ty::U64);
-        self.assign(Place::local(id), Rvalue::Use(first.clone()));
+        let first = self.vtable_class_id(vt.clone());
+        let in_table = match word {
+            ClassWord::Id => first.clone(),
+            ClassWord::Display => self.vtable_word(vt, word),
+        };
+        let out = self.temp(match word {
+            ClassWord::Id => Ty::U64,
+            ClassWord::Display => Ty::Ptr,
+        });
+        self.assign(Place::local(out), Rvalue::Use(in_table));
         let ask = cint(ASK_OBJECT as i128, Ty::U64);
         let is_obj = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, first, ask));
         let (obj, join) = (self.new_block(), self.new_block());
@@ -256,20 +224,20 @@ impl FnLower<'_, '_> {
                 Ty::Ptr,
                 Rvalue::Use(Operand::Copy(proj(place, Proj::Field(0)))),
             );
-            self.proxy_class_id(&data, |lw| {
+            self.proxy_class_word(&data, word, |lw| {
                 let dp = lw.operand_place(data.clone(), Ty::Ptr);
                 let hdr = Operand::Copy(proj(&dp, Proj::Deref(Ty::Ptr)));
-                lw.vtable_class_id(hdr)
+                lw.vtable_word(hdr, word)
             })
         } else {
             let data = self.operand_place(Operand::Copy(proj(place, Proj::Field(0))), Ty::Ptr);
             let hdr = Operand::Copy(proj(&data, Proj::Deref(Ty::Ptr)));
-            self.vtable_class_id(hdr)
+            self.vtable_word(hdr, word)
         };
-        self.assign(Place::local(id), Rvalue::Use(own));
+        self.assign(Place::local(out), Rvalue::Use(own));
         self.goto(join);
         self.switch_to(join);
-        Operand::Copy(Place::local(id))
+        Operand::Copy(Place::local(out))
     }
 
     /// The object of a narrowed value `v` of type `from`, as type `to`: the data pointer of an

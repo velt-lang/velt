@@ -1,0 +1,13 @@
+// `Map.set` and `Set.add` return the collection, so calls chain (#1531): `m.set("a", 1).set(…)`,
+// `s.add("x").add(…)`, and the result is the same object. Node twin: map_set_chain.mjs.
+
+function main(): void {
+  const m = new Map<string, number>();
+  m.set("a", 1).set("b", 2).set("a", 3);
+  console.log(m.size, m.get("a"), [...m.keys()]);
+  const s = new Set<string>();
+  s.add("x").add("y").add("x");
+  console.log(s.size, [...s]);
+  const same = m.set("c", 4) === m;
+  console.log(same, s.add("z") === s);
+}

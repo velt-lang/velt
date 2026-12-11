@@ -1,0 +1,3 @@
+used_before_declaration_script.velt:9:17: error: `k` is used before its declaration
+used_before_declaration_script.velt:12:22: error: `shape` is used before its declaration
+used_before_declaration_script.velt:18:16: error: `width` is used before its declaration

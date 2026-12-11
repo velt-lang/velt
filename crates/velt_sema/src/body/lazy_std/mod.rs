@@ -27,6 +27,8 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use velt_common::std_hooks::Construct;
+
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, DefInfo};
 use crate::hir::{self, DefId, ExprKind as E, TyId, TyKind};
@@ -38,7 +40,9 @@ mod number_text;
 mod record_conversions;
 mod sched_lists;
 mod share_off;
+mod string_core;
 mod tuple_conversions;
+mod units_defs;
 
 use record_conversions::holds_string_record;
 use sched_lists::SCHED_CELL_HOOKS;
@@ -47,10 +51,11 @@ pub(crate) use sched_lists::{HOST_HOOKS, SCHED_HOOKS};
 pub(crate) use hook_stubs::{declared as declared_hook, stub as hook_stub};
 
 pub use live::{ANY_BIGINT, ANY_COLLECTIONS};
+pub(crate) use units_defs::{defs_of, defs_of_modules, exists, walked};
 
 pub(crate) use live::{
-    assume, demanded as hooks_demanded, finish as finish_live, live_defs, prepare_walk,
-    reach_again, too_late, walks, Assumed,
+    assume, demanded as hooks_demanded, finish as finish_live, live_defs, methods_by_owner,
+    prepare_walk, reach_again, too_late, units_live_set, walks, Assumed,
 };
 
 /// Is `d` live (for the passes after [`finish_live`])? Lowering builds only live definitions (a
@@ -221,6 +226,8 @@ pub(crate) struct Lazy {
     share_off_hooks: bool,
     /// [`cpu_hook`] has demanded std/lang/hooks/cpu.
     cpu_hook: bool,
+    /// [`string_core`] has declared std's copy and drop of a string, or loaded their module.
+    string_core: bool,
     /// The program's code converts a value that may hold a float to text: std's float printing
     /// is reached (`velt_common::std_hooks::ON_DEMAND_FLOAT`).
     float_text: bool,
@@ -245,6 +252,9 @@ pub(crate) struct Lazy {
     pub(crate) units_live_memo: Option<(usize, usize, FxHashSet<DefId>)>,
     /// The constructs the walk of [`units_live_memo`](Self::units_live_memo) found in that code.
     pub(crate) units_live_constructs: velt_common::std_hooks::ConstructSet,
+    /// The modules lazy std would have loaded for the program, by module index, found by that
+    /// walk too (`defs_of`).
+    pub(crate) units_loaded_memo: Vec<bool>,
 }
 
 impl Lazy {
@@ -270,6 +280,7 @@ impl Lazy {
             module_hooks: false,
             share_off_hooks: false,
             cpu_hook: false,
+            string_core: false,
             float_text: false,
             dyn_held: FxHashSet::default(),
             dyn_generic: false,
@@ -281,6 +292,7 @@ impl Lazy {
             stubs: hook_stubs::Stubs::default(),
             units_live_memo: None,
             units_live_constructs: 0,
+            units_loaded_memo: Vec::new(),
         }
     }
 
@@ -433,6 +445,8 @@ pub(crate) fn reach(cx: &mut Ctx) {
             demanded::hooks(cx, RECORD_HOOKS, &mut hooks);
             if !hooks.is_empty() {
                 cx.lazy.record_hooks = true;
+                // A record view keeps its identity in std's table of views.
+                cx.lazy.live.present |= Construct::View.bit();
                 found.extend(hooks);
                 // They read the members of the object through `any` (std's own dynamic reads
                 // don't add the member slots, `FnCx::note_dyn_members`).
@@ -451,6 +465,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
         module_hooks(cx, &mut found);
         share_off::share_off_hooks(cx, &mut found);
         cpu_hook(cx, &mut found);
+        string_core::string_core(cx, &mut found);
         let mut checked = false;
         for d in found {
             checked |= live::mark(cx, d);
@@ -486,6 +501,12 @@ fn sched_hooks(cx: &mut Ctx, found: &mut Vec<DefId>) {
         return;
     }
     cx.lazy.sched_hooks = true;
+    if cx.wasm32 {
+        // The executor reads its settings with string host functions on a JS host (velt:env's
+        // `get` and `has`), whose glue needs std/host/rt.velt's exports; its prebuilt object
+        // hides those calls from the walk (`live::Walk::host_text`).
+        cx.demand_std(velt_common::std_module!(host_host_ref));
+    }
     if hook_stubs::executor_declared(cx) {
         // The process statics the object imports from the program, which defines them
         // (velt_common `std_hooks/prebuilt.rs`, "State"): `performance.now()`'s origin.
@@ -717,10 +738,10 @@ mod tests;
 crate::units::codec::structs! {
     Lazy {
         on, check_all, native_executor, jit, modules, subclasses, user_record, generic_any,
-        record_conversion, record_hooks, sched_hooks, cpu_hook, float_text, dyn_held,
+        record_conversion, record_hooks, sched_hooks, cpu_hook, string_core, float_text, dyn_held,
         dyn_generic, cycle_closed, cycle_seen, cycles, live, stubs, printable, module_hooks,
         share_off_hooks,
-        units_live_memo, units_live_constructs,
+        units_live_memo, units_live_constructs, units_loaded_memo,
     }
     Mode {
         whole, named,
@@ -732,4 +753,38 @@ crate::units::codec::enums! {
         1 => Helpers,
         2 => All,
     }
+}
+
+/// In a build by units, the hooks lazy std leaves unchecked unless live code needs them, which
+/// the units walk (`units_live_set`) did not reach: the executor's and the host's
+/// ([`SCHED_HOOKS`], [`HOST_HOOKS`]), module_blocks.velt's ([`MODULE_HOOKS`]) and the off-task
+/// hub's, and std's C exports. std's unit has their bodies checked, but lowering calls a hook only where sema checked
+/// it for the program (velt_vir `std_hook_live`): without this a build by units starts the
+/// executor in every program, as `velt_main` arms it when its hooks are callable.
+pub(crate) fn units_unreached_hooks(cx: &mut Ctx) -> FxHashSet<DefId> {
+    if !cx.units || cx.units_stage != crate::units::Stage::App {
+        return FxHashSet::default();
+    }
+    let live = units_live_set(cx);
+    let lists = [
+        SCHED_HOOKS,
+        HOST_HOOKS,
+        MODULE_HOOKS,
+        share_off::SHARE_OFF_HOOKS,
+    ];
+    let mut out: FxHashSet<DefId> = (lists.iter().flat_map(|l| l.iter()))
+        .filter_map(|name| match cx.std_def(name) {
+            Some(crate::ctx::Item::Def(d)) if !live.contains(&d) => Some(d),
+            _ => None,
+        })
+        .collect();
+    // std's C exports of modules the program doesn't load: lazy std has none of them, and
+    // lowering leaves out an export whose function is unchecked.
+    let base = cx.unit_base;
+    out.extend(
+        (cx.c_exports.iter())
+            .map(|e| e.def)
+            .filter(|d| d.0 < base && !live.contains(d)),
+    );
+    out
 }

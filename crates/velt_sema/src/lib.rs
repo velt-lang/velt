@@ -65,6 +65,7 @@ mod decorators;
 mod defined_accessors;
 mod defined_props;
 mod defs;
+mod delegate_close;
 mod discriminants;
 mod dispatch;
 mod display;
@@ -93,6 +94,7 @@ mod holds_promise;
 mod hook_calls;
 mod hooks;
 pub mod key_order;
+mod shown_accessors;
 pub mod transfer_starts;
 pub mod value_params;
 #[doc(hidden)]
@@ -106,6 +108,7 @@ mod iface_method_values;
 mod iface_method_writes;
 mod iface_overloads;
 mod iface_writes;
+mod impl_fns;
 mod index_signatures;
 mod infer;
 mod infer_rest;
@@ -134,6 +137,7 @@ mod module_chunks;
 mod module_destructure;
 mod module_scripts;
 mod module_state;
+mod moved_copies;
 mod moves;
 mod namespaces;
 mod nested_closures;
@@ -293,6 +297,7 @@ fn check_on_current_thread(
     timings::finish();
     if opts.units {
         ctx::def_table::report();
+        ctx::def_table::decoded::report();
     }
     out
 }
@@ -456,6 +461,9 @@ fn check_renaming(
         })
         .filter(|_| !units::disk::shaped_by_program(input, &brands, &global_ns));
     let std_snap: std::cell::RefCell<Option<ctx::Ctx>> = Default::default();
+    // The bytes of std's unit when it is on disk (loaded or kept): the app's first round takes
+    // `std_snap` itself, and a later one decodes these again instead of copying it.
+    let std_bytes: std::cell::RefCell<Option<units::disk::Bytes>> = Default::default();
     // What every context of this check holds of the program, which a unit does not save
     // (`units::codec::unit`'s `skip`): the rewrites' facts, the generator, the loads. Installed in
     // a fresh context and in std's unit loaded from disk.
@@ -518,8 +526,12 @@ fn check_renaming(
             let arena = Box::into_raw(Box::<units::codec::Arena>::default());
             // SAFETY: `arena` is the box made above, alive for the load and, when the unit
             // loads, for the rest of the process.
-            match unsafe { units::disk::load(path, &*arena, &o.std_modules(modules)) } {
-                Some((mut cx, at)) => {
+            let loaded = unsafe { units::disk::load(path, &*arena, &o.std_modules(modules)) };
+            // A unit whose check read the program's direct writes is not this program's.
+            let loaded = loaded.filter(|(cx, ..)| !units::disk::direct_writes_differ(cx, &brands));
+            match loaded {
+                Some((mut cx, at, bytes)) => {
+                    *std_bytes.borrow_mut() = Some(bytes);
                     let o = o.reorder_std(&at);
                     // std's stage first: `install` adds no generated module to std's unit.
                     cx.units_stage = units::Stage::Std;
@@ -530,9 +542,9 @@ fn check_renaming(
                     Some(cx)
                 }
                 None => {
-                    // SAFETY: a unit that does not load gives no context, so nothing borrows
-                    // the arena: the box made above is taken back and dropped, with whatever
-                    // nodes a damaged unit decoded before it was refused.
+                    // SAFETY: a unit that does not load gives no context, and one refused
+                    // above was dropped there, so nothing borrows the arena: the box made above
+                    // is taken back and dropped, with whatever nodes it decoded.
                     drop(unsafe { Box::from_raw(arena) });
                     order = Some(o);
                     None
@@ -551,7 +563,22 @@ fn check_renaming(
                   views: &union_views::Families| {
         timings::note_round();
         let from_std = match stage.get() {
-            units::Stage::App => timings::pass("units: copy std", || std_snap.borrow().clone()),
+            units::Stage::App => timings::pass("units: copy std", || {
+                match (std_bytes.borrow().as_ref(), &order) {
+                    (Some(bytes), Some(o)) => Some(match std_snap.borrow_mut().take() {
+                        Some(cx) => cx,
+                        None => {
+                            let mut cx = units::disk::decode(bytes, o.std_modules(modules));
+                            cx.units_stage = units::Stage::Std;
+                            install(&mut cx);
+                            units::remap_module_facts(&mut cx, &|m| o.in_std(m));
+                            cx.unit_base = cx.defs.len() as u32;
+                            cx
+                        }
+                    }),
+                    _ => std_snap.borrow().clone(),
+                }
+            }),
             _ => None,
         };
         let fresh = from_std.is_none();
@@ -631,7 +658,9 @@ fn check_renaming(
                 };
                 units::finish_std(&mut std_cx);
                 if let Some(path) = &disk {
-                    units::disk::save(path, &std_cx);
+                    if !units::disk::direct_writes_differ(&std_cx, &brands) {
+                        *std_bytes.borrow_mut() = Some(units::disk::save(path, &std_cx));
+                    }
                 }
                 std_cx
             }

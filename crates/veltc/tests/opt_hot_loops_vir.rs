@@ -78,10 +78,17 @@ fn module_lets_in_loops_ask_for_the_module_state_once_per_call() {
     );
     let lookups: Vec<_> = functions(&vir)
         .into_iter()
+        // Lowering's lookup function (`_Gmodule_state(slot)`) asks the hook once for the slot
+        // it is given; the functions that call it are the ones that keep the answer.
+        .filter(|(f, _)| !f.contains(" _Gmodule_state("))
         .filter(|(_, body)| {
-            // The runtime's entry (WebAssembly) or std's hook for it (#2196 9c).
-            (body.iter())
-                .any(|l| l.contains("velt_rt_module_state(") || l.contains("N11moduleState("))
+            // The runtime's entry (WebAssembly), std's hook for it (#2196 9c) or lowering's
+            // lookup function.
+            body.iter().any(|l| {
+                l.contains("velt_rt_module_state(")
+                    || l.contains("N11moduleState(")
+                    || l.contains(" _Gmodule_state(")
+            })
         })
         .collect();
     assert!(!lookups.is_empty(), "{vir}");

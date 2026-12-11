@@ -21,6 +21,26 @@ use super::frame_envs::children;
 use super::quiet::pure_intrinsic;
 use super::Cx;
 
+/// std's functions that write only strings (the string core's hooks, std/lang/hooks/str_core.velt,
+/// and the builder's functions std code calls directly), by qualified name: each writes no field
+/// and runs no code of the program, though its body writes through addresses the scan can't name.
+const STRING_WRITERS: [&str; 14] = [
+    velt_common::std_hook!(str_append),
+    velt_common::std_hook!(str_concat),
+    velt_common::std_hook!(strbuf_new),
+    velt_common::std_hook!(strbuf_adopt),
+    velt_common::std_hook!(strbuf_finish),
+    velt_common::std_hook!(str_push_text),
+    velt_common::std_hook!(str_push_words),
+    velt_common::std_hook!(str_push_byte),
+    velt_common::std_hook!(inspect_str),
+    velt_common::std_hook!(inspect_key),
+    "std/lang/string/builder_push::pushText",
+    "std/lang/string/builder_push::pushU8s",
+    "std/lang/string/builder::commitBuilder",
+    "std/lang/string/append::appendBytes",
+];
+
 /// A callee that writes more field names than this counts as writing anything: it can hardly help,
 /// and each caller on a long chain would copy the names of those below it.
 const MAX_STORES: usize = 64;
@@ -237,6 +257,12 @@ impl<'h> Cx<'h> {
             return None;
         }
         let f = match self.hir.def(def) {
+            // std's string core and builder: they write string buffers only, through the
+            // builder they are handed, and run none of the program's code (as the runtime's
+            // builder externs they replace).
+            hir::Def::Fn(f) if STRING_WRITERS.contains(&f.name.as_str()) => {
+                return Some(Stores::default());
+            }
             hir::Def::Fn(f) if !f.is_async && !f.is_generator => f,
             hir::Def::ExternFn(x) if !x.is_async => {
                 let takes_fn = x.params.iter().any(|&p| {

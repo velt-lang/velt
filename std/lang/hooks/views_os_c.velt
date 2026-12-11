@@ -1,0 +1,10 @@
+// velt/lang/hooks (internal): `#views-os` where there is a C library: the lock of the table of
+// views (views.velt) gives the core away as the weak core's does (`#weak-os`: `sched_yield`, or
+// `SwitchToThread` on Windows). A JS host has neither: views_os_js.velt.
+
+import * as weakOs from "#weak-os";
+
+/** Gives the core to another thread that is ready to run, if any. */
+export function yieldCore(): void {
+  weakOs.yieldCore();
+}

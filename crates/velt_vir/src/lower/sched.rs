@@ -9,7 +9,7 @@
 //! (`velt_rt_fut_transfer`), the microtask step of `await`
 //! (`velt_rt_await_tick`, `_ready`), the
 //! prelude's microtasks (`velt_rt_microtask`), the process lifetime (keep-alive references,
-//! a due `unref()`'d timer's question, the top-level `await` waiting now: `velt_rt_tla_at`),
+//! a due `unref()`'d timer's question),
 //! `sleep` (`velt_rt_sleep`) and the prelude's Node timer order (`velt_rt_timer_new`, `_turn`,
 //! `_again`, `_clear`, `_free`), and at the end of `velt_main` the tasks still alive. A pinned
 //! spawn (`spawn(p, { worker })`) is a task of the executor's worker it names. The choice is made
@@ -78,6 +78,9 @@ impl FnLower<'_, '_> {
             hooks::sched_export_enter(self).emit(self);
         } else {
             hooks::sched_export_exit(self).emit(self);
+            // A foreign loop's handler on the first thread: what it made ready wakes the loop
+            // (entry_foreign.rs).
+            self.foreign_called_back();
         }
     }
 
@@ -124,18 +127,32 @@ impl FnLower<'_, '_> {
 
     /// The exit with 1 after an uncaught error's report: under the executor in Velt its hook
     /// (`sched_exit`: the executor gives back the blocks it holds for the leak counters first),
-    /// else `velt_rt_exit`. A program sema found running nothing on the executor has no executor
-    /// blocks to give back, and its hooks are neither loaded nor checked (velt_sema `lazy_std`
-    /// `sched_hooks`, #2880): it calls `velt_rt_exit` too, in either std mode.
+    /// else std's `endProcess`. A program sema found running nothing on the executor has no
+    /// executor blocks to give back, and its hooks are neither loaded nor checked (velt_sema
+    /// `lazy_std` `sched_hooks`, #2880): it calls `endProcess` too, in either std mode.
     pub(super) fn exit_uncaught(&mut self) {
         if !self.std_sched() || !self.sched_hook_live(velt_common::std_hook!(sched_exit)) {
-            return self.call_rt(Rt::Exit, vec![cint(1, Ty::I32)], None);
+            return self.exit_process(cint(1, Ty::I32));
         }
         if self.dead() {
             return;
         }
         hooks::sched_exit(self, ty::I32::arg(cint(1, Ty::I32))).emit(self);
         self.terminate(crate::vir::Terminator::Unreachable);
+    }
+
+    /// `schedUncaughtFirst()` (sched_node_report.velt): before a spawned task's root reports its uncaught
+    /// error, the rejections that wait for a turn's end, which came first, are reported first
+    /// (#4271). Nothing where the executor in Velt isn't loaded.
+    pub(super) fn uncaught_first(&mut self) {
+        if !self.std_sched() || !self.sched_hook_live(velt_common::std_hook!(sched_uncaught_first))
+        {
+            return;
+        }
+        if self.dead() {
+            return;
+        }
+        hooks::sched_uncaught_first(self).emit(self);
     }
 
     /// `schedQuiet()` (sched_node_report.velt): whether the unclaimed rejection being dropped goes
@@ -343,7 +360,6 @@ impl FnLower<'_, '_> {
                 | Rt::FutPeek
                 | Rt::AwaitTick
                 | Rt::AwaitReady
-                | Rt::TlaAt
                 | Rt::SpawnTarget
                 | Rt::Sleep
                 | Rt::YieldNowFut
@@ -478,10 +494,6 @@ impl FnLower<'_, '_> {
                         .emit(self)
                         .op(),
                 ),
-                (Rt::TlaAt, [site]) => {
-                    hooks::sched_tla_at(self, ty::Str::arg(site.clone())).emit(self);
-                    None
-                }
                 (Rt::AwaitTick, [cx]) => {
                     let cx = self.as_usize(cx.clone());
                     Some(

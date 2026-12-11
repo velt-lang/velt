@@ -451,6 +451,9 @@ impl Ctx<'_> {
                 let chosen = Self::names_env(written, env);
                 return self.ptr_type_written(&args, t, chosen);
             }
+            if self.is_c_function_decl(d) {
+                return self.c_function_type_written(&args, t);
+            }
         }
         let r = self.item_type_args(item, name, args, t);
         self.generator_site_if(site, r, t.span, env.module)
@@ -466,6 +469,7 @@ impl Ctx<'_> {
     ) -> TyId {
         match item {
             Item::Def(d) if self.is_ptr_decl(d) => self.ptr_type_written(&args, t, false),
+            Item::Def(d) if self.is_c_function_decl(d) => self.c_function_type_written(&args, t),
             Item::Def(d) => self.def_type(d, name, args, t),
             Item::Alias(a) => self.alias_written(a, args, t),
         }

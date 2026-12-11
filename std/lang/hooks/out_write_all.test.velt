@@ -1,0 +1,77 @@
+// velt/lang/hooks (tests): WASI's write of standard output's bytes (out_write_all.velt `writeAll`)
+// goes on after a short write and after an interrupted one, until every byte is out, and stops at
+// any other error and at a write of nothing. The write here is a script: each call takes at most
+// the next of `takes`' counts (a negative one fails, with `errnos`' error), and records where in
+// the text it began and how many bytes it was given, so that a byte written twice or skipped
+// shows.
+import { describe, expect, it } from "velt/test";
+import { writeAll } from "./out_write_all";
+
+/** WASI's `EINTR`, and another error (`EPIPE`). */
+const EINTR: i32 = 27;
+const EPIPE: i32 = 64;
+
+/** The text's address; the fake reads nothing at it, so any number serves. */
+const BASE: usize = 4096;
+
+/** The script: what each call takes (negative: fails) and the error a failure leaves. */
+let takes: number[] = [];
+let errnos: i32[] = [];
+/** Each call's offset into the text and the count it was given, as `offset+count`. */
+let calls: string[] = [];
+/** The error the last failed call left. */
+let lastError: i32 = 0;
+
+function scripted(fd: i32, p: usize, n: usize): isize {
+  const i = calls.length;
+  calls.push(`${p - BASE}+${n}`);
+  if (i >= takes.length) {
+    return 0;
+  }
+  const take = takes[i];
+  if (take < 0) {
+    lastError = errnos[i];
+    return -1;
+  }
+  return take > n ? (n as isize) : (take as isize);
+}
+
+function errno(): i32 {
+  return lastError;
+}
+
+/** The calls `writeAll` of `n` bytes makes against the script `t` (with errors `e`). */
+function run(n: usize, t: number[], e: i32[]): string {
+  takes = t;
+  errnos = e;
+  calls = [];
+  lastError = 0;
+  writeAll(1, BASE, n, scripted, errno, EINTR);
+  return calls.join(" ");
+}
+
+describe("WASI's write of stdout's bytes", () => {
+  it("writes everything in one call when the OS takes it", () => {
+    expect(run(10, [10], [0])).toBe("0+10");
+  });
+
+  it("goes on after short writes from where each stopped", () => {
+    expect(run(10, [3, 4, 3], [0, 0, 0])).toBe("0+10 3+7 7+3");
+  });
+
+  it("tries again after an interrupted write, from the same byte", () => {
+    expect(run(10, [4, -1, -1, 6], [0, EINTR, EINTR, 0])).toBe("0+10 4+6 4+6 4+6");
+  });
+
+  it("drops the rest after another error", () => {
+    expect(run(10, [4, -1, 6], [0, EPIPE, 0])).toBe("0+10 4+6");
+  });
+
+  it("drops the rest after a write of nothing", () => {
+    expect(run(10, [4, 0, 6], [0, 0, 0])).toBe("0+10 4+6");
+  });
+
+  it("writes nothing for no bytes", () => {
+    expect(run(0, [5], [0])).toBe("");
+  });
+});

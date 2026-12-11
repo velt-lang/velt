@@ -403,6 +403,10 @@ function dueFrom(s: usize): void {
   const b = m.ld(s + S_IOB);
   m.pushStack(b + IO_RDUE, s, S_DUE_NEXT);
   m.st(m.ld(b + IO_TICK_AT), 1);
+  // The worker may have looked at its due lists already and be on its way into its reactor's
+  // wait with no timeout (the monitor's turn took the event that would have ended it, #4640):
+  // the wake ends that wait, or the next, and it sends after it (sched_park.velt `park`).
+  r.wake(m.ld(b + IO_REACTOR));
 }
 
 /** An I/O block with no reactor, for a thread that only delivers events (the stall monitor). */
@@ -513,3 +517,21 @@ function rearm(s: usize, bit: u32): void {
 }
 
 /** Wakes every waiter of `s`; each polls again and waits again when it must. */
+
+// For worker 0 lent to a foreign loop (sched_foreign_loop.velt), which waits there instead:
+
+/**
+ * The wait `park` would make, in ms (-1: none): the sooner of `timeoutMs` and the first socket
+ * wait's deadline, 0 when waits just expired (their tasks are queued).
+ */
+export function hostTimeout(b: usize, timeoutMs: i64): i64 {
+  const first = m.ld(b + IO_TIMERS);
+  let wait = wt.expire(b);
+  if (timeoutMs >= 0 && (wait < 0 || timeoutMs < wait)) {
+    wait = timeoutMs;
+  }
+  if (m.ld(b + IO_TIMERS) !== first) {
+    wait = 0;
+  }
+  return wait;
+}

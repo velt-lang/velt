@@ -8,12 +8,6 @@ use crate::vir::Ty;
 /// A `velt_rt` function used by lowering.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Rt {
-    StrConcat,
-    StrAppend,
-    StrClone,
-    StrDrop,
-    TlaAt,
-    Exit,
     Alloc,
     Realloc,
     Free,
@@ -40,17 +34,9 @@ pub(super) enum Rt {
     UnhandledDefer,
     FutDetach,
     FutTransfer,
-    XferKeepShared,
     /// Hands the runtime the table of the process statics (#2779): the function releasing the
     /// static atomics' references at exit, and std's process statics.
     Statics,
-    ViewGet,
-    ViewPut,
-    ViewRemove,
-    ArrayViewGet,
-    ArrayViewPut,
-    ArrayViewRemove,
-    ArrayViewCold,
     FutsHandled,
     Race,
     RaceOk,
@@ -71,34 +57,6 @@ pub(super) enum Rt {
     SpawnTransfer,
     SpawnFut,
     SpawnTarget,
-    MutexLock,
-    MutexLockChecked,
-    RwLockInit,
-    LkMode,
-    LkWrite,
-    LkLeave,
-    LkLeaveTo,
-    LkKeepMade,
-    LkShareMade,
-    LkKeptAgain,
-    LkKeptBefore,
-    FreeAfterReads,
-    RwLockRead,
-    RwLockReadUnlock,
-    RwLockWrite,
-    RwLockWriteUnlock,
-    MutexUnlock,
-    // M4: string builder and JSON pull reader (rt_abi_async.md §12)
-    StrbufNew,
-    /// A template literal's builder made from a fresh part's buffer (`build_sized`).
-    StrbufAdopt,
-    StrbufPushStr,
-    StrbufPushBytes,
-    StrbufPushWords,
-    StrbufPushBool,
-    StrbufPushByte,
-    StrbufFinish,
-    StrbufDrop,
 }
 
 impl Rt {
@@ -110,12 +68,6 @@ impl Rt {
             (op.symbol(), params.to_vec(), ret, false)
         };
         match self {
-            Rt::StrConcat => ("velt_rt_str_concat", vec![Ptr, Ptr, Ptr], Unit, false),
-            Rt::StrAppend => ("velt_rt_str_append", vec![Ptr, Ptr], Unit, false),
-            Rt::StrClone => ("velt_rt_str_clone", vec![Ptr, Ptr], Unit, false),
-            Rt::StrDrop => ("velt_rt_str_drop", vec![Ptr], Unit, false),
-            Rt::TlaAt => ("velt_rt_tla_at", vec![Ptr], Unit, false),
-            Rt::Exit => ("velt_rt_exit", vec![I32], Unit, true),
             Rt::Alloc => ("velt_rt_alloc", vec![U64, U64], Ptr, false),
             Rt::Realloc => ("velt_rt_realloc", vec![Ptr, U64, U64, U64], Ptr, false),
             Rt::Free => ("velt_rt_free", vec![Ptr, U64, U64], Unit, false),
@@ -145,15 +97,7 @@ impl Rt {
             Rt::UnhandledDefer => f("velt_rt_unhandled_defer", vec![], U8),
             Rt::FutDetach => f("velt_rt_fut_detach", vec![Ptr, Ptr], Unit),
             Rt::FutTransfer => f("velt_rt_fut_transfer", vec![Ptr, Ptr], Unit),
-            Rt::XferKeepShared => f("velt_rt_xfer_keep_shared", vec![U8], Unit),
             Rt::Statics => f("velt_rt_statics", vec![Ptr], Unit),
-            Rt::ViewGet => f("velt_rt_view_get", vec![Ptr], Ptr),
-            Rt::ViewPut => f("velt_rt_view_put", vec![Ptr, Ptr], Unit),
-            Rt::ViewRemove => f("velt_rt_view_remove", vec![Ptr, Ptr], Unit),
-            Rt::ArrayViewGet => f("velt_rt_array_view_get", vec![Ptr, U64], Ptr),
-            Rt::ArrayViewPut => f("velt_rt_array_view_put", vec![Ptr, U64, Ptr], Unit),
-            Rt::ArrayViewRemove => f("velt_rt_array_view_remove", vec![Ptr, U64, Ptr], Unit),
-            Rt::ArrayViewCold => f("velt_rt_array_view_cold", vec![], Unit),
             Rt::FutsHandled => f("velt_rt_futs_handled", vec![Ptr, U64, Ptr], Unit),
             Rt::Race => f("velt_rt_race", vec![Ptr, U64, U64], Ptr),
             Rt::RaceOk => f("velt_rt_race_ok", vec![Ptr, U64, U64, Ptr], Ptr),
@@ -180,45 +124,6 @@ impl Rt {
             ),
             Rt::SpawnFut => f("velt_rt_spawn_fut", vec![Ptr, U64, Ptr], Ptr),
             Rt::SpawnTarget => f("velt_rt_spawn_target", vec![I64], Unit),
-            Rt::MutexLock => f("velt_rt_mutex_lock", vec![Ptr], Unit),
-            Rt::MutexLockChecked => f("velt_rt_mutex_lock_checked", vec![Ptr], Unit),
-            Rt::MutexUnlock => f("velt_rt_mutex_unlock", vec![Ptr], Unit),
-            Rt::RwLockInit => f("velt_rt_rwlock_init", vec![Ptr], Unit),
-            Rt::LkMode => f("velt_rt_lk_mode", vec![], U8),
-            Rt::LkWrite => f("velt_rt_lk_write", vec![Ptr], Unit),
-            Rt::LkLeave => f("velt_rt_lk_leave", vec![Ptr, Ptr, Ptr, U8], Unit),
-            Rt::LkLeaveTo => f("velt_rt_lk_leave_to", vec![U64], U64),
-            Rt::LkKeepMade => f("velt_rt_lk_keep_made", vec![Ptr], Unit),
-            Rt::LkShareMade => f("velt_rt_lk_share_made", vec![Ptr, Ptr, Ptr], Unit),
-            Rt::LkKeptAgain => f("velt_rt_lk_kept_again", vec![Ptr], U8),
-            Rt::LkKeptBefore => f("velt_rt_lk_kept_before", vec![Ptr], U8),
-            Rt::FreeAfterReads => f("velt_rt_free_after_reads", vec![Ptr, Ptr], Unit),
-            Rt::RwLockRead => f("velt_rt_rwlock_read", vec![Ptr, U64], U64),
-            Rt::RwLockReadUnlock => f("velt_rt_rwlock_read_unlock", vec![Ptr, U64], Unit),
-            Rt::RwLockWrite => f("velt_rt_rwlock_write", vec![Ptr, U64], U64),
-            Rt::RwLockWriteUnlock => f("velt_rt_rwlock_write_unlock", vec![Ptr, U64], Unit),
-            _ => self.sig_json(),
-        }
-    }
-
-    /// Signatures of the string builder and JSON reader functions.
-    fn sig_json(self) -> (&'static str, Vec<Ty>, Ty, bool) {
-        use Ty::*;
-        let f = |s, params, ret| (s, params, ret, false);
-        match self {
-            Rt::StrbufNew => f("velt_rt_strbuf_new", vec![U64, Ptr], Unit),
-            Rt::StrbufAdopt => f("velt_rt_strbuf_adopt", vec![Ptr, Ptr, U64, Ptr], U8),
-            Rt::StrbufPushStr => f("velt_rt_strbuf_push_str", vec![Ptr, Ptr], Unit),
-            Rt::StrbufPushBytes => f("velt_rt_strbuf_push_bytes", vec![Ptr, Ptr, U64], Unit),
-            Rt::StrbufPushWords => f(
-                "velt_rt_strbuf_push_words",
-                vec![Ptr, U64, U64, U64, U64],
-                Unit,
-            ),
-            Rt::StrbufPushBool => f("velt_rt_strbuf_push_bool", vec![Ptr, Bool], Unit),
-            Rt::StrbufPushByte => f("velt_rt_strbuf_push_byte", vec![Ptr, U8], Unit),
-            Rt::StrbufFinish => f("velt_rt_strbuf_finish", vec![Ptr, Ptr], Unit),
-            Rt::StrbufDrop => f("velt_rt_strbuf_drop", vec![Ptr], Unit),
             other => crate::lower::ice(format_args!("no signature for {other:?}")),
         }
     }

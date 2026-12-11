@@ -1,0 +1,29 @@
+# Build benchmark
+
+What `velt check`, a debug build and a `--release` build cost, per stage, for the programs of
+`programs.txt`: a hello, the sync and async twins of one file read (`programs/`), the notes CLI and
+the todo API (`examples/apps`), the HTTP hello (`examples/http_hello.velt`), a generated 10,000-line
+application (`bench/compile/scale/app.py`) and a golden that fetches from its own server.
+
+Each program and mode runs in four states of the build cache: `cold` (empty), `warm` (the same
+build again), `body` (one `console.log` added at the top of `main`) and `let` (one module-level
+`let` added to the main file). Every build compiles (`VELT_BUILD_STAMP=off`), so `warm` measures
+what the caches give a rebuild.
+
+```sh
+cargo build --release -p veltc -p velt_rt -p velt_rt_shared   # a release compiler and runtime
+WORK=/tmp/bb CG=0 bench/build/measure.sh                     # wall clock, best of 3, in order
+for p in hello sync_fs async_fs notes_cli http_hello todo_api app10k fetch_loop; do
+  WORK=/tmp/bb RUNS=0 bench/build/measure.sh $p &              # instructions, side by side
+done; wait
+WORK=/tmp/bb bench/build/go_ref.sh                            # Go's vet and build, if go is here
+bench/build/table.py /tmp/bb/results.txt "<machine, commit>"
+```
+
+`measure.sh` takes the compiler from `VELT` (default `target/release/velt`) and passes any `VELT_*`
+variable through, so `VELT_UNITS=2 bench/build/measure.sh` measures a build by units. Compare two
+compilers on one machine, interleaved, and use the instruction counts (cachegrind, every process
+a build starts) for changes of a few percent: wall clock moves with the load.
+
+Also here: `check_vs_go_vet.sh` (`velt check` of hello against `go vet`, interleaved by
+hyperfine) and `samply_top.py` (the top functions of a samply profile of a build).

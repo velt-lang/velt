@@ -29,6 +29,7 @@ mod sema_stage;
 mod std_load;
 mod std_summary;
 mod units_key;
+mod vir_key;
 pub(crate) use debug_runtime::debug_runtime;
 use sema_stage::sema_stage;
 use std_load::load_options;
@@ -36,7 +37,7 @@ pub(crate) use std_load::{Served, StdLoad};
 mod warm;
 pub use warm::{compile_for_jit_warm, copy_files};
 pub(crate) mod stamp;
-mod std_cache;
+pub(crate) mod std_cache;
 pub(crate) use std_cache::{
     prebuilt_library_files, prebuilt_link_library, prebuilt_say_link, prebuilt_ship, prebuilt_warm,
     PREBUILT_SAY,
@@ -258,6 +259,9 @@ pub struct Session {
     /// What codegen took from the build cache: `(found, of, what)` ("functions", "codegen
     /// units"); `None` without a cache.
     pub cached: Option<(usize, usize, &'static str)>,
+    /// The clang that compiled the LLVM backend's units (its `--version` banner, after zig's version
+    /// for zig's clang), for `--timings`.
+    pub clang: Option<String>,
     /// Objects of std functions the program links instead of compiling (`std_cache`).
     pub std_objects: Vec<PathBuf>,
     /// Lowering also reports the cycle-capable entries (`velt_vir::lower_with_cycle_sites`)
@@ -268,8 +272,8 @@ pub struct Session {
     pub(crate) prebuilt: Vec<(&'static str, std_cache::Found)>,
     /// This build's turn at its output (`std_cache::Place::lock`), until the build returns.
     pub turn: Option<std::fs::File>,
-    /// What the program reaches outside itself (`outside::reaches`), when it was worked out
-    /// before those functions became declarations.
+    /// What the program reaches outside itself (`outside::reaches`), worked out before it is
+    /// optimized: for a build that links.
     pub reaches: Option<String>,
     /// What the source generators the build ran read, as build-stamp `file` entries
     /// (`crate::generate`): a changed generator rebuilds the program. The C headers of its
@@ -530,6 +534,9 @@ fn lower_checked(
         counted_seed: seed_in.as_ref(),
         jit: dest == VirFor::Jit,
         heap_hooks: heap_hooks::heap_hooks(opts.release, dest == VirFor::Jit, &target),
+        // A native build that links a debug runtime loads std's checking allocator, whose
+        // report and check end the program (WebAssembly's hooks are wasi-libc's).
+        heap_checks: debug_runtime(dest == VirFor::Jit) && !velt_codegen_llvm::is_wasm(&target),
         cycle_sites: false,
     };
     let mut dev_opt = None;
@@ -606,10 +613,16 @@ fn lower_checked(
     // What runs before std's start-up check of the CPU is compiled for the baseline CPU, and
     // the std cache never serves it compiled for `--cpu` (`velt_vir::start_up`).
     velt_vir::start_up::mark_baseline(&mut program);
-    // A WebAssembly object calls the runtime's writer itself (`prebuilt_object::build`).
-    if dest == VirFor::Link && !velt_codegen_llvm::is_wasm(&target) {
+    // On WebAssembly too: only the executor's object on a JS host keeps its own writer and panic
+    // end (`prebuilt_object::build`); every other object calls the program's.
+    if dest == VirFor::Link {
         std_cache::prebuilt_export_calls_out(sess, &mut program);
     }
+    // For the stamp. Before the optimizer: what reaches nothing that counts is known by its
+    // functions' names (std's writer, a lock's waits, a harness's other files), which the inliner
+    // takes away; and before the std cache, whose declarations hide what their functions reach.
+    // Set either way: an earlier compile on this session must not leave its answer for this one.
+    sess.reaches = (dest == VirFor::Link).then(|| outside::reaches(&program));
     // The std cache (#1728), around the optimizer. A generator host stays whole:
     // `check_generator_host` looks through its code.
     let std_use = match dest == VirFor::Link && !sess.generator_build {

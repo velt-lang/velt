@@ -153,6 +153,11 @@ pub(crate) fn static_data(
             byte_run(&data.bytes)
         ));
     }
+    // LLVM and the linker may merge equal constants only where no code compares their address.
+    let unnamed = match data.address_free {
+        true => " unnamed_addr",
+        false => "",
+    };
     if data.relocs.is_empty() {
         let bytes: &[u8] = if data.bytes.is_empty() {
             &[0]
@@ -160,14 +165,14 @@ pub(crate) fn static_data(
             &data.bytes
         };
         return Ok(format!(
-            "{name} = {linkage} unnamed_addr constant {}, align {align}\n",
+            "{name} = {linkage}{unnamed} constant {}, align {align}\n",
             byte_run(bytes)
         ));
     }
     let (types, values) = relocated_fields((program, names), data, wide_pointer_slots)
         .map_err(|e| format!("codegen: static #{index}: {e}"))?;
     Ok(format!(
-        "{name} = {linkage} unnamed_addr constant <{{ {} }}> <{{ {} }}>, align {align}\n",
+        "{name} = {linkage}{unnamed} constant <{{ {} }}> <{{ {} }}>, align {align}\n",
         types.join(", "),
         values.join(", ")
     ))

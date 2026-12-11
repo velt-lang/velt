@@ -10,7 +10,7 @@
 //! run them too; and then each again in release, for the same two CPUs, which stores the objects
 //! of the std functions marked `@noInline` that release builds link (`std_cache::no_inline`).
 //! With clang it then compiles the object of every prebuilt hook module (`std_cache::prebuilt`),
-//! and the executor in Velt's for each WebAssembly target that runs it (`WASM_HOOK_TARGETS`),
+//! and those WebAssembly builds link for each WebAssembly target (`WASM_HOOK_TARGETS`),
 //! the cache lacks, whether a warm-up program calls its hooks or not.
 //! A marker per
 //! toolchain (`<cache>/warm/<key>`) makes later runs return at once, also after a run where some
@@ -129,6 +129,19 @@ pub fn hooks_command(out: &Path, target: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
+/// `velt cache std-snapshot --out <dir>`: the snapshot of every std file this `velt` finds, for
+/// its version, in `<dir>/std.snapshot` (velt_loader `std_snapshot.rs`).
+pub fn std_snapshot_command(out: &Path) -> Result<(), String> {
+    let std_root = velt_loader::std_root().ok_or("no std root")?;
+    let version = crate::build_cache::version_identity();
+    let n = velt_loader::write_shipped_std_snapshot(&std_root, version, out)?;
+    eprintln!(
+        "velt: wrote the snapshot of {n} std files to {}",
+        out.join("std.snapshot").display()
+    );
+    Ok(())
+}
+
 /// What a warm-up that had failures says: the programs that did not compile, then the prebuilt
 /// hook modules; `None` without either.
 fn failures(programs: &[String], hooks: &[String]) -> Option<String> {
@@ -153,9 +166,10 @@ fn failures(programs: &[String], hooks: &[String]) -> Option<String> {
 /// object is the default CPU's, which a release build without `--cpu` links too).
 const HOOK_BUILDS: [(bool, Option<&str>); 2] = [(true, Some("native")), (false, None)];
 
-/// The WebAssembly targets whose prebuilt objects `velt cache warm` stores too: the executor in
-/// Velt's (velt_common `std_hooks/prebuilt.rs` `EXECUTOR`), which every async program built for
-/// one links, one object for debug and release builds alike (the target's default CPU).
+/// The WebAssembly targets whose prebuilt objects `velt cache warm` stores too: what builds for
+/// one link (velt_common `std_hooks/prebuilt.rs` `for_target`), among them the executor in
+/// Velt's (`EXECUTOR`), each one object for debug and release builds alike (the target's default
+/// CPU).
 const WASM_HOOK_TARGETS: &[&str] = &["wasm32-wasip1", "wasm32-unknown-unknown"];
 
 /// Compile and store the object of every prebuilt hook module the cache lacks

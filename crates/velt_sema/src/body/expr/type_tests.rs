@@ -13,7 +13,7 @@ use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use super::eval_effects::Effects;
-use crate::body::places::is_place;
+use crate::body::places::quiet_place;
 use crate::body::{FnCx, Want};
 use crate::ctx::{Ctx, Item};
 use crate::hir::{self, DefId, ExprKind as H, Nothing, PatKind as P, TyId, TyKind};
@@ -48,6 +48,11 @@ impl FnCx<'_, '_> {
             return self.error_expr(span);
         }
         let s = self.param_as_any(s);
+        self.unset_typeof(s, span)
+    }
+
+    /// `typeof` of the operand `s` (`typeof_value`, after its checks).
+    pub(super) fn typeof_of(&mut self, s: hir::Expr, span: Span) -> hir::Expr {
         let str_ = self.cx.ty.str_;
         let sty = s.ty;
         // A read narrowed to no member (`never`) stops before it has a type to name.
@@ -73,7 +78,7 @@ impl FnCx<'_, '_> {
         }
         if inner == sty && self.cx.union_def(sty).is_none() {
             let tag = self.str_lit(self.cx.typeof_tag(sty), span);
-            if is_place(&s)
+            if quiet_place(&s)
                 && !self.read_through_view(&s)
                 && !crate::ctor_reads::kept_field_read(self.cx, &s)
             {
@@ -112,19 +117,14 @@ impl FnCx<'_, '_> {
         self.mk(kind, str_, span)
     }
 
-    /// `typeof e === tag` (`negate`: `!==`).
-    pub(crate) fn typeof_test(
+    /// `typeof s === tag` of the checked operand `s` (unset_tests.rs `typeof_test`).
+    pub(super) fn typeof_test_of(
         &mut self,
-        operand: &ast::Expr,
+        s: hir::Expr,
         tag: &str,
         negate: bool,
         span: Span,
     ) -> hir::Expr {
-        if let Some(h) = self.global_typeof_test(operand, tag, negate, span) {
-            return h;
-        }
-        let s = self.type_test_operand(operand);
-        let s = self.param_as_any(s);
         if self.cx.dynamic(s.ty).is_some() {
             let str_ = self.cx.ty.str_;
             let t = self.intrinsic(hir::Intrinsic::AnyTypeof, vec![s], str_, span);

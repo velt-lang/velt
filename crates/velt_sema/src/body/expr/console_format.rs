@@ -7,8 +7,8 @@
 //! evaluated before any is converted: when a conversion may run the program's code
 //! (`toString()`, `valueOf()`, `toJSON()`), the arguments are evaluated into temporaries first.
 //! velt_vir's console lowering splits the literal again and writes the pieces
-//! (`lower/console_format.rs`). A format string that is not a literal is printed as it is,
-//! followed by the other arguments: Node would read its specifiers.
+//! (`lower/console_format.rs`). A format string that is not a literal is read as the program
+//! runs (`console_format_value.rs`).
 
 use velt_common::std_hooks::{hook_index as ix, Hook, HOOKS};
 use velt_common::Span;
@@ -18,7 +18,7 @@ use crate::any::Dynamic;
 use crate::body::FnCx;
 use crate::collect::{lookup_method, Found};
 use crate::console_format::{literal_text, split, Piece, BUILTIN_CLASSES};
-use crate::hir::{self, DefId, ExprKind as H, Intrinsic, TyId, TyKind};
+use crate::hir::{self, DefId, ExprKind as H, Intrinsic, LitValue, TyId, TyKind};
 
 /// std's `%s` of an `any` (std/prelude/console_format.velt).
 const STRING_FN: &Hook = &HOOKS[ix::console_string];
@@ -54,8 +54,25 @@ impl FnCx<'_, '_> {
     ) -> Result<hir::Expr, hir::Expr> {
         // What the lowering sees (console.rs asks `literal_text` of the same expression).
         let p = self.print_value(first, h);
+        // A constant initialized with a string literal (`const fmt = "n=%d"`), or a variable of a
+        // string literal type, holds that text: formatted as the literal, when compiling.
+        let constant = match &first.kind {
+            ast::ExprKind::Ident(id) => self.const_lit(id).and_then(|l| match l.lit {
+                ast::Lit::Str(s) => Some(s),
+                _ => None,
+            }),
+            _ => None,
+        };
+        let p = match (&p.kind, constant, self.cx.lit_value(p.ty)) {
+            (H::Local(..) | H::Global(..), Some(s), _)
+            | (H::Local(..) | H::Global(..), None, Some(LitValue::Str(s))) => {
+                self.str_lit(&s, p.span)
+            }
+            _ => p,
+        };
         let Some(fmt) = literal_text(&p).map(str::to_string) else {
-            return Err(p);
+            // A string known only as the program runs (`console_format_value.rs`).
+            return self.console_format_value(intr, first, p, more, span);
         };
         let Some(parts) = split(&fmt, more.len()) else {
             return Err(p);

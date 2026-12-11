@@ -8,7 +8,8 @@
 #   lib/hooks/<host>/*.{o,manifest} (the prebuilt hook modules' objects)
 #   lib/wasm32-unknown-unknown/libvelt_rt_wasm.a (the runtime WebAssembly programs and Workers link)
 # and the target packs dist/velt-<version>-target-<triple>.tar.gz (`velt target add`): this host's
-# runtime and kit, and on Linux <arch>-unknown-linux-musl's.
+# runtime and kit, on Linux <arch>-unknown-linux-musl's, and on x86_64 Linux wasm32-wasip1's (its
+# runtime and wasi-libc, so a toolchain builds for WASI without Rust).
 #   std/** (without its *.test.velt files)  share/velt/lldb/velt_lldb.py  share/velt/warm/*.velt  README.md  LICENSE-MIT  LICENSE-APACHE  NOTICE
 #
 # Usage: scripts/package.sh [--std-dir <dir>] [--skip-build] [--no-archive] [--lld <path>]
@@ -51,6 +52,9 @@ fi
 
 case "$host" in *linux-gnu*) ;; *) musl=0 ;; esac
 musl_target="${host%%-*}-unknown-linux-musl"
+# One host builds the WASI pack, which is the same for every host.
+wasi=0
+[ "$host" = x86_64-unknown-linux-gnu ] && wasi=1
 
 if [ "$build" = 1 ]; then
     echo "building release velt + velt-launcher + velt_rt + velt_rt_shared + velt-kit..."
@@ -66,6 +70,11 @@ if [ "$build" = 1 ]; then
             export "$cc_var=musl-gcc"
         fi
         cargo build --release -p velt_rt --target "$musl_target" --manifest-path "$repo/Cargo.toml"
+    fi
+    if [ "$bundled" = 1 ] && [ "$wasi" = 1 ]; then
+        echo "building the WASI runtime..."
+        rustup target add wasm32-wasip1
+        cargo build --release -p velt_rt_wasm --target wasm32-wasip1 --manifest-path "$repo/Cargo.toml"
     fi
 fi
 
@@ -108,6 +117,11 @@ if [ -d "$std_dir" ]; then
     # lib/hooks/<target>, so that a first build links them without `velt cache warm`. It needs
     # clang, as that does, and a module that does not compile fails the packaging.
     env -u VELT_STD VELT_BUILD_CACHE=off "$out/bin/velt" cache hooks --out "$out/lib/hooks"
+    # The host of std's JSON generators (veltc generate/shipped.rs), so that a first build using
+    # JSON does not compile and link one.
+    env -u VELT_STD VELT_BUILD_CACHE=off "$out/bin/velt" cache generator-host --out "$out/lib/generate-host"
+    # std's parsed files (velt_loader std_snapshot.rs), so that a first build does not parse std.
+    env -u VELT_STD VELT_BUILD_CACHE=off "$out/bin/velt" cache std-snapshot --out "$out/lib/std-snapshot"
 else
     echo "warning: no std sources at $std_dir; shipping an empty std/ (pass --std-dir)" >&2
 fi
@@ -161,6 +175,17 @@ if [ "$bundled" = 1 ]; then
         cp "$repo/crates/velt_link/kit/licenses/musl-COPYRIGHT.txt" "$packs/$musl_target/COPYRIGHT"
         # libunwind.a, crtbegin.o and crtend.o are LLVM's.
         cp "$repo/crates/velt_link/kit/licenses/LLVM-LICENSE.txt" "$packs/$musl_target/LLVM-LICENSE.txt"
+    fi
+    if [ "$wasi" = 1 ]; then
+        # No link kit (wasm-ld links it): the runtime, and wasi-libc's crt1-command.o and libc.a
+        # from rustup's copy (velt_link wasm.rs looks for them beside the runtime).
+        wasi_pack="$packs/wasm32-wasip1"
+        wasi_libc="$(rustc --print sysroot)/lib/rustlib/wasm32-wasip1/lib/self-contained"
+        mkdir -p "$wasi_pack"
+        cp "$target_dir/wasm32-wasip1/release/libvelt_rt_wasm.a" "$wasi_libc/crt1-command.o" \
+            "$wasi_libc/libc.a" "$wasi_pack/"
+        cp "$repo/crates/velt_link/kit/licenses/wasi-libc-LICENSE.txt" "$wasi_pack/LICENSE-wasi-libc.txt"
+        cp "$repo/crates/velt_link/kit/licenses/musl-COPYRIGHT.txt" "$wasi_pack/COPYRIGHT"
     fi
     for pack in "$packs"/*; do
         triple=$(basename "$pack")

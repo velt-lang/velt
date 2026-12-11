@@ -479,14 +479,14 @@ fn the_workflows_pass_the_scope_and_the_extras() {
     ] {
         assert!(ci.contains(&want), "ci.yml lacks `{want}`");
     }
-    // The golden build and every shard.
+    // The golden build, every shard and every VIR identity shard.
     for want in [
         format!("{SCOPE_VAR}: ${{{{ inputs.scope }}}}"),
         format!("{EXTRA_VAR}: ${{{{ inputs.extra }}}}"),
     ] {
         assert_eq!(
             goldens.matches(&want).count(),
-            2,
+            3,
             "queue-goldens.yml: `{want}`"
         );
     }

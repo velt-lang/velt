@@ -1,0 +1,25 @@
+// An unset array field's `undefined` box (#4320) converted to a string, from the field, a local
+// copy and a returned value: a template, `+` and `String` give `undefined`, as in Node (they gave
+// the empty string); as an element it is empty text, as Node joins it (a template and `join`).
+function same(a: number[]): number[] {
+  return a;
+}
+function probe(x: H): void {
+  const l = x.a;
+  console.log(`${x.a}|${l}|${same(x.a)}`);
+  console.log("v=" + x.a, "v=" + l);
+  console.log(String(x.a), String(same(l)));
+  console.log(`${[[1], x.a]}`);
+  console.log([l, l].join("-"), [[7], x.a].join());
+}
+function dyn(x: any): void {}
+class H {
+  a: number[];
+  constructor() {
+    probe(this);
+    this.a = [1];
+  }
+}
+console.log("start");
+dyn(new H());
+console.log("end");

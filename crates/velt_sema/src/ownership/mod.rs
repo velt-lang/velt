@@ -21,6 +21,7 @@ mod exclusive;
 pub(crate) use exclusive::code_written;
 mod finish;
 mod fn_values;
+mod hidden_entries;
 mod infer;
 mod kept_fns;
 mod local_async;
@@ -40,10 +41,11 @@ pub(crate) use cells::{
     Unshareable, NESTED_ASSIGN,
 };
 pub(crate) use exclusive::check_exclusive;
+pub(crate) use hidden_entries::sync_hidden_entries;
 pub(crate) use infer::infer_modes;
 pub(crate) use kept_fns::KeptFns;
 pub(crate) use local_async::{
-    check_crossing_changes, infer_local_async, record_changed_captures, Crossing,
+    check_crossing_changes, infer_local_async, record_changed_captures, subclasses_from, Crossing,
 };
 pub(crate) use local_closures::{demote_local_closures, held_closures, held_closures_by};
 pub(crate) use locked::{check_locked, WeakCrossings};

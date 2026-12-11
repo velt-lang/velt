@@ -1,0 +1,27 @@
+// A closure that settles a promise, returned by a generic function the program calls only through a function value: every `resolve` here runs on its own task,
+// so the value takes nothing across, and the async closure in it may capture a generator (#379;
+// `errors/async_closure_settles_from_value_result` is the same program with `resolve` held by a spawned task).
+async function* gen(): AsyncGenerator<string> {
+  yield "a";
+}
+
+class Job {
+  constructor(public run: () => Promise<void>) {}
+}
+
+function relay<T>(settle: (x: unknown) => void): (x: T) => void {
+  return (x: T) => {
+    settle(x);
+  };
+}
+
+const chunks = gen();
+const { promise, resolve } = Promise.withResolvers<unknown>();
+const r: (settle: (x: unknown) => void) => (x: Job) => void = relay;
+const f = r(resolve);
+f(
+  new Job(async () => {
+    console.log((await chunks.next()).value);
+  }),
+);
+await ((await promise) as Job).run();

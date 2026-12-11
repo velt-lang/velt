@@ -179,6 +179,21 @@ impl FnLower<'_, '_> {
 
     /// `let <pattern> = init;` (irrefutable): the value is owned by a hidden local.
     pub(super) fn let_pat(&mut self, pat: &Pat, init: &hir::Expr) {
+        if let hir::PatKind::Binding(l, _) = pat.kind {
+            self.note_let_deref(l, init);
+        }
+        if let hir::PatKind::Array { .. } | hir::PatKind::Tuple(_) = pat.kind {
+            self.note_unset_use(init, super::unset_reads::UnsetUse::Destructure);
+            // Node names a variable (`l is not iterable`), and nothing else.
+            let local = matches!(init.kind, hir::ExprKind::Local(..));
+            self.check_undefined_path(init, |name| match local {
+                true => format!("TypeError: {name} is not iterable"),
+                false => super::undefined_array::NOT_ITERABLE.to_string(),
+            });
+        }
+        if let hir::PatKind::Adt { fields } = &pat.kind {
+            self.test_destructured(init, fields);
+        }
         if self.frozen_map_entry(pat, init) {
             return;
         }
@@ -249,11 +264,21 @@ impl FnLower<'_, '_> {
         }
         let s = self.copy_to_temp(v, vt);
         let sp = Place::local(s);
+        // A counted value is released whole (bindings out of it are shares, `drop_rest`): owned
+        // while the pattern binds too, so that an error leaving it (a typed proxy's `get` trap
+        // throwing, #4396) releases it.
+        let whole = self.cx.counted(ty);
+        if whole {
+            self.own_place(sp.clone(), ty);
+        }
         let outer = std::mem::replace(&mut self.stable_binds, stable);
         let outer_copy = std::mem::replace(&mut self.binds_copy, true);
         self.bind_pat(pat, &sp, ty, true);
         self.binds_copy = outer_copy;
         self.stable_binds = outer;
+        if whole {
+            self.take_temp(&sp);
+        }
         self.own_rest(sp, ty, Rc::new(pat.clone()));
     }
 }

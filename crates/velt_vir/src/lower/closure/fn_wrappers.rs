@@ -31,13 +31,27 @@ use crate::vir::{
 };
 
 /// The field of a wrapper's environment saying what the wrapped value is (`KIND_*`).
-const KIND: u32 = 3;
+pub(super) const KIND: u32 = 3;
 /// The field of a wrapper's environment holding the value it wraps.
-const WRAPPED: u32 = 4;
+pub(super) const WRAPPED: u32 = 4;
 /// The wrapped value is a function value.
 const KIND_FN: i128 = 0;
 /// The wrapped value is an `any`.
 const KIND_ANY: i128 = 1;
+/// The wrapped value is a rest function the wrapper calls with no arguments
+/// (`hir::FnWrapped::Rest`): followed as `KIND_FN` is.
+pub(super) const KIND_REST: i128 = 2;
+/// Not a wrapper: an arrow (or a method value's closure) hidden into a type listing fewer
+/// parameters than it takes (`hir::FnWrapped::Hidden`, #4681). Its environment holds the code of
+/// its rest entry where a wrapper's holds the wrapped value (`{ entry code, 0 }`), and its
+/// captures after that; the entry runs on that environment (rest_unwrap.rs). A root for `===`.
+pub(super) const KIND_HIDDEN: i128 = 3;
+/// A wrapper (`KIND_FN`, followed as it is) of a function taking parameters the wrapper's type
+/// doesn't list (`hir::FnWrapped::HiddenLocal`, `HiddenFn`, #4681), whose environment holds the
+/// code of its rest entry after the wrapped value (`{ entry code, 0 }`, `ENTRY`).
+pub(super) const KIND_HIDDEN_WRAP: i128 = 4;
+/// The field of a hidden wrapper's environment holding its rest entry's code (`KIND_HIDDEN_WRAP`).
+pub(super) const ENTRY: u32 = 5;
 
 /// The class id word of the `any` table of a function type in a program whose wrappers keep the
 /// identity: its values are `{ code, env }`.
@@ -57,8 +71,12 @@ pub(in crate::lower) enum Wrapper {
     Captured,
     /// Its one capture, the `any` it calls.
     CapturedAny,
+    /// Its one capture, the rest function it calls with no arguments (`KIND_REST`).
+    Rest,
     /// The value of the module-level function it calls by name (not a capture).
     Named(DefId, Vec<TyId>),
+    /// Not a wrapper: a hidden arrow or method value whose rest entry is `.0` (`KIND_HIDDEN`).
+    Hidden(DefId),
 }
 
 impl Cx<'_> {
@@ -75,7 +93,7 @@ impl Cx<'_> {
             // The wrapper's one capture is the local sema recorded, by construction; its number
             // is not compared: for a wrapper made in a closure's body (`() => h(g)`), the
             // capture's number differs from the one recorded (#2687's `std/events_identity`).
-            FnWrapped::Local(_) => {
+            FnWrapped::Local(_) | FnWrapped::Rest(_) | FnWrapped::HiddenLocal(..) => {
                 let [c] = f.captures.as_slice() else {
                     return None;
                 };
@@ -83,31 +101,91 @@ impl Cx<'_> {
                 if c.mode != PassMode::Owned || local.boxed {
                     return None;
                 }
+                let rest = matches!(w, FnWrapped::Rest(_));
                 match self.kind(local.ty) {
+                    TyKind::FnPtr { .. } if rest => Some(Wrapper::Rest),
                     TyKind::FnPtr { .. } | TyKind::Closure(_) => Some(Wrapper::Captured),
-                    _ if self.is_dynamic(local.ty) => Some(Wrapper::CapturedAny),
+                    _ if self.is_dynamic(local.ty) && !rest => Some(Wrapper::CapturedAny),
                     _ => None,
                 }
             }
-            FnWrapped::Fn(d, targs) => f
+            FnWrapped::Fn(d, targs) | FnWrapped::HiddenFn(d, targs, _) => f
                 .captures
                 .is_empty()
                 .then(|| Wrapper::Named(*d, targs.clone())),
+            FnWrapped::Hidden(e) => {
+                self.same_entry_captures(def, *e);
+                Some(Wrapper::Hidden(*e))
+            }
+            FnWrapped::Entry(_) => None,
         }
     }
 
-    /// [`Cx::fn_wrapper`] in a program whose wrappers keep the identity (module docs).
-    pub(in crate::lower) fn marked_wrapper(&self, def: DefId) -> Option<Wrapper> {
-        match self.boxing.fn_wrappers {
-            true => self.fn_wrapper(def),
-            false => None,
+    /// The rest entry of wrapper `def` of a function taking parameters its type doesn't list
+    /// (`KIND_HIDDEN_WRAP`), in a program that tests for rest wrappers.
+    pub(in crate::lower) fn wrapper_entry(&self, def: DefId) -> Option<DefId> {
+        let e = match self.hir.fn_wrappers.get(&def)? {
+            FnWrapped::HiddenLocal(_, e) | FnWrapped::HiddenFn(_, _, e) => *e,
+            _ => return None,
+        };
+        if !self.boxing.rest_wrappers || self.fn_wrapper(def).is_none() {
+            return None;
         }
+        self.same_entry_captures(def, e);
+        Some(e)
+    }
+
+    /// The rest entry `e` of closure `def` runs on its environment: it captures alike (sema
+    /// `hidden_entry.rs`, ownership's `sync_hidden_entries`).
+    fn same_entry_captures(&self, def: DefId, e: DefId) {
+        let caps = |f: &velt_sema::hir::FnDef| -> Vec<(PassMode, TyId, bool)> {
+            (f.captures.iter())
+                .map(|c| {
+                    let l = &f.body.locals[c.inner.0 as usize];
+                    (c.mode, l.ty, l.boxed)
+                })
+                .collect()
+        };
+        if caps(self.fn_def(def)) != caps(self.fn_def(e)) {
+            super::super::ice("a rest entry captures otherwise than its closure");
+        }
+    }
+
+    /// [`Cx::fn_wrapper`] in a program whose wrappers keep the identity (module docs), or a rest
+    /// wrapper, a hidden arrow or a wrapper with a rest entry in one that tests for them
+    /// (`Boxing::rest_wrappers`; a hidden arrow in no other).
+    pub(in crate::lower) fn marked_wrapper(&self, def: DefId) -> Option<Wrapper> {
+        let rest = self.boxing.rest_wrappers;
+        let w = self.fn_wrapper(def)?;
+        let marked = match (self.boxing.fn_wrappers, rest) {
+            (true, _) => rest || !matches!(w, Wrapper::Hidden(_)),
+            (false, true) => {
+                matches!(w, Wrapper::Rest | Wrapper::Hidden(_)) || self.wrapper_entry(def).is_some()
+            }
+            (false, false) => false,
+        };
+        marked.then_some(w)
+    }
+
+    /// [`Cx::marked_wrapper`] whose environment layout closure `def` has: a hidden arrow's rest
+    /// entry runs on that arrow's environment.
+    fn layout_wrapper(&self, def: DefId) -> Option<Wrapper> {
+        match self.hir.fn_wrappers.get(&def) {
+            Some(FnWrapped::Entry(h)) => self.marked_wrapper(*h),
+            _ => self.marked_wrapper(def),
+        }
+    }
+
+    /// Do some function values carry the wrapper bit (`marked_wrapper`)?
+    pub(in crate::lower) fn tags_envs(&self) -> bool {
+        self.boxing.fn_wrappers || self.boxing.rest_wrappers
     }
 
     /// The header fields of closure `def`'s environment in front of its captures: drop, clone
     /// and transfer entries, and a marked wrapper's kind.
     pub(in crate::lower) fn env_header(&self, def: DefId) -> u32 {
-        match self.marked_wrapper(def) {
+        match self.layout_wrapper(def) {
+            Some(Wrapper::Hidden(_)) => WRAPPED + 1,
             Some(_) => WRAPPED,
             None => super::ENV_HEADER,
         }
@@ -116,17 +194,43 @@ impl Cx<'_> {
     /// The fields closure `def`'s environment has in front of its captures (layout.rs), and
     /// the ones after them.
     pub(in crate::lower) fn wrapper_env_fields(&mut self, def: DefId) -> (Vec<Ty>, Vec<Ty>) {
-        let header = vec![Ty::Ptr; self.env_header(def) as usize];
-        let after = match self.marked_wrapper(def) {
-            Some(Wrapper::Named(..)) => vec![Ty::Agg(self.closure_agg())],
+        let mut header = vec![Ty::Ptr; WRAPPED.min(self.env_header(def)) as usize];
+        let ca = Ty::Agg(self.closure_agg());
+        let mut after = match self.layout_wrapper(def) {
+            Some(Wrapper::Named(..)) => vec![ca],
+            Some(Wrapper::Hidden(_)) => {
+                header.push(ca);
+                vec![]
+            }
             _ => vec![],
         };
+        // A hidden wrapper's entry, after its one capture or named function's value.
+        let of = match self.hir.fn_wrappers.get(&def) {
+            Some(FnWrapped::Entry(w)) => *w,
+            _ => def,
+        };
+        if self.wrapper_entry(of).is_some() {
+            after.push(ca);
+        }
         (header, after)
+    }
+
+    /// The layout of a hidden wrapper's environment (`KIND_HIDDEN_WRAP`): the header, the wrapped
+    /// value and the entry.
+    pub(super) fn hidden_wrapper_env_agg(&mut self) -> AggId {
+        if let Some(a) = self.lay.fn_hidden_wrapper_env {
+            return a;
+        }
+        let ca = Ty::Agg(self.closure_agg());
+        let fields = [Ty::Ptr, Ty::Ptr, Ty::Ptr, Ty::Ptr, ca, ca];
+        let a = self.new_agg("fn hidden wrapper env".into(), &fields);
+        self.lay.fn_hidden_wrapper_env = Some(a);
+        a
     }
 
     /// The layout every wrapper's environment starts with: the header and the wrapped value (a
     /// function value or an `any`, two words either way).
-    fn wrapper_env_agg(&mut self) -> AggId {
+    pub(super) fn wrapper_env_agg(&mut self) -> AggId {
         if let Some(a) = self.lay.fn_wrapper_env {
             return a;
         }
@@ -162,8 +266,22 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
     /// Record that closure `def` is made, when it is a wrapper (`Boxing::fn_wrappers`).
     pub(in crate::lower) fn note_wrapper_made(&mut self, def: DefId) {
-        if self.cx.fn_wrapper(def).is_some() {
-            self.cx.note_fn_wrapper();
+        match self.cx.fn_wrapper(def) {
+            Some(Wrapper::Rest) => {
+                self.cx.note_fn_wrapper();
+                self.cx.note_rest_wrapper();
+            }
+            Some(Wrapper::Hidden(_)) => self.cx.note_rest_wrapper(),
+            Some(_) => {
+                self.cx.note_fn_wrapper();
+                if matches!(
+                    self.cx.hir.fn_wrappers.get(&def),
+                    Some(FnWrapped::HiddenLocal(..) | FnWrapped::HiddenFn(..))
+                ) {
+                    self.cx.note_rest_wrapper();
+                }
+            }
+            None => {}
         }
     }
 
@@ -173,21 +291,42 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let Some(w) = self.cx.marked_wrapper(def) else {
             return;
         };
+        let entry = self.cx.wrapper_entry(def);
         let kind = match w {
             Wrapper::CapturedAny => KIND_ANY,
+            Wrapper::Rest => KIND_REST,
+            Wrapper::Hidden(_) => KIND_HIDDEN,
+            _ if entry.is_some() => KIND_HIDDEN_WRAP,
             _ => KIND_FN,
         };
         self.assign(
             proj(base, Proj::Field(KIND)),
             Rvalue::Use(cint(kind, Ty::Ptr)),
         );
-        if let Wrapper::Named(d, targs) = w {
-            let targs: Vec<TyId> = targs.iter().map(|&t| self.sub(t)).collect();
-            let thunk = self.cx.func(Work::Thunk(ThunkKind::Env(None), d, targs));
-            let ca = self.cx.closure_agg();
-            let v = Rvalue::Aggregate(ca, vec![cfunc(thunk), cint(0, Ty::Ptr)]);
-            self.assign(proj(base, Proj::Field(WRAPPED)), v);
+        let ca = self.cx.closure_agg();
+        if let Some(e) = entry {
+            let v = Rvalue::Aggregate(ca, vec![self.entry_code(e), cint(0, Ty::Ptr)]);
+            self.assign(proj(base, Proj::Field(ENTRY)), v);
         }
+        let code = match w {
+            Wrapper::Named(d, targs) => {
+                let targs: Vec<TyId> = targs.iter().map(|&t| self.sub(t)).collect();
+                cfunc(self.cx.func(Work::Thunk(ThunkKind::Env(None), d, targs)))
+            }
+            Wrapper::Hidden(e) => self.entry_code(e),
+            _ => return,
+        };
+        let v = Rvalue::Aggregate(ca, vec![code, cint(0, Ty::Ptr)]);
+        self.assign(proj(base, Proj::Field(WRAPPED)), v);
+    }
+
+    /// The code of rest entry `e`, instantiated as its closure is (it shares its generics).
+    fn entry_code(&mut self, e: DefId) -> Operand {
+        let targs = self.targs.clone();
+        cfunc(match self.cx.fn_def(e).captures.is_empty() {
+            true => self.cx.func(Work::Thunk(ThunkKind::Env(None), e, targs)),
+            false => self.cx.func(Work::Fn(e, targs)),
+        })
     }
 
     /// The environment pointer `env` of a new value of closure `def`, with the wrapper bit when
@@ -203,14 +342,14 @@ impl<'c, 'h> FnLower<'c, 'h> {
     }
 
     /// The wrapper bit of the environment pointer `env`, as an `i64` (0 or 1).
-    fn env_bit(&mut self, env: Operand) -> Operand {
+    pub(super) fn env_bit(&mut self, env: Operand) -> Operand {
         let w = self.cast_to(env, Ty::Ptr, Ty::U64);
         let b = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::BitAnd, w, cint(1, Ty::U64)));
         self.cast_to(b, Ty::U64, Ty::I64)
     }
 
     /// `env` without the wrapper bit, which is `bit` (`env_bit`).
-    fn env_without(&mut self, env: Operand, bit: Operand) -> Operand {
+    pub(super) fn env_without(&mut self, env: Operand, bit: Operand) -> Operand {
         let neg = self.rvalue_temp(Ty::I64, Rvalue::Binary(BinOp::Sub, cint(0, Ty::I64), bit));
         self.rvalue_temp(Ty::Ptr, Rvalue::Binary(BinOp::PtrAdd, env, neg))
     }
@@ -218,7 +357,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// The environment pointer `env` with the wrapper bit taken off (in a program whose
     /// wrappers keep the identity; as it is in any other).
     pub(in crate::lower) fn untag_env(&mut self, env: Operand) -> Operand {
-        if !self.cx.boxing.fn_wrappers {
+        if !self.cx.tags_envs() {
             return env;
         }
         let bit = self.env_bit(env.clone());
@@ -230,7 +369,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     pub(in crate::lower) fn closure_env(&mut self, place: &Place) -> (Operand, Option<Operand>) {
         let env = Operand::Copy(proj(place, Proj::Field(1)));
         let env = self.rvalue_temp(Ty::Ptr, Rvalue::Use(env));
-        if !self.cx.boxing.fn_wrappers {
+        if !self.cx.tags_envs() {
             return (env, None);
         }
         let bit = self.env_bit(env.clone());
@@ -460,8 +599,14 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let base = proj(&ep, Proj::Deref(Ty::Agg(wa)));
         let kind = Operand::Copy(proj(&base, Proj::Field(KIND)));
         let any = cint(KIND_ANY, Ty::Ptr);
-        let is_any = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, kind, any));
-        self.branch(is_any, held, body);
+        let is_any = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, kind.clone(), any));
+        let other = self.new_block();
+        self.branch(is_any, held, other);
+        // A hidden arrow is no wrapper: the root, without the bit.
+        self.switch_to(other);
+        let hidden = cint(KIND_HIDDEN, Ty::Ptr);
+        let is_hidden = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, kind, hidden));
+        self.branch(is_hidden, strip, body);
         self.switch_to(body);
         let inner = Operand::Copy(proj(&base, Proj::Field(WRAPPED)));
         self.assign(cur.clone(), Rvalue::Use(inner));

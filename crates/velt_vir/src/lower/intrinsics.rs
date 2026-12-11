@@ -14,6 +14,19 @@ const STR: Ty = Ty::Agg(STR_AGG);
 impl FnLower<'_, '_> {
     pub(super) fn intrinsic(&mut self, i: Intrinsic, args: &[hir::Expr], ty: TyId) -> Operand {
         use Intrinsic as I;
+        // A spread's source: its length, after the `undefined` box's stop (undefined_array.rs).
+        if let (I::SpreadLen, [a, text @ ..]) = (i, args) {
+            self.check_undefined_spread(a, text.first());
+            // Of type `void`: the stop alone (`Array.from`'s source, sema consume.rs).
+            if self.cx.is_unit(ty) {
+                return super::unit();
+            }
+            return self.intrinsic(I::ArrayLen, &args[..1], ty);
+        }
+        // A method of a field a constructor may leave unset (`x.a.push(1)`, unset_reads.rs).
+        if let Some(a) = args.first() {
+            self.note_intrinsic_use(i, a);
+        }
         match (i, args) {
             (I::Yield, [a, rest @ ..]) => self.yield_value(a, rest.first(), ty),
             (I::GeneratorResume, [g]) => self.gen_resume(g),
@@ -34,6 +47,7 @@ impl FnLower<'_, '_> {
             ) => self.atomic_intrinsic(i, args, ty),
             (I::AtomicAddress, [a]) => self.atomic_address(a, ty),
             (I::AddressStore, [a, v]) => self.address_store(a, v),
+            (I::AddressCopy, [d, s, n]) => self.address_copy(d, s, n),
             (I::AddressArray, [a, n]) => {
                 // `{ data: address, len, cap: 0 }`: a buffer the array does not own, as a
                 // constant table's (lower/array). Empty, its address has bit 0 cleared: an odd
@@ -80,6 +94,8 @@ impl FnLower<'_, '_> {
                 self.array_value(ty, data, len, cap)
             }
             (I::PtrRead, [p, i]) => self.ptr_read(p, i, ty),
+            (I::CFunctionOf, [f]) => self.c_function_of(f, ty),
+            (I::CFunctionCall, all) => self.c_function_call(all, ty),
             (I::PtrWrite, [p, i, v]) => self.ptr_write(p, i, v),
             (I::CArrived, [v]) => self.c_arrived(v, ty),
             (I::FutPoll, [f, cx]) => self.fut_intrinsic(f, Some(cx)),
@@ -101,6 +117,7 @@ impl FnLower<'_, '_> {
             (I::PromiseAt, [f]) => self.promise_at(f, ty),
             (I::RawAlloc, [n]) => self.raw_alloc(n, ty),
             (I::RawFree, [p, n]) => self.raw_free(p, n),
+            (I::RawRealloc, [p, old, n]) => self.raw_realloc(p, old, n, ty),
             (I::ThreadLocalGet | I::ThreadLocalSet, _) => self.thread_local_intrinsic(i, args),
             (I::ContextFrame | I::ContextEnter | I::ContextLeave, _) => {
                 self.context_intrinsic(i, args, ty)
@@ -111,7 +128,7 @@ impl FnLower<'_, '_> {
             (I::GeneratorValue, [g]) => self.gen_value(g),
             (I::GeneratorReturn, [g]) => self.gen_return(g),
             (I::AsyncGeneratorValue, [g]) => self.gen_value(g),
-            (I::AsyncGeneratorDispose, [g]) => self.gen_return(g),
+            (I::AsyncGeneratorDispose, [g]) => self.gen_dispose(g),
             (I::AsyncGeneratorResume | I::AsyncGeneratorReturn, _) => {
                 crate::lower::ice("async generator resume/return outside `await`")
             }
@@ -345,7 +362,7 @@ impl FnLower<'_, '_> {
                 let v = self.expr(a);
                 let from = self.vty(a.ty);
                 let v = self.cast_to(v, from, Ty::I32);
-                self.call_rt(Rt::Exit, vec![v], None);
+                self.exit_process(v);
                 unit()
             }
             (I::Panic, [a]) => {
@@ -442,6 +459,8 @@ impl FnLower<'_, '_> {
             }
             (I::Freeze, [a]) => self.freeze_object(a),
             (I::IsFrozen, [a]) => self.is_frozen(a),
+            (I::IsRestWrapper, [a]) => self.is_rest_wrapper(a),
+            (I::RestOf, [a]) => self.rest_of(a, ty),
             (I::MayAlias, [a]) => {
                 let t = self.sub(a.ty);
                 Operand::Const(crate::vir::Const::Bool(!self.cx.unique_refs(t)), Ty::Bool)
@@ -692,7 +711,7 @@ impl FnLower<'_, '_> {
     fn finish_text(&mut self, buf: Operand, ty: TyId) -> Operand {
         let text = self.temp(Ty::Agg(STR_AGG));
         let tp = self.addr(Place::local(text));
-        self.call_rt(Rt::StrbufFinish, vec![buf, tp], None);
+        self.strbuf_finish_at(buf, tp);
         self.own_temp(text, ty);
         Operand::Copy(Place::local(text))
     }

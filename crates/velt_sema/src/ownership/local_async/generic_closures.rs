@@ -107,8 +107,10 @@ impl DynCalls {
     pub(super) fn finish(&mut self, cx: &Ctx) {
         let mut tys = vec![];
         let mut outside = Outside(&mut tys);
-        for info in cx.info.iter() {
-            match info {
+        // In a check by units, std's code the program has (`lazy_std::walks`), asked before a
+        // definition is read (reading decodes it).
+        for i in crate::body::lazy_std::walked(cx, cx.info.len()) {
+            match &cx.info[i] {
                 DefInfo::Global(gi) => {
                     if let Some(init) = &gi.init {
                         walk::expr(init, &mut outside);
@@ -125,7 +127,10 @@ impl DynCalls {
                 _ => {}
             }
         }
-        for def in cx.defs.iter().flatten() {
+        for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
+            let Some(def) = &cx.defs[i] else {
+                continue;
+            };
             match def {
                 Def::Global(gd) => walk::expr(&gd.init, &mut outside),
                 Def::Adt(a) => {

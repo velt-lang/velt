@@ -4,7 +4,7 @@
 // the printer writes them. The cases velt_rt's layout was tested with. Run by `velt test std/`.
 import { describe, expect, it } from "velt/test";
 import { strByteAt, strByteLen } from "velt/lang/intrinsics";
-import { fitsAsIs, layoutText } from "velt/lang/hooks/inspect_layout_text";
+import { fitsAsIs, fitsAsIsHidden, layoutText } from "velt/lang/hooks/inspect_layout_text";
 
 /** `text` laid out from byte 0, with the custom inspect ranges `atoms`. */
 function laid(text: string, atoms: u64[]): string {
@@ -12,23 +12,36 @@ function laid(text: string, atoms: u64[]): string {
   return strByteLen(s) == 0 ? text : s;
 }
 
-/** `fitsAsIs` counted byte by byte: at most 71 bytes, fewer than six commas, no line break. */
-function fitsSlowly(text: string, start: u64): bool {
+/**
+ * `fitsAsIs` counted byte by byte: at most 71 bytes, fewer than six commas, no line break, and
+ * for `fitsAsIsHidden` (`hidden`) fewer than four containers (`{ ` or `[ ` up to ` }` or ` ]`)
+ * nested.
+ */
+function fitsSlowly(text: string, start: u64, hidden: bool): bool {
   const end = strByteLen(text) as u64;
   if (end - start > 71) {
     return false;
   }
   let commas: u64 = 0;
+  let depth: u64 = 0;
+  let deepest: u64 = 0;
   for (let i = start; i < end; i++) {
     const c = strByteAt(text, i);
+    const next = i + 1 < end ? strByteAt(text, i + 1) : 0;
     if (c == 10) {
       return false;
     }
     if (c == 44) {
       commas += 1;
     }
+    if ((c == 123 || c == 91) && next == 32) {
+      depth += 1;
+      deepest = depth > deepest ? depth : deepest;
+    } else if (c == 32 && (next == 125 || next == 93) && depth > 0) {
+      depth -= 1;
+    }
   }
-  return commas < 6;
+  return commas < 6 && (!hidden || deepest < 4);
 }
 
 describe("fitsAsIs", () => {
@@ -59,11 +72,25 @@ describe("fitsAsIs", () => {
       "ü\n",
       "\u00ff,\u0080,\u00ff,\u0080,\u00ff",
       "\u00ff,\u0080,\u00ff,\u0080,\u00ff,\u0080",
+      // Containers nested three and four deep (`%o`'s depth), the opening bytes in one word or
+      // across a word boundary as the start moves; opening bytes that open nothing (`[length]`,
+      // `[Getter]`) or close between them, and `{ ` in a string, which counts too.
+      "[ [ [ 1 ] ] ]",
+      "[ [ [ [ 1 ] ] ] ]",
+      "{ a: { b: { c: { d: 1 } } } }",
+      "{ a: { b: { c: 1 } }, d: { e: 2 } }",
+      "[ [ 1 ], [ 2 ], [ 3 ], [ 4 ] ]",
+      "[ [ [ 1, [length]: 1 ], [length]: 1 ] ]",
+      "{ g: [Getter], h: [Setter], [k]: [Getter/Setter] }",
+      "{ s: '{ [ { [' }",
+      "{ s: '[ [ [ [' }",
+      "[[[[[[1]]]]]]",
     ];
     for (let k: u64 = 0; k < 16; k++) {
       for (const body of bodies) {
         const text = "p".repeat(k as i64) + body;
-        expect(fitsAsIs(text, k)).toBe(fitsSlowly(text, k));
+        expect(fitsAsIs(text, k)).toBe(fitsSlowly(text, k, false));
+        expect(fitsAsIsHidden(text, k)).toBe(fitsSlowly(text, k, true));
       }
     }
   });
@@ -309,6 +336,61 @@ describe("layoutText", () => {
     const text = head + atom + " }";
     expect(laid(text, [at, at + (strByteLen(atom) as u64)])).toBe(
       "{\n  big: ArrayBuffer {\n    [Uint8Contents]: <00 00>,\n    [byteLength]: 2\n  }\n}",
+    );
+  });
+
+  it("%o's 102 numbers right-align, ending in [length]", () => {
+    expect(
+      laid(
+        "[ 0, 7, 14, 21, 28, 35, 42, 49, 56, 63, 70, 77, 84, 91, 98, 105, 112, 119, 126, 133, 140, 147, 154, 161, 168, 175, 182, 189, 196, 203, 210, 217, 224, 231, 238, 245, 252, 259, 266, 273, 280, 287, 294, 301, 308, 315, 322, 329, 336, 343, 350, 357, 364, 371, 378, 385, 392, 399, 406, 413, 420, 427, 434, 441, 448, 455, 462, 469, 476, 483, 490, 497, 504, 511, 518, 525, 532, 539, 546, 553, 560, 567, 574, 581, 588, 595, 602, 609, 616, 623, 630, 637, 644, 651, 658, 665, 672, 679, 686, 693, ... 2 more items, [length]: 102 ]",
+        [],
+      ),
+    ).toBe(
+      "[\n                 0,   7,  14,  21,\n                28,  35,  42,  49,\n                56,  63,  70,  77,\n                84,  91,  98, 105,\n               112, 119, 126, 133,\n               140, 147, 154, 161,\n               168, 175, 182, 189,\n               196, 203, 210, 217,\n               224, 231, 238, 245,\n               252, 259, 266, 273,\n               280, 287, 294, 301,\n               308, 315, 322, 329,\n               336, 343, 350, 357,\n               364, 371, 378, 385,\n               392, 399, 406, 413,\n               420, 427, 434, 441,\n               448, 455, 462, 469,\n               476, 483, 490, 497,\n               504, 511, 518, 525,\n               532, 539, 546, 553,\n               560, 567, 574, 581,\n               588, 595, 602, 609,\n               616, 623, 630, 637,\n               644, 651, 658, 665,\n               672, 679, 686, 693,\n  ... 2 more items,\n  [length]: 102\n]",
+    );
+  });
+
+  it("%o's 101 numbers left-align: the one more item may be no number", () => {
+    expect(
+      laid(
+        "[ 0, 7, 14, 21, 28, 35, 42, 49, 56, 63, 70, 77, 84, 91, 98, 105, 112, 119, 126, 133, 140, 147, 154, 161, 168, 175, 182, 189, 196, 203, 210, 217, 224, 231, 238, 245, 252, 259, 266, 273, 280, 287, 294, 301, 308, 315, 322, 329, 336, 343, 350, 357, 364, 371, 378, 385, 392, 399, 406, 413, 420, 427, 434, 441, 448, 455, 462, 469, 476, 483, 490, 497, 504, 511, 518, 525, 532, 539, 546, 553, 560, 567, 574, 581, 588, 595, 602, 609, 616, 623, 630, 637, 644, 651, 658, 665, 672, 679, 686, 693, ... 1 more item, [length]: 101 ]",
+        [],
+      ),
+    ).toBe(
+      "[\n  0,               7,   14,  21,\n  28,              35,  42,  49,\n  56,              63,  70,  77,\n  84,              91,  98,  105,\n  112,             119, 126, 133,\n  140,             147, 154, 161,\n  168,             175, 182, 189,\n  196,             203, 210, 217,\n  224,             231, 238, 245,\n  252,             259, 266, 273,\n  280,             287, 294, 301,\n  308,             315, 322, 329,\n  336,             343, 350, 357,\n  364,             371, 378, 385,\n  392,             399, 406, 413,\n  420,             427, 434, 441,\n  448,             455, 462, 469,\n  476,             483, 490, 497,\n  504,             511, 518, 525,\n  532,             539, 546, 553,\n  560,             567, 574, 581,\n  588,             595, 602, 609,\n  616,             623, 630, 637,\n  644,             651, 658, 665,\n  672,             679, 686, 693,\n  ... 1 more item,\n  [length]: 101\n]",
+    );
+  });
+
+  it("%o's typed array of 106 right-aligns", () => {
+    expect(
+      laid(
+        "Uint16Array(106) [ 0, 7, 14, 21, 28, 35, 42, 49, 56, 63, 70, 77, 84, 91, 98, 105, 112, 119, 126, 133, 140, 147, 154, 161, 168, 175, 182, 189, 196, 203, 210, 217, 224, 231, 238, 245, 252, 259, 266, 273, 280, 287, 294, 301, 308, 315, 322, 329, 336, 343, 350, 357, 364, 371, 378, 385, 392, 399, 406, 413, 420, 427, 434, 441, 448, 455, 462, 469, 476, 483, 490, 497, 504, 511, 518, 525, 532, 539, 546, 553, 560, 567, 574, 581, 588, 595, 602, 609, 616, 623, 630, 637, 644, 651, 658, 665, 672, 679, 686, 693, ... 6 more items, [BYTES_PER_ELEMENT]: 2, [length]: 106, [byteLength]: 212, [byteOffset]: 0, [buffer]: ArrayBuffer { [byteLength]: 212 } ]",
+        [],
+      ),
+    ).toBe(
+      "Uint16Array(106) [\n              0,                 7,                     14,\n             21,                28,                     35,\n             42,                49,                     56,\n             63,                70,                     77,\n             84,                91,                     98,\n            105,               112,                    119,\n            126,               133,                    140,\n            147,               154,                    161,\n            168,               175,                    182,\n            189,               196,                    203,\n            210,               217,                    224,\n            231,               238,                    245,\n            252,               259,                    266,\n            273,               280,                    287,\n            294,               301,                    308,\n            315,               322,                    329,\n            336,               343,                    350,\n            357,               364,                    371,\n            378,               385,                    392,\n            399,               406,                    413,\n            420,               427,                    434,\n            441,               448,                    455,\n            462,               469,                    476,\n            483,               490,                    497,\n            504,               511,                    518,\n            525,               532,                    539,\n            546,               553,                    560,\n            567,               574,                    581,\n            588,               595,                    602,\n            609,               616,                    623,\n            630,               637,                    644,\n            651,               658,                    665,\n            672,               679,                    686,\n            693,  ... 6 more items, [BYTES_PER_ELEMENT]: 2,\n  [length]: 106, [byteLength]: 212,        [byteOffset]: 0,\n  [buffer]: ArrayBuffer { [byteLength]: 212 }\n]",
+    );
+  });
+
+  it("%o's typed array of 105 left-aligns", () => {
+    expect(
+      laid(
+        "Uint16Array(105) [ 0, 7, 14, 21, 28, 35, 42, 49, 56, 63, 70, 77, 84, 91, 98, 105, 112, 119, 126, 133, 140, 147, 154, 161, 168, 175, 182, 189, 196, 203, 210, 217, 224, 231, 238, 245, 252, 259, 266, 273, 280, 287, 294, 301, 308, 315, 322, 329, 336, 343, 350, 357, 364, 371, 378, 385, 392, 399, 406, 413, 420, 427, 434, 441, 448, 455, 462, 469, 476, 483, 490, 497, 504, 511, 518, 525, 532, 539, 546, 553, 560, 567, 574, 581, 588, 595, 602, 609, 616, 623, 630, 637, 644, 651, 658, 665, 672, 679, 686, 693, ... 5 more items, [BYTES_PER_ELEMENT]: 2, [length]: 105, [byteLength]: 210, [byteOffset]: 0, [buffer]: ArrayBuffer { [byteLength]: 210 } ]",
+        [],
+      ),
+    ).toBe(
+      "Uint16Array(105) [\n  0,             7,                 14,\n  21,            28,                35,\n  42,            49,                56,\n  63,            70,                77,\n  84,            91,                98,\n  105,           112,               119,\n  126,           133,               140,\n  147,           154,               161,\n  168,           175,               182,\n  189,           196,               203,\n  210,           217,               224,\n  231,           238,               245,\n  252,           259,               266,\n  273,           280,               287,\n  294,           301,               308,\n  315,           322,               329,\n  336,           343,               350,\n  357,           364,               371,\n  378,           385,               392,\n  399,           406,               413,\n  420,           427,               434,\n  441,           448,               455,\n  462,           469,               476,\n  483,           490,               497,\n  504,           511,               518,\n  525,           532,               539,\n  546,           553,               560,\n  567,           574,               581,\n  588,           595,               602,\n  609,           616,               623,\n  630,           637,               644,\n  651,           658,               665,\n  672,           679,               686,\n  693,           ... 5 more items,  [BYTES_PER_ELEMENT]: 2,\n  [length]: 105, [byteLength]: 210, [byteOffset]: 0,\n  [buffer]: ArrayBuffer { [byteLength]: 210 }\n]",
+    );
+  });
+
+  it("%o's typed array of 7 stays one entry per line", () => {
+    expect(
+      laid(
+        "Uint8Array(7) [ 1, 2, 3, 4, 5, 6, 7, [BYTES_PER_ELEMENT]: 1, [length]: 7, [byteLength]: 7, [byteOffset]: 0, [buffer]: ArrayBuffer { [byteLength]: 7 } ]",
+        [],
+      ),
+    ).toBe(
+      "Uint8Array(7) [\n  1,\n  2,\n  3,\n  4,\n  5,\n  6,\n  7,\n  [BYTES_PER_ELEMENT]: 1,\n  [length]: 7,\n  [byteLength]: 7,\n  [byteOffset]: 0,\n  [buffer]: ArrayBuffer { [byteLength]: 7 }\n]",
     );
   });
 });

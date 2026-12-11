@@ -52,7 +52,7 @@ use velt_common::Span;
 pub use const_array::{ConstArray, ConstElem};
 pub use decorators::{CExport, ConstTree, Decorator, DecoratorTarget};
 pub use extern_fn::{CImport, CTy, ExternFnDef, HostImport, HostTy};
-pub use fields::{DynMember, DynMemberKind, FieldDef, FieldInit};
+pub use fields::{AccessorDef, DynMember, DynMemberKind, FieldDef, FieldInit};
 pub use fresh::{FnWrapped, FreshClosure};
 pub use impl_bound::{ImplBound, ImplDef};
 pub use intrinsic::Intrinsic;
@@ -280,6 +280,11 @@ pub struct Program {
     /// converts to `any` a function that throws (hir_encodings.md "Member reads and calls").
     /// The member slots then return status 4 with the function's error, boxed, in `*out`.
     pub any_calls_throw: bool,
+    /// A user body counts a typed proxy's field read or write as throwing what its trap throws
+    /// (#4396, velt_sema `FnCx::proxy_field_src`): velt_vir then routes those reads' and writes'
+    /// errors (`lower/proxy_routed.rs`). Never in a program whose proxies all have an empty
+    /// handler. Additive.
+    pub proxy_field_errors: bool,
     /// A value of the program's that converts to `any` may hold a generator (a `Generator` or an
     /// `AsyncGenerator`: itself, or in a field, an element, a type argument, an implementation of
     /// an interface it converts as; sema's `throws/any_generators.rs`). Without it, and without
@@ -354,6 +359,11 @@ pub struct Program {
     /// The functions C calls (`@export("c_name")`), in the order sema checked them. Empty in a
     /// program without. Additive.
     pub c_exports: Vec<CExport>,
+    /// The program hands C Velt code to call (#2187 step 5): an `@export` outside std, or a
+    /// function converted to a `CFunction`. Lowering then publishes the calling thread's output
+    /// before each of a package's C calls, so a C thread ending the process (an uncaught error)
+    /// finds it published. Additive.
+    pub c_callbacks: bool,
     /// The orders the object literals of struct and object types write their keys in, each
     /// `(type, field indices in written order)` once (std's literals as the program's), sorted. A
     /// spread into a literal of the type is written as `u32::MAX`: the keys it adds have no
@@ -385,6 +395,11 @@ pub enum Def {
     Enum(EnumDef),
     Global(GlobalDef),
     Interface(InterfaceDef),
+    /// A function or constant of std's unit in a std module the program doesn't load, in a build
+    /// by units (`VELT_UNITS=2`, #2943): a whole-program build with std loaded on demand has none
+    /// of them, so nothing the program has names it. Lowering skips it (hir_encodings.md "Absent
+    /// definitions").
+    Absent,
 }
 
 #[derive(Clone, Debug)]
@@ -537,6 +552,11 @@ pub struct AdtDef {
     pub to_string: Option<DefId>,
     pub to_json: Option<DefId>,
     pub inspect: Option<DefId>,
+    /// Classes declared by the program: the accessor properties of the class and its base
+    /// classes, the class's own first, each class's in declaration order, a name once (Node's
+    /// `showHidden` lists a non-builtin prototype chain's accessors after the own properties).
+    /// Static, `#` and std classes' accessors are left out, as Node leaves out builtins'. Additive.
+    pub accessors: Vec<AccessorDef>,
     /// Classes: virtual method slots (only methods overridden somewhere), base slots first.
     /// For a subclass, the slot holds its own override or the inherited method.
     pub vtable: Vec<DefId>,

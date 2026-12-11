@@ -120,6 +120,14 @@ pub enum Construct {
     /// equality's cycle guard (std/lang/hooks/deep_eq.velt) where a value can hold itself.
     /// `deepEqual` and `toEqual` reach the guard through std's generated code (`hookCall`).
     DeepEq,
+    /// A construct that may make a view (typed proxies, record views, array views: velt_vir
+    /// `any_view.rs`, `record_view.rs`, `array_view.rs`): std's table of live views
+    /// (std/lang/hooks/views.velt), which a view's conversion, drop and transfer reach. Sema
+    /// sets it where live code has the `Proxy` class (velt_sema `lazy_std/live.rs`), where the
+    /// record conversion hooks are reached (`lazy_std/mod.rs`), and where the program's own code
+    /// converts an `any` to a type that isn't a scalar or puts such a value into one
+    /// (`lazy_std/live_constructs.rs` `may_view`).
+    View,
     /// `<`, `<=`, `>` or `>=` on operands that may be strings (a string, a type parameter's
     /// value): std's order of strings (std/lang/hooks/str_order.velt), which only a program that
     /// compares some loads. The prelude's `compareTo` reaches it by role (`hookCall`).
@@ -134,11 +142,17 @@ pub enum Construct {
     /// make tuple views (std/lang/hooks/tuple_view.velt, velt_vir `tuple_view.rs`), which only
     /// such a program loads, so that the others keep their classes' ids.
     TupleView,
+    /// `%o` in live code: a `console.log` literal format string with `%o`, or std's formatting
+    /// of a format string known when the program runs (`inspectNested` at `%o`'s depth). Lowering
+    /// writes the format glue's `%o` branches (hidden entries, the depth limit of 4) and lays a
+    /// `%o` value out with the `compact` rule only in such a program, so that the others' glue and
+    /// line breaking are as without `%o` (#4584).
+    FormatHidden,
 }
 
 impl Construct {
     /// Every construct, in bit order ([`ConstructSet`]).
-    pub const ALL: [Construct; 23] = [
+    pub const ALL: [Construct; 25] = [
         Construct::TextInt,
         Construct::TextUint,
         Construct::Format,
@@ -159,9 +173,11 @@ impl Construct {
         Construct::CharCode,
         Construct::DynamicNumber,
         Construct::DeepEq,
+        Construct::View,
         Construct::StrOrder,
         Construct::RwLock,
         Construct::TupleView,
+        Construct::FormatHidden,
     ];
 
     /// The construct as the ICE names it.
@@ -189,11 +205,13 @@ impl Construct {
             Construct::CharCode => "CharCode (strCharCodeAt: a code unit of a string)",
             Construct::DynamicNumber => "DynamicNumber (Number(s) of a string held as any)",
             Construct::DeepEq => "DeepEq (== on operands that may be aggregates)",
+            Construct::View => "View (a construct that may make a view)",
             Construct::StrOrder => "StrOrder (an ordering of operands that may be strings)",
             Construct::RwLock => "RwLock (new RwLock or an RwLock's read)",
             Construct::TupleView => {
                 "TupleView (an any converted to or from a type holding a tuple)"
             }
+            Construct::FormatHidden => "FormatHidden (%o in a format string)",
         }
     }
 

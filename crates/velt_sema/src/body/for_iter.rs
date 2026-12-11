@@ -47,7 +47,13 @@ use velt_syntax::ast::{self, SYMBOL_ITERATOR};
 use super::pattern::BindCtx;
 use super::{FnCx, LocalKind};
 use crate::defs::ThrowSrc;
-use crate::hir::{self, Callee, ExprKind as H, Intrinsic, StmtKind as S, TyId, TyKind, UseMode};
+use crate::hir::{
+    self, Callee, ExprKind as H, IntTy, Intrinsic, StmtKind as S, TyId, TyKind, UseMode,
+};
+
+/// `generatorReturn`'s code for a close a `return` in a `finally` ended (std/prelude/iter.velt
+/// `RETURN_RETURNED`, the `GeneratorReturn` intrinsic's docs).
+const GENERATOR_RETURNED: u128 = 1;
 
 /// How an iterable is iterated (`FnCx::iter_source`).
 pub(super) enum IterSource {
@@ -103,10 +109,28 @@ impl FnCx<'_, '_> {
         p: ForOfParts<'_>,
         out: &mut Vec<hir::Stmt>,
     ) {
+        // `yield*` of a generator value: its loop closes the generator itself.
+        if self.delegates_to(&src, &p, false) {
+            return self.embedded_loop(src, p, false, out);
+        }
         match self.iter_source(src, p.iter_span) {
             Some(s) => self.iter_source_loop(s, p, out),
             None => self.check_body_only(&p),
         }
+    }
+
+    /// Is this the loop of a `yield*` (`FnFrame::delegate_at`) over a value of the prelude's
+    /// `Generator` (with `is_async`, `AsyncGenerator`) class that is not a direct call? It is
+    /// iterated as an embedded one, from the value itself, so the loop's close reaches it.
+    pub(super) fn delegates_to(&self, src: &hir::Expr, p: &ForOfParts<'_>, is_async: bool) -> bool {
+        let class = match is_async {
+            true => self.cx.async_generator_class(),
+            false => self.cx.generator_class(),
+        };
+        self.f.delegate_at == Some(p.span)
+            && matches!(self.cx.ty.kind(src.ty), TyKind::Adt(d, _) if Some(*d) == class)
+            && !self.is_generator_call(src)
+            && !self.is_async_generator_call(src)
     }
 
     /// How the checked iterable `src` is iterated: embedded when it is a direct generator call
@@ -243,8 +267,14 @@ impl FnCx<'_, '_> {
             name: names.generator.clone(),
             span: p.iter_span,
         };
+        // A generator value (`delegates_to`) is moved into the local as it is.
+        let direct = self.is_generator_call(&call) || self.is_async_generator_call(&call);
+        let gen_ty = if direct { gen_ty } else { call.ty };
         let local = self.declare_local_mut(&g, gen_ty, LocalKind::Let, true);
-        let init = self.intrinsic_hir(Intrinsic::GeneratorEmbed, vec![call], gen_ty, p.iter_span);
+        let init = match direct {
+            true => self.intrinsic_hir(Intrinsic::GeneratorEmbed, vec![call], gen_ty, p.iter_span),
+            false => call,
+        };
         let mut stmts = vec![hir::Stmt {
             kind: S::Let {
                 local,
@@ -314,9 +344,11 @@ impl FnCx<'_, '_> {
             step: None,
         };
         let lp = hir::Stmt { kind: lp, span };
-        stmts.push(match is_async {
-            true => self.closing(lp, use_g(self), names.at),
-            false => lp,
+        let delegating = self.f.delegate_at == Some(span);
+        stmts.push(match (is_async, delegating) {
+            (true, _) => self.closing(lp, use_g(self), names.at, delegating),
+            (false, true) => self.delegate_closing(lp, use_g(self), names.at),
+            (false, false) => lp,
         });
         self.pop_scope();
         let block = hir::Block {
@@ -372,19 +404,78 @@ impl FnCx<'_, '_> {
     /// `try { lp } finally { await AsyncGeneratorReturn(g) }`: leaving an embedded async
     /// generator loop closes the generator, awaiting its cleanup (a no-op once it is done). At
     /// the top level that `await` is at the loop (`at`), the line Node names when the cleanup
-    /// never settles after a `break`.
-    fn closing(&mut self, lp: hir::Stmt, g: hir::Expr, at: Span) -> hir::Stmt {
-        let unit = self.cx.ty.unit;
-        let pt = self.cx.ty.promise(unit);
-        let close = self.intrinsic_hir(Intrinsic::AsyncGeneratorReturn, vec![g], pt, at);
-        let close = self.awaiting(close, unit, at);
+    /// never settles after a `break`. The loop of a `yield*` (`delegating`) awaits the flag
+    /// instead and returns when a `return` in the delegate's `finally` ended its close
+    /// ([`delegate_closing`](Self::delegate_closing)).
+    fn closing(&mut self, lp: hir::Stmt, g: hir::Expr, at: Span, delegating: bool) -> hir::Stmt {
+        let fin = match delegating {
+            true => {
+                let bool_ = self.cx.ty.bool_;
+                let pt = self.cx.ty.promise(bool_);
+                let close = self.intrinsic_hir(Intrinsic::AsyncGeneratorReturn, vec![g], pt, at);
+                let returned = self.awaiting(close, bool_, at);
+                self.cx.delegate_closes.insert(lp.span, true);
+                self.return_if(returned, at)
+            }
+            false => {
+                let unit = self.cx.ty.unit;
+                let pt = self.cx.ty.promise(unit);
+                let close = self.intrinsic_hir(Intrinsic::AsyncGeneratorReturn, vec![g], pt, at);
+                let close = self.awaiting(close, unit, at);
+                hir::Stmt {
+                    kind: S::Expr(close),
+                    span: at,
+                }
+            }
+        };
+        Self::try_finally(lp, fin, at)
+    }
+
+    /// `try { lp } finally { if (GeneratorReturn(g) == RETURNED) return; }`: the loop of a sync
+    /// `yield*` closes its generator itself. Where a `return` in the delegate's `finally` ended
+    /// that close (which only a close of this generator at the `yield*` can run: a delegate that
+    /// ran out or threw is done), this generator's close returns there too, so `return(v)`
+    /// through `any` gives `undefined`, as JavaScript's `yield*` passes on the delegate's result.
+    pub(super) fn delegate_closing(&mut self, lp: hir::Stmt, g: hir::Expr, at: Span) -> hir::Stmt {
+        let u32_ = self.cx.ty.intern(TyKind::Int(IntTy::U32));
+        let code = self.intrinsic_hir(Intrinsic::GeneratorReturn, vec![g], u32_, at);
+        let one = self.mk(H::Lit(hir::Lit::Int(GENERATOR_RETURNED)), u32_, at);
+        let kind = H::Binary {
+            op: hir::BinOp::Eq,
+            lhs: Box::new(code),
+            rhs: Box::new(one),
+        };
+        let returned = self.mk(kind, self.cx.ty.bool_, at);
+        let fin = self.return_if(returned, at);
+        self.cx.delegate_closes.insert(lp.span, false);
+        Self::try_finally(lp, fin, at)
+    }
+
+    /// `if (cond) return;`
+    fn return_if(&self, cond: hir::Expr, at: Span) -> hir::Stmt {
+        let ret = hir::Stmt {
+            kind: S::Return(None),
+            span: at,
+        };
+        hir::Stmt {
+            kind: S::If {
+                cond,
+                then: hir::Block {
+                    stmts: vec![ret],
+                    value: None,
+                    span: at,
+                },
+                els: None,
+            },
+            span: at,
+        }
+    }
+
+    /// `try { lp } finally { fin }`.
+    fn try_finally(lp: hir::Stmt, fin: hir::Stmt, at: Span) -> hir::Stmt {
         let block = |stmts| hir::Block {
             stmts,
             value: None,
-            span: at,
-        };
-        let fin = hir::Stmt {
-            kind: S::Expr(close),
             span: at,
         };
         let span = lp.span;

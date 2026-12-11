@@ -38,12 +38,8 @@ static void out_byte(uint32_t stream, uint8_t b) { out_bytes(stream, &b, 1); }
 static void out_bool(uint32_t stream, uint8_t v) {
     out_bytes(stream, (const uint8_t*)(v ? "true" : "false"), v ? 4 : 5);
 }
-void velt_rt_str_concat(const VeltStr*, const VeltStr*, VeltStr*);
-void velt_rt_str_append(VeltStr*, const VeltStr*);
-void velt_rt_str_drop(VeltStr*);
 void* velt_rt_alloc(uint64_t, uint64_t);
 void velt_rt_free(void*, uint64_t, uint64_t);
-void velt_rt_exit(int32_t);
 // An ASCII literal: `w1` packs the UTF-16 length (high half) and the byte length (low half).
 #define LIT(s) { (uint8_t*)(s), ((uint64_t)(sizeof(s) - 1) << 32) | (sizeof(s) - 1), 0 }
 // An integer's decimal digits through `out_str`, as std's `intWrite` writes them (the
@@ -63,11 +59,9 @@ static inline void write_i64(uint32_t stream, int64_t v) {
 const HELLO: &str = r#"
 int32_t velt_main(void) {
     // Floats' text is std's (velt/lang/number/format): the line keeps them as literals.
-    VeltStr a = LIT("Hello, "), b = LIT("world"), c, f = LIT("0.30000000000000004 1e+21 ");
-    velt_rt_str_concat(&a, &b, &c);
-    velt_rt_str_append(&c, &b);
-    out_str(1, &c); out_byte(1, '\n');
-    velt_rt_str_drop(&c);
+    // Concatenation is std's (`strConcat`, `strAppend`): the line is written in pieces.
+    VeltStr a = LIT("Hello, "), b = LIT("world"), f = LIT("0.30000000000000004 1e+21 ");
+    out_str(1, &a); out_str(1, &b); out_str(1, &b); out_byte(1, '\n');
     write_i64(1, -42); out_byte(1, ' ');
     write_u64(1, 18446744073709551615ull); out_byte(1, ' ');
     out_str(1, &f);
@@ -79,15 +73,6 @@ int32_t velt_main(void) {
     VeltStr e = LIT("to stderr");
     out_str(2, &e); out_byte(2, '\n');
     return 3;
-}
-"#;
-
-const EXIT: &str = r#"
-int32_t velt_main(void) {
-    int i;
-    for (i = 0; i < 20000; i++) { write_i64(1, i); out_byte(1, '\n'); }
-    velt_rt_exit(7);
-    return 0;
 }
 "#;
 
@@ -112,10 +97,14 @@ fn runtime_lib() -> PathBuf {
     p
 }
 
+/// The directory of program `name`'s files, one per test process: runs of this test at once
+/// (the repeated runs of changed tests) would otherwise compile, link and start each other's
+/// files half-written (`LNK1104: cannot open file ...\main.obj`, or a sharing violation starting
+/// the executable another run is linking).
 fn work_dir(name: &str) -> PathBuf {
     let d = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join("velt_rt_link_check")
-        .join(name);
+        .join(format!("{name}-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
     d
 }
@@ -236,8 +225,14 @@ fn build(name: &str, body: &str) -> Option<PathBuf> {
     Some(exe)
 }
 
+/// Runs the program just linked, then removes its directory (`work_dir`; what can't be removed
+/// yet stays).
 fn run(exe: &Path) -> Output {
-    command(exe).output().unwrap()
+    let out = command(exe).output().unwrap();
+    if let Some(dir) = exe.parent() {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    out
 }
 
 fn text(b: &[u8]) -> String {
@@ -257,38 +252,7 @@ fn staticlib_links_and_runs() {
     );
     assert_eq!(text(&out.stderr), "to stderr\n");
     assert_eq!(out.status.code(), Some(3));
-
-    let exe = build("exit", EXIT).unwrap();
-    let out = run(&exe);
-    let expected: String = (0..20000).map(|i| format!("{i}\n")).collect();
-    assert_eq!(text(&out.stdout), expected);
-    assert_eq!(out.status.code(), Some(7));
-
-    let exe = build("json", JSON).unwrap();
-    let out = run(&exe);
-    assert_eq!(text(&out.stdout), "{\"name\":\"ann\",\"age\":30}\n");
 }
-
-/// The string builder from C, building a JSON object's text as generated code does.
-const JSON: &str = r#"
-void velt_rt_strbuf_new(uint64_t, VeltStr*);
-void velt_rt_strbuf_push_str(VeltStr*, const VeltStr*);
-void velt_rt_strbuf_push_byte(VeltStr*, uint8_t);
-void velt_rt_strbuf_finish(VeltStr*, VeltStr*);
-int32_t velt_main(void) {
-    VeltStr b, s, name = LIT("\"ann\""), p1 = LIT("{\"name\":"), p2 = LIT(",\"age\":");
-    velt_rt_strbuf_new(0, &b);
-    velt_rt_strbuf_push_str(&b, &p1);
-    velt_rt_strbuf_push_str(&b, &name);
-    velt_rt_strbuf_push_str(&b, &p2);
-    velt_rt_strbuf_push_byte(&b, '3'); velt_rt_strbuf_push_byte(&b, '0');
-    velt_rt_strbuf_push_byte(&b, '}');
-    velt_rt_strbuf_finish(&b, &s);
-    out_str(1, &s); out_byte(1, '\n');
-    velt_rt_str_drop(&s);
-    return 0;
-}
-"#;
 
 #[path = "../../../tests/common/command.rs"]
 mod command;

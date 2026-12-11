@@ -1,0 +1,28 @@
+// requires: unix
+// C passing NULL for a parameter a C function pointer's type declares `Ptr<T>` (never NULL) stops
+// the program, naming the function: the word would read as `null` in Velt (`CFunction<F>`,
+// #2187 step 5). Here `pthread_create` starts its thread with a NULL argument.
+import { CFunction, Out, Ptr } from "velt/ffi";
+
+declare c("c") function pthread_create(
+  t: Out<u64>,
+  attr: null,
+  start: CFunction<(arg: Ptr<void>) => Ptr<void> | null>,
+  arg: Ptr<void> | null,
+): i32;
+declare c("c") function pthread_join(t: u64, result: null): i32;
+
+function started(arg: Ptr<void>): Ptr<void> | null {
+  console.log("not reached");
+  return arg;
+}
+
+function main() {
+  const t = new Out<u64>(0);
+  // SAFETY: the thread runs `started` (with NULL, which stops the program) and is joined.
+  unsafe {
+    pthread_create(t, null, started, null);
+    pthread_join(t.value, null);
+  }
+  console.log("not reached either");
+}

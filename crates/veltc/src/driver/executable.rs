@@ -19,7 +19,9 @@ pub(super) fn build_on_current_thread(
     // The hashes of the files the last build's stamp records, for this build to reuse.
     let mut known = Default::default();
     // `--no-generators` checks the program again: an unchanged one may need generators.
-    let stamps = !opts.report_numbers && !opts.no_generators && stamp::enabled();
+    // A build that gives its key (`vir_key`) compiles the program to find it.
+    let keyed = vir_key::wanted() && !sess.generator_build;
+    let stamps = !opts.report_numbers && !opts.no_generators && stamp::enabled() && !keyed;
     let stamped = (opts.emit == Emit::Exe && stamps).then(|| {
         let t = Instant::now();
         let backend = Backend::resolve(opts.backend, opts.release).0;
@@ -88,6 +90,11 @@ pub(super) fn build_on_current_thread(
     if opts.emit == Emit::Vir {
         return Ok(Artifact::Vir(program.to_string()));
     }
+    if opts.emit == Emit::Exe {
+        if let Some(key) = vir_key::stop_here(sess, opts, &target, backend, &program)? {
+            return Ok(Artifact::Vir(key));
+        }
+    }
     let cg = velt_codegen_cl::CodegenOptions {
         target: target.clone(),
         optimize: opts.release,
@@ -124,6 +131,9 @@ pub(super) fn build_on_current_thread(
         Backend::Cranelift => (c.hits, c.hits + c.misses, "functions"),
         Backend::Llvm => (c.hits, c.hits + c.misses, "codegen units"),
     });
+    if backend == Backend::Llvm {
+        sess.clang = velt_codegen_llvm::clang_version();
+    }
     sess.record_details("codegen", &steps);
 
     let t = Instant::now();

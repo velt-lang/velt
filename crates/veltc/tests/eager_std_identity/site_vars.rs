@@ -81,6 +81,15 @@ const KNOWN: &[(&str, Kind)] = &[
         "golden/lang/const_read_before_initialization_caught.velt",
         Kind::Vir("ReferenceError object"),
     ),
+    // The handler's generic `reactive<T>` proxy with a `set` trap (that part alone does it):
+    // with variables, the set of a function type written without `throws` grows (std's
+    // `set?: (…) => boolean` holding the trap), two rounds after the first check and two after
+    // each start without `any` calls; the set found without them misses that error, so no round
+    // grows. It fails with the same errors.
+    (
+        "golden/lang/errors/http_server/http_handler_code_on_write.velt",
+        Kind::Rounds,
+    ),
     (
         "golden/lang/fewer_param_hiding_generic_cast.velt",
         Kind::Vir("_V4read_T3f64"),
@@ -93,9 +102,25 @@ const KNOWN: &[(&str, Kind)] = &[
         "golden/lang/generator_default_typed_value.velt",
         Kind::Rounds,
     ),
+    // The handler defines no `has` trap: with variables, the function type of std's
+    // `has?: (…) => boolean`, written without `throws`, throws `never`; the set found without
+    // them holds `any`, as the sets of the traps the handler defines do, so the layout of the
+    // handler's `Option` of that function type and the names of its glue differ (the output is
+    // the same).
+    (
+        "golden/lang/proxy_array_method_errors_caught.velt",
+        Kind::Vir("option"),
+    ),
     (
         "golden/std/bigint_errors.velt",
         Kind::Vir("Error | RangeError | PanicError::Error"),
+    ),
+    // The comparators passed as values (#4483): with variables, the function type
+    // `(a: Item, b: Item) => number` written without `throws` holds the `SigxError` the typed
+    // proxy's `get` trap throws, which the set found without them misses (the output is the same).
+    (
+        "golden/lang/proxy_typed_field_fallback_shapes.velt",
+        Kind::Vir(" (Item, Item) => f64 throws SigxError }"),
     ),
 ];
 
@@ -222,7 +247,7 @@ enum Kind {
     /// What it reported differs (the errors of a program that fails, the warnings of one that
     /// builds), first in this message (without its place).
     Diagnostics(&'static str),
-    /// It builds the same, in more rounds with variables.
+    /// It builds (or fails) the same, in more rounds with variables.
     Rounds,
 }
 

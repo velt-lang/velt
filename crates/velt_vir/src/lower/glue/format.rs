@@ -25,13 +25,21 @@ use super::{Glue, SLOT_FORMAT};
 use crate::lower::hook_calls::{self as hooks, ty, Construct, HookTy};
 use crate::lower::hooks::Hook;
 use crate::lower::operand::proj;
-use crate::lower::rt::Rt;
 use crate::lower::{cint, unit, FnLower};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 /// Node's `util.inspect` default `depth` (std's `openPlain` and `inspectArray` cut at it too): a
 /// container at a greater depth prints as `[Name]`.
 const DEPTH: i128 = 2;
+
+/// The mark of `%o`'s depth (Node's `showHidden: true, depth: 4`): a depth operand with this bit
+/// set counts from it, its containers show their hidden entries (an array's `[length]`) and are
+/// cut past [`HIDDEN_DEPTH`]. Children add 1 to the operand, so the mark rides along. std's
+/// `pastDepth` (std/lang/hooks/inspect.velt) reads it the same way.
+pub(in crate::lower) const HIDDEN: i128 = 0x4000_0000;
+
+/// `%o`'s depth limit.
+const HIDDEN_DEPTH: i128 = 4;
 
 /// Node's depth of a `console.log` argument.
 fn top_depth() -> Operand {
@@ -143,10 +151,17 @@ impl FnLower<'_, '_> {
         let start = self.builder_len(buf);
         self.format_nested(buf, place, ty, depth);
         // std's `inspectLayout` (std/lang/hooks/inspect_layout.velt), checked where live code
-        // prints such a value: unchecked only without std, where it stays on one line.
-        let (b, at) = (ty::Str::arg(buf.clone()), ty::U64::arg(start));
-        if let Some(layout) = hooks::inspect_layout(self, b, at) {
-            _ = layout.emit(self);
+        // prints such a value: unchecked only without std, where it stays on one line. A value
+        // at `%o`'s depth takes its `inspectLayoutHidden`, which checks Node's `compact` rule.
+        let hidden = *depth == Self::hidden_top_depth();
+        if hidden && self.hidden_on() {
+            let (b, at) = (ty::Str::arg(buf.clone()), ty::U64::arg(start.clone()));
+            _ = hooks::inspect_layout_hidden(self, Construct::FormatHidden, b, at).emit(self);
+        } else {
+            let (b, at) = (ty::Str::arg(buf.clone()), ty::U64::arg(start));
+            if let Some(layout) = hooks::inspect_layout(self, b, at) {
+                _ = layout.emit(self);
+            }
         }
         if let Some(end) = end {
             _ = end.emit(self);
@@ -156,6 +171,17 @@ impl FnLower<'_, '_> {
     /// Node's depth past which a container is cut (`[Object]`), as a `u32` operand.
     pub(in crate::lower) fn shallow_depth() -> Operand {
         cint(DEPTH, Ty::U32)
+    }
+
+    /// Has the program a `%o` (sema's `Construct::FormatHidden`, which demands `inspectLength`)?
+    /// Only then does the glue write `%o`'s branches; without, it is as before `%o` (#4584).
+    pub(in crate::lower) fn hidden_on(&self) -> bool {
+        (self.cx.hir.hooks_demanded).contains(velt_common::std_hooks::hook_index::inspect_length)
+    }
+
+    /// Node's depth of a `%o` argument ([`HIDDEN`]), as a `u32` operand.
+    pub(in crate::lower) fn hidden_top_depth() -> Operand {
+        cint(HIDDEN, Ty::U32)
     }
 
     /// Types whose text has no containers (numbers, strings, enums), so it never breaks.
@@ -259,7 +285,7 @@ impl FnLower<'_, '_> {
             self.push_text(&buf, "[Function: ");
             let name = self.field_place(&place, ty, 0);
             let a = self.addr(name);
-            self.call_rt(Rt::StrbufPushStr, vec![buf.clone(), a], None);
+            self.push_str(&buf, a);
             self.push_text(&buf, "]");
             return self.terminate(Terminator::Return(unit()));
         }
@@ -329,6 +355,9 @@ impl FnLower<'_, '_> {
                 self.switch_to(done);
             }
             TyKind::Array(e) => {
+                // The `undefined` of an unset array field (undefined_array.rs, #4320).
+                let after = (self.cx.may_be_undefined_array(ty))
+                    .then(|| self.when_slot_empty(place, ty, |lw| lw.push_text(buf, "undefined")));
                 let a = self.value_arg(place, ty);
                 let args = (ty::Str::arg(buf.clone()), ty::Array::<ty::Gen>::arg(a));
                 match hooks::inspect_array(self, [e], args.0, args.1, ty::U32::arg(depth.clone())) {
@@ -338,6 +367,7 @@ impl FnLower<'_, '_> {
                         self.format_array(buf, &arr, e, depth)
                     }
                 }
+                self.unset_join(after);
             }
             TyKind::Shared(e) => {
                 let bx = self.cx.shared_box(e);
@@ -396,12 +426,29 @@ impl FnLower<'_, '_> {
         obj: Option<Operand>,
         body: impl FnOnce(&mut Self, Operand),
     ) {
-        let deep = self.rvalue_temp(
+        let past = self.rvalue_temp(
             Ty::Bool,
             Rvalue::Binary(BinOp::Gt, depth.clone(), cint(DEPTH, Ty::U32)),
         );
         let (deep_bb, shallow_bb, done) = (self.new_block(), self.new_block(), self.new_block());
-        self.branch(deep, deep_bb, shallow_bb);
+        if self.hidden_on() {
+            let past_bb = self.new_block();
+            self.branch(past, past_bb, shallow_bb);
+            // `%o`'s depth ([`HIDDEN`] set) is cut past [`HIDDEN_DEPTH`]: XOR clears the mark,
+            // and sets it in a default depth, which is then past any limit.
+            self.switch_to(past_bb);
+            let unmarked = self.rvalue_temp(
+                Ty::U32,
+                Rvalue::Binary(BinOp::BitXor, depth.clone(), cint(HIDDEN, Ty::U32)),
+            );
+            let deep = self.rvalue_temp(
+                Ty::Bool,
+                Rvalue::Binary(BinOp::Gt, unmarked, cint(HIDDEN_DEPTH, Ty::U32)),
+            );
+            self.branch(deep, deep_bb, shallow_bb);
+        } else {
+            self.branch(past, deep_bb, shallow_bb);
+        }
         self.switch_to(deep_bb);
         // Where the cycle hooks are unchecked no live type can hold itself: nothing is tracked.
         if let Some(p) = obj {
@@ -627,7 +674,7 @@ impl FnLower<'_, '_> {
                 let first = self.cx.env_header(def);
                 let printed = proj(&proj(&env, Proj::Deref(Ty::Agg(ea))), Proj::Field(first));
                 let a = self.addr(printed);
-                self.call_rt(Rt::StrbufPushStr, vec![buf.clone(), a], None);
+                self.push_str(buf, a);
             }
         }
     }
