@@ -21,7 +21,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x10";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x11";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -109,7 +109,7 @@ unit_fields! {
     special: [sigq, type_level],
     skip: [
         // The caller's (`decode_unit`), or set again by every check that uses the unit.
-        modules, root, gen, units, wasm32, import_targets, loads,
+        modules, root, gen, units, wasm32, import_targets, unit_imports, loads,
         loads_added, unit_base, units_stage,
         stack_base, stack_budget, held_borrows, ide, body_records, source_facts, std_missed,
         missing_hooks,
@@ -334,6 +334,11 @@ pub(crate) fn encode_unit_sized(cx: &Ctx) -> (Vec<u8>, Vec<(&'static str, usize)
     for m in &cx.modules {
         m.path.enc(&mut head);
     }
+    // Each module's imports: a check that has a std module only as a stub (no parse of its
+    // source, `SourceModule::imports` empty) takes them from here ([`decode_unit`]).
+    for imports in crate::units::imports::of_modules(&cx.modules) {
+        imports.enc(&mut head);
+    }
     let mut rest = head.out.split_off(FORMAT.len());
     rest.extend_from_slice(&body);
     let mut out = head.out;
@@ -391,12 +396,24 @@ pub(crate) unsafe fn decode_unit<'m>(
             return None;
         }
     }
+    let imports: Vec<Vec<(String, String, bool)>> = (0..n).map(|_| Codec::dec(&mut head)).collect();
     if head.failed {
         return None;
     }
     let body_at = FORMAT.len() + 8 + head.pos;
     let files = std::rc::Rc::new(files);
     let mut cx = Ctx::over(modules, 0);
+    // So a module given as a stub resolves its imports as the module does.
+    // SAFETY: the caller keeps `arena` alive longer than `cx` (above).
+    let imports: &'m [Vec<(String, String, bool)>] = unsafe { &*arena.keep(imports) };
+    cx.unit_imports = (imports.iter())
+        .map(|i| {
+            i.iter()
+                .map(|(s, p, e)| (s.as_str(), p.as_str(), *e))
+                .collect()
+        })
+        .collect();
+    cx.import_targets = crate::units::imports::targets(&cx.unit_imports, &cx.modules);
     // On sema's stack, as the caller's thread is: the unit's readers, and with them every entry
     // of its tables decoded later, stop at that stack's depth (`Src` keeps it).
     let done = velt_syntax::with_stack_of(crate::SEMA_STACK_BYTES, || {
@@ -539,5 +556,6 @@ pub(crate) fn unit_module_paths(bytes: &[u8]) -> Option<Vec<String>> {
         head.u32();
     }
     let paths = (0..n).map(|_| String::dec(&mut head)).collect();
+    // (each module's imports follow)
     (!head.failed).then_some(paths)
 }

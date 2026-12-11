@@ -245,7 +245,7 @@ fn rewrite(b: StdBatch) -> Batch {
     let (merged, d) = crate::interface_merge::rewrite(&modules);
     diags.extend(d);
     modules = merged.unwrap_or(modules);
-    let (callable, d) = crate::call_sigs::rewrite(&modules);
+    let (callable, d) = crate::call_sigs::rewrite(&modules, None);
     diags.extend(d);
     modules = callable.unwrap_or(modules);
     let (mut local_fns, mut all_fns, mut unsafe_fns) = Default::default();

@@ -217,6 +217,7 @@ pub use source_module::SourceModule;
 pub use std_load::{iteration_module, LoadFn, Loads, PrebuiltFn, StdBatch, StdLoads};
 pub use throws::closure_site_defs;
 pub use timings::check_rounds;
+pub use units::{take_stubs_refused, units_std_modules};
 pub use visit::rebase_detached_locals;
 
 /// Stack for the checking thread: the passes recurse over the AST/HIR (bounded by the parser's
@@ -342,6 +343,18 @@ fn check_renaming(
     // Outlives every `Ctx` below, with the modules the driver generates during the check.
     let generator = gen.and_then(|g| g.generate).map(generated::Generator::new);
     let input = modules;
+    // With std's unreached modules as stubs, what the rewrites read of std comes from the facts
+    // kept with std's unit; without them the check is refused (`CheckOptions::std_stubs`).
+    let std_facts = match opts.std_stubs {
+        true => match units::std_facts::path(opts).and_then(|p| units::std_facts::read(&p)) {
+            Some(f) => Some(f),
+            None => {
+                units::refuse_stubs("no facts of std kept for these sources");
+                return ((None, vec![]), Default::default());
+            }
+        },
+        false => None,
+    };
     let rewrite_start = std::time::Instant::now();
     let chunks = timings::pass("rewrite: module_chunks", || {
         module_chunks::split(modules, root)
@@ -372,7 +385,11 @@ fn check_renaming(
     });
     merge_diags.extend(diags);
     let modules = merged.as_deref().unwrap_or(modules);
-    let (callable, diags) = timings::pass("rewrite: call_sigs", || call_sigs::rewrite(modules));
+    // What `call_sigs` reads std's function names from (`units::std_facts::of`).
+    let call_sigs_input = modules;
+    let (callable, diags) = timings::pass("rewrite: call_sigs", || {
+        call_sigs::rewrite(modules, std_facts.as_ref().map(|f| &f.fn_names))
+    });
     merge_diags.extend(diags);
     let modules = callable.as_deref().unwrap_or(modules);
     let lifted = timings::pass("rewrite: generic_arrows", || generic_arrows::lift(modules));
@@ -458,7 +475,13 @@ fn check_renaming(
         .and_then(|_| {
             units::disk::path(opts, [null_proto, record_accessors, ctor_reads, gen_throw])
         })
-        .filter(|_| !units::disk::shaped_by_program(input, &brands, &global_ns));
+        .filter(|_| {
+            !units::disk::shaped_by_program(input, &brands, &global_ns, std_facts.as_ref())
+        });
+    if opts.std_stubs && disk.is_none() {
+        units::refuse_stubs("std's unit is not this program's");
+        return ((None, vec![]), Default::default());
+    }
     let std_snap: std::cell::RefCell<Option<ctx::Ctx>> = Default::default();
     // The bytes of std's unit when it is on disk (loaded or kept): the app's first round takes
     // `std_snap` itself, and a later one decodes these again instead of copying it.
@@ -492,6 +515,11 @@ fn check_renaming(
         if let Some(o) = &overloaded {
             cx.has_overloads = true;
             cx.overloaded_methods = o.methods.clone();
+        }
+        // std's, when its modules the program does not reach are stubs.
+        if let Some(f) = &std_facts {
+            cx.has_overloads |= f.has_overloads;
+            cx.overloaded_methods.extend(f.methods.iter().cloned());
         }
         cx.objects.null_proto_records = null_proto;
         cx.objects.record_accessors = record_accessors;
@@ -545,6 +573,10 @@ fn check_renaming(
                     // above was dropped there, so nothing borrows the arena: the box made above
                     // is taken back and dropped, with whatever nodes it decoded.
                     drop(unsafe { Box::from_raw(arena) });
+                    if opts.std_stubs {
+                        units::refuse_stubs("std's unit is not on disk or does not load");
+                        return ((None, vec![]), Default::default());
+                    }
                     order = Some(o);
                     None
                 }
@@ -659,6 +691,14 @@ fn check_renaming(
                 if let Some(path) = &disk {
                     if !units::disk::direct_writes_differ(&std_cx, &brands) {
                         *std_bytes.borrow_mut() = Some(units::disk::save(path, &std_cx));
+                        // What a check with stubs of std's modules reads before the unit loads:
+                        // this program adds nothing to std's rewrites (`shaped_by_program`), so
+                        // its overload rewrite found std's alone.
+                        if let Some(facts_path) = units::std_facts::path(opts) {
+                            let methods = overloaded.as_ref().map(|o| &o.methods);
+                            let facts = units::std_facts::of(call_sigs_input, input, methods);
+                            units::std_facts::write(&facts_path, &facts);
+                        }
                     }
                 }
                 std_cx
