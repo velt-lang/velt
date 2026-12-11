@@ -44,8 +44,9 @@ pub(super) fn synth(kind: ast::ExprKind, span: Span) -> ast::Expr {
 }
 
 impl FnCx<'_, '_> {
-    /// `(object, prop)` of an assignment target `object.prop`, `object["prop"]` or `object[KEY]`
-    /// with a symbol key (parentheses removed).
+    /// `(object, prop)` of an assignment target `object.prop`, `object["prop"]`, `object[KEY]`
+    /// with a symbol key, or `object[k]` with a key of one literal type (`k: "count"`), as the
+    /// assignment's target took it (`assign.rs`; parentheses removed).
     fn member_parts<'e>(&mut self, target: &'e ast::Expr) -> Option<(&'e ast::Expr, ast::Ident)> {
         match &target.kind {
             ast::ExprKind::Paren(inner) => self.member_parts(inner),
@@ -54,16 +55,22 @@ impl FnCx<'_, '_> {
                 index,
                 more,
                 optional: false,
-            } if more.is_empty() => match self.symbol_key_of(index) {
-                Some(name) => Some((
-                    object,
-                    ast::Ident {
-                        name,
-                        span: index.span,
-                    },
-                )),
-                None => super::member::member_view(target),
-            },
+            } if more.is_empty() => {
+                let key = match self.symbol_key_of(index) {
+                    Some(name) => Some(name),
+                    None => self.single_key(index),
+                };
+                match key {
+                    Some(name) => Some((
+                        object,
+                        ast::Ident {
+                            name,
+                            span: index.span,
+                        },
+                    )),
+                    None => super::member::member_view(target),
+                }
+            }
             _ => super::member::member_view(target),
         }
     }

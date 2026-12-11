@@ -1,0 +1,8 @@
+put caught true Error: no seven
+put other no error
+get caught true Error: no name
+through a caller caught true Error: no seven
+method caught true Error: no name
+2
+async caught true Error: no name
+q 2
