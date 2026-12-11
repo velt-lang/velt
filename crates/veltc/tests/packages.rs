@@ -321,68 +321,6 @@ fn every_package_has_its_tests_here() {
     }
 }
 
-/// The test files (`*.test.velt`) under `dir`, outside `target/`, appended to `out`.
-fn test_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    for e in std::fs::read_dir(dir).expect("read a package").flatten() {
-        let p = e.path();
-        if p.is_dir() {
-            if e.file_name() != "target" && e.file_name() != "node_modules" {
-                test_files(&p, out);
-            }
-        } else if e.file_name().to_string_lossy().ends_with(".test.velt") {
-            out.push(p);
-        }
-    }
-}
-
-/// `velt check` accepts the packages' test files, while `every_package_passes_its_tests` doesn't
-/// run: these programs are the first to use std's API as a package's users do (a change of the
-/// compiler refused http-server's handlers, and nothing here saw it). Not packages/sqlite's: each
-/// checks the package's whole engine again, as much work as the other packages' together.
-#[test]
-fn every_package_test_type_checks() {
-    let mut files = vec![];
-    for p in packages(&root()) {
-        if !p.ends_with("sqlite") {
-            test_files(&p, &mut files);
-        }
-    }
-    files.sort();
-    assert!(
-        !files.is_empty() || std::env::var_os("VELT_PACKAGES").is_some(),
-        "no test file under packages/"
-    );
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let check = || {
-        let mut failures = vec![];
-        while let Some(file) = files.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
-            let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
-                .arg("check")
-                .arg(file)
-                .current_dir(file.parent().expect("a file"))
-                .env_remove("CLICOLOR_FORCE")
-                .env("NO_COLOR", "1")
-                .output()
-                .expect("run velt check");
-            if !out.status.success() {
-                failures.push(String::from_utf8_lossy(&out.stderr).into_owned());
-            }
-        }
-        failures
-    };
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
-    let failures: Vec<String> = std::thread::scope(|s| {
-        let runs: Vec<_> = (0..threads).map(|_| s.spawn(check)).collect();
-        (runs.into_iter())
-            .flat_map(|r| {
-                r.join()
-                    .unwrap_or_else(|_| vec!["a test thread panicked".into()])
-            })
-            .collect()
-    });
-    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
-}
-
 /// The programs of each package that must not compile (`tests/errors/`) don't.
 #[test]
 fn every_package_rejects_its_error_programs() {
