@@ -445,6 +445,12 @@ impl crate::body::FnCx<'_, '_> {
     }
 }
 
+/// Does the program have module state? By units, std's slots of the code it reaches, as
+/// [`build`] keeps them: it links more std modules than run (`crate::linked`).
+fn has_state(cx: &Ctx) -> bool {
+    (cx.module_slots.iter()).any(|&d| crate::body::lazy_std::walks(cx, d))
+}
+
 /// A `Mutex` is locked by blocking the thread, while a task holds the module lock for its whole
 /// step: a `with` callback that reaches module state could wait for the module lock while holding
 /// the `Mutex` another thread waits for, holding the module lock. So module state is not
@@ -461,7 +467,10 @@ pub(crate) fn check_locked_access(cx: &mut Ctx) {
     // std's stage reads its bodies' facts for the app's check, whatever its own needs
     // (`facts::scan`).
     let for_later = cx.units_stage == crate::units::Stage::Std;
-    if cx.module_slots.is_empty() && !props && !for_later {
+    // std modules a program links by units have state it doesn't have ([`has_state`]).
+    crate::body::lazy_std::prepare_walk(cx);
+    let state = has_state(cx);
+    if !state && !props && !for_later {
         return;
     }
     locked_props::reset();
@@ -472,7 +481,7 @@ pub(crate) fn check_locked_access(cx: &mut Ctx) {
         callbacks,
         proxies,
     } = facts::scan(cx, &dispatch);
-    if cx.module_slots.is_empty() && !props {
+    if !state && !props {
         return;
     }
     if withs.is_empty() && callbacks.is_empty() && cx.c_exports.is_empty() {
@@ -511,7 +520,7 @@ pub(crate) fn check_locked_access(cx: &mut Ctx) {
             .collect();
         cx.lock_free_callbacks = locked_props::lock_free(cx, &dispatch, &graph, &callbacks);
     }
-    if cx.module_slots.is_empty() {
+    if !state {
         return;
     }
     let reach = propagate(&facts);

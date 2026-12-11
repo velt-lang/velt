@@ -140,6 +140,7 @@ pub(crate) fn build_defs(cx: &mut Ctx) -> rustc_hash::FxHashSet<DefId> {
 /// tables that name it, but no value is of it: no subclass of another class, whose objects'
 /// dispatch would otherwise call its methods, which are absent.
 fn without_values(a: &mut AdtDef) {
+    a.absent = true;
     a.base = None;
     a.inherited_inits.clear();
     a.accessors.clear();
@@ -396,6 +397,7 @@ fn adt_def(cx: &mut Ctx, d: DefId, memo: &mut FxHashMap<DefId, Vec<Option<hir::E
         declared_struct,
         c_struct,
         c_type,
+        absent: false,
         private_fields,
         opaque,
         base,

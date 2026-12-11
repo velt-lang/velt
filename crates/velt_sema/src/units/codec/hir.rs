@@ -23,7 +23,7 @@ structs! {
     CImport { library, errno, params, ret, variadic }
     HostImport { module, params, ret }
     AdtDef {
-        name, kind, generics, fields, is_copy, declared_struct, c_struct, c_type, private_fields,
+        name, kind, generics, fields, is_copy, declared_struct, c_struct, c_type, absent, private_fields,
         opaque, base, inherited_inits, ctor, dispose, to_string, to_json, inspect, accessors, vtable,
         span,
     }

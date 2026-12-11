@@ -161,9 +161,23 @@ impl Ctx<'_> {
     /// the bodies' check goes through.
     pub(crate) fn unit_fns(&self) -> Vec<DefId> {
         (self.fn_defs.iter().copied())
-            .filter(|d| d.0 >= self.unit_base || self.unit_glue.contains(d))
+            .filter(|d| self.of_unit(*d))
             .filter(|d| self.fn_info(*d).state == crate::defs::BodyState::Done)
             .collect()
+    }
+
+    /// Definition `d` is of the unit being checked: from [`Ctx::unit_base`] on, or one of std's
+    /// functions checked again for the program (`crate::units::glue`).
+    pub(crate) fn of_unit(&self, d: DefId) -> bool {
+        d.0 >= self.unit_base || self.unit_glue.contains(&d)
+    }
+
+    /// The definitions of the unit being checked ([`Ctx::of_unit`]), by index, in order.
+    pub(crate) fn unit_defs(&self) -> Vec<usize> {
+        let mut out: Vec<usize> = self.unit_glue.iter().map(|d| d.0 as usize).collect();
+        out.sort_unstable();
+        out.extend(self.unit_base as usize..self.defs.len());
+        out
     }
 
     /// Function `d` of a finished unit is written again (`crate::units::glue`).

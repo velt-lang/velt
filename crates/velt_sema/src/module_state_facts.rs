@@ -143,8 +143,9 @@ pub(super) fn scan(cx: &mut Ctx, dispatch: &locked_props::Dispatch) -> Scanned {
         };
     }
     callbacks.extend(init_callbacks);
+    let state = super::has_state(cx);
     for f in facts.values_mut() {
-        expand(cx, dispatch, f);
+        expand(cx, dispatch, state, f);
     }
     Scanned {
         facts,
@@ -154,13 +155,14 @@ pub(super) fn scan(cx: &mut Ctx, dispatch: &locked_props::Dispatch) -> Scanned {
     }
 }
 
-/// Make `f`'s written edges its edges, with the methods each call through a slot may run.
-fn expand(cx: &Ctx, dispatch: &locked_props::Dispatch, f: &mut Facts) {
+/// Make `f`'s written edges its edges, with the methods each call through a slot may run (an
+/// interface's when the program has module `state`).
+fn expand(cx: &Ctx, dispatch: &locked_props::Dispatch, state: bool, f: &mut Facts) {
     for e in std::mem::take(&mut f.written) {
         match e {
             Edge::Def(d) => f.edges.push(d),
             Edge::Virtual(class, slot) => f.edges.extend(dispatch.virtual_methods(class, slot)),
-            Edge::Iface(iface, slot) if !cx.module_slots.is_empty() => {
+            Edge::Iface(iface, slot) if state => {
                 f.edges.extend(dispatch.iface_methods(cx, iface, slot))
             }
             Edge::Iface(..) => {}

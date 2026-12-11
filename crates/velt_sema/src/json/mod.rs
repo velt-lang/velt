@@ -353,9 +353,11 @@ fn collect(cx: &mut Ctx) -> (Vec<(DefId, Uses)>, Converted) {
     };
     let mut bodies: Vec<(DefId, Uses, News)> = vec![];
     // The unit's definitions (`crate::units`): a finished unit's come with its summary.
-    let base = cx.unit_base as usize;
-    for (i, d) in cx.defs.iter().enumerate().skip(base) {
-        let Some(Def::Fn(f)) = d else { continue };
+    let (unit, unit_base) = (cx.unit_defs(), cx.unit_base);
+    for i in unit {
+        let Some(Def::Fn(f)) = &cx.defs[i] else {
+            continue;
+        };
         let mut u = Uses::default();
         let mut news = vec![];
         let mut seen: FxHashSet<TyId> = FxHashSet::default();
@@ -380,7 +382,7 @@ fn collect(cx: &mut Ctx) -> (Vec<(DefId, Uses)>, Converted) {
     let mut inits: FxHashMap<DefId, (Uses, News, FxHashSet<TyId>)> = FxHashMap::default();
     let tys = walk.ids.tys;
     // A finished unit's are not read (reading one of its definitions decodes it).
-    let keep = |d: DefId| d.0 as usize >= base;
+    let keep = |d: DefId| d.0 >= unit_base;
     crate::inst_sites::for_each_init_of(tys, &cx.info, true, &keep, &mut |_, d, e| {
         let (u, news, seen) = inits.entry(d).or_default();
         walk.expr(u, news, seen, e, 0);
