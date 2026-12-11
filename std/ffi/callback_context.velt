@@ -1,0 +1,14 @@
+// velt/ffi (internal): `CallbackContext`, the `void *user_data` a C API passes back to a callback
+// (#2187 step 5, docs/internals/design/c-ffi.md "Native callbacks").
+
+import { Ptr } from "./ptr";
+
+/** What a `CallbackContext` points at: nothing C reads (it is a key, `callback_slots.velt`). */
+export declare c type CallbackTarget;
+
+/**
+ * The user data a C API passes back to its callback (`void *`): the parameter of a
+ * `NativeCallback`'s function type `F` that tells the trampoline which closure to run. A
+ * `NativeCallback`'s `context` is one, handed to C with its `fn`.
+ */
+export type CallbackContext = Ptr<CallbackTarget>;

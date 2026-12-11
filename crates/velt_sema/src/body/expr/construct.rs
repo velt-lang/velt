@@ -54,6 +54,10 @@ impl FnCx<'_, '_> {
             ast::TypeExprKind::Named { args: targs, .. } => Some(&targs[..]),
             _ => None,
         };
+        // `new NativeCallback<F>(closure)` (velt/ffi, #2187 step 5).
+        if let Some(h) = self.native_callback_new(d, targs, args, span) {
+            return h;
+        }
         self.new_class(d, slots, (class.span, targs), args, exp, span)
     }
 

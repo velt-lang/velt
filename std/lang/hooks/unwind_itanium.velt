@@ -6,7 +6,9 @@
 // frees it (`takePanic`).
 
 import { ptrFromAddress } from "velt/lang/intrinsics/address";
-import { Ptr, StrBytes, byteLength, readCString } from "velt/ffi";
+import { Ptr } from "velt/ffi/ptr";
+import { readCString } from "velt/ffi/read";
+import { StrBytes, byteLength } from "velt/ffi/str_bytes";
 import { endProcess } from "./exit";
 
 declare c("c") function malloc(n: usize): Ptr<u8> | null;
