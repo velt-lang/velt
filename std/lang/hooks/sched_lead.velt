@@ -97,11 +97,17 @@ export function on(e: usize): bool {
 }
 
 /**
- * Worker `e`, about to park, sleeps in its own reactor from here on: a wake (`unpark`) writes to
- * that reactor, where a foreign loop waits for worker 0 (sched_foreign_loop.velt).
+ * Worker `e`, its park word down, sleeps in its own reactor from here on, and the worker in the
+ * outer one leaves that reactor to it (`turn`): a foreign loop waits in worker 0's
+ * (sched_foreign_loop.velt), so a wake (`unpark`) writes to it, and nobody else may take that
+ * write. Under the reactor's lock: a `turn` of it ends first, before a wake can write there.
  */
+@noInline
 export function ownReactor(e: usize): void {
+  const b = m.ld(e + t.E_IO);
+  m.spinLock(b + io.IO_RLOCK);
   m.store32(e + t.E_SLEEP_KIND, SLEEP_OWN);
+  m.store32(b + io.IO_RLOCK, 0);
 }
 
 /**
@@ -182,6 +188,11 @@ export function turn(e: usize, w: usize, outer: usize): void {
   const b = m.ld(w + t.E_IO);
   const rb = m.ld(b + io.IO_REACTOR);
   m.spinLock(b + io.IO_RLOCK);
+  if (m.load32(w + t.E_SLEEP_KIND) === SLEEP_OWN) {
+    // It waits there itself (`ownReactor`): not rearmed, so the outer reactor reports it no more.
+    m.store32(b + io.IO_RLOCK, 0);
+    return;
+  }
   // Not while tasks stay on their worker (sched_spread.velt `stay`): no task runs off its home.
   const lends = w !== e && m.load32(w + t.E_PARK) === 1 && m.ld(t.main() + t.E_STAY) === 0;
   if (lends) {
@@ -237,7 +248,7 @@ function watchOuter(): void {
   const n = r.wait(outer, 0);
   for (let i: usize = 0; i < n; i++) {
     const w = r.source(outer, i);
-    if (w !== 0) {
+    if (w !== 0 && on(w)) {
       unpark(w);
       r.rearmNest(outer, m.ld(m.ld(w + t.E_IO) + io.IO_REACTOR), w);
     }

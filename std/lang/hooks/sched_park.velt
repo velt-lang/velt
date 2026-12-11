@@ -151,7 +151,7 @@ export function park(e: usize): void {
       return;
     }
   }
-  if (stdUsed("foreignLoop") && fl.hosting(e)) {
+  if (stdUsed("foreignLoop") && fl.hosting(e) && ld.on(e)) {
     // A foreign loop waits in worker 0's own reactor.
     ld.ownReactor(e);
   }

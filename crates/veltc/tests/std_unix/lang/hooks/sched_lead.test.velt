@@ -181,6 +181,31 @@ describe("velt/lang/hooks the worker that waits for all lends a sleeper's tasks"
     m.release(w, t.E_SIZE);
     m.release(lead, t.E_SIZE);
   });
+
+  it("leaves a worker's reactor alone once it sleeps there itself", () => {
+    // A foreign loop waits in worker 0's reactor for its wake: taken here, it would be lost.
+    const outer = r.open();
+    const lead = m.zeroed(t.E_SIZE);
+    const w = m.zeroed(t.E_SIZE);
+    const b = m.zeroed(IO_BLOCK);
+    const inner = r.open();
+    m.st(b + io.IO_REACTOR, inner);
+    m.st(w + t.E_IO, b);
+    expect(r.nest(outer, inner, w)).toBe(0);
+    m.st32(w + t.E_SLEEP_KIND, ld.SLEEP_WORD);
+    ld.ownReactor(w);
+    m.st32(w + t.E_PARK, 1);
+    r.wake(inner);
+    expect(r.wait(outer, 0)).toBe(1);
+    ld.turn(lead, w, outer);
+    expect(m.load(w + t.E_UNPARKS)).toBe(0);
+    // The wake is still there, for the worker. The outer reactor reports it no more.
+    expect(r.wait(inner, 0)).toBe(1);
+    expect(r.wait(outer, 0)).toBe(0);
+    m.release(b, IO_BLOCK);
+    m.release(w, t.E_SIZE);
+    m.release(lead, t.E_SIZE);
+  });
 });
 
 describe("velt/lang/hooks the monitor, every worker parked", () => {
