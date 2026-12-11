@@ -55,7 +55,9 @@ mod test_dir;
 /// slow paths call them; `std_stdout_flush_at_exit` scans the list, +118) and the buffer's slow
 /// path that hands a full buffer to the list (stdout_buffer.velt `appendOwned`, out of line on
 /// Linux and macOS, inlined into `appendSlow` on Windows).
-const HELLO_BUDGET: usize = 24_600;
+/// About 24,990 on Windows since the count includes std's heap hooks (std/lang/hooks/heap.velt), which
+/// every native build calls (#2196).
+const HELLO_BUDGET: usize = 25_200;
 
 #[test]
 fn hello_world_with_the_start_up_check_stays_within_its_budget() {
@@ -80,7 +82,6 @@ fn hello_world_with_the_start_up_check_stays_within_its_budget() {
             ])
             .current_dir(dir.path())
             .env_remove("VELT_CPU")
-            .env("VELT_HEAP_HOOKS", ir_lines::HOOKS)
             .output()
             .unwrap();
         let err = String::from_utf8_lossy(&out.stderr);

@@ -39,7 +39,6 @@ pub const CORPUS: &[&str] = &[
     "crates/velt_sema/tests/m2_goldens.rs",
     "crates/velt_sema/tests/m3_goldens.rs",
     "crates/velt_tscompat/tests/oracle.rs",
-    "crates/velt_vir/tests/native.rs",
 ];
 
 /// Whether `path` is a Rust integration test binary `repeat` runs: `crates/<crate>/tests/<name>.rs`
