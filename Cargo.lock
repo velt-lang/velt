@@ -1532,15 +1532,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "velt_rt_host"
-version = "0.6.0"
-dependencies = [
- "libc",
- "libmimalloc-sys",
- "mimalloc",
-]
-
-[[package]]
 name = "velt_rt_shared"
 version = "0.6.0"
 dependencies = [
@@ -1643,7 +1634,6 @@ dependencies = [
  "velt_lsp",
  "velt_opt",
  "velt_registry",
- "velt_rt_host",
  "velt_sema",
  "velt_syntax",
  "velt_toolchain",

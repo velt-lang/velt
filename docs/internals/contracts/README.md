@@ -309,7 +309,7 @@ the crate. The same inputs give the same modules, diagnostics and order for ever
 | runtime | `crates/velt_rt`, `std/**` |
 | tooling | `crates/veltc` (except `tests/golden.rs`), `crates/velt_loader`, `crates/velt_link`, `crates/vpm`, `crates/velt_build_cache`, `crates/velt_toolchain`, `crates/velt_launcher`, `crates/velt_doc`, `crates/velt_tscompat`, `crates/velt_lint`, `crates/velt_registry`, `crates/velt_http`, `crates/velt_lsp`, `crates/velt_fmt`, `crates/xtask` |
 | packages | `packages/**` |
-| runtime (wasm) | `crates/velt_rt_wasm`, `crates/velt_rt_host` (mirror of velt_rt deps) |
+| runtime (wasm) | `crates/velt_rt_wasm` |
 | runtime packaging | `crates/velt_rt_shared` (the runtime as a shared library for debug builds; mirror of velt_rt deps) |
 
 ## SIMD (additive VIR and HIR extension)

@@ -1,8 +1,7 @@
 //! The words of std's process statics (std/lang/hooks/process_statics.velt, velt_common
 //! `std_hooks/prebuilt.rs` "State") in a `velt dev` host: `velt` defines one per process static
 //! a native program shares (`prebuilt::shares_static`; the WebAssembly executor's are ordinary
-//! static atomics natively), under its symbol (`velt_process_<name>`), and exports it as it exports the runtime's symbols
-//! (veltc `build.rs`). The JIT session takes them for the program's words (velt_codegen_cl
+//! static atomics natively), under its symbol (`velt_process_<name>`), and exports it (veltc `build.rs`). The JIT session takes them for the program's words (velt_codegen_cl
 //! `dev/mod.rs`, `static_atomic_words`), and std's hook library (`std_cache/prebuilt_jit.rs`)
 //! imports them from `velt`, so the program and every library a reload loads use one word per
 //! process static for the life of the process.
@@ -69,13 +68,10 @@ pub(crate) fn mimalloc() -> [(&'static str, *const u8); 8] {
     ]
 }
 
-/// The JIT session's symbol table: the runtime's symbols, the process statics' words and
-/// mimalloc's functions.
+/// The JIT session's symbol table, all that a program takes from `velt`: the process statics'
+/// words and mimalloc's functions.
 pub(crate) fn symbol_table() -> Vec<(&'static str, *const u8)> {
-    let mut symbols = velt_rt_host::abi_symbols::symbol_table();
-    symbols.extend(words());
-    symbols.extend(mimalloc());
-    symbols
+    (words().into_iter()).chain(mimalloc()).collect()
 }
 
 #[cfg(test)]

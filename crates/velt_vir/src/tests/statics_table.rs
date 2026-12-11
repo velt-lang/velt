@@ -69,6 +69,36 @@ pub(super) fn lower_source(src: &str, heap_checks: bool, jit: bool) -> vir::Prog
     v
 }
 
+/// In a program with a lock set, whose functions have a version for read mode (`_K`), the hooks
+/// the optimizer finds by their symbol have only the plain one.
+#[test]
+fn the_hooks_found_by_symbol_have_one_version_beside_locks() {
+    const LOCKED: &str = "class Box {
+  items: number[][] = [[1]];
+}
+function main() {
+  const rw = new RwLock(new Box());
+  const n = rw.read((b) => b.items.length);
+  if (n > 5) process.exit(3);
+  console.log(n);
+}
+";
+    let v = lower_source(LOCKED, true, false);
+    let has = |symbol: &str| v.funcs.iter().any(|f| f.symbol == symbol);
+    // The lock set is there: some function has the version.
+    assert!(v.funcs.iter().any(|f| f.symbol.ends_with("_K")));
+    for hook in [
+        velt_common::std_hook!(heap_alloc),
+        velt_common::std_hook!(heap_free),
+        velt_common::std_hook!(heap_exit),
+        velt_common::std_hook!(process_exit),
+    ] {
+        let symbol = crate::mangle::mangle(hook);
+        assert!(has(&symbol), "{hook}");
+        assert!(!has(&format!("{symbol}_K")), "{hook}");
+    }
+}
+
 /// The arguments of `velt_main`'s calls of the extern or function named `name`.
 fn main_calls<'a>(v: &'a vir::Program, name: &str) -> Vec<&'a [Operand]> {
     let main = v.funcs.iter().find(|f| f.symbol == "velt_main").unwrap();
