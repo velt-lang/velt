@@ -1,0 +1,25 @@
+// `s[k] = v` and `s[k] += v` in a generic body whose key has one literal type (`k: "count"`)
+// write the field it names, as `s.count = v` does. The assignment took the field's write
+// through the type parameter's bound, then could not take the target apart (an ICE). The Node
+// twin is generic_literal_key_write.mjs.
+function grow<T extends { count: number }>(s: T, k: "count", by: number): void {
+  s[k] += by;
+}
+
+function reset<T extends { count: number }>(s: T, k: "count"): number {
+  s[k] = 0;
+  return (s[k] = 10);
+}
+
+class Box {
+  count: number = 1;
+}
+
+function main(): void {
+  const o = { count: 1, name: "o" };
+  grow(o, "count", 5);
+  console.log(o.count);
+  const b = new Box();
+  grow(b, "count", 2);
+  console.log(b.count, reset(b, "count"), b.count);
+}
