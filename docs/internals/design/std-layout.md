@@ -162,10 +162,9 @@ name export the same API (`crates/velt_loader/src/variants.rs`, run by `velt che
 `velt test` and the editor). `fs/fd/darwin.velt`, `linux.velt` and
 `unsupported.velt` are the `#fd-system` variants, for example. Besides the target's conditions, std's
 map may name two of its own, which no package names: `std-scheduler` (the executor in Velt) and
-`debug-runtime`, which a build has when the program links a debug runtime (`$VELT_RT_LIB`'s, or
-the one next to a debug `velt`, also with `--release`; veltc `driver/debug_runtime.rs`): the string
-core's `VELT_RC_STATS` counters and invariant checks are compiled in only then, as a debug runtime
-compiles them in today (#2196 track K).
+`debug-runtime`, which a debug `velt`'s builds have, also with `--release` (veltc
+`driver/debug_runtime.rs`): the checking allocator, the string core's `VELT_RC_STATS` counters and
+the invariant checks are compiled in only then (#2196 track K).
 
 ### 6. Quality rules
 

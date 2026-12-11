@@ -16,7 +16,7 @@ fi
 dist=$(cd "$1" && pwd)
 root=${2:-"$HOME/.velt"}
 
-for f in bin/velt bin/velt-launcher lib/libvelt_rt.a; do
+for f in bin/velt bin/velt-launcher lib/libvelt_support.a; do
     [ -f "$dist/$f" ] || { echo "error: $dist is not a Velt dist directory (missing $f)" >&2; exit 1; }
 done
 # `velt <version> (<commit> <triple>)`

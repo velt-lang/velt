@@ -129,7 +129,7 @@ mod tests {
         let req = LinkRequest {
             target: "x86_64-unknown-linux-gnu",
             objects: &objs,
-            runtime_lib: Path::new("libvelt_rt.a"),
+            runtime_lib: Path::new("libvelt_support.a"),
             output: Path::new("out"),
             release: true,
             native: &native,
@@ -143,8 +143,8 @@ mod tests {
         let pos = |s: &str| a.iter().position(|x| x == s).unwrap();
         // The static library goes with the program's objects; the shared one by `-l` name.
         let static_lib = "/c/a/libvelt_c_a__x.a";
-        assert!(pos("p.o") < pos(static_lib) && pos(static_lib) < pos("libvelt_rt.a"));
-        assert!(pos("-lvelt_c_b__y") > pos("libvelt_rt.a"));
+        assert!(pos("p.o") < pos(static_lib) && pos(static_lib) < pos("libvelt_support.a"));
+        assert!(pos("-lvelt_c_b__y") > pos("libvelt_support.a"));
         assert!(!a.iter().any(|x| x.contains("velt_c_a__x.so")));
 
         let dll = [NativeLink {
@@ -154,7 +154,7 @@ mod tests {
         }];
         let req = LinkRequest {
             target: "x86_64-pc-windows-msvc",
-            runtime_lib: Path::new("velt_rt.lib"),
+            runtime_lib: Path::new("velt_support.lib"),
             native: &dll,
             c_libs: &[],
             ..req
@@ -166,7 +166,7 @@ mod tests {
             .collect();
         assert!(
             a.iter().position(|x| x == "C:/c/b/b.dll.lib")
-                < a.iter().position(|x| x == "velt_rt.lib")
+                < a.iter().position(|x| x == "velt_support.lib")
         );
     }
 }

@@ -74,27 +74,18 @@ fn check_object(bytes: &[u8], fmt: BinaryFormat, arch: Architecture, program: &P
         }
         assert!(s.is_definition(), "{ctx}: {} must be defined", f.symbol);
     }
-    // Every extern that is actually referenced must be an undefined symbol.
-    let mut undefined = 0;
-    for s in file.symbols() {
-        if s.is_undefined() {
-            if let Ok(n) = s.name() {
-                if n.contains("velt_rt_") {
-                    undefined += 1;
-                }
-            }
-        }
-    }
-    for e in &program.externs {
-        if let Some(s) = find(&obj_name(fmt, &e.symbol)) {
-            assert!(
-                s.is_undefined(),
-                "{ctx}: extern {} must be undefined",
+    // An extern the program uses is an undefined symbol.
+    let used = crate::externs::used(program);
+    for (e, used) in program.externs.iter().zip(used) {
+        match find(&obj_name(fmt, &e.symbol)) {
+            Some(s) => assert!(s.is_undefined(), "{ctx}: {} must be undefined", e.symbol),
+            None => assert!(
+                !used || !e.symbol.starts_with("velt_rt_"),
+                "{ctx}: no {}",
                 e.symbol
-            );
+            ),
         }
     }
-    assert!(undefined > 0, "{ctx}: expected undefined rt symbols");
 }
 
 #[test]
@@ -113,6 +104,39 @@ fn objects_for_all_targets() {
                 check_object(&bytes, fmt, arch, &tp.program, &ctx);
             }
         }
+    }
+}
+
+/// An extern the program declares and nothing uses is not in the object: link.exe refuses an
+/// undefined symbol even when no code refers to it. One whose address a static holds is.
+#[test]
+fn an_unused_extern_is_not_in_the_object() {
+    for (triple, fmt, _) in TARGETS {
+        let mut tp = programs::fib();
+        let program = &mut tp.program;
+        for symbol in ["velt_test_unused", "velt_test_held"] {
+            program.externs.push(ExternFn {
+                symbol: symbol.into(),
+                ..program.externs[0].clone()
+            });
+        }
+        let held = ExternId(program.externs.len() as u32 - 1);
+        program.statics.push(StaticData {
+            bytes: vec![0; 8],
+            align: 8,
+            relocs: vec![(0, Const::Extern(held))],
+            ..Default::default()
+        });
+        let opts = CodegenOptions {
+            target: triple.into(),
+            optimize: false,
+            cpu: None,
+        };
+        let bytes = emit_object(program, &opts).unwrap_or_else(|e| panic!("{triple}: {e}"));
+        let file = object::File::parse(&*bytes).unwrap();
+        let has = |name: &str| file.symbols().any(|s| s.name() == Ok(&obj_name(fmt, name)));
+        assert!(!has("velt_test_unused"), "{triple}");
+        assert!(has("velt_test_held"), "{triple}");
     }
 }
 

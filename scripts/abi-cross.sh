@@ -32,9 +32,9 @@ chmod +x "$work/cc" "$work/ar"
 rustup target add "$target"
 export "CC_$env_target=$work/cc" "AR_$env_target=$work/ar"
 export "CARGO_TARGET_${env_target^^}_LINKER=$work/cc"
-cargo build --release -p velt_rt --target "$target" --manifest-path "$repo/Cargo.toml"
+cargo build --release -p velt_support --target "$target" --manifest-path "$repo/Cargo.toml"
 
 target_dir=${CARGO_TARGET_DIR:-$repo/target}
 VELT_ABI_TARGET=$target VELT_ABI_RUNNER=$runner \
-    VELT_RT_LIB="$target_dir/$target/release/libvelt_rt.a" VELT_LINKER="$work/cc" \
+    VELT_RT_LIB="$target_dir/$target/release/libvelt_support.a" VELT_LINKER="$work/cc" \
     cargo test --workspace --manifest-path "$repo/Cargo.toml" --test c_struct_by_value "$@"
