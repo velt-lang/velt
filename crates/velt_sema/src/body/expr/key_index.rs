@@ -143,8 +143,10 @@ impl FnCx<'_, '_> {
         let v = self.expr(value, Some(ty), Want::Move);
         parts.push(self.coerce(v, ty));
         let unit = self.cx.ty.unit;
-        // On a proxy it runs `[PROXY_SET]`, whose errors it throws (`any_op`).
-        let write = self.any_op(Intrinsic::KeyWrite, parts, unit, span);
+        // On a proxy it runs `[PROXY_SET]`, whose errors it throws as a typed proxy's field
+        // write does, where its check keeps them (`proxy_field_src`).
+        self.proxy_field_src(t, true, span);
+        let write = self.intrinsic(Intrinsic::KeyWrite, parts, unit, span);
         self.with_lets(lets, write)
     }
 
@@ -191,8 +193,10 @@ impl FnCx<'_, '_> {
         let Some((parts, ty)) = self.key_parts(obj, t, key, false, span, &mut lets) else {
             return Ok(self.error_expr(span));
         };
-        // On a proxy it runs `[PROXY_GET]`, whose errors it throws (`any_op`).
-        let read = self.any_op(Intrinsic::KeyRead, parts, ty, span);
+        // On a proxy it runs `[PROXY_GET]`, whose errors it throws as a typed proxy's field
+        // read does, where its check keeps them (`proxy_field_src`).
+        self.proxy_field_src(t, false, span);
+        let read = self.intrinsic(Intrinsic::KeyRead, parts, ty, span);
         Ok(self.with_lets(lets, read))
     }
 
