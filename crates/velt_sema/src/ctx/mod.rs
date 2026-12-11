@@ -580,9 +580,17 @@ pub(crate) struct Ctx<'m> {
     pub poisoned: FxHashSet<(velt_common::FileId, String)>,
     /// What each module exports, computed once (`crate::collect::exports`).
     pub export_memo: std::cell::RefCell<crate::collect::exports::Memo>,
+    /// In the app's stage of a check by units, the state of the last units walk
+    /// (`body::lazy_std::units_live_set`): the next walk goes on from it over the definitions
+    /// added since, instead of walking again from the roots.
+    pub units_walked: Option<crate::body::lazy_std::UnitsWalked>,
     /// For each module, the module each of its import specifiers resolved to
     /// (`exports::import_target`).
     pub import_targets: Vec<FxHashMap<&'m str, usize>>,
+    /// Of std's unit loaded from disk, each of its modules' imports in source order (specifier,
+    /// path, whether it evaluates the module): what [`Ctx::module_imports`] gives for a stub of a
+    /// std module, which has none of its own (`units::disk`). Empty otherwise.
+    pub unit_imports: Vec<Vec<(&'m str, &'m str, bool)>>,
     /// The driver's load callback and what it served in this check (`std_load`).
     pub loads: Option<crate::std_load::Loads<'m>>,
     /// How many of those batches this `Ctx` holds.

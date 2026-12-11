@@ -607,6 +607,7 @@ enums! {
         223 => WeakRead,
         224 => StrBorrowedWords,
         225 => CArrived,
+        226 => PromiseLazy,
         227 => AnyZeroSign,
         228 => IsExactClass,
         229 => KeyOf,

@@ -1,7 +1,7 @@
 //! The compiler's memory at the end of each stage, for `velt build --timings`: the resident set
-//! and its peak so far (the peak as mimalloc, the compiler's allocator through `velt_rt_host`,
-//! reports it, and on Windows the OS). A stage that keeps an earlier stage's data alive shows as a resident set that does not
-//! go down after it.
+//! and its peak so far (the peak as mimalloc, `velt`'s allocator (lib.rs), reports it, and on
+//! Windows the OS). A stage that keeps an earlier stage's data alive shows as a resident set that
+//! does not go down after it.
 
 use std::sync::{Arc, Mutex};
 

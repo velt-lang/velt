@@ -14,7 +14,6 @@ pub(crate) const PIPELINE: &[&str] = &[
     "velt_opt",
     "velt_link",
     "velt_rt",
-    "velt_rt_host",
     "velt_rt_shared",
     "veltc",
 ];
@@ -116,12 +115,7 @@ pub(crate) const TOOLING: &[(&str, &[&str])] = &[
 pub(crate) const SHARED_SOURCES: &[(&str, &[&str])] = &[
     (
         "velt_rt",
-        &[
-            "velt_rt_host",
-            "velt_rt_shared",
-            "velt_rt_wasm",
-            "velt_common",
-        ],
+        &["velt_rt_shared", "velt_rt_wasm", "velt_common"],
     ),
     // velt_rt's std_externs test reads velt_rt_wasm's `extern "C"` definitions.
     ("velt_rt_wasm", &["velt_rt"]),
