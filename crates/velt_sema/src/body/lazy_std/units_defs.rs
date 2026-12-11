@@ -70,6 +70,42 @@ pub(crate) fn defs_of_modules(cx: &Ctx, kind: u8, keep: &dyn Fn(usize) -> bool) 
     out
 }
 
+/// In the app's stage of a check by units, the stub ([`crate::ctx::Ctx::std_stubs`]) in place of
+/// each std function of a module the program loads that its walk doesn't reach
+/// ([`super::walks`]), as a whole-program check holds one for each function lazy std leaves
+/// unchecked; the functions stubbed. Neither the function nor its record is decoded: a program
+/// that reads none of them pays for none.
+pub(crate) fn units_stubs(cx: &mut Ctx) -> Vec<DefId> {
+    if cx.units_stage != crate::units::Stage::App || cx.lazy.check_all {
+        return vec![];
+    }
+    super::prepare_walk(cx);
+    let n = (cx.unit_base as usize)
+        .min(cx.unit_sums.places.len())
+        .min(cx.std_stubs.len());
+    let mut out = vec![];
+    for i in 0..n {
+        let (kind, m) = cx.unit_sums.places[i];
+        let d = DefId(i as u32);
+        let whole = || (cx.lazy.modules.get(m as usize)).is_some_and(|l| l.whole);
+        if kind != crate::units::kind::FN
+            || m == crate::units::NO_MODULE
+            || !exists(cx, d)
+            || super::walks(cx, d)
+            || !cx.std_stubs.holds(i)
+            || whole()
+        {
+            continue;
+        }
+        let stub = cx.std_stubs[i].clone();
+        if let Some(stub) = stub {
+            cx.defs.put_stub(i, stub);
+            out.push(d);
+        }
+    }
+    out
+}
+
 /// In a build by units, the hooks lazy std leaves unchecked unless live code needs them, which
 /// the units walk ([`super::units_live_set`]) did not reach: the executor's and the host's
 /// ([`super::SCHED_HOOKS`], [`super::HOST_HOOKS`]), module_blocks.velt's

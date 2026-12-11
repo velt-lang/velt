@@ -291,6 +291,7 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     cx.unit_sums.subclasses = crate::ownership::subclasses_from(cx, 0);
     cx.unit_sums.places = cx.info.iter().map(place).collect();
     cx.unit_sums.slots = slots(cx);
+    cx.std_stubs = std_stubs(cx);
     cx.unit_sums.generated_fns = (cx.info.iter())
         .any(|d| matches!(d, crate::defs::DefInfo::Fn(f) if f.generator.is_some()));
     // std's own order: the app's is made anew, over the modules it links.
@@ -298,6 +299,30 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     codec::unit::clear_memos(cx);
     cx.freeze_defs();
     cx.unit_base = cx.defs.len() as u32;
+}
+
+/// The stubs of std's functions with a body ([`Ctx::std_stubs`]), with the throws std's check
+/// gave each.
+fn std_stubs(cx: &Ctx) -> crate::ctx::DefTable<Option<crate::hir::Def>> {
+    use crate::hir::Def;
+    (0..cx.info.len())
+        .map(|i| {
+            let d = crate::hir::DefId(i as u32);
+            let crate::defs::DefInfo::Fn(f) = &cx.info[i] else {
+                return None;
+            };
+            let Some(Def::Fn(checked)) = cx.defs[i].as_ref().filter(|_| f.source.is_some()) else {
+                return None;
+            };
+            let mut stub = crate::body::lazy_std::fn_stub(cx, d);
+            if let Def::Fn(s) = &mut stub {
+                s.throws = checked.throws;
+                s.ret = checked.ret;
+            }
+            Some(stub)
+        })
+        .collect::<Vec<_>>()
+        .into()
 }
 
 /// A check with std's unreached modules as stubs (`CheckOptions::std_stubs`) that could not be

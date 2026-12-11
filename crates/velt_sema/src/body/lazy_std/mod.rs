@@ -52,7 +52,9 @@ pub(crate) use sched_lists::{HOST_HOOKS, SCHED_HOOKS};
 pub(crate) use hook_stubs::{declared as declared_hook, stub as hook_stub};
 
 pub use live::{ANY_BIGINT, ANY_COLLECTIONS};
-pub(crate) use units_defs::{defs_of, defs_of_modules, exists, units_unreached_hooks, walked};
+pub(crate) use units_defs::{
+    defs_of, defs_of_modules, exists, units_stubs, units_unreached_hooks, walked,
+};
 
 pub(crate) use live::{
     assume, demanded as hooks_demanded, finish as finish_live, forget_walk, live_defs,
@@ -669,64 +671,7 @@ pub(crate) fn stub_unreached(cx: &mut Ctx) -> FxHashSet<DefId> {
             continue;
         }
         let def = match &cx.info[i] {
-            DefInfo::Fn(f) if f.state == BodyState::Unchecked => {
-                // `this` first, as `body::driver::declare_params` declares them.
-                let this = f
-                    .this
-                    .as_ref()
-                    .map(|t| ("this".to_string(), t.ty, t.mode, f.name_span));
-                let params: Vec<_> = (this.into_iter())
-                    .chain(
-                        f.params
-                            .iter()
-                            .map(|p| (p.name.clone(), p.ty, p.mode, p.span)),
-                    )
-                    .collect();
-                let locals = (params.iter())
-                    .map(|(name, ty, _, span)| hir::LocalDef {
-                        name: name.clone(),
-                        ty: *ty,
-                        mutable: false,
-                        boxed: false,
-                        weak: false,
-                        span: *span,
-                    })
-                    .collect();
-                let params = (params.iter().enumerate())
-                    .map(|(k, (_, ty, mode, _))| hir::Param {
-                        local: hir::LocalId(k as u32),
-                        ty: *ty,
-                        mode: *mode,
-                    })
-                    .collect();
-                hir::Def::Fn(hir::FnDef {
-                    name: f.name.clone(),
-                    generics: f.generics.len() as u32,
-                    params,
-                    // As the checked body would (`crate::hand_back`).
-                    ret: match crate::hand_back::hands_back(cx, d) {
-                        true => cx.ty.unit,
-                        false => f.ret,
-                    },
-                    is_async: f.is_async || f.is_async_gen,
-                    is_generator: f.is_generator,
-                    self_ty: (f.this.as_ref())
-                        .filter(|_| !f.has_this_param())
-                        .map(|t| t.ty),
-                    captures: vec![],
-                    shares_captures: false,
-                    body: hir::Body {
-                        locals,
-                        block: hir::Block {
-                            stmts: vec![],
-                            value: None,
-                            span: f.span,
-                        },
-                    },
-                    throws: None,
-                    span: f.span,
-                })
-            }
+            DefInfo::Fn(f) if f.state == BodyState::Unchecked => fn_stub(cx, d),
             DefInfo::Global(g) if g.state == BodyState::Unchecked => {
                 // `finalize::build_defs` makes its definition (a constant's is built there).
                 let unit = cx.ty.unit;
@@ -748,6 +693,72 @@ pub(crate) fn stub_unreached(cx: &mut Ctx) -> FxHashSet<DefId> {
         out.insert(d);
     }
     out
+}
+
+/// The stub of function `d` (an empty body, the parameters and return type its checked body
+/// would have), which a program holds for a function no checked code reaches
+/// (`hir::Program::unchecked`): [`stub_unreached`]'s, and by units the unit's own
+/// (`units::Summaries`), for the std functions a program's walk doesn't reach.
+pub(crate) fn fn_stub(cx: &Ctx, d: DefId) -> hir::Def {
+    let DefInfo::Fn(f) = &cx.info[d.0 as usize] else {
+        panic!("ICE: a stub of a definition that is no function");
+    };
+        // `this` first, as `body::driver::declare_params` declares them.
+        let this = f
+            .this
+            .as_ref()
+            .map(|t| ("this".to_string(), t.ty, t.mode, f.name_span));
+        let params: Vec<_> = (this.into_iter())
+            .chain(
+                f.params
+                    .iter()
+                    .map(|p| (p.name.clone(), p.ty, p.mode, p.span)),
+            )
+            .collect();
+        let locals = (params.iter())
+            .map(|(name, ty, _, span)| hir::LocalDef {
+                name: name.clone(),
+                ty: *ty,
+                mutable: false,
+                boxed: false,
+                weak: false,
+                span: *span,
+            })
+            .collect();
+        let params = (params.iter().enumerate())
+            .map(|(k, (_, ty, mode, _))| hir::Param {
+                local: hir::LocalId(k as u32),
+                ty: *ty,
+                mode: *mode,
+            })
+            .collect();
+        hir::Def::Fn(hir::FnDef {
+            name: f.name.clone(),
+            generics: f.generics.len() as u32,
+            params,
+            // As the checked body would (`crate::hand_back`).
+            ret: match crate::hand_back::hands_back(cx, d) {
+                true => cx.ty.unit,
+                false => f.ret,
+            },
+            is_async: f.is_async || f.is_async_gen,
+            is_generator: f.is_generator,
+            self_ty: (f.this.as_ref())
+                .filter(|_| !f.has_this_param())
+                .map(|t| t.ty),
+            captures: vec![],
+            shares_captures: false,
+            body: hir::Body {
+                locals,
+                block: hir::Block {
+                    stmts: vec![],
+                    value: None,
+                    span: f.span,
+                },
+            },
+            throws: None,
+            span: f.span,
+        })
 }
 
 #[cfg(test)]

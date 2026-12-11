@@ -38,6 +38,7 @@ impl<'m> Ctx<'m> {
             ty: Types::new(),
             defs: DefTable::default(),
             info: DefTable::default(),
+            std_stubs: DefTable::default(),
             def_spans: DefTable::default(),
             units: false,
             unit_base: 0,

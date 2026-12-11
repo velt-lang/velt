@@ -52,7 +52,9 @@ fn mark_absent(cx: &mut Ctx) -> Vec<bool> {
 /// it builds first (`body::lazy_std`).
 pub(crate) fn build_defs(cx: &mut Ctx) -> rustc_hash::FxHashSet<DefId> {
     let absent = mark_absent(cx);
-    let unchecked = crate::body::lazy_std::stub_unreached(cx);
+    let mut unchecked = crate::body::lazy_std::stub_unreached(cx);
+    // By units, the std functions the program doesn't reach, as lazy std leaves them.
+    unchecked.extend(crate::body::lazy_std::units_stubs(cx));
     let mut memo: FxHashMap<DefId, Vec<Option<hir::Expr>>> = FxHashMap::default();
     cx.assigned_objects = crate::assigned_fields::assigned_objects(cx);
     // An object literal's slot method returning a promise that never rejects, in a group whose

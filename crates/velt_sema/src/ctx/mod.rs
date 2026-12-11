@@ -78,6 +78,10 @@ pub(crate) struct Ctx<'m> {
     pub defs: DefTable<Option<Def>>,
     /// Sema information per `DefId`.
     pub info: DefTable<DefInfo<'m>>,
+    /// In std's unit, the stub of each of its functions with a body (`lazy_std::fn_stub`): a
+    /// check by units holds it for a std function its walk doesn't reach, as a whole-program
+    /// check holds one for a function lazy std leaves unchecked, without decoding the function.
+    pub(crate) std_stubs: DefTable<Option<Def>>,
     pub def_spans: DefTable<Span>,
     /// The check is by units (`CheckOptions::units`, `crate::units`).
     pub units: bool,

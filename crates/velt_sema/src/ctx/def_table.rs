@@ -66,6 +66,17 @@ impl<T> Lazy<T> {
 }
 
 impl<T> DefTable<Option<T>> {
+    /// Put `x` in entry `i`, frozen or not, without decoding what was there: by units, the stub
+    /// of a std function the program doesn't reach (`lazy_std::units_stubs`), which is what a
+    /// whole-program check has there.
+    pub(crate) fn put_stub(&mut self, i: usize, x: T) {
+        match self.items.get_mut(i) {
+            Some(slot) => *slot = Some(x),
+            // SAFETY: an empty slot, which nothing refers to.
+            None => unsafe { self.items.set(i, Some(x)) },
+        }
+    }
+
     /// Does entry `i` hold a value, told without decoding it: an entry not decoded yet holds one
     /// when its encoding is longer than `None`'s one byte (`Option`'s codec).
     pub(crate) fn holds(&self, i: usize) -> bool {
