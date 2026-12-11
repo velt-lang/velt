@@ -29,7 +29,7 @@ pub(crate) const OS_LAYERS: &[&str] = &[
     // Code generation: object formats, calling conventions, unwinding, thread locals.
     "crates/velt_codegen_cl/",
     "crates/velt_codegen_llvm/",
-    // The runtime crates (velt_rt, velt_rt_host, velt_rt_shared, velt_rt_wasm).
+    // The runtime crates (velt_rt, velt_rt_shared, velt_rt_wasm).
     "crates/velt_rt",
     // Linking, the toolchain (zig, clang, the SDKs) and the launcher.
     "crates/velt_link/",
@@ -148,7 +148,6 @@ pub(crate) const OS_CRATES: &[&str] = &[
     "velt_launcher",
     "velt_link",
     "velt_rt",
-    "velt_rt_host",
     "velt_rt_shared",
     "velt_toolchain",
     "vpm",

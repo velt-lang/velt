@@ -115,6 +115,19 @@ export declare decorator function align(bytes: u32): TypeDecorator;
 export declare decorator function modifies(...params: string[]): FunctionDecorator;
 
 /**
+ * On a function of std only: the function values it lists are lent to it. It calls them only with
+ * values it makes itself, never with one of its other arguments or anything they hold, and it
+ * never keeps them past the call (`JSON.stringify`'s walk gives a replacer views read back from
+ * the value's text). A call that passes such a function value with other arguments then lends
+ * them as the function takes them, where any other function value of unknown origin would lend
+ * them mutably (velt_sema `ownership/patch.rs`, the callback rule), and a closure written in
+ * place there stays in its caller's frame, so it borrows what it captures (`ownership/
+ * kept_fns.rs`). What the function value changes through its own captures is checked where it is
+ * written.
+ */
+export declare decorator function lent(...params: string[]): FunctionDecorator;
+
+/**
  * On an instance member of a std class only: a member JavaScript installs as an own property of
  * every instance (an error's `stack`, which V8 writes when the error is made). A subclass member
  * of the same name never replaces it: it is declared and checked, but no access or call reaches

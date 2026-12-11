@@ -1,7 +1,10 @@
 // velt/encoding/json (internal): the walk of `JSON.stringify(value, replacer)` (replace_ops.velt)
-// through a dynamic value: its `toJSON(key)`, then the replacer with what that returned as
-// any_raw.velt writes it, then its members, each at its own key. Writing that view reads the
-// value: what the walk needs of it later is kept then (reads.velt), so each member is read once.
+// through a dynamic value, for a replacer declared with `JsonValue`: its `toJSON(key)`, then the
+// replacer with what that returned as any_raw.velt writes it, then its members, each at its own
+// key. Writing that view reads the value (a getter runs then, before the replacer's call: the
+// view is what the replacer gets): what the walk needs of it later is kept then (reads.velt), so
+// each member is read once. A replacer declared with `any` gets the values themselves, each read
+// when the walk reaches it (std/prelude/json/this_walk.velt).
 
 import { StringBuilder } from "velt/text/string_builder";
 import { JsonReads } from "velt/encoding/json/reads";
@@ -11,7 +14,6 @@ import {
   jsonReplaced,
   jsonReplacedMembers,
   jsonReplacerDepth,
-  jsonReplacerDepthNow,
   jsonReplacerKept,
   jsonReplacerView,
   jsonWalkEnter,
@@ -23,9 +25,6 @@ import { JsonReplacer } from "velt/prelude/json/layout";
 import { callToJSON, entryCount, entryName, entryValue, identity, typeOf } from "velt/reflect";
 import { RuntimeType } from "velt/reflect/runtime_type";
 import { noInline } from "velt/lang/intrinsics";
-
-// The depth levels a walk of a replacer's result (`replaceJsonResult`) counts for its frames.
-const RESULT_WALK_DEPTH: i64 = 1;
 
 /**
  * The dynamic value `v` under `key` replaced (`raw`: its view in its parent's, if that holds
@@ -75,8 +74,8 @@ function replaceAny(
   let hook = hook0;
   if (hook && t.kind == "class" && t.hasHook("toJSON") && !holdsJsonValue(v)) {
     // What it returns is written as it is: its own `toJSON` isn't called (`return this` too).
-    // Walked here, not by calling this again: the walk of a replacer's results nests a frame of
-    // this per level, and the depth limit must fit the stack.
+    // Walked here, not by calling this again: a deep value nests a frame of this per level, and
+    // the depth limit must fit the stack.
     const r = callToJSON(v, key);
     if (!returnsItself(v, r)) {
       const rt = typeOf(r);
@@ -150,7 +149,18 @@ function replacedMembersOf(
 ): JsonValue | undefined {
   const id = identity(v);
   jsonWalkEnter(id);
-  const out = jsonReplacedMembers(view, replacer, depth);
+  let out = JsonValue.array();
+  if (view.isArray()) {
+    // An element taken away meanwhile (through another object holding the array) is
+    // `undefined` to the replacer, as in Node, which reads the length once.
+    const n = view.len();
+    for (let i: i64 = 0; i < n; i++) {
+      const x = i < entryCount(v) ? view.at(i)! : JsonValue.of(null);
+      pushRevived(out, jsonReplaced(`${i}`, x, replacer, depth + 1));
+    }
+  } else {
+    out = jsonReplacedMembers(view, replacer, depth);
+  }
   jsonWalkLeave(id);
   return out;
 }
@@ -201,55 +211,6 @@ function scalarView(v: any, t: RuntimeType): JsonValue | null {
   return n <= EXACT_INTEGER && n >= -EXACT_INTEGER ? JsonValue.of(n as f64) : null;
 }
 
-/**
- * What a replacer declared with `any` returned for `key`, `r`, walked through `r` itself as Node
- * walks it (SerializeJSONObject, SerializeJSONArray): each member read once and replaced at its
- * key, a value met again inside itself Node's circular-structure `TypeError` only when the
- * replacer keeps it (a member it leaves out or replaces is no cycle, and nothing in it runs).
- * `r`'s own `toJSON` isn't called (that ran before the replacer). Null when `r` has no members
- * (a scalar, a `Date`, a collection written as `{}`): it is written as it is.
- */
-export function replaceJsonResult(
-  r: any,
-  key: string,
-  f: (key: string, value: any) => any,
-  replacerOf: (f: (key: string, value: any) => any) => JsonReplacer,
-): JsonValue | null {
-  const t = typeOf(r);
-  if (t.kind == "shared") {
-    return replaceJsonResult(entryValue(r, 0), key, f, replacerOf);
-  }
-  if (t.kind == "proxy") {
-    return replaceJsonResult(callToJSON(r, key), key, f, replacerOf);
-  }
-  return replaceResult(r, t, f, replacerOf);
-}
-
-/** `replaceJsonResult` of `v`, of type `t` (no `shared` cell or proxy). */
-function replaceResult(
-  v: any,
-  t: RuntimeType,
-  f: (key: string, value: any) => any,
-  replacerOf: (f: (key: string, value: any) => any) => JsonReplacer,
-): JsonValue | null {
-  const kind = t.kind;
-  const list = kind == "array" || kind == "tuple";
-  const members =
-    kind == "record" ||
-    (
-      (kind == "object" || kind == "class" || kind == "struct") &&
-      !holdsJsonValue(v) &&
-      t.name != "Date"
-    );
-  if ((!list && !members) || entryCount(v) < 0) {
-    return null;
-  }
-  // Inside the replacer's call, with the frames of that call and of this walk on the stack: a
-  // replacer that returns a new value at every level reaches the depth limit in fewer levels.
-  const depth = jsonReplacerDepthNow() + RESULT_WALK_DEPTH;
-  return replaceRead(v, t, null, replacerOf(f), depth);
-}
-
 /** The entry of `reads` after entry `at`'s, out of line for the reason `memberOf` gives. */
 @noInline
 function nextRead(reads: JsonReads, at: i64): i64 {
@@ -258,7 +219,7 @@ function nextRead(reads: JsonReads, at: i64): i64 {
 
 /**
  * Member `i` (named `name`) of the list or object `view`. Out of line: what reading it inlines
- * stays off the frames of `replaceKept`, which recurses once per level of a replacer's results.
+ * stays off the frames of `replaceKept`, which recurses once per level of the value.
  */
 @noInline
 function memberOf(view: JsonValue, list: bool, i: i64, name: string): JsonValue {
@@ -303,7 +264,14 @@ function replaceKept(
     const name = list ? `${i}` : names![i];
     const x = memberOf(view, list, i, name);
     let e: JsonValue | undefined = undefined;
-    if (next < end && reads!.position(next) == i) {
+    if (list && i >= entryCount(v)) {
+      // Taken away since the view was written (through another object holding the array): Node
+      // reads the length once and gives the replacer `undefined` for what is gone.
+      if (next < end && reads!.position(next) == i) {
+        next = nextRead(reads!, next);
+      }
+      e = jsonReplaced(name, JsonValue.of(null), replacer, depth + 1);
+    } else if (next < end && reads!.position(next) == i) {
       const value = reads!.value(next);
       const type = reads!.type(next);
       e = replaceAny(value, type, name, x, replacer, depth + 1, true, reads, next);

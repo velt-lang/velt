@@ -674,6 +674,13 @@ impl Walk<'_, '_> {
                 }
                 return self.unknown(e, to);
             }
+            // std's raw slot on this task: a value stored as it is stays on the task that stores
+            // it (one for another task goes through `slotTransfer` first, the boundary), so it
+            // is held here, not kept in the heap where crossing values could reach it.
+            Intrinsic::SlotStore => {
+                args.iter().for_each(|a| self.value(a, To::Drop));
+                return self.unknown(e, to);
+            }
             Intrinsic::SharedNew => Some(Boundary::Shared),
             Intrinsic::MutexNew | Intrinsic::RwLockNew => Some(Boundary::Mutex),
             Intrinsic::SlotPut | Intrinsic::SlotTransfer => Some(Boundary::Channel),
