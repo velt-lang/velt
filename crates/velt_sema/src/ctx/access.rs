@@ -180,6 +180,20 @@ impl Ctx<'_> {
         out
     }
 
+    /// The definitions whose code may hold the conversions at `spans`: of the unit being checked
+    /// ([`Ctx::unit_defs`]), and std's frozen ones too when one of `spans` is in std.
+    pub(crate) fn defs_holding(
+        &self,
+        mut spans: impl Iterator<Item = velt_common::Span>,
+    ) -> Vec<usize> {
+        let in_std =
+            |s: velt_common::Span| (self.modules.iter()).any(|m| m.file == s.file && m.is_std);
+        match spans.any(in_std) {
+            true => (0..self.defs.len()).collect(),
+            false => self.unit_defs(),
+        }
+    }
+
     /// Function `d` of a finished unit is written again (`crate::units::glue`).
     pub(crate) fn thaw_def(&mut self, d: DefId) {
         let i = d.0 as usize;

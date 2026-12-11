@@ -209,3 +209,15 @@ fn std_s_trap_variables_throw_nothing_of_their_own() {
         "lang/generic_fn_values_forms",
     ]);
 }
+
+/// The passes over the conversions that copy an object read the program's code, not std's
+/// frozen bodies (#4275).
+#[test]
+fn the_program_s_conversions_write_nothing_of_std() {
+    run_by_units(&[
+        "lang/any_view_forms",
+        "lang/callback_wider_params",
+        "lang/cast_view_write_seen",
+        "lang/copy_conversion_view",
+    ]);
+}
