@@ -9,17 +9,19 @@
 //   brings no task too (the last task's end, an exit, an offer), and the worker's loop looks
 //   again, as after a park. Every push on an inbox is followed by that wake; the inbox itself is
 //   looked at with the clock, every few looks.
-// - The budget (`E_SPIN`, nanoseconds) adapts: it doubles, up to `MAX`, when a spin was ended by
-//   a wake, and halves when one was not, down to off; a park another worker ended soon after it
-//   began (an unpark within `2 * MAX`; not its own timer or socket) turns it back on at `MIN`.
-//   An idle worker spins a few tens of microseconds once, then sleeps as before.
+// - The budget (`E_SPIN`, nanoseconds) adapts: it doubles, up to `MAX`, when a task from another
+//   thread ended a spin, and halves when none did (a wake that brought nothing included), down to
+//   off; a park that a task from another thread ended soon after it began (within `2 * MAX`; not
+//   its own timer or socket) turns it back on at `MIN`. An idle worker spins a few tens of
+//   microseconds once, then sleeps as before; a server's workers, woken by their own sockets,
+//   stop spinning (#4521).
 // - Only with several workers (`E_MODE` not 0 or lazy), and only while another worker is awake
 //   and running (its park word down: not asleep, not spinning too): with every other one asleep
 //   or waiting itself, nothing wakes it soon (its own timers and sockets wake it in the
 //   reactor), and the spin would only burn the budget. A pause between looks (`atomicSpinHint`)
 //   leaves the core's other hardware thread its turn.
 
-import { atomicSpinHint } from "velt/lang/intrinsics";
+import { atomicSpinHint, inline } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
 import * as sl from "./sched_sleep";
 import * as t from "./sched_task";
@@ -76,12 +78,29 @@ export function spin(e: usize): bool {
   if (m.cas32(e + t.E_PARK, t.PARK_SPIN, 0) !== t.PARK_SPIN) {
     found = true;
   }
-  if (found) {
+  return settle(e, budget, found);
+}
+
+/**
+ * The end of worker `e`'s spin with budget `budget`, `found` when a wake ended it: the next
+ * budget (`E_SPIN`), and whether the loop looks again (`found`). Only a spin that a task (or a
+ * sleep's request) ended counts as one that paid: a wake that brings nothing (worker 0 told that
+ * another worker parks, the last task's end) ends it all the same, but under load such wakes came
+ * at every park of another worker and kept the budget at `MAX` while nothing came (#4521).
+ */
+export function settle(e: usize, budget: usize, found: bool): bool {
+  if (found && arrived(e)) {
     m.st(e + t.E_SPIN, budget * 2 > MAX ? MAX : budget * 2);
     return true;
   }
   m.st(e + t.E_SPIN, budget / 2 < MIN ? OFF : budget / 2);
-  return false;
+  return found;
+}
+
+/** Did work come to worker `e` from another thread: a task on its inbox, a sleep's request? */
+@inline("always")
+function arrived(e: usize): bool {
+  return (m.load(e + t.E_INBOX) | m.load(e + t.E_SLEEP_ASKS)) !== 0;
 }
 
 /**
@@ -105,11 +124,13 @@ export function off(e: usize): bool {
 }
 
 /**
- * Worker `e`, its spinning off, was woken by another worker from a park that began at `at`
- * (`sl.clock`): a short park turns it back on (a task came soon; a timer of its own does not).
+ * Worker `e`, its spinning off, woke from a park that began at `at` (`sl.clock`): a short one that
+ * a task from another thread ended turns it back on (a task came soon). Not its own sockets and
+ * timers, which a spin does not watch, nor a wake that brought nothing: under load a worker's
+ * parks are short, ended by its sockets, and each spin turned on so would only delay them.
  */
 export function woke(e: usize, at: usize): void {
-  if ((sl.clock() as usize) - at < 2 * MAX) {
+  if (arrived(e) && (sl.clock() as usize) - at < 2 * MAX) {
     m.st(e + t.E_SPIN, MIN);
   }
 }

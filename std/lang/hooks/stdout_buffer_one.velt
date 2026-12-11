@@ -163,6 +163,9 @@ export function publishLocal(): void {}
 /** No thread ends but the program's. */
 export function releaseLocal(): void {}
 
+/** One thread, and no exit to hurry for (out_native.velt's exit flush): nothing to change. */
+export function hurry(): void {}
+
 /** No thread ends but the program's: what the buffer holds goes out. */
 export function endThread(b: usize): void {
   flush();

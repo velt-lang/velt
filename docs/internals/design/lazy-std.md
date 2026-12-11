@@ -172,6 +172,10 @@ The walk of `JSON.stringify(value, replacer)` with a replacer function
 up front (`VELT_EAGER_STD`) either, where the check still demands it: it imports the prelude's
 JSON modules, which only a program that names `JSON` loads.
 
+The hook of an object literal's method read as a value through `any`
+(`std/lang/this_fn/literal_method.velt`, #4678) is the same: it imports `ThisFn`, whose module a
+program loads only as it needs it, so with std up front the check still demands it.
+
 The TLS client and server (`std/net/tls/fd_client.velt`, `fd_server.velt`, with the TLS engine,
 the certificate checks and the crypto under them) load on demand (#2392): velt/net's `listenTls`
 and `connectTls` and `fetch` call them by role (`sched_tls_listen`, `sched_tls_connect`,

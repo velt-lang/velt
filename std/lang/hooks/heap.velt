@@ -9,8 +9,8 @@
 // `malloc` (`#heap-c`: heap_mimalloc.velt, heap_wasi.velt). A native build that links a debug
 // runtime takes the checking variant (heap_check.velt), which checks and counts every block when
 // the program runs with `VELT_RT_DEBUG_ALLOC` or `VELT_RC_STATS` set, and whose start, end and
-// exit `velt_main` and every exit call (`heapStart`, `heapEnd`, `heapExit`). The JIT and a JS
-// host's module keep the runtime's allocator (veltc's driver/heap_hooks.rs).
+// exit `velt_main` and every exit call (`heapStart`, `heapEnd`, `heapExit`). A JS host's module
+// keeps the runtime's allocator (veltc's driver/heap_hooks.rs).
 
 import { inline, noInline } from "velt/lang/intrinsics";
 import {

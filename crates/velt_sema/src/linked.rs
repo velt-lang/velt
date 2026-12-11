@@ -64,7 +64,9 @@ fn reach(cx: &Ctx, edges: &ModuleEdges) -> Vec<bool> {
     let mut todo = vec![cx.root];
     out[cx.root] = true;
     while let Some(m) = todo.pop() {
-        let imports = (cx.modules[m].imports.iter()).filter_map(|(_, p)| by_path.get(p.as_str()));
+        // A stub of a std module follows the imports std's unit had.
+        let of_m = crate::module_state::module_imports(cx, m);
+        let imports = of_m.iter().filter_map(|&(_, p, _)| by_path.get(p));
         let named = edges.0.get(&m).into_iter().flatten();
         for &dep in imports.chain(named) {
             if !out[dep] {

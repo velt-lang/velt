@@ -1,4 +1,4 @@
-//! The compiler's number text (`velt_syntax::js_number`, on `velt_text::fmt`, which a float
+//! The compiler's number text (`velt_syntax::js_number`, which a float
 //! literal's text and sema's literal types use) is std's: a program prints `String(x)` for
 //! hundreds of thousands of doubles through std's shortest printer (velt/lang/number/format,
 //! whose output is Node's, golden `lang/number_text_shortest`), and every line must be what

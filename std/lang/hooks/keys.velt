@@ -67,6 +67,10 @@ export const MAP_LIVE_POSITIONS = Symbol("mapLivePositions");
 export const THIS_FN_APPLY = Symbol("thisFnApply");
 /** `ThisFn`: `bind(thisArg, ...args)` with the arguments as an array. */
 export const THIS_FN_BIND = Symbol("thisFnBind");
+/** `ThisFn`: `===` and `SameValueZero` (a literal's method value is its method's, #4678). */
+export const THIS_FN_SAME = Symbol("thisFnSame");
+/** `ThisFn`: the hash agreeing with `THIS_FN_SAME`. */
+export const THIS_FN_HASH = Symbol("thisFnHash");
 /** `Proxy`: what `getGetter` does for the compiler and `Reflect`. */
 export const PROXY_GET_GETTER = Symbol("proxyGetGetter");
 /** `Proxy`: what `readsGetter` does for the compiler and `Reflect`. */

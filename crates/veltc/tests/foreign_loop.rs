@@ -72,6 +72,7 @@ fn home(dir: &Path) -> PathBuf {
 fn executor_env_cleared(mut cmd: Command) -> Command {
     for name in [
         "VELT_THREADS",
+        "VELT_SCHED_LEAD",
         "VELT_RESCUE",
         "VELT_RC_STATS",
         "VELT_SCHED_HANDLE_PAUSE",
@@ -194,6 +195,8 @@ const SCENARIOS: &[(&str, i32, &str, &str, bool)] = &[
 const WORKERS: &[&[(&str, &str)]] = &[
     &[("VELT_THREADS", "4")],
     &[("VELT_THREADS", "1")],
+    // The worker in the outer reactor (sched_lead.velt): the others sleep on their park words.
+    &[("VELT_THREADS", "4"), ("VELT_SCHED_LEAD", "1")],
     &[("VELT_THREADS", "1"), ("VELT_RESCUE", "1")],
     &[
         ("VELT_THREADS", "1"),

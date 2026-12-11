@@ -241,6 +241,8 @@ pub(super) fn pure_intrinsic(i: hir::Intrinsic) -> bool {
             | I::SymbolAt
             | I::ExportedAddress
             | I::CFunctionOf
+            | I::NativeCallbackTrampoline
+            | I::NativeCallbackDrain
             | I::StrAsciiWords
             | I::StrBorrowedWords
             | I::StrFromWords

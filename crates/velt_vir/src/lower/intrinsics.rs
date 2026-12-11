@@ -96,6 +96,8 @@ impl FnLower<'_, '_> {
             (I::PtrRead, [p, i]) => self.ptr_read(p, i, ty),
             (I::CFunctionOf, [f]) => self.c_function_of(f, ty),
             (I::CFunctionCall, all) => self.c_function_call(all, ty),
+            (I::NativeCallbackTrampoline, [c, k]) => self.native_callback_entry(c, k, false),
+            (I::NativeCallbackDrain, [c, k]) => self.native_callback_entry(c, k, true),
             (I::PtrWrite, [p, i, v]) => self.ptr_write(p, i, v),
             (I::CArrived, [v]) => self.c_arrived(v, ty),
             (I::FutPoll, [f, cx]) => self.fut_intrinsic(f, Some(cx)),
@@ -501,6 +503,7 @@ impl FnLower<'_, '_> {
                 Operand::Const(crate::vir::Const::Bool(fact), Ty::Bool)
             }
             (I::AnyIsList, [a]) => self.any_is_list(a),
+            (I::AnyProxyTarget, [a]) => self.any_proxy_target(a),
             (I::AnyZeroSign, [a]) => self.any_zero_sign(a),
             (I::NoteStdUse, [name]) => {
                 if let hir::ExprKind::Lit(hir::Lit::Str(n)) = &name.kind {
@@ -552,6 +555,9 @@ impl FnLower<'_, '_> {
             }
             (I::AnyReflectName, [a, i]) => {
                 self.any_reflect(a, super::any_reflect::OP_NAME, Some(i), ty)
+            }
+            (I::AnyReflectOptional, [a, i]) => {
+                self.any_reflect(a, super::any_reflect::OP_OPTIONAL, Some(i), ty)
             }
             (I::AnyReflectValue, [a, i]) => {
                 self.any_reflect(a, super::any_reflect::OP_VALUE, Some(i), ty)
@@ -626,6 +632,7 @@ impl FnLower<'_, '_> {
             (
                 I::Spawn
                 | I::SpawnHandled
+                | I::PromiseLazy
                 | I::Sleep
                 | I::YieldNow
                 | I::PromiseAll

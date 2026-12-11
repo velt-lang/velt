@@ -1,0 +1,6 @@
+emptied ["a",null,null]
+nested {"items":["a",null],"after":"x"}
+deleted {"a":"a","c":"c2"}
+renamed [{"name":"a"},{"name":"renamed"}]
+anyEmptied ["a",null,null]
+anyDeleted {"a":"a","c":"c2"}

@@ -5,7 +5,9 @@
 //! the modules lazy std would have loaded, told by the unit's summary without reading the others
 //! ([`defs_of`], `units::Summaries::places`).
 
-use crate::ctx::Ctx;
+use rustc_hash::FxHashSet;
+
+use crate::ctx::{Ctx, Item};
 use crate::hir::DefId;
 
 /// The definitions below `n` an analysis whose answer depends on the std code a program has
@@ -65,5 +67,40 @@ pub(crate) fn defs_of_modules(cx: &Ctx, kind: u8, keep: &dyn Fn(usize) -> bool) 
     // A unit without places (none should be): read its definitions.
     out.extend((places.len()..base).filter(|&i| of_kind(i)));
     out.extend((base..cx.info.len()).filter(|&i| of_kind(i)));
+    out
+}
+
+/// In a build by units, the hooks lazy std leaves unchecked unless live code needs them, which
+/// the units walk ([`super::units_live_set`]) did not reach: the executor's and the host's
+/// ([`super::SCHED_HOOKS`], [`super::HOST_HOOKS`]), module_blocks.velt's
+/// ([`super::MODULE_HOOKS`]) and the off-task hub's, and std's C exports. std's unit has their
+/// bodies checked, but lowering calls a hook only where sema checked it for the program (velt_vir
+/// `std_hook_live`): without this a build by units starts the executor in every program, as
+/// `velt_main` arms it when its hooks are callable.
+pub(crate) fn units_unreached_hooks(cx: &mut Ctx) -> FxHashSet<DefId> {
+    if !cx.units || cx.units_stage != crate::units::Stage::App {
+        return FxHashSet::default();
+    }
+    let live = super::units_live_set(cx);
+    let lists = [
+        super::SCHED_HOOKS,
+        super::HOST_HOOKS,
+        super::MODULE_HOOKS,
+        super::share_off::SHARE_OFF_HOOKS,
+    ];
+    let mut out: FxHashSet<DefId> = (lists.iter().flat_map(|l| l.iter()))
+        .filter_map(|name| match cx.std_def(name) {
+            Some(Item::Def(d)) if !live.contains(&d) => Some(d),
+            _ => None,
+        })
+        .collect();
+    // std's C exports of modules the program doesn't load: lazy std has none of them, and
+    // lowering leaves out an export whose function is unchecked.
+    let base = cx.unit_base;
+    out.extend(
+        (cx.c_exports.iter())
+            .map(|e| e.def)
+            .filter(|d| d.0 < base && !live.contains(d)),
+    );
     out
 }

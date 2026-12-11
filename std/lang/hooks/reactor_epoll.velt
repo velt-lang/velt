@@ -52,8 +52,10 @@ const EPOLLERR: u32 = 0x8;
 const EPOLLHUP: u32 = 0x10;
 const EPOLLRDHUP: u32 = 0x2000;
 const EPOLLET: u32 = 0x80000000;
+const EPOLLONESHOT: u32 = 0x40000000;
 const EPOLL_CTL_ADD: i32 = 1;
 const EPOLL_CTL_DEL: i32 = 2;
+const EPOLL_CTL_MOD: i32 = 3;
 const EPOLL_CLOEXEC: i32 = 0x80000;
 const EFD_NONBLOCK_CLOEXEC: i32 = 0x80800;
 
@@ -146,6 +148,25 @@ function ctl(r: usize, op: i32, fd: i32, events: u32, data: usize): i32 {
 /** Registers `fd` for both directions, edge-triggered, with `source` its events' tag; 0 or errno. */
 export function add(r: usize, fd: i32, source: usize): i32 {
   return ctl(r, EPOLL_CTL_ADD, fd, EPOLLIN | EPOLLOUT | EPOLLRDHUP | EPOLLET, source);
+}
+
+/**
+ * Can a reactor wait in another (`nest`)? Yes: an epoll descriptor is readable while it has
+ * events, and epoll takes one into another (epoll(7)).
+ */
+export const NESTS: bool = true;
+
+/**
+ * Puts reactor `inner` into reactor `outer` with `tag` its events' source: a wait of `outer`
+ * reports `tag` once when `inner` has events, then not again until `rearmNest`; 0 or errno.
+ */
+export function nest(outer: usize, inner: usize, tag: usize): i32 {
+  return ctl(outer, EPOLL_CTL_ADD, m.ld(inner + R_EP) as i32, EPOLLIN | EPOLLONESHOT, tag);
+}
+
+/** `inner`'s next events are reported again (`nest`); at once when it has some now. */
+export function rearmNest(outer: usize, inner: usize, tag: usize): i32 {
+  return ctl(outer, EPOLL_CTL_MOD, m.ld(inner + R_EP) as i32, EPOLLIN | EPOLLONESHOT, tag);
 }
 
 /** Does `exitFd` give a descriptor to close? Yes: a pidfd. */

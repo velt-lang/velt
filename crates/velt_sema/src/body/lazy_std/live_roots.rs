@@ -67,16 +67,32 @@ const GENERATED_STD: &str = "<generated>/std/";
 /// top-level functions of the modules lowering looks into by name and the hooks. The module
 /// slots are marked by the caller.
 pub(super) fn seed_units(cx: &mut Ctx, base: usize, loaded: &[bool]) {
+    seed_units_from(cx, base);
+    seed_units_named(cx, base, loaded);
+}
+
+/// [`seed_units`]' program part, of the definitions from `from` on (`from` at least the unit's
+/// base): a walk that goes on after more definitions were added seeds those alone (the named
+/// ones of the loaded modules are std's, which nothing adds to).
+pub(super) fn seed_units_from(cx: &mut Ctx, from: usize) {
     cx.lazy.live.seeded = cx.info.len();
     cx.lazy.live.methods = None;
-    for i in base..cx.info.len() {
-        let module = match &cx.info[i] {
-            DefInfo::Fn(f) => f.module,
-            DefInfo::Global(g) => g.module,
+    let any_live_type = !cx.lazy.live.adts.is_empty();
+    for i in from..cx.info.len() {
+        let (module, owner) = match &cx.info[i] {
+            DefInfo::Fn(f) => (f.module, f.owner),
+            DefInfo::Global(g) => (g.module, None),
             _ => continue,
         };
-        let m = &cx.modules[module];
         let d = DefId(i as u32);
+        // A method made since for a class already live (a walk going on from an earlier one:
+        // `Error`'s `toString`) is live with it, as in [`seed`].
+        let of_live = any_live_type && owner.is_some_and(|o| cx.lazy.live.adts.contains(&o));
+        if of_live && owner.is_some_and(|o| super::class_methods::live_with(cx, o, d)) {
+            mark(cx, d);
+            continue;
+        }
+        let m = &cx.modules[module];
         // What std's generators wrote (`<generated>/std/…`) holds code for std's own
         // declarations, there because std's unit holds all of std: an instance's body is live
         // once its generated function is (`live_units::mark_generated`).
@@ -88,7 +104,6 @@ pub(super) fn seed_units(cx: &mut Ctx, base: usize, loaded: &[bool]) {
             mark(cx, d);
         }
     }
-    seed_units_named(cx, base, loaded);
 }
 
 /// [`seed_units`]' std part: the functions lowering looks up by name in the `loaded` modules

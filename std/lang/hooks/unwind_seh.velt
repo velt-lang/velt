@@ -11,7 +11,9 @@
 // So the first raise installs one (`unclaimed`) that ends the process with 101 for Velt's code, as
 // an uncaught panic does elsewhere, and hands any other exception to the filter it replaced.
 
-import { Ptr, StrBytes, byteLength, readCString } from "velt/ffi";
+import { Ptr } from "velt/ffi/ptr";
+import { readCString } from "velt/ffi/read";
+import { StrBytes, byteLength } from "velt/ffi/str_bytes";
 
 import { addressLoad, addressStore, ptrFromAddress } from "velt/lang/intrinsics/address";
 import { addressCall, fnAddress } from "velt/lang/intrinsics/future";

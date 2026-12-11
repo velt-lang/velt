@@ -1,0 +1,1 @@
+fewer_param_hide_generic_lock.velt:4:10: error: a `(T) => string` converts to `(T, f64) => string` by passing it only the first arguments, and this program makes a `(T) => string` from a function taking parameters `(T) => string` doesn't list

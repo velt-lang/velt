@@ -26,6 +26,7 @@ tests/golden/lang/any_call_caught.velt                             #2943 units
 tests/golden/lang/any_call_caught_callbacks.velt                   #2943 units
 tests/golden/lang/any_call_caught_this_fn.velt                     #2943 units
 tests/golden/lang/any_call_caught_this_fn_calls.velt               #2943 units
+tests/golden/lang/any_literal_this_value_throws.velt               #2943 units=2
 # A class method as a value passed as an argument (`xs.sort(ob.by)`) is "no field `by`" in a check
 # by units, in any program (not only one whose calls through `any` throw).
 tests/golden/lang/any_call_caught_sort_method.velt                 #2943 units

@@ -74,6 +74,9 @@ impl Ctx<'_> {
             TyKind::Ptr(p) if matches!(self.ty.kind(*p), TyKind::FnPtr { .. }) => {
                 format!("CFunction<{}>", self.display_in(*p, names))
             }
+            // velt/ffi's `CStr` and `CallbackContext`, as the user writes them.
+            TyKind::Ptr(_) if self.is_c_str(t) => "CStr".into(),
+            TyKind::Ptr(_) if self.is_callback_context(t) => "CallbackContext".into(),
             TyKind::Ptr(p) => format!("Ptr<{}>", self.display_in(*p, names)),
             TyKind::Simd(s) => s.name().into(),
             TyKind::Unit => "void".into(),

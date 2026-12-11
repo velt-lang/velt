@@ -1,0 +1,52 @@
+// velt/ffi (internal): `CStr`, a `const char *` C passes to a Velt function it calls (#2187 step 5,
+// docs/internals/design/c-ffi.md "Function pointers").
+
+import { ptrFromAddress } from "velt/lang/intrinsics/address";
+import { Ptr } from "./ptr";
+import { readCString } from "./read";
+
+declare c("c") function strlen$cstr(p: Ptr<u8>): usize;
+declare c("c") function memcpy$cstr(dst: Ptr<u8>, src: Ptr<u8>, n: usize): Ptr<u8>;
+
+/** What a `CStr` points at: C's `char`, NUL-terminated UTF-8. */
+export declare c type CStrTarget;
+
+/**
+ * A NUL-terminated string C passes to a callback (`const char *`), as a parameter of a C function
+ * type `F` (`CFunction<F>`, `NativeCallback<F>`). The Velt function or closure takes a `string`
+ * there: a copy of the bytes, made before it runs, as `readCString` reads them: every invalid
+ * UTF-8 sequence (a lone surrogate's bytes, a truncated or overlong one, one above U+10FFFF, a
+ * byte that starts none) becomes U+FFFD, one per maximal subpart, as Node's `TextDecoder` does.
+ * C passing NULL for one stops the program, as for a `Ptr<T>`.
+ */
+export type CStr = Ptr<CStrTarget>;
+
+/** The string C passed at `p` for a `CStr` (`velt_vir` `lower/c_thunk.rs`). */
+export function cStrToString(p: usize): string {
+  // SAFETY: C passed `p` for a `const char *` parameter: a NUL-terminated string, not NULL (the
+  // C function checked), readable for the call.
+  return unsafe { readCString(ptrFromAddress<u8>(p)) };
+}
+
+/**
+ * The bytes of the `CStr` C passed at `p`, its NUL too: what a queued call's copy takes (none
+ * for NULL, which the trampoline stops at before the copy).
+ */
+export function cStrSize(p: usize): usize {
+  if (p === 0) {
+    return 0;
+  }
+  // SAFETY: as `cStrToString`.
+  return unsafe { strlen$cstr(ptrFromAddress<u8>(p)) } + 1;
+}
+
+/**
+ * Copies the `CStr` C passed at `p` (its `n` bytes from `cStrSize`) to `dst`, a queued call's
+ * bytes in its callback's ring (callback_ring.velt): the copy outlives C's call.
+ */
+export function cStrPut(dst: usize, p: usize, n: usize): void {
+  // SAFETY: `dst` has room for `n` bytes, reserved for this call; `p` holds them (`cStrSize`).
+  unsafe {
+    memcpy$cstr(ptrFromAddress<u8>(dst), ptrFromAddress<u8>(p), n);
+  }
+}

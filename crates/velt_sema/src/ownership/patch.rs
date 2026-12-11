@@ -63,7 +63,8 @@ pub(super) fn patch_calls(
                         true => vec![true; args.len()],
                         false => generic_params(cx, callee, args),
                     };
-                    changed |= escape_literal_args(cx, args, &keeps, borrowed);
+                    let lent = super::kept_fns::lent_args(cx, callee);
+                    changed |= escape_literal_args(cx, args, &keeps, lent, borrowed);
                 }
                 let modes = call_modes(cx, callee, args);
                 if let Some(Target::Fn(d)) = call_target(cx, callee, args) {
@@ -137,10 +138,17 @@ pub(super) fn patch_calls(
         ) {
             return;
         }
+        let own = match &e.kind {
+            E::Call {
+                callee: Callee::Def(d, _),
+                ..
+            } => cx.fn_info(*d).lent_fn_params,
+            _ => 0,
+        };
         let (E::Call { args, .. } | E::New { args, .. }) = &mut e.kind else {
             return;
         };
-        changed |= callbacks(cx, args, &mut errors);
+        changed |= callbacks(cx, args, own, &mut errors);
     });
     for d in errors {
         let at = d.labels.first().map(|l| l.span);
@@ -170,16 +178,21 @@ pub(super) fn fixed_callee(cx: &Ctx, callee: &Callee, args: &[Expr]) -> bool {
 /// parameter declared with a generic type (`keep(x: T)`, `keeps[k]`) may be kept when `T` is a
 /// function type, and so may a callee whose result is a promise that is not awaited at once (it
 /// may call the closure after this frame is gone): a forwarding closure passed there escapes too.
-/// It captures the forwarded function by value, which makes that parameter owned in turn.
+/// It captures the forwarded function by value, which makes that parameter owned in turn. Not
+/// one lent to the callee (bit `k` of `lent`, `FnInfo::lent_fn_params`), which never keeps it.
 /// Returns whether a closure changed.
 fn escape_literal_args(
     cx: &mut Ctx,
     args: &[Expr],
     keeps: &[bool],
+    lent: u64,
     borrowed: &FxHashSet<LocalId>,
 ) -> bool {
     let mut changed = false;
     for (k, a) in args.iter().enumerate() {
+        if k < 64 && lent & (1 << k) != 0 {
+            continue;
+        }
         if let Some(def) = super::fn_values::literal_arg(a) {
             let forwards = match &cx.defs[def.0 as usize] {
                 Some(Def::Fn(c)) => c.captures.iter().any(|cap| borrowed.contains(&cap.outer)),
@@ -549,9 +562,15 @@ fn callback(cx: &mut Ctx, a: &Expr) -> Callback {
     }
 }
 
-/// The callback rule (module docs).
-fn callbacks(cx: &mut Ctx, args: &mut [Expr], errors: &mut Vec<Diagnostic>) -> bool {
-    let kinds: Vec<Callback> = args.iter().map(|a| callback(cx, a)).collect();
+/// The callback rule (module docs). `own`: bit `i`, the callee calls argument `i` only with
+/// values it makes (`FnInfo::lent_fn_params`), so it is no way to change the others.
+fn callbacks(cx: &mut Ctx, args: &mut [Expr], own: u64, errors: &mut Vec<Diagnostic>) -> bool {
+    let kinds: Vec<Callback> = (args.iter().enumerate())
+        .map(|(i, a)| match i < 64 && own & (1 << i) != 0 {
+            true => Callback::None,
+            false => callback(cx, a),
+        })
+        .collect();
     let mut changed = false;
     for (i, arg) in args.iter_mut().enumerate() {
         let others = kinds

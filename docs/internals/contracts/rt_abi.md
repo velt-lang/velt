@@ -126,7 +126,7 @@ Three forms, told apart by **byte 23** (the top byte of `w2`) and `w2`:
   place only to an inline string with room or a plain heap string (not a slice) whose buffer has
   count 1 (of the right layout).
 - Bytes enter a string through one append routine (std's `append`, std/lang/string/append.velt,
-  for `s += t`; the runtime's `VeltStr::push_wtf8` for the builder's pushes until they move), which keeps the unit
+  for `s += t` and the builder), which keeps the unit
   count, the lone count and the form in step in O(1) per append (geometric growth), and joins a
   high surrogate ending the string with a low one starting the appended text into the pair's
   4-byte code point (only when both sides have lone surrogates: units are unchanged, bytes and
@@ -165,11 +165,10 @@ Three forms, told apart by **byte 23** (the top byte of `w2`) and `w2`:
 - **Well-formed text and output**. A string is well-formed (valid UTF-16, so
   its bytes are UTF-8) exactly when it has no lone surrogates: decided by the value for ASCII,
   by the header's `lone` for a heap buffer, and by a scan of the bytes for a non-ASCII static
-  string, an inline string with its `0x20` bit set or an unknown `lone`. Inside the runtime,
-  `VeltStr::text()` gives a `&str` (zero-copy) only for well-formed text and the WTF-8 bytes
-  (`Wtf8`) otherwise; operations that search, slice, split or build text work on those bytes,
-  and pieces a result is assembled from join at their seams (`wtf8::push_joining`, or
-  `push_wtf8`). Wherever text leaves the program or needs UTF-8 (stdout and stderr, files,
+  string, an inline string with its `0x20` bit set or an unknown `lone`. std's operations
+  that search, slice, split or build text work on the bytes, and the pieces a result is
+  assembled from join at their seams (the append routine above). Wherever text leaves the
+  program or needs UTF-8 (stdout and stderr, files,
   sockets, WebSocket frames, HTTP bodies and headers, child-process arguments, environment and
   stdin, paths, process environment and working directory, database text and parameters,
   `TextEncoder`-style `u8[]` copies, panic and error messages, native packages) each
@@ -1181,8 +1180,8 @@ known whole number where the program has `intWrite`, else `wholeNumberWrite`).
 | `velt_rt_realloc` | `(void* p, uint64_t old_size, uint64_t align, uint64_t new_size) -> void*` |
 | `velt_rt_free` | `(void* p, uint64_t size, uint64_t align)` |
 
-In every build for a native target, debug or release (not under the `velt dev` JIT, nor with
-`VELT_HEAP_HOOKS=0`), every allocation, growth and free calls mimalloc directly: the optimizer's last step (`velt_opt` `heap_calls`) turns each call of the three
+In every build for a native target, debug or release, and under the `velt dev` JIT (not in a
+build with `VELT_HEAP_HOOKS=0`), every allocation, growth and free calls mimalloc directly: the optimizer's last step (`velt_opt` `heap_calls`) turns each call of the three
 functions into a call of std's hook for it (std/lang/hooks/heap.velt: `heapAlloc`, `heapRealloc`,
 `heapFree`), which calls mimalloc through `declare c` (`mi_malloc`, `mi_malloc_aligned`,
 `mi_realloc`, `mi_realloc_aligned`, `mi_free`, in the runtime's archive) with the same contract: a
@@ -1245,13 +1244,13 @@ calls std's hooks, and so do the prebuilt hook objects it links (veltc's
 driver/heap_hooks.rs `prebuilt_heap`): no code of a linked native program calls the runtime's
 allocator. A build that links a debug runtime (a `velt` built by cargo, or `$VELT_RT_LIB` naming
 one) compiles std's checking variant (std/lang/hooks/heap_check.velt), which checks and counts
-every block when the program runs with `VELT_RT_DEBUG_ALLOC=1` or `VELT_RC_STATS=1`. The JIT and
-a JS host keep calling the runtime's functions, and so do WASI's prebuilt objects, a build whose
+every block when the program runs with `VELT_RT_DEBUG_ALLOC=1` or `VELT_RC_STATS=1`. The JIT
+does so in a debug `velt`. A JS host
+keeps calling the runtime's functions, and so do WASI's prebuilt objects, a build whose
 runtime has no mimalloc (built with `--no-default-features`; the compiler reads the runtime's
 symbol index to tell, `velt_link::read_runtime_lib_profile`) and one made with
-`VELT_HEAP_HOOKS=0`. A toolchain ships both kinds of objects: its builds' own in
-`lib/hooks/<target>`, the runtime allocator's below it in `runtime-alloc` (veltc's
-std_cache/shipped.rs).
+`VELT_HEAP_HOOKS=0`. A toolchain ships the objects its builds take, in
+`lib/hooks/<target>` (veltc's std_cache/shipped.rs).
 
 An array buffer (generated code's `T[]`) has its element's alignment, or 128 bytes when the
 element's size is a multiple of 64 (`velt_vir` `buffer_align`): each element of such an array is

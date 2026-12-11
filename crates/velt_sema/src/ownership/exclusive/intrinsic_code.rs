@@ -192,6 +192,7 @@ pub(super) fn runs_program_code(i: I) -> Code {
         | I::StrAt
         | I::PromiseWiden
         | I::PromiseSame
+        | I::PromiseLazy
         | I::PerfNow
         | I::DateNow
         | I::SharedAdd
@@ -235,6 +236,8 @@ pub(super) fn runs_program_code(i: I) -> Code {
         // call's do.
         | I::CFunctionOf
         | I::CFunctionCall
+        | I::NativeCallbackTrampoline
+        | I::NativeCallbackDrain
         | I::StateDrop
         | I::FnAddress
         | I::SlotSize
@@ -285,6 +288,7 @@ pub(super) fn runs_program_code(i: I) -> Code {
         | I::AnyStrictEq
         | I::AnyIsPromise
         | I::AnyIsList
+        | I::AnyProxyTarget
         | I::AnyZeroSign
         | I::NoteStdUse
         | I::StdUsed
@@ -294,6 +298,7 @@ pub(super) fn runs_program_code(i: I) -> Code {
         | I::AnyReflectInfo
         | I::AnyReflectCount
         | I::AnyReflectName
+        | I::AnyReflectOptional
         | I::AnyIsArray
         | I::SimdShuffle(..)
         // `Object.keys` of a struct or object value in the order its literals wrote the keys:

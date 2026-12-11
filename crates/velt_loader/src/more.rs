@@ -38,6 +38,8 @@ pub struct LoadState {
     pub(crate) skipped: HashMap<(usize, String), Option<(PathBuf, PathBuf)>>,
     pub(crate) harness: Option<usize>,
     pub(crate) std_imports: Option<vpm::imports::ImportMap>,
+    /// The build's conditions, which select the variant a `#name` is.
+    pub(crate) conditions: Vec<String>,
     /// The old-extension imports already warned about, so a module loaded later doesn't warn again.
     pub(crate) warned_old_extension: HashSet<String>,
     /// std's snapshot ([`crate::std_snapshot`]), read once per program.
@@ -45,10 +47,45 @@ pub struct LoadState {
 }
 
 impl LoadState {
+    /// The conditions the load selected each `#name`'s variant by (the target's, and the
+    /// build's: `VELT_SCHEDULER`, a debug runtime): which of std's files the load may have.
+    pub fn conditions(&self) -> &[String] {
+        &self.conditions
+    }
+
     /// The hash of std file `path`'s contents ([`vpm::probe::content_hash`]) when the load took
     /// it from std's snapshot, which keeps it with the file: `None` for a file read from disk.
     pub fn std_file_hash(&self, path: &Path) -> Option<String> {
         self.snapshot.as_ref()?.served_hash(path)
+    }
+
+    /// The hash of the contents of std file `path`, which the load may not have
+    /// ([`vpm::probe::content_hash`]): the snapshot's when its entry is of the file as it is on
+    /// disk (no read), else the file read and hashed; noted as read for the build stamp. `None`
+    /// when it cannot be read.
+    pub fn std_file_hash_unread(&self, path: &Path) -> Option<String> {
+        if let Some(hash) = self.snapshot.as_ref().and_then(|s| s.unchanged_hash(path)) {
+            return Some(hash);
+        }
+        let text = vpm::probe::read_to_string(path).ok()?;
+        Some(vpm::probe::content_hash(text.as_bytes()))
+    }
+
+    /// The text of std file `path` for a stub of its module, which the check takes from std's
+    /// unit on disk (veltc's check by units, `velt_sema::CheckOptions::std_stubs`): the
+    /// snapshot's when it holds the file as it is on disk, its parse not decoded (then
+    /// [`Self::std_file_hash`] has its hash), else the disk's. Noted as read for the build stamp
+    /// either way.
+    pub fn read_std_unparsed(&self, path: &Path) -> std::io::Result<String> {
+        if let Some(snapshot) = &self.snapshot {
+            if let Some(src) = snapshot.read(path) {
+                // Served and not taken: a stub has no parse.
+                drop(snapshot.take_parse(path));
+                snapshot.note_key(path, || self.keys.of(path));
+                return Ok(src);
+            }
+        }
+        vpm::probe::read_to_string(path)
     }
 }
 
@@ -115,6 +152,7 @@ impl<'a, 'o> Loader<'a, 'o> {
             skipped: self.skipped,
             harness: self.harness,
             std_imports: self.std_imports,
+            conditions: self.conditions,
             warned_old_extension: self.warned_old_extension,
             snapshot: self.snapshot,
         }
@@ -341,14 +379,18 @@ pub fn tls_module(path: &str) -> bool {
 /// `jsonStringifyReplaced` demands with a `hookCall` of `json_stringify_replaced` (#3774). Not
 /// loaded up front with the rest (`load_up_front`): it imports the prelude's JSON modules, which
 /// only a program that names `JSON` loads, so a program without a replacer function has none of
-/// it either way. With it the modules of a `console.log` whose format string is known only as the
-/// program runs (#4542): its formatter, which sema demands where it writes such a line, and the
-/// module of the formatter's `%j` of an `any` (`jsonAny`), which it calls by role. That module
-/// imports the prelude's JSON, whose `JSON.stringify` of an `any` needs a generator: loaded up
-/// front, every program would have JSON, and with all of std checked (`VELT_CHECK_ALL_STD`) a
-/// generator host's own build would need a generator, a cycle.
+/// it either way. With it the walk a replacer returning `any` is lowered to
+/// (`json_stringify_replaced_any_spaced`, the prelude's json/this_walk.velt), which imports them
+/// too, and only `Function`'s prelude module imports otherwise; and the modules of a
+/// `console.log` whose format string is known only as the program runs (#4542): its formatter,
+/// which sema demands where it writes such a line, and the module of the formatter's `%j` of an
+/// `any` (`jsonAny`), which it calls by role. That module imports the prelude's JSON, whose
+/// `JSON.stringify` of an `any` needs a generator: loaded up front, every program would have
+/// JSON, and with all of std checked (`VELT_CHECK_ALL_STD`) a generator host's own build would
+/// need a generator, a cycle.
 const JSON_REPLACE_MODULES: &[&str] = &[
     velt_common::std_module!(lang_hooks_json_replace),
+    velt_common::std_module!(prelude_json_this_walk),
     velt_common::std_module!(prelude_json_any),
     velt_common::std_module!(lang_hooks_console_format_plan),
     velt_common::std_module!(lang_hooks_console_format_value),
@@ -356,7 +398,7 @@ const JSON_REPLACE_MODULES: &[&str] = &[
     velt_common::std_module!(lang_hooks_console_format_typed),
 ];
 
-/// Is `path` (a canonical std module path) the module of `JSON.stringify`'s replacer function,
+/// Is `path` (a canonical std module path) a module of `JSON.stringify`'s replacer function,
 /// which a caller with std up front (`VELT_EAGER_STD`) still lets a check demand, as without it?
 pub fn json_replace_module(path: &str) -> bool {
     JSON_REPLACE_MODULES.contains(&path)

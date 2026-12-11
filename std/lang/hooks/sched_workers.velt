@@ -3,7 +3,8 @@
 // workers, threads started on an `@export`ed function (`#sched-thread`), `VELT_THREADS` of them
 // in all (else the online cores).
 
-import { Ptr, export as cExport } from "velt/ffi";
+import { export as cExport } from "velt/ffi/export";
+import { Ptr } from "velt/ffi/ptr";
 import { exportedAddress, inline, noInline, strByteAt } from "velt/lang/intrinsics";
 import * as r from "#reactor";
 import * as th from "#sched-thread";
@@ -13,6 +14,7 @@ import * as pt from "./program_thread";
 import * as dbg from "./sched_debug";
 import * as end from "./sched_end";
 import * as io from "./sched_io";
+import * as ld from "./sched_lead";
 import * as lk from "./sched_lock";
 import * as loop from "./sched_loop";
 import * as mk from "./sched_make";
@@ -255,6 +257,12 @@ function startWorkers(e: usize): void {
     // Asleep until its thread runs (`workerMain`): a wake before that finds its park word up.
     m.st32(w + t.E_PARK, 1);
     m.st(ws + 8 * i, w);
+  }
+  if (n > 1 && processEnv("VELT_SCHED_LEAD") === "1") {
+    // One idle worker waits for every worker's I/O (sched_lead.velt), only when asked for: on a
+    // machine whose cores are busy with other processes, each event of a sleeping worker waited
+    // for that one thread to get a core, then often for the worker too (#4540).
+    ld.setUp(e, n);
   }
   for (let i: usize = 1; i < n; i++) {
     if (!startThread(t.worker(i))) {

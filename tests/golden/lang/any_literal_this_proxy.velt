@@ -1,0 +1,32 @@
+// An object literal's method using `this` called through a proxy of the literal: the `get` trap
+// reads the method, and the call runs it on the object it was read from (#4678). (Its reads of
+// `this` skip the proxy's traps: any_literal_this_proxy_reads.velt.)
+const target: any = {
+  n: 5,
+  twice(): number {
+    return this.n * 2;
+  },
+  add(k: number, s: string): string {
+    return s + (this.n + k);
+  },
+};
+
+const traced: any = new Proxy(target, {
+  get(t, k, r) {
+    if (k === "twice" || k === "add") {
+      console.log("get", k);
+    }
+    return Reflect.get(t, k, r);
+  },
+});
+console.log(traced.twice());
+console.log(traced.add(1, "add:"));
+
+const bare: any = new Proxy(target, {});
+console.log(bare.twice());
+console.log(bare.add(2, "bare:"));
+console.log(typeof bare.twice);
+
+const viaReflect: any = Reflect.get(bare, "twice", bare);
+console.log(viaReflect.call(bare));
+console.log(viaReflect.call(target));
