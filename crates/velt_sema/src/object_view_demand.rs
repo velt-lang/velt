@@ -52,6 +52,8 @@ pub(crate) struct Views {
     pub accepted: Vec<(TyId, TyId)>,
     /// The types the program calls `Object.freeze` at.
     pub frozen: Vec<TyId>,
+    /// The types of the values the program spreads (`{ ...x }`, `FnCx::spread_fields`).
+    pub spreads: Vec<TyId>,
 }
 
 impl Views {
@@ -77,7 +79,7 @@ impl Views {
 }
 
 crate::units::codec::structs! {
-    Views { targets, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, frozen }
+    Views { targets, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, frozen, spreads }
 }
 
 /// Demand `Proxy` in a check that expects views (module docs).

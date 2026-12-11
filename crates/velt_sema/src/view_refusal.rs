@@ -24,6 +24,10 @@
 //! key known only at run time (`c[k] = v` in a generic body), or through `any` where a value of
 //! the view's type may have become one, has no such value.
 //!
+//! **Spreads.** A spread of a value of the view's type (`{ ...v }`) copies that type's fields,
+//! where Node copies the object's own keys: no pair whose object has fields the type lacks is
+//! one where the program spreads a value of that type ([`Ctx::spread_at`]).
+//!
 //! **Frozen objects.** A view's write goes to the object through `any`, which a frozen object's
 //! own writes' test doesn't see, so no pair holding a type the program freezes is one
 //! ([`Ctx::may_hold_frozen`]).
@@ -176,6 +180,12 @@ impl Ctx<'_> {
             return false;
         };
         let names: Vec<&str> = fits.iter().map(|f| f.0.as_str()).collect();
+        // A spread lists the type's fields, where Node lists the object's own keys.
+        let more = (self.view_fields(from))
+            .is_some_and(|fs| fs.iter().any(|f| !names.contains(&f.0.as_str())));
+        if more && self.spread_at(to) {
+            return false;
+        }
         let (mut parts, mut dynamic) = (vec![], None);
         for (name, have, fit) in &fits {
             let part = match fit {
@@ -211,6 +221,15 @@ impl Ctx<'_> {
             parts.extend(*part);
         }
         (parts.into_iter()).all(|(h, w)| self.views_as(h, w, uses, seen))
+    }
+
+    /// Does the program spread a value of type `t` (`{ ...x }`)?
+    fn spread_at(&mut self, t: TyId) -> bool {
+        let spread = self.object_impls.views.spreads.clone();
+        spread.into_iter().any(|s| {
+            let s = self.view_core(s);
+            s == t || self.one_type(s, t)
+        })
     }
 
     /// The fields of `to` with the object's types of them and how each fits; `None` where one
