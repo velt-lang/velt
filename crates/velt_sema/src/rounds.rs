@@ -56,9 +56,19 @@ pub(crate) fn run<'m>(
             // the throws sets, in one round.
             let grown_views = cx.union_views_grown().filter(|_| view_rounds < VIEW_ROUNDS);
             let grown_seeds = cx.fn_sites.grown();
-            // Views of objects turned on once the bodies were checked, or refused: assumed from
-            // the next round on, whatever starts it (`Ctx::views_changed`).
+            // Views of objects turned on once the bodies were checked: assumed from the next
+            // round on, whatever starts it (`Ctx::views_changed`). Refused by a
+            // round that expected them: the check starts over, with nothing those rounds
+            // assumed.
             let object_views = cx.views_changed(&mut assumed.borrow_mut());
+            if object_views && assumed.borrow().no_views {
+                *assumed.borrow_mut() = Assumed::without_views();
+                (seeds, views) = Default::default();
+                (view_rounds, rounds, held) = (0, 0, true);
+                (first, kept_first) = (None, false);
+                (cx, entry) = new_cx("round: no views", held, &seeds, false, &views);
+                continue;
+            }
             if grown_views.is_some() || grown_seeds.is_some() {
                 if let Some(g) = grown_views {
                     view_rounds += 1;

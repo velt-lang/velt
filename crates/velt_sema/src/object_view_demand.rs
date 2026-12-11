@@ -7,20 +7,14 @@
 //! checked differently (a value that may be a view takes the typed proxy paths,
 //! `FnCx::program_makes_proxies`: `Object.keys`, `for...in` and `in` of a view ask the object it
 //! views), with `Proxy` loaded, so it is checked again then (`Ctx::views_changed`,
-//! `crate::rounds`). For a program that casts a value through `unknown` or `any` (`x as unknown as
-//! T`) to an interface or an object type `T` with a field of an object type, the first check
-//! expects them already; it is checked again without where there are none.
+//! `crate::rounds`). A program none is accepted in is never checked so: it stays the program it
+//! is without views, down to the std modules it loads.
 
 use velt_common::Span;
-use velt_syntax::ast;
-use velt_syntax::visit::{walk_module, Visit};
 
-use crate::body::recheck::Mark;
-use crate::body::{FnCx, Frame};
+use crate::body::FnCx;
 use crate::ctx::Ctx;
-use crate::defs::FnKind;
 use crate::hir::{self, Callee, DefId, ExprKind as H, Intrinsic, TyId, TyKind};
-use crate::resolve::TyEnv;
 
 /// The global module that declares `Proxy`.
 pub(crate) const PROXY_GLOBAL: &str = "std/prelude/global/proxy";
@@ -33,8 +27,8 @@ pub(crate) struct Views {
     /// A cast's type mentions type parameters (`u as Box<T>`): what it becomes is found where
     /// its function is instantiated.
     pub generic: bool,
-    /// Bodies are checked as in a program whose values may be views: this module predicted
-    /// one, or a round before found one (`Assumed::views`).
+    /// Bodies are checked as in a program whose values may be views: a round before found one
+    /// (`Assumed::views`).
     pub expected: bool,
     /// A round before found that the program can't have views (`Ctx::views_changed`).
     pub refused: bool,
@@ -56,6 +50,8 @@ pub(crate) struct Views {
     pub getters: Vec<DefId>,
     /// The pairs (object type, view type) a view works for (`Ctx::accepted_views`).
     pub accepted: Vec<(TyId, TyId)>,
+    /// The types the program calls `Object.freeze` at.
+    pub frozen: Vec<TyId>,
 }
 
 impl Views {
@@ -81,25 +77,18 @@ impl Views {
 }
 
 crate::units::codec::structs! {
-    Views { targets, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted }
+    Views { targets, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, frozen }
 }
 
-/// Demand `Proxy` when a user module converts through `unknown` or `any` to a type whose field
-/// may be read through a view (module docs).
+/// Demand `Proxy` in a check that expects views (module docs).
 pub(crate) fn demand_proxy(cx: &mut Ctx) {
-    if cx.any.is_none() || cx.object_impls.views.refused {
+    if cx.any.is_none() || !cx.object_impls.views.expected {
         return;
     }
-    // A round before found a view only once its bodies were checked (`Ctx::views_changed`).
-    if !cx.object_impls.views.expected {
-        cx.object_impls.views.expected = predicts_views(cx);
-    }
-    if cx.object_impls.views.expected && cx.prelude_adt("Proxy").is_none() {
+    if cx.prelude_adt("Proxy").is_none() {
         cx.demand_std(PROXY_GLOBAL);
     }
-    if cx.object_impls.views.expected {
-        cx.note_dyn_members();
-    }
+    cx.note_dyn_members();
 }
 
 impl Ctx<'_> {
@@ -181,76 +170,4 @@ impl FnCx<'_, '_> {
             self.cx.object_impls.views.casts.push(value.span);
         }
     }
-}
-
-/// Does a user module convert through `unknown` or `any` to a type whose field may be read
-/// through a view (module docs)?
-fn predicts_views(cx: &mut Ctx) -> bool {
-    let modules = cx.modules.clone();
-    for (m, module) in modules.iter().enumerate() {
-        if cx.scopes[m].is_std {
-            continue;
-        }
-        let mut casts = Casts { found: vec![] };
-        walk_module(&module.ast, &mut casts);
-        if casts.found.into_iter().any(|t| viewed_target(cx, m, t)) {
-            return true;
-        }
-    }
-    false
-}
-
-/// The targets of the conversions `x as unknown as T` and `x as any as T` in a module.
-struct Casts<'a> {
-    found: Vec<&'a ast::TypeExpr>,
-}
-
-impl<'a> Visit<'a> for Casts<'a> {
-    fn expr(&mut self, e: &'a ast::Expr) {
-        let ast::ExprKind::Cast { expr, ty } = &e.kind else {
-            return;
-        };
-        let mut inner = &**expr;
-        while let ast::ExprKind::Paren(x) = &inner.kind {
-            inner = x;
-        }
-        let ast::ExprKind::Cast { ty: through, .. } = &inner.kind else {
-            return;
-        };
-        let dynamic = matches!(&through.kind, ast::TypeExprKind::Named { path, args }
-            if args.is_empty() && path.len() == 1 && matches!(path[0].name.as_str(), "unknown" | "any"));
-        if dynamic {
-            self.found.push(ty);
-        }
-    }
-}
-
-/// Is `t`, written in module `m`, an interface or an object type with a field of an object type
-/// (or an optional one)? Resolved and rolled back: the check of the bodies resolves it again
-/// and reports what is wrong with it.
-fn viewed_target(cx: &mut Ctx, m: usize, t: &ast::TypeExpr) -> bool {
-    let mark = Mark::here(cx);
-    let diags = cx.diags.len();
-    let env = TyEnv::new(m, &[]);
-    let mut g = FnCx::new(cx, m, env, Frame::new(FnKind::Free, None));
-    let ty = g.resolve(t);
-    drop(g);
-    let found = has_object_field(cx, ty);
-    cx.diags.truncate(diags);
-    mark.rollback(cx);
-    found
-}
-
-fn has_object_field(cx: &Ctx, ty: TyId) -> bool {
-    let fields = match cx.ty.kind(ty) {
-        TyKind::Adt(d, _) if cx.is_object_type(ty) => cx.adt(*d).map(|a| &a.fields),
-        TyKind::Dyn(d, _) => cx.iface(*d).map(|i| &i.fields),
-        _ => None,
-    };
-    fields.is_some_and(|fs| {
-        fs.iter().any(|f| {
-            let core = cx.ty.opt_payload(f.ty).unwrap_or(f.ty);
-            cx.is_object_type(core)
-        })
-    })
 }

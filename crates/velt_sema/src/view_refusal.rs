@@ -19,6 +19,10 @@
 //! ([`Ctx::takes_write`]): `c.x = v`, or an interface's or a bound's setter. A write through a
 //! key known only at run time (`c[k] = v` in a generic body), or through `any` where a value of
 //! the view's type may have become one, has no such value.
+//!
+//! **Frozen objects.** A view's write goes to the object through `any`, which a frozen object's
+//! own writes' test doesn't see, so no pair holding a type the program freezes is one
+//! ([`Ctx::may_hold_frozen`]).
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -26,7 +30,7 @@ use crate::any_iface_sites::std_def;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{AdtKind, Callee, Def, DefId, Expr, ExprKind as E, TyId, TyKind};
-use crate::object_copies::holds_by;
+use crate::object_copies::{holds_by, related};
 use crate::visit_ref as visit;
 
 /// A write to a field of an object type, or to an interface's member of that name (no type).
@@ -64,7 +68,8 @@ impl Ctx<'_> {
     /// accepted that the bodies weren't checked for), or with none (no pair was, or one an
     /// interface's getter reads was not)?
     pub(crate) fn views_changed(&mut self, assumed: &mut crate::body::lazy_std::Assumed) -> bool {
-        if self.object_impls.views.refused || !assumed.views && !self.object_impls.views.asked() {
+        let views = &self.object_impls.views;
+        if views.refused || !views.expected && !views.asked() {
             return false;
         }
         let (accepted, all) = self.accepted_views();
@@ -77,6 +82,10 @@ impl Ctx<'_> {
         if any && all && !self.object_impls.views.expected {
             assumed.views = true;
             return true;
+        }
+        if !all {
+            // The bodies weren't checked for the others either.
+            self.object_impls.views.accepted.clear();
         }
         false
     }
@@ -111,7 +120,12 @@ impl Ctx<'_> {
                 continue;
             }
             let mut seen = FxHashSet::default();
-            if self.view_object(s) && self.view_object(t) && self.views_as(s, t, &uses, &mut seen) {
+            if self.view_object(s)
+                && self.view_object(t)
+                && !self.may_hold_frozen(s)
+                && !self.may_hold_frozen(t)
+                && self.views_as(s, t, &uses, &mut seen)
+            {
                 let mut seen: Vec<_> = seen.into_iter().collect();
                 seen.sort_unstable();
                 out.extend(
@@ -240,6 +254,18 @@ impl Ctx<'_> {
             let mut is = |cx: &mut Ctx, x: TyId| x == t || cx.same_plain(x, t);
             holds_by(self, x, &mut is, &mut FxHashSet::default())
         })
+    }
+
+    /// May a value of type `t`, or one it holds, be one the program froze?
+    fn may_hold_frozen(&mut self, t: TyId) -> bool {
+        let frozen = self.object_impls.views.frozen.clone();
+        if frozen.is_empty() {
+            return false;
+        }
+        let mut is = |cx: &mut Ctx, x: TyId| {
+            (frozen.iter()).any(|&f| related(cx, x, f) || cx.one_type(x, f))
+        };
+        holds_by(self, t, &mut is, &mut FxHashSet::default())
     }
 
     /// Does the program store a value that may be of type `to`, which an object's field of type

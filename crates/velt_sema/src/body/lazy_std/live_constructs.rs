@@ -143,6 +143,16 @@ pub(crate) struct Assumed {
     pub(crate) no_views: bool,
 }
 
+impl Assumed {
+    /// What a check that starts over with no views of objects starts with.
+    pub(crate) fn without_views() -> Self {
+        Assumed {
+            no_views: true,
+            ..Assumed::default()
+        }
+    }
+}
+
 /// What lowering reports with the inferred `throws` of a live function, when thrown and not caught
 /// and not yet accounted for, added to `assumed`: `Construct::Format`, and the classes of those
 /// values, with whatever takes one (`uncaughtHeader`). [`super::live`] sees what code throws, but
