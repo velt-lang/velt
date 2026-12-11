@@ -271,7 +271,7 @@ fn unit_modules_link_across_units() {
     let vtable = super::static_name(&p, 0);
     has(
         1,
-        &format!("{vtable} = hidden unnamed_addr constant <{{ ptr }}> <{{ ptr @\"a\" }}>"),
+        &format!("{vtable} = hidden constant <{{ ptr }}> <{{ ptr @\"a\" }}>"),
     );
     has(2, "define available_externally hidden i64 @\"a\"(");
     has(2, "declare hidden ptr @\"c\"()");
@@ -279,7 +279,7 @@ fn unit_modules_link_across_units() {
     has(
         2,
         &format!(
-            "{vtable} = available_externally hidden unnamed_addr constant <{{ ptr }}> \
+            "{vtable} = available_externally hidden constant <{{ ptr }}> \
              <{{ ptr @\"a\" }}>"
         ),
     );
@@ -296,7 +296,7 @@ fn unit_modules_link_across_units() {
     };
     let ir = emit_unit(&p, &target, true, &whole, &Default::default()).unwrap();
     assert!(ir.contains("define internal i64 @\"a\"("));
-    assert!(ir.contains(&format!("{vtable} = private unnamed_addr constant")));
+    assert!(ir.contains(&format!("{vtable} = private constant")));
     assert!(!ir.contains("hidden") && !ir.contains("declare i64"));
 }
 
@@ -400,7 +400,8 @@ fn plain_bytes_are_defined_by_every_unit_that_uses_them() {
     };
     reader(&mut pb, "lib", false);
     reader(&mut pb, "velt_main", true);
-    let p = pb.finish();
+    let mut p = pb.finish();
+    p.statics[0].address_free = true;
     let alone = plan_placed(&p, &[0, 0]);
     let split = plan_placed(&p, &[0, 1]);
     assert_eq!(split.shared.statics, [false]);
@@ -420,4 +421,14 @@ fn plain_bytes_are_defined_by_every_unit_that_uses_them() {
     };
     assert_eq!(line(ir(&alone).unwrap()), line(ir(&split).unwrap()));
     assert!(line(ir(&split).unwrap()).contains("= private unnamed_addr constant"));
+
+    // Bytes whose address may mean something (a symbol's record): one copy, though nothing else
+    // in the static says so.
+    p.statics[0].address_free = false;
+    let split = plan_placed(&p, &[0, 1]);
+    assert_eq!(split.shared.statics, [true]);
+    let copies: Vec<_> = (split.units.iter())
+        .map(|u| (u.statics.len(), u.static_imports.len()))
+        .collect();
+    assert_eq!(copies, [(1, 0), (0, 1)]);
 }

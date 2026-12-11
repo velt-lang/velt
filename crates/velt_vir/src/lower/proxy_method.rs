@@ -28,7 +28,9 @@ use super::any_ready::Ready;
 use super::glue::VtableKey;
 use super::operand::proj;
 use super::{cfunc, cint, Cx, FnLower, ScopeKind, ThunkKind, Work};
-use crate::vir::{BinOp, Callee, Const, Operand, Place, Proj, Rvalue, Terminator, Ty};
+use crate::vir::{
+    BinOp, Callee, Const, Operand, Place, Proj, Rvalue, StaticData, StaticId, Terminator, Ty,
+};
 
 impl Cx<'_> {
     /// The function type of the method `def<targs>` read as a value (its parameters after
@@ -118,12 +120,26 @@ impl FnLower<'_, '_> {
 
     /// The env of every method read as a value (module docs), which is how
     /// `Intrinsic::AnyUnboundMethod` tells one from a function value: static data whose drop and
-    /// clone entries are null, so a closure holding it neither counts nor copies it. The rest
-    /// keeps it from being shared with other static data.
+    /// clone entries are null, so a closure holding it neither counts nor copies it. A static of
+    /// its own, not `static_bytes`' (its address is the mark), memoized under a key no content
+    /// has (alignment 0).
     fn unbound_env(&mut self) -> Operand {
         let mut bytes = vec![0u8; 16];
         bytes.extend_from_slice(b"unbound\0");
-        let id = self.cx.static_bytes(bytes, 8);
+        let key = (bytes, 0);
+        let id = match self.cx.static_map.get(&key) {
+            Some(&id) => id,
+            None => {
+                let id = StaticId(self.cx.statics.len() as u32);
+                self.cx.statics.push(StaticData {
+                    bytes: key.0.clone(),
+                    align: 8,
+                    ..Default::default()
+                });
+                self.cx.static_map.insert(key, id);
+                id
+            }
+        };
         Operand::Const(Const::Static(id), Ty::Ptr)
     }
 

@@ -203,6 +203,10 @@ impl<'p> Canon<'p> {
         if let Some(id) = data.mutable {
             let _ = write!(out, " M{id:x}");
         }
+        // One whose address means something is another static than its bytes alone.
+        if !data.address_free && data.relocs.is_empty() {
+            out.push_str(" one");
+        }
         // A named static (invariant 13) is that symbol's copy.
         if let Some(symbol) = &data.symbol {
             let _ = write!(out, " {symbol} {:?}", data.linkage);

@@ -76,7 +76,7 @@ fn static_name(p: &velt_vir::vir::Program, i: usize) -> String {
 fn module_structure() {
     let ir = ir();
     let boom = format!(
-        "{} = private unnamed_addr constant [6 x i8] c\"boom\\22\\0A\", align 1",
+        "{} = private constant [6 x i8] c\"boom\\22\\0A\", align 1",
         static_name(&sample(), 0)
     );
     for needle in [
@@ -303,7 +303,7 @@ fn relocated_statics_and_memory_intrinsics() {
     let p = vtable_sample();
     let ir = emit_ir(&p, "x86_64-pc-windows-msvc").unwrap();
     let vtable = format!(
-        "{} = private unnamed_addr constant <{{ [8 x i8], ptr, ptr, ptr, [8 x i8] }}> \
+        "{} = private constant <{{ [8 x i8], ptr, ptr, ptr, [8 x i8] }}> \
          <{{ [8 x i8] c\"header!!\", ptr @\"helper\", ptr @\"velt_test_panic\", ptr {}, \
          [8 x i8] c\"\\00\\00\\00\\00\\00\\00\\00\\7F\" }}>, align 8",
         static_name(&p, 1),

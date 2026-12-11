@@ -142,6 +142,8 @@ impl Cx<'_> {
         self.statics.push(StaticData {
             bytes: padded.take(len).flat_map(|w| w.to_le_bytes()).collect(),
             align: 8,
+            // A test reads its ids.
+            address_free: true,
             ..Default::default()
         });
         StaticId(self.statics.len() as u32 - 1)

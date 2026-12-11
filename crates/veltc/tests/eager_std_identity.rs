@@ -273,6 +273,12 @@ const ALWAYS: &[&str] = &[
     // An array and a generator as `Iterable` through `any`: the conversion's types were compared
     // in the order of their ids, which swapped two layouts with std up front (#4625, #4551).
     "std/any_as_iterable.velt",
+    // An object literal's method read as a value, whose hook's module a check demands: with std
+    // up front it was not served (#4678).
+    "lang/any_literal_this_value.velt",
+    "lang/any_literal_this_value_generic.velt",
+    "lang/any_literal_this_value_identity.velt",
+    "lang/any_literal_this_value_throws.velt",
 ];
 
 #[test]
