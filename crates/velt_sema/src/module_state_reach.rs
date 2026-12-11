@@ -163,15 +163,19 @@ pub(super) fn refuse_in_exports(cx: &mut Ctx, reach: &FxHashMap<DefId, Reach>) {
     }
 }
 
-/// A function converted to a C function pointer (`CFunction<F>`, #2187 step 5) may run on any
-/// thread, as an `@export` may: module state is not reachable from it either.
+/// A function converted to a C function pointer (`CFunction<F>`, #2187 step 5), and the closure
+/// of a `NativeCallback` made with `thread: "any"`, may run on any thread, as an `@export` may:
+/// module state is not reachable from them either.
 fn refuse_in_c_thunks(cx: &mut Ctx, reach: &FxHashMap<DefId, Reach>) {
+    let thunks = (cx.c_thunks.iter()).map(|&(d, s)| (d, s, false));
+    let callbacks = (cx.any_thread_callbacks.iter()).map(|&(d, s)| (d, s, true));
+    let all: Vec<_> = thunks.chain(callbacks).collect();
     let mut seen = rustc_hash::FxHashSet::default();
-    let found: Vec<_> = (cx.c_thunks.iter())
-        .filter(|(d, _)| seen.insert(*d))
-        .filter_map(|&(d, span)| Some((span, reach.get(&d)?.what.clone(), d)))
+    let found: Vec<_> = (all.into_iter())
+        .filter(|(d, _, _)| seen.insert(*d))
+        .filter_map(|(d, span, callback)| Some((span, reach.get(&d)?.what.clone(), d, callback)))
         .collect();
-    for (span, what, d) in found {
+    for (span, what, d, callback) in found {
         let path = via(reach, d);
         let what = match path.is_empty() {
             true => what,
@@ -180,13 +184,20 @@ fn refuse_in_c_thunks(cx: &mut Ctx, reach: &FxHashMap<DefId, Reach>) {
                 format!("{} (through {})", what, chain.join(" -> "))
             }
         };
+        let (head, fix) = match callback {
+            false => (
+                "a function C calls through a pointer may not use module state",
+                "pass what it needs through C (a `Ptr` C hands back), or use a `NativeCallback`, whose closure owns its state",
+            ),
+            true => (
+                "a `NativeCallback` with `thread: \"any\"` may not use module state",
+                "keep its state in what it captures (moved in, or `shared`), or let C's calls be queued to the program (`thread: \"auto\"`)",
+            ),
+        };
         cx.error(
-            Diagnostic::error(
-                format!("a function C calls through a pointer may not use module state: it {what}"),
-                span,
-            )
+            Diagnostic::error(format!("{head}: it {what}"), span)
             .with_note("C may call it on a thread Velt didn't start, which can't take the module lock and give it back: module-level `let`s and kept constants can't be used from it")
-            .with_note("pass what it needs through C (a `Ptr` C hands back), or use a `NativeCallback`, whose closure owns its state"),
+            .with_note(fix),
         );
     }
 }

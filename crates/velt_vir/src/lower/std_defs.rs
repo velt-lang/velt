@@ -152,12 +152,18 @@ impl<'h> Cx<'h> {
         }
     }
 
+    /// Does `work` have no version for the lock's read mode: the program has no lock set, or it is
+    /// found by its symbol?
+    pub(super) fn has_one_version(&self, work: &super::Work) -> bool {
+        !self.has_lock_set() || self.found_by_symbol(work)
+    }
+
     /// Is `work` one of the hooks the optimizer finds by their plain symbol (velt_opt
     /// `heap_calls`: the allocator's, and the ends of the process)? They have one version, also
     /// in a program with a lock set: none counts an object, and a version of another name
     /// (`heapAlloc_K`) would not be found, so the program would call the runtime's allocator
     /// and skip the checking allocator's end.
-    pub(super) fn found_by_symbol(&self, work: &super::Work) -> bool {
+    fn found_by_symbol(&self, work: &super::Work) -> bool {
         const HOOKS: [&str; 5] = [
             velt_common::std_hook!(heap_alloc),
             velt_common::std_hook!(heap_realloc),

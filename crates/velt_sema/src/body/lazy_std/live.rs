@@ -320,7 +320,7 @@ pub(crate) fn live_defs(cx: &mut Ctx, unchecked: &FxHashSet<DefId>) -> Option<Fx
 pub(super) fn step(cx: &mut Ctx) -> Vec<TyId> {
     loop {
         walk_set(cx);
-        if !(demand_hooks(cx) | constructs::demand_gated(cx)) {
+        if !(demand_hooks(cx) | constructs::demand_gated(cx) | super::literal_method::demand(cx)) {
             return std::mem::take(&mut cx.lazy.live.texts);
         }
     }
@@ -748,7 +748,7 @@ use roots::{kind_bit, DYNAMIC};
 mod units_walk;
 #[path = "live_walk.rs"]
 mod walk;
-pub(crate) use units_walk::{prepare_walk, units_live_set, walks};
+pub(crate) use units_walk::{prepare_walk, units_live_set, walks, UnitsWalked};
 use walk::{walk_def, walk_expr};
 
 #[cfg(test)]
