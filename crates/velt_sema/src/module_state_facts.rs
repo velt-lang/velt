@@ -143,8 +143,9 @@ pub(super) fn scan(cx: &mut Ctx, dispatch: &locked_props::Dispatch) -> Scanned {
         };
     }
     callbacks.extend(init_callbacks);
+    let state = super::has_state(cx);
     for f in facts.values_mut() {
-        expand(cx, dispatch, f);
+        expand(cx, dispatch, state, f);
     }
     Scanned {
         facts,
@@ -154,13 +155,14 @@ pub(super) fn scan(cx: &mut Ctx, dispatch: &locked_props::Dispatch) -> Scanned {
     }
 }
 
-/// Make `f`'s written edges its edges, with the methods each call through a slot may run.
-fn expand(cx: &Ctx, dispatch: &locked_props::Dispatch, f: &mut Facts) {
+/// Make `f`'s written edges its edges, with the methods each call through a slot may run (an
+/// interface's when the program has module `state`).
+fn expand(cx: &Ctx, dispatch: &locked_props::Dispatch, state: bool, f: &mut Facts) {
     for e in std::mem::take(&mut f.written) {
         match e {
             Edge::Def(d) => f.edges.push(d),
             Edge::Virtual(class, slot) => f.edges.extend(dispatch.virtual_methods(class, slot)),
-            Edge::Iface(iface, slot) if !cx.module_slots.is_empty() => {
+            Edge::Iface(iface, slot) if state => {
                 f.edges.extend(dispatch.iface_methods(cx, iface, slot))
             }
             Edge::Iface(..) => {}
@@ -481,8 +483,7 @@ mod tests {
     #[test]
     fn a_kept_call_through_a_slot_reaches_a_later_units_override_and_implementation() {
         let (a, b, iface) = (DefId(0), DefId(1), DefId(2));
-        let (callee, a_m, b_m, impl_m, state) =
-            (DefId(10), DefId(11), DefId(12), DefId(13), DefId(14));
+        let (callee, a_m, b_m, impl_m) = (DefId(10), DefId(11), DefId(12), DefId(13));
         let mut cx = Ctx::new(&[], 0);
         let a_ty = cx.ty.intern(TyKind::Adt(a, vec![]));
         cx.info.push(class("A", None, vec![a_m]));
@@ -503,14 +504,13 @@ mod tests {
         f.written = written.clone();
         let dispatch = locked_props::Dispatch::new(&cx);
         assert_eq!(dispatch.virtual_methods(b, 0), vec![b_m]);
-        expand(&cx, &dispatch, &mut f);
+        expand(&cx, &dispatch, false, &mut f);
         assert_eq!(f.edges, vec![callee, a_m, b_m]);
         assert!(f.written.is_empty());
 
-        cx.module_slots.push(state);
         let mut f = FactsOf::new(&cx, true).facts;
         f.written = written;
-        expand(&cx, &dispatch, &mut f);
+        expand(&cx, &dispatch, true, &mut f);
         assert_eq!(f.edges, vec![callee, a_m, b_m, impl_m]);
     }
 }

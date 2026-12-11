@@ -61,12 +61,7 @@ impl FnCx<'_, '_> {
             self.cx.frozen_reads = true;
             // std's unit notes where, for the app's stage (`units::app_reads_shared`).
             if self.cx.units_stage == crate::units::Stage::Std {
-                let s = &mut self.cx.unit_sums;
-                if let Some(d) = self.body_def {
-                    s.shared_readers.insert(d);
-                } else {
-                    s.shared_read_outside = true;
-                }
+                self.cx.unit_sums.shared_readers.note(self.body_def);
             }
         }
         let span = h.span;

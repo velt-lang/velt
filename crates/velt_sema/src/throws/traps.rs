@@ -35,12 +35,7 @@ impl Ctx<'_> {
         if self.units_stage != crate::units::Stage::App || self.unit_sums.trap_sites.is_empty() {
             return vec![];
         }
-        // std's code the program has (`lazy_std::walks`): the rest never runs for it. Asked
-        // before a definition is read (reading one of std's unit decodes it).
-        let std_fns: Vec<DefId> = (self.fn_defs.iter().copied())
-            .filter(|d| d.0 < self.unit_base && crate::body::lazy_std::walks(self, *d))
-            .filter(|d| self.fn_info(*d).state == crate::defs::BodyState::Done)
-            .collect();
+        let std_fns = self.std_code();
         let mut out: FxHashSet<DefId> = (std_fns.iter().copied())
             .filter(|d| {
                 (self.fn_info(*d).throw_srcs.iter()).any(|s| {
@@ -64,6 +59,16 @@ impl Ctx<'_> {
         let mut out: Vec<DefId> = out.into_iter().collect();
         out.sort();
         out
+    }
+
+    /// The checked functions of std's unit that the program has (`lazy_std::walks`): the rest
+    /// never runs for it. Asked before a definition is read (reading one of std's unit decodes
+    /// it).
+    pub(super) fn std_code(&self) -> Vec<DefId> {
+        (self.fn_defs.iter().copied())
+            .filter(|d| d.0 < self.unit_base && crate::body::lazy_std::walks(self, *d))
+            .filter(|d| self.fn_info(*d).state == crate::defs::BodyState::Done)
+            .collect()
     }
 
     /// The std trap site whose function type throws `t` (std's check gave each trap's type its

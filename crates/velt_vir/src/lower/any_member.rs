@@ -237,6 +237,19 @@ impl FnLower<'_, '_> {
     /// result of a standard library function (`Map.get`, `find`, as sema does) or a left-out
     /// optional field.
     pub(super) fn any_box_with(&mut self, v: Operand, t: TyId, out: &Place, std_result: bool) {
+        self.any_box_declared(v, t, out, std_result, None);
+    }
+
+    /// [`Self::any_box_with`] of a function's result, whose type `declared` is declared as before
+    /// the call's type arguments are put in.
+    pub(super) fn any_box_declared(
+        &mut self,
+        v: Operand,
+        t: TyId,
+        out: &Place,
+        std_result: bool,
+        declared: Option<(TyId, &[TyId])>,
+    ) {
         if self.cx.is_dynamic(t) {
             self.assign(out.clone(), Rvalue::Use(v));
             return;
@@ -283,7 +296,7 @@ impl FnLower<'_, '_> {
                         lw.switch_to(next);
                     }
                     // A generic union's object member: as its `any` instance (any_generator.rs).
-                    [(pp, pt)] => match lw.shared_member(t, v, *pt) {
+                    [(pp, pt)] => match lw.shared_member(t, v, *pt, declared) {
                         Some(shared) => lw.any_box_shared(pp, *pt, shared, out),
                         None => lw.any_box_into(Operand::Copy(pp.clone()), *pt, out),
                     },

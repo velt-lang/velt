@@ -5,6 +5,7 @@
 use rustc_hash::FxHashMap;
 
 use crate::ctx::Ctx;
+use crate::defs::DefInfo;
 use crate::hir::{DefId, TyId};
 
 /// `(generated function, concrete type arguments)` → the generated definition of its body.
@@ -25,9 +26,17 @@ pub(crate) fn fix_modes(cx: &mut Ctx) {
             cx.fn_info_mut(body).lent_fn_params = own;
         }
     }
-    let defs: Vec<DefId> = pairs.iter().flat_map(|&(g, body)| [g, body]).collect();
+    let mut defs: Vec<DefId> = pairs.iter().flat_map(|&(g, body)| [g, body]).collect();
+    // Std's unit, checked before any program: all it declares, as a program may reach each.
+    if cx.units_stage == crate::units::Stage::Std {
+        defs.extend(
+            (cx.info.iter().enumerate())
+                .filter(|(_, d)| matches!(d, DefInfo::Fn(f) if f.generator.is_some()))
+                .map(|(i, _)| DefId(i as u32)),
+        );
+    }
     for d in defs {
-        // Std's generated functions, in a later unit, already have it: nothing to write.
+        // Std's generated functions have it from std's own unit: nothing to write.
         if !cx.fn_info(d).fixed_modes {
             cx.fn_info_mut(d).fixed_modes = true;
         }
