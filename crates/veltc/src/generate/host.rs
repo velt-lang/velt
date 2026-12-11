@@ -207,7 +207,7 @@ pub fn host_main(root: &Path) -> ExitCode {
     };
     let mut sess = Session::new();
     sess.generator_build = true;
-    let symbols = velt_rt_host::abi_symbols::symbol_table();
+    let symbols = crate::dev::process_statics::symbol_table();
     let mut session = velt_codegen_cl::DevSession::new(&symbols);
     session.set_debug_info(false);
     let (compiled, seen) = driver::compile_for_jit_noted(&mut sess, &opts);

@@ -218,6 +218,7 @@ pub(super) fn inspects_only(i: crate::hir::Intrinsic) -> bool {
             | Intrinsic::AnyReflectInfo
             | Intrinsic::AnyReflectCount
             | Intrinsic::AnyReflectName
+            | Intrinsic::AnyReflectOptional
             | Intrinsic::AnyIsArray
             | Intrinsic::AnyIsPromise
             | Intrinsic::AnyKeys

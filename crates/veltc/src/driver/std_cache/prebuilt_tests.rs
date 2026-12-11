@@ -277,7 +277,7 @@ fn a_jit_finder_misses_what_its_library_cannot_hold() {
     let why = jit::link(&unlinkable.target, cache, &key, &objects).unwrap_err();
     // Windows links no library (velt_link `hook_library.rs`), and starts no link.
     let (link, library) = match cfg!(windows) {
-        true => ("exports no runtime symbols", "Windows has no library"),
+        true => ("exports no symbols", "Windows has no library"),
         false => ("linker", "being linked"),
     };
     assert!(why.contains(link), "{why}");

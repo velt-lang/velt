@@ -1,0 +1,14 @@
+import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "parallel-stats",
+  version: "0.1.0",
+  paths: { "@stats/*": "src/*" },
+  // The threads: `CreateThread` on Windows, `pthread_create` elsewhere.
+  imports: {
+    "#threads": { win32: "./src/threads_win32.velt", default: "./src/threads_posix.velt" },
+  },
+  // The platform's C library (qsort, threads), unchecked so the example needs no zig for its
+  // headers.
+  native: { c: { c: { unchecked: true } } },
+};

@@ -106,6 +106,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("anyReflectHook", Op(I::AnyReflectHook)),
     ("anyReflectInfo", Op(I::AnyReflectInfo)),
     ("anyReflectName", Op(I::AnyReflectName)),
+    ("anyReflectOptional", Op(I::AnyReflectOptional)),
     ("anyReflectValue", Op(I::AnyReflectValue)),
     ("identity", Op(I::Identity)),
     ("isTypedProxy", Op(I::IsTypedProxy)),
@@ -184,6 +185,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     // task.velt
     ("firstFulfilled", Op(I::PromiseAny)),
     ("spawnHandled", Op(I::SpawnHandled)),
+    ("lazyPromise", Op(I::PromiseLazy)),
     ("moduleStateUsed", Op(I::ModuleStateUsed)),
     // thread_local.velt
     ("threadLocalGet", Op(I::ThreadLocalGet)),

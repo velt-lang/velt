@@ -14,6 +14,7 @@
 
 use velt_sema::hir::{self, TyId, TyKind};
 
+use super::super::atomic::is_atomic;
 use super::super::operand::proj;
 use super::super::{cint, FnLower};
 use super::fn_wrappers::{ENTRY, KIND, KIND_HIDDEN, KIND_HIDDEN_WRAP, KIND_REST, WRAPPED};
@@ -21,8 +22,9 @@ use crate::vir::{BinOp, Const, Operand, Place, Proj, Rvalue, Ty};
 
 impl FnLower<'_, '_> {
     /// Is `cond` an `IsRestWrapper` test in a program where no value is a rest wrapper? Its `if`
-    /// is its other branch alone.
-    pub(in crate::lower) fn no_rest_wrappers(&mut self, cond: &hir::Expr) -> bool {
+    /// is its other branch alone. So it is where the function made, of type `ty`, takes a
+    /// lock or an `Atomic` in this instance of generic code: sema refuses a rest wrapper there (its `fn_hiding`).
+    pub(in crate::lower) fn no_rest_wrappers(&mut self, cond: &hir::Expr, ty: TyId) -> bool {
         let hir::ExprKind::Call {
             callee: hir::Callee::Intrinsic(hir::Intrinsic::IsRestWrapper),
             ..
@@ -31,7 +33,16 @@ impl FnLower<'_, '_> {
             return false;
         };
         self.cx.note_rest_unwrap();
-        !self.cx.boxing.rest_wrappers
+        if !self.cx.boxing.rest_wrappers {
+            return true;
+        }
+        let ty = self.sub(ty);
+        let TyKind::FnPtr { params, .. } = self.cx.kind(ty) else {
+            return false;
+        };
+        let atomic =
+            |cx: &Self, p: TyId| matches!(cx.cx.kind(p), TyKind::Adt(d, _) if is_atomic(cx.cx, d));
+        (params.into_iter()).any(|p| self.cx.holds_mutex(p, 0, false) || atomic(self, p))
     }
 
     /// In the apply slot of a function value at `fp` of type `ty` held as `any`: when the value

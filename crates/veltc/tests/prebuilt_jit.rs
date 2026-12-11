@@ -1,6 +1,6 @@
 //! Prebuilt hook modules under `velt dev`'s JIT (veltc `std_cache/prebuilt_jit.rs`): the JIT host
 //! calls the objects the build cache holds in one shared library it loads, which calls the
-//! runtime inside `velt`; where that library can't be made, the modules are compiled in, with the
+//! mimalloc inside `velt`; where that library can't be made, the modules are compiled in, with the
 //! same output.
 
 use std::io::BufRead;

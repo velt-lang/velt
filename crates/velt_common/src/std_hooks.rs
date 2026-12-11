@@ -626,7 +626,7 @@ with_ffi_hooks! {
     // json_replace.velt: demanded, with std up front too (velt_loader `JSON_REPLACE_MODULES`).
     /// `JSON.stringify(value, replacer)` with a replacer function, called by role from the
     /// prelude's `jsonStringifyReplaced` (std/prelude/json/layout.velt).
-    json_stringify_replaced => lang_hooks_json_replace, "jsonStringifyReplaced", sig(<A>(&mut A, &Fn((string, JsonValue) -> or_undefined(JsonValue))) -> string throws union(RangeError, TypeError));
+    json_stringify_replaced => lang_hooks_json_replace, "jsonStringifyReplaced", sig(<A>(&A, &Fn((string, JsonValue) -> or_undefined(JsonValue))) -> string throws union(RangeError, TypeError));
 
     // proxy.velt: the operations on `any` that ask a proxy, used once a program has loaded `Proxy`
     // (std/prelude/global/proxy.velt).

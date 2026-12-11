@@ -16,8 +16,8 @@
 //!   Windows x64, `unwind::jit_systemv` on macOS and Linux), so stack walks get through JIT
 //!   frames; Windows arm64 has none yet.
 //!
-//! Runtime functions resolve through the symbol table the host passes in (`velt_rt`'s
-//! `ABI_SYMBOLS`); kernel32's `Tls*` functions through `win_symbols` on Windows; C library
+//! The allocator's functions (mimalloc's) and the words of std's process statics resolve through
+//! the symbol table the host passes in (veltc's dev/process_statics.rs); kernel32's `Tls*` functions through `win_symbols` on Windows; C library
 //! functions (`memcpy`, `fmod`, ...) through `c_symbols` on Unix (no
 //! dynamic loader needed: a static musl `velt` has none) and the loaded CRT on Windows.
 

@@ -58,7 +58,7 @@ fn module(x86: bool, how: Choice) -> String {
         }
         if op == FieldOp::P256Double {
             m.push_str(&format!(
-                "define i8 @{}(ptr %r, i64 %d, i64 %p) {{\n  %v = call i1 {name}(ptr %r, i64 %d, i64 %p)\n  %w = zext i1 %v to i8\n  ret i8 %w\n}}\n",
+                "define i8 @{}(ptr %r, i64 %d, i64 %p) {{\n  %v = call zeroext i8 {name}(ptr %r, i64 %d, i64 %p)\n  ret i8 %v\n}}\n",
                 op.symbol()
             ));
             continue;
@@ -266,6 +266,24 @@ fn run(clang: &Path, dir: &Path, x86: bool, how: Choice, forms: &[&str]) {
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// Every helper returns what its calls say it does: WebAssembly traps on a call whose type differs
+/// from the function's, where a native call of an `i1` function as an `i8` one happens to work.
+#[test]
+fn each_helper_returns_the_type_its_calls_name() {
+    for op in FieldOp::ALL {
+        for (x86, adx) in [(true, true), (true, false), (false, false)] {
+            let (name, defs, _, ret) =
+                crate::field::helper(op.symbol(), x86, adx, Choice::Mask).expect("a helper");
+            let ret = crate::types::abi_ret(ret).expect("a return type");
+            let text = defs.join("\n");
+            assert!(
+                text.contains(&format!("define internal {ret} {name}(")),
+                "{op:?}: not `{ret}`"
+            );
+        }
+    }
 }
 
 /// The fast form's check is the CPU feature word's BMI2 and ADX bits (so `VELT_CPU_DISABLE`
