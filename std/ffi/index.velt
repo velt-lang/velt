@@ -23,6 +23,9 @@ export type { NativeCallbackOptions } from "velt/ffi/native_callback";
 /** The user data (`void *`) a C API passes back to a callback: a `NativeCallback`'s `context`. */
 export type { CallbackContext } from "velt/ffi/callback_context";
 
+/** A `const char *` C passes to a callback: the Velt function takes a `string` copy there. */
+export type { CStr } from "velt/ffi/c_str";
+
 /**
  * A `string` a C function takes as its UTF-8 bytes, borrowed for the call, without a NUL.
  */

@@ -517,6 +517,14 @@ unsafe { qsort(p, n, 4, (a, b) => byValue(b, a)); }   // an arrow that captures 
   so no line is written twice and nothing printed after the error goes out
   (tests/c_callbacks.rs). A panic ends the process
   at the C function, which is `Function::stops_unwind`, as an export is (below).
+- **`CStr` parameters**: `CStr` (velt/ffi, `Ptr<CStrTarget>`) is a `const char *` C passes. A
+  Velt function or closure takes a `string` where `F` has one (sema `c_param_in_velt`): the C
+  function copies the bytes before the call (`cStrToString`, std/ffi/c_str.velt, under the
+  executor's hold), lends the copy and drops it after, or gives it away to a function that takes
+  it. C passing NULL stops the program, naming the parameter. The header check compares it with a
+  `const char *` (`Shape::Text`). Not yet: a `CStr` result (Velt would have to keep the string
+  alive for C), `CStr | null`, and a `NativeCallback` whose calls may be queued (a `void` `F`
+  without `thread: "any"`): each is an error where it is written.
 - **Calling one** (one C gave Velt: a result, a struct field read with `Ptr.read`, an `Out`) is
   unsafe: `unsafe { f(a, b) }` is a call through the pointer with `F`'s C signature
   (`Intrinsic::CFunctionCall`, `vir::Callee::Ptr`), its result as a `declare c` call's (a NULL
@@ -962,8 +970,8 @@ must not depend on code elsewhere.
   which runs exactly once. It counts calls in flight: passing it for a `Ptr<T>` parameter takes
   a reference for the call, `dispose()` marks it closed, the release runs when the last call
   ends, and using a closed handle throws `HandleClosed`, never a use-after-free.
-- **Callbacks with `CStr` parameters** (a `const char *` copied into a `string` for the
-  closure, also into a queued call's ring), and a ring that keeps only the latest call.
+- **Queued calls with `CStr` parameters** (the `const char *` copied into the ring's bytes on C's
+  thread, without allocating), `CStr | null`, and a ring that keeps only the latest call.
 - **`PinnedBuffer<T>` and leases**: memory outside the counted heap that never moves, lent to
   native code past one call. A lease for a synchronous call is a borrow the ownership checker
   sees; one moved into an async call keeps the memory until C is done, whatever happens to the

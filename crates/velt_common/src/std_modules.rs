@@ -252,6 +252,7 @@ table! {
     ffi_c_function => "ffi/c_function",
     ffi_native_callback => "ffi/native_callback",
     ffi_callback_context => "ffi/callback_context",
+    ffi_c_str => "ffi/c_str",
     ffi_callback_slots => "ffi/callback_slots",
     ffi_str_bytes => "ffi/str_bytes",
     ffi_c_string => "ffi/c_string",
