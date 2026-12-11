@@ -8,7 +8,7 @@ use velt_vir::vir;
 
 use super::{no_inline, serve, Use};
 use crate::driver::{
-    optimize_serving, optimize_stage, outside, BuildError, BuildOptions, OutputPaths, Session,
+    optimize_serving, optimize_stage, BuildError, BuildOptions, OutputPaths, Session,
 };
 
 /// Optimize `program` (lowered and verified, for `target`), using the std cache as `wanted` says.
@@ -29,9 +29,6 @@ pub(in crate::driver) fn optimize(
         Use::NoInline if !no_inline::applies(program) => Use::Off,
         other => other,
     };
-    // A declaration hides what its function reaches. Set either way: a build on this session that
-    // stopped early must not leave its answer for this one.
-    sess.reaches = (wanted != Use::Off).then(|| outside::reaches(program));
     let place =
         OutputPaths::new(&opts.input, opts.output.as_deref(), opts.emit, target).std_objects();
     if wanted != Use::Off && sess.turn.is_none() {
@@ -49,9 +46,6 @@ pub(in crate::driver) fn optimize(
             let served = no_inline::serve(program, opts, &cg, &place);
             sess.record("std cache", t);
             optimize_serving(sess, opts, program, &served.symbols())?;
-            // The served functions are still in the program: what it reaches is worked out as in
-            // a build without the cache, before they become declarations.
-            sess.reaches = (!served.is_empty()).then(|| outside::reaches(program));
             served.take_out(program);
             sess.std_objects = served.linked(program);
             Ok(())
