@@ -309,7 +309,9 @@ impl FnCx<'_, '_> {
         let mut classes: Vec<(usize, DefId)> = (0..self.cx.info.len() as u32)
             .map(DefId)
             .filter(|&d| {
-                !held_by_std.contains(&d)
+                // By units, std's classes of modules the program doesn't load have no values.
+                crate::body::lazy_std::exists(self.cx, d)
+                    && !held_by_std.contains(&d)
                     && self.cx.adt(d).is_some_and(|a| {
                         // A `declare c type` is never an object (#4125).
                         a.kind == AdtKind::Class

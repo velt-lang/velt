@@ -38,10 +38,7 @@ impl Ctx<'_> {
             })
             .map(|(i, _)| i)
             .collect();
-        let functions = raised
-            .keys()
-            .chain(&self.unit_glue)
-            .any(|&d| grown(d));
+        let functions = raised.keys().chain(&self.unit_glue).any(|&d| grown(d));
         let any_calls = self.any_calls_flagged();
         if dispatched.is_empty() && !functions && !any_calls {
             return vec![];
@@ -54,8 +51,9 @@ impl Ctx<'_> {
                     ThrowSrc::Call(g, ..) => {
                         grown(*g) || groups.group_of(*g).is_some_and(|g| dispatched.contains(&g))
                     }
-                    ThrowSrc::Slot { iface, slot, .. } => (groups.slot_group(*iface, *slot))
-                        .is_some_and(|g| dispatched.contains(&g)),
+                    ThrowSrc::Slot { iface, slot, .. } => {
+                        (groups.slot_group(*iface, *slot)).is_some_and(|g| dispatched.contains(&g))
+                    }
                     ThrowSrc::AnyCall(_) => any_calls,
                     ThrowSrc::Direct(..) | ThrowSrc::Indirect(..) | ThrowSrc::Defaults(..) => false,
                 })

@@ -30,13 +30,21 @@ pub(super) fn check(cx: &mut Ctx, app: u32) {
         .filter(|d| d.0 < app)
         .collect();
     glue.sort();
-    while !glue.is_empty() {
+    // The std modules the program loaded when the bodies checked so far were: a dispatch is
+    // over the classes of those.
+    let mut loaded = vec![];
+    loop {
         let live = crate::body::lazy_std::units_live_set(cx);
-        let (reached, rest): (Vec<_>, Vec<_>) = glue.into_iter().partition(|d| live.contains(d));
+        if cx.lazy.units_loaded_memo != loaded {
+            loaded = cx.lazy.units_loaded_memo.clone();
+            cx.unit_glue.clear();
+        }
+        let reached: Vec<DefId> = (glue.iter().copied())
+            .filter(|d| live.contains(d) && !cx.unit_glue.contains(d))
+            .collect();
         if reached.is_empty() {
             return;
         }
-        glue = rest;
         for d in reached {
             cx.thaw_def(d);
             cx.unit_glue.insert(d);
