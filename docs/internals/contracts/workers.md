@@ -89,7 +89,7 @@ export default {
 - The module is instantiated on the first request, once per isolate, and `main` runs once
   (`velt_start`); the instance serves every later request. Instantiation and `main` run in the
   first request's handler.
-- The end of a program (`velt.done(code)`, reaching the glue through `loadVelt`'s `ended`): a
+- The end of a program (its exit code, reaching the glue through `loadVelt`'s `ended`): a
   program that ends with 0 before it accepted a request keeps its instance; queued and later
   requests get a 500 "the program does not accept requests", logged once. Any other end (code 0
   after it accepted, a panic's 101, a trap's 134, `process.exit(n)`, an uncaught error's 1), a host
