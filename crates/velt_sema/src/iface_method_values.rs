@@ -74,7 +74,7 @@ pub(crate) fn check(cx: &mut Ctx) {
     if cx.units_stage == crate::units::Stage::Std {
         return;
     }
-    let reads = std::mem::take(&mut cx.object_impls.method_values.reads);
+    let mut reads = std::mem::take(&mut cx.object_impls.method_values.reads);
     if reads.is_empty() {
         return;
     }
@@ -82,6 +82,8 @@ pub(crate) fn check(cx: &mut Ctx) {
     if names.is_empty() {
         return;
     }
+    // In source order, not the order the bodies were checked in, which a check by units changes.
+    reads.sort_by_key(|r| (r.span.file, r.span.lo, r.span.hi));
     let mut seen = FxHashSet::default();
     for r in reads {
         if !seen.insert((r.span.file, r.span.lo, r.span.hi)) {

@@ -121,7 +121,7 @@ impl Ctx<'_> {
         info.local_kinds = vec![crate::body::LocalKind::This];
         let def = self.alloc_def(span, DefInfo::Fn(Box::new(info)));
         let (any, imp) = any;
-        self.note_dyn_members();
+        self.note_dyn_members(Some(def));
         let call = |i: Intrinsic, args: Vec<hir::Expr>, ty: TyId| hir::Expr {
             kind: H::Call {
                 callee: Callee::Intrinsic(i),
