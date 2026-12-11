@@ -457,8 +457,9 @@ fn default_let(
 pub(crate) fn check_identity(cx: &mut Ctx, adapted: &FxHashSet<Adapted>) {
     let mut reported = FxHashSet::default();
     for a in adapted {
-        let found = cx.defs.iter().position(|d| {
-            matches!(d, Some(Def::Fn(f)) if (f.span == a.imp.0 || f.span == a.imp.1)
+        // Of the unit being checked: reading std's unit's definitions would decode them all.
+        let found = (cx.unit_base as usize..cx.defs.len()).find(|&i| {
+            matches!(&cx.defs[i], Some(Def::Fn(f)) if (f.span == a.imp.0 || f.span == a.imp.1)
                 && f.params.len() > a.param)
         });
         let Some(i) = found else { continue };
