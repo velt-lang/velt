@@ -4,9 +4,9 @@
 /// Paths outside `crates/` that tests read: (prefix, packages whose tests read it, `veltc` test
 /// binaries that read it).
 pub(crate) const READ_BY_TESTS: &[(&str, &[&str], &[&str])] = &[
-    // velt_rt_host's ABI test reads the runtime ABI contracts; no test reads the rest of docs/
+    // velt_rt's `documented_abi` test reads the runtime ABI contracts; no test reads the rest of docs/
     // (below).
-    ("docs/internals/contracts/", &["velt_rt_host"], &[]),
+    ("docs/internals/contracts/", &["velt_rt"], &[]),
     // `docs` compiles the README's examples.
     ("README.md", &[], &["docs"]),
     // velt_sema's scaling test reads bench/compile, velt_common's hook_replaces bench/stdport;

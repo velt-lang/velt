@@ -535,10 +535,7 @@ fn lower_checked(
         no_cpu_extensions: Backend::of_build(opts) == Backend::Cranelift,
         counted_seed: seed_in.as_ref(),
         jit: dest == VirFor::Jit,
-        // A source generator's host allocates through the runtime: it reaches no C function
-        // (`refuse_c_in_generators`).
-        heap_hooks: heap_hooks::heap_hooks(opts.release, dest == VirFor::Jit, &target)
-            && !sess.generator_build,
+        heap_hooks: heap_hooks::heap_hooks(opts.release, dest == VirFor::Jit, &target),
         // A native build that links a debug runtime loads std's checking allocator, whose
         // report and check end the program (WebAssembly's hooks are wasi-libc's).
         heap_checks: debug_runtime(dest == VirFor::Jit) && !velt_codegen_llvm::is_wasm(&target),

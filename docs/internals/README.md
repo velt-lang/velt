@@ -176,7 +176,7 @@ executor in Velt, on their one thread.
 | `velt_rt` | native runtime |
 | `velt_rt_shared` | the same runtime built as a shared library, which debug builds link against |
 | `velt_rt_wasm` | the WebAssembly runtime and its JavaScript glue |
-| `velt_rt_host` | the runtime's sources built as an rlib, which hosts JIT-compiled programs in `velt dev` |
+
 | `velt_text` | Velt's string encoding and number formatting, for the runtime and the compiler |
 | `velt_build_cache` | the machine-wide build cache: compiled code keyed by content, bounded in size |
 | `velt_fmt` | formatter |
@@ -266,7 +266,7 @@ whether it is implemented, partly implemented, accepted or proposed.
 
 - [The string core in std](design/string-core.md): the plan that moves velt_rt's strings
   (buffers, builder, `u8[]` conversions) into std, S0 to S5 (#2196)
-- [The end of the Rust runtime](design/runtime-end.md): what is left of velt_rt, velt_rt_host,
+- [The end of the Rust runtime](design/runtime-end.md): what is left of velt_rt,
   velt_rt_shared and velt_rt_wasm, the entry and statics in std, and what executables and
   `velt dev` link without them (#2196)
 - [Standard library layout](design/std-layout.md): `velt/<area>` imports and the rules

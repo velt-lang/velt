@@ -40,10 +40,10 @@ fn a_sema_and_std_console_change_runs_every_lang_golden() {
     assert_eq!(sema_only.veltc, Veltc::All);
 }
 
-/// #4242 and #4358 (std's string core, velt_rt deletions, the rt_abi*.md tables) broke
-/// velt_rt_host's `abi_symbols::table_covers_the_documented_abi` in their trains.
+/// #4242 and #4358 (std's string core, velt_rt deletions, the rt_abi*.md tables) broke the test of
+/// the documented runtime ABI (velt_rt's `documented_abi`) in their trains.
 #[test]
-fn a_runtime_abi_change_runs_velt_rt_hosts_tests() {
+fn a_runtime_abi_change_runs_velt_rts_tests() {
     for files in [
         include_str!("plan_cases/pr4242.txt"),
         include_str!("plan_cases/pr4358.txt"),
@@ -51,7 +51,7 @@ fn a_runtime_abi_change_runs_velt_rt_hosts_tests() {
         let plan = repo_plan(files);
         runs_every_test_and_golden(&plan);
         // (`--full` lists no packages: its filterset is every test.)
-        assert!(plan.full || plan.packages.contains("velt_rt_host"));
+        assert!(plan.full || plan.packages.contains("velt_rt"));
     }
     // Each part alone: the contract's tables, and the runtime's sources.
     for path in [
@@ -62,7 +62,7 @@ fn a_runtime_abi_change_runs_velt_rt_hosts_tests() {
         let plan = repo_plan(path);
         let tests = plan.filterset().expect("tests run");
         assert!(
-            plan.all_tests || tests.contains("package(velt_rt_host)"),
+            plan.all_tests || tests.contains("package(velt_rt)"),
             "{path}: {tests}"
         );
     }
