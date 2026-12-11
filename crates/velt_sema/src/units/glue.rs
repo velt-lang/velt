@@ -13,9 +13,11 @@ use crate::defs::{BodyState, FnSource};
 use crate::hir::DefId;
 
 /// The declarations, by address, whose bodies std's unit keeps: those of its functions that are
-/// the program's glue.
+/// the program's glue, and of those with a `catch`, whose variable's type is the program's when
+/// it makes more of what the `try` calls throw (`Ctx::std_catches_grown`).
 pub(super) fn sources(cx: &Ctx) -> FxHashSet<usize> {
     (cx.glue_bodies.iter())
+        .chain(cx.unit_sums.caught.keys())
         .filter_map(|&d| match cx.try_fn(d)?.source? {
             FnSource::Decl(decl) => Some(decl as *const _ as usize),
             FnSource::Default(..) => None,
@@ -27,7 +29,9 @@ pub(super) fn sources(cx: &Ctx) -> FxHashSet<usize> {
 /// the program (the definitions from `app` on) are checked. A body checked here may reach
 /// others.
 pub(super) fn check(cx: &mut Ctx, app: u32) {
-    let mut glue: Vec<DefId> = (cx.glue_bodies.iter().copied())
+    let mut glue: Vec<DefId> = (cx.glue_bodies.iter())
+        .chain(&cx.fn_sites.seeds.std_catches)
+        .copied()
         .filter(|d| d.0 < app)
         .collect();
     glue.sort();
@@ -70,7 +74,7 @@ pub(crate) fn before_throws(cx: &mut Ctx, d: DefId) {
         && cx.unit_sums.declared_now
         && d.0 < cx.unit_base
         && !cx.unit_glue.contains(&d)
-        && cx.glue_bodies.contains(&d)
+        && (cx.glue_bodies.contains(&d) || cx.fn_sites.seeds.std_catches.contains(&d))
     {
         check_again(cx, d);
     }

@@ -57,6 +57,9 @@ pub struct Summaries {
     pub(crate) senders: rustc_hash::FxHashMap<crate::hir::DefId, Vec<usize>>,
     /// The unit's code that reads a `shared` value (`Ctx::frozen_reads`, [`app_reads_shared`]).
     pub(crate) shared_readers: Users,
+    /// What the `try`s with a `catch` in each of the unit's functions throw: the program may
+    /// make it more (`throws::std_callers`), and the function is then checked again ([`glue`]).
+    pub(crate) caught: rustc_hash::FxHashMap<crate::hir::DefId, Vec<crate::defs::ThrowSrc>>,
     /// The unit's code that reads, calls or writes a member of an `any` (`AnyDefs::members`,
     /// `lazy_std`'s walk).
     pub(crate) member_readers: Users,
@@ -164,7 +167,7 @@ pub(crate) fn place(info: &crate::defs::DefInfo) -> (u8, u32) {
 // The encoding of a finished unit (`codec`): every field, so a new one fails to build.
 codec::structs! {
     Summaries {
-        json_needs, state_facts, module_edges, senders, shared_readers, member_readers,
+        json_needs, state_facts, module_edges, senders, shared_readers, member_readers, caught,
         declared_modes, declared_now, trap_sites, left_out_calls, left_out_general, raised,
         converted, reads_direct_writes, methods_by_owner, subclasses, places, slots,
     }

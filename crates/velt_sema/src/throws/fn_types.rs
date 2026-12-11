@@ -92,6 +92,10 @@ pub(crate) struct FnTypeSeeds {
     /// before its declaration (#4505), by span: they sort as an `any[]`'s comparators that may
     /// throw do (`body/expr/in_place_chain.rs`).
     pub(crate) any_sorts: FxHashSet<Span>,
+    /// By units, std's functions with a `catch` whose `try` throws more than std's unit found,
+    /// as the previous check inferred it for the program: this one checks them again
+    /// (`crate::units::glue`).
+    pub(crate) std_catches: FxHashSet<DefId>,
     /// Where the checks before the program was flagged reported errors (`Ctx::any_call_report`).
     pub(crate) base_reported: FxHashSet<Span>,
     /// The program is checked as one that converts no throwing function to `any`, whatever it

@@ -25,6 +25,7 @@ pub(crate) fn infer_all(cx: &mut Ctx) {
         // inference and its checks run again with them, from the state before inference.
         let saved = super::any_calls::Before::save(cx);
         let groups = settle(cx, &fns);
+        cx.std_catches_grown(&groups);
         super::checks::check_all(cx, &fns, &groups);
         let again = super::any_calls::note(cx, dead, saved.is_some());
         match saved {
