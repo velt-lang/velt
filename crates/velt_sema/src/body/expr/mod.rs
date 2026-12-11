@@ -184,6 +184,7 @@ mod literal_union_compare;
 mod logical_stmt;
 mod matching;
 mod math_minmax;
+mod maybe_undefined;
 pub(crate) mod member;
 mod member_cast;
 mod member_errors;
