@@ -583,11 +583,12 @@ fn held(cx: &mut Ctx, t: TyId, insts: &Insts) -> Option<Vec<TyId>> {
 /// `Weak`: it demands the weak core, which only a program with weak collections needs, and which
 /// prints nothing, `Mutex`, std's inline lock, `MutexHeld`, its count in a `velt dev` build
 /// (a program that prints a number must not load it), `Transfer`, std's transfer map, `FnProps`,
-/// std's table of function properties, for a program that writes through `any`, and
-/// `ErrorMessage`, std's `errorMessage` for the `any` glue of a program with `get message()` on an
-/// error class, and `FormatHidden`, the glue's `%o` branches for a program with `%o`. `TextFloat` is its own too, which `Dynamic`
-/// implies: a numeric key read through `any` is a float's text. A program that converts, formats or
-/// prints nothing that may hold a float checks no float hook. `WriteFloat`, `console.log`'s float
+/// std's table of function properties, for a program that writes through `any`, `NativeCallback`,
+/// velt/ffi's callback slots, `CFunction`, a thunk's wait for output, `ErrorMessage`, std's
+/// `errorMessage` for the `any` glue of a program with `get message()` on an error class, and
+/// `FormatHidden`, the glue's `%o` branches for a program with `%o`. `TextFloat` is its own too,
+/// which `Dynamic` implies: a numeric key read through `any` is a float's text. A program that
+/// converts, formats or prints nothing that may hold a float checks no float hook. `WriteFloat`, `console.log`'s float
 /// writers, is its own as well, so that a program that prints only floats checks none of the text
 /// hooks; `TextFloat` implies it (an optional float printed alone is written by them too, and a
 /// type that may hold a float may be such a value).
@@ -609,6 +610,8 @@ pub(super) fn demanded_for(present: ConstructSet) -> ConstructSet {
         | Construct::StrOrder.bit()
         | Construct::RwLock.bit()
         | Construct::TupleView.bit()
+        | Construct::NativeCallback.bit()
+        | Construct::CFunction.bit()
         | Construct::FormatHidden.bit();
     let (text, write) = (Construct::TextFloat.bit(), Construct::WriteFloat.bit());
     let own = alone | text | write;
@@ -711,6 +714,7 @@ pub(super) fn note_program_code(
 ) {
     cx.lazy.live.texts.extend(&w.texts[first_text..]);
     note_program_dyn(cx, &w.into_any[into_any..]);
+    super::super::literal_method::note_boxed(cx, &w.into_any[into_any..]);
     if may_view(cx, &w.conversions[conversions..], &w.into_any[into_any..]) {
         cx.lazy.live.present |= Construct::View.bit();
     }

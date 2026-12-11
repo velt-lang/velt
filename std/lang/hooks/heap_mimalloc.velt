@@ -4,7 +4,7 @@
 // the other. Every `mi_malloc` block is aligned to 8; a larger alignment takes the `_aligned`
 // functions, and `mi_free` frees both.
 
-import { Ptr } from "velt/ffi";
+import { Ptr } from "velt/ffi/ptr";
 import { inline } from "velt/lang/intrinsics";
 
 // Not checked against a header (native/headers/std_check.rs lists no file of mimalloc's): the C

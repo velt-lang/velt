@@ -107,11 +107,8 @@ pub enum Intrinsic {
     /// the bits of two elements, nothing copied or dropped, also between two inner arrays, which
     /// one call may not otherwise change both of. Additive.
     ArraySwapNested,
-    /// `xs.subarray(begin, end)` (design/c-ffi.md "A position in an array") as a C or host
-    /// function buffer argument: `(xs: u8[] (borrowed, modified if written), begin, end) -> u8[]`,
-    /// bytes `begin..end` by JS's `subarray` positions (negative from the end, clamped; `i64`, or
-    /// `usize` when never negative), a borrowed view: lowering passes their address and length.
-    /// Sema makes it only there (`system_args.rs`), no copy, no object. Additive (#1718).
+    /// `xs.subarray(begin, end)` as a C or host function buffer argument: a borrowed view, no
+    /// copy (details: hir_encodings.md). Additive (#1718).
     Subarray,
     /// `(i64) -> i64`, the value itself: the `compareTo` call of an ordering operator on a type
     /// parameter (`a < b` with `T extends Comparable<T>`, sema's `compare_via`), marked so that
@@ -232,11 +229,8 @@ pub enum Intrinsic {
     /// type parameter: `Same(a, b)` (`a === b`) where the instantiated type holds no nothing, else
     /// also `null == undefined` (as in JS); `AnyLooseEq` at `T = any` / `unknown`.
     LooseEq,
-    /// Compiler-internal (#1251): `(probe: borrow T) -> bool`, a constant: can `T`, once
-    /// instantiated, hold a primitive (`false` for a struct, class, object type, array, tuple, map
-    /// or function type; `true` otherwise, unions and `any` too)? The probe is not evaluated. Only
-    /// as the right side of `g(x) && _` in an `if` condition whose test `g(x)` is a type predicate
-    /// with only primitive members (hir_encodings.md "Type predicates on a type parameter").
+    /// Compiler-internal (#1251): `(probe: borrow T) -> bool`, a constant: can `T` hold a
+    /// primitive? Only in a type predicate's condition (hir_encodings.md, same section).
     MayHoldPrimitive,
     /// Compiler-internal (#1462): `(probe: borrow T) -> bool`, a constant: is the type `T` is
     /// instantiated with `any`, `unknown` or `object`? The probe is not evaluated. The condition of
@@ -299,12 +293,8 @@ pub enum Intrinsic {
     /// Compiler-internal (no source syntax): the location of the call's span as a string,
     /// `"path:line:col"` (the site of a `new Promise`, std/prelude/promise.velt).
     SourceLocation,
-    /// Compiler-internal (std: `symbolStatic(id, desc, described)`): `(id: i64 literal, desc:
-    /// string literal, described: bool literal) -> symbol`, the address of a read-only record made
-    /// at compile time (rt_abi.md "Symbols"), one per `id` in a program: every evaluation gives the
-    /// same symbol. Ids below 64 are well-known (`Symbol.iterator`), from 64 module constants of
-    /// `Symbol()` / `Symbol("d")`, from 2^40 registry symbols of `Symbol.for("k")` (`desc` is the
-    /// key; [`Intrinsic::SymbolRegistry`]). With `described` false, no description (`desc` `""`).
+    /// Compiler-internal (std `symbolStatic(id, desc, described)`): a read-only symbol record made
+    /// at compile time, one per `id` (details: hir_encodings.md; rt_abi.md).
     SymbolStatic,
     /// Compiler-internal (std: `symbolRegistry()`): `() -> symbol`, the address of the program's
     /// null-ended table of registry records (`SymbolStatic`, ids from 2^40) std's registry reads.
@@ -402,10 +392,8 @@ pub enum Intrinsic {
     AddressStore,
     /// std only, unsafe: `addressCopy(dst, src, n: usize)`: a memcpy of `n` bytes. Additive.
     AddressCopy,
-    /// std only: `addressArray<T>(address: usize, length: usize) -> T[]`, `T` a number type or
-    /// `bool` (sema checks it): an array over memory it does not own (`cap == 0`, velt_vir
-    /// `lower/array`): dropping it frees nothing, a copy is an ordinary array. Unchecked, never
-    /// written or grown: std hands it out only as `shared<T[]>` (`MappedFile`). Additive.
+    /// std only: `addressArray<T>(address, length) -> T[]`: an array over memory it does not own,
+    /// never written or grown (details: hir_encodings.md). Additive.
     AddressArray,
     /// std only: `addressArray` with an owner block, whose first word is called at the drop.
     AddressArrayOwned,
@@ -445,10 +433,12 @@ pub enum Intrinsic {
     /// an `@export` function (`Program::c_exports`): the argument is a `Lit::Int`, the index of its
     /// `CExport` there. For a C API taking a function pointer (`pthread_create`). Additive.
     ExportedAddress,
-    /// `CFunction<F>` (#2187 step 5): `CFunctionOf(f)`, the address of the C function built for `f`
-    /// (its `FnRef` or capture-less `Closure`, not evaluated); `CFunctionCall(p, args…)` a call.
+    /// C callbacks (#2187 step 5, contracts/README.md): `CFunctionOf(f)`, `CFunctionCall(p, args…)`;
+    /// `NativeCallbackTrampoline` / `Drain(closure, ctx index)`, the closure only read for its type.
     CFunctionOf,
     CFunctionCall,
+    NativeCallbackTrampoline,
+    NativeCallbackDrain,
     /// std only: `catchUnwind(f: () => void) -> usize` (docs/internals/design/unwinding.md): calls
     /// `f` (borrowed): 0 when it returns, or the address of the exception object of a Velt panic
     /// unwinding out of it. Lowered to the backend's `velt_eh_try` (`velt_vir::eh`). Additive.
@@ -523,15 +513,11 @@ pub enum Intrinsic {
     StrBorrowedWords,
     StrFromWords, // std only, unsafe: `strFromWords`, the string of three words (hir_encodings.md).
     StrStoreWords, // std only, unsafe: `strStoreWords`, three words stored as a string in place.
-    /// std only: `(buf: Mut<string>, w0: u64, w1: u64, w2: u64, len: usize)`: appends the first
-    /// `len` (at most 24) bytes of the words, ASCII, to the builder `buf` (which the call writes):
-    /// stored after its text when its plain heap buffer has room for 24 more bytes, shifted in and
-    /// OR'd in an inline builder that fits, else by value to std's `strPushWords`.
+    /// std only: `(buf: Mut<string>, w0, w1, w2: u64, len: usize)`: appends the first `len` (at
+    /// most 24) ASCII bytes of the words to the builder `buf` (details: hir_encodings.md).
     StrbufPushAsciiWords,
     /// std only: `(buf: Mut<string>, w: u64, len: usize)`: appends the first `len` (at most 8)
-    /// bytes of `w`, ASCII, to the builder `buf`: an inline ASCII builder of fewer than 16 bytes
-    /// gets the word stored where its text ends and byte 23 raised; a plain heap builder with room
-    /// for 8 more gets it after its text; else std's `strPushWords` is called.
+    /// ASCII bytes of `w` to the builder `buf` (details: hir_encodings.md).
     StrbufPushAsciiWord,
     /// `(xs: borrow T[]) -> u64` — address of element 0 (no std declaration calls it now).
     ArrayDataPtr,
@@ -552,10 +538,8 @@ pub enum Intrinsic {
     /// value, of type `T | E` (or `E | null` when `T` is `void`); hir_encodings.md "Errors".
     Attempt,
     // Generators (hir_encodings.md "Generators")
-    /// Compiler-internal: `yield v` in a generator body (`v: T` owned, the generator's yield type)
-    /// → unit. Suspends the generator with `v` in its value slot. In a `Generator<T, E, N>` the
-    /// call has type `N`: the value `next(value)` resumes it with, and its second argument (owned,
-    /// evaluated only then) is the value when `next()` passes none.
+    /// Compiler-internal: `yield v` in a generator body (`v: T` owned): suspends it with `v` in
+    /// its value slot; in a `Generator<T, E, N>` the call has type `N` (details: hir_encodings.md).
     Yield,
     /// std only: `generatorResume<T, E>(g: Generator<T, E> (modified)): bool`, throws `E` — run
     /// the generator to its next `yield` (true: a value is in the slot) or to its end (false; also
@@ -572,16 +556,11 @@ pub enum Intrinsic {
     /// (borrowed)): bool`, throws `E` — `next(value)`: like `GeneratorResume`, and the paused
     /// `yield` evaluates to (a copy of) `value`; a generator that has not started ignores it.
     GeneratorResumeWith,
-    /// std only: `generatorThrow<T, E, N>(g: Generator<T, E, N> (modified), error: any (borrowed)):
-    /// u32`, throws `E`: resumes the body with `error` thrown at the paused `yield`. 1: caught and
-    /// yielded again (value in the slot); 0: caught and finished; 3: not caught (closed as by
-    /// `return()`, or not started or finished): the caller throws it. A later throw throws here.
+    /// std only: `generatorThrow<T, E, N>(g (modified), error: any (borrowed)): u32`, throws `E`:
+    /// resumes the body with `error` thrown at the paused `yield` (details: hir_encodings.md).
     GeneratorThrow,
-    /// Compiler-internal: `(g: Generator<T, E, N> (modified)): bool`, throws `E` — one step of
-    /// `yield* g` in a generator that takes `next(value)` or may be thrown into (after a first
-    /// `GeneratorResume(g)` returned true): yield `g`'s value; then resume `g` the way this
-    /// generator is resumed (`next(value)` passes the value on, `throw(e)` throws `e` into `g` and,
-    /// if `g` did not catch it, at the `yield*`, closing closes `g`). True when `g` yielded again.
+    /// Compiler-internal: `(g: Generator<T, E, N> (modified)): bool`, throws `E`: one step of
+    /// `yield* g` that passes `next(value)` and `throw(e)` on to `g` (details: hir_encodings.md).
     YieldDelegate,
     /// Compiler-internal: `(call: owned) -> Generator<T, E>`, the initializer of the hidden local
     /// of a `for...of` over a direct generator call (`for (x of gen(a))`): lowering keeps the
@@ -595,10 +574,8 @@ pub enum Intrinsic {
     /// std only: `asyncGeneratorValue<T, E>(g: AsyncGenerator<T, E> (modified)): T` — like
     /// `GeneratorValue`.
     AsyncGeneratorValue,
-    /// std only: `asyncGeneratorReturn<T, E>(g: AsyncGenerator<T, E> (modified)): Promise<bool>`
-    /// (`Promise<void>` where sema builds it, `for await`), only as the operand of `await` — close
-    /// it: a body at a `yield` runs its `finally` blocks and disposals (which may `await`) as if
-    /// the `yield` were a `return`; one at an `await` is cancelled. True: a `return` ended it.
+    /// std only: `asyncGeneratorReturn<T, E>(g (modified)): Promise<bool>`, only under `await`:
+    /// closes `g` as if its paused `yield` were a `return` (details: hir_encodings.md).
     AsyncGeneratorReturn,
     /// std only: `asyncGeneratorDispose<T, E>(g: AsyncGenerator<T, E> (modified))`: close it
     /// without awaiting (its drop): as `AsyncGeneratorReturn`, except a body whose cleanup at that
@@ -731,6 +708,8 @@ pub enum Intrinsic {
     /// std only: `(x: borrow any) -> bool`: does `x` hold an `any[]` itself (not a view, a proxy or
     /// another array)? A comparison of its descriptor.
     AnyIsList,
+    /// std only: `(x: borrow any) -> any`: the target of the `Proxy` `x` holds, else `x` (shared).
+    AnyProxyTarget,
     /// std only: `(x: borrow any) -> i32`: `1` for a `0`, `-1` for a `-0`, else `0`. Inline.
     AnyZeroSign,
     /// std only: `(name: string literal)`: nothing runs. Where it is lowered, the program can reach

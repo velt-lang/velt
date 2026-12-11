@@ -23,7 +23,7 @@
 // (`@export`, `exportedAddress`, #2203 step 5), which C calls from any thread; a worker thread
 // starts on one too.
 
-import { Ptr } from "velt/ffi";
+import { Ptr } from "velt/ffi/ptr";
 import {
   fnAddress,
   futDrop,
@@ -85,6 +85,16 @@ export function schedExportEnter(): void {
 /** The C function of an `@export` ends its call (sched_foreign.velt `exportExit`). */
 export function schedExportExit(): void {
   fg.exportExit();
+}
+
+/** Is this thread a C library's (sched_foreign.velt `foreign`)? */
+export function schedForeign(): bool {
+  return fg.foreign();
+}
+
+/** Runs `job(ctx, cx)` on worker 0 as a task of its own (sched_foreign.velt `post`). */
+export function schedPost(job: usize, ctx: usize): void {
+  fg.post(job, ctx);
 }
 
 /**

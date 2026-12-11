@@ -17,7 +17,7 @@
 // (`take`). One dropped before that tells the glue to forget the promise (`forget`). A pending
 // one keeps the program alive, as a keep-alive reference.
 
-import { export as cExport } from "velt/ffi";
+import { export as cExport } from "velt/ffi/export";
 import { addressCall, exportedAddress, inline } from "velt/lang/intrinsics";
 import * as end from "./sched_end";
 import * as hw from "./host_wait";

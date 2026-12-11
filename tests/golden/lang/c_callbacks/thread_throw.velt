@@ -1,0 +1,43 @@
+// requires: unix
+// An error thrown out of a `NativeCallback`'s closure on a thread C starts (`thread: "any"`,
+// #2187 step 5), while `main` waits for that thread in `pthread_join`, is reported as uncaught
+// and ends the process. What `main` printed before keeps its place in the output, as in Node:
+// in a program that makes a `NativeCallback`, a package's C call publishes the calling thread's
+// output first.
+import { CFunction, CallbackContext, NativeCallback, Out, Ptr } from "velt/ffi";
+
+type Start = (ctx: CallbackContext) => Ptr<void> | null;
+
+declare c("c") function pthread_create(
+  t: Out<u64>,
+  attr: null,
+  start: CFunction<Start>,
+  ctx: CallbackContext,
+): i32;
+declare c("c") function pthread_join(t: u64, result: null): i32;
+
+function runOnThread(n: i32): void {
+  using cb = new NativeCallback<Start>(
+    () => {
+      if (n == 2) {
+        throw new Error(`boom in callback ${n}`);
+      }
+      return null;
+    },
+    { thread: "any" },
+  );
+  const t = new Out<u64>(0);
+  // SAFETY: the thread runs the callback once and is joined before `cb` is disposed.
+  unsafe {
+    pthread_create(t, null, cb.fn, cb.context);
+    pthread_join(t.value, null);
+  }
+}
+
+function main() {
+  runOnThread(1);
+  console.log("joined");
+  console.log("before boom");
+  runOnThread(2);
+  console.log("not reached");
+}

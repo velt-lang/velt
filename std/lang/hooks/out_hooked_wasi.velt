@@ -23,6 +23,12 @@ export {
 @inline("always")
 export function publishOutput(): void {}
 
+/** No other thread writes: no buffers to list (C calls back on the program's thread only). */
+export function trackThreads(): void {}
+
+/** No C library's thread: nothing to wait for. */
+export function awaitOutput(): void {}
+
 /** No thread ends but the program's. */
 export function threadEnd(): void {}
 

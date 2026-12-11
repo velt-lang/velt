@@ -5,7 +5,7 @@
 // other, as Rust's own `System` allocator does: `malloc` for an alignment of 8 or less,
 // `aligned_alloc` above it, `free` for both.
 
-import { Ptr } from "velt/ffi";
+import { Ptr } from "velt/ffi/ptr";
 import { inline } from "velt/lang/intrinsics";
 
 declare c("c") function malloc$heap(size: usize): Ptr<u8> | null;

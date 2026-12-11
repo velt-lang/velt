@@ -104,6 +104,8 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::ExportedAddress
         | I::CFunctionOf
         | I::CFunctionCall
+        | I::NativeCallbackTrampoline
+        | I::NativeCallbackDrain
         | I::Exit
         | I::Panic
         | I::ArrayWithCapacity
@@ -174,6 +176,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::MayHoldPrimitive
         | I::AnyMethodCalled
         | I::AnyIsList
+        | I::AnyProxyTarget
         | I::AnyZeroSign
         | I::NoteStdUse
         | I::StdUsed

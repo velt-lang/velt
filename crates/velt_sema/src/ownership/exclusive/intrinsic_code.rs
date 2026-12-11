@@ -236,6 +236,8 @@ pub(super) fn runs_program_code(i: I) -> Code {
         // call's do.
         | I::CFunctionOf
         | I::CFunctionCall
+        | I::NativeCallbackTrampoline
+        | I::NativeCallbackDrain
         | I::StateDrop
         | I::FnAddress
         | I::SlotSize
@@ -286,6 +288,7 @@ pub(super) fn runs_program_code(i: I) -> Code {
         | I::AnyStrictEq
         | I::AnyIsPromise
         | I::AnyIsList
+        | I::AnyProxyTarget
         | I::AnyZeroSign
         | I::NoteStdUse
         | I::StdUsed
