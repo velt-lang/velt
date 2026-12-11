@@ -1,11 +1,10 @@
 //! End-to-end check that the *staticlib* links into a real executable with the platform linker,
 //! exactly the way compiled Velt programs are linked: a foreign object that only defines
-//! `velt_main` + `velt_rt.lib`/`libvelt_rt.a` + the native libs from NATIVE_LIBS.md, with the C
-//! `main` coming from the runtime.
+//! `velt_main` and the C `main` that calls it (what the compiler's entry object holds, #2196 M3) +
+//! `velt_rt.lib`/`libvelt_rt.a` + the native libs from NATIVE_LIBS.md: the runtime has no `main`.
 //!
 //! The "generated code" object is compiled from C (cl.exe on MSVC, `cc` elsewhere) with no default
-//! library directives (`/Zl`), mirroring what Cranelift emits. This test deliberately does not
-//! `use velt_rt`: linking the non-test rlib would bring in a second `main`.
+//! library directives (`/Zl`), mirroring what Cranelift emits.
 //!
 //! If no C compiler is found, the test prints a note and passes (it cannot prove anything then).
 
@@ -74,6 +73,8 @@ int32_t velt_main(void) {
     out_str(2, &e); out_byte(2, '\n');
     return 3;
 }
+
+int main(int argc, char **argv) { (void)argc; (void)argv; return velt_main(); }
 "#;
 
 fn target_dir() -> PathBuf {

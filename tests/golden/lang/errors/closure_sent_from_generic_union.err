@@ -1,0 +1,4 @@
+closure_sent_from_generic_union.velt:22:5: error: this closure modifies captured `n`, so it must stay on the task that created it
+closure_sent_from_generic_union.velt:10:9: but it is stored in a `string | (f64) => void`, which is sent on a channel here
+closure_sent_from_generic_union.velt:28:5: error: this closure modifies captured `m`, so it must stay on the task that created it
+closure_sent_from_generic_union.velt:15:9: but it is stored in a `string | (string) => void`, which is sent on a channel here

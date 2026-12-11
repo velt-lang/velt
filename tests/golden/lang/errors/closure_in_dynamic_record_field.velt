@@ -1,0 +1,16 @@
+// A closure stored in a record of dynamic values, in a field of an object that crosses to another
+// task (#4688).
+import { channel } from "velt/sync";
+
+class Request {
+  meta: Record<string, unknown> = {};
+}
+
+async function main() {
+  let hits = 0;
+  const r = new Request();
+  r.meta["done"] = () => {
+    hits += 1;
+  };
+  await channel<Request>().send(r);
+}

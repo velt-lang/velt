@@ -194,9 +194,9 @@ fn emit_object_from(
     Ok((obj, built.cache))
 }
 
-/// The entry object of an executable linked against the shared runtime library (debug builds):
-/// a C `main(argc, argv)` returning `velt_rt_start(argc, argv, velt_main)`. Additive (compile-speed
-/// stream); the static runtime defines `main` itself.
+/// The entry object of every native executable: a C `main(argc, argv)` returning `velt_main()`
+/// (the process's start and end are std's, inside `velt_main`). The same for every program of a
+/// target.
 pub fn emit_entry_object(target: &str) -> Result<Vec<u8>, String> {
     entry::emit_entry_object(target)
 }

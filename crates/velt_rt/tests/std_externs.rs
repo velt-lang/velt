@@ -517,12 +517,9 @@ fn the_parsers_see_the_whole_abi() {
         (params.as_slice(), ret.as_str()),
         (&["u64".to_string()][..], "ptr")
     );
-    // A floor that shows the parser reads the sources, not the size of the ABI: velt_rt shrinks
-    // as std takes its functions over (#2196, #2563): 199 when this was written, 148 on
-    // 2026-11-28, 49 with the stdout writer in std, 30 with join and the quoting in containers,
-    // 15 with std's own builder calls on std's builder, 7 with the string core and the table of
-    // live views in std. Lower it again when the runtime crosses it; it must stay above what a
-    // parser that misreads the files would find (none or a handful).
+    // The parser reads the sources: the allocator's exports, which the runtime keeps (#2196).
     let defs = rust_definitions(&runtime_sources("velt_rt"));
-    assert!(defs.len() > 5, "found only {} definitions", defs.len());
+    for name in ["velt_rt_alloc", "velt_rt_realloc", "velt_rt_free"] {
+        assert!(defs.contains_key(name), "{name} not found");
+    }
 }
