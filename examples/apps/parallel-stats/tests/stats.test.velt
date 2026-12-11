@@ -1,0 +1,35 @@
+// The C library's part of the work: qsort calling a Velt comparator back, and threads C starts
+// running Velt closures that own their data.
+import { sortInPlace } from "@stats/sort";
+import { countAtLeastOnThreads } from "@stats/threads";
+
+export function test_qsort_sorts_with_a_velt_comparator() {
+  const xs = [3.5, -1, 2, 0.25, 2];
+  sortInPlace(xs);
+  assertEq(xs, [-1, 0.25, 2, 2, 3.5]);
+}
+
+export function test_qsort_of_none_or_one() {
+  const none: f64[] = [];
+  sortInPlace(none);
+  assertEq(none.length, 0);
+  const one = [7.5];
+  sortInPlace(one);
+  assertEq(one, [7.5]);
+}
+
+export function test_each_thread_counts_its_part_in_order() {
+  const parts = [[1, 5, 9], [10], [], [4, 6]];
+  assertEq(countAtLeastOnThreads(parts, 5), [2, 1, 0, 1]);
+}
+
+export function test_threads_count_their_own_copies() {
+  const parts = [
+    [1, 2],
+    [3, 4],
+  ];
+  const counts = countAtLeastOnThreads(parts, 2);
+  parts[0].push(100);
+  assertEq(counts, [1, 2]);
+  assertEq(parts[0], [1, 2, 100]);
+}

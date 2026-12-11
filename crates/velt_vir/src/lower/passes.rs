@@ -200,7 +200,8 @@ pub(super) fn lower_program_kept<'h>(
             eprintln!("velt-lower: pass {pass} grew: {}", counted.changes(&next));
         }
         if next == counted {
-            if cx.facts.unmet {
+            // A lock shared by value is never counted: it is reported below.
+            if cx.facts.unmet && cx.shared_locks.is_empty() {
                 ice("a shared type was not counted");
             }
             if std::env::var_os("VELT_DEBUG_COUNTED").is_some() {

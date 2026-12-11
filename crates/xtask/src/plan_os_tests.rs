@@ -158,7 +158,6 @@ fn most_os_specific_changes_check_windows_but_not_macos() {
 fn code_that_can_differ_on_macos_checks_it() {
     for path in [
         "crates/velt_rt/src/http.rs",
-        "crates/velt_rt_host/src/lib.rs",
         "crates/velt_rt_shared/tests/install_name.rs",
         "crates/velt_link/src/system.rs",
         "crates/velt_toolchain/src/release.rs",

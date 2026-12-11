@@ -1,0 +1,6 @@
+{"list":[{"name":"a"},null,null]}
+{"kid":{"name":"changed"},"n":1}
+{"data":{"a":1,"c":3}}
+{"a":{"x":1,"y":2},"b":3} replacer (root) | replacer a | get x | replacer x | replacer y | replacer b
+{"a":{"v":5}}, getter ran 1 time(s)
+{"a":"gone"}, getter ran 0 time(s)

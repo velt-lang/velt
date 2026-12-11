@@ -52,6 +52,12 @@ export declare generated("velt/encoding/json/generate/write") function writeJson
 ): void;
 
 /**
+ * Nothing at run time: a `T` with no JSON form is the compile error `writeJsonTop<T>` reports
+ * (generated), for a walk of the value as an `any`.
+ */
+export declare generated("velt/encoding/json/generate/write") function checkJsonStringify<T>(): void;
+
+/**
  * `writeJson` of a value whose key in its parent is `key`: what a `toJSON(key)` method in it
  * gets (generated only for the types that reach such a method).
  */

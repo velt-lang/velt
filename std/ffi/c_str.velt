@@ -5,6 +5,9 @@ import { ptrFromAddress } from "velt/lang/intrinsics/address";
 import { Ptr } from "./ptr";
 import { readCString } from "./read";
 
+declare c("c") function strlen$cstr(p: Ptr<u8>): usize;
+declare c("c") function memcpy$cstr(dst: Ptr<u8>, src: Ptr<u8>, n: usize): Ptr<u8>;
+
 /** What a `CStr` points at: C's `char`, NUL-terminated UTF-8. */
 export declare c type CStrTarget;
 
@@ -23,4 +26,27 @@ export function cStrToString(p: usize): string {
   // SAFETY: C passed `p` for a `const char *` parameter: a NUL-terminated string, not NULL (the
   // C function checked), readable for the call.
   return unsafe { readCString(ptrFromAddress<u8>(p)) };
+}
+
+/**
+ * The bytes of the `CStr` C passed at `p`, its NUL too: what a queued call's copy takes (none
+ * for NULL, which the trampoline stops at before the copy).
+ */
+export function cStrSize(p: usize): usize {
+  if (p === 0) {
+    return 0;
+  }
+  // SAFETY: as `cStrToString`.
+  return unsafe { strlen$cstr(ptrFromAddress<u8>(p)) } + 1;
+}
+
+/**
+ * Copies the `CStr` C passed at `p` (its `n` bytes from `cStrSize`) to `dst`, a queued call's
+ * bytes in its callback's ring (callback_ring.velt): the copy outlives C's call.
+ */
+export function cStrPut(dst: usize, p: usize, n: usize): void {
+  // SAFETY: `dst` has room for `n` bytes, reserved for this call; `p` holds them (`cStrSize`).
+  unsafe {
+    memcpy$cstr(ptrFromAddress<u8>(dst), ptrFromAddress<u8>(p), n);
+  }
 }
