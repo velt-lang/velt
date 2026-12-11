@@ -218,3 +218,56 @@ fn lost_or_damaged_facts_are_written_again() {
         "damaged facts were not written again"
     );
 }
+
+/// A check from std's unit on disk reads std's modules as the skeletons std's snapshot keeps
+/// (velt_loader `std_skeleton`), and says what a check of std's files says: the raw names only
+/// trusted packages may import are refused, and an interface that extends std's function type is
+/// a function too.
+#[test]
+fn what_a_check_reads_of_std_s_syntax_it_reads_of_the_skeletons() {
+    let raw = "import { CFunction, errno, Ptr } from \"velt/ffi\";
+import * as ffi from \"velt/ffi\";
+console.log(1);
+";
+    let names = "interface Listener extends EventListener { tag: string; }
+                 const heard: EventListener = (e) => { console.log(e.type); };
+                 function tagged(l: Listener, e: Event): void { console.log(l.tag); l(e); }
+                 const t = new EventTarget();
+                 t.addEventListener(\"x\", heard);
+                 t.dispatchEvent(new Event(\"x\"));
+                 heard(1);
+";
+    let dir = test_dir::TestDir::new();
+    let (disk, cache) = (dir.path().join("units"), dir.path().join("cache"));
+    let check = |src: &str, units: bool| {
+        std::fs::write(dir.path().join("main.velt"), src).unwrap();
+        let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
+        cmd.args(["check", "main.velt"])
+            .current_dir(dir.path())
+            .env("VELT_BUILD_CACHE", &cache)
+            .env_remove("VELT_UNITS_FREEZE")
+            .env_remove("VELT_UNITS_DECODE_TRACE");
+        match units {
+            true => cmd.env("VELT_UNITS", "2").env("VELT_UNITS_DISK", &disk),
+            false => cmd.env_remove("VELT_UNITS"),
+        };
+        let said = String::from_utf8_lossy(&cmd.output().unwrap().stderr).into_owned();
+        let loaded = said.contains("std's unit loaded from disk");
+        let said = (said.lines()).filter(|l| !l.starts_with("velt-units:"));
+        (loaded, said.collect::<Vec<_>>().join("\n"))
+    };
+    // The snapshot and std's unit.
+    check("console.log(1);\n", true);
+    for src in [raw, names] {
+        let (loaded, by_units) = check(src, true);
+        assert!(loaded, "std's unit was not loaded: {by_units}");
+        assert_eq!(by_units, check(src, false).1);
+    }
+    let said = check(raw, true).1;
+    for name in ["CFunction", "errno", "Ptr"] {
+        assert!(
+            said.contains(&format!("`{name}`")),
+            "{name} was let through: {said}"
+        );
+    }
+}

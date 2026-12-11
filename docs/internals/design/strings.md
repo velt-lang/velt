@@ -106,11 +106,10 @@ and release, growth and free take the header size from the value (`units != byte
 **One way in.** std's append (std/lang/string/append.velt, and concat.velt for `a + b`) is how
 bytes enter a string: it updates the unit count, the lone count and the layout, and joins a trailing high
 surrogate to a leading low one when both sides have lone surrogates. A join keeps the unit count
-and shortens the bytes by 2. The producers that can glue halves together go through it or through
-`velt_text::wtf8::push_joining`: concatenation and the builder (templates, `Array.join`,
+and shortens the bytes by 2. The producers that can glue halves together go through it:
+concatenation and the builder (templates, `Array.join`,
 `s += x`), `repeat`, `padStart`/`padEnd`, `replace`/`replaceAll` and regex `replace`, JSON escape
-decoding, `String.fromCharCode`/`fromCodePoint`, and on the compiler side the lexer and constant
-folding.
+decoding, `String.fromCharCode`/`fromCodePoint`.
 
 **Breadcrumbs.** For random access into long non-ASCII text (Swift's `String` uses the same
 technique for its UTF-16 view; std/lang/string/crumbs.velt builds, reads and frees it, and
@@ -181,7 +180,7 @@ comparison orders by code units too.
 
 Text enters and leaves the program as UTF-8. Only text with lone surrogates (`lone > 0`) needs
 work at a boundary. One lossy conversion maps each lone surrogate to exactly **one** U+FFFD
-(Rust's `from_utf8_lossy` would give three; `velt_text::wtf8::to_utf8_lossy`), so
+(Rust's `from_utf8_lossy` would give three), so
 `Buffer.byteLength(s)` is also the output length: a lone surrogate and U+FFFD both take 3 bytes.
 
 | Boundary | Behavior |

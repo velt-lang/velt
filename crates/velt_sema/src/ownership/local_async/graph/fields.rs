@@ -8,9 +8,11 @@
 //! is traced: the value comes from that field's node ([`Walk::trace`]).
 
 use crate::defs::DefInfo;
-use crate::hir::{Callee, DefId, Expr, ExprKind as E, Intrinsic, Lit, TyKind};
+use velt_common::Span;
 
-use super::super::{types, unknown_callees};
+use crate::hir::{Callee, DefId, Expr, ExprKind as E, Intrinsic, Lit, LocalId, TyKind};
+
+use super::super::{containers, types, unknown_callees};
 use super::{Graph, Node, To, UntypedCall, Walk, STORE, STORED};
 
 /// A store in a member of an `any`, `x.key = v`.
@@ -20,6 +22,16 @@ pub(in crate::ownership::local_async) struct AnyStore {
     /// The nodes of `v` and of `x`.
     pub value: usize,
     pub object: usize,
+}
+
+/// An element of a container of dynamic values, read by the program (`xs[0]`, `m.get(k)`), which
+/// `super::super::containers` may know.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(in crate::ownership::local_async) enum Read {
+    /// By the expression there.
+    At(DefId, Span),
+    /// By a pattern, into the local.
+    Local(DefId, LocalId),
 }
 
 impl Walk<'_, '_> {
@@ -112,8 +124,8 @@ impl Walk<'_, '_> {
     }
 
     /// The value of `e`, of unknown origin, flows into node `m`: where from, as far as a field of a
-    /// dynamic type that gets it is concerned.
-    pub(super) fn trace(&mut self, e: &Expr, m: usize) {
+    /// dynamic type that gets it is concerned. Is it an element of a container ([`Read`])?
+    pub(super) fn trace(&mut self, e: &Expr, m: usize) -> bool {
         // A field of one of std's classes holds what std stored there, which isn't followed.
         let field = self
             .dyn_place(e)
@@ -121,7 +133,38 @@ impl Walk<'_, '_> {
         if let Some(n) = field {
             self.g.srcs[m].push((n, None));
         } else if types::carries_fn(self.cx, e.ty) && !self.plain(e) {
-            self.mark_opaque(m);
+            return self.origin(e, m);
+        }
+        false
+    }
+
+    /// The value of `e`, which may hold a function, flows into node `m`: an element of a container
+    /// (is it?), or a value the graph can't trace.
+    fn origin(&mut self, e: &Expr, m: usize) -> bool {
+        let read = !self.std && containers::reads_element(self.cx, e);
+        match read {
+            true => self.read(m, Read::At(self.d, e.span)),
+            false => self.mark_opaque(m),
+        }
+        read
+    }
+
+    /// The call of `f` gives the elements of a container to a closure among its arguments.
+    pub(super) fn callbacks(&mut self, f: DefId, args: &[Expr]) {
+        if self.std {
+            return;
+        }
+        for (c, l, ty) in containers::given_elements(self.cx, f, args) {
+            let n = self.g.node(Node::Local(c, l), ty);
+            self.g.given.insert(n);
+            self.read(n, Read::Local(c, l));
+        }
+    }
+
+    pub(super) fn read(&mut self, m: usize, r: Read) {
+        let reads = self.g.reads.entry(m).or_default();
+        if !reads.contains(&r) {
+            reads.push(r);
         }
     }
 
@@ -190,7 +233,7 @@ impl Walk<'_, '_> {
         }
         if let To::Node(m, _) = to {
             if !self.plain_call(f, args) && types::carries_fn(self.cx, e.ty) {
-                self.mark_opaque(m);
+                self.origin(e, m);
             }
         }
         if self.std {
@@ -299,11 +342,13 @@ pub(in crate::ownership::local_async) fn untraced_value(
 }
 
 /// May something the graph can't trace be stored in node `n`, a field of a dynamic type? Not what a
-/// conversion into the dynamic type makes (`Node::Dyn`), which says itself what it holds.
+/// conversion into the dynamic type makes (`Node::Dyn`), which says itself what it holds, nor an
+/// element of a container ([`Read`]): the nodes that get one go to `reads`.
 pub(in crate::ownership::local_async) fn untraced_field(
     cx: &crate::ctx::Ctx,
     g: &Graph,
     n: usize,
+    reads: &mut Vec<usize>,
 ) -> bool {
     let mut seen = rustc_hash::FxHashSet::default();
     let mut work = vec![n];
@@ -315,7 +360,9 @@ pub(in crate::ownership::local_async) fn untraced_field(
         if matches!(g.nodes[m], Node::Ret(_)) && unknown_callees::std_node(cx, g, m) {
             continue;
         }
+        let given = g.given.contains(&m);
         let seed = match g.nodes[m] {
+            _ if given => false,
             // A field nothing is stored in.
             Node::DynField(_) => false,
             // With no source it may have a value the graph has no node for (a literal).
@@ -325,7 +372,11 @@ pub(in crate::ownership::local_async) fn untraced_field(
         if g.opaque[m] || g.std_opaque[m] || seed {
             return true;
         }
-        work.extend(g.srcs[m].iter().map(|&(s, _)| s));
+        if g.reads.contains_key(&m) {
+            reads.push(m);
+        }
+        let from = |s: &usize| !given || !matches!(g.nodes[*s], Node::Arg(..));
+        work.extend(g.srcs[m].iter().map(|&(s, _)| s).filter(from));
     }
     false
 }

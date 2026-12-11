@@ -24,3 +24,12 @@ export declare function moduleStateUsed(): bool;
  */
 @intrinsic
 export declare function firstFulfilled<T, E>(ps: Owned<Promise<T, E>[]>): Promise<T, E>;
+
+/**
+ * Promise `p` as `await` takes it: a call of an async function or function value gives its
+ * promise unstarted (its body has not run), and anything else is `p` as it is. Storing the
+ * result doesn't start it either: whoever holds it polls it, or drops it (`catchPanic`,
+ * std/task/panic.velt, polls an async body's promise itself).
+ */
+@intrinsic
+export declare function lazyPromise<T, E>(p: Owned<Promise<T, E>>): Promise<T, E>;

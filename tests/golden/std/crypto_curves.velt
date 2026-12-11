@@ -1,0 +1,44 @@
+// The curves of velt/crypto on known answers: X25519 (RFC 7748 §5.2), P-256's shared secret
+// (RFC 5903 §8.1), P-384 with itself and Ed25519 (RFC 8032 §7.1, test 1). Also run on
+// WebAssembly, whose calls trap when a compiler helper's type is not the call's
+// (crates/veltc/tests/wasm_goldens.rs).
+import {
+  ed25519Verify,
+  p256Ecdh,
+  p256PublicKey,
+  p384Ecdh,
+  p384PrivateKey,
+  p384PublicKey,
+  x25519,
+  x25519PublicKey,
+} from "velt/crypto";
+import { hexEncode } from "velt/encoding";
+
+function bytes(hex: string): u8[] {
+  return Buffer.from(hex, "hex");
+}
+
+function main() {
+  const scalar = bytes("a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4");
+  const u = bytes("e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c");
+  console.log("x25519", hexEncode(x25519(scalar, u)));
+  console.log("x25519 public", hexEncode(x25519PublicKey(scalar)));
+
+  const i = bytes("c88f01f510d9ac3f70a292daa2316de544e9aab8afe84049c62a9c57862d1433");
+  const r = bytes("c6ef9c5d78ae012a011164acb397ce2088685d8f06bf9be0b283ab46476bee53");
+  console.log("p256 public", hexEncode(p256PublicKey(r)));
+  console.log("p256", hexEncode(p256Ecdh(i, p256PublicKey(r))));
+  console.log("p256", hexEncode(p256Ecdh(r, p256PublicKey(i))));
+
+  const a = p384PrivateKey();
+  const b = p384PrivateKey();
+  const shared = hexEncode(p384Ecdh(a, p384PublicKey(b)));
+  console.log("p384", shared === hexEncode(p384Ecdh(b, p384PublicKey(a))));
+
+  const key = bytes("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a");
+  const sig = bytes(
+    "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b",
+  );
+  console.log("ed25519", ed25519Verify(key, [], sig));
+  console.log("ed25519 changed", ed25519Verify(key, [1], sig));
+}

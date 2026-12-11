@@ -6,6 +6,7 @@ import {
   anyReflectHook,
   anyReflectInfo,
   anyReflectName,
+  anyReflectOptional,
   anyReflectValue,
   identity as valueIdentity,
   isTypedProxy,
@@ -21,7 +22,9 @@ import { RuntimeType } from "velt/reflect/runtime_type";
  * This thread's visits (`beginVisit`), outermost first: how many there are, the first
  * `VISIT_SLOTS` identities in thread-locals, and the deeper ones in a block of words
  * (`blockBytes`: the identities, and a hash table of those past `DEEP_SCANNED`; 0 until a visit
- * nests that deep; given back when the visits return to the thread-locals). A visit never suspends, so the visits of a thread form one stack.
+ * nests that deep; given back when the visits return to the thread-locals). A visit never suspends,
+ * so the visits of a thread form one stack; a walk started inside another sets the outer one's
+ * aside (`suspendVisits`).
  */
 const VISIT_DEPTH = new ThreadLocal<u64>(0);
 const VISIT0 = new ThreadLocal<u64>(0);
@@ -68,6 +71,17 @@ export function entryCount(v: any): i64 {
 /** The name of entry `i` of `v` (`entryCount`): a field's or a key's; `""` for an element. */
 export function entryName(v: any, i: i64): string {
   return anyReflectName(v, i);
+}
+
+/**
+ * Whether entry `i` of `v` (`entryCount`) is a field that may be absent, read from its type alone
+ * (no getter runs): an object or struct type's optional field (`a?: T`), which `Object.keys`
+ * lists only while it holds a value. Such a field holding `undefined` is absent, as one set to
+ * `undefined` is (both are held as no value). A class's optional field is always there (ES2022
+ * class fields): false.
+ */
+export function entryOptional(v: any, i: i64): bool {
+  return anyReflectOptional(v, i);
 }
 
 /**
@@ -206,6 +220,39 @@ export function endVisit(): void {
 /** How many visits are under way on this thread: a mark for `endVisitsTo` (std code). */
 export function visitDepth(): u64 {
   return VISIT_DEPTH.get();
+}
+
+/**
+ * Sets this thread's visits under way aside and starts with none: a walk started inside another
+ * one (a `JSON.stringify` that a replacer calls) sees none of the outer walk's values as its own
+ * ancestors, as each call keeps its own stack in JavaScript. `resumeVisits` puts them back.
+ */
+export function suspendVisits(): [u64, u64, u64, u64, u64, u64] {
+  const aside: [u64, u64, u64, u64, u64, u64] = [
+    VISIT_DEPTH.get(),
+    VISIT0.get(),
+    VISIT1.get(),
+    VISIT2.get(),
+    VISIT3.get(),
+    VISIT_DEEP.get(),
+  ];
+  VISIT_DEPTH.set(0);
+  VISIT_DEEP.set(0);
+  return aside;
+}
+
+/**
+ * Ends the visits started since `suspendVisits` gave `aside`, and puts back the ones it set
+ * aside.
+ */
+export function resumeVisits(aside: [u64, u64, u64, u64, u64, u64]): void {
+  endVisitsTo(0);
+  VISIT_DEPTH.set(aside[0]);
+  VISIT0.set(aside[1]);
+  VISIT1.set(aside[2]);
+  VISIT2.set(aside[3]);
+  VISIT3.set(aside[4]);
+  VISIT_DEEP.set(aside[5]);
 }
 
 /** Ends the visits started after `mark` (`visitDepth`), as an error thrown through them left them. */

@@ -2,7 +2,7 @@
 
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
-use crate::hir::{Callee, Def, DefId, Expr, Intrinsic, LocalId, TyId, TyKind};
+use crate::hir::{Callee, Def, DefId, Expr, ExprKind, Intrinsic, LocalId, TyId, TyKind};
 use crate::ownership::local_async::graph::Node;
 use crate::ownership::local_async::types;
 
@@ -181,12 +181,22 @@ impl Flow<'_, '_> {
         }
         let k = self.group(xs);
         // A callback gets the elements, which are containers of their own in a container of
-        // containers.
-        let callback = rest
-            .iter()
-            .any(|a| matches!(self.cx.ty.kind(a.ty), TyKind::FnPtr { .. }));
-        if callback && holds_containers(self.cx, xs.ty) {
-            self.c.escape(k);
+        // containers, and may get the container.
+        for a in rest {
+            if matches!(self.cx.ty.kind(a.ty), TyKind::FnPtr { .. }) {
+                let params = closure_params(self.cx, a);
+                if params.is_none_or(|p| p.iter().any(|p| followed(self.cx, p.1))) {
+                    self.c.escape(k);
+                }
+            }
+        }
+        for (c, l, _) in given_elements(self.cx, f, args) {
+            match self.c.elems.get(&(c, l)) {
+                Some(&old) => self.c.join(old, k),
+                None => {
+                    self.c.elems.insert((c, l), k);
+                }
+            }
         }
         for a in rest {
             match does {
@@ -202,7 +212,10 @@ impl Flow<'_, '_> {
 
     /// The call `v`, of a dynamic type, puts what it gives in the containers of group `k`.
     pub fn put_call(&mut self, k: usize, v: &Expr, callee: &Callee, args: &[Expr]) {
-        if let (Callee::Intrinsic(Intrinsic::Share | Intrinsic::Clone), [x]) = (callee, args) {
+        use Intrinsic as I;
+        if let (Callee::Intrinsic(I::Share | I::Clone | I::AnyTo | I::AnyToExact), [x]) =
+            (callee, args)
+        {
             if types::is_dynamic(self.cx, x.ty) {
                 return self.put(k, x);
             }
@@ -216,21 +229,67 @@ impl Flow<'_, '_> {
     }
 }
 
-/// Does a container of type `t` hold containers?
-fn holds_containers(cx: &Ctx, t: TyId) -> bool {
-    let t = match cx.ty.kind(t) {
-        TyKind::Option(x, _) => *x,
-        _ => t,
+/// The declared parameters of the closure literal `e`.
+fn closure_params(cx: &Ctx, e: &Expr) -> Option<Vec<(LocalId, TyId)>> {
+    let ExprKind::Closure(c) = &e.kind else {
+        return None;
     };
-    (crate::types::contents(cx.ty.kind(t)).into_iter()).any(|p| followed(cx, p))
+    let Some(Def::Fn(f)) = &cx.defs[c.0 as usize] else {
+        return None;
+    };
+    let declared = f.params.iter().skip(f.captures.len());
+    Some(declared.map(|p| (p.local, p.ty)).collect())
+}
+
+/// The parameters of closure literals among `args` that std's function `f` gives elements of the
+/// container it is called on (`xs.forEach((x) => …)`), and nothing else.
+pub(in crate::ownership::local_async) fn given_elements(
+    cx: &Ctx,
+    f: DefId,
+    args: &[Expr],
+) -> Vec<(DefId, LocalId, TyId)> {
+    let [xs, rest @ ..] = args else {
+        return vec![];
+    };
+    // Most calls are told apart by their arguments.
+    let closure = |a: &&Expr| matches!(a.kind, ExprKind::Closure(_));
+    let Some(a) = rest.first().filter(closure) else {
+        return vec![];
+    };
+    if !followed(cx, xs.ty) {
+        return vec![];
+    }
+    let count = match std_method(cx, f) {
+        Some((
+            "T[]",
+            "forEach" | "filter" | "map" | "find" | "findLast" | "findIndex" | "findLastIndex"
+            | "some" | "every",
+        ))
+        | Some(("Set", "forEach")) => 1,
+        // The value and the key.
+        Some(("Map", "forEach")) => 2,
+        _ => return vec![],
+    };
+    let (ExprKind::Closure(c), Some(params)) = (&a.kind, closure_params(cx, a)) else {
+        return vec![];
+    };
+    (params.into_iter().take(count))
+        .filter(|&(_, ty)| super::is_element(cx, ty))
+        .map(|(l, ty)| (*c, l, ty))
+        .collect()
+}
+
+/// Does the call of `f` give an element of the container it is called on?
+pub(super) fn gives_element(cx: &Ctx, f: DefId, args: &[Expr]) -> bool {
+    args.first().is_some_and(|xs| followed(cx, xs.ty)) && std_does(cx, f) == Some(Does::Element)
 }
 
 fn is_std(cx: &Ctx, f: DefId) -> bool {
     cx.try_fn(f).is_none_or(|i| cx.scopes[i.module].is_std)
 }
 
-/// What std's function `f` does with the container it is called on, if it is one known here.
-fn std_does(cx: &Ctx, f: DefId) -> Option<Does> {
+/// The type and the name of std's method `f`.
+fn std_method<'a>(cx: &'a Ctx<'_>, f: DefId) -> Option<(&'a str, &'a str)> {
     let info = cx.try_fn(f)?;
     if !cx.scopes[info.module].is_std {
         return None;
@@ -238,7 +297,12 @@ fn std_does(cx: &Ctx, f: DefId) -> Option<Does> {
     let name = info.name.rsplit("::").next()?;
     let (of, method) = name.split_once('.')?;
     let symbol = (method.find("Symbol(")).map(|i| method[i + 7..].trim_end_matches(')'));
-    match (of, symbol.unwrap_or(method)) {
+    Some((of, symbol.unwrap_or(method)))
+}
+
+/// What std's function `f` does with the container it is called on, if it is one known here.
+fn std_does(cx: &Ctx, f: DefId) -> Option<Does> {
+    match std_method(cx, f)? {
         ("T[]", "unshift" | "splice" | "fill" | "with" | "toSpliced" | "concat")
         | ("Map", "set")
         | ("Set", "add")
@@ -247,6 +311,7 @@ fn std_does(cx: &Ctx, f: DefId) -> Option<Does> {
         ("T[]", "map") => Some(Does::Makes),
         ("T[]", "at" | "find" | "findLast" | "shift")
         | ("Map", "get" | "mapAt" | "mapValueAt" | "mapKeyAt" | "mapEntryAt")
+        | ("Set", "mapKeyAt" | "mapEntryAt")
         | ("Record", "recordGet" | "recordAt") => Some(Does::Element),
         (
             "T[]",
@@ -263,7 +328,7 @@ fn std_does(cx: &Ctx, f: DefId) -> Option<Does> {
         | (
             "Set",
             "size" | "has" | "delete" | "clear" | "isEmpty" | "keys" | "values" | "entries"
-            | "forEach",
+            | "forEach" | "mapCursor" | "mapAdvance",
         )
         | (
             "Record",

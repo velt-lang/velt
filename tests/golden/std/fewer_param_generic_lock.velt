@@ -1,0 +1,20 @@
+// A generic function that widens the function it gets, at a type no rest array holds (a lock, an
+// `Atomic`), in a program where another function hides parameters behind a shorter type.
+function counting<C>(next: (c: C) => string): (c: C, n: number) => string {
+  return next;
+}
+
+function atomically(h: (a: Atomic<i64>, n: number) => string): string {
+  return h(new Atomic<i64>(4), 1);
+}
+
+function main() {
+  console.log(counting((m: Mutex<number>): string => `${m.with((n) => n)}`)(new Mutex(3), 1));
+  console.log(counting((r: Request): string => r.url)(new Request("http://localhost/"), 1));
+  console.log(counting((s: string): string => s)("a string", 1));
+  const atomic = (a: Atomic<i64>): string => `${a.load()}`;
+  console.log(atomically(atomic));
+  const hidden: (s: boolean) => string = (s: boolean, n = 5) => `${s} ${n}`;
+  const widened: (s: boolean, n: number) => string = hidden;
+  console.log(widened(true, 6), hidden(false));
+}
