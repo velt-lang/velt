@@ -1181,8 +1181,8 @@ known whole number where the program has `intWrite`, else `wholeNumberWrite`).
 | `velt_rt_realloc` | `(void* p, uint64_t old_size, uint64_t align, uint64_t new_size) -> void*` |
 | `velt_rt_free` | `(void* p, uint64_t size, uint64_t align)` |
 
-In every build for a native target, debug or release (not under the `velt dev` JIT, nor with
-`VELT_HEAP_HOOKS=0`), every allocation, growth and free calls mimalloc directly: the optimizer's last step (`velt_opt` `heap_calls`) turns each call of the three
+In every build for a native target, debug or release, and under the `velt dev` JIT (not in a
+build with `VELT_HEAP_HOOKS=0`), every allocation, growth and free calls mimalloc directly: the optimizer's last step (`velt_opt` `heap_calls`) turns each call of the three
 functions into a call of std's hook for it (std/lang/hooks/heap.velt: `heapAlloc`, `heapRealloc`,
 `heapFree`), which calls mimalloc through `declare c` (`mi_malloc`, `mi_malloc_aligned`,
 `mi_realloc`, `mi_realloc_aligned`, `mi_free`, in the runtime's archive) with the same contract: a
@@ -1245,13 +1245,13 @@ calls std's hooks, and so do the prebuilt hook objects it links (veltc's
 driver/heap_hooks.rs `prebuilt_heap`): no code of a linked native program calls the runtime's
 allocator. A build that links a debug runtime (a `velt` built by cargo, or `$VELT_RT_LIB` naming
 one) compiles std's checking variant (std/lang/hooks/heap_check.velt), which checks and counts
-every block when the program runs with `VELT_RT_DEBUG_ALLOC=1` or `VELT_RC_STATS=1`. The JIT and
-a JS host keep calling the runtime's functions, and so do WASI's prebuilt objects, a build whose
+every block when the program runs with `VELT_RT_DEBUG_ALLOC=1` or `VELT_RC_STATS=1`. The JIT
+does so in a debug `velt`. A JS host
+keeps calling the runtime's functions, and so do WASI's prebuilt objects, a build whose
 runtime has no mimalloc (built with `--no-default-features`; the compiler reads the runtime's
 symbol index to tell, `velt_link::read_runtime_lib_profile`) and one made with
-`VELT_HEAP_HOOKS=0`. A toolchain ships both kinds of objects: its builds' own in
-`lib/hooks/<target>`, the runtime allocator's below it in `runtime-alloc` (veltc's
-std_cache/shipped.rs).
+`VELT_HEAP_HOOKS=0`. A toolchain ships the objects its builds take, in
+`lib/hooks/<target>` (veltc's std_cache/shipped.rs).
 
 An array buffer (generated code's `T[]`) has its element's alignment, or 128 bytes when the
 element's size is a multiple of 64 (`velt_vir` `buffer_align`): each element of such an array is
