@@ -78,20 +78,15 @@ impl FnLower<'_, '_> {
         args: Vec<(Place, TyId)>,
         out: &Place,
     ) {
-        let std_result = self
-            .cx
-            .fn_def(r.def)
-            .name
-            .starts_with(velt_common::std_modules::CANONICAL_PREFIX);
         let v = self.invoke_ready(r, this, args);
-        self.any_box_with(v, r.ret, out, std_result);
+        self.any_box_result(v, r, out);
     }
 
     /// [`any_invoke`](Self::any_invoke)'s boxing of `r`'s result `v` into `out`.
     pub(super) fn any_box_result(&mut self, v: Operand, r: &Ready, out: &Place) {
-        let std_result =
-            (self.cx.fn_def(r.def).name).starts_with(velt_common::std_modules::CANONICAL_PREFIX);
-        self.any_box_with(v, r.ret, out, std_result);
+        let f = self.cx.fn_def(r.def);
+        let std_result = (f.name).starts_with(velt_common::std_modules::CANONICAL_PREFIX);
+        self.any_box_declared(v, r.ret, out, std_result, Some((f.ret, &r.targs)));
     }
 
     /// Call `r` with `this` and the owned argument values `args`: its result, owned (of type

@@ -54,6 +54,7 @@ pub(crate) fn split(modules: &[SourceModule], root: usize) -> Split {
             path: m.path.clone(),
             is_std: m.is_std,
             is_dependency: m.is_dependency,
+            extra: m.extra,
             file: m.file,
             ast: ast::Module {
                 items: items.unwrap_or_else(|| m.ast.items.clone()),

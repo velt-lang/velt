@@ -205,6 +205,7 @@ fn build(
     entry: Option<hir::DefId>,
     mut generated: Bound,
 ) -> (hir::Program, Diagnostics) {
+    body::lazy_std::walk_throws(&mut cx);
     let mut unchecked = finalize::build_defs(&mut cx);
     unchecked.extend(body::lazy_std::units_unreached_hooks(&mut cx));
     let built = cx.info.len();

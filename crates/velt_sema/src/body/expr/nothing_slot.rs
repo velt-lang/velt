@@ -31,7 +31,7 @@ impl FnCx<'_, '_> {
         }
         self.cx.nothing_slots = true;
         self.cx.any_impl();
-        self.cx.note_dyn_members();
+        self.cx.note_dyn_members(self.body_def);
         self.cx.object_copies.proxies = true;
     }
 
