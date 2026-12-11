@@ -239,7 +239,10 @@ fn fault_variants_are_hooks_named_as_the_table_names_them() {
     let hooks: Vec<String> = HOOKS.iter().map(|h| h.qualified()).collect();
     for (f, v) in FAULT_VARIANTS {
         assert!(hooks.iter().any(|h| h == v), "{v}");
-        assert!(hooks.iter().any(|h| h == f) || f.starts_with("std/lang/proxy/reflect::Reflect."), "{f}");
+        assert!(
+            hooks.iter().any(|h| h == f) || f.starts_with("std/lang/proxy/reflect::Reflect."),
+            "{f}"
+        );
         assert_eq!(fault_variant(f), Some(v));
     }
     assert_eq!(fault_variant("std/lang/hooks/proxy::anyHasSym"), None);

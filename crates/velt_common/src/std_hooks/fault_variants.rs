@@ -9,10 +9,22 @@
 
 /// Each function's full name, and its variant's (a hook's).
 pub const FAULT_VARIANTS: [(&str, &str); 8] = [
-    ("std/lang/hooks/proxy::anyDeleteProxy", "std/lang/hooks/proxy::anyDeleteProxyOrThrow"),
-    ("std/lang/hooks/proxy::anyDeleteSym", "std/lang/hooks/proxy::anyDeleteSymOrThrow"),
-    ("std/lang/hooks/proxy::anySetSym", "std/lang/hooks/proxy::anySetSymOrThrow"),
-    ("std/lang/hooks/proxy::proxyNewAny", "std/lang/hooks/proxy::proxyNewAnyOrThrow"),
+    (
+        "std/lang/hooks/proxy::anyDeleteProxy",
+        "std/lang/hooks/proxy::anyDeleteProxyOrThrow",
+    ),
+    (
+        "std/lang/hooks/proxy::anyDeleteSym",
+        "std/lang/hooks/proxy::anyDeleteSymOrThrow",
+    ),
+    (
+        "std/lang/hooks/proxy::anySetSym",
+        "std/lang/hooks/proxy::anySetSymOrThrow",
+    ),
+    (
+        "std/lang/hooks/proxy::proxyNewAny",
+        "std/lang/hooks/proxy::proxyNewAnyOrThrow",
+    ),
     (
         "std/lang/proxy/reflect::Reflect.ownKeys",
         "std/lang/proxy/reflect::reflectOwnKeysOrThrow",
@@ -34,8 +46,12 @@ pub const FAULT_VARIANTS: [(&str, &str); 8] = [
 /// The variant of the function named `name` (its full name), when it has one.
 pub fn fault_variant(name: &str) -> Option<&'static str> {
     // Every name is in one of two modules: most calls are of neither.
-    if !name.starts_with("std/lang/hooks/proxy::") && !name.starts_with("std/lang/proxy/reflect::") {
+    if !name.starts_with("std/lang/hooks/proxy::") && !name.starts_with("std/lang/proxy/reflect::")
+    {
         return None;
     }
-    FAULT_VARIANTS.iter().find(|(f, _)| *f == name).map(|(_, v)| *v)
+    FAULT_VARIANTS
+        .iter()
+        .find(|(f, _)| *f == name)
+        .map(|(_, v)| *v)
 }
