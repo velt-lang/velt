@@ -1,5 +1,3 @@
-main.velt:16:32: error: a `NativeCallback<(CStr, CallbackContext) => void>` whose calls may be queued can't take a `CStr` yet
-  = note: a C thread's call of a `void` callback is queued to the program, and a queued call carries no string yet: make it with `{ thread: "any" }`, which runs it on C's thread at once
 main.velt:17:12: error: `CFunction<(CallbackContext) => CStr>` is not a C function type
   = note: its result is a `CStr`, a string Velt would have to keep alive for C: return a `Ptr<u8>` to memory you manage
 main.velt:18:12: error: `CFunction<(CStr | null) => i32>` is not a C function type

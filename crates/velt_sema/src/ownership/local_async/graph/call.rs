@@ -34,6 +34,7 @@ impl Walk<'_, '_> {
                     let site = (self.d, targs.clone());
                     self.g.insts.entry(*g).or_default().push(site);
                 }
+                self.callbacks(*g, args);
                 let direct = matches!(&self.cx.defs[g.0 as usize], Some(Def::Fn(gf)) if gf.params.len() >= args.len());
                 self.pass_to_params(Some(*g), args, e.span);
                 *self.g.held.direct.entry(*g).or_insert(true) &= direct;

@@ -31,8 +31,8 @@ pub(super) const ENVIRONMENT: &[(&str, &str)] = &[
     ),
     (
         "VELT_HEAP_HOOKS",
-        "`0`: release builds allocate through the runtime's allocator; `1`: through mimalloc \
-         directly also with a debug runtime (default: with a release runtime that has mimalloc)",
+        "`0`: builds allocate through the runtime's allocator instead of mimalloc directly \
+         (velt dev ignores it)",
     ),
     ("VELT_LINKER", "`bundled`, `system`, or a linker program"),
     (

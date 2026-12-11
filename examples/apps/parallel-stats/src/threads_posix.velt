@@ -1,0 +1,59 @@
+// `countAtLeastOnThreads` on a POSIX system (Linux, macOS): threads `pthread_create` starts,
+// each running a Velt closure (`NativeCallback`) that owns its part of the data, on that thread
+// (`thread: "any"`), and hands its result back as the thread's (`pthread_join`).
+import { CallbackContext, CFunction, NativeCallback, Out, Ptr } from "velt/ffi";
+
+type Start = (ctx: CallbackContext) => Ptr<void> | null;
+
+declare c("c") function pthread_create(
+  t: Out<u64>,
+  attr: null,
+  start: CFunction<Start>,
+  ctx: CallbackContext,
+): i32;
+declare c("c") function pthread_join(t: u64, result: Out<Ptr<void> | null>): i32;
+
+/**
+ * How many values of each part are at least `limit`, each part counted on a thread of its own, in
+ * parts' order. The closure on C's thread uses only what it owns: its copy of the part and the
+ * limit (calling a function value there is refused, as it could reach module state).
+ */
+export function countAtLeastOnThreads(parts: f64[][], limit: f64): usize[] {
+  const callbacks: NativeCallback<Start>[] = [];
+  const threads: u64[] = [];
+  for (const part of parts) {
+    const mine = part.slice();
+    const cb = new NativeCallback<Start>(
+      () => {
+        let n: usize = 0;
+        for (const x of mine) {
+          if (x >= limit) {
+            n++;
+          }
+        }
+        // SAFETY: never read through: the count goes back as the thread's result.
+        return unsafe { Ptr.orNull<void>(n) };
+      },
+      { thread: "any" },
+    );
+    const t = new Out<u64>(0);
+    // SAFETY: the thread runs the callback once and is joined below, before `cb` is disposed.
+    const started = unsafe { pthread_create(t, null, cb.fn, cb.context) };
+    if (started !== 0) {
+      throw new Error(`pthread_create failed: ${started}`);
+    }
+    callbacks.push(cb);
+    threads.push(t.value);
+  }
+  const results: usize[] = [];
+  for (const t of threads) {
+    const r = new Out<Ptr<void> | null>(null);
+    // SAFETY: each thread started above, joined once.
+    unsafe {
+      pthread_join(t, r);
+    }
+    results.push(Ptr.addressOf(r.value));
+  }
+  // Every thread is joined: no C call is left, and the callbacks go with the array.
+  return results;
+}

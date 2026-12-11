@@ -1,0 +1,24 @@
+// A function value with a rest parameter passed to a lock's `with`, `write` or `read` is an
+// error (#4739 review): the lock passes the value as the one argument, which such a function
+// took as its whole rest array (it counted two elements of `[1, 2]` where Node counts one
+// argument) or crashed on when it throws. An arrow written in the call is typed by the lock
+// and runs (lock_callback_rest_arrow.velt).
+function count(...xs: number[]): number {
+  return xs.length;
+}
+
+function main(): void {
+  const m = new Mutex<any[]>([1, 2]);
+  const f = (...xs: any[]) => {
+    if (xs.length > 5) {
+      throw new Error("x");
+    }
+    return xs.length;
+  };
+  console.log(m.with(f));
+  const n = new Mutex<number>(3);
+  console.log(n.with(count));
+  const rw = new RwLock<number[]>([4, 5, 6]);
+  const g = (...xs: number[][]) => xs.length;
+  console.log(rw.write(g));
+}

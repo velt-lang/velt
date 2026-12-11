@@ -11,7 +11,6 @@ crate-type = ["staticlib", "rlib"]
 # The same C library mimalloc wraps, called directly by mem.rs for the small-alignment fast path.
 libmimalloc-sys = { version = "0.1.49", default-features = false, optional = true }
 mimalloc = { version = "0.1.52", default-features = false, optional = true }
-velt_text = { path = "../velt_text" }
 
 [target.'cfg(unix)'.dependencies]
 # The checking allocator's variable and guard pages (debug_alloc).
@@ -24,5 +23,3 @@ mimalloc = ["dep:mimalloc", "dep:libmimalloc-sys"]
 
 [dev-dependencies]
 cc = "1.5.1"
-# The tests check string invariants (`wtf8::check_canonical`) in release builds too.
-velt_text = { path = "../velt_text", features = ["invariants"] }

@@ -1529,17 +1529,6 @@ dependencies = [
  "libc",
  "libmimalloc-sys",
  "mimalloc",
- "velt_text",
-]
-
-[[package]]
-name = "velt_rt_host"
-version = "0.6.0"
-dependencies = [
- "libc",
- "libmimalloc-sys",
- "mimalloc",
- "velt_text",
 ]
 
 [[package]]
@@ -1549,15 +1538,11 @@ dependencies = [
  "libc",
  "libmimalloc-sys",
  "mimalloc",
- "velt_text",
 ]
 
 [[package]]
 name = "velt_rt_wasm"
 version = "0.6.0"
-dependencies = [
- "velt_text",
-]
 
 [[package]]
 name = "velt_sema"
@@ -1574,14 +1559,6 @@ version = "0.6.0"
 dependencies = [
  "rustc-hash",
  "velt_common",
- "velt_text",
-]
-
-[[package]]
-name = "velt_text"
-version = "0.6.0"
-dependencies = [
- "memchr",
 ]
 
 [[package]]
@@ -1657,7 +1634,6 @@ dependencies = [
  "velt_lsp",
  "velt_opt",
  "velt_registry",
- "velt_rt_host",
  "velt_sema",
  "velt_syntax",
  "velt_toolchain",

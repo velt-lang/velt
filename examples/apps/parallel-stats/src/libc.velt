@@ -1,0 +1,13 @@
+// The C library's function this app calls for sorting (velt/ffi, docs/internals/design/c-ffi.md):
+// `qsort`, which calls a comparator back. The threads' functions are in threads_posix.velt and
+// threads_win32.velt.
+import { CFunction, Ptr } from "velt/ffi";
+
+export type Compare = (a: Ptr<void>, b: Ptr<void>) => i32;
+
+export declare c("c") function qsort(
+  base: f64[],
+  n: usize,
+  size: usize,
+  cmp: CFunction<Compare>,
+): void;

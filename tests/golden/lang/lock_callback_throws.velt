@@ -1,0 +1,21 @@
+// A function value whose type throws, passed to a lock's `with`, `write` or `read`, is an error
+// (#4739): the callback runs while the lock is held and cannot throw, as an arrow that throws is
+// refused there. Before, the call compiled and the function's error was written through a
+// pointer the call never passed.
+class State {
+  n: i64 = 0;
+}
+
+function main(): void {
+  const m = shared(new Mutex<State>(new State()));
+  const step = (s: State) => {
+    if (s.n > 5) {
+      throw new TypeError("big");
+    }
+    s.n += 1000;
+  };
+  m.with(step);
+  const rw = new RwLock<State>(new State());
+  rw.write(step);
+  console.log(m.with((v) => v.n));
+}

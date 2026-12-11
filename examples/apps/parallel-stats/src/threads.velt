@@ -1,0 +1,4 @@
+// Work on threads the operating system starts, each running a Velt closure that owns its part of
+// the data: `pthread_create` on Linux and macOS (threads_posix.velt), `CreateThread` on Windows
+// (threads_win32.velt), chosen by the package's `#threads` import.
+export { countAtLeastOnThreads } from "#threads";
