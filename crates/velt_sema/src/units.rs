@@ -238,7 +238,10 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     // The declared modes of what std's inference raised, for the app's bodies (`modes`).
     modes::keep_declared(cx);
     cx.unit_sums.trap_sites = cx.std_trap_sites();
+    // What std's stage found of the program's own code (none of it) is asked again by the app's.
     cx.object_copies = std::mem::take(&mut cx.unit_sums.copies);
+    cx.object_copies.makes_proxies = None;
+    cx.object_copies.trap_proxies = None;
     cx.unit_sums.methods_by_owner = crate::body::lazy_std::methods_by_owner(cx, 0);
     cx.unit_sums.subclasses = crate::ownership::subclasses_from(cx, 0);
     cx.unit_sums.places = cx.info.iter().map(place).collect();
