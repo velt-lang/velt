@@ -341,7 +341,10 @@ impl FnLower<'_, '_> {
             let weak = lw.cx.weak_global(d);
             let v = match weak {
                 Some(_) => v,
-                None => lw.detach(v, g.ty),
+                None => {
+                    let gty = lw.cx.canon(g.ty);
+                    lw.detach(v, gty)
+                }
             };
             if !lw.dead() {
                 let p = lw.slot_in(Operand::Copy(Place::local(state)), i as u32);
