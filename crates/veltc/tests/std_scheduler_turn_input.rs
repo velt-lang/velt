@@ -8,12 +8,7 @@ use std::path::{Path, PathBuf};
 use no_window::command;
 
 mod no_window;
-mod runtime_support;
 mod test_dir;
-
-fn manifest() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
 
 /// Workers only start where `#sched-thread` has threads (macOS, Linux and Windows).
 fn has_threads() -> bool {
@@ -79,7 +74,6 @@ fn input_queued_during_the_rejecting_turn_is_a_later_turn() {
     if !cfg!(unix) || !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let exe = build_std(dir.path(), "input_queued", INPUT_QUEUED);
     let mut bad = Vec::new();
@@ -100,7 +94,6 @@ fn a_task_the_rejecting_turn_spawns_runs_before_a_later_turns_claim() {
     if !cfg!(unix) || !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let ticker = "async function ticker(): Promise<void> {\n  await sleep(400);\n}\n\n";
     let src = INPUT_QUEUED
@@ -139,7 +132,6 @@ fn a_later_turns_task_sent_back_keeps_its_place() {
     if !cfg!(unix) || !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let exe = build_std(dir.path(), "three_reads", THREE_READS);
     let mut bad = Vec::new();
@@ -167,7 +159,6 @@ fn a_later_turns_task_in_the_slot_keeps_its_place() {
     if !cfg!(unix) || !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let exe = build_std(dir.path(), "three_wakes", THREE_WAKES);
     let mut bad = Vec::new();

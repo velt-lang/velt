@@ -82,7 +82,7 @@ step "directory entries (struct dirent's offsets)"
 diff "$repo/tests/golden/std/fs_dirents.out" "$work/dirents.out" ||
     { echo "fs_dirents printed something else than tests/golden/std/fs_dirents.out" >&2; exit 1; }
 echo "ok: directory entries"
-step "debug build (shared runtime)"
+step "debug build"
 run_both debug
 step "release build"
 run_both release --release

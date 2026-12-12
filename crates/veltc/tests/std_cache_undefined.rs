@@ -9,13 +9,11 @@
 use std::path::Path;
 
 mod no_window;
-mod runtime_support;
 mod test_dir;
 
 #[test]
 fn std_code_from_the_cache_makes_the_programs_undefined() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    runtime_support::build_native_runtime(&repo);
     let golden = repo.join("tests/golden/lang/any_array_methods");
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
@@ -30,8 +28,7 @@ fn std_code_from_the_cache_makes_the_programs_undefined() {
             .env("VELT_BUILD_CACHE", &cache)
             .env("VELT_BUILD_STAMP", "off")
             .env("VELT_PREBUILT_HOOKS", "0")
-            .env_remove("VELT_STD_OBJECT")
-            .env_remove("VELT_RT_LINK");
+            .env_remove("VELT_STD_OBJECT");
         if fill {
             cmd.env("VELT_STD_OBJECT_FILL", "1");
         }

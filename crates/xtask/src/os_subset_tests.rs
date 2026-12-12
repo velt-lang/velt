@@ -23,7 +23,6 @@ fn os_layers_run_everything_on_windows_and_macos() {
         "crates/velt_codegen_llvm/src/emit.rs",
         "crates/velt_codegen_cl/src/lib.rs",
         "crates/velt_rt/src/timer.rs",
-        "crates/velt_rt_shared/Cargo.toml",
         "crates/velt_link/src/lib.rs",
         "crates/velt_toolchain/src/zig.rs",
         "crates/veltc/build.rs",
@@ -43,7 +42,7 @@ fn os_layers_run_everything_on_windows_and_macos() {
         "crates/velt_vir/src/c_abi.rs",
         "crates/veltc/tests/wasm_goldens.rs",
         // One path per OS_LAYERS entry, so that dropping one fails here.
-        "crates/velt_rt_shared/src/lib.rs",
+        "crates/velt_support/src/lib.rs",
         "crates/velt_launcher/src/main.rs",
         ".cargo/config.toml",
         "std/ffi/errno.velt",

@@ -12,13 +12,11 @@ use std::time::{Duration, Instant};
 use no_window::command;
 
 mod no_window;
-mod runtime_support;
 mod std_unix;
 mod test_dir;
 
 #[test]
 fn sched_lead_white_box_tests_pass() {
-    runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     std_unix::velt_test_in_std_copy(
         "lang/hooks/sched_lead.test.velt",
         include_str!("std_unix/lang/hooks/sched_lead.test.velt"),
@@ -106,7 +104,6 @@ fn runs_of(
 /// 10 hung before the monitor woke one).
 #[test]
 fn a_sleeping_workers_connection_runs_on_the_worker_that_waits_for_all() {
-    runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     let dir = test_dir::TestDir::new();
     let src = SRC_OFF_HOME;
     for threads in ["2", "4"] {
@@ -149,7 +146,6 @@ fn a_sleeping_workers_connection_runs_on_the_worker_that_waits_for_all() {
 /// of 5).
 #[test]
 fn a_program_whose_tasks_stay_runs_none_on_the_worker_that_waits_for_all() {
-    runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     let dir = test_dir::TestDir::new();
     for out in runs(dir.path(), "stay", SRC_STAY, "4", &[], 3) {
         assert_eq!(out, "served 2000, off home none\n");
@@ -160,7 +156,6 @@ fn a_program_whose_tasks_stay_runs_none_on_the_worker_that_waits_for_all() {
 /// the task goes to worker 1's inbox and wakes it, and never runs elsewhere.
 #[test]
 fn a_pinned_task_stays_on_its_worker_when_another_delivers_its_events() {
-    runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     let dir = test_dir::TestDir::new();
     for threads in ["2", "4"] {
         for out in runs(dir.path(), "pinned", SRC_PINNED, threads, &[], 5) {
@@ -174,7 +169,6 @@ fn a_pinned_task_stays_on_its_worker_when_another_delivers_its_events() {
 /// outer reactor).
 #[test]
 fn a_blocking_job_wakes_a_worker_asleep_on_its_word() {
-    runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     let dir = test_dir::TestDir::new();
     for out in runs(dir.path(), "blocking", SRC_BLOCKING, "2", &[], 3) {
         assert_eq!(out, "read 800\n");
@@ -187,7 +181,6 @@ fn a_blocking_job_wakes_a_worker_asleep_on_its_word() {
 /// reactor wakes it. Without that look most rounds waited the whole 2 s (5 runs in 5).
 #[test]
 fn the_monitor_wakes_a_worker_whose_events_nobody_waits_for() {
-    runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     let dir = test_dir::TestDir::new();
     for out in runs(dir.path(), "stall", SRC_STALL, "2", &[], 3) {
         assert_eq!(out, "served during the long polls\n");
@@ -205,7 +198,6 @@ fn the_monitor_wakes_a_worker_whose_events_nobody_waits_for() {
 /// (`VELT_RESCUE=0`), as in the twin.
 #[test]
 fn a_task_follows_a_socket_and_the_waiting_worker_runs_it_only_while_it_sleeps() {
-    runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     let dir = test_dir::TestDir::new();
     for out in runs(
         dir.path(),
@@ -226,7 +218,6 @@ fn a_task_follows_a_socket_and_the_waiting_worker_runs_it_only_while_it_sleeps()
 /// on four CPUs with three busy loops); fd_follow.test.velt checks the id itself.
 #[test]
 fn a_socket_whose_first_task_ended_is_shared_by_the_next_task() {
-    runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     let dir = test_dir::TestDir::new();
     let src = SRC_FOLLOW
         .replace("  await done.receive();\n", "")

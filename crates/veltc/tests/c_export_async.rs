@@ -17,8 +17,6 @@ use std::time::{Duration, Instant};
 mod no_window;
 #[allow(dead_code)]
 mod reload_support;
-#[allow(dead_code)]
-mod runtime_support;
 mod test_dir;
 mod zig_env;
 
@@ -276,7 +274,6 @@ fn async_code_on_c_threads_runs_on_the_executor() {
     let Some(_zig) = zig_env::zig("build C sources calling exported functions") else {
         return;
     };
-    reload_support::build_runtime();
     let dir = test_dir::TestDir::new();
     let home = home(dir.path());
     let app = project(dir.path());

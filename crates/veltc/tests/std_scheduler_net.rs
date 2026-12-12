@@ -12,7 +12,6 @@ use std::time::{Duration, Instant};
 use no_window::command;
 
 mod no_window;
-mod runtime_support;
 mod test_dir;
 
 fn manifest() -> &'static Path {
@@ -91,7 +90,6 @@ fn prints(name: &str, src: &str, want: &str) {
 
 /// [`prints`] in folder `dir` (which may hold packages the program uses).
 fn prints_in(dir: &Path, name: &str, src: &str, want: &str) {
-    runtime_support::build_native_runtime(manifest());
     let (std, std_bin) = build_and_run(dir, name, src);
     assert_eq!(std, want, "{name}");
     assert!(
@@ -191,7 +189,6 @@ async function main() {
     }
     // On Windows the read after the server's close sometimes reports an error (a reset) instead
     // of the end: the last line is either; the waits before it are compared.
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let (out, _) = build_and_run(dir.path(), "tcp_ready", src);
     let (waits, last) = out.trim_end().rsplit_once('\n').unwrap_or_default();
@@ -335,7 +332,6 @@ fn velt_net_users_compile_as_their_goldens_say() {
         // Some of these goldens use POSIX C functions Windows doesn't have.
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let golden = manifest().join("../../tests/golden");
     let mut files = vec![];
     net_users(&golden, &mut files);
@@ -614,7 +610,6 @@ async function main() {
 /// a close crossed the next request and failed it).
 #[test]
 fn an_http_server_keeps_a_connection_alive_between_requests() {
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let pkg = manifest().join("../../packages/http-server");
     let pkg = pkg.canonicalize().unwrap();
@@ -666,7 +661,6 @@ fn the_program_runs_on_while_another_worker_waits_for_a_connect() {
     if !cfg!(any(target_os = "macos", target_os = "linux", windows)) {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let src = r#"import { connect, listen, TcpListener } from "velt/net";
 import { channel, Channel } from "velt/sync";
@@ -742,7 +736,6 @@ fn std_runs_ending(name: &str, src: &str, want: &str, threads: &[&str], times: u
     if !cfg!(unix) {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     // The goldens' test certificate and key (`TEST_CA`, `TEST_CERT`, `TEST_KEY`).
     std::fs::write(
@@ -889,7 +882,6 @@ async function main() {
 /// a connect; the lookup's error is `ENOTFOUND` with the name.
 #[test]
 fn a_failed_name_lookup_reads_as_with_the_runtime() {
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let src = "import { connect } from \"velt/net\";
 import { lookup } from \"velt/net/dns\";

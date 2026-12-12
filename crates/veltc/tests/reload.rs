@@ -22,7 +22,6 @@
 
 mod no_window;
 mod reload_support;
-mod runtime_support;
 mod test_dir;
 
 use std::collections::HashMap;
@@ -232,7 +231,6 @@ fn run_case_with(
 /// body edit, with `VELT_DEV_WARM=1`, is checked from the kept check and swapped in.
 #[test]
 fn a_body_edit_reloads_warm_when_turned_on() {
-    reload_support::build_runtime();
     let case = root().join("tests/reload/hello_server");
     let log = run_case_with(&case, Mode::Jit, &["-v"], &[("VELT_DEV_WARM", "1")])
         .unwrap_or_else(|e| panic!("{e}"));
@@ -389,7 +387,6 @@ fn reload_golden(name: &str) {
     if !name.contains(&std::env::var("VELT_RELOAD").unwrap_or_default()) {
         return;
     }
-    reload_support::build_runtime();
     let case = root().join("tests/reload").join(name);
     let mut failures = vec![];
     for mode in [Mode::Jit, Mode::Exe] {
@@ -806,7 +803,6 @@ enum BenchEdit {
 #[test]
 #[ignore]
 fn bench_save_to_first_response() {
-    reload_support::build_runtime();
     let runs = [
         (Mode::Jit, BenchEdit::Body),
         (Mode::Jit, BenchEdit::BodyAndMain),

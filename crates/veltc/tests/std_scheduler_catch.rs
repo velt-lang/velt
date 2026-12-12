@@ -10,7 +10,6 @@ use std::path::{Path, PathBuf};
 use no_window::command;
 
 mod no_window;
-mod runtime_support;
 mod test_dir;
 
 fn manifest() -> &'static Path {
@@ -103,7 +102,6 @@ fn the_goldens_that_catch_panics_pass_under_the_executor_in_velt() {
     if !catches_here() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let golden = manifest().join("../../tests/golden");
     let mut failures = Vec::new();
@@ -140,7 +138,6 @@ fn a_panic_in_a_task_on_another_worker_reaches_its_joiners_catch_panic() {
     if !catches_here() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let file = dir.path().join("joined.velt");
     std::fs::write(
@@ -207,7 +204,6 @@ fn a_panic_in_a_task_on_a_solo_worker_rejects_its_join_as_with_other_threads() {
     if !catches_here() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let file = dir.path().join("solo.velt");
     std::fs::write(
@@ -308,7 +304,6 @@ fn a_panicked_promise_nobody_awaits_is_dropped_and_one_outside_a_catch_ends_the_
     if !catches_here() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let file = dir.path().join("dropped.velt");
     std::fs::write(
@@ -430,7 +425,6 @@ fn a_panicked_promise_or_task_through_a_shared_promise_ends_or_raises_as_with_th
     if !catches_here() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     for (name, src, want_code, want_out) in SHARED {
         let file = dir.path().join(format!("{name}.velt"));
@@ -480,7 +474,6 @@ fn only_a_program_that_catches_has_the_catch() {
     if !catches_here() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let body = r#"
 async function at(i: i64): Promise<i64> {
@@ -533,7 +526,6 @@ fn a_guarded_promise_done_before_the_wait_and_nested_catching_polls_give_their_r
     if !catches_here() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let file = dir.path().join("short.velt");
     std::fs::write(
@@ -613,7 +605,6 @@ fn a_panic_in_the_first_run_of_a_promise_started_under_a_catch_and_one_after_the
     if !catches_here() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let file = dir.path().join("first.velt");
     std::fs::write(
@@ -770,7 +761,6 @@ fn a_promise_started_under_a_catch_panics_alone() {
     if !catches_here() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let file = dir.path().join("started.velt");
     std::fs::write(&file, STARTED_UNDER_A_CATCH).unwrap();
@@ -798,7 +788,6 @@ fn a_guarded_promise_waiting_for_another_task_is_run_by_its_own_wake() {
     if !catches_here() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let file = dir.path().join("peer.velt");
     std::fs::write(
@@ -896,7 +885,6 @@ fn a_panicked_promise_prints_pending() {
     if !catches_here() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let file = dir.path().join("panicked.velt");
     std::fs::write(&file, PRINTS_A_PANICKED_PROMISE).unwrap();
@@ -925,7 +913,6 @@ fn a_panicked_tasks_output_comes_before_its_joiners() {
     if !catches_here() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let file = dir.path().join("panicked_first.velt");
     std::fs::write(

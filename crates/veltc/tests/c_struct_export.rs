@@ -19,8 +19,6 @@ mod c_struct_shapes;
 mod no_window;
 #[allow(dead_code)]
 mod reload_support;
-#[allow(dead_code)]
-mod runtime_support;
 mod std_copy;
 mod test_dir;
 #[allow(dead_code)]
@@ -95,7 +93,6 @@ fn c_calls_exports_with_structs_by_value_in_every_build() {
     if !runs_here() {
         return;
     }
-    reload_support::build_runtime();
     let dir = test_dir::TestDir::new();
     let main = "import { all } from \"abi\";\n\nfunction main() {\n  for (const line of all()) {\n    console.log(line);\n  }\n}\n";
     let app = project(dir.path(), main);
@@ -127,7 +124,6 @@ fn a_null_in_a_non_null_pointer_field_from_c_stops_the_export() {
     if !runs_here() {
         return;
     }
-    reload_support::build_runtime();
     let dir = test_dir::TestDir::new();
     let main = "import { nullField } from \"abi\";\n\nfunction main() {\n  console.log(\"before\");\n  console.log(nullField());\n}\n";
     let app = project(dir.path(), main);

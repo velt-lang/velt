@@ -3,17 +3,10 @@
 //! run checks under `VELT_SCHEDULER=std` yet. Each program is built with `VELT_SCHEDULER=std` and
 //! run with one worker and with the default count.
 
-use std::path::Path;
-
 use no_window::command;
 
 mod no_window;
-mod runtime_support;
 mod test_dir;
-
-fn manifest() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
 
 /// Whether a `VELT_SCHEDULER=std` program builds here (std_scheduler.rs `std_builds_here`).
 fn std_builds_here() -> bool {
@@ -30,7 +23,6 @@ struct Run {
 /// `src` built with `VELT_SCHEDULER=std`, run with one worker and with the default count: each
 /// run, labelled.
 fn runs(name: &str, src: &str) -> Vec<(String, Run)> {
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let file = dir.path().join(format!("{name}.velt"));
     std::fs::write(&file, src).unwrap();

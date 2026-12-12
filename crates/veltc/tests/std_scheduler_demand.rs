@@ -10,7 +10,6 @@ use std::path::Path;
 use no_window::command;
 
 mod no_window;
-mod runtime_support;
 mod test_dir;
 
 /// `src` built with `VELT_SCHEDULER=std` and run: its stdout, and its binary.
@@ -61,7 +60,6 @@ fn check(name: &str, src: &str, want: &str, executor: bool, module_lock: bool) {
     if !cfg!(unix) {
         return;
     }
-    runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     let dir = test_dir::TestDir::new();
     let (std, std_bin) = build_and_run(dir.path(), name, src);
     assert_eq!(std, want, "{name}");
@@ -246,7 +244,6 @@ fn programs_running_nothing_on_the_executor_load_none_of_it() {
     if !cfg!(unix) {
         return;
     }
-    runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     let dir = test_dir::TestDir::new();
     let std = std_copy(dir.path());
     let hooks = std.join("lang/hooks");

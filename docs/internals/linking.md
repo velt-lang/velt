@@ -25,8 +25,7 @@ in for it, so a kit written into `target/lib/targets/<host>` (`cargo run -p velt
 link stamp includes the choice, so switching relinks.
 
 The system linker on Linux is `cc`, with `-fuse-ld=mold` or `-fuse-ld=lld` when `mold` or
-`ld.lld` is on `PATH` (`fast_ld.rs`): GNU ld takes several times as long, for static links and
-for debug links against the shared runtime alike. lld under a versioned name alone (`ld.lld-18`
+`ld.lld` is on `PATH` (`fast_ld.rs`): GNU ld takes several times as long. lld under a versioned name alone (`ld.lld-18`
 without `ld.lld`: Debian's and Ubuntu's `lld-18` package, GitHub's Ubuntu runners) is used too:
 `cc -fuse-ld=lld` looks for the name `ld.lld`, so the link gets a directory of its own that holds
 that name as a symbolic link to the newest versioned one, passed as `-B<directory>` and removed
@@ -92,7 +91,7 @@ DLLs):
 | Symbols | Needed by | What the startup object does |
 |---|---|---|
 | `mainCRTStartup` | the executable's entry | sets up the UCRT's `argv` and environment (`_configure_narrow_argv`, `_initialize_narrow_environment`), runs the C and C++ initializers (`.CRT$XI*`, `.CRT$XC*`), calls `main`, `exit` |
-| `_DllMainCRTStartup` | `velt_rt_shared.dll` | the same initializers, and the DLL's own `atexit` table |
+| `_DllMainCRTStartup` | a DLL's entry | the same initializers, and the DLL's own `atexit` table |
 | `_tls_used`, `_tls_index` | every `thread_local` (Rust's and C++'s) | the TLS directory: template bounds (`.tls`, `.tls$ZZZ`), index slot, callbacks (`.CRT$XL*`) |
 | `__dyn_tls_on_demand_init`, `__tls_guard` | mimalloc, which MSVC compiles as C++ | runs C++ `thread_local` initializers (`.CRT$XD*`) once per thread |
 | `__security_cookie`, `__security_check_cookie`, `__GSHandlerCheck`, `__report_rangecheckfailure` | mimalloc, and packages' C code compiled with MSVC's default `/GS` (such as the `sqlite` package's) | a random cookie at start, `__fastfail` on mismatch |
@@ -105,7 +104,7 @@ The runtime does not use the static CRT (`/MT`, `crt-static`): it would need Vis
 static CRT libraries at every link. The `*-windows-gnullvm` target (mingw ABI) is not used
 either: it would change the runtime's triple, debug info format and native package ABI.
 
-**velt.exe and the shared runtime DLL** are built with Visual Studio (`/MD`) like any Rust
+**velt.exe and velt-launcher.exe** are built with Visual Studio (`/MD`) like any Rust
 program, which makes them import `vcruntime140.dll`. `scripts/package.ps1` links both again with
 the bundled lld-link and the kit (`cargo rustc -- -C linker=lld-link -C link-arg=/NODEFAULTLIB
 …`), so the toolchain runs on a machine without the Visual C++ redistributable.
@@ -132,18 +131,13 @@ glibc 2.31 or newer (the release toolchains' baseline, Debian 11).
     `lstat64`/`fstatat64` and the non-64 names (→ `__xstat64` …), `mknod`/`mknodat`, `atexit`,
     `pthread_atfork`.
 - Arguments: `-pie --dynamic-linker <loader> --eh-frame-hdr -z relro -z noexecstack
-  --hash-style=gnu --build-id`, the stubs `--as-needed`. `--allow-shlib-undefined`, because the
-  shared runtime was linked against the build machine's glibc and may bind newer versions.
+  --hash-style=gnu --build-id`, the stubs `--as-needed`. `--allow-shlib-undefined`, because a
+  package's shared library may bind newer versions.
 - **Outline-atomics helpers (arm64).** LLVM's code for arm64 Linux calls `__aarch64_cas4_acq`
-  and its like (`-moutline-atomics`). The static runtime has them (Rust's compiler builtins); the
-  shared runtime does not export them, and the kit has `libgcc_s.so`'s stubs, not `libgcc.a`. A
-  link against the shared runtime therefore names the static runtime archive last, after the C
-  libraries (`LinkRequest::helpers_lib`, `cc` links too): the linker takes only the members
-  defining a symbol still undefined, the helpers. Before libm, a program's `fmod` came from the
-  archive's compiler builtins and brought Rust's std and the static runtime's `main` along;
-  among the objects, the program's runtime calls would bring the static runtime in beside the
-  shared one. A linker also takes archive members for what a shared library leaves undefined;
-  the shared runtime's undefined symbols are all the C libraries', which the kit's stubs define.
+  and its like (`-moutline-atomics`). velt_support's archive has them (Rust's
+  compiler builtins); the kit has `libgcc_s.so`'s stubs, not `libgcc.a`. A link names the archive
+  last, after the C libraries (`cc` links too): the linker takes only the members defining a
+  symbol still undefined. Before libm, a program's `fmod` would come from the archive.
 
 ## Linux, musl (`*-unknown-linux-musl`)
 
@@ -151,8 +145,7 @@ Fully static executables: `velt build --target x86_64-unknown-linux-musl` (or `a
 The kit is musl's `crt1.o`, `crti.o`, `crtbegin.o`, `crtend.o`, `crtn.o`, `libc.a` and
 `libunwind.a` as the Rust toolchain ships them (`lib/rustlib/<triple>/lib/self-contained`), plus
 `velt_support` built for musl (`libvelt_support.a`, where `velt` looks for a non-host target's runtime).
-The program's objects are the same as for glibc. No shared runtime: debug builds link the static
-one too. musl is a target pack (`velt target add x86_64-unknown-linux-musl`), not part of the
+The program's objects are the same as for glibc. musl is a target pack (`velt target add x86_64-unknown-linux-musl`), not part of the
 Linux toolchain archives.
 
 ## macOS (`*-apple-darwin`)
@@ -201,9 +194,8 @@ lists, so nothing in them depends on the build machine. A **target pack** is a k
 target's runtime library (`velt-<version>-target-<triple>.tar.gz`, a release asset made by
 `scripts/package.*` on each host, and for musl on Linux); `velt target add` installs it into
 `lib/targets/<triple>/` (`crates/veltc/src/commands/target.rs`). For a target other than the
-host's, `velt_link` takes the runtime from there only (`host.rs`: same architecture, OS and C
-library as the host, the vendor field ignored) and never the shared runtime, so a cross build
-links statically. Code generation needs nothing more: both backends take the target triple, and
+host's, `velt_link` takes the archive from there only (`host.rs`: same architecture, OS and C
+library as the host, the vendor field ignored). Code generation needs nothing more: both backends take the target triple, and
 the standard library picks its per-platform and per-processor code at compile time from the
 target's import conditions (`vpm::imports::conditions`: `darwin`/`linux`/`win32`, `x64`/`arm64`).
 

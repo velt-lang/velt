@@ -10,8 +10,6 @@ mod no_window;
 #[allow(dead_code)]
 // The `velt dev` session only: its HTTP and signal helpers serve tests/reload.rs.
 mod reload_support;
-#[allow(dead_code)]
-mod runtime_support;
 mod test_dir;
 
 /// A package `cmath` with C declarations (`decls`) and the safe functions around them (`api`),
@@ -361,7 +359,6 @@ fn a_package_s_c_library_is_linked_per_target() {
         assert!(o.status.success(), "velt {args:?} failed:\n{stderr}");
         assert_eq!(String::from_utf8_lossy(&o.stdout), "3\n", "velt {args:?}");
     }
-    reload_support::build_runtime();
     std::fs::write(dir.path().join("app/main.velt"), main).unwrap();
     let dev = reload_support::Dev::start(&dir.path().join("app"), &[]);
     dev.wait_stdout(reload_support::Mark::default(), "3")
@@ -482,7 +479,6 @@ fn a_package_can_t_call_c_functions_on_webassembly() {
 /// naming its declaration, not a panic in the JIT.
 #[test]
 fn velt_dev_calls_c_functions_and_reports_a_missing_one() {
-    reload_support::build_runtime();
     let dir = test_dir::TestDir::new();
     let main = "import { absolute, cubeRoot } from \"cmath\";\n\nfunction main() {\n  console.log(absolute(-42), cubeRoot(27));\n}\n";
     project(dir.path(), LIB, main);

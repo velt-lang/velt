@@ -134,7 +134,6 @@ mod tests {
             release: true,
             native: &native,
             c_libs: &[],
-            helpers_lib: None,
         };
         let a: Vec<String> = unix_args(&req, TargetOs::Linux)
             .iter()
@@ -144,7 +143,7 @@ mod tests {
         // The static library goes with the program's objects; the shared one by `-l` name.
         let static_lib = "/c/a/libvelt_c_a__x.a";
         assert!(pos("p.o") < pos(static_lib) && pos(static_lib) < pos("libvelt_support.a"));
-        assert!(pos("-lvelt_c_b__y") > pos("libvelt_support.a"));
+        assert!(pos("-lvelt_c_b__y") < pos("libvelt_support.a"));
         assert!(!a.iter().any(|x| x.contains("velt_c_a__x.so")));
 
         let dll = [NativeLink {

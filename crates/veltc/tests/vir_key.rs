@@ -9,14 +9,9 @@ use std::process::Output;
 use no_window::command;
 
 mod no_window;
-mod runtime_support;
 mod test_dir;
 
 const PROGRAM: &str = "function main() {\n  console.log(\"it ran\");\n}\n";
-
-fn root() -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
 
 /// `velt <args> <file>` in `dir` with `vars` set.
 fn velt(dir: &Path, args: &[&str], file: &Path, vars: &[(&str, &str)]) -> Output {
@@ -46,7 +41,6 @@ fn key_of(dir: &Path, src: &str, args: &[&str], vars: &[(&str, &str)]) -> String
 
 #[test]
 fn the_key_follows_the_program_and_what_it_links() {
-    runtime_support::build_native_runtime(&root());
     let dir = test_dir::TestDir::new();
     let dir = dir.path();
     let run = ["run"];
@@ -77,7 +71,6 @@ fn the_key_follows_the_program_and_what_it_links() {
 
 #[test]
 fn a_listed_key_stops_the_build_and_any_other_builds_on() {
-    runtime_support::build_native_runtime(&root());
     let dir = test_dir::TestDir::new();
     let dir = dir.path();
     let file = dir.join("p.velt");
@@ -123,7 +116,6 @@ fn a_listed_key_stops_the_build_and_any_other_builds_on() {
 /// program that runs `velt` itself writes no key of this build.
 #[test]
 fn the_program_does_not_see_the_key_variables() {
-    runtime_support::build_native_runtime(&root());
     let dir = test_dir::TestDir::new();
     let dir = dir.path();
     let file = dir.join("p.velt");

@@ -28,7 +28,6 @@ fn graph() -> Graph {
         krate("velt_launcher", &["velt_toolchain"]),
         krate("vpm", &["velt_fmt", "velt_toolchain"]),
         krate("velt_rt", &[]),
-        krate("velt_rt_shared", &[]),
         krate("velt_rt_wasm", &[]),
         krate("veltc", &["velt_sema", "velt_lsp", "vpm"]),
         krate("xtask", &[]),
@@ -176,10 +175,7 @@ fn a_pipeline_crate_runs_its_dependents_and_every_end_to_end_test() {
 fn the_runtime_has_no_dependents_but_runs_every_end_to_end_test() {
     let p = plan(&["crates/velt_rt/src/http.rs"]);
     // The crates compiling the runtime's sources run their tests too.
-    assert_eq!(
-        p.packages,
-        set(&["velt_common", "velt_rt", "velt_rt_shared", "velt_rt_wasm"])
-    );
+    assert_eq!(p.packages, set(&["velt_common", "velt_rt", "velt_rt_wasm"]));
     assert_eq!(p.veltc, Veltc::All);
     assert_eq!(p.goldens, Goldens::All);
 }
@@ -505,13 +501,7 @@ fn comment_only_changes_check_the_crate_alone_on_linux() {
     assert!(!p.full && p.rust);
     assert_eq!(
         p.packages,
-        set(&[
-            "velt_common",
-            "velt_rt",
-            "velt_rt_shared",
-            "velt_rt_wasm",
-            "velt_sema"
-        ])
+        set(&["velt_common", "velt_rt", "velt_rt_wasm", "velt_sema"])
     );
     assert_eq!(p.veltc, Veltc::Some(set(&["docs"])));
     assert_eq!(p.goldens, Goldens::None);
@@ -544,10 +534,7 @@ fn a_code_change_in_the_same_crate_outweighs_comment_only_files() {
 fn a_comment_only_runtime_change_runs_the_runtime_crates_tests() {
     let paths = vec!["crates/velt_rt/src/http/server.rs".to_string()];
     let p = Plan::for_changes(&graph(), &paths, &paths.iter().cloned().collect());
-    assert_eq!(
-        p.packages,
-        set(&["velt_common", "velt_rt", "velt_rt_shared", "velt_rt_wasm"])
-    );
+    assert_eq!(p.packages, set(&["velt_common", "velt_rt", "velt_rt_wasm"]));
     assert_eq!(p.goldens, Goldens::None);
     assert_eq!(p.other_os, None);
 }
@@ -557,7 +544,7 @@ fn crates_reading_other_crates_sources_run_with_them() {
     let p = plan(&["crates/velt_rt_wasm/src/lib.rs"]);
     assert!(p.packages.contains("velt_rt"), "{:?}", p.packages);
     let p = plan(&["crates/velt_rt/src/str/mod.rs"]);
-    assert!(p.packages.contains("velt_rt_wasm") && p.packages.contains("velt_rt_shared"));
+    assert!(p.packages.contains("velt_rt_wasm"));
 }
 
 #[test]

@@ -14,12 +14,7 @@ use no_window::command;
 
 mod no_window;
 mod rc_stats;
-mod runtime_support;
 mod test_dir;
-
-fn manifest() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
 
 /// `src` built with `VELT_SCHEDULER=std`, then run with `VELT_THREADS=1`: its stdout.
 fn build_and_run(dir: &Path, name: &str, src: &str) -> String {
@@ -65,7 +60,6 @@ fn prints_counted(name: &str, src: &str, want: &str, runs: usize) {
     if !cfg!(unix) {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     assert_eq!(build_and_run(dir.path(), name, src), want, "{name}");
     counted_runs(dir.path(), name, want, runs);
@@ -234,7 +228,6 @@ fn a_view_s_take_handles_nothing() {
     if !cfg!(unix) {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let file = dir.path().join("view_take.velt");
     std::fs::write(&file, VIEW_TAKE).unwrap();
@@ -527,7 +520,6 @@ fn reports_boom(name: &str, src: &str, want: &str) {
     if !cfg!(unix) {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let file = dir.path().join(format!("{name}.velt"));
     std::fs::write(&file, src).unwrap();
@@ -600,7 +592,6 @@ function main() {
   b.then((x) => console.log("b", x));
 }
 "#;
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let name = "sync_main_order";
     build_and_run(dir.path(), name, src);

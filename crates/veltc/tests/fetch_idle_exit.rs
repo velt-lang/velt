@@ -32,7 +32,6 @@ use no_window::command;
 
 mod no_window;
 mod rc_stats;
-mod runtime_support;
 mod test_dir;
 
 fn manifest() -> &'static Path {
@@ -252,7 +251,6 @@ fn unfreed(stderr: &str) -> Option<i64> {
 
 #[test]
 fn a_program_ends_once_its_last_fetch_is_done() {
-    runtime_support::build_native_runtime(manifest());
     let tls = std::fs::read_to_string(manifest().join("../../tests/golden/std/_tls.velt")).unwrap();
     let server_dir = test_dir::TestDir::new();
     let client_dir = test_dir::TestDir::new();

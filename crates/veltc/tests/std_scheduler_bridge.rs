@@ -15,7 +15,6 @@ use std::time::{Duration, Instant};
 use no_window::command;
 
 mod no_window;
-mod runtime_support;
 mod test_dir;
 
 fn manifest() -> &'static Path {
@@ -110,7 +109,6 @@ fn prints(name: &str, src: &str, want: &str, marks: &[&str]) {
 /// Builds and runs `src` through the seams in `marks`: it exits with 0, and its output is
 /// returned.
 fn output_of(name: &str, src: &str, marks: &[&str]) -> String {
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let exe = build(dir.path(), name, src);
     assert_std_path(name, &exe, marks);
@@ -257,7 +255,6 @@ fn a_pending_stdin_read_keeps_the_process_alive_until_its_line_comes() {
     }
     // The line is written only once the program printed "waiting", so the read is pending on the
     // pool's thread with nothing else alive: the program must not end before it comes.
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let exe = build(dir.path(), "stdin_wait", &stdin_program(false));
     assert_std_path("stdin_wait", &exe, &[STDIN, POOL]);
@@ -273,7 +270,6 @@ fn a_stdin_read_nobody_waits_for_still_ends_with_its_line() {
     // The read loses a race and is dropped while its job blocks on the pipe; `main` ends. The job
     // keeps the process alive until its line comes, and the process ends once it has: the job's
     // end wakes worker 0 to look again.
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let exe = build(dir.path(), "stdin_race", &stdin_program(true));
     assert_std_path("stdin_race", &exe, &[STDIN, POOL]);
@@ -286,7 +282,6 @@ fn stdin_lines_and_the_rest_come_through_the_pool_in_order() {
     if !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let src = r#"import { readAll, readLine } from "velt/process";
 
@@ -399,7 +394,6 @@ fn a_job_runs_when_the_pool_can_start_no_thread() {
     // Windows). The job is then done before the poll that queued it ends, every time: its result
     // still waits for a wake, so a settled promise wins a race against it (#2820), as in Node; it
     // used to lose every time.
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let std_copy = dir.path().join("std");
     copy_tree(&manifest().join("../../std"), &std_copy);
@@ -582,7 +576,6 @@ fn a_read_of_a_childs_silent_pipe_leaves_its_worker_free() {
     // The parent starts reading the child's stdout before it writes the line the child waits
     // for: the read must find the pipe empty and wait for readiness. On a blocking pipe end it
     // would hold the worker (here the one the write runs on) until the child wrote: never.
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let exe = build(
         dir.path(),
@@ -701,7 +694,6 @@ fn a_raised_signal_comes_through_the_self_pipe() {
     // white-box test of std/lang/hooks/sched_signal.velt, in a copy of std (a test file that
     // imports the executor builds only under `VELT_SCHEDULER=std`, and `velt test std/` runs
     // every test file in the default build).
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let std_copy = dir.path().join("std");
     copy_tree(&manifest().join("../../std"), &std_copy);
@@ -760,7 +752,6 @@ fn a_result_given_before_its_wake_loses_a_race_to_a_settled_promise() {
     // White-box and without timing, in a copy of std where a waiting park's first poll returns
     // only once the item is given, and a giver wakes its waiter only once the item was taken
     // (or after a bounded spin, so the fixed pool, which takes it only after the wake, goes on).
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let std_copy = dir.path().join("std");
     copy_tree(&manifest().join("../../std"), &std_copy);

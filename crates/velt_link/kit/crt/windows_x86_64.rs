@@ -1,4 +1,4 @@
-//! Startup code for programs (and the shared runtime DLL) linked with the bundled `lld-link`
+//! Startup code for programs (and DLLs) linked with the bundled `lld-link`
 //! for `x86_64-pc-windows-msvc`: what Visual Studio's CRT objects (`msvcrt.lib`'s static part,
 //! `vcruntime.lib`) provide when `link.exe` links. The C runtime itself is the Universal CRT
 //! that ships with Windows 10 and later (`ucrtbase.dll`, imported through the kit's `ucrt.lib`).
