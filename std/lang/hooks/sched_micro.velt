@@ -1,6 +1,6 @@
 // velt/lang/hooks (internal): a task's microtask queue in the executor in Velt (sched.velt,
 // #2649): the steps of `await` (`velt_rt_await_tick` / `_ready`'s job), the callbacks of `then`,
-// `catch` and `finally` and `queueMicrotask` (`velt_rt_microtask`'s job, std/prelude/promise.velt),
+// `catch` and `finally` and `queueMicrotask` (`velt_sched_microtask`'s job, std/prelude/promise.velt),
 // first in, first out, drained at every job boundary of the task (sched.velt `drain`). A task
 // that queues nothing has none: the queue is allocated on its first entry.
 //
@@ -286,7 +286,7 @@ export function takeCredit(task: usize): bool {
   return false;
 }
 
-/** `velt_rt_microtask`'s heap future: it completes at its turn in the task's queue. */
+/** `velt_sched_microtask`'s heap future: it completes at its turn in the task's queue. */
 export function future(): usize {
   const f = m.alloc(24);
   m.st(f, fnAddress(microPoll));

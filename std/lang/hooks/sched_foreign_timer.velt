@@ -30,7 +30,7 @@ const CLEARED: usize = 2;
 const BUSY: usize = 4;
 const FREED: usize = 6;
 
-/** `velt_rt_timer_new` on a C library's thread: the record's handle (bit 0 clear). */
+/** `velt_sched_timer_new` on a C library's thread: the record's handle (bit 0 clear). */
 export function timerNew(ms: i64): u64 {
   const r = m.alloc(R_SIZE);
   m.st(r + R_WORD, 0);
@@ -66,17 +66,17 @@ function inOrder(r: usize): usize {
   }
 }
 
-/** `velt_rt_timer_turn` of record `r`, on its task's worker. */
+/** `velt_sched_timer_turn` of record `r`, on its task's worker. */
 export function turn(r: usize): usize {
   return order.turn(inOrder(r));
 }
 
-/** `velt_rt_timer_again` of record `r`, on its task's worker. */
+/** `velt_sched_timer_again` of record `r`, on its task's worker. */
 export function again(r: usize, ms: i64): void {
   order.timerAgain(workers.started(), inOrder(r), ms);
 }
 
-/** `velt_rt_timer_clear` of record `r` (`clearTimeout`), on any thread. */
+/** `velt_sched_timer_clear` of record `r` (`clearTimeout`), on any thread. */
 export function clear(r: usize): void {
   if (t.onWorker()) {
     order.timerClear(inOrder(r));
@@ -103,7 +103,7 @@ export function clear(r: usize): void {
   }
 }
 
-/** `velt_rt_timer_free` of record `r`: its task is done with it. */
+/** `velt_sched_timer_free` of record `r`: its task is done with it. */
 export function free(r: usize): void {
   if (!t.onWorker()) {
     fg.post(fnAddress(freeJob), r);

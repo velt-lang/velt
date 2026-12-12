@@ -235,7 +235,7 @@ export function schedBox(poll: usize, drop: usize, state: usize, size: u64, alig
   return node.boxed(poll, drop, state, size, fnAddress(node.nodePoll), fnAddress(node.nodeDrop));
 }
 
-/** `velt_rt_task_id`: the id of the task being polled, 0 outside a task (sched_id.velt). */
+/** `velt_sched_task_id`: the id of the task being polled, 0 outside a task (sched_id.velt). */
 export function schedTaskId(): u64 {
   return taskId();
 }
@@ -356,24 +356,24 @@ export function schedAwaitReady(ticket: u64, cx: usize): u32 {
   return 0;
 }
 
-/** `velt_rt_microtask`: a heap future that completes at its turn in the task's queue. */
+/** `velt_sched_microtask`: a heap future that completes at its turn in the task's queue. */
 export function schedMicrotask(): usize {
   return micro.future();
 }
 
-/** `velt_rt_keep_alive_acquire`: a ref'd timer keeps the process alive. */
+/** `velt_sched_keep_alive_acquire`: a ref'd timer keeps the process alive. */
 export function schedKeepAliveAcquire(): void {
   // Worker 0's block (`E_MAIN` of this thread's): before the start, a C library's thread has
   // only the pending one, which is its own `E_MAIN` (#3085).
   end.keepAcquire(m.ld(exec() + t.E_MAIN));
 }
 
-/** `velt_rt_keep_alive_release`: the reference `schedKeepAliveAcquire` took, given back. */
+/** `velt_sched_keep_alive_release`: the reference `schedKeepAliveAcquire` took, given back. */
 export function schedKeepAliveRelease(): void {
   end.keepRelease(m.ld(exec() + t.E_MAIN));
 }
 
-/** `velt_rt_timer_unref_due`: a heap future, whether a due `unref()`'d timer's process ends. */
+/** `velt_sched_timer_unref_due`: a heap future, whether a due `unref()`'d timer's process ends. */
 export function schedUnrefDue(): usize {
   exec();
   sp.anchorFixed();
@@ -394,35 +394,35 @@ export function schedSleep(ms: i64): usize {
 }
 
 /**
- * `velt_rt_timer_new`: a Node timer due `ms` milliseconds from now, queued; its handle (bit 0
+ * `velt_sched_timer_new`: a Node timer due `ms` milliseconds from now, queued; its handle (bit 0
  * set; on a C library's thread, a record's, bit 0 clear: sched_foreign_timer.velt).
  */
 export function schedTimerNew(ms: i64): u64 {
   return tm.timerNew(ms);
 }
 
-/** `velt_rt_timer_turn`: a heap future that completes once timer `h`'s turn has come. */
+/** `velt_sched_timer_turn`: a heap future that completes once timer `h`'s turn has come. */
 export function schedTimerTurn(h: u64, gate: u64): usize {
   return tm.turn(h, gate);
 }
 
-/** `velt_rt_timer_again`: an interval's timer `h` queued again, `ms` after its last turn. */
+/** `velt_sched_timer_again`: an interval's timer `h` queued again, `ms` after its last turn. */
 export function schedTimerAgain(h: u64, ms: i64): void {
   tm.again(h, ms);
 }
 
-/** `velt_rt_timer_clear`: timer `h` leaves the order (`clearTimeout`). */
+/** `velt_sched_timer_clear`: timer `h` leaves the order (`clearTimeout`). */
 export function schedTimerClear(h: u64): void {
   tm.clear(h);
 }
 
-/** `velt_rt_timer_free`: timer `h` leaves the order and its handle is freed. */
+/** `velt_sched_timer_free`: timer `h` leaves the order and its handle is freed. */
 export function schedTimerFree(h: u64): void {
   tm.free(h);
 }
 
 /**
- * `velt_rt_uncaught_now`: the next rejection nobody handles is an error a timer or microtask
+ * `velt_sched_uncaught_now`: the next rejection nobody handles is an error a timer or microtask
  * callback threw, reported at once (sched_node_report.velt), not after the task's microtasks.
  */
 export function schedUncaughtNow(): void {
@@ -470,22 +470,22 @@ export function schedModuleWithEnd(took: u8): void {
   mod.withEnd(took);
 }
 
-/** `velt_rt_latch_new`: a closed latch. */
+/** `velt_sched_latch_new`: a closed latch. */
 export function schedLatchNew(): u64 {
   return latch.latchNew();
 }
 
-/** `velt_rt_latch_free`: the handle's reference given back. */
+/** `velt_sched_latch_free`: the handle's reference given back. */
 export function schedLatchFree(l: u64): void {
   latch.latchFree(l);
 }
 
-/** `velt_rt_latch_open`: opens latch `l`, resuming its waiters. */
+/** `velt_sched_latch_open`: opens latch `l`, resuming its waiters. */
 export function schedLatchOpen(l: u64): void {
   latch.latchOpen(l);
 }
 
-/** `velt_rt_latch_wait`: a heap future that completes once latch `l` is open. */
+/** `velt_sched_latch_wait`: a heap future that completes once latch `l` is open. */
 export function schedLatchWait(l: u64): usize {
   return latch.latchWait(l, fnAddress(latch.waitPoll), fnAddress(latch.waitDrop));
 }

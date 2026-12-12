@@ -332,7 +332,7 @@ async function main() {
 made while another is running waits for its turn, so each promise settles with its own step in
 call order, and a call whose promise is dropped still takes its turn. The queue lives in the
 prelude class: three `u64` fields after the table pointer (whether a call is running, `head`
-and `tail`), holding latches (`velt_rt_latch_*`: std's, std/lang/hooks/sched_latch.velt, on native targets; velt_rt_wasm's on WebAssembly). A call that finds none running runs
+and `tail`), holding latches (`velt_sched_latch_*`: std's, std/lang/hooks/sched_latch.velt, on native targets; velt_rt_wasm's on WebAssembly). A call that finds none running runs
 at once and allocates nothing. A call that has to wait creates the latch it will open when it
 finishes, leaves it in `tail`, and waits on the latch of the call before it (the previous
 `tail`, or `head`, which it creates for a call that started alone). A finished call opens and

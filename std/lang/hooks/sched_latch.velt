@@ -1,5 +1,5 @@
 // velt/lang/hooks (internal): one-shot latches in the executor in Velt (sched.velt, #2649):
-// `velt_rt_latch_new` / `_free` / `_open` / `_wait`'s jobs, the waking half of `new Promise`
+// `velt_sched_latch_new` / `_free` / `_open` / `_wait`'s jobs, the waking half of `new Promise`
 // (std/lang/promise/settle.velt keeps the settled value). Opening queues a waiter of the task
 // being polled in its microtask queue at once, with credit (sched_micro.velt), as Node queues a
 // promise's reactions inside `resolve`; other waiters are woken. A waiter that is a started

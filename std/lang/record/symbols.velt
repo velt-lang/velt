@@ -399,10 +399,10 @@ function uncaughtSet<V, E>(set: (value: V) => void throws E): (value: V) => void
   };
 }
 
-declare function velt_rt_uncaught_now();
+declare function velt_sched_uncaught_now();
 
 // Reports `e` as uncaught and exits 1 at once, as Node does for an error nothing catches: the
-// rejection of a promise nothing awaits, reported when it is dropped (velt_rt_uncaught_now).
+// rejection of a promise nothing awaits, reported when it is dropped (velt_sched_uncaught_now).
 function accessorUncaught<T, E>(e: E): T {
   reportUncaught(e);
   panic("ICE: an uncaught accessor error did not end the process");
@@ -410,7 +410,7 @@ function accessorUncaught<T, E>(e: E): T {
 
 // The report itself: dropping `p` reports it.
 function reportUncaught<E>(e: E) {
-  velt_rt_uncaught_now();
+  velt_sched_uncaught_now();
   const p = rejectWith(e);
 }
 

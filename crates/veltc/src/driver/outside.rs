@@ -38,10 +38,7 @@ const PURE_RUNTIME: &[&str] = &[
     "group",
     "i64",
     "json",
-    "keep",
-    "latch",
     "lk",
-    "microtask",
     "module",
     "mutex",
     "panic",
@@ -63,10 +60,8 @@ const PURE_RUNTIME: &[&str] = &[
     "str",
     "strbuf",
     "symbol",
-    "task",
     "thread",
     "throw",
-    "timer",
     "tla",
     "u64",
     "uncaught",
@@ -180,12 +175,13 @@ const DESCRIPTOR_C: &[&str] = &[
 ];
 
 /// Velt's own functions besides the runtime's that touch nothing outside: SIMD, the math and
-/// field operations, atomics, thread-local storage, CPU feature checks and catching a Velt panic
-/// (with the underscore, and no `__`: a C library's function may be called
-/// `velt_simdjson__parse` or `velt_atomic_ops__cas`).
+/// field operations, the executor's (`velt_sched_*`), atomics, thread-local storage, CPU feature
+/// checks and catching a Velt panic (with the underscore, and no `__`: a C library's function may
+/// be called `velt_simdjson__parse` or `velt_atomic_ops__cas`).
 const PURE_OWN: &[&str] = &[
     "velt_simd_",
     "velt_math_",
+    "velt_sched_",
     "velt_field_",
     "velt_atomic_",
     "velt_tls_",
@@ -736,13 +732,13 @@ mod tests {
             "a runtime function `velt_std_sqlite_open`"
         );
         for inside in [
-            "velt_rt_timer_new",
+            "velt_sched_timer_new",
             "velt_rt_json_parse",
             "velt_rt_alloc",
             "mi_malloc",
             "mi_free",
             "velt_rt_signal_new",
-            "velt_rt_uncaught_now",
+            "velt_sched_uncaught_now",
             "velt_atomic_load_u64",
             "velt_simd_add_f32x4",
             "velt_math_umulh",
