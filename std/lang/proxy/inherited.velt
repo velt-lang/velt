@@ -1,0 +1,78 @@
+// velt/lang/proxy (internal): the `toString` and `valueOf` an object inherits, as `Reflect.get`
+// reads them (#4826). A proxy's `get` trap that forwards (`Reflect.get(target, key, receiver)`)
+// asks its target for them when the proxy is converted to a primitive; Velt's objects have no
+// prototype to find them on, so `Reflect.get` makes them here: an `InheritedMethod`, which the
+// conversion calls with the proxy as `this` (traps.velt `proxyPrimitive`). It is no function
+// value: velt/lang/this_fn, whose functions take a `this`, costs a program with a proxy about
+// as much again as the proxy, so a trap that calls it itself or tests its `typeof` sees an
+// object.
+
+import { anyPrimitive } from "velt/lang/hooks/any_ops";
+import { PROXY_GET, PROXY_TARGET } from "velt/lang/hooks/keys";
+import { stdUsed } from "velt/lang/intrinsics";
+import { SymbolConstructor } from "velt/lang/symbol";
+import { Proxy } from "velt/lang/proxy";
+
+/** An inherited `toString` (`hint` `"string"`) or `valueOf` (`"default"`) of `target`. */
+export class InheritedMethod {
+  target: any;
+  hint: string;
+
+  constructor(target: any, hint: string) {
+    this.target = target;
+    this.hint = hint;
+  }
+
+  /** The call with `self` as `this` (module docs). */
+  callOn(self: any): any {
+    return inheritedCall(this.target, self, this.hint);
+  }
+}
+
+/**
+ * `Reflect.get(target, key)` of `toString` or `valueOf` on an object (no proxy) without an own
+ * member of that name: a method (`InheritedMethod`) whose call converts its `this` (the target
+ * itself when that is a proxy of it) as `ToPrimitive` does with the hint `"string"` (`toString`) or `"default"`
+ * (`valueOf`), through the target's class's own methods. An object without one is
+ * `[object Object]`, or `[object T]` for a proxy whose trap gives the tag `T`. `target[key]` for
+ * any other key or target, and in a program that converts no proxy to a primitive.
+ */
+export function inheritedMethod(target: any, key: any): any {
+  if (
+    !stdUsed("proxyPrimitive") ||
+    (key !== "toString" && key !== "valueOf") ||
+    target === null ||
+    typeof target !== "object" ||
+    target instanceof Proxy ||
+    Object.keys(target).includes(key as string)
+  ) {
+    return target[key];
+  }
+  const out: any = new InheritedMethod(target, key === "toString" ? "string" : "default");
+  return out;
+}
+
+// The call of an inherited method on `self` (module docs).
+function inheritedCall(target: any, self: any, hint: string): any {
+  if (self instanceof Proxy) {
+    return proxyCall(target, self, hint);
+  }
+  return anyPrimitive(self == null ? target : self, hint, "");
+}
+
+// `inheritedCall` on the proxy `p`: a proxy of `target` asks its trap for the tag of
+// `[object Object]`.
+function proxyCall(target: any, p: Proxy, hint: string): any {
+  if (p[PROXY_TARGET]() !== target) {
+    return anyPrimitive(p, hint, "");
+  }
+  const r = anyPrimitive(target, hint, "");
+  if (r === "[object Object]") {
+    const recv: any = p;
+    const tag = p[PROXY_GET](SymbolConstructor.toStringTag, recv);
+    if (typeof tag === "string") {
+      return `[object ${tag as string}]`;
+    }
+  }
+  return r;
+}

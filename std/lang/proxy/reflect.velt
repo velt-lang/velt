@@ -2,6 +2,7 @@
 // plain value, which pass the receiver on to a proxy target.
 
 import { ArrayMethod, proxyArrayMethod } from "velt/lang/proxy/array";
+import { inheritedMethod } from "velt/lang/proxy/inherited";
 import { stdUsed } from "velt/lang/intrinsics";
 import { cutHoles, forgetHole, recordHole } from "velt/lang/proxy/holes";
 import { anyDeletePlain } from "velt/lang/hooks/any_object";
@@ -93,6 +94,9 @@ export class Reflect {
         return target[RECORD_SYM_GET](key);
       }
       return target[plainKey(key)];
+    }
+    if (key === "toString" || key === "valueOf") {
+      return inheritedMethod(target, key);
     }
     return target[key];
   }

@@ -1,0 +1,46 @@
+// Proxy text (#4826) in a program without functions taking a `this` (velt/lang/this_fn): a
+// forwarding trap gets the inherited `toString` and `valueOf` of a literal, a trap's tag, arrow
+// methods, a class's own `toString` and an array. `+` is left out of the trap log: Velt reads no
+// `toString` after the inherited `valueOf` (the values agree).
+const log: string[] = [];
+const fwd: any = {
+  get(t: any, k: any, r: any): any {
+    log.push(String(k));
+    return Reflect.get(t, k, r);
+  },
+};
+const lit: any = new Proxy({ a: 1 } as any, fwd);
+console.log(String(lit), `${lit}`, [lit].join());
+console.log(log.join(","));
+console.log(lit + "");
+const tagged: any = new Proxy({ a: 1 } as any, {
+  get(t: any, k: any, r: any): any {
+    if (k === Symbol.toStringTag) {
+      return "Tg";
+    }
+    return Reflect.get(t, k, r);
+  },
+});
+console.log(String(tagged), `${tagged}`);
+const arrows: any = new Proxy({ a: 1 } as any, {
+  get(t: any, k: any, r: any): any {
+    if (k === "toString") {
+      return () => "arrow-text";
+    }
+    if (k === "valueOf") {
+      return () => 7;
+    }
+    return Reflect.get(t, k, r);
+  },
+});
+console.log(String(arrows), arrows * 2, arrows + 1);
+class K {
+  n: number = 3;
+  toString(): string {
+    return `K${this.n}`;
+  }
+}
+const k: any = new Proxy(new K() as any, fwd);
+console.log(String(k), `${k}`);
+const plain: any = new Proxy([1, 2] as any, fwd);
+console.log(String(plain));

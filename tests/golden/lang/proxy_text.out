@@ -1,0 +1,15 @@
+[object Object] | [object Object] | [object Object] | [object Object] | [object Object] | [object Object]
+C2 | C2 | 42 | C2 | C2 | C2
+1,2 | 1,2 | 1,2 | 1,2 | 1,2 | 1,2
+[object Object] [object Object] [object Object]
+Symbol(Symbol.toPrimitive),toString,Symbol(Symbol.toStringTag),Symbol(Symbol.toPrimitive),toString,Symbol(Symbol.toStringTag),Symbol(Symbol.toPrimitive),toString,Symbol(Symbol.toStringTag)
+own5 7 own5
+prim-string prim-default prim-string
+[object Tg] [object Tg]
+4,5 4,5
+caught number 5 is not a function
+caught Cannot convert object to primitive value
+true 84 true
+14 true
+K3 103 K3
+K3 103

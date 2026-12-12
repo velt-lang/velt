@@ -51,7 +51,7 @@ fn method0(recv: ast::Expr, name: &str, span: Span) -> ast::Expr {
 
 /// How an instance of a class converts.
 enum PrimMethod {
-    /// A `Proxy`, whose traps the conversion would run (not yet).
+    /// A `Proxy`: `ToPrimitive` through its traps (std/lang/proxy/traps.velt `proxyPrimitive`).
     Proxy,
     /// Its `[Symbol.toPrimitive]`, which takes the hint when it has a parameter.
     ToPrimitive(bool),
@@ -134,8 +134,8 @@ impl FnCx<'_, '_> {
         let at = || ident("at", span);
         let e = match m {
             PrimMethod::Proxy => {
-                let lit = synth(ast::ExprKind::Lit(ast::Lit::Str("Proxy".into())), span);
-                hooks::any_text_unsupported(ty::Str::of(lit), ty::Str::of(at())).ast(span)
+                let hint = ty::Str::of(ident("hint", span));
+                hooks::any_proxy_primitive(ty::Any::of(read), hint, ty::Str::of(at())).ast(span)
             }
             PrimMethod::ToPrimitive(takes_hint) => {
                 let args = match takes_hint {

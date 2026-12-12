@@ -139,8 +139,9 @@ const TEXT_FNS: [&str; 6] = [
 
 /// How a class instance is written.
 enum TextMethod {
-    /// A `Proxy`, whose traps the text would run (not yet).
-    Proxy,
+    /// A `Proxy`: `ToPrimitive` with the hint through its traps (std/lang/proxy/traps.velt
+    /// `proxyText`).
+    Proxy(Hint),
     /// A record, in a program that calls `Object.create(null)`: the prelude function (hint's,
     /// [`Hint::record`]) that stops with Node's `TypeError` for one without a prototype, else
     /// writes it as an object.
@@ -347,9 +348,9 @@ impl FnCx<'_, '_> {
     fn text_method_call(&mut self, m: &TextMethod, read: ast::Expr, span: Span) -> hir::Expr {
         let at = || ty::Str::of(site_param(span));
         let text = match m {
-            TextMethod::Proxy => {
-                let lit = synth(ast::ExprKind::Lit(ast::Lit::Str("Proxy".into())), span);
-                hooks::any_text_unsupported(ty::Str::of(lit), at()).ast(span)
+            &TextMethod::Proxy(hint) => {
+                let lit = synth(ast::ExprKind::Lit(ast::Lit::Str(hint.name().into())), span);
+                hooks::any_proxy_text(ty::Any::of(read), ty::Str::of(lit), at()).ast(span)
             }
             &TextMethod::Record(hint) => hint.record((ty::Any::of(read), at())).ast(span),
             TextMethod::ToPrimitive(hint) => {
@@ -397,7 +398,7 @@ impl FnCx<'_, '_> {
     /// `hint`, if any.
     fn text_method(&mut self, c: DefId, hint: Hint) -> Option<TextMethod> {
         if self.cx.prelude_adt("Proxy") == Some(c) {
-            return Some(TextMethod::Proxy);
+            return Some(TextMethod::Proxy(hint));
         }
         // Only a record can have no prototype, and only where `Object.create(null)` is called:
         // other values never pay for the test.

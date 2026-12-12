@@ -1,8 +1,15 @@
 // velt/lang/proxy (internal): the larger operations of a `Proxy` (velt/lang/proxy): own keys and
-// descriptors, definitions, deletes, the receiver of a write, and JSON.
+// descriptors, definitions, deletes, the receiver of a write, JSON and text.
 
-import { anyIsList } from "velt/lang/intrinsics";
-import { anyArgList, anyListLength } from "velt/lang/hooks/any_ops";
+import { anyIsList, noteStdUse, stdUsed } from "velt/lang/intrinsics";
+import {
+  anyArgList,
+  anyHoldsObject,
+  anyListLength,
+  anyPrimKeep,
+  anyPrimitive,
+} from "velt/lang/hooks/any_ops";
+import { anyPrimText, anyString } from "velt/lang/hooks/any_text";
 import {
   PROXY_DEFINE_PROPERTY,
   PROXY_GET,
@@ -11,7 +18,11 @@ import {
   PROXY_KEYS,
   PROXY_OWN_KEYS,
   PROXY_TARGET,
+  THIS_FN_APPLY,
 } from "velt/lang/hooks/keys";
+import { SymbolConstructor } from "velt/lang/symbol";
+import { ArrayMethod } from "velt/lang/proxy/array";
+import { InheritedMethod } from "velt/lang/proxy/inherited";
 import { PropertyDescriptor, proxyCompatible, proxyComplete } from "velt/lang/proxy/descriptor";
 import { proxyKey, proxyKeyText, proxyNameText } from "velt/lang/proxy/keys";
 import { Reflect } from "velt/lang/proxy/reflect";
@@ -282,4 +293,101 @@ export function proxyInnermost(list: any): any {
     target = target[PROXY_TARGET]();
   }
   return target;
+}
+
+/**
+ * The text of the proxy `v` with `hint` (`"string"`: `String(p)` and templates; `"default"`: `+`;
+ * velt_sema `any_text.rs`): its `proxyPrimitive`, written with `ToString`.
+ */
+export function proxyText(v: any, hint: string, at: string): string {
+  return anyPrimText(proxyPrimitive(v, hint, at), at);
+}
+
+/**
+ * JavaScript's `ToPrimitive(v, hint)` of the proxy `v` (#4826; velt_sema `any_text.rs` and
+ * `any_prim.rs`; `hint` is `"string"`, `"default"` or `"number"`). Its reads of
+ * `[Symbol.toPrimitive]`, then `valueOf` and `toString` (`toString` first for `"string"`) run the
+ * `get` trap, a function read is called with the proxy as `this`, and the first primitive result
+ * is kept as it is. Without a `get` trap every read reaches the target: the target's own. A trap
+ * that forwards to `Reflect.get` gets the `toString` and `valueOf` an object inherits
+ * (inherited.velt). `at` is the user's call site. What the program's code (a trap, a method)
+ * throws ends the process with Node's `Uncaught …` report, as a method's error does in the
+ * conversion of any other object through `any` (velt/lang/hooks/any_ops); the conversion's own
+ * `TypeError`s reach the program's `catch`.
+ */
+export function proxyPrimitive(v: any, hint: string, at: string): any {
+  // `Reflect.get` makes the inherited `toString` and `valueOf` only where this can run.
+  noteStdUse("proxyPrimitive");
+  if (!(v instanceof Proxy)) {
+    return anyPrimitive(v, hint, at);
+  }
+  try {
+    return trapPrimitive(v, hint, at);
+  } catch (e) {
+    if (e instanceof TypeError) {
+      throw e;
+    }
+    return uncaught(e);
+  }
+}
+
+// Ends the process with the report of `e` (`proxyPrimitive`): a call through `any` here sends
+// what it throws there (velt_vir `any_threw.rs`).
+function uncaught(e: any): any {
+  const rethrow: any = (): void => {
+    throw e;
+  };
+  return rethrow();
+}
+
+// `proxyPrimitive` of the proxy `p`.
+function trapPrimitive(p: Proxy, hint: string, at: string): any {
+  if (p.handlerOf().get == null) {
+    return anyPrimitive(p[PROXY_TARGET](), hint, at);
+  }
+  const prim = p[PROXY_GET](SymbolConstructor.toPrimitive, p);
+  if (prim != null) {
+    if (!callable(prim)) {
+      throw new TypeError(`${calleeText(prim)} is not a function`);
+    }
+    return anyPrimKeep(callMethod(prim, p, [`${hint}`]), at);
+  }
+  const names = hint === "string" ? ["toString", "valueOf"] : ["valueOf", "toString"];
+  for (const name of names) {
+    const f = p[PROXY_GET](name, p);
+    if (callable(f)) {
+      const r = callMethod(f, p, []);
+      if (!anyHoldsObject(r)) {
+        return r;
+      }
+    }
+  }
+  throw new TypeError("Cannot convert object to primitive value");
+}
+
+// Whether `f` can be called: a function, an array method a trap read from an array target, or
+// an inherited method read through `Reflect.get` (inherited.velt).
+function callable(f: any): boolean {
+  return typeof f === "function" || f instanceof ArrayMethod || f instanceof InheritedMethod;
+}
+
+// `f` called with `self` as `this`: a function taking it (velt/lang/this_fn, which only a program
+// that makes one has), an array method or an inherited method.
+function callMethod(f: any, self: any, args: any[]): any {
+  if (f instanceof ArrayMethod) {
+    return f[THIS_FN_APPLY](self, args);
+  }
+  if (f instanceof InheritedMethod) {
+    return f.callOn(self);
+  }
+  return stdUsed("ThisFn") && THIS_FN_APPLY in f ? f[THIS_FN_APPLY](self, args) : f(...args);
+}
+
+// The callee as Node's `TypeError` names it: `number 5`, `#<Object>`.
+function calleeText(v: any): string {
+  const t = typeof v;
+  if (v === null || (t !== "object" && t !== "function")) {
+    return t === "string" ? `string "${v as string}"` : `${t} ${anyString(v, "")}`;
+  }
+  return "#<Object>";
 }
