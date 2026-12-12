@@ -74,7 +74,9 @@ impl FnLower<'_, '_> {
                 self.goto(done);
             }
             self.switch_to(no);
-            self.push_view_text(buf, place, &mut |lw| lw.push_object_text(buf, place, ty));
+            let concat = self.concat_hint;
+            let other = &mut |lw: &mut Self| lw.push_object_text(buf, place, ty);
+            self.push_view_text(buf, place, concat, other);
             self.goto(done);
             self.switch_to(done);
             return true;
@@ -96,7 +98,7 @@ impl FnLower<'_, '_> {
         self.switch_to(some);
         // Another object, a `Proxy` too, as the element's type is written (`[object Object]`).
         let tag = self.object_tag(ty);
-        self.push_view_text(buf, place, &mut |lw| match tag {
+        self.push_view_text(buf, place, false, &mut |lw| match tag {
             Some(tag) => lw.push_text(buf, tag),
             None => lw.push_js_string(buf, place, ty),
         });
@@ -107,20 +109,23 @@ impl FnLower<'_, '_> {
 
     /// For a view of an object of another type (any_view.rs) at `place`, `String(x)` of the
     /// object it views as an `any` (`anyString`): its own `toString`, `[Symbol.toPrimitive]` or
-    /// `[Symbol.toStringTag]`, as in Node (#4795); `other` writes any other value. Sema writes a
-    /// view's own text (`view_text`); this is one inside another value, which `join` writes with
-    /// the string hint also under `+`. Sema demands the hook in a program checked for views.
+    /// `[Symbol.toStringTag]`, as in Node (#4795); `other` writes any other value, after a test
+    /// of a bit, as a program without views writes it. `concat`: the value is an operand of `+`
+    /// (`ConcatToString`), written with the hint `"default"` (`anyConcatText`: `valueOf` first);
+    /// `join` writes its elements with the string hint also under `+`. Sema demands the hooks in
+    /// a program checked for views.
     pub(super) fn push_view_text(
         &mut self,
         buf: &Operand,
         place: &Place,
+        concat: bool,
         other: &mut dyn FnMut(&mut Self),
     ) {
-        if self
-            .cx
-            .std_hook_if_loaded(velt_common::std_hook!(any_string))
-            .is_none()
-        {
+        let hook = match concat {
+            true => velt_common::std_hook!(any_concat_text),
+            false => velt_common::std_hook!(any_string),
+        };
+        if self.cx.std_hook_if_loaded(hook).is_none() {
             return other(self);
         }
         let tagged = self.proxy_tagged(Operand::Copy(place.clone()));
@@ -137,7 +142,10 @@ impl FnLower<'_, '_> {
         // The result is dropped here, on the one path that has it, not with the statement's
         // temporaries; the scope is the call's own (a glue function has none).
         self.push_scope(ScopeKind::Temps);
-        let text = hooks::any_string(self, a, at).emit_fault(self);
+        let text = match concat {
+            true => hooks::any_concat_text(self, a, at).emit_fault(self),
+            false => hooks::any_string(self, a, at).emit_fault(self),
+        };
         if let Operand::Copy(s) = &text {
             self.take_temp(s);
         }

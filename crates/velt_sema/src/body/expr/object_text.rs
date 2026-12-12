@@ -48,21 +48,18 @@ impl FnCx<'_, '_> {
         self.try_coerce(h, any).unwrap_or_else(|h| h)
     }
 
-    /// The text of `h` with `hint` through `any` where it may be a view of an object of another
-    /// type (a program checked for views, `crate::object_view_demand`, and `h` of an object type a
-    /// view can be made at, or one or nothing): what the object it views writes, its own
-    /// `toString`, `valueOf`, `[Symbol.toPrimitive]` or `[Symbol.toStringTag]` (#4795), as in
-    /// Node. Any other object of the type is `[object Object]` that way too. So is an instance
-    /// of a class declaring its own `[Symbol.toStringTag]`, which only that way writes the tag
-    /// (`[object Tag]`). Else `Err(h)`.
+    /// The text of `h` with `hint` through `any` where it is an instance of a class declaring
+    /// its own `[Symbol.toStringTag]` (or one or nothing), which only that way writes the tag
+    /// (`[object Tag]`, #4795), as in Node. Else `Err(h)`. A view of an object of another type is
+    /// written by lowering, after a test of a bit (velt_vir `push_view_text`): any other object
+    /// of its type keeps its own text.
     pub(crate) fn view_text(&mut self, h: hir::Expr, hint: Hint) -> Result<hir::Expr, hir::Expr> {
         let core = self.cx.ty.opt_payload(h.ty).unwrap_or(h.ty);
         let tagged = match self.cx.ty.kind(core) {
             TyKind::Adt(d, _) => self.own_string_tag(*d),
             _ => false,
         };
-        let view = self.cx.object_impls.views.expected && self.cx.view_object(core);
-        if !(view || tagged) || !self.writes_dynamic_text() {
+        if !tagged || !self.writes_dynamic_text() {
             return Err(h);
         }
         let Some(any) = self.any_ty() else {

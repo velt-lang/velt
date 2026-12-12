@@ -433,7 +433,7 @@ impl FnCx<'_, '_> {
         };
         // An object with a `toString()` (an error, an error union): what it returns, as in JS.
         if self.writes_by_to_string(t) {
-            return self.js_text(h, "a string concatenation");
+            return self.concat_object_text(h);
         }
         // A union of primitives (`string | number`) or with an array member, or a type built
         // from type parameters (`T[K]`, `T | string`): written as a template literal writes it.
@@ -450,10 +450,29 @@ impl FnCx<'_, '_> {
         // Anything else (`string | null`, `string | string[]`, an object) as `String(x)`
         // writes it, as in a template literal (#1485).
         if !(ty.is_numeric(t) || t == ty.bool_) {
-            return self.js_text(h, "a string concatenation");
+            return self.concat_object_text(h);
         }
         let (s, span) = (ty.str_, h.span);
         self.intrinsic(Intrinsic::ToString, vec![h], s, span)
+    }
+
+    /// `h` of `+` as `String(h)` writes it, a `ConcatToString` where it may be a view of an
+    /// object of another type (`crate::object_view_demand`): velt_vir writes the object it views
+    /// with the hint `"default"` (`valueOf()` first, #4795), any other object as `ToString` does.
+    fn concat_object_text(&mut self, h: hir::Expr) -> hir::Expr {
+        let core = self.cx.ty.opt_payload(h.ty).unwrap_or(h.ty);
+        let view = self.cx.object_impls.views.expected && self.cx.view_object(core);
+        let mut text = self.js_text(h, "a string concatenation");
+        if let H::Call {
+            callee: callee @ Callee::Intrinsic(Intrinsic::ToString),
+            args,
+        } = &mut text.kind
+        {
+            if view && args.len() == 1 {
+                *callee = Callee::Intrinsic(Intrinsic::ConcatToString);
+            }
+        }
+        text
     }
 
     /// A union local read narrowed to printable members (`typeof v === "number"` on
