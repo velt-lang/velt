@@ -97,6 +97,10 @@ impl FnLower<'_, '_> {
                     // A typed proxy's field, its trap's error routed (proxy_routed.rs).
                     return v;
                 }
+                if let Some(v) = self.param_field_write_routed((*iface, *slot), args, recv_ty) {
+                    // A typed proxy's field written, its trap's error routed.
+                    return v;
+                }
                 let iargs: Vec<TyId> = iface_args.iter().map(|&t| self.sub(t)).collect();
                 let (def, mut targs) = self.resolve_param_method(*iface, &iargs, *slot, recv_ty);
                 // A generic method's own type args follow its owner's.
