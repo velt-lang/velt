@@ -22,11 +22,15 @@
 //! | a spread or `Object.assign` into it | each key written to the source |
 //! | deep copy, transfer | a plain record of the mirror (field 4 none) |
 //!
+//! **Typed values.** A record type with string keys and values of another type an `any` is
+//! converted to in the program's own code is a view type too (#4809): a read converts the
+//! source's value to the value type (a `TypeError` where it isn't one), a write converts the
+//! value to `any` and writes it to the source. Before, only a proxy got a view there, and any
+//! other object a copy that writes through the record never reached.
+//!
 //! **Proxies.** A proxy held as a record is a view whose source is the `Proxy`, so each of these
-//! runs its traps, and a symbol key too. In a program that makes proxies the record types with
-//! string keys and values of another type are view types as well, for a proxy alone: a trap's
-//! answer is converted to the value type, another object is copied as before. No view type is
-//! proxiable (proxy_typed.rs): a record is never a tagged pointer.
+//! runs its traps, and a symbol key too. No view type is proxiable (proxy_typed.rs): a record is
+//! never a tagged pointer.
 //!
 //! **Identity.** An object has at most one live view: std's table of object views
 //! (rt_abi.md "Views") keys it by the object's address with bit 0 set, which no typed proxy's
@@ -96,10 +100,7 @@ impl Cx<'_> {
         if self.facts.record_view_targets.is_empty() || !self.views_demanded(VIEW_NEW) {
             return;
         }
-        let any = self.any_ty();
-        let targets: Vec<TyId> = (self.facts.record_view_targets.iter().copied())
-            .filter(|&t| self.facts.proxy_new || self.view_record_value(t) == Some(any))
-            .collect();
+        let targets = self.facts.record_view_targets.iter().copied();
         next.record_views.extend(targets);
     }
 
@@ -623,22 +624,6 @@ impl FnLower<'_, '_> {
         self.view_put(key, Operand::Copy(r.clone()));
         self.assign(out.clone(), Rvalue::Use(Operand::Copy(r)));
         self.goto(done);
-    }
-
-    /// Where the `any` at `p` (owned) holds a `Proxy` and `ty` is a view type: the proxy's view
-    /// into `out`, then on to `done`. Any other value goes on in the current block.
-    pub(super) fn record_of_proxy(&mut self, p: &Place, ty: TyId, out: &Place, done: BlockId) {
-        if !self.cx.record_view(ty) || self.cx.boxing.proxy_class.is_none() {
-            return;
-        }
-        let table = self.proxy_table();
-        let desc = Operand::Copy(proj(p, Proj::Field(1)));
-        let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, table));
-        let (proxy, other) = (self.new_block(), self.new_block());
-        self.branch(is, proxy, other);
-        self.switch_to(proxy);
-        self.record_view_make(p, ty, out, done);
-        self.switch_to(other);
     }
 
     /// `ToDyn` of a record of the view type `t` (`data`, owned, with the descriptor `table`): a

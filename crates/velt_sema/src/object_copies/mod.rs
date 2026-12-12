@@ -35,8 +35,11 @@
 //! `Conversion::ProxyOnly` where no object literal builds the source type (a proxy keeps its
 //! identity through it, a plain value throws a `TypeError`).
 //!
-//! A record has no view: `x as Record<K, V>` of an object with fields is a copy too
-//! (`Copy::record`), an error once the program writes to such a record or to a field of `x`'s type.
+//! A record has no view by a cast of a typed value: `x as Record<K, V>` of an object with fields
+//! is a copy too (`Copy::record`), an error once the program writes to such a record or to a field
+//! of `x`'s type. Converted through `any` (`x as unknown as Record<string, V>`) it is a view
+//! (velt_vir lower/record_view.rs, #4809), and a write through one counts as one through `any`
+//! for the freeze checks (`Write::view`).
 
 mod codec;
 
@@ -96,8 +99,8 @@ pub(crate) struct Write {
     /// An assignment of a field the next round can check against a frozen mark
     /// (`crate::freezable`, `FnCx::frozen_write_check`): `o.f = v` and its compound forms.
     pub checkable: bool,
-    /// A keyed write or delete through a record of `any` or `unknown` values, which may be a
-    /// view of an object an `any` holds (`dynamic` too): for the freeze checks only
+    /// A keyed write or delete through a record with `string` keys, which may be a view of an
+    /// object an `any` holds (`dynamic` too): for the freeze checks only
     /// (`object_views`), as the copy checks never followed writes through views.
     pub view: bool,
 }
@@ -162,8 +165,8 @@ pub(crate) struct Copies {
     /// Whether one of those has a handler that is not an empty object literal
     /// (`FnCx::program_has_traps`), once asked.
     pub trap_proxies: Option<bool>,
-    /// The program's own code converts a dynamic value to a record of `any` or `unknown` values:
-    /// a record may be a view, and a write through one reaches an object (`Write::view`).
+    /// The program's own code converts a dynamic value to a record with `string` keys: a record
+    /// may be a view, and a write through one reaches an object (`Write::view`).
     pub dynamic_records: bool,
     /// Frozen objects seen as a type whose fields can be written (`object_views::check_frozen`).
     pub frozen: Vec<Frozen>,
