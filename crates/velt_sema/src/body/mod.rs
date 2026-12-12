@@ -323,6 +323,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// Hidden temporaries of the call being checked, evaluated before it (`spread_args`): the
     /// call's expression is a block with these first (`FnCx::expr`).
     pub call_temps: Vec<hir::Stmt>,
+    /// The argument of the `Promise.all`-like call whose array form is on trial
+    /// (`expr::promise_tuple`): that call takes no tuple form meanwhile.
+    pub array_form_trial: Option<velt_common::Span>,
     /// The write being checked is `Object.defineProperty`'s (`expr/object_define.rs`): on a
     /// frozen object it throws Node's error for a definition (`expr/frozen_write.rs`).
     pub defining: bool,
@@ -365,6 +368,10 @@ pub(crate) struct FnCx<'a, 'm> {
     pub trial_answers: FxHashMap<(Span, TyId, Vec<NamedLocal>), Option<TyId>>,
     pub trial_closures: FxHashMap<(Span, Option<TyId>, Vec<NamedLocal>), TyId>,
     pub arrow_trials: FxHashMap<(Span, Vec<NamedLocal>), TyId>,
+    /// The type of each `Promise.all`-like call's tuple form (by its argument) checked without
+    /// errors, which a remembered trial takes without checking the call again
+    /// (`expr/promise_tuple.rs`).
+    pub tuple_trials: FxHashMap<(Span, Vec<NamedLocal>), TyId>,
     /// How each string concatenation's operand checked inside another one (and to what type),
     /// how many are being checked, how many of their trials are running, and what the decided
     /// ones inside the current check gave (`expr/concat_hint.rs`).
@@ -611,6 +618,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             literal_slot: None,
             method_this: None,
             call_temps: vec![],
+            array_form_trial: None,
             defining: false,
             held_recheck: Vec::new(),
             callee_effects: None,
@@ -627,6 +635,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             trial_answers: FxHashMap::default(),
             trial_closures: FxHashMap::default(),
             arrow_trials: FxHashMap::default(),
+            tuple_trials: FxHashMap::default(),
             concat_choices: FxHashMap::default(),
             concat_depth: 0,
             concat_trials: 0,
