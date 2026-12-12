@@ -10,7 +10,7 @@
 #   bench/wasm_prebuilt_ab.sh BASE_TARGET HEAD_TARGET STD [WORK]
 #
 # Each TARGET is a CARGO_TARGET_DIR with the release compiler (`cargo build --release -p veltc
-# --bin velt`), the release runtime (`cargo build --release -p velt_rt`) and the
+# --bin velt`), the release runtime (`cargo build --release -p velt_support`) and the
 # release WASI runtime (`cargo build --release -p velt_rt_wasm --target wasm32-wasip1`). Prints
 # `<row> <what> base=<n> head=<n> <change>`.
 set -uo pipefail

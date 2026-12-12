@@ -5,7 +5,7 @@
 # issue, hello, the generated 10,000-line application, the sigx-ssr example's server, and two
 # programs that make a `Date` (one holding it as `any`). Build both trees' release `velt` and
 # release runtime library first (`cargo build --release -p veltc --bin velt`, `cargo build
-# --release -p velt_rt`). Linux only (valgrind); the linker is not counted.
+# --release -p velt_support`). Linux only (valgrind); the linker is not counted.
 # `MODE=debug` measures `velt build` (a debug build of each program) instead.
 #
 #   bench/compile/date_zone_tables_instr.sh BASE_TREE BASE_VELT HEAD_TREE HEAD_VELT [WORK]

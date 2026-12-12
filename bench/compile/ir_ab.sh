@@ -4,7 +4,7 @@
 #
 #   bench/compile/ir_ab.sh TOOLCHAIN_A TOOLCHAIN_B WORK
 #
-# A toolchain is a directory holding `velt`, `libvelt_rt.a` and `std`. The programs come from this
+# A toolchain is a directory holding `velt`, `libvelt_support.a` and `std`. The programs come from this
 # checkout, so paths in the IR match. Prints `<program> same`, or `<program> diff <a-Ir> <b-Ir>
 # <change> <same|DIFF output>`, then the number of each. JOBS: programs at a time (default 4).
 set -euo pipefail
@@ -13,7 +13,7 @@ A=$(realpath "$1"); B=$(realpath "$2"); mkdir -p "$3"; W=$(realpath "$3")
 export A B W ROOT VELT_BUILD_CACHE=off
 export STDPORT_INPUTS=${STDPORT_INPUTS:-$W/stdport-inputs}
 
-irs() { VELT_STD=$1/std VELT_RT_LIB=$1/libvelt_rt.a "$1/velt" build --release --emit llvm "$2"; }
+irs() { VELT_STD=$1/std VELT_RT_LIB=$1/libvelt_support.a "$1/velt" build --release --emit llvm "$2"; }
 ir_count() {
   local exe=$1
   VELT_THREADS=1 VELT_RESCUE=0 timeout "${TO:-900}" valgrind --tool=cachegrind --cache-sim=no \
@@ -31,8 +31,8 @@ one() {
     echo "$rel same"
   else
     local ia ib same=same
-    VELT_STD=$A/std VELT_RT_LIB=$A/libvelt_rt.a "$A/velt" build --release "$src" -o "$a.exe" >/dev/null 2>&1
-    VELT_STD=$B/std VELT_RT_LIB=$B/libvelt_rt.a "$B/velt" build --release "$src" -o "$b.exe" >/dev/null 2>&1
+    VELT_STD=$A/std VELT_RT_LIB=$A/libvelt_support.a "$A/velt" build --release "$src" -o "$a.exe" >/dev/null 2>&1
+    VELT_STD=$B/std VELT_RT_LIB=$B/libvelt_support.a "$B/velt" build --release "$src" -o "$b.exe" >/dev/null 2>&1
     ia=$(ir_count "$a.exe"); ib=$(ir_count "$b.exe")
     cmp -s "$a.exe.out" "$b.exe.out" || same=DIFF
     echo "$rel diff $ia $ib $(python3 -c "print(f'{($ib/$ia-1)*100:+.3f}%')") $same"

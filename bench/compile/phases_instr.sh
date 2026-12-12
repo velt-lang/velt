@@ -5,7 +5,7 @@
 #
 #   bench/compile/phases_instr.sh VELT STD RT_LIB WORK PROGRAM...
 #
-# RT_LIB is the runtime of VELT's profile (libvelt_rt.a). WORK holds the build outputs and the
+# RT_LIB is the runtime of VELT's profile (libvelt_support.a). WORK holds the build outputs and the
 # logs. Prints one line per program: `<name> check=<n> debug=<n> release=<n> ir_lines=<n>
 # binary=<bytes>`, `ir_lines` being the release LLVM IR's. The build cache and the std cache are
 # off, so that each count is the whole compile. The release count asks for LLVM, so that it can't

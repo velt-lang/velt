@@ -38,7 +38,7 @@ export COUNT=${COUNT:-}
 PYTHON=$(command -v python3 || command -v python)
 if [[ -z "${VELT:-}" ]]; then
   echo "building velt (release) and the runtime..." >&2
-  cargo build --release -q -p veltc -p velt_rt --manifest-path "$ROOT/Cargo.toml"
+  cargo build --release -q -p veltc --manifest-path "$ROOT/Cargo.toml"
   VELT=$(cargo metadata --format-version 1 --no-deps --manifest-path "$ROOT/Cargo.toml" |
     "$PYTHON" -c 'import json, sys; sys.stdout.write(json.load(sys.stdin)["target_directory"])')/release/velt
 fi
@@ -101,7 +101,7 @@ if [[ -n "${BASE:-}" && -n "${BASE_FULL:-}" ]]; then
   git -C "$ROOT" worktree add --detach -q "$src" "$BASE"
   trap 'git -C "$ROOT" worktree remove --force "$src" 2>/dev/null || true' EXIT
   echo "building $BASE's velt (release) and runtime..." >&2
-  CARGO_TARGET_DIR="$OUT/base-target" cargo build --release -q -p veltc -p velt_rt \
+  CARGO_TARGET_DIR="$OUT/base-target" cargo build --release -q -p veltc \
     --manifest-path "$src/Cargo.toml"
   base_exe=$(build base-full "$src/std" "$OUT/base-target/release/velt") || exit 1
   builds=("$BASE (compiler, runtime, std)|$base_exe" "${builds[@]}")

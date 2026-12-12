@@ -15,7 +15,7 @@ TARGET=$(cargo metadata --format-version 1 --no-deps --manifest-path "$ROOT/Carg
   python3 -c 'import json, sys; sys.stdout.write(json.load(sys.stdin)["target_directory"])')
 OUT="$TARGET/bench-simd"
 mkdir -p "$OUT"
-cargo build --release -q -p veltc -p velt_rt --manifest-path "$ROOT/Cargo.toml"
+cargo build --release -q -p veltc --manifest-path "$ROOT/Cargo.toml"
 "$TARGET/release/velt" build --release --backend llvm "$HERE/partial.velt" -o "$OUT/partial"
 
 python3 - "$OUT/partial" "$RUNS" <<'PY'

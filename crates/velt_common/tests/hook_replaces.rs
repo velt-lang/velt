@@ -201,14 +201,14 @@ fn every_bench_row_exists() {
     assert!(benched > 0, "no hook names its benchmark");
 }
 
-/// Each replaced extern is a runtime function the compiler could call: velt_rt defines it as
+/// Each replaced extern is a runtime function the compiler could call: velt_rt_wasm defines it as
 /// `extern "C" fn <name>(` (what a program links against; std's `declare function`s only
 /// declare what the runtime defines), unless the port is done and its Rust deleted
 /// (`std_hooks::DELETED`).
 #[test]
 fn every_replaced_extern_is_defined_by_the_runtime_or_deleted() {
     let mut rt = vec![];
-    sources(&crates().join("velt_rt/src"), &mut rt);
+    sources(&crates().join("velt_rt_wasm/src"), &mut rt);
     let names = replaced();
     assert!(!names.is_empty(), "no hook replaces an extern");
     for name in &names {
@@ -221,12 +221,12 @@ fn every_replaced_extern_is_defined_by_the_runtime_or_deleted() {
         if DELETED.contains(name) {
             assert!(
                 !defined,
-                "replaces(\"{name}\"): velt_rt defines it, but std_hooks::DELETED lists it"
+                "replaces(\"{name}\"): velt_rt_wasm defines it, but std_hooks::DELETED lists it"
             );
         } else {
             assert!(
                 defined,
-                "replaces(\"{name}\"): velt_rt defines no `{def}` (deleted: list it in \
+                "replaces(\"{name}\"): velt_rt_wasm defines no `{def}` (deleted: list it in \
                  std_hooks::DELETED)"
             );
         }
@@ -241,7 +241,7 @@ fn every_replaced_extern_is_defined_by_the_runtime_or_deleted() {
         let def = format!("extern \"C\" fn {name}(");
         assert!(
             !rt.iter().any(|(_, src)| src.contains(&def)),
-            "velt_rt defines `{name}`, but std_hooks::DELETED lists it"
+            "velt_rt_wasm defines `{name}`, but std_hooks::DELETED lists it"
         );
     }
 }
@@ -618,17 +618,16 @@ fn no_mangle_names_skips_comments_and_literals() {
 /// list only shrinks.
 #[test]
 fn the_runtime_exports_only_what_runtime_exports_lists() {
+    // The one runtime left: native programs have none since #2196 M5.
     let mut have = vec![];
-    for krate in ["velt_rt", "velt_rt_wasm"] {
-        let mut files = vec![];
-        sources(&crates().join(krate).join("src"), &mut files);
-        for (_, src) in &files {
-            have.extend(
-                no_mangle_names(src)
-                    .into_iter()
-                    .map(|n| format!("{krate} {n}")),
-            );
-        }
+    let mut files = vec![];
+    sources(&crates().join("velt_rt_wasm/src"), &mut files);
+    for (_, src) in &files {
+        have.extend(
+            no_mangle_names(src)
+                .into_iter()
+                .map(|n| format!("velt_rt_wasm {n}")),
+        );
     }
     have.sort();
     have.dedup();

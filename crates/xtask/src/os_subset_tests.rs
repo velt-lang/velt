@@ -22,7 +22,7 @@ fn os_layers_run_everything_on_windows_and_macos() {
     for path in [
         "crates/velt_codegen_llvm/src/emit.rs",
         "crates/velt_codegen_cl/src/lib.rs",
-        "crates/velt_rt/src/timer.rs",
+        "crates/velt_support/build.rs",
         "crates/velt_link/src/lib.rs",
         "crates/velt_toolchain/src/zig.rs",
         "crates/veltc/build.rs",
@@ -89,7 +89,7 @@ fn other_changes_check_the_subset() {
     ] {
         assert_eq!(reason(&[path]), None, "{path}");
     }
-    assert!(reason(&["std/json/parse.velt", "crates/velt_rt/src/lib.rs"]).is_some());
+    assert!(reason(&["std/json/parse.velt", "crates/velt_support/src/lib.rs"]).is_some());
 }
 
 #[test]
@@ -335,7 +335,9 @@ fn the_queue_plan_says_whether_an_os_layer_changed() {
     let plan = |paths: &[&str]| Plan::for_paths(&graph, &strings(paths));
     assert_eq!(plan(&["std/json/parse.velt"]).os_layers, None);
     assert_eq!(plan(&["crates/velt_sema/src/lib.rs"]).os_layers, None);
-    assert!(plan(&["crates/velt_rt/src/lib.rs"]).os_layers.is_some());
+    assert!(plan(&["crates/velt_support/src/lib.rs"])
+        .os_layers
+        .is_some());
     assert!(plan(&["std/fs/whole/read.velt"]).os_layers.is_some());
     // A path that selects every check (CI) is a layer too; one that selects everything for
     // other reasons isn't, by itself.
