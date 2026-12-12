@@ -389,7 +389,6 @@ fn velt_dev_calls_the_objects_in_a_library_on_the_runtime_of_velt() {
 }
 
 /// A program that keeps printing a string `trim` made, tagged `v1`.
-#[cfg(not(windows))]
 const WATCHED: &str = r#"function main() {
   const s = "  x" + (process.argv.length > 99 ? "!" : "") + "  ";
   setInterval(() => {
@@ -402,7 +401,6 @@ const WATCHED: &str = r#"function main() {
 /// non-ASCII string whose positions it translated (positions.velt, compiled in) bumped
 /// `STR_EPOCH` as the prebuilt test hook reads it (std/lang/hooks/prebuilt_probe.velt's object,
 /// in the library) and as the program reads it (`true`: one word), and the code unit it read.
-#[cfg(not(windows))]
 const EPOCH_WATCHED: &str = r#"import { epoch, ownEpoch } from "velt/zz_prebuilt";
 
 function codeAt(n: i64): i64 {
@@ -426,12 +424,10 @@ function main() {
 "#;
 
 /// The end of each line of [`EPOCH_WATCHED`].
-#[cfg(not(windows))]
 const ONE_WORD: &str = " true 26085";
 
 /// The test hooks of std/lang/hooks/prebuilt_probe.velt by role, as the module `velt/zz_prebuilt`
 /// of a copied std (no program can name them).
-#[cfg(not(windows))]
 const PROBE: &str = r#"import { hookCall } from "velt/lang/intrinsics";
 import { STR_EPOCH } from "velt/lang/hooks/process_statics";
 
@@ -447,13 +443,10 @@ export function ownEpoch(): u64 {
 "#;
 
 /// What makes `trim` keep the leading blanks, in std/lang/string/trim.velt.
-#[cfg(not(windows))]
 const TRIM_BODY: &str = "return byteSlice(s, start as u64, trailing(s, start, n)";
-#[cfg(not(windows))]
 const TRIM_EDITED: &str = "return byteSlice(s, 0, trailing(s, start, n)";
 
 /// `velt build main.velt` in `dir`, storing the hook objects it misses (std from `std`).
-#[cfg(not(windows))]
 fn fill(dir: &Path, std: &Path) {
     runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
@@ -475,8 +468,6 @@ fn fill(dir: &Path, std: &Path) {
 /// and the program calls the edited `trim` in it, not the first library's. Throughout, the
 /// program (positions.velt compiled in) and the test hook's object in each library use one
 /// `STR_EPOCH` (`velt`'s word), which a string freed before and after each reload bumps.
-/// Windows links no library (velt_link `hook_library.rs`).
-#[cfg(not(windows))]
 #[test]
 fn a_std_edit_reloads_and_the_next_library_replaces_the_first() {
     let tmp = test_dir::TestDir::new();
@@ -548,7 +539,7 @@ fn a_std_edit_reloads_and_the_next_library_replaces_the_first() {
 /// A link of a std state the host has left (an edit undone while it ran) that ends during a check
 /// of the current state changes nothing that check calls: the thread waiting for it only opens
 /// the library. A stand-in linker holds the edited state's link until the check of the undone
-/// state has taken its library, then lets it end. Windows links no library.
+/// state has taken its library, then lets it end. The stand-in is a shell script: Unix only.
 #[cfg(unix)]
 #[test]
 fn a_stale_link_ending_during_a_check_changes_nothing_it_calls() {
@@ -632,7 +623,7 @@ fn a_stale_link_ending_during_a_check_changes_nothing_it_calls() {
 /// process of its own (`velt cache hook-library`), which outlives the host. Ten such starts while
 /// the first link waits (a gated linker: no start finds the library, and their own links wait for
 /// its lock), then ten after it is stored: one link, one library, which every later start loads,
-/// and no temporary directory left. Windows links no library.
+/// and no temporary directory left. The gated linker is a shell script: Unix only.
 #[cfg(unix)]
 #[test]
 fn quick_exits_link_the_library_once_and_leave_nothing_behind() {
