@@ -100,6 +100,38 @@ impl FnLower<'_, '_> {
         self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, bit, cint(0, Ty::U64)))
     }
 
+    /// Whether the value of type `t` at `place` (an `any`'s object, in its write glue) is frozen:
+    /// `None` for a type whose values are never frozen (no test is made).
+    pub(super) fn frozen_test(&mut self, place: &Place, t: TyId) -> Option<Operand> {
+        if !self.cx.freezable(t) || !self.cx.counted(t) {
+            return None;
+        }
+        let p = self.count_ptr(Operand::Copy(place.clone()), t);
+        let c = self.count_place(p);
+        let bit = self.rvalue_temp(
+            Ty::U64,
+            Rvalue::Binary(BinOp::BitAnd, Operand::Copy(c), cint(FROZEN, Ty::U64)),
+        );
+        Some(self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, bit, cint(0, Ty::U64))))
+    }
+
+    /// Branch on `frozen` ([`Self::frozen_test`]), `on_frozen` ending its block; the code after
+    /// this continues where the value is not frozen.
+    pub(super) fn unless_frozen(
+        &mut self,
+        frozen: &Option<Operand>,
+        on_frozen: impl FnOnce(&mut Self),
+    ) {
+        let Some(f) = frozen else {
+            return;
+        };
+        let (yes, no) = (self.new_block(), self.new_block());
+        self.branch(f.clone(), yes, no);
+        self.switch_to(yes);
+        on_frozen(self);
+        self.switch_to(no);
+    }
+
     /// Release one reference to the counted object `p` of a freezable type: `last` runs when it
     /// was the only one (the count without [`FROZEN`] is 1); otherwise the count goes down,
     /// keeping the bit.

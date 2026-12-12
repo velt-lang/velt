@@ -15,6 +15,11 @@
 //! set is closed over the types sharing a value's storage (`object_copies::related`), so a
 //! write through a view type is tested too (`hir::Program::freezable`).
 //!
+//! A write through `any`, or through a record that may be a view of an object an `any` holds,
+//! reaches such a type's objects through its write glue, which tests the mark too (step 2 of
+//! #2623, `velt_vir` `any_set.rs`): the field is not written, and the write site throws the same
+//! `TypeError`.
+//!
 //! Arrays (#3513) are keyed by their element type (`frozen_array.rs`); lowering finds their types.
 //!
 //! A type is freezable when it is an object type without type parameters (not a class, nor an
@@ -54,6 +59,15 @@ impl Ctx<'_> {
             return false;
         };
         self.objects.frozen_keys.contains(&key)
+    }
+
+    /// A write through `any` or a record view in the program's code, in a round with freezable
+    /// types: the module of the errors such a write throws, which lowering calls from the write's
+    /// call site when the write glue finds the object frozen (`velt_vir` `any_set_site.rs`).
+    pub(crate) fn frozen_dynamic_write(&mut self) {
+        if !self.objects.frozen_keys.is_empty() {
+            self.demand_std(velt_common::std_module!(lang_hooks_frozen));
+        }
     }
 
     /// Can values of `t` carry a frozen mark: an object type (module docs)?

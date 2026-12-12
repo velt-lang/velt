@@ -1,0 +1,7 @@
+true Cannot assign to read only property 'a' of object '#<Object>'
+1
+refused Cannot assign to read only property 'b' of object '#<Object>'
+wrote y
+Cannot assign to read only property 'a' of object '#<Object>' ok
+1 x 5 y
+true false

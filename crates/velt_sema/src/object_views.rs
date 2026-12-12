@@ -181,6 +181,7 @@ pub(crate) fn check_frozen_dynamic(cx: &mut Ctx, seen: &[(TyId, Span, Seen)], wr
         return;
     }
     let frozen: Vec<crate::hir::DefId> = cx.objects.frozen_defs.iter().copied().collect();
+    let mut freezable = vec![];
     for &(t, span, how) in seen {
         if !matches!(how, Seen::Dynamic(_)) {
             continue;
@@ -203,10 +204,30 @@ pub(crate) fn check_frozen_dynamic(cx: &mut Ctx, seen: &[(TyId, Span, Seen)], wr
         }) else {
             continue;
         };
+        // A freezable object type's objects keep a frozen mark, which the write glue of `any`
+        // tests (`crate::freezable`): only another write stays an error.
+        let marked = found
+            .map(|d| cx.ty.intern(TyKind::Adt(d, vec![])))
+            .filter(|&ft| cx.may_be_freezable(ft));
         let hit = writes.iter().find(|w| {
             (w.name.is_empty() || names.contains(&w.name))
                 && (w.dynamic || w.ty.is_none_or(|ty| cx.class_of(ty).is_none()))
+                && !marked.is_some_and(|ft| {
+                    w.dynamic
+                        || (w.checkable
+                            && w.ty
+                                .is_some_and(|t| cx.may_be_freezable(t) && related(cx, t, ft)))
+                })
         });
+        // The writes let through are tested from the next round on: the type (and those sharing
+        // its storage, `close_over_views`) becomes freezable.
+        if let (None, Some(ft)) = (hit, marked) {
+            if writes.iter().any(|w| {
+                (w.dynamic || w.checkable) && (w.name.is_empty() || names.contains(&w.name))
+            }) {
+                freezable.push(ft);
+            }
+        }
         if let Some(w) = hit {
             let what = match w.name.is_empty() {
                 true => "a field through `any`".to_string(),
@@ -222,6 +243,14 @@ pub(crate) fn check_frozen_dynamic(cx: &mut Ctx, seen: &[(TyId, Span, Seen)], wr
             );
         }
     }
+    crate::freezable::close_over_views(cx, &freezable);
+}
+
+/// Is write `w` one a frozen mark is tested at, on a freezable type: a field assignment of the
+/// type (`FnCx::frozen_write_check`), or a write through `any` or a record view, whose glue tests
+/// it (`velt_vir` `any_set.rs`)?
+fn checked_write(w: &Write) -> bool {
+    w.dynamic || (w.checkable && w.ty.is_some())
 }
 
 /// Frozen objects seen as a type whose fields can be written (`Copies::frozen`): an
@@ -273,15 +302,13 @@ pub(crate) fn check_frozen(
         // Writes the next round tests against the mark make the type freezable; another write
         // (through `any`, a type parameter, `Object.assign`, …) stays an error.
         let mut checked = false;
-        let hit = hits.find(
-            |w| match freezable && w.checkable && w.ty.is_some() && !w.dynamic {
-                true => {
-                    checked = true;
-                    false
-                }
-                false => true,
-            },
-        );
+        let hit = hits.find(|w| match freezable && checked_write(w) {
+            true => {
+                checked = true;
+                false
+            }
+            false => true,
+        });
         let Some(w) = hit else {
             if checked {
                 found.extend([f.from, f.to]);

@@ -14,7 +14,10 @@
 //! or passes it to the member's setter; otherwise it drops it. Besides `ST_OK` and
 //! `ST_UNSUPPORTED` the status is `ST_MISSING`: the fixed shape has no such member (Node would
 //! add it), or `ST_THREW`: in a program whose calls through `any` throw, a setter threw, and
-//! its error is boxed into `*v` (any_threw.rs), which the write site routes as a call's. A getter without a setter stops in the slot itself with Node's `TypeError`.
+//! its error is boxed into `*v` (any_threw.rs), which the write site routes as a call's, or
+//! `ST_FROZEN`: the field is one of a frozen object's (a freezable type's mark, frozen_mark.rs),
+//! left as it was, and the write site throws Node's `TypeError` (`frozenWriteError`, a runtime
+//! fault a `catch` of that function takes). A getter without a setter stops in the slot itself with Node's `TypeError`.
 //!
 //! What each concrete type takes: fields of class instances and object types (not `readonly`
 //! ones, nor optional fields that keep a present `null` apart), setters, keys of a
@@ -36,6 +39,9 @@ pub(super) const SLOT_SET_INDEX: i128 = 10;
 
 /// The member is not part of the value's fixed shape.
 pub(super) const ST_MISSING: i128 = 3;
+/// The field is one of a frozen object's (`Object.freeze`, #2623, frozen_mark.rs): not written;
+/// the write site throws Node's `TypeError`.
+pub(super) const ST_FROZEN: i128 = 5;
 
 impl FnLower<'_, '_> {
     /// The body of write glue `g` (module docs) for `ty`.
@@ -128,18 +134,24 @@ impl FnLower<'_, '_> {
             .collect();
         let fields = self.member_fields(d);
         let vp = self.any_value_place(data, ty);
+        // A frozen object's fields are not written (`ST_FROZEN`); its setters still run.
+        let frozen = self.frozen_test(&vp, ty);
         for (i, name) in fields.iter().enumerate() {
             if name.starts_with('#') {
                 continue;
             }
             let next = self.on_key(key, name);
             let fty = self.cx.member_ty(ty, i as u32);
+            let writable = !readonly.contains(name) && self.cx.any_unboxable(fty);
+            if writable {
+                self.unless_frozen(&frozen, |s| s.any_set_refuse(v, ST_FROZEN));
+            }
             if let Some((cell, value)) = self.cx.cell_field(ty, i as u32) {
                 self.any_set_cell(v, &vp, ty, i as u32, (fty, cell, value));
                 self.switch_to(next);
                 continue;
             }
-            if readonly.contains(name) || !self.cx.any_unboxable(fty) {
+            if !writable {
                 self.any_set_refuse(v, ST_UNSUPPORTED);
             } else {
                 let val = self.any_set_value(v, fty);

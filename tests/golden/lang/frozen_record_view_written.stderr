@@ -1,0 +1,2 @@
+Uncaught TypeError: Cannot assign to read only property 'a' of object '#<Object>' at
+frozen_record_view_written.velt:11:1
