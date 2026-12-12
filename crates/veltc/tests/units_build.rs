@@ -520,3 +520,32 @@ fn a_build_by_units_lowers_std_functions_that_throw() {
         );
     }
 }
+
+/// Proxy traps that throw the program's errors through std's array methods (the golden
+/// `lang/proxy_member_call_errors.velt`): the app's inference raises what those std functions
+/// throw (`units::raised`), and their definitions take the raised error types. They kept the
+/// error types std's own check gave them, so the program's error was not caught where Node
+/// catches it.
+#[test]
+fn a_build_by_units_lowers_the_error_types_the_program_raises_of_std_functions() {
+    let dir = test_dir::TestDir::new();
+    let golden = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/lang");
+    let src = std::fs::read_to_string(golden.join("proxy_member_call_errors.velt")).unwrap();
+    std::fs::write(dir.path().join("main.velt"), src).unwrap();
+    let built = velt_by_units(dir.path(), &["build", "main.velt", "-o", "main"]);
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    assert!(built.status.success(), "{stderr}");
+    assert!(
+        !stderr.contains("built whole-program"),
+        "lowered by units:\n{stderr}"
+    );
+    let exe = dir
+        .path()
+        .join(format!("main{}", std::env::consts::EXE_SUFFIX));
+    let ran = no_window::command(exe).output().unwrap();
+    let want = std::fs::read_to_string(golden.join("proxy_member_call_errors.out")).unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout).replace("\r\n", "\n"),
+        want.replace("\r\n", "\n")
+    );
+}
