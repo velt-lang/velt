@@ -102,6 +102,7 @@ pub(crate) fn static_data(
     data: &vir::StaticData,
     how: StaticDefinition,
     wide_pointer_slots: bool,
+    coff: bool,
 ) -> CodegenResult<String> {
     // A C variable: a C library defines it, with default visibility, and nothing is known of
     // its contents. Every unit that uses it declares it.
@@ -116,11 +117,15 @@ pub(crate) fn static_data(
     // velt_common `std_hooks/prebuilt.rs` "State"): reached through the GOT, with default
     // visibility, as C reaches an `extern` variable, so that the object also links into a shared
     // library whose word the loader finds in `velt` (veltc `std_cache/prebuilt_jit.rs`). A
-    // static link relaxes the GOT load back to the word's address.
+    // static link relaxes the GOT load back to the word's address. On Windows (`coff`) the
+    // library's loader fills in its import address table, which a `dllimport` global is read
+    // through (velt_link `hook_library.rs`); a static link makes that slot itself, pointing at
+    // the program's word.
     if data.mutable.is_some() && data.linkage == vir::Linkage::Import {
         return Ok(format!(
-            "{} = external global [{} x i8], align {}\n",
+            "{} = external {}global [{} x i8], align {}\n",
             names[index],
+            if coff { "dllimport " } else { "" },
             data.bytes.len().max(1),
             data.align.max(1)
         ));
