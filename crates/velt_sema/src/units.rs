@@ -290,6 +290,34 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
 /// every std module. One check at a time per process uses stubs (the driver's).
 static STUBS_REFUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// The import specifiers each module of the program's own load resolved, by module path: given
+/// by the driver ([`set_program_load`]) for a check by units that loads all of std because no unit
+/// on disk serves it. That load resolves re-exports of std's modules that only std modules the
+/// program doesn't load ask a name of; the modules the program loads (`lazy_std::import_closure`)
+/// are those its own load has, as with std's unit from disk.
+static PROGRAM_LOAD: std::sync::Mutex<Option<std::sync::Arc<ProgramLoad>>> =
+    std::sync::Mutex::new(None);
+
+/// Each module's import specifiers its load resolved, by module path ([`set_program_load`]).
+type ProgramLoad = rustc_hash::FxHashMap<String, Vec<String>>;
+
+/// What the program's own load resolved of each module's imports (by path: the specifiers),
+/// before the check loaded all of std; `None` for a check whose load is the program's own (with
+/// stubs of the rest of std) or that has all of std from the start. One check by units at a time
+/// per process (the driver's).
+pub fn set_program_load(imports: Option<rustc_hash::FxHashMap<String, Vec<String>>>) {
+    let mut kept = PROGRAM_LOAD.lock().unwrap_or_else(|e| e.into_inner());
+    *kept = imports.map(std::sync::Arc::new);
+}
+
+/// [`set_program_load`]'s imports, when the driver gave them.
+pub(crate) fn program_load() -> Option<std::sync::Arc<ProgramLoad>> {
+    PROGRAM_LOAD
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
 /// Refuse this check with stubs of std's modules, for `why`.
 pub(crate) fn refuse_stubs(why: &str) {
     eprintln!("velt-units: std loaded whole: {why}");
