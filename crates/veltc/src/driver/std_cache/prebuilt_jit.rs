@@ -2,7 +2,8 @@
 //! would link, linked into one shared library that the JIT host loads; the program's code calls
 //! their entry points there (velt_codegen_cl `hook_libraries.rs`), so the modules are compiled
 //! into no program. The library calls the mimalloc inside `velt`, which exports its functions
-//! for it (veltc `build.rs`): one allocator.
+//! for it (veltc `build.rs`): one allocator. On Windows the library is a DLL that imports them,
+//! and the process statics' words, from `velt.exe` (the list: src/dev/velt.def).
 //!
 //! **Which modules.** Those whose object keeps no thread-local value (no `tls` line in its
 //! manifest): the program defines those (module docs of `prebuilt`), and the loader can't resolve

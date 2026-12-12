@@ -12,7 +12,7 @@
 #
 # STD is the std both sides read (VELT_STD). WORK is a scratch directory; its contents are
 # replaced. Needs python3 (the app generator) and clang (the hook objects). Runs on Linux and
-# macOS, and on Windows under Git Bash (where neither side loads a library).
+# macOS, and on Windows under Git Bash (a library there since #4281: a DLL importing from velt.exe).
 set -euo pipefail
 BASE=$1
 HEAD=$2
