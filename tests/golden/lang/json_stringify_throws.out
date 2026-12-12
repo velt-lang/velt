@@ -26,3 +26,9 @@ Error: trap
 Error: second 2
 TypeError
 [1,{"a":[{"b":{"name":"end","next":null}}]}]
+toJSON true
+any true
+class true
+changed
+getter true
+trap true

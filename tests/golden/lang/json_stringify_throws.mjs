@@ -262,3 +262,58 @@ try {
   console.log((e).name);
 }
 console.log(JSON.stringify([1, { a: [{ b: new Node1("end") }] }]));
+
+// What the catch gets is the object the program threw, from each kind of code a write runs.
+const kept = new Error("kept");
+class KeptJson {
+  toJSON() {
+    throw kept;
+  }
+}
+class OwnErr {
+  tag = "own";
+}
+const own = new OwnErr();
+class OwnJson {
+  toJSON() {
+    throw own;
+  }
+}
+try {
+  JSON.stringify({ a: new KeptJson() });
+} catch (e) {
+  console.log("toJSON", e === kept);
+}
+try {
+  const v = { a: new KeptJson() };
+  JSON.stringify(v);
+} catch (e) {
+  console.log("any", e === kept);
+}
+try {
+  JSON.stringify([new OwnJson()]);
+} catch (e) {
+  console.log("class", e === own);
+  own.tag = "changed";
+  console.log(e.tag);
+}
+const getterThrows = {
+  get a() {
+    throw kept;
+  },
+};
+try {
+  JSON.stringify(getterThrows);
+} catch (e) {
+  console.log("getter", e === kept);
+}
+const trapThrows = new Proxy({ a: 1 }, {
+  get(_t, _k) {
+    throw kept;
+  },
+});
+try {
+  JSON.stringify(trapThrows);
+} catch (e) {
+  console.log("trap", e === kept);
+}

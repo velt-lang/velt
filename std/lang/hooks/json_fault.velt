@@ -6,7 +6,7 @@
 // (velt_common `std_hooks::text_faults`, #4372): a `catch` of the function that calls
 // `JSON.stringify` takes it; anywhere else it ends the program with Node's `Uncaught …` report.
 
-import { noInline, rawAlloc, rawFree, slotPut, slotTake } from "velt/lang/intrinsics";
+import { noInline, rawAlloc, rawFree, slotStore, slotTake } from "velt/lang/intrinsics";
 import { JSON_DEPTH, JSON_FAULTED } from "velt/encoding/json/deep";
 
 /** An object that contains itself. */
@@ -42,9 +42,11 @@ export function jsonThrew(e: any): void {
     return;
   }
   const p = rawAlloc(ANY_BYTES);
-  // SAFETY: `p` came from `rawAlloc` with room for an `any`, holding none yet.
+  // SAFETY: `p` came from `rawAlloc` with room for an `any`, holding none yet. The error is
+  // stored as it is, not transferred (`slotPut` copies for another thread): this thread takes
+  // it back, and the program's `catch` gets the object it threw.
   unsafe {
-    slotPut<any>(p, e);
+    slotStore<any>(p, e);
   }
   jsonFault(p as u64);
 }

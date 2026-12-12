@@ -203,7 +203,9 @@ impl FnLower<'_, '_> {
         let callee = vir::Callee::Func(fid);
         // A frozen write's error, `ToString`'s or `JSON.stringify`'s, outside typed throw sets
         // (frozen_mark.rs): the call's own, not its arguments'.
+        let json = velt_common::std_hooks::is_json_fault(&f.name);
         let r = match self.fault_call(&f.name) {
+            true if json => self.json_fault(|lw| lw.finish_call(callee, argv, ret, throws)),
             true => self.frozen_fault(|lw| lw.finish_call(callee, argv, ret, throws)),
             false => self.finish_call(callee, argv, ret, throws),
         };

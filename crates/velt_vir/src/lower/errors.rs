@@ -9,6 +9,7 @@ use std::rc::Rc;
 
 use velt_sema::hir::{self, LocalId, TyId, TyKind};
 
+use super::frozen_mark::UncaughtVia;
 use super::operand::proj;
 use super::{cint, ice, unit, FnLower, ScopeKind};
 use crate::vir::{self, Operand, Place, Proj, Rvalue, Ty};
@@ -88,7 +89,10 @@ impl FnLower<'_, '_> {
             _ => Place::local(self.copy_to_temp(err, vt)),
         };
         // A frozen write's error: the report is out of line (frozen_mark.rs `frozen_fault`).
-        if self.uncaught_glue {
+        if self.uncaught_glue != UncaughtVia::Inline {
+            if self.uncaught_glue == UncaughtVia::StdErrorGlue && from == self.cx.any_ty() {
+                return self.uncaught_std_error(p);
+            }
             let at = self.addr(p);
             let f = self
                 .cx
