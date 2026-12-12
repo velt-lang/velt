@@ -217,6 +217,8 @@ pub struct Session {
     pub std_files: Vec<velt_common::FileId>,
     /// The key std's unit is kept on disk under, found once (`units_key::units_std_key`).
     pub units_key: Option<u64>,
+    /// Every std file below the std root, listed once (`all_std::std_files_once`).
+    pub std_file_list: Option<(PathBuf, Vec<PathBuf>)>,
     /// The last load has stubs of the std it doesn't reach (`all_std::load`).
     pub stubbed: bool,
     /// All loaded source files.

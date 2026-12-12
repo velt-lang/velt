@@ -133,7 +133,7 @@ pub(crate) fn add_stubs(
     })?;
     // Each std file by the module it is the file of.
     let mut file_of: std::collections::HashMap<String, PathBuf> = Default::default();
-    for file in std_files(&std)? {
+    for file in std_files_once(sess, &std)? {
         if let Ok(rel) = file.strip_prefix(&std) {
             let rel = rel.to_string_lossy().replace('\\', "/");
             let path = format!("std/{}", velt_loader::module_path(&rel));
@@ -176,6 +176,22 @@ pub(crate) fn add_stubs(
         });
     }
     Ok(true)
+}
+
+/// [`std_files`] of `std`, listed once per session: a check by units reads the list for its
+/// key and for its stubs.
+pub(crate) fn std_files_once(
+    sess: &mut super::Session,
+    std: &Path,
+) -> Result<Vec<PathBuf>, BuildError> {
+    if let Some((root, files)) = &sess.std_file_list {
+        if root == std {
+            return Ok(files.clone());
+        }
+    }
+    let files = std_files(std)?;
+    sess.std_file_list = Some((std.to_path_buf(), files.clone()));
+    Ok(files)
 }
 
 /// Every file of the standard library at `std` (its tests and its import map aside), sorted.
