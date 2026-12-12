@@ -2,13 +2,15 @@
 //! of a sync-or-async callback): as in JS a promise member is the result itself and any other
 //! value is resolved into one. Lowered as a `match` on `x` whose arms all give the one
 //! `Promise<T, E>`: `T` from the type argument or the expected type, else the union of the
-//! promises' payloads and the other members (as for `await`, `await_union.rs`).
+//! promises' payloads and the other members (as for `await`, `await_union.rs`). An optional
+//! such union (`A | Promise<A>` where `A` holds `null`) resolves its nothing as a value.
 
 use velt_common::{Diagnostic, Span};
 
+use super::super::LocalKind;
 use crate::body::FnCx;
 use crate::ctx::Item;
-use crate::hir::{self, TyId};
+use crate::hir::{self, ExprKind as H, PatKind as P, TyId, UseMode};
 
 impl FnCx<'_, '_> {
     /// The promise `Promise.resolve(h)` gives when `h` is a union with a promise member, with
@@ -19,49 +21,20 @@ impl FnCx<'_, '_> {
         value: Option<TyId>,
         span: Span,
     ) -> Result<hir::Expr, hir::Expr> {
-        let Some(members) = self
-            .cx
-            .union_def(h.ty)
-            .and_then(|_| self.cx.union_members(h.ty))
-        else {
+        if let Some(inner) = self.cx.ty.opt_payload(h.ty) {
+            return self.resolve_optional_union(h, inner, value, span);
+        }
+        let Some(members) = self.promise_members(h.ty) else {
             return Err(h);
         };
-        if !members
-            .iter()
-            .any(|m| self.cx.ty.promise_payload(*m).is_some())
-        {
-            return Err(h);
-        }
         let Some(Item::Def(d)) = self.cx.prelude.get("promiseResolve").cloned() else {
             return Err(h);
         };
-        let never = self.cx.ty.never;
-        let (mut values, mut errors) = (vec![], vec![]);
-        for m in &members {
-            let v = self.cx.ty.promise_payload(*m).unwrap_or(*m);
-            if v != never && !values.contains(&v) {
-                values.push(v);
-            }
-            match self.cx.ty.promise_error(*m) {
-                Some(e) if e != never && !errors.contains(&e) => errors.push(e),
-                _ => {}
-            }
-        }
-        let t = match value {
-            Some(t) => t,
-            None if values.len() <= 1 => values.first().copied().unwrap_or(never),
-            None => self.cx.union_of(&values, false, span),
-        };
-        let e = match errors.as_slice() {
-            [] => never,
-            [e] => *e,
-            _ => self.cx.union_of(&errors, false, span),
-        };
-        let error = self.cx.ty.error;
-        if t == error || e == error {
+        let Some((t, e)) = self.resolved_types(&members, value, None, span) else {
             return Err(h);
-        }
+        };
         let target = self.cx.ty.promise_rejecting(t, e);
+        let never = self.cx.ty.never;
         // A promise of another payload type is not converted (its value would be read as `t`).
         let other = members.iter().find(|m| {
             self.cx
@@ -93,6 +66,122 @@ impl FnCx<'_, '_> {
                 self.unsupported_resolve(m, t, span)
             }
         })
+    }
+
+    /// The members of the union `ty` when one of them is a promise.
+    fn promise_members(&mut self, ty: TyId) -> Option<Vec<TyId>> {
+        let members = self
+            .cx
+            .union_def(ty)
+            .and_then(|_| self.cx.union_members(ty))?;
+        members
+            .iter()
+            .any(|m| self.cx.ty.promise_payload(*m).is_some())
+            .then_some(members)
+    }
+
+    /// The `T` and `E` of the `Promise<T, E>` that resolving a value of the union `members`
+    /// (and `nothing`) gives: `T` is `value` when asked for, else the payloads and the other
+    /// members; `None` for an error type.
+    fn resolved_types(
+        &mut self,
+        members: &[TyId],
+        value: Option<TyId>,
+        nothing: Option<hir::Nothing>,
+        span: Span,
+    ) -> Option<(TyId, TyId)> {
+        let never = self.cx.ty.never;
+        let (mut values, mut errors) = (vec![], vec![]);
+        for m in members {
+            let v = self.cx.ty.promise_payload(*m).unwrap_or(*m);
+            if v != never && !values.contains(&v) {
+                values.push(v);
+            }
+            match self.cx.ty.promise_error(*m) {
+                Some(e) if e != never && !errors.contains(&e) => errors.push(e),
+                _ => {}
+            }
+        }
+        let t = match value {
+            Some(t) => t,
+            None if values.len() <= 1 && nothing.is_none() => {
+                values.first().copied().unwrap_or(never)
+            }
+            None => self.cx.union_with(&values, nothing, span),
+        };
+        let e = match errors.as_slice() {
+            [] => never,
+            [e] => *e,
+            _ => self.cx.union_of(&errors, false, span),
+        };
+        let error = self.cx.ty.error;
+        (t != error && e != error).then_some((t, e))
+    }
+
+    /// `Promise.resolve(h)` of an optional union with a promise member (`A | Promise<A>` where
+    /// `A` holds `null`): `match (h) { null => Promise.resolve(null), Some(u) =>
+    /// Promise.resolve(u) }`, both a `Promise<T, E>` with `T` holding the nothing.
+    fn resolve_optional_union(
+        &mut self,
+        h: hir::Expr,
+        inner: TyId,
+        value: Option<TyId>,
+        span: Span,
+    ) -> Result<hir::Expr, hir::Expr> {
+        let Some(members) = self.promise_members(inner) else {
+            return Err(h);
+        };
+        let Some(Item::Def(d)) = self.cx.prelude.get("promiseResolve").cloned() else {
+            return Err(h);
+        };
+        let nothing = self.cx.ty.nothing_of(h.ty);
+        let Some((t, e)) = self.resolved_types(&members, value, nothing, span) else {
+            return Err(h);
+        };
+        if self.cx.ty.opt_payload(t).is_none() {
+            // The nothing has no place in the `T` asked for: the plain path reports it.
+            return Err(h);
+        }
+        let target = self.cx.ty.promise_rejecting(t, e);
+        let sty = h.ty;
+        let mode = if self.cx.is_copy(inner) {
+            UseMode::Copy
+        } else {
+            UseMode::Move
+        };
+        let b = self.new_local("<resolved>", inner, false, span, LocalKind::Bind);
+        let bind = self.pat(P::Binding(b, mode), inner, span);
+        let read = self.mk(H::Local(b, mode), inner, span);
+        let some = match self.resolve_promise_union(read, Some(t), span) {
+            Ok(p) => p,
+            Err(_) => return Ok(self.unsupported_resolve(inner, t, span)),
+        };
+        let null = self.mk(H::Lit(hir::Lit::Null), t, span);
+        let mut report = |s: &mut Self, _: &str, expected: TyId, found: &hir::Expr| {
+            s.report_mismatch(expected, found);
+        };
+        let call = self.call_checked(d, vec![null], span, &mut report);
+        let none = match self.try_coerce(call, target) {
+            Ok(n) => n,
+            Err(_) => return Ok(self.unsupported_resolve(sty, t, span)),
+        };
+        let arms = vec![
+            hir::Arm {
+                pat: self.pat(P::None, sty, span),
+                guard: None,
+                body: none,
+            },
+            hir::Arm {
+                pat: self.pat(P::Some(Box::new(bind)), sty, span),
+                guard: None,
+                body: some,
+            },
+        ];
+        let kind = H::Match {
+            scrutinee: Box::new(h),
+            arms,
+        };
+        Ok(self.mk(kind, target, span))
     }
 
     fn unsupported_resolve(&mut self, m: TyId, t: TyId, span: Span) -> hir::Expr {

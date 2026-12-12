@@ -1,0 +1,42 @@
+// `Promise.resolve(x)` of an `x: A | Promise<A>` where `A` holds `null` or `undefined` (#4801):
+// a promise member is the result itself and any other value, the nothing included, is
+// resolved into one, so the call is a `Promise<A>` as in TypeScript.
+class VN {
+  t = "vn";
+}
+type A = string | number | VN | null;
+type B = string | boolean | undefined;
+async function g(n: number): Promise<A> {
+  return n > 1 ? n : n > 0 ? new VN() : null;
+}
+async function h(): Promise<B> {
+  return undefined;
+}
+function f(x: A | Promise<A>): Promise<A> {
+  return Promise.resolve(x);
+}
+function infer(x: B | Promise<B>) {
+  return Promise.resolve(x);
+}
+function show(a: A): string {
+  if (a === null) return "null";
+  if (a instanceof VN) return "VN " + a.t;
+  return typeof a + " " + a;
+}
+async function main() {
+  console.log(show(await f(g(5))));
+  console.log(show(await f(g(1))));
+  console.log(show(await f(g(0))));
+  console.log(show(await f("s")));
+  console.log(show(await f(null)));
+  console.log(show(await f(7)));
+  const r = await infer(h());
+  console.log(r === undefined ? "undefined" : r);
+  const s = await infer(true);
+  console.log(s === undefined ? "undefined" : s);
+  const u = await infer(undefined);
+  console.log(u === undefined ? "undefined" : u);
+  const n = await f(g(9));
+  if (typeof n === "number") console.log(n + 1);
+}
+main();
