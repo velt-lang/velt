@@ -318,6 +318,9 @@ pub(crate) struct FnInfo<'m> {
     pub mutated_through: Vec<(String, Span)>,
     /// `mutated_captures` was not empty when the closure was checked (`changes_held`).
     pub assigns_capture: bool,
+    /// Its declaration's result is written `this` ([`FnInfo::returns_this`], read without the
+    /// declaration).
+    pub ret_this: bool,
 }
 
 impl<'m> FnInfo<'m> {
@@ -331,6 +334,8 @@ impl<'m> FnInfo<'m> {
             Some(FnSource::Decl(decl)) => decl.sig.generator.clone(),
             _ => None,
         };
+        self.ret_this = matches!(source, Some(FnSource::Decl(d))
+            if d.sig.ret.as_ref().is_some_and(is_this_type));
         self.source = crate::units::codec::lazy_source::LazySource::ready(source);
     }
 }
@@ -389,10 +394,7 @@ impl FnInfo<'_> {
         if self.inherits_this {
             return true;
         }
-        let Some(FnSource::Decl(d)) = self.source.get() else {
-            return false;
-        };
-        self.kind == FnKind::Method && d.sig.ret.as_ref().is_some_and(is_this_type)
+        self.kind == FnKind::Method && self.ret_this
     }
 }
 

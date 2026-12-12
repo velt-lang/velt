@@ -169,6 +169,7 @@ pub(crate) fn fn_placeholder<'m>(
         modified_params: 0,
         modified_captures: 0,
         lent_fn_params: 0,
+        ret_this: false,
     };
     info.set_source(source);
     info
