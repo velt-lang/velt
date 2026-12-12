@@ -85,6 +85,8 @@ mod stdout_hooks;
 mod inspect_hooks;
 #[macro_use]
 mod ffi_hooks;
+#[macro_use]
+mod fault_variant_hooks;
 pub use module_hooks::BLOCKS_MODULE_ENTRY;
 
 /// The off-task hub's module (std/lang/hooks/share_off.velt): its hooks are live only once the
@@ -92,7 +94,7 @@ pub use module_hooks::BLOCKS_MODULE_ENTRY;
 pub const SHARE_OFF_MODULE_ENTRY: &str = "lang_hooks_share_off";
 
 // The table: these rows, then each `*_hooks.rs` file's (the `with_*_hooks!` chain), to `hooks!`.
-with_ffi_hooks! {
+with_fault_variant_hooks! {
     // array.velt: array constructors.
     /// `new Array<T>(n).fill(v)` (`velt_sema` `array_ctor.rs`).
     array_filled => lang_hooks_array, "arrayFilled", sig(<A>(f64, &A) -> [A]);
@@ -784,9 +786,11 @@ mod scheduler;
 pub use scheduler::{std_scheduler, SCHEDULER_ENV, SCHED_EXTERNS, SCHED_UNREF_DUE};
 mod lookup;
 pub use lookup::{find, is_lowered};
+mod fault_variants;
 mod on_demand;
 pub mod prebuilt;
 mod text_faults;
+pub use fault_variants::{fault_variant, FAULT_VARIANTS};
 pub use on_demand::*;
 pub use text_faults::{is_text_fault, TEXT_FAULTS};
 

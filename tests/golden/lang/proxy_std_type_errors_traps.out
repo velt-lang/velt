@@ -1,0 +1,5 @@
+caller caught trap true
+own caught trap true
+both caught true TypeError: 'deleteProperty' on proxy: trap returned falsish for property 'n'
+both trap caught true Error: no m
+end

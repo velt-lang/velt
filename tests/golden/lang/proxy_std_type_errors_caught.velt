@@ -1,0 +1,110 @@
+// The TypeErrors std raises itself for `Proxy` and `Reflect` reach a `catch` of the function
+// making the call, as in Node (#3917): a `deleteProperty` trap answering `false` (a name, a key,
+// a symbol constant), a `set` trap answering `false` to a symbol constant's write, `Reflect` on
+// a value that is no object, a descriptor with both accessors and a value, and `new Proxy` of a
+// target or handler that is no object. (Elsewhere the program stops: proxy_delete_falsish.velt;
+// with a trap's own errors: proxy_std_type_errors_traps.velt.) The Node twin is
+// proxy_std_type_errors_caught.mjs.
+const KEY = Symbol("k");
+
+function show(label: string, e: any): void {
+  console.log(label, e instanceof TypeError, `${e}`);
+}
+
+function deleteFalsish(): void {
+  const p: any = new Proxy({ n: 1 }, {
+    deleteProperty(t, k) {
+      return false;
+    },
+  });
+  try {
+    delete p.n;
+  } catch (e) {
+    show("delete", e);
+  }
+  const k: any = "n";
+  try {
+    delete p[k];
+  } catch (e) {
+    show("delete key", e);
+  }
+  try {
+    delete p[KEY];
+  } catch (e) {
+    show("delete symbol", e);
+  }
+}
+
+function symbolSet(): void {
+  const p: any = new Proxy({}, {
+    set(t, k, v, r) {
+      return false;
+    },
+  });
+  try {
+    p[KEY] = 1;
+  } catch (e) {
+    show("symbol set", e);
+  }
+}
+
+function reflectNonObject(): void {
+  const t: any = 1;
+  try {
+    Reflect.ownKeys(t);
+  } catch (e) {
+    show("ownKeys", e);
+  }
+  try {
+    Reflect.getOwnPropertyDescriptor(t, "x");
+  } catch (e) {
+    show("getOwnPropertyDescriptor", e);
+  }
+  const n: any = null;
+  try {
+    Reflect.deleteProperty(n, "x");
+  } catch (e) {
+    show("deleteProperty", e);
+  }
+  try {
+    Reflect.defineProperty(n, "x", { value: 1 });
+  } catch (e) {
+    show("defineProperty", e);
+  }
+}
+
+function descriptorBoth(): void {
+  const p: any = new Proxy({}, {});
+  const d: any = { get: () => 1, value: 2 };
+  try {
+    Reflect.defineProperty(p, "x", d);
+  } catch (e) {
+    show("descriptor", e);
+  }
+}
+
+function newProxy(): void {
+  const t: any = 1;
+  const h: any = {};
+  try {
+    new Proxy(t, h);
+  } catch (e) {
+    show("new Proxy target", e);
+  }
+  const o: any = {};
+  const nh: any = null;
+  try {
+    new Proxy(o, nh);
+  } catch (e) {
+    show("new Proxy handler", e);
+  }
+}
+
+function main(): void {
+  deleteFalsish();
+  symbolSet();
+  reflectNonObject();
+  descriptorBoth();
+  newProxy();
+  console.log("end");
+}
