@@ -97,6 +97,8 @@ mkdir -p "$out/bin" "$out/lib" "$out/std" "$out/share/velt/lldb" "$out/share/vel
 
 cp "$release/velt" "$release/velt-launcher" "$out/bin/"
 cp "$release/libvelt_support.a" "$release/$shared_rt" "$out/lib/"
+# The archive's compiler_builtins includes LLVM's compiler-rt (NOTICE): its license beside it.
+cp "$repo/crates/velt_link/kit/licenses/LLVM-LICENSE.txt" "$out/lib/LICENSE-LLVM.txt"
 cp "$repo/crates/velt_rt/NATIVE_LIBS.md" "$out/lib/"
 # Where `velt` looks for it beside the toolchain (crates/velt_link: find_runtime_lib_for).
 mkdir -p "$out/lib/wasm32-unknown-unknown"
@@ -108,6 +110,7 @@ cp "$wasi_libc/libc.a" "$out/lib/wasm32-unknown-unknown/"
 licenses="$repo/crates/velt_link/kit/licenses"
 cp "$licenses/wasi-libc-LICENSE.txt" "$out/lib/wasm32-unknown-unknown/LICENSE-wasi-libc.txt"
 cp "$licenses/musl-COPYRIGHT.txt" "$out/lib/wasm32-unknown-unknown/COPYRIGHT"
+cp "$licenses/LLVM-LICENSE.txt" "$out/lib/wasm32-unknown-unknown/LICENSE-LLVM.txt"
 cp "$repo/editors/lldb/velt_lldb.py" "$out/share/velt/lldb/"
 # The programs `velt cache warm` compiles std into the build cache with.
 # (A loop over the list, not a pipe, so a missing program fails the script under `set -e`.)
@@ -175,7 +178,7 @@ if [ "$bundled" = 1 ]; then
     rm -rf "$packs"
     mkdir -p "$packs"
     cp -R "$out/lib/targets/$host" "$packs/$host"
-    cp "$release/libvelt_support.a" "$packs/$host/"
+    cp "$release/libvelt_support.a" "$out/lib/LICENSE-LLVM.txt" "$packs/$host/"
     if [ "$musl" = 1 ]; then
         "$release/velt-kit" build --target "$musl_target" --lld "$out/lib/velt/lld" \
             --runtime "$target_dir/$musl_target/release/libvelt_support.a" --out "$packs/$musl_target"
@@ -192,6 +195,7 @@ if [ "$bundled" = 1 ]; then
             "$wasi_libc/libc.a" "$wasi_pack/"
         cp "$repo/crates/velt_link/kit/licenses/wasi-libc-LICENSE.txt" "$wasi_pack/LICENSE-wasi-libc.txt"
         cp "$repo/crates/velt_link/kit/licenses/musl-COPYRIGHT.txt" "$wasi_pack/COPYRIGHT"
+        cp "$repo/crates/velt_link/kit/licenses/LLVM-LICENSE.txt" "$wasi_pack/LICENSE-LLVM.txt"
     fi
     for pack in "$packs"/*; do
         triple=$(basename "$pack")
