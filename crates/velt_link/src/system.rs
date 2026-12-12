@@ -29,7 +29,7 @@ pub(crate) struct Platform {
 }
 
 const WINDOWS: Platform = Platform {
-    runtime_lib_name: "velt_rt.lib",
+    runtime_lib_name: "velt_support.lib",
     // Rust links the dynamic CRT (/MD) by default on msvc → msvcrt.lib (which pulls in
     // vcruntime.lib + ucrt.lib via /DEFAULTLIB directives).
     native_libs: &[
@@ -69,7 +69,7 @@ const WINDOWS: Platform = Platform {
 };
 
 const LINUX: Platform = Platform {
-    runtime_lib_name: "libvelt_rt.a",
+    runtime_lib_name: "libvelt_support.a",
     native_libs: &[
         "-lgcc_s",
         "-lutil",
@@ -86,7 +86,7 @@ const LINUX: Platform = Platform {
 };
 
 const MACOS: Platform = Platform {
-    runtime_lib_name: "libvelt_rt.a",
+    runtime_lib_name: "libvelt_support.a",
     // rustc's list minus `-lSystem`: `cc` always links libSystem, and passing it again makes
     // ld64 print "ignoring duplicate libraries" into every link error.
     native_libs: &["-liconv", "-lc", "-lm"],
@@ -274,7 +274,7 @@ mod tests {
         let req = LinkRequest {
             target: "x86_64-pc-windows-msvc",
             objects: &[],
-            runtime_lib: Path::new("velt_rt.lib"),
+            runtime_lib: Path::new("velt_support.lib"),
             output: Path::new("out.exe"),
             release: true,
             native: &[],
@@ -380,7 +380,7 @@ mod tests {
         let req = LinkRequest {
             target: "x86_64-pc-windows-msvc",
             objects: &objs,
-            runtime_lib: Path::new("velt_rt.lib"),
+            runtime_lib: Path::new("velt_support.lib"),
             output: Path::new("out.exe"),
             release: false,
             native: &[],
@@ -396,14 +396,17 @@ mod tests {
         assert!(a.contains(&"/DEBUG".to_string()));
         assert!(a.contains(&"msvcrt.lib".to_string()));
         let pos = |s: &str| a.iter().position(|x| x == s).unwrap();
-        assert!(pos("main.obj") < pos("velt_rt.lib") && pos("velt_rt.lib") < pos("kernel32.lib"));
+        assert!(
+            pos("main.obj") < pos("velt_support.lib")
+                && pos("velt_support.lib") < pos("kernel32.lib")
+        );
 
         let req = LinkRequest {
             release: true,
             native: &[],
             c_libs: &[],
             target: "x86_64-unknown-linux-gnu",
-            runtime_lib: Path::new("libvelt_rt.a"),
+            runtime_lib: Path::new("libvelt_support.a"),
             output: Path::new("out"),
             ..req
         };
@@ -442,7 +445,7 @@ mod tests {
             !mac.iter().any(|a| a == "-framework" || a == "-liconv"),
             "{mac:?}"
         );
-        let mac = args("aarch64-apple-darwin", "/t/libvelt_rt.a");
+        let mac = args("aarch64-apple-darwin", "/t/libvelt_support.a");
         assert!(mac.contains(&"-liconv".to_string()), "{mac:?}");
         // Frameworks only a package needs are the package's (its bundle's system libraries).
         assert!(!mac.iter().any(|a| a == "-framework"), "{mac:?}");
@@ -450,7 +453,7 @@ mod tests {
         let linux = args("x86_64-unknown-linux-gnu", "/t/libvelt_rt_shared.so");
         assert!(linux.contains(&"-lm".to_string()) && linux.contains(&"-lc".to_string()));
         assert!(!linux.contains(&"-lpthread".to_string()), "{linux:?}");
-        let linux = args("x86_64-unknown-linux-gnu", "/t/libvelt_rt.a");
+        let linux = args("x86_64-unknown-linux-gnu", "/t/libvelt_support.a");
         assert!(linux.contains(&"-lpthread".to_string()), "{linux:?}");
 
         let win = args("x86_64-pc-windows-msvc", "C:/t/velt_rt_shared.dll.lib");
@@ -466,7 +469,7 @@ mod tests {
         ] {
             assert!(win.contains(&lib.to_string()), "{win:?}");
         }
-        let win = args("x86_64-pc-windows-msvc", "C:/t/velt_rt.lib");
+        let win = args("x86_64-pc-windows-msvc", "C:/t/velt_support.lib");
         assert!(win.contains(&"ws2_32.lib".to_string()), "{win:?}");
     }
 
@@ -485,20 +488,20 @@ mod tests {
                 release: false,
                 native: &[],
                 c_libs: &[],
-                helpers_lib: Some(Path::new("/t/libvelt_rt.a")),
+                helpers_lib: Some(Path::new("/t/libvelt_support.a")),
             };
             let a = unix_args(&req, TargetOs::Linux);
             a.iter().map(|s| s.to_string_lossy().into_owned()).collect()
         };
         let pos = |a: &[String], item: &str| a.iter().position(|x| x == item);
         let a = args("/t/libvelt_rt_shared.so");
-        let at = pos(&a, "/t/libvelt_rt.a").expect("the helpers archive");
+        let at = pos(&a, "/t/libvelt_support.a").expect("the helpers archive");
         assert!(pos(&a, "hook.o").unwrap() < at, "{a:?}");
         assert!(pos(&a, "-lvelt_rt_shared").unwrap() < at, "{a:?}");
         assert!(pos(&a, "-lm").unwrap() < at, "{a:?}");
         assert!(pos(&a, "-lc").unwrap() < at, "{a:?}");
-        let fixed = args("/t/other/libvelt_rt.a");
-        assert_eq!(pos(&fixed, "/t/libvelt_rt.a"), None, "{fixed:?}");
+        let fixed = args("/t/other/libvelt_support.a");
+        assert_eq!(pos(&fixed, "/t/libvelt_support.a"), None, "{fixed:?}");
     }
 
     /// On macOS a link against the shared runtime names no helpers archive: the shared runtime
@@ -514,13 +517,13 @@ mod tests {
             release: false,
             native: &[],
             c_libs: &[],
-            helpers_lib: Some(Path::new("/t/libvelt_rt.a")),
+            helpers_lib: Some(Path::new("/t/libvelt_support.a")),
         };
         let a: Vec<String> = (unix_args(&req, TargetOs::MacOs).iter())
             .map(|s| s.to_string_lossy().into_owned())
             .collect();
         assert!(a.iter().any(|x| x == "-lvelt_rt_shared"), "{a:?}");
-        assert!(!a.iter().any(|x| x == "/t/libvelt_rt.a"), "{a:?}");
+        assert!(!a.iter().any(|x| x == "/t/libvelt_support.a"), "{a:?}");
     }
 }
 

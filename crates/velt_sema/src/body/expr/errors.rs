@@ -114,6 +114,10 @@ impl FnCx<'_, '_> {
         calls_any: super::catch_any::AnyTry,
         span: Span,
     ) -> (Option<LocalId>, hir::Block) {
+        if let (crate::units::Stage::Std, Some(d)) = (self.cx.units_stage, self.body_def) {
+            let caught = &mut self.cx.unit_sums.caught;
+            caught.entry(d).or_default().extend(srcs.iter().cloned());
+        }
         let ety = self.catch_type(srcs.clone(), span);
         let ety = self.not_fn_catch_type(ety, calls_any, pat, blk, &srcs, span);
         let ety = self.proxy_call_catch_type(ety, &srcs, calls_any);

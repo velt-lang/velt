@@ -32,8 +32,10 @@ pub(crate) fn moved_sources(cx: &mut Ctx, spans: &[Span]) -> FxHashSet<(Span, Ty
     // body (one source checked twice): each stays a copy everywhere.
     let mut kept: FxHashSet<Span> = FxHashSet::default();
     let mut in_bodies: FxHashSet<Span> = FxHashSet::default();
-    for d in cx.defs.iter_mut().flatten() {
-        let Def::Fn(f) = d else { continue };
+    for i in cx.defs_holding(spans.iter().copied()) {
+        let Some(Def::Fn(f)) = &mut cx.defs[i] else {
+            continue;
+        };
         let mut w = Facts::new(&wanted);
         visit::block(&mut f.body.block, &mut w);
         for (&span, &n) in &w.lits {

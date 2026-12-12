@@ -280,7 +280,7 @@ pub(super) fn runs_program_code(i: I) -> Code {
         | I::RecordViewSync
         | I::RecordViewIs
         | I::RecordViewHas
-        | I::RecordViewFlush
+        | I::RecordViewKeys | I::RecordViewProxy
         | I::AnyTo
         | I::AnyToExact
         | I::AnyTypeof

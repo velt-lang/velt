@@ -1,0 +1,67 @@
+// Object.assign and spreads between proxies typed as records: each key read, then written, key
+// by key, as in Node.
+
+const log: string[] = [];
+const h: any = {
+  get(t: any, k: any) {
+    log.push("g" + String(k));
+    return t[k];
+  },
+  set(t: any, k: any, v: any) {
+    log.push("s" + String(k));
+    t[k] = v;
+    return true;
+  },
+};
+
+const p: Record<string, any> = new Proxy({ z: 1, a: 3, b: 2 } as Record<string, any>, h);
+const q: Record<string, any> = new Proxy({} as Record<string, any>, h);
+Object.assign(q, p);
+console.log(log.join());
+console.log(JSON.stringify(Object.keys(q)), q.z, q.a, q.b);
+
+// An undefined value is copied too.
+log.length = 0;
+const u: Record<string, any> = new Proxy({ x: undefined, y: 5 } as Record<string, any>, h);
+const w: Record<string, any> = new Proxy({} as Record<string, any>, h);
+Object.assign(w, u);
+console.log(log.join(), "x" in w, w.x, w.y);
+
+// A proxy into a plain record, and a plain record into a proxy.
+log.length = 0;
+const plain: Record<string, any> = {};
+Object.assign(plain, p);
+const r: Record<string, any> = new Proxy({} as Record<string, any>, h);
+Object.assign(r, { c: 7, d: 8 });
+console.log(log.join(), JSON.stringify(plain));
+
+// Of number values.
+const nlog: string[] = [];
+const nh: any = {
+  get(t: any, k: any) {
+    nlog.push("g" + String(k));
+    return t[k];
+  },
+  set(t: any, k: any, v: any) {
+    nlog.push("s" + String(k));
+    t[k] = v * 10;
+    return true;
+  },
+};
+const np: Record<string, number> = new Proxy({ m: 1, n: 2 } as Record<string, number>, nh);
+const nq: Record<string, number> = new Proxy({ n: 0 } as Record<string, number>, nh);
+Object.assign(nq, np);
+console.log(nlog.join(), nq.m, nq.n);
+
+// An undefined value of a record that can hold one.
+log.length = 0;
+const u2: Record<string, number | undefined> = new Proxy(
+  { x: undefined, y: 5 } as Record<string, number | undefined>,
+  h,
+);
+const w2: Record<string, number | undefined> = new Proxy(
+  {} as Record<string, number | undefined>,
+  h,
+);
+Object.assign(w2, u2);
+console.log(log.join(), "x" in w2, w2.x, w2.y);

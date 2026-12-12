@@ -98,11 +98,11 @@ pub(super) fn param_stores(cx: &mut Ctx) -> Stores {
         if !matches!(cx.defs[i], Some(Def::Fn(_))) {
             continue;
         }
-        let Some(Def::Fn(f)) = cx.defs[i].take() else {
+        let Some(Def::Fn(f)) = cx.defs.lift(i) else {
             continue;
         };
         let found = scan(cx, &stores, &f);
-        cx.defs[i] = Some(Def::Fn(f));
+        cx.defs.give_back(i, Def::Fn(f));
         if let Some((own, cs)) = found {
             stores.of.insert(DefId(i as u32), own);
             calls.insert(DefId(i as u32), cs);

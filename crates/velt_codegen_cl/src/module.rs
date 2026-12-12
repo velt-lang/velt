@@ -341,7 +341,8 @@ pub(crate) fn declare_all<M: Module>(
     let mut unwind_resume = None;
     // `velt_simd_cpuid` and `velt_simd_xgetbv` on x86-64: functions this module defines (cpuid.rs).
     let mut asks: [Option<FuncId>; 2] = [None, None];
-    for e in &program.externs {
+    let used = crate::externs::used(program);
+    for (e, used) in program.externs.iter().zip(used) {
         let asked = velt_vir::simd::SimdCall::of_symbol(&e.symbol)
             .and_then(|call| crate::cpuid::kind(module, &call).map(|k| (k, call)));
         if let Some((is_cpuid, call)) = asked {
@@ -443,6 +444,11 @@ pub(crate) fn declare_all<M: Module>(
             || velt_vir::field::FieldOp::of_symbol(&e.symbol).is_some()
             || inline_math
         {
+            externs.push(None);
+            continue;
+        }
+        // An import nothing uses would be an undefined symbol, which link.exe refuses.
+        if !used {
             externs.push(None);
             continue;
         }

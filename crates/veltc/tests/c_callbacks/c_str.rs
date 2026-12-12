@@ -84,6 +84,37 @@ fewSender.trySend(`${i}:${text.substring(0, 6)}`);
     rc_balanced(main);
 }
 
+/// A `CStr | null` reaches Velt as a `string | null`: `null` for NULL, inline, queued from C's
+/// thread and through a `CFunction`; each copy is dropped after the call.
+#[test]
+fn a_c_str_or_null_parameter_reaches_velt_as_a_string_or_null() {
+    let main = r#"import { channel } from "velt/sync";
+import { maybeLengths, maybeName, maybeOnCThread } from "h";
+
+async function main() {
+  console.log(maybeLengths((text) => (text === null ? -1 : (text.length as i32))), maybeName());
+  const seen = channel<string>(8);
+  const sender = seen;
+  const cb = maybeOnCThread((i, text, more) => {
+    sender.trySend(`${i}:${text ?? "null"}/${more ?? "null"}`);
+  });
+  const got: string[] = [];
+  for (let k = 0; k < 3; k++) {
+    got.push((await seen.receive()) ?? "none");
+  }
+  cb[Symbol.dispose]();
+  console.log(got.join(","));
+}
+"#;
+    for out in check(main, 0) {
+        assert!(
+            out.starts_with("-957 -996\n0:null/beta,1:from C's thread, long enough for the heap/null,2:null/null\n"),
+            "{out}"
+        );
+    }
+    rc_balanced(main);
+}
+
 /// Runs `main` in each build with `VELT_RC_STATS=1`: every block given back, every heap string
 /// freed (the `string` copies, counted apart from the blocks), and each retain released.
 fn rc_balanced(main: &str) {

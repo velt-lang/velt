@@ -310,7 +310,7 @@ impl FnLower<'_, '_> {
     /// element, the length or an iteration of a table reads stored data instead, `table_read`.)
     fn global(&mut self, d: hir::DefId) -> Operand {
         let hir::Def::Global(g) = self.cx.hir.def(d) else {
-            ice("global reference to a non-global")
+            ice(format_args!("global reference to a non-global ({})", d.0))
         };
         if self.cx.hir.unchecked.contains(&d) {
             ice(format_args!(

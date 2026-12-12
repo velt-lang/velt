@@ -12,8 +12,10 @@ listed.
   the OS itself (std/process/args_read.velt).
 - Generated code exports `int32_t velt_main(void)` (created by lowering; returns 0 for `void`
   mains). On a native target its first call is std's `processStart` (std/lang/hooks/exit.velt:
-  `SIGPIPE` ignored on macOS and Linux); at each of its returns it flushes stdout. WebAssembly
-  keeps velt_rt_wasm's entry (`__main_void`, `velt_start`).
+  `SIGPIPE` ignored on macOS and Linux); at each of its returns it flushes stdout. On
+  WebAssembly the LLVM backend gives `velt_main` a second name, which the module's start calls:
+  `__main_void` on `wasm32-wasip1` (wasi-libc's `_start` exits with what it returns), and the
+  export `velt_start` on `wasm32-unknown-unknown` (the JS glue ends the program with it).
 - The `velt dev` host calls a JIT program's `velt_main` itself.
 
 ## Strings
@@ -202,13 +204,12 @@ Three forms, told apart by **byte 23** (the top byte of `w2`) and `w2`:
   taken for the old one). Positions in static strings never expire: a static non-ASCII string of
   more than 64 units points at a literal (nothing makes a static string over freeable memory since
   the runtime's JSON reader went, #3318), and so must any other producer of borrowed views.
-- `VELT_RC_STATS=1` with a **debug** runtime prints one line to stderr at exit,
+- `VELT_RC_STATS=1` with a **debug** `velt` prints one line to stderr at exit,
   `rc stats: retain=<n> release=<n> alloc=<n> free=<n> blocks=<allocated>/<freed>`
   (retain = increments, release = decrements of shared buffers, alloc/free = heap string
   buffers, blocks = every non-empty `velt_rt_alloc`/`velt_rt_free` and array buffer handed over).
-  Release runtimes compile the counters out; to count optimized code, link a release-built
-  program against the debug runtime (`VELT_RT_LIB` naming `<target>/debug/libvelt_rt.a`, or
-  `velt_rt.lib` on Windows).
+  A release `velt` compiles the counters out; to count optimized code, build the program with a
+  debug `velt` and `--release`.
 - `VELT_STDOUT_STATS=1` prints `stdout stats: writes=<n>` to stderr at exit, in any build of a
   native program: how many times buffered stdout was written to the OS. std's writer prints it in
   `flushForExit` (std/lang/hooks/out_native.velt), not the runtime. Tests check buffering with it
@@ -1180,19 +1181,17 @@ known whole number where the program has `intWrite`, else `wholeNumberWrite`).
 | `velt_rt_realloc` | `(void* p, uint64_t old_size, uint64_t align, uint64_t new_size) -> void*` |
 | `velt_rt_free` | `(void* p, uint64_t size, uint64_t align)` |
 
-In every build for a native target, debug or release, and under the `velt dev` JIT (not in a
-build with `VELT_HEAP_HOOKS=0`), every allocation, growth and free calls mimalloc directly: the optimizer's last step (`velt_opt` `heap_calls`) turns each call of the three
+In every build for a native target, debug or release, and under the `velt dev` JIT, every allocation, growth and free calls mimalloc directly: the optimizer's last step (`velt_opt` `heap_calls`) turns each call of the three
 functions into a call of std's hook for it (std/lang/hooks/heap.velt: `heapAlloc`, `heapRealloc`,
 `heapFree`), which calls mimalloc through `declare c` (`mi_malloc`, `mi_malloc_aligned`,
-`mi_realloc`, `mi_realloc_aligned`, `mi_free`, in the runtime's archive) with the same contract: a
+`mi_realloc`, `mi_realloc_aligned`, `mi_free`, in the archive programs link, crates/velt_support) with the same contract: a
 size of 0 gives `align` back and its free does nothing, an alignment of 8 or less takes the plain
 function, and growth past the array length limit or a request mimalloc refuses stops the program
 with the runtime's message and exit code (through `flushForExit`, `writeStr` and `processExit`, not a
 panic a `catchVeltPanic` could catch or that could unwind through a `nounwind` call). Array growth
-calls `velt_rt_realloc` for an empty buffer too (an old size of 0 allocates). The runtime's Rust
-uses mimalloc too (its global allocator), so blocks move both ways.
+calls `velt_rt_realloc` for an empty buffer too (an old size of 0 allocates).
 
-A build that links a debug runtime takes std's checking variant of the hooks instead
+A debug `velt`'s builds take std's checking variant of the hooks instead
 (std/lang/hooks/heap_check.velt, the `debug-runtime` variant of `#heap-c`): mimalloc's functions
 as above, and when the program runs with `VELT_RT_DEBUG_ALLOC=1` every block is checked (the layout
 of the runtime's own `DebugAlloc`: a header and canaries, the poison and the quarantine, the guard's
@@ -1200,9 +1199,9 @@ fault handler) and with `VELT_RC_STATS=1` counted. Its `heapStart` reads the var
 `velt_main` calls `heapEnd(code, statics table)` last (the counters' `rc stats:` report,
 after the static atomics' release, and the quarantine's check), and `heap_calls` turns every call
 of std's `processExit` into `heapExit`, which reports and checks before it exits. Behind the
-variant's mode test an allocation is a call that stays, so a release build that links a debug
-runtime keeps the objects that don't escape, which a release runtime's build doesn't allocate. A debug build
-links the shared runtime, which keeps its mimalloc to itself: the static runtime archive is searched
+variant's mode test an allocation is a call that stays, so a debug `velt`'s release build
+keeps the objects that don't escape, which a release `velt`'s doesn't allocate. A debug build
+links the shared runtime, which keeps its mimalloc to itself: velt_support's archive is searched
 last for mimalloc's functions (velt_link's helpers archive), so the program has its own copy, whose
 blocks the runtime's Rust never frees. On macOS the shared runtime exports the mimalloc functions
 the hooks call instead (crates/velt_rt/mimalloc_exports.txt) and no archive is searched: a static
@@ -1242,14 +1241,11 @@ it, so a request larger than memory would no longer stop the program
 keeps its check inside, where LLVM doesn't see it. Every native AOT build, debug or release,
 calls std's hooks, and so do the prebuilt hook objects it links (veltc's
 driver/heap_hooks.rs `prebuilt_heap`): no code of a linked native program calls the runtime's
-allocator. A build that links a debug runtime (a `velt` built by cargo, or `$VELT_RT_LIB` naming
-one) compiles std's checking variant (std/lang/hooks/heap_check.velt), which checks and counts
-every block when the program runs with `VELT_RT_DEBUG_ALLOC=1` or `VELT_RC_STATS=1`. The JIT
-does so in a debug `velt`. A JS host
-keeps calling the runtime's functions, and so do WASI's prebuilt objects, a build whose
-runtime has no mimalloc (built with `--no-default-features`; the compiler reads the runtime's
-symbol index to tell, `velt_link::read_runtime_lib_profile`) and one made with
-`VELT_HEAP_HOOKS=0`. A toolchain ships the objects its builds take, in
+allocator. A debug `velt` compiles std's checking variant (std/lang/hooks/heap_check.velt), which checks and counts
+every block when the program runs with `VELT_RT_DEBUG_ALLOC=1` or `VELT_RC_STATS=1`, its JIT's
+too. A JS host
+keeps calling the runtime's functions, and so do WASI's prebuilt objects and a wasm32-wasip1
+build with `VELT_HEAP_HOOKS=0`. A toolchain ships the objects its builds take, in
 `lib/hooks/<target>` (veltc's std_cache/shipped.rs).
 
 An array buffer (generated code's `T[]`) has its element's alignment, or 128 bytes when the
@@ -1258,7 +1254,7 @@ then whole 64-byte lines, and an aligned pair of them one 128-byte block (one ca
 Apple's CPUs, an adjacent pair that others fetch together), as a B-tree node's two lines are.
 Every allocation, growth and free of one buffer passes the same alignment.
 
-`VELT_RT_DEBUG_ALLOC=1` with a **debug** runtime (programs linked against `<target>/debug/velt_rt`,
+`VELT_RT_DEBUG_ALLOC=1` with a **debug** `velt`'s program (a `velt` cargo built without `--release`,
 e.g. every golden run) checks every allocation of the process (generated code and runtime alike):
 blocks carry a header and canaries and start filled with `0xCD`; a free checks for double
 frees, foreign pointers, a size different from the allocation's and overwritten canaries

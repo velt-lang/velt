@@ -421,8 +421,10 @@ fn printable(cx: &mut Ctx, t: TyId) -> bool {
     if let Some(&p) = cx.lazy.printable.get(&t) {
         return p;
     }
-    let p = crate::body::printable(cx, t);
-    cx.lazy.printable.insert(t, p);
+    let mut known = std::mem::take(&mut cx.lazy.printable);
+    crate::body::expr::note_printable(cx, t, &mut known);
+    let p = known[&t];
+    cx.lazy.printable = known;
     p
 }
 

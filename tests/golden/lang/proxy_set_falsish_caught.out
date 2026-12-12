@@ -1,0 +1,15 @@
+plain true TypeError: 'set' on proxy: trap returned falsish for property 'n'
+key true TypeError: 'set' on proxy: trap returned falsish for property 'dyn'
+literal key true TypeError: 'set' on proxy: trap returned falsish for property 'a b'
+typed true TypeError: 'set' on proxy: trap returned falsish for property 'n'
+typed n 1
+class true TypeError: 'set' on proxy: trap returned falsish for property 'n'
+class n 1
+compound true TypeError: 'set' on proxy: trap returned falsish for property 'n'
+increment true TypeError: 'set' on proxy: trap returned falsish for property 'n'
+async true TypeError: 'set' on proxy: trap returned falsish for property 'n'
+finally: body
+finally true TypeError: 'set' on proxy: trap returned falsish for property 'n'
+loop caught 1000
+accepted n 9
+end

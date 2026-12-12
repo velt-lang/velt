@@ -126,7 +126,7 @@ impl FnCx<'_, '_> {
                     _ => vec![],
                 };
                 crate::body::defaults::param_defaults(self.cx, c);
-                let mut ps = self.cx.fn_info(c).params.clone();
+                let mut ps = self.cx.declared_params(c);
                 for p in &mut ps {
                     p.ty = self.cx.subst(p.ty, &oargs);
                     // An inherited constructor's defaults are in its class's terms too

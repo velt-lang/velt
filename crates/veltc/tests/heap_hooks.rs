@@ -6,11 +6,9 @@
 //! What the goldens can't reach is checked here: a size of 0, alignments past 8, growing and
 //! shrinking with the contents kept, a reallocation past the array length limit and one larger
 //! than memory, each stop with the runtime's message. And which builds call the hooks: native and
-//! wasm32-wasip1 builds, debug and release, whatever variables they are built with, unless
-//! `VELT_HEAP_HOOKS=0`; not a JS host's module. A build that links a debug runtime takes the
-//! checking variant (heap_check.rs tests its checks and counts).
-//!
-//! The runtime these tests link is the profile's own: a debug one under `cargo test`. The probes
+//! wasm32-wasip1 builds, debug and release, whatever variables they are built with (but
+//! wasm32-wasip1's with `VELT_HEAP_HOOKS=0`); not a JS host's module. A debug `velt`'s builds take
+//! the checking variant (heap_check.rs tests its checks and counts). The probes
 //! never run with `VELT_RT_DEBUG_ALLOC` or `VELT_RC_STATS` set.
 
 use std::path::Path;
@@ -476,13 +474,6 @@ struct Calls {
     wrappers: (bool, bool),
 }
 
-/// The runtime's allocator throughout.
-const RUNTIME: Calls = Calls {
-    runtime: (true, true),
-    hooks: false,
-    wrappers: (false, false),
-};
-
 /// A release build that keeps the runtime's allocator: its functions, the run-time size through
 /// the alloc wrapper (velt_opt `heap_calls`: no allocator to LLVM, so a block nothing frees keeps
 /// its call).
@@ -541,8 +532,7 @@ fn native_builds_call_the_hooks_debug_and_release() {
     let dir = test_dir::TestDir::new();
     probe_std(&dir);
     assert_eq!(calls(&dir, &["--release"], &[]), HOOKS);
-    // A debug build too: with a debug runtime (this profile's), std's checking variant, which
-    // checks and counts every block when the program asks (heap_check.rs).
+    // A debug build too: a debug `velt`'s takes std's checking variant, which checks and counts every block when the program asks (heap_check.rs).
     assert_eq!(calls(&dir, &[], &[]), HOOKS);
     // Every wasm32-wasip1 build calls the hooks, over wasi-libc's `malloc`. A JS host's module
     // keeps its runtime's allocator, the run-time size through the wrapper as every release build
@@ -560,8 +550,9 @@ fn native_builds_call_the_hooks_debug_and_release() {
         assert_eq!(calls(&dir, &["--release"], &[(var, "1")]), HOOKS, "{var}");
         assert_eq!(calls(&dir, &[], &[(var, "1")]), HOOKS, "{var}");
     }
-    assert_eq!(calls(&dir, &["--release"], &[off]), RUNTIME_RELEASE);
-    assert_eq!(calls(&dir, &[], &[off]), RUNTIME);
+    // Nothing a native program links has the runtime's allocator: the variable is wasm's.
+    assert_eq!(calls(&dir, &["--release"], &[off]), HOOKS);
+    assert_eq!(calls(&dir, &[], &[off]), HOOKS);
 }
 
 /// The wrappers stay out of line and carry the runtime allocator's memory effects (rt_abi.md
