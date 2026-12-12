@@ -6,18 +6,25 @@
 //! program had before the tests, and its code is the same.
 
 use crate::ctx::Ctx;
-use crate::hir::{Callee, Def, Expr, ExprKind as E, Intrinsic, Lit, TyKind};
+use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, Lit, TyKind};
 use crate::visit::{self, VisitMut};
 
 /// Takes the tests out where the program has no array field a constructor may leave unset.
+///
+/// In a build by units (`crate::units`), std's unit keeps its tests: whether a field is left
+/// unset is the program's to tell, and its definitions are frozen by the program's stage. There
+/// lowering folds a test to `false` where the program has no such field (`may_be_undefined_array`).
 pub(crate) fn strip_unless_needed(cx: &mut Ctx) {
-    if any_unset_array(cx) {
+    if cx.units_stage == crate::units::Stage::Std || any_unset_array(cx) {
         return;
     }
-    for d in cx.defs.iter_mut().flatten() {
-        match d {
-            Def::Fn(f) => visit::block(&mut f.body.block, &mut Strip),
-            Def::Global(g) => visit::expr(&mut g.init, &mut Strip),
+    for i in 0..cx.defs.len() {
+        if cx.is_frozen(DefId(i as u32)) {
+            continue;
+        }
+        match cx.defs.get_mut(i) {
+            Some(Some(Def::Fn(f))) => visit::block(&mut f.body.block, &mut Strip),
+            Some(Some(Def::Global(g))) => visit::expr(&mut g.init, &mut Strip),
             _ => {}
         }
     }
