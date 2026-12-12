@@ -1,0 +1,66 @@
+// check: no leaks
+// Tests of an unset array field's `undefined` box (#4320) that the types fold for an array:
+// `typeof`, `=== undefined`, `== null`, truthiness (`if`, `?:`, `!`, `while`), `??`, `||`, `&&`,
+// `Array.isArray` and `typeof x === tag`, on a local copy, a returned value, another object's
+// field, a parameter and the field itself, before and after the constructor assigns it. Each
+// gives Node's answer, where it gave an array's. The Node twin is ctor_unset_array_tests.mjs.
+function same(a: number[]): number[] {
+  return a;
+}
+function isSet(a: number[]): boolean {
+  return a !== undefined;
+}
+function pick(a: number[], d: number[]): number[] {
+  return a ?? d;
+}
+class K {
+  b: number[];
+  constructor(b: number[]) {
+    this.b = b;
+  }
+}
+function probe(x: H): void {
+  const l = x.f;
+  const r = same(x.f);
+  const k = new K(x.f);
+  const m = [3];
+  console.log("typeof", typeof l, typeof r, typeof k.b, typeof x.f);
+  console.log("===", l === undefined, r === undefined, k.b === undefined, x.f === undefined);
+  console.log("!==", l !== undefined, x.f !== undefined, l === null, k.b !== null);
+  console.log("==", l == null, r == null, k.b == null, x.f == null, l != null);
+  console.log("truthy", l ? "t" : "f", !l, !!r, k.b ? 1 : 2, x.f ? 1 : 2);
+  if (l) {
+    console.log("if l");
+  } else {
+    console.log("else l");
+  }
+  let i = 0;
+  while (l && i < 1) {
+    i++;
+  }
+  console.log("while", i);
+  console.log("??", l ?? [6], r ?? [7], k.b ?? [8], x.f ?? [9], l ?? m);
+  console.log("||", l || [6], r || [7], x.f || [9], l || m, m);
+  console.log("&&", l && [6], k.b && [7], x.f && m, l && l, m);
+  const z = l && m;
+  console.log(z, typeof z);
+  if (l && l.length > 0) {
+    console.log("cond yes");
+  } else {
+    console.log("cond no");
+  }
+  console.log("isArray", Array.isArray(l), Array.isArray(r), Array.isArray(k.b));
+  console.log("tag", typeof l === "undefined", typeof l === "object", typeof k.b === "undefined");
+  console.log("param", isSet(l), isSet(x.f), pick(l, [9]), pick(x.f, m));
+}
+class H {
+  f: number[];
+  constructor() {
+    probe(this);
+    this.f = [1, 2];
+    probe(this);
+  }
+}
+console.log("start");
+new H();
+console.log("end");

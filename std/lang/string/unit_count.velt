@@ -1,6 +1,7 @@
 // velt/lang/string (internal): the UTF-16 length of a byte range of a string's WTF-8, which the
 // position translation (positions.velt) and the cut of a piece (byte_slice.velt) count.
 
+import { popcount64 } from "velt/lang/intrinsics/bits";
 import { strByteAt, strLoadU8x16 } from "velt/lang/intrinsics";
 
 declare function velt_simd_u8x16_splat(x: u8): u8x16;
@@ -22,8 +23,8 @@ export function countUnits(s: string, from: usize, to: usize): usize {
       const v = strLoadU8x16(s, i as u64);
       const tails = velt_simd_u8x16_eq(velt_simd_u8x16_and(v, top), cont);
       const fours = velt_simd_u8x16_lt(three, v);
-      n += 16 - (velt_simd_mask8x16_bitmask(tails).countOnes() as usize);
-      n += velt_simd_mask8x16_bitmask(fours).countOnes() as usize;
+      n += 16 - (popcount64(velt_simd_mask8x16_bitmask(tails)) as usize);
+      n += popcount64(velt_simd_mask8x16_bitmask(fours)) as usize;
       i += 16;
     }
   }

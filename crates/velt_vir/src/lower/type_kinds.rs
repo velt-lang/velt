@@ -189,6 +189,12 @@ pub(super) fn keeping_roots(hir: &hir::Program) -> rustc_hash::FxHashSet<DefId> 
         if generator.contains(&a.name.as_str()) {
             continue;
         }
+        // Code the program doesn't have never runs: a hook left unchecked, or one of a std module
+        // the program doesn't load (a build by units with std's unit from disk has no body of it,
+        // and one that checked std has a stub, so either would answer otherwise).
+        if hir.unchecked.contains(&m) || matches!(hir.def(m), hir::Def::Absent) {
+            continue;
+        }
         // A hierarchy found to keep `this` already needs no other hook walked.
         let root = super::boxing::hir_class_root(hir, d);
         if !out.contains(&root) && hook_keeps(&mut keeps, m) {

@@ -1,5 +1,6 @@
 // `"k" in o` must be answered correctly or rejected, never a silent `false`: a key known only at
-// run time on an object with fixed fields, a built-in value, and a key a narrower object type
+// run time on a built-in value (an array; the program's objects match it on their names,
+// in_run_time_keys.velt), a literal key on a built-in value, and a key a narrower object type
 // left out of its copy (`const p: P = full`) are errors. A primitive right operand (TS2322,
 // TS18047 for a nullable one) and a left operand that is not a string, number or symbol (TS2322,
 // also on a record) are errors at the positions tsc reports, once each. A key whose type is a
@@ -23,8 +24,9 @@ function hasY(p: P): boolean {
 
 function main() {
   const o = { a: 1 };
+  const xs = [1];
   const k: string = "a";
-  console.log(k in o);
+  console.log(k in xs);
   console.log("a" in 5);
   console.log(true in o);
   const full = { x: 1, y: 2 };
@@ -36,12 +38,12 @@ function main() {
   console.log("a" in o in r);
   console.log(true in r);
   let lit: "a" | "b" = "a";
-  console.log(lit in o);
+  console.log(lit in xs);
   lit = "b";
   const mixed: string | number = 1;
-  console.log(mixed in o);
+  console.log(mixed in xs);
   const color: Color = Color.Red;
-  console.log(color in o);
+  console.log(color in xs);
   const num: Num = Num.Two;
-  console.log(num in o);
+  console.log(num in xs);
 }

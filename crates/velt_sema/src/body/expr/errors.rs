@@ -92,7 +92,9 @@ impl FnCx<'_, '_> {
             catch.is_some() && self.f.using_tries.contains(&span) && self.catches_nothing(&srcs);
         let c = match catch.filter(|_| !dead) {
             Some((pat, blk)) => {
-                let calls = (calls_any, self.f.json_calls != json_calls);
+                // Only a call through `any` or a runtime fault widens a typed `catch` (#4690).
+                let widens = called_any || faulted;
+                let calls = (calls_any, widens, self.f.json_calls != json_calls);
                 Some(self.catch_clause(srcs, pat.as_ref(), blk, calls, span))
             }
             None => {
@@ -110,14 +112,14 @@ impl FnCx<'_, '_> {
     }
 
     /// `catch (e) { ... }`: `e` has the union of what `srcs` throw. A binding-less `catch`
-    /// still gets a local when something is caught (lowering stores the error there). `json`: the
-    /// `try` calls `JSON.stringify`.
+    /// still gets a local when something is caught (lowering stores the error there). `widens`: the
+    /// `try` calls through `any` or faults; `json`: it calls `JSON.stringify`.
     fn catch_clause(
         &mut self,
         srcs: Vec<ThrowSrc>,
         pat: Option<&ast::Pattern>,
         blk: &ast::Block,
-        (calls_any, json): (super::catch_any::AnyTry, bool),
+        (calls_any, widens, json): (super::catch_any::AnyTry, bool, bool),
         span: Span,
     ) -> (Option<LocalId>, hir::Block) {
         if let (crate::units::Stage::Std, Some(d)) = (self.cx.units_stage, self.body_def) {
@@ -125,7 +127,8 @@ impl FnCx<'_, '_> {
             caught.entry(d).or_default().extend(srcs.iter().cloned());
         }
         let ety = self.catch_type(srcs.clone(), span);
-        let ety = self.not_fn_catch_type(ety, (calls_any, json), pat, blk, &srcs, span);
+        let calls = (calls_any, widens, json);
+        let ety = self.not_fn_catch_type(ety, calls, pat, blk, &srcs, span);
         let ety = self.proxy_call_catch_type(ety, &srcs, calls_any);
         self.handler(srcs, pat, blk, ety, span)
     }

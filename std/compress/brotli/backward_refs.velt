@@ -7,6 +7,7 @@
 // The table of positions is `PositionTable`; a search reads a bucket 16 bytes, four positions,
 // at a time.
 
+import "velt/prelude/bits";
 import { common, word } from "velt/compress/brotli/match_bytes";
 import {
   CACHE_CHECKS,
@@ -223,7 +224,7 @@ export class Matcher extends PositionTable {
     }
     if (pos >= this.hashed) {
       const wayBits = this.wayBits as u64;
-      const h = (x << this.hashShift).wrappingMul(this.multiplier) >> (64 - this.bucketBits);
+      const h = (x << this.hashShift) * this.multiplier >> (64 - this.bucketBits);
       const fresh = stream && !this.used(h);
       const ways = fresh ? 0 : (1 as i64) << (wayBits as i64);
       const first = ((h << wayBits) * 4) as u64;

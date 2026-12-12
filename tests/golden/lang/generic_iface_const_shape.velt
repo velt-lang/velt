@@ -1,0 +1,32 @@
+// Module-level values of a generic interface's instances (`Rw<string>`, `Rw<number[]>`, a nested
+// `Rw<Rw<string>>`), `const` and `let`, beside written object types of the same shapes, with no
+// proxy in the program (#4728 review): a `const`'s value, made again at each use, and a `let`'s
+// slot have the written type's layout. Before, VIR verification failed for `Rw<string>`. The
+// Node twin is generic_iface_const_shape.mjs.
+interface Rw<T> {
+  value: T;
+}
+
+function make<T>(v: T): Rw<T> {
+  return { value: v };
+}
+
+const b = make("s");
+let bl = make("let");
+const n = make(1);
+const list = make([1, 2]);
+const nested = make(make("in"));
+const w: { value: string } = { value: "w" };
+const wl: { value: number[] } = { value: [3] };
+
+function main(): void {
+  console.log(b.value, w.value);
+  bl = make("again");
+  console.log(bl.value, n.value);
+  console.log(list.value.join(","), wl.value.join(","));
+  console.log(nested.value.value);
+  const copy: { value: string } = b;
+  console.log(copy.value);
+}
+
+main();

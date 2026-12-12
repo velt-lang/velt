@@ -1,0 +1,71 @@
+// A nested function used as a value through a wrapper that adapts it to a function type (fewer
+// parameters, a defaulted one filled in), or through the entry that fills in its defaults, gets
+// what the value's callers pass: two parameters may be one object, as in JavaScript. The function
+// is a function value then, checked so: the wrapper passing its parameters on is no conflict
+// (sigx's renderer returns `{ mountComponent }`, whose type lists one parameter less). The Node
+// twin is fn_value_adapter_aliased_params.mjs.
+
+interface Box {
+  n: number;
+  log: string[];
+}
+
+type Note = (b: Box) => string;
+
+// The field type lists four parameters; the functions take a fifth with a default.
+type Move = (from: Box, to: Box, before: Box | null, note: Note) => void;
+// The field type lists all five: the value is the entry that fills in the default.
+type MoveAll = (from: Box, to: Box, before: Box | null, note: Note, extra?: number) => void;
+
+interface Ops {
+  move: Move;
+  moveAll: MoveAll;
+  plain: Move;
+  plainAll: MoveAll;
+  swap: Move;
+}
+
+function makeOps(tag: string): Ops {
+  let calls = 0;
+  // Captures `calls` and `tag`: a closure.
+  function move(from: Box, to: Box, before: Box | null, note: Note, extra: number = 0): void {
+    calls++;
+    from.n -= 1;
+    to.n += 1 + extra;
+    from.log.push(tag + calls + note(from));
+    to.log.push("in" + to.n + (before === null ? "" : "^" + before.n));
+  }
+  // Captures nothing: a nested free function.
+  function plain(from: Box, to: Box, before: Box | null, note: Note, extra: number = 10): void {
+    from.n -= extra;
+    to.n += extra;
+    to.log.push("plain" + note(to) + (before === null ? "" : "^"));
+  }
+  // Captures nothing, and is a value only through the wrapper.
+  function swap(from: Box, to: Box, before: Box | null, note: Note, times: number = 1): void {
+    for (let i = 0; i < times; i++) {
+      const n = from.n;
+      from.n = to.n;
+      to.n = n;
+    }
+    from.log.push("swap" + note(from) + (before === null ? "" : "^"));
+  }
+  return { move, moveAll: move, plain, plainAll: plain, swap };
+}
+
+const ops = makeOps("m");
+const a: Box = { n: 5, log: [] };
+const b: Box = { n: 0, log: [] };
+const c: Box = { n: 9, log: [] };
+const show: Note = (x) => ":" + x.n;
+ops.move(a, b, null, show);
+ops.move(b, a, c, show);
+ops.moveAll(a, b, null, show, 2);
+ops.plain(a, b, c, show);
+ops.plain(b, a, null, show);
+ops.plainAll(c, a, null, show, 1);
+ops.swap(a, c, b, show);
+console.log(a.n, b.n);
+console.log(a.log.join(","));
+console.log(b.log.join(","));
+console.log(c.n, c.log.join(","));

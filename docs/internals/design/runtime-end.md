@@ -195,12 +195,15 @@ runtime:
    calls it with the JIT's `velt_main`.
 5. **When the library is missing.** No linker, or a library that doesn't load: the modules are
    compiled into the JIT program, as #4279 does for its modules. That is never an error.
-6. **Windows.** `velt.exe` exports nothing, so a library cannot call into it. Windows compiles the
-   modules in until `velt.exe` exports what the library needs
-   ([#4281](https://github.com/velt-lang/velt/issues/4281): a module-definition file from veltc
-   `build.rs`, `velt.lib` shipped, `lld-link /DLL`, `LoadLibraryExW`). That file lists what
-   `velt` exports at the time: `velt_rt_*` before the JIT step, the mimalloc entry points after.
-   The JIT step itself is built and measured on Linux and macOS.
+6. **Windows.** A DLL resolves its imports in the modules its import libraries name, so
+   `velt.exe` exports what the library takes by name: a module-definition file from veltc
+   `build.rs` (`src/dev/host_exports.rs`: the process statics' words, mimalloc's functions, the
+   calls-out forwards). The link writes an import library of those names under the running
+   executable's file name first, then links the DLL with `lld-link /DLL` (or `link.exe`), which
+   exports each `velt_hook_*` entry point; the host loads it with `LoadLibraryExW`
+   ([#4281](https://github.com/velt-lang/velt/issues/4281), velt_link `hook_library.rs`). The
+   words are data, which a DLL reads through its import address table, so the objects declare
+   them `dllimport` on Windows; a static link makes that slot itself.
 
 `velt dev`'s programs in a debug `velt` use std's checking allocator (`VELT_RT_DEBUG_ALLOC`,
 `VELT_RC_STATS`), as linked programs do.

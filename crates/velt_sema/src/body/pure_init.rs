@@ -631,6 +631,7 @@ fn effect_of(i: Intrinsic) -> Option<String> {
         | I::ArrayZeroed
         | I::ArrayLen
         | I::SpreadLen
+        | I::MayBeUndefined
         | I::ArrayPush
         | I::ArrayPop
         | I::ArraySwap

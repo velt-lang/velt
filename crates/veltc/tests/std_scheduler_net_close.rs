@@ -174,10 +174,10 @@ fn a_closed_sockets_poll_completion_never_reaches_its_next_source() {
                 ),
             ),
             (
-                "    m.lastingRelease(p);\n    return false;\n  }\n  const status".to_string(),
+                "    return dead(p, status, source, ev);\n  }\n  let events".to_string(),
                 format!(
-                    "    m.lastingRelease(p);\n    return false;\n  }}\n  if (m.ld32({} + 108) !== m.ld32(p + P_GEN)) {{\n    panic(\"stale event\");\n  }}\n  const status",
-                    source_of("m.ld(p + P_SOURCE)")
+                    "    return dead(p, status, source, ev);\n  }}\n  if (m.ld32({} + 108) !== m.ld32(p + P_GEN)) {{\n    panic(\"stale event\");\n  }}\n  let events",
+                    source_of("source")
                 ),
             ),
         ];

@@ -351,7 +351,10 @@ impl FnCx<'_, '_> {
             );
             return self.error_expr(span);
         }
-        self.type_test(s, &is_array_ty, &|_| false, span).expr
+        let held = s.clone();
+        let fold = self.type_test(s, &is_array_ty, &|_| false, span).expr;
+        // The `undefined` box of an unset field is no array (maybe_undefined.rs).
+        self.bool_if_undefined(&held, false, fold)
     }
 
     /// `Object.is(a, b)`.

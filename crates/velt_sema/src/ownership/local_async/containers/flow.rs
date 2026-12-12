@@ -11,7 +11,7 @@ use crate::hir::{
     Arm, Block, Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, LocalId, Pat, PatKind,
     Stmt, StmtKind as S, TyId, TyKind,
 };
-use crate::ownership::local_async::graph::{Graph, Node};
+use crate::ownership::local_async::graph::{field_key, Graph, Node};
 use crate::ownership::local_async::types;
 use crate::ownership::local_closures::walk;
 
@@ -499,14 +499,10 @@ impl Flow<'_, '_> {
         let TyKind::Adt(d, _) = self.cx.ty.kind(t) else {
             return None;
         };
-        let DefInfo::Adt(a) = &self.cx.info[d.0 as usize] else {
+        if std_type(self.cx, *d) {
             return None;
-        };
-        let name = &a.fields.get(index as usize)?.name;
-        match std_type(self.cx, *d) {
-            true => None,
-            false => self.g.dyn_fields.get(name).copied(),
         }
+        self.g.field_node(&field_key(self.cx, *d, index)?)
     }
 
     /// The group whose container `e`, of a dynamic type, reads an element of, evaluated; none if

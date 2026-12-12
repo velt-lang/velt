@@ -2,6 +2,7 @@
 // (velt/collections/concurrent_map's header): its words and constants, and the hashes, tags and key
 // words of its keys.
 
+import "velt/prelude/bits";
 import { InlineKey } from "velt/collections/btree/inline_key";
 import { utf8Length } from "velt/encoding/string_bytes";
 import { u8x16 } from "velt/simd";

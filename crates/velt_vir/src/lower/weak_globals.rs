@@ -52,9 +52,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// `(state: ptr)`: drop the module state at exit, slot by slot as the tuple's drop glue
     /// would, a `weak` module `let`'s slot giving its target's slot up.
     pub(super) fn build_module_drop(cx: &'c mut super::Cx<'h>) -> Function {
-        let ms = cx.hir.module_state.as_ref();
-        let (slots, ty) = ms
-            .map(|m| (m.slots.clone(), m.ty))
+        let slots = (cx.hir.module_state.as_ref()).map(|m| m.slots.clone());
+        let (slots, ty) = slots
+            .zip(cx.module_state_ty())
             .unwrap_or_else(|| super::ice("a module drop without module state"));
         let mut lw = FnLower::bare(cx, vec![]);
         let state = lw.new_local(Ty::Ptr, Some("state".into()));

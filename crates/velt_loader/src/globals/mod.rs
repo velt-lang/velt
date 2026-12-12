@@ -86,9 +86,12 @@ impl Said {
                 let said = Words::of(&sm.get(m.file).src);
                 #[cfg(test)]
                 SPLITS.with(|n| n.set(n.get() + 1));
+                // What a source generator of the program writes is not read here: it may mention
+                // any of them.
+                let generates = generates(&m.ast);
                 for g in globals {
                     if let Some((_, words)) = &g.when {
-                        if words.iter().any(|w| mentions_word(&said, &m.ast, w)) {
+                        if generates || words.iter().any(|w| mentions_word(&said, &m.ast, w)) {
                             self.files.insert(g.file.clone());
                         }
                     }
@@ -101,6 +104,14 @@ impl Said {
             .map(|g| g.file.clone())
             .collect()
     }
+}
+
+/// Whether `module` declares a generated function (`declare generated("…") function`).
+fn generates(module: &ast::Module) -> bool {
+    module
+        .items
+        .iter()
+        .any(|item| matches!(&item.kind, ast::ItemKind::Function(f) if f.sig.generator.is_some()))
 }
 
 impl super::Loader<'_, '_> {

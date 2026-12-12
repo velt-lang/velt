@@ -16,6 +16,7 @@ fn check_on_disk(disk: &std::path::Path, src: &str, trace: Option<&str>) -> (boo
         .current_dir(dir.path())
         .env("VELT_UNITS", "2")
         .env("VELT_UNITS_DISK", disk)
+        .env("VELT_UNITS_MAKE", "1")
         .env("VELT_BUILD_CACHE", "off")
         .env_remove("VELT_UNITS_FREEZE")
         .env_remove("VELT_UNITS_DECODE_TRACE");
@@ -71,17 +72,87 @@ function main() {
 /// A program that does change std's check still says why it neither loads nor keeps std's unit.
 #[test]
 fn a_program_that_shapes_std_says_why_it_keeps_no_unit() {
-    let src = "function f(x: number): number;\nfunction f(x: number): number {\n  return x;\n}\n\
-               function main() {\n  console.log(f(1));\n}\n";
+    let src = "declare global {\n  namespace Shapes {\n    interface Box { n: number; }\n  }\n}\n\
+               function main() {\n  const b: Shapes.Box = { n: 1 };\n  console.log(b.n);\n}\n\
+               export {};\n";
     let dir = test_dir::TestDir::new();
     let disk = dir.path().join("units");
     let (ok, said) = check_on_disk(&disk, src, None);
     assert!(ok, "{said}");
     assert!(
-        said.contains("std's unit not kept on disk: the program has overloads"),
+        said.contains("std's unit not kept on disk: the program defines a global namespace"),
         "{said}"
     );
     assert_eq!(units_in(&disk), 0, "{said}");
+}
+
+/// A program with overloads keeps std's unit, the one a program without keeps, and loads it:
+/// std's own calls take std's signatures only, whatever the program's overloaded methods are
+/// named. Before, it was refused, and every check of such a program checked all of std again.
+#[test]
+fn a_program_with_overloads_shares_std_s_unit() {
+    let src = r#"
+function f(x: number): number;
+function f(x: string): string;
+function f(x: number | string): number | string {
+  return x;
+}
+
+class List {
+  push(x: number): number;
+  push(x: string): string;
+  push(x: number | string): number | string {
+    return x;
+  }
+  static from(x: number): List;
+  static from(x: string): List;
+  static from(x: number | string): List {
+    return new List();
+  }
+}
+
+class More extends List {
+  override push(x: number): number;
+  override push(x: string): string;
+  override push(x: number | string): number | string {
+    return x;
+  }
+}
+
+function main() {
+  const s: string = f("a");
+  const n: number = new More().push(1) + [1, 2].push(3);
+  console.log(s, n, List.from("x").push("y").length, Array.from([1]).length);
+}
+"#;
+    let wrong = "function f(x: number): number;\nfunction f(x: string): string;\n\
+                 function f(x: number | string): number | string {\n  return x;\n}\n\
+                 console.log(f(true));\n";
+    let unit = |disk: &std::path::Path| {
+        let mut units = (std::fs::read_dir(disk).into_iter().flatten().flatten())
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "unit"));
+        std::fs::read(units.next().expect("a unit")).unwrap()
+    };
+    let dir = test_dir::TestDir::new();
+    let (disk, other) = (dir.path().join("units"), dir.path().join("other"));
+    let (ok, said) = check_on_disk(&disk, src, None);
+    assert!(ok, "{said}");
+    assert_eq!(units_in(&disk), 1, "{said}");
+    let (ok, said) = check_on_disk(&other, "console.log(1);\n", None);
+    assert!(ok, "{said}");
+    assert!(
+        unit(&disk) == unit(&other),
+        "another unit than a program without overloads"
+    );
+    let (ok, said) = check_on_disk(&other, src, None);
+    assert!(ok, "{said}");
+    assert!(said.contains("std's unit loaded from disk"), "{said}");
+    let (ok, said) = check_on_disk(&other, wrong, None);
+    assert!(
+        !ok && said.contains("no overload of `f` matches this call"),
+        "{said}"
+    );
 }
 
 /// A check that loads std's unit from disk decodes only the std definitions the program has, not
@@ -135,6 +206,7 @@ fn std_s_unit_is_found_whether_std_comes_from_its_snapshot_or_from_disk() {
             .current_dir(dir.path())
             .env("VELT_UNITS", "2")
             .env("VELT_UNITS_DISK", &disk)
+            .env("VELT_UNITS_MAKE", "1")
             .env("VELT_BUILD_CACHE", &cache)
             .env_remove("VELT_UNITS_FREEZE")
             .env_remove("VELT_UNITS_DECODE_TRACE")
@@ -162,6 +234,7 @@ fn check_hello(disk: &std::path::Path, target: Option<&str>) -> String {
         .current_dir(dir.path())
         .env("VELT_UNITS", "2")
         .env("VELT_UNITS_DISK", disk)
+        .env("VELT_UNITS_MAKE", "1")
         .env("VELT_BUILD_CACHE", "off")
         .env_remove("VELT_UNITS_FREEZE")
         .env_remove("VELT_UNITS_DECODE_TRACE");
@@ -248,7 +321,10 @@ console.log(1);
             .env_remove("VELT_UNITS_FREEZE")
             .env_remove("VELT_UNITS_DECODE_TRACE");
         match units {
-            true => cmd.env("VELT_UNITS", "2").env("VELT_UNITS_DISK", &disk),
+            true => cmd
+                .env("VELT_UNITS", "2")
+                .env("VELT_UNITS_DISK", &disk)
+                .env("VELT_UNITS_MAKE", "1"),
             false => cmd.env_remove("VELT_UNITS"),
         };
         let said = String::from_utf8_lossy(&cmd.output().unwrap().stderr).into_owned();

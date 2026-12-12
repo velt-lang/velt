@@ -6,6 +6,8 @@
 //
 // Entropy is in 1/256 bits, from a table of logarithms, with no floating point per symbol.
 
+import "velt/prelude/bits";
+
 const SYMBOLS: i64 = 256;
 /** The literals of a block before it is compared with the others. */
 const MIN_BLOCK: i64 = 512;

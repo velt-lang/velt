@@ -23,6 +23,10 @@ impl FnLower<'_, '_> {
             }
             return self.intrinsic(I::ArrayLen, &args[..1], ty);
         }
+        // Whether an array is the `undefined` box (undefined_array.rs).
+        if let (I::MayBeUndefined, [a]) = (i, args) {
+            return self.maybe_undefined(a);
+        }
         // A method of a field a constructor may leave unset (`x.a.push(1)`, unset_reads.rs).
         if let Some(a) = args.first() {
             self.note_intrinsic_use(i, a);

@@ -2,13 +2,14 @@
 // two's complement limbs that JS's bitwise operators on BigInts work on, and conversions to and
 // from `f64`.
 
+import { clz64, f64Bits, f64FromBits } from "velt/lang/intrinsics/bits";
 import { natTrim, natUnfilled } from "velt/math/nat_add";
 import { shlRow, shrRow, zeroRow } from "#nat-rows";
 
 /** The number of significant bits of `a`. */
 export function natBits(a: u64[]): u64 {
   const n = a.length;
-  return n == 0 ? 0 : 64 * (n as u64) - (a[n - 1].leadingZeros() as u64);
+  return n == 0 ? 0 : 64 * (n as u64) - (clz64(a[n - 1]) as u64);
 }
 
 /** Whether `a` is a power of two. */
@@ -118,7 +119,7 @@ export function natToF64(a: u64[]): f64 {
   }
   // The top 64 bits, the top one set, and whether anything below them is set.
   const n = a.length;
-  const z = a[n - 1].leadingZeros() as u64;
+  const z = clz64(a[n - 1]) as u64;
   let top = a[n - 1];
   let sticky = false;
   if (z != 0) {
@@ -146,12 +147,12 @@ function scaled(m: u64, e: u64): f64 {
     return Infinity;
   }
   // m = 1.f * 2^52: the double with exponent field e + 52 + 1023.
-  return f64.fromBits(((e + 52 + 1023) << 52) | (m & 0xfffffffffffff));
+  return f64FromBits(((e + 52 + 1023) << 52) | (m & 0xfffffffffffff));
 }
 
 /** The magnitude of the integer part of the finite `x` (its sign is the caller's). */
 export function natFromF64(x: f64): u64[] {
-  const b = x.toBits();
+  const b = f64Bits(x);
   const biased = (b >> 52) & 0x7ff;
   if (biased < 1023) {
     return [];

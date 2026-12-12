@@ -128,21 +128,28 @@ impl FnCx<'_, '_> {
 
     /// The type of a `catch`'s variable: `ety` from what its `try` throws (`srcs`), or
     /// `TypeError` for a `never` one whose `try` calls through `any` (`calls_any`), under the
-    /// module docs' rule. Where the `try` calls `JSON.stringify` (`json`, #4372), whose errors
+    /// module docs' rule; a typed one widens by `TypeError` where the `try` calls through `any`
+    /// or faults (`widens`, #4690). Where the `try` calls `JSON.stringify` (`json`, #4372), whose errors
     /// are whatever the program's own code throws, it is an `any` in place of that `TypeError`,
     /// and in place of a type that leaves out a `TypeError` when the body checks the same.
     pub(crate) fn not_fn_catch_type(
         &mut self,
         ety: TyId,
-        (calls_any, json): (AnyTry, bool),
+        (calls_any, widens, json): (AnyTry, bool, bool),
         pat: Option<&ast::Pattern>,
         blk: &ast::Block,
         srcs: &[ThrowSrc],
         span: Span,
     ) -> TyId {
-        let typed = ety != self.cx.ty.never;
-        if (typed && !json) || calls_any == AnyTry::No {
+        if calls_any == AnyTry::No {
             return ety;
+        }
+        let typed = ety != self.cx.ty.never;
+        if typed && !json {
+            return match widens {
+                true => self.widened_catch_type(ety, pat, blk, srcs, span),
+                false => ety,
+            };
         }
         let name = match pat.map(|p| &p.kind) {
             None => None,
@@ -177,6 +184,57 @@ impl FnCx<'_, '_> {
         };
         if fits {
             te
+        } else {
+            ety
+        }
+    }
+
+    /// The type of a `catch` whose `try` throws `ety` (not `never`) and calls through `any` or
+    /// makes a runtime fault (`widens`; a member read alone doesn't): `ety | TypeError` when `ety` doesn't hold a `TypeError` and the
+    /// body checks the same with either type (it throws the same and leaves the same narrowing,
+    /// a `throw e` being the usual difference), else `ety` (#4690). Unlike a `never` variable's,
+    /// the body is reached with either, so nothing else changes.
+    fn widened_catch_type(
+        &mut self,
+        ety: TyId,
+        pat: Option<&ast::Pattern>,
+        blk: &ast::Block,
+        srcs: &[ThrowSrc],
+        span: Span,
+    ) -> TyId {
+        let name = match pat.map(|p| &p.kind) {
+            None => None,
+            Some(ast::PatternKind::Ident(n)) => Some(n.name.as_str()),
+            Some(_) => return ety,
+        };
+        let Some(d) = self.cx.prelude_adt("TypeError") else {
+            return ety;
+        };
+        let te = self.cx.ty.intern(crate::hir::TyKind::Adt(d, vec![]));
+        if self.cx.error_outside(Some(ety), Some(te)).is_none() {
+            return ety;
+        }
+        let Some(wide) = self.cx.join_errors(Some(ety), Some(te)) else {
+            return ety;
+        };
+        if name.is_none_or(|n| !used(blk, n)) {
+            return wide;
+        }
+        let key = (blk.span, self.named_local_types(&wrap(blk)));
+        let fits = match self.catch_choices.get(&key) {
+            Some(&fits) => fits,
+            None => {
+                let w = self.handler_trial(srcs, pat, blk, wide, span);
+                let fits = w.fits && {
+                    let n = self.handler_trial(srcs, pat, blk, ety, span);
+                    self.same_throws(&w.throws, &n.throws) && w.narrow == n.narrow
+                };
+                self.catch_choices.insert(key, fits);
+                fits
+            }
+        };
+        if fits {
+            wide
         } else {
             ety
         }

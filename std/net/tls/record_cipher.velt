@@ -4,6 +4,7 @@
 // TLS 1.2's AEAD records too: AES-GCM with an explicit nonce (RFC 5288), ChaCha20-Poly1305 with
 // TLS 1.3's nonce (RFC 7905), both with RFC 5246's associated data.
 
+import "velt/prelude/bits";
 import { Aead } from "velt/crypto/aead";
 import { AesGcm } from "velt/crypto/aes_gcm";
 import { ChaCha20Poly1305 } from "velt/crypto/chacha20_poly1305";

@@ -1,0 +1,2 @@
+rest_view_generic_fixed.velt:9:21: error: a spread of a `{ a?: f64; b?: string }`, which a cast in this program makes a view of another object, is not supported yet
+rest_view_generic_fixed.velt:10:24: error: a spread of a `{ a?: f64; b?: string }`, which a cast in this program makes a view of another object, is not supported yet

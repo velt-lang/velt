@@ -2,6 +2,7 @@
 // fdlibm's) as V8 has it (src/base/ieee754.cc), so that results have the same bits as in
 // JavaScript engines. Copyright (C) 1993 by Sun Microsystems, Inc.; see NOTICE.
 
+import { f64Bits, f64FromBits } from "velt/lang/intrinsics/bits";
 import { fromWords, highWord, lowWord } from "velt/lang/math/words";
 
 // B1 = (1023 - 1023/3 - 0.03306235651) * 2^20, B2 = (1023 - 1023/3 - 54/3 - 0.03306235651) * 2^20
@@ -41,7 +42,7 @@ export function cbrt(x: f64): f64 {
   let r = (t * t) * (t / x);
   t = t * ((P0 + r * (P1 + r * P2)) + ((r * r) * r) * (P3 + r * P4));
   // Round t away from zero to 23 bits, so that t*t is exact and x/t^2 has a small error.
-  t = f64.fromBits((t.toBits() + 0x80000000) & 0xffffffffc0000000);
+  t = f64FromBits((f64Bits(t) + 0x80000000) & 0xffffffffc0000000);
   const s = t * t;
   r = x / s;
   const w = t + t;

@@ -1,0 +1,59 @@
+// A closure argument capturing what the call changes stays an error where the call may run the
+// closure before it returns: the callee calls it, a record's set may run a proxy's trap or a
+// view's setter with it, a push of an `any` may run code, a method of an interface may run any
+// code of its implementations, or the closure changes what it captures.
+// Accepted forms: lang/stored_closure_captures_lender.velt.
+
+type Hook = () => number;
+
+function keepAndRun(into: Hook[], h: Hook): void {
+  into.push(h);
+  console.log(h());
+}
+
+function runs(hooks: Hook[]): void {
+  keepAndRun(hooks, () => hooks.length);
+}
+
+function changes(hooks: Hook[]): void {
+  hooks.push(() => {
+    hooks.pop();
+    return 0;
+  });
+}
+
+function intoRecord(props: Record<string, any>): void {
+  props["onUpdate"] = () => props["value"];
+}
+
+function intoAny(xs: any[]): void {
+  xs.push(() => xs.length);
+}
+
+interface Topic {
+  subscribe(h: Hook): number;
+}
+
+class Subscribers implements Topic {
+  hooks: Hook[] = [];
+  subscribe(h: Hook): number {
+    this.hooks.push(h);
+    return this.hooks.length;
+  }
+}
+
+function idOf(t: Topic): number {
+  return t === t ? 1 : 0;
+}
+
+function subscribeSelf(t: Topic, all: Map<Topic, number>): void {
+  all.set(t, t.subscribe(() => idOf(t)));
+}
+
+function main() {
+  runs([]);
+  changes([]);
+  intoRecord({});
+  intoAny([]);
+  subscribeSelf(new Subscribers(), new Map());
+}

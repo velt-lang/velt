@@ -68,6 +68,23 @@ impl FnCx<'_, '_> {
         // wraps it: `300 as u8` is `44`, `-1 as u8` is `255`.
         let hint = (untyped_int(expr) && self.cx.ty.is_int(target)).then_some(self.cx.ty.i64);
         let inner = self.expr(expr, hint, Want::Borrow);
+        // `u as number` of a union holding a `number` (`string | number`), which TypeScript
+        // allows: the member, checked at run time as the other members' assertions are.
+        // A `string | number | undefined`'s present value first, as `x!` reads it.
+        let core = self.cx.ty.opt_payload(inner.ty).unwrap_or(inner.ty);
+        let inner = match self.cx.union_members(core) {
+            Some(ms) if ms.contains(&target) => {
+                let inner = match core == inner.ty {
+                    true => inner,
+                    false => self.asserted_present(inner, span),
+                };
+                match self.narrowing_assertion(inner, target, span) {
+                    Ok(h) => return h,
+                    Err(h) => h,
+                }
+            }
+            _ => inner,
+        };
         if self.cx.dynamic(inner.ty).is_some() {
             if storage {
                 return self.any_as_storage_cast(inner, target, span);
@@ -278,6 +295,7 @@ impl FnCx<'_, '_> {
             .or_else(|h| self.array_view_cast(h, target, span))
             .or_else(|h| self.generic_assertion(h, target))
             .or_else(|h| self.comparable_cast(h, target, span))
+            .or_else(|h| self.generic_fixed_assertion(h, target))
     }
 
     /// `x as UserId`: brands a value of the brand's primitive `base` (or one that converts to

@@ -192,6 +192,9 @@ pub(crate) fn check_throws(cx: &mut Ctx) {
             continue;
         };
         let (span, tn) = (cx.fn_info(m).name_span, cx.display(t));
+        // A typed proxy's field reads may be what it throws: the next check turns them off in
+        // this method only (`throws/proxy_fields.rs`), not in the whole program.
+        cx.fn_sites.proxy_refused.insert(cx.def_spans[m.0 as usize]);
         cx.error(
             Diagnostic::error(format!("`{name}` cannot throw (it throws `{tn}`)"), span)
                 .with_note("`String(x)` and template literals call it, and the error would have nowhere to go")
