@@ -138,6 +138,7 @@ mod sched;
 mod slot;
 mod state;
 use state::{DropEntry, LInfo, LState, Scope, ScopeKind};
+mod arg_moves;
 mod compound_assign;
 mod extern_args;
 mod fn_rest_tuple;
