@@ -29,7 +29,41 @@ pub(super) enum PartArg {
     Here,
 }
 
+/// What `lower_args` does with an owned argument ([`FnLower::part_operand`]).
+pub(super) enum PartOp {
+    /// Lowered as any argument.
+    Here,
+    /// Its part shared: the operand.
+    Shared(Operand),
+    /// Lowered after the other arguments ([`FnLower::deferred_arg`]).
+    Deferred,
+}
+
 impl FnLower<'_, '_> {
+    /// For `lower_args`: argument `args[i]`, owned, which moves a part of local `part` that a
+    /// later argument reads (none: it moves none such).
+    pub(super) fn part_operand(
+        &mut self,
+        args: &[hir::Expr],
+        i: usize,
+        part: Option<LocalId>,
+        later: Later,
+        recv: bool,
+        pending: &mut Vec<Place>,
+    ) -> PartOp {
+        let Some(l) = part else {
+            return PartOp::Here;
+        };
+        match self.part_arg(args, i, l, later, recv) {
+            PartArg::Here => PartOp::Here,
+            PartArg::Deferred => PartOp::Deferred,
+            PartArg::Shared => {
+                let v = self.consume_shared(&args[i]);
+                PartOp::Shared(self.owned_part_operand(v, args[i].ty, later, pending))
+            }
+        }
+    }
+
     /// For owned argument `args[i]`, which moves a part of local `l` that a later argument
     /// reads (`literal_moves.rs` `part_moves_read_later`): how to lower it. `recv`: a proxied
     /// receiver waits for the first argument's operand, which can't be deferred.
@@ -70,7 +104,7 @@ impl FnLower<'_, '_> {
     /// The owned value `v` (a share) of an argument of type `ty`, as `lower_args` passes an
     /// owned one: an aggregate in a temporary by its address, registered for dropping until the
     /// call takes it while a later argument may throw.
-    pub(super) fn owned_part_operand(
+    fn owned_part_operand(
         &mut self,
         v: Operand,
         ty: hir::TyId,

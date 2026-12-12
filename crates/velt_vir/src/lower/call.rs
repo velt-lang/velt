@@ -5,7 +5,7 @@
 
 use velt_sema::hir::{self, DefId, PassMode, TyId, TyKind};
 
-use super::arg_moves::PartArg;
+use super::arg_moves::PartOp;
 use super::foreign::ForeignBuf;
 use super::operand::proj;
 use super::stabilize::ArgReach;
@@ -396,25 +396,22 @@ impl FnLower<'_, '_> {
         let mut pending: Vec<Place> = vec![];
         // Where each argument's operands start, and which went in a register already.
         let (mut starts, mut in_reg) = (vec![], vec![]);
-        // Owned arguments moving a part of a local a later one reads (#4779, arg_moves.rs), and
-        // those lowered after the others, by their operand's index.
+        // Arguments moving a part a later one reads; the deferred ones (#4779, arg_moves.rs).
         let parts = self.part_moves_read_later(args);
         let mut deferred: Vec<(usize, usize)> = vec![];
         for (i, ((a, mode), later)) in args.iter().zip(modes).zip(later).enumerate() {
             starts.push(argv.len());
-            if let (PassMode::Owned, Some(l)) = (mode, parts[i]) {
-                match self.part_arg(args, i, l, later, recv.is_some()) {
-                    PartArg::Shared => {
-                        let v = self.consume_shared(a);
-                        argv.push(self.owned_part_operand(v, a.ty, later, &mut pending));
-                        continue;
-                    }
-                    PartArg::Deferred => {
-                        deferred.push((i, argv.len()));
-                        argv.push(unit());
-                        continue;
-                    }
-                    PartArg::Here => {}
+            let part = parts[i].filter(|_| *mode == PassMode::Owned);
+            match self.part_operand(args, i, part, later, recv.is_some(), &mut pending) {
+                PartOp::Here => {}
+                PartOp::Shared(v) => {
+                    argv.push(v);
+                    continue;
+                }
+                PartOp::Deferred => {
+                    deferred.push((i, argv.len()));
+                    argv.push(unit());
+                    continue;
                 }
             }
             self.owner_write = false;
