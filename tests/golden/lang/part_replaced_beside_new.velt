@@ -1,0 +1,20 @@
+// check: no leaks
+// A constructor, and a method of the outer object, given a part beside the object that holds it,
+// where a conversion of the object replaces the part (#4579). Output checked against Node.
+function heap(a: string): string { return a + "-".repeat(40); }
+function junk(): number { return heap("xxxxxxxxxxxxxxxxxxxxxxxxx").length + heap("yyyyyyyyyyyyyyyyyy").length; }
+class I2 { s: string = heap("a"); }
+class C2 { c: I2 = new I2(); }
+class A2 { o: C2 = new C2(); toString(): string { this.o.c = new I2(); junk(); return "a"; } }
+function S<T>(q: T): number { const s = `${q}`; junk(); return s.length; }
+class K { n: number; constructor(w: C2, q: A2) { const x = w.c; S(q); junk(); this.n = x.s.length; } }
+class Q {
+  o: C2 = new C2();
+  toString(): string { this.o.c = new I2(); junk(); return "q"; }
+  m(w: C2): number { const x = w.c; S(this); junk(); return x.s.length; }
+}
+function t(): void {
+  const a = new A2(); console.log(new K(a.o, a).n);
+  const q = new Q(); console.log(q.m(q.o));
+}
+t();
